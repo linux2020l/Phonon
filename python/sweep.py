@@ -5,10 +5,12 @@ Usage:
                     [--snr-min -2] [--snr-max 12] [--snr-step 1]
                     [--trials 3] [--bytes 4000] [--seed 1] [--out ../out/sweep]
 
---configs: protocol settings to compare, each "RS_PARITY/DEPTH":
-    0/1   no FEC, no interleaving
-    32/1  RS(255,223), no interleaving
-    32/4  RS(255,223), 4 codewords interleaved (default)
+--configs: protocol settings to compare, each "RS_PARITY/DEPTH[e][+REPAIR%]":
+    0/1       no FEC, no interleaving, no fountain repair
+    32/1      RS(255,223), no interleaving
+    32/4      RS(255,223), 4 codewords interleaved
+    32/4e     same + erasure decoding in the receiver
+    32/4e+20  same + 20 % fountain repair symbols (default)
 
 Writes <out>.csv (the numbers) and <out>.png (the plot), and prints a table.
 --bytes 4000 is roughly one 320x240 WebP image, so "image ok" is meaningful.
@@ -35,6 +37,7 @@ CHANNEL_COLORS = {
     "ssb": "#eda100",        # yellow
     "acoustic": "#e87ba4",   # magenta
     "fm_fading": "#008300",  # green
+    "fm_mobile": "#6250d6",  # violet
 }
 # Second encoding: the protocol config is shown by line style.
 CONFIG_STYLES = ["-", "--", ":", "-."]
@@ -43,11 +46,43 @@ GRID, AXIS, SURFACE = "#e1e0d9", "#c3c2b7", "#fcfcfb"
 
 
 def parse_config(text: str) -> pipeline.ProtocolParams:
-    parity, depth = (int(v) for v in text.split("/"))
-    return pipeline.ProtocolParams(FskParams(), parity, depth)
+    """ "32/4" -> RS parity 32, depth 4, no erasures, no repair symbols;
+        "32/4e+20" -> with erasures and 20 % fountain repair symbols."""
+    text, _, repair = text.partition("+")
+    erasures = text.endswith("e")
+    parity, depth = (int(v) for v in text.rstrip("e").split("/"))
+    return pipeline.ProtocolParams(FskParams(), parity, depth, erasures,
+                                   float(repair or 0) / 100)
+
+
+# Processing time per second of simulated audio, measured on the development PC.
+# Only used for the estimate printed BEFORE the sweep starts; after that the
+# remaining time is extrapolated from the actual progress.
+SECONDS_PER_AIRTIME_SECOND = 0.028  # measured 0.018-0.031 depending on FEC and channel
+
+
+def airtime_s(n_bytes: int, params: pipeline.ProtocolParams) -> float:
+    """Approximate duration of one transmission (the cost of one trial)."""
+    stream = params.n_symbols_sent(n_bytes) * 255
+    return params.fsk.samples_for_bytes(stream) / params.fsk.sample_rate + 1.0
+
+
+def fmt_duration(seconds: float) -> str:
+    seconds = int(round(seconds))
+    return f"{seconds // 60} min {seconds % 60:02d} s" if seconds >= 60 else f"{seconds} s"
 
 
 def run_sweep(names, configs, snrs, trials, n_bytes, seed):
+    # Every point costs roughly (trials x airtime); used for the time estimates.
+    cost_per_point = {cfg_text: trials * airtime_s(n_bytes, params) for cfg_text, params in configs}
+    total_cost = len(names) * len(snrs) * sum(cost_per_point.values())
+    n_points = len(names) * len(snrs) * len(configs)
+    print(f"Plan: {n_points} points x {trials} trials = {n_points * trials} transmissions, "
+          f"{fmt_duration(total_cost)} of audio. Expected run time: "
+          f"~{fmt_duration(total_cost * SECONDS_PER_AIRTIME_SECOND)}", flush=True)
+    t0 = time.time()
+    done_cost = 0.0
+
     rows = []
     for name in names:
         model = channel.MODELS[name]
@@ -66,9 +101,12 @@ def run_sweep(names, configs, snrs, trials, n_bytes, seed):
                     "codewords_total": cw_total, "codewords_failed": cw_failed,
                     "cw_fail_rate": cw_failed / cw_total, "image_ok_rate": ok,
                 })
+                done_cost += cost_per_point[cfg_text]
+                elapsed = time.time() - t0
+                left = elapsed / done_cost * (total_cost - done_cost)
                 print(f"  {name:9s} {params.label():22s} SNR {snr:5.1f} dB   "
                       f"BER {errors / bits:8.2e}   packets lost {cw_failed / cw_total * 100:5.1f} %"
-                      f"   image ok {ok * 100:5.1f} %", flush=True)
+                      f"   image ok {ok * 100:5.1f} %   [left ~{fmt_duration(left)}]", flush=True)
     return rows
 
 
@@ -148,8 +186,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="BER / packet loss / image success vs SNR")
     ap.add_argument("--channels", nargs="+", choices=channel.MODELS,
                     default=list(channel.MODELS))
-    ap.add_argument("--configs", nargs="+", default=["32/4"],
-                    help='protocol configs "RS_PARITY/DEPTH", e.g. 0/1 32/1 32/4')
+    ap.add_argument("--configs", nargs="+", default=["32/4e+20"],
+                    help='protocol configs "RS_PARITY/DEPTH[e][+REPAIR%%]", e.g. 0/1 32/4 32/4e+20')
     ap.add_argument("--snr-min", type=float, default=-2)
     ap.add_argument("--snr-max", type=float, default=12)
     ap.add_argument("--snr-step", type=float, default=1)

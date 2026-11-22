@@ -15,26 +15,17 @@ def corrupt(data: bytes, positions) -> bytes:
 
 # --- packets -----------------------------------------------------------------
 
-def test_packets_roundtrip_and_reassemble():
-    payload = np.random.default_rng(1).bytes(1000)
-    pkts = packets.build_packets(payload, 223)
-    assert all(len(p) == 223 for p in pkts)
-    parsed = [packets.parse_packet(p) for p in pkts]
-    assert [p.seq for p in parsed] == list(range(len(pkts)))
-    received = {p.seq: p.data for p in parsed}
-    assert packets.reassemble(received, len(payload), 223) == payload
+def test_packet_roundtrip():
+    data = bytes(range(209))
+    raw = packets.build_packet(packets.CODEC_WEBP, 0xBEEF, 4000, 77, data)
+    assert len(raw) == 223
+    p = packets.parse_packet(raw)
+    assert (p.codec, p.image_id, p.payload_len, p.esi, p.data) == (1, 0xBEEF, 4000, 77, data)
 
 
 def test_packet_crc_detects_corruption():
-    pkt = packets.build_packets(b"abc" * 50, 223)[0]
-    assert packets.parse_packet(corrupt(pkt, [100])) is None
-
-
-def test_reassemble_reports_missing():
-    payload = bytes(1000)
-    received = {p.seq: p.data for p in map(packets.parse_packet, packets.build_packets(payload, 223))}
-    del received[2]
-    assert packets.reassemble(received, len(payload), 223) is None
+    raw = packets.build_packet(packets.CODEC_WEBP, 1, 100, 0, bytes(209))
+    assert packets.parse_packet(corrupt(raw, [100])) is None
 
 
 # --- Reed-Solomon ------------------------------------------------------------
@@ -51,13 +42,31 @@ def test_rs_corrects_up_to_t_errors():
 def test_rs_too_many_errors_never_returns_wrong_packet():
     """Beyond t, RS fails or (rarely) miscorrects - the CRC must catch the latter."""
     rng = np.random.default_rng(3)
-    payload = rng.bytes(5000)
-    for pkt in packets.build_packets(payload, 223):
+    for esi in range(25):
+        pkt = packets.build_packet(packets.CODEC_WEBP, 7, 5000, esi, rng.bytes(209))
         cw = fec.encode(pkt, 32)
         bad = corrupt(cw, rng.choice(255, 40, replace=False))
         decoded, _ = fec.decode(bad, 32)
         if decoded is not None:
             assert packets.parse_packet(decoded) is None or decoded == pkt
+
+
+def test_rs_erasures_repair_twice_as_much():
+    """30 bad bytes: too many as unknown errors (t=16), fine as known erasures (<=32)."""
+    rng = np.random.default_rng(5)
+    msg = rng.bytes(223)
+    pos = rng.choice(255, 30, replace=False)
+    bad = corrupt(fec.encode(msg, 32), pos)
+    assert fec.decode(bad, 32)[0] is None
+    assert fec.decode(bad, 32, erasures=pos)[0] == msg
+
+
+def test_rs_wrong_erasures_fall_back_to_errors_only():
+    """Erasure hints that point to the wrong places must not make things worse."""
+    rng = np.random.default_rng(6)
+    msg = rng.bytes(223)
+    bad = corrupt(fec.encode(msg, 32), [3, 50, 100])
+    assert fec.decode(bad, 32, erasures=list(range(200, 240)))[0] == msg  # 40 > parity
 
 
 def test_no_fec_is_passthrough():

@@ -108,6 +108,27 @@ def modulate(data: bytes, p: FskParams = FskParams()) -> np.ndarray:
     return signal
 
 
+def _tone_magnitudes(samples, n_bytes, p, freq_offset_hz) -> np.ndarray:
+    """Correlation magnitude of every symbol with every tone: shape (n_symbols, 4)."""
+    n_symbols = n_bytes * SYMBOLS_PER_BYTE
+    sps = p.samples_per_symbol
+    needed = n_symbols * sps
+    if len(samples) < needed:
+        raise ValueError(f"Audio ends too early: need {needed} samples, have {len(samples)}")
+
+    # One row per symbol: shape (n_symbols, sps).
+    blocks = samples[:needed].reshape(n_symbols, sps)
+
+    # Reference complex tones e^(-j*2*pi*f*n/fs), one row per tone: shape (4, sps).
+    # freq_offset_hz moves them to where the received tones actually are.
+    n = np.arange(sps)
+    refs = np.exp(-2j * np.pi * np.outer(p.tones + freq_offset_hz, n) / p.sample_rate)
+
+    # Matrix product = correlate every block with every tone at once
+    # (equivalent to 4 Goertzel filters per symbol).
+    return np.abs(blocks @ refs.T)
+
+
 def demodulate(
     samples: np.ndarray,
     n_bytes: int,
@@ -119,22 +140,26 @@ def demodulate(
     freq_offset_hz: known shift of the received tones (estimated by the
     preamble). The reference tones are moved by the same amount.
     """
-    n_symbols = n_bytes * SYMBOLS_PER_BYTE
-    sps = p.samples_per_symbol
-    needed = n_symbols * sps
-    if len(samples) < needed:
-        raise ValueError(f"Audio ends too early: need {needed} samples, have {len(samples)}")
-
-    # One row per symbol: shape (n_symbols, sps).
-    blocks = samples[:needed].reshape(n_symbols, sps)
-
-    # Reference complex tones e^(-j*2*pi*f*n/fs), one row per tone: shape (4, sps).
-    n = np.arange(sps)
-    refs = np.exp(-2j * np.pi * np.outer(p.tones + freq_offset_hz, n) / p.sample_rate)
-
-    # Matrix product = correlate every block with every tone at once
-    # (equivalent to 4 Goertzel filters per symbol). Shape (n_symbols, 4).
-    energy = np.abs(blocks @ refs.T)
-
-    tone_index = np.argmax(energy, axis=1)  # strongest tone in each symbol
+    mags = _tone_magnitudes(samples, n_bytes, p, freq_offset_hz)
+    tone_index = np.argmax(mags, axis=1)  # strongest tone in each symbol
     return symbols_to_bytes(GRAY_INV[tone_index])
+
+
+def demodulate_with_quality(
+    samples: np.ndarray,
+    n_bytes: int,
+    p: FskParams = FskParams(),
+    freq_offset_hz: float = 0.0,
+) -> tuple[bytes, np.ndarray]:
+    """Like demodulate(), plus a reliability number for every byte.
+
+    quality[i] = level of the weakest of byte i's 4 symbols, relative to the
+    median symbol level of this stretch of audio. ~1.0 = normal signal,
+    near 0 = no signal there (a dropout). It is used to mark RS erasures.
+    """
+    mags = _tone_magnitudes(samples, n_bytes, p, freq_offset_hz)
+    tone_index = np.argmax(mags, axis=1)
+    strongest = mags[np.arange(len(mags)), tone_index]   # level of each symbol
+    level = strongest / max(np.median(strongest), 1e-12)  # relative to typical
+    quality = level.reshape(n_bytes, SYMBOLS_PER_BYTE).min(axis=1)
+    return symbols_to_bytes(GRAY_INV[tone_index]), quality

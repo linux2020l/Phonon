@@ -1,7 +1,8 @@
 """Glue between the layers: image bytes <-> complete audio signal.
 
-TX chain (M3):
-    payload -> packets (header + CRC) -> Reed-Solomon codewords
+TX chain (M4):
+    payload -> K source symbols -> fountain: K source + R repair symbols
+            -> packets (header + CRC) -> Reed-Solomon codewords
             -> blocks of D interleaved codewords -> 4-FSK -> audio
 
 Transmitted signal layout:
@@ -9,19 +10,19 @@ Transmitted signal layout:
     | lead silence | preamble | gap | block 0 | block 1 | ... | tail silence |
        0.3 s          0.4 s    20 ms  D x 255 bytes each        0.3 s
 
-The number of packets is rounded up to a multiple of D by sending the first
-packets again. These repeats are not pure waste: if an original copy is lost,
-its repeat can replace it. (In M4 fountain-code repair packets take this role.)
+R = ceil(K * repair_fraction), then the total is rounded up to a multiple of D
+with more repair symbols. The receiver needs ANY ~K of the K+R symbols.
 
-TX and RX must use the same ProtocolParams. In M6 the preamble header will
-carry them, so the receiver will detect them automatically.
+TX and RX must use the same rs_parity and interleave_depth. In M6 the preamble
+header will carry them, so the receiver will detect them automatically.
+repair_fraction is TX-only: the receiver simply uses whatever arrives.
 """
 
 from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import fec, modem_fsk, packets, sync
+from . import fec, fountain, modem_fsk, packets, sync
 
 LEAD_SILENCE_S = 0.3
 GAP_S = 0.02
@@ -34,28 +35,45 @@ AMPLITUDE = 0.5
 # Below this normalized-correlation score we say "no signal found".
 MIN_PREAMBLE_SCORE = 0.3
 
+# A byte whose weakest symbol is below this fraction of the typical symbol
+# level is passed to Reed-Solomon as an erasure. 0.4 = -8 dB: a real dropout
+# (only noise left) falls far below it at SNR >= ~3 dB, while normal symbols
+# almost never do, even at 0 dB.
+ERASURE_THRESHOLD = 0.4
+
 
 @dataclass(frozen=True)
 class ProtocolParams:
     fsk: modem_fsk.FskParams = field(default_factory=modem_fsk.FskParams)
-    rs_parity: int = 32        # parity bytes per 255-byte codeword; 0 = no FEC
-    interleave_depth: int = 4  # codewords per interleaved block; 1 = no interleaving
+    rs_parity: int = 32           # parity bytes per 255-byte codeword; 0 = no FEC
+    interleave_depth: int = 4     # codewords per interleaved block; 1 = no interleaving
+    use_erasures: bool = True     # receiver only: mark weak bytes as RS erasures
+    repair_fraction: float = 0.2  # transmitter only: fountain repair symbols, x K
 
     @property
     def packet_size(self) -> int:
         return fec.message_size(self.rs_parity)
 
     @property
+    def symbol_size(self) -> int:
+        return packets.data_size(self.packet_size)
+
+    @property
     def block_bytes(self) -> int:
         return self.interleave_depth * fec.CODEWORD_SIZE
 
-    def n_blocks(self, payload_len: int) -> int:
-        n = packets.n_packets(payload_len, self.packet_size)
-        return -(-n // self.interleave_depth)  # ceil division
+    def n_symbols_sent(self, payload_len: int) -> int:
+        """K source + repair symbols, rounded up to whole interleaver blocks."""
+        k = packets.n_source(payload_len, self.packet_size)
+        n = k + int(np.ceil(k * self.repair_fraction))
+        d = self.interleave_depth
+        return -(-n // d) * d
 
     def label(self) -> str:
         fec_name = f"RS(255,{self.packet_size})" if self.rs_parity else "no FEC"
-        return f"{fec_name}, D={self.interleave_depth}"
+        erasures = " +erasures" if self.rs_parity and self.use_erasures else ""
+        repair = f", +{self.repair_fraction:.0%} repair" if self.repair_fraction else ""
+        return f"{fec_name}, D={self.interleave_depth}{erasures}{repair}"
 
 
 DEFAULT_PARAMS = ProtocolParams()
@@ -67,12 +85,13 @@ class ReceiveError(Exception):
 
 @dataclass
 class ReceiveResult:
-    payload: bytes | None       # None if some packets are missing
+    payload: bytes | None       # None if the image could not be fully recovered
     codec: int
     image_id: int
     payload_len: int
-    packets_needed: int
-    packets_missing: list[int]  # seq numbers never received intact
+    k: int                      # source symbols needed
+    symbols_received: int       # distinct valid packets (source + repair)
+    source_missing: list[int]   # source symbols that could not be recovered
     codewords_total: int        # codewords the receiver tried to decode
     codewords_failed: int       # ... of which could not be decoded / failed CRC
     bytes_corrected: int        # total bytes fixed by Reed-Solomon
@@ -93,15 +112,20 @@ def build_stream(
     params: ProtocolParams = DEFAULT_PARAMS,
 ) -> bytes:
     """All bytes that go into the modem: interleaved blocks of codewords."""
-    pkts = packets.build_packets(payload, params.packet_size, codec)
+    source = fountain.split_source(payload, params.symbol_size)
+    image_id = packets.make_image_id(payload)
+    n = params.n_symbols_sent(len(payload))
+    if n - 1 > packets.MAX_ESI:
+        raise ValueError(f"Image too large: {n} symbols > {packets.MAX_ESI + 1}")
 
+    codewords = [
+        fec.encode(packets.build_packet(codec, image_id, len(payload), esi,
+                                        fountain.encode_symbol(source, image_id, esi)),
+                   params.rs_parity)
+        for esi in range(n)
+    ]
     d = params.interleave_depth
-    n_total = params.n_blocks(len(payload)) * d
-    pkts = [pkts[i % len(pkts)] for i in range(n_total)]  # pad by repeating
-
-    codewords = [fec.encode(p, params.rs_parity) for p in pkts]
-    blocks = [fec.interleave(codewords[i : i + d]) for i in range(0, n_total, d)]
-    return b"".join(blocks)
+    return b"".join(fec.interleave(codewords[i : i + d]) for i in range(0, n, d))
 
 
 def transmit(
@@ -119,13 +143,6 @@ def transmit(
         np.zeros(int(TAIL_SILENCE_S * sr)),
     ]
     return AMPLITUDE * np.concatenate(parts)
-
-
-def airtime_seconds(payload_len: int, params: ProtocolParams = DEFAULT_PARAMS) -> float:
-    """Total duration of the transmitted signal for a payload of this size."""
-    n_bytes = params.n_blocks(payload_len) * params.block_bytes
-    data = params.fsk.samples_for_bytes(n_bytes) / params.fsk.sample_rate
-    return LEAD_SILENCE_S + sync.PREAMBLE_SECONDS + GAP_S + data + TAIL_SILENCE_S
 
 
 # --- receiver ---------------------------------------------------------------
@@ -149,28 +166,30 @@ def find_data_start(
 
 
 def receive(samples: np.ndarray, params: ProtocolParams = DEFAULT_PARAMS) -> ReceiveResult:
-    """Find the signal in a recording and recover as many packets as possible."""
+    """Find the signal in a recording and recover the image from whatever arrives."""
     fsk = params.fsk
     data_start, s = find_data_start(samples, params)
     block_samples = fsk.samples_for_bytes(params.block_bytes)
 
     first: packets.Packet | None = None  # first valid packet: describes the image
-    received: dict[int, bytes] = {}
+    decoder: fountain.Decoder | None = None
     total = failed = corrected = 0
-    n_blocks = None                      # unknown until the first packet arrives
-    b = 0
+    source = known = None
 
-    # Decode block by block until the expected number of blocks is done or the
-    # recording ends.
-    while n_blocks is None or b < n_blocks:
-        start = data_start + b * block_samples
-        if start + block_samples > len(samples):
-            break
-        raw = modem_fsk.demodulate(samples[start:], params.block_bytes, fsk, s.freq_offset_hz)
+    # Decode block by block until the image is recovered or the recording ends.
+    # The receiver does not need to know how many repair symbols were sent.
+    start = data_start
+    while start + block_samples <= len(samples):
+        raw, quality = modem_fsk.demodulate_with_quality(
+            samples[start:], params.block_bytes, fsk, s.freq_offset_hz)
+        start += block_samples
+        codewords = fec.deinterleave(raw, params.interleave_depth)
+        qualities = fec.deinterleave_values(quality, params.interleave_depth)
 
-        for cw in fec.deinterleave(raw, params.interleave_depth):
+        for cw, q in zip(codewords, qualities):
             total += 1
-            message, n_fixed = fec.decode(cw, params.rs_parity)
+            erasures = np.flatnonzero(q < ERASURE_THRESHOLD) if params.use_erasures else None
+            message, n_fixed = fec.decode(cw, params.rs_parity, erasures)
             pkt = packets.parse_packet(message) if message is not None else None
             if pkt is None or (first is not None and pkt.image_id != first.image_id):
                 failed += 1
@@ -178,21 +197,32 @@ def receive(samples: np.ndarray, params: ProtocolParams = DEFAULT_PARAMS) -> Rec
             corrected += n_fixed
             if first is None:
                 first = pkt
-                n_blocks = params.n_blocks(pkt.payload_len)
-            received.setdefault(pkt.seq, pkt.data)  # keep the first good copy
-        b += 1
+                k = packets.n_source(pkt.payload_len, params.packet_size)
+                decoder = fountain.Decoder(k, params.symbol_size, pkt.image_id)
+            decoder.add(pkt.esi, pkt.data)
+
+        # Enough symbols to possibly solve? Try; stop as soon as everything is known.
+        if decoder is not None and len(decoder.symbols) >= decoder.k:
+            source, known = decoder.solve()
+            if known.all():
+                break
 
     if first is None:
         raise ReceiveError(f"No valid packet in {total} codewords")
+    if source is None or not known.all():
+        # Recording ended before success: solve once more with everything that
+        # arrived, to recover as many source symbols as possible.
+        source, known = decoder.solve()
 
-    needed = packets.n_packets(first.payload_len, params.packet_size)
+    payload = source.tobytes()[: first.payload_len] if known.all() else None
     return ReceiveResult(
-        payload=packets.reassemble(received, first.payload_len, params.packet_size),
+        payload=payload,
         codec=first.codec,
         image_id=first.image_id,
         payload_len=first.payload_len,
-        packets_needed=needed,
-        packets_missing=[q for q in range(needed) if q not in received],
+        k=decoder.k,
+        symbols_received=len(decoder.symbols),
+        source_missing=[int(i) for i in np.flatnonzero(~known)],
         codewords_total=total,
         codewords_failed=failed,
         bytes_corrected=corrected,

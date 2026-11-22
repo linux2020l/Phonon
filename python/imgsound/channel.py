@@ -58,6 +58,10 @@ MODELS: dict[str, ChannelModel] = {
         "fm_fading", "fm + short signal dropouts (mobile flutter, squelch): 0.2/s x 150 ms",
         band_hz=(300.0, 2800.0), emphasis_tau_s=750e-6, limiter_level=0.4,
         dropouts=(0.2, 0.15)),
+    "fm_mobile": ChannelModel(
+        "fm_mobile", "fm + frequent long dropouts (driving, obstacles): 0.5/s x 300 ms",
+        band_hz=(300.0, 2800.0), emphasis_tau_s=750e-6, limiter_level=0.4,
+        dropouts=(0.5, 0.3)),
     "ssb": ChannelModel(
         "ssb", "SSB HF: 300-2700 Hz, 20 Hz tuning offset",
         band_hz=(300.0, 2700.0), freq_offset_hz=20.0),

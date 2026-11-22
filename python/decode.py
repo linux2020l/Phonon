@@ -6,7 +6,7 @@ Usage:
 If OUT_IMAGE ends in .webp, the received bytes are written as-is (bit-exact).
 Any other extension (.png, .jpg, ...) converts the image to that format.
 
-Exit codes: 0 = image complete, 1 = some packets missing (no image written),
+Exit codes: 0 = image complete, 1 = not enough packets (no image written),
             2 = nothing could be received.
 
 Example:
@@ -26,6 +26,8 @@ def main() -> int:
     ap.add_argument("in_wav", type=Path, help="input WAV file (recording)")
     ap.add_argument("out_image", type=Path, help="output image (.webp = raw bytes)")
     add_protocol_args(ap)
+    ap.add_argument("--no-erasures", action="store_true",
+                    help="do not mark weak bytes as RS erasures (for comparison)")
     args = ap.parse_args()
 
     params = protocol_params(args)
@@ -41,14 +43,13 @@ def main() -> int:
         return 2
 
     codec = packets.CODEC_NAMES.get(r.codec, f"unknown({r.codec})")
-    got = r.packets_needed - len(r.packets_missing)
     print(f"Preamble: found at {r.preamble_start_s:.3f} s, score {r.preamble_score:.2f}, "
           f"freq offset {r.freq_offset_hz:+.1f} Hz")
     print(f"Image:    ID {r.image_id:04x}, codec {codec}, {r.payload_len} bytes")
     print(f"FEC:      {params.label()}: {r.codewords_total - r.codewords_failed}/"
           f"{r.codewords_total} codewords OK, {r.bytes_corrected} bytes corrected")
-    print(f"Packets:  {got}/{r.packets_needed} received"
-          + (f", missing {r.packets_missing}" if r.packets_missing else ""))
+    print(f"Fountain: {r.symbols_received} symbols received, K = {r.k} needed, "
+          f"{r.k - len(r.source_missing)}/{r.k} source symbols recovered")
 
     if not r.ok:
         print("RESULT:   incomplete image, nothing written")

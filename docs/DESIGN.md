@@ -83,6 +83,24 @@ Progressive coding / UEP (section 3.6) spans several layers.
   ones were lost.
 - Options: **RaptorQ** (RFC 6330, production quality) or simple **LT codes** (as a
   learning exercise first).
+- **Decided (M4):** neither, for now: a **systematic random linear fountain code over
+  GF(2)** with Gaussian-elimination decoding (`python/imgsound/fountain.py`). Reason: our
+  images have only tens to hundreds of symbols, where LT codes need 30-50 % extra symbols,
+  while a random linear code needs only K + a few (failure < 2^-m with m extra symbols).
+  Decoding is O(K^3) bit operations, instant for K up to ~1000 (~200 KB images).
+  Systematic: symbols 0..K-1 are the source itself, so a loss-free reception needs no
+  decoding, and a failed decode still yields the source symbols that did arrive (needed
+  by the `tiles` image mode). RaptorQ remains the option for large K (a Rust
+  implementation exists, matching the planned Rust core).
+- The coefficients of repair symbol `esi` come from a hash of (image_id, esi) specified
+  exactly in `fountain.coefficients()`, with a test vector, so ports are bit-identical.
+  **Pitfall found:** the first version used xorshift32, which is linear over GF(2); the
+  coefficient vectors of nearby `esi` were then linearly dependent and decoding never
+  succeeded. The MurmurHash3 finalizer (`fmix32`, uses multiplication) fixed it. A
+  regression test checks the rank.
+- The transmitter sends K + ceil(K x repair_fraction) symbols (default 20 %), rounded up to
+  whole interleaver blocks. The receiver stops as soon as it can solve the system; it
+  does not need to know how many symbols were sent.
 - Benefit: a receiver that tunes in late, or that loses a burst, simply keeps listening
   until it has enough packets. The transmitter can keep sending until the operator stops.
 
@@ -256,7 +274,35 @@ WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
    so the demodulator can detect them (low energy in every tone). Marking those bytes as
    RS *erasures* instead of errors doubles what RS can repair (32 erasures vs 16
    errors per codeword). Cheap; worth doing before or with M4.
+   **Done (with M4):** the demodulator reports per-byte quality (weakest symbol level /
+   median level); bytes below 0.4 are passed to RS as erasures (receiver-only change).
+   On `fm_fading` at SNR >= 3 dB: packet loss 0-11 % -> **0 %**, images 25-100 % ->
+   **100 %** (52/52). No change on `ideal` and `acoustic` (no false-erasure penalty).
 4. **M4:** fountain codes (LT first, then RaptorQ).
+   **Done**, with a random linear fountain code instead of LT (section 3.3) and RS
+   erasure decoding (M3 finding 3). Results, 4000-byte images, 4 trials/point:
+
+   - `fm_fading` (0.2/s x 150 ms dropouts): erasures alone already give 100 % from 3 dB;
+     repair symbols add nothing there.
+   - `fm_mobile` (0.5/s x 300 ms dropouts = 15 % of the time muted) with RS(255,223):
+     50-80 % packet loss at any SNR, nothing gets through, repair symbols or not. Each
+     interleaved codeword collects ~38 erased bytes on average, RS(255,223) repairs 32.
+   - `fm_mobile` with **RS(255,191)** (64 parity bytes): packet loss drops to 0-26 %,
+     the range where the fountain code works. Images intact, average over SNR 3-12 dB
+     (40 images per config):
+
+     | Config                      | images intact | airtime (320x240) |
+     |-----------------------------|---------------|-------------------|
+     | RS(255,191), D=4 +erasures  | 82 %          | ~98 s             |
+     | ... +20 % repair            | 92 %          | ~114 s            |
+     | ... +50 % repair            | 98 %          | ~147 s            |
+
+   Lessons: (1) inner FEC strength and fountain overhead must be balanced to the channel:
+   the fountain can only cover a moderate packet loss, the RS code must keep it there.
+   This is a natural "profile" parameter for M6 (e.g. ROBUST = RS(255,191) +50 %). (2) The
+   main value of the fountain code on a one-way link is structural, beyond what these
+   single-transmission sweeps show: a receiver that joins late, a looping broadcast,
+   several receivers losing different packets. Those need periodic sync (M6) to measure.
 5. **M5:** OFDM modem with pilots and adaptive modulation; MFSK fallback.
 6. **M6:** preamble + header with automatic mode detection; bandwidth profiles.
 7. **M7:** progressive coding / UEP: image modes `whole`, `tiles`, `hybrid` (section 3.6),

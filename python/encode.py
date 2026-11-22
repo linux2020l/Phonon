@@ -29,7 +29,10 @@ def add_protocol_args(ap: argparse.ArgumentParser) -> None:
 
 
 def protocol_params(args) -> pipeline.ProtocolParams:
-    return pipeline.ProtocolParams(FskParams(), args.rs_parity, args.depth)
+    # Some options exist only in encode.py (--repair) or decode.py (--no-erasures).
+    erasures = not getattr(args, "no_erasures", False)
+    repair = getattr(args, "repair", pipeline.DEFAULT_PARAMS.repair_fraction * 100) / 100
+    return pipeline.ProtocolParams(FskParams(), args.rs_parity, args.depth, erasures, repair)
 
 
 def main() -> int:
@@ -41,6 +44,10 @@ def main() -> int:
     ap.add_argument("--width", type=int, default=image_codec.DEFAULT_MAX_SIZE[0])
     ap.add_argument("--height", type=int, default=image_codec.DEFAULT_MAX_SIZE[1])
     add_protocol_args(ap)
+    ap.add_argument("--repair", type=float,
+                    default=pipeline.DEFAULT_PARAMS.repair_fraction * 100,
+                    help="fountain repair symbols, %% of K (default %(default)g). More = "
+                         "survives more packet loss, costs the same %% of airtime")
     args = ap.parse_args()
 
     params = protocol_params(args)
@@ -50,12 +57,12 @@ def main() -> int:
     args.out_wav.parent.mkdir(parents=True, exist_ok=True)
     audio_io.write_wav(args.out_wav, signal, params.fsk.sample_rate)
 
-    n_pkt = packets.n_packets(len(payload), params.packet_size)
-    n_blocks = params.n_blocks(len(payload))
+    k = packets.n_source(len(payload), params.packet_size)
+    n = params.n_symbols_sent(len(payload))
     print(f"Image:    {size[0]}x{size[1]} px, WebP quality {args.quality}")
     print(f"Payload:  {len(payload)} bytes, image ID {packets.make_image_id(payload):04x}")
-    print(f"Packets:  {n_pkt} x {packets.data_size(params.packet_size)} data bytes, "
-          f"{n_blocks} blocks ({n_blocks * params.interleave_depth} codewords incl. repeats)")
+    print(f"Fountain: K = {k} source symbols x {params.symbol_size} bytes, "
+          f"sending {n} ({n - k} repair); any ~{k}-{k + 3} of them are enough")
     print(f"FEC:      {params.label()}")
     print(f"Modem:    4-FSK, {params.fsk.baud} baud, {params.fsk.bit_rate} bit/s")
     print(f"Airtime:  {len(signal) / params.fsk.sample_rate:.1f} s")

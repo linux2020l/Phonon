@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from imgsound import audio_io, image_codec, modem_fsk, pipeline
+from imgsound import audio_io, channel, image_codec, modem_fsk, pipeline
 
 
 def make_test_image(w=320, h=240) -> Image.Image:
@@ -71,6 +71,25 @@ def test_offset_scaling_inversion_noise():
     assert result.ok and result.payload == payload
 
 
+@pytest.mark.parametrize("use_erasures, expect_ok", [(False, False), (True, True)])
+def test_dropout_repaired_only_with_erasures(use_erasures, expect_ok):
+    """A 400 ms dropout = 25 bytes in ONE codeword (D=1). As unknown errors that is
+    more than RS(255,223) can fix (16); flagged as erasures it is fine (<= 32)."""
+    from imgsound import channel, sync
+    # repair_fraction=0: otherwise the fountain code replaces the lost packet
+    # and the test would no longer show what the erasures alone do.
+    params = pipeline.ProtocolParams(rs_parity=32, interleave_depth=1,
+                                     use_erasures=use_erasures, repair_fraction=0)
+    payload = np.random.default_rng(8).bytes(600)
+    tx = pipeline.transmit(payload, params=params)
+    data_start = int((pipeline.LEAD_SILENCE_S + sync.PREAMBLE_SECONDS + pipeline.GAP_S) * 48000)
+    mute_from = data_start + params.fsk.samples_for_bytes(100)   # inside codeword 0
+    tx[mute_from : mute_from + int(0.4 * 48000)] = 0.0
+    rx = channel.add_noise(tx, 10.0, 48000, np.random.default_rng(9))
+    r = pipeline.receive(rx, params)
+    assert r.ok == expect_ok
+
+
 def test_no_signal_is_reported():
     """Pure noise must give a clear error, not garbage."""
     noise = np.random.default_rng(3).normal(0, 0.1, 48000 * 2)
@@ -78,14 +97,30 @@ def test_no_signal_is_reported():
         pipeline.receive(noise)
 
 
-def test_truncated_recording_reports_missing_packets():
-    """Recording stopped early: the packets that arrived are kept, the rest listed."""
-    params = pipeline.ProtocolParams(rs_parity=32, interleave_depth=1)
-    payload = np.random.default_rng(4).bytes(2000)   # 10 packets, 10 blocks
+def test_truncated_recording_reports_missing_source():
+    """Recording stopped early (only source symbols sent, half of them arrive):
+    the symbols that arrived are recovered, the rest are listed as missing."""
+    params = pipeline.ProtocolParams(rs_parity=32, interleave_depth=1, repair_fraction=0)
+    payload = np.random.default_rng(4).bytes(2000)   # K = 10
     tx = pipeline.transmit(payload, params=params)
-    cut = len(tx) // 2
-    r = pipeline.receive(tx[:cut], params)
+    r = pipeline.receive(tx[: len(tx) // 2], params)
     assert not r.ok
-    assert 0 < len(r.packets_missing) < r.packets_needed
-    assert r.packets_missing == sorted(r.packets_missing)
-    assert r.packets_missing[-1] == r.packets_needed - 1  # the tail is what is missing
+    assert 0 < len(r.source_missing) < r.k
+    assert r.source_missing[-1] == r.k - 1            # the tail is what is missing
+
+
+def test_fountain_survives_lost_blocks():
+    """Destroy 2 whole blocks = 8 packets, including 4 source symbols. K = 20,
+    80 % repair -> 36 sent, 28 arrive: 8 more than K, so decoding fails with
+    probability < 2^-8. The image must come back, whichever packets were lost."""
+    params = pipeline.ProtocolParams(repair_fraction=0.8)
+    payload = np.random.default_rng(5).bytes(4000)    # K = 20, 36 sent
+    tx = pipeline.transmit(payload, params=params)
+    data_start, _ = pipeline.find_data_start(tx, params)
+    block = params.fsk.samples_for_bytes(params.block_bytes)
+    for b in (0, 3):                                  # wipe block 0 and block 3
+        tx[data_start + b * block : data_start + (b + 1) * block] = 0.0
+    rx = channel.add_noise(tx, 10.0, 48000, np.random.default_rng(6))
+    r = pipeline.receive(rx, params)
+    assert r.ok and r.payload == payload
+    assert r.codewords_failed >= 8

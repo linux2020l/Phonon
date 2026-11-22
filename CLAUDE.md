@@ -29,6 +29,9 @@ interleaving -> modem (own OFDM / MFSK) -> audio. RX is the reverse.
   - Prefer the simplest working approach first. Add complexity one step at a time.
   - **Always say how to run and verify** anything you write (exact commands and the
     expected result).
+- **Before any long-running command** (sweeps, big test runs), tell the author how long
+  it is expected to take. `sweep.py` prints a plan with an expected run time and a
+  remaining-time estimate on every line; quote it.
 - **Language:** chat explanations in **Ukrainian**. Code, comments, README, CLAUDE.md,
   docs, and commit messages in **English**.
 - **Privacy:** never put the author's personal data (real name, email, callsign, location)
@@ -77,11 +80,17 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py sweep.py --trials 3                                    # BER / success vs SNR -> out/sweep.png
 ```
 
-Library layout: `python/imgsound/` has one module per layer (`image_codec`, `packets`,
-`fec`, `sync`, `modem_fsk`, `pipeline`, `audio_io`), plus `channel` (simulator) and
-`measure` (BER, packet loss, theory curves). New layers get new modules (`fountain.py`,
-`modem_ofdm.py`, ...). `pipeline.ProtocolParams` holds the settings TX and RX must share
-(`--rs-parity`, `--depth` on the CLIs) until M6 adds automatic mode detection.
+Library layout: `python/imgsound/` has one module per layer (`image_codec`, `fountain`,
+`packets`, `fec`, `sync`, `modem_fsk`, `pipeline`, `audio_io`), plus `channel`
+(simulator) and `measure` (BER, packet loss, theory curves). New layers get new modules
+(`modem_ofdm.py`, ...). `pipeline.ProtocolParams` holds the settings TX and RX must share
+(`--rs-parity`, `--depth` on the CLIs) until M6 adds automatic mode detection;
+`--repair` is TX-only, `--no-erasures` RX-only.
+
+Anything a port must reproduce bit-exactly (packet format, fountain coefficients,
+interleaver order) is specified in the module docstring and locked by a test vector.
+Test vectors must be computed by running code (ideally an independent
+re-implementation), never typed in by hand.
 
 Every new modem or FEC must be compared with `sweep.py` against the previous one. The
 ideal-channel BER must match theory (`tests/test_channel.py`); if it does not, the

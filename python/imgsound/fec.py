@@ -12,6 +12,10 @@ Reed-Solomon RS(255, 255-p)
 
 The library (reedsolo) is used as-is: FEC is not where this project innovates.
 
+Erasures: if the demodulator knows WHERE a byte is probably wrong (e.g. the
+signal dropped out there), RS repairs it at half the cost of an unknown error.
+This is a receiver-only improvement; the transmitted signal does not change.
+
 Block interleaving
 ------------------
 Without interleaving, a burst of errors (a fade, a squelch click) lands in ONE
@@ -59,15 +63,28 @@ def encode(message: bytes, parity: int) -> bytes:
     return bytes(_rs(parity).encode(message))
 
 
-def decode(codeword: bytes, parity: int) -> tuple[bytes | None, int]:
-    """codeword -> (message, number of corrected bytes), or (None, -1) if uncorrectable."""
+def decode(codeword: bytes, parity: int, erasures=None) -> tuple[bytes | None, int]:
+    """codeword -> (message, number of corrected bytes), or (None, -1) if uncorrectable.
+
+    erasures: positions (0..254) of bytes known to be unreliable. RS can repair
+    e errors and f erasures as long as 2*e + f <= parity: an erasure costs half
+    of an error, because its position does not have to be found.
+    If decoding with the erasures fails (e.g. too many were flagged), plain
+    error-only decoding is tried as well.
+    """
     if parity == 0:
         return bytes(codeword), 0
-    try:
-        message, _, errata = _rs(parity).decode(bytearray(codeword))
-    except ReedSolomonError:
-        return None, -1
-    return bytes(message), len(errata)
+    attempts = []
+    if erasures is not None and 0 < len(erasures) <= parity:
+        attempts.append([int(e) for e in erasures])
+    attempts.append(None)
+    for erase_pos in attempts:
+        try:
+            message, _, errata = _rs(parity).decode(bytearray(codeword), erase_pos=erase_pos)
+            return bytes(message), len(errata)
+        except ReedSolomonError:
+            continue
+    return None, -1
 
 
 def interleave(codewords: list[bytes]) -> bytes:
@@ -80,3 +97,8 @@ def deinterleave(data: bytes, depth: int) -> list[bytes]:
     """Inverse of interleave(): split a block back into `depth` codewords."""
     matrix = np.frombuffer(data, dtype=np.uint8).reshape(-1, depth)
     return [row.tobytes() for row in matrix.T]
+
+
+def deinterleave_values(values: np.ndarray, depth: int) -> list[np.ndarray]:
+    """Same reordering as deinterleave(), for per-byte numbers (e.g. quality)."""
+    return list(np.asarray(values).reshape(-1, depth).T)
