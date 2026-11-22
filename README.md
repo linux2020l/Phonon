@@ -3,8 +3,9 @@
 A digital protocol for sending images over an audio channel (radio, speaker->mic,
 USB-C audio cable). It is meant as a faster, more robust alternative to analog SSTV.
 
-Status: **M2 prototype**. Image -> WebP -> 4-FSK audio (500 bit/s, no FEC) -> WAV, and back,
-plus a channel simulator (FM, SSB, acoustic, cable) and BER/success-vs-SNR measurements.
+Status: **M3 prototype**. Image -> WebP -> packets with CRC -> Reed-Solomon FEC +
+interleaving -> 4-FSK audio (500 bit/s) -> WAV, and back. Plus a channel simulator (FM,
+FM with fading, SSB, acoustic, cable) and BER / packet-loss / success-vs-SNR measurements.
 See [docs/DESIGN.md](docs/DESIGN.md) for the design and roadmap.
 
 ## Setup (Windows, once)
@@ -40,7 +41,11 @@ python -m pytest                                             # run all tests
 python simulate.py ../out/test.wav ../out/test_fm.wav --channel fm --snr 8
 python decode.py ../out/test_fm.wav ../out/test_fm_rx.png
 python sweep.py                                              # BER vs SNR -> ../out/sweep.png
+python sweep.py --channels ideal fm_fading --configs 0/1 32/1 32/4   # compare FEC settings
 ```
+
+`encode.py` and `decode.py` accept `--rs-parity N` (0 = no FEC) and `--depth D`
+(interleaving); both sides must use the same values.
 
 `decode.py` prints `CRC: OK` and exits with code 0 when the image was received intact.
 

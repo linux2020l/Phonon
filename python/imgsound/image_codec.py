@@ -1,7 +1,7 @@
 """Image codec layer: image <-> compressed bytes.
 
-M1 uses WebP via Pillow. The codec is a replaceable layer: the frame header
-carries a codec ID (see framing.py), so AVIF / JPEG XL can be added later.
+WebP via Pillow. The codec is a replaceable layer: every packet carries a
+codec ID (see packets.py), so AVIF / JPEG XL can be added later.
 """
 
 import io

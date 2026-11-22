@@ -35,6 +35,9 @@ interleaving -> modem (own OFDM / MFSK) -> audio. RX is the reverse.
   into the project. Use "Reyni" if an author name is needed.
 - Propose the structure or plan and wait for approval before large changes. Don't
   silently expand the scope.
+- **Git:** at the end of each milestone (or a self-contained step), commit and push to
+  `origin main` without asking (the author approved this). Commit author is set locally:
+  `Reyni` with a GitHub noreply email. Never commit `out/` or anything personal.
 
 ## Development approach
 
@@ -74,10 +77,11 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py sweep.py --trials 3                                    # BER / success vs SNR -> out/sweep.png
 ```
 
-Library layout: `python/imgsound/` has one module per layer (`image_codec`, `framing`,
-`sync`, `modem_fsk`, `pipeline`, `audio_io`), plus `channel` (simulator) and `measure`
-(BER, theory curves). New layers get new modules (`fec.py`, `fountain.py`,
-`modem_ofdm.py`, ...).
+Library layout: `python/imgsound/` has one module per layer (`image_codec`, `packets`,
+`fec`, `sync`, `modem_fsk`, `pipeline`, `audio_io`), plus `channel` (simulator) and
+`measure` (BER, packet loss, theory curves). New layers get new modules (`fountain.py`,
+`modem_ofdm.py`, ...). `pipeline.ProtocolParams` holds the settings TX and RX must share
+(`--rs-parity`, `--depth` on the CLIs) until M6 adds automatic mode detection.
 
 Every new modem or FEC must be compared with `sweep.py` against the previous one. The
 ideal-channel BER must match theory (`tests/test_channel.py`); if it does not, the

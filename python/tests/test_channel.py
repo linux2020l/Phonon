@@ -72,6 +72,22 @@ def test_limiter_caps_peaks():
     assert np.max(np.abs(channel.soft_limit(tone(1000, amp=2.0), 0.4))) <= 0.4
 
 
+def test_rs_codeword_failure_matches_theory():
+    """RS(255,223) on the ideal channel at -1.4 dB: measured codeword failure rate
+    must agree with the binomial theory (validates the FEC layer end to end)."""
+    from imgsound import pipeline
+    params = pipeline.ProtocolParams(rs_parity=32, interleave_depth=1)
+    rng = np.random.default_rng(11)
+    total = failed = 0
+    for _ in range(4):
+        r = measure.run_trial(channel.MODELS["ideal"], -1.4, 8000, rng, params)
+        total += r.codewords_total
+        failed += r.codewords_failed
+    theory = float(measure.theory_codeword_failure(-1.4, 32))
+    assert 0.1 < theory < 0.9                       # a point where both can be measured
+    assert failed / total == pytest.approx(theory, abs=0.12)
+
+
 def test_fsk_ber_matches_theory():
     """At 0 dB SNR theory gives BER ~2.3e-3; measured must be within +-25 %."""
     rng = np.random.default_rng(5)
@@ -104,8 +120,27 @@ def test_preamble_found_in_wideband_noise():
     assert abs(s.start - int(pipeline.LEAD_SILENCE_S * FS)) <= 5
 
 
+@pytest.mark.parametrize("which", ["up", "down"])
+def test_preamble_survives_one_destroyed_chirp(which):
+    """A dropout wiping out most of one chirp must not lose the whole image."""
+    from imgsound import pipeline, sync
+    payload = b"fade" * 100
+    tx = pipeline.transmit(payload)
+    n = int(sync.CHIRP_SECONDS * FS)
+    lead = int(pipeline.LEAD_SILENCE_S * FS)
+    first = lead if which == "up" else lead + n
+    tx[first + 10 : first + n - 10] = 0.0          # mute ~all of that chirp
+    rx = channel.add_noise(tx, 10.0, FS, np.random.default_rng(6))
+    r = pipeline.receive(rx)
+    assert r.ok and r.payload == payload
+
+
 @pytest.mark.parametrize("name", list(channel.MODELS))
 def test_every_channel_passes_clean_signal(name):
-    """Without noise, M1's 4-FSK must get through every channel model intact."""
-    r = measure.run_trial(channel.MODELS[name], None, 300, np.random.default_rng(7))
-    assert r.image_ok and r.bit_errors == 0
+    """Without noise, the image must get through every channel model intact.
+    Raw bit errors are allowed only where the channel has dropouts (FEC fixes them)."""
+    model = channel.MODELS[name]
+    r = measure.run_trial(model, None, 300, np.random.default_rng(7))
+    assert r.image_ok
+    if not model.dropouts:
+        assert r.bit_errors == 0

@@ -94,18 +94,24 @@ def find_preamble(samples: np.ndarray, sample_rate: int) -> SyncResult:
     sos = butter(4, SEARCH_BAND_HZ, btype="bandpass", fs=sample_rate, output="sos")
     samples = sosfiltfilt(sos, samples)
 
-    # 1) Up-chirp: search the whole recording.
+    # Search for each chirp independently over the whole recording, so that
+    # one chirp destroyed by a fade or a click does not take the other with it.
     p_up, s_up = _normalized_peak(samples, up, 0, len(samples))
+    p_down, s_down = _normalized_peak(samples, down, 0, len(samples))
 
-    # 2) Down-chirp: it must start about n samples later, give or take the
-    #    shift that the largest allowed frequency offset can cause (x2 margin).
+    # Consistent pair: the down-chirp starts n samples after the up-chirp,
+    # give or take the shift the largest allowed frequency offset can cause.
     margin = int(2 * MAX_OFFSET_HZ / SWEEP_RATE * sample_rate)
-    p_down, s_down = _normalized_peak(samples, down, p_up + n - margin, p_up + n + margin + 1)
+    if abs(p_down - n - p_up) <= margin:
+        # Offset df shifts the up peak by -d and the down peak by +d samples,
+        # where d = df / k * fs. Average -> true start, difference -> df.
+        d = (p_down - n - p_up) / 2
+        return SyncResult(start=int(round(p_up + d)), score=(s_up + s_down) / 2,
+                          freq_offset_hz=d / sample_rate * SWEEP_RATE)
 
-    # 3) Offset df shifts the up peak by -d and the down peak by +d samples,
-    #    where d = df / k * fs. Average -> true start, difference -> df.
-    d = (p_down - n - p_up) / 2
-    start = int(round(p_up + d))
-    freq_offset = d / sample_rate * SWEEP_RATE
-
-    return SyncResult(start=start, score=(s_up + s_down) / 2, freq_offset_hz=freq_offset)
+    # Inconsistent: one chirp was probably destroyed (or this is just noise).
+    # Trust the stronger one alone. Its timing is then biased by any frequency
+    # offset, which we cannot measure any more, so we assume df = 0.
+    if s_up >= s_down:
+        return SyncResult(start=p_up, score=s_up, freq_offset_hz=0.0)
+    return SyncResult(start=p_down - n, score=s_down, freq_offset_hz=0.0)

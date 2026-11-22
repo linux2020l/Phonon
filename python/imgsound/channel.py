@@ -42,6 +42,7 @@ class ChannelModel:
     limiter_level: float | None = None           # soft-clip level (full scale = 1.0)
     echoes: tuple[tuple[float, float], ...] = () # (delay seconds, relative gain)
     freq_offset_hz: float = 0.0                  # shift of the whole spectrum
+    dropouts: tuple[float, float] | None = None  # (events per second, duration s)
 
 
 MODELS: dict[str, ChannelModel] = {
@@ -53,6 +54,10 @@ MODELS: dict[str, ChannelModel] = {
     "fm": ChannelModel(
         "fm", "NBFM radio: 300-2800 Hz, 750 us emphasis, deviation limiter",
         band_hz=(300.0, 2800.0), emphasis_tau_s=750e-6, limiter_level=0.4),
+    "fm_fading": ChannelModel(
+        "fm_fading", "fm + short signal dropouts (mobile flutter, squelch): 0.2/s x 150 ms",
+        band_hz=(300.0, 2800.0), emphasis_tau_s=750e-6, limiter_level=0.4,
+        dropouts=(0.2, 0.15)),
     "ssb": ChannelModel(
         "ssb", "SSB HF: 300-2700 Hz, 20 Hz tuning offset",
         band_hz=(300.0, 2700.0), freq_offset_hz=20.0),
@@ -123,6 +128,21 @@ def frequency_shift(x: np.ndarray, offset_hz: float, fs: int) -> np.ndarray:
     return np.real(analytic * np.exp(2j * np.pi * offset_hz * t))
 
 
+def add_dropouts(x: np.ndarray, rate_per_s: float, duration_s: float, fs: int,
+                 rng: np.random.Generator) -> np.ndarray:
+    """Mute the signal for duration_s at random moments (on average rate_per_s).
+
+    Models burst errors: mobile flutter/fading, a squelch closing, a click.
+    The number of events is Poisson-distributed, the positions uniform.
+    """
+    y = x.copy()
+    n_events = rng.poisson(rate_per_s * len(x) / fs)
+    width = int(duration_s * fs)
+    for start in rng.integers(0, max(1, len(x) - width), n_events):
+        y[start : start + width] = 0.0
+    return y
+
+
 def active_power(x: np.ndarray) -> float:
     """Mean power over the part of x where the signal is present."""
     peak = np.max(np.abs(x))
@@ -132,10 +152,16 @@ def active_power(x: np.ndarray) -> float:
     return float(np.mean(x[idx[0] : idx[-1] + 1] ** 2))
 
 
-def add_noise(x: np.ndarray, snr_db: float, fs: int, rng: np.random.Generator) -> np.ndarray:
-    """Add white Gaussian noise so that SNR in a 3 kHz bandwidth equals snr_db."""
+def add_noise(x: np.ndarray, snr_db: float, fs: int, rng: np.random.Generator,
+              signal_power: float | None = None) -> np.ndarray:
+    """Add white Gaussian noise so that SNR in a 3 kHz bandwidth equals snr_db.
+
+    signal_power: reference power; measured from x if not given.
+    """
+    if signal_power is None:
+        signal_power = active_power(x)
     # N0 = one-sided noise power spectral density (power per Hz).
-    n0 = active_power(x) / (10 ** (snr_db / 10) * NOISE_REF_BW_HZ)
+    n0 = signal_power / (10 ** (snr_db / 10) * NOISE_REF_BW_HZ)
     # White noise spread over 0..fs/2 has total power N0 * fs/2 = sigma^2.
     sigma = np.sqrt(n0 * fs / 2)
     return x + rng.normal(0.0, sigma, len(x))
@@ -168,11 +194,17 @@ def simulate(
     if model.freq_offset_hz:
         y = frequency_shift(y, model.freq_offset_hz, fs)
 
+    # Signal power for the SNR is measured BEFORE dropouts, so that a channel
+    # with dropouts is compared with the same noise level as one without.
+    signal_power = active_power(y) if model.dropouts else None
+    if model.dropouts:
+        y = add_dropouts(y, *model.dropouts, fs, rng)
+
     # RX radio
     if model.emphasis_tau_s:
         y = emphasis(y, model.emphasis_tau_s, fs, inverse=True)
     if snr_db is not None:
-        y = add_noise(y, snr_db, fs, rng)
+        y = add_noise(y, snr_db, fs, rng, signal_power)
     if model.band_hz:
         y = bandpass(y, model.band_hz, fs, model.filter_order)
 

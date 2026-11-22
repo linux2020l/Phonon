@@ -68,6 +68,11 @@ Progressive coding / UEP (section 3.6) spans several layers.
 - Each packet carries a **CRC**, a **sequence number**, and an **image ID**.
 - A packet with a bad CRC is dropped (an erasure). It is never passed upward as corrupt
   data.
+- **Decided (M3):** every packet is **self-describing**: version, codec, image ID, total
+  image length, sequence number, data, CRC-32 (14 bytes of overhead). Any single good
+  packet tells the receiver the image size and the packet count, so there is no separate
+  frame header that could be lost. One packet = one RS codeword's message (223 bytes,
+  209 of them image data). Format: `python/imgsound/packets.py`.
 
 ### 3.3 Fountain codes
 
@@ -89,6 +94,14 @@ Progressive coding / UEP (section 3.6) spans several layers.
   codewords.
 - Split of responsibilities: inner FEC fixes bit errors. The fountain code (outer) handles
   whole lost packets.
+- **Decided (M3):** Reed-Solomon RS(255,223) over bytes (`reedsolo` library), with
+  configurable parity (0 = off). Block interleaving of D = 4 codewords (configurable).
+  RS was chosen first because it is simple, byte-oriented (one 4-FSK symbol error damages
+  only one byte), works with hard decisions, and is easy to port. **Planned:** LDPC with
+  soft decisions (LLRs) together with OFDM in M5 (expected gain 2-3 dB), and possibly RS
+  erasure decoding (unreliable FSK symbols marked as erasures) as a cheap step before.
+- The packet count is padded to a multiple of D by repeating the first packets. In M4
+  fountain repair packets replace this padding.
 
 ### 3.5 Modem: own implementation (the main novelty)
 
@@ -107,6 +120,20 @@ Two families, chosen per channel:
 - This softens the digital **"cliff effect"**. In marginal conditions the user still gets
   a recognizable low-resolution image instead of nothing. Analog SSTV degrades gracefully,
   and we want something similar.
+
+**Decided: the image layer has selectable modes** (signalled in the packet/header):
+
+| Mode | How | Packet loss shows as | Cost |
+|------|-----|----------------------|------|
+| `whole` | one WebP file, fountain-coded | nothing until ~K packets, then the full image | smallest |
+| `tiles` | image cut into independently compressed tiles (like drone video slices / SSDV); a lost tile is concealed (grey or interpolated) | holes in place of lost tiles | +15 % (2x2) ... +60 % (packet-sized tiles) |
+| `hybrid` (default) | small preview (e.g. 80x60) with very strong protection first, then details, fountain-coded, optionally in a few large tiles | blurry preview + whatever detail arrived | ~15-25 % |
+
+Measured on the 320x240 test card (WebP q50): whole 3786 B; 2x2 tiles +15 %;
+80x80 tiles +32 %; 64x48 tiles (~1 per packet) +60 %; 40x40 tiles +132 %. For reference,
+JPEG q50 (the basis of SSDV) is 8129 B, 2.1x the WebP size. Drone links tolerate per-slice
+loss because the next frame conceals it within a second; for a still image a hole is
+permanent, so `tiles` is for very bad channels and for comparison, not the default.
 
 ## 4. Bandwidth: a configurable parameter, not a constant
 
@@ -193,10 +220,47 @@ WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
    (4) Without FEC, "intact image" needs BER below ~3e-6, so success goes from 0 % to
    100 % within ~2 dB: this is the cliff effect that FEC (M3) must move left.
 3. **M3:** packetization with CRC + inner FEC + interleaving.
+   **Done.** Self-describing packets + RS(255,223) + block interleaving (D=4).
+   The ideal-channel codeword failure rate matches binomial theory (unit test).
+   SNR (3 kHz) for 100 % intact 4000-byte images, 3 trials/point:
+
+   | Channel  | no FEC | RS(255,223), D=1 | RS(255,223), D=4 | FEC gain |
+   |----------|--------|------------------|------------------|----------|
+   | ideal    | 3 dB   | 0 dB             | 0 dB             | 3 dB     |
+   | fm       | 5 dB   | 0 dB             | 0 dB             | 5 dB     |
+   | acoustic | 10 dB  | 3 dB             | 3 dB             | 7 dB     |
+
+   Cost: +31 % airtime for the 320x240 test card (63 s -> 83 s): RS parity 12.5 %,
+   packet headers 6 %, padding repeats, longer preamble.
+   FEC gains the most where errors are not plain AWGN (FM limiter/emphasis, acoustic
+   echoes). Interleaving makes no difference on these channels, as expected for
+   random (non-bursty) errors.
+
+   Bursty `fm_fading` channel (FM + 150 ms dropouts, 0.2/s on average; ~16 dropouts
+   in one 83 s image), 5 trials/point, packet loss at SNR >= 5 dB:
+
+   | Config            | packets lost | images intact |
+   |-------------------|--------------|---------------|
+   | no FEC            | 50-70 %      | 0 %           |
+   | RS(255,223), D=1  | 13-28 %      | 0 %           |
+   | RS(255,223), D=4  | 0-13 %       | 0-100 % (typically 40-80 %) |
+
+   Findings: (1) Interleaving cuts packet loss by ~3-4x on bursty channels, but FEC +
+   interleaving alone cannot guarantee a complete image: some packets are always lost,
+   and without a return channel nobody can ask for them again. This is exactly the job
+   of fountain codes (M4): send ~10-15 % extra packets, the receiver keeps any K of
+   them. (2) A dropout over the single preamble lost the whole image (~11 % of
+   transmissions). Fixed partly: each chirp is now searched independently and one
+   surviving chirp is enough. The real fix is periodic sync marks inside the stream
+   (M6), which also lets a receiver join mid-transmission. (3) Dropouts are silence,
+   so the demodulator can detect them (low energy in every tone). Marking those bytes as
+   RS *erasures* instead of errors doubles what RS can repair (32 erasures vs 16
+   errors per codeword). Cheap; worth doing before or with M4.
 4. **M4:** fountain codes (LT first, then RaptorQ).
 5. **M5:** OFDM modem with pilots and adaptive modulation; MFSK fallback.
 6. **M6:** preamble + header with automatic mode detection; bandwidth profiles.
-7. **M7:** progressive coding / UEP.
+7. **M7:** progressive coding / UEP: image modes `whole`, `tiles`, `hybrid` (section 3.6),
+   selectable by the user, compared with `sweep.py`.
 8. **M8:** protocol spec frozen -> port to a C/C++/Rust core -> Android.
 
 We add each feature separately and keep a working encode/decode at every step.
