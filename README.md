@@ -13,6 +13,9 @@ Reed-Solomon FEC (with erasure decoding) + interleaving -> modem -> WAV, and bac
 - Every ~10 s the signal repeats a preamble and a protected header, so the receiver needs
   **no settings**, can **join in the middle** of a transmission and survives lost preambles.
 - One-way link: the receiver needs any ~K of the transmitted packets and never answers.
+- Image modes (`encode.py --mode`): `whole` (smallest), `tiles` (a lost tile is a hole),
+  `hybrid` (default: a preview sent with a more robust modem, then the picture; with a
+  weak signal you still get a blurry preview). `degrade.py` shows what arrives at each SNR.
 - Both modems track the clock drift between the two sound cards. The link is one-way: the receiver needs any ~K of the transmitted packets and
 never sends anything back. Plus a channel simulator (FM, FM with fading/dropouts, SSB,
 acoustic, cable) and BER / packet-loss / success-vs-SNR measurements.

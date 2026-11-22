@@ -17,14 +17,14 @@ def corrupt(data: bytes, positions) -> bytes:
 
 def test_packet_roundtrip():
     data = bytes(range(209))
-    raw = packets.build_packet(packets.CODEC_WEBP, 0xBEEF, 4000, 77, data)
+    raw = packets.build_packet(packets.CODEC_WEBP, 0xBEEF, 3, 4000, 77, data)
     assert len(raw) == 223
     p = packets.parse_packet(raw)
-    assert (p.codec, p.image_id, p.payload_len, p.esi, p.data) == (1, 0xBEEF, 4000, 77, data)
+    assert (p.codec, p.image_id, p.obj, p.obj_len, p.esi, p.data) == (1, 0xBEEF, 3, 4000, 77, data)
 
 
 def test_packet_crc_detects_corruption():
-    raw = packets.build_packet(packets.CODEC_WEBP, 1, 100, 0, bytes(209))
+    raw = packets.build_packet(packets.CODEC_WEBP, 1, 0, 100, 0, bytes(209))
     assert packets.parse_packet(corrupt(raw, [100])) is None
 
 
@@ -43,7 +43,7 @@ def test_rs_too_many_errors_never_returns_wrong_packet():
     """Beyond t, RS fails or (rarely) miscorrects - the CRC must catch the latter."""
     rng = np.random.default_rng(3)
     for esi in range(25):
-        pkt = packets.build_packet(packets.CODEC_WEBP, 7, 5000, esi, rng.bytes(209))
+        pkt = packets.build_packet(packets.CODEC_WEBP, 7, 0, 5000, esi, rng.bytes(209))
         cw = fec.encode(pkt, 32)
         bad = corrupt(cw, rng.choice(255, 40, replace=False))
         decoded, _ = fec.decode(bad, 32)

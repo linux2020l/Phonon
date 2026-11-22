@@ -45,7 +45,7 @@ def protocol_params(args) -> pipeline.ProtocolParams:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Image -> WAV (Image Over Sound, 4-FSK + RS FEC)")
+    ap = argparse.ArgumentParser(description="Image -> WAV (Image Over Sound)")
     ap.add_argument("image", type=Path, help="input image (jpg, png, webp, ...)")
     ap.add_argument("out_wav", type=Path, help="output WAV file")
     ap.add_argument("--quality", type=int, default=image_codec.DEFAULT_QUALITY,
@@ -60,28 +60,36 @@ def main() -> int:
     ap.add_argument("--fm-comp", action="store_true",
                     help="pre-tilt the audio for an FM radio's pre-emphasis: removes the "
                          "limiter's error floor at high SNR, costs ~3 dB at the threshold")
+    ap.add_argument("--mode", choices=image_codec.MODES, default="hybrid",
+                    help="whole: one WebP (smallest); tiles: independent tiles, a lost tile "
+                         "is a hole; hybrid: protected preview + picture (default)")
+    ap.add_argument("--grid", default=None,
+                    help="tiles as COLSxROWS, e.g. 2x2 (default: 2x2 for tiles, 1x1 for hybrid)")
     args = ap.parse_args()
 
     params = dataclasses.replace(protocol_params(args), fm_emphasis_comp=args.fm_comp)
-    payload, size = image_codec.encode_image(args.image, (args.width, args.height), args.quality)
-    signal = pipeline.transmit(payload, params=params)
+    grid = tuple(int(v) for v in args.grid.lower().split("x")) if args.grid else None
+    layout, objects = image_codec.encode_layers(args.image, args.mode,
+                                                (args.width, args.height), args.quality, grid)
+    signal = pipeline.transmit_objects(objects, layout, params=params)
 
     args.out_wav.parent.mkdir(parents=True, exist_ok=True)
     audio_io.write_wav(args.out_wav, signal, params.sample_rate)
 
-    k = packets.n_source(len(payload), params.packet_size)
-    n = params.n_symbols_sent(len(payload))
-    print(f"Image:    {size[0]}x{size[1]} px, WebP quality {args.quality}")
-    print(f"Payload:  {len(payload)} bytes, image ID {packets.make_image_id(payload):04x}")
-    print(f"Fountain: K = {k} source symbols x {params.symbol_size} bytes, "
-          f"sending {n} ({n - k} repair); any ~{k}-{k + 3} of them are enough")
+    sizes = [len(o) for o in objects]
+    repairs = pipeline.object_repairs(layout, sizes, params)
+    print(f"Image:    {layout.width}x{layout.height} px, WebP quality {args.quality}, "
+          f"mode {args.mode}, grid {layout.cols}x{layout.rows}")
+    for o, (size, r) in enumerate(zip(sizes, repairs)):
+        what = ("preview" if layout.mode == image_codec.LAYOUT_PREVIEW and o == 0
+                else f"tile {o - layout.first_tile_obj}" if layout.n_tiles > 1 else "picture")
+        k = packets.n_source(size, params.packet_size)
+        print(f"Object {o}: {what:8s} {size:6d} bytes, K = {k:3d}, +{r:.0%} repair")
+    print(f"Total:    {sum(sizes)} bytes, image ID {packets.make_image_id(*objects):04x}")
     print(f"FEC:      {params.label()}")
     print(f"Modem:    {params.m.description}, {params.m.bit_rate:.0f} bit/s raw")
-    n_blocks = params.n_blocks(len(payload))
-    print(f"Segments: {-(-n_blocks // params.blocks_per_segment)} "
-          f"(preamble + header every {params.blocks_per_segment} block(s), "
-          f"~{params.blocks_per_segment * params.block_samples / params.sample_rate:.0f} s)")
-    print(f"Airtime:  {len(signal) / params.sample_rate:.1f} s")
+    print(f"Airtime:  {len(signal) / params.sample_rate:.1f} s "
+          f"(preamble + header every ~{pipeline.SYNC_INTERVAL_S:.0f} s)")
     print(f"Written:  {args.out_wav}")
     return 0
 

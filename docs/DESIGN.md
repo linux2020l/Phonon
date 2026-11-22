@@ -421,6 +421,31 @@ WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
    Limitation: the receiver assumes one transmission (one layout) per recording.
 7. **M7:** progressive coding / UEP: image modes `whole`, `tiles`, `hybrid` (section 3.6),
    selectable by the user, compared with `sweep.py`.
+   **Done.** A transmission carries objects (packet v4 has `obj` + `obj_len`, each object
+   its own fountain code, packets of all objects spread evenly over the transmission).
+   The segment header (v2) carries the picture layout and the FEC type. `encode.py
+   --mode whole|tiles|hybrid [--grid CxR]`; `decode.py` writes the best picture it can
+   build (preview scaled up + every tile that arrived). `degrade.py` measures the result
+   and writes a contact sheet of what the receiver shows.
+
+   **Finding:** extra repair symbols alone did NOT make the preview survive on FM: below
+   the threshold the channel loses nearly every packet (all-or-nothing). Real unequal
+   protection needs a more robust modulation, so in hybrid mode the preview is sent in its
+   own segments with the next more robust modem (`pipeline.MORE_ROBUST`, e.g. QPSK ->
+   BPSK), interleaving depth 1, +100 % (min. 3) repair. The receiver handles each set of
+   segments with equal settings ("part") with its own layout grid.
+
+   fm, narrow-qpsk, peak SNR, 30 ppm, 320x240 test card, 4 trials:
+
+   | Mode   | Airtime | 14 dB          | 16 dB          | 18 dB       |
+   |--------|---------|----------------|----------------|-------------|
+   | whole  | 20.4 s  | nothing        | nothing        | full image  |
+   | tiles  | 27.4 s  | nothing        | nothing        | full image  |
+   | hybrid | 30.3 s  | preview (PSNR 20 dB) | preview  | full image  |
+
+   Hybrid buys ~4 dB of "still shows something" for +48 % airtime. Tiles do not help on
+   this channel (the same all-or-nothing loss hits every tile), only on bursty channels
+   and late joining. Open decision: keep hybrid as the default mode?
 8. **M8:** protocol spec frozen -> port to a C/C++/Rust core -> Android.
 
 We add each feature separately and keep a working encode/decode at every step.

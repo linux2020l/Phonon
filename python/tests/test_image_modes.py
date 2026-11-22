@@ -1,0 +1,78 @@
+"""M7: image modes (whole / tiles / hybrid), composition of partial receptions."""
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from imgsound import channel, image_codec, pipeline
+from imgsound.image_codec import LAYOUT_IMAGE, LAYOUT_PREVIEW, Layout
+
+
+def make_picture(w=320, h=240) -> Image.Image:
+    x = np.linspace(0, 255, w)[None, :]
+    y = np.linspace(0, 255, h)[:, None]
+    rgb = np.stack([x + 0 * y, y + 0 * x, 255 - (x + y) / 2], axis=-1).astype(np.uint8)
+    return Image.fromarray(rgb)
+
+
+PIC = make_picture()
+
+
+def test_tile_boxes_cover_the_picture_exactly():
+    lay = Layout(LAYOUT_IMAGE, 321, 239, 3, 2)
+    boxes = lay.tile_boxes()
+    assert len(boxes) == 6
+    assert sum((r - l) * (b - t) for l, t, r, b in boxes) == 321 * 239
+    assert boxes[0][:2] == (0, 0) and boxes[-1][2:] == (321, 239)
+
+
+@pytest.mark.parametrize("mode, n_objects", [("whole", 1), ("tiles", 4), ("hybrid", 2)])
+def test_encode_and_compose_complete(mode, n_objects):
+    layout, objs = image_codec.encode_layers(PIC, mode)
+    assert len(objs) == layout.n_objects == n_objects
+    pic = image_codec.compose(layout, dict(enumerate(objs)))
+    assert pic.complete and pic.coverage == 1.0
+    assert image_codec.psnr(PIC, pic.image) > 30
+
+
+def test_hybrid_without_picture_shows_the_preview():
+    layout, objs = image_codec.encode_layers(PIC, "hybrid")
+    pic = image_codec.compose(layout, {0: objs[0], 1: None})
+    assert pic is not None and pic.has_preview and pic.coverage == 0 and not pic.complete
+    assert pic.image.size == PIC.size
+    assert image_codec.psnr(PIC, pic.image) > 20      # blurry, but clearly the picture
+
+
+def test_tiles_with_one_missing():
+    layout, objs = image_codec.encode_layers(PIC, "tiles", grid=(2, 2))
+    received = dict(enumerate(objs))
+    received[3] = None
+    pic = image_codec.compose(layout, received)
+    assert pic.coverage == pytest.approx(0.75, abs=0.01) and not pic.complete
+
+
+def test_nothing_usable():
+    layout, _ = image_codec.encode_layers(PIC, "tiles")
+    assert image_codec.compose(layout, {}) is None
+
+
+@pytest.mark.parametrize("mode", ["whole", "tiles", "hybrid"])
+def test_pipeline_roundtrip_and_layout_in_header(mode):
+    params = pipeline.ProtocolParams(modem="narrow-qpsk")
+    layout, objs = image_codec.encode_layers(PIC, mode)
+    r = pipeline.receive(pipeline.transmit_objects(objs, layout, params=params))
+    assert r.layout == layout
+    assert r.ok and [r.objects[i] for i in range(len(objs))] == objs
+
+
+def test_preview_survives_what_the_picture_does_not():
+    """The receiver hears only the first 55 % of a hybrid transmission: too few
+    packets for the picture, but the (spread, strongly protected) preview is there."""
+    params = pipeline.ProtocolParams(modem="narrow-qpsk")
+    layout, objs = image_codec.encode_layers(PIC, "hybrid")
+    tx = pipeline.transmit_objects(objs, layout, params=params)
+    rx = channel.add_noise(tx[: int(0.55 * len(tx))], 15, 48000, np.random.default_rng(1))
+    r = pipeline.receive(rx)
+    assert r.objects[0] == objs[0] and r.objects[1] is None
+    pic = image_codec.compose(r.layout, r.objects)
+    assert pic.has_preview and not pic.complete

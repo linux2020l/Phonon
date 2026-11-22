@@ -23,12 +23,13 @@ def segment_bounds(params, payload_len):
 
 
 def test_header_roundtrip_and_protection():
-    h = header.Header("narrow-qpsk", 32, 4, 3, 1234, 0xBEEF)
+    from imgsound.image_codec import Layout
+    h = header.Header("narrow-qpsk", "rs", 32, 4, 3, 1234, 0xBEEF, Layout(2, 320, 240, 2, 3))
     coded = header.encode(h)
-    assert len(coded) == header.CODED_SIZE == 27
+    assert len(coded) == header.CODED_SIZE == 34
     assert header.decode(coded) == h
     bad = bytearray(coded)
-    for i in (0, 5, 9, 13, 17, 20, 24, 26):          # 8 bad bytes = RS limit
+    for i in (0, 5, 9, 13, 17, 20, 24, 33):          # 8 bad bytes = RS limit
         bad[i] ^= 0x5A
     assert header.decode(bytes(bad)) == h
     bad[2] ^= 0x01                                    # 9th: must fail, not lie

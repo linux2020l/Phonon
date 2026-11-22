@@ -1,24 +1,29 @@
-"""Glue between the layers: image bytes <-> complete audio signal.
+"""Glue between the layers: image objects <-> complete audio signal.
 
 TX chain:
-    payload -> K source symbols -> fountain: K source + R repair symbols
-            -> packets (header + CRC) -> Reed-Solomon codewords
+    objects (image_codec) -> per object: K source + R repair fountain symbols
+            -> packets (header + CRC) -> FEC codewords (Reed-Solomon)
             -> blocks of D interleaved codewords -> modem -> audio
+
+A transmission carries one or more objects (M7): the whole picture, tiles, or a
+preview plus the picture. Each object has its own fountain code and its own
+amount of repair symbols, so important objects (the preview) can be protected
+more strongly than the rest (unequal error protection). The packets of all
+objects are spread evenly over the whole transmission, so a fade or a late
+start hits every object a little rather than one object completely.
 
 Transmitted signal (M6): a sequence of SEGMENTS, each ~SYNC_INTERVAL_S long:
 
     | lead | preamble | gap | header | gap | block .. block | preamble | gap | header | ... | tail |
-      0.3 s   0.4 s          0.43 s          (n blocks)                                       0.3 s
 
 Every segment starts with the preamble (timing + frequency offset) and a
 header (4-FSK, Reed-Solomon protected) that names the modem, FEC settings,
-the number of blocks in the segment and the image ID. Consequences:
+the number of blocks in the segment, the image ID and the picture layout.
+Consequences:
   * the receiver needs no settings (automatic mode detection);
-  * a destroyed preamble or header costs one segment, not the whole image;
-  * a receiver can join in the middle of a transmission: the fountain code
-    accepts ANY ~K packets, from whichever segments arrive.
-
-R = ceil(K * repair_fraction), rounded up to whole interleaver blocks.
+  * a destroyed preamble or header costs at most one segment;
+  * a receiver can join in the middle of a transmission: the fountain codes
+    accept ANY ~K packets, from whichever segments arrive.
 """
 
 from dataclasses import dataclass, field
@@ -26,6 +31,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import fec, fountain, header, packets, sync
+from .image_codec import LAYOUT_PREVIEW, Layout
 from .modem import Modem, get_modem
 
 LEAD_SILENCE_S = 0.3
@@ -33,7 +39,7 @@ GAP_S = 0.02
 TAIL_SILENCE_S = 0.3
 
 # Target time between two preambles. Shorter = less lost per destroyed sync and
-# quicker joining, longer = less overhead (preamble + header = ~0.87 s each).
+# quicker joining, longer = less overhead (preamble + header = ~1 s each).
 SYNC_INTERVAL_S = 10.0
 
 # Output level. 0.5 = -6 dBFS of headroom, so the signal is not clipped by
@@ -53,6 +59,24 @@ ERASURE_THRESHOLD = 0.4
 # wild estimate from a bad block; the next block picks up the rest.
 MAX_TIMING_STEP = 48
 
+# Hybrid mode: the preview gets at least this many repair symbols and at least
+# PREVIEW_REPAIR_FRACTION x K. It is small (2-3 symbols), so this is cheap, and
+# with m extra symbols the fountain decode fails with probability < 2^-m.
+PREVIEW_REPAIR_FRACTION = 1.0
+PREVIEW_MIN_REPAIR = 3
+
+# Hybrid mode: the preview is sent in its own segments with the next more
+# robust modem. Extra repair symbols alone do not help on a channel where
+# packets are lost all-or-nothing (below the threshold nearly every packet is
+# lost); a more robust modulation lowers the threshold for the preview itself.
+MORE_ROBUST = {
+    "narrow-16qam": "narrow-qpsk", "narrow-qpsk": "narrow-bpsk", "narrow-bpsk": "fsk4",
+    "acoustic-16qam": "acoustic-qpsk", "acoustic-qpsk": "acoustic-bpsk",
+    "acoustic-bpsk": "fsk4",
+    "wide-16qam": "wide-qpsk", "wide-qpsk": "wide-bpsk", "wide-bpsk": "narrow-bpsk",
+    "fsk4": "fsk4",
+}
+
 
 @dataclass(frozen=True)
 class ProtocolParams:
@@ -62,6 +86,8 @@ class ProtocolParams:
     use_erasures: bool = True     # receiver only: mark weak bytes as RS erasures
     repair_fraction: float = 0.2  # transmitter only: fountain repair symbols, x K
     fm_emphasis_comp: bool = False  # transmitter only: pre-tilt for an FM radio's pre-emphasis
+    fec: str = "rs"               # "rs" (Reed-Solomon)
+    robust_preview: bool = True   # transmitter only: hybrid preview in its own, more robust segments
 
     @property
     def m(self) -> Modem:
@@ -93,11 +119,8 @@ class ProtocolParams:
         return max(1, min(255, round(SYNC_INTERVAL_S * self.sample_rate / self.block_samples)))
 
     def n_symbols_sent(self, payload_len: int) -> int:
-        """K source + repair symbols, rounded up to whole interleaver blocks."""
-        k = packets.n_source(payload_len, self.packet_size)
-        n = k + int(np.ceil(k * self.repair_fraction))
-        d = self.interleave_depth
-        return -(-n // d) * d
+        """Single object: K source + repair symbols, rounded up to whole blocks."""
+        return len(schedule([payload_len], [self.repair_fraction], self))
 
     def n_blocks(self, payload_len: int) -> int:
         return self.n_symbols_sent(payload_len) // self.interleave_depth
@@ -108,17 +131,23 @@ class ProtocolParams:
         repair = f", +{self.repair_fraction:.0%} repair" if self.repair_fraction else ""
         return f"{self.modem}, {fec_name}, D={self.interleave_depth}{erasures}{repair}"
 
-    def airtime_s(self, payload_len: int) -> float:
-        """Duration of the whole transmission for an image of payload_len bytes."""
-        n_blocks = self.n_blocks(payload_len)
+    def airtime_for_blocks(self, n_blocks: int) -> float:
         n_segments = -(-n_blocks // self.blocks_per_segment)
         sr = self.sample_rate
-        sync_s = sync.PREAMBLE_SECONDS + 2 * GAP_S + header.n_samples() / sr
-        return (LEAD_SILENCE_S + TAIL_SILENCE_S + n_segments * sync_s
+        return (LEAD_SILENCE_S + TAIL_SILENCE_S + n_segments * _sync_samples(sr) / sr
                 + n_blocks * self.block_samples / sr)
+
+    def airtime_s(self, payload_len: int) -> float:
+        """Duration of the whole transmission for a single object of payload_len bytes."""
+        return self.airtime_for_blocks(self.n_blocks(payload_len))
 
 
 DEFAULT_PARAMS = ProtocolParams()
+
+
+def _sync_samples(sr: int) -> int:
+    """Length of the preamble + gap + header + gap at the start of every segment."""
+    return int(round(sync.PREAMBLE_SECONDS * sr)) + 2 * int(GAP_S * sr) + header.n_samples()
 
 
 class ReceiveError(Exception):
@@ -135,22 +164,25 @@ class ReceiveError(Exception):
 
 @dataclass
 class ReceiveResult:
-    payload: bytes | None       # None if the image could not be fully recovered
+    payload: bytes | None       # single-object transmissions: the object, if complete
+    objects: dict               # obj -> bytes (complete) or None, for every object
+    layout: Layout              # how the objects form the picture (from the headers)
     codec: int
     image_id: int
-    payload_len: int
+    payload_len: int            # size of object 0
     modem: str                  # detected from the headers
+    fec: str
     rs_parity: int
     interleave_depth: int
-    k: int                      # source symbols needed
-    symbols_received: int       # distinct valid packets (source + repair)
-    source_missing: list[int]   # source symbols that could not be recovered
+    k: int                      # source symbols needed, all objects
+    symbols_received: int       # distinct valid packets, all objects
+    source_missing: list[int]   # object 0: source symbols that could not be recovered
     codewords_total: int        # codewords the receiver tried to decode
     codewords_failed: int       # ... of which could not be decoded / failed CRC
     bytes_corrected: int        # total bytes fixed by Reed-Solomon
     syncs_found: int            # preambles found
     headers_ok: int             # ... whose header decoded
-    preamble_start_s: float     # first usable preamble
+    preamble_start_s: float     # anchor preamble
     preamble_score: float
     freq_offset_hz: float
     timing_drift: float         # samples drifted within the longest segment (clock error)
@@ -158,31 +190,72 @@ class ReceiveResult:
 
     @property
     def ok(self) -> bool:
-        return self.payload is not None
+        """Everything arrived (all objects complete)."""
+        return all(v is not None for v in self.objects.values())
+
+    @property
+    def objects_complete(self) -> int:
+        return sum(v is not None for v in self.objects.values())
 
 
 # --- transmitter ------------------------------------------------------------
 
-def build_blocks(
-    payload: bytes,
-    codec: int = packets.CODEC_WEBP,
-    params: ProtocolParams = DEFAULT_PARAMS,
-) -> list[bytes]:
-    """The interleaved blocks of codewords that go into the modem, in order."""
-    source = fountain.split_source(payload, params.symbol_size)
-    image_id = packets.make_image_id(payload)
-    n = params.n_symbols_sent(len(payload))
-    if n - 1 > packets.MAX_ESI:
-        raise ValueError(f"Image too large: {n} symbols > {packets.MAX_ESI + 1}")
+def schedule(sizes: list[int], repairs: list[float], params: ProtocolParams) -> list[tuple[int, int]]:
+    """Order of (object, esi) packets on air.
 
+    Object o sends K_o source symbols then ceil(K_o * repair_o) repair symbols.
+    All objects' packets are spread evenly over the transmission (packet i of
+    an object with n packets sits at position (i + 0.5) / n), so a fade or a
+    late start costs every object a little. The total is rounded up to whole
+    interleaver blocks with extra repair symbols of the largest object.
+    """
+    entries = []
+    counts = []
+    for o, (size, r) in enumerate(zip(sizes, repairs)):
+        k = packets.n_source(size, params.packet_size)
+        n = k + int(np.ceil(k * r))
+        counts.append(n)
+        entries += [((i + 0.5) / n, o, i) for i in range(n)]
+    entries.sort()
+    order = [(o, esi) for _, o, esi in entries]
+    d = params.interleave_depth
+    big = int(np.argmax(sizes))
+    while len(order) % d:
+        order.append((big, counts[big]))
+        counts[big] += 1
+    if max(counts) - 1 > packets.MAX_ESI:
+        raise ValueError("Object too large for 16-bit symbol IDs")
+    return order
+
+
+def object_repairs(layout: Layout, sizes: list[int], params: ProtocolParams) -> list[float]:
+    """Repair fraction per object: the preview (hybrid) gets extra protection."""
+    repairs = [params.repair_fraction] * len(sizes)
+    if layout.mode == LAYOUT_PREVIEW:
+        k = packets.n_source(sizes[0], params.packet_size)
+        repairs[0] = max(PREVIEW_REPAIR_FRACTION, PREVIEW_MIN_REPAIR / k, params.repair_fraction)
+    return repairs
+
+
+def build_blocks_objects(objects: list[bytes], repairs: list[float],
+                         codec: int, params: ProtocolParams, image_id: int) -> list[bytes]:
+    """The interleaved blocks of codewords that go into the modem, in order."""
+    sources = [fountain.split_source(o, params.symbol_size) for o in objects]
     codewords = [
-        fec.encode(packets.build_packet(codec, image_id, len(payload), esi,
-                                        fountain.encode_symbol(source, image_id, esi)),
+        fec.encode(packets.build_packet(codec, image_id, o, len(objects[o]), esi,
+                                        fountain.encode_symbol(sources[o], image_id, esi)),
                    params.rs_parity)
-        for esi in range(n)
+        for o, esi in schedule([len(o) for o in objects], repairs, params)
     ]
     d = params.interleave_depth
-    return [fec.interleave(codewords[i : i + d]) for i in range(0, n, d)]
+    return [fec.interleave(codewords[i : i + d]) for i in range(0, len(codewords), d)]
+
+
+def build_blocks(payload: bytes, codec: int = packets.CODEC_WEBP,
+                 params: ProtocolParams = DEFAULT_PARAMS) -> list[bytes]:
+    """Single object (raw payload): the blocks that go into the modem."""
+    return build_blocks_objects([payload], [params.repair_fraction], codec, params,
+                                packets.make_image_id(payload))
 
 
 def build_stream(payload: bytes, codec: int = packets.CODEC_WEBP,
@@ -191,30 +264,88 @@ def build_stream(payload: bytes, codec: int = packets.CODEC_WEBP,
     return b"".join(build_blocks(payload, codec, params))
 
 
-def transmit(
-    payload: bytes,
-    codec: int = packets.CODEC_WEBP,
-    params: ProtocolParams = DEFAULT_PARAMS,
-) -> np.ndarray:
-    """Build the complete audio signal for one image payload."""
-    sr = params.sample_rate
-    blocks = build_blocks(payload, codec, params)
-    image_id = packets.make_image_id(payload)
-    gap = np.zeros(int(GAP_S * sr))
-    per_seg = params.blocks_per_segment
+def _parts(objects: list[bytes], layout: Layout, params: ProtocolParams):
+    """Split a transmission into parts sent with different settings.
 
-    parts = [np.zeros(int(LEAD_SILENCE_S * sr))]
-    for first in range(0, len(blocks), per_seg):
-        seg_blocks = blocks[first : first + per_seg]
-        h = header.Header(params.modem, params.rs_parity, params.interleave_depth,
-                          len(seg_blocks), first, image_id)
-        parts += [sync.make_preamble(sr), gap, header.modulate(h), gap,
-                  params.m.modulate_blocks(seg_blocks)]
-    parts.append(np.zeros(int(TAIL_SILENCE_S * sr)))
-    signal = np.concatenate(parts)
+    Normally one part. Hybrid with robust_preview: part 1 = the preview alone,
+    with the next more robust modem; part 2 = the rest. Returns a list of
+    (params, object numbers, repair fractions).
+    """
+    sizes = [len(o) for o in objects]
+    repairs = object_repairs(layout, sizes, params)
+    robust = MORE_ROBUST.get(params.modem, params.modem)
+    if layout.mode == LAYOUT_PREVIEW and params.robust_preview and robust != params.modem:
+        # Depth 1: the preview is only a few packets; rounding them up to blocks
+        # of 4 slow codewords would double its airtime.
+        preview_params = ProtocolParams(robust, params.rs_parity, 1,
+                                        params.use_erasures, params.repair_fraction, fec=params.fec)
+        rest = list(range(1, len(objects)))
+        return [(preview_params, [0], [repairs[0]]),
+                (params, rest, [repairs[o] for o in rest])]
+    return [(params, list(range(len(objects))), repairs)]
+
+
+def transmit_objects(objects: list[bytes], layout: Layout, codec: int = packets.CODEC_WEBP,
+                     params: ProtocolParams = DEFAULT_PARAMS) -> np.ndarray:
+    """Build the complete audio signal for a picture made of objects (M7)."""
+    sr = params.sample_rate
+    image_id = packets.make_image_id(*objects)
+    gap = np.zeros(int(GAP_S * sr))
+
+    out = [np.zeros(int(LEAD_SILENCE_S * sr))]
+    block_index = 0  # blocks are numbered across all parts
+    for part_params, objs, repairs in _parts(objects, layout, params):
+        # Objects keep their global numbers: build the part's blocks with the
+        # other objects' slots empty, so packets carry the right object number.
+        part_objects = [objects[o] if o in objs else b"" for o in range(max(objs) + 1)]
+        part_repairs = [repairs[objs.index(o)] if o in objs else 0.0
+                        for o in range(max(objs) + 1)]
+        blocks = _build_part_blocks(part_objects, objs, part_repairs, codec, part_params, image_id)
+        per_seg = part_params.blocks_per_segment
+        for first in range(0, len(blocks), per_seg):
+            seg_blocks = blocks[first : first + per_seg]
+            h = header.Header(part_params.modem, part_params.fec, part_params.rs_parity,
+                              part_params.interleave_depth, len(seg_blocks),
+                              block_index + first, image_id, layout)
+            out += [sync.make_preamble(sr), gap, header.modulate(h), gap,
+                    part_params.m.modulate_blocks(seg_blocks)]
+        block_index += len(blocks)
+    out.append(np.zeros(int(TAIL_SILENCE_S * sr)))
+    signal = np.concatenate(out)
     if params.fm_emphasis_comp:
         signal = _fm_emphasis_compensation(signal, sr)
     return AMPLITUDE * signal
+
+
+def _build_part_blocks(objects: list[bytes], include: list[int], repairs: list[float],
+                       codec: int, params: ProtocolParams, image_id: int) -> list[bytes]:
+    """Blocks for the objects in `include` only (object numbers stay global)."""
+    sources = {o: fountain.split_source(objects[o], params.symbol_size) for o in include}
+    sizes = [len(objects[o]) for o in include]
+    order = schedule(sizes, [repairs[o] for o in include], params)
+    codewords = [
+        fec.encode(packets.build_packet(codec, image_id, include[i], len(objects[include[i]]),
+                                        esi, fountain.encode_symbol(sources[include[i]],
+                                                                    image_id, esi)),
+                   params.rs_parity)
+        for i, esi in order
+    ]
+    d = params.interleave_depth
+    return [fec.interleave(codewords[i : i + d]) for i in range(0, len(codewords), d)]
+
+
+def transmit(payload: bytes, codec: int = packets.CODEC_WEBP,
+             params: ProtocolParams = DEFAULT_PARAMS) -> np.ndarray:
+    """Single opaque payload (raw layout): used by tests and measurements."""
+    return transmit_objects([payload], Layout(), codec, params)
+
+
+def airtime_objects(objects: list[bytes], layout: Layout, params: ProtocolParams) -> float:
+    total = LEAD_SILENCE_S + TAIL_SILENCE_S
+    for p, objs, repairs in _parts(objects, layout, params):
+        n_blocks = len(schedule([len(objects[o]) for o in objs], repairs, p)) // p.interleave_depth
+        total += p.airtime_for_blocks(n_blocks) - LEAD_SILENCE_S - TAIL_SILENCE_S
+    return total
 
 
 FM_EMPHASIS_TAU_S = 750e-6  # NBFM pre-emphasis time constant (6 dB/octave above ~212 Hz)
@@ -252,36 +383,44 @@ def find_data_start(samples: np.ndarray, params: ProtocolParams = DEFAULT_PARAMS
     return s.start + int(round(sync.PREAMBLE_SECONDS * sr)) + int(GAP_S * sr), s
 
 
-class _ImageState:
-    """Everything the receiver has collected for one image."""
+class _ObjectState:
+    """Everything the receiver has collected for one object."""
 
     def __init__(self, first: packets.Packet, params: ProtocolParams):
         self.first = first
-        self.params = params
-        k = packets.n_source(first.payload_len, params.packet_size)
+        k = packets.n_source(first.obj_len, params.packet_size)
         self.decoder = fountain.Decoder(k, params.symbol_size, first.image_id)
         self.solved = None  # (source, known) once solved
 
+    def try_solve(self) -> bool:
+        if len(self.decoder.symbols) >= self.decoder.k:
+            self.solved = self.decoder.solve()
+        return self.solved is not None and bool(self.solved[1].all())
 
-def _sync_samples(sr: int) -> int:
-    """Length of the preamble + gap + header + gap at the start of every segment."""
-    return int(round(sync.PREAMBLE_SECONDS * sr)) + 2 * int(GAP_S * sr) + header.n_samples()
+    def data(self) -> bytes | None:
+        if self.solved is None or not self.solved[1].all():
+            return None
+        return self.solved[0].tobytes()[: self.first.obj_len]
 
 
 def receive(samples: np.ndarray, params: ProtocolParams | None = None) -> ReceiveResult:
-    """Find the transmission in a recording and recover the image.
+    """Find the transmission in a recording and recover the picture's objects.
 
     No settings are needed: each segment's header names the modem and FEC.
     `params` is only used for receiver options (use_erasures).
 
-    How segments are located: segments follow each other without gaps and all
-    have the same length (except the last), which follows from the header. So
-    ONE good header fixes the layout of the whole transmission. Segment j
-    (counted from that "anchor") starts near anchor + j * segment_length; where
-    a preamble was found its exact position is used, elsewhere the position is
-    interpolated from the preambles found (they also absorb the clock drift).
-    This recovers segments whose preamble was destroyed, and the part of the
-    transmission before the first preamble the receiver heard (late joining).
+    How segments are located: within one PART of a transmission (all segments
+    with the same settings), segments follow each other without gaps and have
+    the same length (except the last), which follows from the header. So ONE
+    good header fixes the layout of the whole part. Segment j (counted from
+    that "anchor") starts near anchor + j * segment_length; where a preamble was
+    found its exact position is used, elsewhere the position is interpolated
+    from the preambles found (they also absorb the clock drift). This recovers
+    segments whose preamble was destroyed, and the part of the transmission
+    before the first preamble the receiver heard (late joining).
+
+    A transmission has one part, or two in hybrid mode (the preview with a more
+    robust modem, then the picture). Parts are handled one after the other.
     """
     use_erasures = params.use_erasures if params is not None else True
     sr = get_modem(header.HEADER_MODEM).sample_rate
@@ -292,27 +431,116 @@ def receive(samples: np.ndarray, params: ProtocolParams | None = None) -> Receiv
     pre_gap = int(round(sync.PREAMBLE_SECONDS * sr)) + int(GAP_S * sr)
     headers = [header.demodulate(samples, s.start + pre_gap, s.freq_offset_hz) for s in syncs]
     headers_ok = sum(h is not None for h, _ in headers)
-    anchor_i = next((i for i, (h, _) in enumerate(headers) if h is not None), None)
-    if anchor_i is None:
+    good = [i for i, (h, _) in enumerate(headers) if h is not None]
+    if not good:
         raise ReceiveError(f"{len(syncs)} preambles found, but no header could be decoded")
 
+    # The transmission (image) of the first good header; its parts in time order.
+    image_id = headers[good[0]][0].image_id
+    layout = headers[good[0]][0].layout
+
+    def key(h):
+        return (h.modem, h.fec, h.rs_parity, h.depth)
+
+    parts: dict[tuple, list[int]] = {}
+    for i in good:
+        if headers[i][0].image_id == image_id:
+            parts.setdefault(key(headers[i][0]), []).append(i)
+    part_list = sorted(parts.values(), key=lambda idx: syncs[idx[0]].start)
+
+    st = _RxState()
+    first_part_params = None
+    for p_i, idx in enumerate(part_list):
+        # Time window of this part: after the previous part's last preamble,
+        # before the next part's first one.
+        t_from = syncs[part_list[p_i - 1][-1]].start + 1 if p_i > 0 else -np.inf
+        t_to = syncs[part_list[p_i + 1][0]].start if p_i + 1 < len(part_list) else len(samples)
+        p = _receive_part(samples, sr, syncs, headers, idx, t_from, t_to, use_erasures,
+                          layout, st)
+        first_part_params = first_part_params or p
+        if st.all_complete(layout):
+            break
+
+    if not st.objects:
+        raise ReceiveError(f"No valid packet in {st.total} codewords "
+                           f"({len(syncs)} preambles, {headers_ok} headers)", st.raw_blocks)
+
+    for o in st.objects.values():
+        if o.solved is None or not o.solved[1].all():
+            o.solved = o.decoder.solve()
+    results = {o: (st.objects[o].data() if o in st.objects else None)
+               for o in range(layout.n_objects)}
+    obj0 = st.objects.get(0)
+    first = next(iter(st.objects.values())).first
+    main_params = st.main_params or first_part_params
+    anchor = syncs[good[0]]
+    return ReceiveResult(
+        payload=results.get(0) if layout.n_objects == 1 else None,
+        objects=results,
+        layout=layout,
+        codec=first.codec,
+        image_id=image_id,
+        payload_len=obj0.first.obj_len if obj0 else 0,
+        modem=main_params.modem,
+        fec=main_params.fec,
+        rs_parity=main_params.rs_parity,
+        interleave_depth=main_params.interleave_depth,
+        k=sum(o.decoder.k for o in st.objects.values()),
+        symbols_received=sum(len(o.decoder.symbols) for o in st.objects.values()),
+        source_missing=([int(i) for i in np.flatnonzero(~obj0.solved[1])] if obj0 else []),
+        codewords_total=st.total,
+        codewords_failed=st.failed,
+        bytes_corrected=st.corrected,
+        syncs_found=len(syncs),
+        headers_ok=headers_ok,
+        preamble_start_s=anchor.start / sr,
+        preamble_score=anchor.score,
+        freq_offset_hz=anchor.freq_offset_hz,
+        timing_drift=st.max_drift,
+        raw_blocks=st.raw_blocks,
+    )
+
+
+class _RxState:
+    """What the receiver has collected so far, over all parts and segments."""
+
+    def __init__(self):
+        self.objects: dict[int, _ObjectState] = {}
+        self.raw_blocks: dict[int, bytes] = {}
+        self.total = self.failed = self.corrected = 0
+        self.max_drift = 0.0
+        self.main_params: ProtocolParams | None = None  # part that carries object 1 (or 0)
+
+    def all_complete(self, layout: Layout) -> bool:
+        return (len(self.objects) == layout.n_objects
+                and all(o.try_solve() for o in self.objects.values()))
+
+
+def _receive_part(samples, sr, syncs, headers, idx, t_from, t_to, use_erasures,
+                  layout: Layout, st: _RxState) -> ProtocolParams:
+    """Decode every segment of one part (see receive()). Returns the part's settings."""
+    anchor_i = idx[0]
     anchor_sync, (anchor_h, _) = syncs[anchor_i], headers[anchor_i]
-    tx_params = ProtocolParams(anchor_h.modem, anchor_h.rs_parity, anchor_h.depth, use_erasures)
-    bps = tx_params.blocks_per_segment
-    block_samples = tx_params.block_samples
+    part_params = ProtocolParams(anchor_h.modem, anchor_h.rs_parity, anchor_h.depth,
+                                 use_erasures, fec=anchor_h.fec)
+    bps = part_params.blocks_per_segment
+    block_samples = part_params.block_samples
     seg_len = _sync_samples(sr) + bps * block_samples
 
-    # Segment index of every preamble found, relative to the anchor; then a
-    # straight-line fit start(j) = a + b*j (b absorbs the clock error).
-    # A preamble must have a good header or sit on the anchor's grid (within
-    # the drift that 200 ppm of clock error could cause); anything else is a
-    # false detection and would bend the fit.
+    # Segment index of every preamble in this part's time window, relative to
+    # the anchor; then a straight-line fit start(j) = a + b*j (b absorbs the
+    # clock error). A preamble must have this part's header, or no header and
+    # sit on the anchor's grid (within the drift of 200 ppm); anything else is
+    # a false detection or belongs to another part.
+    in_part = set(idx)
     found: dict[int, int] = {}
     for i, s in enumerate(syncs):
+        if not (t_from <= s.start < t_to):
+            continue
         offset = s.start - anchor_sync.start
         j = int(round(offset / seg_len))
         on_grid = abs(offset - j * seg_len) <= max(200, 200e-6 * abs(offset))
-        if headers[i][0] is None and not on_grid:
+        if i not in in_part and not (headers[i][0] is None and on_grid):
             continue
         if j not in found or s.score > syncs[found[j]].score:
             found[j] = i
@@ -323,16 +551,11 @@ def receive(samples: np.ndarray, params: ProtocolParams | None = None) -> Receiv
     else:
         a, b = starts[0] - js[0] * seg_len, float(seg_len)
 
-    # Which segments to try: every one from the start of the recording up to
-    # one past the last preamble found (in case the last preamble was lost).
-    j_first = int(np.floor(-a / b))
-    j_last = int(js.max()) + 1
+    # Segments to try: inside the time window, up to one past the last preamble
+    # found (in case the last preamble was lost).
+    j_first = int(np.floor((max(t_from, -seg_len) - a) / b))
+    j_last = min(int(js.max()) + 1, int(np.floor((t_to - a) / b)))
     order = sorted(range(j_first, j_last + 1), key=lambda j: (j not in found, abs(j)))
-
-    images: dict[int, _ImageState] = {}
-    raw_blocks: dict[int, bytes] = {}
-    total = failed = corrected = 0
-    max_drift = 0.0
 
     for j in order:  # segments with a preamble first, then the inferred ones
         if j in found:
@@ -342,95 +565,69 @@ def receive(samples: np.ndarray, params: ProtocolParams | None = None) -> Receiv
         else:
             h, h_timing = None, 0.0
             seg_start, df = int(round(a + b * j)), anchor_sync.freq_offset_hz
-        if h is not None:
-            seg_params = ProtocolParams(h.modem, h.rs_parity, h.depth, use_erasures)
+        if seg_start < t_from or seg_start >= t_to:
+            continue
+        if h is not None and key_of(h) == key_of(anchor_h):
+            seg_params = part_params
             n_blocks, first_block = h.n_blocks, h.first_block
         else:  # header lost or never heard: the layout is known from the anchor
-            seg_params = tx_params
+            seg_params = part_params
             n_blocks, first_block = bps, anchor_h.first_block + j * bps
         if first_block < 0:
             continue
-
-        start = seg_start + _sync_samples(sr)
-        start += int(round(np.clip(h_timing, -MAX_TIMING_STEP, MAX_TIMING_STEP)))
-        drift = 0.0
-        for blk in range(n_blocks):
-            if start < 0:
-                start += block_samples  # this block began before the recording did
-                continue
-            if start + block_samples > len(samples):
-                break
-            try:
-                d = seg_params.m.demodulate_block(samples, start, seg_params.block_bytes, df)
-            except ValueError:
-                break
-            raw_blocks[first_block + blk] = d.data
-            codewords = fec.deinterleave(d.data, seg_params.interleave_depth)
-            qualities = fec.deinterleave_values(d.quality, seg_params.interleave_depth)
-
-            block_ok = 0
-            for cw, q in zip(codewords, qualities):
-                total += 1
-                erasures = np.flatnonzero(q < ERASURE_THRESHOLD) if use_erasures else None
-                message, n_fixed = fec.decode(cw, seg_params.rs_parity, erasures)
-                pkt = packets.parse_packet(message) if message is not None else None
-                if pkt is None:
-                    failed += 1
-                    continue
-                block_ok += 1
-                corrected += n_fixed
-                state = images.get(pkt.image_id)
-                if state is None:
-                    state = images[pkt.image_id] = _ImageState(pkt, seg_params)
-                state.decoder.add(pkt.esi, pkt.data)
-
-            # Clock tracking within the segment (see M5); only from decoded blocks.
-            step = 0
-            if block_ok:
-                step = int(round(np.clip(d.timing_offset, -MAX_TIMING_STEP, MAX_TIMING_STEP)))
-            drift += step
-            start += block_samples + step
-        max_drift = max(max_drift, abs(drift))
-
-        # Stop as soon as an image is complete.
-        done = False
-        for state in images.values():
-            if len(state.decoder.symbols) >= state.decoder.k:
-                state.solved = state.decoder.solve()
-                done = done or state.solved[1].all()
-        if done:
+        _decode_segment(samples, seg_start + _sync_samples(sr) + int(round(
+            np.clip(h_timing, -MAX_TIMING_STEP, MAX_TIMING_STEP))), n_blocks, first_block,
+            df, seg_params, anchor_h.image_id, st)
+        if st.all_complete(layout):
             break
+    return part_params
 
-    first_sync = anchor_sync
-    if not images:
-        raise ReceiveError(f"No valid packet in {total} codewords "
-                           f"({len(syncs)} preambles, {headers_ok} headers)", raw_blocks)
 
-    # The image with the most progress (normally the only one).
-    state = max(images.values(), key=lambda st: len(st.decoder.symbols))
-    if state.solved is None or not state.solved[1].all():
-        state.solved = state.decoder.solve()
-    source, known = state.solved
-    p, first = state.params, state.first
-    return ReceiveResult(
-        payload=source.tobytes()[: first.payload_len] if known.all() else None,
-        codec=first.codec,
-        image_id=first.image_id,
-        payload_len=first.payload_len,
-        modem=p.modem,
-        rs_parity=p.rs_parity,
-        interleave_depth=p.interleave_depth,
-        k=state.decoder.k,
-        symbols_received=len(state.decoder.symbols),
-        source_missing=[int(i) for i in np.flatnonzero(~known)],
-        codewords_total=total,
-        codewords_failed=failed,
-        bytes_corrected=corrected,
-        syncs_found=len(syncs),
-        headers_ok=headers_ok,
-        preamble_start_s=first_sync.start / sr,
-        preamble_score=first_sync.score,
-        freq_offset_hz=first_sync.freq_offset_hz,
-        timing_drift=max_drift,
-        raw_blocks=raw_blocks,
-    )
+def key_of(h) -> tuple:
+    return (h.modem, h.fec, h.rs_parity, h.depth)
+
+
+def _decode_segment(samples, start, n_blocks, first_block, df, p: ProtocolParams,
+                    image_id: int, st: _RxState) -> None:
+    """Demodulate and decode the blocks of one segment into the receiver state."""
+    block_samples = p.block_samples
+    drift = 0.0
+    for blk in range(n_blocks):
+        if start < 0:
+            start += block_samples  # this block began before the recording did
+            continue
+        if start + block_samples > len(samples):
+            break
+        try:
+            d = p.m.demodulate_block(samples, start, p.block_bytes, df)
+        except ValueError:
+            break
+        st.raw_blocks[first_block + blk] = d.data
+        codewords = fec.deinterleave(d.data, p.interleave_depth)
+        qualities = fec.deinterleave_values(d.quality, p.interleave_depth)
+
+        block_ok = 0
+        for cw, q in zip(codewords, qualities):
+            st.total += 1
+            erasures = np.flatnonzero(q < ERASURE_THRESHOLD) if p.use_erasures else None
+            message, n_fixed = fec.decode(cw, p.rs_parity, erasures)
+            pkt = packets.parse_packet(message) if message is not None else None
+            if pkt is None or pkt.image_id != image_id:
+                st.failed += 1
+                continue
+            block_ok += 1
+            st.corrected += n_fixed
+            o = st.objects.get(pkt.obj)
+            if o is None:
+                o = st.objects[pkt.obj] = _ObjectState(pkt, p)
+            o.decoder.add(pkt.esi, pkt.data)
+            if pkt.obj == max(st.objects):  # the part with the main picture
+                st.main_params = p
+
+        # Clock tracking within the segment (see M5); only from decoded blocks.
+        step = 0
+        if block_ok:
+            step = int(round(np.clip(d.timing_offset, -MAX_TIMING_STEP, MAX_TIMING_STEP)))
+        drift += step
+        start += block_samples + step
+    st.max_drift = max(st.max_drift, abs(drift))

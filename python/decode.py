@@ -3,14 +3,19 @@
 Usage:
     python decode.py IN.wav OUT_IMAGE [--no-erasures]
 
-No modem / FEC settings are needed: every segment header announces them.
-The recording may start in the middle of a transmission.
+No modem / FEC / image-mode settings are needed: every segment header
+announces them. The recording may start in the middle of a transmission.
 
-If OUT_IMAGE ends in .webp, the received bytes are written as-is (bit-exact).
-Any other extension (.png, .jpg, ...) converts the image to that format.
+The best picture that can be built from what arrived is written:
+  * everything arrived: the full picture;
+  * hybrid mode, not everything: the blurry preview with every tile that did
+    arrive pasted on top;
+  * tiles mode: the tiles that arrived, grey where a tile is missing.
+For a complete single-picture transmission and an OUT_IMAGE ending in .webp,
+the received WebP bytes are written as they are (bit-exact).
 
-Exit codes: 0 = image complete, 1 = not enough packets (no image written),
-            2 = nothing could be received.
+Exit codes: 0 = complete picture, 1 = partial picture written (or nothing
+usable), 2 = nothing could be received.
 
 Example:
     python decode.py ../out/test_card.wav ../out/test_card_rx.png
@@ -26,7 +31,7 @@ from imgsound import audio_io, image_codec, packets, pipeline
 def main() -> int:
     ap = argparse.ArgumentParser(description="WAV -> image (Image Over Sound)")
     ap.add_argument("in_wav", type=Path, help="input WAV file (recording)")
-    ap.add_argument("out_image", type=Path, help="output image (.webp = raw bytes)")
+    ap.add_argument("out_image", type=Path, help="output image (.png, .jpg, .webp)")
     ap.add_argument("--no-erasures", action="store_true",
                     help="do not mark weak bytes as RS erasures (for comparison)")
     args = ap.parse_args()
@@ -43,28 +48,48 @@ def main() -> int:
         print(f"ERROR: {e}")
         return 2
 
+    lay = r.layout
+    mode = {0: "raw", 1: "tiles" if lay.n_tiles > 1 else "whole", 2: "hybrid"}[lay.mode]
     codec = packets.CODEC_NAMES.get(r.codec, f"unknown({r.codec})")
     print(f"Sync:     {r.syncs_found} preambles found, {r.headers_ok} headers decoded; "
-          f"first at {r.preamble_start_s:.3f} s, freq offset {r.freq_offset_hz:+.1f} Hz, "
+          f"freq offset {r.freq_offset_hz:+.1f} Hz, "
           f"clock drift up to {r.timing_drift:.0f} samples per segment")
-    print(f"Mode:     {r.modem}, RS(255,{255 - r.rs_parity}), D={r.interleave_depth} (from headers)")
-    print(f"Image:    ID {r.image_id:04x}, codec {codec}, {r.payload_len} bytes")
+    print(f"Mode:     {r.modem}, {r.fec.upper()} (255,{255 - r.rs_parity}), "
+          f"D={r.interleave_depth} (from headers)")
+    print(f"Image:    ID {r.image_id:04x}, {codec}, {lay.width}x{lay.height}, mode {mode}, "
+          f"grid {lay.cols}x{lay.rows}")
     print(f"FEC:      {r.codewords_total - r.codewords_failed}/{r.codewords_total} codewords OK, "
           f"{r.bytes_corrected} bytes corrected")
-    print(f"Fountain: {r.symbols_received} symbols received, K = {r.k} needed, "
-          f"{r.k - len(r.source_missing)}/{r.k} source symbols recovered")
-
-    if not r.ok:
-        print("RESULT:   incomplete image, nothing written")
-        return 1
+    print(f"Objects:  {r.objects_complete}/{len(r.objects)} complete "
+          f"({r.symbols_received} symbols received, {r.k} needed in total)")
 
     args.out_image.parent.mkdir(parents=True, exist_ok=True)
-    if args.out_image.suffix.lower() == ".webp":
+    if lay.mode == image_codec.LAYOUT_RAW:
+        if not r.ok:
+            print("RESULT:   incomplete payload, nothing written")
+            return 1
         args.out_image.write_bytes(r.payload)
-    else:
-        image_codec.decode_image(r.payload).save(args.out_image)
-    print(f"RESULT:   OK, written {args.out_image}")
-    return 0
+        print(f"RESULT:   OK, raw payload written to {args.out_image}")
+        return 0
+
+    single = lay.mode == image_codec.LAYOUT_IMAGE and lay.n_tiles == 1
+    if r.ok and single and args.out_image.suffix.lower() == ".webp":
+        args.out_image.write_bytes(r.objects[0])  # bit-exact WebP
+        print(f"RESULT:   OK, written {args.out_image}")
+        return 0
+
+    pic = image_codec.compose(lay, r.objects)
+    if pic is None:
+        print("RESULT:   nothing usable arrived, nothing written")
+        return 1
+    pic.image.save(args.out_image)
+    if pic.complete:
+        print(f"RESULT:   OK, written {args.out_image}")
+        return 0
+    what = "preview" + (" + " if pic.coverage else "") if pic.has_preview else ""
+    print(f"RESULT:   PARTIAL, written {args.out_image}: {what}"
+          f"{pic.coverage:.0%} of the picture in full detail")
+    return 1
 
 
 if __name__ == "__main__":
