@@ -1,9 +1,9 @@
 """Glue between the layers: payload bytes <-> complete audio signal.
 
-Transmitted signal layout (M1):
+Transmitted signal layout:
 
-    | lead silence | preamble (chirp) | gap | 4-FSK: header + payload | tail silence |
-       0.3 s          0.2 s             20 ms  depends on size           0.3 s
+    | lead silence | preamble: up+down chirp | gap | 4-FSK: header + payload | tail silence |
+       0.3 s          0.4 s                    20 ms  depends on size           0.3 s
 
 The silences are not strictly needed for WAV files. They imitate a real
 transmission, where the receiver starts recording before the signal arrives
@@ -39,6 +39,7 @@ class ReceiveResult:
     crc_ok: bool
     preamble_start_s: float  # where the preamble was found, seconds from start
     preamble_score: float    # 0..1, how clean the preamble looked
+    freq_offset_hz: float    # estimated frequency shift, corrected in the demodulator
 
 
 def transmit(
@@ -60,28 +61,38 @@ def transmit(
     return AMPLITUDE * np.concatenate(parts)
 
 
+def find_data_start(
+    samples: np.ndarray,
+    params: modem_fsk.FskParams = modem_fsk.FskParams(),
+) -> tuple[int, sync.SyncResult]:
+    """Find the preamble. Returns (data_start in samples, sync result)."""
+    sr = params.sample_rate
+    try:
+        s = sync.find_preamble(samples, sr)
+    except ValueError as e:
+        raise ReceiveError(str(e)) from e
+    if s.score < MIN_PREAMBLE_SCORE:
+        raise ReceiveError(f"No preamble found (best score {s.score:.2f})")
+
+    # The data starts right after the preamble and the gap.
+    data_start = s.start + int(round(sync.PREAMBLE_SECONDS * sr)) + int(GAP_S * sr)
+    return data_start, s
+
+
 def receive(
     samples: np.ndarray,
     params: modem_fsk.FskParams = modem_fsk.FskParams(),
 ) -> ReceiveResult:
     """Find the signal in a recording and recover the payload."""
     sr = params.sample_rate
+    data_start, s = find_data_start(samples, params)
+    df = s.freq_offset_hz
 
     try:
-        start, score = sync.find_preamble(samples, sr)
-    except ValueError as e:
-        raise ReceiveError(str(e)) from e
-    if score < MIN_PREAMBLE_SCORE:
-        raise ReceiveError(f"No preamble found (best score {score:.2f})")
-
-    # The data starts right after the preamble and the gap.
-    data_start = start + len(sync.make_preamble(sr)) + int(GAP_S * sr)
-
-    try:
-        header_bytes = modem_fsk.demodulate(samples[data_start:], framing.HEADER_SIZE, params)
+        header_bytes = modem_fsk.demodulate(samples[data_start:], framing.HEADER_SIZE, params, df)
         header = framing.parse_header(header_bytes)
         payload_start = data_start + params.samples_for_bytes(framing.HEADER_SIZE)
-        payload = modem_fsk.demodulate(samples[payload_start:], header.payload_len, params)
+        payload = modem_fsk.demodulate(samples[payload_start:], header.payload_len, params, df)
     except (ValueError, framing.FrameError) as e:
         raise ReceiveError(str(e)) from e
 
@@ -89,8 +100,9 @@ def receive(
         payload=payload,
         header=header,
         crc_ok=framing.payload_crc_ok(payload, header),
-        preamble_start_s=start / sr,
-        preamble_score=score,
+        preamble_start_s=s.start / sr,
+        preamble_score=s.score,
+        freq_offset_hz=df,
     )
 
 

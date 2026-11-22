@@ -1,0 +1,57 @@
+"""Pass a WAV file through a simulated channel (so you can listen to / decode it).
+
+Usage:
+    python simulate.py IN.wav OUT.wav --channel fm [--snr 6] [--offset 30] [--seed 1]
+
+Channels: ideal, cable, fm, ssb, acoustic (see imgsound/channel.py).
+--snr is in dB, in a 3 kHz bandwidth. Without --snr no noise is added.
+
+Example:
+    python simulate.py ../out/test.wav ../out/test_fm.wav --channel fm --snr 8
+    python decode.py ../out/test_fm.wav ../out/test_fm_rx.png
+"""
+
+import argparse
+import dataclasses
+import sys
+from pathlib import Path
+
+import numpy as np
+
+from imgsound import audio_io, channel
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Simulate a radio/acoustic channel on a WAV file")
+    ap.add_argument("in_wav", type=Path)
+    ap.add_argument("out_wav", type=Path)
+    ap.add_argument("--channel", choices=channel.MODELS, default="fm")
+    ap.add_argument("--snr", type=float, default=None, help="SNR in dB (3 kHz bandwidth)")
+    ap.add_argument("--offset", type=float, default=None,
+                    help="override frequency offset, Hz (any channel)")
+    ap.add_argument("--seed", type=int, default=None, help="noise seed (repeatable runs)")
+    args = ap.parse_args()
+
+    model = channel.MODELS[args.channel]
+    if args.offset is not None:
+        model = dataclasses.replace(model, freq_offset_hz=args.offset)
+
+    x, fs = audio_io.read_wav(args.in_wav)
+    y = channel.simulate(x, model, fs, args.snr, np.random.default_rng(args.seed))
+
+    # Keep the output inside -1..1 so the WAV is not clipped on writing.
+    # (Gain does not matter to the receiver; clipping would.)
+    peak = np.max(np.abs(y))
+    if peak > 0.99:
+        y = y * (0.99 / peak)
+
+    args.out_wav.parent.mkdir(parents=True, exist_ok=True)
+    audio_io.write_wav(args.out_wav, y, fs)
+    snr = "no noise" if args.snr is None else f"SNR {args.snr:g} dB"
+    print(f"Channel:  {model.name} ({model.description}), offset {model.freq_offset_hz:g} Hz, {snr}")
+    print(f"Written:  {args.out_wav}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

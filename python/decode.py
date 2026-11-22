@@ -40,7 +40,8 @@ def main() -> int:
         return 2
 
     codec = framing.CODEC_NAMES.get(result.header.codec, f"unknown({result.header.codec})")
-    print(f"Preamble: found at {result.preamble_start_s:.3f} s, score {result.preamble_score:.2f}")
+    print(f"Preamble: found at {result.preamble_start_s:.3f} s, score {result.preamble_score:.2f}, "
+          f"freq offset {result.freq_offset_hz:+.1f} Hz")
     print(f"Header:   v{result.header.version}, codec {codec}, {result.header.payload_len} bytes")
     print(f"CRC:      {'OK' if result.crc_ok else 'MISMATCH - image is corrupted'}")
 

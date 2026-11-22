@@ -70,11 +70,18 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py encode.py ../samples/test_card.png ../out/test.wav    # image -> WAV
 & $py decode.py ../out/test.wav ../out/test_rx.png          # WAV -> image, exit 0 = CRC OK
 & $py make_test_card.py                                      # regenerate samples/test_card.png
+& $py simulate.py ../out/test.wav ../out/test_fm.wav --channel fm --snr 8   # channel sim
+& $py sweep.py --trials 3                                    # BER / success vs SNR -> out/sweep.png
 ```
 
 Library layout: `python/imgsound/` has one module per layer (`image_codec`, `framing`,
-`sync`, `modem_fsk`, `pipeline`, `audio_io`). New layers get new modules (`channel.py`,
-`fec.py`, `fountain.py`, `modem_ofdm.py`, ...).
+`sync`, `modem_fsk`, `pipeline`, `audio_io`), plus `channel` (simulator) and `measure`
+(BER, theory curves). New layers get new modules (`fec.py`, `fountain.py`,
+`modem_ofdm.py`, ...).
+
+Every new modem or FEC must be compared with `sweep.py` against the previous one. The
+ideal-channel BER must match theory (`tests/test_channel.py`); if it does not, the
+measurement is wrong, not the theory. SNR is always quoted in a 3 kHz bandwidth.
 
 ## Legal note
 

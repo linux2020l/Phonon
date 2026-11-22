@@ -1,0 +1,179 @@
+"""Channel simulator: imitates what a radio, acoustic or cable path does to audio.
+
+Processing chain (each stage is skipped if the model does not use it):
+
+    TX radio:  pre-emphasis -> soft limiter -> TX band-pass
+    "air":     echoes -> frequency offset
+    RX radio:  de-emphasis -> + noise -> RX band-pass
+
+Why in this order:
+* The limiter sits AFTER pre-emphasis, as in a real FM transmitter (the deviation
+  limiter). So high audio frequencies, boosted by pre-emphasis, clip first.
+  This is exactly the trap for OFDM with a high peak-to-average ratio.
+* Noise is added AFTER de-emphasis. In real FM the discriminator noise rises
+  with frequency (parabolic spectrum), and de-emphasis roughly flattens it.
+  Adding white noise after de-emphasis is a simple approximation of that result.
+
+SNR convention: signal power / noise power **in a 3 kHz bandwidth**. This is the
+usual amateur-radio convention (codec2/FreeDV use it too), so our numbers can be
+compared with theirs. Signal power is measured over the active part of the
+signal only (silence before/after it is not counted).
+
+These are simple models meant to catch gross problems early. They do not
+replace tests over real radios.
+"""
+
+from dataclasses import dataclass
+
+import numpy as np
+from scipy import signal as sps
+from scipy.fft import next_fast_len
+
+NOISE_REF_BW_HZ = 3000.0
+
+
+@dataclass(frozen=True)
+class ChannelModel:
+    name: str
+    description: str = ""
+    band_hz: tuple[float, float] | None = None  # band-pass edges (TX and RX)
+    filter_order: int = 4                        # Butterworth order per edge
+    emphasis_tau_s: float | None = None          # pre/de-emphasis time constant
+    limiter_level: float | None = None           # soft-clip level (full scale = 1.0)
+    echoes: tuple[tuple[float, float], ...] = () # (delay seconds, relative gain)
+    freq_offset_hz: float = 0.0                  # shift of the whole spectrum
+
+
+MODELS: dict[str, ChannelModel] = {
+    "ideal": ChannelModel(
+        "ideal", "no distortion, only noise (for checking against theory)"),
+    "cable": ChannelModel(
+        "cable", "USB-C audio cable: AC coupling + anti-alias roll-off",
+        band_hz=(100.0, 16000.0), filter_order=2),
+    "fm": ChannelModel(
+        "fm", "NBFM radio: 300-2800 Hz, 750 us emphasis, deviation limiter",
+        band_hz=(300.0, 2800.0), emphasis_tau_s=750e-6, limiter_level=0.4),
+    "ssb": ChannelModel(
+        "ssb", "SSB HF: 300-2700 Hz, 20 Hz tuning offset",
+        band_hz=(300.0, 2700.0), freq_offset_hz=20.0),
+    "acoustic": ChannelModel(
+        "acoustic", "phone speaker -> mic at close range: 500-7000 Hz, room echoes",
+        band_hz=(500.0, 7000.0),
+        echoes=((0.0015, 0.4), (0.006, 0.25), (0.015, 0.1))),
+}
+
+
+# --- individual stages ------------------------------------------------------
+
+# Upper corner of the pre-emphasis: well above the audio band. Needed only to
+# make the filter realizable (a pure "+6 dB/oct forever" filter does not exist).
+_EMPHASIS_UPPER_HZ = 12000.0
+
+
+def _emphasis_ba(tau_s: float, fs: int, inverse: bool) -> tuple[np.ndarray, np.ndarray]:
+    """Digital pre-emphasis filter (b, a): +6 dB/octave above 1/(2*pi*tau).
+
+    Analog prototype H(s) = (1 + s*tau) / (1 + s*tau2), converted with the
+    bilinear transform. Normalized to 0 dB at 1 kHz: radios set the deviation
+    with a 1 kHz tone. De-emphasis (inverse=True) is the exact inverse filter,
+    so pre + de together are transparent when nothing happens in between.
+    """
+    tau2 = 1.0 / (2 * np.pi * _EMPHASIS_UPPER_HZ)
+    b, a = sps.bilinear([tau_s, 1.0], [tau2, 1.0], fs)
+    _, h = sps.freqz(b, a, worN=[1000.0], fs=fs)
+    b = b / abs(h[0])
+    return (a, b) if inverse else (b, a)
+
+
+def emphasis(x: np.ndarray, tau_s: float, fs: int, inverse: bool = False) -> np.ndarray:
+    b, a = _emphasis_ba(tau_s, fs, inverse)
+    return sps.lfilter(b, a, x)
+
+
+def soft_limit(x: np.ndarray, level: float) -> np.ndarray:
+    """Soft clipper: linear for small signals, saturates smoothly at +-level."""
+    return level * np.tanh(x / level)
+
+
+def bandpass(x: np.ndarray, band_hz: tuple[float, float], fs: int, order: int) -> np.ndarray:
+    # Causal filter (sosfilt, not filtfilt): real radios are causal, so their
+    # group delay and its variation across the band are part of the channel.
+    sos = sps.butter(order, band_hz, btype="bandpass", fs=fs, output="sos")
+    return sps.sosfilt(sos, x)
+
+
+def add_echoes(x: np.ndarray, echoes, fs: int) -> np.ndarray:
+    """Direct path + delayed, attenuated copies (a crude room model)."""
+    h = np.zeros(int(round(max(d for d, _ in echoes) * fs)) + 1)
+    h[0] = 1.0
+    for delay_s, gain in echoes:
+        h[int(round(delay_s * fs))] += gain
+    return sps.fftconvolve(x, h)[: len(x)]
+
+
+def frequency_shift(x: np.ndarray, offset_hz: float, fs: int) -> np.ndarray:
+    """Shift every frequency component by offset_hz (as SSB mistuning does).
+
+    Make the analytic signal (only positive frequencies, via the Hilbert
+    transform), multiply by a complex exponential, take the real part.
+    """
+    n = len(x)
+    analytic = sps.hilbert(x, N=next_fast_len(n))[:n]  # padded length = fast FFT
+    t = np.arange(n) / fs
+    return np.real(analytic * np.exp(2j * np.pi * offset_hz * t))
+
+
+def active_power(x: np.ndarray) -> float:
+    """Mean power over the part of x where the signal is present."""
+    peak = np.max(np.abs(x))
+    if peak == 0:
+        return 0.0
+    idx = np.flatnonzero(np.abs(x) > 0.01 * peak)
+    return float(np.mean(x[idx[0] : idx[-1] + 1] ** 2))
+
+
+def add_noise(x: np.ndarray, snr_db: float, fs: int, rng: np.random.Generator) -> np.ndarray:
+    """Add white Gaussian noise so that SNR in a 3 kHz bandwidth equals snr_db."""
+    # N0 = one-sided noise power spectral density (power per Hz).
+    n0 = active_power(x) / (10 ** (snr_db / 10) * NOISE_REF_BW_HZ)
+    # White noise spread over 0..fs/2 has total power N0 * fs/2 = sigma^2.
+    sigma = np.sqrt(n0 * fs / 2)
+    return x + rng.normal(0.0, sigma, len(x))
+
+
+# --- the whole channel ------------------------------------------------------
+
+def simulate(
+    x: np.ndarray,
+    model: ChannelModel,
+    fs: int,
+    snr_db: float | None = None,
+    rng: np.random.Generator | None = None,
+) -> np.ndarray:
+    """Pass audio x through the channel model. snr_db=None means no noise."""
+    rng = rng if rng is not None else np.random.default_rng()
+    y = np.asarray(x, dtype=np.float64)
+
+    # TX radio
+    if model.emphasis_tau_s:
+        y = emphasis(y, model.emphasis_tau_s, fs)
+    if model.limiter_level:
+        y = soft_limit(y, model.limiter_level)
+    if model.band_hz:
+        y = bandpass(y, model.band_hz, fs, model.filter_order)
+
+    # propagation
+    if model.echoes:
+        y = add_echoes(y, model.echoes, fs)
+    if model.freq_offset_hz:
+        y = frequency_shift(y, model.freq_offset_hz, fs)
+
+    # RX radio
+    if model.emphasis_tau_s:
+        y = emphasis(y, model.emphasis_tau_s, fs, inverse=True)
+    if snr_db is not None:
+        y = add_noise(y, snr_db, fs, rng)
+    if model.band_hz:
+        y = bandpass(y, model.band_hz, fs, model.filter_order)
+
+    return y

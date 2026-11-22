@@ -171,6 +171,27 @@ WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
    A 320x240 test card at WebP q50 is ~3.9 KB, so ~63 s of airtime. That is slower than
    Robot36, as expected for a 500 bit/s FSK; speed comes from OFDM (M5).
 2. **M2:** channel simulator, plus measurement of BER/success rate versus SNR.
+   **Done.** `imgsound/channel.py` models `ideal`, `cable`, `fm` (300-2800 Hz, 750 us
+   emphasis, soft limiter after pre-emphasis), `ssb` (300-2700 Hz, 20 Hz offset) and
+   `acoustic` (500-7000 Hz, echoes at 1.5/6/15 ms). SNR is defined in a 3 kHz bandwidth.
+   The ideal-channel BER matches the textbook non-coherent 4-FSK curve (this is a unit
+   test). Results for 4-FSK 500 bit/s, a 4000-byte frame with no FEC, 3 trials/point:
+
+   | Channel  | SNR for 100 % intact images | vs ideal |
+   |----------|-----------------------------|----------|
+   | ideal    | 4 dB                        | -        |
+   | cable    | 4 dB                        | 0 dB     |
+   | ssb      | 3 dB (offset corrected)     | ~0 dB    |
+   | fm       | 4 dB                        | ~1 dB worse BER |
+   | acoustic | 11 dB                       | ~7 dB worse     |
+
+   Findings: (1) a single-chirp preamble broke under frequency offset; replaced by an
+   up/down chirp pair (section 7). (2) The receiver needed an input band-pass for the
+   preamble search. (3) Echoes longer than the 4 ms symbol (6 and 15 ms) cause
+   inter-symbol interference: the acoustic channel costs ~7 dB. OFDM needs a cyclic
+   prefix longer than the echo spread, or MFSK needs longer symbols / guard time.
+   (4) Without FEC, "intact image" needs BER below ~3e-6, so success goes from 0 % to
+   100 % within ~2 dB: this is the cliff effect that FEC (M3) must move left.
 3. **M3:** packetization with CRC + inner FEC + interleaving.
 4. **M4:** fountain codes (LT first, then RaptorQ).
 5. **M5:** OFDM modem with pilots and adaptive modulation; MFSK fallback.
@@ -187,8 +208,14 @@ These are not decided yet. Record the answers here when they are decided.
 - Packet size, and how many packets per OFDM/MFSK frame.
 - CRC width (CRC-16 or CRC-32) per packet.
 - Header format and its own FEC (it must be decodable at the lowest SNR of any mode).
-- Synchronization: preamble waveform (chirp? Zadoff-Chu? MFSK tones?), timing and
-  frequency acquisition.
+- Synchronization: **partly decided (M2).** Up-chirp + down-chirp pair, 800-2000 Hz,
+  0.2 s each. A single chirp couples frequency and time: a 20 Hz offset moved the
+  timing by 3.3 ms, close to a whole 4 ms symbol. With the pair, the average of the two
+  correlation peaks gives timing independent of the offset, and their difference gives
+  the offset itself (verified for -80...+100 Hz, error < 1 Hz). The preamble search uses
+  a zero-phase input band-pass, so wideband noise does not hide the preamble. Still open:
+  whether OFDM needs a finer sync (e.g. Schmidl-Cox) on top of this, and the header that
+  follows the preamble.
 - Handling sample-rate mismatch between TX and RX devices (clock drift, ppm).
 - Choice of core language for the port (C/C++ vs Rust).
 - Licensing (must be compatible with any libraries we link, e.g. LGPL codec2 if used).

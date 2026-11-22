@@ -3,7 +3,8 @@
 A digital protocol for sending images over an audio channel (radio, speaker->mic,
 USB-C audio cable). It is meant as a faster, more robust alternative to analog SSTV.
 
-Status: **M1 prototype**. Image -> WebP -> 4-FSK audio (500 bit/s, no FEC) -> WAV, and back.
+Status: **M2 prototype**. Image -> WebP -> 4-FSK audio (500 bit/s, no FEC) -> WAV, and back,
+plus a channel simulator (FM, SSB, acoustic, cable) and BER/success-vs-SNR measurements.
 See [docs/DESIGN.md](docs/DESIGN.md) for the design and roadmap.
 
 ## Setup (Windows, once)
@@ -34,6 +35,11 @@ python make_test_card.py                                     # creates ../sample
 python encode.py ../samples/test_card.png ../out/test.wav   # image -> WAV
 python decode.py ../out/test.wav ../out/test_rx.png         # WAV -> image
 python -m pytest                                             # run all tests
+
+# Channel simulator (M2): fm, ssb, acoustic, cable, ideal; SNR in dB in 3 kHz
+python simulate.py ../out/test.wav ../out/test_fm.wav --channel fm --snr 8
+python decode.py ../out/test_fm.wav ../out/test_fm_rx.png
+python sweep.py                                              # BER vs SNR -> ../out/sweep.png
 ```
 
 `decode.py` prints `CRC: OK` and exits with code 0 when the image was received intact.

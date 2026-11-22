@@ -108,8 +108,17 @@ def modulate(data: bytes, p: FskParams = FskParams()) -> np.ndarray:
     return signal
 
 
-def demodulate(samples: np.ndarray, n_bytes: int, p: FskParams = FskParams()) -> bytes:
-    """Recover n_bytes from audio that starts exactly at the first symbol."""
+def demodulate(
+    samples: np.ndarray,
+    n_bytes: int,
+    p: FskParams = FskParams(),
+    freq_offset_hz: float = 0.0,
+) -> bytes:
+    """Recover n_bytes from audio that starts exactly at the first symbol.
+
+    freq_offset_hz: known shift of the received tones (estimated by the
+    preamble). The reference tones are moved by the same amount.
+    """
     n_symbols = n_bytes * SYMBOLS_PER_BYTE
     sps = p.samples_per_symbol
     needed = n_symbols * sps
@@ -121,7 +130,7 @@ def demodulate(samples: np.ndarray, n_bytes: int, p: FskParams = FskParams()) ->
 
     # Reference complex tones e^(-j*2*pi*f*n/fs), one row per tone: shape (4, sps).
     n = np.arange(sps)
-    refs = np.exp(-2j * np.pi * np.outer(p.tones, n) / p.sample_rate)
+    refs = np.exp(-2j * np.pi * np.outer(p.tones + freq_offset_hz, n) / p.sample_rate)
 
     # Matrix product = correlate every block with every tone at once
     # (equivalent to 4 Goertzel filters per symbol). Shape (n_symbols, 4).
