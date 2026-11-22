@@ -113,13 +113,18 @@ def test_fountain_survives_lost_blocks():
     """Destroy 2 whole blocks = 8 packets, including 4 source symbols. K = 20,
     80 % repair -> 36 sent, 28 arrive: 8 more than K, so decoding fails with
     probability < 2^-8. The image must come back, whichever packets were lost."""
+    from imgsound import header, sync
     params = pipeline.ProtocolParams(repair_fraction=0.8)
     payload = np.random.default_rng(5).bytes(4000)    # K = 20, 36 sent
     tx = pipeline.transmit(payload, params=params)
-    data_start, _ = pipeline.find_data_start(tx, params)
-    block = params.m.samples_for_bytes(params.block_bytes)
-    for b in (0, 3):                                  # wipe block 0 and block 3
-        tx[data_start + b * block : data_start + (b + 1) * block] = 0.0
+    # 4-FSK: one 16 s block per segment. Segment layout: preamble, gap, header, gap, block.
+    sync_len = (int(sync.PREAMBLE_SECONDS * 48000) + 2 * int(pipeline.GAP_S * 48000)
+                + header.n_samples())
+    seg_len = sync_len + params.block_samples
+    lead = int(pipeline.LEAD_SILENCE_S * 48000)
+    for seg in (0, 3):                                # wipe the data of segments 0 and 3
+        data_from = lead + seg * seg_len + sync_len
+        tx[data_from : data_from + params.block_samples] = 0.0
     rx = channel.add_noise(tx, 10.0, 48000, np.random.default_rng(6))
     r = pipeline.receive(rx, params)
     assert r.ok and r.payload == payload

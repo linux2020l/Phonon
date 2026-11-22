@@ -87,6 +87,18 @@ def decode(codeword: bytes, parity: int, erasures=None) -> tuple[bytes | None, i
     return None, -1
 
 
+def encode_short(message: bytes, parity: int) -> bytes:
+    """Shortened Reed-Solomon code for short messages (e.g. the header):
+    len(message) + parity bytes instead of a full 255-byte codeword."""
+    return bytes(_rs(parity).encode(message))
+
+
+def decode_short(codeword: bytes, parity: int, erasures=None) -> bytes | None:
+    """Inverse of encode_short(); None if uncorrectable."""
+    message, _ = decode(codeword, parity, erasures)
+    return message
+
+
 def interleave(codewords: list[bytes]) -> bytes:
     """Send D equal-length codewords column by column."""
     matrix = np.frombuffer(b"".join(codewords), dtype=np.uint8).reshape(len(codewords), -1)

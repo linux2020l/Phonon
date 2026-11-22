@@ -49,25 +49,33 @@ def run_trial(
     snr_reference: "average" or "peak", see channel.simulate().
     """
     payload = rng.bytes(payload_len)  # random bytes behave like compressed data
-    stream = pipeline.build_stream(payload, params=params)
+    blocks = pipeline.build_blocks(payload, params=params)
+    n_stream = sum(len(b) for b in blocks)
 
     tx = pipeline.transmit(payload, params=params)
     rx = channel.simulate(tx, model, params.sample_rate, snr_db, rng, snr_reference)
 
+    def ber_of(raw_blocks: dict) -> tuple[int, int]:
+        """Bit errors / bits over the blocks the receiver demodulated (by index)."""
+        errors = bits = 0
+        for i, data in raw_blocks.items():
+            if i < len(blocks):
+                errors += count_bit_errors(blocks[i], data)
+                bits += len(data) * 8
+        return errors, bits
+
     try:
         r = pipeline.receive(rx, params)
     except pipeline.ReceiveError as e:
-        n_codewords = len(stream) // fec.CODEWORD_SIZE
-        n = len(e.raw_stream)
-        if n:  # demodulated, but no packet survived: the raw BER is still real
-            return TrialResult(count_bit_errors(stream[:n], e.raw_stream), n * 8,
-                               n_codewords, n_codewords, False)
-        # No preamble found: as bad as guessing every bit.
-        return TrialResult(len(stream) * 4, len(stream) * 8, n_codewords, n_codewords, False)
+        n_codewords = n_stream // fec.CODEWORD_SIZE
+        errors, bits = ber_of(e.raw_blocks)
+        if bits:  # demodulated, but no packet survived: the raw BER is still real
+            return TrialResult(errors, bits, n_codewords, n_codewords, False)
+        # Nothing demodulated (no preamble / header): as bad as guessing every bit.
+        return TrialResult(n_stream * 4, n_stream * 8, n_codewords, n_codewords, False)
 
-    n = len(r.raw_stream)
-    errors = count_bit_errors(stream[:n], r.raw_stream) if n else 0
-    return TrialResult(errors, max(n, 1) * 8, r.codewords_total, r.codewords_failed,
+    errors, bits = ber_of(r.raw_blocks)
+    return TrialResult(errors, max(bits, 1), r.codewords_total, r.codewords_failed,
                        r.ok and r.payload == payload)
 
 

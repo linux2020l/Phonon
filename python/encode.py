@@ -1,17 +1,22 @@
 """Encode an image into a WAV file.
 
 Usage:
-    python encode.py IMAGE OUT.wav [--quality 50] [--width 320] [--height 240]
-                     [--rs-parity 32] [--depth 4]
+    python encode.py IMAGE OUT.wav [--modem fsk4] [--quality 50] [--width 320]
+                     [--height 240] [--rs-parity 32] [--depth 4] [--repair 20] [--fm-comp]
 
-Example:
+Modems: fsk4 (robust, 500 bit/s) or <profile>-<bpsk|qpsk|16qam> with profile
+narrow (FM/SSB radio), acoustic (speaker -> mic), wide (audio cable).
+
+Examples:
     python encode.py ../samples/test_card.png ../out/test_card.wav
+    python encode.py ../samples/test_card.png ../out/fast.wav --modem narrow-qpsk
+    python encode.py ../samples/test_card.png ../out/loop.wav --repair 100   # broadcast
 
---rs-parity and --depth must be the same for decode.py (until M6 adds
-automatic mode detection).
+decode.py needs none of these settings: every segment header announces them.
 """
 
 import argparse
+import dataclasses
 import sys
 from pathlib import Path
 
@@ -52,9 +57,12 @@ def main() -> int:
                     default=pipeline.DEFAULT_PARAMS.repair_fraction * 100,
                     help="fountain repair symbols, %% of K (default %(default)g). More = "
                          "survives more packet loss, costs the same %% of airtime")
+    ap.add_argument("--fm-comp", action="store_true",
+                    help="pre-tilt the audio for an FM radio's pre-emphasis: removes the "
+                         "limiter's error floor at high SNR, costs ~3 dB at the threshold")
     args = ap.parse_args()
 
-    params = protocol_params(args)
+    params = dataclasses.replace(protocol_params(args), fm_emphasis_comp=args.fm_comp)
     payload, size = image_codec.encode_image(args.image, (args.width, args.height), args.quality)
     signal = pipeline.transmit(payload, params=params)
 
@@ -69,6 +77,10 @@ def main() -> int:
           f"sending {n} ({n - k} repair); any ~{k}-{k + 3} of them are enough")
     print(f"FEC:      {params.label()}")
     print(f"Modem:    {params.m.description}, {params.m.bit_rate:.0f} bit/s raw")
+    n_blocks = params.n_blocks(len(payload))
+    print(f"Segments: {-(-n_blocks // params.blocks_per_segment)} "
+          f"(preamble + header every {params.blocks_per_segment} block(s), "
+          f"~{params.blocks_per_segment * params.block_samples / params.sample_rate:.0f} s)")
     print(f"Airtime:  {len(signal) / params.sample_rate:.1f} s")
     print(f"Written:  {args.out_wav}")
     return 0

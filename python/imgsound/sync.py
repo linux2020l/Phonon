@@ -81,6 +81,81 @@ def _normalized_peak(samples, template, lo, hi):
     return lo + i, float(abs(corr[i]) / denom) if denom > 0 else 0.0
 
 
+def _sliding_scores(x: np.ndarray, template: np.ndarray) -> np.ndarray:
+    """Normalized correlation |<x[i:i+n], t>| / (|x[i:i+n]| |t|) for every i."""
+    n = len(template)
+    corr = correlate(x, template, mode="valid", method="fft")
+    energy = np.cumsum(np.concatenate([[0.0], x ** 2]))
+    window_energy = energy[n:] - energy[:-n]
+    # In (near) silence the energy is ~0 and |corr| / energy would explode
+    # (found in M6: "scores" of 80-190 in the silent tail). A window must hold
+    # a real signal: at least 1 % of the typical window energy.
+    floor = 0.01 * np.median(window_energy[window_energy > 0]) if np.any(window_energy > 0) else 1.0
+    scores = np.abs(corr) / (np.sqrt(np.maximum(window_energy, floor)) * np.linalg.norm(template))
+    return np.minimum(scores, 1.0)  # rounding can push a perfect match a hair over 1
+
+
+def _peaks(scores: np.ndarray, threshold: float, min_distance: int) -> list[int]:
+    """Positions of local maxima above threshold, at least min_distance apart
+    (strongest first wins)."""
+    candidates = np.flatnonzero(scores > threshold)
+    chosen: list[int] = []
+    for i in candidates[np.argsort(-scores[candidates])]:
+        if all(abs(i - c) >= min_distance for c in chosen):
+            chosen.append(int(i))
+    return sorted(chosen)
+
+
+# A lone chirp (its partner not found) needs a higher score to count. Random
+# noise-like signals (OFDM data) reach ~0.3 against one chirp now and then over
+# a long recording; a matching up+down PAIR at the right distance does not.
+SINGLE_CHIRP_THRESHOLD = 0.5
+
+
+def find_all_preambles(samples: np.ndarray, sample_rate: int,
+                       threshold: float = 0.3) -> list[SyncResult]:
+    """Every preamble in a recording (M6: one per segment), in time order.
+
+    Each chirp is searched on its own. A preamble counts if both chirps are
+    found at the right distance (each above `threshold`), or if one chirp alone
+    is clearly there (above SINGLE_CHIRP_THRESHOLD; its partner may have been
+    destroyed by a fade). With both, timing and frequency offset come from the
+    pair as in find_preamble(); with one, the offset is taken as 0.
+    """
+    up = _chirp(sample_rate, F_LOW, F_HIGH)
+    down = _chirp(sample_rate, F_HIGH, F_LOW)
+    n = len(up)
+    if len(samples) < 2 * n:
+        return []
+    sos = butter(4, SEARCH_BAND_HZ, btype="bandpass", fs=sample_rate, output="sos")
+    x = sosfiltfilt(sos, samples)
+
+    s_up, s_down = _sliding_scores(x, up), _sliding_scores(x, down)
+    # Preambles are at least ~1 s apart (preamble + header + a block); peaks
+    # closer than one chirp are the same preamble.
+    ups = _peaks(s_up, threshold, n)
+    downs = _peaks(s_down, threshold, n)
+    margin = int(2 * MAX_OFFSET_HZ / SWEEP_RATE * sample_rate)
+
+    results: list[SyncResult] = []
+    used_downs: set[int] = set()
+    for pu in ups:
+        match = [pd for pd in downs if abs(pd - n - pu) <= margin and pd not in used_downs]
+        if match:
+            pd = max(match, key=lambda q: s_down[q])
+            used_downs.add(pd)
+            d = (pd - n - pu) / 2
+            results.append(SyncResult(int(round(pu + d)), float((s_up[pu] + s_down[pd]) / 2),
+                                      d / sample_rate * SWEEP_RATE))
+        elif s_up[pu] >= SINGLE_CHIRP_THRESHOLD:
+            results.append(SyncResult(pu, float(s_up[pu]), 0.0))
+    for pd in downs:  # down-chirps whose up-chirp was destroyed
+        if (pd not in used_downs and s_down[pd] >= SINGLE_CHIRP_THRESHOLD
+                and all(abs(r.start - (pd - n)) > n for r in results)):
+            results.append(SyncResult(pd - n, float(s_down[pd]), 0.0))
+    return sorted(results, key=lambda r: r.start)
+
+
 def find_preamble(samples: np.ndarray, sample_rate: int) -> SyncResult:
     """Locate the preamble and estimate the frequency offset."""
     up = _chirp(sample_rate, F_LOW, F_HIGH)

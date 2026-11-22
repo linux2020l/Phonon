@@ -62,7 +62,9 @@ class Modem:
         return 1 - (1 - self.theory_ber(snr_db)) ** 8
 
 
-MODEMS = ["fsk4", "ofdm-bpsk", "ofdm-qpsk", "ofdm-16qam"]
+# fsk4, then "<profile>-<modulation>" for the OFDM profiles (see modem_ofdm.py).
+MODEMS = ["fsk4"] + [f"{p}-{m}" for p in ("narrow", "acoustic", "wide")
+                     for m in ("bpsk", "qpsk", "16qam")]
 
 
 @lru_cache(maxsize=None)
@@ -71,6 +73,8 @@ def get_modem(name: str) -> Modem:
     from . import modem_fsk, modem_ofdm  # local import avoids a circular import
     if name == "fsk4":
         return modem_fsk.FskModem()
-    if name.startswith("ofdm-"):
-        return modem_ofdm.OfdmModem(name, modem_ofdm.DEFAULT_PAPR_DB[name])
+    profile, _, modulation = name.partition("-")
+    if profile in modem_ofdm.PROFILES and modulation in modem_ofdm.MODULATIONS:
+        return modem_ofdm.OfdmModem(modem_ofdm.PROFILES[profile], modulation,
+                                    modem_ofdm.DEFAULT_PAPR_DB[modulation])
     raise ValueError(f"Unknown modem {name!r}; choose from {MODEMS}")

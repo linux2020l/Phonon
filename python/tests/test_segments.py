@@ -1,0 +1,108 @@
+"""M6: segment headers, automatic mode detection, late joining, lost syncs."""
+
+import numpy as np
+import pytest
+
+from imgsound import channel, header, pipeline, sync
+
+FS = 48000
+
+
+def segment_bounds(params, payload_len):
+    """(sync start, data start, data end) sample positions of every segment."""
+    sync_len = (int(sync.PREAMBLE_SECONDS * FS) + 2 * int(pipeline.GAP_S * FS)
+                + header.n_samples())
+    pos = int(pipeline.LEAD_SILENCE_S * FS)
+    n_blocks = params.n_blocks(payload_len)
+    out = []
+    for first in range(0, n_blocks, params.blocks_per_segment):
+        n = min(params.blocks_per_segment, n_blocks - first)
+        out.append((pos, pos + sync_len, pos + sync_len + n * params.block_samples))
+        pos = out[-1][2]
+    return out
+
+
+def test_header_roundtrip_and_protection():
+    h = header.Header("narrow-qpsk", 32, 4, 3, 1234, 0xBEEF)
+    coded = header.encode(h)
+    assert len(coded) == header.CODED_SIZE == 27
+    assert header.decode(coded) == h
+    bad = bytearray(coded)
+    for i in (0, 5, 9, 13, 17, 20, 24, 26):          # 8 bad bytes = RS limit
+        bad[i] ^= 0x5A
+    assert header.decode(bytes(bad)) == h
+    bad[2] ^= 0x01                                    # 9th: must fail, not lie
+    assert header.decode(bytes(bad)) is None
+
+
+@pytest.mark.parametrize("modem", ["fsk4", "narrow-qpsk", "acoustic-bpsk", "wide-16qam"])
+def test_receiver_detects_the_mode(modem):
+    """decode needs no settings: modem, RS and depth come from the headers."""
+    params = pipeline.ProtocolParams(modem=modem, rs_parity=48, interleave_depth=2)
+    payload = np.random.default_rng(1).bytes(2500)
+    r = pipeline.receive(pipeline.transmit(payload, params=params))   # no params given
+    assert r.ok and r.payload == payload
+    assert (r.modem, r.rs_parity, r.interleave_depth) == (modem, 48, 2)
+
+
+def test_all_preambles_are_found():
+    params = pipeline.ProtocolParams(modem="narrow-qpsk", repair_fraction=1.0)
+    payload = np.random.default_rng(2).bytes(4000)
+    tx = pipeline.transmit(payload, params=params)
+    found = sync.find_all_preambles(channel.add_noise(tx, 10, FS, np.random.default_rng(3)), FS)
+    expected = [s for s, _, _ in segment_bounds(params, len(payload))]
+    assert [abs(f.start - e) <= 3 for f, e in zip(found, expected)] == [True] * len(expected)
+    assert len(found) == len(expected) >= 3
+
+
+def test_late_join():
+    """The receiver starts listening 40 % into the transmission (no first
+    preamble at all). With 100 % repair symbols the image still arrives."""
+    params = pipeline.ProtocolParams(modem="narrow-qpsk", repair_fraction=1.0)
+    payload = np.random.default_rng(4).bytes(4000)
+    tx = pipeline.transmit(payload, params=params)
+    rx = channel.add_noise(tx[int(0.4 * len(tx)):], 12, FS, np.random.default_rng(5))
+    r = pipeline.receive(rx)
+    assert r.ok and r.payload == payload
+
+
+def test_destroyed_sync_costs_one_segment_only():
+    """Preamble + header of the 2nd segment wiped (and its data with it, as the
+    receiver cannot place it): the fountain code covers the lost blocks."""
+    params = pipeline.ProtocolParams(modem="narrow-qpsk", repair_fraction=0.6)
+    payload = np.random.default_rng(6).bytes(4000)
+    tx = pipeline.transmit(payload, params=params)
+    s, d, _ = segment_bounds(params, len(payload))[1]
+    tx[s:d] = 0.0
+    r = pipeline.receive(channel.add_noise(tx, 12, FS, np.random.default_rng(7)))
+    assert r.ok and r.payload == payload
+    assert r.headers_ok == len(segment_bounds(params, len(payload))) - 1
+
+
+@pytest.mark.parametrize("modem", ["fsk4", "narrow-qpsk"])
+def test_fm_emphasis_compensation(modem):
+    """TX-only option: the receiver decodes it unchanged, also through an FM radio."""
+    from imgsound import measure
+    params = pipeline.ProtocolParams(modem=modem, fm_emphasis_comp=True)
+    payload = np.random.default_rng(10).bytes(2000)
+    tx = pipeline.transmit(payload, params=params)
+    assert np.max(np.abs(tx)) <= pipeline.AMPLITUDE * 1.01   # same peak level as without
+    r = pipeline.receive(tx)
+    assert r.ok and r.payload == payload
+    r = measure.run_trial(channel.MODELS["fm"], 30.0, 2000, np.random.default_rng(11), params, "peak")
+    assert r.image_ok
+
+
+def test_lost_header_uses_known_settings():
+    """Only the HEADER of the 2nd segment is destroyed; its preamble survives.
+    The receiver reuses the settings from another segment and still decodes that
+    segment's blocks, so even with NO repair symbols the image is complete."""
+    params = pipeline.ProtocolParams(modem="narrow-qpsk", repair_fraction=0.0)
+    payload = np.random.default_rng(8).bytes(4000)
+    tx = pipeline.transmit(payload, params=params)
+    s, d, _ = segment_bounds(params, len(payload))[1]
+    header_from = s + int(sync.PREAMBLE_SECONDS * FS) + int(pipeline.GAP_S * FS)
+    tx[header_from : header_from + header.n_samples()] = 0.0
+    r = pipeline.receive(channel.add_noise(tx, 12, FS, np.random.default_rng(9)))
+    assert r.headers_ok == len(segment_bounds(params, len(payload))) - 1
+    assert r.ok and r.payload == payload

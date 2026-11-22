@@ -82,14 +82,18 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 
 Library layout: `python/imgsound/` has one module per layer (`image_codec`, `fountain`,
 `packets`, `fec`, `sync`, `modem` (interface + `get_modem`), `modem_fsk`, `modem_ofdm`,
-`pipeline`, `audio_io`), plus `channel` (simulator) and `measure` (BER, packet loss,
-theory curves). A new modem subclasses `modem.Modem` and is registered in `get_modem`.
+`pipeline`, `header`, `audio_io`), plus `channel` (simulator) and `measure` (BER,
+packet loss, theory curves). A new modem subclasses `modem.Modem`, is registered in
+`get_modem`, and gets a FIXED id appended to `header.MODEM_IDS` (never reorder: the id
+is on air). The receiver is settings-free; `ProtocolParams` matters on the TX side.
 
 When comparing modems, state the SNR reference: `average` (default) favours OFDM by its
 PAPR; `peak` is what a peak-limited radio sees. Simulations should normally include a
-clock error (`--ppm 30`), real devices always have one. `pipeline.ProtocolParams` holds the settings TX and RX must share
-(`--rs-parity`, `--depth` on the CLIs) until M6 adds automatic mode detection;
-`--repair` is TX-only, `--no-erasures` RX-only.
+clock error (`--ppm 30`), real devices always have one.
+
+`pipeline.ProtocolParams` holds the transmission settings, chosen on the TX side
+(`encode.py --modem/--rs-parity/--depth/--repair/--fm-comp`); the RX reads them from the
+segment headers (`decode.py` only has `--no-erasures`).
 
 Anything a port must reproduce bit-exactly (packet format, fountain coefficients,
 interleaver order) is specified in the module docstring and locked by a test vector.

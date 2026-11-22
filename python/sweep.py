@@ -46,7 +46,7 @@ CONFIG_STYLES = ["-", "--", ":", "-."]
 INK, INK_2, MUTED = "#0b0b0b", "#52514e", "#898781"
 GRID, AXIS, SURFACE = "#e1e0d9", "#c3c2b7", "#fcfcfb"
 
-MODEM_ALIASES = {"fsk4": "fsk4", "bpsk": "ofdm-bpsk", "qpsk": "ofdm-qpsk", "16qam": "ofdm-16qam"}
+MODEM_ALIASES = {"fsk4": "fsk4", "bpsk": "narrow-bpsk", "qpsk": "narrow-qpsk", "16qam": "narrow-16qam"}
 
 # Processing time per second of simulated audio, measured on the development PC.
 # Only used for the estimate printed BEFORE the sweep starts; after that the
@@ -61,7 +61,8 @@ def parse_config(text: str) -> pipeline.ProtocolParams:
     text, _, repair = text.partition("+")
     erasures = text.endswith("e")
     parity, depth = (int(v) for v in text.rstrip("e").split("/"))
-    return pipeline.ProtocolParams(modem=MODEM_ALIASES[modem or "fsk4"], rs_parity=parity,
+    modem = MODEM_ALIASES.get(modem or "fsk4", modem)  # short alias or full modem name
+    return pipeline.ProtocolParams(modem=modem, rs_parity=parity,
                                    interleave_depth=depth, use_erasures=erasures,
                                    repair_fraction=float(repair or 0) / 100)
 

@@ -215,8 +215,29 @@ permanent, so `tiles` is for very bad channels and for comparison, not the defau
 - Keep a **100-200 Hz guard margin** from the band edges (filter roll-off, group-delay
   distortion).
 - **Pilot subcarriers** for equalization and frequency-offset correction.
-- **Per-subcarrier bit loading** (like DSL): only later, and only if a return channel
-  exists. On a one-way link the transmitter cannot know the channel's SNR per subcarrier.
+- **Implemented (M6):** OFDM profiles (`modem_ofdm.PROFILES`), all with 25 Hz carrier
+  spacing and scattered pilots:
+
+  | Profile    | Carriers band | Carriers | Cyclic prefix | Raw rate BPSK / QPSK / 16QAM |
+  |------------|---------------|----------|---------------|------------------------------|
+  | `narrow`   | 400-2575 Hz   | 88       | 8 ms          | 1375 / 2750 / 5500 bit/s     |
+  | `acoustic` | 800-5975 Hz   | 208      | 20 ms         | 2600 / 5200 / 10400 bit/s    |
+  | `wide`     | 300-14975 Hz  | 588      | 4 ms          | 10023 / 20045 / 40091 bit/s  |
+
+  **Scattered pilots** (DVB-T style): carrier j of symbol s is a pilot if
+  (j + s) mod 4 == 0. Within a symbol pilots are 100 Hz apart (timing slope, common
+  phase); over 4 symbols every carrier has been a pilot, so the channel is estimated per
+  carrier from time averaging (+-12 symbols) plus +-2 carriers where the profile allows
+  it (narrow, wide; not acoustic, whose 15 ms echoes ripple the response every ~67 Hz).
+  A fixed comb with interpolation could not follow that ripple.
+- **Segments and header (M6):** the transmission is a sequence of segments of
+  ~SYNC_INTERVAL_S = 10 s: `preamble | gap | header | gap | n blocks`. The header (11
+  bytes: version, modem id, RS parity, depth, n_blocks, first_block, image_id, CRC-16;
+  RS-protected with 16 parity bytes, sent in 4-FSK) makes the receiver settings-free.
+  Because segments are contiguous and their length follows from the header, ONE good
+  header fixes the layout of the whole transmission: segments whose preamble is lost and
+  the part before the first preamble heard (late joining) are located by interpolating
+  between the preambles found (which also absorbs clock drift). Format: `header.py`. On a one-way link the transmitter cannot know the channel's SNR per subcarrier.
 - **OFDM PAPR is a concern.** Radio limiters and compressors clip the peaks, which causes
   intermodulation and errors. Mitigations: keep level headroom, apply PAPR reduction
   (e.g. clipping + filtering, tone reservation), and keep the MFSK fallback.
@@ -367,6 +388,37 @@ WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
    acoustic channel (echoes up to 15 ms): the ACOUSTIC profile needs a longer prefix.
    (2) and (3) feed directly into the M6 profiles.
 6. **M6:** preamble + header with automatic mode detection; bandwidth profiles.
+   **Done.** Segments with preamble + RS-protected 4-FSK header every ~10 s; the receiver
+   is settings-free, joins late, and survives lost preambles/headers (layout inferred
+   from one good header). Profiles `narrow` / `acoustic` / `wide` with scattered pilots.
+   Peak-referenced SNR, 30 ppm clock error, 4000-byte image, RS(255,223) D=4 + erasures
+   + 20 % repair, SNR from which every image arrives:
+
+   | Channel  | Mode            | Airtime | SNR (peak) |
+   |----------|-----------------|---------|------------|
+   | acoustic | fsk4            | 104 s   | +8 dB      |
+   | acoustic | narrow-qpsk     | 20 s    | +23 dB     |
+   | acoustic | acoustic-bpsk   | 21 s    | +20 dB     |
+   | acoustic | acoustic-qpsk   | 11 s    | +26 dB     |
+   | acoustic | acoustic-16qam  | 6.5 s   | +32 dB     |
+   | cable    | narrow-16qam    | 10 s    | +22 dB     |
+   | cable    | wide-bpsk       | 6.5 s   | +22 dB (4 dB grid; works partly at 18) |
+   | cable    | wide-qpsk       | 4.1 s   | +22 dB     |
+   | cable    | wide-16qam      | 2.8 s   | +34 dB     |
+
+   (SNR is in 3 kHz; `wide` spreads its power over 15 kHz, so its full-band SNR is
+   ~7 dB lower than the number shown. A real cable gives 40+ dB.)
+
+   Findings while building M6: (1) a 15 ms echo makes the channel ripple every ~67 Hz;
+   a fixed pilot comb cannot follow it -> scattered pilots. (2) Unscrambled zero padding
+   in the last OFDM symbol added up to a huge peak that was clipped -> scramble the
+   padding too. (3) The sliding normalized correlation exploded in silence (energy ~0),
+   producing false "preambles" with scores of 80-190 -> energy floor. (4) FM pre-emphasis
+   compensation (`--fm-comp`, TX only): removes the limiter's error floor at high SNR
+   (narrow-qpsk BER at 27 dB peak: 1e-3 -> 2e-5) but costs ~3 dB at the threshold, because
+   after the radio's de-emphasis the top carriers arrive weaker against flat noise. Off by
+   default; a half tilt (3 dB/octave) may be a better compromise (not tried).
+   Limitation: the receiver assumes one transmission (one layout) per recording.
 7. **M7:** progressive coding / UEP: image modes `whole`, `tiles`, `hybrid` (section 3.6),
    selectable by the user, compared with `sweep.py`.
 8. **M8:** protocol spec frozen -> port to a C/C++/Rust core -> Android.
