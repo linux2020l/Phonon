@@ -83,7 +83,7 @@ def test_dropout_repaired_only_with_erasures(use_erasures, expect_ok):
     payload = np.random.default_rng(8).bytes(600)
     tx = pipeline.transmit(payload, params=params)
     data_start = int((pipeline.LEAD_SILENCE_S + sync.PREAMBLE_SECONDS + pipeline.GAP_S) * 48000)
-    mute_from = data_start + params.fsk.samples_for_bytes(100)   # inside codeword 0
+    mute_from = data_start + params.m.samples_for_bytes(100)   # inside codeword 0
     tx[mute_from : mute_from + int(0.4 * 48000)] = 0.0
     rx = channel.add_noise(tx, 10.0, 48000, np.random.default_rng(9))
     r = pipeline.receive(rx, params)
@@ -117,7 +117,7 @@ def test_fountain_survives_lost_blocks():
     payload = np.random.default_rng(5).bytes(4000)    # K = 20, 36 sent
     tx = pipeline.transmit(payload, params=params)
     data_start, _ = pipeline.find_data_start(tx, params)
-    block = params.fsk.samples_for_bytes(params.block_bytes)
+    block = params.m.samples_for_bytes(params.block_bytes)
     for b in (0, 3):                                  # wipe block 0 and block 3
         tx[data_start + b * block : data_start + (b + 1) * block] = 0.0
     rx = channel.add_noise(tx, 10.0, 48000, np.random.default_rng(6))

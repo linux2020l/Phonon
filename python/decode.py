@@ -32,8 +32,8 @@ def main() -> int:
 
     params = protocol_params(args)
     samples, sample_rate = audio_io.read_wav(args.in_wav)
-    if sample_rate != params.fsk.sample_rate:
-        print(f"ERROR: WAV is {sample_rate} Hz, only {params.fsk.sample_rate} Hz is supported")
+    if sample_rate != params.sample_rate:
+        print(f"ERROR: WAV is {sample_rate} Hz, only {params.sample_rate} Hz is supported")
         return 2
 
     try:
@@ -44,7 +44,7 @@ def main() -> int:
 
     codec = packets.CODEC_NAMES.get(r.codec, f"unknown({r.codec})")
     print(f"Preamble: found at {r.preamble_start_s:.3f} s, score {r.preamble_score:.2f}, "
-          f"freq offset {r.freq_offset_hz:+.1f} Hz")
+          f"freq offset {r.freq_offset_hz:+.1f} Hz, clock drift tracked {r.timing_drift:+.0f} samples")
     print(f"Image:    ID {r.image_id:04x}, codec {codec}, {r.payload_len} bytes")
     print(f"FEC:      {params.label()}: {r.codewords_total - r.codewords_failed}/"
           f"{r.codewords_total} codewords OK, {r.bytes_corrected} bytes corrected")

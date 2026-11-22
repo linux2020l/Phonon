@@ -96,7 +96,7 @@ def test_fsk_ber_matches_theory():
     y = channel.add_noise(x, 0.0, FS, rng)
     errors = measure.count_bit_errors(data, modem_fsk.demodulate(y, len(data)))
     ber = errors / (len(data) * 8)
-    assert ber == pytest.approx(measure.theory_ber_4fsk(0.0), rel=0.25)
+    assert ber == pytest.approx(measure.theory_ber(0.0, 'fsk4'), rel=0.25)
 
 
 @pytest.mark.parametrize("offset_hz", [-80.0, -20.0, 0.0, 35.0, 100.0])

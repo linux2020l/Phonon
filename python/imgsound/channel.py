@@ -43,6 +43,7 @@ class ChannelModel:
     echoes: tuple[tuple[float, float], ...] = () # (delay seconds, relative gain)
     freq_offset_hz: float = 0.0                  # shift of the whole spectrum
     dropouts: tuple[float, float] | None = None  # (events per second, duration s)
+    clock_ppm: float = 0.0                       # RX sound card clock error vs TX
 
 
 MODELS: dict[str, ChannelModel] = {
@@ -147,6 +148,22 @@ def add_dropouts(x: np.ndarray, rate_per_s: float, duration_s: float, fs: int,
     return y
 
 
+def clock_offset(x: np.ndarray, ppm: float) -> np.ndarray:
+    """Resample as if the receiver's sound card clock were off by `ppm`.
+
+    Two independent devices (phone, PC, USB dongle) typically differ by
+    20-100 ppm. 50 ppm at 48 kHz = 2.4 samples per second, i.e. 240 samples
+    over a 100 s transmission - more than a whole 4-FSK symbol. A receiver
+    that does not track timing drifts out of the symbols.
+
+    Linear interpolation is accurate enough here: the signal (< 16 kHz at most)
+    is heavily oversampled relative to the tiny time stretch.
+    """
+    ratio = 1.0 + ppm * 1e-6
+    n_out = int(len(x) / ratio)
+    return np.interp(np.arange(n_out) * ratio, np.arange(len(x)), x)
+
+
 def active_power(x: np.ndarray) -> float:
     """Mean power over the part of x where the signal is present."""
     peak = np.max(np.abs(x))
@@ -173,14 +190,32 @@ def add_noise(x: np.ndarray, snr_db: float, fs: int, rng: np.random.Generator,
 
 # --- the whole channel ------------------------------------------------------
 
+def peak_reference_power(x: np.ndarray) -> float:
+    """Power of a sine wave with the same peak as x (99.99th percentile of |x|).
+
+    A radio limits the PEAK (FM deviation, PEP). Signals with a high
+    peak-to-average ratio (OFDM) then get less average power than a constant
+    envelope signal (FSK) at the same setting. Quoting SNR against this
+    reference compares modems as a peak-limited transmitter would.
+    """
+    peak = np.quantile(np.abs(x[np.abs(x) > 0]), 0.9999) if np.any(x) else 0.0
+    return peak ** 2 / 2
+
+
 def simulate(
     x: np.ndarray,
     model: ChannelModel,
     fs: int,
     snr_db: float | None = None,
     rng: np.random.Generator | None = None,
+    snr_reference: str = "average",
 ) -> np.ndarray:
-    """Pass audio x through the channel model. snr_db=None means no noise."""
+    """Pass audio x through the channel model. snr_db=None means no noise.
+
+    snr_reference: "average" - SNR relative to the signal's mean power (default);
+                   "peak"    - relative to a sine with the same peak (see
+                               peak_reference_power): fair for peak-limited radios.
+    """
     rng = rng if rng is not None else np.random.default_rng()
     y = np.asarray(x, dtype=np.float64)
 
@@ -200,7 +235,10 @@ def simulate(
 
     # Signal power for the SNR is measured BEFORE dropouts, so that a channel
     # with dropouts is compared with the same noise level as one without.
-    signal_power = active_power(y) if model.dropouts else None
+    if snr_reference == "peak":
+        signal_power = peak_reference_power(y)
+    else:
+        signal_power = active_power(y) if model.dropouts else None
     if model.dropouts:
         y = add_dropouts(y, *model.dropouts, fs, rng)
 
@@ -211,5 +249,7 @@ def simulate(
         y = add_noise(y, snr_db, fs, rng, signal_power)
     if model.band_hz:
         y = bandpass(y, model.band_hz, fs, model.filter_order)
+    if model.clock_ppm:
+        y = clock_offset(y, model.clock_ppm)  # the RX sound card samples it
 
     return y

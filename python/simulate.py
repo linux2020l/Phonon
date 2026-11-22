@@ -30,14 +30,20 @@ def main() -> int:
     ap.add_argument("--offset", type=float, default=None,
                     help="override frequency offset, Hz (any channel)")
     ap.add_argument("--seed", type=int, default=None, help="noise seed (repeatable runs)")
+    ap.add_argument("--ppm", type=float, default=None,
+                    help="sound-card clock error between TX and RX, ppm")
+    ap.add_argument("--snr-ref", choices=["average", "peak"], default="average",
+                    help="SNR against mean power or against the peak level")
     args = ap.parse_args()
 
     model = channel.MODELS[args.channel]
     if args.offset is not None:
         model = dataclasses.replace(model, freq_offset_hz=args.offset)
+    if args.ppm is not None:
+        model = dataclasses.replace(model, clock_ppm=args.ppm)
 
     x, fs = audio_io.read_wav(args.in_wav)
-    y = channel.simulate(x, model, fs, args.snr, np.random.default_rng(args.seed))
+    y = channel.simulate(x, model, fs, args.snr, np.random.default_rng(args.seed), args.snr_ref)
 
     # Keep the output inside -1..1 so the WAV is not clipped on writing.
     # (Gain does not matter to the receiver; clipping would.)

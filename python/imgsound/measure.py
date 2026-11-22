@@ -1,25 +1,24 @@
 """Measurements: bit error rate, packet loss and image success over a channel.
 
 Per trial:
-* BER (raw, before FEC) - "genie-aided": the receiver finds the preamble
-  itself, then we demodulate the whole stream using its KNOWN length and
-  compare bit by bit with what was sent. This measures the modem alone.
+* BER (raw, before FEC): the bytes the receiver demodulated, compared bit by
+  bit with what was sent. (The receiver stops early once the image is
+  recovered, so BER covers the blocks it actually demodulated.)
 * Codeword (packet) failure rate - codewords that Reed-Solomon could not fix
-  or whose CRC failed. This is what the fountain code (M4) will have to cover.
-* image_ok - the real receiver recovered every packet and the image is
-  bit-exact.
+  or whose CRC failed. This is what the fountain code has to cover.
+* image_ok - the real receiver recovered the image bit-exactly.
 
 Theory functions give the expected values on the ideal (AWGN) channel. If the
 measurement disagrees with them, the measurement or the code is wrong.
 """
 
 from dataclasses import dataclass
-from math import comb
 
 import numpy as np
 from scipy.stats import binom
 
-from . import channel, fec, modem_fsk, pipeline
+from . import channel, fec, pipeline
+from .modem import get_modem
 
 
 @dataclass
@@ -43,60 +42,47 @@ def run_trial(
     payload_len: int,
     rng: np.random.Generator,
     params: pipeline.ProtocolParams = pipeline.DEFAULT_PARAMS,
+    snr_reference: str = "average",
 ) -> TrialResult:
-    """Send one random payload through the channel and measure the result."""
+    """Send one random payload through the channel and measure the result.
+
+    snr_reference: "average" or "peak", see channel.simulate().
+    """
     payload = rng.bytes(payload_len)  # random bytes behave like compressed data
     stream = pipeline.build_stream(payload, params=params)
-    n_bits = len(stream) * 8
-    n_codewords = len(stream) // fec.CODEWORD_SIZE
 
     tx = pipeline.transmit(payload, params=params)
-    rx = channel.simulate(tx, model, params.fsk.sample_rate, snr_db, rng)
-
-    try:
-        data_start, s = pipeline.find_data_start(rx, params)
-        rx_stream = modem_fsk.demodulate(rx[data_start:], len(stream), params.fsk,
-                                         s.freq_offset_hz)
-        bit_errors = count_bit_errors(stream, rx_stream)
-    except (pipeline.ReceiveError, ValueError):
-        bit_errors = n_bits // 2  # lost sync: no better than guessing
+    rx = channel.simulate(tx, model, params.sample_rate, snr_db, rng, snr_reference)
 
     try:
         r = pipeline.receive(rx, params)
-        return TrialResult(bit_errors, n_bits, r.codewords_total, r.codewords_failed,
-                           r.ok and r.payload == payload)
-    except pipeline.ReceiveError:
-        return TrialResult(bit_errors, n_bits, n_codewords, n_codewords, False)
+    except pipeline.ReceiveError as e:
+        n_codewords = len(stream) // fec.CODEWORD_SIZE
+        n = len(e.raw_stream)
+        if n:  # demodulated, but no packet survived: the raw BER is still real
+            return TrialResult(count_bit_errors(stream[:n], e.raw_stream), n * 8,
+                               n_codewords, n_codewords, False)
+        # No preamble found: as bad as guessing every bit.
+        return TrialResult(len(stream) * 4, len(stream) * 8, n_codewords, n_codewords, False)
+
+    n = len(r.raw_stream)
+    errors = count_bit_errors(stream[:n], r.raw_stream) if n else 0
+    return TrialResult(errors, max(n, 1) * 8, r.codewords_total, r.codewords_failed,
+                       r.ok and r.payload == payload)
 
 
 # --- theory for the ideal AWGN channel --------------------------------------
 
-def theory_ser_4fsk(snr_db, fsk: modem_fsk.FskParams = modem_fsk.FskParams()):
-    """Symbol error rate of non-coherent orthogonal 4-FSK in AWGN.
-
-    SNR (in 3 kHz) -> Es/N0 = SNR * 3000 / symbol_rate.
-        Ps = sum_{k=1}^{M-1} (-1)^(k+1) * C(M-1, k) / (k+1) * exp(-k/(k+1) * Es/N0)
-    """
-    m = 4
-    snr = 10 ** (np.asarray(snr_db, dtype=float) / 10)
-    esn0 = snr * channel.NOISE_REF_BW_HZ / fsk.baud
-    return sum((-1) ** (k + 1) * comb(m - 1, k) / (k + 1) * np.exp(-k / (k + 1) * esn0)
-               for k in range(1, m))
+def theory_ber(snr_db, modem: str = "fsk4"):
+    """Raw BER of the modem in AWGN at this SNR (in 3 kHz)."""
+    return get_modem(modem).theory_ber(snr_db)
 
 
-def theory_ber_4fsk(snr_db, fsk: modem_fsk.FskParams = modem_fsk.FskParams()):
-    """Bit error rate. With orthogonal tones all 3 wrong symbols are equally
-    likely; on average they differ from the right one in 4/3 of 2 bits, so
-    BER = Ps * (M/2) / (M-1) = Ps * 2/3."""
-    return theory_ser_4fsk(snr_db, fsk) * 2 / 3
-
-
-def theory_codeword_failure(snr_db, rs_parity: int,
-                            fsk: modem_fsk.FskParams = modem_fsk.FskParams()):
+def theory_codeword_failure(snr_db, rs_parity: int, modem: str = "fsk4"):
     """Probability that a 255-byte RS codeword has more than parity/2 bad bytes.
 
-    A byte = 4 symbols; it is bad if any of its symbols is wrong. Symbol errors
-    are independent in AWGN, so the number of bad bytes is binomial(255, p_byte).
+    Byte errors are taken as independent (true for AWGN), so the number of bad
+    bytes in a codeword is binomial(255, p_byte).
     """
-    p_byte = 1 - (1 - theory_ser_4fsk(snr_db, fsk)) ** modem_fsk.SYMBOLS_PER_BYTE
+    p_byte = get_modem(modem).theory_byte_error(snr_db)
     return binom.sf(rs_parity // 2, fec.CODEWORD_SIZE, p_byte)  # P(errors > t)

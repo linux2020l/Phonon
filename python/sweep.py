@@ -1,24 +1,27 @@
 """Measure BER, packet loss and image success versus SNR.
 
 Usage:
-    python sweep.py [--channels ideal fm acoustic] [--configs 0/1 32/4]
-                    [--snr-min -2] [--snr-max 12] [--snr-step 1]
+    python sweep.py [--channels ideal fm acoustic] [--configs fsk4:32/4e+20 qpsk:32/4e+20]
+                    [--snr-min -2] [--snr-max 12] [--snr-step 1] [--ppm 0]
                     [--trials 3] [--bytes 4000] [--seed 1] [--out ../out/sweep]
 
---configs: protocol settings to compare, each "RS_PARITY/DEPTH[e][+REPAIR%]":
+--configs: protocol settings to compare, each "[MODEM:]RS_PARITY/DEPTH[e][+REPAIR%]":
+    MODEM     fsk4 (default), bpsk, qpsk, 16qam (the OFDM variants)
     0/1       no FEC, no interleaving, no fountain repair
-    32/1      RS(255,223), no interleaving
     32/4      RS(255,223), 4 codewords interleaved
     32/4e     same + erasure decoding in the receiver
     32/4e+20  same + 20 % fountain repair symbols (default)
+--ppm: sound-card clock error between TX and RX, applied to every channel.
+--snr-ref peak: SNR against the PEAK level (fair for peak-limited radios).
 
-Writes <out>.csv (the numbers) and <out>.png (the plot), and prints a table.
+Writes <out>.csv (the numbers) and <out>.png (the plot), and prints a table
+with the expected run time first and the remaining time on every line.
 --bytes 4000 is roughly one 320x240 WebP image, so "image ok" is meaningful.
-Runtime ~ channels x configs x SNR points x trials x ~1 s.
 """
 
 import argparse
 import csv
+import dataclasses
 import sys
 import time
 from pathlib import Path
@@ -26,7 +29,6 @@ from pathlib import Path
 import numpy as np
 
 from imgsound import channel, measure, pipeline
-from imgsound.modem_fsk import FskParams
 
 # Plot styling. Categorical colours in a FIXED order: a channel always keeps
 # its colour, no matter which channels are selected on the command line.
@@ -44,16 +46,7 @@ CONFIG_STYLES = ["-", "--", ":", "-."]
 INK, INK_2, MUTED = "#0b0b0b", "#52514e", "#898781"
 GRID, AXIS, SURFACE = "#e1e0d9", "#c3c2b7", "#fcfcfb"
 
-
-def parse_config(text: str) -> pipeline.ProtocolParams:
-    """ "32/4" -> RS parity 32, depth 4, no erasures, no repair symbols;
-        "32/4e+20" -> with erasures and 20 % fountain repair symbols."""
-    text, _, repair = text.partition("+")
-    erasures = text.endswith("e")
-    parity, depth = (int(v) for v in text.rstrip("e").split("/"))
-    return pipeline.ProtocolParams(FskParams(), parity, depth, erasures,
-                                   float(repair or 0) / 100)
-
+MODEM_ALIASES = {"fsk4": "fsk4", "bpsk": "ofdm-bpsk", "qpsk": "ofdm-qpsk", "16qam": "ofdm-16qam"}
 
 # Processing time per second of simulated audio, measured on the development PC.
 # Only used for the estimate printed BEFORE the sweep starts; after that the
@@ -61,10 +54,16 @@ def parse_config(text: str) -> pipeline.ProtocolParams:
 SECONDS_PER_AIRTIME_SECOND = 0.028  # measured 0.018-0.031 depending on FEC and channel
 
 
-def airtime_s(n_bytes: int, params: pipeline.ProtocolParams) -> float:
-    """Approximate duration of one transmission (the cost of one trial)."""
-    stream = params.n_symbols_sent(n_bytes) * 255
-    return params.fsk.samples_for_bytes(stream) / params.fsk.sample_rate + 1.0
+def parse_config(text: str) -> pipeline.ProtocolParams:
+    """ "32/4" -> 4-FSK, RS parity 32, depth 4, no erasures, no repair symbols;
+        "qpsk:32/4e+20" -> OFDM QPSK, with erasures and 20 % fountain repair."""
+    modem, _, text = text.rpartition(":")
+    text, _, repair = text.partition("+")
+    erasures = text.endswith("e")
+    parity, depth = (int(v) for v in text.rstrip("e").split("/"))
+    return pipeline.ProtocolParams(modem=MODEM_ALIASES[modem or "fsk4"], rs_parity=parity,
+                                   interleave_depth=depth, use_erasures=erasures,
+                                   repair_fraction=float(repair or 0) / 100)
 
 
 def fmt_duration(seconds: float) -> str:
@@ -72,24 +71,29 @@ def fmt_duration(seconds: float) -> str:
     return f"{seconds // 60} min {seconds % 60:02d} s" if seconds >= 60 else f"{seconds} s"
 
 
-def run_sweep(names, configs, snrs, trials, n_bytes, seed):
+def run_sweep(names, configs, snrs, trials, n_bytes, seed, ppm, snr_ref="average"):
     # Every point costs roughly (trials x airtime); used for the time estimates.
-    cost_per_point = {cfg_text: trials * airtime_s(n_bytes, params) for cfg_text, params in configs}
-    total_cost = len(names) * len(snrs) * sum(cost_per_point.values())
+    cost = {c: trials * p.airtime_s(n_bytes) for c, p in configs}
+    total_cost = len(names) * len(snrs) * sum(cost.values())
     n_points = len(names) * len(snrs) * len(configs)
     print(f"Plan: {n_points} points x {trials} trials = {n_points * trials} transmissions, "
           f"{fmt_duration(total_cost)} of audio. Expected run time: "
           f"~{fmt_duration(total_cost * SECONDS_PER_AIRTIME_SECOND)}", flush=True)
+    for c, p in configs:
+        print(f"  {c:16s} {p.label()}: {p.m.bit_rate:.0f} bit/s raw, "
+              f"{p.airtime_s(n_bytes):.1f} s per {n_bytes}-byte image", flush=True)
     t0 = time.time()
     done_cost = 0.0
 
     rows = []
     for name in names:
-        model = channel.MODELS[name]
+        model = dataclasses.replace(channel.MODELS[name], clock_ppm=ppm) if ppm else \
+            channel.MODELS[name]
         for cfg_text, params in configs:
             rng = np.random.default_rng(seed)  # same noise for every config: fair comparison
             for snr in snrs:
-                res = [measure.run_trial(model, snr, n_bytes, rng, params) for _ in range(trials)]
+                res = [measure.run_trial(model, snr, n_bytes, rng, params, snr_ref)
+                       for _ in range(trials)]
                 bits = sum(r.n_bits for r in res)
                 errors = sum(r.bit_errors for r in res)
                 cw_total = sum(r.codewords_total for r in res)
@@ -97,16 +101,16 @@ def run_sweep(names, configs, snrs, trials, n_bytes, seed):
                 ok = sum(r.image_ok for r in res) / trials
                 rows.append({
                     "channel": name, "config": cfg_text, "label": params.label(),
+                    "modem": params.modem, "airtime_s": round(params.airtime_s(n_bytes), 2),
                     "snr_db": snr, "bit_errors": errors, "bits": bits, "ber": errors / bits,
                     "codewords_total": cw_total, "codewords_failed": cw_failed,
-                    "cw_fail_rate": cw_failed / cw_total, "image_ok_rate": ok,
+                    "cw_fail_rate": cw_failed / max(cw_total, 1), "image_ok_rate": ok,
                 })
-                done_cost += cost_per_point[cfg_text]
-                elapsed = time.time() - t0
-                left = elapsed / done_cost * (total_cost - done_cost)
-                print(f"  {name:9s} {params.label():22s} SNR {snr:5.1f} dB   "
-                      f"BER {errors / bits:8.2e}   packets lost {cw_failed / cw_total * 100:5.1f} %"
-                      f"   image ok {ok * 100:5.1f} %   [left ~{fmt_duration(left)}]", flush=True)
+                done_cost += cost[cfg_text]
+                left = (time.time() - t0) / done_cost * (total_cost - done_cost)
+                print(f"  {name:9s} {cfg_text:14s} SNR {snr:5.1f} dB   BER {errors / bits:8.2e}   "
+                      f"packets lost {cw_failed / max(cw_total, 1) * 100:5.1f} %   "
+                      f"image ok {ok * 100:5.1f} %   [left ~{fmt_duration(left)}]", flush=True)
     return rows
 
 
@@ -117,7 +121,7 @@ def write_csv(rows, path: Path):
         w.writerows(rows)
 
 
-def plot(rows, names, configs, n_bytes, trials, path: Path):
+def plot(rows, names, configs, n_bytes, trials, ppm, path: Path, snr_ref="average"):
     import matplotlib
     matplotlib.use("Agg")  # draw to a file, no window needed
     import matplotlib.pyplot as plt
@@ -133,19 +137,20 @@ def plot(rows, names, configs, n_bytes, trials, path: Path):
             x = np.array([r["snr_db"] for r in pts])
             color = CHANNEL_COLORS.get(name, INK_2)
             style = dict(color=color, lw=2, ls=ls, marker="o", ms=4)
-            label = f"{name}  {params.label()}"
+            label = f"{name}  {cfg_text}  ({params.airtime_s(n_bytes):.0f} s/image)"
             ber = np.array([r["ber"] for r in pts])
             cw = np.array([r["cw_fail_rate"] for r in pts])
             # Zero cannot be drawn on a log axis: leave a gap there.
-            if ci == 0:  # raw BER does not depend on the FEC config
-                ax_ber.plot(x, np.where(ber > 0, ber, np.nan), **style)
+            ax_ber.plot(x, np.where(ber > 0, ber, np.nan), **style)
             ax_cw.plot(x, np.where(cw > 0, cw, np.nan), **style)
             ax_ok.plot(x, [r["image_ok_rate"] * 100 for r in pts], label=label, **style)
-        # Theory (ideal channel) for each config.
-        ax_cw.plot(xs, measure.theory_codeword_failure(xs, params.rs_parity), color=MUTED,
-                   lw=1.2, ls=ls)
-
-    ax_ber.plot(xs, measure.theory_ber_4fsk(xs), color=MUTED, lw=1.2, ls="--")
+        # Theory (ideal AWGN channel) for this config's modem and RS code. The
+        # formulas use the AVERAGE power; with the peak reference they only hold
+        # for constant-envelope FSK (peak reference = average for a sine).
+        if snr_ref == "average" or params.modem == "fsk4":
+            ax_ber.plot(xs, measure.theory_ber(xs, params.modem), color=MUTED, lw=1.2, ls=ls)
+            ax_cw.plot(xs, measure.theory_codeword_failure(xs, params.rs_parity, params.modem),
+                       color=MUTED, lw=1.2, ls=ls)
 
     ax_ber.set_yscale("log")
     ax_ber.set_ylim(1e-6, 0.6)
@@ -161,7 +166,7 @@ def plot(rows, names, configs, n_bytes, trials, path: Path):
 
     for ax in (ax_ber, ax_cw, ax_ok):
         ax.set_facecolor(SURFACE)
-        ax.set_xlabel("SNR in 3 kHz, dB", color=INK_2)
+        ax.set_xlabel(f"SNR in 3 kHz, dB ({snr_ref} power reference)", color=INK_2)
         ax.grid(True, which="major", color=GRID, lw=0.8)
         ax.tick_params(colors=MUTED, labelcolor=INK_2)
         for side in ("top", "right"):
@@ -171,12 +176,13 @@ def plot(rows, names, configs, n_bytes, trials, path: Path):
 
     handles, labels = ax_ok.get_legend_handles_labels()
     handles.append(plt.Line2D([], [], color=MUTED, lw=1.2))
-    labels.append("theory, ideal channel (grey)")
-    fig.legend(handles, labels, loc="lower center", ncol=min(4, len(labels)), frameon=False,
+    labels.append("theory, ideal channel (grey, same line style)")
+    fig.legend(handles, labels, loc="lower center", ncol=min(3, len(labels)), frameon=False,
                fontsize=9, labelcolor=INK_2)
-    fig.suptitle(f"4-FSK 500 bit/s  -  {trials} trials per point", color=INK_2,
+    clock = f"  -  clock error {ppm:g} ppm" if ppm else ""
+    fig.suptitle(f"{trials} trials per point{clock}", color=INK_2,
                  fontsize=10, x=0.01, ha="left")
-    n_legend_rows = -(-len(labels) // 4)
+    n_legend_rows = -(-len(labels) // 3)
     fig.tight_layout(rect=(0, 0.05 * n_legend_rows + 0.02, 1, 1))
     fig.savefig(path, dpi=120, facecolor=SURFACE)
     plt.close(fig)
@@ -186,11 +192,15 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="BER / packet loss / image success vs SNR")
     ap.add_argument("--channels", nargs="+", choices=channel.MODELS,
                     default=list(channel.MODELS))
-    ap.add_argument("--configs", nargs="+", default=["32/4e+20"],
-                    help='protocol configs "RS_PARITY/DEPTH[e][+REPAIR%%]", e.g. 0/1 32/4 32/4e+20')
+    ap.add_argument("--configs", nargs="+", default=["fsk4:32/4e+20"],
+                    help='"[MODEM:]RS_PARITY/DEPTH[e][+REPAIR%%]", e.g. 32/4e+20 qpsk:32/4e+20')
     ap.add_argument("--snr-min", type=float, default=-2)
     ap.add_argument("--snr-max", type=float, default=12)
     ap.add_argument("--snr-step", type=float, default=1)
+    ap.add_argument("--ppm", type=float, default=0.0, help="TX/RX clock error, ppm")
+    ap.add_argument("--snr-ref", choices=["average", "peak"], default="average",
+                    help="SNR relative to mean power, or to a sine with the same peak "
+                         "(fair for peak-limited radios: FM deviation, DAC full scale)")
     ap.add_argument("--trials", type=int, default=3)
     ap.add_argument("--bytes", type=int, default=4000)
     ap.add_argument("--seed", type=int, default=1)
@@ -200,13 +210,14 @@ def main() -> int:
     configs = [(c, parse_config(c)) for c in args.configs]
     snrs = list(np.arange(args.snr_min, args.snr_max + 1e-9, args.snr_step).round(2))
     t0 = time.time()
-    rows = run_sweep(args.channels, configs, snrs, args.trials, args.bytes, args.seed)
+    rows = run_sweep(args.channels, configs, snrs, args.trials, args.bytes, args.seed, args.ppm,
+                     args.snr_ref)
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     csv_path, png_path = args.out.with_suffix(".csv"), args.out.with_suffix(".png")
     write_csv(rows, csv_path)
-    plot(rows, args.channels, configs, args.bytes, args.trials, png_path)
-    print(f"Done in {time.time() - t0:.0f} s. Written: {csv_path}, {png_path}")
+    plot(rows, args.channels, configs, args.bytes, args.trials, args.ppm, png_path, args.snr_ref)
+    print(f"Done in {fmt_duration(time.time() - t0)}. Written: {csv_path}, {png_path}")
     return 0
 
 

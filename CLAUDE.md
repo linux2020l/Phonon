@@ -81,9 +81,13 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 ```
 
 Library layout: `python/imgsound/` has one module per layer (`image_codec`, `fountain`,
-`packets`, `fec`, `sync`, `modem_fsk`, `pipeline`, `audio_io`), plus `channel`
-(simulator) and `measure` (BER, packet loss, theory curves). New layers get new modules
-(`modem_ofdm.py`, ...). `pipeline.ProtocolParams` holds the settings TX and RX must share
+`packets`, `fec`, `sync`, `modem` (interface + `get_modem`), `modem_fsk`, `modem_ofdm`,
+`pipeline`, `audio_io`), plus `channel` (simulator) and `measure` (BER, packet loss,
+theory curves). A new modem subclasses `modem.Modem` and is registered in `get_modem`.
+
+When comparing modems, state the SNR reference: `average` (default) favours OFDM by its
+PAPR; `peak` is what a peak-limited radio sees. Simulations should normally include a
+clock error (`--ppm 30`), real devices always have one. `pipeline.ProtocolParams` holds the settings TX and RX must share
 (`--rs-parity`, `--depth` on the CLIs) until M6 adds automatic mode detection;
 `--repair` is TX-only, `--no-erasures` RX-only.
 

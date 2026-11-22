@@ -163,3 +163,100 @@ def demodulate_with_quality(
     level = strongest / max(np.median(strongest), 1e-12)  # relative to typical
     quality = level.reshape(n_bytes, SYMBOLS_PER_BYTE).min(axis=1)
     return symbols_to_bytes(GRAY_INV[tone_index]), quality
+
+
+# --- Modem interface (see modem.py) -----------------------------------------
+
+from math import comb  # noqa: E402  (kept next to the theory code that uses it)
+
+from .modem import DemodResult, Modem  # noqa: E402
+
+# Timing tracking. A 16 s block drifts by up to 77 samples at 100 ppm, too much
+# for one fixed alignment, so the block is demodulated in segments of
+# SEGMENT_BYTES (64 bytes = 256 symbols = ~1 s). The first segment searches
+# +-48 samples around the expected start; every following segment searches only
+# +-8 samples around where the previous one was found. Step 2 samples = 1 % of
+# a symbol, a negligible misalignment.
+SEGMENT_BYTES = 64
+FIRST_SEARCH = range(-48, 49, 4)
+TRACK_SEARCH = range(-8, 9, 2)
+# Loop filter: move only half-way towards each new estimate. The energy peak is
+# flat (4 samples off costs ~2 % energy), so single estimates jitter with noise
+# by +-10 samples; averaging removes that, while a clock drift of at most ~5
+# samples per segment (100 ppm) is still followed with a lag of a few samples.
+TRACK_GAIN = 0.5
+
+
+class FskModem(Modem):
+    name = "fsk4"
+    description = "4-FSK, 250 baud, tones 1000-1750 Hz, constant envelope"
+
+    def __init__(self, params: FskParams = FskParams()):
+        self.p = params
+        self.sample_rate = params.sample_rate
+
+    @property
+    def bit_rate(self) -> float:
+        return self.p.bit_rate
+
+    def samples_for_bytes(self, n_bytes: int) -> int:
+        return self.p.samples_for_bytes(n_bytes)
+
+    def modulate_block(self, data: bytes) -> np.ndarray:
+        return modulate(data, self.p)
+
+    def modulate_blocks(self, blocks: list[bytes]) -> np.ndarray:
+        # FSK blocks are byte-aligned anyway: modulate everything as one
+        # continuous-phase signal, so there are no phase jumps (clicks) between blocks.
+        return modulate(b"".join(blocks), self.p)
+
+    def _best_offset(self, samples, seg_start, n_bytes, around, search, df):
+        """Shift (relative to seg_start) where the chosen tones are strongest."""
+        need = self.p.samples_for_bytes(n_bytes)
+        best_off, best_score = None, -1.0
+        for off in (around + o for o in search):
+            s = seg_start + off
+            if s < 0 or s + need > len(samples):
+                continue
+            mags = _tone_magnitudes(samples[s:], n_bytes, self.p, df)
+            score = mags.max(axis=1).sum()  # total energy of the chosen tones
+            if score > best_score:
+                best_off, best_score = off, score
+        if best_off is None:
+            raise ValueError("Audio ends too early for this block")
+        return best_off
+
+    def demodulate_block(self, samples, start, n_bytes, freq_offset_hz=0.0) -> DemodResult:
+        data, quality = [], []
+        off = None
+        for first in range(0, n_bytes, SEGMENT_BYTES):
+            n = min(SEGMENT_BYTES, n_bytes - first)
+            seg_start = start + self.p.samples_for_bytes(first)
+            if off is None:
+                off = self._best_offset(samples, seg_start, n, 0, FIRST_SEARCH, freq_offset_hz)
+            else:
+                best = self._best_offset(samples, seg_start, n, off, TRACK_SEARCH, freq_offset_hz)
+                off = off + int(round(TRACK_GAIN * (best - off)))
+            d, q = demodulate_with_quality(samples[seg_start + off:], n, self.p, freq_offset_hz)
+            data.append(d)
+            quality.append(q)
+        # Report the drift at the END of the block: that is where the next block starts.
+        return DemodResult(b"".join(data), np.concatenate(quality), float(off))
+
+    # --- theory: non-coherent orthogonal 4-FSK in AWGN ---
+
+    def theory_ser(self, snr_db):
+        """Symbol error rate. SNR (3 kHz) -> Es/N0 = SNR * 3000 / baud.
+        Ps = sum_{k=1}^{M-1} (-1)^(k+1) C(M-1,k)/(k+1) exp(-k/(k+1) Es/N0)."""
+        m = 4
+        esn0 = 10 ** (np.asarray(snr_db, dtype=float) / 10) * 3000.0 / self.p.baud
+        return sum((-1) ** (k + 1) * comb(m - 1, k) / (k + 1) * np.exp(-k / (k + 1) * esn0)
+                   for k in range(1, m))
+
+    def theory_ber(self, snr_db):
+        """All 3 wrong symbols are equally likely; BER = Ps * (M/2)/(M-1) = Ps * 2/3."""
+        return self.theory_ser(snr_db) * 2 / 3
+
+    def theory_byte_error(self, snr_db):
+        """A byte = 4 symbols; it is wrong if any of them is wrong."""
+        return 1 - (1 - self.theory_ser(snr_db)) ** SYMBOLS_PER_BYTE

@@ -132,6 +132,41 @@ Two families, chosen per channel:
    aggressive limiters or compressors. It survives clipping because the envelope is
    constant.
 
+**Implemented (M5):** `python/imgsound/modem_ofdm.py`, NARROW profile:
+
+| Parameter | Value |
+|-----------|-------|
+| FFT size / carrier spacing | 1920 at 48 kHz / 25 Hz (40 ms useful symbol) |
+| Cyclic prefix | 384 samples = 8 ms (symbol period 48 ms) |
+| Carriers | 16..104 = 400..2600 Hz, 89 carriers |
+| Pilots | every 4th carrier + last (23), pseudo-random BPSK signs |
+| Data carriers | 66: BPSK / QPSK / 16QAM, Gray mapped |
+| Raw bit rate | 1375 / 2750 / 5500 bit/s (4-FSK: 500) |
+| Scrambler | XOR with fmix32-based byte sequence, restarted per block |
+| PAPR reduction | iterative clip + out-of-band filtering, target 6 dB (BPSK/QPSK), 8 dB (16QAM) |
+
+Receiver: frequency offset from the preamble corrected first; FFT window starts
+mid-prefix (+-4 ms timing tolerance); channel estimate from pilots with timing slope
+and common phase removed, averaged over +-4 symbols (dropout symbols excluded), linear
+interpolation across carriers. Implementation loss vs theory ~1.0 dB (was ~2.5 dB
+with single-symbol estimates). Per-byte quality = carrier gain x symbol level -> RS
+erasures. Per-block timing estimate (phase slope) -> pipeline tracks clock drift.
+
+**Clock drift (found in M5):** two sound cards differ by 20-100 ppm. Before M5 the
+receiver lost images at 25 ppm (50 ppm = 240 samples over 100 s > one FSK symbol).
+Now: OFDM measures the timing per block from the pilot phase slope; 4-FSK re-searches
+timing every 64 bytes with a loop filter (gain 0.5). The pipeline applies the drift to
+the next block (max 48 samples per block, only from blocks that decoded). Tested at
+-80 and +50 ppm for both modems.
+
+**PAPR (found in M5):** OFDM's natural PAPR is ~10.5 dB vs 3 dB for FSK, so at the same
+PEAK level (FM deviation, DAC full scale) it has 7.4 dB less average power. SNR in the
+sweeps can therefore be referenced to the average power (`--snr-ref average`, the
+default, modem-intrinsic) or to the peak (`--snr-ref peak`, what a peak-limited radio
+sees). At equal peak SNR 4-FSK is error-free at 6 dB where QPSK still has BER ~10 %:
+FSK buys robustness with 5.5x less speed. Clip + filter PAPR reduction gains ~3.5 dB
+for QPSK at the peak reference; 16QAM is best around 8 dB target.
+
 ### 3.6 Progressive coding / unequal error protection (UEP)
 
 - Send a **coarse preview with strong FEC first**, then the details with weaker FEC.
@@ -304,6 +339,33 @@ WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
    single-transmission sweeps show: a receiver that joins late, a looping broadcast,
    several receivers losing different packets. Those need periodic sync (M6) to measure.
 5. **M5:** OFDM modem with pilots and adaptive modulation; MFSK fallback.
+   **Done** (details in section 3.5): OFDM BPSK/QPSK/16QAM in 400-2600 Hz, common modem
+   interface, clock-drift tracking for both modems, PAPR reduction, `--ppm` and
+   `--snr-ref` in the simulator. 4000-byte image, RS(255,223) D=4 + erasures + 20 %
+   repair, clock error 30 ppm, 3 trials/point. SNR from which every image arrives:
+
+   | Channel / SNR reference | 4-FSK (99 s) | BPSK (37 s) | QPSK (19 s) | 16QAM (10 s) |
+   |-------------------------|--------------|-------------|-------------|--------------|
+   | ideal, average          | +1 dB        | +5 dB       | +9 dB       | +15 dB       |
+   | fm, average             | +1 dB        | +7 dB       | +9 dB       | > 21 dB      |
+   | ssb, average            | -1 dB        | +7 dB       | +9 dB       | +17 dB       |
+   | acoustic, average       | +3 dB        | +15 dB      | +17 dB      | > 21 dB      |
+   | fm_fading, average      | +3 dB        | +11 dB      | +21 dB      | > 21 dB      |
+   | ideal, **peak**         | +1 dB        | +9 dB       | +13 dB      | +21 dB       |
+   | fm, **peak**            | +3 dB        | +15 dB      | +19 dB      | > 27 dB      |
+   | ssb, **peak**           | +1 dB        | +13 dB      | +15 dB      | +23 dB       |
+
+   (The "average" runs had no PAPR reduction; the "peak" runs had it.)
+
+   Conclusions: (1) Clear speed/robustness trade-off: each speed step (x2.7, x5, x11)
+   costs 4-6 dB. On a good FM link (>= ~20 dB peak SNR; full quieting gives 30-40 dB)
+   QPSK sends the image 5x faster than 4-FSK. (2) On a peak-limited radio there is a gap
+   between ~3 dB (4-FSK) and ~15 dB (BPSK) where only the slow mode works: candidates to
+   fill it are soft-decision LDPC and FM pre-emphasis compensation (the radio's
+   pre-emphasis lifts the OFDM top carriers ~8 dB into the limiter; fm costs OFDM ~6 dB
+   vs ideal at the peak reference). (3) OFDM with an 8 ms cyclic prefix fails on the
+   acoustic channel (echoes up to 15 ms): the ACOUSTIC profile needs a longer prefix.
+   (2) and (3) feed directly into the M6 profiles.
 6. **M6:** preamble + header with automatic mode detection; bandwidth profiles.
 7. **M7:** progressive coding / UEP: image modes `whole`, `tiles`, `hybrid` (section 3.6),
    selectable by the user, compared with `sweep.py`.
@@ -326,7 +388,11 @@ These are not decided yet. Record the answers here when they are decided.
   a zero-phase input band-pass, so wideband noise does not hide the preamble. Still open:
   whether OFDM needs a finer sync (e.g. Schmidl-Cox) on top of this, and the header that
   follows the preamble.
-- Handling sample-rate mismatch between TX and RX devices (clock drift, ppm).
+- ~~Handling sample-rate mismatch between TX and RX devices (clock drift, ppm).~~
+  Done in M5 (timing tracking in both modems + pipeline).
+- Soft-decision FEC: at QPSK BER ~2 % (avg SNR 6 dB) RS(255,223) fails completely
+  (~15 % of bytes wrong). LDPC with LLRs from the OFDM demapper should move the
+  threshold by several dB. Candidate for after M6.
 - Choice of core language for the port (C/C++ vs Rust).
 - Licensing (must be compatible with any libraries we link, e.g. LGPL codec2 if used).
 
