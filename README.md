@@ -16,7 +16,9 @@ Reed-Solomon FEC (with erasure decoding) + interleaving -> modem -> WAV, and bac
 - Image modes (`encode.py --mode`): `whole` (smallest), `tiles` (a lost tile is a hole),
   `hybrid` (default: a preview sent with a more robust modem, then the picture; with a
   weak signal you still get a blurry preview). `degrade.py` shows what arrives at each SNR.
-- Both modems track the clock drift between the two sound cards. The link is one-way: the receiver needs any ~K of the transmitted packets and
+- Both modems track the clock drift between the two sound cards.
+- FEC: Reed-Solomon (default) or LDPC with soft decisions (`encode.py --fec ldpc`, ~2 dB
+  better); the receiver reads which one from the headers. The link is one-way: the receiver needs any ~K of the transmitted packets and
 never sends anything back. Plus a channel simulator (FM, FM with fading/dropouts, SSB,
 acoustic, cable) and BER / packet-loss / success-vs-SNR measurements.
 See [docs/DESIGN.md](docs/DESIGN.md) for the design and roadmap.

@@ -187,6 +187,24 @@ TRACK_SEARCH = range(-8, 9, 2)
 TRACK_GAIN = 0.5
 
 
+def soft_bits(mags: np.ndarray) -> np.ndarray:
+    """Soft bits (LLRs, positive = 0) from the tone magnitudes, shape (n_symbols, 4).
+
+    Max-log approximation for non-coherent FSK: for every bit of the 2-bit
+    symbol, (strongest tone energy among symbols with that bit = 0) minus
+    (strongest among those with bit = 1). A clear tone gives a large value; a
+    dropout (all tones weak) or a tie gives a value near 0. Bit order matches
+    demodulate(): high bit first.
+    """
+    energy = mags ** 2
+    values = GRAY_INV[np.arange(4)]          # 2-bit value carried by each tone
+    out = np.empty((len(mags), 2))
+    for j, shift in enumerate((1, 0)):       # high bit, then low bit
+        zero = ((values >> shift) & 1) == 0
+        out[:, j] = energy[:, zero].max(axis=1) - energy[:, ~zero].max(axis=1)
+    return out.ravel()
+
+
 class FskModem(Modem):
     name = "fsk4"
     description = "4-FSK, 250 baud, tones 1000-1750 Hz, constant envelope"
@@ -227,7 +245,7 @@ class FskModem(Modem):
         return best_off
 
     def demodulate_block(self, samples, start, n_bytes, freq_offset_hz=0.0) -> DemodResult:
-        data, quality = [], []
+        data, quality, llrs = [], [], []
         off = None
         for first in range(0, n_bytes, SEGMENT_BYTES):
             n = min(SEGMENT_BYTES, n_bytes - first)
@@ -237,11 +255,14 @@ class FskModem(Modem):
             else:
                 best = self._best_offset(samples, seg_start, n, off, TRACK_SEARCH, freq_offset_hz)
                 off = off + int(round(TRACK_GAIN * (best - off)))
-            d, q = demodulate_with_quality(samples[seg_start + off:], n, self.p, freq_offset_hz)
+            seg = samples[seg_start + off:]
+            d, q = demodulate_with_quality(seg, n, self.p, freq_offset_hz)
             data.append(d)
             quality.append(q)
+            llrs.append(soft_bits(_tone_magnitudes(seg, n, self.p, freq_offset_hz)))
         # Report the drift at the END of the block: that is where the next block starts.
-        return DemodResult(b"".join(data), np.concatenate(quality), float(off))
+        return DemodResult(b"".join(data), np.concatenate(quality), float(off),
+                           np.concatenate(llrs))
 
     # --- theory: non-coherent orthogonal 4-FSK in AWGN ---
 

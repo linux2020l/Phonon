@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import fec, fountain, header, packets, sync
+from . import fec, fountain, header, ldpc, packets, sync
 from .image_codec import LAYOUT_PREVIEW, Layout
 from .modem import Modem, get_modem
 
@@ -86,7 +86,7 @@ class ProtocolParams:
     use_erasures: bool = True     # receiver only: mark weak bytes as RS erasures
     repair_fraction: float = 0.2  # transmitter only: fountain repair symbols, x K
     fm_emphasis_comp: bool = False  # transmitter only: pre-tilt for an FM radio's pre-emphasis
-    fec: str = "rs"               # "rs" (Reed-Solomon)
+    fec: str = "rs"               # "rs" (Reed-Solomon, hard bytes) or "ldpc" (soft bits)
     robust_preview: bool = True   # transmitter only: hybrid preview in its own, more robust segments
 
     @property
@@ -100,6 +100,8 @@ class ProtocolParams:
 
     @property
     def packet_size(self) -> int:
+        if self.fec == "ldpc":
+            return ldpc.MESSAGE_BYTES
         return fec.message_size(self.rs_parity)
 
     @property
@@ -126,8 +128,11 @@ class ProtocolParams:
         return self.n_symbols_sent(payload_len) // self.interleave_depth
 
     def label(self) -> str:
-        fec_name = f"RS(255,{self.packet_size})" if self.rs_parity else "no FEC"
-        erasures = " +erasures" if self.rs_parity and self.use_erasures else ""
+        if self.fec == "ldpc":
+            fec_name, erasures = f"LDPC({ldpc.N},{ldpc.K})", ""
+        else:
+            fec_name = f"RS(255,{self.packet_size})" if self.rs_parity else "no FEC"
+            erasures = " +erasures" if self.rs_parity and self.use_erasures else ""
         repair = f", +{self.repair_fraction:.0%} repair" if self.repair_fraction else ""
         return f"{self.modem}, {fec_name}, D={self.interleave_depth}{erasures}{repair}"
 
@@ -237,14 +242,47 @@ def object_repairs(layout: Layout, sizes: list[int], params: ProtocolParams) -> 
     return repairs
 
 
+def _fec_encode(packet: bytes, params: ProtocolParams) -> bytes:
+    """One packet -> one 255-byte codeword with the transmission's FEC."""
+    if params.fec == "ldpc":
+        return ldpc.encode(packet)
+    return fec.encode(packet, params.rs_parity)
+
+
+def _fec_decode_block(d, p: ProtocolParams) -> list[tuple[bytes | None, int]]:
+    """Decode the D codewords of one demodulated block. Returns (message or
+    None, corrected bytes) per codeword, in codeword order."""
+    depth = p.interleave_depth
+    if p.fec == "ldpc":
+        # Same reordering as the bytes: the 8 soft bits of every byte travel together.
+        byte_rows = fec.deinterleave_values(np.arange(p.block_bytes), depth)
+        llr = d.llr.reshape(p.block_bytes, 8)
+        cw_llr = np.stack([llr[rows].ravel() for rows in byte_rows])
+        out = []
+        for (msg, _), cw in zip(ldpc.decode(cw_llr), cw_llr):
+            fixed = 0
+            if msg is not None:  # bytes that differ from the plain hard decision
+                hard = np.packbits((cw < 0).astype(np.uint8)[ldpc._encoder()[0]])
+                fixed = int(np.count_nonzero(hard != np.frombuffer(msg, np.uint8)))
+            out.append((msg, fixed))
+        return out
+    out = []
+    codewords = fec.deinterleave(d.data, depth)
+    qualities = fec.deinterleave_values(d.quality, depth)
+    for cw, q in zip(codewords, qualities):
+        erasures = np.flatnonzero(q < ERASURE_THRESHOLD) if p.use_erasures else None
+        out.append(fec.decode(cw, p.rs_parity, erasures))
+    return out
+
+
 def build_blocks_objects(objects: list[bytes], repairs: list[float],
                          codec: int, params: ProtocolParams, image_id: int) -> list[bytes]:
     """The interleaved blocks of codewords that go into the modem, in order."""
     sources = [fountain.split_source(o, params.symbol_size) for o in objects]
     codewords = [
-        fec.encode(packets.build_packet(codec, image_id, o, len(objects[o]), esi,
-                                        fountain.encode_symbol(sources[o], image_id, esi)),
-                   params.rs_parity)
+        _fec_encode(packets.build_packet(codec, image_id, o, len(objects[o]), esi,
+                                         fountain.encode_symbol(sources[o], image_id, esi)),
+                    params)
         for o, esi in schedule([len(o) for o in objects], repairs, params)
     ]
     d = params.interleave_depth
@@ -324,10 +362,10 @@ def _build_part_blocks(objects: list[bytes], include: list[int], repairs: list[f
     sizes = [len(objects[o]) for o in include]
     order = schedule(sizes, [repairs[o] for o in include], params)
     codewords = [
-        fec.encode(packets.build_packet(codec, image_id, include[i], len(objects[include[i]]),
-                                        esi, fountain.encode_symbol(sources[include[i]],
-                                                                    image_id, esi)),
-                   params.rs_parity)
+        _fec_encode(packets.build_packet(codec, image_id, include[i], len(objects[include[i]]),
+                                         esi, fountain.encode_symbol(sources[include[i]],
+                                                                     image_id, esi)),
+                    params)
         for i, esi in order
     ]
     d = params.interleave_depth
@@ -603,14 +641,10 @@ def _decode_segment(samples, start, n_blocks, first_block, df, p: ProtocolParams
         except ValueError:
             break
         st.raw_blocks[first_block + blk] = d.data
-        codewords = fec.deinterleave(d.data, p.interleave_depth)
-        qualities = fec.deinterleave_values(d.quality, p.interleave_depth)
 
         block_ok = 0
-        for cw, q in zip(codewords, qualities):
+        for message, n_fixed in _fec_decode_block(d, p):
             st.total += 1
-            erasures = np.flatnonzero(q < ERASURE_THRESHOLD) if p.use_erasures else None
-            message, n_fixed = fec.decode(cw, p.rs_parity, erasures)
             pkt = packets.parse_packet(message) if message is not None else None
             if pkt is None or pkt.image_id != image_id:
                 st.failed += 1

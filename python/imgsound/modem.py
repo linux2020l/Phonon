@@ -25,6 +25,9 @@ class DemodResult:
     data: bytes
     quality: np.ndarray          # one value per byte
     timing_offset: float         # samples; > 0 = block started later than expected
+    # Soft bits for LDPC: one log-likelihood ratio per bit (positive = 0 more
+    # likely), in the same bit order as `data`. Only the RELATIVE size matters.
+    llr: np.ndarray | None = None
 
 
 class Modem:

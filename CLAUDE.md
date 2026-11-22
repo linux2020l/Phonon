@@ -82,7 +82,7 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 
 Library layout: `python/imgsound/` has one module per layer (`image_codec`, `fountain`,
 `packets`, `fec`, `sync`, `modem` (interface + `get_modem`), `modem_fsk`, `modem_ofdm`,
-`pipeline`, `header`, `audio_io`), plus `channel` (simulator) and `measure` (BER,
+`pipeline`, `header`, `ldpc`, `audio_io`), plus `channel` (simulator) and `measure` (BER,
 packet loss, theory curves). A new modem subclasses `modem.Modem`, is registered in
 `get_modem`, and gets a FIXED id appended to `header.MODEM_IDS` (never reorder: the id
 is on air). The receiver is settings-free; `ProtocolParams` matters on the TX side.

@@ -28,6 +28,9 @@ def add_protocol_args(ap: argparse.ArgumentParser) -> None:
     """Options shared by encode.py and decode.py."""
     ap.add_argument("--modem", choices=MODEMS, default=pipeline.DEFAULT_PARAMS.modem,
                     help="modulation (default %(default)s)")
+    ap.add_argument("--fec", choices=["rs", "ldpc"], default=pipeline.DEFAULT_PARAMS.fec,
+                    help="rs: Reed-Solomon (hard bytes, erasures); ldpc: LDPC(2040,1784) "
+                         "with soft decisions, ~2 dB better (default %(default)s)")
     ap.add_argument("--rs-parity", type=int, default=pipeline.DEFAULT_PARAMS.rs_parity,
                     help="Reed-Solomon parity bytes per 255-byte codeword, 0 = no FEC "
                          "(default %(default)s)")
@@ -39,9 +42,10 @@ def protocol_params(args) -> pipeline.ProtocolParams:
     # Some options exist only in encode.py (--repair) or decode.py (--no-erasures).
     erasures = not getattr(args, "no_erasures", False)
     repair = getattr(args, "repair", pipeline.DEFAULT_PARAMS.repair_fraction * 100) / 100
-    return pipeline.ProtocolParams(modem=args.modem, rs_parity=args.rs_parity,
+    return pipeline.ProtocolParams(modem=args.modem,
+                                   rs_parity=0 if args.fec == "ldpc" else args.rs_parity,
                                    interleave_depth=args.depth, use_erasures=erasures,
-                                   repair_fraction=repair)
+                                   repair_fraction=repair, fec=args.fec)
 
 
 def main() -> int:

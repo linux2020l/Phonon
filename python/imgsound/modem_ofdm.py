@@ -227,6 +227,28 @@ class OfdmModem(Modem):
         b = bits.reshape(-1, self.bpc)
         return (lut[b[:, :half] @ weights] + 1j * lut[b[:, half:] @ weights]) * self.scale
 
+    def _soft_demap(self, z: np.ndarray, h2: np.ndarray) -> np.ndarray:
+        """Soft bits (LLRs, positive = 0) for equalized points z with channel power h2.
+
+        Max-log per axis: (squared distance to the nearest level whose bit is 1)
+        minus (... whose bit is 0). After equalization the noise on z is
+        sigma^2 / |H|^2, so multiplying by |H|^2 weights every carrier by how
+        much it can be trusted (a faded carrier says little). sigma^2 itself is
+        the same for all and cancels in the min-sum decoder.
+        """
+        if self.pam is None:
+            levels, gray, axes = _PAM2[0], _PAM2[1], [z.real]
+        else:
+            levels, gray = self.pam
+            axes = [z.real / self.scale, z.imag / self.scale]
+        cols = []
+        for x in axes:
+            d2 = (x[:, None] - levels[None, :]) ** 2                # (n, levels)
+            for j in range(gray.shape[1]):
+                one = gray[:, j] == 1
+                cols.append((d2[:, one].min(axis=1) - d2[:, ~one].min(axis=1)) * h2)
+        return np.stack(cols, axis=1).ravel()                      # same order as _demap
+
     def _demap(self, z: np.ndarray) -> np.ndarray:
         """Hard decision: nearest level on each axis -> its Gray bits."""
         if self.pam is None:
@@ -345,14 +367,17 @@ class OfdmModem(Modem):
         hd = h[data_pos]
         z = y[data_pos] / np.where(np.abs(hd) > 1e-12, hd, 1e-12)
         bits = self._demap(z)[: n_bytes * 8]
-        data = (np.packbits(bits) ^ self._scrambler(n_bytes)).tobytes()
+        scr = self._scrambler(n_bytes)
+        data = (np.packbits(bits) ^ scr).tobytes()
+        llr = self._soft_demap(z, np.abs(hd) ** 2)[: n_bytes * 8]
+        llr = np.where(np.unpackbits(scr) == 1, -llr, llr)  # descramble: flipped bit = flipped sign
 
         # Quality: carrier strength (notches) x symbol strength (dropouts).
         mag = np.abs(h)
         rel = mag / max(np.median(mag), 1e-12) * np.minimum(rel_level, 1.0)[:, None]
         per_bit = np.repeat(rel[data_pos], self.bpc)[: n_bytes * 8]
         quality = per_bit.reshape(n_bytes, 8).min(axis=1)
-        return DemodResult(data, quality, float(timing_offset))
+        return DemodResult(data, quality, float(timing_offset), llr)
 
     # --- theory (coherent detection, perfect channel knowledge, AWGN) ---
 

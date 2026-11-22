@@ -60,9 +60,11 @@ def parse_config(text: str) -> pipeline.ProtocolParams:
     modem, _, text = text.rpartition(":")
     text, _, repair = text.partition("+")
     erasures = text.endswith("e")
-    parity, depth = (int(v) for v in text.rstrip("e").split("/"))
+    code, depth = text.rstrip("e").split("/")
+    fec = "ldpc" if code == "ldpc" else "rs"   # "ldpc/4+20" = LDPC instead of RS
+    parity, depth = (0 if fec == "ldpc" else int(code)), int(depth)
     modem = MODEM_ALIASES.get(modem or "fsk4", modem)  # short alias or full modem name
-    return pipeline.ProtocolParams(modem=modem, rs_parity=parity,
+    return pipeline.ProtocolParams(modem=modem, rs_parity=parity, fec=fec,
                                    interleave_depth=depth, use_erasures=erasures,
                                    repair_fraction=float(repair or 0) / 100)
 
@@ -150,8 +152,9 @@ def plot(rows, names, configs, n_bytes, trials, ppm, path: Path, snr_ref="averag
         # for constant-envelope FSK (peak reference = average for a sine).
         if snr_ref == "average" or params.modem == "fsk4":
             ax_ber.plot(xs, measure.theory_ber(xs, params.modem), color=MUTED, lw=1.2, ls=ls)
-            ax_cw.plot(xs, measure.theory_codeword_failure(xs, params.rs_parity, params.modem),
-                       color=MUTED, lw=1.2, ls=ls)
+            if params.fec == "rs":  # the binomial formula is for hard-decision RS only
+                ax_cw.plot(xs, measure.theory_codeword_failure(xs, params.rs_parity, params.modem),
+                           color=MUTED, lw=1.2, ls=ls)
 
     ax_ber.set_yscale("log")
     ax_ber.set_ylim(1e-6, 0.6)

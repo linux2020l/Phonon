@@ -120,6 +120,27 @@ Progressive coding / UEP (section 3.6) spans several layers.
   erasure decoding (unreliable FSK symbols marked as erasures) as a cheap step before.
 - The packet count is padded to a multiple of D by repeating the first packets. In M4
   fountain repair packets replace this padding.
+- **Implemented (after M7): LDPC(2040,1784) with soft decisions** (`ldpc.py`, `encode.py
+  --fec ldpc`), same sizes as RS(255,223) so nothing else changes. H: column weight 3,
+  row weight 23-24, built deterministically (lowest-degree check, 4-cycle avoidance,
+  fmix32 tie-break; locked by a checksum test), no 4-cycles. Normalized min-sum (0.75),
+  up to 50 iterations. Both modems output soft bits (LLRs): OFDM max-log per axis weighted
+  by |H|^2 (faded carriers count less, dropouts ~0); FSK max-log on tone energies. Min-sum
+  is scale-invariant, so no noise estimate is needed. The segment header carries the FEC
+  type. Gain on BPSK AWGN: decodes at Eb/N0 ~4 dB (raw BER 1.8 %) where RS(255,223) needs
+  ~6 dB (raw BER < ~0.5 %). On narrow-qpsk (ideal channel, average SNR): images from 6 dB
+  with LDPC vs 8 dB with RS. On the **fm channel** (peak SNR, 30 ppm, 3 trials, 2 dB grid),
+  SNR from which every image arrives:
+
+  | Modem (airtime) | RS(255,223) + erasures | LDPC(2040,1784) | Gain       |
+  |-----------------|------------------------|-----------------|------------|
+  | fsk4 (104 s)    | +3 dB                  | +3 dB (89 % vs 99 % loss at +1) | ~0.5-1 dB |
+  | bpsk (39 s)     | +15 dB                 | +13 dB (33 % at +11) | ~2 dB  |
+  | qpsk (20 s)     | +19 dB                 | +15 dB          | ~4 dB      |
+
+  The FM gap between 4-FSK (3 dB) and the first OFDM mode shrinks from 12 to 10 dB. To
+  close it further: a lower-rate LDPC (rate 1/2) for a ROBUST OFDM mode, or a faster
+  constant-envelope MFSK (8/16 tones). Open decision: make LDPC the default FEC.
 
 ### 3.5 Modem: own implementation (the main novelty)
 
@@ -467,9 +488,9 @@ These are not decided yet. Record the answers here when they are decided.
   follows the preamble.
 - ~~Handling sample-rate mismatch between TX and RX devices (clock drift, ppm).~~
   Done in M5 (timing tracking in both modems + pipeline).
-- Soft-decision FEC: at QPSK BER ~2 % (avg SNR 6 dB) RS(255,223) fails completely
-  (~15 % of bytes wrong). LDPC with LLRs from the OFDM demapper should move the
-  threshold by several dB. Candidate for after M6.
+- ~~Soft-decision FEC~~: done (LDPC, ~2 dB gain). Possible further steps: an optimized
+  (e.g. DVB-S2 / 5G-style quasi-cyclic) code, layered decoding, lower code rates for a
+  ROBUST profile.
 - Choice of core language for the port (C/C++ vs Rust).
 - Licensing (must be compatible with any libraries we link, e.g. LGPL codec2 if used).
 
