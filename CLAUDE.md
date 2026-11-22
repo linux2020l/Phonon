@@ -1,0 +1,83 @@
+# CLAUDE.md
+
+Guidance for Claude Code when working in this repository.
+
+## Project
+
+**Image Over Sound**: a digital protocol for sending images over an audio channel. It is meant
+as a faster, more robust alternative to analog SSTV. The use case is sending pictures over
+walkie-talkies and radios when there is no internet.
+
+- **Final target:** an Android app that works as a transceiver, either acoustically
+  (speaker/mic) or through a USB-C audio DAC/ADC connected to a radio.
+- **Current phase:** design and prototype the **protocol only**, in Python on a PC.
+  Radio hardware and Android come later.
+- The full design and its rationale are in [docs/DESIGN.md](docs/DESIGN.md). Read it before
+  making architectural changes. Update it when a design decision changes.
+
+Pipeline (TX): image -> codec (WebP) -> packets (CRC, IDs) -> fountain code -> FEC +
+interleaving -> modem (own OFDM / MFSK) -> audio. RX is the reverse.
+
+## About the author / how to work
+
+- The author (use the name **"Reyni"** wherever an author name is needed) is strong in
+  electronics, embedded, and DSP-adjacent hardware (STM32, CAN, RTOS, power electronics).
+  **Do not explain basic electronics or signal concepts at an introductory level.**
+- The author is a **beginner in programming**:
+  - Explain code and design decisions, especially Python/software idioms.
+  - Comment non-obvious parts of the code (the *why*, not the obvious *what*).
+  - Prefer the simplest working approach first. Add complexity one step at a time.
+  - **Always say how to run and verify** anything you write (exact commands and the
+    expected result).
+- **Language:** chat explanations in **Ukrainian**. Code, comments, README, CLAUDE.md,
+  docs, and commit messages in **English**.
+- **Privacy:** never put the author's personal data (real name, email, callsign, location)
+  into the project. Use "Reyni" if an author name is needed.
+- Propose the structure or plan and wait for approval before large changes. Don't
+  silently expand the scope.
+
+## Development approach
+
+1. Python prototype (numpy/scipy), WAV files in and out, for fast iteration.
+2. Channel simulator: per-profile band-pass, pre/de-emphasis, soft clipping (limiter),
+   AWGN, frequency offset.
+3. Written protocol specification (frame format), so that porting is mechanical.
+4. Later: a core library in C/C++ or Rust, shared by Android (NDK) and PC.
+5. Later: an Android wrapper in Kotlin (Oboe/AAudio, 48 kHz).
+
+Testing order: WAV loopback -> simulator -> acoustic speaker->mic -> two real radios.
+
+Add one feature at a time (modulation, then FEC, then fountain codes, then OFDM), and
+keep a working end-to-end encode/decode at every step.
+
+## Conventions
+
+- Audio sample rate: 48 kHz, mono, unless the design says otherwise.
+- Use existing, well-tested libraries for the image codec and FEC (LDPC/Reed-Solomon).
+  The **modem is our own implementation**: that is the main novelty of the project.
+- Bandwidth is a **configurable profile**, never a hard-coded constant.
+- Keep the prototype deterministic and testable: fixed random seeds in the simulator,
+  and round-trip tests (encode -> channel -> decode -> compare).
+
+## Commands
+
+The Python venv lives **outside OneDrive** at `%USERPROFILE%\.venvs\imgsound` (do not
+create `.venv` inside the project). Run everything from `python/`:
+
+```powershell
+$py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
+& $py -m pytest                                              # all tests
+& $py encode.py ../samples/test_card.png ../out/test.wav    # image -> WAV
+& $py decode.py ../out/test.wav ../out/test_rx.png          # WAV -> image, exit 0 = CRC OK
+& $py make_test_card.py                                      # regenerate samples/test_card.png
+```
+
+Library layout: `python/imgsound/` has one module per layer (`image_codec`, `framing`,
+`sync`, `modem_fsk`, `pipeline`, `audio_io`). New layers get new modules (`channel.py`,
+`fec.py`, `fountain.py`, `modem_ofdm.py`, ...).
+
+## Legal note
+
+Before **any on-air test**, check the data-transmission rules for the specific band and
+radio type. In Ukraine, martial-law restrictions apply. Encryption is not allowed on
+amateur bands. Acoustic and cable tests do not transmit over the air.

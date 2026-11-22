@@ -1,0 +1,205 @@
+# Image Over Sound: Design
+
+Status: **draft**, protocol design phase. Author: Reyni.
+
+This document records the design decisions and why we made them. The exact bit-level frame
+format will be written in a separate protocol specification (`docs/SPEC.md`) once the
+prototype has stabilized.
+
+---
+
+## 1. Goal
+
+A digital protocol for sending images over an audio channel. It should be a more efficient
+alternative to SSTV.
+
+- **Use case:** sending pictures over walkie-talkies and radios when there is no internet.
+- **Final target:** an Android app that works as a transceiver:
+  - acoustically (phone speaker -> microphone of another phone or a radio), or
+  - through a USB-C audio DAC/ADC to a radio's audio in/out.
+- **Current phase:** design the **protocol only**. Radio hardware integration comes later.
+
+## 2. Why it's feasible
+
+Analog SSTV is slow:
+
+| Mode       | Resolution | Time   |
+|------------|------------|--------|
+| Robot36    | 320x240    | ~36 s  |
+| Martin M1  | 320x240    | ~114 s |
+
+Digital approach: compress the image first, then add FEC, then modulate it into the audio
+band.
+
+- A modern codec (WebP/AVIF) compresses a 320x240 image to **~3-6 KB** (24-48 kbit).
+- A realistic FM-radio audio path carries **~2-9.6 kbps**.
+- Result: **~3-25 s per image** including FEC overhead. That is comparable to or faster than
+  Robot36, and it delivers better quality and error detection.
+
+### Reference systems (to benchmark against)
+
+- **EasyPal / HamDRM**: digital image transfer over HF, DRM-based OFDM.
+- **VARA FM**: a proprietary high-speed modem for FM.
+- **ARDOP**: an open-source ARQ modem.
+- **codec2 / FreeDV data modes** (datac0, datac1, datac3): LGPL, OFDM, used by FreeDATA.
+  This is the main open-source baseline.
+- **ggwave**, **libquiet**: data-over-sound libraries. Useful for experiments only, not as
+  a baseline.
+
+## 3. Architecture
+
+```
+TX:  image -> [1 codec] -> [2 packetizer] -> [3 fountain] -> [4 FEC + interleave] -> [5 modem] -> audio
+RX:  audio -> [5 demod] -> [4 deinterleave + FEC decode] -> [2 CRC check] -> [3 fountain decode] -> [1 codec] -> image
+```
+
+Progressive coding / UEP (section 3.6) spans several layers.
+
+### 3.1 Image codec: off-the-shelf
+
+- **WebP first.** It is widely available (Pillow, Android) and gives good quality at small
+  sizes.
+- Later: AVIF and JPEG XL. Maybe a neural codec in the future.
+- The codec is a replaceable layer. The header identifies which codec is used.
+
+### 3.2 Packetization
+
+- The compressed byte stream is split into fixed-size packets.
+- Each packet carries a **CRC**, a **sequence number**, and an **image ID**.
+- A packet with a bad CRC is dropped (an erasure). It is never passed upward as corrupt
+  data.
+
+### 3.3 Fountain codes
+
+- **Key constraint:** the link is **one-way / broadcast, with no return channel**. There is
+  no ARQ and no "please resend packet 17".
+- A fountain code turns K source packets into an unlimited stream of encoded packets. The
+  receiver can rebuild the image from **any ~K x 1.05** received packets, no matter which
+  ones were lost.
+- Options: **RaptorQ** (RFC 6330, production quality) or simple **LT codes** (as a
+  learning exercise first).
+- Benefit: a receiver that tunes in late, or that loses a burst, simply keeps listening
+  until it has enough packets. The transmitter can keep sending until the operator stops.
+
+### 3.4 FEC + interleaving
+
+- Inner FEC inside each packet/frame: **LDPC** or **Reed-Solomon**, taken from existing
+  libraries.
+- **Interleaving** spreads burst errors (fades, clicks, squelch tails) across many
+  codewords.
+- Split of responsibilities: inner FEC fixes bit errors. The fountain code (outer) handles
+  whole lost packets.
+
+### 3.5 Modem: own implementation (the main novelty)
+
+Two families, chosen per channel:
+
+1. **OFDM with adaptive modulation** (BPSK / QPSK / 16QAM) for good channels.
+   - Pilot subcarriers for channel equalization and frequency-offset correction.
+   - A cyclic prefix sized for the channel's delay spread (acoustic echo is the worst case).
+2. **MFSK fallback with constant envelope** for bad channels and for radios with
+   aggressive limiters or compressors. It survives clipping because the envelope is
+   constant.
+
+### 3.6 Progressive coding / unequal error protection (UEP)
+
+- Send a **coarse preview with strong FEC first**, then the details with weaker FEC.
+- This softens the digital **"cliff effect"**. In marginal conditions the user still gets
+  a recognizable low-resolution image instead of nothing. Analog SSTV degrades gracefully,
+  and we want something similar.
+
+## 4. Bandwidth: a configurable parameter, not a constant
+
+### 4.1 Channel types
+
+| Channel                | Usable band     | Impairments                                                                                     |
+|------------------------|-----------------|-------------------------------------------------------------------------------------------------|
+| FM radio               | ~300-2800 Hz    | CTCSS 67-250 Hz filtered out below 300 Hz; 6 dB/oct pre/de-emphasis; deviation limiter         |
+| SSB HF                 | ~300-2700 Hz    | Frequency offset of +-tens of Hz; fading; noise                                                 |
+| Phone speaker -> mic   | ~500-7000 Hz    | Strong echo/reverb; poor bass; Android audio processing may cut above ~8 kHz                    |
+| USB-C cable            | ~100 Hz-16+ kHz | Near-ideal; AC-coupled (no DC)                                                                  |
+
+### 4.2 Design rules
+
+- **Bandwidth profiles**, for example:
+
+  | Profile    | Band          | Typical channel           |
+  |------------|---------------|---------------------------|
+  | `NARROW`   | 400-2600 Hz   | FM, SSB                   |
+  | `ACOUSTIC` | 800-6000 Hz   | speaker -> mic            |
+  | `WIDE`     | 300-15000 Hz  | USB-C cable               |
+
+- **Robust preamble in a narrow common band (~800-2000 Hz)** that every channel type
+  passes. It carries a **header** (profile, modulation, codec, image ID, ...), so the
+  receiver auto-detects the mode without any prior configuration.
+- Keep a **100-200 Hz guard margin** from the band edges (filter roll-off, group-delay
+  distortion).
+- **Pilot subcarriers** for equalization and frequency-offset correction.
+- **Per-subcarrier bit loading** (like DSL): only later, and only if a return channel
+  exists. On a one-way link the transmitter cannot know the channel's SNR per subcarrier.
+- **OFDM PAPR is a concern.** Radio limiters and compressors clip the peaks, which causes
+  intermodulation and errors. Mitigations: keep level headroom, apply PAPR reduction
+  (e.g. clipping + filtering, tone reservation), and keep the MFSK fallback.
+
+## 5. Development plan
+
+1. **Python on PC** (numpy/scipy): WAV in and out, fast iteration.
+2. **Channel simulator**: band-pass per profile, pre/de-emphasis, soft clipping (limiter),
+   AWGN, frequency offset. Later: echo/multipath, fading, sample-rate mismatch.
+3. **Written protocol specification** (frame format), so that porting is mechanical.
+4. **Core library in C/C++ or Rust**, shared by Android (via NDK) and PC.
+5. **Android wrapper in Kotlin**:
+   - Oboe/AAudio at 48 kHz.
+   - Record source `UNPROCESSED` or `VOICE_RECOGNITION`, to avoid AGC, noise suppression,
+     and AEC destroying the signal.
+   - A USB-C audio adapter is a standard USB Audio Class device and needs no special
+     driver.
+
+### Testing order
+
+WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
+
+## 6. Milestones
+
+1. **M1: minimal end-to-end.**
+   `encode.py image.jpg -> out.wav` and `decode.py out.wav -> image.webp`.
+   Simplest modulation (e.g. 4-FSK), no FEC. WAV loopback must decode perfectly.
+   **Done.** Implementation: continuous-phase 4-FSK, 250 baud (500 bit/s), Gray-mapped
+   tones 1000/1250/1500/1750 Hz, non-coherent detection. Linear-chirp preamble
+   800->2000 Hz (0.2 s) for timing. A 14-byte header (magic, version, codec, length,
+   CRC-32 of the payload, CRC-16 of the header), see `python/imgsound/framing.py`.
+   A 320x240 test card at WebP q50 is ~3.9 KB, so ~63 s of airtime. That is slower than
+   Robot36, as expected for a 500 bit/s FSK; speed comes from OFDM (M5).
+2. **M2:** channel simulator, plus measurement of BER/success rate versus SNR.
+3. **M3:** packetization with CRC + inner FEC + interleaving.
+4. **M4:** fountain codes (LT first, then RaptorQ).
+5. **M5:** OFDM modem with pilots and adaptive modulation; MFSK fallback.
+6. **M6:** preamble + header with automatic mode detection; bandwidth profiles.
+7. **M7:** progressive coding / UEP.
+8. **M8:** protocol spec frozen -> port to a C/C++/Rust core -> Android.
+
+We add each feature separately and keep a working encode/decode at every step.
+
+## 7. Open questions
+
+These are not decided yet. Record the answers here when they are decided.
+
+- Packet size, and how many packets per OFDM/MFSK frame.
+- CRC width (CRC-16 or CRC-32) per packet.
+- Header format and its own FEC (it must be decodable at the lowest SNR of any mode).
+- Synchronization: preamble waveform (chirp? Zadoff-Chu? MFSK tones?), timing and
+  frequency acquisition.
+- Handling sample-rate mismatch between TX and RX devices (clock drift, ppm).
+- Choice of core language for the port (C/C++ vs Rust).
+- Licensing (must be compatible with any libraries we link, e.g. LGPL codec2 if used).
+
+## 8. Legal note
+
+Before **any on-air test**, check the data-transmission rules for the specific band and
+radio type (amateur, PMR446, LPD, etc.).
+
+- **Ukraine:** martial-law restrictions on radio transmissions apply.
+- **Amateur bands:** encryption is not allowed. The protocol must stay open and
+  documented, and any compression must not hide the meaning of the data.
+- Acoustic tests and cable tests (USB-C to a dummy load or a closed setup) do not transmit
+  over the air.
