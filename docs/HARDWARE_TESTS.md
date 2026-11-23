@@ -46,6 +46,21 @@ with 3 s gaps. ~3.3 min.
 Single parts can still be done by hand: `probe.py make/analyze` for the probe alone,
 `encode.py` + `decode.py` for one modem.
 
+## Summary (acoustic, laptop speakers -> phone right under the laptop)
+
+OK = picture intact; hdr = header decoded but data lost (n/24 codewords);
+no hdr = not even a header decoded. Airtime for the test card with the v3 header.
+
+| Modem          | Raw rate   | Airtime | Run 1: enh. on, Samsung M4A | Run 2: enh. off, Samsung M4A | Run 3: other app, default source | Run 4: Unprocessed, header v3 |
+|----------------|------------|---------|-----------------------------|------------------------------|----------------------------------|-------------------------------|
+| acoustic-16qam | 10400 b/s  | 8.3 s   | no hdr                      | no hdr                       | hdr 0/24                         | hdr 0/24                      |
+| acoustic-qpsk  | 5200 b/s   | 12.9 s  | no hdr                      | hdr 6/24                     | no hdr                           | **OK**                        |
+| acoustic-bpsk  | 2600 b/s   | 24.9 s  | **OK**                      | **OK**                       | no hdr                           | **OK**                        |
+| narrow-qpsk    | 2750 b/s   | 23.7 s  | hdr 0/24                    | hdr 0/24                     | no hdr                           | hdr 0/24                      |
+| fsk4           | 500 b/s    | 114 s   | hdr 0/24                    | **OK**                       | no hdr                           | hdr 0/24                      |
+
+wide-* (cable profile) is not in the acoustic test file.
+
 ## Log
 
 | Date | Path | Distance | Volume | Probe: SNR acoustic / narrow (peak), SIR acoustic, ppm | Modem | Result |
