@@ -124,3 +124,22 @@ def test_transmission_survives_phone_recorder(tmp_path):
     x, _ = audio_io.load_recording(path)
     r = pipeline.receive(x)
     assert r.ok and r.payload == payload
+
+
+def test_hwtest_finds_every_section(tmp_path):
+    """One-file test: a recording that starts early, through an echoey channel
+    with a clock error, is cut into sections and every modem decodes."""
+    from PIL import Image
+    from imgsound import hwtest
+
+    img = tmp_path / "small.png"
+    Image.fromarray(np.random.default_rng(2).integers(0, 256, (24, 32, 3), dtype=np.uint8)).save(img)
+    x, schedule = hwtest.build(img, ["acoustic-qpsk", "fsk4"])
+    y = np.concatenate([np.zeros(3 * FS), x])          # recorder started 3 s early
+    y = channel.add_echoes(y, ECHOES, FS)
+    y = channel.clock_offset(y, 30.0)
+    y = y + np.random.default_rng(4).normal(0.0, 0.003, len(y))
+    report, results = hwtest.check(y, schedule)
+    assert report.clock_ppm == pytest.approx(30.0, abs=3.0)
+    assert [r.modem for r in results] == ["acoustic-qpsk", "fsk4"]
+    assert all(r.ok for r in results), results

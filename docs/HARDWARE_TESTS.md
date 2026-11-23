@@ -6,6 +6,7 @@ not transmit over the air; read DESIGN.md section 8 before any on-air test.
 
 ## Tools
 
+- `hwtest.py make` / `hwtest.py check`: the whole test in one file (below).
 - `probe.py make` / `probe.py analyze`: a 12.8 s test signal and its analysis
   (frequency response, SNR per profile, echo energy outside the cyclic prefix,
   clock error, level linearity / AGC, distortion, clipping). See `imgsound/probe.py`.
@@ -20,28 +21,27 @@ the playback volume the same for both.
 ## H2: acoustic, PC speaker -> phone microphone
 
 Setup: PC speakers play, a phone records with its voice recorder app (e.g. the stock
-Samsung Voice Recorder, Standard mode: M4A/AAC). Quiet room. Distances 0.3 / 1 / 3 m.
+Samsung Voice Recorder, Standard mode, high quality: M4A/AAC). Quiet room.
+Distances 0.3 / 1 / 3 m.
 
-1. Generate the signals once (from `python/`):
-   ```powershell
-   python probe.py make ../out/probe.wav
-   python encode.py ../samples/test_card.png ../out/tx_fsk4.wav --modem fsk4
-   python encode.py ../samples/test_card.png ../out/tx_acoustic-bpsk.wav --modem acoustic-bpsk
-   python encode.py ../samples/test_card.png ../out/tx_acoustic-qpsk.wav --modem acoustic-qpsk
-   python encode.py ../samples/test_card.png ../out/tx_acoustic-16qam.wav --modem acoustic-16qam
-   python encode.py ../samples/test_card.png ../out/tx_narrow-qpsk.wav --modem narrow-qpsk
-   ```
+One file holds everything (`hwtest.py`, see `imgsound/hwtest.py`): the probe, then the
+test card sent with acoustic-16qam, acoustic-qpsk, acoustic-bpsk, narrow-qpsk and fsk4,
+with 3 s gaps. ~3.3 min.
+
+1. Once (from `python/`): `python hwtest.py make` -> `out/hwtest.wav` + `out/hwtest.json`
+   (the schedule `check` needs; keep it together with the WAV you play).
 2. Set the PC volume once (loud but undistorted) and keep it for the whole series.
    Turn off Windows "audio enhancements" / loudness equalization if present.
-3. For each distance: start recording on the phone, play `probe.wav`, stop.
-   Copy the file to `out/` (name it e.g. `rec_probe_1m.m4a`) and run
-   `python probe.py analyze ../out/rec_probe_1m.m4a`.
-   Check: no clipping warning, level steps linear (else the recorder has AGC),
-   SNR per profile. The "Try first" line suggests which modems to try.
-4. Then record each `tx_*.wav` the same way and run
-   `python decode.py ../out/rec_qpsk_1m.m4a ../out/rx_qpsk_1m.png`.
-   Exit code 0 / `RESULT: OK` = the image arrived intact.
-5. Log every run in the table below (also the failures: they are the useful part).
+3. Per distance: start recording on the phone, play `hwtest.wav` to the end, stop.
+   Copy the recording to `out/` (e.g. `rec_1m.m4a`).
+4. `python hwtest.py check ../out/rec_1m.m4a` (a few seconds). It prints the channel
+   report (SNR per profile, echoes, clock, AGC, clipping), one line per modem
+   (`OK, picture intact` / `FAILED: n/m codewords`), and saves `rec_1m_probe.png` and
+   `rec_1m_<modem>.png` for every picture that arrived.
+5. Log the run in the table below (also the failures: they are the useful part).
+
+Single parts can still be done by hand: `probe.py make/analyze` for the probe alone,
+`encode.py` + `decode.py` for one modem.
 
 ## Log
 

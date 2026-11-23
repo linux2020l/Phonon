@@ -481,6 +481,9 @@ WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
    SNR within 1 dB, ppm within 3). Recordings in any format and rate are accepted
    (PyAV + polyphase resampling); a simulated phone recorder (44.1 kHz, AAC 128 kbit/s)
    still decodes acoustic-16qam.
+   `hwtest.py`: the probe plus one transmission per modem in one file (3.3 min), so a
+   test is one playback, one recording, one command; the recording is cut into
+   sections from the probe's preamble and measured clock ratio.
 9. **M8:** protocol spec frozen -> port to a C/C++/Rust core -> Android.
 
 We add each feature separately and keep a working encode/decode at every step.

@@ -76,6 +76,8 @@ fountain repair symbols in % of K (default 20; more survives more loss, costs ai
 ### Real audio paths (hardware tests)
 
 ```powershell
+python hwtest.py make                               # one test file: probe + every modem (3.3 min)
+python hwtest.py check ../out/rec_1m.m4a            # record it, then: report + table per modem
 python probe.py make ../out/probe.wav               # 12.8 s test signal: play it through the path
 python probe.py analyze ../out/rec_probe.m4a        # SNR per profile, echoes, clock, AGC -> plot
 python decode.py ../out/rec_qpsk.m4a ../out/rx.png  # recordings may be M4A/MP3/WAV, any rate

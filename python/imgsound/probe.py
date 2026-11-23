@@ -59,6 +59,7 @@ T_NOISE = _PRE + NOISE_SKIP_S
 T_SWEEP = _PRE + NOISE_S
 T_STEPS = T_SWEEP + SWEEP_S + RING_S
 T_B = T_STEPS + len(STEPS_DB) * STEP_S + GAP_S
+PREAMBLE_A_S = LEAD_S   # where preamble A starts in the probe file
 
 # Which profile tolerates how much echo: an OFDM FFT window starts `backoff`
 # samples before the prefix ends, so echoes up to cp - backoff after the main
@@ -120,6 +121,8 @@ class BandResult:
 
 @dataclass
 class ProbeReport:
+    start: int                            # sample where preamble A begins in the recording
+    clock_ratio: float                    # recording samples per sent sample
     clock_ppm: float                      # same sign as simulate.py --ppm
     freq_offset_hz: float
     sync_scores: tuple[float, float]
@@ -147,17 +150,16 @@ class ProbeError(Exception):
 
 
 def _find_ab(x: np.ndarray):
-    """Preambles A and B: the pair whose distance matches the layout (+-1000 ppm)."""
+    """Preambles A and B: the EARLIEST pair whose distance matches the layout
+    (+-1000 ppm). Earliest, not strongest: in a hwtest recording transmissions
+    with the same preamble follow the probe, and two of their segment preambles
+    could happen to be ~10.4 s apart too."""
     found = sync.find_all_preambles(x, FS)
     nominal = _sec(T_B)
-    best = None
     for i, a in enumerate(found):
         for b in found[i + 1:]:
-            err = abs((b.start - a.start) / nominal - 1)
-            if err < 1e-3 and (best is None or a.score + b.score > best[0].score + best[1].score):
-                best = (a, b)
-    if best:
-        return best
+            if abs((b.start - a.start) / nominal - 1) < 1e-3:
+                return a, b
     if found:  # only one preamble heard: no clock measurement, assume 0 ppm
         return max(found, key=lambda r: r.score), None
     raise ProbeError("no preamble found: is this a recording of the probe? "
@@ -311,7 +313,7 @@ def analyze(x: np.ndarray) -> ProbeReport:
     noise_dbfs = 10 * np.log10(np.mean(noise_psd[m]) * channel.NOISE_REF_BW_HZ)
 
     return ProbeReport(
-        clock_ppm=float(clock_ppm), freq_offset_hz=float(freq_offset),
+        start=int(a.start), clock_ratio=float(ratio), clock_ppm=float(clock_ppm), freq_offset_hz=float(freq_offset),
         sync_scores=tuple(float(s) for s in scores),
         rec_peak_dbfs=float(20 * np.log10(max(peak, 1e-12))), clipped_samples=clipped,
         noise_dbfs_3k=float(noise_dbfs), freqs=freqs, response_db=response_db,
