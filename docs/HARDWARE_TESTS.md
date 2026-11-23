@@ -47,12 +47,12 @@ Single parts can still be done by hand: `probe.py make/analyze` for the probe al
 
 | Date | Path | Distance | Volume | Probe: SNR acoustic / narrow (peak), SIR acoustic, ppm | Modem | Result |
 |------|------|----------|--------|---------------------------------------------------------|-------|--------|
-| 2026-11-23 | PC speakers -> Samsung S23+ stock recorder (M4A 48 kHz) | 1 m | ? | 53 / 43 dB (not trustworthy, see 1), SIR 16.5 (narrow 5.7), +24 ppm | acoustic-bpsk | OK |
+| 2026-11-23 | laptop speakers -> Samsung S23+ stock recorder (M4A 48 kHz) | ~0 (phone right under the laptop) | ? | 53 / 43 dB (not trustworthy, see 1), SIR 16.5 (narrow 5.7), +24 ppm | acoustic-bpsk | OK |
 | | | | | | acoustic-16qam, acoustic-qpsk | no header decoded |
 | | | | | | narrow-qpsk | 1 header, no packet |
 | | | | | | fsk4 | 2 headers, no packet |
 
-### Findings, run 1 (2026-11-23, 1 m)
+### Findings, run 1 (2026-11-23, phone right under the laptop)
 
 1. **The recorder processes the sound.** Gaps between sections are at -77 dBFS, the room
    before playback at -60 dBFS, and quiet level steps come out 2-3 dB too low: a noise
@@ -61,7 +61,7 @@ Single parts can still be done by hand: `probe.py make/analyze` for the probe al
 2. **Level is not the problem.** The recording is quiet (peak -23 dBFS, RMS -45 dBFS),
    but normalizing it to -1 dBFS gives exactly the same result: the receiver is
    level-independent (normalized sync correlation, per-carrier equalizer).
-3. **Room reverberation is the problem.** The impulse response has a dense tail out to
+3. **Reverberation in the path is the problem.** The impulse response has a dense tail out to
    ~80 ms; in the 400-2600 Hz band only 5.7 dB more energy arrives inside 4 ms than
    after it. Offline replay (the clean test file convolved with the MEASURED impulse
    response + the real noise from the recording's gaps) fails exactly like the real
@@ -72,4 +72,9 @@ Single parts can still be done by hand: `probe.py make/analyze` for the probe al
    (acoustic-qpsk, SIR 16.5 dB) receive nothing. acoustic-bpsk got through because one
    of its two headers happened to decode.
 5. The simulator's `acoustic` model (three discrete echoes, SIR ~12 dB narrow) is
-   more optimistic than this room.
+   more optimistic than this path.
+6. At ~0 distance the room hardly matters (the direct sound dominates), so the long
+   tail most likely comes from the laptop itself: audio "enhancements" (virtual
+   surround / spatializer DSP adds artificial delays), the cavity between the laptop's
+   bottom-firing speakers and the desk, chassis resonances. Next runs change one thing
+   at a time: enhancements off (same position), then the phone 20-30 cm in front.
