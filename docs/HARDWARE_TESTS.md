@@ -54,6 +54,10 @@ Single parts can still be done by hand: `probe.py make/analyze` for the probe al
 | | | | | | acoustic-16qam, acoustic-qpsk | no header decoded |
 | | | | | | narrow-qpsk | 1 header, no packet |
 | | | | | | fsk4 | 2 headers, no packet |
+| 2026-11-24 | same, laptop audio enhancements OFF | ~0 (same position) | ? | 50 / 47 dB (not trustworthy), SIR 11.6 (narrow 7.6), -12 ppm | acoustic-bpsk, fsk4 | OK |
+| | | | | | acoustic-qpsk | headers OK, 6/24 codewords |
+| | | | | | acoustic-16qam | no header decoded |
+| | | | | | narrow-qpsk | 2 headers, no packet |
 
 ### Findings, run 1 (2026-11-23, phone right under the laptop)
 
@@ -85,3 +89,18 @@ Single parts can still be done by hand: `probe.py make/analyze` for the probe al
    test file gives the same SIR (5.8 / 16.4 dB) and the same failure (no header),
    so the measured response is enough to reproduce this path offline.
    (Audio enhancements were the laptop's defaults in run 1; turned off for run 2.)
+
+### Findings, run 2 (2026-11-24, enhancements off, same position)
+
+1. Better: fsk4 now decodes, acoustic-qpsk gets its headers. The early part of the
+   impulse response (0-4 ms) is cleaner: narrow SIR 5.7 -> 7.6 dB. The recording is
+   6 dB quieter (the enhancements included a loudness boost).
+2. Still limiting: a distinct reflection hump at ~18-40 ms, ~-30 dB (7-12 m extra path:
+   room walls / ceiling). It lies beyond even the acoustic prefix window (17 ms), so
+   acoustic SIR is 11.6 dB: too low for 16QAM and marginal for QPSK.
+3. The recorder's expander is still there (quiet steps -3 dB).
+4. Conclusion: a real acoustic path has echoes out to ~40 ms. The protocol needs
+   (a) an echo-robust header (the 4-FSK header decides whether anything is received)
+   and (b) an acoustic profile whose guard interval covers ~40 ms. Both can now be
+   compared offline with `sweep.py --ir out/hwtest/run1_ir.wav out/hwtest/run2_ir.wav`.
+
