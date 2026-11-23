@@ -59,6 +59,8 @@ Single parts can still be done by hand: `probe.py make/analyze` for the probe al
 | | | | | | acoustic-16qam | no header decoded |
 | | | | | | narrow-qpsk | 2 headers, no packet |
 | 2026-11-24 | same, another recorder app, WAV 44.1 kHz | ~0 (same position) | ? | 59 / 53 dB (not trustworthy), SIR 15.5 (narrow 11.2), -8 ppm | all five | no header (one 16qam header) |
+| 2026-11-24 | same app, audio source **Unprocessed**, WAV 44.1 kHz, **header v3** | ~0 (same position) | ? | 42 / 38 dB, SIR 13.1 (narrow 9.9), -12 ppm | acoustic-qpsk, acoustic-bpsk | **OK** |
+| | | | | | acoustic-16qam, narrow-qpsk, fsk4 | all headers OK, data lost |
 
 ### Findings, run 1 (2026-11-23, phone right under the laptop)
 
@@ -107,7 +109,8 @@ Single parts can still be done by hand: `probe.py make/analyze` for the probe al
 
 ### Findings, run 3 (2026-11-24, WAV recorder app, same position)
 
-1. The probe looks better than run 2 (narrow SIR 11.2 dB, no clipping, 14 dB louder),
+1. (App's default audio source, not Unprocessed.) The probe looks better than run 2
+   (narrow SIR 11.2 dB, no clipping, 14 dB louder),
    but almost nothing decodes. The timing is clean (all 14 preambles where the schedule
    puts them, no dropped buffers) and an offline replay through run 3's own measured
    response decodes acoustic-qpsk, acoustic-bpsk and fsk4.
@@ -125,4 +128,16 @@ Single parts can still be done by hand: `probe.py make/analyze` for the probe al
 
 The test file changed with the v3 header (`hwtest.wav`, 3.6 min); the v2 file and its
 schedule are kept as `hwtest_v2.*` for the old recordings.
+
+### Findings, run 4 (2026-11-24, same app, audio source Unprocessed, header v3)
+
+1. With the Unprocessed source the path is linear (level steps within 0.3 dB, no
+   expander), so the probe's SNR is trustworthy: 38-51 dB. The recording is quiet
+   (peak -25 dBFS), which does not matter.
+2. First real-path success of **acoustic-qpsk**; acoustic-bpsk too.
+3. The v3 header decoded in every section (1/1, 1/1, 2/2, 2/2, 6/6).
+4. The remaining failures are echo-limited data: acoustic SIR 13.1 dB is too low for
+   16QAM; narrow-qpsk (4 ms guard) and the fsk4 DATA modem (4 ms symbols) cannot
+   ride out the reverberation. Next: an OFDM profile with a ~45 ms guard interval.
+5. For acoustic tests use the Unprocessed (or Voice recognition) source from now on.
 
