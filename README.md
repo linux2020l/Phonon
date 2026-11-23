@@ -81,6 +81,10 @@ python hwtest.py check ../out/hwtest/rec_1m.m4a            # record it, then: re
 python probe.py make ../out/hwtest/probe.wav               # 12.8 s test signal: play it through the path
 python probe.py analyze ../out/hwtest/rec_probe.m4a        # SNR per profile, echoes, clock, AGC -> plot
 python decode.py ../out/hwtest/rec_qpsk.m4a ../out/hwtest/rx.png  # recordings may be M4A/MP3/WAV, any rate
+# probe.py / hwtest.py also write REC_ir.wav, the measured impulse response; replay the
+# real path in the simulator with it:
+python simulate.py ../out/test.wav ../out/test_ir.wav --channel ideal --ir ../out/hwtest/REC_ir.wav --snr 30
+python sweep.py --channels ideal --ir ../out/hwtest/REC_ir.wav --configs qpsk:32/4e+20
 ```
 
 Procedure and results log: [docs/HARDWARE_TESTS.md](docs/HARDWARE_TESTS.md).

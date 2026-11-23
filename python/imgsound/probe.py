@@ -78,6 +78,8 @@ SIM_THRESHOLDS_DB = [
     ("fsk4", "narrow", 8.0),
 ]
 
+IR_S = 0.3  # length of the impulse response kept for the simulator (from 5 ms before the peak)
+
 NFFT = 9600  # 5 Hz bins for the frequency response and the noise spectrum
 
 
@@ -139,6 +141,7 @@ class ProbeReport:
     steps_rx_db: list[float] = field(default_factory=list)   # rx level re the 0 dB step
     steps_thd_pct: list[float] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    impulse_response: np.ndarray | None = field(default=None, repr=False)  # IR_S long, for --ir
 
     @property
     def steps_deviation_db(self) -> list[float]:
@@ -283,6 +286,11 @@ def analyze(x: np.ndarray) -> ProbeReport:
         bands.append(BandResult(name, prof.band_hz, float(snr), float(sir), float(eff)))
 
     # Impulse response envelope for the plot (wideband, dB re its peak).
+    # The impulse response for the simulator (simulate.py / sweep.py --ir):
+    # 5 ms before the main path, IR_S in total, 20 ms fade-out at the end.
+    ir = h[np.clip(p - _sec(0.005) + np.arange(_sec(IR_S)), 0, n - 1)].copy()
+    ir[-_sec(0.02):] *= np.cos(np.pi / 2 * np.arange(_sec(0.02)) / _sec(0.02)) ** 2
+
     # Envelope via the analytic signal: one smooth curve instead of the
     # carrier-frequency wiggles of h itself.
     t_ir = np.arange(-_sec(0.005), _sec(0.1))
@@ -319,7 +327,7 @@ def analyze(x: np.ndarray) -> ProbeReport:
         noise_dbfs_3k=float(noise_dbfs), freqs=freqs, response_db=response_db,
         noise_psd=noise_psd, snr_density_db=snr_density_db,
         ir_t_ms=t_ir / FS * 1000, ir_db=ir_db, bands=bands,
-        steps_rx_db=steps_rx_db, steps_thd_pct=thd, warnings=warnings)
+        steps_rx_db=steps_rx_db, steps_thd_pct=thd, warnings=warnings, impulse_response=ir)
 
 
 def suggest_modems(report: ProbeReport) -> list[tuple[str, float, float]]:
@@ -331,3 +339,11 @@ def suggest_modems(report: ProbeReport) -> list[tuple[str, float, float]]:
     acoustic model), the probe against the peak that was sent."""
     eff = {b.name: b.effective_db for b in report.bands}
     return [(m, eff[band], thr) for m, band, thr in SIM_THRESHOLDS_DB if eff[band] >= thr]
+
+
+def save_impulse_response(path, report: ProbeReport) -> None:
+    """Write the measured impulse response as a 48 kHz WAV (peak 0.9; 16 bit
+    covers its ~60 dB range). channel.load_impulse_response() reads it back."""
+    from . import audio_io
+    h = report.impulse_response
+    audio_io.write_wav(path, 0.9 * h / np.max(np.abs(h)), FS)

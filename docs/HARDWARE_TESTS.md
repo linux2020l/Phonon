@@ -10,6 +10,9 @@ not transmit over the air; read DESIGN.md section 8 before any on-air test.
 - `probe.py make` / `probe.py analyze`: a 12.8 s test signal and its analysis
   (frequency response, SNR per profile, echo energy outside the cyclic prefix,
   clock error, level linearity / AGC, distortion, clipping). See `imgsound/probe.py`.
+- Both write `REC_ir.wav`, the measured impulse response (300 ms). `simulate.py --ir` and
+  `sweep.py --ir` replay that real path in the simulator (`channel.measured_model`), so a
+  protocol change can be checked against a real path without recording again.
 - `decode.py` and `probe.py analyze` read WAV or compressed recordings (M4A from a
   phone voice recorder, MP3, ...) at any sample rate (PyAV, resampled to 48 kHz).
 
@@ -78,3 +81,7 @@ Single parts can still be done by hand: `probe.py make/analyze` for the probe al
    surround / spatializer DSP adds artificial delays), the cavity between the laptop's
    bottom-firing speakers and the desk, chassis resonances. Next runs change one thing
    at a time: enhancements off (same position), then the phone 20-30 cm in front.
+7. Replay check: `simulate.py --channel ideal --ir run1_ir.wav --snr 35 --ppm 24` on the
+   test file gives the same SIR (5.8 / 16.4 dB) and the same failure (no header),
+   so the measured response is enough to reproduce this path offline.
+   (Audio enhancements were the laptop's defaults in run 1; turned off for run 2.)

@@ -3,7 +3,7 @@
 Processing chain (each stage is skipped if the model does not use it):
 
     TX radio:  pre-emphasis -> soft limiter -> TX band-pass
-    "air":     echoes -> frequency offset
+    "air":     echoes or a measured impulse response -> frequency offset
     RX radio:  de-emphasis -> + noise -> RX band-pass
 
 Why in this order:
@@ -23,7 +23,8 @@ These are simple models meant to catch gross problems early. They do not
 replace tests over real radios.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
+from pathlib import Path
 
 import numpy as np
 from scipy import signal as sps
@@ -44,6 +45,9 @@ class ChannelModel:
     freq_offset_hz: float = 0.0                  # shift of the whole spectrum
     dropouts: tuple[float, float] | None = None  # (events per second, duration s)
     clock_ppm: float = 0.0                       # RX sound card clock error vs TX
+    # A MEASURED impulse response (probe.py / hwtest.py write one per recording),
+    # applied in the "air" stage. compare=False: numpy arrays do not support ==.
+    impulse_response: np.ndarray | None = field(default=None, compare=False, repr=False)
 
 
 MODELS: dict[str, ChannelModel] = {
@@ -119,6 +123,28 @@ def add_echoes(x: np.ndarray, echoes, fs: int) -> np.ndarray:
     for delay_s, gain in echoes:
         h[int(round(delay_s * fs))] += gain
     return sps.fftconvolve(x, h)[: len(x)]
+
+
+def load_impulse_response(path: str | Path) -> np.ndarray:
+    """Read an impulse response WAV (as written by probe.save_impulse_response),
+    scaled so that the strongest path has gain 1 (like the echo model)."""
+    from . import audio_io
+    h, fs = audio_io.read_wav(path)
+    if fs != 48000:
+        raise ValueError(f"{path}: impulse response must be 48 kHz, not {fs}")
+    return h / np.max(np.abs(h))
+
+
+def measured_model(path: str | Path, base: ChannelModel | None = None) -> ChannelModel:
+    """A channel that is `base` (default: ideal) + a measured impulse response.
+
+    The measured response already contains the band limits, echoes and
+    reverberation of the real path, so the base model's own echoes are dropped.
+    """
+    base = base or MODELS["ideal"]
+    return replace(base, name=f"ir:{Path(path).stem}", echoes=(),
+                   description=f"{base.name} + measured impulse response {Path(path).name}",
+                   impulse_response=load_impulse_response(path))
 
 
 def frequency_shift(x: np.ndarray, offset_hz: float, fs: int) -> np.ndarray:
@@ -230,6 +256,8 @@ def simulate(
     # propagation
     if model.echoes:
         y = add_echoes(y, model.echoes, fs)
+    if model.impulse_response is not None:
+        y = sps.fftconvolve(y, model.impulse_response)[: len(y)]
     if model.freq_offset_hz:
         y = frequency_shift(y, model.freq_offset_hz, fs)
 

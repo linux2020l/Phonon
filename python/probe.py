@@ -53,7 +53,7 @@ def print_report(r: probe.ProbeReport, rate_in: int) -> None:
         print(f"WARNING:   {w}")
 
 
-def plot(r: probe.ProbeReport, title: str, path: Path) -> None:
+def plot(r: probe.ProbeReport, title: str, path: Path) -> bool:
     import matplotlib
     matplotlib.use("Agg")  # draw to a file, no window needed
     import matplotlib.pyplot as plt
@@ -115,8 +115,14 @@ def plot(r: probe.ProbeReport, title: str, path: Path) -> None:
             ax.spines[side].set_color(AXIS)
     fig.suptitle(f"{title}   clock {r.clock_ppm:+.0f} ppm", color=INK_2, fontsize=10, x=0.01, ha="left")
     fig.tight_layout()
-    fig.savefig(path, dpi=120, facecolor=SURFACE)
-    plt.close(fig)
+    try:
+        fig.savefig(path, dpi=120, facecolor=SURFACE)
+        return True
+    except OSError as e:  # e.g. the old PNG is open in a viewer or locked by OneDrive
+        print(f"WARNING:   could not write {path} ({e.strerror}); close it and run again")
+        return False
+    finally:
+        plt.close(fig)
 
 
 def main() -> int:
@@ -144,8 +150,11 @@ def main() -> int:
         return 2
     print_report(r, rate_in)
     out = args.plot or args.recording.with_name(args.recording.stem + "_probe.png")
-    plot(r, args.recording.name, out)
-    print(f"Plot:      {out}")
+    if plot(r, args.recording.name, out):
+        print(f"Plot:      {out}")
+    ir_path = args.recording.with_name(args.recording.stem + "_ir.wav")
+    probe.save_impulse_response(ir_path, r)
+    print(f"Impulse:   {ir_path}  (for simulate.py / sweep.py --ir)")
     return 0
 
 

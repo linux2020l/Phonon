@@ -63,8 +63,11 @@ def main() -> int:
 
     probe_cli.print_report(report, rate_in)
     plot_path = args.recording.with_name(args.recording.stem + "_probe.png")
-    probe_cli.plot(report, args.recording.name, plot_path)
-    print(f"Plot:      {plot_path}")
+    if probe_cli.plot(report, args.recording.name, plot_path):
+        print(f"Plot:      {plot_path}")
+    ir_path = args.recording.with_name(args.recording.stem + "_ir.wav")
+    probe.save_impulse_response(ir_path, report)
+    print(f"Impulse:   {ir_path}  (for simulate.py / sweep.py --ir)")
     print()
     print("Modem            Result")
     for r in results:

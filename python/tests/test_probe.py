@@ -143,3 +143,22 @@ def test_hwtest_finds_every_section(tmp_path):
     assert report.clock_ppm == pytest.approx(30.0, abs=3.0)
     assert [r.modem for r in results] == ["acoustic-qpsk", "fsk4"]
     assert all(r.ok for r in results), results
+
+
+def test_measured_impulse_response_roundtrip(tmp_path, echo_report):
+    """The probe's impulse response, saved and loaded as a channel, reproduces
+    the echo structure it was measured on (SIR per profile within 1 dB)."""
+    path = tmp_path / "rec_ir.wav"
+    probe.save_impulse_response(path, echo_report)
+    model = channel.measured_model(path)
+    y = channel.simulate(np.concatenate([np.zeros(20000), probe.make_probe()]), model, FS,
+                         snr_db=40, rng=np.random.default_rng(1))
+    again = probe.analyze(y)
+    # Above ~25 dB the probe hits its own measurement floor (deconvolution
+    # residue in the saved response gets measured a second time), so there we
+    # only require "still clean"; the range that decides decoding must match.
+    for b1, b2 in zip(echo_report.bands, again.bands):
+        if b1.sir_db < 25:
+            assert b2.sir_db == pytest.approx(b1.sir_db, abs=1.0), b1.name
+        else:
+            assert b2.sir_db > 25, b1.name

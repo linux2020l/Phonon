@@ -4,6 +4,7 @@ Usage:
     python sweep.py [--channels ideal fm acoustic] [--configs fsk4:32/4e+20 qpsk:32/4e+20]
                     [--snr-min -2] [--snr-max 12] [--snr-step 1] [--ppm 0]
                     [--trials 3] [--bytes 4000] [--seed 1] [--out ../out/sweeps/sweep]
+                    [--ir ../out/hwtest/REC_ir.wav ...]   (measured channels)
 
 --configs: protocol settings to compare, each "[MODEM:]RS_PARITY/DEPTH[e][+REPAIR%]":
     MODEM     fsk4 (default), bpsk, qpsk, 16qam (the OFDM variants)
@@ -74,7 +75,8 @@ def fmt_duration(seconds: float) -> str:
     return f"{seconds // 60} min {seconds % 60:02d} s" if seconds >= 60 else f"{seconds} s"
 
 
-def run_sweep(names, configs, snrs, trials, n_bytes, seed, ppm, snr_ref="average"):
+def run_sweep(names, configs, snrs, trials, n_bytes, seed, ppm, snr_ref="average", models=None):
+    models = models or channel.MODELS
     # Every point costs roughly (trials x airtime); used for the time estimates.
     cost = {c: trials * p.airtime_s(n_bytes) for c, p in configs}
     total_cost = len(names) * len(snrs) * sum(cost.values())
@@ -90,8 +92,7 @@ def run_sweep(names, configs, snrs, trials, n_bytes, seed, ppm, snr_ref="average
 
     rows = []
     for name in names:
-        model = dataclasses.replace(channel.MODELS[name], clock_ppm=ppm) if ppm else \
-            channel.MODELS[name]
+        model = dataclasses.replace(models[name], clock_ppm=ppm) if ppm else models[name]
         for cfg_text, params in configs:
             rng = np.random.default_rng(seed)  # same noise for every config: fair comparison
             for snr in snrs:
@@ -205,6 +206,9 @@ def main() -> int:
     ap.add_argument("--snr-ref", choices=["average", "peak"], default="average",
                     help="SNR relative to mean power, or to a sine with the same peak "
                          "(fair for peak-limited radios: FM deviation, DAC full scale)")
+    ap.add_argument("--ir", type=Path, nargs="+", default=[],
+                    help="measured impulse responses (REC_ir.wav): each adds a channel "
+                         "'ir:NAME' = ideal + that response")
     ap.add_argument("--trials", type=int, default=3)
     ap.add_argument("--bytes", type=int, default=4000)
     ap.add_argument("--seed", type=int, default=1)
@@ -214,8 +218,13 @@ def main() -> int:
     configs = [(c, parse_config(c)) for c in args.configs]
     snrs = list(np.arange(args.snr_min, args.snr_max + 1e-9, args.snr_step).round(2))
     t0 = time.time()
+    models = dict(channel.MODELS)
+    for path in args.ir:
+        m = channel.measured_model(path)
+        models[m.name] = m
+        args.channels.append(m.name)
     rows = run_sweep(args.channels, configs, snrs, args.trials, args.bytes, args.seed, args.ppm,
-                     args.snr_ref)
+                     args.snr_ref, models)
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     csv_path, png_path = args.out.with_suffix(".csv"), args.out.with_suffix(".png")

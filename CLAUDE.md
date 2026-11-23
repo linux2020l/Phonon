@@ -82,6 +82,7 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py hwtest.py check ../out/hwtest/rec_1m.m4a                     # analyze a recording of it
 & $py probe.py make ../out/hwtest/probe.wav                         # channel probe signal (12.8 s)
 & $py probe.py analyze ../out/hwtest/rec_probe.m4a                 # analyze a real recording of it
+& $py simulate.py IN.wav OUT.wav --channel ideal --ir ../out/hwtest/REC_ir.wav --snr 30  # measured path
 ```
 
 Library layout: `python/imgsound/` has one module per layer (`image_codec`, `fountain`,

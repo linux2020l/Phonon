@@ -4,6 +4,7 @@ Usage:
     python simulate.py IN.wav OUT.wav --channel fm [--snr 6] [--offset 30] [--seed 1]
 
 Channels: ideal, cable, fm, ssb, acoustic (see imgsound/channel.py).
+--ir REC_ir.wav adds a MEASURED impulse response (written by probe.py / hwtest.py).
 --snr is in dB, in a 3 kHz bandwidth. Without --snr no noise is added.
 
 Example:
@@ -32,11 +33,16 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=None, help="noise seed (repeatable runs)")
     ap.add_argument("--ppm", type=float, default=None,
                     help="sound-card clock error between TX and RX, ppm")
+    ap.add_argument("--ir", type=Path, default=None,
+                    help="measured impulse response WAV (REC_ir.wav from probe.py/hwtest.py); "
+                         "replaces the channel's echoes, use with --channel ideal")
     ap.add_argument("--snr-ref", choices=["average", "peak"], default="average",
                     help="SNR against mean power or against the peak level")
     args = ap.parse_args()
 
     model = channel.MODELS[args.channel]
+    if args.ir is not None:
+        model = channel.measured_model(args.ir, model)
     if args.offset is not None:
         model = dataclasses.replace(model, freq_offset_hz=args.offset)
     if args.ppm is not None:
