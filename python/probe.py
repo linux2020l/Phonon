@@ -1,0 +1,153 @@
+"""Measure a real audio path (speaker -> mic, radio, cable) with a probe signal.
+
+Usage:
+    python probe.py make OUT.wav                 # write the probe (12.8 s)
+    python probe.py analyze REC.(wav|m4a|...)    # report + plot REC_probe.png
+
+Play OUT.wav through the path under test at the SAME volume you will use for
+real transmissions, record it (any format, any sample rate; start recording
+before playback, stop after it), then analyze the recording. See
+imgsound/probe.py for what is measured and how.
+
+Example:
+    python probe.py make ../out/probe.wav
+    python probe.py analyze ../out/rec_probe_1m.m4a
+"""
+
+import argparse
+import sys
+from pathlib import Path
+
+import numpy as np
+
+from imgsound import audio_io, probe
+
+INK, INK_2, MUTED = "#0b0b0b", "#52514e", "#898781"
+GRID, AXIS, SURFACE = "#e1e0d9", "#c3c2b7", "#fcfcfb"
+
+
+def print_report(r: probe.ProbeReport, rate_in: int) -> None:
+    print(f"Input:     {rate_in} Hz{' (resampled to 48000)' if rate_in != 48000 else ''}, "
+          f"peak {r.rec_peak_dbfs:+.1f} dBFS, noise {r.noise_dbfs_3k:+.1f} dBFS in 3 kHz")
+    print(f"Sync:      scores {r.sync_scores[0]:.2f} / {r.sync_scores[1]:.2f}, "
+          f"clock {r.clock_ppm:+.1f} ppm, freq offset {r.freq_offset_hz:+.1f} Hz")
+    steps = "  ".join(f"{tx:+.0f}->{dev:+.1f}" for tx, dev in zip(probe.STEPS_DB, r.steps_deviation_db))
+    print(f"Linearity: level error per step (dB): {steps}")
+    print(f"           distortion (THD) at full level {r.steps_thd_pct[-1]:.1f} %")
+    print()
+    print("Profile    band, Hz       SNR (peak, 3 kHz)  echo SIR  effective")
+    for b in r.bands:
+        print(f"  {b.name:9s} {b.band_hz[0]:5.0f}-{b.band_hz[1]:<6.0f} {b.snr_db:8.1f} dB"
+              f"       {b.sir_db:6.1f} dB  {b.effective_db:6.1f} dB")
+    print("  (SIR = echo energy inside the profile's cyclic prefix / outside it;"
+          " effective = noise and echo combined)")
+    print()
+    ok = probe.suggest_modems(r)
+    if ok:
+        print("Try first:  " + ", ".join(f"{m} ({eff:.0f} >= {thr:.0f} dB)" for m, eff, thr in ok))
+    else:
+        print("Try first:  nothing reaches the simulator thresholds; try fsk4 anyway, "
+              "then move closer / louder")
+    print("            (simulator thresholds, DESIGN.md M6; only a hint, decode.py decides)")
+    for w in r.warnings:
+        print(f"WARNING:   {w}")
+
+
+def plot(r: probe.ProbeReport, title: str, path: Path) -> None:
+    import matplotlib
+    matplotlib.use("Agg")  # draw to a file, no window needed
+    import matplotlib.pyplot as plt
+
+    fig, (ax_f, ax_ir, ax_lin) = plt.subplots(
+        1, 3, figsize=(15, 4.8), facecolor=SURFACE, gridspec_kw={"width_ratios": [1.6, 1.2, 0.8]})
+
+    # 1. SNR across frequency: where is the channel usable?
+    m = (r.freqs >= 100) & (r.freqs <= 16000)
+    # Smooth over ~1/6 octave for readability (the raw 5 Hz bins are noisy).
+    f, snr = r.freqs[m], r.snr_density_db[m]
+    lin = 10 ** (snr / 10)
+    smooth = np.array([np.mean(lin[(f >= fc / 1.06) & (f <= fc * 1.06)]) for fc in f])
+    ax_f.plot(f, 10 * np.log10(smooth), color=INK, lw=1.6)
+    # Each profile's band as a bar along the bottom, labelled with its result.
+    trans = ax_f.get_xaxis_transform()  # x in data units, y in axes fraction
+    for b, y in zip(r.bands, (0.04, 0.15, 0.26)):
+        color = probe.PROFILE_COLORS[b.name]
+        ax_f.plot(b.band_hz, (y, y), color=color, lw=5, solid_capstyle="butt", transform=trans)
+        ax_f.annotate(f"{b.name}: {b.effective_db:.0f} dB effective", xy=(b.band_hz[0], y),
+                      xycoords=trans, xytext=(0, 5), textcoords="offset points",
+                      color=color, fontsize=9, va="bottom")
+    ax_f.set_xscale("log")
+    ax_f.set_xlim(100, 16000)
+    ax_f.set_ylim(bottom=max(ax_f.get_ylim()[0], -30))
+    ax_f.set_title("SNR per frequency (peak ref., as if in 3 kHz)", color=INK, loc="left", fontsize=11)
+    ax_f.set_xlabel("frequency, Hz", color=INK_2)
+    ax_f.set_ylabel("dB", color=INK_2)
+
+    # 2. Impulse response: how long do the echoes last?
+    ax_ir.plot(r.ir_t_ms, r.ir_db, color=INK, lw=1.0)
+    for (name, prof), y in zip(probe._profiles().items(), (0.97, 0.90, 0.83)):
+        guard_ms = (prof.cp - prof.backoff) / probe.FS * 1000
+        ax_ir.axvline(guard_ms, color=probe.PROFILE_COLORS[name], lw=1.4, ls="--")
+        ax_ir.annotate(f"{name} prefix", xy=(guard_ms, y), xycoords=("data", "axes fraction"),
+                       color=probe.PROFILE_COLORS[name], fontsize=9, va="top", ha="left",
+                       xytext=(3, 0), textcoords="offset points")
+    ax_ir.set_ylim(-60, 3)
+    ax_ir.set_xlim(r.ir_t_ms[0], r.ir_t_ms[-1])
+    ax_ir.set_title("Impulse response (energy)", color=INK, loc="left", fontsize=11)
+    ax_ir.set_xlabel("delay after the main path, ms", color=INK_2)
+    ax_ir.set_ylabel("dB re peak", color=INK_2)
+
+    # 3. Level linearity: AGC / limiter bend this line.
+    tx = np.array(probe.STEPS_DB)
+    ax_lin.plot(tx, tx, color=MUTED, lw=1.2, ls="--")
+    ax_lin.plot(tx, r.steps_rx_db, color=INK, lw=1.6, marker="o", ms=5)
+    ax_lin.set_title("Level: received vs sent", color=INK, loc="left", fontsize=11)
+    ax_lin.set_xlabel("sent, dB re full probe level", color=INK_2)
+    ax_lin.set_ylabel("received, dB", color=INK_2)
+
+    for ax in (ax_f, ax_ir, ax_lin):
+        ax.set_facecolor(SURFACE)
+        ax.grid(True, which="major", color=GRID, lw=0.8)
+        ax.tick_params(colors=MUTED, labelcolor=INK_2)
+        for side in ("top", "right"):
+            ax.spines[side].set_visible(False)
+        for side in ("left", "bottom"):
+            ax.spines[side].set_color(AXIS)
+    fig.suptitle(f"{title}   clock {r.clock_ppm:+.0f} ppm", color=INK_2, fontsize=10, x=0.01, ha="left")
+    fig.tight_layout()
+    fig.savefig(path, dpi=120, facecolor=SURFACE)
+    plt.close(fig)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Probe a real audio channel")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    mk = sub.add_parser("make", help="write the probe WAV")
+    mk.add_argument("out_wav", type=Path)
+    an = sub.add_parser("analyze", help="analyze a recording of the probe")
+    an.add_argument("recording", type=Path)
+    an.add_argument("--plot", type=Path, default=None, help="plot file (default: REC_probe.png)")
+    args = ap.parse_args()
+
+    if args.cmd == "make":
+        args.out_wav.parent.mkdir(parents=True, exist_ok=True)
+        x = probe.make_probe()
+        audio_io.write_wav(args.out_wav, x, probe.FS)
+        print(f"Written:   {args.out_wav} ({len(x) / probe.FS:.1f} s, peak {probe.AMPLITUDE})")
+        return 0
+
+    x, rate_in = audio_io.load_recording(args.recording, probe.FS)
+    try:
+        r = probe.analyze(x)
+    except probe.ProbeError as e:
+        print(f"ERROR: {e}")
+        return 2
+    print_report(r, rate_in)
+    out = args.plot or args.recording.with_name(args.recording.stem + "_probe.png")
+    plot(r, args.recording.name, out)
+    print(f"Plot:      {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

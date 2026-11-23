@@ -1,0 +1,126 @@
+"""Tests for the hardware-test tools: the channel probe and reading real recordings.
+
+The probe is checked against channels whose answer is known analytically:
+echoes with fixed gains (exact frequency response and echo energy), white noise
+with a known sigma (exact noise density), and a known clock error.
+"""
+
+import numpy as np
+import pytest
+
+from imgsound import audio_io, channel, image_codec, pipeline, probe
+
+FS = 48000
+ECHOES = ((0.0015, 0.4), (0.006, 0.25), (0.015, 0.1))  # same as channel.MODELS["acoustic"]
+
+
+def _expected_snr(band, sigma):
+    """Peak-reference SNR in 3 kHz for the ECHOES response and white noise sigma."""
+    f = np.arange(band[0], band[1], 5.0)
+    h = 1 + sum(g * np.exp(-2j * np.pi * f * d) for d, g in ECHOES)
+    n0 = 2 * sigma ** 2 / FS  # one-sided density of white noise
+    return 10 * np.log10(np.mean(np.abs(h) ** 2) * probe.P_REF / (n0 * channel.NOISE_REF_BW_HZ))
+
+
+@pytest.fixture(scope="module")
+def echo_report():
+    x = np.concatenate([np.zeros(20000), probe.make_probe()])  # recording starts early
+    y = channel.add_echoes(x, ECHOES, FS)
+    y = channel.clock_offset(y, -40.0)
+    y = y + np.random.default_rng(3).normal(0.0, 0.03, len(y))
+    return probe.analyze(y)
+
+
+def test_probe_snr_matches_known_noise(echo_report):
+    for b in echo_report.bands:
+        assert b.snr_db == pytest.approx(_expected_snr(b.band_hz, 0.03), abs=1.0), b.name
+
+
+def test_probe_measures_clock_error(echo_report):
+    # Same sign convention as simulate.py --ppm / channel.clock_offset.
+    assert echo_report.clock_ppm == pytest.approx(-40.0, abs=3.0)
+
+
+def test_probe_echo_energy_outside_prefix(echo_report):
+    """narrow tolerates 4 ms of echo: the 6 and 15 ms echoes are interference.
+    acoustic tolerates 17 ms: all three echoes are inside its prefix."""
+    useful, late = 1 + 0.4 ** 2, 0.25 ** 2 + 0.1 ** 2
+    bands = {b.name: b for b in echo_report.bands}
+    assert bands["narrow"].sir_db == pytest.approx(10 * np.log10(useful / late), abs=1.0)
+    assert bands["acoustic"].sir_db > 28
+
+
+def test_probe_linear_path_has_no_warnings(echo_report):
+    assert max(abs(d) for d in echo_report.steps_deviation_db) < 0.5
+    assert echo_report.warnings == []
+
+
+def test_probe_detects_limiter():
+    y = channel.soft_limit(1.6 * probe.make_probe(), 0.5)
+    r = probe.analyze(y)
+    assert r.steps_deviation_db[0] > 2.0          # quiet steps come out relatively louder
+    assert r.steps_thd_pct[-1] > 5.0
+    assert any("not linear" in w for w in r.warnings)
+
+
+def test_probe_rejects_unrelated_audio():
+    noise = np.random.default_rng(0).normal(0, 0.1, 15 * FS)
+    with pytest.raises(probe.ProbeError):
+        probe.analyze(noise)
+
+
+def _tone(freq, seconds, rate):
+    t = np.arange(int(seconds * rate)) / rate
+    return 0.5 * np.sin(2 * np.pi * freq * t)
+
+
+def _peak_freq(x, rate):
+    spectrum = np.abs(np.fft.rfft(x * np.hanning(len(x))))
+    return np.fft.rfftfreq(len(x), 1 / rate)[np.argmax(spectrum)]
+
+
+def test_load_recording_resamples_44k(tmp_path):
+    path = tmp_path / "rec.wav"
+    audio_io.write_wav(path, _tone(1000, 1.0, 44100), 44100)
+    x, rate_in = audio_io.load_recording(path)
+    assert rate_in == 44100
+    assert len(x) == 48000
+    assert _peak_freq(x, 48000) == pytest.approx(1000, abs=2)
+
+
+def _write_m4a(path, x, rate):
+    """Imitate a phone voice recorder: AAC in an M4A container."""
+    av = pytest.importorskip("av")
+    with av.open(str(path), "w") as c:
+        s = c.add_stream("aac", rate=rate, layout="mono")
+        s.bit_rate = 128000
+        y = x.astype(np.float32)
+        for i in range(0, len(y), 1024):
+            f = av.AudioFrame.from_ndarray(y[None, i:i + 1024], format="fltp", layout="mono")
+            f.rate = rate
+            for p in s.encode(f):
+                c.mux(p)
+        for p in s.encode(None):
+            c.mux(p)
+
+
+def test_load_recording_m4a(tmp_path):
+    path = tmp_path / "rec.m4a"
+    _write_m4a(path, _tone(1500, 1.0, 44100), 44100)
+    x, rate_in = audio_io.load_recording(path)
+    assert rate_in == 44100
+    assert len(x) == pytest.approx(48000, abs=3000)  # AAC adds priming/padding samples
+    assert _peak_freq(x, 48000) == pytest.approx(1500, abs=2)
+
+
+def test_transmission_survives_phone_recorder(tmp_path):
+    """OFDM through what a phone recorder does: 44.1 kHz, AAC 128 kbit/s."""
+    rng = np.random.default_rng(5)
+    payload = rng.integers(0, 256, 600, dtype=np.uint8).tobytes()
+    params = pipeline.ProtocolParams(modem="acoustic-qpsk")
+    tx = pipeline.transmit(payload, params=params)
+    path = tmp_path / "rec.m4a"
+    _write_m4a(path, audio_io.resample(tx, FS, 44100), 44100)
+    x, _ = audio_io.load_recording(path)
+    r = pipeline.receive(x)
+    assert r.ok and r.payload == payload

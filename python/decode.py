@@ -1,7 +1,10 @@
 """Decode a WAV file back into an image.
 
 Usage:
-    python decode.py IN.wav OUT_IMAGE [--no-erasures]
+    python decode.py IN.wav|IN.m4a OUT_IMAGE [--no-erasures]
+
+The input may be a WAV or a compressed phone recording (M4A, MP3, ...) at any
+sample rate (e.g. 44.1 kHz); it is converted to 48 kHz.
 
 No modem / FEC / image-mode settings are needed: every segment header
 announces them. The recording may start in the middle of a transmission.
@@ -30,16 +33,17 @@ from imgsound import audio_io, image_codec, packets, pipeline
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="WAV -> image (Image Over Sound)")
-    ap.add_argument("in_wav", type=Path, help="input WAV file (recording)")
+    ap.add_argument("in_wav", type=Path, help="recording: WAV, M4A, MP3, ...")
     ap.add_argument("out_image", type=Path, help="output image (.png, .jpg, .webp)")
     ap.add_argument("--no-erasures", action="store_true",
                     help="do not mark weak bytes as RS erasures (for comparison)")
     args = ap.parse_args()
 
-    samples, sample_rate = audio_io.read_wav(args.in_wav)
-    if sample_rate != 48000:
-        print(f"ERROR: WAV is {sample_rate} Hz, only 48000 Hz is supported")
-        return 2
+    # Any format (WAV, or M4A from a phone recorder) at any sample rate:
+    # converted to the protocol's 48 kHz here.
+    samples, rate_in = audio_io.load_recording(args.in_wav)
+    if rate_in != 48000:
+        print(f"Input:    {rate_in} Hz, resampled to 48000 Hz")
 
     rx_options = pipeline.ProtocolParams(use_erasures=not args.no_erasures)
     try:

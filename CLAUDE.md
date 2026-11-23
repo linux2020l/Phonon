@@ -78,12 +78,16 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py make_test_card.py                                      # regenerate samples/test_card.png
 & $py simulate.py ../out/test.wav ../out/test_fm.wav --channel fm --snr 8   # channel sim
 & $py sweep.py --trials 3                                    # BER / success vs SNR -> out/sweep.png
+& $py probe.py make ../out/probe.wav                         # channel probe signal (12.8 s)
+& $py probe.py analyze ../out/rec_probe.m4a                 # analyze a real recording of it
 ```
 
 Library layout: `python/imgsound/` has one module per layer (`image_codec`, `fountain`,
 `packets`, `fec`, `sync`, `modem` (interface + `get_modem`), `modem_fsk`, `modem_ofdm`,
-`pipeline`, `header`, `ldpc`, `audio_io`), plus `channel` (simulator) and `measure` (BER,
-packet loss, theory curves). A new modem subclasses `modem.Modem`, is registered in
+`pipeline`, `header`, `ldpc`, `audio_io`), plus `channel` (simulator), `measure` (BER,
+packet loss, theory curves) and `probe` (measures a real audio path). Hardware test
+procedure and results: `docs/HARDWARE_TESTS.md`. `audio_io.load_recording` reads any
+format (PyAV) at any rate and resamples to 48 kHz. A new modem subclasses `modem.Modem`, is registered in
 `get_modem`, and gets a FIXED id appended to `header.MODEM_IDS` (never reorder: the id
 is on air). The receiver is settings-free; `ProtocolParams` matters on the TX side.
 

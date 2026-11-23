@@ -472,7 +472,16 @@ WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
    and late joining. **Decided: `whole` is the default mode** (shortest airtime);
    `hybrid` is an option (`encode.py --mode hybrid`) for marginal links where a blurry
    picture is worth +48 % airtime.
-8. **M8:** protocol spec frozen -> port to a C/C++/Rust core -> Android.
+8. **H (hardware tests, in progress):** real audio paths, in the order acoustic ->
+   cable -> radios. Procedure and log: [HARDWARE_TESTS.md](HARDWARE_TESTS.md).
+   **H0 done:** `probe.py` (a 12.8 s probe: preamble pair, noise gap, exponential sweep,
+   1 kHz level steps) measures the frequency response, peak-referenced SNR per profile,
+   echo energy outside each profile's prefix window (cp - backoff), clock ppm, AGC /
+   limiter and distortion. Checked against analytic channels (tests/test_probe.py:
+   SNR within 1 dB, ppm within 3). Recordings in any format and rate are accepted
+   (PyAV + polyphase resampling); a simulated phone recorder (44.1 kHz, AAC 128 kbit/s)
+   still decodes acoustic-16qam.
+9. **M8:** protocol spec frozen -> port to a C/C++/Rust core -> Android.
 
 We add each feature separately and keep a working encode/decode at every step.
 

@@ -73,6 +73,16 @@ fountain repair symbols in % of K (default 20; more survives more loss, costs ai
 
 `decode.py` prints `CRC: OK` and exits with code 0 when the image was received intact.
 
+### Real audio paths (hardware tests)
+
+```powershell
+python probe.py make ../out/probe.wav               # 12.8 s test signal: play it through the path
+python probe.py analyze ../out/rec_probe.m4a        # SNR per profile, echoes, clock, AGC -> plot
+python decode.py ../out/rec_qpsk.m4a ../out/rx.png  # recordings may be M4A/MP3/WAV, any rate
+```
+
+Procedure and results log: [docs/HARDWARE_TESTS.md](docs/HARDWARE_TESTS.md).
+
 ## Layout
 
 ```

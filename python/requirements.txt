@@ -4,3 +4,4 @@ pillow>=10.1
 pytest>=8.0
 matplotlib>=3.8
 reedsolo>=1.7
+av>=12  # reads phone recordings (M4A/AAC, MP3); FFmpeg is bundled
