@@ -58,6 +58,7 @@ Single parts can still be done by hand: `probe.py make/analyze` for the probe al
 | | | | | | acoustic-qpsk | headers OK, 6/24 codewords |
 | | | | | | acoustic-16qam | no header decoded |
 | | | | | | narrow-qpsk | 2 headers, no packet |
+| 2026-11-24 | same, another recorder app, WAV 44.1 kHz | ~0 (same position) | ? | 59 / 53 dB (not trustworthy), SIR 15.5 (narrow 11.2), -8 ppm | all five | no header (one 16qam header) |
 
 ### Findings, run 1 (2026-11-23, phone right under the laptop)
 
@@ -103,4 +104,25 @@ Single parts can still be done by hand: `probe.py make/analyze` for the probe al
    (a) an echo-robust header (the 4-FSK header decides whether anything is received)
    and (b) an acoustic profile whose guard interval covers ~40 ms. Both can now be
    compared offline with `sweep.py --ir out/hwtest/run1_ir.wav out/hwtest/run2_ir.wav`.
+
+### Findings, run 3 (2026-11-24, WAV recorder app, same position)
+
+1. The probe looks better than run 2 (narrow SIR 11.2 dB, no clipping, 14 dB louder),
+   but almost nothing decodes. The timing is clean (all 14 preambles where the schedule
+   puts them, no dropped buffers) and an offline replay through run 3's own measured
+   response decodes acoustic-qpsk, acoustic-bpsk and fsk4.
+2. So this recorder app processes the audio in a way an impulse response does not
+   describe: in the headers the 1000 Hz tone is strong while 1500-1750 Hz are much
+   weaker than in the replay (header level spread 11 dB vs 7 dB in the replay). Likely a
+   frequency-dependent dynamic processor (multi-band noise suppressor / compressor).
+   The stock Samsung recorder (run 2) did this much less.
+3. Lesson: a recorder's processing can break decoding without showing in the probe.
+   The final app must record with the unprocessed / voice-recognition source (no AGC,
+   no noise suppression), DESIGN.md section 5.
+4. Replay of all three measured responses with the v3 header (DESIGN.md, hardware
+   tests): every header in every section now decodes (v2: none in run 1). The remaining
+   failures are the OFDM data (echoes beyond the cyclic prefix).
+
+The test file changed with the v3 header (`hwtest.wav`, 3.6 min); the v2 file and its
+schedule are kept as `hwtest_v2.*` for the old recordings.
 

@@ -75,14 +75,16 @@ def test_offset_scaling_inversion_noise():
 def test_dropout_repaired_only_with_erasures(use_erasures, expect_ok):
     """A 400 ms dropout = 25 bytes in ONE codeword (D=1). As unknown errors that is
     more than RS(255,223) can fix (16); flagged as erasures it is fine (<= 32)."""
-    from imgsound import channel, sync
+    from imgsound import channel, header, sync
     # repair_fraction=0: otherwise the fountain code replaces the lost packet
     # and the test would no longer show what the erasures alone do.
     params = pipeline.ProtocolParams(fec="rs", rs_parity=32, interleave_depth=1,
                                      use_erasures=use_erasures, repair_fraction=0)
     payload = np.random.default_rng(8).bytes(600)
     tx = pipeline.transmit(payload, params=params)
-    data_start = int((pipeline.LEAD_SILENCE_S + sync.PREAMBLE_SECONDS + pipeline.GAP_S) * 48000)
+    # lead-in | preamble | gap | header | gap | data
+    data_start = (int((pipeline.LEAD_SILENCE_S + sync.PREAMBLE_SECONDS) * 48000)
+                  + 2 * int(pipeline.GAP_S * 48000) + header.n_samples())
     mute_from = data_start + params.m.samples_for_bytes(100)   # inside codeword 0
     tx[mute_from : mute_from + int(0.4 * 48000)] = 0.0
     rx = channel.add_noise(tx, 10.0, 48000, np.random.default_rng(9))

@@ -1,8 +1,8 @@
-"""Segment header: tells the receiver how to decode the blocks that follow (M6, v2 in M7).
+"""Segment header: tells the receiver how to decode the blocks that follow (M6, v2 in M7, v3 H).
 
 Every segment of a transmission starts with the preamble and this header:
 
-    | preamble 0.4 s | gap | header (4-FSK) | gap | block | block | ... |
+    | preamble 0.4 s | gap | header (4-FSK, hopping) | gap | block | block | ... |
 
 so a receiver can start at ANY segment (join late, survive a destroyed
 preamble) and needs no settings: the header names the modem, the FEC and how
@@ -11,7 +11,7 @@ the received objects form the picture.
 Header format (big-endian), 18 bytes:
 
     offset  size  field
-    0       1     version       header format version, currently 2
+    0       1     version       header format version, currently 3
     1       1     modem_id      index into MODEM_IDS (below)
     2       1     fec_id        0 = Reed-Solomon, 1 = LDPC (see FEC_IDS)
     3       1     fec_param     RS: parity bytes per codeword; LDPC: 0
@@ -26,8 +26,18 @@ Header format (big-endian), 18 bytes:
     16      2     crc16         CRC-16/CCITT-FALSE of bytes 0..15
 
 It is protected by Reed-Solomon with HEADER_PARITY = 16 parity bytes (34 bytes
-total, corrects 8 bad bytes or 16 erasures) and always sent with 4-FSK, the
-most robust modem, so the header decodes wherever any data mode could work.
+total, corrects 8 bad bytes or 16 erasures) and always sent with HEADER_MODEM,
+so the header decodes wherever any data mode could work.
+
+Modulation (v3): "header-fsk4" = 4-FSK at 62.5 baud (16 ms symbols) with
+frequency hopping, see modem_fsk.HEADER_PARAMS; 136 symbols = 2.18 s.
+v2 used plain 4-FSK at 250 baud (0.54 s). Hardware tests showed why it had to
+change: in real rooms the 4 ms symbols drown in echoes, and a tone that falls
+into a notch of the room's frequency response is lost every time. Without a
+header nothing at all is received, so the header must be the most robust part
+of the signal. Measured (DESIGN.md, hardware tests): v3 decodes 100 % on both
+recorded room responses where v2 got 0-87 %, ~95 % on very reverberant random
+rooms, and 4-6 dB lower SNR on AWGN / FM / SSB. Cost: +1.6 s per segment.
 """
 
 import binascii
@@ -40,7 +50,7 @@ from . import fec
 from .image_codec import Layout
 from .modem import get_modem
 
-VERSION = 2
+VERSION = 3
 HEADER_PARITY = 16
 
 # Fixed numbering for the header (part of the specification: never reorder).
@@ -55,7 +65,7 @@ _CRC = struct.Struct(">H")
 PAYLOAD_SIZE = _FIELDS.size + _CRC.size          # 18
 CODED_SIZE = PAYLOAD_SIZE + HEADER_PARITY        # 34 bytes on air
 
-HEADER_MODEM = "fsk4"
+HEADER_MODEM = "header-fsk4"
 
 
 @dataclass(frozen=True)

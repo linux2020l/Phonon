@@ -23,6 +23,25 @@ Design choices
 Default parameters: 250 baud x 2 bits = 500 bit/s, tones 1000/1250/1500/1750 Hz
 (inside the 800-2000 Hz common band). This is deliberately slow and simple:
 M1 is about a correct end-to-end chain. Speed comes later from OFDM (M5).
+
+Frequency hopping (used by the segment header, HEADER_PARAMS)
+-------------------------------------------------------------
+Hardware tests (docs/HARDWARE_TESTS.md) showed that a room's frequency response
+has deep notches. Plain FSK puts every symbol on one frequency, so a tone that
+falls into a notch is lost EVERY time it is sent (98 % errors on one tone in
+run 1), and all bytes using it fail together. With hopping, symbol k is
+shifted by hop[k mod len(hop)] Hz: a notch now hits only one tone of one hop
+position, i.e. 1/16 of the symbols, spread over many bytes - which the
+Reed-Solomon code corrects. The hop offsets are multiples of the baud rate, so
+the tones stay orthogonal within each symbol.
+
+    tone of symbol k = base_freq + spacing * GRAY[value_k] + hop[k mod len(hop)]
+
+HEADER_PARAMS: 62.5 baud (16 ms symbols, robust against echoes that a 4 ms
+symbol cannot ride out), tones 1000-1750 Hz + hops 0/62.5/125/187.5 Hz, so
+everything stays within 1000-1937.5 Hz (the common band). Chosen in a
+comparison of header variants on measured and random room responses, FM, SSB
+and AWGN (DESIGN.md, hardware tests).
 """
 
 from dataclasses import dataclass
@@ -41,27 +60,36 @@ GRAY_INV = np.argsort(GRAY)  # tone index -> 2-bit value
 @dataclass(frozen=True)
 class FskParams:
     sample_rate: int = 48000
-    baud: int = 250              # symbols per second
+    baud: float = 250.0          # symbols per second (may be fractional, e.g. 62.5)
     base_freq: float = 1000.0    # Hz, frequency of tone 0
     spacing: float = 250.0       # Hz, distance between adjacent tones
+    hop: tuple[float, ...] = ()  # Hz, frequency hop per symbol (k mod len), () = none
 
     def __post_init__(self):
-        if self.sample_rate % self.baud != 0:
+        def whole(x):  # x is (numerically) an integer
+            return abs(x - round(x)) < 1e-9
+        if not whole(self.sample_rate / self.baud):
             raise ValueError("sample_rate must be a multiple of baud "
                              "(each symbol must be a whole number of samples)")
-        if self.spacing % self.baud != 0:
-            raise ValueError("spacing must be a multiple of baud (orthogonal tones)")
+        if not whole(self.spacing / self.baud) or not all(whole(h / self.baud) for h in self.hop):
+            raise ValueError("spacing and hops must be multiples of baud (orthogonal tones)")
 
     @property
     def samples_per_symbol(self) -> int:
-        return self.sample_rate // self.baud
+        return int(round(self.sample_rate / self.baud))
+
+    def hop_of(self, symbols: np.ndarray) -> np.ndarray:
+        """Frequency shift (Hz) of each symbol index."""
+        if not self.hop:
+            return np.zeros(len(symbols))
+        return np.asarray(self.hop)[np.asarray(symbols) % len(self.hop)]
 
     @property
     def tones(self) -> np.ndarray:
         return self.base_freq + self.spacing * np.arange(2**BITS_PER_SYMBOL)
 
     @property
-    def bit_rate(self) -> int:
+    def bit_rate(self) -> float:
         return self.baud * BITS_PER_SYMBOL
 
     def samples_for_bytes(self, n_bytes: int) -> int:
@@ -90,7 +118,7 @@ def modulate(data: bytes, p: FskParams = FskParams()) -> np.ndarray:
         raise ValueError("Nothing to modulate")
 
     tone_index = GRAY[bytes_to_symbols(data)]
-    freq_per_symbol = p.tones[tone_index]
+    freq_per_symbol = p.tones[tone_index] + p.hop_of(np.arange(len(tone_index)))
     # The frequency for every single sample (each symbol repeated sps times).
     inst_freq = np.repeat(freq_per_symbol, p.samples_per_symbol)
 
@@ -108,8 +136,11 @@ def modulate(data: bytes, p: FskParams = FskParams()) -> np.ndarray:
     return signal
 
 
-def _tone_magnitudes(samples, n_bytes, p, freq_offset_hz) -> np.ndarray:
-    """Correlation magnitude of every symbol with every tone: shape (n_symbols, 4)."""
+def _tone_magnitudes(samples, n_bytes, p, freq_offset_hz, first_symbol=0) -> np.ndarray:
+    """Correlation magnitude of every symbol with every tone: shape (n_symbols, 4).
+
+    first_symbol: index of the first symbol within the block (sets the hops).
+    """
     n_symbols = n_bytes * SYMBOLS_PER_BYTE
     sps = p.samples_per_symbol
     needed = n_symbols * sps
@@ -122,11 +153,15 @@ def _tone_magnitudes(samples, n_bytes, p, freq_offset_hz) -> np.ndarray:
     # Reference complex tones e^(-j*2*pi*f*n/fs), one row per tone: shape (4, sps).
     # freq_offset_hz moves them to where the received tones actually are.
     n = np.arange(sps)
-    refs = np.exp(-2j * np.pi * np.outer(p.tones + freq_offset_hz, n) / p.sample_rate)
-
-    # Matrix product = correlate every block with every tone at once
-    # (equivalent to 4 Goertzel filters per symbol).
-    return np.abs(blocks @ refs.T)
+    hops = p.hop_of(first_symbol + np.arange(n_symbols))
+    out = np.empty((n_symbols, len(p.tones)))
+    for h in np.unique(hops):  # one set of reference tones per hop position
+        refs = np.exp(-2j * np.pi * np.outer(p.tones + h + freq_offset_hz, n) / p.sample_rate)
+        # Matrix product = correlate every block with every tone at once
+        # (equivalent to 4 Goertzel filters per symbol).
+        sel = hops == h
+        out[sel] = np.abs(blocks[sel] @ refs.T)
+    return out
 
 
 def demodulate(
@@ -134,13 +169,14 @@ def demodulate(
     n_bytes: int,
     p: FskParams = FskParams(),
     freq_offset_hz: float = 0.0,
+    first_symbol: int = 0,
 ) -> bytes:
     """Recover n_bytes from audio that starts exactly at the first symbol.
 
     freq_offset_hz: known shift of the received tones (estimated by the
     preamble). The reference tones are moved by the same amount.
     """
-    mags = _tone_magnitudes(samples, n_bytes, p, freq_offset_hz)
+    mags = _tone_magnitudes(samples, n_bytes, p, freq_offset_hz, first_symbol)
     tone_index = np.argmax(mags, axis=1)  # strongest tone in each symbol
     return symbols_to_bytes(GRAY_INV[tone_index])
 
@@ -150,6 +186,7 @@ def demodulate_with_quality(
     n_bytes: int,
     p: FskParams = FskParams(),
     freq_offset_hz: float = 0.0,
+    first_symbol: int = 0,
 ) -> tuple[bytes, np.ndarray]:
     """Like demodulate(), plus a reliability number for every byte.
 
@@ -157,7 +194,7 @@ def demodulate_with_quality(
     median symbol level of this stretch of audio. ~1.0 = normal signal,
     near 0 = no signal there (a dropout). It is used to mark RS erasures.
     """
-    mags = _tone_magnitudes(samples, n_bytes, p, freq_offset_hz)
+    mags = _tone_magnitudes(samples, n_bytes, p, freq_offset_hz, first_symbol)
     tone_index = np.argmax(mags, axis=1)
     strongest = mags[np.arange(len(mags)), tone_index]   # level of each symbol
     level = strongest / max(np.median(strongest), 1e-12)  # relative to typical
@@ -205,13 +242,22 @@ def soft_bits(mags: np.ndarray) -> np.ndarray:
     return out.ravel()
 
 
+# The segment header's modulation (see the module docstring and header.py).
+HEADER_PARAMS = FskParams(baud=62.5, hop=(0.0, 62.5, 125.0, 187.5))
+
+
 class FskModem(Modem):
     name = "fsk4"
     description = "4-FSK, 250 baud, tones 1000-1750 Hz, constant envelope"
 
-    def __init__(self, params: FskParams = FskParams()):
+    def __init__(self, params: FskParams = FskParams(), name: str | None = None,
+                 description: str | None = None):
         self.p = params
         self.sample_rate = params.sample_rate
+        if name:
+            self.name = name
+        if description:
+            self.description = description
 
     @property
     def bit_rate(self) -> float:
@@ -228,7 +274,7 @@ class FskModem(Modem):
         # continuous-phase signal, so there are no phase jumps (clicks) between blocks.
         return modulate(b"".join(blocks), self.p)
 
-    def _best_offset(self, samples, seg_start, n_bytes, around, search, df):
+    def _best_offset(self, samples, seg_start, n_bytes, around, search, df, k0=0):
         """Shift (relative to seg_start) where the chosen tones are strongest."""
         need = self.p.samples_for_bytes(n_bytes)
         best_off, best_score = None, -1.0
@@ -236,7 +282,7 @@ class FskModem(Modem):
             s = seg_start + off
             if s < 0 or s + need > len(samples):
                 continue
-            mags = _tone_magnitudes(samples[s:], n_bytes, self.p, df)
+            mags = _tone_magnitudes(samples[s:], n_bytes, self.p, df, k0)
             score = mags.max(axis=1).sum()  # total energy of the chosen tones
             if score > best_score:
                 best_off, best_score = off, score
@@ -250,16 +296,18 @@ class FskModem(Modem):
         for first in range(0, n_bytes, SEGMENT_BYTES):
             n = min(SEGMENT_BYTES, n_bytes - first)
             seg_start = start + self.p.samples_for_bytes(first)
+            k0 = first * SYMBOLS_PER_BYTE  # symbol index of this segment (for the hops)
             if off is None:
-                off = self._best_offset(samples, seg_start, n, 0, FIRST_SEARCH, freq_offset_hz)
+                off = self._best_offset(samples, seg_start, n, 0, FIRST_SEARCH, freq_offset_hz, k0)
             else:
-                best = self._best_offset(samples, seg_start, n, off, TRACK_SEARCH, freq_offset_hz)
+                best = self._best_offset(samples, seg_start, n, off, TRACK_SEARCH,
+                                         freq_offset_hz, k0)
                 off = off + int(round(TRACK_GAIN * (best - off)))
             seg = samples[seg_start + off:]
-            d, q = demodulate_with_quality(seg, n, self.p, freq_offset_hz)
+            d, q = demodulate_with_quality(seg, n, self.p, freq_offset_hz, k0)
             data.append(d)
             quality.append(q)
-            llrs.append(soft_bits(_tone_magnitudes(seg, n, self.p, freq_offset_hz)))
+            llrs.append(soft_bits(_tone_magnitudes(seg, n, self.p, freq_offset_hz, k0)))
         # Report the drift at the END of the block: that is where the next block starts.
         return DemodResult(b"".join(data), np.concatenate(quality), float(off),
                            np.concatenate(llrs))

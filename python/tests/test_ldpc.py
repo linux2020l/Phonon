@@ -77,13 +77,18 @@ def test_pipeline_ldpc_roundtrip(modem):
 
 
 def test_ldpc_works_where_rs_fails():
-    """narrow-qpsk on the ideal channel at 6.5 dB average SNR (raw BER ~1.6 %):
-    RS(255,223) loses every packet, LDPC gets the image through."""
+    """narrow-qpsk on the ideal channel at 7.2 dB average SNR (raw BER ~1.6 %):
+    RS(255,223) loses every packet, LDPC gets the image through.
+
+    Was 6.5 dB with the v2 header. The average-power SNR is taken over the whole
+    transmission; the v3 header (constant-envelope FSK, 2.2 s per segment
+    instead of 0.5 s) raises that average by ~0.7 dB, so the same noise level
+    on the OFDM data now reads as 0.7 dB more "SNR"."""
     rng_rs, rng_ldpc = np.random.default_rng(4), np.random.default_rng(4)
     rs = pipeline.ProtocolParams(modem="narrow-qpsk", fec="rs")
     ld = pipeline.ProtocolParams(modem="narrow-qpsk", fec="ldpc", rs_parity=0)
-    r_rs = measure.run_trial(channel.MODELS["ideal"], 6.5, 3000, rng_rs, rs)
-    r_ld = measure.run_trial(channel.MODELS["ideal"], 6.5, 3000, rng_ldpc, ld)
+    r_rs = measure.run_trial(channel.MODELS["ideal"], 7.2, 3000, rng_rs, rs)
+    r_ld = measure.run_trial(channel.MODELS["ideal"], 7.2, 3000, rng_ldpc, ld)
     assert not r_rs.image_ok and r_ld.image_ok
 
 

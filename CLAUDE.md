@@ -92,7 +92,9 @@ packet loss, theory curves) `probe` (measures a real audio path) and `hwtest` (o
 procedure and results: `docs/HARDWARE_TESTS.md`. `audio_io.load_recording` reads any
 format (PyAV) at any rate and resamples to 48 kHz. A new modem subclasses `modem.Modem`, is registered in
 `get_modem`, and gets a FIXED id appended to `header.MODEM_IDS` (never reorder: the id
-is on air). The receiver is settings-free; `ProtocolParams` matters on the TX side.
+is on air). The segment header has its own modulation, `header-fsk4` (4-FSK 62.5 baud
+with frequency hopping, `modem_fsk.HEADER_PARAMS`); it is not a data modem and not in
+`MODEMS`. The receiver is settings-free; `ProtocolParams` matters on the TX side.
 
 When comparing modems, state the SNR reference: `average` (default) favours OFDM by its
 PAPR; `peak` is what a peak-limited radio sees. Simulations should normally include a

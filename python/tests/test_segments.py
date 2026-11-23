@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from imgsound import channel, header, pipeline, sync
+from imgsound.image_codec import Layout
 
 FS = 48000
 
@@ -107,3 +108,46 @@ def test_lost_header_uses_known_settings():
     r = pipeline.receive(channel.add_noise(tx, 12, FS, np.random.default_rng(9)))
     assert r.headers_ok == len(segment_bounds(params, len(payload))) - 1
     assert r.ok and r.payload == payload
+
+
+# --- v3 header modulation: 4-FSK, 62.5 baud, frequency hopping -----------------
+
+def test_header_hopping_test_vector():
+    """Bit-exact on-air format: every symbol's tone, computed independently from
+    the specification (header.py / modem_fsk.py docstrings), must be the
+    strongest frequency in that symbol of the modulated signal."""
+    h = header.Header("narrow-qpsk", "ldpc", 0, 1, 7, 0, 0xBEEF, Layout(1, 320, 240, 1, 1))
+    coded = header.encode(h)
+    x = header.modulate(h)
+    sym = 48000 * 16 // 1000                       # 16 ms = 768 samples
+    assert len(x) == len(coded) * 4 * sym           # 2 bits per symbol, 4 symbols per byte
+    gray = [0, 1, 3, 2]                              # 2-bit value -> tone index
+    hops = [0.0, 62.5, 125.0, 187.5]
+    bits = "".join(f"{b:08b}" for b in coded)
+    for k in range(len(bits) // 2):
+        expected = 1000.0 + 250.0 * gray[int(bits[2 * k: 2 * k + 2], 2)] + hops[k % 4]
+        seg = x[k * sym: (k + 1) * sym]
+        spectrum = np.abs(np.fft.rfft(seg, 48000))   # zero-padded: 1 Hz bins
+        assert abs(np.argmax(spectrum) - expected) <= 2, k
+
+
+def test_header_survives_notches_that_kill_plain_fsk():
+    """h = delta - 0.95 * delta(2 ms) has nulls at every multiple of 500 Hz,
+    i.e. exactly on the old header tones 1000 and 1500 Hz. Plain 4-FSK loses
+    those tones every time; the hopping header moves 3 of 4 symbols off them."""
+    from imgsound import channel, modem_fsk
+    from imgsound.modem import get_modem
+    h = header.Header("acoustic-qpsk", "ldpc", 0, 1, 7, 0, 0x1234, Layout(1, 320, 240, 1, 1))
+    coded = header.encode(h)
+    ir = np.zeros(97)
+    ir[0], ir[96] = 1.0, -0.95
+    rng = np.random.default_rng(3)
+    results = {}
+    for name in ("fsk4", "header-fsk4"):
+        m = get_modem(name)
+        x = np.concatenate([np.zeros(4800), m.modulate_block(coded), np.zeros(4800)])
+        y = np.convolve(x, ir)[: len(x)] + rng.normal(0, 0.01, len(x))
+        d = m.demodulate_block(y, 4800, len(coded))
+        results[name] = header.decode(d.data, d.quality)
+    assert results["fsk4"] is None
+    assert results["header-fsk4"] == h

@@ -76,6 +76,9 @@ def get_modem(name: str) -> Modem:
     from . import modem_fsk, modem_ofdm  # local import avoids a circular import
     if name == "fsk4":
         return modem_fsk.FskModem()
+    if name == "header-fsk4":  # header only, not a data modem (not in MODEMS)
+        return modem_fsk.FskModem(modem_fsk.HEADER_PARAMS, "header-fsk4",
+                                  "4-FSK, 62.5 baud, frequency hopping (segment header)")
     profile, _, modulation = name.partition("-")
     if profile in modem_ofdm.PROFILES and modulation in modem_ofdm.MODULATIONS:
         return modem_ofdm.OfdmModem(modem_ofdm.PROFILES[profile], modulation,

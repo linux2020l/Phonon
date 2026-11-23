@@ -484,6 +484,36 @@ WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
    `hwtest.py`: the probe plus one transmission per modem in one file (3.3 min), so a
    test is one playback, one recording, one command; the recording is cut into
    sections from the probe's preamble and measured clock ratio.
+   **Header v3 (echo-robust).** The real recordings showed that the 4-FSK header (4 ms
+   symbols, fixed tones) is the weak link: without a header nothing is received, and a
+   room's notches kill one header tone in every symbol that uses it (98 % errors on one
+   tone). Header variants compared on the measured responses, random reverberant rooms
+   (direct sound + exponential tail, 10-80 ms, DRR -5..10 dB), FM, SSB and AWGN
+   (peak SNR, 30 ppm, header decoded out of 30-60):
+
+   | Header                             | Length | Harsh random rooms | run1 / run2 | AWGN / SSB / FM works from |
+   |------------------------------------|--------|--------------------|-------------|----------------------------|
+   | v2: 4-FSK 250 Bd                   | 0.54 s | (fails in run1)    | 0 % / 7-87 %| -2 / 0 / +2 dB             |
+   | 4-FSK 62.5 Bd                      | 2.18 s | ~90 %              | 87-100 %    | -8 / -8 / -4 dB            |
+   | **4-FSK 62.5 Bd + hopping (v3)**   | 2.18 s | **95-97 %**        | **100 %**   | **-8 / -8 / -4 dB**        |
+   | 4-FSK 83.3 Bd + hopping            | 1.63 s | 83-88 %            | 88-100 %    | -6 / -6 / -2 dB            |
+   | 4-FSK 125 Bd + hopping             | 1.09 s | 62-70 %            | 0 % / 100 % | -4 / -4 / 0 dB             |
+   | 16-FSK 62.5 Bd, rotated tones      | 1.09 s | 55-65 %            | 100 %       | worse than 4-FSK           |
+   | 16-FSK 41.7 Bd, guard window, rot. | 1.63 s | 65 %               | 100 %       |                            |
+
+   Findings: (1) frequency-selective fading (notches), not only echo length, breaks
+   FSK; hopping (symbol k shifted by hop[k mod 4] = 0/62.5/125/187.5 Hz) spreads a
+   notch over 1/16 of the symbols, which RS corrects. (2) A receive-side guard window
+   (integrate only the end of each symbol) costs more energy than it saves. (3) 4-FSK
+   with 250 Hz spacing beats 16-FSK in reverberant rooms. **Decided: v3 = 4-FSK, 62.5 Bd,
+   hopping**, `modem_fsk.HEADER_PARAMS` (header version byte 3). Cost +1.6 s per segment
+   (segment interval unchanged, ~10 s; can be raised later if the overhead matters).
+   sweep (peak, 30 ppm, LDPC): fm / ssb narrow-qpsk unchanged (ssb 16 dB: 67 -> 100 %);
+   on run2 with acoustic-bpsk the BER at 10-20 dB falls from 50/30/23 % to 33/20/10 %
+   (headers now decode); at 25-30 dB both are data-limited (BER ~2 %): the OFDM data
+   needs a guard interval for ~40 ms echoes next (a "room" profile).
+   Note: the average-power SNR covers the whole transmission, so the longer constant-
+   envelope header raises it ~0.7 dB for the same noise on the OFDM data.
 9. **M8:** protocol spec frozen -> port to a C/C++/Rust core -> Android.
 
 We add each feature separately and keep a working encode/decode at every step.

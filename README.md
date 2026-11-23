@@ -10,7 +10,8 @@ LDPC (soft decisions) or Reed-Solomon FEC + interleaving -> modem -> WAV, and ba
   `narrow` (FM/SSB radio, 400-2600 Hz), `acoustic` (speaker -> mic, 800-6000 Hz, long
   cyclic prefix against echoes), `wide` (audio cable, 300-15000 Hz, up to 40 kbit/s).
   A 320x240 image: ~104 s (4-FSK), ~20 s (narrow-qpsk), ~11 s (acoustic-qpsk), ~3 s (wide-16qam).
-- Every ~10 s the signal repeats a preamble and a protected header, so the receiver needs
+- Every ~10 s the signal repeats a preamble and a protected header (slow frequency-hopping
+  4-FSK, robust against room echoes), so the receiver needs
   **no settings**, can **join in the middle** of a transmission and survives lost preambles.
 - One-way link: the receiver needs any ~K of the transmitted packets and never answers.
 - Image modes (`encode.py --mode`): `whole` (default, shortest airtime), `tiles` (a lost
