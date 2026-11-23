@@ -80,7 +80,7 @@ def test_ldpc_works_where_rs_fails():
     """narrow-qpsk on the ideal channel at 6.5 dB average SNR (raw BER ~1.6 %):
     RS(255,223) loses every packet, LDPC gets the image through."""
     rng_rs, rng_ldpc = np.random.default_rng(4), np.random.default_rng(4)
-    rs = pipeline.ProtocolParams(modem="narrow-qpsk")
+    rs = pipeline.ProtocolParams(modem="narrow-qpsk", fec="rs")
     ld = pipeline.ProtocolParams(modem="narrow-qpsk", fec="ldpc", rs_parity=0)
     r_rs = measure.run_trial(channel.MODELS["ideal"], 6.5, 3000, rng_rs, rs)
     r_ld = measure.run_trial(channel.MODELS["ideal"], 6.5, 3000, rng_ldpc, ld)

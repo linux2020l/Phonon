@@ -54,8 +54,9 @@ def main() -> int:
     print(f"Sync:     {r.syncs_found} preambles found, {r.headers_ok} headers decoded; "
           f"freq offset {r.freq_offset_hz:+.1f} Hz, "
           f"clock drift up to {r.timing_drift:.0f} samples per segment")
-    print(f"Mode:     {r.modem}, {r.fec.upper()} (255,{255 - r.rs_parity}), "
-          f"D={r.interleave_depth} (from headers)")
+    fec_name = ("LDPC(2040,1784)" if r.fec == "ldpc"
+                else f"RS(255,{255 - r.rs_parity})" if r.rs_parity else "no FEC")
+    print(f"Mode:     {r.modem}, {fec_name}, D={r.interleave_depth} (from headers)")
     print(f"Image:    ID {r.image_id:04x}, {codec}, {lay.width}x{lay.height}, mode {mode}, "
           f"grid {lay.cols}x{lay.rows}")
     print(f"FEC:      {r.codewords_total - r.codewords_failed}/{r.codewords_total} codewords OK, "

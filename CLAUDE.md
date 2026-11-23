@@ -92,7 +92,8 @@ PAPR; `peak` is what a peak-limited radio sees. Simulations should normally incl
 clock error (`--ppm 30`), real devices always have one.
 
 `pipeline.ProtocolParams` holds the transmission settings, chosen on the TX side
-(`encode.py --modem/--rs-parity/--depth/--repair/--fm-comp`); the RX reads them from the
+(`encode.py --modem/--mode/--fec/--rs-parity/--depth/--repair/--fm-comp`; defaults: fsk4,
+whole, LDPC). RS-specific tests must pass `fec="rs"` explicitly. The RX reads them from the
 segment headers (`decode.py` only has `--no-erasures`).
 
 Anything a port must reproduce bit-exactly (packet format, fountain coefficients,

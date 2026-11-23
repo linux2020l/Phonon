@@ -76,7 +76,7 @@ def test_rs_codeword_failure_matches_theory():
     """RS(255,223) on the ideal channel at -1.4 dB: measured codeword failure rate
     must agree with the binomial theory (validates the FEC layer end to end)."""
     from imgsound import pipeline
-    params = pipeline.ProtocolParams(rs_parity=32, interleave_depth=1, use_erasures=False)
+    params = pipeline.ProtocolParams(fec="rs", rs_parity=32, interleave_depth=1, use_erasures=False)
     rng = np.random.default_rng(11)
     total = failed = 0
     for _ in range(4):
@@ -143,7 +143,7 @@ def test_every_channel_passes_clean_signal(name):
     model = channel.MODELS[name]
     # fm_mobile (15 % of the time muted) is too harsh for the default RS(255,223):
     # it needs the robust setting measured in M4 (RS(255,191) + 50 % repair).
-    params = (pipeline.ProtocolParams(rs_parity=64, repair_fraction=0.5)
+    params = (pipeline.ProtocolParams(fec="rs", rs_parity=64, repair_fraction=0.5)
               if name == "fm_mobile" else pipeline.DEFAULT_PARAMS)
     r = measure.run_trial(model, None, 2000, np.random.default_rng(7), params)
     assert r.image_ok

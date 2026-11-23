@@ -3,8 +3,8 @@
 A digital protocol for sending images over an audio channel (radio, speaker->mic,
 USB-C audio cable). It is meant as a faster, more robust alternative to analog SSTV.
 
-Status: **M6 prototype**. Image -> WebP -> fountain code -> packets with CRC ->
-Reed-Solomon FEC (with erasure decoding) + interleaving -> modem -> WAV, and back.
+Status: **M7 prototype**. Image -> WebP -> fountain code -> packets with CRC ->
+LDPC (soft decisions) or Reed-Solomon FEC + interleaving -> modem -> WAV, and back.
 
 - Modems: 4-FSK (500 bit/s, most robust) or OFDM BPSK / QPSK / 16QAM in three profiles:
   `narrow` (FM/SSB radio, 400-2600 Hz), `acoustic` (speaker -> mic, 800-6000 Hz, long
@@ -13,14 +13,15 @@ Reed-Solomon FEC (with erasure decoding) + interleaving -> modem -> WAV, and bac
 - Every ~10 s the signal repeats a preamble and a protected header, so the receiver needs
   **no settings**, can **join in the middle** of a transmission and survives lost preambles.
 - One-way link: the receiver needs any ~K of the transmitted packets and never answers.
-- Image modes (`encode.py --mode`): `whole` (smallest), `tiles` (a lost tile is a hole),
-  `hybrid` (default: a preview sent with a more robust modem, then the picture; with a
-  weak signal you still get a blurry preview). `degrade.py` shows what arrives at each SNR.
+- Image modes (`encode.py --mode`): `whole` (default, shortest airtime), `tiles` (a lost
+  tile is a hole), `hybrid` (a preview sent with a more robust modem, then the picture:
+  with a weak signal you still get a blurry preview, at ~+50 % airtime). `degrade.py`
+  shows what arrives at each SNR.
 - Both modems track the clock drift between the two sound cards.
-- FEC: Reed-Solomon (default) or LDPC with soft decisions (`encode.py --fec ldpc`, ~2 dB
-  better); the receiver reads which one from the headers. The link is one-way: the receiver needs any ~K of the transmitted packets and
-never sends anything back. Plus a channel simulator (FM, FM with fading/dropouts, SSB,
-acoustic, cable) and BER / packet-loss / success-vs-SNR measurements.
+- FEC: LDPC(2040,1784) with soft decisions (default) or Reed-Solomon (`encode.py --fec rs`,
+  2-4 dB worse on OFDM); the receiver reads which one from the headers.
+- Plus a channel simulator (FM, FM with fading/dropouts, SSB, acoustic, cable) and BER /
+  packet-loss / success-vs-SNR measurements.
 See [docs/DESIGN.md](docs/DESIGN.md) for the design and roadmap.
 
 ## Setup (Windows, once)
@@ -60,7 +61,8 @@ python sweep.py --channels ideal fm_fading --configs 0/1 32/1 32/4   # compare F
 ```
 
 `encode.py` accepts `--modem` (`fsk4`, `narrow-qpsk`, `acoustic-16qam`, `wide-bpsk`, ...),
-`--rs-parity N` (0 = no FEC), `--depth D` (interleaving), `--repair P` and `--fm-comp`.
+`--mode whole|tiles|hybrid`, `--fec ldpc|rs`, `--rs-parity N` (with `--fec rs`; 0 = no FEC),
+`--depth D` (interleaving), `--repair P` and `--fm-comp`.
 `decode.py` needs none of them: the segment headers announce the mode.
 
 `simulate.py` and `sweep.py` accept `--ppm` (sound-card clock error) and

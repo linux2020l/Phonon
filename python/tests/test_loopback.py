@@ -44,10 +44,10 @@ def test_wav_loopback(tmp_path):
 
 
 @pytest.mark.parametrize("params", [
-    pipeline.ProtocolParams(rs_parity=0, interleave_depth=1),
-    pipeline.ProtocolParams(rs_parity=16, interleave_depth=1),
-    pipeline.ProtocolParams(rs_parity=32, interleave_depth=4),
-    pipeline.ProtocolParams(rs_parity=64, interleave_depth=8),
+    pipeline.ProtocolParams(fec="rs", rs_parity=0, interleave_depth=1),
+    pipeline.ProtocolParams(fec="rs", rs_parity=16, interleave_depth=1),
+    pipeline.ProtocolParams(fec="rs", rs_parity=32, interleave_depth=4),
+    pipeline.ProtocolParams(fec="rs", rs_parity=64, interleave_depth=8),
 ])
 def test_loopback_all_configs(params):
     """Every FEC / interleaving setting must round-trip; sizes that are not a
@@ -78,7 +78,7 @@ def test_dropout_repaired_only_with_erasures(use_erasures, expect_ok):
     from imgsound import channel, sync
     # repair_fraction=0: otherwise the fountain code replaces the lost packet
     # and the test would no longer show what the erasures alone do.
-    params = pipeline.ProtocolParams(rs_parity=32, interleave_depth=1,
+    params = pipeline.ProtocolParams(fec="rs", rs_parity=32, interleave_depth=1,
                                      use_erasures=use_erasures, repair_fraction=0)
     payload = np.random.default_rng(8).bytes(600)
     tx = pipeline.transmit(payload, params=params)
@@ -100,7 +100,7 @@ def test_no_signal_is_reported():
 def test_truncated_recording_reports_missing_source():
     """Recording stopped early (only source symbols sent, half of them arrive):
     the symbols that arrived are recovered, the rest are listed as missing."""
-    params = pipeline.ProtocolParams(rs_parity=32, interleave_depth=1, repair_fraction=0)
+    params = pipeline.ProtocolParams(fec="rs", rs_parity=32, interleave_depth=1, repair_fraction=0)
     payload = np.random.default_rng(4).bytes(2000)   # K = 10
     tx = pipeline.transmit(payload, params=params)
     r = pipeline.receive(tx[: len(tx) // 2], params)

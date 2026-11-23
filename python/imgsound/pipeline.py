@@ -81,12 +81,13 @@ MORE_ROBUST = {
 @dataclass(frozen=True)
 class ProtocolParams:
     modem: str = "fsk4"           # see modem.MODEMS
-    rs_parity: int = 32           # parity bytes per 255-byte codeword; 0 = no FEC
+    rs_parity: int = 32           # fec="rs" only: parity bytes per 255-byte codeword; 0 = no FEC
     interleave_depth: int = 4     # codewords per interleaved block; 1 = no interleaving
     use_erasures: bool = True     # receiver only: mark weak bytes as RS erasures
     repair_fraction: float = 0.2  # transmitter only: fountain repair symbols, x K
     fm_emphasis_comp: bool = False  # transmitter only: pre-tilt for an FM radio's pre-emphasis
-    fec: str = "rs"               # "rs" (Reed-Solomon, hard bytes) or "ldpc" (soft bits)
+    # "ldpc" (default: soft bits, 2-4 dB better on OFDM) or "rs" (Reed-Solomon, hard bytes).
+    fec: str = "ldpc"
     robust_preview: bool = True   # transmitter only: hybrid preview in its own, more robust segments
 
     @property
@@ -342,7 +343,9 @@ def transmit_objects(objects: list[bytes], layout: Layout, codec: int = packets.
         per_seg = part_params.blocks_per_segment
         for first in range(0, len(blocks), per_seg):
             seg_blocks = blocks[first : first + per_seg]
-            h = header.Header(part_params.modem, part_params.fec, part_params.rs_parity,
+            # The header's FEC parameter is the RS parity; LDPC has none, send 0.
+            fec_param = part_params.rs_parity if part_params.fec == "rs" else 0
+            h = header.Header(part_params.modem, part_params.fec, fec_param,
                               part_params.interleave_depth, len(seg_blocks),
                               block_index + first, image_id, layout)
             out += [sync.make_preamble(sr), gap, header.modulate(h), gap,

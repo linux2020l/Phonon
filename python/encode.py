@@ -1,8 +1,9 @@
 """Encode an image into a WAV file.
 
 Usage:
-    python encode.py IMAGE OUT.wav [--modem fsk4] [--quality 50] [--width 320]
-                     [--height 240] [--rs-parity 32] [--depth 4] [--repair 20] [--fm-comp]
+    python encode.py IMAGE OUT.wav [--modem fsk4] [--mode whole|tiles|hybrid]
+                     [--fec ldpc|rs] [--quality 50] [--width 320] [--height 240]
+                     [--rs-parity 32] [--depth 4] [--repair 20] [--fm-comp]
 
 Modems: fsk4 (robust, 500 bit/s) or <profile>-<bpsk|qpsk|16qam> with profile
 narrow (FM/SSB radio), acoustic (speaker -> mic), wide (audio cable).
@@ -29,11 +30,11 @@ def add_protocol_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--modem", choices=MODEMS, default=pipeline.DEFAULT_PARAMS.modem,
                     help="modulation (default %(default)s)")
     ap.add_argument("--fec", choices=["rs", "ldpc"], default=pipeline.DEFAULT_PARAMS.fec,
-                    help="rs: Reed-Solomon (hard bytes, erasures); ldpc: LDPC(2040,1784) "
-                         "with soft decisions, ~2 dB better (default %(default)s)")
+                    help="ldpc: LDPC(2040,1784) with soft decisions; rs: Reed-Solomon "
+                         "(hard bytes, erasures), 2-4 dB worse on OFDM (default %(default)s)")
     ap.add_argument("--rs-parity", type=int, default=pipeline.DEFAULT_PARAMS.rs_parity,
-                    help="Reed-Solomon parity bytes per 255-byte codeword, 0 = no FEC "
-                         "(default %(default)s)")
+                    help="with --fec rs only: Reed-Solomon parity bytes per 255-byte "
+                         "codeword, 0 = no FEC (default %(default)s)")
     ap.add_argument("--depth", type=int, default=pipeline.DEFAULT_PARAMS.interleave_depth,
                     help="interleaving depth in codewords, 1 = none (default %(default)s)")
 
@@ -64,9 +65,10 @@ def main() -> int:
     ap.add_argument("--fm-comp", action="store_true",
                     help="pre-tilt the audio for an FM radio's pre-emphasis: removes the "
                          "limiter's error floor at high SNR, costs ~3 dB at the threshold")
-    ap.add_argument("--mode", choices=image_codec.MODES, default="hybrid",
-                    help="whole: one WebP (smallest); tiles: independent tiles, a lost tile "
-                         "is a hole; hybrid: protected preview + picture (default)")
+    ap.add_argument("--mode", choices=image_codec.MODES, default="whole",
+                    help="whole: one WebP, shortest airtime (default); tiles: independent "
+                         "tiles, a lost tile is a hole; hybrid: a preview with a more robust "
+                         "modem + the picture, ~+50%% airtime, a blurry picture ~4 dB earlier")
     ap.add_argument("--grid", default=None,
                     help="tiles as COLSxROWS, e.g. 2x2 (default: 2x2 for tiles, 1x1 for hybrid)")
     args = ap.parse_args()

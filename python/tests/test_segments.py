@@ -39,7 +39,7 @@ def test_header_roundtrip_and_protection():
 @pytest.mark.parametrize("modem", ["fsk4", "narrow-qpsk", "acoustic-bpsk", "wide-16qam"])
 def test_receiver_detects_the_mode(modem):
     """decode needs no settings: modem, RS and depth come from the headers."""
-    params = pipeline.ProtocolParams(modem=modem, rs_parity=48, interleave_depth=2)
+    params = pipeline.ProtocolParams(modem=modem, fec="rs", rs_parity=48, interleave_depth=2)
     payload = np.random.default_rng(1).bytes(2500)
     r = pipeline.receive(pipeline.transmit(payload, params=params))   # no params given
     assert r.ok and r.payload == payload

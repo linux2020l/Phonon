@@ -140,7 +140,10 @@ Progressive coding / UEP (section 3.6) spans several layers.
 
   The FM gap between 4-FSK (3 dB) and the first OFDM mode shrinks from 12 to 10 dB. To
   close it further: a lower-rate LDPC (rate 1/2) for a ROBUST OFDM mode, or a faster
-  constant-envelope MFSK (8/16 tones). Open decision: make LDPC the default FEC.
+  constant-envelope MFSK (8/16 tones). **Decided: LDPC is the default FEC**
+  (`ProtocolParams.fec = "ldpc"`, `encode.py --fec rs` for Reed-Solomon). Same airtime
+  as RS(255,223) (223-byte packets in 255-byte codewords); the header's FEC parameter
+  is 0 for LDPC.
 
 ### 3.5 Modem: own implementation (the main novelty)
 
@@ -199,9 +202,9 @@ for QPSK at the peak reference; 16QAM is best around 8 dB target.
 
 | Mode | How | Packet loss shows as | Cost |
 |------|-----|----------------------|------|
-| `whole` | one WebP file, fountain-coded | nothing until ~K packets, then the full image | smallest |
+| `whole` (default) | one WebP file, fountain-coded | nothing until ~K packets, then the full image | smallest |
 | `tiles` | image cut into independently compressed tiles (like drone video slices / SSDV); a lost tile is concealed (grey or interpolated) | holes in place of lost tiles | +15 % (2x2) ... +60 % (packet-sized tiles) |
-| `hybrid` (default) | small preview (e.g. 80x60) with very strong protection first, then details, fountain-coded, optionally in a few large tiles | blurry preview + whatever detail arrived | ~15-25 % |
+| `hybrid` | small preview (e.g. 80x60) with very strong protection first, then details, fountain-coded, optionally in a few large tiles | blurry preview + whatever detail arrived | ~15-25 % |
 
 Measured on the 320x240 test card (WebP q50): whole 3786 B; 2x2 tiles +15 %;
 80x80 tiles +32 %; 64x48 tiles (~1 per packet) +60 %; 40x40 tiles +132 %. For reference,
@@ -466,7 +469,9 @@ WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
 
    Hybrid buys ~4 dB of "still shows something" for +48 % airtime. Tiles do not help on
    this channel (the same all-or-nothing loss hits every tile), only on bursty channels
-   and late joining. Open decision: keep hybrid as the default mode?
+   and late joining. **Decided: `whole` is the default mode** (shortest airtime);
+   `hybrid` is an option (`encode.py --mode hybrid`) for marginal links where a blurry
+   picture is worth +48 % airtime.
 8. **M8:** protocol spec frozen -> port to a C/C++/Rust core -> Android.
 
 We add each feature separately and keep a working encode/decode at every step.
