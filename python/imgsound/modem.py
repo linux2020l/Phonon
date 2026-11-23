@@ -66,7 +66,7 @@ class Modem:
 
 
 # fsk4, then "<profile>-<modulation>" for the OFDM profiles (see modem_ofdm.py).
-MODEMS = ["fsk4"] + [f"{p}-{m}" for p in ("narrow", "acoustic", "wide")
+MODEMS = ["fsk4"] + [f"{p}-{m}" for p in ("narrow", "acoustic", "wide", "room")
                      for m in ("bpsk", "qpsk", "16qam")]
 
 

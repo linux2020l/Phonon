@@ -28,8 +28,9 @@ Samsung Voice Recorder, Standard mode, high quality: M4A/AAC). Quiet room.
 Distances 0.3 / 1 / 3 m.
 
 One file holds everything (`hwtest.py`, see `imgsound/hwtest.py`): the probe, then the
-test card sent with acoustic-16qam, acoustic-qpsk, acoustic-bpsk, narrow-qpsk and fsk4,
-with 3 s gaps. ~3.3 min.
+test card sent with room-16qam, room-qpsk, room-bpsk, acoustic-16qam, acoustic-qpsk and
+acoustic-bpsk, with 3 s gaps, ~2.1 min (runs 1-4 used older sets with narrow-qpsk and
+fsk4; `hwtest.py make --modems ...` picks any set, e.g. with fsk4 for radio tests).
 
 1. Once (from `python/`): `python hwtest.py make` -> `out/hwtest/hwtest.wav` + `out/hwtest/hwtest.json`
    (the schedule `check` needs; keep it together with the WAV you play).
@@ -142,7 +143,7 @@ wide-* (cable profile) is not in the acoustic test file.
    failures are the OFDM data (echoes beyond the cyclic prefix).
 
 The test file changed with the v3 header (`hwtest.wav`, 3.6 min); the v2 file and its
-schedule are kept as `hwtest_v2.*` for the old recordings.
+schedule are kept as `hwtest_v2.*` for the old recordings (run 4: `hwtest_v3_run4.*`).
 
 ### Findings, run 4 (2026-11-24, same app, audio source Unprocessed, header v3)
 

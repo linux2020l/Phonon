@@ -57,7 +57,8 @@ HEADER_PARITY = 16
 MODEM_IDS = ["fsk4",
              "narrow-bpsk", "narrow-qpsk", "narrow-16qam",
              "acoustic-bpsk", "acoustic-qpsk", "acoustic-16qam",
-             "wide-bpsk", "wide-qpsk", "wide-16qam"]
+             "wide-bpsk", "wide-qpsk", "wide-16qam",
+             "room-bpsk", "room-qpsk", "room-16qam"]
 FEC_IDS = ["rs", "ldpc"]
 
 _FIELDS = struct.Struct(">BBBBBBHHBHHB")

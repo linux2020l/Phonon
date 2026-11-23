@@ -8,7 +8,8 @@ LDPC (soft decisions) or Reed-Solomon FEC + interleaving -> modem -> WAV, and ba
 
 - Modems: 4-FSK (500 bit/s, most robust) or OFDM BPSK / QPSK / 16QAM in three profiles:
   `narrow` (FM/SSB radio, 400-2600 Hz), `acoustic` (speaker -> mic, 800-6000 Hz, long
-  cyclic prefix against echoes), `wide` (audio cable, 300-15000 Hz, up to 40 kbit/s).
+  cyclic prefix against echoes), `wide` (audio cable, 300-15000 Hz, up to 40 kbit/s),
+  `room` (speaker -> mic in a real room: 80 ms symbols, 45 ms prefix against ~40 ms of reflections).
   A 320x240 image: ~104 s (4-FSK), ~20 s (narrow-qpsk), ~11 s (acoustic-qpsk), ~3 s (wide-16qam).
 - Every ~10 s the signal repeats a preamble and a protected header (slow frequency-hopping
   4-FSK, robust against room echoes), so the receiver needs
@@ -77,7 +78,7 @@ fountain repair symbols in % of K (default 20; more survives more loss, costs ai
 ### Real audio paths (hardware tests)
 
 ```powershell
-python hwtest.py make                               # one test file: probe + every modem (3.3 min)
+python hwtest.py make                               # one test file: probe + acoustic modems (2.1 min)
 python hwtest.py check ../out/hwtest/rec_1m.m4a            # record it, then: report + table per modem
 python probe.py make ../out/hwtest/probe.wav               # 12.8 s test signal: play it through the path
 python probe.py analyze ../out/hwtest/rec_probe.m4a        # SNR per profile, echoes, clock, AGC -> plot

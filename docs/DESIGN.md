@@ -247,6 +247,7 @@ permanent, so `tiles` is for very bad channels and for comparison, not the defau
   | `narrow`   | 400-2575 Hz   | 88       | 8 ms          | 1375 / 2750 / 5500 bit/s     |
   | `acoustic` | 800-5975 Hz   | 208      | 20 ms         | 2600 / 5200 / 10400 bit/s    |
   | `wide`     | 300-14975 Hz  | 588      | 4 ms          | 10023 / 20045 / 40091 bit/s  |
+  | `room`     | 800-5987 Hz   | 416      | 45 ms (FFT 80 ms, 12.5 Hz) | 2496 / 4992 / 9984 bit/s |
 
   **Scattered pilots** (DVB-T style): carrier j of symbol s is a pilot if
   (j + s) mod 4 == 0. Within a symbol pilots are 100 Hz apart (timing slope, common
@@ -514,6 +515,39 @@ WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
    needs a guard interval for ~40 ms echoes next (a "room" profile).
    Note: the average-power SNR covers the whole transmission, so the longer constant-
    envelope header raises it ~0.7 dB for the same noise on the OFDM data.
+   **Room profile.** Real rooms reflect for ~40 ms (walls, ceiling), beyond acoustic's
+   17 ms guard: acoustic SIR 13-16 dB on the measured paths caps QPSK/16QAM. New OFDM
+   profile `room`: 800-6000 Hz, FFT 3840 (80 ms symbols, 12.5 Hz spacing, 416
+   carriers), prefix 45 ms, backoff 3 ms -> echoes up to 42 ms tolerated; the prefix
+   share stays ~1/3, so the rate drops only 4 % (room-qpsk 4992 vs 5200 bit/s). Modem
+   ids 10-12 (room-bpsk/qpsk/16qam). The probe now reports room SIR 19-22 dB on the
+   same paths. Two receiver fixes came with it (no format change):
+   - Clock drift inside a block: the timing was a +-12-symbol moving average, which
+     flattens the drift in blocks shorter than the window (room-16qam: 7 symbols of
+     80 ms; BER 3e-3 at 30 ppm on an ideal channel). Now the drift rate is measured
+     over the block (pilot-pair phase turn over a long lag, a multiple of the pilot
+     period so the channel phase cancels), removed, the rest smoothed as before, and
+     put back: BER 0 at 30 ppm; room-16qam 5e-4 at 60 ppm (was 5e-2).
+   - Blocks shorter than the pilot period (e.g. room-16qam or wide-16qam with
+     interleaving depth 1 = 2 symbols) left half the carriers without any pilot look,
+     equalized with a zero estimate (BER ~0.3). Now interpolated from neighbours.
+   sweep, peak SNR, 30 ppm, LDPC D=4 +20 %, image ok % at 30 / 35 / 40 dB:
+
+   | Channel       | acoustic-qpsk | room-qpsk     | acoustic-16qam | room-16qam |
+   |---------------|---------------|---------------|----------------|------------|
+   | acoustic sim  | 100/100/100   | 100/100/100   | 100/100/100    | 33/33/100  |
+   | run1 (meas.)  | 0/0/0         | 0/67/100      | 0/0/0          | 0/0/0      |
+   | run2          | 0/0/0         | 0/33/67       | 0/0/0          | 0/0/0      |
+   | run3          | 0/0/100       | 0/33/100      | 0/0/0          | 0/0/0      |
+   | run4          | 0/0/0         | 33/33/100     | 0/0/0          | 0/0/0      |
+
+   BER at 40 dB on the measured rooms: qpsk 2.2-2.6e-2 -> 0.5-1.1e-2; 16qam
+   0.7-1.0e-1 -> 4-6e-2. Airtime (4000 B): room-qpsk 13.7 s vs 12.9 s. room-16qam is
+   still short of working in these rooms: with 7 symbols per block every carrier sees
+   only ~2 pilot looks, so the channel estimate is noisy (on the simple acoustic model
+   it needs ~5-10 dB more than acoustic-16qam). The real recording of run 4 measured
+   ~42 dB, so room-qpsk should work there; room-16qam is to be seen. Narrow-qpsk on
+   fm/ssb: image success unchanged at every point.
 9. **M8:** protocol spec frozen -> port to a C/C++/Rust core -> Android.
 
 We add each feature separately and keep a working encode/decode at every step.

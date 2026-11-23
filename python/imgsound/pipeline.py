@@ -75,6 +75,9 @@ MORE_ROBUST = {
     "acoustic-bpsk": "fsk4",
     "wide-16qam": "wide-qpsk", "wide-qpsk": "wide-bpsk", "wide-bpsk": "narrow-bpsk",
     "fsk4": "fsk4",
+    # room-bpsk is the most robust mode in a reverberant room (fsk4's 4 ms symbols
+    # drown in the echoes, hardware tests), so it is its own fallback.
+    "room-16qam": "room-qpsk", "room-qpsk": "room-bpsk", "room-bpsk": "room-bpsk",
 }
 
 

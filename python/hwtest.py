@@ -1,10 +1,10 @@
 """Hardware test in one file: play it, record it, check the recording.
 
 Usage:
-    python hwtest.py make [--image IMG] [--out ../out/hwtest/hwtest.wav]
+    python hwtest.py make [--image IMG] [--out ../out/hwtest/hwtest.wav] [--modems M1 M2 ...]
     python hwtest.py check RECORDING [--schedule ../out/hwtest/hwtest.json]
 
-`make` writes the test WAV (probe + one transmission per modem, ~3.3 min) and,
+`make` writes the test WAV (probe + one transmission per modem) and,
 next to it, a schedule (.json) that says where each part is. Play the WAV
 through the path under test while recording (start recording BEFORE playback,
 stop AFTER it ends). `check` reads the recording (WAV, M4A, MP3, any sample
@@ -22,6 +22,7 @@ import sys
 from pathlib import Path
 
 from imgsound import audio_io, hwtest, probe
+from imgsound.modem import MODEMS
 import probe as probe_cli  # the probe.py script next to this one: report + plot
 
 
@@ -31,13 +32,15 @@ def main() -> int:
     mk = sub.add_parser("make", help="write the test WAV and its schedule")
     mk.add_argument("--image", type=Path, default=Path("../samples/test_card.png"))
     mk.add_argument("--out", type=Path, default=Path("../out/hwtest/hwtest.wav"))
+    mk.add_argument("--modems", nargs="+", choices=MODEMS, default=hwtest.MODEMS,
+                    help="modems to include (default: the acoustic set %(default)s)")
     ck = sub.add_parser("check", help="analyze a recording of the test WAV")
     ck.add_argument("recording", type=Path)
     ck.add_argument("--schedule", type=Path, default=Path("../out/hwtest/hwtest.json"))
     args = ap.parse_args()
 
     if args.cmd == "make":
-        x, schedule = hwtest.build(args.image)
+        x, schedule = hwtest.build(args.image, args.modems)
         args.out.parent.mkdir(parents=True, exist_ok=True)
         audio_io.write_wav(args.out, x, hwtest.FS)
         sched_path = args.out.with_suffix(".json")

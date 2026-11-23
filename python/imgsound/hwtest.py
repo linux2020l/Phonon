@@ -28,8 +28,11 @@ FS = probe.FS
 GAP_S = 3.0
 MARGIN_S = 1.0
 
-# Fastest first; fsk4 (the slowest, most robust) last.
-MODEMS = ["acoustic-16qam", "acoustic-qpsk", "acoustic-bpsk", "narrow-qpsk", "fsk4"]
+# Default set for ACOUSTIC tests, fastest first per profile. fsk4 is left out:
+# its 4 ms symbols drown in room echoes (hardware tests) and it takes 114 s;
+# add it for radio tests with `hwtest.py make --modems ... fsk4`.
+MODEMS = ["room-16qam", "room-qpsk", "room-bpsk",
+          "acoustic-16qam", "acoustic-qpsk", "acoustic-bpsk"]
 
 
 def build(image: Path, modems=MODEMS) -> tuple[np.ndarray, dict]:

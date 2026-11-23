@@ -90,3 +90,48 @@ def test_ofdm_is_much_faster():
     qpsk = pipeline.ProtocolParams(modem="narrow-qpsk").airtime_s(4000)
     qam16 = pipeline.ProtocolParams(modem="narrow-16qam").airtime_s(4000)
     assert qpsk < fsk / 4 and qam16 < fsk / 8
+
+
+# --- room profile and the receiver fixes that came with it (hardware tests) ---
+
+def _block_ber(name, data, y, start):
+    r = get_modem(name).demodulate_block(y, start, len(data))
+    sent = np.unpackbits(np.frombuffer(data, np.uint8))
+    got = np.unpackbits(np.frombuffer(r.data, np.uint8))
+    return np.mean(sent != got)
+
+
+@pytest.mark.parametrize("name", ["room-16qam", "wide-16qam"])
+def test_block_shorter_than_pilot_period(name):
+    """255 bytes = 2 symbols of room-16qam / wide-16qam: half the carriers never
+    see a pilot in the block. They used to be equalized with a zero channel
+    estimate (BER ~0.3); now they are interpolated from their neighbours."""
+    m = get_modem(name)
+    data = np.random.default_rng(1).bytes(255)
+    assert m.n_symbols(len(data)) < m.profile.pilot_spacing
+    x = np.concatenate([np.zeros(3000), m.modulate_block(data), np.zeros(3000)])
+    y = channel.add_echoes(x, ((0.002, 0.3),), FS) + np.random.default_rng(2).normal(0, 1e-3, len(x))
+    assert _block_ber(name, data, y, 3000) < 1e-3
+
+
+def test_clock_drift_inside_short_blocks():
+    """room-16qam blocks are 7 symbols of 80 ms. A moving average of the timing
+    over +-12 symbols cannot follow the drift inside such a block (BER 3e-3 at
+    30 ppm on an ideal channel); the fitted drift rate can."""
+    model = dataclasses.replace(channel.MODELS["ideal"], clock_ppm=30)
+    r = measure.run_trial(model, 40, 4000, np.random.default_rng(1),
+                          pipeline.ProtocolParams(modem="room-16qam"), "peak")
+    assert r.bit_errors == 0
+
+
+def test_room_profile_rides_out_long_echoes():
+    """A 35 ms echo: beyond acoustic's 17 ms guard, inside room's 42 ms."""
+    data = np.random.default_rng(3).bytes(1020)
+    ber = {}
+    for name in ("acoustic-qpsk", "room-qpsk"):
+        m = get_modem(name)
+        x = np.concatenate([np.zeros(3000), m.modulate_block(data), np.zeros(6000)])
+        y = channel.add_echoes(x, ((0.035, 0.5),), FS)
+        ber[name] = _block_ber(name, data, y, 3000)
+    assert ber["room-qpsk"] == 0
+    assert ber["acoustic-qpsk"] > 0.01

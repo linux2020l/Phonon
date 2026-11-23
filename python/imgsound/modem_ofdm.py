@@ -9,18 +9,27 @@ and the receiver equalizes each carrier with a single complex gain.
 
 Profiles (bandwidth is a protocol parameter, not a constant; DESIGN.md 4.2)
 --------------------------------------------------------------------------
-All profiles: fs = 48 kHz, FFT size 1920 -> carrier spacing 25 Hz.
+fs = 48 kHz. FFT size 1920 -> carrier spacing 25 Hz (room: 3840 -> 12.5 Hz).
 
-| profile  | band          | carriers | cyclic prefix | for                     |
-|----------|---------------|----------|---------------|-------------------------|
-| narrow   | 400-2575 Hz   | 88       | 8 ms          | FM / SSB radios         |
-| acoustic | 800-5975 Hz   | 208      | 20 ms         | speaker -> mic (echoes) |
-| wide     | 300-14975 Hz  | 588      | 4 ms          | USB-C audio cable       |
+| profile  | band          | carriers | cyclic prefix | for                          |
+|----------|---------------|----------|---------------|------------------------------|
+| narrow   | 400-2575 Hz   | 88       | 8 ms          | FM / SSB radios              |
+| acoustic | 800-5975 Hz   | 208      | 20 ms         | speaker -> mic (echoes)      |
+| wide     | 300-14975 Hz  | 588      | 4 ms          | USB-C audio cable            |
+| room     | 800-5987 Hz   | 416      | 45 ms         | speaker -> mic in a real room|
+
+room (hardware tests): real rooms reflect for ~40 ms (walls, ceiling), beyond
+acoustic's 17 ms, which caps 16QAM. A 45 ms prefix on a 40 ms symbol would
+waste half the airtime, so the symbol is doubled to 80 ms (12.5 Hz spacing):
+the prefix share stays ~1/3 and the bit rate drops only ~4 %. Longer symbols
+are more sensitive to frequency offset and to a channel that changes within
+a symbol; neither matters for a static speaker -> mic path.
 
 The FFT window starts `backoff` samples before the end of the prefix. Echoes up
 to (prefix - backoff) cause no interference; timing errors up to +-backoff are
 harmless. Narrow: backoff 4 ms (FM/SSB have little echo, timing tolerance
-matters); acoustic: 3 ms (echoes up to 17 ms tolerated).
+matters); acoustic: 3 ms (echoes up to 17 ms tolerated); room: 3 ms (echoes up
+to 42 ms tolerated).
 
 Scattered pilots
 ----------------
@@ -119,6 +128,9 @@ PROFILES = {
     # (2.7 carriers); averaging neighbours would flatten exactly what we must follow.
     "acoustic": OfdmProfile("acoustic", (800.0, 6000.0), cp=960, backoff=144, freq_smooth=0),
     "wide": OfdmProfile("wide", (300.0, 15000.0), cp=192, backoff=96),
+    # Real rooms (hardware tests): ~40 ms of reflections. 80 ms symbols, 45 ms prefix.
+    "room": OfdmProfile("room", (800.0, 6000.0), cp=2160, backoff=144, freq_smooth=0,
+                        fft_size=3840),
 }
 
 # --- constellations: per-axis Gray-coded PAM levels --------------------------
@@ -340,20 +352,51 @@ class OfdmModem(Modem):
         rel_level = level / max(np.median(level), 1e-12)
         good = rel_level > 0.4
 
-        # 1) Timing: phase slope between neighbouring pilots (ps carriers apart),
-        #    per symbol, smoothed over time (complex averaging).
+        # 1) Timing: phase slope between neighbouring pilots (ps carriers apart).
+        #    The clock drift makes the timing a straight line in time. Its rate is
+        #    measured over the whole block: how much the pilot-pair phase turns in
+        #    ps symbols (then the pilots sit on the same carriers again, so the
+        #    channel's own phase cancels in pairs[s + ps] * conj(pairs[s])).
+        #    The drift is removed, the rest is smoothed over +-SMOOTH symbols as
+        #    before (that also absorbs a small error in the rate), and the drift is
+        #    put back. Without the drift term the moving average flattens the drift
+        #    inside blocks shorter than its window: room-16qam has 7 symbols of
+        #    80 ms per block, and at 30 ppm its top carriers were off by ~0.8 rad
+        #    (BER 3e-3 on an ideal channel; 0 with the drift term).
         ps = p.pilot_spacing
         pairs = (hp[:, 1:] * np.conj(hp[:, :-1])).sum(axis=1)
-        smooth_pairs, _ = _weighted_time_average(pairs[:, None], good[:, None].astype(float))
-        slope = np.angle(np.where(np.abs(smooth_pairs[:, 0]) > 0, smooth_pairs[:, 0], pairs)) / ps
-        block_slope = np.angle(pairs[good].sum() if good.any() else pairs.sum()) / ps
+        gw = good.astype(float)
+        s_idx = np.arange(n_sym) - (n_sym - 1) / 2                 # symbol index re centre
+        # Lag: the largest multiple of ps up to half the block. The drift per
+        # symbol is tiny (narrow, 30 ppm: ~0.001 rad), so over only ps symbols
+        # noise would dominate; over a long lag the turn grows, the noise not.
+        lag = max(ps, (n_sym // 2) // ps * ps)
+        turn = ((pairs[lag:] * np.conj(pairs[:-lag]) * gw[lag:] * gw[:-lag]).sum()
+                if n_sym > lag else 0)
+        rate = np.angle(turn) / lag if abs(turn) > 0 else 0.0     # pair phase change per symbol
+        centred = pairs * np.exp(-1j * rate * s_idx)
+        smooth, _ = _weighted_time_average(centred[:, None], gw[:, None])
+        local = np.where(np.abs(smooth[:, 0]) > 0, smooth[:, 0], centred)
+        slope = (np.angle(local) + rate * s_idx) / ps              # per symbol, per carrier
+        base = (centred * gw).sum() if good.any() else centred.sum()
+        block_slope = np.angle(base) / ps                          # at the block centre = mean
         timing_offset = -block_slope * p.fft_size / (2 * np.pi)   # delay d -> -2*pi*k*d/N
         derot = np.exp(-1j * slope[:, None] * k[None, :])
         obs_flat = obs * derot
 
         # 2) Common phase per symbol: compare its pilots with each carrier's average.
         w = (mask & good[:, None]).astype(float)
-        ref = (obs_flat * w).sum(axis=0) / np.maximum(w.sum(axis=0), 1e-12)
+        looks = w.sum(axis=0)
+        ref = (obs_flat * w).sum(axis=0) / np.maximum(looks, 1e-12)
+        # A block shorter than the pilot period (pilot_spacing symbols) leaves
+        # some carriers without a single pilot look, e.g. room-16qam with
+        # interleaving depth 1 = 2 symbols per block: half the carriers. Their
+        # block average was 0, i.e. garbage. Interpolate them from neighbouring
+        # carriers that did see a pilot (real and imaginary part separately).
+        if 0 < np.count_nonzero(looks) < len(looks):
+            seen = np.flatnonzero(looks > 0)
+            j = np.arange(len(looks))
+            ref = np.interp(j, seen, ref[seen].real) + 1j * np.interp(j, seen, ref[seen].imag)
         cpe = np.angle((obs_flat * np.conj(ref)[None, :] * mask).sum(axis=1))
         aligned = obs_flat * np.exp(-1j * cpe)[:, None]
 
