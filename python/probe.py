@@ -10,8 +10,8 @@ before playback, stop after it), then analyze the recording. See
 imgsound/probe.py for what is measured and how.
 
 Example:
-    python probe.py make ../out/probe.wav
-    python probe.py analyze ../out/rec_probe_1m.m4a
+    python probe.py make ../out/hwtest/probe.wav
+    python probe.py analyze ../out/hwtest/rec_probe_1m.m4a
 """
 
 import argparse

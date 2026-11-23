@@ -28,13 +28,13 @@ One file holds everything (`hwtest.py`, see `imgsound/hwtest.py`): the probe, th
 test card sent with acoustic-16qam, acoustic-qpsk, acoustic-bpsk, narrow-qpsk and fsk4,
 with 3 s gaps. ~3.3 min.
 
-1. Once (from `python/`): `python hwtest.py make` -> `out/hwtest.wav` + `out/hwtest.json`
+1. Once (from `python/`): `python hwtest.py make` -> `out/hwtest/hwtest.wav` + `out/hwtest/hwtest.json`
    (the schedule `check` needs; keep it together with the WAV you play).
 2. Set the PC volume once (loud but undistorted) and keep it for the whole series.
    Turn off Windows "audio enhancements" / loudness equalization if present.
 3. Per distance: start recording on the phone, play `hwtest.wav` to the end, stop.
-   Copy the recording to `out/` (e.g. `rec_1m.m4a`).
-4. `python hwtest.py check ../out/rec_1m.m4a` (a few seconds). It prints the channel
+   Copy the recording to `out/hwtest/` (e.g. `rec_1m.m4a`).
+4. `python hwtest.py check ../out/hwtest/rec_1m.m4a` (a few seconds). It prints the channel
    report (SNR per profile, echoes, clock, AGC, clipping), one line per modem
    (`OK, picture intact` / `FAILED: n/m codewords`), and saves `rec_1m_probe.png` and
    `rec_1m_<modem>.png` for every picture that arrived.

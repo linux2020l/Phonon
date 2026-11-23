@@ -56,7 +56,7 @@ python -m pytest                                             # run all tests
 # Channel simulator (M2): fm, ssb, acoustic, cable, ideal; SNR in dB in 3 kHz
 python simulate.py ../out/test.wav ../out/test_fm.wav --channel fm --snr 8
 python decode.py ../out/test_fm.wav ../out/test_fm_rx.png
-python sweep.py                                              # BER vs SNR -> ../out/sweep.png
+python sweep.py                                              # BER vs SNR -> ../out/sweeps/sweep.png
 python sweep.py --channels ideal fm_fading --configs 0/1 32/1 32/4   # compare FEC settings
 ```
 
@@ -77,10 +77,10 @@ fountain repair symbols in % of K (default 20; more survives more loss, costs ai
 
 ```powershell
 python hwtest.py make                               # one test file: probe + every modem (3.3 min)
-python hwtest.py check ../out/rec_1m.m4a            # record it, then: report + table per modem
-python probe.py make ../out/probe.wav               # 12.8 s test signal: play it through the path
-python probe.py analyze ../out/rec_probe.m4a        # SNR per profile, echoes, clock, AGC -> plot
-python decode.py ../out/rec_qpsk.m4a ../out/rx.png  # recordings may be M4A/MP3/WAV, any rate
+python hwtest.py check ../out/hwtest/rec_1m.m4a            # record it, then: report + table per modem
+python probe.py make ../out/hwtest/probe.wav               # 12.8 s test signal: play it through the path
+python probe.py analyze ../out/hwtest/rec_probe.m4a        # SNR per profile, echoes, clock, AGC -> plot
+python decode.py ../out/hwtest/rec_qpsk.m4a ../out/hwtest/rx.png  # recordings may be M4A/MP3/WAV, any rate
 ```
 
 Procedure and results log: [docs/HARDWARE_TESTS.md](docs/HARDWARE_TESTS.md).
@@ -92,7 +92,11 @@ docs/            design document (and later the protocol spec)
 python/imgsound/ the protocol library, one module per layer
 python/tests/    round-trip tests
 samples/         synthetic test images (no personal photos)
-out/             generated files (not in git)
+out/             generated files (not in git):
+  hwtest/        hardware test file + schedule; put recordings here
+  sweeps/        sweep.py / degrade.py results (csv + png)
+  milestones/    example WAVs and decoded images from M1-M7
+                 (ad-hoc files from encode/simulate/decode go to out/ itself)
 ```
 
 ## Legal note

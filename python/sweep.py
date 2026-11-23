@@ -3,7 +3,7 @@
 Usage:
     python sweep.py [--channels ideal fm acoustic] [--configs fsk4:32/4e+20 qpsk:32/4e+20]
                     [--snr-min -2] [--snr-max 12] [--snr-step 1] [--ppm 0]
-                    [--trials 3] [--bytes 4000] [--seed 1] [--out ../out/sweep]
+                    [--trials 3] [--bytes 4000] [--seed 1] [--out ../out/sweeps/sweep]
 
 --configs: protocol settings to compare, each "[MODEM:]RS_PARITY/DEPTH[e][+REPAIR%]":
     MODEM     fsk4 (default), bpsk, qpsk, 16qam (the OFDM variants)
@@ -208,7 +208,7 @@ def main() -> int:
     ap.add_argument("--trials", type=int, default=3)
     ap.add_argument("--bytes", type=int, default=4000)
     ap.add_argument("--seed", type=int, default=1)
-    ap.add_argument("--out", type=Path, default=Path("../out/sweep"))
+    ap.add_argument("--out", type=Path, default=Path("../out/sweeps/sweep"))
     args = ap.parse_args()
 
     configs = [(c, parse_config(c)) for c in args.configs]

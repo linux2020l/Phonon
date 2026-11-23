@@ -4,7 +4,7 @@ Usage:
     python degrade.py [--image ../samples/test_card.png] [--channel fm]
                       [--modem narrow-qpsk] [--modes whole tiles hybrid]
                       [--snr 10 13 16 19 22] [--trials 4] [--snr-ref peak] [--ppm 30]
-                      [--out ../out/degrade]
+                      [--out ../out/sweeps/degrade]
 
 For every mode and SNR it sends the real picture through the simulated channel
 several times and reports:
@@ -123,7 +123,7 @@ def main() -> int:
     ap.add_argument("--trials", type=int, default=4)
     ap.add_argument("--snr-ref", choices=["average", "peak"], default="peak")
     ap.add_argument("--ppm", type=float, default=30.0)
-    ap.add_argument("--out", type=Path, default=Path("../out/degrade"))
+    ap.add_argument("--out", type=Path, default=Path("../out/sweeps/degrade"))
     args = ap.parse_args()
 
     t0 = time.time()

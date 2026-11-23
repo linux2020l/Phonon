@@ -77,11 +77,11 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py decode.py ../out/test.wav ../out/test_rx.png          # WAV -> image, exit 0 = CRC OK
 & $py make_test_card.py                                      # regenerate samples/test_card.png
 & $py simulate.py ../out/test.wav ../out/test_fm.wav --channel fm --snr 8   # channel sim
-& $py sweep.py --trials 3                                    # BER / success vs SNR -> out/sweep.png
+& $py sweep.py --trials 3                                    # BER / success vs SNR -> out/sweeps/sweep.png
 & $py hwtest.py make                                         # hardware test file (3.3 min)
-& $py hwtest.py check ../out/rec_1m.m4a                     # analyze a recording of it
-& $py probe.py make ../out/probe.wav                         # channel probe signal (12.8 s)
-& $py probe.py analyze ../out/rec_probe.m4a                 # analyze a real recording of it
+& $py hwtest.py check ../out/hwtest/rec_1m.m4a                     # analyze a recording of it
+& $py probe.py make ../out/hwtest/probe.wav                         # channel probe signal (12.8 s)
+& $py probe.py analyze ../out/hwtest/rec_probe.m4a                 # analyze a real recording of it
 ```
 
 Library layout: `python/imgsound/` has one module per layer (`image_codec`, `fountain`,
