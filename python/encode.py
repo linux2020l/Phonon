@@ -21,7 +21,7 @@ import dataclasses
 import sys
 from pathlib import Path
 
-from imgsound import audio_io, image_codec, packets, pipeline
+from imgsound import audio_io, image_codec, ldpc, packets, pipeline
 from imgsound.modem import MODEMS
 
 
@@ -29,8 +29,9 @@ def add_protocol_args(ap: argparse.ArgumentParser) -> None:
     """Options shared by encode.py and decode.py."""
     ap.add_argument("--modem", choices=MODEMS, default=pipeline.DEFAULT_PARAMS.modem,
                     help="modulation (default %(default)s)")
-    ap.add_argument("--fec", choices=["rs", "ldpc"], default=pipeline.DEFAULT_PARAMS.fec,
-                    help="ldpc: LDPC(2040,1784) with soft decisions; rs: Reed-Solomon "
+    ap.add_argument("--fec", choices=["rs", *ldpc.CODES], default=pipeline.DEFAULT_PARAMS.fec,
+                    help="ldpc: LDPC(2040,1784) rate 7/8 with soft decisions; ldpc23 / ldpc12: "
+                         "rate 2/3 / 1/2, slower but several dB more robust; rs: Reed-Solomon "
                          "(hard bytes, erasures), 2-4 dB worse on OFDM (default %(default)s)")
     ap.add_argument("--rs-parity", type=int, default=pipeline.DEFAULT_PARAMS.rs_parity,
                     help="with --fec rs only: Reed-Solomon parity bytes per 255-byte "
@@ -44,7 +45,7 @@ def protocol_params(args) -> pipeline.ProtocolParams:
     erasures = not getattr(args, "no_erasures", False)
     repair = getattr(args, "repair", pipeline.DEFAULT_PARAMS.repair_fraction * 100) / 100
     return pipeline.ProtocolParams(modem=args.modem,
-                                   rs_parity=0 if args.fec == "ldpc" else args.rs_parity,
+                                   rs_parity=0 if args.fec in ldpc.CODES else args.rs_parity,
                                    interleave_depth=args.depth, use_erasures=erasures,
                                    repair_fraction=repair, fec=args.fec)
 

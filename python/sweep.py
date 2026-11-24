@@ -29,7 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
-from imgsound import channel, measure, pipeline
+from imgsound import channel, ldpc, measure, pipeline
 
 # Plot styling. Categorical colours in a FIXED order: a channel always keeps
 # its colour, no matter which channels are selected on the command line.
@@ -62,8 +62,9 @@ def parse_config(text: str) -> pipeline.ProtocolParams:
     text, _, repair = text.partition("+")
     erasures = text.endswith("e")
     code, depth = text.rstrip("e").split("/")
-    fec = "ldpc" if code == "ldpc" else "rs"   # "ldpc/4+20" = LDPC instead of RS
-    parity, depth = (0 if fec == "ldpc" else int(code)), int(depth)
+    # "ldpc/4+20" = LDPC rate 7/8 instead of RS; "ldpc12/4" = rate 1/2 (ldpc.CODES)
+    fec = code if code in ldpc.CODES else "rs"
+    parity, depth = (0 if fec in ldpc.CODES else int(code)), int(depth)
     modem = MODEM_ALIASES.get(modem or "fsk4", modem)  # short alias or full modem name
     return pipeline.ProtocolParams(modem=modem, rs_parity=parity, fec=fec,
                                    interleave_depth=depth, use_erasures=erasures,

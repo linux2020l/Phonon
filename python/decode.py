@@ -28,7 +28,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from imgsound import audio_io, image_codec, packets, pipeline
+from imgsound import audio_io, image_codec, ldpc, packets, pipeline
 
 
 def main() -> int:
@@ -58,7 +58,7 @@ def main() -> int:
     print(f"Sync:     {r.syncs_found} preambles found, {r.headers_ok} headers decoded; "
           f"freq offset {r.freq_offset_hz:+.1f} Hz, "
           f"clock drift up to {r.timing_drift:.0f} samples per segment")
-    fec_name = ("LDPC(2040,1784)" if r.fec == "ldpc"
+    fec_name = (ldpc.rate_name(ldpc.CODES[r.fec]) if r.fec in ldpc.CODES
                 else f"RS(255,{255 - r.rs_parity})" if r.rs_parity else "no FEC")
     print(f"Mode:     {r.modem}, {fec_name}, D={r.interleave_depth} (from headers)")
     print(f"Image:    ID {r.image_id:04x}, {codec}, {lay.width}x{lay.height}, mode {mode}, "

@@ -13,7 +13,7 @@ Header format (big-endian), 18 bytes:
     offset  size  field
     0       1     version       header format version, currently 3
     1       1     modem_id      index into MODEM_IDS (below)
-    2       1     fec_id        0 = Reed-Solomon, 1 = LDPC (see FEC_IDS)
+    2       1     fec_id        0 = Reed-Solomon, 1/2/3 = LDPC rate 7/8, 2/3, 1/2 (FEC_IDS)
     3       1     fec_param     RS: parity bytes per codeword; LDPC: 0
     4       1     depth         interleaving depth (codewords per block)
     5       1     n_blocks      number of blocks in THIS segment
@@ -59,7 +59,8 @@ MODEM_IDS = ["fsk4",
              "acoustic-bpsk", "acoustic-qpsk", "acoustic-16qam",
              "wide-bpsk", "wide-qpsk", "wide-16qam",
              "room-bpsk", "room-qpsk", "room-16qam"]
-FEC_IDS = ["rs", "ldpc"]
+# Append only: the index is on air. ldpc = rate 7/8, ldpc23 = 2/3, ldpc12 = 1/2.
+FEC_IDS = ["rs", "ldpc", "ldpc23", "ldpc12"]
 
 _FIELDS = struct.Struct(">BBBBBBHHBHHB")
 _CRC = struct.Struct(">H")

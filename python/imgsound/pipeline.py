@@ -89,7 +89,9 @@ class ProtocolParams:
     use_erasures: bool = True     # receiver only: mark weak bytes as RS erasures
     repair_fraction: float = 0.2  # transmitter only: fountain repair symbols, x K
     fm_emphasis_comp: bool = False  # transmitter only: pre-tilt for an FM radio's pre-emphasis
-    # "ldpc" (default: soft bits, 2-4 dB better on OFDM) or "rs" (Reed-Solomon, hard bytes).
+    # "ldpc" (default, rate 7/8), "ldpc23" (2/3), "ldpc12" (1/2): soft bits, 2-4 dB
+    # better than RS on OFDM, the lower rates several dB more on hard channels
+    # (ldpc.CODES); or "rs" (Reed-Solomon, hard bytes).
     fec: str = "ldpc"
     robust_preview: bool = True   # transmitter only: hybrid preview in its own, more robust segments
 
@@ -103,9 +105,17 @@ class ProtocolParams:
         return self.m.sample_rate
 
     @property
+    def is_ldpc(self) -> bool:
+        return self.fec in ldpc.CODES
+
+    @property
+    def ldpc_k(self) -> int:
+        return ldpc.CODES[self.fec]
+
+    @property
     def packet_size(self) -> int:
-        if self.fec == "ldpc":
-            return ldpc.MESSAGE_BYTES
+        if self.is_ldpc:
+            return ldpc.message_bytes(self.ldpc_k)
         return fec.message_size(self.rs_parity)
 
     @property
@@ -132,8 +142,8 @@ class ProtocolParams:
         return self.n_symbols_sent(payload_len) // self.interleave_depth
 
     def label(self) -> str:
-        if self.fec == "ldpc":
-            fec_name, erasures = f"LDPC({ldpc.N},{ldpc.K})", ""
+        if self.is_ldpc:
+            fec_name, erasures = ldpc.rate_name(self.ldpc_k), ""
         else:
             fec_name = f"RS(255,{self.packet_size})" if self.rs_parity else "no FEC"
             erasures = " +erasures" if self.rs_parity and self.use_erasures else ""
@@ -248,8 +258,8 @@ def object_repairs(layout: Layout, sizes: list[int], params: ProtocolParams) -> 
 
 def _fec_encode(packet: bytes, params: ProtocolParams) -> bytes:
     """One packet -> one 255-byte codeword with the transmission's FEC."""
-    if params.fec == "ldpc":
-        return ldpc.encode(packet)
+    if params.is_ldpc:
+        return ldpc.encode(packet, params.ldpc_k)
     return fec.encode(packet, params.rs_parity)
 
 
@@ -257,16 +267,16 @@ def _fec_decode_block(d, p: ProtocolParams) -> list[tuple[bytes | None, int]]:
     """Decode the D codewords of one demodulated block. Returns (message or
     None, corrected bytes) per codeword, in codeword order."""
     depth = p.interleave_depth
-    if p.fec == "ldpc":
+    if p.is_ldpc:
         # Same reordering as the bytes: the 8 soft bits of every byte travel together.
         byte_rows = fec.deinterleave_values(np.arange(p.block_bytes), depth)
         llr = d.llr.reshape(p.block_bytes, 8)
         cw_llr = np.stack([llr[rows].ravel() for rows in byte_rows])
         out = []
-        for (msg, _), cw in zip(ldpc.decode(cw_llr), cw_llr):
+        for (msg, _), cw in zip(ldpc.decode(cw_llr, p.ldpc_k), cw_llr):
             fixed = 0
             if msg is not None:  # bytes that differ from the plain hard decision
-                hard = np.packbits((cw < 0).astype(np.uint8)[ldpc._encoder()[0]])
+                hard = np.packbits((cw < 0).astype(np.uint8)[ldpc.info_positions(p.ldpc_k)])
                 fixed = int(np.count_nonzero(hard != np.frombuffer(msg, np.uint8)))
             out.append((msg, fixed))
         return out

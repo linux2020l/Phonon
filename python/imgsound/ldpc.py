@@ -1,4 +1,4 @@
-"""LDPC code with soft-decision decoding (after M7): an alternative to Reed-Solomon.
+"""LDPC codes with soft-decision decoding (after M7): an alternative to Reed-Solomon.
 
 Why
 ---
@@ -9,27 +9,35 @@ bit. A log-likelihood ratio (LLR) per bit carries this: large positive = surely
 decoder uses these soft values and typically gains 2-3 dB over hard-decision RS
 at the same code rate.
 
-The code
---------
-LDPC(2040, 1784): 2040 code bits = 255 bytes, 1784 message bits = 223 bytes,
-rate 7/8 - exactly the sizes of RS(255,223), so packets and interleaving stay
-the same. 256 parity checks; every code bit takes part in 3 checks (column
-weight 3), every check covers ~24 bits.
+The codes
+---------
+All codewords are N = 2040 bits = 255 bytes, so blocks, interleaving and the
+segment layout are the same for every FEC. The code rate is set by the number
+of message bits K (CODES, by FEC name):
 
-The parity-check matrix H is built deterministically (specification, so ports
-produce the same code):
-  * variable (bit) v = 0..2039 in order gets 3 distinct checks;
+    "ldpc"    LDPC(2040, 1784)  rate 7/8  223-byte packets (= RS(255,223) sizes)
+    "ldpc23"  LDPC(2040, 1360)  rate 2/3  170-byte packets
+    "ldpc12"  LDPC(2040, 1016)  rate 1/2  127-byte packets
+
+Rate 7/8 corrects only a few % of wrong bits. On channels with deep notches
+(echoes: some carriers are almost gone) or at low SNR the lower rates win by
+several dB (comparison with codec2's rate-1/2 DATAC modes, DESIGN.md M-H).
+
+M = N - K parity checks; every code bit takes part in 3 checks (column weight
+3), every check covers about 3N/M bits. The parity-check matrix H is built
+deterministically for every K (specification, so ports produce the same code):
+  * variable (bit) v = 0..N-1 in order gets 3 distinct checks;
   * each check is chosen among the checks with the lowest current degree, and
     for the 2nd and 3rd check of v, checks that already share a bit with v's
     chosen checks are avoided when possible (this prevents 4-cycles, which
     hurt the decoder);
   * ties are broken by fmix32((v << 16) | (c << 2) | e) (smallest wins),
     e = edge number 0..2 of v.
-tests/test_ldpc.py locks the result with a checksum.
+tests/test_ldpc.py locks the result with a checksum per code.
 
-Encoding is systematic via Gaussian elimination of H (done once): the message
-bits go into the non-pivot positions, the parity bits are computed from the
-reduced matrix. If H is rank-deficient, the extra free positions are fixed to 0.
+Encoding is systematic via Gaussian elimination of H (done once per code): the
+message bits go into the non-pivot positions, the parity bits are computed from
+the reduced matrix. If H is rank-deficient, the extra free positions are fixed to 0.
 
 Decoding: normalized min-sum belief propagation (factor 0.75), up to 50
 iterations, stopping as soon as all parity checks are satisfied. Min-sum is
@@ -44,22 +52,35 @@ from scipy import sparse
 
 from .fountain import fmix32
 
-N = 2040                 # code bits (255 bytes)
-K = 1784                 # message bits (223 bytes)
-M = N - K                # 256 parity checks
+N = 2040                 # code bits (255 bytes), the same for every code
 COL_WEIGHT = 3
 NORMALIZATION = 0.75
 MAX_ITERATIONS = 50
-
-MESSAGE_BYTES = K // 8   # 223
 CODEWORD_BYTES = N // 8  # 255
 
+# Message bits per FEC name (the FEC names are on air, see header.FEC_IDS).
+CODES = {"ldpc": 1784, "ldpc23": 1360, "ldpc12": 1016}
 
-@lru_cache(maxsize=1)
-def parity_check_edges() -> tuple[np.ndarray, np.ndarray]:
+# The original rate-7/8 code: module-level names kept for it.
+K = CODES["ldpc"]        # 1784 message bits (223 bytes)
+M = N - K                # 256 parity checks
+MESSAGE_BYTES = K // 8   # 223
+
+
+def message_bytes(k: int = K) -> int:
+    return k // 8
+
+
+def rate_name(k: int = K) -> str:
+    return f"LDPC({N},{k})"
+
+
+@lru_cache(maxsize=None)
+def parity_check_edges(k: int = K) -> tuple[np.ndarray, np.ndarray]:
     """(check index, variable index) of every 1 in H, built as described above."""
-    check_deg = np.zeros(M, dtype=int)
-    check_vars: list[set[int]] = [set() for _ in range(M)]
+    m = N - k
+    check_deg = np.zeros(m, dtype=int)
+    check_vars: list[set[int]] = [set() for _ in range(m)]
     var_checks: list[list[int]] = []
     for v in range(N):
         chosen: list[int] = []
@@ -69,9 +90,9 @@ def parity_check_edges() -> tuple[np.ndarray, np.ndarray]:
             for c in chosen:
                 for u in check_vars[c]:
                     near.update(var_checks[u])
-            candidates = [c for c in range(M) if c not in chosen and c not in near]
+            candidates = [c for c in range(m) if c not in chosen and c not in near]
             if not candidates:
-                candidates = [c for c in range(M) if c not in chosen]
+                candidates = [c for c in range(m) if c not in chosen]
             low = min(check_deg[c] for c in candidates)
             best = min((c for c in candidates if check_deg[c] == low),
                        key=lambda c: fmix32((v << 16) | (c << 2) | e))
@@ -86,16 +107,17 @@ def parity_check_edges() -> tuple[np.ndarray, np.ndarray]:
     return chk[order], var[order]
 
 
-@lru_cache(maxsize=1)
-def _encoder():
+@lru_cache(maxsize=None)
+def _encoder(k: int = K):
     """Systematic encoder from H by Gaussian elimination over GF(2).
 
-    Returns (info_positions, parity_positions, P) such that for a message u
-    placed at info_positions (rest of the free positions = 0), the parity bits
-    at parity_positions are (P @ x_free) mod 2.
+    Returns (info_positions, free_positions, pivots, P) such that for a message
+    u placed at info_positions (rest of the free positions = 0), the parity
+    bits at the pivot positions are (P @ x_free) mod 2.
     """
-    chk, var = parity_check_edges()
-    h = np.zeros((M, N), dtype=np.uint8)
+    m = N - k
+    chk, var = parity_check_edges(k)
+    h = np.zeros((m, N), dtype=np.uint8)
     h[chk, var] = 1
     pivots = []
     row = 0
@@ -110,44 +132,49 @@ def _encoder():
         h[others] ^= h[row]
         pivots.append(col)
         row += 1
-        if row == M:
+        if row == m:
             break
     pivots = np.array(pivots)
     free = np.setdiff1d(np.arange(N), pivots)
     # Reduced rows: x[pivot_i] = sum_j h[i, free_j] * x[free_j]  (mod 2)
     p_matrix = h[: len(pivots)][:, free]
-    return free[:K], free, pivots, p_matrix
+    return free[:k], free, pivots, p_matrix
 
 
-def encode(message: bytes) -> bytes:
-    """223 message bytes -> 255 codeword bytes."""
-    info, free, pivots, p_matrix = _encoder()
+def info_positions(k: int = K) -> np.ndarray:
+    """Where the message bits sit in a codeword."""
+    return _encoder(k)[0]
+
+
+def encode(message: bytes, k: int = K) -> bytes:
+    """k/8 message bytes -> 255 codeword bytes."""
+    info, free, pivots, p_matrix = _encoder(k)
     u = np.unpackbits(np.frombuffer(message, dtype=np.uint8))
-    if len(u) != K:
-        raise ValueError(f"LDPC message must be {MESSAGE_BYTES} bytes")
+    if len(u) != k:
+        raise ValueError(f"LDPC({N},{k}) message must be {k // 8} bytes")
     x = np.zeros(N, dtype=np.uint8)
     x[info] = u
     x[pivots] = (p_matrix.astype(np.int64) @ x[free]) % 2
     return np.packbits(x).tobytes()
 
 
-@lru_cache(maxsize=1)
-def _decoder_tables():
-    chk, var = parity_check_edges()
+@lru_cache(maxsize=None)
+def _decoder_tables(k: int = K):
+    chk, var = parity_check_edges(k)
     starts = np.flatnonzero(np.r_[True, chk[1:] != chk[:-1]])   # first edge of every check
     # Sum of edge messages into each variable: sparse (N x E) matrix.
     to_var = sparse.csr_matrix((np.ones(len(var)), (var, np.arange(len(var)))), shape=(N, len(var)))
     return chk, var, starts, to_var
 
 
-def decode(llr: np.ndarray) -> tuple[bytes | None, int]:
+def decode(llr: np.ndarray, k: int = K) -> tuple[bytes | None, int]:
     """Soft decode. llr: N values per codeword (positive = bit 0), shape (N,) or
     (B, N) for several codewords at once. Returns (message bytes or None,
     iterations) for a single codeword, or a list of those for a batch."""
     single = llr.ndim == 1
     l_ch = np.atleast_2d(np.asarray(llr, dtype=float))
-    chk, var, starts, to_var = _decoder_tables()
-    info = _encoder()[0]
+    chk, var, starts, to_var = _decoder_tables(k)
+    info = _encoder(k)[0]
     b = l_ch.shape[0]
     r = np.zeros((b, len(chk)))            # check -> variable messages, per edge
     total = l_ch.copy()

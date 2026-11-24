@@ -73,11 +73,16 @@ def reference(image: Path) -> Image.Image:
 
 # --- our protocol -----------------------------------------------------------
 
-def ours_tx(image: Path, modem: str):
+def ours_params(spec: str) -> pipeline.ProtocolParams:
+    """ "narrow-qpsk" (default FEC) or "narrow-qpsk/ldpc12" (modem/FEC)."""
+    modem, _, fec = spec.partition("/")
+    return pipeline.ProtocolParams(modem=modem, fec=fec or pipeline.DEFAULT_PARAMS.fec)
+
+
+def ours_tx(image: Path, spec: str):
     layout, objects = image_codec.encode_layers(image, "whole", REF_SIZE,
                                                 image_codec.DEFAULT_QUALITY, None)
-    tx = pipeline.transmit_objects(objects, layout, params=pipeline.ProtocolParams(modem=modem))
-    return tx
+    return pipeline.transmit_objects(objects, layout, params=ours_params(spec))
 
 
 def ours_rx(rx: np.ndarray, ref: Image.Image) -> float | None:
@@ -165,10 +170,12 @@ def sstv_rx(rx: np.ndarray, ref: Image.Image) -> float | None:
 
 # --- the comparison ---------------------------------------------------------
 
-def systems_for(name: str, systems=("ours", "sstv")):
+def systems_for(name: str, systems=("ours", "sstv"), ours_override=None):
     out = []
     if "ours" in systems:
         ours = MODEMS_FOR.get(name, ACOUSTIC if name.startswith("ir:") else RADIO)
+        if ours_override:  # {"radio": [...], "acoustic": [...]}
+            ours = ours_override["radio" if ours is RADIO else "acoustic"]
         out += [("ours", m) for m in ours]
     if "sstv" in systems:
         out += [("sstv", m) for m in SSTV_MODES]
@@ -190,6 +197,10 @@ def main() -> int:
     ap.add_argument("--out", type=Path, default=Path("../out/compare/compare"))
     ap.add_argument("--systems", nargs="*", default=["ours", "sstv"],
                     choices=["ours", "sstv", "codec2"])
+    ap.add_argument("--radio", nargs="*", help="our modes for radio channels, "
+                    "MODEM or MODEM/FEC (e.g. narrow-qpsk/ldpc12); default: RADIO")
+    ap.add_argument("--acoustic", nargs="*", help="our modes for acoustic channels "
+                    "(acoustic, ir:*); default: ACOUSTIC")
     a = ap.parse_args()
 
     models = {n: channel.MODELS[n] for n in a.channels}
@@ -199,8 +210,12 @@ def main() -> int:
 
     ref = reference(a.image)
     # Transmit signals once; the FSK peak sets the SSTV level (see docstring).
+    override = None
+    if a.radio or a.acoustic:
+        override = {"radio": a.radio or RADIO, "acoustic": a.acoustic or ACOUSTIC}
+
     def systems(name):
-        return systems_for(name, a.systems)
+        return systems_for(name, a.systems, override)
 
     tx = {}
     for name in models:
@@ -273,7 +288,7 @@ def main() -> int:
                             row["psnr_db"] = round(float(np.mean(got)), 1)
                         shown = f"{np.mean(got):5.1f} dB" if got else "   none "
                     rows.append(row)
-                    print(f"  {label:5s} {sysname:14s} {airtime[kind, sysname]:6.1f} s  "
+                    print(f"  {label:5s} {sysname:20s} {airtime[kind, sysname]:6.1f} s  "
                           f"SNR {snr:4.0f} dB  picture {len(got)}/{a.trials}  PSNR {shown}   "
                           f"[left ~{left / 60:.0f} min]", flush=True)
 
@@ -293,7 +308,7 @@ def print_tables(rows, snrs, trials):
         print(f"\n{name}: PSNR of the received picture (dB), peak SNR in 3 kHz; "
               f"'-' = no picture, '*' = only some of the {trials} trials; "
               f"c2arq: airtime with ideal ARQ")
-        print(f"  {'system':22s} {'airtime':>8s} " + " ".join(f"{s:>6.0f}" for s in snrs))
+        print(f"  {'system':28s} {'airtime':>8s} " + " ".join(f"{s:>6.0f}" for s in snrs))
         for key in dict.fromkeys((r["system"], r["mode"]) for r in rows if r["channel"] == name):
             sel = [r for r in rows if r["channel"] == name and (r["system"], r["mode"]) == key]
             cells = []
@@ -304,7 +319,7 @@ def print_tables(rows, snrs, trials):
                     continue
                 c = "-" if r["psnr_db"] == "" else f"{r['psnr_db']:.1f}"
                 cells.append(f"{c + ('*' if 0 < r['received'] < 1 else ''):>6s}")
-            print(f"  {key[0] + ' ' + key[1]:22s} {sel[0]['airtime_s']:7.1f}s " + " ".join(cells))
+            print(f"  {key[0] + ' ' + key[1]:28s} {sel[0]['airtime_s']:7.1f}s " + " ".join(cells))
 
 
 if __name__ == "__main__":
