@@ -226,3 +226,27 @@ def test_transmit_timeline_matches_the_signal():
         d = params.m.demodulate_block(tx / pipeline.AMPLITUDE, b.start, params.block_bytes)
         got = [pk.parse_packet(m) for m, _ in pipeline._fec_decode_block(d, params)]
         assert [(p.obj, p.esi) for p in got] == list(b.packets)
+
+
+def test_receive_events_for_a_live_display():
+    """receive(events=...) reports preambles, the layout, every packet, failed
+    codewords and each object the moment it is complete - and the result is the
+    same as without it."""
+    from imgsound import image_codec
+    from imgsound.image_codec import LAYOUT_IMAGE
+    from PIL import Image
+    img = Image.new("RGB", (160, 120), (200, 60, 40))
+    layout, objects = image_codec.encode_layers(img, "tiles", (160, 120), 50, (2, 1))
+    params = pipeline.ProtocolParams(modem="narrow-qpsk", fec="ldpc")
+    rx = channel.add_noise(pipeline.transmit_objects(objects, layout, params=params), 20, FS,
+                           np.random.default_rng(13))
+    seen = []
+    r = pipeline.receive(rx, events=lambda kind, **d: seen.append((kind, d)))
+    kinds = [k for k, _ in seen]
+    assert kinds[0] == "preamble" and "layout" in kinds
+    assert next(d["layout"] for k, d in seen if k == "layout").mode == LAYOUT_IMAGE
+    done = {d["obj"]: d["data"] for k, d in seen if k == "object"}
+    assert done == {0: objects[0], 1: objects[1]}
+    assert kinds.count("packet") == r.codewords_total - r.codewords_failed
+    assert kinds.count("codeword_failed") == r.codewords_failed
+    assert r.objects == pipeline.receive(rx).objects

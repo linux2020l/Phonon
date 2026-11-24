@@ -59,3 +59,27 @@ def test_tiles_give_one_row_per_tile(app):
     tab.signal = None
     _wait_for_signal(app, tab)
     assert [r[1] for r in tab.packet_map._rows] == ["tile 1,1", "tile 1,2", "tile 2,1", "tile 2,2"]
+
+
+def test_receive_tab_decodes_a_recording(app, tmp_path):
+    """Transmit tab -> WAV -> Receive tab: picture complete, table and map filled."""
+    from imgsound import audio_io
+    from imgsound_gui.rx_tab import RxTab
+    from imgsound_gui.tx_tab import TxTab
+    tx = TxTab()
+    tx.rebuild_timer.setInterval(0)
+    tx.mode.setCurrentText("tiles")
+    tx.signal = None
+    _wait_for_signal(app, tx)
+    wav = tmp_path / "tx.wav"
+    audio_io.write_wav(wav, tx.signal, 48000, "left")
+    rx = RxTab()
+    rx.decode_file(wav)
+    end = time.time() + 120
+    while rx.result is None and time.time() < end:
+        app.processEvents()
+        time.sleep(0.02)
+    assert rx.result is not None
+    assert len(rx.objects) == 4 and rx.table.rowCount() >= 1
+    assert len(rx.packet_map._rows) == 4 and rx.save_btn.isEnabled()
+    assert set(rx.objects.values()) == set(tx.objects)

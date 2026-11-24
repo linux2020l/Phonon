@@ -570,7 +570,12 @@ class _ObjectState:
         return self.solved[0].tobytes()[: self.first.obj_len]
 
 
-def receive(samples: np.ndarray, params: ProtocolParams | None = None) -> ReceiveResult:
+def _no_events(kind: str, **data) -> None:
+    pass
+
+
+def receive(samples: np.ndarray, params: ProtocolParams | None = None,
+            events=None) -> ReceiveResult:
     """Find the transmission in a recording and recover the picture's objects.
 
     No settings are needed: each segment's header names the modem and FEC.
@@ -588,7 +593,16 @@ def receive(samples: np.ndarray, params: ProtocolParams | None = None) -> Receiv
 
     A transmission has one part, or two in hybrid mode (the preview with a more
     robust modem, then the picture). Parts are handled one after the other.
+
+    events: optional callable(kind, **data), told what happens as it happens
+    (for a live display; the result is the same without it):
+      "preamble"  sync (sync.SyncResult), header (header.Header or None)
+      "layout"    layout (the picture's image_codec.Layout, from the first header)
+      "packet"    obj, esi, k (source symbols of obj), block: a codeword decoded
+      "codeword_failed"  block, index: a codeword that could not be decoded
+      "object"    obj, data: an object (picture / tile / preview) complete
     """
+    emit = events or _no_events
     use_erasures = params.use_erasures if params is not None else True
     sr = get_modem(header.HEADER_MODEM).sample_rate
     syncs = [s for s in sync.find_all_preambles(samples, sr) if s.score >= MIN_PREAMBLE_SCORE]
@@ -598,12 +612,15 @@ def receive(samples: np.ndarray, params: ProtocolParams | None = None) -> Receiv
     headers = [_read_header(samples, s, sr) for s in syncs]
     headers_ok = sum(h is not None for h, _ in headers)
     good = [i for i, (h, _) in enumerate(headers) if h is not None]
+    for s, (h, _) in zip(syncs, headers):
+        emit("preamble", sync=s, header=h)
     if not good:
         raise ReceiveError(f"{len(syncs)} preambles found, but no header could be decoded")
 
     # The transmission (image) of the first good header; its parts in time order.
     image_id = headers[good[0]][0].image_id
     layout = headers[good[0]][0].layout
+    emit("layout", layout=layout)
 
     def key(h):
         return (h.modem, h.fec, h.rs_parity, h.depth)
@@ -615,6 +632,7 @@ def receive(samples: np.ndarray, params: ProtocolParams | None = None) -> Receiv
     part_list = sorted(parts.values(), key=lambda idx: syncs[idx[0]].start)
 
     st = _RxState()
+    st.emit = emit
     first_part_params = None
     for p_i, idx in enumerate(part_list):
         # Time window of this part: after the previous part's last preamble,
@@ -676,6 +694,8 @@ class _RxState:
         self.total = self.failed = self.corrected = 0
         self.max_drift = 0.0
         self.main_params: ProtocolParams | None = None  # part that carries object 1 (or 0)
+        self.emit = _no_events          # receive(events=...)
+        self.reported: set[int] = set()  # objects already reported complete
 
     def all_complete(self, layout: Layout) -> bool:
         return (len(self.objects) == layout.n_objects
@@ -801,7 +821,7 @@ def _decode_segment(samples, start, n_blocks, first_block, df, p: ProtocolParams
         oks = []
         for message, n_fixed in _fec_decode_block(d, p):
             st.total += 1
-            oks.append(_add_codeword(message, n_fixed, p, image_id, st))
+            oks.append(_add_codeword(message, n_fixed, p, image_id, st, first_block + blk))
         st.failed += oks.count(False)
         block_ok = sum(oks)
         done.append((blk, start, ratio, d, oks))
@@ -815,9 +835,14 @@ def _decode_segment(samples, start, n_blocks, first_block, df, p: ProtocolParams
         start += block_samples + step
     st.max_drift = max(st.max_drift, abs(drift))
     _second_pass(samples, done, first_block, df, p, image_id, st)
+    for blk, _, _, _, oks in done:     # what even the second pass could not save
+        for i, ok in enumerate(oks):
+            if not ok:
+                st.emit("codeword_failed", block=first_block + blk, index=i)
 
 
-def _add_codeword(message, n_fixed, p: ProtocolParams, image_id: int, st: _RxState) -> bool:
+def _add_codeword(message, n_fixed, p: ProtocolParams, image_id: int, st: _RxState,
+                  block: int = -1) -> bool:
     """Hand one decoded codeword to the fountain decoder. False = not usable."""
     pkt = packets.parse_packet(message) if message is not None else None
     if pkt is None or pkt.image_id != image_id:
@@ -829,6 +854,13 @@ def _add_codeword(message, n_fixed, p: ProtocolParams, image_id: int, st: _RxSta
     o.decoder.add(pkt.esi, pkt.data)
     if pkt.obj == max(st.objects):  # the part with the main picture
         st.main_params = p
+    st.emit("packet", obj=pkt.obj, esi=pkt.esi, k=o.decoder.k, block=block)
+    # Report an object the moment it can be solved (a live display shows a tile
+    # or the preview then). Solving needs >= K packets, so before that it is free.
+    if (st.emit is not _no_events and pkt.obj not in st.reported
+            and len(o.decoder.symbols) >= o.decoder.k and o.try_solve()):
+        st.reported.add(pkt.obj)
+        st.emit("object", obj=pkt.obj, data=o.data())
     return True
 
 
@@ -853,8 +885,7 @@ def _second_pass(samples, done, first_block, df, p: ProtocolParams, image_id: in
         looks = looks + d.channel_looks
     prior = (np.where(looks > 0, acc / np.maximum(looks, 1e-12), 0), looks)
     tries = [None, prior] if abs(residual) >= MIN_RESIDUAL_HZ else [prior]
-    for blk, start, ratio, _, oks in failed:
-        oks = list(oks)
+    for blk, start, ratio, _, oks in failed:   # oks is updated in place (see the caller)
         for channel_prior in tries:
             try:
                 d = p.m.demodulate_block(samples, start, p.block_bytes, df + residual, ratio,
@@ -865,7 +896,8 @@ def _second_pass(samples, done, first_block, df, p: ProtocolParams, image_id: in
             if sum(m is not None for m, _ in results) > sum(oks):
                 st.raw_blocks[first_block + blk] = d.data
             for i, (message, n_fixed) in enumerate(results):
-                if not oks[i] and _add_codeword(message, n_fixed, p, image_id, st):
+                if not oks[i] and _add_codeword(message, n_fixed, p, image_id, st,
+                                                first_block + blk):
                     oks[i] = True
                     st.failed -= 1
             if all(oks):

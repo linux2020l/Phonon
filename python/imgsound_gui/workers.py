@@ -14,10 +14,17 @@ from PySide6.QtCore import QObject, Signal
 
 
 class Job(QObject):
-    """job = Job(fn, args...); job.done.connect(...); job.failed.connect(...); job.start()"""
+    """job = Job(fn, args...); job.done.connect(...); job.failed.connect(...); job.start()
+
+    For progress reports, fn may call job.report(anything) from its thread;
+    each call arrives in the GUI thread as job.progress(anything)."""
 
     done = Signal(object)    # fn's return value
     failed = Signal(str)     # the error, as text
+    progress = Signal(object)
+
+    def report(self, item) -> None:
+        self.progress.emit(item)
 
     def __init__(self, fn, *args, **kwargs):
         super().__init__()
