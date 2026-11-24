@@ -65,3 +65,47 @@ class Player:
             self._stream.abort()   # abort = stop now, do not play out the buffer
             self._stream.close()
             self._stream = None
+
+
+def input_devices() -> list[tuple[int | None, str]]:
+    """(device index, label) for every input; first entry = the system default."""
+    apis = sd.query_hostapis()
+    out = [(None, "System default")]
+    for i, d in enumerate(sd.query_devices()):
+        if d["max_input_channels"] > 0:
+            out.append((i, f"{d['name']}  [{apis[d['hostapi']]['name']}]"))
+    return out
+
+
+class Recorder:
+    """Microphone / line input at 48 kHz, mono. Every block of samples goes to
+    on_chunk(float32 array) FROM THE AUDIO THREAD: keep it short (put it in a
+    queue). `level_db` = peak of the latest block, dBFS (for a level meter)."""
+
+    def __init__(self, on_chunk):
+        self.on_chunk = on_chunk
+        self._stream = None
+        self.level_db = -120.0
+
+    def start(self, device: int | None = None, sample_rate: int = 48000) -> None:
+        self.stop()
+        self._stream = sd.InputStream(samplerate=sample_rate, channels=1, dtype="float32",
+                                      device=device, blocksize=sample_rate // 10,
+                                      callback=self._callback)
+        self._stream.start()
+
+    def _callback(self, indata, frames, time, status) -> None:
+        x = indata[:, 0].copy()      # the buffer is reused by PortAudio: copy it
+        peak = float(np.max(np.abs(x))) if len(x) else 0.0
+        self.level_db = 20 * np.log10(max(peak, 1e-6))
+        self.on_chunk(x)
+
+    @property
+    def active(self) -> bool:
+        return self._stream is not None and self._stream.active
+
+    def stop(self) -> None:
+        if self._stream is not None:
+            self._stream.stop()
+            self._stream.close()
+            self._stream = None

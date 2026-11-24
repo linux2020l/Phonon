@@ -84,7 +84,7 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py probe.py make ../out/hwtest/probe.wav                         # channel probe signal (12.8 s)
 & $py probe.py analyze ../out/hwtest/rec_probe.m4a                 # analyze a real recording of it
 & $py simulate.py IN.wav OUT.wav --channel ideal --ir ../out/hwtest/REC_ir.wav --snr 30  # measured path
-& $py desktop.py                                             # desktop GUI (PySide6): transmit tab
+& $py desktop.py                                             # desktop GUI (PySide6): transmit, receive (live / file)
 & $py make_shortcut.py                                       # Desktop + Start menu shortcut for the GUI (pythonw, no console)
 & $py compare.py --ir ../out/hwtest/ir/run5_ir.wav             # ours vs SSTV (~20 min) -> out/compare/
 & $py compare.py --systems codec2 --ir ../out/hwtest/ir/run5_ir.wav --out ../out/compare/codec2  # vs codec2
@@ -99,7 +99,7 @@ command with `!`.
 
 Library layout: `python/imgsound/` has one module per layer (`image_codec`, `fountain`,
 `packets`, `fec`, `sync`, `modem` (interface + `get_modem`), `modem_fsk`, `modem_ofdm`,
-`pipeline`, `header`, `ldpc`, `audio_io`), plus `channel` (simulator), `measure` (BER,
+`pipeline`, `header`, `ldpc`, `audio_io`, `stream` (streaming receiver: decodes while the audio arrives)), plus `channel` (simulator), `measure` (BER,
 packet loss, theory curves) `probe` (measures a real audio path) and `hwtest` (one-file hardware test). Hardware test
 procedure and results: `docs/HARDWARE_TESTS.md`. `audio_io.load_recording` reads any
 format (PyAV) at any rate and resamples to 48 kHz (stereo: the louder channel). `write_wav(...,

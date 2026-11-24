@@ -1,7 +1,11 @@
-"""The "Receive" tab (step 2: from a recording; live input comes next).
+"""The "Receive" tab: listen live (microphone / USB input) or open a recording.
 
-The receiver (pipeline.receive) runs in a background thread and reports what it
-finds as it goes (its `events`): every preamble with its header, the picture's
+Live: the sound card delivers 100 ms blocks in its own thread (audio.Recorder);
+they go into a queue, and a worker thread feeds them to a
+stream.StreamReceiver, which decodes while the transmission plays and goes on
+listening afterwards (one "done" per picture). A recording: pipeline.receive
+on the whole file. Both run in a background thread and report what they find
+as it happens (their `events`): every preamble with its header, the picture's
 layout, every packet, every codeword it could not decode, and every object
 (picture / tile / preview) the moment it is complete. The tab shows them live:
 
@@ -15,23 +19,67 @@ layout, every packet, every codeword it could not decode, and every object
 """
 
 import io
+import queue
+import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QFileDialog, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
-                               QMessageBox, QPushButton, QScrollArea, QTableWidget,
-                               QTableWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QComboBox, QFileDialog, QGroupBox, QHBoxLayout, QHeaderView,
+                               QLabel, QMessageBox, QProgressBar, QPushButton, QScrollArea,
+                               QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from imgsound import audio_io, image_codec, pipeline
+from imgsound import audio_io, image_codec, pipeline, stream
 
+from .audio import Recorder, input_devices
 from .packet_map import PacketMap
 from .tx_tab import object_label
 from .workers import Job
 
 PICTURE_W, PICTURE_H = 480, 360
 FS = 48000
+
+
+class Listener(QObject):
+    """Microphone -> queue -> StreamReceiver, in a worker thread; every event
+    arrives in the GUI thread as the `event` signal ((kind, data))."""
+
+    event = Signal(object)
+
+    def __init__(self):
+        super().__init__()
+        self.q: queue.Queue = queue.Queue()
+        self.recorder = Recorder(self.q.put)        # audio thread: only a queue put
+        self._stop = threading.Event()
+        self._thread = None
+        self.seconds = 0.0                          # audio heard so far
+
+    def start(self, device) -> None:
+        self._stop.clear()
+        self.seconds = 0.0
+        self.rx = stream.StreamReceiver(events=lambda kind, **d: self.event.emit((kind, d)))
+        self.recorder.start(device, FS)
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        while not self._stop.is_set() or not self.q.empty():
+            try:
+                x = self.q.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            self.seconds += len(x) / FS
+            try:
+                self.rx.feed(x)
+            except Exception as e:      # keep listening; show what went wrong
+                self.event.emit(("error", {"message": repr(e)}))
+        self.rx.flush()                 # finish a picture that was being received
+        self.event.emit(("stopped", {}))
+
+    def stop(self) -> None:
+        self.recorder.stop()
+        self._stop.set()
 
 
 class RxTab(QWidget):
@@ -49,14 +97,30 @@ class RxTab(QWidget):
     def _build_ui(self) -> None:
         self.open_btn = QPushButton("Open recording...")
         self.open_btn.clicked.connect(self._choose_file)
-        self.listen_btn = QPushButton("Listen (microphone / USB): next step", enabled=False)
+        self.listen_btn = QPushButton("Listen")
+        self.listen_btn.setCheckable(True)
+        self.listen_btn.toggled.connect(self._listen_toggled)
+        self.input = QComboBox()
+        for index, name in input_devices():
+            self.input.addItem(name, index)
+        self.level = QProgressBar(minimum=-60, maximum=0, value=-60, textVisible=False)
+        self.level.setMaximumWidth(160)
+        self.level.setToolTip("input peak level, -60 ... 0 dBFS")
         self.save_btn = QPushButton("Save picture...", enabled=False)
         self.save_btn.clicked.connect(self._save_picture)
-        self.file_label = QLabel("no recording")
+        self.file_label = QLabel("not listening")
         top = QHBoxLayout()
-        for w in (self.open_btn, self.listen_btn, self.save_btn):
+        top.addWidget(self.listen_btn)
+        top.addWidget(QLabel("Input"))
+        top.addWidget(self.input, 1)
+        top.addWidget(self.level)
+        for w in (self.open_btn, self.save_btn):
             top.addWidget(w)
-        top.addWidget(self.file_label, 1)
+        top.addWidget(self.file_label, 2)
+        self.listener = Listener()
+        self.listener.event.connect(self._on_event)
+        self.meter = QTimer(self, interval=100)
+        self.meter.timeout.connect(self._show_level)
 
         self.picture = QLabel("the picture appears here as its parts arrive",
                               alignment=Qt.AlignCenter, wordWrap=True)
@@ -106,6 +170,34 @@ class RxTab(QWidget):
         if path:
             self.decode_file(Path(path))
 
+    # --- listening ---------------------------------------------------------------------
+    def _listen_toggled(self, on: bool) -> None:
+        if on:
+            self._reset()
+            self.picture.setText("listening: the picture appears here as its parts arrive")
+            try:
+                self.listener.start(self.input.currentData())
+            except Exception as e:
+                QMessageBox.warning(self, "Audio input", f"Cannot record from this device:\n{e}")
+                self.listen_btn.setChecked(False)
+                return
+            self.listen_btn.setText("Stop listening")
+            self.open_btn.setEnabled(False)
+            self.input.setEnabled(False)
+            self.meter.start()
+            self.file_label.setText("listening...")
+        else:
+            self.listener.stop()          # the worker finishes, then sends "stopped"
+            self.listen_btn.setText("Listen")
+            self.listen_btn.setEnabled(False)
+
+    def _show_level(self) -> None:
+        self.level.setValue(int(max(-60, min(0, self.listener.recorder.level_db))))
+        if self.listener.rx.receiving:
+            self.file_label.setText(f"receiving... ({self.listener.seconds:.0f} s heard)")
+        elif self.file_label.text().startswith(("listening", "receiving")):
+            self.file_label.setText(f"listening... ({self.listener.seconds:.0f} s heard)")
+
     def _reset(self) -> None:
         self.layout_info, self.objects, self.rows, self.received = None, {}, {}, {}
         self.failed_blocks, self.result = {}, None
@@ -139,6 +231,22 @@ class RxTab(QWidget):
     # --- events (arrive in the GUI thread) -------------------------------------------
     def _on_event(self, item) -> None:
         kind, d = item
+        if kind == "layout" and self.listen_btn.isChecked() and self.objects:
+            self._new_picture()           # live: the next picture starts
+        if kind == "done":
+            self._live_done(d["result"], d.get("reason", ""))
+            return
+        if kind == "stopped":
+            self.meter.stop()
+            self.level.setValue(-60)
+            self.listen_btn.setEnabled(True)
+            self.open_btn.setEnabled(True)
+            self.input.setEnabled(True)
+            self.file_label.setText(f"stopped after {self.listener.seconds:.0f} s")
+            return
+        if kind == "error":
+            self.summary.setText(f"<b>Receiver error:</b> {d['message']}")
+            return
         if kind == "loaded":
             self.file_label.setText(f"{self.file_label.text().split(':')[0]}: "
                                     f"{d['seconds']:.1f} s, recorded at {d['rate']} Hz; decoding...")
@@ -211,6 +319,22 @@ class RxTab(QWidget):
                                           Qt.SmoothTransformation))
         self.save_btn.setEnabled(True)
 
+    def _new_picture(self) -> None:
+        """Clear map and picture for the next transmission (the table stays)."""
+        self.layout_info, self.objects, self.rows, self.received = None, {}, {}, {}
+        self.failed_blocks, self.n_packets = {}, 0
+        self.packet_map.set_rows([])
+        self.picture.clear()
+        self.summary.setText("")
+
+    def _live_done(self, r, reason: str) -> None:
+        if r is None:
+            self.summary.setText(f"<b>Transmission lost:</b> {reason}; listening again")
+            return
+        self.result = r
+        self._show_result(r)
+        self.summary.setText(self.summary.text() + "<br>listening for the next picture...")
+
     # --- end ----------------------------------------------------------------------
     def _on_done(self, r) -> None:
         self.open_btn.setEnabled(True)
@@ -218,6 +342,9 @@ class RxTab(QWidget):
         secs = time.time() - self._t0
         name = self.file_label.text().split(":")[0]
         self.file_label.setText(f"{name}: decoded in {secs:.1f} s")
+        self._show_result(r)
+
+    def _show_result(self, r) -> None:
         objects = {o: d for o, d in r.objects.items() if d is not None}
         if objects:
             self.objects.update(objects)
@@ -236,6 +363,9 @@ class RxTab(QWidget):
         self.file_label.setText(f"{name}: nothing decoded")
         self.picture.setText("no picture")
         self.summary.setText(f"<b>Nothing received:</b> {msg.splitlines()[0]}")
+
+    def shutdown(self) -> None:
+        self.listener.stop()
 
     def _save_picture(self) -> None:
         path, _ = QFileDialog.getSaveFileName(self, "Save picture", "received.png", "PNG (*.png)")

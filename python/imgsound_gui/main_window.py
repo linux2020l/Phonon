@@ -31,4 +31,5 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self.tx.shutdown()        # stop the sound before the window goes away
+        self.rx.shutdown()
         super().closeEvent(event)

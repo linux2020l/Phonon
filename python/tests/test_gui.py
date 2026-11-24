@@ -83,3 +83,38 @@ def test_receive_tab_decodes_a_recording(app, tmp_path):
     assert len(rx.objects) == 4 and rx.table.rowCount() >= 1
     assert len(rx.packet_map._rows) == 4 and rx.save_btn.isEnabled()
     assert set(rx.objects.values()) == set(tx.objects)
+
+
+def test_receive_tab_listens_live(app):
+    """Listen: audio blocks as from a sound card (here put into the listener's
+    queue directly, no microphone) -> picture complete while 'listening', then
+    Stop. The recorder itself is replaced by a no-op."""
+    import numpy as np
+    from imgsound import channel
+    from imgsound_gui.rx_tab import RxTab
+    from imgsound_gui.tx_tab import TxTab
+    tx = TxTab()
+    tx.rebuild_timer.setInterval(0)
+    tx.select_modem("room-qpsk")
+    tx.signal = None
+    _wait_for_signal(app, tx)
+    rx = RxTab()
+    rx.listener.recorder.start = lambda device, sr: None     # no sound card in tests
+    rx.listener.recorder.stop = lambda: None
+    rx.listen_btn.setChecked(True)
+    x = channel.add_noise(np.concatenate([np.zeros(48000), tx.signal, np.zeros(48000)]),
+                          25, 48000, np.random.default_rng(1))
+    for i in range(0, len(x), 4800):                       # 100 ms blocks
+        rx.listener.q.put(x[i:i + 4800].astype(np.float32))
+    end = time.time() + 120
+    while rx.result is None and time.time() < end:
+        app.processEvents()
+        time.sleep(0.02)
+    assert rx.result is not None and rx.result.ok
+    assert rx.objects and rx.save_btn.isEnabled()
+    rx.listen_btn.setChecked(False)
+    end = time.time() + 30
+    while not rx.listen_btn.isEnabled() and time.time() < end:
+        app.processEvents()
+        time.sleep(0.02)
+    assert rx.listen_btn.isEnabled() and rx.file_label.text().startswith("stopped")
