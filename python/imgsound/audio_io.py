@@ -32,7 +32,8 @@ def write_wav(path: str | Path, samples: np.ndarray, sample_rate: int,
         stereo = np.zeros((len(pcm), 2), dtype=np.int16)  # (samples, channels)
         stereo[:, SPEAKERS.index(speaker) - 1] = pcm
         pcm = stereo
-    wavfile.write(str(path), sample_rate, pcm)
+    # path: a file name, or an open binary file (io.BytesIO: WAV bytes in memory)
+    wavfile.write(path if hasattr(path, "write") else str(path), sample_rate, pcm)
 
 
 def _loudest_channel(data: np.ndarray) -> np.ndarray:

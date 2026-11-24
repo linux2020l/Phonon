@@ -1,20 +1,85 @@
 """Bridge between the Kotlin app and the imgsound package (run by Chaquopy).
 
-Kotlin calls these functions; they take and return plain values (str, bytes,
-numbers, lists, dicts) so the Kotlin side needs no knowledge of numpy.
+Kotlin calls these functions from background threads. Everything crosses the
+border as plain types: str (JSON for anything structured), bytes, numbers.
+The picture and the built signal stay here, in module state, between calls
+(one transmit screen, so one of each).
+
+Transmit:  encode_picture() -> build() -> signal_pcm16() / timeline in build()'s JSON
+Receive:   Receiver(listener).feed_pcm16(bytes) ...; listener.onEvent(kind, json)
+           is called back (on the feeding thread) for every receiver event.
 """
 
+import base64
+import io
+import json
 import platform
 import time
 
 import numpy as np
 
+from imgsound import audio_io, image_codec, pipeline, stream
+from imgsound.image_codec import LAYOUT_PREVIEW
+from imgsound.modem import MODEMS, get_modem
+
+FS = 48000
+RANK_BYTES = 4000
+_tx = {"layout": None, "objects": None, "signal": None, "params": None}
+
+
+# --- WebP through Android ---------------------------------------------------------
+# The only Pillow built for Android (Chaquopy, 11.0) has no WebP codec, and the
+# picture travels as WebP. Android itself has libwebp: encode and decode through
+# android.graphics (Bitmap.compress / BitmapFactory), handing the pixels over as
+# lossless PNG. The bitstream is standard WebP, so PC and phone understand each
+# other; only the encoder's effort setting differs (files a little larger).
+
+def _use_android_webp() -> None:
+    from PIL import Image, features
+    if features.check("webp"):
+        return                                # a Pillow with WebP: nothing to do
+    from java import jclass
+    BitmapFactory = jclass("android.graphics.BitmapFactory")
+    CompressFormat = jclass("android.graphics.Bitmap$CompressFormat")
+    Stream = jclass("java.io.ByteArrayOutputStream")
+    Build = jclass("android.os.Build$VERSION")
+    lossy = CompressFormat.WEBP_LOSSY if Build.SDK_INT >= 30 else CompressFormat.WEBP
+
+    def to_bitmap(data: bytes):
+        bmp = BitmapFactory.decodeByteArray(data, 0, len(data))
+        if bmp is None:
+            raise ValueError("Android cannot decode this image")
+        return bmp
+
+    def compress(bmp, fmt, quality: int) -> bytes:
+        out = Stream()
+        bmp.compress(fmt, int(quality), out)
+        return bytes(out.toByteArray())
+
+    def webp(img, quality: int) -> bytes:
+        buf = io.BytesIO()
+        img.convert("RGB").save(buf, "PNG")
+        return compress(to_bitmap(buf.getvalue()), lossy, quality)
+
+    def decode(data: bytes):
+        png = compress(to_bitmap(bytes(data)), CompressFormat.PNG, 100)
+        return Image.open(io.BytesIO(png)).convert("RGB")
+
+    image_codec._webp = webp
+    image_codec.decode_image = decode
+
+
+try:
+    _use_android_webp()
+except ImportError:                           # not on Android (tests on the PC)
+    pass
+
+
+# --- general ---------------------------------------------------------------------
 
 def self_test() -> str:
     """Toolchain check: versions + a short transmit -> receive loopback."""
     import scipy
-
-    from imgsound import pipeline
     t0 = time.time()
     payload = bytes(range(256)) * 4
     params = pipeline.ProtocolParams(modem="room-16qam")
@@ -23,4 +88,190 @@ def self_test() -> str:
     return (f"Python {platform.python_version()}, numpy {np.__version__}, "
             f"scipy {scipy.__version__}\n"
             f"loopback {params.modem}: {'OK' if r.ok and r.payload == payload else 'FAILED'}, "
-            f"{len(tx) / 48000:.1f} s of audio in {time.time() - t0:.1f} s")
+            f"{len(tx) / FS:.1f} s of audio in {time.time() - t0:.1f} s")
+
+
+def modem_choices() -> str:
+    """JSON [[modem, label], ...] fastest first (as the desktop app)."""
+    ranked = sorted((pipeline.ProtocolParams(modem=m).airtime_s(RANK_BYTES), m) for m in MODEMS)
+    return json.dumps([[m, f"{m}  ({get_modem(m).bit_rate / 1000:.1f} kbit/s, ~{t:.0f} s/4 kB)"]
+                       for t, m in ranked])
+
+
+def modem_info(modem: str) -> str:
+    p = pipeline.ProtocolParams(modem=modem)
+    return (f"{get_modem(modem).description}\nFEC by default: {pipeline.default_fec(modem)}, "
+            f"{'fast' if p.fast_header else 'robust'} header")
+
+
+def object_label(layout, obj: int) -> str:
+    if layout is None:
+        return f"object {obj}"
+    if layout.mode == LAYOUT_PREVIEW:
+        if obj == 0:
+            return "preview"
+        obj -= 1
+    if layout.n_tiles == 1:
+        return "picture"
+    return f"tile {obj // layout.cols + 1},{obj % layout.cols + 1}"
+
+
+def _png(img) -> bytes:
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
+
+
+# --- transmit ------------------------------------------------------------------------
+
+def encode_picture(image_bytes, mode: str, cols: int, rows: int, max_w: int, max_h: int,
+                   quality: int) -> str:
+    """Encode the picture (kept here) and describe it: JSON with sizes and the
+    preview as base64 PNG (what the receiver will see)."""
+    from PIL import Image, ImageOps
+    img = ImageOps.exif_transpose(Image.open(io.BytesIO(bytes(image_bytes))))
+    grid = (cols, rows) if mode != "whole" else None
+    layout, objects = image_codec.encode_layers(img, mode, (max_w, max_h), quality, grid)
+    _tx.update(layout=layout, objects=objects, signal=None)
+    composed = image_codec.compose(layout, dict(enumerate(objects)))
+    return json.dumps({
+        "orig": list(img.size), "sent": [layout.width, layout.height],
+        "bytes": sum(map(len, objects)),
+        "parts": [[object_label(layout, o), len(b)] for o, b in enumerate(objects)],
+        "preview": base64.b64encode(_png(composed.image)).decode() if composed else "",
+    })
+
+
+def build(modem: str, fec: str, rs_parity: int, depth: int, repair_pct: float,
+          fm_comp: bool) -> str:
+    """Build the signal for the encoded picture (kept here). JSON: airtime,
+    description, packet map rows and the block timeline (seconds)."""
+    params = pipeline.ProtocolParams(
+        modem=modem, rs_parity=rs_parity if fec == "rs" else 0, interleave_depth=depth,
+        repair_fraction=repair_pct / 100, fm_emphasis_comp=bool(fm_comp),
+        fec=None if fec in ("", "auto") else fec)
+    timeline = []
+    sig = pipeline.transmit_objects(_tx["objects"], _tx["layout"], params=params,
+                                    timeline=timeline)
+    _tx.update(signal=sig, params=params)
+    k_of, n_of = {}, {}
+    for b in timeline:
+        for obj, esi in b.packets:
+            k_of[obj] = b.n_source[obj]
+            n_of[obj] = max(n_of.get(obj, 0), esi + 1)
+    modems = []
+    for b in timeline:
+        if not modems or modems[-1] != b.modem:
+            modems.append(b.modem)
+    airtime = len(sig) / FS
+    payload = sum(map(len, _tx["objects"]))
+    return json.dumps({
+        "airtime": airtime,
+        "text": (f"Airtime {airtime:.1f} s ({payload * 8 / airtime:.0f} bit/s of picture)\n"
+                 + (f"parts: {' then '.join(modems)}\n" if len(modems) > 1 else "")
+                 + f"{params.label()}\n{timeline[-1].segment + 1} segment(s), {len(timeline)} "
+                 f"blocks, {sum(n_of.values())} packets ({sum(k_of.values())} source)"),
+        "rows": [[o, object_label(_tx["layout"], o), k_of[o], n_of[o]] for o in sorted(k_of)],
+        "blocks": [[b.start / FS, b.end / FS, [list(p) for p in b.packets]] for b in timeline],
+    })
+
+
+def signal_pcm16(speaker: str, level: float) -> bytes:
+    """The built signal as 16-bit stereo PCM, little endian, interleaved L R
+    (what AudioTrack plays); speaker "left" / "right" silences the other side."""
+    x = np.clip(_tx["signal"] * level, -1, 1)
+    pcm = np.round(x * 32767).astype("<i2")
+    out = np.zeros((len(pcm), 2), dtype="<i2")
+    if speaker in ("both", "left"):
+        out[:, 0] = pcm
+    if speaker in ("both", "right"):
+        out[:, 1] = pcm
+    return out.tobytes()
+
+
+def signal_wav(speaker: str, level: float) -> bytes:
+    """The built signal as a WAV file (bytes), as Save WAV writes it."""
+    buf = io.BytesIO()
+    audio_io.write_wav(buf, np.clip(_tx["signal"] * level, -1, 1), FS, speaker)
+    return buf.getvalue()
+
+
+# --- receive -------------------------------------------------------------------------
+
+class Receiver:
+    """A stream.StreamReceiver whose events go to a Kotlin listener as
+    listener.onEvent(kind: String, json: String)."""
+
+    def __init__(self, listener):
+        self.listener = listener
+        self.layout = None
+        self.objects = {}
+        self.rx = stream.StreamReceiver(events=self._event)
+
+    def feed_pcm16(self, data) -> None:
+        """16-bit mono PCM, little endian (AudioRecord)."""
+        x = np.frombuffer(bytes(data), dtype="<i2").astype(np.float64) / 32768.0
+        self.rx.feed(x)
+
+    def feed_wav(self, data) -> None:
+        """A whole WAV file (bytes): fed in 100 ms pieces, as if it were heard."""
+        from scipy.io import wavfile
+        rate, x = wavfile.read(io.BytesIO(bytes(data)))
+        if x.ndim == 2:
+            x = audio_io._loudest_channel(x)
+        if x.dtype == np.int16:
+            x = x / 32768.0
+        elif x.dtype == np.int32:
+            x = x / 2147483648.0
+        x = audio_io.resample(np.asarray(x, dtype=np.float64), rate, FS)
+        for i in range(0, len(x), FS // 10):
+            self.rx.feed(x[i: i + FS // 10])
+        self.rx.flush()
+
+    def flush(self) -> None:
+        self.rx.flush()
+
+    @property
+    def receiving(self) -> bool:
+        return self.rx.receiving
+
+    def picture_png(self) -> bytes:
+        """The picture from the objects complete so far (empty if none)."""
+        if self.layout is None or not self.objects:
+            return b""
+        composed = image_codec.compose(self.layout, self.objects)
+        return _png(composed.image) if composed else b""
+
+    def _event(self, kind, **d) -> None:
+        out = {}
+        if kind == "preamble":
+            s, h = d["sync"], d["header"]
+            out = {"t": s.start / FS, "score": s.score, "df": s.freq_offset_hz,
+                   "blip": {True: "fast", False: "robust", None: "?"}[s.fast_header],
+                   "header": None if h is None else
+                   f"{h.modem}, {h.fec}, depth {h.depth}, blocks {h.first_block}-"
+                   f"{h.first_block + h.n_blocks - 1}"}
+        elif kind == "layout":
+            self.layout, self.objects = d["layout"], {}
+            out = {"n": d["layout"].n_objects,
+                   "size": [d["layout"].width, d["layout"].height]}
+        elif kind == "packet":
+            out = {"obj": d["obj"], "esi": d["esi"], "k": d["k"], "block": d["block"],
+                   "label": object_label(self.layout, d["obj"])}
+        elif kind == "codeword_failed":
+            out = {"block": d["block"]}
+        elif kind == "object":
+            self.objects[d["obj"]] = d["data"]
+            out = {"obj": d["obj"], "label": object_label(self.layout, d["obj"])}
+        elif kind == "done":
+            r = d["result"]
+            if r is not None:
+                self.objects.update({o: v for o, v in r.objects.items() if v is not None})
+                out = {"ok": r.ok, "complete": r.objects_complete, "n": r.layout.n_objects,
+                       "text": f"{r.modem}, {r.fec}, depth {r.interleave_depth}; "
+                               f"{r.syncs_found} preambles, {r.headers_ok} headers, codewords "
+                               f"{r.codewords_total - r.codewords_failed}/{r.codewords_total}, "
+                               f"offset {r.freq_offset_hz:+.2f} Hz"}
+            else:
+                out = {"ok": False, "complete": 0, "n": 0, "text": d.get("reason", "")}
+        self.listener.onEvent(kind, json.dumps(out))

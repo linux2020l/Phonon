@@ -1,0 +1,284 @@
+package org.imageoversound.app
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** A block of the built signal: [start, end) in seconds and its (object, packet) list. */
+data class TxBlock(val start: Double, val end: Double, val packets: List<Pair<Int, Int>>)
+
+private val SIZE_PRESETS = listOf(160 to 120, 320 to 240, 480 to 360, 640 to 480, 800 to 600,
+    1024 to 768, 4096 to 4096)
+private fun sizeLabel(i: Int) = SIZE_PRESETS[i].let { (w, h) ->
+    if (w == 4096) "original size" else "$w x $h" + if (w == 320) " (default)" else "" }
+
+/**
+ * Everything the Transmit screen shows and the user set. Kept by MainActivity
+ * (not inside the screen), so switching tabs does not lose it.
+ */
+class TxState {
+    var image by mutableStateOf<ByteArray?>(null)
+    var imageName by mutableStateOf("")
+    var mode by mutableStateOf("whole")
+    var cols by mutableStateOf(2)
+    var rows by mutableStateOf(2)
+    var sizeIdx by mutableStateOf(1)
+    var quality by mutableStateOf(50f)
+    var modem by mutableStateOf("room-16qam")
+    var fec by mutableStateOf("auto")
+    var rsParity by mutableStateOf(32)
+    var depth by mutableStateOf(4)
+    var repair by mutableStateOf(10f)
+    var fmComp by mutableStateOf(false)
+    var speaker by mutableStateOf("both")
+    var level by mutableStateOf(1f)
+    var outputIdx by mutableStateOf(0)
+
+    var pictureInfo by mutableStateOf("")
+    var preview by mutableStateOf<Bitmap?>(null)
+    var plan by mutableStateOf("")
+    var building by mutableStateOf(false)
+    var ready by mutableStateOf(false)          // the signal for the current settings is built
+    var mapRows by mutableStateOf(listOf<MapRow>())
+    var blocks by mutableStateOf(listOf<TxBlock>())
+    var airtime by mutableStateOf(0.0)
+    var playing by mutableStateOf(false)
+    var position by mutableStateOf(0.0)         // seconds played
+    val player = Player()
+}
+
+@Composable
+fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val outputs = remember { devices(context, outputs = true) }
+
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            s.image = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            s.imageName = uri.lastPathSegment ?: "picture"
+        }
+    }
+    val saveWav = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("audio/wav")) { uri ->
+        if (uri != null) scope.launch { saveTo(context, uri, s) }
+    }
+
+    // The test card bundled with the app, until the user picks a picture.
+    LaunchedEffect(Unit) {
+        if (s.image == null) {
+            s.image = context.assets.open("test_card.png").use { it.readBytes() }
+            s.imageName = "test_card.png"
+        }
+    }
+    // Re-encode and rebuild when anything changes. LaunchedEffect restarts
+    // (cancelling the running one) when a key changes; the delay makes a
+    // burst of changes cost one build.
+    LaunchedEffect(s.image, s.mode, s.cols, s.rows, s.sizeIdx, s.quality.toInt(), s.modem,
+        s.fec, s.rsParity, s.depth, s.repair.toInt(), s.fmComp) {
+        val img = s.image ?: return@LaunchedEffect
+        s.ready = false
+        s.building = true
+        delay(300)
+        try {
+            val (w, h) = SIZE_PRESETS[s.sizeIdx]
+            val info = JSONObject(withContext(Dispatchers.Default) {
+                Py.str("encode_picture", img, s.mode, s.cols, s.rows, w, h, s.quality.toInt())
+            })
+            val png = Base64.decode(info.getString("preview"), Base64.DEFAULT)
+            s.preview = BitmapFactory.decodeByteArray(png, 0, png.size)
+            val orig = info.getJSONArray("orig")
+            val sent = info.getJSONArray("sent")
+            val parts = info.getJSONArray("parts")
+            s.pictureInfo = "${s.imageName}: original ${orig[0]}x${orig[1]} → sent " +
+                "${sent[0]}x${sent[1]} px, ${info.getInt("bytes")} bytes" +
+                (if (parts.length() > 1) " in ${parts.length()} parts" else "")
+            val plan = JSONObject(withContext(Dispatchers.Default) {
+                Py.str("build", s.modem, s.fec, s.rsParity, s.depth, s.repair.toDouble(), s.fmComp)
+            })
+            s.plan = plan.getString("text")
+            s.airtime = plan.getDouble("airtime")
+            s.mapRows = plan.getJSONArray("rows").let { a ->
+                (0 until a.length()).map { i -> a.getJSONArray(i).let {
+                    MapRow(it.getInt(0), it.getString(1), it.getInt(2), it.getInt(3)) } }
+            }
+            s.blocks = parseBlocks(plan.getJSONArray("blocks"))
+            s.ready = true
+        } catch (e: Exception) {
+            s.plan = "Error: ${e.message}"
+        } finally {
+            s.building = false
+        }
+    }
+    // While playing: follow the sound card's position.
+    LaunchedEffect(s.playing) {
+        while (s.playing) {
+            s.position = s.player.framesPlayed / SAMPLE_RATE.toDouble()
+            delay(50)
+        }
+    }
+    val view = LocalView.current
+    LaunchedEffect(s.playing) { view.keepScreenOn = s.playing }
+
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { pick.launch(PickVisualMediaRequest(
+                        ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Text("Pick picture") }
+                    OutlinedButton(onClick = {
+                        s.image = context.assets.open("test_card.png").use { it.readBytes() }
+                        s.imageName = "test_card.png"
+                    }) { Text("Test card") }
+                }
+                s.preview?.let {
+                    Image(it.asImageBitmap(), "picture as the receiver will see it",
+                        Modifier.fillMaxWidth().heightIn(max = 260.dp))
+                }
+                Text(s.pictureInfo, style = MaterialTheme.typography.bodySmall)
+                Dropdown("Mode", listOf("whole" to "whole picture", "tiles" to "tiles",
+                    "hybrid" to "hybrid (preview + picture)"), s.mode, {
+                    s.mode = it
+                    val n = if (it == "tiles") 2 else 1
+                    s.cols = n; s.rows = n
+                })
+                if (s.mode != "whole") {
+                    Stepper("Tiles across", s.cols, 1..8, { s.cols = it })
+                    Stepper("Tiles down", s.rows, 1..8, { s.rows = it })
+                }
+                Dropdown("Size limit", SIZE_PRESETS.indices.map { it to sizeLabel(it) },
+                    s.sizeIdx, { s.sizeIdx = it })
+                LabeledSlider("WebP quality", s.quality, 5f..100f, { s.quality = it },
+                    { "${it.toInt()}" })
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Dropdown("Modem (fastest first)", modems, s.modem, { s.modem = it })
+                Text(remember(s.modem) { Py.str("modem_info", s.modem) },
+                    style = MaterialTheme.typography.bodySmall)
+                Dropdown("FEC", listOf("auto" to "auto (by modem)", "ldpc" to "LDPC 7/8",
+                    "ldpc23" to "LDPC 2/3", "ldpc12" to "LDPC 1/2", "rs" to "Reed-Solomon"),
+                    s.fec, { s.fec = it })
+                if (s.fec == "rs") Stepper("RS parity bytes", s.rsParity, 0..128, { s.rsParity = it }, 2)
+                Stepper("Interleaving depth", s.depth, 1..16, { s.depth = it })
+                LabeledSlider("Fountain repair", s.repair, 0f..100f, { s.repair = it },
+                    { "${it.toInt()} %" })
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("FM pre-emphasis compensation", Modifier.weight(1f))
+                    Switch(checked = s.fmComp, onCheckedChange = { s.fmComp = it })
+                }
+                if (s.building) LinearProgressIndicator(Modifier.fillMaxWidth())
+                Text(s.plan, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Dropdown("Output", outputs.indices.map { it to outputs[it].label }, s.outputIdx,
+                    { s.outputIdx = it })
+                Dropdown("Speaker", listOf("both" to "both", "left" to "left only",
+                    "right" to "right only"), s.speaker, { s.speaker = it })
+                LabeledSlider("Level", s.level, 0.05f..2f, { s.level = it },
+                    { "${(it * 100).toInt()} %" })
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(enabled = s.ready && !s.playing, onClick = {
+                        scope.launch {
+                            val pcm = withContext(Dispatchers.Default) {
+                                Py.bytes("signal_pcm16", s.speaker, s.level.toDouble())
+                            }
+                            s.position = 0.0
+                            s.playing = true
+                            s.player.play(pcm, outputs[s.outputIdx].info) { s.playing = false }
+                        }
+                    }) { Text("Transmit") }
+                    OutlinedButton(enabled = s.playing, onClick = { s.player.stop() }) { Text("Stop") }
+                    OutlinedButton(enabled = s.ready, onClick = { saveWav.launch("transmission.wav") }) {
+                        Text("Save WAV")
+                    }
+                }
+                if (s.airtime > 0) {
+                    LinearProgressIndicator(progress = { (s.position / s.airtime).toFloat() },
+                        modifier = Modifier.fillMaxWidth())
+                    Text("%.1f / %.1f s".format(s.position, s.airtime))
+                }
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp)) {
+                Text("Packets (grey: not sent, colour: sent, orange: on air)",
+                    style = MaterialTheme.typography.titleSmall)
+                PacketMap(s.mapRows, txCells(s.blocks, if (s.playing || s.position > 0) s.position else -1.0))
+            }
+        }
+    }
+}
+
+private fun parseBlocks(a: JSONArray): List<TxBlock> = (0 until a.length()).map { i ->
+    val b = a.getJSONArray(i)
+    val p = b.getJSONArray(2)
+    TxBlock(b.getDouble(0), b.getDouble(1), (0 until p.length()).map { j ->
+        p.getJSONArray(j).let { it.getInt(0) to it.getInt(1) } })
+}
+
+/** Cell states at playback position t (seconds); t < 0 = nothing sent yet. */
+private fun txCells(blocks: List<TxBlock>, t: Double): Map<Pair<Int, Int>, Cell> {
+    if (t < 0) return emptyMap()
+    val out = HashMap<Pair<Int, Int>, Cell>()
+    for (b in blocks) {
+        val c = when {
+            b.end <= t -> Cell.DONE
+            b.start <= t -> Cell.ON_AIR
+            else -> break
+        }
+        b.packets.forEach { out[it] = c }
+    }
+    return out
+}
+
+private suspend fun saveTo(context: Context, uri: Uri, s: TxState) {
+    val wav = withContext(Dispatchers.Default) { Py.bytes("signal_wav", s.speaker, s.level.toDouble()) }
+    withContext(Dispatchers.IO) {
+        context.contentResolver.openOutputStream(uri)?.use { it.write(wav) }
+    }
+}

@@ -1,0 +1,281 @@
+package org.imageoversound.app
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.Looper
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.chaquo.python.PyObject
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+/**
+ * The Receive screen's state, and the listening machinery:
+ * Recorder (its thread) -> queue -> decoder thread -> Python Receiver ->
+ * events -> posted to the UI thread -> this state -> the screen.
+ * The queue decouples the two threads: if decoding falls behind for a moment,
+ * audio waits in the queue instead of being lost.
+ */
+class RxState : RxListener {
+    var listening by mutableStateOf(false)
+    var status by mutableStateOf("not listening")
+    var levelDb by mutableStateOf(-120.0)
+    var inputIdx by mutableStateOf(0)
+    var sourceIdx by mutableStateOf(0)
+    var picture by mutableStateOf<Bitmap?>(null)
+    var summary by mutableStateOf("")
+    var counters by mutableStateOf("")
+    val preambles = mutableStateListOf<String>()
+    val rows = mutableStateMapOf<Int, MapRow>()
+    val cells = mutableStateMapOf<Pair<Int, Int>, Cell>()
+    var packets = 0
+    var lost = 0
+    var seconds = 0.0
+
+    val recorder = Recorder()
+    private val queue = LinkedBlockingQueue<ByteArray>()
+    @Volatile private var decoding = false
+    @Volatile var receiver: PyObject? = null
+    private val ui = Handler(Looper.getMainLooper())
+
+    fun startListening(source: Int, device: Device) {
+        clearPicture()
+        preambles.clear()
+        receiver = Py.receiver(this)
+        queue.clear()
+        seconds = 0.0
+        decoding = true
+        listening = true
+        status = "listening..."
+        thread(name = "decoder") {
+            while (decoding || queue.isNotEmpty()) {
+                val block = queue.poll(200, TimeUnit.MILLISECONDS) ?: continue
+                seconds += block.size / 2.0 / SAMPLE_RATE
+                try {
+                    receiver?.callAttr("feed_pcm16", block)
+                } catch (e: Exception) {
+                    ui.post { summary = "Receiver error: ${e.message}" }
+                }
+            }
+            receiver?.callAttr("flush")
+            ui.post { listening = false; status = "stopped after %.0f s".format(seconds) }
+        }
+        recorder.start(source, device.info) { queue.put(it) }
+    }
+
+    fun stopListening() {
+        recorder.stop()
+        decoding = false
+    }
+
+    /** Decode a WAV file the same way (fed in pieces, events live). */
+    fun decodeWav(bytes: ByteArray) {
+        clearPicture()
+        preambles.clear()
+        status = "decoding the file..."
+        thread(name = "file-decoder") {
+            val r = Py.receiver(this)
+            receiver = r
+            try {
+                r.callAttr("feed_wav", bytes)
+                ui.post { status = "file decoded" }
+            } catch (e: Exception) {
+                ui.post { status = "cannot decode: ${e.message}" }
+            }
+        }
+    }
+
+    private fun clearPicture() {
+        picture = null
+        summary = ""
+        rows.clear()
+        cells.clear()
+        packets = 0
+        lost = 0
+        counters = ""
+    }
+
+    /** From Python, on the decoder thread: hand over to the UI thread. */
+    override fun onEvent(kind: String, json: String) {
+        val d = JSONObject(json)
+        val png = if (kind == "object" || kind == "done") {
+            receiver?.callAttr("picture_png")?.toJava(ByteArray::class.java)
+        } else null
+        ui.post { apply(kind, d, png) }
+    }
+
+    private fun apply(kind: String, d: JSONObject, png: ByteArray?) {
+        when (kind) {
+            "preamble" -> {
+                val h = if (d.isNull("header")) "header not decoded" else d.getString("header")
+                preambles.add(0, "%.1f s  score %.2f  %+.2f Hz  %s header: %s".format(
+                    d.getDouble("t"), d.getDouble("score"), d.getDouble("df"), d.getString("blip"), h))
+                if (preambles.size > 30) preambles.removeAt(preambles.size - 1)
+            }
+            "layout" -> {
+                if (rows.isNotEmpty()) clearPicture()       // the next picture starts
+                status = "receiving..."
+            }
+            "packet" -> {
+                val obj = d.getInt("obj")
+                val esi = d.getInt("esi")
+                val old = rows[obj]
+                rows[obj] = MapRow(obj, d.getString("label"), d.getInt("k"),
+                    maxOf(old?.n ?: 0, esi + 1))
+                cells[obj to esi] = Cell.DONE
+                packets++
+            }
+            "codeword_failed" -> lost++
+            "object" -> png?.let { showPicture(it) }
+            "done" -> {
+                png?.let { showPicture(it) }
+                val ok = d.getBoolean("ok")
+                summary = (if (ok) "Picture complete. " else if (d.getInt("n") > 0)
+                    "${d.getInt("complete")} of ${d.getInt("n")} parts. " else "Nothing received: ") +
+                    d.getString("text")
+                if (listening) status = "listening for the next picture..."
+            }
+        }
+        counters = "codewords: $packets decoded, $lost lost; " + rows.values.sortedBy { it.obj }
+            .joinToString { r -> "${r.label} ${cells.keys.count { it.first == r.obj }}/${r.k}" }
+    }
+
+    private fun showPicture(png: ByteArray) {
+        if (png.isNotEmpty()) picture = BitmapFactory.decodeByteArray(png, 0, png.size)
+    }
+}
+
+@Composable
+fun ReceiveScreen(s: RxState) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val inputs = remember { devices(context, outputs = false) }
+    val sources = remember { audioSources(context) }
+
+    fun listen() = s.startListening(sources[s.sourceIdx].first, inputs[s.inputIdx])
+    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) listen() else s.status = "no permission to record: allow the microphone in Settings"
+    }
+    val openWav = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) scope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            }
+            if (bytes != null) s.decodeWav(bytes)
+        }
+    }
+    val savePng = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("image/png")) { uri ->
+        val bmp = s.picture
+        if (uri != null && bmp != null) scope.launch(Dispatchers.IO) {
+            context.contentResolver.openOutputStream(uri)?.use {
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+        }
+    }
+    LaunchedEffect(s.listening) {
+        while (s.listening) {
+            s.levelDb = s.recorder.levelDb
+            delay(100)
+        }
+    }
+    val view = LocalView.current
+    LaunchedEffect(s.listening) { view.keepScreenOn = s.listening }
+
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Dropdown("Input", inputs.indices.map { it to inputs[it].label }, s.inputIdx,
+                    { s.inputIdx = it }, enabled = !s.listening)
+                Dropdown("Microphone source", sources.indices.map { it to sources[it].second },
+                    s.sourceIdx, { s.sourceIdx = it }, enabled = !s.listening)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!s.listening) {
+                        Button(onClick = {
+                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
+                                == PackageManager.PERMISSION_GRANTED) listen()
+                            else askMic.launch(Manifest.permission.RECORD_AUDIO)
+                        }) { Text("Listen") }
+                    } else {
+                        Button(onClick = { s.stopListening() }) { Text("Stop listening") }
+                    }
+                    OutlinedButton(enabled = !s.listening, onClick = { openWav.launch("audio/*") }) {
+                        Text("Open WAV")
+                    }
+                    OutlinedButton(enabled = s.picture != null, onClick = { savePng.launch("received.png") }) {
+                        Text("Save")
+                    }
+                }
+                if (s.listening) {
+                    LinearProgressIndicator(progress = { ((s.levelDb + 60) / 60).toFloat().coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth())
+                    Text("input peak %.0f dBFS".format(s.levelDb), style = MaterialTheme.typography.bodySmall)
+                }
+                Text(s.status, style = MaterialTheme.typography.titleSmall)
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                s.picture?.let {
+                    Image(it.asImageBitmap(), "received picture",
+                        Modifier.fillMaxWidth().heightIn(max = 320.dp))
+                } ?: Text("The picture appears here as its parts arrive.")
+                if (s.summary.isNotEmpty()) Text(s.summary, style = MaterialTheme.typography.bodyMedium)
+                if (s.counters.isNotEmpty()) Text(s.counters, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp)) {
+                Text("Packets received", style = MaterialTheme.typography.titleSmall)
+                PacketMap(s.rows.values.sortedBy { it.obj }, s.cells)
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp)) {
+                Text("Preambles (newest first)", style = MaterialTheme.typography.titleSmall)
+                s.preambles.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+    }
+}

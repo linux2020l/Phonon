@@ -20,6 +20,8 @@ android {
     }
 
     buildFeatures { compose = true }
+    // The test card (../samples/test_card.png) as an app asset: "Test card" button.
+    sourceSets["main"].assets.srcDir("../../samples")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

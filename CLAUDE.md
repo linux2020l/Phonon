@@ -92,7 +92,18 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 
 `desktop.py` (package `imgsound_gui/`) needs `pip install PySide6 sounddevice`; its tests run
 with Qt's offscreen platform and are skipped without PySide6.
-`compare.py` needs `pip install sstv` (SSTV test tool only). `--systems codec2` needs
+`compare.py` needs `pip install sstv` (SSTV test tool only).
+
+Android app (`android/`): Kotlin + Jetpack Compose UI, the protocol is the Python package
+itself, run on the phone by Chaquopy (Python 3.10, numpy 1.23.3, scipy 1.8.1: the newest
+scipy built for Android). `app/src/main/python/android_bridge.py` is the only glue; the
+imgsound sources come straight from `python/`. Pillow on Android has no WebP: the bridge
+encodes / decodes WebP through Android's Bitmap API. Library code must therefore keep
+working on Python 3.10 with those versions: run the tests in the `%USERPROFILE%\.venvs\imgsound310`
+venv after changes (`& "$env:USERPROFILE\.venvs\imgsound310\Scripts\python.exe" -m pytest`).
+Build and install (JDK 17, Android SDK in `%LOCALAPPDATA%\Android\Sdk`, from `android/`):
+`.\gradlew.bat assembleDebug` -> `app/build/outputs/apk/debug/app-debug.apk`;
+`adb install -r` it over wireless debugging. `--systems codec2` needs
 `libcodec2.dll` in `%USERPROFILE%\.venvs\codec2` (from the FreeDATA wheel, see
 `bench_codec2.py`); Claude Code's auto mode blocks loading it, so the author runs that
 command with `!`.
