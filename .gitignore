@@ -12,3 +12,13 @@ __pycache__/
 .idea/
 Thumbs.db
 desktop.ini
+
+# Android (android/): build outputs, IDE files, machine-specific SDK path
+android/.gradle/
+android/build/
+android/app/build/
+android/.idea/
+android/.kotlin/
+android/local.properties
+*.apk
+android/build.log
