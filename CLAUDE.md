@@ -102,8 +102,11 @@ format (PyAV) at any rate and resamples to 48 kHz (stereo: the louder channel). 
 speaker="left"|"right")` writes a one-speaker stereo file (`--speaker` in encode/probe/hwtest). A new modem subclasses `modem.Modem`, is registered in
 `get_modem`, and gets a FIXED id appended to `header.MODEM_IDS` (never reorder: the id
 is on air). The segment header has its own modulation, `header-fsk4` (4-FSK 62.5 baud
-with frequency hopping, `modem_fsk.HEADER_PARAMS`); it is not a data modem and not in
-`MODEMS`. The receiver is settings-free; `ProtocolParams` matters on the TX side.
+with frequency hopping, `modem_fsk.HEADER_PARAMS`, 2.18 s); it is not a data modem and not in
+`MODEMS`. Since header v4, 16QAM and wide modes use a fast header instead (the same bytes in
+`narrow-bpsk`, 0.24 s, `pipeline.uses_fast_header`); the preamble's blip direction (up =
+robust, down = fast) tells the receiver which one follows. The receiver is settings-free;
+`ProtocolParams` matters on the TX side.
 
 When comparing modems, state the SNR reference: `average` (default) favours OFDM by its
 PAPR; `peak` is what a peak-limited radio sees. Simulations should normally include a

@@ -5,6 +5,8 @@ the ideal channel matches the textbook formula, then the noise level (SNR
 definition) and the demodulator are both correct.
 """
 
+import dataclasses
+
 import numpy as np
 import pytest
 
@@ -253,3 +255,36 @@ def test_peak_reference_is_taken_at_the_transmitter():
         rx = clean[2000:-2000]
         rx_papr[k] = channel.peak_reference_power(rx) * 2 / np.mean(rx ** 2)
     assert 10 * np.log10(rx_papr["noisy"] / rx_papr["sine"]) > 4   # why it matters
+
+
+def test_fast_preamble_test_vector():
+    """Since header v4 the blip direction tells the header kind: the fast-header
+    preamble is the same Costas part, then the blip DOWN:
+    sin(2*pi*(2000 t - 20000 t^2)) for 30 ms, same fades (written out here
+    independently from sync.py)."""
+    from imgsound import sync
+    x, robust = sync.make_preamble(FS, fast_header=True), sync.make_preamble(FS)
+    n_costas = 7 * (FS * 50 // 1000) + 480
+    assert np.array_equal(x[:n_costas], robust[:n_costas])
+    t = np.arange(1440) / FS
+    blip = np.sin(2 * np.pi * (2000 * t - 0.5 * (1200 / 0.03) * t ** 2))
+    fade = 0.5 - 0.5 * np.cos(np.pi * np.arange(96) / 96)
+    blip[:96] *= fade
+    blip[-96:] *= fade[::-1]
+    assert np.allclose(x[n_costas:], blip, atol=1e-9)
+
+
+@pytest.mark.parametrize("fast", [False, True])
+@pytest.mark.parametrize("model_name, snr", [("ssb", 0), ("acoustic", 0), ("fm", 2)])
+def test_header_kind_from_blip(fast, model_name, snr):
+    """The receiver reads the header kind from the blip direction; measured: no
+    error on ssb / fm / acoustic and three recorded rooms from 0 dB (peak) on,
+    where neither header decodes yet. Unclear (None) is allowed, wrong is not."""
+    from imgsound import pipeline, sync
+    rng = np.random.default_rng(2)
+    seg = np.concatenate([sync.make_preamble(FS, fast), np.zeros(FS)])
+    x = pipeline.AMPLITUDE * np.concatenate([np.zeros(FS // 2), seg, seg, seg])
+    model = dataclasses.replace(channel.MODELS[model_name], clock_ppm=30)
+    found = sync.find_all_preambles(channel.simulate(x, model, FS, snr, rng, "peak"), FS)
+    kinds = [s.fast_header for s in found if s.score >= pipeline.MIN_PREAMBLE_SCORE]
+    assert len(kinds) == 3 and all(k in (fast, None) for k in kinds) and kinds.count(fast) >= 2

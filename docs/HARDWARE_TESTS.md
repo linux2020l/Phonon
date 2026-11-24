@@ -191,6 +191,10 @@ acoustic-16qam and room-16qam each with rate 7/8, 2/3 and 1/2 (`ldpc`, `ldpc23`,
 run-6 file is kept as `old_test_files/hwtest_v5_run6.*`; to make it again:
 `hwtest.py make --modems room-16qam/ldpc12 acoustic-16qam/ldpc12 acoustic-qpsk/ldpc12
 room-qpsk/ldpc12 acoustic-bpsk/ldpc12 narrow-qpsk/ldpc12 acoustic-qpsk`.
+With header v4 (30 s segments, 10 % repair, the fast header for 16QAM) the same modes
+became faster (1.9 min file; acoustic-16qam/ldpc 6.3 s ... room-qpsk/ldpc 13.7 s). The
+run-7 file is kept as `old_test_files/hwtest_v6_run7.*` (header v3: it needs the code
+before header v4 to analyze, as do all recordings up to run 7).
 
 ### Findings, run 4 (2026-11-24, same app, audio source Unprocessed, header v3)
 

@@ -67,6 +67,14 @@ Receiver, in two stages:
       stands out clearly from the rest of the window (BLIP_MIN_CONTRAST); at
       very low SNR it may not, and then (a) is kept - which is exact there.
 
+Header kind (since header v4): the blip's DIRECTION tells which segment header
+follows. Up (800 -> 2000 Hz) = the robust header (4-FSK, 2.18 s), down
+(2000 -> 800 Hz) = the fast header (OFDM, ~0.25 s), sent with the modes that
+need a good channel anyway (pipeline.ProtocolParams.fast_header). The receiver
+correlates with both and takes the stronger (SyncResult.fast_header); up and
+down chirps barely correlate with each other. If neither stands out (very low
+SNR) the kind is unknown (None) and the receiver tries both headers.
+
 find_all_preambles() returns every preamble (one per segment); find_preamble()
 the strongest.
 """
@@ -110,6 +118,7 @@ class SyncResult:
     start: int             # sample index where the preamble begins
     score: float           # coarse score 0..1 (share of band energy on the 7 tones)
     freq_offset_hz: float  # estimated frequency shift of the received signal
+    fast_header: bool | None = None  # blip down = fast header; None = blip not clear
 
 
 def _pattern(sample_rate: int, offset_hz: float = 0.0, analytic: bool = False) -> np.ndarray:
@@ -129,22 +138,26 @@ def _fade(x: np.ndarray, seconds: float, sample_rate: int) -> np.ndarray:
     return x
 
 
-def _blip(sample_rate: int, offset_hz: float = 0.0, analytic: bool = False) -> np.ndarray:
-    """The blip: linear chirp BLIP_HZ[0] -> BLIP_HZ[1] in BLIP_SECONDS, starting
-    at phase 0 (sin), 2 ms fades; optionally shifted in frequency."""
+def _blip(sample_rate: int, offset_hz: float = 0.0, analytic: bool = False,
+          down: bool = False) -> np.ndarray:
+    """The blip: linear chirp BLIP_HZ[0] -> BLIP_HZ[1] in BLIP_SECONDS (down:
+    BLIP_HZ[1] -> BLIP_HZ[0]), starting at phase 0 (sin), 2 ms fades;
+    optionally shifted in frequency."""
     n = int(round(BLIP_SECONDS * sample_rate))
     t = np.arange(n) / sample_rate
-    rate = (BLIP_HZ[1] - BLIP_HZ[0]) / BLIP_SECONDS
-    phase = 2 * np.pi * ((BLIP_HZ[0] + offset_hz) * t + 0.5 * rate * t ** 2)
+    f0, f1 = (BLIP_HZ[1], BLIP_HZ[0]) if down else BLIP_HZ
+    rate = (f1 - f0) / BLIP_SECONDS
+    phase = 2 * np.pi * ((f0 + offset_hz) * t + 0.5 * rate * t ** 2)
     x = np.exp(1j * phase) if analytic else np.sin(phase)
     return _fade(x, 0.002, sample_rate)
 
 
-def make_preamble(sample_rate: int) -> np.ndarray:
-    """The preamble (peak amplitude 1.0): Costas pattern (5 ms fades), gap, blip."""
+def make_preamble(sample_rate: int, fast_header: bool = False) -> np.ndarray:
+    """The preamble (peak amplitude 1.0): Costas pattern (5 ms fades), gap, blip
+    (up = the robust header follows, down = the fast one)."""
     return np.concatenate([_fade(_pattern(sample_rate), 0.005, sample_rate),
                            np.zeros(int(round(BLIP_GAP_SECONDS * sample_rate))),
-                           _blip(sample_rate)])
+                           _blip(sample_rate, down=fast_header)])
 
 
 # --- stage 1: coarse search ---------------------------------------------------
@@ -195,8 +208,9 @@ def _peaks(score: np.ndarray, threshold: float, min_distance: int) -> list[int]:
 
 # --- stage 2: refinement --------------------------------------------------------
 
-def _refine(samples: np.ndarray, sample_rate: int, t0: float, df0: float) -> tuple[int, float]:
-    """Exact start (samples) and offset (Hz) near a coarse (t0, df0).
+def _refine(samples: np.ndarray, sample_rate: int, t0: float,
+            df0: float) -> tuple[int, float, bool | None]:
+    """Exact start (samples), offset (Hz) and header kind near a coarse (t0, df0).
 
     Joint search: correlation with the clean pattern for offsets df0 +- 8 Hz in
     1 Hz steps (the coarse offset can be 5 Hz off), then +-1 Hz in 0.125 Hz
@@ -228,22 +242,31 @@ def _refine(samples: np.ndarray, sample_rate: int, t0: float, df0: float) -> tup
                 best = (float(corr[k]), int(lag[k]), float(df))
     start, df = best[1], best[2]
     df += _tone_turn(samples, sample_rate, start, df)
-    return _blip_timing(samples, sample_rate, start, df), df
+    start, fast = _blip_timing(samples, sample_rate, start, df)
+    return start, df, fast
 
 
-def _blip_timing(samples: np.ndarray, sample_rate: int, start: int, df: float) -> int:
-    """Preamble start from the blip, searched near the Costas estimate `start`."""
-    ref = _blip(sample_rate, df, analytic=True)
+def _blip_timing(samples: np.ndarray, sample_rate: int, start: int,
+                 df: float) -> tuple[int, bool | None]:
+    """Preamble start from the blip, searched near the Costas estimate `start`,
+    and its direction (True = down = fast header; None = no clear blip)."""
     at = start + int(round((COSTAS_SECONDS + BLIP_GAP_SECONDS) * sample_rate))
     reach = int(BLIP_SEARCH_S * sample_rate)
-    lo, hi = max(at - reach, 0), min(at + reach, len(samples) - len(ref))
+    n = int(round(BLIP_SECONDS * sample_rate))
+    lo, hi = max(at - reach, 0), min(at + reach, len(samples) - n)
     if hi <= lo:
-        return start
-    corr = np.abs(correlate(samples[lo: hi + len(ref)], ref, mode="valid", method="fft"))
-    k = int(np.argmax(corr))
-    if corr[k] < BLIP_MIN_CONTRAST * np.sqrt(np.mean(corr ** 2)):
-        return start                    # blip not clear (very low SNR): keep Costas
-    return start + (lo + k - at)
+        return start, None
+    best = None  # (peak, contrast ok, lag, down)
+    for down in (False, True):
+        ref = _blip(sample_rate, df, analytic=True, down=down)
+        corr = np.abs(correlate(samples[lo: hi + n], ref, mode="valid", method="fft"))
+        k = int(np.argmax(corr))
+        clear = corr[k] >= BLIP_MIN_CONTRAST * np.sqrt(np.mean(corr ** 2))
+        if best is None or corr[k] > best[0]:
+            best = (float(corr[k]), clear, k, down)
+    if not best[1]:
+        return start, None              # blip not clear (very low SNR): keep Costas
+    return start + (lo + best[2] - at), best[3]
 
 
 def _tone_turn(samples: np.ndarray, sample_rate: int, start: int, df: float) -> float:
@@ -294,8 +317,8 @@ def find_all_preambles(samples: np.ndarray, sample_rate: int,
     min_dist = int(PREAMBLE_SECONDS * sample_rate / hop)
     results = []
     for i in _peaks(score, threshold, min_dist):
-        start, df = _refine(samples, sample_rate, (i + _vertex(score, i)) * hop, dfs[i])
-        results.append(SyncResult(start, float(score[i]), df))
+        start, df, fast = _refine(samples, sample_rate, (i + _vertex(score, i)) * hop, dfs[i])
+        results.append(SyncResult(start, float(score[i]), df, fast))
     return results
 
 
@@ -307,5 +330,5 @@ def find_preamble(samples: np.ndarray, sample_rate: int) -> SyncResult:
         raise ValueError("Recording is shorter than the preamble")
     score, dfs, hop = coarse
     i = int(np.argmax(score))
-    start, df = _refine(samples, sample_rate, (i + _vertex(score, i)) * hop, dfs[i])
-    return SyncResult(start, float(score[i]), df)
+    start, df, fast = _refine(samples, sample_rate, (i + _vertex(score, i)) * hop, dfs[i])
+    return SyncResult(start, float(score[i]), df, fast)

@@ -29,7 +29,9 @@ It is protected by Reed-Solomon with HEADER_PARITY = 16 parity bytes (34 bytes
 total, corrects 8 bad bytes or 16 erasures) and always sent with HEADER_MODEM,
 so the header decodes wherever any data mode could work.
 
-Modulation (v3): "header-fsk4" = 4-FSK at 62.5 baud (16 ms symbols) with
+Modulation: the robust header (v3) or, since v4, a fast one (FAST_HEADER_MODEM,
+below) for the modes that need a good channel anyway; the preamble tells which.
+Robust (v3): "header-fsk4" = 4-FSK at 62.5 baud (16 ms symbols) with
 frequency hopping, see modem_fsk.HEADER_PARAMS; 136 symbols = 2.18 s.
 v2 used plain 4-FSK at 250 baud (0.54 s). Hardware tests showed why it had to
 change: in real rooms the 4 ms symbols drown in echoes, and a tone that falls
@@ -68,6 +70,15 @@ PAYLOAD_SIZE = _FIELDS.size + _CRC.size          # 18
 CODED_SIZE = PAYLOAD_SIZE + HEADER_PARITY        # 34 bytes on air
 
 HEADER_MODEM = "header-fsk4"
+# Fast header (since v4): the same 34 bytes in OFDM BPSK, 400-2600 Hz (passes a
+# radio as well as a speaker), 5 symbols = 0.24 s instead of 2.18 s. For the
+# modes that need a good channel anyway (pipeline.ProtocolParams.fast_header);
+# the preamble's blip direction says which header follows (sync.py).
+FAST_HEADER_MODEM = "narrow-bpsk"
+
+
+def _modem(fast: bool):
+    return get_modem(FAST_HEADER_MODEM if fast else HEADER_MODEM)
 
 
 @dataclass(frozen=True)
@@ -114,18 +125,19 @@ def decode(coded: bytes, quality: np.ndarray | None = None) -> Header | None:
                   first_block, image_id, layout)
 
 
-def modulate(h: Header) -> np.ndarray:
-    return get_modem(HEADER_MODEM).modulate_block(encode(h))
+def modulate(h: Header, fast: bool = False) -> np.ndarray:
+    return _modem(fast).modulate_block(encode(h))
 
 
-def n_samples() -> int:
-    return get_modem(HEADER_MODEM).samples_for_bytes(CODED_SIZE)
+def n_samples(fast: bool = False) -> int:
+    return _modem(fast).samples_for_bytes(CODED_SIZE)
 
 
-def demodulate(samples: np.ndarray, start: int, freq_offset_hz: float) -> tuple[Header | None, float]:
+def demodulate(samples: np.ndarray, start: int, freq_offset_hz: float,
+               fast: bool = False) -> tuple[Header | None, float]:
     """Decode the header that should start at `start`. Returns (header or None, timing offset)."""
     try:
-        d = get_modem(HEADER_MODEM).demodulate_block(samples, start, CODED_SIZE, freq_offset_hz)
+        d = _modem(fast).demodulate_block(samples, start, CODED_SIZE, freq_offset_hz)
     except ValueError:
         return None, 0.0
     return decode(d.data, d.quality), d.timing_offset

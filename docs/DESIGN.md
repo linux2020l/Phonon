@@ -260,6 +260,9 @@ permanent, so `tiles` is for very bad channels and for comparison, not the defau
   ~SYNC_INTERVAL_S = 30 s (10 s before header v4): `preamble | gap | header | gap | n blocks`. The header (11
   bytes: version, modem id, RS parity, depth, n_blocks, first_block, image_id, CRC-16;
   RS-protected with 16 parity bytes, sent in 4-FSK) makes the receiver settings-free.
+  Since v4 there are two header kinds: the robust one (4-FSK, 2.18 s) and a fast one
+  (the same 34 bytes in narrow-bpsk, 0.24 s) for 16QAM and wide modes; the preamble's
+  blip goes up for the robust and down for the fast header.
   Because segments are contiguous and their length follows from the header, ONE good
   header fixes the layout of the whole transmission: segments whose preamble is lost and
   the part before the first preamble heard (late joining) are located by interpolating
@@ -710,6 +713,21 @@ WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
    narrow-qpsk 33.0 s, narrow-bpsk 65.3 s, acoustic-qpsk 19.4 s, room-16qam 9.3 s.
    (b) does nothing for transmissions shorter than one segment: every fast acoustic mode
    is a single segment, and its 2.6 s of preamble + header are the next target (d).
+   **(d) Fast header (decided and done, 2026-11-24, header v4).** The robust header is
+   built to decode wherever fsk4 does (0 dB); 16QAM needs 16+ dB on a radio and 25+ dB
+   in a room, so for it those 2.18 s per segment buy nothing (~25 % of a fast picture's
+   airtime). 16QAM and wide modes (`pipeline.uses_fast_header`) now send the same 34-byte
+   header in narrow-bpsk (400-2600 Hz: passes a radio and a speaker; 5 symbols, 0.24 s).
+   The receiver tells the kind from the blip direction (up = robust, down = fast); if
+   the blip is unclear or the indicated header fails, it tries the other kind; a header
+   that decodes in the kind its modem does not use is discarded. Measured, 30 ppm, peak
+   SNR (`out/compare/experiments/fast_header.log`): blip direction right in every case
+   from 0 dB on ssb / fm / acoustic / three recorded rooms; fast header complete from
+   8 dB (ssb), 12 dB (fm, acoustic), 16-20 dB in the recorded rooms (run 5-7 impulse
+   responses), i.e. 5-10 dB below where 16QAM data works. A per-profile fast header
+   (room-bpsk for room modes) would do better in rooms but needs more receiver tries;
+   not needed for now. Test card airtime: room-16qam/ldpc23 10.2 -> 7.4 s, acoustic-16qam
+   /ldpc23 9.9 -> 7.2 s, room-16qam/ldpc 8.5 -> 6.5 s, room-16qam/ldpc12 12.8 -> 10.0 s.
    **16QAM: second receiver pass (2026-11-24, receiver only, no format change).**
    Why room-16qam fails in rooms, checked one by one:
    - *Preamble offset bias* (0.28 / 0.49 Hz on the run-3 / run-4 impulse responses, a

@@ -159,3 +159,39 @@ def test_header_survives_notches_that_kill_plain_fsk():
         results[name] = header.decode(d.data, d.quality)
     assert results["fsk4"] is None
     assert results["header-fsk4"] == h
+
+
+def test_fast_header_for_16qam():
+    """16QAM and wide modes use the 0.24 s fast header (since v4): the
+    transmission is ~1.9 s shorter per segment and still decodes; a preamble
+    whose blip was misread (fast <-> robust) still finds its header, since the
+    receiver tries the other kind too."""
+    import dataclasses
+    fast = pipeline.ProtocolParams(modem="room-16qam")
+    assert fast.fast_header and not pipeline.ProtocolParams(modem="room-qpsk").fast_header
+    payload = np.random.default_rng(10).bytes(3000)
+    tx = pipeline.transmit(payload, params=fast)
+    robust_len = header.n_samples(False) - header.n_samples(True)
+    assert robust_len > 1.9 * FS
+    rx = channel.add_noise(tx, 30, FS, np.random.default_rng(11))
+    r = pipeline.receive(rx)
+    assert r.ok and r.payload == payload and r.modem == "room-16qam"
+    orig = sync.find_all_preambles
+    flipped = lambda *a, **k: [dataclasses.replace(s, fast_header=not s.fast_header)  # noqa: E731
+                               for s in orig(*a, **k)]
+    try:
+        sync.find_all_preambles = flipped
+        r = pipeline.receive(rx)
+    finally:
+        sync.find_all_preambles = orig
+    assert r.ok and r.payload == payload
+
+
+def test_header_of_the_wrong_kind_is_rejected():
+    """A header that decodes in the robust modulation but names a fast-header
+    modem (or the reverse) is garbage, not a segment."""
+    h = header.Header("room-16qam", "ldpc23", 0, 4, 3, 0, 77, Layout())
+    x = np.concatenate([np.zeros(4800), sync.make_preamble(FS), np.zeros(int(pipeline.GAP_S * FS)),
+                        header.modulate(h, fast=False), np.zeros(4800)])
+    s = sync.find_preamble(x, FS)
+    assert pipeline._read_header(x, s, FS) == (None, 0.0)

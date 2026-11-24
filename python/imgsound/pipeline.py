@@ -90,6 +90,14 @@ MORE_ROBUST = {
 }
 
 
+def uses_fast_header(modem: str) -> bool:
+    """16QAM and the wide (cable) modes need 16+ dB anyway: the 2.18 s robust
+    header, built to decode wherever fsk4 does (0 dB), buys them nothing, and
+    in a fast transmission it is ~25 % of the airtime. They get the 0.24 s fast
+    header (header.FAST_HEADER_MODEM, since v4)."""
+    return modem.endswith("16qam") or modem.startswith("wide")
+
+
 def default_fec(modem: str) -> str:
     """The code a transmitter uses when none is given (since header v4).
 
@@ -141,6 +149,10 @@ class ProtocolParams:
         return self.m.sample_rate
 
     @property
+    def fast_header(self) -> bool:
+        return uses_fast_header(self.modem)
+
+    @property
     def is_ldpc(self) -> bool:
         return self.fec in ldpc.CODES
 
@@ -189,7 +201,8 @@ class ProtocolParams:
     def airtime_for_blocks(self, n_blocks: int) -> float:
         n_segments = -(-n_blocks // self.blocks_per_segment)
         sr = self.sample_rate
-        return (LEAD_SILENCE_S + TAIL_SILENCE_S + n_segments * _sync_samples(sr) / sr
+        return (LEAD_SILENCE_S + TAIL_SILENCE_S
+                + n_segments * _sync_samples(sr, self.fast_header) / sr
                 + n_blocks * self.block_samples / sr)
 
     def airtime_s(self, payload_len: int) -> float:
@@ -212,9 +225,23 @@ def params_from_spec(spec: str) -> ProtocolParams:
     return ProtocolParams(modem=modem, fec=fec_name)
 
 
-def _sync_samples(sr: int) -> int:
+def _sync_samples(sr: int, fast: bool = False) -> int:
     """Length of the preamble + gap + header + gap at the start of every segment."""
-    return int(round(sync.PREAMBLE_SECONDS * sr)) + 2 * int(GAP_S * sr) + header.n_samples()
+    return int(round(sync.PREAMBLE_SECONDS * sr)) + 2 * int(GAP_S * sr) + header.n_samples(fast)
+
+
+def _read_header(samples, s, sr) -> tuple:
+    """(header or None, timing offset) after preamble `s`. The blip said which
+    header kind follows; if that one fails (or the blip was unclear), the other
+    kind is tried too. A header must have come in the kind its modem uses,
+    otherwise it is taken as garbage."""
+    at = s.start + int(round(sync.PREAMBLE_SECONDS * sr)) + int(GAP_S * sr)
+    kinds = [False, True] if s.fast_header is None else [s.fast_header, not s.fast_header]
+    for fast in kinds:
+        h, timing = header.demodulate(samples, at, s.freq_offset_hz, fast)
+        if h is not None and uses_fast_header(h.modem) == fast:
+            return h, timing
+    return None, 0.0
 
 
 class ReceiveError(Exception):
@@ -409,7 +436,8 @@ def transmit_objects(objects: list[bytes], layout: Layout, codec: int = packets.
             h = header.Header(part_params.modem, part_params.fec, fec_param,
                               part_params.interleave_depth, len(seg_blocks),
                               block_index + first, image_id, layout)
-            out += [sync.make_preamble(sr), gap, header.modulate(h), gap,
+            fast = part_params.fast_header
+            out += [sync.make_preamble(sr, fast), gap, header.modulate(h, fast), gap,
                     part_params.m.modulate_blocks(seg_blocks)]
         block_index += len(blocks)
     out.append(np.zeros(int(TAIL_SILENCE_S * sr)))
@@ -530,8 +558,7 @@ def receive(samples: np.ndarray, params: ProtocolParams | None = None) -> Receiv
     if not syncs:
         raise ReceiveError("No preamble found")
 
-    pre_gap = int(round(sync.PREAMBLE_SECONDS * sr)) + int(GAP_S * sr)
-    headers = [header.demodulate(samples, s.start + pre_gap, s.freq_offset_hz) for s in syncs]
+    headers = [_read_header(samples, s, sr) for s in syncs]
     headers_ok = sum(h is not None for h, _ in headers)
     good = [i for i, (h, _) in enumerate(headers) if h is not None]
     if not good:
@@ -627,7 +654,8 @@ def _receive_part(samples, sr, syncs, headers, idx, t_from, t_to, use_erasures,
                                  use_erasures, fec=anchor_h.fec)
     bps = part_params.blocks_per_segment
     block_samples = part_params.block_samples
-    seg_len = _sync_samples(sr) + bps * block_samples
+    sync_len = _sync_samples(sr, part_params.fast_header)
+    seg_len = sync_len + bps * block_samples
 
     # Segment index of every preamble in this part's time window, relative to
     # the anchor; then a straight-line fit start(j) = a + b*j (b absorbs the
@@ -680,7 +708,7 @@ def _receive_part(samples, sr, syncs, headers, idx, t_from, t_to, use_erasures,
             n_blocks, first_block = bps, anchor_h.first_block + j * bps
         if first_block < 0:
             continue
-        _decode_segment(samples, seg_start + _sync_samples(sr) + int(round(
+        _decode_segment(samples, seg_start + sync_len + int(round(
             np.clip(h_timing, -MAX_TIMING_STEP, MAX_TIMING_STEP))), n_blocks, first_block,
             df, seg_params, anchor_h.image_id, st, clock_ratio)
         if st.all_complete(layout):
