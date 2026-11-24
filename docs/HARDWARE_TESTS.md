@@ -28,7 +28,7 @@ Samsung Voice Recorder, Standard mode, high quality: M4A/AAC). Quiet room.
 Distances 0.3 / 1 / 3 m.
 
 One file holds everything (`hwtest.py`, see `imgsound/hwtest.py`): the probe, then the
-test card sent once per mode (`hwtest.MODEMS`), with 3 s gaps, ~3.6 min (earlier runs
+test card sent once per mode (`hwtest.MODEMS`), with 3 s gaps, ~2.1 min (earlier runs
 used other sets, see below; `hwtest.py make --modems ...` picks any set, e.g. with fsk4
 for radio tests).
 
@@ -177,6 +177,12 @@ code (room-16qam/ldpc12, acoustic-16qam/ldpc12, acoustic-qpsk/ldpc12, room-qpsk/
 narrow-qpsk/ldpc12) plus acoustic-qpsk with the old rate 7/8 as the link to earlier runs.
 The run-5 file and schedule are kept as `old_test_files/hwtest_v4_run5.*` (`hwtest.py
 check REC --schedule ../out/hwtest/old_test_files/hwtest_v4_run5.json`).
+After run 6 (all seven modes decoded) the file looks for the speed ceiling (2.1 min):
+acoustic-16qam and room-16qam each with rate 7/8, 2/3 and 1/2 (`ldpc`, `ldpc23`,
+`ldpc12`), fastest first, plus acoustic-qpsk and room-qpsk (7/8) as the fallback. The
+run-6 file is kept as `old_test_files/hwtest_v5_run6.*`; to make it again:
+`hwtest.py make --modems room-16qam/ldpc12 acoustic-16qam/ldpc12 acoustic-qpsk/ldpc12
+room-qpsk/ldpc12 acoustic-bpsk/ldpc12 narrow-qpsk/ldpc12 acoustic-qpsk`.
 
 ### Findings, run 4 (2026-11-24, same app, audio source Unprocessed, header v3)
 
@@ -230,7 +236,8 @@ check REC --schedule ../out/hwtest/old_test_files/hwtest_v4_run5.json`).
    13.9 dB, room 21.9 vs 19.8 dB (same position; the one-speaker file instead of
    the Windows balance). Part of run 5's room-16qam failure is therefore run-to-run
    spread, not only the code rate.
-4. The probe's "Try first" hint still uses the old M6 thresholds (rate 7/8, receiver-
-   side SNR) and suggested only fsk4: out of date, to be updated.
+4. The probe's "Try first" hint used simulator thresholds whose echoes the effective
+   SNR counts a second time, and suggested only fsk4. Replaced after this run by the
+   effective SNR at which each mode worked in a real run (`probe.KNOWN_WORKING_DB`).
 5. Next acoustic step: distance (0.3 / 1 / 3 m) and a phone as the transmitter; and a
    faster code (2/3, 7/8) for the 16QAM modes where the margin allows.

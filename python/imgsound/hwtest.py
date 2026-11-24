@@ -29,12 +29,16 @@ GAP_S = 3.0
 MARGIN_S = 1.0
 
 # Default set for ACOUSTIC tests: MODEM or MODEM/FEC (pipeline.params_from_spec).
-# Since run 5: the low-rate LDPC codes (ldpc12 = rate 1/2), with the rate-7/8
-# acoustic-qpsk as the link to the earlier runs. fsk4 is left out: its 4 ms
-# symbols drown in room echoes (hardware tests) and it takes 114 s; add it for
-# radio tests with `hwtest.py make --modems ... fsk4`.
-MODEMS = ["room-16qam/ldpc12", "acoustic-16qam/ldpc12", "acoustic-qpsk/ldpc12",
-          "room-qpsk/ldpc12", "acoustic-bpsk/ldpc12", "narrow-qpsk/ldpc12", "acoustic-qpsk"]
+# Since run 7: the speed ceiling. Run 6 decoded every mode at rate 1/2 with a
+# wide margin (16QAM raw BER 0.7-2.2 %), so the 16QAM modes are sent with all
+# three code rates (ldpc = 7/8, ldpc23 = 2/3, ldpc12 = 1/2), fastest first, plus
+# the fastest QPSK modes (rate 7/8) as the fallback. The run-6 set (rate 1/2,
+# incl. bpsk and narrow-qpsk) is in HARDWARE_TESTS.md. fsk4 is left out: its 4 ms
+# symbols drown in room echoes and it takes 114 s; add it for radio tests with
+# `hwtest.py make --modems ... fsk4`.
+MODEMS = ["acoustic-16qam/ldpc", "room-16qam/ldpc", "acoustic-16qam/ldpc23",
+          "room-16qam/ldpc23", "acoustic-16qam/ldpc12", "room-16qam/ldpc12",
+          "acoustic-qpsk", "room-qpsk"]
 
 
 def build(image: Path, modems=MODEMS) -> tuple[np.ndarray, dict]:

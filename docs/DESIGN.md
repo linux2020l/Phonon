@@ -482,7 +482,7 @@ WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
    SNR within 1 dB, ppm within 3). Recordings in any format and rate are accepted
    (PyAV + polyphase resampling); a simulated phone recorder (44.1 kHz, AAC 128 kbit/s)
    still decodes acoustic-16qam.
-   `hwtest.py`: the probe plus one transmission per modem in one file (3.6 min), so a
+   `hwtest.py`: the probe plus one transmission per modem in one file (2-4 min), so a
    test is one playback, one recording, one command; the recording is cut into
    sections from the probe's preamble and measured clock ratio.
    **Header v3 (echo-robust).** The real recordings showed that the 4-FSK header (4 ms

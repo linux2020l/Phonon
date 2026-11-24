@@ -67,15 +67,23 @@ PREAMBLE_A_S = LEAD_S   # where preamble A starts in the probe file
 # Values from modem_ofdm.PROFILES (imported lazily below to avoid a cycle).
 PROFILE_COLORS = {"narrow": "#1baf7a", "acoustic": "#e87ba4", "wide": "#eb6834"}
 
-# Rough "every image arrives" thresholds from the simulator (DESIGN.md M6 table,
-# acoustic channel, peak SNR, RS FEC; LDPC is ~2 dB better). Only a hint for
-# which modem to try first; the real test is decode.py on a real recording.
-SIM_THRESHOLDS_DB = [
-    ("acoustic-16qam", "acoustic", 32.0),
-    ("acoustic-qpsk", "acoustic", 26.0),
-    ("narrow-qpsk", "narrow", 23.0),
-    ("acoustic-bpsk", "acoustic", 20.0),
-    ("fsk4", "narrow", 8.0),
+# Lowest EFFECTIVE SNR (noise and echo combined, as this probe reports it) of
+# the mode's profile at which the mode delivered the whole picture in a real
+# hardware run (docs/HARDWARE_TESTS.md), fastest mode first: (MODEM/FEC, probe
+# band, dB rounded down to 0.5, run). Measured points, not thresholds: a mode
+# may well work lower.
+# Until run 6 this was a table of simulator thresholds, but the simulator's
+# numbers already include the echoes, which the effective SNR counts again:
+# it suggested only fsk4 for a path on which all seven modes then decoded.
+# Only a hint for what to try first; the real test is decode.py.
+KNOWN_WORKING_DB = [
+    ("acoustic-16qam/ldpc12", "acoustic", 16.0, 6),
+    ("room-16qam/ldpc12", "room", 21.5, 6),
+    ("acoustic-qpsk", "acoustic", 13.0, 4),
+    ("room-qpsk", "room", 19.5, 5),
+    ("acoustic-bpsk", "acoustic", 11.5, 2),
+    ("narrow-qpsk/ldpc12", "narrow", 13.0, 6),
+    ("fsk4", "narrow", 7.5, 2),
 ]
 
 IR_S = 0.3  # length of the impulse response kept for the simulator (from 5 ms before the peak)
@@ -331,15 +339,13 @@ def analyze(x: np.ndarray) -> ProbeReport:
         steps_rx_db=steps_rx_db, steps_thd_pct=thd, warnings=warnings, impulse_response=ir)
 
 
-def suggest_modems(report: ProbeReport) -> list[tuple[str, float, float]]:
-    """(modem, effective SNR of its band, simulator threshold) for every modem
-    whose band has at least the threshold, fastest first.
-
-    Slightly conservative on echoey paths: the simulator quotes peak SNR against
-    the peak AFTER the channel (echoes add up to higher peaks, ~+4 dB on its
-    acoustic model), the probe against the peak that was sent."""
+def suggest_modems(report: ProbeReport) -> list[tuple[str, float, float, int]]:
+    """(modem, effective SNR of its band, SNR it worked at before, run) for every
+    mode whose band is at least as good as in the run where it worked, fastest
+    first (KNOWN_WORKING_DB)."""
     eff = {b.name: b.effective_db for b in report.bands}
-    return [(m, eff[band], thr) for m, band, thr in SIM_THRESHOLDS_DB if eff[band] >= thr]
+    return [(m, eff[band], db, run) for m, band, db, run in KNOWN_WORKING_DB
+            if band in eff and eff[band] >= db]
 
 
 def save_impulse_response(path, report: ProbeReport) -> None:

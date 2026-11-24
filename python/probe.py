@@ -44,11 +44,13 @@ def print_report(r: probe.ProbeReport, rate_in: int) -> None:
     print()
     ok = probe.suggest_modems(r)
     if ok:
-        print("Try first:  " + ", ".join(f"{m} ({eff:.0f} >= {thr:.0f} dB)" for m, eff, thr in ok))
+        print("Try first:  " + ", ".join(f"{m} ({eff:.0f} >= {db:.0f} dB, run {run})"
+                                         for m, eff, db, run in ok))
     else:
-        print("Try first:  nothing reaches the simulator thresholds; try fsk4 anyway, "
+        print("Try first:  no mode has worked on a path this poor yet; try fsk4 anyway, "
               "then move closer / louder")
-    print("            (simulator thresholds, DESIGN.md M6; only a hint, decode.py decides)")
+    print("            (effective SNR at which the mode worked in a real run, "
+          "HARDWARE_TESTS.md; only a hint, decode.py decides)")
     for w in r.warnings:
         print(f"WARNING:   {w}")
 

@@ -167,3 +167,16 @@ def test_measured_impulse_response_roundtrip(tmp_path, echo_report):
             assert b2.sir_db == pytest.approx(b1.sir_db, abs=1.0), b1.name
         else:
             assert b2.sir_db > 25, b1.name
+
+
+def test_suggestions_come_from_real_runs():
+    """The hint lists every mode whose band is at least as good as in the real run
+    where it worked, fastest first; on run 6's path (effective acoustic 16.5,
+    room 21.8, narrow 13.4 dB) that is every mode in the table."""
+    from types import SimpleNamespace as NS
+    bands = [NS(name="narrow", effective_db=13.4), NS(name="acoustic", effective_db=16.5),
+             NS(name="wide", effective_db=11.6), NS(name="room", effective_db=21.8)]
+    got = [m for m, *_ in probe.suggest_modems(NS(bands=bands))]
+    assert got == [m for m, *_ in probe.KNOWN_WORKING_DB]
+    poor = [NS(name=b.name, effective_db=5.0) for b in bands]
+    assert probe.suggest_modems(NS(bands=poor)) == []
