@@ -85,6 +85,7 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py probe.py analyze ../out/hwtest/rec_probe.m4a                 # analyze a real recording of it
 & $py simulate.py IN.wav OUT.wav --channel ideal --ir ../out/hwtest/REC_ir.wav --snr 30  # measured path
 & $py desktop.py                                             # desktop GUI (PySide6): transmit tab
+& $py make_shortcut.py                                       # Desktop + Start menu shortcut for the GUI (pythonw, no console)
 & $py compare.py --ir ../out/hwtest/ir/run5_ir.wav             # ours vs SSTV (~20 min) -> out/compare/
 & $py compare.py --systems codec2 --ir ../out/hwtest/ir/run5_ir.wav --out ../out/compare/codec2  # vs codec2
 ```
