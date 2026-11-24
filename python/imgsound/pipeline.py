@@ -648,7 +648,13 @@ def receive(samples: np.ndarray, params: ProtocolParams | None = None,
     if not st.objects:
         raise ReceiveError(f"No valid packet in {st.total} codewords "
                            f"({len(syncs)} preambles, {headers_ok} headers)", st.raw_blocks)
+    return _make_result(st, layout, image_id, len(syncs), headers_ok, syncs[good[0]], sr,
+                        first_part_params)
 
+
+def _make_result(st: "_RxState", layout: Layout, image_id: int, n_syncs: int, headers_ok: int,
+                 anchor, sr: int, fallback_params: ProtocolParams) -> ReceiveResult:
+    """The ReceiveResult of a receiver state that has at least one packet."""
     for o in st.objects.values():
         if o.solved is None or not o.solved[1].all():
             o.solved = o.decoder.solve()
@@ -656,8 +662,7 @@ def receive(samples: np.ndarray, params: ProtocolParams | None = None,
                for o in range(layout.n_objects)}
     obj0 = st.objects.get(0)
     first = next(iter(st.objects.values())).first
-    main_params = st.main_params or first_part_params
-    anchor = syncs[good[0]]
+    main_params = st.main_params or fallback_params
     return ReceiveResult(
         payload=results.get(0) if layout.n_objects == 1 else None,
         objects=results,
@@ -675,7 +680,7 @@ def receive(samples: np.ndarray, params: ProtocolParams | None = None,
         codewords_total=st.total,
         codewords_failed=st.failed,
         bytes_corrected=st.corrected,
-        syncs_found=len(syncs),
+        syncs_found=n_syncs,
         headers_ok=headers_ok,
         preamble_start_s=anchor.start / sr,
         preamble_score=anchor.score,
@@ -799,46 +804,72 @@ def _decode_segment(samples, start, n_blocks, first_block, df, p: ProtocolParams
          raw BER. Hence a second try only, after the plain one.
     Only codewords that failed so far are added, so a try can never lose any.
     """
-    block_samples = p.block_samples
-    drift = 0.0
-    seen: list[tuple[int, float]] = []  # (block index, measured block position)
-    done: list[tuple[int, int, float | None, object, list[bool]]] = []  # for pass 2
-    for blk in range(n_blocks):
-        if start < 0:
-            start += block_samples  # this block began before the recording did
-            continue
-        if start + block_samples > len(samples):
-            break
-        ratio = clock_ratio
-        if ratio is None and len(seen) >= 2:
-            ratio = np.polyfit(*zip(*seen), 1)[0] / block_samples
-        try:
-            d = p.m.demodulate_block(samples, start, p.block_bytes, df, ratio)
-        except ValueError:
-            break
-        st.raw_blocks[first_block + blk] = d.data
+    dec = _SegmentDecoder(start, n_blocks, first_block, df, p, image_id, st, clock_ratio)
+    dec.step(samples)
+    dec.finish(samples)
 
-        oks = []
-        for message, n_fixed in _fec_decode_block(d, p):
-            st.total += 1
-            oks.append(_add_codeword(message, n_fixed, p, image_id, st, first_block + blk))
-        st.failed += oks.count(False)
-        block_ok = sum(oks)
-        done.append((blk, start, ratio, d, oks))
 
-        # Clock tracking within the segment (see M5); only from decoded blocks.
-        step = 0
-        if block_ok:
-            seen.append((blk, start + d.timing_offset))
-            step = int(round(np.clip(d.timing_offset, -MAX_TIMING_STEP, MAX_TIMING_STEP)))
-        drift += step
-        start += block_samples + step
-    st.max_drift = max(st.max_drift, abs(drift))
-    _second_pass(samples, done, first_block, df, p, image_id, st)
-    for blk, _, _, _, oks in done:     # what even the second pass could not save
-        for i, ok in enumerate(oks):
-            if not ok:
-                st.emit("codeword_failed", block=first_block + blk, index=i)
+class _SegmentDecoder:
+    """_decode_segment in steps, for a receiver that gets the audio piece by
+    piece (stream.StreamReceiver): step() decodes every block whose audio is
+    complete and returns; call it again when there is more. finish() runs the
+    second pass and reports the codewords that stayed lost."""
+
+    def __init__(self, start, n_blocks, first_block, df, p: ProtocolParams, image_id: int,
+                 st: _RxState, clock_ratio: float | None = None):
+        self.start, self.n_blocks, self.first_block = start, n_blocks, first_block
+        self.df, self.p, self.image_id, self.st = df, p, image_id, st
+        self.clock_ratio = clock_ratio
+        self.blk = 0                      # next block to decode
+        self.drift = 0.0
+        self.seen: list[tuple[int, float]] = []  # (block index, measured block position)
+        self.done: list = []              # (block, start, ratio, DemodResult, ok per codeword)
+
+    @property
+    def finished(self) -> bool:
+        return self.blk >= self.n_blocks
+
+    def step(self, samples) -> None:
+        p, st, bs = self.p, self.st, self.p.block_samples
+        while self.blk < self.n_blocks:
+            if self.start < 0:
+                self.start += bs  # this block began before the recording did
+                self.blk += 1
+                continue
+            if self.start + bs > len(samples):
+                return            # its audio is not (yet) there
+            ratio = self.clock_ratio
+            if ratio is None and len(self.seen) >= 2:
+                ratio = np.polyfit(*zip(*self.seen), 1)[0] / bs
+            try:
+                d = p.m.demodulate_block(samples, self.start, p.block_bytes, self.df, ratio)
+            except ValueError:
+                return
+            b = self.first_block + self.blk
+            st.raw_blocks[b] = d.data
+            oks = []
+            for message, n_fixed in _fec_decode_block(d, p):
+                st.total += 1
+                oks.append(_add_codeword(message, n_fixed, p, self.image_id, st, b))
+            st.failed += oks.count(False)
+            self.done.append((self.blk, self.start, ratio, d, oks))
+            # Clock tracking within the segment (see M5); only from decoded blocks.
+            step = 0
+            if any(oks):
+                self.seen.append((self.blk, self.start + d.timing_offset))
+                step = int(round(np.clip(d.timing_offset, -MAX_TIMING_STEP, MAX_TIMING_STEP)))
+            self.drift += step
+            self.start += bs + step
+            self.blk += 1
+
+    def finish(self, samples) -> None:
+        st = self.st
+        st.max_drift = max(st.max_drift, abs(self.drift))
+        _second_pass(samples, self.done, self.first_block, self.df, self.p, self.image_id, st)
+        for blk, _, _, _, oks in self.done:     # what even the second pass could not save
+            for i, ok in enumerate(oks):
+                if not ok:
+                    st.emit("codeword_failed", block=self.first_block + blk, index=i)
 
 
 def _add_codeword(message, n_fixed, p: ProtocolParams, image_id: int, st: _RxState,

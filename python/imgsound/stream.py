@@ -1,0 +1,330 @@
+"""Streaming receiver: listen continuously, decode a transmission while it plays.
+
+pipeline.receive() takes a whole recording. StreamReceiver takes the audio in
+pieces as it comes from a microphone (feed()), and does the same work as soon
+as the audio for it is there:
+
+    idle       every HOP_S, look for a preamble in the newest audio (cheap)
+    preamble   wait for the header's audio, read it; no header = false alarm
+    segment    decode each block the moment its audio is complete
+               (pipeline._SegmentDecoder, the same code the batch receiver uses)
+    next       the next segment starts right after the last block: look for
+               its preamble there; same settings = next segment, other settings
+               of the same picture = next part (hybrid), another picture = a
+               new transmission; no preamble after a full segment = it was
+               lost, decode the segment at the predicted place anyway
+    done       when every object is complete, or the transmission ended: if
+               something is missing, one batch pass (pipeline.receive) over the
+               audio kept so far recovers what the live pass could not (the
+               blocks before the first preamble heard, a lost header); then the
+               result goes out as the "done" event and the receiver listens again
+
+Events: the same as pipeline.receive (preamble, layout, packet,
+codeword_failed, object) plus "done" with result= a pipeline.ReceiveResult,
+or None and reason= a text when nothing could be received. Preamble times are
+counted from the first sample ever fed.
+
+Not changed: the protocol. A stream fed in pieces gives the same picture as
+pipeline.receive() on the whole recording (tests/test_stream.py).
+"""
+
+import dataclasses
+
+import numpy as np
+
+from . import header, pipeline, sync
+from .pipeline import ProtocolParams
+
+HOP_S = 0.25            # preamble search interval while idle
+NEXT_TOLERANCE_S = 0.3  # search window around the predicted next preamble
+KEEP_S = 60.0           # audio kept while idle (for the final batch pass)
+
+
+class _Buffer:
+    """A growing float64 array with amortised appends (doubling capacity) and a
+    `base`: the absolute sample index of its first sample, so positions stay
+    valid when old audio is dropped."""
+
+    def __init__(self):
+        self.data = np.zeros(1 << 16)
+        self.n = 0
+        self.base = 0
+
+    def append(self, x: np.ndarray) -> None:
+        need = self.n + len(x)
+        if need > len(self.data):
+            grown = np.zeros(max(need, 2 * len(self.data)))
+            grown[: self.n] = self.data[: self.n]
+            self.data = grown
+        self.data[self.n: need] = x
+        self.n = need
+
+    def view(self) -> np.ndarray:
+        return self.data[: self.n]
+
+    @property
+    def end(self) -> int:       # absolute index one past the newest sample
+        return self.base + self.n
+
+    def drop_before(self, absolute: int) -> None:
+        k = min(max(0, absolute - self.base), self.n)
+        if k:
+            self.data[: self.n - k] = self.data[k: self.n]
+            self.n -= k
+            self.base += k
+
+
+class StreamReceiver:
+    def __init__(self, events=None, sample_rate: int = 48000, keep_s: float = KEEP_S):
+        self.emit = events or pipeline._no_events
+        self.sr = sample_rate
+        self.keep = int(keep_s * sample_rate)
+        self.buf = _Buffer()
+        self.pre_len = int(round(sync.PREAMBLE_SECONDS * sample_rate))
+        self.searched_to = 0           # absolute: preambles starting before this are handled
+        self.last_search_end = 0
+        self.done_image = None         # finished picture: its later segments are ignored
+        self.results = []              # every "done" result (None for failures)
+        self.sources = []              # per result: "live" or "batch" (the final pass)
+        self.session = None
+
+    # --- input --------------------------------------------------------------------
+    def feed(self, samples) -> None:
+        """Add audio (float, any length) and do whatever it allows."""
+        self.buf.append(np.asarray(samples, dtype=np.float64))
+        self._process()
+
+    def flush(self) -> None:
+        """End of input: finish what is open."""
+        if self.session is not None:
+            s = self.session
+            if s["dec"] is not None:
+                s["dec"].step(self.buf.view())
+                s["dec"].finish(self.buf.view())
+                s["dec"] = None
+            self._finalize()
+
+    @property
+    def receiving(self) -> bool:
+        return self.session is not None
+
+    # --- the state machine ------------------------------------------------------------
+    def _process(self) -> None:
+        while True:
+            if self.session is None:
+                if not self._idle():
+                    return
+            elif not self._receive():
+                return
+
+    def _search(self, lo_abs: int, hi_abs: int) -> list:
+        """Preambles starting in [lo_abs, hi_abs) whose whole preamble is in the
+        buffer; SyncResult.start made absolute."""
+        b = self.buf
+        lo = max(lo_abs - b.base, 0)
+        hi = min(hi_abs - b.base + self.pre_len, b.n)
+        if hi - lo < self.pre_len:
+            return []
+        found = sync.find_all_preambles(b.view()[lo:hi], self.sr)
+        out = []
+        for s in found:
+            start = s.start + lo + b.base
+            if (s.score >= pipeline.MIN_PREAMBLE_SCORE and lo_abs <= start < hi_abs
+                    and start + self.pre_len <= b.end):
+                out.append(dataclasses.replace(s, start=start))
+        return out
+
+    def _header_ready(self, s) -> bool:
+        """Is the audio of the header after preamble s complete?"""
+        # blip unclear (None): wait for the longer, robust header
+        longest = pipeline._sync_samples(self.sr, fast=bool(s.fast_header))
+        return s.start + longest + pipeline.MAX_TIMING_STEP <= self.buf.end
+
+    def _read_header(self, s):
+        local = dataclasses.replace(s, start=s.start - self.buf.base)
+        return pipeline._read_header(self.buf.view(), local, self.sr)
+
+    def _idle(self) -> bool:
+        """Look for a preamble. True = state changed (call again)."""
+        b = self.buf
+        if b.end - self.last_search_end < HOP_S * self.sr:
+            return False
+        self.last_search_end = b.end
+        # Search from where the last search stopped (minus a preamble, so one
+        # cut in half by the previous window is found whole now).
+        for s in self._search(self.searched_to, b.end - self.pre_len + 1):
+            if not self._header_ready(s):
+                self.searched_to = s.start     # look at it again with more audio
+                return False
+            h, timing = self._read_header(s)
+            self.searched_to = s.start + self.pre_len
+            self.emit("preamble", sync=s, header=h)
+            if h is None or h.image_id == self.done_image:
+                continue                       # false alarm, or a picture we have
+            self._start_session(s, h, timing)
+            return True
+        self.searched_to = max(self.searched_to, b.end - self.pre_len)
+        if b.n > self.keep + self.sr:          # keep KEEP_S of audio while idle
+            b.drop_before(b.end - self.keep)
+        return False
+
+    def _start_session(self, s, h, timing) -> None:
+        self.session = {"image_id": h.image_id, "layout": h.layout, "anchor": s,
+                        "st": pipeline._RxState(), "syncs": 1, "headers": 1,
+                        "start_abs": s.start, "dec": None, "part": None}
+        st = self.session["st"]
+        st.emit = self.emit
+        self.emit("layout", layout=h.layout)
+        self._start_part(s, h, timing)
+        # Audio a late joiner may still use: up to one segment before this preamble.
+        self.session["lookback_from"] = s.start - self.session["part"]["seg_len"] - self.pre_len
+
+    def _start_part(self, s, h, timing) -> None:
+        p = ProtocolParams(h.modem, h.rs_parity, h.depth, fec=h.fec)
+        # syncs: (segment number in the part, preamble start) of the preambles
+        # actually heard; j counts segments, guessed ones included.
+        self.session["part"] = {"params": p, "key": pipeline.key_of(h), "syncs": [], "j": -1,
+                                "seg_len": pipeline._sync_samples(self.sr, p.fast_header)
+                                + p.blocks_per_segment * p.block_samples}
+        self._start_segment(s, h.first_block, h.n_blocks, timing)
+
+    def _start_segment(self, s, first_block: int, n_blocks: int, timing: float) -> None:
+        """Segment whose preamble is s (start absolute)."""
+        sess, part = self.session, self.session["part"]
+        p = part["params"]
+        part["j"] += 1
+        part["syncs"].append((part["j"], s.start))
+        ratio = None
+        if len(part["syncs"]) >= 2:
+            # Segments follow each other at seg_len (sent samples): the
+            # preambles' spacing gives the clock ratio, as in the batch receiver.
+            ratio = np.polyfit(*zip(*part["syncs"]), 1)[0] / part["seg_len"]
+        data = (s.start - self.buf.base + pipeline._sync_samples(self.sr, p.fast_header)
+                + int(round(np.clip(timing, -pipeline.MAX_TIMING_STEP, pipeline.MAX_TIMING_STEP))))
+        sess["dec"] = pipeline._SegmentDecoder(data, n_blocks, first_block, s.freq_offset_hz, p,
+                                               sess["image_id"], sess["st"], ratio)
+        sess["n_blocks"], sess["first_block"], sess["df"] = n_blocks, first_block, s.freq_offset_hz
+        sess["inferred"] = False
+
+    def _receive(self) -> bool:
+        """Advance the open transmission. True = state changed (call again)."""
+        sess = self.session
+        st, dec = sess["st"], sess["dec"]
+        view = self.buf.view()
+        if dec is not None:
+            dec.step(view)
+            if st.all_complete(sess["layout"]):
+                dec.finish(view)
+                sess["dec"] = None
+                self._finalize()
+                return True
+            if sess["inferred"] and dec.blk >= 2 and st.total - st.failed == sess["good_before"]:
+                # A segment guessed after a lost preamble, and its first two
+                # blocks gave nothing: the transmission has ended.
+                sess["dec"] = None
+                self._finalize()
+                return True
+            if not dec.finished:
+                return False
+            dec.finish(view)
+            sess["dec"] = None
+            sess["next_at"] = dec.start + self.buf.base     # the next segment starts here
+        return self._next_segment()
+
+    def _next_segment(self) -> bool:
+        sess, part = self.session, self.session["part"]
+        b = self.buf
+        tol = int(NEXT_TOLERANCE_S * self.sr)
+        at = sess["next_at"]
+        if b.end < at + self.pre_len + tol:
+            return False                       # wait for the audio
+        cands = self._search(at - tol, at + tol)
+        if cands:
+            s = max(cands, key=lambda c: c.score)
+            if not self._header_ready(s):
+                return False
+            h, timing = self._read_header(s)
+            sess["syncs"] += 1
+            self.emit("preamble", sync=s, header=h)
+            if h is not None:
+                sess["headers"] += 1
+                if h.image_id != sess["image_id"]:
+                    # Another picture right after this one: finish this one, then
+                    # let the idle search pick the new one up from its preamble.
+                    self._finalize(resume_at=s.start)
+                    return True
+                if pipeline.key_of(h) == part["key"]:
+                    self._start_segment(s, h.first_block, h.n_blocks, timing)
+                else:
+                    self._start_part(s, h, timing)
+                return True
+            # Preamble without a header: same settings, the next blocks.
+            if sess["n_blocks"] == part["params"].blocks_per_segment:
+                self._start_segment(s, sess["first_block"] + sess["n_blocks"], sess["n_blocks"], 0.0)
+                return True
+            self._finalize()
+            return True
+        # No preamble where the next segment would start.
+        if sess["n_blocks"] == part["params"].blocks_per_segment and not sess.get("inferred"):
+            # A full segment: more may follow, its preamble lost. Decode at the
+            # predicted place; give up if nothing decodes (_receive).
+            ghost = sync.SyncResult(at, 0.0, sess["df"])   # "preamble" at the predicted place
+            self._start_segment(ghost, sess["first_block"] + sess["n_blocks"],
+                                sess["n_blocks"], 0.0)
+            part["syncs"].pop()        # a guessed position must not steer the clock fit
+            sess["inferred"] = True
+            sess["good_before"] = sess["st"].total - sess["st"].failed
+            return True
+        self._finalize()
+        return True
+
+    def _finalize(self, resume_at: int | None = None) -> None:
+        """Report the transmission ("done") and go back to listening."""
+        sess = self.session
+        st, layout = sess["st"], sess["layout"]
+        complete = bool(st.objects) and st.all_complete(layout)
+        result = None
+        source = "live"
+        if not complete:
+            # One batch pass over everything kept: recovers the blocks before
+            # the first preamble heard, segments whose header was lost, ...
+            # Only news is passed on (no packet / object twice).
+            seen = {(o, e) for o, ob in st.objects.items() for e in ob.decoder.symbols}
+            reported = set(st.reported)
+
+            def news(kind, **d):
+                if kind == "packet":
+                    if (d["obj"], d["esi"]) in seen:
+                        return
+                    seen.add((d["obj"], d["esi"]))
+                elif kind == "object":
+                    if d["obj"] in reported:
+                        return
+                    reported.add(d["obj"])
+                elif kind in ("preamble", "layout", "codeword_failed"):
+                    return
+                self.emit(kind, **d)
+
+            end = resume_at - self.buf.base if resume_at is not None else self.buf.n
+            start = max(sess["lookback_from"] - self.buf.base, 0)
+            try:
+                result = pipeline.receive(self.buf.view()[start:end], events=news)
+                if result.image_id != sess["image_id"]:
+                    result = None
+                else:
+                    source = "batch"
+            except pipeline.ReceiveError:
+                result = None
+        if result is None and st.objects:
+            result = pipeline._make_result(st, layout, sess["image_id"], sess["syncs"],
+                                           sess["headers"], sess["anchor"], self.sr,
+                                           sess["part"]["params"])
+        if result is not None and result.ok:
+            self.done_image = sess["image_id"]
+        self.results.append(result)
+        self.sources.append(source)
+        self.emit("done", result=result,
+                  reason="" if result is not None else "no valid packet")
+        self.session = None
+        self.searched_to = resume_at if resume_at is not None else self.buf.end - self.pre_len
+        self.last_search_end = 0
