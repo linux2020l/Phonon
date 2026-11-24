@@ -666,6 +666,41 @@ WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
       segment) from 0 dB on ssb and fm, 2 dB acoustic, 4 dB in the measured room; the
       header decodes whenever the preamble is found. fsk4 data works from 0 dB on ssb, so
       neither may become shorter without costing fsk4.
+   4. *Simulator bug: the peak SNR was referred to the RECEIVER.* `channel.simulate`
+      took the peak after the echoes / measured room. A frequency-selective path undoes
+      the TX peak reduction: in the run-5 room OFDM went from 5.5 to 13-14 dB peak-to-
+      average, fsk4 from 2.9 to 8.5 dB (echo model: OFDM ~9.5, fsk4 8.2). So every
+      system was charged for peaks the path creates, OFDM ~3 dB more than FSK, although a
+      real transmitter (FM deviation, PEP, a speaker at full scale) limits the peak at
+      ITS output and the receiver's noise does not care. Fixed: TX-output peak x the
+      path's power gain (mean |H|^2 over 300-6000 Hz, `channel.propagation_gain`). FM,
+      SSB, ideal and cable are unchanged (no echoes). The acoustic and room columns in
+      the tables above are therefore stale, also for codec2 and SSTV. Re-measured
+      (lowest SNR with the picture complete, 2 trials):
+
+      | Mode | Airtime | acoustic | room (run 5 IR) |
+      |---|---|---|---|
+      | acoustic-bpsk / -qpsk (7/8) | 25 / 13 s | 16 / 20 | 20 / 30 |
+      | room-qpsk (7/8) | 14 s | 20 | 25 |
+      | fsk4 | 114 s | **4** | 12 |
+      | acoustic-bpsk/ldpc12 | 46 s | 12 | 12 |
+      | acoustic-qpsk/ldpc12 | 24 s | 16 | 16 |
+      | room-qpsk/ldpc12 / room-bpsk/ldpc12 | 25 / 48 s | 16 / 12 | 16 / 12 |
+      | narrow-qpsk/ldpc12 | 44 s | 12 | 12 |
+      | narrow-bpsk/ldpc12 | 82 s | **8** | **8** |
+      | SSTV Robot36 / Martin M1, ideal receiver | 39 / 117 s | PSNR 17 / 20 at 12 dB | 13 / 13 at 12 dB |
+
+      codec2 must be re-run for these two columns (`compare.py --systems codec2 --channels
+      acoustic --ir ../out/hwtest/run5_ir.wav`, needs libcodec2, see CLAUDE.md).
+      The room-sim vs real check in 1. used the old reference; the real run-5 recording
+      remains consistent with the simulation (acoustic-qpsk decoded there at a probe SNR
+      of 33 dB, a receiver-side figure).
+
+   **Proposal (not decided):** (a) for OFDM use rate 1/2 or 2/3 by default instead of
+   7/8: at the same airtime QPSK + rate 1/2 beats BPSK + 7/8 by 4 dB (ssb) and the room
+   error floor disappears; (b) 30 s segments (needs a header version bump or a receiver
+   that reads the segment length from the headers); (c) 10 % fountain repair.
+   Together: narrow-qpsk/ldpc12 33 s from 8 dB (ssb) vs DATAC1 35 s from 8 dB.
 9. **M8:** protocol spec frozen -> port to a C/C++/Rust core -> Android.
 
 We add each feature separately and keep a working encode/decode at every step.
