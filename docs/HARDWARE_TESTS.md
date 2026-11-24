@@ -320,3 +320,20 @@ narrow-qpsk/ldpc12, room-bpsk/ldpc12, acoustic-bpsk/ldpc12 (3.4 min; kept as the
    risks are a moving channel (250 ms symbols, pilots 1 s apart per carrier) and
    frequency offsets (6.25 Hz spacing). To be simulated with this impulse response
    before any decision.
+
+### Run 10 (2026-11-24): first app-to-app test, PC -> phone, live
+
+Desktop app (Transmit) on the laptop -> the Android app (Receive, Listen) on the
+Galaxy S23+, acoustic, close range (exact distance and level not noted). A Full HD
+picture with **wide-16qam / LDPC 2/3: 580 packets (~98 kB) in 37 s, ~21 kbit/s of
+picture data**, decoded live by the streaming receiver on the phone (Python via
+Chaquopy); 2 preambles, 2 fast headers, frequency offset -0.23 Hz.
+
+1. The wide profile (300-15000 Hz, 4 ms guard) works acoustically at close range;
+   so far it was only simulated on a cable.
+2. No margin: 584 packets sent for K = 580, 4 codewords lost (the first three of the
+   transmission and one more), so the picture completed exactly at K. Large pictures
+   need more repair than the 10 % default rounds to for them.
+3. The first codewords of a transmission were lost again (as in runs 5-8): to be
+   looked into.
+
