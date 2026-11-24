@@ -107,8 +107,27 @@ def encode(h: Header) -> bytes:
 
 
 def decode(coded: bytes, quality: np.ndarray | None = None) -> Header | None:
-    """Reed-Solomon decode (weak bytes as erasures), check CRC and fields."""
-    erasures = None if quality is None else np.flatnonzero(quality < 0.4)
+    """Reed-Solomon decode, check CRC and fields.
+
+    Weak bytes (quality < 0.4) are tried as erasures first, then only the
+    HEADER_PARITY // 2 weakest, then none. Hardware run 8: the fast (OFDM)
+    header had 1 wrong byte but 16 bytes flagged weak (carriers below 0.4 x
+    the median in a room's uneven response, still correct at 35 dB): 16
+    erasures + 1 error is beyond RS(34,18), errors alone (up to 8) are not.
+    The CRC-16 rejects a wrong correction."""
+    tries = [None]
+    if quality is not None:
+        weak = np.flatnonzero(quality < 0.4)
+        weakest = weak[np.argsort(quality[weak])][: HEADER_PARITY // 2]
+        tries = [weak, np.sort(weakest), None]
+    for erasures in tries:
+        h = _decode_with(coded, erasures)
+        if h is not None:
+            return h
+    return None
+
+
+def _decode_with(coded: bytes, erasures) -> Header | None:
     payload = fec.decode_short(coded, HEADER_PARITY, erasures)
     if payload is None:
         return None

@@ -195,3 +195,17 @@ def test_header_of_the_wrong_kind_is_rejected():
                         header.modulate(h, fast=False), np.zeros(4800)])
     s = sync.find_preamble(x, FS)
     assert pipeline._read_header(x, s, FS) == (None, 0.0)
+
+
+def test_header_survives_wrongly_flagged_bytes():
+    """Hardware run 8: 1 wrong byte, but 16 correct bytes flagged weak -> with all
+    of them as erasures RS(34,18) fails. The decoder then retries with fewer
+    erasures and with none."""
+    h = header.Header("room-16qam", "ldpc23", 0, 4, 3, 0, 77, Layout(1, 320, 240, 1, 1))
+    coded = bytearray(header.encode(h))
+    coded[20] ^= 0x10                                   # the one real error
+    quality = np.ones(len(coded))
+    quality[[i for i in range(len(coded)) if i != 20][:16]] = 0.2   # 16 good bytes "weak"
+    assert header.decode(bytes(coded), quality) == h
+    coded[:9] = bytes(b ^ 0xFF for b in coded[:9])     # 9 more errors, unflagged: too many
+    assert header.decode(bytes(coded), np.ones(len(coded))) is None

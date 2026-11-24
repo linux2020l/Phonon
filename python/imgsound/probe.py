@@ -77,7 +77,7 @@ PROFILE_COLORS = {"narrow": "#1baf7a", "acoustic": "#e87ba4", "wide": "#eb6834"}
 # it suggested only fsk4 for a path on which all seven modes then decoded.
 # Only a hint for what to try first; the real test is decode.py.
 KNOWN_WORKING_DB = [
-    ("room-16qam/ldpc", "room", 21.5, 7),          # 8.5 s, raw BER at the code's limit
+    ("room-16qam/ldpc", "room", 21.5, 7),          # 6.5 s (v4); run 7 at the code's limit
     ("acoustic-16qam/ldpc23", "acoustic", 16.5, 7),
     ("room-16qam/ldpc23", "room", 21.5, 7),
     ("acoustic-16qam/ldpc12", "acoustic", 16.0, 6),

@@ -67,27 +67,27 @@ Single parts can still be done by hand: `probe.py make/analyze` for the probe al
 OK = picture intact; hdr = header decoded but data lost (n/24 codewords);
 no hdr = not even a header decoded. Airtime for the test card with the v3 header.
 
-| Modem          | Raw rate   | Airtime | Run 1: enh. on, Samsung M4A | Run 2: enh. off, Samsung M4A | Run 3: other app, default source | Run 4: Unprocessed, header v3 | Run 5: Costas, left speaker only | Run 6: one-speaker file, rate 1/2  | Run 7: speed ceiling (raw BER) |
-|----------------|------------|---------|-----------------------------|------------------------------|----------------------------------|-------------------------------|----------------------------------|------------------------------------|--------------------------------|
-| room-16qam     | 9984 b/s   | 8.5 s   | -                           | -                            | -                                | -                             | hdr 7/24                         | -                                  | **OK** (1.7 %)                 |
-| room-qpsk      | 4992 b/s   | 13.7 s  | -                           | -                            | -                                | -                             | **OK**                           | -                                  | **OK** (0.17 %)                |
-| room-bpsk      | 2496 b/s   | 26.1 s  | -                           | -                            | -                                | -                             | hdr 16/24 (channel moved, run 5) | -                                  | -                              |
-| acoustic-16qam | 10400 b/s  | 8.3 s   | no hdr                      | no hdr                       | hdr 0/24                         | hdr 0/24                      | no hdr                           | -                                  | hdr 0/24 (no packet)           |
-| acoustic-qpsk  | 5200 b/s   | 12.9 s  | no hdr                      | hdr 6/24                     | no hdr                           | **OK**                        | **OK**                           | **OK** (24/24)                     | **OK** (1.3 %)                 |
-| acoustic-bpsk  | 2600 b/s   | 24.9 s  | **OK**                      | **OK**                       | no hdr                           | **OK**                        | **OK**                           | -                                  | -                              |
-| narrow-qpsk    | 2750 b/s   | 23.7 s  | hdr 0/24                    | hdr 0/24                     | no hdr                           | hdr 0/24                      | -                                | -                                  | -                              |
-| fsk4           | 500 b/s    | 114 s   | hdr 0/24                    | **OK**                       | no hdr                           | hdr 0/24                      | -                                | -                                  | -                              |
-| room-16qam/ldpc12 | 9984 b/s    | 12.8 s   | -                            | -                             | -                                 | -                              | -                                 | **OK** (44/44)                     | **OK** (1.3 %)                 |
-| acoustic-16qam/ldpc12 | 10400 b/s   | 12.4 s   | -                            | -                             | -                                 | -                              | -                                 | **OK** (44/44)                     | **OK** (4.7 %)                 |
-| acoustic-qpsk/ldpc12 | 5200 b/s    | 23.6 s   | -                            | -                             | -                                 | -                              | -                                 | **OK** (44/44)                     | -                              |
-| room-qpsk/ldpc12 | 4992 b/s    | 25.1 s   | -                            | -                             | -                                 | -                              | -                                 | **OK** (44/44)                     | -                              |
-| acoustic-bpsk/ldpc12 | 2600 b/s    | 46.0 s   | -                            | -                             | -                                 | -                              | -                                 | **OK** (36/36)                     | -                              |
-| narrow-qpsk/ldpc12 | 2750 b/s    | 43.8 s   | -                            | -                             | -                                 | -                              | -                                 | **OK** (36/36)                     | -                              |
-| room-16qam/ldpc23 | 9984 b/s | 10.2 s | - | - | - | - | - | - | **OK** (1.7 %) |
-| acoustic-16qam/ldpc23 | 10400 b/s | 9.9 s | - | - | - | - | - | - | **OK** (4.6 %) |
+| Modem          | Raw rate   | Airtime | Run 1: enh. on, Samsung M4A | Run 2: enh. off, Samsung M4A | Run 3: other app, default source | Run 4: Unprocessed, header v3 | Run 5: Costas, left speaker only | Run 6: one-speaker file, rate 1/2  | Run 7: speed ceiling (raw BER) | Run 8: header v4 (raw BER)   |
+|----------------|------------|---------|-----------------------------|------------------------------|----------------------------------|-------------------------------|----------------------------------|------------------------------------|--------------------------------|------------------------------|
+| room-16qam     | 9984 b/s   | 8.5 s   | -                           | -                            | -                                | -                             | hdr 7/24                         | -                                  | **OK** (1.7 %)                 | **OK** 6.5 s (0.60 %)        |
+| room-qpsk      | 4992 b/s   | 13.7 s  | -                           | -                            | -                                | -                             | **OK**                           | -                                  | **OK** (0.17 %)                | **OK** (0.20 %)              |
+| room-bpsk      | 2496 b/s   | 26.1 s  | -                           | -                            | -                                | -                             | hdr 16/24 (channel moved, run 5) | -                                  | -                              | -                            |
+| acoustic-16qam | 10400 b/s  | 8.3 s   | no hdr                      | no hdr                       | hdr 0/24                         | hdr 0/24                      | no hdr                           | -                                  | hdr 0/24 (no packet)           | 13/24 (2.3 %)                |
+| acoustic-qpsk  | 5200 b/s   | 12.9 s  | no hdr                      | hdr 6/24                     | no hdr                           | **OK**                        | **OK**                           | **OK** (24/24)                     | **OK** (1.3 %)                 | **OK** (0.46 %)              |
+| acoustic-bpsk  | 2600 b/s   | 24.9 s  | **OK**                      | **OK**                       | no hdr                           | **OK**                        | **OK**                           | -                                  | -                              | -                            |
+| narrow-qpsk    | 2750 b/s   | 23.7 s  | hdr 0/24                    | hdr 0/24                     | no hdr                           | hdr 0/24                      | -                                | -                                  | -                              | -                            |
+| fsk4           | 500 b/s    | 114 s   | hdr 0/24                    | **OK**                       | no hdr                           | hdr 0/24                      | -                                | -                                  | -                              | -                            |
+| room-16qam/ldpc12 | 9984 b/s    | 12.8 s   | -                            | -                             | -                                 | -                              | -                                 | **OK** (44/44)                     | **OK** (1.3 %)                 | **OK** 10.0 s (0.63 %)       |
+| acoustic-16qam/ldpc12 | 10400 b/s   | 12.4 s   | -                            | -                             | -                                 | -                              | -                                 | **OK** (44/44)                     | **OK** (4.7 %)                 | **OK** 9.7 s (2.6 %)         |
+| acoustic-qpsk/ldpc12 | 5200 b/s    | 23.6 s   | -                            | -                             | -                                 | -                              | -                                 | **OK** (44/44)                     | -                              | -                            |
+| room-qpsk/ldpc12 | 4992 b/s    | 25.1 s   | -                            | -                             | -                                 | -                              | -                                 | **OK** (44/44)                     | -                              | -                            |
+| acoustic-bpsk/ldpc12 | 2600 b/s    | 46.0 s   | -                            | -                             | -                                 | -                              | -                                 | **OK** (36/36)                     | -                              | -                            |
+| narrow-qpsk/ldpc12 | 2750 b/s    | 43.8 s   | -                            | -                             | -                                 | -                              | -                                 | **OK** (36/36)                     | -                              | -                            |
+| room-16qam/ldpc23 | 9984 b/s | 10.2 s | - | - | - | - | - | - | **OK** (1.7 %) | **OK** 7.4 s (0.66 %)        |
+| acoustic-16qam/ldpc23 | 10400 b/s | 9.9 s | - | - | - | - | - | - | **OK** (4.6 %) | **OK** 7.2 s (2.4 %)         |
 
 wide-* (cable profile) is not in the acoustic test file. "-" = not in that run's test file
-(runs 1-4: the v2/v3 files with narrow-qpsk and fsk4; run 5: the Costas file with room-*; run 6: the rate-1/2 file; run 7: the speed-ceiling file).
+(runs 1-4: the v2/v3 files with narrow-qpsk and fsk4; run 5: the Costas file with room-*; run 6: the rate-1/2 file; run 7: the speed-ceiling file; run 8: the same modes with header v4).
 
 ## Log
 
@@ -110,6 +110,8 @@ wide-* (cable profile) is not in the acoustic test file. "-" = not in that run's
 | 2026-11-24 | same, **one-speaker test file** (stereo, right channel silent; Windows balance centred), rate-1/2 modes | ~0 (same position) | ? | 37 / 34 dB, SIR 16.6 (narrow 13.5, room 21.9), -18 ppm (probe) | all seven (both 16QAM modes, narrow-qpsk, rate 1/2 and 7/8) | **OK**, every codeword in the first pass |
 | 2026-11-24 | same, speed-ceiling test file (16QAM at 7/8, 2/3, 1/2) | ~0 (same position) | ? | 40 / 35 dB, SIR 16.7 (narrow 13.9, room 22.0), -12 ppm (probe) | room-16qam (7/8, 2/3, 1/2), acoustic-16qam (2/3, 1/2), acoustic-qpsk, room-qpsk | **OK** |
 | | | | | | acoustic-16qam (7/8) | header, no packet |
+| 2026-11-24 | same, header v4 (30 s segments, 10 % repair, fast header for 16QAM) | ~0 (same position) | ? | 39 / 36 dB, SIR 16.7 (narrow 13.0, room 22.8), -10 ppm (probe) | room-16qam (7/8, 2/3, 1/2), acoustic-16qam (2/3, 1/2), acoustic-qpsk, room-qpsk | **OK** |
+| | | | | | acoustic-16qam (7/8) | fast header lost (fixed in the receiver, then 13/24) |
 
 ### Findings, run 1 (2026-11-23, phone right under the laptop)
 
@@ -271,3 +273,19 @@ before header v4 to analyze, as do all recordings up to run 7).
 4. At 8.5 s the preamble + header (2.6 s, fixed) are 30 % of the airtime: for faster
    pictures the per-segment overhead is now the lever, not the modem.
 5. Recordings can now be picked up automatically: `hwtest.py watch FOLDER` (below).
+
+### Findings, run 8 (2026-11-24, header v4: fast header, 30 s segments, 10 % repair)
+
+1. **The fast header works on a real path**: decoded in 5 of the 6 16QAM sections, and
+   the blip direction was right in all 8 (fast / robust). Fastest picture so far:
+   **room-16qam/ldpc 6.5 s** (raw BER 0.60 %, rate 7/8 has margin this time), with a
+   comfortable margin room-16qam/ldpc23 7.4 s and acoustic-16qam/ldpc23 7.2 s.
+2. The lost fast header (acoustic-16qam/ldpc) had ONE wrong byte, but 16 correct bytes
+   were flagged weak (carriers below 0.4 x the median of the room's uneven response,
+   still right at 35 dB) and taken as erasures: 16 erasures + 1 error is beyond
+   RS(34,18). Even the headers that decoded had 13-15 such flags. Fixed in the receiver
+   (`header.decode` retries with the 8 weakest bytes as erasures, then with none; the
+   CRC-16 rejects a wrong correction); re-checked: the header decodes, the data then
+   gets 13/24 codewords (rate 7/8 at its limit for acoustic-16qam, as in run 7).
+3. Raw BER as in runs 6-7: room-16qam 0.60-0.66 %, acoustic-16qam 2.3-2.6 %,
+   acoustic-qpsk 0.46 %, room-qpsk 0.20 %.
