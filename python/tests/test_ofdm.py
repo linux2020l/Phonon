@@ -5,7 +5,7 @@ import dataclasses
 import numpy as np
 import pytest
 
-from imgsound import channel, measure, pipeline
+from imgsound import channel, measure, packets, pipeline
 from imgsound.modem import MODEMS, get_modem
 
 FS = 48000
@@ -153,3 +153,66 @@ def test_room_profile_rides_out_long_echoes():
         ber[name] = _block_ber(name, data, y, 3000)
     assert ber["room-qpsk"] == 0
     assert ber["acoustic-qpsk"] > 0.01
+
+
+# --- second receiver pass over a segment (pipeline._second_pass) ---
+
+def test_residual_offset_is_measured():
+    """Each block reports the frequency offset left after the caller's estimate;
+    the second pass adds the segment's average to the preamble's offset."""
+    m = get_modem("room-qpsk")
+    data = np.random.default_rng(0).bytes(1020)
+    x = np.concatenate([np.zeros(3000), m.modulate_block(data), np.zeros(3000)])
+    y = channel.frequency_shift(x, 0.3, FS)
+    for df in (0.0, 0.3, 0.6):
+        r = m.demodulate_block(y, 3000, len(data), df)
+        assert r.data == data
+        assert r.freq_residual_hz == pytest.approx(0.3 - df, abs=0.03)
+
+
+def test_channel_prior_lowers_ber_of_short_blocks():
+    """room-16qam blocks (7 symbols) see each carrier's pilot 1-2 times. With the
+    channel averaged over 12 blocks as a prior the estimate is far less noisy."""
+    m = get_modem("room-16qam")
+    rng = np.random.default_rng(8)
+    blocks = [rng.bytes(1020) for _ in range(12)]
+    x = np.concatenate([m.modulate_block(b) for b in blocks])
+    n = len(x) // len(blocks)
+    y = channel.add_noise(np.concatenate([np.zeros(3000), x, np.zeros(3000)]), 22, FS, rng)
+    first = [m.demodulate_block(y, 3000 + i * n, 1020) for i in range(len(blocks))]
+    acc = sum(d.channel * d.channel_looks for d in first)  # no echoes: no phase to align
+    looks = sum(d.channel_looks for d in first).astype(float)
+    prior = (acc / looks, looks)
+    def ber(results):
+        return np.mean([measure.count_bit_errors(b, d.data) for b, d in zip(blocks, results)]) / 8160
+    second = [m.demodulate_block(y, 3000 + i * n, 1020, channel_prior=prior)
+              for i in range(len(blocks))]
+    assert ber(second) < 0.3 * ber(first)  # measured: 1.8e-3 -> 1.7e-4
+
+
+def test_second_pass_corrects_the_offset_and_adds_codewords(monkeypatch):
+    """Blocks with a true 0.4 Hz offset, demodulated with the preamble's df = 0
+    and marked failed: the second pass must re-demodulate them at ~0.4 Hz and
+    hand every codeword to the fountain decoder (counted as no longer failed)."""
+    params = pipeline.params_from_spec("room-qpsk/ldpc12")
+    payload = np.random.default_rng(9).bytes(1500)
+    blocks = pipeline.build_blocks(payload, params=params)
+    m = params.m
+    x = np.concatenate([np.zeros(3000)] + [m.modulate_block(b) for b in blocks]
+                       + [np.zeros(3000)])
+    y = channel.frequency_shift(x, 0.4, FS)
+    n = params.block_samples
+    done = [(i, 3000 + i * n, None, m.demodulate_block(y, 3000 + i * n, len(b)),
+             [False] * params.interleave_depth) for i, b in enumerate(blocks)]
+    used_df = []
+    orig = type(m).demodulate_block
+    def spy(self, samples, start, n_bytes, df=0.0, ratio=None, channel_prior=None):
+        used_df.append(df)
+        return orig(self, samples, start, n_bytes, df, ratio, channel_prior)
+    monkeypatch.setattr(type(m), "demodulate_block", spy)
+    st = pipeline._RxState()
+    st.failed = len(blocks) * params.interleave_depth
+    pipeline._second_pass(y, done, 0, 0.0, params, packets.make_image_id(payload), st)
+    assert used_df and all(abs(df - 0.4) < 0.03 for df in used_df)
+    assert st.failed == 0
+    assert st.objects[0].try_solve()

@@ -701,6 +701,42 @@ WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
    error floor disappears; (b) 30 s segments (needs a header version bump or a receiver
    that reads the segment length from the headers); (c) 10 % fountain repair.
    Together: narrow-qpsk/ldpc12 33 s from 8 dB (ssb) vs DATAC1 35 s from 8 dB.
+   **16QAM: second receiver pass (2026-11-24, receiver only, no format change).**
+   Why room-16qam fails in rooms, checked one by one:
+   - *Preamble offset bias* (0.28 / 0.49 Hz on the run-3 / run-4 impulse responses, a
+     path with no offset; run 5: <= 0.15 Hz): costs room-16qam (7/8) at 40 dB (0/2 ->
+     2/2 with the offset forced to 0, raw BER 2.0 -> 1.6 %); nothing on the real run-5
+     recording (offset forced to 0: same 7/24 codewords). With rate 1/2 both 16QAM
+     modes decode at 40 dB on all five measured rooms regardless.
+   - *Noisy channel estimate*: a room-16qam block has 7 symbols, each carrier sees its
+     pilot 1-2 times. With the channel averaged over 12 blocks as a prior, AWGN 22 dB:
+     raw BER 1.8e-3 -> 1.7e-4 (`tests/test_ofdm.py`).
+   Hence `pipeline._second_pass`: if a codeword of a segment failed, its block is
+   demodulated again (1) with the segment's residual offset measured from the pilots
+   (`DemodResult.freq_residual_hz`), (2) if still failing, also with the channel
+   averaged over the segment's blocks (`channel_prior`). Only codewords that failed so
+   far are added, so it can never lose one. Simulated, 30 ppm, 2 trials, picture
+   complete before -> after (with try 2 only; try 1 came after this run):
+
+   | Measured room | room-16qam/ldpc12 at 20 dB | room-16qam (7/8) at 40 dB | acoustic-16qam/ldpc12 at 20 dB |
+   |---|---|---|---|
+   | run 1 / 2 / 3 | 0->0, 0->2, 0->0 | 0->0, 1->2, 0->1 | 0->0, 0->0, 0->1 |
+   | run 4 / 5     | 0->0, 0->2 | 0->1, 1->2 | 0->0, 0->1 |
+   | acoustic model | 0->2 | (30 dB) 2->2 | 2->2 |
+
+   So about 2 dB for 16QAM in simulation; room-qpsk/ldpc12 already passes at 20 dB.
+   **Not on the real run-5 recording:** same codewords for every mode (acoustic-qpsk
+   22 -> 24/24). There the channel prior RAISED the raw BER in every variant tried
+   (all blocks, all but the block itself, a quarter weight, +-2 neighbours; e.g.
+   room-qpsk block 1: 0.7 % -> 4-12 %): the real channel changes within ~0.5 s
+   (coherence of the block estimates 0.87-0.98, i.e. -11..-14 dB of change, against a
+   static simulator). Also seen: the first two room-16qam blocks of the segment are bad
+   on every symbol (13 % vs 1.6-3 % later; not the header's echo tail, which would hit
+   only the first symbol), and every block's first and last symbol is worse (fewer
+   pilot looks at the edge of the time average). Open: per-symbol tracking that follows
+   a moving channel (e.g. decision-directed from decoded codewords), and why the start
+   of a segment is worse. Run 6 (room-16qam/ldpc12 and acoustic-16qam/ldpc12 are in the
+   test file) will tell how much of this matters at rate 1/2.
 9. **M8:** protocol spec frozen -> port to a C/C++/Rust core -> Android.
 
 We add each feature separately and keep a working encode/decode at every step.

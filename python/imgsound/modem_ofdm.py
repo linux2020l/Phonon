@@ -323,7 +323,12 @@ class OfdmModem(Modem):
     # --- receiver ---
 
     def demodulate_block(self, samples, start, n_bytes, freq_offset_hz=0.0,
-                         clock_ratio=None) -> DemodResult:
+                         clock_ratio=None, channel_prior=None) -> DemodResult:
+        """channel_prior: (channel, looks) per carrier, the average of the other
+        blocks of the segment (DemodResult.channel / channel_looks, summed by the
+        pipeline). A short block sees each carrier's pilot only 1-2 times (room-
+        16qam: 7 symbols, pilot every 4th); the prior adds the looks of the whole
+        segment, weighted by their number, so the estimate is less noisy."""
         p = self.profile
         n_sym = self.n_symbols(n_bytes)
         seg = samples[start : start + n_sym * p.symbol]
@@ -411,12 +416,24 @@ class OfdmModem(Modem):
             seen = np.flatnonzero(looks > 0)
             j = np.arange(len(looks))
             ref = np.interp(j, seen, ref[seen].real) + 1j * np.interp(j, seen, ref[seen].imag)
+        block_channel = np.where(looks > 0, ref, 0)
+        prior_h = prior_looks = None
+        if channel_prior is not None:
+            # The prior has its own common phase: turn it onto this block's.
+            prior_h, prior_looks = channel_prior
+            turn = (np.conj(prior_h) * block_channel * looks).sum()
+            prior_h = prior_h * np.exp(1j * np.angle(turn))
+            ref = ((ref * looks + prior_h * prior_looks)
+                   / np.maximum(looks + prior_looks, 1e-12))
         cpe = np.angle((obs_flat * np.conj(ref)[None, :] * mask).sum(axis=1))
         aligned = obs_flat * np.exp(-1j * cpe)[:, None]
 
         # 3) Per-carrier channel: average that carrier's pilot looks over +-SMOOTH
         #    symbols. Where none is available (long dropout), use the block average.
         h, weight = _weighted_time_average(aligned, w, p.freq_smooth)
+        if prior_h is not None:
+            h = (h * weight + prior_h * prior_looks) / np.maximum(weight + prior_looks, 1e-12)
+            weight = weight + prior_looks
         h = np.where(weight > 0, h, ref[None, :])
         h = h * np.exp(1j * cpe)[:, None] * np.conj(derot * spin)  # put phases back
 
@@ -434,7 +451,10 @@ class OfdmModem(Modem):
         rel = mag / max(np.median(mag), 1e-12) * np.minimum(rel_level, 1.0)[:, None]
         per_bit = np.repeat(rel[data_pos], self.bpc)[: n_bytes * 8]
         quality = per_bit.reshape(n_bytes, 8).min(axis=1)
-        return DemodResult(data, quality, float(timing_offset), llr)
+        # cpe_rate (rad per symbol) is a frequency error still left: in Hz.
+        residual_hz = cpe_rate / (2 * np.pi * p.symbol / SAMPLE_RATE)
+        return DemodResult(data, quality, float(timing_offset), llr,
+                           float(residual_hz), block_channel, looks)
 
     # --- theory (coherent detection, perfect channel knowledge, AWGN) ---
 

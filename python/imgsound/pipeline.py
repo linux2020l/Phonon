@@ -59,6 +59,10 @@ ERASURE_THRESHOLD = 0.4
 # wild estimate from a bad block; the next block picks up the rest.
 MAX_TIMING_STEP = 48
 
+# Second pass (_second_pass): a residual frequency offset below this is not
+# worth a retry of its own (0.05 Hz turns a 12.5 Hz room carrier by 0.4 %).
+MIN_RESIDUAL_HZ = 0.05
+
 # Hybrid mode: the preview gets at least this many repair symbols and at least
 # PREVIEW_REPAIR_FRACTION x K. It is small (2-3 symbols), so this is cheap, and
 # with m extra symbols the fountain decode fails with probability < 2^-m.
@@ -664,10 +668,24 @@ def _decode_segment(samples, start, n_blocks, first_block, df, p: ProtocolParams
     the caller does not know it (a part with a single preamble), it is measured
     here from the timing of the blocks decoded so far (a straight line through
     their measured positions), from the third block on.
+
+    Second pass (OFDM): if a codeword failed, the failed blocks are demodulated
+    again with what the whole segment taught us (no format change), in two tries:
+      1. the frequency offset: the preamble's estimate is biased in reverberant
+         rooms (up to 0.5 Hz on a path with none, run 3/4 impulse responses);
+         each block measures what is left from its pilots, the segment's
+         average corrects df;
+      2. still failing: also the channel averaged over all blocks of the segment
+         as a prior (more pilot looks per carrier than one short block has).
+         This helps on a static channel (simulator) but NOT on the real run-5
+         recording, whose channel changes within ~0.5 s: there it raised the
+         raw BER. Hence a second try only, after the plain one.
+    Only codewords that failed so far are added, so a try can never lose any.
     """
     block_samples = p.block_samples
     drift = 0.0
     seen: list[tuple[int, float]] = []  # (block index, measured block position)
+    done: list[tuple[int, int, float | None, object, list[bool]]] = []  # for pass 2
     for blk in range(n_blocks):
         if start < 0:
             start += block_samples  # this block began before the recording did
@@ -683,21 +701,13 @@ def _decode_segment(samples, start, n_blocks, first_block, df, p: ProtocolParams
             break
         st.raw_blocks[first_block + blk] = d.data
 
-        block_ok = 0
+        oks = []
         for message, n_fixed in _fec_decode_block(d, p):
             st.total += 1
-            pkt = packets.parse_packet(message) if message is not None else None
-            if pkt is None or pkt.image_id != image_id:
-                st.failed += 1
-                continue
-            block_ok += 1
-            st.corrected += n_fixed
-            o = st.objects.get(pkt.obj)
-            if o is None:
-                o = st.objects[pkt.obj] = _ObjectState(pkt, p)
-            o.decoder.add(pkt.esi, pkt.data)
-            if pkt.obj == max(st.objects):  # the part with the main picture
-                st.main_params = p
+            oks.append(_add_codeword(message, n_fixed, p, image_id, st))
+        st.failed += oks.count(False)
+        block_ok = sum(oks)
+        done.append((blk, start, ratio, d, oks))
 
         # Clock tracking within the segment (see M5); only from decoded blocks.
         step = 0
@@ -707,3 +717,59 @@ def _decode_segment(samples, start, n_blocks, first_block, df, p: ProtocolParams
         drift += step
         start += block_samples + step
     st.max_drift = max(st.max_drift, abs(drift))
+    _second_pass(samples, done, first_block, df, p, image_id, st)
+
+
+def _add_codeword(message, n_fixed, p: ProtocolParams, image_id: int, st: _RxState) -> bool:
+    """Hand one decoded codeword to the fountain decoder. False = not usable."""
+    pkt = packets.parse_packet(message) if message is not None else None
+    if pkt is None or pkt.image_id != image_id:
+        return False
+    st.corrected += n_fixed
+    o = st.objects.get(pkt.obj)
+    if o is None:
+        o = st.objects[pkt.obj] = _ObjectState(pkt, p)
+    o.decoder.add(pkt.esi, pkt.data)
+    if pkt.obj == max(st.objects):  # the part with the main picture
+        st.main_params = p
+    return True
+
+
+def _second_pass(samples, done, first_block, df, p: ProtocolParams, image_id: int,
+                 st: _RxState) -> None:
+    """See _decode_segment. done: (block, start, clock ratio, DemodResult, ok per
+    codeword) of the first pass."""
+    failed = [x for x in done if not all(x[4])]
+    with_channel = [x[3] for x in done if x[3].channel is not None]
+    if not failed or not with_channel:
+        return  # all decoded, or not OFDM
+    # Offset left over: average of the blocks, weighted by their pilot looks.
+    w = np.array([d.channel_looks.sum() for d in with_channel], dtype=float)
+    residual = float(np.average([d.freq_residual_hz for d in with_channel], weights=w))
+    # Channel: sum of the blocks, each first turned onto the first one's
+    # common phase (every block has its own).
+    acc = with_channel[0].channel * with_channel[0].channel_looks
+    looks = with_channel[0].channel_looks.astype(float)
+    for d in with_channel[1:]:
+        turn = (np.conj(acc) * d.channel * d.channel_looks).sum()
+        acc = acc + d.channel * d.channel_looks * np.exp(-1j * np.angle(turn))
+        looks = looks + d.channel_looks
+    prior = (np.where(looks > 0, acc / np.maximum(looks, 1e-12), 0), looks)
+    tries = [None, prior] if abs(residual) >= MIN_RESIDUAL_HZ else [prior]
+    for blk, start, ratio, _, oks in failed:
+        oks = list(oks)
+        for channel_prior in tries:
+            try:
+                d = p.m.demodulate_block(samples, start, p.block_bytes, df + residual, ratio,
+                                         channel_prior=channel_prior)
+            except ValueError:
+                break
+            results = _fec_decode_block(d, p)
+            if sum(m is not None for m, _ in results) > sum(oks):
+                st.raw_blocks[first_block + blk] = d.data
+            for i, (message, n_fixed) in enumerate(results):
+                if not oks[i] and _add_codeword(message, n_fixed, p, image_id, st):
+                    oks[i] = True
+                    st.failed -= 1
+            if all(oks):
+                break

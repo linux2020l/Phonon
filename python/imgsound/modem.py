@@ -28,6 +28,14 @@ class DemodResult:
     # Soft bits for LDPC: one log-likelihood ratio per bit (positive = 0 more
     # likely), in the same bit order as `data`. Only the RELATIVE size matters.
     llr: np.ndarray | None = None
+    # OFDM only (None / 0 for FSK), for the receiver's second pass over a
+    # segment (pipeline._decode_segment): the frequency offset still left after
+    # the caller's freq_offset_hz, measured from the pilots (Hz), and this
+    # block's channel per carrier with timing and common phase removed, plus
+    # the number of pilot looks behind each value (0 = not seen).
+    freq_residual_hz: float = 0.0
+    channel: np.ndarray | None = None
+    channel_looks: np.ndarray | None = None
 
 
 class Modem:
