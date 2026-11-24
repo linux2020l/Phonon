@@ -83,7 +83,14 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py probe.py make ../out/hwtest/probe.wav                         # channel probe signal (12.8 s)
 & $py probe.py analyze ../out/hwtest/rec_probe.m4a                 # analyze a real recording of it
 & $py simulate.py IN.wav OUT.wav --channel ideal --ir ../out/hwtest/REC_ir.wav --snr 30  # measured path
+& $py compare.py --ir ../out/hwtest/run5_ir.wav             # ours vs SSTV (~20 min) -> out/compare/
+& $py compare.py --systems codec2 --ir ../out/hwtest/run5_ir.wav --out ../out/compare/codec2  # vs codec2
 ```
+
+`compare.py` needs `pip install sstv` (SSTV test tool only). `--systems codec2` needs
+`libcodec2.dll` in `%USERPROFILE%\.venvs\codec2` (from the FreeDATA wheel, see
+`bench_codec2.py`); Claude Code's auto mode blocks loading it, so the author runs that
+command with `!`.
 
 Library layout: `python/imgsound/` has one module per layer (`image_codec`, `fountain`,
 `packets`, `fec`, `sync`, `modem` (interface + `get_modem`), `modem_fsk`, `modem_ofdm`,

@@ -582,6 +582,39 @@ WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
    narrow-qpsk ssb 12/14 dB 0/0 -> 67/100, fm unchanged. Open: the per-tone offset
    estimate keeps a 0.4 Hz bias on run 4; with the offset forced to 0 room-16qam decodes
    there (replay at 40 dB).
+   **Comparison with existing systems (`compare.py`, 2026-11-24).** Same picture (test
+   card, 320x240, WebP 4.4 kB, PSNR 29.3 dB), same simulated channels, peak SNR in 3 kHz,
+   30 ppm, 2 trials per point. Lowest SNR at which the picture arrived complete in both
+   trials, and the airtime:
+
+   | System | Airtime | fm | ssb | acoustic | measured room (run 5 IR) |
+   |---|---|---|---|---|---|
+   | ours fsk4 | 114 s | 4 dB | **0 dB** | - | - |
+   | ours narrow-bpsk | 44 s | 12 | 12 | - | - |
+   | ours narrow-qpsk | **24 s** | 16 | 12 | - | - |
+   | ours acoustic-qpsk / -bpsk | **13** / 25 s | - | - | 20 | none up to 30 |
+   | ours room-qpsk | 14 s | - | - | 25 | 30 |
+   | codec2 DATAC1 (FreeDATA) | 35 s | 12 | 8 | 12 | 20 |
+   | codec2 DATAC3 | 104 s | 8 | 4 | 8 | 8 |
+   | codec2 DATAC0 | 144 s | 8 | 4 | 8 | 20 |
+   | SSTV Robot36, ideal receiver | 39 s | PSNR 16 dB at 12, 21 at 20 | 19 at 12 | 18 at 16 | 13 at 16 |
+   | SSTV Martin M1, ideal receiver | 117 s | 18 at 12, 25 at 20 | 22 at 12 | 20 at 16 | 13 at 16 |
+
+   codec2 sends the same WebP bytes in one burst (frame index + CRC-16 per frame, no code
+   across frames, clipping + TX band-pass on); "complete" = every frame arrived. SSTV: the
+   `sstv` package's decoder needs >= 20-25 dB, so the table gives an IDEAL receiver bound
+   instead (genie timing, only the tone-frequency noise counts; no real receiver beats it).
+   Findings: (1) we beat SSTV everywhere, even its ideal bound: at the same ~40 s,
+   narrow-bpsk gives the clean picture from 12 dB, Robot36 a noisy one (PSNR 16). SSTV's
+   remaining advantage is graceful degradation below our thresholds. (2) **codec2 is
+   more robust than our OFDM**: DATAC1 is 4 dB better than narrow-bpsk on ssb and as good
+   on fm while 20 % faster; DATAC3 works 4-8 dB below anything of ours except fsk4; in
+   the measured room DATAC3 decodes from 8 dB where our best needs 30. Our modems win only
+   on speed at high SNR (narrow-qpsk 24 s, acoustic-qpsk 13 s) and fsk4 at the lowest SNR
+   on ssb. Likely reasons, to be checked: longer LDPC codewords, less per-segment overhead
+   (our header-fsk4 is 2.2 s per segment), better channel estimation in echoes. (3) The
+   measured-room simulation is harsher than the real recording (acoustic-qpsk decoded in
+   run 5 for real but not in simulation): to be checked before relying on that column.
 9. **M8:** protocol spec frozen -> port to a C/C++/Rust core -> Android.
 
 We add each feature separately and keep a working encode/decode at every step.
