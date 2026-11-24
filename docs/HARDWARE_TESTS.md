@@ -52,15 +52,19 @@ Single parts can still be done by hand: `probe.py make/analyze` for the probe al
 OK = picture intact; hdr = header decoded but data lost (n/24 codewords);
 no hdr = not even a header decoded. Airtime for the test card with the v3 header.
 
-| Modem          | Raw rate   | Airtime | Run 1: enh. on, Samsung M4A | Run 2: enh. off, Samsung M4A | Run 3: other app, default source | Run 4: Unprocessed, header v3 |
-|----------------|------------|---------|-----------------------------|------------------------------|----------------------------------|-------------------------------|
-| acoustic-16qam | 10400 b/s  | 8.3 s   | no hdr                      | no hdr                       | hdr 0/24                         | hdr 0/24                      |
-| acoustic-qpsk  | 5200 b/s   | 12.9 s  | no hdr                      | hdr 6/24                     | no hdr                           | **OK**                        |
-| acoustic-bpsk  | 2600 b/s   | 24.9 s  | **OK**                      | **OK**                       | no hdr                           | **OK**                        |
-| narrow-qpsk    | 2750 b/s   | 23.7 s  | hdr 0/24                    | hdr 0/24                     | no hdr                           | hdr 0/24                      |
-| fsk4           | 500 b/s    | 114 s   | hdr 0/24                    | **OK**                       | no hdr                           | hdr 0/24                      |
+| Modem          | Raw rate   | Airtime | Run 1: enh. on, Samsung M4A | Run 2: enh. off, Samsung M4A | Run 3: other app, default source | Run 4: Unprocessed, header v3 | Run 5: Costas, left speaker only |
+|----------------|------------|---------|-----------------------------|------------------------------|----------------------------------|-------------------------------|----------------------------------|
+| room-16qam     | 9984 b/s   | 8.5 s   | -                           | -                            | -                                | -                             | hdr 7/24                         |
+| room-qpsk      | 4992 b/s   | 13.7 s  | -                           | -                            | -                                | -                             | **OK**                           |
+| room-bpsk      | 2496 b/s   | 26.1 s  | -                           | -                            | -                                | -                             | hdr 16/24 (channel moved, run 5) |
+| acoustic-16qam | 10400 b/s  | 8.3 s   | no hdr                      | no hdr                       | hdr 0/24                         | hdr 0/24                      | no hdr                           |
+| acoustic-qpsk  | 5200 b/s   | 12.9 s  | no hdr                      | hdr 6/24                     | no hdr                           | **OK**                        | **OK**                           |
+| acoustic-bpsk  | 2600 b/s   | 24.9 s  | **OK**                      | **OK**                       | no hdr                           | **OK**                        | **OK**                           |
+| narrow-qpsk    | 2750 b/s   | 23.7 s  | hdr 0/24                    | hdr 0/24                     | no hdr                           | hdr 0/24                      | -                                |
+| fsk4           | 500 b/s    | 114 s   | hdr 0/24                    | **OK**                       | no hdr                           | hdr 0/24                      | -                                |
 
-wide-* (cable profile) is not in the acoustic test file.
+wide-* (cable profile) is not in the acoustic test file. "-" = not in that run's test file
+(runs 1-4: the v2/v3 files with narrow-qpsk and fsk4; run 5: the Costas file with room-*).
 
 ## Log
 
@@ -77,6 +81,9 @@ wide-* (cable profile) is not in the acoustic test file.
 | 2026-11-24 | same, another recorder app, WAV 44.1 kHz | ~0 (same position) | ? | 59 / 53 dB (not trustworthy), SIR 15.5 (narrow 11.2), -8 ppm | all five | no header (one 16qam header) |
 | 2026-11-24 | same app, audio source **Unprocessed**, WAV 44.1 kHz, **header v3** | ~0 (same position) | ? | 42 / 38 dB, SIR 13.1 (narrow 9.9), -12 ppm | acoustic-qpsk, acoustic-bpsk | **OK** |
 | | | | | | acoustic-16qam, narrow-qpsk, fsk4 | all headers OK, data lost |
+| 2026-11-24 | same, **left speaker only** (Windows balance L100/R0), Costas preamble | ~0 (same position) | ? | 33 / 29 dB, SIR 13.9 (narrow 11.1, room 19.8), +11 ppm (fit over all preambles; the probe said -14) | room-qpsk, acoustic-qpsk, acoustic-bpsk | **OK** |
+| | | | | | room-bpsk | headers OK, 16/24 codewords (channel moved) |
+| | | | | | room-16qam, acoustic-16qam | 7/24, no packet |
 
 ### Findings, run 1 (2026-11-23, phone right under the laptop)
 
@@ -159,3 +166,27 @@ recordings made with the chirp preamble need the code before that commit to anal
    ride out the reverberation. Next: an OFDM profile with a ~45 ms guard interval.
 5. For acoustic tests use the Unprocessed (or Voice recognition) source from now on.
 
+### Findings, run 5 (2026-11-24, left speaker only, Costas preamble)
+
+1. **The two laptop speakers made a two-path channel.** With both playing (runs 1-4)
+   the impulse response has a second arrival 0.1-0.5 ms after the first at only
+   -0.3 to -1.7 dB: a comb filter with ~20 dB notches every ~2 kHz (run 4: near 1, 3
+   and 5 kHz). These notches are what killed single FSK tones. With the right speaker
+   muted the second arrival is gone; what is left (-8 dB at +0.3 ms) is most likely the
+   desk. Acoustic SIR 13.1 -> 13.9 dB. A phone has one speaker, so runs 1-4 were
+   pessimistic in this respect. 92-99 % of the response energy is in its first 3 ms.
+2. **Costas preamble on a real path:** all 10 preambles found, scores 0.74-0.76,
+   frequency offset 0.0-0.1 Hz.
+3. **room-bpsk failed because the acoustic channel moved, not because of the receiver.**
+   Raw BER per block 1.3 / 1.5 / 2.4 % in its first segment, 0.2-0.3 % in the second.
+   The true channel (received / re-modulated known data, per symbol and carrier)
+   changes by -23 dB per symbol (noise floor) most of the time, but by -4 to -6 dB per
+   symbol for ~1 s twice, about 53-57 s into the recording: something moved near the
+   laptop or the phone. Clock (+9.8 vs true +11.2 ppm) and frequency offset changed
+   nothing (BER identical with any of them). Lesson: the room profile's 80 ms symbols
+   and sparse pilots in time trade motion tolerance for echo tolerance; a phone held
+   by hand will move. To keep in mind for the profile choice in the app.
+4. The probe's clock estimate (one preamble pair, 11 s apart) was off by 25 ppm in this
+   room; a fit over all preambles of the recording gives +11.2 ppm (residuals within
+   +-2 samples). The receiver measures its own clock per transmission, so this only
+   affects the probe report.
