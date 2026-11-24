@@ -125,22 +125,36 @@ def add_echoes(x: np.ndarray, echoes, fs: int) -> np.ndarray:
     return sps.fftconvolve(x, h)[: len(x)]
 
 
+# Band over which the path's power gain is averaged: the band every compared
+# system uses (our profiles, codec2, SSTV). A laptop speaker's response rises
+# 7-10 dB above 6 kHz, where no signal is; counting that (a broadband sum of
+# h^2) shifted every measured-room threshold up by ~8 dB.
+GAIN_BAND_HZ = (300.0, 6000.0)
+
+
 def propagation_gain(model: "ChannelModel", fs: int) -> float:
-    """Broadband power gain of the path's echoes and impulse response (sum of h^2).
+    """Power gain of the path's echoes and impulse response: mean |H(f)|^2 over
+    GAIN_BAND_HZ.
 
     A property of the channel, the same for every signal; 1 for a path without
-    echoes. Used to refer the TX peak to the receiver for the peak SNR.
+    echoes (the echo model's mean over a wide band is 1 + sum of gain^2).
+    Used to refer the TX peak to the receiver for the peak SNR.
     """
-    g = 1.0
+    h = np.zeros(1)
+    h[0] = 1.0
     if model.echoes:
         h = np.zeros(int(round(max(d for d, _ in model.echoes) * fs)) + 1)
         h[0] = 1.0
         for delay_s, gain in model.echoes:
             h[int(round(delay_s * fs))] += gain
-        g *= float(np.sum(h ** 2))
     if model.impulse_response is not None:
-        g *= float(np.sum(model.impulse_response ** 2))
-    return g
+        h = sps.fftconvolve(h, model.impulse_response)
+    if len(h) == 1:
+        return float(h[0] ** 2)
+    spec = np.abs(np.fft.rfft(h, max(fs, len(h)))) ** 2   # >= 1 Hz resolution
+    f = np.fft.rfftfreq(max(fs, len(h)), 1 / fs)
+    band = (f >= GAIN_BAND_HZ[0]) & (f <= GAIN_BAND_HZ[1])
+    return float(spec[band].mean())
 
 
 def load_impulse_response(path: str | Path) -> np.ndarray:
