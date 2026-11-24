@@ -9,6 +9,14 @@ from imgsound.image_codec import Layout
 FS = 48000
 
 
+@pytest.fixture(autouse=True)
+def short_segments(monkeypatch):
+    """These tests need several segments in a short transmission. Since header v4
+    segments are 30 s; the mechanics (grid, late join, lost syncs) are the same
+    with 10 s, which keeps the tests fast. TX and RX both read the constant."""
+    monkeypatch.setattr(pipeline, "SYNC_INTERVAL_S", 10.0)
+
+
 def segment_bounds(params, payload_len):
     """(sync start, data start, data end) sample positions of every segment."""
     sync_len = (int(sync.PREAMBLE_SECONDS * FS) + 2 * int(pipeline.GAP_S * FS)

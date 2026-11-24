@@ -38,7 +38,7 @@ MARGIN_S = 1.0
 # `hwtest.py make --modems ... fsk4`.
 MODEMS = ["acoustic-16qam/ldpc", "room-16qam/ldpc", "acoustic-16qam/ldpc23",
           "room-16qam/ldpc23", "acoustic-16qam/ldpc12", "room-16qam/ldpc12",
-          "acoustic-qpsk", "room-qpsk"]
+          "acoustic-qpsk/ldpc", "room-qpsk/ldpc"]
 
 
 def build(image: Path, modems=MODEMS) -> tuple[np.ndarray, dict]:

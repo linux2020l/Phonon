@@ -85,10 +85,11 @@ def test_papr_reduction(name):
 
 
 def test_ofdm_is_much_faster():
-    """The point of M5: airtime for the same image."""
-    fsk = pipeline.ProtocolParams(modem="fsk4").airtime_s(4000)
-    qpsk = pipeline.ProtocolParams(modem="narrow-qpsk").airtime_s(4000)
-    qam16 = pipeline.ProtocolParams(modem="narrow-16qam").airtime_s(4000)
+    """The point of M5: airtime for the same image (same code for all three;
+    the default codes differ by modem since header v4)."""
+    fsk = pipeline.ProtocolParams(modem="fsk4", fec="ldpc").airtime_s(4000)
+    qpsk = pipeline.ProtocolParams(modem="narrow-qpsk", fec="ldpc").airtime_s(4000)
+    qam16 = pipeline.ProtocolParams(modem="narrow-16qam", fec="ldpc").airtime_s(4000)
     assert qpsk < fsk / 4 and qam16 < fsk / 8
 
 
@@ -114,15 +115,17 @@ def test_block_shorter_than_pilot_period(name):
     assert _block_ber(name, data, y, 3000) < 1e-3
 
 
-def test_clock_drift_inside_short_blocks():
+def test_clock_drift_inside_short_blocks(monkeypatch):
     """room-16qam blocks are 7 symbols of 80 ms. A moving average of the timing
     over +-12 symbols cannot follow the drift inside such a block (BER 3e-3 at
     30 ppm on an ideal channel). With several segments the pipeline measures
     the clock ratio from the preambles and passes it to the demodulator: no
     errors. With one segment it is measured from the blocks decoded so far, so
     only the first two blocks see the drift (rare bit errors, LDPC fixes them)."""
+    monkeypatch.setattr(pipeline, "SYNC_INTERVAL_S", 10.0)  # several segments, short test
     model = dataclasses.replace(channel.MODELS["ideal"], clock_ppm=30)
-    params = pipeline.ProtocolParams(modem="room-16qam")
+    # the layout this was measured with (rate 7/8, 20 % repair)
+    params = pipeline.ProtocolParams(modem="room-16qam", fec="ldpc", repair_fraction=0.2)
     multi = measure.run_trial(model, 40, 12000, np.random.default_rng(1), params, "peak")
     assert multi.bit_errors == 0 and multi.image_ok
     single = measure.run_trial(model, 40, 4000, np.random.default_rng(1), params, "peak")

@@ -111,7 +111,9 @@ clock error (`--ppm 30`), real devices always have one.
 
 `pipeline.ProtocolParams` holds the transmission settings, chosen on the TX side
 (`encode.py --modem/--mode/--fec/--rs-parity/--depth/--repair/--fm-comp`; defaults: fsk4,
-whole, LDPC). RS-specific tests must pass `fec="rs"` explicitly. The RX reads them from the
+whole, LDPC rate by modem (`pipeline.default_fec`: fsk4 7/8, BPSK/QPSK 1/2, 16QAM 2/3),
+10 % repair, 30 s segments). RS-specific tests must pass `fec="rs"` explicitly; tests
+of a specific layout pin `fec` / `repair_fraction` / `SYNC_INTERVAL_S` explicitly. The RX reads them from the
 segment headers (`decode.py` only has `--no-erasures`).
 
 Anything a port must reproduce bit-exactly (packet format, fountain coefficients,

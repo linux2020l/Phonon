@@ -98,7 +98,8 @@ Progressive coding / UEP (section 3.6) spans several layers.
   coefficient vectors of nearby `esi` were then linearly dependent and decoding never
   succeeded. The MurmurHash3 finalizer (`fmix32`, uses multiplication) fixed it. A
   regression test checks the rank.
-- The transmitter sends K + ceil(K x repair_fraction) symbols (default 20 %), rounded up to
+- The transmitter sends K + ceil(K x repair_fraction) symbols (default 10 %; 20 % before
+  header v4), rounded up to
   whole interleaver blocks. The receiver stops as soon as it can solve the system; it
   does not need to know how many symbols were sent.
 - Benefit: a receiver that tunes in late, or that loses a burst, simply keeps listening
@@ -256,7 +257,7 @@ permanent, so `tiles` is for very bad channels and for comparison, not the defau
   it (narrow, wide; not acoustic, whose 15 ms echoes ripple the response every ~67 Hz).
   A fixed comb with interpolation could not follow that ripple.
 - **Segments and header (M6):** the transmission is a sequence of segments of
-  ~SYNC_INTERVAL_S = 10 s: `preamble | gap | header | gap | n blocks`. The header (11
+  ~SYNC_INTERVAL_S = 30 s (10 s before header v4): `preamble | gap | header | gap | n blocks`. The header (11
   bytes: version, modem id, RS parity, depth, n_blocks, first_block, image_id, CRC-16;
   RS-protected with 16 parity bytes, sent in 4-FSK) makes the receiver settings-free.
   Because segments are contiguous and their length follows from the header, ONE good
@@ -696,11 +697,19 @@ WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
       remains consistent with the simulation (acoustic-qpsk decoded there at a probe SNR
       of 33 dB, a receiver-side figure).
 
-   **Proposal (not decided):** (a) for OFDM use rate 1/2 or 2/3 by default instead of
+   **Proposal:** (a) for OFDM use rate 1/2 or 2/3 by default instead of
    7/8: at the same airtime QPSK + rate 1/2 beats BPSK + 7/8 by 4 dB (ssb) and the room
    error floor disappears; (b) 30 s segments (needs a header version bump or a receiver
    that reads the segment length from the headers); (c) 10 % fountain repair.
    Together: narrow-qpsk/ldpc12 33 s from 8 dB (ssb) vs DATAC1 35 s from 8 dB.
+   **Decided (2026-11-24, after hardware runs 6-7), header v4:** (a) default code by
+   modem (`pipeline.default_fec`): fsk4 7/8, BPSK/QPSK 1/2, 16QAM 2/3 (run 7: 16QAM at 7/8
+   only at the code's limit); (b) `SYNC_INTERVAL_S` = 30 s, header VERSION 4, no receiver
+   for older versions (the protocol is not in use yet; old recordings need the code from
+   before this change); (c) repair 10 %. The test card (3884 bytes) then takes
+   narrow-qpsk 33.0 s, narrow-bpsk 65.3 s, acoustic-qpsk 19.4 s, room-16qam 9.3 s.
+   (b) does nothing for transmissions shorter than one segment: every fast acoustic mode
+   is a single segment, and its 2.6 s of preamble + header are the next target (d).
    **16QAM: second receiver pass (2026-11-24, receiver only, no format change).**
    Why room-16qam fails in rooms, checked one by one:
    - *Preamble offset bias* (0.28 / 0.49 Hz on the run-3 / run-4 impulse responses, a

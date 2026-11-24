@@ -11,7 +11,7 @@ the received objects form the picture.
 Header format (big-endian), 18 bytes:
 
     offset  size  field
-    0       1     version       header format version, currently 3
+    0       1     version       header format version, currently 4
     1       1     modem_id      index into MODEM_IDS (below)
     2       1     fec_id        0 = Reed-Solomon, 1/2/3 = LDPC rate 7/8, 2/3, 1/2 (FEC_IDS)
     3       1     fec_param     RS: parity bytes per codeword; LDPC: 0
@@ -50,7 +50,7 @@ from . import fec
 from .image_codec import Layout
 from .modem import get_modem
 
-VERSION = 3
+VERSION = 4  # 4: 30 s segments (pipeline.SYNC_INTERVAL_S); no receiver for older ones
 HEADER_PARITY = 16
 
 # Fixed numbering for the header (part of the specification: never reorder).

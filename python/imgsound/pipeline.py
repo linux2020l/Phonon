@@ -39,8 +39,13 @@ GAP_S = 0.02
 TAIL_SILENCE_S = 0.3
 
 # Target time between two preambles. Shorter = less lost per destroyed sync and
-# quicker joining, longer = less overhead (preamble + header = ~1 s each).
-SYNC_INTERVAL_S = 10.0
+# quicker joining, longer = less overhead (preamble + robust header = 2.6 s each).
+# 10 s until header v4; 30 s since (DESIGN.md M-H): the sync thresholds did not
+# change in simulation, the airtime of long transmissions fell 12-15 %
+# (narrow-qpsk/ldpc12 43.8 -> 38.5 s). Cost: a receiver that starts listening in
+# the middle waits up to 30 s for the next preamble. A protocol constant: the
+# receiver computes the segment grid from it.
+SYNC_INTERVAL_S = 30.0
 
 # Output level. 0.5 = -6 dBFS of headroom, so the signal is not clipped by
 # sound cards or by the receiver's input stage.
@@ -85,19 +90,46 @@ MORE_ROBUST = {
 }
 
 
+def default_fec(modem: str) -> str:
+    """The code a transmitter uses when none is given (since header v4).
+
+    fsk4: rate 7/8, it already works from 0-4 dB and rate 1/2 would make its
+    114 s about 200 s. BPSK / QPSK: rate 1/2: at the same airtime QPSK + 1/2 is
+    4 dB more robust than BPSK + 7/8 (simulation, ssb) and it removes the error
+    floor of real rooms. 16QAM: rate 2/3: rate 7/8 decoded room-16qam in hardware
+    run 7 only at the code's limit (raw BER 1.7 %), acoustic-16qam not at all;
+    2/3 corrects ~5 %. Speed is chosen with the modem, robustness comes with it.
+    """
+    if modem == "fsk4":
+        return "ldpc"
+    if modem.endswith("16qam"):
+        return "ldpc23"
+    return "ldpc12"
+
+
 @dataclass(frozen=True)
 class ProtocolParams:
     modem: str = "fsk4"           # see modem.MODEMS
     rs_parity: int = 32           # fec="rs" only: parity bytes per 255-byte codeword; 0 = no FEC
     interleave_depth: int = 4     # codewords per interleaved block; 1 = no interleaving
     use_erasures: bool = True     # receiver only: mark weak bytes as RS erasures
-    repair_fraction: float = 0.2  # transmitter only: fountain repair symbols, x K
+    # Transmitter only: fountain repair symbols, x K (rounded up to whole blocks,
+    # so in practice ~13-15 %). 0.2 until header v4; 0.1 since: with LDPC rate
+    # 1/2 or 2/3 a codeword is lost only in a burst (raw BER of runs 6-7:
+    # 0.03-4.7 %, the codes correct ~5-10 %), and repair costs its % of airtime.
+    repair_fraction: float = 0.1
     fm_emphasis_comp: bool = False  # transmitter only: pre-tilt for an FM radio's pre-emphasis
-    # "ldpc" (default, rate 7/8), "ldpc23" (2/3), "ldpc12" (1/2): soft bits, 2-4 dB
-    # better than RS on OFDM, the lower rates several dB more on hard channels
-    # (ldpc.CODES); or "rs" (Reed-Solomon, hard bytes).
-    fec: str = "ldpc"
+    # "ldpc" (rate 7/8), "ldpc23" (2/3), "ldpc12" (1/2): soft bits, 2-4 dB better
+    # than RS on OFDM, the lower rates several dB more on hard channels
+    # (ldpc.CODES); or "rs" (Reed-Solomon, hard bytes). None = by modem
+    # (default_fec), filled in by __post_init__.
+    fec: str | None = None
     robust_preview: bool = True   # transmitter only: hybrid preview in its own, more robust segments
+
+    def __post_init__(self):
+        # frozen dataclass: fields can only be set this way, once, here
+        if self.fec is None:
+            object.__setattr__(self, "fec", default_fec(self.modem))
 
     @property
     def m(self) -> Modem:
@@ -174,7 +206,7 @@ def params_from_spec(spec: str) -> ProtocolParams:
     modem, _, fec_name = spec.partition("/")
     if modem not in MODEMS:
         raise ValueError(f"unknown modem {modem!r}")
-    fec_name = fec_name or DEFAULT_PARAMS.fec
+    fec_name = fec_name or default_fec(modem)
     if fec_name not in header.FEC_IDS:
         raise ValueError(f"unknown FEC {fec_name!r} (one of {header.FEC_IDS})")
     return ProtocolParams(modem=modem, fec=fec_name)

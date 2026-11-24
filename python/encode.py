@@ -29,10 +29,11 @@ def add_protocol_args(ap: argparse.ArgumentParser) -> None:
     """Options shared by encode.py and decode.py."""
     ap.add_argument("--modem", choices=MODEMS, default=pipeline.DEFAULT_PARAMS.modem,
                     help="modulation (default %(default)s)")
-    ap.add_argument("--fec", choices=["rs", *ldpc.CODES], default=pipeline.DEFAULT_PARAMS.fec,
+    ap.add_argument("--fec", choices=["rs", *ldpc.CODES], default=None,
                     help="ldpc: LDPC(2040,1784) rate 7/8 with soft decisions; ldpc23 / ldpc12: "
                          "rate 2/3 / 1/2, slower but several dB more robust; rs: Reed-Solomon "
-                         "(hard bytes, erasures), 2-4 dB worse on OFDM (default %(default)s)")
+                         "(hard bytes, erasures), 2-4 dB worse on OFDM (default: by modem, "
+                         "fsk4 7/8, BPSK/QPSK 1/2, 16QAM 2/3)")
     ap.add_argument("--rs-parity", type=int, default=pipeline.DEFAULT_PARAMS.rs_parity,
                     help="with --fec rs only: Reed-Solomon parity bytes per 255-byte "
                          "codeword, 0 = no FEC (default %(default)s)")
