@@ -322,7 +322,8 @@ class OfdmModem(Modem):
 
     # --- receiver ---
 
-    def demodulate_block(self, samples, start, n_bytes, freq_offset_hz=0.0) -> DemodResult:
+    def demodulate_block(self, samples, start, n_bytes, freq_offset_hz=0.0,
+                         clock_ratio=None) -> DemodResult:
         p = self.profile
         n_sym = self.n_symbols(n_bytes)
         seg = samples[start : start + n_sym * p.symbol]
@@ -353,27 +354,26 @@ class OfdmModem(Modem):
         good = rel_level > 0.4
 
         # 1) Timing: phase slope between neighbouring pilots (ps carriers apart).
-        #    The clock drift makes the timing a straight line in time. Its rate is
-        #    measured over the whole block: how much the pilot-pair phase turns in
-        #    ps symbols (then the pilots sit on the same carriers again, so the
-        #    channel's own phase cancels in pairs[s + ps] * conj(pairs[s])).
-        #    The drift is removed, the rest is smoothed over +-SMOOTH symbols as
-        #    before (that also absorbs a small error in the rate), and the drift is
-        #    put back. Without the drift term the moving average flattens the drift
-        #    inside blocks shorter than its window: room-16qam has 7 symbols of
-        #    80 ms per block, and at 30 ppm its top carriers were off by ~0.8 rad
-        #    (BER 3e-3 on an ideal channel; 0 with the drift term).
+        #    The clock drift makes the timing a straight line in time. Its rate
+        #    comes from the caller (clock_ratio: recording samples per sent
+        #    sample), who measures it over the whole recording - from the
+        #    preambles of all segments, or from the timing of the blocks before.
+        #    The drift is removed, the rest is smoothed over +-SMOOTH symbols, and
+        #    the drift is put back. Without the drift term the moving average
+        #    flattens the drift inside blocks shorter than its window: room-16qam
+        #    has 7 symbols of 80 ms per block, and at 30 ppm its top carriers were
+        #    off by ~0.8 rad (BER 3e-3 on an ideal channel). It is not estimated
+        #    from the block itself: in recorded rooms that estimate scattered from
+        #    -77 to -5 ppm around the true -12 ppm and cost more than it saved.
+        #    Unknown (None): no drift term, as before.
         ps = p.pilot_spacing
         pairs = (hp[:, 1:] * np.conj(hp[:, :-1])).sum(axis=1)
         gw = good.astype(float)
         s_idx = np.arange(n_sym) - (n_sym - 1) / 2                 # symbol index re centre
-        # Lag: the largest multiple of ps up to half the block. The drift per
-        # symbol is tiny (narrow, 30 ppm: ~0.001 rad), so over only ps symbols
-        # noise would dominate; over a long lag the turn grows, the noise not.
-        lag = max(ps, (n_sym // 2) // ps * ps)
-        turn = ((pairs[lag:] * np.conj(pairs[:-lag]) * gw[lag:] * gw[:-lag]).sum()
-                if n_sym > lag else 0)
-        rate = np.angle(turn) / lag if abs(turn) > 0 else 0.0     # pair phase change per symbol
+        # A delay d turns carrier k by -2*pi*k*d/N, the pilot pair (ps carriers)
+        # by -2*pi*ps*d/N; the delay grows by (ratio - 1) * symbol per symbol.
+        rate = (-2 * np.pi * ps * (clock_ratio - 1) * p.symbol / p.fft_size
+                if clock_ratio is not None else 0.0)              # pair phase change per symbol
         centred = pairs * np.exp(-1j * rate * s_idx)
         smooth, _ = _weighted_time_average(centred[:, None], gw[:, None])
         local = np.where(np.abs(smooth[:, 0]) > 0, smooth[:, 0], centred)
@@ -382,7 +382,21 @@ class OfdmModem(Modem):
         block_slope = np.angle(base) / ps                          # at the block centre = mean
         timing_offset = -block_slope * p.fft_size / (2 * np.pi)   # delay d -> -2*pi*k*d/N
         derot = np.exp(-1j * slope[:, None] * k[None, :])
-        obs_flat = obs * derot
+        # Residual frequency offset = a common phase that turns at a constant
+        # rate. Measured like the clock drift: the phase turn between the same
+        # pilot carriers ps symbols apart (the channel's own phase cancels),
+        # then removed here and put back with the channel estimate. Without it,
+        # the per-carrier block average below fades out when the phase turns a
+        # whole cycle within the block: room-bpsk (3.4 s blocks) failed with an
+        # uncorrected 0.3 Hz (BER 0.49), which the preamble can leave in a
+        # reverberant room. Unambiguous up to 1 / (2 * ps * symbol) = 1 Hz for
+        # room, 2-5 Hz for the other profiles.
+        flat = obs * derot
+        cturn = sum((flat[s + ps][mask[s]] * np.conj(flat[s][mask[s]])).sum()
+                    for s in range(n_sym - ps) if good[s] and good[s + ps])
+        cpe_rate = np.angle(cturn) / ps if abs(cturn) > 0 else 0.0  # rad per symbol
+        spin = np.exp(-1j * cpe_rate * s_idx)[:, None]
+        obs_flat = flat * spin
 
         # 2) Common phase per symbol: compare its pilots with each carrier's average.
         w = (mask & good[:, None]).astype(float)
@@ -404,7 +418,7 @@ class OfdmModem(Modem):
         #    symbols. Where none is available (long dropout), use the block average.
         h, weight = _weighted_time_average(aligned, w, p.freq_smooth)
         h = np.where(weight > 0, h, ref[None, :])
-        h = h * np.exp(1j * cpe)[:, None] * np.conj(derot)         # put phases back
+        h = h * np.exp(1j * cpe)[:, None] * np.conj(derot * spin)  # put phases back
 
         data_pos = ~mask
         hd = h[data_pos]

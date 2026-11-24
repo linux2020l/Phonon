@@ -53,7 +53,10 @@ class Modem:
         return np.concatenate([self.modulate_block(b) for b in blocks])
 
     def demodulate_block(self, samples: np.ndarray, start: int, n_bytes: int,
-                         freq_offset_hz: float = 0.0) -> DemodResult:
+                         freq_offset_hz: float = 0.0,
+                         clock_ratio: float | None = None) -> DemodResult:
+        """clock_ratio: recording samples per sent sample (clock error), if the
+        caller knows it; None = unknown."""
         raise NotImplementedError
 
     # Theory on the AWGN channel, used by measure/sweep to check the implementation.

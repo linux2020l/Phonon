@@ -117,11 +117,29 @@ def test_block_shorter_than_pilot_period(name):
 def test_clock_drift_inside_short_blocks():
     """room-16qam blocks are 7 symbols of 80 ms. A moving average of the timing
     over +-12 symbols cannot follow the drift inside such a block (BER 3e-3 at
-    30 ppm on an ideal channel); the fitted drift rate can."""
+    30 ppm on an ideal channel). With several segments the pipeline measures
+    the clock ratio from the preambles and passes it to the demodulator: no
+    errors. With one segment it is measured from the blocks decoded so far, so
+    only the first two blocks see the drift (rare bit errors, LDPC fixes them)."""
     model = dataclasses.replace(channel.MODELS["ideal"], clock_ppm=30)
-    r = measure.run_trial(model, 40, 4000, np.random.default_rng(1),
-                          pipeline.ProtocolParams(modem="room-16qam"), "peak")
-    assert r.bit_errors == 0
+    params = pipeline.ProtocolParams(modem="room-16qam")
+    multi = measure.run_trial(model, 40, 12000, np.random.default_rng(1), params, "peak")
+    assert multi.bit_errors == 0 and multi.image_ok
+    single = measure.run_trial(model, 40, 4000, np.random.default_rng(1), params, "peak")
+    assert single.bit_errors / single.n_bits < 1e-3 and single.image_ok
+
+
+@pytest.mark.parametrize("name", ["room-bpsk", "room-qpsk", "acoustic-qpsk", "narrow-qpsk"])
+def test_residual_frequency_offset(name):
+    """An offset the preamble did not catch (0.3-0.9 Hz, e.g. its bias in a
+    reverberant room) turns the common phase a full cycle within a long block
+    (room-bpsk: 3.4 s). The per-carrier average over the block then faded out
+    (room-bpsk at 0.3 Hz: BER 0.49); the common-phase rate is now removed first."""
+    m = get_modem(name)
+    data = np.random.default_rng(3).bytes(1020)
+    x = np.concatenate([np.zeros(3000), m.modulate_block(data), np.zeros(3000)])
+    for df in (0.3, 0.5, 0.9):
+        assert _block_ber(name, data, channel.frequency_shift(x, df, FS), 3000) == 0, df
 
 
 def test_room_profile_rides_out_long_echoes():

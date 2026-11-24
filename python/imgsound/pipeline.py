@@ -592,8 +592,11 @@ def _receive_part(samples, sr, syncs, headers, idx, t_from, t_to, use_erasures,
     starts = np.array([syncs[found[j]].start for j in js], dtype=float)
     if len(js) >= 2:
         b, a = np.polyfit(js, starts, 1)
+        # Clock error over the whole part: recording samples per sent sample.
+        clock_ratio = b / seg_len
     else:
         a, b = starts[0] - js[0] * seg_len, float(seg_len)
+        clock_ratio = None  # one preamble: _decode_segment measures it from its blocks
 
     # Segments to try: inside the time window, up to one past the last preamble
     # found (in case the last preamble was lost).
@@ -621,7 +624,7 @@ def _receive_part(samples, sr, syncs, headers, idx, t_from, t_to, use_erasures,
             continue
         _decode_segment(samples, seg_start + _sync_samples(sr) + int(round(
             np.clip(h_timing, -MAX_TIMING_STEP, MAX_TIMING_STEP))), n_blocks, first_block,
-            df, seg_params, anchor_h.image_id, st)
+            df, seg_params, anchor_h.image_id, st, clock_ratio)
         if st.all_complete(layout):
             break
     return part_params
@@ -632,18 +635,28 @@ def key_of(h) -> tuple:
 
 
 def _decode_segment(samples, start, n_blocks, first_block, df, p: ProtocolParams,
-                    image_id: int, st: _RxState) -> None:
-    """Demodulate and decode the blocks of one segment into the receiver state."""
+                    image_id: int, st: _RxState, clock_ratio: float | None = None) -> None:
+    """Demodulate and decode the blocks of one segment into the receiver state.
+
+    clock_ratio (recording samples per sent sample) is passed to the modem; if
+    the caller does not know it (a part with a single preamble), it is measured
+    here from the timing of the blocks decoded so far (a straight line through
+    their measured positions), from the third block on.
+    """
     block_samples = p.block_samples
     drift = 0.0
+    seen: list[tuple[int, float]] = []  # (block index, measured block position)
     for blk in range(n_blocks):
         if start < 0:
             start += block_samples  # this block began before the recording did
             continue
         if start + block_samples > len(samples):
             break
+        ratio = clock_ratio
+        if ratio is None and len(seen) >= 2:
+            ratio = np.polyfit(*zip(*seen), 1)[0] / block_samples
         try:
-            d = p.m.demodulate_block(samples, start, p.block_bytes, df)
+            d = p.m.demodulate_block(samples, start, p.block_bytes, df, ratio)
         except ValueError:
             break
         st.raw_blocks[first_block + blk] = d.data
@@ -667,6 +680,7 @@ def _decode_segment(samples, start, n_blocks, first_block, df, p: ProtocolParams
         # Clock tracking within the segment (see M5); only from decoded blocks.
         step = 0
         if block_ok:
+            seen.append((blk, start + d.timing_offset))
             step = int(round(np.clip(d.timing_offset, -MAX_TIMING_STEP, MAX_TIMING_STEP)))
         drift += step
         start += block_samples + step

@@ -290,7 +290,9 @@ class FskModem(Modem):
             raise ValueError("Audio ends too early for this block")
         return best_off
 
-    def demodulate_block(self, samples, start, n_bytes, freq_offset_hz=0.0) -> DemodResult:
+    def demodulate_block(self, samples, start, n_bytes, freq_offset_hz=0.0,
+                         clock_ratio=None) -> DemodResult:
+        # clock_ratio is not needed: the segment-wise timing search follows the drift.
         data, quality, llrs = [], [], []
         off = None
         for first in range(0, n_bytes, SEGMENT_BYTES):

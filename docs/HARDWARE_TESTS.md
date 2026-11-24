@@ -144,6 +144,8 @@ wide-* (cable profile) is not in the acoustic test file.
 
 The test file changed with the v3 header (`hwtest.wav`, 3.6 min); the v2 file and its
 schedule are kept as `hwtest_v2.*` for the old recordings (run 4: `hwtest_v3_run4.*`).
+Since the Costas preamble the test file starts with beeps instead of a siren-like sweep;
+recordings made with the chirp preamble need the code before that commit to analyze.
 
 ### Findings, run 4 (2026-11-24, same app, audio source Unprocessed, header v3)
 

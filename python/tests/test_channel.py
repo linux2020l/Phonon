@@ -99,40 +99,114 @@ def test_fsk_ber_matches_theory():
     assert ber == pytest.approx(measure.theory_ber(0.0, 'fsk4'), rel=0.25)
 
 
-@pytest.mark.parametrize("offset_hz", [-80.0, -20.0, 0.0, 35.0, 100.0])
+@pytest.mark.parametrize("offset_hz", [-300.0, -80.0, -20.0, 0.0, 35.0, 100.0, 210.0, 300.0])
 def test_preamble_timing_and_offset_estimate(offset_hz):
-    """Timing must not depend on frequency offset, and the offset must be measured."""
+    """Timing must not depend on frequency offset, and the offset must be measured
+    (also beyond one tone step, which a Costas array resolves)."""
     from imgsound import pipeline, sync
     tx = pipeline.transmit(b"x" * 50)
     rx = channel.frequency_shift(tx, offset_hz, FS)
     s = sync.find_preamble(rx, FS)
     true_start = int(pipeline.LEAD_SILENCE_S * FS)
     assert abs(s.start - true_start) <= 2                     # samples
-    assert s.freq_offset_hz == pytest.approx(offset_hz, abs=1.0)
+    assert s.freq_offset_hz == pytest.approx(offset_hz, abs=0.5)
 
 
-def test_preamble_found_in_wideband_noise():
-    """At -2 dB in 3 kHz (= -11 dB over the full 24 kHz) sync must still work."""
+@pytest.mark.parametrize("snr_db", [-3.0])
+def test_preamble_found_in_wideband_noise(snr_db):
+    """At -3 dB in 3 kHz (= -12 dB over the full 24 kHz) sync must still work.
+    The detection limit (score 0.3) is ~-4.5 dB; the most sensitive data mode
+    (fsk4 + LDPC) needs -2 dB, so detection is never the bottleneck. The timing
+    itself stays within 2 samples down to -8 dB."""
     from imgsound import pipeline
     tx = pipeline.transmit(b"x" * 50)
-    rx = channel.add_noise(tx, -2.0, FS, np.random.default_rng(4))
+    rx = channel.add_noise(tx, snr_db, FS, np.random.default_rng(4))
     data_start, s = pipeline.find_data_start(rx)
     assert abs(s.start - int(pipeline.LEAD_SILENCE_S * FS)) <= 5
 
 
-@pytest.mark.parametrize("which", ["up", "down"])
-def test_preamble_survives_one_destroyed_chirp(which):
-    """A dropout wiping out most of one chirp must not lose the whole image."""
+@pytest.mark.parametrize("which", ["first", "last"])
+def test_preamble_survives_three_destroyed_tones(which):
+    """A dropout wiping out 3 of the 7 tones must not lose the whole image."""
     from imgsound import pipeline, sync
     payload = b"fade" * 100
     tx = pipeline.transmit(payload)
-    n = int(sync.CHIRP_SECONDS * FS)
+    slot = int(sync.SLOT_SECONDS * FS)
     lead = int(pipeline.LEAD_SILENCE_S * FS)
-    first = lead if which == "up" else lead + n
-    tx[first + 10 : first + n - 10] = 0.0          # mute ~all of that chirp
+    first = lead if which == "first" else lead + 4 * slot
+    tx[first : first + 3 * slot] = 0.0
     rx = channel.add_noise(tx, 10.0, FS, np.random.default_rng(6))
     r = pipeline.receive(rx)
     assert r.ok and r.payload == payload
+
+
+def test_preamble_test_vector():
+    """Bit-exact on-air format, written out here independently from the
+    specification (sync.py docstring): slot i carries TONE_HZ[COSTAS[i]]
+    (checked as the strongest frequency of each 50 ms slot), then 10 ms of
+    silence, then the blip sin(2*pi*(800 t + 20000 t^2)) for 30 ms with 2 ms
+    raised-cosine fades (checked sample by sample)."""
+    from imgsound import sync
+    expected = [1425, 1010, 1595, 775, 1960, 1745, 1245]   # Hz, slots 0..6
+    x = sync.make_preamble(FS)
+    slot = FS * 50 // 1000
+    assert len(x) == 7 * slot + 480 + 1440                 # 350 + 10 + 30 ms
+    for i, f in enumerate(expected):
+        seg = x[i * slot + 480: (i + 1) * slot - 480]      # skip the 5 ms fades
+        spectrum = np.abs(np.fft.rfft(seg, FS))             # 1 Hz bins
+        assert abs(np.argmax(spectrum) - f) <= 2, i
+    assert np.all(x[7 * slot: 7 * slot + 480] == 0)
+    t = np.arange(1440) / FS
+    blip = np.sin(2 * np.pi * (800 * t + 0.5 * (1200 / 0.03) * t ** 2))
+    fade = 0.5 - 0.5 * np.cos(np.pi * np.arange(96) / 96)  # 2 ms
+    blip[:96] *= fade
+    blip[-96:] *= fade[::-1]
+    assert np.allclose(x[7 * slot + 480:], blip, atol=1e-9)
+
+
+def test_preamble_timing_in_reverberant_room():
+    """A reverberant room (direct sound + a 60 ms noise-like tail as strong as
+    the direct sound): the preamble start must be the DIRECT sound within 1 ms.
+    (The Costas tones alone were up to 6-10 ms off in recorded rooms; the blip
+    fixes that.)"""
+    from imgsound import pipeline, sync
+    rng = np.random.default_rng(5)
+    tx = pipeline.transmit(b"x" * 50)
+    true = int(pipeline.LEAD_SILENCE_S * FS)
+    errors = []
+    for trial in range(5):
+        n = int(0.3 * FS)
+        tail = rng.normal(size=n) * np.exp(-np.arange(n) / (0.06 * FS))
+        tail[: int(0.001 * FS)] = 0
+        tail *= 1 / np.sqrt(np.sum(tail ** 2))             # tail energy = direct energy
+        tail[0] = 1.0
+        rx = channel.add_noise(sps_fftconvolve(tx, tail)[: len(tx)], 25.0, FS, rng)
+        errors.append(sync.find_preamble(rx, FS).start - true)
+    assert max(abs(e) for e in errors) <= 48, errors       # 1 ms
+
+
+def sps_fftconvolve(a, b):
+    from scipy.signal import fftconvolve
+    return fftconvolve(a, b)
+
+
+def test_no_false_preambles():
+    """Noise, a steady tone, a slow sweep (like the old siren-like preamble) and
+    every data modem must stay well below the detection threshold."""
+    from scipy.signal import chirp
+    from imgsound import sync
+    from imgsound.modem import MODEMS, get_modem
+    rng = np.random.default_rng(0)
+    t = np.arange(10 * FS) / FS
+    signals = {"noise": rng.normal(0, 0.1, 20 * FS),
+               "tone": np.sin(2 * np.pi * 1425 * t),
+               "sweep": np.tile(chirp(t[:FS], 800, 1, 2000), 5)}
+    for m in MODEMS + ["header-fsk4"]:
+        signals[m] = np.concatenate([get_modem(m).modulate_block(rng.bytes(1020))
+                                     for _ in range(2)]) + rng.normal(0, 1e-3, 1)
+    for name, x in signals.items():
+        assert sync.find_all_preambles(x, FS) == [], name
+        assert sync._coarse_scores(x, FS)[0].max() < 0.25, name
 
 
 @pytest.mark.parametrize("name", list(channel.MODELS))

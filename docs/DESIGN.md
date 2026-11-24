@@ -548,6 +548,40 @@ WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
    it needs ~5-10 dB more than acoustic-16qam). The real recording of run 4 measured
    ~42 dB, so room-qpsk should work there; room-16qam is to be seen. Narrow-qpsk on
    fm/ssb: image success unchanged at every point.
+   **Preamble v2: Costas beeps + blip (no siren).** The up/down chirp (800 <-> 2000 Hz,
+   0.4 s, repeated every segment) sounds like a siren - not acceptable from a loudspeaker
+   in a country under air-raid alerts. Listening samples of 3 candidates (Costas beeps,
+   short chirps, noise burst); the author chose Costas. New preamble (`sync.py`, 0.39 s):
+   a 7x7 Costas array (FT8's 3 1 4 0 6 5 2), 50 ms tones, continuous phase, then 10 ms
+   gap and a 30 ms "blip" chirp 800 -> 2000 Hz. Findings on the way:
+   - Tones on a regular 200 Hz grid give timing side lobes every 5 ms at 0.90 of the
+     peak (5 ms errors in noise). Tones moved by up to 60 Hz (searched): 775 1010 1245
+     1425 1595 1745 1960 Hz, side lobes 0.54.
+   - Coarse score per slot, not over the whole pattern: otherwise a hypothesis 6 slots
+     early (silence + 1 real tone) scored as high as the truth.
+   - Offset and timing searched jointly (a separate offset estimate was 1-3 Hz off at
+     -6 dB, which flattens the coherent peak).
+   - In recorded rooms the Costas tones alone give poor timing (7 frequencies only: a
+     forest of correlation peaks within +-12 ms; 6 ms late on run 1) and a biased offset
+     (3-4 Hz). Hence the blip for timing (0-0.7 ms from the direct sound on all four
+     rooms) and the offset from the phase turn within each tone (0.05-0.45 Hz).
+   Detection: score 0.3 = ~-4.5 dB (fsk4 data needs -2 dB); timing within 10 samples
+   down to -6 dB, within 2 samples for -300..+300 Hz offsets; noise, a steady tone, a
+   slow sweep and all data modems score <= 0.2.
+   **Receiver fixes found with it** (OFDM, no format change): (1) a residual offset of
+   0.3 Hz turned the common phase a full cycle in long blocks and wiped out the
+   per-carrier average (room-bpsk BER 0.49): the common-phase rate is now measured and
+   removed (tolerates ~1 Hz on room, 1.5+ Hz on the others). (2) The in-block clock-drift
+   estimate scattered -77..-5 ppm in rooms (true -12) and hurt more than it helped; the
+   pipeline now measures the clock ratio from all preambles of a part (or from the
+   blocks decoded so far) and passes it to the demodulator.
+   sweep, peak SNR, 30 ppm, image ok % at 25/30/35/40 dB, chirp -> Costas+blip:
+   room-qpsk run2 0/0/33/67 -> 0/100/100/100, run3 0/0/33/100 -> 0/0/100/100, run4
+   0/33/33/100 -> 0/100/100/100, run1 unchanged 0/0/67/100; room-16qam on the acoustic
+   model 0/33/33/100 -> 0/100/100/100, on the measured rooms still 0 up to 40 dB;
+   narrow-qpsk ssb 12/14 dB 0/0 -> 67/100, fm unchanged. Open: the per-tone offset
+   estimate keeps a 0.4 Hz bias on run 4; with the offset forced to 0 room-16qam decodes
+   there (replay at 40 dB).
 9. **M8:** protocol spec frozen -> port to a C/C++/Rust core -> Android.
 
 We add each feature separately and keep a working encode/decode at every step.
@@ -559,7 +593,8 @@ These are not decided yet. Record the answers here when they are decided.
 - Packet size, and how many packets per OFDM/MFSK frame.
 - CRC width (CRC-16 or CRC-32) per packet.
 - Header format and its own FEC (it must be decodable at the lowest SNR of any mode).
-- Synchronization: **partly decided (M2).** Up-chirp + down-chirp pair, 800-2000 Hz,
+- Synchronization: **decided (hardware tests): Costas beeps + blip, see M-H above.** History:
+  **partly decided (M2).** Up-chirp + down-chirp pair, 800-2000 Hz,
   0.2 s each. A single chirp couples frequency and time: a 20 Hz offset moved the
   timing by 3.3 ms, close to a whole 4 ms symbol. With the pair, the average of the two
   correlation peaks gives timing independent of the offset, and their difference gives
