@@ -43,6 +43,10 @@ def main() -> int:
     mk.add_argument("--modems", nargs="+", type=_spec, default=hwtest.MODEMS,
                     help="modems to include, MODEM or MODEM/FEC, e.g. narrow-qpsk/ldpc12 "
                          "(default: the acoustic set %(default)s)")
+    mk.add_argument("--speaker", choices=audio_io.SPEAKERS, default="left",
+                    help="left (default): stereo file, right channel silent, so a laptop "
+                         "plays it from ONE speaker (two speakers = comb filter, run 5); "
+                         "right; both: mono, every speaker")
     ck = sub.add_parser("check", help="analyze a recording of the test WAV")
     ck.add_argument("recording", type=Path)
     ck.add_argument("--schedule", type=Path, default=Path("../out/hwtest/hwtest.json"))
@@ -51,14 +55,15 @@ def main() -> int:
     if args.cmd == "make":
         x, schedule = hwtest.build(args.image, args.modems)
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        audio_io.write_wav(args.out, x, hwtest.FS)
+        audio_io.write_wav(args.out, x, hwtest.FS, args.speaker)
         sched_path = args.out.with_suffix(".json")
         hwtest.save_schedule(sched_path, schedule)
         print(f"Image:     {args.image} ({schedule['image_bytes']} bytes as WebP)")
         print(f"  probe            {len(probe.make_probe()) / hwtest.FS:6.1f} s")
         for s in schedule["sections"]:
             print(f"  {s['modem']:22s} {s['length'] / hwtest.FS:6.1f} s")
-        print(f"Written:   {args.out} ({len(x) / hwtest.FS / 60:.1f} min) and {sched_path}")
+        print(f"Written:   {args.out} ({len(x) / hwtest.FS / 60:.1f} min, speaker: "
+              f"{args.speaker}) and {sched_path}")
         return 0
 
     if not args.schedule.exists():

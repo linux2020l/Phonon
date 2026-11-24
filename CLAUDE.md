@@ -78,7 +78,7 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py make_test_card.py                                      # regenerate samples/test_card.png
 & $py simulate.py ../out/test.wav ../out/test_fm.wav --channel fm --snr 8   # channel sim
 & $py sweep.py --trials 3                                    # BER / success vs SNR -> out/sweeps/sweep.png
-& $py hwtest.py make                                         # hardware test file (3.6 min)
+& $py hwtest.py make                                         # hardware test file (3.6 min, left speaker only)
 & $py hwtest.py check ../out/hwtest/rec_1m.m4a                     # analyze a recording of it
 & $py probe.py make ../out/hwtest/probe.wav                         # channel probe signal (12.8 s)
 & $py probe.py analyze ../out/hwtest/rec_probe.m4a                 # analyze a real recording of it
@@ -97,7 +97,8 @@ Library layout: `python/imgsound/` has one module per layer (`image_codec`, `fou
 `pipeline`, `header`, `ldpc`, `audio_io`), plus `channel` (simulator), `measure` (BER,
 packet loss, theory curves) `probe` (measures a real audio path) and `hwtest` (one-file hardware test). Hardware test
 procedure and results: `docs/HARDWARE_TESTS.md`. `audio_io.load_recording` reads any
-format (PyAV) at any rate and resamples to 48 kHz. A new modem subclasses `modem.Modem`, is registered in
+format (PyAV) at any rate and resamples to 48 kHz (stereo: the louder channel). `write_wav(...,
+speaker="left"|"right")` writes a one-speaker stereo file (`--speaker` in encode/probe/hwtest). A new modem subclasses `modem.Modem`, is registered in
 `get_modem`, and gets a FIXED id appended to `header.MODEM_IDS` (never reorder: the id
 is on air). The segment header has its own modulation, `header-fsk4` (4-FSK 62.5 baud
 with frequency hopping, `modem_fsk.HEADER_PARAMS`); it is not a data modem and not in

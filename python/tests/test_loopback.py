@@ -43,6 +43,23 @@ def test_wav_loopback(tmp_path):
     assert image_codec.decode_image(result.payload).size == (320, 240)
 
 
+@pytest.mark.parametrize("speaker, channel_index", [("left", 0), ("right", 1)])
+def test_one_speaker_wav(tmp_path, speaker, channel_index):
+    """A one-speaker file is stereo with the other channel silent, and reading
+    it back (WAV here; recordings go the same way) takes the channel that has
+    the signal, so even a right-only file decodes."""
+    from scipy.io import wavfile
+    payload = np.random.default_rng(5).bytes(500)
+    wav = tmp_path / f"{speaker}.wav"
+    audio_io.write_wav(wav, pipeline.transmit(payload), 48000, speaker)
+    _, raw = wavfile.read(str(wav))
+    assert raw.shape[1] == 2
+    assert np.any(raw[:, channel_index]) and not np.any(raw[:, 1 - channel_index])
+    samples, _ = audio_io.load_recording(wav)
+    result = pipeline.receive(samples)
+    assert result.ok and result.payload == payload
+
+
 @pytest.mark.parametrize("params", [
     pipeline.ProtocolParams(fec="rs", rs_parity=0, interleave_depth=1),
     pipeline.ProtocolParams(fec="rs", rs_parity=16, interleave_depth=1),

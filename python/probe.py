@@ -130,6 +130,8 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     mk = sub.add_parser("make", help="write the probe WAV")
     mk.add_argument("out_wav", type=Path)
+    mk.add_argument("--speaker", choices=audio_io.SPEAKERS, default="both",
+                    help="both: mono (default); left/right: the other channel silent")
     an = sub.add_parser("analyze", help="analyze a recording of the probe")
     an.add_argument("recording", type=Path)
     an.add_argument("--plot", type=Path, default=None, help="plot file (default: REC_probe.png)")
@@ -138,7 +140,7 @@ def main() -> int:
     if args.cmd == "make":
         args.out_wav.parent.mkdir(parents=True, exist_ok=True)
         x = probe.make_probe()
-        audio_io.write_wav(args.out_wav, x, probe.FS)
+        audio_io.write_wav(args.out_wav, x, probe.FS, args.speaker)
         print(f"Written:   {args.out_wav} ({len(x) / probe.FS:.1f} s, peak {probe.AMPLITUDE})")
         return 0
 

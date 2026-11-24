@@ -70,6 +70,9 @@ def main() -> int:
                     help="whole: one WebP, shortest airtime (default); tiles: independent "
                          "tiles, a lost tile is a hole; hybrid: a preview with a more robust "
                          "modem + the picture, ~+50%% airtime, a blurry picture ~4 dB earlier")
+    ap.add_argument("--speaker", choices=audio_io.SPEAKERS, default="both",
+                    help="both: mono file (default); left/right: stereo with the other "
+                         "channel silent (acoustic tests from a laptop: one speaker only)")
     ap.add_argument("--grid", default=None,
                     help="tiles as COLSxROWS, e.g. 2x2 (default: 2x2 for tiles, 1x1 for hybrid)")
     args = ap.parse_args()
@@ -81,7 +84,7 @@ def main() -> int:
     signal = pipeline.transmit_objects(objects, layout, params=params)
 
     args.out_wav.parent.mkdir(parents=True, exist_ok=True)
-    audio_io.write_wav(args.out_wav, signal, params.sample_rate)
+    audio_io.write_wav(args.out_wav, signal, params.sample_rate, args.speaker)
 
     sizes = [len(o) for o in objects]
     repairs = pipeline.object_repairs(layout, sizes, params)

@@ -10,25 +10,49 @@ import numpy as np
 from scipy.io import wavfile
 
 
-def write_wav(path: str | Path, samples: np.ndarray, sample_rate: int) -> None:
-    """Write mono float samples (-1..1) as a 16-bit PCM WAV file."""
+SPEAKERS = ("both", "left", "right")
+
+
+def write_wav(path: str | Path, samples: np.ndarray, sample_rate: int,
+              speaker: str = "both") -> None:
+    """Write float samples (-1..1) as a 16-bit PCM WAV file.
+
+    speaker: "both" = a mono file (every speaker plays it); "left" / "right" =
+    a stereo file with the other channel silent. A laptop's two speakers a few
+    cm apart make a two-path channel (comb filter, ~20 dB notches every ~2 kHz,
+    hardware run 5), so acoustic tests play from one speaker only.
+    """
+    if speaker not in SPEAKERS:
+        raise ValueError(f"speaker must be one of {SPEAKERS}, not {speaker!r}")
     # Clip first: values outside -1..1 would wrap around when cast to int16,
     # which sounds like loud clicks (and is a nasty bug to find later).
     clipped = np.clip(samples, -1.0, 1.0)
     pcm = np.round(clipped * 32767).astype(np.int16)
+    if speaker != "both":
+        stereo = np.zeros((len(pcm), 2), dtype=np.int16)  # (samples, channels)
+        stereo[:, SPEAKERS.index(speaker) - 1] = pcm
+        pcm = stereo
     wavfile.write(str(path), sample_rate, pcm)
+
+
+def _loudest_channel(data: np.ndarray) -> np.ndarray:
+    """(n, channels) -> the channel with the most energy. A one-speaker file has
+    the signal in one channel only, the other silent; for a stereo recording
+    the louder channel is as good as the first one was."""
+    energy = (data.astype(np.float64) ** 2).sum(axis=0)
+    return data[:, int(np.argmax(energy))]
 
 
 def read_wav(path: str | Path) -> tuple[np.ndarray, int]:
     """Read a WAV file and return (mono float samples in -1..1, sample_rate).
 
-    Accepts 8/16/32-bit integer and float WAVs. For stereo files only the first
-    (left) channel is used.
+    Accepts 8/16/32-bit integer and float WAVs. For stereo files only the
+    louder channel is used (see _loudest_channel).
     """
     sample_rate, data = wavfile.read(str(path))
 
     if data.ndim == 2:
-        data = data[:, 0]
+        data = _loudest_channel(data)
 
     # Different WAV formats store samples differently; normalize all to -1..1.
     if data.dtype == np.int16:
@@ -62,11 +86,11 @@ def _read_compressed(path: Path) -> tuple[np.ndarray, int]:
             # to_ndarray(): planar float -> shape (channels, n); packed -> (1, n*channels)
             a = frame.to_ndarray()
             if frame.format.is_planar:
-                chunks.append(a[0])                       # first channel only
+                chunks.append(a.T)                        # -> (n, channels)
             else:
-                chunks.append(a.reshape(-1, len(frame.layout.channels))[:, 0])
+                chunks.append(a.reshape(-1, len(frame.layout.channels)))
         rate = stream.rate
-    x = np.concatenate(chunks)
+    x = _loudest_channel(np.concatenate(chunks))
     if np.issubdtype(x.dtype, np.integer):                # s16 / s32 sample formats
         x = x / float(np.iinfo(x.dtype).max + 1)
     return x.astype(np.float64), int(rate)

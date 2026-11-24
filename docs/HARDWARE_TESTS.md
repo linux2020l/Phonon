@@ -41,7 +41,10 @@ Folder `out/hwtest/` (not in git):
 - `diag/`: one-off diagnostic plots.
 
 1. Once (from `python/`): `python hwtest.py make` -> `out/hwtest/hwtest.wav` + `out/hwtest/hwtest.json`
-   (the schedule `check` needs; keep it together with the WAV you play).
+   (the schedule `check` needs; keep it together with the WAV you play). Since run 6 the
+   file is stereo with the right channel silent (`--speaker left`, the default), so a
+   laptop plays it from its left speaker only, without touching the Windows balance
+   (two speakers = a comb filter, see run 5). `--speaker both` writes the old mono file.
 2. Set the PC volume once (loud but undistorted) and keep it for the whole series.
    Turn off Windows "audio enhancements" / loudness equalization if present.
 3. Per distance: start recording on the phone, play `hwtest.wav` to the end, stop.
