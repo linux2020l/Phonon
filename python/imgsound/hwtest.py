@@ -33,8 +33,8 @@ MARGIN_S = 1.0
 # acoustic-qpsk as the link to the earlier runs. fsk4 is left out: its 4 ms
 # symbols drown in room echoes (hardware tests) and it takes 114 s; add it for
 # radio tests with `hwtest.py make --modems ... fsk4`.
-MODEMS = ["acoustic-16qam/ldpc12", "acoustic-qpsk/ldpc12", "room-qpsk/ldpc12",
-          "acoustic-bpsk/ldpc12", "narrow-qpsk/ldpc12", "acoustic-qpsk"]
+MODEMS = ["room-16qam/ldpc12", "acoustic-16qam/ldpc12", "acoustic-qpsk/ldpc12",
+          "room-qpsk/ldpc12", "acoustic-bpsk/ldpc12", "narrow-qpsk/ldpc12", "acoustic-qpsk"]
 
 
 def build(image: Path, modems=MODEMS) -> tuple[np.ndarray, dict]:

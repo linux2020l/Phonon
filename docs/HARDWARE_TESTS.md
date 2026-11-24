@@ -28,9 +28,9 @@ Samsung Voice Recorder, Standard mode, high quality: M4A/AAC). Quiet room.
 Distances 0.3 / 1 / 3 m.
 
 One file holds everything (`hwtest.py`, see `imgsound/hwtest.py`): the probe, then the
-test card sent with room-16qam, room-qpsk, room-bpsk, acoustic-16qam, acoustic-qpsk and
-acoustic-bpsk, with 3 s gaps, ~2.1 min (runs 1-4 used older sets with narrow-qpsk and
-fsk4; `hwtest.py make --modems ...` picks any set, e.g. with fsk4 for radio tests).
+test card sent once per mode (`hwtest.MODEMS`), with 3 s gaps, ~3.6 min (earlier runs
+used other sets, see below; `hwtest.py make --modems ...` picks any set, e.g. with fsk4
+for radio tests).
 
 1. Once (from `python/`): `python hwtest.py make` -> `out/hwtest/hwtest.wav` + `out/hwtest/hwtest.json`
    (the schedule `check` needs; keep it together with the WAV you play).
@@ -153,8 +153,8 @@ The test file changed with the v3 header (`hwtest.wav`, 3.6 min); the v2 file an
 schedule are kept as `hwtest_v2.*` for the old recordings (run 4: `hwtest_v3_run4.*`).
 Since the Costas preamble the test file starts with beeps instead of a siren-like sweep;
 recordings made with the chirp preamble need the code before that commit to analyze.
-After run 5 the test file changed again (3.3 min): the modes now use the rate-1/2 LDPC
-code (acoustic-16qam/ldpc12, acoustic-qpsk/ldpc12, room-qpsk/ldpc12, acoustic-bpsk/ldpc12,
+After run 5 the test file changed again (3.6 min): the modes now use the rate-1/2 LDPC
+code (room-16qam/ldpc12, acoustic-16qam/ldpc12, acoustic-qpsk/ldpc12, room-qpsk/ldpc12, acoustic-bpsk/ldpc12,
 narrow-qpsk/ldpc12) plus acoustic-qpsk with the old rate 7/8 as the link to earlier runs.
 The run-5 file and schedule are kept as `hwtest_v4_run5.*` (`hwtest.py check REC
 --schedule ../out/hwtest/hwtest_v4_run5.json`).
