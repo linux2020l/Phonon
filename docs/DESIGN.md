@@ -691,7 +691,7 @@ WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
       | SSTV Robot36 / Martin M1, ideal receiver | 39 / 117 s | PSNR 17 / 20 at 12 dB | 13 / 13 at 12 dB |
 
       codec2 must be re-run for these two columns (`compare.py --systems codec2 --channels
-      acoustic --ir ../out/hwtest/run5_ir.wav`, needs libcodec2, see CLAUDE.md).
+      acoustic --ir ../out/hwtest/ir/run5_ir.wav`, needs libcodec2, see CLAUDE.md).
       The room-sim vs real check in 1. used the old reference; the real run-5 recording
       remains consistent with the simulation (acoustic-qpsk decoded there at a probe SNR
       of 33 dB, a receiver-side figure).

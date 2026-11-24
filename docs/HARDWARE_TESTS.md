@@ -32,6 +32,14 @@ test card sent once per mode (`hwtest.MODEMS`), with 3 s gaps, ~3.6 min (earlier
 used other sets, see below; `hwtest.py make --modems ...` picks any set, e.g. with fsk4
 for radio tests).
 
+Folder `out/hwtest/` (not in git):
+- `hwtest.wav` + `hwtest.json`: the current test file and its schedule (play this one);
+  a new recording goes here too until it has been analyzed;
+- `runN/`: one folder per logged run: the recording and what `check` wrote next to it;
+- `ir/runN_ir.wav`: the measured impulse response of each run (for `--ir`);
+- `old_test_files/`: the test files earlier runs were recorded from (with schedules);
+- `diag/`: one-off diagnostic plots.
+
 1. Once (from `python/`): `python hwtest.py make` -> `out/hwtest/hwtest.wav` + `out/hwtest/hwtest.json`
    (the schedule `check` needs; keep it together with the WAV you play).
 2. Set the PC volume once (loud but undistorted) and keep it for the whole series.
@@ -111,7 +119,7 @@ wide-* (cable profile) is not in the acoustic test file. "-" = not in that run's
    surround / spatializer DSP adds artificial delays), the cavity between the laptop's
    bottom-firing speakers and the desk, chassis resonances. Next runs change one thing
    at a time: enhancements off (same position), then the phone 20-30 cm in front.
-7. Replay check: `simulate.py --channel ideal --ir run1_ir.wav --snr 35 --ppm 24` on the
+7. Replay check: `simulate.py --channel ideal --ir ir/run1_ir.wav --snr 35 --ppm 24` on the
    test file gives the same SIR (5.8 / 16.4 dB) and the same failure (no header),
    so the measured response is enough to reproduce this path offline.
    (Audio enhancements were the laptop's defaults in run 1; turned off for run 2.)
@@ -128,7 +136,7 @@ wide-* (cable profile) is not in the acoustic test file. "-" = not in that run's
 4. Conclusion: a real acoustic path has echoes out to ~40 ms. The protocol needs
    (a) an echo-robust header (the 4-FSK header decides whether anything is received)
    and (b) an acoustic profile whose guard interval covers ~40 ms. Both can now be
-   compared offline with `sweep.py --ir out/hwtest/run1_ir.wav out/hwtest/run2_ir.wav`.
+   compared offline with `sweep.py --ir out/hwtest/ir/run1_ir.wav out/hwtest/ir/run2_ir.wav`.
 
 ### Findings, run 3 (2026-11-24, WAV recorder app, same position)
 
@@ -150,14 +158,15 @@ wide-* (cable profile) is not in the acoustic test file. "-" = not in that run's
    failures are the OFDM data (echoes beyond the cyclic prefix).
 
 The test file changed with the v3 header (`hwtest.wav`, 3.6 min); the v2 file and its
-schedule are kept as `hwtest_v2.*` for the old recordings (run 4: `hwtest_v3_run4.*`).
+schedule are kept as `old_test_files/hwtest_v2.*` for the old recordings (run 4:
+`old_test_files/hwtest_v3_run4.*`).
 Since the Costas preamble the test file starts with beeps instead of a siren-like sweep;
 recordings made with the chirp preamble need the code before that commit to analyze.
 After run 5 the test file changed again (3.6 min): the modes now use the rate-1/2 LDPC
 code (room-16qam/ldpc12, acoustic-16qam/ldpc12, acoustic-qpsk/ldpc12, room-qpsk/ldpc12, acoustic-bpsk/ldpc12,
 narrow-qpsk/ldpc12) plus acoustic-qpsk with the old rate 7/8 as the link to earlier runs.
-The run-5 file and schedule are kept as `hwtest_v4_run5.*` (`hwtest.py check REC
---schedule ../out/hwtest/hwtest_v4_run5.json`).
+The run-5 file and schedule are kept as `old_test_files/hwtest_v4_run5.*` (`hwtest.py
+check REC --schedule ../out/hwtest/old_test_files/hwtest_v4_run5.json`).
 
 ### Findings, run 4 (2026-11-24, same app, audio source Unprocessed, header v3)
 
