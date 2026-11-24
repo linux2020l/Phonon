@@ -77,8 +77,24 @@ def _load(source: str | Path | Image.Image, max_size) -> Image.Image:
     img = source if isinstance(source, Image.Image) else Image.open(source)
     # Phone photos are often stored sideways with an EXIF "rotate me" flag.
     img = ImageOps.exif_transpose(img).convert("RGB")
-    img.thumbnail(max_size, Image.Resampling.LANCZOS)  # in-place, keeps aspect
+    img.thumbnail(fit_box(img.size, max_size), Image.Resampling.LANCZOS)  # in place, keeps aspect
     return img
+
+
+def fit_box(image_size: tuple[int, int], max_size: tuple[int, int]) -> tuple[int, int]:
+    """The size limit turned to the picture's orientation: a 320x240 limit is
+    240x320 for a portrait picture (a phone screenshot 1080x2400 then becomes
+    144x320, not a 108x240 sliver)."""
+    portrait_img = image_size[1] > image_size[0]
+    portrait_box = max_size[1] > max_size[0]
+    return tuple(max_size) if portrait_img == portrait_box else (max_size[1], max_size[0])
+
+
+def sent_size(image_size: tuple[int, int], max_size: tuple[int, int]) -> tuple[int, int]:
+    """The size a picture of image_size is sent at (only ever made smaller)."""
+    bw, bh = fit_box(image_size, max_size)
+    scale = min(1.0, bw / image_size[0], bh / image_size[1])
+    return max(1, round(image_size[0] * scale)), max(1, round(image_size[1] * scale))
 
 
 def _webp(img: Image.Image, quality: int) -> bytes:

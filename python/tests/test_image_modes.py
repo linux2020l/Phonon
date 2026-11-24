@@ -76,3 +76,17 @@ def test_preview_survives_what_the_picture_does_not():
     assert r.objects[0] == objs[0] and r.objects[1] is None
     pic = image_codec.compose(r.layout, r.objects)
     assert pic.has_preview and not pic.complete
+
+
+def test_portrait_pictures_use_a_turned_size_limit():
+    """A phone screenshot (portrait) gets the 320x240 limit turned to 240x320."""
+    from PIL import Image
+    from imgsound import image_codec
+    shot = Image.new("RGB", (1080, 2400), (40, 120, 200))
+    layout, _ = image_codec.encode_layers(shot, "whole", (320, 240))
+    assert (layout.width, layout.height) == (144, 320) == image_codec.sent_size((1080, 2400), (320, 240))
+    land = Image.new("RGB", (1920, 1080))
+    layout, _ = image_codec.encode_layers(land, "whole", (320, 240))
+    assert (layout.width, layout.height) == (320, 180)
+    small = Image.new("RGB", (100, 50))                  # never enlarged
+    assert image_codec.sent_size(small.size, (320, 240)) == (100, 50)

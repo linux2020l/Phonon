@@ -33,6 +33,11 @@ DEBOUNCE_MS = 300
 PREVIEW_W, PREVIEW_H = 320, 240
 TICK_MS = 50
 SAMPLE_CARD = Path(__file__).resolve().parents[2] / "samples" / "test_card.png"
+# Size limits offered (long x short side; turned for portrait pictures, see
+# image_codec.fit_box). None = the picture's own size.
+SIZE_PRESETS = [((160, 120), "160 x 120"), ((320, 240), "320 x 240 (default)"),
+                ((480, 360), "480 x 360"), ((640, 480), "640 x 480"), ((800, 600), "800 x 600"),
+                ((1024, 768), "1024 x 768"), (None, "original size"), ("custom", "custom")]
 FEC_CHOICES = [(None, "auto (by modem)"), ("ldpc", "LDPC 7/8"), ("ldpc23", "LDPC 2/3"),
                ("ldpc12", "LDPC 1/2"), ("rs", "Reed-Solomon")]
 
@@ -74,7 +79,7 @@ class TxTab(QWidget):
         self.open_btn.clicked.connect(self._choose_image)
         self.preview = QLabel("no picture", alignment=Qt.AlignCenter)
         self.preview.setFixedSize(PREVIEW_W, PREVIEW_H)   # fixed: the pixmap is scaled to it
-        self.preview.setStyleSheet("border: 1px solid #bbb; background: #f4f4f4;")
+        self.preview.setStyleSheet("border: 1px solid palette(mid); background: palette(base);")
         self.image_info = QLabel(wordWrap=True)
         self.image_info.setMaximumWidth(PREVIEW_W)
         self.mode = QComboBox()
@@ -87,14 +92,22 @@ class TxTab(QWidget):
         grid.addWidget(self.cols)
         grid.addWidget(QLabel("x"))
         grid.addWidget(self.rows)
+        self.size_preset = QComboBox()
+        for value, text in SIZE_PRESETS:
+            self.size_preset.addItem(text, value)
+        self.size_preset.setCurrentIndex(1)
+        self.size_preset.currentIndexChanged.connect(self._preset_changed)
         size = QHBoxLayout()
         size.addWidget(self.width_)
         size.addWidget(QLabel("x"))
         size.addWidget(self.height_)
+        self.width_.setEnabled(False)       # editable with the "custom" preset only
+        self.height_.setEnabled(False)
         pic_form = QFormLayout()
         pic_form.addRow("Mode", self.mode)
         pic_form.addRow("Tiles (cols x rows)", grid)
-        pic_form.addRow("Max size, px", size)
+        pic_form.addRow("Size limit", self.size_preset)
+        pic_form.addRow("  long x short, px", size)
         pic_form.addRow("WebP quality", self.quality)
         pic_box = QGroupBox("Picture")
         pv = QVBoxLayout(pic_box)
@@ -199,6 +212,19 @@ class TxTab(QWidget):
         self.fm_comp.toggled.connect(self._settings_changed)
         self._update_enabled()
 
+    def _preset_changed(self) -> None:
+        value = self.size_preset.currentData()
+        custom = value == "custom"
+        self.width_.setEnabled(custom)
+        self.height_.setEnabled(custom)
+        if not custom:
+            w, h = value if value is not None else (4096, 4096)   # "original": no limit
+            for box, v in ((self.width_, w), (self.height_, h)):
+                box.blockSignals(True)
+                box.setValue(v)
+                box.blockSignals(False)
+        self._settings_changed()
+
     def _mode_changed(self) -> None:
         """Default grid per mode, as encode.py: tiles 2x2, hybrid 1x1 (preview + picture)."""
         n = 2 if self.mode.currentText() == "tiles" else 1
@@ -272,7 +298,15 @@ class TxTab(QWidget):
             self.preview.setPixmap(pix.scaled(PREVIEW_W - 2, PREVIEW_H - 2, Qt.KeepAspectRatio,
                                               Qt.SmoothTransformation))
         sizes = ", ".join(f"{object_label(lay, o)} {len(b)} B" for o, b in enumerate(self.objects))
-        self.image_info.setText(f"{self.image_path.name}: {lay.width}x{lay.height} px, "
+        try:
+            from PIL import Image, ImageOps
+            with Image.open(self.image_path) as im:
+                ow, oh = ImageOps.exif_transpose(im).size
+            original = f"original {ow}x{oh} px -> "
+        except OSError:
+            original = ""
+        self.image_info.setText(f"<b>{self.image_path.name}</b>: {original}"
+                                f"<b>sent {lay.width}x{lay.height} px</b>, "
                                 f"{sum(map(len, self.objects))} bytes ({sizes})")
 
     # --- building the signal (background) ------------------------------------------
