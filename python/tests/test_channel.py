@@ -223,3 +223,33 @@ def test_every_channel_passes_clean_signal(name):
     assert r.image_ok
     if not model.dropouts:
         assert r.bit_errors == 0
+
+
+def test_peak_reference_is_taken_at_the_transmitter():
+    """Peak SNR on an echo channel: the noise follows the peak at the TRANSMITTER
+    output (times the path's power gain), not the received peak. The echoes raise
+    the received peak of an OFDM-like signal much more than a sine's; with the
+    reference at the receiver that cost the OFDM-like signal several dB."""
+    fs, n, snr_db = 48000, 48000, 10.0
+    rng = np.random.default_rng(0)
+    sine = 0.5 * np.sin(2 * np.pi * 1000 * np.arange(n) / fs)
+    noisy = channel.bandpass(rng.standard_normal(n), (1500.0, 4500.0), fs, 8)
+    noisy *= 0.5 / np.quantile(np.abs(noisy), 0.9999)
+    model = channel.MODELS["acoustic"]
+    gain = channel.propagation_gain(model, fs)
+    assert gain == pytest.approx(1 + 0.4 ** 2 + 0.25 ** 2 + 0.1 ** 2)
+    rx_papr = {}
+    for k, x in (("sine", sine), ("noisy", noisy)):
+        tx_out = channel.bandpass(x, model.band_hz, fs, model.filter_order)   # TX radio
+        clean = channel.simulate(x, model, fs)
+        y = channel.simulate(x, model, fs, snr_db, np.random.default_rng(1), "peak")
+        noise = np.var(channel.bandpass(y - clean, (100.0, 20000.0), fs, 2)[2000:-2000])
+        # expected: white noise of N0 = P_ref / (SNR * 3 kHz) over 0..fs/2, then the
+        # RX band-pass keeps model.band_hz of it (approx. its width).
+        p_ref = channel.peak_reference_power(tx_out) * gain
+        width = model.band_hz[1] - model.band_hz[0]
+        expected = p_ref / (10 ** (snr_db / 10) * 3000.0) * width
+        assert noise == pytest.approx(expected, rel=0.1), k
+        rx = clean[2000:-2000]
+        rx_papr[k] = channel.peak_reference_power(rx) * 2 / np.mean(rx ** 2)
+    assert 10 * np.log10(rx_papr["noisy"] / rx_papr["sine"]) > 4   # why it matters

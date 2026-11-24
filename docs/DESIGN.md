@@ -613,8 +613,59 @@ WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
    on speed at high SNR (narrow-qpsk 24 s, acoustic-qpsk 13 s) and fsk4 at the lowest SNR
    on ssb. Likely reasons, to be checked: longer LDPC codewords, less per-segment overhead
    (our header-fsk4 is 2.2 s per segment), better channel estimation in echoes. (3) The
-   measured-room simulation is harsher than the real recording (acoustic-qpsk decoded in
-   run 5 for real but not in simulation): to be checked before relying on that column.
+   measured-room column looked harsher than the real recording (acoustic-qpsk decoded in
+   run 5); checked: it is not, see below.
+
+   **Why codec2 was better, and the first fix (2026-11-25).** (The picture is 3884 bytes,
+   not 4.4 kB as first written above.)
+   1. *Code rate.* Our only LDPC code was rate 7/8; it corrects ~1.5 % raw bit errors.
+      At the SNRs where DATAC1 already worked our raw BER was 3-9 % (fm narrow-bpsk 8 dB:
+      6 %; ssb 8 dB: 2.7 %; acoustic-bpsk 12 dB: 8.8 %), and the measured room has an
+      error floor of ~1.7 % even at 40 dB (carriers in -30..-56 dB notches, echoes beyond
+      the prefix). codec2 uses rate 1/2. Added `ldpc23` (2040,1360) and `ldpc12`
+      (2040,1016): same construction and codeword size, new FEC ids. AWGN: every codeword
+      decodes from Eb/N0 4.0 / 2.5 / 2.0 dB (7/8, 2/3, 1/2). Lowest SNR with the picture
+      complete (compare.py, 2 trials; codec2 numbers from the table above):
+
+      | Mode | Airtime | fm | ssb | acoustic | room (run 5 IR) |
+      |---|---|---|---|---|---|
+      | narrow-bpsk (7/8, before) | 44 s | 12 | 12 | - | - |
+      | narrow-qpsk/ldpc12 | 44 s | 12 | **8** | 12 | **20** |
+      | narrow-qpsk/ldpc23 | 32 s | 12 | 12 | - | - |
+      | narrow-16qam/ldpc12 | 22 s | 16 | 16 | - | - |
+      | narrow-bpsk/ldpc12 | 82 s | **8** | **4** | - | - |
+      | acoustic-bpsk/ldpc12 | 46 s | - | - | **12** | 20 (1 of 2) |
+      | acoustic-qpsk/ldpc12 | 24 s | - | - | 16 | 25 |
+      | acoustic-16qam/ldpc12 | 12 s | - | - | 25 | 30 |
+      | room-qpsk/ldpc12 | 25 s | - | - | 16 | 25 |
+      | codec2 DATAC1 / DATAC3 | 35 / 104 s | 12 / 8 | 8 / 4 | 12 / 8 | 20 / 8 |
+
+      So the thresholds now match DATAC1 (and DATAC3 on ssb, at 82 s instead of 104 s),
+      except in the reverberant room. The measured-room simulation agrees with reality
+      to ~3 dB: at the real run-5 conditions (11 ppm) acoustic-qpsk (7/8) needs 36 dB in
+      simulation, the real recording decoded at 33 dB.
+   2. *Overhead.* For narrow-qpsk/ldpc12 the 43.8 s are 32.7 s of data blocks and 10.4 s
+      of preamble + header (2.6 s per 10 s segment, 24 %); the data carry K = 35 packets
+      plus 20 % fountain repair rounded up to whole blocks (44 sent, +26 %); packet
+      headers take 11 % of each 127-byte packet. codec2 has ~0.2 s of preamble per burst.
+      Simulated with the segment length (`SYNC_INTERVAL_S`) and repair fraction changed
+      for TX and RX alike, 3 trials on a 2 dB grid, ssb and fm: the thresholds do NOT
+      change (4-14 dB, all variants), the airtime does:
+
+      | narrow-qpsk/ldpc12 | 10 s, 20 % | 20 s, 20 % | 30 s, 20 % | 10 s, 10 % | 30 s, 10 % |
+      |---|---|---|---|---|---|
+      | airtime | 43.8 s | 38.5 s | 38.5 s | 40.8 s | **33.0 s** |
+      | narrow-qpsk/ldpc23 | 32.2 s | 29.6 s | 27.0 s | 29.2 s | **24.0 s** |
+
+      With 30 s segments and 10 % repair, narrow-qpsk/ldpc12 (33 s; ssb 8 dB, fm 10 dB)
+      is faster than DATAC1 (35 s; 8 / 12 dB) at an equal or lower threshold. Not changed
+      yet: the segment length is a protocol constant (the receiver computes the segment
+      grid from it), so changing it needs a header version bump or a receiver that takes
+      the segment length from the headers. Decision pending.
+   3. *Sync is not the limit.* Preamble found and header decoded (3 trials, every
+      segment) from 0 dB on ssb and fm, 2 dB acoustic, 4 dB in the measured room; the
+      header decodes whenever the preamble is found. fsk4 data works from 0 dB on ssb, so
+      neither may become shorter without costing fsk4.
 9. **M8:** protocol spec frozen -> port to a C/C++/Rust core -> Android.
 
 We add each feature separately and keep a working encode/decode at every step.

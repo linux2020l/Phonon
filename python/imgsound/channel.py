@@ -125,6 +125,24 @@ def add_echoes(x: np.ndarray, echoes, fs: int) -> np.ndarray:
     return sps.fftconvolve(x, h)[: len(x)]
 
 
+def propagation_gain(model: "ChannelModel", fs: int) -> float:
+    """Broadband power gain of the path's echoes and impulse response (sum of h^2).
+
+    A property of the channel, the same for every signal; 1 for a path without
+    echoes. Used to refer the TX peak to the receiver for the peak SNR.
+    """
+    g = 1.0
+    if model.echoes:
+        h = np.zeros(int(round(max(d for d, _ in model.echoes) * fs)) + 1)
+        h[0] = 1.0
+        for delay_s, gain in model.echoes:
+            h[int(round(delay_s * fs))] += gain
+        g *= float(np.sum(h ** 2))
+    if model.impulse_response is not None:
+        g *= float(np.sum(model.impulse_response ** 2))
+    return g
+
+
 def load_impulse_response(path: str | Path) -> np.ndarray:
     """Read an impulse response WAV (as written by probe.save_impulse_response),
     scaled so that the strongest path has gain 1 (like the echo model)."""
@@ -240,7 +258,9 @@ def simulate(
 
     snr_reference: "average" - SNR relative to the signal's mean power (default);
                    "peak"    - relative to a sine with the same peak (see
-                               peak_reference_power): fair for peak-limited radios.
+                               peak_reference_power) AT THE TRANSMITTER output,
+                               times the path's power gain (propagation_gain):
+                               fair for peak-limited transmitters.
     """
     rng = rng if rng is not None else np.random.default_rng()
     y = np.asarray(x, dtype=np.float64)
@@ -252,6 +272,14 @@ def simulate(
         y = soft_limit(y, model.limiter_level)
     if model.band_hz:
         y = bandpass(y, model.band_hz, fs, model.filter_order)
+    # The peak limit is at the TRANSMITTER (FM deviation, PEP, a speaker or DAC
+    # at full scale), so the peak reference is taken here, before the path.
+    # Measured after the echoes / room response instead, it charged every
+    # signal for peaks the path itself creates: a frequency-selective path
+    # undoes the TX peak reduction (OFDM 5.5 -> 13-14 dB peak-to-average in the
+    # measured run-5 room, fsk4 2.9 -> 8.5 dB), i.e. ~8 dB more noise for OFDM
+    # that a real transmitter would not cause.
+    tx_peak_power = peak_reference_power(y) if snr_reference == "peak" else 0.0
 
     # propagation
     if model.echoes:
@@ -264,7 +292,9 @@ def simulate(
     # Signal power for the SNR is measured BEFORE dropouts, so that a channel
     # with dropouts is compared with the same noise level as one without.
     if snr_reference == "peak":
-        signal_power = peak_reference_power(y)
+        # TX peak scaled by the path's broadband power gain: the same noise
+        # level for every signal with the same TX peak (as at a real receiver).
+        signal_power = tx_peak_power * propagation_gain(model, fs)
     else:
         signal_power = active_power(y) if model.dropouts else None
     if model.dropouts:
