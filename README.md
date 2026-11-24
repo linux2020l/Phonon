@@ -80,6 +80,7 @@ fountain repair symbols in % of K (default 20; more survives more loss, costs ai
 ```powershell
 python hwtest.py make                               # one test file: probe + acoustic modems (2.1 min)
 python hwtest.py check ../out/hwtest/rec_1m.m4a            # record it, then: report + table per modem
+python hwtest.py watch FOLDER                               # same for every new recording in FOLDER
 python probe.py make ../out/hwtest/probe.wav               # 12.8 s test signal: play it through the path
 python probe.py analyze ../out/hwtest/rec_probe.m4a        # SNR per profile, echoes, clock, AGC -> plot
 python decode.py ../out/hwtest/rec_qpsk.m4a ../out/hwtest/rx.png  # recordings may be M4A/MP3/WAV, any rate

@@ -80,6 +80,7 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py sweep.py --trials 3                                    # BER / success vs SNR -> out/sweeps/sweep.png
 & $py hwtest.py make                                         # hardware test file (2.1 min, left speaker only)
 & $py hwtest.py check ../out/hwtest/rec_1m.m4a                     # analyze a recording of it
+& $py hwtest.py watch FOLDER                                  # check every new recording in FOLDER -> out/hwtest/runN/
 & $py probe.py make ../out/hwtest/probe.wav                         # channel probe signal (12.8 s)
 & $py probe.py analyze ../out/hwtest/rec_probe.m4a                 # analyze a real recording of it
 & $py simulate.py IN.wav OUT.wav --channel ideal --ir ../out/hwtest/REC_ir.wav --snr 30  # measured path
