@@ -87,7 +87,7 @@ no hdr = not even a header decoded. Airtime for the test card with the v3 header
 | acoustic-16qam/ldpc23 | 10400 b/s | 9.9 s | - | - | - | - | - | - | **OK** (4.6 %) | **OK** 7.2 s (2.4 %)         |
 
 wide-* (cable profile) is not in the acoustic test file. "-" = not in that run's test file
-(runs 1-4: the v2/v3 files with narrow-qpsk and fsk4; run 5: the Costas file with room-*; run 6: the rate-1/2 file; run 7: the speed-ceiling file; run 8: the same modes with header v4).
+(runs 1-4: the v2/v3 files with narrow-qpsk and fsk4; run 5: the Costas file with room-*; run 6: the rate-1/2 file; run 7: the speed-ceiling file; run 8: the same modes with header v4; run 9: the distance file, see its log rows).
 
 ## Log
 
@@ -112,6 +112,10 @@ wide-* (cable profile) is not in the acoustic test file. "-" = not in that run's
 | | | | | | acoustic-16qam (7/8) | header, no packet |
 | 2026-11-24 | same, header v4 (30 s segments, 10 % repair, fast header for 16QAM) | ~0 (same position) | ? | 39 / 36 dB, SIR 16.7 (narrow 13.0, room 22.8), -10 ppm (probe) | room-16qam (7/8, 2/3, 1/2), acoustic-16qam (2/3, 1/2), acoustic-qpsk, room-qpsk | **OK** |
 | | | | | | acoustic-16qam (7/8) | fast header lost (fixed in the receiver, then 13/24) |
+| 2026-11-24 | same laptop and level, **phone ~2 m away in the middle of the room**, distance test file | ~2 m | same as run 8 | 29 / 27 dB, SIR 4.1 (narrow -3.8, room 11.5), -12 ppm (probe) | room-bpsk/ldpc12 | **OK** (39.6 s) |
+| | | | | | room-qpsk/ldpc12, acoustic-bpsk/ldpc12 | 8/40, 16/40 codewords |
+| | | | | | acoustic-qpsk/ldpc12 | header, no packet |
+| | | | | | room-16qam/ldpc23, acoustic-16qam/ldpc12, narrow-qpsk/ldpc12 | no header |
 
 ### Findings, run 1 (2026-11-23, phone right under the laptop)
 
@@ -289,3 +293,30 @@ before header v4 to analyze, as do all recordings up to run 7).
    gets 13/24 codewords (rate 7/8 at its limit for acoustic-16qam, as in run 7).
 3. Raw BER as in runs 6-7: room-16qam 0.60-0.66 %, acoustic-16qam 2.3-2.6 %,
    acoustic-qpsk 0.46 %, room-qpsk 0.20 %.
+
+### Findings, run 9 (2026-11-24, phone ~2 m away in the middle of the room)
+
+Test file: room-16qam/ldpc23, acoustic-16qam/ldpc12, room-qpsk/ldpc12, acoustic-qpsk/ldpc12,
+narrow-qpsk/ldpc12, room-bpsk/ldpc12, acoustic-bpsk/ldpc12 (3.4 min; kept as the current
+`hwtest.wav`; the run-8 file is `old_test_files/hwtest_v7_run8.*`).
+
+1. **Only room-bpsk/ldpc12 decoded** (39.6 s, raw BER 2.4 %). room-qpsk/ldpc12 9 %
+   (8/40 codewords), acoustic-bpsk/ldpc12 11 % (16/40); the rest got no packet.
+2. **Noise is not the problem, the room is.** SNR 27-29 dB (only ~10 dB below run 8),
+   but the direct sound now holds only 31 % of the impulse response's energy in its
+   first 3 ms (run 8: 97 %), 79 % within 20 ms, 96 % within 42 ms; RT60 ~200 ms (run 8:
+   ~100 ms). Energy outside a guard interval = interference that no SNR removes:
+
+   | Guard interval | 8 ms (narrow) | 17 ms (acoustic) | 42 ms (room) | 60 ms | 90 ms |
+   |---|---|---|---|---|---|
+   | SIR limit | -0.2 dB | 4.8 dB | 14.3 dB | 19.9 dB | 29.1 dB |
+
+   (from `ir/run9_ir.wav`, 300 ms long). The probe measured SIR 11.5 dB for room.
+3. Headers: the robust header decoded for 4 of 7 sections (it failed before
+   narrow-qpsk), the fast header for none of the two 16QAM sections - expected at
+   SIR 4-11 dB, where 16QAM cannot work anyway.
+4. Next: a profile with a ~90 ms guard (e.g. 160 ms FFT, 6.25 Hz spacing) would raise the
+   SIR limit at this distance to ~29 dB, at the same 36 % guard share as `room`; its
+   risks are a moving channel (250 ms symbols, pilots 1 s apart per carrier) and
+   frequency offsets (6.25 Hz spacing). To be simulated with this impulse response
+   before any decision.
