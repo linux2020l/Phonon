@@ -32,7 +32,7 @@ def _wait_for_signal(app, tab, seconds=60):
 def test_transmit_tab_builds_the_test_card(app):
     from imgsound_gui.tx_tab import TxTab
     tab = TxTab()
-    tab.modem.setCurrentText("room-16qam")
+    tab.select_modem("room-16qam")
     tab.rebuild_timer.setInterval(0)
     _wait_for_signal(app, tab)
     p = tab.built_params
@@ -41,6 +41,14 @@ def test_transmit_tab_builds_the_test_card(app):
                - pipeline.airtime_objects(tab.objects, tab.layout_info, p)) < 0.05
     rows = tab.packet_map._rows
     assert len(rows) == 1 and rows[0][3] == sum(len(b.packets) for b in tab.timeline)
+
+
+def test_modems_listed_fastest_first(app):
+    from imgsound_gui.tx_tab import RANK_BYTES, TxTab
+    tab = TxTab()
+    names = [tab.modem.itemData(i) for i in range(tab.modem.count())]
+    times = [pipeline.ProtocolParams(modem=m).airtime_s(RANK_BYTES) for m in names]
+    assert times == sorted(times) and names[-1] == "fsk4"
 
 
 def test_tiles_give_one_row_per_tile(app):

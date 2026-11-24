@@ -42,6 +42,19 @@ FEC_CHOICES = [(None, "auto (by modem)"), ("ldpc", "LDPC 7/8"), ("ldpc23", "LDPC
                ("ldpc12", "LDPC 1/2"), ("rs", "Reed-Solomon")]
 
 
+RANK_BYTES = 4000   # picture size the modem list is ranked by (~ the test card)
+
+
+def modem_choices() -> list[tuple[str, str]]:
+    """(modem, label) fastest first: ranked by the airtime of a RANK_BYTES picture
+    with the modem's default code and header (what "auto" sends), not by the
+    raw rate alone (16QAM with rate 2/3 vs QPSK with rate 1/2, fast vs robust
+    header). The label shows both."""
+    ranked = sorted((pipeline.ProtocolParams(modem=m).airtime_s(RANK_BYTES), m) for m in MODEMS)
+    return [(m, f"{m}   ({get_modem(m).bit_rate / 1000:.1f} kbit/s raw, "
+                f"~{t:.0f} s per {RANK_BYTES // 1000} kB)") for t, m in ranked]
+
+
 def object_label(layout, obj: int) -> str:
     """'preview', 'picture' or 'tile r,c' for an object number."""
     if layout.mode == LAYOUT_PREVIEW:
@@ -118,8 +131,9 @@ class TxTab(QWidget):
 
         # Protocol
         self.modem = QComboBox()
-        self.modem.addItems(MODEMS)
-        self.modem.setCurrentText("room-16qam")
+        for name, text in modem_choices():
+            self.modem.addItem(text, name)     # shown text, modem name as the item's data
+        self.select_modem("room-16qam")
         self.modem_info = QLabel(wordWrap=True)
         self.fec = QComboBox()
         for value, text in FEC_CHOICES:
@@ -212,6 +226,9 @@ class TxTab(QWidget):
         self.fm_comp.toggled.connect(self._settings_changed)
         self._update_enabled()
 
+    def select_modem(self, name: str) -> None:
+        self.modem.setCurrentIndex(self.modem.findData(name))
+
     def _preset_changed(self) -> None:
         value = self.size_preset.currentData()
         custom = value == "custom"
@@ -257,7 +274,7 @@ class TxTab(QWidget):
     def params(self) -> pipeline.ProtocolParams:
         fec = self.fec.currentData()
         return pipeline.ProtocolParams(
-            modem=self.modem.currentText(),
+            modem=self.modem.currentData(),
             rs_parity=self.rs_parity.value() if fec == "rs" else 0,
             interleave_depth=self.depth.value(),
             repair_fraction=self.repair.value() / 100,
