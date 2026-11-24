@@ -28,11 +28,13 @@ FS = probe.FS
 GAP_S = 3.0
 MARGIN_S = 1.0
 
-# Default set for ACOUSTIC tests, fastest first per profile. fsk4 is left out:
-# its 4 ms symbols drown in room echoes (hardware tests) and it takes 114 s;
-# add it for radio tests with `hwtest.py make --modems ... fsk4`.
-MODEMS = ["room-16qam", "room-qpsk", "room-bpsk",
-          "acoustic-16qam", "acoustic-qpsk", "acoustic-bpsk"]
+# Default set for ACOUSTIC tests: MODEM or MODEM/FEC (pipeline.params_from_spec).
+# Since run 5: the low-rate LDPC codes (ldpc12 = rate 1/2), with the rate-7/8
+# acoustic-qpsk as the link to the earlier runs. fsk4 is left out: its 4 ms
+# symbols drown in room echoes (hardware tests) and it takes 114 s; add it for
+# radio tests with `hwtest.py make --modems ... fsk4`.
+MODEMS = ["acoustic-16qam/ldpc12", "acoustic-qpsk/ldpc12", "room-qpsk/ldpc12",
+          "acoustic-bpsk/ldpc12", "narrow-qpsk/ldpc12", "acoustic-qpsk"]
 
 
 def build(image: Path, modems=MODEMS) -> tuple[np.ndarray, dict]:
@@ -43,7 +45,7 @@ def build(image: Path, modems=MODEMS) -> tuple[np.ndarray, dict]:
     sections = []
     pos = len(parts[0])
     for m in modems:
-        tx = pipeline.transmit_objects(objects, layout, params=pipeline.ProtocolParams(modem=m))
+        tx = pipeline.transmit_objects(objects, layout, params=pipeline.params_from_spec(m))
         gap = np.zeros(int(GAP_S * FS))
         parts += [gap, tx]
         sections.append({"modem": m, "start": pos + len(gap), "length": len(tx)})

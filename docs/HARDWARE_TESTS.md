@@ -153,6 +153,11 @@ The test file changed with the v3 header (`hwtest.wav`, 3.6 min); the v2 file an
 schedule are kept as `hwtest_v2.*` for the old recordings (run 4: `hwtest_v3_run4.*`).
 Since the Costas preamble the test file starts with beeps instead of a siren-like sweep;
 recordings made with the chirp preamble need the code before that commit to analyze.
+After run 5 the test file changed again (3.3 min): the modes now use the rate-1/2 LDPC
+code (acoustic-16qam/ldpc12, acoustic-qpsk/ldpc12, room-qpsk/ldpc12, acoustic-bpsk/ldpc12,
+narrow-qpsk/ldpc12) plus acoustic-qpsk with the old rate 7/8 as the link to earlier runs.
+The run-5 file and schedule are kept as `hwtest_v4_run5.*` (`hwtest.py check REC
+--schedule ../out/hwtest/hwtest_v4_run5.json`).
 
 ### Findings, run 4 (2026-11-24, same app, audio source Unprocessed, header v3)
 

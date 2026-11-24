@@ -21,9 +21,17 @@ import argparse
 import sys
 from pathlib import Path
 
-from imgsound import audio_io, hwtest, probe
-from imgsound.modem import MODEMS
+from imgsound import audio_io, hwtest, pipeline, probe
 import probe as probe_cli  # the probe.py script next to this one: report + plot
+
+
+def _spec(text: str) -> str:
+    """argparse check of a MODEM or MODEM/FEC name."""
+    try:
+        pipeline.params_from_spec(text)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e))
+    return text
 
 
 def main() -> int:
@@ -32,8 +40,9 @@ def main() -> int:
     mk = sub.add_parser("make", help="write the test WAV and its schedule")
     mk.add_argument("--image", type=Path, default=Path("../samples/test_card.png"))
     mk.add_argument("--out", type=Path, default=Path("../out/hwtest/hwtest.wav"))
-    mk.add_argument("--modems", nargs="+", choices=MODEMS, default=hwtest.MODEMS,
-                    help="modems to include (default: the acoustic set %(default)s)")
+    mk.add_argument("--modems", nargs="+", type=_spec, default=hwtest.MODEMS,
+                    help="modems to include, MODEM or MODEM/FEC, e.g. narrow-qpsk/ldpc12 "
+                         "(default: the acoustic set %(default)s)")
     ck = sub.add_parser("check", help="analyze a recording of the test WAV")
     ck.add_argument("recording", type=Path)
     ck.add_argument("--schedule", type=Path, default=Path("../out/hwtest/hwtest.json"))
@@ -48,7 +57,7 @@ def main() -> int:
         print(f"Image:     {args.image} ({schedule['image_bytes']} bytes as WebP)")
         print(f"  probe            {len(probe.make_probe()) / hwtest.FS:6.1f} s")
         for s in schedule["sections"]:
-            print(f"  {s['modem']:16s} {s['length'] / hwtest.FS:6.1f} s")
+            print(f"  {s['modem']:22s} {s['length'] / hwtest.FS:6.1f} s")
         print(f"Written:   {args.out} ({len(x) / hwtest.FS / 60:.1f} min) and {sched_path}")
         return 0
 
@@ -82,10 +91,11 @@ def main() -> int:
             line = (f"FAILED: {r.codewords_ok}/{r.codewords_total} codewords OK, "
                     f"{r.objects_complete}/{r.objects_total} objects complete")
         if r.picture is not None:
-            out = args.recording.with_name(f"{args.recording.stem}_{r.modem}.png")
+            tag = r.modem.replace("/", "_")   # "acoustic-qpsk/ldpc12" -> a file name
+            out = args.recording.with_name(f"{args.recording.stem}_{tag}.png")
             r.picture.image.save(out)
             line += f"  -> {out.name}"
-        print(f"  {r.modem:15s} {line}")
+        print(f"  {r.modem:22s} {line}")
     return 0 if all(r.ok for r in results) else 1
 
 

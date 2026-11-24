@@ -75,8 +75,7 @@ def reference(image: Path) -> Image.Image:
 
 def ours_params(spec: str) -> pipeline.ProtocolParams:
     """ "narrow-qpsk" (default FEC) or "narrow-qpsk/ldpc12" (modem/FEC)."""
-    modem, _, fec = spec.partition("/")
-    return pipeline.ProtocolParams(modem=modem, fec=fec or pipeline.DEFAULT_PARAMS.fec)
+    return pipeline.params_from_spec(spec)
 
 
 def ours_tx(image: Path, spec: str):

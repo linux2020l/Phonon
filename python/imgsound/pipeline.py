@@ -32,7 +32,7 @@ import numpy as np
 
 from . import fec, fountain, header, ldpc, packets, sync
 from .image_codec import LAYOUT_PREVIEW, Layout
-from .modem import Modem, get_modem
+from .modem import MODEMS, Modem, get_modem
 
 LEAD_SILENCE_S = 0.3
 GAP_S = 0.02
@@ -162,6 +162,18 @@ class ProtocolParams:
 
 
 DEFAULT_PARAMS = ProtocolParams()
+
+
+def params_from_spec(spec: str) -> ProtocolParams:
+    """ "narrow-qpsk" (default FEC) or "narrow-qpsk/ldpc12" (MODEM/FEC), as the
+    test tools (hwtest.py, compare.py) name a transmission setting."""
+    modem, _, fec_name = spec.partition("/")
+    if modem not in MODEMS:
+        raise ValueError(f"unknown modem {modem!r}")
+    fec_name = fec_name or DEFAULT_PARAMS.fec
+    if fec_name not in header.FEC_IDS:
+        raise ValueError(f"unknown FEC {fec_name!r} (one of {header.FEC_IDS})")
+    return ProtocolParams(modem=modem, fec=fec_name)
 
 
 def _sync_samples(sr: int) -> int:
