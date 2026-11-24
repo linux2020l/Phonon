@@ -209,3 +209,20 @@ def test_header_survives_wrongly_flagged_bytes():
     assert header.decode(bytes(coded), quality) == h
     coded[:9] = bytes(b ^ 0xFF for b in coded[:9])     # 9 more errors, unflagged: too many
     assert header.decode(bytes(coded), np.ones(len(coded))) is None
+
+
+def test_transmit_timeline_matches_the_signal():
+    """The block timeline (for the GUI's packet map) must match the signal: every
+    block's samples, demodulated alone, give back that block's codewords, and
+    the packets listed are the ones the receiver finds there."""
+    from imgsound import packets as pk
+    params = pipeline.ProtocolParams(modem="narrow-qpsk", fec="ldpc")
+    payload = np.random.default_rng(12).bytes(3000)
+    timeline = []
+    tx = pipeline.transmit(payload, params=params, timeline=timeline)
+    assert len(timeline) == params.n_blocks(len(payload))
+    assert timeline[-1].end <= len(tx)
+    for b in (timeline[0], timeline[-1]):
+        d = params.m.demodulate_block(tx / pipeline.AMPLITUDE, b.start, params.block_bytes)
+        got = [pk.parse_packet(m) for m, _ in pipeline._fec_decode_block(d, params)]
+        assert [(p.obj, p.esi) for p in got] == list(b.packets)

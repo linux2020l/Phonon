@@ -1,0 +1,379 @@
+"""The "Transmit" tab: picture -> every protocol setting -> signal -> sound card / WAV.
+
+Flow: any change of the picture or a setting re-encodes the picture (fast) and,
+after a short pause (DEBOUNCE_MS, so dragging a slider does not start dozens of
+builds), builds the whole signal in a background thread (workers.Job). The
+result - the signal plus its block timeline (pipeline.BlockOnAir) - gives the
+exact airtime and the packet map, and is what "Transmit" plays and "Save WAV"
+writes. While playing, a timer reads the player's sample position and colours
+the packets that are sent / on air.
+"""
+
+import io
+from pathlib import Path
+
+import numpy as np
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QPixmap
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
+                               QGridLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox,
+                               QProgressBar, QPushButton, QScrollArea, QSlider, QSpinBox,
+                               QVBoxLayout, QWidget)
+
+from imgsound import audio_io, image_codec, ldpc, pipeline
+from imgsound.image_codec import LAYOUT_PREVIEW
+from imgsound.modem import MODEMS, get_modem
+
+from .audio import Player, output_devices
+from .packet_map import PacketMap
+from .workers import Job
+
+DEBOUNCE_MS = 300
+PREVIEW_W, PREVIEW_H = 320, 240
+TICK_MS = 50
+SAMPLE_CARD = Path(__file__).resolve().parents[2] / "samples" / "test_card.png"
+FEC_CHOICES = [(None, "auto (by modem)"), ("ldpc", "LDPC 7/8"), ("ldpc23", "LDPC 2/3"),
+               ("ldpc12", "LDPC 1/2"), ("rs", "Reed-Solomon")]
+
+
+def object_label(layout, obj: int) -> str:
+    """'preview', 'picture' or 'tile r,c' for an object number."""
+    if layout.mode == LAYOUT_PREVIEW:
+        if obj == 0:
+            return "preview"
+        obj -= 1
+    if layout.n_tiles == 1:
+        return "picture"
+    return f"tile {obj // layout.cols + 1},{obj % layout.cols + 1}"
+
+
+class TxTab(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.image_path: Path | None = None
+        self.layout_info = None          # image_codec.Layout
+        self.objects: list[bytes] = []   # encoded picture objects
+        self.signal = None               # built signal (float, -1..1) or None if stale
+        self.timeline: list = []         # pipeline.BlockOnAir per block
+        self.build_id = 0                # newest build request; older results are dropped
+        self.player = Player()
+
+        self._build_ui()
+        self.rebuild_timer = QTimer(self, singleShot=True, interval=DEBOUNCE_MS)
+        self.rebuild_timer.timeout.connect(self._start_build)
+        self.tick = QTimer(self, interval=TICK_MS)
+        self.tick.timeout.connect(self._on_tick)
+        if SAMPLE_CARD.exists():
+            self.load_image(SAMPLE_CARD)
+
+    # --- UI -------------------------------------------------------------------
+    def _build_ui(self) -> None:
+        # Picture
+        self.open_btn = QPushButton("Open picture...")
+        self.open_btn.clicked.connect(self._choose_image)
+        self.preview = QLabel("no picture", alignment=Qt.AlignCenter)
+        self.preview.setFixedSize(PREVIEW_W, PREVIEW_H)   # fixed: the pixmap is scaled to it
+        self.preview.setStyleSheet("border: 1px solid #bbb; background: #f4f4f4;")
+        self.image_info = QLabel(wordWrap=True)
+        self.image_info.setMaximumWidth(PREVIEW_W)
+        self.mode = QComboBox()
+        self.mode.addItems(image_codec.MODES)
+        self.cols, self.rows = QSpinBox(minimum=1, maximum=8, value=2), QSpinBox(minimum=1, maximum=8, value=2)
+        self.quality = QSpinBox(minimum=1, maximum=100, value=image_codec.DEFAULT_QUALITY)
+        self.width_, self.height_ = (QSpinBox(minimum=16, maximum=4096, value=image_codec.DEFAULT_MAX_SIZE[0]),
+                                     QSpinBox(minimum=16, maximum=4096, value=image_codec.DEFAULT_MAX_SIZE[1]))
+        grid = QHBoxLayout()
+        grid.addWidget(self.cols)
+        grid.addWidget(QLabel("x"))
+        grid.addWidget(self.rows)
+        size = QHBoxLayout()
+        size.addWidget(self.width_)
+        size.addWidget(QLabel("x"))
+        size.addWidget(self.height_)
+        pic_form = QFormLayout()
+        pic_form.addRow("Mode", self.mode)
+        pic_form.addRow("Tiles (cols x rows)", grid)
+        pic_form.addRow("Max size, px", size)
+        pic_form.addRow("WebP quality", self.quality)
+        pic_box = QGroupBox("Picture")
+        pv = QVBoxLayout(pic_box)
+        pv.addWidget(self.open_btn)
+        pv.addWidget(self.preview)
+        pv.addWidget(self.image_info)
+        pv.addLayout(pic_form)
+
+        # Protocol
+        self.modem = QComboBox()
+        self.modem.addItems(MODEMS)
+        self.modem.setCurrentText("room-16qam")
+        self.modem_info = QLabel(wordWrap=True)
+        self.fec = QComboBox()
+        for value, text in FEC_CHOICES:
+            self.fec.addItem(text, value)
+        self.rs_parity = QSpinBox(minimum=0, maximum=128, singleStep=2,
+                                  value=pipeline.DEFAULT_PARAMS.rs_parity)
+        self.depth = QSpinBox(minimum=1, maximum=16, value=pipeline.DEFAULT_PARAMS.interleave_depth)
+        self.repair = QDoubleSpinBox(minimum=0, maximum=200, decimals=0, suffix=" %",
+                                     value=pipeline.DEFAULT_PARAMS.repair_fraction * 100)
+        self.fm_comp = QCheckBox("FM pre-emphasis compensation")
+        proto_form = QFormLayout()
+        proto_form.addRow("Modem", self.modem)
+        proto_form.addRow("", self.modem_info)
+        proto_form.addRow("FEC", self.fec)
+        proto_form.addRow("RS parity bytes", self.rs_parity)
+        proto_form.addRow("Interleaving depth", self.depth)
+        proto_form.addRow("Fountain repair", self.repair)
+        proto_form.addRow("", self.fm_comp)
+        self.plan_info = QLabel(wordWrap=True)
+        self.plan_info.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        proto_box = QGroupBox("Protocol")
+        prv = QVBoxLayout(proto_box)
+        prv.addLayout(proto_form)
+        prv.addWidget(self.plan_info)
+        prv.addStretch()
+
+        # Output
+        self.device = QComboBox()
+        for index, name in output_devices():
+            self.device.addItem(name, index)
+        self.speaker = QComboBox()
+        self.speaker.addItems(audio_io.SPEAKERS)
+        self.speaker.setCurrentText("left")
+        self.level = QSlider(Qt.Horizontal, minimum=5, maximum=200, value=100)
+        self.level_label = QLabel()
+        self.level.valueChanged.connect(self._show_level)
+        self._show_level()
+        lvl = QHBoxLayout()
+        lvl.addWidget(self.level)
+        lvl.addWidget(self.level_label)
+        self.play_btn = QPushButton("Transmit")
+        self.stop_btn = QPushButton("Stop", enabled=False)
+        self.save_btn = QPushButton("Save WAV...")
+        self.play_btn.clicked.connect(self._play)
+        self.stop_btn.clicked.connect(self._stop)
+        self.save_btn.clicked.connect(self._save)
+        buttons = QHBoxLayout()
+        for b in (self.play_btn, self.stop_btn, self.save_btn):
+            buttons.addWidget(b)
+        self.progress = QProgressBar(maximum=1000, textVisible=False)
+        self.time_label = QLabel()
+        out_form = QFormLayout()
+        out_form.addRow("Device", self.device)
+        out_form.addRow("Speaker", self.speaker)
+        out_form.addRow("Level", lvl)
+        out_box = QGroupBox("Output")
+        ov = QVBoxLayout(out_box)
+        ov.addLayout(out_form)
+        ov.addLayout(buttons)
+        ov.addWidget(self.progress)
+        ov.addWidget(self.time_label)
+        ov.addStretch()
+
+        # Packet map
+        self.packet_map = PacketMap()
+        scroll = QScrollArea(widgetResizable=True)
+        scroll.setWidget(self.packet_map)
+        map_box = QGroupBox("Packets (grey: not sent yet, colour: sent, orange: on air now; "
+                            "lighter: repair packets; hover for details)")
+        QVBoxLayout(map_box).addWidget(scroll)
+
+        top = QGridLayout()
+        top.addWidget(pic_box, 0, 0)
+        top.addWidget(proto_box, 0, 1)
+        top.addWidget(out_box, 0, 2)
+        top.setColumnStretch(0, 0)   # picture: its natural width
+        top.setColumnStretch(1, 3)   # protocol: most of the room (long descriptions)
+        top.setColumnStretch(2, 2)
+        main = QVBoxLayout(self)
+        main.addLayout(top, 0)
+        main.addWidget(map_box, 1)      # the map gets all the height left over
+
+        # Every setting that changes the signal re-encodes / rebuilds it.
+        self.mode.currentIndexChanged.connect(self._mode_changed)
+        for w in (self.mode, self.modem, self.fec):
+            w.currentIndexChanged.connect(self._settings_changed)
+        for w in (self.cols, self.rows, self.quality, self.width_, self.height_,
+                  self.rs_parity, self.depth, self.repair):
+            w.valueChanged.connect(self._settings_changed)
+        self.fm_comp.toggled.connect(self._settings_changed)
+        self._update_enabled()
+
+    def _mode_changed(self) -> None:
+        """Default grid per mode, as encode.py: tiles 2x2, hybrid 1x1 (preview + picture)."""
+        n = 2 if self.mode.currentText() == "tiles" else 1
+        for w in (self.cols, self.rows):
+            w.blockSignals(True)      # one rebuild for the whole change, not three
+            w.setValue(n)
+            w.blockSignals(False)
+
+    def _show_level(self) -> None:
+        # 100 % = the level of a WAV written by encode.py (peak -6 dBFS)
+        self.level_label.setText(f"{self.level.value()} %")
+
+    def _update_enabled(self) -> None:
+        tiled = self.mode.currentText() != "whole"
+        self.cols.setEnabled(tiled)
+        self.rows.setEnabled(tiled)
+        self.rs_parity.setEnabled(self.fec.currentData() == "rs")
+
+    # --- picture and settings ---------------------------------------------------
+    def _choose_image(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Picture", str(self.image_path or ""),
+                                              "Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif)")
+        if path:
+            self.load_image(Path(path))
+
+    def load_image(self, path: Path) -> None:
+        self.image_path = path
+        self._settings_changed()
+
+    def params(self) -> pipeline.ProtocolParams:
+        fec = self.fec.currentData()
+        return pipeline.ProtocolParams(
+            modem=self.modem.currentText(),
+            rs_parity=self.rs_parity.value() if fec == "rs" else 0,
+            interleave_depth=self.depth.value(),
+            repair_fraction=self.repair.value() / 100,
+            fm_emphasis_comp=self.fm_comp.isChecked(),
+            fec=fec)
+
+    def _settings_changed(self) -> None:
+        self._update_enabled()
+        p = self.params()
+        m = get_modem(p.modem)
+        self.modem_info.setText(f"{m.description}<br>FEC by default: {pipeline.default_fec(p.modem)}"
+                                + (", fast header" if p.fast_header else ", robust header"))
+        if self.image_path is None:
+            return
+        mode = self.mode.currentText()
+        grid = (self.cols.value(), self.rows.value()) if mode != "whole" else None
+        try:
+            self.layout_info, self.objects = image_codec.encode_layers(
+                self.image_path, mode, (self.width_.value(), self.height_.value()),
+                self.quality.value(), grid)
+        except Exception as e:
+            self.image_info.setText(f"<b>Cannot encode:</b> {e}")
+            return
+        self._show_preview()
+        self.signal = None                         # stale until the new build arrives
+        self.plan_info.setText("building the signal...")
+        self.rebuild_timer.start()                 # (re)starts the debounce pause
+
+    def _show_preview(self) -> None:
+        """The picture as the receiver will see it (decoded from what is sent)."""
+        lay = self.layout_info
+        composed = image_codec.compose(lay, dict(enumerate(self.objects)))
+        if composed is not None:
+            buf = io.BytesIO()
+            composed.image.save(buf, "PNG")
+            pix = QPixmap()
+            pix.loadFromData(buf.getvalue())
+            self.preview.setPixmap(pix.scaled(PREVIEW_W - 2, PREVIEW_H - 2, Qt.KeepAspectRatio,
+                                              Qt.SmoothTransformation))
+        sizes = ", ".join(f"{object_label(lay, o)} {len(b)} B" for o, b in enumerate(self.objects))
+        self.image_info.setText(f"{self.image_path.name}: {lay.width}x{lay.height} px, "
+                                f"{sum(map(len, self.objects))} bytes ({sizes})")
+
+    # --- building the signal (background) ------------------------------------------
+    def _start_build(self) -> None:
+        self.build_id += 1
+        job_id, params = self.build_id, self.params()
+        objects, layout = list(self.objects), self.layout_info
+
+        def build():
+            timeline = []
+            sig = pipeline.transmit_objects(objects, layout, params=params, timeline=timeline)
+            return job_id, params, sig, timeline
+
+        job = Job(build)
+        job.done.connect(self._build_done)
+        job.failed.connect(lambda msg: self.plan_info.setText(f"<b>Error:</b> {msg}"))
+        self._job = job          # keep a reference, or Python may delete it mid-way
+        job.start()
+
+    def _build_done(self, result) -> None:
+        job_id, params, sig, timeline = result
+        if job_id != self.build_id:
+            return               # settings changed meanwhile: a newer build is coming
+        self.signal, self.timeline, self.built_params = sig, timeline, params
+        fs = params.sample_rate
+        # Rows of the packet map: K and the number sent, per object
+        k_of, n_of = {}, {}
+        info = {}
+        for b in timeline:
+            for obj, esi in b.packets:
+                k_of[obj] = b.n_source[obj]
+                n_of[obj] = max(n_of.get(obj, 0), esi + 1)
+                info[(obj, esi)] = (f"block {b.block}, segment {b.segment}, {b.modem}\n"
+                                    f"on air {b.start / fs:.2f}-{b.end / fs:.2f} s")
+        rows = [(o, object_label(self.layout_info, o), k_of[o], n_of[o]) for o in sorted(k_of)]
+        self.packet_map.set_rows(rows)
+        self.packet_map.set_state({}, info)
+        n_seg = timeline[-1].segment + 1 if timeline else 0
+        k_total, n_total = sum(k_of.values()), sum(n_of.values())
+        payload = sum(map(len, self.objects))
+        airtime = len(sig) / fs
+        # Hybrid: the preview is its own part, sent with a more robust modem.
+        part_modems = []
+        for b in timeline:
+            if not part_modems or part_modems[-1][1] != b.modem:
+                part_modems.append((object_label(self.layout_info, b.packets[0][0]), b.modem))
+        parts = ("<br>parts: " + ", then ".join(f"{m} ({lbl}...)" for lbl, m in part_modems)
+                 if len(part_modems) > 1 else "")
+        self.plan_info.setText(
+            f"<b>Airtime {airtime:.1f} s</b> ({payload * 8 / airtime:.0f} bit/s of picture){parts}<br>"
+            f"{params.label()}<br>"
+            f"{n_seg} segment(s), {len(timeline)} blocks, {n_total} packets "
+            f"({k_total} source + {n_total - k_total} repair), {params.packet_size} B each "
+            f"({ldpc.rate_name(params.ldpc_k) if params.is_ldpc else 'RS'})")
+        self.time_label.setText(f"0.0 / {airtime:.1f} s")
+
+    # --- playback ------------------------------------------------------------------
+    def _play(self) -> None:
+        if self.signal is None:
+            QMessageBox.information(self, "Transmit", "The signal is still being built; "
+                                    "try again in a moment.")
+            return
+        try:
+            self.player.play(self.signal, self.built_params.sample_rate, self.device.currentData(),
+                             self.speaker.currentText(), self.level.value() / 100)
+        except Exception as e:
+            QMessageBox.warning(self, "Audio output", f"Cannot play on this device:\n{e}")
+            return
+        self.play_btn.setEnabled(False)
+        self.stop_btn.setEnabled(True)
+        self.tick.start()
+
+    def _stop(self) -> None:
+        self.player.stop()
+
+    def _on_tick(self) -> None:
+        pos, fs = self.player.pos, self.built_params.sample_rate
+        state = {}
+        for b in self.timeline:
+            s = "sent" if b.end <= pos else "on_air" if b.start <= pos else None
+            if s is None:
+                break            # the timeline is in time order
+            for pk in b.packets:
+                state[pk] = s
+        self.packet_map.set_state(state)
+        total = len(self.signal)
+        self.progress.setValue(int(1000 * min(pos, total) / total))
+        self.time_label.setText(f"{pos / fs:.1f} / {total / fs:.1f} s")
+        if not self.player.active:
+            self.tick.stop()
+            self.play_btn.setEnabled(True)
+            self.stop_btn.setEnabled(False)
+
+    def _save(self) -> None:
+        if self.signal is None:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Save WAV", "transmission.wav", "WAV (*.wav)")
+        if path:
+            # The level slider applies here too, so the file sounds like the playback.
+            audio_io.write_wav(path, np.clip(self.signal * self.level.value() / 100, -1, 1),
+                               self.built_params.sample_rate, self.speaker.currentText())
+
+    def shutdown(self) -> None:
+        self.player.stop()

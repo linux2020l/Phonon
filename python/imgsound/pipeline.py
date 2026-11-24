@@ -412,14 +412,33 @@ def _parts(objects: list[bytes], layout: Layout, params: ProtocolParams):
     return [(params, list(range(len(objects))), repairs)]
 
 
+@dataclass(frozen=True)
+class BlockOnAir:
+    """Where one interleaved block sits in the transmitted signal (for displays:
+    which packets are on air at a given moment)."""
+    start: int                       # first sample of the block in the signal
+    end: int                         # one past its last sample
+    block: int                       # block index across the whole transmission
+    segment: int                     # segment number, from 0
+    modem: str
+    packets: tuple                   # (object, esi) of the block's codewords
+    n_source: dict                   # object -> K (source symbols) for those objects
+
+
 def transmit_objects(objects: list[bytes], layout: Layout, codec: int = packets.CODEC_WEBP,
-                     params: ProtocolParams = DEFAULT_PARAMS) -> np.ndarray:
-    """Build the complete audio signal for a picture made of objects (M7)."""
+                     params: ProtocolParams = DEFAULT_PARAMS,
+                     timeline: list | None = None) -> np.ndarray:
+    """Build the complete audio signal for a picture made of objects (M7).
+
+    timeline: if a list is given, one BlockOnAir per block is appended to it, in
+    order (the signal itself does not change)."""
     sr = params.sample_rate
     image_id = packets.make_image_id(*objects)
     gap = np.zeros(int(GAP_S * sr))
 
     out = [np.zeros(int(LEAD_SILENCE_S * sr))]
+    pos = len(out[0])   # running length of `out`, in samples
+    segment = 0
     block_index = 0  # blocks are numbered across all parts
     for part_params, objs, repairs in _parts(objects, layout, params):
         # Objects keep their global numbers: build the part's blocks with the
@@ -428,6 +447,12 @@ def transmit_objects(objects: list[bytes], layout: Layout, codec: int = packets.
         part_repairs = [repairs[objs.index(o)] if o in objs else 0.0
                         for o in range(max(objs) + 1)]
         blocks = _build_part_blocks(part_objects, objs, part_repairs, codec, part_params, image_id)
+        # The same packet order _build_part_blocks used (schedule is deterministic).
+        order = schedule([len(part_objects[o]) for o in objs], [part_repairs[o] for o in objs],
+                         part_params)
+        order = [(objs[i], esi) for i, esi in order]
+        k_of = {o: packets.n_source(len(objects[o]), part_params.packet_size) for o in objs}
+        d = part_params.interleave_depth
         per_seg = part_params.blocks_per_segment
         for first in range(0, len(blocks), per_seg):
             seg_blocks = blocks[first : first + per_seg]
@@ -437,8 +462,20 @@ def transmit_objects(objects: list[bytes], layout: Layout, codec: int = packets.
                               part_params.interleave_depth, len(seg_blocks),
                               block_index + first, image_id, layout)
             fast = part_params.fast_header
-            out += [sync.make_preamble(sr, fast), gap, header.modulate(h, fast), gap,
-                    part_params.m.modulate_blocks(seg_blocks)]
+            pieces = [sync.make_preamble(sr, fast), gap, header.modulate(h, fast), gap,
+                      part_params.m.modulate_blocks(seg_blocks)]
+            if timeline is not None:
+                at = pos + sum(len(x) for x in pieces[:4])   # where the blocks begin
+                bs = part_params.block_samples
+                for j in range(len(seg_blocks)):
+                    b = first + j
+                    pk = tuple(order[b * d:(b + 1) * d])
+                    timeline.append(BlockOnAir(at + j * bs, at + (j + 1) * bs, block_index + b,
+                                               segment, part_params.modem, pk,
+                                               {o: k_of[o] for o, _ in pk}))
+            out += pieces
+            pos += sum(len(x) for x in pieces)
+            segment += 1
         block_index += len(blocks)
     out.append(np.zeros(int(TAIL_SILENCE_S * sr)))
     signal = np.concatenate(out)
@@ -465,9 +502,9 @@ def _build_part_blocks(objects: list[bytes], include: list[int], repairs: list[f
 
 
 def transmit(payload: bytes, codec: int = packets.CODEC_WEBP,
-             params: ProtocolParams = DEFAULT_PARAMS) -> np.ndarray:
+             params: ProtocolParams = DEFAULT_PARAMS, timeline: list | None = None) -> np.ndarray:
     """Single opaque payload (raw layout): used by tests and measurements."""
-    return transmit_objects([payload], Layout(), codec, params)
+    return transmit_objects([payload], Layout(), codec, params, timeline)
 
 
 def airtime_objects(objects: list[bytes], layout: Layout, params: ProtocolParams) -> float:
