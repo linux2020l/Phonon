@@ -899,6 +899,17 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     carrier, rate 7/8, ~45-50 kbit/s of picture expected); registered in-process only,
     measured on the run-11/12 rooms, then live. Needs ~6 dB more than 16QAM: close,
     still, no hand.
+    **Simulated (2026-11-25, `experiments/e3_air64qam.py`, 30 ppm, 2 x 20 s, default 20 %
+    repair), effective kbit/s:** air-16qam 2/3: 20.7 everywhere (bad room 20.4); air-16qam
+    7/8: 28.4 (good room 27.6, bad 0); **air-64qam 2/3: 31.2 from 25 dB up and in the good
+    room** (bad 0); **air-64qam 7/8: 40.9 from 30 dB up** (good room 0: echo-limited). On the
+    way: `channel.clock_offset` used linear interpolation, which distorted 15-20 kHz
+    (air-64qam 7/8 lost 254/256 at 15 ppm, 0 with exact resampling); it resamples band-
+    limited now (commit ac95543). Earlier results above 6 kHz with a clock error were
+    pessimistic: in the profile study, w20 / air-like modes with rate 7/8 in the good room.
+    Live test file: `out/hwtest/e3_air64qam_left.wav` (test card 1024 px, air-16qam 2/3,
+    air-64qam 2/3, air-64qam 7/8; record with the app's Save audio, analyse with
+    `e3_air64qam.py --check REC`).
   - E4 (experiment, separate code under `python/experiments/`): pseudo-analog image body
     (SoftCast-like: DCT coefficients scaled and sent as OFDM carrier amplitudes, no
     quantisation, no FEC) behind our preamble + digital fast header; graceful degradation
