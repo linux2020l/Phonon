@@ -103,3 +103,25 @@ def test_grey_is_smaller_and_decodes_grey(mode):
     rgb = np.asarray(pic.image).astype(int)
     assert np.abs(rgb[..., 0] - rgb[..., 1]).max() <= 2 and np.abs(rgb[..., 1] - rgb[..., 2]).max() <= 2
     assert image_codec.psnr(PIC.convert("L").convert("RGB"), pic.image) > 30
+
+
+def test_tiles_one_after_another_survive_a_cut_off():
+    """Tiles are sent one after another, centre first: a transmission heard only
+    for its first 60 % still gives the middle tiles. With the old order (all
+    tiles' packets spread over the whole transmission) it gives none."""
+    from PIL import Image
+    noisy = Image.fromarray(np.random.default_rng(7).integers(0, 255, (240, 320, 3), dtype=np.uint8))
+    layout, objs = image_codec.encode_layers(noisy, "tiles", quality=30, grid=(3, 3))
+    # several packets per tile (a 1-2 packet tile survives any order: nothing to show)
+    assert min(len(o) for o in objs) > 5 * 200
+    assert layout.send_order()[:5] == [4, 1, 7, 3, 5]          # centre, then the cross
+    got = {}
+    for sequential in (True, False):
+        params = pipeline.ProtocolParams(modem="room-qpsk", sequential=sequential)
+        tx = pipeline.transmit_objects(objs, layout, params=params)
+        rx = channel.add_noise(np.concatenate([tx[: int(0.6 * len(tx))], np.zeros(48000)]),
+                               25, 48000, np.random.default_rng(2))
+        r = pipeline.receive(rx)
+        got[sequential] = [o for o, d in r.objects.items() if d is not None]
+    assert 4 in got[True] and len(got[True]) >= 3                # centre + more
+    assert got[False] == []

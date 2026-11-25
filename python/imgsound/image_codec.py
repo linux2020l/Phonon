@@ -20,6 +20,10 @@ numbering inside a transmission (part of the specification):
 
 Tile borders: x edges = round(i * width / cols), y edges = round(j * height / rows).
 The preview is the picture resized to ceil(width / 4) x ceil(height / 4).
+
+Sending order (transmitter only, Layout.send_order): the preview first, then the
+tiles from the centre outwards, so a transmission cut off early still leaves the
+preview and the middle of the picture (usually what matters).
 """
 
 import io
@@ -67,6 +71,17 @@ class Layout:
         ys = [round(j * self.height / self.rows) for j in range(self.rows + 1)]
         return [(xs[i], ys[j], xs[i + 1], ys[j + 1])
                 for j in range(self.rows) for i in range(self.cols)]
+
+    def send_order(self) -> list[int]:
+        """Object numbers in the order they are sent (one after another, see
+        pipeline.schedule): the preview, then tiles by the distance of their
+        centre from the picture's centre (ties: row-major)."""
+        cx, cy = self.width / 2, self.height / 2
+        dist = [((l + r) / 2 - cx) ** 2 + ((t + b) / 2 - cy) ** 2
+                for l, t, r, b in self.tile_boxes()]
+        tiles = sorted(range(self.n_tiles), key=lambda i: (round(dist[i], 6), i))
+        first = self.first_tile_obj
+        return list(range(first)) + [first + i for i in tiles]
 
     @property
     def preview_size(self) -> tuple[int, int]:

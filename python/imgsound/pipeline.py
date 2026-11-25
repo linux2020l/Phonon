@@ -8,9 +8,12 @@ TX chain:
 A transmission carries one or more objects (M7): the whole picture, tiles, or a
 preview plus the picture. Each object has its own fountain code and its own
 amount of repair symbols, so important objects (the preview) can be protected
-more strongly than the rest (unequal error protection). The packets of all
-objects are spread evenly over the whole transmission, so a fade or a late
-start hits every object a little rather than one object completely.
+more strongly than the rest (unequal error protection). Objects are sent one
+after another (preview first, then tiles from the centre out; ProtocolParams.
+sequential), so a transmission cut off early leaves the objects already sent.
+Until 2026-11-25 their packets were spread over the whole transmission
+(sequential=False): a short fade then costs every object a little, but a cut-off
+leaves nothing complete.
 
 Transmitted signal (M6): a sequence of SEGMENTS, each ~SYNC_INTERVAL_S long:
 
@@ -192,6 +195,9 @@ class ProtocolParams:
     # (default_fec), filled in by __post_init__.
     fec: str | None = None
     robust_preview: bool = True   # transmitter only: hybrid preview in its own, more robust segments
+    # Transmitter only: objects (tiles) one after another, in Layout.send_order;
+    # False = all objects' packets spread over the whole transmission (see schedule).
+    sequential: bool = True
 
     def __post_init__(self):
         # frozen dataclass: fields can only be set this way, once, here
@@ -362,15 +368,20 @@ class ReceiveResult:
 
 def schedule(sizes: list[int], repairs: list[float], params: ProtocolParams,
              first_esi: list[int] | None = None,
-             n_packets: list[int] | None = None) -> list[tuple[int, int]]:
+             n_packets: list[int] | None = None,
+             rank: list[int] | None = None) -> list[tuple[int, int]]:
     """Order of (object, esi) packets on air.
 
     Object o sends K_o source symbols then ceil(K_o * repair_o) repair symbols.
     A "send more" round (transmit_objects(more=r)) instead sends n_packets[o]
     repair symbols starting at first_esi[o]: symbols no earlier round sent.
-    All objects' packets are spread evenly over the transmission (packet i of
-    an object with n packets sits at position (i + 0.5) / n), so a fade or a
-    late start costs every object a little. The total is rounded up to whole
+    rank (place of each object in Layout.send_order) with params.sequential:
+    object after object, each one's source symbols then its repair symbols, so a
+    cut-off leaves the objects already sent complete and a short fade costs
+    only the object on air (its own repair covers it). Otherwise all objects'
+    packets are spread evenly over the transmission (packet i of an object with
+    n packets sits at position (i + 0.5) / n), so a fade or a late start costs
+    every object a little. The total is rounded up to whole
     interleaver blocks with extra repair symbols of the largest object.
     """
     entries = []
@@ -380,7 +391,10 @@ def schedule(sizes: list[int], repairs: list[float], params: ProtocolParams,
         n = k + int(np.ceil(k * r)) if n_packets is None else n_packets[o]
         e0 = 0 if first_esi is None else first_esi[o]
         counts.append(e0 + n)                         # next unused esi
-        entries += [((i + 0.5) / n, o, e0 + i) for i in range(n)]
+        if rank is not None and params.sequential:
+            entries += [((rank[o], i), o, e0 + i) for i in range(n)]
+        else:
+            entries += [((-1, (i + 0.5) / n), o, e0 + i) for i in range(n)]
     entries.sort()
     order = [(o, esi) for _, o, esi in entries]
     d = params.interleave_depth
@@ -548,11 +562,13 @@ def transmit_objects(objects: list[bytes], layout: Layout, codec: int = packets.
         part_objects = [objects[o] if o in objs else b"" for o in range(max(objs) + 1)]
         part_repairs = [repairs[objs.index(o)] if o in objs else 0.0
                         for o in range(max(objs) + 1)]
+        seq = layout.send_order()
+        rank = [seq.index(o) for o in objs]
         blocks = _build_part_blocks(part_objects, objs, part_repairs, codec, part_params, image_id,
-                                    first_esi, n_packets)
+                                    first_esi, n_packets, rank)
         # The same packet order _build_part_blocks used (schedule is deterministic).
         order = schedule([len(part_objects[o]) for o in objs], [part_repairs[o] for o in objs],
-                         part_params, first_esi, n_packets)
+                         part_params, first_esi, n_packets, rank)
         order = [(objs[i], esi) for i, esi in order]
         k_of = {o: packets.n_source(len(objects[o]), part_params.packet_size) for o in objs}
         d = part_params.interleave_depth
@@ -589,11 +605,11 @@ def transmit_objects(objects: list[bytes], layout: Layout, codec: int = packets.
 
 def _build_part_blocks(objects: list[bytes], include: list[int], repairs: list[float],
                        codec: int, params: ProtocolParams, image_id: int,
-                       first_esi=None, n_packets=None) -> list[bytes]:
+                       first_esi=None, n_packets=None, rank=None) -> list[bytes]:
     """Blocks for the objects in `include` only (object numbers stay global)."""
     sources = {o: fountain.split_source(objects[o], params.symbol_size) for o in include}
     sizes = [len(objects[o]) for o in include]
-    order = schedule(sizes, [repairs[o] for o in include], params, first_esi, n_packets)
+    order = schedule(sizes, [repairs[o] for o in include], params, first_esi, n_packets, rank)
     codewords = [
         _fec_encode(packets.build_packet(codec, image_id, include[i], len(objects[include[i]]),
                                          esi, fountain.encode_symbol(sources[include[i]],

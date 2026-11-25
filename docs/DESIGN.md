@@ -236,6 +236,28 @@ JPEG q50 (the basis of SSDV) is 8129 B, 2.1x the WebP size. Drone links tolerate
 loss because the next frame conceals it within a second; for a still image a hole is
 permanent, so `tiles` is for very bad channels and for comparison, not the default.
 
+**Sending order (changed 2026-11-25):** objects go **one after another**
+(`ProtocolParams.sequential`, default): the preview, then the tiles from the centre
+outwards (`Layout.send_order`: 3x3 = centre, the cross, the corners), each tile's source
+symbols followed by its own repair symbols. Before, all objects' packets were spread over
+the whole transmission. Trade-off:
+
+| What happens | spread (old) | one after another (now) |
+|---|---|---|
+| short fade, less than the repair | every tile survives | the tile on air may be lost |
+| cut-off / late join / lost end | no tile complete | the tiles already sent |
+
+With receiver memory and "send more" (3.3) a lost tile is cheap to complete later, while a
+cut-off used to leave nothing at all. Test: a 3x3 transmission heard for its first 60 %
+gives the centre and more tiles; spread, none.
+
+**Idea, not done: show a partly received `whole` picture.** The fountain code is
+systematic: the first K packets are the WebP file itself, in order. A transmission cut
+off after source packet n still holds the file's first n pieces, and WebP codes the
+picture top to bottom (16-pixel macroblock rows), so a decoder that accepts a truncated
+file (libwebp's incremental decoder can) would show the top of the picture. To check
+whether Pillow / Android's decoders give access to that.
+
 ## 4. Bandwidth: a configurable parameter, not a constant
 
 ### 4.1 Channel types
