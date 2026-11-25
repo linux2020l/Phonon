@@ -808,8 +808,12 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
   before changing anything.
 - **Long-guard OFDM profile for rooms** (run 9): ~90 ms guard (e.g. 160 ms FFT, 6.25 Hz
   spacing) would raise the SIR limit at ~2 m from ~14 to ~29 dB. Risks: a moving channel
-  (250 ms symbols) and frequency offset (6.25 Hz spacing). Simulate with
-  `ir/run9_ir.wav` first.
+  (250 ms symbols) and frequency offset (6.25 Hz spacing). **Simulated (2026-11-24,
+  profile "hall": 160 ms FFT, 90 ms guard, with `ir/run9_ir.wav`): failed, 25-50 % errors.**
+  A pilot every 4 symbols of 250 ms tracks a frequency offset unambiguously only within
+  +-0.5 Hz, and the preamble's estimate in a room is 0.2-0.7 Hz off. It would need pilots
+  denser in time and better frequency tracking. Acoustics at a distance put on hold by
+  the author; the 2026-11-25 study (below) stays at 80 ms symbols.
 - **Channel tracking within a block** (M8): per-symbol / decision-directed tracking for a
   channel that changes within ~0.5 s. Seen live: waving a hand near the laptop or the phone
   damages 16QAM packets. Simulated (2026-11-25, `channel.add_moving_echo`, `simulate.py
@@ -858,6 +862,10 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
   Reading: 12.5 Hz carriers with an 18 ms guard give +19 % in a good room (ldpc23) and
   2x the rate of `wide` in the bad one (ldpc12); a hand hurts every 16QAM mode, which is
   a receiver problem (channel tracking within a block), not one a profile solves.
+- **Reverse direction**: phone transmits -> PC listens (GUI Receive -> Listen); not
+  tested yet.
+- **codec2 comparison** for the acoustic and room channels, re-run with the corrected
+  simulator (TX-side peak SNR); `compare.py --systems codec2`, run by the author.
 - **Then:** freeze the protocol spec -> native core (M11) -> two real radios (after
   checking the legal rules, section 8).
 

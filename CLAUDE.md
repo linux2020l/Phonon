@@ -110,7 +110,10 @@ working on Python 3.10 with those versions: run the tests in the `%USERPROFILE%\
 venv after changes (`& "$env:USERPROFILE\.venvs\imgsound310\Scripts\python.exe" -m pytest`).
 Build and install (JDK 17, Android SDK in `%LOCALAPPDATA%\Android\Sdk`, from `android/`):
 `.\gradlew.bat assembleDebug` -> `app/build/outputs/apk/debug/app-debug.apk`;
-`adb install -r` it over wireless debugging. `--systems codec2` needs
+`adb install -r` it over wireless debugging. Versions are pinned on purpose: AGP 8.13.2,
+Kotlin 2.2.21, Chaquopy 17.2.0, Compose BOM 2025.10.01 (BOM 2026.x needs AGP 9.1 and
+compileSdk 37: do not upgrade without moving to AGP 9). Chaquopy's build needs Python
+3.10 on the PC (found via `py -3.10`). `--systems codec2` needs
 `libcodec2.dll` in `%USERPROFILE%\.venvs\codec2` (from the FreeDATA wheel, see
 `bench_codec2.py`); Claude Code's auto mode blocks loading it, so the author runs that
 command with `!`.
