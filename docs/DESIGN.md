@@ -251,13 +251,28 @@ With receiver memory and "send more" (3.3) a lost tile is cheap to complete late
 cut-off used to leave nothing at all. Test: a 3x3 transmission heard for its first 60 %
 gives the centre and more tiles; spread, none.
 
-**Idea, not done: show a partly received `whole` picture.** The fountain code is
-systematic: the first K packets are the WebP file itself, in order. A transmission cut
-off after source packet n still holds the file's first n pieces, and WebP codes the
-picture top to bottom (16-pixel macroblock rows), so a decoder that accepts a truncated
-file (libwebp's incremental decoder can) would show the top of the picture. To check
-whether Pillow / Android's decoders give access to that.
-
+**Partly received picture (implemented 2026-11-25).** The fountain code is systematic:
+the first K packets are the WebP file itself, in order. A transmission cut off after
+source packet n still holds the file's first n pieces, and WebP codes the picture top to
+bottom (16-pixel macroblock rows). `ReceiveResult.partial` holds, for every object not
+complete, its bytes up to the first missing piece; `image_codec.compose(..., partial)`
+shows their exact top rows (below: the preview in hybrid, else the decoder's own
+prediction, dimmed toward grey).
+- Pillow refuses a truncated file, but decodes one padded with zeros to the full length
+  (the length is in every packet); the rows below the cut come out as a smooth prediction
+  from the rows above, not noise.
+- Which rows are exact: decode again with a different filler (zeros with a random
+  non-zero byte every 4th byte, or every 16th if libwebp refuses that), take the first
+  row that differs, minus one macroblock row. 0xFF fillers and dense random ones are
+  refused near the end of the file (the bit reader runs out of data); changing only the
+  first missing byte claims wrong rows (the token partition beyond the cut stays zero in
+  both decodes).
+- Measured (test card + 4 of the author's pictures, 95 cut points each): never a wrong
+  row shown; nothing below ~40 % of the file (the first partition, the macroblock modes
+  of the whole picture, is ~25-35 % of a WebP); exact rows ~ 29 % of the height at
+  half the file, 48 % at 70 %, 71 % at 90 %.
+- Android decodes WebP with BitmapFactory (the bridge), not Pillow: whether it accepts the
+  padded file is to be seen on the phone; if not, compose simply shows nothing extra.
 ## 4. Bandwidth: a configurable parameter, not a constant
 
 ### 4.1 Channel types

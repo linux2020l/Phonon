@@ -175,19 +175,86 @@ def decode_image(data: bytes) -> Image.Image:
     return img.convert("RGB")
 
 
+# decode_partial: the second decode's filler has a random non-zero byte every
+# PARTIAL_STEPS[i]-th byte (zeros between). Measured on 5 pictures x 95 cut
+# points: a dense random filler finds the boundary within 7 rows but libwebp
+# refuses it near the end of the file (random bits read past the data); every
+# 16th byte is refused less but is off by up to 16 rows. Hence: try 4, then 16,
+# and keep a margin of one macroblock row.
+PARTIAL_STEPS = (4, 16)
+PARTIAL_MARGIN_ROWS = 16
+
+
+def decode_partial(prefix: bytes, total_len: int) -> tuple[Image.Image, int] | None:
+    """A picture from the first bytes of its file only (a transmission cut off).
+
+    WebP (VP8) codes the picture top to bottom in 16-pixel rows, so the start
+    of the file holds the top of the picture. The decoder needs a file of the
+    full length (the length is in every packet): the missing end is filled
+    with zeros. Which rows came from real data? Decode again with different
+    fillers: rows that come out the same every time were decided by the
+    received bytes alone; from the first row that differs on, the filler
+    decides. Minus a margin (see PARTIAL_STEPS), these rows are exact.
+
+    The rows below are not noise: with zeros the decoder only predicts them
+    from the rows above (smooth colour); compose shows that part dimmed.
+    Returns (picture decoded with zeros, number of exact rows), or None (too
+    little data, or the decoder refuses it).
+    """
+    missing = total_len - len(prefix)
+    if missing <= 0 or not prefix:
+        return None
+    try:
+        base = decode_image(prefix + bytes(missing))
+    except Exception:
+        return None
+    a = np.asarray(base, dtype=np.int16)
+    others = []
+    rng = np.random.default_rng(0x1A5)
+    for step in PARTIAL_STEPS:
+        for _ in range(4):
+            tail = np.zeros(missing, np.uint8)
+            tail[::step] = rng.integers(1, 256, len(tail[::step]), dtype=np.uint8)
+            try:
+                b = decode_image(prefix + tail.tobytes())
+            except Exception:
+                continue
+            if b.size == base.size:
+                others.append(np.asarray(b, dtype=np.int16))
+            if len(others) == 2:
+                break
+        if len(others) == 2:
+            break
+    if not others:
+        return None
+    rows = a.shape[0]
+    for b in others:
+        differ = np.flatnonzero(np.abs(a - b).max(axis=(1, 2)) > 0)
+        rows = min(rows, int(differ[0]) if len(differ) else a.shape[0])
+    if rows < a.shape[0]:
+        rows = max(0, rows - PARTIAL_MARGIN_ROWS)
+    return (base, rows) if rows > 0 else None
+
+
 @dataclass
 class Composed:
     image: Image.Image
     complete: bool          # every tile arrived
     coverage: float         # fraction of the picture area covered by received tiles
     has_preview: bool       # the preview arrived (hybrid only)
+    partial: bool = False   # some tile is shown from a partly received file (top rows only)
 
 
-def compose(layout: Layout, objects: dict[int, bytes | None]) -> Composed | None:
+def compose(layout: Layout, objects: dict[int, bytes | None],
+            partial: dict | None = None) -> Composed | None:
     """Build the best picture from whatever objects arrived (None = nothing to show).
 
     Background: the preview, scaled up (hybrid), or mid grey. On top: every
     tile that arrived. A tile that arrived but does not decode counts as lost.
+    partial: obj -> (first bytes of its file, file length) for objects that did
+    not arrive completely (ReceiveResult.partial): their exact top rows are
+    shown; below them the preview if there is one, else the decoder's
+    prediction, dimmed (decode_partial).
     """
     if layout.mode == LAYOUT_RAW:
         return None
@@ -202,22 +269,38 @@ def compose(layout: Layout, objects: dict[int, bytes | None]) -> Composed | None
             pass
 
     covered = 0
+    any_partial = False
     boxes = layout.tile_boxes()
     for t, box in enumerate(boxes):
-        data = objects.get(layout.first_tile_obj + t)
-        if not data:
+        obj = layout.first_tile_obj + t
+        data = objects.get(obj)
+        tile = None
+        if data:
+            try:
+                tile = decode_image(data)
+            except Exception:
+                pass
+        if tile is not None:
+            canvas.paste(tile, box[:2])
+            covered += (box[2] - box[0]) * (box[3] - box[1])
             continue
-        try:
-            tile = decode_image(data)
-        except Exception:
-            continue
-        canvas.paste(tile, box[:2])
-        covered += (box[2] - box[0]) * (box[3] - box[1])
+        if partial and obj in partial:
+            got = decode_partial(*partial[obj])
+            if got is None:
+                continue
+            img, rows = got
+            w, h = img.size
+            if not has_preview and rows < h:       # the prediction, dimmed toward grey
+                grey = Image.new("RGB", img.size, (128, 128, 128))
+                canvas.paste(Image.blend(img, grey, 0.6), box[:2])
+            canvas.paste(img.crop((0, 0, w, rows)), box[:2])
+            covered += (box[2] - box[0]) * rows
+            any_partial = True
 
     if covered == 0 and not has_preview:
         return None
     area = layout.width * layout.height
-    return Composed(canvas, covered == area, covered / area, has_preview)
+    return Composed(canvas, covered == area, covered / area, has_preview, any_partial)
 
 
 def psnr(a: Image.Image, b: Image.Image) -> float:

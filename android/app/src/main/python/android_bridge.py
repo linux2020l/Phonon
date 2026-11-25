@@ -227,6 +227,7 @@ class Receiver:
         self.listener = listener
         self.layout = None
         self.objects = {}
+        self.partial = {}     # obj -> (first bytes, length): parts received only partly
         # The module-level memory outlives this Receiver: pictures heard partly
         # are completed by a later transmission even after Stop / Listen.
         self.rx = stream.StreamReceiver(events=self._event, memory=_memory)
@@ -273,7 +274,7 @@ class Receiver:
         """The picture from the objects complete so far (empty if none)."""
         if self.layout is None or not self.objects:
             return b""
-        composed = image_codec.compose(self.layout, self.objects)
+        composed = image_codec.compose(self.layout, self.objects, self.partial)
         return _png(composed.image) if composed else b""
 
     def _event(self, kind, **d) -> None:
@@ -286,7 +287,7 @@ class Receiver:
                    f"{h.modem}, {h.fec}, depth {h.depth}, blocks {h.first_block}-"
                    f"{h.first_block + h.n_blocks - 1}"}
         elif kind == "layout":
-            self.layout, self.objects = d["layout"], {}
+            self.layout, self.objects, self.partial = d["layout"], {}, {}
             out = {"n": d["layout"].n_objects,
                    "size": [d["layout"].width, d["layout"].height]}
         elif kind == "packet":
@@ -301,6 +302,7 @@ class Receiver:
             r = d["result"]
             if r is not None:
                 self.objects.update({o: v for o, v in r.objects.items() if v is not None})
+                self.partial = {o: p for o, p in r.partial.items() if o not in self.objects}
                 out = {"ok": r.ok, "complete": r.objects_complete, "n": r.layout.n_objects,
                        "text": f"{r.modem}, {r.fec}, depth {r.interleave_depth}; "
                                f"{r.syncs_found} preambles, {r.headers_ok} headers, codewords "

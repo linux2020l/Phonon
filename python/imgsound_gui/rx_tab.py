@@ -104,6 +104,8 @@ class RxTab(QWidget):
         self.received: dict = {}                # (obj, esi) -> "sent" (= received)
         self.failed_blocks: dict[int, int] = {}
         self.n_packets = 0                      # codewords decoded (repeats included)
+        self.partial: dict = {}                 # obj -> (first bytes, length), parts not complete
+        self._composed = None
         self.result = None
         self._build_ui()
 
@@ -221,6 +223,7 @@ class RxTab(QWidget):
 
     def _reset(self) -> None:
         self.layout_info, self.objects, self.rows, self.received = None, {}, {}, {}
+        self.partial = {}
         self.failed_blocks, self.result = {}, None
         self.n_packets = 0
         self.table.setRowCount(0)
@@ -333,9 +336,10 @@ class RxTab(QWidget):
     def _show_picture(self) -> None:
         if self.layout_info is None:
             return
-        composed = image_codec.compose(self.layout_info, self.objects)
+        composed = image_codec.compose(self.layout_info, self.objects, self.partial)
         if composed is None:
             return
+        self._composed = composed
         self._image = composed.image
         buf = io.BytesIO()
         composed.image.save(buf, "PNG")
@@ -348,6 +352,7 @@ class RxTab(QWidget):
     def _new_picture(self) -> None:
         """Clear map and picture for the next transmission (the table stays)."""
         self.layout_info, self.objects, self.rows, self.received = None, {}, {}, {}
+        self.partial = {}
         self.failed_blocks, self.n_packets = {}, 0
         self.packet_map.set_rows([])
         self.picture.clear()
@@ -372,11 +377,16 @@ class RxTab(QWidget):
 
     def _show_result(self, r) -> None:
         objects = {o: d for o, d in r.objects.items() if d is not None}
-        if objects:
+        self.partial = {o: p for o, p in r.partial.items() if o not in objects}
+        self._composed = None
+        if objects or self.partial:
             self.objects.update(objects)
             self._show_picture()
         n = r.layout.n_objects
         state = "<b>picture complete</b>" if len(objects) == n else f"<b>{len(objects)} of {n} parts</b>"
+        if self._composed is not None and self._composed.partial:
+            state += (f" + the top of a part received only partly "
+                      f"({self._composed.coverage:.0%} of the picture exact)")
         self.summary.setText(
             f"{state}; {r.modem}, {r.fec}, depth {r.interleave_depth}<br>"
             f"{r.syncs_found} preambles, {r.headers_ok} headers, codewords "

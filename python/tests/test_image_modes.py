@@ -125,3 +125,37 @@ def test_tiles_one_after_another_survive_a_cut_off():
         got[sequential] = [o for o, d in r.objects.items() if d is not None]
     assert 4 in got[True] and len(got[True]) >= 3                # centre + more
     assert got[False] == []
+
+
+def test_partial_file_shows_its_exact_top_rows():
+    """decode_partial: the first 60 % of a WebP file give its top rows exactly
+    (the rows reported exact are identical to the full decode); too little data
+    gives nothing."""
+    from pathlib import Path
+    data, _ = image_codec.encode_image(Path(__file__).parents[2] / "samples" / "test_card.png")
+    full = np.asarray(image_codec.decode_image(data)).astype(int)
+    img, rows = image_codec.decode_partial(data[: int(0.6 * len(data))], len(data))
+    assert 0 < rows < full.shape[0]
+    assert np.array_equal(np.asarray(img).astype(int)[:rows], full[:rows])
+    assert image_codec.decode_partial(data[:20], len(data)) is None
+
+
+@pytest.mark.parametrize("mode", ["whole", "hybrid"])
+def test_cut_off_transmission_still_shows_the_top(mode):
+    """A transmission heard for its first 65 %: no complete picture, but the
+    received start of the file gives the top of it (hybrid: over the preview)."""
+    from PIL import Image
+    noisy = Image.fromarray(np.random.default_rng(8).integers(0, 255, (240, 320, 3), dtype=np.uint8))
+    layout, objs = image_codec.encode_layers(noisy, mode, quality=30)
+    tx = pipeline.transmit_objects(objs, layout, params=pipeline.ProtocolParams(modem="room-qpsk"))
+    rx = channel.add_noise(np.concatenate([tx[: int(0.65 * len(tx))], np.zeros(48000)]),
+                           25, 48000, np.random.default_rng(3))
+    r = pipeline.receive(rx)
+    main = layout.first_tile_obj
+    assert r.objects[main] is None and main in r.partial
+    pic = image_codec.compose(r.layout, r.objects, r.partial)
+    assert pic.partial and not pic.complete and 0.2 < pic.coverage < 1
+    assert pic.has_preview == (mode == "hybrid")
+    full = np.asarray(image_codec.decode_image(objs[main])).astype(int)
+    rows = int(pic.coverage * layout.height)
+    assert np.array_equal(np.asarray(pic.image).astype(int)[:rows], full[:rows])

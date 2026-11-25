@@ -353,6 +353,9 @@ class ReceiveResult:
     # Valid packets of this picture the receiver already had from EARLIER
     # transmissions (RxMemory), included in symbols_received.
     earlier_packets: int = 0
+    # Objects NOT complete whose first bytes arrived without a gap: obj ->
+    # (those bytes, object length); image_codec.compose shows their top rows.
+    partial: dict = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
@@ -693,6 +696,18 @@ class _ObjectState:
             return None
         return self.solved[0].tobytes()[: self.first.obj_len]
 
+    def prefix(self) -> bytes | None:
+        """The object's first bytes, as far as they are known without a gap
+        (the code is systematic: source symbols are the file itself, in order),
+        for an object not complete; None if the first symbol is missing."""
+        if self.solved is None:
+            self.solved = self.decoder.solve()
+        known = self.solved[1]
+        n = int(np.argmin(known)) if not known.all() else len(known)
+        if n == 0:
+            return None
+        return self.solved[0][:n].tobytes()[: self.first.obj_len]
+
 
 def _no_events(kind: str, **data) -> None:
     pass
@@ -819,6 +834,8 @@ def _make_result(st: "_RxState", layout: Layout, image_id: int, n_syncs: int, he
         timing_drift=st.max_drift,
         raw_blocks=st.raw_blocks,
         earlier_packets=st.n_before,
+        partial={o: (p, st.objects[o].first.obj_len) for o in st.objects
+                 if results.get(o) is None and (p := st.objects[o].prefix())},
     )
 
 
