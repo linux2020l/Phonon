@@ -908,6 +908,13 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     the simulator (fm: emphasis + limiter; measured rooms). Risks to measure: limiter /
     PAPR, channel-estimate error turning into picture noise. If analog wins at low SNR:
     HDA next (DC / low coefficients in a digital layer).
+  - E5 (image modes, author's idea): a greyscale mode and a reduced-colour mode. First
+    numbers (synthetic test card, Pillow WebP): grey = 59-68 % of the colour bytes;
+    chroma at 1/4 resolution = 94-96 % (WebP already sends chroma at 4:2:0 and coarse:
+    "fewer colour bits" barely helps photos); a 16-colour palette, lossless WebP = 50-70 %
+    and exact pixels (maps, diagrams, screenshots, text). To be measured on the author's
+    real photos (`out/photos/`, not in git) before any protocol change. Grey also removes
+    a third of what the analog body (E4) must carry.
 - **Then:** freeze the protocol spec -> native core (M11) -> two real radios (after
   checking the legal rules, section 8).
 
