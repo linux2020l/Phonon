@@ -389,3 +389,25 @@ either side (all enhancements the author found were switched off).
    40.5 dB at 18-20 kHz, 32.5 dB at 20-21.3 kHz, laptop speaker -> S23+ microphone.
    The high band also echoes less (15-20 kHz: 17.5 dB SIR at a 4 ms guard). Plot:
    `run11/onset_probe.png`.
+
+### Run 12 (2026-11-25): the new air profile, laptop -> phone, live
+
+Desktop app (Transmit, left speaker) -> Galaxy S23+ app (Receive, Listen, Save audio),
+`run12/live_*.wav`. Default code and depth unless noted (air-16qam: LDPC 2/3, depth 24 =
+1.1 s blocks).
+
+| Recording | Mode | Placement | Picture | On air | Picture data | Codewords lost | Live |
+|---|---|---|---|---|---|---|---|
+| 12:45:39 | air-16qam / 2/3 | close | 224 kB | ~75 s | **24.0 kbit/s** | 25 / 1584 | OK |
+| 12:47:28 | air-16qam / 2/3 | close | 90 kB | ~30 s | **23.8 kbit/s** | 8 / 648 | OK |
+| 12:48:49 | air-16qam / 1/2 | 40-50 cm | 90 kB | ~42 s | 17.2 kbit/s | **0** / 888 | OK |
+| 12:49:48 | air-16qam / 1/2 | ~2 m, middle of the room | - | - | - | all | no header |
+
+1. **air-16qam with the default code: ~24 kbit/s of picture data live**, against ~21 with
+   wide-16qam in run 10 (+14 %); 224 kB in 75 s.
+2. 24 of the 25 codewords lost at 12:45:39 are ONE block: a notification sound on the
+   phone. A 1.1 s block is lost as a whole to a burst; the 10 % repair covered it.
+3. At ~2 m the fast header failed (blip direction unclear, preamble score 0.55 vs 0.74
+   close), and so does the data: with the right settings forced and the start tried
+   +-200 samples, 0 of 144 codewords. An 18 ms guard is too short for a room at 2 m (run 9:
+   even 42 ms leaves ~14 dB SIR). air is a close-range profile; at a distance use room.
