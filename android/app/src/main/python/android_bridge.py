@@ -347,6 +347,13 @@ class Receiver:
                    "label": object_label(self.layout, d["obj"])}
         elif kind == "codeword_failed":
             out = {"block": d["block"]}
+        elif kind == "memory":             # packets kept from earlier transmissions
+            out = {"packets": d["packets"], "cells": [list(c) for c in d["known"]],
+                   "rows": [[o, object_label(self.layout, o), k] for o, k in d["k"].items()]}
+        elif kind == "partial":            # the top of a part, while it arrives
+            if d["obj"] not in self.objects:
+                self.partial[d["obj"]] = (d["data"], d["length"])
+            out = {"obj": d["obj"]}
         elif kind == "object":
             self.objects[d["obj"]] = d["data"]
             out = {"obj": d["obj"], "label": object_label(self.layout, d["obj"])}

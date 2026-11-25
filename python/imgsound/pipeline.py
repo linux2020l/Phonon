@@ -479,6 +479,7 @@ def build_stream(payload: bytes, codec: int = packets.CODEC_WEBP,
     return b"".join(build_blocks(payload, codec, params))
 
 
+PARTIAL_STEP = 0.1    # "partial" event each time the file's received start grows by 10 % of K
 MORE_FRACTION = 0.3   # "send more": each round adds this x K new repair symbols per object
 
 
@@ -685,6 +686,7 @@ class _ObjectState:
         k = packets.n_source(first.obj_len, params.packet_size)
         self.decoder = fountain.Decoder(k, params.symbol_size, first.image_id)
         self.solved = None  # (source, known) once solved
+        self.partial_reported = 0  # source symbols in the last "partial" event
 
     def try_solve(self) -> bool:
         if len(self.decoder.symbols) >= self.decoder.k:
@@ -695,6 +697,17 @@ class _ObjectState:
         if self.solved is None or not self.solved[1].all():
             return None
         return self.solved[0].tobytes()[: self.first.obj_len]
+
+    def quick_prefix(self) -> tuple[int, bytes | None]:
+        """(n, bytes): the first n source symbols, all received directly, in
+        order; no solving (cheap enough for every packet, even with K ~ 1000)."""
+        sym = self.decoder.symbols
+        n = 0
+        while n < self.decoder.k and n in sym:
+            n += 1
+        if n == 0:
+            return 0, None
+        return n, b"".join(sym[i] for i in range(n))[: self.first.obj_len]
 
     def prefix(self) -> bytes | None:
         """The object's first bytes, as far as they are known without a gap
@@ -740,8 +753,12 @@ def receive(samples: np.ndarray, params: ProtocolParams | None = None,
       "packet"    obj, esi, k (source symbols of obj), block: a codeword decoded
       "codeword_failed"  block, index: a codeword that could not be decoded
       "object"    obj, data: an object (picture / tile / preview) complete
-      "memory"    image_id, packets: this picture was heard before (RxMemory);
-                  its earlier packets are used
+      "memory"    image_id, packets, known [(obj, esi)], k {obj: K}: this picture
+                  was heard before (RxMemory); its earlier packets are used
+      "partial"   obj, data, length: the start of an object not complete yet, as
+                  far as its source packets arrived without a gap (the code is
+                  systematic: they are the file itself); shown progressively
+                  (image_codec.decode_partial), every PARTIAL_STEP of K
 
     memory: an RxMemory: packets of pictures not completed before are added to
     this recording's (and this recording's are kept if it is not complete).
@@ -885,7 +902,9 @@ class RxMemory:
             st.objects = objs
             st.n_before = sum(len(o.decoder.symbols) for o in objs.values())
             if st.n_before:
-                emit("memory", image_id=image_id, packets=st.n_before)
+                emit("memory", image_id=image_id, packets=st.n_before,
+                     known=[(o, e) for o, ob in objs.items() for e in ob.decoder.symbols],
+                     k={o: ob.decoder.k for o, ob in objs.items()})
         st.emit = emit
         self._states[image_id] = st     # dicts keep insertion order: newest last
         while len(self._states) > self.MAX_IMAGES:
@@ -1128,6 +1147,13 @@ def _add_codeword(message, n_fixed, p: ProtocolParams, image_id: int, st: _RxSta
             and len(o.decoder.symbols) >= o.decoder.k and o.try_solve()):
         st.reported.add(pkt.obj)
         st.emit("object", obj=pkt.obj, data=o.data())
+    elif st.emit is not _no_events and pkt.obj not in st.reported and pkt.esi < o.decoder.k:
+        # Progressive display: the file's start grew by PARTIAL_STEP of K since
+        # the last report (sequential sending: source packets arrive in order).
+        n, data = o.quick_prefix()
+        if n >= o.partial_reported + max(2, int(PARTIAL_STEP * o.decoder.k)):
+            o.partial_reported = n
+            st.emit("partial", obj=pkt.obj, data=data, length=o.first.obj_len)
     return True
 
 

@@ -176,12 +176,14 @@ class StreamReceiver:
 
     def _start_session(self, s, h, timing) -> None:
         self.session = {"image_id": h.image_id, "layout": h.layout, "anchor": s,
-                        "st": self.memory.state(h.image_id, self.emit), "syncs": 1, "headers": 1,
+                        "st": None, "syncs": 1, "headers": 1,
                         "start_abs": s.start, "dec": None, "part": None}
-        st = self.session["st"]
+        # "layout" first: a display clears itself for a new picture on it; the
+        # "memory" event (earlier packets of this picture) must come after.
+        self.emit("layout", layout=h.layout)
+        st = self.session["st"] = self.memory.state(h.image_id, self.emit)
         self.session["n_before"] = st.n_before   # packets from earlier transmissions
         st.emit = self.emit
-        self.emit("layout", layout=h.layout)
         self._start_part(s, h, timing)
         # Audio a late joiner may still use: up to one segment before this preamble.
         self.session["lookback_from"] = s.start - self.session["part"]["seg_len"] - self.pre_len

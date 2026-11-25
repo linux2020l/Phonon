@@ -67,7 +67,9 @@ def test_memory_completes_with_a_more_round():
                           events=lambda kind, **d: events.append((kind, d)))
     assert r2.ok and r2.objects == dict(enumerate(objects))
     assert r2.earlier_packets == r1.symbols_received
-    assert ("memory", {"image_id": r1.image_id, "packets": r1.symbols_received}) in events
+    mem_ev = [d for k, d in events if k == "memory"]
+    assert len(mem_ev) == 1 and mem_ev[0]["packets"] == r1.symbols_received
+    assert len(mem_ev[0]["known"]) == r1.symbols_received and set(mem_ev[0]["k"]) == {0}
     assert mem.packets(r1.image_id) == 0          # complete: forgotten
 
 

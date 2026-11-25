@@ -278,6 +278,15 @@ prediction, dimmed toward grey).
   end where that empty run at the bottom begins. Live test, laptop -> phone, air-qpsk,
   transmission cut at 65 %: 12204 of 15860 bytes -> 183 of 360 rows shown, grey below.
   (On the way: the bridge drew nothing while no object was complete; fixed.)
+- **Progressive display (2026-11-25):** the same is shown WHILE a picture arrives. Every
+  10 % of K (`pipeline.PARTIAL_STEP`) the receiver emits a "partial" event with the
+  file's start as far as its source packets arrived without a gap (`_ObjectState.
+  quick_prefix`: no solving, so cheap even for K ~ 1000); GUI and app draw the exact top
+  rows. With sequential sending the picture grows from the top. Live (laptop -> S23+,
+  air-qpsk, 164 packets): a strip at 60 packets, half at 108, complete at the end. A cut
+  transmission therefore shows its top at once, not only when the receiver gives up.
+- The packet map (GUI / app) also shows the packets kept from earlier transmissions (the
+  "memory" event lists them); the app remembers the microphone source between runs.
 
 ## 4. Bandwidth: a configurable parameter, not a constant
 

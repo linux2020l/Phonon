@@ -156,7 +156,7 @@ class RxState : RxListener {
     /** From Python, on the decoder thread: hand over to the UI thread. */
     override fun onEvent(kind: String, json: String) {
         val d = JSONObject(json)
-        val png = if (kind == "object" || kind == "done") {
+        val png = if (kind == "object" || kind == "done" || kind == "partial") {
             receiver?.callAttr("picture_png")?.toJava(ByteArray::class.java)
         } else null
         ui.post { apply(kind, d, png) }
@@ -184,7 +184,22 @@ class RxState : RxListener {
                 packets++
             }
             "codeword_failed" -> lost++
-            "object" -> png?.let { showPicture(it) }
+            "object", "partial" -> png?.let { showPicture(it) }
+            "memory" -> {                         // packets kept from earlier transmissions
+                val rs = d.getJSONArray("rows")
+                for (i in 0 until rs.length()) rs.getJSONArray(i).let {
+                    val obj = it.getInt(0)
+                    rows[obj] = MapRow(obj, it.getString(1), it.getInt(2), rows[obj]?.n ?: 0)
+                }
+                val cs = d.getJSONArray("cells")
+                for (i in 0 until cs.length()) cs.getJSONArray(i).let {
+                    val obj = it.getInt(0)
+                    val esi = it.getInt(1)
+                    cells[obj to esi] = Cell.DONE
+                    rows[obj]?.let { r -> rows[obj] = r.copy(n = maxOf(r.n, esi + 1)) }
+                }
+                status = "continuing: ${d.getInt("packets")} packets kept from before"
+            }
             "done" -> {
                 png?.let { showPicture(it) }
                 val ok = d.getBoolean("ok")
@@ -209,6 +224,13 @@ fun ReceiveScreen(s: RxState) {
     val scope = rememberCoroutineScope()
     val inputs = remember { devices(context, outputs = false) }
     val sources = remember { audioSources(context) }
+    // The microphone source is remembered between runs of the app (by its
+    // Android id, so a list that changes order cannot pick the wrong one).
+    val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
+    LaunchedEffect(Unit) {
+        val i = sources.indexOfFirst { it.first == prefs.getInt("mic_source", -1) }
+        if (i >= 0 && !s.listening) s.sourceIdx = i
+    }
 
     // App-specific external storage: no permission needed, readable with
     // adb pull /sdcard/Android/data/org.imageoversound.app/files/recordings
@@ -250,7 +272,10 @@ fun ReceiveScreen(s: RxState) {
                 Dropdown("Input", inputs.indices.map { it to inputs[it].label }, s.inputIdx,
                     { s.inputIdx = it }, enabled = !s.listening)
                 Dropdown("Microphone source", sources.indices.map { it to sources[it].second },
-                    s.sourceIdx, { s.sourceIdx = it }, enabled = !s.listening)
+                    s.sourceIdx, {
+                        s.sourceIdx = it
+                        prefs.edit().putInt("mic_source", sources[it].first).apply()
+                    }, enabled = !s.listening)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = s.saveAudio, onCheckedChange = { s.saveAudio = it },
                         enabled = !s.listening)

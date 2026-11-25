@@ -159,3 +159,28 @@ def test_cut_off_transmission_still_shows_the_top(mode):
     full = np.asarray(image_codec.decode_image(objs[main])).astype(int)
     rows = int(pic.coverage * layout.height)
     assert np.array_equal(np.asarray(pic.image).astype(int)[:rows], full[:rows])
+
+
+def test_progressive_partial_events_while_receiving():
+    """While a picture arrives, "partial" events report the growing start of its
+    file (every ~10 % of K); each one shows more exact rows than the one before."""
+    from PIL import Image
+    from imgsound import stream
+    noisy = Image.fromarray(np.random.default_rng(9).integers(0, 255, (240, 320, 3), dtype=np.uint8))
+    layout, objs = image_codec.encode_layers(noisy, "whole", quality=30)
+    tx = pipeline.transmit_objects(objs, layout, params=pipeline.ProtocolParams(modem="room-qpsk"))
+    events = []
+    rx = stream.StreamReceiver(events=lambda kind, **d: events.append((kind, d)))
+    x = channel.add_noise(np.concatenate([np.zeros(48000), tx, np.zeros(48000)]), 25, 48000,
+                          np.random.default_rng(4))
+    for i in range(0, len(x), 4800):
+        rx.feed(x[i: i + 4800])
+    rx.flush()
+    parts = [d for k, d in events if k == "partial"]
+    assert len(parts) >= 5
+    lengths = [len(d["data"]) for d in parts]
+    assert lengths == sorted(lengths) and lengths[-1] < len(objs[0])
+    rows = [r[1] if (r := image_codec.decode_partial(d["data"], d["length"])) else 0 for d in parts]
+    assert rows[-1] > rows[len(rows) // 2] > 0
+    kinds = [k for k, _ in events]
+    assert kinds.index("object") > max(i for i, k in enumerate(kinds) if k == "partial")

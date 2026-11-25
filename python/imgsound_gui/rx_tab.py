@@ -256,7 +256,7 @@ class RxTab(QWidget):
     # --- events (arrive in the GUI thread) -------------------------------------------
     def _on_event(self, item) -> None:
         kind, d = item
-        if kind == "layout" and self.listen_btn.isChecked() and self.objects:
+        if kind == "layout" and self.listen_btn.isChecked() and (self.objects or self.partial or self.received):
             self._new_picture()           # live: the next picture starts
         if kind == "done":
             self._live_done(d["result"], d.get("reason", ""))
@@ -292,6 +292,16 @@ class RxTab(QWidget):
         elif kind == "codeword_failed":
             self.failed_blocks[d["block"]] = self.failed_blocks.get(d["block"], 0) + 1
             self._update_counters()
+        elif kind == "memory":                # packets kept from earlier transmissions
+            for o, esi in d["known"]:
+                row = self.rows.setdefault(o, [d["k"][o], 0])
+                row[1] = max(row[1], esi + 1)
+                self.received[(o, esi)] = "sent"
+            self._refresh_map()
+        elif kind == "partial":               # the top of a part, while it arrives
+            if d["obj"] not in self.objects:
+                self.partial[d["obj"]] = (d["data"], d["length"])
+                self._show_picture()
         elif kind == "object":
             self.objects[d["obj"]] = d["data"]
             self._show_picture()
