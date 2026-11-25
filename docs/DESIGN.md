@@ -956,6 +956,25 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
   tested yet.
 - **codec2 comparison** for the acoustic and room channels, re-run with the corrected
   simulator (TX-side peak SNR); `compare.py --systems codec2`, run by the author.
+  **Done 2026-11-25** (`out/compare/codec2.csv`, ours re-run the same day with the current
+  receiver: `out/compare/ours_2026-11-25.csv`). Test card (WebP 29.3 dB), peak SNR in
+  3 kHz, 30 ppm, 2 trials; lowest SNR with the full picture in both trials:
+
+  | Channel | ours | codec2 |
+  |---|---|---|
+  | FM | fsk4 106 s: 4 dB; narrow-bpsk 65 s: 8; narrow-qpsk 33 s: 12 | DATAC3 104 s: 8 (4 in 1 of 2); DATAC1 35 s: 12 |
+  | SSB | fsk4: 0 dB; narrow-bpsk: 8 (4 in 1 of 2); narrow-qpsk: 8 | DATAC3: 4; DATAC1: 8 |
+  | acoustic (sim.) | acoustic-bpsk 38 s / room-bpsk 40 s: 12; acoustic-qpsk 19 s / room-qpsk 21 s: 16; room-16qam 7.4 s: 25 | DATAC1 35 s: 8; DATAC3: 4 |
+  | run-5 room (measured) | room-bpsk 40 s: 12; room-qpsk 21 s: 16; room-16qam 7.4 s: 25 | DATAC1: 20 (8-30 in 1 of 2); DATAC3 104 s: 4 |
+
+  Reading: on radio channels ours equals codec2 at the same airtime (narrow-qpsk = DATAC1,
+  fsk4 = DATAC3, fsk4 better on SSB). On the simulated acoustic channel DATAC1 needs ~4 dB
+  less than our BPSK modes at the same airtime; in the measured room it breaks up
+  (reverberation) where ours is clean from 12 dB, and ours has the fast modes codec2 lacks
+  (room-qpsk 21 s, room-16qam 7.4 s). DATAC3 is the most robust everywhere (4 dB) but 2.5x
+  slower than room-bpsk. Open: why DATAC1 is 4 dB better on the simulated acoustic path
+  (its narrower band concentrates the peak-limited power; our acoustic / room profiles
+  spread it over 5.2 kHz): to test narrow-* modes on the acoustic channels.
 - **Experiment queue (agreed 2026-11-25, in this order):**
   - E1 (small, protocol default): more fountain repair by default for the air modes
     (20 % instead of 10 %): an air block is 1.1 s, one notification sound or hand movement
