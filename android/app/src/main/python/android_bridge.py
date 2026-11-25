@@ -15,10 +15,11 @@ import io
 import json
 import platform
 import time
+from pathlib import Path
 
 import numpy as np
 
-from imgsound import analog, audio_io, image_codec, pipeline, stream
+from imgsound import analog, audio_io, filedata, image_codec, packets, pipeline, stream
 from imgsound.image_codec import LAYOUT_PREVIEW
 from imgsound.modem import MODEMS, get_modem
 
@@ -166,6 +167,8 @@ def modem_info(modem: str) -> str:
 def object_label(layout, obj: int) -> str:
     if layout is None:
         return f"object {obj}"
+    if filedata.is_file(layout):
+        return "file" if layout.n_objects == 1 else f"part {obj + 1}"
     if layout.mode == LAYOUT_PREVIEW:
         if obj == 0:
             return "preview"
@@ -199,7 +202,7 @@ def encode_picture(image_bytes, mode: str, cols: int, rows: int, max_w: int, max
     grid = (cols, rows) if mode != "whole" else None
     layout, objects = image_codec.encode_layers(img, mode, (max_w, max_h), quality, grid,
                                                 bool(grey))
-    _tx.update(layout=layout, objects=objects, signal=None)
+    _tx.update(layout=layout, objects=objects, signal=None, codec=packets.CODEC_WEBP)
     composed = image_codec.compose(layout, dict(enumerate(objects)))
     return json.dumps({
         "orig": list(img.size), "sent": [layout.width, layout.height],
@@ -207,6 +210,29 @@ def encode_picture(image_bytes, mode: str, cols: int, rows: int, max_w: int, max
         "parts": [[object_label(layout, o), len(b)] for o, b in enumerate(objects)],
         "preview": base64.b64encode(_png(composed.image)).decode() if composed else "",
     })
+
+
+def encode_file(data, name: str, is_text: bool, modem: str) -> str:
+    """A file or a text message (UTF-8 bytes) to send (kept here for build):
+    JSON like encode_picture's, without a preview; size_text says the sizes and
+    whether it is over this modem's warning / limit (filedata.limits)."""
+    data = bytes(data)
+    params = pipeline.ProtocolParams(modem=modem if not analog.is_analog(modem) else "air-16qam")
+    layout, objects = filedata.encode(data, name, params, bool(is_text), check_limit=False)
+    _tx.update(layout=layout, objects=objects, signal=None, codec=packets.CODEC_FILE)
+    on_air = sum(map(len, objects))
+    warn, hard = filedata.limits(params.modem)
+    what = "Text message" if is_text else filedata.safe_name(name)
+    text = (f"{what}: {filedata.describe_size(len(data))}, on air {filedata.describe_size(on_air)}"
+            f"{' (zlib)' if on_air < len(data) else ''}, {len(objects)} part(s)")
+    if analog.is_analog(modem):
+        text += "\nThe analog modems carry pictures only: choose a digital modem."
+    elif on_air > hard:
+        text += f"\nTOO LARGE for {modem}: at most {filedata.describe_size(hard)}"
+    elif on_air > warn:
+        text += f"\nLarge for {modem} (over {filedata.describe_size(warn)}): long airtime"
+    return json.dumps({"orig": [0, 0], "sent": [0, 0], "bytes": on_air, "parts": [],
+                       "size_text": text, "preview": ""})
 
 
 def build(modem: str, fec: str, rs_parity: int, depth: int, repair_pct: float,
@@ -226,8 +252,16 @@ def build(modem: str, fec: str, rs_parity: int, depth: int, repair_pct: float,
         return json.dumps({"airtime": len(sig) / FS, "rows": [], "blocks": [],
                            "text": f"Airtime {len(sig) / FS:.1f} s\n{note}\n"
                                    f"{get_modem(modem).description}"})
+    codec = _tx.get("codec", packets.CODEC_WEBP)
+    if codec == packets.CODEC_FILE:
+        if analog.is_analog(modem):
+            raise ValueError("the analog modems carry pictures only")
+        hard = filedata.limits(modem)[1]
+        if sum(map(len, _tx["objects"])) > hard:
+            raise filedata.FileTooLarge(f"too large for {modem}: at most "
+                                        f"{filedata.describe_size(hard)} on air")
     timeline = []
-    sig = pipeline.transmit_objects(_tx["objects"], _tx["layout"], params=params,
+    sig = pipeline.transmit_objects(_tx["objects"], _tx["layout"], codec=codec, params=params,
                                     timeline=timeline)
     _tx.update(signal=sig, params=params)
     k_of, n_of = {}, {}
@@ -243,7 +277,8 @@ def build(modem: str, fec: str, rs_parity: int, depth: int, repair_pct: float,
     payload = sum(map(len, _tx["objects"]))
     return json.dumps({
         "airtime": airtime,
-        "text": (f"Airtime {airtime:.1f} s ({payload * 8 / airtime:.0f} bit/s of picture)\n"
+        "text": (f"Airtime {airtime:.1f} s ({payload * 8 / airtime:.0f} bit/s of "
+                 f"{'content' if codec == packets.CODEC_FILE else 'picture'})\n"
                  + (f"parts: {' then '.join(modems)}\n" if len(modems) > 1 else "")
                  + f"{params.label()}\n{timeline[-1].segment + 1} segment(s), {len(timeline)} "
                  f"blocks, {sum(n_of.values())} packets ({sum(k_of.values())} source)"),
@@ -257,7 +292,9 @@ def build_more(rnd: int) -> str:
     repair packets (pipeline.MORE_FRACTION x K), for receivers that heard the
     first attempt partly. JSON: airtime, text. Played with signal_pcm16(..., True)."""
     p = _tx["params"]
-    sig = pipeline.transmit_objects(_tx["objects"], _tx["layout"], params=p, more=int(rnd))
+    sig = pipeline.transmit_objects(_tx["objects"], _tx["layout"],
+                                    codec=_tx.get("codec", packets.CODEC_WEBP), params=p,
+                                    more=int(rnd))
     _tx["more_signal"] = sig
     return json.dumps({"airtime": len(sig) / FS,
                        "text": f"Send more round {int(rnd)}: {len(sig) / FS:.1f} s of new packets "
@@ -300,6 +337,8 @@ class Receiver:
         self.layout = None
         self.objects = {}
         self.partial = {}     # obj -> (first bytes, length): parts received only partly
+        self.file = None      # filedata.FileData once a file / message is complete
+        self.saved = ""       # where it was saved
         # The module-level memory outlives this Receiver: pictures heard partly
         # are completed by a later transmission even after Stop / Listen.
         self.rx = stream.StreamReceiver(events=self._event, memory=_memory)
@@ -342,8 +381,36 @@ class Receiver:
     def receiving(self) -> bool:
         return self.rx.receiving
 
+    def file_info(self, save_dir: str) -> str:
+        """A file / text message: JSON {} (not a file), or what is known so far
+        ({"name", "size", "text", "complete": false}), or once complete
+        {"complete": true, "name", "size", "text", "message", "crc_ok", "saved"}:
+        it is saved into save_dir at once (clean name, never overwriting, never
+        opened)."""
+        if not filedata.is_file(self.layout):
+            return "{}"
+        if self.file is None and len(self.objects) == self.layout.n_objects:
+            f = filedata.decode(self.layout, self.objects)
+            if f is not None:
+                self.file = f
+                self.saved = str(filedata.save(Path(save_dir), f))
+        if self.file is None:
+            info = filedata.peek(self.objects[0]) if 0 in self.objects else None
+            return json.dumps({"complete": False, "name": info[0] if info else "",
+                               "size": info[1] if info else 0, "text": bool(info and info[2]),
+                               "parts": len(self.objects), "n": self.layout.n_objects})
+        f = self.file
+        return json.dumps({"complete": True, "name": f.name, "size": len(f.data), "text": f.text,
+                           "message": f.message if f.text else "", "crc_ok": f.crc_ok,
+                           "saved": self.saved})
+
+    def file_bytes(self) -> bytes:
+        return self.file.data if self.file is not None else b""
+
     def picture_png(self) -> bytes:
         """The picture from the objects complete so far (empty if none)."""
+        if filedata.is_file(self.layout):
+            return b""
         if self.layout is None or not (self.objects or self.partial):
             return b""
         composed = image_codec.compose(self.layout, self.objects, self.partial)
@@ -360,7 +427,8 @@ class Receiver:
                    f"{h.first_block + h.n_blocks - 1}"}
         elif kind == "layout":
             self.layout, self.objects, self.partial = d["layout"], {}, {}
-            out = {"n": d["layout"].n_objects,
+            self.file, self.saved = None, ""
+            out = {"n": d["layout"].n_objects, "file": filedata.is_file(d["layout"]),
                    "size": [d["layout"].width, d["layout"].height]}
         elif kind == "packet":
             out = {"obj": d["obj"], "esi": d["esi"], "k": d["k"], "block": d["block"],

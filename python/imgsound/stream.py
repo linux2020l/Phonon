@@ -113,7 +113,7 @@ class StreamReceiver:
             s = self.session
             if s["dec"] is not None:
                 s["dec"].step(self.buf.view())
-                s["dec"].finish(self.buf.view())
+                self._finish_segment(s["dec"])
                 s["dec"] = None
             self._finalize()
 
@@ -255,22 +255,43 @@ class StreamReceiver:
             if self._cut_off(dec):
                 return True
             if st.all_complete(sess["layout"]):
-                dec.finish(view)
+                self._finish_segment(dec)
                 sess["dec"] = None
                 self._finalize()
                 return True
             if sess["inferred"] and dec.blk >= 2 and st.total - st.failed == sess["good_before"]:
                 # A segment guessed after a lost preamble, and its first two
                 # blocks gave nothing: the transmission has ended.
+                self._note_empty_tail(dec)
                 sess["dec"] = None
                 self._finalize()
                 return True
             if not dec.finished:
                 return False
-            dec.finish(view)
+            self._finish_segment(dec)
             sess["dec"] = None
             sess["next_at"] = dec.start + self.buf.base     # the next segment starts here
         return self._next_segment()
+
+    def _finish_segment(self, dec) -> None:
+        """Second pass of the segment, and remember where its trailing blocks
+        without a single packet began: a new transmission may start there (a
+        short one cut off, then "send more" at once: its preamble falls inside
+        the old segment's last blocks, before its header is complete, so
+        _cut_off cannot read it yet). _finalize searches again from there."""
+        dec.finish(self.buf.view())
+        self._note_empty_tail(dec)
+
+    def _note_empty_tail(self, dec) -> None:
+        bad = 0
+        for entry in reversed(dec.done):
+            if any(entry[4]):
+                break
+            bad += 1
+        if bad:
+            self.session["rescan_from"] = dec.done[-bad][1] + self.buf.base
+        else:
+            self.session.pop("rescan_from", None)    # this segment ended well
 
     def _cut_off(self, dec) -> bool:
         """The transmission was cut off and a new one began (the sender stopped
@@ -375,7 +396,8 @@ class StreamReceiver:
                     return
                 self.emit(kind, **d)
 
-            end = resume_at - self.buf.base if resume_at is not None else self.buf.n
+            end = (resume_at if resume_at is not None
+                   else sess.get("rescan_from", self.buf.end)) - self.buf.base
             start = max(sess["lookback_from"] - self.buf.base, 0)
             try:
                 # Same memory: the live packets are in it already, the batch
@@ -404,5 +426,7 @@ class StreamReceiver:
         self.emit("done", result=result,
                   reason="" if result is not None else "no valid packet")
         self.session = None
-        self.searched_to = resume_at if resume_at is not None else self.buf.end - self.pre_len
+        self.searched_to = (resume_at if resume_at is not None
+                            else min(self.buf.end - self.pre_len,
+                                     sess.get("rescan_from", self.buf.end)))
         self.last_search_end = 0

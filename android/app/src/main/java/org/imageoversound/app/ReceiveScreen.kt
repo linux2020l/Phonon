@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -70,6 +71,10 @@ class RxState : RxListener {
     var sourceIdx by mutableStateOf(0)
     var saveAudio by mutableStateOf(true)
     var picture by mutableStateOf<Bitmap?>(null)
+    // A file / text message (filedata.py) instead of a picture: saved at once into
+    // receivedDir (app storage: adb pull .../files/received), never opened.
+    var receivedDir: String = ""
+    var file by mutableStateOf<JSONObject?>(null)
     var summary by mutableStateOf("")
     var counters by mutableStateOf("")
     val preambles = mutableStateListOf<String>()
@@ -145,6 +150,7 @@ class RxState : RxListener {
 
     private fun clearPicture() {
         picture = null
+        file = null
         summary = ""
         rows.clear()
         cells.clear()
@@ -159,7 +165,15 @@ class RxState : RxListener {
         val png = if (kind == "object" || kind == "done" || kind == "partial") {
             receiver?.callAttr("picture_png")?.toJava(ByteArray::class.java)
         } else null
-        ui.post { apply(kind, d, png) }
+        // A file: what is known of it (complete: also saved, on this thread).
+        val info = if (kind == "object" || kind == "done") {
+            receiver?.callAttr("file_info", receivedDir)?.toString()
+                ?.let { JSONObject(it) }?.takeIf { it.length() > 0 }
+        } else null
+        ui.post {
+            if (info != null) file = info
+            apply(kind, d, png)
+        }
     }
 
     private fun apply(kind: String, d: JSONObject, png: ByteArray?) {
@@ -203,7 +217,12 @@ class RxState : RxListener {
             "done" -> {
                 png?.let { showPicture(it) }
                 val ok = d.getBoolean("ok")
-                summary = (if (ok) "Picture complete. " else if (d.getInt("n") > 0)
+                val what = when {
+                    file == null -> "Picture"
+                    file!!.optBoolean("text") -> "Message"
+                    else -> "File"
+                }
+                summary = (if (ok) "$what complete. " else if (d.getInt("n") > 0)
                     "${d.getInt("complete")} of ${d.getInt("n")} parts. " else "Nothing received: ") +
                     d.getString("text")
                 if (listening) status = "listening for the next picture..."
@@ -245,6 +264,16 @@ fun ReceiveScreen(s: RxState) {
                 context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
             }
             if (bytes != null) s.decodeWav(bytes)
+        }
+    }
+    LaunchedEffect(Unit) { s.receivedDir = context.getExternalFilesDir("received")?.path.orEmpty() }
+    // A received file: a copy wherever the user wants it (system "save as").
+    val saveFile = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val r = s.receiver
+        if (uri != null && r != null) scope.launch(Dispatchers.IO) {
+            val bytes = r.callAttr("file_bytes").toJava(ByteArray::class.java)
+            context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
         }
     }
     val savePng = rememberLauncherForActivityResult(
@@ -294,8 +323,15 @@ fun ReceiveScreen(s: RxState) {
                     OutlinedButton(enabled = !s.listening, onClick = { openWav.launch("audio/*") }) {
                         Text("Open WAV")
                     }
-                    OutlinedButton(enabled = s.picture != null, onClick = { savePng.launch("received.png") }) {
-                        Text("Save")
+                    val f = s.file
+                    if (f != null && f.optBoolean("complete")) {
+                        OutlinedButton(onClick = { saveFile.launch(f.getString("name")) }) {
+                            Text("Save as")
+                        }
+                    } else {
+                        OutlinedButton(enabled = s.picture != null, onClick = { savePng.launch("received.png") }) {
+                            Text("Save")
+                        }
                     }
                 }
                 if (s.listening) {
@@ -308,7 +344,28 @@ fun ReceiveScreen(s: RxState) {
         }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                s.picture?.let {
+                val f = s.file
+                if (f != null) {
+                    val size = f.optInt("size")
+                    val sizeText = if (size < 1000) "$size B" else if (size < 1_000_000)
+                        "%.1f kB".format(size / 1000.0) else "%.2f MB".format(size / 1e6)
+                    if (!f.optBoolean("complete")) {
+                        Text("Receiving ${if (f.optBoolean("text")) "a text message" else
+                            f.optString("name").ifEmpty { "a file" }}" +
+                            (if (size > 0) ", $sizeText" else "") +
+                            ": ${f.optInt("parts")} of ${f.optInt("n")} part(s) complete",
+                            style = MaterialTheme.typography.titleSmall)
+                    } else if (f.optBoolean("text")) {
+                        SelectionContainer {           // long press: copy the message
+                            Text(f.getString("message"), style = MaterialTheme.typography.bodyLarge)
+                        }
+                    } else {
+                        Text(f.getString("name"), style = MaterialTheme.typography.titleMedium)
+                        Text(sizeText + if (f.optBoolean("crc_ok")) "" else "  CRC MISMATCH: damaged",
+                            style = MaterialTheme.typography.bodyMedium)
+                        Text("Saved: ${f.optString("saved")}", style = MaterialTheme.typography.bodySmall)
+                    }
+                } else s.picture?.let {
                     Image(it.asImageBitmap(), "received picture",
                         Modifier.fillMaxWidth().heightIn(max = 320.dp))
                 } ?: Text("The picture appears here as its parts arrive.")

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -22,6 +23,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -57,6 +59,10 @@ private fun sizeLabel(i: Int) = SIZE_PRESETS[i].let { (w, h) ->
  * (not inside the screen), so switching tabs does not lose it.
  */
 class TxState {
+    var content by mutableStateOf("picture")   // "picture", "file" or "text" (filedata.py)
+    var file by mutableStateOf<ByteArray?>(null)
+    var fileName by mutableStateOf("")
+    var text by mutableStateOf("")
     var image by mutableStateOf<ByteArray?>(null)
     var imageName by mutableStateOf("")
     var mode by mutableStateOf("whole")
@@ -106,6 +112,13 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
             s.imageName = uri.lastPathSegment ?: "picture"
         }
     }
+    // Any file: its bytes and its name (the receiver saves it under that name).
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            s.file = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            s.fileName = displayName(context, uri)
+        }
+    }
     val saveWav = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("audio/wav")) { uri ->
         if (uri != null) scope.launch { saveTo(context, uri, s) }
@@ -121,17 +134,22 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
     // Nothing is rebuilt when a setting changes (that rebuilt the signal for every
     // digit typed): the signal remembers the settings it was built with, and while
     // they differ from the current ones the main button reads "Build signal".
-    val key = listOf<Any?>(s.image, s.mode, s.cols, s.rows, s.sizeIdx, s.quality.toInt(), s.grey,
-        s.modem, s.fec, s.rsParity, s.depth, s.repair.toInt(), s.fmComp)
+    val key = listOf<Any?>(s.content, s.file, s.text, s.image, s.mode, s.cols, s.rows, s.sizeIdx,
+        s.quality.toInt(), s.grey, s.modem, s.fec, s.rsParity, s.depth, s.repair.toInt(), s.fmComp)
+    val hasSource = when (s.content) {
+        "file" -> s.file != null
+        "text" -> s.text.isNotBlank()
+        else -> s.image != null
+    }
     val upToDate = s.ready && s.builtKey == key
     // The picture itself (preview, size in bytes) follows its settings at once:
     // encoding one picture is quick; only the signal waits for "Build signal".
     // The pause makes a burst of changes (typing a number) cost one encode.
-    LaunchedEffect(s.image, s.mode, s.cols, s.rows, s.sizeIdx, s.quality.toInt(), s.grey, s.modem) {
-        val img = s.image ?: return@LaunchedEffect
+    LaunchedEffect(s.content, s.file, s.text, s.image, s.mode, s.cols, s.rows, s.sizeIdx,
+                   s.quality.toInt(), s.grey, s.modem) {
         delay(300)
         try {
-            encodePicture(s, img)
+            encodeContent(s)
         } catch (e: Exception) {
             s.pictureInfo = "Cannot encode: ${e.message}"
         }
@@ -152,6 +170,19 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Dropdown("What to send", listOf("picture" to "Picture", "file" to "File (any type)",
+                    "text" to "Text message"), s.content, { s.content = it })
+                if (s.content == "file") {
+                    Button(onClick = { pickFile.launch(arrayOf("*/*")) }) { Text("Pick file") }
+                    Text(s.pictureInfo.ifEmpty { "No file picked yet." },
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                if (s.content == "text") {
+                    OutlinedTextField(s.text, { s.text = it }, Modifier.fillMaxWidth(),
+                        label = { Text("Message") }, minLines = 3)
+                    Text(s.pictureInfo, style = MaterialTheme.typography.bodySmall)
+                }
+                if (s.content == "picture") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { pick.launch(PickVisualMediaRequest(
                         ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Text("Pick picture") }
@@ -184,6 +215,7 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Greyscale (fewer bytes)", Modifier.weight(1f))
                     Switch(checked = s.grey, onCheckedChange = { s.grey = it })
+                }
                 }
             }
         }
@@ -227,7 +259,7 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     // One button: "Build signal" while the settings differ from the
                     // built signal's, then "Transmit" (press again to send).
-                    Button(enabled = s.image != null && !s.building && !s.playing, onClick = {
+                    Button(enabled = hasSource && !s.building && !s.playing, onClick = {
                         if (!upToDate) {
                             scope.launch { buildSignal(s, key) }
                             return@Button
@@ -318,11 +350,10 @@ private suspend fun saveTo(context: Context, uri: Uri, s: TxState) {
 
 /** Encode the picture and build the signal for the settings in [key] (button "Build signal"). */
 private suspend fun buildSignal(s: TxState, key: List<Any?>) {
-    val img = s.image ?: return
     s.ready = false          // the old signal is replaced (also if this build fails)
     s.building = true
     try {
-        encodePicture(s, img)
+        encodeContent(s)
         val plan = JSONObject(withContext(Dispatchers.Default) {
             Py.str("build", s.modem, s.fec, s.rsParity, s.depth, s.repair.toDouble(), s.fmComp)
         })
@@ -341,6 +372,33 @@ private suspend fun buildSignal(s: TxState, key: List<Any?>) {
         s.plan = "Error: ${e.message}"
     } finally {
         s.building = false
+    }
+}
+
+/** The file name of a picked document (what the receiver will save it as). */
+private fun displayName(context: Context, uri: Uri): String =
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+        ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: (uri.lastPathSegment ?: "file")
+
+/** Encode what is to be sent (picture, file or text message; kept in Python for
+ *  the build) and describe it. */
+private suspend fun encodeContent(s: TxState) {
+    when (s.content) {
+        "picture" -> encodePicture(s, s.image ?: return)
+        else -> {
+            val isText = s.content == "text"
+            s.preview = null
+            if ((isText && s.text.isBlank()) || (!isText && s.file == null)) {
+                s.pictureInfo = ""            // nothing to describe yet (not the picture's text)
+                return
+            }
+            val data = if (isText) s.text.toByteArray(Charsets.UTF_8) else s.file!!
+            val info = JSONObject(withContext(Dispatchers.Default) {
+                Py.str("encode_file", data, if (isText) "message.txt" else s.fileName, isText, s.modem)
+            })
+            s.preview = null
+            s.pictureInfo = info.getString("size_text")
+        }
     }
 }
 

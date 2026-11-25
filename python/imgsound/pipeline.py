@@ -1214,7 +1214,8 @@ def _add_codeword(message, n_fixed, p: ProtocolParams, image_id: int, st: _RxSta
             and len(o.decoder.symbols) >= o.decoder.k and o.try_solve()):
         st.reported.add(pkt.obj)
         st.emit("object", obj=pkt.obj, data=o.data())
-    elif st.emit is not _no_events and pkt.obj not in st.reported and pkt.esi < o.decoder.k:
+    elif (st.emit is not _no_events and pkt.obj not in st.reported and pkt.esi < o.decoder.k
+          and pkt.codec == packets.CODEC_WEBP):     # a file has no partial view
         # Progressive display: the file's start grew by PARTIAL_STEP of K since
         # the last report (sequential sending: source packets arrive in order).
         n, data = o.quick_prefix()

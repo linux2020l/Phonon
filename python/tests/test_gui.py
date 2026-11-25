@@ -272,3 +272,43 @@ def test_analog_modem_in_transmit_tab(app, tmp_path):
         time.sleep(0.02)
     assert rx.result is not None and rx.result.ok and rx.result.modem == "air-analog"
     assert "carrier SNR" in rx.summary.text()
+
+
+def test_file_and_text_message_from_tab_to_tab(app, tmp_path, monkeypatch):
+    """Transmit tab sends a file, then a text message (no picture settings
+    shown); the Receive tab decodes each from a WAV, saves it at once under its
+    own name (never overwriting) and offers "Save file as"."""
+    from imgsound import audio_io, filedata
+    from imgsound_gui import rx_tab
+    from imgsound_gui.rx_tab import RxTab
+    from imgsound_gui.tx_tab import TxTab
+    monkeypatch.setattr(rx_tab, "RECEIVED_DIR", tmp_path / "received")
+    src = tmp_path / "notes.txt"
+    src.write_bytes(b"line of notes\n" * 400)
+    tx = TxTab()
+    tx.select_modem("air-16qam")
+    tx.load_file(src)
+    assert tx.kind() == "file" and not tx.pic_settings.isVisibleTo(tx)
+    _wait_for_signal(app, tx)
+    assert filedata.is_file(tx.layout_info) and "notes.txt" in tx.image_info.text()
+    assert tx.more_btn.isEnabled()                       # files have packets: Send more works
+    for message in (None, "Привіт, це тест 73"):
+        if message is not None:
+            tx.set_text(message)
+            _wait_for_signal(app, tx)
+        wav = tmp_path / "tx.wav"
+        audio_io.write_wav(wav, tx.signal, 48000)
+        rx = RxTab()
+        rx.decode_file(wav)
+        end = time.time() + 120
+        while rx.result is None and time.time() < end:
+            app.processEvents()
+            time.sleep(0.02)
+        assert rx.result is not None and rx.result.ok and rx.file is not None
+        if message is None:
+            assert rx.file.data == src.read_bytes() and rx.saved_path.name == "notes.txt"
+            assert "file complete" in rx.summary.text()
+        else:
+            assert rx.file.text and rx.picture.text() == message
+            assert rx.saved_path.name == filedata.TEXT_NAME
+        assert rx.save_btn.isEnabled() and rx.save_btn.text() == "Save file as..."

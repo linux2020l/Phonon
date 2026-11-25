@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QGroupBox, QHB
                                QLabel, QMessageBox, QProgressBar, QPushButton, QScrollArea,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from imgsound import audio_io, image_codec, pipeline, stream
+from imgsound import audio_io, filedata, image_codec, pipeline, stream
 
 from .audio import Recorder, input_devices
 from .packet_map import PacketMap
@@ -40,6 +40,9 @@ from .workers import Job
 PICTURE_W, PICTURE_H = 480, 360
 FS = 48000
 LIVE_DIR = Path(__file__).resolve().parents[2] / "out" / "live"   # saved live audio
+# Received files and text messages are saved here at once (never opened or run;
+# names cleaned, never overwriting: filedata.save).
+RECEIVED_DIR = Path(__file__).resolve().parents[2] / "out" / "received"
 
 
 class Listener(QObject):
@@ -107,6 +110,8 @@ class RxTab(QWidget):
         self.partial: dict = {}                 # obj -> (first bytes, length), parts not complete
         self._composed = None
         self.result = None
+        self.file = None                         # filedata.FileData once a file is complete
+        self.saved_path: Path | None = None      # where it was saved
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -221,7 +226,15 @@ class RxTab(QWidget):
         elif self.file_label.text().startswith(("listening", "receiving")):
             self.file_label.setText(f"listening... ({self.listener.seconds:.0f} s heard)")
 
+    def _clear_file(self) -> None:
+        self.file, self.saved_path = None, None
+        self.picture.setAlignment(Qt.AlignCenter)
+        self.picture.setTextFormat(Qt.AutoText)
+        self.picture.setTextInteractionFlags(Qt.NoTextInteraction)
+        self.save_btn.setText("Save picture...")
+
     def _reset(self) -> None:
+        self._clear_file()
         self.layout_info, self.objects, self.rows, self.received = None, {}, {}, {}
         self.partial = {}
         self.failed_blocks, self.result = {}, None
@@ -343,8 +356,40 @@ class RxTab(QWidget):
         self.counters.setText(f"codewords: {got} decoded{repeats}, {bad} lost{blocks}<br>"
                               f"packets received / needed: {parts or '-'}")
 
+    def _show_file(self) -> None:
+        """A file / text message: what is known so far; complete -> saved at once."""
+        lay = self.layout_info
+        f = filedata.decode(lay, self.objects) if len(self.objects) == lay.n_objects else None
+        if f is not None and self.file is not None and self.file.data == f.data:
+            return                                # shown and saved already
+        self.picture.setPixmap(QPixmap())
+        if f is None:
+            info = filedata.peek(self.objects[0]) if 0 in self.objects else None
+            what = (f"{'text message' if info[2] else info[0]}, {filedata.describe_size(info[1])}"
+                    if info else "a file")
+            self.picture.setText(f"receiving {what}: {len(self.objects)} of {lay.n_objects} "
+                                 "part(s) complete")
+            return
+        self.file = f
+        self.saved_path = filedata.save(RECEIVED_DIR, f)
+        state = "" if f.crc_ok else "<br><b style='color:#c00'>CRC MISMATCH: damaged</b>"
+        if f.text:
+            self.picture.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+            self.picture.setTextFormat(Qt.PlainText)
+            self.picture.setText(f.message)       # plain text, shown as it is
+            self.picture.setTextInteractionFlags(Qt.TextSelectableByMouse)   # copy it
+        else:
+            self.picture.setTextFormat(Qt.RichText)
+            self.picture.setText(f"<b>{f.name}</b><br>{filedata.describe_size(len(f.data))}"
+                                 f"{state}<br>saved to {self.saved_path}")
+        self.save_btn.setText("Save file as...")
+        self.save_btn.setEnabled(True)
+
     def _show_picture(self) -> None:
         if self.layout_info is None:
+            return
+        if filedata.is_file(self.layout_info):
+            self._show_file()
             return
         composed = image_codec.compose(self.layout_info, self.objects, self.partial)
         if composed is None:
@@ -361,6 +406,7 @@ class RxTab(QWidget):
 
     def _new_picture(self) -> None:
         """Clear map and picture for the next transmission (the table stays)."""
+        self._clear_file()
         self.layout_info, self.objects, self.rows, self.received = None, {}, {}, {}
         self.partial = {}
         self.failed_blocks, self.n_packets = {}, 0
@@ -387,13 +433,17 @@ class RxTab(QWidget):
 
     def _show_result(self, r) -> None:
         objects = {o: d for o, d in r.objects.items() if d is not None}
-        self.partial = {o: p for o, p in r.partial.items() if o not in objects}
+        is_file = filedata.is_file(r.layout)
+        self.partial = {} if is_file else {o: p for o, p in r.partial.items() if o not in objects}
         self._composed = None
+        if is_file:
+            self.layout_info = r.layout
         if objects or self.partial:
             self.objects.update(objects)
             self._show_picture()
         n = r.layout.n_objects
-        state = "<b>picture complete</b>" if len(objects) == n else f"<b>{len(objects)} of {n} parts</b>"
+        done = ("message" if self.file and self.file.text else "file") if is_file else "picture"
+        state = f"<b>{done} complete</b>" if len(objects) == n else f"<b>{len(objects)} of {n} parts</b>"
         if self._composed is not None and self._composed.partial:
             state += (f" + the top of a part received only partly "
                       f"({self._composed.coverage:.0%} of the picture exact)")
@@ -420,6 +470,14 @@ class RxTab(QWidget):
         self.listener.stop()
 
     def _save_picture(self) -> None:
+        if self.file is not None:                 # a received file: save a copy where wanted
+            path, _ = QFileDialog.getSaveFileName(self, "Save file", self.file.name, "Any file (*)")
+            if path:
+                try:
+                    Path(path).write_bytes(self.file.data)
+                except OSError as e:
+                    QMessageBox.warning(self, "Save file", str(e))
+            return
         path, _ = QFileDialog.getSaveFileName(self, "Save picture", "received.png", "PNG (*.png)")
         if path:
             try:

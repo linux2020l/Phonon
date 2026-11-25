@@ -288,6 +288,42 @@ prediction, dimmed toward grey).
 - The packet map (GUI / app) also shows the packets kept from earlier transmissions (the
   "memory" event lists them); the app remembers the microphone source between runs.
 
+### 3.7 Files and text messages (since 2026-11-25)
+
+The layers below the image codec only move objects (byte strings) with fountain
+codes, so any file is sent the same way as a picture; nothing changes on air but
+two new ids: packet codec `CODEC_FILE` = 2 and header layout mode `LAYOUT_FILE` = 3
+(width = number of objects). Format and rules in `imgsound/filedata.py`:
+
+- The file is wrapped: version, flags (zlib, text message), size, CRC-32 of the
+  content, name (UTF-8, <= 200 B), then the content, zlib-compressed only when that
+  makes it smaller (photos, ZIP, PDF stay as they are). A test rebuilds the prefix
+  with `struct` independently.
+- Large files are cut into objects of at most 2048 fountain symbols (decoding costs
+  O(K^3): K = 2048 with 10 % loss takes ~0.2 s on a PC; one 10 MB object would take
+  hours, and the esi is 16 bits). Up to 255 objects.
+- Size limits on the bytes on air (the author's choice): modems from wide-qpsk /
+  air-qpsk up (net >= 7 kbit/s with headers and repair) warn above 1 MB and refuse
+  above 10 MB; slower ones warn above 100 kB and refuse above 1 MB.
+- A text message is a file named `message.txt` with the text flag: the receiver
+  shows it, not only saves it.
+- Receiver safety: the name is cleaned (last path component, no control / reserved
+  characters, no leading dots, no Windows device names, <= 120 characters); files
+  are saved, never overwritten (`name (1).ext`) and never opened or run; zlib
+  output is capped at the announced size (no "zip bomb").
+- Everything else is shared with pictures: LDPC, every digital modem (not the
+  analog ones), "Send more", beacon, receiver memory. No partial view.
+- Live receiver fix found with it: a short transmission cut off and followed at
+  once by "send more" put the new preamble inside the old segment's last (empty)
+  blocks; the streaming receiver now searches again from where the trailing blocks
+  without a packet began (`StreamReceiver._finish_segment`).
+- Live (2026-11-25, laptop <-> S23+ app, same room): a Cyrillic text message on
+  air-16qam (4.4 s) and `DESIGN.md` (87 kB, 34 kB on air, 16.5 s, 240/240 codewords)
+  laptop -> phone, the file bit-exact (same hash); a typed message phone -> laptop
+  microphone on room-16qam (2.1 s). The app saves received files to its
+  `files/received` folder (`adb pull /sdcard/Android/data/org.imageoversound.app/
+  files/received`), the desktop GUI to `out/received/`.
+
 ## 4. Bandwidth: a configurable parameter, not a constant
 
 ### 4.1 Channel types

@@ -19,10 +19,11 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
                                QGridLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox,
-                               QProgressBar, QPushButton, QScrollArea, QSlider, QSpinBox,
+                               QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSlider,
+                               QSpinBox,
                                QVBoxLayout, QWidget)
 
-from imgsound import analog, audio_io, image_codec, ldpc, pipeline
+from imgsound import analog, audio_io, filedata, image_codec, ldpc, packets, pipeline
 from imgsound.image_codec import LAYOUT_PREVIEW
 from imgsound.modem import MODEMS, get_modem
 
@@ -57,8 +58,14 @@ def modem_choices() -> list[tuple[str, str]]:
         for m in analog.ANALOG_MODEMS]
 
 
+# What the Transmit tab sends (a file / text message: imgsound.filedata).
+CONTENT_CHOICES = [("picture", "Picture"), ("file", "File (any type)"), ("text", "Text message")]
+
+
 def object_label(layout, obj: int) -> str:
-    """'preview', 'picture' or 'tile r,c' for an object number."""
+    """'preview', 'picture', 'tile r,c', 'file' or 'part n' for an object number."""
+    if filedata.is_file(layout):
+        return "file" if layout.n_objects == 1 else f"part {obj + 1}"
     if layout.mode == LAYOUT_PREVIEW:
         if obj == 0:
             return "preview"
@@ -68,10 +75,30 @@ def object_label(layout, obj: int) -> str:
     return f"tile {obj // layout.cols + 1},{obj % layout.cols + 1}"
 
 
+def _file_note(data: bytes, name: str, text: bool, objects: list[bytes], params) -> str:
+    """What the Transmit tab says about a file / message (HTML): sizes, limits."""
+    on_air = sum(len(o) for o in objects)
+    warn, hard = filedata.limits(params.modem)
+    what = "Text message" if text else f"<b>{filedata.safe_name(name)}</b>"
+    note = (f"{what}: {filedata.describe_size(len(data))}, on air "
+            f"{filedata.describe_size(on_air)}"
+            f"{' (zlib)' if on_air < len(data) else ''}, {len(objects)} part(s)")
+    if on_air > hard:
+        note += (f"<br><b style='color:#c00'>Too large for {params.modem}: at most "
+                 f"{filedata.describe_size(hard)}</b>")
+    elif on_air > warn:
+        note += (f"<br><b style='color:#c60'>Large for {params.modem} (over "
+                 f"{filedata.describe_size(warn)}): long airtime</b>")
+    return note
+
+
 class TxTab(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.image_path: Path | None = None
+        self.file_path: Path | None = None
+        self.built_codec = packets.CODEC_WEBP
+        self.analog_note = ""
         self.layout_info = None          # image_codec.Layout
         self.objects: list[bytes] = []   # encoded picture objects
         self.signal = None               # built signal (float, -1..1) or None if stale
@@ -131,12 +158,27 @@ class TxTab(QWidget):
         self.quality_label = QLabel("WebP quality")      # analog: "Detail sent, %"
         pic_form.addRow(self.quality_label, self.quality)
         pic_form.addRow("", self.grey)
-        pic_box = QGroupBox("Picture")
+        # What to send: a picture, any file, or a text message (filedata.py).
+        self.content = QComboBox()
+        for value, text in CONTENT_CHOICES:
+            self.content.addItem(text, value)
+        self.file_btn = QPushButton("Open file...")
+        self.file_btn.clicked.connect(self._choose_file)
+        self.text_edit = QPlainTextEdit(placeholderText="Message to send (UTF-8, any language)")
+        self.text_edit.setMaximumHeight(140)
+        self.text_edit.setMaximumWidth(PREVIEW_W)
+        self.pic_settings = QWidget()          # the picture's own settings, hidden for files
+        pic_form.setContentsMargins(0, 0, 0, 0)
+        self.pic_settings.setLayout(pic_form)
+        pic_box = QGroupBox("What to send")
         pv = QVBoxLayout(pic_box)
+        pv.addWidget(self.content)
         pv.addWidget(self.open_btn)
+        pv.addWidget(self.file_btn)
+        pv.addWidget(self.text_edit)
         pv.addWidget(self.preview)
         pv.addWidget(self.image_info)
-        pv.addLayout(pic_form)
+        pv.addWidget(self.pic_settings)
 
         # Protocol
         self.modem = QComboBox()
@@ -250,6 +292,8 @@ class TxTab(QWidget):
             w.valueChanged.connect(self._settings_changed)
         self.fm_comp.toggled.connect(self._settings_changed)
         self.grey.toggled.connect(self._settings_changed)
+        self.content.currentIndexChanged.connect(self._settings_changed)
+        self.text_edit.textChanged.connect(self._settings_changed)
         self._update_enabled()
 
     def select_modem(self, name: str) -> None:
@@ -289,6 +333,45 @@ class TxTab(QWidget):
         for w in (self.fec, self.depth, self.repair):   # analog: no FEC, no packets
             w.setEnabled(not is_analog)
         self.quality_label.setText("Detail sent, % of DCT coeffs" if is_analog else "WebP quality")
+        kind = self.kind()
+        self.open_btn.setVisible(kind == "picture")
+        self.pic_settings.setVisible(kind == "picture")
+        self.file_btn.setVisible(kind == "file")
+        self.text_edit.setVisible(kind == "text")
+        self.preview.setVisible(kind != "text")
+
+    def kind(self) -> str:
+        """'picture', 'file' or 'text'."""
+        return self.content.currentData()
+
+    def _has_source(self) -> bool:
+        kind = self.kind()
+        if kind == "file":
+            return self.file_path is not None
+        if kind == "text":
+            return bool(self.text_edit.toPlainText().strip())
+        return bool(self.image_path)
+
+    def _choose_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "File to send", str(self.file_path or ""),
+                                              "Any file (*)")
+        if path:
+            self.load_file(Path(path))
+
+    def load_file(self, path: Path) -> None:
+        self.file_path = path
+        self.content.setCurrentIndex(self.content.findData("file"))
+        self._settings_changed()
+
+    def set_text(self, message: str) -> None:
+        self.content.setCurrentIndex(self.content.findData("text"))
+        self.text_edit.setPlainText(message)
+
+    def _file_source(self) -> tuple[bytes, str, bool]:
+        """(content, name, is text) of the file / text message to send."""
+        if self.kind() == "text":
+            return self.text_edit.toPlainText().encode("utf-8"), filedata.TEXT_NAME, True
+        return self.file_path.read_bytes(), self.file_path.name, False
 
     # --- picture and settings ---------------------------------------------------
     def _choose_image(self) -> None:
@@ -319,7 +402,7 @@ class TxTab(QWidget):
             self.modem_info.setText(f"{m.description}<br>No FEC, no packets: the quality setting is "
                                     "the % of the picture's detail sent (airtime grows with it)")
             self._mark_stale()
-            if self.image_path is not None:
+            if self._has_source():
                 self.preview_timer.start()
             return
         self.modem_info.setText(f"{m.description}<br>FEC by default: {pipeline.default_fec(p.modem)}"
@@ -329,7 +412,7 @@ class TxTab(QWidget):
                                 + (f"<br><i>{pipeline.modem_hint(p.modem)}</i>"
                                    if pipeline.modem_hint(p.modem) else ""))
         self._mark_stale()
-        if self.image_path is not None:
+        if self._has_source():
             self.preview_timer.start()
 
     def _encode_args(self):
@@ -343,6 +426,20 @@ class TxTab(QWidget):
         self.preview_id += 1
         job_id, (path, mode, size, quality, grid, grey) = self.preview_id, self._encode_args()
         modem = self.modem.currentData()
+        if self.kind() != "picture":
+            params, source = self.params(), self._file_source()
+
+            def encode():
+                data, name, text = source
+                layout, objects = filedata.encode(data, name, params, text, check_limit=False)
+                return job_id, layout, objects, _file_note(data, name, text, objects, params)
+
+            job = Job(encode)
+            job.done.connect(self._preview_done)
+            job.failed.connect(self._preview_failed)
+            self._preview_job = job
+            job.start()
+            return
 
         def encode():
             if analog.is_analog(modem):
@@ -372,16 +469,21 @@ class TxTab(QWidget):
         self.build_id += 1                         # a build still running is now outdated
         self.signal = None
         self.play_btn.setText("Build signal")
-        self.play_btn.setEnabled(self.image_path is not None and not self.player.active)
+        self.play_btn.setEnabled(self._has_source() and not self.player.active)
         self.more_btn.setEnabled(False)
         self.save_btn.setEnabled(False)
-        if self.image_path is not None:
+        if self._has_source():
             self.plan_info.setText("<i>Settings changed: press <b>Build signal</b> "
                                    "(nothing is rebuilt until then).</i>")
 
     def _show_preview(self) -> None:
         """The picture as the receiver will see it (decoded from what is sent)."""
         lay = self.layout_info
+        if filedata.is_file(lay):
+            self.preview.setPixmap(QPixmap())
+            self.preview.setText(self.analog_note.split("<br>")[0])
+            self.image_info.setText(self.analog_note)
+            return
         composed = image_codec.compose(lay, dict(enumerate(self.objects)))
         if composed is not None:
             buf = io.BytesIO()
@@ -406,7 +508,7 @@ class TxTab(QWidget):
     # --- building the signal (background) ------------------------------------------
     def build(self) -> None:
         """Encode the picture and build the signal in the background."""
-        if self.image_path is None:
+        if not self._has_source():
             return
         self.build_id += 1
         job_id, params = self.build_id, self.params()
@@ -414,6 +516,27 @@ class TxTab(QWidget):
         self.play_btn.setEnabled(False)
         self.play_btn.setText("Building...")
         self.plan_info.setText("encoding the picture and building the signal...")
+
+        if self.kind() != "picture":
+            source = self._file_source()
+
+            def build():
+                if analog.is_analog(params.modem):
+                    raise ValueError("the analog modems carry pictures only")
+                data, name, text = source
+                layout, objects = filedata.encode(data, name, params, text)   # size limit
+                timeline = []
+                sig = pipeline.transmit_objects(objects, layout, codec=packets.CODEC_FILE,
+                                                params=params, timeline=timeline)
+                return (job_id, params, sig, timeline, layout, objects,
+                        _file_note(data, name, text, objects, params))
+
+            job = Job(build)
+            job.done.connect(self._build_done)
+            job.failed.connect(self._build_failed)
+            self._job = job
+            job.start()
+            return
 
         def build():
             if analog.is_analog(params.modem):
@@ -443,6 +566,9 @@ class TxTab(QWidget):
         self.layout_info, self.objects, self.analog_note = layout, objects, note
         self._show_preview()
         self.signal, self.timeline, self.built_params = sig, timeline, params
+        is_file = filedata.is_file(layout)
+        self.built_codec = packets.CODEC_FILE if is_file else packets.CODEC_WEBP
+        note = "" if is_file else note          # a file has packets: the normal plan below
         self.play_btn.setText("Transmit")
         self.play_btn.setEnabled(not self.player.active)
         self.more_btn.setEnabled(not self.player.active and not note)   # no packets in analog
@@ -479,7 +605,8 @@ class TxTab(QWidget):
         parts = ("<br>parts: " + ", then ".join(f"{m} ({lbl}...)" for lbl, m in part_modems)
                  if len(part_modems) > 1 else "")
         self.plan_info.setText(
-            f"<b>Airtime {airtime:.1f} s</b> ({payload * 8 / airtime:.0f} bit/s of picture){parts}<br>"
+            f"<b>Airtime {airtime:.1f} s</b> ({payload * 8 / airtime:.0f} bit/s of "
+            f"{'content' if is_file else 'picture'}){parts}<br>"
             f"{params.label()}<br>"
             f"{n_seg} segment(s), {len(timeline)} blocks, {n_total} packets "
             f"({k_total} source + {n_total - k_total} repair), {params.packet_size} B each "
@@ -511,13 +638,14 @@ class TxTab(QWidget):
         if self.signal is None:
             return
         rnd, params = self.more_round + 1, self.built_params
-        objects, layout = list(self.objects), self.layout_info
+        objects, layout, codec = list(self.objects), self.layout_info, self.built_codec
         self.more_btn.setEnabled(False)
         self.plan_info.setText(self.plan_info.text().split("<br><i>Send more")[0]
                                + f"<br><i>Send more round {rnd}: building...</i>")
 
         def build():
-            return rnd, pipeline.transmit_objects(objects, layout, params=params, more=rnd)
+            return rnd, pipeline.transmit_objects(objects, layout, codec=codec, params=params,
+                                                  more=rnd)
 
         job = Job(build)
         job.done.connect(self._more_done)          # methods: run in the GUI thread
@@ -560,7 +688,7 @@ class TxTab(QWidget):
         self.time_label.setText(f"{min(pos, total) / fs:.1f} / {total / fs:.1f} s{repeat}")
         if not self.player.active:
             self.tick.stop()
-            self.play_btn.setEnabled(self.image_path is not None)
+            self.play_btn.setEnabled(self._has_source())
             self.more_btn.setEnabled(self.signal is not None)
             self.stop_btn.setEnabled(False)
 

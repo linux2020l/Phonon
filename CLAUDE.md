@@ -75,6 +75,8 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py -m pytest                                              # all tests
 & $py encode.py ../samples/test_card.png ../out/test.wav    # image -> WAV
 & $py decode.py ../out/test.wav ../out/test_rx.png          # WAV -> image, exit 0 = CRC OK
+& $py encode.py ../docs/DESIGN.md ../out/f.wav --file --modem air-16qam   # any file (or --text "msg")
+& $py decode.py ../out/f.wav ../out/received/               # a file / message: saved under its name
 & $py make_test_card.py                                      # regenerate samples/test_card.png
 & $py simulate.py ../out/test.wav ../out/test_fm.wav --channel fm --snr 8   # channel sim
 & $py sweep.py --trials 3                                    # BER / success vs SNR -> out/sweeps/sweep.png
@@ -119,7 +121,8 @@ compileSdk 37: do not upgrade without moving to AGP 9). Chaquopy's build needs P
 `bench_codec2.py`); Claude Code's auto mode blocks loading it, so the author runs that
 command with `!`.
 
-Library layout: `python/imgsound/` has one module per layer (`image_codec`, `fountain`,
+Library layout: `python/imgsound/` has one module per layer (`image_codec`, `filedata` (files and text
+messages: CODEC_FILE, LAYOUT_FILE; DESIGN 3.7), `fountain`,
 `packets`, `fec`, `sync`, `modem` (interface + `get_modem`), `modem_fsk`, `modem_ofdm`,
 `pipeline`, `header`, `ldpc`, `audio_io`, `stream` (streaming receiver: decodes while the audio arrives)), plus `channel` (simulator), `measure` (BER,
 packet loss, theory curves) `probe` (measures a real audio path) and `hwtest` (one-file hardware test). Hardware test

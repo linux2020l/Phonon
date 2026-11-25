@@ -1,0 +1,149 @@
+"""Files and text messages (imgsound.filedata, codec CODEC_FILE): the wrapped
+format, received-name safety, size limits, and the whole chain through the
+simulator, the streaming receiver and the receiver memory ("send more")."""
+
+import struct
+import zlib
+
+import numpy as np
+import pytest
+
+from imgsound import channel, filedata, header, packets, pipeline, stream
+from imgsound.image_codec import LAYOUT_FILE, Layout
+
+FS = 48000
+P = pipeline.ProtocolParams(modem="room-qpsk")
+
+
+def _send(objects, layout, params=P, **kw):
+    return pipeline.transmit_objects(objects, layout, codec=packets.CODEC_FILE, params=params, **kw)
+
+
+def test_wrapped_format_matches_an_independent_build():
+    """The byte layout of the DOCUMENTED format, rebuilt here with struct
+    (not with filedata's own code): what a port must produce."""
+    data = b"abc" * 100
+    w = filedata.wrap(data, "notes.txt", text=True)
+    body = zlib.compress(data, 9)
+    name = b"notes.txt"
+    expect = (bytes([1, 0b11]) + struct.pack(">II", len(data), zlib.crc32(data))
+              + bytes([len(name)]) + name + body)
+    assert w == expect
+    f = filedata.unwrap(w)
+    assert f.data == data and f.text and f.crc_ok and f.name == "notes.txt"
+
+
+def test_incompressible_content_is_sent_as_it_is():
+    data = np.random.default_rng(1).bytes(5000)
+    w = filedata.wrap(data, "photo.jpg")
+    assert w[1] & filedata.FLAG_ZLIB == 0 and w.endswith(data)
+    assert len(w) == len(data) + 11 + len("photo.jpg")
+
+
+def test_damage_is_detected_and_size_is_bounded():
+    data = b"hello world " * 1000
+    w = bytearray(filedata.wrap(data, "a.txt"))
+    w[-5] ^= 0xFF
+    try:
+        f = filedata.unwrap(bytes(w))
+        assert not f.crc_ok
+    except zlib.error:
+        pass                                 # broken deflate stream: also not accepted
+    # A prefix announcing less than the stream inflates to ("zip bomb"): never more
+    # than announced + 1 comes out.
+    bomb = zlib.compress(b"\0" * 10_000_000, 9)
+    w = struct.pack(">BBIIB", 1, 1, 100, 0, 1) + b"x" + bomb
+    f = filedata.unwrap(w)
+    assert len(f.data) <= 101 and not f.crc_ok
+
+
+@pytest.mark.parametrize("sent, kept", [
+    ("../../etc/passwd", "passwd"),
+    ("C:\\Windows\\system32\\evil.dll", "evil.dll"),
+    ("..", "received_file.bin"),
+    (".bashrc", "bashrc"),
+    ("con.txt", "received_con.txt"),
+    ("звіт за листопад.pdf", "звіт за листопад.pdf"),
+    ("a\x00b\x1b[31m.txt", "a_b_[31m.txt"),
+    ('what?<>|*".txt', "what______.txt"),
+    ("x" * 300 + ".zip", "x" * 116 + ".zip"),
+])
+def test_received_names_are_made_safe(sent, kept):
+    assert filedata.safe_name(sent) == kept
+
+
+def test_save_never_overwrites(tmp_path):
+    f = filedata.FileData("a.txt", b"1", False, True)
+    p1 = filedata.save(tmp_path, f)
+    p2 = filedata.save(tmp_path, filedata.FileData("a.txt", b"2", False, True))
+    assert p1.name == "a.txt" and p2.name == "a (1).txt"
+    assert p1.read_bytes() == b"1" and p2.read_bytes() == b"2"
+
+
+def test_size_limits_by_modem_speed():
+    assert filedata.limits("air-64qam") == (1_000_000, 10_000_000)
+    assert filedata.limits("air-qpsk") == (1_000_000, 10_000_000)
+    assert filedata.limits("acoustic-16qam") == (100_000, 1_000_000)
+    assert filedata.limits("fsk4") == (100_000, 1_000_000)
+    big = np.random.default_rng(2).bytes(1_100_000)
+    with pytest.raises(filedata.FileTooLarge):
+        filedata.encode(big, "big.bin", pipeline.ProtocolParams(modem="narrow-qpsk"))
+    lay, objs = filedata.encode(big, "big.bin", pipeline.ProtocolParams(modem="air-16qam"))
+    assert lay.mode == LAYOUT_FILE and lay.n_objects == len(objs) > 1
+
+
+def test_big_file_is_split_into_objects_of_limited_k():
+    p = pipeline.ProtocolParams(modem="air-16qam")
+    data = np.random.default_rng(3).bytes(700_000)
+    lay, objs = filedata.encode(data, "big.bin", p)
+    k = [packets.n_source(len(o), p.packet_size) for o in objs]
+    assert max(k) <= filedata.MAX_OBJECT_SYMBOLS and lay.width == len(objs)
+    assert filedata.decode(lay, dict(enumerate(objs))).data == data
+    assert filedata.decode(lay, {0: objs[0]}) is None          # not all there yet
+    assert filedata.peek(objs[0]) == ("big.bin", len(data), False)
+
+
+def test_header_carries_the_file_layout():
+    lay = Layout(LAYOUT_FILE, 37, 0, 1, 1)
+    h = header.Header("air-16qam", "ldpc23", 0, 4, 3, 0, 0x1234, lay)
+    assert header.decode(header.encode(h)) == h
+    assert lay.n_objects == 37 and lay.send_order() == list(range(37))
+
+
+def test_file_through_the_simulator_with_several_objects(monkeypatch):
+    """Several objects (the limit made small here so the test is fast), noise
+    and a clock error: the file arrives bit-exact under its cleaned name."""
+    monkeypatch.setattr(filedata, "MAX_OBJECT_SYMBOLS", 16)
+    data = np.random.default_rng(4).bytes(3000)
+    lay, objs = filedata.encode(data, "../secret/report.bin", P)
+    assert len(objs) > 1
+    x = _send(objs, lay)
+    y = channel.clock_offset(channel.add_noise(x, 25, FS, np.random.default_rng(5)), 30)
+    r = pipeline.receive(y)
+    assert r.ok and r.codec == packets.CODEC_FILE and filedata.is_file(r.layout)
+    f = filedata.decode(r.layout, r.objects)
+    assert f.data == data and f.crc_ok and f.name == "report.bin" and not f.text
+
+
+def test_text_message_live_and_completed_by_send_more():
+    """A text message heard half, then a "send more" round: the streaming
+    receiver completes it from both (RxMemory), as for pictures."""
+    rng = np.random.default_rng(7)      # varied text: compresses only ~2x (a long message)
+    msg = "".join(rng.choice(list("абвгґдеєжзиіїйклмнопрстуфхцчшщьюя ,.!0123456789"), 1500))
+    lay, objs = filedata.encode_text(msg, P)
+    assert P.n_blocks(sum(map(len, objs))) >= 4
+    first = _send(objs, lay)
+    more = _send(objs, lay, more=1, more_fraction=0.6)
+    half = np.concatenate([first[: len(first) // 2], np.zeros(FS)])
+    x = channel.add_noise(np.concatenate([np.zeros(FS), half, np.zeros(3 * FS), more,
+                                          np.zeros(FS)]), 25, FS, np.random.default_rng(6))
+    events = []
+    rx = stream.StreamReceiver(events=lambda kind, **d: events.append(kind))
+    for i in range(0, len(x), 4800):
+        rx.feed(x[i: i + 4800])
+    rx.flush()
+    assert len(rx.results) == 2 and not rx.results[0].ok and rx.results[1].ok
+    assert rx.results[1].earlier_packets > 0
+    f = filedata.decode(rx.results[1].layout, rx.results[1].objects)
+    assert f.text and f.message == msg and f.name == filedata.TEXT_NAME
+    assert "partial" not in events                       # no picture preview for files

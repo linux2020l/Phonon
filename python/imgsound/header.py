@@ -19,7 +19,8 @@ Header format (big-endian), 18 bytes:
     5       1     n_blocks      number of blocks in THIS segment
     6       2     first_block   index of this segment's first block in the transmission
     8       2     image_id      same as in every packet
-    10      1     layout_mode   image_codec.Layout.mode (0 raw, 1 image, 2 preview + image)
+    10      1     layout_mode   image_codec.Layout.mode (0 raw, 1 image, 2 preview + image,
+                                3 file: width = number of objects, height 0)
     11      2     width         picture width, pixels
     13      2     height        picture height, pixels
     15      1     grid          (cols << 4) | rows
@@ -140,7 +141,7 @@ def _decode_with(coded: bytes, erasures) -> Header | None:
     (version, modem_id, fec_id, rs_parity, depth, n_blocks, first_block, image_id,
      mode, width, height, grid) = _FIELDS.unpack(fields)
     if (version != VERSION or modem_id >= len(MODEM_IDS) or fec_id >= len(FEC_IDS)
-            or depth == 0 or rs_parity > 128 or mode > 2):
+            or depth == 0 or rs_parity > 128 or mode > 3):   # 3 = file (since 2026-11-25)
         return None
     layout = Layout(mode, width, height, max(1, grid >> 4), max(1, grid & 0xF))
     return Header(MODEM_IDS[modem_id], FEC_IDS[fec_id], rs_parity, depth, n_blocks,

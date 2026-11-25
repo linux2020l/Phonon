@@ -1,7 +1,12 @@
-"""Decode a WAV file back into an image.
+"""Decode a WAV file back into an image (or the file / text message it carries).
 
 Usage:
     python decode.py IN.wav|IN.m4a OUT_IMAGE [--no-erasures]
+
+If the transmission is a file or a text message (encode.py --file / --text),
+it is written under its own (cleaned) name into OUT_IMAGE's folder, or into
+OUT_IMAGE itself if that is an existing folder; never over an existing file.
+A text message is also printed. Received files are never opened or run.
 
 The input may be a WAV or a compressed phone recording (M4A, MP3, ...) at any
 sample rate (e.g. 44.1 kHz); it is converted to 48 kHz.
@@ -28,7 +33,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from imgsound import audio_io, image_codec, ldpc, packets, pipeline
+from imgsound import audio_io, filedata, image_codec, ldpc, packets, pipeline
 
 
 def main() -> int:
@@ -53,7 +58,8 @@ def main() -> int:
         return 2
 
     lay = r.layout
-    mode = {0: "raw", 1: "tiles" if lay.n_tiles > 1 else "whole", 2: "hybrid"}[lay.mode]
+    mode = {0: "raw", 1: "tiles" if lay.n_tiles > 1 else "whole", 2: "hybrid",
+            3: "file"}[lay.mode]
     codec = packets.CODEC_NAMES.get(r.codec, f"unknown({r.codec})")
     print(f"Sync:     {r.syncs_found} preambles found, {r.headers_ok} headers decoded; "
           f"freq offset {r.freq_offset_hz:+.1f} Hz, "
@@ -61,13 +67,18 @@ def main() -> int:
     fec_name = (ldpc.rate_name(ldpc.CODES[r.fec]) if r.fec in ldpc.CODES
                 else f"RS(255,{255 - r.rs_parity})" if r.rs_parity else "no FEC")
     print(f"Mode:     {r.modem}, {fec_name}, D={r.interleave_depth} (from headers)")
-    print(f"Image:    ID {r.image_id:04x}, {codec}, {lay.width}x{lay.height}, mode {mode}, "
-          f"grid {lay.cols}x{lay.rows}")
+    if filedata.is_file(lay):
+        print(f"Content:  ID {r.image_id:04x}, {codec}, {lay.n_objects} object(s)")
+    else:
+        print(f"Image:    ID {r.image_id:04x}, {codec}, {lay.width}x{lay.height}, mode {mode}, "
+              f"grid {lay.cols}x{lay.rows}")
     print(f"FEC:      {r.codewords_total - r.codewords_failed}/{r.codewords_total} codewords OK, "
           f"{r.bytes_corrected} bytes corrected")
     print(f"Objects:  {r.objects_complete}/{len(r.objects)} complete "
           f"({r.symbols_received} symbols received, {r.k} needed in total)")
 
+    if filedata.is_file(lay):
+        return save_file(r, args.out_image)
     args.out_image.parent.mkdir(parents=True, exist_ok=True)
     if lay.mode == image_codec.LAYOUT_RAW:
         if not r.ok:
@@ -95,6 +106,22 @@ def main() -> int:
     print(f"RESULT:   PARTIAL, written {args.out_image}: {what}"
           f"{pic.coverage:.0%} of the picture in full detail")
     return 1
+
+
+def save_file(r, out: Path) -> int:
+    f = filedata.decode(r.layout, r.objects)
+    if f is None:
+        info = filedata.peek(r.objects.get(0) or b"")
+        print("RESULT:   INCOMPLETE file" + (f" ({info[0]}, {filedata.describe_size(info[1])})"
+                                             if info else "") + ", nothing written")
+        return 1
+    if f.text:
+        print("Message:  " + f.message)
+    folder = out if out.is_dir() else out.parent
+    path = filedata.save(folder, f)
+    state = "OK" if f.crc_ok else "CRC MISMATCH (damaged)"
+    print(f"RESULT:   {state}, {f.name}, {filedata.describe_size(len(f.data))}, written {path}")
+    return 0 if f.crc_ok else 1
 
 
 if __name__ == "__main__":

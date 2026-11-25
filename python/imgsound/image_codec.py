@@ -39,6 +39,7 @@ PREVIEW_SCALE = 4              # preview = 1/4 of width and height
 PREVIEW_QUALITY = 20
 
 LAYOUT_RAW, LAYOUT_IMAGE, LAYOUT_PREVIEW = 0, 1, 2
+LAYOUT_FILE = 3      # a file (filedata.py): width = number of objects, not a picture
 MODES = ("whole", "tiles", "hybrid")
 
 
@@ -63,6 +64,8 @@ class Layout:
     def n_objects(self) -> int:
         if self.mode == LAYOUT_RAW:
             return 1
+        if self.mode == LAYOUT_FILE:
+            return max(1, self.width)
         return self.n_tiles + (1 if self.mode == LAYOUT_PREVIEW else 0)
 
     def tile_boxes(self) -> list[tuple[int, int, int, int]]:
@@ -75,7 +78,9 @@ class Layout:
     def send_order(self) -> list[int]:
         """Object numbers in the order they are sent (one after another, see
         pipeline.schedule): the preview, then tiles by the distance of their
-        centre from the picture's centre (ties: row-major)."""
+        centre from the picture's centre (ties: row-major). A file: in order."""
+        if self.mode == LAYOUT_FILE:
+            return list(range(self.n_objects))
         cx, cy = self.width / 2, self.height / 2
         dist = [((l + r) / 2 - cx) ** 2 + ((t + b) / 2 - cy) ** 2
                 for l, t, r, b in self.tile_boxes()]
@@ -256,7 +261,7 @@ def compose(layout: Layout, objects: dict[int, bytes | None],
     shown; below them the preview if there is one, else the decoder's
     prediction, dimmed (decode_partial).
     """
-    if layout.mode == LAYOUT_RAW:
+    if layout.mode in (LAYOUT_RAW, LAYOUT_FILE):
         return None
     canvas = Image.new("RGB", (layout.width, layout.height), (128, 128, 128))
     has_preview = False

@@ -8,7 +8,7 @@ Packet format (all integers big-endian), total size = packet_size bytes:
 
     offset  size  field
     0       1     version       packet format version, currently 4
-    1       1     codec         image codec ID (1 = WebP)
+    1       1     codec         content codec ID (1 = WebP picture, 2 = file: imgsound.filedata)
     2       2     image_id      identifies the transmission (all its objects)
     4       1     obj           object number (meaning: see image_codec.Layout)
     5       3     obj_len       length of this object in bytes
@@ -31,7 +31,8 @@ from dataclasses import dataclass
 
 VERSION = 4
 CODEC_WEBP = 1
-CODEC_NAMES = {CODEC_WEBP: "webp"}
+CODEC_FILE = 2        # a file or text message (filedata.py), since 2026-11-25
+CODEC_NAMES = {CODEC_WEBP: "webp", CODEC_FILE: "file"}
 
 _HEADER = struct.Struct(">BBHB3sH")  # version, codec, image_id, obj, obj_len (24 bit), esi
 HEADER_SIZE = _HEADER.size           # 10

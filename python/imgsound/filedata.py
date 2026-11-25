@@ -1,0 +1,223 @@
+"""Files and text messages over the same protocol as pictures (codec CODEC_FILE).
+
+The protocol below this layer only moves objects (byte strings) with fountain
+codes; a picture is one WebP object or several tiles. A file is the same:
+
+1. The file is WRAPPED: a small prefix (name, size, CRC-32 of the content, flags)
+   followed by the content, zlib-compressed when that makes it smaller (photos,
+   ZIP, PDF are already compressed and stay as they are).
+2. The wrapped bytes are cut into objects of at most MAX_OBJECT_SYMBOLS fountain
+   symbols each. Why not one object: decoding the fountain code costs O(K^3);
+   K = 2048 takes ~0.2 s on a PC, a 10 MB file in one object (~64 000 symbols)
+   would take hours, and the symbol ID (esi) is only 16 bits anyway.
+3. The segment header says "file" (Layout mode LAYOUT_FILE, width = number of
+   objects), so a receiver knows before any packet arrives.
+
+Wrapped format (version 1, integers big-endian):
+
+    offset  size  field
+    0       1     version       1
+    1       1     flags         bit 0: content is zlib-compressed
+                                bit 1: a text message (UTF-8), shown, not only saved
+    2       4     size          content size in bytes, before compression
+    6       4     crc32         CRC-32 of the content, before compression
+    10      1     name_len      N, UTF-8 bytes of the name (<= MAX_NAME_BYTES)
+    11      N     name          file name only, no directories (the receiver
+                                cleans it again: never trust what came over the air)
+    11+N    ...   content
+
+Objects: the wrapped bytes cut into n nearly equal pieces, object i = piece i.
+
+Receiver safety: a received file is never opened or run automatically, its name
+is cleaned (safe_name) and an existing file is never overwritten (save).
+No encryption: not allowed on amateur bands; compression is fine.
+"""
+
+from __future__ import annotations
+
+import re
+import struct
+import unicodedata
+import zlib
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import packets
+from .image_codec import LAYOUT_FILE, Layout
+
+VERSION = 1
+FLAG_ZLIB = 1
+FLAG_TEXT = 2
+MAX_NAME_BYTES = 200
+MAX_OBJECT_SYMBOLS = 2048          # fountain symbols per object (see 2. above)
+MAX_OBJECTS = 255                  # object number is 8 bits in every packet
+TEXT_NAME = "message.txt"
+_PREFIX = struct.Struct(">BBIIB")  # version, flags, size, crc32, name_len
+
+# Size limits by modem speed (the author's choice, 2026-11-25): bytes ON AIR
+# (after compression). Fast modems: warn above 1 MB, refuse above 10 MB; slower
+# ones: warn above 100 kB, refuse above 1 MB. "Fast" = wide-qpsk / air-qpsk and
+# up: net >= FAST_KBPS with headers, segments and fountain repair counted
+# (air-qpsk 7.8, wide-16qam 19.4, air-64qam 29.6; acoustic-16qam 5.2 is slow).
+FAST_KBPS = 7.0
+LIMITS_FAST = (1_000_000, 10_000_000)
+LIMITS_SLOW = (100_000, 1_000_000)
+
+
+class FileTooLarge(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class FileData:
+    name: str          # cleaned (safe_name)
+    data: bytes        # the content
+    text: bool         # a text message
+    crc_ok: bool       # content matches the CRC-32 the sender computed
+
+    @property
+    def message(self) -> str:
+        return self.data.decode("utf-8", errors="replace")
+
+
+def net_kbps(modem: str) -> float:
+    """Net payload rate of a modem with its default settings, kbit/s."""
+    from . import pipeline
+    n = 64_000
+    return 8 * n / pipeline.ProtocolParams(modem=modem).airtime_s(n) / 1000
+
+
+def limits(modem: str) -> tuple[int, int]:
+    """(warn above, refuse above) bytes on air for this modem."""
+    return LIMITS_FAST if net_kbps(modem) >= FAST_KBPS else LIMITS_SLOW
+
+
+def wrap(data: bytes, name: str, text: bool = False) -> bytes:
+    """Content -> the wrapped bytes (prefix + content, compressed if smaller)."""
+    flags = FLAG_TEXT if text else 0
+    body = data
+    packed = zlib.compress(data, 9)
+    if len(packed) < len(data):
+        flags |= FLAG_ZLIB
+        body = packed
+    raw_name = safe_name(name).encode("utf-8")[:MAX_NAME_BYTES]
+    raw_name = raw_name.decode("utf-8", errors="ignore").encode("utf-8")   # no cut character
+    return (_PREFIX.pack(VERSION, flags, len(data), zlib.crc32(data), len(raw_name))
+            + raw_name + body)
+
+
+def unwrap(wrapped: bytes) -> FileData:
+    """Wrapped bytes -> FileData. Raises ValueError if they are not a file."""
+    if len(wrapped) < _PREFIX.size:
+        raise ValueError("too short for a file")
+    version, flags, size, crc, n = _PREFIX.unpack_from(wrapped)
+    if version != VERSION:
+        raise ValueError(f"file format version {version} (this receiver knows {VERSION})")
+    start = _PREFIX.size + n
+    name = safe_name(wrapped[_PREFIX.size:start].decode("utf-8", errors="replace"))
+    body = wrapped[start:]
+    if flags & FLAG_ZLIB:
+        d = zlib.decompressobj()
+        body = d.decompress(body, size + 1)      # never more than announced (+1 to notice)
+    return FileData(name, body, bool(flags & FLAG_TEXT),
+                    len(body) == size and zlib.crc32(body) == crc)
+
+
+def peek(first_object: bytes) -> tuple[str, int, bool] | None:
+    """(name, size, text) from object 0 alone, before the whole file is there."""
+    try:
+        version, flags, size, _, n = _PREFIX.unpack_from(first_object)
+    except struct.error:
+        return None
+    if version != VERSION or len(first_object) < _PREFIX.size + n:
+        return None
+    name = first_object[_PREFIX.size:_PREFIX.size + n].decode("utf-8", errors="replace")
+    return safe_name(name), size, bool(flags & FLAG_TEXT)
+
+
+def split(wrapped: bytes, symbol_size: int) -> list[bytes]:
+    """Wrapped bytes -> objects of at most MAX_OBJECT_SYMBOLS symbols, nearly equal."""
+    per = MAX_OBJECT_SYMBOLS * symbol_size
+    n = max(1, -(-len(wrapped) // per))
+    if n > MAX_OBJECTS:
+        raise FileTooLarge(f"{len(wrapped)} bytes need {n} objects (at most {MAX_OBJECTS})")
+    step = -(-len(wrapped) // n)
+    return [wrapped[i:i + step] for i in range(0, len(wrapped), step)] or [b""]
+
+
+def encode(data: bytes, name: str, params, text: bool = False,
+           check_limit: bool = True) -> tuple[Layout, list[bytes]]:
+    """A file (or a text message) -> (Layout, objects) for pipeline.transmit_objects
+    with codec=packets.CODEC_FILE. params: pipeline.ProtocolParams (symbol size,
+    and the modem for the size limit)."""
+    wrapped = wrap(data, name, text)
+    if check_limit:
+        _, hard = limits(params.modem)
+        if len(wrapped) > hard:
+            raise FileTooLarge(f"{len(wrapped) / 1e6:.2f} MB on air; {params.modem} allows "
+                               f"{hard / 1e6:g} MB (faster modems: up to "
+                               f"{LIMITS_FAST[1] / 1e6:g} MB)")
+    objects = split(wrapped, params.symbol_size)
+    return Layout(LAYOUT_FILE, len(objects), 0, 1, 1), objects
+
+
+def encode_text(message: str, params) -> tuple[Layout, list[bytes]]:
+    return encode(message.encode("utf-8"), TEXT_NAME, params, text=True)
+
+
+def decode(layout: Layout, objects: dict) -> FileData | None:
+    """Received objects -> FileData, or None while any object is missing."""
+    parts = [objects.get(i) for i in range(layout.n_objects)]
+    if any(p is None for p in parts):
+        return None
+    return unwrap(b"".join(parts))
+
+
+def is_file(layout: Layout | None) -> bool:
+    return layout is not None and layout.mode == LAYOUT_FILE
+
+
+# --- receiver side: names and saving ------------------------------------------------
+
+_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
+             *(f"LPT{i}" for i in range(1, 10))}
+
+
+def safe_name(name: str) -> str:
+    """A name that is safe to create in a folder on Windows, Linux and Android:
+    the last path component only, no control or reserved characters, no leading
+    dots (hidden / '..'), not a reserved Windows device name, at most 120
+    characters. Unicode letters (Cyrillic etc.) are kept."""
+    name = unicodedata.normalize("NFC", name)
+    name = re.split(r"[\\/]", name)[-1]
+    name = "".join("_" if (unicodedata.category(c).startswith("C") or c in '<>:"|?*') else c
+                   for c in name)
+    name = name.strip(" .")
+    stem = name.split(".")[0].upper()
+    if not name or stem in _RESERVED:
+        name = "received_" + (name or "file.bin")
+    if len(name) > 120:
+        stem, dot, ext = name.rpartition(".")
+        name = (stem[: 120 - len(ext) - 1] + "." + ext) if dot and len(ext) <= 10 else name[:120]
+    return name
+
+
+def save(folder: Path, f: FileData) -> Path:
+    """Write the file into folder under its (clean) name; never overwrites:
+    'name (1).ext', 'name (2).ext', ... Returns the path written."""
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / safe_name(f.name)
+    stem, ext = path.stem, path.suffix
+    i = 1
+    while path.exists():
+        path = folder / f"{stem} ({i}){ext}"
+        i += 1
+    path.write_bytes(f.data)
+    return path
+
+
+def describe_size(n: int) -> str:
+    return f"{n} B" if n < 1000 else f"{n / 1000:.1f} kB" if n < 1_000_000 else f"{n / 1e6:.2f} MB"
+
+
+CODEC = packets.CODEC_FILE

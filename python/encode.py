@@ -1,9 +1,11 @@
-"""Encode an image into a WAV file.
+"""Encode an image, any file or a text message into a WAV file.
 
 Usage:
     python encode.py IMAGE OUT.wav [--modem fsk4] [--mode whole|tiles|hybrid]
                      [--fec ldpc|rs] [--quality 50] [--grey] [--width 320] [--height 240]
                      [--rs-parity 32] [--depth N] [--repair 10] [--fm-comp]
+    python encode.py ANY_FILE OUT.wav --file [--modem ...]        # the file as it is
+    python encode.py "message text" OUT.wav --text [--modem ...]  # a text message
 
 Modems: fsk4 (robust, 500 bit/s) or <profile>-<bpsk|qpsk|16qam> with profile
 narrow (FM/SSB radio), acoustic (speaker -> mic), wide (audio cable), room
@@ -13,6 +15,8 @@ Examples:
     python encode.py ../samples/test_card.png ../out/test_card.wav
     python encode.py ../samples/test_card.png ../out/fast.wav --modem narrow-qpsk
     python encode.py ../samples/test_card.png ../out/loop.wav --repair 100   # broadcast
+    python encode.py ../docs/DESIGN.md ../out/design.wav --file --modem air-16qam
+    python encode.py "Test, test" ../out/msg.wav --text --modem narrow-qpsk
 
 decode.py needs none of these settings: every segment header announces them.
 """
@@ -22,7 +26,7 @@ import dataclasses
 import sys
 from pathlib import Path
 
-from imgsound import audio_io, image_codec, ldpc, packets, pipeline
+from imgsound import audio_io, filedata, image_codec, ldpc, packets, pipeline
 from imgsound.modem import MODEMS
 
 
@@ -55,8 +59,9 @@ def protocol_params(args) -> pipeline.ProtocolParams:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Image -> WAV (Image Over Sound)")
-    ap.add_argument("image", type=Path, help="input image (jpg, png, webp, ...)")
+    ap = argparse.ArgumentParser(description="Image / file / text -> WAV (Image Over Sound)")
+    ap.add_argument("image", help="input image (jpg, png, webp, ...); with --file any file; "
+                                  "with --text the message itself")
     ap.add_argument("out_wav", type=Path, help="output WAV file")
     ap.add_argument("--quality", type=int, default=image_codec.DEFAULT_QUALITY,
                     help="WebP quality 0..100 (default %(default)s)")
@@ -80,11 +85,17 @@ def main() -> int:
                          "channel silent (acoustic tests from a laptop: one speaker only)")
     ap.add_argument("--grid", default=None,
                     help="tiles as COLSxROWS, e.g. 2x2 (default: 2x2 for tiles, 1x1 for hybrid)")
+    what = ap.add_mutually_exclusive_group()
+    what.add_argument("--file", action="store_true",
+                      help="send IMAGE as a file, byte for byte (any type; zlib if it helps)")
+    what.add_argument("--text", action="store_true", help="IMAGE is a text message to send")
     args = ap.parse_args()
 
     params = dataclasses.replace(protocol_params(args), fm_emphasis_comp=args.fm_comp)
+    if args.file or args.text:
+        return send_file(args, params)
     grid = tuple(int(v) for v in args.grid.lower().split("x")) if args.grid else None
-    layout, objects = image_codec.encode_layers(args.image, args.mode,
+    layout, objects = image_codec.encode_layers(Path(args.image), args.mode,
                                                 (args.width, args.height), args.quality, grid,
                                                 grey=args.grey)
     signal = pipeline.transmit_objects(objects, layout, params=params)
@@ -107,6 +118,34 @@ def main() -> int:
     print(f"Modem:    {params.m.description}, {params.m.bit_rate:.0f} bit/s raw")
     print(f"Airtime:  {len(signal) / params.sample_rate:.1f} s "
           f"(preamble + header every ~{pipeline.SYNC_INTERVAL_S:.0f} s)")
+    print(f"Written:  {args.out_wav}")
+    return 0
+
+
+def send_file(args, params) -> int:
+    if args.text:
+        data, name = args.image.encode("utf-8"), filedata.TEXT_NAME
+    else:
+        path = Path(args.image)
+        data, name = path.read_bytes(), path.name
+    try:
+        layout, objects = filedata.encode(data, name, params, text=args.text)
+    except filedata.FileTooLarge as e:
+        print(f"ERROR: {e}")
+        return 2
+    warn, _ = filedata.limits(params.modem)
+    on_air = sum(len(o) for o in objects)
+    signal = pipeline.transmit_objects(objects, layout, codec=packets.CODEC_FILE, params=params)
+    args.out_wav.parent.mkdir(parents=True, exist_ok=True)
+    audio_io.write_wav(args.out_wav, signal, params.sample_rate, args.speaker)
+    kind = "Text" if args.text else "File"
+    print(f"{kind}:     {name}, {filedata.describe_size(len(data))}, "
+          f"on air {filedata.describe_size(on_air)} (with its name"
+          f"{', zlib' if on_air < len(data) else ''}), {len(objects)} object(s)")
+    if on_air > warn:
+        print(f"WARNING:  more than {filedata.describe_size(warn)} for {params.modem}")
+    print(f"FEC:      {params.label()}")
+    print(f"Airtime:  {len(signal) / params.sample_rate:.1f} s")
     print(f"Written:  {args.out_wav}")
     return 0
 
