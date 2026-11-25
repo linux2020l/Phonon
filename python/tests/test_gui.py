@@ -22,6 +22,8 @@ def app():
 
 
 def _wait_for_signal(app, tab, seconds=60):
+    """Press "Build signal" and wait for the background build."""
+    tab.build()
     end = time.time() + seconds
     while tab.signal is None and time.time() < end:
         app.processEvents()
@@ -33,7 +35,6 @@ def test_transmit_tab_builds_the_test_card(app):
     from imgsound_gui.tx_tab import TxTab
     tab = TxTab()
     tab.select_modem("room-16qam")
-    tab.rebuild_timer.setInterval(0)
     _wait_for_signal(app, tab)
     p = tab.built_params
     assert p.modem == "room-16qam" and p.fec == "ldpc23"            # auto FEC by modem
@@ -41,6 +42,30 @@ def test_transmit_tab_builds_the_test_card(app):
                - pipeline.airtime_objects(tab.objects, tab.layout_info, p)) < 0.05
     rows = tab.packet_map._rows
     assert len(rows) == 1 and rows[0][3] == sum(len(b.packets) for b in tab.timeline)
+
+
+def test_settings_change_waits_for_build(app):
+    """Changing a setting does not rebuild: the signal is outdated and the main
+    button asks for "Build signal"; pressing it builds, then it transmits."""
+    from imgsound_gui.tx_tab import TxTab
+    tab = TxTab()
+    assert tab.signal is None and tab.play_btn.text() == "Build signal"
+    _wait_for_signal(app, tab)
+    assert tab.play_btn.text() == "Transmit"
+    tab.quality.setValue(37)
+    tab.quality.setValue(38)
+    end = time.time() + 1.0
+    while time.time() < end:
+        app.processEvents()
+        time.sleep(0.02)
+    assert tab.signal is None and tab.play_btn.text() == "Build signal"
+    assert not tab.more_btn.isEnabled() and not tab.save_btn.isEnabled()
+    tab._play()                                    # first press builds
+    end = time.time() + 60
+    while tab.signal is None and time.time() < end:
+        app.processEvents()
+        time.sleep(0.02)
+    assert tab.signal is not None and tab.play_btn.text() == "Transmit"
 
 
 def test_modems_listed_fastest_first(app):
@@ -54,7 +79,6 @@ def test_modems_listed_fastest_first(app):
 def test_tiles_give_one_row_per_tile(app):
     from imgsound_gui.tx_tab import TxTab
     tab = TxTab()
-    tab.rebuild_timer.setInterval(0)
     tab.mode.setCurrentText("tiles")       # default grid 2 x 2
     tab.signal = None
     _wait_for_signal(app, tab)
@@ -67,7 +91,6 @@ def test_receive_tab_decodes_a_recording(app, tmp_path):
     from imgsound_gui.rx_tab import RxTab
     from imgsound_gui.tx_tab import TxTab
     tx = TxTab()
-    tx.rebuild_timer.setInterval(0)
     tx.mode.setCurrentText("tiles")
     tx.signal = None
     _wait_for_signal(app, tx)
@@ -97,7 +120,6 @@ def test_receive_tab_listens_live(app, tmp_path, monkeypatch):
     from imgsound_gui.tx_tab import TxTab
     monkeypatch.setattr(rx_tab, "LIVE_DIR", tmp_path)
     tx = TxTab()
-    tx.rebuild_timer.setInterval(0)
     tx.select_modem("room-qpsk")
     tx.signal = None
     _wait_for_signal(app, tx)
@@ -152,7 +174,6 @@ def test_send_more_and_beacon_then_receive_from_memory(app, tmp_path):
     tx = TxTab()
     tx.player = _FakePlayer()
     tx.select_modem("room-qpsk")
-    tx.rebuild_timer.setInterval(0)
     tx.signal = None
     _wait_for_signal(app, tx)
     tx.beacon.setChecked(True)

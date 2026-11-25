@@ -1,11 +1,12 @@
 """The "Transmit" tab: picture -> every protocol setting -> signal -> sound card / WAV.
 
-Flow: any change of the picture or a setting re-encodes the picture (fast) and,
-after a short pause (DEBOUNCE_MS, so dragging a slider does not start dozens of
-builds), builds the whole signal in a background thread (workers.Job). The
-result - the signal plus its block timeline (pipeline.BlockOnAir) - gives the
-exact airtime and the packet map, and is what "Transmit" plays and "Save WAV"
-writes. While playing, a timer reads the player's sample position and colours
+Flow: a change of the picture or a setting only marks the signal as outdated;
+the main button then reads "Build signal" (rebuilding on every change made
+typing a number rebuild for every digit; 2026-11-25). Pressing it encodes the
+picture and builds the whole signal in a background thread (workers.Job); the
+button then reads "Transmit". The result - the signal plus its block timeline
+(pipeline.BlockOnAir) - gives the exact airtime and the packet map, and is what
+"Transmit" plays and "Save WAV" writes. While playing, a timer reads the player's sample position and colours
 the packets that are sent / on air.
 """
 
@@ -29,7 +30,6 @@ from .audio import Player, output_devices
 from .packet_map import PacketMap
 from .workers import Job
 
-DEBOUNCE_MS = 300
 PREVIEW_W, PREVIEW_H = 320, 240
 TICK_MS = 50
 SAMPLE_CARD = Path(__file__).resolve().parents[2] / "samples" / "test_card.png"
@@ -79,8 +79,6 @@ class TxTab(QWidget):
         self.playing_signal, self.playing_timeline = None, []
 
         self._build_ui()
-        self.rebuild_timer = QTimer(self, singleShot=True, interval=DEBOUNCE_MS)
-        self.rebuild_timer.timeout.connect(self._start_build)
         self.tick = QTimer(self, interval=TICK_MS)
         self.tick.timeout.connect(self._on_tick)
         if SAMPLE_CARD.exists():
@@ -179,7 +177,10 @@ class TxTab(QWidget):
         lvl = QHBoxLayout()
         lvl.addWidget(self.level)
         lvl.addWidget(self.level_label)
-        self.play_btn = QPushButton("Transmit")
+        # One button: "Build signal" while the settings changed since the last
+        # build (nothing is rebuilt on every change: typing a number would
+        # rebuild for every digit), "Transmit" once the signal is built.
+        self.play_btn = QPushButton("Build signal")
         self.stop_btn = QPushButton("Stop", enabled=False)
         self.save_btn = QPushButton("Save WAV...")
         # Send more: new repair packets of the same picture (never sent before);
@@ -308,21 +309,19 @@ class TxTab(QWidget):
                                 + f", repair {pipeline.default_repair(p.modem):.0%}"
                                 + (f"<br><i>{pipeline.modem_hint(p.modem)}</i>"
                                    if pipeline.modem_hint(p.modem) else ""))
-        if self.image_path is None:
-            return
-        mode = self.mode.currentText()
-        grid = (self.cols.value(), self.rows.value()) if mode != "whole" else None
-        try:
-            self.layout_info, self.objects = image_codec.encode_layers(
-                self.image_path, mode, (self.width_.value(), self.height_.value()),
-                self.quality.value(), grid, grey=self.grey.isChecked())
-        except Exception as e:
-            self.image_info.setText(f"<b>Cannot encode:</b> {e}")
-            return
-        self._show_preview()
-        self.signal = None                         # stale until the new build arrives
-        self.plan_info.setText("building the signal...")
-        self.rebuild_timer.start()                 # (re)starts the debounce pause
+        self._mark_stale()
+
+    def _mark_stale(self) -> None:
+        """Settings changed: the built signal no longer matches them."""
+        self.build_id += 1                         # a build still running is now outdated
+        self.signal = None
+        self.play_btn.setText("Build signal")
+        self.play_btn.setEnabled(self.image_path is not None and not self.player.active)
+        self.more_btn.setEnabled(False)
+        self.save_btn.setEnabled(False)
+        if self.image_path is not None:
+            self.plan_info.setText("<i>Settings changed: press <b>Build signal</b> "
+                                   "(nothing is rebuilt until then).</i>")
 
     def _show_preview(self) -> None:
         """The picture as the receiver will see it (decoded from what is sent)."""
@@ -348,27 +347,48 @@ class TxTab(QWidget):
                                 f"{sum(map(len, self.objects))} bytes ({sizes})")
 
     # --- building the signal (background) ------------------------------------------
-    def _start_build(self) -> None:
+    def build(self) -> None:
+        """Encode the picture and build the signal in the background."""
+        if self.image_path is None:
+            return
         self.build_id += 1
         job_id, params = self.build_id, self.params()
-        objects, layout = list(self.objects), self.layout_info
+        mode = self.mode.currentText()
+        grid = (self.cols.value(), self.rows.value()) if mode != "whole" else None
+        path, size = self.image_path, (self.width_.value(), self.height_.value())
+        quality, grey = self.quality.value(), self.grey.isChecked()
+        self.play_btn.setEnabled(False)
+        self.play_btn.setText("Building...")
+        self.plan_info.setText("encoding the picture and building the signal...")
 
         def build():
+            layout, objects = image_codec.encode_layers(path, mode, size, quality, grid, grey=grey)
             timeline = []
             sig = pipeline.transmit_objects(objects, layout, params=params, timeline=timeline)
-            return job_id, params, sig, timeline
+            return job_id, params, sig, timeline, layout, objects
 
         job = Job(build)
         job.done.connect(self._build_done)
-        job.failed.connect(lambda msg: self.plan_info.setText(f"<b>Error:</b> {msg}"))
+        job.failed.connect(self._build_failed)
         self._job = job          # keep a reference, or Python may delete it mid-way
         job.start()
 
+    def _build_failed(self, msg: str) -> None:
+        self.plan_info.setText(f"<b>Cannot build:</b> {msg}")
+        self.play_btn.setText("Build signal")
+        self.play_btn.setEnabled(True)
+
     def _build_done(self, result) -> None:
-        job_id, params, sig, timeline = result
+        job_id, params, sig, timeline, layout, objects = result
         if job_id != self.build_id:
-            return               # settings changed meanwhile: a newer build is coming
+            return               # settings changed meanwhile: this build is outdated
+        self.layout_info, self.objects = layout, objects
+        self._show_preview()
         self.signal, self.timeline, self.built_params = sig, timeline, params
+        self.play_btn.setText("Transmit")
+        self.play_btn.setEnabled(not self.player.active)
+        self.more_btn.setEnabled(not self.player.active)
+        self.save_btn.setEnabled(True)
         self.more_round = 0
         fs = params.sample_rate
         # Rows of the packet map: K and the number sent, per object
@@ -405,8 +425,7 @@ class TxTab(QWidget):
     # --- playback ------------------------------------------------------------------
     def _play(self) -> None:
         if self.signal is None:
-            QMessageBox.information(self, "Transmit", "The signal is still being built; "
-                                    "try again in a moment.")
+            self.build()                           # first press: build; the next one transmits
             return
         self._start_playing(self.signal, self.timeline, self.beacon.isChecked())
 
@@ -473,8 +492,8 @@ class TxTab(QWidget):
         self.time_label.setText(f"{min(pos, total) / fs:.1f} / {total / fs:.1f} s{repeat}")
         if not self.player.active:
             self.tick.stop()
-            self.play_btn.setEnabled(True)
-            self.more_btn.setEnabled(True)
+            self.play_btn.setEnabled(self.image_path is not None)
+            self.more_btn.setEnabled(self.signal is not None)
             self.stop_btn.setEnabled(False)
 
     def _save(self) -> None:

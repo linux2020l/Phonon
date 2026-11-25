@@ -84,7 +84,8 @@ class TxState {
     var preview by mutableStateOf<Bitmap?>(null)
     var plan by mutableStateOf("")
     var building by mutableStateOf(false)
-    var ready by mutableStateOf(false)          // the signal for the current settings is built
+    var ready by mutableStateOf(false)          // a signal is built (for builtKey's settings)
+    var builtKey by mutableStateOf<List<Any?>>(emptyList())   // settings of the built signal
     var mapRows by mutableStateOf(listOf<MapRow>())
     var blocks by mutableStateOf(listOf<TxBlock>())
     var airtime by mutableStateOf(0.0)
@@ -117,48 +118,12 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
             s.imageName = "test_card.png"
         }
     }
-    // Re-encode and rebuild when anything changes. LaunchedEffect restarts
-    // (cancelling the running one) when a key changes; the delay makes a
-    // burst of changes cost one build.
-    LaunchedEffect(s.image, s.mode, s.cols, s.rows, s.sizeIdx, s.quality.toInt(), s.grey, s.modem,
-        s.fec, s.rsParity, s.depth, s.repair.toInt(), s.fmComp) {
-        val img = s.image ?: return@LaunchedEffect
-        s.ready = false
-        s.building = true
-        delay(300)
-        try {
-            val (w, h) = SIZE_PRESETS[s.sizeIdx]
-            val info = JSONObject(withContext(Dispatchers.Default) {
-                Py.str("encode_picture", img, s.mode, s.cols, s.rows, w, h, s.quality.toInt(),
-                    s.grey)
-            })
-            val png = Base64.decode(info.getString("preview"), Base64.DEFAULT)
-            s.preview = BitmapFactory.decodeByteArray(png, 0, png.size)
-            val orig = info.getJSONArray("orig")
-            val sent = info.getJSONArray("sent")
-            val parts = info.getJSONArray("parts")
-            s.pictureInfo = "${s.imageName}: original ${orig[0]}x${orig[1]} → sent " +
-                "${sent[0]}x${sent[1]} px, ${info.getInt("bytes")} bytes" +
-                (if (parts.length() > 1) " in ${parts.length()} parts" else "")
-            val plan = JSONObject(withContext(Dispatchers.Default) {
-                Py.str("build", s.modem, s.fec, s.rsParity, s.depth, s.repair.toDouble(), s.fmComp)
-            })
-            s.plan = plan.getString("text")
-            s.airtime = plan.getDouble("airtime")
-            s.mapRows = plan.getJSONArray("rows").let { a ->
-                (0 until a.length()).map { i -> a.getJSONArray(i).let {
-                    MapRow(it.getInt(0), it.getString(1), it.getInt(2), it.getInt(3)) } }
-            }
-            s.blocks = parseBlocks(plan.getJSONArray("blocks"))
-            s.moreRound = 0
-            s.moreInfo = ""
-            s.ready = true
-        } catch (e: Exception) {
-            s.plan = "Error: ${e.message}"
-        } finally {
-            s.building = false
-        }
-    }
+    // Nothing is rebuilt when a setting changes (that rebuilt the signal for every
+    // digit typed): the signal remembers the settings it was built with, and while
+    // they differ from the current ones the main button reads "Build signal".
+    val key = listOf<Any?>(s.image, s.mode, s.cols, s.rows, s.sizeIdx, s.quality.toInt(), s.grey,
+        s.modem, s.fec, s.rsParity, s.depth, s.repair.toInt(), s.fmComp)
+    val upToDate = s.ready && s.builtKey == key
     // While playing: follow the sound card's position.
     LaunchedEffect(s.playing) {
         while (s.playing) {
@@ -226,7 +191,9 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                     Switch(checked = s.fmComp, onCheckedChange = { s.fmComp = it })
                 }
                 if (s.building) LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text(s.plan, style = MaterialTheme.typography.bodyMedium)
+                Text(if (upToDate || s.building) s.plan
+                     else "Settings changed: press Build signal (nothing is rebuilt until then).",
+                     style = MaterialTheme.typography.bodyMedium)
             }
         }
         Card(Modifier.fillMaxWidth()) {
@@ -242,7 +209,13 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                     Switch(checked = s.beacon, onCheckedChange = { s.beacon = it })
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(enabled = s.ready && !s.playing, onClick = {
+                    // One button: "Build signal" while the settings differ from the
+                    // built signal's, then "Transmit" (press again to send).
+                    Button(enabled = s.image != null && !s.building && !s.playing, onClick = {
+                        if (!upToDate) {
+                            scope.launch { buildSignal(s, key) }
+                            return@Button
+                        }
                         scope.launch {
                             val pcm = withContext(Dispatchers.Default) {
                                 Py.bytes("signal_pcm16", s.speaker, s.level.toDouble(), false)
@@ -253,10 +226,10 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                             s.playing = true
                             s.player.play(pcm, outputs[s.outputIdx].info, s.beacon) { s.playing = false }
                         }
-                    }) { Text("Transmit") }
+                    }) { Text(if (s.building) "Building..." else if (upToDate) "Transmit" else "Build signal") }
                     // New packets of the same picture: receivers that missed part of
                     // it keep what they heard and complete it with these.
-                    OutlinedButton(enabled = s.ready && !s.playing, onClick = {
+                    OutlinedButton(enabled = upToDate && !s.playing, onClick = {
                         scope.launch {
                             val rnd = s.moreRound + 1
                             val info = JSONObject(withContext(Dispatchers.Default) {
@@ -275,7 +248,7 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                         }
                     }) { Text("Send more") }
                     OutlinedButton(enabled = s.playing, onClick = { s.player.stop() }) { Text("Stop") }
-                    OutlinedButton(enabled = s.ready, onClick = { saveWav.launch("transmission.wav") }) {
+                    OutlinedButton(enabled = upToDate, onClick = { saveWav.launch("transmission.wav") }) {
                         Text("Save WAV")
                     }
                 }
@@ -324,5 +297,45 @@ private suspend fun saveTo(context: Context, uri: Uri, s: TxState) {
     val wav = withContext(Dispatchers.Default) { Py.bytes("signal_wav", s.speaker, s.level.toDouble()) }
     withContext(Dispatchers.IO) {
         context.contentResolver.openOutputStream(uri)?.use { it.write(wav) }
+    }
+}
+
+/** Encode the picture and build the signal for the settings in [key] (button "Build signal"). */
+private suspend fun buildSignal(s: TxState, key: List<Any?>) {
+    val img = s.image ?: return
+    s.ready = false          // the old signal is replaced (also if this build fails)
+    s.building = true
+    try {
+        val (w, h) = SIZE_PRESETS[s.sizeIdx]
+        val info = JSONObject(withContext(Dispatchers.Default) {
+            Py.str("encode_picture", img, s.mode, s.cols, s.rows, w, h, s.quality.toInt(),
+                s.grey)
+        })
+        val png = Base64.decode(info.getString("preview"), Base64.DEFAULT)
+        s.preview = BitmapFactory.decodeByteArray(png, 0, png.size)
+        val orig = info.getJSONArray("orig")
+        val sent = info.getJSONArray("sent")
+        val parts = info.getJSONArray("parts")
+        s.pictureInfo = "${s.imageName}: original ${orig[0]}x${orig[1]} → sent " +
+            "${sent[0]}x${sent[1]} px, ${info.getInt("bytes")} bytes" +
+            (if (parts.length() > 1) " in ${parts.length()} parts" else "")
+        val plan = JSONObject(withContext(Dispatchers.Default) {
+            Py.str("build", s.modem, s.fec, s.rsParity, s.depth, s.repair.toDouble(), s.fmComp)
+        })
+        s.plan = plan.getString("text")
+        s.airtime = plan.getDouble("airtime")
+        s.mapRows = plan.getJSONArray("rows").let { a ->
+            (0 until a.length()).map { i -> a.getJSONArray(i).let {
+                MapRow(it.getInt(0), it.getString(1), it.getInt(2), it.getInt(3)) } }
+        }
+        s.blocks = parseBlocks(plan.getJSONArray("blocks"))
+        s.moreRound = 0
+        s.moreInfo = ""
+        s.builtKey = key
+        s.ready = true
+    } catch (e: Exception) {
+        s.plan = "Error: ${e.message}"
+    } finally {
+        s.building = false
     }
 }
