@@ -147,3 +147,16 @@ def test_text_message_live_and_completed_by_send_more():
     f = filedata.decode(rx.results[1].layout, rx.results[1].objects)
     assert f.text and f.message == msg and f.name == filedata.TEXT_NAME
     assert "partial" not in events                       # no picture preview for files
+
+
+def test_decode_py_saves_into_a_new_folder(tmp_path):
+    """decode.py REC ../out/received/ on a first run: the folder does not exist
+    yet; it is created (a path without an extension is a folder), not taken as
+    a file name with the file written next to it (found by the author)."""
+    import decode
+    lay, objs = filedata.encode(b"payload", "a.bin", P)
+    r = pipeline.receive(_send(objs, lay))
+    assert decode.save_file(r, tmp_path / "received") == 0
+    assert (tmp_path / "received" / "a.bin").read_bytes() == b"payload"
+    assert decode.save_file(r, tmp_path / "x.bin") == 0          # a file path: next to it
+    assert (tmp_path / "a.bin").exists()

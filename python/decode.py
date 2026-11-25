@@ -4,8 +4,9 @@ Usage:
     python decode.py IN.wav|IN.m4a OUT_IMAGE [--no-erasures]
 
 If the transmission is a file or a text message (encode.py --file / --text),
-it is written under its own (cleaned) name into OUT_IMAGE's folder, or into
-OUT_IMAGE itself if that is an existing folder; never over an existing file.
+it is written under its own (cleaned) name into OUT_IMAGE if that is a folder
+(an existing one, or a path without an extension: created), else into
+OUT_IMAGE's folder; never over an existing file.
 A text message is also printed. Received files are never opened or run.
 
 The input may be a WAV or a compressed phone recording (M4A, MP3, ...) at any
@@ -117,7 +118,9 @@ def save_file(r, out: Path) -> int:
         return 1
     if f.text:
         print("Message:  " + f.message)
-    folder = out if out.is_dir() else out.parent
+    # A folder: an existing one, or a path without an extension (created if needed:
+    # 'decode.py rec.wav ../out/received/' on a first run). Else: next to that file.
+    folder = out if out.is_dir() or not out.suffix else out.parent
     path = filedata.save(folder, f)
     state = "OK" if f.crc_ok else "CRC MISMATCH (damaged)"
     print(f"RESULT:   {state}, {f.name}, {filedata.describe_size(len(f.data))}, written {path}")
