@@ -1022,6 +1022,30 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     against noise on the same path, the constellation sees 13-15 dB. More speed on air
     needs a better receiver (channel estimation), not more level. Open: whether
     "unprocessed" or the placement caused the 14-17 kHz hole (an A/B run decides).
+    **A/B and error budget (2026-11-25 ~20:00, same placement, test card, air-16qam,
+    all decoded):** source "unprocessed" 15.5 / 14.8 dB carrier SNR, "voice recognition"
+    14.1 / 13.0 dB: unprocessed is ~1.5 dB better (kept; the 3 dB hole was a one-off).
+    Where the ceiling comes from (the transmitted points are known, so the error of the
+    receiver's equalized points can be split up; scripts in the session scratchpad):
+    - transmitter alone (PAPR clipping to 8 dB): 24-25 dB; noise in the room: 40-68 dB
+      (probe, same placement); echo energy outside air's guard: SIR 28.7 dB (probe); THD
+      1.1 %; playback level 100 / 50 / 25 % gives the same 14.5 / 14.4 / 14.0 dB, so
+      speaker or microphone non-linearity is not it;
+    - a perfect per-block, per-carrier channel estimate gains only +1 dB: the estimate
+      is not the problem;
+    - the first two blocks of a segment are demodulated before the clock drift is known
+      (it is measured from decoded blocks; one preamble per segment): their edges fall to
+      11.6 dB vs 16.6 at the centre. With the drift known from the start (-12 ppm,
+      probe) all blocks are ~17 dB and the total rises 14.5 -> 15.9 dB. A fix in the
+      second pass (use the fitted drift for failed first blocks) changed no decoding
+      result (live or simulated: the clock search already rescues failing first blocks)
+      and was not kept;
+    - ~17 dB remain against ~22 dB expected (TX clipping + echoes); worst at 0-3 kHz
+      and 14-20 kHz; not explained yet.
+    Next candidates: a lower clipping target for the acoustic modes (the noise margin is
+    40+ dB, so the clipping that buys power costs SNR here), and knowing the drift from
+    the first block on (clock search on the first block of every segment, not only on a
+    failure).
   - E4 (experiment, separate code under `python/experiments/`): pseudo-analog image body
     (SoftCast-like: DCT coefficients scaled and sent as OFDM carrier amplitudes, no
     quantisation, no FEC) behind our preamble + digital fast header; graceful degradation
