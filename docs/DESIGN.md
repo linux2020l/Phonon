@@ -915,6 +915,14 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     and exact pixels (maps, diagrams, screenshots, text). To be measured on the author's
     real photos (`out/photos/`, not in git) before any protocol change. Grey also removes
     a third of what the analog body (E4) must carry.
+    **Measured on 4 of the author's pictures** (sunset photo, city at night, flat-colour
+    illustration, desktop screenshot with wallpaper; 320-1024 px; WebP q50;
+    `experiments/e5_image_modes.py`): grey = 81-89 % of the colour bytes for photos and
+    the screenshot, 70-75 % for the illustration, luma PSNR unchanged; chroma at 1/4
+    resolution = 87-99 %; 16 / 64-colour palettes = 166-515 % (gradients do not fit a
+    palette). So colour costs only 11-30 % in WebP: a grey option is worth ~15 % of speed on
+    photos (transmitter side only, the WebP itself says it is grey); "fewer colour bits"
+    and palettes are not worth it for photos.
 - **Then:** freeze the protocol spec -> native core (M11) -> two real radios (after
   checking the legal rules, section 8).
 
