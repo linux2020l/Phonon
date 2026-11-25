@@ -1070,6 +1070,7 @@ class _SegmentDecoder:
         self.df, self.p, self.image_id, self.st = df, p, image_id, st
         self.clock_ratio = clock_ratio
         self.ratio_guess = None           # from _search_clock, until two blocks are seen
+        self.df_checked = False           # _fix_offset done (first OFDM block)
         self.searches = 0
         self.blk = 0                      # next block to decode
         self.drift = 0.0
@@ -1099,6 +1100,8 @@ class _SegmentDecoder:
             except ValueError:
                 return
             results = _fec_decode_block(d, p)
+            if not self.df_checked and d.channel is not None:
+                d, results = self._fix_offset(samples, ratio, d, results)
             if (ratio is None and d.channel is not None and self.searches < CLOCK_SEARCH_BLOCKS
                     and not all(m is not None for m, _ in results)):
                 self.searches += 1
@@ -1122,6 +1125,33 @@ class _SegmentDecoder:
             self.drift += step
             self.start += bs + step
             self.blk += 1
+
+    def _fix_offset(self, samples, ratio, d, results):
+        """First OFDM block of the segment: correct the preamble's frequency
+        offset with what the block's pilots measured, before the other blocks.
+
+        Why: in a reverberant room the preamble's estimate is biased (live,
+        2026-11-25: +0.27 Hz every segment while the pilots of every block said
+        -0.27, i.e. no real offset). On 12.5 Hz carriers that cost air-64qam
+        15-23 % of the codewords of EVERY block in the first pass; the second
+        pass at the segment's end fixed them all, so a live display showed
+        holes for ~20 s, and a cut-off transmission would lose them. The block
+        is demodulated again with the correction, which is kept only if it
+        decodes at least as many codewords (so a bad measurement cannot hurt)."""
+        self.df_checked = True
+        res = d.freq_residual_hz
+        if abs(res) < MIN_RESIDUAL_HZ:
+            return d, results
+        try:
+            d2 = self.p.m.demodulate_block(samples, self.start, self.p.block_bytes,
+                                           self.df + res, ratio)
+        except ValueError:
+            return d, results
+        results2 = _fec_decode_block(d2, self.p)
+        if sum(m is not None for m, _ in results2) >= sum(m is not None for m, _ in results):
+            self.df += res
+            return d2, results2
+        return d, results
 
     def _search_clock(self, samples, n_now: int):
         """Try clock errors CLOCK_SEARCH_PPM on the current block; the one that

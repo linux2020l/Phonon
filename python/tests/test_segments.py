@@ -250,3 +250,30 @@ def test_receive_events_for_a_live_display():
     assert kinds.count("packet") == r.codewords_total - r.codewords_failed
     assert kinds.count("codeword_failed") == r.codewords_failed
     assert r.objects == pipeline.receive(rx).objects
+
+
+def test_biased_preamble_offset_is_fixed_from_the_first_block(monkeypatch):
+    """In a reverberant room the preamble's frequency estimate is biased (live
+    2026-11-25: +0.27 Hz each segment, the pilots of every block said -0.27).
+    The first block's pilots now correct it before the other blocks: at 35 dB
+    with a 1 Hz bias the first pass decodes everything (a live display shows no
+    holes; before: 3 codewords waited for the second pass), and at 25 dB with
+    0.6 Hz the picture decodes at all (before: nothing)."""
+    import dataclasses
+    p = pipeline.ProtocolParams(modem="air-64qam")
+    payload = np.random.default_rng(12).bytes(6000)
+    tx = pipeline.transmit(payload, params=p)
+    orig = sync.find_all_preambles
+    orig_second = pipeline._second_pass
+    for snr, bias, first_pass_clean in ((35, 1.0, True), (25, 0.6, False)):
+        rx = channel.add_noise(tx, snr, FS, np.random.default_rng(13))
+        monkeypatch.setattr(sync, "find_all_preambles", lambda *a, b=bias, **k: [
+            dataclasses.replace(s, freq_offset_hz=s.freq_offset_hz + b) for s in orig(*a, **k)])
+        failed = []
+        monkeypatch.setattr(pipeline, "_second_pass", lambda samples, done, *a: (
+            failed.append(sum(not ok for x in done for ok in x[4])),
+            orig_second(samples, done, *a))[1])
+        r = pipeline.receive(rx)
+        assert r.ok and r.payload == payload, (snr, bias)
+        if first_pass_clean:
+            assert sum(failed) == 0

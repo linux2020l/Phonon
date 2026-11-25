@@ -1067,6 +1067,23 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     4.3 s); wide-64qam 2/3 lost 147/152 (wide's 7 ms guard against the room's echoes).
     So air-64qam works on a good run and fails on a bad one; wide-64qam is for cables /
     radios only.
+    **The author's 4K test (21:51, 2304x4096, 3808 codewords, 4 segments) decoded with
+    none lost**, but the live map showed holes that closed ~20 s later. Cause: the
+    preamble's frequency estimate was biased by the room (+0.27 Hz each segment; the
+    pilots of every block measured -0.27, i.e. no real offset); on 12.5 Hz carriers that
+    failed 15-23 % of the codewords of every block in the first pass, and the second
+    pass (segment's end, corrected offset) rescued them all. **Fix:** the first OFDM
+    block of a segment is demodulated again with its pilots' residual offset, kept if
+    it decodes at least as many codewords (`_SegmentDecoder._fix_offset`). First-pass
+    failures on that recording 652 -> 1; all 35 live recordings decode as before
+    (none worse); simulator air-64qam at 25 dB with a 0.6 Hz bias: nothing -> complete.
+    The same recording's error budget (picture re-encoded from what was decoded, so
+    every transmitted point is known; 119 blocks): per-carrier SNR median 23 dB
+    (10 / 90 % percentiles 14 / 26 dB), 4-14 kHz 20-26 dB (near the transmitter's
+    24 dB clipping floor at PAPR 8); the worst 10 % of carriers (response dips, mostly
+    at 0.3-4 and 14-20 kHz) carry 77 % of the error power: the "15 dB ceiling" is a
+    power mean dragged down by them, and LDPC sees those carriers as unreliable bits.
+    Neither a perfect channel estimate nor per-symbol timing improves the edges.
   - E4 (experiment, separate code under `python/experiments/`): pseudo-analog image body
     (SoftCast-like: DCT coefficients scaled and sent as OFDM carrier amplitudes, no
     quantisation, no FEC) behind our preamble + digital fast header; graceful degradation
