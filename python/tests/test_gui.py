@@ -21,6 +21,24 @@ def app():
     return QApplication.instance() or QApplication([])
 
 
+@pytest.fixture(autouse=True)
+def _clean_up_widgets(app):
+    """After each test: let its background jobs finish, then collect its widgets
+    HERE, in the GUI thread. Otherwise Python's garbage collector may run inside
+    a later test's worker thread (it runs wherever memory is allocated) and
+    delete a Qt widget there, and Qt aborts the whole process (seen on 3.12)."""
+    yield
+    import gc
+    import threading
+    from imgsound_gui.workers import JOB_THREAD
+    end = time.time() + 120
+    while any(t.name == JOB_THREAD for t in threading.enumerate()) and time.time() < end:
+        app.processEvents()
+        time.sleep(0.02)
+    app.processEvents()
+    gc.collect()
+
+
 def _wait_for_signal(app, tab, seconds=60):
     """Press "Build signal" and wait for the background build."""
     tab.build()

@@ -135,7 +135,12 @@ robust, down = fast) tells the receiver which one follows. The receiver is setti
 `ProtocolParams` matters on the TX side. `pipeline.RxMemory` keeps partly received pictures by
 image_id (GUI / app: one per run), so a later transmission of the same picture completes them;
 `transmit_objects(more=r)` is a "Send more" round of new repair symbols; the GUI / app also
-have a beacon (repeat until Stop). DESIGN 3.3.
+have a beacon (repeat until Stop). DESIGN 3.3. Experimental modems (test version, ids fixed
+anyway): `air-64qam` / `wide-64qam`, and the analog picture modems `narrow-analog` /
+`air-analog` (`imgsound/analog.py`: no packets or FEC, the quality setting = % of DCT
+coefficients sent; `pipeline.receive` and `stream` branch on the header's modem). DESIGN
+6, E3 / E4. GUI tests: Qt widgets must die in the GUI thread (`test_gui` fixture collects
+garbage after each test; Job threads are named `workers.JOB_THREAD`).
 
 When comparing modems, state the SNR reference: `average` (default) favours OFDM by its
 PAPR; `peak` is what a peak-limited radio sees. Simulations should normally include a

@@ -128,7 +128,8 @@ class TxTab(QWidget):
         pic_form.addRow("Tiles (cols x rows)", grid)
         pic_form.addRow("Size limit", self.size_preset)
         pic_form.addRow("  long x short, px", size)
-        pic_form.addRow("WebP quality", self.quality)
+        self.quality_label = QLabel("WebP quality")      # analog: "Detail sent, %"
+        pic_form.addRow(self.quality_label, self.quality)
         pic_form.addRow("", self.grey)
         pic_box = QGroupBox("Picture")
         pv = QVBoxLayout(pic_box)
@@ -283,7 +284,11 @@ class TxTab(QWidget):
         tiled = self.mode.currentText() != "whole"
         self.cols.setEnabled(tiled)
         self.rows.setEnabled(tiled)
-        self.rs_parity.setEnabled(self.fec.currentData() == "rs")
+        is_analog = analog.is_analog(self.modem.currentData() or "")
+        self.rs_parity.setEnabled(self.fec.currentData() == "rs" and not is_analog)
+        for w in (self.fec, self.depth, self.repair):   # analog: no FEC, no packets
+            w.setEnabled(not is_analog)
+        self.quality_label.setText("Detail sent, % of DCT coeffs" if is_analog else "WebP quality")
 
     # --- picture and settings ---------------------------------------------------
     def _choose_image(self) -> None:
@@ -310,6 +315,13 @@ class TxTab(QWidget):
         self._update_enabled()
         p = self.params()
         m = get_modem(p.modem)
+        if analog.is_analog(p.modem):
+            self.modem_info.setText(f"{m.description}<br>No FEC, no packets: the quality setting is "
+                                    "the % of the picture's detail sent (airtime grows with it)")
+            self._mark_stale()
+            if self.image_path is not None:
+                self.preview_timer.start()
+            return
         self.modem_info.setText(f"{m.description}<br>FEC by default: {pipeline.default_fec(p.modem)}"
                                 + (", fast header" if p.fast_header else ", robust header")
                                 + f"; depth by default: {pipeline.default_depth(p.modem, p.fec)}"

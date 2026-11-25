@@ -13,6 +13,9 @@ import traceback
 from PySide6.QtCore import QObject, Signal
 
 
+JOB_THREAD = "imgsound-job"     # thread name (tests wait for these to finish)
+
+
 class Job(QObject):
     """job = Job(fn, args...); job.done.connect(...); job.failed.connect(...); job.start()
 
@@ -31,7 +34,7 @@ class Job(QObject):
         self._call = (fn, args, kwargs)
 
     def start(self) -> None:
-        threading.Thread(target=self._run, daemon=True).start()
+        threading.Thread(target=self._run, daemon=True, name=JOB_THREAD).start()
 
     def _run(self) -> None:
         fn, args, kwargs = self._call

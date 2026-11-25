@@ -177,7 +177,9 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                 }
                 Dropdown("Size limit", SIZE_PRESETS.indices.map { it to sizeLabel(it) },
                     s.sizeIdx, { s.sizeIdx = it })
-                LabeledSlider("WebP quality", s.quality, 5f..100f, { s.quality = it },
+                // Analog: the same slider sets how much of the picture's detail is sent.
+                LabeledSlider(if (s.modem.endsWith("-analog")) "Detail sent (% of DCT coefficients)"
+                              else "WebP quality", s.quality, 5f..100f, { s.quality = it },
                     { "${it.toInt()}" })
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Greyscale (fewer bytes)", Modifier.weight(1f))
@@ -190,6 +192,7 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                 Dropdown("Modem (fastest first)", modems, s.modem, { s.modem = it })
                 Text(remember(s.modem) { Py.str("modem_info", s.modem) },
                     style = MaterialTheme.typography.bodySmall)
+                if (!s.modem.endsWith("-analog")) {   // analog has no FEC / packets
                 Dropdown("FEC", listOf("auto" to "auto (by modem)", "ldpc" to "LDPC 7/8",
                     "ldpc23" to "LDPC 2/3", "ldpc12" to "LDPC 1/2", "rs" to "Reed-Solomon"),
                     s.fec, { s.fec = it })
@@ -198,6 +201,7 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                 // -1 (slider at the far left) = auto: by modem (10 %, air 20 %)
                 LabeledSlider("Fountain repair", s.repair, -1f..100f, { s.repair = it },
                     { if (it < 0f) "auto (by modem)" else "${it.toInt()} %" })
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("FM pre-emphasis compensation", Modifier.weight(1f))
                     Switch(checked = s.fmComp, onCheckedChange = { s.fmComp = it })

@@ -1054,6 +1054,19 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     - The probe's impulse response of this placement (`out/live/phone/probe_live_20261125_
       200312_ir.wav`) in the simulator at 30 dB: air-16qam 7/8 decodes nothing (3 of 3),
       as live: a channel to try receiver changes on, offline.
+    - Longer guard (simulator, that measured live IR, 30 ppm; `out/compare/experiments/
+      2026-11-25_guard_study_live_ir.txt`): 28 ms and 42 ms guards are no better than
+      air's 18 ms; 2/3 works with every guard, 7/8 fails with every guard. The guard is not
+      the live limit either. (The 25-30 dB columns of that run are suspect: the level of
+      the measured model.)
+    **In the protocol anyway (2026-11-25, test version, author's decision):** `air-64qam`
+    and `wide-64qam` got fixed modem ids (header.MODEM_IDS, never reused), LDPC 2/3 by
+    default, a hint "EXPERIMENTAL" in the GUI / app, and a "Send more"/robust fallback to
+    the same profile's 16QAM. Loopback passes at 35 dB. **Live again (21:41, louder
+    playback, unprocessed):** air-64qam 2/3 complete (96/96 codewords, photo 10.8 kB,
+    4.3 s); wide-64qam 2/3 lost 147/152 (wide's 7 ms guard against the room's echoes).
+    So air-64qam works on a good run and fails on a bad one; wide-64qam is for cables /
+    radios only.
   - E4 (experiment, separate code under `python/experiments/`): pseudo-analog image body
     (SoftCast-like: DCT coefficients scaled and sent as OFDM carrier amplitudes, no
     quantisation, no FEC) behind our preamble + digital fast header; graceful degradation
@@ -1096,6 +1109,31 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     only for radios at 4-10 dB SNR, where it would replace the slow fsk4 (106 s) with a
     ~20 s noisy picture; next steps there: metadata in the segment header (cuts ~9 s),
     HDA (DC and low chunks digital, the rest analog), real photos instead of the test card.
+    **In the protocol (2026-11-25, experimental, `imgsound/analog.py`):** two modems with
+    fixed ids, `narrow-analog` (radio, robust header) and `air-analog` (acoustic, fast
+    header). The receiver needs no settings: the normal and the streaming receiver see
+    the header's modem and branch. Signal: preamble + header (image_id, layout) + two
+    meta frames (16 B each, RS-coded and modulated like the header: plane means, a
+    3-parameter variance model per plane (log2 variance falls linearly with log
+    frequency), 32 4-bit corrections for the strongest chunks, body length) + the OFDM
+    body (blocks of ~48 symbols; one training symbol in 16; PAPR target 12 dB because
+    analog values do not survive clipping like FEC-coded bits). The transmitter's
+    quality setting = % of the DCT coefficients sent (airtime grows with it); the GUI and
+    the app show the picture the receiver would see without noise. Receiver: per-carrier
+    noise from the training symbols; LLSE per chunk with the chunk's variance estimated
+    blind from the received values when it has >= 16 coefficients (the model alone
+    let noise through in the many weak chunks); a clock-drift search on the training
+    symbols (-120..120 ppm; an analog block has no CRC to tell a wrong drift). No packets:
+    no "Send more", no memory, no partial picture. Loopback (test card, 50 %):
+    narrow-analog 30 s, PSNR 25.3 clean, 23.9 / 21.2 / 17.7 / 15.2 dB at 30 / 20 / 10 /
+    5 dB; air-analog 4.6 s, 28.2 clean, ~25 at 40 dB with 30 ppm, 18.5 at 20 dB, 13 at
+    10 dB. **Live (laptop -> S23+, unprocessed):** air-analog complete twice, carrier
+    SNR 14.2 / 13.5 dB, PSNR 21.0 dB to the original (22.5 to the transmitter's preview;
+    lowest 1/8 of the carriers 6 dB, the rest 16-23 dB); louder playback changed nothing
+    (the same ~14 dB ceiling as the digital modes). narrow-analog complete, 9.1 dB,
+    steady over its 23 s body (no drift; a few noise bursts): a radio profile, not for
+    rooms. So in this room the digital air-16qam picture is better at the same airtime;
+    the analog modes are kept for the low-SNR radio case they were meant for.
   - E5 (image modes, author's idea): a greyscale mode and a reduced-colour mode. First
     numbers (synthetic test card, Pillow WebP): grey = 59-68 % of the colour bytes;
     chroma at 1/4 resolution = 94-96 % (WebP already sends chroma at 4:2:0 and coarse:

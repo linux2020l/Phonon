@@ -154,6 +154,9 @@ def modem_choices() -> str:
 
 def modem_info(modem: str) -> str:
     p = pipeline.ProtocolParams(modem=modem)
+    if analog.is_analog(modem):
+        return (f"{get_modem(modem).description}\nNo FEC, no packets: the quality slider sets "
+                "the % of the picture's detail sent (airtime grows with it)")
     return (f"{get_modem(modem).description}\nFEC by default: {pipeline.default_fec(modem)}, "
             f"{'fast' if p.fast_header else 'robust'} header, depth {p.interleave_depth}, "
             f"repair {p.repair_fraction:.0%}"
