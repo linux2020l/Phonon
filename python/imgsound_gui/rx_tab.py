@@ -402,6 +402,7 @@ class RxTab(QWidget):
             f"{r.syncs_found} preambles, {r.headers_ok} headers, codewords "
             f"{r.codewords_total - r.codewords_failed}/{r.codewords_total}, "
             f"frequency offset {r.freq_offset_hz:+.2f} Hz"
+            + (f"<br>analog picture, carrier SNR {r.analog_snr_db:.1f} dB" if r.analog_snr_db is not None else "")
             + (f"<br>{r.earlier_packets} packets kept from an earlier transmission"
                if r.earlier_packets else "")
             + ("" if len(objects) == n else

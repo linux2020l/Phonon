@@ -18,7 +18,7 @@ import time
 
 import numpy as np
 
-from imgsound import audio_io, image_codec, pipeline, stream
+from imgsound import analog, audio_io, image_codec, pipeline, stream
 from imgsound.image_codec import LAYOUT_PREVIEW
 from imgsound.modem import MODEMS, get_modem
 
@@ -147,7 +147,9 @@ def modem_choices() -> str:
     """JSON [[modem, label], ...] fastest first (as the desktop app)."""
     ranked = sorted((pipeline.ProtocolParams(modem=m).airtime_s(RANK_BYTES), m) for m in MODEMS)
     return json.dumps([[m, f"{m}  ({get_modem(m).bit_rate / 1000:.1f} kbit/s, ~{t:.0f} s/4 kB)"]
-                       for t, m in ranked])
+                       for t, m in ranked]
+                      + [[m, f"{m}  (ANALOG, experimental; quality = % of detail)"]
+                         for m in analog.ANALOG_MODEMS])
 
 
 def modem_info(modem: str) -> str:
@@ -179,11 +181,18 @@ def _png(img) -> bytes:
 # --- transmit ------------------------------------------------------------------------
 
 def encode_picture(image_bytes, mode: str, cols: int, rows: int, max_w: int, max_h: int,
-                   quality: int, grey: bool = False) -> str:
+                   quality: int, grey: bool = False, modem: str = "") -> str:
     """Encode the picture (kept here) and describe it: JSON with sizes and the
     preview as base64 PNG (what the receiver will see)."""
     from PIL import Image, ImageOps
     img = ImageOps.exif_transpose(Image.open(io.BytesIO(bytes(image_bytes))))
+    if analog.is_analog(modem):              # analog: what the receiver sees with no noise
+        layout, objects, note = analog.preview(img, (max_w, max_h), bool(grey), quality, modem)
+        _tx.update(layout=layout, objects=objects, signal=None,
+                   analog=(img, (max_w, max_h), bool(grey), quality))
+        return json.dumps({"orig": list(img.size), "sent": [layout.width, layout.height],
+                           "bytes": 0, "parts": [], "size_text": note,
+                           "preview": base64.b64encode(objects[0]).decode()})
     grid = (cols, rows) if mode != "whole" else None
     layout, objects = image_codec.encode_layers(img, mode, (max_w, max_h), quality, grid,
                                                 bool(grey))
@@ -206,6 +215,14 @@ def build(modem: str, fec: str, rs_parity: int, depth: int, repair_pct: float,
         # repair_pct < 0 = auto (by modem: pipeline.default_repair)
         repair_fraction=None if repair_pct < 0 else repair_pct / 100, fm_emphasis_comp=bool(fm_comp),
         fec=None if fec in ("", "auto") else fec)
+    if analog.is_analog(modem):
+        img, size, grey, quality = _tx["analog"]
+        sig, _, _ = analog.transmit(img, size, grey, quality, params)
+        _tx.update(signal=sig, params=params)
+        note = analog.preview(img, size, grey, quality, modem)[2]
+        return json.dumps({"airtime": len(sig) / FS, "rows": [], "blocks": [],
+                           "text": f"Airtime {len(sig) / FS:.1f} s\n{note}\n"
+                                   f"{get_modem(modem).description}"})
     timeline = []
     sig = pipeline.transmit_objects(_tx["objects"], _tx["layout"], params=params,
                                     timeline=timeline)
@@ -367,6 +384,8 @@ class Receiver:
                                f"{r.syncs_found} preambles, {r.headers_ok} headers, codewords "
                                f"{r.codewords_total - r.codewords_failed}/{r.codewords_total}, "
                                f"offset {r.freq_offset_hz:+.2f} Hz"
+                               + (f"; analog, carrier SNR {r.analog_snr_db:.1f} dB"
+                                  if r.analog_snr_db is not None else "")
                                + (f"; {r.earlier_packets} packets kept from an earlier "
                                   "transmission" if r.earlier_packets else "")
                                + ("" if r.ok else ". Kept: the next transmission of this "

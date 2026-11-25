@@ -124,6 +124,18 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
     val key = listOf<Any?>(s.image, s.mode, s.cols, s.rows, s.sizeIdx, s.quality.toInt(), s.grey,
         s.modem, s.fec, s.rsParity, s.depth, s.repair.toInt(), s.fmComp)
     val upToDate = s.ready && s.builtKey == key
+    // The picture itself (preview, size in bytes) follows its settings at once:
+    // encoding one picture is quick; only the signal waits for "Build signal".
+    // The pause makes a burst of changes (typing a number) cost one encode.
+    LaunchedEffect(s.image, s.mode, s.cols, s.rows, s.sizeIdx, s.quality.toInt(), s.grey, s.modem) {
+        val img = s.image ?: return@LaunchedEffect
+        delay(300)
+        try {
+            encodePicture(s, img)
+        } catch (e: Exception) {
+            s.pictureInfo = "Cannot encode: ${e.message}"
+        }
+    }
     // While playing: follow the sound card's position.
     LaunchedEffect(s.playing) {
         while (s.playing) {
@@ -229,7 +241,7 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                     }) { Text(if (s.building) "Building..." else if (upToDate) "Transmit" else "Build signal") }
                     // New packets of the same picture: receivers that missed part of
                     // it keep what they heard and complete it with these.
-                    OutlinedButton(enabled = upToDate && !s.playing, onClick = {
+                    OutlinedButton(enabled = upToDate && !s.playing && !s.modem.endsWith("-analog"), onClick = {
                         scope.launch {
                             val rnd = s.moreRound + 1
                             val info = JSONObject(withContext(Dispatchers.Default) {
@@ -306,19 +318,7 @@ private suspend fun buildSignal(s: TxState, key: List<Any?>) {
     s.ready = false          // the old signal is replaced (also if this build fails)
     s.building = true
     try {
-        val (w, h) = SIZE_PRESETS[s.sizeIdx]
-        val info = JSONObject(withContext(Dispatchers.Default) {
-            Py.str("encode_picture", img, s.mode, s.cols, s.rows, w, h, s.quality.toInt(),
-                s.grey)
-        })
-        val png = Base64.decode(info.getString("preview"), Base64.DEFAULT)
-        s.preview = BitmapFactory.decodeByteArray(png, 0, png.size)
-        val orig = info.getJSONArray("orig")
-        val sent = info.getJSONArray("sent")
-        val parts = info.getJSONArray("parts")
-        s.pictureInfo = "${s.imageName}: original ${orig[0]}x${orig[1]} → sent " +
-            "${sent[0]}x${sent[1]} px, ${info.getInt("bytes")} bytes" +
-            (if (parts.length() > 1) " in ${parts.length()} parts" else "")
+        encodePicture(s, img)
         val plan = JSONObject(withContext(Dispatchers.Default) {
             Py.str("build", s.modem, s.fec, s.rsParity, s.depth, s.repair.toDouble(), s.fmComp)
         })
@@ -338,4 +338,22 @@ private suspend fun buildSignal(s: TxState, key: List<Any?>) {
     } finally {
         s.building = false
     }
+}
+
+/** Encode the picture with the current settings (kept in Python for the build) and
+ *  show it as the receiver will see it, with its size. */
+private suspend fun encodePicture(s: TxState, img: ByteArray) {
+    val (w, h) = SIZE_PRESETS[s.sizeIdx]
+    val info = JSONObject(withContext(Dispatchers.Default) {
+        Py.str("encode_picture", img, s.mode, s.cols, s.rows, w, h, s.quality.toInt(),
+            s.grey, s.modem)
+    })
+    val png = Base64.decode(info.getString("preview"), Base64.DEFAULT)
+    s.preview = BitmapFactory.decodeByteArray(png, 0, png.size)
+    val orig = info.getJSONArray("orig")
+    val sent = info.getJSONArray("sent")
+    val parts = info.getJSONArray("parts")
+    s.pictureInfo = "${s.imageName}: original ${orig[0]}x${orig[1]} → sent " +
+        "${sent[0]}x${sent[1]} px, " + info.optString("size_text",
+        "${info.getInt("bytes")} bytes" + (if (parts.length() > 1) " in ${parts.length()} parts" else ""))
 }

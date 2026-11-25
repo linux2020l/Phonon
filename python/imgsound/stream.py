@@ -32,7 +32,7 @@ import dataclasses
 
 import numpy as np
 
-from . import header, pipeline, sync
+from . import analog, header, pipeline, sync
 from .pipeline import ProtocolParams
 
 HOP_S = 0.25            # preamble search interval while idle
@@ -102,6 +102,13 @@ class StreamReceiver:
 
     def flush(self) -> None:
         """End of input: finish what is open."""
+        if self.session is not None and "analog" in self.session:
+            if not self._receive_analog():          # the body was cut off
+                self.results.append(None)
+                self.sources.append("live")
+                self.emit("done", result=None, reason="analog picture cut off")
+                self.session = None
+            return
         if self.session is not None:
             s = self.session
             if s["dec"] is not None:
@@ -175,6 +182,11 @@ class StreamReceiver:
         return False
 
     def _start_session(self, s, h, timing) -> None:
+        if analog.is_analog(h.modem):
+            # An analog picture: one header + body; decoded once all of it is here.
+            self.session = {"analog": (s, h, timing), "image_id": h.image_id}
+            self.emit("layout", layout=h.layout)
+            return
         self.session = {"image_id": h.image_id, "layout": h.layout, "anchor": s,
                         "st": None, "syncs": 1, "headers": 1,
                         "start_abs": s.start, "dec": None, "part": None}
@@ -215,9 +227,27 @@ class StreamReceiver:
         sess["n_blocks"], sess["first_block"], sess["df"] = n_blocks, first_block, s.freq_offset_hz
         sess["inferred"] = False
 
+    def _receive_analog(self) -> bool:
+        s, h, timing = self.session["analog"]
+        local = dataclasses.replace(s, start=s.start - self.buf.base)
+        try:
+            r = pipeline.analog_result(self.buf.view(), local, h, timing, self.emit)
+        except analog.NeedMoreAudio:
+            return False
+        self.results.append(r)
+        self.sources.append("live")
+        if r is not None:
+            self.done_image = h.image_id
+        self.emit("done", result=r, reason="" if r is not None else "analog meta frame lost")
+        self.session = None
+        self.searched_to = s.start + self.pre_len
+        return True
+
     def _receive(self) -> bool:
         """Advance the open transmission. True = state changed (call again)."""
         sess = self.session
+        if "analog" in sess:
+            return self._receive_analog()
         st, dec = sess["st"], sess["dec"]
         view = self.buf.view()
         if dec is not None:

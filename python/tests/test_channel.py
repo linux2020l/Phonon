@@ -204,8 +204,11 @@ def test_no_false_preambles():
                "tone": np.sin(2 * np.pi * 1425 * t),
                "sweep": np.tile(chirp(t[:FS], 800, 1, 2000), 5)}
     for m in MODEMS + ["header-fsk4"]:
-        signals[m] = np.concatenate([get_modem(m).modulate_block(rng.bytes(1020))
-                                     for _ in range(2)]) + rng.normal(0, 1e-3, 1)
+        # at least 1 s of each (64QAM packs 2 x 1020 bytes into less than a preamble)
+        parts = []
+        while sum(map(len, parts)) < FS:
+            parts.append(get_modem(m).modulate_block(rng.bytes(1020)))
+        signals[m] = np.concatenate(parts) + rng.normal(0, 1e-3, 1)
     for name, x in signals.items():
         assert sync.find_all_preambles(x, FS) == [], name
         assert sync._coarse_scores(x, FS)[0].max() < 0.25, name

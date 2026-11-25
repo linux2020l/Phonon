@@ -164,8 +164,8 @@ MODULATIONS = {
     "bpsk": (1, None, 1.0),
     "qpsk": (2, _PAM2, 1 / np.sqrt(2)),
     "16qam": (4, _PAM4, 1 / np.sqrt(10)),
-    # EXPERIMENT E3 (DESIGN 6.1), not in modem.MODEMS / header.MODEM_IDS: no modem
-    # id on air until measured. Mean energy 2 x 21 per point.
+    # E3 (DESIGN 6.1): experimental modems wide-64qam / air-64qam (very clean
+    # channels only). Mean energy 2 x 21 per point.
     "64qam": (6, _PAM8, 1 / np.sqrt(42)),
 }
 

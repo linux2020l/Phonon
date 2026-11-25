@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog
                                QProgressBar, QPushButton, QScrollArea, QSlider, QSpinBox,
                                QVBoxLayout, QWidget)
 
-from imgsound import audio_io, image_codec, ldpc, pipeline
+from imgsound import analog, audio_io, image_codec, ldpc, pipeline
 from imgsound.image_codec import LAYOUT_PREVIEW
 from imgsound.modem import MODEMS, get_modem
 
@@ -52,7 +52,9 @@ def modem_choices() -> list[tuple[str, str]]:
     header). The label shows both."""
     ranked = sorted((pipeline.ProtocolParams(modem=m).airtime_s(RANK_BYTES), m) for m in MODEMS)
     return [(m, f"{m}   ({get_modem(m).bit_rate / 1000:.1f} kbit/s raw, "
-                f"~{t:.0f} s per {RANK_BYTES // 1000} kB)") for t, m in ranked]
+                f"~{t:.0f} s per {RANK_BYTES // 1000} kB)") for t, m in ranked] + [
+        (m, f"{m}   (ANALOG, experimental: picture quality = 'WebP quality' % of detail)")
+        for m in analog.ANALOG_MODEMS]
 
 
 def object_label(layout, obj: int) -> str:
@@ -77,6 +79,11 @@ class TxTab(QWidget):
         self.build_id = 0                # newest build request; older results are dropped
         self.player = Player()
         self.playing_signal, self.playing_timeline = None, []
+        # The picture follows its settings at once (encoding one picture is quick);
+        # the pause makes a burst of changes (typing a number) cost one encode.
+        self.preview_id = 0
+        self.preview_timer = QTimer(self, singleShot=True, interval=300)
+        self.preview_timer.timeout.connect(self._start_preview)
 
         self._build_ui()
         self.tick = QTimer(self, interval=TICK_MS)
@@ -310,6 +317,43 @@ class TxTab(QWidget):
                                 + (f"<br><i>{pipeline.modem_hint(p.modem)}</i>"
                                    if pipeline.modem_hint(p.modem) else ""))
         self._mark_stale()
+        if self.image_path is not None:
+            self.preview_timer.start()
+
+    def _encode_args(self):
+        mode = self.mode.currentText()
+        grid = (self.cols.value(), self.rows.value()) if mode != "whole" else None
+        return (self.image_path, mode, (self.width_.value(), self.height_.value()),
+                self.quality.value(), grid, self.grey.isChecked())
+
+    def _start_preview(self) -> None:
+        """Encode the picture only (no signal) in the background and show it."""
+        self.preview_id += 1
+        job_id, (path, mode, size, quality, grid, grey) = self.preview_id, self._encode_args()
+        modem = self.modem.currentData()
+
+        def encode():
+            if analog.is_analog(modem):
+                return job_id, *analog.preview(path, size, grey, quality, modem)
+            return job_id, *image_codec.encode_layers(path, mode, size, quality, grid, grey=grey), ""
+
+        # Results through METHODS of this widget: Qt then runs them in the GUI
+        # thread. A nested function or lambda would run in the worker thread, and
+        # touching widgets from there aborts the program (found 2026-11-25).
+        job = Job(encode)
+        job.done.connect(self._preview_done)
+        job.failed.connect(self._preview_failed)
+        self._preview_job = job
+        job.start()
+
+    def _preview_done(self, result) -> None:
+        job_id, layout, objects, note = result
+        if job_id == self.preview_id and self.signal is None:   # not replaced meanwhile
+            self.layout_info, self.objects, self.analog_note = layout, objects, note
+            self._show_preview()
+
+    def _preview_failed(self, msg: str) -> None:
+        self.image_info.setText(f"<b>Cannot encode:</b> {msg}")
 
     def _mark_stale(self) -> None:
         """Settings changed: the built signal no longer matches them."""
@@ -342,9 +386,10 @@ class TxTab(QWidget):
             original = f"original {ow}x{oh} px -> "
         except OSError:
             original = ""
+        what = (self.analog_note if getattr(self, "analog_note", "")
+                else f"{sum(map(len, self.objects))} bytes ({sizes})")
         self.image_info.setText(f"<b>{self.image_path.name}</b>: {original}"
-                                f"<b>sent {lay.width}x{lay.height} px</b>, "
-                                f"{sum(map(len, self.objects))} bytes ({sizes})")
+                                f"<b>sent {lay.width}x{lay.height} px</b>, {what}")
 
     # --- building the signal (background) ------------------------------------------
     def build(self) -> None:
@@ -353,19 +398,20 @@ class TxTab(QWidget):
             return
         self.build_id += 1
         job_id, params = self.build_id, self.params()
-        mode = self.mode.currentText()
-        grid = (self.cols.value(), self.rows.value()) if mode != "whole" else None
-        path, size = self.image_path, (self.width_.value(), self.height_.value())
-        quality, grey = self.quality.value(), self.grey.isChecked()
+        path, mode, size, quality, grid, grey = self._encode_args()
         self.play_btn.setEnabled(False)
         self.play_btn.setText("Building...")
         self.plan_info.setText("encoding the picture and building the signal...")
 
         def build():
+            if analog.is_analog(params.modem):
+                sig, layout, pic = analog.transmit(path, size, grey, quality, params)
+                note = analog.preview(path, size, grey, quality, params.modem)[2]
+                return job_id, params, sig, [], layout, [analog.picture_png(pic)], note
             layout, objects = image_codec.encode_layers(path, mode, size, quality, grid, grey=grey)
             timeline = []
             sig = pipeline.transmit_objects(objects, layout, params=params, timeline=timeline)
-            return job_id, params, sig, timeline, layout, objects
+            return job_id, params, sig, timeline, layout, objects, ""
 
         job = Job(build)
         job.done.connect(self._build_done)
@@ -379,16 +425,22 @@ class TxTab(QWidget):
         self.play_btn.setEnabled(True)
 
     def _build_done(self, result) -> None:
-        job_id, params, sig, timeline, layout, objects = result
+        job_id, params, sig, timeline, layout, objects, note = result
         if job_id != self.build_id:
             return               # settings changed meanwhile: this build is outdated
-        self.layout_info, self.objects = layout, objects
+        self.layout_info, self.objects, self.analog_note = layout, objects, note
         self._show_preview()
         self.signal, self.timeline, self.built_params = sig, timeline, params
         self.play_btn.setText("Transmit")
         self.play_btn.setEnabled(not self.player.active)
-        self.more_btn.setEnabled(not self.player.active)
+        self.more_btn.setEnabled(not self.player.active and not note)   # no packets in analog
         self.save_btn.setEnabled(True)
+        if note:
+            self.packet_map.set_rows([])
+            self.plan_info.setText(f"<b>Airtime {len(sig) / params.sample_rate:.1f} s</b><br>{note}<br>"
+                                   f"{get_modem(params.modem).description}")
+            self.time_label.setText(f"0.0 / {len(sig) / params.sample_rate:.1f} s")
+            return
         self.more_round = 0
         fs = params.sample_rate
         # Rows of the packet map: K and the number sent, per object
@@ -455,20 +507,24 @@ class TxTab(QWidget):
         def build():
             return rnd, pipeline.transmit_objects(objects, layout, params=params, more=rnd)
 
-        def done(result):
-            rnd, sig = result
-            self.more_round = rnd
-            self.plan_info.setText(self.plan_info.text().split("<br><i>Send more")[0]
-                                   + f"<br><i>Send more round {rnd}: {len(sig) / params.sample_rate:.1f} s"
-                                   f" of new packets ({pipeline.MORE_FRACTION:.0%} of K)</i>")
-            self._start_playing(sig, [], False)
-
         job = Job(build)
-        job.done.connect(done)
-        job.failed.connect(lambda msg: (self.plan_info.setText(f"<b>Error:</b> {msg}"),
-                                        self.more_btn.setEnabled(True)))
+        job.done.connect(self._more_done)          # methods: run in the GUI thread
+        job.failed.connect(self._more_failed)
         self._more_job = job
         job.start()
+
+    def _more_done(self, result) -> None:
+        rnd, sig = result
+        self.more_round = rnd
+        self.plan_info.setText(self.plan_info.text().split("<br><i>Send more")[0]
+                               + f"<br><i>Send more round {rnd}: "
+                               f"{len(sig) / self.built_params.sample_rate:.1f} s"
+                               f" of new packets ({pipeline.MORE_FRACTION:.0%} of K)</i>")
+        self._start_playing(sig, [], False)
+
+    def _more_failed(self, msg: str) -> None:
+        self.plan_info.setText(f"<b>Error:</b> {msg}")
+        self.more_btn.setEnabled(True)
 
     def _stop(self) -> None:
         self.player.stop()

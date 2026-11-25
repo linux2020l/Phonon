@@ -71,7 +71,10 @@ def test_settings_change_waits_for_build(app):
 def test_modems_listed_fastest_first(app):
     from imgsound_gui.tx_tab import RANK_BYTES, TxTab
     tab = TxTab()
+    from imgsound import analog
     names = [tab.modem.itemData(i) for i in range(tab.modem.count())]
+    assert tuple(names[-len(analog.ANALOG_MODEMS):]) == analog.ANALOG_MODEMS   # analog last
+    names = names[: -len(analog.ANALOG_MODEMS)]
     times = [pipeline.ProtocolParams(modem=m).airtime_s(RANK_BYTES) for m in names]
     assert times == sorted(times) and names[-1] == "fsk4"
 
@@ -205,3 +208,49 @@ def test_send_more_and_beacon_then_receive_from_memory(app, tmp_path):
             assert rx.result is not None and not rx.result.ok
     assert rx.result.ok and rx.result.earlier_packets > 0
     assert "earlier transmission" in rx.summary.text()
+
+
+def test_preview_follows_picture_settings_without_building(app):
+    """The picture preview (and its size) updates on its own; the signal does not."""
+    from imgsound_gui.tx_tab import TxTab
+    tab = TxTab()
+    end = time.time() + 30
+    while tab.layout_info is None and time.time() < end:
+        app.processEvents()
+        time.sleep(0.02)
+    assert tab.layout_info is not None and tab.objects and tab.signal is None
+    before = len(tab.objects[0])
+    tab.quality.setValue(90)
+    end = time.time() + 30
+    while len(tab.objects[0]) == before and time.time() < end:
+        app.processEvents()
+        time.sleep(0.02)
+    assert len(tab.objects[0]) > before and tab.signal is None
+    assert "bytes" in tab.image_info.text()
+
+
+def test_analog_modem_in_transmit_tab(app, tmp_path):
+    """An analog modem: preview without building, build gives a signal (no packet
+    map, no Send more), and the receive tab decodes a recording of it."""
+    from imgsound import audio_io
+    from imgsound_gui.rx_tab import RxTab
+    from imgsound_gui.tx_tab import TxTab
+    tx = TxTab()
+    tx.select_modem("air-analog")
+    end = time.time() + 30
+    while "analog" not in tx.image_info.text() and time.time() < end:
+        app.processEvents()
+        time.sleep(0.02)
+    assert "analog" in tx.image_info.text() and tx.signal is None
+    _wait_for_signal(app, tx)
+    assert tx.packet_map._rows == [] and not tx.more_btn.isEnabled()
+    wav = tmp_path / "analog.wav"
+    audio_io.write_wav(wav, tx.signal, 48000)
+    rx = RxTab()
+    rx.decode_file(wav)
+    end = time.time() + 120
+    while rx.result is None and time.time() < end:
+        app.processEvents()
+        time.sleep(0.02)
+    assert rx.result is not None and rx.result.ok and rx.result.modem == "air-analog"
+    assert "carrier SNR" in rx.summary.text()

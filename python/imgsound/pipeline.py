@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import fec, fountain, header, ldpc, packets, sync
+from . import analog, fec, fountain, header, ldpc, packets, sync
 from .image_codec import LAYOUT_PREVIEW, Layout
 from .modem import MODEMS, Modem, get_modem
 
@@ -100,6 +100,7 @@ MORE_ROBUST = {
     "room-16qam": "room-qpsk", "room-qpsk": "room-bpsk", "room-bpsk": "room-bpsk",
     # air-bpsk already tolerates 18 ms of echo; room-bpsk would be 5x slower.
     "air-16qam": "air-qpsk", "air-qpsk": "air-bpsk", "air-bpsk": "air-bpsk",
+    "air-64qam": "air-16qam", "wide-64qam": "wide-16qam",
 }
 
 
@@ -124,7 +125,7 @@ def default_fec(modem: str) -> str:
     """
     if modem == "fsk4":
         return "ldpc"
-    if modem.endswith("16qam"):
+    if modem.endswith(("16qam", "64qam")):
         return "ldpc23"
     return "ldpc12"
 
@@ -139,6 +140,9 @@ def default_repair(modem: str) -> float:
 
 # One line per modem for the GUI / app: when to pick it (hardware runs 9-13).
 MODEM_HINTS = {
+    "air-64qam": "EXPERIMENTAL: needs a very clean path (phone right at the speaker); "
+                 "failed live at ~1 m (2026-11-25)",
+    "wide-64qam": "EXPERIMENTAL: audio cable only (needs ~25 dB of clean signal)",
     "air-16qam": "fastest at close range (laptop <-> phone, < 1 m); a moving hand or phone costs blocks",
     "air-qpsk": "half the speed of air-16qam, close range; a moving hand did not hurt it in any test",
     "air-bpsk": "close range, most robust of the air modes",
@@ -353,6 +357,8 @@ class ReceiveResult:
     # Valid packets of this picture the receiver already had from EARLIER
     # transmissions (RxMemory), included in symbols_received.
     earlier_packets: int = 0
+    # Analog modems (imgsound.analog): carrier SNR estimated from the training symbols.
+    analog_snr_db: float | None = None
     # Objects NOT complete whose first bytes arrived without a gap: obj ->
     # (those bytes, object length); image_codec.compose shows their top rows.
     partial: dict = field(default_factory=dict)
@@ -778,6 +784,13 @@ def receive(samples: np.ndarray, params: ProtocolParams | None = None,
     if not good:
         raise ReceiveError(f"{len(syncs)} preambles found, but no header could be decoded")
 
+    if analog.is_analog(headers[good[0]][0].modem):      # an analog picture: other receiver
+        s, (h, timing) = syncs[good[0]], headers[good[0]]
+        r = analog_result(samples, s, h, timing, emit)
+        if r is None:
+            raise ReceiveError("analog picture: its meta frame could not be decoded")
+        return r
+
     # The transmission (image) of the first good header; its parts in time order.
     image_id = headers[good[0]][0].image_id
     layout = headers[good[0]][0].layout
@@ -813,6 +826,30 @@ def receive(samples: np.ndarray, params: ProtocolParams | None = None,
         memory.forget(image_id)
     return _make_result(st, layout, image_id, len(syncs), headers_ok, syncs[good[0]], sr,
                         first_part_params)
+
+
+def analog_result(samples, s, h, timing, emit=_no_events) -> "ReceiveResult | None":
+    """An analog picture (imgsound.analog) after its header: ReceiveResult with the
+    picture as a PNG object (or None if the meta frame is lost). Raises
+    analog.NeedMoreAudio if the recording ends inside the body."""
+    sr = 48000
+    fast = uses_fast_header(h.modem)
+    data = s.start + _sync_samples(sr, fast) + int(round(np.clip(timing, -MAX_TIMING_STEP,
+                                                                 MAX_TIMING_STEP)))
+    got = analog.receive(samples, data, h, s.freq_offset_hz)
+    if got is None:
+        return None
+    pic, snr = got
+    png = analog.picture_png(pic)
+    emit("layout", layout=h.layout)
+    emit("object", obj=0, data=png)
+    return ReceiveResult(
+        payload=None, objects={0: png}, layout=h.layout, codec=packets.CODEC_WEBP,
+        image_id=h.image_id, payload_len=len(png), modem=h.modem, fec="analog", rs_parity=0,
+        interleave_depth=1, k=0, symbols_received=0, source_missing=[], codewords_total=0,
+        codewords_failed=0, bytes_corrected=0, syncs_found=1, headers_ok=1,
+        preamble_start_s=s.start / sr, preamble_score=s.score, freq_offset_hz=s.freq_offset_hz,
+        timing_drift=0.0, analog_snr_db=snr)
 
 
 def _make_result(st: "_RxState", layout: Layout, image_id: int, n_syncs: int, headers_ok: int,
