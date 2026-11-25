@@ -1042,10 +1042,18 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
       and was not kept;
     - ~17 dB remain against ~22 dB expected (TX clipping + echoes); worst at 0-3 kHz
       and 14-20 kHz; not explained yet.
-    Next candidates: a lower clipping target for the acoustic modes (the noise margin is
-    40+ dB, so the clipping that buys power costs SNR here), and knowing the drift from
-    the first block on (clock search on the first block of every segment, not only on a
-    failure).
+    Both candidates measured, neither kept:
+    - Clipping target of air-16qam: transmitter floor 24.2 / 28.8 / 34.7 / 42.7 / 52.1 dB
+      at PAPR 8 / 9 / 10 / 11 / 12 dB (RMS only 1.3 dB lower at 10); live (2 rounds
+      each, same placement) all give 14-15 dB carrier SNR: the clipping is not the live
+      limit. DEFAULT_PAPR_DB unchanged.
+    - Clock drift from the first block: in the simulator (air-16qam 7/8, 30 ppm, good room
+      and ideal 22 dB, 3 x 46 s) the lost codewords are spread over the whole segment;
+      blocks 0-1 hold 11-14 % of them (7 % if even): at most ~5 % fewer losses for 14
+      extra demodulations per segment. Not done.
+    - The probe's impulse response of this placement (`out/live/phone/probe_live_20261125_
+      200312_ir.wav`) in the simulator at 30 dB: air-16qam 7/8 decodes nothing (3 of 3),
+      as live: a channel to try receiver changes on, offline.
   - E4 (experiment, separate code under `python/experiments/`): pseudo-analog image body
     (SoftCast-like: DCT coefficients scaled and sent as OFDM carrier amplitudes, no
     quantisation, no FEC) behind our preamble + digital fast header; graceful degradation
