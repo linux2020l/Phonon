@@ -68,6 +68,58 @@ def _use_android_webp() -> None:
     image_codec._webp = webp
     image_codec.decode_image = decode
 
+    # A partly received picture (image_codec.decode_partial). BitmapFactory
+    # refuses the zero-padded file the PC version decodes (seen live
+    # 2026-11-25: 108/141 packets, nothing shown). ImageDecoder (Android 9+)
+    # is made for this: given the file's first bytes only, it reports
+    # "incomplete input", and when the listener accepts that it returns the
+    # rows it could decode, the rest left transparent. Decoded rows are exact,
+    # so the boundary is the first row that is transparent all across.
+    if Build.SDK_INT >= 28:
+        from java import dynamic_proxy
+        ImageDecoder = jclass("android.graphics.ImageDecoder")
+        ByteBuffer = jclass("java.nio.ByteBuffer")
+
+        class _Partial(dynamic_proxy(ImageDecoder.OnPartialImageListener)):
+            def onPartialImage(self, exception):
+                return True                   # show what was decoded
+
+        class _Header(dynamic_proxy(ImageDecoder.OnHeaderDecodedListener)):
+            def onHeaderDecoded(self, decoder, info, source):
+                decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE)  # readable pixels
+                decoder.setOnPartialImageListener(_Partial())
+
+        def decode_partial(prefix: bytes, total_len: int):
+            if not prefix or len(prefix) >= total_len:
+                return None
+            try:
+                src = ImageDecoder.createSource(ByteBuffer.wrap(bytes(prefix)))
+                bmp = ImageDecoder.decodeBitmap(src, _Header())
+            except Exception as e:
+                print(f"decode_partial: {len(prefix)}/{total_len} B: {e!r}")  # -> logcat
+                return None
+            png = compress(bmp, CompressFormat.PNG, 100)
+            img = Image.open(io.BytesIO(png)).convert("RGBA")
+            px = np.asarray(img)
+            # Rows not decoded come back empty: transparent, or (seen on the
+            # S23+, an opaque picture) pure black. The boundary is where the
+            # run of such rows at the bottom begins. A picture whose real
+            # bottom is pure black only loses those rows (shown grey).
+            empty_row = (px[..., 3].max(axis=1) == 0) | (px[..., :3].max(axis=(1, 2)) == 0)
+            filled = np.flatnonzero(~empty_row)
+            rows = int(filled[-1]) + 1 if len(filled) else 0
+            below = (np.arange(len(px)) >= rows)[:, None, None]    # only the run at the bottom
+            img = Image.fromarray(np.where(below, 0, px).astype(np.uint8), "RGBA")
+            print(f"decode_partial: {len(prefix)}/{total_len} B -> {rows}/{img.height} rows")
+            if rows == 0:
+                return None
+            # Rows below the boundary: mid grey (compose dims / covers them).
+            grey = Image.new("RGB", img.size, (128, 128, 128))
+            grey.paste(img.convert("RGB"), (0, 0), img)
+            return grey, rows
+
+        image_codec.decode_partial = decode_partial
+
 
 try:
     _use_android_webp()
@@ -272,7 +324,7 @@ class Receiver:
 
     def picture_png(self) -> bytes:
         """The picture from the objects complete so far (empty if none)."""
-        if self.layout is None or not self.objects:
+        if self.layout is None or not (self.objects or self.partial):
             return b""
         composed = image_codec.compose(self.layout, self.objects, self.partial)
         return _png(composed.image) if composed else b""

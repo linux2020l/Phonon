@@ -271,8 +271,14 @@ prediction, dimmed toward grey).
   row shown; nothing below ~40 % of the file (the first partition, the macroblock modes
   of the whole picture, is ~25-35 % of a WebP); exact rows ~ 29 % of the height at
   half the file, 48 % at 70 %, 71 % at 90 %.
-- Android decodes WebP with BitmapFactory (the bridge), not Pillow: whether it accepts the
-  padded file is to be seen on the phone; if not, compose simply shows nothing extra.
+- Android (live, 2026-11-25, S23+): BitmapFactory refuses the padded file. The bridge
+  replaces `decode_partial` with Android's ImageDecoder (Android 9+), which is made for
+  partly downloaded pictures: given only the received bytes it returns the rows it could
+  decode, the rest empty (on the S23+ opaque black, elsewhere transparent); the exact rows
+  end where that empty run at the bottom begins. Live test, laptop -> phone, air-qpsk,
+  transmission cut at 65 %: 12204 of 15860 bytes -> 183 of 360 rows shown, grey below.
+  (On the way: the bridge drew nothing while no object was complete; fixed.)
+
 ## 4. Bandwidth: a configurable parameter, not a constant
 
 ### 4.1 Channel types
