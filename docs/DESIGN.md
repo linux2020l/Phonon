@@ -367,12 +367,32 @@ two new ids: packet codec `CODEC_FILE` = 2 and header layout mode `LAYOUT_FILE` 
   carrier from time averaging (+-12 symbols) plus +-2 carriers where the profile allows
   it (narrow, wide; not acoustic, whose 15 ms echoes ripple the response every ~67 Hz).
   A fixed comb with interpolation could not follow that ripple.
+- **Custom band (header v5, 2026-11-26).** Any OFDM data modem can be moved to a band of
+  the user's choice: `narrow-qpsk@1000-2000` is narrow-qpsk (25 Hz carriers, 8 ms
+  prefix, the same receiver settings) on the carriers inside 1000-2000 Hz (40 instead of
+  88, so 1.25 instead of 2.75 kbit/s raw). The profile thus stands for the *channel
+  family* (carrier spacing + prefix = how much echo / fading it rides out: `narrow` for
+  radio, `air` for acoustics), the band is a separate setting. Rules
+  (`modem.band_problem`): edges in 100 Hz steps (one byte each in the header, 0 = the
+  profile's own band), at least 500 Hz wide, at most 20 kHz, and the band must contain
+  **1000-2000 Hz**, because the preamble (tones 775-1960 Hz, chirp 800-2000 Hz) and the
+  robust header (1000-1937.5 Hz) stay where they are. Losing the preamble's 775 Hz tone
+  is tolerated: it is one of seven (a room notch does the same); simulated through a
+  1000-2000 Hz SSB filter, narrow-qpsk and narrow-16qam decode (`tests/test_band.py`).
+  A band narrower than the fast header's 400-2600 Hz always gets the robust header.
+  fsk4 (fixed tones 1000-1750 Hz, inside every valid band) and the analog modems take
+  no band. In the hybrid mode the preview's more robust modem keeps the band (or is
+  fsk4). Header v5 = v4 + `band_lo`, `band_hi`: 20 bytes, 36 on air, the robust header
+  2.30 s instead of 2.18 s (+0.4 % airtime at 30 s segments); the fast one stays 0.24 s.
+  A band that is no valid band for that modem makes the header garbage (rejected).
+  Set with `encode.py --band 1000-2000`, or the "Band" row of the GUI and the app
+  (modem's own / 1000-2000 / 300-2700 / custom; the custom edges' ranges keep it valid).
 - **Segments and header (M6):** the transmission is a sequence of segments of
   ~SYNC_INTERVAL_S = 30 s (10 s before header v4): `preamble | gap | header | gap | n blocks`. The header (11
   bytes: version, modem id, RS parity, depth, n_blocks, first_block, image_id, CRC-16;
   RS-protected with 16 parity bytes, sent in 4-FSK) makes the receiver settings-free.
-  Since v4 there are two header kinds: the robust one (4-FSK, 2.18 s) and a fast one
-  (the same 34 bytes in narrow-bpsk, 0.24 s) for 16QAM and wide modes; the preamble's
+  Since v4 there are two header kinds: the robust one (4-FSK, 2.18 s; 2.30 s since v5) and a fast one
+  (the same 34 bytes, 36 since v5, in narrow-bpsk, 0.24 s) for 16QAM and wide modes; the preamble's
   blip goes up for the robust and down for the fast header.
   Because segments are contiguous and their length follows from the header, ONE good
   header fixes the layout of the whole transmission: segments whose preamble is lost and

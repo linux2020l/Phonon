@@ -72,6 +72,11 @@ class TxState {
     var quality by mutableStateOf(50f)
     var grey by mutableStateOf(false)    // greyscale: 11-30 % fewer bytes on photos
     var modem by mutableStateOf("room-16qam")
+    // Custom band (header v5): "own" = the modem's own band, else one of BAND_PRESETS
+    // or "custom" (bandLo..bandHi). Kept valid by the steppers: lo <= 1000, hi >= 2000.
+    var band by mutableStateOf("own")
+    var bandLo by mutableStateOf(1000)
+    var bandHi by mutableStateOf(2000)
     var fec by mutableStateOf("auto")
     var rsParity by mutableStateOf(32)
     var depth by mutableStateOf(0)   // 0 = auto (by modem)
@@ -98,7 +103,18 @@ class TxState {
     var playing by mutableStateOf(false)
     var position by mutableStateOf(0.0)         // seconds played
     val player = Player()
+
+    /** The modem name sent with, with the custom band if one is chosen and the
+     *  modem takes one: "narrow-qpsk@1000-2000" (the band goes into the header). */
+    val sendModem: String
+        get() = if (band == "own") modem else Py.str("modem_with_band", modem, bandLo, bandHi)
 }
+
+/** Band presets: (key, label, low Hz to high Hz). */
+val BAND_PRESETS = listOf(
+    Triple("1000-2000", "1000-2000 Hz (narrow radio filter)", 1000 to 2000),
+    Triple("300-2700", "300-2700 Hz (SSB / voice channel)", 300 to 2700),
+)
 
 @Composable
 fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
@@ -135,7 +151,8 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
     // digit typed): the signal remembers the settings it was built with, and while
     // they differ from the current ones the main button reads "Build signal".
     val key = listOf<Any?>(s.content, s.file, s.text, s.image, s.mode, s.cols, s.rows, s.sizeIdx,
-        s.quality.toInt(), s.grey, s.modem, s.fec, s.rsParity, s.depth, s.repair.toInt(), s.fmComp)
+        s.quality.toInt(), s.grey, s.modem, s.band, s.bandLo, s.bandHi, s.fec, s.rsParity, s.depth,
+        s.repair.toInt(), s.fmComp)
     val hasSource = when (s.content) {
         "file" -> s.file != null
         "text" -> s.text.isNotBlank()
@@ -146,7 +163,7 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
     // encoding one picture is quick; only the signal waits for "Build signal".
     // The pause makes a burst of changes (typing a number) cost one encode.
     LaunchedEffect(s.content, s.file, s.text, s.image, s.mode, s.cols, s.rows, s.sizeIdx,
-                   s.quality.toInt(), s.grey, s.modem) {
+                   s.quality.toInt(), s.grey, s.modem, s.band, s.bandLo, s.bandHi) {
         delay(300)
         try {
             encodeContent(s)
@@ -222,7 +239,26 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Dropdown("Modem (fastest first)", modems, s.modem, { s.modem = it })
-                Text(remember(s.modem) { Py.str("modem_info", s.modem) },
+                // Custom band: only the OFDM data modems take one (fsk4 / analog: fixed).
+                val takesBand = remember(s.modem) { Py.str("takes_band", s.modem) == "True" }
+                if (takesBand) {
+                    Dropdown("Band", listOf("own" to "modem's own band") +
+                        BAND_PRESETS.map { it.first to it.second } + ("custom" to "custom..."),
+                        s.band, { choice ->
+                            BAND_PRESETS.find { it.first == choice }?.let {
+                                s.bandLo = it.third.first
+                                s.bandHi = it.third.second
+                            }
+                            s.band = choice
+                        })
+                    if (s.band == "custom") {
+                        // The ranges keep the band valid: the preamble and the header need 1000-2000 Hz.
+                        Stepper("Band from, Hz", s.bandLo, 100..1000, { s.bandLo = it }, 100)
+                        Stepper("Band to, Hz", s.bandHi, 2000..20000, { s.bandHi = it }, 100)
+                    }
+                }
+                val infoModem = if (takesBand) s.sendModem else s.modem
+                Text(remember(infoModem) { Py.str("modem_info", infoModem) },
                     style = MaterialTheme.typography.bodySmall)
                 if (!s.modem.endsWith("-analog")) {   // analog has no FEC / packets
                 Dropdown("FEC", listOf("auto" to "auto (by modem)", "ldpc" to "LDPC 7/8",
@@ -355,7 +391,7 @@ private suspend fun buildSignal(s: TxState, key: List<Any?>) {
     try {
         encodeContent(s)
         val plan = JSONObject(withContext(Dispatchers.Default) {
-            Py.str("build", s.modem, s.fec, s.rsParity, s.depth, s.repair.toDouble(), s.fmComp)
+            Py.str("build", s.sendModem, s.fec, s.rsParity, s.depth, s.repair.toDouble(), s.fmComp)
         })
         s.plan = plan.getString("text")
         s.airtime = plan.getDouble("airtime")
@@ -394,7 +430,7 @@ private suspend fun encodeContent(s: TxState) {
             }
             val data = if (isText) s.text.toByteArray(Charsets.UTF_8) else s.file!!
             val info = JSONObject(withContext(Dispatchers.Default) {
-                Py.str("encode_file", data, if (isText) "message.txt" else s.fileName, isText, s.modem)
+                Py.str("encode_file", data, if (isText) "message.txt" else s.fileName, isText, s.sendModem)
             })
             s.preview = null
             s.pictureInfo = info.getString("size_text")
@@ -408,7 +444,7 @@ private suspend fun encodePicture(s: TxState, img: ByteArray) {
     val (w, h) = SIZE_PRESETS[s.sizeIdx]
     val info = JSONObject(withContext(Dispatchers.Default) {
         Py.str("encode_picture", img, s.mode, s.cols, s.rows, w, h, s.quality.toInt(),
-            s.grey, s.modem)
+            s.grey, s.sendModem)
     })
     val png = Base64.decode(info.getString("preview"), Base64.DEFAULT)
     s.preview = BitmapFactory.decodeByteArray(png, 0, png.size)

@@ -8,10 +8,10 @@ so a receiver can start at ANY segment (join late, survive a destroyed
 preamble) and needs no settings: the header names the modem, the FEC and how
 the received objects form the picture.
 
-Header format (big-endian), 18 bytes:
+Header format (big-endian), 20 bytes:
 
     offset  size  field
-    0       1     version       header format version, currently 4
+    0       1     version       header format version, currently 5
     1       1     modem_id      index into MODEM_IDS (below)
     2       1     fec_id        0 = Reed-Solomon, 1/2/3 = LDPC rate 7/8, 2/3, 1/2 (FEC_IDS)
     3       1     fec_param     RS: parity bytes per codeword; LDPC: 0
@@ -24,16 +24,22 @@ Header format (big-endian), 18 bytes:
     11      2     width         picture width, pixels
     13      2     height        picture height, pixels
     15      1     grid          (cols << 4) | rows
-    16      2     crc16         CRC-16/CCITT-FALSE of bytes 0..15
+    16      1     band_lo       custom band, low edge / 100 Hz (v5); 0 = the profile's band
+    17      1     band_hi       custom band, high edge / 100 Hz (v5); 0 with band_lo = 0
+    18      2     crc16         CRC-16/CCITT-FALSE of bytes 0..17
 
-It is protected by Reed-Solomon with HEADER_PARITY = 16 parity bytes (34 bytes
+A custom band (modem.split_band: "narrow-qpsk@1000-2000") is only allowed for
+the OFDM data modems and must pass modem.band_problem; a header with any other
+band is rejected as garbage.
+
+It is protected by Reed-Solomon with HEADER_PARITY = 16 parity bytes (36 bytes
 total, corrects 8 bad bytes or 16 erasures) and always sent with HEADER_MODEM,
 so the header decodes wherever any data mode could work.
 
 Modulation: the robust header (v3) or, since v4, a fast one (FAST_HEADER_MODEM,
 below) for the modes that need a good channel anyway; the preamble tells which.
 Robust (v3): "header-fsk4" = 4-FSK at 62.5 baud (16 ms symbols) with
-frequency hopping, see modem_fsk.HEADER_PARAMS; 136 symbols = 2.18 s.
+frequency hopping, see modem_fsk.HEADER_PARAMS; 144 symbols = 2.30 s (v4, 18 bytes: 2.18 s).
 v2 used plain 4-FSK at 250 baud (0.54 s). Hardware tests showed why it had to
 change: in real rooms the 4 ms symbols drown in echoes, and a tone that falls
 into a notch of the room's frequency response is lost every time. Without a
@@ -51,9 +57,11 @@ import numpy as np
 
 from . import fec
 from .image_codec import Layout
-from .modem import get_modem
+from .modem import BAND_STEP_HZ, band_problem, get_modem, split_band, supports_band, with_band
 
-VERSION = 4  # 4: 30 s segments (pipeline.SYNC_INTERVAL_S); no receiver for older ones
+# 4: 30 s segments (pipeline.SYNC_INTERVAL_S); 5: custom band (2026-11-26).
+# No receiver for older ones.
+VERSION = 5
 HEADER_PARITY = 16
 
 # Fixed numbering for the header (part of the specification: never reorder).
@@ -68,10 +76,10 @@ MODEM_IDS = ["fsk4",
 # Append only: the index is on air. ldpc = rate 7/8, ldpc23 = 2/3, ldpc12 = 1/2.
 FEC_IDS = ["rs", "ldpc", "ldpc23", "ldpc12"]
 
-_FIELDS = struct.Struct(">BBBBBBHHBHHB")
+_FIELDS = struct.Struct(">BBBBBBHHBHHBBB")
 _CRC = struct.Struct(">H")
-PAYLOAD_SIZE = _FIELDS.size + _CRC.size          # 18
-CODED_SIZE = PAYLOAD_SIZE + HEADER_PARITY        # 34 bytes on air
+PAYLOAD_SIZE = _FIELDS.size + _CRC.size          # 20
+CODED_SIZE = PAYLOAD_SIZE + HEADER_PARITY        # 36 bytes on air
 
 HEADER_MODEM = "header-fsk4"
 # Fast header (since v4): the same 34 bytes in OFDM BPSK, 400-2600 Hz (passes a
@@ -79,6 +87,7 @@ HEADER_MODEM = "header-fsk4"
 # modes that need a good channel anyway (pipeline.ProtocolParams.fast_header);
 # the preamble's blip direction says which header follows (sync.py).
 FAST_HEADER_MODEM = "narrow-bpsk"
+FAST_HEADER_BAND_HZ = (400, 2600)    # = the narrow profile's band (modem_ofdm.PROFILES)
 
 
 def _modem(fast: bool):
@@ -103,9 +112,11 @@ def _crc16(data: bytes) -> int:
 
 def encode(h: Header) -> bytes:
     lay = h.layout
-    fields = _FIELDS.pack(VERSION, MODEM_IDS.index(h.modem), FEC_IDS.index(h.fec),
+    base, band = split_band(h.modem)
+    lo, hi = (0, 0) if band is None else (band[0] // BAND_STEP_HZ, band[1] // BAND_STEP_HZ)
+    fields = _FIELDS.pack(VERSION, MODEM_IDS.index(base), FEC_IDS.index(h.fec),
                           h.rs_parity, h.depth, h.n_blocks, h.first_block, h.image_id,
-                          lay.mode, lay.width, lay.height, (lay.cols << 4) | lay.rows)
+                          lay.mode, lay.width, lay.height, (lay.cols << 4) | lay.rows, lo, hi)
     payload = fields + _CRC.pack(_crc16(fields))
     return fec.encode_short(payload, HEADER_PARITY)
 
@@ -139,12 +150,18 @@ def _decode_with(coded: bytes, erasures) -> Header | None:
     if _CRC.unpack(crc)[0] != _crc16(fields):
         return None
     (version, modem_id, fec_id, rs_parity, depth, n_blocks, first_block, image_id,
-     mode, width, height, grid) = _FIELDS.unpack(fields)
+     mode, width, height, grid, lo, hi) = _FIELDS.unpack(fields)
     if (version != VERSION or modem_id >= len(MODEM_IDS) or fec_id >= len(FEC_IDS)
             or depth == 0 or rs_parity > 128 or mode > 3):   # 3 = file (since 2026-11-25)
         return None
+    modem = MODEM_IDS[modem_id]
+    if lo or hi:
+        band = (lo * BAND_STEP_HZ, hi * BAND_STEP_HZ)
+        if not supports_band(modem) or band_problem(band):
+            return None
+        modem = with_band(modem, band)
     layout = Layout(mode, width, height, max(1, grid >> 4), max(1, grid & 0xF))
-    return Header(MODEM_IDS[modem_id], FEC_IDS[fec_id], rs_parity, depth, n_blocks,
+    return Header(modem, FEC_IDS[fec_id], rs_parity, depth, n_blocks,
                   first_block, image_id, layout)
 
 

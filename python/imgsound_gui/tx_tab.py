@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog
 
 from imgsound import analog, audio_io, filedata, image_codec, ldpc, packets, pipeline
 from imgsound.image_codec import LAYOUT_PREVIEW
+from imgsound import modem as modem_mod
 from imgsound.modem import MODEMS, get_modem
 
 from .audio import Player, output_devices
@@ -43,7 +44,17 @@ FEC_CHOICES = [(None, "auto (by modem)"), ("ldpc", "LDPC 7/8"), ("ldpc23", "LDPC
                ("ldpc12", "LDPC 1/2"), ("rs", "Reed-Solomon")]
 
 
-RANK_BYTES = 4000   # picture size the modem list is ranked by (~ the test card)
+# Band row: "own" = the modem's own band, "LO-HI" = that band, "custom" = the two
+# boxes. Strings, not tuples: Qt stores item data as QVariant, findData cannot
+# match a Python tuple.
+BAND_CHOICES = [("own", "modem's own band"), ("1000-2000", "1000-2000 Hz (narrow radio filter)"),
+                ("300-2700", "300-2700 Hz (SSB / voice channel)"), ("custom", "custom...")]
+
+
+def _preset_band(value: str) -> tuple[int, int] | None:
+    """A preset's band; None for "own" and "custom"."""
+    return None if value in ("own", "custom") else modem_mod.split_band("x@" + value)[1]
+RANK_BYTES = 4000  # picture size the modem list is ranked by (~ the test card)
 
 
 def modem_choices() -> list[tuple[str, str]]:
@@ -197,8 +208,25 @@ class TxTab(QWidget):
         self.repair = QDoubleSpinBox(minimum=-1, maximum=200, decimals=0, suffix=" %", value=-1,
                                      specialValueText="auto (by modem)")
         self.fm_comp = QCheckBox("FM pre-emphasis compensation")
+        # Custom band (header v5): the OFDM modem on the carriers inside lo..hi.
+        # The spin box ranges alone keep every choice valid (modem.band_problem):
+        # 100 Hz steps, lo <= 1000 and hi >= 2000 (preamble + header band).
+        self.band_preset = QComboBox()
+        for value, text in BAND_CHOICES:
+            self.band_preset.addItem(text, value)
+        lo, hi = modem_mod.SYNC_BAND_HZ
+        step = modem_mod.BAND_STEP_HZ
+        self.band_lo = QSpinBox(minimum=step, maximum=lo, singleStep=step, value=lo, suffix=" Hz")
+        self.band_hi = QSpinBox(minimum=hi, maximum=modem_mod.MAX_BAND_HZ, singleStep=step,
+                                value=hi, suffix=" Hz")
+        band_row = QHBoxLayout()
+        band_row.addWidget(self.band_preset, 1)
+        band_row.addWidget(self.band_lo)
+        band_row.addWidget(QLabel("to"))
+        band_row.addWidget(self.band_hi)
         proto_form = QFormLayout()
         proto_form.addRow("Modem", self.modem)
+        proto_form.addRow("Band", band_row)
         proto_form.addRow("", self.modem_info)
         proto_form.addRow("FEC", self.fec)
         proto_form.addRow("RS parity bytes", self.rs_parity)
@@ -291,6 +319,10 @@ class TxTab(QWidget):
                   self.rs_parity, self.depth, self.repair):
             w.valueChanged.connect(self._settings_changed)
         self.fm_comp.toggled.connect(self._settings_changed)
+        self.band_preset.currentIndexChanged.connect(self._band_preset_changed)
+        for box in (self.band_lo, self.band_hi):
+            # editingFinished, not valueChanged: typing "1500" must not rebuild at "1"
+            box.editingFinished.connect(self._settings_changed)
         self.grey.toggled.connect(self._settings_changed)
         self.content.currentIndexChanged.connect(self._settings_changed)
         self.text_edit.textChanged.connect(self._settings_changed)
@@ -298,6 +330,34 @@ class TxTab(QWidget):
 
     def select_modem(self, name: str) -> None:
         self.modem.setCurrentIndex(self.modem.findData(name))
+
+    def set_band(self, band: tuple[int, int] | None) -> None:
+        """None = the modem's own band; else a custom lo..hi in Hz."""
+        if band is not None:
+            for box, v in ((self.band_lo, band[0]), (self.band_hi, band[1])):
+                box.blockSignals(True)
+                box.setValue(v)
+                box.blockSignals(False)
+        self.band_preset.setCurrentIndex(self.band_preset.findData("own" if band is None else "custom"))
+        self._settings_changed()
+
+    def band(self) -> tuple[int, int] | None:
+        """The custom band to send in, None = the modem's own (or one without bands)."""
+        value = self.band_preset.currentData()
+        if value == "own" or not modem_mod.supports_band(self.modem.currentData() or ""):
+            return None
+        if value == "custom":
+            return self.band_lo.value(), self.band_hi.value()
+        return _preset_band(value)
+
+    def _band_preset_changed(self) -> None:
+        band = _preset_band(self.band_preset.currentData())
+        if band is not None:                    # a fixed band: show it in the boxes
+            for box, v in zip((self.band_lo, self.band_hi), band):
+                box.blockSignals(True)
+                box.setValue(v)
+                box.blockSignals(False)
+        self._settings_changed()
 
     def _preset_changed(self) -> None:
         value = self.size_preset.currentData()
@@ -333,6 +393,13 @@ class TxTab(QWidget):
         for w in (self.fec, self.depth, self.repair):   # analog: no FEC, no packets
             w.setEnabled(not is_analog)
         self.quality_label.setText("Detail sent, % of DCT coeffs" if is_analog else "WebP quality")
+        takes_band = modem_mod.supports_band(self.modem.currentData() or "")
+        self.band_preset.setEnabled(takes_band)
+        custom = takes_band and self.band_preset.currentData() == "custom"
+        for box in (self.band_lo, self.band_hi):
+            box.setEnabled(custom)
+        self.band_preset.setToolTip("" if takes_band else
+                                    "fsk4 and the analog modems have a fixed band")
         kind = self.kind()
         self.open_btn.setVisible(kind == "picture")
         self.pic_settings.setVisible(kind == "picture")
@@ -387,7 +454,7 @@ class TxTab(QWidget):
     def params(self) -> pipeline.ProtocolParams:
         fec = self.fec.currentData()
         return pipeline.ProtocolParams(
-            modem=self.modem.currentData(),
+            modem=modem_mod.with_band(self.modem.currentData(), self.band()),
             rs_parity=self.rs_parity.value() if fec == "rs" else 0,
             interleave_depth=self.depth.value(),
             repair_fraction=None if self.repair.value() < 0 else self.repair.value() / 100,

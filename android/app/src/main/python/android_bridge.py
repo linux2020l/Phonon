@@ -21,6 +21,7 @@ import numpy as np
 
 from imgsound import analog, audio_io, filedata, image_codec, packets, pipeline, stream
 from imgsound.image_codec import LAYOUT_PREVIEW
+from imgsound import modem as modem_lib
 from imgsound.modem import MODEMS, get_modem
 
 FS = 48000
@@ -151,6 +152,22 @@ def modem_choices() -> str:
                        for t, m in ranked]
                       + [[m, f"{m}  (ANALOG, experimental; quality = % of detail)"]
                          for m in analog.ANALOG_MODEMS])
+
+
+def takes_band(modem: str) -> bool:
+    """Whether the modem can be moved to a custom band (the OFDM data modems)."""
+    return modem_lib.supports_band(modem)
+
+
+def modem_with_band(modem: str, lo: int, hi: int) -> str:
+    """The modem name to send with: "narrow-qpsk@1000-2000"; lo = hi = 0, or a
+    modem without bands, gives the modem's own band. The UI keeps lo / hi valid
+    (100 Hz steps, lo <= 1000, hi >= 2000); an invalid band raises here."""
+    if not (lo or hi) or not modem_lib.supports_band(modem):
+        return modem
+    name = modem_lib.with_band(modem, (int(lo), int(hi)))
+    get_modem(name)                       # raises ValueError for a band it cannot use
+    return name
 
 
 def modem_info(modem: str) -> str:

@@ -76,6 +76,7 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py encode.py ../samples/test_card.png ../out/test.wav    # image -> WAV
 & $py decode.py ../out/test.wav ../out/test_rx.png          # WAV -> image, exit 0 = CRC OK
 & $py encode.py ../docs/DESIGN.md ../out/f.wav --file --modem air-16qam   # any file (or --text "msg")
+& $py encode.py ../samples/test_card.png ../out/b.wav --modem narrow-qpsk --band 1000-2000  # custom band
 & $py decode.py ../out/f.wav ../out/received/               # a file / message: saved under its name
 & $py make_test_card.py                                      # regenerate samples/test_card.png
 & $py simulate.py ../out/test.wav ../out/test_fm.wav --channel fm --snr 8   # channel sim
@@ -134,7 +135,10 @@ speaker="left"|"right")` writes a one-speaker stereo file (`--speaker` in encode
 `get_modem`, and gets a FIXED id appended to `header.MODEM_IDS` (never reorder: the id
 is on air). The segment header has its own modulation, `header-fsk4` (4-FSK 62.5 baud
 with frequency hopping, `modem_fsk.HEADER_PARAMS`, 2.18 s); it is not a data modem and not in
-`MODEMS`. Since header v4, 16QAM and wide modes use a fast header instead (the same bytes in
+`MODEMS`. Custom band (header v5): an OFDM modem name may end in `@LO-HI`
+(`narrow-qpsk@1000-2000`, `modem.split_band` / `band_problem`: 100 Hz steps, must contain
+1000-2000 Hz); the band travels in the header, everything else passes the full name through
+(use `split_band(name)[0]` for rules by modem). Since header v4, 16QAM and wide modes use a fast header instead (the same bytes in
 `narrow-bpsk`, 0.24 s, `pipeline.uses_fast_header`); the preamble's blip direction (up =
 robust, down = fast) tells the receiver which one follows. The receiver is settings-free;
 `ProtocolParams` matters on the TX side. `pipeline.RxMemory` keeps partly received pictures by

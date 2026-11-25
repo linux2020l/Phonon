@@ -12,8 +12,14 @@ A modem must:
         the start of the next block, so the receiver tracks the drift.
 
 Available modems: see MODEMS / get_modem().
+
+Custom band (header v5): an OFDM modem name may end in "@LO-HI" (Hz, multiples
+of BAND_STEP_HZ), e.g. "narrow-qpsk@1000-2000": the same modem (carrier
+spacing, prefix, receiver settings) on the carriers inside LO..HI. The band
+travels in the segment header, so the receiver still needs no settings.
 """
 
+import dataclasses
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -85,10 +91,77 @@ MODEMS = ["fsk4"] + [f"{p}-{m}" for p in ("narrow", "acoustic", "wide", "room", 
 MODEMS += ["wide-64qam", "air-64qam"]
 
 
-@lru_cache(maxsize=None)
+# --- custom band --------------------------------------------------------------
+BAND_STEP_HZ = 100          # the header stores the edges in these units (one byte each)
+MIN_BAND_WIDTH_HZ = 500
+MAX_BAND_HZ = 20000
+# The preamble (7 tones 775-1960 Hz, chirp 800-2000 Hz, sync.py) and the robust
+# header (1000-1937.5 Hz, modem_fsk.HEADER_PARAMS) are not moved with the band:
+# every band must contain this, or the receiver cannot find or read a segment.
+# The preamble's 775 Hz tone may fall outside: it is one of 7 (see DESIGN).
+SYNC_BAND_HZ = (1000, 2000)
+
+
+def split_band(name: str) -> tuple[str, tuple[int, int] | None]:
+    """"narrow-qpsk@1000-2000" -> ("narrow-qpsk", (1000, 2000)); no "@" -> (name, None)."""
+    base, at, band = name.partition("@")
+    if not at:
+        return name, None
+    lo, dash, hi = band.partition("-")
+    if not dash or not lo.isdigit() or not hi.isdigit():
+        raise ValueError(f"bad band in {name!r}: expected MODEM@LO-HI in Hz, e.g. @1000-2000")
+    return base, (int(lo), int(hi))
+
+
+def with_band(base: str, band: tuple[int, int] | None) -> str:
+    """Inverse of split_band."""
+    return base if band is None else f"{base}@{band[0]}-{band[1]}"
+
+
+def band_problem(band: tuple[int, int]) -> str:
+    """Why a custom band cannot be used ("" = it can)."""
+    lo, hi = band
+    if lo % BAND_STEP_HZ or hi % BAND_STEP_HZ:
+        return f"band edges must be multiples of {BAND_STEP_HZ} Hz"
+    if not 0 < lo < hi <= MAX_BAND_HZ:
+        return f"band must lie within 0-{MAX_BAND_HZ} Hz, low edge below the high one"
+    if hi - lo < MIN_BAND_WIDTH_HZ:
+        return f"band must be at least {MIN_BAND_WIDTH_HZ} Hz wide"
+    if lo > SYNC_BAND_HZ[0] or hi < SYNC_BAND_HZ[1]:
+        return (f"band must contain {SYNC_BAND_HZ[0]}-{SYNC_BAND_HZ[1]} Hz "
+                "(preamble and segment header)")
+    return ""
+
+
+def supports_band(base: str) -> bool:
+    """Only the digital OFDM modems take a custom band (fsk4's tones are fixed,
+    the analog modems not yet)."""
+    from . import modem_ofdm
+    profile, _, modulation = base.partition("-")
+    return profile in modem_ofdm.PROFILES and modulation in modem_ofdm.MODULATIONS
+
+
 def get_modem(name: str) -> Modem:
-    """Modem by name (cached: building an OFDM modem precomputes tables)."""
+    """Modem by name, optionally with a custom band ("narrow-qpsk@1000-2000")."""
+    base, band = split_band(name)
+    return _get_modem(base, band)
+
+
+@lru_cache(maxsize=None)
+def _get_modem(name: str, band: tuple[int, int] | None) -> Modem:
+    """Cached: building an OFDM modem precomputes tables."""
     from . import modem_fsk, modem_ofdm  # local import avoids a circular import
+    if band is not None:
+        if not supports_band(name):
+            raise ValueError(f"{name} does not take a custom band (only OFDM: narrow-*, air-*, ...)")
+        problem = band_problem(band)
+        if problem:
+            raise ValueError(f"{with_band(name, band)}: {problem}")
+        profile, _, modulation = name.partition("-")
+        p = dataclasses.replace(modem_ofdm.PROFILES[profile], band_hz=(float(band[0]), float(band[1])))
+        m = modem_ofdm.OfdmModem(p, modulation, modem_ofdm.DEFAULT_PAPR_DB[modulation])
+        m.name = with_band(name, band)
+        return m
     if name == "fsk4":
         return modem_fsk.FskModem()
     if name.endswith("-analog"):  # analog picture modems (imgsound.analog, not in MODEMS)

@@ -3,13 +3,15 @@
 Usage:
     python encode.py IMAGE OUT.wav [--modem fsk4] [--mode whole|tiles|hybrid]
                      [--fec ldpc|rs] [--quality 50] [--grey] [--width 320] [--height 240]
-                     [--rs-parity 32] [--depth N] [--repair 10] [--fm-comp]
+                     [--rs-parity 32] [--depth N] [--repair 10] [--fm-comp] [--band 1000-2000]
     python encode.py ANY_FILE OUT.wav --file [--modem ...]        # the file as it is
     python encode.py "message text" OUT.wav --text [--modem ...]  # a text message
 
 Modems: fsk4 (robust, 500 bit/s) or <profile>-<bpsk|qpsk|16qam> with profile
 narrow (FM/SSB radio), acoustic (speaker -> mic), wide (audio cable), room
 (speaker -> mic across a room), air (fast speaker -> mic up to 20 kHz, close).
+--band LO-HI moves an OFDM modem to a custom band (Hz, 100 Hz steps, must
+contain 1000-2000 Hz), e.g. a radio whose filter passes only 1000-2000 Hz.
 
 Examples:
     python encode.py ../samples/test_card.png ../out/test_card.wav
@@ -17,6 +19,7 @@ Examples:
     python encode.py ../samples/test_card.png ../out/loop.wav --repair 100   # broadcast
     python encode.py ../docs/DESIGN.md ../out/design.wav --file --modem air-16qam
     python encode.py "Test, test" ../out/msg.wav --text --modem narrow-qpsk
+    python encode.py ../samples/test_card.png ../out/band.wav --modem narrow-qpsk --band 1000-2000
 
 decode.py needs none of these settings: every segment header announces them.
 """
@@ -27,13 +30,16 @@ import sys
 from pathlib import Path
 
 from imgsound import audio_io, filedata, image_codec, ldpc, packets, pipeline
-from imgsound.modem import MODEMS
+from imgsound.modem import MODEMS, band_problem, split_band, supports_band, with_band
 
 
 def add_protocol_args(ap: argparse.ArgumentParser) -> None:
     """Options shared by encode.py and decode.py."""
     ap.add_argument("--modem", choices=MODEMS, default=pipeline.DEFAULT_PARAMS.modem,
                     help="modulation (default %(default)s)")
+    ap.add_argument("--band", type=_band, default=None, metavar="LO-HI",
+                    help="custom band in Hz for an OFDM modem, e.g. 1000-2000 (100 Hz steps, "
+                         "must contain 1000-2000; default: the modem's own band)")
     ap.add_argument("--fec", choices=["rs", *ldpc.CODES], default=None,
                     help="ldpc: LDPC(2040,1784) rate 7/8 with soft decisions; ldpc23 / ldpc12: "
                          "rate 2/3 / 1/2, slower but several dB more robust; rs: Reed-Solomon "
@@ -47,12 +53,27 @@ def add_protocol_args(ap: argparse.ArgumentParser) -> None:
                          "air: enough for 8 OFDM symbols per block)")
 
 
+def _band(text: str) -> tuple[int, int]:
+    """argparse type for --band: "1000-2000" -> (1000, 2000), or an error message."""
+    try:
+        band = split_band("x@" + text)[1]
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected LO-HI in Hz, e.g. 1000-2000") from None
+    problem = band_problem(band)
+    if problem:
+        raise argparse.ArgumentTypeError(problem)
+    return band
+
+
 def protocol_params(args) -> pipeline.ProtocolParams:
     # Some options exist only in encode.py (--repair) or decode.py (--no-erasures).
     erasures = not getattr(args, "no_erasures", False)
     repair = getattr(args, "repair", None)          # None = by modem (default_repair)
     repair = None if repair is None else repair / 100
-    return pipeline.ProtocolParams(modem=args.modem,
+    band = getattr(args, "band", None)
+    if band is not None and not supports_band(args.modem):
+        raise SystemExit(f"--band: {args.modem} takes no custom band (only the OFDM modems)")
+    return pipeline.ProtocolParams(modem=with_band(args.modem, band),
                                    rs_parity=0 if args.fec in ldpc.CODES else args.rs_parity,
                                    interleave_depth=args.depth, use_erasures=erasures,
                                    repair_fraction=repair, fec=args.fec)

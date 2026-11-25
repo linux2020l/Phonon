@@ -97,6 +97,38 @@ def test_modems_listed_fastest_first(app):
     assert times == sorted(times) and names[-1] == "fsk4"
 
 
+def test_custom_band_from_tab_to_tab(app, tmp_path):
+    """Band row: presets and custom edges reach the modem name; fsk4 ignores them;
+    the receive tab reads the band from the header."""
+    from imgsound import audio_io
+    from imgsound_gui.rx_tab import RxTab
+    from imgsound_gui.tx_tab import TxTab
+    tx = TxTab()
+    tx.select_modem("narrow-qpsk")
+    assert tx.params().modem == "narrow-qpsk" and not tx.band_lo.isEnabled()
+    tx.band_preset.setCurrentIndex(tx.band_preset.findData("1000-2000"))
+    assert tx.params().modem == "narrow-qpsk@1000-2000"
+    tx.set_band((800, 2400))
+    assert tx.params().modem == "narrow-qpsk@800-2400" and tx.band_lo.isEnabled()
+    tx.band_lo.setValue(50)                 # below the box's minimum: clamped to a valid edge
+    assert tx.band_lo.value() == 100
+    tx.select_modem("fsk4")                 # fixed tones: no band, the row is disabled
+    assert tx.params().modem == "fsk4" and not tx.band_preset.isEnabled()
+    tx.select_modem("narrow-qpsk")
+    tx.set_band((1000, 2000))
+    _wait_for_signal(app, tx)
+    assert tx.built_params.modem == "narrow-qpsk@1000-2000"
+    wav = tmp_path / "band.wav"
+    audio_io.write_wav(wav, tx.signal, 48000, "left")
+    rx = RxTab()
+    rx.decode_file(wav)
+    end = time.time() + 120
+    while rx.result is None and time.time() < end:
+        app.processEvents()
+        time.sleep(0.02)
+    assert rx.result is not None and rx.result.ok and rx.result.modem == "narrow-qpsk@1000-2000"
+
+
 def test_tiles_give_one_row_per_tile(app):
     from imgsound_gui.tx_tab import TxTab
     tab = TxTab()

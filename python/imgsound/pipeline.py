@@ -35,7 +35,7 @@ import numpy as np
 
 from . import analog, fec, fountain, header, ldpc, packets, sync
 from .image_codec import LAYOUT_PREVIEW, Layout
-from .modem import MODEMS, Modem, get_modem
+from .modem import MODEMS, Modem, get_modem, split_band, supports_band, with_band
 
 LEAD_SILENCE_S = 0.3
 GAP_S = 0.02
@@ -109,8 +109,15 @@ def uses_fast_header(modem: str) -> bool:
     header, built to decode wherever fsk4 does (0 dB), buys them nothing, and
     in a fast transmission it is ~25 % of the airtime. They get the 0.24 s fast
     header (header.FAST_HEADER_MODEM, since v4). So do the air modes: close-range
-    acoustics with 30-45 dB of SNR (run 11), where speed is the point."""
-    return modem.endswith("16qam") or modem.startswith(("wide", "air"))
+    acoustics with 30-45 dB of SNR (run 11), where speed is the point.
+
+    A custom band that does not contain the fast header's 400-2600 Hz
+    (header.FAST_HEADER_MODEM) gets the robust header, which fits any valid band."""
+    base, band = split_band(modem)
+    if band is not None and not (band[0] <= header.FAST_HEADER_BAND_HZ[0]
+                             and band[1] >= header.FAST_HEADER_BAND_HZ[1]):
+        return False
+    return base.endswith("16qam") or base.startswith(("wide", "air"))
 
 
 def default_fec(modem: str) -> str:
@@ -123,6 +130,7 @@ def default_fec(modem: str) -> str:
     run 7 only at the code's limit (raw BER 1.7 %), acoustic-16qam not at all;
     2/3 corrects ~5 %. Speed is chosen with the modem, robustness comes with it.
     """
+    modem = split_band(modem)[0]
     if modem == "fsk4":
         return "ldpc"
     if modem.endswith(("16qam", "64qam")):
@@ -135,7 +143,7 @@ def default_repair(modem: str) -> float:
     air modes. An air block is 1.1 s, so one notification sound or a hand
     movement costs a whole block of up to 24 codewords (run 12); 10 % left no
     margin for a second one. Costs ~8 % of the speed."""
-    return 0.2 if modem.startswith("air") else 0.1
+    return 0.2 if split_band(modem)[0].startswith("air") else 0.1
 
 
 # One line per modem for the GUI / app: when to pick it (hardware runs 9-13).
@@ -159,7 +167,7 @@ MODEM_HINTS = {
 
 
 def modem_hint(modem: str) -> str:
-    return MODEM_HINTS.get(modem, "")
+    return MODEM_HINTS.get(split_band(modem)[0], "")
 
 
 DEPTH_STEPS = (4, 6, 8, 12, 16, 24, 32, 48, 64)
@@ -292,10 +300,12 @@ DEFAULT_PARAMS = ProtocolParams()
 
 def params_from_spec(spec: str) -> ProtocolParams:
     """ "narrow-qpsk" (default FEC) or "narrow-qpsk/ldpc12" (MODEM/FEC), as the
-    test tools (hwtest.py, compare.py) name a transmission setting."""
+    test tools (hwtest.py, compare.py) name a transmission setting; a custom
+    band goes with the modem: "narrow-qpsk@1000-2000/ldpc12"."""
     modem, _, fec_name = spec.partition("/")
-    if modem not in MODEMS:
+    if split_band(modem)[0] not in MODEMS:
         raise ValueError(f"unknown modem {modem!r}")
+    get_modem(modem)                              # raises on a band it cannot use
     fec_name = fec_name or default_fec(modem)
     if fec_name not in header.FEC_IDS:
         raise ValueError(f"unknown FEC {fec_name!r} (one of {header.FEC_IDS})")
@@ -520,7 +530,10 @@ def _parts(objects: list[bytes], layout: Layout, params: ProtocolParams):
     """
     sizes = [len(o) for o in objects]
     repairs = object_repairs(layout, sizes, params)
-    robust = MORE_ROBUST.get(params.modem, params.modem)
+    base, band = split_band(params.modem)
+    robust = MORE_ROBUST.get(base, base)
+    if band is not None and supports_band(robust):   # fsk4's tones fit any valid band
+        robust = with_band(robust, band)
     if layout.mode == LAYOUT_PREVIEW and params.robust_preview and robust != params.modem:
         # Depth 1: the preview is only a few packets; rounding them up to blocks
         # of 4 slow codewords would double its airtime. Not for a profile that

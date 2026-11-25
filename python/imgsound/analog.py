@@ -69,6 +69,10 @@ PAPR_DB = 12.0         # Gaussian-like values: clipping to 8 dB left a ~20 dB fl
 TRAIN_EVERY = 16          # one known symbol in 16: ~6 % of the body
 BLOCK_SYMBOLS = 48        # demodulated in blocks; timing tracked between them
 META_SIZE = 16           # bytes per meta frame (2 frames)
+# A meta frame is sent exactly like the segment header (same RS code, same
+# length on air), so its payload is padded with zeros to the header's size
+# minus the CRC: 18 bytes since header v5 (16 before).
+_FRAME_BYTES = header.PAYLOAD_SIZE - 2
 CORR = 32                # chunks with a correction in frame 2 (4 bits each)
 BLIND_MIN = 16           # chunks this big: the receiver measures their variance itself
 DEFAULT_QUALITY = 50      # % of the DCT coefficients sent
@@ -332,7 +336,7 @@ def _meta_coded(meta: Meta) -> list[bytes]:
     raw = meta.pack()
     out = []
     for k in range(2):
-        payload = raw[k * META_SIZE:(k + 1) * META_SIZE]
+        payload = raw[k * META_SIZE:(k + 1) * META_SIZE].ljust(_FRAME_BYTES, b"\0")
         payload += struct.pack(">H", binascii.crc_hqx(payload, 0xFFFF))
         out.append(fec.encode_short(payload, header.HEADER_PARITY))
     return out
@@ -389,9 +393,9 @@ def _meta_decode(samples, start, df, fast):
         payload = fec.decode_short(d.data, header.HEADER_PARITY, erasures)
         if payload is None:
             continue
-        body, crc = payload[:META_SIZE], payload[META_SIZE:META_SIZE + 2]
+        body, crc = payload[:_FRAME_BYTES], payload[_FRAME_BYTES:_FRAME_BYTES + 2]
         if struct.unpack(">H", crc)[0] == binascii.crc_hqx(body, 0xFFFF):
-            return body, d.timing_offset
+            return body[:META_SIZE], d.timing_offset
     return None, d.timing_offset
 
 
