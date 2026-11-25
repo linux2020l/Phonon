@@ -337,3 +337,39 @@ Chaquopy); 2 preambles, 2 fast headers, frequency offset -0.23 Hz.
 3. The first codewords of a transmission were lost again (as in runs 5-8): to be
    looked into.
 
+
+### Run 11 (2026-11-25): live recordings from the app, a waved hand, onset test
+
+Laptop (left speaker) -> Galaxy S23+ app (Receive, Listen, "Save audio": the first
+run with the phone's own live recordings, `run11/live_*.wav`). No audio processing on
+either side (all enhancements the author found were switched off).
+
+1. **Three live transmissions decoded completely on the phone**: wide-16qam / LDPC 2/3
+   100 s (48 of 640 codewords lost), wide-16qam ~3160 packets in 213 s (151 of 3476
+   lost), wide-bpsk / LDPC 1/2 66 s (15 of 256). The streaming receiver kept going
+   after every loss; replayed on the PC, live and batch receivers agree.
+2. **Lost codewords = the moments the author deliberately waved a hand** near the
+   laptop or the phone. A loss shows as a step in the channel's phase (20-50 deg per
+   band, |H| within 1 dB) during ~0.5 s, the timing jumping by 3-6 samples, then a
+   new steady channel. The same picture in the simulator: `simulate.py --hand`
+   (DESIGN 6.1).
+3. **Onset test** (`onset_left.wav`: the same wide-16qam transmission after 10 s of
+   silence, after 1 s, and after 4 s of noise, then the 22 kHz probe; nobody moving):
+   no codeword decoded in any section. Not the laptop's DSP: the probe at the end shows
+   a clean, linear path (THD 0.1 %, level steps within 0.1 dB, SNR 39-44 dB in every
+   band) but **strong echoes for this placement**: echo SIR 8 dB for `wide` (it
+   tolerates only 2 ms of echo), 12 for `acoustic`, 20 for `room`. The echo pattern
+   repeats with the data, so the three sections fail identically. SIR limit vs the
+   echo the guard interval tolerates (from `ir/run11_ir.wav`):
+
+   | Band | 2 ms | 4 ms | 8 ms | 17 ms | 25 ms | 42 ms | 60 ms |
+   |---|---|---|---|---|---|---|---|
+   | 300-15000 | 8.0 | 13.7 | 14.2 | 15.2 | 17.1 | 22.4 | 26.9 |
+   | 300-20000 | 8.0 | 13.7 | 14.2 | 15.2 | 17.2 | 22.5 | 27.0 |
+   | 800-6000 | 7.7 | 10.0 | 10.7 | 12.2 | 13.9 | 19.0 | 21.6 |
+   | 15000-20000 | 6.9 | 17.5 | 20.0 | 20.8 | 21.9 | 26.1 | 27.2 |
+
+4. **Above 15 kHz** (first probe with the 22 kHz sweep): SNR 43 dB at 15-18 kHz,
+   40.5 dB at 18-20 kHz, 32.5 dB at 20-21.3 kHz, laptop speaker -> S23+ microphone.
+   The high band also echoes less (15-20 kHz: 17.5 dB SIR at a 4 ms guard). Plot:
+   `run11/onset_probe.png`.
