@@ -92,7 +92,8 @@ class RxState : RxListener {
 
     /** [recordDir]: also save everything heard there as live_<time>.wav (for
      *  replaying a failure on the PC: adb pull, then decode.py / the GUI). */
-    fun startListening(source: Int, device: Device, recordDir: File?) {
+    fun startListening(context: Context, source: Int, device: Device, recordDir: File?) {
+        val app = context.applicationContext
         clearPicture()
         preambles.clear()
         val recordPath = recordDir?.let {
@@ -119,10 +120,13 @@ class RxState : RxListener {
             receiver?.callAttr("flush")
             ui.post {
                 listening = false
+                ListenService.stop(app)
                 status = "stopped after %.0f s".format(seconds) +
                     if (saved.isNotEmpty()) "; audio saved: ${File(saved).name}" else ""
             }
         }
+        // Keeps listening alive with the screen off (foreground service + wake lock).
+        ListenService.start(app)
         recorder.start(source, device.info) { queue.put(it) }
     }
 
@@ -253,7 +257,7 @@ fun ReceiveScreen(s: RxState) {
 
     // App-specific external storage: no permission needed, readable with
     // adb pull /sdcard/Android/data/org.imageoversound.app/files/recordings
-    fun listen() = s.startListening(sources[s.sourceIdx].first, inputs[s.inputIdx],
+    fun listen() = s.startListening(context, sources[s.sourceIdx].first, inputs[s.inputIdx],
         if (s.saveAudio) context.getExternalFilesDir("recordings") else null)
     val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) listen() else s.status = "no permission to record: allow the microphone in Settings"
