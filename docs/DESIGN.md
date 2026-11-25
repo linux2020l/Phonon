@@ -1012,6 +1012,16 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     Live test file: `out/hwtest/e3_air64qam_left.wav` (test card 1024 px, air-16qam 2/3,
     air-64qam 2/3, air-64qam 7/8; record with the app's Save audio, analyse with
     `e3_air64qam.py --check REC`).
+    **Live (2026-11-25 19:51, laptop left speaker -> S23+, app source "unprocessed"):**
+    air-16qam 2/3 complete (0/120 lost); air-64qam 2/3 lost 114/128; air-64qam 7/8
+    nothing. The SNR on the carriers, measured from the 16QAM constellation (decision-
+    directed EVM): 8.7 dB overall, 3 dB at 14-17 kHz; the author's own air-16qam
+    recordings at 18:29-18:30 ("voice recognition"): 13.0 and 15.3 dB. 64QAM needs
+    ~19-24 dB. **Not added to the protocol.** Lesson: the live limit is distortion
+    (reverberation, channel-estimate error), not noise: the probe measured 40 dB of SNR
+    against noise on the same path, the constellation sees 13-15 dB. More speed on air
+    needs a better receiver (channel estimation), not more level. Open: whether
+    "unprocessed" or the placement caused the 14-17 kHz hole (an A/B run decides).
   - E4 (experiment, separate code under `python/experiments/`): pseudo-analog image body
     (SoftCast-like: DCT coefficients scaled and sent as OFDM carrier amplitudes, no
     quantisation, no FEC) behind our preamble + digital fast header; graceful degradation
