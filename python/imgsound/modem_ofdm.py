@@ -114,6 +114,18 @@ class OfdmProfile:
     # every 4th carrier, shifting each symbol, half the carriers then never see
     # a pilot inside the block (99 % lost in the 2026-11-25 profile study).
     min_block_symbols: int = 0
+    # Channel tracking in time (HF, 2026-11-25): the per-carrier channel is
+    # averaged over +-time_smooth symbols, and the timing (phase slope over
+    # frequency) is measured per symbol (smoothed) or once for the whole block.
+    # A static path (room, cable) wants the long average (less noise). An HF
+    # path (Watterson model, channel.MODELS["hf_*"]) changes within ~0.3 s at
+    # 1 Hz Doppler spread, and with two paths 2 ms apart the per-symbol slope
+    # jumps whenever the stronger path changes: narrow-qpsk without noise on
+    # hf_poor had a BER of 14 % (nothing decoded) with +-12 and per-symbol
+    # timing, 2.8 % (all decoded) with +-4 and one slope per block; on a plain
+    # SSB channel at 4 dB both 6 %. The clock drift term stays either way.
+    time_smooth: int = 12
+    timing_per_symbol: bool = True
 
     @property
     def spacing_hz(self) -> float:
@@ -133,7 +145,8 @@ class OfdmProfile:
 
 
 PROFILES = {
-    "narrow": OfdmProfile("narrow", (400.0, 2600.0), cp=384, backoff=192),
+    "narrow": OfdmProfile("narrow", (400.0, 2600.0), cp=384, backoff=192,
+                          time_smooth=4, timing_per_symbol=False),      # HF fading
     # No smoothing across carriers: a 15 ms echo ripples the response every ~67 Hz
     # (2.7 carriers); averaging neighbours would flatten exactly what we must follow.
     "acoustic": OfdmProfile("acoustic", (800.0, 6000.0), cp=960, backoff=144, freq_smooth=0),
@@ -176,13 +189,13 @@ MODULATIONS = {
 DEFAULT_PAPR_DB = {"bpsk": 6.0, "qpsk": 6.0, "16qam": 8.0, "64qam": 9.0}
 
 
-def _weighted_time_average(x: np.ndarray, w: np.ndarray,
-                           freq: int = 0) -> tuple[np.ndarray, np.ndarray]:
-    """Moving average over +-SMOOTH symbols (axis 0) and +-freq carriers (axis 1)
+def _weighted_time_average(x: np.ndarray, w: np.ndarray, freq: int = 0,
+                           time: int = SMOOTH) -> tuple[np.ndarray, np.ndarray]:
+    """Moving average over +-time symbols (axis 0) and +-freq carriers (axis 1)
     with weights w (same shape as x). Returns (average, total weight); where
     the weight is 0 the average is 0."""
     def conv(a):
-        a = convolve1d(a, np.ones(2 * SMOOTH + 1), axis=0, mode="constant")
+        a = convolve1d(a, np.ones(2 * time + 1), axis=0, mode="constant")
         if freq:
             a = convolve1d(a, np.ones(2 * freq + 1), axis=1, mode="constant")
         return a
@@ -405,10 +418,13 @@ class OfdmModem(Modem):
         rate = (-2 * np.pi * ps * (clock_ratio - 1) * p.symbol / p.fft_size
                 if clock_ratio is not None else 0.0)              # pair phase change per symbol
         centred = pairs * np.exp(-1j * rate * s_idx)
-        smooth, _ = _weighted_time_average(centred[:, None], gw[:, None])
-        local = np.where(np.abs(smooth[:, 0]) > 0, smooth[:, 0], centred)
-        slope = (np.angle(local) + rate * s_idx) / ps              # per symbol, per carrier
         base = (centred * gw).sum() if good.any() else centred.sum()
+        if p.timing_per_symbol:
+            smooth, _ = _weighted_time_average(centred[:, None], gw[:, None], time=p.time_smooth)
+            local = np.where(np.abs(smooth[:, 0]) > 0, smooth[:, 0], centred)
+        else:
+            local = np.full(n_sym, base)                           # one slope (+ drift) per block
+        slope = (np.angle(local) + rate * s_idx) / ps              # per symbol, per carrier
         block_slope = np.angle(base) / ps                          # at the block centre = mean
         timing_offset = -block_slope * p.fft_size / (2 * np.pi)   # delay d -> -2*pi*k*d/N
         derot = np.exp(-1j * slope[:, None] * k[None, :])
@@ -455,7 +471,7 @@ class OfdmModem(Modem):
 
         # 3) Per-carrier channel: average that carrier's pilot looks over +-SMOOTH
         #    symbols. Where none is available (long dropout), use the block average.
-        h, weight = _weighted_time_average(aligned, w, p.freq_smooth)
+        h, weight = _weighted_time_average(aligned, w, p.freq_smooth, p.time_smooth)
         if prior_h is not None:
             h = (h * weight + prior_h * prior_looks) / np.maximum(weight + prior_looks, 1e-12)
             weight = weight + prior_looks

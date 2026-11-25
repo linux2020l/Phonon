@@ -88,6 +88,8 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py simulate.py IN.wav OUT.wav --channel ideal --ir ../out/hwtest/REC_ir.wav --snr 30  # measured path
 & $py simulate.py IN.wav OUT.wav --channel ideal --hand 0.5,0.32,10,1 --snr 30 --ppm 30   # waved hand (moving echo)
 & $py experiments/e4_analog.py --band narrow                # E4: analog picture body vs digital (~1 min) -> out/e4/
+& $py experiments/hf_study.py                               # E6: HF fading (Watterson) vs modem (~11 min) -> out/hf/
+& $py simulate.py IN.wav OUT.wav --channel hf_poor --snr 10  # HF skywave: hf_good/moderate/poor/disturbed
 & $py desktop.py                                             # desktop GUI (PySide6): transmit, receive (live / file)
 & $py make_shortcut.py                                       # Desktop + Start menu shortcut for the GUI (pythonw, no console)
 & $py compare.py --ir ../out/hwtest/ir/run5_ir.wav             # ours vs SSTV (~20 min) -> out/compare/

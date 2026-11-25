@@ -8,6 +8,7 @@ definition) and the demodulator are both correct.
 import dataclasses
 
 import numpy as np
+from scipy import signal as sps
 import pytest
 
 from imgsound import channel, measure, modem_fsk
@@ -224,9 +225,13 @@ def test_every_channel_passes_clean_signal(name):
     # it needs the robust setting measured in M4 (RS(255,191) + 50 % repair).
     params = (pipeline.ProtocolParams(fec="rs", rs_parity=64, repair_fraction=0.5)
               if name == "fm_mobile" else pipeline.DEFAULT_PARAMS)
+    # HF fading: fsk4 (4 ms symbols, no guard) fails from hf_poor on even without
+    # noise (2 ms echo; DESIGN 6, HF study); the narrow OFDM modes are the HF ones.
+    if model.hf_fading:
+        params = pipeline.ProtocolParams(modem="narrow-bpsk")
     r = measure.run_trial(model, None, 2000, np.random.default_rng(7), params)
     assert r.image_ok
-    if not model.dropouts:
+    if not model.dropouts and not model.hf_fading:      # fading: FEC fixes the deep fades
         assert r.bit_errors == 0
 
 
@@ -313,3 +318,32 @@ def test_moving_echo_doppler():
     assert abs(f_peak - expected) < 1.5, (f_peak, expected)
     still = channel.add_moving_echo(x, 0.001, 0.5, 0.0, 1.0, fs)
     assert np.allclose(still[100:], x[100:] + 0.5 * x[52:-48])
+
+
+def test_hf_fading_gain_has_the_specified_statistics():
+    """Watterson fading gain: mean power 1, Rayleigh amplitude (|g|^2 below 0.1
+    about 1 - e^-0.1 = 9.5 % of the time), Gaussian Doppler spectrum whose 2 sigma
+    is the specified spread."""
+    rng = np.random.default_rng(1)
+    fs = 1000
+    spread = 1.0
+    g = channel.fading_gain(fs * 3000, spread, fs, rng)       # 3000 s
+    p = np.abs(g) ** 2
+    assert abs(p.mean() - 1) < 0.05
+    assert abs(np.mean(p < 0.1) - (1 - np.exp(-0.1))) < 0.015
+    spec = np.abs(np.fft.fft(g)) ** 2
+    f = np.fft.fftfreq(len(g), 1 / fs)
+    sigma = np.sqrt(np.sum(f ** 2 * spec) / np.sum(spec))
+    assert abs(2 * sigma - spread) < 0.05 * spread
+
+
+def test_hf_channel_keeps_mean_power_and_fades():
+    rng = np.random.default_rng(2)
+    fs = 48000
+    t = np.arange(fs * 60) / fs
+    x = np.sin(2 * np.pi * 1500 * t)                            # one tone, 60 s
+    y = channel.watterson(x, 1e-3, 1.0, fs, rng)
+    env = np.abs(sps.hilbert(y))[fs:-fs]
+    ratio = np.mean(env ** 2) / np.mean(np.abs(sps.hilbert(x))[fs:-fs] ** 2)
+    assert 0.6 < ratio < 1.4                                     # one realization of a fade
+    assert np.percentile(env, 2) < 0.25 * np.median(env)        # deep fades happen

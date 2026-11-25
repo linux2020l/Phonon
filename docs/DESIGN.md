@@ -1206,6 +1206,43 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     checkbox, app switch, `encode.py --grey`, `image_codec.encode_layers(grey=True)`):
     the WebP is encoded from luma; receivers need no change. One of the author's photos:
     5818 -> 5078 bytes (-13 %).
+  - E6 HF skywave (100-1000+ km over SSB), simulated (2026-11-25). The channel model:
+    Watterson two-path fading (`channel.watterson`, `fading_gain`; ITU-R F.1487 /
+    CCIR 520): two equal paths delay_s apart, each with its own Rayleigh gain whose
+    Doppler spectrum is Gaussian with 2 sigma = the spread; on the analytic signal;
+    mean power kept; SNR = mean SNR (signal power taken before the fades). Presets
+    `hf_good` 0.5 ms / 0.1 Hz, `hf_moderate` 1 ms / 0.5 Hz, `hf_poor` 2 ms / 1 Hz,
+    `hf_disturbed` 4 ms / 2 Hz (codec2 ch --mpg / --mpp / --mpd), all 300-2700 Hz.
+    Tests check mean power, Rayleigh statistics and the spread.
+    **First finding, without noise:** narrow-qpsk BER 14 % on hf_poor, nothing
+    decoded. Cause: the OFDM receiver averaged each carrier's channel over +-12
+    symbols (1.2 s for narrow) and measured the timing slope per symbol; with two
+    paths 2 ms apart that slope jumps whenever the stronger path changes. Now
+    profile settings (`OfdmProfile.time_smooth`, `timing_per_symbol`); narrow uses
+    +-4 symbols and one slope per block (+ the clock drift term): BER 2.8 %, all
+    decoded; plain SSB at 4 dB unchanged (6 % raw BER both). Other profiles as
+    before (static paths: the long average is less noisy).
+    **Study** (`experiments/hf_study.py`, 4 kB payloads, defaults per modem, 30 ppm,
+    8 trials; SNR from which >= 90 % of the transmissions decode):
+
+    | channel | fsk4 (106 s) | narrow-bpsk (65 s) | narrow-qpsk (33 s) | narrow-16qam (13 s) |
+    |---|---|---|---|---|
+    | ssb, no fading | 0 dB | 0 | 3 | 9 |
+    | hf_good | 12 | 12 | 15 | 24 |
+    | hf_moderate | 9 | 6 | 9 | 18 |
+    | hf_poor | never | 6 | 12 | never |
+    | hf_disturbed | never | 12 | never (5/8 from 21 dB) | never |
+
+    Reading: (1) fsk4, the default and meant as the most robust mode, fails from
+    hf_poor on even without noise: 4 ms symbols and no guard against a 2 ms echo.
+    On HF the robust mode is narrow-bpsk (8 ms prefix). (2) hf_good is harder than
+    hf_moderate: at 0.1 Hz the channel holds one state for ~10 s, so a transmission
+    either passes whole or sits in a fade 10-15 dB below the mean; there is no time
+    diversity inside it. Remedies: Send more / beacon (a later attempt, another
+    fade), interleaving over longer spans. (3) narrow-qpsk has an error floor at
+    2 Hz spread. Not done yet: SNR against the peak (SSB is PEP-limited: OFDM's
+    ~8 dB PAPR vs fsk4's ~3 dB costs it ~5 dB there), codec2 DATAC on the same
+    channels (the author runs compare.py --systems codec2 with !), a real HF link.
 - **Then:** freeze the protocol spec -> native core (M11) -> two real radios (after
   checking the legal rules, section 8).
 

@@ -3,7 +3,8 @@
 Processing chain (each stage is skipped if the model does not use it):
 
     TX radio:  pre-emphasis -> soft limiter -> TX band-pass
-    "air":     echoes or a measured impulse response -> frequency offset
+    "air":     echoes or a measured impulse response -> HF fading (Watterson)
+               -> frequency offset
     RX radio:  de-emphasis -> + noise -> RX band-pass
 
 Why in this order:
@@ -52,6 +53,9 @@ class ChannelModel:
     # A MEASURED impulse response (probe.py / hwtest.py write one per recording),
     # applied in the "air" stage. compare=False: numpy arrays do not support ==.
     impulse_response: np.ndarray | None = field(default=None, compare=False, repr=False)
+    # HF ionospheric path (Watterson model, see watterson): (differential delay s,
+    # Doppler / frequency spread Hz) of two equal, independently fading paths.
+    hf_fading: tuple[float, float] | None = None
 
 
 MODELS: dict[str, ChannelModel] = {
@@ -74,6 +78,20 @@ MODELS: dict[str, ChannelModel] = {
     "ssb": ChannelModel(
         "ssb", "SSB HF: 300-2700 Hz, 20 Hz tuning offset",
         band_hz=(300.0, 2700.0), freq_offset_hz=20.0),
+    # HF skywave, 100-1000+ km (Watterson two-path model, ITU-R F.1487 / CCIR 520
+    # conditions; the same as codec2's ch tool --mpg / --mpp / --mpd):
+    "hf_good": ChannelModel(
+        "hf_good", "SSB HF, CCIR good / ITU quiet: 2 fading paths, 0.5 ms apart, 0.1 Hz spread",
+        band_hz=(300.0, 2700.0), hf_fading=(0.5e-3, 0.1)),
+    "hf_moderate": ChannelModel(
+        "hf_moderate", "SSB HF, CCIR moderate: 2 fading paths, 1 ms apart, 0.5 Hz spread",
+        band_hz=(300.0, 2700.0), hf_fading=(1e-3, 0.5)),
+    "hf_poor": ChannelModel(
+        "hf_poor", "SSB HF, CCIR poor / ITU disturbed: 2 fading paths, 2 ms apart, 1 Hz spread",
+        band_hz=(300.0, 2700.0), hf_fading=(2e-3, 1.0)),
+    "hf_disturbed": ChannelModel(
+        "hf_disturbed", "SSB HF, worse than CCIR poor (codec2 'mpd'): 4 ms apart, 2 Hz spread",
+        band_hz=(300.0, 2700.0), hf_fading=(4e-3, 2.0)),
     "acoustic": ChannelModel(
         "acoustic", "phone speaker -> mic at close range: 500-7000 Hz, room echoes",
         band_hz=(500.0, 7000.0),
@@ -210,6 +228,50 @@ def measured_model(path: str | Path, base: ChannelModel | None = None) -> Channe
                    impulse_response=load_impulse_response(path))
 
 
+def fading_gain(n: int, spread_hz: float, fs: int, rng: np.random.Generator,
+                rate_hz: float = 100.0) -> np.ndarray:
+    """A complex Rayleigh fading gain g(t), n samples at fs, E|g|^2 = 1.
+
+    Complex white Gaussian noise at a low rate (rate_hz, far above the spread)
+    filtered to a Gaussian Doppler spectrum whose "frequency spread" is
+    2 sigma = spread_hz (the CCIR / ITU definition), then interpolated to fs.
+    The filter is normalized by its energy, so the EXPECTED power is 1 (a
+    single realization fades: that is the point).
+    """
+    m = int(np.ceil(n / fs * rate_hz)) + 4
+    size = next_fast_len(max(m, 16 * int(rate_hz / max(spread_hz, 1e-3))))  # >> 1/spread
+    w = rng.normal(size=size) + 1j * rng.normal(size=size)
+    f = np.fft.fftfreq(size, 1 / rate_hz)
+    sigma = spread_hz / 2
+    h = np.exp(-f ** 2 / (4 * sigma ** 2))          # sqrt of exp(-f^2 / (2 sigma^2))
+    h *= np.sqrt(size / (2 * np.sum(h ** 2)))       # E|g|^2 = 1 (w has power 2)
+    g = np.fft.ifft(np.fft.fft(w) * h)[:m]
+    t_low = np.arange(m) / rate_hz
+    t = np.arange(n) / fs
+    return np.interp(t, t_low, g.real) + 1j * np.interp(t, t_low, g.imag)
+
+
+def watterson(x: np.ndarray, delay_s: float, spread_hz: float, fs: int,
+              rng: np.random.Generator) -> np.ndarray:
+    """HF ionospheric channel (Watterson, Juroshek, Bensema 1970; ITU-R F.1487):
+    two paths of equal mean power, delay_s apart, each multiplied by its own
+    independent Rayleigh fading gain (fading_gain). Works on the analytic
+    signal (the fading is a complex gain on the RF carrier, i.e. on every audio
+    frequency of an SSB signal alike). Mean power is kept.
+
+    What it does to a modem: the two paths interfere, so the response has
+    notches every 1/delay_s (1 kHz at 1 ms) that move as the gains change; the
+    whole band fades for ~1/spread s at a time (deep fades of 10-20 dB, a few %
+    of the time); the channel changes within a few 100 ms at 1 Hz spread.
+    """
+    n = len(x)
+    a = sps.hilbert(x, N=next_fast_len(n))[:n]
+    d = int(round(delay_s * fs))
+    a2 = np.concatenate([np.zeros(d, complex), a[: n - d]])
+    g1, g2 = fading_gain(n, spread_hz, fs, rng), fading_gain(n, spread_hz, fs, rng)
+    return np.real((g1 * a + g2 * a2) / np.sqrt(2))
+
+
 def frequency_shift(x: np.ndarray, offset_hz: float, fs: int) -> np.ndarray:
     """Shift every frequency component by offset_hz (as SSB mistuning does).
 
@@ -340,6 +402,12 @@ def simulate(
         y = sps.fftconvolve(y, model.impulse_response)[: len(y)]
     if model.moving_echo:
         y = add_moving_echo(y, *model.moving_echo, fs)
+    # Fading: the SNR is the MEAN SNR (as in every HF modem test), so the signal
+    # power is taken before the fades; measured after them, a transmission that
+    # happens to fall into a fade would get its noise lowered with it.
+    pre_fading_power = active_power(y) if model.hf_fading else None
+    if model.hf_fading:
+        y = watterson(y, *model.hf_fading, fs, rng)
     if model.freq_offset_hz:
         y = frequency_shift(y, model.freq_offset_hz, fs)
 
@@ -350,7 +418,8 @@ def simulate(
         # level for every signal with the same TX peak (as at a real receiver).
         signal_power = tx_peak_power * propagation_gain(model, fs)
     else:
-        signal_power = active_power(y) if model.dropouts else None
+        signal_power = (pre_fading_power if pre_fading_power is not None
+                        else active_power(y) if model.dropouts else None)
     if model.dropouts:
         y = add_dropouts(y, *model.dropouts, fs, rng)
 
