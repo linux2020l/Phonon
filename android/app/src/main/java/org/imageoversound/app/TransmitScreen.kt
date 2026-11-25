@@ -67,7 +67,7 @@ class TxState {
     var modem by mutableStateOf("room-16qam")
     var fec by mutableStateOf("auto")
     var rsParity by mutableStateOf(32)
-    var depth by mutableStateOf(4)
+    var depth by mutableStateOf(0)   // 0 = auto (by modem)
     var repair by mutableStateOf(10f)
     var fmComp by mutableStateOf(false)
     var speaker by mutableStateOf("both")
@@ -202,7 +202,7 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                     "ldpc23" to "LDPC 2/3", "ldpc12" to "LDPC 1/2", "rs" to "Reed-Solomon"),
                     s.fec, { s.fec = it })
                 if (s.fec == "rs") Stepper("RS parity bytes", s.rsParity, 0..128, { s.rsParity = it }, 2)
-                Stepper("Interleaving depth", s.depth, 1..16, { s.depth = it })
+                Stepper("Interleaving depth (0 = auto)", s.depth, 0..64, { s.depth = it })
                 LabeledSlider("Fountain repair", s.repair, 0f..100f, { s.repair = it },
                     { "${it.toInt()} %" })
                 Row(verticalAlignment = Alignment.CenterVertically) {

@@ -95,6 +95,8 @@ MORE_ROBUST = {
     # room-bpsk is the most robust mode in a reverberant room (fsk4's 4 ms symbols
     # drown in the echoes, hardware tests), so it is its own fallback.
     "room-16qam": "room-qpsk", "room-qpsk": "room-bpsk", "room-bpsk": "room-bpsk",
+    # air-bpsk already tolerates 18 ms of echo; room-bpsk would be 5x slower.
+    "air-16qam": "air-qpsk", "air-qpsk": "air-bpsk", "air-bpsk": "air-bpsk",
 }
 
 
@@ -102,8 +104,9 @@ def uses_fast_header(modem: str) -> bool:
     """16QAM and the wide (cable) modes need 16+ dB anyway: the 2.18 s robust
     header, built to decode wherever fsk4 does (0 dB), buys them nothing, and
     in a fast transmission it is ~25 % of the airtime. They get the 0.24 s fast
-    header (header.FAST_HEADER_MODEM, since v4)."""
-    return modem.endswith("16qam") or modem.startswith("wide")
+    header (header.FAST_HEADER_MODEM, since v4). So do the air modes: close-range
+    acoustics with 30-45 dB of SNR (run 11), where speed is the point."""
+    return modem.endswith("16qam") or modem.startswith(("wide", "air"))
 
 
 def default_fec(modem: str) -> str:
@@ -123,11 +126,33 @@ def default_fec(modem: str) -> str:
     return "ldpc12"
 
 
+DEPTH_STEPS = (4, 6, 8, 12, 16, 24, 32, 48, 64)
+
+
+def default_depth(modem: str, fec_name: str) -> int:
+    """Interleaving depth (codewords per block) a transmitter uses when none is
+    given: 4, or for a profile with min_block_symbols the smallest step of
+    DEPTH_STEPS whose block has at least that many OFDM symbols (air-16qam with
+    rate 2/3: 24 codewords = 1.1 s). The depth is in the header, so the
+    receiver needs no rule."""
+    profile = getattr(get_modem(modem), "profile", None)
+    need = getattr(profile, "min_block_symbols", 0)
+    if not need:
+        return 4
+    for depth in DEPTH_STEPS:
+        p = ProtocolParams(modem=modem, fec=fec_name, interleave_depth=depth)
+        if p.block_samples >= need * profile.symbol:
+            return depth
+    return DEPTH_STEPS[-1]
+
+
 @dataclass(frozen=True)
 class ProtocolParams:
     modem: str = "fsk4"           # see modem.MODEMS
     rs_parity: int = 32           # fec="rs" only: parity bytes per 255-byte codeword; 0 = no FEC
-    interleave_depth: int = 4     # codewords per interleaved block; 1 = no interleaving
+    # Codewords per interleaved block; 1 = no interleaving. None = by modem
+    # (default_depth: 4, more for the air profile), filled in by __post_init__.
+    interleave_depth: int | None = None
     use_erasures: bool = True     # receiver only: mark weak bytes as RS erasures
     # Transmitter only: fountain repair symbols, x K (rounded up to whole blocks,
     # so in practice ~13-15 %). 0.2 until header v4; 0.1 since: with LDPC rate
@@ -146,6 +171,8 @@ class ProtocolParams:
         # frozen dataclass: fields can only be set this way, once, here
         if self.fec is None:
             object.__setattr__(self, "fec", default_fec(self.modem))
+        if not self.interleave_depth:     # None (or 0 from a UI: "auto")
+            object.__setattr__(self, "interleave_depth", default_depth(self.modem, self.fec))
 
     @property
     def m(self) -> Modem:
@@ -411,8 +438,10 @@ def _parts(objects: list[bytes], layout: Layout, params: ProtocolParams):
     robust = MORE_ROBUST.get(params.modem, params.modem)
     if layout.mode == LAYOUT_PREVIEW and params.robust_preview and robust != params.modem:
         # Depth 1: the preview is only a few packets; rounding them up to blocks
-        # of 4 slow codewords would double its airtime.
-        preview_params = ProtocolParams(robust, params.rs_parity, 1,
+        # of 4 slow codewords would double its airtime. Not for a profile that
+        # needs long blocks (air: one codeword fills a single symbol).
+        needs_long = getattr(getattr(get_modem(robust), "profile", None), "min_block_symbols", 0)
+        preview_params = ProtocolParams(robust, params.rs_parity, None if needs_long else 1,
                                         params.use_erasures, params.repair_fraction, fec=params.fec)
         rest = list(range(1, len(objects)))
         return [(preview_params, [0], [repairs[0]]),

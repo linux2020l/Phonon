@@ -60,7 +60,8 @@ MODEM_IDS = ["fsk4",
              "narrow-bpsk", "narrow-qpsk", "narrow-16qam",
              "acoustic-bpsk", "acoustic-qpsk", "acoustic-16qam",
              "wide-bpsk", "wide-qpsk", "wide-16qam",
-             "room-bpsk", "room-qpsk", "room-16qam"]
+             "room-bpsk", "room-qpsk", "room-16qam",
+             "air-bpsk", "air-qpsk", "air-16qam"]          # since 2026-11-25
 # Append only: the index is on air. ldpc = rate 7/8, ldpc23 = 2/3, ldpc12 = 1/2.
 FEC_IDS = ["rs", "ldpc", "ldpc23", "ldpc12"]
 

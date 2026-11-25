@@ -3,10 +3,11 @@
 Usage:
     python encode.py IMAGE OUT.wav [--modem fsk4] [--mode whole|tiles|hybrid]
                      [--fec ldpc|rs] [--quality 50] [--width 320] [--height 240]
-                     [--rs-parity 32] [--depth 4] [--repair 20] [--fm-comp]
+                     [--rs-parity 32] [--depth N] [--repair 10] [--fm-comp]
 
 Modems: fsk4 (robust, 500 bit/s) or <profile>-<bpsk|qpsk|16qam> with profile
-narrow (FM/SSB radio), acoustic (speaker -> mic), wide (audio cable).
+narrow (FM/SSB radio), acoustic (speaker -> mic), wide (audio cable), room
+(speaker -> mic across a room), air (fast speaker -> mic up to 20 kHz, close).
 
 Examples:
     python encode.py ../samples/test_card.png ../out/test_card.wav
@@ -37,8 +38,9 @@ def add_protocol_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--rs-parity", type=int, default=pipeline.DEFAULT_PARAMS.rs_parity,
                     help="with --fec rs only: Reed-Solomon parity bytes per 255-byte "
                          "codeword, 0 = no FEC (default %(default)s)")
-    ap.add_argument("--depth", type=int, default=pipeline.DEFAULT_PARAMS.interleave_depth,
-                    help="interleaving depth in codewords, 1 = none (default %(default)s)")
+    ap.add_argument("--depth", type=int, default=None,
+                    help="interleaving depth in codewords, 1 = none (default: by modem, 4; "
+                         "air: enough for 8 OFDM symbols per block)")
 
 
 def protocol_params(args) -> pipeline.ProtocolParams:

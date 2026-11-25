@@ -140,7 +140,8 @@ class TxTab(QWidget):
             self.fec.addItem(text, value)
         self.rs_parity = QSpinBox(minimum=0, maximum=128, singleStep=2,
                                   value=pipeline.DEFAULT_PARAMS.rs_parity)
-        self.depth = QSpinBox(minimum=1, maximum=16, value=pipeline.DEFAULT_PARAMS.interleave_depth)
+        # 0 = auto: by modem (pipeline.default_depth; 4, or more for air)
+        self.depth = QSpinBox(minimum=0, maximum=64, value=0, specialValueText="auto (by modem)")
         self.repair = QDoubleSpinBox(minimum=0, maximum=200, decimals=0, suffix=" %",
                                      value=pipeline.DEFAULT_PARAMS.repair_fraction * 100)
         self.fm_comp = QCheckBox("FM pre-emphasis compensation")
@@ -286,7 +287,8 @@ class TxTab(QWidget):
         p = self.params()
         m = get_modem(p.modem)
         self.modem_info.setText(f"{m.description}<br>FEC by default: {pipeline.default_fec(p.modem)}"
-                                + (", fast header" if p.fast_header else ", robust header"))
+                                + (", fast header" if p.fast_header else ", robust header")
+                                + f"; depth by default: {pipeline.default_depth(p.modem, p.fec)}")
         if self.image_path is None:
             return
         mode = self.mode.currentText()

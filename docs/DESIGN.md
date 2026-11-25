@@ -788,7 +788,17 @@ WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
     WebP through Android's Bitmap API (Pillow on Android has none); microphone source
     `UNPROCESSED` where available. First app-to-app test: hardware run 10 (PC -> phone,
     wide-16qam / LDPC 2/3, ~98 kB in 37 s, ~21 kbit/s of picture data).
-11. **M11:** protocol spec frozen -> port the core to C/C++ or Rust (all high-speed
+11. **M10b: `air` profile** (2026-11-25, from the profile study in 6.1): fast acoustic
+    laptop <-> phone. 300-20000 Hz, 1576 carriers x 12.5 Hz (80 ms), 20 ms prefix (18 ms of
+    echo tolerated), modem ids appended (`air-bpsk/qpsk/16qam`), fast header, own
+    fallback chain (16qam -> qpsk -> bpsk). Its blocks must hold >= 8 OFDM symbols, so
+    the default interleaving depth is now chosen by modem (`pipeline.default_depth`:
+    air-16qam/2/3 24, air-qpsk/1/2 12, air-bpsk/1/2 6, everything else 4 as before).
+    Raw 47.3 kbit/s for air-16qam (wide-16qam 40.1); 100 kB with the default codes in
+    35 s (wide-16qam 41 s). Small pictures gain less: a block is 1.1 s. Simulated through
+    the run-11 "bad" placement (where wide-16qam decodes nothing), -20 ppm, 30 dB: hybrid
+    test card with rate 1/2, no codeword lost, live (streaming) receiver.
+12. **M11:** protocol spec frozen -> port the core to C/C++ or Rust (all high-speed
     parts) -> the Android app and the PC use the native core instead of Python.
 
 We add each feature separately and keep a working encode/decode at every step.

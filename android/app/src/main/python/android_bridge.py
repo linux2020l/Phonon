@@ -101,7 +101,7 @@ def modem_choices() -> str:
 def modem_info(modem: str) -> str:
     p = pipeline.ProtocolParams(modem=modem)
     return (f"{get_modem(modem).description}\nFEC by default: {pipeline.default_fec(modem)}, "
-            f"{'fast' if p.fast_header else 'robust'} header")
+            f"{'fast' if p.fast_header else 'robust'} header, depth {p.interleave_depth}")
 
 
 def object_label(layout, obj: int) -> str:

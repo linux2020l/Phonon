@@ -17,6 +17,10 @@ fs = 48 kHz. FFT size 1920 -> carrier spacing 25 Hz (room: 3840 -> 12.5 Hz).
 | acoustic | 800-5975 Hz   | 208      | 20 ms         | speaker -> mic (echoes)      |
 | wide     | 300-14975 Hz  | 588      | 4 ms          | USB-C audio cable            |
 | room     | 800-5987 Hz   | 416      | 45 ms         | speaker -> mic in a real room|
+| air      | 300-19987 Hz  | 1576     | 20 ms         | fast speaker -> mic, close   |
+
+air: 12.5 Hz carriers (80 ms) like room, 300-20000 Hz, 20 ms prefix (18 ms
+of echo tolerated). Its blocks need a deeper interleaving (min_block_symbols).
 
 room (hardware tests): real rooms reflect for ~40 ms (walls, ceiling), beyond
 acoustic's 17 ms, which caps 16QAM. A 45 ms prefix on a 40 ms symbol would
@@ -104,6 +108,12 @@ class OfdmProfile:
     freq_smooth: int = 2     # channel estimate also averaged over +-this many carriers
     fft_size: int = 1920
     pilot_spacing: int = 4
+    # Fewest OFDM symbols per block the transmitter's default interleaving depth
+    # must give (pipeline.default_depth); 0 = no rule, depth 4. Needed for many
+    # carriers: air-16qam at depth 4 fills only 2 symbols, and with a pilot on
+    # every 4th carrier, shifting each symbol, half the carriers then never see
+    # a pilot inside the block (99 % lost in the 2026-11-25 profile study).
+    min_block_symbols: int = 0
 
     @property
     def spacing_hz(self) -> float:
@@ -131,6 +141,13 @@ PROFILES = {
     # Real rooms (hardware tests): ~40 ms of reflections. 80 ms symbols, 45 ms prefix.
     "room": OfdmProfile("room", (800.0, 6000.0), cp=2160, backoff=144, freq_smooth=0,
                         fft_size=3840),
+    # Fast acoustic laptop <-> phone (2026-11-25 profile study, DESIGN 6.1): up to
+    # 20 kHz (speaker -> S23+ measured 40 dB SNR at 18-20 kHz), 12.5 Hz carriers
+    # (80 ms) with a 20 ms prefix: 18 ms of echo tolerated (wide: 2 ms), still
+    # only 20 % of the airtime. +19 % over wide-16qam in a good placement, and it
+    # keeps working (rate 1/2) where a 1 ms reflection kills wide.
+    "air": OfdmProfile("air", (300.0, 20000.0), cp=960, backoff=96, freq_smooth=0,
+                       fft_size=3840, min_block_symbols=8),
 }
 
 # --- constellations: per-axis Gray-coded PAM levels --------------------------
