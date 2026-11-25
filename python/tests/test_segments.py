@@ -45,7 +45,7 @@ def test_header_roundtrip_and_protection():
     assert header.decode(bytes(bad)) is None
 
 
-@pytest.mark.parametrize("modem", ["fsk4", "narrow-qpsk", "acoustic-bpsk", "wide-16qam"])
+@pytest.mark.parametrize("modem", ["fsk4", "narrow-qpsk", "air-bpsk", "air-16qam"])
 def test_receiver_detects_the_mode(modem):
     """decode needs no settings: modem, RS and depth come from the headers."""
     params = pipeline.ProtocolParams(modem=modem, fec="rs", rs_parity=48, interleave_depth=2)
@@ -145,7 +145,7 @@ def test_header_survives_notches_that_kill_plain_fsk():
     those tones every time; the hopping header moves 3 of 4 symbols off them."""
     from imgsound import channel, modem_fsk
     from imgsound.modem import get_modem
-    h = header.Header("acoustic-qpsk", "ldpc", 0, 1, 7, 0, 0x1234, Layout(1, 320, 240, 1, 1))
+    h = header.Header("air-qpsk", "ldpc", 0, 1, 7, 0, 0x1234, Layout(1, 320, 240, 1, 1))
     coded = header.encode(h)
     ir = np.zeros(97)
     ir[0], ir[96] = 1.0, -0.95

@@ -56,7 +56,7 @@ LEGACY_SWEEP_F = (100.0, 16000.0)
 
 # Bands above the current profiles, reported for information only (no profile
 # uses them yet): is there anything usable above 15 kHz on this path? Their echo
-# SIR is computed with the `wide` profile's prefix.
+# SIR is computed with the `air` profile's prefix (the wide profile's until 2026-11-26).
 CANDIDATE_BANDS = [("15-18k", (15000.0, 18000.0)), ("18-20k", (18000.0, 20000.0)),
                    ("20-21.3k", (20000.0, 21300.0)), ("wide20", (300.0, 20000.0))]
 RING_S = 1.0
@@ -76,7 +76,7 @@ PREAMBLE_A_S = LEAD_S   # where preamble A starts in the probe file
 # samples before the prefix ends, so echoes up to cp - backoff after the main
 # path (and pre-echoes up to backoff before it) cause no interference.
 # Values from modem_ofdm.PROFILES (imported lazily below to avoid a cycle).
-PROFILE_COLORS = {"narrow": "#1baf7a", "acoustic": "#e87ba4", "wide": "#eb6834"}
+PROFILE_COLORS = {"narrow": "#1baf7a", "room": "#e87ba4", "air": "#eb6834"}
 
 # Lowest EFFECTIVE SNR (noise and echo combined, as this probe reports it) of
 # the mode's profile at which the mode delivered the whole picture in a real
@@ -89,13 +89,9 @@ PROFILE_COLORS = {"narrow": "#1baf7a", "acoustic": "#e87ba4", "wide": "#eb6834"}
 # Only a hint for what to try first; the real test is decode.py.
 KNOWN_WORKING_DB = [
     ("room-16qam/ldpc", "room", 21.5, 7),          # 6.5 s (v4); run 7 at the code's limit
-    ("acoustic-16qam/ldpc23", "acoustic", 16.5, 7),
     ("room-16qam/ldpc23", "room", 21.5, 7),
-    ("acoustic-16qam/ldpc12", "acoustic", 16.0, 6),
     ("room-16qam/ldpc12", "room", 21.5, 6),
-    ("acoustic-qpsk", "acoustic", 13.0, 4),
     ("room-qpsk", "room", 19.5, 5),
-    ("acoustic-bpsk", "acoustic", 11.5, 2),
     ("narrow-qpsk/ldpc12", "narrow", 13.0, 6),
     ("fsk4", "narrow", 7.5, 2),
 ]
@@ -327,8 +323,8 @@ def analyze(x: np.ndarray) -> ProbeReport:
 
     profiles = _profiles()
     bands = [band_result(name, prof.band_hz, prof.cp, prof.backoff) for name, prof in profiles.items()]
-    wide = profiles["wide"]
-    extra = [band_result(name, band, wide.cp, wide.backoff) for name, band in CANDIDATE_BANDS
+    air = profiles["air"]
+    extra = [band_result(name, band, air.cp, air.backoff) for name, band in CANDIDATE_BANDS
              if band[1] <= sweep_band[1] / 1.03]
 
     # Impulse response envelope for the plot (wideband, dB re its peak).

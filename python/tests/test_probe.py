@@ -51,11 +51,11 @@ def test_probe_measures_clock_error(echo_report):
 
 def test_probe_echo_energy_outside_prefix(echo_report):
     """narrow tolerates 4 ms of echo: the 6 and 15 ms echoes are interference.
-    acoustic tolerates 17 ms: all three echoes are inside its prefix."""
+    air tolerates 18 ms: all three echoes are inside its prefix."""
     useful, late = 1 + 0.4 ** 2, 0.25 ** 2 + 0.1 ** 2
     bands = {b.name: b for b in echo_report.bands}
     assert bands["narrow"].sir_db == pytest.approx(10 * np.log10(useful / late), abs=1.0)
-    assert bands["acoustic"].sir_db > 28
+    assert bands["air"].sir_db > 28
 
 
 def test_probe_linear_path_has_no_warnings(echo_report):
@@ -125,7 +125,7 @@ def test_transmission_survives_phone_recorder(tmp_path):
     """OFDM through what a phone recorder does: 44.1 kHz, AAC 128 kbit/s."""
     rng = np.random.default_rng(5)
     payload = rng.integers(0, 256, 600, dtype=np.uint8).tobytes()
-    params = pipeline.ProtocolParams(modem="acoustic-qpsk")
+    params = pipeline.ProtocolParams(modem="air-qpsk")
     tx = pipeline.transmit(payload, params=params)
     path = tmp_path / "rec.m4a"
     _write_m4a(path, audio_io.resample(tx, FS, 44100), 44100)
@@ -142,14 +142,14 @@ def test_hwtest_finds_every_section(tmp_path):
 
     img = tmp_path / "small.png"
     Image.fromarray(np.random.default_rng(2).integers(0, 256, (24, 32, 3), dtype=np.uint8)).save(img)
-    x, schedule = hwtest.build(img, ["acoustic-qpsk", "fsk4"])
+    x, schedule = hwtest.build(img, ["air-qpsk", "fsk4"])
     y = np.concatenate([np.zeros(3 * FS), x])          # recorder started 3 s early
     y = channel.add_echoes(y, ECHOES, FS)
     y = channel.clock_offset(y, 30.0)
     y = y + np.random.default_rng(4).normal(0.0, 0.003, len(y))
     report, results = hwtest.check(y, schedule)
     assert report.clock_ppm == pytest.approx(30.0, abs=3.0)
-    assert [r.modem for r in results] == ["acoustic-qpsk", "fsk4"]
+    assert [r.modem for r in results] == ["air-qpsk", "fsk4"]
     assert all(r.ok for r in results), results
 
 
@@ -174,11 +174,11 @@ def test_measured_impulse_response_roundtrip(tmp_path, echo_report):
 
 def test_suggestions_come_from_real_runs():
     """The hint lists every mode whose band is at least as good as in the real run
-    where it worked, fastest first; on run 6's path (effective acoustic 16.5,
-    room 21.8, narrow 13.4 dB) that is every mode in the table."""
+    where it worked, fastest first; on run 6's path (effective room 21.8,
+    narrow 13.4 dB) that is every mode in the table."""
     from types import SimpleNamespace as NS
-    bands = [NS(name="narrow", effective_db=13.4), NS(name="acoustic", effective_db=16.5),
-             NS(name="wide", effective_db=11.6), NS(name="room", effective_db=21.8)]
+    bands = [NS(name="narrow", effective_db=13.4), NS(name="air", effective_db=16.5),
+             NS(name="room", effective_db=21.8)]
     got = [m for m, *_ in probe.suggest_modems(NS(bands=bands))]
     assert got == [m for m, *_ in probe.KNOWN_WORKING_DB]
     poor = [NS(name=b.name, effective_db=5.0) for b in bands]

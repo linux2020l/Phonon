@@ -36,9 +36,10 @@ MARGIN_S = 1.0
 # incl. bpsk and narrow-qpsk) is in HARDWARE_TESTS.md. fsk4 is left out: its 4 ms
 # symbols drown in room echoes and it takes 114 s; add it for radio tests with
 # `hwtest.py make --modems ... fsk4`.
-MODEMS = ["acoustic-16qam/ldpc", "room-16qam/ldpc", "acoustic-16qam/ldpc23",
-          "room-16qam/ldpc23", "acoustic-16qam/ldpc12", "room-16qam/ldpc12",
-          "acoustic-qpsk/ldpc", "room-qpsk/ldpc"]
+# Since 2026-11-26 (acoustic-* removed): air for close range, room for a distance.
+MODEMS = ["air-16qam/ldpc", "room-16qam/ldpc", "air-16qam/ldpc23",
+          "room-16qam/ldpc23", "air-16qam/ldpc12", "room-16qam/ldpc12",
+          "air-qpsk/ldpc", "room-qpsk/ldpc"]
 
 
 def build(image: Path, modems=MODEMS) -> tuple[np.ndarray, dict]:

@@ -72,6 +72,19 @@ def test_header_rejects_a_band_it_cannot_use():
     assert header.decode(_raw_header(qpsk, 10, 20, version=4)) is None
 
 
+def test_retired_modem_ids_are_rejected():
+    """acoustic-* (4-6), wide-* (7-9) and wide-64qam (16) were removed: their ids
+    stay taken (never reused) and a header naming one is garbage."""
+    retired = [i for i, name in enumerate(header.MODEM_IDS) if name is None]
+    assert retired == [4, 5, 6, 7, 8, 9, 16]
+    assert header.MODEM_IDS.index("air-16qam") == 15                # nothing moved
+    for i in retired:
+        assert header.decode(_raw_header(i, 0, 0)) is None
+    for gone in ("acoustic-qpsk", "wide-16qam", "wide-64qam"):
+        with pytest.raises(ValueError):
+            modem.get_modem(gone)
+
+
 def test_header_kind_and_fallback_with_a_band():
     # narrower than the fast header's 400-2600 Hz: the robust header
     assert not pipeline.uses_fast_header("narrow-16qam@1000-2000")

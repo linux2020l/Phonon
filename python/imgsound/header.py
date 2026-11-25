@@ -65,13 +65,16 @@ VERSION = 5
 HEADER_PARITY = 16
 
 # Fixed numbering for the header (part of the specification: never reorder).
+# None = a retired id (the modem was removed on 2026-11-26): never reused, a
+# header with it is rejected. Their names, for old recordings and documents:
+# 4-6 acoustic-bpsk/qpsk/16qam, 7-9 wide-bpsk/qpsk/16qam, 16 wide-64qam.
 MODEM_IDS = ["fsk4",
              "narrow-bpsk", "narrow-qpsk", "narrow-16qam",
-             "acoustic-bpsk", "acoustic-qpsk", "acoustic-16qam",
-             "wide-bpsk", "wide-qpsk", "wide-16qam",
+             None, None, None,                             # retired: acoustic-*
+             None, None, None,                             # retired: wide-*
              "room-bpsk", "room-qpsk", "room-16qam",
              "air-bpsk", "air-qpsk", "air-16qam",          # since 2026-11-25
-             "wide-64qam", "air-64qam",                    # experimental, 2026-11-25
+             None, "air-64qam",                            # wide-64qam retired; air-64qam experimental
              "narrow-analog", "air-analog"]                # experimental (imgsound.analog)
 # Append only: the index is on air. ldpc = rate 7/8, ldpc23 = 2/3, ldpc12 = 1/2.
 FEC_IDS = ["rs", "ldpc", "ldpc23", "ldpc12"]
@@ -155,6 +158,8 @@ def _decode_with(coded: bytes, erasures) -> Header | None:
             or depth == 0 or rs_parity > 128 or mode > 3):   # 3 = file (since 2026-11-25)
         return None
     modem = MODEM_IDS[modem_id]
+    if modem is None:                                       # a retired modem id
+        return None
     if lo or hi:
         band = (lo * BAND_STEP_HZ, hi * BAND_STEP_HZ)
         if not supports_band(modem) or band_problem(band):

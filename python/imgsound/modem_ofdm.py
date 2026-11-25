@@ -147,18 +147,20 @@ class OfdmProfile:
 PROFILES = {
     "narrow": OfdmProfile("narrow", (400.0, 2600.0), cp=384, backoff=192,
                           time_smooth=4, timing_per_symbol=False),      # HF fading
-    # No smoothing across carriers: a 15 ms echo ripples the response every ~67 Hz
-    # (2.7 carriers); averaging neighbours would flatten exactly what we must follow.
-    "acoustic": OfdmProfile("acoustic", (800.0, 6000.0), cp=960, backoff=144, freq_smooth=0),
-    "wide": OfdmProfile("wide", (300.0, 15000.0), cp=192, backoff=96),
     # Real rooms (hardware tests): ~40 ms of reflections. 80 ms symbols, 45 ms prefix.
+    # At ~2 m room-bpsk was the only mode that decoded (run 9); air failed there (run 12).
     "room": OfdmProfile("room", (800.0, 6000.0), cp=2160, backoff=144, freq_smooth=0,
                         fft_size=3840),
     # Fast acoustic laptop <-> phone (2026-11-25 profile study, DESIGN 6.1): up to
     # 20 kHz (speaker -> S23+ measured 40 dB SNR at 18-20 kHz), 12.5 Hz carriers
     # (80 ms) with a 20 ms prefix: 18 ms of echo tolerated (wide: 2 ms), still
     # only 20 % of the airtime. +19 % over wide-16qam in a good placement, and it
-    # keeps working (rate 1/2) where a 1 ms reflection kills wide.
+    # keeps working (rate 1/2) where a 1 ms reflection kills wide. No smoothing
+    # across carriers: a 15 ms echo ripples the response every ~67 Hz (5 carriers);
+    # averaging neighbours would flatten exactly what we must follow.
+    # The profiles acoustic (800-6000 Hz, 25 Hz, 20 ms) and wide (300-15000 Hz,
+    # 25 Hz, 4 ms) were removed on 2026-11-26: air beat both in the hardware
+    # tests (DESIGN 4.2).
     "air": OfdmProfile("air", (300.0, 20000.0), cp=960, backoff=96, freq_smooth=0,
                        fft_size=3840, min_block_symbols=8),
 }
@@ -177,7 +179,7 @@ MODULATIONS = {
     "bpsk": (1, None, 1.0),
     "qpsk": (2, _PAM2, 1 / np.sqrt(2)),
     "16qam": (4, _PAM4, 1 / np.sqrt(10)),
-    # E3 (DESIGN 6.1): experimental modems wide-64qam / air-64qam (very clean
+    # E3 (DESIGN 6.1): experimental modem air-64qam (very clean
     # channels only). Mean energy 2 x 21 per point.
     "64qam": (6, _PAM8, 1 / np.sqrt(42)),
 }

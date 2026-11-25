@@ -83,7 +83,7 @@ def test_save_never_overwrites(tmp_path):
 def test_size_limits_by_modem_speed():
     assert filedata.limits("air-64qam") == (1_000_000, 10_000_000)
     assert filedata.limits("air-qpsk") == (1_000_000, 10_000_000)
-    assert filedata.limits("acoustic-16qam") == (100_000, 1_000_000)
+    assert filedata.limits("room-16qam") == (100_000, 1_000_000)
     assert filedata.limits("fsk4") == (100_000, 1_000_000)
     big = np.random.default_rng(2).bytes(1_100_000)
     with pytest.raises(filedata.FileTooLarge):

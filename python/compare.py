@@ -57,9 +57,9 @@ FS = 48000
 REF_SIZE = image_codec.DEFAULT_MAX_SIZE  # 320 x 240
 
 # Our modems per channel: the ones whose band fits it (narrow-* and fsk4 for
-# radio, acoustic-* / room-* for speaker -> microphone).
+# radio, air-* / room-* for speaker -> microphone; acoustic-* until 2026-11-26).
 RADIO = ["fsk4", "narrow-bpsk", "narrow-qpsk"]
-ACOUSTIC = ["acoustic-bpsk", "acoustic-qpsk", "room-qpsk"]
+ACOUSTIC = ["air-bpsk", "air-qpsk", "room-qpsk"]
 MODEMS_FOR = {"fm": RADIO, "fm_fading": RADIO, "ssb": RADIO, "cable": RADIO,
               "acoustic": ACOUSTIC}
 

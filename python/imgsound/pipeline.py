@@ -91,16 +91,13 @@ PREVIEW_MIN_REPAIR = 3
 # lost); a more robust modulation lowers the threshold for the preview itself.
 MORE_ROBUST = {
     "narrow-16qam": "narrow-qpsk", "narrow-qpsk": "narrow-bpsk", "narrow-bpsk": "fsk4",
-    "acoustic-16qam": "acoustic-qpsk", "acoustic-qpsk": "acoustic-bpsk",
-    "acoustic-bpsk": "fsk4",
-    "wide-16qam": "wide-qpsk", "wide-qpsk": "wide-bpsk", "wide-bpsk": "narrow-bpsk",
     "fsk4": "fsk4",
     # room-bpsk is the most robust mode in a reverberant room (fsk4's 4 ms symbols
     # drown in the echoes, hardware tests), so it is its own fallback.
     "room-16qam": "room-qpsk", "room-qpsk": "room-bpsk", "room-bpsk": "room-bpsk",
     # air-bpsk already tolerates 18 ms of echo; room-bpsk would be 5x slower.
     "air-16qam": "air-qpsk", "air-qpsk": "air-bpsk", "air-bpsk": "air-bpsk",
-    "air-64qam": "air-16qam", "wide-64qam": "wide-16qam",
+    "air-64qam": "air-16qam",
 }
 
 
@@ -117,7 +114,7 @@ def uses_fast_header(modem: str) -> bool:
     if band is not None and not (band[0] <= header.FAST_HEADER_BAND_HZ[0]
                              and band[1] >= header.FAST_HEADER_BAND_HZ[1]):
         return False
-    return base.endswith("16qam") or base.startswith(("wide", "air"))
+    return base.endswith("16qam") or base.startswith("air")
 
 
 def default_fec(modem: str) -> str:
@@ -150,14 +147,13 @@ def default_repair(modem: str) -> float:
 MODEM_HINTS = {
     "air-64qam": "EXPERIMENTAL: needs a very clean path (phone right at the speaker); "
                  "failed live at ~1 m (2026-11-25)",
-    "wide-64qam": "EXPERIMENTAL: audio cable only (needs ~25 dB of clean signal)",
-    "air-16qam": "fastest at close range (laptop <-> phone, < 1 m); a moving hand or phone costs blocks",
+    "air-16qam": "fastest at close range (laptop <-> phone, < 1 m) and for the audio cable; "
+                 "a moving hand or phone costs blocks",
     "air-qpsk": "half the speed of air-16qam, close range; a moving hand did not hurt it in any test",
     "air-bpsk": "close range, most robust of the air modes",
     "room-16qam": "speaker -> mic across a room (1-3 m), still air",
     "room-qpsk": "across a room (1-3 m), robust",
-    "room-bpsk": "the most robust mode in a reverberant room",
-    "wide-16qam": "audio cable (USB-C); acoustically only with the phone right at the speaker",
+    "room-bpsk": "the most robust mode in a reverberant room: the only one that decoded at ~2 m",
     "fsk4": "FM / SSB radio without fading: works down to ~0 dB SNR, slow; NOT for HF "
             "skywave (fails on 2 ms multipath: use narrow-bpsk, DESIGN E6)",
     "narrow-bpsk": "HF skywave (SSB, 100-1000+ km): the most robust there, ~6 dB on "

@@ -102,9 +102,9 @@ def _block_ber(name, data, y, start):
     return np.mean(sent != got)
 
 
-@pytest.mark.parametrize("name", ["room-16qam", "wide-16qam"])
+@pytest.mark.parametrize("name", ["room-16qam", "air-16qam"])
 def test_block_shorter_than_pilot_period(name):
-    """255 bytes = 2 symbols of room-16qam / wide-16qam: half the carriers never
+    """255 bytes = 1-2 symbols of room-16qam / air-16qam: half the carriers never
     see a pilot in the block. They used to be equalized with a zero channel
     estimate (BER ~0.3); now they are interpolated from their neighbours."""
     m = get_modem(name)
@@ -134,30 +134,33 @@ def test_clock_drift_inside_short_blocks(monkeypatch):
     assert single.bit_errors / single.n_bits < 1e-3 and single.image_ok
 
 
-@pytest.mark.parametrize("name", ["room-bpsk", "room-qpsk", "acoustic-qpsk", "narrow-qpsk"])
+@pytest.mark.parametrize("name", ["room-bpsk", "room-qpsk", "air-qpsk", "narrow-qpsk"])
 def test_residual_frequency_offset(name):
     """An offset the preamble did not catch (0.3-0.9 Hz, e.g. its bias in a
     reverberant room) turns the common phase a full cycle within a long block
     (room-bpsk: 3.4 s). The per-carrier average over the block then faded out
-    (room-bpsk at 0.3 Hz: BER 0.49); the common-phase rate is now removed first."""
+    (room-bpsk at 0.3 Hz: BER 0.49); the common-phase rate is now removed first.
+    Blocks as the protocol sends them (default depth): for air that is >= 8
+    symbols (min_block_symbols); a 2-4 symbol air block cannot measure 0.5 Hz
+    (BER 0.09 at 4 symbols), at 11 symbols it is error-free."""
     m = get_modem(name)
-    data = np.random.default_rng(3).bytes(1020)
+    data = np.random.default_rng(3).bytes(pipeline.ProtocolParams(modem=name).block_bytes)
     x = np.concatenate([np.zeros(3000), m.modulate_block(data), np.zeros(3000)])
     for df in (0.3, 0.5, 0.9):
         assert _block_ber(name, data, channel.frequency_shift(x, df, FS), 3000) == 0, df
 
 
 def test_room_profile_rides_out_long_echoes():
-    """A 35 ms echo: beyond acoustic's 17 ms guard, inside room's 42 ms."""
+    """A 35 ms echo: beyond air's 18 ms guard, inside room's 42 ms."""
     data = np.random.default_rng(3).bytes(1020)
     ber = {}
-    for name in ("acoustic-qpsk", "room-qpsk"):
+    for name in ("air-qpsk", "room-qpsk"):
         m = get_modem(name)
         x = np.concatenate([np.zeros(3000), m.modulate_block(data), np.zeros(6000)])
         y = channel.add_echoes(x, ((0.035, 0.5),), FS)
         ber[name] = _block_ber(name, data, y, 3000)
     assert ber["room-qpsk"] == 0
-    assert ber["acoustic-qpsk"] > 0.01
+    assert ber["air-qpsk"] > 0.01
 
 
 # --- second receiver pass over a segment (pipeline._second_pass) ---

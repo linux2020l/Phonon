@@ -361,6 +361,16 @@ two new ids: packet codec `CODEC_FILE` = 2 and header layout mode `LAYOUT_FILE` 
   | `wide`     | 300-14975 Hz  | 588      | 4 ms          | 10023 / 20045 / 40091 bit/s  |
   | `room`     | 800-5987 Hz   | 416      | 45 ms (FFT 80 ms, 12.5 Hz) | 2496 / 4992 / 9984 bit/s |
 
+  **Modem set since 2026-11-26** (pruned from 20): `fsk4`; `narrow-bpsk/qpsk/16qam` (radio,
+  HF); `room-bpsk/qpsk/16qam` (speaker -> mic at a distance); `air-bpsk/qpsk/16qam` and the
+  experimental `air-64qam` (close acoustics, audio cable); the analog `narrow-analog` /
+  `air-analog` (kept, to be developed). Removed, header ids retired (never reused):
+  `acoustic-*` (air tolerates 18 ms of echo against its ~5 and was faster and steadier live;
+  its 800-6000 Hz band is now `air-*@800-6000` if ever needed), `wide-*` and `wide-64qam`
+  (air-16qam +14-19 % faster live, and wide's 4 ms prefix fails on a 1 ms reflection).
+  `room` stays: at ~2 m in a room only room-bpsk decoded (hardware run 9), air-16qam
+  did not even get the header there (run 12).
+
   **Scattered pilots** (DVB-T style): carrier j of symbol s is a pilot if
   (j + s) mod 4 == 0. Within a symbol pilots are 100 Hz apart (timing slope, common
   phase); over 4 symbols every carrier has been a pilot, so the channel is estimated per

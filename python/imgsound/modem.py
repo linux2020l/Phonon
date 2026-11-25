@@ -82,13 +82,19 @@ class Modem:
         return 1 - (1 - self.theory_ber(snr_db)) ** 8
 
 
-# fsk4, then "<profile>-<modulation>" for the OFDM profiles (see modem_ofdm.py).
-MODEMS = ["fsk4"] + [f"{p}-{m}" for p in ("narrow", "acoustic", "wide", "room", "air")
+# fsk4, then "<profile>-<modulation>" for the OFDM profiles (see modem_ofdm.py):
+# narrow = radio (25 Hz carriers, 8 ms prefix, follows HF fading), air = close
+# acoustics and cable (12.5 Hz carriers, 20 ms prefix), room = speaker -> mic at
+# a distance (12.5 Hz, 45 ms prefix: at ~2 m only room-bpsk decoded, hardware
+# run 9). Any other band: a custom band ("@LO-HI", below). The acoustic and wide
+# modems were removed on 2026-11-26 (air does their jobs better; DESIGN 4.2),
+# their header ids retired.
+MODEMS = ["fsk4"] + [f"{p}-{m}" for p in ("narrow", "room", "air")
                      for m in ("bpsk", "qpsk", "16qam")]
 # EXPERIMENTAL (2026-11-25): 64QAM for very clean channels only. Simulated 31-41
-# kbit/s on air; live acoustically at ~1 m it failed (carrier SNR 9-15 dB, needs
-# 19-24): for the audio cable (wide) or the phone right at the speaker.
-MODEMS += ["wide-64qam", "air-64qam"]
+# kbit/s on air; live with the phone right at the speaker it decoded a 4K picture,
+# at ~1 m it failed (carrier SNR 9-15 dB, needs 19-24). Also for the audio cable.
+MODEMS += ["air-64qam"]
 
 
 # --- custom band --------------------------------------------------------------

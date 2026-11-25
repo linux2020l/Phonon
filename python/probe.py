@@ -43,7 +43,7 @@ def print_report(r: probe.ProbeReport, rate_in: int) -> None:
     print("  (SIR = echo energy inside the profile's cyclic prefix / outside it;"
           " effective = noise and echo combined)")
     if r.extra_bands:
-        print("High bands (no profile yet; SIR with the wide profile's prefix):")
+        print("High bands (no profile yet; SIR with the air profile's prefix):")
         for b in r.extra_bands:
             print(f"  {b.name:9s} {b.band_hz[0]:5.0f}-{b.band_hz[1]:<6.0f} {b.snr_db:8.1f} dB"
                   f"       {b.sir_db:6.1f} dB  {b.effective_db:6.1f} dB")

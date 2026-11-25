@@ -95,8 +95,8 @@ def test_erased_bits_are_recovered():
 
 
 @pytest.mark.parametrize("modem, code", [("fsk4", "ldpc"), ("narrow-qpsk", "ldpc"),
-                                         ("narrow-16qam", "ldpc"), ("acoustic-bpsk", "ldpc"),
-                                         ("narrow-qpsk", "ldpc12"), ("acoustic-qpsk", "ldpc23")])
+                                         ("narrow-16qam", "ldpc"), ("air-bpsk", "ldpc"),
+                                         ("narrow-qpsk", "ldpc12"), ("air-qpsk", "ldpc23")])
 def test_pipeline_ldpc_roundtrip(modem, code):
     params = pipeline.ProtocolParams(modem=modem, fec=code, rs_parity=0)
     payload = np.random.default_rng(3).bytes(2500)

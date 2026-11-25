@@ -56,9 +56,9 @@ _PREFIX = struct.Struct(">BBIIB")  # version, flags, size, crc32, name_len
 
 # Size limits by modem speed (the author's choice, 2026-11-25): bytes ON AIR
 # (after compression). Fast modems: warn above 1 MB, refuse above 10 MB; slower
-# ones: warn above 100 kB, refuse above 1 MB. "Fast" = wide-qpsk / air-qpsk and
+# ones: warn above 100 kB, refuse above 1 MB. "Fast" = air-qpsk and
 # up: net >= FAST_KBPS with headers, segments and fountain repair counted
-# (air-qpsk 7.8, wide-16qam 19.4, air-64qam 29.6; acoustic-16qam 5.2 is slow).
+# (air-qpsk 7.8, air-16qam ~19, air-64qam 29.6; room-16qam ~5 is slow).
 FAST_KBPS = 7.0
 LIMITS_FAST = (1_000_000, 10_000_000)
 LIMITS_SLOW = (100_000, 1_000_000)

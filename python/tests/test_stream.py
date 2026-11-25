@@ -33,7 +33,7 @@ def _with_silence(x, rng, before=1.0, after=1.0, snr=25):
 
 @pytest.mark.parametrize("modem, mode, grid", [("room-16qam", "whole", None),
                                                ("narrow-qpsk", "tiles", (2, 2)),
-                                               ("acoustic-qpsk", "hybrid", (1, 1))])
+                                               ("air-qpsk", "hybrid", (1, 1))])
 def test_stream_equals_batch(modem, mode, grid):
     layout, objects = _picture(mode, grid)
     tx = pipeline.transmit_objects(objects, layout, params=pipeline.ProtocolParams(modem=modem))
