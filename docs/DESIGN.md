@@ -836,6 +836,18 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
   forward is decision-directed tracking (decoded data as extra pilots), not a shorter
   window. How strong a real hand's echo is must come from recordings (live audio is now
   saved); a -10 dB echo is probably mild.
+- **Decision-directed channel tracking: tried 2026-11-25, rejected.** Codewords of a block
+  that decoded were encoded again, used as pilots, and the channel was averaged over only
+  +-1 symbol / +-1 carrier; the failed codewords were demodulated again (patch in
+  `out/compare/experiments/2026-11-25_decision_directed.patch`). Real recordings: run 11
+  (wide-16qam, hand) 48 -> 42 and 151 -> 137 codewords lost, all air recordings of runs
+  12-13 unchanged; up to 1.8x the decode time with two iterations. Simulated hand: no
+  rescue where 16QAM fails. Why: a hand at 15 kHz turns the echo's phase a full cycle
+  every ~17 ms, i.e. several times WITHIN one 40-80 ms symbol (Doppler +-55 Hz > the
+  12.5-25 Hz carrier spacing): inter-carrier interference that no per-symbol tracking
+  removes, and with most of a block lost there is nothing decoded to track from. What
+  does help against a hand: QPSK (unaffected in every test), the lower band (Doppler
+  grows with frequency), and fountain repair for the blocks a movement destroys.
 - **Bands above 15 kHz** (acoustic, laptop <-> phone): the probe now sweeps to 22 kHz
   (`probe.CANDIDATE_BANDS`: 15-18k, 18-20k, 20-21.3k, wide20 = 300-20000 Hz are reported;
   old 16 kHz probes are still recognised). A `wide20` profile would give ~+34 % carriers
