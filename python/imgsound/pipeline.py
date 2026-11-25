@@ -67,6 +67,14 @@ MAX_TIMING_STEP = 48
 # Second pass (_second_pass): a residual frequency offset below this is not
 # worth a retry of its own (0.05 Hz turns a 12.5 Hz room carrier by 0.4 %).
 MIN_RESIDUAL_HZ = 0.05
+# Clock search (_SegmentDecoder._search_clock): clock errors tried, smallest
+# first, when the drift is not known yet and a block decodes nothing; 15 ppm
+# steps (a long-block profile decoded with 10 ppm left uncorrected), +-105 ppm
+# covers real sound cards (measured -40 ... +10 ppm). At most
+# CLOCK_SEARCH_BLOCKS blocks per segment are searched, so a channel that is
+# simply bad does not cost 14 demodulations per block.
+CLOCK_SEARCH_PPM = [s * m for m in range(15, 106, 15) for s in (-1, 1)]
+CLOCK_SEARCH_BLOCKS = 3
 
 # Hybrid mode: the preview gets at least this many repair symbols and at least
 # PREVIEW_REPAIR_FRACTION x K. It is small (2-3 symbols), so this is cheap, and
@@ -820,6 +828,8 @@ class _SegmentDecoder:
         self.start, self.n_blocks, self.first_block = start, n_blocks, first_block
         self.df, self.p, self.image_id, self.st = df, p, image_id, st
         self.clock_ratio = clock_ratio
+        self.ratio_guess = None           # from _search_clock, until two blocks are seen
+        self.searches = 0
         self.blk = 0                      # next block to decode
         self.drift = 0.0
         self.seen: list[tuple[int, float]] = []  # (block index, measured block position)
@@ -841,14 +851,24 @@ class _SegmentDecoder:
             ratio = self.clock_ratio
             if ratio is None and len(self.seen) >= 2:
                 ratio = np.polyfit(*zip(*self.seen), 1)[0] / bs
+            if ratio is None:
+                ratio = self.ratio_guess
             try:
                 d = p.m.demodulate_block(samples, self.start, p.block_bytes, self.df, ratio)
             except ValueError:
                 return
+            results = _fec_decode_block(d, p)
+            if (ratio is None and d.channel is not None and self.searches < CLOCK_SEARCH_BLOCKS
+                    and not all(m is not None for m, _ in results)):
+                self.searches += 1
+                found = self._search_clock(samples, sum(m is not None for m, _ in results))
+                if found is not None:
+                    ratio, d, results = found
+                    self.ratio_guess = ratio
             b = self.first_block + self.blk
             st.raw_blocks[b] = d.data
             oks = []
-            for message, n_fixed in _fec_decode_block(d, p):
+            for message, n_fixed in results:
                 st.total += 1
                 oks.append(_add_codeword(message, n_fixed, p, self.image_id, st, b))
             st.failed += oks.count(False)
@@ -861,6 +881,35 @@ class _SegmentDecoder:
             self.drift += step
             self.start += bs + step
             self.blk += 1
+
+    def _search_clock(self, samples, n_now: int):
+        """Try clock errors CLOCK_SEARCH_PPM on the current block; the one that
+        decodes the most codewords, if more than n_now (decoded without a drift
+        term), wins: (ratio, DemodResult, results) or None.
+
+        Why: OFDM demodulation needs the clock drift WITHIN a block (it is a
+        phase slope growing with time and frequency). The drift is measured
+        from the preamble spacing (two segments) or from decoded blocks, so
+        until then it is unknown, assumed 0. Short blocks do not care, but
+        a 1.4 s block reaching 20 kHz drifts 2 samples at 30 ppm, 5 rad at
+        the top carrier, and decodes nothing - so no block is ever decoded
+        to measure the drift from (profile study 2026-11-25).
+        """
+        p = self.p
+        best, best_n = None, n_now
+        for ppm in CLOCK_SEARCH_PPM:
+            ratio = 1.0 / (1.0 + ppm * 1e-6)     # channel.clock_offset's convention
+            try:
+                d = p.m.demodulate_block(samples, self.start, p.block_bytes, self.df, ratio)
+            except ValueError:
+                return None
+            results = _fec_decode_block(d, p)
+            n = sum(m is not None for m, _ in results)
+            if n > best_n:
+                best, best_n = (ratio, d, results), n
+                if n == len(results):
+                    break
+        return best
 
     def finish(self, samples) -> None:
         st = self.st
