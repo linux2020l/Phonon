@@ -411,3 +411,22 @@ Desktop app (Transmit, left speaker) -> Galaxy S23+ app (Receive, Listen, Save a
    close), and so does the data: with the right settings forced and the start tried
    +-200 samples, 0 of 144 codewords. An 18 ms guard is too short for a room at 2 m (run 9:
    even 42 ms leaves ~14 dB SIR). air is a close-range profile; at a distance use room.
+
+### Run 13 (2026-11-25): air-16qam with other codes and speakers
+
+Laptop -> phone (app, live, `run13/`), phone next to the laptop's left speaker; the author
+played from both speakers / the right one (which recording is which is not noted, except
+the last one: right speaker).
+
+| Recording | Mode | Codewords lost | Result | Late echo (8-35 ms) |
+|---|---|---|---|---|
+| 12:54:45 | air-16qam / Reed-Solomon | 159 / 264 | incomplete (15 s recording) | -27 dB |
+| 12:55:06 | air-16qam / LDPC 7/8 | 8 / 456 | **OK: 90 kB in ~22 s = 33.5 kbit/s of picture** | -27 dB |
+| 12:57:16 | air-16qam / LDPC 7/8 | 66 / 456 | 43 packets short | -23 dB |
+| 12:59:24 | air-16qam / LDPC 7/8, right speaker | all | nothing | -11...-12 dB, level -21 dBFS |
+
+1. The fastest live result so far: air-16qam with rate 7/8, 33.5 kbit/s of picture data
+   (1.6x wide-16qam in run 10), in a good placement.
+2. Rate 7/8 has no margin: slightly worse placement and the picture stays incomplete;
+   hence 2/3 by default. Reed-Solomon (hard bytes) far behind LDPC on OFDM, as simulated.
+3. The far (right) speaker: sound around the laptop, 13 dB weaker, 15 dB more late echo.
