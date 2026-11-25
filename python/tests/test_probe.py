@@ -37,6 +37,8 @@ def test_probe_snr_matches_known_noise(echo_report):
     # band by ~1 dB on average, and the probe measures that loss correctly
     # (without the clock error it is within 0.05 dB).
     # air reaches 20 kHz, where the interpolation dulls more: 2.0 dB.
+    # (Tolerances set while channel.clock_offset used linear interpolation; it is
+    # band-limited since 2026-11-25, so they are now generous, not tight.)
     for b in echo_report.bands:
         tol = 2.0 if b.band_hz[1] > 16000 else 1.5 if b.band_hz[1] > 8000 else 1.0
         assert b.snr_db == pytest.approx(_expected_snr(b.band_hz, 0.03), abs=tol), b.name

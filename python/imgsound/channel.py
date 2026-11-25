@@ -245,12 +245,19 @@ def clock_offset(x: np.ndarray, ppm: float) -> np.ndarray:
     over a 100 s transmission - more than a whole 4-FSK symbol. A receiver
     that does not track timing drifts out of the symbols.
 
-    Linear interpolation is accurate enough here: the signal (< 16 kHz at most)
-    is heavily oversampled relative to the tiny time stretch.
+    Band-limited resampling (FFT, scipy.signal.resample), like a real sound
+    card's. Until 2026-11-25 this was LINEAR interpolation, which dulls and
+    distorts the top of the band with a fractional delay that sweeps over time:
+    harmless below 6 kHz, but at 15-20 kHz it broke air-64qam completely (254
+    of 256 codewords lost at 15 ppm, 0 with this) and made the high profiles
+    look worse than they are. The signal is zero-padded to a fast FFT length
+    first; the resulting ratio is off by < 1e-7 (0.1 ppm).
     """
     ratio = 1.0 + ppm * 1e-6
     n_out = int(len(x) / ratio)
-    return np.interp(np.arange(n_out) * ratio, np.arange(len(x)), x)
+    m = next_fast_len(len(x))
+    y = sps.resample(np.concatenate([x, np.zeros(m - len(x))]), int(round(m / ratio)))
+    return y[:n_out]
 
 
 def active_power(x: np.ndarray) -> float:
