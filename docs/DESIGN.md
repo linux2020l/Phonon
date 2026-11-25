@@ -888,6 +888,26 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
   tested yet.
 - **codec2 comparison** for the acoustic and room channels, re-run with the corrected
   simulator (TX-side peak SNR); `compare.py --systems codec2`, run by the author.
+- **Experiment queue (agreed 2026-11-25, in this order):**
+  - E1 (small, protocol default): more fountain repair by default for the air modes
+    (20 % instead of 10 %): an air block is 1.1 s, one notification sound or hand movement
+    costs 24 codewords (run 12). `pipeline.default_repair`, shown in GUI / app.
+  - E2 (small, UI text): a short hint per modem in GUI / app (air-16qam: fastest close
+    range, a moving hand costs blocks; air-qpsk: half the speed, unaffected by a hand in
+    every test; room: 1-3 m).
+  - E3 (experiment, not in the protocol until proven): `air-64qam` "turbo" (6 bits per
+    carrier, rate 7/8, ~45-50 kbit/s of picture expected); registered in-process only,
+    measured on the run-11/12 rooms, then live. Needs ~6 dB more than 16QAM: close,
+    still, no hand.
+  - E4 (experiment, separate code under `python/experiments/`): pseudo-analog image body
+    (SoftCast-like: DCT coefficients scaled and sent as OFDM carrier amplitudes, no
+    quantisation, no FEC) behind our preamble + digital fast header; graceful degradation
+    instead of the digital cliff. Two variants: `narrow` band for FM radios (400-2600 Hz)
+    and `air` band for fast acoustics. Metric: picture quality (PSNR / SSIM) vs SNR on the
+    same pictures, against our digital chain (WebP + OFDM) and SSTV (`compare.py`), through
+    the simulator (fm: emphasis + limiter; measured rooms). Risks to measure: limiter /
+    PAPR, channel-estimate error turning into picture noise. If analog wins at low SNR:
+    HDA next (DC / low coefficients in a digital layer).
 - **Then:** freeze the protocol spec -> native core (M11) -> two real radios (after
   checking the legal rules, section 8).
 
