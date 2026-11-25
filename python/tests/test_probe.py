@@ -180,3 +180,36 @@ def test_suggestions_come_from_real_runs():
     assert got == [m for m, *_ in probe.KNOWN_WORKING_DB]
     poor = [NS(name=b.name, effective_db=5.0) for b in bands]
     assert probe.suggest_modems(NS(bands=poor)) == []
+
+
+def test_high_bands_and_old_probes(echo_report, monkeypatch):
+    """The sweep reaches 22 kHz, so the bands above the profiles are measured:
+    with white noise and the ECHOES path their SNR matches the known answer.
+    A path that cuts above 17 kHz shows it. A probe made before the change
+    (sweep to 16 kHz) is recognised and gives no high bands, only a warning."""
+    assert echo_report.sweep_hz == probe.SWEEP_F
+    assert {b.name for b in echo_report.extra_bands} == {name for name, _ in probe.CANDIDATE_BANDS}
+
+    # Without a clock error: channel.clock_offset's linear interpolation would
+    # itself dull 15-20 kHz by several dB (correctly measured, but not the
+    # known answer).
+    rng = np.random.default_rng(4)
+    x = np.concatenate([np.zeros(20000), probe.make_probe()])
+    y = channel.add_echoes(x, ECHOES, FS) + rng.normal(0.0, 0.03, len(x))
+    extra = {b.name: b for b in probe.analyze(y).extra_bands}
+    for name in ("15-18k", "18-20k", "20-21.3k"):
+        assert extra[name].snr_db == pytest.approx(_expected_snr(extra[name].band_hz, 0.03), abs=1.0)
+
+    cut = channel.bandpass(x, (50.0, 17000.0), FS, 8) + rng.normal(0.0, 0.01, len(x))
+    hi = {b.name: b.snr_db for b in probe.analyze(cut).extra_bands}
+    # 8th-order roll-off from 17 kHz: ~4 dB at 18 kHz, ~11 at 20, ~16 at 21.3
+    assert hi["18-20k"] < hi["15-18k"] - 10
+    assert hi["20-21.3k"] < hi["18-20k"] - 5
+
+    monkeypatch.setattr(probe, "SWEEP_F", probe.LEGACY_SWEEP_F)
+    old = probe.make_probe()                 # as probes were made before the change
+    monkeypatch.undo()
+    old = np.concatenate([np.zeros(20000), old])
+    r_old = probe.analyze(old + rng.normal(0.0, 0.01, len(old)))
+    assert r_old.sweep_hz == probe.LEGACY_SWEEP_F
+    assert r_old.extra_bands == [] and any("old probe" in w for w in r_old.warnings)

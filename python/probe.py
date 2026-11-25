@@ -29,6 +29,7 @@ GRID, AXIS, SURFACE = "#e1e0d9", "#c3c2b7", "#fcfcfb"
 def print_report(r: probe.ProbeReport, rate_in: int) -> None:
     print(f"Input:     {rate_in} Hz{' (resampled to 48000)' if rate_in != 48000 else ''}, "
           f"peak {r.rec_peak_dbfs:+.1f} dBFS, noise {r.noise_dbfs_3k:+.1f} dBFS in 3 kHz")
+    print(f"Sweep:     {r.sweep_hz[0]:.0f}-{r.sweep_hz[1]:.0f} Hz")
     print(f"Sync:      scores {r.sync_scores[0]:.2f} / {r.sync_scores[1]:.2f}, "
           f"clock {r.clock_ppm:+.1f} ppm, freq offset {r.freq_offset_hz:+.1f} Hz")
     steps = "  ".join(f"{tx:+.0f}->{dev:+.1f}" for tx, dev in zip(probe.STEPS_DB, r.steps_deviation_db))
@@ -41,6 +42,11 @@ def print_report(r: probe.ProbeReport, rate_in: int) -> None:
               f"       {b.sir_db:6.1f} dB  {b.effective_db:6.1f} dB")
     print("  (SIR = echo energy inside the profile's cyclic prefix / outside it;"
           " effective = noise and echo combined)")
+    if r.extra_bands:
+        print("High bands (no profile yet; SIR with the wide profile's prefix):")
+        for b in r.extra_bands:
+            print(f"  {b.name:9s} {b.band_hz[0]:5.0f}-{b.band_hz[1]:<6.0f} {b.snr_db:8.1f} dB"
+                  f"       {b.sir_db:6.1f} dB  {b.effective_db:6.1f} dB")
     print()
     ok = probe.suggest_modems(r)
     if ok:
@@ -64,7 +70,8 @@ def plot(r: probe.ProbeReport, title: str, path: Path) -> bool:
         1, 3, figsize=(15, 4.8), facecolor=SURFACE, gridspec_kw={"width_ratios": [1.6, 1.2, 0.8]})
 
     # 1. SNR across frequency: where is the channel usable?
-    m = (r.freqs >= 100) & (r.freqs <= 16000)
+    top = r.sweep_hz[1] / 1.03          # highest frequency the sweep measured
+    m = (r.freqs >= 100) & (r.freqs <= top)
     # Smooth over ~1/6 octave for readability (the raw 5 Hz bins are noisy).
     f, snr = r.freqs[m], r.snr_density_db[m]
     lin = 10 ** (snr / 10)
@@ -79,7 +86,7 @@ def plot(r: probe.ProbeReport, title: str, path: Path) -> bool:
                       xycoords=trans, xytext=(0, 5), textcoords="offset points",
                       color=color, fontsize=9, va="bottom")
     ax_f.set_xscale("log")
-    ax_f.set_xlim(100, 16000)
+    ax_f.set_xlim(100, top)
     ax_f.set_ylim(bottom=max(ax_f.get_ylim()[0], -30))
     ax_f.set_title("SNR per frequency (peak ref., as if in 3 kHz)", color=INK, loc="left", fontsize=11)
     ax_f.set_xlabel("frequency, Hz", color=INK_2)

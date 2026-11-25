@@ -822,6 +822,11 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
   forward is decision-directed tracking (decoded data as extra pilots), not a shorter
   window. How strong a real hand's echo is must come from recordings (live audio is now
   saved); a -10 dB echo is probably mild.
+- **Bands above 15 kHz** (acoustic, laptop <-> phone): the probe now sweeps to 22 kHz
+  (`probe.CANDIDATE_BANDS`: 15-18k, 18-20k, 20-21.3k, wide20 = 300-20000 Hz are reported;
+  old 16 kHz probes are still recognised). A `wide20` profile would give ~+34 % carriers
+  over `wide`. To be decided from measurements in both directions; note that the Doppler
+  of a moving hand grows with frequency, so the top of the band is the most fragile.
 - **Then:** freeze the protocol spec -> native core (M11) -> two real radios (after
   checking the legal rules, section 8).
 

@@ -19,7 +19,8 @@ Probe layout (all tones at peak 0.5, times from the start of the file):
   0.0 s   1.0 s silence  (lead-in: speakers and Bluetooth wake up)
   1.0 s   preamble A     (sync.make_preamble, 0.4 s: timing reference)
   1.4 s   2.0 s silence  (noise floor; the first 0.5 s is skipped: reverb of A)
-  3.4 s   4.0 s exponential sweep 100 -> 16000 Hz (frequency + impulse response)
+  3.4 s   4.0 s exponential sweep 100 -> 22000 Hz (frequency + impulse response;
+                 16000 Hz in probes made before 2026-11-25, still understood)
   7.4 s   1.0 s silence  (the impulse response rings out)
   8.4 s   5 x 0.5 s 1 kHz tone at -24, -18, -12, -6, 0 dB (level steps)
   10.9 s  0.5 s silence
@@ -47,7 +48,17 @@ P_REF = AMPLITUDE ** 2 / 2              # power of a sine with that peak (peak r
 
 LEAD_S = 1.0
 NOISE_S, NOISE_SKIP_S = 2.0, 0.5
-SWEEP_S, SWEEP_F = 4.0, (100.0, 16000.0)
+SWEEP_S, SWEEP_F = 4.0, (100.0, 22000.0)
+# Probes made before 2026-11-25 (hardware runs 1-10, their hwtest files) swept
+# only to 16 kHz. analyze() finds out which sweep a recording holds, so old
+# recordings still give the same results.
+LEGACY_SWEEP_F = (100.0, 16000.0)
+
+# Bands above the current profiles, reported for information only (no profile
+# uses them yet): is there anything usable above 15 kHz on this path? Their echo
+# SIR is computed with the `wide` profile's prefix.
+CANDIDATE_BANDS = [("15-18k", (15000.0, 18000.0)), ("18-20k", (18000.0, 20000.0)),
+                   ("20-21.3k", (20000.0, 21300.0)), ("wide20", (300.0, 20000.0))]
 RING_S = 1.0
 STEP_S, STEP_FREQ, STEPS_DB = 0.5, 1000.0, (-24.0, -18.0, -12.0, -6.0, 0.0)
 GAP_S, TAIL_S = 0.5, 1.0
@@ -98,8 +109,8 @@ def _sec(t: float) -> int:
     return int(round(t * FS))
 
 
-def _sweep() -> np.ndarray:
-    f1, f2 = SWEEP_F
+def _sweep(band: tuple[float, float] = SWEEP_F) -> np.ndarray:
+    f1, f2 = band
     t = np.arange(_sec(SWEEP_S)) / FS
     rate = np.log(f2 / f1) / SWEEP_S
     x = np.sin(2 * np.pi * f1 / rate * (np.exp(rate * t) - 1))
@@ -116,7 +127,7 @@ def make_probe() -> np.ndarray:
     pre = AMPLITUDE * sync.make_preamble(FS)
     silence = lambda s: np.zeros(_sec(s))
     steps = [_tone(AMPLITUDE * 10 ** (db / 20)) for db in STEPS_DB]
-    x = np.concatenate([silence(LEAD_S), pre, silence(NOISE_S), _sweep(), silence(RING_S),
+    x = np.concatenate([silence(LEAD_S), pre, silence(NOISE_S), _sweep(SWEEP_F), silence(RING_S),
                         *steps, silence(GAP_S), pre, silence(TAIL_S)])
     return x
 
@@ -149,6 +160,8 @@ class ProbeReport:
     ir_t_ms: np.ndarray = field(repr=False)
     ir_db: np.ndarray = field(repr=False)        # wideband impulse response envelope, dB re peak
     bands: list[BandResult] = field(default_factory=list)
+    sweep_hz: tuple[float, float] = SWEEP_F       # the sweep found in the recording
+    extra_bands: list[BandResult] = field(default_factory=list)  # CANDIDATE_BANDS it covers
     steps_rx_db: list[float] = field(default_factory=list)   # rx level re the 0 dB step
     steps_thd_pct: list[float] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
@@ -258,16 +271,32 @@ def analyze(x: np.ndarray) -> ProbeReport:
     if s0 < 0 or len(seg) < guard + _sec(SWEEP_S + RING_S):
         raise ProbeError("recording ends too early (sweep section missing)")
     n = next_fast_len(len(seg) + _sec(SWEEP_S))
-    S, R = rfft(_sweep(), n), rfft(seg, n)
+    R = rfft(seg, n)
     fbin = np.fft.rfftfreq(n, 1 / FS)
-    excited = (fbin >= SWEEP_F[0] * 1.2) & (fbin <= SWEEP_F[1] / 1.03)
-    # Regularization (avoids dividing by ~0) relative to the WEAKEST excited bin:
-    # an exponential sweep has 1/f energy, 22 dB less at 16 kHz than at 100 Hz,
-    # so a fraction of the maximum would bias the top of the band down.
-    eps = 1e-3 * np.min(np.abs(S[excited]) ** 2)
-    H = R * np.conj(S) / (np.abs(S) ** 2 + eps)
-    H[~excited] = 0  # the sweep did not excite these
-    h = irfft(H, n)
+
+    def deconvolve(band):
+        S = rfft(_sweep(band), n)
+        excited = (fbin >= band[0] * 1.2) & (fbin <= band[1] / 1.03)
+        # Regularization (avoids dividing by ~0) relative to the WEAKEST excited
+        # bin: an exponential sweep has 1/f energy, 23 dB less at 22 kHz than at
+        # 100 Hz, so a fraction of the maximum would bias the top of the band down.
+        eps = 1e-3 * np.min(np.abs(S[excited]) ** 2)
+        H = R * np.conj(S) / (np.abs(S) ** 2 + eps)
+        H[~excited] = 0  # the sweep did not excite these
+        return H, irfft(H, n)
+
+    # Which sweep does the recording hold? Deconvolved with the right one, the
+    # impulse response is a sharp peak; with the wrong one (other end frequency)
+    # it is smeared over the whole sweep. Peak / median of |h| tells them apart.
+    def sharpness(h):
+        a = np.abs(h[: _sec(1.0)])
+        return float(a.max() / max(np.median(a), 1e-20))
+
+    tried = [(band, *deconvolve(band)) for band in (SWEEP_F, LEGACY_SWEEP_F)]
+    sweep_band, H, h = max(tried, key=lambda t: sharpness(t[2]))
+    if sweep_band != SWEEP_F:
+        warnings.append(f"old probe (sweep to {sweep_band[1]:.0f} Hz): nothing is measured "
+                        "above that; make a new probe for the high bands")
     p = int(np.argmax(np.abs(h[: _sec(1.0)])))
 
     # Frequency response from a 200 ms window of the impulse response: keeps the
@@ -280,22 +309,27 @@ def analyze(x: np.ndarray) -> ProbeReport:
     snr_density_db = 10 * np.log10(np.maximum(snr_density, 1e-20))
 
     # Per profile: SNR over its band, and echo energy outside its prefix window.
-    bands = []
-    for name, prof in _profiles().items():
-        f_lo, f_hi = prof.band_hz
+    def band_result(name, band_hz, cp, backoff):
+        f_lo, f_hi = band_hz
         m = (freqs >= f_lo) & (freqs <= f_hi)
         snr = 10 * np.log10(np.mean(Hw2[m]) * P_REF / (np.mean(noise_psd[m]) * channel.NOISE_REF_BW_HZ))
         hb = irfft(H * _band_taper(fbin, f_lo, f_hi), n)
         e = hb ** 2
         pb = int(np.argmax(e[: _sec(1.0)]))
         floor = np.mean(e[pb + _sec(0.5): pb + _sec(0.9)])  # deconvolution noise per sample
-        ok_lo, ok_hi = pb - prof.backoff, pb + prof.cp - prof.backoff
+        ok_lo, ok_hi = pb - backoff, pb + cp - backoff
         useful = np.sum(e[max(ok_lo, 0): ok_hi])
         late = (np.sum(e[max(pb - _sec(0.02), 0): max(ok_lo, 0)]) + np.sum(e[ok_hi: pb + _sec(0.4)])
-                - floor * (_sec(0.42) - prof.cp))
+                - floor * (_sec(0.42) - cp))
         sir = 10 * np.log10(useful / max(late, useful * 1e-5))  # capped at 50 dB
         eff = -10 * np.log10(10 ** (-snr / 10) + 10 ** (-sir / 10))
-        bands.append(BandResult(name, prof.band_hz, float(snr), float(sir), float(eff)))
+        return BandResult(name, band_hz, float(snr), float(sir), float(eff))
+
+    profiles = _profiles()
+    bands = [band_result(name, prof.band_hz, prof.cp, prof.backoff) for name, prof in profiles.items()]
+    wide = profiles["wide"]
+    extra = [band_result(name, band, wide.cp, wide.backoff) for name, band in CANDIDATE_BANDS
+             if band[1] <= sweep_band[1] / 1.03]
 
     # Impulse response envelope for the plot (wideband, dB re its peak).
     # The impulse response for the simulator (simulate.py / sweep.py --ir):
@@ -339,6 +373,7 @@ def analyze(x: np.ndarray) -> ProbeReport:
         noise_dbfs_3k=float(noise_dbfs), freqs=freqs, response_db=response_db,
         noise_psd=noise_psd, snr_density_db=snr_density_db,
         ir_t_ms=t_ir / FS * 1000, ir_db=ir_db, bands=bands,
+        sweep_hz=sweep_band, extra_bands=extra,
         steps_rx_db=steps_rx_db, steps_thd_pct=thd, warnings=warnings, impulse_response=ir)
 
 
