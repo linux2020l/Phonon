@@ -38,6 +38,7 @@ from .pipeline import ProtocolParams
 HOP_S = 0.25            # preamble search interval while idle
 NEXT_TOLERANCE_S = 0.3  # search window around the predicted next preamble
 KEEP_S = 60.0           # audio kept while idle (for the final batch pass)
+CUT_BLOCKS = 2          # blocks without a packet before looking for a new transmission
 
 
 class _Buffer:
@@ -75,8 +76,13 @@ class _Buffer:
 
 
 class StreamReceiver:
-    def __init__(self, events=None, sample_rate: int = 48000, keep_s: float = KEEP_S):
+    def __init__(self, events=None, sample_rate: int = 48000, keep_s: float = KEEP_S,
+                 memory: pipeline.RxMemory | None = None):
+        """memory: where unfinished pictures are kept between transmissions
+        (pipeline.RxMemory). Pass the same one to a new receiver (the GUI / app
+        restarting "Listen") to keep them; default: a new, empty one."""
         self.emit = events or pipeline._no_events
+        self.memory = memory if memory is not None else pipeline.RxMemory()
         self.sr = sample_rate
         self.keep = int(keep_s * sample_rate)
         self.buf = _Buffer()
@@ -170,9 +176,10 @@ class StreamReceiver:
 
     def _start_session(self, s, h, timing) -> None:
         self.session = {"image_id": h.image_id, "layout": h.layout, "anchor": s,
-                        "st": pipeline._RxState(), "syncs": 1, "headers": 1,
+                        "st": self.memory.state(h.image_id, self.emit), "syncs": 1, "headers": 1,
                         "start_abs": s.start, "dec": None, "part": None}
         st = self.session["st"]
+        self.session["n_before"] = st.n_before   # packets from earlier transmissions
         st.emit = self.emit
         self.emit("layout", layout=h.layout)
         self._start_part(s, h, timing)
@@ -213,6 +220,8 @@ class StreamReceiver:
         view = self.buf.view()
         if dec is not None:
             dec.step(view)
+            if self._cut_off(dec):
+                return True
             if st.all_complete(sess["layout"]):
                 dec.finish(view)
                 sess["dec"] = None
@@ -230,6 +239,35 @@ class StreamReceiver:
             sess["dec"] = None
             sess["next_at"] = dec.start + self.buf.base     # the next segment starts here
         return self._next_segment()
+
+    def _cut_off(self, dec) -> bool:
+        """The transmission was cut off and a new one began (the sender stopped
+        and sent again, or a "send more" round followed a picture heard only
+        partly): the current segment would otherwise read the new transmission
+        as its own missing blocks. Evidence required: CUT_BLOCKS blocks in a
+        row without a single packet AND, after their start, a preamble whose
+        header decodes. A fade alone (hand, notification) has no new header, so
+        it never ends a transmission. True = finalized, resume at that preamble."""
+        bad = 0
+        for entry in reversed(dec.done):
+            if any(entry[4]):
+                break
+            bad += 1
+        if bad < CUT_BLOCKS:
+            return False
+        sess, b = self.session, self.buf
+        frm = max(dec.done[-bad][1] + b.base, sess.get("cut_searched", 0))
+        for s in self._search(frm, b.end - self.pre_len + 1):
+            if not self._header_ready(s):
+                return False
+            h, _ = self._read_header(s)
+            if h is not None:
+                self.emit("preamble", sync=s, header=h)
+                sess["dec"] = None
+                self._finalize(resume_at=s.start)
+                return True
+        sess["cut_searched"] = max(frm, b.end - self.pre_len)
+        return False
 
     def _next_segment(self) -> bool:
         sess, part = self.session, self.session["part"]
@@ -301,14 +339,17 @@ class StreamReceiver:
                     if d["obj"] in reported:
                         return
                     reported.add(d["obj"])
-                elif kind in ("preamble", "layout", "codeword_failed"):
+                elif kind in ("preamble", "layout", "codeword_failed", "memory"):
                     return
                 self.emit(kind, **d)
 
             end = resume_at - self.buf.base if resume_at is not None else self.buf.n
             start = max(sess["lookback_from"] - self.buf.base, 0)
             try:
-                result = pipeline.receive(self.buf.view()[start:end], events=news)
+                # Same memory: the live packets are in it already, the batch
+                # pass adds what it finds (the news filter hides repeats).
+                result = pipeline.receive(self.buf.view()[start:end], events=news,
+                                          memory=self.memory)
                 if result.image_id != sess["image_id"]:
                     result = None
                 else:
@@ -319,8 +360,13 @@ class StreamReceiver:
             result = pipeline._make_result(st, layout, sess["image_id"], sess["syncs"],
                                            sess["headers"], sess["anchor"], self.sr,
                                            sess["part"]["params"])
+        if result is not None:
+            # The batch pass ran on the same memory, so it counted this
+            # transmission's live packets as "earlier": the count from the start.
+            result = dataclasses.replace(result, earlier_packets=sess["n_before"])
         if result is not None and result.ok:
             self.done_image = sess["image_id"]
+            self.memory.forget(sess["image_id"])
         self.results.append(result)
         self.sources.append(source)
         self.emit("done", result=result,

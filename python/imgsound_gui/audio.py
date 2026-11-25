@@ -25,15 +25,19 @@ def output_devices() -> list[tuple[int | None, str]]:
 
 
 class Player:
-    """Plays one signal; `pos` = samples played so far, `active` while playing."""
+    """Plays one signal; `pos` = samples played so far, `active` while playing.
+    With loop=True (beacon) it starts over after a pause until stop(); `pos`
+    keeps growing, `pos % period` is the place in the signal."""
 
     def __init__(self):
         self._stream = None
         self._data = None
         self.pos = 0
+        self.loop = False
 
     def play(self, samples: np.ndarray, sample_rate: int, device: int | None = None,
-             speaker: str = "both", level: float = 1.0) -> None:
+              speaker: str = "both", level: float = 1.0, loop: bool = False,
+             loop_gap_s: float = 1.0) -> None:
         """speaker: "both", "left" or "right" (the other channel silent: a laptop
         then plays from one speaker only, see audio_io.write_wav)."""
         self.stop()
@@ -43,12 +47,23 @@ class Player:
             data[:, 0] = x
         if speaker in ("both", "right"):
             data[:, 1] = x
-        self._data, self.pos = data, 0
+        if loop:   # a pause between repeats, so each repeat starts with silence
+            data = np.concatenate([data, np.zeros((int(loop_gap_s * sample_rate), 2), np.float32)])
+        self._data, self.pos, self.loop = data, 0, loop
         self._stream = sd.OutputStream(samplerate=sample_rate, channels=2, dtype="float32",
                                        device=device, callback=self._callback)
         self._stream.start()
 
+    @property
+    def period(self) -> int:
+        return len(self._data) if self._data is not None else 0
+
     def _callback(self, outdata, frames, time, status) -> None:
+        if self.loop:
+            i = (self.pos + np.arange(frames)) % len(self._data)
+            outdata[:] = self._data[i]
+            self.pos += frames
+            return
         chunk = self._data[self.pos: self.pos + frames]
         outdata[: len(chunk)] = chunk
         outdata[len(chunk):] = 0

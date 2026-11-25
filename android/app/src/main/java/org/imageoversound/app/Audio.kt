@@ -69,7 +69,17 @@ class Player {
     val framesPlayed: Long
         get() = track?.playbackHeadPosition?.toLong() ?: 0L
 
-    fun play(pcm: ByteArray, device: AudioDeviceInfo?, onEnd: () -> Unit) {
+    /** Frames per repeat in loop mode (signal + pause); 0 when not looping. */
+    @Volatile var periodFrames = 0L
+        private set
+
+    /**
+     * loop = beacon: play the signal again and again, with [loopGapS] of
+     * silence in between, until [stop]. [framesPlayed] keeps growing; the
+     * place in the signal is framesPlayed % periodFrames.
+     */
+    fun play(pcm: ByteArray, device: AudioDeviceInfo?, loop: Boolean = false,
+             loopGapS: Double = 1.0, onEnd: () -> Unit) {
         stop()
         val format = AudioFormat.Builder().setSampleRate(SAMPLE_RATE)
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -87,18 +97,25 @@ class Player {
         track = t
         stopRequested = false
         playing = true
+        // One repeat = the signal + a pause (loop only); 4 bytes per stereo frame.
+        val data = if (loop) pcm + ByteArray((loopGapS * SAMPLE_RATE).toInt() * 4) else pcm
+        periodFrames = if (loop) data.size / 4L else 0L
         thread(name = "player") {
             t.play()
-            var off = 0
             val chunk = SAMPLE_RATE / 10 * 4                  // 100 ms of stereo 16-bit
-            while (off < pcm.size && !stopRequested) {
-                val n = t.write(pcm, off, minOf(chunk, pcm.size - off))
-                if (n <= 0) break
-                off += n
-            }
+            var written = 0L
+            do {
+                var off = 0
+                while (off < data.size && !stopRequested) {
+                    val n = t.write(data, off, minOf(chunk, data.size - off))
+                    if (n <= 0) break
+                    off += n
+                }
+                written += off / 4
+            } while (loop && !stopRequested)
             // Wait until the sound card has played what was written.
-            val total = pcm.size / 4
-            while (!stopRequested && t.playbackHeadPosition < total) Thread.sleep(20)
+            // (playbackHeadPosition is an Int that wraps after ~12 h at 48 kHz.)
+            while (!stopRequested && t.playbackHeadPosition.toLong() < written) Thread.sleep(20)
             t.stop()
             t.release()
             track = null

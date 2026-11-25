@@ -344,6 +344,9 @@ class ReceiveResult:
     freq_offset_hz: float
     timing_drift: float         # samples drifted within the longest segment (clock error)
     raw_blocks: dict = field(default_factory=dict)  # block index -> demodulated bytes
+    # Valid packets of this picture the receiver already had from EARLIER
+    # transmissions (RxMemory), included in symbols_received.
+    earlier_packets: int = 0
 
     @property
     def ok(self) -> bool:
@@ -357,10 +360,14 @@ class ReceiveResult:
 
 # --- transmitter ------------------------------------------------------------
 
-def schedule(sizes: list[int], repairs: list[float], params: ProtocolParams) -> list[tuple[int, int]]:
+def schedule(sizes: list[int], repairs: list[float], params: ProtocolParams,
+             first_esi: list[int] | None = None,
+             n_packets: list[int] | None = None) -> list[tuple[int, int]]:
     """Order of (object, esi) packets on air.
 
     Object o sends K_o source symbols then ceil(K_o * repair_o) repair symbols.
+    A "send more" round (transmit_objects(more=r)) instead sends n_packets[o]
+    repair symbols starting at first_esi[o]: symbols no earlier round sent.
     All objects' packets are spread evenly over the transmission (packet i of
     an object with n packets sits at position (i + 0.5) / n), so a fade or a
     late start costs every object a little. The total is rounded up to whole
@@ -370,9 +377,10 @@ def schedule(sizes: list[int], repairs: list[float], params: ProtocolParams) -> 
     counts = []
     for o, (size, r) in enumerate(zip(sizes, repairs)):
         k = packets.n_source(size, params.packet_size)
-        n = k + int(np.ceil(k * r))
-        counts.append(n)
-        entries += [((i + 0.5) / n, o, i) for i in range(n)]
+        n = k + int(np.ceil(k * r)) if n_packets is None else n_packets[o]
+        e0 = 0 if first_esi is None else first_esi[o]
+        counts.append(e0 + n)                         # next unused esi
+        entries += [((i + 0.5) / n, o, e0 + i) for i in range(n)]
     entries.sort()
     order = [(o, esi) for _, o, esi in entries]
     d = params.interleave_depth
@@ -454,6 +462,27 @@ def build_stream(payload: bytes, codec: int = packets.CODEC_WEBP,
     return b"".join(build_blocks(payload, codec, params))
 
 
+MORE_FRACTION = 0.3   # "send more": each round adds this x K new repair symbols per object
+
+
+def _more_part(objects: list[bytes], layout: Layout, params: ProtocolParams, more: int,
+               fraction: float):
+    """The single part of "send more" round `more` (1, 2, ...): every object,
+    ceil(K x fraction) repair symbols with esi values no earlier round used:
+    after the full transmission's last esi, then one slot of
+    (n + interleave depth) per round (a round pads up to d symbols for whole blocks).
+    All parts of a transmission share the FEC, so the symbol size is the same and
+    a receiver can merge the packets (RxMemory)."""
+    used: dict[int, int] = {}
+    for p, objs, repairs in _parts(objects, layout, params):
+        for i, esi in schedule([len(objects[o]) for o in objs], repairs, p):
+            used[objs[i]] = max(used.get(objs[i], 0), esi + 1)
+    objs = list(range(len(objects)))
+    n = [int(np.ceil(packets.n_source(len(o), params.packet_size) * fraction)) for o in objects]
+    first = [used[o] + (more - 1) * (n[o] + params.interleave_depth) for o in objs]
+    return [(params, objs, [fraction] * len(objs), first, n)]
+
+
 def _parts(objects: list[bytes], layout: Layout, params: ProtocolParams):
     """Split a transmission into parts sent with different settings.
 
@@ -492,11 +521,17 @@ class BlockOnAir:
 
 def transmit_objects(objects: list[bytes], layout: Layout, codec: int = packets.CODEC_WEBP,
                      params: ProtocolParams = DEFAULT_PARAMS,
-                     timeline: list | None = None) -> np.ndarray:
+                     timeline: list | None = None, more: int = 0,
+                     more_fraction: float = MORE_FRACTION) -> np.ndarray:
     """Build the complete audio signal for a picture made of objects (M7).
 
     timeline: if a list is given, one BlockOnAir per block is appended to it, in
-    order (the signal itself does not change)."""
+    order (the signal itself does not change).
+    more: 0 = the normal transmission; r >= 1 = "send more" round r: only new
+    repair symbols (more_fraction x K per object, never sent before), same
+    image_id and layout, so a receiver that kept the first attempt's packets
+    (RxMemory) completes the picture with them. Nothing new on air: packets carry
+    their own object number and esi."""
     sr = params.sample_rate
     image_id = packets.make_image_id(*objects)
     gap = np.zeros(int(GAP_S * sr))
@@ -505,16 +540,19 @@ def transmit_objects(objects: list[bytes], layout: Layout, codec: int = packets.
     pos = len(out[0])   # running length of `out`, in samples
     segment = 0
     block_index = 0  # blocks are numbered across all parts
-    for part_params, objs, repairs in _parts(objects, layout, params):
+    parts = ([p + (None, None) for p in _parts(objects, layout, params)] if not more
+             else _more_part(objects, layout, params, more, more_fraction))
+    for part_params, objs, repairs, first_esi, n_packets in parts:
         # Objects keep their global numbers: build the part's blocks with the
         # other objects' slots empty, so packets carry the right object number.
         part_objects = [objects[o] if o in objs else b"" for o in range(max(objs) + 1)]
         part_repairs = [repairs[objs.index(o)] if o in objs else 0.0
                         for o in range(max(objs) + 1)]
-        blocks = _build_part_blocks(part_objects, objs, part_repairs, codec, part_params, image_id)
+        blocks = _build_part_blocks(part_objects, objs, part_repairs, codec, part_params, image_id,
+                                    first_esi, n_packets)
         # The same packet order _build_part_blocks used (schedule is deterministic).
         order = schedule([len(part_objects[o]) for o in objs], [part_repairs[o] for o in objs],
-                         part_params)
+                         part_params, first_esi, n_packets)
         order = [(objs[i], esi) for i, esi in order]
         k_of = {o: packets.n_source(len(objects[o]), part_params.packet_size) for o in objs}
         d = part_params.interleave_depth
@@ -550,11 +588,12 @@ def transmit_objects(objects: list[bytes], layout: Layout, codec: int = packets.
 
 
 def _build_part_blocks(objects: list[bytes], include: list[int], repairs: list[float],
-                       codec: int, params: ProtocolParams, image_id: int) -> list[bytes]:
+                       codec: int, params: ProtocolParams, image_id: int,
+                       first_esi=None, n_packets=None) -> list[bytes]:
     """Blocks for the objects in `include` only (object numbers stay global)."""
     sources = {o: fountain.split_source(objects[o], params.symbol_size) for o in include}
     sizes = [len(objects[o]) for o in include]
-    order = schedule(sizes, [repairs[o] for o in include], params)
+    order = schedule(sizes, [repairs[o] for o in include], params, first_esi, n_packets)
     codewords = [
         _fec_encode(packets.build_packet(codec, image_id, include[i], len(objects[include[i]]),
                                          esi, fountain.encode_symbol(sources[include[i]],
@@ -572,10 +611,14 @@ def transmit(payload: bytes, codec: int = packets.CODEC_WEBP,
     return transmit_objects([payload], Layout(), codec, params, timeline)
 
 
-def airtime_objects(objects: list[bytes], layout: Layout, params: ProtocolParams) -> float:
+def airtime_objects(objects: list[bytes], layout: Layout, params: ProtocolParams,
+                    more: int = 0, more_fraction: float = MORE_FRACTION) -> float:
     total = LEAD_SILENCE_S + TAIL_SILENCE_S
-    for p, objs, repairs in _parts(objects, layout, params):
-        n_blocks = len(schedule([len(objects[o]) for o in objs], repairs, p)) // p.interleave_depth
+    parts = ([p + (None, None) for p in _parts(objects, layout, params)] if not more
+             else _more_part(objects, layout, params, more, more_fraction))
+    for p, objs, repairs, first_esi, n_packets in parts:
+        n_blocks = len(schedule([len(objects[o]) for o in objs], repairs, p, first_esi,
+                                n_packets)) // p.interleave_depth
         total += p.airtime_for_blocks(n_blocks) - LEAD_SILENCE_S - TAIL_SILENCE_S
     return total
 
@@ -640,7 +683,7 @@ def _no_events(kind: str, **data) -> None:
 
 
 def receive(samples: np.ndarray, params: ProtocolParams | None = None,
-            events=None) -> ReceiveResult:
+            events=None, memory: "RxMemory | None" = None) -> ReceiveResult:
     """Find the transmission in a recording and recover the picture's objects.
 
     No settings are needed: each segment's header names the modem and FEC.
@@ -666,6 +709,11 @@ def receive(samples: np.ndarray, params: ProtocolParams | None = None,
       "packet"    obj, esi, k (source symbols of obj), block: a codeword decoded
       "codeword_failed"  block, index: a codeword that could not be decoded
       "object"    obj, data: an object (picture / tile / preview) complete
+      "memory"    image_id, packets: this picture was heard before (RxMemory);
+                  its earlier packets are used
+
+    memory: an RxMemory: packets of pictures not completed before are added to
+    this recording's (and this recording's are kept if it is not complete).
     """
     emit = events or _no_events
     use_erasures = params.use_erasures if params is not None else True
@@ -696,7 +744,7 @@ def receive(samples: np.ndarray, params: ProtocolParams | None = None,
             parts.setdefault(key(headers[i][0]), []).append(i)
     part_list = sorted(parts.values(), key=lambda idx: syncs[idx[0]].start)
 
-    st = _RxState()
+    st = memory.state(image_id, emit) if memory is not None else _RxState()
     st.emit = emit
     first_part_params = None
     for p_i, idx in enumerate(part_list):
@@ -713,6 +761,8 @@ def receive(samples: np.ndarray, params: ProtocolParams | None = None,
     if not st.objects:
         raise ReceiveError(f"No valid packet in {st.total} codewords "
                            f"({len(syncs)} preambles, {headers_ok} headers)", st.raw_blocks)
+    if memory is not None and st.all_complete(layout):
+        memory.forget(image_id)
     return _make_result(st, layout, image_id, len(syncs), headers_ok, syncs[good[0]], sr,
                         first_part_params)
 
@@ -752,6 +802,7 @@ def _make_result(st: "_RxState", layout: Layout, image_id: int, n_syncs: int, he
         freq_offset_hz=anchor.freq_offset_hz,
         timing_drift=st.max_drift,
         raw_blocks=st.raw_blocks,
+        earlier_packets=st.n_before,
     )
 
 
@@ -766,10 +817,54 @@ class _RxState:
         self.main_params: ProtocolParams | None = None  # part that carries object 1 (or 0)
         self.emit = _no_events          # receive(events=...)
         self.reported: set[int] = set()  # objects already reported complete
+        self.n_before = 0               # packets from earlier transmissions (RxMemory)
 
     def all_complete(self, layout: Layout) -> bool:
         return (len(self.objects) == layout.n_objects
                 and all(o.try_solve() for o in self.objects.values()))
+
+
+class RxMemory:
+    """Packets of pictures not received completely, kept by image_id, so that
+    the next transmission of the same picture (sent again, a "send more" round,
+    or a beacon repeating it) only has to bring what is still missing.
+
+    The fountain code makes this work: ANY K distinct packets of an object solve
+    it, no matter which transmission they came from. image_id is computed from
+    the picture's bytes, so the same picture sent again has the same id.
+    At most MAX_IMAGES pictures are kept (the oldest is dropped).
+    """
+
+    MAX_IMAGES = 8
+
+    def __init__(self):
+        self._states: dict[int, _RxState] = {}
+
+    def state(self, image_id: int, emit=_no_events) -> _RxState:
+        """The state to receive into: the remembered one with fresh counters
+        (statistics are per transmission), or a new one."""
+        st = self._states.pop(image_id, None)
+        if st is None:
+            st = _RxState()
+        else:
+            objs = st.objects
+            st.__init__()               # counters, reported objects: per transmission
+            st.objects = objs
+            st.n_before = sum(len(o.decoder.symbols) for o in objs.values())
+            if st.n_before:
+                emit("memory", image_id=image_id, packets=st.n_before)
+        st.emit = emit
+        self._states[image_id] = st     # dicts keep insertion order: newest last
+        while len(self._states) > self.MAX_IMAGES:
+            self._states.pop(next(iter(self._states)))
+        return st
+
+    def forget(self, image_id: int) -> None:
+        self._states.pop(image_id, None)
+
+    def packets(self, image_id: int) -> int:
+        st = self._states.get(image_id)
+        return sum(len(o.decoder.symbols) for o in st.objects.values()) if st else 0
 
 
 def _receive_part(samples, sr, syncs, headers, idx, t_from, t_to, use_erasures,
@@ -986,6 +1081,8 @@ def _add_codeword(message, n_fixed, p: ProtocolParams, image_id: int, st: _RxSta
         return False
     st.corrected += n_fixed
     o = st.objects.get(pkt.obj)
+    if o is not None and (o.first.obj_len != pkt.obj_len or o.decoder.symbol_size != p.symbol_size):
+        o = None    # remembered packets of another size (sent with another FEC): start over
     if o is None:
         o = st.objects[pkt.obj] = _ObjectState(pkt, p)
     o.decoder.add(pkt.esi, pkt.data)

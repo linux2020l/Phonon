@@ -48,8 +48,9 @@ class Listener(QObject):
 
     event = Signal(object)
 
-    def __init__(self):
+    def __init__(self, memory: pipeline.RxMemory):
         super().__init__()
+        self.memory = memory      # unfinished pictures, kept across Listen / Stop
         self.q: queue.Queue = queue.Queue()
         self.recorder = Recorder(self.q.put)        # audio thread: only a queue put
         self._stop = threading.Event()
@@ -62,7 +63,8 @@ class Listener(QObject):
         replaying a live failure later); None = do not save."""
         self._stop.clear()
         self.seconds = 0.0
-        self.rx = stream.StreamReceiver(events=lambda kind, **d: self.event.emit((kind, d)))
+        self.rx = stream.StreamReceiver(events=lambda kind, **d: self.event.emit((kind, d)),
+                                        memory=self.memory)
         self.wav = None
         if save_dir is not None:
             self.wav = audio_io.WavWriter(Path(save_dir) / time.strftime("live_%Y%m%d_%H%M%S.wav"), FS)
@@ -131,7 +133,10 @@ class RxTab(QWidget):
         for w in (self.open_btn, self.save_btn):
             top.addWidget(w)
         top.addWidget(self.file_label, 2)
-        self.listener = Listener()
+        # Pictures heard only partly (live or from files), by image_id: the next
+        # transmission of the same picture completes them (pipeline.RxMemory).
+        self.memory = pipeline.RxMemory()
+        self.listener = Listener(self.memory)
         self.listener.event.connect(self._on_event)
         self.meter = QTimer(self, interval=100)
         self.meter.timeout.connect(self._show_level)
@@ -235,7 +240,8 @@ class RxTab(QWidget):
         def work():
             x, rate = audio_io.load_recording(path, FS)
             job.report(("loaded", {"seconds": len(x) / FS, "rate": rate}))
-            return pipeline.receive(x, events=lambda kind, **d: job.report((kind, d)))
+            return pipeline.receive(x, events=lambda kind, **d: job.report((kind, d)),
+                                    memory=self.memory)
 
         job = Job(work)
         job.progress.connect(self._on_event)
@@ -375,7 +381,12 @@ class RxTab(QWidget):
             f"{state}; {r.modem}, {r.fec}, depth {r.interleave_depth}<br>"
             f"{r.syncs_found} preambles, {r.headers_ok} headers, codewords "
             f"{r.codewords_total - r.codewords_failed}/{r.codewords_total}, "
-            f"frequency offset {r.freq_offset_hz:+.2f} Hz")
+            f"frequency offset {r.freq_offset_hz:+.2f} Hz"
+            + (f"<br>{r.earlier_packets} packets kept from an earlier transmission"
+               if r.earlier_packets else "")
+            + ("" if len(objects) == n else
+               "<br><i>Kept: the next transmission of this picture (sent again, "
+               "Send more, a beacon) adds what is missing.</i>"))
 
     def _on_failed(self, msg: str) -> None:
         self.open_btn.setEnabled(True)

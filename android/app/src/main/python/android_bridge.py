@@ -180,10 +180,23 @@ def build(modem: str, fec: str, rs_parity: int, depth: int, repair_pct: float,
     })
 
 
-def signal_pcm16(speaker: str, level: float) -> bytes:
-    """The built signal as 16-bit stereo PCM, little endian, interleaved L R
-    (what AudioTrack plays); speaker "left" / "right" silences the other side."""
-    x = np.clip(_tx["signal"] * level, -1, 1)
+def build_more(rnd: int) -> str:
+    """Build "send more" round rnd (1, 2, ...) of the current picture: only new
+    repair packets (pipeline.MORE_FRACTION x K), for receivers that heard the
+    first attempt partly. JSON: airtime, text. Played with signal_pcm16(..., True)."""
+    p = _tx["params"]
+    sig = pipeline.transmit_objects(_tx["objects"], _tx["layout"], params=p, more=int(rnd))
+    _tx["more_signal"] = sig
+    return json.dumps({"airtime": len(sig) / FS,
+                       "text": f"Send more round {int(rnd)}: {len(sig) / FS:.1f} s of new packets "
+                               f"({pipeline.MORE_FRACTION:.0%} of K)"})
+
+
+def signal_pcm16(speaker: str, level: float, more: bool = False) -> bytes:
+    """The built signal (more=True: the last "send more" round) as 16-bit stereo
+    PCM, little endian, interleaved L R (what AudioTrack plays); speaker
+    "left" / "right" silences the other side."""
+    x = np.clip(_tx["more_signal" if more else "signal"] * level, -1, 1)
     pcm = np.round(x * 32767).astype("<i2")
     out = np.zeros((len(pcm), 2), dtype="<i2")
     if speaker in ("both", "left"):
@@ -202,6 +215,8 @@ def signal_wav(speaker: str, level: float) -> bytes:
 
 # --- receive -------------------------------------------------------------------------
 
+_memory = pipeline.RxMemory()   # unfinished pictures by image_id (while the app runs)
+
 class Receiver:
     """A stream.StreamReceiver whose events go to a Kotlin listener as
     listener.onEvent(kind: String, json: String)."""
@@ -212,7 +227,9 @@ class Receiver:
         self.listener = listener
         self.layout = None
         self.objects = {}
-        self.rx = stream.StreamReceiver(events=self._event)
+        # The module-level memory outlives this Receiver: pictures heard partly
+        # are completed by a later transmission even after Stop / Listen.
+        self.rx = stream.StreamReceiver(events=self._event, memory=_memory)
         self.wav = audio_io.WavWriter(record_path, FS) if record_path else None
 
     def feed_pcm16(self, data) -> None:
@@ -288,7 +305,11 @@ class Receiver:
                        "text": f"{r.modem}, {r.fec}, depth {r.interleave_depth}; "
                                f"{r.syncs_found} preambles, {r.headers_ok} headers, codewords "
                                f"{r.codewords_total - r.codewords_failed}/{r.codewords_total}, "
-                               f"offset {r.freq_offset_hz:+.2f} Hz"}
+                               f"offset {r.freq_offset_hz:+.2f} Hz"
+                               + (f"; {r.earlier_packets} packets kept from an earlier "
+                                  "transmission" if r.earlier_packets else "")
+                               + ("" if r.ok else ". Kept: the next transmission of this "
+                                  "picture (again, Send more, a beacon) adds what is missing")}
             else:
                 out = {"ok": False, "complete": 0, "n": 0, "text": d.get("reason", "")}
         self.listener.onEvent(kind, json.dumps(out))

@@ -104,6 +104,29 @@ Progressive coding / UEP (section 3.6) spans several layers.
   does not need to know how many symbols were sent.
 - Benefit: a receiver that tunes in late, or that loses a burst, simply keeps listening
   until it has enough packets. The transmitter can keep sending until the operator stops.
+- **Implemented (2026-11-25): receiver memory, "send more", beacon.** No format change:
+  every packet already carries image_id, object, object size and esi.
+  - `pipeline.RxMemory`: packets of pictures not completed are kept by image_id (computed
+    from the picture's bytes, so the same picture sent again has the same id; at most 8
+    pictures). The next transmission of that picture adds to them (`receive(memory=...)`,
+    `StreamReceiver(memory=...)`; the GUI and the app keep one memory while they run,
+    across Stop / Listen and opened recordings). `ReceiveResult.earlier_packets` and a
+    "memory" event tell how many packets came from before.
+  - "Send more" (`transmit_objects(more=r)`, GUI / app button): round r sends
+    ceil(K x `MORE_FRACTION` = 0.3) repair symbols per object with esi values no earlier
+    round used (after the full transmission's last esi, then one slot of n + depth per
+    round). A receiver that heard half the picture needs two rounds (~8.5 s each for the
+    test card at room-qpsk instead of 20.7 s for all of it again).
+  - Beacon (GUI checkbox / app switch): the transmission repeated with 1 s of silence until
+    Stop. A receiver that joins late keeps the packets from the first header it hears
+    (headers every 30 s) to the end of that repeat; the next repeat brings the rest. The
+    tail of a repeat before the first header heard is NOT used: the pause between repeats
+    breaks the segment grid that finds blocks without a header.
+  - Found on the way: the streaming receiver read a new transmission that started while it
+    still expected blocks of a cut-off one (half a picture, then "send more") as those
+    blocks. Now `stream.CUT_BLOCKS` = 2 blocks in a row without a packet make it look for
+    a preamble with a decodable header after them; if there is one, the old transmission
+    ends there. A fade alone has no new header, so it never ends a transmission.
 
 ### 3.4 FEC + interleaving
 

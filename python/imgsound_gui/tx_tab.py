@@ -76,6 +76,7 @@ class TxTab(QWidget):
         self.timeline: list = []         # pipeline.BlockOnAir per block
         self.build_id = 0                # newest build request; older results are dropped
         self.player = Player()
+        self.playing_signal, self.playing_timeline = None, []
 
         self._build_ui()
         self.rebuild_timer = QTimer(self, singleShot=True, interval=DEBOUNCE_MS)
@@ -181,11 +182,21 @@ class TxTab(QWidget):
         self.play_btn = QPushButton("Transmit")
         self.stop_btn = QPushButton("Stop", enabled=False)
         self.save_btn = QPushButton("Save WAV...")
+        # Send more: new repair packets of the same picture (never sent before);
+        # a receiver that heard the first attempt partly completes it with them.
+        self.more_btn = QPushButton(f"Send more (+{pipeline.MORE_FRACTION:.0%})")
+        self.more_btn.setToolTip("New packets of the same picture, for receivers that missed "
+                                 "part of it: they keep what they heard and add these.")
+        self.more_btn.clicked.connect(self._send_more)
+        self.beacon = QCheckBox("Beacon: repeat until Stop")
+        self.beacon.setToolTip("Plays the transmission again and again (1 s pause). Anyone who "
+                               "starts listening later gets the picture within ~2 repeats.")
+        self.more_round = 0       # "send more" rounds sent for the current signal
         self.play_btn.clicked.connect(self._play)
         self.stop_btn.clicked.connect(self._stop)
         self.save_btn.clicked.connect(self._save)
         buttons = QHBoxLayout()
-        for b in (self.play_btn, self.stop_btn, self.save_btn):
+        for b in (self.play_btn, self.more_btn, self.stop_btn, self.save_btn):
             buttons.addWidget(b)
         self.progress = QProgressBar(maximum=1000, textVisible=False)
         self.time_label = QLabel()
@@ -197,6 +208,7 @@ class TxTab(QWidget):
         ov = QVBoxLayout(out_box)
         ov.addLayout(out_form)
         ov.addLayout(buttons)
+        ov.addWidget(self.beacon)
         ov.addWidget(self.progress)
         ov.addWidget(self.time_label)
         ov.addStretch()
@@ -357,6 +369,7 @@ class TxTab(QWidget):
         if job_id != self.build_id:
             return               # settings changed meanwhile: a newer build is coming
         self.signal, self.timeline, self.built_params = sig, timeline, params
+        self.more_round = 0
         fs = params.sample_rate
         # Rows of the packet map: K and the number sent, per object
         k_of, n_of = {}, {}
@@ -395,35 +408,73 @@ class TxTab(QWidget):
             QMessageBox.information(self, "Transmit", "The signal is still being built; "
                                     "try again in a moment.")
             return
+        self._start_playing(self.signal, self.timeline, self.beacon.isChecked())
+
+    def _start_playing(self, signal, timeline, loop: bool) -> None:
         try:
-            self.player.play(self.signal, self.built_params.sample_rate, self.device.currentData(),
-                             self.speaker.currentText(), self.level.value() / 100)
+            self.player.play(signal, self.built_params.sample_rate, self.device.currentData(),
+                             self.speaker.currentText(), self.level.value() / 100, loop=loop)
         except Exception as e:
             QMessageBox.warning(self, "Audio output", f"Cannot play on this device:\n{e}")
             return
+        self.playing_signal, self.playing_timeline = signal, timeline
         self.play_btn.setEnabled(False)
+        self.more_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
         self.tick.start()
+
+    def _send_more(self) -> None:
+        """Build "send more" round n+1 in the background, then play it once."""
+        if self.signal is None:
+            return
+        rnd, params = self.more_round + 1, self.built_params
+        objects, layout = list(self.objects), self.layout_info
+        self.more_btn.setEnabled(False)
+        self.plan_info.setText(self.plan_info.text().split("<br><i>Send more")[0]
+                               + f"<br><i>Send more round {rnd}: building...</i>")
+
+        def build():
+            return rnd, pipeline.transmit_objects(objects, layout, params=params, more=rnd)
+
+        def done(result):
+            rnd, sig = result
+            self.more_round = rnd
+            self.plan_info.setText(self.plan_info.text().split("<br><i>Send more")[0]
+                                   + f"<br><i>Send more round {rnd}: {len(sig) / params.sample_rate:.1f} s"
+                                   f" of new packets ({pipeline.MORE_FRACTION:.0%} of K)</i>")
+            self._start_playing(sig, [], False)
+
+        job = Job(build)
+        job.done.connect(done)
+        job.failed.connect(lambda msg: (self.plan_info.setText(f"<b>Error:</b> {msg}"),
+                                        self.more_btn.setEnabled(True)))
+        self._more_job = job
+        job.start()
 
     def _stop(self) -> None:
         self.player.stop()
 
     def _on_tick(self) -> None:
-        pos, fs = self.player.pos, self.built_params.sample_rate
+        fs = self.built_params.sample_rate
+        pos = self.player.pos % max(self.player.period, 1) if self.player.loop else self.player.pos
         state = {}
-        for b in self.timeline:
+        for b in self.playing_timeline:
             s = "sent" if b.end <= pos else "on_air" if b.start <= pos else None
             if s is None:
                 break            # the timeline is in time order
             for pk in b.packets:
                 state[pk] = s
-        self.packet_map.set_state(state)
-        total = len(self.signal)
+        if self.playing_timeline:
+            self.packet_map.set_state(state)
+        total = len(self.playing_signal)
         self.progress.setValue(int(1000 * min(pos, total) / total))
-        self.time_label.setText(f"{pos / fs:.1f} / {total / fs:.1f} s")
+        repeat = (f"  (repeat {self.player.pos // self.player.period + 1})"
+                  if self.player.loop else "")
+        self.time_label.setText(f"{min(pos, total) / fs:.1f} / {total / fs:.1f} s{repeat}")
         if not self.player.active:
             self.tick.stop()
             self.play_btn.setEnabled(True)
+            self.more_btn.setEnabled(True)
             self.stop_btn.setEnabled(False)
 
     def _save(self) -> None:

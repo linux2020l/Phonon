@@ -126,3 +126,61 @@ def test_receive_tab_listens_live(app, tmp_path, monkeypatch):
     heard, rate = audio_io.read_wav(saved[0])
     assert rate == 48000 and len(heard) == len(x)
     assert pipeline.receive(heard).ok
+
+
+class _FakePlayer:
+    """Stands in for the sound card: remembers what it was asked to play."""
+    def __init__(self):
+        self.calls, self.pos, self.loop, self.period, self.active = [], 0, False, 1, False
+
+    def play(self, samples, rate, device=None, speaker="both", level=1.0, loop=False):
+        self.calls.append((len(samples), loop))
+        self.loop, self.period = loop, len(samples)
+
+    def stop(self):
+        pass
+
+
+def test_send_more_and_beacon_then_receive_from_memory(app, tmp_path):
+    """Transmit tab: Beacon plays in a loop, Send more plays a short round of new
+    packets. Receive tab: a recording with half the picture is kept, the
+    send-more recording then completes it."""
+    import numpy as np
+    from imgsound import audio_io
+    from imgsound_gui.rx_tab import RxTab
+    from imgsound_gui.tx_tab import TxTab
+    tx = TxTab()
+    tx.player = _FakePlayer()
+    tx.select_modem("room-qpsk")
+    tx.rebuild_timer.setInterval(0)
+    tx.signal = None
+    _wait_for_signal(app, tx)
+    tx.beacon.setChecked(True)
+    tx._play()
+    assert tx.player.calls[-1] == (len(tx.signal), True)
+    tx._on_tick()                                  # "not active" -> buttons back
+    tx.more_btn.click()
+    end = time.time() + 60
+    while len(tx.player.calls) < 2 and time.time() < end:
+        app.processEvents()
+        time.sleep(0.02)
+    n_more, loop = tx.player.calls[-1]
+    assert not loop and n_more < 0.6 * len(tx.signal) and tx.more_round == 1
+    more = pipeline.transmit_objects(tx.objects, tx.layout_info, params=tx.built_params, more=1)
+    assert len(more) == n_more
+
+    half = np.concatenate([tx.signal[: len(tx.signal) // 2], np.zeros(48000)])
+    more2 = pipeline.transmit_objects(tx.objects, tx.layout_info, params=tx.built_params, more=2)
+    rx = RxTab()     # half (~55 % of the packets) + 2 rounds of 30 %: enough
+    for sig, name in ((half, "half.wav"), (more, "more.wav"), (more2, "more2.wav")):
+        audio_io.write_wav(tmp_path / name, sig, 48000)
+        rx.result = None
+        rx.decode_file(tmp_path / name)
+        end = time.time() + 120
+        while rx.result is None and time.time() < end:
+            app.processEvents()
+            time.sleep(0.02)
+        if name != "more2.wav":
+            assert rx.result is not None and not rx.result.ok
+    assert rx.result.ok and rx.result.earlier_packets > 0
+    assert "earlier transmission" in rx.summary.text()

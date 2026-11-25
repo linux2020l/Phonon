@@ -71,6 +71,11 @@ class TxState {
     var depth by mutableStateOf(0)   // 0 = auto (by modem)
     var repair by mutableStateOf(-1f)   // -1 = auto (by modem)
     var fmComp by mutableStateOf(false)
+    var beacon by mutableStateOf(false)      // repeat until Stop
+    var moreRound by mutableStateOf(0)       // "send more" rounds sent for this signal
+    var moreInfo by mutableStateOf("")
+    var playingAirtime by mutableStateOf(0.0)  // length of what is playing (main or more)
+    var playingMore by mutableStateOf(false)   // a "send more" round: not on the packet map
     var speaker by mutableStateOf("both")
     var level by mutableStateOf(1f)
     var outputIdx by mutableStateOf(0)
@@ -145,6 +150,8 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                     MapRow(it.getInt(0), it.getString(1), it.getInt(2), it.getInt(3)) } }
             }
             s.blocks = parseBlocks(plan.getJSONArray("blocks"))
+            s.moreRound = 0
+            s.moreInfo = ""
             s.ready = true
         } catch (e: Exception) {
             s.plan = "Error: ${e.message}"
@@ -155,7 +162,9 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
     // While playing: follow the sound card's position.
     LaunchedEffect(s.playing) {
         while (s.playing) {
-            s.position = s.player.framesPlayed / SAMPLE_RATE.toDouble()
+            val f = s.player.framesPlayed
+            val period = s.player.periodFrames
+            s.position = (if (period > 0) f % period else f) / SAMPLE_RATE.toDouble()
             delay(50)
         }
     }
@@ -228,26 +237,54 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                     "right" to "right only"), s.speaker, { s.speaker = it })
                 LabeledSlider("Level", s.level, 0.05f..2f, { s.level = it },
                     { "${(it * 100).toInt()} %" })
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Beacon: repeat until Stop", Modifier.weight(1f))
+                    Switch(checked = s.beacon, onCheckedChange = { s.beacon = it })
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(enabled = s.ready && !s.playing, onClick = {
                         scope.launch {
                             val pcm = withContext(Dispatchers.Default) {
-                                Py.bytes("signal_pcm16", s.speaker, s.level.toDouble())
+                                Py.bytes("signal_pcm16", s.speaker, s.level.toDouble(), false)
                             }
                             s.position = 0.0
+                            s.playingAirtime = s.airtime
+                            s.playingMore = false
+                            s.playing = true
+                            s.player.play(pcm, outputs[s.outputIdx].info, s.beacon) { s.playing = false }
+                        }
+                    }) { Text("Transmit") }
+                    // New packets of the same picture: receivers that missed part of
+                    // it keep what they heard and complete it with these.
+                    OutlinedButton(enabled = s.ready && !s.playing, onClick = {
+                        scope.launch {
+                            val rnd = s.moreRound + 1
+                            val info = JSONObject(withContext(Dispatchers.Default) {
+                                Py.str("build_more", rnd)
+                            })
+                            val pcm = withContext(Dispatchers.Default) {
+                                Py.bytes("signal_pcm16", s.speaker, s.level.toDouble(), true)
+                            }
+                            s.moreRound = rnd
+                            s.moreInfo = info.getString("text")
+                            s.position = 0.0
+                            s.playingAirtime = info.getDouble("airtime")
+                            s.playingMore = true
                             s.playing = true
                             s.player.play(pcm, outputs[s.outputIdx].info) { s.playing = false }
                         }
-                    }) { Text("Transmit") }
+                    }) { Text("Send more") }
                     OutlinedButton(enabled = s.playing, onClick = { s.player.stop() }) { Text("Stop") }
                     OutlinedButton(enabled = s.ready, onClick = { saveWav.launch("transmission.wav") }) {
                         Text("Save WAV")
                     }
                 }
-                if (s.airtime > 0) {
-                    LinearProgressIndicator(progress = { (s.position / s.airtime).toFloat() },
+                if (s.moreInfo.isNotEmpty()) Text(s.moreInfo, style = MaterialTheme.typography.bodySmall)
+                val total = if (s.playingAirtime > 0) s.playingAirtime else s.airtime
+                if (total > 0) {
+                    LinearProgressIndicator(progress = { (minOf(s.position, total) / total).toFloat() },
                         modifier = Modifier.fillMaxWidth())
-                    Text("%.1f / %.1f s".format(s.position, s.airtime))
+                    Text("%.1f / %.1f s".format(minOf(s.position, total), total))
                 }
             }
         }
@@ -255,7 +292,7 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
             Column(Modifier.padding(12.dp)) {
                 Text("Packets (grey: not sent, colour: sent, orange: on air)",
                     style = MaterialTheme.typography.titleSmall)
-                PacketMap(s.mapRows, txCells(s.blocks, if (s.playing || s.position > 0) s.position else -1.0))
+                PacketMap(s.mapRows, txCells(s.blocks, if (!s.playingMore && (s.playing || s.position > 0)) s.position else -1.0))
             }
         }
     }

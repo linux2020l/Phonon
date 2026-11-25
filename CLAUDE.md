@@ -132,7 +132,10 @@ with frequency hopping, `modem_fsk.HEADER_PARAMS`, 2.18 s); it is not a data mod
 `MODEMS`. Since header v4, 16QAM and wide modes use a fast header instead (the same bytes in
 `narrow-bpsk`, 0.24 s, `pipeline.uses_fast_header`); the preamble's blip direction (up =
 robust, down = fast) tells the receiver which one follows. The receiver is settings-free;
-`ProtocolParams` matters on the TX side.
+`ProtocolParams` matters on the TX side. `pipeline.RxMemory` keeps partly received pictures by
+image_id (GUI / app: one per run), so a later transmission of the same picture completes them;
+`transmit_objects(more=r)` is a "Send more" round of new repair symbols; the GUI / app also
+have a beacon (repeat until Stop). DESIGN 3.3.
 
 When comparing modems, state the SNR reference: `average` (default) favours OFDM by its
 PAPR; `peak` is what a peak-limited radio sees. Simulations should normally include a
