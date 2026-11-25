@@ -355,7 +355,8 @@ either side (all enhancements the author found were switched off).
    (DESIGN 6.1).
 3. **Onset test** (`onset_left.wav`: the same wide-16qam transmission after 10 s of
    silence, after 1 s, and after 4 s of noise, then the 22 kHz probe; nobody moving):
-   no codeword decoded in any section. Not the laptop's DSP: the probe at the end shows
+   no codeword decoded in any section. Placement: the phone next to the speaker, the
+   author out of the room. Not the laptop's DSP: the probe at the end shows
    a clean, linear path (THD 0.1 %, level steps within 0.1 dB, SNR 39-44 dB in every
    band) but **strong echoes for this placement**: echo SIR 8 dB for `wide` (it
    tolerates only 2 ms of echo), 12 for `acoustic`, 20 for `room`. The echo pattern
@@ -368,6 +369,21 @@ either side (all enhancements the author found were switched off).
    | 300-20000 | 8.0 | 13.7 | 14.2 | 15.2 | 17.2 | 22.5 | 27.0 |
    | 800-6000 | 7.7 | 10.0 | 10.7 | 12.2 | 13.9 | 19.0 | 21.6 |
    | 15000-20000 | 6.9 | 17.5 | 20.0 | 20.8 | 21.9 | 26.1 | 27.2 |
+
+   The same placement "next to the speaker" is not the same channel: the impulse
+   response estimated from the OFDM pilots (first 10 blocks) of the earlier, successful
+   recordings vs the onset recording, share of the energy:
+
+   | Recording | main +-1 ms | 1-2 ms | 2-4 ms | 4-8 ms | 8-20 ms | 20-35 ms |
+   |---|---|---|---|---|---|---|
+   | 11:00:46 (decoded) | -0.6 dB | -9.5 | -18.2 | -29.7 | -25.5 | -26.5 |
+   | 11:02:27 (decoded) | -0.8 dB | -8.1 | -22.2 | -29.7 | -26.6 | -26.0 |
+   | 11:22:20 onset (nothing) | -2.3 dB | -5.7 | -9.7 | -22.2 | -18.3 | -18.4 |
+
+   A reflection ~1 ms after the direct sound at only -4 dB (~35 cm more path) and a
+   late tail 8 dB stronger: the direct sound reached the microphone weaker (the phone's
+   orientation or position at the speaker). A few centimetres decide whether `wide`
+   (2 ms of echo tolerated) works.
 
 4. **Above 15 kHz** (first probe with the 22 kHz sweep): SNR 43 dB at 15-18 kHz,
    40.5 dB at 18-20 kHz, 32.5 dB at 20-21.3 kHz, laptop speaker -> S23+ microphone.
