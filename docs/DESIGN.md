@@ -811,7 +811,17 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
   (250 ms symbols) and frequency offset (6.25 Hz spacing). Simulate with
   `ir/run9_ir.wav` first.
 - **Channel tracking within a block** (M8): per-symbol / decision-directed tracking for a
-  channel that changes within ~0.5 s.
+  channel that changes within ~0.5 s. Seen live: waving a hand near the laptop or the phone
+  damages 16QAM packets. Simulated (2026-11-25, `channel.add_moving_echo`, `simulate.py
+  --hand`): one echo 0.5 ms late at -10 dB, the reflector moving +-5-10 cm at 1-2 Hz
+  (0.3-1.3 m/s), SNR 30 dB, 30 ppm, 17-24 s per mode, one trial. Codewords lost with
+  the current receiver (SMOOTH = 12): wide-16qam 0 / 1.8 / 2.5 %, room-16qam up to
+  1.4 %, acoustic-16qam 0 %, every QPSK mode 0 %. A SHORTER channel average is worse, not
+  better (SMOOTH 4 / 2: acoustic-16qam up to 47 / 92 %, wide-16qam 26 % at SMOOTH 2): the
+  noisier pilot estimate costs 16QAM more than the faster tracking gains. So the way
+  forward is decision-directed tracking (decoded data as extra pilots), not a shorter
+  window. How strong a real hand's echo is must come from recordings (live audio is now
+  saved); a -10 dB echo is probably mild.
 - **Then:** freeze the protocol spec -> native core (M11) -> two real radios (after
   checking the legal rules, section 8).
 

@@ -38,11 +38,17 @@ def main() -> int:
                          "replaces the channel's echoes, use with --channel ideal")
     ap.add_argument("--snr-ref", choices=["average", "peak"], default="average",
                     help="SNR against mean power or against the peak level")
+    ap.add_argument("--hand", default=None, metavar="DELAY_MS,GAIN,AMP_CM,HZ",
+                    help="a moving reflector (a hand waved near speaker or mic): echo at "
+                         "DELAY_MS with relative GAIN, moving +-AMP_CM at HZ; e.g. 0.5,0.32,10,1")
     args = ap.parse_args()
 
     model = channel.MODELS[args.channel]
     if args.ir is not None:
         model = channel.measured_model(args.ir, model)
+    if args.hand is not None:
+        d_ms, gain, amp_cm, hz = (float(v) for v in args.hand.split(","))
+        model = dataclasses.replace(model, moving_echo=(d_ms / 1000, gain, amp_cm / 100, hz))
     if args.offset is not None:
         model = dataclasses.replace(model, freq_offset_hz=args.offset)
     if args.ppm is not None:

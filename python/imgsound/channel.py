@@ -45,6 +45,10 @@ class ChannelModel:
     freq_offset_hz: float = 0.0                  # shift of the whole spectrum
     dropouts: tuple[float, float] | None = None  # (events per second, duration s)
     clock_ppm: float = 0.0                       # RX sound card clock error vs TX
+    # A MOVING reflector (a hand waved near the speaker or the mic), see
+    # add_moving_echo: (mean extra delay s, relative gain, motion amplitude m,
+    # motion frequency Hz).
+    moving_echo: tuple[float, float, float, float] | None = None
     # A MEASURED impulse response (probe.py / hwtest.py write one per recording),
     # applied in the "air" stage. compare=False: numpy arrays do not support ==.
     impulse_response: np.ndarray | None = field(default=None, compare=False, repr=False)
@@ -123,6 +127,33 @@ def add_echoes(x: np.ndarray, echoes, fs: int) -> np.ndarray:
     for delay_s, gain in echoes:
         h[int(round(delay_s * fs))] += gain
     return sps.fftconvolve(x, h)[: len(x)]
+
+
+SPEED_OF_SOUND = 343.0   # m/s, air at ~20 C
+
+
+def add_moving_echo(x: np.ndarray, delay_s: float, gain: float, amplitude_m: float,
+                    motion_hz: float, fs: int) -> np.ndarray:
+    """Direct path + one echo from a reflector that moves back and forth.
+
+    Models a hand waved near the speaker or the microphone. The reflector
+    moves sinusoidally by +-amplitude_m along the reflection path, so the echo's
+    path length changes by twice that (there and back):
+
+        delay(t) = delay_s + 2 * amplitude_m * sin(2*pi*motion_hz*t) / c
+
+    The echo is x read at t - delay(t) (linear interpolation; the delay changes
+    by far less than a sample per sample). A changing delay IS the Doppler
+    shift: f * 2v/c, with the hand's peak speed v = 2*pi*motion_hz*amplitude_m.
+    Example: 10 cm at 1 Hz = 0.63 m/s, shift up to 55 Hz at 15 kHz, 11 Hz at 3 kHz.
+    For OFDM worse than the shift itself: the echo's phase turns once every
+    lambda/2 of hand movement (1.1 cm at 15 kHz), so the channel changes faster
+    than a per-block channel estimate follows.
+    """
+    t = np.arange(len(x)) / fs
+    delay = delay_s + 2 * amplitude_m * np.sin(2 * np.pi * motion_hz * t) / SPEED_OF_SOUND
+    echo = np.interp(t - delay, t, x, left=0.0, right=0.0)
+    return x + gain * echo
 
 
 # Band over which the path's power gain is averaged: the band every compared
@@ -300,6 +331,8 @@ def simulate(
         y = add_echoes(y, model.echoes, fs)
     if model.impulse_response is not None:
         y = sps.fftconvolve(y, model.impulse_response)[: len(y)]
+    if model.moving_echo:
+        y = add_moving_echo(y, *model.moving_echo, fs)
     if model.freq_offset_hz:
         y = frequency_shift(y, model.freq_offset_hz, fs)
 

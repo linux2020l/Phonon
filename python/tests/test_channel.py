@@ -288,3 +288,25 @@ def test_header_kind_from_blip(fast, model_name, snr):
     found = sync.find_all_preambles(channel.simulate(x, model, FS, snr, rng, "peak"), FS)
     kinds = [s.fast_header for s in found if s.score >= pipeline.MIN_PREAMBLE_SCORE]
     assert len(kinds) == 3 and all(k in (fast, None) for k in kinds) and kinds.count(fast) >= 2
+
+
+def test_moving_echo_doppler():
+    """A reflector moving at constant speed v shifts its echo by f * 2v/c
+    (there and back). Checked on a 12 kHz tone with the reflector in the middle
+    of its sinusoidal swing, where the speed is the peak 2*pi*f_m*A; a still
+    reflector (A = 0) is a plain delayed copy."""
+    fs, f0 = 48000, 12000.0
+    amp, fm = 0.10, 0.25                  # 10 cm at 0.25 Hz: peak 0.157 m/s
+    t = np.arange(fs * 4) / fs
+    x = np.sin(2 * np.pi * f0 * t)
+    echo = channel.add_moving_echo(x, 0.001, 1.0, amp, fm, fs) - x
+    # at t = 2 s (half a motion period) the delay falls at its fastest rate,
+    # -d(delay)/dt = 2v/c: the reflector comes closer, the echo comes out higher
+    seg = echo[2 * fs - fs // 4: 2 * fs + fs // 4] * np.hanning(fs // 2)
+    spec = np.abs(np.fft.rfft(seg, 16 * fs))
+    f_peak = np.argmax(spec) / 16
+    v = 2 * np.pi * fm * amp
+    expected = f0 * (1 + 2 * v / channel.SPEED_OF_SOUND)
+    assert abs(f_peak - expected) < 1.5, (f_peak, expected)
+    still = channel.add_moving_echo(x, 0.001, 0.5, 0.0, 1.0, fs)
+    assert np.allclose(still[100:], x[100:] + 0.5 * x[52:-48])
