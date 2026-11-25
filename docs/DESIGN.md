@@ -277,8 +277,14 @@ permanent, so `tiles` is for very bad channels and for comparison, not the defau
 2. **Channel simulator**: band-pass per profile, pre/de-emphasis, soft clipping (limiter),
    AWGN, frequency offset. Later: echo/multipath, fading, sample-rate mismatch.
 3. **Written protocol specification** (frame format), so that porting is mechanical.
-4. **Core library in C/C++ or Rust**, shared by Android (via NDK) and PC.
-5. **Android wrapper in Kotlin**:
+4. **Core library in C/C++ or Rust**, shared by Android (via NDK) and PC. **Decided: this
+   stays the target.** Everything performance-critical (modem, FEC, sync, streaming
+   receiver) will be native. The current Android app runs the Python prototype through
+   Chaquopy (M10) **for testing only**: it lets us test on real phones before the
+   protocol is frozen, without porting every change twice. It is not the product
+   architecture.
+5. **Android wrapper in Kotlin** (the Compose UI of M10 is kept; only the core under it
+   is replaced):
    - Oboe/AAudio at 48 kHz.
    - Record source `UNPROCESSED` or `VOICE_RECOGNITION`, to avoid AGC, noise suppression,
      and AEC destroying the signal.
@@ -764,9 +770,50 @@ WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
    a moving channel (e.g. decision-directed from decoded codewords), and why the start
    of a segment is worse. Run 6 (room-16qam/ldpc12 and acoustic-16qam/ldpc12 are in the
    test file) will tell how much of this matters at rate 1/2.
-9. **M8:** protocol spec frozen -> port to a C/C++/Rust core -> Android.
+9. **M9: streaming receiver** (`imgsound.stream.StreamReceiver`, done). Decodes while
+   the audio arrives instead of after a whole recording; this is what a real transceiver
+   needs. A state machine over a rolling buffer: idle (preamble search every 0.25 s) ->
+   header -> decode each block as soon as its audio is complete (the same
+   `pipeline._SegmentDecoder` as the batch receiver) -> look for the next segment's
+   preamble +-0.3 s around its predicted place (a missing one = decode at the predicted
+   place anyway) -> done. If something is still missing at the end, one batch pass
+   (`pipeline.receive`) over the kept audio (up to 60 s while idle) recovers it. The
+   protocol is unchanged: feeding a recording in pieces gives the same picture as the
+   batch receiver (`tests/test_stream.py`). **Expected to need improvement**, see
+   section 6.1.
+10. **M10: user-facing apps for testing.** Desktop GUI (`desktop.py`, PySide6): Transmit
+    with a live packet map, Receive from a file or live (microphone / USB input).
+    Android app (`android/`, Kotlin + Compose): Transmit and Receive (live) screens; the
+    protocol is the Python package run by Chaquopy (Python 3.10, numpy 1.23, scipy 1.8),
+    WebP through Android's Bitmap API (Pillow on Android has none); microphone source
+    `UNPROCESSED` where available. First app-to-app test: hardware run 10 (PC -> phone,
+    wide-16qam / LDPC 2/3, ~98 kB in 37 s, ~21 kbit/s of picture data).
+11. **M11:** protocol spec frozen -> port the core to C/C++ or Rust (all high-speed
+    parts) -> the Android app and the PC use the native core instead of Python.
 
 We add each feature separately and keep a working encode/decode at every step.
+
+### 6.1 Next steps (status 2026-11-25)
+
+Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not ordered.
+
+- **First codewords of a transmission are lost** (runs 5-8 and 10). Also seen in M8: the
+  first two blocks of a segment are worse on every symbol. Cause not known yet.
+- **Repair margin for large pictures.** In run 10, 584 packets were sent for K = 580 and
+  the picture completed exactly at K. 10 % repair is not enough when a few codewords are
+  lost; consider a minimum number of repair packets, or more repair for large K.
+- **Streaming receiver improvements:** robustness to lost preambles/headers in the live
+  pass (now covered by the final batch pass), CPU load on the phone, the latency until a
+  picture is shown, behaviour on long continuous listening. To be measured on the phone
+  before changing anything.
+- **Long-guard OFDM profile for rooms** (run 9): ~90 ms guard (e.g. 160 ms FFT, 6.25 Hz
+  spacing) would raise the SIR limit at ~2 m from ~14 to ~29 dB. Risks: a moving channel
+  (250 ms symbols) and frequency offset (6.25 Hz spacing). Simulate with
+  `ir/run9_ir.wav` first.
+- **Channel tracking within a block** (M8): per-symbol / decision-directed tracking for a
+  channel that changes within ~0.5 s.
+- **Then:** freeze the protocol spec -> native core (M11) -> two real radios (after
+  checking the legal rules, section 8).
 
 ## 7. Open questions
 
@@ -789,7 +836,8 @@ These are not decided yet. Record the answers here when they are decided.
 - ~~Soft-decision FEC~~: done (LDPC, ~2 dB gain). Possible further steps: an optimized
   (e.g. DVB-S2 / 5G-style quasi-cyclic) code, layered decoding, lower code rates for a
   ROBUST profile.
-- Choice of core language for the port (C/C++ vs Rust).
+- Choice of core language for the port (C/C++ vs Rust). Decided only that the
+  high-speed parts will be native, not Python (section 5).
 - Licensing (must be compatible with any libraries we link, e.g. LGPL codec2 if used).
 
 ## 8. Legal note

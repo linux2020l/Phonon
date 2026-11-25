@@ -96,7 +96,9 @@ with Qt's offscreen platform and are skipped without PySide6.
 
 Android app (`android/`): Kotlin + Jetpack Compose UI, the protocol is the Python package
 itself, run on the phone by Chaquopy (Python 3.10, numpy 1.23.3, scipy 1.8.1: the newest
-scipy built for Android). `app/src/main/python/android_bridge.py` is the only glue; the
+scipy built for Android). **Python on the phone is for testing only**: the high-speed parts
+will be a native C/C++ or Rust core later (DESIGN section 5, M11); keep the Kotlin side
+independent of Python details so the core can be swapped. `app/src/main/python/android_bridge.py` is the only glue; the
 imgsound sources come straight from `python/`. Pillow on Android has no WebP: the bridge
 encodes / decodes WebP through Android's Bitmap API. Library code must therefore keep
 working on Python 3.10 with those versions: run the tests in the `%USERPROFILE%\.venvs\imgsound310`
