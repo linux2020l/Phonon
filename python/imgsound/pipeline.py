@@ -126,6 +126,31 @@ def default_fec(modem: str) -> str:
     return "ldpc12"
 
 
+def default_repair(modem: str) -> float:
+    """Fountain repair a transmitter adds when none is given: 10 %, 20 % for the
+    air modes. An air block is 1.1 s, so one notification sound or a hand
+    movement costs a whole block of up to 24 codewords (run 12); 10 % left no
+    margin for a second one. Costs ~8 % of the speed."""
+    return 0.2 if modem.startswith("air") else 0.1
+
+
+# One line per modem for the GUI / app: when to pick it (hardware runs 9-13).
+MODEM_HINTS = {
+    "air-16qam": "fastest at close range (laptop <-> phone, < 1 m); a moving hand or phone costs blocks",
+    "air-qpsk": "half the speed of air-16qam, close range; a moving hand did not hurt it in any test",
+    "air-bpsk": "close range, most robust of the air modes",
+    "room-16qam": "speaker -> mic across a room (1-3 m), still air",
+    "room-qpsk": "across a room (1-3 m), robust",
+    "room-bpsk": "the most robust mode in a reverberant room",
+    "wide-16qam": "audio cable (USB-C); acoustically only with the phone right at the speaker",
+    "fsk4": "radio: works down to ~0 dB SNR, slow",
+}
+
+
+def modem_hint(modem: str) -> str:
+    return MODEM_HINTS.get(modem, "")
+
+
 DEPTH_STEPS = (4, 6, 8, 12, 16, 24, 32, 48, 64)
 
 
@@ -158,7 +183,8 @@ class ProtocolParams:
     # so in practice ~13-15 %). 0.2 until header v4; 0.1 since: with LDPC rate
     # 1/2 or 2/3 a codeword is lost only in a burst (raw BER of runs 6-7:
     # 0.03-4.7 %, the codes correct ~5-10 %), and repair costs its % of airtime.
-    repair_fraction: float = 0.1
+    # None = by modem (default_repair: 0.1, air 0.2), filled in by __post_init__.
+    repair_fraction: float | None = None
     fm_emphasis_comp: bool = False  # transmitter only: pre-tilt for an FM radio's pre-emphasis
     # "ldpc" (rate 7/8), "ldpc23" (2/3), "ldpc12" (1/2): soft bits, 2-4 dB better
     # than RS on OFDM, the lower rates several dB more on hard channels
@@ -171,6 +197,8 @@ class ProtocolParams:
         # frozen dataclass: fields can only be set this way, once, here
         if self.fec is None:
             object.__setattr__(self, "fec", default_fec(self.modem))
+        if self.repair_fraction is None:
+            object.__setattr__(self, "repair_fraction", default_repair(self.modem))
         if not self.interleave_depth:     # None (or 0 from a UI: "auto")
             object.__setattr__(self, "interleave_depth", default_depth(self.modem, self.fec))
 

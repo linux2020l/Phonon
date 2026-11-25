@@ -154,18 +154,26 @@ PROFILES = {
 # QPSK = 2-PAM on I and on Q; 16QAM = 4-PAM on I and on Q.
 _PAM2 = (np.array([1.0, -1.0]), np.array([[0], [1]]))                 # bit 0 -> +1
 _PAM4 = (np.array([-3.0, -1.0, 1.0, 3.0]), np.array([[0, 0], [0, 1], [1, 1], [1, 0]]))
+# 64QAM = 8-PAM per axis, Gray: neighbouring levels differ in one bit.
+_PAM8 = (np.arange(-7.0, 8.0, 2.0),
+         np.array([[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0],
+                   [1, 1, 0], [1, 1, 1], [1, 0, 1], [1, 0, 0]]))
 
 MODULATIONS = {
     # name: (bits per carrier, per-axis PAM table or None for BPSK, scale to unit energy)
     "bpsk": (1, None, 1.0),
     "qpsk": (2, _PAM2, 1 / np.sqrt(2)),
     "16qam": (4, _PAM4, 1 / np.sqrt(10)),
+    # EXPERIMENT E3 (DESIGN 6.1), not in modem.MODEMS / header.MODEM_IDS: no modem
+    # id on air until measured. Mean energy 2 x 21 per point.
+    "64qam": (6, _PAM8, 1 / np.sqrt(42)),
 }
 
 # Default PAPR targets, chosen by measuring BER at equal PEAK power (M5):
 # QPSK gains ~3.5 dB at 6 dB; 16QAM is best around 7-8 dB, below that the
 # clipping noise on the carriers costs more than the extra power brings.
-DEFAULT_PAPR_DB = {"bpsk": 6.0, "qpsk": 6.0, "16qam": 8.0}
+# 64QAM (experiment): 9 dB first guess, less clipping noise for the denser grid.
+DEFAULT_PAPR_DB = {"bpsk": 6.0, "qpsk": 6.0, "16qam": 8.0, "64qam": 9.0}
 
 
 def _weighted_time_average(x: np.ndarray, w: np.ndarray,

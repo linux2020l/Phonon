@@ -142,8 +142,9 @@ class TxTab(QWidget):
                                   value=pipeline.DEFAULT_PARAMS.rs_parity)
         # 0 = auto: by modem (pipeline.default_depth; 4, or more for air)
         self.depth = QSpinBox(minimum=0, maximum=64, value=0, specialValueText="auto (by modem)")
-        self.repair = QDoubleSpinBox(minimum=0, maximum=200, decimals=0, suffix=" %",
-                                     value=pipeline.DEFAULT_PARAMS.repair_fraction * 100)
+        # -1 = auto: by modem (pipeline.default_repair: 10 %, air 20 %)
+        self.repair = QDoubleSpinBox(minimum=-1, maximum=200, decimals=0, suffix=" %", value=-1,
+                                     specialValueText="auto (by modem)")
         self.fm_comp = QCheckBox("FM pre-emphasis compensation")
         proto_form = QFormLayout()
         proto_form.addRow("Modem", self.modem)
@@ -278,7 +279,7 @@ class TxTab(QWidget):
             modem=self.modem.currentData(),
             rs_parity=self.rs_parity.value() if fec == "rs" else 0,
             interleave_depth=self.depth.value(),
-            repair_fraction=self.repair.value() / 100,
+            repair_fraction=None if self.repair.value() < 0 else self.repair.value() / 100,
             fm_emphasis_comp=self.fm_comp.isChecked(),
             fec=fec)
 
@@ -288,7 +289,10 @@ class TxTab(QWidget):
         m = get_modem(p.modem)
         self.modem_info.setText(f"{m.description}<br>FEC by default: {pipeline.default_fec(p.modem)}"
                                 + (", fast header" if p.fast_header else ", robust header")
-                                + f"; depth by default: {pipeline.default_depth(p.modem, p.fec)}")
+                                + f"; depth by default: {pipeline.default_depth(p.modem, p.fec)}"
+                                + f", repair {pipeline.default_repair(p.modem):.0%}"
+                                + (f"<br><i>{pipeline.modem_hint(p.modem)}</i>"
+                                   if pipeline.modem_hint(p.modem) else ""))
         if self.image_path is None:
             return
         mode = self.mode.currentText()

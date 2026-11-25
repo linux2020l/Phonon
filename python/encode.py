@@ -46,7 +46,8 @@ def add_protocol_args(ap: argparse.ArgumentParser) -> None:
 def protocol_params(args) -> pipeline.ProtocolParams:
     # Some options exist only in encode.py (--repair) or decode.py (--no-erasures).
     erasures = not getattr(args, "no_erasures", False)
-    repair = getattr(args, "repair", pipeline.DEFAULT_PARAMS.repair_fraction * 100) / 100
+    repair = getattr(args, "repair", None)          # None = by modem (default_repair)
+    repair = None if repair is None else repair / 100
     return pipeline.ProtocolParams(modem=args.modem,
                                    rs_parity=0 if args.fec in ldpc.CODES else args.rs_parity,
                                    interleave_depth=args.depth, use_erasures=erasures,
@@ -62,9 +63,8 @@ def main() -> int:
     ap.add_argument("--width", type=int, default=image_codec.DEFAULT_MAX_SIZE[0])
     ap.add_argument("--height", type=int, default=image_codec.DEFAULT_MAX_SIZE[1])
     add_protocol_args(ap)
-    ap.add_argument("--repair", type=float,
-                    default=pipeline.DEFAULT_PARAMS.repair_fraction * 100,
-                    help="fountain repair symbols, %% of K (default %(default)g). More = "
+    ap.add_argument("--repair", type=float, default=None,
+                    help="fountain repair symbols, %% of K (default: by modem, 10, air 20). More = "
                          "survives more packet loss, costs the same %% of airtime")
     ap.add_argument("--fm-comp", action="store_true",
                     help="pre-tilt the audio for an FM radio's pre-emphasis: removes the "

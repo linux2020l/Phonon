@@ -68,7 +68,7 @@ class TxState {
     var fec by mutableStateOf("auto")
     var rsParity by mutableStateOf(32)
     var depth by mutableStateOf(0)   // 0 = auto (by modem)
-    var repair by mutableStateOf(10f)
+    var repair by mutableStateOf(-1f)   // -1 = auto (by modem)
     var fmComp by mutableStateOf(false)
     var speaker by mutableStateOf("both")
     var level by mutableStateOf(1f)
@@ -203,8 +203,9 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                     s.fec, { s.fec = it })
                 if (s.fec == "rs") Stepper("RS parity bytes", s.rsParity, 0..128, { s.rsParity = it }, 2)
                 Stepper("Interleaving depth (0 = auto)", s.depth, 0..64, { s.depth = it })
-                LabeledSlider("Fountain repair", s.repair, 0f..100f, { s.repair = it },
-                    { "${it.toInt()} %" })
+                // -1 (slider at the far left) = auto: by modem (10 %, air 20 %)
+                LabeledSlider("Fountain repair", s.repair, -1f..100f, { s.repair = it },
+                    { if (it < 0f) "auto (by modem)" else "${it.toInt()} %" })
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("FM pre-emphasis compensation", Modifier.weight(1f))
                     Switch(checked = s.fmComp, onCheckedChange = { s.fmComp = it })

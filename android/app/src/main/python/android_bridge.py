@@ -101,7 +101,9 @@ def modem_choices() -> str:
 def modem_info(modem: str) -> str:
     p = pipeline.ProtocolParams(modem=modem)
     return (f"{get_modem(modem).description}\nFEC by default: {pipeline.default_fec(modem)}, "
-            f"{'fast' if p.fast_header else 'robust'} header, depth {p.interleave_depth}")
+            f"{'fast' if p.fast_header else 'robust'} header, depth {p.interleave_depth}, "
+            f"repair {p.repair_fraction:.0%}"
+            + (f"\n{pipeline.modem_hint(modem)}" if pipeline.modem_hint(modem) else ""))
 
 
 def object_label(layout, obj: int) -> str:
@@ -148,7 +150,8 @@ def build(modem: str, fec: str, rs_parity: int, depth: int, repair_pct: float,
     description, packet map rows and the block timeline (seconds)."""
     params = pipeline.ProtocolParams(
         modem=modem, rs_parity=rs_parity if fec == "rs" else 0, interleave_depth=depth,
-        repair_fraction=repair_pct / 100, fm_emphasis_comp=bool(fm_comp),
+        # repair_pct < 0 = auto (by modem: pipeline.default_repair)
+        repair_fraction=None if repair_pct < 0 else repair_pct / 100, fm_emphasis_comp=bool(fm_comp),
         fec=None if fec in ("", "auto") else fec)
     timeline = []
     sig = pipeline.transmit_objects(_tx["objects"], _tx["layout"], params=params,
