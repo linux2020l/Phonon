@@ -1273,6 +1273,53 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     2 Hz spread. Not done yet: SNR against the peak (SSB is PEP-limited: OFDM's
     ~8 dB PAPR vs fsk4's ~3 dB costs it ~5 dB there), codec2 DATAC on the same
     channels (the author runs compare.py --systems codec2 with !), a real HF link.
+  - E7 soft-bit weights per carrier (2026-11-26, from an outside review). The OFDM
+    soft bits were weighted by |H|^2 alone: the noise was taken equal on every
+    carrier. A room's is not (fan, speaker clipping, echo beyond the prefix), so a
+    strong carrier could still be a noisy one and hand the LDPC confident garbage.
+    Now (`modem_ofdm.NOISE_WEIGHTING = "pilot"`) the weight is |H|^2 / sigma_k^2,
+    sigma_k^2 = the pilots' scatter around the channel estimate, averaged over +-8
+    carriers, floored at 0.1 x the median. `experiments/e7_noise_weights.py`
+    (paired: the same transmissions decoded both ways, 6 per point, 30 ppm):
+
+    | scenario | old (\|H\|^2) | per-carrier noise |
+    |---|---|---|
+    | white noise, FM (narrow-qpsk) | threshold 2 dB / all from 6 dB | the same |
+    | HF poor fading (narrow-qpsk) | 4/6 at 9 dB, 6/6 from 15 | the same |
+    | +15 dB noise on 2100-2600 Hz, narrow-qpsk 6-8 dB | 0/6 | **6/6** |
+    | +15 dB noise on 6-12 kHz, air-16qam 29 dB | 0/6 | **6/6** |
+    | measured room run11, air-16qam 31 / 34 / 37 dB | 33 / 4 / 2 codewords failed | **0 / 0 / 0** |
+    | measured room run9 (2 m), room-qpsk 15 dB | 4/6 | 5/6 |
+
+    **Live recordings** (49 files of runs 11-13 and the phone, replayed with the
+    header-v4 code of d0fe4b7 plus this change): failed codewords **768 -> 431**, one
+    more picture complete (65 failures -> 0), none worse. A decision-directed estimate
+    (data points around the nearest constellation point) was tried as well: it lost
+    badly on HF fading (0/6 where the others had 6/6: wrong decisions look like low
+    noise) and in the 2 m room, and was dropped.
+  - E8 a faster constant-envelope mode for FM (2026-11-26, from the same review:
+    "4-FSK at 1200-2400 baud"). 4-FSK at 1200 baud does not fit an FM radio: orthogonal
+    tones need a spacing of one baud, 4 tones = 3.6 kHz. Tried what fits 300-2800 Hz,
+    registered in-process only (`experiments/e8_fast_fsk.py`, 4 kB, 8 trials, 30 ppm,
+    SNR against the TX PEAK, from which >= 90 % decode):
+
+    | config | 4 kB | fm | fm_fading | ssb |
+    |---|---|---|---|---|
+    | fsk4 (250 Bd, 1000-1750 Hz), LDPC 7/8 | 107 s | **3 dB** | 9 dB | **0 dB** |
+    | 4-FSK 500 Bd (750-2250 Hz), 7/8 / 1/2 | 55 / 90 s | 9 / 6 dB | never / 6 dB | 6 / 0 dB |
+    | 4-FSK 600 Bd (700-2500 Hz), 7/8 / 1/2 | 47 / 77 s | 15 / 6 dB | never / 9 dB | 9 / 3 dB |
+    | narrow-bpsk, LDPC 1/2 | **66 s** | 6 dB | 9 dB | 6 dB |
+    | narrow-qpsk, LDPC 1/2 | 33 s | 9 dB | 15 dB | 9 dB |
+
+    Not adopted: at the same code a faster FSK loses 6-12 dB; with rate 1/2 it is
+    16-28 % faster than fsk4 and 3 dB worse on FM, and narrow-bpsk is faster still at
+    the same thresholds. Against the peak, OFDM (narrow-bpsk) is 3 dB behind fsk4 on
+    FM, not the 5-7 dB feared. For the default modem: fsk4 for the weakest FM / SSB
+    signal without multipath, narrow-bpsk 1.6x faster and the one that works on HF.
+  - Header v6 (2026-11-26, same review): `total_blocks` (the whole transmission, all
+    parts) and 2 reserved bytes (sent 0, ignored) -> 24 bytes, 40 on air, robust header
+    2.56 s (+0.26 s per 30 s segment), fast header unchanged (0.24 s). The receiver
+    shows "blocks 12-23 of 96, ~41 s left" per segment (`pipeline.segment_label`).
 - **Then:** freeze the protocol spec -> native core (M11) -> two real radios (after
   checking the legal rules, section 8).
 

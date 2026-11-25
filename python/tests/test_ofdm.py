@@ -248,3 +248,27 @@ def test_clock_search_for_long_wideband_blocks(monkeypatch):
     monkeypatch.setattr(pipeline, "CLOCK_SEARCH_BLOCKS", 3)
     r = pipeline.receive(y)
     assert r.ok and r.codewords_failed == 0
+
+
+def test_noisy_band_is_weighted_down(monkeypatch):
+    """E7: noise 15 dB stronger on 2100-2600 Hz (a quarter of narrow's carriers).
+    Weighting by |H|^2 alone gave the LDPC confident garbage from those carriers
+    and nothing decoded; the per-carrier noise from the pilots weights them down."""
+    from scipy.signal import butter, sosfilt
+    from imgsound import modem_ofdm
+    payload = np.random.default_rng(7).bytes(1500)
+    tx = pipeline.transmit(payload, params=pipeline.ProtocolParams(modem="narrow-qpsk"))
+    rng = np.random.default_rng(8)
+    snr = 7.0
+    rx = channel.add_noise(tx, snr, FS, rng)
+    sigma = np.sqrt(channel.active_power(tx) / 10 ** (snr / 10) / 3000 * FS / 2)
+    sos = butter(4, (2100, 2600), "bandpass", fs=FS, output="sos")
+    rx = rx + sosfilt(sos, rng.normal(0.0, 10 ** (15 / 20) * sigma, len(rx)))
+    assert modem_ofdm.NOISE_WEIGHTING == "pilot"                # the default
+    r = pipeline.receive(rx)
+    assert r.ok and r.payload == payload
+    monkeypatch.setattr(modem_ofdm, "NOISE_WEIGHTING", "off")
+    try:
+        assert not pipeline.receive(rx).ok
+    except pipeline.ReceiveError:
+        pass

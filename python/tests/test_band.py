@@ -55,12 +55,12 @@ def test_header_carries_the_band():
     for name in ("narrow-qpsk@1000-2000", "air-16qam@300-12000", "narrow-qpsk", "fsk4"):
         h = header.Header(name, "ldpc12", 0, 4, 3, 7, 0xBEEF, lay)
         coded = header.encode(h)
-        assert len(coded) == header.CODED_SIZE == 36
+        assert len(coded) == header.CODED_SIZE == 40
         assert header.decode(coded) == h
 
 
 def _raw_header(modem_id, lo, hi, version=header.VERSION):
-    fields = header._FIELDS.pack(version, modem_id, 3, 0, 4, 3, 0, 1, 1, 320, 240, 0x11, lo, hi)
+    fields = header._FIELDS.pack(version, modem_id, 3, 0, 4, 3, 0, 1, 1, 320, 240, 0x11, lo, hi, 0, 0)
     return fec.encode_short(fields + header._CRC.pack(header._crc16(fields)), header.HEADER_PARITY)
 
 
@@ -69,7 +69,7 @@ def test_header_rejects_a_band_it_cannot_use():
     assert header.decode(_raw_header(qpsk, 10, 20)).modem == "narrow-qpsk@1000-2000"
     assert header.decode(_raw_header(qpsk, 11, 20)) is None      # misses the sync band
     assert header.decode(_raw_header(fsk, 10, 20)) is None       # fsk4 has fixed tones
-    assert header.decode(_raw_header(qpsk, 10, 20, version=4)) is None
+    assert header.decode(_raw_header(qpsk, 10, 20, version=5)) is None
 
 
 def test_retired_modem_ids_are_rejected():

@@ -440,8 +440,7 @@ class Receiver:
             out = {"t": s.start / FS, "score": s.score, "df": s.freq_offset_hz,
                    "blip": {True: "fast", False: "robust", None: "?"}[s.fast_header],
                    "header": None if h is None else
-                   f"{h.modem}, {h.fec}, depth {h.depth}, blocks {h.first_block}-"
-                   f"{h.first_block + h.n_blocks - 1}"}
+                   f"{h.modem}, {h.fec}, depth {h.depth}, {pipeline.segment_label(h)}"}
         elif kind == "layout":
             self.layout, self.objects, self.partial = d["layout"], {}, {}
             self.file, self.saved = None, ""

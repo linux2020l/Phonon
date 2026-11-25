@@ -329,7 +329,7 @@ class RxTab(QWidget):
             seg = ""
         else:
             header = f"{h.modem}, {h.fec}, depth {h.depth}"
-            seg = f"blocks {h.first_block}-{h.first_block + h.n_blocks - 1}"
+            seg = pipeline.segment_label(h)
         for c, text in enumerate((f"{s.start / FS:.2f}", f"{s.score:.2f}",
                                   f"{s.freq_offset_hz:+.2f}", blip, header, seg)):
             self.table.setItem(r, c, QTableWidgetItem(text))

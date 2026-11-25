@@ -294,6 +294,19 @@ class ProtocolParams:
 DEFAULT_PARAMS = ProtocolParams()
 
 
+def segment_label(h) -> str:
+    """ "blocks 12-23 of 96, ~41 s left" for a segment header (GUI / app).
+    The time left counts from this segment's start to the end of the whole
+    transmission (header v6 total_blocks); approximate for a hybrid picture,
+    whose preview part has other settings."""
+    text = f"blocks {h.first_block}-{h.first_block + h.n_blocks - 1}"
+    if not h.total_blocks:
+        return text
+    p = ProtocolParams(h.modem, h.rs_parity, h.depth, fec=h.fec)
+    left = p.airtime_for_blocks(h.total_blocks - h.first_block) - LEAD_SILENCE_S - TAIL_SILENCE_S
+    return f"{text} of {h.total_blocks}, ~{left:.0f} s left"
+
+
 def params_from_spec(spec: str) -> ProtocolParams:
     """ "narrow-qpsk" (default FEC) or "narrow-qpsk/ldpc12" (MODEM/FEC), as the
     test tools (hwtest.py, compare.py) name a transmission setting; a custom
@@ -579,6 +592,7 @@ def transmit_objects(objects: list[bytes], layout: Layout, codec: int = packets.
     block_index = 0  # blocks are numbered across all parts
     parts = ([p + (None, None) for p in _parts(objects, layout, params)] if not more
              else _more_part(objects, layout, params, more, more_fraction))
+    built = []
     for part_params, objs, repairs, first_esi, n_packets in parts:
         # Objects keep their global numbers: build the part's blocks with the
         # other objects' slots empty, so packets carry the right object number.
@@ -593,6 +607,12 @@ def transmit_objects(objects: list[bytes], layout: Layout, codec: int = packets.
         order = schedule([len(part_objects[o]) for o in objs], [part_repairs[o] for o in objs],
                          part_params, first_esi, n_packets, rank)
         order = [(objs[i], esi) for i, esi in order]
+        built.append((part_params, objs, blocks, order))
+    # Every header announces the length of the whole transmission (all parts,
+    # header v6): the receiver can show its progress and tell "the transmitter
+    # stopped" from "a fade".
+    total_blocks = sum(len(blocks) for _, _, blocks, _ in built)
+    for part_params, objs, blocks, order in built:
         k_of = {o: packets.n_source(len(objects[o]), part_params.packet_size) for o in objs}
         d = part_params.interleave_depth
         per_seg = part_params.blocks_per_segment
@@ -602,7 +622,7 @@ def transmit_objects(objects: list[bytes], layout: Layout, codec: int = packets.
             fec_param = part_params.rs_parity if part_params.fec == "rs" else 0
             h = header.Header(part_params.modem, part_params.fec, fec_param,
                               part_params.interleave_depth, len(seg_blocks),
-                              block_index + first, image_id, layout)
+                              block_index + first, image_id, layout, total_blocks)
             fast = part_params.fast_header
             pieces = [sync.make_preamble(sr, fast), gap, header.modulate(h, fast), gap,
                       part_params.m.modulate_blocks(seg_blocks)]

@@ -190,6 +190,34 @@ MODULATIONS = {
 # 64QAM (experiment): 9 dB first guess, less clipping noise for the denser grid.
 DEFAULT_PAPR_DB = {"bpsk": 6.0, "qpsk": 6.0, "16qam": 8.0, "64qam": 9.0}
 
+# Soft-bit weights per carrier (E7, DESIGN 6.1, since 2026-11-26): "pilot" =
+# |H|^2 / sigma_k^2, sigma_k^2 = the pilots' scatter around the channel
+# estimate; "off" = |H|^2 alone (the noise taken equal on every carrier, as
+# before). A room's noise is not white (fan, clipping, late echo per carrier),
+# so a strong carrier can still be a noisy one; with equal sigma it handed the
+# LDPC over-confident bits. sigma_k^2 is averaged over +-NOISE_SMOOTH_CARRIERS
+# carriers (a block sees each carrier's pilot only a few times) and floored at
+# NOISE_FLOOR x the median, so one quiet carrier cannot outvote the rest.
+# Measured: 49 live recordings 768 -> 431 failed codewords (one more picture
+# complete, none worse); a noisy band (+15 dB on 2100-2600 Hz) narrow-qpsk
+# 0/6 -> 6/6 at 6-8 dB; white noise, FM and HF fading unchanged. A decision-
+# directed estimate (data points around the nearest constellation point) was
+# tried too and lost badly on HF fading (wrong decisions look like low noise).
+NOISE_WEIGHTING = "pilot"
+NOISE_SMOOTH_CARRIERS = 8
+NOISE_FLOOR = 0.1
+
+
+def _smooth_carriers(total: np.ndarray, count: np.ndarray, half: int) -> np.ndarray:
+    """Per-carrier mean of `total / count` over a window of +-half carriers,
+    floored at NOISE_FLOOR x its median."""
+    kernel = np.ones(2 * half + 1)
+    num = np.convolve(total, kernel, mode="same")
+    den = np.convolve(count, kernel, mode="same")
+    mean = num / np.maximum(den, 1e-12)
+    med = np.median(mean[den > 0]) if (den > 0).any() else 1.0
+    return np.maximum(np.where(den > 0, mean, med), NOISE_FLOOR * max(med, 1e-30))
+
 
 def _weighted_time_average(x: np.ndarray, w: np.ndarray, freq: int = 0,
                            time: int = SMOOTH) -> tuple[np.ndarray, np.ndarray]:
@@ -300,6 +328,21 @@ class OfdmModem(Modem):
                 one = gray[:, j] == 1
                 cols.append((d2[:, one].min(axis=1) - d2[:, ~one].min(axis=1)) * h2)
         return np.stack(cols, axis=1).ravel()                      # same order as _demap
+
+    def _llr_weight(self, z, hd, pilot_noise, data_pos) -> np.ndarray:
+        """Weight of each data point's soft bits (see NOISE_WEIGHTING): the
+        inverse of the noise variance on the equalized point z."""
+        h2 = np.abs(hd) ** 2
+        if NOISE_WEIGHTING == "off":
+            return h2
+        carrier = np.nonzero(data_pos)[1]               # carrier index of each data point (row-major, as hd)
+        if NOISE_WEIGHTING == "pilot":
+            w = h2 / pilot_noise[carrier]
+        else:
+            raise ValueError(f"NOISE_WEIGHTING {NOISE_WEIGHTING!r}")
+        # Same overall scale as the |H|^2 weights (min-sum ignores the scale,
+        # but the second pass and the quality threshold compare LLR sizes).
+        return w * (np.median(h2) / max(np.median(w), 1e-30))
 
     def _demap(self, z: np.ndarray) -> np.ndarray:
         """Hard decision: nearest level on each axis -> its Gray bits."""
@@ -478,6 +521,13 @@ class OfdmModem(Modem):
             h = (h * weight + prior_h * prior_looks) / np.maximum(weight + prior_looks, 1e-12)
             weight = weight + prior_looks
         h = np.where(weight > 0, h, ref[None, :])
+        # Per-carrier noise from the pilots: how far each pilot look lies from
+        # the channel estimate (same phase frame), averaged over the block and
+        # over neighbouring carriers (see NOISE_WEIGHTING).
+        pilot_noise = None
+        if NOISE_WEIGHTING == "pilot":
+            resid = np.abs(aligned - h) ** 2 * w
+            pilot_noise = _smooth_carriers(resid.sum(axis=0), looks, NOISE_SMOOTH_CARRIERS)
         h = h * np.exp(1j * cpe)[:, None] * np.conj(derot * spin)  # put phases back
 
         data_pos = ~mask
@@ -486,7 +536,7 @@ class OfdmModem(Modem):
         bits = self._demap(z)[: n_bytes * 8]
         scr = self._scrambler(n_bytes)
         data = (np.packbits(bits) ^ scr).tobytes()
-        llr = self._soft_demap(z, np.abs(hd) ** 2)[: n_bytes * 8]
+        llr = self._soft_demap(z, self._llr_weight(z, hd, pilot_noise, data_pos))[: n_bytes * 8]
         llr = np.where(np.unpackbits(scr) == 1, -llr, llr)  # descramble: flipped bit = flipped sign
 
         # Quality: carrier strength (notches) x symbol strength (dropouts).

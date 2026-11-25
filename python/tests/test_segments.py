@@ -35,7 +35,7 @@ def test_header_roundtrip_and_protection():
     from imgsound.image_codec import Layout
     h = header.Header("narrow-qpsk", "rs", 32, 4, 3, 1234, 0xBEEF, Layout(2, 320, 240, 2, 3))
     coded = header.encode(h)
-    assert len(coded) == header.CODED_SIZE == 36
+    assert len(coded) == header.CODED_SIZE == 40
     assert header.decode(coded) == h
     bad = bytearray(coded)
     for i in (0, 5, 9, 13, 17, 20, 24, 33):          # 8 bad bytes = RS limit
@@ -277,3 +277,30 @@ def test_biased_preamble_offset_is_fixed_from_the_first_block(monkeypatch):
         assert r.ok and r.payload == payload, (snr, bias)
         if first_pass_clean:
             assert sum(failed) == 0
+
+
+def test_headers_announce_the_whole_transmission():
+    """Header v6: every segment header carries total_blocks = the blocks of the
+    whole transmission (all parts of a hybrid picture too); 0 = unknown. A header
+    claiming blocks beyond its own total is garbage. The 2 reserved bytes are
+    sent as 0 and ignored on receive."""
+    from imgsound import fec
+    from imgsound.image_codec import Layout
+    params = pipeline.ProtocolParams(modem="narrow-qpsk", repair_fraction=1.0)
+    payload = np.random.default_rng(9).bytes(5000)
+    timeline = []
+    x = pipeline.transmit_objects([payload], Layout(), params=params, timeline=timeline)
+    n = len({b.block for b in timeline})
+    seen = []
+    for s in sync.find_all_preambles(x, FS):
+        h, _ = pipeline._read_header(x, s, FS)
+        seen.append(h.total_blocks)
+    assert len(seen) >= 2 and set(seen) == {n}
+    h = header.Header("narrow-qpsk", "ldpc12", 0, 4, 3, 10, 7, Layout(1, 320, 240, 1, 1), 12)
+    assert header.decode(header.encode(h)) is None                  # 10 + 3 > 12
+    ok = header.Header("narrow-qpsk", "ldpc12", 0, 4, 3, 9, 7, Layout(1, 320, 240, 1, 1), 12)
+    assert header.decode(header.encode(ok)) == ok
+    # reserved bytes set by some later transmitter: still read
+    fields = header._FIELDS.pack(header.VERSION, 2, 3, 0, 4, 3, 9, 7, 1, 320, 240, 0x11, 0, 0, 12, 0xABCD)
+    coded = fec.encode_short(fields + header._CRC.pack(header._crc16(fields)), header.HEADER_PARITY)
+    assert header.decode(coded) == ok

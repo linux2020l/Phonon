@@ -8,10 +8,10 @@ so a receiver can start at ANY segment (join late, survive a destroyed
 preamble) and needs no settings: the header names the modem, the FEC and how
 the received objects form the picture.
 
-Header format (big-endian), 20 bytes:
+Header format (big-endian), 24 bytes:
 
     offset  size  field
-    0       1     version       header format version, currently 5
+    0       1     version       header format version, currently 6
     1       1     modem_id      index into MODEM_IDS (below)
     2       1     fec_id        0 = Reed-Solomon, 1/2/3 = LDPC rate 7/8, 2/3, 1/2 (FEC_IDS)
     3       1     fec_param     RS: parity bytes per codeword; LDPC: 0
@@ -26,20 +26,28 @@ Header format (big-endian), 20 bytes:
     15      1     grid          (cols << 4) | rows
     16      1     band_lo       custom band, low edge / 100 Hz (v5); 0 = the profile's band
     17      1     band_hi       custom band, high edge / 100 Hz (v5); 0 with band_lo = 0
-    18      2     crc16         CRC-16/CCITT-FALSE of bytes 0..17
+    18      2     total_blocks  blocks in the whole transmission, all parts (v6); 0 = unknown
+    20      2     reserved      0 when sent, ignored when received (v6): room for a
+                                field that old receivers may skip, without a new version
+    22      2     crc16         CRC-16/CCITT-FALSE of bytes 0..21
+
+total_blocks lets the receiver show its progress and tell "the transmitter
+stopped" from "a fade" (it knows where the transmission ends); a header whose
+first_block + n_blocks exceeds a non-zero total_blocks is rejected as garbage.
 
 A custom band (modem.split_band: "narrow-qpsk@1000-2000") is only allowed for
 the OFDM data modems and must pass modem.band_problem; a header with any other
 band is rejected as garbage.
 
-It is protected by Reed-Solomon with HEADER_PARITY = 16 parity bytes (36 bytes
+It is protected by Reed-Solomon with HEADER_PARITY = 16 parity bytes (40 bytes
 total, corrects 8 bad bytes or 16 erasures) and always sent with HEADER_MODEM,
 so the header decodes wherever any data mode could work.
 
 Modulation: the robust header (v3) or, since v4, a fast one (FAST_HEADER_MODEM,
 below) for the modes that need a good channel anyway; the preamble tells which.
 Robust (v3): "header-fsk4" = 4-FSK at 62.5 baud (16 ms symbols) with
-frequency hopping, see modem_fsk.HEADER_PARAMS; 144 symbols = 2.30 s (v4, 18 bytes: 2.18 s).
+frequency hopping, see modem_fsk.HEADER_PARAMS; 160 symbols = 2.56 s (v4, 18 bytes: 2.18 s;
+v5, 20 bytes: 2.30 s). The fast header stays 5 OFDM symbols = 0.24 s.
 v2 used plain 4-FSK at 250 baud (0.54 s). Hardware tests showed why it had to
 change: in real rooms the 4 ms symbols drown in echoes, and a tone that falls
 into a notch of the room's frequency response is lost every time. Without a
@@ -59,9 +67,9 @@ from . import fec
 from .image_codec import Layout
 from .modem import BAND_STEP_HZ, band_problem, get_modem, split_band, supports_band, with_band
 
-# 4: 30 s segments (pipeline.SYNC_INTERVAL_S); 5: custom band (2026-11-26).
-# No receiver for older ones.
-VERSION = 5
+# 4: 30 s segments (pipeline.SYNC_INTERVAL_S); 5: custom band; 6: total_blocks
+# + 2 reserved bytes (both 2026-11-26). No receiver for older ones.
+VERSION = 6
 HEADER_PARITY = 16
 
 # Fixed numbering for the header (part of the specification: never reorder).
@@ -79,10 +87,10 @@ MODEM_IDS = ["fsk4",
 # Append only: the index is on air. ldpc = rate 7/8, ldpc23 = 2/3, ldpc12 = 1/2.
 FEC_IDS = ["rs", "ldpc", "ldpc23", "ldpc12"]
 
-_FIELDS = struct.Struct(">BBBBBBHHBHHBBB")
+_FIELDS = struct.Struct(">BBBBBBHHBHHBBBHH")
 _CRC = struct.Struct(">H")
-PAYLOAD_SIZE = _FIELDS.size + _CRC.size          # 20
-CODED_SIZE = PAYLOAD_SIZE + HEADER_PARITY        # 36 bytes on air
+PAYLOAD_SIZE = _FIELDS.size + _CRC.size          # 24
+CODED_SIZE = PAYLOAD_SIZE + HEADER_PARITY        # 40 bytes on air
 
 HEADER_MODEM = "header-fsk4"
 # Fast header (since v4): the same 34 bytes in OFDM BPSK, 400-2600 Hz (passes a
@@ -107,6 +115,7 @@ class Header:
     first_block: int
     image_id: int
     layout: Layout = field(default_factory=Layout)
+    total_blocks: int = 0         # blocks in the whole transmission (v6); 0 = unknown
 
 
 def _crc16(data: bytes) -> int:
@@ -119,7 +128,8 @@ def encode(h: Header) -> bytes:
     lo, hi = (0, 0) if band is None else (band[0] // BAND_STEP_HZ, band[1] // BAND_STEP_HZ)
     fields = _FIELDS.pack(VERSION, MODEM_IDS.index(base), FEC_IDS.index(h.fec),
                           h.rs_parity, h.depth, h.n_blocks, h.first_block, h.image_id,
-                          lay.mode, lay.width, lay.height, (lay.cols << 4) | lay.rows, lo, hi)
+                          lay.mode, lay.width, lay.height, (lay.cols << 4) | lay.rows, lo, hi,
+                          h.total_blocks, 0)
     payload = fields + _CRC.pack(_crc16(fields))
     return fec.encode_short(payload, HEADER_PARITY)
 
@@ -153,9 +163,11 @@ def _decode_with(coded: bytes, erasures) -> Header | None:
     if _CRC.unpack(crc)[0] != _crc16(fields):
         return None
     (version, modem_id, fec_id, rs_parity, depth, n_blocks, first_block, image_id,
-     mode, width, height, grid, lo, hi) = _FIELDS.unpack(fields)
+     mode, width, height, grid, lo, hi, total, _reserved) = _FIELDS.unpack(fields)
     if (version != VERSION or modem_id >= len(MODEM_IDS) or fec_id >= len(FEC_IDS)
             or depth == 0 or rs_parity > 128 or mode > 3):   # 3 = file (since 2026-11-25)
+        return None
+    if total and first_block + n_blocks > total:            # beyond its own end: garbage
         return None
     modem = MODEM_IDS[modem_id]
     if modem is None:                                       # a retired modem id
@@ -167,7 +179,7 @@ def _decode_with(coded: bytes, erasures) -> Header | None:
         modem = with_band(modem, band)
     layout = Layout(mode, width, height, max(1, grid >> 4), max(1, grid & 0xF))
     return Header(modem, FEC_IDS[fec_id], rs_parity, depth, n_blocks,
-                  first_block, image_id, layout)
+                  first_block, image_id, layout, total)
 
 
 def modulate(h: Header, fast: bool = False) -> np.ndarray:
