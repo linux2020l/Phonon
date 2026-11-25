@@ -827,6 +827,37 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
   old 16 kHz probes are still recognised). A `wide20` profile would give ~+34 % carriers
   over `wide`. To be decided from measurements in both directions; note that the Doppler
   of a moving hand grows with frequency, so the top of the band is the most fragile.
+- **Fast acoustic profile study** (2026-11-25; log and script in
+  `out/compare/experiments/2026-11-25_*`). Candidates registered in-process only, 300-20000
+  Hz, vs `wide` (300-15000 Hz, 2 ms of echo tolerated). Channel: the run-11 impulse
+  response (measured to 21 kHz) as is ("bad": a strong reflection 1 ms late), and with
+  everything after 0.5 ms 8 dB weaker ("good", like the decoded run-11 recordings);
+  SNR 30 dB, 30 ppm, 2 x ~20 s. Interleaving depth raised until a block has >= 8 OFDM
+  symbols (with ~1600 carriers depth 4 fills only 2, and half the carriers never see a
+  pilot: 99 % lost). Effective kbit/s (codewords lost):
+
+  | Mode | good | bad | 
+  |---|---|---|
+  | wide-16qam/ldpc23 (now) | 19.1 (0 %) | 0 (100 %) |
+  | wide-16qam/ldpc12 | 14.0 (0 %) | 8.0 (43 %) |
+  | w20 (25 Hz, 2 ms) 16qam/ldpc23 | **24.7** (5 %) | 0 (100 %) |
+  | w20g20 (25 Hz, 18 ms) 16qam/ldpc12 | 14.1 (0 %) | 13.9 (2 %) |
+  | w20l20 (12.5 Hz, 18 ms) 16qam/ldpc23 | 22.7 (0 %) | 0 (100 %) |
+  | w20l20 (12.5 Hz, 18 ms) 16qam/ldpc12 | 16.3 (0 %) | **16.3** (0 %) |
+  | w20l30 (12.5 Hz, 28 ms) 16qam/ldpc12 | 14.9 (0 %) | 14.9 (0 %) |
+  | w20l45 (12.5 Hz, 42 ms) 16qam/ldpc12 | 13.0 (0 %) | 13.0 (0 %) |
+  | QPSK/ldpc12, any profile | 6-9 (0 %) | 6-9 (0 %) |
+
+  A waved hand (moving echo, 10 cm at 1 Hz, in the good room) has a sharp threshold:
+  at -14 dB nothing is lost in any mode, at -10 dB every 16QAM mode loses 88-100 %,
+  QPSK nothing. At -12 dB (16QAM/ldpc12): wide 1.3 %, w20 48 %, w20g20 63 %,
+  w20l20 57 %, w20l30 50 %: the band above 15 kHz costs most (Doppler grows with
+  frequency), long symbols little extra. Found on the way: with long blocks reaching
+  20 kHz, 30 ppm decoded nothing until the receiver searched the clock error
+  (`pipeline.CLOCK_SEARCH_PPM`, commit 9c8ec14).
+  Reading: 12.5 Hz carriers with an 18 ms guard give +19 % in a good room (ldpc23) and
+  2x the rate of `wide` in the bad one (ldpc12); a hand hurts every 16QAM mode, which is
+  a receiver problem (channel tracking within a block), not one a profile solves.
 - **Then:** freeze the protocol spec -> native core (M11) -> two real radios (after
   checking the legal rules, section 8).
 
