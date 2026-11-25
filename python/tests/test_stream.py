@@ -129,3 +129,23 @@ def test_lost_preamble_inside_a_transmission(monkeypatch):
     rx.flush()
     assert rx.results[0] is not None and rx.results[0].ok, rx.sources
     assert rx.sources == ["live"]
+
+
+def test_wav_writer_keeps_what_was_heard(tmp_path):
+    """audio_io.WavWriter, as the live receivers use it: pieces written as they
+    arrive (float and raw PCM16) give one WAV with exactly those samples, and
+    the file is readable BEFORE close() (the app may be killed mid-session)."""
+    from imgsound import audio_io
+    rng = np.random.default_rng(3)
+    x = np.clip(rng.normal(0, 0.2, FS), -1, 1)
+    path = tmp_path / "live.wav"
+    w = audio_io.WavWriter(path, FS)
+    w.write(x[: FS // 2])
+    w.write_pcm16(np.round(x[FS // 2:] * 32767).astype("<i2").tobytes())
+    before_close, rate = audio_io.read_wav(path)
+    assert rate == FS and len(before_close) == FS
+    w.close()
+    y, _ = audio_io.read_wav(path)
+    # 16-bit rounding, plus the usual write x32767 / read /32768 scale mismatch
+    assert np.max(np.abs(y - x)) < 1e-4
+    assert w.seconds == pytest.approx(1.0)

@@ -92,6 +92,10 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 
 `desktop.py` (package `imgsound_gui/`) needs `pip install PySide6 sounddevice`; its tests run
 with Qt's offscreen platform and are skipped without PySide6.
+Live listening saves everything heard ("Save audio", on by default; `audio_io.WavWriter`):
+the GUI to `out/live/live_*.wav`, the Android app to its external files dir, fetched with
+`adb pull /sdcard/Android/data/org.imageoversound.app/files/recordings ../out/live/phone`.
+A failure seen live is then replayed on the PC (`decode.py` or the GUI's "Open recording").
 `compare.py` needs `pip install sstv` (SSTV test tool only).
 
 Android app (`android/`): Kotlin + Jetpack Compose UI, the protocol is the Python package

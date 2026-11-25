@@ -17,8 +17,10 @@ object Py {
     fun bytes(name: String, vararg args: Any?): ByteArray =
         bridge.callAttr(name, *args).toJava(ByteArray::class.java)
 
-    /** A Python android_bridge.Receiver that reports to [listener]. */
-    fun receiver(listener: RxListener): PyObject = bridge.callAttr("Receiver", listener)
+    /** A Python android_bridge.Receiver that reports to [listener]; with
+     *  [recordPath], everything it is fed live is also saved there as a WAV. */
+    fun receiver(listener: RxListener, recordPath: String? = null): PyObject =
+        bridge.callAttr("Receiver", listener, recordPath)
 }
 
 /** Called by the Python receiver (from the thread that feeds it) for every event. */

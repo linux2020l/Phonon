@@ -202,16 +202,29 @@ class Receiver:
     """A stream.StreamReceiver whose events go to a Kotlin listener as
     listener.onEvent(kind: String, json: String)."""
 
-    def __init__(self, listener):
+    def __init__(self, listener, record_path=None):
+        """record_path: also write everything fed with feed_pcm16 to this WAV
+        file (to replay a live failure on the PC); None = do not save."""
         self.listener = listener
         self.layout = None
         self.objects = {}
         self.rx = stream.StreamReceiver(events=self._event)
+        self.wav = audio_io.WavWriter(record_path, FS) if record_path else None
 
     def feed_pcm16(self, data) -> None:
         """16-bit mono PCM, little endian (AudioRecord)."""
-        x = np.frombuffer(bytes(data), dtype="<i2").astype(np.float64) / 32768.0
+        data = bytes(data)
+        if self.wav is not None:
+            self.wav.write_pcm16(data)     # before decoding: saved even if decoding fails
+        x = np.frombuffer(data, dtype="<i2").astype(np.float64) / 32768.0
         self.rx.feed(x)
+
+    def close_recording(self) -> str:
+        """Close the WAV file; returns its path ("" if none)."""
+        if self.wav is None:
+            return ""
+        self.wav.close()
+        return str(self.wav.path)
 
     def feed_wav(self, data) -> None:
         """A whole WAV file (bytes): fed in 100 ms pieces, as if it were heard."""

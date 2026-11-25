@@ -26,7 +26,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QGroupBox, QHBoxLayout, QHeaderView,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QGroupBox, QHBoxLayout, QHeaderView,
                                QLabel, QMessageBox, QProgressBar, QPushButton, QScrollArea,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
@@ -39,6 +39,7 @@ from .workers import Job
 
 PICTURE_W, PICTURE_H = 480, 360
 FS = 48000
+LIVE_DIR = Path(__file__).resolve().parents[2] / "out" / "live"   # saved live audio
 
 
 class Listener(QObject):
@@ -54,11 +55,17 @@ class Listener(QObject):
         self._stop = threading.Event()
         self._thread = None
         self.seconds = 0.0                          # audio heard so far
+        self.wav = None                             # audio_io.WavWriter while saving
 
-    def start(self, device) -> None:
+    def start(self, device, save_dir: Path | None = None) -> None:
+        """save_dir: also write everything heard to a WAV file there (for
+        replaying a live failure later); None = do not save."""
         self._stop.clear()
         self.seconds = 0.0
         self.rx = stream.StreamReceiver(events=lambda kind, **d: self.event.emit((kind, d)))
+        self.wav = None
+        if save_dir is not None:
+            self.wav = audio_io.WavWriter(Path(save_dir) / time.strftime("live_%Y%m%d_%H%M%S.wav"), FS)
         self.recorder.start(device, FS)
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
@@ -70,10 +77,14 @@ class Listener(QObject):
             except queue.Empty:
                 continue
             self.seconds += len(x) / FS
+            if self.wav is not None:
+                self.wav.write(x)       # before decoding: saved even if the decoder fails
             try:
                 self.rx.feed(x)
             except Exception as e:      # keep listening; show what went wrong
                 self.event.emit(("error", {"message": repr(e)}))
+        if self.wav is not None:
+            self.wav.close()
         self.rx.flush()                 # finish a picture that was being received
         self.event.emit(("stopped", {}))
 
@@ -108,12 +119,15 @@ class RxTab(QWidget):
         self.level.setToolTip("input peak level, -60 ... 0 dBFS")
         self.save_btn = QPushButton("Save picture...", enabled=False)
         self.save_btn.clicked.connect(self._save_picture)
+        self.save_audio = QCheckBox("Save audio", checked=True)
+        self.save_audio.setToolTip(f"while listening, write everything heard to {LIVE_DIR}\\live_*.wav")
         self.file_label = QLabel("not listening")
         top = QHBoxLayout()
         top.addWidget(self.listen_btn)
         top.addWidget(QLabel("Input"))
         top.addWidget(self.input, 1)
         top.addWidget(self.level)
+        top.addWidget(self.save_audio)
         for w in (self.open_btn, self.save_btn):
             top.addWidget(w)
         top.addWidget(self.file_label, 2)
@@ -176,7 +190,8 @@ class RxTab(QWidget):
             self._reset()
             self.picture.setText("listening: the picture appears here as its parts arrive")
             try:
-                self.listener.start(self.input.currentData())
+                self.listener.start(self.input.currentData(),
+                                    LIVE_DIR if self.save_audio.isChecked() else None)
             except Exception as e:
                 QMessageBox.warning(self, "Audio input", f"Cannot record from this device:\n{e}")
                 self.listen_btn.setChecked(False)
@@ -184,6 +199,7 @@ class RxTab(QWidget):
             self.listen_btn.setText("Stop listening")
             self.open_btn.setEnabled(False)
             self.input.setEnabled(False)
+            self.save_audio.setEnabled(False)
             self.meter.start()
             self.file_label.setText("listening...")
         else:
@@ -242,7 +258,11 @@ class RxTab(QWidget):
             self.listen_btn.setEnabled(True)
             self.open_btn.setEnabled(True)
             self.input.setEnabled(True)
-            self.file_label.setText(f"stopped after {self.listener.seconds:.0f} s")
+            self.save_audio.setEnabled(True)
+            saved = (f"; audio saved: {self.listener.wav.path.name}"
+                     if self.listener.wav is not None else "")
+            self.file_label.setText(f"stopped after {self.listener.seconds:.0f} s{saved}")
+            self.file_label.setToolTip(str(self.listener.wav.path) if self.listener.wav else "")
             return
         if kind == "error":
             self.summary.setText(f"<b>Receiver error:</b> {d['message']}")

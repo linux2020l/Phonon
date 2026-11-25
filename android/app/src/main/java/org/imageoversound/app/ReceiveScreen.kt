@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -33,6 +34,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -40,6 +42,10 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.chaquo.python.PyObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -62,6 +68,7 @@ class RxState : RxListener {
     var levelDb by mutableStateOf(-120.0)
     var inputIdx by mutableStateOf(0)
     var sourceIdx by mutableStateOf(0)
+    var saveAudio by mutableStateOf(true)
     var picture by mutableStateOf<Bitmap?>(null)
     var summary by mutableStateOf("")
     var counters by mutableStateOf("")
@@ -78,10 +85,16 @@ class RxState : RxListener {
     @Volatile var receiver: PyObject? = null
     private val ui = Handler(Looper.getMainLooper())
 
-    fun startListening(source: Int, device: Device) {
+    /** [recordDir]: also save everything heard there as live_<time>.wav (for
+     *  replaying a failure on the PC: adb pull, then decode.py / the GUI). */
+    fun startListening(source: Int, device: Device, recordDir: File?) {
         clearPicture()
         preambles.clear()
-        receiver = Py.receiver(this)
+        val recordPath = recordDir?.let {
+            it.mkdirs()
+            File(it, SimpleDateFormat("'live_'yyyyMMdd_HHmmss'.wav'", Locale.US).format(Date())).path
+        }
+        receiver = Py.receiver(this, recordPath)
         queue.clear()
         seconds = 0.0
         decoding = true
@@ -97,8 +110,13 @@ class RxState : RxListener {
                     ui.post { summary = "Receiver error: ${e.message}" }
                 }
             }
+            val saved = receiver?.callAttr("close_recording")?.toString().orEmpty()
             receiver?.callAttr("flush")
-            ui.post { listening = false; status = "stopped after %.0f s".format(seconds) }
+            ui.post {
+                listening = false
+                status = "stopped after %.0f s".format(seconds) +
+                    if (saved.isNotEmpty()) "; audio saved: ${File(saved).name}" else ""
+            }
         }
         recorder.start(source, device.info) { queue.put(it) }
     }
@@ -192,7 +210,10 @@ fun ReceiveScreen(s: RxState) {
     val inputs = remember { devices(context, outputs = false) }
     val sources = remember { audioSources(context) }
 
-    fun listen() = s.startListening(sources[s.sourceIdx].first, inputs[s.inputIdx])
+    // App-specific external storage: no permission needed, readable with
+    // adb pull /sdcard/Android/data/org.imageoversound.app/files/recordings
+    fun listen() = s.startListening(sources[s.sourceIdx].first, inputs[s.inputIdx],
+        if (s.saveAudio) context.getExternalFilesDir("recordings") else null)
     val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) listen() else s.status = "no permission to record: allow the microphone in Settings"
     }
@@ -230,6 +251,11 @@ fun ReceiveScreen(s: RxState) {
                     { s.inputIdx = it }, enabled = !s.listening)
                 Dropdown("Microphone source", sources.indices.map { it to sources[it].second },
                     s.sourceIdx, { s.sourceIdx = it }, enabled = !s.listening)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = s.saveAudio, onCheckedChange = { s.saveAudio = it },
+                        enabled = !s.listening)
+                    Text("Save audio (for analysis on the PC)", style = MaterialTheme.typography.bodyMedium)
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!s.listening) {
                         Button(onClick = {

@@ -85,14 +85,17 @@ def test_receive_tab_decodes_a_recording(app, tmp_path):
     assert set(rx.objects.values()) == set(tx.objects)
 
 
-def test_receive_tab_listens_live(app):
+def test_receive_tab_listens_live(app, tmp_path, monkeypatch):
     """Listen: audio blocks as from a sound card (here put into the listener's
     queue directly, no microphone) -> picture complete while 'listening', then
-    Stop. The recorder itself is replaced by a no-op."""
+    Stop. The recorder itself is replaced by a no-op. Everything heard is
+    saved to a WAV file, which decodes like the live audio did."""
     import numpy as np
-    from imgsound import channel
+    from imgsound import audio_io, channel, pipeline
+    from imgsound_gui import rx_tab
     from imgsound_gui.rx_tab import RxTab
     from imgsound_gui.tx_tab import TxTab
+    monkeypatch.setattr(rx_tab, "LIVE_DIR", tmp_path)
     tx = TxTab()
     tx.rebuild_timer.setInterval(0)
     tx.select_modem("room-qpsk")
@@ -118,3 +121,8 @@ def test_receive_tab_listens_live(app):
         app.processEvents()
         time.sleep(0.02)
     assert rx.listen_btn.isEnabled() and rx.file_label.text().startswith("stopped")
+    saved = list(tmp_path.glob("live_*.wav"))
+    assert len(saved) == 1 and "audio saved" in rx.file_label.text()
+    heard, rate = audio_io.read_wav(saved[0])
+    assert rate == 48000 and len(heard) == len(x)
+    assert pipeline.receive(heard).ok

@@ -36,6 +36,41 @@ def write_wav(path: str | Path, samples: np.ndarray, sample_rate: int,
     wavfile.write(path if hasattr(path, "write") else str(path), sample_rate, pcm)
 
 
+class WavWriter:
+    """Write audio to a 16-bit mono WAV file piece by piece, while it is heard.
+
+    Used by the live receivers (desktop GUI, Android) to keep what the
+    microphone heard, so that a failure seen live can be replayed on the PC
+    (decode.py, the GUI's "Open recording..."). The standard-library `wave`
+    module rewrites the header's length fields after every write, so the file
+    stays readable even if the app is killed in the middle of a session.
+    """
+
+    def __init__(self, path: str | Path, sample_rate: int = 48000):
+        import wave
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self.path = Path(path)
+        self.seconds = 0.0
+        self._rate = sample_rate
+        self._w = wave.open(str(path), "wb")
+        self._w.setnchannels(1)
+        self._w.setsampwidth(2)
+        self._w.setframerate(sample_rate)
+
+    def write(self, samples: np.ndarray) -> None:
+        """Float samples (-1..1)."""
+        pcm = np.round(np.clip(samples, -1.0, 1.0) * 32767).astype("<i2")
+        self.write_pcm16(pcm.tobytes())
+
+    def write_pcm16(self, data: bytes) -> None:
+        """Raw 16-bit little-endian mono samples (as Android's AudioRecord gives them)."""
+        self._w.writeframes(data)
+        self.seconds += len(data) / 2 / self._rate
+
+    def close(self) -> None:
+        self._w.close()
+
+
 def _loudest_channel(data: np.ndarray) -> np.ndarray:
     """(n, channels) -> the channel with the most energy. A one-speaker file has
     the signal in one channel only, the other silent; for a stereo recording
