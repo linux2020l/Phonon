@@ -150,7 +150,11 @@ MODEM_HINTS = {
     "room-qpsk": "across a room (1-3 m), robust",
     "room-bpsk": "the most robust mode in a reverberant room",
     "wide-16qam": "audio cable (USB-C); acoustically only with the phone right at the speaker",
-    "fsk4": "radio: works down to ~0 dB SNR, slow",
+    "fsk4": "FM / SSB radio without fading: works down to ~0 dB SNR, slow; NOT for HF "
+            "skywave (fails on 2 ms multipath: use narrow-bpsk, DESIGN E6)",
+    "narrow-bpsk": "HF skywave (SSB, 100-1000+ km): the most robust there, ~6 dB on "
+                   "moderate / poor fading (simulated, DESIGN E6)",
+    "narrow-qpsk": "HF / radio, twice narrow-bpsk's speed; ~9-12 dB on HF fading",
 }
 
 
