@@ -90,3 +90,16 @@ def test_portrait_pictures_use_a_turned_size_limit():
     assert (layout.width, layout.height) == (320, 180)
     small = Image.new("RGB", (100, 50))                  # never enlarged
     assert image_codec.sent_size(small.size, (320, 240)) == (100, 50)
+
+
+@pytest.mark.parametrize("mode", ["whole", "hybrid"])
+def test_grey_is_smaller_and_decodes_grey(mode):
+    """Grey (E5): fewer bytes than colour, decodes as an RGB picture with R = G = B
+    (the receiver needs no setting), and keeps the luma of the original."""
+    _, colour = image_codec.encode_layers(PIC, mode)
+    layout, grey = image_codec.encode_layers(PIC, mode, grey=True)
+    assert sum(map(len, grey)) < sum(map(len, colour))
+    pic = image_codec.compose(layout, dict(enumerate(grey)))
+    rgb = np.asarray(pic.image).astype(int)
+    assert np.abs(rgb[..., 0] - rgb[..., 1]).max() <= 2 and np.abs(rgb[..., 1] - rgb[..., 2]).max() <= 2
+    assert image_codec.psnr(PIC.convert("L").convert("RGB"), pic.image) > 30

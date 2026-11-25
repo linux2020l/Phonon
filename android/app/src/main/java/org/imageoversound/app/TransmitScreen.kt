@@ -64,6 +64,7 @@ class TxState {
     var rows by mutableStateOf(2)
     var sizeIdx by mutableStateOf(1)
     var quality by mutableStateOf(50f)
+    var grey by mutableStateOf(false)    // greyscale: 11-30 % fewer bytes on photos
     var modem by mutableStateOf("room-16qam")
     var fec by mutableStateOf("auto")
     var rsParity by mutableStateOf(32)
@@ -114,7 +115,7 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
     // Re-encode and rebuild when anything changes. LaunchedEffect restarts
     // (cancelling the running one) when a key changes; the delay makes a
     // burst of changes cost one build.
-    LaunchedEffect(s.image, s.mode, s.cols, s.rows, s.sizeIdx, s.quality.toInt(), s.modem,
+    LaunchedEffect(s.image, s.mode, s.cols, s.rows, s.sizeIdx, s.quality.toInt(), s.grey, s.modem,
         s.fec, s.rsParity, s.depth, s.repair.toInt(), s.fmComp) {
         val img = s.image ?: return@LaunchedEffect
         s.ready = false
@@ -123,7 +124,8 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
         try {
             val (w, h) = SIZE_PRESETS[s.sizeIdx]
             val info = JSONObject(withContext(Dispatchers.Default) {
-                Py.str("encode_picture", img, s.mode, s.cols, s.rows, w, h, s.quality.toInt())
+                Py.str("encode_picture", img, s.mode, s.cols, s.rows, w, h, s.quality.toInt(),
+                    s.grey)
             })
             val png = Base64.decode(info.getString("preview"), Base64.DEFAULT)
             s.preview = BitmapFactory.decodeByteArray(png, 0, png.size)
@@ -191,6 +193,10 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                     s.sizeIdx, { s.sizeIdx = it })
                 LabeledSlider("WebP quality", s.quality, 5f..100f, { s.quality = it },
                     { "${it.toInt()}" })
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Greyscale (fewer bytes)", Modifier.weight(1f))
+                    Switch(checked = s.grey, onCheckedChange = { s.grey = it })
+                }
             }
         }
         Card(Modifier.fillMaxWidth()) {

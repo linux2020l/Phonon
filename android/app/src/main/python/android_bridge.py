@@ -127,13 +127,14 @@ def _png(img) -> bytes:
 # --- transmit ------------------------------------------------------------------------
 
 def encode_picture(image_bytes, mode: str, cols: int, rows: int, max_w: int, max_h: int,
-                   quality: int) -> str:
+                   quality: int, grey: bool = False) -> str:
     """Encode the picture (kept here) and describe it: JSON with sizes and the
     preview as base64 PNG (what the receiver will see)."""
     from PIL import Image, ImageOps
     img = ImageOps.exif_transpose(Image.open(io.BytesIO(bytes(image_bytes))))
     grid = (cols, rows) if mode != "whole" else None
-    layout, objects = image_codec.encode_layers(img, mode, (max_w, max_h), quality, grid)
+    layout, objects = image_codec.encode_layers(img, mode, (max_w, max_h), quality, grid,
+                                                bool(grey))
     _tx.update(layout=layout, objects=objects, signal=None)
     composed = image_codec.compose(layout, dict(enumerate(objects)))
     return json.dumps({

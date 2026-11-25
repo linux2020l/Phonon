@@ -2,7 +2,7 @@
 
 Usage:
     python encode.py IMAGE OUT.wav [--modem fsk4] [--mode whole|tiles|hybrid]
-                     [--fec ldpc|rs] [--quality 50] [--width 320] [--height 240]
+                     [--fec ldpc|rs] [--quality 50] [--grey] [--width 320] [--height 240]
                      [--rs-parity 32] [--depth N] [--repair 10] [--fm-comp]
 
 Modems: fsk4 (robust, 500 bit/s) or <profile>-<bpsk|qpsk|16qam> with profile
@@ -60,6 +60,8 @@ def main() -> int:
     ap.add_argument("out_wav", type=Path, help="output WAV file")
     ap.add_argument("--quality", type=int, default=image_codec.DEFAULT_QUALITY,
                     help="WebP quality 0..100 (default %(default)s)")
+    ap.add_argument("--grey", action="store_true",
+                    help="send the picture in greyscale: 11-30 %% fewer bytes on photos")
     ap.add_argument("--width", type=int, default=image_codec.DEFAULT_MAX_SIZE[0])
     ap.add_argument("--height", type=int, default=image_codec.DEFAULT_MAX_SIZE[1])
     add_protocol_args(ap)
@@ -83,7 +85,8 @@ def main() -> int:
     params = dataclasses.replace(protocol_params(args), fm_emphasis_comp=args.fm_comp)
     grid = tuple(int(v) for v in args.grid.lower().split("x")) if args.grid else None
     layout, objects = image_codec.encode_layers(args.image, args.mode,
-                                                (args.width, args.height), args.quality, grid)
+                                                (args.width, args.height), args.quality, grid,
+                                                grey=args.grey)
     signal = pipeline.transmit_objects(objects, layout, params=params)
 
     args.out_wav.parent.mkdir(parents=True, exist_ok=True)
@@ -91,7 +94,8 @@ def main() -> int:
 
     sizes = [len(o) for o in objects]
     repairs = pipeline.object_repairs(layout, sizes, params)
-    print(f"Image:    {layout.width}x{layout.height} px, WebP quality {args.quality}, "
+    print(f"Image:    {layout.width}x{layout.height} px, WebP quality {args.quality}"
+          f"{' grey' if args.grey else ''}, "
           f"mode {args.mode}, grid {layout.cols}x{layout.rows}")
     for o, (size, r) in enumerate(zip(sizes, repairs)):
         what = ("preview" if layout.mode == image_codec.LAYOUT_PREVIEW and o == 0

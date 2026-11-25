@@ -99,6 +99,7 @@ class TxTab(QWidget):
         self.mode.addItems(image_codec.MODES)
         self.cols, self.rows = QSpinBox(minimum=1, maximum=8, value=2), QSpinBox(minimum=1, maximum=8, value=2)
         self.quality = QSpinBox(minimum=1, maximum=100, value=image_codec.DEFAULT_QUALITY)
+        self.grey = QCheckBox("Greyscale (11-30 % fewer bytes on photos)")
         self.width_, self.height_ = (QSpinBox(minimum=16, maximum=4096, value=image_codec.DEFAULT_MAX_SIZE[0]),
                                      QSpinBox(minimum=16, maximum=4096, value=image_codec.DEFAULT_MAX_SIZE[1]))
         grid = QHBoxLayout()
@@ -122,6 +123,7 @@ class TxTab(QWidget):
         pic_form.addRow("Size limit", self.size_preset)
         pic_form.addRow("  long x short, px", size)
         pic_form.addRow("WebP quality", self.quality)
+        pic_form.addRow("", self.grey)
         pic_box = QGroupBox("Picture")
         pv = QVBoxLayout(pic_box)
         pv.addWidget(self.open_btn)
@@ -226,6 +228,7 @@ class TxTab(QWidget):
                   self.rs_parity, self.depth, self.repair):
             w.valueChanged.connect(self._settings_changed)
         self.fm_comp.toggled.connect(self._settings_changed)
+        self.grey.toggled.connect(self._settings_changed)
         self._update_enabled()
 
     def select_modem(self, name: str) -> None:
@@ -300,7 +303,7 @@ class TxTab(QWidget):
         try:
             self.layout_info, self.objects = image_codec.encode_layers(
                 self.image_path, mode, (self.width_.value(), self.height_.value()),
-                self.quality.value(), grid)
+                self.quality.value(), grid, grey=self.grey.isChecked())
         except Exception as e:
             self.image_info.setText(f"<b>Cannot encode:</b> {e}")
             return

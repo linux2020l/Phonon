@@ -884,6 +884,14 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
   Reading: 12.5 Hz carriers with an 18 ms guard give +19 % in a good room (ldpc23) and
   2x the rate of `wide` in the bad one (ldpc12); a hand hurts every 16QAM mode, which is
   a receiver problem (channel tracking within a block), not one a profile solves.
+  **Re-run with the band-limited simulator (2026-11-25, `out/compare/experiments/
+  2026-11-25_profile_study_rerun.txt`):** the ranking holds; changes are in the bad room
+  only, where the old linear clock interpolation had added loss above 6 kHz: w20l20 (= air)
+  16qam/ldpc23 11.3 (50 %) instead of 0, w20l30 16qam/ldpc23 **20.2 (4 %)**, w20l45 18.3
+  (1 %), wide-16qam/ldpc12 10.5 (25 %). The good room and the hand are unchanged
+  (good+hand: every 16QAM mode still 92-100 %). So `air` stays; a 28 ms guard (w20l30,
+  -7 % rate) would make rate 2/3 work in the bad placement too: a candidate if live tests
+  in other rooms show echoes of 18-28 ms.
 - **Reverse direction**: phone transmits -> PC listens (GUI Receive -> Listen); not
   tested yet.
 - **codec2 comparison** for the acoustic and room channels, re-run with the corrected
@@ -919,6 +927,39 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     the simulator (fm: emphasis + limiter; measured rooms). Risks to measure: limiter /
     PAPR, channel-estimate error turning into picture noise. If analog wins at low SNR:
     HDA next (DC / low coefficients in a digital layer).
+    **First prototype (2026-11-25, `experiments/e4_analog.py`):** 320x240, full-plane DCT
+    per Y / Cb / Cr (4:2:0), log-spaced chunks (90 for Y, 72 per chroma plane), 6-bit
+    variance codes, greedy chunk selection for the body length, g ~ lambda^(-1/4), a fixed
+    random permutation over the body, our OFDM with scattered pilots (the data modem's own
+    channel estimate), one QPSK training symbol in 16 for the noise per carrier, LLSE
+    at the receiver. Metadata (77 B grey, 187 B colour) sent digitally before the body by
+    the normal pipeline (fsk4 for narrow: 11.4 s, mostly the header and one codeword;
+    air-bpsk for air: 1.7 s), decoded through the same channel. Test card, peak SNR,
+    30 ppm, 2 trials; PSNR dB (digital WebP q50 = 29.3 colour / 38.4 grey, or nothing):
+
+    | FM (narrow) | airtime | 4 dB | 8 dB | 12 dB | 20 dB | 30 dB |
+    |---|---|---|---|---|---|---|
+    | analog grey 8 s | 20.1 s | 21.2 | 23.6 | 25.6 | 27.2 | 28.0 |
+    | analog colour 8 s | 20.1 s | 17.0 | 19.2 | 21.3 | 23.4 | 24.0 |
+    | analog colour 16 s, no clip | 28.1 s | 15.7 | 20.2 | 21.4 | 24.4 | 25.2 |
+    | digital fsk4 | 106 s | 29.3 | 29.3 | 29.3 | 29.3 | 29.3 |
+    | digital narrow-bpsk | 65 s | - | 29.3 | 29.3 | 29.3 | 29.3 |
+    | digital narrow-qpsk | 33 s | - | - | 29.3 | 29.3 | 29.3 |
+    | digital narrow-qpsk grey | 24 s | - | - | 38.4 | 38.4 | 38.4 |
+    | SSTV Robot36, ideal receiver (compare.csv) | 38.7 s | 9.5 | 12.4 | 15.8 | 21.2 | 23.6 |
+
+    Air (fast acoustics, colour): analog 3 s body (5.6 s in all) 19.1 / 22.4 / 25.5 / 28.1
+    dB at 15 / 20 / 25 / 40 dB ideal (bad room: 14.6 / 17.3 / 22.8 / 26.7), nothing below
+    15 dB (the air-bpsk metadata is lost); digital air-qpsk (5.7 s) gives 29.3 from 15 dB
+    (bad room from 20 dB). **Reading:** (1) analog beats SSTV everywhere at half its
+    airtime (grey 8 s: 23.6 vs 12.4 dB at 8 dB SNR) and keeps a picture 4-8 dB below the
+    fast digital modes; (2) it never reaches the digital picture: its ceiling (~28 grey,
+    ~24-25 colour on FM; 28 on air) comes from the dropped chunks (blur), PAPR clipping
+    and the FM limiter; (3) on air it loses to air-qpsk at every SNR: no use there; (4) its
+    floor is the metadata modem, not the body (fsk4 metadata fails at 0 dB). Worth pursuing
+    only for radios at 4-10 dB SNR, where it would replace the slow fsk4 (106 s) with a
+    ~20 s noisy picture; next steps there: metadata in the segment header (cuts ~9 s),
+    HDA (DC and low chunks digital, the rest analog), real photos instead of the test card.
   - E5 (image modes, author's idea): a greyscale mode and a reduced-colour mode. First
     numbers (synthetic test card, Pillow WebP): grey = 59-68 % of the colour bytes;
     chroma at 1/4 resolution = 94-96 % (WebP already sends chroma at 4:2:0 and coarse:
@@ -934,6 +975,10 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     palette). So colour costs only 11-30 % in WebP: a grey option is worth ~15 % of speed on
     photos (transmitter side only, the WebP itself says it is grey); "fewer colour bits"
     and palettes are not worth it for photos.
+    **Implemented (2026-11-25):** a "Greyscale" option on the transmit side only (GUI
+    checkbox, app switch, `encode.py --grey`, `image_codec.encode_layers(grey=True)`):
+    the WebP is encoded from luma; receivers need no change. One of the author's photos:
+    5818 -> 5078 bytes (-13 %).
 - **Then:** freeze the protocol spec -> native core (M11) -> two real radios (after
   checking the legal rules, section 8).
 

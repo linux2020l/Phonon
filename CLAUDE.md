@@ -85,6 +85,7 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py probe.py analyze ../out/hwtest/rec_probe.m4a                 # analyze a real recording of it
 & $py simulate.py IN.wav OUT.wav --channel ideal --ir ../out/hwtest/REC_ir.wav --snr 30  # measured path
 & $py simulate.py IN.wav OUT.wav --channel ideal --hand 0.5,0.32,10,1 --snr 30 --ppm 30   # waved hand (moving echo)
+& $py experiments/e4_analog.py --band narrow                # E4: analog picture body vs digital (~1 min) -> out/e4/
 & $py desktop.py                                             # desktop GUI (PySide6): transmit, receive (live / file)
 & $py make_shortcut.py                                       # Desktop + Start menu shortcut for the GUI (pythonw, no console)
 & $py compare.py --ir ../out/hwtest/ir/run5_ir.wav             # ours vs SSTV (~20 min) -> out/compare/
@@ -138,7 +139,7 @@ PAPR; `peak` is what a peak-limited radio sees. Simulations should normally incl
 clock error (`--ppm 30`), real devices always have one.
 
 `pipeline.ProtocolParams` holds the transmission settings, chosen on the TX side
-(`encode.py --modem/--mode/--fec/--rs-parity/--depth/--repair/--fm-comp`; defaults: fsk4,
+(`encode.py --modem/--mode/--grey/--fec/--rs-parity/--depth/--repair/--fm-comp`; defaults: fsk4,
 whole, LDPC rate by modem (`pipeline.default_fec`: fsk4 7/8, BPSK/QPSK 1/2, 16QAM 2/3),
 10 % repair, 30 s segments, interleaving depth by modem: `pipeline.default_depth`, 4, or for
 a profile with `min_block_symbols` (air) enough codewords for that many OFDM symbols per

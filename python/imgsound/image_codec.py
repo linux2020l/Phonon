@@ -73,12 +73,15 @@ class Layout:
         return (-(-self.width // PREVIEW_SCALE), -(-self.height // PREVIEW_SCALE))
 
 
-def _load(source: str | Path | Image.Image, max_size) -> Image.Image:
+def _load(source: str | Path | Image.Image, max_size, grey: bool = False) -> Image.Image:
     img = source if isinstance(source, Image.Image) else Image.open(source)
     # Phone photos are often stored sideways with an EXIF "rotate me" flag.
     img = ImageOps.exif_transpose(img).convert("RGB")
     img.thumbnail(fit_box(img.size, max_size), Image.Resampling.LANCZOS)  # in place, keeps aspect
-    return img
+    # Grey: luma only. WebP still stores 4:2:0 chroma, but a flat one costs almost
+    # nothing, so a photo shrinks by 11-30 % (DESIGN 6.1, E5). The receiver needs
+    # nothing new: it just decodes a WebP whose colour happens to be grey.
+    return img.convert("L") if grey else img
 
 
 def fit_box(image_size: tuple[int, int], max_size: tuple[int, int]) -> tuple[int, int]:
@@ -108,13 +111,14 @@ def encode_image(
     source: str | Path | Image.Image,
     max_size: tuple[int, int] = DEFAULT_MAX_SIZE,
     quality: int = DEFAULT_QUALITY,
+    grey: bool = False,
 ) -> tuple[bytes, tuple[int, int]]:
     """Load (or take) an image, shrink it to fit max_size, compress to one WebP.
 
     Returns (webp_bytes, (width, height)). The aspect ratio is preserved;
     the image is never enlarged.
     """
-    img = _load(source, max_size)
+    img = _load(source, max_size, grey)
     return _webp(img, quality), img.size
 
 
@@ -124,14 +128,16 @@ def encode_layers(
     max_size: tuple[int, int] = DEFAULT_MAX_SIZE,
     quality: int = DEFAULT_QUALITY,
     grid: tuple[int, int] | None = None,
+    grey: bool = False,
 ) -> tuple[Layout, list[bytes]]:
     """Encode a picture for one of MODES. Returns (layout, objects in object order).
 
     grid = (cols, rows): default 2x2 for "tiles", 1x1 (whole picture) for "hybrid".
+    grey = send luma only (smaller; the receiver needs no setting).
     """
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
-    img = _load(source, max_size)
+    img = _load(source, max_size, grey)
     w, h = img.size
     if mode == "whole":
         return Layout(LAYOUT_IMAGE, w, h, 1, 1), [_webp(img, quality)]
