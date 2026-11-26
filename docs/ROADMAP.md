@@ -45,7 +45,7 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
    needs a USB audio interface for the live test.
 5. **Codec2 voice** (1.2-3.2 kbit/s, 2-5x smaller than Opus): native build for Android
    (NDK); on the PC the FreeDATA libcodec2.dll (the author runs those commands).
-6. **Default modem**: fsk4 vs narrow-bpsk (E8 + E6 give the numbers; decide).
+6. ~~**Default modem**~~ DONE 2026-11-26: narrow-bpsk (was fsk4).
 7. **Old recordings**: the receiver reads header v6 only; replaying v4 recordings needs the
    d0fe4b7 code (a worktree). Optional: read old headers too.
 8. **Before freezing the format**: review packet / header / segment layout once more;
@@ -85,6 +85,7 @@ restrictions in Ukraine; no encryption on amateur bands. Steps 1-2 transmit noth
 
 ## Open questions for the author
 
-- Default modem (item 6).
 - Codec2 worth the NDK work (item 5)?
 - SC-FDE: approve the plan when it is written (item 3).
+- Not wanted (2026-11-26): dithering / 1-bit pictures (no saving over grey; only a display
+  matter for a 1-bit screen).
