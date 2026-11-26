@@ -60,9 +60,13 @@ def test_all_preambles_are_found():
     payload = np.random.default_rng(2).bytes(4000)
     tx = pipeline.transmit(payload, params=params)
     found = sync.find_all_preambles(channel.add_noise(tx, 10, FS, np.random.default_rng(3)), FS)
-    expected = [s for s, _, _ in segment_bounds(params, len(payload))]
+    bounds = segment_bounds(params, len(payload))
+    expected = [s for s, _, _ in bounds]
     assert [abs(f.start - e) <= 3 for f, e in zip(found, expected)] == [True] * len(expected)
-    assert len(found) == len(expected) >= 3
+    # + the postamble right after the last block (PROTOCOL 3.5): a long robust
+    # transmission ends with a fast-header end marker
+    assert len(found) == len(expected) + 1 and len(expected) >= 3
+    assert abs(found[-1].start - bounds[-1][2]) <= 3 and found[-1].fast_header is True
 
 
 def test_late_join():
@@ -86,7 +90,8 @@ def test_destroyed_sync_costs_one_segment_only():
     tx[s:d] = 0.0
     r = pipeline.receive(channel.add_noise(tx, 12, FS, np.random.default_rng(7)))
     assert r.ok and r.payload == payload
-    assert r.headers_ok == len(segment_bounds(params, len(payload))) - 1
+    # every header but the wiped one, + the postamble (end marker, PROTOCOL 3.5)
+    assert r.headers_ok == len(segment_bounds(params, len(payload))) - 1 + 1
 
 
 @pytest.mark.parametrize("modem", ["fsk4", "narrow-qpsk"])
@@ -114,7 +119,7 @@ def test_lost_header_uses_known_settings():
     header_from = s + int(sync.PREAMBLE_SECONDS * FS) + int(pipeline.GAP_S * FS)
     tx[header_from : header_from + header.n_samples()] = 0.0
     r = pipeline.receive(channel.add_noise(tx, 12, FS, np.random.default_rng(9)))
-    assert r.headers_ok == len(segment_bounds(params, len(payload))) - 1
+    assert r.headers_ok == len(segment_bounds(params, len(payload))) - 1 + 1   # + postamble
     assert r.ok and r.payload == payload
 
 
@@ -260,7 +265,10 @@ def test_biased_preamble_offset_is_fixed_from_the_first_block(monkeypatch):
     holes; before: 3 codewords waited for the second pass), and at 25 dB with
     0.6 Hz the picture decodes at all (before: nothing)."""
     import dataclasses
-    p = pipeline.ProtocolParams(modem="air-64qam")
+    # No postamble: simulate.add_noise takes the SNR against the whole signal's mean
+    # power, and the postamble's tones in this short signal raise it (the same "25 dB"
+    # would be 0.8 dB more noise on the data); this test sits at that margin.
+    p = pipeline.ProtocolParams(modem="air-64qam", postamble=False)
     payload = np.random.default_rng(12).bytes(6000)
     tx = pipeline.transmit(payload, params=p)
     orig = sync.find_all_preambles
@@ -282,8 +290,8 @@ def test_biased_preamble_offset_is_fixed_from_the_first_block(monkeypatch):
 def test_headers_announce_the_whole_transmission():
     """Header v6: every segment header carries total_blocks = the blocks of the
     whole transmission (all parts of a hybrid picture too); 0 = unknown. A header
-    claiming blocks beyond its own total is garbage. The 2 reserved bytes are
-    sent as 0 and ignored on receive."""
+    claiming blocks beyond its own total is garbage. Header v7: the flag bits other than
+    the postamble's are sent as 0 and ignored on receive."""
     from imgsound import fec
     from imgsound.image_codec import Layout
     params = pipeline.ProtocolParams(modem="narrow-qpsk", repair_fraction=1.0)
@@ -300,10 +308,14 @@ def test_headers_announce_the_whole_transmission():
     assert header.decode(header.encode(h)) is None                  # 10 + 3 > 12
     ok = header.Header("narrow-qpsk", "ldpc12", 0, 4, 3, 9, 7, Layout(1, 320, 240, 1, 1), 12)
     assert header.decode(header.encode(ok)) == ok
-    # reserved bytes set by some later transmitter: still read
-    fields = header._FIELDS.pack(header.VERSION, 2, 3, 0, 4, 3, 9, 7, 1, 320, 240, 0x11, 0, 0, 12, 0xABCD)
+    # flag bits a later transmitter may set (all but bit 0): ignored (v7)
+    fields = header._FIELDS.pack(header.VERSION, 2, 3, 0, 4, 3, 9, 7, 1, 320, 240, 0x11, 0, 0, 12, 0xFE, 0)
     coded = fec.encode_short(fields + header._CRC.pack(header._crc16(fields)), header.HEADER_PARITY)
     assert header.decode(coded) == ok
+    # v7: postamble flag and round travel
+    import dataclasses
+    post = dataclasses.replace(ok, postamble=True, round=3)
+    assert header.decode(header.encode(post)) == post
 
 
 def test_robust_header_retried_at_earlier_timing(monkeypatch):
@@ -322,8 +334,8 @@ def test_robust_header_retried_at_earlier_timing(monkeypatch):
                         fast_header=False)
     real = header.demodulate
 
-    def picky(samples, start, df, fast=False):      # only within 1 ms of the truth
-        return real(samples, start, df, fast) if abs(start - true_at) <= 48 else (None, 0.0)
+    def picky(samples, start, df, fast=False, newer=None):   # only within 1 ms of the truth
+        return real(samples, start, df, fast, newer) if abs(start - true_at) <= 48 else (None, 0.0)
 
     monkeypatch.setattr(header, "demodulate", picky)
     got, timing = pipeline._read_header(x, s, 48000)

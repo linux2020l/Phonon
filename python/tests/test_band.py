@@ -60,7 +60,7 @@ def test_header_carries_the_band():
 
 
 def _raw_header(modem_id, lo, hi, version=header.VERSION):
-    fields = header._FIELDS.pack(version, modem_id, 3, 0, 4, 3, 0, 1, 1, 320, 240, 0x11, lo, hi, 0, 0)
+    fields = header._FIELDS.pack(version, modem_id, 3, 0, 4, 3, 0, 1, 1, 320, 240, 0x11, lo, hi, 0, 0, 0)
     return fec.encode_short(fields + header._CRC.pack(header._crc16(fields)), header.HEADER_PARITY)
 
 

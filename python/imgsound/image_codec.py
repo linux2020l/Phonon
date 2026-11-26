@@ -7,6 +7,10 @@ Image modes (DESIGN.md 3.6), chosen by the sender:
     tiles   the picture cut into cols x rows tiles, each its own WebP and its
             own fountain code. A lost tile is a hole (like a lost slice in
             drone video), the rest is shown. Costs +15 % (2x2) ... +60 %.
+    strips  the picture cut into N horizontal strips (1 x N tiles), sent from the
+            top down (since 2026-11-26, from LRPT / SSTV): the picture builds up
+            like a scan, a cut-off transmission keeps whole strips from the top,
+            a lost strip is a band. ~+8-15 % bytes for 4 strips.
     hybrid  a small preview (1/4 size, low quality, extra protection) first,
             then the picture (whole, or in a few tiles). Bad signal -> blurry
             preview + whatever arrived; good signal -> full image.
@@ -18,12 +22,14 @@ numbering inside a transmission (part of the specification):
     IMAGE (1)    objects 0 .. cols*rows-1 = tiles, row-major (1x1 = whole)
     PREVIEW (2)  object 0 = preview, objects 1 .. cols*rows = tiles (row-major)
 
-Tile borders: x edges = round(i * width / cols), y edges = round(j * height / rows).
+Tile borders: x edge i = (2 i width + cols) // (2 cols), y edge j likewise (i * width /
+cols rounded half up, in integers: not round(), which rounds half to even, REVIEW 2.4).
 The preview is the picture resized to ceil(width / 4) x ceil(height / 4).
 
 Sending order (transmitter only, Layout.send_order): the preview first, then the
 tiles from the centre outwards, so a transmission cut off early still leaves the
-preview and the middle of the picture (usually what matters).
+preview and the middle of the picture (usually what matters); strips (1 x N) from the
+top down.
 """
 
 import io
@@ -40,7 +46,8 @@ PREVIEW_QUALITY = 20
 
 LAYOUT_RAW, LAYOUT_IMAGE, LAYOUT_PREVIEW = 0, 1, 2
 LAYOUT_FILE = 3      # a file (filedata.py): width = number of objects, not a picture
-MODES = ("whole", "tiles", "hybrid")
+MODES = ("whole", "tiles", "strips", "hybrid")
+STRIP_HEIGHT = 64     # default strips: about this many rows each (4 for 240 rows)
 
 
 @dataclass(frozen=True)
@@ -70,8 +77,8 @@ class Layout:
 
     def tile_boxes(self) -> list[tuple[int, int, int, int]]:
         """(left, top, right, bottom) of every tile, row-major."""
-        xs = [round(i * self.width / self.cols) for i in range(self.cols + 1)]
-        ys = [round(j * self.height / self.rows) for j in range(self.rows + 1)]
+        xs = [(2 * i * self.width + self.cols) // (2 * self.cols) for i in range(self.cols + 1)]
+        ys = [(2 * j * self.height + self.rows) // (2 * self.rows) for j in range(self.rows + 1)]
         return [(xs[i], ys[j], xs[i + 1], ys[j + 1])
                 for j in range(self.rows) for i in range(self.cols)]
 
@@ -81,11 +88,13 @@ class Layout:
         centre from the picture's centre (ties: row-major). A file: in order."""
         if self.mode == LAYOUT_FILE:
             return list(range(self.n_objects))
+        first = self.first_tile_obj
+        if self.cols == 1 and self.rows > 1:           # strips: top down, like a scan
+            return list(range(first)) + [first + i for i in range(self.n_tiles)]
         cx, cy = self.width / 2, self.height / 2
         dist = [((l + r) / 2 - cx) ** 2 + ((t + b) / 2 - cy) ** 2
                 for l, t, r, b in self.tile_boxes()]
         tiles = sorted(range(self.n_tiles), key=lambda i: (round(dist[i], 6), i))
-        first = self.first_tile_obj
         return list(range(first)) + [first + i for i in tiles]
 
     @property
@@ -152,7 +161,8 @@ def encode_layers(
 ) -> tuple[Layout, list[bytes]]:
     """Encode a picture for one of MODES. Returns (layout, objects in object order).
 
-    grid = (cols, rows): default 2x2 for "tiles", 1x1 (whole picture) for "hybrid".
+    grid = (cols, rows): default 2x2 for "tiles", 1x1 (whole picture) for "hybrid",
+    1 x N for "strips" (N = default_strips(height); strips always have 1 column).
     grey = send luma only (smaller; the receiver needs no setting).
     """
     if mode not in MODES:
@@ -162,15 +172,23 @@ def encode_layers(
     if mode == "whole":
         return Layout(LAYOUT_IMAGE, w, h, 1, 1), [_webp(img, quality)]
 
-    cols, rows = grid or ((2, 2) if mode == "tiles" else (1, 1))
+    if mode == "strips":
+        cols, rows = 1, (grid[1] if grid else default_strips(h))
+    else:
+        cols, rows = grid or ((2, 2) if mode == "tiles" else (1, 1))
     if not (1 <= cols <= 15 and 1 <= rows <= 15):
         raise ValueError("grid must be 1..15 x 1..15")
-    layout = Layout(LAYOUT_IMAGE if mode == "tiles" else LAYOUT_PREVIEW, w, h, cols, rows)
+    layout = Layout(LAYOUT_PREVIEW if mode == "hybrid" else LAYOUT_IMAGE, w, h, cols, rows)
     tiles = [_webp(img.crop(box), quality) for box in layout.tile_boxes()]
-    if mode == "tiles":
+    if mode in ("tiles", "strips"):
         return layout, tiles
     preview = img.resize(layout.preview_size, Image.Resampling.LANCZOS)
     return layout, [_webp(preview, PREVIEW_QUALITY)] + tiles
+
+
+def default_strips(height: int) -> int:
+    """Strips for a picture of this height: ~STRIP_HEIGHT rows each, 2 .. 15."""
+    return max(2, min(15, (height + STRIP_HEIGHT // 2) // STRIP_HEIGHT))
 
 
 def decode_image(data: bytes) -> Image.Image:

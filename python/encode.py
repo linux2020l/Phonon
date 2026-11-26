@@ -1,7 +1,7 @@
 """Encode an image, any file or a text message into a WAV file.
 
 Usage:
-    python encode.py IMAGE OUT.wav [--modem fsk4] [--mode whole|tiles|hybrid]
+    python encode.py IMAGE OUT.wav [--modem fsk4] [--mode whole|tiles|strips|hybrid]
                      [--fec ldpc|rs] [--quality 50] [--grey] [--width 320] [--height 240]
                      [--rs-parity 32] [--depth N] [--repair 10] [--fm-comp] [--band 1000-2000]
     python encode.py ANY_FILE OUT.wav --file [--modem ...]        # the file as it is

@@ -44,6 +44,16 @@ same Python via Chaquopy for testing; a C / C++ / Rust core comes after the form
 freeze. **Cost**: the phone is slow (analog decoding, LDPC of dense modes); the
 Python receiver is the reference. **See**: CORE.md.
 
+### A5. Every on-air number is bounded (PROTOCOL 16.3)
+**Decision**: fixed limits for picture size, K per object, decompressed file size and the
+analog meta frame; receivers refuse values outside them, transmitters do not send them; a
+file that cannot be opened raises one error type (`filedata.BadFile`); a header of a NEWER
+version is reported as such. **Why**: REVIEW-2026-11-26: a valid header asked the picture
+composer for 12.9 GB, a 48 kB zlib bomb inflated to 50 MB (4 GiB possible), a newer wrapped
+file crashed the GUI / app (uncaught ValueError). CRCs do not help against a hostile or
+broken sender. **Cost**: a 4K photo fits (8.3 of 33.5 Mpx); objects over 8192 symbols
+(~0.9-1.8 MB) must be tiles or a file.
+
 ## B. Modem
 
 ### B1. Own modem, standard everything else
@@ -97,6 +107,13 @@ smoothed over +-8 carriers, floored at 0.1 x median. **Evidence**: live recordin
 must contain 1000-2000 Hz (preamble, robust header). **Rejected**: subband puncturing
 with a mask (Wi-Fi 7): one-way, the sender cannot know the receiver's noise.
 
+### B12. The 7 kHz notch belongs to every profile (2026-11-26)
+Instead of forbidding custom bands near 7 kHz (a data carrier there, steady for one
+80-125 ms symbol, could open the dewarper's gate), every OFDM profile leaves 6925-7075 Hz
+free where its band contains it, and such a modem sends the pilot too. No default band of
+narrow / room reaches 7 kHz: nothing changes for them; a custom band gets Doppler
+correction for free.
+
 ### B9. Doppler pilot tone (ultra 17.2 kHz, air 7 kHz in a notch)
 **Problem**: a phone in a hand is a time warp (0.1 m/s = 290 ppm); **live**: ultra-bpsk
 lost packets only while the phone moved; simulated: air-16qam from 0.03 m/s, ultra-16qam
@@ -128,6 +145,12 @@ headroom (costs more than it gains), "clean-*" presets (author: not worth it).
 
 ## C. Framing and sync
 
+### C5. Header v7: flags and round (2026-11-26)
+The two reserved bytes became `flags` (bit 0 postamble) and `round` ("send more" round,
+0 = the transmission itself). **Why round**: Chase combining (D5) may only add the soft
+bits of IDENTICAL codewords; block b of "send more" round 1 is another codeword than
+block b of round 0, and nothing else in the header told them apart.
+
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND
 frequency, +-300 Hz), then a 30 ms chirp whose direction tells the header kind.
@@ -148,10 +171,18 @@ room (E14). **Rejected**: soft-decoded / polar header (E9: no gain where it matt
 In a reverberant room the preamble lands 9-10 ms late; retries at -4..-10 ms read 24/24
 headers from 0 dB. Format unchanged.
 
-### C4. Frequent sync word (from LRPT): not adopted
+### C4. Frequent sync word (from LRPT): not adopted -> a postamble instead
 Quick tests 2026-11-26: audio dropouts do not shift time, clean blocks after a dropout
 are lost only rarely; the gain would be a faster live start when joining late. Cost
-1-3 %. Open: a short transmission (< one segment) cannot be joined late at all.
+1-3 %, always. **Decision (2026-11-26, REVIEW 4)**: a POSTAMBLE (PROTOCOL 3.5): the
+preamble + header once more after the last block, flagged; the receiver finds the
+transmission at its end and decodes the audio it kept. Solves the short transmission
+that could not be joined late, a first preamble cut by VOX / squelch, and marks the end.
+**Cost**: 0.65 s with the fast header; a robust (2.97 s) postamble only when the last
+part has one segment. Longer robust transmissions get a fast-header postamble as an end
+marker (author, 2026-11-26: "for long ones just mark the end").
+**Alternatives**: a second preamble in the middle of a short transmission (same cost, no
+end marker); a marker per block (1-3 % always).
 
 ## D. Error protection
 
@@ -179,6 +210,23 @@ An air block of 1.1 s holds up to 24 codewords; one notification sound or hand
 movement costs a whole block; 10 % left no margin for a second one (run 12).
 **Rejected**: 8 % for 1024QAM (E13: run-12 lesson).
 
+### D5. Chase combining of repeats (receiver, 2026-11-26)
+A codeword that failed is kept as soft bits (LLRs) by (image, round, settings, block,
+codeword); when the identical codeword fails again (beacon, "send again"), the sum is
+decoded: noise adds up incoherently, the signal coherently: two receptions ~ one at +3 dB.
+**Why**: a beacon at the edge of range lost the same weak codewords every round.
+**Cost**: memory (2040 float32 = 8 kB per failed codeword, capped). From LTE / 5G HARQ.
+**Status**: planned for the native core (author, 2026-11-26); the header's `round` field
+(C5) is already there so the format does not change then.
+
+### D6. Beacon rounds alternate repeats and new symbols (2026-11-26)
+Round sequence 0, 1, 0, 2, 0, 3, ...: the transmission itself (a late joiner gets the
+layout and the robust preview; identical to the previous full round for D5), then a "send
+more" round with new repair symbols (every packet of it is useful to a receiver that kept
+the earlier ones; an identical repeat is useful only where it fills a hole).
+**Status**: liked, beacons to be discussed further; with the native core (building a
+round on the phone in Python takes seconds).
+
 ## E. Content
 
 ### E1. WebP, whole / tiles / hybrid preview
@@ -199,7 +247,9 @@ is cut into objects (FEC, fountain, RxMemory unchanged; name, type and size hidd
 **Constraint**: off by default; illegal on amateur bands.
 
 ### E4. Signatures with a callsign (Ed25519)
-Legal on amateur bands; the content stays readable; trust list per receiver.
+Legal on amateur bands; the content stays readable; trust list per receiver. **v2
+(2026-11-26)**: the signing time is inside the signature: a replayed message (recorded and
+sent again later) shows its real age instead of looking new. +4 bytes.
 
 ### E5. Greyscale and dithering
 Grey = a grey WebP (11-30 % fewer bytes; the analog modem drops chroma: ~25-30 %
@@ -229,7 +279,12 @@ is slow (Python), solved by the native core.
 
 - **Every on-air choice is an id in an append-only table**; retired ids are never reused.
 - **Test vectors are computed by running code, never typed in**, ideally checked by an
-  independent implementation.
+  independent implementation. `tests/test_spec.py` is that implementation, written from
+  PROTOCOL.md's text only; its first run found two places where the text did not define the
+  signal (REVIEW 2.1, 2.3). A failing test_spec means the code or the text is wrong: fix
+  one of them, never the test to match the code.
+- **No `round()` on an on-air value** (Python rounds half to even, C / Rust do not):
+  integer formulas only (REVIEW 2.4).
 - **Ideal-channel BER must match theory**; if not, the measurement is wrong.
 - **Compare modems with the same SNR reference** (average favours OFDM by its PAPR;
   peak is what a peak-limited radio sees) and always with a clock error (`--ppm 30`).

@@ -26,8 +26,8 @@ PyAV), the UI, key storage, files.
 
 Only after the **format freeze** (ROADMAP 8). Before that, every protocol change costs
 twice. Freeze checklist:
-1. PROTOCOL.md section 18 resolved (analog training generator, LDPC elimination order,
-   normative vs policy marked in code, custom-band rule around 7 kHz, ...).
+1. PROTOCOL.md section 18 resolved, and [REVIEW-2026-11-26.md](REVIEW-2026-11-26.md)
+   worked through.
 2. The pending experiments that may change the format decided: strips (13b), SC-FDE
    (13c), a per-block marker for late join (C4 in DECISIONS), a picture codec beyond
    WebP (new codec id, not a format break).
@@ -76,6 +76,18 @@ simplest. C++ is the safer choice if a contributor knows C++ but not Rust.
 | `layout` | image_codec.Layout | object numbering, tile boxes, send order (no codec) |
 | `file` | filedata.py | wrap / unwrap, split into objects (crypto / signing via libsodium on the platform or in the core) |
 
+### 4.1 One front end, a back end per profile
+
+The receiver has ONE front end shared by every protocol (the preamble search and the
+segment header: it cannot know what comes, the receiver has no settings; one detector,
+one false-alarm rate, one CPU budget) and then, chosen by the header's modem id, a back end
+per protocol: fsk4; OFDM with the profile's receiver strategy; analog; the ultra band's own
+path (down-converter + its own band receiver). In the Python reference part of the
+back-end logic is still generic (clock search, second pass, robust-header retries,
+channel prior); the core makes it an explicit `RxStrategy` per profile (e.g. header
+retries for room, HF tracking for narrow, Doppler / clock search for air), with no
+format change (author's question, 2026-11-26).
+
 ## 5. API (sketch)
 
 ```
@@ -110,11 +122,16 @@ returns object bytes (WebP) and, for analog, raw planes.
 
 ## 7. Bit-exact vs equivalent
 
-- **Bit-exact** (must match the reference sample for sample, or byte for byte): every
-  normative part of PROTOCOL.md: fsk4 / OFDM modulation without PAPR reduction, pilots,
-  scrambler, constellations, preamble, headers, FEC codewords, packets, fountain symbols,
-  interleaving, wrapped / sealed / signed blobs, analog meta frame and value placement,
-  ultra shift-up (to float tolerance), pilot tone.
+- **Bit-exact** (byte for byte, or the same complex value per OFDM cell): every normative
+  part of PROTOCOL.md: headers, FEC codewords, packets, fountain symbols, interleaving,
+  scrambler, pilots, constellation points, the cell grid of every OFDM block, wrapped /
+  sealed / signed blobs (except the zlib bytes and the random salt / nonce: policy), analog
+  meta frame and value placement.
+- **Float tolerance** (|difference| < 1e-9 of full scale): the SAMPLES of fsk4 / OFDM
+  (without PAPR reduction, at the nominal RMS), preamble, pilot tone. They come from float
+  math (FFT, sin); the reference and the spec agree to 6e-16 (`tests/test_spec.py`).
+- **Policy with a mask** (any implementation that meets the stated filter / level): ultra
+  shift-up FIR, PAPR reduction, AMPLITUDE, analog colour conversion and resizes.
 - **Equivalent** (different numbers allowed, same results): PAPR reduction, every
   receiver algorithm. Judged on the golden recordings and the simulator: the core must
   decode at least every recording the reference decodes, and match its success-vs-SNR
@@ -148,11 +165,13 @@ returns object bytes (WebP) and, for analog, raw planes.
 
 ## 10. Risks
 
-- **LDPC encoder**: depends on the reference's Gaussian elimination order (PROTOCOL 18.2)
-  — specify or ship the info positions as data first.
-- **numpy-specific behaviour** hidden in the reference (the analog training generator,
-  rounding in `round()` = banker's rounding in Python 3, FFT normalization conventions).
-  Every `round()` on an on-air value must be checked.
+- **LDPC encoder**: resolved (REVIEW 2.2): defined by H alone (pivots = columns not in the
+  span of earlier ones; all H full rank), no elimination order involved.
+- **numpy-specific behaviour** hidden in the reference: `round()` is banker's rounding in
+  Python 3 (on-air values now use integer formulas, REVIEW 2.4), inclusive `cumsum` for
+  phases (PROTOCOL 4), `array_split`. A new `round()` on an on-air value is a bug.
+- **Unbounded paths**: the receiver limits of PROTOCOL 16.3 come first; do not port a path
+  that allocates from an on-air number without its limit.
 - **Float differences** between platforms in the TX path: keep TX bit-exactness checks
   at a tolerance where the math is float (ultra FIR, pilot), exact where it is integer.
 - **Scope creep**: the core must not grow features the Python reference does not have;

@@ -41,6 +41,11 @@ OVERHEAD = HEADER_SIZE + CRC_SIZE    # 14 bytes per packet
 
 MAX_ESI = 0xFFFF       # esi is 16 bits
 MAX_OBJ_LEN = 0xFFFFFF  # obj_len is 24 bits
+# Source symbols per object (PROTOCOL 16.3): the fountain decoder costs O(K^3), and
+# esi is 16 bits anyway. A receiver drops packets of a larger object (a hostile or
+# broken sender must not make it allocate K x K); a transmitter refuses to send one
+# (files are cut into objects of 2048 symbols, filedata.MAX_OBJECT_SYMBOLS).
+MAX_K = 8192
 
 
 @dataclass(frozen=True)

@@ -349,7 +349,7 @@ class RxTab(QWidget):
             self.file_label.setText(f"{self.file_label.text().split(':')[0]}: "
                                     f"{d['seconds']:.1f} s, recorded at {d['rate']} Hz; decoding...")
         elif kind == "preamble":
-            self._add_preamble(d["sync"], d["header"])
+            self._add_preamble(d["sync"], d["header"], d.get("newer"))
         elif kind == "layout":
             self.layout_info = d["layout"]
         elif kind == "packet":
@@ -379,12 +379,13 @@ class RxTab(QWidget):
             self.objects[d["obj"]] = d["data"]
             self._show_picture()
 
-    def _add_preamble(self, s, h) -> None:
+    def _add_preamble(self, s, h, newer=None) -> None:
         r = self.table.rowCount()
         self.table.insertRow(r)
         blip = {True: "down (fast header)", False: "up (robust header)", None: "unclear"}[s.fast_header]
         if h is None:
-            header = "not decoded"
+            header = (f"NEWER protocol (header v{newer}): update the program" if newer
+                      else "not decoded")
             seg = ""
         else:
             header = f"{h.modem}, {h.fec}, depth {h.depth}"
@@ -433,6 +434,10 @@ class RxTab(QWidget):
                                     "Enter the passphrase and press Open."))
             self.pass_box.setVisible(True)
             self.pass_edit.setFocus()
+            return
+        except filedata.BadFile as e:               # damaged, hostile or a newer format
+            self.picture.setPixmap(QPixmap())
+            self.picture.setText(f"<b>Received, but it cannot be opened:</b> {e}")
             return
         if f is not None and self.file is not None and self.file.data == f.data:
             return                                # shown and saved already

@@ -9,18 +9,19 @@ and the receiver equalizes each carrier with a single complex gain.
 
 Profiles (bandwidth is a protocol parameter, not a constant; DESIGN.md 4.2)
 --------------------------------------------------------------------------
-fs = 48 kHz. FFT size 1920 -> carrier spacing 25 Hz (room: 3840 -> 12.5 Hz).
+fs = 48 kHz. FFT size 1920 -> carrier spacing 25 Hz (room, air: 3840 -> 12.5 Hz).
+PROTOCOL.md 6.3 is the normative description (exact carrier bins included).
 
-| profile  | band          | carriers | cyclic prefix | for                          |
-|----------|---------------|----------|---------------|------------------------------|
-| narrow   | 400-2575 Hz   | 88       | 8 ms          | FM / SSB radios              |
-| acoustic | 800-5975 Hz   | 208      | 20 ms         | speaker -> mic (echoes)      |
-| wide     | 300-14975 Hz  | 588      | 4 ms          | USB-C audio cable            |
-| room     | 800-5987 Hz   | 416      | 45 ms         | speaker -> mic in a real room|
-| air      | 300-19987 Hz  | 1576     | 20 ms         | fast speaker -> mic, close   |
+| profile  | band (carrier bins)   | carriers | cyclic prefix | for                          |
+|----------|-----------------------|----------|---------------|------------------------------|
+| narrow   | 400-2575 Hz           | 88       | 8 ms          | FM / SSB radios              |
+| room     | 800-5987 Hz           | 416      | 45 ms         | speaker -> mic in a real room|
+| air      | 300-19987 Hz - notch  | 1564     | 20 ms         | fast speaker -> mic, close   |
+| ultra    | 400-3375 Hz baseband  | 120      | 16 ms         | near ultrasound (ultra.py)   |
 
-air: 12.5 Hz carriers (80 ms) like room, 300-20000 Hz, 20 ms prefix (18 ms
-of echo tolerated). Its blocks need a deeper interleaving (min_block_symbols).
+(acoustic and wide were removed on 2026-11-26.) air: 12.5 Hz carriers (80 ms) like
+room, 300-20000 Hz, 20 ms prefix (18 ms of echo tolerated), a 150 Hz notch at 7 kHz
+for the Doppler pilot. Its blocks need a deeper interleaving (min_block_symbols).
 
 room (hardware tests): real rooms reflect for ~40 ms (walls, ceiling), beyond
 acoustic's 17 ms, which caps 16QAM. A 45 ms prefix on a 40 ms symbol would
@@ -32,8 +33,7 @@ a symbol; neither matters for a static speaker -> mic path.
 The FFT window starts `backoff` samples before the end of the prefix. Echoes up
 to (prefix - backoff) cause no interference; timing errors up to +-backoff are
 harmless. Narrow: backoff 4 ms (FM/SSB have little echo, timing tolerance
-matters); acoustic: 3 ms (echoes up to 17 ms tolerated); room: 3 ms (echoes up
-to 42 ms tolerated).
+matters); room: 3 ms (echoes up to 42 ms tolerated); air: 2 ms (18 ms).
 
 Scattered pilots
 ----------------
@@ -46,7 +46,7 @@ symbols, with no interpolation across frequency. That matters for echoes: a
 15 ms echo makes the channel response ripple every ~67 Hz, finer than any
 fixed pilot comb could follow.
 
-Data carriers: BPSK (1 bit), QPSK (2), 16QAM (4), Gray mapped.
+Data carriers: BPSK (1 bit), QPSK (2), 16 ... 4096QAM (4 ... 12), Gray mapped.
 
 Receiver, per block
 -------------------
@@ -157,13 +157,21 @@ class OfdmProfile:
         return c if self.band_hz[0] < c < self.band_hz[1] else None
 
 
+# The Doppler pilot's notch (doppler.AIR_PILOT_HZ = 7 kHz) in EVERY profile (PROTOCOL 6.3,
+# DECISIONS B12): it removes carriers only where a band contains it (air; a custom band
+# of narrow / room up to 7 kHz, which then also sends the pilot). Before 2026-11-26 only
+# air had it, and a custom band could put a data carrier where the dewarper's gate
+# listens for the pilot.
+PILOT_NOTCH_HZ = (6925.0, 7075.0)
+
 PROFILES = {
     "narrow": OfdmProfile("narrow", (400.0, 2600.0), cp=384, backoff=192,
-                          time_smooth=4, timing_per_symbol=False),      # HF fading
+                          time_smooth=4, timing_per_symbol=False,      # HF fading
+                          notch_hz=PILOT_NOTCH_HZ),
     # Real rooms (hardware tests): ~40 ms of reflections. 80 ms symbols, 45 ms prefix.
     # At ~2 m room-bpsk was the only mode that decoded (run 9); air failed there (run 12).
     "room": OfdmProfile("room", (800.0, 6000.0), cp=2160, backoff=144, freq_smooth=0,
-                        fft_size=3840),
+                        fft_size=3840, notch_hz=PILOT_NOTCH_HZ),
     # Fast acoustic laptop <-> phone (2026-11-25 profile study, DESIGN 6.1): up to
     # 20 kHz (speaker -> S23+ measured 40 dB SNR at 18-20 kHz), 12.5 Hz carriers
     # (80 ms) with a 20 ms prefix: 18 ms of echo tolerated (wide: 2 ms), still
@@ -177,7 +185,7 @@ PROFILES = {
     # Since 2026-11-26 a 150 Hz notch at 7 kHz for the Doppler pilot (doppler.py):
     # 1576 -> 1564 carriers (0.8 %); air broke from 0.03 m/s of phone movement without it.
     "air": OfdmProfile("air", (300.0, 20000.0), cp=960, backoff=96, freq_smooth=0,
-                       fft_size=3840, min_block_symbols=8, notch_hz=(6925.0, 7075.0)),
+                       fft_size=3840, min_block_symbols=8, notch_hz=PILOT_NOTCH_HZ),
     # EXPERIMENTAL (2026-11-26): near ultrasound. The band is the BASEBAND: the
     # pipeline shifts the whole transmission up by 17 kHz (imgsound.ultra) to
     # 17.4-20.4 kHz. 25 Hz carriers like narrow (a moving phone shifts 19 kHz by

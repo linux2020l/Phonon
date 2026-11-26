@@ -1,7 +1,7 @@
 # Image Over Sound: protocol specification
 
-Status: **draft, not frozen** (2026-11-26). Header v6, packet v4, wrapped file v1,
-sealed v1, signed v1. This document describes what is on air, bit by bit, and what a
+Status: **draft, not frozen** (2026-11-26). Header v7, packet v4, wrapped file v1,
+sealed v1, signed v2. This document describes what is on air, bit by bit, and what a
 transmitter and a receiver must do so that independent implementations interoperate.
 It was written from the code (`python/imgsound/`), which remains the reference: where
 the two disagree, the code is right and this document has a bug.
@@ -80,12 +80,17 @@ with its own body; it shares the preamble and the segment header.
 ### 3.1 Transmission
 
 ```
-| lead 0.3 s | segment | segment | ... | segment | tail 0.3 s |
+| lead 0.3 s | [lead-in tone] | segment | segment | ... | segment | [postamble] | tail 0.3 s |
 ```
 
 - Lead and tail: silence (`LEAD_SILENCE_S = TAIL_SILENCE_S = 0.3`). Transmitter policy,
   but the Doppler pilot (14) runs through them, and the receiver relies on ~0.2 s of
   pilot before the first preamble (14).
+- Lead-in tone (transmitter policy, off by default; `ProtocolParams.lead_in_s`): a steady
+  1500 Hz tone of that length (amplitude 0.5, 5 ms fades), then 20 ms of silence, before
+  the first preamble. It keys a radio's VOX and lets a squelch / CTCSS open before the
+  preamble. The receiver ignores it (a steady tone scores <= 0.2 on the preamble search).
+- Postamble: 3.5.
 - The whole signal is scaled by `AMPLITUDE = 0.5` (transmitter policy: headroom).
 - A transmission has one or two **parts** (3.3). Every segment header carries
   `image_id`, `first_block` and `total_blocks` of the whole transmission.
@@ -100,10 +105,11 @@ with its own body; it shares the preamble and the segment header.
   preamble's blip says which (4).
 - `n_blocks` blocks follow, back to back, each exactly `samples_for_bytes(D * 255)`
   samples of the modem (6). No gaps between blocks or between segments.
-- **Transmitter policy**: blocks per segment = `clamp(round(30 s * 48000 /
-  block_samples), 1, 255)` (`SYNC_INTERVAL_S = 30`); the last segment of a part
-  holds the remainder. The receiver uses the segment length to predict where
-  segments whose preamble was lost are (15).
+- **Normative** (the receiver places segments whose preamble was lost with it, 15):
+  blocks per segment `B = clamp((2 * 1440000 + b) // (2 * b), 1, 255)`, b = block
+  samples (1 440 000 = 30 s, `SYNC_INTERVAL_S`; integer division, i.e. 30 s / block
+  rounded half UP). Every segment of a part has B blocks except the last, which holds
+  the remainder.
 
 ### 3.3 Parts
 
@@ -118,18 +124,45 @@ numbers (`first_block`) run across all parts.
 A block is D codewords of 255 bytes, interleaved (7.3), = D x 255 bytes = D x 2040
 bits, modulated as one unit (6). The FEC rate and D are in the header.
 
+### 3.5 Postamble
+
+Right after the last block of the transmission (where a next segment would start):
+`| preamble | gap 20 ms | header | gap 20 ms |`, the header a copy of the last segment's
+header with flags bit 0 set ("this header describes the segment that ENDS here"). A
+postamble may come in the FAST kind whatever the modem (the exception to 5.2's rule). The described segment starts `n_blocks * block_samples +
+sync_len` samples before the postamble's preamble (sync_len = preamble + gaps + header).
+
+Use: a receiver that missed the start (joined late; VOX or squelch cut the first
+preamble) finds the transmission at its end and decodes the audio it kept; every receiver
+learns that the transmission ended (not a fade).
+
+Transmitter policy (`ProtocolParams.postamble`, None = auto), not for analog:
+- the last part has ONE segment: a postamble in the part's own header kind (fast 0.65 s,
+  robust 2.97 s): without it such a transmission cannot be joined late at all;
+- longer: a fast-header postamble (0.65 s) when the band contains 400-2600 Hz: an end
+  marker that also carries the last segment's header when the channel lets the fast
+  header through (a robust one would cost 3 s where a preamble comes every 30 s anyway).
+
 ## 4. Preamble (`sync.py`)
 
-Normative. 0.39 s, peak amplitude 1.0 before `AMPLITUDE`:
+Normative. 0.39 s, peak amplitude 1.0 before `AMPLITUDE`.
 
-1. **Costas pattern**, 7 slots of 50 ms, continuous phase sine, starting at phase 0,
-   5 ms raised-cosine fades at its start and end. Slot i carries
+Conventions for every continuous-phase signal here and in 5.2 / 6.2: the phase is the
+INCLUSIVE running sum of the frequency, `phase[n] = 2 pi / 48000 * (f[0] + ... + f[n])`
+(so sample 0 already has phase 2 pi f[0] / 48000), and the signal is `sin(phase[n])`. A
+fade of r samples multiplies the first r samples by `w[n] = 0.5 - 0.5 cos(pi n / r)`,
+n = 0 .. r-1, and the last r samples by w reversed (w[r-1-n]).
+
+1. **Costas pattern**, 7 slots of 50 ms (2400 samples), continuous phase sine, 5 ms
+   (240-sample) fades at its start and end. Slot i carries
    `TONE_HZ[COSTAS[i]]`, `COSTAS = (3, 1, 4, 0, 6, 5, 2)`,
    `TONE_HZ = (775, 1010, 1245, 1425, 1595, 1745, 1960)` Hz
    -> 1425, 1010, 1595, 775, 1960, 1745, 1245 Hz.
    (Tones deliberately off a regular grid: lowest timing side lobe, DESIGN 6.)
-2. **Gap** 10 ms of silence.
-3. **Blip**: linear chirp, 30 ms, sine from phase 0, 2 ms fades. **Up 800 -> 2000 Hz =
+2. **Gap** 10 ms (480 samples) of silence.
+3. **Blip**: linear chirp, 30 ms (1440 samples), `sin(2 pi (f0 t + 0.5 k t^2))` with
+   t = n / 48000, n = 0 .. 1439 (phase 0 AT sample 0), k = (f1 - f0) / 0.03 s, 2 ms
+   (96-sample) fades. **Up 800 -> 2000 Hz =
    the robust header follows; down 2000 -> 800 Hz = the fast header follows.**
 
 Test vectors: `tests/test_channel.py::test_preamble_test_vector`,
@@ -162,7 +195,8 @@ gives its direction). Details in `sync.py`'s docstring.
 | 16 | 1 | band_lo | custom band low edge / 100 Hz; 0 = the profile's band (6.4) |
 | 17 | 1 | band_hi | custom band high edge / 100 Hz; 0 with band_lo = 0 |
 | 18 | 2 | total_blocks | blocks in the whole transmission (all parts); 0 = unknown |
-| 20 | 2 | reserved | 0 when sent, ignored when received |
+| 20 | 1 | flags | bit 0: postamble (3.5); other bits 0 when sent, ignored when received |
+| 21 | 1 | round | 0 = the transmission itself, r = "send more" round r (9); identical repeats (beacon, "send again") keep the same round |
 | 22 | 2 | crc16 | CRC-16/CCITT-FALSE of bytes 0..21 |
 
 Protection: the 24 bytes + 16 Reed-Solomon parity bytes (shortened RS, 1) = **40 bytes
@@ -175,8 +209,8 @@ total_blocks` when total_blocks > 0, a band (if any) is allowed for that modem (
 
 - **Robust header** (`header-fsk4`): 4-FSK, 62.5 baud (768 samples = 16 ms per symbol),
   tones `1000 + 250 * GRAY[v] + hop[k mod 4]` Hz, `GRAY = (0, 1, 3, 2)`, hop =
-  (0, 62.5, 125, 187.5) Hz for symbol k, 2 bits per symbol MSB first, continuous phase,
-  1 ms fades. 40 bytes = 160 symbols = **2.56 s**. Band 1000-1937.5 Hz.
+  (0, 62.5, 125, 187.5) Hz for symbol k, 2 bits per symbol MSB first, continuous phase
+  (inclusive running sum, 4), 1 ms (48-sample) fades at the start and end of the header. 40 bytes = 160 symbols = **2.56 s**. Band 1000-1937.5 Hz.
 - **Fast header**: the 40 bytes as one block of the OFDM modem `narrow-bpsk` (6.3),
   scrambler included: 5 symbols = **0.24 s**, band 400-2600 Hz.
 - **Which**: `pipeline.uses_fast_header(modem)` (normative, the receiver checks it): the
@@ -197,9 +231,9 @@ offset (clock drift tracking).
 ### 6.2 4-FSK (`fsk4`, id 0)
 
 250 baud (192 samples), 2 bits per symbol MSB first, tones `1000 + 250 * GRAY[v]` Hz,
-continuous phase sine, no hopping. All blocks of a segment are modulated as ONE
-continuous-phase signal (no phase jumps between blocks) with 1 ms fades at its start
-and end. 500 bit/s raw.
+continuous phase sine (inclusive running sum, 4), no hopping. All blocks of a segment are
+modulated as ONE continuous-phase signal (no phase jumps between blocks) with 1 ms
+(48-sample) fades at its start and end. 500 bit/s raw.
 
 ### 6.3 OFDM
 
@@ -215,9 +249,14 @@ and end. 500 bit/s raw.
 \* backoff and the receiver settings (time / frequency smoothing, per-symbol timing)
 are receiver behaviour; band, fft, prefix and the notch are normative.
 
+**Notch**: every profile has the Doppler pilot's notch 6925-7075 Hz; it removes carriers
+only where the band contains it (air; a custom band of narrow / room reaching 7 kHz).
+Such a modem also sends the 7 kHz pilot (14). ultra's baseband never reaches it.
+
 **Carriers**: bins `ceil(lo / spacing) .. floor(hi / spacing)`, minus bins whose
 frequency lies inside the notch (inclusive), then truncated (from the top) to a
-multiple of 4. The carrier INDEX j = 0..n-1 counts these bins in ascending order.
+multiple of 4. The carrier INDEX j = 0..n-1 counts these bins in ascending order
+(j < 4096: the pilot key below has 12 bits for it).
 
 **Symbol**: an inverse real FFT of length fft with the carrier values on their bins
 (all other bins 0), then the last `cp` samples copied in front (cyclic prefix).
@@ -297,18 +336,27 @@ fixed by the FEC:
 
 ### 7.2 LDPC (`ldpc.py`)
 
-Normative construction of the parity-check matrix H (M = 2040 - K checks, column
-weight 3): variables v = 0..2039 in order each get 3 distinct checks; each is chosen
-among the checks of currently lowest degree; for the 2nd and 3rd check of v, checks
-that already share a variable with v's chosen checks are avoided when possible (no
-4-cycles); ties broken by the smallest `fmix32((v << 16) | (c << 2) | e)` (e = edge
-number 0..2 of v). Locked by a checksum per code (`tests/test_ldpc.py`).
+Normative construction of the parity-check matrix H (M = 2040 - K checks c = 0..M-1,
+column weight 3). Variables v = 0, 1, ..., 2039 in this order each get 3 distinct checks,
+edge e = 0, 1, 2 one after another. For edge e of v:
+1. candidates = the checks not yet chosen for v;
+2. for e >= 1: remove from the candidates every check that shares a variable with one of
+   v's checks chosen so far (a variable u < v that is already in that check and in the
+   candidate: this would close a 4-cycle), **unless that would remove all of them**;
+3. among the remaining candidates keep those with the lowest current degree (number of
+   variables already connected);
+4. among those take the one with the smallest `fmix32((v << 16) | (c << 2) | e)`.
+The order of steps 2 and 3 matters: the other order gives a different H for the rate-7/8
+code. Variable v is added to its 3 checks after all three are chosen. Locked by a checksum
+per code (`tests/test_ldpc.py`) and an independent implementation (`tests/test_spec.py`).
 
-Systematic encoding by Gaussian elimination of H (once per code): message bits (MSB
-first from the packet bytes) go into the non-pivot ("info") positions, parity bits
-into the pivot positions; if H is rank-deficient, extra free positions are 0. The
-2040 codeword bits are packed MSB first into 255 bytes. A port must reproduce the
-same elimination order (see 18).
+Systematic encoding: a column of H is a **pivot** if it is not a sum (GF(2)) of the
+columns before it. All three codes' H have full rank M (checked), so there are exactly M
+pivots and K non-pivot columns. Message bit i (MSB first from the packet bytes) goes to
+the i-th non-pivot column in ascending order; the parity bits on the pivots are then
+determined: the codeword is the unique x with H x = 0 (any solver gives the same x; the
+reference uses Gauss-Jordan elimination). The 2040 codeword bits are packed MSB first into
+255 bytes.
 
 Receiver behaviour: normalized min-sum (factor 0.75), up to 50 iterations, early
 stop when all checks hold; only codewords not yet decoded iterate.
@@ -370,11 +418,13 @@ The header's layout fields say how objects form the picture:
 | 2 preview | object 0 = a preview (ceil(w/4) x ceil(h/4)), objects 1 .. cols*rows = tiles |
 | 3 file | objects 0 .. width-1 = pieces of a wrapped file (11); height 0 |
 
-Tile borders: x edges `round(i * width / cols)`, y edges `round(j * height / rows)`.
+Tile borders (normative, integer arithmetic): x edge i = `(2 i width + cols) // (2 cols)`,
+y edge j = `(2 j height + rows) // (2 rows)` (i * width / cols rounded half up).
 Every picture object is a complete WebP file (lossy, any quality / size: transmitter
 policy; "greyscale" is a WebP of a grey picture). Transmitter policy: send order =
-preview, then tiles from the centre outwards (`Layout.send_order`), each object's
-packets together (`ProtocolParams.sequential`).
+preview, then tiles from the centre outwards (`Layout.send_order`), strips (a 1 x N grid,
+`image_codec` mode "strips", ~64 rows each) from the top down, each object's packets
+together (`ProtocolParams.sequential`).
 
 Receiver behaviour: shows the preview scaled up, every complete tile on top, and for
 an incomplete object the top rows its received source symbols give (a WebP prefix
@@ -403,21 +453,24 @@ voice = Opus 6 kbit/s, 16 kHz mono in Ogg (`voice.py`), name `voice_<time>.opus`
 
 ### 11.2 Signed (`signing.py`), legal on amateur bands
 
-`0x82 | N (1..16) | callsign (ASCII A-Z 0-9 / -) | Ed25519 public key (32) | wrapped
-file | Ed25519 signature (64) over every byte before it`. Overhead 98 + N.
+Signed v2: `0x83 | time (4, unsigned, seconds since 1970-01-01 UTC, the sender's clock) |
+N (1..16) | callsign (ASCII A-Z 0-9 / -) | Ed25519 public key (32) | wrapped file |
+Ed25519 signature (64) over every byte before it`. Overhead 102 + N. The time is inside
+the signature, so a replayed message shows its true (old) signing time; the receiver
+shows it with the signature (v1, magic 0x82, had no time: replays looked new).
 
 ### 11.3 Sealed (`crypto.py`), NOT allowed on amateur bands
 
 `0x81 | kdf = 1 (Argon2id, libsodium crypto_pwhash v1.3) | ops | mem_log2 | salt (16)
 | nonce (24) | XChaCha20-Poly1305 ciphertext + tag (16)`, AAD = bytes 0..43, key =
 Argon2id(NFC-normalized UTF-8 passphrase, salt, ops, 2^mem_log2 bytes), 32 bytes.
-Transmitter default ops 3, mem_log2 26 (64 MiB); receiver refuses ops > 16 or mem_log2
-> 28. Overhead 60.
+Transmitter default ops 3, mem_log2 26 (64 MiB); receiver refuses ops outside 1..16 or
+mem_log2 outside 13..28. Overhead 60.
 
 ### 11.4 Order and recognition
 
 Plain: wrapped. Signed: sign(wrapped). Encrypted: seal(wrapped). Both: seal(sign(wrapped)).
-The first byte of the reassembled objects tells: 0x01 wrapped, 0x81 sealed, 0x82 signed.
+The first byte of the reassembled objects tells: 0x01 wrapped, 0x81 sealed, 0x83 signed.
 A signed or sealed picture is sent as ONE WebP in a wrapped file with bit 3 (layout 3),
 never as tiles (so a sealed picture looks like any file).
 
@@ -447,9 +500,17 @@ No packets, no FEC: the picture's values ride on the air profile's OFDM carriers
   channel k serves strip `k mod 4`, sending in slot j the group
   `strip_start + j * 3 + k // 4`. Each channel's values fill its data cells symbol by
   symbol, carrier by carrier, 2 reals per cell (I, Q). Pilots as 6.3.
-- **Training**: every 16th body symbol (s mod 16 == 0) carries known QPSK on all data
-  cells (see 18: generator not portable yet).
-- Body in blocks of ~48 symbols (`_blocks`), PAPR target 14 dB, pilot (14) added.
+- **Training**: every 16th body symbol (s mod 16 == 0, s counted from the body start)
+  carries known QPSK on all its data cells: data cell c (0-based among the symbol's data
+  cells, carriers ascending) gets `((1 - 2 b0) + i (1 - 2 b1)) / sqrt2`, b0 / b1 = bit 0 /
+  bit 1 of `fmix32(0xE4E4E4E4 xor ((s << 12) | c))`.
+- **Blocks** (each modulated as 6.3: pilots and their values restart at its first
+  symbol): `q, r = divmod(n_sym, 48)`; blocks of 48 symbols, and the remainder r is its own
+  last block if r >= 24, else added to the last block (q = 0: one block of r). Every
+  block starts at a multiple of 48, so the pilot pattern is the body-wide one and the
+  placement above sees the carriers it describes. PAPR target 14 dB, pilot (14) added.
+- **Size**: width x height <= 2^22 (and 16.3); n_sym must equal the value the receiver
+  computes from (width, height, grey, keep).
 
 Receiver behaviour: LLSE per coefficient with noise per carrier from the training
 symbols; a channel below 0 dB SNR is dropped and its groups are interpolated from the
@@ -471,19 +532,20 @@ pilot's time warp removed (14), then the normal receiver.
 
 ## 14. Doppler pilot (`doppler.py`)
 
-A plain tone through the whole signal (lead and tail included), amplitude 0.12 before
-`AMPLITUDE` (~-11 dB of the OFDM power), 20 ms raised-cosine fades at both ends:
+A plain tone through the whole signal (lead and tail included): `0.12 cos(2 pi P n /
+48000)`, n counted from the first sample of the transmission, before `AMPLITUDE` (~-11 dB of
+the OFDM power), with fades (4) of r = min(960, n_total // 2) samples at both ends:
 
-- air profile (every air-* modem and air-scan-analog, when the band contains it):
-  **7000 Hz**, in the profile's notch 6925-7075 Hz;
+- every OFDM modem whose band contains 7000 Hz (every air-* modem, air-scan-analog, a
+  custom band of narrow / room reaching it): **7000 Hz**, in the notch 6925-7075 Hz (6.3);
 - ultra: **17 200 Hz** (on air, below the band).
 
 Receiver behaviour: follows the pilot's phase -> path delay D(t) (two-stage filter,
 consistency gate: steady envelope + consistent phase steps for 100 ms, smoothing
-+-40 ms), then reads the audio at t = s + D(s) (windowed sinc; ultra: in the baseband
-plus the rotation 2 pi 17 kHz D). Without a pilot the audio passes unchanged. The
++-40 ms), then reads the audio at t = s + D(s) (32-tap windowed sinc; ultra: cubic
+Lagrange interpolation of the complex baseband, plus the rotation 2 pi 17 kHz D). Without a pilot the audio passes unchanged. The
 audible receiver always runs through it, so transmissions without a pilot must not
-contain a steady tone near 7 kHz for 100 ms (none of the modems does; 18).
+contain a steady tone near 7 kHz for 100 ms (no carrier can sit there: 6.3).
 
 ## 15. Receiver behaviour (reference)
 
@@ -502,8 +564,13 @@ Not normative, but what the reference receiver relies on:
    quality < 0.4). Clock drift from the preambles' spacing or a search
    (+-15..105 ppm) when the first blocks fail; frequency residual checked on the first
    OFDM block of a segment. A second pass with the channel estimate of good blocks.
+   Timing is learned only from blocks where at least half the codewords decoded (a block
+   half inside a dropout must not bias it). A postamble (3.5) is turned into the position
+   of the segment it describes (a real preamble of that segment wins).
 4. Packets with a good CRC go to the object's fountain decoder; `RxMemory` keeps
-   unfinished pictures by image_id across transmissions.
+   unfinished pictures by image_id across transmissions, and the soft bits of failed LDPC
+   codewords may be kept by (image_id, round, settings, block, codeword) so an identical
+   repeat that fails again is decoded from the sum (Chase combining: planned, native core).
 5. Streaming (`stream.py`): the same, block by block as the audio arrives, two bands
    (audible, ultra) in parallel; a final batch pass over the kept audio when a
    transmission ends incomplete.
@@ -528,42 +595,64 @@ FEC_IDS: 0 rs, 1 ldpc, 2 ldpc23, 3 ldpc12 (append only).
 - A change to anything normative bumps the version of its layer (header, packet,
   wrapped, sealed, signed) or, for a modem, needs a NEW modem id.
 - Exception while not frozen (author's decision, 2026-11-26): changes may break old
-  recordings (the air notch did); the reference receiver reads header v6 only.
+  recordings (the air notch did); the reference receiver reads header v7 only.
 - The header's 2 reserved bytes are for a field old receivers may ignore.
 - Every change to a normative part must update this document, its test vector, and
   DECISIONS.md.
+- A header whose RS and CRC are fine but whose version is HIGHER than the receiver's is
+  reported as "sent with a newer protocol version: update the program" (not as garbage).
+  The same for a wrapped file of a higher version.
+
+### 16.3 Limits (normative for receivers and transmitters)
+
+Every number read from the air is bounded before anything is allocated from it. A
+receiver treats a value outside these limits as garbage (header, packet) or as a file it
+cannot open; a transmitter refuses to send it.
+
+| what | limit | where |
+|---|---|---|
+| picture (layout 1, 2; analog) width, height | 1 .. 8192 each, width x height <= 2^25 | header |
+| file (layout 3) | 1 .. 255 objects, height 0 | header |
+| source symbols K of one object | <= 8192 (files: objects of <= 2048) | packet (obj_len) |
+| file content after decompression | <= 100 000 000 bytes | wrapped file |
+| analog n_sym | exactly the value 12 computes from (width, height, grey, keep), <= 65535 | meta frame |
+| sealed KDF | ops 1..16, mem_log2 13..28 | sealed blob |
+| callsign | 1..16 bytes | signed blob |
+
+Receivers raise one kind of error for a file they cannot open (damaged, hostile, newer
+format), besides the passphrase errors.
 
 ## 17. Test vectors
 
-Present (computed by running code, checked by an independent re-implementation where
-noted): preamble and fast preamble (`test_channel.py`), header hopping
-(`test_segments.py::test_header_hopping_test_vector`), fountain coefficients
-(`test_fountain.py`), LDPC code checksums (`test_ldpc.py`), sealed blob
-(`test_crypto.py`, checked with an independent libsodium binding), signed blob
-(`test_signing.py`, checked with `cryptography`'s Ed25519).
-
-**Missing** (needed before a port, see CORE.md): packet bytes; header encode
-(24 + 16 bytes); RS codeword; LDPC codeword for a given message; interleaved block;
-OFDM block samples for each modulation (scrambler, pilots, mapping, prefix; without
-PAPR reduction); fsk4 block; wrapped file; analog meta frame and body grid; ultra
-shift-up of a known baseband; pilot tone.
+All computed by running the reference code, never typed in:
+- `tests/vectors.json` (made by `tests/make_vectors.py`, checked by `tests/test_vectors.py`):
+  packet, header (with postamble flag and round), RS codeword, the three LDPC codewords,
+  interleaved block, a fountain repair symbol, OFDM blocks (narrow BPSK / QPSK / 16QAM,
+  room QPSK, air 16QAM / 1024QAM, ultra QPSK; no PAPR reduction), fsk4 block, robust header
+  signal, both preambles, wrapped file, analog meta frame, analog training values, analog
+  block split, ultra shift-up of a known baseband, air pilot tone. Bytes as SHA-256 + the
+  first bytes; signals as SHA-256 of round(x * 2^24) (int32) + the first samples.
+- An independent implementation from this document's text: `tests/test_spec.py` (LDPC H
+  and encoder, fountain, packet, header with own CRC-16 and RS, OFDM blocks, preambles).
+- sealed blob (`test_crypto.py`, checked with an independent libsodium binding), signed v2
+  blob (`test_signing.py`, layout and signature checked directly with libsodium), header
+  hopping (`test_segments.py`).
 
 ## 18. Known issues of the specification (fix before freezing)
 
-1. **Analog training symbols use numpy's PCG64 generator** (`np.random.default_rng(0xE4)`).
-   A port cannot reproduce it simply. Replace with an fmix32-defined sequence (a format
-   change of air-scan-analog).
-2. **LDPC encoder depends on a Gaussian elimination order** that is only defined by the
-   code; specify the pivot order (or ship the info-position list per code as data).
+1. ~~Analog training symbols from numpy's PCG64~~ resolved 2026-11-26: fmix32 (12).
+2. ~~LDPC encoder depends on a Gaussian elimination order~~ resolved 2026-11-26: the
+   encoder is defined by H alone (7.2, REVIEW 2.2).
 3. **PAPR reduction, AMPLITUDE, lead / tail, the hard clip** are transmitter policy;
    say so in the code too (some look normative).
 4. **WebP** is libwebp's format; the receiver needs a WebP decoder (Android: the
-   platform's; PC: Pillow). A future AVIF / JPEG XL codec needs a new codec id.
-5. **The air pilot vs custom bands**: a custom band of another profile (narrow / room)
-   that contains 7 kHz could put a data carrier there; a 100 ms steady carrier would
-   switch the dewarper on. Not seen in tests; forbid 6900-7100 Hz in custom bands or
-   make the gate check the pilot's level against the header's modem.
-6. **Timing after a dropout**: the reference receiver updates its timing from any block
-   that decoded one codeword; a block half inside a dropout can bias it (rare in tests).
-7. **Late join of a short transmission**: a transmission shorter than one segment has
-   one preamble; a receiver that starts after it gets nothing (no per-block marker).
+   platform's; PC: Pillow). A future codec needs a new codec id (JPEG XL preferred over
+   AVIF: a prefix of a progressive JPEG XL file is the whole picture at lower quality,
+   REVIEW 5).
+5. ~~The air pilot vs custom bands~~ resolved 2026-11-26: the 7 kHz notch belongs to every
+   profile (6.3).
+6. ~~Timing after a dropout~~ resolved 2026-11-26 (receiver): timing is learned only
+   from blocks where at least half the codewords decoded.
+7. ~~Late join of a short transmission~~ resolved 2026-11-26: the postamble (3.5).
+8. **Round-half-even** in the reference: on-air values use integer formulas since
+   2026-11-26 (3.2, 10, 12); a new `round()` on an on-air value is a bug.

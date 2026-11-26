@@ -426,9 +426,11 @@ class TxTab(QWidget):
         self._settings_changed()
 
     def _mode_changed(self) -> None:
-        """Default grid per mode, as encode.py: tiles 2x2, hybrid 1x1 (preview + picture)."""
-        n = 2 if self.mode.currentText() == "tiles" else 1
-        for w in (self.cols, self.rows):
+        """Default grid per mode, as encode.py: tiles 2x2, hybrid 1x1 (preview + picture),
+        strips 1 x 4 (top down)."""
+        mode = self.mode.currentText()
+        cols, rows = {"tiles": (2, 2), "strips": (1, 4)}.get(mode, (1, 1))
+        for w, n in ((self.cols, cols), (self.rows, rows)):
             w.blockSignals(True)      # one rebuild for the whole change, not three
             w.setValue(n)
             w.blockSignals(False)

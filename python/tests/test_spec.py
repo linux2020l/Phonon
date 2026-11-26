@@ -1,0 +1,293 @@
+"""An INDEPENDENT implementation of the normative parts, written from the text of
+docs/PROTOCOL.md (not from the code), compared with the reference library.
+
+This is what DECISIONS.md G asks for: a test vector checked by a second implementation.
+If one of these fails after a change, either the change broke the format or PROTOCOL.md
+no longer describes it: fix one of them, never this file to match the code blindly.
+(REVIEW-2026-11-26: the first run found PROTOCOL 7.2's construction order ambiguous and
+the phase origin of the preamble undocumented.)
+
+Nothing below imports the reference for the computation itself."""
+import math
+import random
+import struct
+import zlib
+
+import numpy as np
+import pytest
+
+from imgsound import fountain, header, ldpc, modem_ofdm, packets, sync
+from imgsound.image_codec import Layout
+
+M32 = 0xFFFFFFFF
+
+
+def fmix32(h):                                   # PROTOCOL 1
+    h &= M32
+    h ^= h >> 16
+    h = (h * 0x85EBCA6B) & M32
+    h ^= h >> 13
+    h = (h * 0xC2B2AE35) & M32
+    h ^= h >> 16
+    return h
+
+
+def crc16(data):                                 # PROTOCOL 1: CRC-16/CCITT-FALSE
+    crc = 0xFFFF
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+    return crc
+
+
+_EXP, _LOG = [0] * 512, [0] * 256
+_x = 1
+for _i in range(255):                            # GF(2^8), primitive polynomial 0x11D
+    _EXP[_i], _LOG[_x] = _x, _i
+    _x <<= 1
+    if _x & 0x100:
+        _x ^= 0x11D
+for _i in range(255, 512):
+    _EXP[_i] = _EXP[_i - 255]
+
+
+def _gmul(a, b):
+    return 0 if a == 0 or b == 0 else _EXP[_LOG[a] + _LOG[b]]
+
+
+def rs_parity(msg, nsym):
+    """Systematic RS, generator prod (x - alpha^i), i = 0..nsym-1 (alpha 2, fcr 0)."""
+    g = [1]                                      # highest degree first
+    for i in range(nsym):
+        g = [a ^ _gmul(b, _EXP[i]) for a, b in zip(g + [0], [0] + g)]
+    rem = list(msg) + [0] * nsym
+    for i in range(len(msg)):
+        if rem[i]:
+            c = rem[i]
+            for j in range(1, len(g)):
+                rem[i + j] ^= _gmul(g[j], c)
+    return bytes(rem[len(msg):])
+
+
+def test_crc16_check_value():
+    assert crc16(b"123456789") == 0x29B1
+
+
+# --- 7.2 LDPC -------------------------------------------------------------------------
+
+def build_h(k, n=2040):
+    m = n - k
+    deg = [0] * m
+    cvars = [set() for _ in range(m)]
+    vchecks = []
+    for v in range(n):
+        chosen = []
+        for e in range(3):
+            near = set()
+            for c in chosen:
+                for u in cvars[c]:
+                    near.update(vchecks[u])
+            cand = [c for c in range(m) if c not in chosen]
+            cand = [c for c in cand if c not in near] or cand        # step 2
+            low = min(deg[c] for c in cand)                          # step 3
+            cand = [c for c in cand if deg[c] == low]
+            best = min(cand, key=lambda c: fmix32((v << 16) | (c << 2) | e))  # step 4
+            chosen.append(best)
+            deg[best] += 1
+        for c in chosen:
+            cvars[c].add(v)
+        vchecks.append(chosen)
+    return {(c, v) for v in range(n) for c in vchecks[v]}
+
+
+@pytest.mark.parametrize("name", list(ldpc.CODES))
+def test_ldpc_from_spec(name):
+    k = ldpc.CODES[name]
+    n = ldpc.N
+    edges = build_h(k)
+    chk, var = ldpc.parity_check_edges(k)
+    assert edges == set(zip(chk.tolist(), var.tolist()))
+    # Encoder: pivot = a column not in the span of the columns before it.
+    cols = [0] * n
+    for c, v in edges:
+        cols[v] |= 1 << c
+    basis, pivots = {}, []
+    for c in range(n):
+        v, combo = cols[c], 0
+        while v and (v.bit_length() - 1) in basis:
+            bv, bc = basis[v.bit_length() - 1]
+            v ^= bv
+            combo ^= bc
+        if v:
+            basis[v.bit_length() - 1] = (v, combo ^ (1 << c))
+            pivots.append(c)
+    assert len(pivots) == n - k                  # full rank
+    piv = set(pivots)
+    info = [c for c in range(n) if c not in piv]
+    rng = random.Random(1)
+    for _ in range(5):
+        msg = bytes(rng.randrange(256) for _ in range(k // 8))
+        x = [0] * n
+        for i, pos in enumerate(info):
+            x[pos] = (msg[i // 8] >> (7 - i % 8)) & 1
+        s = 0
+        for c in range(n):
+            if x[c]:
+                s ^= cols[c]
+        combo = 0
+        while s:
+            bv, bc = basis[s.bit_length() - 1]
+            s ^= bv
+            combo ^= bc
+        for c in pivots:
+            x[c] = (combo >> c) & 1
+        mine = bytes(sum(x[8 * i + j] << (7 - j) for j in range(8)) for i in range(n // 8))
+        assert mine == ldpc.encode(msg, k)
+
+
+# --- 9 fountain, 8 packet, 5.1 header -----------------------------------------------------
+
+def test_fountain_from_spec():
+    rng = random.Random(2)
+    for _ in range(200):
+        image_id, k, esi = rng.randrange(65536), rng.randrange(1, 300), rng.randrange(65536)
+        if esi < k:
+            mine = [i == esi for i in range(k)]
+        else:
+            key = (image_id << 16) | esi
+            mine = []
+            for w in range(math.ceil(k / 32)):
+                word = fmix32((key + (w + 1) * 0x9E3779B9) & M32)
+                mine += [bool((word >> j) & 1) for j in range(min(32, k - 32 * w))]
+            if not any(mine):
+                mine[esi % k] = True
+        assert mine == fountain.coefficients(image_id, esi, k).tolist()
+
+
+def test_packet_from_spec():
+    rng = random.Random(3)
+    for _ in range(30):
+        codec, iid, obj = rng.randrange(1, 3), rng.randrange(65536), rng.randrange(256)
+        olen, esi = rng.randrange(1 << 24), rng.randrange(65536)
+        data = bytes(rng.randrange(256) for _ in range(113))
+        body = (bytes([4, codec]) + iid.to_bytes(2, "big") + bytes([obj])
+                + olen.to_bytes(3, "big") + esi.to_bytes(2, "big") + data)
+        assert (body + zlib.crc32(body).to_bytes(4, "big")
+                == packets.build_packet(codec, iid, obj, olen, esi, data))
+
+
+def test_header_from_spec():
+    rng = random.Random(4)
+    names = [n for n in header.MODEM_IDS if n]
+    for _ in range(30):
+        modem = rng.choice(names)
+        lay = Layout(1, rng.randrange(1, 4097), rng.randrange(1, 4097),
+                     rng.randrange(1, 16), rng.randrange(1, 16))
+        h = header.Header(modem, rng.choice(header.FEC_IDS), rng.randrange(129),
+                          rng.randrange(1, 256), rng.randrange(256), rng.randrange(65536),
+                          rng.randrange(65536), lay, rng.randrange(65536))
+        fields = struct.pack(">BBBBBBHHBHHBBBHH", header.VERSION, header.MODEM_IDS.index(modem),
+                             header.FEC_IDS.index(h.fec), h.rs_parity, h.depth, h.n_blocks,
+                             h.first_block, h.image_id, lay.mode, lay.width, lay.height,
+                             (lay.cols << 4) | lay.rows, 0, 0, h.total_blocks,
+                             header.encode(h)[20] << 8 | header.encode(h)[21])
+        payload = fields + struct.pack(">H", crc16(fields))
+        assert payload + rs_parity(payload, 16) == header.encode(h)
+
+
+# --- 6.3 OFDM ---------------------------------------------------------------------------------
+
+PROF = {"narrow": (400, 2600, 1920, 384, None), "room": (800, 6000, 3840, 2160, None),
+        "air": (300, 20000, 3840, 960, (6925, 7075)), "ultra": (400, 3400, 1920, 768, None)}
+BPC = {"bpsk": 1, "qpsk": 2, "16qam": 4, "64qam": 6, "256qam": 8, "1024qam": 10, "4096qam": 12}
+SCALE = {"qpsk": 2, "16qam": 10, "64qam": 42, "256qam": 170, "1024qam": 682, "4096qam": 2730}
+
+
+def _carriers(lo, hi, fft, notch):
+    sp = 48000 / fft
+    bins = [b for b in range(math.ceil(lo / sp), math.floor(hi / sp) + 1)
+            if notch is None or not (notch[0] <= b * sp <= notch[1])]
+    return bins[: len(bins) // 4 * 4]
+
+
+def _pam(bits):
+    big = 1 << len(bits)
+    v = int("".join(map(str, bits)), 2)
+    i = next(i for i in range(big) if i ^ (i >> 1) == v)    # level i carries i ^ (i >> 1)
+    return -(big - 1) + 2 * i
+
+
+def ofdm_block(profile, mod, data):
+    lo, hi, fft, cp, notch = PROF[profile]
+    car = _carriers(lo, hi, fft, notch)
+    n, bpc = len(car), BPC[mod]
+    bps = (n - n // 4) * bpc
+    nsym = math.ceil(len(data) * 8 / bps)
+    padded = data + bytes(math.ceil(nsym * bps / 8) - len(data))
+    scr = bytes(b ^ (fmix32(i + 0xA5A5) & 0xFF) for i, b in enumerate(padded))
+    bits = [(scr[i // 8] >> (7 - i % 8)) & 1 for i in range(nsym * bps)]
+    out, pos = [], 0
+    for s in range(nsym):
+        X = np.zeros(fft // 2 + 1, complex)
+        for j, b in enumerate(car):
+            if (j + s) % 4 == 0:
+                X[b] = 1 - 2 * (fmix32((s << 12) | j) & 1)
+                continue
+            cell = bits[pos: pos + bpc]
+            pos += bpc
+            if mod == "bpsk":
+                X[b] = 1 - 2 * cell[0]
+            elif mod == "qpsk":                                  # bit 0 -> +1
+                X[b] = complex(1 - 2 * cell[0], 1 - 2 * cell[1]) / math.sqrt(2)
+            else:
+                X[b] = complex(_pam(cell[: bpc // 2]), _pam(cell[bpc // 2:])) / math.sqrt(SCALE[mod])
+        # x[n] = (2/N) Re sum X_k exp(+j 2 pi k n / N) (numpy irfft), nominal RMS 0.3
+        body = np.fft.irfft(X, fft) * 0.3 * fft / math.sqrt(2 * n)
+        out.append(np.concatenate([body[-cp:], body]))
+    return np.clip(np.concatenate(out), -1, 1)
+
+
+@pytest.mark.parametrize("profile,mod", [
+    ("narrow", "bpsk"), ("narrow", "qpsk"), ("narrow", "16qam"), ("room", "qpsk"),
+    ("room", "64qam"), ("air", "bpsk"), ("air", "16qam"), ("air", "1024qam"),
+    ("air", "4096qam"), ("ultra", "qpsk"), ("ultra", "256qam")])
+def test_ofdm_block_from_spec(profile, mod):
+    rng = random.Random(5)
+    data = bytes(rng.randrange(256) for _ in range(255 * 3))
+    m = modem_ofdm.OfdmModem(modem_ofdm.PROFILES[profile], mod, None)   # no PAPR reduction
+    ref = m.modulate_block(data)
+    mine = ofdm_block(profile, mod, data)
+    assert len(mine) == len(ref)
+    assert np.max(np.abs(mine - ref)) < 1e-9
+
+
+def test_explicit_dft_sign():
+    """The inverse transform's sign: exp(+j ...) (a conjugated one flips every Q bit)."""
+    X = np.zeros(961, complex)
+    X[[20, 50]] = [1 + 2j, -0.5j]
+    n = np.arange(1920)
+    explicit = 2 / 1920 * np.real(np.exp(2j * np.pi * np.outer(n, np.arange(961)) / 1920) @ X)
+    assert np.max(np.abs(explicit - np.fft.irfft(X, 1920))) < 1e-12
+
+
+# --- 4 preamble ---------------------------------------------------------------------------------
+
+def _fade(x, r):
+    w = 0.5 - 0.5 * np.cos(np.pi * np.arange(r) / r)
+    x[:r] *= w
+    x[-r:] *= w[::-1]
+    return x
+
+
+@pytest.mark.parametrize("fast", [False, True])
+def test_preamble_from_spec(fast):
+    tones = np.repeat([(775, 1010, 1245, 1425, 1595, 1745, 1960)[c]
+                       for c in (3, 1, 4, 0, 6, 5, 2)], 2400).astype(float)
+    costas = _fade(np.sin(2 * np.pi * np.cumsum(tones) / 48000), 240)   # inclusive sum
+    f0, f1 = (2000.0, 800.0) if fast else (800.0, 2000.0)
+    t = np.arange(1440) / 48000
+    blip = _fade(np.sin(2 * np.pi * (f0 * t + 0.5 * (f1 - f0) / 0.03 * t ** 2)), 96)
+    mine = np.concatenate([costas, np.zeros(480), blip])
+    ref = sync.make_preamble(48000, fast)
+    assert len(mine) == len(ref) and np.max(np.abs(mine - ref)) < 1e-9

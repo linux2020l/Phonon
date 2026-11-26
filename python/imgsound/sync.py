@@ -225,8 +225,8 @@ def _refine(samples: np.ndarray, sample_rate: int, t0: float,
     reach = int(0.010 * sample_rate)
     lo = max(int(round(t0)) - reach, 0)
     hi = min(int(round(t0)) + reach, len(samples) - n)
-    if hi <= lo:
-        return int(round(t0)), float(df0)
+    if hi <= lo:                       # (not reached: the coarse search needs the whole pattern)
+        return int(round(t0)), float(df0), None
     seg = samples[lo: hi + n]
     lag = np.arange(lo, hi + 1)
     # Mild preference for the coarse estimate (side lobes reach 0.54 of the peak).

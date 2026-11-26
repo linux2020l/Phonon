@@ -247,7 +247,7 @@ def _signature_json(sig) -> dict | None:
     if sig is None:
         return None
     status, text = signing.describe(sig)
-    return {"status": status, "text": text, "callsign": sig.callsign,
+    return {"status": status, "text": text, "callsign": sig.callsign, "time": sig.when,
             "line": f"{sig.callsign} {signing.key_text(sig.public_key)}"}
 
 
@@ -496,6 +496,9 @@ class Receiver:
                 return json.dumps({"complete": False, "locked": True, "sealed": True,
                                    "wrong": isinstance(e, crypto.WrongPassphrase),
                                    "parts": len(self.objects), "n": self.layout.n_objects})
+            except filedata.BadFile as e:      # damaged, hostile or a newer format
+                return json.dumps({"complete": False, "bad": str(e), "sealed": sealed,
+                                   "parts": len(self.objects), "n": self.layout.n_objects})
             if f is not None:
                 self.file = f
                 self.saved = str(filedata.save(Path(save_dir), f))
@@ -537,7 +540,8 @@ class Receiver:
             s, h = d["sync"], d["header"]
             out = {"t": s.start / FS, "score": s.score, "df": s.freq_offset_hz,
                    "blip": {True: "fast", False: "robust", None: "?"}[s.fast_header],
-                   "header": None if h is None else
+                   "header": (f"NEWER protocol (header v{d['newer']}): update the app"
+                              if d.get("newer") else None) if h is None else
                    f"{h.modem}, {h.fec}, depth {h.depth}, {pipeline.segment_label(h)}"}
         elif kind == "layout":
             self.layout, self.objects, self.partial = d["layout"], {}, {}

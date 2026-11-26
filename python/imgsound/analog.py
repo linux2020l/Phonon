@@ -76,7 +76,8 @@ MIN_CHANNEL_SNR_DB = 0.0  # a channel below this is not used: its rows come from
 DEFAULT_QUALITY = 100     # % of each segment's coefficients sent
 _META = struct.Struct(">BHB18B")
 _FRAME_BYTES = header.PAYLOAD_SIZE - 2        # 22
-_SEED_TRAIN = 0xE4
+_TRAIN_KEY = 0xE4E4E4E4    # training values: fmix32(_TRAIN_KEY ^ ((s << 12) | c)), PROTOCOL 12
+MAX_PIXELS = 1 << 22      # analog pictures (PROTOCOL 12 / 16.3): 4.2 Mpx, ~2700 symbols
 
 
 def is_analog(modem: str) -> bool:
@@ -244,15 +245,36 @@ def _fill_groups(groups: np.ndarray, bad: np.ndarray) -> np.ndarray:
 # --- the plan both sides compute --------------------------------------------------------
 
 def _training(n_sym: int, n_data: int):
+    """(which body symbols are training, their known QPSK values; 0 elsewhere).
+    Spec (PROTOCOL 12): data cell c of training symbol s carries ((1 - 2 b0) + i (1 - 2 b1))
+    / sqrt2, b0 / b1 = bits 0 / 1 of fmix32(0xE4E4E4E4 ^ ((s << 12) | c)). A function of
+    (s, c) alone: until 2026-11-26 numpy's PCG64 made it (not portable, and the values of
+    a symbol depended on the body's length)."""
     is_train = np.arange(n_sym) % TRAIN_EVERY == 0
-    rng = np.random.default_rng(_SEED_TRAIN)
-    known = (rng.choice([-1, 1], (n_sym, n_data)) + 1j * rng.choice([-1, 1], (n_sym, n_data))) / np.sqrt(2)
+    known = np.zeros((n_sym, n_data), complex)
+    s = np.flatnonzero(is_train).astype(np.uint64)
+    keys = (s[:, None] << np.uint64(12)) | np.arange(n_data, dtype=np.uint64)[None, :]
+    v = modem_ofdm.fmix32_np(keys ^ np.uint64(_TRAIN_KEY))
+    known[is_train] = ((1.0 - 2.0 * (v & np.uint64(1)).astype(float))
+                       + 1j * (1.0 - 2.0 * ((v >> np.uint64(1)) & np.uint64(1)).astype(float))) / np.sqrt(2)
     return is_train, known
 
 
 def _blocks(n_sym: int) -> list[int]:
-    n = max(1, round(n_sym / BLOCK_SYMBOLS))
-    return [len(b) for b in np.array_split(np.arange(n_sym), n)]
+    """Body block lengths (PROTOCOL 12): blocks of BLOCK_SYMBOLS, the remainder its own
+    block if at least half a block, else added to the last one. Every block starts at a
+    multiple of 48 (a multiple of the pilot period 4): the pilot pattern, which restarts
+    in every block, is then the body-wide one that _cells assumes. (Until 2026-11-26:
+    round() + array_split gave blocks of 42 or 50, whose pilots sat elsewhere than the
+    plan in every other block, REVIEW 2.5.)"""
+    q, r = divmod(n_sym, BLOCK_SYMBOLS)
+    if q == 0:
+        return [r]
+    if r == 0:
+        return [BLOCK_SYMBOLS] * q
+    if 2 * r >= BLOCK_SYMBOLS:
+        return [BLOCK_SYMBOLS] * q + [r]
+    return [BLOCK_SYMBOLS] * (q - 1) + [BLOCK_SYMBOLS + r]
 
 
 def _cells(m: AnalogOfdm, n_sym: int, is_train: np.ndarray):
@@ -299,7 +321,10 @@ def n_symbols(m: AnalogOfdm, need_reals: int) -> int:
         n = data_sym + int(np.ceil(data_sym / (TRAIN_EVERY - 1))) + 1
         is_train, _ = _training(n, m.n_data)
         if min(len(c) for c in _cells(m, n, is_train)) * 2 >= need_reals:
-            return min(n, 65535)
+            if n > 65535:                    # n_sym is 16 bits in the meta frame
+                raise ValueError(f"analog picture needs {n} symbols (at most 65535): "
+                                 "make it smaller or send less detail")
+            return n
         data_sym += 1
 
 
@@ -315,6 +340,8 @@ def encode(img: Image.Image, grey: bool, quality: int, modem: str):
     """-> (Meta, body grid n_sym x n_data, preview = what a receiver sees without noise)."""
     m = get_modem(modem)
     keep = keep_for(quality)
+    if img.width * img.height > MAX_PIXELS:
+        raise ValueError(f"analog picture of {img.width} x {img.height} (at most {MAX_PIXELS} pixels)")
     n_groups, n_seg, kinds = _layout(img.width, img.height, grey)
     coef = dct(_groups(img, grey).reshape(n_groups, n_seg, SEG), norm="ortho", axis=2)
     table = np.ones((3, SEG))
@@ -405,6 +432,15 @@ CLOCK_SYMBOLS = 33        # the clock search uses the first symbols (3 training 
 PROGRESS_SYMBOLS = 8      # a partial picture after at least this many new symbols
 
 
+def _expected_symbols(m, layout, meta) -> int:
+    if layout.width * layout.height > MAX_PIXELS:
+        return -1
+    try:
+        return n_symbols(m, _reals_per_channel(layout.width, layout.height, meta.grey, meta.keep))
+    except ValueError:
+        return -1
+
+
 class Receiver:
     """The analog picture after its header, decoded while the body arrives.
     step(samples), called with the recording so far (the same positions, more
@@ -437,7 +473,11 @@ class Receiver:
                 return None
             raw, timing = _meta_decode(samples, self.data_start, self.df, self.fast)
             meta = Meta.unpack(raw) if raw is not None else None
-            if meta is None or not 1 <= meta.keep <= SEG:
+            # n_sym follows from the picture size, grey and keep (PROTOCOL 12): a meta
+            # frame that disagrees is garbage (REVIEW 3: n_sym 0 crashed, 65535 asked
+            # for 2.5 GB), and the check adds 16 bits to its CRC-16.
+            if meta is None or not 1 <= meta.keep <= SEG or meta.n_sym != _expected_symbols(
+                    m, self.h.layout, meta):
                 self.lost = True
                 return None
             self.meta = meta

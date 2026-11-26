@@ -124,7 +124,8 @@ def test_preamble_found_in_wideband_noise(snr_db):
     (fsk4 + LDPC) needs -2 dB, so detection is never the bottleneck. The timing
     itself stays within 2 samples down to -8 dB."""
     from imgsound import pipeline
-    tx = pipeline.transmit(b"x" * 50)
+    # no postamble: find_data_start takes the strongest preamble, at -3 dB either one
+    tx = pipeline.transmit(b"x" * 50, params=pipeline.ProtocolParams(postamble=False))
     rx = channel.add_noise(tx, snr_db, FS, np.random.default_rng(4))
     data_start, s = pipeline.find_data_start(rx)
     assert abs(s.start - int(pipeline.LEAD_SILENCE_S * FS)) <= 5

@@ -126,6 +126,9 @@ def open_file(r, passphrase):
             pass
         except crypto.WrongPassphrase:
             print("Wrong passphrase (or the data was changed).")
+        except filedata.BadFile as e:
+            print(f"Received, but it cannot be opened: {e}")
+            return "bad"
         if not may_ask:
             return "locked"
         import getpass
@@ -141,6 +144,9 @@ def save_file(r, out: Path, passphrase: str | None = None) -> int:
     if f == "locked":
         print("RESULT:   ENCRYPTED, not opened (wrong or no passphrase: --passphrase), "
               "nothing written")
+        return 1
+    if f == "bad":
+        print("RESULT:   NOT A FILE this program can open, nothing written")
         return 1
     if f is None:
         info = filedata.peek(r.objects.get(0) or b"")

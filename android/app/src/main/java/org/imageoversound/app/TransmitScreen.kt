@@ -262,12 +262,15 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                 }
                 Text(s.pictureInfo, style = MaterialTheme.typography.bodySmall)
                 Dropdown("Mode", listOf("whole" to "whole picture", "tiles" to "tiles",
+                    "strips" to "strips (top down, like a scan)",
                     "hybrid" to "hybrid (preview + picture)"), s.mode, {
                     s.mode = it
-                    val n = if (it == "tiles") 2 else 1
-                    s.cols = n; s.rows = n
+                    s.cols = if (it == "tiles") 2 else 1
+                    s.rows = when (it) { "tiles" -> 2; "strips" -> 4; else -> 1 }
                 })
-                if (s.mode != "whole") {
+                if (s.mode == "strips") {
+                    Stepper("Strips", s.rows, 2..15, { s.rows = it })
+                } else if (s.mode != "whole") {
                     Stepper("Tiles across", s.cols, 1..8, { s.cols = it })
                     Stepper("Tiles down", s.rows, 1..8, { s.rows = it })
                 }

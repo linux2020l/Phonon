@@ -184,3 +184,20 @@ def test_progressive_partial_events_while_receiving():
     assert rows[-1] > rows[len(rows) // 2] > 0
     kinds = [k for k, _ in events]
     assert kinds.index("object") > max(i for i, k in enumerate(kinds) if k == "partial")
+
+
+def test_strips_are_sent_top_down_and_received():
+    """Strips (ROADMAP 13b): 1 x N tiles, top down; a cut-off keeps the top strips."""
+    from imgsound import image_codec, pipeline
+    from PIL import Image
+    img = Image.radial_gradient("L").convert("RGB").resize((320, 240))
+    layout, objs = image_codec.encode_layers(img, "strips")
+    assert (layout.cols, layout.rows) == (1, 4) and layout.mode == image_codec.LAYOUT_IMAGE
+    assert layout.send_order() == [0, 1, 2, 3]
+    assert [b[1] for b in layout.tile_boxes()] == [0, 60, 120, 180]
+    params = pipeline.ProtocolParams(modem="air-qpsk")
+    r = pipeline.receive(pipeline.transmit_objects(objs, layout, params=params))
+    assert r.ok and r.layout == layout
+    assert image_codec.compose(layout, r.objects).complete
+    hybrid, hobjs = image_codec.encode_layers(img, "hybrid", grid=(1, 3))
+    assert hybrid.send_order() == [0, 1, 2, 3]        # preview, then strips top down

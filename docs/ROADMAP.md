@@ -61,10 +61,19 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
     passed badly (needs ~24 dB). The air modes got the same pilot (E16, 7 kHz): no losses
     moving up to 0.63 m/s, unchanged standing still and in the measured rooms.
 13. **From LRPT (Meteor-M), agreed 2026-11-26**, in this order: (a) air Doppler pilot DONE
-    (E16); (b) strips as a picture mode besides tiles (1 x N grid, top down; ~+8-15 %
-    bytes, a cut-off transmission keeps whole strips); (c) SC-FDE experiment (radio:
-    +3-5 dB peak-limited; acoustics may lose 0-3 dB); (d) a frequent sync word: quick
-    tests first (expected gain small: audio dropouts do not shift time).
+    (E16); (b) strips DONE 2026-11-26 (mode "strips": 1 x N, top down, GUI / app / encode.py);
+    (c) SC-FDE experiment (radio: +3-5 dB peak-limited; acoustics may lose 0-3 dB); (d) a
+    frequent sync word: replaced by the postamble (DONE, DECISIONS C4).
+14. **Review 2026-11-26** ([REVIEW-2026-11-26.md](REVIEW-2026-11-26.md)): P1 DONE (spec
+    fixes, limits, newer-version message, test_spec, test vectors); P2 DONE (header v7 with
+    postamble + round, 7 kHz notch everywhere, signed v2 with time, integer formulas, analog
+    fmix32 training + aligned blocks, strips). P3: lead-in tone for VOX DONE in the library
+    (GUI / app switch next), timing fix DONE; experiments next (deeper air depth, ACE,
+    irregular LDPC, SC-FDE). Chase combining and beacon rounds with new symbols: in the
+    native core, beacons to be discussed.
+15. **Receiver structure** (author's question 2026-11-26, CORE 4.1): one shared front end
+    (preamble + header), a back end per protocol: make it an explicit strategy per profile
+    in the core; to think over.
 12. **Analog line scan live** (E15): laptop <-> phone, headset mic too; then a per-symbol
     gain correction (fast AGC: 19 vs 23 dB). Live display while receiving: DONE (4 strips grow at once).
 

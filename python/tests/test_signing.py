@@ -4,10 +4,11 @@ from nacl import signing as nsign
 
 from imgsound import crypto, filedata, packets, pipeline, signing
 
-# Computed by running signing.sign with this fixed key, 2026-11-26 (Ed25519 is
-# deterministic); a port must produce the same bytes.
+# Computed by running signing.sign (signed v2) with this fixed key and time, 2026-11-26
+# (Ed25519 is deterministic); a port must produce the same bytes.
 VECTOR_SEED = bytes(range(32))
-VECTOR_HEX = "82075552305445535403a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8496d616765204f76657220536f756e64207369676e656420766563746f729b4c0ef7076b5d1a00463264aa1ae43ab3b82cc34060058be249fb5bf03566cf6a33a280dd193208232b0c746a09822cb4057712a1a318a324e5bcb7f4bbcf00"
+VECTOR_TIME = 1764115200          # 2025-11-26 00:00 UTC
+VECTOR_HEX = "8369264300075552305445535403a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8496d616765204f76657220536f756e64207369676e656420766563746f728fc29f774a46d7346fc68e96a82cfb0decfab541a8b45502772ebc950fe653b835ec7c8d7f772d43ffd4c344ae52848fb86fc653cdcb9d328da9f88bd1d22302"
 
 
 @pytest.fixture(autouse=True)
@@ -20,16 +21,27 @@ def fixed_signer(call="UR0TEST"):
 
 
 def test_vector():
-    blob = signing.sign(b"Image Over Sound signed vector", fixed_signer())
+    blob = signing.sign(b"Image Over Sound signed vector", fixed_signer(), when=VECTOR_TIME)
     assert blob.hex() == VECTOR_HEX
     body, sig = signing.verify(bytes.fromhex(VECTOR_HEX))
     assert body == b"Image Over Sound signed vector" and sig.valid and sig.callsign == "UR0TEST"
+    assert sig.time == VECTOR_TIME and sig.when == "2025-11-26 00:00 UTC"
+    # Independently of signing.verify: the layout of PROTOCOL 11.2 and libsodium itself.
+    raw = bytes.fromhex(VECTOR_HEX)
+    assert raw[0] == 0x83 and int.from_bytes(raw[1:5], "big") == VECTOR_TIME and raw[5] == 7
+    nsign.VerifyKey(raw[13:45]).verify(raw[:-64], raw[-64:])
+
+
+def test_time_is_signed():
+    blob = bytearray(signing.sign(b"msg", fixed_signer(), when=VECTOR_TIME))
+    blob[4] ^= 1                                        # a replay claiming another time
+    assert not signing.verify(bytes(blob))[1].valid
 
 
 def test_round_trip_and_overhead():
     s = signing.Signer.new("ur0abc")
     blob = signing.sign(b"x" * 1000, s)
-    assert len(blob) == 1000 + 98 + len("UR0ABC")
+    assert len(blob) == 1000 + 102 + len("UR0ABC")
     body, sig = signing.verify(blob)
     assert body == b"x" * 1000 and sig.valid and sig.callsign == "UR0ABC"
     assert sig.public_key == s.public_key and len(sig.fingerprint) == 19

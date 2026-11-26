@@ -42,7 +42,7 @@ as a file with bit 3 (codec CODEC_FILE, layout LAYOUT_FILE like any file), so an
 eavesdropper cannot tell a picture from a text either.
 
 Signed (signing.py, Ed25519; LEGAL on amateur bands, the content stays readable):
-the wrapped bytes are put inside a signed blob (first byte 0x82, the callsign
+the wrapped bytes are put inside a signed blob (first byte 0x83, the signing time, the callsign
 and the public key in the clear, the signature at the end) before sealing / cutting
 into objects. Signed and sealed: seal(sign(wrapped)). A signed picture is sent as a
 file with bit 3, like a sealed one.
@@ -83,6 +83,17 @@ LIMITS_SLOW = (100_000, 1_000_000)
 
 class FileTooLarge(ValueError):
     pass
+
+
+class BadFile(ValueError):
+    """Received objects that this receiver cannot open as a file: damaged, hostile,
+    or a newer format. The ONLY error decode / unwrap raise besides
+    crypto.NeedPassphrase / WrongPassphrase (callers catch these three)."""
+
+
+# Receiver limit (PROTOCOL 16.3): the content after decompression. The size field
+# allows 4 GiB, and 48 kB of zlib on air inflate to 50 MB in 0.1 s (REVIEW 3).
+MAX_FILE_BYTES = 100_000_000
 
 
 @dataclass(frozen=True)
@@ -129,27 +140,38 @@ def wrap(data: bytes, name: str, text: bool = False, voice: bool = False,
 
 
 def unwrap(wrapped: bytes, passphrase: str | None = None) -> FileData:
-    """Wrapped bytes -> FileData. Raises ValueError if they are not a file;
+    """Wrapped bytes -> FileData. Raises BadFile if they are not a file it can open;
     sealed bytes: crypto.NeedPassphrase without a passphrase, crypto.WrongPassphrase."""
     sealed = crypto.is_sealed(wrapped)
-    if sealed:
-        if not passphrase:
-            raise crypto.NeedPassphrase("encrypted: a passphrase is needed")
-        wrapped = crypto.open_sealed(wrapped, passphrase)
-    signature = None
-    if signing.is_signed(wrapped):
-        wrapped, signature = signing.verify(wrapped)
+    try:
+        if sealed:
+            if not passphrase:
+                raise crypto.NeedPassphrase("encrypted: a passphrase is needed")
+            wrapped = crypto.open_sealed(wrapped, passphrase)
+        signature = None
+        if signing.is_signed(wrapped):
+            wrapped, signature = signing.verify(wrapped)
+    except (crypto.NeedPassphrase, crypto.WrongPassphrase):
+        raise
+    except ValueError as e:                      # unknown KDF, refused cost, damaged signed blob
+        raise BadFile(str(e)) from None
     if len(wrapped) < _PREFIX.size:
-        raise ValueError("too short for a file")
+        raise BadFile("too short for a file")
     version, flags, size, crc, n = _PREFIX.unpack_from(wrapped)
     if version != VERSION:
-        raise ValueError(f"file format version {version} (this receiver knows {VERSION})")
+        raise BadFile(f"file format version {version} (this program reads {VERSION}"
+                      + ("; update it)" if version > VERSION else ")"))
+    if size > MAX_FILE_BYTES:
+        raise BadFile(f"a file of {size} bytes (at most {MAX_FILE_BYTES})")
     start = _PREFIX.size + n
     name = safe_name(wrapped[_PREFIX.size:start].decode("utf-8", errors="replace"))
     body = wrapped[start:]
     if flags & FLAG_ZLIB:
         d = zlib.decompressobj()
-        body = d.decompress(body, size + 1)      # never more than announced (+1 to notice)
+        try:
+            body = d.decompress(body, size + 1)  # never more than announced (+1 to notice)
+        except zlib.error as e:
+            raise BadFile(f"damaged compressed content ({e})") from None
     return FileData(name, body, bool(flags & FLAG_TEXT),
                     len(body) == size and zlib.crc32(body) == crc, bool(flags & FLAG_VOICE),
                     bool(flags & FLAG_IMAGE), sealed, signature)
@@ -193,6 +215,8 @@ def encode(data: bytes, name: str, params, text: bool = False,
     with codec=packets.CODEC_FILE. params: pipeline.ProtocolParams (symbol size,
     and the modem for the size limit). passphrase: seal it (crypto.py; not on
     amateur bands). signer: sign it (signing.py; fine on amateur bands)."""
+    if len(data) > MAX_FILE_BYTES:
+        raise FileTooLarge(f"{len(data)} bytes; a receiver opens at most {MAX_FILE_BYTES}")
     wrapped = wrap(data, name, text, voice, image)
     if signer is not None:
         wrapped = signing.sign(wrapped, signer)

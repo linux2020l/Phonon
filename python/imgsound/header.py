@@ -27,8 +27,10 @@ Header format (big-endian), 24 bytes:
     16      1     band_lo       custom band, low edge / 100 Hz (v5); 0 = the profile's band
     17      1     band_hi       custom band, high edge / 100 Hz (v5); 0 with band_lo = 0
     18      2     total_blocks  blocks in the whole transmission, all parts (v6); 0 = unknown
-    20      2     reserved      0 when sent, ignored when received (v6): room for a
-                                field that old receivers may skip, without a new version
+    20      1     flags         bit 0: postamble = this header describes the segment that
+                                ENDS here (PROTOCOL 3.5); other bits 0, ignored (v7)
+    21      1     round         0 = the transmission itself, r = "send more" round r; an
+                                identical repeat keeps it (Chase combining, v7)
     22      2     crc16         CRC-16/CCITT-FALSE of bytes 0..21
 
 total_blocks lets the receiver show its progress and tell "the transmitter
@@ -69,7 +71,7 @@ from .modem import BAND_STEP_HZ, band_problem, get_modem, split_band, supports_b
 
 # 4: 30 s segments (pipeline.SYNC_INTERVAL_S); 5: custom band; 6: total_blocks
 # + 2 reserved bytes (both 2026-11-26). No receiver for older ones.
-VERSION = 6
+VERSION = 7          # 7 (2026-11-26): flags (postamble) and round instead of the reserved bytes
 HEADER_PARITY = 16
 
 # Fixed numbering for the header (part of the specification: never reorder).
@@ -92,7 +94,7 @@ MODEM_IDS = ["fsk4",
 # Append only: the index is on air. ldpc = rate 7/8, ldpc23 = 2/3, ldpc12 = 1/2.
 FEC_IDS = ["rs", "ldpc", "ldpc23", "ldpc12"]
 
-_FIELDS = struct.Struct(">BBBBBBHHBHHBBBHH")
+_FIELDS = struct.Struct(">BBBBBBHHBHHBBBHBB")
 _CRC = struct.Struct(">H")
 PAYLOAD_SIZE = _FIELDS.size + _CRC.size          # 24
 CODED_SIZE = PAYLOAD_SIZE + HEADER_PARITY        # 40 bytes on air
@@ -104,6 +106,25 @@ HEADER_MODEM = "header-fsk4"
 # the preamble's blip direction says which header follows (sync.py).
 FAST_HEADER_MODEM = "narrow-bpsk"
 FAST_HEADER_BAND_HZ = (400, 2600)    # = the narrow profile's band (modem_ofdm.PROFILES)
+
+
+# Receiver limits (PROTOCOL 16.3): a header that passes RS and CRC can still come from a
+# hostile or broken sender; the receiver must not allocate from it without a bound
+# (REVIEW-2026-11-26: 65535 x 65535 made the picture composer ask for 12.9 GB).
+MAX_SIDE = 8192                  # picture width / height, pixels
+MAX_PIXELS = 1 << 25             # width * height (33.5 Mpx: a 4K photo is 8.3)
+
+
+def layout_problem(mode: int, width: int, height: int) -> str:
+    """Why a layout from a header is refused ("" = fine)."""
+    if mode in (1, 2):           # a picture
+        if not (1 <= width <= MAX_SIDE and 1 <= height <= MAX_SIDE):
+            return f"picture size {width} x {height} outside 1..{MAX_SIDE}"
+        if width * height > MAX_PIXELS:
+            return f"picture of {width * height} pixels (at most {MAX_PIXELS})"
+    if mode == 3 and not (1 <= width <= 255 and height == 0):
+        return f"file of {width} objects"
+    return ""
 
 
 def _modem(fast: bool):
@@ -121,6 +142,8 @@ class Header:
     image_id: int
     layout: Layout = field(default_factory=Layout)
     total_blocks: int = 0         # blocks in the whole transmission (v6); 0 = unknown
+    postamble: bool = False       # describes the segment that ends here (v7, PROTOCOL 3.5)
+    round: int = 0                # "send more" round (v7)
 
 
 def _crc16(data: bytes) -> int:
@@ -134,12 +157,13 @@ def encode(h: Header) -> bytes:
     fields = _FIELDS.pack(VERSION, MODEM_IDS.index(base), FEC_IDS.index(h.fec),
                           h.rs_parity, h.depth, h.n_blocks, h.first_block, h.image_id,
                           lay.mode, lay.width, lay.height, (lay.cols << 4) | lay.rows, lo, hi,
-                          h.total_blocks, 0)
+                          h.total_blocks, int(h.postamble), h.round)
     payload = fields + _CRC.pack(_crc16(fields))
     return fec.encode_short(payload, HEADER_PARITY)
 
 
-def decode(coded: bytes, quality: np.ndarray | None = None) -> Header | None:
+def decode(coded: bytes, quality: np.ndarray | None = None,
+           newer: list | None = None) -> Header | None:
     """Reed-Solomon decode, check CRC and fields.
 
     Weak bytes (quality < 0.4) are tried as erasures first, then only the
@@ -147,20 +171,24 @@ def decode(coded: bytes, quality: np.ndarray | None = None) -> Header | None:
     header had 1 wrong byte but 16 bytes flagged weak (carriers below 0.4 x
     the median in a room's uneven response, still correct at 35 dB): 16
     erasures + 1 error is beyond RS(34,18), errors alone (up to 8) are not.
-    The CRC-16 rejects a wrong correction."""
+    The CRC-16 rejects a wrong correction.
+
+    newer: a list; a header whose RS and CRC are fine but whose version is
+    NEWER than this receiver's appends that version to it (the display then says
+    "update the program" instead of "header not decoded")."""
     tries = [None]
     if quality is not None:
         weak = np.flatnonzero(quality < 0.4)
         weakest = weak[np.argsort(quality[weak])][: HEADER_PARITY // 2]
         tries = [weak, np.sort(weakest), None]
     for erasures in tries:
-        h = _decode_with(coded, erasures)
+        h = _decode_with(coded, erasures, newer)
         if h is not None:
             return h
     return None
 
 
-def _decode_with(coded: bytes, erasures) -> Header | None:
+def _decode_with(coded: bytes, erasures, newer: list | None = None) -> Header | None:
     payload = fec.decode_short(coded, HEADER_PARITY, erasures)
     if payload is None:
         return None
@@ -168,9 +196,12 @@ def _decode_with(coded: bytes, erasures) -> Header | None:
     if _CRC.unpack(crc)[0] != _crc16(fields):
         return None
     (version, modem_id, fec_id, rs_parity, depth, n_blocks, first_block, image_id,
-     mode, width, height, grid, lo, hi, total, _reserved) = _FIELDS.unpack(fields)
+     mode, width, height, grid, lo, hi, total, flags, rnd) = _FIELDS.unpack(fields)
+    if version > VERSION and newer is not None:
+        newer.append(version)
     if (version != VERSION or modem_id >= len(MODEM_IDS) or fec_id >= len(FEC_IDS)
-            or depth == 0 or rs_parity > 128 or mode > 3):   # 3 = file (since 2026-11-25)
+            or depth == 0 or rs_parity > 128 or mode > 3      # 3 = file (since 2026-11-25)
+            or layout_problem(mode, width, height)):
         return None
     if total and first_block + n_blocks > total:            # beyond its own end: garbage
         return None
@@ -184,7 +215,7 @@ def _decode_with(coded: bytes, erasures) -> Header | None:
         modem = with_band(modem, band)
     layout = Layout(mode, width, height, max(1, grid >> 4), max(1, grid & 0xF))
     return Header(modem, FEC_IDS[fec_id], rs_parity, depth, n_blocks,
-                  first_block, image_id, layout, total)
+                  first_block, image_id, layout, total, bool(flags & 1), rnd)
 
 
 def modulate(h: Header, fast: bool = False) -> np.ndarray:
@@ -196,10 +227,10 @@ def n_samples(fast: bool = False) -> int:
 
 
 def demodulate(samples: np.ndarray, start: int, freq_offset_hz: float,
-               fast: bool = False) -> tuple[Header | None, float]:
+               fast: bool = False, newer: list | None = None) -> tuple[Header | None, float]:
     """Decode the header that should start at `start`. Returns (header or None, timing offset)."""
     try:
         d = _modem(fast).demodulate_block(samples, start, CODED_SIZE, freq_offset_hz)
     except ValueError:
         return None, 0.0
-    return decode(d.data, d.quality), d.timing_offset
+    return decode(d.data, d.quality, newer), d.timing_offset

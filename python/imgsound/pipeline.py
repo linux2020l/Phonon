@@ -29,6 +29,7 @@ Consequences:
     accept ANY ~K packets, from whichever segments arrive.
 """
 
+import dataclasses
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -230,6 +231,13 @@ class ProtocolParams:
     # Transmitter only: objects (tiles) one after another, in Layout.send_order;
     # False = all objects' packets spread over the whole transmission (see schedule).
     sequential: bool = True
+    # Transmitter only: the postamble (PROTOCOL 3.5) after the last block. None = auto
+    # (postamble_kind), True = always (in the auto kind), False = never.
+    postamble: bool | None = None
+    # Transmitter only: a steady LEAD_IN_HZ tone of this many seconds before the first
+    # preamble (PROTOCOL 3.1), so a radio's VOX keys up and a squelch / CTCSS opens
+    # before the preamble. 0 = none (acoustics, cable, PTT by hand).
+    lead_in_s: float = 0.0
 
     def __post_init__(self):
         # frozen dataclass: fields can only be set this way, once, here
@@ -281,7 +289,11 @@ class ProtocolParams:
 
     @property
     def blocks_per_segment(self) -> int:
-        return max(1, min(255, round(SYNC_INTERVAL_S * self.sample_rate / self.block_samples)))
+        # Normative (PROTOCOL 3.2): 30 s / block rounded half UP with integers. Not
+        # round(): Python rounds 12.5 to 12, C / Rust to 13 (REVIEW 2.4).
+        b = self.block_samples
+        interval = int(SYNC_INTERVAL_S * 1000) * self.sample_rate // 1000   # 30 s: 1 440 000
+        return max(1, min(255, (2 * interval + b) // (2 * b)))
 
     def n_symbols_sent(self, payload_len: int) -> int:
         """Single object: K source + repair symbols, rounded up to whole blocks."""
@@ -299,11 +311,35 @@ class ProtocolParams:
         repair = f", +{self.repair_fraction:.0%} repair" if self.repair_fraction else ""
         return f"{self.modem}, {fec_name}, D={self.interleave_depth}{erasures}{repair}"
 
-    def airtime_for_blocks(self, n_blocks: int) -> float:
+    def postamble_kind(self, n_segments: int) -> bool | None:
+        """Header kind of the postamble a transmission whose LAST part has these settings
+        and n_segments segments ends with: True = fast, False = robust, None = none.
+        Auto (PROTOCOL 3.5): a single segment gets one in its own kind (it could not be
+        joined late otherwise); longer ones a fast one as an end marker (0.65 s), if the
+        band carries the fast header."""
+        if self.postamble is False:
+            return None
+        if n_segments <= 1:
+            return self.fast_header
+        base, band = split_band(self.modem)
+        if band is not None and not (band[0] <= header.FAST_HEADER_BAND_HZ[0]
+                                     and band[1] >= header.FAST_HEADER_BAND_HZ[1]):
+            return None if self.postamble is None else False
+        return True
+
+    def lead_in_samples(self) -> int:
+        return int(round(self.lead_in_s * 1000)) * self.sample_rate // 1000 if self.lead_in_s else 0
+
+    def airtime_for_blocks(self, n_blocks: int, last: bool = True) -> float:
+        """Seconds on air for a transmission (or, last=False, a part that is not the
+        last one: no postamble) of n_blocks blocks with these settings."""
         n_segments = -(-n_blocks // self.blocks_per_segment)
         sr = self.sample_rate
-        return (LEAD_SILENCE_S + TAIL_SILENCE_S
+        kind = self.postamble_kind(n_segments) if last else None
+        lead_in = self.lead_in_samples() + (int(GAP_S * sr) if self.lead_in_s else 0)
+        return (LEAD_SILENCE_S + TAIL_SILENCE_S + lead_in / sr
                 + n_segments * _sync_samples(sr, self.fast_header) / sr
+                + (_sync_samples(sr, kind) / sr if kind is not None else 0.0)
                 + n_blocks * self.block_samples / sr)
 
     def airtime_s(self, payload_len: int) -> float:
@@ -355,7 +391,7 @@ def _sync_samples(sr: int, fast: bool = False) -> int:
 HEADER_RETRY_SHIFTS_MS = (-4.0, -8.0, -6.0, -2.0, -10.0, 2.0)
 
 
-def _read_header(samples, s, sr, ultra: bool = False) -> tuple:
+def _read_header(samples, s, sr, ultra: bool = False, newer: list | None = None) -> tuple:
     """(header or None, timing offset) after preamble `s`. The blip said which
     header kind follows; if that one fails (or the blip was unclear), the other
     kind is tried too. A header must have come in the kind its modem uses,
@@ -364,22 +400,31 @@ def _read_header(samples, s, sr, ultra: bool = False) -> tuple:
     data after it is read with the same correction.
 
     ultra: `samples` are the shifted-down copy (imgsound.ultra); only an ultra
-    modem's header counts there, and only a non-ultra one in plain audio."""
+    modem's header counts there, and only a non-ultra one in plain audio.
+    newer: a list that collects the versions of headers too NEW for this receiver."""
     at = s.start + int(round(sync.PREAMBLE_SECONDS * sr)) + int(GAP_S * sr)
     kinds = [False, True] if s.fast_header is None else [s.fast_header, not s.fast_header]
     for fast in kinds:
-        h, timing = header.demodulate(samples, at, s.freq_offset_hz, fast)
-        if h is not None and uses_fast_header(h.modem) == fast and is_ultra(h.modem) == ultra:
+        h, timing = header.demodulate(samples, at, s.freq_offset_hz, fast, newer)
+        # A header must come in its modem's kind; a postamble may also be fast (3.5).
+        if (h is not None and (uses_fast_header(h.modem) == fast or (h.postamble and fast))
+                and is_ultra(h.modem) == ultra):
             return h, timing
     if True not in kinds[:1]:                      # the robust header was expected / possible
         for ms in HEADER_RETRY_SHIFTS_MS:
             shift = int(round(ms * 1e-3 * sr))
             if at + shift < 0:
                 continue
-            h, timing = header.demodulate(samples, at + shift, s.freq_offset_hz, False)
+            h, timing = header.demodulate(samples, at + shift, s.freq_offset_hz, False, newer)
             if h is not None and not uses_fast_header(h.modem) and is_ultra(h.modem) == ultra:
                 return h, timing + shift
     return None, 0.0
+
+
+def newer_version(h, newer: list) -> int | None:
+    """For the "preamble" event: the version of a header too new for this
+    receiver (None: decoded, or not a newer one)."""
+    return max(newer) if h is None and newer else None
 
 
 class ReceiveError(Exception):
@@ -462,6 +507,10 @@ def schedule(sizes: list[int], repairs: list[float], params: ProtocolParams,
     counts = []
     for o, (size, r) in enumerate(zip(sizes, repairs)):
         k = packets.n_source(size, params.packet_size)
+        if k > packets.MAX_K:
+            raise ValueError(f"object {o} of {size} bytes needs {k} fountain symbols "
+                             f"(at most {packets.MAX_K}): send it as tiles, at a lower "
+                             "quality, or as a file")
         n = k + int(np.ceil(k * r)) if n_packets is None else n_packets[o]
         e0 = 0 if first_esi is None else first_esi[o]
         counts.append(e0 + n)                         # next unused esi
@@ -629,7 +678,11 @@ def transmit_objects(objects: list[bytes], layout: Layout, codec: int = packets.
     gap = np.zeros(int(GAP_S * sr))
 
     out = [np.zeros(int(LEAD_SILENCE_S * sr))]
-    pos = len(out[0])   # running length of `out`, in samples
+    if params.lead_in_s:
+        if is_ultra(params.modem):
+            raise ValueError("a lead-in tone is for a radio's VOX, not for the ultra modems")
+        out += [lead_in_tone(params.lead_in_samples(), sr), np.zeros(int(GAP_S * sr))]
+    pos = sum(len(x) for x in out)   # running length of `out`, in samples
     segment = 0
     block_index = 0  # blocks are numbered across all parts
     parts = ([p + (None, None) for p in _parts(objects, layout, params)] if not more
@@ -654,6 +707,7 @@ def transmit_objects(objects: list[bytes], layout: Layout, codec: int = packets.
     # header v6): the receiver can show its progress and tell "the transmitter
     # stopped" from "a fade".
     total_blocks = sum(len(blocks) for _, _, blocks, _ in built)
+    last_h = None
     for part_params, objs, blocks, order in built:
         k_of = {o: packets.n_source(len(objects[o]), part_params.packet_size) for o in objs}
         d = part_params.interleave_depth
@@ -664,7 +718,9 @@ def transmit_objects(objects: list[bytes], layout: Layout, codec: int = packets.
             fec_param = part_params.rs_parity if part_params.fec == "rs" else 0
             h = header.Header(part_params.modem, part_params.fec, fec_param,
                               part_params.interleave_depth, len(seg_blocks),
-                              block_index + first, image_id, layout, total_blocks)
+                              block_index + first, image_id, layout, total_blocks,
+                              round=min(int(more), 255))
+            last_h = h
             fast = part_params.fast_header
             pieces = [sync.make_preamble(sr, fast), gap, header.modulate(h, fast), gap,
                       part_params.m.modulate_blocks(seg_blocks)]
@@ -681,6 +737,14 @@ def transmit_objects(objects: list[bytes], layout: Layout, codec: int = packets.
             pos += sum(len(x) for x in pieces)
             segment += 1
         block_index += len(blocks)
+    # The postamble (PROTOCOL 3.5): the last segment's header once more, flagged, right
+    # after the last block. A late joiner finds the transmission at its end; everyone
+    # learns that it ended.
+    last_params, _, last_blocks, _ = built[-1]
+    kind = last_params.postamble_kind(-(-len(last_blocks) // last_params.blocks_per_segment))
+    if kind is not None and last_h is not None:
+        out += [sync.make_preamble(sr, kind), gap,
+                header.modulate(dataclasses.replace(last_h, postamble=True), kind), gap]
     out.append(np.zeros(int(TAIL_SILENCE_S * sr)))
     signal = np.concatenate(out)
     if params.fm_emphasis_comp:
@@ -694,6 +758,21 @@ def transmit_objects(objects: list[bytes], layout: Layout, codec: int = packets.
     else:
         signal = signal + air_pilot(params.modem, len(signal))
     return AMPLITUDE * signal
+
+
+LEAD_IN_HZ = 1500.0          # the lead-in tone (PROTOCOL 3.1): mid-band for any radio
+LEAD_IN_AMPLITUDE = 0.5
+
+
+def lead_in_tone(n: int, sr: int) -> np.ndarray:
+    """A steady tone for a radio's VOX (5 ms fades). The preamble search scores a steady
+    tone <= 0.2 (threshold 0.3), so it is never taken for a preamble."""
+    x = LEAD_IN_AMPLITUDE * np.sin(2 * np.pi * LEAD_IN_HZ * np.arange(n) / sr)
+    r = min(n // 2, int(0.005 * sr))
+    w = 0.5 - 0.5 * np.cos(np.pi * np.arange(r) / max(r, 1))
+    x[:r] *= w
+    x[n - r:] *= w[::-1]
+    return x
 
 
 def air_pilot(modem: str, n: int) -> np.ndarray:
@@ -732,10 +811,15 @@ def airtime_objects(objects: list[bytes], layout: Layout, params: ProtocolParams
     total = LEAD_SILENCE_S + TAIL_SILENCE_S
     parts = ([p + (None, None) for p in _parts(objects, layout, params)] if not more
              else _more_part(objects, layout, params, more, more_fraction))
-    for p, objs, repairs, first_esi, n_packets in parts:
+    for i, (p, objs, repairs, first_esi, n_packets) in enumerate(parts):
         n_blocks = len(schedule([len(objects[o]) for o in objs], repairs, p, first_esi,
                                 n_packets)) // p.interleave_depth
-        total += p.airtime_for_blocks(n_blocks) - LEAD_SILENCE_S - TAIL_SILENCE_S
+        total += (p.airtime_for_blocks(n_blocks, last=i == len(parts) - 1)
+                  - LEAD_SILENCE_S - TAIL_SILENCE_S
+                  - (p.lead_in_samples() + int(GAP_S * p.sample_rate)) / p.sample_rate
+                  * bool(p.lead_in_s))
+    total += (params.lead_in_samples() + int(GAP_S * params.sample_rate)) / params.sample_rate \
+        * bool(params.lead_in_s)
     return total
 
 
@@ -890,14 +974,20 @@ def receive_band(samples: np.ndarray, params: ProtocolParams | None = None,
     if not syncs:
         raise ReceiveError("No preamble found")
 
-    headers = [_read_header(samples, s, sr, ultra) for s in syncs]
+    newer = [[] for _ in syncs]
+    headers = [_read_header(samples, s, sr, ultra, nv) for s, nv in zip(syncs, newer)]
     headers_ok = sum(h is not None for h, _ in headers)
     good = [i for i, (h, _) in enumerate(headers) if h is not None]
-    for s, (h, _) in zip(syncs, headers):
-        emit("preamble", sync=s, header=h)
+    for s, (h, _), nv in zip(syncs, headers, newer):
+        emit("preamble", sync=s, header=h, newer=newer_version(h, nv))
     if not good:
+        versions = [v for nv in newer for v in nv]
+        if versions:
+            raise ReceiveError(f"sent with a NEWER protocol version (header v{max(versions)}, "
+                               f"this program reads v{header.VERSION}): update the program")
         raise ReceiveError(f"{len(syncs)} preambles found, but no header could be decoded")
 
+    syncs, headers = _place_postambles(syncs, headers, sr)
     if analog.is_analog(headers[good[0]][0].modem):      # an analog picture: other receiver
         s, (h, timing) = syncs[good[0]], headers[good[0]]
         r = analog_result(samples, s, h, timing, emit)
@@ -911,7 +1001,7 @@ def receive_band(samples: np.ndarray, params: ProtocolParams | None = None,
     emit("layout", layout=layout)
 
     def key(h):
-        return (h.modem, h.fec, h.rs_parity, h.depth)
+        return key_of(h)
 
     parts: dict[tuple, list[int]] = {}
     for i in good:
@@ -940,6 +1030,23 @@ def receive_band(samples: np.ndarray, params: ProtocolParams | None = None,
         memory.forget(image_id)
     return _make_result(st, layout, image_id, len(syncs), headers_ok, syncs[good[0]], sr,
                         first_part_params)
+
+
+def _place_postambles(syncs, headers, sr):
+    """A postamble (PROTOCOL 3.5) describes the segment that ENDED where it starts:
+    turn it into that segment's start (a "preamble" there with the header, unflagged),
+    so the grouping below treats it like the segment's own preamble. Its score is
+    lowered so that the segment's real preamble, if heard too, wins (it is exact; the
+    postamble's position carries the clock drift over the segment)."""
+    syncs, headers = list(syncs), list(headers)
+    for i, (h, _) in enumerate(headers):
+        if h is None or not h.postamble:
+            continue
+        p = ProtocolParams(h.modem, h.rs_parity, h.depth, fec=h.fec)
+        start = syncs[i].start - h.n_blocks * p.block_samples - _sync_samples(sr, p.fast_header)
+        syncs[i] = dataclasses.replace(syncs[i], start=start, score=syncs[i].score - 1.0)
+        headers[i] = (dataclasses.replace(h, postamble=False), 0.0)
+    return syncs, headers
 
 
 def analog_receiver(s, h, timing) -> "analog.Receiver":
@@ -1157,7 +1264,9 @@ def _receive_part(samples, sr, syncs, headers, idx, t_from, t_to, use_erasures,
 
 
 def key_of(h) -> tuple:
-    return (h.modem, h.fec, h.rs_parity, h.depth)
+    """Segments with the same key form one part (the round too: a "send more" round
+    numbers its blocks from 0 again)."""
+    return (h.modem, h.fec, h.rs_parity, h.depth, h.round)
 
 
 def _decode_segment(samples, start, n_blocks, first_block, df, p: ProtocolParams,
@@ -1246,9 +1355,11 @@ class _SegmentDecoder:
                 oks.append(_add_codeword(message, n_fixed, p, self.image_id, st, b))
             st.failed += oks.count(False)
             self.done.append((self.blk, self.start, ratio, d, oks))
-            # Clock tracking within the segment (see M5); only from decoded blocks.
+            # Clock tracking within the segment (see M5); only from blocks where at least
+            # half the codewords decoded: a block half inside a dropout may decode one
+            # codeword and still give a wild timing (PROTOCOL 18.6, approved 2026-11-26).
             step = 0
-            if any(oks):
+            if 2 * sum(oks) >= len(oks):
                 self.seen.append((self.blk, self.start + d.timing_offset))
                 step = int(round(np.clip(d.timing_offset, -MAX_TIMING_STEP, MAX_TIMING_STEP)))
             self.drift += step
@@ -1325,7 +1436,8 @@ def _add_codeword(message, n_fixed, p: ProtocolParams, image_id: int, st: _RxSta
                   block: int = -1) -> bool:
     """Hand one decoded codeword to the fountain decoder. False = not usable."""
     pkt = packets.parse_packet(message) if message is not None else None
-    if pkt is None or pkt.image_id != image_id:
+    if (pkt is None or pkt.image_id != image_id
+            or packets.n_source(pkt.obj_len, p.packet_size) > packets.MAX_K):
         return False
     st.corrected += n_fixed
     o = st.objects.get(pkt.obj)

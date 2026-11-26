@@ -25,19 +25,22 @@ several dB (comparison with codec2's rate-1/2 DATAC modes, DESIGN.md M-H).
 
 M = N - K parity checks; every code bit takes part in 3 checks (column weight
 3), every check covers about 3N/M bits. The parity-check matrix H is built
-deterministically for every K (specification, so ports produce the same code):
-  * variable (bit) v = 0..N-1 in order gets 3 distinct checks;
-  * each check is chosen among the checks with the lowest current degree, and
-    for the 2nd and 3rd check of v, checks that already share a bit with v's
-    chosen checks are avoided when possible (this prevents 4-cycles, which
-    hurt the decoder);
-  * ties are broken by fmix32((v << 16) | (c << 2) | e) (smallest wins),
-    e = edge number 0..2 of v.
-tests/test_ldpc.py locks the result with a checksum per code.
+deterministically for every K (specification, so ports produce the same code;
+PROTOCOL.md 7.2 has the exact steps):
+  * variable (bit) v = 0..N-1 in order gets 3 distinct checks, edge e = 0, 1, 2;
+  * for the 2nd and 3rd check of v, checks that already share a bit with v's
+    chosen checks are removed first, unless none would remain (this prevents
+    4-cycles, which hurt the decoder); THEN the lowest current degree among the
+    rest (this order matters: the other one gives another rate-7/8 code);
+  * ties are broken by fmix32((v << 16) | (c << 2) | e) (smallest wins).
+tests/test_ldpc.py locks the result with a checksum per code, tests/test_spec.py
+rebuilds it independently.
 
-Encoding is systematic via Gaussian elimination of H (done once per code): the
-message bits go into the non-pivot positions, the parity bits are computed from
-the reduced matrix. If H is rank-deficient, the extra free positions are fixed to 0.
+Encoding is systematic: a column is a pivot if it is not a sum of the columns
+before it (whatever the elimination order: these are the pivots of the reduced row
+echelon form); all three H have full rank. The message bits go into the non-pivot
+positions in ascending order, the parity bits follow from H x = 0 (computed here
+once per code by Gauss-Jordan elimination).
 
 Decoding: normalized min-sum belief propagation (factor 0.75), up to 50
 iterations, stopping as soon as all parity checks are satisfied. Min-sum is

@@ -194,8 +194,13 @@ class _BandReceiver:
         return s.start + longest + pipeline.MAX_TIMING_STEP <= self.buf.end
 
     def _read_header(self, s):
+        """(header or None, timing); self.newer = the version of a header too new
+        for this receiver (for the "preamble" event), else None."""
         local = dataclasses.replace(s, start=s.start - self.buf.base)
-        return pipeline._read_header(self.buf.view(), local, self.sr, self.ultra)
+        nv = []
+        h, timing = pipeline._read_header(self.buf.view(), local, self.sr, self.ultra, nv)
+        self.newer = pipeline.newer_version(h, nv)
+        return h, timing
 
     def _idle(self) -> bool:
         """Look for a preamble. True = state changed (call again)."""
@@ -211,15 +216,30 @@ class _BandReceiver:
                 return False
             h, timing = self._read_header(s)
             self.searched_to = s.start + self.pre_len
-            self.emit("preamble", sync=s, header=h)
+            self.emit("preamble", sync=s, header=h, newer=self.newer)
             if h is None or h.image_id == self.done_image:
                 continue                       # false alarm, or a picture we have
+            if h.postamble:
+                # The END of a transmission whose start we missed (joined late, or VOX /
+                # squelch cut its preamble; PROTOCOL 3.5): decode the audio kept so far.
+                self._late_join(s, h)
+                return True
             self._start_session(s, h, timing)
             return True
         self.searched_to = max(self.searched_to, b.end - self.pre_len)
         if b.n > self.keep + self.sr:          # keep KEEP_S of audio while idle
             b.drop_before(b.end - self.keep)
         return False
+
+    def _late_join(self, s, h) -> None:
+        """A postamble heard while idle: one batch pass over the kept audio, up to the
+        postamble's end (it places the segments before it), reported as "done"."""
+        self._start_session(s, dataclasses.replace(h, postamble=False), 0.0)
+        sess = self.session
+        sess["dec"] = None
+        sess["lookback_from"] = self.buf.base
+        sess["rescan_from"] = s.start + pipeline._sync_samples(self.sr, bool(s.fast_header))
+        self._finalize(resume_at=None)
 
     def _start_session(self, s, h, timing) -> None:
         if analog.is_analog(h.modem):
@@ -358,7 +378,7 @@ class _BandReceiver:
                 return False
             h, _ = self._read_header(s)
             if h is not None:
-                self.emit("preamble", sync=s, header=h)
+                self.emit("preamble", sync=s, header=h, newer=self.newer)
                 sess["dec"] = None
                 self._finalize(resume_at=s.start)
                 return True
@@ -379,13 +399,20 @@ class _BandReceiver:
                 return False
             h, timing = self._read_header(s)
             sess["syncs"] += 1
-            self.emit("preamble", sync=s, header=h)
+            self.emit("preamble", sync=s, header=h, newer=self.newer)
             if h is not None:
                 sess["headers"] += 1
                 if h.image_id != sess["image_id"]:
                     # Another picture right after this one: finish this one, then
                     # let the idle search pick the new one up from its preamble.
                     self._finalize(resume_at=s.start)
+                    return True
+                if h.postamble:
+                    # The transmission's end (PROTOCOL 3.5): nothing follows. Listening
+                    # resumes after the postamble, so it is not taken for a late join.
+                    sess["rescan_from"] = s.start + pipeline._sync_samples(
+                        self.sr, bool(s.fast_header))
+                    self._finalize()
                     return True
                 if pipeline.key_of(h) == part["key"]:
                     self._start_segment(s, h.first_block, h.n_blocks, timing)

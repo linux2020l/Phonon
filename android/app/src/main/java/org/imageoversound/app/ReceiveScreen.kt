@@ -418,6 +418,9 @@ fun ReceiveScreen(s: RxState) {
                         }
                         Text("Encrypted picture, saved: ${f.optString("saved")}",
                             style = MaterialTheme.typography.bodySmall)
+                    } else if (f.optString("bad").isNotEmpty()) {
+                        Text("Received, but it cannot be opened: ${f.optString("bad")}",
+                            style = MaterialTheme.typography.titleSmall)
                     } else if (!f.optBoolean("complete")) {
                         Text("Receiving ${if (f.optBoolean("sealed")) "an encrypted file" else
                             if (f.optBoolean("text")) "a text message" else
