@@ -53,7 +53,7 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
 ## Next after E12 (dense QAM)
 
 - 256QAM live (clipped to PAPR 11 dB) vs 1024QAM (unclipped); maybe drop clipping for 64/256QAM too.
-- Headroom for the dense modes (lower RMS, no cut peaks): 4096QAM's 1 % clean BER is only the DAC limit.
+- ~~Headroom for the dense modes~~ checked: a lower RMS removes the clean floor but costs more SNR than it gains with noise; RMS 0.3 stays. The live limit is the channel (1024QAM at ~95 % of Shannon). Next for 1024QAM: repair 20 -> ~8 %, cyclic prefix 20 -> 10 ms, pilots 1/4 -> 1/8 (~x1.4 together), a better picture codec (AVIF / JPEG XL, NDK), a better mic / speaker.
 - ~~Live 4096QAM~~ done: over the air no codeword (headers fine); 1024QAM (53 kbit/s) is the
   air ceiling at that distance. 4096QAM: cable, or more level + headroom.
 - Which dense mode becomes the fast default for close acoustics (air-16qam today).

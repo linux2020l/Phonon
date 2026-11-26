@@ -1431,6 +1431,15 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     channel-estimate error) was the same ~20 dB median in all runs. So over the air at
     this distance 1024QAM (53 kbit/s net) is the ceiling; 4096QAM needs ~6 dB more
     (and has its own 1e-2 floor): cable, or more level and headroom.
+    **Headroom checked (simulation, ideal channel + 30 ppm, a FIXED absolute noise as in
+    a room; S0 = SNR of the RMS 0.3 signal):** RMS 0.25 already removes the clean floor
+    (0.01 % of the samples clipped, BER 0 for both modes), but with noise RMS 0.3 is best
+    or equal: 1024QAM needs S0 44 dB at 0.3 / 0.25, 48 at 0.2, 52 at 0.1; 4096QAM 52 at
+    0.3-0.2, 56 at 0.16-0.13. The clipping floor only matters on a near-noiseless cable.
+    The live limit is the channel: pilot SNR of the 4K recording 14-16 dB below 3 kHz and
+    above 16 kHz, 33 dB at 8-10 kHz; Shannon over the carriers ~7.0 bit, 1024QAM / 2/3
+    uses 6.67 (4096QAM would need 8). Levers left are the overheads (repair 20 %, cyclic
+    prefix 20 %, pilots 25 %), the picture codec and the acoustic SNR itself.
     **Receiver speed:** the phone fell behind after dense transmissions (the author:
     "the app thinks for a long time"). Profile of the 4K reception on the PC: 66 of 70 s
     in the LDPC decoder, because a batch (one block, 24-48 codewords) kept iterating
