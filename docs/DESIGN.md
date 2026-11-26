@@ -1424,6 +1424,13 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     errors without it (1024QAM: 6e-5 -> 0). So the next lever for the dense modes is
     headroom (a lower average level, no cut peaks), to be weighed live against the
     SNR it costs. Experimental id `air-4096qam`.
+    **Live over the air (04:10-04:23, the same placement as the 1024QAM runs):** 4096QAM
+    6 attempts (also with custom bands 1000-2000 and 1000-19200 Hz): every preamble and
+    header read, not one codeword; 1024QAM in the same session complete (3-27 % of the
+    codewords failed). The carrier SNR from the pilots (relative only: it includes the
+    channel-estimate error) was the same ~20 dB median in all runs. So over the air at
+    this distance 1024QAM (53 kbit/s net) is the ceiling; 4096QAM needs ~6 dB more
+    (and has its own 1e-2 floor): cable, or more level and headroom.
     **Receiver speed:** the phone fell behind after dense transmissions (the author:
     "the app thinks for a long time"). Profile of the 4K reception on the PC: 66 of 70 s
     in the LDPC decoder, because a batch (one block, 24-48 codewords) kept iterating
