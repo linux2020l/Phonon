@@ -15,6 +15,7 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
 | Android: listening with the screen off (foreground service) | live, deep Doze: picture complete | - |
 | Voice messages (Opus 6 kbit/s; Android Ogg page repacking) | live both ways | 3.8 |
 | 256QAM / 1024QAM (experimental ids) | **live over the air: 1024QAM 4K photo at 53.4 kbit/s net** | 6.1 E12 |
+| 4096QAM (experimental); LDPC decoder 2x faster (only undecoded codewords iterate) | sim: from ~48 dB, clean BER 1e-2 from the DAC limit | 6.1 E12 |
 
 ## Studied and NOT adopted (keep the reasons)
 
@@ -52,6 +53,8 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
 ## Next after E12 (dense QAM)
 
 - 256QAM live (clipped to PAPR 11 dB) vs 1024QAM (unclipped); maybe drop clipping for 64/256QAM too.
+- Headroom for the dense modes (lower RMS, no cut peaks): 4096QAM's 1 % clean BER is only the DAC limit.
+- Live 4096QAM (the author's tests of 2026-11-26 night: recordings on the phone).
 - Which dense mode becomes the fast default for close acoustics (air-16qam today).
 - Cable test (USB-C / line-in): 1024QAM with LDPC 7/8 (~70 kbit/s simulated).
 
