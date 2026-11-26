@@ -98,6 +98,12 @@ MODEMS += ["air-64qam"]
 # EXPERIMENTAL (2026-11-26, E12): 8 / 10 bits per carrier, for the audio cable only
 # (simulated: all decoded from 33 / 39 dB in 3 kHz; the air path gives ~23 dB per carrier).
 MODEMS += ["air-256qam", "air-1024qam", "air-4096qam"]
+# EXPERIMENTAL (2026-11-26): near ultrasound, 17.4-20.4 kHz (imgsound.ultra): the
+# get_modem object is the BASEBAND modem (400-3400 Hz); pipeline.transmit_objects
+# shifts the whole transmission up, pipeline.receive / stream shift it down.
+# 1024QAM and up are left out: they need ~36 dB on every carrier, and a phone
+# speaker at 19 kHz is 10-20 dB weaker than at 2 kHz (not measured yet).
+MODEMS += [f"ultra-{m}" for m in ("bpsk", "qpsk", "16qam", "64qam", "256qam")]
 
 
 # --- custom band --------------------------------------------------------------
@@ -144,10 +150,11 @@ def band_problem(band: tuple[int, int]) -> str:
 
 def supports_band(base: str) -> bool:
     """Only the digital OFDM modems take a custom band (fsk4's tones are fixed,
-    the analog modems not yet)."""
+    the analog modems not yet, the ultra modems not: their band is fixed)."""
     from . import modem_ofdm
     profile, _, modulation = base.partition("-")
-    return profile in modem_ofdm.PROFILES and modulation in modem_ofdm.MODULATIONS
+    return (profile in modem_ofdm.PROFILES and profile != "ultra"
+            and modulation in modem_ofdm.MODULATIONS)
 
 
 def get_modem(name: str) -> Modem:
@@ -168,7 +175,7 @@ def _get_modem(name: str, band: tuple[int, int] | None) -> Modem:
             raise ValueError(f"{with_band(name, band)}: {problem}")
         profile, _, modulation = name.partition("-")
         p = dataclasses.replace(modem_ofdm.PROFILES[profile], band_hz=(float(band[0]), float(band[1])))
-        m = modem_ofdm.OfdmModem(p, modulation, modem_ofdm.DEFAULT_PAPR_DB[modulation])
+        m = modem_ofdm.OfdmModem(p, modulation, modem_ofdm.default_papr_db(profile, modulation))
         m.name = with_band(name, band)
         return m
     if name == "fsk4":
@@ -182,5 +189,5 @@ def _get_modem(name: str, band: tuple[int, int] | None) -> Modem:
     profile, _, modulation = name.partition("-")
     if profile in modem_ofdm.PROFILES and modulation in modem_ofdm.MODULATIONS:
         return modem_ofdm.OfdmModem(modem_ofdm.PROFILES[profile], modulation,
-                                    modem_ofdm.DEFAULT_PAPR_DB[modulation])
+                                    modem_ofdm.default_papr_db(profile, modulation))
     raise ValueError(f"Unknown modem {name!r}; choose from {MODEMS}")

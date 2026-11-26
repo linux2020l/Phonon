@@ -16,6 +16,7 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
 | Voice messages (Opus 6 kbit/s; Android Ogg page repacking) | live both ways | 3.8 |
 | 256QAM / 1024QAM (experimental ids) | **live over the air: 1024QAM 4K photo at 53.4 kbit/s net** | 6.1 E12 |
 | 4096QAM (experimental); LDPC decoder 2x faster (only undecoded codewords iterate) | sim: from ~48 dB, clean BER 1e-2 from the DAC limit | 6.1 E12 |
+| Near ultrasound `ultra-bpsk ... ultra-256qam` (17.4-20.4 kHz, transverter; experimental) | sim: 0.5-5.9 kbit/s net; not live yet | 3.11 |
 
 ## Studied and NOT adopted (keep the reasons)
 
@@ -51,6 +52,22 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
 10. **Encryption** (DONE 2026-11-26 except the live test, DESIGN 3.9; optional, off by default): AEAD with a passphrase, only where
     legal; signing without encryption as the amateur-band alternative.
     Agreed 2026-11-26: real end-to-end encryption, right after the clean-* profiles. Plan: encrypt the whole object (WebP / file / text / voice) before the fountain code, so FEC, RxMemory and Send more stay unchanged; AEAD (ChaCha20-Poly1305 or AES-256-GCM), key from the passphrase by a memory-hard KDF (Argon2id / scrypt) with a random salt; a flag in the object so the receiver asks for the passphrase; ~44 bytes overhead. Off by default, a warning that it is illegal on amateur bands.
+
+11. **Near ultrasound live** (DESIGN 3.11): `probe.py` phone -> laptop and back first
+    (SNR in the `ultra` band), then ultra-qpsk / 16qam; is anything audible? A moving
+    hand (Doppler at 19 kHz)?
+
+## Later: SDR (not audio)
+
+Agreed 2026-11-26: for an SDR (HackRF, PlutoSDR, RTL-SDR for receive only) the protocol
+should not be audio at all, but its own RF protocols with far higher speeds: complex
+baseband (I/Q), so OFDM needs no Hermitian symmetry (twice the carriers in the same
+width) and none of the audio path's limits (300-3000 Hz, pre-emphasis, limiter), with
+widths of 100 kHz to MHz. Steps: I/Q files (cf32 / cs16) in the simulator and GNU Radio;
+receive only (RTL-SDR, nothing transmitted); then TX via SoapySDR. Needs: a coarse
+frequency search over kHz (10 ppm at 433 MHz = 4.3 kHz), real RF fading models. Legal:
+own waveforms need an amateur licence and the allowed emission class; martial-law
+restrictions in Ukraine; no encryption on amateur bands. Steps 1-2 transmit nothing.
 
 ## Next after E12 (dense QAM)
 

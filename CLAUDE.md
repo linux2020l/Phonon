@@ -82,6 +82,7 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py keys.py new CALLSIGN                                    # signing key pair (once; kept in %USERPROFILE%\.imgsound, never in the repo)
 & $py encode.py "CQ de CALL" ../out/s.wav --text --sign     # signed (legal on amateur bands); keys.py trust "CALL KEY" on the RX side
 & $py encode.py ../samples/test_card.png ../out/b.wav --modem narrow-qpsk --band 1000-2000  # custom band
+& $py encode.py ../samples/test_card.png ../out/u.wav --modem ultra-16qam   # near ultrasound 17.4-20.4 kHz (experimental; decode.py finds it alone)
 & $py decode.py ../out/f.wav ../out/received/               # a file / message: saved under its name
 & $py make_test_card.py                                      # regenerate samples/test_card.png
 & $py simulate.py ../out/test.wav ../out/test_fm.wav --channel fm --snr 8   # channel sim
@@ -138,7 +139,10 @@ command with `!`.
 Library layout: `python/imgsound/` has one module per layer (`image_codec`, `filedata` (files, text and voice messages; `voice` = Opus encode / decode, Android Ogg page repacking;
 CODEC_FILE, LAYOUT_FILE; DESIGN 3.7, 3.8; `crypto` = optional passphrase encryption of the whole
 wrapped file, Argon2id + XChaCha20-Poly1305 via PyNaCl 1.5.0 (`pip install pynacl==1.5.0`), DESIGN 3.9),
-`signing` (Ed25519 signatures with a callsign, `keys.py`; DESIGN 3.10), `fountain`,
+`signing` (Ed25519 signatures with a callsign, `keys.py`; DESIGN 3.10), `ultra` (near-ultrasonic
+transverter: the ultra-* modems are narrow-band transmissions in a 400-3400 Hz baseband shifted up by
+17 kHz; `pipeline.receive` = `receive_band` on the audio, then on the shifted-down copy; `StreamReceiver`
+runs one `_BandReceiver` per band; `get_modem("ultra-*")` is the BASEBAND modem; DESIGN 3.11), `fountain`,
 `packets`, `fec`, `sync`, `modem` (interface + `get_modem`), `modem_fsk`, `modem_ofdm`,
 `pipeline`, `header`, `ldpc`, `audio_io`, `stream` (streaming receiver: decodes while the audio arrives)), plus `channel` (simulator), `measure` (BER,
 packet loss, theory curves) `probe` (measures a real audio path) and `hwtest` (one-file hardware test). Hardware test

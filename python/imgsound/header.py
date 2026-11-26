@@ -85,7 +85,9 @@ MODEM_IDS = ["fsk4",
              None, "air-64qam",                            # wide-64qam retired; air-64qam experimental
              "narrow-analog", "air-analog",                # experimental (imgsound.analog)
              "air-256qam", "air-1024qam",                  # experimental (E12, 2026-11-26)
-             "air-4096qam"]                                # experimental (E12)
+             "air-4096qam",                                # experimental (E12)
+             "ultra-bpsk", "ultra-qpsk", "ultra-16qam",    # experimental: near ultrasound
+             "ultra-64qam", "ultra-256qam"]                # (imgsound.ultra, 2026-11-26)
 # Append only: the index is on air. ldpc = rate 7/8, ldpc23 = 2/3, ldpc12 = 1/2.
 FEC_IDS = ["rs", "ldpc", "ldpc23", "ldpc12"]
 

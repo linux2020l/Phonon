@@ -83,12 +83,12 @@ def test_clock_drift_is_tracked(modem, ppm):
 def test_papr_reduction(name):
     """Default OFDM modems keep their peak-to-average ratio near the target,
     and the clipping noise must not break a clean round trip."""
-    from imgsound.modem_ofdm import DEFAULT_PAPR_DB
+    from imgsound.modem_ofdm import default_papr_db
     m = get_modem(name)
     data = np.random.default_rng(6).bytes(max(4080, pipeline.ProtocolParams(modem=name).block_bytes))
     x = m.modulate_block(data)
     papr_db = 20 * np.log10(np.max(np.abs(x)) / np.sqrt(np.mean(x ** 2)))
-    target = DEFAULT_PAPR_DB[m.modulation]
+    target = default_papr_db(m.profile.name, m.modulation)
     assert papr_db < (target + 1.0 if target is not None else 16.0)   # None: not clipped (1024QAM)
     y = np.concatenate([np.zeros(100), x])
     if m.modulation in ("1024qam", "4096qam"):     # the DAC-limit floor (E12)

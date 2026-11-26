@@ -76,7 +76,7 @@ PREAMBLE_A_S = LEAD_S   # where preamble A starts in the probe file
 # samples before the prefix ends, so echoes up to cp - backoff after the main
 # path (and pre-echoes up to backoff before it) cause no interference.
 # Values from modem_ofdm.PROFILES (imported lazily below to avoid a cycle).
-PROFILE_COLORS = {"narrow": "#1baf7a", "room": "#e87ba4", "air": "#eb6834"}
+PROFILE_COLORS = {"narrow": "#1baf7a", "room": "#e87ba4", "air": "#eb6834", "ultra": "#7b6be8"}
 
 # Lowest EFFECTIVE SNR (noise and echo combined, as this probe reports it) of
 # the mode's profile at which the mode delivered the whole picture in a real
@@ -322,7 +322,10 @@ def analyze(x: np.ndarray) -> ProbeReport:
         return BandResult(name, band_hz, float(snr), float(sir), float(eff))
 
     profiles = _profiles()
-    bands = [band_result(name, prof.band_hz, prof.cp, prof.backoff) for name, prof in profiles.items()]
+    # the ultra profile's band is its baseband; on air it is 17 kHz higher (imgsound.ultra)
+    from . import ultra
+    bands = [band_result(name, ultra.ON_AIR_HZ if name == "ultra" else prof.band_hz,
+                         prof.cp, prof.backoff) for name, prof in profiles.items()]
     air = profiles["air"]
     extra = [band_result(name, band, air.cp, air.backoff) for name, band in CANDIDATE_BANDS
              if band[1] <= sweep_band[1] / 1.03]

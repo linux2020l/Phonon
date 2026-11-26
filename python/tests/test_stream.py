@@ -71,7 +71,8 @@ def test_two_pictures_back_to_back_and_noise_only():
     quiet = stream.StreamReceiver(keep_s=5)
     _feed(quiet, channel.add_noise(np.zeros(20 * FS), 0, FS, rng), rng, 20000, 40000)
     quiet.flush()
-    assert quiet.results == [] and quiet.buf.n < 8 * FS     # memory stays bounded
+    assert quiet.results == []
+    assert all(b.buf.n < 8 * FS for b in quiet.bands)       # memory stays bounded (both bands)
 
 
 def test_late_join_and_multi_segment(monkeypatch):

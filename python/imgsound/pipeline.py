@@ -34,6 +34,8 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import analog, fec, fountain, header, ldpc, packets, sync
+from . import ultra as ultrasonic
+from .ultra import is_ultra
 from .image_codec import LAYOUT_PREVIEW, Layout
 from .modem import MODEMS, Modem, get_modem, split_band, supports_band, with_band
 
@@ -99,6 +101,9 @@ MORE_ROBUST = {
     "air-16qam": "air-qpsk", "air-qpsk": "air-bpsk", "air-bpsk": "air-bpsk",
     "air-64qam": "air-16qam", "air-256qam": "air-64qam", "air-1024qam": "air-256qam",
     "air-4096qam": "air-1024qam",
+    # near ultrasound: the preview stays inaudible too (pipeline shifts every part)
+    "ultra-256qam": "ultra-64qam", "ultra-64qam": "ultra-16qam", "ultra-16qam": "ultra-qpsk",
+    "ultra-qpsk": "ultra-bpsk", "ultra-bpsk": "ultra-bpsk",
 }
 
 
@@ -115,7 +120,8 @@ def uses_fast_header(modem: str) -> bool:
     if band is not None and not (band[0] <= header.FAST_HEADER_BAND_HZ[0]
                              and band[1] >= header.FAST_HEADER_BAND_HZ[1]):
         return False
-    return base.endswith("16qam") or base.startswith("air")
+    return (base.partition("-")[2] in ("16qam", "64qam", "256qam", "1024qam", "4096qam")
+            or base.startswith("air"))
 
 
 def default_fec(modem: str) -> str:
@@ -141,7 +147,7 @@ def default_repair(modem: str) -> float:
     air modes. An air block is 1.1 s, so one notification sound or a hand
     movement costs a whole block of up to 24 codewords (run 12); 10 % left no
     margin for a second one. Costs ~8 % of the speed."""
-    return 0.2 if split_band(modem)[0].startswith("air") else 0.1
+    return 0.2 if split_band(modem)[0].startswith(("air", "ultra")) else 0.1
 
 
 # One line per modem for the GUI / app: when to pick it (hardware runs 9-13).
@@ -166,6 +172,12 @@ MODEM_HINTS = {
     "narrow-bpsk": "HF skywave (SSB, 100-1000+ km): the most robust there, ~6 dB on "
                    "moderate / poor fading (simulated, DESIGN E6)",
     "narrow-qpsk": "HF / radio, twice narrow-bpsk's speed; ~9-12 dB on HF fading",
+    "ultra-bpsk": "EXPERIMENTAL: near ultrasound 17.4-20.4 kHz (inaudible to most adults); "
+                  "most robust of them; speaker -> mic directly, no radio, no Telegram",
+    "ultra-qpsk": "EXPERIMENTAL: near ultrasound, twice ultra-bpsk's speed",
+    "ultra-16qam": "EXPERIMENTAL: near ultrasound, close range, hold the phone still",
+    "ultra-64qam": "EXPERIMENTAL: near ultrasound, very close range (not tested live)",
+    "ultra-256qam": "EXPERIMENTAL: near ultrasound, needs ~30 dB at 19 kHz (not tested live)",
 }
 
 
@@ -342,18 +354,21 @@ def _sync_samples(sr: int, fast: bool = False) -> int:
 HEADER_RETRY_SHIFTS_MS = (-4.0, -8.0, -6.0, -2.0, -10.0, 2.0)
 
 
-def _read_header(samples, s, sr) -> tuple:
+def _read_header(samples, s, sr, ultra: bool = False) -> tuple:
     """(header or None, timing offset) after preamble `s`. The blip said which
     header kind follows; if that one fails (or the blip was unclear), the other
     kind is tried too. A header must have come in the kind its modem uses,
     otherwise it is taken as garbage. The robust kind is also retried at
     HEADER_RETRY_SHIFTS_MS; the shift is then part of the timing returned, so the
-    data after it is read with the same correction."""
+    data after it is read with the same correction.
+
+    ultra: `samples` are the shifted-down copy (imgsound.ultra); only an ultra
+    modem's header counts there, and only a non-ultra one in plain audio."""
     at = s.start + int(round(sync.PREAMBLE_SECONDS * sr)) + int(GAP_S * sr)
     kinds = [False, True] if s.fast_header is None else [s.fast_header, not s.fast_header]
     for fast in kinds:
         h, timing = header.demodulate(samples, at, s.freq_offset_hz, fast)
-        if h is not None and uses_fast_header(h.modem) == fast:
+        if h is not None and uses_fast_header(h.modem) == fast and is_ultra(h.modem) == ultra:
             return h, timing
     if True not in kinds[:1]:                      # the robust header was expected / possible
         for ms in HEADER_RETRY_SHIFTS_MS:
@@ -361,7 +376,7 @@ def _read_header(samples, s, sr) -> tuple:
             if at + shift < 0:
                 continue
             h, timing = header.demodulate(samples, at + shift, s.freq_offset_hz, False)
-            if h is not None and not uses_fast_header(h.modem):
+            if h is not None and not uses_fast_header(h.modem) and is_ultra(h.modem) == ultra:
                 return h, timing + shift
     return None, 0.0
 
@@ -668,7 +683,13 @@ def transmit_objects(objects: list[bytes], layout: Layout, codec: int = packets.
     out.append(np.zeros(int(TAIL_SILENCE_S * sr)))
     signal = np.concatenate(out)
     if params.fm_emphasis_comp:
+        if is_ultra(params.modem):
+            raise ValueError("FM pre-emphasis compensation is for a radio, not for the ultra modems")
         signal = _fm_emphasis_compensation(signal, sr)
+    if is_ultra(params.modem):
+        # Built in the baseband (400-3400 Hz) like a narrow transmission, every part
+        # of it (MORE_ROBUST keeps a preview ultra too): now up to 17.4-20.4 kHz.
+        signal = ultrasonic.shift_up(signal)
     return AMPLITUDE * signal
 
 
@@ -793,7 +814,30 @@ def _no_events(kind: str, **data) -> None:
 
 def receive(samples: np.ndarray, params: ProtocolParams | None = None,
             events=None, memory: "RxMemory | None" = None) -> ReceiveResult:
+    """Find the transmission in a recording and recover the picture's objects:
+    receive_band on the audio as it is, and if nothing is received there, on its
+    near-ultrasonic band shifted down (imgsound.ultra). The error raised is the
+    audible one unless a preamble was found in the ultrasonic band."""
+    try:
+        return receive_band(samples, params, events, memory)
+    except ReceiveError as audible:
+        try:
+            return receive_band(ultrasonic.to_baseband(samples), params, events, memory,
+                                ultra=True)
+        except ReceiveError as e:
+            if str(e).startswith("No preamble"):
+                raise audible from None
+            raise
+
+
+def receive_band(samples: np.ndarray, params: ProtocolParams | None = None,
+                 events=None, memory: "RxMemory | None" = None,
+                 ultra: bool = False) -> ReceiveResult:
     """Find the transmission in a recording and recover the picture's objects.
+
+    ultra: `samples` are a recording's ultrasonic band shifted down
+    (ultra.to_baseband): only the ultra modems' segments are taken, and only
+    those then (pipeline.receive tries both).
 
     No settings are needed: each segment's header names the modem and FEC.
     `params` is only used for receiver options (use_erasures).
@@ -835,7 +879,7 @@ def receive(samples: np.ndarray, params: ProtocolParams | None = None,
     if not syncs:
         raise ReceiveError("No preamble found")
 
-    headers = [_read_header(samples, s, sr) for s in syncs]
+    headers = [_read_header(samples, s, sr, ultra) for s in syncs]
     headers_ok = sum(h is not None for h, _ in headers)
     good = [i for i, (h, _) in enumerate(headers) if h is not None]
     for s, (h, _) in zip(syncs, headers):

@@ -163,6 +163,14 @@ PROFILES = {
     # tests (DESIGN 4.2).
     "air": OfdmProfile("air", (300.0, 20000.0), cp=960, backoff=96, freq_smooth=0,
                        fft_size=3840, min_block_symbols=8),
+    # EXPERIMENTAL (2026-11-26): near ultrasound. The band is the BASEBAND: the
+    # pipeline shifts the whole transmission up by 17 kHz (imgsound.ultra) to
+    # 17.4-20.4 kHz. 25 Hz carriers like narrow (a moving phone shifts 19 kHz by
+    # ~5.5 Hz per 0.1 m/s: wider carriers tolerate more of it than air's 12.5 Hz),
+    # a 16 ms prefix for room echoes (narrow: 8 ms), channel followed over +-4
+    # symbols (a hand changes the path quickly at 1.8 cm wavelength).
+    "ultra": OfdmProfile("ultra", (400.0, 3400.0), cp=768, backoff=192,
+                         time_smooth=4, timing_per_symbol=False),
 }
 
 # --- constellations: per-axis Gray-coded PAM levels --------------------------
@@ -214,6 +222,13 @@ DEFAULT_PAPR_DB = {"bpsk": 6.0, "qpsk": 6.0, "16qam": 8.0, "64qam": 9.0,
                    # than unclipped, so it is not clipped (natural PAPR ~10.5 dB).
                    # 4096QAM: clean raw BER 1e-2 from the DAC limit alone (0 without it).
                    "256qam": 11.0, "1024qam": None, "4096qam": None}
+# Per profile where it differs. ultra (120 carriers): at 9 / 11 dB the clipping
+# alone left a clean raw BER of 1e-4 (64QAM) / 1.5e-5 (256QAM); at 10 / 12 dB none.
+PROFILE_PAPR_DB = {"ultra": {"64qam": 10.0, "256qam": 12.0}}
+
+
+def default_papr_db(profile: str, modulation: str) -> float | None:
+    return PROFILE_PAPR_DB.get(profile, {}).get(modulation, DEFAULT_PAPR_DB[modulation])
 
 # Soft-bit weights per carrier (E7, DESIGN 6.1, since 2026-11-26): "pilot" =
 # |H|^2 / sigma_k^2, sigma_k^2 = the pilots' scatter around the channel
@@ -339,6 +354,9 @@ class OfdmModem(Modem):
         self.bits_per_symbol = (self.n_data * self.bpc if self.uniform
                                 else float(self.row_bits.mean()))
         lo, hi = self.carriers[0] * profile.spacing_hz, self.carriers[-1] * profile.spacing_hz
+        if profile.name == "ultra":           # baseband here; on air 17 kHz up (imgsound.ultra)
+            from .ultra import SHIFT_HZ
+            lo, hi = lo + SHIFT_HZ, hi + SHIFT_HZ
         self.description = (f"OFDM {modulation.upper()} ({profile.name}), {n} carriers x "
                             f"{profile.spacing_hz:g} Hz, {lo:.0f}-{hi:.0f} Hz, "
                             f"prefix {profile.cp / SAMPLE_RATE * 1000:.0f} ms")

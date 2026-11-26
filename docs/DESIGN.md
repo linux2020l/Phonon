@@ -407,6 +407,55 @@ coordinates, an order in an emergency net). Code and format: `imgsound/signing.p
 - Commands: `keys.py new / show / trust / list`; `encode.py ... --sign`; `decode.py`
   prints who signed it and the status.
 
+### 3.11 Near ultrasound: the ultra-* modems (EXPERIMENTAL, since 2026-11-26)
+
+Speaker -> mic without an audible sound (most adults hear nothing above ~17 kHz).
+Not for a radio (it passes ~3 kHz), not through Telegram / Bluetooth / lossy codecs
+(they cut above ~16 kHz): direct acoustics, or a recording kept as WAV / FLAC.
+
+**Design: a transverter.** The whole transmission (preamble, header, data) is built as
+an audible narrow-band one in the baseband 400-3400 Hz and shifted up by 17 kHz to
+17.4-20.4 kHz (`imgsound/ultra.py`); the receiver shifts the recording down and runs the
+unchanged receiver on it. Sync, both headers, OFDM, LDPC, fountain code, RxMemory: all
+the proven code. The header's modem id (`ultra-*`) confirms the band: a header read in
+the other band is garbage (`pipeline._read_header(..., ultra)`).
+
+- Up: x * 2cos(2 pi 17000 n / fs), then a linear-phase Kaiser FIR high-pass (261 taps,
+  70 dB) removes the mirror at 13.6-16.6 kHz. 17000 / 48000 = 17 / 48: the mixer is an
+  exact 48-sample table. Down: the same high-pass (speech and music do not fold into the
+  band: < -60 dB, test), the mixer, a 33-tap low-pass; FFT convolution with the last
+  taps of input kept (overlap-save), so a stream in pieces gives the same samples as the
+  whole recording. Constant delay 146 samples (3 ms), no in-band distortion.
+- Receiver: `pipeline.receive` tries the audio as it is, then the shifted-down copy
+  (`receive_band(..., ultra=True)`); `stream.StreamReceiver` runs two band receivers side
+  by side (shared memory and results). No setting on the RX side, as before.
+- Profile `ultra` (baseband 400-3400 Hz): 25 Hz carriers like narrow, 16 ms prefix,
+  channel averaged over +-4 symbols. Why: a moving phone shifts 19 kHz by 5.5 Hz per
+  0.1 m/s (acoustic Doppler = a clock error of v / 343 m/s, 0.1 m/s = 290 ppm); after the
+  shift down that is a common offset 17 kHz x e on top of the scaling, which the
+  preamble's frequency estimate absorbs; wider carriers tolerate more of it than air's
+  12.5 Hz. No custom band (fixed), no FM compensation, the hybrid preview stays ultra.
+- Modems: ultra-bpsk / qpsk (robust header), ultra-16qam / 64qam / 256qam (fast header),
+  20 % repair (acoustic, as air). 1024QAM and up left out: ~36 dB on every carrier, and a
+  phone speaker at 19 kHz is 10-20 dB weaker than at 2 kHz.
+
+| Modem | Raw | 30 kB picture | Net |
+|---|---|---|---|
+| ultra-bpsk | 1.6 kbit/s | 450 s | 0.53 kbit/s |
+| ultra-qpsk | 3.2 | 228 s | 1.05 |
+| ultra-16qam | 6.4 | 77 s | 3.1 |
+| ultra-64qam | 9.6 | 54 s | 4.5 |
+| ultra-256qam | 12.9 | 41 s | 5.9 |
+| (air-16qam, audible) | 47.3 | 12 s | 19.6 |
+
+Simulated (channel `ultrasonic`: 16.5-21 kHz, weak echoes; 6 kB, 30 ppm unless noted):
+all five decode without noise and at 25 dB; at 15 dB with 100 ppm ultra-bpsk / qpsk /
+16qam decode, 64 / 256QAM do not. Energy below 17 kHz: -46 to -49 dB of the total.
+**Not tested live yet.** First step: `probe.py` (its sweep reaches 22 kHz; the report now
+has the `ultra` band 17.4-20.4 kHz) from the phone to the laptop and back. Speaker
+nonlinearity can make faint audible products (intermodulation); the level may need to
+come down.
+
 ## 4. Bandwidth: a configurable parameter, not a constant
 
 ### 4.1 Channel types

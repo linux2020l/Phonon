@@ -24,6 +24,11 @@ codeword_failed, object) plus "done" with result= a pipeline.ReceiveResult,
 or None and reason= a text when nothing could be received. Preamble times are
 counted from the first sample ever fed.
 
+Two bands (since 2026-11-26): StreamReceiver runs one _BandReceiver on the
+audio as it is and one on its near-ultrasonic band shifted down
+(ultra.Downconverter), so an ultra-* transmission is received like any other,
+without a setting. Both share the results and the memory.
+
 Not changed: the protocol. A stream fed in pieces gives the same picture as
 pipeline.receive() on the whole recording (tests/test_stream.py).
 """
@@ -32,7 +37,7 @@ import dataclasses
 
 import numpy as np
 
-from . import analog, header, pipeline, sync
+from . import analog, header, pipeline, sync, ultra as ultrasonic
 from .pipeline import ProtocolParams
 
 HOP_S = 0.25            # preamble search interval while idle
@@ -76,13 +81,45 @@ class _Buffer:
 
 
 class StreamReceiver:
+    """Listens on both bands: the audio as it is and its near-ultrasonic band
+    (ultra-* modems). feed / flush / receiving / results / sources as one."""
+
     def __init__(self, events=None, sample_rate: int = 48000, keep_s: float = KEEP_S,
-                 memory: pipeline.RxMemory | None = None):
+                 memory: pipeline.RxMemory | None = None, ultra: bool = True):
         """memory: where unfinished pictures are kept between transmissions
         (pipeline.RxMemory). Pass the same one to a new receiver (the GUI / app
-        restarting "Listen") to keep them; default: a new, empty one."""
-        self.emit = events or pipeline._no_events
+        restarting "Listen") to keep them; default: a new, empty one.
+        ultra: also listen for the ultra modems (costs a second preamble search)."""
         self.memory = memory if memory is not None else pipeline.RxMemory()
+        self.results = []              # every "done" result of either band, in order
+        self.sources = []
+        self.bands = [_BandReceiver(events, sample_rate, keep_s, self.memory, False,
+                                    self.results, self.sources)]
+        if ultra:
+            self.bands.append(_BandReceiver(events, sample_rate, keep_s, self.memory, True,
+                                            self.results, self.sources))
+
+    def feed(self, samples) -> None:
+        for b in self.bands:
+            b.feed(samples)
+
+    def flush(self) -> None:
+        for b in self.bands:
+            b.flush()
+
+    @property
+    def receiving(self) -> bool:
+        return any(b.receiving for b in self.bands)
+
+
+class _BandReceiver:
+    def __init__(self, events, sample_rate: int, keep_s: float, memory: pipeline.RxMemory,
+                 ultra: bool, results: list, sources: list):
+        """ultra: this one hears the ultrasonic band, shifted down as it comes in."""
+        self.emit = events or pipeline._no_events
+        self.memory = memory
+        self.ultra = ultra
+        self._down = ultrasonic.Downconverter() if ultra else None
         self.sr = sample_rate
         self.keep = int(keep_s * sample_rate)
         self.buf = _Buffer()
@@ -90,14 +127,15 @@ class StreamReceiver:
         self.searched_to = 0           # absolute: preambles starting before this are handled
         self.last_search_end = 0
         self.done_image = None         # finished picture: its later segments are ignored
-        self.results = []              # every "done" result (None for failures)
-        self.sources = []              # per result: "live" or "batch" (the final pass)
+        self.results = results         # every "done" result (None for failures)
+        self.sources = sources         # per result: "live" or "batch" (the final pass)
         self.session = None
 
     # --- input --------------------------------------------------------------------
     def feed(self, samples) -> None:
         """Add audio (float, any length) and do whatever it allows."""
-        self.buf.append(np.asarray(samples, dtype=np.float64))
+        x = np.asarray(samples, dtype=np.float64)
+        self.buf.append(self._down.process(x) if self.ultra else x)
         self._process()
 
     def flush(self) -> None:
@@ -155,7 +193,7 @@ class StreamReceiver:
 
     def _read_header(self, s):
         local = dataclasses.replace(s, start=s.start - self.buf.base)
-        return pipeline._read_header(self.buf.view(), local, self.sr)
+        return pipeline._read_header(self.buf.view(), local, self.sr, self.ultra)
 
     def _idle(self) -> bool:
         """Look for a preamble. True = state changed (call again)."""
@@ -402,8 +440,8 @@ class StreamReceiver:
             try:
                 # Same memory: the live packets are in it already, the batch
                 # pass adds what it finds (the news filter hides repeats).
-                result = pipeline.receive(self.buf.view()[start:end], events=news,
-                                          memory=self.memory)
+                result = pipeline.receive_band(self.buf.view()[start:end], events=news,
+                                               memory=self.memory, ultra=self.ultra)
                 if result.image_id != sess["image_id"]:
                     result = None
                 else:

@@ -99,6 +99,12 @@ MODELS: dict[str, ChannelModel] = {
         "acoustic", "phone speaker -> mic at close range: 500-7000 Hz, room echoes",
         band_hz=(500.0, 7000.0),
         echoes=((0.0015, 0.4), (0.006, 0.25), (0.015, 0.1))),
+    # Near ultrasound (the ultra-* modems): a phone speaker and mic roll off above
+    # ~20 kHz; air absorbs a little more, echoes are weaker than in "acoustic".
+    "ultrasonic": ChannelModel(
+        "ultrasonic", "speaker -> mic, near ultrasound: 16.5-21 kHz, room echoes",
+        band_hz=(16500.0, 21000.0),
+        echoes=((0.0015, 0.3), (0.006, 0.15), (0.015, 0.05))),
 }
 
 

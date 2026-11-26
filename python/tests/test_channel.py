@@ -232,6 +232,8 @@ def test_every_channel_passes_clean_signal(name):
     # noise (2 ms echo; DESIGN 6, HF study); the narrow OFDM modes are the HF ones.
     if model.hf_fading:
         params = pipeline.ProtocolParams(modem="narrow-bpsk")
+    if name == "ultrasonic":                             # nothing passes below 16.5 kHz
+        params = pipeline.ProtocolParams(modem="ultra-qpsk")
     r = measure.run_trial(model, None, 2000, np.random.default_rng(7), params)
     assert r.image_ok
     if not model.dropouts and not model.hf_fading:      # fading: FEC fixes the deep fades
