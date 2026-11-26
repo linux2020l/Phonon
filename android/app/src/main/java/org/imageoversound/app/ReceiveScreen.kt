@@ -178,7 +178,7 @@ class RxState : RxListener {
             receiver?.callAttr("file_info", receivedDir, passphrase)?.toString()
                 ?.let { JSONObject(it) }?.takeIf { it.length() > 0 }
         } else null
-        val png = if (kind == "object" || kind == "done" || kind == "partial") {
+        val png = if (kind == "object" || kind == "done" || kind == "partial" || kind == "analog_progress") {
             receiver?.callAttr("picture_png")?.toJava(ByteArray::class.java)
         } else null
         ui.post {
@@ -209,7 +209,7 @@ class RxState : RxListener {
                 packets++
             }
             "codeword_failed" -> lost++
-            "object", "partial" -> png?.let { showPicture(it) }
+            "object", "partial", "analog_progress" -> png?.let { showPicture(it) }
             "memory" -> {                         // packets kept from earlier transmissions
                 val rs = d.getJSONArray("rows")
                 for (i in 0 until rs.length()) rs.getJSONArray(i).let {

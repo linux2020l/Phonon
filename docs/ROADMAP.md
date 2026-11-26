@@ -59,7 +59,7 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
     (SNR in the `ultra` band), then ultra-qpsk / 16qam; is anything audible? A moving
     hand (Doppler at 19 kHz)?
 12. **Analog line scan live** (E15): laptop <-> phone, headset mic too; then a per-symbol
-    gain correction (fast AGC: 19 vs 23 dB) and live row-by-row display while receiving.
+    gain correction (fast AGC: 19 vs 23 dB). Live display while receiving: DONE (4 strips grow at once).
 
 ## Later: SDR (not audio)
 

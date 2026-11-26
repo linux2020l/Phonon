@@ -559,6 +559,9 @@ class Receiver:
         elif kind == "object":
             self.objects[d["obj"]] = d["data"]
             out = {"obj": d["obj"], "label": object_label(self.layout, d["obj"])}
+        elif kind == "analog_progress":    # an analog picture growing (not complete yet)
+            self.objects[d["obj"]] = d["data"]
+            out = {"obj": d["obj"]}
         elif kind == "done":
             r = d["result"]
             if r is not None:

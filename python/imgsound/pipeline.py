@@ -931,18 +931,33 @@ def receive_band(samples: np.ndarray, params: ProtocolParams | None = None,
                         first_part_params)
 
 
-def analog_result(samples, s, h, timing, emit=_no_events) -> "ReceiveResult | None":
+def analog_receiver(s, h, timing) -> "analog.Receiver":
+    """The analog receiver for the picture after preamble s / header h."""
+    fast = uses_fast_header(h.modem)
+    data = s.start + _sync_samples(48000, fast) + int(round(np.clip(timing, -MAX_TIMING_STEP,
+                                                                    MAX_TIMING_STEP)))
+    return analog.Receiver(h, data, s.freq_offset_hz)
+
+
+def analog_result(samples, s, h, timing, emit=_no_events, rx=None) -> "ReceiveResult | None":
     """An analog picture (imgsound.analog) after its header: ReceiveResult with the
     picture as a PNG object (or None if the meta frame is lost). Raises
-    analog.NeedMoreAudio if the recording ends inside the body."""
+    analog.NeedMoreAudio if the recording ends inside the body.
+
+    rx: an analog_receiver kept between calls with more and more audio (the
+    streaming receiver): each call decodes what is new and emits
+    "analog_progress" (obj 0, data = PNG of the picture so far, rows not received
+    yet grey) when the picture grew."""
     sr = 48000
-    fast = uses_fast_header(h.modem)
-    data = s.start + _sync_samples(sr, fast) + int(round(np.clip(timing, -MAX_TIMING_STEP,
-                                                                 MAX_TIMING_STEP)))
-    got = analog.receive(samples, data, h, s.freq_offset_hz)
-    if got is None:
+    rx = rx or analog_receiver(s, h, timing)
+    shown = rx.step(samples)
+    if rx.lost:
         return None
-    pic, snr = got
+    if not rx.finished:
+        if shown is not None:
+            emit("analog_progress", obj=0, data=analog.picture_png(shown))
+        raise analog.NeedMoreAudio
+    pic, snr = rx.result
     png = analog.picture_png(pic)
     emit("layout", layout=h.layout)
     emit("object", obj=0, data=png)

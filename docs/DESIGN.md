@@ -1517,6 +1517,11 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     (no global compaction: 12 vs 16.8 at 10 dB), a fast AGC (no per-symbol gain
     correction yet, as E11), PAPR 14 dB (12 left a clipping floor of ~23 dB PSNR).
     Room run9 (2 m): the fast header never decodes there (E14), for every system.
+    Live display (same day): the picture is cut into FRONTS = 4 strips, 3 channels per
+    strip taking its row groups in turn, so while receiving it grows in 4 places at
+    once (`analog.Receiver` decodes the body block by block, the streaming receiver
+    emits "analog_progress" with the picture so far, not received = grey). A lost
+    band still costs every 3rd row group of one strip, filled from the neighbours.
   - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
     clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
     core_hz)` (carrier classes; experimental, no modem id), `experiments/

@@ -268,8 +268,11 @@ class _BandReceiver:
     def _receive_analog(self) -> bool:
         s, h, timing = self.session["analog"]
         local = dataclasses.replace(s, start=s.start - self.buf.base)
+        if "arx" not in self.session:       # kept: decodes the body while it arrives
+            self.session["arx"] = pipeline.analog_receiver(local, h, timing)
         try:
-            r = pipeline.analog_result(self.buf.view(), local, h, timing, self.emit)
+            r = pipeline.analog_result(self.buf.view(), local, h, timing, self.emit,
+                                       self.session["arx"])
         except analog.NeedMoreAudio:
             return False
         self.results.append(r)

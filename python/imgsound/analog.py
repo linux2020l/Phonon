@@ -20,9 +20,14 @@ How it works
 * Local compaction: a DCT over SEG = 32 pixels along each row. Only the
   lowest `keep` coefficients of each segment are sent (keep = SEG x quality %,
   "detail sent"): fewer = shorter airtime, softer horizontally.
-* Channels: the OFDM data carriers are cut into N_CHANNELS bands; group g goes
-  to channel g mod N, its slot g // N. A lost band costs every N-th group,
-  filled in from the groups above and below; nothing else is touched.
+* Channels and FRONTS: the OFDM data carriers are cut into N_CHANNELS bands.
+  The picture is cut into FRONTS horizontal strips; channel k works on strip
+  k mod FRONTS together with the other N / FRONTS channels of that strip, which
+  take its groups in turn (channel k sends, in slot j, group
+  strip_start + j * N / FRONTS + k // FRONTS). While receiving, the picture
+  grows in FRONTS places at once, each strip from its top down; a lost band
+  costs every (N / FRONTS)-th group of one strip, filled in from the groups
+  above and below (always another channel's); nothing else is touched.
 * SoftCast power allocation per coefficient index (g ~ lambda^-1/4) and an
   LLSE receiver (x = g lambda / (g^2 lambda + sigma^2) y), sigma^2 per carrier
   from the training symbols. Echoes up to the cyclic prefix (20 ms, air
@@ -66,6 +71,7 @@ BLOCK_SYMBOLS = 48        # demodulated in blocks; timing tracked between them
 SEG = 32                  # DCT length along a row
 BINS = (0, 1, 2, 4, 8, 16, 32)   # coefficient-index bins for the variances in Meta
 N_CHANNELS = 12
+FRONTS = 4                # strips scanned at the same time (N_CHANNELS / FRONTS channels each)
 MIN_CHANNEL_SNR_DB = 0.0  # a channel below this is not used: its rows come from the neighbours
 DEFAULT_QUALITY = 100     # % of each segment's coefficients sent
 _META = struct.Struct(">BHB18B")
@@ -263,8 +269,22 @@ def _cells(m: AnalogOfdm, n_sym: int, is_train: np.ndarray):
     return [np.concatenate(c) if c else np.zeros((0, 2), int) for c in out]
 
 
+def _strip(n_groups: int) -> int:
+    return -(-n_groups // FRONTS)
+
+
 def _slots(n_groups: int) -> int:
-    return -(-n_groups // N_CHANNELS)
+    return -(-_strip(n_groups) // (N_CHANNELS // FRONTS))
+
+
+def _channel_groups(k: int, n_groups: int) -> np.ndarray:
+    """Group sent by channel k in each slot (-1: none, padding)."""
+    per = N_CHANNELS // FRONTS
+    strip = _strip(n_groups)
+    j = np.arange(_slots(n_groups))
+    within = j * per + k // FRONTS
+    g = (k % FRONTS) * strip + within
+    return np.where((within < strip) & (g < n_groups), g, -1)
 
 
 def _reals_per_channel(width, height, grey, keep) -> int:
@@ -309,7 +329,8 @@ def encode(img: Image.Image, grey: bool, quality: int, modem: str):
     is_train, known = _training(n_sym, m.n_data)
     grid = known.copy()
     for k, c in enumerate(_cells(m, n_sym, is_train)):
-        mine = vals[k::N_CHANNELS].ravel()
+        idx = _channel_groups(k, n_groups)
+        mine = np.where(idx[:, None] >= 0, vals[np.maximum(idx, 0)], 0.0).ravel()
         stream = np.zeros(2 * len(c))
         stream[: len(mine)] = mine
         grid[c[:, 0], c[:, 1]] = stream[0::2] + 1j * stream[1::2]
@@ -379,72 +400,155 @@ def _meta_decode(samples, start, df, fast):
     return None, d.timing_offset
 
 
+CLOCK_SYMBOLS = 33        # the clock search uses the first symbols (3 training symbols)
+PROGRESS_SYMBOLS = 8      # a partial picture after at least this many new symbols
+
+
+class Receiver:
+    """The analog picture after its header, decoded while the body arrives.
+    step(samples), called with the recording so far (the same positions, more
+    audio each time), returns a new partial picture when enough new audio came
+    (rows not received yet are grey), else None. Then: lost (the meta frame is
+    not decodable), finished and result = (picture, median channel SNR dB)."""
+
+    def __init__(self, h, data_start: int, df: float):
+        from . import pipeline
+        self.h, self.df = h, df
+        self.fast = pipeline.uses_fast_header(h.modem)
+        self.m = get_modem(h.modem)
+        self.data_start = data_start
+        self.step_len = header.n_samples(self.fast) + int(pipeline.GAP_S * FS)
+        self.meta = None
+        self.lost = self.finished = False
+        self.result = None
+        self.ratio = None
+        self.z, self.h2 = [], []
+        self.done_sym = 0          # symbols in complete blocks
+        self.block = 0
+        self.shown_sym = 0
+
+    def step(self, samples) -> "Image.Image | None":
+        if self.lost or self.finished:
+            return None
+        m, sym = self.m, self.m.profile.symbol
+        if self.meta is None:
+            if self.data_start + self.step_len > len(samples):
+                return None
+            raw, timing = _meta_decode(samples, self.data_start, self.df, self.fast)
+            meta = Meta.unpack(raw) if raw is not None else None
+            if meta is None or not 1 <= meta.keep <= SEG:
+                self.lost = True
+                return None
+            self.meta = meta
+            self.pos = self.data_start + self.step_len + int(round(np.clip(timing, -48, 48)))
+            self.is_train, self.known = _training(meta.n_sym, m.n_data)
+            self.blocks = _blocks(meta.n_sym)
+        n_sym = self.meta.n_sym
+        if self.pos + (n_sym - self.done_sym) * sym + 2 * sym <= len(samples):
+            avail = n_sym                                  # the body is all here
+        else:                                              # 2 symbols margin: drift, timing steps
+            avail = min(n_sym, self.done_sym + max(0, (len(samples) - self.pos) // sym - 2))
+        if self.ratio is None:
+            nc = min(self.blocks[0], CLOCK_SYMBOLS)
+            if avail < nc:
+                return None
+            self.ratio = _clock(samples, self.pos, m, nc, self.df, self.is_train, self.known)
+        while self.block < len(self.blocks) and self.done_sym + self.blocks[self.block] <= avail:
+            nb = self.blocks[self.block]
+            z, h2, t = m.demodulate_values(samples, self.pos, nb, self.df, self.ratio)
+            self.z.append(z)
+            self.h2.append(h2)
+            self.pos += nb * sym + int(round(np.clip(t, -48, 48)))
+            self.done_sym += nb
+            self.block += 1
+        if self.done_sym == n_sym:
+            self.finished = True
+            self.result = self._picture(np.concatenate(self.z), np.concatenate(self.h2), n_sym)
+            return self.result[0]
+        if avail - self.shown_sym < PROGRESS_SYMBOLS:
+            return None
+        z, h2 = list(self.z), list(self.h2)
+        extra = avail - self.done_sym
+        if extra >= 4:                                     # the block that is still arriving
+            try:
+                pz, ph, _ = m.demodulate_values(samples, self.pos, extra, self.df, self.ratio)
+                z.append(pz)
+                h2.append(ph)
+            except ValueError:
+                extra = 0
+        else:
+            extra = 0
+        n = self.done_sym + extra
+        if n == 0:
+            return None
+        self.shown_sym = avail
+        return self._picture(np.concatenate(z), np.concatenate(h2), n)[0]
+
+    def _picture(self, z, h2, n):
+        """Picture from the first n body symbols (the rest: not received = grey)."""
+        m, meta = self.m, self.meta
+        is_train, known = self.is_train[:n], self.known[:n]
+        if not is_train.any():
+            return Image.new("RGB", (self.h.layout.width, self.h.layout.height), (128,) * 3), float("nan")
+        mask = m._pilot_mask(n)
+        n_car = len(m.carriers)
+        car_of = np.array([np.flatnonzero(~mask[s]) for s in range(n)])
+        # Noise per CARRIER from the training symbols (before equalization: x |H|^2),
+        # averaged over +-4 carriers; per data cell sigma^2 = N0 / |H|^2.
+        err = np.abs(z - known) ** 2 * h2
+        acc = np.bincount(car_of[is_train].ravel(), err[is_train].ravel(), n_car)
+        cnt = np.bincount(car_of[is_train].ravel(), None, n_car)
+        k9 = np.ones(9)
+        n0 = np.convolve(acc, k9, "same") / np.maximum(np.convolve(cnt, k9, "same"), 1)
+        sigma2 = n0[car_of] / np.maximum(h2, 1e-12) / 2           # per real value
+
+        w, hh = self.h.layout.width, self.h.layout.height
+        n_groups, n_seg, kinds = _layout(w, hh, meta.grey)
+        keep = meta.keep
+        lam = _lam_table(meta.lam)[kinds][:, :keep]
+        g = _gains(lam)
+        gl = g * lam
+        slots = _slots(n_groups)
+        coef = np.zeros((n_groups, n_seg, SEG))
+        bad = np.zeros(n_groups, bool)
+        snrs = []
+        need = slots * n_seg * keep
+        if not hasattr(self, "_cells"):
+            self._cells = _cells(m, meta.n_sym, self.is_train)
+        for k, c in enumerate(self._cells):
+            c = c[c[:, 0] < n]                                   # the cells received so far
+            if not len(c):
+                continue
+            zc, sc = z[c[:, 0], c[:, 1]], sigma2[c[:, 0], c[:, 1]]
+            got = min(2 * len(zc), need)
+            y = np.zeros(need)
+            nv = np.full(need, np.inf)                            # not received: LLSE gives 0
+            y[0:got:2], y[1:got:2] = zc.real[: (got + 1) // 2], zc.imag[: got // 2]
+            nv[:got] = np.repeat(sc, 2)[:got]
+            y, nv = y.reshape(slots, n_seg, keep), nv.reshape(slots, n_seg, keep)
+            est = gl[None] / (g[None] * gl[None] + nv) * y
+            snrs.append(10 * np.log10(0.5 / max(float(np.median(sc)), 1e-12)))
+            idx = _channel_groups(k, n_groups)
+            ok = idx >= 0
+            coef[idx[ok], :, :keep] = est[ok]
+            if snrs[-1] < MIN_CHANNEL_SNR_DB:
+                bad[idx[ok]] = True
+        groups = idct(coef, norm="ortho", axis=2).reshape(n_groups, -1)
+        groups = _fill_groups(groups, bad)
+        return _picture(groups, w, hh, meta.grey), (float(np.median(snrs)) if snrs else float("nan"))
+
+
 def receive(samples, data_start: int, h, df: float):
     """Decode the analog picture whose header was read; data_start = the sample
     where the meta frame begins. Returns (picture, median channel SNR dB) or
     None (meta frame lost). Raises NeedMoreAudio if the body is not all there."""
-    from . import pipeline
-    fast = pipeline.uses_fast_header(h.modem)
-    m = get_modem(h.modem)
-    step = header.n_samples(fast) + int(pipeline.GAP_S * FS)
-    if data_start + step > len(samples):
-        raise NeedMoreAudio
-    raw, timing = _meta_decode(samples, data_start, df, fast)
-    if raw is None:
+    r = Receiver(h, data_start, df)
+    r.step(samples)
+    if r.lost:
         return None
-    meta = Meta.unpack(raw)
-    if not 1 <= meta.keep <= SEG:
-        return None
-    pos = data_start + step + int(round(np.clip(timing, -48, 48)))
-    if pos + meta.n_sym * m.profile.symbol > len(samples):
+    if not r.finished:
         raise NeedMoreAudio
-    is_train, known = _training(meta.n_sym, m.n_data)
-    ratio = _clock(samples, pos, m, _blocks(meta.n_sym)[0], df, is_train, known)
-    zs, h2s = [], []
-    for nb in _blocks(meta.n_sym):
-        z, h2, t = m.demodulate_values(samples, pos, nb, df, ratio)
-        zs.append(z)
-        h2s.append(h2)
-        pos += nb * m.profile.symbol + int(round(np.clip(t, -48, 48)))
-    z, h2 = np.concatenate(zs), np.concatenate(h2s)
-
-    # Noise per CARRIER from the training symbols (before equalization: x |H|^2),
-    # averaged over +-4 carriers; per data cell sigma^2 = N0 / |H|^2.
-    mask = m._pilot_mask(meta.n_sym)
-    n_car = len(m.carriers)
-    car_of = np.array([np.flatnonzero(~mask[s]) for s in range(meta.n_sym)])
-    err = np.abs(z - known) ** 2 * h2
-    acc = np.bincount(car_of[is_train].ravel(), err[is_train].ravel(), n_car)
-    cnt = np.bincount(car_of[is_train].ravel(), None, n_car)
-    k9 = np.ones(9)
-    n0 = np.convolve(acc, k9, "same") / np.maximum(np.convolve(cnt, k9, "same"), 1)
-    sigma2 = n0[car_of] / np.maximum(h2, 1e-12) / 2           # per real value
-
-    w, hh = h.layout.width, h.layout.height
-    n_groups, n_seg, kinds = _layout(w, hh, meta.grey)
-    keep = meta.keep
-    lam = _lam_table(meta.lam)[kinds][:, :keep]
-    g = _gains(lam)
-    slots = _slots(n_groups)
-    coef = np.zeros((slots * N_CHANNELS, n_seg, SEG))
-    bad = np.zeros(slots * N_CHANNELS, bool)
-    snrs = []
-    need = slots * n_seg * keep
-    for k, c in enumerate(_cells(m, meta.n_sym, is_train)):
-        zc, sc = z[c[:, 0], c[:, 1]], sigma2[c[:, 0], c[:, 1]]
-        y = np.empty(2 * len(zc))
-        y[0::2], y[1::2] = zc.real, zc.imag
-        nv = np.repeat(sc, 2)
-        y = y[:need].reshape(slots, n_seg, keep)
-        nv = nv[:need].reshape(slots, n_seg, keep)
-        gl = g[None] * lam[None]
-        coef[k::N_CHANNELS, :, :keep] = gl / (g[None] * gl + nv) * y
-        snrs.append(10 * np.log10(0.5 / max(float(np.median(sc)), 1e-12)))
-        if snrs[-1] < MIN_CHANNEL_SNR_DB:
-            bad[k::N_CHANNELS] = True
-    groups = idct(coef, norm="ortho", axis=2).reshape(slots * N_CHANNELS, -1)[:n_groups]
-    groups = _fill_groups(groups, bad[:n_groups])
-    return _picture(groups, w, hh, meta.grey), float(np.median(snrs))
+    return r.result
 
 
 CLOCK_GRID_PPM = np.arange(-120, 121, 10)

@@ -375,6 +375,9 @@ class RxTab(QWidget):
             self.objects[d["obj"]] = d["data"]
             self._show_picture()
             self._update_counters()
+        elif kind == "analog_progress":       # an analog picture growing (not complete yet)
+            self.objects[d["obj"]] = d["data"]
+            self._show_picture()
 
     def _add_preamble(self, s, h) -> None:
         r = self.table.rowCount()

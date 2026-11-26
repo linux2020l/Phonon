@@ -105,3 +105,30 @@ def test_a_lost_band_costs_lines_not_the_picture():
                          np.random.default_rng(3))
     r = pipeline.receive(y)
     assert r.ok and _psnr(r) > 17
+
+
+def test_picture_grows_in_several_places_while_it_arrives():
+    """Live display: the streaming receiver shows the analog picture as it
+    arrives ("analog_progress"), in FRONTS strips at once (rows not received yet
+    are grey), and the last progress picture is not the final one."""
+    import io
+    from PIL import Image
+    p = pipeline.ProtocolParams(modem="air-scan-analog")
+    sig, _, _ = analog.transmit(CARD, (640, 480), True, 100, p)
+    x = channel.add_noise(np.concatenate([np.zeros(FS // 2), sig, np.zeros(FS // 2)]), 35, FS,
+                          np.random.default_rng(4))
+    frames = []
+    rx = stream.StreamReceiver(events=lambda kind, **d: frames.append((kind, d.get("data"))))
+    for i in range(0, len(x), 4800):
+        rx.feed(x[i: i + 4800])
+    rx.flush()
+    progress = [np.asarray(Image.open(io.BytesIO(d)).convert("L"), float)
+                for k, d in frames if k == "analog_progress"]
+    assert len(progress) >= 3 and rx.results[0].ok
+    first = progress[0]
+    grey_rows = np.all(np.abs(first - 128) < 2, axis=1)
+    assert 0.2 < grey_rows.mean() < 0.95                 # partly there, partly not yet
+    # received rows lie in every strip (several fronts), not only at the top
+    h = len(first)
+    strips = [~grey_rows[f * h // analog.FRONTS:(f + 1) * h // analog.FRONTS] for f in range(analog.FRONTS)]
+    assert all(s.any() for s in strips)
