@@ -6,6 +6,7 @@ Usage:
                      [--rs-parity 32] [--depth N] [--repair 10] [--fm-comp] [--band 1000-2000]
     python encode.py ANY_FILE OUT.wav --file [--modem ...]        # the file as it is
     python encode.py "message text" OUT.wav --text [--modem ...]  # a text message
+    python encode.py SPEECH.wav OUT.wav --voice [--modem ...]     # a voice message (Opus 6 kbit/s)
 
 Modems: fsk4 (robust, 500 bit/s) or <profile>-<bpsk|qpsk|16qam> with profile
 narrow (FM/SSB radio), acoustic (speaker -> mic), wide (audio cable), room
@@ -29,7 +30,7 @@ import dataclasses
 import sys
 from pathlib import Path
 
-from imgsound import audio_io, filedata, image_codec, ldpc, packets, pipeline
+from imgsound import audio_io, filedata, image_codec, ldpc, packets, pipeline, voice
 from imgsound.modem import MODEMS, band_problem, split_band, supports_band, with_band
 
 
@@ -110,10 +111,13 @@ def main() -> int:
     what.add_argument("--file", action="store_true",
                       help="send IMAGE as a file, byte for byte (any type; zlib if it helps)")
     what.add_argument("--text", action="store_true", help="IMAGE is a text message to send")
+    what.add_argument("--voice", action="store_true",
+                      help="IMAGE is a recording (any audio format): send it as a voice message "
+                           "(Ogg/Opus 6 kbit/s, ~0.8 kB per second of speech)")
     args = ap.parse_args()
 
     params = dataclasses.replace(protocol_params(args), fm_emphasis_comp=args.fm_comp)
-    if args.file or args.text:
+    if args.file or args.text or args.voice:
         return send_file(args, params)
     grid = tuple(int(v) for v in args.grid.lower().split("x")) if args.grid else None
     layout, objects = image_codec.encode_layers(Path(args.image), args.mode,
@@ -146,11 +150,16 @@ def main() -> int:
 def send_file(args, params) -> int:
     if args.text:
         data, name = args.image.encode("utf-8"), filedata.TEXT_NAME
+    elif args.voice:
+        audio, rate = audio_io.load_recording(args.image)[0], 48000   # always 48 kHz
+        data, name = voice.encode(audio, rate), filedata.voice_name()
+        print(f"Voice:    {len(audio) / rate:.1f} s of audio -> {len(data)} B Ogg/Opus")
     else:
         path = Path(args.image)
         data, name = path.read_bytes(), path.name
     try:
-        layout, objects = filedata.encode(data, name, params, text=args.text)
+        layout, objects = filedata.encode(data, name, params, text=args.text,
+                                          voice=args.voice)
     except filedata.FileTooLarge as e:
         print(f"ERROR: {e}")
         return 2
@@ -159,7 +168,7 @@ def send_file(args, params) -> int:
     signal = pipeline.transmit_objects(objects, layout, codec=packets.CODEC_FILE, params=params)
     args.out_wav.parent.mkdir(parents=True, exist_ok=True)
     audio_io.write_wav(args.out_wav, signal, params.sample_rate, args.speaker)
-    kind = "Text" if args.text else "File"
+    kind = "Text" if args.text else "Voice" if args.voice else "File"
     print(f"{kind}:     {name}, {filedata.describe_size(len(data))}, "
           f"on air {filedata.describe_size(on_air)} (with its name"
           f"{', zlib' if on_air < len(data) else ''}), {len(objects)} object(s)")

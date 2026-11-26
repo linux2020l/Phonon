@@ -118,6 +118,8 @@ def save_file(r, out: Path) -> int:
         return 1
     if f.text:
         print("Message:  " + f.message)
+    if f.voice:
+        print("Voice:    a voice message (Ogg/Opus): open it with any audio player")
     # A folder: an existing one, or a path without an extension (created if needed:
     # 'decode.py rec.wav ../out/received/' on a first run). Else: next to that file.
     folder = out if out.is_dir() or not out.suffix else out.parent

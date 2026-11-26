@@ -224,6 +224,7 @@ class RxState : RxListener {
                 val what = when {
                     file == null -> "Picture"
                     file!!.optBoolean("text") -> "Message"
+                    file!!.optBoolean("voice") -> "Voice message"
                     else -> "File"
                 }
                 summary = (if (ok) "$what complete. " else if (d.getInt("n") > 0)
@@ -364,6 +365,11 @@ fun ReceiveScreen(s: RxState) {
                             Text(f.getString("message"), style = MaterialTheme.typography.bodyLarge)
                         }
                     } else {
+                        if (f.optBoolean("voice")) {
+                            Button(onClick = { VoicePlayer.play(f.getString("saved")) }) {
+                                Text("Play voice message")
+                            }
+                        }
                         Text(f.getString("name"), style = MaterialTheme.typography.titleMedium)
                         Text(sizeText + if (f.optBoolean("crc_ok")) "" else "  CRC MISMATCH: damaged",
                             style = MaterialTheme.typography.bodyMedium)

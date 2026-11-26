@@ -235,11 +235,57 @@ def _weighted_time_average(x: np.ndarray, w: np.ndarray, freq: int = 0,
     return np.where(den > 0, num / np.maximum(den, 1e-12), 0), den
 
 
+def _map_cfg(cfg, bits: np.ndarray) -> np.ndarray:
+    """Bits -> points for one modulation (bpc, pam, scale) of MODULATIONS."""
+    bpc, pam, scale = cfg
+    if pam is None:                                # BPSK
+        return 1.0 - 2.0 * bits
+    levels, gray = pam
+    half = bpc // 2
+    weights = 1 << np.arange(half)[::-1]
+    lut = np.empty(len(levels))
+    lut[gray @ weights] = levels                   # Gray code value -> level
+    b = bits.reshape(-1, bpc)
+    return (lut[b[:, :half] @ weights] + 1j * lut[b[:, half:] @ weights]) * scale
+
+
+def _soft_demap_cfg(cfg, z: np.ndarray, w: np.ndarray) -> np.ndarray:
+    """Max-log LLRs (positive = 0) per axis, times the weight w of each point."""
+    _, pam, scale = cfg
+    if pam is None:
+        levels, gray, axes = _PAM2[0], _PAM2[1], [z.real]
+    else:
+        levels, gray = pam
+        axes = [z.real / scale, z.imag / scale]
+    cols = []
+    for x in axes:
+        d2 = (x[:, None] - levels[None, :]) ** 2                # (n, levels)
+        for j in range(gray.shape[1]):
+            one = gray[:, j] == 1
+            cols.append((d2[:, one].min(axis=1) - d2[:, ~one].min(axis=1)) * w)
+    return np.stack(cols, axis=1).ravel()                      # same order as _demap_cfg
+
+
+def _demap_cfg(cfg, z: np.ndarray) -> np.ndarray:
+    """Hard decision: nearest level on each axis -> its Gray bits."""
+    _, pam, scale = cfg
+    if pam is None:
+        return (z.real < 0).astype(np.uint8)
+    levels, gray = pam
+    zs = z / scale
+    i_idx = np.argmin(np.abs(zs.real[:, None] - levels[None, :]), axis=1)
+    q_idx = np.argmin(np.abs(zs.imag[:, None] - levels[None, :]), axis=1)
+    return np.concatenate([gray[i_idx], gray[q_idx]], axis=1).astype(np.uint8).ravel()
+
+
 class OfdmModem(Modem):
 
-    def __init__(self, profile: OfdmProfile, modulation: str, papr_db: float | None = None):
+    def __init__(self, profile: OfdmProfile, modulation: str, papr_db: float | None = None,
+                 edge_modulation: str | None = None, core_hz: tuple | None = None):
         """papr_db: target peak-to-average ratio for clipping + filtering
-        (None = off, RMS fixed at OUTPUT_RMS, natural PAPR ~10.5 dB)."""
+        (None = off, RMS fixed at OUTPUT_RMS, natural PAPR ~10.5 dB).
+        edge_modulation + core_hz (E10, experimental): carriers outside
+        core_hz = (lo, hi) use edge_modulation instead of modulation."""
         self.profile = profile
         self.modulation = modulation
         self.name = f"{profile.name}-{modulation}"
@@ -253,7 +299,20 @@ class OfdmModem(Modem):
         # pilot pattern for symbol s is row s % ps
         self.pilot_rows = np.array([(j + s) % ps == 0 for s in range(ps)])
         self.n_data = n - n // ps
-        self.bits_per_symbol = self.n_data * self.bpc
+        # Modulation classes per carrier: 0 = `modulation`, 1 = edge_modulation.
+        self.classes = [MODULATIONS[modulation]]
+        self.carrier_class = np.zeros(n, int)
+        if edge_modulation is not None:
+            f = self.carriers * profile.spacing_hz
+            self.classes.append(MODULATIONS[edge_modulation])
+            self.carrier_class[(f < core_hz[0]) | (f > core_hz[1])] = 1
+        self.uniform = len(self.classes) == 1
+        self._class_bpc = np.array([c[0] for c in self.classes])
+        # Data bits per symbol for each row of the pilot pattern (equal when uniform).
+        cbpc = self._class_bpc[self.carrier_class]
+        self.row_bits = np.array([int(cbpc[~self.pilot_rows[r]].sum()) for r in range(ps)])
+        self.bits_per_symbol = (self.n_data * self.bpc if self.uniform
+                                else float(self.row_bits.mean()))
         lo, hi = self.carriers[0] * profile.spacing_hz, self.carriers[-1] * profile.spacing_hz
         self.description = (f"OFDM {modulation.upper()} ({profile.name}), {n} carriers x "
                             f"{profile.spacing_hz:g} Hz, {lo:.0f}-{hi:.0f} Hz, "
@@ -268,7 +327,22 @@ class OfdmModem(Modem):
         return self.bits_per_symbol * SAMPLE_RATE / self.profile.symbol
 
     def n_symbols(self, n_bytes: int) -> int:
-        return -(-n_bytes * 8 // self.bits_per_symbol)
+        if self.uniform:
+            return -(-n_bytes * 8 // self.bits_per_symbol)
+        ps, per = len(self.row_bits), int(self.row_bits.sum())
+        full, rem = divmod(n_bytes * 8, per)
+        return full * ps + (int(np.searchsorted(np.cumsum(self.row_bits), rem)) + 1 if rem else 0)
+
+    def _bits_in(self, n_sym: int) -> int:
+        """Data bits carried by n_sym symbols."""
+        if self.uniform:
+            return n_sym * self.bits_per_symbol
+        full, r = divmod(n_sym, len(self.row_bits))
+        return full * int(self.row_bits.sum()) + int(self.row_bits[:r].sum())
+
+    def _data_classes(self, mask: np.ndarray) -> np.ndarray:
+        """Modulation class of every data position, in fill order."""
+        return np.broadcast_to(self.carrier_class, mask.shape)[~mask]
 
     def samples_for_bytes(self, n_bytes: int) -> int:
         return self.n_symbols(n_bytes) * self.profile.symbol
@@ -297,15 +371,7 @@ class OfdmModem(Modem):
     # --- bits <-> constellation points ---
 
     def _map(self, bits: np.ndarray) -> np.ndarray:
-        if self.pam is None:                       # BPSK
-            return 1.0 - 2.0 * bits
-        levels, gray = self.pam
-        half = self.bpc // 2
-        weights = 1 << np.arange(half)[::-1]
-        lut = np.empty(len(levels))
-        lut[gray @ weights] = levels               # Gray code value -> level
-        b = bits.reshape(-1, self.bpc)
-        return (lut[b[:, :half] @ weights] + 1j * lut[b[:, half:] @ weights]) * self.scale
+        return _map_cfg(self.classes[0], bits)
 
     def _soft_demap(self, z: np.ndarray, h2: np.ndarray) -> np.ndarray:
         """Soft bits (LLRs, positive = 0) for equalized points z with channel power h2.
@@ -313,21 +379,40 @@ class OfdmModem(Modem):
         Max-log per axis: (squared distance to the nearest level whose bit is 1)
         minus (... whose bit is 0). After equalization the noise on z is
         sigma^2 / |H|^2, so multiplying by |H|^2 weights every carrier by how
-        much it can be trusted (a faded carrier says little). sigma^2 itself is
-        the same for all and cancels in the min-sum decoder.
+        much it can be trusted (a faded carrier says little); since E7 the weight
+        also divides by each carrier's own noise (_llr_weight).
         """
-        if self.pam is None:
-            levels, gray, axes = _PAM2[0], _PAM2[1], [z.real]
-        else:
-            levels, gray = self.pam
-            axes = [z.real / self.scale, z.imag / self.scale]
-        cols = []
-        for x in axes:
-            d2 = (x[:, None] - levels[None, :]) ** 2                # (n, levels)
-            for j in range(gray.shape[1]):
-                one = gray[:, j] == 1
-                cols.append((d2[:, one].min(axis=1) - d2[:, ~one].min(axis=1)) * h2)
-        return np.stack(cols, axis=1).ravel()                      # same order as _demap
+        return _soft_demap_cfg(self.classes[0], z, h2)
+
+    # Uneven modulation (E10): carrier classes with different modulations. The
+    # bits fill the data positions in order (symbol by symbol, carriers
+    # ascending), each position taking as many bits as its class carries.
+    def _class_bits(self, cls_pos: np.ndarray):
+        """For each class: (its modulation, its data positions, their bit indices)."""
+        bpc = self._class_bpc[cls_pos]
+        starts = np.cumsum(bpc) - bpc
+        for c, cfg in enumerate(self.classes):
+            sel = np.flatnonzero(cls_pos == c)
+            if len(sel):
+                yield cfg, sel, starts[sel][:, None] + np.arange(cfg[0])[None, :]
+
+    def _map_mixed(self, bits, cls_pos):
+        out = np.empty(len(cls_pos), complex)
+        for cfg, sel, idx in self._class_bits(cls_pos):
+            out[sel] = _map_cfg(cfg, bits[idx].ravel())
+        return out
+
+    def _demap_mixed(self, z, cls_pos):
+        out = np.empty(int(self._class_bpc[cls_pos].sum()), np.uint8)
+        for cfg, sel, idx in self._class_bits(cls_pos):
+            out[idx.ravel()] = _demap_cfg(cfg, z[sel])
+        return out
+
+    def _soft_demap_mixed(self, z, w, cls_pos):
+        out = np.empty(int(self._class_bpc[cls_pos].sum()))
+        for cfg, sel, idx in self._class_bits(cls_pos):
+            out[idx.ravel()] = _soft_demap_cfg(cfg, z[sel], w[sel])
+        return out
 
     def _llr_weight(self, z, hd, pilot_noise, data_pos) -> np.ndarray:
         """Weight of each data point's soft bits (see NOISE_WEIGHTING): the
@@ -346,20 +431,14 @@ class OfdmModem(Modem):
 
     def _demap(self, z: np.ndarray) -> np.ndarray:
         """Hard decision: nearest level on each axis -> its Gray bits."""
-        if self.pam is None:
-            return (z.real < 0).astype(np.uint8)
-        levels, gray = self.pam
-        zs = z / self.scale
-        i_idx = np.argmin(np.abs(zs.real[:, None] - levels[None, :]), axis=1)
-        q_idx = np.argmin(np.abs(zs.imag[:, None] - levels[None, :]), axis=1)
-        return np.concatenate([gray[i_idx], gray[q_idx]], axis=1).astype(np.uint8).ravel()
+        return _demap_cfg(self.classes[0], z)
 
     # --- transmitter ---
 
     def modulate_block(self, data: bytes) -> np.ndarray:
         p = self.profile
         n_sym = self.n_symbols(len(data))
-        n_bits = n_sym * self.bits_per_symbol
+        n_bits = self._bits_in(n_sym)
         # Zero-pad to whole symbols BEFORE scrambling: unscrambled zero padding
         # would put the same point on every carrier of the last symbol, adding up
         # to a huge peak that gets clipped (found in M6: broke the last symbol).
@@ -370,7 +449,8 @@ class OfdmModem(Modem):
 
         mask = self._pilot_mask(n_sym)
         grid = np.zeros((n_sym, len(self.carriers)), dtype=complex)
-        grid[~mask] = self._map(bits)              # fills symbol by symbol, carriers ascending
+        grid[~mask] = (self._map(bits) if self.uniform      # fills symbol by symbol, carriers ascending
+                       else self._map_mixed(bits, self._data_classes(mask)))
         grid[mask] = self._pilot_values(n_sym)[mask]
 
         spectrum = np.zeros((n_sym, p.fft_size // 2 + 1), dtype=complex)
@@ -533,16 +613,24 @@ class OfdmModem(Modem):
         data_pos = ~mask
         hd = h[data_pos]
         z = y[data_pos] / np.where(np.abs(hd) > 1e-12, hd, 1e-12)
-        bits = self._demap(z)[: n_bytes * 8]
+        weights = self._llr_weight(z, hd, pilot_noise, data_pos)
+        if self.uniform:
+            bits = self._demap(z)[: n_bytes * 8]
+            llr = self._soft_demap(z, weights)[: n_bytes * 8]
+            bpc_pos = self.bpc
+        else:
+            cls_pos = self._data_classes(mask)
+            bits = self._demap_mixed(z, cls_pos)[: n_bytes * 8]
+            llr = self._soft_demap_mixed(z, weights, cls_pos)[: n_bytes * 8]
+            bpc_pos = self._class_bpc[cls_pos]
         scr = self._scrambler(n_bytes)
         data = (np.packbits(bits) ^ scr).tobytes()
-        llr = self._soft_demap(z, self._llr_weight(z, hd, pilot_noise, data_pos))[: n_bytes * 8]
         llr = np.where(np.unpackbits(scr) == 1, -llr, llr)  # descramble: flipped bit = flipped sign
 
         # Quality: carrier strength (notches) x symbol strength (dropouts).
         mag = np.abs(h)
         rel = mag / max(np.median(mag), 1e-12) * np.minimum(rel_level, 1.0)[:, None]
-        per_bit = np.repeat(rel[data_pos], self.bpc)[: n_bytes * 8]
+        per_bit = np.repeat(rel[data_pos], bpc_pos)[: n_bytes * 8]
         quality = per_bit.reshape(n_bytes, 8).min(axis=1)
         # cpe_rate (rad per symbol) is a frequency error still left: in Hz.
         residual_hz = cpe_rate / (2 * np.pi * p.symbol / SAMPLE_RATE)

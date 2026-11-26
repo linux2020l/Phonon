@@ -344,3 +344,31 @@ def test_file_and_text_message_from_tab_to_tab(app, tmp_path, monkeypatch):
             assert rx.file.text and rx.picture.text() == message
             assert rx.saved_path.name == filedata.TEXT_NAME
         assert rx.save_btn.isEnabled() and rx.save_btn.text() == "Save file as..."
+
+
+def test_voice_message_from_tab_to_tab(app, tmp_path, monkeypatch):
+    """Voice message: audio -> Opus on the Transmit tab, received as a voice file
+    with its Play button on the Receive tab."""
+    import numpy as np
+    from imgsound import audio_io
+    from imgsound_gui import rx_tab
+    from imgsound_gui.rx_tab import RxTab
+    from imgsound_gui.tx_tab import TxTab
+    monkeypatch.setattr(rx_tab, "RECEIVED_DIR", tmp_path / "received")
+    t = np.arange(3 * 48000) / 48000
+    speech = 0.3 * np.sin(2 * np.pi * 3 * t) ** 2 * np.sin(2 * np.pi * 220 * t)
+    tx = TxTab()
+    tx.select_modem("air-16qam")
+    tx.set_voice(speech, 48000)
+    assert tx.kind() == "voice" and tx.voice_row.isVisibleTo(tx) and tx.voice_data[:4] == b"OggS"
+    _wait_for_signal(app, tx)
+    wav = tmp_path / "voice.wav"
+    audio_io.write_wav(wav, tx.signal, 48000, "left")
+    rx = RxTab()
+    rx.decode_file(wav)
+    end = time.time() + 120
+    while rx.file is None and time.time() < end:
+        app.processEvents()
+        time.sleep(0.02)
+    assert rx.file is not None and rx.file.voice and rx.file.data == tx.voice_data
+    assert rx.voice_btn.isVisibleTo(rx)

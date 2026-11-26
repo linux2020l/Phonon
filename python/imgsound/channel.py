@@ -56,6 +56,9 @@ class ChannelModel:
     # HF ionospheric path (Watterson model, see watterson): (differential delay s,
     # Doppler / frequency spread Hz) of two equal, independently fading paths.
     hf_fading: tuple[float, float] | None = None
+    # Receiver AGC (automatic gain control), see agc(): (attack s, release s).
+    # SSB receivers: fast ~(0.002, 0.1), slow ~(0.01, 1.0).
+    agc: tuple[float, float] | None = None
 
 
 MODELS: dict[str, ChannelModel] = {
@@ -272,6 +275,31 @@ def watterson(x: np.ndarray, delay_s: float, spread_hz: float, fs: int,
     return np.real((g1 * a + g2 * a2) / np.sqrt(2))
 
 
+def agc(x: np.ndarray, fs: int, attack_s: float, release_s: float, block_s: float = 0.001) -> np.ndarray:
+    """Receiver AGC: the gain follows the signal's peak envelope, rising peaks
+    are caught within `attack_s`, falling ones let go over `release_s`, and the
+    gain keeps that envelope at a constant level. As in a radio, it acts on
+    signal + noise together and makes the received level change with the
+    signal's own peaks: what an analog body (amplitudes = picture) must survive.
+    Envelope per `block_s` (peak of |x|), smoothed by a one-pole filter with the
+    attack / release time constants, gain interpolated back to every sample."""
+    x = np.asarray(x, dtype=np.float64)
+    n = max(1, int(round(block_s * fs)))
+    m = -(-len(x) // n)
+    peaks = np.abs(np.concatenate([x, np.zeros(m * n - len(x))])).reshape(m, n).max(axis=1)
+    a_up = 1 - np.exp(-block_s / attack_s)
+    a_dn = 1 - np.exp(-block_s / release_s)
+    env = np.empty(m)
+    e = peaks[0]
+    for i, p in enumerate(peaks):              # one step per block: fast enough
+        e += (a_up if p > e else a_dn) * (p - e)
+        env[i] = e
+    floor = 1e-3 * max(float(env.max()), 1e-12)   # no infinite gain in silence
+    gain = 0.5 / np.maximum(env, floor)
+    t = (np.arange(m) + 0.5) * n
+    return x * np.interp(np.arange(len(x)), t, gain)
+
+
 def frequency_shift(x: np.ndarray, offset_hz: float, fs: int) -> np.ndarray:
     """Shift every frequency component by offset_hz (as SSB mistuning does).
 
@@ -430,6 +458,8 @@ def simulate(
         y = add_noise(y, snr_db, fs, rng, signal_power)
     if model.band_hz:
         y = bandpass(y, model.band_hz, fs, model.filter_order)
+    if model.agc:
+        y = agc(y, fs, *model.agc)
     if model.clock_ppm:
         y = clock_offset(y, model.clock_ppm)  # the RX sound card samples it
 

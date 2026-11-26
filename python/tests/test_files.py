@@ -160,3 +160,39 @@ def test_decode_py_saves_into_a_new_folder(tmp_path):
     assert (tmp_path / "received" / "a.bin").read_bytes() == b"payload"
     assert decode.save_file(r, tmp_path / "x.bin") == 0          # a file path: next to it
     assert (tmp_path / "a.bin").exists()
+
+
+def _speechlike(seconds, fs=48000, seed=0):
+    """A voiced buzz with formants, syllable-rate envelope and a little noise."""
+    rng = np.random.default_rng(seed)
+    t = np.arange(int(seconds * fs)) / fs
+    env = np.sin(2 * np.pi * 3.5 * t) ** 2
+    tone = (np.sign(np.sin(2 * np.pi * 130 * t)) * 0.2 + 0.5 * np.sin(2 * np.pi * 700 * t)
+            + 0.3 * np.sin(2 * np.pi * 1900 * t))
+    return 0.25 * env * tone + 0.005 * rng.normal(size=len(t))
+
+
+def test_voice_is_small_ogg_opus_and_plays_back():
+    """voice.encode: Ogg/Opus at ~6 kbit/s (~0.8 kB per second), decodes to audio
+    of the same length with the same level."""
+    from imgsound import voice
+    x = _speechlike(10.0)
+    data = voice.encode(x, 48000)
+    assert voice.is_voice_file(data)
+    assert 5_000 < len(data) < 10_500                       # 10 s at ~6-8 kbit/s
+    y = voice.decode(data, 48000)
+    assert abs(len(y) - len(x)) < 0.1 * 48000
+    rms = lambda a: float(np.sqrt(np.mean(a ** 2)))  # noqa: E731
+    assert rms(y) == pytest.approx(rms(x), rel=0.3)
+
+
+def test_voice_message_through_the_simulator():
+    """A voice message is a file with FLAG_VOICE: the receiver knows to offer Play."""
+    from imgsound import voice
+    data = voice.encode(_speechlike(4.0, seed=1), 48000)
+    layout, objects = filedata.encode_voice(data, P, name="voice_test.opus")
+    tx = pipeline.transmit_objects(objects, layout, codec=packets.CODEC_FILE, params=P)
+    r = pipeline.receive(channel.add_noise(tx, 25, 48000, np.random.default_rng(2)))
+    f = filedata.decode(r.layout, r.objects)
+    assert f.voice and not f.text and f.crc_ok and f.data == data and f.name == "voice_test.opus"
+    assert not filedata.unwrap(filedata.wrap(b"x", "a.bin")).voice

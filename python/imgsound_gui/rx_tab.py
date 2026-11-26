@@ -30,9 +30,9 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QGroupBox, QHB
                                QLabel, QMessageBox, QProgressBar, QPushButton, QScrollArea,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from imgsound import audio_io, filedata, image_codec, pipeline, stream
+from imgsound import audio_io, filedata, image_codec, pipeline, stream, voice
 
-from .audio import Recorder, input_devices
+from .audio import Player, Recorder, input_devices
 from .packet_map import PacketMap
 from .tx_tab import object_label
 from .workers import Job
@@ -128,6 +128,10 @@ class RxTab(QWidget):
         self.level.setToolTip("input peak level, -60 ... 0 dBFS")
         self.save_btn = QPushButton("Save picture...", enabled=False)
         self.save_btn.clicked.connect(self._save_picture)
+        # A received voice message (filedata FLAG_VOICE): play it on the default output.
+        self.voice_btn = QPushButton("Play voice message", visible=False)
+        self.voice_btn.clicked.connect(self._play_voice)
+        self.voice_player = Player()
         self.save_audio = QCheckBox("Save audio", checked=True)
         self.save_audio.setToolTip(f"while listening, write everything heard to {LIVE_DIR}\\live_*.wav")
         self.file_label = QLabel("not listening")
@@ -137,7 +141,7 @@ class RxTab(QWidget):
         top.addWidget(self.input, 1)
         top.addWidget(self.level)
         top.addWidget(self.save_audio)
-        for w in (self.open_btn, self.save_btn):
+        for w in (self.open_btn, self.save_btn, self.voice_btn):
             top.addWidget(w)
         top.addWidget(self.file_label, 2)
         # Pictures heard only partly (live or from files), by image_id: the next
@@ -232,6 +236,11 @@ class RxTab(QWidget):
         self.picture.setTextFormat(Qt.AutoText)
         self.picture.setTextInteractionFlags(Qt.NoTextInteraction)
         self.save_btn.setText("Save picture...")
+        self.voice_btn.setVisible(False)
+
+    def _play_voice(self) -> None:
+        if self.file is not None and self.file.voice:
+            self.voice_player.play(voice.decode(self.file.data, 48000), 48000)
 
     def _reset(self) -> None:
         self._clear_file()
@@ -380,10 +389,12 @@ class RxTab(QWidget):
             self.picture.setTextInteractionFlags(Qt.TextSelectableByMouse)   # copy it
         else:
             self.picture.setTextFormat(Qt.RichText)
-            self.picture.setText(f"<b>{f.name}</b><br>{filedata.describe_size(len(f.data))}"
+            what = "Voice message: " if f.voice else ""
+            self.picture.setText(f"{what}<b>{f.name}</b><br>{filedata.describe_size(len(f.data))}"
                                  f"{state}<br>saved to {self.saved_path}")
         self.save_btn.setText("Save file as...")
         self.save_btn.setEnabled(True)
+        self.voice_btn.setVisible(f.voice)
 
     def _show_picture(self) -> None:
         if self.layout_info is None:
@@ -468,6 +479,7 @@ class RxTab(QWidget):
 
     def shutdown(self) -> None:
         self.listener.stop()
+        self.voice_player.stop()
 
     def _save_picture(self) -> None:
         if self.file is not None:                 # a received file: save a copy where wanted

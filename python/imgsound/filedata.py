@@ -19,6 +19,7 @@ Wrapped format (version 1, integers big-endian):
     0       1     version       1
     1       1     flags         bit 0: content is zlib-compressed
                                 bit 1: a text message (UTF-8), shown, not only saved
+                                bit 2: a voice message (Ogg/Opus, voice.py): playable
     2       4     size          content size in bytes, before compression
     6       4     crc32         CRC-32 of the content, before compression
     10      1     name_len      N, UTF-8 bytes of the name (<= MAX_NAME_BYTES)
@@ -48,6 +49,7 @@ from .image_codec import LAYOUT_FILE, Layout
 VERSION = 1
 FLAG_ZLIB = 1
 FLAG_TEXT = 2
+FLAG_VOICE = 4
 MAX_NAME_BYTES = 200
 MAX_OBJECT_SYMBOLS = 2048          # fountain symbols per object (see 2. above)
 MAX_OBJECTS = 255                  # object number is 8 bits in every packet
@@ -74,6 +76,7 @@ class FileData:
     data: bytes        # the content
     text: bool         # a text message
     crc_ok: bool       # content matches the CRC-32 the sender computed
+    voice: bool = False  # a voice message (Ogg/Opus): offer to play it
 
     @property
     def message(self) -> str:
@@ -92,9 +95,9 @@ def limits(modem: str) -> tuple[int, int]:
     return LIMITS_FAST if net_kbps(modem) >= FAST_KBPS else LIMITS_SLOW
 
 
-def wrap(data: bytes, name: str, text: bool = False) -> bytes:
+def wrap(data: bytes, name: str, text: bool = False, voice: bool = False) -> bytes:
     """Content -> the wrapped bytes (prefix + content, compressed if smaller)."""
-    flags = FLAG_TEXT if text else 0
+    flags = (FLAG_TEXT if text else 0) | (FLAG_VOICE if voice else 0)
     body = data
     packed = zlib.compress(data, 9)
     if len(packed) < len(data):
@@ -120,7 +123,7 @@ def unwrap(wrapped: bytes) -> FileData:
         d = zlib.decompressobj()
         body = d.decompress(body, size + 1)      # never more than announced (+1 to notice)
     return FileData(name, body, bool(flags & FLAG_TEXT),
-                    len(body) == size and zlib.crc32(body) == crc)
+                    len(body) == size and zlib.crc32(body) == crc, bool(flags & FLAG_VOICE))
 
 
 def peek(first_object: bytes) -> tuple[str, int, bool] | None:
@@ -146,11 +149,11 @@ def split(wrapped: bytes, symbol_size: int) -> list[bytes]:
 
 
 def encode(data: bytes, name: str, params, text: bool = False,
-           check_limit: bool = True) -> tuple[Layout, list[bytes]]:
+           check_limit: bool = True, voice: bool = False) -> tuple[Layout, list[bytes]]:
     """A file (or a text message) -> (Layout, objects) for pipeline.transmit_objects
     with codec=packets.CODEC_FILE. params: pipeline.ProtocolParams (symbol size,
     and the modem for the size limit)."""
-    wrapped = wrap(data, name, text)
+    wrapped = wrap(data, name, text, voice)
     if check_limit:
         _, hard = limits(params.modem)
         if len(wrapped) > hard:
@@ -163,6 +166,17 @@ def encode(data: bytes, name: str, params, text: bool = False,
 
 def encode_text(message: str, params) -> tuple[Layout, list[bytes]]:
     return encode(message.encode("utf-8"), TEXT_NAME, params, text=True)
+
+
+def voice_name() -> str:
+    """File name of a new voice message: voice_YYYYmmdd_HHMMSS.opus (sender's clock)."""
+    import time
+    return time.strftime("voice_%Y%m%d_%H%M%S.opus")
+
+
+def encode_voice(opus: bytes, params, name: str | None = None) -> tuple[Layout, list[bytes]]:
+    """A recorded voice message (Ogg/Opus bytes, voice.encode) -> (Layout, objects)."""
+    return encode(opus, name or voice_name(), params, voice=True)
 
 
 def decode(layout: Layout, objects: dict) -> FileData | None:

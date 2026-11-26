@@ -23,12 +23,12 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog
                                QSpinBox,
                                QVBoxLayout, QWidget)
 
-from imgsound import analog, audio_io, filedata, image_codec, ldpc, packets, pipeline
+from imgsound import analog, audio_io, filedata, image_codec, ldpc, packets, pipeline, voice
 from imgsound.image_codec import LAYOUT_PREVIEW
 from imgsound import modem as modem_mod
 from imgsound.modem import MODEMS, get_modem
 
-from .audio import Player, output_devices
+from .audio import Player, Recorder, output_devices
 from .packet_map import PacketMap
 from .workers import Job
 
@@ -70,7 +70,8 @@ def modem_choices() -> list[tuple[str, str]]:
 
 
 # What the Transmit tab sends (a file / text message: imgsound.filedata).
-CONTENT_CHOICES = [("picture", "Picture"), ("file", "File (any type)"), ("text", "Text message")]
+CONTENT_CHOICES = [("picture", "Picture"), ("file", "File (any type)"), ("text", "Text message"),
+                   ("voice", "Voice message")]
 
 
 def object_label(layout, obj: int) -> str:
@@ -86,11 +87,13 @@ def object_label(layout, obj: int) -> str:
     return f"tile {obj // layout.cols + 1},{obj % layout.cols + 1}"
 
 
-def _file_note(data: bytes, name: str, text: bool, objects: list[bytes], params) -> str:
+def _file_note(data: bytes, name: str, text: bool, objects: list[bytes], params,
+               voice_s: float | None = None) -> str:
     """What the Transmit tab says about a file / message (HTML): sizes, limits."""
     on_air = sum(len(o) for o in objects)
     warn, hard = filedata.limits(params.modem)
-    what = "Text message" if text else f"<b>{filedata.safe_name(name)}</b>"
+    what = ("Text message" if text else f"Voice message, {voice_s:.1f} s" if voice_s is not None
+            else f"<b>{filedata.safe_name(name)}</b>")
     note = (f"{what}: {filedata.describe_size(len(data))}, on air "
             f"{filedata.describe_size(on_air)}"
             f"{' (zlib)' if on_air < len(data) else ''}, {len(objects)} part(s)")
@@ -178,6 +181,23 @@ class TxTab(QWidget):
         self.text_edit = QPlainTextEdit(placeholderText="Message to send (UTF-8, any language)")
         self.text_edit.setMaximumHeight(140)
         self.text_edit.setMaximumWidth(PREVIEW_W)
+        # Voice message (voice.py): record from the default microphone or open
+        # any audio file; kept as Ogg/Opus bytes, sent as a file with FLAG_VOICE.
+        self.voice_data: bytes | None = None
+        self.voice_seconds = 0.0
+        self._voice_chunks: list = []
+        self.voice_recorder = Recorder(self._voice_chunks.append)
+        self.voice_rec_btn = QPushButton("Record")
+        self.voice_rec_btn.clicked.connect(self._toggle_voice_recording)
+        self.voice_open_btn = QPushButton("Open audio file...")
+        self.voice_open_btn.clicked.connect(self._choose_voice_file)
+        self.voice_play_btn = QPushButton("Play", enabled=False)
+        self.voice_play_btn.clicked.connect(self._play_voice)
+        self.voice_row = QWidget()
+        vr = QHBoxLayout(self.voice_row)
+        vr.setContentsMargins(0, 0, 0, 0)
+        for b in (self.voice_rec_btn, self.voice_open_btn, self.voice_play_btn):
+            vr.addWidget(b)
         self.pic_settings = QWidget()          # the picture's own settings, hidden for files
         pic_form.setContentsMargins(0, 0, 0, 0)
         self.pic_settings.setLayout(pic_form)
@@ -187,6 +207,7 @@ class TxTab(QWidget):
         pv.addWidget(self.open_btn)
         pv.addWidget(self.file_btn)
         pv.addWidget(self.text_edit)
+        pv.addWidget(self.voice_row)
         pv.addWidget(self.preview)
         pv.addWidget(self.image_info)
         pv.addWidget(self.pic_settings)
@@ -405,10 +426,11 @@ class TxTab(QWidget):
         self.pic_settings.setVisible(kind == "picture")
         self.file_btn.setVisible(kind == "file")
         self.text_edit.setVisible(kind == "text")
-        self.preview.setVisible(kind != "text")
+        self.voice_row.setVisible(kind == "voice")
+        self.preview.setVisible(kind not in ("text", "voice"))
 
     def kind(self) -> str:
-        """'picture', 'file' or 'text'."""
+        """'picture', 'file', 'text' or 'voice'."""
         return self.content.currentData()
 
     def _has_source(self) -> bool:
@@ -417,6 +439,8 @@ class TxTab(QWidget):
             return self.file_path is not None
         if kind == "text":
             return bool(self.text_edit.toPlainText().strip())
+        if kind == "voice":
+            return self.voice_data is not None
         return bool(self.image_path)
 
     def _choose_file(self) -> None:
@@ -434,11 +458,47 @@ class TxTab(QWidget):
         self.content.setCurrentIndex(self.content.findData("text"))
         self.text_edit.setPlainText(message)
 
-    def _file_source(self) -> tuple[bytes, str, bool]:
-        """(content, name, is text) of the file / text message to send."""
+    def _file_source(self) -> tuple[bytes, str, bool, bool]:
+        """(content, name, is text, is voice) of the file / message to send."""
         if self.kind() == "text":
-            return self.text_edit.toPlainText().encode("utf-8"), filedata.TEXT_NAME, True
-        return self.file_path.read_bytes(), self.file_path.name, False
+            return self.text_edit.toPlainText().encode("utf-8"), filedata.TEXT_NAME, True, False
+        if self.kind() == "voice":
+            return self.voice_data, self.voice_name, False, True
+        return self.file_path.read_bytes(), self.file_path.name, False, False
+
+    # --- voice message --------------------------------------------------------
+    def _toggle_voice_recording(self) -> None:
+        if self.voice_recorder.active:
+            self.voice_recorder.stop()
+            self.voice_rec_btn.setText("Record")
+            if self._voice_chunks:
+                self.set_voice(np.concatenate(self._voice_chunks).astype(np.float64), 48000)
+            return
+        self._voice_chunks.clear()
+        self.content.setCurrentIndex(self.content.findData("voice"))
+        self.voice_recorder.start()          # the default input device
+        self.voice_rec_btn.setText("Stop recording")
+        self.image_info.setText("recording... press Stop recording when done")
+
+    def _choose_voice_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Audio to send as a voice message", "",
+                                              "Audio (*.wav *.mp3 *.m4a *.ogg *.opus *.flac);;Any (*)")
+        if path:
+            self.set_voice(audio_io.load_recording(path)[0], 48000)
+
+    def set_voice(self, audio: np.ndarray, rate: int) -> None:
+        """Audio -> the voice message to send (Ogg/Opus, voice.encode)."""
+        self.voice_data = voice.encode(audio, rate)
+        self.voice_seconds = len(audio) / rate
+        self.voice_name = filedata.voice_name()
+        self.voice_play_btn.setEnabled(True)
+        self.content.setCurrentIndex(self.content.findData("voice"))
+        self._settings_changed()
+
+    def _play_voice(self) -> None:
+        if self.voice_data is not None:
+            self.player.play(voice.decode(self.voice_data, 48000), 48000,
+                             self.device.currentData(), "both")
 
     # --- picture and settings ---------------------------------------------------
     def _choose_image(self) -> None:
@@ -494,12 +554,14 @@ class TxTab(QWidget):
         job_id, (path, mode, size, quality, grid, grey) = self.preview_id, self._encode_args()
         modem = self.modem.currentData()
         if self.kind() != "picture":
-            params, source = self.params(), self._file_source()
+            params, source, voice_s = self.params(), self._file_source(), self.voice_seconds
 
             def encode():
-                data, name, text = source
-                layout, objects = filedata.encode(data, name, params, text, check_limit=False)
-                return job_id, layout, objects, _file_note(data, name, text, objects, params)
+                data, name, text, is_voice = source
+                layout, objects = filedata.encode(data, name, params, text, check_limit=False,
+                                                  voice=is_voice)
+                return job_id, layout, objects, _file_note(data, name, text, objects, params,
+                                                           voice_s if is_voice else None)
 
             job = Job(encode)
             job.done.connect(self._preview_done)
@@ -585,18 +647,20 @@ class TxTab(QWidget):
         self.plan_info.setText("encoding the picture and building the signal...")
 
         if self.kind() != "picture":
-            source = self._file_source()
+            source, voice_s = self._file_source(), self.voice_seconds
 
             def build():
                 if analog.is_analog(params.modem):
                     raise ValueError("the analog modems carry pictures only")
-                data, name, text = source
-                layout, objects = filedata.encode(data, name, params, text)   # size limit
+                data, name, text, is_voice = source
+                layout, objects = filedata.encode(data, name, params, text,   # size limit
+                                                  voice=is_voice)
                 timeline = []
                 sig = pipeline.transmit_objects(objects, layout, codec=packets.CODEC_FILE,
                                                 params=params, timeline=timeline)
                 return (job_id, params, sig, timeline, layout, objects,
-                        _file_note(data, name, text, objects, params))
+                        _file_note(data, name, text, objects, params,
+                                   voice_s if is_voice else None))
 
             job = Job(build)
             job.done.connect(self._build_done)
@@ -770,3 +834,4 @@ class TxTab(QWidget):
 
     def shutdown(self) -> None:
         self.player.stop()
+        self.voice_recorder.stop()

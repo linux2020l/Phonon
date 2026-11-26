@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
-from imgsound import analog, audio_io, filedata, image_codec, packets, pipeline, stream
+from imgsound import analog, audio_io, filedata, image_codec, packets, pipeline, stream, voice
 from imgsound.image_codec import LAYOUT_PREVIEW
 from imgsound import modem as modem_lib
 from imgsound.modem import MODEMS, get_modem
@@ -229,17 +229,20 @@ def encode_picture(image_bytes, mode: str, cols: int, rows: int, max_w: int, max
     })
 
 
-def encode_file(data, name: str, is_text: bool, modem: str) -> str:
+def encode_file(data, name: str, is_text: bool, modem: str, is_voice: bool = False) -> str:
     """A file or a text message (UTF-8 bytes) to send (kept here for build):
     JSON like encode_picture's, without a preview; size_text says the sizes and
     whether it is over this modem's warning / limit (filedata.limits)."""
     data = bytes(data)
+    if is_voice:      # Android's recorder: one Ogg page per 20 ms packet -> full pages (voice.py)
+        data = voice.compact_ogg(data)
     params = pipeline.ProtocolParams(modem=modem if not analog.is_analog(modem) else "air-16qam")
-    layout, objects = filedata.encode(data, name, params, bool(is_text), check_limit=False)
+    layout, objects = filedata.encode(data, name, params, bool(is_text), check_limit=False,
+                                      voice=bool(is_voice))
     _tx.update(layout=layout, objects=objects, signal=None, codec=packets.CODEC_FILE)
     on_air = sum(map(len, objects))
     warn, hard = filedata.limits(params.modem)
-    what = "Text message" if is_text else filedata.safe_name(name)
+    what = "Text message" if is_text else "Voice message" if is_voice else filedata.safe_name(name)
     text = (f"{what}: {filedata.describe_size(len(data))}, on air {filedata.describe_size(on_air)}"
             f"{' (zlib)' if on_air < len(data) else ''}, {len(objects)} part(s)")
     if analog.is_analog(modem):
@@ -418,6 +421,7 @@ class Receiver:
                                "parts": len(self.objects), "n": self.layout.n_objects})
         f = self.file
         return json.dumps({"complete": True, "name": f.name, "size": len(f.data), "text": f.text,
+                           "voice": f.voice,
                            "message": f.message if f.text else "", "crc_ok": f.crc_ok,
                            "saved": self.saved})
 

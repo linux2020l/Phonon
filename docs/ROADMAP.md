@@ -1,0 +1,55 @@
+# Roadmap (status 2026-11-26)
+
+What is done, what is next, and what was tried and rejected. Details and numbers
+are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short list.
+
+## Done on 2026-11-25 / 26
+
+| Item | Result | DESIGN |
+|---|---|---|
+| Files and text messages (PC, GUI, app) | live both ways, bit-exact | 3.7 |
+| Custom band (`narrow-qpsk@1000-2000`, header v5) | through a 1000-2000 Hz SSB filter | 4.2 |
+| Modem pruning: acoustic-*, wide-*, wide-64qam removed (ids retired) | 12 modems left | 4.2 |
+| Soft-bit weights per carrier (E7) | live recordings 768 -> 431 failed codewords | 6.1 E7 |
+| Header v6: total_blocks + 2 reserved bytes | "blocks a-b of N, ~s left" | 6.1 |
+| Android: listening with the screen off (foreground service) | live, deep Doze: picture complete | - |
+| Voice messages (Opus 6 kbit/s; Android Ogg page repacking) | live both ways | 3.8 |
+
+## Studied and NOT adopted (keep the reasons)
+
+| Idea (source) | Why not | DESIGN |
+|---|---|---|
+| Faster 4-FSK for FM, 500-600 baud (review) | narrow-bpsk is faster at the same thresholds; same code loses 6-12 dB | E8 |
+| Soft-decoded header (polar) (review) | the header never fails first; where it fails, the preamble fails too | E9 |
+| Uneven QAM across the air band (Wi-Fi 8 UEQM) | same speed-for-SNR line as the uniform modes | E10 |
+| DCM (Wi-Fi 6) | a repetition code; LDPC 1/4 would be stronger; codewords already span all carriers | - |
+| Subband puncturing with a mask (Wi-Fi 7) | one-way: the sender cannot know the receiver's noise; custom band + E7 cover it | - |
+| Zadoff-Chu preamble (LTE) | chirp: frequency offset becomes timing error (why we left chirps); sounded like a siren | - |
+| Decision-directed noise estimate (E7 variant) | lost badly on HF fading | E7 |
+
+## Next (in this order unless decided otherwise)
+
+1. ~~E11 analog picture under receiver AGC~~ done: ceiling ~21-23 dB PSNR, little loss at low SNR (DESIGN E11). Follow-up: per-symbol gain for the analog body.
+2. **Robust header in a reverberant room** (found in E9): in the 2 m room response the
+   4-FSK header reads only 75 % of segments at ANY SNR (echo, not noise). Try a longer
+   symbol or a guard time for the header; it must stay decodable wherever fsk4 is.
+3. **SC-FDE / DFT-s-OFDM** (review; 3-5 dB lower PAPR): a plan first, then approval.
+   Easiest route: DFT precoding on top of the existing OFDM; pilots become pilot symbols.
+4. **USB-C audio on Android**: reopen the stream on device disconnect / reconnect;
+   needs a USB audio interface for the live test.
+5. **Codec2 voice** (1.2-3.2 kbit/s, 2-5x smaller than Opus): native build for Android
+   (NDK); on the PC the FreeDATA libcodec2.dll (the author runs those commands).
+6. **Default modem**: fsk4 vs narrow-bpsk (E8 + E6 give the numbers; decide).
+7. **Old recordings**: the receiver reads header v6 only; replaying v4 recordings needs the
+   d0fe4b7 code (a worktree). Optional: read old headers too.
+8. **Before freezing the format**: review packet / header / segment layout once more;
+   then the native core (C/C++ or Rust) for Android and PC (M11).
+9. **Real radios**: two walkie-talkies, then HF SSB, after checking the rules for each band.
+10. **Encryption** (later, optional, off by default): AEAD with a passphrase, only where
+    legal; signing without encryption as the amateur-band alternative.
+
+## Open questions for the author
+
+- Default modem (item 6).
+- Codec2 worth the NDK work (item 5)?
+- SC-FDE: approve the plan when it is written (item 3).

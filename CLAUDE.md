@@ -76,6 +76,7 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py encode.py ../samples/test_card.png ../out/test.wav    # image -> WAV
 & $py decode.py ../out/test.wav ../out/test_rx.png          # WAV -> image, exit 0 = CRC OK
 & $py encode.py ../docs/DESIGN.md ../out/f.wav --file --modem air-16qam   # any file (or --text "msg")
+& $py encode.py SPEECH.wav ../out/v.wav --voice --modem air-16qam          # a voice message (Opus 6 kbit/s)
 & $py encode.py ../samples/test_card.png ../out/b.wav --modem narrow-qpsk --band 1000-2000  # custom band
 & $py decode.py ../out/f.wav ../out/received/               # a file / message: saved under its name
 & $py make_test_card.py                                      # regenerate samples/test_card.png
@@ -92,6 +93,9 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py experiments/hf_study.py                               # E6: HF fading (Watterson) vs modem (~11 min) -> out/hf/
 & $py experiments/e7_noise_weights.py                       # E7: soft-bit weights per carrier (~12 min) -> out/e7/
 & $py experiments/e8_fast_fsk.py                            # E8: faster 4-FSK for FM vs fsk4 / narrow-bpsk (~7 min) -> out/e8/
+& $py experiments/e9_header_margin.py                       # E9: does the header fail before the data? (~7 min) -> out/e9/
+& $py experiments/e10_uneven_qam.py                         # E10: uneven QAM across the air band (~60 min) -> out/e10/
+& $py experiments/e11_analog_agc.py                         # E11: analog picture under a receiver AGC (~1 min) -> out/e11/
 & $py simulate.py IN.wav OUT.wav --channel hf_poor --snr 10  # HF skywave: hf_good/moderate/poor/disturbed
 & $py desktop.py                                             # desktop GUI (PySide6): transmit, receive (live / file)
 & $py make_shortcut.py                                       # Desktop + Start menu shortcut for the GUI (pythonw, no console)
@@ -126,8 +130,8 @@ compileSdk 37: do not upgrade without moving to AGP 9). Chaquopy's build needs P
 `bench_codec2.py`); Claude Code's auto mode blocks loading it, so the author runs that
 command with `!`.
 
-Library layout: `python/imgsound/` has one module per layer (`image_codec`, `filedata` (files and text
-messages: CODEC_FILE, LAYOUT_FILE; DESIGN 3.7), `fountain`,
+Library layout: `python/imgsound/` has one module per layer (`image_codec`, `filedata` (files, text and voice messages; `voice` = Opus encode / decode, Android Ogg page repacking;
+CODEC_FILE, LAYOUT_FILE; DESIGN 3.7, 3.8), `fountain`,
 `packets`, `fec`, `sync`, `modem` (interface + `get_modem`), `modem_fsk`, `modem_ofdm`,
 `pipeline`, `header`, `ldpc`, `audio_io`, `stream` (streaming receiver: decodes while the audio arrives)), plus `channel` (simulator), `measure` (BER,
 packet loss, theory curves) `probe` (measures a real audio path) and `hwtest` (one-file hardware test). Hardware test

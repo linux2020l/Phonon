@@ -324,6 +324,29 @@ two new ids: packet codec `CODEC_FILE` = 2 and header layout mode `LAYOUT_FILE` 
   `files/received` folder (`adb pull /sdcard/Android/data/org.imageoversound.app/
   files/received`), the desktop GUI to `out/received/`.
 
+### 3.8 Voice messages (since 2026-11-26)
+
+- A voice message is a file (3.7) with `FLAG_VOICE` (flags bit 2): an Ogg/Opus
+  recording, named `voice_<time>.opus`. The receiver offers "Play" and saves it like
+  any file; any audio player opens it. Nothing new on air.
+- Opus at 6 kbit/s (its lowest rate), 16 kHz mono input (`imgsound/voice.py`; PC:
+  PyAV, Android: MediaRecorder with Ogg + Opus, Android 10+). Speech comes out at
+  ~4.5-6.5 kbit/s (Opus is VBR): 10 s = 6-8 kB, ~2 s on air-16qam, ~60 s on
+  narrow-qpsk. Codec2 (1.2-3.2 kbit/s, the radio amateurs' codec) would be 2-5x
+  smaller; it needs a native build on Android and is a later step (the receiver
+  tells codecs apart by the file itself).
+- Found live: Android's Ogg muxer puts every 20 ms Opus packet in its own Ogg page
+  (28 bytes of page header for ~10 bytes of speech): 32 s = 61 kB, of which 16 kB
+  Opus. `voice.compact_ogg` repacks the packets into full pages (OpusHead and
+  OpusTags on their own pages, as the spec wants; CRC checked against all 1626 pages
+  Android wrote): 61 -> 18 kB, the same audio.
+- Live (2026-11-26): PC -> phone (air-16qam, 9.8 s of speech, 7.5 kB): received,
+  bit-exact, Play button; phone -> PC (recorded on the phone while the laptop spoke,
+  room-16qam 18.8 s for 21.6 s of audio = 12.3 kB): 80/80 codewords, the decoded
+  speech's envelope matches the original (correlation 0.86).
+- Commands: `encode.py SPEECH.wav OUT.wav --voice`; GUI "What to send: Voice message"
+  (Record / Open audio file / Play); app: Record / Play, received: "Play voice message".
+
 ## 4. Bandwidth: a configurable parameter, not a constant
 
 ### 4.1 Channel types
@@ -1320,6 +1343,60 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     parts) and 2 reserved bytes (sent 0, ignored) -> 24 bytes, 40 on air, robust header
     2.56 s (+0.26 s per 30 s segment), fast header unchanged (0.24 s). The receiver
     shows "blocks 12-23 of 96, ~41 s left" per segment (`pipeline.segment_label`).
+  - E9 does the header fail before the data? (2026-11-26, review: "polar codes for the
+    header"). `experiments/e9_header_margin.py`, 10 s segments, 6 x 4 kB per point;
+    SNR from which >= 90 % of preambles are found / headers read / transmissions decode:
+
+    | scenario | preamble | header | data | margin |
+    |---|---|---|---|---|
+    | AWGN fsk4 | -2 | -2 | 0 | +2 |
+    | FM fsk4 / narrow-bpsk (peak) | 1 / 2 | 1 / 2 | 3 / 6 | +2 / +4 |
+    | SSB narrow-qpsk / narrow-16qam (fast header) | -6 / -6 | -6 / 4 | 4 / 10 | +10 / +6 |
+    | HF moderate / poor, narrow-bpsk | 0 / 3 | 3 / 3 | 6 / 6 | +3 / +3 |
+    | room run11, air-16qam (fast header) | 5 | 14 | 32 | +18 |
+    | room run9 (2 m), room-bpsk | 0 | never (75 % at any SNR) | never | ? |
+
+    Not adopted: the header never fails first, and where it fails the preamble fails at
+    the same SNR, so a soft-decoded header code would gain nothing. Found: in the 2 m
+    room (run9 response) the robust header reads only 18 of 24 segments at ANY SNR
+    (echo, not noise: a stronger code does not help; a longer symbol or guard would).
+    Open item.
+  - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
+    clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
+    core_hz)` (carrier classes; experimental, no modem id), `experiments/
+    e10_uneven_qam.py`, 6 x 20 kB, net kbit/s @ SNR from which all 6 decode:
+
+    | modem | net | AWGN | room run11 | room run5 (nothing above 16 kHz) |
+    |---|---|---|---|---|
+    | air-16qam 2/3 | 17.8 | 21 | 33 | never |
+    | 16QAM 4-14 kHz, QPSK outside | 14.2 | 21 | 30 | **36** |
+    | 64QAM 4-14 kHz, 16QAM outside | 21.1 | 24 | 36 | never |
+    | 64QAM 2-16 kHz, 16QAM outside | 23.3 | 24 | 42 | never |
+    | air-64qam 2/3 | 25.5 | 27 | 42 | never |
+
+    Not adopted: the mixed modes are points on the same speed-for-SNR line as the
+    uniform ones (+19 % speed for +3 dB), no gain beyond it. The run5 column is the
+    real lesson: a speaker that does not reproduce 16-20 kHz kills every air mode
+    with dense edges; the cure is the custom band (`air-16qam@300-15000`), not a
+    sparser edge.
+  - E11 analog picture under a receiver's AGC (2026-11-26, review: "AGC distorts the
+    DCT amplitudes"). `channel.ChannelModel.agc = (attack s, release s)` (peak
+    envelope per ms, one-pole attack / release, gain to a constant level, on signal +
+    noise as in a radio); `experiments/e11_analog_agc.py`, narrow-analog PSNR vs the
+    sender's preview on SSB (3 trials):
+
+    | AGC | 5 dB | 10 | 15 | 20 | 30 |
+    |---|---|---|---|---|---|
+    | none | 15.5 | 18.5 | 21.1 | 23.4 | 29.1 |
+    | fast (2 ms / 0.1 s) | 13.8 | 18.0 | 20.1 | 20.8 | **21.1** |
+    | slow (10 ms / 1 s) | 15.5 | 18.4 | 20.8 | 22.2 | **23.2** |
+
+    The review was half right: the AGC puts a ceiling of ~21-23 dB PSNR on the analog
+    picture (a fast AGC changes the gain inside a 48 ms symbol, which no per-symbol
+    estimate undoes), but in the low-SNR range the analog mode is for (5-15 dB) it costs
+    0-1.7 dB. On HF moderate fading the same picture (-1 to -2 dB). The digital
+    narrow-qpsk is unaffected (bit-exact wherever it decoded). Possible later: a
+    per-symbol gain from the training symbols / pilots of the analog body.
 - **Then:** freeze the protocol spec -> native core (M11) -> two real radios (after
   checking the legal rules, section 8).
 

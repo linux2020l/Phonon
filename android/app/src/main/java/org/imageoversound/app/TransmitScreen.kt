@@ -63,6 +63,11 @@ class TxState {
     var file by mutableStateOf<ByteArray?>(null)
     var fileName by mutableStateOf("")
     var text by mutableStateOf("")
+    // Voice message: the recorded Ogg/Opus file (Voice.kt) and its length.
+    var voice by mutableStateOf<ByteArray?>(null)
+    var voiceName by mutableStateOf("")
+    var voiceSeconds by mutableStateOf(0.0)
+    var recordingVoice by mutableStateOf(false)
     var image by mutableStateOf<ByteArray?>(null)
     var imageName by mutableStateOf("")
     var mode by mutableStateOf("whole")
@@ -150,19 +155,20 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
     // Nothing is rebuilt when a setting changes (that rebuilt the signal for every
     // digit typed): the signal remembers the settings it was built with, and while
     // they differ from the current ones the main button reads "Build signal".
-    val key = listOf<Any?>(s.content, s.file, s.text, s.image, s.mode, s.cols, s.rows, s.sizeIdx,
+    val key = listOf<Any?>(s.content, s.file, s.text, s.voice, s.image, s.mode, s.cols, s.rows, s.sizeIdx,
         s.quality.toInt(), s.grey, s.modem, s.band, s.bandLo, s.bandHi, s.fec, s.rsParity, s.depth,
         s.repair.toInt(), s.fmComp)
     val hasSource = when (s.content) {
         "file" -> s.file != null
         "text" -> s.text.isNotBlank()
+        "voice" -> s.voice != null
         else -> s.image != null
     }
     val upToDate = s.ready && s.builtKey == key
     // The picture itself (preview, size in bytes) follows its settings at once:
     // encoding one picture is quick; only the signal waits for "Build signal".
     // The pause makes a burst of changes (typing a number) cost one encode.
-    LaunchedEffect(s.content, s.file, s.text, s.image, s.mode, s.cols, s.rows, s.sizeIdx,
+    LaunchedEffect(s.content, s.file, s.text, s.voice, s.image, s.mode, s.cols, s.rows, s.sizeIdx,
                    s.quality.toInt(), s.grey, s.modem, s.band, s.bandLo, s.bandHi) {
         delay(300)
         try {
@@ -182,13 +188,43 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
     }
     val view = LocalView.current
     LaunchedEffect(s.playing) { view.keepScreenOn = s.playing }
+    val voiceRec = remember { VoiceRecorder(context) }
+    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (!ok) s.pictureInfo = "No permission to record: allow the microphone in Settings."
+    }
 
     Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Dropdown("What to send", listOf("picture" to "Picture", "file" to "File (any type)",
-                    "text" to "Text message"), s.content, { s.content = it })
+                    "text" to "Text message", "voice" to "Voice message"), s.content, { s.content = it })
+                if (s.content == "voice") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            if (s.recordingVoice) {
+                                s.voiceSeconds = voiceRec.stop()
+                                s.recordingVoice = false
+                                s.voice = voiceRec.file.takeIf { it.length() > 0 }?.readBytes()
+                                s.voiceName = VoiceRecorder.newName()
+                            } else if (context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                                askMic.launch(android.Manifest.permission.RECORD_AUDIO)
+                            } else {
+                                s.recordingVoice = voiceRec.start()
+                                if (!s.recordingVoice) s.pictureInfo = "Voice messages need Android 10 or newer."
+                            }
+                        }) { Text(if (s.recordingVoice) "Stop recording" else "Record") }
+                        OutlinedButton(enabled = s.voice != null && !s.recordingVoice, onClick = {
+                            s.voice?.let { VoicePlayer.play(context, it) }
+                        }) { Text("Play") }
+                    }
+                    Text(when {
+                        s.recordingVoice -> "Recording... press Stop recording when done."
+                        s.voice == null -> "Record a voice message (Opus, ~0.8 kB per second)."
+                        else -> "%.1f s recorded. ".format(s.voiceSeconds) + s.pictureInfo
+                    }, style = MaterialTheme.typography.bodySmall)
+                }
                 if (s.content == "file") {
                     Button(onClick = { pickFile.launch(arrayOf("*/*")) }) { Text("Pick file") }
                     Text(s.pictureInfo.ifEmpty { "No file picked yet." },
@@ -421,6 +457,14 @@ private fun displayName(context: Context, uri: Uri): String =
 private suspend fun encodeContent(s: TxState) {
     when (s.content) {
         "picture" -> encodePicture(s, s.image ?: return)
+        "voice" -> {
+            s.preview = null
+            val data = s.voice ?: run { s.pictureInfo = ""; return }
+            val info = JSONObject(withContext(Dispatchers.Default) {
+                Py.str("encode_file", data, s.voiceName, false, s.sendModem, true)
+            })
+            s.pictureInfo = info.getString("size_text")
+        }
         else -> {
             val isText = s.content == "text"
             s.preview = null
