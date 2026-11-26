@@ -1448,6 +1448,25 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     are independent) and a codeword already satisfying every check skips the loop:
     70 -> 37 s for 80 s of audio (0.46 x real time on the PC, ~1 x on the phone).
     The rest is the decoder's own work; the real fix is the native core (M11).
+  - E13 overheads of 1024QAM (2026-11-26, the night's recordings + simulation; scripts in
+    the session scratchpad, numbers here). Where the 73.7 s of the 4K photo go: cyclic
+    prefix 20 % of the time, pilots 25 % of the carriers, LDPC 2/3, repair 20 %; 19.7 kHz
+    of band, 6.0 bit/s/Hz raw, 2.7 net. Measured 1024QAM uses ~95 % of the live channel's
+    Shannon limit per data carrier (see E12), so only the overheads were left:
+    **repair**: packets lost in the complete live runs 2.5 / 3.9 / 5.5 %, i.e. 4.6-7.9 %
+    of repair would have been enough; 10 % would save ~8 %, but the 20 % for air comes
+    from run 12 (a notification sound or a hand costs a whole block), so it stays; the
+    author decided against a separate preset for 8 %. **Cyclic prefix**: impulse
+    response from the carriers' channel estimate (80 ms window): signal/ISI 20 / 27 / 28
+    / 29 dB for a usable prefix of 5 / 10 / 15 / 20 ms (pessimistic: the estimate's own
+    noise counts as ISI). Shannon x time efficiency: 10 ms +4 % at best, with the
+    capacity (6.68 bit) then equal to what 1024QAM / 2/3 uses (6.67): no margin, kept.
+    **Pilots 1/8** (simulated through that measured room, +30 ppm): 16 % less time but
+    ~3-6 dB more SNR needed (1/4: complete from 52 dB; 1/8: from 55 dB, still 3.4 %
+    codewords lost at 58), longer blocks (16 / 24 symbols) no help. The 18 ms echo makes
+    the channel change every ~4 carriers (50 Hz), so carriers cannot share pilots.
+    Rejected: no clean-* profile. Also: a weak moving reflector (0.5 ms, gain 0.1, +-10
+    cm, 1 Hz) breaks 1024QAM completely even with today's pilots: still means still.
 - **Then:** freeze the protocol spec -> native core (M11) -> two real radios (after
   checking the legal rules, section 8).
 
