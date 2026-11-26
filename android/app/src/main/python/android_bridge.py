@@ -310,7 +310,7 @@ def encode_file(data, name: str, is_text: bool, modem: str, is_voice: bool = Fal
 
 
 def build(modem: str, fec: str, rs_parity: int, depth: int, repair_pct: float,
-          fm_comp: bool, passphrase: str = "", sign: bool = False) -> str:
+          fm_comp: bool, passphrase: str = "", sign: bool = False, lead_in_s: float = 0.0) -> str:
     """Build the signal for the encoded picture (kept here). JSON: airtime,
     description, packet map rows and the block timeline (seconds).
     passphrase: seal the content (crypto.py; NOT on amateur bands). A picture is
@@ -320,7 +320,9 @@ def build(modem: str, fec: str, rs_parity: int, depth: int, repair_pct: float,
         modem=modem, rs_parity=rs_parity if fec == "rs" else 0, interleave_depth=depth,
         # repair_pct < 0 = auto (by modem: pipeline.default_repair)
         repair_fraction=None if repair_pct < 0 else repair_pct / 100, fm_emphasis_comp=bool(fm_comp),
-        fec=None if fec in ("", "auto") else fec)
+        fec=None if fec in ("", "auto") else fec,
+        # a lead-in tone for a radio's VOX (PROTOCOL 3.1); not for ultra / analog
+        lead_in_s=0.0 if (modem.startswith("ultra-") or analog.is_analog(modem)) else float(lead_in_s))
     if (passphrase or sign) and analog.is_analog(modem):
         raise ValueError("the analog modems cannot be encrypted or signed: choose a digital modem")
     signer = signing.Signer.load() if sign else None   # FileNotFoundError: no key yet

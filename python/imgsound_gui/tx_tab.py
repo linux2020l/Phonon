@@ -230,6 +230,13 @@ class TxTab(QWidget):
         self.repair = QDoubleSpinBox(minimum=-1, maximum=200, decimals=0, suffix=" %", value=-1,
                                      specialValueText="auto (by modem)")
         self.fm_comp = QCheckBox("FM pre-emphasis compensation")
+        # A steady tone before the first preamble (PROTOCOL 3.1): keys a radio's VOX and
+        # lets a squelch / CTCSS open, so the preamble is not cut. Off for acoustics.
+        self.lead_in = QComboBox()
+        for label, s in (("off", 0.0), ("0.5 s", 0.5), ("1 s", 1.0)):
+            self.lead_in.addItem(label, s)
+        self.lead_in.setToolTip("A 1500 Hz tone before the transmission, for a radio keyed by "
+                                "VOX or with a slow squelch / CTCSS. Not for ultra / analog.")
         # Optional encryption (crypto.py, DESIGN 3.9): the whole content, sealed with a
         # passphrase. NOT allowed on amateur bands: off by default, said in red.
         self.encrypt = QCheckBox("Encrypt with a passphrase")
@@ -279,6 +286,7 @@ class TxTab(QWidget):
         proto_form.addRow("Interleaving depth", self.depth)
         proto_form.addRow("Fountain repair", self.repair)
         proto_form.addRow("", self.fm_comp)
+        proto_form.addRow("Lead-in tone (VOX)", self.lead_in)
         proto_form.addRow("Encryption", crypto_row)
         proto_form.addRow("Signature", sign_row)
         proto_form.addRow("", self.crypto_note)
@@ -369,6 +377,7 @@ class TxTab(QWidget):
                   self.rs_parity, self.depth, self.repair):
             w.valueChanged.connect(self._settings_changed)
         self.fm_comp.toggled.connect(self._settings_changed)
+        self.lead_in.currentIndexChanged.connect(self._settings_changed)
         self.encrypt.toggled.connect(self._settings_changed)
         self.sign.toggled.connect(self._settings_changed)
         self.passphrase.textChanged.connect(self._mark_stale)   # no re-encoding per key press
@@ -562,6 +571,10 @@ class TxTab(QWidget):
             interleave_depth=self.depth.value(),
             repair_fraction=None if self.repair.value() < 0 else self.repair.value() / 100,
             fm_emphasis_comp=self.fm_comp.isChecked(),
+            # the lead-in is for radios: not for the ultra / analog modems
+            lead_in_s=(0.0 if self.modem.currentData().startswith("ultra-")
+                       or self.modem.currentData().endswith("-analog")
+                       else self.lead_in.currentData()),
             fec=fec)
 
     def _settings_changed(self) -> None:

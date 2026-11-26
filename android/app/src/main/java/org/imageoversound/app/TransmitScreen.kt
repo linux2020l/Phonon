@@ -88,6 +88,7 @@ class TxState {
     var depth by mutableStateOf(0)   // 0 = auto (by modem)
     var repair by mutableStateOf(-1f)   // -1 = auto (by modem)
     var fmComp by mutableStateOf(false)
+    var leadIn by mutableStateOf(0)          // lead-in tone for VOX: 0 off, 1 = 0.5 s, 2 = 1 s
     // Optional encryption (crypto.py, DESIGN 3.9). NOT allowed on amateur bands.
     var encrypt by mutableStateOf(false)
     var passphrase by mutableStateOf("")
@@ -169,7 +170,7 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
     // they differ from the current ones the main button reads "Build signal".
     val key = listOf<Any?>(s.content, s.file, s.text, s.voice, s.image, s.mode, s.cols, s.rows, s.sizeIdx,
         s.quality.toInt(), s.grey, s.modem, s.band, s.bandLo, s.bandHi, s.fec, s.rsParity, s.depth,
-        s.repair.toInt(), s.fmComp, s.encrypt, if (s.encrypt) s.passphrase else "", s.sign)
+        s.repair.toInt(), s.fmComp, s.leadIn, s.encrypt, if (s.encrypt) s.passphrase else "", s.sign)
     val hasSource = when (s.content) {
         "file" -> s.file != null
         "text" -> s.text.isNotBlank()
@@ -325,6 +326,9 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                     Text("FM pre-emphasis compensation", Modifier.weight(1f))
                     Switch(checked = s.fmComp, onCheckedChange = { s.fmComp = it })
                 }
+                // A tone before the transmission: keys a radio's VOX, opens a slow squelch.
+                Dropdown("Lead-in tone (VOX)", listOf(0 to "off", 1 to "0.5 s", 2 to "1 s"),
+                    s.leadIn, { s.leadIn = it })
                 if (!s.modem.endsWith("-analog")) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Encrypt with a passphrase", Modifier.weight(1f))
@@ -498,7 +502,7 @@ private suspend fun buildSignal(s: TxState, key: List<Any?>) {
         val plan = JSONObject(withContext(Dispatchers.Default) {
             Py.str("build", s.sendModem, s.fec, s.rsParity, s.depth, s.repair.toDouble(), s.fmComp,
                 if (s.encrypt && !s.modem.endsWith("-analog")) s.passphrase else "",
-                s.sign && !s.modem.endsWith("-analog"))
+                s.sign && !s.modem.endsWith("-analog"), s.leadIn * 0.5)
         })
         s.plan = plan.getString("text")
         s.airtime = plan.getDouble("airtime")
