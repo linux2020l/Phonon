@@ -226,7 +226,9 @@ total_blocks` when total_blocks > 0, a band (if any) is allowed for that modem (
 A modem maps a block of `n` bytes to exactly `samples_for_bytes(n)` samples (so the
 receiver knows where every block starts) and back; the reference demodulator also
 returns per-byte quality (RS erasures), per-bit LLRs (LDPC) and the block's timing
-offset (clock drift tracking).
+offset (clock drift tracking). Receiver behaviour (reference, DECISIONS B6): an LLR is
+weighted by its carrier's |H|^2 / noise and by its symbol's trust (0 inside a dropout,
+else 1 / the symbol's pilot scatter relative to the median symbol, at most 1).
 
 ### 6.2 4-FSK (`fsk4`, id 0)
 

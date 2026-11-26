@@ -94,13 +94,24 @@ to 80 ms so the prefix stays ~1/3), air 20 ms (close range), ultra 16 ms.
 **Decision**: LLRs weighted by |H|^2 / sigma_k^2, sigma from the pilots' scatter,
 smoothed over +-8 carriers, floored at 0.1 x median. **Evidence**: live recordings 768
 -> 431 failed codewords; a noisy band 0/6 -> 6/6. **Rejected**: decision-directed noise.
+**Extended (E19, 2026-11-27)**: also per SYMBOL: a symbol inside a dropout (pilots < 0.4
+x median) gets weight 0, and every symbol is divided by its own pilot scatter relative to
+the median symbol (never up-weighted). A dropout reaches the LDPC as erasures, not as
+confident wrong bits. **Evidence**: air-16qam with 0.3 s dropouts at depth 72: 33 -> 9 %
+codewords lost; HF hf_poor narrow-16qam 3/8 -> 8/8 at 24 dB, hf_disturbed narrow-bpsk
+from 12 -> 9 dB; 63 live recordings unchanged (1647 -> 1623 failed codewords).
+**Rejected**: erasing by the level test alone (a symbol half inside a dropout keeps 0.5-
+0.7 of its level and still breaks the block). Receiver only.
 
 ### B7. PAPR: clip + filter to a target per modulation
 **Decision**: 6 dB (BPSK / QPSK), 8 (16QAM), 9 (64QAM), 11 (256QAM), none for 1024 /
 4096QAM; ultra 10 / 12 dB for 64 / 256QAM (fewer carriers clip harder).
 **Why**: equal PEAK power is what a radio or a speaker limits; QPSK gains ~3.5 dB at
 6 dB PAPR. **Cost**: clipping noise floor (dense QAM: E12). **Evidence**: M5, E12, ultra.
-**Revisit**: SC-FDE (13c) would lower PAPR at the source.
+**Revisit**: SC-FDE (13c) would lower PAPR at the source. E18 (2026-11-27): 4 dB instead
+of 6 for BPSK / QPSK gains ~1 dB at equal peak with the same out-of-band power (proposal,
+not yet checked for 16QAM+ and through FM / HF); ACE rejected (0.1-0.5 dB more than
+clipping harder, at equal out-of-band power).
 
 ### B8. Custom band (`@LO-HI`)
 **Why**: a radio with a narrow filter, a noisy part of the spectrum. **Constraint**:
@@ -204,6 +215,11 @@ linear PRNG (xorshift) for the coefficients made the system rank-deficient.
 4 codewords, or enough for >= 8 OFDM symbols in the air profile (otherwise half of
 air's carriers never see a pilot inside a block: 99 % loss). **Cost**: a block of
 air-16qam is 1.1 s: a 0.3 s dropout destroys it (quick test 2026-11-26).
+**Checked (E17 / E19, 2026-11-27)**: a deeper block alone made it worse (the dropout went
+to the LDPC as errors); with E19's per-symbol weights depth 72 (3.2 s) cuts the loss for
+0.3 s x 0.2/s from 21 to 9 %, but a 1 s dropout then costs more (11 -> 25 %), the
+airtime grows (+20 %) and the first picture comes later. Kept as it is; the fountain
+repair and "Send more" cover the rest.
 
 ### D4. Repair 10 %, 20 % for air and ultra (E1)
 An air block of 1.1 s holds up to 24 codewords; one notification sound or hand

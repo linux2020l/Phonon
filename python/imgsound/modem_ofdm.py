@@ -268,6 +268,14 @@ def default_papr_db(profile: str, modulation: str) -> float | None:
 # tried too and lost badly on HF fading (wrong decisions look like low noise).
 NOISE_WEIGHTING = "pilot"
 NOISE_SMOOTH_CARRIERS = 8
+# Symbols in a dropout (their pilots below 0.4 x the block's median level, the same test
+# that keeps them out of the channel average): "off" = their soft bits keep their
+# weight (a muted symbol still hands the LDPC wrong bits with some confidence);
+# "erase" = weight 0 (the LDPC sees an erasure); "scale" = erase, and a symbol partly
+# hit (level 0.4-1) weighted by level^2; "noise" = erase, and every symbol divided by its
+# own pilot scatter (relative to the median symbol, never above 1). Receiver only.
+# E19 (DESIGN): "noise" won (air dropouts, HF fading; live recordings unchanged).
+DROPOUT_WEIGHTING = "noise"
 NOISE_FLOOR = 0.1
 
 
@@ -676,12 +684,26 @@ class OfdmModem(Modem):
         if NOISE_WEIGHTING == "pilot":
             resid = np.abs(aligned - h) ** 2 * w
             pilot_noise = _smooth_carriers(resid.sum(axis=0), looks, NOISE_SMOOTH_CARRIERS)
+        sym_noise = None
+        if DROPOUT_WEIGHTING == "noise":
+            # The same residual per SYMBOL (relative to the block's median): a symbol
+            # half inside a dropout keeps 0.5-0.7 of its pilot level, above the 0.4
+            # test, but its FFT window is half empty: its pilots scatter widely.
+            r = (np.abs(aligned - h) ** 2 * w).sum(axis=1) / np.maximum(w.sum(axis=1), 1e-12)
+            sym_noise = r / max(np.median(r[good]) if good.any() else np.median(r), 1e-30)
         h = h * np.exp(1j * cpe)[:, None] * np.conj(derot * spin)  # put phases back
 
         data_pos = ~mask
         hd = h[data_pos]
         z = y[data_pos] / np.where(np.abs(hd) > 1e-12, hd, 1e-12)
         weights = self._llr_weight(z, hd, pilot_noise, data_pos)
+        if DROPOUT_WEIGHTING != "off":
+            sym = np.nonzero(data_pos)[0]                          # symbol of each data point
+            weights = weights * good[sym]
+            if DROPOUT_WEIGHTING == "scale":                       # partly hit symbols: less trust
+                weights = weights * np.minimum(rel_level, 1.0)[sym] ** 2
+            if sym_noise is not None:                              # "noise": 1 / that symbol's noise
+                weights = weights / np.maximum(sym_noise, 1.0)[sym]
         if self.uniform:
             bits = self._demap(z)[: n_bytes * 8]
             llr = self._soft_demap(z, weights)[: n_bytes * 8]

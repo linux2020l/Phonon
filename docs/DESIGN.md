@@ -1583,6 +1583,77 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     At 6 kHz a room-* carrier (band up to 6000 Hz) looked like a pilot for one symbol:
     the pilot went to 7 kHz, outside every fixed band but air's. Checked: no modem without
     a pilot switches the dewarper on (all 19), noise passes bit-exact.
+    **Live check (2026-11-27, laptop -> phone app, the author asleep, tests run by adb):**
+    the author saw 1024QAM fail after this commit ("only 16QAM barely"). A/B in one
+    playback: 1024QAM / 256QAM with and without the pilot -> the same constellation SNR
+    per 2 kHz band (within 1-2 dB, noise of the measurement); then the code from before
+    the pilot (a558e2b) and today's code sending the same 1024QAM, in turn -> the same
+    again (old 13 / 3 / 11 / 24 / 28 / 24 / 30 / 29 / 27 / 24 dB from 0 to 20 kHz, new 12 /
+    7 / 13 / 21 / 28 / 27 / 29 / 29 / 28 / 26), and neither decodes. The good 4K run of
+    the night before (same level, RMS 0.010 vs 0.011): 17 / 23 / 29 / 30 / 32 / 30 / 30
+    / 28 / 25 / 26 dB. So the regression is the acoustic path (the phone moved: 2-6 kHz
+    lost ~15 dB), not the pilot and not the code. In the holes of the spectrum the floor
+    during a transmission is ~23 dB above the silence floor: signal-dependent (reverb or
+    speaker distortion), so more level does not help there. 1024QAM needs the good
+    placement; uneven modulation (E10) is what would degrade gracefully. The pilot stays;
+    its loudness (the author: "harsh") is a separate question. Also seen: the app's
+    receiver runs ~2x slower than real time on 1024QAM and saves the audio as it
+    processes it (the file grows for a minute after the sound ends; nothing is lost).
+  - E17 interleaving depth vs short dropouts, air modes (2026-11-27, REVIEW-2026-11-26 D3,
+    `experiments/e17_air_depth.py`, 8 trials x 20 kB, AWGN 22 dB (16QAM) / 12 dB (QPSK),
+    30 ppm, Poisson dropouts of fixed length; 18 min on 16 cores). The idea: a deeper
+    block spreads each codeword over more time, so a 0.3 s dropout erases a smaller share
+    of it. **It made things worse**: air-16qam 0.3 s x 0.2/s lost 21 / 36 / 33 / 51 % of
+    the codewords at depth 24 / 48 / 72 / 96 (1.1-4.2 s blocks), 0.3 s x 0.5/s 51 / 60 /
+    59 / 67 %; air-qpsk the same trend. Why (found in E19): the receiver did not pass the
+    dropout on to the LDPC. A muted symbol keeps its soft bits at their usual weight, so a
+    dropout is ERRORS, not erasures, and a longer block only means that more codewords
+    share one dropout. Depth policy unchanged; see E19.
+  - E18 Active Constellation Extension (2026-11-27, from DVB-T2, `experiments/e18_ace.py`,
+    64 blocks x 4 codewords of LDPC 1/2 per point, AWGN, equal PEAK power, the SNR of a
+    full-scale sine in 3 kHz). ACE keeps the clipping noise that moves a BPSK / QPSK point
+    away from its decision boundaries and drops the rest. Peak SNR at codeword error rate
+    0.5, interpolated (curves are ~1 dB from 1.0 to 0.0), and the out-of-band power:
+
+    | variant | narrow-qpsk | narrow-bpsk | air-qpsk | out of band (narrow / air) |
+    |---|---|---|---|---|
+    | no PAPR reduction | > 5 | > 2 | > 17 | -27 / -39 dB |
+    | clip + filter 6 dB (today) | 4.5 | 1.4 | 16.3 | -27 / -39 |
+    | clip + filter 5 dB | 3.7 | 0.6 | 15.5 | -27 / -39 |
+    | clip + filter 4 dB | 3.5 | 0.5 | 15.3 | -27 / -39 |
+    | ACE 6 / 5 / 4 dB | 3.5 / 2.9 / 2.5 | 0.5 / -0.2 / -0.5 | 15.5 / 15.3 / 14.5 | -23..-19 / -31..-25 |
+    | ACE 4 dB + clip + filter | 3.4 | 0.4 | 14.8 | -27 / -39 |
+
+    Plain ACE's extra gain is out-of-band power (its final hard clip of the regrown
+    peaks, 4-14 dB more than today). With the same final filter (last row), ACE gains
+    0.1 / 0.1 / 0.5 dB over clipping harder: not worth 6 more FFT passes. **The cheap
+    lever is the clip target itself**: 4 dB instead of 6 gains ~1 dB at equal peak for
+    BPSK / QPSK, same out-of-band power, transmitter only (no format change). Not yet
+    checked for 16QAM and denser (more in-band clipping noise), nor through the FM / HF
+    channels: to do before changing `modem_ofdm` PAPR defaults.
+  - E19 soft bits of a dropout (2026-11-27, after E17, `experiments/e19_dropout_llr.py`,
+    `modem_ofdm.DROPOUT_WEIGHTING`, receiver only). One air-16qam block of 72 codewords,
+    22 dB, a 0.3 s mute in it, exact start: 72/72 codewords lost today. Weight 0 for the
+    symbols that fail the existing level test (pilots < 0.4 x median): 0/72 when the mute
+    covers whole symbols, but 27-34/72 when it cuts a symbol: that symbol keeps 0.5-0.7
+    of its pilot level and passes the test, yet half of its FFT window is empty. Fixed by
+    weighting every symbol by 1 / its own pilot scatter (relative to the median symbol,
+    never above 1): 0/72 in every position. E17's grid (codewords lost):
+
+    | air-16qam, 22 dB | depth 24 | 48 | 72 |
+    |---|---|---|---|
+    | 0.3 s x 0.2/s, before / after | 21 / 20 % | 36 / 15 % | 33 / 9 % |
+    | 0.3 s x 0.5/s | 51 / 40 % | 60 / 41 % | 59 / 58 % |
+    | 1 s x 0.1/s | 11 / 11 % | 22 / 16 % | 25 / 25 % |
+    | none | 0 / 0 | 0 / 0 | 0 / 0 |
+
+    air-qpsk at 12 dB is not informative: at that SNR it loses 2-16 % without any dropout
+    (E17's SNR choice was too close to its threshold). HF (hf_study, 8 trials, 3 dB steps,
+    narrow-bpsk / qpsk / 16qam), before -> after: hf_poor 16QAM never -> 24 dB (8/8 vs 3/8
+    at 24), hf_disturbed BPSK 12 -> 9 dB, QPSK 1/8 -> 5/8 at 15-21 dB; the rest equal
+    (ssb 16QAM 7/8 -> 5/8 at 9 dB: one 3 dB step, trial noise). 63 live recordings (run11-
+    13, the night's 1024QAM, phone A/B runs): no picture changed state, failed codewords
+    1647 -> 1623. Tests pass. Default since this commit (DECISIONS B6). Depth stays (D3).
   - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
     clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
     core_hz)` (carrier classes; experimental, no modem id), `experiments/

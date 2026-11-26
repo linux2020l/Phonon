@@ -18,7 +18,7 @@ walkie-talkies and radios when there is no internet.
   - [docs/DECISIONS.md](docs/DECISIONS.md): one record per decision: why, what was rejected,
     the cost, the evidence. Read the record before changing what it covers.
   - [docs/CORE.md](docs/CORE.md): plan of the native core (C/C++ or Rust).
-  - [docs/DESIGN.md](docs/DESIGN.md): the research log with all measurements (E1-E16).
+  - [docs/DESIGN.md](docs/DESIGN.md): the research log with all measurements (E1-E19).
   - [docs/ROADMAP.md](docs/ROADMAP.md): done / next / rejected, short.
   A change to anything normative updates PROTOCOL.md, its test vector and DECISIONS.md in
   the same commit.
@@ -111,6 +111,9 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py experiments/e11_analog_agc.py                         # E11 (historic: the DCT analog, run at commit f7fa25b)
 & $py experiments/e15_line_scan.py                          # E15: analog line scan vs DCT analog (~1 min; at commit f7fa25b) -> out/e15/
 & $py experiments/e12_dense_qam.py --quick                  # E12: 256 / 1024QAM on a cable (~3 min; full grid ~20 min) -> out/e12/
+& $py experiments/e17_air_depth.py                          # E17: air interleaving depth vs dropouts (~18 min) -> out/e17/
+& $py experiments/e18_ace.py                                # E18: ACE vs clip + filter at equal peak (~2 min) -> out/e18/
+& $py experiments/e19_dropout_llr.py                        # E19: per-symbol soft-bit weights vs dropouts (~18 min) -> out/e19/
 & $py simulate.py IN.wav OUT.wav --channel hf_poor --snr 10  # HF skywave: hf_good/moderate/poor/disturbed
 & $py desktop.py                                             # desktop GUI (PySide6): transmit, receive (live / file)
 & $py make_shortcut.py                                       # Desktop + Start menu shortcut for the GUI (pythonw, no console)

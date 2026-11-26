@@ -68,9 +68,14 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
     fixes, limits, newer-version message, test_spec, test vectors); P2 DONE (header v7 with
     postamble + round, 7 kHz notch everywhere, signed v2 with time, integer formulas, analog
     fmix32 training + aligned blocks, strips). P3: lead-in tone for VOX DONE in the library
-    (GUI / app switch next), timing fix DONE; experiments next (deeper air depth, ACE,
-    irregular LDPC, SC-FDE). Chase combining and beacon rounds with new symbols: in the
-    native core, beacons to be discussed.
+    and the GUI / app (switch off / 0.5 / 1 s) DONE, timing fix DONE. Experiments
+    (DESIGN E17-E19, 2026-11-27): deeper air depth alone made dropouts worse -> E19 per-
+    symbol soft-bit weights DONE (receiver; air dropouts, HF fading better); depth stays.
+    ACE rejected; clip target 4 dB for BPSK / QPSK (~1 dB at equal peak) to check for
+    16QAM+ / FM / HF. Next: irregular LDPC, SC-FDE. Chase combining and beacon rounds
+    with new symbols: in the native core, beacons to be discussed.
+    The live dense-QAM "regression" of 2026-11-26 was the phone's placement, not the
+    pilot or the code (DESIGN E16, live check); the pilot's loudness is still open.
 15. **Receiver structure** (author's question 2026-11-26, CORE 4.1): one shared front end
     (preamble + header), a back end per protocol: make it an explicit strategy per profile
     in the core; to think over.
