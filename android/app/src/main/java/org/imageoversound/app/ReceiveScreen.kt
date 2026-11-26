@@ -251,12 +251,19 @@ class RxState : RxListener {
         val pw = passphrase
         opening = true
         thread {
-            val info = r.callAttr("file_info", receivedDir, pw).toString().let { JSONObject(it) }
-            val png = r.callAttr("picture_png").toJava(ByteArray::class.java)
-            ui.post {
-                file = info
-                showPicture(png)
-                opening = false
+            try {
+                val info = r.callAttr("file_info", receivedDir, pw).toString().let { JSONObject(it) }
+                val png = r.callAttr("picture_png").toJava(ByteArray::class.java)
+                ui.post {
+                    file = info
+                    showPicture(png)
+                    opening = false
+                }
+            } catch (e: Exception) {           // never crash the app over one received file
+                ui.post {
+                    status = "Could not open: ${e.message?.lineSequence()?.firstOrNull()}"
+                    opening = false
+                }
             }
         }
     }

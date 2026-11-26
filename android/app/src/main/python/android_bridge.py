@@ -473,8 +473,12 @@ class Receiver:
         """The picture from the objects complete so far (empty if none)."""
         if filedata.is_file(self.layout):
             if self.file is not None and self.file.image:    # an encrypted picture, opened
-                from PIL import Image
-                return _png(Image.open(io.BytesIO(self.file.data)))
+                # Through image_codec.decode_image: on Android that is the WebP decoder
+                # of android.graphics (Pillow there has no WebP; Image.open crashed the app).
+                try:
+                    return _png(image_codec.decode_image(self.file.data))
+                except Exception as e:                    # a bad picture must not crash the app
+                    print(f"picture_png: encrypted picture not decodable: {e!r}")
             return b""
         if self.layout is None or not (self.objects or self.partial):
             return b""
