@@ -98,6 +98,7 @@ MORE_ROBUST = {
     # air-bpsk already tolerates 18 ms of echo; room-bpsk would be 5x slower.
     "air-16qam": "air-qpsk", "air-qpsk": "air-bpsk", "air-bpsk": "air-bpsk",
     "air-64qam": "air-16qam", "air-256qam": "air-64qam", "air-1024qam": "air-256qam",
+    "air-4096qam": "air-1024qam",
 }
 
 
@@ -130,7 +131,7 @@ def default_fec(modem: str) -> str:
     modem = split_band(modem)[0]
     if modem == "fsk4":
         return "ldpc"
-    if modem.endswith(("16qam", "64qam", "256qam", "1024qam")):
+    if modem.endswith(("16qam", "64qam", "256qam", "1024qam", "4096qam")):
         return "ldpc23"
     return "ldpc12"
 
@@ -147,6 +148,8 @@ def default_repair(modem: str) -> float:
 MODEM_HINTS = {
     "air-256qam": "EXPERIMENTAL: close range or cable (simulated from ~33 dB SNR; ~42 kbit/s "
                   "net, 58 with LDPC 7/8); not tested live yet",
+    "air-4096qam": "EXPERIMENTAL: 12 bits per carrier, ~61 kbit/s net; simulated from ~48 dB, "
+                   "with a raw BER of 1 % from the DAC limit alone: cable first",
     "air-1024qam": "EXPERIMENTAL: live over the air, phone at the laptop: 4K photo at 53 kbit/s "
                    "net (2026-11-26); cable ~70 with LDPC 7/8 (simulated)",
     "air-64qam": "EXPERIMENTAL: needs a very clean path (phone right at the speaker); "

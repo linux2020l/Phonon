@@ -1417,6 +1417,21 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     read as the room's. Unclipped 1024QAM has no such floor; E7's per-carrier weights do
     the rest on the bad carriers. Next: the same for 256QAM (clipped to 11 dB) live, and
     whether the denser modes should drop clipping altogether.
+    **4096QAM** (64-PAM per axis, as in Wi-Fi 7; 2048QAM would be cross-shaped like
+    128QAM): 141.8 kbit/s raw, 60.9 net (2/3), all decoded from ~48 dB, but a raw BER
+    of 1e-2 on a CLEAN signal. Cause, found by raising the DAC limit in-process: only the
+    hard limit at full scale (`modem_ofdm.CLIP`; RMS 0.3 = 10.5 dB of headroom), 0
+    errors without it (1024QAM: 6e-5 -> 0). So the next lever for the dense modes is
+    headroom (a lower average level, no cut peaks), to be weighed live against the
+    SNR it costs. Experimental id `air-4096qam`.
+    **Receiver speed:** the phone fell behind after dense transmissions (the author:
+    "the app thinks for a long time"). Profile of the 4K reception on the PC: 66 of 70 s
+    in the LDPC decoder, because a batch (one block, 24-48 codewords) kept iterating
+    until its LAST codeword converged or gave up after 50 iterations. Now only the
+    codewords not yet decoded are iterated (same results, each codeword's iterations
+    are independent) and a codeword already satisfying every check skips the loop:
+    70 -> 37 s for 80 s of audio (0.46 x real time on the PC, ~1 x on the phone).
+    The rest is the decoder's own work; the real fix is the native core (M11).
 - **Then:** freeze the protocol spec -> native core (M11) -> two real radios (after
   checking the legal rules, section 8).
 

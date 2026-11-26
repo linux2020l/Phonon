@@ -97,7 +97,7 @@ MODEMS = ["fsk4"] + [f"{p}-{m}" for p in ("narrow", "room", "air")
 MODEMS += ["air-64qam"]
 # EXPERIMENTAL (2026-11-26, E12): 8 / 10 bits per carrier, for the audio cable only
 # (simulated: all decoded from 33 / 39 dB in 3 kHz; the air path gives ~23 dB per carrier).
-MODEMS += ["air-256qam", "air-1024qam"]
+MODEMS += ["air-256qam", "air-1024qam", "air-4096qam"]
 
 
 # --- custom band --------------------------------------------------------------

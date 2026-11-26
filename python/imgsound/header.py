@@ -84,7 +84,8 @@ MODEM_IDS = ["fsk4",
              "air-bpsk", "air-qpsk", "air-16qam",          # since 2026-11-25
              None, "air-64qam",                            # wide-64qam retired; air-64qam experimental
              "narrow-analog", "air-analog",                # experimental (imgsound.analog)
-             "air-256qam", "air-1024qam"]                  # experimental, cable only (E12, 2026-11-26)
+             "air-256qam", "air-1024qam",                  # experimental (E12, 2026-11-26)
+             "air-4096qam"]                                # experimental (E12)
 # Append only: the index is on air. ldpc = rate 7/8, ldpc23 = 2/3, ldpc12 = 1/2.
 FEC_IDS = ["rs", "ldpc", "ldpc23", "ldpc12"]
 

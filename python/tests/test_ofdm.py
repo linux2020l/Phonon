@@ -25,10 +25,11 @@ def test_block_roundtrip_with_timing_error(name):
     sig = np.concatenate([np.zeros(3000), m.modulate_block(data), np.zeros(3000)])
     for shift in (0, 40, -(p.backoff - 10), min(150, p.cp - p.backoff - 10)):
         r = m.demodulate_block(sig, 3000 - shift, len(data))
-        if m.modulation == "1024qam":
+        if m.modulation in ("1024qam", "4096qam"):
             # the rare peaks the DAC limit (CLIP) cuts leave a raw BER ~6e-5 at 32
             # levels per axis (E12); the LDPC removes it (live: complete pictures)
-            assert _block_ber(name, data, sig, 3000 - shift) < 1e-4
+            limit = 1e-4 if m.modulation == "1024qam" else 2e-2   # 4096QAM: 1e-2 (E12)
+            assert _block_ber(name, data, sig, 3000 - shift) < limit
         else:
             assert r.data == data
         assert r.timing_offset == pytest.approx(shift, abs=1.0)
@@ -89,7 +90,11 @@ def test_papr_reduction(name):
     papr_db = 20 * np.log10(np.max(np.abs(x)) / np.sqrt(np.mean(x ** 2)))
     target = DEFAULT_PAPR_DB[m.modulation]
     assert papr_db < (target + 1.0 if target is not None else 16.0)   # None: not clipped (1024QAM)
-    assert m.demodulate_block(np.concatenate([np.zeros(100), x]), 100, len(data)).data == data
+    y = np.concatenate([np.zeros(100), x])
+    if m.modulation in ("1024qam", "4096qam"):     # the DAC-limit floor (E12)
+        assert _block_ber(name, data, y, 100) < (1e-4 if m.modulation == "1024qam" else 2e-2)
+    else:
+        assert m.demodulate_block(y, 100, len(data)).data == data
 
 
 def test_ofdm_is_much_faster():
@@ -287,7 +292,7 @@ def test_dense_qam_tables_are_gray_and_unit_energy():
     one bit, the same rule as the 8-PAM of 64QAM), mean energy 1."""
     from imgsound import modem_ofdm as mo
     assert (mo._gray_pam(3)[1] == mo._PAM8[1]).all() and (mo._gray_pam(2)[1] == mo._PAM4[1]).all()
-    for name, levels in (("256qam", 16), ("1024qam", 32)):
+    for name, levels in (("256qam", 16), ("1024qam", 32), ("4096qam", 64)):
         bpc, (lv, gray), scale = mo.MODULATIONS[name]
         assert bpc == 2 * gray.shape[1] and len(lv) == levels
         assert all(np.sum(gray[i] != gray[i + 1]) == 1 for i in range(levels - 1))
@@ -295,7 +300,7 @@ def test_dense_qam_tables_are_gray_and_unit_energy():
         assert np.mean(np.abs(pts) ** 2) == pytest.approx(1.0)
 
 
-@pytest.mark.parametrize("name, snr", [("air-256qam", 40), ("air-1024qam", 48)])
+@pytest.mark.parametrize("name, snr", [("air-256qam", 40), ("air-1024qam", 48), ("air-4096qam", 56)])
 def test_dense_qam_over_a_cable(name, snr):
     """Through an ideal channel (a cable) with a clock error: the picture arrives."""
     model = dataclasses.replace(channel.MODELS["ideal"], clock_ppm=30)

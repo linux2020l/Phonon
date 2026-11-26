@@ -180,8 +180,20 @@ def decode(llr: np.ndarray, k: int = K) -> tuple[bytes | None, int]:
     total = l_ch.copy()
     done = np.zeros(b, dtype=bool)
     iters = np.zeros(b, dtype=int)
+    # Only the codewords not decoded yet are iterated (`act`): one bad codeword used to
+    # keep a whole batch of 24-48 iterating up to MAX_ITERATIONS times (2026-11-26:
+    # 66 of 70 s of a 1024QAM 4K reception). Each codeword's iterations are independent
+    # of the others', so the results are the same.
+    # A codeword whose hard decisions already satisfy every check needs no iteration
+    # (most of them on a good channel): iterations = 0.
+    hard0 = (l_ch < 0).astype(np.int64)
+    clean = ~(np.add.reduceat(hard0[:, var], starts, axis=1) % 2).any(axis=1)
+    done[clean] = True
+    act = np.flatnonzero(~clean)
     for it in range(1, MAX_ITERATIONS + 1):
-        q = total[:, var] - r              # variable -> check (extrinsic)
+        if not len(act):
+            break
+        q = total[act][:, var] - r[act]    # variable -> check (extrinsic)
         mag = np.abs(q)
         neg = (q < 0).astype(np.int64)
         # Per check: parity of negatives, smallest and second smallest |q|.
@@ -195,15 +207,15 @@ def decode(llr: np.ndarray, k: int = K) -> tuple[bytes | None, int]:
         other_min = np.where(is_min & (n_min[:, chk] == 1), min2[:, chk], min1_e)
         sign = 1 - 2 * ((sign_par[:, chk] + neg) % 2)        # product of the OTHER signs
         r_new = NORMALIZATION * sign * other_min
-        r = np.where(done[:, None], r, r_new)
-        total = l_ch + (to_var @ r.T).T
-        hard = (total < 0).astype(np.int64)
+        r[act] = r_new
+        total[act] = l_ch[act] + (to_var @ r_new.T).T
+        hard = (total[act] < 0).astype(np.int64)
         syndrome = np.add.reduceat(hard[:, var], starts, axis=1) % 2
         ok = ~syndrome.any(axis=1)
-        newly = ok & ~done
-        iters[newly] = it
-        done |= ok
-        if done.all():
+        iters[act[ok]] = it
+        done[act[ok]] = True
+        act = act[~ok]
+        if not len(act):
             break
     out = []
     for i in range(b):
