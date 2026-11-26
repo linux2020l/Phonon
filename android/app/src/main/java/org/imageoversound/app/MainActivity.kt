@@ -10,6 +10,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -31,6 +38,7 @@ import com.chaquo.python.android.AndroidPlatform
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import java.io.File
 
 /**
  * Image Over Sound for Android: the same protocol as the desktop app (the
@@ -46,19 +54,56 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Crash report without a cable: any uncaught error (Kotlin, or Python's
+        // traceback inside a PyException) is saved, then shown on the next start
+        // with a Copy button, so it can be sent from the phone (no adb needed).
+        val crashFile = File(filesDir, "crash.txt")
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, e ->
+            try {
+                crashFile.writeText("${java.util.Date()}\n${android.util.Log.getStackTraceString(e)}")
+            } catch (_: Throwable) {
+            }
+            previous?.uncaughtException(thread, e)
+        }
+        val lastCrash = if (crashFile.exists()) crashFile.readText() else null
         if (!Python.isStarted()) Python.start(AndroidPlatform(this))
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
                 var modems by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
                 var tab by remember { mutableStateOf(0) }
+                var error by remember { mutableStateOf(lastCrash) }
                 LaunchedEffect(Unit) {
                     // The first Python call also loads numpy / scipy / imgsound (a few s).
-                    val keys = java.io.File(filesDir, "keys").path   // private: the signing key
-                    modems = withContext(Dispatchers.Default) {
-                        Py.call("set_home", keys)
-                        val a = JSONArray(Py.str("modem_choices"))
-                        (0 until a.length()).map { a.getJSONArray(it).let { p -> p.getString(0) to p.getString(1) } }
+                    val keys = File(filesDir, "keys").path   // private: the signing key
+                    try {
+                        modems = withContext(Dispatchers.Default) {
+                            Py.call("set_home", keys)
+                            val a = JSONArray(Py.str("modem_choices"))
+                            (0 until a.length()).map { a.getJSONArray(it).let { p -> p.getString(0) to p.getString(1) } }
+                        }
+                    } catch (e: Throwable) {            // shown, not a crash
+                        error = "Start failed:\n" + android.util.Log.getStackTraceString(e)
                     }
+                }
+                val err = error
+                if (err != null) {
+                    Column(Modifier.fillMaxSize().statusBarsPadding().padding(12.dp)) {
+                        Text("Error report (copy it and send it to the developer):",
+                            style = MaterialTheme.typography.titleMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(vertical = 8.dp)) {
+                            Button(onClick = {
+                                val cm = getSystemService(android.content.ClipboardManager::class.java)
+                                cm.setPrimaryClip(android.content.ClipData.newPlainText("error", err))
+                            }) { Text("Copy") }
+                            OutlinedButton(onClick = { crashFile.delete(); error = null }) { Text("Close") }
+                        }
+                        SelectionContainer(Modifier.verticalScroll(rememberScrollState())) {
+                            Text(err, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    return@MaterialTheme
                 }
                 Scaffold(topBar = {
                     TabRow(selectedTabIndex = tab, modifier = Modifier.statusBarsPadding()) {
