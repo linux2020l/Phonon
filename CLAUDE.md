@@ -12,8 +12,16 @@ walkie-talkies and radios when there is no internet.
   (speaker/mic) or through a USB-C audio DAC/ADC connected to a radio.
 - **Current phase:** design and prototype the **protocol only**, in Python on a PC.
   Radio hardware and Android come later.
-- The full design and its rationale are in [docs/DESIGN.md](docs/DESIGN.md). Read it before
-  making architectural changes. Update it when a design decision changes.
+- Documentation (read before changing the protocol):
+  - [docs/PROTOCOL.md](docs/PROTOCOL.md): the specification, bit by bit (normative vs
+    transmitter policy vs receiver behaviour), identifiers, test vectors, known gaps.
+  - [docs/DECISIONS.md](docs/DECISIONS.md): one record per decision: why, what was rejected,
+    the cost, the evidence. Read the record before changing what it covers.
+  - [docs/CORE.md](docs/CORE.md): plan of the native core (C/C++ or Rust).
+  - [docs/DESIGN.md](docs/DESIGN.md): the research log with all measurements (E1-E16).
+  - [docs/ROADMAP.md](docs/ROADMAP.md): done / next / rejected, short.
+  A change to anything normative updates PROTOCOL.md, its test vector and DECISIONS.md in
+  the same commit.
 
 Pipeline (TX): image -> codec (WebP) -> packets (CRC, IDs) -> fountain code -> FEC +
 interleaving -> modem (own OFDM / MFSK) -> audio. RX is the reverse.

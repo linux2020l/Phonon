@@ -1,0 +1,159 @@
+# Image Over Sound: the native core (plan)
+
+Status: **plan, not started** (2026-11-26). The protocol is developed in Python
+(`python/imgsound/`, the reference); Android runs the same Python through Chaquopy for
+testing. That is too slow on a phone (the analog decoder, LDPC of the dense modes, the
+streaming receiver at full rate) and drags 118 MB of Python into the APK. The native
+core replaces the Python protocol code on both Android and the PC. Milestone M11 in
+DESIGN.md; specification in [PROTOCOL.md](PROTOCOL.md); reasons in
+[DECISIONS.md](DECISIONS.md).
+
+## 1. Goals and non-goals
+
+Goals:
+- the same bits on air as the Python reference (every normative part of PROTOCOL.md);
+- a receiver that decodes at least what the Python receiver decodes, on the same
+  recordings, in real time on a mid-range phone;
+- one code base for Android (NDK) and PC (Windows / Linux / macOS), callable from Kotlin
+  and from Python (so the existing test suite can test it);
+- no UI, no audio devices, no file system in the core.
+
+Non-goals (stay on the platform): audio I/O (Oboe / AAudio, PortAudio / sounddevice),
+image codecs (Android's WebP decoder, libwebp / Pillow on the PC), Opus (MediaCodec /
+PyAV), the UI, key storage, files.
+
+## 2. When to start
+
+Only after the **format freeze** (ROADMAP 8). Before that, every protocol change costs
+twice. Freeze checklist:
+1. PROTOCOL.md section 18 resolved (analog training generator, LDPC elimination order,
+   normative vs policy marked in code, custom-band rule around 7 kHz, ...).
+2. The pending experiments that may change the format decided: strips (13b), SC-FDE
+   (13c), a per-block marker for late join (C4 in DECISIONS), a picture codec beyond
+   WebP (new codec id, not a format break).
+3. All test vectors of PROTOCOL.md section 17 exist.
+4. A set of **golden recordings** (live WAVs of every modem, rooms, phone <-> laptop,
+   moving phone, ultrasound) with the expected result, stored outside git (they are
+   large) with checksums in the repo.
+
+## 3. Language
+
+Not decided (the author's choice). Criteria and the trade-off:
+
+| | Rust | C++ |
+|---|---|---|
+| Memory safety (a receiver parses untrusted bytes from the air) | yes, by default | by discipline |
+| Android | cargo-ndk, JNI via `jni` / UniFFI (Kotlin bindings generated) | NDK native, JNI by hand |
+| Python bindings for the test suite | PyO3 / maturin | pybind11 |
+| FFT, linear algebra | RustFFT, ndarray / plain slices | pocketfft, KissFFT, Eigen |
+| Existing C libraries (libsodium, libwebp, codec2) | via FFI (all have Rust crates) | direct |
+| WebAssembly (a web receiver later) | first class | Emscripten |
+
+Recommendation: **Rust** with a C ABI and generated Kotlin / Python bindings: the
+receiver is a parser of hostile input, and the build for Android + PC + Python is the
+simplest. C++ is the safer choice if a contributor knows C++ but not Rust.
+
+## 4. Module boundaries (mirror the Python modules)
+
+| core module | Python reference | notes |
+|---|---|---|
+| `hash` | fmix32 (fountain, modem_ofdm) | one function, used everywhere |
+| `crc` | zlib.crc32, binascii.crc_hqx | |
+| `rs` | fec.py (reedsolo) | own implementation of RS(255, k) + shortened + erasures |
+| `ldpc` | ldpc.py | H construction (spec), systematic encoder, min-sum decoder; the hot spot |
+| `interleave` | fec.interleave | trivial |
+| `packet` | packets.py | |
+| `fountain` | fountain.py | GF(2) elimination with bit-packed rows |
+| `fsk` | modem_fsk.py | fsk4 + the hopping header modem |
+| `ofdm` | modem_ofdm.py | TX exact; RX: channel estimation, timing, CPE, LLR weights |
+| `sync` | sync.py | Costas + blip detector |
+| `header` | header.py | |
+| `doppler` | doppler.py | pilot tracker, dewarper (windowed sinc) |
+| `ultra` | ultra.py | shift up / down (FIRs, overlap-save) |
+| `analog` | analog.py | line scan TX / RX |
+| `tx` | pipeline.transmit_objects | segments, parts, schedule, pilot |
+| `rx` | pipeline.receive + stream.py | batch and streaming receivers, RxMemory |
+| `layout` | image_codec.Layout | object numbering, tile boxes, send order (no codec) |
+| `file` | filedata.py | wrap / unwrap, split into objects (crypto / signing via libsodium on the platform or in the core) |
+
+## 5. API (sketch)
+
+```
+// Transmit: objects -> PCM (float32, 48 kHz, mono)
+tx = Transmitter::new(params)                 // modem, fec, depth, repair, mode...
+pcm = tx.build(objects, layout, codec)        // or tx.chunks() for long signals
+pcm_more = tx.build_more(round)               // "send more"
+airtime = tx.airtime(objects, layout)
+
+// Receive: PCM in pieces -> events
+rx = Receiver::new(options)                   // bands: audible, ultra; memory (RxMemory)
+rx.feed(pcm_chunk) -> [Event]
+rx.flush() -> [Event]
+Event = Preamble{t, score, df, header?} | Layout{...} | Packet{obj, esi, k, block}
+      | CodewordFailed{block} | Object{obj, bytes} | Partial{obj, bytes, length}
+      | AnalogProgress{rgb?/planes} | Memory{...} | Done{result | reason}
+```
+
+The events are those of `pipeline.receive` / `stream.StreamReceiver` today; the
+Kotlin UI already consumes them as JSON (`android_bridge.py`), so the app changes only
+in `Py.kt` (the one glue file). Picture decoding stays on the platform: the core
+returns object bytes (WebP) and, for analog, raw planes.
+
+## 6. Performance targets (mid-range phone, one core)
+
+- Streaming receiver, idle (preamble search on two bands): < 10 % CPU.
+- air-16qam / air-1024qam while receiving: keeps up in real time with < 50 % CPU
+  (LDPC: only undecoded codewords iterate; early stop; SIMD min-sum).
+- Analog: the picture complete < 0.5 s after the body ends; progress every ~0.3 s.
+- Fountain: K = 2048 solved < 50 ms (bit-packed GF(2) elimination).
+- Transmit: a 30 kB picture built in < 0.2 s.
+
+## 7. Bit-exact vs equivalent
+
+- **Bit-exact** (must match the reference sample for sample, or byte for byte): every
+  normative part of PROTOCOL.md: fsk4 / OFDM modulation without PAPR reduction, pilots,
+  scrambler, constellations, preamble, headers, FEC codewords, packets, fountain symbols,
+  interleaving, wrapped / sealed / signed blobs, analog meta frame and value placement,
+  ultra shift-up (to float tolerance), pilot tone.
+- **Equivalent** (different numbers allowed, same results): PAPR reduction, every
+  receiver algorithm. Judged on the golden recordings and the simulator: the core must
+  decode at least every recording the reference decodes, and match its success-vs-SNR
+  curves within 0.5 dB (`sweep.py`).
+
+## 8. Porting order (each step tested before the next)
+
+1. hash, crc, packet, interleave, fountain (vectors: fountain coefficients, packets).
+2. RS and LDPC (vectors: codewords; decode tests with erasures / LLRs from Python).
+3. OFDM and fsk4 TX (vectors: block samples per modulation, header modulations,
+   preamble).
+4. OFDM / fsk4 RX on blocks cut from the golden recordings (bytes and LLRs close to
+   Python's; decode results identical).
+5. sync + header (preamble positions and headers on the golden recordings).
+6. Batch receiver (`receive`), then the streaming receiver (stream equals batch, as the
+   Python tests require).
+7. doppler + ultra (moving-phone simulations, live ultrasound recordings).
+8. analog (E15 channels, live recordings).
+9. Android: replace Chaquopy for the protocol (keep it as a fallback build until the
+   core passes everything); the APK should drop from ~118 MB to a few MB.
+
+## 9. Testing harness
+
+- Python bindings of the core; the existing pytest suite runs against a backend switch
+  (`IMGSOUND_BACKEND=python|core`), so every test written so far tests the port.
+- Cross tests: Python TX -> core RX and core TX -> Python RX through the simulator for
+  every modem and channel model.
+- Fuzzing of every parser (headers, packets, wrapped / sealed / signed blobs, analog
+  meta) with random and mutated input: none may crash or allocate without bound.
+- CI: Linux + Windows + an Android emulator (ARM64 image or a device farm).
+
+## 10. Risks
+
+- **LDPC encoder**: depends on the reference's Gaussian elimination order (PROTOCOL 18.2)
+  — specify or ship the info positions as data first.
+- **numpy-specific behaviour** hidden in the reference (the analog training generator,
+  rounding in `round()` = banker's rounding in Python 3, FFT normalization conventions).
+  Every `round()` on an on-air value must be checked.
+- **Float differences** between platforms in the TX path: keep TX bit-exactness checks
+  at a tolerance where the math is float (ultra FIR, pilot), exact where it is integer.
+- **Scope creep**: the core must not grow features the Python reference does not have;
+  new features go into Python first.

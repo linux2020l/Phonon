@@ -175,7 +175,7 @@ PROFILES = {
     # 25 Hz, 4 ms) were removed on 2026-11-26: air beat both in the hardware
     # tests (DESIGN 4.2).
     # Since 2026-11-26 a 150 Hz notch at 7 kHz for the Doppler pilot (doppler.py):
-    # 13 of 1576 carriers; air broke from 0.03 m/s of phone movement without it.
+    # 1576 -> 1564 carriers (0.8 %); air broke from 0.03 m/s of phone movement without it.
     "air": OfdmProfile("air", (300.0, 20000.0), cp=960, backoff=96, freq_smooth=0,
                        fft_size=3840, min_block_symbols=8, notch_hz=(6925.0, 7075.0)),
     # EXPERIMENTAL (2026-11-26): near ultrasound. The band is the BASEBAND: the

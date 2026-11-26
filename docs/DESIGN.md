@@ -1556,7 +1556,7 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     A phone moving in a hand is a time warp (v / 343 m/s); air-16qam lost everything from
     0.03 m/s in the simulation (`channel.moving_source`), air-qpsk from 0.13 m/s.
     `imgsound/doppler.py` (shared with ultra): a 7 kHz pilot (~-11 dB of the signal) in a
-    150 Hz notch of the air carriers (`OfdmProfile.notch_hz`: 13 of 1576 carriers, 0.8 %;
+    150 Hz notch of the air carriers (`OfdmProfile.notch_hz`: 1576 -> 1564 carriers, 0.8 %;
     the timing estimate skips the pilot pair across the notch), PilotTracker (two-stage
     filter, stage 2 passes +-25 Hz and stops from 70 Hz, consistency gate, track smoothed
     +-40 ms), Dewarper (reads the audio at t = s + D(s), windowed sinc): the audible

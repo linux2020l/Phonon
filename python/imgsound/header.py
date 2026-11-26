@@ -99,7 +99,7 @@ CODED_SIZE = PAYLOAD_SIZE + HEADER_PARITY        # 40 bytes on air
 
 HEADER_MODEM = "header-fsk4"
 # Fast header (since v4): the same 34 bytes in OFDM BPSK, 400-2600 Hz (passes a
-# radio as well as a speaker), 5 symbols = 0.24 s instead of 2.18 s. For the
+# radio as well as a speaker), 5 symbols = 0.24 s instead of 2.56 s (v6). For the
 # modes that need a good channel anyway (pipeline.ProtocolParams.fast_header);
 # the preamble's blip direction says which header follows (sync.py).
 FAST_HEADER_MODEM = "narrow-bpsk"

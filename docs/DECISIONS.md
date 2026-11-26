@@ -1,0 +1,251 @@
+# Image Over Sound: decisions and trade-offs
+
+One record per decision: the problem, the options, what was chosen, what it costs,
+and where it was measured (DESIGN.md section / experiment). Purpose: before changing
+something, read why it is the way it is, and what broke the last time it was
+different. When a decision changes, edit its record (do not delete the old reasoning:
+move it to "Superseded") and update [PROTOCOL.md](PROTOCOL.md).
+
+Status 2026-11-26. Numbers are simulated unless marked **live**.
+
+Format of a record: **Decision** / Why / Alternatives (why not) / Cost / Evidence /
+Revisit if.
+
+---
+
+## A. System level
+
+### A1. One-way broadcast, no return channel
+**Decision**: the receiver never talks back; everything it needs is in the signal.
+**Why**: walkie-talkies, radios and a speaker in a room are one-way in practice; many
+receivers may listen; a return channel doubles the airtime of every exchange.
+**Alternatives**: ARQ (ask for missing packets): needs a second transmitter and turns
+the protocol into a session. **Cost**: lost packets must be covered in advance
+(fountain repair, A3), and the receiver must work without settings (A2).
+**Revisit if**: a duplex link appears (e.g. two phones): "send more" (C4) is the
+manual version today.
+
+### A2. Settings-free receiver
+**Decision**: every segment header names the modem, FEC, depth, layout and band; the
+receiver tries the ultrasonic band on its own.
+**Why**: the user at the receiving end cannot know the sender's choices; it also lets
+a receiver join mid-transmission. **Cost**: a header every ~30 s (C2) and the rule that
+every on-air choice is an id in a table (PROTOCOL 16). **Evidence**: M6.
+
+### A3. Layered: codec -> objects -> fountain -> packets -> FEC -> modem
+**Decision**: classic layers, each replaceable; a packet is exactly one FEC codeword.
+**Why**: a new modem, FEC or codec is one id in a table; tests per layer.
+**Alternatives**: joint source-channel coding (the analog modem, D1, does that for
+pictures only). **Cost**: packet header + CRC = 14 bytes per codeword (6-11 %).
+
+### A4. Python reference first, a native core later
+**Decision**: the protocol is developed in Python (numpy / scipy); Android runs the
+same Python via Chaquopy for testing; a C / C++ / Rust core comes after the format
+freeze. **Cost**: the phone is slow (analog decoding, LDPC of dense modes); the
+Python receiver is the reference. **See**: CORE.md.
+
+## B. Modem
+
+### B1. Own modem, standard everything else
+**Decision**: the modem is our own (the project's novelty); image codec, FEC
+algorithms, crypto are standard libraries. **Why**: the audio channel (FM pre-emphasis,
+limiters, rooms, phones) is where off-the-shelf modems (SSTV, codec2 DATAC) lose; the
+rest is solved well elsewhere.
+
+### B2. OFDM for data, 4-FSK only as fallback
+**Decision**: OFDM with a cyclic prefix and scattered pilots for all fast modes; fsk4
+kept (FM without fading, ~0 dB).
+**Why**: ~0.5 bit/s/Hz (FSK) -> 1-6 bit/s/Hz; echoes shorter than the prefix are
+equalized with one complex gain per carrier. **Cost**: PAPR ~10.5 dB natural (B7),
+sensitivity to Doppler (B9). **Evidence**: M5, M6, hardware runs 5-13.
+**Alternatives**: SC-FDE (one carrier, lower PAPR): planned as an experiment for
+radios (ROADMAP 13c); MFSK: too slow.
+
+### B3. Profiles instead of one modem
+**Decision**: narrow (radio), room (reverberant rooms), air (close acoustics, cable),
+ultra (near ultrasound); bandwidth is a parameter, never a constant.
+**Why**: a 2.2 kHz radio channel, a room with 40 ms of echo and a 20 kHz cable need
+different spacing / prefix. **Evidence**: DESIGN 4.2, profile study 2026-11-25:
+air replaced acoustic and wide (beat both live), their ids retired.
+
+### B4. Scattered pilots (1 in 4, shifting by one carrier per symbol)
+**Why**: a 15 ms echo ripples the response every ~67 Hz: a fixed pilot comb cannot
+follow it; with the shift every carrier is a pilot every 4 symbols, estimated per
+carrier over +-SMOOTH symbols. **Cost**: 25 % of the carriers. **Rejected**: pilots
+1/8 (E13: needs 3-6 dB more SNR for 1024QAM), decision-directed estimates (E7 variant:
+lost badly on HF fading).
+
+### B5. Cyclic prefix per profile
+narrow 8 ms (radio has little echo), room 45 ms (rooms reflect ~40 ms; symbol doubled
+to 80 ms so the prefix stays ~1/3), air 20 ms (close range), ultra 16 ms.
+**Rejected**: air prefix 10 ms (E13: only +4 %, no margin).
+
+### B6. Soft decisions with per-carrier noise weights (E7)
+**Decision**: LLRs weighted by |H|^2 / sigma_k^2, sigma from the pilots' scatter,
+smoothed over +-8 carriers, floored at 0.1 x median. **Evidence**: live recordings 768
+-> 431 failed codewords; a noisy band 0/6 -> 6/6. **Rejected**: decision-directed noise.
+
+### B7. PAPR: clip + filter to a target per modulation
+**Decision**: 6 dB (BPSK / QPSK), 8 (16QAM), 9 (64QAM), 11 (256QAM), none for 1024 /
+4096QAM; ultra 10 / 12 dB for 64 / 256QAM (fewer carriers clip harder).
+**Why**: equal PEAK power is what a radio or a speaker limits; QPSK gains ~3.5 dB at
+6 dB PAPR. **Cost**: clipping noise floor (dense QAM: E12). **Evidence**: M5, E12, ultra.
+**Revisit**: SC-FDE (13c) would lower PAPR at the source.
+
+### B8. Custom band (`@LO-HI`)
+**Why**: a radio with a narrow filter, a noisy part of the spectrum. **Constraint**:
+must contain 1000-2000 Hz (preamble, robust header). **Rejected**: subband puncturing
+with a mask (Wi-Fi 7): one-way, the sender cannot know the receiver's noise.
+
+### B9. Doppler pilot tone (ultra 17.2 kHz, air 7 kHz in a notch)
+**Problem**: a phone in a hand is a time warp (0.1 m/s = 290 ppm); **live**: ultra-bpsk
+lost packets only while the phone moved; simulated: air-16qam from 0.03 m/s, ultra-16qam
+from 0.13 m/s. The preamble's one offset per segment cannot follow a changing speed.
+**Decision**: a tone (~-11 dB of the signal) through the whole transmission; the
+receiver follows its phase and undoes the warp before anything else; no pilot = audio
+unchanged. **Alternatives**: Costas loop on the data (no power cost, but threshold,
+ambiguity, single carrier only; OFDM has no simple equivalent); denser pilots / per-symbol
+tracking inside OFDM (does not undo a warp that differs 60x across 300-20000 Hz).
+**Cost**: ~0.3 dB of power, ~1-2 dB at ultra-qpsk's lowest edge, 12 air carriers
+(0.8 %), ~0.1 s receiver latency, CPU. **Evidence**: DESIGN 3.11, E16: no codeword lost
+up to 0.63 m/s; unchanged standing still and in measured rooms. **Pitfalls found**: a
+gate on phase consistency alone opens on noise; a power-ratio gate fails for ultra
+(carriers 200 Hz away); a 200 ms confirmation left the preamble undewarped; a pilot at
+6 kHz collided with room-* carriers (moved to 7 kHz).
+
+### B10. Near ultrasound as a transverter
+**Decision**: ultra = an audible narrow-band transmission shifted up 17 kHz
+(17.4-20.4 kHz). **Why**: all proven sync / header / OFDM code reused; only the
+frequency translation is new. **Cost**: ~3 kHz of band (0.5-5.9 kbit/s net), no radio,
+no lossy codecs (Telegram / Bluetooth cut > 16 kHz). **Evidence**: **live** nearly
+inaudible, speech next to it costs nothing; ultra-256qam passed badly (needs ~24 dB).
+
+### B11. Dense QAM (64-4096QAM) kept experimental
+**Evidence**: **live** air-1024qam: a 4K photo at 53 kbit/s net at ~95 % of the
+channel's Shannon limit; 4096QAM: headers fine, no codeword over the air (E12, E13).
+**Rejected**: uneven QAM across the band (E10: same speed-for-SNR line), lower RMS for
+headroom (costs more than it gains), "clean-*" presets (author: not worth it).
+
+## C. Framing and sync
+
+### C1. Costas-array preamble + blip
+**Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND
+frequency, +-300 Hz), then a 30 ms chirp whose direction tells the header kind.
+**Why**: constant envelope (FM limiter); a single chirp broke with frequency offset
+(M2); an up/down chirp pair sounded like an air-raid siren (unacceptable in Ukraine);
+7 pure tones time poorly in rooms (+-12 ms), the blip gives ~1 ms.
+**Rejected**: Zadoff-Chu (chirp-like: offset becomes timing error; siren-like).
+
+### C2. A segment header every ~30 s, two kinds
+**Decision**: robust 4-FSK with frequency hopping (2.56 s, decodes wherever any data
+mode does) or a fast OFDM header (0.24 s) for the modes that need a good channel anyway.
+**Why**: hardware runs: plain 4-FSK headers died in rooms (one tone in a notch every
+time); without a header nothing is received. **Evidence**: v3 header 100 % on recorded
+rooms where v2 got 0-87 %; E9: the header never fails before the data, except the 2 m
+room (E14). **Rejected**: soft-decoded / polar header (E9: no gain where it matters).
+
+### C3. Robust-header retries at earlier timings (E14, receiver only)
+In a reverberant room the preamble lands 9-10 ms late; retries at -4..-10 ms read 24/24
+headers from 0 dB. Format unchanged.
+
+### C4. Frequent sync word (from LRPT): not adopted
+Quick tests 2026-11-26: audio dropouts do not shift time, clean blocks after a dropout
+are lost only rarely; the gain would be a faster live start when joining late. Cost
+1-3 %. Open: a short transmission (< one segment) cannot be joined late at all.
+
+## D. Error protection
+
+### D1. LDPC (rate 1/2, 2/3, 7/8) with soft decisions; RS kept
+**Why**: 2-3 dB over hard RS at the same rate; all codes are 2040 bits so blocks and
+interleaving are FEC-independent. Defaults: fsk4 7/8 (already at 0 dB), BPSK / QPSK
+1/2 (QPSK + 1/2 is 4 dB more robust than BPSK + 7/8 at the same airtime), 16QAM and
+denser 2/3. **Evidence**: M-H, hardware runs 6-7. **Cost**: LDPC decoding CPU (dense
+modes on a phone).
+
+### D2. Fountain code (random linear over GF(2)) on top
+**Why**: a one-way link always loses some packets; any K (+ a few) packets rebuild an
+object, from any transmission (RxMemory, "send more", beacons). **Alternatives**: LT
+codes (30-50 % overhead at our K), RaptorQ (complex, patents history). **Cost**: O(K^3)
+decoding: objects limited to 2048 symbols (files are cut into objects). **Pitfall**: a
+linear PRNG (xorshift) for the coefficients made the system rank-deficient.
+
+### D3. Interleaving depth by modem
+4 codewords, or enough for >= 8 OFDM symbols in the air profile (otherwise half of
+air's carriers never see a pilot inside a block: 99 % loss). **Cost**: a block of
+air-16qam is 1.1 s: a 0.3 s dropout destroys it (quick test 2026-11-26).
+
+### D4. Repair 10 %, 20 % for air and ultra (E1)
+An air block of 1.1 s holds up to 24 codewords; one notification sound or hand
+movement costs a whole block; 10 % left no margin for a second one (run 12).
+**Rejected**: 8 % for 1024QAM (E13: run-12 lesson).
+
+## E. Content
+
+### E1. WebP, whole / tiles / hybrid preview
+**Why**: smallest widely available lossy codec on Android and PC; a WebP prefix
+decodes top-down (partial pictures). Tiles: a lost tile is a hole (+15-60 % bytes);
+hybrid: a robust preview first. **Revisit**: AVIF / JPEG XL (~30 % smaller, needs NDK)
+— deferred by the author. Strips (1 x N tiles, top-down) agreed as a new mode
+(ROADMAP 13b).
+
+### E2. Files, text, voice as wrapped objects
+One mechanism for everything (CRC, name, flags, zlib when smaller); voice = Opus
+6 kbit/s (built into Android), Codec2 later without a format change.
+
+### E3. Encryption: passphrase only (author's decision)
+Argon2id + XChaCha20-Poly1305 via libsodium; the whole wrapped file sealed before it
+is cut into objects (FEC, fountain, RxMemory unchanged; name, type and size hidden).
+**Rejected**: public-key encryption ("military radio level, not needed"), size padding.
+**Constraint**: off by default; illegal on amateur bands.
+
+### E4. Signatures with a callsign (Ed25519)
+Legal on amateur bands; the content stays readable; trust list per receiver.
+
+### E5. Greyscale and dithering
+Grey = a grey WebP (11-30 % fewer bytes; the analog modem drops chroma: ~25-30 %
+shorter). **Rejected** 2026-11-26: dithering / 1-bit pictures (no saving over grey;
+only a display matter for a 1-bit screen). Bilevel documents (JBIG2 / G4) remain an
+idea for text, maps, schemes.
+
+## F. Analog pictures
+
+### F1. Line scan over OFDM replaced the DCT analog (E15)
+**Problem**: the DCT analog (E4) spread every coefficient of the whole picture over the
+whole band; **live** a lost band (headset mic > 15 kHz, room notches) became noise over
+the whole picture ("porridge"). **Decision**: row groups in 12 bands of carriers,
+local compaction (luma sum / difference + 32-point DCT, SoftCast gains, LLSE); a lost
+band costs rows, filled from neighbours. **Evidence**: same airtime, same quality in
+noise from 15 dB, +4-9 dB on lost bands and a measured room. **Rejected**: an FM line
+scan like SSTV (12 FM channels + pilot): 2-4x the airtime for the same quality, smears
+in rooms (no equalizer); narrow analog for radio (classic SSTV covers it). **Cost**:
+weaker below ~12 dB (no global compaction), a fast AGC costs 4 dB (no per-symbol gain).
+
+### F2. Shown while it arrives, 4 fronts
+Picture cut into 4 strips filled at once (3 channels each); a lost band still costs only
+every 3rd group of one strip. **Live**: works as the author wants; decoding on the phone
+is slow (Python), solved by the native core.
+
+## G. Process rules (learned the hard way)
+
+- **Every on-air choice is an id in an append-only table**; retired ids are never reused.
+- **Test vectors are computed by running code, never typed in**, ideally checked by an
+  independent implementation.
+- **Ideal-channel BER must match theory**; if not, the measurement is wrong.
+- **Compare modems with the same SNR reference** (average favours OFDM by its PAPR;
+  peak is what a peak-limited radio sees) and always with a clock error (`--ppm 30`).
+- **Simulate the real defect before fixing it** (moving phone, lost band, room IR):
+  every live failure of 2026-11-25/26 was reproduced in `channel.py` first.
+- **A receiver-side improvement that cannot be checked on old recordings is suspect**;
+  keep recordings, replay them after changes (format changes break them: note it).
+- **Gates and detectors need a "nothing there" test** (noise, every other modem): the
+  Doppler gate passed motion tests and silently warped every other modem until the full
+  test suite caught it.
+
+## Superseded
+
+- 4-FSK 250 baud header (v2): died in rooms -> robust hopping header (C2).
+- Chirp-pair preamble: siren-like, offset-sensitive -> Costas + blip (C1).
+- acoustic-* and wide-* profiles -> air (B3).
+- DCT analog narrow-analog / air-analog -> air-scan-analog (F1).
+- fsk4 as the default modem -> narrow-bpsk (2026-11-26).
+- Air pilot at 6 kHz -> 7 kHz (B9).

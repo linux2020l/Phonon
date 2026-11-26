@@ -68,7 +68,7 @@ Receiver, in two stages:
       very low SNR it may not, and then (a) is kept - which is exact there.
 
 Header kind (since header v4): the blip's DIRECTION tells which segment header
-follows. Up (800 -> 2000 Hz) = the robust header (4-FSK, 2.18 s), down
+follows. Up (800 -> 2000 Hz) = the robust header (4-FSK, 2.56 s since v6), down
 (2000 -> 800 Hz) = the fast header (OFDM, ~0.25 s), sent with the modes that
 need a good channel anyway (pipeline.ProtocolParams.fast_header). The receiver
 correlates with both and takes the stronger (SyncResult.fast_header); up and

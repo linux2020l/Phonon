@@ -109,7 +109,7 @@ MORE_ROBUST = {
 
 
 def uses_fast_header(modem: str) -> bool:
-    """16QAM and the wide (cable) modes need 16+ dB anyway: the 2.18 s robust
+    """16QAM and the wide (cable) modes need 16+ dB anyway: the 2.56 s robust
     header, built to decode wherever fsk4 does (0 dB), buys them nothing, and
     in a fast transmission it is ~25 % of the airtime. They get the 0.24 s fast
     header (header.FAST_HEADER_MODEM, since v4). So do the air modes: close-range
