@@ -369,6 +369,7 @@ def transmit(source, max_size=image_codec.DEFAULT_MAX_SIZE, grey: bool = False,
                           gap, header.modulate(h, fast), gap,
                           header._modem(fast).modulate_block(_meta_coded(meta)), gap, *body,
                           np.zeros(int(pipeline.TAIL_SILENCE_S * FS))])
+    sig = sig + pipeline.air_pilot(modem, len(sig))    # Doppler pilot (doppler.py)
     return pipeline.AMPLITUDE * sig, layout, preview
 
 

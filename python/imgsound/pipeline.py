@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import analog, fec, fountain, header, ldpc, packets, sync
+from . import doppler
 from . import ultra as ultrasonic
 from .ultra import is_ultra
 from .image_codec import LAYOUT_PREVIEW, Layout
@@ -690,7 +691,16 @@ def transmit_objects(objects: list[bytes], layout: Layout, codec: int = packets.
         # Built in the baseband (400-3400 Hz) like a narrow transmission, every part
         # of it (MORE_ROBUST keeps a preview ultra too): now up to 17.4-20.4 kHz.
         signal = ultrasonic.shift_up(signal)
+    else:
+        signal = signal + air_pilot(params.modem, len(signal))
     return AMPLITUDE * signal
+
+
+def air_pilot(modem: str, n: int) -> np.ndarray:
+    """The Doppler pilot (doppler.py) for a modem whose profile has one in its band
+    (the air profile: 6 kHz, in a notch of its carriers), else zeros."""
+    hz = getattr(getattr(get_modem(modem), "profile", None), "pilot_hz", None)
+    return doppler.pilot(n, hz) if hz else np.zeros(n)
 
 
 def _build_part_blocks(objects: list[bytes], include: list[int], repairs: list[float],
@@ -819,7 +829,8 @@ def receive(samples: np.ndarray, params: ProtocolParams | None = None,
     near-ultrasonic band shifted down (imgsound.ultra). The error raised is the
     audible one unless a preamble was found in the ultrasonic band."""
     try:
-        return receive_band(samples, params, events, memory)
+        # the air pilot's warp undone first (no pilot: the audio unchanged)
+        return receive_band(doppler.dewarp(samples), params, events, memory)
     except ReceiveError as audible:
         try:
             return receive_band(ultrasonic.to_baseband(samples), params, events, memory,

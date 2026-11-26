@@ -58,7 +58,13 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
 11. **Near ultrasound live** (DESIGN 3.11): done for ultra-bpsk (nearly inaudible, robust,
     speech next to it costs nothing; only a moving phone broke packets -> Doppler pilot,
     simulated: no losses up to 0.63 m/s). Next: live test of the pilot; ultra-256qam
-    passed badly (needs ~24 dB); a Doppler pilot for the air modes (they break from 0.03 m/s).
+    passed badly (needs ~24 dB). The air modes got the same pilot (E16, 7 kHz): no losses
+    moving up to 0.63 m/s, unchanged standing still and in the measured rooms.
+13. **From LRPT (Meteor-M), agreed 2026-11-26**, in this order: (a) air Doppler pilot DONE
+    (E16); (b) strips as a picture mode besides tiles (1 x N grid, top down; ~+8-15 %
+    bytes, a cut-off transmission keeps whole strips); (c) SC-FDE experiment (radio:
+    +3-5 dB peak-limited; acoustics may lose 0-3 dB); (d) a frequent sync word: quick
+    tests first (expected gain small: audio dropouts do not shift time).
 12. **Analog line scan live** (E15): laptop <-> phone, headset mic too; then a per-symbol
     gain correction (fast AGC: 19 vs 23 dB). Live display while receiving: DONE (4 strips grow at once).
 

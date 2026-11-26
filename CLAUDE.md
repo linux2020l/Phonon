@@ -140,7 +140,9 @@ command with `!`.
 Library layout: `python/imgsound/` has one module per layer (`image_codec`, `filedata` (files, text and voice messages; `voice` = Opus encode / decode, Android Ogg page repacking;
 CODEC_FILE, LAYOUT_FILE; DESIGN 3.7, 3.8; `crypto` = optional passphrase encryption of the whole
 wrapped file, Argon2id + XChaCha20-Poly1305 via PyNaCl 1.5.0 (`pip install pynacl==1.5.0`), DESIGN 3.9),
-`signing` (Ed25519 signatures with a callsign, `keys.py`; DESIGN 3.10), `ultra` (near-ultrasonic
+`signing` (Ed25519 signatures with a callsign, `keys.py`; DESIGN 3.10), `doppler` (Doppler pilot:
+`PilotTracker` + `Dewarper`; air modes 7 kHz in a carrier notch, the audible receiver always dewarps;
+DESIGN E16), `ultra` (near-ultrasonic
 transverter: the ultra-* modems are narrow-band transmissions in a 400-3400 Hz baseband shifted up by
 17 kHz; `pipeline.receive` = `receive_band` on the audio, then on the shifted-down copy; `StreamReceiver`
 runs one `_BandReceiver` per band; `get_modem("ultra-*")` is the BASEBAND modem; DESIGN 3.11), `fountain`,

@@ -126,6 +126,8 @@ class OfdmProfile:
     # SSB channel at 4 dB both 6 %. The clock drift term stays either way.
     time_smooth: int = 12
     timing_per_symbol: bool = True
+    # Carriers left out for a Doppler pilot tone (doppler.py), Hz; None = none.
+    notch_hz: tuple[float, float] | None = None
 
     @property
     def spacing_hz(self) -> float:
@@ -140,8 +142,19 @@ class OfdmProfile:
         """FFT bins used; count rounded down to a multiple of pilot_spacing."""
         lo = int(np.ceil(self.band_hz[0] / self.spacing_hz))
         hi = int(self.band_hz[1] // self.spacing_hz)
-        n = (hi - lo + 1) // self.pilot_spacing * self.pilot_spacing
-        return np.arange(lo, lo + n)
+        bins = np.arange(lo, hi + 1)
+        if self.notch_hz is not None:
+            f = bins * self.spacing_hz
+            bins = bins[(f < self.notch_hz[0]) | (f > self.notch_hz[1])]
+        return bins[: len(bins) // self.pilot_spacing * self.pilot_spacing]
+
+    @property
+    def pilot_hz(self) -> float | None:
+        """The Doppler pilot inside this band (the notch's centre), or None."""
+        if self.notch_hz is None:
+            return None
+        c = (self.notch_hz[0] + self.notch_hz[1]) / 2
+        return c if self.band_hz[0] < c < self.band_hz[1] else None
 
 
 PROFILES = {
@@ -161,8 +174,10 @@ PROFILES = {
     # The profiles acoustic (800-6000 Hz, 25 Hz, 20 ms) and wide (300-15000 Hz,
     # 25 Hz, 4 ms) were removed on 2026-11-26: air beat both in the hardware
     # tests (DESIGN 4.2).
+    # Since 2026-11-26 a 150 Hz notch at 7 kHz for the Doppler pilot (doppler.py):
+    # 13 of 1576 carriers; air broke from 0.03 m/s of phone movement without it.
     "air": OfdmProfile("air", (300.0, 20000.0), cp=960, backoff=96, freq_smooth=0,
-                       fft_size=3840, min_block_symbols=8),
+                       fft_size=3840, min_block_symbols=8, notch_hz=(6925.0, 7075.0)),
     # EXPERIMENTAL (2026-11-26): near ultrasound. The band is the BASEBAND: the
     # pipeline shifts the whole transmission up by 17 kHz (imgsound.ultra) to
     # 17.4-20.4 kHz. 25 Hz carriers like narrow (a moving phone shifts 19 kHz by
@@ -578,7 +593,9 @@ class OfdmModem(Modem):
         #    -77 to -5 ppm around the true -12 ppm and cost more than it saved.
         #    Unknown (None): no drift term, as before.
         ps = p.pilot_spacing
-        pairs = (hp[:, 1:] * np.conj(hp[:, :-1])).sum(axis=1)
+        # Only pilots exactly ps carriers apart (a notch leaves a wider gap).
+        near = (kp[0, 1:] - kp[0, :-1]) == ps if kp.shape[1] > 1 else np.zeros(0, bool)
+        pairs = (hp[:, 1:] * np.conj(hp[:, :-1]))[:, near].sum(axis=1)
         gw = good.astype(float)
         s_idx = np.arange(n_sym) - (n_sym - 1) / 2                 # symbol index re centre
         # A delay d turns carrier k by -2*pi*k*d/N, the pilot pair (ps carriers)

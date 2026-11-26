@@ -37,7 +37,7 @@ import dataclasses
 
 import numpy as np
 
-from . import analog, header, pipeline, sync, ultra as ultrasonic
+from . import analog, doppler, header, pipeline, sync, ultra as ultrasonic
 from .pipeline import ProtocolParams
 
 HOP_S = 0.25            # preamble search interval while idle
@@ -119,7 +119,8 @@ class _BandReceiver:
         self.emit = events or pipeline._no_events
         self.memory = memory
         self.ultra = ultra
-        self._down = ultrasonic.Downconverter() if ultra else None
+        # ultra: shifted down (and dewarped by its pilot); audible: dewarped by the air pilot
+        self._down = ultrasonic.Downconverter() if ultra else doppler.Dewarper()
         self.sr = sample_rate
         self.keep = int(keep_s * sample_rate)
         self.buf = _Buffer()
@@ -135,11 +136,12 @@ class _BandReceiver:
     def feed(self, samples) -> None:
         """Add audio (float, any length) and do whatever it allows."""
         x = np.asarray(samples, dtype=np.float64)
-        self.buf.append(self._down.process(x) if self.ultra else x)
+        self.buf.append(self._down.process(x))
         self._process()
 
     def flush(self) -> None:
         """End of input: finish what is open."""
+        self.buf.append(self._down.flush())         # what the filters still hold
         if self.session is not None and "analog" in self.session:
             if not self._receive_analog():          # the body was cut off
                 self.results.append(None)

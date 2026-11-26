@@ -43,6 +43,8 @@ time warp it measures (below: "Doppler pilot").
 import numpy as np
 from scipy.signal import firwin, kaiserord, oaconvolve
 
+from . import doppler
+
 SAMPLE_RATE = 48000
 SHIFT_HZ = 17000
 BASEBAND_HZ = (400, 3400)          # = modem_ofdm.PROFILES["ultra"].band_hz
@@ -94,36 +96,8 @@ PILOT_HZ = SHIFT_HZ + 200
 PILOT_AMPLITUDE = 0.12            # baseband scale (OFDM RMS 0.3): ~-11 dB of the signal power
 _P_PERIOD = 120                   # 17200 / 48000 = 43 / 120
 assert PILOT_HZ * _P_PERIOD % SAMPLE_RATE == 0
-# Pilot filter in two stages: the band's lowest carriers are only 200 Hz above the
-# pilot, so a plain average before decimating let them alias into it (D wandered by
-# 5 samples on a still phone). Stage 1 at 48 kHz: pass +-800 Hz, stop from 1200 Hz
-# (70 dB), keep every 24th sample (2 kHz); stage 2 at 2 kHz: pass +-60 Hz (a hand
-# moves the pilot by < 30 Hz), stop from 150 Hz (the carriers), keep every 2nd (1 kHz).
-_D1, _D2 = 24, 2
-_DEC = _D1 * _D2
-_PLP1 = firwin(*(lambda nb: (nb[0] | 1, 1000))(kaiserord(70.0, 400 / (SAMPLE_RATE / 2))),
-               fs=SAMPLE_RATE)
-_PLP2 = firwin(*(lambda nb: (nb[0] | 1, 100))(kaiserord(70.0, 90 / (SAMPLE_RATE / _D1 / 2))),
-               fs=SAMPLE_RATE / _D1)
-_PLP = _PLP2                      # (kept for the flush length)
-# The delay track itself is smoothed (Hann, +-_SMOOTH ms): a hand changes it at a few
-# Hz, while the pilot's noise jitters it at up to 100 Hz (at 6 dB SNR that jitter
-# alone cost ultra-bpsk its picture: the shift down turns D into a rotation of
-# 2 pi 17 kHz D).
-_SMOOTH = 40
-_SMOOTH_W = np.hanning(2 * _SMOOTH + 3)[1:-1]
-_SMOOTH_W /= _SMOOTH_W.sum()
-_GATE = 0.95                      # pilot phase steps this consistent = the pilot is there
-_GATE_ALPHA = 0.05
-
-
 def _pilot(n: int) -> np.ndarray:
-    p = PILOT_AMPLITUDE * np.cos(2 * np.pi * PILOT_HZ * np.arange(n) / SAMPLE_RATE)
-    r = min(n // 2, int(0.02 * SAMPLE_RATE))               # 20 ms fades: no clicks
-    ramp = 0.5 - 0.5 * np.cos(np.pi * np.arange(r) / max(r, 1))
-    p[:r] *= ramp
-    p[n - r:] *= ramp[::-1]
-    return p
+    return doppler.pilot(n, PILOT_HZ, PILOT_AMPLITUDE)
 
 
 def shift_up(x: np.ndarray) -> np.ndarray:
@@ -156,17 +130,11 @@ class Downconverter:
     def __init__(self):
         self._hp = np.zeros(HP_TAPS - 1)
         self._lp = np.zeros(LP_TAPS - 1, complex)
-        self._p1 = np.zeros(len(_PLP1) - 1, complex)
-        self._p2 = np.zeros(len(_PLP2) - 1, complex)
+        # pass +-55 Hz, 70 dB from 145 Hz (the band's first carrier is 200 Hz away)
+        self.tracker = doppler.PilotTracker(PILOT_HZ, 55.0, 145.0)
         self._n = 0                         # input samples so far
-        self._m = 0                         # 2 kHz samples so far
         self._z = np.zeros(0, complex)      # complex baseband: _z[i] is raw time i - _DZ + _zbase
         self._zbase = 0
-        self._dt = [-1e9]                   # times (raw samples) of the delay track
-        self._dd = [0.0]                    # delay D there, in samples
-        self._last = None                   # last pilot phasor
-        self._raw_t, self._raw_d = [], []   # the track before smoothing
-        self._gate = 0j
         self._s = 0                         # next output sample (transmitter time)
 
     @staticmethod
@@ -174,41 +142,13 @@ class Downconverter:
         z = np.concatenate([tail, x])
         return oaconvolve(z, h, mode="valid"), z[len(z) - len(tail):]
 
-    def _track(self, x, n0):
-        """Pilot phase -> delay track (D at raw times)."""
-        pm = x * _PMIX[(n0 + np.arange(len(x))) % _P_PERIOD]
-        y, self._p1 = self._fir(_PLP1, self._p1, pm)           # y[i] is about input n0 + i - d1
-        i = np.flatnonzero((n0 + np.arange(len(y))) % _D1 == 0)
-        if not len(i):
-            return
-        m0 = self._m
-        self._m += len(i)
-        v2, self._p2 = self._fir(_PLP2, self._p2, y[i])        # v2[j] is about 2 kHz sample m0 + j - d2
-        d1, d2 = (len(_PLP1) - 1) // 2, (len(_PLP2) - 1) // 2
-        for j in np.flatnonzero((m0 + np.arange(len(v2))) % _D2 == 0):
-            v = v2[j]
-            t = (m0 + j - d2) * _D1 - d1                         # raw time this value is about
-            d = self._raw_d[-1] if self._raw_d else 0.0
-            if self._last is not None and abs(v) > 0 and abs(self._last) > 0:
-                step = v * np.conj(self._last)
-                self._gate += _GATE_ALPHA * (step / abs(step) - self._gate)
-                if abs(self._gate) > _GATE:                       # the pilot is there
-                    d -= np.angle(step) / (2 * np.pi * PILOT_HZ) * SAMPLE_RATE
-            self._last = v
-            self._raw_t.append(t)
-            self._raw_d.append(d)
-            if len(self._raw_d) == 2 * _SMOOTH + 1:           # smoothed value for the middle one
-                self._dt.append(self._raw_t[_SMOOTH])
-                self._dd.append(float(np.dot(_SMOOTH_W, self._raw_d)))
-                del self._raw_t[0], self._raw_d[0]
-
     def process(self, x) -> np.ndarray:
         x = np.asarray(x, dtype=np.float64)
         if not len(x):
             return np.zeros(0)
         n0 = self._n
         self._n += len(x)
-        self._track(x, n0)
+        self.tracker.process(x)
         y, self._hp = self._fir(HP, self._hp, x)
         y = y * _CMIX[(n0 - (HP_TAPS - 1) // 2 + np.arange(len(x))) % _PERIOD]
         y, self._lp = self._fir(LP, self._lp, y)
@@ -216,7 +156,7 @@ class Downconverter:
         return self._emit()
 
     def _emit(self) -> np.ndarray:
-        dt, dd = np.asarray(self._dt), np.asarray(self._dd)
+        dt, dd = np.asarray(self.tracker.dt), np.asarray(self.tracker.dd)
         z_end = self._zbase + len(self._z) - _DZ - 3            # last raw time with 2 samples after it
         s_end = int(min(dt[-1], z_end - np.abs(dd[-200:]).max() - 2))
         if s_end < self._s:
@@ -226,12 +166,11 @@ class Downconverter:
         rot = np.exp(2j * np.pi * SHIFT_HZ * d / SAMPLE_RATE)   # undo the kept Doppler rotation
         out = 2 * np.real(self._read(s + d) * rot)
         self._s = s_end + 1
+        self.tracker.forget_before(self._s - 1)
         keep_from = int(np.floor(self._s + d.min() - 8)) + _DZ - self._zbase   # forget what no
         if keep_from > 0:                                                       # later output needs
             self._z = self._z[keep_from:]
             self._zbase += keep_from
-        if len(self._dt) > 4000:
-            self._dt, self._dd = self._dt[-1000:], self._dd[-1000:]
         return out
 
     def _read(self, t):
@@ -249,8 +188,7 @@ class Downconverter:
 
     def flush(self) -> np.ndarray:
         """The rest, at the end of a recording (zeros after it)."""
-        return self.process(np.zeros(_DZ + len(_PLP1) + (len(_PLP2) + 4) * _D1
-                                     + (_SMOOTH + 2) * _DEC + 256))
+        return self.process(np.zeros(_DZ + 2 * self.tracker.latency + 256))
 
 
 DELAY = 0      # output sample s = transmitter time s (the Downconverter removes its delay)

@@ -1552,6 +1552,37 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     once (`analog.Receiver` decodes the body block by block, the streaming receiver
     emits "analog_progress" with the picture so far, not received = grey). A lost
     band still costs every 3rd row group of one strip, filled from the neighbours.
+  - E16 Doppler pilot for the air modes (2026-11-26; after the ultra pilot, DESIGN 3.11).
+    A phone moving in a hand is a time warp (v / 343 m/s); air-16qam lost everything from
+    0.03 m/s in the simulation (`channel.moving_source`), air-qpsk from 0.13 m/s.
+    `imgsound/doppler.py` (shared with ultra): a 7 kHz pilot (~-11 dB of the signal) in a
+    150 Hz notch of the air carriers (`OfdmProfile.notch_hz`: 13 of 1576 carriers, 0.8 %;
+    the timing estimate skips the pilot pair across the notch), PilotTracker (two-stage
+    filter, stage 2 passes +-25 Hz and stops from 70 Hz, consistency gate, track smoothed
+    +-40 ms), Dewarper (reads the audio at t = s + D(s), windowed sinc): the audible
+    receiver (batch and stream) always runs through it; without a pilot it passes the audio
+    unchanged. Every air-profile transmission carries the pilot (also air-scan-analog;
+    a custom band without 7 kHz: none). Results, 2 runs each, 30 ppm:
+
+    | modem | moving +-5 cm at 1 Hz (0.31 m/s), 40 dB, before / after | still 30 / 40 dB, rooms run5 / run11 at 35 dB |
+    |---|---|---|
+    | air-16qam | 0/2 / 2/2 | unchanged (2/2, 2/2, 0/2, 2/2) |
+    | air-64qam | 0/2 / 2/2 | unchanged (2/2, 2/2, 0/2, 0/2) |
+    | air-256qam | 0/2 / 2/2 | unchanged (0/2, 2/2, 0/2, 0/2) |
+    | air-1024qam | 0/2 / 2/2 | unchanged (0/2, 2/2, 0/2, 0/2) |
+
+    At 25 dB air-16qam and air-qpsk keep every codeword up to +-10 cm at 1 Hz (0.63 m/s).
+    The air carriers changed (the notch): air recordings made before this commit only
+    decode with the code before it.
+    The receiver's gate (when is there a pilot?) took three tries: phase-step consistency
+    alone opened on plain noise (a narrow filter makes noise a slowly turning phasor); a
+    power ratio against the neighbouring band failed for ultra (its carriers lie 200 Hz
+    from the pilot); now a steady envelope (a tone; noise "breathes") + consistent steps for
+    100 ms, the steps of those 100 ms added afterwards (the preamble 0.3 s after the pilot's
+    start must already be dewarped: a 200 ms wait without that left a 3 Hz offset in it).
+    At 6 kHz a room-* carrier (band up to 6000 Hz) looked like a pilot for one symbol:
+    the pilot went to 7 kHz, outside every fixed band but air's. Checked: no modem without
+    a pilot switches the dewarper on (all 19), noise passes bit-exact.
   - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
     clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
     core_hz)` (carrier classes; experimental, no modem id), `experiments/
