@@ -95,6 +95,9 @@ MODEMS = ["fsk4"] + [f"{p}-{m}" for p in ("narrow", "room", "air")
 # kbit/s on air; live with the phone right at the speaker it decoded a 4K picture,
 # at ~1 m it failed (carrier SNR 9-15 dB, needs 19-24). Also for the audio cable.
 MODEMS += ["air-64qam"]
+# EXPERIMENTAL (2026-11-26, E12): 8 / 10 bits per carrier, for the audio cable only
+# (simulated: all decoded from 33 / 39 dB in 3 kHz; the air path gives ~23 dB per carrier).
+MODEMS += ["air-256qam", "air-1024qam"]
 
 
 # --- custom band --------------------------------------------------------------

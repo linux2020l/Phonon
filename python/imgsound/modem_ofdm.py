@@ -174,6 +174,21 @@ _PAM8 = (np.arange(-7.0, 8.0, 2.0),
          np.array([[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0],
                    [1, 1, 0], [1, 1, 1], [1, 0, 1], [1, 0, 0]]))
 
+
+def _gray_pam(bits: int):
+    """2**bits-PAM levels -(L-1)..(L-1) step 2, Gray-coded MSB first: level i
+    carries the bits of i ^ (i >> 1) (the same rule as _PAM4 / _PAM8)."""
+    n = 1 << bits
+    g = np.arange(n) ^ (np.arange(n) >> 1)
+    return (np.arange(-(n - 1.0), n, 2.0),
+            ((g[:, None] >> np.arange(bits - 1, -1, -1)[None, :]) & 1).astype(int))
+
+
+# EXPERIMENTAL (2026-11-26, E12): 256QAM = 16-PAM per axis, 1024QAM = 32-PAM; for the
+# audio cable. Mean energy per axis of L-PAM = (L^2 - 1) / 3.
+_PAM16 = _gray_pam(4)
+_PAM32 = _gray_pam(5)
+
 MODULATIONS = {
     # name: (bits per carrier, per-axis PAM table or None for BPSK, scale to unit energy)
     "bpsk": (1, None, 1.0),
@@ -182,13 +197,20 @@ MODULATIONS = {
     # E3 (DESIGN 6.1): experimental modem air-64qam (very clean
     # channels only). Mean energy 2 x 21 per point.
     "64qam": (6, _PAM8, 1 / np.sqrt(42)),
+    "256qam": (8, _PAM16, 1 / np.sqrt(170)),
+    "1024qam": (10, _PAM32, 1 / np.sqrt(682)),
 }
 
 # Default PAPR targets, chosen by measuring BER at equal PEAK power (M5):
 # QPSK gains ~3.5 dB at 6 dB; 16QAM is best around 7-8 dB, below that the
 # clipping noise on the carriers costs more than the extra power brings.
 # 64QAM (experiment): 9 dB first guess, less clipping noise for the denser grid.
-DEFAULT_PAPR_DB = {"bpsk": 6.0, "qpsk": 6.0, "16qam": 8.0, "64qam": 9.0}
+DEFAULT_PAPR_DB = {"bpsk": 6.0, "qpsk": 6.0, "16qam": 8.0, "64qam": 9.0,
+                   # 256 / 1024QAM need ~30 / ~36 dB on every carrier: clipping the
+                   # peaks harder would itself be the noise floor (E12 measures it).
+                   # E12: 256QAM lost nothing at 11 dB; 1024QAM needed 6 dB more at 13 dB
+                   # than unclipped, so it is not clipped (natural PAPR ~10.5 dB).
+                   "256qam": 11.0, "1024qam": None}
 
 # Soft-bit weights per carrier (E7, DESIGN 6.1, since 2026-11-26): "pilot" =
 # |H|^2 / sigma_k^2, sigma_k^2 = the pilots' scatter around the channel

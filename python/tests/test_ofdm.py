@@ -16,14 +16,21 @@ OFDM = [m for m in MODEMS if m != "fsk4"]
 def test_block_roundtrip_with_timing_error(name):
     """Clean signal, block start misjudged within the profile's tolerance
     (-backoff ... +(prefix - backoff)): bit-exact, and the timing error is
-    measured to within a sample."""
+    measured to within a sample. Blocks at least as long as the protocol sends
+    (air: >= 8 symbols; one symbol of 1024QAM is too little to estimate the channel
+    to the precision 32 levels per axis need)."""
     m = get_modem(name)
     p = m.profile
-    data = np.random.default_rng(0).bytes(1020)
+    data = np.random.default_rng(0).bytes(max(1020, pipeline.ProtocolParams(modem=name).block_bytes))
     sig = np.concatenate([np.zeros(3000), m.modulate_block(data), np.zeros(3000)])
     for shift in (0, 40, -(p.backoff - 10), min(150, p.cp - p.backoff - 10)):
         r = m.demodulate_block(sig, 3000 - shift, len(data))
-        assert r.data == data
+        if m.modulation == "1024qam":
+            # the rare peaks the DAC limit (CLIP) cuts leave a raw BER ~6e-5 at 32
+            # levels per axis (E12); the LDPC removes it (live: complete pictures)
+            assert _block_ber(name, data, sig, 3000 - shift) < 1e-4
+        else:
+            assert r.data == data
         assert r.timing_offset == pytest.approx(shift, abs=1.0)
 
 
@@ -77,10 +84,11 @@ def test_papr_reduction(name):
     and the clipping noise must not break a clean round trip."""
     from imgsound.modem_ofdm import DEFAULT_PAPR_DB
     m = get_modem(name)
-    data = np.random.default_rng(6).bytes(4080)
+    data = np.random.default_rng(6).bytes(max(4080, pipeline.ProtocolParams(modem=name).block_bytes))
     x = m.modulate_block(data)
     papr_db = 20 * np.log10(np.max(np.abs(x)) / np.sqrt(np.mean(x ** 2)))
-    assert papr_db < DEFAULT_PAPR_DB[m.modulation] + 1.0
+    target = DEFAULT_PAPR_DB[m.modulation]
+    assert papr_db < (target + 1.0 if target is not None else 16.0)   # None: not clipped (1024QAM)
     assert m.demodulate_block(np.concatenate([np.zeros(100), x]), 100, len(data)).data == data
 
 
@@ -272,3 +280,29 @@ def test_noisy_band_is_weighted_down(monkeypatch):
         assert not pipeline.receive(rx).ok
     except pipeline.ReceiveError:
         pass
+
+
+def test_dense_qam_tables_are_gray_and_unit_energy():
+    """256QAM / 1024QAM (E12): 16- / 32-PAM per axis, Gray (neighbours differ in
+    one bit, the same rule as the 8-PAM of 64QAM), mean energy 1."""
+    from imgsound import modem_ofdm as mo
+    assert (mo._gray_pam(3)[1] == mo._PAM8[1]).all() and (mo._gray_pam(2)[1] == mo._PAM4[1]).all()
+    for name, levels in (("256qam", 16), ("1024qam", 32)):
+        bpc, (lv, gray), scale = mo.MODULATIONS[name]
+        assert bpc == 2 * gray.shape[1] and len(lv) == levels
+        assert all(np.sum(gray[i] != gray[i + 1]) == 1 for i in range(levels - 1))
+        pts = (lv[:, None] + 1j * lv[None, :]) * scale
+        assert np.mean(np.abs(pts) ** 2) == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("name, snr", [("air-256qam", 40), ("air-1024qam", 48)])
+def test_dense_qam_over_a_cable(name, snr):
+    """Through an ideal channel (a cable) with a clock error: the picture arrives."""
+    model = dataclasses.replace(channel.MODELS["ideal"], clock_ppm=30)
+    params = pipeline.ProtocolParams(modem=name)
+    assert params.fec == "ldpc23" and params.fast_header
+    payload = np.random.default_rng(4).bytes(12000)
+    rx = channel.simulate(pipeline.transmit(payload, params=params), model, FS, snr,
+                          np.random.default_rng(5))
+    r = pipeline.receive(rx)
+    assert r.ok and r.payload == payload and r.modem == name

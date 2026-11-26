@@ -96,6 +96,7 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py experiments/e9_header_margin.py                       # E9: does the header fail before the data? (~7 min) -> out/e9/
 & $py experiments/e10_uneven_qam.py                         # E10: uneven QAM across the air band (~60 min) -> out/e10/
 & $py experiments/e11_analog_agc.py                         # E11: analog picture under a receiver AGC (~1 min) -> out/e11/
+& $py experiments/e12_dense_qam.py --quick                  # E12: 256 / 1024QAM on a cable (~3 min; full grid ~20 min) -> out/e12/
 & $py simulate.py IN.wav OUT.wav --channel hf_poor --snr 10  # HF skywave: hf_good/moderate/poor/disturbed
 & $py desktop.py                                             # desktop GUI (PySide6): transmit, receive (live / file)
 & $py make_shortcut.py                                       # Desktop + Start menu shortcut for the GUI (pythonw, no console)
@@ -151,7 +152,7 @@ robust, down = fast) tells the receiver which one follows. The receiver is setti
 image_id (GUI / app: one per run), so a later transmission of the same picture completes them;
 `transmit_objects(more=r)` is a "Send more" round of new repair symbols; the GUI / app also
 have a beacon (repeat until Stop). DESIGN 3.3. Experimental modems (test version, ids fixed
-anyway): `air-64qam`, and the analog picture modems `narrow-analog` /
+anyway): `air-64qam`, `air-256qam`, `air-1024qam` (E12: 1024QAM 53 kbit/s live over the air), and the analog picture modems `narrow-analog` /
 `air-analog` (`imgsound/analog.py`: no packets or FEC, the quality setting = % of DCT
 coefficients sent; `pipeline.receive` and `stream` branch on the header's modem). DESIGN
 6, E3 / E4. GUI tests: Qt widgets must die in the GUI thread (`test_gui` fixture collects

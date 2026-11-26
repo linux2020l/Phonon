@@ -1397,6 +1397,26 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     0-1.7 dB. On HF moderate fading the same picture (-1 to -2 dB). The digital
     narrow-qpsk is unaffected (bit-exact wherever it decoded). Possible later: a
     per-symbol gain from the training symbols / pilots of the analog body.
+  - E12 256QAM and 1024QAM (2026-11-26, the author's idea "by cable even 1024QAM";
+    review: 256QAM keeps I and Q independent, unlike cross-shaped 128QAM). 16- / 32-PAM
+    per axis, Gray (`modem_ofdm._gray_pam`, the rule of the 8-PAM), on the air profile:
+    94.6 / 118.2 kbit/s raw; experimental modem ids `air-256qam`, `air-1024qam`.
+    Simulated cable (ideal + 30 ppm, `experiments/e12_dense_qam.py --quick`): 256QAM 2/3
+    from <= 33 dB (3 kHz), LDPC 7/8 from 39 dB, no loss at a PAPR target of 11 dB;
+    1024QAM 2/3 from 39 dB unclipped, 45 dB at PAPR 13 (so 1024QAM is not clipped:
+    `DEFAULT_PAPR_DB = None`). Net for 200 kB: 256QAM 41.8 / 57.8 kbit/s (2/3, 7/8),
+    1024QAM 51.7 / 70.0. Clean 1024QAM still has a raw BER ~6e-5 from the rare peaks
+    the DAC limit cuts (LDPC removes it).
+    **Live, OVER THE AIR (laptop -> S23+, 03:53-03:57):** air-1024qam 2/3, 90 kB photo in
+    14.8 s = 48.9 kbit/s net, 2 of 3 complete (51-62 of 720 codewords failed, the
+    repair covered them); the author's 4K photo (2304x4096, 492 kB) in 73.7 s =
+    **53.4 kbit/s net**, complete, 99 / 3792 codewords failed, the laptop's fan running.
+    That is 2.2x air-16qam's ~24 kbit/s. **My earlier "ceiling" was wrong:** the E3 error
+    budget (median carrier SNR 23 dB) was measured on air-64qam clipped to PAPR 9 dB, and
+    the 4-14 kHz carriers sat at the transmitter's own clipping floor (~24 dB), which I
+    read as the room's. Unclipped 1024QAM has no such floor; E7's per-carrier weights do
+    the rest on the bad carriers. Next: the same for 256QAM (clipped to 11 dB) live, and
+    whether the denser modes should drop clipping altogether.
 - **Then:** freeze the protocol spec -> native core (M11) -> two real radios (after
   checking the legal rules, section 8).
 

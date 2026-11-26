@@ -14,6 +14,7 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
 | Header v6: total_blocks + 2 reserved bytes | "blocks a-b of N, ~s left" | 6.1 |
 | Android: listening with the screen off (foreground service) | live, deep Doze: picture complete | - |
 | Voice messages (Opus 6 kbit/s; Android Ogg page repacking) | live both ways | 3.8 |
+| 256QAM / 1024QAM (experimental ids) | **live over the air: 1024QAM 4K photo at 53.4 kbit/s net** | 6.1 E12 |
 
 ## Studied and NOT adopted (keep the reasons)
 
@@ -47,6 +48,12 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
 9. **Real radios**: two walkie-talkies, then HF SSB, after checking the rules for each band.
 10. **Encryption** (later, optional, off by default): AEAD with a passphrase, only where
     legal; signing without encryption as the amateur-band alternative.
+
+## Next after E12 (dense QAM)
+
+- 256QAM live (clipped to PAPR 11 dB) vs 1024QAM (unclipped); maybe drop clipping for 64/256QAM too.
+- Which dense mode becomes the fast default for close acoustics (air-16qam today).
+- Cable test (USB-C / line-in): 1024QAM with LDPC 7/8 (~70 kbit/s simulated).
 
 ## Open questions for the author
 
