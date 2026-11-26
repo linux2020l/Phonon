@@ -41,6 +41,7 @@ chaquopy {
             install("scipy==1.8.1")
             install("pillow")
             install("reedsolo==1.7.0")
+            install("pynacl==1.5.0")   // libsodium: encryption (imgsound/crypto.py)
         }
     }
     sourceSets {

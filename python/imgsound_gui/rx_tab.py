@@ -26,11 +26,11 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QGroupBox, QHBoxLayout, QHeaderView,
+from PySide6.QtWidgets import (QCheckBox, QLineEdit, QComboBox, QFileDialog, QGroupBox, QHBoxLayout, QHeaderView,
                                QLabel, QMessageBox, QProgressBar, QPushButton, QScrollArea,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from imgsound import audio_io, filedata, image_codec, pipeline, stream, voice
+from imgsound import audio_io, crypto, filedata, image_codec, pipeline, stream, voice
 
 from .audio import Player, Recorder, input_devices
 from .packet_map import PacketMap
@@ -144,6 +144,16 @@ class RxTab(QWidget):
         for w in (self.open_btn, self.save_btn, self.voice_btn):
             top.addWidget(w)
         top.addWidget(self.file_label, 2)
+        # An encrypted file / picture (crypto.py): shown once its passphrase opens it.
+        # The received objects stay, so a wrong passphrase can simply be retried.
+        self.pass_edit = QLineEdit(echoMode=QLineEdit.Password, placeholderText="passphrase")
+        self.pass_edit.returnPressed.connect(self._open_sealed)
+        self.pass_btn = QPushButton("Open")
+        self.pass_btn.clicked.connect(self._open_sealed)
+        self.pass_box = QGroupBox("Encrypted", visible=False)
+        pass_row = QHBoxLayout(self.pass_box)
+        pass_row.addWidget(self.pass_edit, 1)
+        pass_row.addWidget(self.pass_btn)
         # Pictures heard only partly (live or from files), by image_id: the next
         # transmission of the same picture completes them (pipeline.RxMemory).
         self.memory = pipeline.RxMemory()
@@ -190,6 +200,7 @@ class RxTab(QWidget):
 
         main = QVBoxLayout(self)
         main.addLayout(top)
+        main.addWidget(self.pass_box)
         main.addLayout(middle, 0)
         main.addWidget(map_box, 1)
 
@@ -230,8 +241,13 @@ class RxTab(QWidget):
         elif self.file_label.text().startswith(("listening", "receiving")):
             self.file_label.setText(f"listening... ({self.listener.seconds:.0f} s heard)")
 
+    def _open_sealed(self) -> None:
+        if self.layout_info is not None and filedata.is_file(self.layout_info):
+            self._show_file()
+
     def _clear_file(self) -> None:
         self.file, self.saved_path = None, None
+        self.pass_box.setVisible(False)
         self.picture.setAlignment(Qt.AlignCenter)
         self.picture.setTextFormat(Qt.AutoText)
         self.picture.setTextInteractionFlags(Qt.NoTextInteraction)
@@ -368,20 +384,49 @@ class RxTab(QWidget):
     def _show_file(self) -> None:
         """A file / text message: what is known so far; complete -> saved at once."""
         lay = self.layout_info
-        f = filedata.decode(lay, self.objects) if len(self.objects) == lay.n_objects else None
+        sealed = filedata.is_sealed(self.objects.get(0))
+        try:
+            f = (filedata.decode(lay, self.objects, self.pass_edit.text() or None)
+                 if len(self.objects) == lay.n_objects else None)
+        except (crypto.NeedPassphrase, crypto.WrongPassphrase) as e:
+            if self.file is not None:
+                return                            # opened already (passphrase edited since)
+            self.picture.setPixmap(QPixmap())
+            wrong = isinstance(e, crypto.WrongPassphrase)
+            self.picture.setText("<b>Encrypted</b>: received complete. "
+                                 + ("<b style='color:#c00'>Wrong passphrase</b> (or the data was "
+                                    "changed): try again." if wrong else
+                                    "Enter the passphrase and press Open."))
+            self.pass_box.setVisible(True)
+            self.pass_edit.setFocus()
+            return
         if f is not None and self.file is not None and self.file.data == f.data:
             return                                # shown and saved already
         self.picture.setPixmap(QPixmap())
         if f is None:
             info = filedata.peek(self.objects[0]) if 0 in self.objects else None
             what = (f"{'text message' if info[2] else info[0]}, {filedata.describe_size(info[1])}"
-                    if info else "a file")
+                    if info else "an encrypted file" if sealed else "a file")
             self.picture.setText(f"receiving {what}: {len(self.objects)} of {lay.n_objects} "
                                  "part(s) complete")
             return
         self.file = f
+        self.pass_box.setVisible(False)
         self.saved_path = filedata.save(RECEIVED_DIR, f)
         state = "" if f.crc_ok else "<br><b style='color:#c00'>CRC MISMATCH: damaged</b>"
+        if f.image:
+            # An encrypted picture (filedata FLAG_IMAGE): shown like a picture.
+            from PIL import Image
+            self._image = Image.open(io.BytesIO(f.data))
+            buf = io.BytesIO()
+            self._image.save(buf, "PNG")
+            pix = QPixmap()
+            pix.loadFromData(buf.getvalue())
+            self.picture.setPixmap(pix.scaled(PICTURE_W - 2, PICTURE_H - 2, Qt.KeepAspectRatio,
+                                              Qt.SmoothTransformation))
+            self.save_btn.setText("Save picture...")
+            self.save_btn.setEnabled(True)
+            return
         if f.text:
             self.picture.setAlignment(Qt.AlignLeft | Qt.AlignTop)
             self.picture.setTextFormat(Qt.PlainText)

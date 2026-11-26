@@ -114,12 +114,28 @@ def main() -> int:
     what.add_argument("--voice", action="store_true",
                       help="IMAGE is a recording (any audio format): send it as a voice message "
                            "(Ogg/Opus 6 kbit/s, ~0.8 kB per second of speech)")
+    ap.add_argument("--encrypt", action="store_true",
+                    help="encrypt with a passphrase (asked for; NOT allowed on amateur bands): "
+                         "Argon2id + XChaCha20-Poly1305, the name, type and content are hidden")
+    ap.add_argument("--passphrase", default=None,
+                    help="the passphrase for --encrypt without asking (visible in the shell history)")
     args = ap.parse_args()
 
     params = dataclasses.replace(protocol_params(args), fm_emphasis_comp=args.fm_comp)
+    args.passphrase = ask_passphrase(args) if args.encrypt or args.passphrase else None
     if args.file or args.text or args.voice:
         return send_file(args, params)
     grid = tuple(int(v) for v in args.grid.lower().split("x")) if args.grid else None
+    if args.passphrase:
+        # A sealed picture is one WebP sent as a file (filedata.encode_image):
+        # no tiles or preview, it is shown only once it is complete and opened.
+        layout, objects = image_codec.encode_layers(Path(args.image), "whole",
+                                                    (args.width, args.height), args.quality,
+                                                    None, grey=args.grey)
+        print(f"Image:    {layout.width}x{layout.height} px, WebP quality {args.quality}, "
+              f"{len(objects[0])} B, sent encrypted as a file")
+        args.picture_webp = objects[0]
+        return send_file(args, params)
     layout, objects = image_codec.encode_layers(Path(args.image), args.mode,
                                                 (args.width, args.height), args.quality, grid,
                                                 grey=args.grey)
@@ -147,8 +163,25 @@ def main() -> int:
     return 0
 
 
+def ask_passphrase(args) -> str:
+    """--passphrase, or asked twice without echo."""
+    print("WARNING:  encryption is NOT allowed on amateur bands; acoustic / cable / bands "
+          "whose rules allow it only")
+    if args.passphrase:
+        return args.passphrase
+    import getpass
+    while True:
+        a = getpass.getpass("Passphrase: ")
+        if a and a == getpass.getpass("Again:      "):
+            return a
+        print("Empty, or the two did not match: again.")
+
+
 def send_file(args, params) -> int:
-    if args.text:
+    picture = getattr(args, "picture_webp", None)
+    if picture is not None:
+        data, name = picture, "picture.webp"
+    elif args.text:
         data, name = args.image.encode("utf-8"), filedata.TEXT_NAME
     elif args.voice:
         audio, rate = audio_io.load_recording(args.image)[0], 48000   # always 48 kHz
@@ -159,7 +192,8 @@ def send_file(args, params) -> int:
         data, name = path.read_bytes(), path.name
     try:
         layout, objects = filedata.encode(data, name, params, text=args.text,
-                                          voice=args.voice)
+                                          voice=args.voice, image=picture is not None,
+                                          passphrase=args.passphrase)
     except filedata.FileTooLarge as e:
         print(f"ERROR: {e}")
         return 2
@@ -168,10 +202,12 @@ def send_file(args, params) -> int:
     signal = pipeline.transmit_objects(objects, layout, codec=packets.CODEC_FILE, params=params)
     args.out_wav.parent.mkdir(parents=True, exist_ok=True)
     audio_io.write_wav(args.out_wav, signal, params.sample_rate, args.speaker)
-    kind = "Text" if args.text else "Voice" if args.voice else "File"
-    print(f"{kind}:     {name}, {filedata.describe_size(len(data))}, "
+    kind = ("Picture" if picture is not None else "Text" if args.text
+            else "Voice" if args.voice else "File")
+    print(f"{kind + ':':9} {name}, {filedata.describe_size(len(data))}, "
           f"on air {filedata.describe_size(on_air)} (with its name"
-          f"{', zlib' if on_air < len(data) else ''}), {len(objects)} object(s)")
+          f"{', zlib' if on_air < len(data) else ''}"
+          f"{', ENCRYPTED' if args.passphrase else ''}), {len(objects)} object(s)")
     if on_air > warn:
         print(f"WARNING:  more than {filedata.describe_size(warn)} for {params.modem}")
     print(f"FEC:      {params.label()}")

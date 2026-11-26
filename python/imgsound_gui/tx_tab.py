@@ -17,13 +17,13 @@ import numpy as np
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
+from PySide6.QtWidgets import (QCheckBox, QLineEdit, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
                                QGridLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox,
                                QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSlider,
                                QSpinBox,
                                QVBoxLayout, QWidget)
 
-from imgsound import analog, audio_io, filedata, image_codec, ldpc, packets, pipeline, voice
+from imgsound import analog, audio_io, crypto, filedata, image_codec, ldpc, packets, pipeline, voice
 from imgsound.image_codec import LAYOUT_PREVIEW
 from imgsound import modem as modem_mod
 from imgsound.modem import MODEMS, get_modem
@@ -229,6 +229,19 @@ class TxTab(QWidget):
         self.repair = QDoubleSpinBox(minimum=-1, maximum=200, decimals=0, suffix=" %", value=-1,
                                      specialValueText="auto (by modem)")
         self.fm_comp = QCheckBox("FM pre-emphasis compensation")
+        # Optional encryption (crypto.py, DESIGN 3.9): the whole content, sealed with a
+        # passphrase. NOT allowed on amateur bands: off by default, said in red.
+        self.encrypt = QCheckBox("Encrypt with a passphrase")
+        self.encrypt.setToolTip("Argon2id + XChaCha20-Poly1305: name, type and content hidden. "
+                                "NOT allowed on amateur bands. A picture is sent as one WebP "
+                                "(no tiles / preview) and shown once complete and opened.")
+        self.passphrase = QLineEdit(echoMode=QLineEdit.Password, placeholderText="passphrase",
+                                    enabled=False)
+        self.crypto_note = QLabel("<span style='color:#c00'>not allowed on amateur bands</span>",
+                                  visible=False)
+        crypto_row = QHBoxLayout()
+        crypto_row.addWidget(self.encrypt)
+        crypto_row.addWidget(self.passphrase, 1)
         # Custom band (header v5): the OFDM modem on the carriers inside lo..hi.
         # The spin box ranges alone keep every choice valid (modem.band_problem):
         # 100 Hz steps, lo <= 1000 and hi >= 2000 (preamble + header band).
@@ -254,6 +267,8 @@ class TxTab(QWidget):
         proto_form.addRow("Interleaving depth", self.depth)
         proto_form.addRow("Fountain repair", self.repair)
         proto_form.addRow("", self.fm_comp)
+        proto_form.addRow("Encryption", crypto_row)
+        proto_form.addRow("", self.crypto_note)
         self.plan_info = QLabel(wordWrap=True)
         self.plan_info.setTextInteractionFlags(Qt.TextSelectableByMouse)
         proto_box = QGroupBox("Protocol")
@@ -340,6 +355,8 @@ class TxTab(QWidget):
                   self.rs_parity, self.depth, self.repair):
             w.valueChanged.connect(self._settings_changed)
         self.fm_comp.toggled.connect(self._settings_changed)
+        self.encrypt.toggled.connect(self._settings_changed)
+        self.passphrase.textChanged.connect(self._mark_stale)   # no re-encoding per key press
         self.band_preset.currentIndexChanged.connect(self._band_preset_changed)
         for box in (self.band_lo, self.band_hi):
             # editingFinished, not valueChanged: typing "1500" must not rebuild at "1"
@@ -421,6 +438,14 @@ class TxTab(QWidget):
             box.setEnabled(custom)
         self.band_preset.setToolTip("" if takes_band else
                                     "fsk4 and the analog modems have a fixed band")
+        crypt = self.encrypt.isChecked() and not is_analog
+        self.encrypt.setEnabled(not is_analog)
+        self.passphrase.setEnabled(crypt)
+        self.crypto_note.setVisible(crypt)
+        if crypt:                                  # a sealed picture is one WebP
+            for w in (self.cols, self.rows):
+                w.setEnabled(False)
+        self.mode.setEnabled(not crypt)
         kind = self.kind()
         self.open_btn.setVisible(kind == "picture")
         self.pic_settings.setVisible(kind == "picture")
@@ -543,7 +568,8 @@ class TxTab(QWidget):
             self.preview_timer.start()
 
     def _encode_args(self):
-        mode = self.mode.currentText()
+        # encrypted: always one WebP (the preview then shows what is really sent)
+        mode = "whole" if self.passphrase_value() is not None else self.mode.currentText()
         grid = (self.cols.value(), self.rows.value()) if mode != "whole" else None
         return (self.image_path, mode, (self.width_.value(), self.height_.value()),
                 self.quality.value(), grid, self.grey.isChecked())
@@ -609,8 +635,9 @@ class TxTab(QWidget):
         """The picture as the receiver will see it (decoded from what is sent)."""
         lay = self.layout_info
         if filedata.is_file(lay):
-            self.preview.setPixmap(QPixmap())
-            self.preview.setText(self.analog_note.split("<br>")[0])
+            if self.kind() != "picture":           # an encrypted picture keeps its preview
+                self.preview.setPixmap(QPixmap())
+                self.preview.setText(self.analog_note.split("<br>")[0])
             self.image_info.setText(self.analog_note)
             return
         composed = image_codec.compose(lay, dict(enumerate(self.objects)))
@@ -635,9 +662,18 @@ class TxTab(QWidget):
                                 f"<b>sent {lay.width}x{lay.height} px</b>, {what}")
 
     # --- building the signal (background) ------------------------------------------
+    def passphrase_value(self) -> str | None:
+        """The passphrase when encryption is on (and possible), else None."""
+        on = self.encrypt.isChecked() and not analog.is_analog(self.modem.currentData() or "")
+        return self.passphrase.text() if on else None
+
     def build(self) -> None:
         """Encode the picture and build the signal in the background."""
         if not self._has_source():
+            return
+        pw = self.passphrase_value()
+        if pw == "":
+            self.plan_info.setText("<b>Encryption is on:</b> enter a passphrase first.")
             return
         self.build_id += 1
         job_id, params = self.build_id, self.params()
@@ -654,7 +690,7 @@ class TxTab(QWidget):
                     raise ValueError("the analog modems carry pictures only")
                 data, name, text, is_voice = source
                 layout, objects = filedata.encode(data, name, params, text,   # size limit
-                                                  voice=is_voice)
+                                                  voice=is_voice, passphrase=pw)
                 timeline = []
                 sig = pipeline.transmit_objects(objects, layout, codec=packets.CODEC_FILE,
                                                 params=params, timeline=timeline)
@@ -674,6 +710,16 @@ class TxTab(QWidget):
                 sig, layout, pic = analog.transmit(path, size, grey, quality, params)
                 note = analog.preview(path, size, grey, quality, params.modem)[2]
                 return job_id, params, sig, [], layout, [analog.picture_png(pic)], note
+            if pw:
+                # Sealed: one WebP, sent as a file (filedata.encode_image).
+                _, webp = image_codec.encode_layers(path, "whole", size, quality, None, grey=grey)
+                layout, objects = filedata.encode_image(webp[0], params, passphrase=pw)
+                timeline = []
+                sig = pipeline.transmit_objects(objects, layout, codec=packets.CODEC_FILE,
+                                                params=params, timeline=timeline)
+                note = (f"<b>Encrypted picture</b>: WebP {len(webp[0])} B, on air "
+                        f"{sum(map(len, objects))} B (sealed, +{crypto.OVERHEAD} B + its name)")
+                return job_id, params, sig, timeline, layout, objects, note
             layout, objects = image_codec.encode_layers(path, mode, size, quality, grid, grey=grey)
             timeline = []
             sig = pipeline.transmit_objects(objects, layout, params=params, timeline=timeline)

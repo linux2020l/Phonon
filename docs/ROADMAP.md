@@ -47,7 +47,7 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
 8. **Before freezing the format**: review packet / header / segment layout once more;
    then the native core (C/C++ or Rust) for Android and PC (M11).
 9. **Real radios**: two walkie-talkies, then HF SSB, after checking the rules for each band.
-10. **Encryption** (later, optional, off by default): AEAD with a passphrase, only where
+10. **Encryption** (DONE 2026-11-26 except the live test, DESIGN 3.9; optional, off by default): AEAD with a passphrase, only where
     legal; signing without encryption as the amateur-band alternative.
     Agreed 2026-11-26: real end-to-end encryption, right after the clean-* profiles. Plan: encrypt the whole object (WebP / file / text / voice) before the fountain code, so FEC, RxMemory and Send more stay unchanged; AEAD (ChaCha20-Poly1305 or AES-256-GCM), key from the passphrase by a memory-hard KDF (Argon2id / scrypt) with a random salt; a flag in the object so the receiver asks for the passphrase; ~44 bytes overhead. Off by default, a warning that it is illegal on amateur bands.
 

@@ -8,6 +8,8 @@ it is written under its own (cleaned) name into OUT_IMAGE if that is a folder
 (an existing one, or a path without an extension: created), else into
 OUT_IMAGE's folder; never over an existing file.
 A text message is also printed. Received files are never opened or run.
+An encrypted transmission (encode.py --encrypt) asks for the passphrase (or
+--passphrase); an encrypted picture is written to OUT_IMAGE like any picture.
 
 The input may be a WAV or a compressed phone recording (M4A, MP3, ...) at any
 sample rate (e.g. 44.1 kHz); it is converted to 48 kHz.
@@ -43,6 +45,8 @@ def main() -> int:
     ap.add_argument("out_image", type=Path, help="output image (.png, .jpg, .webp)")
     ap.add_argument("--no-erasures", action="store_true",
                     help="do not mark weak bytes as RS erasures (for comparison)")
+    ap.add_argument("--passphrase", default=None,
+                    help="for an encrypted transmission (else asked for when one arrives)")
     args = ap.parse_args()
 
     # Any format (WAV, or M4A from a phone recorder) at any sample rate:
@@ -79,7 +83,7 @@ def main() -> int:
           f"({r.symbols_received} symbols received, {r.k} needed in total)")
 
     if filedata.is_file(lay):
-        return save_file(r, args.out_image)
+        return save_file(r, args.out_image, args.passphrase)
     args.out_image.parent.mkdir(parents=True, exist_ok=True)
     if lay.mode == image_codec.LAYOUT_RAW:
         if not r.ok:
@@ -109,13 +113,53 @@ def main() -> int:
     return 1
 
 
-def save_file(r, out: Path) -> int:
-    f = filedata.decode(r.layout, r.objects)
+def open_file(r, passphrase):
+    """filedata.decode, asking for the passphrase of an encrypted one (3 tries).
+    Only asks when none was given (--passphrase) and a console is attached:
+    getpass on Windows reads the console itself, even with stdin redirected."""
+    from imgsound import crypto
+    may_ask = passphrase is None and sys.stdin.isatty()
+    for _ in range(3):
+        try:
+            return filedata.decode(r.layout, r.objects, passphrase)
+        except crypto.NeedPassphrase:
+            pass
+        except crypto.WrongPassphrase:
+            print("Wrong passphrase (or the data was changed).")
+        if not may_ask:
+            return "locked"
+        import getpass
+        passphrase = getpass.getpass("Encrypted. Passphrase: ")
+    return "locked"
+
+
+def save_file(r, out: Path, passphrase: str | None = None) -> int:
+    sealed = filedata.is_sealed(r.objects.get(0))
+    if sealed:
+        print("Content:  ENCRYPTED")
+    f = open_file(r, passphrase)
+    if f == "locked":
+        print("RESULT:   ENCRYPTED, not opened (wrong or no passphrase: --passphrase), "
+              "nothing written")
+        return 1
     if f is None:
         info = filedata.peek(r.objects.get(0) or b"")
-        print("RESULT:   INCOMPLETE file" + (f" ({info[0]}, {filedata.describe_size(info[1])})"
-                                             if info else "") + ", nothing written")
+        print("RESULT:   INCOMPLETE " + ("encrypted " if sealed else "") + "file"
+              + (f" ({info[0]}, {filedata.describe_size(info[1])})" if info else "")
+              + ", nothing written")
         return 1
+    if f.image and out.suffix:
+        # An encrypted picture: written to OUT_IMAGE like a plain one.
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if out.suffix.lower() == ".webp":
+            out.write_bytes(f.data)
+        else:
+            import io
+            from PIL import Image
+            Image.open(io.BytesIO(f.data)).save(out)
+        state = "OK" if f.crc_ok else "CRC MISMATCH (damaged)"
+        print(f"RESULT:   {state}, encrypted picture, written {out}")
+        return 0 if f.crc_ok else 1
     if f.text:
         print("Message:  " + f.message)
     if f.voice:

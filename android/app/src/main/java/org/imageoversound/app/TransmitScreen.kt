@@ -24,6 +24,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -87,6 +88,9 @@ class TxState {
     var depth by mutableStateOf(0)   // 0 = auto (by modem)
     var repair by mutableStateOf(-1f)   // -1 = auto (by modem)
     var fmComp by mutableStateOf(false)
+    // Optional encryption (crypto.py, DESIGN 3.9). NOT allowed on amateur bands.
+    var encrypt by mutableStateOf(false)
+    var passphrase by mutableStateOf("")
     var beacon by mutableStateOf(false)      // repeat until Stop
     var moreRound by mutableStateOf(0)       // "send more" rounds sent for this signal
     var moreInfo by mutableStateOf("")
@@ -157,7 +161,7 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
     // they differ from the current ones the main button reads "Build signal".
     val key = listOf<Any?>(s.content, s.file, s.text, s.voice, s.image, s.mode, s.cols, s.rows, s.sizeIdx,
         s.quality.toInt(), s.grey, s.modem, s.band, s.bandLo, s.bandHi, s.fec, s.rsParity, s.depth,
-        s.repair.toInt(), s.fmComp)
+        s.repair.toInt(), s.fmComp, s.encrypt, if (s.encrypt) s.passphrase else "")
     val hasSource = when (s.content) {
         "file" -> s.file != null
         "text" -> s.text.isNotBlank()
@@ -310,6 +314,21 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                     Text("FM pre-emphasis compensation", Modifier.weight(1f))
                     Switch(checked = s.fmComp, onCheckedChange = { s.fmComp = it })
                 }
+                if (!s.modem.endsWith("-analog")) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Encrypt with a passphrase", Modifier.weight(1f))
+                        Switch(checked = s.encrypt, onCheckedChange = { s.encrypt = it })
+                    }
+                    if (s.encrypt) {
+                        OutlinedTextField(s.passphrase, { s.passphrase = it }, Modifier.fillMaxWidth(),
+                            label = { Text("Passphrase") }, singleLine = true,
+                            visualTransformation = PasswordVisualTransformation())
+                        Text("NOT allowed on amateur bands. Name, type and content are hidden; " +
+                            "a picture is sent as one WebP (no tiles / preview).",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
                 if (s.building) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text(if (upToDate || s.building) s.plan
                      else "Settings changed: press Build signal (nothing is rebuilt until then).",
@@ -331,7 +350,9 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     // One button: "Build signal" while the settings differ from the
                     // built signal's, then "Transmit" (press again to send).
-                    Button(enabled = hasSource && !s.building && !s.playing, onClick = {
+                    // Encryption on but no passphrase: nothing would be encrypted, so no build.
+                    val keyMissing = s.encrypt && s.passphrase.isEmpty() && !s.modem.endsWith("-analog")
+                    Button(enabled = hasSource && !keyMissing && !s.building && !s.playing, onClick = {
                         if (!upToDate) {
                             scope.launch { buildSignal(s, key) }
                             return@Button
@@ -427,7 +448,8 @@ private suspend fun buildSignal(s: TxState, key: List<Any?>) {
     try {
         encodeContent(s)
         val plan = JSONObject(withContext(Dispatchers.Default) {
-            Py.str("build", s.sendModem, s.fec, s.rsParity, s.depth, s.repair.toDouble(), s.fmComp)
+            Py.str("build", s.sendModem, s.fec, s.rsParity, s.depth, s.repair.toDouble(), s.fmComp,
+                if (s.encrypt && !s.modem.endsWith("-analog")) s.passphrase else "")
         })
         s.plan = plan.getString("text")
         s.airtime = plan.getDouble("airtime")

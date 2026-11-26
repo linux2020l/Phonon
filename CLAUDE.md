@@ -77,6 +77,8 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py decode.py ../out/test.wav ../out/test_rx.png          # WAV -> image, exit 0 = CRC OK
 & $py encode.py ../docs/DESIGN.md ../out/f.wav --file --modem air-16qam   # any file (or --text "msg")
 & $py encode.py SPEECH.wav ../out/v.wav --voice --modem air-16qam          # a voice message (Opus 6 kbit/s)
+& $py encode.py ../samples/test_card.png ../out/e.wav --modem air-16qam --encrypt  # encrypted (asks a passphrase; NOT on amateur bands)
+& $py decode.py ../out/e.wav ../out/e_rx.png --passphrase PASS               # open an encrypted one (else asked)
 & $py encode.py ../samples/test_card.png ../out/b.wav --modem narrow-qpsk --band 1000-2000  # custom band
 & $py decode.py ../out/f.wav ../out/received/               # a file / message: saved under its name
 & $py make_test_card.py                                      # regenerate samples/test_card.png
@@ -132,7 +134,8 @@ compileSdk 37: do not upgrade without moving to AGP 9). Chaquopy's build needs P
 command with `!`.
 
 Library layout: `python/imgsound/` has one module per layer (`image_codec`, `filedata` (files, text and voice messages; `voice` = Opus encode / decode, Android Ogg page repacking;
-CODEC_FILE, LAYOUT_FILE; DESIGN 3.7, 3.8), `fountain`,
+CODEC_FILE, LAYOUT_FILE; DESIGN 3.7, 3.8; `crypto` = optional passphrase encryption of the whole
+wrapped file, Argon2id + XChaCha20-Poly1305 via PyNaCl 1.5.0 (`pip install pynacl==1.5.0`), DESIGN 3.9), `fountain`,
 `packets`, `fec`, `sync`, `modem` (interface + `get_modem`), `modem_fsk`, `modem_ofdm`,
 `pipeline`, `header`, `ldpc`, `audio_io`, `stream` (streaming receiver: decodes while the audio arrives)), plus `channel` (simulator), `measure` (BER,
 packet loss, theory curves) `probe` (measures a real audio path) and `hwtest` (one-file hardware test). Hardware test

@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
-from imgsound import analog, audio_io, filedata, image_codec, packets, pipeline, stream, voice
+from imgsound import analog, audio_io, crypto, filedata, image_codec, packets, pipeline, stream, voice
 from imgsound.image_codec import LAYOUT_PREVIEW
 from imgsound import modem as modem_lib
 from imgsound.modem import MODEMS, get_modem
@@ -142,7 +142,16 @@ def self_test() -> str:
     return (f"Python {platform.python_version()}, numpy {np.__version__}, "
             f"scipy {scipy.__version__}\n"
             f"loopback {params.modem}: {'OK' if r.ok and r.payload == payload else 'FAILED'}, "
-            f"{len(tx) / FS:.1f} s of audio in {time.time() - t0:.1f} s")
+            f"{len(tx) / FS:.1f} s of audio in {time.time() - t0:.1f} s\n" + _crypto_test())
+
+
+def _crypto_test() -> str:
+    """libsodium present, and how long one key derivation takes here."""
+    import nacl
+    t0 = time.time()
+    ok = crypto.open_sealed(crypto.seal(b"test", "pw"), "pw") == b"test"
+    return (f"encryption (PyNaCl {nacl.__version__}): {'OK' if ok else 'FAILED'}, "
+            f"seal + open {time.time() - t0:.2f} s (2 key derivations)")
 
 
 def modem_choices() -> str:
@@ -219,7 +228,9 @@ def encode_picture(image_bytes, mode: str, cols: int, rows: int, max_w: int, max
     grid = (cols, rows) if mode != "whole" else None
     layout, objects = image_codec.encode_layers(img, mode, (max_w, max_h), quality, grid,
                                                 bool(grey))
-    _tx.update(layout=layout, objects=objects, signal=None, codec=packets.CODEC_WEBP)
+    _tx.update(layout=layout, objects=objects, signal=None, codec=packets.CODEC_WEBP,
+               plain=(layout, objects, packets.CODEC_WEBP),
+               img_src=(img, (max_w, max_h), quality, bool(grey)))
     composed = image_codec.compose(layout, dict(enumerate(objects)))
     return json.dumps({
         "orig": list(img.size), "sent": [layout.width, layout.height],
@@ -239,7 +250,9 @@ def encode_file(data, name: str, is_text: bool, modem: str, is_voice: bool = Fal
     params = pipeline.ProtocolParams(modem=modem if not analog.is_analog(modem) else "air-16qam")
     layout, objects = filedata.encode(data, name, params, bool(is_text), check_limit=False,
                                       voice=bool(is_voice))
-    _tx.update(layout=layout, objects=objects, signal=None, codec=packets.CODEC_FILE)
+    _tx.update(layout=layout, objects=objects, signal=None, codec=packets.CODEC_FILE,
+               plain=(layout, objects, packets.CODEC_FILE),
+               file_src=(data, name, bool(is_text), bool(is_voice)))
     on_air = sum(map(len, objects))
     warn, hard = filedata.limits(params.modem)
     what = "Text message" if is_text else "Voice message" if is_voice else filedata.safe_name(name)
@@ -256,14 +269,32 @@ def encode_file(data, name: str, is_text: bool, modem: str, is_voice: bool = Fal
 
 
 def build(modem: str, fec: str, rs_parity: int, depth: int, repair_pct: float,
-          fm_comp: bool) -> str:
+          fm_comp: bool, passphrase: str = "") -> str:
     """Build the signal for the encoded picture (kept here). JSON: airtime,
-    description, packet map rows and the block timeline (seconds)."""
+    description, packet map rows and the block timeline (seconds).
+    passphrase: seal the content (crypto.py; NOT on amateur bands). A picture is
+    then one WebP sent as a file (filedata.encode_image)."""
     params = pipeline.ProtocolParams(
         modem=modem, rs_parity=rs_parity if fec == "rs" else 0, interleave_depth=depth,
         # repair_pct < 0 = auto (by modem: pipeline.default_repair)
         repair_fraction=None if repair_pct < 0 else repair_pct / 100, fm_emphasis_comp=bool(fm_comp),
         fec=None if fec in ("", "auto") else fec)
+    if passphrase and analog.is_analog(modem):
+        raise ValueError("the analog modems cannot be encrypted: choose a digital modem")
+    if not analog.is_analog(modem) and "plain" in _tx:
+        # Always from the plain content (a build without encryption after one with).
+        layout, objects, codec = _tx["plain"]
+        if passphrase:
+            if codec == packets.CODEC_WEBP:
+                img, size, quality, grey = _tx["img_src"]
+                _, webp = image_codec.encode_layers(img, "whole", size, quality, None, grey)
+                layout, objects = filedata.encode_image(webp[0], params, passphrase=passphrase)
+            else:
+                data, name, text, is_voice = _tx["file_src"]
+                layout, objects = filedata.encode(data, name, params, text, check_limit=False,
+                                                  voice=is_voice, passphrase=passphrase)
+            codec = packets.CODEC_FILE
+        _tx.update(layout=layout, objects=objects, codec=codec)
     if analog.is_analog(modem):
         img, size, grey, quality = _tx["analog"]
         sig, _, _ = analog.transmit(img, size, grey, quality, params)
@@ -401,16 +432,25 @@ class Receiver:
     def receiving(self) -> bool:
         return self.rx.receiving
 
-    def file_info(self, save_dir: str) -> str:
+    def file_info(self, save_dir: str, passphrase: str = "") -> str:
         """A file / text message: JSON {} (not a file), or what is known so far
         ({"name", "size", "text", "complete": false}), or once complete
         {"complete": true, "name", "size", "text", "message", "crc_ok", "saved"}:
         it is saved into save_dir at once (clean name, never overwriting, never
-        opened)."""
+        opened). Encrypted and complete but not opened yet: {"complete": false,
+        "locked": true, "wrong": the passphrase given was wrong}; the objects
+        stay, call again with another passphrase. "image": an encrypted picture
+        (picture_png shows it)."""
         if not filedata.is_file(self.layout):
             return "{}"
+        sealed = filedata.is_sealed(self.objects.get(0))
         if self.file is None and len(self.objects) == self.layout.n_objects:
-            f = filedata.decode(self.layout, self.objects)
+            try:
+                f = filedata.decode(self.layout, self.objects, passphrase or None)
+            except (crypto.NeedPassphrase, crypto.WrongPassphrase) as e:
+                return json.dumps({"complete": False, "locked": True, "sealed": True,
+                                   "wrong": isinstance(e, crypto.WrongPassphrase),
+                                   "parts": len(self.objects), "n": self.layout.n_objects})
             if f is not None:
                 self.file = f
                 self.saved = str(filedata.save(Path(save_dir), f))
@@ -418,10 +458,11 @@ class Receiver:
             info = filedata.peek(self.objects[0]) if 0 in self.objects else None
             return json.dumps({"complete": False, "name": info[0] if info else "",
                                "size": info[1] if info else 0, "text": bool(info and info[2]),
+                               "sealed": sealed,
                                "parts": len(self.objects), "n": self.layout.n_objects})
         f = self.file
         return json.dumps({"complete": True, "name": f.name, "size": len(f.data), "text": f.text,
-                           "voice": f.voice,
+                           "voice": f.voice, "image": f.image, "sealed": f.sealed,
                            "message": f.message if f.text else "", "crc_ok": f.crc_ok,
                            "saved": self.saved})
 
@@ -431,6 +472,9 @@ class Receiver:
     def picture_png(self) -> bytes:
         """The picture from the objects complete so far (empty if none)."""
         if filedata.is_file(self.layout):
+            if self.file is not None and self.file.image:    # an encrypted picture, opened
+                from PIL import Image
+                return _png(Image.open(io.BytesIO(self.file.data)))
             return b""
         if self.layout is None or not (self.objects or self.partial):
             return b""

@@ -347,6 +347,43 @@ two new ids: packet codec `CODEC_FILE` = 2 and header layout mode `LAYOUT_FILE` 
 - Commands: `encode.py SPEECH.wav OUT.wav --voice`; GUI "What to send: Voice message"
   (Record / Open audio file / Play); app: Record / Play, received: "Play voice message".
 
+### 3.9 Encryption (optional, since 2026-11-26)
+
+**Not allowed on amateur bands** (section 8): off by default, chosen per transmission,
+with a warning. For acoustic links, cables and bands whose rules allow it. The author's
+choice: real end-to-end encryption with a passphrase only (no public keys: that is the
+level of military radios, not needed here). Format and code: `imgsound/crypto.py`.
+
+- **Where:** the whole wrapped file (3.7) is sealed BEFORE it is cut into objects. So
+  packets, fountain code, FEC, RxMemory and "Send more" are unchanged: they move
+  opaque bytes. A picture is sent sealed as a file with `FLAG_IMAGE` (one WebP, no
+  tiles or preview), so on air a sealed picture, text, voice or file look the same
+  (codec FILE, layout FILE). Hidden: name, type, size, content. Visible: that it is
+  sealed (first byte 0x81), the number of blocks, the modem settings.
+- **How (libsodium via PyNaCl 1.5.0, also on Android through Chaquopy; nothing of our
+  own):** key = Argon2id(passphrase NFC-normalized, random 16-byte salt), 3 passes, 64
+  MiB (memory-hard: guessing on graphics cards is expensive; ~70 ms on the PC); cipher
+  XChaCha20-Poly1305 with a random 24-byte nonce, the 44-byte head (cost, salt, nonce) as
+  associated data. A wrong passphrase or any changed bit is detected; nothing half-
+  decrypted is shown. The receiver refuses a cost above 16 passes / 256 MiB (a forged
+  head must not make it allocate GBs).
+- **Cost:** 60 bytes per transmission. Airtime is whole blocks, so usually nothing
+  (a 4K photo 73.7 s either way); at most one more block when the file just filled its
+  last one (narrow-bpsk, 2 kB: 33.4 -> 42.3 s). No size padding (the author: the header
+  tells an eavesdropper nothing useful).
+- **Receiver:** the objects are received as usual; when complete and sealed, the
+  passphrase is asked; a wrong one can be retried without receiving again.
+- **Test vector:** `tests/test_crypto.py`, computed by running the code and checked by an
+  independent re-implementation (argon2-cffi + `cryptography`'s ChaCha20-Poly1305 + a
+  hand-written HChaCha20): identical bytes.
+- Commands: `encode.py IMAGE OUT.wav --encrypt` (asks twice; `--passphrase` without
+  asking), also with `--file / --text / --voice`; `decode.py IN.wav OUT --passphrase`.
+- GUI: Protocol "Encryption" (checkbox + passphrase, red note; the picture mode is then
+  "whole"); Receive: an "Encrypted" passphrase row with Open, wrong ones can be retried.
+  App: the same (Transmit: switch + passphrase, Build disabled without one; Receive:
+  passphrase + Open, kept for the next transmission). App self-test: PyNaCl version and
+  the time of two key derivations.
+
 ## 4. Bandwidth: a configurable parameter, not a constant
 
 ### 4.1 Channel types
@@ -1503,5 +1540,6 @@ radio type (amateur, PMR446, LPD, etc.).
 - **Ukraine:** martial-law restrictions on radio transmissions apply.
 - **Amateur bands:** encryption is not allowed. The protocol must stay open and
   documented, and any compression must not hide the meaning of the data.
+  The optional encryption (3.9) must stay OFF there.
 - Acoustic tests and cable tests (USB-C to a dummy load or a closed setup) do not transmit
   over the air.

@@ -372,3 +372,50 @@ def test_voice_message_from_tab_to_tab(app, tmp_path, monkeypatch):
         time.sleep(0.02)
     assert rx.file is not None and rx.file.voice and rx.file.data == tx.voice_data
     assert rx.voice_btn.isVisibleTo(rx)
+
+
+def test_encrypted_picture_and_text_from_tab_to_tab(app, tmp_path, monkeypatch):
+    """Encryption on: the Transmit tab seals the picture (one WebP, sent as a
+    file) and a text; the Receive tab asks for the passphrase, says so when it
+    is wrong, and opens it with the right one without receiving again."""
+    from imgsound import audio_io, crypto, filedata
+    from imgsound_gui import rx_tab
+    from imgsound_gui.rx_tab import RxTab
+    from imgsound_gui.tx_tab import TxTab
+    monkeypatch.setattr(rx_tab, "RECEIVED_DIR", tmp_path / "received")
+    monkeypatch.setattr(crypto.seal, "__kwdefaults__",
+                        {**crypto.seal.__kwdefaults__, "ops": 1, "mem_log2": 13})
+    tx = TxTab()
+    tx.select_modem("air-16qam")
+    tx.encrypt.setChecked(True)
+    assert tx.passphrase.isEnabled() and not tx.mode.isEnabled()
+    tx.build()                                   # no passphrase yet: refused
+    assert tx.signal is None and "passphrase" in tx.plan_info.text()
+    tx.passphrase.setText("пароль 73")
+    for message in (None, "зустріч о 12"):
+        if message is not None:
+            tx.set_text(message)
+        _wait_for_signal(app, tx)
+        assert filedata.is_file(tx.layout_info) and filedata.is_sealed(tx.objects[0])
+        wav = tmp_path / "tx.wav"
+        audio_io.write_wav(wav, tx.signal, 48000)
+        rx = RxTab()
+        rx.decode_file(wav)
+        end = time.time() + 120
+        while rx.result is None and time.time() < end:
+            app.processEvents()
+            time.sleep(0.02)
+        assert rx.result is not None and rx.result.ok and rx.file is None
+        assert rx.pass_box.isVisibleTo(rx) and "Encrypted" in rx.picture.text()
+        rx.pass_edit.setText("wrong")
+        rx.pass_btn.click()
+        assert rx.file is None and "Wrong passphrase" in rx.picture.text()
+        rx.pass_edit.setText("пароль 73")
+        rx.pass_btn.click()
+        assert rx.file is not None and rx.file.sealed and not rx.pass_box.isVisibleTo(rx)
+        if message is None:
+            sent = filedata.decode(tx.layout_info, dict(enumerate(tx.objects)), "пароль 73")
+            assert rx.file.image and rx.file.data == sent.data        # the WebP, bit-exact
+            assert not rx.picture.pixmap().isNull()
+        else:
+            assert rx.file.text and rx.picture.text() == message

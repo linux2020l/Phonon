@@ -25,6 +25,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.chaquo.python.PyObject
@@ -75,6 +77,10 @@ class RxState : RxListener {
     // receivedDir (app storage: adb pull .../files/received), never opened.
     var receivedDir: String = ""
     var file by mutableStateOf<JSONObject?>(null)
+    // Encrypted content (crypto.py): the passphrase it is opened with. Kept between
+    // transmissions, so the next one with the same passphrase opens by itself.
+    var passphrase by mutableStateOf("")
+    var opening by mutableStateOf(false)
     var summary by mutableStateOf("")
     var counters by mutableStateOf("")
     val preambles = mutableStateListOf<String>()
@@ -166,13 +172,14 @@ class RxState : RxListener {
     /** From Python, on the decoder thread: hand over to the UI thread. */
     override fun onEvent(kind: String, json: String) {
         val d = JSONObject(json)
+        // A file: what is known of it (complete: also saved, on this thread). First,
+        // so that an encrypted picture opened here has its picture_png below.
+        val info = if (kind == "object" || kind == "done") {
+            receiver?.callAttr("file_info", receivedDir, passphrase)?.toString()
+                ?.let { JSONObject(it) }?.takeIf { it.length() > 0 }
+        } else null
         val png = if (kind == "object" || kind == "done" || kind == "partial") {
             receiver?.callAttr("picture_png")?.toJava(ByteArray::class.java)
-        } else null
-        // A file: what is known of it (complete: also saved, on this thread).
-        val info = if (kind == "object" || kind == "done") {
-            receiver?.callAttr("file_info", receivedDir)?.toString()
-                ?.let { JSONObject(it) }?.takeIf { it.length() > 0 }
         } else null
         ui.post {
             if (info != null) file = info
@@ -235,6 +242,23 @@ class RxState : RxListener {
         }
         counters = "codewords: $packets decoded, $lost lost; " + rows.values.sortedBy { it.obj }
             .joinToString { r -> "${r.label} ${cells.keys.count { it.first == r.obj }}/${r.k}" }
+    }
+
+    /** Try the passphrase on the encrypted content received (key derivation takes
+     *  a moment: off the UI thread). Wrong: file says so, try again. */
+    fun openSealed() {
+        val r = receiver ?: return
+        val pw = passphrase
+        opening = true
+        thread {
+            val info = r.callAttr("file_info", receivedDir, pw).toString().let { JSONObject(it) }
+            val png = r.callAttr("picture_png").toJava(ByteArray::class.java)
+            ui.post {
+                file = info
+                showPicture(png)
+                opening = false
+            }
+        }
     }
 
     private fun showPicture(png: ByteArray) {
@@ -354,8 +378,29 @@ fun ReceiveScreen(s: RxState) {
                     val size = f.optInt("size")
                     val sizeText = if (size < 1000) "$size B" else if (size < 1_000_000)
                         "%.1f kB".format(size / 1000.0) else "%.2f MB".format(size / 1e6)
-                    if (!f.optBoolean("complete")) {
-                        Text("Receiving ${if (f.optBoolean("text")) "a text message" else
+                    if (f.optBoolean("locked")) {
+                        Text("Encrypted: received complete. " + if (f.optBoolean("wrong"))
+                            "Wrong passphrase (or the data was changed): try again."
+                            else "Enter the passphrase.", style = MaterialTheme.typography.titleSmall)
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(s.passphrase, { s.passphrase = it }, Modifier.weight(1f),
+                                label = { Text("Passphrase") }, singleLine = true,
+                                visualTransformation = PasswordVisualTransformation())
+                            Button(enabled = !s.opening && s.passphrase.isNotEmpty(),
+                                onClick = { s.openSealed() }) { Text("Open") }
+                        }
+                        if (s.opening) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    } else if (f.optBoolean("complete") && f.optBoolean("image")) {
+                        s.picture?.let {                 // an encrypted picture, opened
+                            Image(it.asImageBitmap(), "received picture",
+                                Modifier.fillMaxWidth().heightIn(max = 320.dp))
+                        }
+                        Text("Encrypted picture, saved: ${f.optString("saved")}",
+                            style = MaterialTheme.typography.bodySmall)
+                    } else if (!f.optBoolean("complete")) {
+                        Text("Receiving ${if (f.optBoolean("sealed")) "an encrypted file" else
+                            if (f.optBoolean("text")) "a text message" else
                             f.optString("name").ifEmpty { "a file" }}" +
                             (if (size > 0) ", $sizeText" else "") +
                             ": ${f.optInt("parts")} of ${f.optInt("n")} part(s) complete",

@@ -20,6 +20,8 @@ Wrapped format (version 1, integers big-endian):
     1       1     flags         bit 0: content is zlib-compressed
                                 bit 1: a text message (UTF-8), shown, not only saved
                                 bit 2: a voice message (Ogg/Opus, voice.py): playable
+                                bit 3: a picture (WebP): shown as the picture
+                                       (only sent this way when sealed, below)
     2       4     size          content size in bytes, before compression
     6       4     crc32         CRC-32 of the content, before compression
     10      1     name_len      N, UTF-8 bytes of the name (<= MAX_NAME_BYTES)
@@ -31,7 +33,13 @@ Objects: the wrapped bytes cut into n nearly equal pieces, object i = piece i.
 
 Receiver safety: a received file is never opened or run automatically, its name
 is cleaned (safe_name) and an existing file is never overwritten (save).
-No encryption: not allowed on amateur bands; compression is fine.
+
+Sealed (encrypted, crypto.py; NOT allowed on amateur bands, off by default): the
+wrapped bytes are sealed as a whole BEFORE they are cut into objects, so the
+objects carry crypto.seal(wrapped) instead (first byte 0x81, not a version 1).
+The name, the flags and the size are then hidden too. A sealed picture is sent
+as a file with bit 3 (codec CODEC_FILE, layout LAYOUT_FILE like any file), so an
+eavesdropper cannot tell a picture from a text either.
 """
 
 from __future__ import annotations
@@ -43,13 +51,14 @@ import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import packets
+from . import crypto, packets
 from .image_codec import LAYOUT_FILE, Layout
 
 VERSION = 1
 FLAG_ZLIB = 1
 FLAG_TEXT = 2
 FLAG_VOICE = 4
+FLAG_IMAGE = 8
 MAX_NAME_BYTES = 200
 MAX_OBJECT_SYMBOLS = 2048          # fountain symbols per object (see 2. above)
 MAX_OBJECTS = 255                  # object number is 8 bits in every packet
@@ -77,6 +86,8 @@ class FileData:
     text: bool         # a text message
     crc_ok: bool       # content matches the CRC-32 the sender computed
     voice: bool = False  # a voice message (Ogg/Opus): offer to play it
+    image: bool = False  # a picture (WebP bytes): show it (sealed pictures)
+    sealed: bool = False  # it arrived encrypted (and the passphrase opened it)
 
     @property
     def message(self) -> str:
@@ -95,9 +106,10 @@ def limits(modem: str) -> tuple[int, int]:
     return LIMITS_FAST if net_kbps(modem) >= FAST_KBPS else LIMITS_SLOW
 
 
-def wrap(data: bytes, name: str, text: bool = False, voice: bool = False) -> bytes:
+def wrap(data: bytes, name: str, text: bool = False, voice: bool = False,
+         image: bool = False) -> bytes:
     """Content -> the wrapped bytes (prefix + content, compressed if smaller)."""
-    flags = (FLAG_TEXT if text else 0) | (FLAG_VOICE if voice else 0)
+    flags = (FLAG_TEXT if text else 0) | (FLAG_VOICE if voice else 0) | (FLAG_IMAGE if image else 0)
     body = data
     packed = zlib.compress(data, 9)
     if len(packed) < len(data):
@@ -109,8 +121,14 @@ def wrap(data: bytes, name: str, text: bool = False, voice: bool = False) -> byt
             + raw_name + body)
 
 
-def unwrap(wrapped: bytes) -> FileData:
-    """Wrapped bytes -> FileData. Raises ValueError if they are not a file."""
+def unwrap(wrapped: bytes, passphrase: str | None = None) -> FileData:
+    """Wrapped bytes -> FileData. Raises ValueError if they are not a file;
+    sealed bytes: crypto.NeedPassphrase without a passphrase, crypto.WrongPassphrase."""
+    sealed = crypto.is_sealed(wrapped)
+    if sealed:
+        if not passphrase:
+            raise crypto.NeedPassphrase("encrypted: a passphrase is needed")
+        wrapped = crypto.open_sealed(wrapped, passphrase)
     if len(wrapped) < _PREFIX.size:
         raise ValueError("too short for a file")
     version, flags, size, crc, n = _PREFIX.unpack_from(wrapped)
@@ -123,11 +141,13 @@ def unwrap(wrapped: bytes) -> FileData:
         d = zlib.decompressobj()
         body = d.decompress(body, size + 1)      # never more than announced (+1 to notice)
     return FileData(name, body, bool(flags & FLAG_TEXT),
-                    len(body) == size and zlib.crc32(body) == crc, bool(flags & FLAG_VOICE))
+                    len(body) == size and zlib.crc32(body) == crc, bool(flags & FLAG_VOICE),
+                    bool(flags & FLAG_IMAGE), sealed)
 
 
 def peek(first_object: bytes) -> tuple[str, int, bool] | None:
-    """(name, size, text) from object 0 alone, before the whole file is there."""
+    """(name, size, text) from object 0 alone, before the whole file is there.
+    None for a sealed file (is_sealed): its name and size are encrypted."""
     try:
         version, flags, size, _, n = _PREFIX.unpack_from(first_object)
     except struct.error:
@@ -136,6 +156,11 @@ def peek(first_object: bytes) -> tuple[str, int, bool] | None:
         return None
     name = first_object[_PREFIX.size:_PREFIX.size + n].decode("utf-8", errors="replace")
     return safe_name(name), size, bool(flags & FLAG_TEXT)
+
+
+def is_sealed(first_object: bytes | None) -> bool:
+    """Object 0 of a file starts a sealed (encrypted) one."""
+    return first_object is not None and crypto.is_sealed(first_object)
 
 
 def split(wrapped: bytes, symbol_size: int) -> list[bytes]:
@@ -149,11 +174,15 @@ def split(wrapped: bytes, symbol_size: int) -> list[bytes]:
 
 
 def encode(data: bytes, name: str, params, text: bool = False,
-           check_limit: bool = True, voice: bool = False) -> tuple[Layout, list[bytes]]:
+           check_limit: bool = True, voice: bool = False, image: bool = False,
+           passphrase: str | None = None) -> tuple[Layout, list[bytes]]:
     """A file (or a text message) -> (Layout, objects) for pipeline.transmit_objects
     with codec=packets.CODEC_FILE. params: pipeline.ProtocolParams (symbol size,
-    and the modem for the size limit)."""
-    wrapped = wrap(data, name, text, voice)
+    and the modem for the size limit). passphrase: seal it (crypto.py; not on
+    amateur bands)."""
+    wrapped = wrap(data, name, text, voice, image)
+    if passphrase:
+        wrapped = crypto.seal(wrapped, passphrase)
     if check_limit:
         _, hard = limits(params.modem)
         if len(wrapped) > hard:
@@ -164,8 +193,15 @@ def encode(data: bytes, name: str, params, text: bool = False,
     return Layout(LAYOUT_FILE, len(objects), 0, 1, 1), objects
 
 
-def encode_text(message: str, params) -> tuple[Layout, list[bytes]]:
-    return encode(message.encode("utf-8"), TEXT_NAME, params, text=True)
+def encode_text(message: str, params, passphrase: str | None = None) -> tuple[Layout, list[bytes]]:
+    return encode(message.encode("utf-8"), TEXT_NAME, params, text=True, passphrase=passphrase)
+
+
+def encode_image(webp: bytes, params, name: str = "picture.webp",
+                 passphrase: str | None = None) -> tuple[Layout, list[bytes]]:
+    """A picture (WebP bytes) as a file with FLAG_IMAGE: the way a picture is
+    sent sealed (a plain picture goes as CODEC_WEBP objects, image_codec)."""
+    return encode(webp, name, params, image=True, passphrase=passphrase)
 
 
 def voice_name() -> str:
@@ -174,17 +210,20 @@ def voice_name() -> str:
     return time.strftime("voice_%Y%m%d_%H%M%S.opus")
 
 
-def encode_voice(opus: bytes, params, name: str | None = None) -> tuple[Layout, list[bytes]]:
+def encode_voice(opus: bytes, params, name: str | None = None,
+                 passphrase: str | None = None) -> tuple[Layout, list[bytes]]:
     """A recorded voice message (Ogg/Opus bytes, voice.encode) -> (Layout, objects)."""
-    return encode(opus, name or voice_name(), params, voice=True)
+    return encode(opus, name or voice_name(), params, voice=True, passphrase=passphrase)
 
 
-def decode(layout: Layout, objects: dict) -> FileData | None:
-    """Received objects -> FileData, or None while any object is missing."""
+def decode(layout: Layout, objects: dict, passphrase: str | None = None) -> FileData | None:
+    """Received objects -> FileData, or None while any object is missing.
+    Sealed: raises crypto.NeedPassphrase / crypto.WrongPassphrase (the objects
+    stay as they are: try again with another passphrase)."""
     parts = [objects.get(i) for i in range(layout.n_objects)]
     if any(p is None for p in parts):
         return None
-    return unwrap(b"".join(parts))
+    return unwrap(b"".join(parts), passphrase)
 
 
 def is_file(layout: Layout | None) -> bool:
