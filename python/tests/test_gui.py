@@ -16,6 +16,19 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 from imgsound import pipeline  # noqa: E402
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _own_settings(tmp_path_factory):
+    """Remembered devices go to a temporary file, never the user's settings."""
+    from imgsound_gui import devices
+    old = os.environ.get(devices.SETTINGS_ENV)
+    os.environ[devices.SETTINGS_ENV] = str(tmp_path_factory.mktemp("settings") / "gui.ini")
+    yield
+    if old is None:
+        os.environ.pop(devices.SETTINGS_ENV, None)
+    else:
+        os.environ[devices.SETTINGS_ENV] = old
+
+
 @pytest.fixture(scope="module")
 def app():
     return QApplication.instance() or QApplication([])
@@ -419,3 +432,27 @@ def test_encrypted_picture_and_text_from_tab_to_tab(app, tmp_path, monkeypatch):
             assert not rx.picture.pixmap().isNull()
         else:
             assert rx.file.text and rx.picture.text() == message
+
+
+def test_audio_devices_are_remembered(app, monkeypatch):
+    """The chosen device is remembered by its label; one not there any more
+    (unplugged) falls back to the system default and is found again by Refresh."""
+    from imgsound_gui import audio, devices
+    from imgsound_gui.devices import DeviceChoice
+    plugged = [(None, "System default"), (3, "Speakers [MME]"), (7, "USB Audio [MME]")]
+    monkeypatch.setattr(audio, "output_devices", lambda: list(plugged))
+    monkeypatch.setattr(devices, "_rescan", lambda: None)
+    a = DeviceChoice("output")
+    a.combo.setCurrentIndex(a.combo.findText("USB Audio [MME]"))
+    assert DeviceChoice("output").currentData() == 7            # remembered
+    plugged[:] = plugged[:2]                                     # USB unplugged
+    b = DeviceChoice("output")
+    assert b.currentData() is None and b.missing == "USB Audio [MME]"
+    plugged.append((9, "USB Audio [MME]"))                       # plugged in again, new index
+    b.refresh()
+    assert b.currentData() == 9 and not b.missing
+    busy = DeviceChoice("output", busy=lambda: True)             # something is playing
+    plugged.append((10, "Headset [MME]"))
+    b.refresh()
+    assert b.combo.findText("Headset [MME]") < 0                 # no rescan while busy
+    del busy

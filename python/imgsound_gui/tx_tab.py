@@ -28,8 +28,9 @@ from imgsound.image_codec import LAYOUT_PREVIEW
 from imgsound import modem as modem_mod
 from imgsound.modem import MODEMS, get_modem
 
-from .audio import Player, Recorder, output_devices
+from .audio import Player, Recorder
 from .packet_map import PacketMap
+from .devices import DeviceChoice
 from .workers import Job
 
 PREVIEW_W, PREVIEW_H = 320, 240
@@ -278,9 +279,8 @@ class TxTab(QWidget):
         prv.addStretch()
 
         # Output
-        self.device = QComboBox()
-        for index, name in output_devices():
-            self.device.addItem(name, index)
+        # Remembered between runs; Refresh finds a USB adapter plugged in later.
+        self.device = DeviceChoice("output", busy=lambda: self.player.active)
         self.speaker = QComboBox()
         self.speaker.addItems(audio_io.SPEAKERS)
         self.speaker.setCurrentText("left")
@@ -316,7 +316,7 @@ class TxTab(QWidget):
         self.progress = QProgressBar(maximum=1000, textVisible=False)
         self.time_label = QLabel()
         out_form = QFormLayout()
-        out_form.addRow("Device", self.device)
+        out_form.addRow("Device", self.device.row)
         out_form.addRow("Speaker", self.speaker)
         out_form.addRow("Level", lvl)
         out_box = QGroupBox("Output")

@@ -32,9 +32,10 @@ from PySide6.QtWidgets import (QCheckBox, QLineEdit, QComboBox, QFileDialog, QGr
 
 from imgsound import audio_io, crypto, filedata, image_codec, pipeline, stream, voice
 
-from .audio import Player, Recorder, input_devices
+from .audio import Player, Recorder
 from .packet_map import PacketMap
 from .tx_tab import object_label
+from .devices import DeviceChoice
 from .workers import Job
 
 PICTURE_W, PICTURE_H = 480, 360
@@ -120,9 +121,8 @@ class RxTab(QWidget):
         self.listen_btn = QPushButton("Listen")
         self.listen_btn.setCheckable(True)
         self.listen_btn.toggled.connect(self._listen_toggled)
-        self.input = QComboBox()
-        for index, name in input_devices():
-            self.input.addItem(name, index)
+        # Remembered between runs; Refresh finds a USB adapter plugged in later.
+        self.input = DeviceChoice("input", busy=lambda: self.listen_btn.isChecked())
         self.level = QProgressBar(minimum=-60, maximum=0, value=-60, textVisible=False)
         self.level.setMaximumWidth(160)
         self.level.setToolTip("input peak level, -60 ... 0 dBFS")
@@ -138,7 +138,7 @@ class RxTab(QWidget):
         top = QHBoxLayout()
         top.addWidget(self.listen_btn)
         top.addWidget(QLabel("Input"))
-        top.addWidget(self.input, 1)
+        top.addLayout(self.input.row, 1)
         top.addWidget(self.level)
         top.addWidget(self.save_audio)
         for w in (self.open_btn, self.save_btn, self.voice_btn):

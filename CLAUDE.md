@@ -166,7 +166,7 @@ PAPR; `peak` is what a peak-limited radio sees. Simulations should normally incl
 clock error (`--ppm 30`), real devices always have one.
 
 `pipeline.ProtocolParams` holds the transmission settings, chosen on the TX side
-(`encode.py --modem/--mode/--grey/--fec/--rs-parity/--depth/--repair/--fm-comp`; defaults: fsk4,
+(`encode.py --modem/--mode/--grey/--fec/--rs-parity/--depth/--repair/--fm-comp`; defaults: narrow-bpsk (fsk4 before 2026-11-26),
 whole, LDPC rate by modem (`pipeline.default_fec`: fsk4 7/8, BPSK/QPSK 1/2, 16QAM 2/3),
 10 % repair, 30 s segments, interleaving depth by modem: `pipeline.default_depth`, 4, or for
 a profile with `min_block_symbols` (air) enough codewords for that many OFDM symbols per

@@ -95,7 +95,7 @@ def test_dropout_repaired_only_with_erasures(use_erasures, expect_ok):
     from imgsound import channel, header, sync
     # repair_fraction=0: otherwise the fountain code replaces the lost packet
     # and the test would no longer show what the erasures alone do.
-    params = pipeline.ProtocolParams(fec="rs", rs_parity=32, interleave_depth=1,
+    params = pipeline.ProtocolParams(modem="fsk4", fec="rs", rs_parity=32, interleave_depth=1,
                                      use_erasures=use_erasures, repair_fraction=0)
     payload = np.random.default_rng(8).bytes(600)
     tx = pipeline.transmit(payload, params=params)

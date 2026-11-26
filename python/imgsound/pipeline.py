@@ -195,7 +195,7 @@ def default_depth(modem: str, fec_name: str) -> int:
 
 @dataclass(frozen=True)
 class ProtocolParams:
-    modem: str = "fsk4"           # see modem.MODEMS
+    modem: str = "narrow-bpsk"    # see modem.MODEMS; the default since 2026-11-26 (was fsk4)
     rs_parity: int = 32           # fec="rs" only: parity bytes per 255-byte codeword; 0 = no FEC
     # Codewords per interleaved block; 1 = no interleaving. None = by modem
     # (default_depth: 4, more for the air profile), filled in by __post_init__.
