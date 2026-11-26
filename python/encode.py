@@ -119,21 +119,34 @@ def main() -> int:
                          "Argon2id + XChaCha20-Poly1305, the name, type and content are hidden")
     ap.add_argument("--passphrase", default=None,
                     help="the passphrase for --encrypt without asking (visible in the shell history)")
+    ap.add_argument("--sign", action="store_true",
+                    help="sign with your key (keys.py new CALLSIGN first): legal on amateur "
+                         "bands, the receiver sees who sent it and that nothing was changed")
     args = ap.parse_args()
 
     params = dataclasses.replace(protocol_params(args), fm_emphasis_comp=args.fm_comp)
     args.passphrase = ask_passphrase(args) if args.encrypt or args.passphrase else None
+    args.signer = None
+    if args.sign:
+        from imgsound import signing
+        try:
+            args.signer = signing.Signer.load()
+        except FileNotFoundError:
+            print("ERROR: no signing key yet: python keys.py new CALLSIGN")
+            return 2
+        print(f"Signed:   by {args.signer.callsign}, fingerprint "
+              f"{signing.fingerprint(args.signer.public_key)}")
     if args.file or args.text or args.voice:
         return send_file(args, params)
     grid = tuple(int(v) for v in args.grid.lower().split("x")) if args.grid else None
-    if args.passphrase:
-        # A sealed picture is one WebP sent as a file (filedata.encode_image):
-        # no tiles or preview, it is shown only once it is complete and opened.
+    if args.passphrase or args.signer:
+        # A sealed / signed picture is one WebP sent as a file (filedata.encode_image):
+        # no tiles or preview, it is shown only once it is complete (and opened).
         layout, objects = image_codec.encode_layers(Path(args.image), "whole",
                                                     (args.width, args.height), args.quality,
                                                     None, grey=args.grey)
         print(f"Image:    {layout.width}x{layout.height} px, WebP quality {args.quality}, "
-              f"{len(objects[0])} B, sent encrypted as a file")
+              f"{len(objects[0])} B, sent {'encrypted' if args.passphrase else 'signed'} as a file")
         args.picture_webp = objects[0]
         return send_file(args, params)
     layout, objects = image_codec.encode_layers(Path(args.image), args.mode,
@@ -193,7 +206,8 @@ def send_file(args, params) -> int:
     try:
         layout, objects = filedata.encode(data, name, params, text=args.text,
                                           voice=args.voice, image=picture is not None,
-                                          passphrase=args.passphrase)
+                                          passphrase=args.passphrase,
+                                          signer=getattr(args, "signer", None))
     except filedata.FileTooLarge as e:
         print(f"ERROR: {e}")
         return 2

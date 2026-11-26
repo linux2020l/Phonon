@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (QCheckBox, QLineEdit, QComboBox, QFileDialog, QGr
                                QLabel, QMessageBox, QProgressBar, QPushButton, QScrollArea,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from imgsound import audio_io, crypto, filedata, image_codec, pipeline, stream, voice
+from imgsound import audio_io, crypto, filedata, signing, image_codec, pipeline, stream, voice
 
 from .audio import Player, Recorder
 from .packet_map import PacketMap
@@ -194,13 +194,24 @@ class RxTab(QWidget):
         self.packet_map = PacketMap()
         scroll = QScrollArea(widgetResizable=True)
         scroll.setWidget(self.packet_map)
-        map_box = QGroupBox("Packets received (colour: received, lighter: repair packets; "
-                            "any K of a row complete it)")
-        QVBoxLayout(map_box).addWidget(scroll)
+        map_box = QGroupBox("Packets received")   # a long title would set the window's width
+        mv = QVBoxLayout(map_box)
+        mv.addWidget(QLabel("colour: received, lighter: repair packets; any K of a row "
+                            "complete it", wordWrap=True))
+        mv.addWidget(scroll)
 
         main = QVBoxLayout(self)
         main.addLayout(top)
         main.addWidget(self.pass_box)
+        # Who signed it (signing.py): green trusted, amber unknown key, red otherwise.
+        self.sig_label = QLabel(visible=False, wordWrap=True)
+        self.sig_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.trust_btn = QPushButton("Trust this key", visible=False)
+        self.trust_btn.clicked.connect(self._trust_signer)
+        sig_row = QHBoxLayout()
+        sig_row.addWidget(self.sig_label, 1)
+        sig_row.addWidget(self.trust_btn)
+        main.addLayout(sig_row)
         main.addLayout(middle, 0)
         main.addWidget(map_box, 1)
 
@@ -245,9 +256,29 @@ class RxTab(QWidget):
         if self.layout_info is not None and filedata.is_file(self.layout_info):
             self._show_file()
 
+    def _show_signature(self) -> None:
+        sig = self.file.signature if self.file is not None else None
+        if sig is None:
+            self.sig_label.setVisible(False)
+            self.trust_btn.setVisible(False)
+            return
+        status, text = signing.describe(sig)
+        colour = {"trusted": "#080", "unknown": "#b60"}.get(status, "#c00")
+        self.sig_label.setText(f"<b style='color:{colour}'>{text}</b>")
+        self.sig_label.setVisible(True)
+        self.trust_btn.setVisible(status == "unknown")
+
+    def _trust_signer(self) -> None:
+        sig = self.file.signature if self.file is not None else None
+        if sig is not None and sig.valid:
+            signing.KeyRing().trust(f"{sig.callsign} {signing.key_text(sig.public_key)}")
+            self._show_signature()
+
     def _clear_file(self) -> None:
         self.file, self.saved_path = None, None
         self.pass_box.setVisible(False)
+        self.sig_label.setVisible(False)
+        self.trust_btn.setVisible(False)
         self.picture.setAlignment(Qt.AlignCenter)
         self.picture.setTextFormat(Qt.AutoText)
         self.picture.setTextInteractionFlags(Qt.NoTextInteraction)
@@ -412,10 +443,11 @@ class RxTab(QWidget):
             return
         self.file = f
         self.pass_box.setVisible(False)
+        self._show_signature()
         self.saved_path = filedata.save(RECEIVED_DIR, f)
         state = "" if f.crc_ok else "<br><b style='color:#c00'>CRC MISMATCH: damaged</b>"
         if f.image:
-            # An encrypted picture (filedata FLAG_IMAGE): shown like a picture.
+            # An encrypted / signed picture (filedata FLAG_IMAGE): shown like a picture.
             from PIL import Image
             self._image = Image.open(io.BytesIO(f.data))
             buf = io.BytesIO()

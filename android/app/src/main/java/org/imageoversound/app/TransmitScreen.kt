@@ -77,7 +77,7 @@ class TxState {
     var sizeIdx by mutableStateOf(1)
     var quality by mutableStateOf(50f)
     var grey by mutableStateOf(false)    // greyscale: 11-30 % fewer bytes on photos
-    var modem by mutableStateOf("room-16qam")
+    var modem by mutableStateOf("narrow-bpsk")   // the protocol default (pipeline.ProtocolParams)
     // Custom band (header v5): "own" = the modem's own band, else one of BAND_PRESETS
     // or "custom" (bandLo..bandHi). Kept valid by the steppers: lo <= 1000, hi >= 2000.
     var band by mutableStateOf("own")
@@ -91,6 +91,11 @@ class TxState {
     // Optional encryption (crypto.py, DESIGN 3.9). NOT allowed on amateur bands.
     var encrypt by mutableStateOf(false)
     var passphrase by mutableStateOf("")
+    // Optional signature (signing.py, DESIGN 3.10): legal on amateur bands.
+    var sign by mutableStateOf(false)
+    var keyInfo by mutableStateOf<JSONObject?>(null)   // {} = no key yet
+    var newCallsign by mutableStateOf("")
+    var keyError by mutableStateOf("")
     var beacon by mutableStateOf(false)      // repeat until Stop
     var moreRound by mutableStateOf(0)       // "send more" rounds sent for this signal
     var moreInfo by mutableStateOf("")
@@ -130,6 +135,9 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val outputs = remember { devices(context, outputs = true) }
+    LaunchedEffect(Unit) {
+        if (s.keyInfo == null) s.keyInfo = JSONObject(withContext(Dispatchers.Default) { Py.str("key_info") })
+    }
 
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
@@ -161,7 +169,7 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
     // they differ from the current ones the main button reads "Build signal".
     val key = listOf<Any?>(s.content, s.file, s.text, s.voice, s.image, s.mode, s.cols, s.rows, s.sizeIdx,
         s.quality.toInt(), s.grey, s.modem, s.band, s.bandLo, s.bandHi, s.fec, s.rsParity, s.depth,
-        s.repair.toInt(), s.fmComp, s.encrypt, if (s.encrypt) s.passphrase else "")
+        s.repair.toInt(), s.fmComp, s.encrypt, if (s.encrypt) s.passphrase else "", s.sign)
     val hasSource = when (s.content) {
         "file" -> s.file != null
         "text" -> s.text.isNotBlank()
@@ -328,6 +336,43 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall)
                     }
+                    val k = s.keyInfo
+                    if (k != null && k.has("callsign")) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Sign as ${k.getString("callsign")}", Modifier.weight(1f))
+                            Switch(checked = s.sign, onCheckedChange = { s.sign = it })
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Key ${k.getString("fingerprint")}", Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall)
+                            OutlinedButton(onClick = {
+                                val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                                cm.setPrimaryClip(android.content.ClipData.newPlainText("public key",
+                                    k.getString("line")))
+                            }) { Text("Copy my key") }
+                        }
+                    } else if (k != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(s.newCallsign, { s.newCallsign = it.uppercase() },
+                                Modifier.weight(1f), label = { Text("Callsign (to sign)") },
+                                singleLine = true)
+                            Button(enabled = s.newCallsign.isNotBlank(), onClick = {
+                                scope.launch {
+                                    try {
+                                        s.keyInfo = JSONObject(withContext(Dispatchers.Default) {
+                                            Py.str("make_key", s.newCallsign)
+                                        })
+                                        s.keyError = ""
+                                    } catch (e: Exception) {
+                                        s.keyError = e.message?.lineSequence()?.firstOrNull() ?: "failed"
+                                    }
+                                }
+                            }) { Text("Make key") }
+                        }
+                        Text("Signing (legal on amateur bands) proves who sent it. " + s.keyError,
+                            style = MaterialTheme.typography.bodySmall)
+                    }
                 }
                 if (s.building) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text(if (upToDate || s.building) s.plan
@@ -449,7 +494,8 @@ private suspend fun buildSignal(s: TxState, key: List<Any?>) {
         encodeContent(s)
         val plan = JSONObject(withContext(Dispatchers.Default) {
             Py.str("build", s.sendModem, s.fec, s.rsParity, s.depth, s.repair.toDouble(), s.fmComp,
-                if (s.encrypt && !s.modem.endsWith("-analog")) s.passphrase else "")
+                if (s.encrypt && !s.modem.endsWith("-analog")) s.passphrase else "",
+                s.sign && !s.modem.endsWith("-analog"))
         })
         s.plan = plan.getString("text")
         s.airtime = plan.getDouble("airtime")

@@ -148,6 +148,9 @@ def save_file(r, out: Path, passphrase: str | None = None) -> int:
               + (f" ({info[0]}, {filedata.describe_size(info[1])})" if info else "")
               + ", nothing written")
         return 1
+    if f.signature is not None:
+        from imgsound import signing
+        print("Signed:   " + signing.describe(f.signature)[1])
     if f.image and out.suffix:
         # An encrypted picture: written to OUT_IMAGE like a plain one.
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -158,7 +161,7 @@ def save_file(r, out: Path, passphrase: str | None = None) -> int:
             from PIL import Image
             Image.open(io.BytesIO(f.data)).save(out)
         state = "OK" if f.crc_ok else "CRC MISMATCH (damaged)"
-        print(f"RESULT:   {state}, encrypted picture, written {out}")
+        print(f"RESULT:   {state}, {'encrypted' if f.sealed else 'signed'} picture, written {out}")
         return 0 if f.crc_ok else 1
     if f.text:
         print("Message:  " + f.message)

@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (QCheckBox, QLineEdit, QComboBox, QDoubleSpinBox, 
                                QSpinBox,
                                QVBoxLayout, QWidget)
 
-from imgsound import analog, audio_io, crypto, filedata, image_codec, ldpc, packets, pipeline, voice
+from imgsound import analog, audio_io, crypto, filedata, signing, image_codec, ldpc, packets, pipeline, voice
 from imgsound.image_codec import LAYOUT_PREVIEW
 from imgsound import modem as modem_mod
 from imgsound.modem import MODEMS, get_modem
@@ -217,7 +217,7 @@ class TxTab(QWidget):
         self.modem = QComboBox()
         for name, text in modem_choices():
             self.modem.addItem(text, name)     # shown text, modem name as the item's data
-        self.select_modem("room-16qam")
+        self.select_modem(pipeline.DEFAULT_PARAMS.modem)   # narrow-bpsk
         self.modem_info = QLabel(wordWrap=True)
         self.fec = QComboBox()
         for value, text in FEC_CHOICES:
@@ -243,6 +243,17 @@ class TxTab(QWidget):
         crypto_row = QHBoxLayout()
         crypto_row.addWidget(self.encrypt)
         crypto_row.addWidget(self.passphrase, 1)
+        # Optional signature (signing.py, DESIGN 3.10): legal on amateur bands.
+        self.sign = QCheckBox("Sign")
+        self.sign.setToolTip("Ed25519 signature with your callsign: the receiver sees who sent "
+                             "it and that nothing was changed. Legal on amateur bands.")
+        self.key_btn = QPushButton("Make key...")
+        self.key_btn.clicked.connect(self._make_key)
+        sign_row = QHBoxLayout()
+        sign_row.addWidget(self.sign)
+        sign_row.addWidget(self.key_btn)
+        sign_row.addStretch()
+        self._show_key()
         # Custom band (header v5): the OFDM modem on the carriers inside lo..hi.
         # The spin box ranges alone keep every choice valid (modem.band_problem):
         # 100 Hz steps, lo <= 1000 and hi >= 2000 (preamble + header band).
@@ -269,6 +280,7 @@ class TxTab(QWidget):
         proto_form.addRow("Fountain repair", self.repair)
         proto_form.addRow("", self.fm_comp)
         proto_form.addRow("Encryption", crypto_row)
+        proto_form.addRow("Signature", sign_row)
         proto_form.addRow("", self.crypto_note)
         self.plan_info = QLabel(wordWrap=True)
         self.plan_info.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -332,9 +344,11 @@ class TxTab(QWidget):
         self.packet_map = PacketMap()
         scroll = QScrollArea(widgetResizable=True)
         scroll.setWidget(self.packet_map)
-        map_box = QGroupBox("Packets (grey: not sent yet, colour: sent, orange: on air now; "
-                            "lighter: repair packets; hover for details)")
-        QVBoxLayout(map_box).addWidget(scroll)
+        map_box = QGroupBox("Packets")      # a long title would set the window's width
+        mv = QVBoxLayout(map_box)
+        mv.addWidget(QLabel("grey: not sent yet, colour: sent, orange: on air now; lighter: "
+                            "repair packets; hover for details", wordWrap=True))
+        mv.addWidget(scroll)
 
         top = QGridLayout()
         top.addWidget(pic_box, 0, 0)
@@ -356,6 +370,7 @@ class TxTab(QWidget):
             w.valueChanged.connect(self._settings_changed)
         self.fm_comp.toggled.connect(self._settings_changed)
         self.encrypt.toggled.connect(self._settings_changed)
+        self.sign.toggled.connect(self._settings_changed)
         self.passphrase.textChanged.connect(self._mark_stale)   # no re-encoding per key press
         self.band_preset.currentIndexChanged.connect(self._band_preset_changed)
         for box in (self.band_lo, self.band_hi):
@@ -442,10 +457,11 @@ class TxTab(QWidget):
         self.encrypt.setEnabled(not is_analog)
         self.passphrase.setEnabled(crypt)
         self.crypto_note.setVisible(crypt)
-        if crypt:                                  # a sealed picture is one WebP
+        one_webp = crypt or (self.sign.isChecked() and self.sign.isEnabled() and not is_analog)
+        if one_webp:                               # a sealed / signed picture is one WebP
             for w in (self.cols, self.rows):
                 w.setEnabled(False)
-        self.mode.setEnabled(not crypt)
+        self.mode.setEnabled(not one_webp)
         kind = self.kind()
         self.open_btn.setVisible(kind == "picture")
         self.pic_settings.setVisible(kind == "picture")
@@ -568,8 +584,9 @@ class TxTab(QWidget):
             self.preview_timer.start()
 
     def _encode_args(self):
-        # encrypted: always one WebP (the preview then shows what is really sent)
-        mode = "whole" if self.passphrase_value() is not None else self.mode.currentText()
+        # encrypted / signed: always one WebP (the preview then shows what is really sent)
+        one = self.passphrase_value() is not None or (self.sign.isChecked() and self.sign.isEnabled())
+        mode = "whole" if one else self.mode.currentText()
         grid = (self.cols.value(), self.rows.value()) if mode != "whole" else None
         return (self.image_path, mode, (self.width_.value(), self.height_.value()),
                 self.quality.value(), grid, self.grey.isChecked())
@@ -662,6 +679,58 @@ class TxTab(QWidget):
                                 f"<b>sent {lay.width}x{lay.height} px</b>, {what}")
 
     # --- building the signal (background) ------------------------------------------
+    def signer(self) -> "signing.Signer | None":
+        """Your key when Sign is on (and the modem is digital), else None."""
+        if not self.sign.isChecked() or analog.is_analog(self.modem.currentData() or ""):
+            return None
+        try:
+            return signing.Signer.load()
+        except (OSError, ValueError):
+            return None
+
+    def _show_key(self) -> None:
+        try:
+            s = signing.Signer.load()
+        except (OSError, ValueError):
+            self.sign.setText("Sign (no key yet)")
+            self.sign.setEnabled(False)
+            self.sign.setChecked(False)
+            self.key_btn.setText("Make key...")
+            return
+        self.sign.setEnabled(True)
+        self.sign.setText(f"Sign as {s.callsign}")
+        self.key_btn.setText("My key...")
+        self.key_btn.setToolTip(f"fingerprint {signing.fingerprint(s.public_key)}")
+
+    def _make_key(self) -> None:
+        from PySide6.QtWidgets import QInputDialog, QMessageBox
+        try:
+            s = signing.Signer.load()
+        except (OSError, ValueError):
+            s = None
+        if s is not None:                   # show it, to share
+            box = QMessageBox(QMessageBox.Information, "My signing key",
+                              f"Callsign: {s.callsign}\nFingerprint: {signing.fingerprint(s.public_key)}"
+                              f"\n\nShare this line (the receiver adds it as a trusted key):\n\n"
+                              f"{s.line()}", parent=self)
+            box.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            box.exec()
+            return
+        call, ok = QInputDialog.getText(self, "Make a signing key", "Your callsign:")
+        if not ok or not call.strip():
+            return
+        try:
+            s = signing.Signer.new(call)
+        except ValueError as e:
+            QMessageBox.warning(self, "Make a signing key", str(e))
+            return
+        path = s.save()
+        QMessageBox.information(self, "Make a signing key",
+                                f"Key made for {s.callsign} ({path}: keep it secret).\n"
+                                f"Fingerprint {signing.fingerprint(s.public_key)}")
+        self._show_key()
+        self.sign.setChecked(True)
+
     def passphrase_value(self) -> str | None:
         """The passphrase when encryption is on (and possible), else None."""
         on = self.encrypt.isChecked() and not analog.is_analog(self.modem.currentData() or "")
@@ -675,6 +744,7 @@ class TxTab(QWidget):
         if pw == "":
             self.plan_info.setText("<b>Encryption is on:</b> enter a passphrase first.")
             return
+        signer = self.signer()
         self.build_id += 1
         job_id, params = self.build_id, self.params()
         path, mode, size, quality, grid, grey = self._encode_args()
@@ -690,7 +760,7 @@ class TxTab(QWidget):
                     raise ValueError("the analog modems carry pictures only")
                 data, name, text, is_voice = source
                 layout, objects = filedata.encode(data, name, params, text,   # size limit
-                                                  voice=is_voice, passphrase=pw)
+                                                  voice=is_voice, passphrase=pw, signer=signer)
                 timeline = []
                 sig = pipeline.transmit_objects(objects, layout, codec=packets.CODEC_FILE,
                                                 params=params, timeline=timeline)
@@ -710,15 +780,17 @@ class TxTab(QWidget):
                 sig, layout, pic = analog.transmit(path, size, grey, quality, params)
                 note = analog.preview(path, size, grey, quality, params.modem)[2]
                 return job_id, params, sig, [], layout, [analog.picture_png(pic)], note
-            if pw:
-                # Sealed: one WebP, sent as a file (filedata.encode_image).
+            if pw or signer:
+                # Sealed / signed: one WebP, sent as a file (filedata.encode_image).
                 _, webp = image_codec.encode_layers(path, "whole", size, quality, None, grey=grey)
-                layout, objects = filedata.encode_image(webp[0], params, passphrase=pw)
+                layout, objects = filedata.encode_image(webp[0], params, passphrase=pw,
+                                                        signer=signer)
                 timeline = []
                 sig = pipeline.transmit_objects(objects, layout, codec=packets.CODEC_FILE,
                                                 params=params, timeline=timeline)
-                note = (f"<b>Encrypted picture</b>: WebP {len(webp[0])} B, on air "
-                        f"{sum(map(len, objects))} B (sealed, +{crypto.OVERHEAD} B + its name)")
+                what = " + ".join(w for w, on in (("Encrypted", pw), ("signed", signer)) if on)
+                note = (f"<b>{what} picture</b>: WebP {len(webp[0])} B, on air "
+                        f"{sum(map(len, objects))} B (one WebP sent as a file)")
                 return job_id, params, sig, timeline, layout, objects, note
             layout, objects = image_codec.encode_layers(path, mode, size, quality, grid, grey=grey)
             timeline = []

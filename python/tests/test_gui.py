@@ -20,13 +20,15 @@ from imgsound import pipeline  # noqa: E402
 def _own_settings(tmp_path_factory):
     """Remembered devices go to a temporary file, never the user's settings."""
     from imgsound_gui import devices
-    old = os.environ.get(devices.SETTINGS_ENV)
+    saved = {k: os.environ.get(k) for k in (devices.SETTINGS_ENV, "IMGSOUND_HOME")}
     os.environ[devices.SETTINGS_ENV] = str(tmp_path_factory.mktemp("settings") / "gui.ini")
+    os.environ["IMGSOUND_HOME"] = str(tmp_path_factory.mktemp("home"))   # signing keys
     yield
-    if old is None:
-        os.environ.pop(devices.SETTINGS_ENV, None)
-    else:
-        os.environ[devices.SETTINGS_ENV] = old
+    for k, v in saved.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
 
 
 @pytest.fixture(scope="module")
@@ -456,3 +458,35 @@ def test_audio_devices_are_remembered(app, monkeypatch):
     b.refresh()
     assert b.combo.findText("Headset [MME]") < 0                 # no rescan while busy
     del busy
+
+
+def test_signed_text_from_tab_to_tab(app, tmp_path, monkeypatch):
+    """Sign is off until there is a key; a signed text arrives with "unknown key",
+    Trust this key makes it "trusted"."""
+    from imgsound import audio_io, signing
+    from imgsound_gui import rx_tab
+    from imgsound_gui.rx_tab import RxTab
+    from imgsound_gui.tx_tab import TxTab
+    monkeypatch.setattr(rx_tab, "RECEIVED_DIR", tmp_path / "received")
+    monkeypatch.setenv("IMGSOUND_HOME", str(tmp_path / "home"))
+    tx = TxTab()
+    assert not tx.sign.isEnabled()                       # no key yet
+    signing.Signer.new("UR0GUI").save()
+    tx._show_key()
+    assert tx.sign.isEnabled() and "UR0GUI" in tx.sign.text()
+    tx.select_modem("air-16qam")
+    tx.sign.setChecked(True)
+    tx.set_text("73 de UR0GUI")
+    _wait_for_signal(app, tx)
+    wav = tmp_path / "tx.wav"
+    audio_io.write_wav(wav, tx.signal, 48000)
+    rx = RxTab()
+    rx.decode_file(wav)
+    end = time.time() + 120
+    while rx.result is None and time.time() < end:
+        app.processEvents()
+        time.sleep(0.02)
+    assert rx.file is not None and rx.file.message == "73 de UR0GUI"
+    assert "not in your list" in rx.sig_label.text() and rx.trust_btn.isVisibleTo(rx)
+    rx.trust_btn.click()
+    assert "trusted key" in rx.sig_label.text() and not rx.trust_btn.isVisibleTo(rx)

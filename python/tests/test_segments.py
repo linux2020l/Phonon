@@ -304,3 +304,30 @@ def test_headers_announce_the_whole_transmission():
     fields = header._FIELDS.pack(header.VERSION, 2, 3, 0, 4, 3, 9, 7, 1, 320, 240, 0x11, 0, 0, 12, 0xABCD)
     coded = fec.encode_short(fields + header._CRC.pack(header._crc16(fields)), header.HEADER_PARITY)
     assert header.decode(coded) == ok
+
+
+def test_robust_header_retried_at_earlier_timing(monkeypatch):
+    """E14: in a reverberant room the preamble's timing lands late and the robust
+    header reads only a few ms earlier. The receiver retries at those shifts and
+    returns the shift as part of the timing (the data is read with it)."""
+    h = header.Header(modem="room-bpsk", rs_parity=0, depth=4, fec="ldpc12", first_block=0,
+                      n_blocks=3, image_id=0x1234, total_blocks=3)
+    sig = header.modulate(h)
+    true_at = 5000
+    x = np.zeros(true_at + len(sig) + 5000)
+    x[true_at:true_at + len(sig)] = sig
+    pre = int(round(sync.PREAMBLE_SECONDS * 48000)) + int(pipeline.GAP_S * 48000)
+    late = int(0.009 * 48000)                       # the preamble found 9 ms late
+    s = sync.SyncResult(start=true_at - pre + late, score=1.0, freq_offset_hz=0.0,
+                        fast_header=False)
+    real = header.demodulate
+
+    def picky(samples, start, df, fast=False):      # only within 1 ms of the truth
+        return real(samples, start, df, fast) if abs(start - true_at) <= 48 else (None, 0.0)
+
+    monkeypatch.setattr(header, "demodulate", picky)
+    got, timing = pipeline._read_header(x, s, 48000)
+    assert got == h
+    assert abs(timing - (-late)) <= 48 + 1           # the shift used (-8 ms) ~ the true -9 ms
+    monkeypatch.setattr(pipeline, "HEADER_RETRY_SHIFTS_MS", ())
+    assert pipeline._read_header(x, s, 48000)[0] is None

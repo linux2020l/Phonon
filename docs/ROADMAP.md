@@ -32,9 +32,10 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
 ## Next (in this order unless decided otherwise)
 
 1. ~~E11 analog picture under receiver AGC~~ done: ceiling ~21-23 dB PSNR, little loss at low SNR (DESIGN E11). Follow-up: per-symbol gain for the analog body.
-2. **Robust header in a reverberant room** (found in E9): in the 2 m room response the
-   4-FSK header reads only 75 % of segments at ANY SNR (echo, not noise). Try a longer
-   symbol or a guard time for the header; it must stay decodable wherever fsk4 is.
+2. ~~**Robust header in a reverberant room**~~ DONE (E14, receiver only): the preamble's
+   timing lands 9-10 ms late there; retries 2-10 ms earlier read 24/24 headers from 0 dB.
+   Left: the room-bpsk DATA in that room (~10 % codewords lost even at 30 dB) and the
+   fast header + air modes (never at 2 m there).
 3. **SC-FDE / DFT-s-OFDM** (review; 3-5 dB lower PAPR): a plan first, then approval.
    Easiest route: DFT precoding on top of the existing OFDM; pilots become pilot symbols.
 4. **USB-C audio on Android**: reopen the stream on device disconnect / reconnect;

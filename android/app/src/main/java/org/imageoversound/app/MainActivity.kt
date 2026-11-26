@@ -53,7 +53,9 @@ class MainActivity : ComponentActivity() {
                 var tab by remember { mutableStateOf(0) }
                 LaunchedEffect(Unit) {
                     // The first Python call also loads numpy / scipy / imgsound (a few s).
+                    val keys = java.io.File(filesDir, "keys").path   // private: the signing key
                     modems = withContext(Dispatchers.Default) {
+                        Py.str("set_home", keys)
                         val a = JSONArray(Py.str("modem_choices"))
                         (0 until a.length()).map { a.getJSONArray(it).let { p -> p.getString(0) to p.getString(1) } }
                     }

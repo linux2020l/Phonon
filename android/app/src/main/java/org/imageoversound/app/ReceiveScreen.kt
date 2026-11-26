@@ -268,6 +268,19 @@ class RxState : RxListener {
         }
     }
 
+    /** Add the signer's key to the trusted keys, then show the new status. */
+    fun trustSigner(line: String) {
+        thread {
+            try {
+                Py.str("trust_key", line)
+            } catch (e: Exception) {
+                ui.post { status = "Could not trust: ${e.message?.lineSequence()?.firstOrNull()}" }
+                return@thread
+            }
+            openSealed()                       // file_info again: now "trusted"
+        }
+    }
+
     private fun showPicture(png: ByteArray) {
         if (png.isNotEmpty()) picture = BitmapFactory.decodeByteArray(png, 0, png.size)
     }
@@ -431,6 +444,21 @@ fun ReceiveScreen(s: RxState) {
                     Image(it.asImageBitmap(), "received picture",
                         Modifier.fillMaxWidth().heightIn(max = 320.dp))
                 } ?: Text("The picture appears here as its parts arrive.")
+                // Who signed it (signing.py): green trusted, amber unknown key, red otherwise.
+                s.file?.optJSONObject("signature")?.let { sig ->
+                    val status = sig.optString("status")
+                    Text(sig.optString("text"), style = MaterialTheme.typography.bodyMedium,
+                        color = when (status) {
+                            "trusted" -> androidx.compose.ui.graphics.Color(0xFF2E7D32)
+                            "unknown" -> androidx.compose.ui.graphics.Color(0xFFB26A00)
+                            else -> MaterialTheme.colorScheme.error
+                        })
+                    if (status == "unknown") {
+                        OutlinedButton(onClick = { s.trustSigner(sig.getString("line")) }) {
+                            Text("Trust this key")
+                        }
+                    }
+                }
                 if (s.summary.isNotEmpty()) Text(s.summary, style = MaterialTheme.typography.bodyMedium)
                 if (s.counters.isNotEmpty()) Text(s.counters, style = MaterialTheme.typography.bodySmall)
             }

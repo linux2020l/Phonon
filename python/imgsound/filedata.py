@@ -40,6 +40,12 @@ objects carry crypto.seal(wrapped) instead (first byte 0x81, not a version 1).
 The name, the flags and the size are then hidden too. A sealed picture is sent
 as a file with bit 3 (codec CODEC_FILE, layout LAYOUT_FILE like any file), so an
 eavesdropper cannot tell a picture from a text either.
+
+Signed (signing.py, Ed25519; LEGAL on amateur bands, the content stays readable):
+the wrapped bytes are put inside a signed blob (first byte 0x82, the callsign
+and the public key in the clear, the signature at the end) before sealing / cutting
+into objects. Signed and sealed: seal(sign(wrapped)). A signed picture is sent as a
+file with bit 3, like a sealed one.
 """
 
 from __future__ import annotations
@@ -51,7 +57,7 @@ import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import crypto, packets
+from . import crypto, packets, signing
 from .image_codec import LAYOUT_FILE, Layout
 
 VERSION = 1
@@ -88,6 +94,7 @@ class FileData:
     voice: bool = False  # a voice message (Ogg/Opus): offer to play it
     image: bool = False  # a picture (WebP bytes): show it (sealed pictures)
     sealed: bool = False  # it arrived encrypted (and the passphrase opened it)
+    signature: "signing.Signature | None" = None   # signed: who, and whether valid
 
     @property
     def message(self) -> str:
@@ -129,6 +136,9 @@ def unwrap(wrapped: bytes, passphrase: str | None = None) -> FileData:
         if not passphrase:
             raise crypto.NeedPassphrase("encrypted: a passphrase is needed")
         wrapped = crypto.open_sealed(wrapped, passphrase)
+    signature = None
+    if signing.is_signed(wrapped):
+        wrapped, signature = signing.verify(wrapped)
     if len(wrapped) < _PREFIX.size:
         raise ValueError("too short for a file")
     version, flags, size, crc, n = _PREFIX.unpack_from(wrapped)
@@ -142,12 +152,14 @@ def unwrap(wrapped: bytes, passphrase: str | None = None) -> FileData:
         body = d.decompress(body, size + 1)      # never more than announced (+1 to notice)
     return FileData(name, body, bool(flags & FLAG_TEXT),
                     len(body) == size and zlib.crc32(body) == crc, bool(flags & FLAG_VOICE),
-                    bool(flags & FLAG_IMAGE), sealed)
+                    bool(flags & FLAG_IMAGE), sealed, signature)
 
 
 def peek(first_object: bytes) -> tuple[str, int, bool] | None:
     """(name, size, text) from object 0 alone, before the whole file is there.
     None for a sealed file (is_sealed): its name and size are encrypted."""
+    if signing.is_signed(first_object) and len(first_object) > 2:
+        first_object = first_object[signing.inner_offset(first_object):]
     try:
         version, flags, size, _, n = _PREFIX.unpack_from(first_object)
     except struct.error:
@@ -175,12 +187,15 @@ def split(wrapped: bytes, symbol_size: int) -> list[bytes]:
 
 def encode(data: bytes, name: str, params, text: bool = False,
            check_limit: bool = True, voice: bool = False, image: bool = False,
-           passphrase: str | None = None) -> tuple[Layout, list[bytes]]:
+           passphrase: str | None = None,
+           signer: "signing.Signer | None" = None) -> tuple[Layout, list[bytes]]:
     """A file (or a text message) -> (Layout, objects) for pipeline.transmit_objects
     with codec=packets.CODEC_FILE. params: pipeline.ProtocolParams (symbol size,
     and the modem for the size limit). passphrase: seal it (crypto.py; not on
-    amateur bands)."""
+    amateur bands). signer: sign it (signing.py; fine on amateur bands)."""
     wrapped = wrap(data, name, text, voice, image)
+    if signer is not None:
+        wrapped = signing.sign(wrapped, signer)
     if passphrase:
         wrapped = crypto.seal(wrapped, passphrase)
     if check_limit:
@@ -193,15 +208,18 @@ def encode(data: bytes, name: str, params, text: bool = False,
     return Layout(LAYOUT_FILE, len(objects), 0, 1, 1), objects
 
 
-def encode_text(message: str, params, passphrase: str | None = None) -> tuple[Layout, list[bytes]]:
-    return encode(message.encode("utf-8"), TEXT_NAME, params, text=True, passphrase=passphrase)
+def encode_text(message: str, params, passphrase: str | None = None,
+                signer: "signing.Signer | None" = None) -> tuple[Layout, list[bytes]]:
+    return encode(message.encode("utf-8"), TEXT_NAME, params, text=True, passphrase=passphrase,
+                  signer=signer)
 
 
 def encode_image(webp: bytes, params, name: str = "picture.webp",
-                 passphrase: str | None = None) -> tuple[Layout, list[bytes]]:
+                 passphrase: str | None = None,
+                 signer: "signing.Signer | None" = None) -> tuple[Layout, list[bytes]]:
     """A picture (WebP bytes) as a file with FLAG_IMAGE: the way a picture is
     sent sealed (a plain picture goes as CODEC_WEBP objects, image_codec)."""
-    return encode(webp, name, params, image=True, passphrase=passphrase)
+    return encode(webp, name, params, image=True, passphrase=passphrase, signer=signer)
 
 
 def voice_name() -> str:
@@ -211,9 +229,11 @@ def voice_name() -> str:
 
 
 def encode_voice(opus: bytes, params, name: str | None = None,
-                 passphrase: str | None = None) -> tuple[Layout, list[bytes]]:
+                 passphrase: str | None = None,
+                 signer: "signing.Signer | None" = None) -> tuple[Layout, list[bytes]]:
     """A recorded voice message (Ogg/Opus bytes, voice.encode) -> (Layout, objects)."""
-    return encode(opus, name or voice_name(), params, voice=True, passphrase=passphrase)
+    return encode(opus, name or voice_name(), params, voice=True, passphrase=passphrase,
+                  signer=signer)
 
 
 def decode(layout: Layout, objects: dict, passphrase: str | None = None) -> FileData | None:

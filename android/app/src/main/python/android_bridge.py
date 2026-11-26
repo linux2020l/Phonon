@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
-from imgsound import analog, audio_io, crypto, filedata, image_codec, packets, pipeline, stream, voice
+from imgsound import analog, audio_io, crypto, filedata, signing, image_codec, packets, pipeline, stream, voice
 from imgsound.image_codec import LAYOUT_PREVIEW
 from imgsound import modem as modem_lib
 from imgsound.modem import MODEMS, get_modem
@@ -210,6 +210,47 @@ def _png(img) -> bytes:
     return buf.getvalue()
 
 
+# --- signing keys (signing.py) -------------------------------------------------------
+
+def set_home(path: str) -> None:
+    """Where the signing key and the trusted keys live: the app's private storage
+    (Kotlin passes filesDir/keys once at start)."""
+    import os
+    os.environ["IMGSOUND_HOME"] = str(path)
+
+
+def key_info() -> str:
+    """JSON {} (no key yet) or {"callsign", "fingerprint", "line"} of your key."""
+    try:
+        s = signing.Signer.load()
+    except (OSError, ValueError):
+        return "{}"
+    return json.dumps({"callsign": s.callsign, "fingerprint": signing.fingerprint(s.public_key),
+                       "line": s.line()})
+
+
+def make_key(callsign: str) -> str:
+    """Make your key pair (refuses to replace one). Returns key_info(); raises
+    ValueError for a callsign that is not A-Z 0-9 / -."""
+    if key_info() != "{}":
+        raise ValueError("there is a key already")
+    signing.Signer.new(callsign).save()
+    return key_info()
+
+
+def trust_key(line: str) -> str:
+    """Add 'CALLSIGN KEY' to the trusted keys; returns the callsign."""
+    return signing.KeyRing().trust(line)
+
+
+def _signature_json(sig) -> dict | None:
+    if sig is None:
+        return None
+    status, text = signing.describe(sig)
+    return {"status": status, "text": text, "callsign": sig.callsign,
+            "line": f"{sig.callsign} {signing.key_text(sig.public_key)}"}
+
+
 # --- transmit ------------------------------------------------------------------------
 
 def encode_picture(image_bytes, mode: str, cols: int, rows: int, max_w: int, max_h: int,
@@ -269,30 +310,34 @@ def encode_file(data, name: str, is_text: bool, modem: str, is_voice: bool = Fal
 
 
 def build(modem: str, fec: str, rs_parity: int, depth: int, repair_pct: float,
-          fm_comp: bool, passphrase: str = "") -> str:
+          fm_comp: bool, passphrase: str = "", sign: bool = False) -> str:
     """Build the signal for the encoded picture (kept here). JSON: airtime,
     description, packet map rows and the block timeline (seconds).
     passphrase: seal the content (crypto.py; NOT on amateur bands). A picture is
-    then one WebP sent as a file (filedata.encode_image)."""
+    then one WebP sent as a file (filedata.encode_image). sign: sign with your
+    key (signing.py; legal on amateur bands), also one WebP file for a picture."""
     params = pipeline.ProtocolParams(
         modem=modem, rs_parity=rs_parity if fec == "rs" else 0, interleave_depth=depth,
         # repair_pct < 0 = auto (by modem: pipeline.default_repair)
         repair_fraction=None if repair_pct < 0 else repair_pct / 100, fm_emphasis_comp=bool(fm_comp),
         fec=None if fec in ("", "auto") else fec)
-    if passphrase and analog.is_analog(modem):
-        raise ValueError("the analog modems cannot be encrypted: choose a digital modem")
+    if (passphrase or sign) and analog.is_analog(modem):
+        raise ValueError("the analog modems cannot be encrypted or signed: choose a digital modem")
+    signer = signing.Signer.load() if sign else None   # FileNotFoundError: no key yet
     if not analog.is_analog(modem) and "plain" in _tx:
         # Always from the plain content (a build without encryption after one with).
         layout, objects, codec = _tx["plain"]
-        if passphrase:
+        if passphrase or signer:
             if codec == packets.CODEC_WEBP:
                 img, size, quality, grey = _tx["img_src"]
                 _, webp = image_codec.encode_layers(img, "whole", size, quality, None, grey)
-                layout, objects = filedata.encode_image(webp[0], params, passphrase=passphrase)
+                layout, objects = filedata.encode_image(webp[0], params, passphrase=passphrase or None,
+                                                        signer=signer)
             else:
                 data, name, text, is_voice = _tx["file_src"]
                 layout, objects = filedata.encode(data, name, params, text, check_limit=False,
-                                                  voice=is_voice, passphrase=passphrase)
+                                                  voice=is_voice, passphrase=passphrase or None,
+                                                  signer=signer)
             codec = packets.CODEC_FILE
         _tx.update(layout=layout, objects=objects, codec=codec)
     if analog.is_analog(modem):
@@ -463,6 +508,7 @@ class Receiver:
         f = self.file
         return json.dumps({"complete": True, "name": f.name, "size": len(f.data), "text": f.text,
                            "voice": f.voice, "image": f.image, "sealed": f.sealed,
+                           "signature": _signature_json(f.signature),
                            "message": f.message if f.text else "", "crc_ok": f.crc_ok,
                            "saved": self.saved})
 
@@ -472,7 +518,7 @@ class Receiver:
     def picture_png(self) -> bytes:
         """The picture from the objects complete so far (empty if none)."""
         if filedata.is_file(self.layout):
-            if self.file is not None and self.file.image:    # an encrypted picture, opened
+            if self.file is not None and self.file.image:    # an encrypted / signed picture
                 # Through image_codec.decode_image: on Android that is the WebP decoder
                 # of android.graphics (Pillow there has no WebP; Image.open crashed the app).
                 try:

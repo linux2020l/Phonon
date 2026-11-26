@@ -384,6 +384,29 @@ level of military radios, not needed here). Format and code: `imgsound/crypto.py
   passphrase + Open, kept for the next transmission). App self-test: PyNaCl version and
   the time of two key derivations.
 
+### 3.10 Signatures (optional, since 2026-11-26)
+
+**Legal on amateur bands** (the content stays readable): a signature proves that the
+owner of a key sent exactly these bytes. The callsign travels in the clear, as the rules
+want; anyone can SAY a callsign, the signature makes it hard to fake (an announcement,
+coordinates, an order in an emergency net). Code and format: `imgsound/signing.py`.
+
+- Ed25519 (libsodium via PyNaCl). One key pair per station (`keys.py new CALLSIGN`),
+  kept outside the project (`%USERPROFILE%\.imgsound\signing_key`); the public key is
+  shared as 'CALLSIGN KEY' (base64) or checked by its fingerprint (16 hex digits,
+  BLAKE2b-64, short enough to read out).
+- The wrapped file is put in a signed blob (0x82, callsign, public key, content, 64-byte
+  signature over all of it): 98 bytes + the callsign. Like sealing, before the objects
+  are cut, so the rest of the protocol is unchanged; a signed picture goes as one WebP
+  file. Signed and encrypted: seal(sign(...)), the signer is then hidden too.
+- Receiver: trusted (the key is in `trusted_keys.txt` for that callsign), unknown (valid,
+  compare the fingerprint), mismatch (another key than the trusted one for this
+  callsign: someone else may be using it), invalid (changed bytes / forged).
+- Test vector `tests/test_signing.py` (Ed25519 is deterministic), checked by an
+  independent implementation (`cryptography`'s Ed25519): identical bytes.
+- Commands: `keys.py new / show / trust / list`; `encode.py ... --sign`; `decode.py`
+  prints who signed it and the status.
+
 ## 4. Bandwidth: a configurable parameter, not a constant
 
 ### 4.1 Channel types
@@ -1392,12 +1415,27 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     | HF moderate / poor, narrow-bpsk | 0 / 3 | 3 / 3 | 6 / 6 | +3 / +3 |
     | room run11, air-16qam (fast header) | 5 | 14 | 32 | +18 |
     | room run9 (2 m), room-bpsk | 0 | never (75 % at any SNR) | never | ? |
+    | room run9 (2 m), room-bpsk, after E14 | 0 | 0 | never (3 of 4 from 18 dB) | - |
 
     Not adopted: the header never fails first, and where it fails the preamble fails at
     the same SNR, so a soft-decoded header code would gain nothing. Found: in the 2 m
     room (run9 response) the robust header reads only 18 of 24 segments at ANY SNR
     (echo, not noise: a stronger code does not help; a longer symbol or guard would).
-    Open item.
+    Open item -> solved in E14 (receiver only).
+  - E14 robust header in a reverberant room (2026-11-26). Diagnosis (run9 response,
+    no noise and 20 dB, 36 segments): the preamble's correlation peak lands 9-10 ms
+    AFTER the direct path (the room's energy arrives late), and the 16 ms header symbols
+    read at that timing with 5-13 of 40 bytes wrong (RS corrects 8). Read 4-10 ms
+    earlier, the same headers have 0-1 wrong bytes, and 31-34 of 37 shifts from -15 to
+    +3 ms decode: the found timing sits at the edge of a wide good window. Fix, on the
+    receiver only (format unchanged): if the robust header fails, retry at -4, -8, -6,
+    -2, -10, +2 ms (`pipeline.HEADER_RETRY_SHIFTS_MS`); CRC-16 + RS reject a wrong try.
+    Result (E9 rerun): room9 room-bpsk headers 24/24 from 0 dB (was 18/24 at any SNR),
+    hf_moderate from 0 dB (was 3), every other scenario unchanged. Passing the shift on
+    to the OFDM data changed nothing (its own pilots find the timing). Left over in that
+    room: the DATA (room-bpsk loses ~10 % of the codewords even at 30 dB: 3 of 4 runs
+    complete at 18-30 dB) and the fast header (air modes: no shift reads it, the 0.24 s
+    OFDM header and the air data both never decode at 2 m there).
   - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
     clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
     core_hz)` (carrier classes; experimental, no modem id), `experiments/

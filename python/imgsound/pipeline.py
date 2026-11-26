@@ -333,17 +333,36 @@ def _sync_samples(sr: int, fast: bool = False) -> int:
     return int(round(sync.PREAMBLE_SECONDS * sr)) + 2 * int(GAP_S * sr) + header.n_samples(fast)
 
 
+# Robust header retries at these timing shifts (ms) when it fails at the preamble's
+# timing. In a reverberant room the preamble's correlation peak lands LATE: in the
+# 2 m room (run9) by 9-10 ms after the direct path, while the 16 ms header symbols
+# read best 4-10 ms earlier (0-1 byte errors there, 9-13 at the found timing: 6 of
+# 24 headers lost at any SNR; E9 / E14 in DESIGN). The CRC-16 and RS of the header
+# reject a wrong try, so the first one that decodes is taken.
+HEADER_RETRY_SHIFTS_MS = (-4.0, -8.0, -6.0, -2.0, -10.0, 2.0)
+
+
 def _read_header(samples, s, sr) -> tuple:
     """(header or None, timing offset) after preamble `s`. The blip said which
     header kind follows; if that one fails (or the blip was unclear), the other
     kind is tried too. A header must have come in the kind its modem uses,
-    otherwise it is taken as garbage."""
+    otherwise it is taken as garbage. The robust kind is also retried at
+    HEADER_RETRY_SHIFTS_MS; the shift is then part of the timing returned, so the
+    data after it is read with the same correction."""
     at = s.start + int(round(sync.PREAMBLE_SECONDS * sr)) + int(GAP_S * sr)
     kinds = [False, True] if s.fast_header is None else [s.fast_header, not s.fast_header]
     for fast in kinds:
         h, timing = header.demodulate(samples, at, s.freq_offset_hz, fast)
         if h is not None and uses_fast_header(h.modem) == fast:
             return h, timing
+    if True not in kinds[:1]:                      # the robust header was expected / possible
+        for ms in HEADER_RETRY_SHIFTS_MS:
+            shift = int(round(ms * 1e-3 * sr))
+            if at + shift < 0:
+                continue
+            h, timing = header.demodulate(samples, at + shift, s.freq_offset_hz, False)
+            if h is not None and not uses_fast_header(h.modem):
+                return h, timing + shift
     return None, 0.0
 
 
