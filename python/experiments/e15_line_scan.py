@@ -15,6 +15,10 @@ measured rooms (hardware runs 5, 9 = 2 m, 11); a waved hand (moving echo); a
 fast receiver AGC. PSNR against the original picture at 320x240 (both systems
 lose their own share already without noise: 4:2:0 / dropped coefficients).
 
+The candidates' code (imgsound/scan.py, imgsound/oscan.py) and the DCT analog
+were removed after E15 (the winner became imgsound/analog.py); run this script
+at commit f7fa25b:  git worktree add ../e15 f7fa25b, then from ../e15/python.
+
 Run (from python/):  & $py experiments/e15_line_scan.py      (~4 min, all cores)
 Writes out/e15/e15.csv, out/e15/e15.png (PSNR per channel) and example
 pictures out/e15/pic_*.png.

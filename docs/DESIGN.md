@@ -1485,6 +1485,38 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     room: the DATA (room-bpsk loses ~10 % of the codewords even at 30 dB: 3 of 4 runs
     complete at 18-30 dB) and the fast header (air modes: no shift reads it, the 0.24 s
     OFDM header and the air data both never decode at 2 m there).
+  - E15 analog line scan (2026-11-26). Live, both DCT analog modems (E4) turned into
+    "porridge": they spread every coefficient of the whole picture over the whole
+    band (a permutation), so a lost part of the band (headset mic above 15 kHz, a
+    room's notches, a speaker's roll-off) is noise over the WHOLE picture. Candidates
+    (`experiments/e15_line_scan.py`, code at commit f7fa25b): an FM line scan like SSTV
+    (12 FM channels at 1-15 kHz + a pilot tone that maps the time warp, row groups dealt
+    to the channels in turn) and the same line scan over the air profile's OFDM carriers
+    (12 bands of carriers; luma rows as sum / difference, a 32-pixel DCT along each row,
+    SoftCast power allocation + LLSE, all LOCAL to the row group). 320x240 colour, test
+    card + a photo, 2 seeds, 30 ppm, PSNR vs the original, dB:
+
+    | channel | DCT q100 (6.5 s) | **OFDM line scan (6.5 s)** | FM scan 1.5 ms (14.5 s) | FM scan 2.75 ms (25 s) |
+    |---|---|---|---|---|
+    | ideal 10 / 15 / 20 dB | 16.8 / 21.3 / 24.4 | 12.0 / 20.0 / 24.3 | 8.9 / 12.0 / 16.3 | 13.1 / 19.2 / 23.7 |
+    | ideal 30 / 40 dB | 29.9 / 32.9 | 29.6 / 31.1 | 24.7 / 30.2 | 30.6 / 33.4 |
+    | headset band 100-15000 Hz, 30 / 20 dB | 19.4 / 16.9 | **23.4 / 21.5** | 24.6 / 16.3 | 30.6 / 23.8 |
+    | "acoustic" (500-7000 Hz, echoes) 30 dB | 11.1 | **20.1** | 20.0 | 22.2 |
+    | room run5 / run11, 30 dB | 11.0 / 21.1 | **20.1 / 22.1** | 12.7 / 16.7 | 16.0 / 20.5 |
+    | waved hand 30 dB | 24.3 | 24.1 | 23.0 | 28.9 |
+    | fast AGC (2 ms / 0.1 s) 20 dB | 23.0 | 19.4 | 16.3 | 23.7 |
+    | room run9 (2 m) | - | - | - | - |
+
+    Result: the OFDM line scan replaced the DCT analog (ids 18-19 retired, new
+    `air-scan-analog`): same airtime, the same in plain noise from 15 dB up, 4-9 dB
+    better where the DCT analog broke. The FM scan needs 2-4x the airtime for the same
+    quality in noise (FM's bandwidth-for-noise trade with ~1 pixel per Hz and second)
+    and smears in rooms (1.5-2.75 ms pixels under 20-40 ms of reflections); FM has no
+    equalizer, OFDM's 20 ms prefix + pilots handle the echoes. narrow-analog (radio) was
+    not replaced: classic SSTV already covers the radio case. Weak spots: below ~12 dB
+    (no global compaction: 12 vs 16.8 at 10 dB), a fast AGC (no per-symbol gain
+    correction yet, as E11), PAPR 14 dB (12 left a clipping floor of ~23 dB PSNR).
+    Room run9 (2 m): the fast header never decodes there (E14), for every system.
   - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
     clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
     core_hz)` (carrier classes; experimental, no modem id), `experiments/

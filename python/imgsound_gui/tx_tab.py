@@ -445,7 +445,7 @@ class TxTab(QWidget):
         self.rs_parity.setEnabled(self.fec.currentData() == "rs" and not is_analog)
         for w in (self.fec, self.depth, self.repair):   # analog: no FEC, no packets
             w.setEnabled(not is_analog)
-        self.quality_label.setText("Detail sent, % of DCT coeffs" if is_analog else "WebP quality")
+        self.quality_label.setText("Detail sent, % per row segment" if is_analog else "WebP quality")
         takes_band = modem_mod.supports_band(self.modem.currentData() or "")
         self.band_preset.setEnabled(takes_band)
         custom = takes_band and self.band_preset.currentData() == "custom"

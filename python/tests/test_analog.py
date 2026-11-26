@@ -7,7 +7,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from imgsound import analog, channel, image_codec, pipeline, stream
+import dataclasses
+
+from imgsound import analog, channel, header, image_codec, pipeline, stream
 
 FS = 48000
 CARD = Path(__file__).parents[2] / "samples" / "test_card.png"
@@ -19,14 +21,21 @@ def _psnr(r, grey=False):
     return image_codec.psnr(ref, image_codec.decode_image(r.objects[0]))
 
 
-def test_meta_packs_into_two_frames():
-    m = analog.Meta(False, 1234, (10, 128, 250), ((200, 40, 50), (100, 3, 4), (90, 0, 255)),
-                    tuple(range(-8, 8)) * 2)
-    b = m.pack()
-    assert len(b) == 2 * analog.META_SIZE
-    assert analog.Meta.unpack(b) == m
-    g = analog.Meta(True, 7, (99, 128, 128), ((1, 2, 3),))
-    assert analog.Meta.unpack(g.pack()).params == ((1, 2, 3),) and analog.Meta.unpack(g.pack()).grey
+def test_meta_fits_one_header_sized_frame():
+    m = analog.Meta(False, 1234, 17, tuple(range(100, 118)))
+    assert len(m.pack()) <= header.PAYLOAD_SIZE - 2
+    assert analog.Meta.unpack(m.pack()) == m
+
+
+def test_row_groups_round_trip():
+    """Picture -> row groups (luma sum / difference, chroma) -> picture: only the
+    4:2:0 chroma and the rounding differ; odd sizes too."""
+    for size in ((320, 240), (101, 77)):
+        img = REF.resize(size)
+        back = analog._picture(analog._groups(img, False), *size, False)
+        assert back.size == size and image_codec.psnr(img, back) > 25   # 4:2:0 on sharp colour edges
+        g = analog._picture(analog._groups(img, True), *size, True)
+        assert image_codec.psnr(img.convert("L").convert("RGB"), g) > 45
 
 
 @pytest.mark.parametrize("modem", analog.ANALOG_MODEMS)
@@ -38,7 +47,7 @@ def test_quality_falls_gracefully_with_noise(modem):
     sig, layout, preview = analog.transmit(CARD, (320, 240), False, 50, p)
     clean = pipeline.receive(np.concatenate([np.zeros(FS // 2), sig]))
     assert clean.ok and clean.modem == modem and clean.layout == layout
-    assert image_codec.psnr(preview, image_codec.decode_image(clean.objects[0])) > 40
+    assert image_codec.psnr(preview, image_codec.decode_image(clean.objects[0])) > 28   # PAPR clipping
     got = []
     for snr in (35, 20, 10):
         y = channel.add_noise(np.concatenate([np.zeros(FS // 2), sig]), snr, FS, np.random.default_rng(1))
@@ -50,7 +59,7 @@ def test_quality_falls_gracefully_with_noise(modem):
 
 
 def test_more_detail_costs_airtime_and_gives_a_sharper_picture():
-    p = pipeline.ProtocolParams(modem="air-analog")
+    p = pipeline.ProtocolParams(modem="air-scan-analog")
     s1, _, p1 = analog.transmit(CARD, (320, 240), True, 20, p)
     s2, _, p2 = analog.transmit(CARD, (320, 240), True, 80, p)
     assert len(s2) > len(s1)
@@ -59,7 +68,7 @@ def test_more_detail_costs_airtime_and_gives_a_sharper_picture():
 
 
 def test_streaming_receiver_decodes_analog():
-    p = pipeline.ProtocolParams(modem="air-analog")
+    p = pipeline.ProtocolParams(modem="air-scan-analog")
     sig, _, _ = analog.transmit(CARD, (320, 240), True, 30, p)
     x = channel.add_noise(np.concatenate([np.zeros(FS), sig, np.zeros(FS)]), 30, FS,
                           np.random.default_rng(2))
@@ -68,13 +77,13 @@ def test_streaming_receiver_decodes_analog():
     for i in range(0, len(x), 4800):
         rx.feed(x[i: i + 4800])
     rx.flush()
-    assert len(rx.results) == 1 and rx.results[0].ok and rx.results[0].modem == "air-analog"
+    assert len(rx.results) == 1 and rx.results[0].ok and rx.results[0].modem == "air-scan-analog"
     assert _psnr(rx.results[0], grey=True) > 18
     assert "object" in events and events[-1] == "done"
 
 
 def test_cut_off_analog_body_gives_no_result_but_no_crash():
-    p = pipeline.ProtocolParams(modem="air-analog")
+    p = pipeline.ProtocolParams(modem="air-scan-analog")
     sig, _, _ = analog.transmit(CARD, (320, 240), True, 30, p)
     rx = stream.StreamReceiver()
     x = np.concatenate([np.zeros(FS), sig[: len(sig) // 2]])
@@ -82,3 +91,17 @@ def test_cut_off_analog_body_gives_no_result_but_no_crash():
         rx.feed(x[i: i + 4800])
     rx.flush()
     assert rx.results == [None]
+
+
+def test_a_lost_band_costs_lines_not_the_picture():
+    """The reason for the line scan (E15): a path that passes only up to 7 kHz
+    (a third of the carriers) still gives a picture; the lost channels' rows are
+    filled from their neighbours. The DCT analog gave ~11 dB PSNR (porridge)."""
+    p = pipeline.ProtocolParams(modem="air-scan-analog")
+    sig, _, _ = analog.transmit(CARD, (320, 240), False, 100, p)
+    model = dataclasses.replace(channel.MODELS["ideal"], band_hz=(100.0, 7000.0), filter_order=8,
+                                clock_ppm=30)
+    y = channel.simulate(np.concatenate([np.zeros(FS // 2), sig]), model, FS, 30,
+                         np.random.default_rng(3))
+    r = pipeline.receive(y)
+    assert r.ok and _psnr(r) > 17

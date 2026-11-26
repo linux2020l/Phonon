@@ -43,7 +43,7 @@ def test_modem_in_a_custom_band():
     assert modem.get_modem("narrow-qpsk@1000-2000") is m             # cached
 
 
-@pytest.mark.parametrize("name", ["fsk4@1000-2000", "narrow-analog@1000-2000",
+@pytest.mark.parametrize("name", ["fsk4@1000-2000", "air-scan-analog@1000-2000",
                                   "narrow-qpsk@1100-2000", "nope-qpsk@1000-2000"])
 def test_modems_that_take_no_such_band(name):
     with pytest.raises(ValueError):
@@ -76,7 +76,7 @@ def test_retired_modem_ids_are_rejected():
     """acoustic-* (4-6), wide-* (7-9) and wide-64qam (16) were removed: their ids
     stay taken (never reused) and a header naming one is garbage."""
     retired = [i for i, name in enumerate(header.MODEM_IDS) if name is None]
-    assert retired == [4, 5, 6, 7, 8, 9, 16]
+    assert retired == [4, 5, 6, 7, 8, 9, 16, 18, 19]   # 18-19: the DCT analog (E15)
     assert header.MODEM_IDS.index("air-16qam") == 15                # nothing moved
     for i in retired:
         assert header.decode(_raw_header(i, 0, 0)) is None

@@ -17,11 +17,13 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
 | 256QAM / 1024QAM (experimental ids) | **live over the air: 1024QAM 4K photo at 53.4 kbit/s net** | 6.1 E12 |
 | 4096QAM (experimental); LDPC decoder 2x faster (only undecoded codewords iterate) | sim: from ~48 dB, clean BER 1e-2 from the DAC limit | 6.1 E12 |
 | Near ultrasound `ultra-bpsk ... ultra-256qam` (17.4-20.4 kHz, transverter; experimental) | sim: 0.5-5.9 kbit/s net; not live yet | 3.11 |
+| Analog line scan `air-scan-analog` replaced the DCT analog (porridge live) | sim: same airtime, +4-9 dB on lost bands / rooms | 6.1 E15 |
 
 ## Studied and NOT adopted (keep the reasons)
 
 | Idea (source) | Why not | DESIGN |
 |---|---|---|
+| FM line scan like SSTV, 12 channels in parallel (author's idea) | 2-4x the airtime for the same quality, smears in rooms; the same line scan over OFDM won | E15 |
 | Faster 4-FSK for FM, 500-600 baud (review) | narrow-bpsk is faster at the same thresholds; same code loses 6-12 dB | E8 |
 | Soft-decoded header (polar) (review) | the header never fails first; where it fails, the preamble fails too | E9 |
 | Uneven QAM across the air band (Wi-Fi 8 UEQM) | same speed-for-SNR line as the uniform modes | E10 |
@@ -56,6 +58,8 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
 11. **Near ultrasound live** (DESIGN 3.11): `probe.py` phone -> laptop and back first
     (SNR in the `ultra` band), then ultra-qpsk / 16qam; is anything audible? A moving
     hand (Doppler at 19 kHz)?
+12. **Analog line scan live** (E15): laptop <-> phone, headset mic too; then a per-symbol
+    gain correction (fast AGC: 19 vs 23 dB) and live row-by-row display while receiving.
 
 ## Later: SDR (not audio)
 

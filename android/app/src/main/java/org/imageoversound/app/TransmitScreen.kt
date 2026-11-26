@@ -274,7 +274,7 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                 Dropdown("Size limit", SIZE_PRESETS.indices.map { it to sizeLabel(it) },
                     s.sizeIdx, { s.sizeIdx = it })
                 // Analog: the same slider sets how much of the picture's detail is sent.
-                LabeledSlider(if (s.modem.endsWith("-analog")) "Detail sent (% of DCT coefficients)"
+                LabeledSlider(if (s.modem.endsWith("-analog")) "Detail sent (% per row segment)"
                               else "WebP quality", s.quality, 5f..100f, { s.quality = it },
                     { "${it.toInt()}" })
                 Row(verticalAlignment = Alignment.CenterVertically) {
