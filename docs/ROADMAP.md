@@ -54,7 +54,8 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
 
 - 256QAM live (clipped to PAPR 11 dB) vs 1024QAM (unclipped); maybe drop clipping for 64/256QAM too.
 - Headroom for the dense modes (lower RMS, no cut peaks): 4096QAM's 1 % clean BER is only the DAC limit.
-- Live 4096QAM (the author's tests of 2026-11-26 night: recordings on the phone).
+- ~~Live 4096QAM~~ done: over the air no codeword (headers fine); 1024QAM (53 kbit/s) is the
+  air ceiling at that distance. 4096QAM: cable, or more level + headroom.
 - Which dense mode becomes the fast default for close acoustics (air-16qam today).
 - Cable test (USB-C / line-in): 1024QAM with LDPC 7/8 (~70 kbit/s simulated).
 
