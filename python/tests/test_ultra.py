@@ -16,23 +16,58 @@ def _spectrum_share(x, lo, hi):
     return p[(f >= lo) & (f < hi)].sum() / p.sum()
 
 
-def test_shift_up_and_down_is_a_pure_delay():
-    """Baseband -> on air -> baseband gives the signal back, DELAY samples late,
-    the same in pieces as in one go (the stream and the batch receiver agree)."""
+def _no_pilot(x):
+    """x without its 17.2 kHz pilot (and the pilot's remnant at 200 Hz after the
+    shift down): FFT bins within 60 Hz of either removed."""
+    f = np.fft.rfftfreq(len(x), 1 / FS)
+    s = np.fft.rfft(x)
+    s[(np.abs(f - ultra.PILOT_HZ) < 60) | (np.abs(f - (ultra.PILOT_HZ - ultra.SHIFT_HZ)) < 60)] = 0
+    return np.fft.irfft(s, len(x))
+
+
+def test_shift_up_and_down_gives_the_baseband_back():
+    """Baseband -> on air (+ the Doppler pilot) -> baseband gives the signal back
+    at the same time (no delay), the same in pieces as in one go (the stream and
+    the batch receiver agree)."""
     rng = np.random.default_rng(0)
     t = np.arange(FS) / FS
     x = sum(np.sin(2 * np.pi * f * t + rng.uniform(0, 6)) for f in (437.0, 1500.0, 3300.0))
     y = ultra.shift_up(x)
-    assert _spectrum_share(y, *ultra.ON_AIR_HZ) > 0.999
+    assert _spectrum_share(y, ultra.PILOT_HZ - 50, ultra.ON_AIR_HZ[1]) > 0.999
     # the mirror is gone: -50 dB (here mostly the abrupt start and end of the tones)
     assert _spectrum_share(y, 0, 16700) < 1e-5
-    assert np.isclose(np.std(y), np.std(x), rtol=0.01)
+    assert np.isclose(np.std(_no_pilot(y)), np.std(x), rtol=0.01)
     whole = ultra.to_baseband(y)
+    assert len(whole) == len(y)
     d = ultra.Downconverter()
-    pieces = np.concatenate([d.process(y[i:i + 777]) for i in range(0, len(y), 777)])
-    assert np.abs(pieces - whole).max() < 1e-12
-    D = ultra.DELAY
-    assert np.abs(whole[D + 3000: -3000] - x[3000: -3000 - D]).max() < 0.01
+    pieces = np.concatenate([d.process(y[i:i + 777]) for i in range(0, len(y), 777)] + [d.flush()])
+    assert np.abs(pieces[: len(y)] - whole).max() < 1e-9
+    # The pilot track starts with a tiny offset (its filters settling): a constant
+    # phase, which the OFDM receiver's channel estimate takes out. Fit it here too.
+    back, ref = _no_pilot(whole)[3000:-3000], x[3000:-3000]
+    assert np.abs(_fit(back, ref) - ref).max() < 0.02
+
+
+def _fit(y, ref):
+    """y with the constant complex gain (phase) that best matches ref removed."""
+    from scipy.signal import hilbert
+    ya, ra = hilbert(y), hilbert(ref)
+    g = np.vdot(ya, ra) / np.vdot(ya, ya)
+    return np.real(ya * g)
+
+
+@pytest.mark.parametrize("modem", ["ultra-bpsk", "ultra-16qam"])
+def test_a_moving_phone_loses_nothing(modem):
+    """Live: ultra-bpsk lost packets only while the phone moved. The phone moving
+    +-10 cm at 1 Hz (0.63 m/s, +-35 Hz at 19 kHz): without the Doppler pilot
+    nothing decoded from 0.31 m/s (ultra-16qam from 0.13 m/s); with it every
+    codeword."""
+    payload = np.random.default_rng(5).bytes(4000)
+    x = pipeline.transmit(payload, params=pipeline.ProtocolParams(modem=modem))
+    model = dataclasses.replace(channel.MODELS["ideal"], clock_ppm=30, moving_source=(0.10, 1.0))
+    y = channel.simulate(np.concatenate([np.zeros(4000), x]), model, FS, 25, np.random.default_rng(6))
+    r = pipeline.receive(y)
+    assert r.payload == payload and r.codewords_failed == 0
 
 
 def test_receiver_ignores_audio_below_the_band():

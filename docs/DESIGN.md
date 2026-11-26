@@ -451,10 +451,40 @@ the other band is garbage (`pipeline._read_header(..., ultra)`).
 Simulated (channel `ultrasonic`: 16.5-21 kHz, weak echoes; 6 kB, 30 ppm unless noted):
 all five decode without noise and at 25 dB; at 15 dB with 100 ppm ultra-bpsk / qpsk /
 16qam decode, 64 / 256QAM do not. Energy below 17 kHz: -46 to -49 dB of the total.
-**Not tested live yet.** First step: `probe.py` (its sweep reaches 22 kHz; the report now
-has the `ultra` band 17.4-20.4 kHz) from the phone to the laptop and back. Speaker
-nonlinearity can make faint audible products (intermodulation); the level may need to
-come down.
+**Live (2026-11-26, phone <-> laptop):** nearly inaudible; ultra-bpsk very robust, speech
+next to it costs nothing (speech has almost no energy at 17-20 kHz); packets were lost only
+while the phone MOVED; ultra-256qam passed badly (it needs ~24 dB in the simulation).
+
+**Doppler pilot (same day).** At 19 kHz a hand moving the phone at 0.1 m/s shifts the
+signal by 5.5 Hz (a fifth of the carrier spacing), and the shift keeps changing; the
+preamble's one frequency estimate per segment cannot follow. A steady tone at 17.2 kHz
+(`ultra.PILOT_HZ`, ~-11 dB of the signal power, 20 ms fades) runs through the whole
+transmission. The receiver (`ultra.Downconverter`) follows its phase: phi(t) =
+-2 pi 17200 D(t), D = the path's extra delay. Two-stage filter first (the band's lowest
+carriers are only 200 Hz above the pilot; a plain average before decimating let them alias
+in and D wandered by 5 samples on a still phone), a phase-consistency gate (no pilot: D
+holds still, a plain shift down), D smoothed over +-40 ms (a hand moves at a few Hz, the
+pilot's noise jitters D at up to 100 Hz: at 6 dB that jitter alone cost ultra-bpsk its
+picture, as the shift down turns D into a rotation 2 pi 17 kHz D). Then it undoes the warp
+in the baseband: the rotation 2 pi SHIFT D, and reading the baseband at t = s + D(s) for
+every transmitter time s (cubic interpolation, ~7x oversampled). Sync, headers and OFDM then
+see a still phone; the output has no constant delay. Simulator: `channel.moving_source`
+(`simulate.py --move AMP_CM,HZ`, windowed-sinc time warp). Success out of 3 (4 kB,
+"ultrasonic" channel, 30 ppm, the phone moving +-5 cm at 1 Hz = 0.31 m/s):
+
+| modem | still, from (dB) | moving, before | moving, with the pilot, from (dB) |
+|---|---|---|---|
+| ultra-bpsk | 4 | never | 8 |
+| ultra-qpsk | 4 (now 6) | never | 8 |
+| ultra-16qam | 13 | never | 13 |
+| ultra-64qam | 16-20 | never | 20 |
+| ultra-256qam | 24 | never | 24 |
+
+In clean conditions (25 dB) every ultra modem keeps all codewords up to +-10 cm at 1 Hz
+(0.63 m/s); before, ultra-16qam lost them from 0.13 m/s. Cost: ~1-2 dB at the lowest edge
+of ultra-qpsk (the pilot's power and its residual jitter). The air modes (no pilot) still
+break from 0.03 m/s (air-16qam) in the same simulation: a pilot for them is the next step
+if a moving phone matters there.
 
 ## 4. Bandwidth: a configurable parameter, not a constant
 

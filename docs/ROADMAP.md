@@ -55,9 +55,10 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
     legal; signing without encryption as the amateur-band alternative.
     Agreed 2026-11-26: real end-to-end encryption, right after the clean-* profiles. Plan: encrypt the whole object (WebP / file / text / voice) before the fountain code, so FEC, RxMemory and Send more stay unchanged; AEAD (ChaCha20-Poly1305 or AES-256-GCM), key from the passphrase by a memory-hard KDF (Argon2id / scrypt) with a random salt; a flag in the object so the receiver asks for the passphrase; ~44 bytes overhead. Off by default, a warning that it is illegal on amateur bands.
 
-11. **Near ultrasound live** (DESIGN 3.11): `probe.py` phone -> laptop and back first
-    (SNR in the `ultra` band), then ultra-qpsk / 16qam; is anything audible? A moving
-    hand (Doppler at 19 kHz)?
+11. **Near ultrasound live** (DESIGN 3.11): done for ultra-bpsk (nearly inaudible, robust,
+    speech next to it costs nothing; only a moving phone broke packets -> Doppler pilot,
+    simulated: no losses up to 0.63 m/s). Next: live test of the pilot; ultra-256qam
+    passed badly (needs ~24 dB); a Doppler pilot for the air modes (they break from 0.03 m/s).
 12. **Analog line scan live** (E15): laptop <-> phone, headset mic too; then a per-symbol
     gain correction (fast AGC: 19 vs 23 dB). Live display while receiving: DONE (4 strips grow at once).
 

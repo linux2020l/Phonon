@@ -41,6 +41,9 @@ def main() -> int:
     ap.add_argument("--hand", default=None, metavar="DELAY_MS,GAIN,AMP_CM,HZ",
                     help="a moving reflector (a hand waved near speaker or mic): echo at "
                          "DELAY_MS with relative GAIN, moving +-AMP_CM at HZ; e.g. 0.5,0.32,10,1")
+    ap.add_argument("--move", default=None, metavar="AMP_CM,HZ",
+                    help="the phone itself moves +-AMP_CM at HZ (Doppler of the whole signal); "
+                         "e.g. 5,1 = 0.31 m/s")
     args = ap.parse_args()
 
     model = channel.MODELS[args.channel]
@@ -49,6 +52,9 @@ def main() -> int:
     if args.hand is not None:
         d_ms, gain, amp_cm, hz = (float(v) for v in args.hand.split(","))
         model = dataclasses.replace(model, moving_echo=(d_ms / 1000, gain, amp_cm / 100, hz))
+    if args.move is not None:
+        amp_cm, hz = (float(v) for v in args.move.split(","))
+        model = dataclasses.replace(model, moving_source=(amp_cm / 100, hz))
     if args.offset is not None:
         model = dataclasses.replace(model, freq_offset_hz=args.offset)
     if args.ppm is not None:

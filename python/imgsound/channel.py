@@ -50,6 +50,9 @@ class ChannelModel:
     # add_moving_echo: (mean extra delay s, relative gain, motion amplitude m,
     # motion frequency Hz).
     moving_echo: tuple[float, float, float, float] | None = None
+    # The speaker or the mic itself MOVES (a phone in a hand): the whole signal
+    # is time-warped, see moving_source: (amplitude m, motion frequency Hz).
+    moving_source: tuple[float, float] | None = None
     # A MEASURED impulse response (probe.py / hwtest.py write one per recording),
     # applied in the "air" stage. compare=False: numpy arrays do not support ==.
     impulse_response: np.ndarray | None = field(default=None, compare=False, repr=False)
@@ -181,6 +184,33 @@ def add_moving_echo(x: np.ndarray, delay_s: float, gain: float, amplitude_m: flo
     delay = delay_s + 2 * amplitude_m * np.sin(2 * np.pi * motion_hz * t) / SPEED_OF_SOUND
     echo = np.interp(t - delay, t, x, left=0.0, right=0.0)
     return x + gain * echo
+
+
+def moving_source(x: np.ndarray, amplitude_m: float, motion_hz: float, fs: int) -> np.ndarray:
+    """The whole path gets longer and shorter: the phone moves back and forth by
+    +-amplitude_m at motion_hz (a hand holding it). y(t) = x(t - d(t) / c),
+    d(t) = amplitude_m * sin(2 pi motion_hz t): every frequency shifts by
+    f * v / c (acoustic Doppler) and the timing wobbles. Peak speed
+    v = 2 pi motion_hz amplitude_m: 5 cm at 1 Hz = 0.31 m/s, 18 Hz at 20 kHz.
+
+    Windowed-sinc interpolation (32 taps, Kaiser): exact enough at 20 kHz,
+    where the linear interpolation of add_moving_echo would itself be the
+    error (-25 dB at 19 kHz)."""
+    t = np.arange(len(x))
+    pos = t - amplitude_m * np.sin(2 * np.pi * motion_hz * t / fs) / SPEED_OF_SOUND * fs
+    half = 16
+    taps = np.arange(-half + 1, half + 1)
+    win = np.kaiser(2 * half, 8.0)
+    xp = np.concatenate([np.zeros(half), x, np.zeros(half)])
+    y = np.empty(len(x))
+    for a in range(0, len(x), 1 << 15):
+        pk = pos[a: a + (1 << 15)]
+        i0 = np.floor(pk).astype(int)
+        frac = pk - i0
+        idx = i0[:, None] + taps[None, :] + half
+        w = np.sinc(taps[None, :] - frac[:, None]) * win[None, :]
+        y[a: a + len(pk)] = np.sum(xp[np.clip(idx, 0, len(xp) - 1)] * w, axis=1)
+    return y
 
 
 # Band over which the path's power gain is averaged: the band every compared
@@ -436,6 +466,8 @@ def simulate(
         y = sps.fftconvolve(y, model.impulse_response)[: len(y)]
     if model.moving_echo:
         y = add_moving_echo(y, *model.moving_echo, fs)
+    if model.moving_source:
+        y = moving_source(y, *model.moving_source, fs)
     # Fading: the SNR is the MEAN SNR (as in every HF modem test), so the signal
     # power is taken before the fades; measured after them, a transmission that
     # happens to fall into a fade would get its noise lowered with it.
