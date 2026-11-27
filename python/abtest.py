@@ -27,6 +27,13 @@ Plans (PLANS):
           scan (the test card), each with ~8 s of data at its default settings: the
           per-modem check before the protocol is frozen. Results with the measured net
           speed; analog: PSNR against the sender's preview.
+  "fast"  real pictures (`make fast --photo PHOTO`): air-16qam ... 1024QAM and lo64 a
+          FullHD photo, air-4096qam 4K, the line-scan analog and the DeepJSCC analog
+          (E27, experiments/e27_deepjscc/live.py, needs the ML venv) 720p; 3 rounds.
+  "slow"  the other modems with the test card, 640x480 twice; the slowest (fsk4 ...
+          ultra-qpsk) 320x240 once.
+  "tx1024" air-1024qam's transmitter of 11-26 (TX-1) vs today's with and without the
+          7 kHz pilot, 8 rounds (0 / -3 dB); each decoded by its own receiver(s).
 `check` cuts the recording by the plan's own timing (found by correlating the sound
 envelopes once), so a transmission whose preamble was lost, an ultrasonic one or an
 analog one is still found and judged on its own.
@@ -110,22 +117,182 @@ def _all_plan():
     return plan
 
 
-PLANS = {"clip": _clip_plan, "depth": _depth_plan, "all": _all_plan, "lo64": _lo64_plan}
+# "fast" / "slow": real pictures, each modem with a picture of its class (the author's
+# choice, 2026-11-27). The photo is the author's own (`make --photo`), scaled once into
+# out/abtest/pics_src/ (never into the repo); the slow modems send the test card.
+PICS = OUT / "pics_src"
+PIC_SIZES = {"4k": (3840, 2160), "fhd": (1920, 1080), "720p": (1280, 720)}
+CARD_SMALL, CARD_FULL = (320, 240), (640, 480)
+NEURAL = "deepjscc"     # E27's model over real sound (experiments/e27_deepjscc/live.py, ML venv)
+_FAST = ["air-16qam", "air-64qam", "air-256qam", "air-1024qam", "air-1024qam-lo64"]
+_MEDIUM = ["air-qpsk", "air-bpsk", "room-16qam", "room-qpsk", "narrow-16qam",
+           "ultra-16qam", "ultra-64qam", "ultra-256qam"]
+_SLOW = ["fsk4", "narrow-bpsk", "ultra-bpsk", "room-bpsk", "narrow-qpsk", "ultra-qpsk"]
+
+
+def _pic(name: str, size, label: str, run: int, path: Path | None = None) -> tuple:
+    return (f"{name} {label}", f"run {run}", name,
+            {"picture": str(path or PICS / f"{label}.png"), "size": size})
+
+
+def _fast_plan():
+    """The fast digital modems (FullHD photo; 4096QAM 4K), the line-scan analog and the
+    DeepJSCC analog (720p): 3 rounds (the line scan 2: it is 65 s)."""
+    plan = []
+    for run in (1, 2, 3):
+        plan += [_pic(n, PIC_SIZES["fhd"], "fhd", run) for n in _FAST]
+        plan.append(_pic("air-4096qam", PIC_SIZES["4k"], "4k", run))
+        if run <= 2:
+            plan.append(("air-scan-analog 720p", f"run {run}", "air-scan-analog",
+                         {"analog": True, "picture": str(PICS / "720p.png"), "size": PIC_SIZES["720p"]}))
+        plan.append((f"{NEURAL} 720p", f"run {run}", NEURAL,
+                     {"neural": True, "picture": str(PICS / "720p.png")}))
+    return plan
+
+
+def _slow_plan():
+    """The other modems with the test card: 640x480 twice; the slowest (up to ultra-qpsk)
+    320x240 once."""
+    plan = []
+    for run in (1, 2):
+        plan += [_pic(n, CARD_FULL, "card", run, TEST_CARD) for n in _MEDIUM]
+    plan += [_pic(n, CARD_SMALL, "card320", 1, TEST_CARD) for n in _SLOW]
+    return plan
+
+
+OLD_TX = "checkpoint-1024qam-live"     # TX-1: the first live 1024QAM (header v6, no pilot)
+RX8 = "826be92"                        # RX-8: the receiver before the echo canceller
+
+
+def _tx1024_plan():
+    """Why does air-1024qam pass worse than on 11-26 (the author, 2026-11-27)? The sent
+    audio then (TX-1) against today's (TX-4: 7 kHz pilot + notch, header v7) and today's
+    without the pilot, A B C in turn, 4 rounds at the normal level and 4 at -3 dB. Each
+    is decoded by its own receiver: TX-1 by TX-1's (header v6), today's by RX-9 and RX-8
+    (with and without the echo canceller). Repeat the plan often: the results add up."""
+    plan = []
+    for g in (0, 0, 0, 0, -3, -3, -3, -3):
+        row = f"{g:+d} dB"
+        plan.append((row, "TX-1 (11-26)", "air-1024qam",
+                     {"bytes": 30000, "gain_db": g, "rev": OLD_TX, "rx": [OLD_TX]}))
+        plan.append((row, "TX-4 pilot", "air-1024qam",
+                     {"bytes": 30000, "gain_db": g, "rx": [None, RX8]}))
+        plan.append((row, "TX-4 no pilot", "air-1024qam",
+                     {"bytes": 30000, "gain_db": g, "no_pilot": True, "rx": [None, RX8]}))
+    return plan
+
+
+PLANS = {"clip": _clip_plan, "depth": _depth_plan, "all": _all_plan, "lo64": _lo64_plan,
+         "fast": _fast_plan, "slow": _slow_plan, "tx1024": _tx1024_plan}
+
+
+def _rev_python(rev: str, code: str, *args: str) -> str:
+    """Run `code` with another revision's imgsound package first on sys.path (extracted
+    once by live_regress); returns its stdout."""
+    import subprocess
+    import live_regress as lr
+    pkg, _ = lr._checkout(rev)
+    here = str(Path(__file__).resolve().parent)
+    pre = f"import sys; sys.path.insert(0, {pkg!r}); sys.path.insert(1, {here!r})\n"
+    p = subprocess.run([sys.executable, "-c", pre + code, *args], capture_output=True, text=True)
+    if p.returncode:
+        raise RuntimeError(p.stderr.strip()[-400:])
+    return p.stdout
+
+
+_OLD_TX_CODE = """
+import numpy as np
+from imgsound import pipeline
+payload = np.random.default_rng(int(sys.argv[2])).bytes(int(sys.argv[3]))
+x = pipeline.transmit(payload, params=pipeline.ProtocolParams(modem=sys.argv[4]))
+np.save(sys.argv[1], x)
+"""
+
+_REV_RX_CODE = """
+import json, numpy as np
+import live_regress as lr
+print(json.dumps(lr._decode(np.load(sys.argv[1]))))
+"""
+
+
+def _decode_rev(piece: np.ndarray, rev: str, folder: Path) -> dict:
+    tmp = folder / f"_piece_{rev}.npy"
+    np.save(tmp, piece)
+    try:
+        return json.loads(_rev_python(rev, _REV_RX_CODE, str(tmp)).strip().splitlines()[-1])
+    except (RuntimeError, ValueError, IndexError) as e:
+        return dict(ok=False, error=str(e)[-90:], first_fail=None)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _ml_python() -> str:
+    import os
+    return str(Path(os.environ["USERPROFILE"]) / ".venvs" / "imgsound-ml" / "Scripts" / "python.exe")
+
+
+LIVE_NEURAL = Path(__file__).resolve().parent / "experiments" / "e27_deepjscc" / "live.py"
+
+
+def make_pictures(photo: Path) -> None:
+    """The author's photo scaled to 4K / FullHD / 720p (16:9 crop of the middle)."""
+    from PIL import Image, ImageOps
+    PICS.mkdir(parents=True, exist_ok=True)
+    im = ImageOps.exif_transpose(Image.open(photo)).convert("RGB")
+    w, h = im.size
+    if w * 9 > h * 16:                         # wider than 16:9: cut the sides
+        nw = h * 16 // 9
+        im = im.crop(((w - nw) // 2, 0, (w - nw) // 2 + nw, h))
+    else:                                      # taller: cut top and bottom
+        nh = w * 9 // 16
+        im = im.crop((0, (h - nh) // 2, w, (h - nh) // 2 + nh))
+    for label, size in PIC_SIZES.items():
+        im.resize(size, Image.Resampling.LANCZOS).save(PICS / f"{label}.png")
+        print(f"  {label}: {size[0]}x{size[1]} -> {PICS / (label + '.png')}")
 
 
 def _transmit(name: str, settings: dict, folder: Path | None = None) -> np.ndarray:
+    if settings.get("neural"):
+        import subprocess
+        out = folder / f"{NEURAL}_tx.wav"
+        if not out.exists():
+            subprocess.run([_ml_python(), str(LIVE_NEURAL), "tx", settings["picture"], str(out)],
+                           check=True)
+        x, _ = audio_io.load_recording(out)
+        return x
     if settings.get("analog"):
         from imgsound import analog
-        x, _, preview = analog.transmit(TEST_CARD, params=pipeline.ProtocolParams(modem=name))
+        x, _, preview = analog.transmit(settings.get("picture", TEST_CARD),
+                                        max_size=settings.get("size", (320, 240)),
+                                        params=pipeline.ProtocolParams(modem=name))
         if folder is not None:                  # what the receiver is compared with
             preview.save(folder / f"{name}_preview.png")
         return x
+    if "picture" in settings:                   # a real picture (WebP, default quality)
+        from imgsound import image_codec
+        layout, objects = image_codec.encode_layers(Path(settings["picture"]), "whole",
+                                                    settings["size"])
+        settings["bytes"] = len(objects[0])
+        return pipeline.transmit_objects(objects, layout, params=pipeline.ProtocolParams(modem=name))
     return _transmit_at(name, settings) * 10 ** (settings.get("gain_db", 0.0) / 20)
 
 
 def _transmit_at(name: str, settings: dict) -> np.ndarray:
-    payload = np.random.default_rng(SEED).bytes(settings["bytes"] if "bytes" in settings else _BYTES[name])
+    nbytes = settings["bytes"] if "bytes" in settings else _BYTES[name]
+    if "rev" in settings:                       # another revision's transmitter, as it was
+        tmp = OUT / f"_tx_{settings['rev']}_{name}_{nbytes}.npy"
+        if not tmp.exists():
+            _rev_python(settings["rev"], _OLD_TX_CODE, str(tmp), str(SEED), str(nbytes), name)
+        return np.load(tmp)
+    payload = np.random.default_rng(SEED).bytes(nbytes)
     params = pipeline.ProtocolParams(modem=name, interleave_depth=settings.get("depth"))
+    if settings.get("no_pilot"):                # today's transmitter without the 7 kHz pilot
+        keep = pipeline.air_pilot
+        pipeline.air_pilot = lambda modem, n: np.zeros(n)
+        try:
+            return pipeline.transmit(payload, params=params)
+        finally:
+            pipeline.air_pilot = keep
     if "papr" not in settings:
         return pipeline.transmit(payload, params=params)
     # The PAPR target is transmitter policy (PROTOCOL 6.3): change the default for this
@@ -150,7 +317,8 @@ def make(plan_name: str) -> Path:
         x = _transmit(name, settings, folder)
         assert np.max(np.abs(x)) <= 1.0
         items.append(dict(row=row, variant=variant, modem=name, at_s=round(t, 3),
-                          seconds=round(len(x) / SR, 3), bytes=settings.get("bytes")))
+                          seconds=round(len(x) / SR, 3), bytes=settings.get("bytes"))
+                     | ({"rx": settings["rx"]} if "rx" in settings else {}))
         print(f"{t:6.1f} s  {row:20} {variant:16} ({len(x) / SR:.1f} s)")
         parts += [x, gap]
         t += len(x) / SR + GAP_S
@@ -245,6 +413,18 @@ def check(plan_name: str, rec_path: Path) -> None:
             print(f"  {it['row']:20} {it['variant']:16} not in the recording")
             continue
         piece = x[a:b]
+        if it["modem"] == NEURAL:
+            r = _neural_check(piece, folder, it)
+            print(f"{it['at_s'] + off:6.1f} s  {it['row']:20} {it['variant']:16} {r['note']}", flush=True)
+            rows.append((it["row"], it["variant"], r))
+            continue
+        if it.get("rx"):                        # each receiver named in the plan (None = this one)
+            for rev in it["rx"]:
+                r = lr._decode(piece) if rev is None else _decode_rev(piece, rev, folder)
+                v = f"{it['variant']} / RX {'now' if rev is None else ('TX-1' if rev == OLD_TX else 'RX-8' if rev == RX8 else rev)}"
+                print(f"{it['at_s'] + off:6.1f} s  {it['row']:8} {v:32} {lr._fmt(r)}", flush=True)
+                rows.append((it["row"], v, r))
+            continue
         r = lr._decode(piece)
         extra = ""
         if r.get("ok") is not None and it.get("bytes") and r["ok"]:
@@ -274,6 +454,25 @@ def check(plan_name: str, rec_path: Path) -> None:
         print(f"  {row:20} " + "  |  ".join(cells))
 
 
+def _neural_check(piece: np.ndarray, folder: Path, it: dict) -> dict:
+    """DeepJSCC: the piece through the E27 receiver in the ML venv (PSNR vs the original)."""
+    import subprocess
+    tag = f"{it['row']}_{it['variant']}_{it['at_s']:.0f}".replace(" ", "_")
+    rec, png = folder / f"rx_{tag}.wav", folder / f"rx_{tag}.png"
+    audio_io.write_wav(rec, piece, SR)
+    ref = PICS / "720p.png"
+    p = subprocess.run([_ml_python(), str(LIVE_NEURAL), "rx", str(rec), str(png), "--ref", str(ref)],
+                       capture_output=True, text=True)
+    try:
+        r = json.loads(p.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        r = dict(ok=False, error=(p.stderr.strip().splitlines() or ["?"])[-1][:90])
+    rec.unlink(missing_ok=True)
+    note = (f"OK  PSNR {r['psnr']:.1f} dB, value SNR {r['snr_db']:.1f} dB, clock {r['clock_ppm']:+.0f} ppm"
+            f" -> {png.name}" if r.get("ok") else f"FAILED: {r.get('error')}")
+    return dict(ok=bool(r.get("ok")), total=0, lost=0, first_fail=None, snr_med=None, note=note)
+
+
 def _analog_check(piece: np.ndarray, preview: Path) -> dict:
     """An analog picture: PSNR against the sender's preview, the training SNR."""
     try:
@@ -294,7 +493,10 @@ def main() -> None:
     for c in ("make", "play", "loop"):
         a = sub.add_parser(c)
         a.add_argument("plan", choices=sorted(PLANS))
-        if c != "make":
+        if c == "make":
+            a.add_argument("--photo", type=Path, default=None,
+                           help="fast plan: a photo of yours, scaled to 4K / FullHD / 720p once")
+        else:
             a.add_argument("--device", default=None, help="sounddevice id or name")
             a.add_argument("--gain-db", type=float, default=0.0,
                            help="shift the whole file (<= 0 for the louder plans)")
@@ -310,6 +512,10 @@ def main() -> None:
             print(f"{k}: {len(items)} transmissions; variants "
                   + ", ".join(dict.fromkeys(v for _, v, _, _ in items)))
     elif args.cmd == "make":
+        if args.photo:
+            make_pictures(args.photo)
+        if args.plan == "fast" and not (PICS / "720p.png").exists():
+            raise SystemExit("the fast plan needs pictures: make fast --photo YOUR_PHOTO.jpg")
         make(args.plan)
     elif args.cmd == "play":
         play(args.plan, args.device, args.gain_db)
