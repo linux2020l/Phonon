@@ -98,6 +98,8 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py hwtest.py make                                         # hardware test file (2.1 min, left speaker only)
 & $py hwtest.py check ../out/hwtest/rec_1m.m4a                     # analyze a recording of it
 & $py hwtest.py watch FOLDER                                  # check every new recording in FOLDER -> out/hwtest/runN/
+& $py live_regress.py run ../out/regress/NAME.json           # replay every live recording, per transmission (~6 min)
+& $py live_regress.py compare ../out/regress/A.json ../out/regress/B.json   # what a receiver change did on real sound
 & $py probe.py make ../out/hwtest/probe.wav                         # channel probe signal (12.8 s)
 & $py probe.py analyze ../out/hwtest/rec_probe.m4a                 # analyze a real recording of it
 & $py simulate.py IN.wav OUT.wav --channel ideal --ir ../out/hwtest/REC_ir.wav --snr 30  # measured path
@@ -127,6 +129,8 @@ Live listening saves everything heard ("Save audio", on by default; `audio_io.Wa
 the GUI to `out/live/live_*.wav`, the Android app to its external files dir, fetched with
 `adb pull /sdcard/Android/data/org.imageoversound.app/files/recordings ../out/live/phone`.
 A failure seen live is then replayed on the PC (`decode.py` or the GUI's "Open recording").
+Before and after a receiver change, `live_regress.py` replays all of them (each transmission of
+a recording on its own) and `compare` lists what changed; recordings older than header v7 are skipped.
 `compare.py` needs `pip install sstv` (SSTV test tool only).
 
 Android app (`android/`): Kotlin + Jetpack Compose UI, the protocol is the Python package

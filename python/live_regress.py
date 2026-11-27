@@ -1,0 +1,166 @@
+"""Replay the saved live recordings with the current receiver: a regression check on real
+sound (speaker -> room -> microphone), next to the simulator's tests.
+
+Every recording is cut into its transmissions (a header with first_block 0 starts one) and
+each transmission is decoded on its own, so a recording with eight test transmissions gives
+eight results. Per transmission: complete or not, codewords lost (after the second pass),
+codewords failed in the first pass (a finer measure: the second pass hides small changes),
+and the block SNR (DemodResult.snr_db, median and minimum over the blocks).
+
+    python live_regress.py run ../out/regress/NAME.json [GLOB ...]   # ~5-15 min, all cores
+    python live_regress.py compare ../out/regress/A.json ../out/regress/B.json
+
+GLOBs are relative to the project root; the default is DEFAULT_GLOBS (every recording
+under out/live/, not the transmitted test files). The recordings stay in out/ (never in
+git); the JSON says which commit made it.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+# Recordings only: ab.wav, old_new.wav, levels.wav and voice_tx.wav in out/live are the
+# files that were PLAYED, probe recordings have no transmission in them.
+DEFAULT_GLOBS = ["out/live/live_*.wav", "out/live/phone/*live_*.wav",
+                 "out/live/morning/rec*.wav", "out/live/ab_pilot/rec*.wav",
+                 "out/live/ab_pilot/*_rec.wav"]
+SKIP = ("probe", "_ir.wav")
+SR = 48000
+LEAD_S = 0.5            # audio kept before a transmission's first preamble
+
+
+def _starts(x) -> list[int]:
+    """Sample positions where a transmission begins (its first segment's preamble)."""
+    from imgsound import pipeline, sync
+    out = []
+    for s in sync.find_all_preambles(x, SR):
+        h, _ = pipeline._read_header(x, s, SR)
+        if h is not None and not h.postamble and h.first_block == 0:
+            out.append(s.start)
+    return out
+
+
+def _decode(x) -> dict:
+    """One transmission: what the receiver made of it."""
+    import numpy as np
+    from imgsound import pipeline
+    blocks = []
+
+    def events(kind, **d):
+        if kind == "block":
+            blocks.append(d)
+    t0 = time.perf_counter()
+    try:
+        r = pipeline.receive(x, events=events)
+        res = dict(ok=bool(r.ok), modem=r.modem, fec=r.fec, depth=r.interleave_depth,
+                   total=r.codewords_total, lost=r.codewords_failed,
+                   objects=f"{sum(v is not None for v in r.objects.values())}/{len(r.objects)}")
+    except pipeline.ReceiveError as e:
+        res = dict(ok=False, error=str(e)[:90])
+    res["first_fail"] = sum(b["n"] - b["ok"] for b in blocks)
+    snr = [b["snr_db"] for b in blocks if b.get("snr_db") is not None]
+    res["snr_med"] = round(float(np.median(snr)), 1) if snr else None
+    res["snr_min"] = round(float(np.min(snr)), 1) if snr else None
+    res["seconds"] = round(time.perf_counter() - t0, 1)
+    return res
+
+
+def one_file(path: str) -> list[tuple[str, dict]]:
+    sys.path.insert(0, str(ROOT / "python"))
+    from imgsound import audio_io
+    x, _ = audio_io.load_recording(path)
+    name = Path(path).relative_to(ROOT / "out" / "live").as_posix()
+    starts = _starts(x)
+    if len(starts) <= 1:              # one transmission (or none found by its start)
+        return [(name, dict(at_s=round(starts[0] / SR, 1) if starts else None) | _decode(x))]
+    out = []
+    lead = int(LEAD_S * SR)
+    for i, s in enumerate(starts):
+        end = starts[i + 1] - lead if i + 1 < len(starts) else len(x)
+        out.append((f"{name}#{i}", dict(at_s=round(s / SR, 1)) | _decode(x[max(0, s - lead):end])))
+    return out
+
+
+def run(out: Path, globs: list[str]) -> None:
+    files = sorted({str(f) for g in globs for f in ROOT.glob(g)
+                    if not any(k in f.name for k in SKIP)})
+    print(f"{len(files)} recordings, {os.cpu_count()} cores")
+    t0 = time.time()
+    res = {}
+    with ProcessPoolExecutor(max(1, (os.cpu_count() or 2) - 1)) as ex:
+        for i, items in enumerate(ex.map(one_file, files), 1):
+            for k, v in items:
+                res[k] = v
+                print(f"[{i}/{len(files)} {time.time() - t0:5.0f} s] {k:44} {_fmt(v)}", flush=True)
+    commit = subprocess.run(["git", "describe", "--always", "--dirty"], cwd=ROOT,
+                            capture_output=True, text=True).stdout.strip()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(dict(commit=commit, results=res), indent=1))
+    print(_totals(res), f"\n-> {out} ({commit}, {time.time() - t0:.0f} s)")
+
+
+def _fmt(d: dict) -> str:
+    if "error" in d:
+        return f"ERR {d['error'][:34]:34} 1st {d['first_fail']:<4}"
+    snr = f"{d['snr_med']:5.1f}" if d["snr_med"] is not None else "    -"
+    return (f"{'OK ' if d['ok'] else 'no '}{(d['modem'] or '')[:12]:12} lost {d['lost']:4}/"
+            f"{d['total']:<4} 1st {d['first_fail']:<4} SNR {snr}")
+
+
+def _unreadable(d: dict) -> bool:
+    """No header could be read: in this corpus, recordings made before header v7
+    (2026-11-26), which no current receiver reads. Left out of the totals."""
+    return "but no header" in d.get("error", "")
+
+
+def _totals(res: dict) -> str:
+    use = [d for d in res.values() if not _unreadable(d)]
+    ok = sum(d["ok"] for d in use)
+    # a transmission without one valid packet: all its codewords lost
+    lost = sum(d["lost"] if "lost" in d else d["first_fail"] for d in use)
+    first = sum(d["first_fail"] for d in use)
+    return (f"{ok}/{len(use)} complete, {lost} codewords lost, {first} first-pass failures"
+            f" ({len(res) - len(use)} with no readable header: older formats, not counted)")
+
+
+def compare(a_path: Path, b_path: Path) -> None:
+    a, b = (json.loads(p.read_text()) for p in (a_path, b_path))
+    print(f"A = {a['commit']}   B = {b['commit']}")
+    ra, rb = a["results"], b["results"]
+    key = lambda d: (d["ok"], d.get("lost"), d["first_fail"])
+    changed = 0
+    for k in sorted(set(ra) | set(rb)):
+        x, y = ra.get(k), rb.get(k)
+        if x is None or y is None or key(x) != key(y):
+            changed += 1
+            print(f"{k:44} | {_fmt(x) if x else '-':62} | {_fmt(y) if y else '-'}")
+    print(f"{changed} transmissions differ")
+    print("A:", _totals(ra))
+    print("B:", _totals(rb))
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("out", type=Path)
+    r.add_argument("globs", nargs="*", default=DEFAULT_GLOBS)
+    c = sub.add_parser("compare")
+    c.add_argument("a", type=Path)
+    c.add_argument("b", type=Path)
+    args = ap.parse_args()
+    if args.cmd == "run":
+        run(args.out, args.globs)
+    else:
+        compare(args.a, args.b)
+
+
+if __name__ == "__main__":
+    main()

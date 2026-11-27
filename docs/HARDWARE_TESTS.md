@@ -13,6 +13,12 @@ not transmit over the air; read DESIGN.md section 8 before any on-air test.
 - Both write `REC_ir.wav`, the measured impulse response (300 ms). `simulate.py --ir` and
   `sweep.py --ir` replay that real path in the simulator (`channel.measured_model`), so a
   protocol change can be checked against a real path without recording again.
+- `live_regress.py run OUT.json` / `compare A.json B.json`: every saved live recording
+  (out/live/), cut into its transmissions, decoded with the current receiver: complete or
+  not, codewords lost, first-pass failures, block SNR. Run before and after a receiver
+  change: the regression check on real sound. Recordings older than header v7 (2026-11-26)
+  have no readable header and are not counted. Baseline 71d10bd: 10 / 34 transmissions
+  complete (most of the rest are the both-speakers and pilot A/B files of 2026-11-26).
 - `decode.py` and `probe.py analyze` read WAV or compressed recordings (M4A from a
   phone voice recorder, MP3, ...) at any sample rate (PyAV, resampled to 48 kHz).
 
