@@ -18,7 +18,7 @@ walkie-talkies and radios when there is no internet.
   - [docs/DECISIONS.md](docs/DECISIONS.md): one record per decision: why, what was rejected,
     the cost, the evidence. Read the record before changing what it covers.
   - [docs/CORE.md](docs/CORE.md): plan of the native core (C/C++ or Rust).
-  - [docs/DESIGN.md](docs/DESIGN.md): the research log with all measurements (E1-E23).
+  - [docs/DESIGN.md](docs/DESIGN.md): the research log with all measurements (E1-E24).
   - [docs/ROADMAP.md](docs/ROADMAP.md): done / next / rejected, short.
   - [docs/VERSIONS.md](docs/VERSIONS.md): protocol (header) vs transmitter (TX-n) vs receiver
     (RX-n) versions, `imgsound/versions.py`, and the `checkpoint-*` tags of setups that worked

@@ -78,27 +78,48 @@ def rate_name(k: int = K) -> str:
     return f"LDPC({N},{k})"
 
 
+def _fmix32_np(h: np.ndarray) -> np.ndarray:
+    """fountain.fmix32 on an array (inputs < 2^32; uint64 keeps the products exact)."""
+    h = h.astype(np.uint64)
+    h ^= h >> np.uint64(16)
+    h = (h * np.uint64(0x85EBCA6B)) & np.uint64(0xFFFFFFFF)
+    h ^= h >> np.uint64(13)
+    h = (h * np.uint64(0xC2B2AE35)) & np.uint64(0xFFFFFFFF)
+    h ^= h >> np.uint64(16)
+    return h
+
+
 @lru_cache(maxsize=None)
 def parity_check_edges(k: int = K) -> tuple[np.ndarray, np.ndarray]:
-    """(check index, variable index) of every 1 in H, built as described above."""
+    """(check index, variable index) of every 1 in H, built as described above.
+
+    The same steps as the plain loop over the checks (PROTOCOL 7.2; test_spec rebuilds
+    it that way), with the checks of one step as numpy arrays: the phone spent seconds
+    here at its first reception (2026-11-27: 2.5 s on the PC per code). Ties: argmin
+    takes the first of equal keys, as min() over ascending c does."""
     m = N - k
-    check_deg = np.zeros(m, dtype=int)
+    check_deg = np.zeros(m, dtype=np.int64)
     check_vars: list[set[int]] = [set() for _ in range(m)]
     var_checks: list[list[int]] = []
+    all_c = np.arange(m, dtype=np.uint64)
     for v in range(N):
         chosen: list[int] = []
         for e in range(COL_WEIGHT):
             # checks that already share a bit with v's chosen checks -> 4-cycle
-            near = set()
+            allowed = np.ones(m, dtype=bool)
+            allowed[chosen] = False
+            free = allowed.copy()
             for c in chosen:
                 for u in check_vars[c]:
-                    near.update(var_checks[u])
-            candidates = [c for c in range(m) if c not in chosen and c not in near]
-            if not candidates:
-                candidates = [c for c in range(m) if c not in chosen]
-            low = min(check_deg[c] for c in candidates)
-            best = min((c for c in candidates if check_deg[c] == low),
-                       key=lambda c: fmix32((v << 16) | (c << 2) | e))
+                    allowed[var_checks[u]] = False
+            cand = np.flatnonzero(allowed)
+            if not len(cand):
+                cand = np.flatnonzero(free)
+            low = check_deg[cand].min()
+            ties = cand[check_deg[cand] == low]
+            keys = _fmix32_np((np.uint64(v) << np.uint64(16)) | (all_c[ties] << np.uint64(2))
+                              | np.uint64(e))
+            best = int(ties[np.argmin(keys)])
             chosen.append(best)
             check_deg[best] += 1
         for c in chosen:
@@ -179,7 +200,6 @@ def decode(llr: np.ndarray, k: int = K) -> tuple[bytes | None, int]:
     chk, var, starts, to_var = _decoder_tables(k)
     info = _encoder(k)[0]
     b = l_ch.shape[0]
-    r = np.zeros((b, len(chk)))            # check -> variable messages, per edge
     total = l_ch.copy()
     done = np.zeros(b, dtype=bool)
     iters = np.zeros(b, dtype=int)
@@ -188,38 +208,43 @@ def decode(llr: np.ndarray, k: int = K) -> tuple[bytes | None, int]:
     # 66 of 70 s of a 1024QAM 4K reception). Each codeword's iterations are independent
     # of the others', so the results are the same.
     # A codeword whose hard decisions already satisfy every check needs no iteration
-    # (most of them on a good channel): iterations = 0.
-    hard0 = (l_ch < 0).astype(np.int64)
-    clean = ~(np.add.reduceat(hard0[:, var], starts, axis=1) % 2).any(axis=1)
+    # (most of them on a good channel): iterations = 0. Parities as XOR of uint8.
+    hard0 = (l_ch < 0).view(np.uint8)
+    clean = ~np.bitwise_xor.reduceat(hard0[:, var], starts, axis=1).any(axis=1)
     done[clean] = True
     act = np.flatnonzero(~clean)
+    # The working arrays hold only the active codewords and shrink as codewords finish
+    # (picking and writing back rows of the full arrays every iteration cost ~30 %;
+    # 2026-11-27, same results bit for bit).
+    lw = l_ch[act]                          # channel LLRs
+    tw = lw.copy()                          # current total per variable
+    rw = np.zeros((len(act), len(chk)))     # check -> variable messages, per edge
     for it in range(1, MAX_ITERATIONS + 1):
         if not len(act):
             break
-        q = total[act][:, var] - r[act]    # variable -> check (extrinsic)
+        q = tw[:, var] - rw                 # variable -> check (extrinsic)
         mag = np.abs(q)
-        neg = (q < 0).astype(np.int64)
+        neg = (q < 0).view(np.uint8)
         # Per check: parity of negatives, smallest and second smallest |q|.
-        sign_par = np.add.reduceat(neg, starts, axis=1) % 2
+        sign_par = np.bitwise_xor.reduceat(neg, starts, axis=1)
         min1 = np.minimum.reduceat(mag, starts, axis=1)
         min1_e = min1[:, chk]
         is_min = mag == min1_e
-        n_min = np.add.reduceat(is_min.astype(np.int64), starts, axis=1)
+        n_min = np.add.reduceat(is_min.view(np.uint8), starts, axis=1)   # check degree < 256
         min2 = np.minimum.reduceat(np.where(is_min, np.inf, mag), starts, axis=1)
         min2 = np.where(n_min >= 2, min1, min2)              # tied minimum: min2 = min1
         other_min = np.where(is_min & (n_min[:, chk] == 1), min2[:, chk], min1_e)
-        sign = 1 - 2 * ((sign_par[:, chk] + neg) % 2)        # product of the OTHER signs
-        r_new = NORMALIZATION * sign * other_min
-        r[act] = r_new
-        total[act] = l_ch[act] + (to_var @ r_new.T).T
-        hard = (total[act] < 0).astype(np.int64)
-        syndrome = np.add.reduceat(hard[:, var], starts, axis=1) % 2
-        ok = ~syndrome.any(axis=1)
-        iters[act[ok]] = it
-        done[act[ok]] = True
-        act = act[~ok]
-        if not len(act):
-            break
+        sign = np.where(sign_par[:, chk] ^ neg, -1.0, 1.0)   # product of the OTHER signs
+        rw = NORMALIZATION * sign * other_min
+        tw = lw + (to_var @ rw.T).T
+        hard = (tw < 0).view(np.uint8)
+        ok = ~np.bitwise_xor.reduceat(hard[:, var], starts, axis=1).any(axis=1)
+        if ok.any():
+            iters[act[ok]] = it
+            done[act[ok]] = True
+            total[act[ok]] = tw[ok]
+            keep = ~ok
+            act, lw, tw, rw = act[keep], lw[keep], tw[keep], rw[keep]
     out = []
     for i in range(b):
         if done[i]:

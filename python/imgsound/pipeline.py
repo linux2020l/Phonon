@@ -82,6 +82,10 @@ MIN_RESIDUAL_HZ = 0.05
 # simply bad does not cost 14 demodulations per block.
 CLOCK_SEARCH_PPM = [s * m for m in range(15, 106, 15) for s in (-1, 1)]
 CLOCK_SEARCH_BLOCKS = 3
+# ... of the candidates, only this many (the best block SNR) are LDPC-decoded: on a
+# live air-1024qam recording with the pilot (no clock left to find) the full search was
+# 20 of the receiver's 28 s for 10 s of audio.
+CLOCK_SEARCH_DECODE = 2
 # First pass: a block that did not decode completely is tried again with the channel of
 # the segment's earlier blocks (their pilots, decoded or not) added to its own estimate,
 # as the second pass does with all blocks (_channel_prior). Live 2026-11-27, air-1024qam
@@ -1476,13 +1480,25 @@ class _SegmentDecoder:
         p = self.p
         best, best_n = None, n_now
         ratios = [1.0 / (1.0 + ppm * 1e-6) for ppm in CLOCK_SEARCH_PPM]  # clock_offset's convention
-        if self.post_guess is not None:
-            ratios.insert(0, self.post_guess)
+        # Every candidate is demodulated (cheap), only the CLOCK_SEARCH_DECODE with the
+        # best block SNR (the pilots fit the channel best at the right clock) and the
+        # postamble's guess go through LDPC, the costly part (SPEED, 2026-11-27).
+        cands = []
         for ratio in ratios:
             try:
                 d = p.m.demodulate_block(samples, self.start, p.block_bytes, self.df, ratio)
             except ValueError:
                 return None
+            cands.append((d.snr_db if d.snr_db is not None else -np.inf, ratio, d))
+        cands.sort(key=lambda c: -c[0])
+        tries = [(r, d) for _, r, d in cands[:CLOCK_SEARCH_DECODE]]
+        if self.post_guess is not None:
+            try:
+                tries.insert(0, (self.post_guess, p.m.demodulate_block(
+                    samples, self.start, p.block_bytes, self.df, self.post_guess)))
+            except ValueError:
+                return None
+        for ratio, d in tries:
             results = _fec_decode_block(d, p)
             n = sum(m is not None for m, _ in results)
             if n > best_n:

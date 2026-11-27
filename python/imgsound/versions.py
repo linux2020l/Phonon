@@ -10,4 +10,4 @@ receiver decodes from the same audio bumps RX_VERSION (checked with live_regress
 Names are given by the author (docs/VERSIONS.md); until then only the numbers.
 """
 TX_VERSION = "TX-3"
-RX_VERSION = "RX-7"
+RX_VERSION = "RX-8"

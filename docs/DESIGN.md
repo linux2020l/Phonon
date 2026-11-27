@@ -1768,6 +1768,17 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     and saved the 4 failed ones; it needs no header field (a new modem id: the E10 carrier
     classes already exist in the modem). Proposal, not adopted: an experimental modem
     with a softer low band and a live A/B against air-1024qam (abtest.py plan).
+  - E24 receiver speed (2026-11-27, RX-8; the phone fell behind on 1024QAM). Profile of
+    the streaming receiver on a live air-1024qam transmission (10.4 s, pilot on): 28.1 s
+    on the PC, 20 s of it in the clock search (15 clock candidates, each through LDPC, on
+    audio the pilot's dewarper had already put on the sender's clock). Now every
+    candidate is only demodulated, ranked by its block SNR (the pilots fit best at the
+    right clock), and the CLOCK_SEARCH_DECODE = 2 best plus the postamble's guess go
+    through LDPC: 11.2 s. LDPC: the parity-check construction on numpy arrays (2.1 ->
+    0.17 s per code at the first reception; H identical bit for bit) and the decoder's
+    working arrays holding only the codewords still iterating (~1.4x, outputs identical
+    bit for bit): 7.2 s = 0.69 x real time. Live replay of all 34 transmissions: identical
+    results (6102 lost, 6402 first-pass failures), CPU for the corpus 3446 -> 1332 s.
   - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
     clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
     core_hz)` (carrier classes; experimental, no modem id), `experiments/

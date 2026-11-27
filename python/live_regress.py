@@ -129,7 +129,7 @@ def _checkout(rev: str) -> tuple[str, str]:
 def run(out: Path, globs: list[str], rev: str | None = None) -> None:
     files = sorted({str(f) for g in globs for f in ROOT.glob(g)
                     if not any(k in f.name for k in SKIP)})
-    pkg, commit = _checkout(rev) if rev else (None, _git("describe", "--always", "--dirty"))
+    pkg, commit = _checkout(rev) if rev else (None, _git("describe", "--always", "--dirty", "--exclude", "*"))
     vfile = Path(pkg or ROOT / "python") / "imgsound" / "versions.py"
     m = re.search(r'RX_VERSION = "([^"]+)"', vfile.read_text()) if vfile.exists() else None
     commit += f" {m.group(1)}" if m else ""          # receiver version (docs/VERSIONS.md)
@@ -175,7 +175,7 @@ def compare(a_path: Path, b_path: Path) -> None:
     a, b = (json.loads(p.read_text()) for p in (a_path, b_path))
     print(f"A = {a['commit']}   B = {b['commit']}")
     ra, rb = a["results"], b["results"]
-    key = lambda d: (d["ok"], d.get("lost"), d["first_fail"])
+    key = lambda d: (d["ok"], d.get("lost", d["first_fail"]), d["first_fail"])  # older JSON: no "lost" on errors
     changed = 0
     for k in sorted(set(ra) | set(rb)):
         x, y = ra.get(k), rb.get(k)

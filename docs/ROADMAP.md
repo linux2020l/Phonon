@@ -82,6 +82,7 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
     E23: per-band QAM on the measured live channel: +0 % while 1024QAM fits, +19-22 %
     where it fails (lowest band 64QAM); a finer code-rate ladder +12 %. Proposal: an
     experimental soft-low-band 1024QAM modem id + live A/B (waits for the author).
+    E24 (RX-8): receiver 3.9x faster on live 1024QAM (cheaper clock search, LDPC), same results.
 15. **Receiver structure** (author's question 2026-11-26, CORE 4.1): one shared front end
     (preamble + header), a back end per protocol: make it an explicit strategy per profile
     in the core; to think over.
