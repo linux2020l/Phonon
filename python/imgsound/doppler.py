@@ -105,6 +105,11 @@ class PilotTracker:
         self.active = False              # the gate has opened at least once
 
     @property
+    def locked(self) -> bool:
+        """The pilot is being followed right now (a display; `active` = ever)."""
+        return self._run >= _CONFIRM
+
+    @property
     def latency(self) -> int:
         """Input samples from an input sample to the track value about it."""
         return (len(self._h1) - 1) // 2 + ((len(self._h2) - 1) // 2 + 2) * _D1 + (_SMOOTH + 2) * _DEC

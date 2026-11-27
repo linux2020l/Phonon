@@ -276,6 +276,9 @@ NOISE_SMOOTH_CARRIERS = 8
 # own pilot scatter (relative to the median symbol, never above 1). Receiver only.
 # E19 (DESIGN): "noise" won (air dropouts, HF fading; live recordings unchanged).
 DROPOUT_WEIGHTING = "noise"
+# DemodResult.snr_db: the pilots' estimate reads high by this much per profile (each pilot
+# is averaged into the channel estimate it is compared with; AWGN, 2026-11-27).
+SNR_BIAS_DB = {"narrow": 1.0, "ultra": 1.0, "room": 1.6, "air": 2.1}
 NOISE_FLOOR = 0.1
 
 
@@ -488,6 +491,25 @@ class OfdmModem(Modem):
             out[idx.ravel()] = _soft_demap_cfg(cfg, z[sel], w[sel])
         return out
 
+    def _dd_snr_db(self, z: np.ndarray, carrier: np.ndarray) -> float:
+        """SNR from the data points' scatter around their nearest constellation point
+        (Es/N0, dB), per carrier, median over the carriers (as the pilots' estimate: a
+        few bad carriers, which the soft-bit weights discount, must not drag it down).
+        It sees everything the decoder sees (channel estimate errors, clipping, the
+        receiver's own floor: ~30-34 dB for 1024QAM, which the pilots' estimate misses),
+        but reads high once decisions go wrong (low SNR), where the pilots' estimate is
+        right: the display shows the lower of the two."""
+        if len(z) == 0:
+            return float("inf")
+        zs = z / self.scale
+        levels = self.pam[0] if self.pam else np.array([-1.0, 1.0])
+        near = lambda v: levels[np.argmin(np.abs(v[:, None] - levels[None, :]), axis=1)]
+        ref = near(zs.real) + (1j * near(zs.imag) if self.pam else 0)
+        energy = np.mean(levels ** 2) * (2 if self.pam else 1)
+        n = np.bincount(carrier)
+        err = np.bincount(carrier, np.abs(zs - ref) ** 2)[n > 0] / n[n > 0]
+        return float(10 * np.log10(energy / max(np.median(err), 1e-30)))
+
     def _llr_weight(self, z, hd, pilot_noise, data_pos) -> np.ndarray:
         """Weight of each data point's soft bits (see NOISE_WEIGHTING): the
         inverse of the noise variance on the equalized point z."""
@@ -684,6 +706,16 @@ class OfdmModem(Modem):
         if NOISE_WEIGHTING == "pilot":
             resid = np.abs(aligned - h) ** 2 * w
             pilot_noise = _smooth_carriers(resid.sum(axis=0), looks, NOISE_SMOOTH_CARRIERS)
+        # The block's SNR for a display (rx_status.RxStatus): per carrier, its channel
+        # power over its pilots' scatter around the estimate, median over the carriers,
+        # less SNR_BIAS_DB. Below, the data's own scatter caps it (_dd_snr_db).
+        snr_db = None
+        seen_k = looks > 0
+        if seen_k.any():
+            noise_k = (np.abs(aligned - h) ** 2 * w).sum(axis=0)[seen_k] / looks[seen_k]
+            sig_k = (np.abs(h[:, seen_k]) ** 2).mean(axis=0)
+            snr_db = float(10 * np.log10(max(np.median(sig_k / np.maximum(noise_k, 1e-30)),
+                                             1e-30))) - SNR_BIAS_DB.get(p.name, 1.5)
         sym_noise = None
         if DROPOUT_WEIGHTING == "noise":
             # The same residual per SYMBOL (relative to the block's median): a symbol
@@ -708,6 +740,9 @@ class OfdmModem(Modem):
             bits = self._demap(z)[: n_bytes * 8]
             llr = self._soft_demap(z, weights)[: n_bytes * 8]
             bpc_pos = self.bpc
+            if snr_db is not None:
+                used = weights > 0
+                snr_db = min(snr_db, self._dd_snr_db(z[used], np.nonzero(data_pos)[1][used]))
         else:
             cls_pos = self._data_classes(mask)
             bits = self._demap_mixed(z, cls_pos)[: n_bytes * 8]
@@ -725,7 +760,7 @@ class OfdmModem(Modem):
         # cpe_rate (rad per symbol) is a frequency error still left: in Hz.
         residual_hz = cpe_rate / (2 * np.pi * p.symbol / SAMPLE_RATE)
         return DemodResult(data, quality, float(timing_offset), llr,
-                           float(residual_hz), block_channel, looks)
+                           float(residual_hz), block_channel, looks, snr_db)
 
     # --- theory (coherent detection, perfect channel knowledge, AWGN) ---
 

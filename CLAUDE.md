@@ -18,7 +18,7 @@ walkie-talkies and radios when there is no internet.
   - [docs/DECISIONS.md](docs/DECISIONS.md): one record per decision: why, what was rejected,
     the cost, the evidence. Read the record before changing what it covers.
   - [docs/CORE.md](docs/CORE.md): plan of the native core (C/C++ or Rust).
-  - [docs/DESIGN.md](docs/DESIGN.md): the research log with all measurements (E1-E20).
+  - [docs/DESIGN.md](docs/DESIGN.md): the research log with all measurements (E1-E21).
   - [docs/ROADMAP.md](docs/ROADMAP.md): done / next / rejected, short.
   A change to anything normative updates PROTOCOL.md, its test vector and DECISIONS.md in
   the same commit.
@@ -158,7 +158,7 @@ transverter: the ultra-* modems are narrow-band transmissions in a 400-3400 Hz b
 17 kHz; `pipeline.receive` = `receive_band` on the audio, then on the shifted-down copy; `StreamReceiver`
 runs one `_BandReceiver` per band; `get_modem("ultra-*")` is the BASEBAND modem; DESIGN 3.11), `fountain`,
 `packets`, `fec`, `sync`, `modem` (interface + `get_modem`), `modem_fsk`, `modem_ofdm`,
-`pipeline`, `header`, `ldpc`, `audio_io`, `stream` (streaming receiver: decodes while the audio arrives)), plus `channel` (simulator), `measure` (BER,
+`pipeline`, `header`, `ldpc`, `audio_io`, `stream` (streaming receiver: decodes while the audio arrives), `rx_status` (the receiver's lamps + SNR bar for the GUI and the app; DESIGN E21)), plus `channel` (simulator), `measure` (BER,
 packet loss, theory curves) `probe` (measures a real audio path) and `hwtest` (one-file hardware test). Hardware test
 procedure and results: `docs/HARDWARE_TESTS.md`. `audio_io.load_recording` reads any
 format (PyAV) at any rate and resamples to 48 kHz (stereo: the louder channel). `write_wav(...,

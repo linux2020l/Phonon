@@ -111,6 +111,11 @@ class StreamReceiver:
     def receiving(self) -> bool:
         return any(b.receiving for b in self.bands)
 
+    @property
+    def pilot_locked(self) -> bool:
+        """A Doppler pilot (air 7 kHz or ultra 17.2 kHz) is being followed now."""
+        return any(b._down.tracker.locked for b in self.bands)
+
 
 class _BandReceiver:
     def __init__(self, events, sample_rate: int, keep_s: float, memory: pipeline.RxMemory,

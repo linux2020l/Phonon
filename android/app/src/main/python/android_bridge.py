@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
-from imgsound import analog, audio_io, crypto, filedata, signing, image_codec, packets, pipeline, stream, voice
+from imgsound import analog, audio_io, crypto, filedata, signing, image_codec, packets, pipeline, rx_status, stream, voice
 from imgsound.image_codec import LAYOUT_PREVIEW
 from imgsound import modem as modem_lib
 from imgsound.modem import MODEMS, get_modem
@@ -441,6 +441,7 @@ class Receiver:
         # are completed by a later transmission even after Stop / Listen.
         self.rx = stream.StreamReceiver(events=self._event, memory=_memory)
         self.wav = audio_io.WavWriter(record_path, FS) if record_path else None
+        self.status = rx_status.RxStatus()     # the lamps + SNR bar (status_json)
 
     def feed_pcm16(self, data) -> None:
         """16-bit mono PCM, little endian (AudioRecord)."""
@@ -478,6 +479,15 @@ class Receiver:
     @property
     def receiving(self) -> bool:
         return self.rx.receiving
+
+    def status_json(self, level_db: float) -> str:
+        """The receive screen's lamps + SNR bar (imgsound/rx_status.py): JSON with
+        input / pilot / preamble / header / data / picture = "off" | "ok" | "warn" | "bad",
+        snr_db, need_db (null = unknown) and a text line. level_db: the input peak
+        (dBFS; below -119 = not listening, e.g. a file)."""
+        level = float(level_db)
+        return json.dumps(self.status.lamps(level if level > -119 else None,
+                                            self.rx.pilot_locked))
 
     def file_info(self, save_dir: str, passphrase: str = "") -> str:
         """A file / text message: JSON {} (not a file), or what is known so far
@@ -537,6 +547,7 @@ class Receiver:
         return _png(composed.image) if composed else b""
 
     def _event(self, kind, **d) -> None:
+        self.status.event(kind, **d)
         out = {}
         if kind == "preamble":
             s, h = d["sync"], d["header"]

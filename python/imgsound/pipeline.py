@@ -1388,6 +1388,9 @@ class _SegmentDecoder:
                 st.total += 1
                 oks.append(_add_codeword(message, n_fixed, p, self.image_id, st, b))
             st.failed += oks.count(False)
+            # For a receiver display (rx_status): how this block went, and its SNR.
+            st.emit("block", block=b, ok=sum(oks), n=len(oks), snr_db=d.snr_db,
+                    modem=p.modem, fec=p.fec)
             self.done.append((self.blk, self.start, ratio, d, oks))
             # Clock tracking within the segment (see M5); only from blocks where at least
             # half the codewords decoded: a block half inside a dropout may decode one

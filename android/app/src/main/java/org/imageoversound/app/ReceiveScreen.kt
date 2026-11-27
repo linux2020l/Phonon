@@ -9,7 +9,15 @@ import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,7 +46,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -83,6 +95,8 @@ class RxState : RxListener {
     var opening by mutableStateOf(false)
     var summary by mutableStateOf("")
     var counters by mutableStateOf("")
+    // The lamps + SNR bar (Python: rx_status.py via Receiver.status_json); null = none yet.
+    var sync by mutableStateOf<JSONObject?>(null)
     val preambles = mutableStateListOf<String>()
     val rows = mutableStateMapOf<Int, MapRow>()
     val cells = mutableStateMapOf<Pair<Int, Int>, Cell>()
@@ -107,6 +121,7 @@ class RxState : RxListener {
             File(it, SimpleDateFormat("'live_'yyyyMMdd_HHmmss'.wav'", Locale.US).format(Date())).path
         }
         receiver = Py.receiver(this, recordPath)
+        sync = null
         queue.clear()
         seconds = 0.0
         decoding = true
@@ -118,6 +133,7 @@ class RxState : RxListener {
                 seconds += block.size / 2.0 / SAMPLE_RATE
                 try {
                     receiver?.callAttr("feed_pcm16", block)
+                    pollStatus(recorder.levelDb)
                 } catch (e: Exception) {
                     ui.post { summary = "Receiver error: ${e.message}" }
                 }
@@ -149,8 +165,10 @@ class RxState : RxListener {
         thread(name = "file-decoder") {
             val r = Py.receiver(this)
             receiver = r
+            ui.post { sync = null }
             try {
                 r.callAttr("feed_wav", bytes)
+                pollStatus(NO_LEVEL)
                 ui.post { status = "file decoded" }
             } catch (e: Exception) {
                 ui.post { status = "cannot decode: ${e.message}" }
@@ -169,8 +187,18 @@ class RxState : RxListener {
         counters = ""
     }
 
+    /** The lamps + SNR bar, asked from Python on a decoder thread (never the UI thread). */
+    private fun pollStatus(level: Double) {
+        val js = receiver?.callAttr("status_json", level)?.toString() ?: return
+        ui.post { sync = JSONObject(js) }
+    }
+
     /** From Python, on the decoder thread: hand over to the UI thread. */
     override fun onEvent(kind: String, json: String) {
+        if (kind == "block") {             // only for the status row
+            pollStatus(if (listening) recorder.levelDb else NO_LEVEL)
+            return
+        }
         val d = JSONObject(json)
         // A file: what is known of it (complete: also saved, on this thread). First,
         // so that an encrypted picture opened here has its picture_png below.
@@ -388,6 +416,7 @@ fun ReceiveScreen(s: RxState) {
                         modifier = Modifier.fillMaxWidth())
                     Text("input peak %.0f dBFS".format(s.levelDb), style = MaterialTheme.typography.bodySmall)
                 }
+                s.sync?.let { SyncRow(it) }
                 Text(s.status, style = MaterialTheme.typography.titleSmall)
             }
         }
@@ -479,4 +508,46 @@ fun ReceiveScreen(s: RxState) {
             }
         }
     }
+}
+
+private const val NO_LEVEL = -130.0     // status_json: no live input (a file)
+private const val SNR_MAX = 40f         // dB at the right end of the SNR bar
+
+private fun lampColor(state: String) = when (state) {
+    "ok" -> Color(0xFF2E7D32)
+    "warn" -> Color(0xFFF9A825)
+    "bad" -> Color(0xFFC62828)
+    else -> Color(0xFF9E9E9E)
+}
+
+/** Like EasyPAL's Sync column: how far reception got (rx_status.py), and the newest
+ *  block's SNR against what the transmission's modulation needs (the dark line). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SyncRow(st: JSONObject) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        for (name in listOf("input", "pilot", "preamble", "header", "data", "picture")) {
+            Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                Box(Modifier.size(10.dp).background(lampColor(st.optString(name)), CircleShape))
+                Text(name, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+    val snr = if (st.isNull("snr_db")) null else st.getDouble("snr_db").toFloat()
+    val need = if (st.isNull("need_db")) null else st.getDouble("need_db").toFloat()
+    val outline = MaterialTheme.colorScheme.outline
+    val mark = MaterialTheme.colorScheme.onSurface
+    Canvas(Modifier.fillMaxWidth().height(12.dp)) {
+        fun x(db: Float) = size.width * (db.coerceIn(0f, SNR_MAX) / SNR_MAX)
+        if (snr != null) {
+            val ok = need == null || snr >= need
+            drawRect(lampColor(if (ok) "ok" else "bad"), size = Size(x(snr), size.height))
+        }
+        drawRect(outline, style = Stroke(1f))
+        if (need != null) drawLine(mark, Offset(x(need), 0f), Offset(x(need), size.height), 4f)
+    }
+    val text = st.optString("text")
+    if (text.isNotEmpty()) Text(text, style = MaterialTheme.typography.bodySmall)
 }

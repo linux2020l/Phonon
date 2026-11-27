@@ -1705,6 +1705,20 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     weak pilot makes the tracker follow noise and the dewarper adds it to the audio. The
     level stays 0.12; a lower level only for the dense modes (high SNR) would be possible
     (per-modem level, the receiver does not care), not proposed now.
+  - E21 receiver status display (2026-11-27, the author: "like EasyPAL's sync column").
+    `imgsound/rx_status.py` (shared by the GUI, `imgsound_gui/sync_status.py`, and the
+    app, `android_bridge.Receiver.status_json` + `SyncRow` in ReceiveScreen.kt): lamps
+    input / pilot / preamble / header / data / picture (grey / green / yellow / red) and an
+    SNR bar with a mark at what the modulation needs. New: `DemodResult.snr_db` (per
+    carrier Es/N0 of a block: the lower of the pilots' estimate less a per-profile bias
+    of 1.0-2.1 dB and the data's scatter around the nearest points; both as medians over
+    the carriers, so a few bad carriers, which the soft-bit weights discount, do not drag
+    it down), a "block" event per demodulated block, `StreamReceiver.pilot_locked`.
+    Calibrated on AWGN: displayed SNR at the codeword threshold (FER 0.5) BPSK 1/2 -1.5,
+    QPSK 1/2 1.7, 16QAM 2/3 9.2, 64QAM 2/3 17.9, 256QAM 2/3 24.0, 1024QAM 2/3 30.1 dB (the
+    receiver's own floor makes 1024QAM need more than theory). On the morning's live
+    recordings: the 1024QAM run that decoded shows a margin of +0.6 dB, the one that did
+    not -1.5 dB. Display only, nothing normative.
   - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
     clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
     core_hz)` (carrier classes; experimental, no modem id), `experiments/

@@ -42,6 +42,9 @@ class DemodResult:
     freq_residual_hz: float = 0.0
     channel: np.ndarray | None = None
     channel_looks: np.ndarray | None = None
+    # OFDM: the block's SNR per carrier (Es/N0, dB, median over the carriers) from the
+    # pilots, for a receiver display (rx_status); None = not measured (FSK).
+    snr_db: float | None = None
 
 
 class Modem:

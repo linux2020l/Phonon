@@ -30,10 +30,11 @@ from PySide6.QtWidgets import (QCheckBox, QLineEdit, QComboBox, QFileDialog, QGr
                                QLabel, QMessageBox, QProgressBar, QPushButton, QScrollArea,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from imgsound import audio_io, crypto, filedata, signing, image_codec, pipeline, stream, voice
+from imgsound import audio_io, crypto, filedata, signing, image_codec, pipeline, rx_status, stream, voice
 
 from .audio import Player, Recorder
 from .packet_map import PacketMap
+from .sync_status import SyncStatus
 from .tx_tab import object_label
 from .devices import DeviceChoice
 from .workers import Job
@@ -113,6 +114,7 @@ class RxTab(QWidget):
         self.result = None
         self.file = None                         # filedata.FileData once a file is complete
         self.saved_path: Path | None = None      # where it was saved
+        self.rx_status = rx_status.RxStatus()    # the lamps + SNR bar (sync_status)
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -202,6 +204,8 @@ class RxTab(QWidget):
 
         main = QVBoxLayout(self)
         main.addLayout(top)
+        self.sync = SyncStatus()
+        main.addWidget(self.sync)
         main.addWidget(self.pass_box)
         # Who signed it (signing.py): green trusted, amber unknown key, red otherwise.
         self.sig_label = QLabel(visible=False, wordWrap=True)
@@ -245,8 +249,16 @@ class RxTab(QWidget):
             self.listen_btn.setText("Listen")
             self.listen_btn.setEnabled(False)
 
+    def _show_status(self) -> None:
+        """The lamps + SNR bar: live with the input level and the pilot, else without."""
+        live = self.listen_btn.isChecked() and getattr(self.listener, "rx", None) is not None
+        self.sync.show_state(self.rx_status.lamps(
+            self.listener.recorder.level_db if live else None,
+            live and self.listener.rx.pilot_locked))
+
     def _show_level(self) -> None:
         self.level.setValue(int(max(-60, min(0, self.listener.recorder.level_db))))
+        self._show_status()
         if self.listener.rx.receiving:
             self.file_label.setText(f"receiving... ({self.listener.seconds:.0f} s heard)")
         elif self.file_label.text().startswith(("listening", "receiving")):
@@ -295,6 +307,8 @@ class RxTab(QWidget):
         self.partial = {}
         self.failed_blocks, self.result = {}, None
         self.n_packets = 0
+        self.rx_status.reset()
+        self._show_status()
         self.table.setRowCount(0)
         self.packet_map.set_rows([])
         self.picture.clear()
@@ -325,6 +339,8 @@ class RxTab(QWidget):
     # --- events (arrive in the GUI thread) -------------------------------------------
     def _on_event(self, item) -> None:
         kind, d = item
+        self.rx_status.event(kind, **d)    # ignores what it does not know
+        self._show_status()
         if kind == "layout" and self.listen_btn.isChecked() and (self.objects or self.partial or self.received):
             self._new_picture()           # live: the next picture starts
         if kind == "done":
@@ -522,6 +538,8 @@ class RxTab(QWidget):
     def _on_done(self, r) -> None:
         self.open_btn.setEnabled(True)
         self.result = r
+        self.rx_status.event("done", result=r)     # a file: no "done" event of its own
+        self._show_status()
         secs = time.time() - self._t0
         name = self.file_label.text().split(":")[0]
         self.file_label.setText(f"{name}: decoded in {secs:.1f} s")
@@ -557,6 +575,8 @@ class RxTab(QWidget):
 
     def _on_failed(self, msg: str) -> None:
         self.open_btn.setEnabled(True)
+        self.rx_status.event("done", result=None)
+        self._show_status()
         name = self.file_label.text().split(":")[0]
         self.file_label.setText(f"{name}: nothing decoded")
         self.picture.setText("no picture")
