@@ -1,6 +1,6 @@
 # Image Over Sound: the native core (plan)
 
-Status: **plan, not started** (2026-11-26). The protocol is developed in Python
+Status: **started 2026-11-28 in Rust** (the author's decision; stage plan in section 11). The protocol is developed in Python
 (`python/imgsound/`, the reference); Android runs the same Python through Chaquopy for
 testing. That is too slow on a phone (the analog decoder, LDPC of the dense modes, the
 streaming receiver at full rate) and drags 118 MB of Python into the APK. The native
@@ -24,8 +24,15 @@ PyAV), the UI, key storage, files.
 
 ## 2. When to start
 
-Only after the **format freeze** (ROADMAP 8). Before that, every protocol change costs
-twice. Freeze checklist:
+Decided 2026-11-28: **now, before the format freeze**. The phone is the bottleneck (a
+10-minute live test took ~20 minutes to decode on it), so the port goes ahead with the
+parts that will not change first (section 11). Protocol changes after that cost twice
+(Python reference first, then the core); that is kept small by making the core
+data-driven: an OFDM profile, a modem, a code rate are TABLE entries in the core as in
+Python (`modem_ofdm` profiles, `header.MODEM_IDS`), so a new profile (e.g. a longer prefix
+for distance) is a new row, not new code. New algorithms (SC-FDE, bit loading, learned
+codecs) are developed and proven in Python first, then ported. The freeze checklist below
+still decides when the format gets version 1.0:
 1. PROTOCOL.md section 18 resolved, and [REVIEW-2026-11-26.md](REVIEW-2026-11-26.md)
    worked through.
 2. The pending experiments that may change the format decided: strips (13b), SC-FDE
@@ -38,7 +45,7 @@ twice. Freeze checklist:
 
 ## 3. Language
 
-Not decided (the author's choice). Criteria and the trade-off:
+**Rust** (decided by the author 2026-11-28). The comparison that led to it:
 
 | | Rust | C++ |
 |---|---|---|
@@ -176,3 +183,58 @@ returns object bytes (WebP) and, for analog, raw planes.
   at a tolerance where the math is float (ultra FIR, pilot), exact where it is integer.
 - **Scope creep**: the core must not grow features the Python reference does not have;
   new features go into Python first.
+
+## 11. Work plan (2026-11-28)
+
+Each stage ends with a commit, its tests green, and a line in this section ("done
+YYYY-MM-DD, commit"). A stage that the next session picks up starts by reading this
+section.
+
+**Stage 0: tools** (once, on the author's PC; ~30 min, mostly downloads).
+- Rust via rustup (`winget install Rustlang.Rustup`), stable toolchain, MSVC target.
+- Microsoft C++ Build Tools (the MSVC linker Rust uses on Windows; `winget install
+  Microsoft.VisualStudio.2022.BuildTools` with the "Desktop development with C++"
+  workload, ~3-6 GB).
+- Android NDK through the existing SDK (`sdkmanager "ndk;27.x"`, ~1 GB) and
+  `cargo install cargo-ndk`; Rust targets `aarch64-linux-android` (the phone) and
+  `x86_64-linux-android` (emulator).
+- `maturin` in the main venv (builds the Python module of the core).
+
+**Stage 1: workspace and the format-stable leaves** (porting order 1).
+- `core/` at the repository root (beside `python/` and `android/`), a Cargo workspace:
+  - `core/imgsound-core/`: the library (no I/O, no allocation from on-air numbers
+    without a limit), modules as in section 4;
+  - `core/imgsound-py/`: PyO3 bindings, built with maturin into the venv as
+    `imgsound_core`;
+  - later `core/imgsound-ffi/`: the C ABI + UniFFI Kotlin bindings for Android.
+- Modules: `hash` (fmix32), `crc`, `interleave`, `packet`, `fountain` (bit-packed GF(2)).
+- Tests: Rust unit tests against the vectors of `tests/vectors.json` (read at test time,
+  never copied by hand), plus Python tests that run the same inputs through
+  `imgsound` and `imgsound_core` and compare.
+
+**Stage 2: FEC** (porting order 2). `ldpc` (H construction, encoder, min-sum decoder with
+early stop; SIMD later) and `rs`. Equal codewords to Python for every rate; the decoder
+equal to Python's on the same LLRs (decode success identical, iterations close).
+
+**Stage 2b: the first phone win, before the whole receiver is native.** Python on the
+phone stays the receiver, but its hot spots call the core through **ctypes** (in
+Chaquopy's standard library; no Python wheel for Android needed): the core is built with
+`cargo ndk` as a `.so` with a small C ABI (`ldpc_decode`, later `ofdm_demod`, `echo`),
+put into the APK's jniLibs, and `imgsound` picks it when present (a backend switch with
+the Python code as fallback). FIRST measure where the phone's time goes (profile the
+receiver on the PC with the 50 cm recording; scale by the phone's ~3x slowdown) so that
+the first native function is the one that matters.
+
+**Stage 3 and on:** porting order 3-9 (section 8): modems TX, modems RX, sync + header,
+batch and streaming receiver, doppler + ultra, analog; then Android without Chaquopy for
+the protocol. The pytest backend switch (section 9) runs the whole suite against the
+core as it grows.
+
+Rules for the port:
+- Python stays the reference and the place for experiments; the core never gets a feature
+  Python does not have (section 10).
+- Every on-air table (modem ids, profiles, code rates, constellations) has ONE source of
+  truth; the core gets a test that compares its tables with Python's.
+- `unsafe` only in the FFI layer; parsers fuzzed (`cargo fuzz`) before the Android switch.
+- The author is new to Rust: code commented where Rust idioms are not obvious (ownership,
+  `Result`, iterators), and every stage says how to build and test it.
