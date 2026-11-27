@@ -31,7 +31,7 @@ so it can be checked out, rebuilt and compared with the current code (receiver:
 | TX-1 | 7a85bf5 | v6 | 256QAM / 1024QAM; the state of the first live 1024QAM |
 | TX-2 | c2c0e84 | v6 | air Doppler pilot 7 kHz in a carrier notch (E16; ultra pilot 637a192) |
 | TX-3 | db1df5d | v7 | header v7 (postamble, round), postambles, 7 kHz notch in every profile; lead-in tone option (4070612) |
-| TX-4 | (B13) | v7 | new experimental modem air-1024qam-lo64 (id 29); the other modems' audio unchanged |
+| TX-4 | a8ddd79 | v7 | new experimental modem air-1024qam-lo64 (id 29); the other modems' audio unchanged |
 
 ## Receiver
 
