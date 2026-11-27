@@ -18,7 +18,7 @@ walkie-talkies and radios when there is no internet.
   - [docs/DECISIONS.md](docs/DECISIONS.md): one record per decision: why, what was rejected,
     the cost, the evidence. Read the record before changing what it covers.
   - [docs/CORE.md](docs/CORE.md): plan of the native core (C/C++ or Rust).
-  - [docs/DESIGN.md](docs/DESIGN.md): the research log with all measurements (E1-E22).
+  - [docs/DESIGN.md](docs/DESIGN.md): the research log with all measurements (E1-E23).
   - [docs/ROADMAP.md](docs/ROADMAP.md): done / next / rejected, short.
   - [docs/VERSIONS.md](docs/VERSIONS.md): protocol (header) vs transmitter (TX-n) vs receiver
     (RX-n) versions, `imgsound/versions.py`, and the `checkpoint-*` tags of setups that worked
@@ -124,6 +124,7 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py experiments/e17_air_depth.py                          # E17: air interleaving depth vs dropouts (~18 min) -> out/e17/
 & $py experiments/e18_ace.py                                # E18: ACE vs clip + filter at equal peak (~2 min) -> out/e18/
 & $py experiments/e19_dropout_llr.py                        # E19: per-symbol soft-bit weights vs dropouts (~18 min) -> out/e19/
+& $py experiments/e23_bit_loading.py                         # E23: per-band QAM on the measured live channel (~5 min) -> out/e23/
 & $py simulate.py IN.wav OUT.wav --channel hf_poor --snr 10  # HF skywave: hf_good/moderate/poor/disturbed
 & $py desktop.py                                             # desktop GUI (PySide6): transmit, receive (live / file)
 & $py make_shortcut.py                                       # Desktop + Start menu shortcut for the GUI (pythonw, no console)

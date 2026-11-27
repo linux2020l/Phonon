@@ -1740,6 +1740,34 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     estimate (rx_status' calibration; against the prior the pilots scatter 1-3 dB more).
     Cost: one more demodulation + LDPC for a block that failed, which the second pass
     would otherwise do later.
+  - E23 bit loading on the MEASURED live channel (2026-11-27; the author asked about
+    adaptive QAM as in 5G). 5G adapts with feedback (the receiver reports CQI, the
+    scheduler picks MCS and resource blocks); a broadcast picture has none, so what
+    counts is how much a FIXED per-band choice would give on real channels.
+    `experiments/e23_bit_loading.py`: the morning's 10 live air-1024qam transmissions,
+    every equalized data point against the point SENT (regenerated from the seed) ->
+    effective SNR per carrier with everything in it (noise, echo, clock, estimate error).
+    Median 25-27 dB; per 2 kHz band from 0 to 20 kHz: 13-16, 13-20, 24-27, 28-31, 30-31,
+    28-29, 29-31, 27-31, 21-24, 22-25 dB: the laptop speaker's low end is 12 dB worse
+    than the middle, every run. A code decodes when the carriers' BICM information
+    reaches (R + GAP) x the bits; GAP = 0.10 from the live outcome itself (1024QAM 2/3
+    complete at 0.785 information per bit, > 10 % lost at 0.729-0.744). Net bits per OFDM
+    symbol at rate 2/3 (1564 carriers):
+
+    | runs | uniform | 8 bands | per carrier | one QAM, rates 1/2..7/8 finer |
+    |---|---|---|---|---|
+    | 6 runs where 1024QAM decoded | 10427 | +0 % | +0 % | +0 % |
+    | 4 runs where it failed (08:4x, depth 96 no pilot) | 8341 (256QAM) | +19-22 % | +19-25 % | +12 % (1024QAM 3/5) |
+
+    The 8-band choice in the failed runs: the lowest band (0.3-2.7 kHz) at 64QAM (or
+    256QAM), all others 1024QAM. So per-band QAM gains nothing while the top modulation
+    fits (1024QAM is the ceiling: the best band at ~31 dB cannot carry 4096QAM), and
+    turns the CLIFF of a whole step (1024 -> 256QAM, -20 %) into ~-5 % when it does not.
+    A finer code-rate ladder gives two thirds of that without knowing the channel. A
+    fixed "1024QAM with the lowest band at 64QAM" would have cost 5 % in the 6 good runs
+    and saved the 4 failed ones; it needs no header field (a new modem id: the E10 carrier
+    classes already exist in the modem). Proposal, not adopted: an experimental modem
+    with a softer low band and a live A/B against air-1024qam (abtest.py plan).
   - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
     clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
     core_hz)` (carrier classes; experimental, no modem id), `experiments/
