@@ -49,6 +49,8 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
 7. **Old recordings**: the receiver reads header v6 only; replaying v4 recordings needs the
    d0fe4b7 code (a worktree). Optional: read old headers too.
 8. **Before freezing the format**: review packet / header / segment layout once more;
+   modem id rules agreed 2026-11-27 (PROTOCOL 16.2a, DECISIONS C6): remove the retired ids
+   and renumber in a fixed order, experimental modems to 200-254;
    then the native core (C/C++ or Rust) for Android and PC (M11).
 9. **Real radios**: two walkie-talkies, then HF SSB, after checking the rules for each band.
 10. **Encryption** (DONE 2026-11-26 except the live test, DESIGN 3.9; optional, off by default): AEAD with a passphrase, only where

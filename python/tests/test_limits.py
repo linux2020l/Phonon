@@ -28,6 +28,23 @@ def test_header_accepts_a_4k_picture():
     assert header.decode(_coded(Layout(1, 3840, 2160, 1, 1))) is not None
 
 
+def test_unknown_modem_id_is_reported_as_newer():
+    """PROTOCOL 16.2: a sound header of this version with a modem id this receiver does
+    not know (a newer or experimental modem, or 255 = reserved) says "update the program"
+    instead of "not decoded"; it is still not decoded."""
+    from imgsound import pipeline
+    for modem_id in (len(header.MODEM_IDS), 200, 255):
+        h = header.Header("narrow-bpsk", "ldpc12", 0, 4, 1, 0, 7, Layout(1, 320, 240, 1, 1))
+        raw = bytearray(header.encode(h)[: header.PAYLOAD_SIZE])
+        raw[1] = modem_id
+        raw[22:24] = struct.pack(">H", header._crc16(bytes(raw[:22])))
+        newer = []
+        assert header.decode(fec.encode_short(bytes(raw), header.HEADER_PARITY), None, newer) is None
+        assert newer == [f"modem id {modem_id}"]
+        assert pipeline.newer_version(None, newer) == f"modem id {modem_id}"
+    assert pipeline.newer_version(None, [header.VERSION + 1, "modem id 40"]) == f"header v{header.VERSION + 1}"
+
+
 def test_newer_header_version_is_reported():
     newer = []
     assert header.decode(_coded(Layout(1, 320, 240, 1, 1), header.VERSION + 1), None, newer) is None

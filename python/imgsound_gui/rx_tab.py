@@ -400,7 +400,7 @@ class RxTab(QWidget):
         self.table.insertRow(r)
         blip = {True: "down (fast header)", False: "up (robust header)", None: "unclear"}[s.fast_header]
         if h is None:
-            header = (f"NEWER protocol (header v{newer}): update the program" if newer
+            header = (f"NEWER protocol ({newer}): update the program" if newer
                       else "not decoded")
             seg = ""
         else:

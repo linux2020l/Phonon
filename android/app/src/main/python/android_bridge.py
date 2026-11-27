@@ -553,7 +553,7 @@ class Receiver:
             s, h = d["sync"], d["header"]
             out = {"t": s.start / FS, "score": s.score, "df": s.freq_offset_hz,
                    "blip": {True: "fast", False: "robust", None: "?"}[s.fast_header],
-                   "header": (f"NEWER protocol (header v{d['newer']}): update the app"
+                   "header": (f"NEWER protocol ({d['newer']}): update the app"
                               if d.get("newer") else None) if h is None else
                    f"{h.modem}, {h.fec}, depth {h.depth}, {pipeline.segment_label(h)}"}
         elif kind == "layout":

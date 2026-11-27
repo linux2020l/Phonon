@@ -434,10 +434,14 @@ def _read_header(samples, s, sr, ultra: bool = False, newer: list | None = None)
     return None, 0.0
 
 
-def newer_version(h, newer: list) -> int | None:
-    """For the "preamble" event: the version of a header too new for this
-    receiver (None: decoded, or not a newer one)."""
-    return max(newer) if h is None and newer else None
+def newer_version(h, newer: list) -> str | None:
+    """For the "preamble" event: what in a header is too new for this receiver, as
+    text ("header v8", "modem id 33"; None: decoded, or nothing newer). A display shows
+    "sent with a NEWER protocol (...): update the program"."""
+    if h is not None or not newer:
+        return None
+    versions = [v for v in newer if isinstance(v, int)]
+    return f"header v{max(versions)}" if versions else str(newer[0])
 
 
 class ReceiveError(Exception):
@@ -994,10 +998,10 @@ def receive_band(samples: np.ndarray, params: ProtocolParams | None = None,
     for s, (h, _), nv in zip(syncs, headers, newer):
         emit("preamble", sync=s, header=h, newer=newer_version(h, nv))
     if not good:
-        versions = [v for nv in newer for v in nv]
-        if versions:
-            raise ReceiveError(f"sent with a NEWER protocol version (header v{max(versions)}, "
-                               f"this program reads v{header.VERSION}): update the program")
+        what = newer_version(None, [v for nv in newer for v in nv])
+        if what:
+            raise ReceiveError(f"sent with a NEWER protocol version ({what}; this program "
+                               f"reads header v{header.VERSION}): update the program")
         raise ReceiveError(f"{len(syncs)} preambles found, but no header could be decoded")
 
     syncs, headers = _place_postambles(syncs, headers, sr)

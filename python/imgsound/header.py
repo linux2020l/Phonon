@@ -175,7 +175,8 @@ def decode(coded: bytes, quality: np.ndarray | None = None,
     The CRC-16 rejects a wrong correction.
 
     newer: a list; a header whose RS and CRC are fine but whose version is
-    NEWER than this receiver's appends that version to it (the display then says
+    NEWER than this receiver's appends that version (int) to it, one of this version
+    with a modem id it does not know appends "modem id N" (the display then says
     "update the program" instead of "header not decoded")."""
     tries = [None]
     if quality is not None:
@@ -200,6 +201,12 @@ def _decode_with(coded: bytes, erasures, newer: list | None = None) -> Header | 
      mode, width, height, grid, lo, hi, total, flags, rnd) = _FIELDS.unpack(fields)
     if version > VERSION and newer is not None:
         newer.append(version)
+    # A modem id this receiver does not know (a newer modem, an experimental one, or 255 =
+    # reserved for an extension; PROTOCOL 16.2), in an otherwise sound header of its own
+    # version: reported like a newer version ("update the program"), not as garbage.
+    if (version == VERSION and modem_id >= len(MODEM_IDS) and newer is not None
+            and fec_id < len(FEC_IDS) and depth and rs_parity <= 128 and mode <= 3):
+        newer.append(f"modem id {modem_id}")
     if (version != VERSION or modem_id >= len(MODEM_IDS) or fec_id >= len(FEC_IDS)
             or depth == 0 or rs_parity > 128 or mode > 3      # 3 = file (since 2026-11-25)
             or layout_problem(mode, width, height)):

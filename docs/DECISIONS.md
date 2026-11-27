@@ -179,6 +179,15 @@ The two reserved bytes became `flags` (bit 0 postamble) and `round` ("send more"
 bits of IDENTICAL codewords; block b of "send more" round 1 is another codeword than
 block b of round 0, and nothing else in the header told them apart.
 
+### C6. Rules for adding modems (2026-11-27, the author agreed)
+**Decision**: PROTOCOL 16.2a: an unknown modem id in a sound header = "update the
+program" (receiver done); experimental ids 200-254, redefinable while experimental; a
+permanent id (< 200) is its definition forever after the freeze, an improvement is a new
+id; 255 reserved for an extension; frame changes after the freeze only with a new header
+version that new receivers read alongside the old ones. **Why**: old programs keep working
+and say why they cannot decode instead of showing garbage; experiments do not use up the
+id space. **Planned before the freeze**: remove the retired ids, renumber in a fixed order.
+
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND
 frequency, +-300 Hz), then a 30 ms chirp whose direction tells the header kind.

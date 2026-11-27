@@ -620,7 +620,30 @@ FEC_IDS: 0 rs, 1 ldpc, 2 ldpc23, 3 ldpc12 (append only).
   DECISIONS.md.
 - A header whose RS and CRC are fine but whose version is HIGHER than the receiver's is
   reported as "sent with a newer protocol version: update the program" (not as garbage).
-  The same for a wrapped file of a higher version.
+  The same for a wrapped file of a higher version, and for a header of the receiver's own
+  version whose modem id it does not know (reported as "modem id N").
+
+### 16.2a Adding modems (agreed with the author 2026-11-27)
+
+1. **Unknown id = "update"**: a receiver that reads a sound header (RS, CRC, its version)
+   with a modem id it does not know reports a newer modem and does not decode it (done).
+2. **Experimental ids 200-254**: a modem under test gets an id there; while experimental
+   its definition may change under the same id (a receiver with another definition loses
+   codewords, the packet CRCs keep wrong data out). A stable modem gets a permanent id
+   below 200 (append only, never reused).
+3. **A permanent id is its definition forever** after the freeze: profile, carriers,
+   pilots, mapping, classes, interleaving. An improved modem is a NEW id; the old one stays
+   decodable.
+4. **255 is reserved** (modem_id and fec_id): an extension, e.g. the real id in a field of
+   a later header version.
+5. **After the freeze**, a change of the frame (preamble, header layout) only with a new
+   header version; a new receiver reads the older versions too, an older one says "update
+   the program". A rewrite stays possible for something critical or a large gain.
+
+Before the freeze (planned): the retired ids and placeholders are removed and the ids
+renumbered in a fixed order (by profile and speed), the experimental modems moved to
+200-254; this breaks old recordings once (allowed while not frozen, 16.2). Until then the
+current ids stay.
 
 ### 16.3 Limits (normative for receivers and transmitters)
 
