@@ -23,6 +23,7 @@ so it can be checked out, rebuilt and compared with the current code (receiver:
 |---|---|---|
 | `checkpoint-1024qam-live` | 7a85bf5 (2026-11-26 04:03) | first air-1024qam over the air, 03:53-03:57: laptop -> S23+, the 4K photo (492 kB) in 73.7 s = 53.4 kbit/s net, complete. Header v6, no Doppler pilot. |
 | `checkpoint-before-air-pilot` | a558e2b (2026-11-26 19:50) | the last state before the air Doppler pilot, header v7 and the receiver changes of 11-26 / 11-27 (TX-1, RX-2). |
+| `checkpoint-4096qam-live` | 3ee0411 (2026-11-27 19:26-19:33) | first air-4096qam over the air: laptop LEFT speaker -> S23+ touching it, a 4K photo (WebP 202 kB) in 26.9 s = 60 kbit/s net, 3 of 3 byte-identical (TX-4, RX-9: the first pass loses ~all 1600 codewords, the echo canceller recovers them; decoded on the PC). The same run: air-16qam ... 1024qam-lo64 FullHD 3/3 each, DeepJSCC 720p PSNR 31.1 dB in 4.2 s; at 50 cm everything fails on the room's echo (header). |
 
 ## Transmitter
 
