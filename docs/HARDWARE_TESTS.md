@@ -474,3 +474,69 @@ room reflections runs to ~90 ms; the energy beyond air's 20 ms prefix is only 13
    the limit there, the dense modes need the phone close to the speaker (direct sound).
 3. The laptop self-test has one clock (no clock error) and cannot replace the phone tests;
    it is good for the robust modes and for regressions of the whole chain.
+
+### Run 15 (2026-11-27 / 28): every picture modem, two distances, phone placement
+
+Laptop (left speaker only, `abtest.py play`) -> Galaxy S23+ app (Receive, Listen, Save
+audio), analysed on the PC with `abtest.py check` (recordings and check outputs in
+`out/abtest/live/`). Pictures by modem (the author's choice): 16QAM-1024QAM a Full HD
+photo, 4096QAM a 4K photo, the analog line scan and DeepJSCC (E27) a 720p photo, ultra-qpsk
+and slower the test card at 320x240, the rest the test card at its own size. `fast` = 3
+rounds of the fast modems, `slow` = 2 rounds (the slowest once). TX-4 / RX-9 unless noted.
+
+**Position 1: phone touching the left speaker, bottom edge lifted by its charging cable**
+(`pos1_*`, 19:24): **61 of 61 transmissions complete.**
+
+| modem | rounds | SNR (dB) | note |
+|---|---|---|---|
+| air-16qam / 64qam / 256qam, Full HD | 3/3 each | 22.7 / 25.4 / 28.7 | 0 lost |
+| air-1024qam, Full HD | 3/3 | 24.7-30.8 | 39-242 first-pass failures, the echo canceller (RX-9) fixed them |
+| air-1024qam-lo64, Full HD | 3/3 | 31 | 0-6 first-pass failures |
+| air-4096qam, 4K (202 kB WebP) | 3/3 | 31 | **26.9 s = 60 kbit/s net, byte-identical**; the first pass loses ~1590 of 1600 codewords, the echo canceller recovers all (tag `checkpoint-4096qam-live`) |
+| air-scan-analog, 720p | 2/2 | - | PSNR 34 dB, 65 s |
+| DeepJSCC, 720p | 3/3 | - | PSNR 31.1 dB (the model's ceiling) in 4.2 s |
+| `slow`: air-qpsk / bpsk, room-16qam / qpsk / bpsk, narrow-16qam / qpsk / bpsk, ultra-256qam ... bpsk, fsk4 | 22/22 | 9-22 | 0 lost |
+
+**Position 2: 50 cm from the left speaker, parallel to it, propped up on a mug.**
+
+| modem | header v7 (TX-4, 19:51, `pos2_*`) | header v8 (TX-5 / RX-10, 11-28 00:15, `pos2v8_*`) |
+|---|---|---|
+| air-16qam, Full HD | 2/3 (48 lost each) | **3/3**, 0 lost, SNR 15.2, 19.3 kbit/s |
+| air-64qam, Full HD | 0/3 (no header) | **3/3**, SNR 17.9, 26.5 kbit/s; ~450 of 512 codewords fail the first pass, 33-93 lost after the echo canceller |
+| air-256qam / 1024qam / lo64 / 4096qam | 0/12 | 0/12, every header read, SNR 17-19 (needs 24-36) |
+| air-scan-analog, 720p | 0/2 (no header) | **2/2**, PSNR 25.5 dB |
+| DeepJSCC, 720p | 0/3 (no header) | **3/3**, PSNR 29.5-29.9 dB |
+| total | 2/23 | **11/23** |
+
+1. Header v8 (the air header, E28) works live: every header of the 23 transmissions at 50 cm
+   is read (v7: most were lost to the echo and the echo-biased frequency offset).
+2. At 50 cm the data SNR stops at ~18 dB whatever the modem: the room's echo beyond the
+   20 ms prefix, not noise (touching: 31 dB on the same modems). 64QAM is the densest that
+   passes; 256QAM and up need a longer guard or a better echo canceller there (next step).
+3. DeepJSCC degrades least with distance (31.1 -> 29.7 dB); the line scan 34 -> 25.5 dB.
+4. The phone decodes dense QAM ~3x slower than real time (Python on the phone): the 10 min
+   test needed ~20 min before the app's recording file was complete. Fixed for the file in
+   415444c (the WAV is written on the recorder side); decoding speed waits for the native core.
+
+**Phone placement (lifted vs flat, `abtest.py lift`, 23:44, touching the speaker, TX-5 /
+RX-10, 3 rounds per placement with 15 s pauses to move the phone):**
+
+| modem (30 kB) | lifted (bottom edge on the cable) | flat on the desk |
+|---|---|---|
+| air-16qam | **3/3**, SNR 22.9 | **3/3**, SNR 18.8 |
+| air-256qam | **3/3**, SNR 30.2 | 0/3, SNR 18.4 |
+| air-1024qam | **3/3**, SNR 31.2 | 0/3, SNR 23.2 |
+| air-1024qam-lo64 | **3/3**, SNR 32.5 | 0/3, SNR 22.8 |
+| air-4096qam | **2/3**, SNR 31.5 | 0/3, SNR 22.4 |
+
+5. The microphone hole is in the bottom edge: flat on the desk it loses 15-20 dB at 5-12 kHz
+   (the low carriers are unchanged), which kills everything above 16QAM. Lifted, it aims at
+   the speaker grille. This, not a transmitter change, was why 1024QAM "got worse" in the
+   evening: the A/B test of transmitters (`abtest.py tx1024`, 23:14, phone flat) failed
+   alike for every one of them, TX-1 of 2026-11-26 included. That run also measured the
+   7 kHz Doppler pilot: +5.6 dB data SNR (TX-4 23.3 dB vs 17.7 dB without the pilot).
+6. With the phone lifted the author received air-4096qam on the phone itself (RX-10, live).
+
+**DeepJSCC on one of the author's photos** (720x1280, touching, 23:59): PSNR 24.5 dB
+(value SNR 20.6 dB, clock -17.5 ppm), 5.35 s on air; a detailed photo, so below the
+31 dB of the smoother 720p test photo.
