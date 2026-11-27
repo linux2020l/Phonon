@@ -22,6 +22,13 @@ Plans (PLANS):
           each pair is played at 4 levels around its expected threshold (rows); the
           better variant still decodes one level lower, or loses fewer codewords there.
   "depth" air-1024qam interleaving depth 48 / 24 / 96, twice (E20 had one run only).
+  "all"   every modem once, fsk4 to air-4096qam, the ultra modems and the analog line
+          scan (the test card), each with ~8 s of data at its default settings: the
+          per-modem check before the protocol is frozen. Results with the measured net
+          speed; analog: PSNR against the sender's preview.
+`check` cuts the recording by the plan's own timing (found by correlating the sound
+envelopes once), so a transmission whose preamble was lost, an ultrasonic one or an
+analog one is still found and judged on its own.
 --gain-db shifts the whole file (a quieter or a louder path than the phone's).
 """
 from __future__ import annotations
@@ -72,15 +79,41 @@ def _depth_plan():
     return plan
 
 
-PLANS = {"clip": _clip_plan, "depth": _depth_plan}
+DATA_S = 8.0          # "all": seconds of data per modem (plus preamble, header, repair)
+TEST_CARD = Path(__file__).resolve().parent.parent / "samples" / "test_card.png"
 
 
-def _transmit(name: str, settings: dict) -> np.ndarray:
+def _all_plan():
+    from imgsound import analog, header, ldpc
+    plan = []
+    for name in header.MODEM_IDS:
+        if name is None:
+            continue
+        if analog.is_analog(name):
+            plan.append(("all", name, name, {"analog": True}))
+            continue
+        p = pipeline.ProtocolParams(modem=name)
+        rate = ldpc.CODES[p.fec] / ldpc.N if p.fec in ldpc.CODES else 223 / 255
+        nbytes = int(modem.get_modem(name).bit_rate * rate * DATA_S / 8 / (1 + p.repair_fraction))
+        plan.append(("all", name, name, {"bytes": max(200, nbytes)}))
+    return plan
+
+
+PLANS = {"clip": _clip_plan, "depth": _depth_plan, "all": _all_plan}
+
+
+def _transmit(name: str, settings: dict, folder: Path | None = None) -> np.ndarray:
+    if settings.get("analog"):
+        from imgsound import analog
+        x, _, preview = analog.transmit(TEST_CARD, params=pipeline.ProtocolParams(modem=name))
+        if folder is not None:                  # what the receiver is compared with
+            preview.save(folder / f"{name}_preview.png")
+        return x
     return _transmit_at(name, settings) * 10 ** (settings.get("gain_db", 0.0) / 20)
 
 
 def _transmit_at(name: str, settings: dict) -> np.ndarray:
-    payload = np.random.default_rng(SEED).bytes(settings.get("bytes", _BYTES[name]))
+    payload = np.random.default_rng(SEED).bytes(settings["bytes"] if "bytes" in settings else _BYTES[name])
     params = pipeline.ProtocolParams(modem=name, interleave_depth=settings.get("depth"))
     if "papr" not in settings:
         return pipeline.transmit(payload, params=params)
@@ -103,10 +136,10 @@ def make(plan_name: str) -> Path:
     gap = np.zeros(int(GAP_S * SR))
     parts, items, t = [gap], [], GAP_S
     for row, variant, name, settings in PLANS[plan_name]():
-        x = _transmit(name, settings)
+        x = _transmit(name, settings, folder)
         assert np.max(np.abs(x)) <= 1.0
-        items.append(dict(row=row, variant=variant, modem=name, at_s=round(t, 1),
-                          seconds=round(len(x) / SR, 1)))
+        items.append(dict(row=row, variant=variant, modem=name, at_s=round(t, 3),
+                          seconds=round(len(x) / SR, 3), bytes=settings.get("bytes")))
         print(f"{t:6.1f} s  {row:20} {variant:16} ({len(x) / SR:.1f} s)")
         parts += [x, gap]
         t += len(x) / SR + GAP_S
@@ -157,25 +190,63 @@ def loop(plan_name: str, device=None, gain_db: float = 0.0) -> None:
     check(plan_name, path)
 
 
+def _envelope(x: np.ndarray, hop: int = 480) -> np.ndarray:
+    """RMS per 10 ms (log), for finding where the plan starts in a recording."""
+    n = len(x) // hop
+    e = np.sqrt(np.mean(x[: n * hop].reshape(n, hop) ** 2, axis=1))
+    return np.log10(e + 1e-6)
+
+
+def _offset_s(plan: np.ndarray, rec: np.ndarray) -> float:
+    """Seconds by which the plan is late in the recording (envelope cross-correlation;
+    10 ms resolution, enough: every slice keeps a second of margin)."""
+    a, b = _envelope(plan), _envelope(rec)
+    a, b = a - a.mean(), b - b.mean()
+    n = 1 << int(np.ceil(np.log2(len(a) + len(b))))
+    c = np.fft.irfft(np.fft.rfft(b, n) * np.conj(np.fft.rfft(a, n)), n)
+    lag = int(np.argmax(c[: len(b)]))          # the recording may start before the plan
+    return lag * 0.01
+
+
+def _psnr(png: bytes, preview_path: Path) -> float | None:
+    from io import BytesIO
+    from PIL import Image
+    if not preview_path.exists():
+        return None
+    a = np.asarray(Image.open(BytesIO(png)).convert("RGB"), float)
+    b = np.asarray(Image.open(preview_path).convert("RGB").resize(a.shape[1::-1]), float)
+    mse = np.mean((a - b) ** 2)
+    return float(10 * np.log10(255 ** 2 / max(mse, 1e-9)))
+
+
 def check(plan_name: str, rec_path: Path) -> None:
     import live_regress as lr
     folder, items = _load_plan(plan_name)
     x, _ = audio_io.load_recording(rec_path)
-    starts = lr._starts(x)
-    print(f"{len(starts)} transmissions found, {len(items)} in the plan")
-    if len(starts) != len(items):
-        print("  (not the same: matched by order, check the modem column; a transmission\n"
-              "   whose first preamble or header was lost is missing and shifts the rest)")
-    lead = int(lr.LEAD_S * SR)
+    plan_x, _ = audio_io.load_recording(folder / "plan.wav")
+    off = _offset_s(plan_x, x)
+    print(f"the plan starts {off:.2f} s into the recording ({len(x) / SR:.0f} s long)")
     rows = []
-    for i, s in enumerate(starts[: len(items)]):
-        end = starts[i + 1] - lead if i + 1 < len(starts) else len(x)
-        r = lr._decode(x[max(0, s - lead):end])
-        it = items[i]
+    for it in items:
+        a = int((it["at_s"] + off - 1.0) * SR)
+        b = int((it["at_s"] + off + it["seconds"] + 1.5) * SR)
+        if a < 0 or b > len(x):
+            print(f"  {it['row']:20} {it['variant']:16} not in the recording")
+            continue
+        piece = x[a:b]
+        r = lr._decode(piece)
+        extra = ""
+        if r.get("ok") is not None and it.get("bytes") and r["ok"]:
+            extra = f"  net {it['bytes'] * 8 / it['seconds'] / 1000:.1f} kbit/s"
+        if it["modem"].endswith("analog"):
+            r = _analog_check(piece, folder / f"{it['modem']}_preview.png") | r
+            extra = r.get("note", "")
         mismatch = "" if r.get("modem", it["modem"]) == it["modem"] else f"  <== heard {r['modem']}"
-        print(f"{s / SR:6.1f} s  {it['row']:20} {it['variant']:16} {lr._fmt(r)}{mismatch}",
+        print(f"{it['at_s'] + off:6.1f} s  {it['row']:20} {it['variant']:16} {lr._fmt(r)}{extra}{mismatch}",
               flush=True)
         rows.append((it["row"], it["variant"], r))
+    if len({rw for rw, _, _ in rows}) == len(rows) or plan_name == "all":
+        return
     print("\nper row and variant: complete / codewords lost / first-pass failures / SNR")
     variants = list(dict.fromkeys(v for _, v, _ in rows))
     for row in dict.fromkeys(rw for rw, _, _ in rows):
@@ -185,11 +256,24 @@ def check(plan_name: str, rec_path: Path) -> None:
             if not rs:
                 continue
             snr = [r["snr_med"] for r in rs if r.get("snr_med") is not None]
-            lost = sum(r["lost"] if "lost" in r else r["first_fail"] for r in rs)
+            lost = sum(r["lost"] if "lost" in r else (r["first_fail"] or 0) for r in rs)
             cells.append(f"{v}: {sum(r['ok'] for r in rs)}/{len(rs)} {lost:4} "
-                         f"{sum(r['first_fail'] for r in rs):4} "
+                         f"{sum(r['first_fail'] or 0 for r in rs):4} "
                          + (f"{np.mean(snr):5.1f}" if snr else "    -"))
         print(f"  {row:20} " + "  |  ".join(cells))
+
+
+def _analog_check(piece: np.ndarray, preview: Path) -> dict:
+    """An analog picture: PSNR against the sender's preview, the training SNR."""
+    try:
+        r = pipeline.receive(piece)
+    except pipeline.ReceiveError as e:
+        return dict(ok=False, error=str(e)[:90], first_fail=None)
+    psnr = _psnr(r.objects[0], preview) if r.objects.get(0) else None
+    note = (f"  PSNR {psnr:.1f} dB" if psnr is not None else "") + (
+        f", training SNR {r.analog_snr_db:.1f} dB" if r.analog_snr_db is not None else "")
+    return dict(ok=r.objects.get(0) is not None, modem=r.modem, total=0, lost=0,
+                first_fail=None, snr_med=None, note=note)
 
 
 def main() -> None:

@@ -183,7 +183,7 @@ gives its direction). Details in `sync.py`'s docstring.
 
 | offset | size | field | notes |
 |---|---|---|---|
-| 0 | 1 | version | 6 |
+| 0 | 1 | version | 7 |
 | 1 | 1 | modem_id | index into MODEM_IDS (16.1) |
 | 2 | 1 | fec_id | 0 rs, 1 ldpc (7/8), 2 ldpc23, 3 ldpc12 |
 | 3 | 1 | fec_param | RS: parity bytes per codeword; LDPC: 0 |
@@ -204,7 +204,7 @@ gives its direction). Details in `sync.py`'s docstring.
 
 Protection: the 24 bytes + 16 Reed-Solomon parity bytes (shortened RS, 1) = **40 bytes
 on air**. Receiver validation (a header failing any rule is garbage): RS decodes, CRC
-matches, version = 6, modem_id names a modem (not a retired id), fec_id < 4,
+matches, version = 7, modem_id names a modem (not a retired id), fec_id < 4,
 depth >= 1, fec_param <= 128, layout_mode <= 3, `first_block + n_blocks <=
 total_blocks` when total_blocks > 0, a band (if any) is allowed for that modem (6.4).
 
@@ -603,7 +603,9 @@ FEC_IDS: 0 rs, 1 ldpc, 2 ldpc23, 3 ldpc12 (append only).
   wrapped, sealed, signed) or, for a modem, needs a NEW modem id.
 - Exception while not frozen (author's decision, 2026-11-26): changes may break old
   recordings (the air notch did); the reference receiver reads header v7 only.
-- The header's 2 reserved bytes are for a field old receivers may ignore.
+- The header has no reserved bytes left (v7 used them for flags and round): bits 1-7 of
+  `flags` (sent 0, ignored on receive) are for features old receivers may ignore; a
+  field they must understand needs a new header version.
 - Every change to a normative part must update this document, its test vector, and
   DECISIONS.md.
 - A header whose RS and CRC are fine but whose version is HIGHER than the receiver's is

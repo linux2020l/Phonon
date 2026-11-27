@@ -105,7 +105,8 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py live_regress.py run ../out/regress/NAME.json           # replay every live recording, per transmission (~6 min)
 & $py live_regress.py compare ../out/regress/A.json ../out/regress/B.json   # what a receiver change did on real sound
 & $py live_regress.py run ../out/regress/cp.json --rev checkpoint-1024qam-live   # an older receiver (docs/VERSIONS.md)
-& $py abtest.py list                                         # live A/B plans (left speaker): clip, depth
+& $py abtest.py list                                         # live plans (left speaker): clip, depth, all
+& $py abtest.py make all; & $py abtest.py play all            # every modem once, fsk4 ... 4096QAM, ultra, analog (6.0 min)
 & $py abtest.py make clip; & $py abtest.py play clip          # build + play (5.1 min); the phone records
 & $py abtest.py check clip REC.wav                           # per level and variant: complete / lost / SNR
 & $py probe.py make ../out/hwtest/probe.wav                         # channel probe signal (12.8 s)
