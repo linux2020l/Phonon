@@ -245,20 +245,29 @@ def test_clock_search_for_long_wideband_blocks(monkeypatch):
     unless the receiver searches the clock error on the first block
     (pipeline._SegmentDecoder._search_clock): the drift inside a 1.4 s block
     turns the top carriers by ~5 rad, and without a decoded block there is
-    nothing to measure the drift from. Registered for this test only."""
+    nothing to measure the drift from. Registered for this test only.
+    Without the postamble: with it, preamble + postamble give the clock too (below)."""
     from imgsound import header, modem, modem_ofdm
     prof = modem_ofdm.OfdmProfile("tlong", (300.0, 20000.0), cp=2160, backoff=144,
                                   freq_smooth=0, fft_size=3840)
     monkeypatch.setitem(modem_ofdm.PROFILES, "tlong", prof)
     monkeypatch.setattr(header, "MODEM_IDS", header.MODEM_IDS + ["tlong-16qam"])
     monkeypatch.setattr(modem, "MODEMS", modem.MODEMS + ["tlong-16qam"])
-    p = pipeline.ProtocolParams(modem="tlong-16qam", fec="ldpc23", interleave_depth=24)
+    p = pipeline.ProtocolParams(modem="tlong-16qam", fec="ldpc23", interleave_depth=24,
+                                postamble=False)
     payload = np.random.default_rng(1).integers(0, 256, 12000, dtype=np.uint8).tobytes()
     y = channel.clock_offset(pipeline.transmit(payload, params=p), 30)
     monkeypatch.setattr(pipeline, "CLOCK_SEARCH_BLOCKS", 0)
     with pytest.raises(pipeline.ReceiveError):
         pipeline.receive(y)
     monkeypatch.setattr(pipeline, "CLOCK_SEARCH_BLOCKS", 3)
+    r = pipeline.receive(y)
+    assert r.ok and r.codewords_failed == 0
+    # The same with its postamble and no search: the clock from preamble + postamble
+    # (pipeline._postamble_clock) is what the second pass then uses.
+    p = dataclasses.replace(p, postamble=None)
+    y = channel.clock_offset(pipeline.transmit(payload, params=p), 30)
+    monkeypatch.setattr(pipeline, "CLOCK_SEARCH_BLOCKS", 0)
     r = pipeline.receive(y)
     assert r.ok and r.codewords_failed == 0
 

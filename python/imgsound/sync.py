@@ -119,6 +119,9 @@ class SyncResult:
     score: float           # coarse score 0..1 (share of band energy on the 7 tones)
     freq_offset_hz: float  # estimated frequency shift of the received signal
     fast_header: bool | None = None  # blip down = fast header; None = blip not clear
+    # A postamble moved to its segment's start (pipeline._place_postambles): the SENT
+    # samples from that start to the postamble, whose real place is start + span.
+    span: int | None = None
 
 
 def _pattern(sample_rate: int, offset_hz: float = 0.0, analytic: bool = False) -> np.ndarray:

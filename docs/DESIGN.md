@@ -1657,6 +1657,31 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     (ssb 16QAM 7/8 -> 5/8 at 9 dB: one 3 dB step, trial noise). 63 live recordings (run11-
     13, the night's 1024QAM, phone A/B runs): no picture changed state, failed codewords
     1647 -> 1623. Tests pass. Default since this commit (DECISIONS B6). Depth stays (D3).
+  - E20 live dense QAM, morning 2026-11-27 (laptop LEFT speaker as the GUI -> phone app,
+    unprocessed mic, run by adb; recordings out/live/morning/). 256QAM with / without the
+    pilot: 240/240 both. 1024QAM, codewords lost of 240 (288 at depth 96):
+
+    | run | depth 48 | 48 no pilot | 24 | 24 no pilot | 96 | 96 no pilot | 48 +3 dB | 48, pilot -6 dB |
+    |---|---|---|---|---|---|---|---|---|
+    | 08:48 (2-4 kHz at 6-10 dB) | 179, 154 | 239 | | | | | | |
+    | 09:09 (2-4 kHz at 18-21 dB) | 14 | 12 | 4 | 240 | **0** | 26 | 1 | 20 |
+    | 09:09 replayed, postamble clock | 14 | **0** | 4 | 99 | 0 | 26 | 1 | 20 |
+
+    The same 1024QAM on both speakers: nothing (the second speaker combs the spectrum, 9-11
+    dB dips at 14-18 kHz). Constellation SNR is flat across the blocks of a transmission
+    (~29 dB at 4-16 kHz): the losses at the end that the author saw in the app are 1024QAM
+    sitting on its threshold, not a defect of the last blocks (the fountain repair packets
+    simply come last). Between the two runs only the 2-4 kHz band changed (the author had
+    handled the phone): 1024QAM is that sensitive to the placement. **The pilot helps
+    1024QAM**: the phone's clock is ~12 ppm off the laptop's; the dewarper removes it before
+    the demodulator, +1 dB of constellation SNR, which on the threshold decides (1 vs 61-86
+    packets at 08:48). Without it, short blocks (depth 24: 1.1 s) did not decode at all: no
+    block decoded -> no clock measured -> none decodes. Fixed in the receiver:
+    `pipeline._postamble_clock`, the distance from the preamble to the postamble (9-16 ppm
+    measured, true 12) as one more candidate of the clock search and as the second pass's
+    clock when the search found none (as the only clock it made depth 96 worse: a 3 s block
+    needs ~1 ppm, which the search + the blocks' own fit give). A pilot 6 dB quieter still
+    does its job (20 vs 14 lost): an option for the "harsh" pilot.
   - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
     clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
     core_hz)` (carrier classes; experimental, no modem id), `experiments/

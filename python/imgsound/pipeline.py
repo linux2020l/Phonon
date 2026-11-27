@@ -1037,16 +1037,35 @@ def _place_postambles(syncs, headers, sr):
     turn it into that segment's start (a "preamble" there with the header, unflagged),
     so the grouping below treats it like the segment's own preamble. Its score is
     lowered so that the segment's real preamble, if heard too, wins (it is exact; the
-    postamble's position carries the clock drift over the segment)."""
+    postamble's position carries the clock drift over the segment). That drift is kept:
+    `span` lets _receive_part measure the clock from the two (_postamble_clock)."""
     syncs, headers = list(syncs), list(headers)
     for i, (h, _) in enumerate(headers):
         if h is None or not h.postamble:
             continue
         p = ProtocolParams(h.modem, h.rs_parity, h.depth, fec=h.fec)
-        start = syncs[i].start - h.n_blocks * p.block_samples - _sync_samples(sr, p.fast_header)
-        syncs[i] = dataclasses.replace(syncs[i], start=start, score=syncs[i].score - 1.0)
+        span = h.n_blocks * p.block_samples + _sync_samples(sr, p.fast_header)
+        syncs[i] = dataclasses.replace(syncs[i], start=syncs[i].start - span,
+                                       score=syncs[i].score - 1.0, span=span)
         headers[i] = (dataclasses.replace(h, postamble=False), 0.0)
     return syncs, headers
+
+
+MAX_CLOCK_PPM = 300.0   # a measured clock error beyond this is a wrong detection
+
+
+def _postamble_clock(pre, post) -> float | None:
+    """Clock ratio (recording samples per sent sample) of a segment whose preamble `pre`
+    and postamble `post` (moved to the segment's start, with its span) were both heard:
+    the recording's distance between the two over the sent one. Why: a short
+    transmission has one preamble, so the clock came only from its blocks, which needs
+    blocks that decode without it. Live (2026-11-27, phone 12 ppm off the laptop):
+    air-1024qam at depth 24 without the Doppler pilot decoded nothing, its 1.4 s blocks
+    turning ~1 sample each; the two starts measure 9-16 ppm (error ~3 ppm)."""
+    if post is None or pre.span is not None or not post.span:
+        return None
+    ratio = (post.start + post.span - pre.start) / post.span
+    return ratio if abs(ratio - 1.0) * 1e6 <= MAX_CLOCK_PPM else None
 
 
 def analog_receiver(s, h, timing) -> "analog.Receiver":
@@ -1211,6 +1230,7 @@ def _receive_part(samples, sr, syncs, headers, idx, t_from, t_to, use_erasures,
     # a false detection or belongs to another part.
     in_part = set(idx)
     found: dict[int, int] = {}
+    posts: dict[int, int] = {}           # segment -> its postamble (moved to its start)
     for i, s in enumerate(syncs):
         if not (t_from <= s.start < t_to):
             continue
@@ -1219,6 +1239,8 @@ def _receive_part(samples, sr, syncs, headers, idx, t_from, t_to, use_erasures,
         on_grid = abs(offset - j * seg_len) <= max(200, 200e-6 * abs(offset))
         if i not in in_part and not (headers[i][0] is None and on_grid):
             continue
+        if s.span is not None:
+            posts[j] = i
         if j not in found or s.score > syncs[found[j]].score:
             found[j] = i
     js = np.array(sorted(found))
@@ -1230,6 +1252,10 @@ def _receive_part(samples, sr, syncs, headers, idx, t_from, t_to, use_erasures,
     else:
         a, b = starts[0] - js[0] * seg_len, float(seg_len)
         clock_ratio = None  # one preamble: _decode_segment measures it from its blocks
+    # One segment: its preamble and its postamble, if both were heard, give a first
+    # guess of the clock (blocks decoded later measure it better: they take over).
+    clock_guess = (_postamble_clock(syncs[found[js[0]]], syncs[posts[js[0]]])
+                   if clock_ratio is None and js[0] in posts else None)
 
     # Segments to try: inside the time window, up to one past the last preamble
     # found (in case the last preamble was lost).
@@ -1257,7 +1283,7 @@ def _receive_part(samples, sr, syncs, headers, idx, t_from, t_to, use_erasures,
             continue
         _decode_segment(samples, seg_start + sync_len + int(round(
             np.clip(h_timing, -MAX_TIMING_STEP, MAX_TIMING_STEP))), n_blocks, first_block,
-            df, seg_params, anchor_h.image_id, st, clock_ratio)
+            df, seg_params, anchor_h.image_id, st, clock_ratio, clock_guess)
         if st.all_complete(layout):
             break
     return part_params
@@ -1270,13 +1296,15 @@ def key_of(h) -> tuple:
 
 
 def _decode_segment(samples, start, n_blocks, first_block, df, p: ProtocolParams,
-                    image_id: int, st: _RxState, clock_ratio: float | None = None) -> None:
+                    image_id: int, st: _RxState, clock_ratio: float | None = None,
+                    clock_guess: float | None = None) -> None:
     """Demodulate and decode the blocks of one segment into the receiver state.
 
     clock_ratio (recording samples per sent sample) is passed to the modem; if
     the caller does not know it (a part with a single preamble), it is measured
     here from the timing of the blocks decoded so far (a straight line through
-    their measured positions), from the third block on.
+    their measured positions), from the third block on. Until then clock_guess
+    (preamble + postamble, _postamble_clock) is used, else a search per block.
 
     Second pass (OFDM): if a codeword failed, the failed blocks are demodulated
     again with what the whole segment taught us (no format change), in two tries:
@@ -1291,7 +1319,8 @@ def _decode_segment(samples, start, n_blocks, first_block, df, p: ProtocolParams
          raw BER. Hence a second try only, after the plain one.
     Only codewords that failed so far are added, so a try can never lose any.
     """
-    dec = _SegmentDecoder(start, n_blocks, first_block, df, p, image_id, st, clock_ratio)
+    dec = _SegmentDecoder(start, n_blocks, first_block, df, p, image_id, st, clock_ratio,
+                          clock_guess)
     dec.step(samples)
     dec.finish(samples)
 
@@ -1303,11 +1332,16 @@ class _SegmentDecoder:
     second pass and reports the codewords that stayed lost."""
 
     def __init__(self, start, n_blocks, first_block, df, p: ProtocolParams, image_id: int,
-                 st: _RxState, clock_ratio: float | None = None):
+                 st: _RxState, clock_ratio: float | None = None,
+                 clock_guess: float | None = None):
         self.start, self.n_blocks, self.first_block = start, n_blocks, first_block
         self.df, self.p, self.image_id, self.st = df, p, image_id, st
         self.clock_ratio = clock_ratio
         self.ratio_guess = None           # from _search_clock, until two blocks are seen
+        # Preamble + postamble (_postamble_clock): one more candidate of the search (its
+        # ~3 ppm error is too much for a 3 s block, whose search finds better), and the
+        # clock of the second pass when the search found none (short blocks).
+        self.post_guess = clock_guess
         self.df_checked = False           # _fix_offset done (first OFDM block)
         self.searches = 0
         self.blk = 0                      # next block to decode
@@ -1408,8 +1442,10 @@ class _SegmentDecoder:
         """
         p = self.p
         best, best_n = None, n_now
-        for ppm in CLOCK_SEARCH_PPM:
-            ratio = 1.0 / (1.0 + ppm * 1e-6)     # channel.clock_offset's convention
+        ratios = [1.0 / (1.0 + ppm * 1e-6) for ppm in CLOCK_SEARCH_PPM]  # clock_offset's convention
+        if self.post_guess is not None:
+            ratios.insert(0, self.post_guess)
+        for ratio in ratios:
             try:
                 d = p.m.demodulate_block(samples, self.start, p.block_bytes, self.df, ratio)
             except ValueError:
@@ -1425,7 +1461,8 @@ class _SegmentDecoder:
     def finish(self, samples) -> None:
         st = self.st
         st.max_drift = max(st.max_drift, abs(self.drift))
-        _second_pass(samples, self.done, self.first_block, self.df, self.p, self.image_id, st)
+        _second_pass(samples, self.done, self.first_block, self.df, self.p, self.image_id, st,
+                     self.post_guess)
         for blk, _, _, _, oks in self.done:     # what even the second pass could not save
             for i, ok in enumerate(oks):
                 if not ok:
@@ -1467,7 +1504,7 @@ def _add_codeword(message, n_fixed, p: ProtocolParams, image_id: int, st: _RxSta
 
 
 def _second_pass(samples, done, first_block, df, p: ProtocolParams, image_id: int,
-                 st: _RxState) -> None:
+                 st: _RxState, clock_guess: float | None = None) -> None:
     """See _decode_segment. done: (block, start, clock ratio, DemodResult, ok per
     codeword) of the first pass."""
     failed = [x for x in done if not all(x[4])]
@@ -1488,6 +1525,8 @@ def _second_pass(samples, done, first_block, df, p: ProtocolParams, image_id: in
     prior = (np.where(looks > 0, acc / np.maximum(looks, 1e-12), 0), looks)
     tries = [None, prior] if abs(residual) >= MIN_RESIDUAL_HZ else [prior]
     for blk, start, ratio, _, oks in failed:   # oks is updated in place (see the caller)
+        if ratio is None:
+            ratio = clock_guess                 # no clock found in the first pass
         for channel_prior in tries:
             try:
                 d = p.m.demodulate_block(samples, start, p.block_bytes, df + residual, ratio,

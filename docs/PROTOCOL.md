@@ -135,6 +135,9 @@ sync_len` samples before the postamble's preamble (sync_len = preamble + gaps + 
 Use: a receiver that missed the start (joined late; VOX or squelch cut the first
 preamble) finds the transmission at its end and decodes the audio it kept; every receiver
 learns that the transmission ended (not a fade).
+Receiver behaviour (reference): when a one-segment part's preamble AND postamble are
+heard, their distance over the sent one is the clock ratio (error ~3 ppm): a candidate of
+the clock search on the first blocks, and the clock of the second pass if none was found.
 
 Transmitter policy (`ProtocolParams.postamble`, None = auto), not for analog:
 - the last part has ONE segment: a postamble in the part's own header kind (fast 0.65 s,

@@ -192,6 +192,9 @@ that could not be joined late, a first preamble cut by VOX / squelch, and marks 
 **Cost**: 0.65 s with the fast header; a robust (2.97 s) postamble only when the last
 part has one segment. Longer robust transmissions get a fast-header postamble as an end
 marker (author, 2026-11-26: "for long ones just mark the end").
+**Also (2026-11-27)**: preamble + postamble measure the clock of a one-segment
+transmission (receiver only). Live 1024QAM without the Doppler pilot, phone 12 ppm off:
+depth 24 0 -> 141 of 240 codewords, depth 48 12 -> 0 lost (DESIGN E20).
 **Alternatives**: a second preamble in the middle of a short transmission (same cost, no
 end marker); a marker per block (1-3 % always).
 

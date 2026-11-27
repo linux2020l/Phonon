@@ -18,7 +18,7 @@ walkie-talkies and radios when there is no internet.
   - [docs/DECISIONS.md](docs/DECISIONS.md): one record per decision: why, what was rejected,
     the cost, the evidence. Read the record before changing what it covers.
   - [docs/CORE.md](docs/CORE.md): plan of the native core (C/C++ or Rust).
-  - [docs/DESIGN.md](docs/DESIGN.md): the research log with all measurements (E1-E19).
+  - [docs/DESIGN.md](docs/DESIGN.md): the research log with all measurements (E1-E20).
   - [docs/ROADMAP.md](docs/ROADMAP.md): done / next / rejected, short.
   A change to anything normative updates PROTOCOL.md, its test vector and DECISIONS.md in
   the same commit.
