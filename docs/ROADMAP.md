@@ -77,6 +77,8 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
     The live dense-QAM "regression" of 2026-11-26: not the pilot, not the code (DESIGN
     E16, live check); the author's runs had another playback response (cause open); the
     pilot's loudness is still open.
+    2026-11-27: `live_regress.py` (replay of every live recording) and E22, the first
+    pass borrows the earlier blocks' channel (short blocks; DONE, receiver only).
 15. **Receiver structure** (author's question 2026-11-26, CORE 4.1): one shared front end
     (preamble + header), a back end per protocol: make it an explicit strategy per profile
     in the core; to think over.
@@ -106,6 +108,8 @@ restrictions in Ukraine; no encryption on amateur bands. Steps 1-2 transmit noth
 
 ## Open questions for the author
 
+- **Names** (the author, 2026-11-27): a new name for the program; a name for our protocols
+  (the modulations keep their names); names for the TX / RX versions (docs/VERSIONS.md).
 - Codec2 worth the NDK work (item 5)?
 - SC-FDE: approve the plan when it is written (item 3).
 - Not wanted (2026-11-26): dithering / 1-bit pictures (no saving over grey; only a display

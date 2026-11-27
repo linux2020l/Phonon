@@ -114,6 +114,10 @@ rejected (0.1-0.5 dB more than clipping harder, at equal out-of-band power). 16Q
 FM / HF checked: proposal BPSK / QPSK 4, air 16QAM 6, 64QAM 7, 256QAM 9 dB (+~1 dB on
 linear paths), narrow 16QAM stays 8 (through an FM radio 6 dB loses ~1 dB). Waits for
 the author and a live A/B.
+Live A/B ready: `abtest.py clip` plays each pair at 4 levels around its threshold. Simulated
+(white noise at a fixed level + 12 ppm, `abtest.py check` of the plan): B7 decodes at the level
+where today's target fails for QPSK (-28 dB: 27/48 lost vs 0) and 64QAM (-14 dB: 66/96 vs 3),
+with fewer first-pass failures for 16 / 256QAM (14 vs 0) one level above their limit.
 
 ### B8. Custom band (`@LO-HI`)
 **Why**: a radio with a narrow filter, a noisy part of the spectrum. **Constraint**:

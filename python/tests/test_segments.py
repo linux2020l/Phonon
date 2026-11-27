@@ -287,6 +287,31 @@ def test_biased_preamble_offset_is_fixed_from_the_first_block(monkeypatch):
             assert sum(failed) == 0
 
 
+def test_first_pass_uses_the_earlier_blocks_channel(monkeypatch):
+    """Short blocks (room-16qam: 7 symbols) see each carrier's pilot 1-2 times: alone,
+    many fail in the first pass and wait for the second pass's segment-wide channel
+    (live 2026-11-27: air-1024qam at depth 24 failed EVERY block in the first pass).
+    pipeline.FIRST_PASS_PRIOR retries such a block with the earlier blocks' channel.
+    Measured at 14 dB: first-pass failures 36 -> 5, both end with all 60 decoded."""
+    p = pipeline.ProtocolParams(modem="room-16qam", postamble=False)
+    payload = np.random.default_rng(12).bytes(8000)
+    tx = pipeline.transmit(payload, params=p)
+    first = {}
+    for flag in (False, True):
+        monkeypatch.setattr(pipeline, "FIRST_PASS_PRIOR", flag)
+        rx = channel.simulate(tx, channel.ChannelModel("t", clock_ppm=20.0), FS, 14.0,
+                              np.random.default_rng(13))
+        fails = []
+
+        def events(kind, **d):
+            if kind == "block":
+                fails.append(d["n"] - d["ok"])
+        r = pipeline.receive(rx, events=events)
+        assert r.ok and r.payload == payload
+        first[flag] = sum(fails)
+    assert first[True] < 0.3 * first[False], first
+
+
 def test_headers_announce_the_whole_transmission():
     """Header v6: every segment header carries total_blocks = the blocks of the
     whole transmission (all parts of a hybrid picture too); 0 = unknown. A header

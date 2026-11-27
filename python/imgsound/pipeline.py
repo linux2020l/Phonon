@@ -82,6 +82,12 @@ MIN_RESIDUAL_HZ = 0.05
 # simply bad does not cost 14 demodulations per block.
 CLOCK_SEARCH_PPM = [s * m for m in range(15, 106, 15) for s in (-1, 1)]
 CLOCK_SEARCH_BLOCKS = 3
+# First pass: a block that did not decode completely is tried again with the channel of
+# the segment's earlier blocks (their pilots, decoded or not) added to its own estimate,
+# as the second pass does with all blocks (_channel_prior). Live 2026-11-27, air-1024qam
+# at depth 24 (8 symbols per block): every block failed alone at 30 dB SNR (too few pilot
+# looks per carrier), all decoded with the prior. False = only the second pass uses it.
+FIRST_PASS_PRIOR = True
 
 # Hybrid mode: the preview gets at least this many repair symbols and at least
 # PREVIEW_REPAIR_FRACTION x K. It is small (2-3 symbols), so this is cheap, and
@@ -1381,6 +1387,8 @@ class _SegmentDecoder:
                 if found is not None:
                     ratio, d, results = found
                     self.ratio_guess = ratio
+            if FIRST_PASS_PRIOR and d.channel is not None and not all(m is not None for m, _ in results):
+                d, results = self._with_prior(samples, ratio, d, results)
             b = self.first_block + self.blk
             st.raw_blocks[b] = d.data
             oks = []
@@ -1427,6 +1435,28 @@ class _SegmentDecoder:
         results2 = _fec_decode_block(d2, self.p)
         if sum(m is not None for m, _ in results2) >= sum(m is not None for m, _ in results):
             self.df += res
+            return d2, results2
+        return d, results
+
+    def _with_prior(self, samples, ratio, d, results):
+        """The block again with the channel of the segment's earlier blocks added
+        (FIRST_PASS_PRIOR); kept only if it decodes more codewords, so a channel that
+        changed since then cannot make the first pass worse."""
+        before = [x[3] for x in self.done if x[3].channel is not None]
+        if not before:
+            return d, results
+        try:
+            d2 = self.p.m.demodulate_block(samples, self.start, self.p.block_bytes, self.df,
+                                           ratio, channel_prior=_channel_prior(before))
+        except ValueError:
+            return d, results
+        results2 = _fec_decode_block(d2, self.p)
+        # (d2.channel is still the block's own estimate: the prior is not counted twice
+        # by the next block or the second pass)
+        if sum(m is not None for m, _ in results2) > sum(m is not None for m, _ in results):
+            # The display's SNR stays the block's own: rx_status' thresholds were
+            # calibrated on it; against the prior the pilots scatter 1-3 dB more (live).
+            d2.snr_db = d.snr_db
             return d2, results2
         return d, results
 
@@ -1506,6 +1536,20 @@ def _add_codeword(message, n_fixed, p: ProtocolParams, image_id: int, st: _RxSta
     return True
 
 
+def _channel_prior(demods: list) -> tuple:
+    """(channel, looks) per carrier from blocks' pilot estimates (DemodResult.channel /
+    channel_looks; demodulate_block's channel_prior): their sum weighted by the looks,
+    each block first turned onto the first one's common phase (every block has its own).
+    The pilots are known symbols: a block that did not decode still adds its looks."""
+    acc = demods[0].channel * demods[0].channel_looks
+    looks = demods[0].channel_looks.astype(float)
+    for d in demods[1:]:
+        turn = (np.conj(acc) * d.channel * d.channel_looks).sum()
+        acc = acc + d.channel * d.channel_looks * np.exp(-1j * np.angle(turn))
+        looks = looks + d.channel_looks
+    return np.where(looks > 0, acc / np.maximum(looks, 1e-12), 0), looks
+
+
 def _second_pass(samples, done, first_block, df, p: ProtocolParams, image_id: int,
                  st: _RxState, clock_guess: float | None = None) -> None:
     """See _decode_segment. done: (block, start, clock ratio, DemodResult, ok per
@@ -1517,15 +1561,7 @@ def _second_pass(samples, done, first_block, df, p: ProtocolParams, image_id: in
     # Offset left over: average of the blocks, weighted by their pilot looks.
     w = np.array([d.channel_looks.sum() for d in with_channel], dtype=float)
     residual = float(np.average([d.freq_residual_hz for d in with_channel], weights=w))
-    # Channel: sum of the blocks, each first turned onto the first one's
-    # common phase (every block has its own).
-    acc = with_channel[0].channel * with_channel[0].channel_looks
-    looks = with_channel[0].channel_looks.astype(float)
-    for d in with_channel[1:]:
-        turn = (np.conj(acc) * d.channel * d.channel_looks).sum()
-        acc = acc + d.channel * d.channel_looks * np.exp(-1j * np.angle(turn))
-        looks = looks + d.channel_looks
-    prior = (np.where(looks > 0, acc / np.maximum(looks, 1e-12), 0), looks)
+    prior = _channel_prior(with_channel)
     tries = [None, prior] if abs(residual) >= MIN_RESIDUAL_HZ else [prior]
     for blk, start, ratio, _, oks in failed:   # oks is updated in place (see the caller)
         if ratio is None:

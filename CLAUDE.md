@@ -18,8 +18,12 @@ walkie-talkies and radios when there is no internet.
   - [docs/DECISIONS.md](docs/DECISIONS.md): one record per decision: why, what was rejected,
     the cost, the evidence. Read the record before changing what it covers.
   - [docs/CORE.md](docs/CORE.md): plan of the native core (C/C++ or Rust).
-  - [docs/DESIGN.md](docs/DESIGN.md): the research log with all measurements (E1-E21).
+  - [docs/DESIGN.md](docs/DESIGN.md): the research log with all measurements (E1-E22).
   - [docs/ROADMAP.md](docs/ROADMAP.md): done / next / rejected, short.
+  - [docs/VERSIONS.md](docs/VERSIONS.md): protocol (header) vs transmitter (TX-n) vs receiver
+    (RX-n) versions, `imgsound/versions.py`, and the `checkpoint-*` tags of setups that worked
+    live. A change of the sent audio bumps TX_VERSION, a change of what the receiver decodes
+    bumps RX_VERSION with its `live_regress.py compare` result; a new live success gets a tag.
   A change to anything normative updates PROTOCOL.md, its test vector and DECISIONS.md in
   the same commit.
 
@@ -100,6 +104,10 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py hwtest.py watch FOLDER                                  # check every new recording in FOLDER -> out/hwtest/runN/
 & $py live_regress.py run ../out/regress/NAME.json           # replay every live recording, per transmission (~6 min)
 & $py live_regress.py compare ../out/regress/A.json ../out/regress/B.json   # what a receiver change did on real sound
+& $py live_regress.py run ../out/regress/cp.json --rev checkpoint-1024qam-live   # an older receiver (docs/VERSIONS.md)
+& $py abtest.py list                                         # live A/B plans (left speaker): clip, depth
+& $py abtest.py make clip; & $py abtest.py play clip          # build + play (5.1 min); the phone records
+& $py abtest.py check clip REC.wav                           # per level and variant: complete / lost / SNR
 & $py probe.py make ../out/hwtest/probe.wav                         # channel probe signal (12.8 s)
 & $py probe.py analyze ../out/hwtest/rec_probe.m4a                 # analyze a real recording of it
 & $py simulate.py IN.wav OUT.wav --channel ideal --ir ../out/hwtest/REC_ir.wav --snr 30  # measured path

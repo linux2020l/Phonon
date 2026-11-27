@@ -1,0 +1,45 @@
+# Versions and checkpoints
+
+Three things have versions, kept apart on purpose:
+
+- **Protocol** (the on-air format): `header.VERSION`, sent in every header. A receiver
+  reads only its own version (an older recording needs an older receiver: `live_regress.py
+  --rev`). PROTOCOL.md is its specification.
+- **Transmitter** (`imgsound/versions.py` `TX_VERSION`): what is sent with that format:
+  pilot, postamble, PAPR targets, lead-in tone, defaults.
+- **Receiver** (`RX_VERSION`): how the audio is decoded: channel estimate, clock, soft
+  bits, second pass.
+
+Rules: a change that alters the sent audio bumps TX; a change that alters what the
+receiver gets from the same audio bumps RX and adds its `live_regress.py compare`
+result here. A setup that worked live gets a **checkpoint** tag (`checkpoint-*`, pushed),
+so it can be checked out, rebuilt and compared with the current code (receiver:
+`live_regress.py run OUT.json --rev TAG`; transmitter: `git worktree add ../cp TAG`, then
+`encode.py` there). Names for the versions: the author's choice, still open.
+
+## Checkpoints
+
+| tag | commit | what worked |
+|---|---|---|
+| `checkpoint-1024qam-live` | 7a85bf5 (2026-11-26 04:03) | first air-1024qam over the air, 03:53-03:57: laptop -> S23+, the 4K photo (492 kB) in 73.7 s = 53.4 kbit/s net, complete. Header v6, no Doppler pilot. |
+| `checkpoint-before-air-pilot` | a558e2b (2026-11-26 19:50) | the last state before the air Doppler pilot, header v7 and the receiver changes of 11-26 / 11-27 (TX-1, RX-2). |
+
+## Transmitter
+
+| version | from | header | change |
+|---|---|---|---|
+| TX-1 | 7a85bf5 | v6 | 256QAM / 1024QAM; the state of the first live 1024QAM |
+| TX-2 | c2c0e84 | v6 | air Doppler pilot 7 kHz in a carrier notch (E16; ultra pilot 637a192) |
+| TX-3 | db1df5d | v7 | header v7 (postamble, round), postambles, 7 kHz notch in every profile; lead-in tone option (4070612) |
+
+## Receiver
+
+| version | from | change | live replay (`live_regress.py`) |
+|---|---|---|---|
+| RX-1 | 7a85bf5 | the state of the first live 1024QAM | (v6 recordings only) |
+| RX-2 | fcc1e73 | header timing retries in reverberant rooms (E14) | |
+| RX-3 | c2c0e84 | Doppler dewarper on the air pilot (E16) | |
+| RX-4 | db1df5d | header v7; timing only from blocks with >= half decoded; limits | |
+| RX-5 | a0ef1fe | per-symbol soft-bit weights in dropouts (E19) | |
+| RX-6 | 146e04d | clock from preamble + postamble (one-segment transmissions) | baseline 71d10bd: 10/34 complete, 6148 lost, 6736 first-pass |
+| RX-7 | (E22) | first pass borrows the earlier blocks' channel (short blocks) | 10/34, 6102 lost, 6402 first-pass; 8 better, 0 worse |

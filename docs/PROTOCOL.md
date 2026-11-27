@@ -568,7 +568,9 @@ Not normative, but what the reference receiver relies on:
    weighted by |H|^2 / per-carrier noise; LDPC or RS (with erasures from per-byte
    quality < 0.4). Clock drift from the preambles' spacing or a search
    (+-15..105 ppm) when the first blocks fail; frequency residual checked on the first
-   OFDM block of a segment. A second pass with the channel estimate of good blocks.
+   OFDM block of a segment. A block that fails is retried with the channel of the
+   segment's earlier blocks added to its own (pilots only, decoded or not); a second pass
+   with the channel estimate of all the segment's blocks.
    Timing is learned only from blocks where at least half the codewords decoded (a block
    half inside a dropout must not bias it). A postamble (3.5) is turned into the position
    of the segment it describes (a real preamble of that segment wins).

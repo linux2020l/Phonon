@@ -1719,6 +1719,27 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     receiver's own floor makes 1024QAM need more than theory). On the morning's live
     recordings: the 1024QAM run that decoded shows a margin of +0.6 dB, the one that did
     not -1.5 dB. Display only, nothing normative.
+  - E22 first-pass channel prior (2026-11-27, receiver only: RX-7, docs/VERSIONS.md). New tool `live_regress.py`:
+    every saved live recording cut into its transmissions and decoded (34 transmissions
+    with header v7; older recordings have no readable header). Diagnosis of the morning's
+    depth-24 air-1024qam (8 symbols per block, pilot on): EVERY block failed in the first
+    pass at a displayed 30 dB, and the second pass, with the same positions and clock but
+    the segment's averaged channel as a prior, decoded 236 / 240. Not the clock: too few
+    pilot looks per carrier in a short block. Without the pilot the same blocks also drift
+    ~0.3 samples per block (the phone's ~12 ppm) and the first pass never decodes one to
+    learn it from; the second pass then saves only 141 / 240 (the pilot's dewarper takes
+    out a non-linear clock that no straight line does, E16). Change: a block that does not
+    decode completely in the first pass is tried again with the channel of the segment's
+    EARLIER blocks (their pilots, decoded or not: `pipeline._channel_prior`, shared with
+    the second pass), kept only if it decodes more (`FIRST_PASS_PRIOR`). Live replay vs
+    71d10bd: 8 transmissions changed, all for the better, none worse: depth 24 + pilot
+    first-pass failures 240 -> 35 (lost 4 -> 3), depth 96 without pilot lost 26 -> 13,
+    the failed both-speaker 1024QAM runs 179 / 229 / 154 -> 172 / 209 / 151; in total
+    6148 -> 6102 codewords lost, first-pass failures 6736 -> 6402. Simulated room-16qam
+    at 14 dB: first-pass failures 36 -> 5 (test). The block's displayed SNR stays its own
+    estimate (rx_status' calibration; against the prior the pilots scatter 1-3 dB more).
+    Cost: one more demodulation + LDPC for a block that failed, which the second pass
+    would otherwise do later.
   - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
     clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
     core_hz)` (carrier classes; experimental, no modem id), `experiments/

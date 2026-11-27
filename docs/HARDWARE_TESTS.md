@@ -19,6 +19,9 @@ not transmit over the air; read DESIGN.md section 8 before any on-air test.
   change: the regression check on real sound. Recordings older than header v7 (2026-11-26)
   have no readable header and are not counted. Baseline 71d10bd: 10 / 34 transmissions
   complete (most of the rest are the both-speakers and pilot A/B files of 2026-11-26).
+- `abtest.py make / play / check PLAN`: live A/B with the variants interleaved, LEFT
+  speaker only; `loop` plays and records with the PC's own microphone (one clock: no clock
+  error). Plans: `clip` (PAPR targets, 4 levels per pair), `depth` (air-1024qam 48 / 24 / 96).
 - `decode.py` and `probe.py analyze` read WAV or compressed recordings (M4A from a
   phone voice recorder, MP3, ...) at any sample rate (PyAV, resampled to 48 kHz).
 

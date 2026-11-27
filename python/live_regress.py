@@ -8,7 +8,13 @@ codewords failed in the first pass (a finer measure: the second pass hides small
 and the block SNR (DemodResult.snr_db, median and minimum over the blocks).
 
     python live_regress.py run ../out/regress/NAME.json [GLOB ...]   # ~5-15 min, all cores
+    python live_regress.py run ../out/regress/old.json --rev checkpoint-1024qam-live
     python live_regress.py compare ../out/regress/A.json ../out/regress/B.json
+
+--rev: the receiver of another commit or tag (its python/imgsound, extracted once to
+out/regress/rev/), e.g. a checkpoint (docs/VERSIONS.md). An older receiver reads only its
+own header version: recordings made before header v7 need a receiver from before v7.
+Receivers before 2026-11-27 report no per-block events: first-pass failures and SNR "-".
 
 GLOBs are relative to the project root; the default is DEFAULT_GLOBS (every recording
 under out/live/, not the transmitted test files). The recordings stay in out/ (never in
@@ -17,8 +23,10 @@ git); the JSON says which commit made it.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -42,7 +50,7 @@ def _starts(x) -> list[int]:
     out = []
     for s in sync.find_all_preambles(x, SR):
         h, _ = pipeline._read_header(x, s, SR)
-        if h is not None and not h.postamble and h.first_block == 0:
+        if h is not None and not getattr(h, "postamble", False) and h.first_block == 0:
             out.append(s.start)
     return out
 
@@ -64,7 +72,12 @@ def _decode(x) -> dict:
                    objects=f"{sum(v is not None for v in r.objects.values())}/{len(r.objects)}")
     except pipeline.ReceiveError as e:
         res = dict(ok=False, error=str(e)[:90])
+        n = re.search(r"in (\d+) codewords", str(e))   # "No valid packet in N codewords"
+        if n:
+            res["total"] = res["lost"] = int(n.group(1))
     res["first_fail"] = sum(b["n"] - b["ok"] for b in blocks)
+    if not blocks and res.get("total"):
+        res["first_fail"] = None      # a receiver without "block" events (before E21)
     snr = [b["snr_db"] for b in blocks if b.get("snr_db") is not None]
     res["snr_med"] = round(float(np.median(snr)), 1) if snr else None
     res["snr_min"] = round(float(np.min(snr)), 1) if snr else None
@@ -72,8 +85,8 @@ def _decode(x) -> dict:
     return res
 
 
-def one_file(path: str) -> list[tuple[str, dict]]:
-    sys.path.insert(0, str(ROOT / "python"))
+def one_file(path: str, pkg: str | None = None) -> list[tuple[str, dict]]:
+    sys.path.insert(0, pkg or str(ROOT / "python"))   # before the first import of imgsound
     from imgsound import audio_io
     x, _ = audio_io.load_recording(path)
     name = Path(path).relative_to(ROOT / "out" / "live").as_posix()
@@ -88,35 +101,63 @@ def one_file(path: str) -> list[tuple[str, dict]]:
     return out
 
 
-def run(out: Path, globs: list[str]) -> None:
+def _git(*args) -> str:
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True,
+                          check=True).stdout.strip()
+
+
+def _checkout(rev: str) -> tuple[str, str]:
+    """(folder holding that revision's imgsound package, its name for the JSON)."""
+    sha = _git("rev-parse", "--short", f"{rev}^{{commit}}")
+    folder = ROOT / "out" / "regress" / "rev" / sha
+    if not (folder / "imgsound").exists():
+        folder.mkdir(parents=True, exist_ok=True)
+        tar = folder / "src.tar"
+        _git("archive", "-o", str(tar), sha, "python/imgsound")
+        import tarfile
+        with tarfile.open(tar) as t:
+            for m in t.getmembers():               # python/imgsound/x.py -> imgsound/x.py
+                m.name = m.name.split("/", 1)[1] if "/" in m.name else m.name
+                if hasattr(tarfile, "data_filter"):   # Python 3.12+ / 3.10.12+: no odd paths
+                    t.extract(m, folder, filter="data")
+                else:
+                    t.extract(m, folder)
+        tar.unlink()
+    return str(folder), f"{rev} ({sha})" if rev != sha else sha
+
+
+def run(out: Path, globs: list[str], rev: str | None = None) -> None:
     files = sorted({str(f) for g in globs for f in ROOT.glob(g)
                     if not any(k in f.name for k in SKIP)})
-    print(f"{len(files)} recordings, {os.cpu_count()} cores")
+    pkg, commit = _checkout(rev) if rev else (None, _git("describe", "--always", "--dirty"))
+    vfile = Path(pkg or ROOT / "python") / "imgsound" / "versions.py"
+    m = re.search(r'RX_VERSION = "([^"]+)"', vfile.read_text()) if vfile.exists() else None
+    commit += f" {m.group(1)}" if m else ""          # receiver version (docs/VERSIONS.md)
+    print(f"{len(files)} recordings, {os.cpu_count()} cores, receiver {commit}")
     t0 = time.time()
     res = {}
     with ProcessPoolExecutor(max(1, (os.cpu_count() or 2) - 1)) as ex:
-        for i, items in enumerate(ex.map(one_file, files), 1):
+        for i, items in enumerate(ex.map(functools.partial(one_file, pkg=pkg), files), 1):
             for k, v in items:
                 res[k] = v
                 print(f"[{i}/{len(files)} {time.time() - t0:5.0f} s] {k:44} {_fmt(v)}", flush=True)
-    commit = subprocess.run(["git", "describe", "--always", "--dirty"], cwd=ROOT,
-                            capture_output=True, text=True).stdout.strip()
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(dict(commit=commit, results=res), indent=1))
     print(_totals(res), f"\n-> {out} ({commit}, {time.time() - t0:.0f} s)")
 
 
 def _fmt(d: dict) -> str:
+    first = "-" if d["first_fail"] is None else d["first_fail"]
     if "error" in d:
-        return f"ERR {d['error'][:34]:34} 1st {d['first_fail']:<4}"
+        return f"ERR {d['error'][:34]:34} 1st {first:<4}"
     snr = f"{d['snr_med']:5.1f}" if d["snr_med"] is not None else "    -"
     return (f"{'OK ' if d['ok'] else 'no '}{(d['modem'] or '')[:12]:12} lost {d['lost']:4}/"
-            f"{d['total']:<4} 1st {d['first_fail']:<4} SNR {snr}")
+            f"{d['total']:<4} 1st {first:<4} SNR {snr}")
 
 
 def _unreadable(d: dict) -> bool:
-    """No header could be read: in this corpus, recordings made before header v7
-    (2026-11-26), which no current receiver reads. Left out of the totals."""
+    """No header could be read: a recording in another header version than the
+    receiver's (before / after v7, 2026-11-26). Left out of the totals."""
     return "but no header" in d.get("error", "")
 
 
@@ -124,8 +165,8 @@ def _totals(res: dict) -> str:
     use = [d for d in res.values() if not _unreadable(d)]
     ok = sum(d["ok"] for d in use)
     # a transmission without one valid packet: all its codewords lost
-    lost = sum(d["lost"] if "lost" in d else d["first_fail"] for d in use)
-    first = sum(d["first_fail"] for d in use)
+    lost = sum(d.get("lost", d["first_fail"] or 0) for d in use)   # older JSON: no "lost"
+    first = sum(d["first_fail"] or 0 for d in use)
     return (f"{ok}/{len(use)} complete, {lost} codewords lost, {first} first-pass failures"
             f" ({len(res) - len(use)} with no readable header: older formats, not counted)")
 
@@ -152,12 +193,13 @@ def main() -> None:
     r = sub.add_parser("run")
     r.add_argument("out", type=Path)
     r.add_argument("globs", nargs="*", default=DEFAULT_GLOBS)
+    r.add_argument("--rev", help="commit or tag whose receiver to use (default: this one)")
     c = sub.add_parser("compare")
     c.add_argument("a", type=Path)
     c.add_argument("b", type=Path)
     args = ap.parse_args()
     if args.cmd == "run":
-        run(args.out, args.globs)
+        run(args.out, args.globs, args.rev)
     else:
         compare(args.a, args.b)
 
