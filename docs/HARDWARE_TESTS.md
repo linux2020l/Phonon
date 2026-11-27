@@ -439,3 +439,38 @@ the last one: right speaker).
 2. Rate 7/8 has no margin: slightly worse placement and the picture stays incomplete;
    hence 2/3 by default. Reed-Solomon (hard bytes) far behind LDPC on OFDM, as simulated.
 3. The far (right) speaker: sound around the laptop, 13 dB weaker, 15 dB more late echo.
+
+### Run 14 (2026-11-27): the laptop's own speaker -> its own microphone (`abtest.py loop`)
+
+Remote session, nobody in the room, fans stopped before each playback. Left speaker only,
+the GUI's path (default MME devices), Windows volume as in the phone tests.
+
+**Path check first** (`probe.py`; recordings in `out/hwtest/laptop/`): Windows audio
+enhancements are off for both devices (registry `DisableSysFx = 1`; the Nahimic and Realtek
+services run, their APOs are not loaded). Output, recorded through the Stereo Mix: linear
+(level error 0.0 dB per step, THD 0.0 %), flat +-0.6 dB from 150 Hz to 20 kHz except a
+fixed high-pass (-20 dB at 100 Hz) and a narrow notch (-15 dB near 2.8 kHz, -1.6 dB at
+400 Hz) BEFORE the Stereo Mix tap: the codec's own speaker EQ ("HAP"), present in every
+earlier laptop test too. Microphone: linear (+0.1 dB), THD 0.3 %, noise 47-52 dB below
+the peak (3 kHz): no AGC, compressor or noise suppression. But the path is reverberant:
+the speakers face the desk, the microphone sits in the screen bezel, so a smooth tail of
+room reflections runs to ~90 ms; the energy beyond air's 20 ms prefix is only 13 dB down.
+
+**Every modem once** (`abtest.py loop all`, 6.2 min):
+
+| modems | result |
+|---|---|
+| fsk4, narrow-bpsk / qpsk / 16qam, room-bpsk / qpsk / 16qam | all complete, 0 lost |
+| air-bpsk / qpsk / 16qam | complete, 0 lost (air-16qam 17.6 kbit/s with the overheads of an 8 s test) |
+| air-64qam | 190 / 320 lost |
+| air-256qam / 1024qam / 4096qam / 1024qam-lo64 | nothing |
+| ultra-bpsk / qpsk / 16qam / 64qam | complete (ultra-64qam: 7 / 44 lost, the repair covered them) |
+| ultra-256qam | nothing |
+| air-scan-analog | picture, PSNR 24.1 dB vs the sender's preview (training SNR 14.4 dB) |
+
+1. No processing in the laptop's audio path that our tests must work around; the
+   codec's fixed speaker EQ is linear and costs a few carriers near 2.8 kHz.
+2. This placement is a reverberant room channel (~13 dB echo SIR for air): air-16qam is
+   the limit there, the dense modes need the phone close to the speaker (direct sound).
+3. The laptop self-test has one clock (no clock error) and cannot replace the phone tests;
+   it is good for the robust modes and for regressions of the whole chain.
