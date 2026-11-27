@@ -68,25 +68,39 @@ def _sent_points(depth):
     return sent
 
 
-def measure(run):
-    """Per-carrier effective SNR (dB) of one live transmission, plus its decode result."""
-    rec, idx, label, depth, _ = run
+def run_audio(run):
+    """The recorded audio of one transmission of RUNS (from 0.5 s before its header)."""
+    rec, idx = run[0], run[1]
     sys.path.insert(0, str(ROOT))
     import live_regress as lr
-    from imgsound import audio_io, pipeline
-    from imgsound.modem import get_modem
+    from imgsound import audio_io
     x, _ = audio_io.load_recording(ROOT.parent / "out" / "live" / "morning" / rec)
     st = lr._starts(x)
     a = st[idx] - 24000
     b = st[idx + 1] - 24000 if idx + 1 < len(st) else len(x)
+    return x[a:b]
+
+
+def block_points(run, audio=None):
+    """Decode one transmission (the recording, or `audio` instead) and return, per block,
+    the points the receiver equalized and the points that were sent:
+    (label, decode result, [(z, s), ...] in block order or None, note, data positions
+    (symbol, carrier) of a block as two index arrays, [(channel, looks) per carrier] of
+    the same blocks)."""
+    _, _, label, depth, _ = run
+    from imgsound import pipeline
+    from imgsound.modem import get_modem
+    x = run_audio(run) if audio is None else audio
     sent = _sent_points(depth)
     m = get_modem(MODEM)
-    log = []                      # [start, z, decoded codewords]
+    log = []                      # [start, z, decoded codewords, (channel, looks)]
     o_dem, o_demap, o_fec = m.demodulate_block, m._demap, pipeline._fec_decode_block
 
     def dem(samples, start, *args, **kw):
-        log.append([start, None, -1])
-        return o_dem(samples, start, *args, **kw)
+        log.append([start, None, -1, None])
+        r = o_dem(samples, start, *args, **kw)
+        log[-1][3] = (r.channel, r.channel_looks)
+        return r
 
     def demap(z):
         log[-1][1] = z.copy()
@@ -99,7 +113,7 @@ def measure(run):
         return r
     m.demodulate_block, m._demap, pipeline._fec_decode_block = dem, demap, fec
     try:
-        r = pipeline.receive(x[a:b])
+        r = pipeline.receive(x)
         result = f"lost {r.codewords_failed}/{r.codewords_total}"
     except pipeline.ReceiveError as e:
         result = str(e)[:40]
@@ -119,15 +133,24 @@ def measure(run):
         else:
             blocks.append([e])
     best = [max(reversed(g), key=lambda e: e[2]) for g in blocks]
-    if len(best) != len(sent):
-        return label, result, None, f"{len(best)} blocks heard, {len(sent)} sent"
     n_sym = m.n_symbols(params.block_bytes)
-    mask = m._pilot_mask(n_sym)
-    carrier = np.nonzero(~mask)[1]
-    n_car = len(m.carriers)
+    pos = np.nonzero(~m._pilot_mask(n_sym))
+    if len(best) != len(sent):
+        return label, result, None, f"{len(best)} blocks heard, {len(sent)} sent", pos, None
+    pairs = [(z[:min(len(z), len(s))], s[:min(len(z), len(s))]) for (_, z, _, _), s in zip(best, sent)]
+    return (label, result, pairs, f"{len(best)} blocks, {n_sym} symbols each", pos,
+            [e[3] for e in best])
+
+
+def measure(run):
+    """Per-carrier effective SNR (dB) of one live transmission, plus its decode result."""
+    from imgsound.modem import get_modem
+    label, result, pairs, note, (_, carrier), _ = block_points(run)
+    if pairs is None:
+        return label, result, None, note
+    n_car = len(get_modem(MODEM).carriers)
     err = np.zeros(n_car)
     sig = np.zeros(n_car)
-    pairs = [(z[:min(len(z), len(s))], s[:min(len(z), len(s))]) for (_, z, _), s in zip(best, sent)]
     # The receiver's points are in PAM-level units, the sender's at unit power: one
     # common gain for the whole run (least squares) puts them on the same scale.
     g = (sum(np.vdot(s, z) for z, s in pairs) / sum(np.vdot(s, s) for _, s in pairs))
@@ -137,7 +160,7 @@ def measure(run):
         sig += np.bincount(c, np.abs(s) ** 2, n_car)
     with np.errstate(divide="ignore", invalid="ignore"):
         snr = 10 * np.log10(sig / err)
-    return label, result, snr, f"{len(best)} blocks, {n_sym} symbols each"
+    return label, result, snr, note
 
 
 # --- step 2 ---------------------------------------------------------------------------

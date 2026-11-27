@@ -1779,6 +1779,48 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     working arrays holding only the codewords still iterating (~1.4x, outputs identical
     bit for bit): 7.2 s = 0.69 x real time. Live replay of all 34 transmissions: identical
     results (6102 lost, 6402 first-pass failures), CPU for the corpus 3446 -> 1332 s.
+  - E25 receiver headroom (2026-11-27; the author asked about neural receivers, DeepRx:
+    one network instead of channel estimate + equalizer + demapper). Go / no-go before
+    training anything, `experiments/e25_receiver_headroom.py`, on E23's ten live
+    air-1024qam transmissions (payload known: every sent point known).
+    Grid part (the receiver's equalized points vs the sent ones):
+    | | median SNR per carrier | runs that would decode (1024QAM 2/3, E23 GAP) |
+    |---|---|---|
+    | today's receiver (RX-8) | 24.8-27.2 dB | 6 / 10 |
+    | genie channel (re-estimated from the SENT points, leave-one-out) | +0.3-0.7 dB | 7 / 10 |
+    | + linear canceller over the 4 neighbouring points | +0.0 dB | 7 / 10 |
+    | clean transmitter output through the receiver (TX floor) | 35.7-37.1 dB | 10 / 10 |
+    The residual is Gaussian (kurtosis 1.9-2.0, Gaussian = 2), there is no speaker
+    compression (outer points: gain 1.000, error equal to the inner ones), and the
+    error does NOT depend on the playback level (+3 dB: 27.2, -6 dB: 26.5 dB): the signal
+    makes it itself. A better channel estimate or a non-linear model (the part DeepRx
+    learns) has ~0.5 dB to win here.
+    Time part (`--echo`): the recording against the clean transmitter output; phone clock
+    followed (delay tracked against the predicted recording, iterated), one 333 ms
+    impulse response. Usable for the five pilot runs of 09:09 (their response decays
+    below -48 dB; the no-pilot and 08:4x runs are not followed well enough and smear).
+    Energy after the 18 ms usable prefix: -27 dB (prefix-50 ms -28, 50-100 ms -37).
+    Per 2 kHz band, median dB:
+    | band kHz | 0-2 | 2-4 | 4-6 | 6-8 | 8-10 | 10-12 | 12-14 | 14-16 | 16-18 | 18-20 |
+    |---|---|---|---|---|---|---|---|---|---|---|
+    | receiver on the recording | 14.6 | 19.6 | 27.0 | 30.7 | 30.2 | 28.0 | 30.4 | 29.9 | 23.3 | 23.5 |
+    | the echo ALONE (clean * h, no noise) | 15.1 | 20.0 | 27.4 | 30.9 | 30.5 | 28.3 | 31.2 | 30.8 | 24.8 | 25.6 |
+    | echo cut at the prefix | 30.2 | 35.3 | 36.8 | 36.7 | 36.0 | 34.9 | 34.2 | 33.3 | 32.0 | 31.1 |
+    | without the echo (linear residual + cut) | (7.5) | 18.6 | 31.7 | 31.9 | 31.3 | 30.3 | 29.4 | 28.2 | 25.1 | 24.3 |
+    **The receiver's error is the echo beyond the cyclic prefix**: the echo alone leaves
+    it the same SNR as the recording, in every band, the low band included (long
+    low-frequency reverb). It is linear and deterministic (the previous symbol through
+    the long impulse response), so it can be cancelled: up to +2-5 dB at 4-12 kHz, little
+    above 14 kHz (noise there). At E23's GAP that is 1024QAM 3/4 or 4096QAM 3/5 instead
+    of 1024QAM 2/3 in 4 of 5 runs (+8-12 %, with a finer rate ladder), or the same speed
+    with margin. (0-2 kHz: the linear residual is unreliable, 7.5 dB below what the
+    receiver gets: reverb longer than 333 ms or narrow-band noise.) A longer prefix does
+    not pay: 45 ms (energy after 50 ms -36 dB) costs 20 % of the airtime for those 2-5 dB.
+    Consequence: not a neural receiver first, but an echo (ISI) canceller in the
+    receiver: long impulse response from the decoded blocks, the previous symbol's tail
+    subtracted, the failed codewords decoded again (RX-9 candidate). A neural receiver
+    stays worth measuring on channels where E25's grid part finds non-Gaussian or
+    non-linear error (FM radio, a moving phone).
   - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
     clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
     core_hz)` (carrier classes; experimental, no modem id), `experiments/
