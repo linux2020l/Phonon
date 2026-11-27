@@ -218,15 +218,21 @@ def _pam(bits):
     return -(big - 1) + 2 * i
 
 
-def ofdm_block(profile, mod, data):
+def ofdm_block(profile, mod, data, low=None):
+    """low: (modulation, Hz) of an uneven modem (6.3): carriers below Hz carry that one."""
     lo, hi, fft, cp, notch = PROF[profile]
     car = _carriers(lo, hi, fft, notch)
-    n, bpc = len(car), BPC[mod]
-    bps = (n - n // 4) * bpc
-    nsym = math.ceil(len(data) * 8 / bps)
-    padded = data + bytes(math.ceil(nsym * bps / 8) - len(data))
+    n = len(car)
+    mods = [low[0] if low and b * 48000 / fft < low[1] else mod for b in car]
+    # data bits of symbol s: every carrier that is not a pilot in s, by its class
+    sym_bits = [sum(BPC[mods[j]] for j in range(n) if (j + s) % 4) for s in range(4)]
+    nsym, have = 0, 0
+    while have < len(data) * 8:
+        have += sym_bits[nsym % 4]
+        nsym += 1
+    padded = data + bytes(math.ceil(have / 8) - len(data))
     scr = bytes(b ^ (fmix32(i + 0xA5A5) & 0xFF) for i, b in enumerate(padded))
-    bits = [(scr[i // 8] >> (7 - i % 8)) & 1 for i in range(nsym * bps)]
+    bits = [(scr[i // 8] >> (7 - i % 8)) & 1 for i in range(have)]
     out, pos = [], 0
     for s in range(nsym):
         X = np.zeros(fft // 2 + 1, complex)
@@ -234,14 +240,16 @@ def ofdm_block(profile, mod, data):
             if (j + s) % 4 == 0:
                 X[b] = 1 - 2 * (fmix32((s << 12) | j) & 1)
                 continue
+            md = mods[j]
+            bpc = BPC[md]
             cell = bits[pos: pos + bpc]
             pos += bpc
-            if mod == "bpsk":
+            if md == "bpsk":
                 X[b] = 1 - 2 * cell[0]
-            elif mod == "qpsk":                                  # bit 0 -> +1
+            elif md == "qpsk":                                   # bit 0 -> +1
                 X[b] = complex(1 - 2 * cell[0], 1 - 2 * cell[1]) / math.sqrt(2)
             else:
-                X[b] = complex(_pam(cell[: bpc // 2]), _pam(cell[bpc // 2:])) / math.sqrt(SCALE[mod])
+                X[b] = complex(_pam(cell[: bpc // 2]), _pam(cell[bpc // 2:])) / math.sqrt(SCALE[md])
         # x[n] = (2/N) Re sum X_k exp(+j 2 pi k n / N) (numpy irfft), nominal RMS 0.3
         body = np.fft.irfft(X, fft) * 0.3 * fft / math.sqrt(2 * n)
         out.append(np.concatenate([body[-cp:], body]))
@@ -258,6 +266,18 @@ def test_ofdm_block_from_spec(profile, mod):
     m = modem_ofdm.OfdmModem(modem_ofdm.PROFILES[profile], mod, None)   # no PAPR reduction
     ref = m.modulate_block(data)
     mine = ofdm_block(profile, mod, data)
+    assert len(mine) == len(ref)
+    assert np.max(np.abs(mine - ref)) < 1e-9
+
+
+def test_uneven_ofdm_block_from_spec():
+    """air-1024qam-lo64 (6.3, uneven): the carriers below 2700 Hz carry 64QAM."""
+    from imgsound.modem import get_modem
+    assert modem_ofdm.UNEVEN["air-1024qam-lo64"] == ("air", "1024qam", "64qam", 2700.0)
+    rng = random.Random(6)
+    data = bytes(rng.randrange(256) for _ in range(255 * 3))
+    ref = get_modem("air-1024qam-lo64").modulate_block(data)    # 1024QAM: no PAPR reduction
+    mine = ofdm_block("air", "1024qam", data, low=("64qam", 2700))
     assert len(mine) == len(ref)
     assert np.max(np.abs(mine - ref)) < 1e-9
 

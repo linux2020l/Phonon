@@ -22,6 +22,7 @@ Plans (PLANS):
           each pair is played at 4 levels around its expected threshold (rows); the
           better variant still decodes one level lower, or loses fewer codewords there.
   "depth" air-1024qam interleaving depth 48 / 24 / 96, twice (E20 had one run only).
+  "lo64"  air-1024qam vs the uneven air-1024qam-lo64 (DECISIONS B13), 0 and -3 dB, twice.
   "all"   every modem once, fsk4 to air-4096qam, the ultra modems and the analog line
           scan (the test card), each with ~8 s of data at its default settings: the
           per-modem check before the protocol is frozen. Results with the measured net
@@ -79,6 +80,16 @@ def _depth_plan():
     return plan
 
 
+def _lo64_plan():
+    """air-1024qam vs air-1024qam-lo64 (E23, B13), A B A B at the normal level and 3 dB
+    lower (nearer the threshold, where the softer low band should matter)."""
+    plan = []
+    for g in (0, 0, -3, -3):
+        for name in ("air-1024qam", "air-1024qam-lo64"):
+            plan.append((f"{g:+d} dB", name, name, {"bytes": 30000, "gain_db": g}))
+    return plan
+
+
 DATA_S = 8.0          # "all": seconds of data per modem (plus preamble, header, repair)
 TEST_CARD = Path(__file__).resolve().parent.parent / "samples" / "test_card.png"
 
@@ -99,7 +110,7 @@ def _all_plan():
     return plan
 
 
-PLANS = {"clip": _clip_plan, "depth": _depth_plan, "all": _all_plan}
+PLANS = {"clip": _clip_plan, "depth": _depth_plan, "all": _all_plan, "lo64": _lo64_plan}
 
 
 def _transmit(name: str, settings: dict, folder: Path | None = None) -> np.ndarray:

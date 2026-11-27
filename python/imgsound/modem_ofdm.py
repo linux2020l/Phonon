@@ -250,6 +250,15 @@ DEFAULT_PAPR_DB = {"bpsk": 6.0, "qpsk": 6.0, "16qam": 8.0, "64qam": 9.0,
 PROFILE_PAPR_DB = {"ultra": {"64qam": 10.0, "256qam": 12.0}}
 
 
+# Uneven modems (E23, experimental): name -> (profile, modulation, the modulation of the
+# carriers below LOW_HZ, LOW_HZ). The bits fill the data positions in order (symbol by
+# symbol, carriers ascending), each taking as many bits as its carrier's class carries
+# (PROTOCOL 6.3). Measured on the live channel: the laptop speaker's band below ~2.7 kHz
+# is ~12 dB weaker than the middle; with it at 64QAM, 1024QAM would have decoded in all 10
+# morning runs instead of 6, for 4.9 % of the speed. The name is temporary (the author).
+UNEVEN = {"air-1024qam-lo64": ("air", "1024qam", "64qam", 2700.0)}
+
+
 def default_papr_db(profile: str, modulation: str) -> float | None:
     return PROFILE_PAPR_DB.get(profile, {}).get(modulation, DEFAULT_PAPR_DB[modulation])
 

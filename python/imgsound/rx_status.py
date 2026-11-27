@@ -18,7 +18,7 @@ with the input level and StreamReceiver.pilot_locked.
 """
 from __future__ import annotations
 
-from .modem import split_band
+from .modem import base_modulation, split_band
 
 # Displayed SNR at the decoding threshold (codeword error rate 0.5), AWGN, measured
 # 2026-11-27 (DESIGN E21) with each modulation's default LDPC rate: BPSK / QPSK 1/2,
@@ -39,8 +39,7 @@ INPUT_HOT_DB = -3.0
 def need_db(modem: str, fec: str) -> float | None:
     """SNR (dB, as DemodResult.snr_db) the modem + FEC needs to decode; None = no
     estimate (FSK, analog)."""
-    base = split_band(modem)[0]
-    mod = base.split("-", 1)[1] if "-" in base else base
+    mod = base_modulation(modem)       # an uneven modem: its main one (needs a bit less)
     if mod not in _NEED_DEFAULT:
         return None
     default = _DEFAULT_RATE.get(mod, "ldpc23")

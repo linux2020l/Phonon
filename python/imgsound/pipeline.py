@@ -39,7 +39,7 @@ from . import doppler
 from . import ultra as ultrasonic
 from .ultra import is_ultra
 from .image_codec import LAYOUT_PREVIEW, Layout
-from .modem import MODEMS, Modem, get_modem, split_band, supports_band, with_band
+from .modem import MODEMS, Modem, base_modulation, get_modem, split_band, supports_band, with_band
 
 LEAD_SILENCE_S = 0.3
 GAP_S = 0.02
@@ -112,7 +112,7 @@ MORE_ROBUST = {
     # air-bpsk already tolerates 18 ms of echo; room-bpsk would be 5x slower.
     "air-16qam": "air-qpsk", "air-qpsk": "air-bpsk", "air-bpsk": "air-bpsk",
     "air-64qam": "air-16qam", "air-256qam": "air-64qam", "air-1024qam": "air-256qam",
-    "air-4096qam": "air-1024qam",
+    "air-4096qam": "air-1024qam", "air-1024qam-lo64": "air-256qam",
     # near ultrasound: the preview stays inaudible too (pipeline shifts every part)
     "ultra-256qam": "ultra-64qam", "ultra-64qam": "ultra-16qam", "ultra-16qam": "ultra-qpsk",
     "ultra-qpsk": "ultra-bpsk", "ultra-bpsk": "ultra-bpsk",
@@ -132,7 +132,7 @@ def uses_fast_header(modem: str) -> bool:
     if band is not None and not (band[0] <= header.FAST_HEADER_BAND_HZ[0]
                              and band[1] >= header.FAST_HEADER_BAND_HZ[1]):
         return False
-    return (base.partition("-")[2] in ("16qam", "64qam", "256qam", "1024qam", "4096qam")
+    return (base_modulation(base) in ("16qam", "64qam", "256qam", "1024qam", "4096qam")
             or base.startswith("air"))
 
 
@@ -149,7 +149,7 @@ def default_fec(modem: str) -> str:
     modem = split_band(modem)[0]
     if modem == "fsk4":
         return "ldpc"
-    if modem.endswith(("16qam", "64qam", "256qam", "1024qam", "4096qam")):
+    if base_modulation(modem) in ("16qam", "64qam", "256qam", "1024qam", "4096qam"):
         return "ldpc23"
     return "ldpc12"
 
@@ -170,6 +170,9 @@ MODEM_HINTS = {
                    "with a raw BER of 1 % from the DAC limit alone: cable first",
     "air-1024qam": "EXPERIMENTAL: live over the air, phone at the laptop: 4K photo at 53 kbit/s "
                    "net (2026-11-26); cable ~70 with LDPC 7/8 (simulated)",
+    "air-1024qam-lo64": "EXPERIMENTAL: air-1024qam with the carriers below 2.7 kHz at 64QAM "
+                        "(a speaker's weak low end; E23): 5 % slower, should decode where "
+                        "air-1024qam just fails; not tested live yet",
     "air-64qam": "EXPERIMENTAL: needs a very clean path (phone right at the speaker); "
                  "failed live at ~1 m (2026-11-25)",
     "air-16qam": "fastest at close range (laptop <-> phone, < 1 m) and for the audio cable; "

@@ -9,5 +9,5 @@ A change that alters the sent audio bumps TX_VERSION; a change that alters what 
 receiver decodes from the same audio bumps RX_VERSION (checked with live_regress.py).
 Names are given by the author (docs/VERSIONS.md); until then only the numbers.
 """
-TX_VERSION = "TX-3"
+TX_VERSION = "TX-4"
 RX_VERSION = "RX-8"

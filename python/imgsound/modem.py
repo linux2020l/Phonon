@@ -107,6 +107,18 @@ MODEMS += ["air-256qam", "air-1024qam", "air-4096qam"]
 # 1024QAM and up are left out: they need ~36 dB on every carrier, and a phone
 # speaker at 19 kHz is 10-20 dB weaker than at 2 kHz (not measured yet).
 MODEMS += [f"ultra-{m}" for m in ("bpsk", "qpsk", "16qam", "64qam", "256qam")]
+# EXPERIMENTAL (2026-11-27, E23): 1024QAM with the carriers below 2.7 kHz at 64QAM.
+MODEMS += ["air-1024qam-lo64"]
+
+
+def base_modulation(name: str) -> str:
+    """The (main) modulation of a modem name, for rules by modulation: "air-16qam" ->
+    "16qam", "air-1024qam-lo64" -> "1024qam" (modem_ofdm.UNEVEN), "fsk4" -> "fsk4"."""
+    from . import modem_ofdm
+    base = split_band(name)[0]
+    if base in modem_ofdm.UNEVEN:
+        return modem_ofdm.UNEVEN[base][1]
+    return base.partition("-")[2] or base
 
 
 # --- custom band --------------------------------------------------------------
@@ -189,6 +201,13 @@ def _get_modem(name: str, band: tuple[int, int] | None) -> Modem:
     if name == "header-fsk4":  # header only, not a data modem (not in MODEMS)
         return modem_fsk.FskModem(modem_fsk.HEADER_PARAMS, "header-fsk4",
                                   "4-FSK, 62.5 baud, frequency hopping (segment header)")
+    if name in modem_ofdm.UNEVEN:      # carriers below a frequency in another modulation (E23)
+        profile, modulation, low, low_hz = modem_ofdm.UNEVEN[name]
+        m = modem_ofdm.OfdmModem(modem_ofdm.PROFILES[profile], modulation,
+                                 modem_ofdm.default_papr_db(profile, modulation),
+                                 edge_modulation=low, core_hz=(low_hz, float("inf")))
+        m.name = name
+        return m
     profile, _, modulation = name.partition("-")
     if profile in modem_ofdm.PROFILES and modulation in modem_ofdm.MODULATIONS:
         return modem_ofdm.OfdmModem(modem_ofdm.PROFILES[profile], modulation,

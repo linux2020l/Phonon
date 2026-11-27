@@ -160,6 +160,17 @@ channel's Shannon limit; 4096QAM: headers fine, no codeword over the air (E12, E
 **Rejected**: uneven QAM across the band (E10: same speed-for-SNR line), lower RMS for
 headroom (costs more than it gains), "clean-*" presets (author: not worth it).
 
+### B13. An uneven 1024QAM for a weak low end (E23, 2026-11-27, experimental)
+**Decision** (the author, 2026-11-27): `air-1024qam-lo64` (id 29; the name is temporary):
+air-1024qam with the carriers below 2.7 kHz at 64QAM. **Why**: on the measured live
+channel the laptop speaker's lowest band is ~12 dB below the middle in every run; per-band
+QAM gains nothing while 1024QAM fits but turns the cliff (a whole step down to 256QAM, -20 %)
+into -5 %: by the BICM model 10 of 10 morning runs decode instead of 6. **Cost**: 4.9 % of
+the speed; chosen on the same recordings it is judged by (a live A/B decides); other
+speakers have other low ends. **Rejected for now**: a per-band modulation field in the
+header (5G-like adaptation needs a return channel, A1); a finer code-rate ladder (+12 % in
+E23) stays an option. **Format**: a new modem id only, header unchanged (PROTOCOL 6.3).
+
 ## C. Framing and sync
 
 ### C5. Header v7: flags and round (2026-11-26)

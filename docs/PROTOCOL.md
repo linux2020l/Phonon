@@ -291,6 +291,15 @@ handling is compatible; it only changes the clipping noise.
 **Samples per block** = `ceil(bits / bits_per_symbol) * (fft + cp)`,
 bits_per_symbol = data cells per symbol (3n/4) x bits_per_carrier.
 
+**Uneven modems** (`modem_ofdm.UNEVEN`, experimental, E23): the carriers whose frequency
+(bin x spacing) is below LOW_HZ use a second modulation, each with its own constellation
+and scale. Data cells are filled in the same order, each taking ITS carrier's number of
+bits, so the bits per symbol depend on the pilot row (s mod 4): a block has the fewest
+symbols whose data cells hold all its bits, the bytes are zero-padded to those cells
+(rounded up to whole bytes) before scrambling. Rules by modulation (default FEC, header
+kind, display) take the main modulation. `air-1024qam-lo64`: air, 1024QAM, below 2700 Hz
+64QAM (192 of 1564 carriers), 111540 bit/s raw.
+
 ### 6.4 Custom band
 
 An OFDM data modem name may end in `@LO-HI` (Hz, multiples of 100, 0 < LO < HI <=
@@ -319,6 +328,7 @@ fsk4, analog, ultra.
 | 22 | air-4096qam (exp.) | 140760 | ldpc23 | 64 | 20 % | fast |
 | 23-27 | ultra-bpsk / qpsk / 16qam / 64qam / 256qam (exp.) | 1607 ... 12857 | ldpc12 / 12 / 23 / 23 / 23 | 4 | 20 % | robust / robust / fast / fast / fast |
 | 28 | air-scan-analog (exp., 12) | - | none | - | - | fast |
+| 29 | air-1024qam-lo64 (exp., uneven: < 2.7 kHz 64QAM) | 111540 | ldpc23 | 48 | 20 % | fast |
 | 4-9, 16, 18, 19 | retired (acoustic-*, wide-*, wide-64qam, narrow-analog, air-analog) | | | | | |
 
 Defaults are transmitter policy (the header carries the actual choice). Default
@@ -592,7 +602,7 @@ Not normative, but what the reference receiver relies on:
 14 air-qpsk, 15 air-16qam, 16 retired (wide-64qam), 17 air-64qam,
 18-19 retired (narrow-analog, air-analog), 20 air-256qam, 21 air-1024qam,
 22 air-4096qam, 23 ultra-bpsk, 24 ultra-qpsk, 25 ultra-16qam, 26 ultra-64qam,
-27 ultra-256qam, 28 air-scan-analog
+27 ultra-256qam, 28 air-scan-analog, 29 air-1024qam-lo64
 ```
 
 FEC_IDS: 0 rs, 1 ldpc, 2 ldpc23, 3 ldpc12 (append only).
