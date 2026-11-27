@@ -162,23 +162,28 @@ def _slow_plan():
 
 OLD_TX = "checkpoint-1024qam-live"     # TX-1: the first live 1024QAM (header v6, no pilot)
 RX8 = "826be92"                        # RX-8: the receiver before the echo canceller
+RX9 = "3047b0e"                        # TX-4 / RX-9: header v7 (before the air header, E28)
 
 
 def _tx1024_plan():
     """Why does air-1024qam pass worse than on 11-26 (the author, 2026-11-27)? The sent
-    audio then (TX-1) against today's (TX-4: 7 kHz pilot + notch, header v7) and today's
-    without the pilot, A B C in turn, 4 rounds at the normal level and 4 at -3 dB. Each
-    is decoded by its own receiver: TX-1 by TX-1's (header v6), today's by RX-9 and RX-8
-    (with and without the echo canceller). Repeat the plan often: the results add up."""
+    audio then (TX-1) against TX-4 (7 kHz pilot + notch, header v7), TX-4 without the
+    pilot and TX-5 (the air header, v8), in turn, 4 rounds at the normal level and 4 at
+    -3 dB. Each is decoded by its own receiver(s): TX-1 by TX-1's (header v6), TX-4 by
+    RX-9 and RX-8 (with and without the echo canceller), TX-5 by this one. Every old
+    one is built and decoded from its git revision. Repeat the plan often: the results
+    add up."""
     plan = []
     for g in (0, 0, 0, 0, -3, -3, -3, -3):
         row = f"{g:+d} dB"
         plan.append((row, "TX-1 (11-26)", "air-1024qam",
                      {"bytes": 30000, "gain_db": g, "rev": OLD_TX, "rx": [OLD_TX]}))
         plan.append((row, "TX-4 pilot", "air-1024qam",
-                     {"bytes": 30000, "gain_db": g, "rx": [None, RX8]}))
+                     {"bytes": 30000, "gain_db": g, "rev": RX9, "rx": [RX9, RX8]}))
         plan.append((row, "TX-4 no pilot", "air-1024qam",
-                     {"bytes": 30000, "gain_db": g, "no_pilot": True, "rx": [None, RX8]}))
+                     {"bytes": 30000, "gain_db": g, "rev": RX9, "no_pilot": True, "rx": [RX9, RX8]}))
+        plan.append((row, "TX-5 air header", "air-1024qam",
+                     {"bytes": 30000, "gain_db": g, "rx": [None]}))
     return plan
 
 
@@ -204,6 +209,8 @@ _OLD_TX_CODE = """
 import numpy as np
 from imgsound import pipeline
 payload = np.random.default_rng(int(sys.argv[2])).bytes(int(sys.argv[3]))
+if sys.argv[5] == "1":                      # no 7 kHz pilot
+    pipeline.air_pilot = lambda modem, n: np.zeros(n)
 x = pipeline.transmit(payload, params=pipeline.ProtocolParams(modem=sys.argv[4]))
 np.save(sys.argv[1], x)
 """
@@ -280,9 +287,10 @@ def _transmit(name: str, settings: dict, folder: Path | None = None) -> np.ndarr
 def _transmit_at(name: str, settings: dict) -> np.ndarray:
     nbytes = settings["bytes"] if "bytes" in settings else _BYTES[name]
     if "rev" in settings:                       # another revision's transmitter, as it was
-        tmp = OUT / f"_tx_{settings['rev']}_{name}_{nbytes}.npy"
+        np_ = "1" if settings.get("no_pilot") else "0"
+        tmp = OUT / f"_tx_{settings['rev']}_{name}_{nbytes}_{np_}.npy"
         if not tmp.exists():
-            _rev_python(settings["rev"], _OLD_TX_CODE, str(tmp), str(SEED), str(nbytes), name)
+            _rev_python(settings["rev"], _OLD_TX_CODE, str(tmp), str(SEED), str(nbytes), name, np_)
         return np.load(tmp)
     payload = np.random.default_rng(SEED).bytes(nbytes)
     params = pipeline.ProtocolParams(modem=name, interleave_depth=settings.get("depth"))
@@ -421,7 +429,7 @@ def check(plan_name: str, rec_path: Path) -> None:
         if it.get("rx"):                        # each receiver named in the plan (None = this one)
             for rev in it["rx"]:
                 r = lr._decode(piece) if rev is None else _decode_rev(piece, rev, folder)
-                v = f"{it['variant']} / RX {'now' if rev is None else ('TX-1' if rev == OLD_TX else 'RX-8' if rev == RX8 else rev)}"
+                v = f"{it['variant']} / RX {'now' if rev is None else ({OLD_TX: 'TX-1', RX8: 'RX-8', RX9: 'RX-9'}.get(rev, rev))}"
                 print(f"{it['at_s'] + off:6.1f} s  {it['row']:8} {v:32} {lr._fmt(r)}", flush=True)
                 rows.append((it["row"], v, r))
             continue

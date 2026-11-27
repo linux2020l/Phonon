@@ -394,7 +394,7 @@ def transmit(source, max_size=image_codec.DEFAULT_MAX_SIZE, grey: bool = False,
         s0 += nb
     sig = np.concatenate([np.zeros(int(pipeline.LEAD_SILENCE_S * FS)), sync.make_preamble(FS, fast),
                           gap, header.modulate(h, fast), gap,
-                          header._modem(fast).modulate_block(_meta_coded(meta)), gap, *body,
+                          header.modulate_coded(_meta_coded(meta), fast), gap, *body,
                           np.zeros(int(pipeline.TAIL_SILENCE_S * FS))])
     sig = sig + pipeline.air_pilot(modem, len(sig))    # Doppler pilot (doppler.py)
     return pipeline.AMPLITUDE * sig, layout, preview
@@ -414,7 +414,7 @@ def airtime(width, height, grey, quality, modem) -> float:
 
 def _meta_decode(samples, start, df, fast):
     try:
-        d = header._modem(fast).demodulate_block(samples, start, header.CODED_SIZE, df)
+        d = header.demodulate_coded(samples, start, df, fast)
     except ValueError:
         return None, 0.0
     weak = np.flatnonzero(d.quality < 0.4)

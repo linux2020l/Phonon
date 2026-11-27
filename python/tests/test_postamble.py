@@ -22,7 +22,8 @@ def test_short_transmission_has_a_postamble(modem):
     assert len(found) == 2                               # one segment + the postamble
     h, _ = pipeline._read_header(tx, found[-1], FS)
     assert h.postamble and h.first_block == 0
-    assert found[-1].fast_header == params.fast_header   # a single segment: its own kind
+    # a single segment: its own kind (the blip says fast for the air kind too)
+    assert found[-1].fast_header == bool(params.fast_header)
 
 
 @pytest.mark.parametrize("modem", ["air-qpsk", "narrow-bpsk"])

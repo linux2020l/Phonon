@@ -49,8 +49,14 @@ def test_quality_falls_gracefully_with_noise(modem):
     assert clean.ok and clean.modem == modem and clean.layout == layout
     assert image_codec.psnr(preview, image_codec.decode_image(clean.objects[0])) > 28   # PAPR clipping
     got = []
-    for snr in (35, 20, 10):
-        y = channel.add_noise(np.concatenate([np.zeros(FS // 2), sig]), snr, FS, np.random.default_rng(1))
+    # SNR relative to the BODY (the picture): the whole signal's mean power also counts
+    # the header and meta frame, whose share changed with header v8 (0.8 s each). Body
+    # SNR 31 / 16 / 6 dB = what 35 / 20 / 10 dB of the whole signal were before v8.
+    body = sig[-int(1.5 * FS):-int(0.3 * FS)]
+    shift_db = 10 * np.log10(channel.active_power(sig) / channel.active_power(body))
+    for snr in (31, 16, 6):
+        y = channel.add_noise(np.concatenate([np.zeros(FS // 2), sig]), snr + shift_db, FS,
+                              np.random.default_rng(1))
         r = pipeline.receive(channel.clock_offset(y, 30))
         assert r.ok and r.analog_snr_db is not None
         got.append(_psnr(r))

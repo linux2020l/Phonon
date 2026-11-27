@@ -11,7 +11,7 @@ the received objects form the picture.
 Header format (big-endian), 24 bytes:
 
     offset  size  field
-    0       1     version       header format version, currently 6
+    0       1     version       header format version, currently 8
     1       1     modem_id      index into MODEM_IDS (below)
     2       1     fec_id        0 = Reed-Solomon, 1/2/3 = LDPC rate 7/8, 2/3, 1/2 (FEC_IDS)
     3       1     fec_param     RS: parity bytes per codeword; LDPC: 0
@@ -60,6 +60,7 @@ rooms, and 4-6 dB lower SNR on AWGN / FM / SSB. Cost: +1.6 s per segment.
 """
 
 import binascii
+import dataclasses
 import struct
 from dataclasses import dataclass, field
 
@@ -71,7 +72,8 @@ from .modem import BAND_STEP_HZ, band_problem, get_modem, split_band, supports_b
 
 # 4: 30 s segments (pipeline.SYNC_INTERVAL_S); 5: custom band; 6: total_blocks
 # + 2 reserved bytes (both 2026-11-26). No receiver for older ones.
-VERSION = 7          # 7 (2026-11-26): flags (postamble) and round instead of the reserved bytes
+# 7 (2026-11-26): flags (postamble) and round instead of the reserved bytes.
+VERSION = 8          # 8 (2026-11-27): the same fields; the air modems' header in the air kind (AIR)
 HEADER_PARITY = 16
 
 # Fixed numbering for the header (part of the specification: never reorder).
@@ -128,8 +130,53 @@ def layout_problem(mode: int, width: int, height: int) -> str:
     return ""
 
 
-def _modem(fast: bool):
-    return get_modem(FAST_HEADER_MODEM if fast else HEADER_MODEM)
+# Air header (v8, 2026-11-27, DESIGN E28): the air profile's modems (default band) send
+# their header, meta frame and postamble as AIR_HEADER_SYMBOLS of OFDM BPSK on ALL the
+# air carriers (300 Hz - 20 kHz, 20 ms prefix): the 40 coded bytes repeated
+# AIR_HEADER_COPIES times in sending order, the rest of the block zero bytes; the
+# receiver adds the copies' soft bits. Why: at 50 cm from a laptop speaker the room's
+# echo beyond 8 ms is only 12 dB below the direct sound (2026-11-27 live); the fast
+# header's 8 ms prefix and narrow 400-2600 Hz band (where a laptop speaker radiates
+# least) left 20 of 40 bytes wrong at any SNR. 8 symbols: the air profile's
+# min_block_symbols (every carrier sees two pilots). 0.8 s instead of 0.24 s (+2 % of
+# a 30 s segment). The kind value "air" (not a bool) runs through the code that passes
+# `fast` around: truthy, so everything "fast" (the blip direction) applies to it too.
+AIR = "air"
+AIR_HEADER_MODEM = "air-bpsk"
+AIR_HEADER_SYMBOLS = 8
+
+
+def _air():
+    m = get_modem(AIR_HEADER_MODEM)
+    n_bytes = AIR_HEADER_SYMBOLS * m.bits_per_symbol // 8
+    return m, n_bytes, n_bytes // CODED_SIZE
+
+
+def _modem(fast):
+    return get_modem(AIR_HEADER_MODEM if fast == AIR else FAST_HEADER_MODEM if fast else HEADER_MODEM)
+
+
+def modulate_coded(coded: bytes, fast=False) -> np.ndarray:
+    """40 coded bytes (a header or analog's meta frame) in header kind `fast`."""
+    if fast == AIR:
+        m, n_bytes, copies = _air()
+        return m.modulate_block((coded * copies).ljust(n_bytes, b"\0"))
+    return _modem(fast).modulate_block(coded)
+
+
+def demodulate_coded(samples, start: int, freq_offset_hz: float, fast=False):
+    """-> modem.DemodResult of the 40 coded bytes (raises ValueError past the end).
+    Air kind: the copies' soft bits added; quality per byte = its weakest bit's
+    |sum| / the median (as the OFDM modem's own quality)."""
+    if fast != AIR:
+        return _modem(fast).demodulate_block(samples, start, CODED_SIZE, freq_offset_hz)
+    m, n_bytes, copies = _air()
+    d = m.demodulate_block(samples, start, n_bytes, freq_offset_hz)
+    llr = d.llr[: copies * CODED_SIZE * 8].reshape(copies, CODED_SIZE * 8).sum(axis=0)
+    data = np.packbits(llr < 0).tobytes()            # llr > 0: bit 0 more likely
+    weakest = np.abs(llr).reshape(CODED_SIZE, 8).min(axis=1)
+    quality = np.clip(weakest / max(float(np.median(weakest)), 1e-12), 0.0, 1.0)
+    return dataclasses.replace(d, data=data, quality=quality, llr=llr)
 
 
 @dataclass(frozen=True)
@@ -226,19 +273,22 @@ def _decode_with(coded: bytes, erasures, newer: list | None = None) -> Header | 
                   first_block, image_id, layout, total, bool(flags & 1), rnd)
 
 
-def modulate(h: Header, fast: bool = False) -> np.ndarray:
-    return _modem(fast).modulate_block(encode(h))
+def modulate(h: Header, fast=False) -> np.ndarray:
+    return modulate_coded(encode(h), fast)
 
 
-def n_samples(fast: bool = False) -> int:
+def n_samples(fast=False) -> int:
+    if fast == AIR:
+        m, n_bytes, _ = _air()
+        return m.samples_for_bytes(n_bytes)
     return _modem(fast).samples_for_bytes(CODED_SIZE)
 
 
 def demodulate(samples: np.ndarray, start: int, freq_offset_hz: float,
-               fast: bool = False, newer: list | None = None) -> tuple[Header | None, float]:
+               fast=False, newer: list | None = None) -> tuple[Header | None, float]:
     """Decode the header that should start at `start`. Returns (header or None, timing offset)."""
     try:
-        d = _modem(fast).demodulate_block(samples, start, CODED_SIZE, freq_offset_hz)
+        d = demodulate_coded(samples, start, freq_offset_hz, fast)
     except ValueError:
         return None, 0.0
     return decode(d.data, d.quality, newer), d.timing_offset

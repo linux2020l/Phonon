@@ -1867,6 +1867,31 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     text nearly readable; at 10 dB colours and layout, no detail. The colour axis green-
     magenta was learned last (~step 5000: test card 13.8 -> 17.8 dB). Next: the fair
     comparison at equal airtime over SNR (air-scan-analog, digital WebP, SSTV), then FM.
+    **Live, 2026-11-27** (`live.py`: framed like air-scan-analog, keep = 0 in the meta
+    frame; abtest plan `fast`): laptop LEFT speaker -> S23+ touching it, a 720p photo in
+    4.2 s of air: PSNR 31.1 dB 3 of 3 = the model's own ceiling (clean loopback 31.1), the
+    line scan 33.7-34.1 dB in 65 s. At 50 cm: no header (E28).
+  - E28 the header in a room's echo at 50 cm (2026-11-27). Live (abtest `fast`, phone
+    50 cm from the laptop's left speaker, parallel to it): 2 of 23 transmissions; every
+    failure is the header, the data band's S/N is 27-44 dB. Impulse response from the
+    recording (E25's `_align`, `out/hwtest/ir/pos_50cm_ir.wav`; touching:
+    `pos_touch_ir.wav`), energy after the main path:
+
+    | | beyond 8 ms | 18 ms | 50 ms | 100 ms |
+    |---|---|---|---|---|
+    | touching | -26 dB | -28 | -36 | -41 |
+    | 50 cm | **-12 dB** | -13 | -18 | -22 |
+
+    Simulated with it (`channel.measured_model`): the fast header (narrow-bpsk, 8 ms
+    prefix, 400-2600 Hz) has 18-22 of 40 bytes wrong at 25-40 dB and any timing; IR cut
+    at 8 ms: it decodes, at 18 ms: not. Second defect: the preamble's frequency estimate
+    is -2.0 Hz (true 0): the echo builds up within each 50 ms Costas tone, the phase turn
+    `_tone_turn` measures is then not the offset. An air BPSK block of 8 symbols: 66 % of
+    its bits wrong with -2 Hz, 1 % with 0. Fix (header v8, DECISIONS C7): the air header
+    (8 symbols of air BPSK, 29 copies soft-combined, 0.8 s) and frequency offset 0 for the
+    air modems (their pilot's dewarping removed clock and Doppler already). Same
+    simulation: headers 2/2 for air-qpsk / 16QAM / 64QAM; air-qpsk complete at 25 and 40
+    dB, air-16qam at 40 dB; 64QAM not (the echo leaves ~13 dB).
   - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
     clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
     core_hz)` (carrier classes; experimental, no modem id), `experiments/

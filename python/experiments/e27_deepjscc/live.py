@@ -96,7 +96,7 @@ def transmit(path, model: DeepJSCC, device="cpu"):
         s0 += nb
     sig = np.concatenate([np.zeros(int(pipeline.LEAD_SILENCE_S * FS)), sync.make_preamble(FS, fast),
                           gap, header.modulate(h, fast), gap,
-                          header._modem(fast).modulate_block(analog._meta_coded(meta)), gap, *body,
+                          header.modulate_coded(analog._meta_coded(meta), fast), gap, *body,
                           np.zeros(int(pipeline.TAIL_SILENCE_S * FS))])
     sig = sig + pipeline.air_pilot(MODEM, len(sig))
     info = dict(width=W, height=H, n_values=len(z), n_sym=n_sym, seconds=round(len(sig) / FS, 3),

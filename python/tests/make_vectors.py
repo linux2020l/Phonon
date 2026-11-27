@@ -56,6 +56,13 @@ def vectors() -> dict:
     v["ofdm_air_1024qam_lo64"] = _signal(get_modem("air-1024qam-lo64").modulate_block(MSG[:510]))
     v["fsk4_block"] = _signal(modem_fsk.modulate(MSG[:64]))
     v["header_fsk4"] = _signal(header.modulate(h, fast=False))
+    # the air header (v8): its 1173-byte block (29 copies + zeros), and that block as
+    # air BPSK without PAPR reduction (as the other OFDM vectors)
+    _, n_air, copies = header._air()
+    air_block = (header.encode(h) * copies).ljust(n_air, b"\0")
+    v["header_air_block"] = _bytes(air_block)
+    v["header_air"] = _signal(modem_ofdm.OfdmModem(modem_ofdm.PROFILES["air"], "bpsk", None)
+                              .modulate_block(air_block))
     v["preamble_robust"] = _signal(sync.make_preamble(48000, False))
     v["preamble_fast"] = _signal(sync.make_preamble(48000, True))
     v["wrapped_file"] = _bytes(filedata.wrap(b"hello, world\n" * 20, "hello.txt", text=True))

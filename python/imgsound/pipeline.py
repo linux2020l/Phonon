@@ -134,13 +134,29 @@ def uses_fast_header(modem: str) -> bool:
     acoustics with 30-45 dB of SNR (run 11), where speed is the point.
 
     A custom band that does not contain the fast header's 400-2600 Hz
-    (header.FAST_HEADER_MODEM) gets the robust header, which fits any valid band."""
+    (header.FAST_HEADER_MODEM) gets the robust header, which fits any valid band.
+
+    Returns the header kind: False = robust, True = fast, header.AIR = the air
+    kind (v8): the air profile's modems in their own band, whose fast header broke
+    on a room's echo at 50 cm (header.AIR, DESIGN E28)."""
     base, band = split_band(modem)
     if band is not None and not (band[0] <= header.FAST_HEADER_BAND_HZ[0]
                              and band[1] >= header.FAST_HEADER_BAND_HZ[1]):
         return False
+    if band is None and base.startswith("air"):
+        return header.AIR
     return (base_modulation(base) in ("16qam", "64qam", "256qam", "1024qam", "4096qam")
             or base.startswith("air"))
+
+
+def data_freq_offset(modem: str, preamble_hz: float) -> float:
+    """The frequency offset the data (and the air header) is read with. The air
+    modems send the 7 kHz pilot, whose dewarping (doppler.py) already removed the
+    clock error and the Doppler: what is left is ~0 (a laptop -> phone path has no
+    other shift). The preamble's own estimate is biased by a room's long echo
+    (sync._tone_turn: -2 Hz at 50 cm, 2026-11-27, which turned 66 % of the air
+    header's bits), so it is not used for them."""
+    return 0.0 if uses_fast_header(modem) == header.AIR else preamble_hz
 
 
 def default_fec(modem: str) -> str:
@@ -345,7 +361,7 @@ class ProtocolParams:
         if band is not None and not (band[0] <= header.FAST_HEADER_BAND_HZ[0]
                                      and band[1] >= header.FAST_HEADER_BAND_HZ[1]):
             return None if self.postamble is None else False
-        return True
+        return header.AIR if self.fast_header == header.AIR else True
 
     def lead_in_samples(self) -> int:
         return int(round(self.lead_in_s * 1000)) * self.sample_rate // 1000 if self.lead_in_s else 0
@@ -423,14 +439,19 @@ def _read_header(samples, s, sr, ultra: bool = False, newer: list | None = None)
     modem's header counts there, and only a non-ultra one in plain audio.
     newer: a list that collects the versions of headers too NEW for this receiver."""
     at = s.start + int(round(sync.PREAMBLE_SECONDS * sr)) + int(GAP_S * sr)
-    kinds = [False, True] if s.fast_header is None else [s.fast_header, not s.fast_header]
+    # The blip says fast or robust; the fast kinds are two (narrow fast, air), tried both.
+    kinds = ([False, True, header.AIR] if s.fast_header is None
+             else [True, header.AIR, False] if s.fast_header else [False, True, header.AIR])
+    if ultra:                                      # the ultra modems never use the air kind
+        kinds = [k for k in kinds if k != header.AIR]
     for fast in kinds:
-        h, timing = header.demodulate(samples, at, s.freq_offset_hz, fast, newer)
+        df = 0.0 if fast == header.AIR else s.freq_offset_hz    # data_freq_offset
+        h, timing = header.demodulate(samples, at, df, fast, newer)
         # A header must come in its modem's kind; a postamble may also be fast (3.5).
         if (h is not None and (uses_fast_header(h.modem) == fast or (h.postamble and fast))
                 and is_ultra(h.modem) == ultra):
             return h, timing
-    if True not in kinds[:1]:                      # the robust header was expected / possible
+    if kinds[0] is False:                          # the robust header was expected / possible
         for ms in HEADER_RETRY_SHIFTS_MS:
             shift = int(round(ms * 1e-3 * sr))
             if at + shift < 0:
@@ -1097,7 +1118,7 @@ def analog_receiver(s, h, timing) -> "analog.Receiver":
     fast = uses_fast_header(h.modem)
     data = s.start + _sync_samples(48000, fast) + int(round(np.clip(timing, -MAX_TIMING_STEP,
                                                                     MAX_TIMING_STEP)))
-    return analog.Receiver(h, data, s.freq_offset_hz)
+    return analog.Receiver(h, data, data_freq_offset(h.modem, s.freq_offset_hz))
 
 
 def analog_result(samples, s, h, timing, emit=_no_events, rx=None) -> "ReceiveResult | None":
@@ -1291,10 +1312,11 @@ def _receive_part(samples, sr, syncs, headers, idx, t_from, t_to, use_erasures,
         if j in found:
             s = syncs[found[j]]
             h, h_timing = headers[found[j]]
-            seg_start, df = s.start, s.freq_offset_hz
+            seg_start, df = s.start, data_freq_offset(anchor_h.modem, s.freq_offset_hz)
         else:
             h, h_timing = None, 0.0
-            seg_start, df = int(round(a + b * j)), anchor_sync.freq_offset_hz
+            seg_start = int(round(a + b * j))
+            df = data_freq_offset(anchor_h.modem, anchor_sync.freq_offset_hz)
         if seg_start < t_from or seg_start >= t_to:
             continue
         if h is not None and key_of(h) == key_of(anchor_h):

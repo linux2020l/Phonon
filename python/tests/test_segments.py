@@ -150,20 +150,23 @@ def test_header_survives_notches_that_kill_plain_fsk():
     those tones every time; the hopping header moves 3 of 4 symbols off them."""
     from imgsound import channel, modem_fsk
     from imgsound.modem import get_modem
-    h = header.Header("air-qpsk", "ldpc", 0, 1, 7, 0, 0x1234, Layout(1, 320, 240, 1, 1))
-    coded = header.encode(h)
     ir = np.zeros(97)
     ir[0], ir[96] = 1.0, -0.95
     rng = np.random.default_rng(3)
-    results = {}
-    for name in ("fsk4", "header-fsk4"):
-        m = get_modem(name)
-        x = np.concatenate([np.zeros(4800), m.modulate_block(coded), np.zeros(4800)])
-        y = np.convolve(x, ir)[: len(x)] + rng.normal(0, 0.01, len(x))
-        d = m.demodulate_block(y, 4800, len(coded))
-        results[name] = header.decode(d.data, d.quality)
-    assert results["fsk4"] is None
-    assert results["header-fsk4"] == h
+    ok = {"fsk4": 0, "header-fsk4": 0}
+    # Several headers: whether plain 4-FSK survives depends on how many of a header's
+    # symbols happen to sit on the nulled tones (since v8 one of these decoded by luck).
+    for image_id in range(8):
+        h = header.Header("air-qpsk", "ldpc", 0, 1, 7, 0, 0x1234 + image_id, Layout(1, 320, 240, 1, 1))
+        coded = header.encode(h)
+        for name in ok:
+            m = get_modem(name)
+            x = np.concatenate([np.zeros(4800), m.modulate_block(coded), np.zeros(4800)])
+            y = np.convolve(x, ir)[: len(x)] + rng.normal(0, 0.01, len(x))
+            d = m.demodulate_block(y, 4800, len(coded))
+            ok[name] += header.decode(d.data, d.quality) == h
+    assert ok["fsk4"] <= 2, ok
+    assert ok["header-fsk4"] == 8, ok
 
 
 def test_fast_header_for_16qam():

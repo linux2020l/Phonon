@@ -188,6 +188,24 @@ version that new receivers read alongside the old ones. **Why**: old programs ke
 and say why they cannot decode instead of showing garbage; experiments do not use up the
 id space. **Planned before the freeze**: remove the retired ids, renumber in a fixed order.
 
+### C7. Header v8: the air header, frequency offset 0 for the air modems (2026-11-27, E28)
+**Decision**: the air modems (default band) send header, meta frame and postamble as 8
+symbols of air BPSK on all air carriers, the 40 bytes 29 times (0.80 s, PROTOCOL 5.2);
+their header and data are read with frequency offset 0 (after the pilot's dewarping),
+not the preamble's. **Why**: live 2026-11-27, laptop speaker -> phone at 50 cm: 2 of 23
+transmissions, every failure a header (S/N 27-44 dB in every band; the room's echo
+beyond 8 ms only 12 dB below the direct sound, -26 dB with the phone touching the
+speaker). Simulated with that measured response: the fast header has 18-22 of 40 bytes
+wrong at ANY SNR (8 ms prefix, 400-2600 Hz where a laptop speaker radiates least), and
+the preamble's offset is -2 Hz off (the echo builds up within each 50 ms tone, which
+`sync._tone_turn` assumes cannot happen): 66 % of an air BPSK block's bits wrong with it,
+1 % with 0. **Evidence**: same simulation, new code: headers 2/2 for air-qpsk / 16QAM /
+64QAM at 25-40 dB; air-qpsk and air-16qam (40 dB) complete. **Cost**: +0.56 s per segment
+(~2 %), old v7 recordings only with `live_regress --rev`. **Rejected**: a longer prefix
+for the narrow fast header (it is the radio modes' header too); fixing the preamble's
+offset estimate (the pilot makes it unnecessary for the air modems; the narrow modes in a
+radio have no such echo).
+
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND
 frequency, +-300 Hz), then a 30 ms chirp whose direction tells the header kind.

@@ -183,7 +183,7 @@ gives its direction). Details in `sync.py`'s docstring.
 
 | offset | size | field | notes |
 |---|---|---|---|
-| 0 | 1 | version | 7 |
+| 0 | 1 | version | 8 |
 | 1 | 1 | modem_id | index into MODEM_IDS (16.1) |
 | 2 | 1 | fec_id | 0 rs, 1 ldpc (7/8), 2 ldpc23, 3 ldpc12 |
 | 3 | 1 | fec_param | RS: parity bytes per codeword; LDPC: 0 |
@@ -204,7 +204,7 @@ gives its direction). Details in `sync.py`'s docstring.
 
 Protection: the 24 bytes + 16 Reed-Solomon parity bytes (shortened RS, 1) = **40 bytes
 on air**. Receiver validation (a header failing any rule is garbage): RS decodes, CRC
-matches, version = 7, modem_id names a modem (not a retired id), fec_id < 4,
+matches, version = 8, modem_id names a modem (not a retired id), fec_id < 4,
 depth >= 1, fec_param <= 128, layout_mode <= 3, `first_block + n_blocks <=
 total_blocks` when total_blocks > 0, a band (if any) is allowed for that modem (6.4).
 
@@ -216,10 +216,20 @@ total_blocks` when total_blocks > 0, a band (if any) is allowed for that modem (
   (inclusive running sum, 4), 1 ms (48-sample) fades at the start and end of the header. 40 bytes = 160 symbols = **2.56 s**. Band 1000-1937.5 Hz.
 - **Fast header**: the 40 bytes as one block of the OFDM modem `narrow-bpsk` (6.3),
   scrambler included: 5 symbols = **0.24 s**, band 400-2600 Hz.
+- **Air header** (v8): `air-bpsk` (6.3), one block of 8 symbols (= the air profile's
+  min_block_symbols) = 1173 bytes: the 40 bytes repeated 29 times (copy k = bytes
+  40k..40k+39 of the block), then 13 zero bytes; scrambler, pilots and prefix (20 ms) as
+  any air block. **0.80 s**, band 300 Hz - 20 kHz. The receiver adds the 29 copies' soft
+  bits (reference; any combining is allowed). It is read with frequency offset 0 (the air
+  pilot's dewarping, 14, removes the clock error and the Doppler; the preamble's own
+  offset is biased by a long room echo: -2 Hz at 50 cm, DESIGN E28), and so is the data
+  of these modems.
 - **Which**: `pipeline.uses_fast_header(modem)` (normative, the receiver checks it): the
-  fast header for modems whose modulation is 16QAM or denser, and for every `air-*`
-  modem; the robust one otherwise. A custom band that does not contain 400-2600 Hz
-  forces the robust header. A header received in the other kind than its modem
+  air header for every `air-*` modem in its own band (no custom band); the fast header
+  for the other modems whose modulation is 16QAM or denser and for `air-*` with a custom
+  band; the robust one otherwise. A custom band that does not contain 400-2600 Hz
+  forces the robust header. The blip (4) says robust (up) or fast (down: the fast or
+  the air header, the receiver tries both). A header received in the other kind than its modem
   requires is garbage.
 
 ## 6. Modems
@@ -500,7 +510,7 @@ No packets, no FEC: the picture's values ride on the air profile's OFDM carriers
 - Header: as 5, modem `air-scan-analog`, fec field "ldpc"/0, depth 1, n_blocks 1,
   layout 1 (width, height, 1x1).
 - **Meta frame**: 22 bytes padded, + CRC-16 (as the header), RS 16 parity, modulated as
-  a fast header (40 bytes, `narrow-bpsk`): `flags (bit 0 grey) | n_sym (2) | keep (1..32)
+  the header's kind (5.2; the air header since v8): `flags (bit 0 grey) | n_sym (2) | keep (1..32)
   | 18 bytes: log2 variance per kind (luma sum, luma difference, chroma) x 6
   coefficient bins (0, 1, 2-3, 4-7, 8-15, 16-31), b = 8 (log2 lambda + 4)`.
 - **Picture -> row groups**: YCbCr (JPEG / PIL conversion) minus 128; group g = rows 2g,
@@ -567,7 +577,8 @@ contain a steady tone near 7 kHz for 100 ms (no carrier can sit there: 6.3).
 Not normative, but what the reference receiver relies on:
 
 1. Audible path: dewarp (14), find all preambles (score >= 0.3), read the header after
-   each (kind from the blip; if unclear or failing, the other kind; robust header
+   each (kind from the blip, fast = the fast or the air header; if unclear or failing,
+   the other kinds; robust header
    retried at -4, -8, -6, -2, -10, +2 ms in reverberant rooms). If nothing: the ultra
    path (13) on the same recording.
 2. Group segments into parts (same settings, same image_id). Segment j of a part starts
@@ -675,7 +686,7 @@ All computed by running the reference code, never typed in:
   packet, header (with postamble flag and round), RS codeword, the three LDPC codewords,
   interleaved block, a fountain repair symbol, OFDM blocks (narrow BPSK / QPSK / 16QAM,
   room QPSK, air 16QAM / 1024QAM, ultra QPSK; no PAPR reduction), fsk4 block, robust header
-  signal, both preambles, wrapped file, analog meta frame, analog training values, analog
+  signal, the air header's block bytes and signal (no PAPR reduction), both preambles, wrapped file, analog meta frame, analog training values, analog
   block split, ultra shift-up of a known baseband, air pilot tone. Bytes as SHA-256 + the
   first bytes; signals as SHA-256 of round(x * 2^24) (int32) + the first samples.
 - An independent implementation from this document's text: `tests/test_spec.py` (LDPC H

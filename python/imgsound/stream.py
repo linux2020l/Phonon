@@ -195,7 +195,7 @@ class _BandReceiver:
     def _header_ready(self, s) -> bool:
         """Is the audio of the header after preamble s complete?"""
         # blip unclear (None): wait for the longer, robust header
-        longest = pipeline._sync_samples(self.sr, fast=bool(s.fast_header))
+        longest = pipeline._sync_samples(self.sr, fast=pipeline.header.AIR if s.fast_header else False)
         return s.start + longest + pipeline.MAX_TIMING_STEP <= self.buf.end
 
     def _read_header(self, s):
@@ -243,7 +243,7 @@ class _BandReceiver:
         sess = self.session
         sess["dec"] = None
         sess["lookback_from"] = self.buf.base
-        sess["rescan_from"] = s.start + pipeline._sync_samples(self.sr, bool(s.fast_header))
+        sess["rescan_from"] = s.start + pipeline._sync_samples(self.sr, pipeline.header.AIR if s.fast_header else False)
         self._finalize(resume_at=None)
 
     def _start_session(self, s, h, timing) -> None:
@@ -285,11 +285,12 @@ class _BandReceiver:
             # Segments follow each other at seg_len (sent samples): the
             # preambles' spacing gives the clock ratio, as in the batch receiver.
             ratio = np.polyfit(*zip(*part["syncs"]), 1)[0] / part["seg_len"]
+        df = pipeline.data_freq_offset(p.modem, s.freq_offset_hz)
         data = (s.start - self.buf.base + pipeline._sync_samples(self.sr, p.fast_header)
                 + int(round(np.clip(timing, -pipeline.MAX_TIMING_STEP, pipeline.MAX_TIMING_STEP))))
-        sess["dec"] = pipeline._SegmentDecoder(data, n_blocks, first_block, s.freq_offset_hz, p,
+        sess["dec"] = pipeline._SegmentDecoder(data, n_blocks, first_block, df, p,
                                                sess["image_id"], sess["st"], ratio)
-        sess["n_blocks"], sess["first_block"], sess["df"] = n_blocks, first_block, s.freq_offset_hz
+        sess["n_blocks"], sess["first_block"], sess["df"] = n_blocks, first_block, df
         sess["inferred"] = False
 
     def _receive_analog(self) -> bool:
@@ -415,8 +416,7 @@ class _BandReceiver:
                 if h.postamble:
                     # The transmission's end (PROTOCOL 3.5): nothing follows. Listening
                     # resumes after the postamble, so it is not taken for a late join.
-                    sess["rescan_from"] = s.start + pipeline._sync_samples(
-                        self.sr, bool(s.fast_header))
+                    sess["rescan_from"] = s.start + pipeline._sync_samples(self.sr, pipeline.header.AIR if s.fast_header else False)
                     self._finalize()
                     return True
                 if pipeline.key_of(h) == part["key"]:

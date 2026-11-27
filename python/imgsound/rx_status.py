@@ -67,6 +67,9 @@ class RxStatus:
     def event(self, kind: str, **d) -> None:
         """Every event of stream.StreamReceiver / pipeline.receive, as it comes."""
         if kind == "preamble":
+            h = d.get("header")
+            if self._finished and getattr(h, "postamble", False):
+                return                    # the END of the transmission just shown (its postamble)
             if self._finished:            # the next transmission: start the row again
                 self.reset()
             self.preamble = "ok"

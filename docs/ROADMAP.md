@@ -115,6 +115,17 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
       ("honest") picture next to a generated one marked as a reconstruction. First a GAN /
       perceptual-loss decoder (same size as today's, phone OK), then a diffusion decoder
       on the PC (DiffJSCC-like, ~1 G parameters; on the phone only natively via NPU).
+17. ~~**Header in a room's echo at distance**~~ DONE in simulation 2026-11-27 (E28,
+    header v8, TX-5 / RX-10): the air header + frequency offset 0 for the air modems.
+    Next: live at 50 cm (abtest `fast`), then 1-2 m. The data itself at 50 cm is limited
+    by the echo beyond 18 ms (~13 dB): QPSK / 16QAM there; more needs the echo canceller
+    on first-pass decisions or a longer-prefix air profile for distance.
+18. **air-hi: bit loading by the measured band** (after the release; the author agreed
+    2026-11-27): 4096QAM passed live touching the speaker (60 kbit/s); the S/N per band
+    there is 34 / 39 / 50 / 61 / 59 / 46 / 38 dB (0.3-1-2.6-5-8-12-16-20 kHz), so
+    16384QAM (or denser) on 5-12 kHz, 4096QAM next to it, less at the edges: +20-30 %
+    expected. First measure the per-carrier SNR after the echo canceller on the 4096QAM
+    recordings, then a modem (E23 / lo64 style), then live.
 
 ## Later: SDR (not audio)
 
