@@ -1696,7 +1696,15 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     measured, true 12) as one more candidate of the clock search and as the second pass's
     clock when the search found none (as the only clock it made depth 96 worse: a 3 s block
     needs ~1 ppm, which the search + the blocks' own fit give). A pilot 6 dB quieter still
-    does its job (20 vs 14 lost): an option for the "harsh" pilot.
+    did its job there (20 vs 14 lost, one run at ~29 dB).
+    **Pilot level, simulated (2026-11-27; the author asked for a quieter pilot): rejected.**
+    Full chain, 30 ppm. Moving phone (+-5 / +-10 cm at 1 Hz): air-16qam 25-30 dB, 64QAM
+    40, 1024QAM 50: 0.12 and 0.06 both decode every run (none without a pilot). But at
+    the threshold of air-qpsk: moving, 13 dB: 0.12 3/4 pictures, 0.06 0/4 (= no pilot);
+    still, 13 dB: 0.12 4/4 clean, 0.09 4/4 with losses, 0.06 3/4, no pilot 4/4 clean. A
+    weak pilot makes the tracker follow noise and the dewarper adds it to the audio. The
+    level stays 0.12; a lower level only for the dense modes (high SNR) would be possible
+    (per-modem level, the receiver does not care), not proposed now.
   - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
     clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
     core_hz)` (carrier classes; experimental, no modem id), `experiments/
