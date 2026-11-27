@@ -187,8 +187,26 @@ def _tx1024_plan():
     return plan
 
 
+LIFT_PAUSE_S = 15.0
+
+
+def _lift_plan():
+    """The phone's placement (2026-11-27): flat on the desk, its microphone hole lost
+    15-20 dB at 5-12 kHz; lifted (a charging cable under its bottom edge, the hole
+    aimed at the speaker) 4096QAM passed. 6 rounds, lifted / flat in turn, with
+    LIFT_PAUSE_S of silence between rounds for the author to move the phone."""
+    plan = []
+    for rnd in range(6):
+        place = "lifted" if rnd % 2 == 0 else "flat"
+        if rnd:
+            plan.append(("pause", f"move -> {place}", "silence", {"silence_s": LIFT_PAUSE_S}))
+        for name in ("air-16qam", "air-256qam", "air-1024qam", "air-1024qam-lo64", "air-4096qam"):
+            plan.append((name, place, name, {"bytes": 30000}))
+    return plan
+
+
 PLANS = {"clip": _clip_plan, "depth": _depth_plan, "all": _all_plan, "lo64": _lo64_plan,
-         "fast": _fast_plan, "slow": _slow_plan, "tx1024": _tx1024_plan}
+         "fast": _fast_plan, "slow": _slow_plan, "tx1024": _tx1024_plan, "lift": _lift_plan}
 
 
 def _rev_python(rev: str, code: str, *args: str) -> str:
@@ -259,6 +277,8 @@ def make_pictures(photo: Path) -> None:
 
 
 def _transmit(name: str, settings: dict, folder: Path | None = None) -> np.ndarray:
+    if "silence_s" in settings:                 # a pause in the plan (nothing sent)
+        return np.zeros(int(settings["silence_s"] * SR))
     if settings.get("neural"):
         import subprocess
         out = folder / f"{NEURAL}_tx.wav"
@@ -421,6 +441,8 @@ def check(plan_name: str, rec_path: Path) -> None:
             print(f"  {it['row']:20} {it['variant']:16} not in the recording")
             continue
         piece = x[a:b]
+        if it["modem"] == "silence":
+            continue
         if it["modem"] == NEURAL:
             r = _neural_check(piece, folder, it)
             print(f"{it['at_s'] + off:6.1f} s  {it['row']:20} {it['variant']:16} {r['note']}", flush=True)
