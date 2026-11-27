@@ -61,13 +61,21 @@ fun audioSources(context: Context): List<Pair<Int, String>> {
  * got ([framesPlayed]) for the packet map.
  */
 class Player {
-    @Volatile private var track: AudioTrack? = null
+    // The UI thread reads the position every 50 ms while the player thread may release
+    // the track: an AudioTrack read after release() throws ("Unable to retrieve
+    // AudioTrack pointer for getPosition()"). So both go through [lock].
+    private val lock = Any()
+    private var track: AudioTrack? = null
+    private var lastFrames = 0L          // position of the last track, after its release
     @Volatile private var stopRequested = false
     @Volatile var playing = false
         private set
 
     val framesPlayed: Long
-        get() = track?.playbackHeadPosition?.toLong() ?: 0L
+        get() = synchronized(lock) {
+            val t = track ?: return lastFrames
+            try { t.playbackHeadPosition.toLong() } catch (e: IllegalStateException) { lastFrames }
+        }
 
     /** Frames per repeat in loop mode (signal + pause); 0 when not looping. */
     @Volatile var periodFrames = 0L
@@ -94,7 +102,7 @@ class Player {
             .setBufferSizeInBytes(max(minBuf, SAMPLE_RATE))   // ~0.25 s
             .setTransferMode(AudioTrack.MODE_STREAM).build()
         if (device != null) t.preferredDevice = device
-        track = t
+        synchronized(lock) { track = t; lastFrames = 0L }
         stopRequested = false
         playing = true
         // One repeat = the signal + a pause (loop only); 4 bytes per stereo frame.
@@ -116,11 +124,15 @@ class Player {
             // Wait until the sound card has played what was written.
             // (playbackHeadPosition is an Int that wraps after ~12 h at 48 kHz.)
             while (!stopRequested && t.playbackHeadPosition.toLong() < written) Thread.sleep(20)
-            t.stop()
-            t.release()
-            track = null
-            playing = false
-            onEnd()
+            val current = synchronized(lock) {
+                lastFrames = t.playbackHeadPosition.toLong()
+                t.stop()
+                t.release()
+                // A newer play() may already have its own track: leave that one alone
+                // (and do not tell the screen "finished" while it plays).
+                (track === t).also { if (it) { track = null; playing = false } }
+            }
+            if (current) onEnd()
         }
     }
 
