@@ -1591,12 +1591,15 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     again (old 13 / 3 / 11 / 24 / 28 / 24 / 30 / 29 / 27 / 24 dB from 0 to 20 kHz, new 12 /
     7 / 13 / 21 / 28 / 27 / 29 / 29 / 28 / 26), and neither decodes. The good 4K run of
     the night before (same level, RMS 0.010 vs 0.011): 17 / 23 / 29 / 30 / 32 / 30 / 30
-    / 28 / 25 / 26 dB. So the regression is the acoustic path (the phone moved: 2-6 kHz
-    lost ~15 dB), not the pilot and not the code. In the holes of the spectrum the floor
-    during a transmission is ~23 dB above the silence floor: signal-dependent (reverb or
-    speaker distortion), so more level does not help there. 1024QAM needs the good
-    placement; uneven modulation (E10) is what would degrade gracefully. The pilot stays;
-    its loudness (the author: "harsh") is a separate question. Also seen: the app's
+    / 28 / 25 / 26 dB. So it is not the pilot and not the code. **Correction (morning):**
+    the phone lay where it had lain; these test files were played on BOTH laptop speakers
+    (the GUI plays the left one only): two copies of the signal comb the spectrum into
+    narrow notches at single carriers, which is enough to break 1024QAM. The author's own
+    failing runs (23:41, GUI) had a different playback response instead: 0.3-2 kHz +15
+    dB and 3-14 kHz 10-16 dB lower than the good run, silence before them clean (laptop
+    sound effects, another output device or mic source: open). Live tests: one speaker
+    only. Uneven modulation (E10) is what would degrade gracefully. The pilot stays; its
+    loudness (the author: "harsh") is a separate question. Also seen: the app's
     receiver runs ~2x slower than real time on 1024QAM and saves the audio as it
     processes it (the file grows for a minute after the sound ends; nothing is lost).
   - E17 interleaving depth vs short dropouts, air modes (2026-11-27, REVIEW-2026-11-26 D3,

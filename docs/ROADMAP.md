@@ -74,8 +74,9 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
     ACE rejected; clip target 4 dB for BPSK / QPSK (~1 dB at equal peak) to check for
     16QAM+ / FM / HF. Next: irregular LDPC, SC-FDE. Chase combining and beacon rounds
     with new symbols: in the native core, beacons to be discussed.
-    The live dense-QAM "regression" of 2026-11-26 was the phone's placement, not the
-    pilot or the code (DESIGN E16, live check); the pilot's loudness is still open.
+    The live dense-QAM "regression" of 2026-11-26: not the pilot, not the code (DESIGN
+    E16, live check); the author's runs had another playback response (cause open); the
+    pilot's loudness is still open.
 15. **Receiver structure** (author's question 2026-11-26, CORE 4.1): one shared front end
     (preamble + header), a back end per protocol: make it an explicit strategy per profile
     in the core; to think over.
