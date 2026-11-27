@@ -43,4 +43,4 @@ so it can be checked out, rebuilt and compared with the current code (receiver:
 | RX-5 | a0ef1fe | per-symbol soft-bit weights in dropouts (E19) | |
 | RX-6 | 146e04d | clock from preamble + postamble (one-segment transmissions) | baseline 71d10bd: 10/34 complete, 6148 lost, 6736 first-pass |
 | RX-7 | f6eb1d5 | first pass borrows the earlier blocks' channel (short blocks) | 10/34, 6102 lost, 6402 first-pass; 8 better, 0 worse |
-| RX-8 | (E24) | speed: clock search decodes only the 2 best candidates; faster LDPC (bit-exact) | identical to RX-7; corpus CPU 3446 -> 1332 s, 0.69 x real time on the PC for 1024QAM |
+| RX-8 | be2432c | speed: clock search decodes only the 2 best candidates; faster LDPC (bit-exact) | identical to RX-7; corpus CPU 3446 -> 1332 s, 0.69 x real time on the PC for 1024QAM |
