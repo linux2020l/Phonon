@@ -109,9 +109,11 @@ from 12 -> 9 dB; 63 live recordings unchanged (1647 -> 1623 failed codewords).
 **Why**: equal PEAK power is what a radio or a speaker limits; QPSK gains ~3.5 dB at
 6 dB PAPR. **Cost**: clipping noise floor (dense QAM: E12). **Evidence**: M5, E12, ultra.
 **Revisit**: SC-FDE (13c) would lower PAPR at the source. E18 (2026-11-27): 4 dB instead
-of 6 for BPSK / QPSK gains ~1 dB at equal peak with the same out-of-band power (proposal,
-not yet checked for 16QAM+ and through FM / HF); ACE rejected (0.1-0.5 dB more than
-clipping harder, at equal out-of-band power).
+of 6 for BPSK / QPSK gains ~1 dB at equal peak with the same out-of-band power; ACE
+rejected (0.1-0.5 dB more than clipping harder, at equal out-of-band power). 16QAM+ and
+FM / HF checked: proposal BPSK / QPSK 4, air 16QAM 6, 64QAM 7, 256QAM 9 dB (+~1 dB on
+linear paths), narrow 16QAM stays 8 (through an FM radio 6 dB loses ~1 dB). Waits for
+the author and a live A/B.
 
 ### B8. Custom band (`@LO-HI`)
 **Why**: a radio with a narrow filter, a noisy part of the spectrum. **Constraint**:

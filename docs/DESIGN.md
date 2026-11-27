@@ -1634,6 +1634,21 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     BPSK / QPSK, same out-of-band power, transmitter only (no format change). Not yet
     checked for 16QAM and denser (more in-band clipping noise), nor through the FM / HF
     channels: to do before changing `modem_ofdm` PAPR defaults.
+    **Checked (2026-11-27, scratch scripts, numbers here)**. AWGN, equal peak, LDPC 2/3,
+    32 blocks x 4 codewords, threshold (FER 0.5) by clip target:
+    narrow-16qam 9 / 8 (today) / 7 / 6 / 5 dB: 14.4 / 13.5 / 12.8 / 12.6 / 12.6;
+    air-16qam 8 (today) > 24, 7 / 6 / 5: 23.7 / 23.5 / 23.4; air-64qam 10 > 31, 9 (today)
+    30.5, 8 / 7 / 6: 29.8 / 29.7 / 30.8; air-256qam 12 / 11 (today) / 10 / 9 / 8: 37.7 /
+    36.7 / 35.9 / 35.3 / 35.4 (8: an error floor appears). So ~2 dB below today's targets
+    gains ~1 dB (1.4 for 256QAM) on a linear peak-limited path. Full chain, peak SNR,
+    30 ppm, 12 pictures per point: through **fm** BPSK / QPSK show no difference (6 / 5 /
+    4 dB: the same 1 dB cliff, the radio's deviation limiter clips anyway) and narrow-
+    16QAM LOSES ~1 dB (19 dB: 11 / 8 / 0 of 12 at 8 / 7 / 6 dB: more mean power drives
+    the limiter harder); through **hf_moderate** QPSK 4 dB: equal or slightly better.
+    Proposal (author to decide; transmitter policy, no format change): BPSK / QPSK 4 dB;
+    air 16QAM 6, 64QAM 7, 256QAM 9 (acoustic / cable paths, not through an FM radio);
+    narrow 16QAM stays 8 (FM). The acoustic speaker is peak-limited and slightly
+    nonlinear: a live A/B before adopting.
   - E19 soft bits of a dropout (2026-11-27, after E17, `experiments/e19_dropout_llr.py`,
     `modem_ofdm.DROPOUT_WEIGHTING`, receiver only). One air-16qam block of 72 codewords,
     22 dB, a 0.3 s mute in it, exact start: 72/72 codewords lost today. Weight 0 for the
