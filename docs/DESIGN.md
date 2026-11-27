@@ -1843,6 +1843,30 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     (172/240 and 151/240 lost) now complete. Not helped: the no-pilot runs (the phone's
     non-linear clock, E16) and the both-speakers run. Cost: only when codewords are
     still lost after the second pass; replay of the corpus 149 -> 227 s.
+  - E27 DeepJSCC, a learned analog picture modem (2026-11-27, started; ROADMAP 16;
+    `experiments/e27_deepjscc/`, ML venv with PyTorch + CUDA, RTX 5060). One network
+    maps the picture straight to OFDM carrier values and back, no packets or FEC: the
+    picture degrades gradually with the SNR instead of the digital cliff.
+    Channel in PyTorch (`channel_t.py`): our OFDM grid (pilots, PAPR clip + filter at
+    14 dB as air-scan-analog, prefix), rooms = run11 (the only full-band probe response:
+    runs 1-9 are dead above 16 kHz, the old probe's sweep) + the 5 morning responses E25
+    measured (`save_irs.py`) + synthetic rooms (RT60 0.1-0.6 s, tail -25..-8 dB, a random
+    +-8 dB speaker curve); FM = channel.MODELS["fm"]. The receiver measures channel and
+    noise from the pilots only; a transmission needs >= 8 symbols (as air's blocks), so
+    training packs 8 crops into one. Model (`model.py`, 8.2 M parameters): 4 stride-2
+    stages, C = 16 latent channels = 1/96 of the picture's values; the encoder does not
+    know the SNR, the decoder gets each value's reliability (|H|^2 / noise, like E7).
+    First model `air_c16`: DIV2K (800 photos, half resolution, random 256 crops), SNR
+    10-45 dB, 30000 steps x 0.21 s (107 min). Test card 640 x 480 = 0.9 s of air (data
+    only). Validation PSNR (one random room per value, scatters +-2 dB at 10 dB):
+    | SNR (3 kHz) | 10 | 28 | 45 |
+    |---|---|---|---|
+    | 24 DIV2K validation crops | 21.6 | 23.5 | 25.8 |
+    | test card | 15.7 (15-19) | 21.7 | 21.8 |
+    At 28-45 dB all colours, the circle, the grid and the big text are right, the small
+    text nearly readable; at 10 dB colours and layout, no detail. The colour axis green-
+    magenta was learned last (~step 5000: test card 13.8 -> 17.8 dB). Next: the fair
+    comparison at equal airtime over SNR (air-scan-analog, digital WebP, SSTV), then FM.
   - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
     clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
     core_hz)` (carrier classes; experimental, no modem id), `experiments/

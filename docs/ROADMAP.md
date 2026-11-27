@@ -94,6 +94,27 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
     in the core; to think over.
 12. **Analog line scan live** (E15): laptop <-> phone, headset mic too; then a per-symbol
     gain correction (fast AGC: 19 vs 23 dB). Live display while receiving: DONE (4 strips grow at once).
+16. **Source coding and learned modems** (agreed with the author 2026-11-27; before the
+    format freeze where normative). The target set:
+    - Pictures, digital (packets, LDPC, CRC, fountain: the received picture is exactly the
+      sent one): a codec choice of WebP (as now), a **neural image codec** (learned
+      compression, Balle hyperprior / ELIC family: ~20-40 % smaller at the same quality in
+      the literature) and a **lossless** codec (WebP lossless or better, whichever is
+      smaller: screenshots, maps, diagrams). A codec id per object (packets.CODEC_*).
+    - Files and text: lossless only. Today zlib (Deflate, level 9) when it shrinks the
+      file (filedata FLAG_ZLIB). Add a compression method field and let the transmitter
+      keep the smallest of Deflate, LZMA (xz) and possibly Zstandard / Brotli with a
+      dictionary for short messages (Cyrillic UTF-8 compresses well). Check what
+      Chaquopy's Python 3.10 has (lzma?); Rust has all of them.
+    - Pictures, analog: a **neural analog transmitter + receiver** (DeepJSCC, E27): graceful
+      degradation where digital fails. Order: finish the baseline (air, then FM), compare
+      at equal airtime with air-scan-analog / digital / SSTV over SNR; if it wins on weak
+      signals: SwinJSCC / NTSCC (content-adaptive length), layered (DeepJSCC-l: every
+      "Send more" round sharpens it). Generative decoders (they invent detail) only as an
+      EXPERIMENT and only on the receiving side: the same signal decoded twice, the plain
+      ("honest") picture next to a generated one marked as a reconstruction. First a GAN /
+      perceptual-loss decoder (same size as today's, phone OK), then a diffusion decoder
+      on the PC (DiffJSCC-like, ~1 G parameters; on the phone only natively via NPU).
 
 ## Later: SDR (not audio)
 

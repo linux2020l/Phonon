@@ -18,7 +18,7 @@ walkie-talkies and radios when there is no internet.
   - [docs/DECISIONS.md](docs/DECISIONS.md): one record per decision: why, what was rejected,
     the cost, the evidence. Read the record before changing what it covers.
   - [docs/CORE.md](docs/CORE.md): plan of the native core (C/C++ or Rust).
-  - [docs/DESIGN.md](docs/DESIGN.md): the research log with all measurements (E1-E26).
+  - [docs/DESIGN.md](docs/DESIGN.md): the research log with all measurements (E1-E27).
   - [docs/ROADMAP.md](docs/ROADMAP.md): done / next / rejected, short.
   - [docs/VERSIONS.md](docs/VERSIONS.md): protocol (header) vs transmitter (TX-n) vs receiver
     (RX-n) versions, `imgsound/versions.py`, and the `checkpoint-*` tags of setups that worked
@@ -128,6 +128,7 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py experiments/e23_bit_loading.py                         # E23: per-band QAM on the measured live channel (~5 min) -> out/e23/
 & $py experiments/e25_receiver_headroom.py                   # E25: what a better (neural) receiver could win (~3 min) -> out/e25/
 & $py experiments/e25_receiver_headroom.py --echo            # E25 part 2: room path vs the clean signal, echo budget (~1 min)
+& $ml experiments/e27_deepjscc/train.py --name air_c16 --profile air --kind air --c 16   # E27 DeepJSCC (GPU, ~1.8 h) -> out/e27/NAME/
 & $py simulate.py IN.wav OUT.wav --channel hf_poor --snr 10  # HF skywave: hf_good/moderate/poor/disturbed
 & $py desktop.py                                             # desktop GUI (PySide6): transmit, receive (live / file)
 & $py make_shortcut.py                                       # Desktop + Start menu shortcut for the GUI (pythonw, no console)
@@ -138,7 +139,8 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 Machine learning (neural receivers, DeepJSCC) has its own venv with PyTorch + CUDA 12.8
 (RTX 5060, sm_120), outside OneDrive: `%USERPROFILE%\.venvs\imgsound-ml` (`pip install torch
 --index-url https://download.pytorch.org/whl/cu128`, then `requirements.txt`). The protocol
-library must not depend on torch. GPU training makes fan noise too: never during an audio test.
+library must not depend on torch. `$ml` = that venv's python.exe; DIV2K photos in
+`%USERPROFILE%\datasets\div2k` (downloaded, outside OneDrive). GPU training makes fan noise too: never during an audio test.
 
 `desktop.py` (package `imgsound_gui/`) needs `pip install PySide6 sounddevice`; its tests run
 with Qt's offscreen platform and are skipped without PySide6.

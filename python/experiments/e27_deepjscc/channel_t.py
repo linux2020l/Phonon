@@ -1,0 +1,266 @@
+"""E27: the audio channel in PyTorch, differentiable, for training DeepJSCC (DESIGN E27).
+
+The same OFDM as our modems (imgsound.modem_ofdm), in the time domain at 48 kHz, on the GPU:
+  transmit   complex values -> the data positions of the profile's OFDM grid (pilots in
+             their places), inverse FFT per symbol, the same output level and PAPR
+             reduction (clip + filter, PAPR_ITERATIONS) as OfdmModem, cyclic prefix,
+             full-scale clip;
+  channel    "air": a room impulse response (measured ones from probe.py, out/hwtest/ir/,
+             or synthetic reverberation), white noise at an SNR in 3 kHz (our convention,
+             channel.add_noise); "fm": NBFM radio as channel.MODELS["fm"]: 750 us
+             pre-emphasis, soft limiter, 300-2800 Hz band-pass (causal Butterworth),
+             noise, de-emphasis, band-pass;
+  receive    FFT windows `backoff` samples before each prefix ends (as demodulate_block),
+             channel per carrier from the PILOTS only (their block average; no genie),
+             noise per carrier from the pilots' scatter; equalized values + reliability
+             (|H|^2 / noise) per value for the decoder.
+Gradients flow through transmit and channel into the encoder; the receiver's estimates
+are not differentiated (a real receiver measures them). The network's encoder therefore
+sees what clipping, the band, the echo beyond the prefix and the noise do to its values.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import numpy as np
+import torch
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from imgsound import channel as npchannel           # noqa: E402
+from imgsound import modem_ofdm                     # noqa: E402
+from imgsound.modem import get_modem                # noqa: E402
+
+FS = 48000
+IR_DIR = ROOT.parent / "out" / "hwtest" / "ir"
+
+
+def _freq_response(b_or_sos, n_fft, sos=False, a=None):
+    """Complex response of a digital filter on the rfft grid of n_fft points."""
+    import scipy.signal as sps
+    w = np.fft.rfftfreq(n_fft, 1 / FS)
+    if sos:
+        _, h = sps.sosfreqz(b_or_sos, worN=w, fs=FS)
+    else:
+        _, h = sps.freqz(b_or_sos, a, worN=w, fs=FS)
+    return h
+
+
+def synthetic_ir(rng: np.random.Generator, n: int = 14400) -> np.ndarray:
+    """A room: direct path at sample 240 (like probe.py's), a few early reflections
+    (1-15 ms), an exponentially decaying diffuse tail (RT60 0.1-0.6 s, starting 2-10 ms
+    after the direct sound, -8 to -25 dB of it), main path gain 1."""
+    h = np.zeros(n)
+    d0 = 240
+    h[d0] = 1.0
+    for _ in range(rng.integers(1, 5)):
+        h[d0 + int(rng.uniform(0.001, 0.015) * FS)] += rng.uniform(-0.5, 0.5)
+    rt60 = rng.uniform(0.1, 0.6)
+    start = d0 + int(rng.uniform(0.002, 0.010) * FS)
+    t = np.arange(n - start) / FS
+    tail = rng.normal(0, 1, n - start) * 10 ** (-3 * t / rt60)
+    level = 10 ** (rng.uniform(-25, -8) / 10)          # tail energy vs the direct path
+    h[start:] += tail * np.sqrt(level / np.sum(tail ** 2))
+    h = colour(h, rng)
+    return h / np.max(np.abs(h))
+
+
+# probe.py responses usable for the FULL air band (the older probe swept only to 16 kHz:
+# runs 1-9 are -35..-60 dB above it, a dead band that is the probe's, not the room's)
+FULL_BAND_IRS = ("run11_ir.wav",)
+E25_IR_DIR = ROOT.parent / "out" / "e27" / "irs"      # save_irs.py: the morning room, measured
+
+
+def load_irs():
+    out = [npchannel.load_impulse_response(IR_DIR / f) for f in FULL_BAND_IRS
+           if (IR_DIR / f).exists()]
+    out += [np.load(f) for f in sorted(E25_IR_DIR.glob("*.npy"))]
+    return [h for h in out if len(h) == 14400]
+
+
+def colour(h: np.ndarray, rng: np.random.Generator, depth_db: float = 8.0) -> np.ndarray:
+    """A speaker's / microphone's response on top of a room: a random smooth curve
+    (+-depth_db, ~8 knots on a log-frequency axis), zero phase (spreads the main path
+    by only ~1 ms). The measured laptop -> phone path varies ~25 dB over the band."""
+    n = len(h)
+    f = np.fft.rfftfreq(n, 1 / FS)
+    knots = np.geomspace(100, 24000, 9)
+    gains = rng.uniform(-depth_db, depth_db, len(knots))
+    g = 10 ** (np.interp(np.log(np.maximum(f, 100)), np.log(knots), gains) / 20)
+    return np.fft.irfft(np.fft.rfft(h) * g, n=n)
+
+
+class OfdmChannel:
+    """One profile, one channel kind, on one device."""
+
+    def __init__(self, profile: str = "air", kind: str = "air", papr_db: float = 14.0,
+                 device: str = "cuda", synthetic_share: float = 0.5, seed: int = 0):
+        m = get_modem(f"{profile}-qpsk")
+        p = m.profile
+        self.profile, self.kind, self.device = profile, kind, device
+        self.N, self.cp, self.b = p.fft_size, p.cp, p.backoff
+        self.sym = self.N + self.cp
+        self.k = torch.as_tensor(m.carriers, device=device)
+        self.n_car = len(m.carriers)
+        self.m = m
+        self.rms = 10 ** (-papr_db / 20) if papr_db is not None else modem_ofdm.OUTPUT_RMS
+        self.papr = papr_db is not None
+        self.band_mask = torch.zeros(self.N // 2 + 1, dtype=torch.bool, device=device)
+        self.band_mask[self.k] = True
+        self.rng = np.random.default_rng(seed)
+        self.synthetic_share = synthetic_share
+        self.measured = load_irs() if kind == "air" else []
+        self._grids = {}
+
+    # --- the OFDM grid ---------------------------------------------------------------
+
+    def grid(self, n_sym: int):
+        """(pilot mask, pilot values) of n_sym symbols, cached, on the device."""
+        if n_sym not in self._grids:
+            mask = self.m._pilot_mask(n_sym)
+            pv = self.m._pilot_values(n_sym)
+            self._grids[n_sym] = (torch.as_tensor(mask, device=self.device),
+                                  torch.as_tensor(pv, dtype=torch.complex64, device=self.device))
+        return self._grids[n_sym]
+
+    def n_symbols(self, n_values: int) -> int:
+        n = 1
+        while (~self.m._pilot_mask(n)).sum() < n_values:
+            n += 1
+        return n
+
+    def airtime_s(self, n_values: int) -> float:
+        return self.n_symbols(n_values) * self.sym / FS
+
+    # --- transmitter -----------------------------------------------------------------
+
+    def transmit(self, z: torch.Tensor) -> torch.Tensor:
+        """z (B, n) complex, mean power 1 -> audio (B, n_sym * symbol) at full scale 1."""
+        B, n = z.shape
+        n_sym = self.n_symbols(n)
+        mask, pv = self.grid(n_sym)
+        data = torch.zeros(B, int((~mask).sum()), dtype=torch.complex64, device=self.device)
+        data[:, :n] = z
+        g = torch.zeros(B, n_sym, self.n_car, dtype=torch.complex64, device=self.device)
+        g[:, ~mask] = data                       # fills symbol by symbol, carriers ascending
+        g[:, mask] = pv[mask]
+        spec = torch.zeros(B, n_sym, self.N // 2 + 1, dtype=torch.complex64, device=self.device)
+        spec[..., self.k] = g
+        body = torch.fft.irfft(spec, n=self.N, dim=-1)
+        body = body * (self.rms * self.N / np.sqrt(2 * self.n_car))
+        if self.papr:                            # OfdmModem._reduce_papr
+            for _ in range(modem_ofdm.PAPR_ITERATIONS):
+                body = torch.clamp(body, -modem_ofdm.CLIP, modem_ofdm.CLIP)
+                s = torch.fft.rfft(body, dim=-1)
+                s = s * self.band_mask
+                body = torch.fft.irfft(s, n=self.N, dim=-1)
+        sym = torch.cat([body[..., -self.cp:], body], dim=-1)
+        return torch.clamp(sym.reshape(B, -1), -modem_ofdm.CLIP, modem_ofdm.CLIP)
+
+    # --- channel -----------------------------------------------------------------------
+
+    def _ir_batch(self, B: int) -> torch.Tensor:
+        hs = []
+        for _ in range(B):
+            if not self.measured or self.rng.random() < self.synthetic_share:
+                hs.append(synthetic_ir(self.rng))
+            else:
+                hs.append(self.measured[self.rng.integers(len(self.measured))])
+        h = np.stack(hs)[:, 240 - 48:]          # main path at sample 48 (1 ms of pre-echo kept)
+        return torch.as_tensor(h, dtype=torch.float32, device=self.device)
+
+    def _filter(self, x: torch.Tensor, response: np.ndarray, n_fft: int) -> torch.Tensor:
+        X = torch.fft.rfft(x, n=n_fft, dim=-1)
+        return torch.fft.irfft(X * torch.as_tensor(response, dtype=torch.complex64,
+                                                   device=self.device), n=n_fft, dim=-1)
+
+    def channel(self, x: torch.Tensor, snr_db: torch.Tensor) -> torch.Tensor:
+        """Audio (B, T) -> received audio (B, T + 48: the main path is 48 samples late)."""
+        import scipy.signal as sps
+        B, T = x.shape
+        if self.kind == "air":
+            h = self._ir_batch(B)
+            n_fft = 1 << int(np.ceil(np.log2(T + h.shape[1])))
+            y = torch.fft.irfft(torch.fft.rfft(x, n=n_fft) * torch.fft.rfft(h, n=n_fft), n=n_fft)
+            y = y[:, : T + 48]
+            power = (y ** 2).mean(dim=1, keepdim=True)      # SNR vs the received power (simulate)
+        elif self.kind == "fm":
+            fm = npchannel.MODELS["fm"]
+            n_fft = 1 << int(np.ceil(np.log2(T + 4096)))
+            b, a = npchannel._emphasis_ba(fm.emphasis_tau_s, FS, inverse=False)
+            sos = sps.butter(fm.filter_order, fm.band_hz, btype="bandpass", fs=FS, output="sos")
+            y = self._filter(x, _freq_response(b, n_fft, a=a), n_fft)
+            y = fm.limiter_level * torch.tanh(y / fm.limiter_level)
+            y = self._filter(y, _freq_response(sos, n_fft, sos=True), n_fft)
+            power = (y ** 2).mean(dim=1, keepdim=True)
+            y = y[:, : T + 4096]
+        else:
+            raise ValueError(self.kind)
+        # white noise, SNR in 3 kHz (channel.add_noise)
+        n0 = power / (10 ** (snr_db[:, None] / 10) * npchannel.NOISE_REF_BW_HZ)
+        y = y + torch.randn_like(y) * torch.sqrt(n0 * FS / 2)
+        if self.kind == "fm":
+            n_fft = 1 << int(np.ceil(np.log2(y.shape[1] + 4096)))
+            a_, b_ = npchannel._emphasis_ba(fm.emphasis_tau_s, FS, inverse=False)
+            y = self._filter(y, _freq_response(a_, n_fft, a=b_), n_fft)     # de-emphasis = inverse
+            y = self._filter(y, _freq_response(sos, n_fft, sos=True), n_fft)
+            # The radio's filters delay the signal (TX + RX band-pass, causal): put the peak
+            # of their combined response at sample 48, as the air path's main path, so the
+            # same FFT windows apply; the pilots take what is left as a phase slope.
+            d = self._fm_delay()
+            y = torch.nn.functional.pad(y, (0, max(0, d + T - y.shape[1])))[:, d - 48: d + T]
+        return y
+
+    def _fm_delay(self) -> int:
+        import scipy.signal as sps
+        if not hasattr(self, "_fm_d"):
+            fm = npchannel.MODELS["fm"]
+            sos = sps.butter(fm.filter_order, fm.band_hz, btype="bandpass", fs=FS, output="sos")
+            imp = np.zeros(8192)
+            imp[0] = 1.0
+            r = sps.sosfilt(sos, sps.sosfilt(sos, imp))
+            self._fm_d = max(int(np.argmax(np.abs(r))), 48)
+        return self._fm_d
+
+    # --- receiver ----------------------------------------------------------------------
+
+    def receive(self, y: torch.Tensor, n: int, delay: int = 48):
+        """Received audio -> (equalized values (B, n) complex, reliability (B, n) = |H|^2 /
+        noise per value, linear). The block starts `delay` samples into y."""
+        B = y.shape[0]
+        n_sym = self.n_symbols(n)
+        mask, pv = self.grid(n_sym)
+        idx = (delay + torch.arange(n_sym, device=self.device)[:, None] * self.sym
+               + self.cp - self.b + torch.arange(self.N, device=self.device)[None, :])
+        Y = torch.fft.rfft(y[:, idx], dim=-1)[..., self.k]
+        Y = Y * torch.exp(2j * np.pi * self.k * self.b / self.N).to(torch.complex64)
+        with torch.no_grad():
+            obs = torch.where(mask, Y / pv, torch.zeros_like(Y))
+            cnt = mask.sum(dim=0).float()                       # pilot looks per carrier
+            H = obs.sum(dim=1) / cnt.clamp(min=1)
+            if (cnt == 0).any():                                # short blocks: from neighbours
+                Hn = torch.nn.functional.avg_pool1d(torch.view_as_real(H).permute(0, 2, 1),
+                                                    9, 1, 4, count_include_pad=False).permute(0, 2, 1)
+                H = torch.where(cnt > 0, H, torch.view_as_complex(Hn.contiguous()))
+            # Noise from the pilots' scatter. A carrier with one look only: around the
+            # channel smoothed over 5 carriers (over-estimates where the channel ripples
+            # within 5 carriers: cautious).
+            Hs = torch.view_as_complex(torch.nn.functional.avg_pool1d(
+                torch.view_as_real(H).permute(0, 2, 1), 5, 1, 2,
+                count_include_pad=False).permute(0, 2, 1).contiguous())
+            # Carriers with >= 2 looks (every carrier once a transmission has >= 8 symbols,
+            # train.MIN_SYMBOLS): the scatter around their own average, unbiased.
+            own = torch.where(mask, (obs - H[:, None, :]).abs() ** 2, torch.zeros_like(Y.real))
+            res = torch.where(mask, (obs - Hs[:, None, :]).abs() ** 2, torch.zeros_like(Y.real))
+            noise = torch.where(cnt >= 2, own.sum(dim=1) / (cnt - 1).clamp(min=1),
+                                res.sum(dim=1) / cnt.clamp(min=1))
+            seen = (cnt > 0).float()[None, None, :].expand(B, 1, -1)
+            num = torch.nn.functional.avg_pool1d((noise * (cnt > 0))[:, None, :], 17, 1, 8)
+            den = torch.nn.functional.avg_pool1d(seen, 17, 1, 8)
+            noise = (num / den.clamp(min=1e-6))[:, 0]
+            floor = 1e-6 * (H.abs() ** 2).mean(dim=1, keepdim=True)
+            noise = torch.maximum(noise, 0.1 * noise.median(dim=1, keepdim=True).values) + floor
+            rel = (H.abs() ** 2 / noise)
+        zeq = Y / H[:, None, :]
+        return zeq[:, ~mask][:, :n], rel[:, None, :].expand(-1, n_sym, -1)[:, ~mask][:, :n]
