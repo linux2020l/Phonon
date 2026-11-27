@@ -9,6 +9,8 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import java.io.File
+import java.io.RandomAccessFile
 import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.log10
@@ -139,6 +141,50 @@ class Player {
     fun stop() {
         stopRequested = true
     }
+}
+
+/**
+ * Writes 48 kHz mono 16-bit PCM to a WAV file as it is heard, on the recorder's
+ * side (not the decoder's): the file is complete as soon as the sound ends, even
+ * when decoding on the phone runs behind real time. The header's two length
+ * fields are rewritten after every block, so a file pulled (adb pull) while
+ * listening, or left by a killed app, is a valid WAV up to its last block.
+ * Thread-safe; writes after [close] are ignored.
+ */
+class WavFileWriter(val file: File) {
+    private val raf = RandomAccessFile(file, "rw")
+    private var dataBytes = 0L
+    private var closed = false
+
+    init {
+        raf.setLength(0)
+        raf.write(header(0))
+    }
+
+    @Synchronized fun write(pcm: ByteArray) {
+        if (closed) return
+        raf.seek(44 + dataBytes)
+        raf.write(pcm)
+        dataBytes += pcm.size
+        raf.seek(4); raf.write(le32(36 + dataBytes))      // RIFF chunk size
+        raf.seek(40); raf.write(le32(dataBytes))          // data chunk size
+    }
+
+    @Synchronized fun close() {
+        if (closed) return
+        closed = true
+        raf.close()
+    }
+
+    private fun le32(v: Long) = byteArrayOf(v.toByte(), (v shr 8).toByte(),
+        (v shr 16).toByte(), (v shr 24).toByte())
+    private fun le16(v: Int) = byteArrayOf(v.toByte(), (v shr 8).toByte())
+
+    /** The 44-byte canonical header: PCM, 1 channel, 16 bit, SAMPLE_RATE. */
+    private fun header(data: Long): ByteArray =
+        "RIFF".toByteArray() + le32(36 + data) + "WAVEfmt ".toByteArray() + le32(16) +
+        le16(1) + le16(1) + le32(SAMPLE_RATE.toLong()) + le32(SAMPLE_RATE * 2L) +
+        le16(2) + le16(16) + "data".toByteArray() + le32(data)
 }
 
 /**

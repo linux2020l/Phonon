@@ -108,6 +108,7 @@ class RxState : RxListener {
     private val queue = LinkedBlockingQueue<ByteArray>()
     @Volatile private var decoding = false
     @Volatile var receiver: PyObject? = null
+    @Volatile private var wav: WavFileWriter? = null
     private val ui = Handler(Looper.getMainLooper())
 
     /** [recordDir]: also save everything heard there as live_<time>.wav (for
@@ -120,7 +121,11 @@ class RxState : RxListener {
             it.mkdirs()
             File(it, SimpleDateFormat("'live_'yyyyMMdd_HHmmss'.wav'", Locale.US).format(Date())).path
         }
-        receiver = Py.receiver(this, recordPath)
+        // The WAV is written here, on the recorder's side, not by Python while it
+        // decodes: decoding dense QAM on the phone can run several times slower
+        // than real time, and the file must not wait for it.
+        wav = recordPath?.let { WavFileWriter(File(it)) }
+        receiver = Py.receiver(this)
         sync = null
         queue.clear()
         seconds = 0.0
@@ -138,8 +143,8 @@ class RxState : RxListener {
                     ui.post { summary = "Receiver error: ${e.message}" }
                 }
             }
-            val saved = receiver?.callAttr("close_recording")?.toString().orEmpty()
             receiver?.callAttr("flush")
+            val saved = recordPath.orEmpty()
             ui.post {
                 listening = false
                 ListenService.stop(app)
@@ -149,12 +154,19 @@ class RxState : RxListener {
         }
         // Keeps listening alive with the screen off (foreground service + wake lock).
         ListenService.start(app)
-        recorder.start(source, device.info) { queue.put(it) }
+        recorder.start(source, device.info) { block ->
+            wav?.write(block)          // first: saved even if decoding fails or lags
+            queue.put(block)
+        }
     }
 
     fun stopListening() {
         recorder.stop()
+        wav?.close()                   // complete now; decoding may still catch up
         decoding = false
+        if (queue.isNotEmpty())
+            status = "stopping: decoding the last %.0f s heard...".format(
+                queue.sumOf { it.size } / 2.0 / SAMPLE_RATE)
     }
 
     /** Decode a WAV file the same way (fed in pieces, events live). */
