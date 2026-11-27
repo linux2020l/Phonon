@@ -1821,6 +1821,28 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     subtracted, the failed codewords decoded again (RX-9 candidate). A neural receiver
     stays worth measuring on channels where E25's grid part finds non-Gaussian or
     non-linear error (FM radio, a moving phone).
+  - E26 late-echo canceller (2026-11-27, RX-9; E25's finding; `imgsound/echo.py`). In the
+    second pass, for the codewords still lost: the transmitted audio is rebuilt from the
+    receiver's own decisions (every OFDM block's demodulated bytes through
+    `modulate_block`: scrambler, pilots, prefix and PAPR clipping as sent; placed at the
+    block's measured timing and clock), the room's impulse response estimated from it
+    (H1, Welch cross-spectrum, 200 ms), its part later than the usable prefix minus 1 ms
+    convolved with the rebuilt audio and subtracted from a COPY of the recording; the
+    existing receiver then estimates the (now short) channel again from the pilots.
+    Twice (ECHO_ITERATIONS = 2): the first pass's decisions are poor exactly where the
+    echo hurts (256QAM, -17 dB at 40 ms: 7 % bit errors, rebuilt audio only 18 dB
+    clean; one round removed 8 dB of the echo), so every block is demodulated again on
+    the cleaned audio and the echo removed again from the original. Safety: a try of
+    the second pass, so only codewords still lost are added, each with LDPC converged
+    and a good packet CRC-32; the recording itself is never changed (tests/test_echo.py).
+    Simulated (air-256qam, 12 kB, echo + 38 dB SNR), codewords lost without -> with:
+    -17 dB at 40 ms 22/96 -> 0; -14 dB at 30 ms 52/96 -> 0; -14 dB at 40 ms nothing
+    received -> 0/96; -20 dB at 40 ms 0 -> 0. Live corpus (`live_regress.py`, 34
+    transmissions): 10 -> 12 complete, 6102 -> 5725 codewords lost, 7 better, 0 worse.
+    Morning air-1024qam: 14 -> 0, 1 -> 0, 18 -> 0, and the two 08:4x runs that FAILED
+    (172/240 and 151/240 lost) now complete. Not helped: the no-pilot runs (the phone's
+    non-linear clock, E16) and the both-speakers run. Cost: only when codewords are
+    still lost after the second pass; replay of the corpus 149 -> 227 s.
   - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
     clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
     core_hz)` (carrier classes; experimental, no modem id), `experiments/

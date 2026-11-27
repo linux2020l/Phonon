@@ -45,3 +45,4 @@ so it can be checked out, rebuilt and compared with the current code (receiver:
 | RX-6 | 146e04d | clock from preamble + postamble (one-segment transmissions) | baseline 71d10bd: 10/34 complete, 6148 lost, 6736 first-pass |
 | RX-7 | f6eb1d5 | first pass borrows the earlier blocks' channel (short blocks) | 10/34, 6102 lost, 6402 first-pass; 8 better, 0 worse |
 | RX-8 | be2432c | speed: clock search decodes only the 2 best candidates; faster LDPC (bit-exact) | identical to RX-7; corpus CPU 3446 -> 1332 s, 0.69 x real time on the PC for 1024QAM |
+| RX-9 | (this commit) | late-echo canceller in the second pass (E26: echo beyond the prefix rebuilt from the decisions and subtracted, twice) | 12/34 complete, 5725 lost (RX-8: 10/34, 6102); 7 better, 0 worse; replay 149 -> 227 s |

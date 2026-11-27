@@ -87,8 +87,8 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
     E24 (RX-8): receiver 3.9x faster on live 1024QAM (cheaper clock search, LDPC), same results.
     E25 (neural receiver go / no-go): better channel estimate only +0.5 dB, residual Gaussian,
     no speaker compression; the live 1024QAM error IS echo beyond the 18 ms prefix (-27 dB).
-    Next: an echo (ISI) canceller in the receiver (+2-5 dB at 4-12 kHz). Then DeepJSCC
-    (E26, learned analog picture modem vs air-scan-analog / SSTV; GPU venv imgsound-ml ready).
+    E26 (RX-9): that echo canceller in the receiver (second pass). Then DeepJSCC
+    (E27, learned analog picture modem vs air-scan-analog / SSTV; GPU venv imgsound-ml ready).
 15. **Receiver structure** (author's question 2026-11-26, CORE 4.1): one shared front end
     (preamble + header), a back end per protocol: make it an explicit strategy per profile
     in the core; to think over.

@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import analog, fec, fountain, header, ldpc, packets, sync
-from . import doppler
+from . import doppler, echo
 from . import ultra as ultrasonic
 from .ultra import is_ultra
 from .image_codec import LAYOUT_PREVIEW, Layout
@@ -92,6 +92,13 @@ CLOCK_SEARCH_DECODE = 2
 # at depth 24 (8 symbols per block): every block failed alone at 30 dB SNR (too few pilot
 # looks per carrier), all decoded with the prior. False = only the second pass uses it.
 FIRST_PASS_PRIOR = True
+# Second pass, last try (imgsound.echo, DESIGN E26): the room's echo beyond the cyclic
+# prefix (E25: the live 1024QAM error) subtracted from a copy of the audio, rebuilt from
+# the receiver's own decisions. Adds only codewords still lost. False = off.
+ECHO_CANCEL = True
+# Rounds of (cancel -> demodulate every block again for better decisions); the last one
+# retries the lost codewords. 1 = cancel once from the first pass's decisions.
+ECHO_ITERATIONS = 2
 
 # Hybrid mode: the preview gets at least this many repair symbols and at least
 # PREVIEW_REPAIR_FRACTION x K. It is small (2-3 symbols), so this is cheap, and
@@ -1586,22 +1593,59 @@ def _second_pass(samples, done, first_block, df, p: ProtocolParams, image_id: in
     residual = float(np.average([d.freq_residual_hz for d in with_channel], weights=w))
     prior = _channel_prior(with_channel)
     tries = [None, prior] if abs(residual) >= MIN_RESIDUAL_HZ else [prior]
-    for blk, start, ratio, _, oks in failed:   # oks is updated in place (see the caller)
-        if ratio is None:
-            ratio = clock_guess                 # no clock found in the first pass
-        for channel_prior in tries:
-            try:
-                d = p.m.demodulate_block(samples, start, p.block_bytes, df + residual, ratio,
-                                         channel_prior=channel_prior)
-            except ValueError:
-                break
-            results = _fec_decode_block(d, p)
-            if sum(m is not None for m, _ in results) > sum(oks):
-                st.raw_blocks[first_block + blk] = d.data
-            for i, (message, n_fixed) in enumerate(results):
-                if not oks[i] and _add_codeword(message, n_fixed, p, image_id, st,
-                                                first_block + blk):
-                    oks[i] = True
-                    st.failed -= 1
+
+    def retry(audio, offset, blocks, tries):
+        for blk, start, ratio, _, oks in blocks:   # oks is updated in place (see the caller)
             if all(oks):
+                continue
+            if ratio is None:
+                ratio = clock_guess                 # no clock found in the first pass
+            for channel_prior in tries:
+                try:
+                    d = p.m.demodulate_block(audio, start - offset, p.block_bytes, df + residual,
+                                             ratio, channel_prior=channel_prior)
+                except ValueError:
+                    break
+                results = _fec_decode_block(d, p)
+                if sum(m is not None for m, _ in results) > sum(oks):
+                    st.raw_blocks[first_block + blk] = d.data
+                # Only codewords still lost are added (LDPC converged + packet CRC):
+                # a try never replaces one that decoded.
+                for i, (message, n_fixed) in enumerate(results):
+                    if not oks[i] and _add_codeword(message, n_fixed, p, image_id, st,
+                                                    first_block + blk):
+                        oks[i] = True
+                        st.failed -= 1
+                if all(oks):
+                    break
+
+    retry(samples, 0, failed, tries)
+    failed = [x for x in failed if not all(x[4])]
+    if ECHO_CANCEL and failed:
+        # Still lost: the late echo (E26) subtracted from a copy of the audio, using
+        # the receiver's own decisions; the channel is then estimated again.
+        # Every OFDM block's decisions are used, decoded or not: a block that lost most
+        # of its codewords still has most of its POINTS right. They are not perfect
+        # (with the echo still in, 256QAM had 7 % bit errors before LDPC, and the audio
+        # rebuilt from them was only 18 dB clean), so the canceller iterates: every block
+        # is demodulated again on the cleaned audio (better decisions, no LDPC: cheap),
+        # the echo estimated and removed again from the ORIGINAL audio, and the blocks
+        # still lost retried.
+        blocks = {blk: (s, r if r is not None else clock_guess, d)
+                  for blk, s, r, d, _ in done if d.channel is not None}
+        for it in range(ECHO_ITERATIONS):
+            cleaned = echo.cancel(samples, list(blocks.values()), list(blocks.values()),
+                                  p.m, p.block_samples, df)
+            if cleaned is None:
                 break
+            off, audio = cleaned
+            retry(audio, off, failed, [None, prior])
+            failed = [x for x in failed if not all(x[4])]
+            if not failed or it == ECHO_ITERATIONS - 1:
+                break
+            for blk, (s, r, _) in blocks.items():
+                try:
+                    blocks[blk] = (s, r, p.m.demodulate_block(audio, s - off, p.block_bytes,
+                                                              df + residual, r))
+                except ValueError:
+                    pass

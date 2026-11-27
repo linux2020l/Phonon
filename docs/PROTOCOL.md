@@ -580,7 +580,11 @@ Not normative, but what the reference receiver relies on:
    (+-15..105 ppm) when the first blocks fail; frequency residual checked on the first
    OFDM block of a segment. A block that fails is retried with the channel of the
    segment's earlier blocks added to its own (pilots only, decoded or not); a second pass
-   with the channel estimate of all the segment's blocks.
+   with the channel estimate of all the segment's blocks. Still lost (RX-9, DESIGN E26):
+   the room's echo beyond the usable prefix is subtracted from a copy of the audio (the
+   transmitted audio rebuilt from the receiver's decisions through `modulate_block`, the
+   impulse response estimated from it; twice, deciding again in between), and the lost
+   codewords retried. Every try only adds codewords that were lost.
    Timing is learned only from blocks where at least half the codewords decoded (a block
    half inside a dropout must not bias it). A postamble (3.5) is turned into the position
    of the segment it describes (a real preamble of that segment wins).
