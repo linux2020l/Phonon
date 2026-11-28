@@ -133,6 +133,7 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py simulate.py IN.wav OUT.wav --channel hf_poor --snr 10  # HF skywave: hf_good/moderate/poor/disturbed
 & $py desktop.py                                             # desktop GUI (PySide6): transmit, receive (live / file)
 & $py make_shortcut.py                                       # Desktop + Start menu shortcut for the GUI (pythonw, no console)
+& $py ../docs/design/icon/make_icons.py                     # the Phonon icon -> Android res (adaptive, themed, notification) + imgsound_gui/icon.ico
 & $py compare.py --ir ../out/hwtest/ir/run5_ir.wav             # ours vs SSTV (~20 min) -> out/compare/
 & $py compare.py --systems codec2 --ir ../out/hwtest/ir/run5_ir.wav --out ../out/compare/codec2  # vs codec2
 ```

@@ -65,7 +65,7 @@ class ListenService : Service() {
         }
         return b.setContentTitle("Phonon")
             .setContentText("Listening for pictures")
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(R.drawable.ic_notify)   // the small QPSK mark (docs/design/icon)
             .setContentIntent(open)
             .setOngoing(true)
             .build()
