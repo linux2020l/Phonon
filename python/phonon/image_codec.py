@@ -33,13 +33,26 @@ top down.
 """
 
 import io
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageOps
 
-DEFAULT_MAX_SIZE = (320, 240)  # same target resolution as Robot36 / Martin M1
+# Size limits named like video resolutions (the author, 2026-11-28): "Np" is a box of
+# N*16/9 x N (YouTube's widths), turned to the picture's orientation (fit_box), so the
+# shorter side is at most N and the longer at most N*16/9; a picture is only ever made
+# smaller. A 4:3 photo at 240p is 320x240 (Robot36 / Martin M1), at 720p 960x720.
+# Transmitter policy only: the receiver reads the real size from the header. The core
+# has the same table (picture.rs SIZE_PRESETS; tests/test_core.py compares them).
+SIZE_PRESETS = {"144p": (256, 144), "240p": (426, 240), "360p": (640, 360), "480p": (854, 480),
+                "720p": (1280, 720), "1080p": (1920, 1080), "1440p": (2560, 1440),
+                "2160p": (3840, 2160), "4320p": (7680, 4320)}
+SIZE_NAMES = {"1440p": "2K", "2160p": "4K", "4320p": "8K"}    # shown next to these
+DEFAULT_SIZE = "240p"
+DEFAULT_MAX_SIZE = SIZE_PRESETS[DEFAULT_SIZE]
+ORIGINAL_SIZE = (8192, 8192)   # "original": only the protocol's limits (limit_box) apply
 DEFAULT_QUALITY = 50           # WebP quality 0..100; lower = smaller file
 PREVIEW_SCALE = 4              # preview = 1/4 of width and height
 PREVIEW_QUALITY = 20
@@ -102,11 +115,16 @@ class Layout:
         return (-(-self.width // PREVIEW_SCALE), -(-self.height // PREVIEW_SCALE))
 
 
+def size_label(name: str) -> str:
+    """'2160p (4K)', '720p'."""
+    return f"{name} ({SIZE_NAMES[name]})" if name in SIZE_NAMES else name
+
+
 def _load(source: str | Path | Image.Image, max_size, grey: bool = False) -> Image.Image:
     img = source if isinstance(source, Image.Image) else Image.open(source)
     # Phone photos are often stored sideways with an EXIF "rotate me" flag.
     img = ImageOps.exif_transpose(img).convert("RGB")
-    img.thumbnail(fit_box(img.size, max_size), Image.Resampling.LANCZOS)  # in place, keeps aspect
+    img.thumbnail(limit_box(img.size, max_size), Image.Resampling.LANCZOS)  # in place, keeps aspect
     # Grey: luma only. WebP still stores 4:2:0 chroma, but a flat one costs almost
     # nothing, so a photo shrinks by 11-30 % (DESIGN 6.1, E5). The receiver needs
     # nothing new: it just decodes a WebP whose colour happens to be grey.
@@ -122,9 +140,25 @@ def fit_box(image_size: tuple[int, int], max_size: tuple[int, int]) -> tuple[int
     return tuple(max_size) if portrait_img == portrait_box else (max_size[1], max_size[0])
 
 
+def limit_box(image_size: tuple[int, int], max_size: tuple[int, int]) -> tuple[int, int]:
+    """fit_box within what the header can carry (PROTOCOL 16: each side at most
+    header.MAX_SIDE, width x height at most header.MAX_PIXELS): an "original size" 50 Mpx
+    photo is sent at the largest size that fits (about 6690 x 5018 for 4:3). The cap only
+    changes the box when it binds, so every smaller limit gives exactly what it did."""
+    from . import header
+    bx, by = fit_box(image_size, max_size)
+    bx, by = min(bx, header.MAX_SIDE), min(by, header.MAX_SIDE)
+    w, h = image_size
+    s = min(1.0, bx / w, by / h)
+    if w * h * s * s > header.MAX_PIXELS:
+        k = math.sqrt(header.MAX_PIXELS / (w * h))
+        bx, by = max(1, math.floor(w * k)), max(1, math.floor(h * k))
+    return bx, by
+
+
 def sent_size(image_size: tuple[int, int], max_size: tuple[int, int]) -> tuple[int, int]:
     """The size a picture of image_size is sent at (only ever made smaller)."""
-    bw, bh = fit_box(image_size, max_size)
+    bw, bh = limit_box(image_size, max_size)
     scale = min(1.0, bw / image_size[0], bh / image_size[1])
     return max(1, round(image_size[0] * scale)), max(1, round(image_size[1] * scale))
 

@@ -50,10 +50,20 @@ import org.json.JSONObject
 /** A block of the built signal: [start, end) in seconds and its (object, packet) list. */
 data class TxBlock(val start: Double, val end: Double, val packets: List<Pair<Int, Int>>)
 
-private val SIZE_PRESETS = listOf(160 to 120, 320 to 240, 480 to 360, 640 to 480, 800 to 600,
-    1024 to 768, 4096 to 4096)
-private fun sizeLabel(i: Int) = SIZE_PRESETS[i].let { (w, h) ->
-    if (w == 4096) "original size" else "$w x $h" + if (w == 320) " (default)" else "" }
+/** The size limits from the core (size_presets: 144p ... 4320p (8K), then "original size"),
+ *  each (label, box long x short side). */
+private val SIZE_PRESETS: List<Pair<String, Pair<Int, Int>>> by lazy {
+    val j = JSONObject(Core.str("size_presets"))
+    val default = j.getString("default")
+    val a = j.getJSONArray("sizes")
+    (0 until a.length()).map { i ->
+        val o = a.getJSONObject(i)
+        val b = o.getJSONArray("box")
+        (o.getString("label") + if (o.getString("name") == default) " (default)" else "") to (b.getInt(0) to b.getInt(1))
+    }
+}
+private val DEFAULT_SIZE_IDX by lazy { SIZE_PRESETS.indexOfFirst { it.first.endsWith("(default)") }.coerceAtLeast(0) }
+private fun sizeLabel(i: Int) = SIZE_PRESETS[i].first
 
 /**
  * Everything the Transmit screen shows and the user set. Kept by MainActivity
@@ -74,7 +84,7 @@ class TxState {
     var mode by mutableStateOf("whole")
     var cols by mutableStateOf(2)
     var rows by mutableStateOf(2)
-    var sizeIdx by mutableStateOf(1)
+    var sizeIdx by mutableStateOf(DEFAULT_SIZE_IDX)
     var quality by mutableStateOf(50f)
     var grey by mutableStateOf(false)    // greyscale: 11-30 % fewer bytes on photos
     var modem by mutableStateOf("narrow-bpsk")   // the protocol default (pipeline.ProtocolParams)
@@ -560,7 +570,7 @@ private suspend fun encodeContent(s: TxState) {
 /** Encode the picture with the current settings (kept by the core for the build) and
  *  show it as the receiver will see it, with its size. */
 private suspend fun encodePicture(s: TxState, img: ByteArray) {
-    val (w, h) = SIZE_PRESETS[s.sizeIdx]
+    val (w, h) = SIZE_PRESETS[s.sizeIdx].second
     val info = JSONObject(withContext(Dispatchers.Default) {
         Pictures.encodePicture(img, s.mode, s.cols, s.rows, w, h, s.quality.toInt(),
             s.grey, s.sendModem)

@@ -36,11 +36,12 @@ from .workers import Job
 PREVIEW_W, PREVIEW_H = 320, 240
 TICK_MS = 50
 SAMPLE_CARD = Path(__file__).resolve().parents[2] / "samples" / "test_card.png"
-# Size limits offered (long x short side; turned for portrait pictures, see
-# image_codec.fit_box). None = the picture's own size.
-SIZE_PRESETS = [((160, 120), "160 x 120"), ((320, 240), "320 x 240 (default)"),
-                ((480, 360), "480 x 360"), ((640, 480), "640 x 480"), ((800, 600), "800 x 600"),
-                ((1024, 768), "1024 x 768"), (None, "original size"), ("custom", "custom")]
+# Size limits offered: 144p ... 4320p (8K) (image_codec.SIZE_PRESETS: long x short side,
+# turned for portrait pictures by fit_box). None = the picture's own size (up to what the
+# header carries, image_codec.limit_box).
+SIZE_PRESETS = ([(box, image_codec.size_label(n) + (" (default)" if n == image_codec.DEFAULT_SIZE else ""))
+                 for n, box in image_codec.SIZE_PRESETS.items()]
+                + [(None, "original size"), ("custom", "custom")])
 FEC_CHOICES = [(None, "auto (by modem)"), ("ldpc", "LDPC 7/8"), ("ldpc23", "LDPC 2/3"),
                ("ldpc12", "LDPC 1/2"), ("rs", "Reed-Solomon")]
 
@@ -148,8 +149,8 @@ class TxTab(QWidget):
         self.cols, self.rows = QSpinBox(minimum=1, maximum=8, value=2), QSpinBox(minimum=1, maximum=8, value=2)
         self.quality = QSpinBox(minimum=1, maximum=100, value=image_codec.DEFAULT_QUALITY)
         self.grey = QCheckBox("Greyscale (11-30 % fewer bytes on photos)")
-        self.width_, self.height_ = (QSpinBox(minimum=16, maximum=4096, value=image_codec.DEFAULT_MAX_SIZE[0]),
-                                     QSpinBox(minimum=16, maximum=4096, value=image_codec.DEFAULT_MAX_SIZE[1]))
+        self.width_, self.height_ = (QSpinBox(minimum=16, maximum=8192, value=image_codec.DEFAULT_MAX_SIZE[0]),
+                                     QSpinBox(minimum=16, maximum=8192, value=image_codec.DEFAULT_MAX_SIZE[1]))
         grid = QHBoxLayout()
         grid.addWidget(self.cols)
         grid.addWidget(QLabel("x"))
@@ -157,7 +158,7 @@ class TxTab(QWidget):
         self.size_preset = QComboBox()
         for value, text in SIZE_PRESETS:
             self.size_preset.addItem(text, value)
-        self.size_preset.setCurrentIndex(1)
+        self.size_preset.setCurrentIndex(self.size_preset.findData(image_codec.DEFAULT_MAX_SIZE))
         self.size_preset.currentIndexChanged.connect(self._preset_changed)
         size = QHBoxLayout()
         size.addWidget(self.width_)
@@ -427,7 +428,7 @@ class TxTab(QWidget):
         self.width_.setEnabled(custom)
         self.height_.setEnabled(custom)
         if not custom:
-            w, h = value if value is not None else (4096, 4096)   # "original": no limit
+            w, h = value if value is not None else image_codec.ORIGINAL_SIZE   # "original": the header's limits
             for box, v in ((self.width_, w), (self.height_, h)):
                 box.blockSignals(True)
                 box.setValue(v)

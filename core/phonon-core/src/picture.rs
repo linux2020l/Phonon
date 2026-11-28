@@ -47,11 +47,45 @@ pub fn fit_box(image: (u32, u32), max: (u32, u32)) -> (u32, u32) {
     if (image.1 > image.0) == (max.1 > max.0) { max } else { (max.1, max.0) }
 }
 
-/// The size Pillow's Image.thumbnail(fit_box(...)) gives a picture (image_codec._load):
+/// Size limits named like video resolutions (image_codec.SIZE_PRESETS): (name, short name,
+/// box). "Np" = a box of N*16/9 x N, turned to the picture's orientation by fit_box.
+pub const SIZE_PRESETS: [(&str, &str, (u32, u32)); 9] = [
+    ("144p", "", (256, 144)), ("240p", "", (426, 240)), ("360p", "", (640, 360)),
+    ("480p", "", (854, 480)), ("720p", "", (1280, 720)), ("1080p", "", (1920, 1080)),
+    ("1440p", "2K", (2560, 1440)), ("2160p", "4K", (3840, 2160)), ("4320p", "8K", (7680, 4320)),
+];
+pub const DEFAULT_SIZE: &str = "240p";
+/// "original size": only the header's limits apply (limit_box).
+pub const ORIGINAL_SIZE: (u32, u32) = (crate::header::MAX_SIDE, crate::header::MAX_SIDE);
+
+/// The name a received picture of w x h is shown with: the smallest preset whose box (turned
+/// to the picture) holds it, by its short name if it has one ("4K"), else "720p"; None
+/// above 8K (image_codec.size_name).
+pub fn size_name(w: u32, h: u32) -> Option<&'static str> {
+    SIZE_PRESETS.iter().find(|(_, _, b)| { let (bx, by) = fit_box((w, h), *b); w <= bx && h <= by })
+        .map(|(n, short, _)| if short.is_empty() { *n } else { *short })
+}
+
+/// fit_box within what the header carries (each side <= MAX_SIDE, width x height <=
+/// MAX_PIXELS); the cap only changes the box when it binds (image_codec.limit_box).
+pub fn limit_box(image: (u32, u32), max: (u32, u32)) -> (u32, u32) {
+    use crate::header::{MAX_PIXELS, MAX_SIDE};
+    let (bx, by) = fit_box(image, max);
+    let (bx, by) = (bx.min(MAX_SIDE), by.min(MAX_SIDE));
+    let (w, h) = (image.0 as f64, image.1 as f64);
+    let s = 1f64.min(bx as f64 / w).min(by as f64 / h);
+    if w * h * s * s > MAX_PIXELS as f64 {
+        let k = (MAX_PIXELS as f64 / (w * h)).sqrt();
+        return (((w * k).floor() as u32).max(1), ((h * k).floor() as u32).max(1));
+    }
+    (bx, by)
+}
+
+/// The size Pillow's Image.thumbnail(limit_box(...)) gives a picture (image_codec._load):
 /// never larger; the side that limits is the box's, the other the one of floor / ceil
 /// that keeps the aspect best (PIL's round_aspect; a tie takes floor). None = unchanged.
 pub fn thumbnail_size(image: (u32, u32), max: (u32, u32)) -> (u32, u32) {
-    let (bx, by) = fit_box(image, max);
+    let (bx, by) = limit_box(image, max);
     let (w, h) = (image.0 as f64, image.1 as f64);
     if bx as f64 >= w && by as f64 >= h {
         return image;
@@ -120,6 +154,9 @@ mod tests {
         assert_eq!(thumbnail_size((1080, 2400), (320, 240)), (144, 320));
         assert_eq!(thumbnail_size((4000, 3000), (320, 240)), (320, 240));
         assert_eq!(thumbnail_size((100, 50), (320, 240)), (100, 50));
+        assert_eq!(thumbnail_size((8160, 6120), (7680, 4320)), (5760, 4320));
+        assert_eq!(thumbnail_size((8160, 6120), ORIGINAL_SIZE), (6688, 5016));
+        assert_eq!(thumbnail_size((20000, 100), ORIGINAL_SIZE), (8192, 41));
         let l = Layout { mode: LAYOUT_PREVIEW, width: 321, height: 240, cols: 2, rows: 2 };
         assert_eq!(tile_boxes(&l)[3], (161, 120, 321, 240));
         assert_eq!(preview_size(&l), (81, 60));

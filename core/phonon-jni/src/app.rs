@@ -144,6 +144,7 @@ pub fn call(name: &str, a: &Args, blobs: &[Vec<u8>]) -> Res {
         "picture_plan" => picture_plan(a).map(Out::Str),
         "set_picture" => set_picture(a, blobs).map(Out::Str),
         "set_analog" => set_analog(a, blobs).map(Out::Str),
+        "size_presets" => Ok(size_presets().into()),
         "encode_file" => encode_file(a, blobs).map(Out::Str),
         "build" => build(a).map(Out::Str),
         "build_more" => build_more(a.i64(0)? as usize).map(Out::Str),
@@ -234,6 +235,17 @@ fn layout_json(l: &Layout) -> Value {
 
 /// picture_plan(image_w, image_h, mode, cols, rows, max_w, max_h): the sent size and the
 /// layout encode_layers would make (Kotlin then scales, cuts and compresses).
+/// size_presets(): the size limits to offer, smallest first, then "original": JSON
+/// {"default": "240p", "sizes": [{"name", "label" ("2160p (4K)"), "box": [w, h]}...]}.
+fn size_presets() -> String {
+    let mut sizes: Vec<Value> = ic::picture::SIZE_PRESETS.iter().map(|(n, short, b)| json!({
+        "name": n, "label": if short.is_empty() { n.to_string() } else { format!("{n} ({short})") },
+        "box": [b.0, b.1]})).collect();
+    let o = ic::picture::ORIGINAL_SIZE;
+    sizes.push(json!({"name": "original", "label": "original size", "box": [o.0, o.1]}));
+    json!({"default": ic::picture::DEFAULT_SIZE, "sizes": sizes}).to_string()
+}
+
 fn picture_plan(a: &Args) -> Result<String, String> {
     let (iw, ih) = (a.i64(0)? as u32, a.i64(1)? as u32);
     let mode = a.str(2)?;

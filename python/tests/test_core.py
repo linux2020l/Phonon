@@ -1006,6 +1006,26 @@ def test_picture_geometry(monkeypatch):
         core.picture_plan((100, 100), (320, 240), "tiles", (16, 1))
 
 
+def test_size_presets_equal():
+    """The "Np" size limits (image_codec.SIZE_PRESETS) and the header cap (limit_box) in the
+    core: the same table, and the same sent size as Pillow's thumbnail, up to 8K and
+    "original" pictures larger than the header can carry."""
+    from PIL import Image
+    from phonon import image_codec
+    got = json.loads(core.app_call("size_presets"))
+    assert got["default"] == image_codec.DEFAULT_SIZE
+    assert [(s["name"], tuple(s["box"]), s["label"]) for s in got["sizes"][:-1]] ==         [(n, b, image_codec.size_label(n)) for n, b in image_codec.SIZE_PRESETS.items()]
+    assert tuple(got["sizes"][-1]["box"]) == image_codec.ORIGINAL_SIZE
+    boxes = list(image_codec.SIZE_PRESETS.values()) + [image_codec.ORIGINAL_SIZE]
+    for size in [(640, 480), (1920, 1080), (1080, 2400), (8160, 6120), (20000, 100), (100, 20000), (9000, 9000)]:
+        img = Image.new("RGB", size)
+        for box in boxes:
+            t = img.copy()
+            t.thumbnail(image_codec.limit_box(size, box))
+            assert core.picture_plan(size, box, "whole")[0] == t.size, (size, box)
+            assert t.size[0] <= 8192 and t.size[1] <= 8192 and t.size[0] * t.size[1] <= 1 << 25
+
+
 def test_compact_ogg_equal():
     """voice.compact_ogg in the core: the same bytes (one packet per page, as Android's
     recorder writes; already compact or not Ogg: unchanged)."""

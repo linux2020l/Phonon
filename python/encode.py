@@ -2,7 +2,7 @@
 
 Usage:
     python encode.py IMAGE OUT.wav [--modem fsk4] [--mode whole|tiles|strips|hybrid]
-                     [--fec ldpc|rs] [--quality 50] [--grey] [--width 320] [--height 240]
+                     [--fec ldpc|rs] [--quality 50] [--grey] [--size 720p] [--width W --height H]
                      [--rs-parity 32] [--depth N] [--repair 10] [--fm-comp] [--band 1000-2000]
     python encode.py ANY_FILE OUT.wav --file [--modem ...]        # the file as it is
     python encode.py "message text" OUT.wav --text [--modem ...]  # a text message
@@ -89,8 +89,12 @@ def main() -> int:
                     help="WebP quality 0..100 (default %(default)s)")
     ap.add_argument("--grey", action="store_true",
                     help="send the picture in greyscale: 11-30 %% fewer bytes on photos")
-    ap.add_argument("--width", type=int, default=image_codec.DEFAULT_MAX_SIZE[0])
-    ap.add_argument("--height", type=int, default=image_codec.DEFAULT_MAX_SIZE[1])
+    ap.add_argument("--size", default=image_codec.DEFAULT_SIZE,
+                    choices=list(image_codec.SIZE_PRESETS) + ["original"],
+                    help="size limit like a video resolution: the shorter side at most N, the "
+                         "longer at most N*16/9; never enlarged (default %(default)s)")
+    ap.add_argument("--width", type=int, help="exact size limit instead of --size (with --height)")
+    ap.add_argument("--height", type=int)
     add_protocol_args(ap)
     ap.add_argument("--repair", type=float, default=None,
                     help="fountain repair symbols, %% of K (default: by modem, 10, air 20). More = "
@@ -123,6 +127,11 @@ def main() -> int:
                     help="sign with your key (keys.py new CALLSIGN first): legal on amateur "
                          "bands, the receiver sees who sent it and that nothing was changed")
     args = ap.parse_args()
+    if args.width or args.height:
+        args.max_size = (args.width or args.height, args.height or args.width)
+    else:
+        args.max_size = (image_codec.ORIGINAL_SIZE if args.size == "original"
+                         else image_codec.SIZE_PRESETS[args.size])
     from phonon import rust_core
     rust_core.enable()                 # the Rust core builds the signal (PHONON_CORE=0: Python)
 
@@ -145,14 +154,14 @@ def main() -> int:
         # A sealed / signed picture is one WebP sent as a file (filedata.encode_image):
         # no tiles or preview, it is shown only once it is complete (and opened).
         layout, objects = image_codec.encode_layers(Path(args.image), "whole",
-                                                    (args.width, args.height), args.quality,
+                                                    args.max_size, args.quality,
                                                     None, grey=args.grey)
         print(f"Image:    {layout.width}x{layout.height} px, WebP quality {args.quality}, "
               f"{len(objects[0])} B, sent {'encrypted' if args.passphrase else 'signed'} as a file")
         args.picture_webp = objects[0]
         return send_file(args, params)
     layout, objects = image_codec.encode_layers(Path(args.image), args.mode,
-                                                (args.width, args.height), args.quality, grid,
+                                                args.max_size, args.quality, grid,
                                                 grey=args.grey)
     signal = pipeline.transmit_objects(objects, layout, params=params)
 
