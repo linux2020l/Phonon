@@ -1,0 +1,368 @@
+//! The transmitter's signal in pieces (tx::transmit_objects, streamed): the same samples,
+//! built while they play, so a long transmission (a big picture on a slow modem: hours of
+//! audio, gigabytes as one array) needs only a few seconds of audio in memory.
+//!
+//! The plan (packets, codewords, the timeline) is made up front: it is small (the coded
+//! bytes). The audio is made piece by piece: lead-in, then per segment its preamble +
+//! header and its blocks, the postamble, the tail. The steps that span the whole signal
+//! are done in a streaming way with the same arithmetic:
+//!   FM pre-emphasis compensation: the first-order filter carries its state; its peak
+//!     rescaling needs the whole signal's peaks before and after the filter: a first
+//!     pass computes them without keeping the audio (twice the work, no memory);
+//!   ultra: the mixer repeats every 48 samples; the 261-tap high-pass needs 130 samples
+//!     ahead and behind (a small window);
+//!   the pilots: a cosine of the global sample index, faded in and out at the two ends.
+//! `TxStream::collect` is therefore exactly tx::transmit_objects (which is built on it).
+
+use std::collections::VecDeque;
+use std::f64::consts::PI;
+
+use crate::header::{self, Header, Kind, Layout};
+use crate::receiver::is_ultra;
+use crate::segment::RxModem;
+use crate::signals;
+use crate::tables;
+use crate::tx::{self, BlockOnAir, TxError, TxParams, AMPLITUDE, GAP_S, LEAD_SILENCE_S, TAIL_SILENCE_S};
+
+const SR: f64 = 48000.0;
+
+/// One piece of the signal before the whole-signal steps.
+enum Piece {
+    Zeros(usize),
+    LeadIn(usize),
+    /// preamble, gap, header, gap
+    Sync(Header, Kind),
+    /// blocks [first, first + n) of part `part`
+    Blocks { part: usize, first: usize, n: usize },
+}
+
+/// The signal of one transmission, read in pieces with [`TxStream::read`].
+pub struct TxStream {
+    pieces: Vec<Piece>,
+    blocks: Vec<(RxModem, usize, Vec<Vec<u8>>)>, // per part: modem, block samples, blocks
+    lengths: Vec<usize>,                          // samples of each piece
+    total: usize,
+    timeline: Vec<BlockOnAir>,
+    fm_scale: Option<f64>, // Some: FM compensation on, with this peak rescaling
+    ultra: bool,
+    pilot_hz: Option<f64>,
+    // reading state
+    next_piece: usize,
+    stage: VecDeque<f64>, // after FM, before the ultra filter / pilot: samples [stage_base ..)
+    stage_base: usize,
+    produced: usize, // output samples handed out so far
+    fm_state: (f64, f64),
+}
+
+impl TxStream {
+    /// The same arguments as tx::transmit_objects.
+    pub fn new(objects: &[&[u8]], l: &Layout, codec: u8, p: &TxParams, more: usize, more_fraction: f64)
+               -> Result<TxStream, TxError> {
+        let image_id = crate::packet::make_image_id(objects);
+        let gap = (GAP_S * SR) as usize;
+        let ultra = is_ultra(&p.modem);
+        let mut pieces = vec![Piece::Zeros((LEAD_SILENCE_S * SR) as usize)];
+        if p.lead_in_s != 0.0 {
+            if ultra {
+                return Err(TxError::NotForUltra("a lead-in tone is for a radio's VOX, not for the ultra modems"));
+            }
+            pieces.push(Piece::LeadIn(p.lead_in_samples()));
+            pieces.push(Piece::Zeros(gap));
+        }
+        if p.fm_emphasis_comp && ultra {
+            return Err(TxError::NotForUltra("FM pre-emphasis compensation is for a radio, not for the ultra modems"));
+        }
+        let part_list = if more == 0 { tx::parts(objects, l, p) } else { tx::more_part(objects, l, p, more, more_fraction)? };
+        let seq = tx::send_order(l);
+        let mut built = Vec::new();
+        for part in &part_list {
+            let rank: Vec<usize> = part.objs.iter().map(|o| seq.iter().position(|s| s == o).unwrap_or(0)).collect();
+            built.push(tx::part_blocks(objects, part, codec, image_id, &rank)?);
+        }
+        let total_blocks: usize = built.iter().map(|b| b.0.len()).sum();
+        let mut s = TxStream {
+            pieces: Vec::new(), blocks: Vec::new(), lengths: Vec::new(), total: 0, timeline: Vec::new(),
+            fm_scale: None, ultra, pilot_hz: None, next_piece: 0, stage: VecDeque::new(), stage_base: 0,
+            produced: 0, fm_state: (0.0, 0.0),
+        };
+        // sync lengths per kind (preamble + gaps + header; the header's length is fixed per kind)
+        let mut sync_len = std::collections::HashMap::new();
+        let mut at: usize = pieces.iter().map(|q| s.piece_len_simple(q, gap)).sum();
+        let (mut segment, mut block_index) = (0usize, 0usize);
+        let mut last_h: Option<Header> = None;
+        for (pi, (part, (blocks, order))) in part_list.iter().zip(built).enumerate() {
+            let pp = &part.params;
+            let m = pp.modem_obj();
+            let d = pp.depth;
+            let per_seg = pp.blocks_per_segment();
+            let bs = pp.block_samples();
+            let k_of = |o: usize| crate::packet::n_source(objects[o].len(), pp.packet_size());
+            for first in (0..blocks.len()).step_by(per_seg) {
+                let n = per_seg.min(blocks.len() - first);
+                let h = Header {
+                    modem: pp.modem.clone(), fec: pp.fec.clone(), rs_parity: if pp.fec == "rs" { pp.rs_parity } else { 0 },
+                    depth: pp.depth as u8, n_blocks: n as u8, first_block: (block_index + first) as u16,
+                    image_id, layout: *l, total_blocks: total_blocks as u16, postamble: false, round: more.min(255) as u8,
+                };
+                let kind = pp.header_kind();
+                let sl = sync_piece_len(&mut sync_len, &h, kind, gap)?;
+                at += sl;
+                for j in 0..n {
+                    let b = first + j;
+                    let pk: Vec<(usize, usize)> = order[b * d..(b + 1) * d].to_vec();
+                    let mut ks: Vec<(usize, usize)> = Vec::new();
+                    for &(o, _) in &pk {
+                        if !ks.iter().any(|x| x.0 == o) {
+                            ks.push((o, k_of(o)));
+                        }
+                    }
+                    s.timeline.push(BlockOnAir { start: at + j * bs, end: at + (j + 1) * bs, block: block_index + b,
+                                                 segment, modem: pp.modem.clone(), packets: pk, n_source: ks });
+                }
+                pieces.push(Piece::Sync(h.clone(), kind));
+                pieces.push(Piece::Blocks { part: pi, first, n });
+                at += blocks_len(&m, bs, &blocks[first..first + n]);
+                last_h = Some(h);
+                segment += 1;
+            }
+            block_index += blocks.len();
+            s.blocks.push((m, bs, blocks));
+        }
+        let lp = &part_list.last().unwrap().params;
+        let last_n = s.blocks.last().unwrap().2.len();
+        if let (Some(kind), Some(h)) = (lp.postamble_kind(last_n.div_ceil(lp.blocks_per_segment())), last_h) {
+            pieces.push(Piece::Sync(Header { postamble: true, ..h }, kind));
+        }
+        pieces.push(Piece::Zeros((TAIL_SILENCE_S * SR) as usize));
+        s.pieces = pieces;
+        s.lengths = Vec::with_capacity(s.pieces.len());
+        for i in 0..s.pieces.len() {
+            let len = match &s.pieces[i] {
+                Piece::Sync(h, k) => sync_piece_len(&mut sync_len, h, *k, gap)?,
+                Piece::Blocks { part, first, n } => {
+                    let (m, bs, b) = &s.blocks[*part];
+                    blocks_len(m, *bs, &b[*first..first + n])
+                }
+                q => s.piece_len_simple(q, gap),
+            };
+            s.lengths.push(len);
+        }
+        s.total = s.lengths.iter().sum();
+        if p.fm_emphasis_comp {
+            s.fm_scale = Some(s.fm_peak_scale()?);
+        }
+        if !ultra {
+            s.pilot_hz = air_pilot_hz(&p.modem_obj());
+        }
+        Ok(s)
+    }
+
+    fn piece_len_simple(&self, q: &Piece, _gap: usize) -> usize {
+        match q {
+            Piece::Zeros(n) | Piece::LeadIn(n) => *n,
+            _ => 0,
+        }
+    }
+
+    /// Samples of the whole signal.
+    pub fn total_samples(&self) -> usize {
+        self.total
+    }
+
+    /// One entry per block (where it is on air, its packets), as transmit_objects.
+    pub fn timeline(&self) -> &[BlockOnAir] {
+        &self.timeline
+    }
+
+    /// Samples handed out so far.
+    pub fn position(&self) -> usize {
+        self.produced
+    }
+
+    /// The raw samples of piece i (before the whole-signal steps).
+    fn raw_piece(&self, i: usize) -> Result<Vec<f64>, TxError> {
+        let gap = (GAP_S * SR) as usize;
+        Ok(match &self.pieces[i] {
+            Piece::Zeros(n) => vec![0.0; *n],
+            Piece::LeadIn(n) => tx::lead_in_tone(*n),
+            Piece::Sync(h, kind) => {
+                let mut v = signals::preamble(*kind != Kind::Robust);
+                v.extend(vec![0.0; gap]);
+                v.extend(header::modulate(h, *kind).map_err(TxError::BadModem)?);
+                v.extend(vec![0.0; gap]);
+                v
+            }
+            Piece::Blocks { part, first, n } => {
+                let (m, _, b) = &self.blocks[*part];
+                tx::modulate_blocks(m, &b[*first..first + n])
+            }
+        })
+    }
+
+    /// The FM compensation's rescaling: peak before / peak after the filter, over the whole
+    /// signal (a pass that keeps nothing).
+    fn fm_peak_scale(&self) -> Result<f64, TxError> {
+        let (num, den) = tx::fm_compensation_filter();
+        let (mut xp, mut yp) = (0.0, 0.0);
+        let (mut before, mut after) = (0.0f64, 0.0f64);
+        for i in 0..self.pieces.len() {
+            for x in self.raw_piece(i)? {
+                let y = (num[0] * x + num[1] * xp - den[1] * yp) / den[0];
+                xp = x;
+                yp = y;
+                before = before.max(x.abs());
+                after = after.max(y.abs());
+            }
+        }
+        Ok(if after > 0.0 { before / after } else { 1.0 })
+    }
+
+    /// Move the next piece into the stage (after the FM filter, if on). false at the end.
+    fn stage_next(&mut self) -> Result<bool, TxError> {
+        if self.next_piece >= self.pieces.len() {
+            return Ok(false);
+        }
+        let raw = self.raw_piece(self.next_piece)?;
+        self.next_piece += 1;
+        if let Some(scale) = self.fm_scale {
+            let (num, den) = tx::fm_compensation_filter();
+            let (mut xp, mut yp) = self.fm_state;
+            for x in raw {
+                let y = (num[0] * x + num[1] * xp - den[1] * yp) / den[0];
+                xp = x;
+                yp = y;
+                self.stage.push_back(y * scale);
+            }
+            self.fm_state = (xp, yp);
+        } else {
+            self.stage.extend(raw);
+        }
+        Ok(true)
+    }
+
+    fn pilot_at(&self, i: usize, hz: f64) -> f64 {
+        let n = self.total;
+        let mut v = signals::PILOT_AMPLITUDE * (2.0 * PI * hz * i as f64 / SR).cos();
+        let r = (n / 2).min((0.02 * SR) as usize);
+        if i < r {
+            v *= 0.5 - 0.5 * (PI * i as f64 / r.max(1) as f64).cos();
+        } else if i >= n - r {
+            let k = n - 1 - i;
+            v *= 0.5 - 0.5 * (PI * k as f64 / r.max(1) as f64).cos();
+        }
+        v
+    }
+
+    /// Up to `max` samples of the signal (amplitude as transmit_objects: AMPLITUDE scale,
+    /// pilots added); empty at the end.
+    pub fn read(&mut self, max: usize) -> Result<Vec<f64>, TxError> {
+        let end = (self.produced + max).min(self.total);
+        let h = &tables::ULTRA_HP;
+        let d = (h.len() - 1) / 2;
+        // the stage must reach `end` (+ d ahead for the ultra filter)
+        let need = if self.ultra { (end + d).min(self.total) } else { end };
+        while self.stage_base + self.stage.len() < need && self.stage_next()? {}
+        let mut out = Vec::with_capacity(end - self.produced);
+        let n = self.total as i64;
+        for o in self.produced..end {
+            let v = if self.ultra {
+                // ultra_shift_up: mixer, then the full convolution's samples d .. d + n
+                let c = o as i64 + d as i64;
+                let lo = (c - (h.len() as i64 - 1)).max(0);
+                let hi = c.min(n - 1);
+                let mut acc = 0.0;
+                for i in lo..=hi {
+                    let mix = 2.0 * (2.0 * PI * signals::ULTRA_SHIFT_HZ * (i as usize % 48) as f64 / SR).cos();
+                    acc += self.stage[i as usize - self.stage_base] * mix * h[(c - i) as usize];
+                }
+                acc + self.pilot_at(o, signals::ULTRA_PILOT_HZ)
+            } else {
+                let x = self.stage[o - self.stage_base];
+                match self.pilot_hz {
+                    Some(hz) => x + self.pilot_at(o, hz),
+                    None => x,
+                }
+            };
+            out.push(v * AMPLITUDE);
+        }
+        self.produced = end;
+        // keep only what the ultra filter still needs behind the next sample
+        let keep_from = if self.ultra { end.saturating_sub(h.len()) } else { end };
+        while self.stage_base < keep_from && !self.stage.is_empty() {
+            self.stage.pop_front();
+            self.stage_base += 1;
+        }
+        Ok(out)
+    }
+
+    /// The whole signal (transmit_objects).
+    pub fn collect(mut self) -> Result<(Vec<f64>, Vec<BlockOnAir>), TxError> {
+        let mut out = Vec::with_capacity(self.total);
+        loop {
+            let chunk = self.read(1 << 16)?;
+            if chunk.is_empty() {
+                break;
+            }
+            out.extend(chunk);
+        }
+        Ok((out, self.timeline))
+    }
+}
+
+fn sync_piece_len(cache: &mut std::collections::HashMap<(bool, u8), usize>, h: &Header, kind: Kind, gap: usize)
+                  -> Result<usize, TxError> {
+    let key = (kind != Kind::Robust, kind as u8);
+    if let Some(&n) = cache.get(&key) {
+        return Ok(n);
+    }
+    let n = signals::preamble(kind != Kind::Robust).len() + 2 * gap
+        + header::modulate(h, kind).map_err(TxError::BadModem)?.len();
+    cache.insert(key, n);
+    Ok(n)
+}
+
+fn blocks_len(m: &RxModem, bs: usize, blocks: &[Vec<u8>]) -> usize {
+    match m {
+        RxModem::Ofdm(_) => blocks.len() * bs,
+        RxModem::Fsk(p) => blocks.iter().map(|b| b.len()).sum::<usize>() * 4 * p.samples_per_symbol(),
+    }
+}
+
+/// The Doppler pilot of a modem whose profile has one in its band (air), else none.
+fn air_pilot_hz(modem: &RxModem) -> Option<f64> {
+    let RxModem::Ofdm(m) = modem else { return None };
+    let (n0, n1) = m.profile.notch_hz?;
+    let c = (n0 + n1) / 2.0;
+    (m.profile.band_hz.0 < c && c < m.profile.band_hz.1).then_some(c)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Read in small odd pieces == the whole signal, bit for bit (the ultra filter's window
+    /// and the FM state across piece boundaries, the pilot's fades at both ends).
+    #[test]
+    fn pieces_equal_whole() {
+        let data: Vec<u8> = (0..3000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let raw = Layout { mode: 0, width: 0, height: 0, cols: 1, rows: 1 };
+        for (modem, lead, fm) in [("air-16qam", 0.0, false), ("ultra-qpsk", 0.0, false), ("narrow-bpsk", 1.5, true),
+                                  ("fsk4", 0.0, false)] {
+            let mut p = TxParams::new(modem, None, 0, None, None).unwrap();
+            p.lead_in_s = lead;
+            p.fm_emphasis_comp = fm;
+            let (whole, _) = TxStream::new(&[&data], &raw, 0, &p, 0, tx::MORE_FRACTION).unwrap().collect().unwrap();
+            let mut s = TxStream::new(&[&data], &raw, 0, &p, 0, tx::MORE_FRACTION).unwrap();
+            assert_eq!(s.total_samples(), whole.len(), "{modem}");
+            let mut got = Vec::new();
+            for step in [1usize, 997, 31, 48000, 7].iter().cycle() {
+                let c = s.read(*step).unwrap();
+                if c.is_empty() {
+                    break;
+                }
+                got.extend(c);
+            }
+            assert!(got.len() == whole.len() && got.iter().zip(&whole).all(|(a, b)| a.to_bits() == b.to_bits()), "{modem}");
+        }
+    }
+}

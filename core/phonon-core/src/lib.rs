@@ -42,5 +42,6 @@ pub mod stream;
 pub mod sync;
 pub mod tables;
 pub mod tx;
+pub mod tx_stream;
 pub mod ultra;
 pub mod wav;

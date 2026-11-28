@@ -6,12 +6,12 @@
 
 use std::f64::consts::PI;
 
-use crate::header::{self, Header, Kind, Layout};
+use crate::header::{self, Kind, Layout};
 use crate::interleave::interleave;
 use crate::packet::{self, MAX_ESI, MAX_K};
-use crate::receiver::{header_kind, is_ultra, n_objects, sync_samples};
+use crate::receiver::{header_kind, n_objects, sync_samples};
 use crate::segment::RxModem;
-use crate::signals::{self, fsk_modulate};
+use crate::signals::fsk_modulate;
 use crate::{fountain, ldpc, ofdm, rs};
 
 pub const LEAD_SILENCE_S: f64 = 0.3;
@@ -404,16 +404,10 @@ pub fn lead_in_tone(n: usize) -> Vec<f64> {
     x
 }
 
-/// The Doppler pilot of a modem whose profile has one in its band (air), else none.
-fn air_pilot_hz(modem: &RxModem) -> Option<f64> {
-    let RxModem::Ofdm(m) = modem else { return None };
-    let (n0, n1) = m.profile.notch_hz?;
-    let c = (n0 + n1) / 2.0;
-    (m.profile.band_hz.0 < c && c < m.profile.band_hz.1).then_some(c)
-}
 
-/// The FM pre-emphasis compensation: a de-emphasis filter, rescaled to the same peak.
-fn fm_emphasis_compensation(x: &[f64]) -> Vec<f64> {
+/// The FM pre-emphasis compensation filter: (numerator, denominator) of the first-order
+/// de-emphasis section, normalised to 0 dB at 1 kHz.
+pub(crate) fn fm_compensation_filter() -> ([f64; 2], [f64; 2]) {
     // scipy.signal.bilinear([tau, 1], [tau2, 1], fs) for a first-order section
     let (tau, tau2) = (FM_EMPHASIS_TAU_S, 1.0 / (2.0 * PI * EMPHASIS_UPPER_HZ));
     let k = 2.0 * SR;
@@ -426,24 +420,12 @@ fn fm_emphasis_compensation(x: &[f64]) -> Vec<f64> {
     let h = (b[0] + b[1] * z) / (a[0] + a[1] * z);
     b = [b[0] / h.norm(), b[1] / h.norm()];
     // inverse = the filter (a, b): lfilter with numerator a and denominator b
-    let (num, den) = (a, b);
-    let mut y = vec![0.0; x.len()];
-    let (mut xp, mut yp) = (0.0, 0.0);
-    for i in 0..x.len() {
-        y[i] = (num[0] * x[i] + num[1] * xp - den[1] * yp) / den[0];
-        xp = x[i];
-        yp = y[i];
-    }
-    let peak_before = x.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-    let peak_after = y.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-    if peak_after > 0.0 {
-        y.iter_mut().for_each(|v| *v *= peak_before / peak_after);
-    }
-    y
+    (a, b)
 }
 
+
 /// The blocks of one part (pipeline._build_part_blocks), object numbers global.
-fn part_blocks(objects: &[&[u8]], part: &TxPart, codec: u8, image_id: u16, rank: &[usize])
+pub(crate) fn part_blocks(objects: &[&[u8]], part: &TxPart, codec: u8, image_id: u16, rank: &[usize])
                -> Result<(Vec<Vec<u8>>, Vec<(usize, usize)>), TxError> {
     let p = &part.params;
     let sizes: Vec<usize> = part.objs.iter().map(|&o| objects[o].len()).collect();
@@ -463,100 +445,18 @@ fn part_blocks(objects: &[&[u8]], part: &TxPart, codec: u8, image_id: u16, rank:
     Ok((blocks, order.into_iter().map(|(i, e)| (part.objs[i], e)).collect()))
 }
 
-fn modulate_blocks(m: &RxModem, blocks: &[Vec<u8>]) -> Vec<f64> {
+pub(crate) fn modulate_blocks(m: &RxModem, blocks: &[Vec<u8>]) -> Vec<f64> {
     match m {
         RxModem::Ofdm(o) => blocks.iter().flat_map(|b| o.modulate_block(b)).collect(),
         RxModem::Fsk(p) => fsk_modulate(&blocks.concat(), p),
     }
 }
 
-/// pipeline.transmit_objects: the whole signal, and one BlockOnAir per block.
+/// pipeline.transmit_objects: the whole signal, and one BlockOnAir per block. Built from
+/// the streamed signal (tx_stream::TxStream), which an app reads piece by piece instead.
 pub fn transmit_objects(objects: &[&[u8]], l: &Layout, codec: u8, p: &TxParams, more: usize, more_fraction: f64)
                         -> Result<(Vec<f64>, Vec<BlockOnAir>), TxError> {
-    let image_id = packet::make_image_id(objects);
-    let gap = (GAP_S * SR) as usize;
-    let ultra = is_ultra(&p.modem);
-    let mut out: Vec<f64> = vec![0.0; (LEAD_SILENCE_S * SR) as usize];
-    if p.lead_in_s != 0.0 {
-        if ultra {
-            return Err(TxError::NotForUltra("a lead-in tone is for a radio's VOX, not for the ultra modems"));
-        }
-        out.extend(lead_in_tone(p.lead_in_samples()));
-        out.extend(vec![0.0; gap]);
-    }
-    let part_list = if more == 0 { parts(objects, l, p) } else { more_part(objects, l, p, more, more_fraction)? };
-    let seq = send_order(l);
-    let mut built = Vec::new();
-    for part in &part_list {
-        let rank: Vec<usize> = part.objs.iter().map(|o| seq.iter().position(|s| s == o).unwrap_or(0)).collect();
-        let (blocks, order) = part_blocks(objects, part, codec, image_id, &rank)?;
-        built.push((part, blocks, order));
-    }
-    let total_blocks: usize = built.iter().map(|b| b.1.len()).sum();
-    let mut timeline = Vec::new();
-    let (mut segment, mut block_index) = (0usize, 0usize);
-    let mut last_h: Option<Header> = None;
-    for (part, blocks, order) in &built {
-        let pp = &part.params;
-        let m = pp.modem_obj();
-        let d = pp.depth;
-        let per_seg = pp.blocks_per_segment();
-        let bs = pp.block_samples();
-        let k_of = |o: usize| packet::n_source(objects[o].len(), pp.packet_size());
-        for first in (0..blocks.len()).step_by(per_seg) {
-            let seg_blocks = &blocks[first..(first + per_seg).min(blocks.len())];
-            let h = Header {
-                modem: pp.modem.clone(), fec: pp.fec.clone(), rs_parity: if pp.fec == "rs" { pp.rs_parity } else { 0 },
-                depth: pp.depth as u8, n_blocks: seg_blocks.len() as u8, first_block: (block_index + first) as u16,
-                image_id, layout: *l, total_blocks: total_blocks as u16, postamble: false, round: more.min(255) as u8,
-            };
-            let kind = pp.header_kind();
-            out.extend(signals::preamble(kind != Kind::Robust));
-            out.extend(vec![0.0; gap]);
-            out.extend(header::modulate(&h, kind).map_err(TxError::BadModem)?);
-            out.extend(vec![0.0; gap]);
-            let at = out.len();
-            for j in 0..seg_blocks.len() {
-                let b = first + j;
-                let pk: Vec<(usize, usize)> = order[b * d..(b + 1) * d].to_vec();
-                let mut ks: Vec<(usize, usize)> = Vec::new();
-                for &(o, _) in &pk {
-                    if !ks.iter().any(|x| x.0 == o) {
-                        ks.push((o, k_of(o)));
-                    }
-                }
-                timeline.push(BlockOnAir { start: at + j * bs, end: at + (j + 1) * bs, block: block_index + b, segment,
-                                           modem: pp.modem.clone(), packets: pk, n_source: ks });
-            }
-            out.extend(modulate_blocks(&m, seg_blocks));
-            last_h = Some(h);
-            segment += 1;
-        }
-        block_index += blocks.len();
-    }
-    let (last_part, last_blocks, _) = built.last().unwrap();
-    let lp = &last_part.params;
-    if let (Some(kind), Some(h)) = (lp.postamble_kind(last_blocks.len().div_ceil(lp.blocks_per_segment())), last_h) {
-        out.extend(signals::preamble(kind != Kind::Robust));
-        out.extend(vec![0.0; gap]);
-        out.extend(header::modulate(&Header { postamble: true, ..h }, kind).map_err(TxError::BadModem)?);
-        out.extend(vec![0.0; gap]);
-    }
-    out.extend(vec![0.0; (TAIL_SILENCE_S * SR) as usize]);
-    if p.fm_emphasis_comp {
-        if ultra {
-            return Err(TxError::NotForUltra("FM pre-emphasis compensation is for a radio, not for the ultra modems"));
-        }
-        out = fm_emphasis_compensation(&out);
-    }
-    if ultra {
-        out = signals::ultra_shift_up(&out);
-    } else if let Some(hz) = air_pilot_hz(&p.modem_obj()) {
-        let pilot = signals::pilot(out.len(), hz, signals::PILOT_AMPLITUDE);
-        out.iter_mut().zip(pilot).for_each(|(v, q)| *v += q);
-    }
-    out.iter_mut().for_each(|v| *v *= AMPLITUDE);
-    Ok((out, timeline))
+    crate::tx_stream::TxStream::new(objects, l, codec, p, more, more_fraction)?.collect()
 }
 
 /// pipeline.airtime_objects (seconds), from the same plan without building the audio.

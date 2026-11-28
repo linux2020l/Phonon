@@ -147,6 +147,9 @@ before the protocol settles (the Python GUI is handier while it changes).
     16384QAM (or denser) on 5-12 kHz, 4096QAM next to it, less at the edges: +20-30 %
     expected. First measure the per-carrier SNR after the echo canceller on the 4096QAM
     recordings, then a modem (E23 / lo64 style), then live.
+    The author (2026-11-28): this modem is its own class, **eXtreme** (name to agree, e.g.
+    `xtreme-*`). Earlier and simpler: **air-4096qam with sparser edges** (as air-1024qam-lo64:
+    4096QAM in the clean middle, 64 / 256QAM at the 34-38 dB edges), both densities exist.
 
 19. **Decided with the author 2026-11-28 evening** (order for the release and after):
     - **Release 1.0 (no neural parts)**: files and text keep the smallest of Deflate / LZMA /
