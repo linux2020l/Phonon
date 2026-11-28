@@ -9,6 +9,9 @@ plugins {
 android {
     namespace = "org.imageoversound.app"
     compileSdk = 36
+    // The NDK cargo-ndk builds with (the newest in the SDK); naming it lets AGP strip the debug
+    // info from libimgsound_jni.so in the APK (an unstripped copy stays in build/ for crashes).
+    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "org.imageoversound.app"
