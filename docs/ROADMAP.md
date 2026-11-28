@@ -326,7 +326,13 @@ before the protocol settles (the Python GUI is handier while it changes).
        modem's band, but free, and always up to date).
     3. **The verdicts proven**: on our live recordings with a probe AND transmissions, the
        predicted modem must be the one that actually decoded; a correction margin where they
-       differ. Later a "quick live test": a ladder of short real transmissions of the
+       differ. The author sees transmissions decode with the SNR BELOW the receiver's "needed"
+       mark, sometimes without any post-processing (the FEC, soft combining and the echo
+       canceller do better than the marks assume): the "needs ~N dB" of the receiver's SNR
+       bar (rx_status) and the probe's thresholds must come from what decoded live (the
+       lowest SNR each modem completed at, per channel kind), not from the old simulator /
+       KNOWN_WORKING_DB numbers (those still list only room-16qam, room-qpsk, narrow-qpsk and
+       fsk4: no air modem); otherwise the channel test would advise slower modems than needed. Later a "quick live test": a ladder of short real transmissions of the
        candidate modems (as abtest.py), a fact instead of a prediction.
 
 ## Later: SDR (not audio)
