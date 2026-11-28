@@ -1,0 +1,111 @@
+//! Python module `imgsound_core`: thin wrappers around imgsound-core, so the pytest suite
+//! can compare the Rust port with the Python reference (python/tests/test_core.py).
+//! Build into the venv (from core/):  maturin develop --release -m imgsound-py/Cargo.toml
+//!
+//! PyO3 notes: `#[pyfunction]` makes a Rust function callable from Python; `&[u8]`
+//! arguments accept Python `bytes`; a returned `Vec<u8>` is wrapped as `bytes` with
+//! `PyBytes`; `PyResult<T>` = a T or a Python exception.
+
+use pyo3::exceptions::PyValueError;
+use pyo3::prelude::*;
+use pyo3::types::PyBytes;
+
+// The library under a short alias: its module names (interleave, ...) would collide with
+// the Python function names below, and `imgsound_core` is also this module's name.
+use ::imgsound_core as ic;
+
+#[pyfunction]
+fn fmix32(h: u32) -> u32 {
+    ic::hash::fmix32(h)
+}
+
+#[pyfunction]
+#[pyo3(signature = (data, start=0))]
+fn crc32(data: &[u8], start: u32) -> u32 {
+    ic::crc::crc32_update(start, data)
+}
+
+#[pyfunction]
+fn crc16_ccitt(data: &[u8], init: u16) -> u16 {
+    ic::crc::crc16_ccitt(data, init)
+}
+
+#[pyfunction]
+fn interleave<'py>(py: Python<'py>, codewords: Vec<Vec<u8>>) -> Bound<'py, PyBytes> {
+    let refs: Vec<&[u8]> = codewords.iter().map(|c| c.as_slice()).collect();
+    PyBytes::new(py, &ic::interleave::interleave(&refs))
+}
+
+#[pyfunction]
+fn deinterleave<'py>(py: Python<'py>, data: &[u8], depth: usize) -> Vec<Bound<'py, PyBytes>> {
+    ic::interleave::deinterleave(data, depth).iter().map(|c| PyBytes::new(py, c)).collect()
+}
+
+#[pyfunction]
+fn build_packet<'py>(py: Python<'py>, codec: u8, image_id: u16, obj: u8, obj_len: u32,
+                     esi: u32, data: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
+    ic::packet::build_packet(codec, image_id, obj, obj_len, esi, data)
+        .map(|p| PyBytes::new(py, &p))
+        .map_err(|e| PyValueError::new_err(format!("{e:?}")))
+}
+
+/// (codec, image_id, obj, obj_len, esi, data) or None.
+#[pyfunction]
+fn parse_packet<'py>(py: Python<'py>, raw: &[u8])
+                     -> Option<(u8, u16, u8, u32, u16, Bound<'py, PyBytes>)> {
+    ic::packet::parse_packet(raw)
+        .map(|p| (p.codec, p.image_id, p.obj, p.obj_len, p.esi, PyBytes::new(py, &p.data)))
+}
+
+#[pyfunction]
+fn fountain_coefficients(image_id: u16, esi: u16, k: usize) -> Vec<bool> {
+    ic::fountain::coefficients(image_id, esi, k)
+}
+
+/// Encoded symbol `esi` of `payload` cut into symbols of `symbol_size` bytes.
+#[pyfunction]
+fn fountain_encode_symbol<'py>(py: Python<'py>, payload: &[u8], symbol_size: usize,
+                               image_id: u16, esi: u16) -> Bound<'py, PyBytes> {
+    let src = ic::fountain::split_source(payload, symbol_size);
+    PyBytes::new(py, &ic::fountain::encode_symbol(&src, image_id, esi))
+}
+
+/// fountain.Decoder: add(esi, data), solve() -> (list of bytes, list of bool).
+#[pyclass]
+struct FountainDecoder {
+    inner: ic::fountain::Decoder,
+}
+
+#[pymethods]
+impl FountainDecoder {
+    #[new]
+    fn new(k: usize, symbol_size: usize, image_id: u16) -> PyResult<Self> {
+        ic::fountain::Decoder::new(k, symbol_size, image_id)
+            .map(|inner| FountainDecoder { inner })
+            .map_err(|e| PyValueError::new_err(format!("{e:?}")))
+    }
+
+    fn add(&mut self, esi: u16, data: &[u8]) {
+        self.inner.add(esi, data);
+    }
+
+    fn solve<'py>(&self, py: Python<'py>) -> (Vec<Bound<'py, PyBytes>>, Vec<bool>) {
+        let (src, known) = self.inner.solve();
+        (src.iter().map(|s| PyBytes::new(py, s)).collect(), known)
+    }
+}
+
+#[pymodule]
+fn imgsound_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(fmix32, m)?)?;
+    m.add_function(wrap_pyfunction!(crc32, m)?)?;
+    m.add_function(wrap_pyfunction!(crc16_ccitt, m)?)?;
+    m.add_function(wrap_pyfunction!(interleave, m)?)?;
+    m.add_function(wrap_pyfunction!(deinterleave, m)?)?;
+    m.add_function(wrap_pyfunction!(build_packet, m)?)?;
+    m.add_function(wrap_pyfunction!(parse_packet, m)?)?;
+    m.add_function(wrap_pyfunction!(fountain_coefficients, m)?)?;
+    m.add_function(wrap_pyfunction!(fountain_encode_symbol, m)?)?;
+    m.add_class::<FountainDecoder>()?;
+    Ok(())
+}

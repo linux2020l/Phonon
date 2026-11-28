@@ -1,0 +1,15 @@
+[package]
+name = "imgsound-py"
+description = "Python module imgsound_core: the Rust core for pytest (docs/CORE.md 9)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "imgsound_core"        # the Python module name
+crate-type = ["cdylib"]       # a shared library (.pyd on Windows) that Python imports
+
+[dependencies]
+imgsound-core = { path = "../imgsound-core" }
+# abi3-py310: one build works for every Python >= 3.10 (the 3.12 venv and the 3.10 one)
+pyo3 = { version = "0.27", features = ["extension-module", "abi3-py310"] }

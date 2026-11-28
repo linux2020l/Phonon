@@ -136,6 +136,16 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py compare.py --systems codec2 --ir ../out/hwtest/ir/run5_ir.wav --out ../out/compare/codec2  # vs codec2
 ```
 
+Rust core (`core/`, docs/CORE.md; stage plan in its section 11): a Cargo workspace,
+`imgsound-core` (the library) + `imgsound-py` (Python module `imgsound_core`, PyO3).
+`CARGO_TARGET_DIR` is set (user environment) outside OneDrive. From `core/`:
+
+```powershell
+cargo test -p imgsound-core                                   # Rust unit tests + vectors.json
+& "$env:USERPROFILE\.venvs\imgsound\Scripts\maturin.exe" develop --release -m imgsound-py/Cargo.toml  # build into the venv (VIRTUAL_ENV set)
+& $py -m pytest tests/test_core.py                            # (from python/) core == Python reference
+```
+
 Machine learning (neural receivers, DeepJSCC) has its own venv with PyTorch + CUDA 12.8
 (RTX 5060, sm_120), outside OneDrive: `%USERPROFILE%\.venvs\imgsound-ml` (`pip install torch
 --index-url https://download.pytorch.org/whl/cu128`, then `requirements.txt`). The protocol

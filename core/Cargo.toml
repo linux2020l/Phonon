@@ -1,0 +1,19 @@
+# The native core of Phonon (docs/CORE.md). A Cargo "workspace" = several Rust packages
+# ("crates") built together:
+#   imgsound-core  the protocol library itself (no I/O, no Python, no Android)
+#   imgsound-py    its Python module `imgsound_core` (PyO3), so pytest can compare the
+#                  port with the Python reference
+# Build output goes to %CARGO_TARGET_DIR% (set outside OneDrive), not into this folder.
+[workspace]
+resolver = "2"
+members = ["imgsound-core", "imgsound-py"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[profile.release]
+# Optimise for speed; keep debug line info so a crash on the phone has a usable trace.
+opt-level = 3
+debug = "line-tables-only"

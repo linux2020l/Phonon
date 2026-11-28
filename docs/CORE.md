@@ -199,6 +199,10 @@ section.
   `cargo install cargo-ndk`; Rust targets `aarch64-linux-android` (the phone) and
   `x86_64-linux-android` (emulator).
 - `maturin` in the main venv (builds the Python module of the core).
+- Done 2026-11-28: rustc 1.100.1, VS 2022 Build Tools, NDK 27.2.12479018 (unpacked from
+  Google's zip: the SDK's sdkmanager is blocked on this PC), cargo-ndk 4.1.2, maturin 1.16.
+  Smart App Control had to be switched off (it blocked Cargo's build scripts).
+  `CARGO_TARGET_DIR` (user environment) points outside OneDrive: build output is GBs.
 
 **Stage 1: workspace and the format-stable leaves** (porting order 1).
 - `core/` at the repository root (beside `python/` and `android/`), a Cargo workspace:
@@ -211,6 +215,12 @@ section.
 - Tests: Rust unit tests against the vectors of `tests/vectors.json` (read at test time,
   never copied by hand), plus Python tests that run the same inputs through
   `imgsound` and `imgsound_core` and compare.
+
+Done 2026-11-28: `hash`, `crc` (CRC-32, CRC-16-CCITT), `interleave`, `packet`,
+`fountain` (bit-packed elimination: K = 1500 solved in 0.01 s vs 0.42 s in Python).
+The `packet` and `fountain_repair_symbol` vectors match; `python/tests/test_core.py`
+compares every function with the reference on random input (23 tests). The
+`interleaved_block` vector needs RS codewords: checked in stage 2.
 
 **Stage 2: FEC** (porting order 2). `ldpc` (H construction, encoder, min-sum decoder with
 early stop; SIMD later) and `rs`. Equal codewords to Python for every rate; the decoder

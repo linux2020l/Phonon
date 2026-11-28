@@ -1,0 +1,18 @@
+//! Phonon protocol core: the Rust port of the Python reference (`python/imgsound/`).
+//!
+//! Each module mirrors one Python module and says which one; the on-air format is
+//! specified in docs/PROTOCOL.md and must match the reference bit for bit (CORE.md 7).
+//! Ported so far (CORE.md 11, stage 1): the format-stable leaves.
+//!
+//! Rust notes for the reader new to it:
+//! - `pub` = visible outside the module; everything else is private.
+//! - `&[u8]` is a borrowed byte slice (like a pointer + length in C, but checked);
+//!   `Vec<u8>` is an owned, growable byte array.
+//! - `Option<T>` is "a T or nothing" (`Some(x)` / `None`), used where Python returns None;
+//!   `Result<T, E>` is "a T or an error E", used where Python raises.
+
+pub mod crc;
+pub mod fountain;
+pub mod hash;
+pub mod interleave;
+pub mod packet;

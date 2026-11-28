@@ -22,3 +22,7 @@ android/.kotlin/
 android/local.properties
 *.apk
 android/build.log
+
+# Rust core (core/): build outputs go to CARGO_TARGET_DIR outside OneDrive; this is a fallback
+core/target/
+*.pyd
