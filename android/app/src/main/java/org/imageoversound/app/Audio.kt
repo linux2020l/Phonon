@@ -59,7 +59,7 @@ fun audioSources(context: Context): List<Pair<Int, String>> {
 }
 
 /**
- * Plays 16-bit stereo PCM (from Python's signal_pcm16) and tells how far it
+ * Plays 16-bit stereo PCM (the core's signal_pcm16) and tells how far it
  * got ([framesPlayed]) for the packet map.
  */
 class Player {

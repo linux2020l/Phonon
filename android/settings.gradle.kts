@@ -1,5 +1,5 @@
-// Android app of Image Over Sound. The protocol itself is the Python package in
-// ../python/imgsound, run on the phone by Chaquopy (see app/build.gradle.kts).
+// Android app of Image Over Sound. The protocol is the Rust core in ../core (crate
+// imgsound-jni, built by app/build.gradle.kts's buildRustLibs); the UI is Kotlin.
 pluginManagement {
     repositories {
         google()

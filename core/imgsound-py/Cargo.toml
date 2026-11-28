@@ -11,5 +11,8 @@ crate-type = ["cdylib"]       # a shared library (.pyd on Windows) that Python i
 
 [dependencies]
 imgsound-core = { path = "../imgsound-core" }
+# the Android layer (android_bridge.py's API in Rust), compared with the bridge
+imgsound-jni = { path = "../imgsound-jni" }
+serde_json = "1"
 # abi3-py310: one build works for every Python >= 3.10 (the 3.12 venv and the 3.10 one)
 pyo3 = { version = "0.27", features = ["extension-module", "abi3-py310"] }

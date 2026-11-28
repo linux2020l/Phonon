@@ -56,7 +56,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.chaquo.python.PyObject
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -72,7 +71,7 @@ import org.json.JSONObject
 
 /**
  * The Receive screen's state, and the listening machinery:
- * Recorder (its thread) -> queue -> decoder thread -> Python Receiver ->
+ * Recorder (its thread) -> queue -> decoder thread -> CoreReceiver ->
  * events -> posted to the UI thread -> this state -> the screen.
  * The queue decouples the two threads: if decoding falls behind for a moment,
  * audio waits in the queue instead of being lost.
@@ -95,7 +94,7 @@ class RxState : RxListener {
     var opening by mutableStateOf(false)
     var summary by mutableStateOf("")
     var counters by mutableStateOf("")
-    // The lamps + SNR bar (Python: rx_status.py via Receiver.status_json); null = none yet.
+    // The lamps + SNR bar (the core's rx_status via CoreReceiver.statusJson); null = none yet.
     var sync by mutableStateOf<JSONObject?>(null)
     val preambles = mutableStateListOf<String>()
     val rows = mutableStateMapOf<Int, MapRow>()
@@ -107,7 +106,7 @@ class RxState : RxListener {
     val recorder = Recorder()
     private val queue = LinkedBlockingQueue<ByteArray>()
     @Volatile private var decoding = false
-    @Volatile var receiver: PyObject? = null
+    @Volatile var receiver: CoreReceiver? = null
     @Volatile private var wav: WavFileWriter? = null
     private val ui = Handler(Looper.getMainLooper())
 
@@ -121,11 +120,11 @@ class RxState : RxListener {
             it.mkdirs()
             File(it, SimpleDateFormat("'live_'yyyyMMdd_HHmmss'.wav'", Locale.US).format(Date())).path
         }
-        // The WAV is written here, on the recorder's side, not by Python while it
+        // The WAV is written here, on the recorder's side, not by the core while it
         // decodes: decoding dense QAM on the phone can run several times slower
         // than real time, and the file must not wait for it.
         wav = recordPath?.let { WavFileWriter(File(it)) }
-        receiver = Py.receiver(this)
+        receiver = CoreReceiver(this)
         sync = null
         queue.clear()
         seconds = 0.0
@@ -137,13 +136,13 @@ class RxState : RxListener {
                 val block = queue.poll(200, TimeUnit.MILLISECONDS) ?: continue
                 seconds += block.size / 2.0 / SAMPLE_RATE
                 try {
-                    receiver?.callAttr("feed_pcm16", block)
+                    receiver?.feedPcm16(block)
                     pollStatus(recorder.levelDb)
                 } catch (e: Exception) {
                     ui.post { summary = "Receiver error: ${e.message}" }
                 }
             }
-            receiver?.callAttr("flush")
+            receiver?.flush()
             val saved = recordPath.orEmpty()
             ui.post {
                 listening = false
@@ -175,11 +174,11 @@ class RxState : RxListener {
         preambles.clear()
         status = "decoding the file..."
         thread(name = "file-decoder") {
-            val r = Py.receiver(this)
+            val r = CoreReceiver(this)
             receiver = r
             ui.post { sync = null }
             try {
-                r.callAttr("feed_wav", bytes)
+                r.feedWav(bytes)
                 pollStatus(NO_LEVEL)
                 ui.post { status = "file decoded" }
             } catch (e: Exception) {
@@ -199,13 +198,13 @@ class RxState : RxListener {
         counters = ""
     }
 
-    /** The lamps + SNR bar, asked from Python on a decoder thread (never the UI thread). */
+    /** The lamps + SNR bar, asked from the core on a decoder thread (never the UI thread). */
     private fun pollStatus(level: Double) {
-        val js = receiver?.callAttr("status_json", level)?.toString() ?: return
+        val js = receiver?.statusJson(level) ?: return
         ui.post { sync = JSONObject(js) }
     }
 
-    /** From Python, on the decoder thread: hand over to the UI thread. */
+    /** From the core, on the decoder thread: hand over to the UI thread. */
     override fun onEvent(kind: String, json: String) {
         if (kind == "block") {             // only for the status row
             pollStatus(if (listening) recorder.levelDb else NO_LEVEL)
@@ -215,11 +214,11 @@ class RxState : RxListener {
         // A file: what is known of it (complete: also saved, on this thread). First,
         // so that an encrypted picture opened here has its picture_png below.
         val info = if (kind == "object" || kind == "done") {
-            receiver?.callAttr("file_info", receivedDir, passphrase)?.toString()
+            receiver?.fileInfo(receivedDir, passphrase)
                 ?.let { JSONObject(it) }?.takeIf { it.length() > 0 }
         } else null
         val png = if (kind == "object" || kind == "done" || kind == "partial" || kind == "analog_progress") {
-            receiver?.callAttr("picture_png")?.toJava(ByteArray::class.java)
+            receiver?.picturePng()
         } else null
         ui.post {
             if (info != null) file = info
@@ -292,8 +291,8 @@ class RxState : RxListener {
         opening = true
         thread {
             try {
-                val info = r.callAttr("file_info", receivedDir, pw).toString().let { JSONObject(it) }
-                val png = r.callAttr("picture_png").toJava(ByteArray::class.java)
+                val info = JSONObject(r.fileInfo(receivedDir, pw))
+                val png = r.picturePng()
                 ui.post {
                     file = info
                     showPicture(png)
@@ -312,7 +311,7 @@ class RxState : RxListener {
     fun trustSigner(line: String) {
         thread {
             try {
-                Py.str("trust_key", line)
+                Core.str("trust_key", line)
             } catch (e: Exception) {
                 ui.post { status = "Could not trust: ${e.message?.lineSequence()?.firstOrNull()}" }
                 return@thread
@@ -361,7 +360,7 @@ fun ReceiveScreen(s: RxState) {
         ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val r = s.receiver
         if (uri != null && r != null) scope.launch(Dispatchers.IO) {
-            val bytes = r.callAttr("file_bytes").toJava(ByteArray::class.java)
+            val bytes = r.fileBytes()
             context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
         }
     }

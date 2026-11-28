@@ -8,7 +8,7 @@
 # Build output goes to %CARGO_TARGET_DIR% (set outside OneDrive), not into this folder.
 [workspace]
 resolver = "2"
-members = ["imgsound-core", "imgsound-py", "imgsound-ffi"]
+members = ["imgsound-core", "imgsound-py", "imgsound-ffi", "imgsound-jni"]
 
 [workspace.package]
 version = "0.1.0"

@@ -201,7 +201,7 @@ pub enum Event {
     CodewordFailed { block: i64, index: usize },
     /// a preamble and its header (None: not decoded; newer: what was too new)
     Preamble { start: i64, score: f64, freq_offset_hz: f64, header: Option<crate::header::Header>,
-               newer: Option<String> },
+               newer: Option<String>, fast_header: Option<bool> },
     /// the picture's layout, from the first header
     Layout(crate::header::Layout),
     /// this picture was heard before (RxMemory)

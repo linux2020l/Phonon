@@ -178,21 +178,23 @@ Before and after a receiver change, `live_regress.py` replays all of them (each 
 a recording on its own) and `compare` lists what changed; recordings older than header v7 are skipped.
 `compare.py` needs `pip install sstv` (SSTV test tool only).
 
-Android app (`android/`): Kotlin + Jetpack Compose UI, the protocol is the Python package
-itself, run on the phone by Chaquopy (Python 3.10, numpy 1.23.3, scipy 1.8.1: the newest
-scipy built for Android). **Python on the phone is for testing only**: the high-speed parts
-will be a native C/C++ or Rust core later (DESIGN section 5, M11); keep the Kotlin side
-independent of Python details so the core can be swapped. `app/src/main/python/android_bridge.py` is the only glue; the
-imgsound sources come straight from `python/`. Pillow on Android has no WebP: the bridge
-encodes / decodes WebP through Android's Bitmap API. Library code must therefore keep
-working on Python 3.10 with those versions: run the tests in the `%USERPROFILE%\.venvs\imgsound310`
-venv after changes (`& "$env:USERPROFILE\.venvs\imgsound310\Scripts\python.exe" -m pytest`).
-Build and install (JDK 17, Android SDK in `%LOCALAPPDATA%\Android\Sdk`, from `android/`):
-`.\gradlew.bat assembleDebug` -> `app/build/outputs/apk/debug/app-debug.apk`;
-`adb install -r` it over wireless debugging. Versions are pinned on purpose: AGP 8.13.2,
-Kotlin 2.2.21, Chaquopy 17.2.0, Compose BOM 2025.10.01 (BOM 2026.x needs AGP 9.1 and
-compileSdk 37: do not upgrade without moving to AGP 9). Chaquopy's build needs Python
-3.10 on the PC (found via `py -3.10`). `--systems codec2` needs
+Android app (`android/`): Kotlin + Jetpack Compose UI on the Rust core (since 2026-11-28,
+docs/CORE.md 11 step 9): `core/imgsound-jni` = the calls of the former Python bridge
+(`android_bridge.py`, kept for the parity tests) with the same names and JSON (`app.rs`
+transmit / keys, `rxapp.rs` the receive screen, `lib.rs` the JNI glue), `Core.kt` /
+`CoreReceiver` call it, `Pictures.kt` does the pixels (EXIF, scaling, grey, WebP, composing
+tiles, partial WebP via ImageDecoder); the numbers come from the core (`picture_plan`).
+Modem texts and versions: `core/imgsound-jni/src/table.json`, written from Python by
+`& $py ../core/imgsound-jni/make_table.py` (test_core fails when it is stale).
+`tests/test_core.py` runs the bridge and the JNI layer side by side (JSON, audio, events,
+lamps, file_info). Until the live tests pass the core build has the id suffix `.core`
+("Phonon core") and installs next to the last Chaquopy build (tag `android-chaquopy-last`;
+Python 3.10 / numpy 1.23.3 / scipy 1.8.1 only matter for rebuilding that tag: the
+`%USERPROFILE%\.venvs\imgsound310` venv). Build and install (JDK 17, Android SDK in
+`%LOCALAPPDATA%\Android\Sdk`, from `android/`): `.\gradlew.bat assembleDebug` (runs cargo-ndk)
+-> `app/build/outputs/apk/debug/app-debug.apk`; `adb install -r` it over wireless debugging.
+Versions are pinned on purpose: AGP 8.13.2, Kotlin 2.2.21, Compose BOM 2025.10.01 (BOM
+2026.x needs AGP 9.1 and compileSdk 37: do not upgrade without moving to AGP 9). `--systems codec2` needs
 `libcodec2.dll` in `%USERPROFILE%\.venvs\codec2` (from the FreeDATA wheel, see
 `bench_codec2.py`); Claude Code's auto mode blocks loading it, so the author runs that
 command with `!`.

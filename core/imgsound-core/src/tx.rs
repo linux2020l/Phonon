@@ -185,6 +185,29 @@ impl TxParams {
         Some(if self.header_kind() == Kind::Air { Kind::Air } else { Kind::Fast })
     }
 
+    /// ProtocolParams.airtime_for_blocks: seconds on air for a transmission (last = false:
+    /// a part that is not the last one, no postamble) of n_blocks blocks.
+    pub fn airtime_for_blocks(&self, n_blocks: usize, last: bool) -> f64 {
+        let n_segments = n_blocks.div_ceil(self.blocks_per_segment());
+        let kind = if last { self.postamble_kind(n_segments) } else { None };
+        let lead = self.lead_in_samples() + if self.lead_in_s != 0.0 { (GAP_S * SR) as usize } else { 0 };
+        LEAD_SILENCE_S + TAIL_SILENCE_S + lead as f64 / SR
+            + n_segments as f64 * sync_samples(self.header_kind()) as f64 / SR
+            + kind.map_or(0.0, |k| sync_samples(k) as f64 / SR)
+            + (n_blocks * self.block_samples()) as f64 / SR
+    }
+
+    /// ProtocolParams.label: "air-16qam, LDPC(1024,684), D=24, +10% repair".
+    pub fn label(&self) -> String {
+        let (fec, erasures) = match self.ldpc_k() {
+            Some(k) => (format!("LDPC({},{k})", ldpc::N), ""),
+            None if self.rs_parity > 0 => (format!("RS(255,{})", self.packet_size()), " +erasures"),
+            None => ("no FEC".to_string(), ""),
+        };
+        let repair = if self.repair_fraction != 0.0 { format!(", +{:.0}% repair", self.repair_fraction * 100.0) } else { String::new() };
+        format!("{}, {fec}, D={}{erasures}{repair}", self.modem, self.depth)
+    }
+
     pub fn lead_in_samples(&self) -> usize {
         if self.lead_in_s != 0.0 { (self.lead_in_s * 1000.0).round_ties_even() as usize * SR as usize / 1000 } else { 0 }
     }
@@ -355,6 +378,18 @@ pub struct BlockOnAir {
     pub modem: String,
     pub packets: Vec<(usize, usize)>,
     pub n_source: Vec<(usize, usize)>,
+}
+
+/// pipeline.segment_label: "blocks 12-23 of 96, ~41 s left" for a segment header.
+pub fn segment_label(h: &header::Header) -> String {
+    let text = format!("blocks {}-{}", h.first_block, h.first_block as i64 + h.n_blocks as i64 - 1);
+    if h.total_blocks == 0 {
+        return text;
+    }
+    let Some(p) = TxParams::new(&h.modem, Some(&h.fec), h.rs_parity, Some(h.depth as usize), None) else { return text };
+    let n = (h.total_blocks as i64 - h.first_block as i64).max(0) as usize;
+    let left = p.airtime_for_blocks(n, true) - LEAD_SILENCE_S - TAIL_SILENCE_S;
+    format!("{text} of {}, ~{left:.0} s left", h.total_blocks)
 }
 
 /// pipeline.lead_in_tone.

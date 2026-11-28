@@ -386,10 +386,31 @@ test_core.py: both directions for crypto, every trust status, every file kind wi
 without seal / signature, random event runs for the lamps, 38 sizes x 4 boxes x 7 modes
 for the geometry. 109 core tests pass.
 
-**Where it stands (2026-11-28 evening):** porting order 1-8 done (everything of
-section 8 except step 9); the core is equal to the reference but only its hot spots are
-used by the apps (ABI 5). Next: step 9, Android without Chaquopy (a plan goes to the
-author first), then the PC app on the core.
+**Step 9 parts B and C** (done 2026-11-28): `core/imgsound-jni` (cdylib for the APK +
+rlib for the PC tests): `app.rs` = android_bridge's transmit calls and keys (modem table
+from `table.json`, written from Python by `make_table.py`), `rxapp.rs` = its Receiver (one
+World behind a Mutex holds every receiver and the shared RxMemory; events are taken one by
+one under the lock and handed to Kotlin without it, since the listener calls back),
+`lib.rs` = JNI (`callStr` / `callBytes` with a JSON array of arguments and byte arrays,
+`rxNew` / `rxFeed` / `rxFeedWav` / `rxFlush` / `rxCallStr` / `rxCallBytes` / `rxFree`;
+errors and panics become a RuntimeException). The core gained `wav.rs` (read / write WAV,
+scipy's resample_poly filter exactly), `TxParams::label` / `airtime_for_blocks`,
+`segment_label`, and the preamble event's blip direction. Kotlin: `Core.kt` replaces
+`Py.kt`, `Pictures.kt` replaces Pillow (EXIF, halving + bilinear, BT.601 grey, WebP,
+compose with ImageDecoder for partial parts); Chaquopy is gone from the build; the APK
+has the id suffix `.core` until the live tests pass (the last Chaquopy build stays
+installed: tag `android-chaquopy-last`). test_core.py runs android_bridge and the JNI
+layer side by side: every static call, keys (one side's files read by the other), files
+and pictures with every build setting incl. sealed / signed (JSON equal, audio within 1
+LSB: the signals agree to 1e-12), the receive screen on a sealed + signed message, a
+hybrid picture cut off then completed from memory, an analog picture and a 44.1 kHz
+stereo WAV (events, lamps after every piece, file_info, parts). Analog TX from the app's
+RGB: planes within the documented 2.5 levels, so its audio is checked by decoding it.
+
+**Where it stands (2026-11-28 night):** porting order 1-9 done in code; step 9 waits for
+its live tests (D: the self-test on the phone, a live laptop -> phone transmission, both
+apps side by side). Then: remove the `.core` suffix and the Chaquopy fallback, and the PC
+app on the core.
 
 **Stage 3 and on (the original plan):** porting order 3-9 (section 8): modems TX, modems RX, sync + header,
 batch and streaming receiver, doppler + ultra, analog; then Android without Chaquopy for

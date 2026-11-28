@@ -43,3 +43,4 @@ pub mod sync;
 pub mod tables;
 pub mod tx;
 pub mod ultra;
+pub mod wav;

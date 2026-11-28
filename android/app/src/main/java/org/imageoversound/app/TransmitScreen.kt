@@ -122,7 +122,7 @@ class TxState {
     /** The modem name sent with, with the custom band if one is chosen and the
      *  modem takes one: "narrow-qpsk@1000-2000" (the band goes into the header). */
     val sendModem: String
-        get() = if (band == "own") modem else Py.str("modem_with_band", modem, bandLo, bandHi)
+        get() = if (band == "own") modem else Core.str("modem_with_band", modem, bandLo, bandHi)
 }
 
 /** Band presets: (key, label, low Hz to high Hz). */
@@ -137,7 +137,7 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
     val scope = rememberCoroutineScope()
     val outputs = remember { devices(context, outputs = true) }
     LaunchedEffect(Unit) {
-        if (s.keyInfo == null) s.keyInfo = JSONObject(withContext(Dispatchers.Default) { Py.str("key_info") })
+        if (s.keyInfo == null) s.keyInfo = JSONObject(withContext(Dispatchers.Default) { Core.str("key_info") })
     }
 
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -292,7 +292,7 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Dropdown("Modem (fastest first)", modems, s.modem, { s.modem = it })
                 // Custom band: only the OFDM data modems take one (fsk4 / analog: fixed).
-                val takesBand = remember(s.modem) { Py.str("takes_band", s.modem) == "True" }
+                val takesBand = remember(s.modem) { Core.str("takes_band", s.modem) == "True" }
                 if (takesBand) {
                     Dropdown("Band", listOf("own" to "modem's own band") +
                         BAND_PRESETS.map { it.first to it.second } + ("custom" to "custom..."),
@@ -310,7 +310,7 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                     }
                 }
                 val infoModem = if (takesBand) s.sendModem else s.modem
-                Text(remember(infoModem) { Py.str("modem_info", infoModem) },
+                Text(remember(infoModem) { Core.str("modem_info", infoModem) },
                     style = MaterialTheme.typography.bodySmall)
                 if (!s.modem.endsWith("-analog")) {   // analog has no FEC / packets
                 Dropdown("FEC", listOf("auto" to "auto (by modem)", "ldpc" to "LDPC 7/8",
@@ -368,7 +368,7 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                                 scope.launch {
                                     try {
                                         s.keyInfo = JSONObject(withContext(Dispatchers.Default) {
-                                            Py.str("make_key", s.newCallsign)
+                                            Core.str("make_key", s.newCallsign)
                                         })
                                         s.keyError = ""
                                     } catch (e: Exception) {
@@ -411,7 +411,7 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                         }
                         scope.launch {
                             val pcm = withContext(Dispatchers.Default) {
-                                Py.bytes("signal_pcm16", s.speaker, s.level.toDouble(), false)
+                                Core.bytes("signal_pcm16", s.speaker, s.level.toDouble(), false)
                             }
                             s.position = 0.0
                             s.playingAirtime = s.airtime
@@ -426,10 +426,10 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                         scope.launch {
                             val rnd = s.moreRound + 1
                             val info = JSONObject(withContext(Dispatchers.Default) {
-                                Py.str("build_more", rnd)
+                                Core.str("build_more", rnd)
                             })
                             val pcm = withContext(Dispatchers.Default) {
-                                Py.bytes("signal_pcm16", s.speaker, s.level.toDouble(), true)
+                                Core.bytes("signal_pcm16", s.speaker, s.level.toDouble(), true)
                             }
                             s.moreRound = rnd
                             s.moreInfo = info.getString("text")
@@ -487,7 +487,7 @@ private fun txCells(blocks: List<TxBlock>, t: Double): Map<Pair<Int, Int>, Cell>
 }
 
 private suspend fun saveTo(context: Context, uri: Uri, s: TxState) {
-    val wav = withContext(Dispatchers.Default) { Py.bytes("signal_wav", s.speaker, s.level.toDouble()) }
+    val wav = withContext(Dispatchers.Default) { Core.bytes("signal_wav", s.speaker, s.level.toDouble()) }
     withContext(Dispatchers.IO) {
         context.contentResolver.openOutputStream(uri)?.use { it.write(wav) }
     }
@@ -500,7 +500,7 @@ private suspend fun buildSignal(s: TxState, key: List<Any?>) {
     try {
         encodeContent(s)
         val plan = JSONObject(withContext(Dispatchers.Default) {
-            Py.str("build", s.sendModem, s.fec, s.rsParity, s.depth, s.repair.toDouble(), s.fmComp,
+            Core.str("build", s.sendModem, s.fec, s.rsParity, s.depth, s.repair.toDouble(), s.fmComp,
                 if (s.encrypt && !s.modem.endsWith("-analog")) s.passphrase else "",
                 s.sign && !s.modem.endsWith("-analog"), s.leadIn * 0.5)
         })
@@ -527,7 +527,7 @@ private fun displayName(context: Context, uri: Uri): String =
     context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
         ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: (uri.lastPathSegment ?: "file")
 
-/** Encode what is to be sent (picture, file or text message; kept in Python for
+/** Encode what is to be sent (picture, file or text message; kept by the core for
  *  the build) and describe it. */
 private suspend fun encodeContent(s: TxState) {
     when (s.content) {
@@ -536,7 +536,7 @@ private suspend fun encodeContent(s: TxState) {
             s.preview = null
             val data = s.voice ?: run { s.pictureInfo = ""; return }
             val info = JSONObject(withContext(Dispatchers.Default) {
-                Py.str("encode_file", data, s.voiceName, false, s.sendModem, true)
+                Core.strWith("encode_file", arrayOf(data), s.voiceName, false, s.sendModem, true)
             })
             s.pictureInfo = info.getString("size_text")
         }
@@ -549,7 +549,7 @@ private suspend fun encodeContent(s: TxState) {
             }
             val data = if (isText) s.text.toByteArray(Charsets.UTF_8) else s.file!!
             val info = JSONObject(withContext(Dispatchers.Default) {
-                Py.str("encode_file", data, if (isText) "message.txt" else s.fileName, isText, s.sendModem)
+                Core.strWith("encode_file", arrayOf(data), if (isText) "message.txt" else s.fileName, isText, s.sendModem)
             })
             s.preview = null
             s.pictureInfo = info.getString("size_text")
@@ -557,12 +557,12 @@ private suspend fun encodeContent(s: TxState) {
     }
 }
 
-/** Encode the picture with the current settings (kept in Python for the build) and
+/** Encode the picture with the current settings (kept by the core for the build) and
  *  show it as the receiver will see it, with its size. */
 private suspend fun encodePicture(s: TxState, img: ByteArray) {
     val (w, h) = SIZE_PRESETS[s.sizeIdx]
     val info = JSONObject(withContext(Dispatchers.Default) {
-        Py.str("encode_picture", img, s.mode, s.cols, s.rows, w, h, s.quality.toInt(),
+        Pictures.encodePicture(img, s.mode, s.cols, s.rows, w, h, s.quality.toInt(),
             s.grey, s.sendModem)
     })
     val png = Base64.decode(info.getString("preview"), Base64.DEFAULT)

@@ -357,7 +357,8 @@ fn rx_status_run<'py>(py: Python<'py>, events: Vec<Bound<'py, pyo3::types::PyTup
             "preamble" => {
                 let (has, post): (bool, bool) = (e.get_item(1)?.extract()?, e.get_item(2)?.extract()?);
                 let header = has.then(|| ic::header::Header { postamble: post, ..test_header() });
-                st.event(&Event::Preamble { start: 0, score: 1.0, freq_offset_hz: 0.0, header, newer: None });
+                st.event(&Event::Preamble { start: 0, score: 1.0, freq_offset_hz: 0.0, header, newer: None,
+                                            fast_header: None });
             }
             "block" => st.event(&Event::Block { block: e.get_item(1)?.extract()?, ok: e.get_item(2)?.extract()?,
                 n: e.get_item(3)?.extract()?, snr_db: e.get_item(4)?.extract()?, modem: e.get_item(5)?.extract()?,
@@ -496,9 +497,9 @@ fn events_py<'py>(py: Python<'py>, events: Vec<ic::rx::Event>) -> Vec<Bound<'py,
             Event::Partial { obj, data, length } => ("partial", obj, PyBytes::new(py, &data), length).into_pyobject(py).unwrap().into_any(),
             Event::Block { block, ok, n, snr_db, modem, fec } => ("block", block, ok, n, snr_db, modem, fec).into_pyobject(py).unwrap().into_any(),
             Event::CodewordFailed { block, index } => ("codeword_failed", block, index).into_pyobject(py).unwrap().into_any(),
-            Event::Preamble { start, score, freq_offset_hz, header, newer } => {
+            Event::Preamble { start, score, freq_offset_hz, header, newer, fast_header } => {
                 let h = header.map(|h| PyBytes::new(py, &ic::header::encode(&h).unwrap()));
-                ("preamble", start, score, freq_offset_hz, h, newer).into_pyobject(py).unwrap().into_any()
+                ("preamble", start, score, freq_offset_hz, h, newer, fast_header).into_pyobject(py).unwrap().into_any()
             }
             Event::Layout(l) => ("layout", (l.mode, l.width, l.height, l.cols, l.rows)).into_pyobject(py).unwrap().into_any(),
             Event::AnalogProgress { obj, data } => ("analog_progress", obj, PyBytes::new(py, &data)).into_pyobject(py).unwrap().into_any(),
@@ -762,6 +763,117 @@ fn analog_receive<'py>(py: Python<'py>, samples: Vec<f64>, data_start: i64, head
     Ok((out, state.to_string()))
 }
 
+
+// --- the Android layer (imgsound-jni) -----------------------------------------------------
+
+fn app_out(py: Python<'_>, o: imgsound_jni::app::Out) -> Py<PyAny> {
+    match o {
+        imgsound_jni::app::Out::Str(s) => s.into_pyobject(py).unwrap().into_any().unbind(),
+        imgsound_jni::app::Out::Bytes(b) => PyBytes::new(py, &b).into_any().unbind(),
+    }
+}
+
+fn json_list(args: &str) -> PyResult<Vec<serde_json::Value>> {
+    match serde_json::from_str(args).map_err(|e| PyValueError::new_err(e.to_string()))? {
+        serde_json::Value::Array(v) => Ok(v),
+        v => Ok(vec![v]),
+    }
+}
+
+/// imgsound-jni app::call: (name, JSON array of arguments, byte arguments) -> str | bytes.
+#[pyfunction]
+#[pyo3(signature = (name, args="[]", blobs=vec![]))]
+fn app_call(py: Python<'_>, name: &str, args: &str, blobs: Vec<Vec<u8>>) -> PyResult<Py<PyAny>> {
+    let a = json_list(args)?;
+    let o = imgsound_jni::app::call(name, &imgsound_jni::app::Args(&a), &blobs).map_err(PyValueError::new_err)?;
+    Ok(app_out(py, o))
+}
+
+#[pyfunction]
+fn rx_new() -> i64 {
+    imgsound_jni::rxapp::new_receiver()
+}
+
+#[pyfunction]
+fn rx_free(h: i64) {
+    imgsound_jni::rxapp::free(h)
+}
+
+fn rx_events(h: i64) -> PyResult<Vec<(String, String)>> {
+    let mut out = vec![];
+    while let Some(e) = imgsound_jni::rxapp::next_event(h).map_err(PyValueError::new_err)? {
+        out.push(e);
+    }
+    Ok(out)
+}
+
+/// Feed 16-bit PCM; the events as (kind, json).
+#[pyfunction]
+fn rx_feed(h: i64, pcm: &[u8]) -> PyResult<Vec<(String, String)>> {
+    imgsound_jni::rxapp::feed(h, &imgsound_jni::rxapp::pcm16(pcm)).map_err(PyValueError::new_err)?;
+    rx_events(h)
+}
+
+/// A whole WAV file in 100 ms pieces, then flush (as rxFeedWav); the events.
+#[pyfunction]
+fn rx_feed_wav(h: i64, wav: &[u8]) -> PyResult<Vec<(String, String)>> {
+    let mut out = vec![];
+    for piece in imgsound_jni::rxapp::wav_pieces(wav).map_err(PyValueError::new_err)? {
+        imgsound_jni::rxapp::feed(h, &piece).map_err(PyValueError::new_err)?;
+        out.extend(rx_events(h)?);
+    }
+    imgsound_jni::rxapp::flush(h).map_err(PyValueError::new_err)?;
+    out.extend(rx_events(h)?);
+    Ok(out)
+}
+
+#[pyfunction]
+fn rx_flush(h: i64) -> PyResult<Vec<(String, String)>> {
+    imgsound_jni::rxapp::flush(h).map_err(PyValueError::new_err)?;
+    rx_events(h)
+}
+
+#[pyfunction]
+#[pyo3(signature = (h, name, args="[]"))]
+fn rx_call(py: Python<'_>, h: i64, name: &str, args: &str) -> PyResult<Py<PyAny>> {
+    let a = json_list(args)?;
+    let o = imgsound_jni::rxapp::call(h, name, &imgsound_jni::app::Args(&a)).map_err(PyValueError::new_err)?;
+    Ok(app_out(py, o))
+}
+
+/// audio_io.read_wav + resample in Rust: (samples, rate) and the samples at rate_out.
+#[pyfunction]
+fn wav_read_resample(data: &[u8], rate_out: u32) -> PyResult<(Vec<f64>, u32, Vec<f64>)> {
+    let (x, r) = ic::wav::read(data).map_err(PyValueError::new_err)?;
+    let y = ic::wav::resample(&x, r, rate_out);
+    Ok((x, r, y))
+}
+
+/// audio_io.write_wav in Rust (bytes).
+#[pyfunction]
+fn wav_write<'py>(py: Python<'py>, samples: Vec<f64>, rate: u32, speaker: &str) -> Bound<'py, PyBytes> {
+    PyBytes::new(py, &ic::wav::write(&samples, rate, speaker))
+}
+
+/// pipeline.segment_label / ProtocolParams.label / airtime_for_blocks in Rust.
+#[pyfunction]
+fn segment_label(header: &[u8]) -> PyResult<String> {
+    let mut newer = vec![];
+    let h = ic::header::decode(header, None, &mut newer).ok_or_else(|| PyValueError::new_err("bad header"))?;
+    Ok(ic::tx::segment_label(&h))
+}
+
+#[pyfunction]
+#[pyo3(signature = (modem, fec=None, rs_parity=32, depth=None, repair=None, lead_in_s=0.0, n_blocks=1))]
+#[allow(clippy::too_many_arguments)]
+fn params_label(modem: &str, fec: Option<&str>, rs_parity: u8, depth: Option<usize>, repair: Option<f64>,
+                lead_in_s: f64, n_blocks: usize) -> PyResult<(String, f64, usize)> {
+    let mut p = ic::tx::TxParams::new(modem, fec, rs_parity, depth, repair)
+        .ok_or_else(|| PyValueError::new_err(format!("unknown modem {modem:?}")))?;
+    p.lead_in_s = lead_in_s;
+    Ok((p.label(), p.airtime_for_blocks(n_blocks, true), p.symbol_size()))
+}
+
 #[pymodule]
 fn imgsound_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fmix32, m)?)?;
@@ -791,6 +903,17 @@ fn imgsound_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(file_wrap, m)?)?;
     m.add_function(wrap_pyfunction!(file_unwrap, m)?)?;
     m.add_function(wrap_pyfunction!(file_split, m)?)?;
+    m.add_function(wrap_pyfunction!(app_call, m)?)?;
+    m.add_function(wrap_pyfunction!(rx_new, m)?)?;
+    m.add_function(wrap_pyfunction!(rx_free, m)?)?;
+    m.add_function(wrap_pyfunction!(rx_feed, m)?)?;
+    m.add_function(wrap_pyfunction!(rx_feed_wav, m)?)?;
+    m.add_function(wrap_pyfunction!(rx_flush, m)?)?;
+    m.add_function(wrap_pyfunction!(rx_call, m)?)?;
+    m.add_function(wrap_pyfunction!(wav_read_resample, m)?)?;
+    m.add_function(wrap_pyfunction!(wav_write, m)?)?;
+    m.add_function(wrap_pyfunction!(segment_label, m)?)?;
+    m.add_function(wrap_pyfunction!(params_label, m)?)?;
     m.add_function(wrap_pyfunction!(file_peek, m)?)?;
     m.add_function(wrap_pyfunction!(file_encode, m)?)?;
     m.add_function(wrap_pyfunction!(crypto_seal, m)?)?;

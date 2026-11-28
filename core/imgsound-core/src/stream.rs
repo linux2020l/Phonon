@@ -279,7 +279,7 @@ impl BandReceiver {
 
     fn preamble_event(&self, s: &Sync, h: &Option<Header>) -> Event {
         Event::Preamble { start: s.start, score: s.score, freq_offset_hz: s.freq_offset_hz, header: h.clone(),
-                          newer: self.newer.clone() }
+                          newer: self.newer.clone(), fast_header: s.fast_header }
     }
 
     fn idle(&mut self, sh: &mut Shared, results: &mut Vec<Done>) -> bool {

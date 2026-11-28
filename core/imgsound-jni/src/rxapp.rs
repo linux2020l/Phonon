@@ -1,0 +1,284 @@
+//! The receive screen on the Rust core (android_bridge.Receiver): a StreamReceiver, the
+//! lamps, and what arrived (layout, objects, partly received parts, the file), with the
+//! same event JSON as the Python bridge.
+//!
+//! Threads: Kotlin feeds from a decoder thread and asks (file_info, the picture) from the
+//! event callback on that thread or from another one. All receivers and the memory of
+//! unfinished pictures (shared between receivers through Rc, as Python shares one
+//! RxMemory) live in one World behind one Mutex; every call locks it, so the Rc values
+//! are never touched by two threads at once. Events are taken one by one under the lock
+//! and handed to Kotlin with the lock released (the callback calls back in).
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::{Mutex, MutexGuard};
+
+use imgsound_core as ic;
+use ic::filedata::{FileData, OpenError};
+use ic::header::Layout;
+use ic::rx::Event;
+use ic::stream::StreamEvent;
+use serde_json::{json, Value};
+
+use crate::app::{self, Args, Out, Res, FS};
+
+pub struct RxApp {
+    rx: ic::stream::StreamReceiver,
+    status: ic::rx_status::RxStatus,
+    layout: Option<Layout>,
+    objects: BTreeMap<u8, Vec<u8>>,
+    /// obj -> (first bytes, length): parts received only partly
+    partial: BTreeMap<u8, (Vec<u8>, u32)>,
+    file: Option<FileData>,
+    saved: String,
+    pending: VecDeque<StreamEvent>,
+}
+
+struct World {
+    /// unfinished pictures by image_id, while the app runs (outlives a receiver: a later
+    /// transmission completes them even after Stop / Listen)
+    memory: Rc<RefCell<ic::rx::RxMemory>>,
+    receivers: HashMap<i64, RxApp>,
+    next: i64,
+}
+
+// SAFETY: the Rc / RefCell values inside never leave the World, and the World is only
+// reached through WORLD's Mutex: one thread at a time.
+unsafe impl Send for World {}
+
+static WORLD: Mutex<Option<World>> = Mutex::new(None);
+
+fn world() -> MutexGuard<'static, Option<World>> {
+    let mut w = WORLD.lock().unwrap_or_else(|e| e.into_inner());
+    if w.is_none() {
+        *w = Some(World { memory: Rc::new(RefCell::new(Default::default())), receivers: HashMap::new(), next: 1 });
+    }
+    w
+}
+
+fn with<T>(h: i64, f: impl FnOnce(&mut RxApp) -> T) -> Result<T, String> {
+    let mut g = world();
+    let r = g.as_mut().unwrap().receivers.get_mut(&h).ok_or("this receiver was closed")?;
+    Ok(f(r))
+}
+
+pub fn new_receiver() -> i64 {
+    let mut g = world();
+    let w = g.as_mut().unwrap();
+    let h = w.next;
+    w.next += 1;
+    let rx = ic::stream::StreamReceiver::new(true, true, Some(w.memory.clone()));
+    w.receivers.insert(h, RxApp { rx, status: Default::default(), layout: None, objects: BTreeMap::new(),
+                                  partial: BTreeMap::new(), file: None, saved: String::new(), pending: VecDeque::new() });
+    h
+}
+
+pub fn free(h: i64) {
+    world().as_mut().unwrap().receivers.remove(&h);
+}
+
+/// Decode these samples; their events wait in `pending` (next_event).
+pub fn feed(h: i64, x: &[f64]) -> Result<(), String> {
+    with(h, |r| {
+        r.rx.feed(x);
+        r.pending.extend(r.rx.take_events());
+    })
+}
+
+pub fn flush(h: i64) -> Result<(), String> {
+    with(h, |r| {
+        r.rx.flush();
+        r.pending.extend(r.rx.take_events());
+    })
+}
+
+/// The next waiting event, applied to the state: (kind, JSON) for the listener.
+pub fn next_event(h: i64) -> Result<Option<(String, String)>, String> {
+    with(h, |r| r.pending.pop_front().map(|e| r.apply(e)))
+}
+
+/// 16-bit mono little-endian PCM -> samples.
+pub fn pcm16(data: &[u8]) -> Vec<f64> {
+    data.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f64 / 32768.0).collect()
+}
+
+/// A whole WAV file: (samples at 48 kHz in 100 ms pieces).
+pub fn wav_pieces(data: &[u8]) -> Result<Vec<Vec<f64>>, String> {
+    let (x, rate) = ic::wav::read(data)?;
+    let x = ic::wav::resample(&x, rate, FS as u32);
+    Ok(x.chunks(FS as usize / 10).map(|c| c.to_vec()).collect())
+}
+
+pub fn call(h: i64, name: &str, a: &Args) -> Res {
+    with(h, |r| match name {
+        "receiving" => Ok(Out::Str(if r.rx.receiving() { "True" } else { "False" }.into())),
+        "status_json" => {
+            let level = a.0.first().and_then(|v| v.as_f64()).unwrap_or(-120.0);
+            let l = r.status.lamps((level > -119.0).then_some(level), r.rx.pilot_locked());
+            Ok(Out::Str(json!({"input": l.input, "pilot": l.pilot, "preamble": l.preamble, "header": l.header,
+                               "data": l.data, "picture": l.picture, "snr_db": l.snr_db, "need_db": l.need_db,
+                               "modem": l.modem, "text": l.text}).to_string()))
+        }
+        "file_info" => {
+            let dir = a.0.first().and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let pw = a.0.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            Ok(Out::Str(r.file_info(&dir, &pw)))
+        }
+        "file_bytes" => Ok(Out::Bytes(r.file.as_ref().map_or(vec![], |f| f.data.clone()))),
+        "parts" => {
+            let mut v = app::parts_json(r.layout.as_ref(), &r.objects, &r.partial);
+            v["file"] = json!(r.is_file());
+            v["file_image"] = json!(r.file.as_ref().is_some_and(|f| f.image));
+            Ok(Out::Str(v.to_string()))
+        }
+        _ => Err(format!("no such receiver call: {name}")),
+    })?
+}
+
+impl RxApp {
+    fn is_file(&self) -> bool {
+        self.layout.is_some_and(|l| l.mode == ic::picture::LAYOUT_FILE)
+    }
+
+    fn label(&self, obj: usize) -> String {
+        ic::picture::object_label(self.layout.as_ref(), obj)
+    }
+
+    /// android_bridge.Receiver._event
+    fn apply(&mut self, e: StreamEvent) -> (String, String) {
+        let (kind, out): (&str, Value) = match e {
+            StreamEvent::Done(d) => {
+                self.status.done(d.result.as_ref().map(|r| r.ok()));
+                let out = match d.result {
+                    Some(r) => {
+                        for (&o, v) in &r.objects {
+                            if let Some(v) = v {
+                                self.objects.insert(o as u8, v.clone());
+                            }
+                        }
+                        self.partial = r.partial.iter().filter(|(o, _)| !self.objects.contains_key(&(**o as u8)))
+                            .map(|(&o, p)| (o as u8, p.clone())).collect();
+                        let total = r.codewords_total;
+                        let mut text = format!("{}, {}, depth {}; {} preambles, {} headers, codewords {}/{total}, offset {:+.2} Hz",
+                                               r.modem, r.fec, r.interleave_depth, r.syncs_found, r.headers_ok,
+                                               total - r.codewords_failed, r.freq_offset_hz);
+                        if let Some(snr) = r.analog_snr_db {
+                            text += &format!("; analog, carrier SNR {snr:.1} dB");
+                        }
+                        if r.earlier_packets > 0 {
+                            text += &format!("; {} packets kept from an earlier transmission", r.earlier_packets);
+                        }
+                        if !r.ok() {
+                            text += ". Kept: the next transmission of this picture (again, Send more, a beacon) adds what is missing";
+                        }
+                        json!({"ok": r.ok(), "complete": r.objects.values().filter(|v| v.is_some()).count(),
+                               "n": ic::receiver::n_objects(&r.layout), "text": text})
+                    }
+                    None => json!({"ok": false, "complete": 0, "n": 0, "text": d.reason}),
+                };
+                ("done", out)
+            }
+            StreamEvent::Rx(ev) => {
+                self.status.event(&ev);
+                match ev {
+                    Event::Preamble { start, score, freq_offset_hz, header, newer, fast_header } => {
+                        let text = match &header {
+                            None => newer.map(|n| format!("NEWER protocol ({n}): update the app")),
+                            Some(h) => Some(format!("{}, {}, depth {}, {}", h.modem, h.fec, h.depth, ic::tx::segment_label(h))),
+                        };
+                        let blip = match fast_header { Some(true) => "fast", Some(false) => "robust", None => "?" };
+                        ("preamble", json!({"t": start as f64 / FS, "score": score, "df": freq_offset_hz, "blip": blip,
+                                            "header": text}))
+                    }
+                    Event::Layout(l) => {
+                        self.layout = Some(l);
+                        self.objects.clear();
+                        self.partial.clear();
+                        self.file = None;
+                        self.saved.clear();
+                        ("layout", json!({"n": ic::receiver::n_objects(&l), "file": l.mode == ic::picture::LAYOUT_FILE,
+                                          "size": [l.width, l.height]}))
+                    }
+                    Event::Packet { obj, esi, k, block } =>
+                        ("packet", json!({"obj": obj, "esi": esi, "k": k, "block": block, "label": self.label(obj as usize)})),
+                    Event::CodewordFailed { block, .. } => ("codeword_failed", json!({"block": block})),
+                    Event::Memory { note, .. } => ("memory", json!({
+                        "packets": note.packets,
+                        "cells": note.known.iter().map(|&(o, e)| [o as usize, e as usize]).collect::<Vec<_>>(),
+                        "rows": note.k.iter().map(|&(o, k)| json!([o, self.label(o as usize), k])).collect::<Vec<_>>()})),
+                    Event::Partial { obj, data, length } => {
+                        if !self.objects.contains_key(&obj) {
+                            self.partial.insert(obj, (data, length));
+                        }
+                        ("partial", json!({"obj": obj}))
+                    }
+                    Event::Object { obj, data } => {
+                        self.objects.insert(obj, data);
+                        ("object", json!({"obj": obj, "label": self.label(obj as usize)}))
+                    }
+                    Event::AnalogProgress { obj, data } => {
+                        self.objects.insert(obj, data);
+                        ("analog_progress", json!({"obj": obj}))
+                    }
+                    Event::Block { .. } => ("block", json!({})),
+                }
+            }
+        };
+        (kind.to_string(), out.to_string())
+    }
+
+    /// android_bridge.Receiver.file_info: what is known of a file; once complete it is
+    /// opened (with the passphrase if sealed) and saved into dir.
+    fn file_info(&mut self, dir: &str, passphrase: &str) -> String {
+        let Some(l) = self.layout.filter(|l| l.mode == ic::picture::LAYOUT_FILE) else { return "{}".into() };
+        let n = ic::receiver::n_objects(&l);
+        let sealed = self.objects.get(&0).is_some_and(|o| ic::crypto::is_sealed(o));
+        let have = self.objects.len();
+        if self.file.is_none() && (0..n).all(|i| self.objects.contains_key(&(i as u8))) {
+            let joined: Vec<u8> = (0..n).flat_map(|i| self.objects[&(i as u8)].iter().copied()).collect();
+            match ic::filedata::unwrap(&joined, Some(passphrase)) {
+                Err(e @ (OpenError::NeedPassphrase | OpenError::WrongPassphrase)) => {
+                    return json!({"complete": false, "locked": true, "sealed": true,
+                                  "wrong": e == OpenError::WrongPassphrase, "parts": have, "n": n}).to_string();
+                }
+                Err(OpenError::Bad(b)) => {
+                    return json!({"complete": false, "bad": b.to_string(), "sealed": sealed, "parts": have, "n": n}).to_string();
+                }
+                Ok(f) => {
+                    self.saved = save(Path::new(dir), &f).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+                    self.file = Some(f);
+                }
+            }
+        }
+        let Some(f) = &self.file else {
+            let info = self.objects.get(&0).and_then(|o| ic::filedata::peek(o));
+            return json!({"complete": false, "name": info.as_ref().map_or("", |i| i.0.as_str()),
+                          "size": info.as_ref().map_or(0, |i| i.1), "text": info.as_ref().is_some_and(|i| i.2),
+                          "sealed": sealed, "parts": have, "n": n}).to_string();
+        };
+        json!({"complete": true, "name": f.name, "size": f.data.len(), "text": f.text, "voice": f.voice,
+               "image": f.image, "sealed": f.sealed, "signature": f.signature.as_ref().map(app::signature_json),
+               "message": if f.text { String::from_utf8_lossy(&f.data).into_owned() } else { String::new() },
+               "crc_ok": f.crc_ok, "saved": self.saved}).to_string()
+    }
+}
+
+/// filedata.save: into dir under its clean name, never overwriting ("name (1).ext").
+fn save(dir: &Path, f: &FileData) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let name = ic::filedata::safe_name(&f.name);
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 => (&name[..i], &name[i..]),
+        _ => (name.as_str(), ""),
+    };
+    let mut path = dir.join(&name);
+    let mut i = 1;
+    while path.exists() {
+        path = dir.join(format!("{stem} ({i}){ext}"));
+        i += 1;
+    }
+    std::fs::write(&path, &f.data)?;
+    Ok(path)
+}

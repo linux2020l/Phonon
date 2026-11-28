@@ -3,7 +3,9 @@ every function the core has so far must give exactly what imgsound gives. Skippe
 the core's Python module is not built (from core/: maturin develop --release -m
 imgsound-py/Cargo.toml, into this venv)."""
 import binascii
+import json
 import zlib
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -412,7 +414,7 @@ def _py_event(kind, d):
     if kind == "preamble":
         s, h = d["sync"], d["header"]
         return ("preamble", s.start, s.score, s.freq_offset_hz,
-                header.encode(h) if h is not None else None, d["newer"])
+                header.encode(h) if h is not None else None, d["newer"], s.fast_header)
     if kind == "layout":
         l = d["layout"]
         return ("layout", (l.mode, l.width, l.height, l.cols, l.rows))
@@ -442,7 +444,7 @@ def _same_events(ours, ref, analog=False):
             assert a[:4] == b[:4] and a[5:] == b[5:] and (a[4] is None) == (b[4] is None)
             assert a[4] is None or abs(a[4] - b[4]) < 1e-6      # dB; float rounding over long streams
         elif a[0] == "preamble":
-            assert (a[1], a[4], a[5]) == (b[1], b[4], b[5])
+            assert (a[1], a[4], a[5], a[6]) == (b[1], b[4], b[5], b[6])
             assert abs(a[2] - b[2]) < 1e-9 and abs(a[3] - b[3]) < 1e-9
         else:
             assert a == b, (a[:2], b[:2])
@@ -1019,3 +1021,355 @@ def test_compact_ogg_equal():
     assert core.compact_ogg(ref) == voice.compact_ogg(ref) == ref
     for junk in [b"", b"not ogg at all", raw[:5000]]:
         assert core.compact_ogg(junk) == voice.compact_ogg(junk)
+
+
+
+# --- step 9, part B: the Android layer (imgsound-jni) == android_bridge.py ------------------
+
+def _bridge():
+    import sys
+    sys.path.insert(0, str(Path(__file__).parents[2] / "android/app/src/main/python"))
+    import android_bridge
+    return android_bridge
+
+
+def test_modem_table_current():
+    """core/imgsound-jni/src/table.json is what make_table.py writes now."""
+    import importlib.util
+    path = Path(__file__).parents[2] / "core/imgsound-jni/make_table.py"
+    spec = importlib.util.spec_from_file_location("make_table", path)
+    mt = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mt)
+    assert json.loads(mt.OUT.read_text(encoding="utf-8")) == json.loads(json.dumps(mt.table())), \
+        "run: python ../core/imgsound-jni/make_table.py"
+
+
+def test_bridge_static_calls():
+    """modem_choices, takes_band, modem_info, modem_with_band: the same answers."""
+    from imgsound import analog
+    from imgsound.modem import MODEMS
+    b = _bridge()
+    assert json.loads(core.app_call("modem_choices")) == json.loads(b.modem_choices())
+    for m in list(MODEMS) + list(analog.ANALOG_MODEMS):
+        assert core.app_call("takes_band", json.dumps([m])) == str(b.takes_band(m))
+        assert core.app_call("modem_info", json.dumps([m])) == b.modem_info(m)
+        for lo, hi in [(0, 0), (500, 2500), (1000, 2000), (300, 3000), (1100, 2000), (900, 1400)]:
+            try:
+                ref = b.modem_with_band(m, lo, hi)
+            except ValueError:
+                ref = None
+            try:
+                got = core.app_call("modem_with_band", json.dumps([m, lo, hi]))
+            except ValueError:
+                got = None
+            assert got == ref, (m, lo, hi)
+
+
+def test_wav_and_labels():
+    """read_wav + resample, write_wav, segment_label, ProtocolParams.label / airtime."""
+    import io
+    from scipy.io import wavfile
+    from imgsound import audio_io, header, pipeline
+    rng = np.random.default_rng(9)
+    x = rng.normal(0, 0.2, (3000, 2))
+    x[:, 1] *= 0.3
+    for rate in (44100, 48000, 8000, 96000):
+        for data in [np.round(x * 32767).astype(np.int16), x.astype(np.float32), np.round(x * 2**31 * 0.9).astype(np.int32),
+                     np.round(x[:, 0] * 32767).astype(np.int16)]:
+            buf = io.BytesIO()
+            wavfile.write(buf, rate, data)
+            got_x, got_r, got_y = core.wav_read_resample(buf.getvalue(), 48000)
+            path = Path(__import__("tempfile").mkdtemp()) / "t.wav"
+            path.write_bytes(buf.getvalue())
+            ref_x, ref_r = audio_io.read_wav(path)
+            assert got_r == ref_r and np.allclose(got_x, ref_x, atol=1e-12)
+            assert np.allclose(got_y, audio_io.resample(ref_x, ref_r, 48000), atol=1e-9)
+    for sp in ("both", "left", "right"):
+        buf = io.BytesIO()
+        audio_io.write_wav(buf, x[:, 0] * 3, 48000, sp)
+        assert core.wav_write(list(x[:, 0] * 3), 48000, sp) == buf.getvalue()
+    for m, fec, rsp, depth, rep, lead in [("air-16qam", None, 32, None, None, 0.0), ("narrow-bpsk", "rs", 32, 4, 0.25, 1.5),
+                                         ("fsk4", None, 32, 6, 0.0, 0.0), ("narrow-qpsk@1000-2000", "ldpc", 32, None, None, 0.7),
+                                         ("ultra-16qam", None, 16, None, None, 0.0), ("narrow-bpsk", "rs", 0, 4, None, 0.0)]:
+        pp = pipeline.ProtocolParams(modem=m, fec=fec, rs_parity=rsp if fec == "rs" else 32, interleave_depth=depth,
+                                     repair_fraction=rep, lead_in_s=lead)
+        for n in (1, 7, 40, 300):
+            label, air, sym = core.params_label(m, fec, rsp if fec == "rs" else 32, depth, rep, lead, n)
+            assert label == pp.label() and sym == pp.symbol_size and abs(air - pp.airtime_for_blocks(n)) < 1e-12
+        for first, nb, total in [(0, 5, 0), (0, 10, 40), (30, 10, 40), (12, 12, 96)]:
+            h = header.Header(m, pp.fec, pp.rs_parity, pp.interleave_depth, nb, first, 7,
+                              __import__("imgsound.image_codec", fromlist=["Layout"]).Layout(1, 320, 240, 1, 1),
+                              total_blocks=total)
+            assert core.segment_label(header.encode(h)) == pipeline.segment_label(h)
+
+
+def _keys_both(tmp_path):
+    """One home for both sides (the files are the same format)."""
+    b = _bridge()
+    home = tmp_path / "keys"
+    b.set_home(str(home))
+    core.app_call("set_home", json.dumps([str(home)]))
+    return b
+
+
+def test_bridge_keys(tmp_path):
+    """make_key / key_info / trust_key: one side's files read by the other."""
+    b = _keys_both(tmp_path)
+    assert core.app_call("key_info") == b.key_info() == "{}"
+    with pytest.raises(ValueError):
+        core.app_call("make_key", json.dumps(["bad call!"]))
+    got = json.loads(core.app_call("make_key", json.dumps(["ur0test"])))
+    assert got == json.loads(b.key_info()) and got["callsign"] == "UR0TEST"
+    with pytest.raises(ValueError):
+        b.make_key("OTHER")
+    with pytest.raises(ValueError):
+        core.app_call("make_key", json.dumps(["OTHER"]))
+    assert core.app_call("trust_key", json.dumps([got["line"]])) == "UR0TEST"
+    from imgsound import signing
+    assert signing.KeyRing().keys == {"UR0TEST": {__import__("base64").b64decode(got["line"].split()[1])}}
+    assert b.trust_key("ab1cd " + got["line"].split()[1]) == "AB1CD"
+
+
+def _same_build(got: str, ref: str):
+    g, r = json.loads(got), json.loads(ref)
+    assert g.keys() == r.keys()
+    assert abs(g["airtime"] - r["airtime"]) < 1e-9
+    assert g["text"] == r["text"] and g["rows"] == r["rows"]
+    assert len(g["blocks"]) == len(r["blocks"])
+    for a, c in zip(g["blocks"], r["blocks"]):
+        assert abs(a[0] - c[0]) < 1e-9 and abs(a[1] - c[1]) < 1e-9 and a[2] == c[2]
+
+
+def _same_pcm(got: bytes, ref: bytes):
+    """16-bit audio from the core and the bridge: the signals agree to ~1e-12, so a sample
+    on a rounding boundary may come out 1 apart, never more."""
+    g, r = np.frombuffer(got, "<i2").astype(int), np.frombuffer(ref, "<i2").astype(int)
+    assert len(g) == len(r) and np.max(np.abs(g - r), initial=0) <= 1 and np.mean(g != r) < 1e-4
+
+
+_BUILDS = [("air-16qam", "auto", 32, 0, -1, False, 0.0), ("narrow-bpsk", "rs", 32, 4, 25, True, 1.0),
+           ("room-16qam", "ldpc12", 32, 6, 0, False, 0.0), ("narrow-qpsk@1000-2000", "auto", 32, 0, 10, False, 0.5),
+           ("ultra-qpsk", "auto", 32, 0, -1, False, 2.0)]
+
+
+def test_bridge_transmit_file(tmp_path, monkeypatch):
+    """encode_file + build (+ build_more, signal_pcm16, signal_wav): the same JSON and
+    the same audio; sealed / signed: the same sizes and plan (other random bytes)."""
+    from imgsound import crypto
+    monkeypatch.setattr(crypto, "KDF_OPS", 1)
+    monkeypatch.setattr(crypto, "KDF_MEM_LOG2", 13)
+    b = _keys_both(tmp_path)
+    core.app_call("make_key", json.dumps(["UR0TEST"]))
+    rng = np.random.default_rng(10)
+    for data, name, is_text, is_voice, modem in [(b"CQ CQ de UR0TEST " * 3, "message.txt", True, False, "air-16qam"),
+                                                 (rng.bytes(9000), "data.bin", False, False, "narrow-bpsk"),
+                                                 (rng.bytes(300_000), "big.bin", False, False, "room-16qam"),
+                                                 (b"x" * 10, "a.txt", False, False, "air-scan-analog")]:
+        ref = b.encode_file(data, name, is_text, modem, is_voice)
+        got = core.app_call("encode_file", json.dumps([name, is_text, modem, is_voice]), [data])
+        assert json.loads(got) == json.loads(ref)
+        if modem == "air-scan-analog":
+            continue
+        for bp in _BUILDS[:3] if len(data) < 100_000 else _BUILDS[2:3]:
+            for pw, sign in [("", False), ("pw", False), ("", True), ("pw", True)]:
+                args = list(bp[:6]) + [pw, sign, bp[6]]
+                try:
+                    ref = b.build(*args)
+                except ValueError as e:
+                    with pytest.raises(ValueError, match=__import__("re").escape(str(e)[:20])):
+                        core.app_call("build", json.dumps(args))
+                    continue
+                got = core.app_call("build", json.dumps(args))
+                _same_build(got, ref)
+                if not pw and not sign:
+                    _same_pcm(core.app_call("signal_pcm16", json.dumps(["left", 0.7, False])), b.signal_pcm16("left", 0.7))
+                    w1, w2 = core.app_call("signal_wav", json.dumps(["both", 1.3])), b.signal_wav("both", 1.3)
+                    assert w1[:44] == w2[:44]
+                    _same_pcm(w1[44:], w2[44:])
+                    assert json.loads(core.app_call("build_more", json.dumps([2]))) == json.loads(b.build_more(2))
+                    _same_pcm(core.app_call("signal_pcm16", json.dumps(["both", 1.0, True])), b.signal_pcm16("both", 1.0, True))
+
+
+def _picture_objects(img, mode, cols, rows, size, quality, grey):
+    """What the app's Kotlin side would hand over: the objects of encode_layers and the
+    whole picture as one WebP (here made by Pillow, as the bridge on the PC does)."""
+    from imgsound import image_codec
+    grid = (cols, rows) if mode != "whole" else None
+    layout, objects = image_codec.encode_layers(img, mode, size, quality, grid, grey)
+    _, whole = image_codec.encode_layers(img, "whole", size, quality, None, grey)
+    return layout, objects, whole[0]
+
+
+def test_bridge_transmit_picture():
+    """A picture: picture_plan gives the bridge's layout; set_picture + build the same
+    JSON and audio. An analog picture: the same note, preview within 3 levels, audio."""
+    import io
+    from PIL import Image
+    from imgsound import image_codec
+    b = _bridge()
+    img = _analog_picture(400, 300, seed=11)
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    for mode, cols, rows in [("whole", 1, 1), ("tiles", 2, 2), ("strips", 1, 4), ("hybrid", 1, 1), ("hybrid", 2, 2)]:
+        size = (320, 240)
+        ref = json.loads(b.encode_picture(buf.getvalue(), mode, cols, rows, *size, 40, False, "air-16qam"))
+        plan = json.loads(core.app_call("picture_plan", json.dumps([img.width, img.height, mode, cols, rows, *size])))
+        layout, objects, whole = _picture_objects(img, mode, cols, rows, size, 40, False)
+        assert plan["sent"] == ref["sent"] == [layout.width, layout.height]
+        L = plan["layout"]
+        assert (L["mode"], L["width"], L["height"], L["cols"], L["rows"]) == (layout.mode, layout.width, layout.height,
+                                                                             layout.cols, layout.rows)
+        got = json.loads(core.app_call("set_picture", json.dumps([L["mode"], L["width"], L["height"], L["cols"], L["rows"]]),
+                                       objects + [whole]))
+        assert got == {"bytes": ref["bytes"], "parts": ref["parts"]}
+        for bp in _BUILDS[:2]:
+            args = list(bp[:6]) + ["", False, bp[6]]
+            _same_build(core.app_call("build", json.dumps(args)), b.build(*args))
+            _same_pcm(core.app_call("signal_pcm16", json.dumps(["both", 1.0, False])), b.signal_pcm16("both", 1.0))
+    # analog: Kotlin hands over RGB at the sent size (here: image_codec._load, as the bridge)
+    ref = json.loads(b.encode_picture(buf.getvalue(), "whole", 1, 1, 320, 240, 30, False, "air-scan-analog"))
+    small = image_codec._load(img, (320, 240))
+    got = json.loads(core.app_call("set_analog", json.dumps([small.width, small.height, False, 30]),
+                                   [small.convert("RGB").tobytes()]))
+    assert got["sent"] == ref["sent"] and got["size_text"] == ref["size_text"]
+    import base64
+    # picture -> planes and planes -> picture are each within 2.5 levels of PIL (A7): together
+    # up to ~6 here, 1.3 on average
+    from PIL import Image
+    pa, pb = (np.asarray(Image.open(io.BytesIO(base64.b64decode(x["preview"]))), float) for x in (got, ref))
+    assert pa.shape == pb.shape and np.max(np.abs(pa - pb)) <= 8 and np.mean(np.abs(pa - pb)) < 2
+    args = ["air-scan-analog", "auto", 32, 0, -1, False, "", False, 0.0]
+    g, r = json.loads(core.app_call("build", json.dumps(args))), json.loads(b.build(*args))
+    assert g["text"] == r["text"] and abs(g["airtime"] - r["airtime"]) < 1e-9
+    # the analog signal carries the pixel values, whose planes differ by the 2.5 levels above
+    # (and so the image id and meta frame): not equal to the bridge's (from the same row
+    # groups it is: test_analog_*). The reference receiver decodes it to the preview.
+    from imgsound import pipeline
+    sg = np.frombuffer(core.app_call("signal_pcm16", json.dumps(["both", 1.0, False])), "<i2")[::2] / 32768.0
+    assert len(sg) == len(b._tx["signal"])
+    r = pipeline.receive(sg)
+    assert r.fec == "analog"
+    pr = np.asarray(Image.open(io.BytesIO(r.objects[0])).convert("RGB"), float)
+    assert np.mean(np.abs(pr - pa)) < 2
+
+
+class _Listener:
+    def __init__(self):
+        self.events = []
+
+    def onEvent(self, kind, js):
+        self.events.append((kind, js))
+
+
+def _same_bridge_events(got, ref):
+    assert [k for k, _ in got] == [k for k, _ in ref]
+    for (k, a), (_, c) in zip(got, ref):
+        a, c = json.loads(a), json.loads(c)
+        if k == "preamble":
+            for f in ("t", "score", "df"):
+                assert abs(a.pop(f) - c.pop(f)) < 1e-9
+        assert a == c, (k, a, c)
+
+
+def _same_status(got, ref):
+    g, r = json.loads(got), json.loads(ref)
+    for f in ("snr_db", "need_db"):
+        a, c = g.pop(f), r.pop(f)
+        assert (a is None) == (c is None) and (a is None or abs(a - c) < 1e-6)
+    assert g == r
+
+
+def _rx_both(b, pcm_pieces, tmp_path, passphrase=""):
+    """Feed the same 16-bit pieces to the bridge's Receiver and to the core's; compare the
+    events, the lamps after each piece, and at the end file_info and the parts."""
+    lis = _Listener()
+    ref = b.Receiver(lis)
+    h = core.rx_new()
+    got = []
+    for piece in pcm_pieces:
+        n0 = len(lis.events)
+        ref.feed_pcm16(piece)
+        ev = core.rx_feed(h, piece)
+        got += ev
+        _same_bridge_events(ev, lis.events[n0:])
+        _same_status(core.rx_call(h, "status_json", json.dumps([-20.0])), ref.status_json(-20.0))
+    ref.flush()
+    got += core.rx_flush(h)
+    _same_bridge_events(got, lis.events)
+    assert core.rx_call(h, "receiving") == str(ref.receiving)
+    d1, d2 = tmp_path / "a", tmp_path / "b"
+    for pw in ["", passphrase] if passphrase else [""]:
+        fi_got = json.loads(core.rx_call(h, "file_info", json.dumps([str(d1), pw])))
+        fi_ref = json.loads(ref.file_info(str(d2), pw))
+        if fi_got.get("saved"):
+            assert Path(fi_got.pop("saved")).name == Path(fi_ref.pop("saved")).name
+        assert fi_got == fi_ref
+    assert core.rx_call(h, "file_bytes") == ref.file_bytes()
+    parts = json.loads(core.rx_call(h, "parts"))
+    import base64
+    objs = {int(o): base64.b64decode(v) for o, v in parts["objects"].items()}
+    assert objs.keys() == ref.objects.keys()
+    for o, v in objs.items():          # an analog picture is a PNG: other encoder, same pixels
+        assert v == ref.objects[o] or (v[1:4] == b"PNG" and _png_close(v, ref.objects[o]))
+    assert {int(o): (base64.b64decode(v[0]), v[1]) for o, v in parts["partial"].items()} == ref.partial
+    core.rx_free(h)
+    return got
+
+
+def test_bridge_receive(tmp_path, monkeypatch):
+    """The receive screen: a signed + sealed file, a hybrid picture cut short and then
+    completed by a second transmission (memory), an analog picture; events, lamps,
+    file_info (locked, wrong passphrase, opened, saved) and parts equal."""
+    from imgsound import analog, channel, crypto, filedata, image_codec, pipeline
+    monkeypatch.setattr(crypto, "KDF_OPS", 1)
+    monkeypatch.setattr(crypto, "KDF_MEM_LOG2", 13)
+    b = _keys_both(tmp_path)
+    core.app_call("make_key", json.dumps(["UR0TEST"]))
+    rng = np.random.default_rng(12)
+
+    def pieces(sig, snr=30):
+        x = channel.add_noise(channel.clock_offset(np.concatenate([np.zeros(9000), sig, np.zeros(30000)]), 20),
+                              snr, 48000, rng)
+        pcm = np.round(np.clip(x, -1, 1) * 32767).astype("<i2").tobytes()
+        step = 2 * 4800
+        return [pcm[i:i + step] for i in range(0, len(pcm), step)]
+
+    # a sealed + signed text message
+    b.encode_file(b"meet at the hill, 15:00", "message.txt", True, "air-16qam")
+    b.build("air-16qam", "auto", 32, 0, -1, False, "pw", True, 0.0)
+    ev = _rx_both(b, pieces(b._tx["signal"]), tmp_path / "m", passphrase="pw")
+    assert any(k == "done" and json.loads(j)["ok"] for k, j in ev)
+    # a hybrid picture: the first half heard, then the whole (the memory completes it)
+    img = _analog_picture(320, 240, seed=13)
+    layout, objects = image_codec.encode_layers(img, "hybrid", (320, 240), 40, (2, 2))
+    params = pipeline.ProtocolParams(modem="air-16qam")
+    sig = pipeline.transmit_objects(objects, layout, params=params)
+    p = pieces(sig, snr=25)
+    _rx_both(b, p[: len(p) // 2], tmp_path / "h1")
+    _rx_both(b, p, tmp_path / "h2")
+    # an analog picture
+    sig, _, _ = analog.transmit(img, (320, 240), False, 40, type("P", (), {"modem": "air-scan-analog"})())
+    _rx_both(b, pieces(sig, snr=28), tmp_path / "an")
+
+
+def test_bridge_feed_wav(tmp_path):
+    """Open file: a 44.1 kHz stereo WAV through feed_wav == the bridge's (resampled the same)."""
+    import io
+    from scipy.io import wavfile
+    from imgsound import audio_io
+    b = _bridge()
+    b.encode_file(b"hello from a file " * 20, "hello.txt", False, "narrow-qpsk")
+    b.build("narrow-qpsk", "auto", 32, 0, -1, False, "", False, 0.0)
+    x = audio_io.resample(np.concatenate([np.zeros(4800), b._tx["signal"], np.zeros(4800)]), 48000, 44100)
+    st = np.zeros((len(x), 2))
+    st[:, 1] = x * 0.8
+    buf = io.BytesIO()
+    wavfile.write(buf, 44100, np.round(st * 32767).astype(np.int16))
+    lis = _Listener()
+    ref = b.Receiver(lis)
+    ref.feed_wav(buf.getvalue())
+    h = core.rx_new()
+    got = core.rx_feed_wav(h, buf.getvalue())
+    _same_bridge_events(got, lis.events)
+    assert any(k == "done" and json.loads(j)["ok"] for k, j in got)
+    core.rx_free(h)

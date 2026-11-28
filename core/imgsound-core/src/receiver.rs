@@ -343,7 +343,8 @@ fn receive_band_inner(samples: &[f64], use_erasures: bool, listening: bool, mut 
     if listening {
         for ((s, (h, _)), nv) in syncs.iter().zip(&headers).zip(&newer) {
             events.push(Event::Preamble { start: s.start, score: s.score, freq_offset_hz: s.freq_offset_hz,
-                                          header: h.clone(), newer: newer_version(h.as_ref(), nv) });
+                                          header: h.clone(), newer: newer_version(h.as_ref(), nv),
+                                          fast_header: s.fast_header });
         }
     }
     if good.is_empty() {

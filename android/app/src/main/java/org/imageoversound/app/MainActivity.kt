@@ -33,16 +33,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.chaquo.python.Python
-import com.chaquo.python.android.AndroidPlatform
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.File
 
 /**
- * Image Over Sound for Android: the same protocol as the desktop app (the
- * Python package imgsound, run by Chaquopy), with two screens:
+ * Image Over Sound for Android: the same protocol as the desktop app (the Rust
+ * core, ../core, through Core.kt), with two screens:
  * Transmit (picture, every protocol setting, play / save) and
  * Receive (listen live or open a WAV; the picture builds up as it arrives).
  */
@@ -54,8 +52,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        // Crash report without a cable: any uncaught error (Kotlin, or Python's
-        // traceback inside a PyException) is saved, then shown on the next start
+        // Crash report without a cable: any uncaught error (Kotlin, or the core's
+        // message inside a RuntimeException) is saved, then shown on the next start
         // with a Copy button, so it can be sent from the phone (no adb needed).
         val crashFile = File(filesDir, "crash.txt")
         val previous = Thread.getDefaultUncaughtExceptionHandler()
@@ -67,7 +65,6 @@ class MainActivity : ComponentActivity() {
             previous?.uncaughtException(thread, e)
         }
         val lastCrash = if (crashFile.exists()) crashFile.readText() else null
-        if (!Python.isStarted()) Python.start(AndroidPlatform(this))
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
                 var modems by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
@@ -75,13 +72,13 @@ class MainActivity : ComponentActivity() {
                 var error by remember { mutableStateOf(lastCrash) }
                 var about by remember { mutableStateOf("") }   // versions + native core
                 LaunchedEffect(Unit) {
-                    // The first Python call also loads numpy / scipy / imgsound (a few s).
+                    // The first call loads the native core (libimgsound_jni.so).
                     val keys = File(filesDir, "keys").path   // private: the signing key
                     try {
                         modems = withContext(Dispatchers.Default) {
-                            Py.call("set_home", keys)
-                            about = Py.str("about")
-                            val a = JSONArray(Py.str("modem_choices"))
+                            Core.call("set_home", keys)
+                            about = Core.str("about")
+                            val a = JSONArray(Core.str("modem_choices"))
                             (0 until a.length()).map { a.getJSONArray(it).let { p -> p.getString(0) to p.getString(1) } }
                         }
                     } catch (e: Throwable) {            // shown, not a crash
@@ -124,7 +121,7 @@ class MainActivity : ComponentActivity() {
                             Column(Modifier.align(Alignment.Center),
                                 horizontalAlignment = Alignment.CenterHorizontally) {
                                 CircularProgressIndicator()
-                                Text("Starting Python...", Modifier.padding(top = 12.dp))
+                                Text("Starting...", Modifier.padding(top = 12.dp))
                             }
                         } else if (tab == 0) {
                             TransmitScreen(tx, m)
