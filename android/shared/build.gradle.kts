@@ -37,7 +37,8 @@ kotlin {
             dependencies { implementation(compose.desktop.common) }
         }
         val desktopTest by getting {
-            dependencies { implementation(kotlin("test")) }
+            // Skia's native part for this PC (the app gets it from :desktop)
+            dependencies { implementation(kotlin("test")); implementation(compose.desktop.currentOs) }
         }
     }
 }

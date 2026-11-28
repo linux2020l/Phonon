@@ -1,0 +1,318 @@
+package org.imageoversound.app
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import java.util.Random
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
+
+/**
+ * A picture's pixels: 0xAARRGGBB per pixel, row by row. Both apps do their picture work on
+ * this, in plain Kotlin, so the phone and the PC show and send the same; only decoding and
+ * encoding the file formats is the platform's ([PlatformImages]: Android's codecs, or
+ * Skia on the PC, both libwebp for WebP).
+ */
+class Pixels(val width: Int, val height: Int, val argb: IntArray = IntArray(width * height)) {
+    init { require(argb.size == width * height) }
+
+    operator fun get(x: Int, y: Int) = argb[y * width + x]
+
+    fun crop(l: Int, t: Int, w: Int, h: Int): Pixels {
+        val out = Pixels(w, h)
+        for (y in 0 until h) System.arraycopy(argb, (t + y) * width + l, out.argb, y * w, w)
+        return out
+    }
+
+    /** Copy [src] (rows 0 until [rows]) onto this at ([x], [y]); [alpha] < 1 blends over. */
+    fun paste(src: Pixels, x: Int, y: Int, rows: Int = src.height, alpha: Double = 1.0) {
+        for (r in 0 until minOf(rows, src.height, height - y)) for (c in 0 until minOf(src.width, width - x)) {
+            val s = src.argb[r * src.width + c]
+            val i = (y + r) * width + x + c
+            argb[i] = if (alpha >= 1.0) s or (0xFF shl 24) else blend(argb[i], s, alpha)
+        }
+    }
+
+    companion object {
+        fun filled(w: Int, h: Int, color: Int) = Pixels(w, h, IntArray(w * h) { color })
+
+        fun blend(under: Int, over: Int, a: Double): Int {
+            fun ch(v: Int, s: Int) = (((v shr s) and 255) * (1 - a) + ((over shr s) and 255) * a + 0.5).toInt()
+            return (0xFF shl 24) or (ch(under, 16) shl 16) or (ch(under, 8) shl 8) or ch(under, 0)
+        }
+    }
+}
+
+/** What each platform does with file formats (androidMain: Android codecs; desktopMain: Skia). */
+expect object PlatformImages {
+    /** (width, height) as stored (before EXIF rotation), or null if not a picture. */
+    fun bounds(data: ByteArray): Pair<Int, Int>?
+
+    /** Decoded as stored (no EXIF rotation), subsampled by [sample] (a power of 2) if the
+     *  platform can (saves memory on a phone); null if it cannot decode it. */
+    fun decode(data: ByteArray, sample: Int = 1): Pixels?
+
+    /** EXIF orientation 1..8 (1 = upright or unknown). */
+    fun orientation(data: ByteArray): Int
+
+    fun webp(p: Pixels, quality: Int): ByteArray
+    fun png(p: Pixels): ByteArray
+
+    /** A cut-off file decoded as far as the data goes, rows below empty (alpha 0 / black),
+     *  or null if the platform cannot (the fallback of [Pictures.decodePartial]). */
+    fun decodeTruncated(prefix: ByteArray): Pixels?
+}
+
+/**
+ * The picture work of both apps (formerly the Android app's Pictures.kt and Pillow in the
+ * Python bridge): a photo upright, scaled to the sent size, grey, WebP, and the received
+ * parts composed. The numbers (sent size, tile borders, preview size, object order) come
+ * from the core ("picture_plan"), so both ends agree on them; how a pixel is scaled or
+ * compressed is the sender's business (the format is standard WebP).
+ */
+@OptIn(ExperimentalEncodingApi::class)
+object Pictures {
+    const val LAYOUT_PREVIEW = 2
+    private const val LAYOUT_RAW = 0
+    private const val LAYOUT_FILE = 3
+    private const val GREY = 0xFF808080.toInt()
+    private const val PARTIAL_MARGIN_ROWS = 16     // image_codec.PARTIAL_MARGIN_ROWS
+    private val PARTIAL_STEPS = intArrayOf(4, 16)  // image_codec.PARTIAL_STEPS
+
+    fun decode(data: ByteArray): Pixels? = PlatformImages.decode(data)
+
+    /** The picture upright (what PIL's exif_transpose does) for EXIF orientation [o]. */
+    fun upright(p: Pixels, o: Int): Pixels {
+        if (o <= 1 || o > 8) return p
+        val (w, h) = p.width to p.height
+        val turned = o >= 5
+        val out = Pixels(if (turned) h else w, if (turned) w else h)
+        for (y in 0 until h) for (x in 0 until w) {
+            // where the stored pixel (x, y) goes in the upright picture
+            val (nx, ny) = when (o) {
+                2 -> (w - 1 - x) to y
+                3 -> (w - 1 - x) to (h - 1 - y)
+                4 -> x to (h - 1 - y)
+                5 -> y to x
+                6 -> (h - 1 - y) to x
+                7 -> (h - 1 - y) to (w - 1 - x)
+                else -> y to (w - 1 - x)          // 8
+            }
+            out.argb[ny * out.width + nx] = p.argb[y * w + x]
+        }
+        return out
+    }
+
+    /** Shrink to exactly w x h: halving (each a 2x2 average, no aliasing) while the picture
+     *  is at least twice as large, then one bilinear step. */
+    fun scale(src: Pixels, w: Int, h: Int): Pixels {
+        var b = src
+        while (b.width >= 2 * w && b.height >= 2 * h) b = half(b)
+        return if (b.width == w && b.height == h) b else bilinear(b, w, h)
+    }
+
+    private fun half(p: Pixels): Pixels {
+        val out = Pixels(p.width / 2, p.height / 2)
+        for (y in 0 until out.height) for (x in 0 until out.width) {
+            val a = p[2 * x, 2 * y]; val b = p[2 * x + 1, 2 * y]; val c = p[2 * x, 2 * y + 1]; val d = p[2 * x + 1, 2 * y + 1]
+            fun ch(s: Int) = ((((a shr s) and 255) + ((b shr s) and 255) + ((c shr s) and 255) + ((d shr s) and 255) + 2) / 4)
+            out.argb[y * out.width + x] = (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+        }
+        return out
+    }
+
+    private fun bilinear(p: Pixels, w: Int, h: Int): Pixels {
+        val out = Pixels(w, h)
+        val sx = p.width.toDouble() / w; val sy = p.height.toDouble() / h
+        for (y in 0 until h) {
+            val fy = ((y + 0.5) * sy - 0.5).coerceIn(0.0, p.height - 1.0)
+            val y0 = fy.toInt(); val y1 = minOf(y0 + 1, p.height - 1); val ty = fy - y0
+            for (x in 0 until w) {
+                val fx = ((x + 0.5) * sx - 0.5).coerceIn(0.0, p.width - 1.0)
+                val x0 = fx.toInt(); val x1 = minOf(x0 + 1, p.width - 1); val tx = fx - x0
+                val a = p[x0, y0]; val b = p[x1, y0]; val c = p[x0, y1]; val d = p[x1, y1]
+                fun ch(s: Int): Int {
+                    val top = ((a shr s) and 255) * (1 - tx) + ((b shr s) and 255) * tx
+                    val bot = ((c shr s) and 255) * (1 - tx) + ((d shr s) and 255) * tx
+                    return (top * (1 - ty) + bot * ty + 0.5).toInt().coerceIn(0, 255)
+                }
+                out.argb[y * w + x] = (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+            }
+        }
+        return out
+    }
+
+    /** Luma only, ITU-R 601 weights (Pillow's convert("L")). */
+    fun grey(p: Pixels): Pixels = Pixels(p.width, p.height, IntArray(p.argb.size) { i ->
+        val c = p.argb[i]
+        val l = ((((c shr 16) and 255) * 299 + ((c shr 8) and 255) * 587 + (c and 255) * 114 + 500) / 1000)
+        (0xFF shl 24) or (l shl 16) or (l shl 8) or l
+    })
+
+    fun rgbBytes(p: Pixels): ByteArray {
+        val out = ByteArray(p.argb.size * 3)
+        p.argb.forEachIndexed { i, c -> out[3 * i] = (c shr 16).toByte(); out[3 * i + 1] = (c shr 8).toByte(); out[3 * i + 2] = c.toByte() }
+        return out
+    }
+
+    /** A photo upright, decoded subsampled by a power of 2 while still at least twice w x h. */
+    private fun load(bytes: ByteArray, o: Int, origW: Int, origH: Int, w: Int, h: Int): Pixels {
+        var sample = 1
+        while (origW / (2 * sample) >= 2 * w && origH / (2 * sample) >= 2 * h) sample *= 2
+        val p = PlatformImages.decode(bytes, sample) ?: throw IllegalArgumentException("cannot decode this image")
+        return upright(p, o)
+    }
+
+    /**
+     * Encode the picture to send (kept by the core for "build") and describe it: JSON
+     * {"orig", "sent", "bytes", "parts", "preview" (base64 PNG: what a receiver sees)},
+     * analog: with "size_text" (android_bridge.encode_picture).
+     */
+    fun encodePicture(bytes: ByteArray, mode: String, cols: Int, rows: Int, maxW: Int, maxH: Int,
+                      quality: Int, grey: Boolean, modem: String): String {
+        val (bw, bh) = PlatformImages.bounds(bytes) ?: throw IllegalArgumentException("cannot decode this image")
+        val o = PlatformImages.orientation(bytes)
+        val (ow, oh) = if (o in 5..8) bh to bw else bw to bh
+        val analog = modem.endsWith("-analog")
+        val plan = Json.parseToJsonElement(Core.str("picture_plan", ow, oh, if (analog) "whole" else mode, cols, rows, maxW, maxH)).jsonObject
+        val sent = plan["sent"]!!.jsonArray
+        val (w, h) = sent[0].jsonPrimitive.int to sent[1].jsonPrimitive.int
+        val scaled = scale(load(bytes, o, ow, oh, w, h), w, h)
+        val origJson = buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive(ow)); add(kotlinx.serialization.json.JsonPrimitive(oh)) }
+        if (analog) {
+            val info = Json.parseToJsonElement(Core.strWith("set_analog", arrayOf(rgbBytes(scaled)), w, h, grey, quality)).jsonObject
+            return JsonObject(info + ("orig" to origJson)).toString()
+        }
+        val pic = if (grey) grey(scaled) else scaled
+        val layout = plan["layout"]!!.jsonObject
+        val boxes = layout["boxes"]!!.jsonArray
+        val tiles = boxes.map { bx ->
+            val b = bx.jsonArray.map { it.jsonPrimitive.int }
+            PlatformImages.webp(pic.crop(b[0], b[1], b[2] - b[0], b[3] - b[1]), quality)
+        }
+        val objects = if (layout.int("mode") == LAYOUT_PREVIEW) {
+            val ps = layout["preview"]!!.jsonArray
+            listOf(PlatformImages.webp(scale(pic, ps[0].jsonPrimitive.int, ps[1].jsonPrimitive.int), plan.int("preview_quality"))) + tiles
+        } else tiles
+        val whole = if (mode == "whole") objects[0] else PlatformImages.webp(pic, quality)
+        val info = Json.parseToJsonElement(Core.strWith("set_picture", (objects + whole).toTypedArray(),
+            layout.int("mode"), w, h, layout.int("cols"), layout.int("rows"))).jsonObject
+        val composed = compose(layout, objects.withIndex().associate { it.index to it.value }, emptyMap())
+        return buildJsonObject {
+            put("orig", origJson); put("sent", sent)
+            put("bytes", info.int("bytes")); put("parts", info["parts"]!!)
+            put("preview", composed?.let { Base64.encode(PlatformImages.png(it)) } ?: "")
+        }.toString()
+    }
+
+    /** The receiver's "parts" JSON (layout, objects, partly received parts) -> picture. */
+    fun composeParts(partsJson: String): Pixels? {
+        val parts = Json.parseToJsonElement(partsJson).jsonObject
+        val layout = parts["layout"] as? JsonObject ?: return null
+        val objects = parts["objects"]!!.jsonObject.entries.associate { (k, v) -> k.toInt() to Base64.decode(v.jsonPrimitive.content) }
+        val partial = parts["partial"]!!.jsonObject.entries.associate { (k, v) ->
+            val p = v.jsonArray
+            k.toInt() to (Base64.decode(p[0].jsonPrimitive.content) to p[1].jsonPrimitive.int)
+        }
+        if (objects.isEmpty() && partial.isEmpty()) return null
+        return compose(layout, objects, partial)
+    }
+
+    /**
+     * The best picture from the parts that arrived (image_codec.compose): background the
+     * preview scaled up (hybrid) or mid grey; on top every tile that decodes; a part that
+     * arrived only partly shows its exact top rows (below them the preview, or the decoder's
+     * guess dimmed toward grey). null = nothing to show.
+     */
+    fun compose(layout: JsonObject, objects: Map<Int, ByteArray>, partial: Map<Int, Pair<ByteArray, Int>>): Pixels? {
+        val mode = layout.int("mode")
+        if (mode == LAYOUT_RAW || mode == LAYOUT_FILE) return null
+        val (w, h) = layout.int("width") to layout.int("height")
+        if (w <= 0 || h <= 0) return null
+        val canvas = Pixels.filled(w, h, GREY)
+        var hasPreview = false
+        if (mode == LAYOUT_PREVIEW) objects[0]?.let(::decode)?.let {
+            canvas.paste(bilinear(it, w, h), 0, 0)
+            hasPreview = true
+        }
+        val first = layout.int("first_tile")
+        var covered = 0L
+        layout["boxes"]!!.jsonArray.forEachIndexed { t, bx ->
+            val (l, top, r, b) = bx.jsonArray.map { it.jsonPrimitive.int }
+            val obj = first + t
+            val tile = objects[obj]?.let(::decode)
+            if (tile != null) {
+                canvas.paste(tile, l, top)
+                covered += (r - l).toLong() * (b - top)
+                return@forEachIndexed
+            }
+            val p = partial[obj] ?: return@forEachIndexed
+            val (img, rows) = decodePartial(p.first, p.second) ?: return@forEachIndexed
+            if (!hasPreview && rows < img.height) canvas.paste(img, l, top, alpha = 0.4)   // the guess, 40 % over grey
+            canvas.paste(img, l, top, rows)
+            covered += (r - l).toLong() * rows
+        }
+        return if (covered == 0L && !hasPreview) null else canvas
+    }
+
+    /**
+     * A part from the first bytes of its WebP only (a transmission cut off), as
+     * image_codec.decode_partial: the missing end is filled with zeros up to the file's
+     * length (in every packet), so the decoder draws the WHOLE frame. VP8 keeps the
+     * prediction modes of every macroblock in its first partition, at the start of the file,
+     * so the rows below the received data are the decoder's prediction: a rough picture of
+     * the scene, not noise. Which rows are exact: decode again with other fillers (a random
+     * byte every 4th, then 16th byte); from the first row that differs on, the filler
+     * decides; minus one macroblock row of margin. Returns (picture, exact rows), or null.
+     */
+    fun decodePartial(prefix: ByteArray, total: Int): Pair<Pixels, Int>? {
+        if (prefix.isEmpty() || prefix.size >= total) return null
+        val missing = total - prefix.size
+        val base = decode(prefix + ByteArray(missing)) ?: return truncated(prefix)
+        val rnd = Random(0x1A5)
+        val others = mutableListOf<Pixels>()
+        for (step in PARTIAL_STEPS) {
+            for (attempt in 0 until 4) {
+                if (others.size == 2) break
+                val tail = ByteArray(missing)
+                for (i in 0 until missing step step) tail[i] = (1 + rnd.nextInt(255)).toByte()
+                val b = decode(prefix + tail) ?: continue
+                if (b.width == base.width && b.height == base.height) others.add(b)
+            }
+        }
+        if (others.isEmpty()) return truncated(prefix)
+        val (w, h) = base.width to base.height
+        var rows = h
+        for (b in others) {
+            for (y in 0 until rows) {
+                var same = true
+                for (x in 0 until w) if (base.argb[y * w + x] != b.argb[y * w + x]) { same = false; break }
+                if (!same) { rows = y; break }
+            }
+        }
+        if (rows < h) rows = maxOf(0, rows - PARTIAL_MARGIN_ROWS)
+        return if (rows > 0) base to rows else null
+    }
+
+    /** Fallback: the platform's own decode of the cut-off file; exact rows end where the
+     *  empty run at the bottom begins (transparent, or black on some phones). */
+    private fun truncated(prefix: ByteArray): Pair<Pixels, Int>? {
+        val p = PlatformImages.decodeTruncated(prefix) ?: return null
+        var rows = 0
+        for (y in p.height - 1 downTo 0) {
+            if ((0 until p.width).any { x -> val c = p[x, y]; (c ushr 24) != 0 && (c and 0xFFFFFF) != 0 }) { rows = y + 1; break }
+        }
+        if (rows == 0) return null
+        val out = Pixels.filled(p.width, p.height, GREY)
+        out.paste(p, 0, 0, rows)
+        return out to rows
+    }
+
+    private fun JsonObject.int(key: String) = this[key]!!.jsonPrimitive.int
+}
