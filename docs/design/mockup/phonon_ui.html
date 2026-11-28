@@ -1,0 +1,741 @@
+<title>Phonon UI</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<style>
+/* Layout: an instrument panel. Phone = one column with a bottom bar; desktop = rail + three
+   panes (controls | live view | log). The live views (waterfall, picture) sit on a phosphor
+   "scope" surface that stays dark in both themes, like the icon. */
+:root {
+  --bg: #070d0a;  --surface: #0d1712;  --raised: #13211a;  --line: #213629;
+  --fg: #dcefe3;  --muted: #87a594;  --faint: #4a6455;
+  --accent: #5aff8c;  --on-accent: #03140a;  --accent-soft: rgba(90,255,140,.12);
+  --ok: #4be38a;  --warn: #ffc24a;  --bad: #ff5f57;  --air: #ff9d3d;
+  --scope: #020805;  --scope-line: #143322;  --scope-fg: #9fe8b8;
+  --sans: "IBM Plex Sans", "Segoe UI", Roboto, system-ui, sans-serif;
+  --mono: "IBM Plex Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --r-s: 8px; --r-m: 14px; --r-l: 22px;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) {
+  --bg: #e9efea; --surface: #ffffff; --raised: #f3f7f4; --line: #cbd9cf;
+  --fg: #0b1d13; --muted: #4d6a5a; --faint: #9db3a5;
+  --accent: #0b8a43; --on-accent: #ffffff; --accent-soft: rgba(11,138,67,.10);
+  --ok: #11853f; --warn: #a96800; --bad: #c42f29; --air: #c45c00; color-scheme: light } }
+:root[data-theme="light"] {
+  --bg: #e9efea; --surface: #ffffff; --raised: #f3f7f4; --line: #cbd9cf;
+  --fg: #0b1d13; --muted: #4d6a5a; --faint: #9db3a5;
+  --accent: #0b8a43; --on-accent: #ffffff; --accent-soft: rgba(11,138,67,.10);
+  --ok: #11853f; --warn: #a96800; --bad: #c42f29; --air: #c45c00; color-scheme: light }
+/* the mockup's own theme switch wins over the system and the viewer */
+:root[data-mock="light"] {
+  --bg: #e9efea; --surface: #ffffff; --raised: #f3f7f4; --line: #cbd9cf;
+  --fg: #0b1d13; --muted: #4d6a5a; --faint: #9db3a5;
+  --accent: #0b8a43; --on-accent: #ffffff; --accent-soft: rgba(11,138,67,.10);
+  --ok: #11853f; --warn: #a96800; --bad: #c42f29; --air: #c45c00; color-scheme: light }
+:root[data-mock="dark"] {
+  --bg: #070d0a;  --surface: #0d1712;  --raised: #13211a;  --line: #213629;
+  --fg: #dcefe3;  --muted: #87a594;  --faint: #4a6455;
+  --accent: #5aff8c;  --on-accent: #03140a;  --accent-soft: rgba(90,255,140,.12);
+  --ok: #4be38a;  --warn: #ffc24a;  --bad: #ff5f57;  --air: #ff9d3d; color-scheme: dark }
+
+* { box-sizing: border-box }
+body { background: var(--bg); color: var(--fg); font: 15px/1.45 var(--sans);
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 12px 24px }
+button, input, select, textarea { font: inherit; color: inherit }
+.mono, .num { font-family: var(--mono); font-variant-numeric: tabular-nums }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+
+/* ---- mockup controls (not part of the app) ---- */
+.demo { max-width: 1440px; margin: 0 auto 14px; display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center;
+  font-size: 13px; color: var(--muted) }
+.demo b { color: var(--fg); font-weight: 600; letter-spacing: .02em }
+.demo .grp { display: flex; gap: 6px; align-items: center; flex-wrap: wrap }
+.demo .lbl { text-transform: uppercase; letter-spacing: .08em; font-size: 11px }
+.chip { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 4px 11px; cursor: pointer; font-size: 13px }
+.chip[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--fg) }
+.demo .note { flex-basis: 100%; font-size: 12px }
+
+/* ---- the app frame ---- */
+.app { margin: 0 auto; background: var(--bg); display: grid; position: relative }
+.app.framed { border: 1px solid var(--line); border-radius: 30px; overflow: hidden; box-shadow: 0 20px 60px rgba(0,0,0,.35) }
+.app.phone { max-width: 412px; grid-template-rows: auto 1fr auto }
+.app.phone.framed { height: 880px }
+.app.desk { max-width: 1440px; height: 900px; grid-template-columns: 84px 1fr; grid-template-rows: auto 1fr; border-radius: 14px }
+.topbar { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--surface) }
+.app.desk .topbar { grid-column: 1 / -1 }
+.mark { width: 30px; height: 30px; border-radius: 8px; flex: none }
+.brand { font-weight: 700; font-size: 18px; letter-spacing: .01em }
+.ver { font: 11px var(--mono); color: var(--muted); margin-left: 2px }
+.topbar .sp { flex: 1 }
+.pill { display: inline-flex; align-items: center; gap: 6px; font: 600 12px var(--mono); padding: 4px 10px; border-radius: 999px;
+  border: 1px solid var(--line); color: var(--muted); text-transform: uppercase; letter-spacing: .06em }
+.pill.on { color: var(--air); border-color: var(--air) }
+.pill.listen { color: var(--ok); border-color: var(--ok) }
+.pill .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor }
+.pill.on .dot, .pill.listen .dot { animation: blink 1.2s infinite }
+@keyframes blink { 50% { opacity: .25 } }
+
+nav.nav { display: flex; background: var(--surface); border-top: 1px solid var(--line) }
+.app.phone nav.nav { position: sticky; bottom: 0; z-index: 5; padding-bottom: env(safe-area-inset-bottom, 0px) }
+.app.desk nav.nav { flex-direction: column; border-top: 0; border-right: 1px solid var(--line); padding-top: 8px; gap: 4px }
+.nav button { flex: 1; background: none; border: 0; padding: 8px 4px 10px; display: flex; flex-direction: column; align-items: center; gap: 3px;
+  font-size: 12px; color: var(--muted); cursor: pointer; min-height: 60px }
+.app.desk .nav button { flex: none }
+.nav button svg { width: 24px; height: 24px; padding: 3px 14px; box-sizing: content-box; border-radius: 999px }
+.nav button[aria-current="page"] { color: var(--fg); font-weight: 600 }
+.nav button[aria-current="page"] svg { background: var(--accent-soft); color: var(--accent) }
+
+main { min-height: 0; min-width: 0 }
+.app.framed.phone main, .app.desk main { overflow: auto }
+.screen { padding: 14px; display: grid; gap: 12px; align-content: start }
+.app.desk .screen { height: 100%; padding: 0; gap: 0; grid-template-columns: minmax(300px, 350px) minmax(0, 1fr) minmax(270px, 330px) }
+.pane { display: grid; gap: 12px; align-content: start; min-width: 0 }
+.app.desk .pane { padding: 16px; overflow: auto; border-right: 1px solid var(--line) }
+.app.desk .pane:last-child { border-right: 0; background: var(--surface) }
+.app.desk .pane.center { background: var(--bg) }
+
+/* ---- generic building blocks ---- */
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-m); padding: 14px; display: grid; gap: 10px; min-width: 0 }
+.app.desk .pane:last-child .card { background: var(--raised) }
+.h { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .09em; color: var(--muted) }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap }
+.row.between { justify-content: space-between }
+.sub { color: var(--muted); font-size: 13px }
+.big { font-size: 20px; font-weight: 600; line-height: 1.25 }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--raised); border: 1px solid var(--line); border-radius: 12px; padding: 3px; gap: 3px }
+.seg button { border: 0; background: none; border-radius: 9px; padding: 9px 6px; min-height: 42px; cursor: pointer; font-weight: 500; color: var(--muted); display: flex; gap: 6px; align-items: center; justify-content: center }
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--fg); box-shadow: 0 1px 0 var(--line), 0 0 0 1px var(--line) }
+.btn { border: 1px solid var(--line); background: var(--raised); border-radius: 12px; padding: 10px 16px; min-height: 48px; cursor: pointer; font-weight: 600;
+  display: inline-flex; gap: 8px; align-items: center; justify-content: center }
+.btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent) }
+.btn.stop { background: var(--air); color: #1a0b00; border-color: var(--air) }
+.btn.ghost { background: none }
+.btn.wide { width: 100% }
+.btn.xl { min-height: 60px; font-size: 18px; border-radius: 16px }
+.btn svg { width: 20px; height: 20px }
+.actions { display: grid; gap: 8px; grid-template-columns: 1fr 1fr }
+.actions .span { grid-column: 1 / -1 }
+.app.phone .dock { position: sticky; bottom: 0; z-index: 4; padding: 10px 14px; margin: 0 -14px -14px; background: linear-gradient(to bottom, transparent, var(--bg) 22%) }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 13px }
+.kv dt { color: var(--muted) } .kv dd { margin: 0; font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: right }
+.notice { border: 1px solid var(--warn); color: var(--fg); background: color-mix(in srgb, var(--warn) 10%, transparent); border-radius: var(--r-s); padding: 9px 11px; font-size: 13px; display: flex; gap: 8px; align-items: flex-start }
+.notice.bad { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, transparent) }
+.notice svg { flex: none; width: 18px; height: 18px; margin-top: 1px }
+
+details.acc { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-m) }
+details.acc > summary { list-style: none; cursor: pointer; padding: 13px 14px; display: flex; gap: 10px; align-items: center; min-height: 50px }
+details.acc > summary::-webkit-details-marker { display: none }
+details.acc > summary .t { font-weight: 600 }
+details.acc > summary .v { margin-left: auto; color: var(--muted); font: 12px var(--mono); text-align: right; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+details.acc > summary .chev { flex: none; width: 16px; height: 16px; color: var(--muted); transition: transform .15s }
+details.acc[open] > summary .chev { transform: rotate(90deg) }
+details.acc .body { padding: 2px 14px 14px; display: grid; gap: 12px }
+.field { display: grid; gap: 5px; font-size: 13px }
+.field > span { color: var(--muted) }
+.field input[type=text], .field input[type=password], .field select, .field input[type=number], textarea {
+  background: var(--raised); border: 1px solid var(--line); border-radius: 10px; padding: 10px 11px; min-height: 44px; width: 100% }
+textarea { resize: vertical; min-height: 110px; line-height: 1.5 }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
+input[type=range] { width: 100%; accent-color: var(--accent) }
+.switch { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer }
+.switch input { appearance: none; width: 46px; height: 28px; border-radius: 999px; background: var(--line); position: relative; flex: none; cursor: pointer; transition: background .15s }
+.switch input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: var(--fg); transition: left .15s }
+.switch input:checked { background: var(--accent) }
+.switch input:checked::after { left: 21px; background: var(--on-accent) }
+.switch .txt { display: grid } .switch .txt small { color: var(--muted) }
+
+/* presets */
+.presets { display: grid; grid-template-columns: 1fr 1fr; gap: 8px }
+.preset { text-align: left; border: 1px solid var(--line); background: var(--raised); border-radius: 12px; padding: 10px 11px; cursor: pointer; display: grid; gap: 2px; min-height: 64px }
+.preset b { font-weight: 600; font-size: 14px } .preset span { font: 12px var(--mono); color: var(--muted) }
+.preset[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft) }
+.preset .exp { font: 600 10px var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--warn) }
+.modemline { font: 12px/1.5 var(--mono); color: var(--muted) }
+.modemline b { color: var(--fg); font-weight: 500 }
+
+/* scope surfaces */
+.scope { background: var(--scope); border-radius: var(--r-m); border: 1px solid var(--scope-line); position: relative; overflow: hidden; color: var(--scope-fg) }
+.scope canvas { display: block; width: 100%; height: auto }
+.scope .cap { position: absolute; left: 10px; top: 8px; font: 11px var(--mono); color: var(--scope-fg); opacity: .8; letter-spacing: .04em }
+.scope .center-msg { position: absolute; inset: 0; display: grid; place-items: center; font: 13px var(--mono); color: var(--scope-fg); opacity: .75; text-align: center; padding: 20px }
+.axis { display: flex; justify-content: space-between; font: 10px var(--mono); color: var(--scope-fg); opacity: .65; padding: 3px 8px 5px }
+.picture { aspect-ratio: 4 / 3; max-width: 100% }
+.picture canvas { width: 100%; height: 100%; image-rendering: auto }
+.tilegrid { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; pointer-events: none }
+.tilegrid div { border: 1px dashed rgba(159,232,184,.22) }
+.tilegrid div.miss { border-color: rgba(255,194,74,.55); background: repeating-linear-gradient(135deg, transparent 0 9px, rgba(255,194,74,.07) 9px 18px) }
+
+/* status lamps */
+.lamps { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px }
+.lamp { display: grid; justify-items: center; gap: 3px; font-size: 11px; color: var(--muted); text-align: center }
+.lamp svg { width: 22px; height: 22px }
+.lamp.ok { color: var(--fg) } .lamp.ok svg { color: var(--ok) }
+.lamp.warn svg { color: var(--warn) } .lamp.bad svg { color: var(--bad) } .lamp.off svg { color: var(--faint) }
+.lamp .w { font: 10px var(--mono); color: var(--muted) }
+
+/* meters */
+.meter { display: grid; gap: 4px }
+.meter .top { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted) }
+.meter .top b { font: 500 13px var(--mono); color: var(--fg) }
+.bar { position: relative; height: 12px; border-radius: 6px; background: var(--raised); border: 1px solid var(--line); overflow: hidden }
+.bar .fill { position: absolute; inset: 0 auto 0 0; background: var(--ok); transition: width .3s }
+.bar .zone { position: absolute; top: 0; bottom: 0 }
+.bar .mark { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--fg) }
+.scale { display: flex; justify-content: space-between; font: 10px var(--mono); color: var(--faint) }
+.snrline { font: 12px/1.5 var(--mono); color: var(--muted) }
+.snrline b { color: var(--fg); font-weight: 500 }
+
+/* packet map */
+.pmap { display: grid; gap: 8px }
+.pobj { display: grid; grid-template-columns: 76px 1fr; gap: 8px; align-items: start }
+.pobj .nm { font: 11px/1.3 var(--mono); color: var(--muted) }
+.pobj .nm b { display: block; color: var(--fg); font-weight: 500 }
+.pobj.done .nm b::after { content: " ✓"; color: var(--ok) }
+.cells { display: flex; flex-wrap: wrap; gap: 3px }
+.cell { width: 13px; height: 13px; border-radius: 3px; background: var(--line) }
+.cell.got { background: var(--ok) } .cell.now { background: var(--air); box-shadow: 0 0 0 2px color-mix(in srgb, var(--air) 35%, transparent) }
+.cell.lost { background: transparent; border: 1px dashed var(--faint) }
+.cell.k { margin-right: 6px }
+.legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 11px; color: var(--muted) }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px }
+
+/* progress */
+.prog { display: grid; gap: 8px }
+.prog .time { font: 600 34px/1 var(--mono); font-variant-numeric: tabular-nums; letter-spacing: -.01em }
+.prog .time small { font-size: 16px; color: var(--muted); font-weight: 400 }
+.timeline { display: flex; gap: 3px; height: 20px }
+.timeline div { border-radius: 4px; background: var(--line); position: relative; overflow: hidden; display: grid; place-items: center; font: 10px var(--mono); color: var(--muted) }
+.timeline div .f { position: absolute; inset: 0 auto 0 0; background: var(--air); opacity: .9 }
+.timeline div span { position: relative }
+
+/* results */
+.result .big { display: flex; gap: 10px; align-items: center }
+.result .big svg { width: 26px; height: 26px; flex: none }
+.sig { display: grid; grid-template-columns: 26px 1fr; gap: 4px 10px; align-items: start; border-radius: var(--r-s); padding: 10px; border: 1px solid var(--line) }
+.sig svg { width: 24px; height: 24px }
+.sig b { font-weight: 600 } .sig p { margin: 0; font-size: 13px; color: var(--muted) }
+.sig.ok { border-color: var(--ok) } .sig.ok svg { color: var(--ok) }
+.sig.warn { border-color: var(--warn) } .sig.warn svg { color: var(--warn) }
+.sig.bad { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 8%, transparent) } .sig.bad svg { color: var(--bad) }
+.fp { font: 12px var(--mono); letter-spacing: .06em }
+.msg { font-size: 16px; line-height: 1.55; background: var(--raised); border-radius: var(--r-s); padding: 12px; border: 1px solid var(--line) }
+.log { font: 11.5px/1.55 var(--mono); color: var(--muted); display: grid; gap: 6px; overflow-wrap: anywhere }
+.log div b { color: var(--fg); font-weight: 500 }
+.log .new { color: var(--fg) }
+
+.keyrow { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 10px 0; border-top: 1px solid var(--line); align-items: center }
+.keyrow:first-child { border-top: 0 }
+.keyrow b { font-weight: 600 } .keyrow .fp { color: var(--muted) }
+.empty { display: grid; gap: 14px; justify-items: start }
+.hidden-phone { }
+.app.phone .hidden-phone { display: none }
+.app.desk .hidden-desk { display: none }
+@media (max-width: 1100px) { .demo .layout-grp { display: none } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important } }
+</style>
+
+<div class="demo" id="demo"></div>
+<div class="app" id="app">
+  <header class="topbar">
+    <svg class="mark" id="mark" viewBox="0 0 1024 1024" aria-hidden="true"></svg>
+    <span class="brand">Phonon</span>
+    <span class="ver" id="verline">v0.2 · TX-5 · RX-10 · Rust core</span>
+    <span class="sp"></span>
+    <span class="pill" id="statuspill"><span class="dot"></span><span id="statustext">Idle</span></span>
+  </header>
+  <nav class="nav" id="nav" aria-label="Screens"></nav>
+  <main id="main"></main>
+</div>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------- icons (inline SVG)
+const I = {
+  tx: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M3 19c2-2.5 4-2.5 6 0s4 2.5 6 0 4-2.5 6 0"/></svg>',
+  rx: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M3 19c2-2.5 4-2.5 6 0s4 2.5 6 0 4-2.5 6 0"/></svg>',
+  ch: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 20v-5M8 20V9M12 20v-8M16 20V6M20 20v-11"/></svg>',
+  keys: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3M14 9l2 2"/></svg>',
+  chev: '<svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 3l5 5-5 5"/></svg>',
+  play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg>',
+  stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
+  build: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h3l3-7 4 14 3-7h5"/></svg>',
+  repeat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/></svg>',
+  save: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
+  warn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5" stroke-linecap="round"/></svg>',
+  lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+  check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M7 12.5l3.2 3L17 9"/></svg>',
+  part: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><path d="M12 2a10 10 0 0 1 0 20z" fill="currentColor"/></svg>',
+  shieldok: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>',
+  shieldq: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z"/><path d="M9.8 9.5a2.3 2.3 0 1 1 3.2 2.1c-.7.3-1 .8-1 1.5M12 16.5v.3"/></svg>',
+  shieldx: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z"/><path d="M9 9l6 6M15 9l-6 6"/></svg>',
+  shieldw: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z"/><path d="M12 8v5M12 16v.3"/></svg>',
+  file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M6 2h8l5 5v15H6z"/><path d="M14 2v5h5"/></svg>',
+};
+// lamp shapes: never colour alone (ok = filled disc, warn = triangle, bad = cross, off = ring)
+const LAMP = {
+  ok: '<svg viewBox="0 0 22 22"><circle cx="11" cy="11" r="8" fill="currentColor"/><path d="M7 11.3l2.7 2.6L15 8.6" fill="none" stroke="var(--surface)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  warn: '<svg viewBox="0 0 22 22"><path d="M11 2.5l9 16H2z" fill="currentColor"/><path d="M11 8v5M11 15.6v.2" stroke="var(--surface)" stroke-width="2" stroke-linecap="round"/></svg>',
+  bad: '<svg viewBox="0 0 22 22"><rect x="3" y="3" width="16" height="16" rx="3" fill="currentColor"/><path d="M8 8l6 6M14 8l-6 6" stroke="var(--surface)" stroke-width="2" stroke-linecap="round"/></svg>',
+  off: '<svg viewBox="0 0 22 22"><circle cx="11" cy="11" r="7.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
+};
+
+// ---------------------------------------------------------------- the mark (the app icon's geometry)
+function rc(t) { const b = .5, d = 1 - (2*b*t)**2; const s = t === 0 ? 1 : Math.sin(Math.PI*t)/(Math.PI*t);
+  return Math.abs(d) < 1e-9 ? Math.PI/4*Math.sin(Math.PI/(2*b))/(Math.PI/(2*b)) : s*Math.cos(Math.PI*b*t)/d }
+(function drawMark() {
+  const C = 512, u = 190, pts = [];
+  for (let i = 0; i <= 160; i++) { const x = -400 + 800*i/160; const y = rc(x/95)*Math.sqrt(Math.cos(Math.PI*x/800)); pts.push(`${(C+x).toFixed(1)},${(C-300*y).toFixed(1)}`) }
+  const dots = [-1, 1].flatMap(j => [-1, 1].map(i => `<circle cx="${C+i*u}" cy="${C+j*u}" r="72" fill="#5aff8c"/>`)).join("");
+  document.getElementById("mark").innerHTML = `<rect width="1024" height="1024" rx="230" fill="#0b1510"/>${dots}<path d="M${pts.join(" L")}" fill="none" stroke="#5aff8c" stroke-width="66" stroke-linecap="round" stroke-linejoin="round"/>`;
+})();
+
+// ---------------------------------------------------------------- state
+const PRESETS = {
+  radio: { name: "Radio", hint: "robust", modem: "narrow-bpsk", rate: "1.4 kbit/s · ~67 s/4 kB", line: "OFDM BPSK, 88 carriers, 400–2575 Hz: fits a voice radio; the most robust on HF fading", need: 1 },
+  room:  { name: "Room", hint: "speaker → mic", modem: "room-16qam", rate: "10.0 kbit/s · ~9 s/4 kB", line: "OFDM 16QAM for a few metres across a room", need: 9 },
+  close: { name: "Close range", hint: "fastest", modem: "air-16qam", rate: "46.9 kbit/s · ~5 s/4 kB", line: "OFDM 16QAM, 1564 carriers, 300–20000 Hz: phone at the laptop (< 1 m) or an audio cable", need: 9 },
+  ultra: { name: "Ultrasound", hint: "near-silent", modem: "ultra-16qam", rate: "6.4 kbit/s · ~12 s/4 kB", line: "17.4–20.4 kHz, close range; hold the phone still", need: 9, exp: true },
+};
+const MODEMS = ["air-4096qam (140.8 kbit/s)", "air-1024qam (117.3 kbit/s)", "air-256qam (93.8 kbit/s)", "air-64qam (70.4 kbit/s)", "air-16qam (46.9 kbit/s)",
+  "air-qpsk (23.5 kbit/s)", "room-16qam (10.0 kbit/s)", "ultra-16qam (6.4 kbit/s)", "narrow-16qam (5.5 kbit/s)", "narrow-qpsk (2.8 kbit/s)",
+  "narrow-bpsk (1.4 kbit/s)", "fsk4 (0.5 kbit/s)", "air-scan-analog (ANALOG, experimental)"];
+const OBJECTS = [{ name: "preview", n: 6, k: 4 }, { name: "tile 1,1", n: 10, k: 8 }, { name: "tile 2,1", n: 10, k: 8 }, { name: "tile 1,2", n: 10, k: 8 }, { name: "tile 2,2", n: 10, k: 8 }];
+const NPKT = OBJECTS.reduce((a, o) => a + o.n, 0);
+// packets lost on the way in the receive demo (deterministic)
+const LOST = new Set([3, 9, 17, 18, 27, 35, 44]);
+const PARTIAL_CUT = 0.62;   // how far the "partial" demo got before the signal faded
+
+const S = {
+  screen: "rx", layout: innerWidth >= 1100 ? "desk" : "phone", theme: "system",
+  tx: { kind: "picture", state: "idle", preset: "close" },
+  rx: { state: "receiving", sig: "trusted", pass: "", passErr: false, opened: false },
+  t0: performance.now(),
+};
+try { const v = JSON.parse(localStorage.getItem("phonon-mock") || "{}"); if (v.layout && innerWidth >= 1100) S.layout = v.layout; if (v.theme) S.theme = v.theme } catch (e) {}
+function remember() { try { localStorage.setItem("phonon-mock", JSON.stringify({ layout: S.layout, theme: S.theme })) } catch (e) {} }
+
+const TX_STATES = [["idle", "Idle"], ["stale", "Changed"], ["ready", "Built"], ["air", "On air"], ["beacon", "Beacon"], ["sent", "Sent"]];
+const RX_STATES = [["idle", "Idle"], ["listen", "Listening"], ["receiving", "Receiving"], ["complete", "Complete"], ["partial", "Partial"], ["encrypted", "Encrypted"], ["error", "No mic"]];
+const SIGS = [["trusted", "Trusted"], ["unknown", "Unknown key"], ["mismatch", "Other key"], ["invalid", "Invalid"]];
+
+// ---------------------------------------------------------------- mockup controls
+function chipGroup(label, items, cur, act, cls = "") {
+  return `<div class="grp ${cls}"><span class="lbl">${label}</span>${items.map(([k, t]) =>
+    `<button class="chip" data-act="${act}" data-v="${k}" aria-pressed="${k === cur}">${t}</button>`).join("")}</div>`;
+}
+function renderDemo() {
+  let h = `<b>Phonon UI · mockup</b>`;
+  h += chipGroup("Layout", [["phone", "Phone"], ["desk", "Desktop"]], S.layout, "layout", "layout-grp");
+  h += chipGroup("Theme", [["system", "System"], ["dark", "Dark"], ["light", "Light"]], S.theme, "theme");
+  if (S.screen === "tx") h += chipGroup("State", TX_STATES, S.tx.state, "txstate");
+  if (S.screen === "rx") { h += chipGroup("State", RX_STATES, S.rx.state, "rxstate");
+    if (S.rx.state === "complete") h += chipGroup("Signature", SIGS, S.rx.sig, "sig"); }
+  h += `<span class="note">Example data, no radio attached. Numbers come from the real modem table; the picture and log are made up. In "Encrypted" the passphrase is <span class="mono">demo</span>.</span>`;
+  document.getElementById("demo").innerHTML = h;
+}
+
+// ---------------------------------------------------------------- shared pieces
+function acc(id, title, value, body, open = false) {
+  return `<details class="acc" id="acc-${id}" ${open ? "open" : ""}><summary>${I.chev}<span class="t">${title}</span><span class="v">${value}</span></summary><div class="body">${body}</div></details>`;
+}
+function sw(id, title, small, on) {
+  return `<label class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><span class="txt">${title}${small ? `<small>${small}</small>` : ""}</span></label>`;
+}
+function sel(id, label, opts, cur) {
+  return `<label class="field"><span>${label}</span><select id="${id}">${opts.map(o => `<option ${o === cur ? "selected" : ""}>${o}</option>`).join("")}</select></label>`;
+}
+function lampsRow(st) {
+  const names = ["input", "pilot", "preamble", "header", "data", "picture"];
+  return `<div class="lamps" role="list">${names.map((n, i) => `<div class="lamp ${st[i][0]}" role="listitem">${LAMP[st[i][0]]}<span>${n}</span><span class="w">${st[i][1]}</span></div>`).join("")}</div>`;
+}
+function packetMap(id) {
+  return `<div class="card"><div class="row between"><span class="h">Packet map</span><span class="sub mono" id="${id}-sum"></span></div>
+    <div class="pmap" id="${id}"></div>
+    <div class="legend"><span><i style="background:var(--line)"></i>not yet</span><span><i style="background:var(--ok)"></i>${id === "pm-tx" ? "sent" : "received"}</span>
+    ${id === "pm-tx" ? '<span><i style="background:var(--air)"></i>on air now</span>' : '<span><i style="border:1px dashed var(--faint)"></i>lost</span>'}<span>gap after cell K: any K packets decode the part</span></div></div>`;
+}
+function fillPacketMap(id, sentUpTo, mode) {
+  const el = document.getElementById(id); if (!el) return;
+  let g = 0, html = "", got = 0, done = 0;
+  for (const o of OBJECTS) {
+    let cells = "", have = 0;
+    for (let i = 0; i < o.n; i++, g++) {
+      let c = "";
+      if (mode === "tx") { if (g < sentUpTo) c = "got"; else if (g === sentUpTo) c = "now"; }
+      else if (g < sentUpTo) { if (LOST.has(g)) c = "lost"; else { c = "got"; have++; } }
+      if (c === "got") got++;
+      cells += `<span class="cell ${c} ${i === o.k - 1 ? "k" : ""}"></span>`;
+    }
+    const ok = mode === "tx" ? false : have >= o.k; if (ok) done++;
+    html += `<div class="pobj ${ok ? "done" : ""}"><div class="nm"><b>${o.name}</b>K ${o.k} of ${o.n}</div><div class="cells">${cells}</div></div>`;
+  }
+  el.innerHTML = html;
+  const sum = document.getElementById(id + "-sum");
+  if (sum) sum.textContent = mode === "tx" ? `${Math.min(sentUpTo, NPKT)} / ${NPKT} sent` : `${got} received · ${done} / ${OBJECTS.length} parts`;
+}
+
+// ---------------------------------------------------------------- the picture (drawn, stands in for a photo)
+const PIC = document.createElement("canvas"); PIC.width = 320; PIC.height = 240;
+(function paint() {
+  const c = PIC.getContext("2d");
+  let g = c.createLinearGradient(0, 0, 0, 150); g.addColorStop(0, "#26406b"); g.addColorStop(.6, "#c9725a"); g.addColorStop(1, "#f6c27a");
+  c.fillStyle = g; c.fillRect(0, 0, 320, 150);
+  c.fillStyle = "#ffe6a8"; c.beginPath(); c.arc(214, 118, 22, 0, 7); c.fill();
+  c.fillStyle = "#3b3f5c"; c.beginPath(); c.moveTo(0, 150); [[40, 96], [78, 124], [122, 70], [170, 128], [205, 108], [250, 140], [290, 92], [320, 118], [320, 150]].forEach(p => c.lineTo(...p)); c.fill();
+  c.fillStyle = "#232742"; c.beginPath(); c.moveTo(0, 150); [[60, 126], [104, 146], [150, 116], [226, 150]].forEach(p => c.lineTo(...p)); c.fill();
+  g = c.createLinearGradient(0, 150, 0, 240); g.addColorStop(0, "#d8935f"); g.addColorStop(1, "#1d2c45"); c.fillStyle = g; c.fillRect(0, 150, 320, 90);
+  c.fillStyle = "rgba(255,230,168,.55)"; for (let y = 156; y < 214; y += 6) c.fillRect(214 - (y - 150) * .5, y, (y - 150), 2);
+  c.fillStyle = "#11141f"; c.fillRect(0, 214, 320, 26); c.fillRect(56, 150, 4, 64);
+  c.strokeStyle = "#11141f"; c.lineWidth = 2; c.beginPath(); c.moveTo(58, 86); c.lineTo(58, 150); c.moveTo(46, 150); c.lineTo(58, 86); c.lineTo(70, 150); c.stroke();
+  c.fillRect(48, 96, 20, 2); c.fillRect(52, 110, 12, 2);
+})();
+const BLUR = document.createElement("canvas"); BLUR.width = 320; BLUR.height = 240;
+(function () { const t = document.createElement("canvas"); t.width = 40; t.height = 30; t.getContext("2d").drawImage(PIC, 0, 0, 40, 30);
+  const c = BLUR.getContext("2d"); c.imageSmoothingQuality = "high"; c.drawImage(t, 0, 0, 320, 240); })();
+
+// tile progress for the receive demo at time fraction p
+function rxProgress(p) {
+  let g = 0; const out = [];
+  for (const o of OBJECTS) { let have = 0; for (let i = 0; i < o.n; i++, g++) if (g < p * NPKT && !LOST.has(g)) have++; out.push(have / o.k); }
+  return out;   // per object: received / K (>= 1 = decoded)
+}
+function drawPicture(id, prog) {
+  const cv = document.getElementById(id); if (!cv) return;
+  const c = cv.getContext("2d"); c.fillStyle = "#020805"; c.fillRect(0, 0, 320, 240);
+  if (!prog) { c.drawImage(PIC, 0, 0); return; }
+  if (prog[0] >= 1) { c.globalAlpha = .55; c.drawImage(BLUR, 0, 0); c.globalAlpha = 1; }
+  const boxes = [[0, 0], [160, 0], [0, 120], [160, 120]];
+  boxes.forEach(([x, y], i) => {
+    const f = Math.min(prog[i + 1], 1); if (f <= 0) return;
+    const rows = f >= 1 ? 120 : Math.floor(120 * f * .9);
+    c.drawImage(PIC, x, y, 160, rows, x, y, 160, rows);
+  });
+  const grid = document.getElementById(id + "-grid");
+  if (grid) [...grid.children].forEach((d, i) => d.classList.toggle("miss", prog[i + 1] < 1));
+}
+
+// ---------------------------------------------------------------- waterfall
+const WF = { on: false, header: 0 };
+function wfStep() {
+  const cv = document.getElementById("wf"); if (!cv) return;
+  const c = cv.getContext("2d"), W = cv.width, H = cv.height;
+  c.drawImage(cv, 0, 0, W, H - 1, 0, 1, W, H - 1);
+  const row = c.createImageData(W, 1), d = row.data;
+  const t = (performance.now() - S.t0) / 1000;
+  for (let x = 0; x < W; x++) {
+    const f = x / W * 24000;
+    let v = .07 + Math.random() * .07 + (f < 600 ? .12 : 0);
+    if (WF.on) {
+      const inHeader = (t % 9) < .8;
+      if (f > 300 && f < 20000) {
+        v = .5 + Math.random() * .16 - f / 20000 * .22 - (f > 15000 ? (f - 15000) / 5000 * .15 : 0);
+        if (inHeader) v = (Math.floor(f / 420) % 2) ? .85 : .2;
+        if (Math.abs(f - 7000) < 90) v = .05 + Math.random() * .05;   // carrier notch with the Doppler pilot
+      }
+      if (Math.abs(f - 7000) < 25) v = .98;
+    } else if (S.screen === "rx" && S.rx.state === "listen") {
+      v += f > 200 && f < 3200 ? Math.random() * .18 * (Math.sin(t * 3 + f / 300) > .3 ? 1 : 0) : 0;   // someone talking
+    }
+    const [r, g, b] = ramp(Math.max(0, Math.min(1, v)));
+    d[x * 4] = r; d[x * 4 + 1] = g; d[x * 4 + 2] = b; d[x * 4 + 3] = 255;
+  }
+  c.putImageData(row, 0, 0);
+}
+function ramp(v) {   // phosphor: black -> green -> white
+  if (v < .5) { const k = v / .5; return [2 + 20 * k, 8 + 100 * k, 5 + 50 * k]; }
+  const k = (v - .5) / .5; return [22 + 200 * k, 108 + 147 * k, 55 + 180 * k];
+}
+function waterfall() {
+  return `<div class="scope"><span class="cap">SPECTRUM · 0–24 kHz · newest on top</span><canvas id="wf" width="480" height="150"></canvas>
+    <div class="axis"><span>0</span><span>4</span><span>8</span><span>12</span><span>16</span><span>20</span><span>24 kHz</span></div></div>`;
+}
+
+// ---------------------------------------------------------------- TRANSMIT
+function txContent() {
+  const k = S.tx.kind;
+  if (k === "picture") return `<div class="scope picture"><canvas id="txpic" width="320" height="240"></canvas><span class="cap">AS THE RECEIVER WILL SEE IT</span></div>
+    <div class="row between"><span class="sub mono">4032×3024 → 640×480 · WebP q60 · 11.8 kB</span></div>
+    <div class="actions"><button class="btn">${I.plus}Pick picture</button><button class="btn ghost">Test card</button></div>`;
+  if (k === "file") return `<div class="row" style="gap:12px;flex-wrap:nowrap"><span style="width:44px;height:44px;color:var(--accent);flex:none">${I.file}</span>
+      <div style="min-width:0"><div style="font-weight:600;overflow-wrap:anywhere">field-report.pdf</div><div class="sub mono">38.2 kB · on air 39.0 kB</div></div></div>
+    <div class="notice">${I.warn}<span>Large for a sound link: about <b class="mono">48 s</b> on air with air-16qam. Radio (narrow-bpsk) would need about 11 minutes.</span></div>
+    <button class="btn">${I.plus}Pick file</button>`;
+  if (k === "text") return `<label class="field"><span>Message</span><textarea id="txtext">CQ CQ de N0CALL. Bridge on route 7 is open. Next report at 18:00.</textarea></label>
+    <div class="sub mono">66 bytes · 1 packet · ~1 s on air</div>`;
+  return `<div class="row" style="gap:14px"><button class="btn xl primary" style="flex:1">${I.mic}Record</button><button class="btn xl" style="flex:1">${I.play}Play</button></div>
+    <div class="sub mono">0:12 · 9.6 kB (about 0.8 kB per second of speech) · Opus 6 kbit/s</div>`;
+}
+function txPresets() {
+  const p = PRESETS[S.tx.preset];
+  return `<div class="card"><span class="h">Where does the sound go?</span>
+    <div class="presets">${Object.entries(PRESETS).map(([k, v]) => `<button class="preset" data-act="preset" data-v="${k}" aria-pressed="${k === S.tx.preset}">
+      <b>${v.name}</b><span>${v.hint}${v.exp ? ' · <span class="exp">experimental</span>' : ""}</span></button>`).join("")}</div>
+    <div class="modemline"><b>${p.modem}</b> · ${p.rate}<br>${p.line}</div></div>`;
+}
+function txSettings(openFirst) {
+  const p = PRESETS[S.tx.preset];
+  const pic = S.tx.kind === "picture" ? acc("pic", "Picture", "hybrid · 2×2 · 640×480 · q60", `
+      <div class="seg" role="group" aria-label="Mode">${["Whole", "Tiles", "Strips", "Hybrid"].map(m => `<button aria-pressed="${m === "Hybrid"}" data-act="noop">${m}</button>`).join("")}</div>
+      <div class="sub">Hybrid: a small preview goes first, then the full picture in tiles. A receiver that misses a tile still sees the whole scene.</div>
+      <div class="two"><label class="field"><span>Tile columns</span><input type="number" id="tc" value="2" min="1" max="8"></label><label class="field"><span>Tile rows</span><input type="number" id="tr" value="2" min="1" max="8"></label></div>
+      ${sel("size", "Size limit", ["160×120", "320×240", "640×480", "1280×720", "1920×1080"], "640×480")}
+      <label class="field"><span>Quality <b class="mono">60</b> (WebP)</span><input type="range" id="q" min="0" max="100" value="60"></label>
+      ${sw("grey", "Greyscale", "about a third smaller", false)}`, openFirst) : "";
+  return pic + acc("adv", "Modem and error correction", `${p.modem} · auto`, `
+      ${sel("modem", "Modem (fastest first)", MODEMS, MODEMS.find(m => m.startsWith(p.modem + " ")))}
+      <div class="two"><label class="field"><span>Band from, Hz</span><input type="number" id="bf" value="300" step="100"></label><label class="field"><span>to, Hz</span><input type="number" id="bt" value="20000" step="100"></label></div>
+      ${sel("fec", "Error correction", ["auto (LDPC 2/3)", "LDPC 1/2", "LDPC 2/3", "LDPC 3/4", "LDPC 7/8", "Reed-Solomon"], "auto (LDPC 2/3)")}
+      <div class="two"><label class="field"><span>Interleaving depth (0 = auto)</span><input type="number" id="dep" value="0" min="0"></label>
+      <label class="field"><span>Lead-in tone (radio VOX)</span><select id="lead"><option>off</option><option>0.5 s</option><option>1 s</option></select></label></div>
+      <label class="field"><span>Repair packets <b class="mono">auto (20 %)</b></span><input type="range" id="rep" min="0" max="100" value="20"></label>
+      ${sw("fm", "FM pre-emphasis compensation", "for FM radios that boost the highs", false)}`)
+    + acc("sec", "Security", "signed as N0CALL", `
+      ${sw("sign", "Sign as N0CALL", "proves who sent it; allowed on amateur bands", true)}
+      ${sw("enc", "Encrypt with a passphrase", "", false)}
+      <div class="notice bad">${I.warn}<span>Encryption is <b>not allowed on amateur radio bands</b>. Use it only on cable, in a room, or on bands where it is legal.</span></div>`)
+    + acc("out", "Output", "speakers · both · 80 %", `
+      ${sel("dev", "Output device", ["Speakers (Realtek)", "USB audio (radio)", "Headphones"], "Speakers (Realtek)")}
+      <div class="seg" role="group" aria-label="Speaker">${["Both", "Left only", "Right only"].map(m => `<button aria-pressed="${m === "Both"}" data-act="noop">${m}</button>`).join("")}</div>
+      <label class="field"><span>Level <b class="mono">80 %</b></span><input type="range" id="lvl" min="0" max="100" value="80"></label>`);
+}
+function txPlan() {
+  return `<div class="card"><div class="row between"><span class="h">Signal plan</span><span class="sub">${S.tx.state === "idle" ? "not built" : "built 12:04:31"}</span></div>
+    ${S.tx.state === "idle" ? `<div class="sub">Press <b>Build signal</b> to see the airtime and the packets.</div>` : `
+    <dl class="kv"><dt>Airtime</dt><dd>7.4 s</dd><dt>Bit rate</dt><dd>46.9 kbit/s</dd><dt>Segments</dt><dd>1</dd><dt>Blocks</dt><dd>2</dd><dt>Packets</dt><dd>${NPKT} (K ${OBJECTS.reduce((a, o) => a + o.k, 0)} + repair)</dd><dt>Header</dt><dd>air, 0.8 s</dd></dl>`}</div>`;
+}
+function txActions() {
+  const st = S.tx.state;
+  if (st === "idle" || st === "stale") return `<div class="actions"><button class="btn primary xl span" data-act="build">${I.build}Build signal</button></div>`;
+  if (st === "air" || st === "beacon") return `<div class="actions"><button class="btn stop xl span" data-act="stop">${I.stop}Stop</button></div>`;
+  return `<div class="actions"><button class="btn primary xl span" data-act="play">${I.play}${st === "sent" ? "Play again" : "Play"}</button>
+    ${st === "sent" ? `<button class="btn" data-act="more">${I.plus}Send more</button>` : `<button class="btn" data-act="beacon">${I.repeat}Beacon</button>`}<button class="btn">${I.save}Save WAV</button></div>`;
+}
+function txLive() {
+  const st = S.tx.state;
+  if (st !== "air" && st !== "beacon" && st !== "sent") return "";
+  return `<div class="card prog"><div class="row between"><span class="h">${st === "beacon" ? "Beacon · round 3" : st === "sent" ? "Sent" : "On air"}</span><span class="sub mono" id="txpart"></span></div>
+    <div class="time" id="txtime"></div>
+    <div class="timeline" id="txtl"><div style="flex:.8"><div class="f"></div><span>header</span></div><div style="flex:3.3"><div class="f"></div><span>block 0</span></div><div style="flex:3.3"><div class="f"></div><span>block 1</span></div></div>
+  </div>${packetMap("pm-tx")}`;
+}
+function txNotice() {
+  return S.tx.state === "stale" ? `<div class="notice">${I.warn}<span>Settings changed after the build. Press <b>Build signal</b> again; nothing rebuilds by itself.</span></div>` : "";
+}
+function txScreen() {
+  const kinds = [["picture", "Picture"], ["file", "File"], ["text", "Text"], ["voice", "Voice"]];
+  const seg = `<div class="seg" role="group" aria-label="What to send">${kinds.map(([k, t]) => `<button data-act="kind" data-v="${k}" aria-pressed="${k === S.tx.kind}">${t}</button>`).join("")}</div>`;
+  if (S.layout === "phone") return `<div class="screen">${txLive()}${seg}<div class="card">${txContent()}</div>${txPresets()}${txNotice()}${txSettings(false)}${S.tx.state !== "idle" && S.tx.state !== "stale" ? txPlan() : ""}<div class="dock">${txActions()}</div></div>`;
+  return `<div class="screen"><section class="pane">${seg}${S.tx.kind === "picture" ? "" : `<div class="card">${txContent()}</div>`}${txPresets()}${txSettings(true)}</section>
+    <section class="pane center">${S.tx.kind === "picture" ? `<div class="card">${txContent()}</div>` : ""}${txNotice()}${txActions()}${txLive()}</section>
+    <section class="pane">${txPlan()}<div class="card"><span class="h">Log</span><div class="log">
+      <div class="new"><b>12:04:31</b> built: air-16qam, ldpc23, depth 24, 2 blocks, ${NPKT} packets, 7.4 s</div>
+      <div><b>12:04:12</b> picture: 4032×3024 → 640×480, hybrid 2×2, WebP q60, 11.8 kB</div>
+      <div><b>12:03:58</b> key loaded: N0CALL · a3f9 07c2 5be1 d846</div></div></div></section></div>`;
+}
+
+// ---------------------------------------------------------------- RECEIVE
+const RXLAMPS = {
+  idle: [["off", "—"], ["off", "—"], ["off", "—"], ["off", "—"], ["off", "—"], ["off", "—"]],
+  error: [["bad", "no mic"], ["off", "—"], ["off", "—"], ["off", "—"], ["off", "—"], ["off", "—"]],
+  listen: [["ok", "−41 dB"], ["off", "—"], ["off", "—"], ["off", "—"], ["off", "—"], ["off", "—"]],
+  receiving: [["ok", "−18 dB"], ["ok", "lock"], ["ok", "2"], ["ok", "v8"], ["ok", "24/24"], ["warn", "building"]],
+  complete: [["ok", "−18 dB"], ["ok", "lock"], ["ok", "2"], ["ok", "v8"], ["ok", "48/48"], ["ok", "done"]],
+  partial: [["warn", "−34 dB"], ["warn", "lost"], ["ok", "2"], ["ok", "v8"], ["warn", "31/48"], ["warn", "3 of 5"]],
+  encrypted: [["ok", "−18 dB"], ["ok", "lock"], ["ok", "1"], ["ok", "v8"], ["ok", "6/6"], ["warn", "locked"]],
+};
+function rxStatus() {
+  const st = S.rx.state;
+  const lvl = { idle: null, error: null, listen: -41, receiving: -18, complete: -19, partial: -34, encrypted: -18 }[st];
+  const snr = { receiving: 22.5, complete: 22.5, partial: 11.2, encrypted: 23.1 }[st];
+  const need = 9, pos = v => Math.max(0, Math.min(100, v / 40 * 100));
+  const lvlPos = v => Math.max(0, Math.min(100, (v + 60) / 60 * 100));
+  const margin = snr != null ? snr - need : null;
+  return `<div class="card">${lampsRow(RXLAMPS[st])}
+    <div class="meter"><div class="top"><span>Input level</span><b>${lvl == null ? "—" : lvl + " dBFS"}</b></div>
+      <div class="bar"><div class="zone" style="left:0;width:16.7%;background:var(--raised)"></div><div class="zone" style="left:80%;width:15%;background:color-mix(in srgb,var(--warn) 25%,transparent)"></div><div class="zone" style="left:95%;width:5%;background:color-mix(in srgb,var(--bad) 35%,transparent)"></div>
+      <div class="fill" style="width:${lvl == null ? 0 : lvlPos(lvl)}%;background:${lvl != null && lvl < -50 ? "var(--faint)" : "var(--ok)"};opacity:.85"></div></div>
+      <div class="scale"><span>−60 silent</span><span>−12 hot</span><span>−3 clip</span></div></div>
+    <div class="meter"><div class="top"><span>SNR and what the modem needs</span><b>${snr == null ? "—" : snr.toFixed(1) + " dB"}</b></div>
+      <div class="bar">${snr == null ? "" : `<div class="fill" style="width:${pos(Math.min(snr, need))}%;background:var(--faint)"></div>
+        <div class="zone" style="left:${pos(need)}%;width:${pos(snr) - pos(need)}%;background:${margin >= 3 ? "var(--ok)" : "var(--warn)"}"></div>`}
+        <div class="mark" style="left:${pos(need)}%" title="needed"></div></div>
+      <div class="scale"><span>0</span><span>10</span><span>20</span><span>30</span><span>40 dB</span></div>
+      <div class="snrline">${snr == null ? (st === "listen" ? "Listening. No Phonon signal yet." : st === "error" ? "Microphone not available." : "Press Listen to start.") :
+        `<b>SNR ${snr.toFixed(1)} dB</b> (needs ~${need} for air-16qam: margin <b>${margin >= 0 ? "+" : "−"}${Math.abs(margin).toFixed(1)}</b>)${st === "partial" ? "; block 1: 7/24 codewords" : "; block 1: 24/24 codewords"}`}</div></div></div>`;
+}
+function rxPicture() {
+  const st = S.rx.state;
+  const msg = { idle: "Press Listen and put the phone next to the radio's speaker.", listen: "Listening… nothing received yet.", error: "" }[st];
+  if (st === "encrypted" && !S.rx.opened) return `<div class="scope picture" style="display:grid;place-items:center"><div class="center-msg"><div style="display:grid;gap:8px;justify-items:center"><span style="width:40px;height:40px">${I.lock}</span>Encrypted message · received complete</div></div></div>`;
+  if (st === "encrypted") return "";
+  return `<div class="scope picture"><canvas id="rxpic" width="320" height="240"></canvas><div class="tilegrid" id="rxpic-grid"><div></div><div></div><div></div><div></div></div>
+    <span class="cap">${st === "receiving" ? "RECEIVING · hybrid 2×2" : st === "complete" ? "640×480 · 11.8 kB" : st === "partial" ? "PARTIAL · kept for the next transmission" : ""}</span>
+    ${msg != null ? `<div class="center-msg">${msg}</div>` : ""}</div>`;
+}
+function sigCard() {
+  const s = S.rx.sig;
+  if (s === "trusted") return `<div class="sig ok">${I.shieldok}<div><b>Signed by N0CALL · trusted</b><p>The signature is valid and the key is in your list.</p></div></div>`;
+  if (s === "unknown") return `<div class="sig warn">${I.shieldq}<div><b>Signed by N0CALL · key not in your list</b><p>Valid signature from a key you have not trusted yet. Compare the fingerprint with the sender before you trust it.</p>
+    <p class="fp" style="margin-top:6px;color:var(--fg)">a3f9 07c2 5be1 d846</p><div class="row" style="margin-top:8px"><button class="btn">Trust this key</button></div></div></div>`;
+  if (s === "mismatch") return `<div class="sig warn">${I.shieldw}<div><b>N0CALL, but a different key</b><p>You trust another key for this callsign. Someone else may be using the name, or the sender made a new key. Ask them.</p>
+    <p class="fp" style="margin-top:6px">got 77e1 c0a4 9d32 18bf · trusted a3f9 07c2 5be1 d846</p></div></div>`;
+  return `<div class="sig bad">${I.shieldx}<div><b>Signature invalid</b><p>The content was changed after signing, or the signature is forged. Do not rely on who it says it is from.</p></div></div>`;
+}
+function rxResult() {
+  const st = S.rx.state;
+  if (st === "complete") return `<div class="card result"><div class="big" style="color:var(--ok)">${I.check}<span style="color:var(--fg)">Picture complete</span></div>
+    <div class="sub mono">air-16qam · ldpc23 · 2 preambles · 48/48 codewords · offset +0.4 Hz</div>${sigCard()}
+    <div class="actions"><button class="btn primary span">${I.save}Save picture</button></div><div class="sub">Saved: Pictures/Phonon/rx_120439.webp</div></div>`;
+  if (st === "partial") return `<div class="card result"><div class="big" style="color:var(--warn)">${I.part}<span style="color:var(--fg)">3 of 5 parts</span></div>
+    <div class="sub">The signal faded during block 1. What arrived is kept: the next transmission of this picture fills in the rest. Ask the sender for <b>Send more</b>.</div>
+    <div class="sub mono">air-16qam · ldpc23 · 31/48 codewords · tiles 2,1 and 2,2 missing</div><button class="btn">${I.save}Save what arrived</button></div>`;
+  if (st === "encrypted") {
+    if (S.rx.opened) return `<div class="card result"><div class="big" style="color:var(--ok)">${I.check}<span style="color:var(--fg)">Message opened</span></div>
+      <div class="msg">Meet at the north gate at 18:00. Bring the spare battery.</div><div class="sub mono">text · 58 bytes · encrypted · air-16qam</div></div>`;
+    return `<div class="card result"><div class="big">${I.lock}<span>Enter the passphrase</span></div>
+      <div class="sub">The message arrived complete. It opens only with the sender's passphrase.</div>
+      <label class="field"><span>Passphrase</span><input type="password" id="pass" value="${S.rx.pass}" autocomplete="off"></label>
+      ${S.rx.passErr ? `<div class="notice bad">${I.warn}<span>Wrong passphrase. Check it with the sender and try again.</span></div>` : ""}
+      <button class="btn primary" data-act="open">Open</button></div>`;
+  }
+  if (st === "error") return `<div class="card"><div class="notice bad">${I.warn}<span><b>Phonon cannot use the microphone.</b> Allow microphone access in the system settings, then press Listen again. You can still open a recording.</span></div><button class="btn">Open system settings</button></div>`;
+  return "";
+}
+function rxLog() {
+  const st = S.rx.state;
+  if (st === "idle" || st === "listen" || st === "error") return `<div class="card"><span class="h">Preamble log</span><div class="log"><div>No preambles yet.</div></div></div>`;
+  return `<div class="card"><span class="h">Preamble log · newest first</span><div class="log">
+    <div class="new"><b>12:04:39</b> score 0.91 · +0.4 Hz · air-16qam, ldpc23, depth 24, blocks 1–1 of 2, ~2 s left</div>
+    <div><b>12:04:35</b> score 0.94 · +0.4 Hz · air-16qam, ldpc23, depth 24, blocks 0–1 of 2, ~5 s left</div>
+    <div><b>12:03:02</b> score 0.31 · −12.0 Hz · rejected (below threshold)</div></div>
+    <dl class="kv" style="margin-top:4px"><dt>Codewords</dt><dd>${st === "partial" ? "31 / 48" : "48 / 48"}</dd><dt>Clock error</dt><dd>+31 ppm</dd><dt>Echo canceller</dt><dd>off</dd><dt>Recording</dt><dd>live_120431.wav</dd></dl></div>`;
+}
+function rxInput() {
+  return acc("in", "Input", "built-in mic · saving audio", `${sel("idev", "Input device", ["Built-in microphone", "USB audio (radio)", "Headset"], "Built-in microphone")}
+    ${sel("isrc", "Microphone mode", ["Voice recognition (recommended)", "Unprocessed", "Default"], "Voice recognition (recommended)")}
+    ${sw("saveaud", "Save audio", "keeps a recording for analysis on the PC", true)}`);
+}
+function rxButtons() {
+  const on = ["listen", "receiving"].includes(S.rx.state);
+  return `<div class="actions"><button class="btn xl span ${on ? "stop" : "primary"}" data-act="${on ? "rxstop" : "listen"}">${on ? I.stop + "Stop listening" : I.mic + "Listen"}</button>
+    <button class="btn span ghost">Open recording (WAV)</button></div>`;
+}
+function rxScreen() {
+  if (S.layout === "phone") return `<div class="screen">${rxStatus()}${rxPicture()}${rxResult()}${waterfall()}${rxInput()}
+    ${acc("det", "Details", "packets · preambles", packetMap("pm-rx") + rxLog())}<div class="dock">${rxButtons()}</div></div>`;
+  return `<div class="screen"><section class="pane">${rxButtons()}${rxStatus()}${rxInput()}</section>
+    <section class="pane center">${rxPicture()}${waterfall()}</section>
+    <section class="pane">${rxResult()}${packetMap("pm-rx")}${rxLog()}</section></div>`;
+}
+
+// ---------------------------------------------------------------- CHANNEL, KEYS
+function chScreen() {
+  const curve = Array.from({ length: 60 }, (_, i) => { const f = i / 59; const y = 70 - 46 * Math.exp(-((f - .35) ** 2) / .06) - 12 * Math.sin(f * 19) * Math.exp(-f * 2) + (f > .8 ? (f - .8) * 160 : 0); return `${(f * 300).toFixed(1)},${y.toFixed(1)}` }).join(" ");
+  const body = `<div class="card empty"><span class="h">Channel check · coming next</span>
+    <div class="scope" style="width:100%"><svg viewBox="0 0 300 90" style="display:block;width:100%;height:auto"><path d="M0,80H300" stroke="#143322"/><polyline points="${curve}" fill="none" stroke="#5aff8c" stroke-width="2"/></svg><div class="axis"><span>300 Hz</span><span>SNR per frequency</span><span>20 kHz</span></div></div>
+    <div class="big">Which modem will work here?</div>
+    <div class="sub" style="max-width:60ch">Play a test signal on one device and record it on the other. Phonon then shows the SNR at every frequency, the echoes and the clock error, and which modems to try first.</div>
+    <div class="actions" style="width:100%"><button class="btn" disabled>${I.play}Play test signal</button><button class="btn" disabled>Analyze recording</button></div></div>`;
+  return S.layout === "phone" ? `<div class="screen">${body}</div>` : `<div class="screen" style="grid-template-columns:minmax(0,720px);justify-content:center;padding:24px">${body}</div>`;
+}
+function keysScreen() {
+  const own = `<div class="card"><span class="h">My key</span><div class="big mono">N0CALL</div><div class="fp" style="color:var(--muted)">a3f9 07c2 5be1 d846</div>
+    <div class="sub">Others add this to their list to check that messages signed N0CALL come from you. The private key never leaves this device.</div>
+    <div class="actions"><button class="btn primary">Copy my key</button><button class="btn">New key…</button></div></div>`;
+  const trusted = `<div class="card"><div class="row between"><span class="h">Trusted keys</span><button class="btn ghost" style="min-height:40px">${I.plus}Add from text</button></div><div>
+    ${[["BASE-CAMP", "5c21 9e03 a7d4 11f0", "added 2026-11-20"], ["RELAY-2", "e840 6b1f 02c9 7aa3", "added 2026-11-26"], ["FIELD-7", "19d7 c3e2 8f50 64b1", "added today"]].map(([c, f, d]) =>
+      `<div class="keyrow"><div><b class="mono">${c}</b><div class="fp">${f} · ${d}</div></div><button class="btn ghost" style="min-height:40px">Remove</button></div>`).join("")}</div></div>`;
+  const settings = `<div class="card"><span class="h">Settings</span>
+    <div class="field"><span>Theme</span><div class="seg">${[["system", "System"], ["dark", "Dark"], ["light", "Light"]].map(([k, t]) => `<button data-act="theme" data-v="${k}" aria-pressed="${k === S.theme}">${t}</button>`).join("")}</div></div>
+    ${sel("lang", "Language", ["English", "Українська"], "English")}
+    <label class="field"><span>Received files</span><input type="text" id="rxdir" value="Pictures/Phonon"></label>
+    <label class="field"><span>Recordings</span><input type="text" id="recdir" value="Android/data/…/recordings"></label></div>
+    <div class="card"><span class="h">About</span><div class="mono">Phonon v0.2 · TX-5 · RX-10 · Rust core</div><div class="sub">Pictures, files, text and voice as sound. Works without internet.</div></div>`;
+  return S.layout === "phone" ? `<div class="screen">${own}${trusted}${settings}</div>`
+    : `<div class="screen" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding:20px;gap:16px;align-content:start"><div class="pane">${own}${trusted}</div><div class="pane" style="background:none">${settings}</div></div>`;
+}
+
+// ---------------------------------------------------------------- render + loop
+const SCREENS = [["tx", "Transmit", I.tx], ["rx", "Receive", I.rx], ["ch", "Channel", I.ch], ["keys", "Keys", I.keys]];
+function render() {
+  const app = document.getElementById("app");
+  const narrow = innerWidth < 1100; if (narrow) S.layout = "phone";
+  app.className = `app ${S.layout} ${S.layout === "desk" || innerWidth >= 600 ? "framed" : ""}`;
+  document.documentElement.toggleAttribute("data-mock", S.theme !== "system");
+  if (S.theme !== "system") document.documentElement.dataset.mock = S.theme;
+  document.getElementById("nav").innerHTML = SCREENS.map(([k, t, ic]) => `<button data-act="screen" data-v="${k}" ${k === S.screen ? 'aria-current="page"' : ""}>${ic}<span>${t}</span></button>`).join("");
+  const main = document.getElementById("main"), keep = main.scrollTop;
+  const open = [...main.querySelectorAll("details.acc")].map(d => [d.id, d.open]);
+  main.innerHTML = { tx: txScreen, rx: rxScreen, ch: chScreen, keys: keysScreen }[S.screen]();
+  open.forEach(([id, o]) => { const d = document.getElementById(id); if (d) d.open = o; });
+  main.scrollTop = keep;
+  const pill = document.getElementById("statuspill"), on = S.tx.state === "air" || S.tx.state === "beacon", lis = ["listen", "receiving"].includes(S.rx.state);
+  pill.className = "pill " + (on ? "on" : lis ? "listen" : "");
+  document.getElementById("statustext").textContent = on ? "On air" : lis ? "Listening" : "Idle";
+  WF.on = S.screen === "rx" && S.rx.state === "receiving";
+  renderDemo(); frame(true);
+}
+let lastWf = 0;
+function frame(once) {
+  const now = performance.now(), t = (now - S.t0) / 1000;
+  if (S.screen === "tx") {
+    if (document.getElementById("txpic")) drawPicture("txpic", null);
+    const st = S.tx.state;
+    if (st === "air" || st === "beacon" || st === "sent") {
+      const T = 7.4; let p = st === "sent" ? 1 : Math.min(t / T, 1);
+      if (st === "beacon") p = (t % (T + 1.5)) / T;
+      if (st === "air" && p >= 1) { S.tx.state = "sent"; render(); return; }
+      p = Math.min(p, 1);
+      const el = document.getElementById("txtime"); if (el) el.innerHTML = `${(p * T).toFixed(1)}<small> / ${T.toFixed(1)} s</small>`;
+      const sent = Math.floor(p * NPKT);
+      fillPacketMap("pm-tx", st === "sent" ? NPKT : sent, "tx");
+      const part = document.getElementById("txpart"); if (part) { let g = 0, nm = "done"; for (const o of OBJECTS) { if (sent < g + o.n) { nm = o.name; break } g += o.n } part.textContent = st === "sent" ? "all parts" : "now: " + nm; }
+      const tl = document.querySelectorAll("#txtl .f"), sec = p * T, spans = [[0, .8], [.8, 4.1], [4.1, 7.4]];
+      tl.forEach((f, i) => f.style.width = Math.max(0, Math.min(1, (sec - spans[i][0]) / (spans[i][1] - spans[i][0]))) * 100 + "%");
+    }
+  }
+  if (S.screen === "rx") {
+    const st = S.rx.state;
+    let p = { receiving: (t % 10) / 9, complete: 1, partial: PARTIAL_CUT }[st];
+    if (p != null && document.getElementById("rxpic")) drawPicture("rxpic", st === "complete" ? null : rxProgress(Math.min(p, 1)));
+    else if (document.getElementById("rxpic")) { const c = document.getElementById("rxpic").getContext("2d"); c.fillStyle = "#020805"; c.fillRect(0, 0, 320, 240); }
+    if (st === "complete") { const g = document.getElementById("rxpic-grid"); if (g) [...g.children].forEach(d => d.classList.remove("miss")); }
+    fillPacketMap("pm-rx", p == null ? 0 : Math.min(p, 1) * NPKT, "rx");
+    if (now - lastWf > 33 && st !== "idle" && st !== "error") { wfStep(); lastWf = now; }
+    if (once && document.getElementById("wf")) for (let i = 0; i < 150; i++) wfStep();
+  }
+  if (!once) requestAnimationFrame(() => frame(false));
+}
+
+// ---------------------------------------------------------------- events
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-act]"); if (!b) return;
+  const a = b.dataset.act, v = b.dataset.v;
+  if (a === "noop") { [...b.parentElement.children].forEach(x => x.setAttribute("aria-pressed", x === b)); if (S.tx.state === "ready" || S.tx.state === "sent") { S.tx.state = "stale"; render(); } return; }
+  if (a === "layout") S.layout = v;
+  if (a === "theme") S.theme = v;
+  if (a === "screen") S.screen = v;
+  if (a === "txstate") { S.tx.state = v; S.t0 = performance.now(); }
+  if (a === "rxstate") { S.rx.state = v; S.rx.opened = false; S.rx.passErr = false; S.t0 = performance.now(); }
+  if (a === "sig") S.rx.sig = v;
+  if (a === "kind") { S.tx.kind = v; if (S.tx.state === "ready") S.tx.state = "stale"; }
+  if (a === "preset") { S.tx.preset = v; if (S.tx.state === "ready" || S.tx.state === "sent") S.tx.state = "stale"; }
+  if (a === "build") S.tx.state = "ready";
+  if (a === "play" || a === "more") { S.tx.state = "air"; S.t0 = performance.now(); }
+  if (a === "beacon") { S.tx.state = "beacon"; S.t0 = performance.now(); }
+  if (a === "stop") S.tx.state = "ready";
+  if (a === "listen") { S.rx.state = "listen"; S.t0 = performance.now(); setTimeout(() => { if (S.rx.state === "listen" && S.screen === "rx") { S.rx.state = "receiving"; S.t0 = performance.now(); render(); } }, 2500); }
+  if (a === "rxstop") S.rx.state = "idle";
+  if (a === "open") { const pw = document.getElementById("pass").value; S.rx.pass = pw; if (pw.trim().toLowerCase() === "demo") { S.rx.opened = true; S.rx.passErr = false } else S.rx.passErr = true; }
+  remember(); render();
+});
+document.addEventListener("change", e => {
+  if (S.screen === "tx" && e.target.closest("details.acc") && (S.tx.state === "ready" || S.tx.state === "sent")) { S.tx.state = "stale"; render(); }
+});
+addEventListener("resize", () => { clearTimeout(window._rz); window._rz = setTimeout(render, 150); });
+render(); requestAnimationFrame(() => frame(false));
+</script>
