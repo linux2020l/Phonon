@@ -214,6 +214,25 @@ fn header_demodulate<'py>(py: Python<'py>, samples: Vec<f64>, start: usize, freq
     Ok((h.map(|h| PyBytes::new(py, &ic::header::encode(&h).unwrap())), t))
 }
 
+/// doppler.dewarp in Rust: (output, dt, dd, active) after the whole recording.
+#[pyfunction]
+fn dewarp(py: Python<'_>, samples: Vec<f64>, hz: f64, piece: usize) -> (Vec<f64>, bool) {
+    py.detach(|| {
+        if piece == 0 {
+            let d = ic::doppler::dewarp(&samples, hz);
+            return (d, true);
+        }
+        let mut w = ic::doppler::Dewarper::new(hz);
+        let mut out = Vec::new();
+        for c in samples.chunks(piece) {
+            out.extend(w.process(c));
+        }
+        out.extend(w.flush());
+        out.resize(samples.len(), 0.0);
+        (out, w.tracker.active)
+    })
+}
+
 #[pymodule]
 fn imgsound_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fmix32, m)?)?;
@@ -238,5 +257,6 @@ fn imgsound_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(preamble, m)?)?;
     m.add_function(wrap_pyfunction!(find_all_preambles, m)?)?;
     m.add_function(wrap_pyfunction!(header_demodulate, m)?)?;
+    m.add_function(wrap_pyfunction!(dewarp, m)?)?;
     Ok(())
 }

@@ -243,3 +243,17 @@ def test_header_receiver(kind):
             found += 1
             assert ours == header.encode(ref) and abs(t - t2) < 1e-6
     assert found >= 2
+
+
+def test_dewarper():
+    """doppler.Dewarper in Rust, whole and in 100 ms pieces, with a 35 ppm clock: the
+    same output as the reference (the delay track's float rounding: < 1e-9)."""
+    from imgsound import channel, doppler, pipeline
+    tx = pipeline.transmit(_bytes(8000), params=pipeline.ProtocolParams(modem="air-16qam"))
+    x = channel.add_noise(channel.clock_offset(np.concatenate([np.zeros(20000), tx, np.zeros(20000)]), 35),
+                          25, 48000, RNG)
+    ref = doppler.dewarp(x)
+    whole, _ = core.dewarp(x.tolist(), doppler.AIR_PILOT_HZ, 0)
+    pieces, active = core.dewarp(x.tolist(), doppler.AIR_PILOT_HZ, 4800)
+    assert active and np.max(np.abs(np.array(whole) - ref)) < 1e-9
+    assert np.max(np.abs(np.array(pieces) - ref)) < 1e-9

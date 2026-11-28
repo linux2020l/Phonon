@@ -13,6 +13,7 @@
 
 pub mod crc;
 pub mod demap;
+pub mod doppler;
 pub mod fountain;
 pub mod hash;
 pub mod header;
