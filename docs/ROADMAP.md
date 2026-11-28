@@ -235,8 +235,15 @@ before the protocol settles (the Python GUI is handier while it changes).
     transmission ends incomplete, one batch pass, but only over the last KEEP_S = 60 s of
     audio, and it places the next segment from what it heard so far (no look ahead).
     FIRST measure: every live recording through the streaming receiver (as the apps) and the
-    batch pass; list the transmissions batch completes and stream does not, and why. Then
-    choose among:
+    batch pass; list the transmissions batch completes and stream does not, and why.
+    **Measured 2026-11-29** (`experiments/stream_vs_batch.py`, out/regress/stream_vs_batch.*):
+    20 live transmissions in the current header format (66 older ones skipped): stream 7
+    complete, batch 6; batch never completes one stream misses, and never has more packets;
+    keep_all = stream. So the live receiver already does what the offline pass does on these
+    recordings; the "offline pulls out more" impression is not confirmed (small sample: record
+    more live tests in the current format, then measure again). The gain must come from NEW
+    receiver algorithms ("Try harder", the candidates below), not from copying the batch pass.
+    Choose among:
     - keep the whole transmission for the final batch pass (16-bit, not f64: 10 min = 58 MB;
       longer on disk) instead of 60 s;
     - background retries: a failed block is tried again later with the expensive tries

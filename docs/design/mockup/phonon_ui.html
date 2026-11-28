@@ -11,6 +11,7 @@
   --fg: #dcefe3;  --muted: #87a594;  --faint: #4a6455;
   --accent: #5aff8c;  --on-accent: #03140a;  --accent-soft: rgba(90,255,140,.12);
   --ok: #4be38a;  --warn: #ffc24a;  --bad: #ff5f57;  --air: #ff9d3d;
+  --pok: #5aa8ff;  --pmiss: #ffb340;
   --scope: #020805;  --scope-line: #143322;  --scope-fg: #9fe8b8;
   --sans: "IBM Plex Sans", "Segoe UI", Roboto, system-ui, sans-serif;
   --mono: "IBM Plex Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
@@ -21,23 +22,27 @@
   --bg: #e9efea; --surface: #ffffff; --raised: #f3f7f4; --line: #cbd9cf;
   --fg: #0b1d13; --muted: #4d6a5a; --faint: #9db3a5;
   --accent: #0b8a43; --on-accent: #ffffff; --accent-soft: rgba(11,138,67,.10);
-  --ok: #11853f; --warn: #a96800; --bad: #c42f29; --air: #c45c00; color-scheme: light } }
+  --ok: #11853f; --warn: #a96800; --bad: #c42f29; --air: #c45c00;
+  --pok: #1f6fd6; --pmiss: #c27a00; color-scheme: light } }
 :root[data-theme="light"] {
   --bg: #e9efea; --surface: #ffffff; --raised: #f3f7f4; --line: #cbd9cf;
   --fg: #0b1d13; --muted: #4d6a5a; --faint: #9db3a5;
   --accent: #0b8a43; --on-accent: #ffffff; --accent-soft: rgba(11,138,67,.10);
-  --ok: #11853f; --warn: #a96800; --bad: #c42f29; --air: #c45c00; color-scheme: light }
+  --ok: #11853f; --warn: #a96800; --bad: #c42f29; --air: #c45c00;
+  --pok: #1f6fd6; --pmiss: #c27a00; color-scheme: light }
 /* the mockup's own theme switch wins over the system and the viewer */
 :root[data-mock="light"] {
   --bg: #e9efea; --surface: #ffffff; --raised: #f3f7f4; --line: #cbd9cf;
   --fg: #0b1d13; --muted: #4d6a5a; --faint: #9db3a5;
   --accent: #0b8a43; --on-accent: #ffffff; --accent-soft: rgba(11,138,67,.10);
-  --ok: #11853f; --warn: #a96800; --bad: #c42f29; --air: #c45c00; color-scheme: light }
+  --ok: #11853f; --warn: #a96800; --bad: #c42f29; --air: #c45c00;
+  --pok: #1f6fd6; --pmiss: #c27a00; color-scheme: light }
 :root[data-mock="dark"] {
   --bg: #070d0a;  --surface: #0d1712;  --raised: #13211a;  --line: #213629;
   --fg: #dcefe3;  --muted: #87a594;  --faint: #4a6455;
   --accent: #5aff8c;  --on-accent: #03140a;  --accent-soft: rgba(90,255,140,.12);
-  --ok: #4be38a;  --warn: #ffc24a;  --bad: #ff5f57;  --air: #ff9d3d; color-scheme: dark }
+  --ok: #4be38a;  --warn: #ffc24a;  --bad: #ff5f57;  --air: #ff9d3d;
+  --pok: #5aa8ff;  --pmiss: #ffb340; color-scheme: dark }
 
 * { box-sizing: border-box }
 body { background: var(--bg); color: var(--fg); font: 15px/1.45 var(--sans);
@@ -91,7 +96,7 @@ main { min-height: 0; min-width: 0 }
 .app.framed.phone main, .app.desk main { overflow: auto }
 .screen { padding: 14px; display: grid; gap: 12px; align-content: start }
 .app.desk .screen { height: 100%; padding: 0; gap: 0; grid-template-columns: minmax(300px, 350px) minmax(0, 1fr) minmax(270px, 330px) }
-.pane { display: grid; gap: 12px; align-content: start; min-width: 0 }
+.pane { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: start; min-width: 0 }
 .app.desk .pane { padding: 16px; overflow: auto; border-right: 1px solid var(--line) }
 .app.desk .pane:last-child { border-right: 0; background: var(--surface) }
 .app.desk .pane.center { background: var(--bg) }
@@ -168,8 +173,9 @@ input[type=range] { width: 100%; accent-color: var(--accent) }
 .tilegrid div.miss { border-color: rgba(255,194,74,.55); background: repeating-linear-gradient(135deg, transparent 0 9px, rgba(255,194,74,.07) 9px 18px) }
 
 /* status lamps */
-.lamps { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px }
-.lamp { display: grid; justify-items: center; gap: 3px; font-size: 11px; color: var(--muted); text-align: center }
+.lamps { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px }   /* may shrink below the labels' width */
+.lamp { display: grid; justify-items: center; gap: 3px; font-size: 11px; color: var(--muted); text-align: center; min-width: 0 }
+.lamp span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .lamp svg { width: 22px; height: 22px }
 .lamp.ok { color: var(--fg) } .lamp.ok svg { color: var(--ok) }
 .lamp.warn svg { color: var(--warn) } .lamp.bad svg { color: var(--bad) } .lamp.off svg { color: var(--faint) }
@@ -194,10 +200,19 @@ input[type=range] { width: 100%; accent-color: var(--accent) }
 .pobj .nm b { display: block; color: var(--fg); font-weight: 500 }
 .pobj.done .nm b::after { content: " ✓"; color: var(--ok) }
 .cells { display: flex; flex-wrap: wrap; gap: 3px }
-.cell { width: 13px; height: 13px; border-radius: 3px; background: var(--line) }
-.cell.got { background: var(--ok) } .cell.now { background: var(--air); box-shadow: 0 0 0 2px color-mix(in srgb, var(--air) 35%, transparent) }
-.cell.lost { background: transparent; border: 1px dashed var(--faint) }
+.cell { width: 13px; height: 13px; border-radius: 3px; background: transparent; border: 1px solid var(--line) }
+/* the silhouette: every cell the transmission will have, outlined from the first header;
+   the repair part paler. Filled cells get their colour inline (fillPacketMap). */
+.cell.rep { border-style: dashed; opacity: .7 }
+.cell.f { border-color: transparent }
+.cell.now { background: var(--air); border-color: var(--air); box-shadow: 0 0 0 2px color-mix(in srgb, var(--air) 35%, transparent) }
 .cell.k { margin-right: 6px }
+.pmap.big .cells { gap: 2px } .pmap.big .cell { width: 9px; height: 9px; border-radius: 2px }
+.pmap.big .pobj { grid-template-columns: 1fr }
+.fecline { font: 12px/1.5 var(--mono); color: var(--muted) } .fecline b { color: var(--fg); font-weight: 500 }
+.saved { display: grid; gap: 6px } .saved div { display: grid; grid-template-columns: 18px 1fr; gap: 8px; align-items: start; font: 11.5px/1.45 var(--mono); overflow-wrap: anywhere }
+.saved svg { width: 16px; height: 16px; margin-top: 1px }
+.est { font: 12px var(--mono); color: var(--muted) } .est b { color: var(--fg); font-weight: 500 }
 .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 11px; color: var(--muted) }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px }
 
@@ -273,6 +288,8 @@ const I = {
   shieldq: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z"/><path d="M9.8 9.5a2.3 2.3 0 1 1 3.2 2.1c-.7.3-1 .8-1 1.5M12 16.5v.3"/></svg>',
   shieldx: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z"/><path d="M9 9l6 6M15 9l-6 6"/></svg>',
   shieldw: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z"/><path d="M12 8v5M12 16v.3"/></svg>',
+  gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
+  img: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 16l5-5 4 4 3-3 6 6"/><circle cx="16" cy="9" r="1.6"/></svg>',
   file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M6 2h8l5 5v15H6z"/><path d="M14 2v5h5"/></svg>',
 };
 // lamp shapes: never colour alone (ok = filled disc, warn = triangle, bad = cross, off = ring)
@@ -294,12 +311,33 @@ function rc(t) { const b = .5, d = 1 - (2*b*t)**2; const s = t === 0 ? 1 : Math.
 })();
 
 // ---------------------------------------------------------------- state
+// est / clean: the airtime of the current picture (11.8 kB) on that preset, and when a receiver
+// with a clean signal already has it (the K source packets; the repair ones only matter when
+// some are lost). Live in the app: from the encoded size and the modem's rate, before Build.
 const PRESETS = {
-  radio: { name: "Radio", hint: "robust", modem: "narrow-bpsk", rate: "1.4 kbit/s · ~67 s/4 kB", line: "OFDM BPSK, 88 carriers, 400–2575 Hz: fits a voice radio; the most robust on HF fading", need: 1 },
-  room:  { name: "Room", hint: "speaker → mic", modem: "room-16qam", rate: "10.0 kbit/s · ~9 s/4 kB", line: "OFDM 16QAM for a few metres across a room", need: 9 },
-  close: { name: "Close range", hint: "fastest", modem: "air-16qam", rate: "46.9 kbit/s · ~5 s/4 kB", line: "OFDM 16QAM, 1564 carriers, 300–20000 Hz: phone at the laptop (< 1 m) or an audio cable", need: 9 },
-  ultra: { name: "Ultrasound", hint: "near-silent", modem: "ultra-16qam", rate: "6.4 kbit/s · ~12 s/4 kB", line: "17.4–20.4 kHz, close range; hold the phone still", need: 9, exp: true },
+  radio: { name: "Radio", hint: "robust", modem: "narrow-bpsk", rate: "1.4 kbit/s · ~67 s/4 kB", line: "OFDM BPSK, 88 carriers, 400–2575 Hz: fits a voice radio; the most robust on HF fading", need: 1, est: 199, clean: 178 },
+  room:  { name: "Room", hint: "speaker → mic", modem: "room-16qam", rate: "10.0 kbit/s · ~9 s/4 kB", line: "OFDM 16QAM for a few metres across a room", need: 9, est: 29, clean: 25 },
+  close: { name: "Close range", hint: "fastest", modem: "air-16qam", rate: "46.9 kbit/s · ~5 s/4 kB", line: "OFDM 16QAM, 1564 carriers, 300–20000 Hz: phone at the laptop (< 1 m) or an audio cable", need: 9, est: 7.4, clean: 6.3 },
+  ultra: { name: "Ultrasound", hint: "near-silent", modem: "ultra-16qam", rate: "6.4 kbit/s · ~12 s/4 kB", line: "17.4–20.4 kHz, close range; hold the phone still", need: 9, exp: true, est: 38, clean: 33 },
 };
+// m:ss (airtime is shown as a clock, never as "199 s")
+function mss(t) { t = Math.max(0, Math.round(t)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; }
+// video-like size limits (image_codec.SIZE_PRESETS); the test card follows them
+const SIZES = ["144p", "240p", "360p", "480p", "720p", "1080p", "1440p (2K)", "2160p (4K)", "4320p (8K)", "Original"];
+const SIZE_PX = { "144p": "192×144", "240p": "320×240", "360p": "480×360", "480p": "640×480", "720p": "960×720", "1080p": "1440×1080",
+  "1440p (2K)": "1920×1440", "2160p (4K)": "2880×2160", "4320p (8K)": "4032×3024", "Original": "4032×3024" };
+const bigSize = z => SIZES.indexOf(z) > SIZES.indexOf("480p");
+// a big file for the packet map demo: 1464 packets, more than fit as single cells
+const BIG = { name: "field-report.zip", n: 1464, k: 1328, group: 4 };
+function rnd(g) { const x = Math.sin(g * 12.9898 + 4.1) * 43758.5453; return x - Math.floor(x); }
+// how hard the FEC worked for a packet's codeword (0 = clean .. 1 = at its limit): mostly clean
+function effort(g) { const e = rnd(g); return e < .8 ? e * .3 : .24 + (e - .8) * 3.8; }
+const BIG_LOST = g => rnd(g * 7 + 3) < .025 || (g >= 600 && g < 660 && rnd(g) < .55);   // scattered + one fade
+// colours (OKLab mixes: even steps to the eye; blue / amber, safe for colour-blind eyes):
+// received = blue, paler when the FEC barely worked; missing = amber, from soft (one packet of
+// the group) to full (all of it). Not a blue-amber blend: that passes through a muddy grey.
+const gotColor = e => `color-mix(in oklab, var(--pok) ${Math.round(45 + 55 * Math.min(1, e))}%, var(--surface))`;
+const missColor = f => `color-mix(in oklab, var(--pmiss) ${Math.round(50 + 50 * f)}%, var(--surface))`;
 const MODEMS = ["air-4096qam (140.8 kbit/s)", "air-1024qam (117.3 kbit/s)", "air-256qam (93.8 kbit/s)", "air-64qam (70.4 kbit/s)", "air-16qam (46.9 kbit/s)",
   "air-qpsk (23.5 kbit/s)", "room-16qam (10.0 kbit/s)", "ultra-16qam (6.4 kbit/s)", "narrow-16qam (5.5 kbit/s)", "narrow-qpsk (2.8 kbit/s)",
   "narrow-bpsk (1.4 kbit/s)", "fsk4 (0.5 kbit/s)", "air-scan-analog (ANALOG, experimental)"];
@@ -311,8 +349,9 @@ const PARTIAL_CUT = 0.62;   // how far the "partial" demo got before the signal 
 
 const S = {
   screen: "rx", layout: innerWidth >= 1100 ? "desk" : "phone", theme: "system",
-  tx: { kind: "picture", state: "idle", preset: "close" },
-  rx: { state: "receiving", sig: "trusted", pass: "", passErr: false, opened: false, auto: true, listening: true },
+  tx: { kind: "picture", state: "idle", preset: "close", size: "480p" },
+  rx: { state: "receiving", sig: "trusted", pass: "", passErr: false, opened: false, auto: true, listening: true, harder: "" },
+  pm: "picture", lang: "English",
   t0: performance.now(),
 };
 try { const v = JSON.parse(localStorage.getItem("phonon-mock") || "{}"); if (v.layout && innerWidth >= 1100) S.layout = v.layout; if (v.theme) S.theme = v.theme } catch (e) {}
@@ -334,6 +373,8 @@ function renderDemo() {
   if (S.screen === "tx") h += chipGroup("State", TX_STATES, S.tx.state, "txstate");
   if (S.screen === "rx") { h += chipGroup("State", RX_STATES, S.rx.state, "rxstate");
     if (S.rx.state === "complete") h += chipGroup("Signature", SIGS, S.rx.sig, "sig"); }
+  if (S.screen === "rx" || (S.screen === "tx" && ["air", "beacon", "sent"].includes(S.tx.state)))
+    h += chipGroup("Packets", [["picture", "Picture (48)"], ["big", "Big file (1464)"]], S.pm, "pm");
   h += `<span class="note">Example data, no radio attached. Numbers come from the real modem table; the picture and log are made up. In "Encrypted" the passphrase is <span class="mono">demo</span>.</span>`;
   document.getElementById("demo").innerHTML = h;
 }
@@ -353,29 +394,71 @@ function lampsRow(st) {
   return `<div class="lamps" role="list">${names.map((n, i) => `<div class="lamp ${st[i][0]}" role="listitem">${LAMP[st[i][0]]}<span>${n}</span><span class="w">${st[i][1]}</span></div>`).join("")}</div>`;
 }
 function packetMap(id) {
+  const rx = id !== "pm-tx";
+  const sw = (bg, extra = "") => `<i style="background:${bg};${extra}"></i>`;
   return `<div class="card"><div class="row between"><span class="h">Packet map</span><span class="sub mono" id="${id}-sum"></span></div>
-    <div class="pmap" id="${id}"></div>
-    <div class="legend"><span><i style="background:var(--line)"></i>not yet</span><span><i style="background:var(--ok)"></i>${id === "pm-tx" ? "sent" : "received"}</span>
-    ${id === "pm-tx" ? '<span><i style="background:var(--air)"></i>on air now</span>' : '<span><i style="border:1px dashed var(--faint)"></i>lost</span>'}<span>gap after cell K: any K packets decode the part</span></div></div>`;
+    <div class="pmap ${S.pm === "big" ? "big" : ""}" id="${id}"></div>
+    <div class="legend"><span>${sw("transparent", "border:1px solid var(--line)")}to come</span>
+    ${rx ? `<span>${sw(gotColor(0))}${sw(gotColor(1), "margin-left:-2px")}received · paler = FEC barely worked</span>
+      <span>${sw(missColor(.25))}${sw(missColor(1), "margin-left:-2px")}missing · deeper = more of the group</span>`
+      : `<span>${sw(gotColor(.6))}sent</span><span>${sw("var(--air)")}on air now</span>`}
+    <span>${S.pm === "big" ? `1 cell = ${BIG.group} packets · ` : ""}gap after cell K: any K packets decode the part</span></div>
+    ${rx ? `<div class="fecline" id="${id}-fec"></div>` : ""}</div>`;
 }
+// sentUpTo: packets the transmission has got through (tx: sent, rx: reached the receiver's ears)
 function fillPacketMap(id, sentUpTo, mode) {
   const el = document.getElementById(id); if (!el) return;
-  let g = 0, html = "", got = 0, done = 0;
+  if (S.pm === "big") return fillBig(el, id, sentUpTo, mode);
+  let g = 0, html = "", got = 0, done = 0, lost = 0, eff = [];
   for (const o of OBJECTS) {
     let cells = "", have = 0;
     for (let i = 0; i < o.n; i++, g++) {
-      let c = "";
-      if (mode === "tx") { if (g < sentUpTo) c = "got"; else if (g === sentUpTo) c = "now"; }
-      else if (g < sentUpTo) { if (LOST.has(g)) c = "lost"; else { c = "got"; have++; } }
-      if (c === "got") got++;
-      cells += `<span class="cell ${c} ${i === o.k - 1 ? "k" : ""}"></span>`;
+      let cls = i >= o.k ? "rep" : "", st = "";
+      if (mode === "tx") { if (g < sentUpTo) { cls = "f"; st = `background:${gotColor(.6)}` } else if (g === sentUpTo) cls = "now"; }
+      else if (g < sentUpTo) {
+        cls = "f";
+        if (LOST.has(g)) { st = `background:${missColor(1)}`; lost++ } else { st = `background:${gotColor(effort(g))}`; have++; eff.push(effort(g)) }
+      }
+      if (cls === "f" && !LOST.has(g)) got++;
+      cells += `<span class="cell ${cls} ${i === o.k - 1 ? "k" : ""}" style="${st}"></span>`;
     }
     const ok = mode === "tx" ? false : have >= o.k; if (ok) done++;
     html += `<div class="pobj ${ok ? "done" : ""}"><div class="nm"><b>${o.name}</b>K ${o.k} of ${o.n}</div><div class="cells">${cells}</div></div>`;
   }
   el.innerHTML = html;
   const sum = document.getElementById(id + "-sum");
-  if (sum) sum.textContent = mode === "tx" ? `${Math.min(sentUpTo, NPKT)} / ${NPKT} sent` : `${got} received · ${done} / ${OBJECTS.length} parts`;
+  if (sum) sum.textContent = mode === "tx" ? `${Math.min(sentUpTo, NPKT)} / ${NPKT} sent` : `${got} received · ${lost} lost · ${done} / ${OBJECTS.length} parts`;
+  fecLine(id, eff, sentUpTo >= NPKT);
+}
+function fillBig(el, id, sentUpTo, mode) {
+  const G = BIG.group, cells = Math.ceil(BIG.n / G), kCell = Math.ceil(BIG.k / G) - 1;
+  let html = "", got = 0, lost = 0, eff = [];
+  for (let c = 0; c < cells; c++) {
+    const a = c * G, b = Math.min(BIG.n, a + G);
+    let cls = a >= BIG.k ? "rep" : "", st = "";
+    if (mode === "tx") { if (b <= sentUpTo) { cls = "f"; st = `background:${gotColor(.6)}` } else if (a <= sentUpTo) cls = "now"; }
+    else if (a < sentUpTo) {
+      let miss = 0, n = 0, e = 0;
+      for (let g = a; g < Math.min(b, sentUpTo); g++) { n++; if (BIG_LOST(g)) miss++; else { e += effort(g); eff.push(effort(g)); got++ } }
+      lost += miss; cls = "f";
+      st = `background:${miss ? missColor(miss / n) : gotColor(e / Math.max(1, n - miss))}`;
+    }
+    html += `<span class="cell ${cls} ${c === kCell ? "k" : ""}" style="${st}"></span>`;
+  }
+  const have = got >= BIG.k;
+  el.innerHTML = `<div class="pobj ${have ? "done" : ""}"><div class="nm"><b>${BIG.name}</b>K ${BIG.k} of ${BIG.n} · ${cells} cells</div><div class="cells">${html}</div></div>`;
+  const sum = document.getElementById(id + "-sum");
+  if (sum) sum.textContent = mode === "tx" ? `${Math.min(sentUpTo, BIG.n)} / ${BIG.n} sent` : `${got} of ${BIG.k} needed · ${lost} lost`;
+  fecLine(id, eff, sentUpTo >= BIG.n);
+}
+// after a transmission: how hard the FEC worked over all of it, and what that means for the next one
+function fecLine(id, eff, end) {
+  const f = document.getElementById(id + "-fec"); if (!f) return;
+  if (!eff.length) { f.textContent = ""; return; }
+  const easy = eff.filter(e => e < .3).length / eff.length;
+  f.innerHTML = !end ? `FEC so far: ${Math.round(easy * 100)} % of codewords came through nearly clean` :
+    easy > .7 ? `<b>FEC margin large</b>: ${Math.round(easy * 100)} % of codewords nearly clean. LDPC 3/4 with 5 % repair would likely have done (about 12 % faster); say so to the sender.`
+              : `<b>FEC needed</b>: many codewords needed most of the correction. Keep this setting, or go more robust.`;
 }
 
 // ---------------------------------------------------------------- the picture (drawn, stands in for a photo)
@@ -470,8 +553,9 @@ function waterfall() {
 function txContent() {
   const k = S.tx.kind;
   if (k === "picture") return `<div class="scope picture"><canvas id="txpic" width="320" height="240"></canvas><span class="cap">AS THE RECEIVER WILL SEE IT</span></div>
-    <div class="row between"><span class="sub mono">4032×3024 → 640×480 · WebP q60 · 11.8 kB</span></div>
-    <div class="actions"><button class="btn">${I.plus}Pick picture</button><button class="btn ghost">Test card</button></div>`;
+    <div class="row between"><span class="sub mono">4032×3024 → ${SIZE_PX[S.tx.size]} (${S.tx.size}) · WebP q60 · 11.8 kB</span></div>
+    ${estLine()}
+    <div class="actions"><button class="btn">${I.plus}Pick picture</button><button class="btn ghost" title="the 1920×1080 card above 480p, the 640×480 card up to it">Test card · ${bigSize(S.tx.size) ? "1920×1080" : "640×480"}</button></div>`;
   if (k === "file") return `<div class="row" style="gap:12px;flex-wrap:nowrap"><span style="width:44px;height:44px;color:var(--accent);flex:none">${I.file}</span>
       <div style="min-width:0"><div style="font-weight:600;overflow-wrap:anywhere">field-report.pdf</div><div class="sub mono">38.2 kB · on air 39.0 kB</div></div></div>
     <div class="notice">${I.warn}<span>Large for a sound link: about <b class="mono">48 s</b> on air with air-16qam. Radio (narrow-bpsk) would need about 11 minutes.</span></div>
@@ -481,11 +565,16 @@ function txContent() {
   return `<div class="row" style="gap:14px"><button class="btn xl primary" style="flex:1">${I.mic}Record</button><button class="btn xl" style="flex:1">${I.play}Play</button></div>
     <div class="sub mono">0:12 · 9.6 kB (about 0.8 kB per second of speech) · Opus 6 kbit/s</div>`;
 }
+// the airtime BEFORE Build: updated as size, quality, modem or FEC change
+function estLine() {
+  const p = PRESETS[S.tx.preset];
+  return `<div class="est">On air <b>~${mss(p.est)}</b> with ${p.modem} · a clean receiver has it at <b>~${mss(p.clean)}</b>${S.tx.state === "stale" ? " · estimate; Build gives the exact time" : ""}</div>`;
+}
 function txPresets() {
   const p = PRESETS[S.tx.preset];
   return `<div class="card"><span class="h">Where does the sound go?</span>
     <div class="presets">${Object.entries(PRESETS).map(([k, v]) => `<button class="preset" data-act="preset" data-v="${k}" aria-pressed="${k === S.tx.preset}">
-      <b>${v.name}</b><span>${v.hint}${v.exp ? ' · <span class="exp">experimental</span>' : ""}</span></button>`).join("")}</div>
+      <b>${v.name}</b><span>${v.hint} · ~${mss(v.est)}${v.exp ? ' · <span class="exp">experimental</span>' : ""}</span></button>`).join("")}</div>
     <div class="modemline"><b>${p.modem}</b> · ${p.rate}<br>${p.line}</div></div>`;
 }
 function txSettings(openFirst) {
@@ -494,7 +583,7 @@ function txSettings(openFirst) {
       <div class="seg" role="group" aria-label="Mode">${["Whole", "Tiles", "Strips", "Hybrid"].map(m => `<button aria-pressed="${m === "Hybrid"}" data-act="noop">${m}</button>`).join("")}</div>
       <div class="sub">Hybrid: a small preview goes first, then the full picture in tiles. A receiver that misses a tile still sees the whole scene.</div>
       <div class="two"><label class="field"><span>Tile columns</span><input type="number" id="tc" value="2" min="1" max="8"></label><label class="field"><span>Tile rows</span><input type="number" id="tr" value="2" min="1" max="8"></label></div>
-      ${sel("size", "Size limit", ["160×120", "320×240", "640×480", "1280×720", "1920×1080"], "640×480")}
+      ${sel("size", "Size limit", SIZES, S.tx.size)}
       <label class="field"><span>Quality <b class="mono">60</b> (WebP)</span><input type="range" id="q" min="0" max="100" value="60"></label>
       ${sw("grey", "Greyscale", "about a third smaller", false)}`, openFirst) : "";
   return pic + acc("adv", "Modem and error correction", `${p.modem} · auto`, `
@@ -517,7 +606,7 @@ function txSettings(openFirst) {
 function txPlan() {
   return `<div class="card"><div class="row between"><span class="h">Signal plan</span><span class="sub">${S.tx.state === "idle" ? "not built" : "built 12:04:31"}</span></div>
     ${S.tx.state === "idle" ? `<div class="sub">Press <b>Build signal</b> to see the airtime and the packets.</div>` : `
-    <dl class="kv"><dt>Airtime</dt><dd>7.4 s</dd><dt>Bit rate</dt><dd>46.9 kbit/s</dd><dt>Segments</dt><dd>1</dd><dt>Blocks</dt><dd>2</dd><dt>Packets</dt><dd>${NPKT} (K ${OBJECTS.reduce((a, o) => a + o.k, 0)} + repair)</dd><dt>Header</dt><dd>air, 0.8 s</dd></dl>`}</div>`;
+    <dl class="kv"><dt>Airtime</dt><dd>0:07.4</dd><dt>Clean receiver</dt><dd>complete at ~0:06</dd><dt>Bit rate</dt><dd>46.9 kbit/s</dd><dt>Segments</dt><dd>1</dd><dt>Blocks</dt><dd>2</dd><dt>Packets</dt><dd>${NPKT} (K ${OBJECTS.reduce((a, o) => a + o.k, 0)} + repair)</dd><dt>Header</dt><dd>air, 0.8 s</dd></dl>`}</div>`;
 }
 function txActions() {
   const st = S.tx.state;
@@ -577,7 +666,8 @@ function rxStatus() {
         <div class="mark" style="left:${pos(need)}%" title="needed"></div></div>
       <div class="scale"><span>0</span><span>10</span><span>20</span><span>30</span><span>40 dB</span></div>
       <div class="snrline">${snr == null ? (st === "listen" ? "Listening. No Phonon signal yet." : st === "error" ? "Microphone not available." : "Press Listen to start.") :
-        `<b>SNR ${snr.toFixed(1)} dB</b> (needs ~${need} for air-16qam: margin <b>${margin >= 0 ? "+" : "−"}${Math.abs(margin).toFixed(1)}</b>)${st === "partial" ? "; block 1: 7/24 codewords" : "; block 1: 24/24 codewords"}`}</div></div></div>`;
+        `<b>SNR ${snr.toFixed(1)} dB</b> (needs ~${need} for air-16qam: margin <b>${margin >= 0 ? "+" : "−"}${Math.abs(margin).toFixed(1)}</b>)${st === "partial" ? "; block 1: 7/24 codewords" : "; block 1: 24/24 codewords"}`}</div></div>
+    ${st === "receiving" ? `<div class="est"><b>480p · 640×480</b> — packets 31 of 40 needed · complete in <b>~0:03</b> if reception holds</div>` : ""}</div>`;
 }
 function rxPicture() {
   const st = S.rx.state;
@@ -601,12 +691,16 @@ function rxResult() {
   const st = S.rx.state;
   if (st === "complete") return `<div class="card result"><div class="big" style="color:var(--ok)">${I.check}<span style="color:var(--fg)">Picture complete</span></div>
     <div class="sub mono">air-16qam · ldpc23 · 2 preambles · 48/48 codewords · offset +0.4 Hz</div>${sigCard()}
-    <div class="actions"><button class="btn primary span">${I.save}Save picture</button></div><div class="sub">Saved: Pictures/Phonon/rx_120439.webp</div>
+    <div class="actions"><button class="btn primary span">${I.save}Save picture as…</button></div><div class="sub mono">Saved: Phonon/2026-11-29_12-04-39_480p_air-16qam_complete.webp</div>
     <div class="sub">${S.rx.listening ? "Still listening for the next transmission (auto-stop is off)." : "Stopped listening: the transmission ended (end marker at 12:04:41)."}</div></div>`;
   if (st === "partial") return `<div class="card result"><div class="big" style="color:var(--warn)">${I.part}<span style="color:var(--fg)">3 of 5 parts</span></div>
     <div class="sub">The signal faded during block 1. What arrived is kept: the next transmission of this picture fills in the rest. Ask the sender for <b>Send more</b>.</div>
     <div class="sub">Tile 1,2 is cut off: exact above the dashed line, the preview below it. Without a preview, the decoder's guess from the part that arrived fills it (dimmed).</div>
-    <div class="sub mono">air-16qam · ldpc23 · 31/48 codewords · tile 2,2 missing, 1,2 partial</div><button class="btn">${I.save}Save what arrived</button>
+    <div class="sub mono">air-16qam · ldpc23 · 31/48 codewords · tile 2,2 missing, 1,2 partial</div>
+    ${S.rx.harder === "done" ? `<div class="notice" style="border-color:var(--ok);background:color-mix(in srgb,var(--ok) 8%,transparent)">${I.check}<span>Deep pass done: <b>3 more packets</b> found in the saved audio; tile 1,2 is now complete. Tile 2,2 still needs Send more.</span></div>`
+      : `<div class="actions"><button class="btn span" data-act="harder" ${S.rx.harder ? "disabled" : ""}>${S.rx.harder ? "Trying harder… 40 %" : "Try harder"}</button></div>
+    <div class="sub">A slower, deeper pass over the saved audio (about 40 s on this phone); it may pull out packets the live receiver gave up on. Automatic in Settings.</div>`}
+    <button class="btn">${I.save}Save what arrived</button><div class="sub mono">Saved: Phonon/2026-11-29_12-04-39_480p_air-16qam_partial_31of40.webp</div>
     <div class="sub">${S.rx.listening ? "Still listening: the end marker came, but the picture is incomplete, so Phonon waits for Send more." : "Not listening. Press Listen to catch Send more."}</div></div>`;
   if (st === "encrypted") {
     if (S.rx.opened) return `<div class="card result"><div class="big" style="color:var(--ok)">${I.check}<span style="color:var(--fg)">Message opened</span></div>
@@ -630,6 +724,15 @@ function rxLog() {
     <div><b>12:03:02</b> score 0.31 · −12.0 Hz · rejected (below threshold)</div></div>
     <dl class="kv" style="margin-top:4px"><dt>Codewords</dt><dd>${st === "partial" ? "31 / 48" : "48 / 48"}</dd><dt>Clock error</dt><dd>+31 ppm</dd><dt>Echo canceller</dt><dd>off</dd><dt>Recording</dt><dd>live_120431.wav</dd></dl></div>`;
 }
+// everything heard while nobody watched: saved as it completes (auto-save, Settings)
+function rxSaved() {
+  const st = S.rx.state; if (!["listen", "complete", "partial"].includes(st)) return "";
+  return `<div class="card"><div class="row between"><span class="h">Received while you were away</span><span class="sub mono">3 · auto-saved</span></div><div class="saved">
+    <div><span style="color:var(--ok)">${I.img}</span><span>2026-11-29_08-14-05_720p_air-16qam_complete.webp</span></div>
+    <div><span style="color:var(--ok)">${I.file}</span><span>2026-11-29_07-52-41_report.pdf · signed RELAY-2</span></div>
+    <div><span style="color:var(--warn)">${I.img}</span><span>2026-11-29_06-03-10_480p_narrow-bpsk_partial_68of134.webp · kept for Send more</span></div>
+  </div><div class="sub">Log: time, modem, SNR, size, complete or not · Phonon/received.log</div></div>`;
+}
 function listening() { return ["listen", "receiving"].includes(S.rx.state) || (["complete", "partial"].includes(S.rx.state) && S.rx.listening); }
 function rxInput() {
   return acc("in", "Input", `built-in mic · saving audio${S.rx.auto ? " · auto-stop" : ""}`, `${sel("idev", "Input device", ["Built-in microphone", "USB audio (radio)", "Headset"], "Built-in microphone")}
@@ -643,11 +746,11 @@ function rxButtons() {
     <button class="btn span ghost">Open recording (WAV)</button></div>`;
 }
 function rxScreen() {
-  if (S.layout === "phone") return `<div class="screen">${rxStatus()}${rxPicture()}${rxResult()}${waterfall()}${rxInput()}
+  if (S.layout === "phone") return `<div class="screen">${rxStatus()}${rxPicture()}${rxResult()}${rxSaved()}${waterfall()}${rxInput()}
     ${acc("det", "Details", "packets · preambles", packetMap("pm-rx") + rxLog())}<div class="dock">${rxButtons()}</div></div>`;
   return `<div class="screen"><section class="pane">${rxButtons()}${rxStatus()}${rxInput()}</section>
     <section class="pane center">${rxPicture()}${waterfall()}</section>
-    <section class="pane">${rxResult()}${packetMap("pm-rx")}${rxLog()}</section></div>`;
+    <section class="pane">${rxResult()}${packetMap("pm-rx")}${rxSaved()}${rxLog()}</section></div>`;
 }
 
 // ---------------------------------------------------------------- CHANNEL, KEYS
@@ -667,18 +770,51 @@ function keysScreen() {
   const trusted = `<div class="card"><div class="row between"><span class="h">Trusted keys</span><button class="btn ghost" style="min-height:40px">${I.plus}Add from text</button></div><div>
     ${[["BASE-CAMP", "5c21 9e03 a7d4 11f0", "added 2026-11-20"], ["RELAY-2", "e840 6b1f 02c9 7aa3", "added 2026-11-26"], ["FIELD-7", "19d7 c3e2 8f50 64b1", "added today"]].map(([c, f, d]) =>
       `<div class="keyrow"><div><b class="mono">${c}</b><div class="fp">${f} · ${d}</div></div><button class="btn ghost" style="min-height:40px">Remove</button></div>`).join("")}</div></div>`;
-  const settings = `<div class="card"><span class="h">Settings</span>
+  const note = `<div class="card"><span class="h">Signing by default</span>${sw("signdef", "Sign everything I send", "as N0CALL; legal on amateur bands (encryption is not)", true)}
+    <div class="sub">Theme, language and the other defaults are in Settings.</div></div>`;
+  return S.layout === "phone" ? `<div class="screen">${own}${trusted}${note}</div>`
+    : `<div class="screen" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding:20px;gap:16px;align-content:start"><div class="pane">${own}${trusted}</div><div class="pane" style="background:none">${note}</div></div>`;
+}
+
+// ---------------------------------------------------------------- SETTINGS
+// The user's defaults (ROADMAP 19 / 21): what every new transmission starts with, how the
+// receiver behaves when left alone, devices, look and language. Saved on the device.
+function setScreen() {
+  const send = `<div class="card"><span class="h">Sending · defaults</span>
+    <div class="field"><span>What to send</span><div class="seg">${["Picture", "File", "Text", "Voice"].map(m => `<button aria-pressed="${m === "Picture"}" data-act="noop">${m}</button>`).join("")}</div></div>
+    <div class="field"><span>Where the sound goes</span><div class="seg">${Object.values(PRESETS).map(v => `<button aria-pressed="${v.modem === "air-16qam"}" data-act="noop">${v.name}</button>`).join("")}</div></div>
+    <div class="two">${sel("dsize", "Picture size limit", SIZES, "720p")}${sel("dmode", "Picture mode", ["Whole", "Tiles", "Strips", "Hybrid"], "Hybrid")}</div>
+    <label class="field"><span>WebP quality <b class="mono">60</b></span><input type="range" min="0" max="100" value="60"></label>
+    <div class="two">${sel("dfec", "Error correction", ["auto (by modem)", "LDPC 1/2", "LDPC 2/3", "LDPC 3/4", "LDPC 7/8"], "auto (by modem)")}${sel("drep", "Repair packets", ["auto (10 %)", "0 %", "5 %", "20 %", "50 %"], "auto (10 %)")}</div>
+    ${sw("dgrey", "Greyscale pictures", "about a third smaller", false)}</div>`;
+  const recv = `<div class="card"><span class="h">Receiving</span>
+    ${sw("dauto", "Save everything received", "pictures, files and messages as they complete; an unfinished one when its transmission ends", true)}
+    <div class="sub mono" style="overflow-wrap:anywhere">2026-11-29_08-14-05_720p_air-16qam_complete.webp<br>2026-11-29_07-52-41_report.pdf<br>…_480p_narrow-bpsk_partial_68of134.webp</div>
+    ${sw("daway", "Show what arrived while I was away", "a list on the Receive screen + Phonon/received.log", true)}
+    ${sw("dstop", "Stop when the transmission ends", "after its end marker, once complete; an incomplete one keeps listening for Send more", true)}
+    ${sw("dharder", "Try harder automatically", "a deeper pass over the saved audio when a transmission ends incomplete; slower, uses more battery", false)}
+    ${sw("daud", "Save the audio heard", "for analysis on the PC", true)}</div>`;
+  const dev = `<div class="card"><span class="h">Audio</span>
+    ${sel("dout", "Output", ["System default", "Speakers (Realtek)", "USB audio (radio)", "Headphones"], "System default")}
+    ${sel("din", "Input", ["System default", "Built-in microphone", "USB audio (radio)", "Headset"], "System default")}
+    ${sel("dmic", "Microphone mode", ["Voice recognition (recommended)", "Unprocessed", "Default"], "Voice recognition (recommended)")}
+    <label class="field"><span>Output level <b class="mono">80 %</b></span><input type="range" min="0" max="100" value="80"></label></div>`;
+  const look = `<div class="card"><span class="h">Look and language</span>
     <div class="field"><span>Theme</span><div class="seg">${[["system", "System"], ["dark", "Dark"], ["light", "Light"]].map(([k, t]) => `<button data-act="theme" data-v="${k}" aria-pressed="${k === S.theme}">${t}</button>`).join("")}</div></div>
-    ${sel("lang", "Language", ["English", "Українська"], "English")}
-    <label class="field"><span>Received files</span><input type="text" id="rxdir" value="Pictures/Phonon"></label>
-    <label class="field"><span>Recordings</span><input type="text" id="recdir" value="Android/data/…/recordings"></label></div>
-    <div class="card"><span class="h">About</span><div class="mono">Phonon v0.2 · TX-5 · RX-10 · Rust core</div><div class="sub">Pictures, files, text and voice as sound. Works without internet.</div></div>`;
-  return S.layout === "phone" ? `<div class="screen">${own}${trusted}${settings}</div>`
-    : `<div class="screen" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding:20px;gap:16px;align-content:start"><div class="pane">${own}${trusted}</div><div class="pane" style="background:none">${settings}</div></div>`;
+    <div class="field"><span>Language</span><div class="seg">${["English", "Українська"].map(l => `<button data-act="lang" data-v="${l}" aria-pressed="${l === S.lang}">${l}</button>`).join("")}</div></div>
+    <div class="sub">More languages later: each is one translated file.</div></div>`;
+  const where = `<div class="card"><span class="h">Folders</span>
+    <label class="field"><span>Received</span><input type="text" value="Pictures/Phonon"></label>
+    <label class="field"><span>Recordings</span><input type="text" value="Phonon/recordings"></label></div>
+    <div class="card"><span class="h">About</span><div class="mono">Phonon v0.2 · TX-5 · RX-10 · Rust core</div>
+    <div class="sub">Pictures, files, text and voice as sound. Works without internet. Edition: full (Phonon Lite = without the neural parts).</div>
+    <div class="actions"><button class="btn ghost span">Reset all settings</button></div></div>`;
+  return S.layout === "phone" ? `<div class="screen">${send}${recv}${dev}${look}${where}</div>`
+    : `<div class="screen" style="grid-template-columns:repeat(3,minmax(0,1fr));padding:20px;gap:16px;align-content:start"><div class="pane">${send}</div><div class="pane">${recv}${look}</div><div class="pane" style="background:none">${dev}${where}</div></div>`;
 }
 
 // ---------------------------------------------------------------- render + loop
-const SCREENS = [["tx", "Transmit", I.tx], ["rx", "Receive", I.rx], ["ch", "Channel", I.ch], ["keys", "Keys", I.keys]];
+const SCREENS = [["tx", "Transmit", I.tx], ["rx", "Receive", I.rx], ["ch", "Channel", I.ch], ["keys", "Keys", I.keys], ["set", "Settings", I.gear]];
 function render() {
   const app = document.getElementById("app");
   const narrow = innerWidth < 1100; if (narrow) S.layout = "phone";
@@ -688,7 +824,7 @@ function render() {
   document.getElementById("nav").innerHTML = SCREENS.map(([k, t, ic]) => `<button data-act="screen" data-v="${k}" ${k === S.screen ? 'aria-current="page"' : ""}>${ic}<span>${t}</span></button>`).join("");
   const main = document.getElementById("main"), keep = main.scrollTop;
   const open = [...main.querySelectorAll("details.acc")].map(d => [d.id, d.open]);
-  main.innerHTML = { tx: txScreen, rx: rxScreen, ch: chScreen, keys: keysScreen }[S.screen]();
+  main.innerHTML = { tx: txScreen, rx: rxScreen, ch: chScreen, keys: keysScreen, set: setScreen }[S.screen]();
   open.forEach(([id, o]) => { const d = document.getElementById(id); if (d) d.open = o; });
   main.scrollTop = keep;
   const pill = document.getElementById("statuspill"), on = S.tx.state === "air" || S.tx.state === "beacon", lis = listening();
@@ -708,9 +844,9 @@ function frame(once) {
       if (st === "beacon") p = (t % (T + 1.5)) / T;
       if (st === "air" && p >= 1) { S.tx.state = "sent"; render(); return; }
       p = Math.min(p, 1);
-      const el = document.getElementById("txtime"); if (el) el.innerHTML = `${(p * T).toFixed(1)}<small> / ${T.toFixed(1)} s</small>`;
-      const sent = Math.floor(p * NPKT);
-      fillPacketMap("pm-tx", st === "sent" ? NPKT : sent, "tx");
+      const el = document.getElementById("txtime"); if (el) el.innerHTML = `${mss(p * T)}<small> / ${mss(T)} · ${mss(T - p * T)} left</small>`;
+      const N = S.pm === "big" ? BIG.n : NPKT, sent = Math.floor(p * N);
+      fillPacketMap("pm-tx", st === "sent" ? N : sent, "tx");
       const part = document.getElementById("txpart"); if (part) { let g = 0, nm = "done"; for (const o of OBJECTS) { if (sent < g + o.n) { nm = o.name; break } g += o.n } part.textContent = st === "sent" ? "all parts" : "now: " + nm; }
       const tl = document.querySelectorAll("#txtl .f"), sec = p * T, spans = [[0, .8], [.8, 4.1], [4.1, 7.4]];
       tl.forEach((f, i) => f.style.width = Math.max(0, Math.min(1, (sec - spans[i][0]) / (spans[i][1] - spans[i][0]))) * 100 + "%");
@@ -723,7 +859,7 @@ function frame(once) {
     if (p != null && document.getElementById("rxpic")) drawPicture("rxpic", st === "complete" ? null : rxProgress(Math.min(p, 1)));
     else if (document.getElementById("rxpic")) { const c = document.getElementById("rxpic").getContext("2d"); c.fillStyle = "#020805"; c.fillRect(0, 0, 320, 240); }
     if (st === "complete") { const g = document.getElementById("rxpic-grid"); if (g) [...g.children].forEach(d => d.classList.remove("miss")); }
-    fillPacketMap("pm-rx", p == null ? 0 : Math.min(p, 1) * NPKT, "rx");
+    fillPacketMap("pm-rx", p == null ? 0 : Math.min(p, 1) * (S.pm === "big" ? BIG.n : NPKT), "rx");
     if (now - lastWf > 33 && listening()) { wfStep(); lastWf = now; }
     if (once && document.getElementById("wf")) for (let i = 0; i < 150; i++) wfStep();
   }
@@ -739,9 +875,12 @@ document.addEventListener("click", e => {
   if (a === "theme") S.theme = v;
   if (a === "screen") S.screen = v;
   if (a === "txstate") { S.tx.state = v; S.t0 = performance.now(); }
-  if (a === "rxstate") { S.rx.state = v; S.rx.opened = false; S.rx.passErr = false; S.t0 = performance.now();
+  if (a === "rxstate") { S.rx.state = v; S.rx.opened = false; S.rx.passErr = false; S.rx.harder = ""; S.t0 = performance.now();
     S.rx.listening = v === "listen" || v === "receiving" || (v === "partial" && S.rx.auto) || (v === "complete" && !S.rx.auto); }
   if (a === "sig") S.rx.sig = v;
+  if (a === "pm") S.pm = v;
+  if (a === "lang") S.lang = v;
+  if (a === "harder") { S.rx.harder = "run"; setTimeout(() => { if (S.rx.harder === "run") { S.rx.harder = "done"; render(); } }, 2500); }
   if (a === "kind") { S.tx.kind = v; if (S.tx.state === "ready") S.tx.state = "stale"; }
   if (a === "preset") { S.tx.preset = v; if (S.tx.state === "ready" || S.tx.state === "sent") S.tx.state = "stale"; }
   if (a === "build") S.tx.state = "ready";
@@ -755,6 +894,7 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("change", e => {
   if (e.target.id === "autostop") { S.rx.auto = e.target.checked; render(); return; }
+  if (e.target.id === "size") { S.tx.size = e.target.value; if (S.tx.state === "ready" || S.tx.state === "sent") S.tx.state = "stale"; render(); return; }
   if (S.screen === "tx" && e.target.closest("details.acc") && (S.tx.state === "ready" || S.tx.state === "sent")) { S.tx.state = "stale"; render(); }
 });
 addEventListener("resize", () => { clearTimeout(window._rz); window._rz = setTimeout(render, 150); });
