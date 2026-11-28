@@ -419,6 +419,12 @@ another thread equal to the reference; GUI tests pass with the core on; live_reg
 vs reference: 0 differences. Left: pipeline.receive on the core reports its events at the
 end (a file's progress in the GUI shows at once when done).
 
+**Step 9 part D, live** (2026-11-28, tag `checkpoint-android-core-live`): the core app
+("Phonon core") on the S23+ next to the laptop: laptop -> phone a picture (air-qpsk; air-16qam
+SNR 22.5 dB, 48/48), a text message, a file (byte-equal), a sealed message (wrong passphrase
+refused, the right one opens it), an analog picture (carrier SNR 28.9 dB); phone -> laptop a
+picture built on the phone (air-16qam, 48/48, decoded by decode.py on the core).
+
 **Where it stands (2026-11-28 night):** porting order 1-9 done in code; step 9 waits for
 its live tests (D: the self-test on the phone, a live laptop -> phone transmission, both
 apps side by side). Then: remove the `.core` suffix and the Chaquopy fallback. The PC apps
