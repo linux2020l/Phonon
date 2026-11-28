@@ -312,7 +312,7 @@ const PARTIAL_CUT = 0.62;   // how far the "partial" demo got before the signal 
 const S = {
   screen: "rx", layout: innerWidth >= 1100 ? "desk" : "phone", theme: "system",
   tx: { kind: "picture", state: "idle", preset: "close" },
-  rx: { state: "receiving", sig: "trusted", pass: "", passErr: false, opened: false },
+  rx: { state: "receiving", sig: "trusted", pass: "", passErr: false, opened: false, auto: true, listening: true },
   t0: performance.now(),
 };
 try { const v = JSON.parse(localStorage.getItem("phonon-mock") || "{}"); if (v.layout && innerWidth >= 1100) S.layout = v.layout; if (v.theme) S.theme = v.theme } catch (e) {}
@@ -589,10 +589,12 @@ function rxResult() {
   const st = S.rx.state;
   if (st === "complete") return `<div class="card result"><div class="big" style="color:var(--ok)">${I.check}<span style="color:var(--fg)">Picture complete</span></div>
     <div class="sub mono">air-16qam · ldpc23 · 2 preambles · 48/48 codewords · offset +0.4 Hz</div>${sigCard()}
-    <div class="actions"><button class="btn primary span">${I.save}Save picture</button></div><div class="sub">Saved: Pictures/Phonon/rx_120439.webp</div></div>`;
+    <div class="actions"><button class="btn primary span">${I.save}Save picture</button></div><div class="sub">Saved: Pictures/Phonon/rx_120439.webp</div>
+    <div class="sub">${S.rx.listening ? "Still listening for the next transmission (auto-stop is off)." : "Stopped listening: the transmission ended (end marker at 12:04:41)."}</div></div>`;
   if (st === "partial") return `<div class="card result"><div class="big" style="color:var(--warn)">${I.part}<span style="color:var(--fg)">3 of 5 parts</span></div>
     <div class="sub">The signal faded during block 1. What arrived is kept: the next transmission of this picture fills in the rest. Ask the sender for <b>Send more</b>.</div>
-    <div class="sub mono">air-16qam · ldpc23 · 31/48 codewords · tiles 2,1 and 2,2 missing</div><button class="btn">${I.save}Save what arrived</button></div>`;
+    <div class="sub mono">air-16qam · ldpc23 · 31/48 codewords · tiles 2,1 and 2,2 missing</div><button class="btn">${I.save}Save what arrived</button>
+    <div class="sub">${S.rx.listening ? "Still listening: the end marker came, but the picture is incomplete, so Phonon waits for Send more." : "Not listening. Press Listen to catch Send more."}</div></div>`;
   if (st === "encrypted") {
     if (S.rx.opened) return `<div class="card result"><div class="big" style="color:var(--ok)">${I.check}<span style="color:var(--fg)">Message opened</span></div>
       <div class="msg">Meet at the north gate at 18:00. Bring the spare battery.</div><div class="sub mono">text · 58 bytes · encrypted · air-16qam</div></div>`;
@@ -609,18 +611,21 @@ function rxLog() {
   const st = S.rx.state;
   if (st === "idle" || st === "listen" || st === "error") return `<div class="card"><span class="h">Preamble log</span><div class="log"><div>No preambles yet.</div></div></div>`;
   return `<div class="card"><span class="h">Preamble log · newest first</span><div class="log">
+    ${st === "complete" ? `<div class="new"><b>12:04:41</b> postamble · transmission ended${S.rx.listening ? "" : " · stopped listening (auto)"}</div>` : ""}
     <div class="new"><b>12:04:39</b> score 0.91 · +0.4 Hz · air-16qam, ldpc23, depth 24, blocks 1–1 of 2, ~2 s left</div>
     <div><b>12:04:35</b> score 0.94 · +0.4 Hz · air-16qam, ldpc23, depth 24, blocks 0–1 of 2, ~5 s left</div>
     <div><b>12:03:02</b> score 0.31 · −12.0 Hz · rejected (below threshold)</div></div>
     <dl class="kv" style="margin-top:4px"><dt>Codewords</dt><dd>${st === "partial" ? "31 / 48" : "48 / 48"}</dd><dt>Clock error</dt><dd>+31 ppm</dd><dt>Echo canceller</dt><dd>off</dd><dt>Recording</dt><dd>live_120431.wav</dd></dl></div>`;
 }
+function listening() { return ["listen", "receiving"].includes(S.rx.state) || (["complete", "partial"].includes(S.rx.state) && S.rx.listening); }
 function rxInput() {
-  return acc("in", "Input", "built-in mic · saving audio", `${sel("idev", "Input device", ["Built-in microphone", "USB audio (radio)", "Headset"], "Built-in microphone")}
+  return acc("in", "Input", `built-in mic · saving audio${S.rx.auto ? " · auto-stop" : ""}`, `${sel("idev", "Input device", ["Built-in microphone", "USB audio (radio)", "Headset"], "Built-in microphone")}
     ${sel("isrc", "Microphone mode", ["Voice recognition (recommended)", "Unprocessed", "Default"], "Voice recognition (recommended)")}
-    ${sw("saveaud", "Save audio", "keeps a recording for analysis on the PC", true)}`);
+    ${sw("saveaud", "Save audio", "keeps a recording for analysis on the PC", true)}
+    ${sw("autostop", "Stop when the transmission ends", "after its end marker (postamble), once the picture is complete; an incomplete one keeps listening for Send more", S.rx.auto)}`);
 }
 function rxButtons() {
-  const on = ["listen", "receiving"].includes(S.rx.state);
+  const on = listening();
   return `<div class="actions"><button class="btn xl span ${on ? "stop" : "primary"}" data-act="${on ? "rxstop" : "listen"}">${on ? I.stop + "Stop listening" : I.mic + "Listen"}</button>
     <button class="btn span ghost">Open recording (WAV)</button></div>`;
 }
@@ -673,7 +678,7 @@ function render() {
   main.innerHTML = { tx: txScreen, rx: rxScreen, ch: chScreen, keys: keysScreen }[S.screen]();
   open.forEach(([id, o]) => { const d = document.getElementById(id); if (d) d.open = o; });
   main.scrollTop = keep;
-  const pill = document.getElementById("statuspill"), on = S.tx.state === "air" || S.tx.state === "beacon", lis = ["listen", "receiving"].includes(S.rx.state);
+  const pill = document.getElementById("statuspill"), on = S.tx.state === "air" || S.tx.state === "beacon", lis = listening();
   pill.className = "pill " + (on ? "on" : lis ? "listen" : "");
   document.getElementById("statustext").textContent = on ? "On air" : lis ? "Listening" : "Idle";
   WF.on = S.screen === "rx" && S.rx.state === "receiving";
@@ -700,12 +705,13 @@ function frame(once) {
   }
   if (S.screen === "rx") {
     const st = S.rx.state;
-    let p = { receiving: (t % 10) / 9, complete: 1, partial: PARTIAL_CUT }[st];
+    let p = { receiving: t / 9, complete: 1, partial: PARTIAL_CUT }[st];
+    if (st === "receiving" && p >= 1) { S.rx.state = "complete"; S.rx.listening = !S.rx.auto; render(); return; }
     if (p != null && document.getElementById("rxpic")) drawPicture("rxpic", st === "complete" ? null : rxProgress(Math.min(p, 1)));
     else if (document.getElementById("rxpic")) { const c = document.getElementById("rxpic").getContext("2d"); c.fillStyle = "#020805"; c.fillRect(0, 0, 320, 240); }
     if (st === "complete") { const g = document.getElementById("rxpic-grid"); if (g) [...g.children].forEach(d => d.classList.remove("miss")); }
     fillPacketMap("pm-rx", p == null ? 0 : Math.min(p, 1) * NPKT, "rx");
-    if (now - lastWf > 33 && st !== "idle" && st !== "error") { wfStep(); lastWf = now; }
+    if (now - lastWf > 33 && listening()) { wfStep(); lastWf = now; }
     if (once && document.getElementById("wf")) for (let i = 0; i < 150; i++) wfStep();
   }
   if (!once) requestAnimationFrame(() => frame(false));
@@ -720,7 +726,8 @@ document.addEventListener("click", e => {
   if (a === "theme") S.theme = v;
   if (a === "screen") S.screen = v;
   if (a === "txstate") { S.tx.state = v; S.t0 = performance.now(); }
-  if (a === "rxstate") { S.rx.state = v; S.rx.opened = false; S.rx.passErr = false; S.t0 = performance.now(); }
+  if (a === "rxstate") { S.rx.state = v; S.rx.opened = false; S.rx.passErr = false; S.t0 = performance.now();
+    S.rx.listening = v === "listen" || v === "receiving" || (v === "partial" && S.rx.auto) || (v === "complete" && !S.rx.auto); }
   if (a === "sig") S.rx.sig = v;
   if (a === "kind") { S.tx.kind = v; if (S.tx.state === "ready") S.tx.state = "stale"; }
   if (a === "preset") { S.tx.preset = v; if (S.tx.state === "ready" || S.tx.state === "sent") S.tx.state = "stale"; }
@@ -728,12 +735,13 @@ document.addEventListener("click", e => {
   if (a === "play" || a === "more") { S.tx.state = "air"; S.t0 = performance.now(); }
   if (a === "beacon") { S.tx.state = "beacon"; S.t0 = performance.now(); }
   if (a === "stop") S.tx.state = "ready";
-  if (a === "listen") { S.rx.state = "listen"; S.t0 = performance.now(); setTimeout(() => { if (S.rx.state === "listen" && S.screen === "rx") { S.rx.state = "receiving"; S.t0 = performance.now(); render(); } }, 2500); }
-  if (a === "rxstop") S.rx.state = "idle";
+  if (a === "listen") { S.rx.state = "listen"; S.rx.listening = true; S.t0 = performance.now(); setTimeout(() => { if (S.rx.state === "listen" && S.screen === "rx") { S.rx.state = "receiving"; S.t0 = performance.now(); render(); } }, 2500); }
+  if (a === "rxstop") { S.rx.listening = false; if (["listen", "receiving"].includes(S.rx.state)) S.rx.state = "idle"; }
   if (a === "open") { const pw = document.getElementById("pass").value; S.rx.pass = pw; if (pw.trim().toLowerCase() === "demo") { S.rx.opened = true; S.rx.passErr = false } else S.rx.passErr = true; }
   remember(); render();
 });
 document.addEventListener("change", e => {
+  if (e.target.id === "autostop") { S.rx.auto = e.target.checked; render(); return; }
   if (S.screen === "tx" && e.target.closest("details.acc") && (S.tx.state === "ready" || S.tx.state === "sent")) { S.tx.state = "stale"; render(); }
 });
 addEventListener("resize", () => { clearTimeout(window._rz); window._rz = setTimeout(render, 150); });
