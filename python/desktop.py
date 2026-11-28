@@ -1,4 +1,4 @@
-"""Image Over Sound desktop app (the PC as a second station; see imgsound_gui/).
+"""Phonon desktop app (the PC as a second station; see imgsound_gui/).
 
     python desktop.py            (or the shortcut made by make_shortcut.py)
 
@@ -32,7 +32,7 @@ def _show_error(kind, value, tb) -> None:
     except OSError:
         pass
     if QApplication.instance() is not None:
-        QMessageBox.critical(None, "Image Over Sound: error",
+        QMessageBox.critical(None, "Phonon: error",
                              f"{value}\n\n(details in {ERROR_LOG})")
 
 

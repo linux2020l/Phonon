@@ -39,7 +39,7 @@ import org.json.JSONArray
 import java.io.File
 
 /**
- * Image Over Sound for Android: the same protocol as the desktop app (the Rust
+ * Phonon for Android: the same protocol as the desktop app (the Rust
  * core, ../core, through Core.kt), with two screens:
  * Transmit (picture, every protocol setting, play / save) and
  * Receive (listen live or open a WAV; the picture builds up as it arrives).

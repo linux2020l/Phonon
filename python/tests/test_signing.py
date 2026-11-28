@@ -8,7 +8,7 @@ from imgsound import crypto, filedata, packets, pipeline, signing
 # (Ed25519 is deterministic); a port must produce the same bytes.
 VECTOR_SEED = bytes(range(32))
 VECTOR_TIME = 1764115200          # 2025-11-26 00:00 UTC
-VECTOR_HEX = "8369264300075552305445535403a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8496d616765204f76657220536f756e64207369676e656420766563746f728fc29f774a46d7346fc68e96a82cfb0decfab541a8b45502772ebc950fe653b835ec7c8d7f772d43ffd4c344ae52848fb86fc653cdcb9d328da9f88bd1d22302"
+VECTOR_HEX = "8369264300075552305445535403a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b850686f6e6f6e207369676e656420766563746f722ce78e974da035336166b2d162189f867b85bc7885facfdbf2da63eeed773da121e1de5868735f6485051f2936498c51f9f56288a60a9fb4c87dbe4b832b8703"
 
 
 @pytest.fixture(autouse=True)
@@ -21,10 +21,10 @@ def fixed_signer(call="UR0TEST"):
 
 
 def test_vector():
-    blob = signing.sign(b"Image Over Sound signed vector", fixed_signer(), when=VECTOR_TIME)
+    blob = signing.sign(b"Phonon signed vector", fixed_signer(), when=VECTOR_TIME)
     assert blob.hex() == VECTOR_HEX
     body, sig = signing.verify(bytes.fromhex(VECTOR_HEX))
-    assert body == b"Image Over Sound signed vector" and sig.valid and sig.callsign == "UR0TEST"
+    assert body == b"Phonon signed vector" and sig.valid and sig.callsign == "UR0TEST"
     assert sig.time == VECTOR_TIME and sig.when == "2025-11-26 00:00 UTC"
     # Independently of signing.verify: the layout of PROTOCOL 11.2 and libsodium itself.
     raw = bytes.fromhex(VECTOR_HEX)

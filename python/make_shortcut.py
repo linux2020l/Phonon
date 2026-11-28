@@ -1,4 +1,4 @@
-"""Create "Image Over Sound" shortcuts (Desktop and Start menu) for desktop.py.
+"""Create "Phonon" shortcuts (Desktop and Start menu) for desktop.py.
 
     python make_shortcut.py
 

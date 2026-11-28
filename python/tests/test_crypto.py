@@ -9,11 +9,11 @@ FAST = dict(ops=1, mem_log2=13)
 
 # Computed by running crypto.seal (libsodium) with these fixed inputs, 2026-11-26;
 # a port must produce the same bytes (Argon2id v1.3 + XChaCha20-Poly1305 IETF).
-VECTOR_PLAIN = b"Image Over Sound test vector"
+VECTOR_PLAIN = b"Phonon test vector"
 VECTOR_PASS = "Reyni"
 VECTOR_SALT = bytes(range(16))
 VECTOR_NONCE = bytes(range(100, 124))
-VECTOR_HEX = "8101010d000102030405060708090a0b0c0d0e0f6465666768696a6b6c6d6e6f707172737475767778797a7b3e4db5f59bf54c0b62711e29d47a574324d4fb0b2720285dfffd72b6e39d683a8c49850d0ecbeb014c051acd"
+VECTOR_HEX = "8101010d000102030405060708090a0b0c0d0e0f6465666768696a6b6c6d6e6f707172737475767778797a7b2748bbfc91bb230962704a5acd6a5a536bd24197e3541963005e8558619d4016898e"
 
 
 def test_vector():

@@ -4,7 +4,7 @@ Guidance for Claude Code when working in this repository.
 
 ## Project
 
-**Image Over Sound**: a digital protocol for sending images over an audio channel. It is meant
+**Phonon**: a digital protocol for sending images over an audio channel. It is meant
 as a faster, more robust alternative to analog SSTV. The use case is sending pictures over
 walkie-talkies and radios when there is no internet.
 

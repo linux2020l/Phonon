@@ -1,4 +1,4 @@
-# Image Over Sound: protocol specification
+# Phonon: protocol specification
 
 Status: **draft, not frozen** (2026-11-26). Header v7, packet v4, wrapped file v1,
 sealed v1, signed v2. This document describes what is on air, bit by bit, and what a

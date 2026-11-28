@@ -106,9 +106,9 @@ mod tests {
     fn libsodium_vector() {
         let salt: [u8; 16] = core::array::from_fn(|i| i as u8);
         let nonce: [u8; 24] = core::array::from_fn(|i| 100 + i as u8);
-        let s = seal_with(b"Image Over Sound test vector", "Reyni", 1, 13, &salt, &nonce).unwrap();
+        let s = seal_with(b"Phonon test vector", "Reyni", 1, 13, &salt, &nonce).unwrap();
         let hex: String = s.iter().map(|b| format!("{b:02x}")).collect();
-        assert_eq!(hex, "8101010d000102030405060708090a0b0c0d0e0f6465666768696a6b6c6d6e6f707172737475767778797a7b3e4db5f59bf54c0b62711e29d47a574324d4fb0b2720285dfffd72b6e39d683a8c49850d0ecbeb014c051acd");
+        assert_eq!(hex, "8101010d000102030405060708090a0b0c0d0e0f6465666768696a6b6c6d6e6f707172737475767778797a7b2748bbfc91bb230962704a5acd6a5a536bd24197e3541963005e8558619d4016898e");
     }
 
     #[test]

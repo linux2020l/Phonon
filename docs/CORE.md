@@ -1,4 +1,4 @@
-# Image Over Sound: the native core (plan)
+# Phonon: the native core (plan)
 
 Status: **started 2026-11-28 in Rust** (the author's decision; stage plan in section 11). The protocol is developed in Python
 (`python/imgsound/`, the reference); Android runs the same Python through Chaquopy for

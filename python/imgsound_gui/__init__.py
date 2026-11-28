@@ -1,4 +1,4 @@
-"""Desktop GUI for Image Over Sound (PySide6 / Qt).
+"""Desktop GUI for Phonon (PySide6 / Qt).
 
 The PC is the second station for tests until there is a second phone, and the
 place where the Android app's screens are tried out first. Everything the

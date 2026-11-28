@@ -1,4 +1,4 @@
-# Image Over Sound: Design
+# Phonon: Design
 
 Status: **draft**, protocol design phase. Author: Reyni.
 

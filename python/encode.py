@@ -81,7 +81,7 @@ def protocol_params(args) -> pipeline.ProtocolParams:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Image / file / text -> WAV (Image Over Sound)")
+    ap = argparse.ArgumentParser(description="Image / file / text -> WAV (Phonon)")
     ap.add_argument("image", help="input image (jpg, png, webp, ...); with --file any file; "
                                   "with --text the message itself")
     ap.add_argument("out_wav", type=Path, help="output WAV file")

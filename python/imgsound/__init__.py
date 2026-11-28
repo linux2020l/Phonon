@@ -1,4 +1,4 @@
-"""imgsound: prototype of the Image Over Sound protocol.
+"""imgsound: the Phonon protocol (Python reference).
 
 One module per protocol layer (see docs/DESIGN.md, section 3):
 

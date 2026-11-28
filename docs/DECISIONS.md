@@ -1,4 +1,4 @@
-# Image Over Sound: decisions and trade-offs
+# Phonon: decisions and trade-offs
 
 One record per decision: the problem, the options, what was chosen, what it costs,
 and where it was measured (DESIGN.md section / experiment). Purpose: before changing

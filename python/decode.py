@@ -40,7 +40,7 @@ from imgsound import audio_io, filedata, image_codec, ldpc, packets, pipeline
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="WAV -> image (Image Over Sound)")
+    ap = argparse.ArgumentParser(description="WAV -> image (Phonon)")
     ap.add_argument("in_wav", type=Path, help="recording: WAV, M4A, MP3, ...")
     ap.add_argument("out_image", type=Path, help="output image (.png, .jpg, .webp)")
     ap.add_argument("--no-erasures", action="store_true",

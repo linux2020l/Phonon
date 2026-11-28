@@ -1,4 +1,4 @@
-# Phonon (Image Over Sound)
+# Phonon
 
 A digital protocol for sending images over an audio channel (radio, speaker->mic,
 USB-C audio cable). It is meant as a faster, more robust alternative to analog SSTV.

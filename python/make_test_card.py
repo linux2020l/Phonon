@@ -50,7 +50,7 @@ def main(W: int = 640, H: int = 480, out: Path = SAMPLES / "test_card.png") -> N
     for gy in range(round(300 * k), H, step):
         d.line([0, gy, W, gy], fill=(40, 40, 40))
 
-    d.text((W / 2, H / 2), "IMAGE OVER SOUND", fill="white", anchor="mm",
+    d.text((W / 2, H / 2), "PHONON", fill="white", anchor="mm",
            font_size=round(36 * k))
     d.text((W / 2, H / 2 + 40 * k), f"test card {W}x{H}", fill="white", anchor="mm",
            font_size=round(20 * k))
