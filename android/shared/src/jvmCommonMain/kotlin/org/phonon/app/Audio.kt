@@ -23,17 +23,36 @@ expect object AudioDevices {
 }
 
 /**
- * Plays 16-bit stereo PCM, 48 kHz (the core's signal_pcm16) and tells how far it got
- * ([framesPlayed]) for the packet map. loop = beacon: the signal again and again with
- * loopGapS of silence in between, until [stop]; the place in the signal is then
- * framesPlayed % periodFrames.
+ * Plays 16-bit stereo PCM, 48 kHz, taken piece by piece from [PcmFeed] (SignalPlayback feeds
+ * it from the core while it builds the signal), and tells how far it got ([framesPlayed])
+ * for the packet map. [onEnd] runs once the sound card has played the last piece, or after
+ * [stop].
  */
-expect class Player() {
+interface PcmSink {
     val playing: Boolean
     val framesPlayed: Long
-    val periodFrames: Long
-    fun play(pcm: ByteArray, device: AudioDevice?, loop: Boolean = false, loopGapS: Double = 1.0, onEnd: () -> Unit)
+    fun play(feed: PcmFeed, device: AudioDevice?, onEnd: () -> Unit)
     fun stop()
+}
+
+expect class Player() : PcmSink {
+    override val playing: Boolean
+    override val framesPlayed: Long
+    override fun play(feed: PcmFeed, device: AudioDevice?, onEnd: () -> Unit)
+    override fun stop()
+}
+
+/** How much audio a playback may build ahead in memory on this device (bytes); beyond it
+ *  SignalPlayback builds on disk. Android: a quarter of the app's memory class; PC: 512 MB
+ *  or a quarter of the JVM's heap, the smaller. */
+expect fun playbackMemoryCap(): Long
+
+/** A whole PCM array as a feed (short sounds, tests). */
+fun pcmFeed(pcm: ByteArray, piece: Int = SAMPLE_RATE / 10 * 4): PcmFeed {
+    var at = 0
+    return PcmFeed {
+        if (at >= pcm.size) null else pcm.copyOfRange(at, minOf(pcm.size, at + piece)).also { at += it.size }
+    }
 }
 
 /**

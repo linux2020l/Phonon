@@ -1244,6 +1244,31 @@ def _picture_objects(img, mode, cols, rows, size, quality, grey):
     return layout, objects, whole[0]
 
 
+def test_signal_in_pieces(tmp_path):
+    """signal_open + signal_read (the apps' streamed playback) == signal_pcm16 byte for
+    byte, and signal_save's WAV file == signal_wav, for a digital, an FM + lead-in and an
+    ultra signal and a "Send more" round: a long transmission is never built whole."""
+    for modem, fm, lead in [("narrow-bpsk", False, 0.0), ("narrow-qpsk", True, 1.0), ("ultra-qpsk", False, 0.0)]:
+        core.app_call("encode_file", json.dumps(["data.bin", False, modem, False]), [bytes(range(256)) * 12])
+        core.app_call("build", json.dumps([modem, "auto", 32, 0, -1.0, fm, "", False, lead]))
+        core.app_call("build_more", json.dumps([1]))
+        for speaker, level, more in [("both", 0.8, False), ("left", 1.3, False), ("right", 1.0, True)]:
+            whole = core.app_call("signal_pcm16", json.dumps([speaker, level, more]))
+            info = json.loads(core.app_call("signal_open", json.dumps([speaker, level, more])))
+            assert info["frames"] * 4 == len(whole)
+            got, step = b"", 1
+            while True:
+                piece = core.app_call("signal_read", json.dumps([step]))
+                if not piece:
+                    break
+                got += piece
+                step = step * 7 % 50021 + 1
+            assert got == whole, (modem, speaker, more)
+        f = tmp_path / f"{modem}.wav"
+        core.app_call("signal_save", json.dumps([str(f), "left", 0.9, False]))
+        assert f.read_bytes() == core.app_call("signal_wav", json.dumps(["left", 0.9]))
+
+
 def test_bridge_transmit_picture():
     """A picture: picture_plan gives the bridge's layout; set_picture + build the same
     JSON and audio. An analog picture: the same note, preview within 3 levels, audio."""

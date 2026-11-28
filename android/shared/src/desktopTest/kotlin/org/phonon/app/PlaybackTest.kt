@@ -1,0 +1,82 @@
+package org.phonon.app
+
+import java.io.ByteArrayOutputStream
+import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertTrue
+
+/**
+ * SignalPlayback without a sound card: a silent sink collects what would be played. It must
+ * be the whole signal (signal_pcm16) byte for byte, built ahead in memory or, when the memory
+ * cap is too small, on disk; a beacon repeats it with the gap in between.
+ */
+class PlaybackTest {
+    private class Sink(private val stopAfter: Int = Int.MAX_VALUE) : PcmSink {
+        val out = ByteArrayOutputStream()
+        @Volatile private var stop = false
+        @Volatile override var playing = false
+        override val framesPlayed: Long get() = out.size() / 4L
+        override fun play(feed: PcmFeed, device: AudioDevice?, onEnd: () -> Unit) {
+            stop = false
+            playing = true
+            thread {
+                var n = 0
+                while (!stop && n < stopAfter) {
+                    val p = feed.next() ?: break
+                    out.write(p)
+                    n++
+                }
+                playing = false
+                onEnd()
+            }
+        }
+        override fun stop() { stop = true }
+    }
+
+    private fun build(modem: String) {
+        Core.strWith("encode_file", arrayOf(ByteArray(6000) { (it * 13).toByte() }), "data.bin", false, modem)
+        Core.str("build", modem, "auto", 32, 0, -1.0, false, "", false, 0.0)
+    }
+
+    private fun run(sink: Sink, cap: Long, loop: Boolean = false): Sink {
+        val done = CountDownLatch(1)
+        var error: String? = null
+        SignalPlayback(sink, Files.createTempDirectory("phonon").toFile(), cap)
+            .start("both", 0.8, false, null, loop = loop, loopGapS = 0.5, onEnd = { done.countDown() },
+                   onError = { error = it })
+        assertTrue(done.await(120, TimeUnit.SECONDS), "playback did not end")
+        assertTrue(error == null, "error: $error")
+        return sink
+    }
+
+    @Test
+    fun inMemoryEqualsTheWholeSignal() {
+        build("narrow-qpsk")
+        val whole = Core.bytes("signal_pcm16", "both", 0.8, false)
+        assertContentEquals(whole, run(Sink(), 512L shl 20).out.toByteArray())
+    }
+
+    @Test
+    fun onDiskWhenTheMemoryCapIsTooSmall() {
+        build("narrow-qpsk")
+        val whole = Core.bytes("signal_pcm16", "both", 0.8, false)
+        // a cap of 1 byte: nothing may be built ahead in memory, so the file path is taken
+        // (only when the device is slower than real time; force it by a cap below any need)
+        assertContentEquals(whole, run(Sink(), 0L).out.toByteArray())
+    }
+
+    @Test
+    fun beaconRepeatsWithTheGap() {
+        build("air-16qam")
+        val whole = Core.bytes("signal_pcm16", "both", 0.8, false)
+        val got = run(Sink(stopAfter = 120), 512L shl 20, loop = true).out.toByteArray()
+        // at least two rounds: signal, 0.5 s of silence, the signal again
+        val gap = ByteArray((0.5 * SAMPLE_RATE).toInt() * 4)
+        assertTrue(got.size >= 2 * whole.size + gap.size, "only ${got.size} bytes")
+        assertContentEquals(whole + gap + whole, got.copyOf(2 * whole.size + gap.size))
+    }
+}

@@ -177,6 +177,14 @@ before the protocol settles (the Python GUI is handier while it changes).
     - Settings tab in the new UI (defaults: size, mode, quality, preset / modem, FEC, audio
       devices, auto-stop, theme, language, folders).
 
+20. **Idea (the author, 2026-11-28): use the echo instead of only removing it** (RAKE /
+    maximal-ratio combining). Echo inside the OFDM prefix is already combined (the channel
+    estimate includes it). Echo beyond the prefix (-12 dB after 8 ms at 50 cm, E28) is
+    today subtracted from the next symbol (RX-9, E26); its energy could also be added
+    coherently to its own symbol: the canceller already rebuilds it from first-pass
+    decisions. Gain at most the echo's energy share (~+0.3 dB at -12 dB, more in hard,
+    reverberant rooms). First measure on the live recordings (live_regress), no new audio.
+
 ## Later: SDR (not audio)
 
 Agreed 2026-11-26: for an SDR (HackRF, PlutoSDR, RTL-SDR for receive only) the protocol

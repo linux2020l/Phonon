@@ -79,3 +79,47 @@ internal object NativeLib {
         }
     }
 }
+
+/**
+ * One receive session on the core (the former android_bridge.Receiver): feed it audio,
+ * its events go to [listener]; the listener may call back (fileInfo, picturePng).
+ * Unfinished pictures are kept by the core between sessions (a later transmission
+ * completes them).
+ */
+class CoreReceiver(private val listener: RxListener) {
+    private val handle = Core.rxNew()
+
+    /** 16-bit mono PCM, little endian (the recorder's blocks). */
+    fun feedPcm16(pcm: ByteArray) = Core.rxFeed(handle, pcm, listener)
+
+    /** A whole WAV file (any rate, mono or stereo): fed in 100 ms pieces, then flushed. */
+    fun feedWav(wav: ByteArray) = Core.rxFeedWav(handle, wav, listener)
+
+    fun flush() = Core.rxFlush(handle, listener)
+
+    val receiving: Boolean get() = Core.rxCallStr(handle, "receiving", "[]") == "True"
+
+    /** The lamps + SNR bar + progress line: JSON (see rx_status). levelDb below -119: not listening. */
+    fun statusJson(levelDb: Double): String = Core.rxCallStr(handle, "status_json", Core.json(arrayOf(levelDb)))
+
+    /** A file / message: what is known; complete: opened and saved into [saveDir]. */
+    fun fileInfo(saveDir: String, passphrase: String): String =
+        Core.rxCallStr(handle, "file_info", Core.json(arrayOf(saveDir, passphrase)))
+
+    fun fileBytes(): ByteArray = Core.rxCallBytes(handle, "file_bytes", "[]")
+
+    /** The picture from what arrived so far, as PNG (empty: nothing to show). */
+    fun picturePng(): ByteArray {
+        val parts = Core.rxCallStr(handle, "parts", "[]")
+        val json = kotlinx.serialization.json.Json.parseToJsonElement(parts) as kotlinx.serialization.json.JsonObject
+        fun flag(k: String) = (json[k] as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"
+        val pic = if (flag("file")) {
+            if (flag("file_image")) Pictures.decode(fileBytes()) else null   // an encrypted / signed picture
+        } else Pictures.composeParts(parts)
+        return pic?.let { PlatformImages.png(it) } ?: ByteArray(0)
+    }
+
+    fun close() = Core.rxFree(handle)
+
+    protected fun finalize() = close()
+}

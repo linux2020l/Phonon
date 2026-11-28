@@ -52,7 +52,7 @@ actual object AudioDevices {
     }
 }
 
-actual class Player actual constructor() {
+actual class Player actual constructor() : PcmSink {
     // The UI thread reads the position every 50 ms while the player thread may release the
     // track: an AudioTrack read after release() throws. So both go through [lock].
     private val lock = Any()
@@ -60,17 +60,15 @@ actual class Player actual constructor() {
     private var lastFrames = 0L
     @Volatile private var stopRequested = false
     @Volatile private var isPlaying = false
-    @Volatile private var period = 0L
-    actual val playing: Boolean get() = isPlaying
-    actual val periodFrames: Long get() = period
+    actual override val playing: Boolean get() = isPlaying
 
-    actual val framesPlayed: Long
+    actual override val framesPlayed: Long
         get() = synchronized(lock) {
             val t = track ?: return lastFrames
             try { t.playbackHeadPosition.toLong() } catch (e: IllegalStateException) { lastFrames }
         }
 
-    actual fun play(pcm: ByteArray, device: AudioDevice?, loop: Boolean, loopGapS: Double, onEnd: () -> Unit) {
+    actual override fun play(feed: PcmFeed, device: AudioDevice?, onEnd: () -> Unit) {
         stop()
         val format = AudioFormat.Builder().setSampleRate(SAMPLE_RATE)
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -87,21 +85,19 @@ actual class Player actual constructor() {
         synchronized(lock) { track = t; lastFrames = 0L }
         stopRequested = false
         isPlaying = true
-        val data = if (loop) pcm + ByteArray((loopGapS * SAMPLE_RATE).toInt() * 4) else pcm
-        period = if (loop) data.size / 4L else 0L
         thread(name = "player") {
             t.play()
-            val chunk = SAMPLE_RATE / 10 * 4                  // 100 ms of stereo 16-bit
             var written = 0L
-            do {
+            while (!stopRequested) {
+                val data = feed.next() ?: break
                 var off = 0
                 while (off < data.size && !stopRequested) {
-                    val n = t.write(data, off, minOf(chunk, data.size - off))
+                    val n = t.write(data, off, data.size - off)
                     if (n <= 0) break
                     off += n
                 }
                 written += off / 4
-            } while (loop && !stopRequested)
+            }
             // Wait until the sound card has played what was written.
             while (!stopRequested && t.playbackHeadPosition.toLong() < written) Thread.sleep(20)
             val current = synchronized(lock) {
@@ -114,7 +110,7 @@ actual class Player actual constructor() {
         }
     }
 
-    actual fun stop() {
+    actual override fun stop() {
         stopRequested = true
     }
 }
@@ -154,4 +150,9 @@ actual class Recorder actual constructor() {
     actual fun stop() {
         running = false
     }
+}
+
+actual fun playbackMemoryCap(): Long {
+    val am = AppContext.context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+    return am.memoryClass.toLong() * (1L shl 20) / 4
 }

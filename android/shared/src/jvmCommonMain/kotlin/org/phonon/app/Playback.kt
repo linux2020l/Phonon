@@ -1,0 +1,179 @@
+package org.phonon.app
+
+import java.io.File
+import java.io.RandomAccessFile
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+import kotlin.math.ceil
+import kotlin.math.max
+
+/** 16-bit stereo PCM pieces, one after the other; null = the end. May block until the next is ready. */
+fun interface PcmFeed {
+    fun next(): ByteArray?
+}
+
+/** How a playback was prepared, for the screen ("built ahead on disk: 40 % ..."). */
+data class PlaybackPlan(val seconds: Double, val rate: Double, val aheadSeconds: Double, val onDisk: Boolean)
+
+/**
+ * Plays the built signal (the core's signal_open / signal_read) without ever having all of
+ * it in memory, on fast and slow devices alike (the author's requirement, 2026-11-28).
+ *
+ * A producer thread reads 100 ms pieces from the core into a queue; the [Player] takes them.
+ * How far ahead it builds is measured on THIS device: it builds the first ~2 s and times it.
+ * r = audio seconds built per second. The sound never runs dry if, before playing starts,
+ * T * (1 - r) seconds (T = the whole signal) are ready (+ 20 % reserve, at least 1 s):
+ *   r >= 1 (a phone builds a slow modem's signal tens of times faster than it plays): a few
+ *     seconds ahead, a few MB;
+ *   r < 1: more ahead, as computed;
+ *   more than [memoryCapBytes] would be needed: the signal is first written to a temporary
+ *     WAV file (the disk, not the memory) and played from there ([onProgress] shows it).
+ * Beacon (loop): after each round [loopGapS] of silence, then the signal again.
+ */
+class SignalPlayback(private val player: PcmSink, private val cacheDir: File,
+                     private val memoryCapBytes: Long = playbackMemoryCap()) {
+    @Volatile private var stopped = false
+    @Volatile var periodFrames = 0L          // frames per beacon round (signal + gap); 0 = no loop
+        private set
+
+    val framesPlayed: Long get() = player.framesPlayed
+    val playing: Boolean get() = player.playing
+
+    /**
+     * Start playing; returns at once (preparation runs on its own thread). [onReady] gets the
+     * plan when the sound starts, [onEnd] is called at the end or on [stop], [onError] with
+     * a message instead of crashing.
+     */
+    fun start(speaker: String, level: Double, more: Boolean, device: AudioDevice?, loop: Boolean = false,
+              loopGapS: Double = 1.0, onProgress: (String) -> Unit = {}, onReady: (PlaybackPlan) -> Unit = {},
+              onEnd: () -> Unit, onError: (String) -> Unit) {
+        stop()
+        stopped = false
+        thread(name = "signal-prepare", isDaemon = true) {
+            try {
+                prepareAndPlay(speaker, level, more, device, loop, loopGapS, onProgress, onReady, onEnd)
+            } catch (e: Throwable) {
+                onError(e.message ?: e.toString())
+                onEnd()
+            }
+        }
+    }
+
+    fun stop() {
+        stopped = true
+        player.stop()
+    }
+
+    private fun open(speaker: String, level: Double, more: Boolean): Long {
+        val info = Core.str("signal_open", speaker, level, more)
+        return Regex("\"frames\":(\\d+)").find(info)!!.groupValues[1].toLong()
+    }
+
+    private fun prepareAndPlay(speaker: String, level: Double, more: Boolean, device: AudioDevice?, loop: Boolean,
+                               loopGapS: Double, onProgress: (String) -> Unit, onReady: (PlaybackPlan) -> Unit,
+                               onEnd: () -> Unit) {
+        val total = open(speaker, level, more)
+        val seconds = total.toDouble() / SAMPLE_RATE
+        // measure: build up to PROBE_S and time it
+        val first = ArrayList<ByteArray>()
+        var built = 0L
+        val t0 = System.nanoTime()
+        while (built < PROBE_S * SAMPLE_RATE && !stopped) {
+            val p = Core.bytes("signal_read", CHUNK)
+            if (p.isEmpty()) break
+            first += p
+            built += p.size / 4
+        }
+        val buildS = max((System.nanoTime() - t0) / 1e9, 1e-3)
+        val rate = (built.toDouble() / SAMPLE_RATE) / buildS
+        val aheadS = if (built >= total) seconds else max(1.0, seconds * (1 - rate) * 1.2 + 0.5)
+        val aheadBytes = (aheadS * SAMPLE_RATE * 4).toLong()
+        val gapBytes = (loopGapS * SAMPLE_RATE).toInt() * 4
+        periodFrames = if (loop) total + gapBytes / 4 else 0L
+        if (aheadBytes > memoryCapBytes) {
+            // too slow for this length in memory: the whole signal to disk first, then play the file
+            playFromDisk(first, total, speaker, level, more, device, loop, gapBytes, onProgress, onReady, onEnd,
+                         PlaybackPlan(seconds, rate, seconds, true))
+            return
+        }
+        // room for the measured start and the planned lead, so the producer only waits when ahead
+        val queue = ArrayBlockingQueue<ByteArray>(max(first.size, ceil(aheadS * 10).toInt()) + 4)
+        first.forEach { queue.put(it) }
+        val end = ByteArray(0)       // marker in the queue: the end of one round
+        // the producer: the rest of the signal, round after round while looping
+        thread(name = "signal-build", isDaemon = true) {
+            var round = 0
+            try {
+                while (!stopped) {
+                    if (round > 0) {
+                        open(speaker, level, more)
+                    }
+                    while (!stopped) {
+                        val p = Core.bytes("signal_read", CHUNK)
+                        if (p.isEmpty()) break
+                        while (!stopped && !queue.offer(p, 100, TimeUnit.MILLISECONDS)) { /* full: wait */ }
+                    }
+                    while (!stopped && !queue.offer(end, 100, TimeUnit.MILLISECONDS)) { }
+                    round++
+                    if (!loop) break
+                }
+            } catch (e: Throwable) {
+                stopped = true
+            }
+        }
+        // wait until aheadS seconds are ready (or the whole signal)
+        val wantPieces = ceil(aheadS * 10).toInt()
+        while (!stopped && queue.size < wantPieces && queue.none { it === end }) Thread.sleep(20)
+        onReady(PlaybackPlan(seconds, rate, aheadS, false))
+        player.play(PcmFeed {
+            while (true) {
+                if (stopped) return@PcmFeed null
+                val p = queue.poll(100, TimeUnit.MILLISECONDS) ?: continue
+                if (p === end) return@PcmFeed if (loop && !stopped) ByteArray(gapBytes) else null
+                return@PcmFeed p
+            }
+            @Suppress("UNREACHABLE_CODE") null
+        }, device, onEnd)
+    }
+
+    private fun playFromDisk(first: List<ByteArray>, total: Long, speaker: String, level: Double, more: Boolean,
+                             device: AudioDevice?, loop: Boolean, gapBytes: Int, onProgress: (String) -> Unit,
+                             onReady: (PlaybackPlan) -> Unit, onEnd: () -> Unit, plan: PlaybackPlan) {
+        val f = File.createTempFile("phonon-signal", ".pcm", cacheDir)
+        f.deleteOnExit()
+        RandomAccessFile(f, "rw").use { out ->
+            first.forEach { out.write(it) }
+            var done = first.sumOf { it.size } / 4L
+            while (!stopped) {
+                val p = Core.bytes("signal_read", CHUNK)
+                if (p.isEmpty()) break
+                out.write(p)
+                done += p.size / 4
+                if (done % (SAMPLE_RATE * 10) < CHUNK) onProgress("building on disk: ${100 * done / max(total, 1)} %")
+            }
+        }
+        if (stopped) { f.delete(); onEnd(); return }
+        onReady(plan)
+        val inp = RandomAccessFile(f, "r")
+        val buf = ByteArray(CHUNK * 4)
+        player.play(PcmFeed {
+            if (stopped) return@PcmFeed null
+            val n = inp.read(buf)
+            when {
+                n > 0 -> buf.copyOf(n)
+                loop && !stopped -> { inp.seek(0); ByteArray(gapBytes) }
+                else -> null
+            }
+        }, device) {
+            inp.close()
+            f.delete()
+            onEnd()
+        }
+    }
+
+    companion object {
+        const val CHUNK = SAMPLE_RATE / 10         // frames per piece: 100 ms
+        const val PROBE_S = 2.0                     // seconds built to measure this device's speed
+    }
+}

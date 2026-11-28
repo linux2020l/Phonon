@@ -23,20 +23,18 @@ actual object AudioDevices {
     actual fun sources(): List<Pair<Int, String>> = listOf(0 to "default")
 }
 
-actual class Player actual constructor() {
+actual class Player actual constructor() : PcmSink {
     private val lock = Any()
     private var line: SourceDataLine? = null
     private var lastFrames = 0L
     @Volatile private var stopRequested = false
     @Volatile private var isPlaying = false
-    @Volatile private var period = 0L
-    actual val playing: Boolean get() = isPlaying
-    actual val periodFrames: Long get() = period
+    actual override val playing: Boolean get() = isPlaying
 
-    actual val framesPlayed: Long
+    actual override val framesPlayed: Long
         get() = synchronized(lock) { line?.longFramePosition ?: lastFrames }
 
-    actual fun play(pcm: ByteArray, device: AudioDevice?, loop: Boolean, loopGapS: Double, onEnd: () -> Unit) {
+    actual override fun play(feed: PcmFeed, device: AudioDevice?, onEnd: () -> Unit) {
         stop()
         val l = (device?.ref as? Mixer.Info)?.let { AudioSystem.getSourceDataLine(STEREO, it) }
             ?: AudioSystem.getSourceDataLine(STEREO)
@@ -44,19 +42,17 @@ actual class Player actual constructor() {
         synchronized(lock) { line = l; lastFrames = 0L }
         stopRequested = false
         isPlaying = true
-        val data = if (loop) pcm + ByteArray((loopGapS * SAMPLE_RATE).toInt() * 4) else pcm
-        period = if (loop) data.size / 4L else 0L
         thread(name = "player", isDaemon = true) {
             l.start()
-            val chunk = SAMPLE_RATE / 10 * 4      // 100 ms
-            do {
+            while (!stopRequested) {
+                val data = feed.next() ?: break
                 var off = 0
                 while (off < data.size && !stopRequested) {
-                    val n = l.write(data, off, minOf(chunk, data.size - off))
+                    val n = l.write(data, off, data.size - off)
                     if (n <= 0) break
                     off += n
                 }
-            } while (loop && !stopRequested)
+            }
             if (stopRequested) l.flush() else l.drain()    // drain: until the sound card played it all
             val current = synchronized(lock) {
                 lastFrames = l.longFramePosition
@@ -67,7 +63,7 @@ actual class Player actual constructor() {
         }
     }
 
-    actual fun stop() {
+    actual override fun stop() {
         stopRequested = true
         synchronized(lock) { line?.flush() }
     }
@@ -107,3 +103,5 @@ actual class Recorder actual constructor() {
         running = false
     }
 }
+
+actual fun playbackMemoryCap(): Long = minOf(512L shl 20, Runtime.getRuntime().maxMemory() / 4)
