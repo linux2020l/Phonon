@@ -241,6 +241,13 @@ before the protocol settles (the Python GUI is handier while it changes).
       2026-11-29: GPL-3.0-or-later** (the author: "no closed copies of my app"; LICENSE, README,
       the Rust crates). A new dependency must be GPL-3.0-compatible (MIT / Apache-2.0 / BSD /
       zlib / OFL / LGPL are; GPL-2.0-only and proprietary ones are not).
+    - **Waterfall (FFT) colours to choose** in Settings (the author): phosphor green (today's,
+      default), viridis / inferno (even steps, colour-blind safe), grey, the classic SDR
+      blue-yellow-red; the scope background stays dark in every theme.
+    - **README showcase with the REAL app** (not the mockup), when the new screens exist:
+      screenshots (phone + PC, Transmit / Receive with a picture arriving / packet map /
+      Settings) in docs/images, a short "what Phonon is good at" with measured numbers only
+      (DESIGN.md), and a clickable demo on GitHub Pages after the repo rename.
     - **Language** in Settings: English and Ukrainian from the first release, more later.
       All UI texts in Compose Multiplatform string resources from the start (no hard-coded
       texts in the new screens), so a language is one translated file.
