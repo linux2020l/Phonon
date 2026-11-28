@@ -1,0 +1,352 @@
+//! The receiver after demodulation (python/imgsound/pipeline.py: _fec_decode_block,
+//! _ObjectState, _RxState, _add_codeword, RxMemory, _channel_prior): a demodulated
+//! block -> its codewords -> packets -> the fountain decoder of each object.
+//! CORE.md 11, stage 3a. The same steps and the same order as the reference, so the
+//! events and the counters come out equal (python/tests/test_core.py).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use rustfft::num_complex::Complex64;
+
+use crate::fountain::Decoder;
+use crate::interleave::deinterleave;
+use crate::packet::{self, Packet, CODEC_WEBP, MAX_K};
+use crate::{ldpc, rs};
+
+/// A byte with quality below this is an RS erasure (pipeline.ERASURE_THRESHOLD).
+pub const ERASURE_THRESHOLD: f64 = 0.4;
+/// A "partial" event each time a picture's received start grows by 10 % of K.
+pub const PARTIAL_STEP: f64 = 0.1;
+/// Pictures RxMemory keeps (the oldest is dropped).
+pub const MAX_IMAGES: usize = 8;
+
+/// The FEC of a transmission (ProtocolParams.fec / rs_parity).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Fec {
+    Rs { parity: usize },
+    Ldpc { k: usize },
+}
+
+/// What the receiver needs of ProtocolParams for one block.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BlockParams {
+    pub fec: Fec,
+    pub depth: usize,
+    pub use_erasures: bool,
+}
+
+impl BlockParams {
+    pub fn block_bytes(&self) -> usize {
+        self.depth * ldpc::CODEWORD_BYTES
+    }
+
+    /// Bytes of one packet (one codeword's message).
+    pub fn packet_size(&self) -> usize {
+        match self.fec {
+            Fec::Ldpc { k } => k / 8,
+            Fec::Rs { parity } => ldpc::CODEWORD_BYTES - parity,
+        }
+    }
+
+    pub fn symbol_size(&self) -> usize {
+        packet::data_size(self.packet_size())
+    }
+}
+
+/// Decode the `depth` codewords of one demodulated block (data and quality per byte,
+/// 8 LLRs per byte). Returns (message or None, corrected bytes) per codeword, in
+/// codeword order; corrected = -1 for a failure (Python fec.decode).
+pub fn fec_decode_block(data: &[u8], quality: &[f64], llr: &[f64], p: &BlockParams,
+                        threads: usize) -> Vec<(Option<Vec<u8>>, i64)> {
+    let depth = p.depth;
+    match p.fec {
+        Fec::Ldpc { k } => {
+            // the same reordering as the bytes: byte i of codeword c is block byte i * depth + c,
+            // and its 8 soft bits travel with it
+            let n_bytes = p.block_bytes() / depth;
+            let mut cw_llr = vec![0.0; depth * n_bytes * 8];
+            for c in 0..depth {
+                for i in 0..n_bytes {
+                    let src = (i * depth + c) * 8;
+                    let dst = (c * n_bytes + i) * 8;
+                    cw_llr[dst..dst + 8].copy_from_slice(&llr[src..src + 8]);
+                }
+            }
+            let code = ldpc::code(k).expect("a known LDPC code");
+            let results = code.decode_many(&cw_llr, threads);
+            results.into_iter().enumerate().map(|(c, (msg, _))| {
+                let fixed = match &msg {
+                    // bytes that differ from the plain hard decision at the message positions
+                    Some(m) => {
+                        let cw = &cw_llr[c * ldpc::N..(c + 1) * ldpc::N];
+                        let mut hard = vec![0u8; k / 8];
+                        for (j, &pos) in code.info.iter().enumerate() {
+                            if cw[pos as usize] < 0.0 {
+                                hard[j / 8] |= 0x80 >> (j % 8);
+                            }
+                        }
+                        hard.iter().zip(m).filter(|(a, b)| a != b).count() as i64
+                    }
+                    None => 0,
+                };
+                (msg, fixed)
+            }).collect()
+        }
+        Fec::Rs { parity } => {
+            let codewords = deinterleave(data, depth);
+            codewords.iter().enumerate().map(|(c, cw)| {
+                let erasures: Option<Vec<usize>> = if p.use_erasures {
+                    Some((0..cw.len()).filter(|&i| quality[i * depth + c] < ERASURE_THRESHOLD).collect())
+                } else {
+                    None
+                };
+                match rs::decode(cw, parity, erasures.as_deref()) {
+                    Some((m, n)) => (Some(m), n as i64),
+                    None => (None, -1),
+                }
+            }).collect()
+        }
+    }
+}
+
+/// Everything collected for one object (pipeline._ObjectState).
+pub struct ObjectState {
+    pub first: Packet,
+    pub decoder: Decoder,
+    pub symbol_size: usize,
+    /// (source symbols, known) once solved
+    pub solved: Option<(Vec<Vec<u8>>, Vec<bool>)>,
+    /// source symbols in the last "partial" event
+    pub partial_reported: usize,
+}
+
+impl ObjectState {
+    fn new(first: Packet, p: &BlockParams) -> Option<ObjectState> {
+        let k = packet::n_source(first.obj_len as usize, p.packet_size());
+        let decoder = Decoder::new(k, p.symbol_size(), first.image_id).ok()?;
+        Some(ObjectState { first, decoder, symbol_size: p.symbol_size(), solved: None, partial_reported: 0 })
+    }
+
+    pub fn k(&self) -> usize {
+        self.decoder.k()
+    }
+
+    /// Solve when there are K symbols or more; true = every source symbol known.
+    pub fn try_solve(&mut self) -> bool {
+        if self.decoder.n_received() >= self.decoder.k() {
+            self.solved = Some(self.decoder.solve());
+        }
+        self.complete()
+    }
+
+    fn complete(&self) -> bool {
+        matches!(&self.solved, Some((_, known)) if known.iter().all(|&k| k))
+    }
+
+    /// The object's bytes, if complete.
+    pub fn data(&self) -> Option<Vec<u8>> {
+        if !self.complete() {
+            return None;
+        }
+        let (src, _) = self.solved.as_ref().unwrap();
+        let mut out: Vec<u8> = src.concat();
+        out.truncate(self.first.obj_len as usize);
+        Some(out)
+    }
+
+    /// (n, bytes): the first n source symbols received directly, in order; no solving.
+    pub fn quick_prefix(&self) -> (usize, Option<Vec<u8>>) {
+        let sym = self.decoder.symbols();
+        let mut n = 0;
+        while n < self.decoder.k() && sym.contains_key(&(n as u16)) {
+            n += 1;
+        }
+        if n == 0 {
+            return (0, None);
+        }
+        let mut out: Vec<u8> = (0..n).flat_map(|i| sym[&(i as u16)].iter().cloned()).collect();
+        out.truncate(self.first.obj_len as usize);
+        (n, Some(out))
+    }
+
+    /// The first bytes known without a gap (for an incomplete object); None if the
+    /// first symbol is missing.
+    pub fn prefix(&mut self) -> Option<Vec<u8>> {
+        if self.solved.is_none() {
+            self.solved = Some(self.decoder.solve());
+        }
+        let (src, known) = self.solved.as_ref().unwrap();
+        let n = known.iter().position(|&k| !k).unwrap_or(known.len());
+        if n == 0 {
+            return None;
+        }
+        let mut out: Vec<u8> = src[..n].concat();
+        out.truncate(self.first.obj_len as usize);
+        Some(out)
+    }
+}
+
+/// What the live display is told (pipeline's emit kinds "packet", "object", "partial").
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    Packet { obj: u8, esi: u16, k: usize, block: i64 },
+    Object { obj: u8, data: Vec<u8> },
+    Partial { obj: u8, data: Vec<u8>, length: u32 },
+}
+
+/// What the receiver has collected so far, over all parts and segments (_RxState).
+#[derive(Default)]
+pub struct RxState {
+    /// by object number (a BTreeMap: max() = the last key, as Python's max(dict))
+    pub objects: BTreeMap<u8, ObjectState>,
+    pub raw_blocks: BTreeMap<i64, Vec<u8>>,
+    pub total: usize,
+    pub failed: usize,
+    pub corrected: i64,
+    pub max_drift: f64,
+    /// the parameters of the part that carries the main picture (the highest object)
+    pub main_params: Option<BlockParams>,
+    /// false = nobody listens: no events (pipeline: emit is _no_events)
+    pub listening: bool,
+    pub events: Vec<Event>,
+    pub reported: BTreeSet<u8>,
+    /// packets from earlier transmissions (RxMemory)
+    pub n_before: usize,
+}
+
+impl RxState {
+    pub fn all_complete(&mut self, n_objects: usize) -> bool {
+        self.objects.len() == n_objects && self.objects.values_mut().all(|o| o.try_solve())
+    }
+
+    /// Hand one decoded codeword to the fountain decoder (_add_codeword). false = not
+    /// usable (no packet, another picture, an object above the K limit).
+    pub fn add_codeword(&mut self, message: Option<&[u8]>, n_fixed: i64, p: &BlockParams,
+                        image_id: u16, block: i64) -> bool {
+        let Some(pkt) = message.and_then(packet::parse_packet) else { return false };
+        if pkt.image_id != image_id || packet::n_source(pkt.obj_len as usize, p.packet_size()) > MAX_K {
+            return false;
+        }
+        self.corrected += n_fixed;
+        let obj = pkt.obj;
+        let stale = matches!(self.objects.get(&obj),
+                             Some(o) if o.first.obj_len != pkt.obj_len || o.symbol_size != p.symbol_size());
+        if stale {
+            // remembered packets of another size (sent with another FEC): start over
+            self.objects.remove(&obj);
+        }
+        if !self.objects.contains_key(&obj) {
+            let Some(o) = ObjectState::new(pkt.clone(), p) else { return false };
+            self.objects.insert(obj, o);
+        }
+        let o = self.objects.get_mut(&obj).unwrap();
+        o.decoder.add(pkt.esi, &pkt.data);
+        if Some(&obj) == self.objects.keys().next_back() {
+            self.main_params = Some(*p);
+        }
+        if !self.listening {
+            return true;
+        }
+        let o = self.objects.get_mut(&obj).unwrap();
+        let k = o.k();
+        self.events.push(Event::Packet { obj, esi: pkt.esi, k, block });
+        if !self.reported.contains(&obj) && o.decoder.n_received() >= k && o.try_solve() {
+            self.reported.insert(obj);
+            let data = o.data().unwrap();
+            self.events.push(Event::Object { obj, data });
+        } else if !self.reported.contains(&obj) && (pkt.esi as usize) < k && pkt.codec == CODEC_WEBP {
+            let (n, data) = o.quick_prefix();
+            let step = ((PARTIAL_STEP * k as f64) as usize).max(2);
+            if n >= o.partial_reported + step {
+                o.partial_reported = n;
+                let length = o.first.obj_len;
+                self.events.push(Event::Partial { obj, data: data.unwrap(), length });
+            }
+        }
+        true
+    }
+
+    fn packets(&self) -> usize {
+        self.objects.values().map(|o| o.decoder.n_received()).sum()
+    }
+}
+
+/// Packets of pictures not received completely, kept by image_id (pipeline.RxMemory).
+#[derive(Default)]
+pub struct RxMemory {
+    /// in insertion order, newest last
+    states: Vec<(u16, RxState)>,
+}
+
+impl RxMemory {
+    /// The state to receive into: the remembered one with fresh counters, or a new one.
+    /// Returns it with (packets known before, (object, esi) pairs known, K per object)
+    /// for the "memory" event when packets were known.
+    pub fn take(&mut self, image_id: u16, listening: bool) -> (RxState, Option<MemoryNote>) {
+        let mut note = None;
+        let st = match self.states.iter().position(|(id, _)| *id == image_id) {
+            None => RxState::default(),
+            Some(i) => {
+                let old = self.states.remove(i).1;
+                let mut st = RxState { objects: old.objects, ..Default::default() };
+                st.n_before = st.packets();
+                if st.n_before > 0 {
+                    note = Some(MemoryNote {
+                        packets: st.n_before,
+                        known: st.objects.iter()
+                            .flat_map(|(&o, ob)| ob.decoder.symbols().keys().map(move |&e| (o, e)))
+                            .collect(),
+                        k: st.objects.iter().map(|(&o, ob)| (o, ob.k())).collect(),
+                    });
+                }
+                st
+            }
+        };
+        let mut st = st;
+        st.listening = listening;
+        (st, note)
+    }
+
+    /// Keep a state (after a transmission) as the newest; drops the oldest beyond 8.
+    pub fn put(&mut self, image_id: u16, st: RxState) {
+        self.states.retain(|(id, _)| *id != image_id);
+        self.states.push((image_id, st));
+        while self.states.len() > MAX_IMAGES {
+            self.states.remove(0);
+        }
+    }
+
+    pub fn forget(&mut self, image_id: u16) {
+        self.states.retain(|(id, _)| *id != image_id);
+    }
+
+    pub fn packets(&self, image_id: u16) -> usize {
+        self.states.iter().find(|(id, _)| *id == image_id).map_or(0, |(_, s)| s.packets())
+    }
+}
+
+/// The "memory" event's contents (pipeline.RxMemory.state).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MemoryNote {
+    pub packets: usize,
+    pub known: Vec<(u8, u16)>,
+    pub k: Vec<(u8, usize)>,
+}
+
+/// (channel, looks) per carrier from blocks' pilot estimates (_channel_prior): their sum
+/// weighted by the looks, each block first turned onto the first one's common phase.
+pub fn channel_prior(blocks: &[(Vec<Complex64>, Vec<f64>)]) -> (Vec<Complex64>, Vec<f64>) {
+    let (h0, l0) = &blocks[0];
+    let mut acc: Vec<Complex64> = h0.iter().zip(l0).map(|(h, &l)| h * l).collect();
+    let mut looks = l0.clone();
+    for (h, l) in &blocks[1..] {
+        let turn: Complex64 = acc.iter().zip(h.iter().zip(l)).map(|(a, (h, &l))| a.conj() * h * l).sum();
+        let rot = Complex64::from_polar(1.0, -turn.im.atan2(turn.re));
+        for j in 0..acc.len() {
+            acc[j] += h[j] * l[j] * rot;
+            looks[j] += l[j];
+        }
+    }
+    let ch = acc.iter().zip(&looks).map(|(a, &l)| if l > 0.0 { a / l.max(1e-12) } else { Complex64::new(0.0, 0.0) }).collect();
+    (ch, looks)
+}

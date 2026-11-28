@@ -27,6 +27,7 @@ pub mod ofdm_rx;
 pub mod packet;
 pub mod resample;
 pub mod rs;
+pub mod rx;
 pub mod signals;
 pub mod sync;
 pub mod tables;

@@ -310,6 +310,16 @@ Python's zlib module, so level 9 gives the same bytes; libz-sys builds for Andro
 the NDK). All 28 vectors of vectors.json match. safe_name / wrap / unwrap / split equal
 to Python on 410 stress names (test_core.py).
 
+**Stage 3 continued: the receiver in Rust (porting order 6), in steps:** 3a the chain after
+demodulation (FEC block -> packets -> fountain objects), 3b the segment decoder (blocks,
+clock, offset, channel prior, second pass + `echo`), 3c `receive_band` (preambles,
+headers, postambles, parts, RxMemory), 3d the streaming receiver, 3e the analog modem.
+
+3a done 2026-11-28: `rx.rs` (fec_decode_block, ObjectState, RxState.add_codeword with the
+live events, RxMemory, channel_prior). test_core.py feeds a real two-object
+transmission's blocks with noisy soft bits through both: the same messages, corrected
+counts, events, counters, object data and prefixes for rs / ldpc / ldpc23 / ldpc12.
+
 **Stage 3 and on:** porting order 3-9 (section 8): modems TX, modems RX, sync + header,
 batch and streaming receiver, doppler + ultra, analog; then Android without Chaquopy for
 the protocol. The pytest backend switch (section 9) runs the whole suite against the

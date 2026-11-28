@@ -116,6 +116,16 @@ impl Decoder {
         self.symbols.len()
     }
 
+    /// Source symbols of the object.
+    pub fn k(&self) -> usize {
+        self.k
+    }
+
+    /// The received symbols by esi (sorted).
+    pub fn symbols(&self) -> &BTreeMap<u16, Vec<u8>> {
+        &self.symbols
+    }
+
     /// Gaussian elimination over GF(2), the same steps as the Python reference.
     /// Returns (source symbols, known): rows not determined are zero and not known.
     pub fn solve(&self) -> (Vec<Vec<u8>>, Vec<bool>) {

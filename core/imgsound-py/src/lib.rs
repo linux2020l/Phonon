@@ -259,6 +259,78 @@ fn file_split<'py>(py: Python<'py>, wrapped: &[u8], symbol_size: usize) -> Optio
     ic::filedata::split(wrapped, symbol_size).map(|v| v.iter().map(|o| PyBytes::new(py, o)).collect())
 }
 
+/// pipeline's FEC name + rs_parity + depth -> the core's block parameters.
+fn block_params(fec: &str, rs_parity: usize, depth: usize, use_erasures: bool) -> PyResult<ic::rx::BlockParams> {
+    let fec = match ic::ldpc::k_of(fec) {
+        Some(k) => ic::rx::Fec::Ldpc { k },
+        None if fec == "rs" => ic::rx::Fec::Rs { parity: rs_parity },
+        None => return Err(PyValueError::new_err(format!("unknown FEC {fec:?}"))),
+    };
+    Ok(ic::rx::BlockParams { fec, depth, use_erasures })
+}
+
+/// pipeline._fec_decode_block in Rust: [(message or None, corrected)].
+#[pyfunction]
+#[pyo3(signature = (data, quality, llr, fec, rs_parity, depth, use_erasures=true))]
+fn fec_decode_block<'py>(py: Python<'py>, data: &[u8], quality: Vec<f64>, llr: Vec<f64>, fec: &str,
+                         rs_parity: usize, depth: usize, use_erasures: bool)
+                         -> PyResult<Vec<(Option<Bound<'py, PyBytes>>, i64)>> {
+    let p = block_params(fec, rs_parity, depth, use_erasures)?;
+    let out = ic::rx::fec_decode_block(data, &quality, &llr, &p, 0);
+    Ok(out.into_iter().map(|(m, n)| (m.map(|m| PyBytes::new(py, &m)), n)).collect())
+}
+
+/// pipeline._RxState + _add_codeword in Rust, for the comparison tests.
+#[pyclass]
+struct RxState {
+    inner: ic::rx::RxState,
+}
+
+#[pymethods]
+impl RxState {
+    #[new]
+    fn new(listening: bool) -> Self {
+        RxState { inner: ic::rx::RxState { listening, ..Default::default() } }
+    }
+
+    #[pyo3(signature = (message, n_fixed, fec, rs_parity, depth, image_id, block=-1))]
+    fn add_codeword(&mut self, message: Option<&[u8]>, n_fixed: i64, fec: &str, rs_parity: usize,
+                    depth: usize, image_id: u16, block: i64) -> PyResult<bool> {
+        let p = block_params(fec, rs_parity, depth, true)?;
+        Ok(self.inner.add_codeword(message, n_fixed, &p, image_id, block))
+    }
+
+    /// The events so far as tuples: ("packet", obj, esi, k, block), ("object", obj,
+    /// data), ("partial", obj, data, length); cleared.
+    fn take_events<'py>(&mut self, py: Python<'py>) -> Vec<Bound<'py, pyo3::types::PyTuple>> {
+        use ic::rx::Event;
+        std::mem::take(&mut self.inner.events).into_iter().map(|e| match e {
+            Event::Packet { obj, esi, k, block } => ("packet", obj, esi, k, block).into_pyobject(py).unwrap(),
+            Event::Object { obj, data } => ("object", obj, PyBytes::new(py, &data)).into_pyobject(py).unwrap()
+                .into_any().cast_into().unwrap(),
+            Event::Partial { obj, data, length } => ("partial", obj, PyBytes::new(py, &data), length)
+                .into_pyobject(py).unwrap().into_any().cast_into().unwrap(),
+        }).collect()
+    }
+
+    /// (corrected, objects: {obj: (k, received, data or None, prefix or None)}).
+    fn summary<'py>(&mut self, py: Python<'py>)
+        -> (i64, std::collections::BTreeMap<u8, (usize, usize, Option<Bound<'py, PyBytes>>, Option<Bound<'py, PyBytes>>)>) {
+        let mut out = std::collections::BTreeMap::new();
+        for (&o, st) in self.inner.objects.iter_mut() {
+            st.try_solve();
+            if st.solved.is_none() {
+                st.solved = Some(st.decoder.solve());
+            }
+            let data = st.data();
+            let prefix = if data.is_none() { st.prefix() } else { None };
+            out.insert(o, (st.k(), st.decoder.n_received(), data.map(|d| PyBytes::new(py, &d)),
+                           prefix.map(|d| PyBytes::new(py, &d))));
+        }
+        (self.inner.corrected, out)
+    }
+}
+
 #[pymodule]
 fn imgsound_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fmix32, m)?)?;
@@ -288,5 +360,7 @@ fn imgsound_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(file_wrap, m)?)?;
     m.add_function(wrap_pyfunction!(file_unwrap, m)?)?;
     m.add_function(wrap_pyfunction!(file_split, m)?)?;
+    m.add_function(wrap_pyfunction!(fec_decode_block, m)?)?;
+    m.add_class::<RxState>()?;
     Ok(())
 }

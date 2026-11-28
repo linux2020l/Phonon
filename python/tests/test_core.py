@@ -292,3 +292,49 @@ def test_safe_name_and_wrap():
         for sym in (113, 600):
             assert core.file_split(w, sym) == filedata.split(w, sym)
     assert core.file_split(b"x" * (256 * 2048 * 2), 2) is None
+
+
+@pytest.mark.parametrize("fec_name", ["rs", "ldpc", "ldpc23", "ldpc12"])
+def test_receive_chain(fec_name):
+    """pipeline._fec_decode_block + _add_codeword (+ _RxState, _ObjectState) in Rust:
+    the same messages, corrected counts, events (packet / object / partial), counters,
+    object data and prefixes as the reference, from noisy soft bits of a real
+    transmission's blocks (some codewords fail, so objects stay incomplete too)."""
+    from imgsound import pipeline
+    from imgsound.modem import DemodResult
+    p = pipeline.ProtocolParams(modem="air-16qam", fec=fec_name, repair_fraction=0.05)
+    rng = np.random.default_rng(len(fec_name))
+    objs = [bytes(rng.integers(0, 256, n, dtype=np.uint8)) for n in (900, 5000)]
+    image_id = packets.make_image_id(*objs)
+    blocks = pipeline.build_blocks_objects(objs, [0.05, 0.05], packets.CODEC_WEBP, p, image_id)
+    ref_st, ref_ev = pipeline._RxState(), []
+    ref_st.emit = lambda kind, **d: ref_ev.append((kind, *d.values()))
+    ours = core.RxState(True)
+    for b, blk in enumerate(blocks):
+        bits = np.unpackbits(np.frombuffer(blk, np.uint8)).astype(float)
+        sigma = [0.3, 0.9, 1.3][b % 3]                     # clean, marginal, mostly failing
+        y = (1 - 2 * bits) + sigma * rng.standard_normal(len(bits))
+        llr = 2 * y / sigma ** 2
+        data = np.packbits(y < 0).tobytes()
+        quality = rng.uniform(0, 1, len(blk))
+        d = DemodResult(data, quality, 0.0, llr)
+        ref = pipeline._fec_decode_block(d, p)
+        got = core.fec_decode_block(data, quality.tolist(), llr.tolist(), p.fec, p.rs_parity,
+                                    p.interleave_depth)
+        assert got == ref
+        for msg, fixed in ref:
+            a = pipeline._add_codeword(msg, max(fixed, 0), p, image_id, ref_st, block=b)
+            assert ours.add_codeword(msg, max(fixed, 0), p.fec, p.rs_parity, p.interleave_depth,
+                                     image_id, b) == a
+        assert ours.take_events() == ref_ev
+        ref_ev.clear()
+    corrected, summary = ours.summary()
+    assert corrected == ref_st.corrected
+    assert sorted(summary) == sorted(ref_st.objects)
+    for o, (k, n, data, prefix) in summary.items():
+        r = ref_st.objects[o]
+        r.try_solve()
+        assert (k, n) == (r.decoder.k, len(r.decoder.symbols))
+        assert data == r.data()
+        if data is None:
+            assert prefix == r.prefix()
