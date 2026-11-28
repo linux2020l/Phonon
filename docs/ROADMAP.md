@@ -304,6 +304,31 @@ before the protocol settles (the Python GUI is handier while it changes).
       drawings) so the model is not only good at landscapes; a held-out test set never
       trained on; duplicates and tiny / blurry pictures filtered out.
 
+24. **Channel test in the apps** (approved 2026-11-29; the author: "important"). Built on
+    `phonon/probe.py` (12.8 s probe: preambles A / B, noise, 100-22000 Hz sweep, 1 kHz level
+    steps; analyze = response, usable band, SNR per band, echo beyond each prefix, clock ppm,
+    AGC / limiter, clipping; suggest_modems), measured in every hardware run.
+    1. **The probe in the Rust core** (make + analyze + suggest), equal to the Python
+       reference on the saved probe recordings (as every other port).
+    2. **The Channel screen**: device A "Play test signal"; device B's normal listening
+       recognizes the probe by itself (or "Analyze recording") and shows: SNR over frequency
+       with the usable band, echo beyond the prefix, clock error, AGC yes / no, clipping, and
+       a plain verdict ("fastest reliable: air-64qam, +6 dB margin; safe: air-16qam; nothing
+       above 15 kHz: band 300-15000") with **Use this** (sets the Transmit modem and band).
+       Each direction separately (speakers and microphones differ).
+       **Radio**: a probe in the radio's band (300-3400 Hz), with the legality reminder
+       before it goes on air; NOT shortened at the cost of the measurement (the author):
+       its length is whatever keeps the same accuracy (a narrower sweep can be as long per
+       Hz as the full one; the noise and level parts keep their length).
+       **Passive view** (the author: "especially interesting"): during normal reception the
+       receiver already measures every carrier's SNR from the pilots: the Channel screen
+       shows "the channel of the last transmission" without any probe (no echo beyond the
+       modem's band, but free, and always up to date).
+    3. **The verdicts proven**: on our live recordings with a probe AND transmissions, the
+       predicted modem must be the one that actually decoded; a correction margin where they
+       differ. Later a "quick live test": a ladder of short real transmissions of the
+       candidate modems (as abtest.py), a fact instead of a prediction.
+
 ## Later: SDR (not audio)
 
 Agreed 2026-11-26: for an SDR (HackRF, PlutoSDR, RTL-SDR for receive only) the protocol
