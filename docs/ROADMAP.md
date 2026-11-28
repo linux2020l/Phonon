@@ -227,11 +227,12 @@ before the protocol settles (the Python GUI is handier while it changes).
     - **Microphone mode: Unprocessed is the recommended default** (the author, from the live
       tests), also on phones that do not report it (the S23+); fall back to voice recognition
       only if recording with it fails. Today's app puts voice recognition first there.
-    - **One speaker for the dense modes**: a visible reminder (the author: "somewhere; how
-      later") that the air QAM modes need ONE speaker (Output: left only; two speakers cancel
-      each other at some frequencies, the 2026-11-27 finding). Options: a notice on the
-      Close range preset (mockup v6), the default speaker set to left for those modes, a
-      check before Play.
+    - **One speaker for the dense modes** (approved, mockup v8): a notice for every modem
+      of 16QAM and denser (16, 64, 256, 1024, 4096QAM, inclusive; not BPSK / QPSK / FSK):
+      "One speaker only: Output -> Left only or Right only" (two speakers cancel each other
+      at some frequencies, the 2026-11-27 finding), with "Don't remind me" on the notice
+      and a switch in Settings to bring it back. Its exact place may still move; it must
+      not be forgotten.
     - **About = author + open source** (the author, 2026-11-29: Phonon is open source):
       author Reyni, the GitHub profile and the project page, the licence, and "Built with open
       source" with every component's licence plus an "All licences" screen with the full

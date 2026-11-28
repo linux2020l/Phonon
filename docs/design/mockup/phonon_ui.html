@@ -576,7 +576,7 @@ function txPresets() {
     <div class="presets">${Object.entries(PRESETS).map(([k, v]) => `<button class="preset" data-act="preset" data-v="${k}" aria-pressed="${k === S.tx.preset}">
       <b>${v.name}</b><span>${v.hint} · ~${mss(v.est)}${v.exp ? ' · <span class="exp">experimental</span>' : ""}</span></button>`).join("")}</div>
     <div class="modemline"><b>${p.modem}</b> · ${p.rate}<br>${p.line}</div>
-    ${S.tx.preset === "close" ? `<div class="notice">${I.warn}<span><b>One speaker only</b> for the dense modes: Output → <b>Left only</b>. Two speakers cancel each other at some frequencies and the picture breaks. (Where this reminder lives: to be decided.)</span></div>` : ""}</div>`;
+    ${/16qam|64qam|256qam|1024qam|4096qam/.test(p.modem) && !S.noSpk ? `<div class="notice">${I.warn}<span><b>One speaker only</b> for 16QAM and denser: Output → <b>Left only</b> or <b>Right only</b>. Two speakers cancel each other at some frequencies and the picture breaks.<br><button class="btn ghost" data-act="nospk" style="min-height:34px;padding:4px 10px;margin-top:6px">Don't remind me</button></span></div>` : ""}</div>`;
 }
 function txSettings(openFirst) {
   const p = PRESETS[S.tx.preset];
@@ -797,6 +797,7 @@ function setScreen() {
     ${sw("daud", "Save the audio heard", "for analysis on the PC", true)}</div>`;
   const dev = `<div class="card"><span class="h">Audio</span>
     ${sel("dout", "Output", ["System default", "Speakers (Realtek)", "USB audio (radio)", "Headphones"], "System default")}
+    ${sw("dspk", "Remind me: one speaker for 16QAM and denser", "two speakers cancel each other at some frequencies", !S.noSpk)}
     ${sel("din", "Input", ["System default", "Built-in microphone", "USB audio (radio)", "Headset"], "System default")}
     ${sel("dmic", "Microphone mode", ["Unprocessed (recommended)", "Voice recognition", "Default"], "Unprocessed (recommended)")}
     <label class="field"><span>Output level <b class="mono">80 %</b></span><input type="range" min="0" max="100" value="80"></label></div>`;
@@ -893,6 +894,7 @@ document.addEventListener("click", e => {
     S.rx.listening = v === "listen" || v === "receiving" || (v === "partial" && S.rx.auto) || (v === "complete" && !S.rx.auto); }
   if (a === "sig") S.rx.sig = v;
   if (a === "pm") S.pm = v;
+  if (a === "nospk") S.noSpk = true;
   if (a === "lang") S.lang = v;
   if (a === "harder") { S.rx.harder = "run"; setTimeout(() => { if (S.rx.harder === "run") { S.rx.harder = "done"; render(); } }, 2500); }
   if (a === "kind") { S.tx.kind = v; if (S.tx.state === "ready") S.tx.state = "stale"; }
