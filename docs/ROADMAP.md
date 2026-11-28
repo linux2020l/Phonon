@@ -237,6 +237,10 @@ before the protocol settles (the Python GUI is handier while it changes).
     - decision-directed channel tracking: decoded codewords re-encoded as extra pilots for
       the next symbols (dense QAM in a moving room);
     - the echo combining of item 20.
+    Expensive algorithms are the user's choice (the author): after Stop listening, a button
+    "Try harder" runs the deep post-processing over the saved audio (progress, cancel), with
+    a Settings option to do it automatically when a transmission ends incomplete (auto mode,
+    with the auto-save of item 21). The live path stays light enough for weak phones.
 
 ## Later: SDR (not audio)
 

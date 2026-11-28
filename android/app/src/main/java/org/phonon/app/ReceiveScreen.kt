@@ -218,7 +218,12 @@ class RxState : RxListener {
                 ?.let { JSONObject(it) }?.takeIf { it.length() > 0 }
         } else null
         val png = if (kind == "object" || kind == "done" || kind == "partial" || kind == "analog_progress") {
-            receiver?.picturePng()
+            try {
+                receiver?.picturePng()
+            } catch (e: OutOfMemoryError) {
+                ui.post { status = "picture too large to show on this device (it is still received)" }
+                null
+            }
         } else null
         ui.post {
             if (info != null) file = info
@@ -364,13 +369,24 @@ fun ReceiveScreen(s: RxState) {
             context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
         }
     }
-    val savePng = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("image/png")) { uri ->
-        val bmp = s.picture
-        if (uri != null && bmp != null) scope.launch(Dispatchers.IO) {
-            context.contentResolver.openOutputStream(uri)?.use {
-                bmp.compress(Bitmap.CompressFormat.PNG, 100, it)
-            }
+    // The picture at FULL size (the screen shows at most 2048 px): a complete whole picture as
+    // the received WebP itself, else a PNG (CoreReceiver.savePicture). Prepared first, off the
+    // UI thread, then the "save as" for its type.
+    var toSave by remember { mutableStateOf<ByteArray?>(null) }
+    val onPicked: (android.net.Uri?) -> Unit = { uri ->
+        val bytes = toSave
+        if (uri != null && bytes != null) scope.launch(Dispatchers.IO) {
+            context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+        }
+    }
+    val saveWebp = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/webp"), onPicked)
+    val savePng = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png"), onPicked)
+    fun savePicture() {
+        val r = s.receiver ?: return
+        scope.launch {
+            val pic = withContext(Dispatchers.Default) { runCatching { r.savePicture() }.getOrNull() } ?: return@launch
+            toSave = pic.first
+            if (pic.second == "webp") saveWebp.launch("received.webp") else savePng.launch("received.png")
         }
     }
     LaunchedEffect(s.listening) {
@@ -417,7 +433,7 @@ fun ReceiveScreen(s: RxState) {
                             Text("Save as")
                         }
                     } else {
-                        OutlinedButton(enabled = s.picture != null, onClick = { savePng.launch("received.png") }) {
+                        OutlinedButton(enabled = s.picture != null, onClick = { savePicture() }) {
                             Text("Save")
                         }
                     }

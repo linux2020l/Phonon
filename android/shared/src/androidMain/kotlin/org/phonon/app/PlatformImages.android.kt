@@ -40,11 +40,12 @@ actual object PlatformImages {
 
     /** ImageDecoder (Android 9+) decodes what it can of an incomplete file and leaves the rest
      *  empty (transparent, or black on some phones: seen on the S23+). */
-    actual fun decodeTruncated(prefix: ByteArray): Pixels? {
+    actual fun decodeTruncated(prefix: ByteArray, sample: Int): Pixels? {
         if (Build.VERSION.SDK_INT < 28) return null
         return try {
             pixels(ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(prefix))) { decoder, _, _ ->
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                if (sample > 1) decoder.setTargetSampleSize(sample)
                 decoder.setOnPartialImageListener { true }
             })
         } catch (e: Exception) {

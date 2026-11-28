@@ -25,10 +25,26 @@ actual object PlatformImages {
             val info = ImageInfo(c.width, c.height, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL)
             val bmp = Bitmap().apply { allocPixels(info) }
             c.readPixels(bmp)
-            fromBitmap(bmp)
+            fromBitmap(bmp).let { if (sample > 1) shrink(it, sample) else it }
         } catch (e: Exception) {
             null
         }
+    }
+
+    /** 1/[s] of the size (ceil, as Android's inSampleSize), each pixel the mean of its s x s
+     *  box. Skia's codec has no subsampled WebP decode; the PC has the memory for the full one. */
+    private fun shrink(p: Pixels, s: Int): Pixels {
+        val (w, h) = (p.width + s - 1) / s to (p.height + s - 1) / s
+        val out = Pixels(w, h)
+        for (y in 0 until h) for (x in 0 until w) {
+            var r = 0; var g = 0; var b = 0; var n = 0
+            for (yy in y * s until minOf(p.height, y * s + s)) for (xx in x * s until minOf(p.width, x * s + s)) {
+                val c = p.argb[yy * p.width + xx]
+                r += (c shr 16) and 255; g += (c shr 8) and 255; b += c and 255; n++
+            }
+            out.argb[y * w + x] = (0xFF shl 24) or ((r / n) shl 16) or ((g / n) shl 8) or (b / n)
+        }
+        return out
     }
 
     actual fun orientation(data: ByteArray): Int = codec(data)?.encodedOrigin?.ordinal?.plus(1) ?: 1
@@ -38,7 +54,7 @@ actual object PlatformImages {
 
     /** Skia's codec refuses a cut-off file outright: no fallback on the PC (the zero-filled
      *  decode of Pictures.decodePartial is the normal path anyway). */
-    actual fun decodeTruncated(prefix: ByteArray): Pixels? = null
+    actual fun decodeTruncated(prefix: ByteArray, sample: Int): Pixels? = null
 
     private fun encode(p: Pixels, fmt: EncodedImageFormat, quality: Int): ByteArray {
         val bytes = ByteArray(p.argb.size * 4)

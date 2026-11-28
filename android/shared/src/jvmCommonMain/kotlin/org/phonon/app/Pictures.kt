@@ -66,7 +66,7 @@ expect object PlatformImages {
 
     /** A cut-off file decoded as far as the data goes, rows below empty (alpha 0 / black),
      *  or null if the platform cannot (the fallback of [Pictures.decodePartial]). */
-    fun decodeTruncated(prefix: ByteArray): Pixels?
+    fun decodeTruncated(prefix: ByteArray, sample: Int = 1): Pixels?
 }
 
 /**
@@ -86,6 +86,19 @@ object Pictures {
     private val PARTIAL_STEPS = intArrayOf(4, 16)  // image_codec.PARTIAL_STEPS
 
     fun decode(data: ByteArray): Pixels? = PlatformImages.decode(data)
+
+    /** Longest side and pixel count a picture is SHOWN at: an 8K picture is 132 MB of
+     *  pixels per copy, more than a phone's app memory allows several times over (a crash
+     *  receiving 8K, 2026-11-28). The screen does not need more; saving takes the original. */
+    const val DISPLAY_MAX_SIDE = 2048
+    const val DISPLAY_MAX_PIXELS = 4_200_000L
+
+    /** The power-of-2 subsampling that brings a w x h picture within the display limits. */
+    fun displaySample(w: Int, h: Int): Int {
+        var s = 1
+        while (maxOf(w, h) / s > DISPLAY_MAX_SIDE || w.toLong() * h / (s.toLong() * s) > DISPLAY_MAX_PIXELS) s *= 2
+        return s
+    }
 
     /** The picture upright (what PIL's exif_transpose does) for EXIF orientation [o]. */
     fun upright(p: Pixels, o: Int): Pixels {
@@ -211,8 +224,9 @@ object Pictures {
         }.toString()
     }
 
-    /** The receiver's "parts" JSON (layout, objects, partly received parts) -> picture. */
-    fun composeParts(partsJson: String): Pixels? {
+    /** The receiver's "parts" JSON (layout, objects, partly received parts) -> picture,
+     *  subsampled by [sample] (1 = full size; [displaySample] for the screen). */
+    fun composeParts(partsJson: String, sample: Int = 1): Pixels? {
         val parts = Json.parseToJsonElement(partsJson).jsonObject
         val layout = parts["layout"] as? JsonObject ?: return null
         val objects = parts["objects"]!!.jsonObject.entries.associate { (k, v) -> k.toInt() to Base64.decode(v.jsonPrimitive.content) }
@@ -221,22 +235,27 @@ object Pictures {
             k.toInt() to (Base64.decode(p[0].jsonPrimitive.content) to p[1].jsonPrimitive.int)
         }
         if (objects.isEmpty() && partial.isEmpty()) return null
-        return compose(layout, objects, partial)
+        return compose(layout, objects, partial, sample)
     }
 
     /**
      * The best picture from the parts that arrived (image_codec.compose): background the
      * preview scaled up (hybrid) or mid grey; on top every tile that decodes; a part that
      * arrived only partly shows its exact top rows (below them the preview, or the decoder's
-     * guess dimmed toward grey). null = nothing to show.
+     * guess dimmed toward grey). null = nothing to show. [sample] > 1: everything decoded
+     * subsampled (the decoders do it, so the full size is never in memory) and placed at
+     * 1/sample.
      */
-    fun compose(layout: JsonObject, objects: Map<Int, ByteArray>, partial: Map<Int, Pair<ByteArray, Int>>): Pixels? {
+    fun compose(layout: JsonObject, objects: Map<Int, ByteArray>, partial: Map<Int, Pair<ByteArray, Int>>,
+                sample: Int = 1): Pixels? {
         val mode = layout.int("mode")
         if (mode == LAYOUT_RAW || mode == LAYOUT_FILE) return null
-        val (w, h) = layout.int("width") to layout.int("height")
-        if (w <= 0 || h <= 0) return null
+        val (fw, fh) = layout.int("width") to layout.int("height")
+        if (fw <= 0 || fh <= 0) return null
+        val (w, h) = (fw + sample - 1) / sample to (fh + sample - 1) / sample
         val canvas = Pixels.filled(w, h, GREY)
         var hasPreview = false
+        fun dec(b: ByteArray) = PlatformImages.decode(b, sample)
         if (mode == LAYOUT_PREVIEW) objects[0]?.let(::decode)?.let {
             canvas.paste(bilinear(it, w, h), 0, 0)
             hasPreview = true
@@ -246,16 +265,17 @@ object Pictures {
         layout["boxes"]!!.jsonArray.forEachIndexed { t, bx ->
             val (l, top, r, b) = bx.jsonArray.map { it.jsonPrimitive.int }
             val obj = first + t
-            val tile = objects[obj]?.let(::decode)
+            val tile = objects[obj]?.let(::dec)
+            val (x, y) = l / sample to top / sample
             if (tile != null) {
-                canvas.paste(tile, l, top)
+                canvas.paste(tile, x, y)
                 covered += (r - l).toLong() * (b - top)
                 return@forEachIndexed
             }
             val p = partial[obj] ?: return@forEachIndexed
-            val (img, rows) = decodePartial(p.first, p.second) ?: return@forEachIndexed
-            if (!hasPreview && rows < img.height) canvas.paste(img, l, top, alpha = 0.4)   // the guess, 40 % over grey
-            canvas.paste(img, l, top, rows)
+            val (img, rows) = decodePartial(p.first, p.second, sample) ?: return@forEachIndexed
+            if (!hasPreview && rows < img.height) canvas.paste(img, x, y, alpha = 0.4)   // the guess, 40 % over grey
+            canvas.paste(img, x, y, rows)
             covered += (r - l).toLong() * rows
         }
         return if (covered == 0L && !hasPreview) null else canvas
@@ -270,10 +290,13 @@ object Pictures {
      * the scene, not noise. Which rows are exact: decode again with other fillers (a random
      * byte every 4th, then 16th byte); from the first row that differs on, the filler
      * decides; minus one macroblock row of margin. Returns (picture, exact rows), or null.
+     * [sample] > 1: decoded subsampled, rows counted at that scale.
      */
-    fun decodePartial(prefix: ByteArray, total: Int): Pair<Pixels, Int>? {
+    fun decodePartial(prefix: ByteArray, total: Int, sample: Int = 1): Pair<Pixels, Int>? {
         if (prefix.isEmpty() || prefix.size >= total) return null
         val missing = total - prefix.size
+        fun decode(b: ByteArray) = PlatformImages.decode(b, sample)
+        fun truncated(b: ByteArray) = truncated(b, sample)
         val base = decode(prefix + ByteArray(missing)) ?: return truncated(prefix)
         val rnd = Random(0x1A5)
         val others = mutableListOf<Pixels>()
@@ -296,14 +319,14 @@ object Pictures {
                 if (!same) { rows = y; break }
             }
         }
-        if (rows < h) rows = maxOf(0, rows - PARTIAL_MARGIN_ROWS)
+        if (rows < h) rows = maxOf(0, rows - (PARTIAL_MARGIN_ROWS + sample - 1) / sample)
         return if (rows > 0) base to rows else null
     }
 
     /** Fallback: the platform's own decode of the cut-off file; exact rows end where the
      *  empty run at the bottom begins (transparent, or black on some phones). */
-    private fun truncated(prefix: ByteArray): Pair<Pixels, Int>? {
-        val p = PlatformImages.decodeTruncated(prefix) ?: return null
+    private fun truncated(prefix: ByteArray, sample: Int): Pair<Pixels, Int>? {
+        val p = PlatformImages.decodeTruncated(prefix, sample) ?: return null
         var rows = 0
         for (y in p.height - 1 downTo 0) {
             if ((0 until p.width).any { x -> val c = p[x, y]; (c ushr 24) != 0 && (c and 0xFFFFFF) != 0 }) { rows = y + 1; break }

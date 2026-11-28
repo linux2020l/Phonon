@@ -108,15 +108,48 @@ class CoreReceiver(private val listener: RxListener) {
 
     fun fileBytes(): ByteArray = Core.rxCallBytes(handle, "file_bytes", "[]")
 
-    /** The picture from what arrived so far, as PNG (empty: nothing to show). */
-    fun picturePng(): ByteArray {
+    /** The picture from what arrived so far, as PNG (empty: nothing to show), at most
+     *  [Pictures.DISPLAY_MAX_SIDE] (full = true: the full size, for saving; may not fit a
+     *  phone's memory for 8K: [savePicture] prefers the received file itself). */
+    fun picturePng(full: Boolean = false): ByteArray {
         val parts = Core.rxCallStr(handle, "parts", "[]")
         val json = kotlinx.serialization.json.Json.parseToJsonElement(parts) as kotlinx.serialization.json.JsonObject
         fun flag(k: String) = (json[k] as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"
         val pic = if (flag("file")) {
-            if (flag("file_image")) Pictures.decode(fileBytes()) else null   // an encrypted / signed picture
-        } else Pictures.composeParts(parts)
+            if (flag("file_image")) {                   // an encrypted / signed picture
+                val data = fileBytes()
+                val (w, h) = PlatformImages.bounds(data) ?: return ByteArray(0)
+                PlatformImages.decode(data, if (full) 1 else Pictures.displaySample(w, h))
+            } else null
+        } else {
+            val layout = json["layout"] as? kotlinx.serialization.json.JsonObject ?: return ByteArray(0)
+            fun int(k: String) = (layout[k] as kotlinx.serialization.json.JsonPrimitive).content.toInt()
+            Pictures.composeParts(parts, if (full) 1 else Pictures.displaySample(int("width"), int("height")))
+        }
         return pic?.let { PlatformImages.png(it) } ?: ByteArray(0)
+    }
+
+    /**
+     * The picture to save at full size: (bytes, extension). A complete picture sent whole is
+     * saved as the received WebP itself (exact, small, no decoding: an 8K picture never has
+     * to fit in memory); a composed or partial one as PNG at full size, or at display size
+     * when that does not fit in memory. null: nothing to save.
+     */
+    fun savePicture(): Pair<ByteArray, String>? {
+        val parts = Core.rxCallStr(handle, "parts", "[]")
+        val json = kotlinx.serialization.json.Json.parseToJsonElement(parts) as kotlinx.serialization.json.JsonObject
+        val layout = json["layout"] as? kotlinx.serialization.json.JsonObject
+        val objects = json["objects"] as? kotlinx.serialization.json.JsonObject
+        val partial = json["partial"] as? kotlinx.serialization.json.JsonObject
+        if (layout != null && objects != null && objects.size == 1 && (partial?.isEmpty() != false) &&
+            (layout["mode"] as kotlinx.serialization.json.JsonPrimitive).content.toInt() == 1 &&
+            (layout["boxes"] as kotlinx.serialization.json.JsonArray).size == 1) {
+            @OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
+            val webp = kotlin.io.encoding.Base64.decode((objects.values.first() as kotlinx.serialization.json.JsonPrimitive).content)
+            return webp to "webp"
+        }
+        val png = try { picturePng(full = true) } catch (e: OutOfMemoryError) { picturePng() }
+        return if (png.isEmpty()) null else png to "png"
     }
 
     fun close() = Core.rxFree(handle)
