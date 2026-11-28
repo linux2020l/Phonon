@@ -385,6 +385,10 @@ class ProtocolParams:
 
 DEFAULT_PARAMS = ProtocolParams()
 
+# The apps run receive / transmit_objects / stream.StreamReceiver on the Rust core when
+# they switch it on (rust_core.enable()); the library itself stays on this reference.
+USE_CORE = False
+
 
 def segment_label(h) -> str:
     """ "blocks 12-23 of 96, ~41 s left" for a segment header (GUI / app).
@@ -718,6 +722,9 @@ def transmit_objects(objects: list[bytes], layout: Layout, codec: int = packets.
     image_id and layout, so a receiver that kept the first attempt's packets
     (RxMemory) completes the picture with them. Nothing new on air: packets carry
     their own object number and esi."""
+    if USE_CORE:
+        from . import rust_core
+        return rust_core.transmit_objects(objects, layout, codec, params, timeline, more, more_fraction)
     sr = params.sample_rate
     image_id = packets.make_image_id(*objects)
     gap = np.zeros(int(GAP_S * sr))
@@ -957,6 +964,9 @@ def receive(samples: np.ndarray, params: ProtocolParams | None = None,
     receive_band on the audio as it is, and if nothing is received there, on its
     near-ultrasonic band shifted down (imgsound.ultra). The error raised is the
     audible one unless a preamble was found in the ultrasonic band."""
+    if USE_CORE:
+        from . import rust_core
+        return rust_core.receive(samples, params, events, memory)
     try:
         # the air pilot's warp undone first (no pilot: the audio unchanged)
         return receive_band(doppler.dewarp(samples), params, events, memory)
@@ -1252,6 +1262,8 @@ class RxMemory:
         self._states.pop(image_id, None)
 
     def packets(self, image_id: int) -> int:
+        if USE_CORE and getattr(self, "_core", None) is not None:
+            return self._core.packets(image_id)     # the core's copy (rust_core._memory)
         st = self._states.get(image_id)
         return sum(len(o.decoder.symbols) for o in st.objects.values()) if st else 0
 

@@ -46,6 +46,14 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
 
 ## Next (in this order unless decided otherwise)
 
+**Release goal (the author, 2026-11-28):** after the full release Phonon installs like any
+ordinary app, on the phone and on the PC: an APK / store build and a Windows installer
+(`.exe`), no Python or libraries to install. Route: (1) now, the PC GUI's library runs on the
+Rust core (Python stays the reference and the place for experiments); (2) before the
+release, one UI for both in Kotlin / Compose Multiplatform on the core (Android + desktop
+JVM, packaged as an installer): a UI change is made once, both apps stay the same. Not
+before the protocol settles (the Python GUI is handier while it changes).
+
 1. ~~E11 analog picture under receiver AGC~~ done: ceiling ~21-23 dB PSNR, little loss at low SNR (DESIGN E11). Follow-up: per-symbol gain for the analog body.
 2. ~~**Robust header in a reverberant room**~~ DONE (E14, receiver only): the preamble's
    timing lands 9-10 ms late there; retries 2-10 ms earlier read 24/24 headers from 0 dB.

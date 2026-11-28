@@ -82,7 +82,15 @@ class _Buffer:
 
 class StreamReceiver:
     """Listens on both bands: the audio as it is and its near-ultrasonic band
-    (ultra-* modems). feed / flush / receiving / results / sources as one."""
+    (ultra-* modems). feed / flush / receiving / results / sources as one.
+    With pipeline.USE_CORE (an app called rust_core.enable()) it is the core's
+    receiver instead (rust_core.StreamReceiver, the same interface)."""
+
+    def __new__(cls, *args, **kwargs):
+        if cls is StreamReceiver and pipeline.USE_CORE:
+            from . import rust_core
+            return rust_core.StreamReceiver(*args, **kwargs)
+        return super().__new__(cls)
 
     def __init__(self, events=None, sample_rate: int = 48000, keep_s: float = KEEP_S,
                  memory: pipeline.RxMemory | None = None, ultra: bool = True):

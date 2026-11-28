@@ -538,22 +538,69 @@ fn decode_segment<'py>(py: Python<'py>, samples: Vec<f64>, start: i64, n_blocks:
     Ok((events_py(py, st.events), st.total, st.failed, st.corrected, st.max_drift, raw))
 }
 
-/// pipeline.RxMemory in Rust (for receive(memory=...)). `unsendable`: its states are
-/// shared through Rc (one thread only), which PyO3 then checks at run time.
-#[pyclass(unsendable)]
+/// The receivers' state is shared through Rc (a memory and the stream receivers that use
+/// it hold the same objects), which is not thread-safe by itself. The desktop GUI makes a
+/// receiver in one thread and feeds it in another, so every object below is reached only
+/// while holding RX_LOCK: one thread at a time. The lock is taken without the GIL (inside
+/// py.detach) and Python objects are made after it is released, so a thread waiting for
+/// the lock never holds what the lock holder needs.
+static RX_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn rx_lock() -> std::sync::MutexGuard<'static, ()> {
+    RX_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A value only touched under RX_LOCK (also when dropped). Interior access (an
+/// UnsafeCell): the Python methods take &self, so PyO3's per-object borrow flag never
+/// refuses a second thread (the GUI asks `receiving` while its listener thread feeds);
+/// RX_LOCK is what keeps them apart.
+struct Locked<T>(std::cell::UnsafeCell<std::mem::ManuallyDrop<T>>);
+
+// SAFETY: see RX_LOCK: every access, including the drop, holds the lock.
+unsafe impl<T> Send for Locked<T> {}
+unsafe impl<T> Sync for Locked<T> {}
+
+impl<T> Locked<T> {
+    fn new(v: T) -> Self {
+        Locked(std::cell::UnsafeCell::new(std::mem::ManuallyDrop::new(v)))
+    }
+
+    /// The value; only while holding RX_LOCK (a method, so a closure captures the whole
+    /// Locked, which is Send).
+    #[allow(clippy::mut_from_ref)]
+    fn get(&self) -> &mut T {
+        // SAFETY: the caller holds RX_LOCK: no other reference is in use
+        unsafe { &mut *self.0.get() }
+    }
+}
+
+impl<T> Drop for Locked<T> {
+    fn drop(&mut self) {
+        let _g = rx_lock();
+        // SAFETY: dropped once, here
+        unsafe { std::mem::ManuallyDrop::drop(self.0.get_mut()) }
+    }
+}
+
+type SharedMemory = std::rc::Rc<std::cell::RefCell<ic::rx::RxMemory>>;
+
+/// pipeline.RxMemory in Rust (for receive(memory=...) and StreamReceiver(memory=...)).
+#[pyclass]
 struct RxMemory {
-    inner: ic::rx::RxMemory,
+    inner: Locked<SharedMemory>,
 }
 
 #[pymethods]
 impl RxMemory {
     #[new]
     fn new() -> Self {
-        RxMemory { inner: Default::default() }
+        let _g = rx_lock();
+        RxMemory { inner: Locked::new(Default::default()) }
     }
 
     fn packets(&self, image_id: u16) -> usize {
-        self.inner.packets(image_id)
+        let _g = rx_lock();
+        self.inner.get().borrow().packets(image_id)
     }
 }
 
@@ -603,36 +650,69 @@ fn result_dict<'py>(py: Python<'py>, r: &ic::receiver::ReceiveResult) -> PyResul
 
 /// stream.StreamReceiver in Rust: feed / flush; events as tuples, "done" as
 /// ("done", result dict or None, reason, from the batch pass).
-#[pyclass(unsendable)]
+#[pyclass]
 struct StreamReceiver {
-    inner: ic::stream::StreamReceiver,
+    inner: Locked<ic::stream::StreamReceiver>,
 }
 
 #[pymethods]
 impl StreamReceiver {
+    /// memory: a RxMemory shared with other receivers (unfinished pictures by image_id).
     #[new]
-    #[pyo3(signature = (listening=true, ultra=true))]
-    fn new(listening: bool, ultra: bool) -> Self {
-        StreamReceiver { inner: ic::stream::StreamReceiver::new(listening, ultra, None) }
+    #[pyo3(signature = (listening=true, ultra=true, memory=None))]
+    fn new(listening: bool, ultra: bool, memory: Option<PyRef<'_, RxMemory>>) -> Self {
+        let _g = rx_lock();
+        let mem = memory.map(|m| m.inner.get().clone());
+        StreamReceiver { inner: Locked::new(ic::stream::StreamReceiver::new(listening, ultra, mem)) }
     }
 
-    fn feed(&mut self, samples: Vec<f64>) {
-        self.inner.feed(&samples);
+    /// Decode these samples (the GIL is released meanwhile).
+    fn feed(&self, py: Python<'_>, samples: Vec<f64>) {
+        let inner = &self.inner;
+        py.detach(|| {
+            let _g = rx_lock();
+            inner.get().feed(&samples);
+        });
     }
 
-    fn flush(&mut self) {
-        self.inner.flush();
+    /// feed with the samples as little-endian f64 bytes (numpy's tobytes: no list).
+    fn feed_bytes(&self, py: Python<'_>, data: &[u8]) {
+        let samples = f64s(data);
+        let inner = &self.inner;
+        py.detach(|| {
+            let _g = rx_lock();
+            inner.get().feed(&samples);
+        });
+    }
+
+    fn flush(&self, py: Python<'_>) {
+        let inner = &self.inner;
+        py.detach(|| {
+            let _g = rx_lock();
+            inner.get().flush();
+        });
     }
 
     #[getter]
     fn receiving(&self) -> bool {
-        self.inner.receiving()
+        let _g = rx_lock();
+        self.inner.get().receiving()
     }
 
-    fn take_events<'py>(&mut self, py: Python<'py>) -> PyResult<Vec<Bound<'py, pyo3::types::PyTuple>>> {
+    #[getter]
+    fn pilot_locked(&self) -> bool {
+        let _g = rx_lock();
+        self.inner.get().pilot_locked()
+    }
+
+    fn take_events<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, pyo3::types::PyTuple>>> {
         let mut out = Vec::new();
         let mut rx = Vec::new();
-        for e in self.inner.take_events() {
+        let events = {
+            let _g = rx_lock();
+            self.inner.get().take_events()
+        };
+        for e in events {
             match e {
                 ic::stream::StreamEvent::Rx(ev) => rx.push(ev),
                 ic::stream::StreamEvent::Done(d) => {
@@ -650,20 +730,41 @@ impl StreamReceiver {
     }
 }
 
+/// Little-endian f64 bytes -> samples.
+fn f64s(data: &[u8]) -> Vec<f64> {
+    data.chunks_exact(8).map(|b| f64::from_le_bytes(b.try_into().unwrap())).collect()
+}
+
+/// receive with the samples as little-endian f64 bytes (the apps: rust_core.py).
+#[pyfunction]
+#[pyo3(signature = (data, use_erasures=true, listening=true, memory=None, band=None))]
+#[allow(clippy::type_complexity)]
+fn receive_bytes<'py>(py: Python<'py>, data: &[u8], use_erasures: bool, listening: bool,
+                      memory: Option<PyRef<'py, RxMemory>>, band: Option<&str>)
+                      -> PyResult<(Option<Bound<'py, pyo3::types::PyDict>>, Option<String>, Vec<Bound<'py, pyo3::types::PyTuple>>)> {
+    receive(py, f64s(data), use_erasures, listening, memory, band)
+}
+
 /// pipeline.receive in Rust: (result dict or None, error text or None, events).
 #[pyfunction]
 #[pyo3(signature = (samples, use_erasures=true, listening=true, memory=None, band=None))]
 #[allow(clippy::type_complexity)]
 fn receive<'py>(py: Python<'py>, samples: Vec<f64>, use_erasures: bool, listening: bool,
-                memory: Option<PyRefMut<'py, RxMemory>>, band: Option<&str>)
+                memory: Option<PyRef<'py, RxMemory>>, band: Option<&str>)
                 -> PyResult<(Option<Bound<'py, pyo3::types::PyDict>>, Option<String>, Vec<Bound<'py, pyo3::types::PyTuple>>)> {
-    let mut memory = memory;
-    let mem = memory.as_mut().map(|m| &mut m.inner);
-    let out = match band {
-        None => ic::receiver::receive(&samples, use_erasures, listening, mem),
-        Some("audible") => ic::receiver::receive_band(&samples, use_erasures, listening, mem, false),
-        Some(_) => ic::receiver::receive_band(&samples, use_erasures, listening, mem, true),
-    };
+    let mem = memory.as_ref().map(|m| &m.inner);
+    let band = band.map(|b| b.to_string());
+    let out = py.detach(|| {
+        let _g = rx_lock();
+        let mut guard = mem.map(|m| m.get().borrow_mut());
+        let mem = guard.as_deref_mut();
+        let out = match band.as_deref() {
+            None => ic::receiver::receive(&samples, use_erasures, listening, mem),
+            Some("audible") => ic::receiver::receive_band(&samples, use_erasures, listening, mem, false),
+            Some(_) => ic::receiver::receive_band(&samples, use_erasures, listening, mem, true),
+        };
+        out
+    });
     let events = events_py(py, out.events);
     match out.result {
         Err(e) => Ok((None, Some(e.to_string()), events)),
@@ -695,6 +796,23 @@ fn transmit_objects(py: Python<'_>, objects: Vec<Vec<u8>>, layout: (u8, u16, u16
     let (sig, tl) = py.detach(|| ic::tx::transmit_objects(&refs, &l, codec, &p, more, more_fraction))
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
     Ok((sig, tl.into_iter().map(|b| (b.start, b.end, b.block, b.segment, b.modem, b.packets, b.n_source)).collect()))
+}
+
+/// transmit_objects with the signal as little-endian f64 bytes (the apps: rust_core.py).
+#[pyfunction]
+#[pyo3(signature = (objects, layout, codec, modem, fec=None, rs_parity=32, depth=None, repair=None,
+                    robust_preview=true, sequential=true, postamble=None, lead_in_s=0.0,
+                    fm_emphasis_comp=false, more=0, more_fraction=0.3))]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn transmit_objects_bytes<'py>(py: Python<'py>, objects: Vec<Vec<u8>>, layout: (u8, u16, u16, u8, u8), codec: u8,
+                               modem: &str, fec: Option<&str>, rs_parity: u8, depth: Option<usize>, repair: Option<f64>,
+                               robust_preview: bool, sequential: bool, postamble: Option<bool>, lead_in_s: f64,
+                               fm_emphasis_comp: bool, more: usize, more_fraction: f64)
+                               -> PyResult<(Bound<'py, PyBytes>, Vec<(usize, usize, usize, usize, String, Vec<(usize, usize)>, Vec<(usize, usize)>)>)> {
+    let (sig, tl) = transmit_objects(py, objects, layout, codec, modem, fec, rs_parity, depth, repair, robust_preview,
+                                     sequential, postamble, lead_in_s, fm_emphasis_comp, more, more_fraction)?;
+    let bytes: Vec<u8> = sig.iter().flat_map(|v| v.to_le_bytes()).collect();
+    Ok((PyBytes::new(py, &bytes), tl))
 }
 
 /// pipeline.airtime_objects in Rust.
@@ -903,6 +1021,8 @@ fn imgsound_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(file_wrap, m)?)?;
     m.add_function(wrap_pyfunction!(file_unwrap, m)?)?;
     m.add_function(wrap_pyfunction!(file_split, m)?)?;
+    m.add_function(wrap_pyfunction!(receive_bytes, m)?)?;
+    m.add_function(wrap_pyfunction!(transmit_objects_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(app_call, m)?)?;
     m.add_function(wrap_pyfunction!(rx_new, m)?)?;
     m.add_function(wrap_pyfunction!(rx_free, m)?)?;

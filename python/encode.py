@@ -123,6 +123,8 @@ def main() -> int:
                     help="sign with your key (keys.py new CALLSIGN first): legal on amateur "
                          "bands, the receiver sees who sent it and that nothing was changed")
     args = ap.parse_args()
+    from imgsound import rust_core
+    rust_core.enable()                 # the Rust core builds the signal (IMGSOUND_CORE=0: Python)
 
     params = dataclasses.replace(protocol_params(args), fm_emphasis_comp=args.fm_comp)
     args.passphrase = ask_passphrase(args) if args.encrypt or args.passphrase else None

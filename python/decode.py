@@ -48,6 +48,8 @@ def main() -> int:
     ap.add_argument("--passphrase", default=None,
                     help="for an encrypted transmission (else asked for when one arrives)")
     args = ap.parse_args()
+    from imgsound import rust_core
+    rust_core.enable()                 # the Rust core receives (IMGSOUND_CORE=0: Python)
 
     # Any format (WAV, or M4A from a phone recorder) at any sample rate:
     # converted to the protocol's 48 kHz here.

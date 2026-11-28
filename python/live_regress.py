@@ -9,7 +9,11 @@ and the block SNR (DemodResult.snr_db, median and minimum over the blocks).
 
     python live_regress.py run ../out/regress/NAME.json [GLOB ...]   # ~5-15 min, all cores
     python live_regress.py run ../out/regress/old.json --rev checkpoint-1024qam-live
+    python live_regress.py run ../out/regress/core.json --core
     python live_regress.py compare ../out/regress/A.json ../out/regress/B.json
+
+--core: the Rust core's receiver (imgsound/rust_core.py, what the apps run) instead of the
+Python reference; compare the two to see that the apps receive what the reference does.
 
 --rev: the receiver of another commit or tag (its python/imgsound, extracted once to
 out/regress/rev/), e.g. a checkpoint (docs/VERSIONS.md). An older receiver reads only its
@@ -85,9 +89,13 @@ def _decode(x) -> dict:
     return res
 
 
-def one_file(path: str, pkg: str | None = None) -> list[tuple[str, dict]]:
+def one_file(path: str, pkg: str | None = None, core: bool = False) -> list[tuple[str, dict]]:
     sys.path.insert(0, pkg or str(ROOT / "python"))   # before the first import of imgsound
     from imgsound import audio_io
+    if core:
+        from imgsound import rust_core
+        if not rust_core.enable():
+            raise SystemExit("--core: the core's module is not built (maturin develop)")
     x, _ = audio_io.load_recording(path)
     name = Path(path).relative_to(ROOT / "out" / "live").as_posix()
     starts = _starts(x)
@@ -126,18 +134,19 @@ def _checkout(rev: str) -> tuple[str, str]:
     return str(folder), f"{rev} ({sha})" if rev != sha else sha
 
 
-def run(out: Path, globs: list[str], rev: str | None = None) -> None:
+def run(out: Path, globs: list[str], rev: str | None = None, core: bool = False) -> None:
     files = sorted({str(f) for g in globs for f in ROOT.glob(g)
                     if not any(k in f.name for k in SKIP)})
     pkg, commit = _checkout(rev) if rev else (None, _git("describe", "--always", "--dirty", "--exclude", "*"))
     vfile = Path(pkg or ROOT / "python") / "imgsound" / "versions.py"
     m = re.search(r'RX_VERSION = "([^"]+)"', vfile.read_text()) if vfile.exists() else None
     commit += f" {m.group(1)}" if m else ""          # receiver version (docs/VERSIONS.md)
+    commit += " core" if core else ""
     print(f"{len(files)} recordings, {os.cpu_count()} cores, receiver {commit}")
     t0 = time.time()
     res = {}
     with ProcessPoolExecutor(max(1, (os.cpu_count() or 2) - 1)) as ex:
-        for i, items in enumerate(ex.map(functools.partial(one_file, pkg=pkg), files), 1):
+        for i, items in enumerate(ex.map(functools.partial(one_file, pkg=pkg, core=core), files), 1):
             for k, v in items:
                 res[k] = v
                 print(f"[{i}/{len(files)} {time.time() - t0:5.0f} s] {k:44} {_fmt(v)}", flush=True)
@@ -194,12 +203,13 @@ def main() -> None:
     r.add_argument("out", type=Path)
     r.add_argument("globs", nargs="*", default=DEFAULT_GLOBS)
     r.add_argument("--rev", help="commit or tag whose receiver to use (default: this one)")
+    r.add_argument("--core", action="store_true", help="the Rust core's receiver (as the apps)")
     c = sub.add_parser("compare")
     c.add_argument("a", type=Path)
     c.add_argument("b", type=Path)
     args = ap.parse_args()
     if args.cmd == "run":
-        run(args.out, args.globs, args.rev)
+        run(args.out, args.globs, args.rev, args.core)
     else:
         compare(args.a, args.b)
 

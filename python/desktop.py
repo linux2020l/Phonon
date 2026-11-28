@@ -43,6 +43,10 @@ def main() -> int:
         # python(w).exe and shows Python's icon instead of ours.
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Reyni.ImageOverSound")
+    # The protocol on the Rust core when it is built (imgsound/rust_core.py); the
+    # Python reference otherwise, or with IMGSOUND_CORE=0.
+    from imgsound import rust_core
+    rust_core.enable()
     app = QApplication(sys.argv)
     app.setWindowIcon(QIcon(str(ICO)))
     window = MainWindow()
