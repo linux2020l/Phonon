@@ -36,7 +36,7 @@ def _scrolled(widget):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Image Over Sound")
+        self.setWindowTitle("Phonon")
         self.tabs = QTabWidget()
         self.tx = TxTab()
         self.tabs.addTab(_scrolled(self.tx), "Transmit")

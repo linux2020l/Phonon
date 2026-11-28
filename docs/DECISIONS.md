@@ -41,7 +41,7 @@ pictures only). **Cost**: packet header + CRC = 14 bytes per codeword (6-11 %).
 ### A4. Python reference first, a native core later
 **Decision**: the protocol is developed in Python (numpy / scipy); Android runs the
 same Python via Chaquopy for testing; a C / C++ / Rust core comes after the format
-freeze. **Cost**: the phone is slow (analog decoding, LDPC of dense modes); the
+freeze. **Changed 2026-11-28**: Rust, started before the freeze (CORE.md 2, 11). **Cost**: the phone is slow (analog decoding, LDPC of dense modes); the
 Python receiver is the reference. **See**: CORE.md.
 
 ### A5. Every on-air number is bounded (PROTOCOL 16.3)
@@ -53,6 +53,20 @@ composer for 12.9 GB, a 48 kB zlib bomb inflated to 50 MB (4 GiB possible), a ne
 file crashed the GUI / app (uncaught ValueError). CRCs do not help against a hostile or
 broken sender. **Cost**: a 4K photo fits (8.3 of 33.5 Mpx); objects over 8192 symbols
 (~0.9-1.8 MB) must be tiles or a file.
+
+### A6. Names: Phonon, AFT, PHY profiles (2026-11-28)
+**Decision** (the author's): the program is **Phonon**; the shared digital transport
+(objects, fountain, packets, FEC) is **AFT**; the modems are grouped in PHY profiles
+**ADP-1** (air-\*), **AHP-1** (fsk4, narrow-\*, room-\*), **AQP-1** (ultra-\*), **AAP-1**
+(analog), **AXP-1** (reserved for cable / line-in), N = revision of the profile's spec.
+**Why**: one name per thing a user picks (speed vs robustness vs quiet vs analog), and a
+revision number per profile instead of one for everything. **Not on air**: the modem id
+already implies the profile, so no format change. **Cost**: "profile" in the code means
+the band (narrow / room / air / ultra); the docs say "PHY profile" for the new groups.
+Kept: the Android package id `org.imageoversound.app` (a new id = a new app on the phone)
+and the repository name. **Rejected**: AQP folded into AXP (the author's first sketch
+called the extreme profile "ultra", but the ultra-\* modems are the slow, quiet ones).
+"Phonon" is also a KDE / Qt multimedia library: kept anyway (the author, 2026-11-28).
 
 ## B. Modem
 

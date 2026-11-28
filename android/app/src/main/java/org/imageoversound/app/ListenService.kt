@@ -63,7 +63,7 @@ class ListenService : Service() {
         } else {
             @Suppress("DEPRECATION") Notification.Builder(this)
         }
-        return b.setContentTitle("Image Over Sound")
+        return b.setContentTitle("Phonon")
             .setContentText("Listening for pictures")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(open)

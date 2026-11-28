@@ -1,4 +1,4 @@
-# Image Over Sound
+# Phonon (Image Over Sound)
 
 A digital protocol for sending images over an audio channel (radio, speaker->mic,
 USB-C audio cable). It is meant as a faster, more robust alternative to analog SSTV.
@@ -25,6 +25,28 @@ LDPC (soft decisions) or Reed-Solomon FEC + interleaving -> modem -> WAV, and ba
 - Plus a channel simulator (FM, FM with fading/dropouts, SSB, acoustic, cable) and BER /
   packet-loss / success-vs-SNR measurements.
 See [docs/DESIGN.md](docs/DESIGN.md) for the design and roadmap.
+
+## Names
+
+**Phonon** is the program (desktop and Android). Its layers, from the top:
+
+```
+Phonon -> AFT (Acoustic Fountain Transport: objects, fountain code, packets, FEC;
+           shared by every digital mode) -> PHY profile -> modulation (air-4096qam, ...)
+```
+
+| PHY profile | Stands for | Modulations | For |
+|---|---|---|---|
+| **ADP-1** | Acoustic Dense Protocol | air-bpsk ... air-4096qam, air-1024qam-lo64 | full band next to the speaker: up to 60 kbit/s live today (4096QAM), ~140 kbit/s the goal |
+| **AHP-1** | Acoustic Hardened Protocol | fsk4, narrow-\*, room-\* | noise, distance, radios (FM / SSB): slow, strong FEC |
+| **AQP-1** | Acoustic Quiet Protocol | ultra-\* | near ultrasound 17.4-20.4 kHz: nearly inaudible |
+| **AAP-1** | Acoustic Analog Protocol | air-scan-analog (DeepJSCC experimental) | analog pictures, the idea of SSTV: degrades gracefully, no cliff; does not use AFT |
+| **AXP-1** | Acoustic eXtreme Protocol | none yet (reserved) | cable / line-in, a nearly ideal channel: denser QAM, wider band |
+
+N in XXP-N is the revision of that profile's specification. A full name: **Phonon TX-5 /
+RX-10 · ADP-1 · air-4096qam**. The PHY profile is NOT sent on air: the modem id in the
+header implies it (docs/PROTOCOL.md 2). In the code, "profile" still means the band
+(narrow / room / air / ultra); the PHY profiles are groups across them.
 
 ## Setup (Windows, once)
 

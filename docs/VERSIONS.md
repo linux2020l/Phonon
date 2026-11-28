@@ -15,7 +15,8 @@ receiver gets from the same audio bumps RX and adds its `live_regress.py compare
 result here. A setup that worked live gets a **checkpoint** tag (`checkpoint-*`, pushed),
 so it can be checked out, rebuilt and compared with the current code (receiver:
 `live_regress.py run OUT.json --rev TAG`; transmitter: `git worktree add ../cp TAG`, then
-`encode.py` there). Names for the versions: the author's choice, still open.
+`encode.py` there). Full name of a setup: **Phonon TX-5 / RX-10 · ADP-1 · air-4096qam** (program,
+transmitter / receiver, PHY profile with its spec revision, modulation; README "Names").
 
 ## Checkpoints
 

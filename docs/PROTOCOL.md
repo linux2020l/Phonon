@@ -75,6 +75,12 @@ RX: the reverse; it needs no settings (everything is in the segment headers).
 The analog picture modem (12) replaces everything between "objects" and "modem"
 with its own body; it shares the preamble and the segment header.
 
+Names (informative, not on air; README "Names", DECISIONS A6): the layers from "objects"
+to "FEC" are **AFT** (Acoustic Fountain Transport). The modems are grouped in **PHY
+profiles**: ADP-1 (air-\*), AHP-1 (fsk4, narrow-\*, room-\*), AQP-1 (ultra-\*), AAP-1
+(air-scan-analog), AXP-1 (reserved: cable). The modem id (5, 16) implies the PHY
+profile; the preamble and the segment header are shared by all of them.
+
 ## 3. The signal on air
 
 ### 3.1 Transmission

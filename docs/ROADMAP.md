@@ -150,8 +150,8 @@ restrictions in Ukraine; no encryption on amateur bands. Steps 1-2 transmit noth
 
 ## Open questions for the author
 
-- **Names** (the author, 2026-11-27): a new name for the program; a name for our protocols
-  (the modulations keep their names); names for the TX / RX versions (docs/VERSIONS.md).
+- ~~**Names**~~ DONE 2026-11-28: Phonon, AFT, PHY profiles ADP / AHP / AQP / AAP / AXP-1
+  (README "Names", DECISIONS A6). Still to do: the app icon (the author draws it).
 - Codec2 worth the NDK work (item 5)?
 - SC-FDE: approve the plan when it is written (item 3).
 - Not wanted (2026-11-26): dithering / 1-bit pictures (no saving over grey; only a display

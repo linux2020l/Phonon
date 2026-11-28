@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-NAME = "Image Over Sound"
+NAME = "Phonon"
 
 
 def main() -> int:
@@ -35,7 +35,7 @@ foreach ($dir in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFo
     $lnk.Arguments = '"{HERE / "desktop.py"}"'
     $lnk.WorkingDirectory = '{HERE}'
     $lnk.IconLocation = '{icon},0'
-    $lnk.Description = 'Image Over Sound: send pictures over audio'
+    $lnk.Description = 'Phonon: send pictures over audio'
     $lnk.Save()
     Write-Output (Join-Path $dir '{NAME}.lnk')
 }}
