@@ -136,8 +136,19 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py compare.py --systems codec2 --ir ../out/hwtest/ir/run5_ir.wav --out ../out/compare/codec2  # vs codec2
 ```
 
-Rust core (`core/`, docs/CORE.md; stage plan in its section 11): a Cargo workspace,
-`imgsound-core` (the library) + `imgsound-py` (Python module `imgsound_core`, PyO3).
+Rust core (`core/`, docs/CORE.md; stage plan and log in its section 11): a Cargo workspace,
+`imgsound-core` (the library) + `imgsound-py` (Python module `imgsound_core`, PyO3, for the
+comparison tests) + `imgsound-ffi` (the C ABI that `imgsound/native.py` and the APK load).
+Since 2026-11-28 the whole protocol is in the core and equal to the Python reference:
+transmitter (`tx.rs`), batch receiver (`receiver.rs`), streaming receiver (`stream.rs`),
+analog modem (`analog.rs`, picture planes in `image.rs`), below them `segment.rs` /
+`echo.rs` / `rx.rs` (segment decoder, echo canceller, FEC -> fountain objects), `sync`,
+`header`, `ofdm`, `ofdm_rx`, `signals`, `doppler`, `ultra`, `ldpc`, `rs`, `fountain`,
+`packet`, `filedata`. The apps still run the Python pipeline; through the C ABI (ABI 5) only
+LDPC, demapping, OFDM block demodulation, preamble search and the two front ends
+(dewarper, ultra downconverter) are native. `tests/test_core.py` runs every Rust part
+against the reference on the same input (simulated channels and live recordings, event
+by event); a port is measured before and after (two first ports were slower than numpy).
 `CARGO_TARGET_DIR` is set (user environment) outside OneDrive. From `core/`:
 
 ```powershell

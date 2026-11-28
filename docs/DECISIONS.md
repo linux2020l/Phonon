@@ -68,6 +68,22 @@ and the repository name. **Rejected**: AQP folded into AXP (the author's first s
 called the extreme profile "ultra", but the ultra-\* modems are the slow, quiet ones).
 "Phonon" is also a KDE / Qt multimedia library: kept anyway (the author, 2026-11-28).
 
+### A7. The Rust core is the reference, ported step by step (2026-11-28)
+**Decision**: every module is ported to `core/` with the same steps and the same order of
+tries as the Python reference, and is accepted only when `tests/test_core.py` shows it
+equal on the same input: bit for bit for anything on air (vectors), to float rounding for
+signals, event by event for the receivers (simulated channels and live recordings).
+Python stays the place for experiments; the core never gets a feature Python lacks.
+**Why**: two implementations that agree are the best test of both, and the apps can then
+move to the core without a behaviour change. **Details that follow from it**: the
+receiver's states are shared (`Rc<RefCell>`) because Python's RxMemory hands out the same
+object the live session holds; zlib runs on the C library (flate2 + libz-sys) so wrapped
+files compress to the same bytes; the analog modem's picture <-> planes steps (PIL's
+colour conversion and resampling) are only close (±2.5 levels), as they are not on air.
+**Cost**: every receiver change is made twice (Python first, then Rust) until Python is
+retired from the apps. **Rejected**: a free rewrite tested only by round trips (it would
+not show where it differs from the reference that the live tests validated).
+
 ## B. Modem
 
 ### B1. Own modem, standard everything else
@@ -369,6 +385,9 @@ is slow (Python), solved by the native core.
   every live failure of 2026-11-25/26 was reproduced in `channel.py` first.
 - **A receiver-side improvement that cannot be checked on old recordings is suspect**;
   keep recordings, replay them after changes (format changes break them: note it).
+- **Measure a port, do not assume it is faster**: the first Rust preamble search and
+  ultra downconverter were slower than numpy (linear FFT correlations of 65536 points, a
+  direct 261-tap FIR); profile before and after every native step (CORE.md 11).
 - **Gates and detectors need a "nothing there" test** (noise, every other modem): the
   Doppler gate passed motion tests and silently warped every other modem until the full
   test suite caught it.

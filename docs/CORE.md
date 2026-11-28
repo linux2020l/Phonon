@@ -353,6 +353,17 @@ fed the same pieces (every event in order, each "done" with its result and sourc
 seven simulated cases and on 3.5 min of the live 50 cm recording (identical up to its
 analog picture, stage 3e).
 
+3e done 2026-11-28: `analog.rs` (row groups, DCT, variances, SoftCast gains, channels and
+cells, meta frame, transmitter, receiver with its clock search and LLSE estimate, lost
+channels filled) wired into the batch and streaming receivers; `image.rs` (RGB <-> YCbCr,
+PIL's BOX / BILINEAR resampling in its fixed point, PNG via the `png` crate); OFDM's
+modulate_block split (bits -> grid, `modulate_grid`), `demodulate_values` returns the
+equalised points and weights the analog receiver uses. test_core.py: from the same row
+groups the same meta frame, grid, preview and signal, every partial and final picture
+(groups to 1e-6, SNR); picture <-> planes within 2.5 levels of PIL; the receivers equal on
+simulated analog pictures (finished, cut off, lost) and on the live 50 cm recording with
+its analog picture. 575 tests pass.
+
 **Stage 4: the transmitter in Rust** (done 2026-11-28): `tx.rs` (TxParams with the
 defaults by modem, schedule, send order, object repairs, parts: hybrid preview and "send
 more", the blocks, segments with headers, postamble, lead-in tone, FM pre-emphasis
@@ -361,7 +372,12 @@ signal within 1e-9 of pipeline.transmit_objects, the same timeline and airtime o
 setups (single, several segments, fsk4 file, two hybrid pictures, spread scheduling,
 uneven QAM, postamble, custom band, lead-in + FM, ultra, send-more round 2).
 
-**Stage 3 and on:** porting order 3-9 (section 8): modems TX, modems RX, sync + header,
+**Where it stands (2026-11-28 evening):** porting order 1-8 done (everything of
+section 8 except step 9); the core is equal to the reference but only its hot spots are
+used by the apps (ABI 5). Next: step 9, Android without Chaquopy (a plan goes to the
+author first), then the PC app on the core.
+
+**Stage 3 and on (the original plan):** porting order 3-9 (section 8): modems TX, modems RX, sync + header,
 batch and streaming receiver, doppler + ultra, analog; then Android without Chaquopy for
 the protocol. The pytest backend switch (section 9) runs the whole suite against the
 core as it grows.

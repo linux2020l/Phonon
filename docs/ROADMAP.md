@@ -1,4 +1,4 @@
-# Roadmap (status 2026-11-26)
+# Roadmap (status 2026-11-28)
 
 What is done, what is next, and what was tried and rejected. Details and numbers
 are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short list.
@@ -18,6 +18,17 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
 | 4096QAM (experimental); LDPC decoder 2x faster (only undecoded codewords iterate) | sim: from ~48 dB, clean BER 1e-2 from the DAC limit | 6.1 E12 |
 | Near ultrasound `ultra-bpsk ... ultra-256qam` (17.4-20.4 kHz, transverter; experimental) | sim: 0.5-5.9 kbit/s net; not live yet | 3.11 |
 | Analog line scan `air-scan-analog` replaced the DCT analog (porridge live) | sim: same airtime, +4-9 dB on lost bands / rooms | 6.1 E15 |
+
+## Done on 2026-11-28: the protocol in Rust (docs/CORE.md 11)
+
+| Item | Result |
+|---|---|
+| Native hot spots through the C ABI (ABI 5): LDPC, demappers, OFDM block, preamble search, dewarper, ultra downconverter | streaming receiver on the PC 0.153 -> 0.099 s per s of audio; on the phone ("native core on") |
+| All 28 test vectors in Rust | match |
+| Receiver in Rust: segment decoder + echo canceller, batch, streaming | equal to Python event by event, incl. the live 50 cm recording |
+| Transmitter in Rust | signal within 1e-9 of Python on 13 setups |
+| Analog modem in Rust | equal from the same row groups; picture planes within 2.5 levels of PIL |
+| Next | Android without Chaquopy (plan first), then the apps on the core |
 
 ## Studied and NOT adopted (keep the reasons)
 
