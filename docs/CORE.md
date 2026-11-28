@@ -320,6 +320,15 @@ live events, RxMemory, channel_prior). test_core.py feeds a real two-object
 transmission's blocks with noisy soft bits through both: the same messages, corrected
 counts, events, counters, object data and prefixes for rs / ldpc / ldpc23 / ldpc12.
 
+3b done 2026-11-28: `segment.rs` (RxModem = OFDM or 4-FSK, SegmentDecoder: step with the
+offset fix, clock search, first-pass prior and timing tracking; finish = second pass) and
+`echo.rs` (rebuild, impulse response as sum conj(X) Y / sum |X|^2 over scipy's Welch
+segments: the density scaling cancels in csd / welch; cancel). test_core.py wraps
+pipeline._decode_segment so every segment the real receiver decodes is decoded by both
+on a fresh state: the same events (block SNR to 1e-9), counters and raw blocks on six
+simulated channels (clock error, noise, a room tail beyond the prefix) and on the live
+50 cm recording (air-64qam: 92 codewords lost after the echo canceller in both).
+
 **Stage 3 and on:** porting order 3-9 (section 8): modems TX, modems RX, sync + header,
 batch and streaming receiver, doppler + ultra, analog; then Android without Chaquopy for
 the protocol. The pytest backend switch (section 9) runs the whole suite against the

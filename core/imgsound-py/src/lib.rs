@@ -303,14 +303,7 @@ impl RxState {
     /// The events so far as tuples: ("packet", obj, esi, k, block), ("object", obj,
     /// data), ("partial", obj, data, length); cleared.
     fn take_events<'py>(&mut self, py: Python<'py>) -> Vec<Bound<'py, pyo3::types::PyTuple>> {
-        use ic::rx::Event;
-        std::mem::take(&mut self.inner.events).into_iter().map(|e| match e {
-            Event::Packet { obj, esi, k, block } => ("packet", obj, esi, k, block).into_pyobject(py).unwrap(),
-            Event::Object { obj, data } => ("object", obj, PyBytes::new(py, &data)).into_pyobject(py).unwrap()
-                .into_any().cast_into().unwrap(),
-            Event::Partial { obj, data, length } => ("partial", obj, PyBytes::new(py, &data), length)
-                .into_pyobject(py).unwrap().into_any().cast_into().unwrap(),
-        }).collect()
+        events_py(py, std::mem::take(&mut self.inner.events))
     }
 
     /// (corrected, objects: {obj: (k, received, data or None, prefix or None)}).
@@ -329,6 +322,46 @@ impl RxState {
         }
         (self.inner.corrected, out)
     }
+}
+
+/// The core's events as Python tuples (as pipeline's emit kinds and fields).
+fn events_py<'py>(py: Python<'py>, events: Vec<ic::rx::Event>) -> Vec<Bound<'py, pyo3::types::PyTuple>> {
+    use ic::rx::Event;
+    events.into_iter().map(|e| {
+        let t = match e {
+            Event::Packet { obj, esi, k, block } => ("packet", obj, esi, k, block).into_pyobject(py).unwrap().into_any(),
+            Event::Object { obj, data } => ("object", obj, PyBytes::new(py, &data)).into_pyobject(py).unwrap().into_any(),
+            Event::Partial { obj, data, length } => ("partial", obj, PyBytes::new(py, &data), length).into_pyobject(py).unwrap().into_any(),
+            Event::Block { block, ok, n, snr_db } => ("block", block, ok, n, snr_db).into_pyobject(py).unwrap().into_any(),
+            Event::CodewordFailed { block, index } => ("codeword_failed", block, index).into_pyobject(py).unwrap().into_any(),
+        };
+        t.cast_into().unwrap()
+    }).collect()
+}
+
+/// pipeline._decode_segment in Rust on a fresh receiver state: (events, total, failed,
+/// corrected, max_drift, raw_blocks {block: bytes}).
+#[pyfunction]
+#[pyo3(signature = (samples, start, n_blocks, first_block, df, modem, fec, rs_parity, depth, image_id,
+                    clock_ratio=None, clock_guess=None))]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn decode_segment<'py>(py: Python<'py>, samples: Vec<f64>, start: i64, n_blocks: usize, first_block: i64,
+                       df: f64, modem: &str, fec: &str, rs_parity: usize, depth: usize, image_id: u16,
+                       clock_ratio: Option<f64>, clock_guess: Option<f64>)
+                       -> PyResult<(Vec<Bound<'py, pyo3::types::PyTuple>>, usize, usize, i64, f64,
+                                    std::collections::BTreeMap<i64, Bound<'py, PyBytes>>)> {
+    let p = block_params(fec, rs_parity, depth, true)?;
+    let m = ic::segment::RxModem::by_name(modem).ok_or_else(|| PyValueError::new_err(format!("unknown modem {modem:?}")))?;
+    let st = py.detach(|| {
+        let mut st = ic::rx::RxState { listening: true, ..Default::default() };
+        let mut dec = ic::segment::SegmentDecoder::new(&m, p, image_id, start, n_blocks, first_block, df,
+                                                       clock_ratio, clock_guess);
+        dec.step(&samples, &mut st);
+        dec.finish(&samples, &mut st);
+        st
+    });
+    let raw = st.raw_blocks.iter().map(|(&b, d)| (b, PyBytes::new(py, d))).collect();
+    Ok((events_py(py, st.events), st.total, st.failed, st.corrected, st.max_drift, raw))
 }
 
 #[pymodule]
@@ -362,5 +395,6 @@ fn imgsound_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(file_split, m)?)?;
     m.add_function(wrap_pyfunction!(fec_decode_block, m)?)?;
     m.add_class::<RxState>()?;
+    m.add_function(wrap_pyfunction!(decode_segment, m)?)?;
     Ok(())
 }

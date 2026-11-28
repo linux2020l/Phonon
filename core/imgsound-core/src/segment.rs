@@ -1,0 +1,379 @@
+//! The segment decoder (python/imgsound/pipeline.py: _SegmentDecoder, _second_pass):
+//! the blocks of one segment demodulated and decoded into the receiver state, in steps
+//! for a stream (step() decodes every block whose audio is there), then a second pass
+//! over the blocks with lost codewords (the segment's frequency residual, its channel
+//! as a prior, the late-echo canceller). CORE.md 11, stage 3b. The order of the tries
+//! and every threshold are the reference's: see its docstrings for the reasons.
+
+use rustfft::num_complex::Complex64;
+
+use crate::echo::{self, EchoBlock};
+use crate::ofdm::OfdmModem;
+use crate::ofdm_rx::DemodResult;
+use crate::rx::{channel_prior, fec_decode_block, BlockParams, Event, RxState};
+use crate::signals::{fsk_demodulate_block, FskParams};
+
+pub const MAX_TIMING_STEP: f64 = 48.0;
+pub const MIN_RESIDUAL_HZ: f64 = 0.05;
+pub const CLOCK_SEARCH_BLOCKS: usize = 3;
+pub const CLOCK_SEARCH_DECODE: usize = 2;
+pub const FIRST_PASS_PRIOR: bool = true;
+pub const ECHO_CANCEL: bool = true;
+pub const ECHO_ITERATIONS: usize = 2;
+
+/// CLOCK_SEARCH_PPM = [s * m for m in range(15, 106, 15) for s in (-1, 1)].
+pub fn clock_search_ppm() -> Vec<f64> {
+    (1..=7).flat_map(|i| [-15.0 * i as f64, 15.0 * i as f64]).collect()
+}
+
+/// A data modem as the receiver sees it (pipeline's p.m).
+pub enum RxModem {
+    Ofdm(OfdmModem),
+    Fsk(FskParams),
+}
+
+impl RxModem {
+    /// "fsk4" or an OFDM modem name (with a band suffix, uneven, ultra baseband).
+    pub fn by_name(name: &str) -> Option<RxModem> {
+        if name == "fsk4" {
+            return Some(RxModem::Fsk(FskParams::data()));
+        }
+        OfdmModem::by_name(name).map(RxModem::Ofdm)
+    }
+
+    pub fn samples_for_bytes(&self, n: usize) -> usize {
+        match self {
+            RxModem::Ofdm(m) => m.samples_for_bytes(n),
+            RxModem::Fsk(p) => p.samples_for_bytes(n),
+        }
+    }
+
+    /// demodulate_block; Err = the audio ends too early (Python's ValueError). An FSK
+    /// result has an empty channel (Python: channel None).
+    pub fn demodulate(&self, samples: &[f64], start: i64, n_bytes: usize, df: f64, ratio: Option<f64>,
+                      prior: Option<&(Vec<Complex64>, Vec<f64>)>) -> Result<DemodResult, ()> {
+        if start < 0 {
+            return Err(());
+        }
+        match self {
+            RxModem::Ofdm(m) => m.demodulate_block(samples, start as usize, n_bytes, df, ratio,
+                                                   prior.map(|(h, l)| (h.as_slice(), l.as_slice())))
+                .map_err(|_| ()),
+            RxModem::Fsk(p) => fsk_demodulate_block(samples, start as usize, n_bytes, p, df)
+                .map(|(data, quality, timing_offset, llr)| DemodResult {
+                    data, quality, timing_offset, llr, residual_hz: 0.0, channel: vec![],
+                    channel_looks: vec![], snr_db: None,
+                })
+                .ok_or(()),
+        }
+    }
+}
+
+fn has_channel(d: &DemodResult) -> bool {
+    !d.channel.is_empty()
+}
+
+fn n_ok(results: &[(Option<Vec<u8>>, i64)]) -> usize {
+    results.iter().filter(|(m, _)| m.is_some()).count()
+}
+
+/// A decoded block of the first pass: (block index, start, clock ratio, demodulation,
+/// ok per codeword; the second pass sets oks to true as it rescues codewords).
+pub struct DoneBlock {
+    pub blk: usize,
+    pub start: i64,
+    pub ratio: Option<f64>,
+    pub demod: DemodResult,
+    pub oks: Vec<bool>,
+}
+
+/// Slope of the least-squares line through (x, y) (np.polyfit(x, y, 1)[0]).
+fn slope(pts: &[(usize, f64)]) -> f64 {
+    let n = pts.len() as f64;
+    let mx = pts.iter().map(|p| p.0 as f64).sum::<f64>() / n;
+    let my = pts.iter().map(|p| p.1).sum::<f64>() / n;
+    let sxy: f64 = pts.iter().map(|p| (p.0 as f64 - mx) * (p.1 - my)).sum();
+    let sxx: f64 = pts.iter().map(|p| (p.0 as f64 - mx).powi(2)).sum();
+    sxy / sxx
+}
+
+pub struct SegmentDecoder<'m> {
+    pub modem: &'m RxModem,
+    pub p: BlockParams,
+    pub image_id: u16,
+    pub start: i64,
+    pub n_blocks: usize,
+    pub first_block: i64,
+    pub df: f64,
+    pub clock_ratio: Option<f64>,
+    ratio_guess: Option<f64>,
+    post_guess: Option<f64>,
+    df_checked: bool,
+    searches: usize,
+    pub blk: usize,
+    pub drift: f64,
+    seen: Vec<(usize, f64)>,
+    pub done: Vec<DoneBlock>,
+    block_samples: usize,
+}
+
+impl<'m> SegmentDecoder<'m> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(modem: &'m RxModem, p: BlockParams, image_id: u16, start: i64, n_blocks: usize,
+               first_block: i64, df: f64, clock_ratio: Option<f64>, clock_guess: Option<f64>) -> Self {
+        let block_samples = modem.samples_for_bytes(p.block_bytes());
+        SegmentDecoder {
+            modem, p, image_id, start, n_blocks, first_block, df, clock_ratio, ratio_guess: None,
+            post_guess: clock_guess, df_checked: false, searches: 0, blk: 0, drift: 0.0, seen: vec![],
+            done: vec![], block_samples,
+        }
+    }
+
+    pub fn finished(&self) -> bool {
+        self.blk >= self.n_blocks
+    }
+
+    fn demod(&self, samples: &[f64], df: f64, ratio: Option<f64>,
+             prior: Option<&(Vec<Complex64>, Vec<f64>)>) -> Result<DemodResult, ()> {
+        self.modem.demodulate(samples, self.start, self.p.block_bytes(), df, ratio, prior)
+    }
+
+    fn decode(&self, d: &DemodResult) -> Vec<(Option<Vec<u8>>, i64)> {
+        fec_decode_block(&d.data, &d.quality, &d.llr, &self.p, 0)
+    }
+
+    /// Decode every block whose audio is complete (samples = the recording so far,
+    /// index 0 = the same sample as for `start`).
+    pub fn step(&mut self, samples: &[f64], st: &mut RxState) {
+        let bs = self.block_samples as i64;
+        while self.blk < self.n_blocks {
+            if self.start < 0 {
+                self.start += bs; // this block began before the recording did
+                self.blk += 1;
+                continue;
+            }
+            if self.start + bs > samples.len() as i64 {
+                return; // its audio is not (yet) there
+            }
+            let mut ratio = self.clock_ratio;
+            if ratio.is_none() && self.seen.len() >= 2 {
+                ratio = Some(slope(&self.seen) / bs as f64);
+            }
+            if ratio.is_none() {
+                ratio = self.ratio_guess;
+            }
+            let Ok(mut d) = self.demod(samples, self.df, ratio, None) else { return };
+            let mut results = self.decode(&d);
+            if !self.df_checked && has_channel(&d) {
+                (d, results) = self.fix_offset(samples, ratio, d, results);
+            }
+            if ratio.is_none() && has_channel(&d) && self.searches < CLOCK_SEARCH_BLOCKS
+                && n_ok(&results) < results.len() {
+                self.searches += 1;
+                if let Some((r, d2, res2)) = self.search_clock(samples, n_ok(&results)) {
+                    (ratio, d, results) = (Some(r), d2, res2);
+                    self.ratio_guess = Some(r);
+                }
+            }
+            if FIRST_PASS_PRIOR && has_channel(&d) && n_ok(&results) < results.len() {
+                (d, results) = self.with_prior(samples, ratio, d, results);
+            }
+            let b = self.first_block + self.blk as i64;
+            st.raw_blocks.insert(b, d.data.clone());
+            let mut oks = Vec::with_capacity(results.len());
+            for (message, n_fixed) in &results {
+                st.total += 1;
+                oks.push(st.add_codeword(message.as_deref(), *n_fixed, &self.p, self.image_id, b));
+            }
+            st.failed += oks.iter().filter(|&&o| !o).count();
+            if st.listening {
+                st.events.push(Event::Block { block: b, ok: oks.iter().filter(|&&o| o).count(), n: oks.len(),
+                                              snr_db: d.snr_db });
+            }
+            // clock tracking: only from blocks where at least half the codewords decoded
+            let mut step = 0i64;
+            if 2 * oks.iter().filter(|&&o| o).count() >= oks.len() {
+                self.seen.push((self.blk, self.start as f64 + d.timing_offset));
+                step = d.timing_offset.clamp(-MAX_TIMING_STEP, MAX_TIMING_STEP).round_ties_even() as i64;
+            }
+            self.done.push(DoneBlock { blk: self.blk, start: self.start, ratio, demod: d, oks });
+            self.drift += step as f64;
+            self.start += bs + step;
+            self.blk += 1;
+        }
+    }
+
+    /// The first OFDM block: correct the preamble's offset by the pilots' residual if
+    /// the block then decodes at least as many codewords.
+    fn fix_offset(&mut self, samples: &[f64], ratio: Option<f64>, d: DemodResult,
+                  results: Vec<(Option<Vec<u8>>, i64)>) -> (DemodResult, Vec<(Option<Vec<u8>>, i64)>) {
+        self.df_checked = true;
+        let res = d.residual_hz;
+        if res.abs() < MIN_RESIDUAL_HZ {
+            return (d, results);
+        }
+        let Ok(d2) = self.demod(samples, self.df + res, ratio, None) else { return (d, results) };
+        let results2 = self.decode(&d2);
+        if n_ok(&results2) >= n_ok(&results) {
+            self.df += res;
+            return (d2, results2);
+        }
+        (d, results)
+    }
+
+    /// The block again with the segment's earlier channel as a prior; kept only if it
+    /// decodes more (the display's SNR stays the block's own).
+    fn with_prior(&self, samples: &[f64], ratio: Option<f64>, d: DemodResult,
+                  results: Vec<(Option<Vec<u8>>, i64)>) -> (DemodResult, Vec<(Option<Vec<u8>>, i64)>) {
+        let before: Vec<(Vec<Complex64>, Vec<f64>)> = self.done.iter().filter(|x| has_channel(&x.demod))
+            .map(|x| (x.demod.channel.clone(), x.demod.channel_looks.clone())).collect();
+        if before.is_empty() {
+            return (d, results);
+        }
+        let prior = channel_prior(&before);
+        let Ok(mut d2) = self.demod(samples, self.df, ratio, Some(&prior)) else { return (d, results) };
+        let results2 = self.decode(&d2);
+        if n_ok(&results2) > n_ok(&results) {
+            d2.snr_db = d.snr_db;
+            return (d2, results2);
+        }
+        (d, results)
+    }
+
+    /// Clock errors of CLOCK_SEARCH_PPM on this block; the two with the best pilot SNR
+    /// (and the postamble's guess, first) are decoded; the most codewords above n_now win.
+    #[allow(clippy::type_complexity)]
+    fn search_clock(&self, samples: &[f64], n_now: usize)
+                    -> Option<(f64, DemodResult, Vec<(Option<Vec<u8>>, i64)>)> {
+        let mut cands: Vec<(f64, f64, DemodResult)> = Vec::new();
+        for ppm in clock_search_ppm() {
+            let ratio = 1.0 / (1.0 + ppm * 1e-6);
+            let d = self.demod(samples, self.df, Some(ratio), None).ok()?;
+            cands.push((d.snr_db.unwrap_or(f64::NEG_INFINITY), ratio, d));
+        }
+        // stable sort, best SNR first (Python: sort(key=-snr))
+        cands.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        let mut tries: Vec<(f64, DemodResult)> = cands.into_iter().take(CLOCK_SEARCH_DECODE)
+            .map(|(_, r, d)| (r, d)).collect();
+        if let Some(g) = self.post_guess {
+            let d = self.demod(samples, self.df, Some(g), None).ok()?;
+            tries.insert(0, (g, d));
+        }
+        let mut best = None;
+        let mut best_n = n_now;
+        for (ratio, d) in tries {
+            let results = self.decode(&d);
+            let n = n_ok(&results);
+            if n > best_n {
+                let all = n == results.len();
+                best = Some((ratio, d, results));
+                best_n = n;
+                if all {
+                    break;
+                }
+            }
+        }
+        best
+    }
+
+    /// The second pass, then a "codeword_failed" event for every codeword still lost.
+    pub fn finish(&mut self, samples: &[f64], st: &mut RxState) {
+        st.max_drift = st.max_drift.max(self.drift.abs());
+        second_pass(samples, &mut self.done, self.first_block, self.df, self.modem, &self.p,
+                    self.image_id, st, self.post_guess, self.block_samples);
+        if st.listening {
+            for x in &self.done {
+                for (i, &ok) in x.oks.iter().enumerate() {
+                    if !ok {
+                        st.events.push(Event::CodewordFailed { block: self.first_block + x.blk as i64, index: i });
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Retry the given blocks (indices into done) on `audio` (index 0 = recording sample
+/// `offset`) with each channel prior in `tries`; codewords still lost are added.
+#[allow(clippy::too_many_arguments)]
+fn retry(audio: &[f64], offset: i64, done: &mut [DoneBlock], which: &[usize],
+         tries: &[Option<&(Vec<Complex64>, Vec<f64>)>], df: f64, modem: &RxModem, p: &BlockParams,
+         image_id: u16, first_block: i64, st: &mut RxState, clock_guess: Option<f64>) {
+    for &i in which {
+        let x = &mut done[i];
+        if x.oks.iter().all(|&o| o) {
+            continue;
+        }
+        let ratio = x.ratio.or(clock_guess);
+        for prior in tries {
+            let Ok(d) = modem.demodulate(audio, x.start - offset, p.block_bytes(), df, ratio, *prior) else { break };
+            let results = fec_decode_block(&d.data, &d.quality, &d.llr, p, 0);
+            let b = first_block + x.blk as i64;
+            if n_ok(&results) > x.oks.iter().filter(|&&o| o).count() {
+                st.raw_blocks.insert(b, d.data.clone());
+            }
+            // only codewords still lost are added: a try never replaces one that decoded
+            for (j, (message, n_fixed)) in results.iter().enumerate() {
+                if !x.oks[j] && st.add_codeword(message.as_deref(), *n_fixed, p, image_id, b) {
+                    x.oks[j] = true;
+                    st.failed -= 1;
+                }
+            }
+            if x.oks.iter().all(|&o| o) {
+                break;
+            }
+        }
+    }
+}
+
+/// pipeline._second_pass.
+#[allow(clippy::too_many_arguments)]
+pub fn second_pass(samples: &[f64], done: &mut [DoneBlock], first_block: i64, df: f64, modem: &RxModem,
+                   p: &BlockParams, image_id: u16, st: &mut RxState, clock_guess: Option<f64>,
+                   block_samples: usize) {
+    let all_ok = |x: &DoneBlock| x.oks.iter().all(|&o| o);
+    let mut failed: Vec<usize> = (0..done.len()).filter(|&i| !all_ok(&done[i])).collect();
+    let with_channel: Vec<usize> = (0..done.len()).filter(|&i| has_channel(&done[i].demod)).collect();
+    if failed.is_empty() || with_channel.is_empty() {
+        return; // all decoded, or not OFDM
+    }
+    // the offset left over: the blocks' residuals weighted by their pilot looks
+    let w: Vec<f64> = with_channel.iter().map(|&i| done[i].demod.channel_looks.iter().sum()).collect();
+    let wsum: f64 = w.iter().sum();
+    // (all looks zero: numpy's average raises; here no correction)
+    let residual = if wsum > 0.0 {
+        with_channel.iter().zip(&w).map(|(&i, &wi)| done[i].demod.residual_hz * wi).sum::<f64>() / wsum
+    } else {
+        0.0
+    };
+    let prior = channel_prior(&with_channel.iter()
+        .map(|&i| (done[i].demod.channel.clone(), done[i].demod.channel_looks.clone())).collect::<Vec<_>>());
+    let tries: Vec<Option<&(Vec<Complex64>, Vec<f64>)>> =
+        if residual.abs() >= MIN_RESIDUAL_HZ { vec![None, Some(&prior)] } else { vec![Some(&prior)] };
+    let dfr = df + residual;
+    retry(samples, 0, done, &failed, &tries, dfr, modem, p, image_id, first_block, st, clock_guess);
+    failed.retain(|&i| !all_ok(&done[i]));
+    let RxModem::Ofdm(ofdm) = modem else { return };
+    if !ECHO_CANCEL || failed.is_empty() {
+        return;
+    }
+    // Still lost: the late echo subtracted from a copy of the audio, from every OFDM
+    // block's decisions; iterated (blocks demodulated again on the cleaned audio).
+    let mut blocks: Vec<(i64, Option<f64>, DemodResult)> = with_channel.iter()
+        .map(|&i| (done[i].start, done[i].ratio.or(clock_guess), done[i].demod.clone())).collect();
+    let tries2 = [None, Some(&prior)];
+    for it in 0..ECHO_ITERATIONS {
+        let eb: Vec<EchoBlock> = blocks.iter().map(|(s, r, d)| EchoBlock { start: *s, ratio: *r, demod: d }).collect();
+        let Some((off, audio)) = echo::cancel(samples, &eb, ofdm, block_samples, df) else { break };
+        retry(&audio, off, done, &failed, &tries2, dfr, modem, p, image_id, first_block, st, clock_guess);
+        failed.retain(|&i| !all_ok(&done[i]));
+        if failed.is_empty() || it == ECHO_ITERATIONS - 1 {
+            break;
+        }
+        for b in blocks.iter_mut() {
+            if let Ok(d) = modem.demodulate(&audio, b.0 - off, p.block_bytes(), dfr, b.1, None) {
+                b.2 = d;
+            }
+        }
+    }
+}

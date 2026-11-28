@@ -338,3 +338,70 @@ def test_receive_chain(fec_name):
         assert data == r.data()
         if data is None:
             assert prefix == r.prefix()
+
+
+def _segment_checker(monkeypatch, seen):
+    """Wrap pipeline._decode_segment: every segment the real receiver decodes is also
+    decoded by the reference and by the core on a fresh state, and compared (events in
+    order with the block SNR to 1e-9, counters, raw blocks); then the real call goes on."""
+    from imgsound import pipeline
+    orig = pipeline._decode_segment
+
+    def both(samples, start, n_blocks, first_block, df, p, image_id, st, clock_ratio=None,
+             clock_guess=None):
+        ref_st, ev = pipeline._RxState(), []
+        ref_st.emit = lambda kind, **d: ev.append((kind, *[v for k, v in d.items()
+                                                           if k not in ("modem", "fec")]))
+        orig(samples, start, n_blocks, first_block, df, p, image_id, ref_st, clock_ratio, clock_guess)
+        got = core.decode_segment(np.asarray(samples, float).tolist(), int(start), n_blocks, first_block,
+                                  float(df), p.modem, p.fec, p.rs_parity, p.interleave_depth, image_id,
+                                  clock_ratio, clock_guess)
+        events, total, failed, corrected, drift, raw = got
+        assert len(events) == len(ev)
+        for a, b in zip(events, ev):
+            if a[0] == "block":
+                assert a[:4] == b[:4] and (a[4] is None) == (b[4] is None)
+                assert a[4] is None or abs(a[4] - b[4]) < 1e-9
+            else:
+                assert a == b, (a[:2], b[:2])
+        assert (total, failed, corrected, drift) == (ref_st.total, ref_st.failed, ref_st.corrected,
+                                                      ref_st.max_drift)
+        assert raw == ref_st.raw_blocks
+        seen.append((p.modem, n_blocks, failed, sum(e[0] == "codeword_failed" for e in ev)))
+        return orig(samples, start, n_blocks, first_block, df, p, image_id, st, clock_ratio, clock_guess)
+
+    monkeypatch.setattr(pipeline, "_decode_segment", both)
+
+
+def _room(x, rng, echo_ms=60.0, level=0.25):
+    """A crude room: the direct path plus a decaying random tail (echo beyond the
+    prefix, so the second pass and the echo canceller have work)."""
+    n = int(echo_ms * 48)
+    tail = rng.standard_normal(n) * np.exp(-np.arange(n) / (n / 4)) * level / np.sqrt(n / 8)
+    h = np.concatenate([[1.0], tail])
+    from scipy.signal import fftconvolve
+    return fftconvolve(x, h)[: len(x)]
+
+
+# SNRs where some codewords fail and the picture still arrives (calibrated 2026-11-28:
+# air-16qam 1 of 48 lost, air-64qam with the room 14 of 64, air-256qam 3 of 48)
+@pytest.mark.parametrize("modem,snr,echo", [("air-16qam", 20, False), ("air-64qam", 26, True),
+                                            ("air-256qam", 34, True), ("fsk4", 6, False),
+                                            ("narrow-qpsk", 4, False), ("ultra-qpsk", 12, False)])
+def test_segment_decoder(monkeypatch, modem, snr, echo):
+    """_SegmentDecoder + _second_pass (+ echo.cancel) in Rust == the reference on every
+    segment pipeline.receive decodes: clock error, noise, and for dense QAM a room tail
+    beyond the prefix (first-pass failures, second pass and echo canceller at work)."""
+    from imgsound import channel, pipeline
+    rng = np.random.default_rng(abs(hash(modem)) % 1000 + snr)
+    p = pipeline.ProtocolParams(modem=modem)
+    data = bytes(rng.integers(0, 256, 6000 if "qam" in modem else 1500, dtype=np.uint8))
+    tx = pipeline.transmit(data, params=p)
+    x = np.concatenate([np.zeros(24000), tx, np.zeros(24000)])
+    if echo:
+        x = _room(x, rng)
+    x = channel.add_noise(channel.clock_offset(x, 30), snr, 48000, rng)
+    seen = []
+    _segment_checker(monkeypatch, seen)
+    pipeline.receive(x)
+    assert seen, "no segment decoded"

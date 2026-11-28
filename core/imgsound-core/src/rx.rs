@@ -186,12 +186,17 @@ impl ObjectState {
     }
 }
 
-/// What the live display is told (pipeline's emit kinds "packet", "object", "partial").
+/// What the live display is told (pipeline's emit kinds "packet", "object", "partial",
+/// "block", "codeword_failed").
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     Packet { obj: u8, esi: u16, k: usize, block: i64 },
     Object { obj: u8, data: Vec<u8> },
     Partial { obj: u8, data: Vec<u8>, length: u32 },
+    /// how a block went, for the receiver display (rx_status)
+    Block { block: i64, ok: usize, n: usize, snr_db: Option<f64> },
+    /// a codeword even the second pass could not save
+    CodewordFailed { block: i64, index: usize },
 }
 
 /// What the receiver has collected so far, over all parts and segments (_RxState).
