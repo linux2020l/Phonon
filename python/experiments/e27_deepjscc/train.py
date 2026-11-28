@@ -139,6 +139,11 @@ def main():
     ap.add_argument("--kind", default="air", choices=["air", "fm"])
     ap.add_argument("--c", type=int, default=16, help="latent channels: C/2 complex values per 16x16 patch")
     ap.add_argument("--width", type=int, default=160)
+    ap.add_argument("--arch", default="conv", choices=["conv", "hybrid"],
+                    help="conv = air_c16's; hybrid = windowed attention at 1/8 and 1/16 (ROADMAP 23)")
+    ap.add_argument("--blocks", type=int, default=4, help="hybrid: attention blocks per stage")
+    ap.add_argument("--resume", action="store_true",
+                    help="continue out/e27/NAME from its last checkpoint (same command line + --resume)")
     ap.add_argument("--papr", type=float, default=14.0, help="TX PAPR target dB (air-scan-analog: 14)")
     ap.add_argument("--snr", type=float, nargs=2, default=(10.0, 45.0), help="training SNR range (dB in 3 kHz)")
     ap.add_argument("--crop", type=int, default=256)
@@ -167,9 +172,33 @@ def main():
     card = torch.from_numpy(test_card().copy()).to(device).permute(2, 0, 1)[None].float() / 255
 
     ch = OfdmChannel(args.profile, args.kind, args.papr, device=device, seed=args.seed)
-    model = DeepJSCC(args.c, args.width).to(device)
+    model = DeepJSCC(args.c, args.width, args.arch, args.blocks).to(device)
     opt = torch.optim.Adam(model.parameters(), lr=args.lr)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, args.steps, eta_min=args.lr / 20)
+    first, log, run = 1, [], 0.0
+    ckpt = out / "checkpoint.pt"
+    if args.resume and ckpt.exists():
+        # Pause / resume (ROADMAP 23): everything that makes the next step what it would
+        # have been: weights, Adam's moments, the learning-rate schedule, the random states.
+        st = torch.load(ckpt, map_location=device, weights_only=False)
+        model.load_state_dict(st["model"])
+        opt.load_state_dict(st["opt"])
+        sched.load_state_dict(st["sched"])
+        rng.bit_generator.state = st["np_rng"]
+        torch.set_rng_state(st["torch_rng"].cpu())
+        if device == "cuda" and st.get("cuda_rng") is not None:
+            torch.cuda.set_rng_state(st["cuda_rng"].cpu())
+        first, log, run = st["step"] + 1, st["log"], st["run"]
+        print(f"resumed at step {first} of {args.steps}", flush=True)
+
+    def save_checkpoint(step):
+        torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(),
+                    "np_rng": rng.bit_generator.state, "torch_rng": torch.get_rng_state(),
+                    "cuda_rng": torch.cuda.get_rng_state() if device == "cuda" else None,
+                    "step": step, "log": log, "run": run, "args": vars(args)}, ckpt.with_suffix(".tmp"))
+        ckpt.with_suffix(".tmp").replace(ckpt)        # never a half-written checkpoint
+    pause_file = out / "PAUSE"
+    pause_file.unlink(missing_ok=True)
     n_card = card.shape[2] // 16 * card.shape[3] // 16 * args.c // 2
     n_crop = (args.crop // 16) ** 2 * args.c // 2
     print(f"{args.name}: {args.profile}/{args.kind}, C={args.c} (ratio 1/{1536 / args.c:.0f}), "
@@ -177,10 +206,8 @@ def main():
           f"airtime: test card {card.shape[3]}x{card.shape[2]} {ch.airtime_s(n_card):.2f} s, "
           f"{args.crop}x{args.crop} {ch.airtime_s(n_crop):.2f} s", flush=True)
     snrs = [args.snr[0], (args.snr[0] + args.snr[1]) / 2, args.snr[1]]
-    log = []
-    t0 = time.time()
-    run = 0.0
-    for step in range(1, args.steps + 1):
+    def train_step(step):
+        nonlocal run
         img = batch(train, args.batch, args.crop, rng, device)
         snr = torch.empty(args.batch, device=device).uniform_(*args.snr)
         loss = ((through(model, ch, img, snr) - img) ** 2).mean()
@@ -190,7 +217,7 @@ def main():
         opt.step()
         sched.step()
         run = 0.98 * run + 0.02 * loss.item() if step > 1 else loss.item()
-        if step == 50:
+        if step == first + 49:
             per = (time.time() - t0) / 50
             print(f"plan: {args.steps} steps x {per * 1000:.0f} ms = ~{args.steps * per / 60:.0f} min "
                   f"(+ validation)", flush=True)
@@ -199,15 +226,31 @@ def main():
             el = time.time() - t0
             line = (f"step {step:6} train PSNR {10 * math.log10(1 / max(run, 1e-10)):5.2f}  "
                     + "  ".join(f"SNR {s:4.0f}: {v[0]:5.2f} / card {v[1]:5.2f}" for s, v in res.items())
-                    + f"   {el / 60:5.1f} min, ~{el / step * (args.steps - step) / 60:.0f} min left")
+                    + f"   {el / 60:5.1f} min, ~{el / (step - first + 1) * (args.steps - step) / 60:.0f} min left")
             print(line, flush=True)
             log.append({"step": step, **{str(s): v[:2] for s, v in res.items()}})
             (out / "log.json").write_text(json.dumps(log, indent=1))
             torch.save({"model": model.state_dict(), "args": vars(args), "step": step}, out / "model.pt")
+            save_checkpoint(step)
             from PIL import Image
             pics = [res[s][2][0].permute(1, 2, 0).clamp(0, 1).cpu().numpy() for s in snrs]
             Image.fromarray((np.concatenate([card[0].permute(1, 2, 0).cpu().numpy()] + pics, axis=1)
                              * 255).astype(np.uint8)).save(out / "card.png")
+
+    t0 = time.time()
+    step = first - 1
+    try:
+        for step in range(first, args.steps + 1):
+            train_step(step)
+            if pause_file.exists():
+                print(f"PAUSE file: paused after step {step}; continue with the same command + --resume", flush=True)
+                save_checkpoint(step)
+                pause_file.unlink(missing_ok=True)
+                return
+    except KeyboardInterrupt:
+        print(f"Ctrl+C: paused after step {step}; continue with the same command + --resume", flush=True)
+        save_checkpoint(step)
+        return
 
 
 if __name__ == "__main__":

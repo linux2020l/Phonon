@@ -242,6 +242,22 @@ before the protocol settles (the Python GUI is handier while it changes).
     a Settings option to do it automatically when a transmission ends incomplete (auto mode,
     with the auto-save of item 21). The live path stays light enough for weak phones.
 
+23. **Bigger neural models later, trained for days** (the author, 2026-11-29: "a few days of
+    training can be given, if it can be paused; the training material must be good too").
+    Now: a hybrid DeepJSCC (convolutions at full resolution, windowed attention at 1/8 and
+    1/16, ~20-30 M parameters), the same channel, ratio and frame as air_c16. Later, each
+    compared at equal airtime (`equal_airtime.py`): full SwinJSCC; NTSCC (an entropy model
+    spends the airtime where the picture needs it); layered DeepJSCC-l for "Send more"; the
+    neural image codec of item 19.
+    - **Pause / resume**: training saves model + optimizer + schedule + random state +
+      step (every validation), `--resume` continues exactly; Ctrl+C or a `PAUSE` file
+      stops cleanly at the next step (an audio test, the laptop needed for something else).
+    - **Data**: DIV2K (800 photos) is small for a big model. Candidates, licence checked
+      first: Flickr2K (2650), LSDIR (85 k high-quality), CLIC (compression benchmark), plus
+      the kind of pictures people will send (phone photos, screenshots, maps, text,
+      drawings) so the model is not only good at landscapes; a held-out test set never
+      trained on; duplicates and tiny / blurry pictures filtered out.
+
 ## Later: SDR (not audio)
 
 Agreed 2026-11-26: for an SDR (HackRF, PlutoSDR, RTL-SDR for receive only) the protocol

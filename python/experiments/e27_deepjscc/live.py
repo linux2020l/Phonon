@@ -47,7 +47,7 @@ NEURAL_KEEP = 0            # the meta frame's keep field: 0 = DeepJSCC latents, 
 def load_model(path: Path = MODEL, device: str = "cpu") -> DeepJSCC:
     ck = torch.load(path, map_location=device)
     a = ck["args"]
-    m = DeepJSCC(a["c"], a["width"]).to(device)
+    m = DeepJSCC(a["c"], a["width"], a.get("arch", "conv"), a.get("blocks", 4)).to(device)
     m.load_state_dict(ck["model"])
     return m.eval()
 
