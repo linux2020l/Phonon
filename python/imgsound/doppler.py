@@ -241,7 +241,7 @@ def make_dewarper(hz: float = AIR_PILOT_HZ):
     is there (imgsound.native; same process / flush / tracker.locked / tracker.active,
     output within 1e-9 of this module's), else the Python class above (the reference)."""
     if native.available():
-        return native.Dewarper(hz)
+        return native.FrontEnd("dewarp", hz)
     return Dewarper(hz)
 
 

@@ -233,6 +233,32 @@ fn dewarp(py: Python<'_>, samples: Vec<f64>, hz: f64, piece: usize) -> (Vec<f64>
     })
 }
 
+/// filedata.safe_name in Rust.
+#[pyfunction]
+fn safe_name(name: &str) -> String {
+    ic::filedata::safe_name(name)
+}
+
+/// filedata.wrap in Rust.
+#[pyfunction]
+#[pyo3(signature = (data, name, text=false, voice=false, image=false))]
+fn file_wrap<'py>(py: Python<'py>, data: &[u8], name: &str, text: bool, voice: bool, image: bool) -> Bound<'py, PyBytes> {
+    PyBytes::new(py, &ic::filedata::wrap(data, name, text, voice, image))
+}
+
+/// filedata.unwrap in Rust: (name, data, text, ok, voice, image); ValueError if bad.
+#[pyfunction]
+fn file_unwrap<'py>(py: Python<'py>, wrapped: &[u8]) -> PyResult<(String, Bound<'py, PyBytes>, bool, bool, bool, bool)> {
+    let f = ic::filedata::unwrap(wrapped).map_err(|e| PyValueError::new_err(format!("{e:?}")))?;
+    Ok((f.name, PyBytes::new(py, &f.data), f.text, f.crc_ok, f.voice, f.image))
+}
+
+/// filedata.split in Rust (None: too many objects).
+#[pyfunction]
+fn file_split<'py>(py: Python<'py>, wrapped: &[u8], symbol_size: usize) -> Option<Vec<Bound<'py, PyBytes>>> {
+    ic::filedata::split(wrapped, symbol_size).map(|v| v.iter().map(|o| PyBytes::new(py, o)).collect())
+}
+
 #[pymodule]
 fn imgsound_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fmix32, m)?)?;
@@ -258,5 +284,9 @@ fn imgsound_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(find_all_preambles, m)?)?;
     m.add_function(wrap_pyfunction!(header_demodulate, m)?)?;
     m.add_function(wrap_pyfunction!(dewarp, m)?)?;
+    m.add_function(wrap_pyfunction!(safe_name, m)?)?;
+    m.add_function(wrap_pyfunction!(file_wrap, m)?)?;
+    m.add_function(wrap_pyfunction!(file_unwrap, m)?)?;
+    m.add_function(wrap_pyfunction!(file_split, m)?)?;
     Ok(())
 }

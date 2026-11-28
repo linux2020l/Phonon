@@ -8,6 +8,12 @@ license.workspace = true
 [dependencies]
 # FFT for the OFDM modem: pure Rust, builds for Android without extra setup
 rustfft = "6"
+# zlib for wrapped files: the C zlib (as Python's zlib module), so level 9 compresses to
+# the same bytes (the wrapped_file vector); libz-sys builds it from source if needed
+flate2 = { version = "1", default-features = false, features = ["zlib"] }
+# file names (filedata.safe_name): NFC and the Unicode "C*" categories, as Python
+unicode-normalization = "0.1"
+unicode-general-category = "1"
 
 
 [dev-dependencies]

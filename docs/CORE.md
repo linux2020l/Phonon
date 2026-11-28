@@ -296,6 +296,20 @@ preamble 78 ms (Python) -> 17 ms. Streaming receiver on 3 min of the 50 cm recor
 receiver and the 4-FSK receiver stay unwired: they do not show in the profile.
 tests/test_native.py: native == Python for these (16 tests).
 
+Then (porting order 7): `ultra` (Downconverter: high-pass by FFT overlap-save, as the
+reference, complex mix, low-pass, Doppler undo, cubic reading). The C ABI has one
+front-end handle for both bands (`phonon_frontend_*`, kind dewarp / ultra);
+`ultra.make_downconverter()` (stream) and `ultra.to_baseband` run natively, within 1e-9
+of the Python class. A first direct-FIR version was measured slower than numpy's FFT and
+replaced. Streaming receiver on the 50 cm recording: 0.099 s per s of audio.
+
+Then the last four vectors: `analog` (the meta frame, training values, block lengths:
+the parts of the analog modem a port must reproduce; the modem itself comes with the
+receiver) and `filedata` (wrap / unwrap / split / safe_name; flate2 on the C zlib, as
+Python's zlib module, so level 9 gives the same bytes; libz-sys builds for Android with
+the NDK). All 28 vectors of vectors.json match. safe_name / wrap / unwrap / split equal
+to Python on 410 stress names (test_core.py).
+
 **Stage 3 and on:** porting order 3-9 (section 8): modems TX, modems RX, sync + header,
 batch and streaming receiver, doppler + ultra, analog; then Android without Chaquopy for
 the protocol. The pytest backend switch (section 9) runs the whole suite against the

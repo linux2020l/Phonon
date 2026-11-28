@@ -262,3 +262,33 @@ def test_dewarper():
                                 + [d.flush()])[: len(x)]
     assert active and np.max(np.abs(np.array(whole) - ref)) < 1e-9
     assert np.max(np.abs(np.array(pieces) - ref_pieces)) < 1e-9
+
+
+def _random_names(n):
+    """Names that stress safe_name: paths, reserved devices, dots, controls, format
+    characters, Cyrillic, combining marks (NFC), unassigned code points, long ones."""
+    rng = np.random.default_rng(99)
+    parts = ["a", "Фото", "e\u0301", ".", "..", " ", "/", "\\", "CON", "lpt1", "<", "|", "\x07",
+             "\u200b", "\ue000", "\U000e0001", "\u0378", "x" * 50, "txt", "Ω", "😀", ":"]
+    fixed = ["", "..", "CON", "con.txt", "a" * 200 + ".jpeg", "b" * 130, "c" * 115 + ".verylongext",
+             "Фото" * 40 + ".png", "dir/sub\name.txt", " .hidden. "]
+    return fixed + ["".join(rng.choice(parts, rng.integers(1, 9))) for _ in range(n)]
+
+
+def test_safe_name_and_wrap():
+    """filedata.safe_name / wrap / unwrap / split in Rust == Python, byte for byte."""
+    from imgsound import filedata
+    for name in _random_names(400):
+        assert core.safe_name(name) == filedata.safe_name(name), repr(name)
+    rng = np.random.default_rng(5)
+    for i, name in enumerate(_random_names(60)):
+        data = (bytes(rng.integers(0, 256, int(rng.integers(0, 3000)), dtype=np.uint8)) if i % 2
+                else ("hello " * int(rng.integers(0, 500))).encode())
+        flags = dict(text=bool(i & 1), voice=bool(i & 2), image=bool(i & 4))
+        w = filedata.wrap(data, name, **flags)
+        assert core.file_wrap(data, name, **flags) == w, repr(name)
+        f = filedata.unwrap(w)
+        assert core.file_unwrap(w) == (f.name, f.data, f.text, f.crc_ok, f.voice, f.image)
+        for sym in (113, 600):
+            assert core.file_split(w, sym) == filedata.split(w, sym)
+    assert core.file_split(b"x" * (256 * 2048 * 2), 2) is None

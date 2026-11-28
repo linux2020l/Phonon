@@ -131,9 +131,7 @@ class Downconverter:
         self._hp = np.zeros(HP_TAPS - 1)
         self._lp = np.zeros(LP_TAPS - 1, complex)
         # pass +-55 Hz, 70 dB from 145 Hz (the band's first carrier is 200 Hz away)
-        # (in the native core when it is there: native.PilotTracker(ultra=True) has these filters)
-        self.tracker = (native.PilotTracker(PILOT_HZ, ultra=True) if native.available()
-                        else doppler.PilotTracker(PILOT_HZ, 55.0, 145.0))
+        self.tracker = doppler.PilotTracker(PILOT_HZ, 55.0, 145.0)
         self._n = 0                         # input samples so far
         self._z = np.zeros(0, complex)      # complex baseband: _z[i] is raw time i - _DZ + _zbase
         self._zbase = 0
@@ -196,9 +194,26 @@ class Downconverter:
 DELAY = 0      # output sample s = transmitter time s (the Downconverter removes its delay)
 
 
+def make_downconverter():
+    """A streaming Downconverter: the native core's when it is there (imgsound.native;
+    the same process / flush / tracker.locked / tracker.active, output within 1e-9),
+    else the Python class above (the reference)."""
+    if native.available():
+        return native.FrontEnd("ultra")
+    return Downconverter()
+
+
 def to_baseband(samples: np.ndarray) -> np.ndarray:
-    """A whole recording -> baseband (Downconverter in one piece), same length."""
-    d = Downconverter()
+    """A whole recording -> baseband (Downconverter in one piece), same length.
+    In the native core when it is there; to_baseband_python is the reference."""
+    return _to_baseband_with(make_downconverter(), samples)
+
+
+def to_baseband_python(samples: np.ndarray) -> np.ndarray:
+    return _to_baseband_with(Downconverter(), samples)
+
+
+def _to_baseband_with(d, samples: np.ndarray) -> np.ndarray:
     out = np.concatenate([d.process(samples), d.flush()])
     if len(out) < len(samples):
         out = np.concatenate([out, np.zeros(len(samples) - len(out))])

@@ -3,7 +3,7 @@
 //! here are the same as there; outputs are compared by length, first bytes and SHA-256.
 
 use imgsound_core::header::{self, Header, Kind, Layout};
-use imgsound_core::{fountain, interleave, ldpc, ofdm, packet, rs, signals};
+use imgsound_core::{analog, filedata, fountain, interleave, ldpc, ofdm, packet, rs, signals};
 use sha2::{Digest, Sha256};
 
 fn vectors() -> serde_json::Value {
@@ -128,4 +128,43 @@ fn header_vectors() {
     // the air header's block as air BPSK WITHOUT PAPR reduction, as the other OFDM vectors
     let m = ofdm::OfdmModem::new(ofdm::profile("air").unwrap(), ofdm::modulation("bpsk").unwrap(), None, None);
     check_signal("header_air", &m.modulate_block(&header::air_block(&coded)));
+}
+
+#[test]
+fn wrapped_file_vector() {
+    let data = b"hello, world
+".repeat(20);
+    check("wrapped_file", &filedata::wrap(&data, "hello.txt", true, false, false));
+}
+
+#[test]
+fn analog_meta_frame_vector() {
+    let mut lam = [0u8; 18];
+    for (i, b) in lam.iter_mut().enumerate() {
+        *b = 40 + i as u8; // tuple(range(40, 58))
+    }
+    let meta = analog::Meta { grey: false, n_sym: 56, keep: 32, lam };
+    check("analog_meta_frame", &analog::meta_coded(&meta));
+}
+
+#[test]
+fn analog_training_vector() {
+    // the training symbols of a 64-symbol body with 1173 data cells: all real parts,
+    // symbol after symbol, then all imaginary parts (make_vectors.py)
+    let (n_sym, n_data) = (64, 1173);
+    let vals: Vec<(f64, f64)> = (0..n_sym).filter(|&s| analog::is_training(s))
+        .flat_map(|s| (0..n_data).map(move |c| analog::training_value(s, c)))
+        .collect();
+    let x: Vec<f64> = vals.iter().map(|v| v.0).chain(vals.iter().map(|v| v.1)).collect();
+    check_signal("analog_training", &x);
+}
+
+#[test]
+fn analog_blocks_vector() {
+    let all = vectors();
+    let v = &all["analog_blocks"];
+    for (n, want) in v["n_sym"].as_array().unwrap().iter().zip(v["blocks"].as_array().unwrap()) {
+        let want: Vec<usize> = want.as_array().unwrap().iter().map(|x| x.as_u64().unwrap() as usize).collect();
+        assert_eq!(analog::blocks(n.as_u64().unwrap() as usize), want);
+    }
 }

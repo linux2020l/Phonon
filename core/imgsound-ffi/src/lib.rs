@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use imgsound_core::ofdm::{self, OfdmModem};
 use imgsound_core::ofdm_rx::DemodError;
-use imgsound_core::{demap, doppler, ldpc, resample, sync};
+use imgsound_core::{demap, doppler, ldpc, resample, sync, ultra};
 use rustfft::num_complex::Complex64;
 
 /// Version of THIS interface: native.py refuses a library with another one.
@@ -322,46 +322,68 @@ pub unsafe extern "C" fn phonon_find_preambles(samples: *const f64, n: usize, th
     found.len() as i64
 }
 
-/// A streaming dewarper (doppler.Dewarper) owned by the caller through a pointer.
-/// Rust idiom: `Box::into_raw` hands the heap object to C and forgets it; `Box::from_raw`
-/// in phonon_dewarper_free takes it back so Rust frees it. `out` keeps the samples the
-/// last process / flush produced until the caller copies them (phonon_dewarper_take).
-pub struct DewarperHandle {
-    d: doppler::Dewarper,
+/// The receiver's front end for one band, owned by the caller through a pointer: the
+/// audible band's Dewarper (doppler.Dewarper, air pilot) or the ultra band's
+/// Downconverter (ultra.Downconverter: shift down + its pilot). Both take audio in pieces
+/// and give the band's signal at transmitter time. Rust idiom: `Box::into_raw` hands
+/// the heap object to C and forgets it; `Box::from_raw` in phonon_frontend_free takes it
+/// back so Rust frees it. `out` keeps the samples the last process / flush produced
+/// until the caller copies them (phonon_frontend_take).
+pub enum Stage {
+    Dewarp(doppler::Dewarper),
+    Down(ultra::Downconverter),
+}
+
+pub struct FrontEnd {
+    stage: Stage,
     out: Vec<f64>,
 }
 
-/// A new dewarper for a pilot at `hz` (the air pilot's filters). Null on a panic.
+impl FrontEnd {
+    fn run(&mut self, x: Option<&[f64]>) -> Vec<f64> {
+        match (&mut self.stage, x) {
+            (Stage::Dewarp(d), Some(x)) => d.process(x),
+            (Stage::Dewarp(d), None) => d.flush(),
+            (Stage::Down(d), Some(x)) => d.process(x),
+            (Stage::Down(d), None) => d.flush(),
+        }
+    }
+
+    fn tracker(&self) -> &doppler::PilotTracker {
+        match &self.stage {
+            Stage::Dewarp(d) => &d.tracker,
+            Stage::Down(d) => &d.tracker,
+        }
+    }
+}
+
+/// kind 0 = Dewarper for a pilot at `hz` (air filters), 1 = ultra Downconverter (`hz`
+/// unused). Null for another kind or a panic.
 #[no_mangle]
-pub extern "C" fn phonon_dewarper_new(hz: f64) -> *mut DewarperHandle {
-    match catch_unwind(|| doppler::Dewarper::new(hz)) {
-        Ok(d) => Box::into_raw(Box::new(DewarperHandle { d, out: vec![] })),
-        Err(_) => std::ptr::null_mut(),
+pub extern "C" fn phonon_frontend_new(kind: i32, hz: f64) -> *mut FrontEnd {
+    let made = catch_unwind(|| match kind {
+        0 => Some(Stage::Dewarp(doppler::Dewarper::new(hz))),
+        1 => Some(Stage::Down(ultra::Downconverter::new())),
+        _ => None,
+    });
+    match made {
+        Ok(Some(stage)) => Box::into_raw(Box::new(FrontEnd { stage, out: vec![] })),
+        _ => std::ptr::null_mut(),
     }
 }
 
 /// # Safety
-/// `h` from phonon_dewarper_new, freed once; null is ignored.
+/// `h` from phonon_frontend_new, freed once; null is ignored.
 #[no_mangle]
-pub unsafe extern "C" fn phonon_dewarper_free(h: *mut DewarperHandle) {
+pub unsafe extern "C" fn phonon_frontend_free(h: *mut FrontEnd) {
     if !h.is_null() {
         drop(Box::from_raw(h));
     }
 }
 
-/// Feed n samples; returns how many output samples are ready (copy them with
-/// phonon_dewarper_take before the next call), or a negative error.
-///
-/// # Safety
-/// `h` a live handle, `x` = n doubles.
-#[no_mangle]
-pub unsafe extern "C" fn phonon_dewarper_process(h: *mut DewarperHandle, x: *const f64, n: usize) -> i64 {
-    if h.is_null() || (x.is_null() && n > 0) {
-        return ERR_NULL as i64;
-    }
+unsafe fn frontend_run(h: *mut FrontEnd, x: Option<&[f64]>) -> i64 {
     let h = &mut *h;
-    let x: &[f64] = if n == 0 { &[] } else { std::slice::from_raw_parts(x, n) };
-    match catch_unwind(AssertUnwindSafe(|| h.d.process(x))) {
+    match catch_unwind(AssertUnwindSafe(|| h.run(x))) {
         Ok(out) => {
             h.out = out;
             h.out.len() as i64
@@ -370,23 +392,30 @@ pub unsafe extern "C" fn phonon_dewarper_process(h: *mut DewarperHandle, x: *con
     }
 }
 
-/// What the filters still hold (Dewarper.flush); then as phonon_dewarper_process.
+/// Feed n samples; returns how many output samples are ready (copy them with
+/// phonon_frontend_take before the next call), or a negative error.
+///
+/// # Safety
+/// `h` a live handle, `x` = n doubles.
+#[no_mangle]
+pub unsafe extern "C" fn phonon_frontend_process(h: *mut FrontEnd, x: *const f64, n: usize) -> i64 {
+    if h.is_null() || (x.is_null() && n > 0) {
+        return ERR_NULL as i64;
+    }
+    let x: &[f64] = if n == 0 { &[] } else { std::slice::from_raw_parts(x, n) };
+    frontend_run(h, Some(x))
+}
+
+/// What the filters still hold (flush); then as phonon_frontend_process.
 ///
 /// # Safety
 /// `h` a live handle.
 #[no_mangle]
-pub unsafe extern "C" fn phonon_dewarper_flush(h: *mut DewarperHandle) -> i64 {
+pub unsafe extern "C" fn phonon_frontend_flush(h: *mut FrontEnd) -> i64 {
     if h.is_null() {
         return ERR_NULL as i64;
     }
-    let h = &mut *h;
-    match catch_unwind(AssertUnwindSafe(|| h.d.flush())) {
-        Ok(out) => {
-            h.out = out;
-            h.out.len() as i64
-        }
-        Err(_) => ERR_PANIC as i64,
-    }
+    frontend_run(h, None)
 }
 
 /// Copy the ready output (its length = the last process / flush result) into `out`.
@@ -394,7 +423,7 @@ pub unsafe extern "C" fn phonon_dewarper_flush(h: *mut DewarperHandle) -> i64 {
 /// # Safety
 /// `h` a live handle, `out` room for that many doubles.
 #[no_mangle]
-pub unsafe extern "C" fn phonon_dewarper_take(h: *mut DewarperHandle, out: *mut f64) -> i32 {
+pub unsafe extern "C" fn phonon_frontend_take(h: *mut FrontEnd, out: *mut f64) -> i32 {
     if h.is_null() || out.is_null() {
         return ERR_NULL;
     }
@@ -410,107 +439,10 @@ pub unsafe extern "C" fn phonon_dewarper_take(h: *mut DewarperHandle, out: *mut 
 /// # Safety
 /// `h` a live handle.
 #[no_mangle]
-pub unsafe extern "C" fn phonon_dewarper_state(h: *const DewarperHandle) -> i32 {
+pub unsafe extern "C" fn phonon_frontend_state(h: *const FrontEnd) -> i32 {
     if h.is_null() {
         return ERR_NULL;
     }
-    let t = &(*h).d.tracker;
+    let t = (*h).tracker();
     (t.locked() as i32) | ((t.active as i32) << 1)
-}
-
-/// A pilot tracker alone (doppler.PilotTracker), for ultra.Downconverter, which does its
-/// own reading. `ultra` = 1: the ultra loop (pass 55 / stop 145 Hz), 0: the air loop.
-/// Null on a panic. Freed with phonon_tracker_free.
-#[no_mangle]
-pub extern "C" fn phonon_tracker_new(hz: f64, ultra: i32) -> *mut doppler::PilotTracker {
-    match catch_unwind(|| doppler::PilotTracker::new(hz, ultra != 0)) {
-        Ok(t) => Box::into_raw(Box::new(t)),
-        Err(_) => std::ptr::null_mut(),
-    }
-}
-
-/// # Safety
-/// `t` from phonon_tracker_new, freed once; null is ignored.
-#[no_mangle]
-pub unsafe extern "C" fn phonon_tracker_free(t: *mut doppler::PilotTracker) {
-    if !t.is_null() {
-        drop(Box::from_raw(t));
-    }
-}
-
-/// Feed n samples; returns the length of the delay track now (copy it with
-/// phonon_tracker_track), or a negative error.
-///
-/// # Safety
-/// `t` a live tracker, `x` = n doubles.
-#[no_mangle]
-pub unsafe extern "C" fn phonon_tracker_process(t: *mut doppler::PilotTracker, x: *const f64, n: usize) -> i64 {
-    if t.is_null() || (x.is_null() && n > 0) {
-        return ERR_NULL as i64;
-    }
-    let t = &mut *t;
-    let x: &[f64] = if n == 0 { &[] } else { std::slice::from_raw_parts(x, n) };
-    match catch_unwind(AssertUnwindSafe(|| t.process(x))) {
-        Ok(()) => t.dt.len() as i64,
-        Err(_) => ERR_PANIC as i64,
-    }
-}
-
-/// Copy the delay track: `out_t` (raw times) and `out_d` (delays), `n` values each,
-/// n = the track's length (the last process / forget result).
-///
-/// # Safety
-/// `t` a live tracker, outputs with room for n doubles.
-#[no_mangle]
-pub unsafe extern "C" fn phonon_tracker_track(t: *const doppler::PilotTracker, out_t: *mut f64,
-                                              out_d: *mut f64, n: usize) -> i32 {
-    if t.is_null() || out_t.is_null() || out_d.is_null() {
-        return ERR_NULL;
-    }
-    let t = &*t;
-    if n != t.dt.len() {
-        return ERR_ARG;
-    }
-    std::slice::from_raw_parts_mut(out_t, n).copy_from_slice(&t.dt);
-    std::slice::from_raw_parts_mut(out_d, n).copy_from_slice(&t.dd);
-    OK
-}
-
-/// PilotTracker.forget_before; returns the track's new length.
-///
-/// # Safety
-/// `t` a live tracker.
-#[no_mangle]
-pub unsafe extern "C" fn phonon_tracker_forget_before(t: *mut doppler::PilotTracker, before: f64) -> i64 {
-    if t.is_null() {
-        return ERR_NULL as i64;
-    }
-    let t = &mut *t;
-    t.forget_before(before);
-    t.dt.len() as i64
-}
-
-/// Bit 0 = locked, bit 1 = active (as phonon_dewarper_state); negative = error.
-///
-/// # Safety
-/// `t` a live tracker.
-#[no_mangle]
-pub unsafe extern "C" fn phonon_tracker_state(t: *const doppler::PilotTracker) -> i32 {
-    if t.is_null() {
-        return ERR_NULL;
-    }
-    let t = &*t;
-    (t.locked() as i32) | ((t.active as i32) << 1)
-}
-
-/// PilotTracker.latency (input samples).
-///
-/// # Safety
-/// `t` a live tracker.
-#[no_mangle]
-pub unsafe extern "C" fn phonon_tracker_latency(t: *const doppler::PilotTracker) -> i64 {
-    if t.is_null() {
-        return ERR_NULL as i64;
-    }
-    (*t).latency() as i64
 }

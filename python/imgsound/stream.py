@@ -125,7 +125,7 @@ class _BandReceiver:
         self.memory = memory
         self.ultra = ultra
         # ultra: shifted down (and dewarped by its pilot); audible: dewarped by the air pilot
-        self._down = ultrasonic.Downconverter() if ultra else doppler.make_dewarper()
+        self._down = ultrasonic.make_downconverter() if ultra else doppler.make_dewarper()
         self.sr = sample_rate
         self.keep = int(keep_s * sample_rate)
         self.buf = _Buffer()

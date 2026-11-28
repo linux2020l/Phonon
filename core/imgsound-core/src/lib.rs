@@ -2,7 +2,8 @@
 //!
 //! Each module mirrors one Python module and says which one; the on-air format is
 //! specified in docs/PROTOCOL.md and must match the reference bit for bit (CORE.md 7).
-//! Ported so far (CORE.md 11): stage 1 (the format-stable leaves), stage 2 (LDPC, RS).
+//! Ported so far (CORE.md 11): stage 1 (the format-stable leaves), stage 2 (LDPC, RS),
+//! stage 3 (OFDM / FSK TX and RX, sync, header, doppler, ultra).
 //!
 //! Rust notes for the reader new to it:
 //! - `pub` = visible outside the module; everything else is private.
@@ -11,9 +12,11 @@
 //! - `Option<T>` is "a T or nothing" (`Some(x)` / `None`), used where Python returns None;
 //!   `Result<T, E>` is "a T or an error E", used where Python raises.
 
+pub mod analog;
 pub mod crc;
 pub mod demap;
 pub mod doppler;
+pub mod filedata;
 pub mod fountain;
 pub mod hash;
 pub mod header;
@@ -27,3 +30,4 @@ pub mod rs;
 pub mod signals;
 pub mod sync;
 pub mod tables;
+pub mod ultra;

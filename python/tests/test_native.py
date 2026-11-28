@@ -115,7 +115,7 @@ def test_dewarper_native_close_to_python():
     from imgsound import doppler
     x = _air_recording(n=1)
     ref, ours = doppler.Dewarper(), doppler.make_dewarper()
-    assert isinstance(ours, native.Dewarper)
+    assert isinstance(ours, native.FrontEnd)
     assert not ours.tracker.locked and not ours.tracker.active
     rng = np.random.default_rng(5)
     i = 0
@@ -131,26 +131,18 @@ def test_dewarper_native_close_to_python():
     assert np.max(np.abs(doppler.dewarp(x) - doppler.dewarp_python(x))) < 1e-9
 
 
-def test_ultra_downconverter_native_tracker(monkeypatch):
-    """ultra.Downconverter with the native pilot tracker vs the Python one, on an
-    ultra transmission with a clock error, fed in uneven pieces: the same output lengths
-    and samples within 1e-9, the same pilot state."""
+def test_ultra_downconverter_native_equals_python():
+    """ultra.Downconverter (native) vs the Python class, on an ultra transmission with a
+    clock error, fed in uneven pieces: the same output lengths and samples within 1e-9,
+    the same pilot state; to_baseband too."""
     from imgsound import channel, pipeline, ultra
     rng = np.random.default_rng(11)
     tx = pipeline.transmit(rng.integers(0, 256, 2000, dtype=np.uint8).tobytes(),
                            params=pipeline.ProtocolParams(modem="ultra-qpsk"))
     x = channel.add_noise(channel.clock_offset(np.concatenate([np.zeros(20000), tx, np.zeros(20000)]), 40),
                           25, 48000, rng)
-    ours = ultra.Downconverter()
-    assert isinstance(ours.tracker, native.PilotTracker)
-    monkeypatch.setenv("IMGSOUND_NATIVE", "0")
-    native.reset()
-    try:
-        ref = ultra.Downconverter()
-    finally:
-        monkeypatch.delenv("IMGSOUND_NATIVE")
-        native.reset()
-    assert ours.tracker.latency == ref.tracker.latency
+    ref, ours = ultra.Downconverter(), ultra.make_downconverter()
+    assert isinstance(ours, native.FrontEnd)
     i = 0
     while i < len(x):
         step = int(rng.integers(1, 9000))
@@ -160,3 +152,4 @@ def test_ultra_downconverter_native_tracker(monkeypatch):
         i += step
     a, b = ref.flush(), ours.flush()
     assert len(a) == len(b) and np.max(np.abs(a - b)) < 1e-9 and ours.tracker.active
+    assert np.max(np.abs(ultra.to_baseband(x) - ultra.to_baseband_python(x))) < 1e-9
