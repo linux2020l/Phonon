@@ -445,9 +445,10 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                         }
                     }) { Text("Send more") }
                     OutlinedButton(enabled = s.playing, onClick = { s.player.stop() }) { Text("Stop") }
-                    OutlinedButton(enabled = upToDate, onClick = { saveWav.launch("transmission.wav") }) {
-                        Text("Save WAV")
-                    }
+                }
+                // its own row: four buttons do not fit a phone's width (it was cut off)
+                OutlinedButton(enabled = upToDate, onClick = { saveWav.launch("transmission.wav") }) {
+                    Text("Save WAV")
                 }
                 if (s.moreInfo.isNotEmpty()) Text(s.moreInfo, style = MaterialTheme.typography.bodySmall)
                 if (s.playNote.isNotEmpty()) Text(s.playNote, style = MaterialTheme.typography.bodySmall)
@@ -505,11 +506,15 @@ private fun play(s: TxState, device: AudioDevice, more: Boolean) {
 /** The signal into a WAV file: written piece by piece by the core into the cache (a long
  *  transmission never in memory), then copied to the picked document. */
 private suspend fun saveTo(context: Context, uri: Uri, s: TxState) {
-    withContext(Dispatchers.IO) {
+    s.playNote = "saving WAV..."
+    s.playNote = withContext(Dispatchers.IO) {
         val f = java.io.File.createTempFile("transmission", ".wav", context.cacheDir)
         try {
             Core.str("signal_save", f.path, s.speaker, s.level.toDouble(), false)
             context.contentResolver.openOutputStream(uri)?.use { out -> f.inputStream().use { it.copyTo(out) } }
+            "WAV saved: %.1f MB".format(f.length() / 1e6)
+        } catch (e: Exception) {
+            "WAV not saved: ${e.message}"
         } finally {
             f.delete()
         }
