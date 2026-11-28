@@ -133,3 +133,15 @@ out/             generated files (not in git):
 
 Check the data-transmission rules for your band and radio type before any on-air test.
 See [docs/DESIGN.md](docs/DESIGN.md#8-legal-note).
+
+## License
+
+Phonon is free software: you can redistribute it and/or modify it under the terms of the
+GNU General Public License as published by the Free Software Foundation, either version 3
+of the License, or (at your option) any later version. See [LICENSE](LICENSE).
+
+Copyright (C) 2026 Reyni.
+
+Anyone who distributes a modified Phonon must publish its source under the same license.
+The components Phonon is built with keep their own (permissive) licenses: MIT, Apache-2.0,
+BSD, zlib and SIL OFL; all are compatible with the GPL-3.0.

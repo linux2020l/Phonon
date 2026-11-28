@@ -13,7 +13,7 @@ members = ["phonon-core", "phonon-py", "phonon-ffi", "phonon-jni"]
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
+license = "GPL-3.0-or-later"
 
 [profile.release]
 # Optimise for speed; keep debug line info so a crash on the phone has a usable trace.

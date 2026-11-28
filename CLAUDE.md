@@ -50,6 +50,9 @@ interleaving -> modem (own OFDM / MFSK) -> audio. RX is the reverse.
   into the project. Use "Reyni" if an author name is needed.
 - Propose the structure or plan and wait for approval before large changes. Don't
   silently expand the scope.
+- **License:** GPL-3.0-or-later (`LICENSE`, chosen 2026-11-29: no closed copies). Any new
+  dependency must be GPL-3.0-compatible (MIT, Apache-2.0, BSD, zlib, OFL, LGPL: yes;
+  GPL-2.0-only or proprietary: no); its licence goes into the app's open-source list.
 - **Git:** at the end of each milestone (or a self-contained step), commit and push to
   `origin main` without asking (the author approved this). Commit author is set locally:
   `Reyni` with a GitHub noreply email. Never commit `out/` or anything personal.

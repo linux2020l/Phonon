@@ -237,10 +237,10 @@ before the protocol settles (the Python GUI is handier while it changes).
       author Reyni, the GitHub profile and the project page, the licence, and "Built with open
       source" with every component's licence plus an "All licences" screen with the full
       texts (MIT / Apache-2.0 / BSD require shipping them: generate the list from Cargo and
-      Gradle, e.g. cargo-about + AboutLibraries, so it never goes stale). BEFORE publishing:
-      choose the project's licence (LICENSE file in the repo; none yet) and check that every
-      dependency allows it (all current ones are permissive: MIT / Apache-2.0 / BSD / zlib /
-      OFL; PySide6 is LGPL but leaves with the Python GUI).
+      Gradle, e.g. cargo-about + AboutLibraries, so it never goes stale). **Licence chosen
+      2026-11-29: GPL-3.0-or-later** (the author: "no closed copies of my app"; LICENSE, README,
+      the Rust crates). A new dependency must be GPL-3.0-compatible (MIT / Apache-2.0 / BSD /
+      zlib / OFL / LGPL are; GPL-2.0-only and proprietary ones are not).
     - **Language** in Settings: English and Ukrainian from the first release, more later.
       All UI texts in Compose Multiplatform string resources from the start (no hard-coded
       texts in the new screens), so a language is one translated file.
