@@ -144,7 +144,12 @@ Rust core (`core/`, docs/CORE.md; stage plan in its section 11): a Cargo workspa
 cargo test -p imgsound-core                                   # Rust unit tests + vectors.json
 & "$env:USERPROFILE\.venvs\imgsound\Scripts\maturin.exe" develop --release -m imgsound-py/Cargo.toml  # build into the venv (VIRTUAL_ENV set)
 & $py -m pytest tests/test_core.py                            # (from python/) core == Python reference
+& $py build_native.py                                         # the C library for this PC -> python/imgsound/_native/ (ldpc.decode then runs in Rust)
 ```
+
+`imgsound/native.py` loads that library through ctypes (PC) or by name from the APK
+(Android: the Gradle task `buildRustLibs` runs cargo-ndk); without it everything runs in
+Python with the same results. `IMGSOUND_NATIVE=0` switches it off.
 
 Machine learning (neural receivers, DeepJSCC) has its own venv with PyTorch + CUDA 12.8
 (RTX 5060, sm_120), outside OneDrive: `%USERPROFILE%\.venvs\imgsound-ml` (`pip install torch

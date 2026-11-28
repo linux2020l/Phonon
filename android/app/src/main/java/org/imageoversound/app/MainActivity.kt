@@ -73,12 +73,14 @@ class MainActivity : ComponentActivity() {
                 var modems by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
                 var tab by remember { mutableStateOf(0) }
                 var error by remember { mutableStateOf(lastCrash) }
+                var about by remember { mutableStateOf("") }   // versions + native core
                 LaunchedEffect(Unit) {
                     // The first Python call also loads numpy / scipy / imgsound (a few s).
                     val keys = File(filesDir, "keys").path   // private: the signing key
                     try {
                         modems = withContext(Dispatchers.Default) {
                             Py.call("set_home", keys)
+                            about = Py.str("about")
                             val a = JSONArray(Py.str("modem_choices"))
                             (0 until a.length()).map { a.getJSONArray(it).let { p -> p.getString(0) to p.getString(1) } }
                         }
@@ -106,9 +108,14 @@ class MainActivity : ComponentActivity() {
                     return@MaterialTheme
                 }
                 Scaffold(topBar = {
-                    TabRow(selectedTabIndex = tab, modifier = Modifier.statusBarsPadding()) {
-                        Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Transmit") })
-                        Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Receive") })
+                    Column(Modifier.statusBarsPadding()) {
+                        TabRow(selectedTabIndex = tab) {
+                            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Transmit") })
+                            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Receive") })
+                        }
+                        if (about.isNotEmpty())
+                            Text(about, style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
                     }
                 }) { pad ->
                     Box(Modifier.padding(pad).fillMaxSize()) {

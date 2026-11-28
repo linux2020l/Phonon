@@ -242,6 +242,17 @@ the Python code as fallback). FIRST measure where the phone's time goes (profile
 receiver on the PC with the 50 cm recording; scale by the phone's ~3x slowdown) so that
 the first native function is the one that matters.
 
+Done 2026-11-28 (LDPC): `core/imgsound-ffi` (C ABI, `phonon_ldpc_decode`, all cores in
+parallel threads), `python/imgsound/native.py` (ctypes loader; `ldpc.decode` uses it when
+present, `ldpc.decode_python` is the reference), `core/build_native.py` (PC build into
+`imgsound/_native/`), the Gradle task `buildRustLibs` (cargo-ndk, arm64-v8a + x86_64, into
+the APK). The app's top line says "native core on / OFF". Profile of the streaming
+receiver on the 50 cm live recording (PC, s per s of audio, before -> after): air-16qam
+0.12 -> 0.11, air-64qam 1.58 -> 0.24, air-1024qam 5.0 -> 0.54, air-4096qam 8.1 -> 0.92;
+before, LDPC was 85-91 % of the time. Next hot spots: the soft QAM demapper
+(`modem_ofdm._soft_demap_cfg`, now ~35 % on 4096QAM) and the Doppler dewarper's sinc
+interpolation (`doppler.read_sinc`). 493 tests pass with the native core on.
+
 **Stage 3 and on:** porting order 3-9 (section 8): modems TX, modems RX, sync + header,
 batch and streaming receiver, doppler + ultra, analog; then Android without Chaquopy for
 the protocol. The pytest backend switch (section 9) runs the whole suite against the

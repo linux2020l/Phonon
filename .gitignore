@@ -26,3 +26,6 @@ android/build.log
 # Rust core (core/): build outputs go to CARGO_TARGET_DIR outside OneDrive; this is a fallback
 core/target/
 *.pyd
+
+# The native core built for this PC (core/build_native.py)
+python/imgsound/_native/

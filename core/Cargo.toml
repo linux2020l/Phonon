@@ -3,10 +3,12 @@
 #   imgsound-core  the protocol library itself (no I/O, no Python, no Android)
 #   imgsound-py    its Python module `imgsound_core` (PyO3), so pytest can compare the
 #                  port with the Python reference
+#   imgsound-ffi   a plain C interface (shared library) that the Python package calls
+#                  through ctypes, on the PC and on the phone (CORE.md 11, stage 2b)
 # Build output goes to %CARGO_TARGET_DIR% (set outside OneDrive), not into this folder.
 [workspace]
 resolver = "2"
-members = ["imgsound-core", "imgsound-py"]
+members = ["imgsound-core", "imgsound-py", "imgsound-ffi"]
 
 [workspace.package]
 version = "0.1.0"

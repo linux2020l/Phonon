@@ -53,6 +53,7 @@ from functools import lru_cache
 import numpy as np
 from scipy import sparse
 
+from . import native
 from .fountain import fmix32
 
 N = 2040                 # code bits (255 bytes), the same for every code
@@ -194,7 +195,19 @@ def _decoder_tables(k: int = K):
 def decode(llr: np.ndarray, k: int = K) -> tuple[bytes | None, int]:
     """Soft decode. llr: N values per codeword (positive = bit 0), shape (N,) or
     (B, N) for several codewords at once. Returns (message bytes or None,
-    iterations) for a single codeword, or a list of those for a batch."""
+    iterations) for a single codeword, or a list of those for a batch.
+
+    Runs in the native core (imgsound.native, Rust: the same results, ~10-50x faster
+    on failing codewords) when its library is there, else in numpy below."""
+    llr = np.asarray(llr, dtype=float)
+    if native.available():
+        out = native.ldpc_decode(np.atleast_2d(llr), k)
+        return out[0] if llr.ndim == 1 else out
+    return decode_python(llr, k)
+
+
+def decode_python(llr: np.ndarray, k: int = K) -> tuple[bytes | None, int]:
+    """The reference decoder (numpy): what decode() does without the native core."""
     single = llr.ndim == 1
     l_ch = np.atleast_2d(np.asarray(llr, dtype=float))
     chk, var, starts, to_var = _decoder_tables(k)

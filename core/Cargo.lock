@@ -77,6 +77,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "imgsound-ffi"
+version = "0.1.0"
+dependencies = [
+ "imgsound-core",
+]
+
+[[package]]
 name = "imgsound-py"
 version = "0.1.0"
 dependencies = [

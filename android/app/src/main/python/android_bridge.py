@@ -154,6 +154,13 @@ def _crypto_test() -> str:
             f"seal + open {time.time() - t0:.2f} s (2 key derivations)")
 
 
+def about() -> str:
+    """One line for the top of the screen: program, TX / RX versions, native core."""
+    from imgsound import native, versions
+    core = "native core on" if native.available() else "native core OFF (Python only)"
+    return f"Phonon {versions.TX_VERSION} / {versions.RX_VERSION} · {core}"
+
+
 def modem_choices() -> str:
     """JSON [[modem, label], ...] fastest first (as the desktop app)."""
     ranked = sorted((pipeline.ProtocolParams(modem=m).airtime_s(RANK_BYTES), m) for m in MODEMS)
