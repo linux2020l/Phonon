@@ -213,6 +213,22 @@ before the protocol settles (the Python GUI is handier while it changes).
       All UI texts in Compose Multiplatform string resources from the start (no hard-coded
       texts in the new screens), so a language is one translated file.
 
+22. **Live receiver closer to the offline pass** (the author, 2026-11-28 night; which variant:
+    to be discussed after the measurement). The offline pass ("Open recording", decode.py)
+    pulls out transmissions with many lost packets that the live receiver gives up on. Live
+    already runs the same per-block tries (timing, late-echo canceller) and, when a
+    transmission ends incomplete, one batch pass, but only over the last KEEP_S = 60 s of
+    audio, and it places the next segment from what it heard so far (no look ahead).
+    FIRST measure: every live recording through the streaming receiver (as the apps) and the
+    batch pass; list the transmissions batch completes and stream does not, and why. Then
+    choose among:
+    - keep the whole transmission for the final batch pass (16-bit, not f64: 10 min = 58 MB;
+      longer on disk) instead of 60 s;
+    - background retries: a failed block is tried again later with the expensive tries
+      while the CPU is idle (less or off on weak phones);
+    - a batch pass over the audio so far every few seconds (about twice the CPU; PC and slow
+      modems on a phone).
+
 ## Later: SDR (not audio)
 
 Agreed 2026-11-26: for an SDR (HackRF, PlutoSDR, RTL-SDR for receive only) the protocol
