@@ -1,0 +1,101 @@
+package org.imageoversound.app
+
+import java.io.File
+import java.io.RandomAccessFile
+import kotlin.math.abs
+import kotlin.math.log10
+import kotlin.math.max
+
+const val SAMPLE_RATE = 48000
+
+/** An audio device the user can pick; [ref] is the platform's handle (null = the system's choice). */
+class AudioDevice(val ref: Any?, val label: String) {
+    override fun toString() = label
+}
+
+/** The platform's audio devices and microphone modes (Android: AudioManager; PC: javax.sound). */
+expect object AudioDevices {
+    fun outputs(): List<AudioDevice>
+    fun inputs(): List<AudioDevice>
+
+    /** Microphone modes as (id, text), best first; the PC has one ("default"). */
+    fun sources(): List<Pair<Int, String>>
+}
+
+/**
+ * Plays 16-bit stereo PCM, 48 kHz (the core's signal_pcm16) and tells how far it got
+ * ([framesPlayed]) for the packet map. loop = beacon: the signal again and again with
+ * loopGapS of silence in between, until [stop]; the place in the signal is then
+ * framesPlayed % periodFrames.
+ */
+expect class Player() {
+    val playing: Boolean
+    val framesPlayed: Long
+    val periodFrames: Long
+    fun play(pcm: ByteArray, device: AudioDevice?, loop: Boolean = false, loopGapS: Double = 1.0, onEnd: () -> Unit)
+    fun stop()
+}
+
+/**
+ * Records 48 kHz mono 16-bit and hands every 100 ms block to onChunk (on its own thread;
+ * keep that quick: put it in a queue). [levelDb]: the last block's peak, dBFS.
+ */
+expect class Recorder() {
+    val levelDb: Double
+    fun start(source: Int, device: AudioDevice?, onChunk: (ByteArray) -> Unit)
+    fun stop()
+}
+
+/** Peak of a 16-bit little-endian block, dBFS. */
+fun peakDb(b: ByteArray, frameBytes: Int = 2): Double {
+    var peak = 0
+    var i = 0
+    while (i + 1 < b.size) {
+        val s = (b[i].toInt() and 0xFF) or (b[i + 1].toInt() shl 8)
+        peak = max(peak, abs(s.toShort().toInt()))
+        i += frameBytes
+    }
+    return 20 * log10(max(peak, 1) / 32768.0)
+}
+
+/**
+ * Writes 48 kHz mono 16-bit PCM to a WAV file as it is heard, on the recorder's side (not
+ * the decoder's): the file is complete as soon as the sound ends, even when decoding runs
+ * behind real time. The header's two length fields are rewritten after every block, so a
+ * file copied while listening, or left by a killed app, is a valid WAV up to its last block.
+ * Thread-safe; writes after [close] are ignored.
+ */
+class WavFileWriter(val file: File) {
+    private val raf = RandomAccessFile(file, "rw")
+    private var dataBytes = 0L
+    private var closed = false
+
+    init {
+        raf.setLength(0)
+        raf.write(header(0))
+    }
+
+    @Synchronized fun write(pcm: ByteArray) {
+        if (closed) return
+        raf.seek(44 + dataBytes)
+        raf.write(pcm)
+        dataBytes += pcm.size
+        raf.seek(4); raf.write(le32(36 + dataBytes))      // RIFF chunk size
+        raf.seek(40); raf.write(le32(dataBytes))          // data chunk size
+    }
+
+    @Synchronized fun close() {
+        if (closed) return
+        closed = true
+        raf.close()
+    }
+
+    private fun le32(v: Long) = byteArrayOf(v.toByte(), (v shr 8).toByte(), (v shr 16).toByte(), (v shr 24).toByte())
+    private fun le16(v: Int) = byteArrayOf(v.toByte(), (v shr 8).toByte())
+
+    /** The 44-byte canonical header: PCM, 1 channel, 16 bit, SAMPLE_RATE. */
+    private fun header(data: Long): ByteArray =
+        "RIFF".toByteArray() + le32(36 + data) + "WAVEfmt ".toByteArray() + le32(16) +
+            le16(1) + le16(1) + le32(SAMPLE_RATE.toLong()) + le32(SAMPLE_RATE * 2L) +
+            le16(2) + le16(16) + "data".toByteArray() + le32(data)
+}
