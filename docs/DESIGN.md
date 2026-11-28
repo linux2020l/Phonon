@@ -1871,6 +1871,35 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     frame; abtest plan `fast`): laptop LEFT speaker -> S23+ touching it, a 720p photo in
     4.2 s of air: PSNR 31.1 dB 3 of 3 = the model's own ceiling (clean loopback 31.1), the
     line scan 33.7-34.1 dB in 65 s. At 50 cm: no header (E28).
+    **Equal airtime** (2026-11-28, `equal_airtime.py`, out/e27/eq_640.log, eq_1280.log):
+    the test card + 4 DIV2K validation photos, 4:3; jscc's whole transmission (silence,
+    preamble, header, meta frame, body) sets the budget T; the digital air modems (default
+    FEC, 10 % repair, whole picture) get the best WebP quality fitting K*T, the line scan the
+    best quality fitting K*T; channels ideal / touching / 50 cm room (measured IRs, E28),
+    30 ppm, SNR average in 3 kHz BEFORE the room (the same for all systems; the absolute
+    room figures are pessimistic: live, air-16qam works touching). Mean PSNR, a failed
+    digital reception counted with what the receiver shows (partial WebP or grey):
+
+    | 640x480, T = 3.65 s (body 0.9 s) | 10 dB | 20 | 30 | 40 |
+    |---|---|---|---|---|
+    | jscc, ideal | 15.4 | 21.0 | 22.5 | 22.8 |
+    | line scan x1 / x2 / x4, ideal | 10.6 / 11.2 / 13.9 | 14.3 / 19.4 / 23.3 | 16.6 / 22.2 / 27.8 | 17.0 / 22.6 / 28.8 |
+    | digital x1 | does not fit (overhead > T) | | | |
+    | air-16qam x2 / x4, ideal | fail | 26.0 / 28.9 | 26.0 / 28.9 | 26.0 / 28.9 |
+    | jscc, 50 cm room | 13.7 | 17.9 | 20.4 | 21.7 |
+    | air-16qam x4, 50 cm room | fail | fail | fail | 22.7 (3/5) |
+    | air-qpsk x4, 50 cm room | fail | 25.6 from 25 dB | 25.6 | 25.6 |
+
+    1280x960 (T = 6.25 s): the same picture; jscc 16.7 / 22.9 / 24.1 / 24.3 dB ideal,
+    15.0 / 19.9 / 22.4 / 23.3 at 50 cm; digital fits x1 only for the test card (air-64qam,
+    33.2 dB from 30 dB); at x2 air-16qam 31.3 dB from 20 dB (ideal).
+    Conclusions: (1) at equal airtime jscc is alone (digital does not fit) and beats the
+    line scan by 5-7 dB; (2) with 2-4x the airtime digital wins by 4-8 dB ABOVE its cliff,
+    the line scan reaches jscc at 2x and passes it at 4x; (3) jscc's weakness is its
+    CEILING (22.8 dB at 640x480, 24.3 at 1280x960, the model's capacity, loopback 31 dB on
+    a 720p photo), not the channel: it degrades smoothly and works in the rooms where the
+    dense digital modems fail. A larger model (ROADMAP 19: SwinJSCC / NTSCC family) is
+    worth training to lift the ceiling; the old model loses only on it.
   - E28 the header in a room's echo at 50 cm (2026-11-27). Live (abtest `fast`, phone
     50 cm from the laptop's left speaker, parallel to it): 2 of 23 transmissions; every
     failure is the header, the data band's S/N is 27-44 dB. Impulse response from the
