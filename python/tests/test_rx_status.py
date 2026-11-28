@@ -7,7 +7,7 @@ from phonon.modem import get_modem
 
 
 def test_need_db_by_modulation_and_rate():
-    assert rx_status.need_db("air-16qam", "ldpc23") == 9.2
+    assert rx_status.need_db("air-16qam", "ldpc23") == 11.0
     assert rx_status.need_db("narrow-qpsk", "ldpc12") == 1.7
     assert abs(rx_status.need_db("narrow-qpsk", "ldpc23") - 4.2) < 1e-9   # 2/3 needs more
     assert rx_status.need_db("narrow-qpsk@1000-2000", "ldpc12") == 1.7    # custom band
@@ -43,7 +43,7 @@ def test_lamps_follow_a_transmission():
     assert s.header == "ok"
     s.event("block", block=0, ok=20, n=24, snr_db=12.0, modem="air-16qam", fec="ldpc23")
     assert s.data == "warn" and s.picture == "warn"
-    assert "margin +2.8" in s.text()
+    assert "margin +1.0" in s.text()
     s.event("block", block=1, ok=24, n=24, snr_db=13.0, modem="air-16qam", fec="ldpc23")
     assert s.data == "ok"
 

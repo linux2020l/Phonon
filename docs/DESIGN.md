@@ -1921,6 +1921,38 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     air modems (their pilot's dewarping removed clock and Doppler already). Same
     simulation: headers 2/2 for air-qpsk / 16QAM / 64QAM; air-qpsk complete at 25 and 40
     dB, air-16qam at 40 dB; 64QAM not (the echo leaves ~13 dB).
+  - E29 the receiver's "needs ~N dB" marks on live sound (2026-11-29, ROADMAP 24.3,
+    `experiments/e29_snr_marks.py` -> out/e29/). The author saw transmissions decode with
+    the SNR bar below its mark. Every live recording in header v7+ (155 files, the Rust
+    core's receiver), cut into transmissions; every data block's displayed SNR against
+    the share of its codewords decoded in the FIRST pass (what the live receiver shows):
+
+    | modulation (default rate) | blocks good/bad | old mark (AWGN, E21) | live: half decode | lowest clean block | lowest median of a completed transmission |
+    |---|---|---|---|---|---|
+    | QPSK 1/2 | 304/3 | 1.7 | (no edge seen) | 5.5 | 10.4 |
+    | 16QAM 2/3 | 163/150 | 9.2 | **~11** (narrow 10.5: 30 %; ultra 13: 85 %) | 10.4 | 15.1 |
+    | 64QAM 2/3 | 1/120 | 17.9 | **~19** (17.9: 10 %) | - | **17.9** |
+    | 256QAM 2/3 | 119/304 | 24.0 | **~21** (16-20.5: 10-30 %; 21.7: 91 %) | 18.7 | 21.7 |
+    | 1024QAM 2/3 | 106/213 | 30.1 | **24-28.5** (no data between) | 26.1 | 31.1 |
+    | 4096QAM 2/3 | 129/173 | 36.0 | **~32.5** (31.3: 2 %; 32-33: 45-97 %) | 32.3 | 32.1 |
+
+    (BPSK: one ultra transmission, nothing heard. "good" = at least half the block's
+    codewords; the noise blocks after a transmission ends, displayed at -15 dB, are on the
+    bad side and change nothing.) Findings:
+    1. The marks are wrong in BOTH directions: 16QAM needs ~2 dB more than on AWGN (the
+       room's channel estimate, as E21 expected), the dense modulations 3-4 dB LESS. The
+       displayed SNR is the pilots' view (median over carriers of the pilots' scatter,
+       capped by the data's scatter); it is not the same number for every modem on one
+       channel (one recording, the same speaker and position: 16QAM shows 15.3 dB, the
+       dense modems 17.5-18.7), so a mark is per modulation, measured live, not derived.
+    2. The second pass and the fountain code complete far below the first-pass mark:
+       air-64qam completed three times at 17.9 dB with 8-13 % of its codewords decoded
+       in the first pass. This is the "max with Try harder" level of ROADMAP 24.
+    3. Too few points near the edges (1024QAM has none between 24 and 28.5 dB; BPSK /
+       QPSK no edge at all): the marks are set to the live half-decode points above
+       (rx_status.py and the core's rx_status.rs, same table), BPSK / QPSK stay on AWGN.
+       A proper curve needs a ladder recording: each modem at stepped levels (abtest),
+       when no GPU training runs (fan noise). That also gives the probe its thresholds.
   - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
     clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
     core_hz)` (carrier classes; experimental, no modem id), `experiments/

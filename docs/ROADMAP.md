@@ -360,7 +360,11 @@ before the protocol settles (the Python GUI is handier while it changes).
        bar (rx_status) and the probe's thresholds must come from what decoded live (the
        lowest SNR each modem completed at, per channel kind), not from the old simulator /
        KNOWN_WORKING_DB numbers (those still list only room-16qam, room-qpsk, narrow-qpsk and
-       fsk4: no air modem); otherwise the channel test would advise slower modems than needed. Later a "quick live test": a ladder of short real transmissions of the
+       fsk4: no air modem); otherwise the channel test would advise slower modems than needed.
+       **First pass done (E29, 2026-11-29)**: the receiver's marks now come from the live
+       recordings (16QAM 11, 64QAM 19, 256QAM 21, 1024QAM 27, 4096QAM 32.5 dB; AWGN had 9.2 /
+       17.9 / 24 / 30.1 / 36); the second pass completes 64QAM 1 dB under its mark. Next: a
+       ladder recording (every modem at stepped levels) for real curves and the probe. Later a "quick live test": a ladder of short real transmissions of the
        candidate modems (as abtest.py), a fact instead of a prediction.
 
 ## Later: SDR (not audio)

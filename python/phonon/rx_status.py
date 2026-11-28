@@ -21,11 +21,15 @@ from __future__ import annotations
 from . import crypto, filedata, image_codec
 from .modem import base_modulation, split_band
 
-# Displayed SNR at the decoding threshold (codeword error rate 0.5), AWGN, measured
-# 2026-11-27 (DESIGN E21) with each modulation's default LDPC rate: BPSK / QPSK 1/2,
-# the rest 2/3. A real room needs ~1-2 dB more (channel estimate on a changing channel).
-_NEED_DEFAULT = {"bpsk": -1.5, "qpsk": 1.7, "16qam": 9.2, "64qam": 17.9, "256qam": 24.0,
-                 "1024qam": 30.1, "4096qam": 36.0}
+# Displayed SNR at the first-pass decoding threshold (half the codewords of a block decode)
+# with each modulation's default LDPC rate: BPSK / QPSK 1/2, the rest 2/3. From live room
+# recordings (DESIGN E29, 2026-11-29) where they exist: 16QAM needs ~2 dB MORE than on AWGN
+# (DESIGN E21: 9.2), the dense ones 3-4 dB LESS (AWGN 24.0 / 30.1 / 36.0: the displayed SNR
+# is the pilots' view, which a dense modem's data beats). BPSK / QPSK: AWGN, no live edge yet.
+# The second pass and the fountain code complete a transmission below this (E29: 64QAM
+# completed at 1 dB under its mark with a tenth of its codewords decoded in the first pass).
+_NEED_DEFAULT = {"bpsk": -1.5, "qpsk": 1.7, "16qam": 11.0, "64qam": 19.0, "256qam": 21.0,
+                 "1024qam": 27.0, "4096qam": 32.5}
 _DEFAULT_RATE = {"bpsk": "ldpc12", "qpsk": "ldpc12"}            # others: ldpc23
 # Other code rates, relative to rate 2/3 (rough: the LDPC thresholds' spacing).
 _RATE_DB = {"ldpc12": -2.5, "ldpc23": 0.0, "ldpc": 3.5, "rs": 1.0}

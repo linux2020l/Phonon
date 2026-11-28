@@ -5,17 +5,18 @@
 
 use crate::rx::Event;
 
-/// SNR (dB, as the block's snr_db) at the decoding threshold with each modulation's
-/// default LDPC rate (BPSK / QPSK 1/2, the rest 2/3), measured 2026-11-27.
+/// SNR (dB, as the block's snr_db) at the first-pass decoding threshold with each
+/// modulation's default LDPC rate (BPSK / QPSK 1/2, the rest 2/3): live room recordings
+/// (DESIGN E29, 2026-11-29) where they exist, else AWGN (E21). Same table as rx_status.py.
 fn need_default(m: &str) -> Option<f64> {
     Some(match m {
         "bpsk" => -1.5,
         "qpsk" => 1.7,
-        "16qam" => 9.2,
-        "64qam" => 17.9,
-        "256qam" => 24.0,
-        "1024qam" => 30.1,
-        "4096qam" => 36.0,
+        "16qam" => 11.0,
+        "64qam" => 19.0,
+        "256qam" => 21.0,
+        "1024qam" => 27.0,
+        "4096qam" => 32.5,
         _ => return None,
     })
 }
