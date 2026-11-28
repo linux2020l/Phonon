@@ -247,7 +247,9 @@ def test_header_receiver(kind):
 
 def test_dewarper():
     """doppler.Dewarper in Rust, whole and in 100 ms pieces, with a 35 ppm clock: the
-    same output as the reference (the delay track's float rounding: < 1e-9)."""
+    same output as the reference fed the same way (the delay track's float rounding:
+    < 1e-9). Whole and pieces differ at the start in the reference too: until the pilot
+    is confirmed, the audio passes through unchanged."""
     from imgsound import channel, doppler, pipeline
     tx = pipeline.transmit(_bytes(8000), params=pipeline.ProtocolParams(modem="air-16qam"))
     x = channel.add_noise(channel.clock_offset(np.concatenate([np.zeros(20000), tx, np.zeros(20000)]), 35),
@@ -255,5 +257,8 @@ def test_dewarper():
     ref = doppler.dewarp(x)
     whole, _ = core.dewarp(x.tolist(), doppler.AIR_PILOT_HZ, 0)
     pieces, active = core.dewarp(x.tolist(), doppler.AIR_PILOT_HZ, 4800)
+    d = doppler.Dewarper()
+    ref_pieces = np.concatenate([d.process(x[i:i + 4800]) for i in range(0, len(x), 4800)]
+                                + [d.flush()])[: len(x)]
     assert active and np.max(np.abs(np.array(whole) - ref)) < 1e-9
-    assert np.max(np.abs(np.array(pieces) - ref)) < 1e-9
+    assert np.max(np.abs(np.array(pieces) - ref_pieces)) < 1e-9
