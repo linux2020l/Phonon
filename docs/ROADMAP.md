@@ -366,6 +366,45 @@ before the protocol settles (the Python GUI is handier while it changes).
        17.9 / 24 / 30.1 / 36); the second pass completes 64QAM 1 dB under its mark. Next: a
        ladder recording (every modem at stepped levels) for real curves and the probe. Later a "quick live test": a ladder of short real transmissions of the
        candidate modems (as abtest.py), a fact instead of a prediction.
+25. **Classic SSTV in the same app** (approved 2026-11-29, the author: "agree to the
+    smallest detail", wants MANY modes incl. black-and-white and the high-quality ones).
+    Phonon = everything about pictures and files over sound: our modems + classic SSTV
+    (later maybe digital SSTV, HamDRM / EasyPAL, GPL reference in QSSTV). Not RTTY / PSK31 /
+    FT8 (fldigi and WSJT-X do those well).
+    1. **Modes**: a mode is a row in a timing table on a few line formats, so many are cheap.
+       VIS codes, timings and resolutions come from the published specs (JL Barber's
+       "Proposal for SSTV mode specifications", Dayton 2000) and are checked against an
+       independent implementation (pySSTV, MIT; QSSTV, GPL) by a test, never typed from memory.
+       - colour, G-B-R sequential: Martin M1 / M2 / M3 / M4, Scottie S1 / S2 / S3 / S4 /
+         **DX**, Wraase SC2-60 / 120 / 180, Pasokon P3 / P5 / P7;
+       - colour, Y + colour difference: Robot 12 / 24 / 36 / 72, **PD 50 / 90 / 120 / 160 /
+         180 / 240 / 290** (PD 290 = 800x616), MMSSTV MP / MR / ML (16-bit extended VIS);
+       - black and white: Robot BW 8 / 12 / 24 / 36 (and the B/W variants other programs
+         list, if the specs define them), FAX480;
+       - later (special): AVT (no sync pulse per line: needs the header's timing only),
+         MMSSTV narrow modes (MN / MC, another frequency range).
+    2. **Transmitter**: phase-continuous FM tone (1200 Hz sync, 1500-2300 Hz picture), VIS
+       first; the picture scaled / cropped to the mode's size (crop and callsign from 21
+       apply: a callsign on the picture is normal in SSTV).
+    3. **Receiver, settings-free, listens to everything at once**: next to our preamble
+       detector a cheap FM demodulator (instantaneous frequency) feeds (a) a VIS detector
+       (300 ms 1900 Hz, 10 ms 1200, 300 ms 1900, 7 bits + parity at 30 ms: 1100 Hz = 1,
+       1300 Hz = 0) and (b) a sync-period detector that finds the mode WITHOUT a VIS (a
+       transmission joined in the middle: every mode has its own line period). Slant fixed
+       automatically: a line fitted through the sync pulses' times (the clock error).
+       Try harder on the saved audio: manual slant / shift. Lamps for SSTV: input -> sync ->
+       VIS -> lines -> picture; the picture grows line by line; saved as
+       `DATE_TIME_MODE.png`. Settings: "Detect SSTV" (default ON) for weak devices or false
+       triggers; our modems are always decoded.
+    4. **Modem picker (with 21's new screens)**: tabs per family [Phonon digital] [Phonon
+       analog / neural] [SSTV] [★ favourites]; every row shows the airtime for THIS picture
+       (sorted by speed) and the channel test's mark (24: passes / at the edge), with a
+       filter "only modes that pass this channel". The presets stay on top (simple mode).
+       Settings -> "Modes": a switch per family + a checkbox per mode; hidden = gone from
+       the transmit list only (the receiver still decodes everything).
+    5. **Order**: after the codec field (ROADMAP 19, before the format freeze): Python
+       reference (line formats, VIS, slant) tested against pySSTV and public ISS SSTV
+       recordings, then the Rust port, then the new Compose screens WITH the families.
 
 ## Later: SDR (not audio)
 
