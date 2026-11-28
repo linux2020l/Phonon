@@ -407,10 +407,23 @@ hybrid picture cut off then completed from memory, an analog picture and a 44.1 
 stereo WAV (events, lamps after every piece, file_info, parts). Analog TX from the app's
 RGB: planes within the documented 2.5 levels, so its audio is checked by decoding it.
 
+**The PC apps on the core** (2026-11-28): `imgsound/rust_core.py` maps pipeline.receive,
+pipeline.transmit_objects and stream.StreamReceiver to the PyO3 module (samples as bytes;
+results and events converted back to the reference's objects and keyword arguments);
+`pipeline.USE_CORE`, set by `rust_core.enable()` in desktop.py / encode.py / decode.py and by
+`live_regress.py --core`. The PyO3 receivers and RxMemory share one lock (RX_LOCK) and take
+&self (the GUI makes a receiver in one thread and feeds it in another; PyO3's per-object
+borrow flag refused the GUI's `receiving` while feeding); the GIL is released while
+decoding. tests/test_rust_core.py: results, events, errors, memory, a receiver fed from
+another thread equal to the reference; GUI tests pass with the core on; live_regress core
+vs reference: 0 differences. Left: pipeline.receive on the core reports its events at the
+end (a file's progress in the GUI shows at once when done).
+
 **Where it stands (2026-11-28 night):** porting order 1-9 done in code; step 9 waits for
 its live tests (D: the self-test on the phone, a live laptop -> phone transmission, both
-apps side by side). Then: remove the `.core` suffix and the Chaquopy fallback, and the PC
-app on the core.
+apps side by side). Then: remove the `.core` suffix and the Chaquopy fallback. The PC apps
+run on the core (above). Before the release: one UI for both (Compose Multiplatform) and
+installers (ROADMAP, release goal).
 
 **Stage 3 and on (the original plan):** porting order 3-9 (section 8): modems TX, modems RX, sync + header,
 batch and streaming receiver, doppler + ultra, analog; then Android without Chaquopy for

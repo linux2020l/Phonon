@@ -105,6 +105,7 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py live_regress.py run ../out/regress/NAME.json           # replay every live recording, per transmission (~6 min)
 & $py live_regress.py compare ../out/regress/A.json ../out/regress/B.json   # what a receiver change did on real sound
 & $py live_regress.py run ../out/regress/cp.json --rev checkpoint-1024qam-live   # an older receiver (docs/VERSIONS.md)
+& $py live_regress.py run ../out/regress/core.json --core    # the Rust core's receiver (what the apps run); compare with a Python run
 & $py abtest.py list                                         # live plans (left speaker): clip, depth, all
 & $py abtest.py make all; & $py abtest.py play all            # every modem once, fsk4 ... 4096QAM, ultra, analog (6.0 min)
 & $py abtest.py make clip; & $py abtest.py play clip          # build + play (5.1 min); the phone records
@@ -144,9 +145,15 @@ transmitter (`tx.rs`), batch receiver (`receiver.rs`), streaming receiver (`stre
 analog modem (`analog.rs`, picture planes in `image.rs`), below them `segment.rs` /
 `echo.rs` / `rx.rs` (segment decoder, echo canceller, FEC -> fountain objects), `sync`,
 `header`, `ofdm`, `ofdm_rx`, `signals`, `doppler`, `ultra`, `ldpc`, `rs`, `fountain`,
-`packet`, `filedata`. The apps still run the Python pipeline; through the C ABI (ABI 5) only
-LDPC, demapping, OFDM block demodulation, preamble search and the two front ends
-(dewarper, ultra downconverter) are native. `tests/test_core.py` runs every Rust part
+`packet`, `filedata`. The apps run on the core: Android through `imgsound-jni`, the PC apps
+(`desktop.py`, `encode.py`, `decode.py`) through `imgsound/rust_core.py`, which they switch on
+with `rust_core.enable()`: `pipeline.receive`, `pipeline.transmit_objects` and
+`stream.StreamReceiver` then run in the core (PyO3 module `imgsound_core`, usable across
+threads), with the same results and events (`tests/test_rust_core.py`). The library itself
+stays on the Python reference (tests, experiments, sweeps; `tests/conftest.py` keeps it so);
+`IMGSOUND_CORE=0` keeps the apps on it too. On the core `pipeline.receive` reports its events
+at the end, not while decoding. Through the C ABI (ABI 5) LDPC, demapping, OFDM block
+demodulation, preamble search and the two front ends are native in the reference too. `tests/test_core.py` runs every Rust part
 against the reference on the same input (simulated channels and live recordings, event
 by event); a port is measured before and after (two first ports were slower than numpy).
 `CARGO_TARGET_DIR` is set (user environment) outside OneDrive. From `core/`:
