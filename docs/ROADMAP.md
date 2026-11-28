@@ -250,7 +250,10 @@ before the protocol settles (the Python GUI is handier while it changes).
       not bother those who do not need it"): the picture then goes straight to the preview.
     - **Callsign on the picture** (the author; useful to radio amateurs, as on SSTV
       pictures): the callsign (from Keys) drawn into a corner of the sent picture before
-      encoding: corner, size, colour with an outline so it reads on any background. A
+      encoding: corner, size, colour with an outline so it reads on any background. It can
+      be DRAGGED to any place on the picture, but that edit step comes up only the first time
+      (to set it up); after that the saved place is used without asking, and it is changed
+      again from Settings ("Callsign position: edit"). A
       Settings option, OFF by default; a hint offers it the first few times a picture is
       sent with a callsign set ("Add N0CALL to the picture?"), then stays quiet. Separate
       from the digital signature (that one proves the sender; this one is what people see).
