@@ -8,6 +8,16 @@ checks). These say which BEHAVIOUR produced or decoded a signal:
 A change that alters the sent audio bumps TX_VERSION; a change that alters what the
 receiver decodes from the same audio bumps RX_VERSION (checked with live_regress.py).
 Names are given by the author (docs/VERSIONS.md); until then only the numbers.
+
+APP_VERSION is the program's own version (the apps: their features, UI, platform), shown
+with TX / RX on both apps ("Phonon v0.2 · TX-5 · RX-10 · Rust core"); the Android build
+takes its versionName from here (app/build.gradle.kts), the modem table from make_table.py.
 """
+APP_VERSION = "0.2"     # 0.2 (2026-11-28): both apps on the Rust core, Android without Python
 TX_VERSION = "TX-5"
 RX_VERSION = "RX-10"
+
+
+def label(engine: str = "") -> str:
+    """'Phonon v0.2 · TX-5 · RX-10' (+ ' · ' + engine): the apps' title line."""
+    return f"Phonon v{APP_VERSION} · {TX_VERSION} · {RX_VERSION}" + (f" · {engine}" if engine else "")

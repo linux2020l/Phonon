@@ -125,7 +125,8 @@ fn now() -> u32 {
 /// One call by name (android_bridge's function names). blobs: byte arguments.
 pub fn call(name: &str, a: &Args, blobs: &[Vec<u8>]) -> Res {
     match name {
-        "about" => Ok(format!("Phonon {} / {} · native core (Rust)", table()["tx_version"].as_str().unwrap_or("?"),
+        "about" => Ok(format!("Phonon v{} · {} · {} · Rust core", table()["app_version"].as_str().unwrap_or("?"),
+                              table()["tx_version"].as_str().unwrap_or("?"),
                               table()["rx_version"].as_str().unwrap_or("?")).into()),
         "self_test" => Ok(self_test().into()),
         "modem_choices" => Ok(table()["choices"].to_string().into()),

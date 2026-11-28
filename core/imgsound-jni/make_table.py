@@ -39,7 +39,8 @@ def table() -> dict:
         modems[m] = {"info": info_text(m), "description": get_modem(m).description,
                      "band": modem_lib.supports_band(m), "analog": analog.is_analog(m),
                      "warn": warn, "hard": hard}
-    return {"tx_version": versions.TX_VERSION, "rx_version": versions.RX_VERSION,
+    return {"app_version": versions.APP_VERSION, "tx_version": versions.TX_VERSION,
+            "rx_version": versions.RX_VERSION,
             "choices": choices, "modems": modems}
 
 

@@ -1,5 +1,9 @@
 import java.util.Properties
 
+// The app's version: python/imgsound/versions.py APP_VERSION (one place for both apps).
+val appVersion: String = Regex("APP_VERSION = \"([^\"]+)\"")
+    .find(rootProject.file("../python/imgsound/versions.py").readText())!!.groupValues[1]
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -18,8 +22,9 @@ android {
         manifestPlaceholders["appLabel"] = "Phonon"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        // versionCode: an increasing integer Android compares (0.2 -> 2, 1.3 -> 13)
+        versionCode = appVersion.replace(".", "").toInt()
+        versionName = appVersion
         // arm64: real phones (the S23+); x86_64: the PC emulator.
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }

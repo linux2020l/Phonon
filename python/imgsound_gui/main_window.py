@@ -36,7 +36,8 @@ def _scrolled(widget):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Phonon")
+        from imgsound import rust_core, versions
+        self.setWindowTitle(versions.label(rust_core.label()))    # Phonon v0.2 · TX-5 · RX-10 · Rust core
         self.tabs = QTabWidget()
         self.tx = TxTab()
         self.tabs.addTab(_scrolled(self.tx), "Transmit")

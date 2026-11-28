@@ -1,6 +1,8 @@
 # Versions and checkpoints
 
-Three things have versions, kept apart on purpose:
+Three things have versions, kept apart on purpose (and the program itself: `APP_VERSION`
+in `imgsound/versions.py`, its features, UI and platform, shown with them on both apps as
+**Phonon v0.2 · TX-5 · RX-10 · Rust core**; the Android versionName comes from it):
 
 - **Protocol** (the on-air format): `header.VERSION`, sent in every header. A receiver
   reads only its own version (an older recording needs an older receiver: `live_regress.py
