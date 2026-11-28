@@ -148,7 +148,7 @@ Since 2026-11-28 the whole protocol is in the core and equal to the Python refer
 transmitter (`tx.rs`), batch receiver (`receiver.rs`), streaming receiver (`stream.rs`),
 analog modem (`analog.rs`, picture planes in `image.rs`), below them `segment.rs` /
 `echo.rs` / `rx.rs` (segment decoder, echo canceller, FEC -> fountain objects), `sync`,
-`header`, `ofdm`, `ofdm_rx`, `signals`, `doppler`, `ultra`, `ldpc`, `rs`, `fountain`,
+`header`, `ofdm`, `ofdm_rx`, `signals`, `doppler`, `ultra`, `ldpc`, `rs`, `fountain`, `probe` (the channel probe, ROADMAP 24),
 `packet`, `filedata`. The apps run on the core: Android through `phonon-jni`, the PC apps
 (`desktop.py`, `encode.py`, `decode.py`) through `phonon/rust_core.py`, which they switch on
 with `rust_core.enable()`: `pipeline.receive`, `pipeline.transmit_objects` and

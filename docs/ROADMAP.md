@@ -241,6 +241,19 @@ before the protocol settles (the Python GUI is handier while it changes).
       2026-11-29: GPL-3.0-or-later** (the author: "no closed copies of my app"; LICENSE, README,
       the Rust crates). A new dependency must be GPL-3.0-compatible (MIT / Apache-2.0 / BSD /
       zlib / OFL / LGPL are; GPL-2.0-only and proprietary ones are not).
+    - **Crop before sending** (the author): after picking a picture, a crop frame dragged
+      to any rectangle (free, or locked to 1:1 / 4:3 / 16:9 / the original's ratio), plus
+      rotate by 90 degrees and mirror (horizontal / vertical); the size limit and quality
+      then apply to the cropped part, and the preview and the airtime estimate follow it
+      live. Sender side only (the protocol already carries any width x height); a smaller
+      crop = less airtime. The step can be switched off in Settings (the author: "so it does
+      not bother those who do not need it"): the picture then goes straight to the preview.
+    - **Callsign on the picture** (the author; useful to radio amateurs, as on SSTV
+      pictures): the callsign (from Keys) drawn into a corner of the sent picture before
+      encoding: corner, size, colour with an outline so it reads on any background. A
+      Settings option, OFF by default; a hint offers it the first few times a picture is
+      sent with a callsign set ("Add N0CALL to the picture?"), then stays quiet. Separate
+      from the digital signature (that one proves the sender; this one is what people see).
     - **Waterfall (FFT) colours to choose** in Settings (the author): phosphor green (today's,
       default), viridis / inferno (even steps, colour-blind safe), grey, the classic SDR
       blue-yellow-red; the scope background stays dark in every theme.
@@ -315,6 +328,14 @@ before the protocol settles (the Python GUI is handier while it changes).
        with the usable band, echo beyond the prefix, clock error, AGC yes / no, clipping, and
        a plain verdict ("fastest reliable: air-64qam, +6 dB margin; safe: air-16qam; nothing
        above 15 kHz: band 300-15000") with **Use this** (sets the Transmit modem and band).
+       **Verdict levels** (the author), slowest to fastest, each shown only when the channel
+       carries it, each with its own Use this: (1) **guaranteed**: big margin (~+6 dB) over
+       the live threshold, survives a worse moment; (2) **reliable live**: the real-time
+       receiver completes it with high probability (~+2-3 dB); (3) **maximum with Try
+       harder**: live may miss, the deep post-processing of the saved audio very likely
+       pulls it out (threshold lowered by what that pass is measured to win); (4) **at the
+       edge**: may pass, Send more likely needed. The thresholds per level from the live
+       results (step 3), as success probabilities per modem and SNR.
        Each direction separately (speakers and microphones differ).
        **Radio**: a probe in the radio's band (300-3400 Hz), with the legality reminder
        before it goes on air; NOT shortened at the cost of the measurement (the author):

@@ -30,6 +30,7 @@ pub mod ofdm;
 pub mod ofdm_rx;
 pub mod packet;
 pub mod picture;
+pub mod probe;
 pub mod receiver;
 pub mod resample;
 pub mod rs;

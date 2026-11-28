@@ -1005,6 +1005,52 @@ fn params_label(modem: &str, fec: Option<&str>, rs_parity: u8, depth: Option<usi
     Ok((p.label(), p.airtime_for_blocks(n_blocks, true), p.symbol_size()))
 }
 
+// --- the channel probe (probe.rs; ROADMAP 24) ---------------------------------------------
+
+#[pyfunction]
+fn probe_make() -> Vec<f64> {
+    ic::probe::make_probe()
+}
+
+fn band_dict<'py>(py: Python<'py>, b: &ic::probe::BandResult) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+    let d = pyo3::types::PyDict::new(py);
+    d.set_item("name", &b.name)?;
+    d.set_item("band_hz", b.band_hz)?;
+    d.set_item("snr_db", b.snr_db)?;
+    d.set_item("sir_db", b.sir_db)?;
+    d.set_item("effective_db", b.effective_db)?;
+    Ok(d)
+}
+
+/// probe.analyze on the core: the ProbeReport's fields as a dict (ValueError = ProbeError).
+#[pyfunction]
+fn probe_analyze<'py>(py: Python<'py>, samples: Vec<f64>) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+    let r = ic::probe::analyze(&samples).map_err(PyValueError::new_err)?;
+    let d = pyo3::types::PyDict::new(py);
+    d.set_item("start", r.start)?;
+    d.set_item("clock_ratio", r.clock_ratio)?;
+    d.set_item("clock_ppm", r.clock_ppm)?;
+    d.set_item("freq_offset_hz", r.freq_offset_hz)?;
+    d.set_item("sync_scores", r.sync_scores)?;
+    d.set_item("rec_peak_dbfs", r.rec_peak_dbfs)?;
+    d.set_item("clipped_samples", r.clipped_samples)?;
+    d.set_item("noise_dbfs_3k", r.noise_dbfs_3k)?;
+    d.set_item("freqs", r.freqs)?;
+    d.set_item("response_db", r.response_db)?;
+    d.set_item("noise_psd", r.noise_psd)?;
+    d.set_item("snr_density_db", r.snr_density_db)?;
+    d.set_item("ir_t_ms", r.ir_t_ms)?;
+    d.set_item("ir_db", r.ir_db)?;
+    d.set_item("bands", r.bands.iter().map(|b| band_dict(py, b)).collect::<PyResult<Vec<_>>>()?)?;
+    d.set_item("sweep_hz", r.sweep_hz)?;
+    d.set_item("extra_bands", r.extra_bands.iter().map(|b| band_dict(py, b)).collect::<PyResult<Vec<_>>>()?)?;
+    d.set_item("steps_rx_db", r.steps_rx_db)?;
+    d.set_item("steps_thd_pct", r.steps_thd_pct)?;
+    d.set_item("warnings", r.warnings)?;
+    d.set_item("impulse_response", r.impulse_response)?;
+    Ok(d)
+}
+
 #[pymodule]
 fn phonon_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fmix32, m)?)?;
@@ -1071,5 +1117,7 @@ fn phonon_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(analog_image_to_groups, m)?)?;
     m.add_function(wrap_pyfunction!(analog_picture, m)?)?;
     m.add_function(wrap_pyfunction!(analog_receive, m)?)?;
+    m.add_function(wrap_pyfunction!(probe_make, m)?)?;
+    m.add_function(wrap_pyfunction!(probe_analyze, m)?)?;
     Ok(())
 }

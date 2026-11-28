@@ -1442,3 +1442,63 @@ def test_bridge_feed_wav(tmp_path):
     _same_bridge_events(got, lis.events)
     assert any(k == "done" and json.loads(j)["ok"] for k, j in got)
     core.rx_free(h)
+
+
+# --- the channel probe (core/phonon-core/src/probe.rs; ROADMAP 24) -------------------------
+
+_PROBE_RECORDINGS = ["out/live/phone/probe_live_20261125_200312.wav",   # full sweep, phone
+                     "out/hwtest/run9/hwtest9.wav",                      # old 16 kHz sweep
+                     "out/hwtest/run5/digital image.new.wav"]
+
+
+def _close(a, b, tol):
+    a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+    assert a.shape == b.shape, (a.shape, b.shape)
+    assert np.allclose(a, b, rtol=tol, atol=tol, equal_nan=True), float(np.nanmax(np.abs(a - b)))
+
+
+def _same_probe(got: dict, ref):
+    """Core report == reference report (floating rounding only)."""
+    assert got["start"] == ref.start
+    for k in ("clock_ratio", "clock_ppm", "freq_offset_hz", "rec_peak_dbfs", "noise_dbfs_3k"):
+        _close(got[k], getattr(ref, k), 1e-6)
+    assert got["clipped_samples"] == ref.clipped_samples
+    assert tuple(got["sweep_hz"]) == tuple(ref.sweep_hz)
+    for k in ("freqs", "response_db", "snr_density_db", "ir_t_ms", "steps_rx_db", "steps_thd_pct"):
+        _close(got[k], getattr(ref, k), 1e-6)
+    _close(got["noise_psd"], ref.noise_psd, 1e-6)
+    _close(got["ir_db"], ref.ir_db, 1e-5)
+    _close(got["impulse_response"], ref.impulse_response, 1e-6)
+    for gb, rb in ((got["bands"], ref.bands), (got["extra_bands"], ref.extra_bands)):
+        assert [b["name"] for b in gb] == [b.name for b in rb]
+        for g, r in zip(gb, rb):
+            assert tuple(g["band_hz"]) == tuple(r.band_hz)
+            _close([g["snr_db"], g["sir_db"], g["effective_db"]], [r.snr_db, r.sir_db, r.effective_db], 1e-6)
+    assert got["warnings"] == ref.warnings
+
+
+def test_probe_signal_equal():
+    from phonon import probe
+    _close(core.probe_make(), probe.make_probe(), 1e-12)
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")       # nan SIR of a band the old sweep missed
+@pytest.mark.parametrize("rec", _PROBE_RECORDINGS)
+def test_probe_analyze_equal(rec):
+    from phonon import audio_io, probe
+    path = Path(__file__).resolve().parents[2] / rec
+    if not path.exists():
+        pytest.skip(f"{rec} not here (out/ is not in git)")
+    x, _ = audio_io.load_recording(path)
+    x = x[: 48000 * 20]
+    _same_probe(core.probe_analyze(x.tolist()), probe.analyze(x))
+
+
+def test_probe_analyze_simulated_room():
+    """A probe through a simulated echoing room with a clock error: same report."""
+    from phonon import channel, probe
+    rng = np.random.default_rng(5)
+    x = np.concatenate([np.zeros(30000), probe.make_probe(), np.zeros(20000)])
+    model = channel.ChannelModel("room", echoes=((0.012, 0.4), (0.045, 0.2)), clock_ppm=30.0)
+    y = channel.simulate(x, model, 48000, 25.0, rng)
+    _same_probe(core.probe_analyze(y.tolist()), probe.analyze(y))
