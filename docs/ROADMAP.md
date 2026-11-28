@@ -228,6 +228,15 @@ before the protocol settles (the Python GUI is handier while it changes).
       while the CPU is idle (less or off on weak phones);
     - a batch pass over the audio so far every few seconds (about twice the CPU; PC and slow
       modems on a phone).
+    Open to other receiver ideas on the way (the author: "maybe more elegant solutions or
+    clever algorithms, we'll see"). Candidates to judge then, each measured on the live
+    recordings first:
+    - Chase combining across repeats: a beacon round repeats the very same codewords, so a
+      codeword that failed in both rounds can be decoded from the SUM of its soft bits
+      (+3 dB per doubling of the copies; the header copies are combined like this already);
+    - decision-directed channel tracking: decoded codewords re-encoded as extra pilots for
+      the next symbols (dense QAM in a moving room);
+    - the echo combining of item 20.
 
 ## Later: SDR (not audio)
 
