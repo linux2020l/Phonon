@@ -204,7 +204,11 @@ before the protocol settles (the Python GUI is handier while it changes).
       the modem's rate; Build then gives the exact figure), so the user sees "~6:40 on
       narrow-bpsk, ~0:09 on air-16qam" while choosing; while sending, the time left; on the
       Receive screen, from the header, the time until the picture can be complete
-      ("complete in ~1:20 if reception holds").
+      ("complete in ~1:20 if reception holds"). Two figures where they differ: the whole
+      transmission and the time a CLEAN receiver needs (the K source packets' share, no
+      fountain repair: "7:20, a clean receiver has it at ~6:40"); the repair packets only
+      matter when some are lost. Check that the schedule lets a clean receiver complete that
+      early (where the repair packets sit in pipeline.schedule), else say "at the end".
     - **Language** in Settings: English and Ukrainian from the first release, more later.
       All UI texts in Compose Multiplatform string resources from the start (no hard-coded
       texts in the new screens), so a language is one translated file.
