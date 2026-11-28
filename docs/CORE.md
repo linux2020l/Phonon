@@ -353,6 +353,14 @@ fed the same pieces (every event in order, each "done" with its result and sourc
 seven simulated cases and on 3.5 min of the live 50 cm recording (identical up to its
 analog picture, stage 3e).
 
+**Stage 4: the transmitter in Rust** (done 2026-11-28): `tx.rs` (TxParams with the
+defaults by modem, schedule, send order, object repairs, parts: hybrid preview and "send
+more", the blocks, segments with headers, postamble, lead-in tone, FM pre-emphasis
+compensation, air pilot / ultra shift-up, the timeline, airtime). test_core.py: the
+signal within 1e-9 of pipeline.transmit_objects, the same timeline and airtime on 13
+setups (single, several segments, fsk4 file, two hybrid pictures, spread scheduling,
+uneven QAM, postamble, custom band, lead-in + FM, ultra, send-more round 2).
+
 **Stage 3 and on:** porting order 3-9 (section 8): modems TX, modems RX, sync + header,
 batch and streaming receiver, doppler + ultra, analog; then Android without Chaquopy for
 the protocol. The pytest backend switch (section 9) runs the whole suite against the

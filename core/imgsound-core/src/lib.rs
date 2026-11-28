@@ -35,4 +35,5 @@ pub mod signals;
 pub mod stream;
 pub mod sync;
 pub mod tables;
+pub mod tx;
 pub mod ultra;

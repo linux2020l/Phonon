@@ -657,3 +657,50 @@ def test_stream_ultra_and_late_join():
     tx = pipeline.transmit(bytes(rng.integers(0, 256, 6000, dtype=np.uint8)),
                            params=pipeline.ProtocolParams(modem="air-16qam", postamble=True))
     _compare_stream(_noisy(tx[len(tx) // 3:], 20, rng))
+
+
+_TX_CASES = [
+    # (modem, extra ProtocolParams, layout, object sizes, codec, more)
+    ("air-16qam", {}, (0, 0, 0, 1, 1), [5000], 1, 0),
+    ("narrow-qpsk", {"fec": "rs"}, (0, 0, 0, 1, 1), [3000], 1, 0),
+    ("narrow-qpsk", {}, (0, 0, 0, 1, 1), [40000], 1, 0),              # several segments
+    ("fsk4", {}, (3, 2, 0, 1, 1), [400, 380], 2, 0),                   # a file, robust header
+    ("air-16qam", {}, (2, 640, 480, 2, 2), [300, 2500, 2400, 2600, 2500], 1, 0),   # hybrid
+    ("narrow-16qam", {}, (2, 320, 240, 2, 1), [200, 1500, 1400], 1, 0),            # hybrid, preview on narrow-qpsk
+    ("room-qpsk", {"sequential": False}, (1, 320, 240, 3, 2), [700] * 6, 1, 0),    # spread
+    ("air-1024qam-lo64", {}, (0, 0, 0, 1, 1), [9000], 1, 0),
+    ("air-64qam", {"postamble": True}, (0, 0, 0, 1, 1), [2000], 1, 0),
+    ("narrow-qpsk@1000-2000", {}, (0, 0, 0, 1, 1), [1500], 1, 0),      # custom band: robust header
+    ("narrow-bpsk", {"lead_in_s": 1.5, "fm_emphasis_comp": True}, (0, 0, 0, 1, 1), [800], 1, 0),
+    ("ultra-qpsk", {}, (0, 0, 0, 1, 1), [1500], 1, 0),
+    ("air-16qam", {}, (1, 640, 480, 2, 2), [2000, 2100, 1900, 2000], 1, 2),        # send more, round 2
+]
+
+
+@pytest.mark.parametrize("case", range(len(_TX_CASES)))
+def test_transmit_objects(case):
+    """pipeline.transmit_objects in Rust: the same signal (to float rounding), the same
+    timeline (where each block sits, its packets) and the same airtime, for single
+    pictures, several segments, files, hybrid (two parts), spread scheduling, uneven
+    QAM, postamble, a custom band, lead-in + FM compensation, ultra and "send more"."""
+    from imgsound import pipeline
+    from imgsound.image_codec import Layout
+    modem, extra, lay, sizes, codec, more = _TX_CASES[case]
+    rng = np.random.default_rng(case)
+    objs = [bytes(rng.integers(0, 256, n, dtype=np.uint8)) for n in sizes]
+    p = pipeline.ProtocolParams(modem=modem, **extra)
+    layout = Layout(*lay)
+    tl = []
+    ref = pipeline.transmit_objects(objs, layout, codec, p, timeline=tl, more=more)
+    kw = dict(fec=p.fec, rs_parity=p.rs_parity, depth=p.interleave_depth, repair=p.repair_fraction,
+              postamble=p.postamble, lead_in_s=p.lead_in_s)
+    sig, got_tl = core.transmit_objects(objs, lay, codec, modem, robust_preview=p.robust_preview,
+                                        sequential=p.sequential, fm_emphasis_comp=p.fm_emphasis_comp,
+                                        more=more, **kw)
+    assert len(sig) == len(ref)
+    assert np.max(np.abs(np.array(sig) - ref)) < 1e-9
+    want = [(b.start, b.end, b.block, b.segment, b.modem, [tuple(x) for x in b.packets],
+             sorted(b.n_source.items())) for b in tl]
+    assert [(a, b, c, d, e, f, sorted(g)) for a, b, c, d, e, f, g in got_tl] == want
+    at = core.airtime_objects(objs, lay, modem, more=more, **kw)
+    assert abs(at - pipeline.airtime_objects(objs, layout, p, more=more)) < 1e-9

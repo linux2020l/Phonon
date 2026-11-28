@@ -505,6 +505,49 @@ fn receive<'py>(py: Python<'py>, samples: Vec<f64>, use_erasures: bool, listenin
     }
 }
 
+/// pipeline.transmit_objects in Rust: (signal, timeline [(start, end, block, segment,
+/// modem, packets, n_source)]). ValueError with the reference's message on a refusal.
+#[pyfunction]
+#[pyo3(signature = (objects, layout, codec, modem, fec=None, rs_parity=32, depth=None, repair=None,
+                    robust_preview=true, sequential=true, postamble=None, lead_in_s=0.0,
+                    fm_emphasis_comp=false, more=0, more_fraction=0.3))]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn transmit_objects(py: Python<'_>, objects: Vec<Vec<u8>>, layout: (u8, u16, u16, u8, u8), codec: u8, modem: &str,
+                    fec: Option<&str>, rs_parity: u8, depth: Option<usize>, repair: Option<f64>, robust_preview: bool,
+                    sequential: bool, postamble: Option<bool>, lead_in_s: f64, fm_emphasis_comp: bool, more: usize,
+                    more_fraction: f64)
+                    -> PyResult<(Vec<f64>, Vec<(usize, usize, usize, usize, String, Vec<(usize, usize)>, Vec<(usize, usize)>)>)> {
+    let mut p = ic::tx::TxParams::new(modem, fec, rs_parity, depth, repair)
+        .ok_or_else(|| PyValueError::new_err(format!("unknown modem {modem:?}")))?;
+    p.robust_preview = robust_preview;
+    p.sequential = sequential;
+    p.postamble = postamble;
+    p.lead_in_s = lead_in_s;
+    p.fm_emphasis_comp = fm_emphasis_comp;
+    let l = ic::header::Layout { mode: layout.0, width: layout.1, height: layout.2, cols: layout.3, rows: layout.4 };
+    let refs: Vec<&[u8]> = objects.iter().map(|o| o.as_slice()).collect();
+    let (sig, tl) = py.detach(|| ic::tx::transmit_objects(&refs, &l, codec, &p, more, more_fraction))
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok((sig, tl.into_iter().map(|b| (b.start, b.end, b.block, b.segment, b.modem, b.packets, b.n_source)).collect()))
+}
+
+/// pipeline.airtime_objects in Rust.
+#[pyfunction]
+#[pyo3(signature = (objects, layout, modem, fec=None, rs_parity=32, depth=None, repair=None, postamble=None,
+                    lead_in_s=0.0, more=0, more_fraction=0.3))]
+#[allow(clippy::too_many_arguments)]
+fn airtime_objects(objects: Vec<Vec<u8>>, layout: (u8, u16, u16, u8, u8), modem: &str, fec: Option<&str>, rs_parity: u8,
+                   depth: Option<usize>, repair: Option<f64>, postamble: Option<bool>, lead_in_s: f64, more: usize,
+                   more_fraction: f64) -> PyResult<f64> {
+    let mut p = ic::tx::TxParams::new(modem, fec, rs_parity, depth, repair)
+        .ok_or_else(|| PyValueError::new_err(format!("unknown modem {modem:?}")))?;
+    p.postamble = postamble;
+    p.lead_in_s = lead_in_s;
+    let l = ic::header::Layout { mode: layout.0, width: layout.1, height: layout.2, cols: layout.3, rows: layout.4 };
+    let refs: Vec<&[u8]> = objects.iter().map(|o| o.as_slice()).collect();
+    ic::tx::airtime_objects(&refs, &l, &p, more, more_fraction).map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
 #[pymodule]
 fn imgsound_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fmix32, m)?)?;
@@ -540,5 +583,7 @@ fn imgsound_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<RxMemory>()?;
     m.add_function(wrap_pyfunction!(receive, m)?)?;
     m.add_class::<StreamReceiver>()?;
+    m.add_function(wrap_pyfunction!(transmit_objects, m)?)?;
+    m.add_function(wrap_pyfunction!(airtime_objects, m)?)?;
     Ok(())
 }
