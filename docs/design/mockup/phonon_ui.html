@@ -418,7 +418,7 @@ function drawPicture(id, prog) {
   boxes.forEach(([x, y], i) => {
     const f = Math.min(prog[i + 1], 1); if (f <= 0) return;
     const rows = f >= 1 ? 120 : Math.floor(120 * f * .9);
-    if (f < 1) {   // the prediction below the exact rows, dimmed, and a line where it starts
+    if (f < 1 && prog[0] < 1) {   // no preview: the prediction below the exact rows, dimmed
       c.fillStyle = "#020805"; c.fillRect(x, y, 160, 120);
       c.globalAlpha = .6; c.drawImage(GUESS, x, y, 160, 120, x, y, 160, 120); c.globalAlpha = 1;
       c.fillStyle = "rgba(128,128,128,.25)"; c.fillRect(x, y + rows, 160, 120 - rows);
@@ -605,7 +605,7 @@ function rxResult() {
     <div class="sub">${S.rx.listening ? "Still listening for the next transmission (auto-stop is off)." : "Stopped listening: the transmission ended (end marker at 12:04:41)."}</div></div>`;
   if (st === "partial") return `<div class="card result"><div class="big" style="color:var(--warn)">${I.part}<span style="color:var(--fg)">3 of 5 parts</span></div>
     <div class="sub">The signal faded during block 1. What arrived is kept: the next transmission of this picture fills in the rest. Ask the sender for <b>Send more</b>.</div>
-    <div class="sub">Tile 1,2 is cut off: above the dashed line exact, below it the decoder's guess from the part that arrived (dimmed).</div>
+    <div class="sub">Tile 1,2 is cut off: exact above the dashed line, the preview below it. Without a preview, the decoder's guess from the part that arrived fills it (dimmed).</div>
     <div class="sub mono">air-16qam · ldpc23 · 31/48 codewords · tile 2,2 missing, 1,2 partial</div><button class="btn">${I.save}Save what arrived</button>
     <div class="sub">${S.rx.listening ? "Still listening: the end marker came, but the picture is incomplete, so Phonon waits for Send more." : "Not listening. Press Listen to catch Send more."}</div></div>`;
   if (st === "encrypted") {
