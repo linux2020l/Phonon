@@ -118,6 +118,8 @@ pub struct SegmentDecoder {
     seen: Vec<(usize, f64)>,
     pub done: Vec<DoneBlock>,
     block_samples: usize,
+    /// (modem, FEC) names for the "block" events (the part's header)
+    pub names: (String, String),
 }
 
 impl SegmentDecoder {
@@ -128,7 +130,7 @@ impl SegmentDecoder {
         SegmentDecoder {
             modem, p, image_id, start, n_blocks, first_block, df, clock_ratio, ratio_guess: None,
             post_guess: clock_guess, df_checked: false, searches: 0, blk: 0, drift: 0.0, seen: vec![],
-            done: vec![], block_samples,
+            done: vec![], block_samples, names: Default::default(),
         }
     }
 
@@ -191,7 +193,8 @@ impl SegmentDecoder {
             st.failed += oks.iter().filter(|&&o| !o).count();
             if st.listening {
                 st.events.push(Event::Block { block: b, ok: oks.iter().filter(|&&o| o).count(), n: oks.len(),
-                                              snr_db: d.snr_db });
+                                              snr_db: d.snr_db, modem: self.names.0.clone(),
+                                              fec: self.names.1.clone() });
             }
             // clock tracking: only from blocks where at least half the codewords decoded
             let mut step = 0i64;

@@ -288,7 +288,7 @@ def test_safe_name_and_wrap():
         w = filedata.wrap(data, name, **flags)
         assert core.file_wrap(data, name, **flags) == w, repr(name)
         f = filedata.unwrap(w)
-        assert core.file_unwrap(w) == (f.name, f.data, f.text, f.crc_ok, f.voice, f.image)
+        assert core.file_unwrap(w) == _file_tuple(f)
         for sym in (113, 600):
             assert core.file_split(w, sym) == filedata.split(w, sym)
     assert core.file_split(b"x" * (256 * 2048 * 2), 2) is None
@@ -350,8 +350,7 @@ def _segment_checker(monkeypatch, seen):
     def both(samples, start, n_blocks, first_block, df, p, image_id, st, clock_ratio=None,
              clock_guess=None):
         ref_st, ev = pipeline._RxState(), []
-        ref_st.emit = lambda kind, **d: ev.append((kind, *[v for k, v in d.items()
-                                                           if k not in ("modem", "fec")]))
+        ref_st.emit = lambda kind, **d: ev.append((kind, *d.values()))
         orig(samples, start, n_blocks, first_block, df, p, image_id, ref_st, clock_ratio, clock_guess)
         got = core.decode_segment(np.asarray(samples, float).tolist(), int(start), n_blocks, first_block,
                                   float(df), p.modem, p.fec, p.rs_parity, p.interleave_depth, image_id,
@@ -360,7 +359,7 @@ def _segment_checker(monkeypatch, seen):
         assert len(events) == len(ev)
         for a, b in zip(events, ev):
             if a[0] == "block":
-                assert a[:4] == b[:4] and (a[4] is None) == (b[4] is None)
+                assert a[:4] == b[:4] and a[5:] == b[5:] and (a[4] is None) == (b[4] is None)
                 assert a[4] is None or abs(a[4] - b[4]) < 1e-6      # dB; float rounding over long streams
             else:
                 assert a == b, (a[:2], b[:2])
@@ -421,7 +420,7 @@ def _py_event(kind, d):
         return ("memory", d["image_id"], d["packets"], [tuple(x) for x in d["known"]],
                 sorted(d["k"].items()))
     if kind == "block":
-        return ("block", d["block"], d["ok"], d["n"], d["snr_db"])
+        return ("block", d["block"], d["ok"], d["n"], d["snr_db"], d["modem"], d["fec"])
     return (kind, *d.values())
 
 
@@ -440,7 +439,7 @@ def _same_events(ours, ref, analog=False):
         if a[0] == "analog_progress" or (analog and a[0] == "object"):
             assert a[1] == b[1] and _png_close(a[2], b[2])
         elif a[0] == "block":
-            assert a[:4] == b[:4] and (a[4] is None) == (b[4] is None)
+            assert a[:4] == b[:4] and a[5:] == b[5:] and (a[4] is None) == (b[4] is None)
             assert a[4] is None or abs(a[4] - b[4]) < 1e-6      # dB; float rounding over long streams
         elif a[0] == "preamble":
             assert (a[1], a[4], a[5]) == (b[1], b[4], b[5])
@@ -815,3 +814,208 @@ def test_analog_in_the_receivers():
     d = _compare_stream(x)
     assert d and d[-1] is not None and d[-1].fec == "analog"
     _compare_stream(x[: len(x) * 2 // 3])                 # the body cut off: "analog picture cut off"
+
+
+
+# --- step 9, part A: what the app still took from Python ---------------------------------
+
+_FAST_KDF = dict(ops=1, mem_log2=13)
+
+
+def test_crypto_both_ways():
+    """A blob sealed by one side opens on the other; the same bytes from the same salt /
+    nonce; wrong passphrase, changed bytes and a refused cost are refused alike."""
+    from imgsound import crypto
+    rng = np.random.default_rng(3)
+    for plain, pw in [(b"", "x"), (b"hello", "Reyni"), (rng.bytes(5000), "pa\u0301ss"),
+                      (b"abc", "\u0418\u0432\u0430\u043d")]:
+        salt, nonce = rng.bytes(16), rng.bytes(24)
+        ref = crypto.seal(plain, pw, salt=salt, nonce=nonce, **_FAST_KDF)
+        assert core.crypto_seal(plain, pw, 1, 13, salt, nonce) == ref
+        assert core.crypto_open(crypto.seal(plain, pw, **_FAST_KDF), pw) == plain
+        assert crypto.open_sealed(core.crypto_seal(plain, pw, 1, 13, salt, nonce), pw) == plain
+        with pytest.raises(ValueError, match="wrong"):
+            core.crypto_open(ref, pw + "!")
+        bad = bytearray(ref)
+        bad[-1] ^= 1
+        with pytest.raises(ValueError, match="wrong"):
+            core.crypto_open(bytes(bad), pw)
+    # NFC: a decomposed passphrase opens what the composed one sealed
+    s = crypto.seal(b"x", "p\u00e1ss", **_FAST_KDF)
+    assert core.crypto_open(s, "pa\u0301ss") == b"x"
+    cost = bytearray(s)
+    cost[3] = 40
+    with pytest.raises(ValueError, match="refused"):
+        core.crypto_open(bytes(cost), "p\u00e1ss")
+
+
+def test_signing_equal():
+    """The same signed bytes from the same key and time; verify / describe / key file /
+    fingerprint equal to the reference, for every trust status."""
+    from nacl import signing as nsign
+    from imgsound import signing
+    rng = np.random.default_rng(4)
+    for call, data, when in [("UR0TEST", b"Image", 1764115200), ("ab1cd/p", rng.bytes(3000), 0),
+                             ("X", b"", 4_000_000_000)]:
+        seed = rng.bytes(32)
+        s = signing.Signer(signing.clean_callsign(call), nsign.SigningKey(seed))
+        ref = signing.sign(data, s, when=when)
+        assert core.sign_blob(data, call, seed, when) == ref
+        other = signing.Signer("UR0OTHER", nsign.SigningKey(rng.bytes(32)))
+        impostor = signing.Signer(s.callsign, nsign.SigningKey(rng.bytes(32)))
+        trusted = f"# keys\n{s.line()}\n{other.line()}  # a comment\n"
+        bad = bytearray(ref)
+        bad[len(bad) // 2] ^= 4
+        for blob, ring_text in [(ref, trusted), (ref, other.line()), (signing.sign(data, impostor, when), trusted),
+                                (bytes(bad), trusted)]:
+            inner, sig = signing.verify(blob)
+            ring = signing.KeyRing.__new__(signing.KeyRing)
+            ring.keys = {}
+            for line in ring_text.splitlines():
+                line = line.split("#", 1)[0].strip()
+                if line:
+                    ring._add(line)
+            st, text = signing.describe(sig, ring)
+            assert core.verify_blob(blob, ring_text) == (inner, sig.callsign, sig.public_key, sig.valid, sig.time,
+                                                         sig.when, sig.fingerprint, st, text)
+        file_text, line, fp = core.signer_texts(call, seed)
+        assert (line, fp) == (s.line(), signing.fingerprint(s.public_key))
+        assert file_text == f"{s.callsign}\n{__import__('base64').b64encode(seed).decode()}\n"
+
+
+def _file_tuple(f):
+    sig = None if f.signature is None else (f.signature.callsign, f.signature.public_key,
+                                            f.signature.valid, f.signature.time)
+    return (f.name, f.data, f.text, f.crc_ok, f.voice, f.image, f.sealed, sig)
+
+
+def test_files_sealed_and_signed(monkeypatch):
+    """filedata.unwrap / peek / encode in the core == the reference for plain, signed,
+    sealed and signed + sealed files, with the three errors the app tells apart."""
+    from nacl import signing as nsign
+    from imgsound import crypto, filedata, pipeline, signing
+    monkeypatch.setattr(crypto, "KDF_OPS", 1)
+    monkeypatch.setattr(crypto, "KDF_MEM_LOG2", 13)
+    rng = np.random.default_rng(5)
+    seed = rng.bytes(32)
+    signer = signing.Signer("UR0TEST", nsign.SigningKey(seed))
+    params = pipeline.ProtocolParams(modem="air-16qam")
+    for data, name, kind in [(b"hello " * 50, "a.txt", {"text": True}), (rng.bytes(20000), "x.bin", {}),
+                             (rng.bytes(900), "v.opus", {"voice": True}), (rng.bytes(3000), "p.webp", {"image": True})]:
+        for pw, sg in [(None, None), (None, signer), ("pw", None), ("pw", signer)]:
+            monkeypatch.setattr("time.time", lambda: 1764115200.7)
+            layout, objs = filedata.encode(data, name, params, check_limit=False, passphrase=pw, signer=sg, **kind)
+            wrapped = b"".join(objs)
+            ref = filedata.decode(layout, dict(enumerate(objs)), pw)
+            assert core.file_unwrap(wrapped, pw) == _file_tuple(ref)
+            assert core.file_peek(objs[0]) == filedata.peek(objs[0])
+            if pw:
+                for given, err in [(None, "need"), ("nope", "wrong")]:
+                    with pytest.raises(ValueError, match=err):
+                        core.file_unwrap(wrapped, given)
+            # the core's encode: same objects when nothing is random, else opened by the reference
+            got = core.file_encode(data, name, params.symbol_size, passphrase=pw,
+                                   signer=(signer.callsign, seed, 1764115200) if sg else None, **kind)
+            if not pw:
+                assert got == objs
+            back = filedata.decode(type(layout)(layout.mode, len(got), 0, 1, 1), dict(enumerate(got)), pw)
+            assert _file_tuple(back) == _file_tuple(ref)
+    # damaged: the reference's BadFile text
+    for blob in [bytes([2]) * 20, bytes([0x83, 0, 0, 0, 0, 40]) + bytes(200)]:
+        with pytest.raises(filedata.BadFile) as e:
+            filedata.unwrap(blob)
+        with pytest.raises(ValueError, match="bad: " + __import__("re").escape(str(e.value))):
+            core.file_unwrap(blob)
+
+
+def test_rx_status_equal():
+    """The lamps and the text line after every event == rx_status.RxStatus."""
+    from imgsound import rx_status
+    rng = np.random.default_rng(6)
+    modems = ["air-16qam", "narrow-bpsk", "air-1024qam-lo64", "narrow-qpsk@1000-2000", "fsk4", "air-scan-analog",
+              "room-16qam", "air-4096qam"]
+    fecs = ["ldpc12", "ldpc23", "ldpc", "rs", "analog"]
+    for m in modems:
+        for f in fecs:
+            ref = rx_status.need_db(m, f)
+            assert core.need_db(m, f) == (None if ref is None else pytest.approx(ref, abs=1e-12))
+    hdr = type("H", (), {})
+    for trial in range(30):
+        ref, evs = rx_status.RxStatus(), []
+        peak = [None, -80.0, -20.0, -2.0, -0.5][trial % 5]
+        pilot = bool(trial % 2)
+        for _ in range(25):
+            k = rng.integers(0, 4)
+            if k == 0:
+                has, post = bool(rng.integers(0, 4)), bool(rng.integers(0, 2))
+                h = None
+                if has:
+                    h = hdr()
+                    h.postamble = post
+                ref.event("preamble", sync=None, header=h)
+                evs.append(("preamble", has, post))
+            elif k == 1:
+                n = int(rng.integers(0, 12))
+                ok = int(rng.integers(0, n + 1))
+                snr = None if rng.integers(0, 5) == 0 else float(rng.normal(10, 8))
+                m, f = modems[rng.integers(0, len(modems))], fecs[rng.integers(0, len(fecs))]
+                b = int(rng.integers(0, 50))
+                ref.event("block", block=b, ok=ok, n=n, snr_db=snr, modem=m, fec=f)
+                evs.append(("block", b, ok, n, snr, m, f))
+            elif k == 2:
+                ref.event("packet", obj=0)
+                evs.append(("picture",))
+            else:
+                ok = [None, True, False][rng.integers(0, 3)]
+                ref.event("done", result=None if ok is None else type("R", (), {"ok": ok})())
+                evs.append(("done", ok))
+        got = core.rx_status_run(evs, peak, pilot)
+        assert got[-1] == ref.lamps(peak, pilot)
+
+
+def test_picture_geometry(monkeypatch):
+    """Sizes (Pillow's thumbnail), layouts, tile boxes, preview sizes and object labels ==
+    image_codec.encode_layers and android_bridge.object_label (WebP itself not run: only the
+    geometry is compared)."""
+    import sys
+    from pathlib import Path
+    from PIL import Image
+    from imgsound import image_codec
+    sys.path.insert(0, str(Path(__file__).parents[2] / "android/app/src/main/python"))
+    monkeypatch.setattr(image_codec, "_webp", lambda img, q: b"w")
+    import android_bridge
+    rng = np.random.default_rng(7)
+    sizes = [(320, 240), (240, 320), (1080, 2400), (4000, 3000), (100, 50), (641, 479), (333, 1), (1, 900)]
+    sizes += [tuple(int(v) for v in rng.integers(1, 3000, 2)) for _ in range(30)]
+    boxes = [(320, 240), (640, 480), (1280, 960), (100, 100)]
+    for size in sizes:
+        img = Image.new("RGB", size)
+        for box in boxes:
+            for mode, grid in [("whole", None), ("tiles", None), ("tiles", (3, 2)), ("strips", None),
+                               ("strips", (1, 5)), ("hybrid", None), ("hybrid", (2, 2))]:
+                layout, objs = image_codec.encode_layers(img, mode, box, 10, grid)
+                got = core.picture_plan(size, box, mode, grid)
+                assert got[0] == (layout.width, layout.height)
+                assert got[1] == (layout.mode, layout.width, layout.height, layout.cols, layout.rows)
+                assert got[2] == layout.tile_boxes()
+                assert got[3] == layout.preview_size
+                assert got[4] == [android_bridge.object_label(layout, o) for o in range(layout.n_objects)]
+    with pytest.raises(ValueError):
+        core.picture_plan((100, 100), (320, 240), "tiles", (16, 1))
+
+
+def test_compact_ogg_equal():
+    """voice.compact_ogg in the core: the same bytes (one packet per page, as Android's
+    recorder writes; already compact or not Ogg: unchanged)."""
+    from imgsound import voice
+    rng = np.random.default_rng(8)
+    pk = [b"OpusHead" + rng.bytes(11), b"OpusTags" + rng.bytes(20)]
+    pk += [rng.bytes(int(rng.integers(1, 600))) for _ in range(700)]
+    pages = [voice._ogg_page(2 if i == 0 else 4 if i == len(pk) - 1 else 0, 960 * max(0, i - 1), 77, i, [p])
+             for i, p in enumerate(pk)]
+    raw = b"".join(pages)
+    ref = voice.compact_ogg(raw)
+    assert ref != raw and core.compact_ogg(raw) == ref
+    assert core.compact_ogg(ref) == voice.compact_ogg(ref) == ref
+    for junk in [b"", b"not ogg at all", raw[:5000]]:
+        assert core.compact_ogg(junk) == voice.compact_ogg(junk)

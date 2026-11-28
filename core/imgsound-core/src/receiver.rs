@@ -504,6 +504,7 @@ fn receive_part(samples: &[f64], syncs: &[Sync], headers: &[(Option<Header>, f64
         let start = seg_start + sync_len + round_i(h_timing.clamp(-MAX_TIMING_STEP, MAX_TIMING_STEP));
         let mut dec = SegmentDecoder::new(modem.clone(), pp.block, anchor_h.image_id, start, n_blocks, first_block, df,
                                           clock_ratio, clock_guess);
+        dec.names = (pp.modem.clone(), pp.fec.clone());
         dec.step(samples, st);
         dec.finish(samples, st);
         if st.all_complete(n_objects(layout)) {

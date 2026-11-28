@@ -1,6 +1,6 @@
 //! Files, text and voice messages (python/imgsound/filedata.py, PROTOCOL 11.1): the
-//! wrapped format and its cutting into objects. Sealed (crypto) and signed blobs are
-//! recognised but not opened here yet: that comes with the Android port (CORE.md 11).
+//! wrapped format and its cutting into objects; sealed (crypto.rs) and signed
+//! (signing.rs) blobs are opened by unwrap, made by encode.
 //!
 //! Wrapped format (version 1, integers big-endian):
 //!   0 version = 1 | 1 flags | 2 size (4) | 6 CRC-32 (4) | 10 N | 11 name (N) | content
@@ -19,6 +19,7 @@ use unicode_general_category::{get_general_category, GeneralCategory as G};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::crc::crc32;
+use crate::{crypto, signing};
 
 pub const VERSION: u8 = 1;
 pub const FLAG_ZLIB: u8 = 1;
@@ -44,6 +45,10 @@ pub struct FileData {
     pub crc_ok: bool,
     pub voice: bool,
     pub image: bool,
+    /// it arrived encrypted (and the passphrase opened it)
+    pub sealed: bool,
+    /// signed: who, and whether valid
+    pub signature: Option<signing::Signature>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -53,8 +58,34 @@ pub enum BadFile {
     Version(u8),
     TooLarge(u32),
     Damaged(String),
-    /// sealed or signed: opened by the Python layer for now
-    NotYet(&'static str),
+}
+
+impl std::fmt::Display for BadFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            BadFile::TooShort => write!(f, "too short for a file"),
+            BadFile::Version(v) => write!(f, "file format version {v} (this program reads {VERSION}{}",
+                                          if *v > VERSION { "; update it)" } else { ")" }),
+            BadFile::TooLarge(n) => write!(f, "a file of {n} bytes (at most {MAX_FILE_BYTES})"),
+            BadFile::Damaged(w) => write!(f, "{w}"),
+        }
+    }
+}
+
+/// Why unwrap gives no file: the three errors filedata.unwrap raises.
+#[derive(Debug, Clone, PartialEq)]
+pub enum OpenError {
+    /// sealed and no passphrase given (crypto.NeedPassphrase)
+    NeedPassphrase,
+    /// crypto.WrongPassphrase
+    WrongPassphrase,
+    Bad(BadFile),
+}
+
+impl From<BadFile> for OpenError {
+    fn from(b: BadFile) -> Self {
+        OpenError::Bad(b)
+    }
 }
 
 const RESERVED: [&str; 22] = ["CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5",
@@ -125,13 +156,35 @@ pub fn wrap(data: &[u8], name: &str, text: bool, voice: bool, image: bool) -> Ve
     out
 }
 
-/// Wrapped bytes -> FileData; never decompresses more than announced (+1 to notice).
-pub fn unwrap(wrapped: &[u8]) -> Result<FileData, BadFile> {
-    match wrapped.first() {
-        Some(&SEALED_MAGIC) => return Err(BadFile::NotYet("sealed")),
-        Some(&SIGNED_MAGIC) => return Err(BadFile::NotYet("signed")),
-        _ => {}
+/// Wrapped bytes (maybe sealed, maybe signed) -> FileData; never decompresses more
+/// than announced (+1 to notice).
+pub fn unwrap(wrapped: &[u8], passphrase: Option<&str>) -> Result<FileData, OpenError> {
+    let sealed = crypto::is_sealed(wrapped);
+    let mut opened;
+    let mut wrapped = wrapped;
+    if sealed {
+        let pw = passphrase.filter(|p| !p.is_empty()).ok_or(OpenError::NeedPassphrase)?;
+        opened = crypto::open(wrapped, pw).map_err(|e| match e {
+            crypto::CryptoError::WrongPassphrase => OpenError::WrongPassphrase,
+            crypto::CryptoError::Bad(w) => OpenError::Bad(BadFile::Damaged(w)),
+            crypto::CryptoError::EmptyPassphrase => OpenError::NeedPassphrase,
+        })?;
+        wrapped = &opened;
     }
+    let mut signature = None;
+    if signing::is_signed(wrapped) {
+        let (inner, sig) = signing::verify(wrapped).map_err(BadFile::Damaged)?;
+        opened = inner;
+        wrapped = &opened;
+        signature = Some(sig);
+    }
+    let mut f = unwrap_plain(wrapped)?;
+    f.sealed = sealed;
+    f.signature = signature;
+    Ok(f)
+}
+
+fn unwrap_plain(wrapped: &[u8]) -> Result<FileData, BadFile> {
     if wrapped.len() < PREFIX {
         return Err(BadFile::TooShort);
     }
@@ -156,7 +209,63 @@ pub fn unwrap(wrapped: &[u8]) -> Result<FileData, BadFile> {
     }
     let crc_ok = body.len() == size as usize && crc32(&body) == crc;
     Ok(FileData { name, data: body, text: flags & FLAG_TEXT != 0, crc_ok, voice: flags & FLAG_VOICE != 0,
-                  image: flags & FLAG_IMAGE != 0 })
+                  image: flags & FLAG_IMAGE != 0, sealed: false, signature: None })
+}
+
+/// (name, size, text) from object 0 alone (filedata.peek); None for a sealed file.
+pub fn peek(first_object: &[u8]) -> Option<(String, u32, bool)> {
+    let mut o = first_object;
+    if signing::is_signed(o) && o.len() > 2 {
+        o = o.get(signing::inner_offset(o)..).unwrap_or(&[]);
+    }
+    if o.len() < PREFIX || o[0] != VERSION {
+        return None;
+    }
+    let n = o[10] as usize;
+    if o.len() < PREFIX + n {
+        return None;
+    }
+    let size = u32::from_be_bytes(o[2..6].try_into().unwrap());
+    Some((safe_name(&String::from_utf8_lossy(&o[PREFIX..PREFIX + n])), size, o[1] & FLAG_TEXT != 0))
+}
+
+/// Why encode refuses.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EncodeError {
+    /// FileTooLarge: content over MAX_FILE_BYTES, or more than 255 objects
+    TooLarge(String),
+    EmptyPassphrase,
+}
+
+/// What to put around the content (filedata.encode's options).
+pub struct Seal<'a> {
+    pub passphrase: Option<&'a str>,
+    /// (signer, signing time in Unix seconds)
+    pub signer: Option<(&'a signing::Signer, u32)>,
+}
+
+/// filedata.encode without the size limit check (check_limit=False, the app's way):
+/// the wrapped bytes, signed, then sealed, cut into objects for symbol_size.
+pub fn encode(data: &[u8], name: &str, symbol_size: usize, text: bool, voice: bool, image: bool, seal: &Seal)
+              -> Result<Vec<Vec<u8>>, EncodeError> {
+    if data.len() > MAX_FILE_BYTES as usize {
+        return Err(EncodeError::TooLarge(format!("{} bytes; a receiver opens at most {MAX_FILE_BYTES}", data.len())));
+    }
+    let mut wrapped = wrap(data, name, text, voice, image);
+    if let Some((s, when)) = seal.signer {
+        wrapped = signing::sign(&wrapped, s, when);
+    }
+    if let Some(pw) = seal.passphrase.filter(|p| !p.is_empty()) {
+        wrapped = crypto::seal(&wrapped, pw).map_err(|_| EncodeError::EmptyPassphrase)?;
+    }
+    let n = wrapped.len();
+    split(&wrapped, symbol_size).ok_or_else(|| EncodeError::TooLarge(format!("{n} bytes need more than {MAX_OBJECTS} objects")))
+}
+
+/// filedata.describe_size
+pub fn describe_size(n: usize) -> String {
+    if n < 1000 { format!("{n} B") } else if n < 1_000_000 { format!("{:.1} kB", n as f64 / 1000.0) }
+    else { format!("{:.2} MB", n as f64 / 1e6) }
 }
 
 /// Wrapped bytes -> objects of at most MAX_OBJECT_SYMBOLS symbols, nearly equal
@@ -182,11 +291,11 @@ mod tests {
     fn wrap_unwrap() {
         for data in [b"hello, world\n".repeat(20), vec![1, 2, 3]] {
             let w = wrap(&data, "dir/hello.txt", true, false, false);
-            let f = unwrap(&w).unwrap();
+            let f = unwrap(&w, None).unwrap();
             assert_eq!((f.name.as_str(), f.data, f.text, f.crc_ok), ("hello.txt", data, true, true));
         }
-        assert_eq!(unwrap(&[2; 20]), Err(BadFile::Version(2)));
-        assert_eq!(unwrap(&[0x81, 1]), Err(BadFile::NotYet("sealed")));
+        assert_eq!(unwrap(&[2; 20], None), Err(OpenError::Bad(BadFile::Version(2))));
+        assert_eq!(unwrap(&[0x81, 1], None), Err(OpenError::NeedPassphrase));
     }
 
     #[test]

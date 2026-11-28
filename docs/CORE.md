@@ -372,6 +372,20 @@ signal within 1e-9 of pipeline.transmit_objects, the same timeline and airtime o
 setups (single, several segments, fsk4 file, two hybrid pictures, spread scheduling,
 uneven QAM, postamble, custom band, lead-in + FM, ultra, send-more round 2).
 
+**Step 9 part A** (done 2026-11-28, plan approved by the author: A Rust for what the app
+still took from Python, B a JNI layer with the bridge's calls, C Kotlin on it with a
+Chaquopy build flavour kept as a fallback until the live tests pass, D checks): `crypto.rs`
+(Argon2id + XChaCha20-Poly1305, RustCrypto crates = libsodium's standards; the test vector
+matches byte for byte), `signing.rs` (Ed25519, key file / trusted keys as text, trust
+status and text), `filedata` opens sealed / signed files (need / wrong passphrase / bad,
+as the reference) and encodes them, `peek`; `rx_status.rs` (lamps, need_db, text);
+`picture.rs` (Pillow's thumbnail size, tile borders, preview size, plan of
+encode_layers, object labels; the pixels stay with the app: Bitmap on Android); `ogg.rs`
+(compact_ogg, same bytes). The "block" event now carries modem and FEC as in Python.
+test_core.py: both directions for crypto, every trust status, every file kind with and
+without seal / signature, random event runs for the lamps, 38 sizes x 4 boxes x 7 modes
+for the geometry. 109 core tests pass.
+
 **Where it stands (2026-11-28 evening):** porting order 1-8 done (everything of
 section 8 except step 9); the core is equal to the reference but only its hot spots are
 used by the apps (ABI 5). Next: step 9, Android without Chaquopy (a plan goes to the

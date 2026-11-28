@@ -14,6 +14,7 @@
 
 pub mod analog;
 pub mod crc;
+pub mod crypto;
 pub mod demap;
 pub mod doppler;
 pub mod echo;
@@ -24,15 +25,19 @@ pub mod header;
 pub mod image;
 pub mod interleave;
 pub mod ldpc;
+pub mod ogg;
 pub mod ofdm;
 pub mod ofdm_rx;
 pub mod packet;
+pub mod picture;
 pub mod receiver;
 pub mod resample;
 pub mod rs;
 pub mod rx;
+pub mod rx_status;
 pub mod segment;
 pub mod signals;
+pub mod signing;
 pub mod stream;
 pub mod sync;
 pub mod tables;

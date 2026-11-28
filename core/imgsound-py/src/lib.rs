@@ -246,11 +246,173 @@ fn file_wrap<'py>(py: Python<'py>, data: &[u8], name: &str, text: bool, voice: b
     PyBytes::new(py, &ic::filedata::wrap(data, name, text, voice, image))
 }
 
-/// filedata.unwrap in Rust: (name, data, text, ok, voice, image); ValueError if bad.
+/// filedata.unwrap in Rust: (name, data, text, ok, voice, image, sealed, signature) with
+/// signature = (callsign, public key, valid, time) or None; ValueError
+/// "need" / "wrong" / "bad: <why>".
 #[pyfunction]
-fn file_unwrap<'py>(py: Python<'py>, wrapped: &[u8]) -> PyResult<(String, Bound<'py, PyBytes>, bool, bool, bool, bool)> {
-    let f = ic::filedata::unwrap(wrapped).map_err(|e| PyValueError::new_err(format!("{e:?}")))?;
-    Ok((f.name, PyBytes::new(py, &f.data), f.text, f.crc_ok, f.voice, f.image))
+#[pyo3(signature = (wrapped, passphrase=None))]
+#[allow(clippy::type_complexity)]
+fn file_unwrap<'py>(py: Python<'py>, wrapped: &[u8], passphrase: Option<&str>)
+                    -> PyResult<(String, Bound<'py, PyBytes>, bool, bool, bool, bool, bool,
+                                 Option<(String, Bound<'py, PyBytes>, bool, u32)>)> {
+    use ic::filedata::OpenError;
+    let f = ic::filedata::unwrap(wrapped, passphrase).map_err(|e| PyValueError::new_err(match e {
+        OpenError::NeedPassphrase => "need".to_string(),
+        OpenError::WrongPassphrase => "wrong".to_string(),
+        OpenError::Bad(b) => format!("bad: {b}"),
+    }))?;
+    let sig = f.signature.map(|s| (s.callsign, PyBytes::new(py, &s.public_key), s.valid, s.time));
+    Ok((f.name, PyBytes::new(py, &f.data), f.text, f.crc_ok, f.voice, f.image, f.sealed, sig))
+}
+
+/// filedata.peek in Rust.
+#[pyfunction]
+fn file_peek(first_object: &[u8]) -> Option<(String, u32, bool)> {
+    ic::filedata::peek(first_object)
+}
+
+fn signer_of(callsign: &str, seed: &[u8]) -> PyResult<ic::signing::Signer> {
+    let seed: [u8; 32] = seed.try_into().map_err(|_| PyValueError::new_err("seed: 32 bytes"))?;
+    ic::signing::Signer::from_seed(callsign, &seed).map_err(PyValueError::new_err)
+}
+
+/// filedata.encode (check_limit=False) in Rust; signer = (callsign, seed, when).
+#[pyfunction]
+#[pyo3(signature = (data, name, symbol_size, text=false, voice=false, image=false, passphrase=None, signer=None))]
+#[allow(clippy::too_many_arguments)]
+fn file_encode<'py>(py: Python<'py>, data: &[u8], name: &str, symbol_size: usize, text: bool, voice: bool, image: bool,
+                    passphrase: Option<&str>, signer: Option<(String, Vec<u8>, u32)>) -> PyResult<Vec<Bound<'py, PyBytes>>> {
+    let s = match &signer {
+        Some((call, seed, when)) => Some((signer_of(call, seed)?, *when)),
+        None => None,
+    };
+    let seal = ic::filedata::Seal { passphrase, signer: s.as_ref().map(|(s, w)| (s, *w)) };
+    let objs = ic::filedata::encode(data, name, symbol_size, text, voice, image, &seal)
+        .map_err(|e| PyValueError::new_err(format!("{e:?}")))?;
+    Ok(objs.iter().map(|o| PyBytes::new(py, o)).collect())
+}
+
+/// crypto.seal with fixed salt and nonce, in Rust.
+#[pyfunction]
+fn crypto_seal<'py>(py: Python<'py>, plain: &[u8], passphrase: &str, ops: u8, mem_log2: u8, salt: Vec<u8>, nonce: Vec<u8>)
+                    -> PyResult<Bound<'py, PyBytes>> {
+    let salt: [u8; 16] = salt.try_into().map_err(|_| PyValueError::new_err("salt: 16 bytes"))?;
+    let nonce: [u8; 24] = nonce.try_into().map_err(|_| PyValueError::new_err("nonce: 24 bytes"))?;
+    let b = ic::crypto::seal_with(plain, passphrase, ops, mem_log2, &salt, &nonce)
+        .map_err(|e| PyValueError::new_err(format!("{e:?}")))?;
+    Ok(PyBytes::new(py, &b))
+}
+
+/// crypto.open_sealed in Rust: ValueError "wrong" / "<why>".
+#[pyfunction]
+fn crypto_open<'py>(py: Python<'py>, blob: &[u8], passphrase: &str) -> PyResult<Bound<'py, PyBytes>> {
+    match ic::crypto::open(blob, passphrase) {
+        Ok(p) => Ok(PyBytes::new(py, &p)),
+        Err(ic::crypto::CryptoError::WrongPassphrase) => Err(PyValueError::new_err("wrong")),
+        Err(e) => Err(PyValueError::new_err(format!("{e:?}"))),
+    }
+}
+
+/// signing.sign in Rust (callsign, seed, time).
+#[pyfunction]
+fn sign_blob<'py>(py: Python<'py>, wrapped: &[u8], callsign: &str, seed: Vec<u8>, when: u32) -> PyResult<Bound<'py, PyBytes>> {
+    let s = signer_of(callsign, &seed)?;
+    Ok(PyBytes::new(py, &ic::signing::sign(wrapped, &s, when)))
+}
+
+/// signing.verify + describe in Rust: (wrapped, callsign, key, valid, time, when,
+/// fingerprint, status, text) against the trusted keys file's text.
+#[pyfunction]
+#[allow(clippy::type_complexity)]
+fn verify_blob<'py>(py: Python<'py>, blob: &[u8], trusted: &str)
+                    -> PyResult<(Bound<'py, PyBytes>, String, Bound<'py, PyBytes>, bool, u32, String, String, String, String)> {
+    let (inner, sig) = ic::signing::verify(blob).map_err(PyValueError::new_err)?;
+    let ring = ic::signing::KeyRing::parse(trusted).map_err(PyValueError::new_err)?;
+    let (st, text) = ring.describe(&sig);
+    Ok((PyBytes::new(py, &inner), sig.callsign.clone(), PyBytes::new(py, &sig.public_key), sig.valid, sig.time,
+        sig.when(), sig.fingerprint(), st.to_string(), text))
+}
+
+/// Key file text, line and fingerprint of a seed (Signer.save / line / fingerprint).
+#[pyfunction]
+fn signer_texts(callsign: &str, seed: Vec<u8>) -> PyResult<(String, String, String)> {
+    let s = signer_of(callsign, &seed)?;
+    let back = ic::signing::Signer::parse(&s.file_text()).map_err(PyValueError::new_err)?;
+    assert_eq!(back.line(), s.line());
+    Ok((s.file_text(), s.line(), ic::signing::fingerprint(&s.public_key())))
+}
+
+/// rx_status in Rust: events = [("preamble", has_header, postamble) | ("block", block, ok,
+/// n, snr, modem, fec) | ("picture",) | ("done", ok or None)]; the lamps after each, as
+/// dicts like RxStatus.lamps(peak_db, pilot).
+#[pyfunction]
+fn rx_status_run<'py>(py: Python<'py>, events: Vec<Bound<'py, pyo3::types::PyTuple>>, peak_db: Option<f64>, pilot: bool)
+                      -> PyResult<Vec<Bound<'py, pyo3::types::PyDict>>> {
+    use ic::rx::Event;
+    let mut st = ic::rx_status::RxStatus::default();
+    let mut out = vec![];
+    for e in events {
+        let kind: String = e.get_item(0)?.extract()?;
+        match kind.as_str() {
+            "preamble" => {
+                let (has, post): (bool, bool) = (e.get_item(1)?.extract()?, e.get_item(2)?.extract()?);
+                let header = has.then(|| ic::header::Header { postamble: post, ..test_header() });
+                st.event(&Event::Preamble { start: 0, score: 1.0, freq_offset_hz: 0.0, header, newer: None });
+            }
+            "block" => st.event(&Event::Block { block: e.get_item(1)?.extract()?, ok: e.get_item(2)?.extract()?,
+                n: e.get_item(3)?.extract()?, snr_db: e.get_item(4)?.extract()?, modem: e.get_item(5)?.extract()?,
+                fec: e.get_item(6)?.extract()? }),
+            "picture" => st.event(&Event::Packet { obj: 0, esi: 0, k: 1, block: 0 }),
+            "done" => st.done(e.get_item(1)?.extract()?),
+            _ => return Err(PyValueError::new_err(kind)),
+        }
+        let l = st.lamps(peak_db, pilot);
+        let d = pyo3::types::PyDict::new(py);
+        for (k, v) in [("input", l.input), ("pilot", l.pilot), ("preamble", l.preamble), ("header", l.header),
+                       ("data", l.data), ("picture", l.picture)] {
+            d.set_item(k, v)?;
+        }
+        d.set_item("snr_db", l.snr_db)?;
+        d.set_item("need_db", l.need_db)?;
+        d.set_item("modem", l.modem)?;
+        d.set_item("text", l.text)?;
+        out.push(d);
+    }
+    Ok(out)
+}
+
+/// Any decodable header (rx_status only looks at postamble).
+fn test_header() -> ic::header::Header {
+    ic::header::Header {
+        modem: "air-16qam".into(), fec: "ldpc23".into(), rs_parity: 0, depth: 1, n_blocks: 1, first_block: 0,
+        image_id: 0, layout: Default::default(), total_blocks: 1, postamble: false, round: 0,
+    }
+}
+
+/// rx_status.need_db in Rust.
+#[pyfunction]
+fn need_db(modem: &str, fec: &str) -> Option<f64> {
+    ic::rx_status::need_db(modem, fec)
+}
+
+/// image_codec geometry in Rust: (thumbnail size, layout (mode, w, h, cols, rows),
+/// tile boxes, preview size, labels of every object) for encode_layers' arguments.
+#[pyfunction]
+#[pyo3(signature = (image_size, max_size, mode, grid=None))]
+#[allow(clippy::type_complexity)]
+fn picture_plan(image_size: (u32, u32), max_size: (u32, u32), mode: &str, grid: Option<(u32, u32)>)
+                -> PyResult<((u32, u32), (u8, u16, u16, u8, u8), Vec<(u32, u32, u32, u32)>, (u32, u32), Vec<String>)> {
+    use ic::picture as pic;
+    let (w, h) = pic::thumbnail_size(image_size, max_size);
+    let l = pic::plan(mode, w, h, grid).map_err(PyValueError::new_err)?;
+    let labels = (0..ic::receiver::n_objects(&l)).map(|o| pic::object_label(Some(&l), o)).collect();
+    Ok(((w, h), (l.mode, l.width, l.height, l.cols, l.rows), pic::tile_boxes(&l), pic::preview_size(&l), labels))
+}
+
+/// voice.compact_ogg in Rust.
+#[pyfunction]
+fn compact_ogg<'py>(py: Python<'py>, data: &[u8]) -> Bound<'py, PyBytes> {
+    PyBytes::new(py, &ic::ogg::compact_ogg(data))
 }
 
 /// filedata.split in Rust (None: too many objects).
@@ -332,7 +494,7 @@ fn events_py<'py>(py: Python<'py>, events: Vec<ic::rx::Event>) -> Vec<Bound<'py,
             Event::Packet { obj, esi, k, block } => ("packet", obj, esi, k, block).into_pyobject(py).unwrap().into_any(),
             Event::Object { obj, data } => ("object", obj, PyBytes::new(py, &data)).into_pyobject(py).unwrap().into_any(),
             Event::Partial { obj, data, length } => ("partial", obj, PyBytes::new(py, &data), length).into_pyobject(py).unwrap().into_any(),
-            Event::Block { block, ok, n, snr_db } => ("block", block, ok, n, snr_db).into_pyobject(py).unwrap().into_any(),
+            Event::Block { block, ok, n, snr_db, modem, fec } => ("block", block, ok, n, snr_db, modem, fec).into_pyobject(py).unwrap().into_any(),
             Event::CodewordFailed { block, index } => ("codeword_failed", block, index).into_pyobject(py).unwrap().into_any(),
             Event::Preamble { start, score, freq_offset_hz, header, newer } => {
                 let h = header.map(|h| PyBytes::new(py, &ic::header::encode(&h).unwrap()));
@@ -366,6 +528,7 @@ fn decode_segment<'py>(py: Python<'py>, samples: Vec<f64>, start: i64, n_blocks:
         let mut st = ic::rx::RxState { listening: true, ..Default::default() };
         let mut dec = ic::segment::SegmentDecoder::new(std::rc::Rc::new(m), p, image_id, start, n_blocks, first_block, df,
                                                        clock_ratio, clock_guess);
+        dec.names = (modem.to_string(), fec.to_string());
         dec.step(&samples, &mut st);
         dec.finish(&samples, &mut st);
         st
@@ -628,6 +791,17 @@ fn imgsound_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(file_wrap, m)?)?;
     m.add_function(wrap_pyfunction!(file_unwrap, m)?)?;
     m.add_function(wrap_pyfunction!(file_split, m)?)?;
+    m.add_function(wrap_pyfunction!(file_peek, m)?)?;
+    m.add_function(wrap_pyfunction!(file_encode, m)?)?;
+    m.add_function(wrap_pyfunction!(crypto_seal, m)?)?;
+    m.add_function(wrap_pyfunction!(crypto_open, m)?)?;
+    m.add_function(wrap_pyfunction!(sign_blob, m)?)?;
+    m.add_function(wrap_pyfunction!(verify_blob, m)?)?;
+    m.add_function(wrap_pyfunction!(signer_texts, m)?)?;
+    m.add_function(wrap_pyfunction!(rx_status_run, m)?)?;
+    m.add_function(wrap_pyfunction!(need_db, m)?)?;
+    m.add_function(wrap_pyfunction!(picture_plan, m)?)?;
+    m.add_function(wrap_pyfunction!(compact_ogg, m)?)?;
     m.add_function(wrap_pyfunction!(fec_decode_block, m)?)?;
     m.add_class::<RxState>()?;
     m.add_function(wrap_pyfunction!(decode_segment, m)?)?;

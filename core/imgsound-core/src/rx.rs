@@ -196,7 +196,7 @@ pub enum Event {
     Object { obj: u8, data: Vec<u8> },
     Partial { obj: u8, data: Vec<u8>, length: u32 },
     /// how a block went, for the receiver display (rx_status)
-    Block { block: i64, ok: usize, n: usize, snr_db: Option<f64> },
+    Block { block: i64, ok: usize, n: usize, snr_db: Option<f64>, modem: String, fec: String },
     /// a codeword even the second pass could not save
     CodewordFailed { block: i64, index: usize },
     /// a preamble and its header (None: not decoded; newer: what was too new)

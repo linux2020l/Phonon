@@ -387,8 +387,10 @@ impl BandReceiver {
         let df = data_freq_offset(&part.params.modem, s.freq_offset_hz);
         let data = s.start - base + sync_samples(header_kind(&part.params.modem))
             + round_i(timing.clamp(-MAX_TIMING_STEP, MAX_TIMING_STEP));
-        sess.dec = Some(SegmentDecoder::new(part.modem.clone(), part.params.block, sess.image_id, data, n_blocks,
-                                            first_block, df, ratio, None));
+        let mut dec = SegmentDecoder::new(part.modem.clone(), part.params.block, sess.image_id, data, n_blocks,
+                                          first_block, df, ratio, None);
+        dec.names = (part.params.modem.clone(), part.params.fec.clone());
+        sess.dec = Some(dec);
         sess.n_blocks = n_blocks;
         sess.first_block = first_block;
         sess.df = df;
