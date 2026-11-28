@@ -95,3 +95,59 @@ def test_fountain_decoder(received):
 def test_fountain_decoder_limits():
     with pytest.raises(ValueError):
         core.FountainDecoder(packets.MAX_K + 1, 113, 0)
+
+
+# --- stage 2: FEC -------------------------------------------------------------------
+
+from imgsound import ldpc  # noqa: E402
+
+
+@pytest.mark.parametrize("name", sorted(ldpc.CODES))
+def test_ldpc_matrix_and_encoder(name):
+    k = ldpc.CODES[name]
+    chk, var = ldpc.parity_check_edges(k)
+    c_chk, c_var = core.ldpc_edges(k)
+    assert c_chk == chk.tolist() and c_var == var.tolist()
+    for _ in range(20):
+        msg = _bytes(k // 8)
+        assert core.ldpc_encode(msg, k) == ldpc.encode(msg, k)
+
+
+@pytest.mark.parametrize("name", sorted(ldpc.CODES))
+def test_ldpc_decoder_equals_reference(name):
+    """BPSK + noise from clean to hopeless: the same messages, failures AND iteration
+    counts as the numpy decoder (same float operations in the same order)."""
+    k = ldpc.CODES[name]
+    msgs = [_bytes(k // 8) for _ in range(48)]
+    bits = np.array([np.unpackbits(np.frombuffer(ldpc.encode(m, k), np.uint8)) for m in msgs])
+    for sigma in (0.3, 0.6, 0.8, 0.9, 1.0, 1.5):
+        y = (1 - 2.0 * bits) + sigma * RNG.standard_normal(bits.shape)
+        llr = 2 * y / sigma**2
+        ref = ldpc.decode(llr, k)
+        ours = core.ldpc_decode(llr.ravel().tolist(), k)
+        assert ours == ref, sigma
+
+
+def test_rs_encode():
+    for nsym in (0, 2, 16, 32, 64):
+        for n in (1, 24, 255 - nsym):
+            msg = _bytes(n)
+            ref = fec.encode(msg, nsym) if n == 255 - nsym else fec.encode_short(msg, nsym)
+            assert core.rs_encode(msg, nsym) == ref
+
+
+@pytest.mark.parametrize("nsym,n", [(32, 255), (16, 40), (64, 255)])
+def test_rs_decode_equals_reference(nsym, n):
+    """Random errors and erasures, within and beyond the capacity: the same message,
+    count or failure as fec.decode (reedsolo)."""
+    cw = fec.encode_short(_bytes(n - nsym), nsym)
+    for _ in range(300):
+        bad = bytearray(cw)
+        n_err = int(RNG.integers(0, nsym))
+        for p in RNG.choice(n, n_err, replace=False):
+            bad[p] ^= int(RNG.integers(1, 256))
+        er = None
+        if RNG.random() < 0.5:
+            er = sorted(RNG.choice(n, int(RNG.integers(1, nsym + 4)), replace=False).tolist())
+        ref = fec.decode(bytes(bad), nsym, er)
+        assert core.rs_decode(bytes(bad), nsym, er) == ref

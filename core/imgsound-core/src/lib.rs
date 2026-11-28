@@ -2,7 +2,7 @@
 //!
 //! Each module mirrors one Python module and says which one; the on-air format is
 //! specified in docs/PROTOCOL.md and must match the reference bit for bit (CORE.md 7).
-//! Ported so far (CORE.md 11, stage 1): the format-stable leaves.
+//! Ported so far (CORE.md 11): stage 1 (the format-stable leaves), stage 2 (LDPC, RS).
 //!
 //! Rust notes for the reader new to it:
 //! - `pub` = visible outside the module; everything else is private.
@@ -15,4 +15,6 @@ pub mod crc;
 pub mod fountain;
 pub mod hash;
 pub mod interleave;
+pub mod ldpc;
 pub mod packet;
+pub mod rs;

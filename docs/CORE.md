@@ -226,6 +226,13 @@ compares every function with the reference on random input (23 tests). The
 early stop; SIMD later) and `rs`. Equal codewords to Python for every rate; the decoder
 equal to Python's on the same LLRs (decode success identical, iterations close).
 
+Done 2026-11-28: `ldpc` (H built by the normative steps, encoder, min-sum decoder in
+the reference's float order: the same bits, failures and iteration counts as numpy) and
+`rs` (reedsolo's algorithm step by step: the same result also beyond the capacity). All
+vectors of section 17 for these layers match (rs_codeword, interleaved_block, ldpc_*);
+tests/test_core.py 33 tests. One 48-codeword block: 2x faster at a good SNR, 8x where
+codewords fail (50 iterations); the Python list -> Rust copy still costs part of it.
+
 **Stage 2b: the first phone win, before the whole receiver is native.** Python on the
 phone stays the receiver, but its hot spots call the core through **ctypes** (in
 Chaquopy's standard library; no Python wheel for Android needed): the core is built with

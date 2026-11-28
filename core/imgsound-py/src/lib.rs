@@ -95,6 +95,60 @@ impl FountainDecoder {
     }
 }
 
+/// LDPC: the edges (check, variable) of H, for comparing with ldpc.parity_check_edges.
+#[pyfunction]
+fn ldpc_edges(k: usize) -> PyResult<(Vec<u32>, Vec<u32>)> {
+    let c = ldpc_code(k)?;
+    Ok((c.chk.clone(), c.var.clone()))
+}
+
+fn ldpc_code(k: usize) -> PyResult<&'static ic::ldpc::Code> {
+    ic::ldpc::code(k).ok_or_else(|| PyValueError::new_err(format!("no LDPC code with k = {k}")))
+}
+
+#[pyfunction]
+fn ldpc_encode<'py>(py: Python<'py>, message: &[u8], k: usize) -> PyResult<Bound<'py, PyBytes>> {
+    let c = ldpc_code(k)?;
+    c.encode(message)
+        .map(|cw| PyBytes::new(py, &cw))
+        .ok_or_else(|| PyValueError::new_err(format!("message must be {} bytes", k / 8)))
+}
+
+/// Several codewords at once: llr = flat list of n * 2040 floats. Returns a list of
+/// (message bytes or None, iterations), as ldpc.decode on a (n, 2040) array. The
+/// codewords are decoded with Python's lock released (py.detach), so other Python
+/// threads (the GUI) keep running meanwhile.
+#[pyfunction]
+fn ldpc_decode<'py>(py: Python<'py>, llr: Vec<f64>, k: usize)
+                    -> PyResult<Vec<(Option<Bound<'py, PyBytes>>, u32)>> {
+    let c = ldpc_code(k)?;
+    if llr.len() % ic::ldpc::N != 0 {
+        return Err(PyValueError::new_err("llr length is not a multiple of 2040"));
+    }
+    let res: Vec<(Option<Vec<u8>>, u32)> = py.detach(|| {
+        llr.chunks(ic::ldpc::N).map(|cw| c.decode(cw)).collect()
+    });
+    Ok(res.into_iter().map(|(m, it)| (m.map(|m| PyBytes::new(py, &m)), it)).collect())
+}
+
+#[pyfunction]
+fn rs_encode<'py>(py: Python<'py>, message: &[u8], nsym: usize) -> PyResult<Bound<'py, PyBytes>> {
+    ic::rs::encode(message, nsym)
+        .map(|cw| PyBytes::new(py, &cw))
+        .map_err(|e| PyValueError::new_err(format!("{e:?}")))
+}
+
+/// (message, corrected bytes) or (None, -1), as fec.decode.
+#[pyfunction]
+#[pyo3(signature = (codeword, nsym, erasures=None))]
+fn rs_decode<'py>(py: Python<'py>, codeword: &[u8], nsym: usize, erasures: Option<Vec<usize>>)
+                  -> (Option<Bound<'py, PyBytes>>, i64) {
+    match ic::rs::decode(codeword, nsym, erasures.as_deref()) {
+        Some((m, n)) => (Some(PyBytes::new(py, &m)), n as i64),
+        None => (None, -1),
+    }
+}
+
 #[pymodule]
 fn imgsound_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fmix32, m)?)?;
@@ -107,5 +161,10 @@ fn imgsound_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fountain_coefficients, m)?)?;
     m.add_function(wrap_pyfunction!(fountain_encode_symbol, m)?)?;
     m.add_class::<FountainDecoder>()?;
+    m.add_function(wrap_pyfunction!(ldpc_edges, m)?)?;
+    m.add_function(wrap_pyfunction!(ldpc_encode, m)?)?;
+    m.add_function(wrap_pyfunction!(ldpc_decode, m)?)?;
+    m.add_function(wrap_pyfunction!(rs_encode, m)?)?;
+    m.add_function(wrap_pyfunction!(rs_decode, m)?)?;
     Ok(())
 }

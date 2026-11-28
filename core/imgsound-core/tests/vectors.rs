@@ -2,7 +2,7 @@
 //! computed by RUNNING the Python reference: python/tests/make_vectors.py). The inputs
 //! here are the same as there; outputs are compared by length, first bytes and SHA-256.
 
-use imgsound_core::{fountain, packet};
+use imgsound_core::{fountain, interleave, ldpc, packet, rs};
 use sha2::{Digest, Sha256};
 
 fn vectors() -> serde_json::Value {
@@ -38,4 +38,26 @@ fn packet_vector() {
 fn fountain_repair_symbol_vector() {
     let src = fountain::split_source(&msg(), 113);
     check("fountain_repair_symbol", &fountain::encode_symbol(&src, 0xBEEF, 40));
+}
+
+#[test]
+fn rs_codeword_vector() {
+    check("rs_codeword", &rs::encode(&msg()[..223], 32).unwrap());
+}
+
+#[test]
+fn interleaved_block_vector() {
+    let m = msg();
+    let cws: Vec<Vec<u8>> = (0..4).map(|i| rs::encode(&m[i * 223..(i + 1) * 223], 32).unwrap()).collect();
+    let refs: Vec<&[u8]> = cws.iter().map(|c| c.as_slice()).collect();
+    check("interleaved_block", &interleave::interleave(&refs));
+}
+
+#[test]
+fn ldpc_vectors() {
+    for name in ["ldpc", "ldpc23", "ldpc12"] {
+        let k = ldpc::k_of(name).unwrap();
+        let c = ldpc::code(k).unwrap();
+        check(&format!("ldpc_{name}"), &c.encode(&msg()[..k / 8]).unwrap());
+    }
 }
