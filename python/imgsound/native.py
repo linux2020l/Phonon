@@ -14,7 +14,8 @@ Where the library is looked for, first found wins:
 
 Ported so far: LDPC decoding (85-90 % of the receiver's time on dense QAM, profiled on
 the 50 cm live recording 2026-11-28), then the soft / hard QAM demapper (next ~35 %),
-the Doppler dewarper's sinc interpolation and the nearest-level search of the SNR estimate.
+the Doppler dewarper's sinc interpolation and the nearest-level search of the SNR estimate,
+then the whole OFDM block receiver (modem_ofdm.OfdmModem.demodulate_block).
 """
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
-ABI_VERSION = 3
+ABI_VERSION = 4
 _NAMES = {"win32": "imgsound_ffi.dll", "darwin": "libimgsound_ffi.dylib"}
 _lib = None
 _tried = False
@@ -71,6 +72,14 @@ def _load():
         lib.phonon_read_sinc.argtypes = [p, ctypes.c_size_t, p, ctypes.c_size_t, p, p]
         lib.phonon_nearest_level.restype = ctypes.c_int32
         lib.phonon_nearest_level.argtypes = [p, ctypes.c_size_t, p, ctypes.c_size_t, p]
+        s = ctypes.c_char_p
+        d = ctypes.c_double
+        z = ctypes.c_size_t
+        lib.phonon_ofdm_carriers.restype = ctypes.c_int64
+        lib.phonon_ofdm_carriers.argtypes = [s, d, d, s, s, d]
+        lib.phonon_ofdm_demodulate.restype = ctypes.c_int32
+        lib.phonon_ofdm_demodulate.argtypes = [s, d, d, s, s, d, p, z, z, z, d, d, p, p, p,
+                                               p, p, p, p, p, p, p]
         _lib = lib
         break
     return _lib
@@ -165,3 +174,39 @@ def nearest_level(v, levels) -> np.ndarray:
     if err != 0:
         raise RuntimeError(f"native nearest_level failed (error {err})")
     return out
+
+
+def ofdm_demodulate(spec, samples, start, n_bytes, freq_offset_hz, clock_ratio, channel_prior,
+                    n_carriers, n_samples):
+    """OfdmModem.demodulate_block natively. spec = (profile, lo, hi, modulation, edge,
+    edge_hz) from OfdmModem._native_spec(); n_samples = the block's length in samples.
+    Returns the fields of modem.DemodResult as a tuple, or raises ValueError (audio too short)."""
+    seg = samples[start: start + n_samples]
+    if len(seg) < n_samples:
+        raise ValueError("Audio ends too early for this block")
+    seg = _f64(seg)
+    prof, lo, hi, mod, edge, edge_hz = spec
+    nc = n_carriers
+    data = np.zeros(n_bytes, np.uint8)
+    quality = np.zeros(n_bytes)
+    llr = np.zeros(8 * n_bytes)
+    ch_re, ch_im, looks = np.zeros(nc), np.zeros(nc), np.zeros(nc)
+    sc = np.zeros(3)
+    pr = pi = pl = None
+    if channel_prior is not None:
+        h, lk = channel_prior
+        h = np.asarray(h, complex)
+        pr, pi, pl = _f64(h.real), _f64(h.imag), _f64(lk)
+    ptr = lambda a: a.ctypes.data if a is not None else None
+    err = _load().phonon_ofdm_demodulate(
+        prof.encode(), lo, hi, mod.encode(), edge.encode() if edge else None, edge_hz,
+        seg.ctypes.data, len(seg), 0, n_bytes, float(freq_offset_hz),
+        float("nan") if clock_ratio is None else float(clock_ratio), ptr(pr), ptr(pi), ptr(pl),
+        data.ctypes.data, quality.ctypes.data, llr.ctypes.data, ch_re.ctypes.data,
+        ch_im.ctypes.data, looks.ctypes.data, sc.ctypes.data)
+    if err == -4:
+        raise ValueError("Audio ends too early for this block")
+    if err != 0:
+        raise RuntimeError(f"native OFDM demodulator failed (error {err})")
+    snr = None if np.isnan(sc[2]) else float(sc[2])
+    return (data.tobytes(), quality, float(sc[0]), llr, float(sc[1]), ch_re + 1j * ch_im, looks, snr)

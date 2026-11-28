@@ -174,3 +174,36 @@ def test_ofdm_transmitter(name):
         ours = np.array(core.ofdm_modulate_block(name, data))
         assert core.ofdm_samples_for_bytes(name, n) == m.samples_for_bytes(n) == len(ref)
         assert np.max(np.abs(ours - ref)) < 1e-9, name
+
+
+# --- 4-FSK ------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("header_kind", [False, True])
+def test_fsk_receiver(header_kind):
+    """fsk4 and the robust header's hopping 4-FSK: noisy, delayed, frequency-shifted
+    signals give the same bytes, quality and soft bits (within float tolerance) and the
+    same timing as FskModem.demodulate_block."""
+    from imgsound import channel, modem_fsk
+    p = modem_fsk.HEADER_PARAMS if header_kind else modem_fsk.FskParams()
+    m = modem_fsk.FskModem(p)
+    for snr, df in ((30, 0.0), (8, 3.0), (2, -2.0)):
+        data = _bytes(150)
+        tx = np.concatenate([np.zeros(61), m.modulate_block(data), np.zeros(800)])
+        assert np.max(np.abs(np.array(core.fsk_modulate(data, header_kind)) - m.modulate_block(data))) < 1e-9
+        x = channel.add_noise(tx, snr, 48000, RNG)
+        ref = m.demodulate_block(x, 40, len(data), df)
+        d, q, t, llr = core.fsk_demodulate_block(x.tolist(), 40, len(data), header_kind, df)
+        assert d == ref.data and t == ref.timing_offset
+        assert np.allclose(q, ref.quality, rtol=1e-9) and np.allclose(llr, ref.llr, rtol=1e-9, atol=1e-6)
+
+
+def test_core_tables_are_up_to_date():
+    """core/imgsound-core/src/tables.rs = what core/make_tables.py makes from the
+    reference now (a changed filter in Python must be regenerated for the core)."""
+    import importlib.util
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[2] / "core" / "make_tables.py"
+    spec = importlib.util.spec_from_file_location("make_tables", path)
+    mt = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mt)
+    assert mt.OUT.read_text(encoding="utf-8") == mt.render()

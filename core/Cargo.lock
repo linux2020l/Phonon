@@ -82,6 +82,7 @@ name = "imgsound-ffi"
 version = "0.1.0"
 dependencies = [
  "imgsound-core",
+ "rustfft",
 ]
 
 [[package]]

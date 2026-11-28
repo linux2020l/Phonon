@@ -69,6 +69,7 @@ PAPR: OFDM's natural peak-to-average ratio is ~10.5 dB (FSK: 3 dB). Iterative
 clip + out-of-band filtering brings it to 6-8 dB (see DEFAULT_PAPR_DB).
 """
 
+import dataclasses
 from dataclasses import dataclass
 from functools import cached_property
 
@@ -290,6 +291,19 @@ DROPOUT_WEIGHTING = "noise"
 # is averaged into the channel estimate it is compared with; AWGN, 2026-11-27).
 SNR_BIAS_DB = {"narrow": 1.0, "ultra": 1.0, "room": 1.6, "air": 2.1}
 NOISE_FLOOR = 0.1
+# The profiles the native core has as tables (core/imgsound-core/src/ofdm.rs); a profile
+# registered at run time (tests, experiments) is decoded in Python.
+_NATIVE_PROFILES = ("narrow", "room", "air", "ultra")
+
+
+def _receiver_settings():
+    """The module-level receiver settings (tests and experiments change them)."""
+    return (NOISE_WEIGHTING, NOISE_SMOOTH_CARRIERS, DROPOUT_WEIGHTING, dict(SNR_BIAS_DB),
+            NOISE_FLOOR)
+
+
+# ... as the native core has them built in (core/imgsound-core/src/ofdm_rx.rs)
+_NATIVE_SETTINGS = ("pilot", 8, "noise", {"narrow": 1.0, "ultra": 1.0, "room": 1.6, "air": 2.1}, 0.1)
 
 
 def _smooth_carriers(total: np.ndarray, count: np.ndarray, half: int) -> np.ndarray:
@@ -411,6 +425,25 @@ class OfdmModem(Modem):
                             f"prefix {profile.cp / SAMPLE_RATE * 1000:.0f} ms")
         self._pilot_cache = np.zeros((0, n))
         self._scramble_cache = np.zeros(0, np.uint8)
+        self._edge = (edge_modulation, core_hz)
+
+    def _native_spec(self):
+        """What the native receiver needs to build the same modem, or None when this one is
+        not a standard profile (an experiment changed a field): then Python decodes."""
+        if type(self) is not OfdmModem:      # a subclass overrides steps (analog: capture hooks)
+            return None
+        if _receiver_settings() != _NATIVE_SETTINGS:  # an experiment switched a receiver setting
+            return None
+        p = self.profile
+        if p.name not in _NATIVE_PROFILES or p.name not in PROFILES:
+            return None
+        if p != dataclasses.replace(PROFILES[p.name], band_hz=p.band_hz):
+            return None
+        edge, core = self._edge
+        if edge is not None and (core is None or core[1] != float("inf")):
+            return None
+        return (p.name, float(p.band_hz[0]), float(p.band_hz[1]), self.modulation, edge,
+                float(core[0]) if edge is not None else 0.0)
 
     # --- sizes ---
 
@@ -605,7 +638,21 @@ class OfdmModem(Modem):
         blocks of the segment (DemodResult.channel / channel_looks, summed by the
         pipeline). A short block sees each carrier's pilot only 1-2 times (room-
         16qam: 7 symbols, pilot every 4th); the prior adds the looks of the whole
-        segment, weighted by their number, so the estimate is less noisy."""
+        segment, weighted by their number, so the estimate is less noisy.
+
+        In the native core (Rust, the same steps) when it is there and this is a standard
+        profile; demodulate_block_python is the reference."""
+        spec = self._native_spec() if native.available() else None
+        if spec is not None:
+            return DemodResult(*native.ofdm_demodulate(
+                spec, samples, start, n_bytes, freq_offset_hz, clock_ratio, channel_prior,
+                len(self.carriers), self.n_symbols(n_bytes) * self.profile.symbol))
+        return self.demodulate_block_python(samples, start, n_bytes, freq_offset_hz,
+                                            clock_ratio, channel_prior)
+
+    def demodulate_block_python(self, samples, start, n_bytes, freq_offset_hz=0.0,
+                                clock_ratio=None, channel_prior=None) -> DemodResult:
+        """The reference receiver (numpy): what demodulate_block does without the core."""
         p = self.profile
         n_sym = self.n_symbols(n_bytes)
         seg = samples[start : start + n_sym * p.symbol]

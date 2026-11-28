@@ -264,6 +264,16 @@ transmitter with PAPR reduction: all 8 `ofdm_*` vectors match; every OFDM modem 
 custom bands within 1e-9 of Python, test_core.py) and `ofdm_rx` (demodulate_block, step by
 step as the reference; clean loopback of every modulation decodes).
 
+Later that day: `ofdm_rx` wired in (`phonon_ofdm_demodulate`, ABI 4): OfdmModem.
+demodulate_block runs natively for a standard profile with the default receiver settings
+(else Python: subclasses such as the analog modem, profiles registered at run time,
+experiments switching NOISE_WEIGHTING ...). Outputs within 1e-14 of numpy; the 50 cm
+recording's table identical; 524 tests pass. 4096QAM at 50 cm: 0.39 s per s of audio
+(8.1 in the morning). `signals` (4-FSK TX / RX, preamble, Doppler pilot, ultra shift-up),
+`header` (fields, encode / decode with the receiver limits, the three kinds' TX) and
+`tables.rs` (filter taps generated from Python by `core/make_tables.py`, a test keeps it
+current): 24 of the 28 vectors match (left: analog x3, wrapped_file).
+
 **Stage 3 and on:** porting order 3-9 (section 8): modems TX, modems RX, sync + header,
 batch and streaming receiver, doppler + ultra, analog; then Android without Chaquopy for
 the protocol. The pytest backend switch (section 9) runs the whole suite against the

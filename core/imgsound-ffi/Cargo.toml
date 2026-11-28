@@ -11,3 +11,4 @@ crate-type = ["cdylib"]
 
 [dependencies]
 imgsound-core = { path = "../imgsound-core" }
+rustfft = "6"     # only for its Complex64 type

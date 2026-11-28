@@ -13,15 +13,23 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
+use std::collections::HashMap;
+use std::ffi::{c_char, CStr};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use imgsound_core::ofdm::{self, OfdmModem};
+use imgsound_core::ofdm_rx::DemodError;
 use imgsound_core::{demap, ldpc, resample};
+use rustfft::num_complex::Complex64;
 
 /// Version of THIS interface: native.py refuses a library with another one.
-pub const ABI_VERSION: u32 = 3;
+pub const ABI_VERSION: u32 = 4;
 
 pub const OK: i32 = 0;
 pub const ERR_NULL: i32 = -1;
 pub const ERR_ARG: i32 = -2;
 pub const ERR_PANIC: i32 = -3;
+pub const ERR_SHORT: i32 = -4;   // the audio ends before the block does
 
 #[no_mangle]
 pub extern "C" fn phonon_abi_version() -> u32 {
@@ -171,5 +179,113 @@ pub unsafe extern "C" fn phonon_nearest_level(v: *const f64, n: usize, levels: *
         }
         *o = best as u32;
     }
+    OK
+}
+
+type ModemKey = (String, u64, u64, String, String, u64);
+
+/// OFDM modems built so far (building one plans its FFTs), shared by all calls.
+fn modem_cache() -> &'static Mutex<HashMap<ModemKey, Arc<OfdmModem>>> {
+    static CACHE: OnceLock<Mutex<HashMap<ModemKey, Arc<OfdmModem>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+unsafe fn cstr(p: *const c_char) -> Option<String> {
+    if p.is_null() {
+        return None;
+    }
+    CStr::from_ptr(p).to_str().ok().map(|s| s.to_string())
+}
+
+/// The modem for a profile name on a band, a modulation, optionally an edge modulation
+/// for carriers below edge_hz (the uneven modems). None if a name is unknown.
+fn get_ofdm(profile: &str, lo: f64, hi: f64, modulation: &str, edge: Option<&str>,
+            edge_hz: f64) -> Option<Arc<OfdmModem>> {
+    let key = (profile.to_string(), lo.to_bits(), hi.to_bits(), modulation.to_string(),
+               edge.unwrap_or("").to_string(), edge_hz.to_bits());
+    let mut cache = modem_cache().lock().ok()?;
+    if let Some(m) = cache.get(&key) {
+        return Some(m.clone());
+    }
+    let prof = ofdm::profile(profile)?.with_band(lo, hi);
+    let edge = match edge {
+        Some(e) => Some((ofdm::modulation(e)?, edge_hz)),
+        None => None,
+    };
+    // PAPR does not matter to the receiver
+    let m = Arc::new(OfdmModem::new(prof, ofdm::modulation(modulation)?, None, edge));
+    cache.insert(key, m.clone());
+    Some(m)
+}
+
+/// Carriers of a modem (for the caller to size its output arrays; -2 = unknown modem).
+///
+/// # Safety
+/// C strings (NUL-terminated) or null for `edge`.
+#[no_mangle]
+pub unsafe extern "C" fn phonon_ofdm_carriers(profile: *const c_char, lo: f64, hi: f64,
+                                              modulation: *const c_char, edge: *const c_char,
+                                              edge_hz: f64) -> i64 {
+    let (Some(p), Some(m)) = (cstr(profile), cstr(modulation)) else { return ERR_NULL as i64 };
+    match get_ofdm(&p, lo, hi, &m, cstr(edge).as_deref(), edge_hz) {
+        Some(o) => o.carriers.len() as i64,
+        None => ERR_ARG as i64,
+    }
+}
+
+/// OFDM demodulation of one block (OfdmModem.demodulate_block). The modem as for
+/// phonon_ofdm_carriers; `clock_ratio` NaN = None; `prior_*` null = no channel prior
+/// (else nc values each). Outputs: data / quality (n_bytes), llr (8 n_bytes), channel
+/// re / im and looks (nc each), scalars = [timing_offset, residual_hz, snr_db (NaN = None)].
+///
+/// # Safety
+/// Pointers to arrays of the sizes above.
+#[no_mangle]
+pub unsafe extern "C" fn phonon_ofdm_demodulate(
+    profile: *const c_char, lo: f64, hi: f64, modulation: *const c_char, edge: *const c_char,
+    edge_hz: f64, samples: *const f64, n_samples: usize, start: usize, n_bytes: usize,
+    freq_offset_hz: f64, clock_ratio: f64, prior_re: *const f64, prior_im: *const f64,
+    prior_looks: *const f64, out_data: *mut u8, out_quality: *mut f64, out_llr: *mut f64,
+    out_ch_re: *mut f64, out_ch_im: *mut f64, out_looks: *mut f64, out_scalars: *mut f64) -> i32 {
+    let (Some(p), Some(m)) = (cstr(profile), cstr(modulation)) else { return ERR_NULL };
+    if samples.is_null() || out_data.is_null() || out_quality.is_null() || out_llr.is_null()
+        || out_ch_re.is_null() || out_ch_im.is_null() || out_looks.is_null() || out_scalars.is_null() {
+        return ERR_NULL;
+    }
+    let Some(modem) = get_ofdm(&p, lo, hi, &m, cstr(edge).as_deref(), edge_hz) else { return ERR_ARG };
+    let nc = modem.carriers.len();
+    let samples = std::slice::from_raw_parts(samples, n_samples);
+    let prior: Option<(Vec<Complex64>, Vec<f64>)> =
+        if prior_re.is_null() || prior_im.is_null() || prior_looks.is_null() {
+            None
+        } else {
+            let re = std::slice::from_raw_parts(prior_re, nc);
+            let im = std::slice::from_raw_parts(prior_im, nc);
+            Some((re.iter().zip(im).map(|(&a, &b)| Complex64::new(a, b)).collect(),
+                  std::slice::from_raw_parts(prior_looks, nc).to_vec()))
+        };
+    let ratio = if clock_ratio.is_nan() { None } else { Some(clock_ratio) };
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        modem.demodulate_block(samples, start, n_bytes, freq_offset_hz, ratio,
+                               prior.as_ref().map(|(h, l)| (h.as_slice(), l.as_slice())))
+    }));
+    let r = match result {
+        Err(_) => return ERR_PANIC,
+        Ok(Err(DemodError::TooShort)) => return ERR_SHORT,
+        Ok(Ok(r)) => r,
+    };
+    std::slice::from_raw_parts_mut(out_data, n_bytes).copy_from_slice(&r.data);
+    std::slice::from_raw_parts_mut(out_quality, n_bytes).copy_from_slice(&r.quality);
+    std::slice::from_raw_parts_mut(out_llr, 8 * n_bytes).copy_from_slice(&r.llr);
+    let (cr, ci) = (std::slice::from_raw_parts_mut(out_ch_re, nc), std::slice::from_raw_parts_mut(out_ch_im, nc));
+    for (j, c) in r.channel.iter().enumerate() {
+        cr[j] = c.re;
+        ci[j] = c.im;
+    }
+    std::slice::from_raw_parts_mut(out_looks, nc).copy_from_slice(&r.channel_looks);
+    let sc = std::slice::from_raw_parts_mut(out_scalars, 3);
+    sc[0] = r.timing_offset;
+    sc[1] = r.residual_hz;
+    sc[2] = r.snr_db.unwrap_or(f64::NAN);
     OK
 }

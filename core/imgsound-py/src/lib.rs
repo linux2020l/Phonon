@@ -164,6 +164,29 @@ fn ofdm_samples_for_bytes(name: &str, n_bytes: usize) -> PyResult<usize> {
     Ok(m.samples_for_bytes(n_bytes))
 }
 
+fn fsk_params(header: bool) -> ic::signals::FskParams {
+    if header { ic::signals::FskParams::header() } else { ic::signals::FskParams::data() }
+}
+
+#[pyfunction]
+fn fsk_modulate(data: &[u8], header: bool) -> Vec<f64> {
+    ic::signals::fsk_modulate(data, &fsk_params(header))
+}
+
+/// (data, quality, timing offset, llr) or None (audio too short), as FskModem.demodulate_block.
+#[pyfunction]
+fn fsk_demodulate_block<'py>(py: Python<'py>, samples: Vec<f64>, start: usize, n_bytes: usize,
+                             header: bool, freq_offset_hz: f64)
+                             -> Option<(Bound<'py, PyBytes>, Vec<f64>, f64, Vec<f64>)> {
+    ic::signals::fsk_demodulate_block(&samples, start, n_bytes, &fsk_params(header), freq_offset_hz)
+        .map(|(d, q, t, l)| (PyBytes::new(py, &d), q, t, l))
+}
+
+#[pyfunction]
+fn preamble(fast_header: bool) -> Vec<f64> {
+    ic::signals::preamble(fast_header)
+}
+
 #[pymodule]
 fn imgsound_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fmix32, m)?)?;
@@ -183,5 +206,8 @@ fn imgsound_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(rs_decode, m)?)?;
     m.add_function(wrap_pyfunction!(ofdm_modulate_block, m)?)?;
     m.add_function(wrap_pyfunction!(ofdm_samples_for_bytes, m)?)?;
+    m.add_function(wrap_pyfunction!(fsk_modulate, m)?)?;
+    m.add_function(wrap_pyfunction!(fsk_demodulate_block, m)?)?;
+    m.add_function(wrap_pyfunction!(preamble, m)?)?;
     Ok(())
 }

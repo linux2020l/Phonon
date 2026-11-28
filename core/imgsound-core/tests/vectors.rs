@@ -2,7 +2,8 @@
 //! computed by RUNNING the Python reference: python/tests/make_vectors.py). The inputs
 //! here are the same as there; outputs are compared by length, first bytes and SHA-256.
 
-use imgsound_core::{fountain, interleave, ldpc, ofdm, packet, rs};
+use imgsound_core::header::{self, Header, Kind, Layout};
+use imgsound_core::{fountain, interleave, ldpc, ofdm, packet, rs, signals};
 use sha2::{Digest, Sha256};
 
 fn vectors() -> serde_json::Value {
@@ -92,4 +93,39 @@ fn ofdm_vectors() {
     // the uneven modem with its default PAPR (1024QAM: none)
     let lo64 = ofdm::OfdmModem::by_name("air-1024qam-lo64").unwrap();
     check_signal("ofdm_air_1024qam_lo64", &lo64.modulate_block(&m[..510]));
+}
+
+#[test]
+fn signal_vectors() {
+    let m = msg();
+    check_signal("fsk4_block", &signals::fsk_modulate(&m[..64], &signals::FskParams::data()));
+    check_signal("preamble_robust", &signals::preamble(false));
+    check_signal("preamble_fast", &signals::preamble(true));
+    check_signal("pilot_air", &signals::pilot(4800, signals::AIR_PILOT_HZ, signals::PILOT_AMPLITUDE));
+    let base: Vec<f64> = (0..4800).map(|i| {
+        let t = i as f64 / 48000.0;
+        0.3 * (2.0 * std::f64::consts::PI * 1000.0 * t).sin() + 0.2 * (2.0 * std::f64::consts::PI * 2500.0 * t).sin()
+    }).collect();
+    check_signal("ultra_shift_up", &signals::ultra_shift_up(&base));
+}
+
+/// make_vectors.py's header: Header("air-16qam", "ldpc23", 0, 24, 7, 14, 0xBEEF,
+/// Layout(2, 320, 240, 2, 3), 30, postamble=True, round=2)
+fn vector_header() -> Header {
+    Header { modem: "air-16qam".into(), fec: "ldpc23".into(), rs_parity: 0, depth: 24, n_blocks: 7,
+             first_block: 14, image_id: 0xBEEF,
+             layout: Layout { mode: 2, width: 320, height: 240, cols: 2, rows: 3 },
+             total_blocks: 30, postamble: true, round: 2 }
+}
+
+#[test]
+fn header_vectors() {
+    let h = vector_header();
+    let coded = header::encode(&h).unwrap();
+    check("header", &coded);
+    check_signal("header_fsk4", &header::modulate(&h, Kind::Robust).unwrap());
+    check("header_air_block", &header::air_block(&coded));
+    // the air header's block as air BPSK WITHOUT PAPR reduction, as the other OFDM vectors
+    let m = ofdm::OfdmModem::new(ofdm::profile("air").unwrap(), ofdm::modulation("bpsk").unwrap(), None, None);
+    check_signal("header_air", &m.modulate_block(&header::air_block(&coded)));
 }

@@ -1,0 +1,312 @@
+//! Transmitter signals besides the OFDM blocks: 4-FSK (Python `modem_fsk.modulate`), the
+//! preamble (`sync.make_preamble`), the Doppler pilot (`doppler.pilot`) and the shift up
+//! to near ultrasound (`ultra.shift_up`). Float math (sin, cumsum): equal to the
+//! reference within float tolerance, checked against the vectors of PROTOCOL 17.
+
+use std::f64::consts::PI;
+
+use crate::tables;
+
+pub const FS: f64 = 48000.0;
+
+/// 4-FSK parameters (Python FskParams).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FskParams {
+    pub baud: f64,
+    pub base_freq: f64,
+    pub spacing: f64,
+    /// Frequency hop per symbol (k mod len), Hz; empty = none.
+    pub hop: Vec<f64>,
+}
+
+impl FskParams {
+    /// fsk4: 250 baud, tones 1000-1750 Hz.
+    pub fn data() -> FskParams {
+        FskParams { baud: 250.0, base_freq: 1000.0, spacing: 250.0, hop: vec![] }
+    }
+
+    /// The robust segment header (header-fsk4): 62.5 baud with frequency hopping.
+    pub fn header() -> FskParams {
+        FskParams { baud: 62.5, base_freq: 1000.0, spacing: 250.0, hop: vec![0.0, 62.5, 125.0, 187.5] }
+    }
+
+    pub fn samples_per_symbol(&self) -> usize {
+        (FS / self.baud).round() as usize
+    }
+
+    pub fn samples_for_bytes(&self, n_bytes: usize) -> usize {
+        n_bytes * 4 * self.samples_per_symbol()
+    }
+}
+
+/// Gray mapping: 2-bit value -> tone index.
+pub const GRAY: [usize; 4] = [0, 1, 3, 2];
+
+/// Raised-cosine fade of `r` samples at both ends (no clicks).
+fn fade(x: &mut [f64], r: usize) {
+    for i in 0..r.min(x.len()) {
+        let g = 0.5 - 0.5 * (PI * i as f64 / r as f64).cos();
+        x[i] *= g;
+        let n = x.len();
+        x[n - 1 - i] *= g;
+    }
+}
+
+/// Bytes -> continuous-phase 4-FSK (peak 1.0), 1 ms fades.
+pub fn fsk_modulate(data: &[u8], p: &FskParams) -> Vec<f64> {
+    let sps = p.samples_per_symbol();
+    let mut out = Vec::with_capacity(data.len() * 4 * sps);
+    // the phase is the running sum of the frequency (numpy cumsum: sequential)
+    let mut acc = 0.0f64;
+    let mut k = 0usize;
+    for &byte in data {
+        for shift in [6, 4, 2, 0] {
+            let value = ((byte >> shift) & 3) as usize;
+            let hop = if p.hop.is_empty() { 0.0 } else { p.hop[k % p.hop.len()] };
+            let f = p.base_freq + p.spacing * GRAY[value] as f64 + hop;
+            for _ in 0..sps {
+                acc += f;
+                out.push((2.0 * PI * acc / FS).sin());
+            }
+            k += 1;
+        }
+    }
+    let ramp = (0.001 * FS) as usize;
+    fade(&mut out, ramp);
+    out
+}
+
+/// The preamble's Costas tones by slot, and the blip (PROTOCOL 4).
+pub const COSTAS_TONES: [f64; 7] = [1425.0, 1010.0, 1595.0, 775.0, 1960.0, 1745.0, 1245.0];
+pub const SLOT_SECONDS: f64 = 0.05;
+pub const BLIP_GAP_SECONDS: f64 = 0.01;
+pub const BLIP_SECONDS: f64 = 0.03;
+pub const BLIP_HZ: (f64, f64) = (800.0, 2000.0);
+
+/// The preamble (peak 1.0): Costas pattern (5 ms fades), 10 ms gap, the blip (up = the
+/// robust header follows, down = the fast / air one).
+pub fn preamble(fast_header: bool) -> Vec<f64> {
+    let n = (SLOT_SECONDS * FS).round() as usize;
+    let mut costas = Vec::with_capacity(7 * n);
+    let mut acc = 0.0f64;
+    for &f in &COSTAS_TONES {
+        for _ in 0..n {
+            acc += f;
+            costas.push((2.0 * PI * acc / FS).sin());
+        }
+    }
+    fade(&mut costas, (0.005 * FS) as usize);
+    let nb = (BLIP_SECONDS * FS).round() as usize;
+    let (f0, f1) = if fast_header { (BLIP_HZ.1, BLIP_HZ.0) } else { BLIP_HZ };
+    let rate = (f1 - f0) / BLIP_SECONDS;
+    let mut blip: Vec<f64> = (0..nb)
+        .map(|i| {
+            let t = i as f64 / FS;
+            (2.0 * PI * (f0 * t + 0.5 * rate * t * t)).sin()
+        })
+        .collect();
+    fade(&mut blip, (0.002 * FS) as usize);
+    let gap = (BLIP_GAP_SECONDS * FS).round() as usize;
+    let mut out = costas;
+    out.extend(std::iter::repeat(0.0).take(gap));
+    out.extend(blip);
+    out
+}
+
+pub const AIR_PILOT_HZ: f64 = 7000.0;
+pub const PILOT_AMPLITUDE: f64 = 0.12;
+
+/// The Doppler pilot tone for n samples, 20 ms fades.
+pub fn pilot(n: usize, hz: f64, amplitude: f64) -> Vec<f64> {
+    let mut p: Vec<f64> = (0..n).map(|i| amplitude * (2.0 * PI * hz * i as f64 / FS).cos()).collect();
+    let r = (n / 2).min((0.02 * FS) as usize);
+    for i in 0..r {
+        let g = 0.5 - 0.5 * (PI * i as f64 / r.max(1) as f64).cos();
+        p[i] *= g;
+        p[n - r + (r - 1 - i)] *= g;
+    }
+    p
+}
+
+pub const ULTRA_SHIFT_HZ: f64 = 17000.0;
+pub const ULTRA_PILOT_HZ: f64 = ULTRA_SHIFT_HZ + 200.0;
+
+/// Near ultrasound TX: baseband (400-3400 Hz) -> 17.4-20.4 kHz plus the ultra pilot,
+/// same length and timing: x * 2 cos(2 pi 17 kHz n / fs), the mirror removed by a
+/// linear-phase high-pass whose delay is taken out.
+pub fn ultra_shift_up(x: &[f64]) -> Vec<f64> {
+    // 17 kHz / 48 kHz = 17 / 48: the mixer repeats every 48 samples exactly
+    let mix: Vec<f64> = (0..48).map(|i| 2.0 * (2.0 * PI * ULTRA_SHIFT_HZ * i as f64 / FS).cos()).collect();
+    let y: Vec<f64> = x.iter().enumerate().map(|(i, &v)| v * mix[i % 48]).collect();
+    let h = &tables::ULTRA_HP;
+    let d = (h.len() - 1) / 2;
+    let n = x.len() as i64;
+    let p = pilot(x.len(), ULTRA_PILOT_HZ, PILOT_AMPLITUDE);
+    // full convolution's samples d .. d + n (direct form; 261 taps)
+    (0..n)
+        .map(|o| {
+            let c = o + d as i64; // index into the full convolution
+            let lo = (c - (h.len() as i64 - 1)).max(0);
+            let hi = c.min(n - 1);
+            let mut acc = 0.0;
+            for i in lo..=hi {
+                acc += y[i as usize] * h[(c - i) as usize];
+            }
+            acc + p[o as usize]
+        })
+        .collect()
+}
+
+// --- 4-FSK receiver (Python modem_fsk: _tone_magnitudes, demodulate_with_quality,
+// soft_bits, FskModem.demodulate_block) -------------------------------------------------
+
+/// Tone index -> 2-bit value (inverse of GRAY).
+pub const GRAY_INV: [usize; 4] = [0, 1, 3, 2];
+
+/// |correlation| of every symbol with each of the 4 tones (n_bytes * 4 symbols), the
+/// first symbol at `samples[0]`, hops from symbol index `first_symbol`. None = too short.
+pub fn tone_magnitudes(samples: &[f64], n_bytes: usize, p: &FskParams, freq_offset_hz: f64,
+                       first_symbol: usize) -> Option<Vec<[f64; 4]>> {
+    let n_sym = n_bytes * 4;
+    let sps = p.samples_per_symbol();
+    if samples.len() < n_sym * sps {
+        return None;
+    }
+    let mut out = Vec::with_capacity(n_sym);
+    // reference tones per hop position (cos, -sin), as exp(-j 2 pi f n / fs)
+    let hops: Vec<f64> = if p.hop.is_empty() { vec![0.0] } else { p.hop.clone() };
+    let refs: Vec<Vec<[(f64, f64); 4]>> = hops.iter().map(|&h| {
+        (0..sps).map(|n| {
+            let mut r = [(0.0, 0.0); 4];
+            for (t, rr) in r.iter_mut().enumerate() {
+                let f = p.base_freq + p.spacing * t as f64 + h + freq_offset_hz;
+                let ph = -2.0 * PI * f * n as f64 / FS;
+                *rr = (ph.cos(), ph.sin());
+            }
+            r
+        }).collect()
+    }).collect();
+    for k in 0..n_sym {
+        let hi = if p.hop.is_empty() { 0 } else { (first_symbol + k) % p.hop.len() };
+        let blk = &samples[k * sps..(k + 1) * sps];
+        let mut acc = [(0.0f64, 0.0f64); 4];
+        for (n, &x) in blk.iter().enumerate() {
+            for t in 0..4 {
+                acc[t].0 += x * refs[hi][n][t].0;
+                acc[t].1 += x * refs[hi][n][t].1;
+            }
+        }
+        out.push([0, 1, 2, 3].map(|t| (acc[t].0 * acc[t].0 + acc[t].1 * acc[t].1).sqrt()));
+    }
+    Some(out)
+}
+
+fn argmax4(m: &[f64; 4]) -> usize {
+    let mut b = 0;
+    for t in 1..4 {
+        if m[t] > m[b] {
+            b = t;
+        }
+    }
+    b
+}
+
+/// (bytes, quality per byte, soft bits) from tone magnitudes.
+pub fn fsk_decide(mags: &[[f64; 4]]) -> (Vec<u8>, Vec<f64>, Vec<f64>) {
+    let n_bytes = mags.len() / 4;
+    let tones: Vec<usize> = mags.iter().map(argmax4).collect();
+    let strongest: Vec<f64> = mags.iter().zip(&tones).map(|(m, &t)| m[t]).collect();
+    let med = crate::ofdm_rx::median(&strongest).max(1e-12);
+    let mut data = vec![0u8; n_bytes];
+    let mut quality = vec![f64::INFINITY; n_bytes];
+    for (k, &t) in tones.iter().enumerate() {
+        data[k / 4] |= (GRAY_INV[t] as u8) << (6 - 2 * (k % 4));
+        quality[k / 4] = quality[k / 4].min(strongest[k] / med);
+    }
+    // soft bits: per bit (high, low), max energy among tones with bit 0 minus with bit 1
+    let mut llr = Vec::with_capacity(mags.len() * 2);
+    for m in mags {
+        for shift in [1, 0] {
+            let (mut z, mut o) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+            for t in 0..4 {
+                let e = m[t] * m[t];
+                if (GRAY_INV[t] >> shift) & 1 == 0 { z = z.max(e) } else { o = o.max(e) }
+            }
+            llr.push(z - o);
+        }
+    }
+    (data, quality, llr)
+}
+
+pub const SEGMENT_BYTES: usize = 64;
+const TRACK_GAIN: f64 = 0.5;
+
+/// The 4-FSK block receiver (FskModem.demodulate_block): segments of 64 bytes, the first
+/// searched +-48 samples (step 4), the next +-8 (step 2) around the previous, half-way.
+/// Returns (data, quality, timing offset, llr) or None if the audio ends too early.
+pub fn fsk_demodulate_block(samples: &[f64], start: usize, n_bytes: usize, p: &FskParams,
+                            freq_offset_hz: f64) -> Option<(Vec<u8>, Vec<f64>, f64, Vec<f64>)> {
+    let need = |n: usize| p.samples_for_bytes(n);
+    let best = |seg_start: usize, n: usize, around: i64, search: &[i64], k0: usize| -> Option<i64> {
+        let mut best_off = None;
+        let mut best_score = -1.0;
+        for &o in search {
+            let off = around + o;
+            let s = seg_start as i64 + off;
+            if s < 0 || s as usize + need(n) > samples.len() {
+                continue;
+            }
+            let mags = tone_magnitudes(&samples[s as usize..], n, p, freq_offset_hz, k0)?;
+            let score: f64 = mags.iter().map(|m| m[argmax4(m)]).sum();
+            if score > best_score {
+                best_off = Some(off);
+                best_score = score;
+            }
+        }
+        best_off
+    };
+    let first_search: Vec<i64> = (-48..=48).step_by(4).collect();
+    let track_search: Vec<i64> = (-8..=8).step_by(2).collect();
+    let (mut data, mut quality, mut llr) = (Vec::new(), Vec::new(), Vec::new());
+    let mut off: Option<i64> = None;
+    let mut first = 0;
+    while first < n_bytes {
+        let n = SEGMENT_BYTES.min(n_bytes - first);
+        let seg_start = start + need(first);
+        let k0 = first * 4;
+        off = Some(match off {
+            None => best(seg_start, n, 0, &first_search, k0)?,
+            Some(o) => {
+                let b = best(seg_start, n, o, &track_search, k0)?;
+                o + (TRACK_GAIN * (b - o) as f64).round_ties_even() as i64
+            }
+        });
+        let s = (seg_start as i64 + off.unwrap()) as usize;
+        let mags = tone_magnitudes(&samples[s..], n, p, freq_offset_hz, k0)?;
+        let (d, q, l) = fsk_decide(&mags);
+        data.extend(d);
+        quality.extend(q);
+        llr.extend(l);
+        first += SEGMENT_BYTES;
+    }
+    Some((data, quality, off.unwrap_or(0) as f64, llr))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fsk_loopback_with_delay() {
+        for p in [FskParams::data(), FskParams::header()] {
+            let data: Vec<u8> = (0..150u32).map(|i| (i * 13 + 5) as u8).collect();
+            let mut x = vec![0.0; 37];
+            x.extend(fsk_modulate(&data, &p));
+            x.extend(vec![0.0; 500]);
+            let (d, q, _, llr) = fsk_demodulate_block(&x, 0, data.len(), &p, 0.0).unwrap();
+            assert_eq!(d, data);
+            assert!(q.iter().all(|&v| v > 0.5));
+            assert_eq!(llr.len(), data.len() * 8);
+        }
+    }
+}

@@ -1,0 +1,301 @@
+//! Segment header (Python: `header.py`, PROTOCOL 5): 24 bytes, CRC-16, shortened
+//! RS(40, 24), sent in one of three kinds (robust 4-FSK with hopping, fast narrow BPSK,
+//! air: air BPSK with 29 copies). This file: the fields, encode / decode with the receiver
+//! limits, the modem and FEC id tables, custom bands, and the TRANSMITTER of the kinds.
+
+use crate::crc::crc16_ccitt;
+use crate::ofdm::OfdmModem;
+use crate::rs;
+use crate::signals::{fsk_modulate, FskParams};
+
+pub const VERSION: u8 = 8;
+pub const HEADER_PARITY: usize = 16;
+pub const PAYLOAD_SIZE: usize = 24;
+pub const CODED_SIZE: usize = PAYLOAD_SIZE + HEADER_PARITY; // 40 bytes on air
+pub const MAX_SIDE: u32 = 8192;
+pub const MAX_PIXELS: u64 = 1 << 25;
+
+/// Modem ids (on air: append only; None = retired, PROTOCOL 5.1 / 16).
+pub const MODEM_IDS: [Option<&str>; 30] = [
+    Some("fsk4"),
+    Some("narrow-bpsk"), Some("narrow-qpsk"), Some("narrow-16qam"),
+    None, None, None, // acoustic-* (retired)
+    None, None, None, // wide-* (retired)
+    Some("room-bpsk"), Some("room-qpsk"), Some("room-16qam"),
+    Some("air-bpsk"), Some("air-qpsk"), Some("air-16qam"),
+    None, Some("air-64qam"),
+    None, None, // narrow-analog, air-analog (retired)
+    Some("air-256qam"), Some("air-1024qam"),
+    Some("air-4096qam"),
+    Some("ultra-bpsk"), Some("ultra-qpsk"), Some("ultra-16qam"),
+    Some("ultra-64qam"), Some("ultra-256qam"),
+    Some("air-scan-analog"),
+    Some("air-1024qam-lo64"),
+];
+pub const FEC_IDS: [&str; 4] = ["rs", "ldpc", "ldpc23", "ldpc12"];
+
+pub const BAND_STEP_HZ: u32 = 100;
+pub const MIN_BAND_WIDTH_HZ: u32 = 500;
+pub const MAX_BAND_HZ: u32 = 20000;
+pub const SYNC_BAND_HZ: (u32, u32) = (1000, 2000);
+
+/// How the objects form the picture (Python image_codec.Layout).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Layout {
+    pub mode: u8,
+    pub width: u16,
+    pub height: u16,
+    pub cols: u8,
+    pub rows: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Header {
+    /// with a custom band: "narrow-qpsk@1000-2000"
+    pub modem: String,
+    pub fec: String,
+    pub rs_parity: u8,
+    pub depth: u8,
+    pub n_blocks: u8,
+    pub first_block: u16,
+    pub image_id: u16,
+    pub layout: Layout,
+    pub total_blocks: u16,
+    pub postamble: bool,
+    pub round: u8,
+}
+
+/// "narrow-qpsk@1000-2000" -> ("narrow-qpsk", Some((1000, 2000))).
+pub fn split_band(name: &str) -> Result<(&str, Option<(u32, u32)>), String> {
+    match name.split_once('@') {
+        None => Ok((name, None)),
+        Some((base, band)) => {
+            let (lo, hi) = band.split_once('-').ok_or_else(|| format!("bad band in {name:?}"))?;
+            let p = |s: &str| s.parse::<u32>().map_err(|_| format!("bad band in {name:?}"));
+            Ok((base, Some((p(lo)?, p(hi)?))))
+        }
+    }
+}
+
+/// Why a custom band cannot be used ("" = it can).
+pub fn band_problem(lo: u32, hi: u32) -> String {
+    if lo % BAND_STEP_HZ != 0 || hi % BAND_STEP_HZ != 0 {
+        return format!("band edges must be multiples of {BAND_STEP_HZ} Hz");
+    }
+    if !(0 < lo && lo < hi && hi <= MAX_BAND_HZ) {
+        return format!("band must lie within 0-{MAX_BAND_HZ} Hz, low edge below the high one");
+    }
+    if hi - lo < MIN_BAND_WIDTH_HZ {
+        return format!("band must be at least {MIN_BAND_WIDTH_HZ} Hz wide");
+    }
+    if lo > SYNC_BAND_HZ.0 || hi < SYNC_BAND_HZ.1 {
+        return format!("band must contain {}-{} Hz (preamble and segment header)", SYNC_BAND_HZ.0, SYNC_BAND_HZ.1);
+    }
+    String::new()
+}
+
+/// Only the digital OFDM modems of narrow / room / air take a custom band.
+pub fn supports_band(base: &str) -> bool {
+    let Some((p, m)) = base.split_once('-') else { return false };
+    matches!(p, "narrow" | "room" | "air") && crate::ofdm::modulation(m).is_some()
+}
+
+/// Why a layout from a header is refused ("" = fine).
+pub fn layout_problem(mode: u8, width: u32, height: u32) -> String {
+    if mode == 1 || mode == 2 {
+        if !(1..=MAX_SIDE).contains(&width) || !(1..=MAX_SIDE).contains(&height) {
+            return format!("picture size {width} x {height} outside 1..{MAX_SIDE}");
+        }
+        if width as u64 * height as u64 > MAX_PIXELS {
+            return format!("picture of {} pixels (at most {MAX_PIXELS})", width as u64 * height as u64);
+        }
+    }
+    if mode == 3 && !((1..=255).contains(&width) && height == 0) {
+        return format!("file of {width} objects");
+    }
+    String::new()
+}
+
+/// 40 coded bytes. Err if the modem or FEC name is not in the tables.
+pub fn encode(h: &Header) -> Result<Vec<u8>, String> {
+    let (base, band) = split_band(&h.modem)?;
+    let modem_id = MODEM_IDS.iter().position(|m| *m == Some(base)).ok_or(format!("unknown modem {base:?}"))?;
+    let fec_id = FEC_IDS.iter().position(|f| *f == h.fec).ok_or(format!("unknown FEC {:?}", h.fec))?;
+    let (lo, hi) = band.map_or((0, 0), |(a, b)| (a / BAND_STEP_HZ, b / BAND_STEP_HZ));
+    let l = &h.layout;
+    let mut f = Vec::with_capacity(PAYLOAD_SIZE);
+    f.extend_from_slice(&[VERSION, modem_id as u8, fec_id as u8, h.rs_parity, h.depth, h.n_blocks]);
+    f.extend_from_slice(&h.first_block.to_be_bytes());
+    f.extend_from_slice(&h.image_id.to_be_bytes());
+    f.push(l.mode);
+    f.extend_from_slice(&l.width.to_be_bytes());
+    f.extend_from_slice(&l.height.to_be_bytes());
+    f.push((l.cols << 4) | l.rows);
+    f.extend_from_slice(&[lo as u8, hi as u8]);
+    f.extend_from_slice(&h.total_blocks.to_be_bytes());
+    f.extend_from_slice(&[h.postamble as u8, h.round]);
+    let crc = crc16_ccitt(&f, 0xFFFF);
+    f.extend_from_slice(&crc.to_be_bytes());
+    Ok(rs::encode(&f, HEADER_PARITY).expect("40 bytes fit"))
+}
+
+/// What decoding found besides the header: a sound header of a NEWER version, or one
+/// with an unknown modem id ("update the program" instead of "not decoded").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Newer {
+    Version(u8),
+    ModemId(u8),
+}
+
+fn decode_with(coded: &[u8], erasures: Option<&[usize]>, newer: &mut Vec<Newer>) -> Option<Header> {
+    let (payload, _) = rs::decode(coded, HEADER_PARITY, erasures)?;
+    let (fields, crc) = payload.split_at(PAYLOAD_SIZE - 2);
+    if u16::from_be_bytes([crc[0], crc[1]]) != crc16_ccitt(fields, 0xFFFF) {
+        return None;
+    }
+    let u16_at = |i: usize| u16::from_be_bytes([fields[i], fields[i + 1]]);
+    let (version, modem_id, fec_id, rs_parity, depth, n_blocks) =
+        (fields[0], fields[1], fields[2], fields[3], fields[4], fields[5]);
+    let (first_block, image_id) = (u16_at(6), u16_at(8));
+    let (mode, width, height, grid) = (fields[10], u16_at(11), u16_at(13), fields[15]);
+    let (lo, hi, total, flags, rnd) = (fields[16], fields[17], u16_at(18), fields[20], fields[21]);
+    if version > VERSION {
+        newer.push(Newer::Version(version));
+    }
+    if version == VERSION && modem_id as usize >= MODEM_IDS.len() && (fec_id as usize) < FEC_IDS.len()
+        && depth != 0 && rs_parity <= 128 && mode <= 3 {
+        newer.push(Newer::ModemId(modem_id));
+    }
+    if version != VERSION || modem_id as usize >= MODEM_IDS.len() || fec_id as usize >= FEC_IDS.len()
+        || depth == 0 || rs_parity > 128 || mode > 3
+        || !layout_problem(mode, width as u32, height as u32).is_empty() {
+        return None;
+    }
+    if total != 0 && first_block as u32 + n_blocks as u32 > total as u32 {
+        return None;
+    }
+    let mut modem = MODEM_IDS[modem_id as usize]?.to_string();
+    if lo != 0 || hi != 0 {
+        let (a, b) = (lo as u32 * BAND_STEP_HZ, hi as u32 * BAND_STEP_HZ);
+        if !supports_band(&modem) || !band_problem(a, b).is_empty() {
+            return None;
+        }
+        modem = format!("{modem}@{a}-{b}");
+    }
+    let layout = Layout { mode, width, height, cols: (grid >> 4).max(1), rows: (grid & 0xF).max(1) };
+    Some(Header { modem, fec: FEC_IDS[fec_id as usize].to_string(), rs_parity, depth, n_blocks,
+                  first_block, image_id, layout, total_blocks: total, postamble: flags & 1 == 1,
+                  round: rnd })
+}
+
+/// RS decode, CRC and field checks. Weak bytes (quality < 0.4) are tried as erasures
+/// first, then only the HEADER_PARITY / 2 weakest, then none (Python header.decode).
+pub fn decode(coded: &[u8], quality: Option<&[f64]>, newer: &mut Vec<Newer>) -> Option<Header> {
+    let mut tries: Vec<Option<Vec<usize>>> = vec![None];
+    if let Some(q) = quality {
+        let weak: Vec<usize> = (0..q.len()).filter(|&i| q[i] < 0.4).collect();
+        let mut by_q = weak.clone();
+        by_q.sort_by(|&a, &b| q[a].total_cmp(&q[b])); // weakest first (stable)
+        let mut weakest: Vec<usize> = by_q.into_iter().take(HEADER_PARITY / 2).collect();
+        weakest.sort();
+        tries = vec![Some(weak), Some(weakest), None];
+    }
+    for e in &tries {
+        if let Some(h) = decode_with(coded, e.as_deref(), newer) {
+            return Some(h);
+        }
+    }
+    None
+}
+
+/// The header's kind on air (the preamble's blip says which follows).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// 4-FSK, 62.5 baud, frequency hopping (2.56 s)
+    Robust,
+    /// narrow-bpsk, 5 OFDM symbols (0.24 s)
+    Fast,
+    /// air-bpsk, 8 symbols, the 40 bytes 29 times (0.8 s; header v8)
+    Air,
+}
+
+pub const AIR_HEADER_SYMBOLS: usize = 8;
+
+fn air_modem() -> OfdmModem {
+    OfdmModem::by_name("air-bpsk").expect("air-bpsk")
+}
+
+/// (modem, block bytes, copies) of the air kind.
+fn air() -> (OfdmModem, usize, usize) {
+    let m = air_modem();
+    let n_bytes = AIR_HEADER_SYMBOLS * m.row_bits[0] / 8;
+    (m, n_bytes, n_bytes / CODED_SIZE)
+}
+
+/// 40 coded bytes (a header or analog's meta frame) in header kind `kind`.
+pub fn modulate_coded(coded: &[u8], kind: Kind) -> Vec<f64> {
+    match kind {
+        Kind::Robust => fsk_modulate(coded, &FskParams::header()),
+        Kind::Fast => OfdmModem::by_name("narrow-bpsk").expect("narrow-bpsk").modulate_block(coded),
+        Kind::Air => {
+            let (m, n_bytes, copies) = air();
+            let mut block: Vec<u8> = coded.repeat(copies);
+            block.resize(n_bytes, 0);
+            m.modulate_block(&block)
+        }
+    }
+}
+
+/// The 40 bytes of the air kind's block, repeated, zero-padded (for the vector).
+pub fn air_block(coded: &[u8]) -> Vec<u8> {
+    let (_, n_bytes, copies) = air();
+    let mut block = coded.repeat(copies);
+    block.resize(n_bytes, 0);
+    block
+}
+
+pub fn n_samples(kind: Kind) -> usize {
+    match kind {
+        Kind::Robust => FskParams::header().samples_for_bytes(CODED_SIZE),
+        Kind::Fast => OfdmModem::by_name("narrow-bpsk").unwrap().samples_for_bytes(CODED_SIZE),
+        Kind::Air => {
+            let (m, n_bytes, _) = air();
+            m.samples_for_bytes(n_bytes)
+        }
+    }
+}
+
+pub fn modulate(h: &Header, kind: Kind) -> Result<Vec<f64>, String> {
+    Ok(modulate_coded(&encode(h)?, kind))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Header {
+        Header { modem: "narrow-qpsk@1000-2000".into(), fec: "ldpc23".into(), rs_parity: 0, depth: 24,
+                 n_blocks: 7, first_block: 14, image_id: 0xBEEF,
+                 layout: Layout { mode: 2, width: 320, height: 240, cols: 2, rows: 3 },
+                 total_blocks: 30, postamble: true, round: 2 }
+    }
+
+    #[test]
+    fn round_trip_with_errors() {
+        let h = sample();
+        let mut c = encode(&h).unwrap();
+        assert_eq!(c.len(), CODED_SIZE);
+        for i in 0..8 {
+            c[i * 5] ^= 0x33;
+        }
+        let mut newer = vec![];
+        assert_eq!(decode(&c, None, &mut newer), Some(h));
+    }
+
+    #[test]
+    fn air_kind_sizes() {
+        // 1564 carriers, 1173 data per symbol: 8 x 1173 / 8 = 1173 bytes, 29 copies
+        let (_, n, copies) = air();
+        assert_eq!((n, copies), (1173, 29));
+    }
+}
