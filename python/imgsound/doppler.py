@@ -40,6 +40,8 @@ from math import gcd
 import numpy as np
 from scipy.signal import firwin, kaiserord, oaconvolve
 
+from . import native
+
 FS = 48000
 AIR_PILOT_HZ = 7000.0
 PILOT_AMPLITUDE = 0.12        # before pipeline.AMPLITUDE; OFDM RMS 0.3: ~-11 dB of the signal
@@ -176,7 +178,10 @@ _WIN = np.kaiser(2 * _HALF, 8.0)
 
 
 def read_sinc(x: np.ndarray, pos: np.ndarray) -> np.ndarray:
-    """x at fractional positions (windowed sinc, 32 taps; 0 outside x)."""
+    """x at fractional positions (windowed sinc, 32 taps; 0 outside x).
+    In the native core when it is there (imgsound.native)."""
+    if native.available():
+        return native.read_sinc(x, pos, _WIN)
     out = np.zeros(len(pos))
     i0 = np.floor(pos).astype(int)
     frac = pos - i0

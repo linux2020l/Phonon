@@ -1,0 +1,536 @@
+//! OFDM receiver for one block (Python: `OfdmModem.demodulate_block`), step by step in
+//! the reference's order: frequency shift, FFT per symbol, timing slope, residual
+//! frequency, common phase, per-carrier channel, noise per carrier and per symbol, SNR,
+//! equalisation, soft and hard bits, quality per byte.
+//!
+//! A receiver algorithm: "equivalent", not bit-exact (CORE.md 7). The FFTs, sin / cos /
+//! atan2 differ from numpy in the last bits; tests/test_native.py checks the outputs
+//! within a tolerance and that the decoded bytes are the same.
+
+use rustfft::num_complex::Complex64;
+use rustfft::FftPlanner;
+
+use crate::demap::{hard_demap, soft_demap, Pam};
+use crate::ofdm::{Modulation, OfdmModem, SAMPLE_RATE};
+
+/// Python NOISE_SMOOTH_CARRIERS, NOISE_FLOOR, SNR_BIAS_DB.
+const NOISE_SMOOTH_CARRIERS: usize = 8;
+const NOISE_FLOOR: f64 = 0.1;
+
+fn snr_bias_db(profile: &str) -> f64 {
+    match profile {
+        "narrow" | "ultra" => 1.0,
+        "room" => 1.6,
+        "air" => 2.1,
+        _ => 1.5,
+    }
+}
+
+/// What one block gives (Python modem.DemodResult).
+#[derive(Debug, Clone)]
+pub struct DemodResult {
+    pub data: Vec<u8>,
+    pub quality: Vec<f64>,
+    pub timing_offset: f64,
+    pub llr: Vec<f64>,
+    pub residual_hz: f64,
+    pub channel: Vec<Complex64>,
+    pub channel_looks: Vec<f64>,
+    pub snr_db: Option<f64>,
+}
+
+/// numpy's median (the mean of the two middle values for an even count).
+pub fn median(v: &[f64]) -> f64 {
+    let mut s = v.to_vec();
+    s.sort_by(|a, b| a.total_cmp(b));
+    let n = s.len();
+    if n == 0 {
+        return f64::NAN;
+    }
+    if n % 2 == 1 {
+        s[n / 2]
+    } else {
+        (s[n / 2 - 1] + s[n / 2]) / 2.0
+    }
+}
+
+fn angle(c: Complex64) -> f64 {
+    c.im.atan2(c.re)
+}
+
+fn cis(phi: f64) -> Complex64 {
+    Complex64::new(phi.cos(), phi.sin())
+}
+
+/// np.interp(x, xp, fp) for integer points: clamped to the end values outside xp.
+fn interp(x: f64, xp: &[f64], fp: &[f64]) -> f64 {
+    if x <= xp[0] {
+        return fp[0];
+    }
+    if x >= xp[xp.len() - 1] {
+        return fp[fp.len() - 1];
+    }
+    let i = xp.partition_point(|&v| v <= x) - 1;
+    fp[i] + (fp[i + 1] - fp[i]) * (x - xp[i]) / (xp[i + 1] - xp[i])
+}
+
+/// Box sum over +-t rows and +-f columns with zeros outside (scipy convolve1d, mode
+/// "constant", kernel of ones), of an (rows x cols) array.
+fn box_sum<T: Copy + Default + std::ops::Add<Output = T>>(a: &[T], rows: usize, cols: usize,
+                                                         t: usize, f: usize) -> Vec<T> {
+    let mut tmp = vec![T::default(); rows * cols];
+    for r in 0..rows {
+        let (lo, hi) = (r.saturating_sub(t), (r + t).min(rows - 1));
+        for c in 0..cols {
+            let mut acc = T::default();
+            for rr in lo..=hi {
+                acc = acc + a[rr * cols + c];
+            }
+            tmp[r * cols + c] = acc;
+        }
+    }
+    if f == 0 {
+        return tmp;
+    }
+    let mut out = vec![T::default(); rows * cols];
+    for r in 0..rows {
+        for c in 0..cols {
+            let (lo, hi) = (c.saturating_sub(f), (c + f).min(cols - 1));
+            let mut acc = T::default();
+            for cc in lo..=hi {
+                acc = acc + tmp[r * cols + cc];
+            }
+            out[r * cols + c] = acc;
+        }
+    }
+    out
+}
+
+/// Python _weighted_time_average: (average, total weight); average 0 where the weight is 0.
+fn weighted_average(x: &[Complex64], w: &[f64], rows: usize, cols: usize, f: usize,
+                    t: usize) -> (Vec<Complex64>, Vec<f64>) {
+    let wx: Vec<Complex64> = x.iter().zip(w).map(|(a, &b)| a * b).collect();
+    let num = box_sum(&wx, rows, cols, t, f);
+    let den = box_sum(w, rows, cols, t, f);
+    let avg = num.iter().zip(&den)
+        .map(|(n, &d)| if d > 0.0 { n / d.max(1e-12) } else { Complex64::new(0.0, 0.0) })
+        .collect();
+    (avg, den)
+}
+
+/// Python _smooth_carriers: per-carrier mean of total / count over +-half carriers,
+/// floored at NOISE_FLOOR x its median.
+fn smooth_carriers(total: &[f64], count: &[f64], half: usize) -> Vec<f64> {
+    let n = total.len();
+    let win = |v: &[f64], j: usize| v[j.saturating_sub(half)..(j + half + 1).min(n)].iter().sum::<f64>();
+    let num: Vec<f64> = (0..n).map(|j| win(total, j)).collect();
+    let den: Vec<f64> = (0..n).map(|j| win(count, j)).collect();
+    let mean: Vec<f64> = num.iter().zip(&den).map(|(a, &b)| a / b.max(1e-12)).collect();
+    let seen: Vec<f64> = mean.iter().zip(&den).filter(|(_, &d)| d > 0.0).map(|(&m, _)| m).collect();
+    let med = if seen.is_empty() { 1.0 } else { median(&seen) };
+    mean.iter().zip(&den)
+        .map(|(&m, &d)| (if d > 0.0 { m } else { med }).max(NOISE_FLOOR * med.max(1e-30)))
+        .collect()
+}
+
+/// The receiver's errors (Python raises ValueError).
+#[derive(Debug, Clone, PartialEq)]
+pub enum DemodError {
+    TooShort,
+}
+
+impl OfdmModem {
+    /// Demodulate one block of `n_bytes` starting at `start` (Python demodulate_block).
+    pub fn demodulate_block(&self, samples: &[f64], start: usize, n_bytes: usize,
+                            freq_offset_hz: f64, clock_ratio: Option<f64>,
+                            channel_prior: Option<(&[Complex64], &[f64])>)
+                            -> Result<DemodResult, DemodError> {
+        let p = &self.profile;
+        let n = p.fft_size;
+        let nc = self.carriers.len();
+        let ps = p.pilot_spacing;
+        let sym = p.symbol();
+        let n_sym = self.n_symbols(n_bytes);
+        let len = n_sym * sym;
+        if start + len > samples.len() {
+            return Err(DemodError::TooShort);
+        }
+        let mut planner = FftPlanner::<f64>::new();
+        let mut seg: Vec<f64> = samples[start..start + len].to_vec();
+
+        // Frequency offset: analytic signal (scipy hilbert) shifted, real part.
+        if freq_offset_hz != 0.0 {
+            let fwd = planner.plan_fft_forward(len);
+            let inv = planner.plan_fft_inverse(len);
+            let mut a: Vec<Complex64> = seg.iter().map(|&v| Complex64::new(v, 0.0)).collect();
+            fwd.process(&mut a);
+            for (i, c) in a.iter_mut().enumerate() {
+                let h = if i == 0 || (len % 2 == 0 && i == len / 2) {
+                    1.0
+                } else if i < len.div_ceil(2) {
+                    2.0
+                } else {
+                    0.0
+                };
+                *c *= h / len as f64;
+            }
+            inv.process(&mut a);
+            for (i, (v, c)) in seg.iter_mut().zip(&a).enumerate() {
+                let t = i as f64 / SAMPLE_RATE;
+                *v = (c * cis(-2.0 * std::f64::consts::PI * freq_offset_hz * t)).re;
+            }
+        }
+
+        // FFT windows start `backoff` samples before the end of each prefix; undo the known
+        // phase slope that this early start gives.
+        let b = p.backoff;
+        let fft = planner.plan_fft_forward(n);
+        let mut y = vec![Complex64::new(0.0, 0.0); n_sym * nc];
+        let mut buf = vec![Complex64::new(0.0, 0.0); n];
+        let unrot: Vec<Complex64> = self.carriers.iter()
+            .map(|&k| cis(2.0 * std::f64::consts::PI * k as f64 * b as f64 / n as f64)).collect();
+        for s in 0..n_sym {
+            let o = s * sym + p.cp - b;
+            for (c, &v) in buf.iter_mut().zip(&seg[o..o + n]) {
+                *c = Complex64::new(v, 0.0);
+            }
+            fft.process(&mut buf);
+            for (j, &k) in self.carriers.iter().enumerate() {
+                y[s * nc + j] = buf[k] * unrot[j];
+            }
+        }
+
+        let is_pilot = |s: usize, j: usize| (j + s) % ps == 0;
+        let mut obs = vec![Complex64::new(0.0, 0.0); n_sym * nc];
+        for s in 0..n_sym {
+            for j in 0..nc {
+                if is_pilot(s, j) {
+                    obs[s * nc + j] = y[s * nc + j] / Self::pilot_value(s, j);
+                }
+            }
+        }
+        // Pilots of each symbol, in carrier order (hp), and their carrier bins (row 0: kp0).
+        let hp: Vec<Vec<Complex64>> = (0..n_sym)
+            .map(|s| (0..nc).filter(|&j| is_pilot(s, j)).map(|j| obs[s * nc + j]).collect())
+            .collect();
+        let kp0: Vec<usize> = (0..nc).filter(|&j| is_pilot(0, j)).map(|j| self.carriers[j]).collect();
+
+        // Symbols inside a dropout must not be averaged into their neighbours.
+        let level: Vec<f64> = hp.iter()
+            .map(|r| (r.iter().map(|c| c.norm_sqr()).sum::<f64>() / r.len() as f64).sqrt())
+            .collect();
+        let med_level = median(&level).max(1e-12);
+        let rel_level: Vec<f64> = level.iter().map(|l| l / med_level).collect();
+        let good: Vec<bool> = rel_level.iter().map(|&r| r > 0.4).collect();
+        let any_good = good.iter().any(|&g| g);
+
+        // 1) Timing: phase slope between neighbouring pilots exactly ps carriers apart.
+        let near: Vec<bool> = kp0.windows(2).map(|w| w[1] - w[0] == ps).collect();
+        let pairs: Vec<Complex64> = hp.iter()
+            .map(|r| (0..near.len()).filter(|&i| near[i]).map(|i| r[i + 1] * r[i].conj()).sum())
+            .collect();
+        let s_idx: Vec<f64> = (0..n_sym).map(|s| s as f64 - (n_sym as f64 - 1.0) / 2.0).collect();
+        let rate = match clock_ratio {
+            Some(r) => -2.0 * std::f64::consts::PI * ps as f64 * (r - 1.0) * sym as f64 / n as f64,
+            None => 0.0,
+        };
+        let centred: Vec<Complex64> = pairs.iter().zip(&s_idx).map(|(c, &si)| c * cis(-rate * si)).collect();
+        let base: Complex64 = if any_good {
+            centred.iter().zip(&good).map(|(c, &g)| if g { *c } else { Complex64::new(0.0, 0.0) }).sum()
+        } else {
+            centred.iter().sum()
+        };
+        let local: Vec<Complex64> = if p.timing_per_symbol {
+            let gw: Vec<f64> = good.iter().map(|&g| g as u8 as f64).collect();
+            let (smooth, _) = weighted_average(&centred, &gw, n_sym, 1, 0, p.time_smooth);
+            smooth.iter().zip(&centred).map(|(s, c)| if s.norm() > 0.0 { *s } else { *c }).collect()
+        } else {
+            vec![base; n_sym]
+        };
+        let slope: Vec<f64> = local.iter().zip(&s_idx).map(|(l, &si)| (angle(*l) + rate * si) / ps as f64).collect();
+        let block_slope = angle(base) / ps as f64;
+        let timing_offset = -block_slope * n as f64 / (2.0 * std::f64::consts::PI);
+        let derot = |s: usize, j: usize| cis(-slope[s] * self.carriers[j] as f64);
+
+        // Residual frequency: the phase turn between the same pilots ps symbols apart.
+        let mut flat = vec![Complex64::new(0.0, 0.0); n_sym * nc];
+        for s in 0..n_sym {
+            for j in 0..nc {
+                flat[s * nc + j] = obs[s * nc + j] * derot(s, j);
+            }
+        }
+        let mut cturn = Complex64::new(0.0, 0.0);
+        for s in 0..n_sym.saturating_sub(ps) {
+            if good[s] && good[s + ps] {
+                for j in (0..nc).filter(|&j| is_pilot(s, j)) {
+                    cturn += flat[(s + ps) * nc + j] * flat[s * nc + j].conj();
+                }
+            }
+        }
+        let cpe_rate = if cturn.norm() > 0.0 { angle(cturn) / ps as f64 } else { 0.0 };
+        let spin: Vec<Complex64> = s_idx.iter().map(|&si| cis(-cpe_rate * si)).collect();
+        let obs_flat: Vec<Complex64> = (0..n_sym * nc).map(|i| flat[i] * spin[i / nc]).collect();
+
+        // 2) Common phase per symbol, against each carrier's block average.
+        let w: Vec<f64> = (0..n_sym * nc)
+            .map(|i| (is_pilot(i / nc, i % nc) && good[i / nc]) as u8 as f64).collect();
+        let looks: Vec<f64> = (0..nc).map(|j| (0..n_sym).map(|s| w[s * nc + j]).sum()).collect();
+        let mut refc: Vec<Complex64> = (0..nc)
+            .map(|j| (0..n_sym).map(|s| obs_flat[s * nc + j] * w[s * nc + j]).sum::<Complex64>()
+                / looks[j].max(1e-12))
+            .collect();
+        let n_seen = looks.iter().filter(|&&l| l > 0.0).count();
+        if n_seen > 0 && n_seen < nc {
+            // carriers without a single pilot look: interpolated from those with one
+            let seen: Vec<usize> = (0..nc).filter(|&j| looks[j] > 0.0).collect();
+            let xp: Vec<f64> = seen.iter().map(|&j| j as f64).collect();
+            let fr: Vec<f64> = seen.iter().map(|&j| refc[j].re).collect();
+            let fi: Vec<f64> = seen.iter().map(|&j| refc[j].im).collect();
+            refc = (0..nc).map(|j| Complex64::new(interp(j as f64, &xp, &fr), interp(j as f64, &xp, &fi))).collect();
+        }
+        let block_channel: Vec<Complex64> = (0..nc)
+            .map(|j| if looks[j] > 0.0 { refc[j] } else { Complex64::new(0.0, 0.0) }).collect();
+        let mut prior: Option<(Vec<Complex64>, &[f64])> = None;
+        if let Some((ph, pl)) = channel_prior {
+            let turn: Complex64 = (0..nc).map(|j| ph[j].conj() * block_channel[j] * looks[j]).sum();
+            let rot = cis(angle(turn));
+            let ph: Vec<Complex64> = ph.iter().map(|c| c * rot).collect();
+            refc = (0..nc).map(|j| (refc[j] * looks[j] + ph[j] * pl[j]) / (looks[j] + pl[j]).max(1e-12)).collect();
+            prior = Some((ph, pl));
+        }
+        let cpe: Vec<f64> = (0..n_sym)
+            .map(|s| angle((0..nc).filter(|&j| is_pilot(s, j))
+                .map(|j| obs_flat[s * nc + j] * refc[j].conj()).sum()))
+            .collect();
+        let aligned: Vec<Complex64> = (0..n_sym * nc).map(|i| obs_flat[i] * cis(-cpe[i / nc])).collect();
+
+        // 3) Per-carrier channel over +-time_smooth symbols (+-freq_smooth carriers).
+        let (mut h, mut weight) = weighted_average(&aligned, &w, n_sym, nc, p.freq_smooth, p.time_smooth);
+        if let Some((ph, pl)) = &prior {
+            for i in 0..n_sym * nc {
+                let j = i % nc;
+                h[i] = (h[i] * weight[i] + ph[j] * pl[j]) / (weight[i] + pl[j]).max(1e-12);
+                weight[i] += pl[j];
+            }
+        }
+        for i in 0..n_sym * nc {
+            if weight[i] <= 0.0 {
+                h[i] = refc[i % nc];
+            }
+        }
+        let resid: Vec<f64> = (0..n_sym * nc).map(|i| (aligned[i] - h[i]).norm_sqr() * w[i]).collect();
+        let resid_k: Vec<f64> = (0..nc).map(|j| (0..n_sym).map(|s| resid[s * nc + j]).sum()).collect();
+        let pilot_noise = smooth_carriers(&resid_k, &looks, NOISE_SMOOTH_CARRIERS);
+        let mut snr_db = None;
+        let seen_k: Vec<usize> = (0..nc).filter(|&j| looks[j] > 0.0).collect();
+        if !seen_k.is_empty() {
+            let ratio: Vec<f64> = seen_k.iter().map(|&j| {
+                let noise = resid_k[j] / looks[j];
+                let sig = (0..n_sym).map(|s| h[s * nc + j].norm_sqr()).sum::<f64>() / n_sym as f64;
+                sig / noise.max(1e-30)
+            }).collect();
+            snr_db = Some(10.0 * median(&ratio).max(1e-30).log10() - snr_bias_db(p.name));
+        }
+        let r_sym: Vec<f64> = (0..n_sym).map(|s| {
+            let ws: f64 = (0..nc).map(|j| w[s * nc + j]).sum();
+            (0..nc).map(|j| resid[s * nc + j]).sum::<f64>() / ws.max(1e-12)
+        }).collect();
+        let r_good: Vec<f64> = r_sym.iter().zip(&good).filter(|(_, &g)| g).map(|(&r, _)| r).collect();
+        let sym_med = if any_good { median(&r_good) } else { median(&r_sym) }.max(1e-30);
+        let sym_noise: Vec<f64> = r_sym.iter().map(|r| r / sym_med).collect();
+        // put the phases back: h * exp(j cpe) * conj(derot * spin)
+        for s in 0..n_sym {
+            for j in 0..nc {
+                h[s * nc + j] = h[s * nc + j] * cis(cpe[s]) * (derot(s, j) * spin[s]).conj();
+            }
+        }
+
+        // Equalise the data points (row-major: symbol by symbol, carriers ascending).
+        let mut z = Vec::new();
+        let mut hd = Vec::new();
+        let mut pos_sym = Vec::new();
+        let mut pos_car = Vec::new();
+        for s in 0..n_sym {
+            for j in 0..nc {
+                if !is_pilot(s, j) {
+                    let hh = h[s * nc + j];
+                    let den = if hh.norm() > 1e-12 { hh } else { Complex64::new(1e-12, 0.0) };
+                    z.push(y[s * nc + j] / den);
+                    hd.push(hh);
+                    pos_sym.push(s);
+                    pos_car.push(j);
+                }
+            }
+        }
+        // Soft-bit weights: |H|^2 / pilot noise, scaled to |H|^2's median; dropouts.
+        let h2: Vec<f64> = hd.iter().map(|c| c.norm_sqr()).collect();
+        let mut weights: Vec<f64> = h2.iter().zip(&pos_car).map(|(&a, &j)| a / pilot_noise[j]).collect();
+        let scale = median(&h2) / median(&weights).max(1e-30);
+        for (i, wv) in weights.iter_mut().enumerate() {
+            *wv *= scale;
+            let s = pos_sym[i];
+            *wv *= good[s] as u8 as f64;
+            *wv /= sym_noise[s].max(1.0);
+        }
+
+        let nb = n_bytes * 8;
+        let mut bits: Vec<u8>;
+        let mut llr: Vec<f64>;
+        let bpc_pos: Vec<usize>;
+        if self.uniform() {
+            let m = &self.classes[0];
+            let (b_all, l_all) = demap_points(m, &z, &weights);
+            bits = b_all;
+            llr = l_all;
+            bpc_pos = vec![m.bpc; z.len()];
+            if let Some(snr) = snr_db {
+                let used: Vec<usize> = (0..z.len()).filter(|&i| weights[i] > 0.0).collect();
+                let zu: Vec<Complex64> = used.iter().map(|&i| z[i]).collect();
+                let cu: Vec<usize> = used.iter().map(|&i| pos_car[i]).collect();
+                snr_db = Some(snr.min(dd_snr_db(m, &zu, &cu, nc)));
+            }
+        } else {
+            // classes per data position; bits fill the positions in order
+            let cls: Vec<usize> = pos_car.iter().map(|&j| self.carrier_class[j]).collect();
+            bpc_pos = cls.iter().map(|&c| self.classes[c].bpc).collect();
+            let total: usize = bpc_pos.iter().sum();
+            bits = vec![0; total];
+            llr = vec![0.0; total];
+            let mut starts = Vec::with_capacity(cls.len());
+            let mut acc = 0;
+            for &b in &bpc_pos {
+                starts.push(acc);
+                acc += b;
+            }
+            for (c, m) in self.classes.iter().enumerate() {
+                let sel: Vec<usize> = (0..cls.len()).filter(|&i| cls[i] == c).collect();
+                if sel.is_empty() {
+                    continue;
+                }
+                let zc: Vec<Complex64> = sel.iter().map(|&i| z[i]).collect();
+                let wc: Vec<f64> = sel.iter().map(|&i| weights[i]).collect();
+                let (bc, lc) = demap_points(m, &zc, &wc);
+                for (q, &i) in sel.iter().enumerate() {
+                    for t in 0..m.bpc {
+                        bits[starts[i] + t] = bc[q * m.bpc + t];
+                        llr[starts[i] + t] = lc[q * m.bpc + t];
+                    }
+                }
+            }
+        }
+        bits.truncate(nb);
+        llr.truncate(nb);
+        let scr = Self::scrambler(n_bytes);
+        let mut data = vec![0u8; n_bytes];
+        for (i, &bit) in bits.iter().enumerate() {
+            data[i / 8] |= bit << (7 - i % 8);
+        }
+        for (d, s) in data.iter_mut().zip(&scr) {
+            *d ^= s;
+        }
+        for (i, l) in llr.iter_mut().enumerate() {
+            if (scr[i / 8] >> (7 - i % 8)) & 1 == 1 {
+                *l = -*l;
+            }
+        }
+
+        // Quality per byte: carrier strength x symbol strength, the weakest bit.
+        let mag: Vec<f64> = h.iter().map(|c| c.norm()).collect();
+        let med_mag = median(&mag).max(1e-12);
+        let mut per_bit = Vec::with_capacity(nb);
+        for (i, &b) in bpc_pos.iter().enumerate() {
+            let r = mag[pos_sym[i] * nc + pos_car[i]] / med_mag * rel_level[pos_sym[i]].min(1.0);
+            for _ in 0..b {
+                if per_bit.len() < nb {
+                    per_bit.push(r);
+                }
+            }
+        }
+        let quality: Vec<f64> = per_bit.chunks(8).map(|c| c.iter().cloned().fold(f64::INFINITY, f64::min)).collect();
+        let residual_hz = cpe_rate / (2.0 * std::f64::consts::PI * sym as f64 / SAMPLE_RATE);
+        Ok(DemodResult { data, quality, timing_offset, llr, residual_hz, channel: block_channel,
+                         channel_looks: looks, snr_db })
+    }
+}
+
+/// Hard bits and LLRs of points of one modulation (the reference's _demap_cfg and
+/// _soft_demap_cfg, through the demap module).
+fn demap_points(m: &Modulation, z: &[Complex64], w: &[f64]) -> (Vec<u8>, Vec<f64>) {
+    let n = z.len();
+    match &m.pam {
+        None => {
+            // BPSK: the real part against (+1, -1), no scaling; hard = re < 0
+            let re: Vec<f64> = z.iter().map(|c| c.re).collect();
+            let pam = Pam { levels: &[1.0, -1.0], gray: &[0, 1], nbits: 1 };
+            let mut llr = vec![0.0; n];
+            soft_demap(&[&re], w, &pam, &mut llr);
+            (re.iter().map(|&v| (v < 0.0) as u8).collect(), llr)
+        }
+        Some((levels, gray)) => {
+            let re: Vec<f64> = z.iter().map(|c| c.re / m.scale).collect();
+            let im: Vec<f64> = z.iter().map(|c| c.im / m.scale).collect();
+            let pam = Pam { levels, gray, nbits: m.bpc / 2 };
+            let mut llr = vec![0.0; n * m.bpc];
+            soft_demap(&[&re, &im], w, &pam, &mut llr);
+            let mut bits = vec![0u8; n * m.bpc];
+            hard_demap(&[&re, &im], &pam, &mut bits);
+            (bits, llr)
+        }
+    }
+}
+
+/// SNR from the data points' scatter around the nearest constellation point
+/// (Python _dd_snr_db): per carrier, median over the carriers.
+fn dd_snr_db(m: &Modulation, z: &[Complex64], carrier: &[usize], nc: usize) -> f64 {
+    if z.is_empty() {
+        return f64::INFINITY;
+    }
+    let bpsk_levels = [-1.0, 1.0];
+    let levels: &[f64] = match &m.pam {
+        Some((l, _)) => l,
+        None => &bpsk_levels,
+    };
+    let near = |v: f64| {
+        let mut best = levels[0];
+        let mut bd = f64::INFINITY;
+        for &l in levels {
+            if (v - l).abs() < bd {
+                bd = (v - l).abs();
+                best = l;
+            }
+        }
+        best
+    };
+    let energy = levels.iter().map(|l| l * l).sum::<f64>() / levels.len() as f64
+        * if m.pam.is_some() { 2.0 } else { 1.0 };
+    let mut cnt = vec![0.0f64; nc];
+    let mut err = vec![0.0f64; nc];
+    for (c, &j) in z.iter().zip(carrier) {
+        let zs = c / m.scale;
+        let r = Complex64::new(near(zs.re), if m.pam.is_some() { near(zs.im) } else { 0.0 });
+        cnt[j] += 1.0;
+        err[j] += (zs - r).norm_sqr();
+    }
+    let per: Vec<f64> = (0..nc).filter(|&j| cnt[j] > 0.0).map(|j| err[j] / cnt[j]).collect();
+    10.0 * (energy / median(&per).max(1e-30)).log10()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clean_loopback_every_modulation() {
+        for name in ["narrow-bpsk", "narrow-qpsk", "room-16qam", "air-64qam", "air-1024qam",
+                     "air-1024qam-lo64", "ultra-qpsk"] {
+            let m = OfdmModem::by_name(name).unwrap();
+            let data: Vec<u8> = (0..2040u32).map(|i| (i * 7 + 3) as u8).collect();
+            let mut x = vec![0.0; 1000];
+            x.extend(m.modulate_block(&data));
+            x.extend(vec![0.0; 1000]);
+            let r = m.demodulate_block(&x, 1000, data.len(), 0.0, None, None).unwrap();
+            assert_eq!(r.data, data, "{name}");
+            assert!(r.snr_db.unwrap() > 12.0, "{name}: snr {:?}", r.snr_db); // PAPR clipping noise
+        }
+    }
+}

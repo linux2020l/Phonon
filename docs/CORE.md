@@ -253,6 +253,17 @@ before, LDPC was 85-91 % of the time. Next hot spots: the soft QAM demapper
 (`modem_ofdm._soft_demap_cfg`, now ~35 % on 4096QAM) and the Doppler dewarper's sinc
 interpolation (`doppler.read_sinc`). 493 tests pass with the native core on.
 
+Then (same day): the soft / hard QAM demapper (two nearest levels per Gray subset instead
+of all: the same floats), the dewarper's sinc reading, the SNR estimate's nearest-level
+search, all native (ABI 3). 4096QAM at 50 cm on the PC: 8.1 -> 0.56 s per s of audio. The
+whole 10-min 50 cm recording (`abtest check fast`): 19 min -> 1 min 53 s, per-row table
+identical; live_regress python vs native: 0 transmissions differ; 502 tests pass.
+
+**Stage 3, started 2026-11-28:** `ofdm` (profiles and modulations as tables, the
+transmitter with PAPR reduction: all 8 `ofdm_*` vectors match; every OFDM modem incl.
+custom bands within 1e-9 of Python, test_core.py) and `ofdm_rx` (demodulate_block, step by
+step as the reference; clean loopback of every modulation decodes).
+
 **Stage 3 and on:** porting order 3-9 (section 8): modems TX, modems RX, sync + header,
 batch and streaming receiver, doppler + ultra, analog; then Android without Chaquopy for
 the protocol. The pytest backend switch (section 9) runs the whole suite against the

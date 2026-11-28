@@ -149,6 +149,21 @@ fn rs_decode<'py>(py: Python<'py>, codeword: &[u8], nsym: usize, erasures: Optio
     }
 }
 
+/// OFDM transmitter by modem name (with its default PAPR reduction): samples of one block.
+#[pyfunction]
+fn ofdm_modulate_block(name: &str, data: &[u8]) -> PyResult<Vec<f64>> {
+    let m = ic::ofdm::OfdmModem::by_name(name)
+        .ok_or_else(|| PyValueError::new_err(format!("unknown OFDM modem {name:?}")))?;
+    Ok(m.modulate_block(data))
+}
+
+#[pyfunction]
+fn ofdm_samples_for_bytes(name: &str, n_bytes: usize) -> PyResult<usize> {
+    let m = ic::ofdm::OfdmModem::by_name(name)
+        .ok_or_else(|| PyValueError::new_err(format!("unknown OFDM modem {name:?}")))?;
+    Ok(m.samples_for_bytes(n_bytes))
+}
+
 #[pymodule]
 fn imgsound_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fmix32, m)?)?;
@@ -166,5 +181,7 @@ fn imgsound_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ldpc_decode, m)?)?;
     m.add_function(wrap_pyfunction!(rs_encode, m)?)?;
     m.add_function(wrap_pyfunction!(rs_decode, m)?)?;
+    m.add_function(wrap_pyfunction!(ofdm_modulate_block, m)?)?;
+    m.add_function(wrap_pyfunction!(ofdm_samples_for_bytes, m)?)?;
     Ok(())
 }

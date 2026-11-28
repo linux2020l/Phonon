@@ -77,6 +77,7 @@ from scipy.fft import irfft, rfft
 from scipy.ndimage import convolve1d
 from scipy.signal import hilbert
 
+from . import native
 from .modem import DemodResult, Modem
 
 SAMPLE_RATE = 48000
@@ -333,13 +334,16 @@ def _map_cfg(cfg, bits: np.ndarray) -> np.ndarray:
 
 
 def _soft_demap_cfg(cfg, z: np.ndarray, w: np.ndarray) -> np.ndarray:
-    """Max-log LLRs (positive = 0) per axis, times the weight w of each point."""
+    """Max-log LLRs (positive = 0) per axis, times the weight w of each point.
+    In the native core when it is there (imgsound.native: identical results)."""
     _, pam, scale = cfg
     if pam is None:
         levels, gray, axes = _PAM2[0], _PAM2[1], [z.real]
     else:
         levels, gray = pam
         axes = [z.real / scale, z.imag / scale]
+    if native.available():
+        return native.soft_demap(axes, np.broadcast_to(w, z.shape), levels, gray)
     cols = []
     for x in axes:
         d2 = (x[:, None] - levels[None, :]) ** 2                # (n, levels)
@@ -356,6 +360,8 @@ def _demap_cfg(cfg, z: np.ndarray) -> np.ndarray:
         return (z.real < 0).astype(np.uint8)
     levels, gray = pam
     zs = z / scale
+    if native.available():
+        return native.hard_demap([zs.real, zs.imag], levels, gray)
     i_idx = np.argmin(np.abs(zs.real[:, None] - levels[None, :]), axis=1)
     q_idx = np.argmin(np.abs(zs.imag[:, None] - levels[None, :]), axis=1)
     return np.concatenate([gray[i_idx], gray[q_idx]], axis=1).astype(np.uint8).ravel()
@@ -512,7 +518,10 @@ class OfdmModem(Modem):
             return float("inf")
         zs = z / self.scale
         levels = self.pam[0] if self.pam else np.array([-1.0, 1.0])
-        near = lambda v: levels[np.argmin(np.abs(v[:, None] - levels[None, :]), axis=1)]
+        if native.available():
+            near = lambda v: levels[native.nearest_level(v, levels)]
+        else:
+            near = lambda v: levels[np.argmin(np.abs(v[:, None] - levels[None, :]), axis=1)]
         ref = near(zs.real) + (1j * near(zs.imag) if self.pam else 0)
         energy = np.mean(levels ** 2) * (2 if self.pam else 1)
         n = np.bincount(carrier)

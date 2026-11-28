@@ -151,3 +151,26 @@ def test_rs_decode_equals_reference(nsym, n):
             er = sorted(RNG.choice(n, int(RNG.integers(1, nsym + 4)), replace=False).tolist())
         ref = fec.decode(bytes(bad), nsym, er)
         assert core.rs_decode(bytes(bad), nsym, er) == ref
+
+
+# --- stage 3: OFDM transmitter --------------------------------------------------------
+
+from imgsound import modem as modem_lib  # noqa: E402
+
+
+def _ofdm_names():
+    names = [m for m in modem_lib.MODEMS if not m.endswith("-analog") and m != "fsk4"]
+    return names + ["narrow-qpsk@1000-2000", "room-16qam@800-7500", "air-16qam@1000-12000"]
+
+
+@pytest.mark.parametrize("name", _ofdm_names())
+def test_ofdm_transmitter(name):
+    """Every OFDM modem with its default PAPR reduction (and custom bands): the same
+    samples as the reference within float tolerance (FFT rounding)."""
+    m = modem_lib.get_modem(name)
+    for n in (1, 255, 24 * 255):
+        data = _bytes(n)
+        ref = m.modulate_block(data)
+        ours = np.array(core.ofdm_modulate_block(name, data))
+        assert core.ofdm_samples_for_bytes(name, n) == m.samples_for_bytes(n) == len(ref)
+        assert np.max(np.abs(ours - ref)) < 1e-9, name

@@ -13,7 +13,8 @@ Where the library is looked for, first found wins:
      (jniLibs, built by the Gradle task from core/).
 
 Ported so far: LDPC decoding (85-90 % of the receiver's time on dense QAM, profiled on
-the 50 cm live recording 2026-11-28).
+the 50 cm live recording 2026-11-28), then the soft / hard QAM demapper (next ~35 %),
+the Doppler dewarper's sinc interpolation and the nearest-level search of the SNR estimate.
 """
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
-ABI_VERSION = 1
+ABI_VERSION = 3
 _NAMES = {"win32": "imgsound_ffi.dll", "darwin": "libimgsound_ffi.dylib"}
 _lib = None
 _tried = False
@@ -59,6 +60,17 @@ def _load():
         lib.phonon_ldpc_decode.argtypes = [
             ctypes.c_uint32, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p,
             ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
+        p = ctypes.c_void_p
+        lib.phonon_soft_demap.restype = ctypes.c_int32
+        lib.phonon_soft_demap.argtypes = [p, p, p, ctypes.c_size_t, p, ctypes.c_size_t, p,
+                                          ctypes.c_size_t, p]
+        lib.phonon_hard_demap.restype = ctypes.c_int32
+        lib.phonon_hard_demap.argtypes = [p, p, ctypes.c_size_t, p, ctypes.c_size_t, p,
+                                          ctypes.c_size_t, p]
+        lib.phonon_read_sinc.restype = ctypes.c_int32
+        lib.phonon_read_sinc.argtypes = [p, ctypes.c_size_t, p, ctypes.c_size_t, p, p]
+        lib.phonon_nearest_level.restype = ctypes.c_int32
+        lib.phonon_nearest_level.argtypes = [p, ctypes.c_size_t, p, ctypes.c_size_t, p]
         _lib = lib
         break
     return _lib
@@ -88,3 +100,68 @@ def ldpc_decode(llr: np.ndarray, k: int, threads: int = 0) -> list[tuple[bytes |
     if err != 0:
         raise RuntimeError(f"native LDPC decoder failed (error {err})")
     return [(msg[i].tobytes() if ok[i] else None, int(iters[i])) for i in range(b)]
+
+
+def _f64(a) -> np.ndarray:
+    return np.ascontiguousarray(a, dtype=np.float64)
+
+
+def _table(levels, gray):
+    return _f64(levels), np.ascontiguousarray(gray, dtype=np.uint8)
+
+
+def _axes(axes):
+    re = _f64(axes[0])
+    im = _f64(axes[1]) if len(axes) > 1 else None
+    return re, im, (im.ctypes.data if im is not None else None)
+
+
+def soft_demap(axes, w, levels, gray) -> np.ndarray:
+    """modem_ofdm._soft_demap_cfg natively: axes = [I] or [I, Q] (divided by the scale),
+    w = weights; returns the LLRs in the reference's order."""
+    re, im, im_p = _axes(axes)
+    w = _f64(w)
+    lv, gr = _table(levels, gray)
+    nbits = gr.shape[1]
+    out = np.empty(len(re) * len(axes) * nbits)
+    err = _load().phonon_soft_demap(re.ctypes.data, im_p, w.ctypes.data, len(re), lv.ctypes.data,
+                                    len(lv), gr.ctypes.data, nbits, out.ctypes.data)
+    if err != 0:
+        raise RuntimeError(f"native soft demapper failed (error {err})")
+    return out
+
+
+def hard_demap(axes, levels, gray) -> np.ndarray:
+    """modem_ofdm._demap_cfg natively: the Gray bits of the nearest levels (uint8)."""
+    re, im, im_p = _axes(axes)
+    lv, gr = _table(levels, gray)
+    nbits = gr.shape[1]
+    out = np.empty(len(re) * len(axes) * nbits, dtype=np.uint8)
+    err = _load().phonon_hard_demap(re.ctypes.data, im_p, len(re), lv.ctypes.data, len(lv),
+                                    gr.ctypes.data, nbits, out.ctypes.data)
+    if err != 0:
+        raise RuntimeError(f"native hard demapper failed (error {err})")
+    return out
+
+
+def read_sinc(x, pos, win) -> np.ndarray:
+    """doppler.read_sinc natively (equal to ~1e-16: sin() may differ in the last bit)."""
+    x, pos, win = _f64(x), _f64(pos), _f64(win)
+    assert len(win) == 32
+    out = np.empty(len(pos))
+    err = _load().phonon_read_sinc(x.ctypes.data, len(x), pos.ctypes.data, len(pos),
+                                   win.ctypes.data, out.ctypes.data)
+    if err != 0:
+        raise RuntimeError(f"native read_sinc failed (error {err})")
+    return out
+
+
+def nearest_level(v, levels) -> np.ndarray:
+    """np.argmin(np.abs(v[:, None] - levels[None, :]), axis=1) natively."""
+    v, lv = _f64(v), _f64(levels)
+    out = np.empty(len(v), dtype=np.uint32)
+    err = _load().phonon_nearest_level(v.ctypes.data, len(v), lv.ctypes.data, len(lv),
+                                       out.ctypes.data)
+    if err != 0:
+        raise RuntimeError(f"native nearest_level failed (error {err})")
+    return out

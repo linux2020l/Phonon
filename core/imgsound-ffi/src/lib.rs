@@ -13,10 +13,10 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use imgsound_core::ldpc;
+use imgsound_core::{demap, ldpc, resample};
 
 /// Version of THIS interface: native.py refuses a library with another one.
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 3;
 
 pub const OK: i32 = 0;
 pub const ERR_NULL: i32 = -1;
@@ -64,6 +64,112 @@ pub unsafe extern "C" fn phonon_ldpc_decode(k: u32, llr: *const f64, n: usize, o
     }));
     if result.is_err() {
         return ERR_PANIC;
+    }
+    OK
+}
+
+/// The axes of `n` points: I (always) and Q (`im` null = BPSK, one axis), as slices.
+unsafe fn axes<'a>(re: *const f64, im: *const f64, n: usize) -> Vec<&'a [f64]> {
+    let mut a = vec![std::slice::from_raw_parts(re, n)];
+    if !im.is_null() {
+        a.push(std::slice::from_raw_parts(im, n));
+    }
+    a
+}
+
+/// Soft QAM / PAM demapping (modem_ofdm._soft_demap_cfg): `re` / `im` = the n points'
+/// axis values already divided by the scale (`im` null for BPSK), `w` = n weights,
+/// `levels` / `gray` = the PAM table (n_levels levels, n_levels x nbits bits),
+/// `out` = n x axes x nbits LLRs.
+///
+/// # Safety
+/// Pointers to arrays of the sizes above.
+#[no_mangle]
+pub unsafe extern "C" fn phonon_soft_demap(re: *const f64, im: *const f64, w: *const f64, n: usize,
+                                           levels: *const f64, n_levels: usize, gray: *const u8,
+                                           nbits: usize, out: *mut f64) -> i32 {
+    if re.is_null() || w.is_null() || levels.is_null() || gray.is_null() || out.is_null() {
+        return ERR_NULL;
+    }
+    let ax = axes(re, im, n);
+    let pam = demap::Pam { levels: std::slice::from_raw_parts(levels, n_levels),
+                           gray: std::slice::from_raw_parts(gray, n_levels * nbits), nbits };
+    let w = std::slice::from_raw_parts(w, n);
+    let out = std::slice::from_raw_parts_mut(out, n * ax.len() * nbits);
+    match catch_unwind(AssertUnwindSafe(|| demap::soft_demap(&ax, w, &pam, out))) {
+        Ok(()) => OK,
+        Err(_) => ERR_PANIC,
+    }
+}
+
+/// Hard decisions (modem_ofdm._demap_cfg), arguments as phonon_soft_demap without `w`;
+/// `out` = n x axes x nbits bits (0 / 1).
+///
+/// # Safety
+/// Pointers to arrays of the sizes above.
+#[no_mangle]
+pub unsafe extern "C" fn phonon_hard_demap(re: *const f64, im: *const f64, n: usize,
+                                           levels: *const f64, n_levels: usize, gray: *const u8,
+                                           nbits: usize, out: *mut u8) -> i32 {
+    if re.is_null() || levels.is_null() || gray.is_null() || out.is_null() {
+        return ERR_NULL;
+    }
+    let ax = axes(re, im, n);
+    let pam = demap::Pam { levels: std::slice::from_raw_parts(levels, n_levels),
+                           gray: std::slice::from_raw_parts(gray, n_levels * nbits), nbits };
+    let out = std::slice::from_raw_parts_mut(out, n * ax.len() * nbits);
+    match catch_unwind(AssertUnwindSafe(|| demap::hard_demap(&ax, &pam, out))) {
+        Ok(()) => OK,
+        Err(_) => ERR_PANIC,
+    }
+}
+
+/// Windowed-sinc reading at fractional positions (doppler.read_sinc): `x` = n_x samples,
+/// `pos` = n positions, `win` = 32 window values, `out` = n values.
+///
+/// # Safety
+/// Pointers to arrays of the sizes above.
+#[no_mangle]
+pub unsafe extern "C" fn phonon_read_sinc(x: *const f64, n_x: usize, pos: *const f64, n: usize,
+                                          win: *const f64, out: *mut f64) -> i32 {
+    if x.is_null() || pos.is_null() || win.is_null() || out.is_null() {
+        return ERR_NULL;
+    }
+    let x = std::slice::from_raw_parts(x, n_x);
+    let pos = std::slice::from_raw_parts(pos, n);
+    let win: &[f64; 32] = &*(win as *const [f64; 32]);
+    let out = std::slice::from_raw_parts_mut(out, n);
+    match catch_unwind(AssertUnwindSafe(|| resample::read_sinc(x, pos, win, out))) {
+        Ok(()) => OK,
+        Err(_) => ERR_PANIC,
+    }
+}
+
+/// Index of the nearest level for each of n values (the first one on a tie, as numpy's
+/// argmin of |v - level|): `out` = n indices.
+///
+/// # Safety
+/// Pointers to arrays of the sizes above.
+#[no_mangle]
+pub unsafe extern "C" fn phonon_nearest_level(v: *const f64, n: usize, levels: *const f64,
+                                              n_levels: usize, out: *mut u32) -> i32 {
+    if v.is_null() || levels.is_null() || out.is_null() || n_levels == 0 {
+        return ERR_NULL;
+    }
+    let v = std::slice::from_raw_parts(v, n);
+    let levels = std::slice::from_raw_parts(levels, n_levels);
+    let out = std::slice::from_raw_parts_mut(out, n);
+    for (o, &x) in out.iter_mut().zip(v) {
+        let mut best = 0;
+        let mut best_d = f64::INFINITY;
+        for (i, &l) in levels.iter().enumerate() {
+            let d = (x - l).abs();
+            if d < best_d {
+                best = i;
+                best_d = d;
+            }
+        }
+        *o = best as u32;
     }
     OK
 }

@@ -6,7 +6,9 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-# none: the leaves (hash, CRC, packets, interleaving, fountain) are plain Rust
+# FFT for the OFDM modem: pure Rust, builds for Android without extra setup
+rustfft = "6"
+
 
 [dev-dependencies]
 # only for the tests: read python/tests/vectors.json and hash outputs as it does
