@@ -194,10 +194,9 @@ tiles, partial WebP via ImageDecoder); the numbers come from the core (`picture_
 Modem texts and versions: `core/imgsound-jni/src/table.json`, written from Python by
 `& $py ../core/imgsound-jni/make_table.py` (test_core fails when it is stale).
 `tests/test_core.py` runs the bridge and the JNI layer side by side (JSON, audio, events,
-lamps, file_info). Until the live tests pass the core build has the id suffix `.core`
-("Phonon core") and installs next to the last Chaquopy build (tag `android-chaquopy-last`;
-Python 3.10 / numpy 1.23.3 / scipy 1.8.1 only matter for rebuilding that tag: the
-`%USERPROFILE%\.venvs\imgsound310` venv). Build and install (JDK 17, Android SDK in
+lamps, file_info). Live tests passed 2026-11-28 (`checkpoint-android-core-live`); the last
+Chaquopy build is the tag `android-chaquopy-last` (Python 3.10 / numpy 1.23.3 / scipy 1.8.1
+only matter for rebuilding it: the `%USERPROFILE%\.venvs\imgsound310` venv). Build and install (JDK 17, Android SDK in
 `%LOCALAPPDATA%\Android\Sdk`, from `android/`): `.\gradlew.bat assembleDebug` (runs cargo-ndk)
 -> `app/build/outputs/apk/debug/app-debug.apk`; `adb install -r` it over wireless debugging.
 Versions are pinned on purpose: AGP 8.13.2, Kotlin 2.2.21, Compose BOM 2025.10.01 (BOM

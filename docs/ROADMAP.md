@@ -30,7 +30,7 @@ are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short li
 | Analog modem in Rust | equal from the same row groups; picture planes within 2.5 levels of PIL |
 | Android on the core (step 9): crypto, signing, files, lamps, picture geometry, Ogg, WAV in Rust; `imgsound-jni` = the bridge's calls; Kotlin `Core.kt` + `Pictures.kt`; no Chaquopy | equal to android_bridge.py side by side (JSON, audio within 1 LSB, events, lamps, file_info); APK "Phonon core" installs next to the old one |
 | PC apps on the core: `rust_core.enable()` in desktop / encode / decode, `live_regress --core` | equal to the reference (test_rust_core, GUI tests, live_regress 0 differences) |
-| Next | more live tests of the core app (file, sealed / signed, analog, phone -> laptop), then drop the `.core` suffix and the Chaquopy fallback |
+| Live tests of the core app (picture, text, file, sealed, analog, phone -> laptop) | all passed (`checkpoint-android-core-live`); `.core` suffix and the Chaquopy app retired |
 
 ## Studied and NOT adopted (keep the reasons)
 

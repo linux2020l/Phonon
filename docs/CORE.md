@@ -425,11 +425,13 @@ SNR 22.5 dB, 48/48), a text message, a file (byte-equal), a sealed message (wron
 refused, the right one opens it), an analog picture (carrier SNR 28.9 dB); phone -> laptop a
 picture built on the phone (air-16qam, 48/48, decoded by decode.py on the core).
 
-**Where it stands (2026-11-28 night):** porting order 1-9 done in code; step 9 waits for
-its live tests (D: the self-test on the phone, a live laptop -> phone transmission, both
-apps side by side). Then: remove the `.core` suffix and the Chaquopy fallback. The PC apps
-run on the core (above). Before the release: one UI for both (Compose Multiplatform) and
-installers (ROADMAP, release goal).
+The `.core` id suffix and the old (Chaquopy) app were retired the same evening: the app is
+"Phonon" (`org.imageoversound.app`) again, on the core.
+
+**Where it stands (2026-11-28 night):** porting order 1-9 done and live-tested; the
+Android app and the PC apps run on the core, Python is the reference and the place for
+experiments. Before the release: one UI for both (Compose Multiplatform) and installers
+(ROADMAP, release goal).
 
 **Stage 3 and on (the original plan):** porting order 3-9 (section 8): modems TX, modems RX, sync + header,
 batch and streaming receiver, doppler + ultra, analog; then Android without Chaquopy for

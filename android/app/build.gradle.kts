@@ -15,11 +15,7 @@ android {
 
     defaultConfig {
         applicationId = "org.imageoversound.app"
-        // Until the live tests pass, the core build installs NEXT TO the last Python
-        // (Chaquopy) build: its own id and name; the old app stays as the fallback
-        // (docs/CORE.md 11, step 9). Remove the suffix when the old app is retired.
-        applicationIdSuffix = ".core"
-        manifestPlaceholders["appLabel"] = "Phonon core"
+        manifestPlaceholders["appLabel"] = "Phonon"
         minSdk = 24
         targetSdk = 36
         versionCode = 1
