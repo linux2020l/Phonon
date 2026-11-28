@@ -271,7 +271,7 @@ const I = {
   tx: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M3 19c2-2.5 4-2.5 6 0s4 2.5 6 0 4-2.5 6 0"/></svg>',
   rx: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M3 19c2-2.5 4-2.5 6 0s4 2.5 6 0 4-2.5 6 0"/></svg>',
   ch: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 20v-5M8 20V9M12 20v-8M16 20V6M20 20v-11"/></svg>',
-  keys: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3M14 9l2 2"/></svg>',
+  keys: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="12" r="4"/><circle cx="7" cy="12" r="1.2"/><path d="M11 12h10M17.5 12v3.5M20.5 12v2.5"/></svg>',
   chev: '<svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 3l5 5-5 5"/></svg>',
   play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg>',
   stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
@@ -809,7 +809,20 @@ function setScreen() {
     <label class="field"><span>Recordings</span><input type="text" value="Phonon/recordings"></label></div>
     <div class="card"><span class="h">About</span><div class="mono">Phonon v0.2 · TX-5 · RX-10 · Rust core</div>
     <div class="sub">Pictures, files, text and voice as sound. Works without internet. Edition: full (Phonon Lite = without the neural parts).</div>
-    <div class="actions"><button class="btn ghost span">Reset all settings</button></div></div>`;
+    <dl class="kv"><dt>Author</dt><dd>Reyni</dd><dt>GitHub</dt><dd>github.com/linux2020l</dd><dt>Source code</dt><dd>github.com/linux2020l/Phonon</dd><dt>Licence</dt><dd>open source · to choose</dd></dl>
+    <div class="actions"><button class="btn span">Open the project page</button></div></div>
+    <div class="card"><span class="h">Built with open source</span>
+    <div class="log">
+      <div><b>Rust</b> · the core (MIT / Apache-2.0)</div>
+      <div><b>RustFFT</b> · the OFDM modem's FFT (MIT / Apache-2.0)</div>
+      <div><b>RustCrypto</b> argon2, chacha20poly1305, blake2 · encryption (MIT / Apache-2.0)</div>
+      <div><b>ed25519-dalek</b> · signatures (BSD-3-Clause)</div>
+      <div><b>zlib</b> via flate2 · compressed files (zlib / MIT / Apache-2.0)</div>
+      <div><b>png</b>, <b>unicode-normalization</b>, <b>jni</b> (MIT / Apache-2.0)</div>
+      <div><b>Kotlin</b>, <b>Compose Multiplatform</b>, <b>kotlinx.serialization</b> · the app (Apache-2.0)</div>
+      <div><b>libwebp</b> · pictures, <b>Opus</b> · voice, via Android and Skia (BSD-3-Clause)</div>
+      <div><b>IBM Plex</b> · the typeface (SIL OFL 1.1)</div></div>
+    <div class="actions"><button class="btn ghost span">All licences (full texts)</button><button class="btn ghost span">Reset all settings</button></div></div>`;
   return S.layout === "phone" ? `<div class="screen">${send}${recv}${dev}${look}${where}</div>`
     : `<div class="screen" style="grid-template-columns:repeat(3,minmax(0,1fr));padding:20px;gap:16px;align-content:start"><div class="pane">${send}</div><div class="pane">${recv}${look}</div><div class="pane" style="background:none">${dev}${where}</div></div>`;
 }

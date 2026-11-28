@@ -232,6 +232,14 @@ before the protocol settles (the Python GUI is handier while it changes).
       each other at some frequencies, the 2026-11-27 finding). Options: a notice on the
       Close range preset (mockup v6), the default speaker set to left for those modes, a
       check before Play.
+    - **About = author + open source** (the author, 2026-11-29: Phonon is open source):
+      author Reyni, the GitHub profile and the project page, the licence, and "Built with open
+      source" with every component's licence plus an "All licences" screen with the full
+      texts (MIT / Apache-2.0 / BSD require shipping them: generate the list from Cargo and
+      Gradle, e.g. cargo-about + AboutLibraries, so it never goes stale). BEFORE publishing:
+      choose the project's licence (LICENSE file in the repo; none yet) and check that every
+      dependency allows it (all current ones are permissive: MIT / Apache-2.0 / BSD / zlib /
+      OFL; PySide6 is LGPL but leaves with the Python GUI).
     - **Language** in Settings: English and Ukrainian from the first release, more later.
       All UI texts in Compose Multiplatform string resources from the start (no hard-coded
       texts in the new screens), so a language is one translated file.
