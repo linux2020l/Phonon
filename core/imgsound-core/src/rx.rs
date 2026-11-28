@@ -139,7 +139,7 @@ impl ObjectState {
         self.complete()
     }
 
-    fn complete(&self) -> bool {
+    pub fn complete(&self) -> bool {
         matches!(&self.solved, Some((_, known)) if known.iter().all(|&k| k))
     }
 
@@ -197,6 +197,13 @@ pub enum Event {
     Block { block: i64, ok: usize, n: usize, snr_db: Option<f64> },
     /// a codeword even the second pass could not save
     CodewordFailed { block: i64, index: usize },
+    /// a preamble and its header (None: not decoded; newer: what was too new)
+    Preamble { start: i64, score: f64, freq_offset_hz: f64, header: Option<crate::header::Header>,
+               newer: Option<String> },
+    /// the picture's layout, from the first header
+    Layout(crate::header::Layout),
+    /// this picture was heard before (RxMemory)
+    Memory { image_id: u16, note: MemoryNote },
 }
 
 /// What the receiver has collected so far, over all parts and segments (_RxState).
@@ -209,8 +216,10 @@ pub struct RxState {
     pub failed: usize,
     pub corrected: i64,
     pub max_drift: f64,
-    /// the parameters of the part that carries the main picture (the highest object)
-    pub main_params: Option<BlockParams>,
+    /// the part (index in receive_band's part list) being decoded now, and the one that
+    /// carries the main picture (the highest object; Python: main_params)
+    pub current_part: usize,
+    pub main_part: Option<usize>,
     /// false = nobody listens: no events (pipeline: emit is _no_events)
     pub listening: bool,
     pub events: Vec<Event>,
@@ -247,7 +256,7 @@ impl RxState {
         let o = self.objects.get_mut(&obj).unwrap();
         o.decoder.add(pkt.esi, &pkt.data);
         if Some(&obj) == self.objects.keys().next_back() {
-            self.main_params = Some(*p);
+            self.main_part = Some(self.current_part);
         }
         if !self.listening {
             return true;

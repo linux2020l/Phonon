@@ -329,6 +329,18 @@ on a fresh state: the same events (block SNR to 1e-9), counters and raw blocks o
 simulated channels (clock error, noise, a room tail beyond the prefix) and on the live
 50 cm recording (air-64qam: 92 codewords lost after the echo canceller in both).
 
+3c done 2026-11-28: `receiver.rs` (receive: dewarp, then the ultra band; receive_band:
+preambles, headers with the kind / ultra rules and the robust retries, postambles moved
+to their segment's start, parts, segment grid and inferred segments, clock line or
+preamble + postamble guess, RxMemory, the result). The analog branch answers "not in the
+native core yet" (3e). test_core.py: core.receive == pipeline.receive (every result field,
+every event in order) on simple, RS, a long transmission with a lost and a missed
+preamble, hybrid (two parts), a multi-object fsk4 file, ultra, a postamble segment,
+silence / noise, and two transmissions through RxMemory; and on 15 live windows (the 50
+cm recording in 30 s windows, phone recordings). PC speed: 10-30 % faster than the
+Python receiver with its native parts (the heavy parts were native already); the point
+is a receiver without Python for Android.
+
 **Stage 3 and on:** porting order 3-9 (section 8): modems TX, modems RX, sync + header,
 batch and streaming receiver, doppler + ultra, analog; then Android without Chaquopy for
 the protocol. The pytest backend switch (section 9) runs the whole suite against the

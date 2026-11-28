@@ -1,0 +1,556 @@
+//! The batch receiver (python/imgsound/pipeline.py: receive, receive_band, _read_header,
+//! _place_postambles, _postamble_clock, _receive_part, _make_result): a recording ->
+//! preambles -> headers -> parts -> segments (segment.rs) -> the picture's objects.
+//! CORE.md 11, stage 3c. The analog modem's branch is not here yet (stage 3e): a
+//! transmission whose first header is analog gives ReceiveError::NotYet.
+//! See the reference's docstrings for why each rule is as it is.
+
+use std::collections::BTreeMap;
+
+use crate::header::{self, Header, Kind, Layout, Newer};
+use crate::ldpc;
+use crate::rx::{BlockParams, Event, Fec, MemoryNote, RxMemory, RxState};
+use crate::segment::{RxModem, SegmentDecoder, MAX_TIMING_STEP};
+use crate::{doppler, ofdm, signals, sync, ultra};
+
+pub const MIN_PREAMBLE_SCORE: f64 = 0.3;
+pub const GAP_S: f64 = 0.02;
+pub const SYNC_INTERVAL_S: f64 = 30.0;
+pub const MAX_CLOCK_PPM: f64 = 300.0;
+/// Robust header retries at these timing shifts (ms) when it fails at the preamble's.
+pub const HEADER_RETRY_SHIFTS_MS: [f64; 6] = [-4.0, -8.0, -6.0, -2.0, -10.0, 2.0];
+pub const FAST_HEADER_BAND_HZ: (u32, u32) = (400, 2600);
+const SR: f64 = 48000.0;
+const LAYOUT_RAW: u8 = 0;
+const LAYOUT_PREVIEW: u8 = 2;
+const LAYOUT_FILE: u8 = 3;
+const ANALOG_MODEMS: [&str; 1] = ["air-scan-analog"];
+
+fn round_i(x: f64) -> i64 {
+    x.round_ties_even() as i64 // Python round()
+}
+
+pub fn n_objects(l: &Layout) -> usize {
+    match l.mode {
+        LAYOUT_RAW => 1,
+        LAYOUT_FILE => (l.width as usize).max(1),
+        m => l.cols as usize * l.rows as usize + usize::from(m == LAYOUT_PREVIEW),
+    }
+}
+
+/// modem.base_modulation: "air-16qam" -> "16qam", "air-1024qam-lo64" -> "1024qam".
+fn base_modulation(base: &str) -> &str {
+    if let Some((_, m, _, _)) = ofdm::uneven(base) {
+        return m;
+    }
+    base.split_once('-').map_or(base, |(_, m)| m)
+}
+
+/// pipeline.uses_fast_header: the header kind a modem's segments carry.
+pub fn header_kind(modem: &str) -> Kind {
+    let Ok((base, band)) = header::split_band(modem) else { return Kind::Robust };
+    if let Some((lo, hi)) = band {
+        if !(lo <= FAST_HEADER_BAND_HZ.0 && hi >= FAST_HEADER_BAND_HZ.1) {
+            return Kind::Robust;
+        }
+    }
+    if band.is_none() && base.starts_with("air") {
+        return Kind::Air;
+    }
+    if matches!(base_modulation(base), "16qam" | "64qam" | "256qam" | "1024qam" | "4096qam") || base.starts_with("air") {
+        Kind::Fast
+    } else {
+        Kind::Robust
+    }
+}
+
+pub fn is_ultra(modem: &str) -> bool {
+    modem.starts_with("ultra-")
+}
+
+/// pipeline.data_freq_offset.
+pub fn data_freq_offset(modem: &str, preamble_hz: f64) -> f64 {
+    if header_kind(modem) == Kind::Air { 0.0 } else { preamble_hz }
+}
+
+/// pipeline._sync_samples: preamble + gap + header + gap.
+pub fn sync_samples(kind: Kind) -> i64 {
+    round_i(sync::preamble_seconds() * SR) + 2 * (GAP_S * SR) as i64 + header::n_samples(kind) as i64
+}
+
+/// A segment's parameters from its header (pipeline.ProtocolParams on the RX side).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PartParams {
+    pub modem: String,
+    pub fec: String,
+    pub rs_parity: u8,
+    pub block: BlockParams,
+}
+
+impl PartParams {
+    pub fn from_header(h: &Header, use_erasures: bool) -> Option<PartParams> {
+        let fec = match ldpc::k_of(&h.fec) {
+            Some(k) => Fec::Ldpc { k },
+            None if h.fec == "rs" => Fec::Rs { parity: h.rs_parity as usize },
+            None => return None,
+        };
+        // (a header's depth is never 0: the transmitter writes the depth it used)
+        Some(PartParams { modem: h.modem.clone(), fec: h.fec.clone(), rs_parity: h.rs_parity,
+                          block: BlockParams { fec, depth: (h.depth as usize).max(1), use_erasures } })
+    }
+
+    pub fn block_samples(&self, m: &RxModem) -> i64 {
+        m.samples_for_bytes(self.block.block_bytes()) as i64
+    }
+
+    /// Normative (PROTOCOL 3.2): 30 s / block rounded half up with integers.
+    pub fn blocks_per_segment(&self, m: &RxModem) -> i64 {
+        let b = self.block_samples(m);
+        let interval = (SYNC_INTERVAL_S * 1000.0) as i64 * SR as i64 / 1000;
+        ((2 * interval + b) / (2 * b)).clamp(1, 255)
+    }
+}
+
+/// A preamble as the receiver uses it (sync.SyncResult with `span` for a postamble
+/// moved to its segment's start).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sync {
+    pub start: i64,
+    pub score: f64,
+    pub freq_offset_hz: f64,
+    pub fast_header: Option<bool>,
+    pub span: Option<i64>,
+}
+
+/// pipeline.newer_version.
+fn newer_version(h: Option<&Header>, newer: &[Newer]) -> Option<String> {
+    if h.is_some() || newer.is_empty() {
+        return None;
+    }
+    let versions: Vec<u8> = newer.iter().filter_map(|n| match n { Newer::Version(v) => Some(*v), _ => None }).collect();
+    Some(match versions.iter().max() {
+        Some(v) => format!("header v{v}"),
+        None => match newer[0] {
+            Newer::ModemId(m) => format!("modem id {m}"),
+            Newer::Version(v) => format!("header v{v}"),
+        },
+    })
+}
+
+/// pipeline._read_header: (header or None, timing offset) after preamble `s`.
+pub fn read_header(samples: &[f64], s: &Sync, ultra: bool, newer: &mut Vec<Newer>) -> (Option<Header>, f64) {
+    let at = s.start + round_i(sync::preamble_seconds() * SR) + (GAP_S * SR) as i64;
+    let mut kinds = match s.fast_header {
+        Some(true) => vec![Kind::Fast, Kind::Air, Kind::Robust],
+        _ => vec![Kind::Robust, Kind::Fast, Kind::Air],
+    };
+    if ultra {
+        kinds.retain(|&k| k != Kind::Air); // the ultra modems never use the air kind
+    }
+    if at >= 0 {
+        for &kind in &kinds {
+            let df = if kind == Kind::Air { 0.0 } else { s.freq_offset_hz };
+            let (h, timing) = header::demodulate(samples, at as usize, df, kind, newer);
+            if let Some(h) = h {
+                let fast = kind != Kind::Robust;
+                if (header_kind(&h.modem) == kind || (h.postamble && fast)) && is_ultra(&h.modem) == ultra {
+                    return (Some(h), timing);
+                }
+            }
+        }
+    }
+    if kinds[0] == Kind::Robust {
+        for ms in HEADER_RETRY_SHIFTS_MS {
+            let shift = round_i(ms * 1e-3 * SR);
+            if at + shift < 0 {
+                continue;
+            }
+            let (h, timing) = header::demodulate(samples, (at + shift) as usize, s.freq_offset_hz, Kind::Robust, newer);
+            if let Some(h) = h {
+                if header_kind(&h.modem) == Kind::Robust && is_ultra(&h.modem) == ultra {
+                    return (Some(h), timing + shift as f64);
+                }
+            }
+        }
+    }
+    (None, 0.0)
+}
+
+/// pipeline._place_postambles: a postamble becomes its segment's start.
+fn place_postambles(syncs: &mut [Sync], headers: &mut [(Option<Header>, f64)]) {
+    for i in 0..syncs.len() {
+        let Some(h) = headers[i].0.clone() else { continue };
+        if !h.postamble {
+            continue;
+        }
+        let (Some(pp), Some(m)) = (PartParams::from_header(&h, true), RxModem::by_name(&h.modem)) else { continue };
+        let span = h.n_blocks as i64 * pp.block_samples(&m) + sync_samples(header_kind(&h.modem));
+        syncs[i].start -= span;
+        syncs[i].score -= 1.0;
+        syncs[i].span = Some(span);
+        headers[i] = (Some(Header { postamble: false, ..h }), 0.0);
+    }
+}
+
+/// pipeline._postamble_clock.
+fn postamble_clock(pre: &Sync, post: Option<&Sync>) -> Option<f64> {
+    let post = post?;
+    let span = post.span?;
+    if pre.span.is_some() || span == 0 {
+        return None;
+    }
+    let ratio = (post.start + span - pre.start) as f64 / span as f64;
+    ((ratio - 1.0).abs() * 1e6 <= MAX_CLOCK_PPM).then_some(ratio)
+}
+
+/// (slope, intercept) of the least-squares line (np.polyfit(x, y, 1)).
+fn line(x: &[f64], y: &[f64]) -> (f64, f64) {
+    let n = x.len() as f64;
+    let (mx, my) = (x.iter().sum::<f64>() / n, y.iter().sum::<f64>() / n);
+    let sxy: f64 = x.iter().zip(y).map(|(a, b)| (a - mx) * (b - my)).sum();
+    let sxx: f64 = x.iter().map(|a| (a - mx).powi(2)).sum();
+    let b = sxy / sxx;
+    (b, my - b * mx)
+}
+
+fn key_of(h: &Header) -> (String, String, u8, u8, u8) {
+    (h.modem.clone(), h.fec.clone(), h.rs_parity, h.depth, h.round)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReceiveError {
+    NoPreamble,
+    /// preambles found, no header decoded (newer: what was too new)
+    NoHeader { preambles: usize, newer: Option<String> },
+    NoPacket { codewords: usize, preambles: usize, headers: usize },
+    /// an analog picture (stage 3e), or a header naming a modem the core lacks
+    NotYet(String),
+}
+
+impl std::fmt::Display for ReceiveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            ReceiveError::NoPreamble => write!(f, "No preamble found"),
+            ReceiveError::NoHeader { newer: Some(w), .. } => write!(
+                f, "sent with a NEWER protocol version ({w}; this program reads header v{}): update the program",
+                header::VERSION),
+            ReceiveError::NoHeader { preambles, .. } => write!(f, "{preambles} preambles found, but no header could be decoded"),
+            ReceiveError::NoPacket { codewords, preambles, headers } => write!(
+                f, "No valid packet in {codewords} codewords ({preambles} preambles, {headers} headers)"),
+            ReceiveError::NotYet(w) => write!(f, "{w}: not in the native core yet"),
+        }
+    }
+}
+
+/// pipeline.ReceiveResult (without the analog SNR).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReceiveResult {
+    pub objects: BTreeMap<usize, Option<Vec<u8>>>,
+    pub layout: Layout,
+    pub codec: u8,
+    pub image_id: u16,
+    pub payload_len: u32,
+    pub modem: String,
+    pub fec: String,
+    pub rs_parity: u8,
+    pub interleave_depth: usize,
+    pub k: usize,
+    pub symbols_received: usize,
+    pub source_missing: Vec<usize>,
+    pub codewords_total: usize,
+    pub codewords_failed: usize,
+    pub bytes_corrected: i64,
+    pub syncs_found: usize,
+    pub headers_ok: usize,
+    pub preamble_start_s: f64,
+    pub preamble_score: f64,
+    pub freq_offset_hz: f64,
+    pub timing_drift: f64,
+    pub raw_blocks: BTreeMap<i64, Vec<u8>>,
+    pub earlier_packets: usize,
+    pub partial: BTreeMap<usize, (Vec<u8>, u32)>,
+}
+
+impl ReceiveResult {
+    pub fn ok(&self) -> bool {
+        self.objects.values().all(|v| v.is_some())
+    }
+
+    /// Single-object transmissions: the object, if complete.
+    pub fn payload(&self) -> Option<&Vec<u8>> {
+        if self.objects.len() == 1 { self.objects.get(&0).and_then(|v| v.as_ref()) } else { None }
+    }
+}
+
+/// What a receive call reports besides its result: the events (if listening).
+pub struct Outcome {
+    pub result: Result<ReceiveResult, ReceiveError>,
+    pub events: Vec<Event>,
+}
+
+/// pipeline.receive: the air pilot's warp undone, receive_band; if nothing, the
+/// ultrasonic band shifted down. The audible error wins unless a preamble was found there.
+pub fn receive(samples: &[f64], use_erasures: bool, listening: bool, memory: Option<&mut RxMemory>) -> Outcome {
+    let mut memory = memory;
+    let a = receive_band(&doppler::dewarp(samples, signals::AIR_PILOT_HZ), use_erasures, listening,
+                         memory.as_deref_mut(), false);
+    if a.result.is_ok() {
+        return a;
+    }
+    let u = receive_band(&ultra::to_baseband(samples), use_erasures, listening, memory, true);
+    match &u.result {
+        Err(ReceiveError::NoPreamble) => {
+            // the audible attempt's events and error; the ultra attempt saw nothing
+            Outcome { result: a.result, events: a.events.into_iter().chain(u.events).collect() }
+        }
+        _ => Outcome { result: u.result, events: a.events.into_iter().chain(u.events).collect() },
+    }
+}
+
+/// pipeline.receive_band.
+pub fn receive_band(samples: &[f64], use_erasures: bool, listening: bool, memory: Option<&mut RxMemory>,
+                    ultra: bool) -> Outcome {
+    let mut events = Vec::new();
+    let result = receive_band_inner(samples, use_erasures, listening, memory, ultra, &mut events);
+    Outcome { result, events }
+}
+
+fn receive_band_inner(samples: &[f64], use_erasures: bool, listening: bool, mut memory: Option<&mut RxMemory>,
+                      ultra: bool, events: &mut Vec<Event>) -> Result<ReceiveResult, ReceiveError> {
+    let mut syncs: Vec<Sync> = sync::find_all_preambles(samples, sync::DETECT_THRESHOLD).into_iter()
+        .filter(|s| s.score >= MIN_PREAMBLE_SCORE)
+        .map(|s| Sync { start: s.start as i64, score: s.score, freq_offset_hz: s.freq_offset_hz,
+                        fast_header: s.fast_header, span: None })
+        .collect();
+    if syncs.is_empty() {
+        return Err(ReceiveError::NoPreamble);
+    }
+    let mut newer: Vec<Vec<Newer>> = vec![vec![]; syncs.len()];
+    let mut headers: Vec<(Option<Header>, f64)> = syncs.iter().zip(newer.iter_mut())
+        .map(|(s, nv)| read_header(samples, s, ultra, nv)).collect();
+    let headers_ok = headers.iter().filter(|h| h.0.is_some()).count();
+    let good: Vec<usize> = (0..headers.len()).filter(|&i| headers[i].0.is_some()).collect();
+    if listening {
+        for ((s, (h, _)), nv) in syncs.iter().zip(&headers).zip(&newer) {
+            events.push(Event::Preamble { start: s.start, score: s.score, freq_offset_hz: s.freq_offset_hz,
+                                          header: h.clone(), newer: newer_version(h.as_ref(), nv) });
+        }
+    }
+    if good.is_empty() {
+        let all: Vec<Newer> = newer.into_iter().flatten().collect();
+        return Err(ReceiveError::NoHeader { preambles: syncs.len(), newer: newer_version(None, &all) });
+    }
+    place_postambles(&mut syncs, &mut headers);
+    let first = headers[good[0]].0.clone().unwrap();
+    if ANALOG_MODEMS.contains(&first.modem.as_str()) {
+        return Err(ReceiveError::NotYet("analog picture".into()));
+    }
+    let (image_id, layout) = (first.image_id, first.layout);
+    if listening {
+        events.push(Event::Layout(layout));
+    }
+    // parts: the segments with the same settings, in time order of their first preamble
+    let mut parts: Vec<((String, String, u8, u8, u8), Vec<usize>)> = Vec::new();
+    for &i in &good {
+        let h = headers[i].0.as_ref().unwrap();
+        if h.image_id != image_id {
+            continue;
+        }
+        let k = key_of(h);
+        match parts.iter_mut().find(|(pk, _)| *pk == k) {
+            Some((_, v)) => v.push(i),
+            None => parts.push((k, vec![i])),
+        }
+    }
+    let mut part_list: Vec<Vec<usize>> = parts.into_iter().map(|(_, v)| v).collect();
+    part_list.sort_by_key(|idx| syncs[idx[0]].start); // stable, as Python's sorted
+
+    let (mut st, note) = match memory.as_deref_mut() {
+        Some(m) => m.take(image_id, listening),
+        None => (RxState { listening, ..Default::default() }, None),
+    };
+    if let Some(note) = note {
+        if listening {
+            events.push(Event::Memory { image_id, note });
+        }
+    }
+    let mut part_params: Vec<PartParams> = Vec::new();
+    let mut failure = None;
+    for p_i in 0..part_list.len() {
+        let t_from = if p_i > 0 { (syncs[*part_list[p_i - 1].last().unwrap()].start + 1) as f64 } else { f64::NEG_INFINITY };
+        let t_to = if p_i + 1 < part_list.len() { syncs[part_list[p_i + 1][0]].start as f64 } else { samples.len() as f64 };
+        st.current_part = p_i;
+        match receive_part(samples, &syncs, &headers, &part_list[p_i], t_from, t_to, use_erasures, &layout, &mut st) {
+            Ok(pp) => part_params.push(pp),
+            Err(e) => {
+                failure = Some(e);
+                break;
+            }
+        }
+        events.append(&mut st.events);
+        if st.all_complete(n_objects(&layout)) {
+            break;
+        }
+    }
+    events.append(&mut st.events);
+    let result = if let Some(e) = failure {
+        Err(e)
+    } else if st.objects.is_empty() {
+        Err(ReceiveError::NoPacket { codewords: st.total, preambles: syncs.len(), headers: headers_ok })
+    } else {
+        let main = st.main_part.and_then(|i| part_params.get(i)).unwrap_or(&part_params[0]).clone();
+        Ok(make_result(&mut st, &layout, image_id, syncs.len(), headers_ok, &syncs[good[0]], &main))
+    };
+    if let Some(m) = memory {
+        let complete = st.all_complete(n_objects(&layout));
+        if result.is_ok() && complete {
+            m.forget(image_id);
+        } else {
+            st.events.clear();
+            m.put(image_id, st);
+        }
+    }
+    result
+}
+
+/// pipeline._receive_part: every segment of one part.
+#[allow(clippy::too_many_arguments)]
+fn receive_part(samples: &[f64], syncs: &[Sync], headers: &[(Option<Header>, f64)], idx: &[usize], t_from: f64,
+                t_to: f64, use_erasures: bool, layout: &Layout, st: &mut RxState) -> Result<PartParams, ReceiveError> {
+    let anchor_i = idx[0];
+    let anchor_sync = &syncs[anchor_i];
+    let anchor_h = headers[anchor_i].0.as_ref().unwrap();
+    let pp = PartParams::from_header(anchor_h, use_erasures)
+        .ok_or_else(|| ReceiveError::NotYet(format!("FEC {}", anchor_h.fec)))?;
+    let modem = RxModem::by_name(&anchor_h.modem).ok_or_else(|| ReceiveError::NotYet(format!("modem {}", anchor_h.modem)))?;
+    let bps = pp.blocks_per_segment(&modem);
+    let block_samples = pp.block_samples(&modem);
+    let sync_len = sync_samples(header_kind(&anchor_h.modem));
+    let seg_len = sync_len + bps * block_samples;
+
+    // the segment index of every preamble in this part's window, relative to the anchor
+    let mut found: BTreeMap<i64, usize> = BTreeMap::new();
+    let mut posts: BTreeMap<i64, usize> = BTreeMap::new();
+    for (i, s) in syncs.iter().enumerate() {
+        if !(t_from <= s.start as f64 && (s.start as f64) < t_to) {
+            continue;
+        }
+        let offset = s.start - anchor_sync.start;
+        let j = round_i(offset as f64 / seg_len as f64);
+        let on_grid = ((offset - j * seg_len).abs() as f64) <= 200f64.max(200e-6 * offset.abs() as f64);
+        if !idx.contains(&i) && !(headers[i].0.is_none() && on_grid) {
+            continue;
+        }
+        if s.span.is_some() {
+            posts.insert(j, i);
+        }
+        if !found.contains_key(&j) || s.score > syncs[found[&j]].score {
+            found.insert(j, i);
+        }
+    }
+    let js: Vec<i64> = found.keys().cloned().collect();
+    let starts: Vec<f64> = js.iter().map(|j| syncs[found[j]].start as f64).collect();
+    let (a, b, clock_ratio) = if js.len() >= 2 {
+        let (b, a) = line(&js.iter().map(|&j| j as f64).collect::<Vec<_>>(), &starts);
+        (a, b, Some(b / seg_len as f64))
+    } else {
+        (starts[0] - (js[0] * seg_len) as f64, seg_len as f64, None)
+    };
+    let clock_guess = if clock_ratio.is_none() && posts.contains_key(&js[0]) {
+        postamble_clock(&syncs[found[&js[0]]], Some(&syncs[posts[&js[0]]]))
+    } else {
+        None
+    };
+    let j_first = ((t_from.max(-seg_len as f64) - a) / b).floor() as i64;
+    let j_last = (js.iter().max().unwrap() + 1).min(((t_to - a) / b).floor() as i64);
+    let mut order: Vec<i64> = (j_first..=j_last).collect();
+    order.sort_by_key(|&j| (!found.contains_key(&j), j.abs())); // stable
+
+    for j in order {
+        let (h, h_timing, seg_start, df) = match found.get(&j) {
+            Some(&i) => {
+                let s = &syncs[i];
+                (headers[i].0.as_ref(), headers[i].1, s.start, data_freq_offset(&anchor_h.modem, s.freq_offset_hz))
+            }
+            None => (None, 0.0, round_i(a + b * j as f64), data_freq_offset(&anchor_h.modem, anchor_sync.freq_offset_hz)),
+        };
+        if (seg_start as f64) < t_from || seg_start as f64 >= t_to {
+            continue;
+        }
+        let (n_blocks, first_block) = match h {
+            Some(h) if key_of(h) == key_of(anchor_h) => (h.n_blocks as usize, h.first_block as i64),
+            _ => (bps as usize, anchor_h.first_block as i64 + j * bps),
+        };
+        if first_block < 0 {
+            continue;
+        }
+        let start = seg_start + sync_len + round_i(h_timing.clamp(-MAX_TIMING_STEP, MAX_TIMING_STEP));
+        let mut dec = SegmentDecoder::new(&modem, pp.block, anchor_h.image_id, start, n_blocks, first_block, df,
+                                          clock_ratio, clock_guess);
+        dec.step(samples, st);
+        dec.finish(samples, st);
+        if st.all_complete(n_objects(layout)) {
+            break;
+        }
+    }
+    Ok(pp)
+}
+
+/// pipeline._make_result.
+fn make_result(st: &mut RxState, layout: &Layout, image_id: u16, n_syncs: usize, headers_ok: usize, anchor: &Sync,
+               main: &PartParams) -> ReceiveResult {
+    for o in st.objects.values_mut() {
+        if !o.complete() {
+            o.solved = Some(o.decoder.solve());
+        }
+    }
+    let objects: BTreeMap<usize, Option<Vec<u8>>> = (0..n_objects(layout))
+        .map(|o| (o, st.objects.get(&(o as u8)).and_then(|s| s.data()))).collect();
+    let first = st.objects.values().next().unwrap().first.clone();
+    // (values of object 0 taken first: the loop below changes the objects)
+    let obj0 = st.objects.get(&0);
+    let payload_len = obj0.map_or(0, |o| o.first.obj_len);
+    let source_missing = obj0.map_or(vec![], |o| {
+        o.solved.as_ref().unwrap().1.iter().enumerate().filter(|(_, &k)| !k).map(|(i, _)| i).collect()
+    });
+    let mut partial = BTreeMap::new();
+    for (&o, s) in st.objects.iter_mut() {
+        if objects.get(&(o as usize)).is_some_and(|v| v.is_some()) {
+            continue;
+        }
+        if let Some(p) = s.prefix() {
+            partial.insert(o as usize, (p, s.first.obj_len));
+        }
+    }
+    ReceiveResult {
+        layout: *layout,
+        codec: first.codec,
+        image_id,
+        payload_len,
+        modem: main.modem.clone(),
+        fec: main.fec.clone(),
+        rs_parity: main.rs_parity,
+        interleave_depth: main.block.depth,
+        k: st.objects.values().map(|o| o.k()).sum(),
+        symbols_received: st.objects.values().map(|o| o.decoder.n_received()).sum(),
+        source_missing,
+        codewords_total: st.total,
+        codewords_failed: st.failed,
+        bytes_corrected: st.corrected,
+        syncs_found: n_syncs,
+        headers_ok,
+        preamble_start_s: anchor.start as f64 / SR,
+        preamble_score: anchor.score,
+        freq_offset_hz: anchor.freq_offset_hz,
+        timing_drift: st.max_drift,
+        raw_blocks: st.raw_blocks.clone(),
+        earlier_packets: st.n_before,
+        partial,
+        objects,
+    }
+}
+
+/// For the comparison tests: a MemoryNote's (packets, known, k).
+pub fn note_parts(n: &MemoryNote) -> (usize, Vec<(u8, u16)>, Vec<(u8, usize)>) {
+    (n.packets, n.known.clone(), n.k.clone())
+}

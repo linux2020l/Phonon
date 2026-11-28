@@ -334,6 +334,15 @@ fn events_py<'py>(py: Python<'py>, events: Vec<ic::rx::Event>) -> Vec<Bound<'py,
             Event::Partial { obj, data, length } => ("partial", obj, PyBytes::new(py, &data), length).into_pyobject(py).unwrap().into_any(),
             Event::Block { block, ok, n, snr_db } => ("block", block, ok, n, snr_db).into_pyobject(py).unwrap().into_any(),
             Event::CodewordFailed { block, index } => ("codeword_failed", block, index).into_pyobject(py).unwrap().into_any(),
+            Event::Preamble { start, score, freq_offset_hz, header, newer } => {
+                let h = header.map(|h| PyBytes::new(py, &ic::header::encode(&h).unwrap()));
+                ("preamble", start, score, freq_offset_hz, h, newer).into_pyobject(py).unwrap().into_any()
+            }
+            Event::Layout(l) => ("layout", (l.mode, l.width, l.height, l.cols, l.rows)).into_pyobject(py).unwrap().into_any(),
+            Event::Memory { image_id, note } => {
+                let (packets, known, k) = ic::receiver::note_parts(&note);
+                ("memory", image_id, packets, known, k).into_pyobject(py).unwrap().into_any()
+            }
         };
         t.cast_into().unwrap()
     }).collect()
@@ -362,6 +371,85 @@ fn decode_segment<'py>(py: Python<'py>, samples: Vec<f64>, start: i64, n_blocks:
     });
     let raw = st.raw_blocks.iter().map(|(&b, d)| (b, PyBytes::new(py, d))).collect();
     Ok((events_py(py, st.events), st.total, st.failed, st.corrected, st.max_drift, raw))
+}
+
+/// pipeline.RxMemory in Rust (for receive(memory=...)).
+#[pyclass]
+struct RxMemory {
+    inner: ic::rx::RxMemory,
+}
+
+#[pymethods]
+impl RxMemory {
+    #[new]
+    fn new() -> Self {
+        RxMemory { inner: Default::default() }
+    }
+
+    fn packets(&self, image_id: u16) -> usize {
+        self.inner.packets(image_id)
+    }
+}
+
+/// pipeline.receive in Rust: (result dict or None, error text or None, events).
+#[pyfunction]
+#[pyo3(signature = (samples, use_erasures=true, listening=true, memory=None, band=None))]
+#[allow(clippy::type_complexity)]
+fn receive<'py>(py: Python<'py>, samples: Vec<f64>, use_erasures: bool, listening: bool,
+                memory: Option<PyRefMut<'py, RxMemory>>, band: Option<&str>)
+                -> PyResult<(Option<Bound<'py, pyo3::types::PyDict>>, Option<String>, Vec<Bound<'py, pyo3::types::PyTuple>>)> {
+    let mut memory = memory;
+    let mem = memory.as_mut().map(|m| &mut m.inner);
+    let out = match band {
+        None => ic::receiver::receive(&samples, use_erasures, listening, mem),
+        Some("audible") => ic::receiver::receive_band(&samples, use_erasures, listening, mem, false),
+        Some(_) => ic::receiver::receive_band(&samples, use_erasures, listening, mem, true),
+    };
+    let events = events_py(py, out.events);
+    match out.result {
+        Err(e) => Ok((None, Some(e.to_string()), events)),
+        Ok(r) => {
+            let d = pyo3::types::PyDict::new(py);
+            let objs = pyo3::types::PyDict::new(py);
+            for (o, v) in &r.objects {
+                objs.set_item(o, v.as_ref().map(|b| PyBytes::new(py, b)))?;
+            }
+            d.set_item("objects", objs)?;
+            let l = r.layout;
+            d.set_item("layout", (l.mode, l.width, l.height, l.cols, l.rows))?;
+            d.set_item("codec", r.codec)?;
+            d.set_item("image_id", r.image_id)?;
+            d.set_item("payload_len", r.payload_len)?;
+            d.set_item("modem", &r.modem)?;
+            d.set_item("fec", &r.fec)?;
+            d.set_item("rs_parity", r.rs_parity)?;
+            d.set_item("interleave_depth", r.interleave_depth)?;
+            d.set_item("k", r.k)?;
+            d.set_item("symbols_received", r.symbols_received)?;
+            d.set_item("source_missing", &r.source_missing)?;
+            d.set_item("codewords_total", r.codewords_total)?;
+            d.set_item("codewords_failed", r.codewords_failed)?;
+            d.set_item("bytes_corrected", r.bytes_corrected)?;
+            d.set_item("syncs_found", r.syncs_found)?;
+            d.set_item("headers_ok", r.headers_ok)?;
+            d.set_item("preamble_start_s", r.preamble_start_s)?;
+            d.set_item("preamble_score", r.preamble_score)?;
+            d.set_item("freq_offset_hz", r.freq_offset_hz)?;
+            d.set_item("timing_drift", r.timing_drift)?;
+            let raw = pyo3::types::PyDict::new(py);
+            for (b, v) in &r.raw_blocks {
+                raw.set_item(b, PyBytes::new(py, v))?;
+            }
+            d.set_item("raw_blocks", raw)?;
+            d.set_item("earlier_packets", r.earlier_packets)?;
+            let part = pyo3::types::PyDict::new(py);
+            for (o, (b, n)) in &r.partial {
+                part.set_item(o, (PyBytes::new(py, b), n))?;
+            }
+            d.set_item("partial", part)?;
+            Ok((Some(d), None, events))
+        }
+    }
 }
 
 #[pymodule]
@@ -396,5 +484,7 @@ fn imgsound_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fec_decode_block, m)?)?;
     m.add_class::<RxState>()?;
     m.add_function(wrap_pyfunction!(decode_segment, m)?)?;
+    m.add_class::<RxMemory>()?;
+    m.add_function(wrap_pyfunction!(receive, m)?)?;
     Ok(())
 }

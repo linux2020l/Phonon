@@ -405,3 +405,155 @@ def test_segment_decoder(monkeypatch, modem, snr, echo):
     _segment_checker(monkeypatch, seen)
     pipeline.receive(x)
     assert seen, "no segment decoded"
+
+
+def _py_event(kind, d):
+    """A pipeline event as the core's tuple (see imgsound-py events_py)."""
+    from imgsound import header
+    if kind == "preamble":
+        s, h = d["sync"], d["header"]
+        return ("preamble", s.start, s.score, s.freq_offset_hz,
+                header.encode(h) if h is not None else None, d["newer"])
+    if kind == "layout":
+        l = d["layout"]
+        return ("layout", (l.mode, l.width, l.height, l.cols, l.rows))
+    if kind == "memory":
+        return ("memory", d["image_id"], d["packets"], [tuple(x) for x in d["known"]],
+                sorted(d["k"].items()))
+    if kind == "block":
+        return ("block", d["block"], d["ok"], d["n"], d["snr_db"])
+    return (kind, *d.values())
+
+
+def _same_events(ours, ref):
+    assert [e[0] for e in ours] == [e[0] for e in ref]
+    for a, b in zip(ours, ref):
+        if a[0] == "block":
+            assert a[:4] == b[:4] and (a[4] is None) == (b[4] is None)
+            assert a[4] is None or abs(a[4] - b[4]) < 1e-9
+        elif a[0] == "preamble":
+            assert (a[1], a[4], a[5]) == (b[1], b[4], b[5])
+            assert abs(a[2] - b[2]) < 1e-9 and abs(a[3] - b[3]) < 1e-9
+        else:
+            assert a == b, (a[:2], b[:2])
+
+
+def _compare_receive(x, memory=None, core_memory=None):
+    """pipeline.receive vs core.receive on the same audio: the same result (every field)
+    or the same error, and the same events in the same order. Returns the reference's
+    result (None for an error)."""
+    from imgsound import pipeline
+    ev = []
+    try:
+        ref, err = pipeline.receive(x, events=lambda kind_, **d: ev.append(_py_event(kind_, d)),
+                                    memory=memory), None
+    except pipeline.ReceiveError as e:
+        ref, err = None, str(e)
+    got, got_err, events = core.receive(np.asarray(x, float).tolist(), memory=core_memory)
+    if got_err == "analog picture: not in the native core yet":     # stage 3e
+        assert err is not None and err.startswith("analog") or ref is not None and ref.analog_snr_db is not None
+        n = sum(e[0] == "preamble" for e in events)
+        _same_events(events, ev[:n])
+        return "analog"
+    _same_events(events, ev)
+    assert got_err == err
+    if ref is None:
+        assert got is None
+        return None
+    l = ref.layout
+    want = dict(objects=ref.objects, layout=(l.mode, l.width, l.height, l.cols, l.rows),
+                codec=ref.codec, image_id=ref.image_id, payload_len=ref.payload_len, modem=ref.modem,
+                fec=ref.fec, rs_parity=ref.rs_parity, interleave_depth=ref.interleave_depth, k=ref.k,
+                symbols_received=ref.symbols_received, source_missing=ref.source_missing,
+                codewords_total=ref.codewords_total, codewords_failed=ref.codewords_failed,
+                bytes_corrected=ref.bytes_corrected, syncs_found=ref.syncs_found,
+                headers_ok=ref.headers_ok, timing_drift=ref.timing_drift, raw_blocks=ref.raw_blocks,
+                earlier_packets=ref.earlier_packets, partial=ref.partial)
+    for k, v in want.items():
+        assert got[k] == v, k
+    for k in ("preamble_start_s", "preamble_score", "freq_offset_hz"):
+        assert abs(got[k] - getattr(ref, k)) < 1e-9, k
+    return ref
+
+
+def _noisy(tx, snr, rng, ppm=30.0, lead=24000):
+    from imgsound import channel
+    x = np.concatenate([np.zeros(lead), tx, np.zeros(24000)])
+    return channel.add_noise(channel.clock_offset(x, ppm), snr, 48000, rng)
+
+
+def test_receive_simple_and_rs():
+    """One picture, then the same with Reed-Solomon (erasures), with noise and a clock error."""
+    from imgsound import pipeline
+    rng = np.random.default_rng(1)
+    data = bytes(rng.integers(0, 256, 5000, dtype=np.uint8))
+    for p, snr in ((pipeline.ProtocolParams(modem="air-16qam"), 20),
+                   (pipeline.ProtocolParams(modem="narrow-qpsk", fec="rs"), 9)):
+        assert _compare_receive(_noisy(pipeline.transmit(data, params=p), snr, rng)) is not None
+
+
+def test_receive_long_with_a_lost_preamble():
+    """A transmission of several 30 s segments whose second preamble is destroyed and
+    whose start was not heard: inferred segments, late joining, the clock from the
+    preambles' line."""
+    from imgsound import pipeline
+    rng = np.random.default_rng(2)
+    p = pipeline.ProtocolParams(modem="narrow-qpsk")
+    data = bytes(rng.integers(0, 256, 30000, dtype=np.uint8))
+    tx = pipeline.transmit(data, params=p)
+    from imgsound import sync
+    starts = [s.start for s in sync.find_all_preambles_python(tx, 48000)]
+    assert len(starts) >= 4
+    tx[starts[2] - 2000: starts[2] + 30000] = 0        # the third preamble and header gone
+    x = _noisy(tx[starts[0] + 20000:], 12, rng)        # the first preamble missed too
+    r = _compare_receive(x)
+    assert r is not None and r.syncs_found == len(starts) - 2
+
+
+def test_receive_hybrid_and_file():
+    """A hybrid picture (robust preview part + tiles part: two parts) and a file in
+    several objects with fsk4 (robust headers)."""
+    from imgsound import pipeline
+    from imgsound.image_codec import LAYOUT_FILE, LAYOUT_PREVIEW, Layout
+    rng = np.random.default_rng(3)
+    objs = [bytes(rng.integers(0, 256, n, dtype=np.uint8)) for n in (300, 2500, 2400, 2600, 2500)]
+    lay = Layout(LAYOUT_PREVIEW, 640, 480, 2, 2)
+    tx = pipeline.transmit_objects(objs, lay, params=pipeline.ProtocolParams(modem="air-16qam"))
+    r = _compare_receive(_noisy(tx, 22, rng))
+    assert r is not None
+    files = [bytes(rng.integers(0, 256, n, dtype=np.uint8)) for n in (400, 380)]
+    tx = pipeline.transmit_objects(files, Layout(LAYOUT_FILE, 2, 0), codec=packets.CODEC_FILE,
+                                   params=pipeline.ProtocolParams(modem="fsk4"))
+    assert _compare_receive(_noisy(tx, 8, rng)) is not None
+
+
+def test_receive_ultra_postamble_and_errors():
+    """Ultra (the shifted-down band), a single short segment with its postamble (the
+    clock guess), and the errors: silence, noise only."""
+    from imgsound import pipeline
+    rng = np.random.default_rng(4)
+    data = bytes(rng.integers(0, 256, 1500, dtype=np.uint8))
+    tx = pipeline.transmit(data, params=pipeline.ProtocolParams(modem="ultra-qpsk"))
+    assert _compare_receive(_noisy(tx, 14, rng)) is not None
+    tx = pipeline.transmit(data, params=pipeline.ProtocolParams(modem="air-64qam", postamble=True))
+    _compare_receive(_noisy(tx, 26, rng, ppm=40))
+    assert _compare_receive(np.zeros(96000)) is None
+    assert _compare_receive(rng.standard_normal(200000) * 0.1) is None
+
+
+def test_receive_memory():
+    """Two transmissions of the same picture, each half heard: the second completes it
+    with the packets the first left in RxMemory (the "memory" event, earlier_packets)."""
+    from imgsound import pipeline
+    rng = np.random.default_rng(5)
+    data = bytes(rng.integers(0, 256, 8000, dtype=np.uint8))
+    p = pipeline.ProtocolParams(modem="air-16qam")
+    tx = pipeline.transmit(data, params=p)
+    mem, cmem = pipeline.RxMemory(), core.RxMemory()
+    cut = tx.copy()
+    cut[len(tx) // 2:] = 0
+    _compare_receive(_noisy(cut, 20, rng), mem, cmem)
+    assert mem.packets(packets.make_image_id(data)) == cmem.packets(packets.make_image_id(data)) > 0
+    tx2 = pipeline.transmit_objects([data], pipeline.Layout(), params=p, more=1)
+    r = _compare_receive(_noisy(tx2, 20, rng), mem, cmem)
+    assert r is not None and r.earlier_packets > 0
