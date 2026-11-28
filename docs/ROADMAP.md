@@ -195,6 +195,10 @@ before the protocol settles (the Python GUI is handier while it changes).
       when its transmission ends), plus a log (time, modem, SNR, size, complete or not) and
       a "received while away" list on the Receive screen. Listening already survives the
       screen off (ListenService); the saved audio stays as it is.
+    - **Test card by the size limit**: "Test card" takes `test_card_full.png` (1920x1080) when
+      the chosen size limit is larger than the small card (640x480: presets above 480p and
+      "original"), else `test_card.png`; changing the size switches it (both apps; the APK
+      already packs both from `samples/`).
     - **Language** in Settings: English and Ukrainian from the first release, more later.
       All UI texts in Compose Multiplatform string resources from the start (no hard-coded
       texts in the new screens), so a language is one translated file.
