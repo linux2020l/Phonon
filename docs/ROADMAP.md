@@ -199,6 +199,12 @@ before the protocol settles (the Python GUI is handier while it changes).
       the chosen size limit is larger than the small card (640x480: presets above 480p and
       "original"), else `test_card.png`; changing the size switches it (both apps; the APK
       already packs both from `samples/`).
+    - **Airtime estimate everywhere** (in m:ss, not seconds): on the Transmit screen BEFORE
+      Build, updated live as size / quality / modem / FEC change (from the encoded size and
+      the modem's rate; Build then gives the exact figure), so the user sees "~6:40 on
+      narrow-bpsk, ~0:09 on air-16qam" while choosing; while sending, the time left; on the
+      Receive screen, from the header, the time until the picture can be complete
+      ("complete in ~1:20 if reception holds").
     - **Language** in Settings: English and Ukrainian from the first release, more later.
       All UI texts in Compose Multiplatform string resources from the start (no hard-coded
       texts in the new screens), so a language is one translated file.
