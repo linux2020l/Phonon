@@ -1,6 +1,6 @@
 """HF study: which modem gets a picture through an HF skywave channel, at what SNR.
 
-Channels (imgsound.channel): "ssb" (no fading, 300-2700 Hz, 20 Hz mistuning) and
+Channels (phonon.channel): "ssb" (no fading, 300-2700 Hz, 20 Hz mistuning) and
 the Watterson two-path fading models hf_good / hf_moderate / hf_poor /
 hf_disturbed (ITU-R F.1487 / CCIR 520 conditions, as codec2's --mpg/--mpp/--mpd).
 
@@ -32,7 +32,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from imgsound import channel, measure, pipeline  # noqa: E402
+from phonon import channel, measure, pipeline  # noqa: E402
 
 CHANNELS = ["ssb", "hf_good", "hf_moderate", "hf_poor", "hf_disturbed"]
 MODEMS = ["fsk4", "narrow-bpsk", "narrow-qpsk", "narrow-16qam"]

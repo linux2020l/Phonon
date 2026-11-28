@@ -20,7 +20,7 @@ Writes, from the same numbers (Pillow + numpy; no SVG renderer needed):
             66/108 safe zone; mipmap-anydpi-v26/ic_launcher.xml), drawable/ic_launcher_monochrome.xml
             (Android 13+ themed icons: the line style) and drawable/ic_notify.xml (the
             notification's small icon: the small style)
-  PC:       python/imgsound_gui/icon.ico (16-32 px from the small style, 48-256 from the full
+  PC:       python/phonon_gui/icon.ico (16-32 px from the small style, 48-256 from the full
             one) and icon.png; android/desktop/src/main/resources/phonon.png (the Compose PC app)
 Run (from the repo root): python docs/design/icon/make_icons.py
 """
@@ -32,7 +32,7 @@ from PIL import Image, ImageDraw, ImageFilter
 OUT = Path(__file__).parent
 ROOT = OUT.parents[2]
 RES = ROOT / "android" / "app" / "src" / "main" / "res"
-GUI = ROOT / "python" / "imgsound_gui"
+GUI = ROOT / "python" / "phonon_gui"
 FG_K = 0.62                     # adaptive foreground / monochrome scale: the 66/108 safe zone
 S = 1024                        # canvas
 C = S / 2

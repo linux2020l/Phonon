@@ -1,7 +1,7 @@
 // The shared part of both apps (docs/design: the redesign, step 2): the UI in Compose
 // Multiplatform (commonMain) and the calls into the Rust core (jvmCommonMain: Android and
 // the PC are both JVMs, so Core.kt's JNI calls are the same; the library is
-// libimgsound_jni.so in the APK, imgsound_jni.dll on Windows).
+// libphonon_jni.so in the APK, phonon_jni.dll on Windows).
 import java.util.Properties
 
 plugins {
@@ -44,7 +44,7 @@ kotlin {
 }
 
 android {
-    namespace = "org.imageoversound.shared"
+    namespace = "org.phonon.shared"
     compileSdk = 36
     defaultConfig { minSdk = 24 }
     compileOptions {
@@ -53,7 +53,7 @@ android {
     }
 }
 
-// The core for this PC: core/imgsound-jni as imgsound_jni.dll (cargo, release), in
+// The core for this PC: core/phonon-jni as phonon_jni.dll (cargo, release), in
 // CARGO_TARGET_DIR (outside OneDrive). The desktop app packs it; the tests load it from there.
 val cargoTarget: File = File(System.getenv("CARGO_TARGET_DIR")
     ?: File(System.getProperty("user.home"), ".cargo-target/phonon").path)
@@ -62,11 +62,11 @@ val buildRustDll by tasks.registering(Exec::class) {
     workingDir = core
     executable = File(System.getProperty("user.home"), ".cargo/bin/cargo" +
         if (System.getProperty("os.name").startsWith("Windows")) ".exe" else "").path
-    args("build", "--release", "-p", "imgsound-jni")
+    args("build", "--release", "-p", "phonon-jni")
     environment("CARGO_TARGET_DIR", cargoTarget.path)
-    inputs.dir(core.resolve("imgsound-core/src"))
-    inputs.dir(core.resolve("imgsound-jni/src"))
-    outputs.file(cargoTarget.resolve("release/" + System.mapLibraryName("imgsound_jni")))
+    inputs.dir(core.resolve("phonon-core/src"))
+    inputs.dir(core.resolve("phonon-jni/src"))
+    outputs.file(cargoTarget.resolve("release/" + System.mapLibraryName("phonon_jni")))
 }
 tasks.named<Test>("desktopTest") {
     dependsOn(buildRustDll)

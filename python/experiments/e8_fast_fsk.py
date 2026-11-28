@@ -29,7 +29,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from imgsound import channel, header, measure, modem, modem_fsk, pipeline  # noqa: E402
+from phonon import channel, header, measure, modem, modem_fsk, pipeline  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 FAST_FSK = {

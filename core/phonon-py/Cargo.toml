@@ -1,0 +1,18 @@
+[package]
+name = "phonon-py"
+description = "Python module phonon_core: the Rust core for pytest (docs/CORE.md 9)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "phonon_core"        # the Python module name
+crate-type = ["cdylib"]       # a shared library (.pyd on Windows) that Python imports
+
+[dependencies]
+phonon-core = { path = "../phonon-core" }
+# the Android layer (android_bridge.py's API in Rust), compared with the bridge
+phonon-jni = { path = "../phonon-jni" }
+serde_json = "1"
+# abi3-py310: one build works for every Python >= 3.10 (the 3.12 venv and the 3.10 one)
+pyo3 = { version = "0.27", features = ["extension-module", "abi3-py310"] }

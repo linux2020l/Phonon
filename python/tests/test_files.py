@@ -1,4 +1,4 @@
-"""Files and text messages (imgsound.filedata, codec CODEC_FILE): the wrapped
+"""Files and text messages (phonon.filedata, codec CODEC_FILE): the wrapped
 format, received-name safety, size limits, and the whole chain through the
 simulator, the streaming receiver and the receiver memory ("send more")."""
 
@@ -8,8 +8,8 @@ import zlib
 import numpy as np
 import pytest
 
-from imgsound import channel, filedata, header, packets, pipeline, stream
-from imgsound.image_codec import LAYOUT_FILE, Layout
+from phonon import channel, filedata, header, packets, pipeline, stream
+from phonon.image_codec import LAYOUT_FILE, Layout
 
 FS = 48000
 P = pipeline.ProtocolParams(modem="room-qpsk")
@@ -175,7 +175,7 @@ def _speechlike(seconds, fs=48000, seed=0):
 def test_voice_is_small_ogg_opus_and_plays_back():
     """voice.encode: Ogg/Opus at ~6 kbit/s (~0.8 kB per second), decodes to audio
     of the same length with the same level."""
-    from imgsound import voice
+    from phonon import voice
     x = _speechlike(10.0)
     data = voice.encode(x, 48000)
     assert voice.is_voice_file(data)
@@ -188,7 +188,7 @@ def test_voice_is_small_ogg_opus_and_plays_back():
 
 def test_voice_message_through_the_simulator():
     """A voice message is a file with FLAG_VOICE: the receiver knows to offer Play."""
-    from imgsound import voice
+    from phonon import voice
     data = voice.encode(_speechlike(4.0, seed=1), 48000)
     layout, objects = filedata.encode_voice(data, P, name="voice_test.opus")
     tx = pipeline.transmit_objects(objects, layout, codec=packets.CODEC_FILE, params=P)

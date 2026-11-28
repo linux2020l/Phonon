@@ -1,8 +1,8 @@
-"""Passphrase encryption (imgsound/crypto.py) and sealed files (filedata)."""
+"""Passphrase encryption (phonon/crypto.py) and sealed files (filedata)."""
 import numpy as np
 import pytest
 
-from imgsound import crypto, filedata, packets, pipeline
+from phonon import crypto, filedata, packets, pipeline
 
 # Low KDF cost for the tests (the format allows it; real messages use the defaults).
 FAST = dict(ops=1, mem_log2=13)

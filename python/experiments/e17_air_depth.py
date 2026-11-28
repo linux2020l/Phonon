@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from imgsound import channel, pipeline  # noqa: E402
+from phonon import channel, pipeline  # noqa: E402
 
 OUT = Path(__file__).resolve().parents[2] / "out" / "e17"
 MODEMS = {"air-qpsk": 12.0, "air-16qam": 22.0}           # SNR (dB, 3 kHz) of the test

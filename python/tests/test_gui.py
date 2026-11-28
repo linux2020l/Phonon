@@ -13,16 +13,16 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from imgsound import pipeline  # noqa: E402
+from phonon import pipeline  # noqa: E402
 
 
 @pytest.fixture(scope="module", autouse=True)
 def _own_settings(tmp_path_factory):
     """Remembered devices go to a temporary file, never the user's settings."""
-    from imgsound_gui import devices
-    saved = {k: os.environ.get(k) for k in (devices.SETTINGS_ENV, "IMGSOUND_HOME")}
+    from phonon_gui import devices
+    saved = {k: os.environ.get(k) for k in (devices.SETTINGS_ENV, "PHONON_HOME")}
     os.environ[devices.SETTINGS_ENV] = str(tmp_path_factory.mktemp("settings") / "gui.ini")
-    os.environ["IMGSOUND_HOME"] = str(tmp_path_factory.mktemp("home"))   # signing keys
+    os.environ["PHONON_HOME"] = str(tmp_path_factory.mktemp("home"))   # signing keys
     yield
     for k, v in saved.items():
         if v is None:
@@ -45,7 +45,7 @@ def _clean_up_widgets(app):
     yield
     import gc
     import threading
-    from imgsound_gui.workers import JOB_THREAD
+    from phonon_gui.workers import JOB_THREAD
     end = time.time() + 120
     while any(t.name == JOB_THREAD for t in threading.enumerate()) and time.time() < end:
         app.processEvents()
@@ -65,7 +65,7 @@ def _wait_for_signal(app, tab, seconds=60):
 
 
 def test_transmit_tab_builds_the_test_card(app):
-    from imgsound_gui.tx_tab import TxTab
+    from phonon_gui.tx_tab import TxTab
     tab = TxTab()
     tab.select_modem("room-16qam")
     _wait_for_signal(app, tab)
@@ -80,7 +80,7 @@ def test_transmit_tab_builds_the_test_card(app):
 def test_settings_change_waits_for_build(app):
     """Changing a setting does not rebuild: the signal is outdated and the main
     button asks for "Build signal"; pressing it builds, then it transmits."""
-    from imgsound_gui.tx_tab import TxTab
+    from phonon_gui.tx_tab import TxTab
     tab = TxTab()
     assert tab.signal is None and tab.play_btn.text() == "Build signal"
     _wait_for_signal(app, tab)
@@ -102,9 +102,9 @@ def test_settings_change_waits_for_build(app):
 
 
 def test_modems_listed_fastest_first(app):
-    from imgsound_gui.tx_tab import RANK_BYTES, TxTab
+    from phonon_gui.tx_tab import RANK_BYTES, TxTab
     tab = TxTab()
-    from imgsound import analog
+    from phonon import analog
     names = [tab.modem.itemData(i) for i in range(tab.modem.count())]
     assert tuple(names[-len(analog.ANALOG_MODEMS):]) == analog.ANALOG_MODEMS   # analog last
     names = names[: -len(analog.ANALOG_MODEMS)]
@@ -115,9 +115,9 @@ def test_modems_listed_fastest_first(app):
 def test_custom_band_from_tab_to_tab(app, tmp_path):
     """Band row: presets and custom edges reach the modem name; fsk4 ignores them;
     the receive tab reads the band from the header."""
-    from imgsound import audio_io
-    from imgsound_gui.rx_tab import RxTab
-    from imgsound_gui.tx_tab import TxTab
+    from phonon import audio_io
+    from phonon_gui.rx_tab import RxTab
+    from phonon_gui.tx_tab import TxTab
     tx = TxTab()
     tx.select_modem("narrow-qpsk")
     assert tx.params().modem == "narrow-qpsk" and not tx.band_lo.isEnabled()
@@ -145,7 +145,7 @@ def test_custom_band_from_tab_to_tab(app, tmp_path):
 
 
 def test_tiles_give_one_row_per_tile(app):
-    from imgsound_gui.tx_tab import TxTab
+    from phonon_gui.tx_tab import TxTab
     tab = TxTab()
     tab.mode.setCurrentText("tiles")       # default grid 2 x 2
     tab.signal = None
@@ -155,9 +155,9 @@ def test_tiles_give_one_row_per_tile(app):
 
 def test_receive_tab_decodes_a_recording(app, tmp_path):
     """Transmit tab -> WAV -> Receive tab: picture complete, table and map filled."""
-    from imgsound import audio_io
-    from imgsound_gui.rx_tab import RxTab
-    from imgsound_gui.tx_tab import TxTab
+    from phonon import audio_io
+    from phonon_gui.rx_tab import RxTab
+    from phonon_gui.tx_tab import TxTab
     tx = TxTab()
     tx.mode.setCurrentText("tiles")
     tx.signal = None
@@ -182,10 +182,10 @@ def test_receive_tab_listens_live(app, tmp_path, monkeypatch):
     Stop. The recorder itself is replaced by a no-op. Everything heard is
     saved to a WAV file, which decodes like the live audio did."""
     import numpy as np
-    from imgsound import audio_io, channel, pipeline
-    from imgsound_gui import rx_tab
-    from imgsound_gui.rx_tab import RxTab
-    from imgsound_gui.tx_tab import TxTab
+    from phonon import audio_io, channel, pipeline
+    from phonon_gui import rx_tab
+    from phonon_gui.rx_tab import RxTab
+    from phonon_gui.tx_tab import TxTab
     monkeypatch.setattr(rx_tab, "LIVE_DIR", tmp_path)
     tx = TxTab()
     tx.select_modem("room-qpsk")
@@ -236,9 +236,9 @@ def test_send_more_and_beacon_then_receive_from_memory(app, tmp_path):
     packets. Receive tab: a recording with half the picture is kept, the
     send-more recording then completes it."""
     import numpy as np
-    from imgsound import audio_io
-    from imgsound_gui.rx_tab import RxTab
-    from imgsound_gui.tx_tab import TxTab
+    from phonon import audio_io
+    from phonon_gui.rx_tab import RxTab
+    from phonon_gui.tx_tab import TxTab
     tx = TxTab()
     tx.player = _FakePlayer()
     tx.select_modem("room-qpsk")
@@ -277,7 +277,7 @@ def test_send_more_and_beacon_then_receive_from_memory(app, tmp_path):
 
 def test_preview_follows_picture_settings_without_building(app):
     """The picture preview (and its size) updates on its own; the signal does not."""
-    from imgsound_gui.tx_tab import TxTab
+    from phonon_gui.tx_tab import TxTab
     tab = TxTab()
     end = time.time() + 30
     while tab.layout_info is None and time.time() < end:
@@ -297,9 +297,9 @@ def test_preview_follows_picture_settings_without_building(app):
 def test_analog_modem_in_transmit_tab(app, tmp_path):
     """An analog modem: preview without building, build gives a signal (no packet
     map, no Send more), and the receive tab decodes a recording of it."""
-    from imgsound import audio_io
-    from imgsound_gui.rx_tab import RxTab
-    from imgsound_gui.tx_tab import TxTab
+    from phonon import audio_io
+    from phonon_gui.rx_tab import RxTab
+    from phonon_gui.tx_tab import TxTab
     tx = TxTab()
     tx.select_modem("air-scan-analog")
     end = time.time() + 30
@@ -325,10 +325,10 @@ def test_file_and_text_message_from_tab_to_tab(app, tmp_path, monkeypatch):
     """Transmit tab sends a file, then a text message (no picture settings
     shown); the Receive tab decodes each from a WAV, saves it at once under its
     own name (never overwriting) and offers "Save file as"."""
-    from imgsound import audio_io, filedata
-    from imgsound_gui import rx_tab
-    from imgsound_gui.rx_tab import RxTab
-    from imgsound_gui.tx_tab import TxTab
+    from phonon import audio_io, filedata
+    from phonon_gui import rx_tab
+    from phonon_gui.rx_tab import RxTab
+    from phonon_gui.tx_tab import TxTab
     monkeypatch.setattr(rx_tab, "RECEIVED_DIR", tmp_path / "received")
     src = tmp_path / "notes.txt"
     src.write_bytes(b"line of notes\n" * 400)
@@ -365,10 +365,10 @@ def test_voice_message_from_tab_to_tab(app, tmp_path, monkeypatch):
     """Voice message: audio -> Opus on the Transmit tab, received as a voice file
     with its Play button on the Receive tab."""
     import numpy as np
-    from imgsound import audio_io
-    from imgsound_gui import rx_tab
-    from imgsound_gui.rx_tab import RxTab
-    from imgsound_gui.tx_tab import TxTab
+    from phonon import audio_io
+    from phonon_gui import rx_tab
+    from phonon_gui.rx_tab import RxTab
+    from phonon_gui.tx_tab import TxTab
     monkeypatch.setattr(rx_tab, "RECEIVED_DIR", tmp_path / "received")
     t = np.arange(3 * 48000) / 48000
     speech = 0.3 * np.sin(2 * np.pi * 3 * t) ** 2 * np.sin(2 * np.pi * 220 * t)
@@ -393,10 +393,10 @@ def test_encrypted_picture_and_text_from_tab_to_tab(app, tmp_path, monkeypatch):
     """Encryption on: the Transmit tab seals the picture (one WebP, sent as a
     file) and a text; the Receive tab asks for the passphrase, says so when it
     is wrong, and opens it with the right one without receiving again."""
-    from imgsound import audio_io, crypto, filedata
-    from imgsound_gui import rx_tab
-    from imgsound_gui.rx_tab import RxTab
-    from imgsound_gui.tx_tab import TxTab
+    from phonon import audio_io, crypto, filedata
+    from phonon_gui import rx_tab
+    from phonon_gui.rx_tab import RxTab
+    from phonon_gui.tx_tab import TxTab
     monkeypatch.setattr(rx_tab, "RECEIVED_DIR", tmp_path / "received")
     monkeypatch.setattr(crypto.seal, "__kwdefaults__",
                         {**crypto.seal.__kwdefaults__, "ops": 1, "mem_log2": 13})
@@ -439,8 +439,8 @@ def test_encrypted_picture_and_text_from_tab_to_tab(app, tmp_path, monkeypatch):
 def test_audio_devices_are_remembered(app, monkeypatch):
     """The chosen device is remembered by its label; one not there any more
     (unplugged) falls back to the system default and is found again by Refresh."""
-    from imgsound_gui import audio, devices
-    from imgsound_gui.devices import DeviceChoice
+    from phonon_gui import audio, devices
+    from phonon_gui.devices import DeviceChoice
     plugged = [(None, "System default"), (3, "Speakers [MME]"), (7, "USB Audio [MME]")]
     monkeypatch.setattr(audio, "output_devices", lambda: list(plugged))
     monkeypatch.setattr(devices, "_rescan", lambda: None)
@@ -463,12 +463,12 @@ def test_audio_devices_are_remembered(app, monkeypatch):
 def test_signed_text_from_tab_to_tab(app, tmp_path, monkeypatch):
     """Sign is off until there is a key; a signed text arrives with "unknown key",
     Trust this key makes it "trusted"."""
-    from imgsound import audio_io, signing
-    from imgsound_gui import rx_tab
-    from imgsound_gui.rx_tab import RxTab
-    from imgsound_gui.tx_tab import TxTab
+    from phonon import audio_io, signing
+    from phonon_gui import rx_tab
+    from phonon_gui.rx_tab import RxTab
+    from phonon_gui.tx_tab import TxTab
     monkeypatch.setattr(rx_tab, "RECEIVED_DIR", tmp_path / "received")
-    monkeypatch.setenv("IMGSOUND_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("PHONON_HOME", str(tmp_path / "home"))
     tx = TxTab()
     assert not tx.sign.isEnabled()                       # no key yet
     signing.Signer.new("UR0GUI").save()

@@ -1,13 +1,13 @@
 # Versions and checkpoints
 
 Three things have versions, kept apart on purpose (and the program itself: `APP_VERSION`
-in `imgsound/versions.py`, its features, UI and platform, shown with them on both apps as
+in `phonon/versions.py`, its features, UI and platform, shown with them on both apps as
 **Phonon v0.2 · TX-5 · RX-10 · Rust core**; the Android versionName comes from it):
 
 - **Protocol** (the on-air format): `header.VERSION`, sent in every header. A receiver
   reads only its own version (an older recording needs an older receiver: `live_regress.py
   --rev`). PROTOCOL.md is its specification.
-- **Transmitter** (`imgsound/versions.py` `TX_VERSION`): what is sent with that format:
+- **Transmitter** (`phonon/versions.py` `TX_VERSION`): what is sent with that format:
   pilot, postamble, PAPR targets, lead-in tone, defaults.
 - **Receiver** (`RX_VERSION`): how the audio is decoded: channel estimate, clock, soft
   bits, second pass.

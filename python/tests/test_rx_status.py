@@ -1,9 +1,9 @@
-"""Receiver status display (imgsound/rx_status.py): the SNR estimate per block, the
+"""Receiver status display (phonon/rx_status.py): the SNR estimate per block, the
 thresholds it is compared with, and the lamps over a real streamed transmission."""
 import numpy as np
 
-from imgsound import channel, pipeline, rx_status, stream
-from imgsound.modem import get_modem
+from phonon import channel, pipeline, rx_status, stream
+from phonon.modem import get_modem
 
 
 def test_need_db_by_modulation_and_rate():

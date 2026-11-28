@@ -30,8 +30,8 @@ import dataclasses
 import sys
 from pathlib import Path
 
-from imgsound import audio_io, filedata, image_codec, ldpc, packets, pipeline, voice
-from imgsound.modem import MODEMS, band_problem, split_band, supports_band, with_band
+from phonon import audio_io, filedata, image_codec, ldpc, packets, pipeline, voice
+from phonon.modem import MODEMS, band_problem, split_band, supports_band, with_band
 
 
 def add_protocol_args(ap: argparse.ArgumentParser) -> None:
@@ -123,14 +123,14 @@ def main() -> int:
                     help="sign with your key (keys.py new CALLSIGN first): legal on amateur "
                          "bands, the receiver sees who sent it and that nothing was changed")
     args = ap.parse_args()
-    from imgsound import rust_core
-    rust_core.enable()                 # the Rust core builds the signal (IMGSOUND_CORE=0: Python)
+    from phonon import rust_core
+    rust_core.enable()                 # the Rust core builds the signal (PHONON_CORE=0: Python)
 
     params = dataclasses.replace(protocol_params(args), fm_emphasis_comp=args.fm_comp)
     args.passphrase = ask_passphrase(args) if args.encrypt or args.passphrase else None
     args.signer = None
     if args.sign:
-        from imgsound import signing
+        from phonon import signing
         try:
             args.signer = signing.Signer.load()
         except FileNotFoundError:

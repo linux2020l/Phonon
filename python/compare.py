@@ -49,7 +49,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from imgsound import channel, image_codec, pipeline
+from phonon import channel, image_codec, pipeline
 
 import bench_codec2
 

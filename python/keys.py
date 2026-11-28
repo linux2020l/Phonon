@@ -1,7 +1,7 @@
-"""Signing keys for signed transmissions (imgsound/signing.py, Ed25519).
+"""Signing keys for signed transmissions (phonon/signing.py, Ed25519).
 
 Legal on amateur bands: a signature hides nothing, it proves who sent it.
-Keys are kept OUTSIDE the project, in %USERPROFILE%\\.imgsound\\ :
+Keys are kept OUTSIDE the project, in %USERPROFILE%\\.phonon\\ :
   signing_key        your secret key (never share it, never commit it)
   trusted_keys.txt   'CALLSIGN KEY' lines of the stations you trust
 
@@ -17,7 +17,7 @@ Then: encode.py ... --sign   (decode.py says who signed it and whether it is val
 import argparse
 import sys
 
-from imgsound import signing
+from phonon import signing
 
 
 def main() -> int:

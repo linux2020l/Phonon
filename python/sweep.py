@@ -29,7 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
-from imgsound import channel, ldpc, measure, pipeline
+from phonon import channel, ldpc, measure, pipeline
 
 # Plot styling. Categorical colours in a FIXED order: a channel always keeps
 # its colour, no matter which channels are selected on the command line.

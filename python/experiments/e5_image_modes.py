@@ -20,7 +20,7 @@ from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from imgsound import image_codec  # noqa: E402
+from phonon import image_codec  # noqa: E402
 
 ROOT = HERE.parents[1]
 Q = image_codec.DEFAULT_QUALITY

@@ -72,7 +72,7 @@ Progressive coding / UEP (section 3.6) spans several layers.
   image length, sequence number, data, CRC-32 (14 bytes of overhead). Any single good
   packet tells the receiver the image size and the packet count, so there is no separate
   frame header that could be lost. One packet = one RS codeword's message (223 bytes,
-  209 of them image data). Format: `python/imgsound/packets.py`.
+  209 of them image data). Format: `python/phonon/packets.py`.
 
 ### 3.3 Fountain codes
 
@@ -84,7 +84,7 @@ Progressive coding / UEP (section 3.6) spans several layers.
 - Options: **RaptorQ** (RFC 6330, production quality) or simple **LT codes** (as a
   learning exercise first).
 - **Decided (M4):** neither, for now: a **systematic random linear fountain code over
-  GF(2)** with Gaussian-elimination decoding (`python/imgsound/fountain.py`). Reason: our
+  GF(2)** with Gaussian-elimination decoding (`python/phonon/fountain.py`). Reason: our
   images have only tens to hundreds of symbols, where LT codes need 30-50 % extra symbols,
   while a random linear code needs only K + a few (failure < 2^-m with m extra symbols).
   Decoding is O(K^3) bit operations, instant for K up to ~1000 (~200 KB images).
@@ -180,7 +180,7 @@ Two families, chosen per channel:
    aggressive limiters or compressors. It survives clipping because the envelope is
    constant.
 
-**Implemented (M5):** `python/imgsound/modem_ofdm.py`, NARROW profile:
+**Implemented (M5):** `python/phonon/modem_ofdm.py`, NARROW profile:
 
 | Parameter | Value |
 |-----------|-------|
@@ -293,7 +293,7 @@ prediction, dimmed toward grey).
 The layers below the image codec only move objects (byte strings) with fountain
 codes, so any file is sent the same way as a picture; nothing changes on air but
 two new ids: packet codec `CODEC_FILE` = 2 and header layout mode `LAYOUT_FILE` = 3
-(width = number of objects). Format and rules in `imgsound/filedata.py`:
+(width = number of objects). Format and rules in `phonon/filedata.py`:
 
 - The file is wrapped: version, flags (zlib, text message), size, CRC-32 of the
   content, name (UTF-8, <= 200 B), then the content, zlib-compressed only when that
@@ -321,7 +321,7 @@ two new ids: packet codec `CODEC_FILE` = 2 and header layout mode `LAYOUT_FILE` 
   air-16qam (4.4 s) and `DESIGN.md` (87 kB, 34 kB on air, 16.5 s, 240/240 codewords)
   laptop -> phone, the file bit-exact (same hash); a typed message phone -> laptop
   microphone on room-16qam (2.1 s). The app saves received files to its
-  `files/received` folder (`adb pull /sdcard/Android/data/org.imageoversound.app/
+  `files/received` folder (`adb pull /sdcard/Android/data/org.phonon.app/
   files/received`), the desktop GUI to `out/received/`.
 
 ### 3.8 Voice messages (since 2026-11-26)
@@ -329,7 +329,7 @@ two new ids: packet codec `CODEC_FILE` = 2 and header layout mode `LAYOUT_FILE` 
 - A voice message is a file (3.7) with `FLAG_VOICE` (flags bit 2): an Ogg/Opus
   recording, named `voice_<time>.opus`. The receiver offers "Play" and saves it like
   any file; any audio player opens it. Nothing new on air.
-- Opus at 6 kbit/s (its lowest rate), 16 kHz mono input (`imgsound/voice.py`; PC:
+- Opus at 6 kbit/s (its lowest rate), 16 kHz mono input (`phonon/voice.py`; PC:
   PyAV, Android: MediaRecorder with Ogg + Opus, Android 10+). Speech comes out at
   ~4.5-6.5 kbit/s (Opus is VBR): 10 s = 6-8 kB, ~2 s on air-16qam, ~60 s on
   narrow-qpsk. Codec2 (1.2-3.2 kbit/s, the radio amateurs' codec) would be 2-5x
@@ -352,7 +352,7 @@ two new ids: packet codec `CODEC_FILE` = 2 and header layout mode `LAYOUT_FILE` 
 **Not allowed on amateur bands** (section 8): off by default, chosen per transmission,
 with a warning. For acoustic links, cables and bands whose rules allow it. The author's
 choice: real end-to-end encryption with a passphrase only (no public keys: that is the
-level of military radios, not needed here). Format and code: `imgsound/crypto.py`.
+level of military radios, not needed here). Format and code: `phonon/crypto.py`.
 
 - **Where:** the whole wrapped file (3.7) is sealed BEFORE it is cut into objects. So
   packets, fountain code, FEC, RxMemory and "Send more" are unchanged: they move
@@ -389,10 +389,10 @@ level of military radios, not needed here). Format and code: `imgsound/crypto.py
 **Legal on amateur bands** (the content stays readable): a signature proves that the
 owner of a key sent exactly these bytes. The callsign travels in the clear, as the rules
 want; anyone can SAY a callsign, the signature makes it hard to fake (an announcement,
-coordinates, an order in an emergency net). Code and format: `imgsound/signing.py`.
+coordinates, an order in an emergency net). Code and format: `phonon/signing.py`.
 
 - Ed25519 (libsodium via PyNaCl). One key pair per station (`keys.py new CALLSIGN`),
-  kept outside the project (`%USERPROFILE%\.imgsound\signing_key`); the public key is
+  kept outside the project (`%USERPROFILE%\.phonon\signing_key`); the public key is
   shared as 'CALLSIGN KEY' (base64) or checked by its fingerprint (16 hex digits,
   BLAKE2b-64, short enough to read out).
 - The wrapped file is put in a signed blob (0x82, callsign, public key, content, 64-byte
@@ -415,7 +415,7 @@ Not for a radio (it passes ~3 kHz), not through Telegram / Bluetooth / lossy cod
 
 **Design: a transverter.** The whole transmission (preamble, header, data) is built as
 an audible narrow-band one in the baseband 400-3400 Hz and shifted up by 17 kHz to
-17.4-20.4 kHz (`imgsound/ultra.py`); the receiver shifts the recording down and runs the
+17.4-20.4 kHz (`phonon/ultra.py`); the receiver shifts the recording down and runs the
 unchanged receiver on it. Sync, both headers, OFDM, LDPC, fountain code, RxMemory: all
 the proven code. The header's modem id (`ultra-*`) confirms the band: a header read in
 the other band is garbage (`pipeline._read_header(..., ultra)`).
@@ -606,11 +606,11 @@ WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
    **Done.** Implementation: continuous-phase 4-FSK, 250 baud (500 bit/s), Gray-mapped
    tones 1000/1250/1500/1750 Hz, non-coherent detection. Linear-chirp preamble
    800->2000 Hz (0.2 s) for timing. A 14-byte header (magic, version, codec, length,
-   CRC-32 of the payload, CRC-16 of the header), see `python/imgsound/framing.py`.
+   CRC-32 of the payload, CRC-16 of the header), see `python/phonon/framing.py`.
    A 320x240 test card at WebP q50 is ~3.9 KB, so ~63 s of airtime. That is slower than
    Robot36, as expected for a 500 bit/s FSK; speed comes from OFDM (M5).
 2. **M2:** channel simulator, plus measurement of BER/success rate versus SNR.
-   **Done.** `imgsound/channel.py` models `ideal`, `cable`, `fm` (300-2800 Hz, 750 us
+   **Done.** `phonon/channel.py` models `ideal`, `cable`, `fm` (300-2800 Hz, 750 us
    emphasis, soft limiter after pre-emphasis), `ssb` (300-2700 Hz, 20 Hz offset) and
    `acoustic` (500-7000 Hz, echoes at 1.5/6/15 ms). SNR is defined in a 3 kHz bandwidth.
    The ideal-channel BER matches the textbook non-coherent 4-FSK curve (this is a unit
@@ -1073,7 +1073,7 @@ WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
    a moving channel (e.g. decision-directed from decoded codewords), and why the start
    of a segment is worse. Run 6 (room-16qam/ldpc12 and acoustic-16qam/ldpc12 are in the
    test file) will tell how much of this matters at rate 1/2.
-9. **M9: streaming receiver** (`imgsound.stream.StreamReceiver`, done). Decodes while
+9. **M9: streaming receiver** (`phonon.stream.StreamReceiver`, done). Decodes while
    the audio arrives instead of after a whole recording; this is what a real transceiver
    needs. A state machine over a rolling buffer: idle (preamble search every 0.25 s) ->
    header -> decode each block as soon as its audio is complete (the same
@@ -1354,7 +1354,7 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     only for radios at 4-10 dB SNR, where it would replace the slow fsk4 (106 s) with a
     ~20 s noisy picture; next steps there: metadata in the segment header (cuts ~9 s),
     HDA (DC and low chunks digital, the rest analog), real photos instead of the test card.
-    **In the protocol (2026-11-25, experimental, `imgsound/analog.py`):** two modems with
+    **In the protocol (2026-11-25, experimental, `phonon/analog.py`):** two modems with
     fixed ids, `narrow-analog` (radio, robust header) and `air-analog` (acoustic, fast
     header). The receiver needs no settings: the normal and the streaming receiver see
     the header's modem and branch. Signal: preamble + header (image_id, layout) + two
@@ -1555,7 +1555,7 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
   - E16 Doppler pilot for the air modes (2026-11-26; after the ultra pilot, DESIGN 3.11).
     A phone moving in a hand is a time warp (v / 343 m/s); air-16qam lost everything from
     0.03 m/s in the simulation (`channel.moving_source`), air-qpsk from 0.13 m/s.
-    `imgsound/doppler.py` (shared with ultra): a 7 kHz pilot (~-11 dB of the signal) in a
+    `phonon/doppler.py` (shared with ultra): a 7 kHz pilot (~-11 dB of the signal) in a
     150 Hz notch of the air carriers (`OfdmProfile.notch_hz`: 1576 -> 1564 carriers, 0.8 %;
     the timing estimate skips the pilot pair across the notch), PilotTracker (two-stage
     filter, stage 2 passes +-25 Hz and stops from 70 Hz, consistency gate, track smoothed
@@ -1706,7 +1706,7 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     level stays 0.12; a lower level only for the dense modes (high SNR) would be possible
     (per-modem level, the receiver does not care), not proposed now.
   - E21 receiver status display (2026-11-27, the author: "like EasyPAL's sync column").
-    `imgsound/rx_status.py` (shared by the GUI, `imgsound_gui/sync_status.py`, and the
+    `phonon/rx_status.py` (shared by the GUI, `phonon_gui/sync_status.py`, and the
     app, `android_bridge.Receiver.status_json` + `SyncRow` in ReceiveScreen.kt): lamps
     input / pilot / preamble / header / data / picture (grey / green / yellow / red) and an
     SNR bar with a mark at what the modulation needs. New: `DemodResult.snr_db` (per
@@ -1821,7 +1821,7 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     subtracted, the failed codewords decoded again (RX-9 candidate). A neural receiver
     stays worth measuring on channels where E25's grid part finds non-Gaussian or
     non-linear error (FM radio, a moving phone).
-  - E26 late-echo canceller (2026-11-27, RX-9; E25's finding; `imgsound/echo.py`). In the
+  - E26 late-echo canceller (2026-11-27, RX-9; E25's finding; `phonon/echo.py`). In the
     second pass, for the codewords still lost: the transmitted audio is rebuilt from the
     receiver's own decisions (every OFDM block's demodulated bytes through
     `modulate_block`: scrambler, pilots, prefix and PAPR clipping as sent; placed at the

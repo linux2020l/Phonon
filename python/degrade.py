@@ -28,8 +28,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
-from imgsound import channel, image_codec, pipeline
-from imgsound.modem import MODEMS
+from phonon import channel, image_codec, pipeline
+from phonon.modem import MODEMS
 
 SECONDS_PER_AIRTIME_SECOND = 0.03
 

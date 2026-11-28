@@ -1,5 +1,5 @@
-"""E15: parallel line-scan analog (imgsound.scan, FM like SSTV, 12 channels) vs
-the DCT analog air-analog (imgsound.analog) on acoustic paths.
+"""E15: parallel line-scan analog (phonon.scan, FM like SSTV, 12 channels) vs
+the DCT analog air-analog (phonon.analog) on acoustic paths.
 
 Question: the DCT analog turned into "porridge" live (2026-11-26). Does the
 line scan stay a picture where it fails, and at what airtime?
@@ -8,15 +8,15 @@ Systems (320x240 colour unless noted):
   dct q50 / dct q100      air-analog, 50 / 100 % of the coefficients (4.6 / 7.2 s)
   scan q1 / scan q50      air-scan, 1.5 / 2.75 ms per pixel (15.9 / 27.7 s)
   scan small q1           air-scan of a 216x162 picture, upscaled (~7.5 s: dct q100's airtime)
-  ofdm scan               imgsound.oscan: the line scan over OFDM carriers (7.0 s)
+  ofdm scan               phonon.oscan: the line scan over OFDM carriers (7.0 s)
 Channels (all with a 30 ppm clock error): ideal at 10-40 dB; a headset mic
 (band 100-15000 Hz); the simulator's "acoustic" model (500-7000 Hz, echoes);
 measured rooms (hardware runs 5, 9 = 2 m, 11); a waved hand (moving echo); a
 fast receiver AGC. PSNR against the original picture at 320x240 (both systems
 lose their own share already without noise: 4:2:0 / dropped coefficients).
 
-The candidates' code (imgsound/scan.py, imgsound/oscan.py) and the DCT analog
-were removed after E15 (the winner became imgsound/analog.py); run this script
+The candidates' code (phonon/scan.py, phonon/oscan.py) and the DCT analog
+were removed after E15 (the winner became phonon/analog.py); run this script
 at commit f7fa25b:  git worktree add ../e15 f7fa25b, then from ../e15/python.
 
 Run (from python/):  & $py experiments/e15_line_scan.py      (~4 min, all cores)
@@ -36,7 +36,7 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from imgsound import analog, channel, header, image_codec, oscan, pipeline, scan, sync  # noqa: E402
+from phonon import analog, channel, header, image_codec, oscan, pipeline, scan, sync  # noqa: E402
 
 FS = 48000
 ROOT = Path(__file__).resolve().parents[2]

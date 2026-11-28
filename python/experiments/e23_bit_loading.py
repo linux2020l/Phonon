@@ -53,8 +53,8 @@ RUNS = [("rec2.wav", 0, "d48 pilot", None, 0.0),
 
 def _sent_points(depth):
     """The data points of every block, as sent (block order)."""
-    from imgsound import pipeline
-    from imgsound.modem import get_modem
+    from phonon import pipeline
+    from phonon.modem import get_modem
     m = get_modem(MODEM)
     sent = []
     orig = m._map
@@ -73,7 +73,7 @@ def run_audio(run):
     rec, idx = run[0], run[1]
     sys.path.insert(0, str(ROOT))
     import live_regress as lr
-    from imgsound import audio_io
+    from phonon import audio_io
     x, _ = audio_io.load_recording(ROOT.parent / "out" / "live" / "morning" / rec)
     st = lr._starts(x)
     a = st[idx] - 24000
@@ -88,8 +88,8 @@ def block_points(run, audio=None):
     (symbol, carrier) of a block as two index arrays, [(channel, looks) per carrier] of
     the same blocks)."""
     _, _, label, depth, _ = run
-    from imgsound import pipeline
-    from imgsound.modem import get_modem
+    from phonon import pipeline
+    from phonon.modem import get_modem
     x = run_audio(run) if audio is None else audio
     sent = _sent_points(depth)
     m = get_modem(MODEM)
@@ -144,7 +144,7 @@ def block_points(run, audio=None):
 
 def measure(run):
     """Per-carrier effective SNR (dB) of one live transmission, plus its decode result."""
-    from imgsound.modem import get_modem
+    from phonon.modem import get_modem
     label, result, pairs, note, (_, carrier), _ = block_points(run)
     if pairs is None:
         return label, result, None, note
@@ -278,7 +278,7 @@ def analyze():
     rate = 2 / 3
     # GAP from the live outcome of uniform 1024QAM 2/3: the largest gap that still says
     # "decodes" for every run that decoded completely, the smallest for those that did not.
-    from imgsound.modem import get_modem
+    from phonon.modem import get_modem
     car_hz = get_modem(MODEM).carriers * get_modem(MODEM).profile.spacing_hz
     print("\nper run: effective SNR per carrier (median, 10th percentile; per 2 kHz band)")
     norm = []

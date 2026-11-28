@@ -25,7 +25,7 @@ import numpy as np
 from scipy.fft import irfft, rfft
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from imgsound import fec, ldpc, modem_ofdm  # noqa: E402
+from phonon import fec, ldpc, modem_ofdm  # noqa: E402
 
 OUT = Path(__file__).resolve().parents[2] / "out" / "e18"
 K = ldpc.CODES["ldpc12"]

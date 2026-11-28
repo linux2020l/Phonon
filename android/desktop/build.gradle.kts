@@ -1,5 +1,5 @@
 // The PC app (Windows) on the shared UI: a window around PhononApp, with the Rust core as
-// imgsound_jni.dll in the app's resources. `gradlew :desktop:run` starts it;
+// phonon_jni.dll in the app's resources. `gradlew :desktop:run` starts it;
 // `gradlew :desktop:packageMsi` / `packageExe` build an installer (jpackage; needs WiX 3 on
 // the PATH) into desktop/build/compose/binaries/. No Python needed.
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
@@ -10,9 +10,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// The app's version: python/imgsound/versions.py APP_VERSION (one place for every app).
+// The app's version: python/phonon/versions.py APP_VERSION (one place for every app).
 val appVersion: String = Regex("APP_VERSION = \"([^\"]+)\"")
-    .find(rootProject.file("../python/imgsound/versions.py").readText())!!.groupValues[1]
+    .find(rootProject.file("../python/phonon/versions.py").readText())!!.groupValues[1]
 
 kotlin { jvmToolchain(17) }
 
@@ -21,7 +21,7 @@ dependencies {
     implementation(compose.desktop.currentOs)
 }
 
-// The core next to the app: resources/<os>-<arch>/imgsound_jni.dll (Compose Desktop packs the
+// The core next to the app: resources/<os>-<arch>/phonon_jni.dll (Compose Desktop packs the
 // folder and names it in compose.application.resources.dir, where NativeLib finds it).
 val nativeDir = layout.buildDirectory.dir("native")
 val copyRustDll by tasks.registering(Copy::class) {
@@ -32,7 +32,7 @@ val copyRustDll by tasks.registering(Copy::class) {
 
 compose.desktop {
     application {
-        mainClass = "org.imageoversound.desktop.MainKt"
+        mainClass = "org.phonon.desktop.MainKt"
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "Phonon"
@@ -42,7 +42,7 @@ compose.desktop {
             vendor = "Reyni"
             appResourcesRootDir.set(nativeDir)
             windows {
-                iconFile.set(rootProject.file("../python/imgsound_gui/icon.ico"))
+                iconFile.set(rootProject.file("../python/phonon_gui/icon.ico"))
                 menu = true
                 shortcut = true
                 menuGroup = "Phonon"

@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from imgsound import channel, fec, header, image_codec, modem, pipeline, stream
-from imgsound.image_codec import Layout
+from phonon import channel, fec, header, image_codec, modem, pipeline, stream
+from phonon.image_codec import Layout
 
 FS = 48000
 

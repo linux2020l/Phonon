@@ -3,7 +3,7 @@
     python make_shortcut.py
 
 Windows only. The shortcut runs the venv's pythonw.exe (no console window) on
-desktop.py, in this folder, with imgsound_gui/icon.ico. The paths are taken
+desktop.py, in this folder, with phonon_gui/icon.ico. The paths are taken
 from where this script and the running Python are, so nothing personal is
 stored in the project. Run it again after moving the project or the venv.
 """
@@ -24,7 +24,7 @@ def main() -> int:
     if not pythonw.exists():
         print(f"ERROR: {pythonw} not found (run this with the venv's python.exe)")
         return 2
-    icon = HERE / "imgsound_gui" / "icon.ico"
+    icon = HERE / "phonon_gui" / "icon.ico"
     # WScript.Shell is Windows' built-in COM object for .lnk files; PowerShell
     # can create it without any extra Python package.
     ps = f"""

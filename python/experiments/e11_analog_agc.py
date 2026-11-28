@@ -1,6 +1,6 @@
 """E11: does a radio's AGC spoil the analog picture? (outside review, 2026-11-26)
 
-The analog modems (imgsound/analog.py) send the picture's DCT coefficients as
+The analog modems (phonon/analog.py) send the picture's DCT coefficients as
 carrier amplitudes. A receiver's AGC changes the gain with the signal's own
 peaks (fast attack, slow release), so the received amplitudes no longer match
 what was sent: the review's worry was brightness / contrast errors. The
@@ -28,7 +28,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from imgsound import analog, channel, image_codec, pipeline  # noqa: E402
+from phonon import analog, channel, image_codec, pipeline  # noqa: E402
 
 FS = 48000
 ROOT = Path(__file__).resolve().parents[2]

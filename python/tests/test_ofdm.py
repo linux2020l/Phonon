@@ -5,8 +5,8 @@ import dataclasses
 import numpy as np
 import pytest
 
-from imgsound import channel, measure, packets, pipeline
-from imgsound.modem import MODEMS, get_modem
+from phonon import channel, measure, packets, pipeline
+from phonon.modem import MODEMS, get_modem
 
 FS = 48000
 OFDM = [m for m in MODEMS if m != "fsk4"]
@@ -40,7 +40,7 @@ def test_ber_within_1_5_db_of_theory(name, snr_db):
     """Implementation loss (pilot-based channel estimation) must stay small:
     the measured BER must be no worse than theory at 1.5 dB lower SNR.
     PAPR reduction is off here: its clipping noise is a separate, deliberate cost."""
-    from imgsound.modem_ofdm import PROFILES, OfdmModem
+    from phonon.modem_ofdm import PROFILES, OfdmModem
     profile, _, modulation = name.partition("-")
     m = OfdmModem(PROFILES[profile], modulation, papr_db=None)
     rng = np.random.default_rng(1)
@@ -83,7 +83,7 @@ def test_clock_drift_is_tracked(modem, ppm):
 def test_papr_reduction(name):
     """Default OFDM modems keep their peak-to-average ratio near the target,
     and the clipping noise must not break a clean round trip."""
-    from imgsound.modem_ofdm import default_papr_db
+    from phonon.modem_ofdm import default_papr_db
     m = get_modem(name)
     data = np.random.default_rng(6).bytes(max(4080, pipeline.ProtocolParams(modem=name).block_bytes))
     x = m.modulate_block(data)
@@ -247,7 +247,7 @@ def test_clock_search_for_long_wideband_blocks(monkeypatch):
     turns the top carriers by ~5 rad, and without a decoded block there is
     nothing to measure the drift from. Registered for this test only.
     Without the postamble: with it, preamble + postamble give the clock too (below)."""
-    from imgsound import header, modem, modem_ofdm
+    from phonon import header, modem, modem_ofdm
     prof = modem_ofdm.OfdmProfile("tlong", (300.0, 20000.0), cp=2160, backoff=144,
                                   freq_smooth=0, fft_size=3840)
     monkeypatch.setitem(modem_ofdm.PROFILES, "tlong", prof)
@@ -277,7 +277,7 @@ def test_noisy_band_is_weighted_down(monkeypatch):
     Weighting by |H|^2 alone gave the LDPC confident garbage from those carriers
     and nothing decoded; the per-carrier noise from the pilots weights them down."""
     from scipy.signal import butter, sosfilt
-    from imgsound import modem_ofdm
+    from phonon import modem_ofdm
     payload = np.random.default_rng(7).bytes(1500)
     tx = pipeline.transmit(payload, params=pipeline.ProtocolParams(modem="narrow-qpsk"))
     rng = np.random.default_rng(8)
@@ -299,7 +299,7 @@ def test_noisy_band_is_weighted_down(monkeypatch):
 def test_dense_qam_tables_are_gray_and_unit_energy():
     """256QAM / 1024QAM (E12): 16- / 32-PAM per axis, Gray (neighbours differ in
     one bit, the same rule as the 8-PAM of 64QAM), mean energy 1."""
-    from imgsound import modem_ofdm as mo
+    from phonon import modem_ofdm as mo
     assert (mo._gray_pam(3)[1] == mo._PAM8[1]).all() and (mo._gray_pam(2)[1] == mo._PAM4[1]).all()
     for name, levels in (("256qam", 16), ("1024qam", 32), ("4096qam", 64)):
         bpc, (lv, gray), scale = mo.MODULATIONS[name]

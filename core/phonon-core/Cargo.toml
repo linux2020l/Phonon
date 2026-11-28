@@ -1,0 +1,33 @@
+[package]
+name = "phonon-core"
+description = "Phonon protocol core: the Rust port of python/phonon (docs/CORE.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# FFT for the OFDM modem: pure Rust, builds for Android without extra setup
+rustfft = "6"
+# zlib for wrapped files: the C zlib (as Python's zlib module), so level 9 compresses to
+# the same bytes (the wrapped_file vector); libz-sys builds it from source if needed
+flate2 = { version = "1", default-features = false, features = ["zlib"] }
+# file names (filedata.safe_name): NFC and the Unicode "C*" categories, as Python
+unicode-normalization = "0.1"
+unicode-general-category = "1"
+# the analog modem's received picture as PNG (pure Rust)
+png = "0.17"
+# passphrase encryption (crypto.rs) and signatures (signing.rs): RustCrypto's audited
+# implementations of the standards libsodium implements (no cryptography of our own)
+argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
+chacha20poly1305 = "0.10"
+ed25519-dalek = "2"
+blake2 = "0.10"
+base64 = "0.22"
+# random salts, nonces and keys from the system (works on Android)
+getrandom = "0.2"
+
+
+[dev-dependencies]
+# only for the tests: read python/tests/vectors.json and hash outputs as it does
+serde_json = "1"
+sha2 = "0.10"

@@ -1,6 +1,6 @@
 """E27: the audio channel in PyTorch, differentiable, for training DeepJSCC (DESIGN E27).
 
-The same OFDM as our modems (imgsound.modem_ofdm), in the time domain at 48 kHz, on the GPU:
+The same OFDM as our modems (phonon.modem_ofdm), in the time domain at 48 kHz, on the GPU:
   transmit   complex values -> the data positions of the profile's OFDM grid (pilots in
              their places), inverse FFT per symbol, the same output level and PAPR
              reduction (clip + filter, PAPR_ITERATIONS) as OfdmModem, cyclic prefix,
@@ -28,9 +28,9 @@ import torch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from imgsound import channel as npchannel           # noqa: E402
-from imgsound import modem_ofdm                     # noqa: E402
-from imgsound.modem import get_modem                # noqa: E402
+from phonon import channel as npchannel           # noqa: E402
+from phonon import modem_ofdm                     # noqa: E402
+from phonon.modem import get_modem                # noqa: E402
 
 FS = 48000
 IR_DIR = ROOT.parent / "out" / "hwtest" / "ir"

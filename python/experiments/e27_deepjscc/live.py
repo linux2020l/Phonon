@@ -1,6 +1,6 @@
 """E27 live: the trained DeepJSCC model over real sound (experiment, PC only, ML venv).
 
-The transmission is framed like air-scan-analog (imgsound/analog.py), so it reuses
+The transmission is framed like air-scan-analog (phonon/analog.py), so it reuses
 everything that already works live there: preamble + fast header (modem id
 air-scan-analog, the picture size in the layout), the meta frame, and a body of OFDM
 symbols with a known training symbol every TRAIN_EVERY and blocks of BLOCK_SYMBOLS.
@@ -34,8 +34,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parents[1]))
 from model import DeepJSCC                                         # noqa: E402
-from imgsound import analog, doppler, header, packets, pipeline, sync   # noqa: E402
-from imgsound.image_codec import LAYOUT_IMAGE, Layout              # noqa: E402
+from phonon import analog, doppler, header, packets, pipeline, sync   # noqa: E402
+from phonon.image_codec import LAYOUT_IMAGE, Layout              # noqa: E402
 
 ROOT = HERE.parents[2]
 MODEL = ROOT / "out" / "e27" / "air_c16" / "model.pt"
@@ -204,7 +204,7 @@ def main():
     ap.add_argument("--model", default=str(MODEL))
     args = ap.parse_args()
     model = load_model(Path(args.model))
-    from imgsound import audio_io
+    from phonon import audio_io
     if args.cmd == "tx":
         x, info = transmit(args.picture, model)
         audio_io.write_wav(args.out, x, FS)
@@ -220,7 +220,7 @@ def main():
         Image.fromarray(r.pop("picture")).save(args.out)
         print(json.dumps(r))
     else:
-        from imgsound import channel
+        from phonon import channel
         x, info = transmit(args.picture, model)
         ir = ROOT / "out" / "hwtest" / "ir" / "run11_ir.wav"      # a measured room, if present
         mod = channel.measured_model(ir) if ir.exists() else channel.MODELS["ideal"]

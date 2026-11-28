@@ -16,9 +16,9 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from imgsound import (analog, doppler, fec, filedata, fountain, header, ldpc,  # noqa: E402
+from phonon import (analog, doppler, fec, filedata, fountain, header, ldpc,  # noqa: E402
                       modem_fsk, modem_ofdm, packets, sync, ultra)
-from imgsound.image_codec import Layout  # noqa: E402
+from phonon.image_codec import Layout  # noqa: E402
 
 OUT = Path(__file__).with_name("vectors.json")
 MSG = bytes(range(256)) * 4                      # a fixed byte pattern
@@ -52,7 +52,7 @@ def vectors() -> dict:
         for mod in mods:
             m = modem_ofdm.OfdmModem(modem_ofdm.PROFILES[profile], mod, None)
             v[f"ofdm_{profile}_{mod}"] = _signal(m.modulate_block(MSG[:510]))
-    from imgsound.modem import get_modem
+    from phonon.modem import get_modem
     v["ofdm_air_1024qam_lo64"] = _signal(get_modem("air-1024qam-lo64").modulate_block(MSG[:510]))
     v["fsk4_block"] = _signal(modem_fsk.modulate(MSG[:64]))
     v["header_fsk4"] = _signal(header.modulate(h, fast=False))

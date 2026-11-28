@@ -5,8 +5,8 @@ import zlib
 import numpy as np
 import pytest
 
-from imgsound import channel, ldpc, measure, pipeline
-from imgsound.modem import get_modem
+from phonon import channel, ldpc, measure, pipeline
+from phonon.modem import get_modem
 
 
 @pytest.mark.parametrize("name", list(ldpc.CODES))

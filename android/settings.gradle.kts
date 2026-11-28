@@ -1,5 +1,5 @@
 // Phonon's apps (Android, and the PC on the shared UI). The protocol is the Rust core in ../core (crate
-// imgsound-jni, built by app/build.gradle.kts's buildRustLibs); the UI is Kotlin.
+// phonon-jni, built by app/build.gradle.kts's buildRustLibs); the UI is Kotlin.
 pluginManagement {
     repositories {
         google()

@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from imgsound import channel, image_codec, pipeline
-from imgsound.image_codec import LAYOUT_IMAGE, LAYOUT_PREVIEW, Layout
+from phonon import channel, image_codec, pipeline
+from phonon.image_codec import LAYOUT_IMAGE, LAYOUT_PREVIEW, Layout
 
 
 def make_picture(w=320, h=240) -> Image.Image:
@@ -81,7 +81,7 @@ def test_preview_survives_what_the_picture_does_not():
 def test_portrait_pictures_use_a_turned_size_limit():
     """A phone screenshot (portrait) gets the 320x240 limit turned to 240x320."""
     from PIL import Image
-    from imgsound import image_codec
+    from phonon import image_codec
     shot = Image.new("RGB", (1080, 2400), (40, 120, 200))
     layout, _ = image_codec.encode_layers(shot, "whole", (320, 240))
     assert (layout.width, layout.height) == (144, 320) == image_codec.sent_size((1080, 2400), (320, 240))
@@ -165,7 +165,7 @@ def test_progressive_partial_events_while_receiving():
     """While a picture arrives, "partial" events report the growing start of its
     file (every ~10 % of K); each one shows more exact rows than the one before."""
     from PIL import Image
-    from imgsound import stream
+    from phonon import stream
     noisy = Image.fromarray(np.random.default_rng(9).integers(0, 255, (240, 320, 3), dtype=np.uint8))
     layout, objs = image_codec.encode_layers(noisy, "whole", quality=30)
     tx = pipeline.transmit_objects(objs, layout, params=pipeline.ProtocolParams(modem="room-qpsk"))
@@ -188,7 +188,7 @@ def test_progressive_partial_events_while_receiving():
 
 def test_strips_are_sent_top_down_and_received():
     """Strips (ROADMAP 13b): 1 x N tiles, top down; a cut-off keeps the top strips."""
-    from imgsound import image_codec, pipeline
+    from phonon import image_codec, pipeline
     from PIL import Image
     img = Image.radial_gradient("L").convert("RGB").resize((320, 240))
     layout, objs = image_codec.encode_layers(img, "strips")

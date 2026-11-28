@@ -14,7 +14,7 @@ saves the pictures that arrived next to the recording. `watch` waits for new
 recordings to appear in a folder (e.g. where the phone's files arrive) and runs
 `check` on each: copied to out/hwtest/runN/ (the next free N), impulse response
 to out/hwtest/ir/runN_ir.wav. Files already in the folder are ignored.
-See imgsound/hwtest.py and docs/HARDWARE_TESTS.md.
+See phonon/hwtest.py and docs/HARDWARE_TESTS.md.
 
 Example:
     python hwtest.py make
@@ -29,7 +29,7 @@ import sys
 import time
 from pathlib import Path
 
-from imgsound import audio_io, hwtest, pipeline, probe
+from phonon import audio_io, hwtest, pipeline, probe
 import probe as probe_cli  # the probe.py script next to this one: report + plot
 
 

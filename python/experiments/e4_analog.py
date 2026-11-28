@@ -61,7 +61,7 @@ from scipy.ndimage import convolve1d, gaussian_filter
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from imgsound import channel, image_codec, modem_ofdm, pipeline, sync  # noqa: E402
+from phonon import channel, image_codec, modem_ofdm, pipeline, sync  # noqa: E402
 
 ROOT = HERE.parents[1]
 FS = 48000

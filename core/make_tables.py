@@ -1,4 +1,4 @@
-"""Write core/imgsound-core/src/tables.rs: the filter taps and windows the core uses,
+"""Write core/phonon-core/src/tables.rs: the filter taps and windows the core uses,
 computed by RUNNING the Python reference (scipy's kaiserord / firwin, numpy's kaiser /
 hanning), so Rust never re-derives a filter design and both always use the same numbers.
 Run from python/ after a change of one of these filters, then rebuild the core:
@@ -13,9 +13,9 @@ import numpy as np
 from scipy.signal import firwin
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
-from imgsound import doppler, ultra  # noqa: E402
+from phonon import doppler, ultra  # noqa: E402
 
-OUT = Path(__file__).with_name("imgsound-core") / "src" / "tables.rs"
+OUT = Path(__file__).with_name("phonon-core") / "src" / "tables.rs"
 
 
 def tables() -> dict[str, np.ndarray]:

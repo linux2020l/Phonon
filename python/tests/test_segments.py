@@ -3,8 +3,8 @@
 import numpy as np
 import pytest
 
-from imgsound import channel, header, pipeline, sync
-from imgsound.image_codec import Layout
+from phonon import channel, header, pipeline, sync
+from phonon.image_codec import Layout
 
 FS = 48000
 
@@ -32,7 +32,7 @@ def segment_bounds(params, payload_len):
 
 
 def test_header_roundtrip_and_protection():
-    from imgsound.image_codec import Layout
+    from phonon.image_codec import Layout
     h = header.Header("narrow-qpsk", "rs", 32, 4, 3, 1234, 0xBEEF, Layout(2, 320, 240, 2, 3))
     coded = header.encode(h)
     assert len(coded) == header.CODED_SIZE == 40
@@ -97,7 +97,7 @@ def test_destroyed_sync_costs_one_segment_only():
 @pytest.mark.parametrize("modem", ["fsk4", "narrow-qpsk"])
 def test_fm_emphasis_compensation(modem):
     """TX-only option: the receiver decodes it unchanged, also through an FM radio."""
-    from imgsound import measure
+    from phonon import measure
     params = pipeline.ProtocolParams(modem=modem, fm_emphasis_comp=True)
     payload = np.random.default_rng(10).bytes(2000)
     tx = pipeline.transmit(payload, params=params)
@@ -148,8 +148,8 @@ def test_header_survives_notches_that_kill_plain_fsk():
     """h = delta - 0.95 * delta(2 ms) has nulls at every multiple of 500 Hz,
     i.e. exactly on the old header tones 1000 and 1500 Hz. Plain 4-FSK loses
     those tones every time; the hopping header moves 3 of 4 symbols off them."""
-    from imgsound import channel, modem_fsk
-    from imgsound.modem import get_modem
+    from phonon import channel, modem_fsk
+    from phonon.modem import get_modem
     ir = np.zeros(97)
     ir[0], ir[96] = 1.0, -0.95
     rng = np.random.default_rng(3)
@@ -223,7 +223,7 @@ def test_transmit_timeline_matches_the_signal():
     """The block timeline (for the GUI's packet map) must match the signal: every
     block's samples, demodulated alone, give back that block's codewords, and
     the packets listed are the ones the receiver finds there."""
-    from imgsound import packets as pk
+    from phonon import packets as pk
     params = pipeline.ProtocolParams(modem="narrow-qpsk", fec="ldpc")
     payload = np.random.default_rng(12).bytes(3000)
     timeline = []
@@ -240,8 +240,8 @@ def test_receive_events_for_a_live_display():
     """receive(events=...) reports preambles, the layout, every packet, failed
     codewords and each object the moment it is complete - and the result is the
     same as without it."""
-    from imgsound import image_codec
-    from imgsound.image_codec import LAYOUT_IMAGE
+    from phonon import image_codec
+    from phonon.image_codec import LAYOUT_IMAGE
     from PIL import Image
     img = Image.new("RGB", (160, 120), (200, 60, 40))
     layout, objects = image_codec.encode_layers(img, "tiles", (160, 120), 50, (2, 1))
@@ -320,8 +320,8 @@ def test_headers_announce_the_whole_transmission():
     whole transmission (all parts of a hybrid picture too); 0 = unknown. A header
     claiming blocks beyond its own total is garbage. Header v7: the flag bits other than
     the postamble's are sent as 0 and ignored on receive."""
-    from imgsound import fec
-    from imgsound.image_codec import Layout
+    from phonon import fec
+    from phonon.image_codec import Layout
     params = pipeline.ProtocolParams(modem="narrow-qpsk", repair_fraction=1.0)
     payload = np.random.default_rng(9).bytes(5000)
     timeline = []

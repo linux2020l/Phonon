@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from imgsound import fec, packets
+from phonon import fec, packets
 
 
 def corrupt(data: bytes, positions) -> bytes:

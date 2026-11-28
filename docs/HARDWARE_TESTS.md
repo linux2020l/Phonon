@@ -9,7 +9,7 @@ not transmit over the air; read DESIGN.md section 8 before any on-air test.
 - `hwtest.py make` / `hwtest.py check`: the whole test in one file (below).
 - `probe.py make` / `probe.py analyze`: a 12.8 s test signal and its analysis
   (frequency response, SNR per profile, echo energy outside the cyclic prefix,
-  clock error, level linearity / AGC, distortion, clipping). See `imgsound/probe.py`.
+  clock error, level linearity / AGC, distortion, clipping). See `phonon/probe.py`.
 - Both write `REC_ir.wav`, the measured impulse response (300 ms). `simulate.py --ir` and
   `sweep.py --ir` replay that real path in the simulator (`channel.measured_model`), so a
   protocol change can be checked against a real path without recording again.
@@ -36,7 +36,7 @@ Setup: PC speakers play, a phone records with its voice recorder app (e.g. the s
 Samsung Voice Recorder, Standard mode, high quality: M4A/AAC). Quiet room.
 Distances 0.3 / 1 / 3 m.
 
-One file holds everything (`hwtest.py`, see `imgsound/hwtest.py`): the probe, then the
+One file holds everything (`hwtest.py`, see `phonon/hwtest.py`): the probe, then the
 test card sent once per mode (`hwtest.MODEMS`), with 3 s gaps, ~2.1 min (earlier runs
 used other sets, see below; `hwtest.py make --modems ...` picks any set, e.g. with fsk4
 for radio tests).

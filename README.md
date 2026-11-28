@@ -57,7 +57,7 @@ py -3.12 -m venv $env:USERPROFILE\.venvs\imgsound
 & $env:USERPROFILE\.venvs\imgsound\Scripts\python.exe -m pip install -r python\requirements.txt
 ```
 
-Activate it in each new terminal (the prompt then starts with `(imgsound)`):
+Activate it in each new terminal (the prompt then starts with `(phonon)`):
 
 ```powershell
 & $env:USERPROFILE\.venvs\imgsound\Scripts\Activate.ps1
@@ -119,7 +119,7 @@ Procedure and results log: [docs/HARDWARE_TESTS.md](docs/HARDWARE_TESTS.md).
 
 ```
 docs/            design document (and later the protocol spec)
-python/imgsound/ the protocol library, one module per layer
+python/phonon/ the protocol library, one module per layer
 python/tests/    round-trip tests
 samples/         synthetic test images (no personal photos)
 out/             generated files (not in git):

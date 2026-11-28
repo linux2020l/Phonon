@@ -1,4 +1,4 @@
-"""Bridge between the Kotlin app and the imgsound package (run by Chaquopy).
+"""Bridge between the Kotlin app and the phonon package (run by Chaquopy).
 
 Kotlin calls these functions from background threads. Everything crosses the
 border as plain types: str (JSON for anything structured), bytes, numbers.
@@ -19,10 +19,10 @@ from pathlib import Path
 
 import numpy as np
 
-from imgsound import analog, audio_io, crypto, filedata, signing, image_codec, packets, pipeline, rx_status, stream, voice
-from imgsound.image_codec import LAYOUT_PREVIEW
-from imgsound import modem as modem_lib
-from imgsound.modem import MODEMS, get_modem
+from phonon import analog, audio_io, crypto, filedata, signing, image_codec, packets, pipeline, rx_status, stream, voice
+from phonon.image_codec import LAYOUT_PREVIEW
+from phonon import modem as modem_lib
+from phonon.modem import MODEMS, get_modem
 
 FS = 48000
 RANK_BYTES = 4000
@@ -156,7 +156,7 @@ def _crypto_test() -> str:
 
 def about() -> str:
     """One line for the top of the screen: program, TX / RX versions, native core."""
-    from imgsound import native, versions
+    from phonon import native, versions
     core = "native core on" if native.available() else "native core OFF (Python only)"
     return f"Phonon {versions.TX_VERSION} / {versions.RX_VERSION} · {core}"
 
@@ -223,7 +223,7 @@ def set_home(path: str) -> None:
     """Where the signing key and the trusted keys live: the app's private storage
     (Kotlin passes filesDir/keys once at start)."""
     import os
-    os.environ["IMGSOUND_HOME"] = str(path)
+    os.environ["PHONON_HOME"] = str(path)
 
 
 def key_info() -> str:
@@ -488,7 +488,7 @@ class Receiver:
         return self.rx.receiving
 
     def status_json(self, level_db: float) -> str:
-        """The receive screen's lamps + SNR bar (imgsound/rx_status.py): JSON with
+        """The receive screen's lamps + SNR bar (phonon/rx_status.py): JSON with
         input / pilot / preamble / header / data / picture = "off" | "ok" | "warn" | "bad",
         snr_db, need_db (null = unknown) and a text line. level_db: the input peak
         (dBFS; below -119 = not listening, e.g. a file)."""

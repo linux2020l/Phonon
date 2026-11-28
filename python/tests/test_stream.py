@@ -1,4 +1,4 @@
-"""Streaming receiver (imgsound.stream): the audio fed in pieces, as from a
+"""Streaming receiver (phonon.stream): the audio fed in pieces, as from a
 microphone, must give the same pictures as pipeline.receive on the whole
 recording, and report them as they arrive."""
 
@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from imgsound import channel, image_codec, pipeline, stream
+from phonon import channel, image_codec, pipeline, stream
 
 FS = 48000
 
@@ -136,7 +136,7 @@ def test_wav_writer_keeps_what_was_heard(tmp_path):
     """audio_io.WavWriter, as the live receivers use it: pieces written as they
     arrive (float and raw PCM16) give one WAV with exactly those samples, and
     the file is readable BEFORE close() (the app may be killed mid-session)."""
-    from imgsound import audio_io
+    from phonon import audio_io
     rng = np.random.default_rng(3)
     x = np.clip(rng.normal(0, 0.2, FS), -1, 1)
     path = tmp_path / "live.wav"

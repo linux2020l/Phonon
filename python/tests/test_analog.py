@@ -1,4 +1,4 @@
-"""Analog picture modems (imgsound.analog, experimental): the picture degrades
+"""Analog picture modems (phonon.analog, experimental): the picture degrades
 gracefully with noise instead of failing, the receiver needs no settings, and
 it works through the batch and the streaming receiver."""
 
@@ -9,7 +9,7 @@ import pytest
 
 import dataclasses
 
-from imgsound import analog, channel, header, image_codec, pipeline, stream
+from phonon import analog, channel, header, image_codec, pipeline, stream
 
 FS = 48000
 CARD = Path(__file__).parents[2] / "samples" / "test_card.png"

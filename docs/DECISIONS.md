@@ -63,7 +63,7 @@ broken sender. **Cost**: a 4K photo fits (8.3 of 33.5 Mpx); objects over 8192 sy
 revision number per profile instead of one for everything. **Not on air**: the modem id
 already implies the profile, so no format change. **Cost**: "profile" in the code means
 the band (narrow / room / air / ultra); the docs say "PHY profile" for the new groups.
-Kept: the Android package id `org.imageoversound.app` (a new id = a new app on the phone)
+Kept: the Android package id `org.phonon.app` (a new id = a new app on the phone)
 and the repository name. **Rejected**: AQP folded into AXP (the author's first sketch
 called the extreme profile "ultra", but the ultra-\* modems are the slow, quiet ones).
 "Phonon" is also a KDE / Qt multimedia library: kept anyway (the author, 2026-11-28).

@@ -7,8 +7,8 @@ import zlib
 import numpy as np
 import pytest
 
-from imgsound import analog, crypto, fec, filedata, header, packets, pipeline
-from imgsound.image_codec import Layout
+from phonon import analog, crypto, fec, filedata, header, packets, pipeline
+from phonon.image_codec import Layout
 
 
 def _coded(layout, version=header.VERSION):
@@ -32,7 +32,7 @@ def test_unknown_modem_id_is_reported_as_newer():
     """PROTOCOL 16.2: a sound header of this version with a modem id this receiver does
     not know (a newer or experimental modem, or 255 = reserved) says "update the program"
     instead of "not decoded"; it is still not decoded."""
-    from imgsound import pipeline
+    from phonon import pipeline
     for modem_id in (len(header.MODEM_IDS), 200, 255):
         h = header.Header("narrow-bpsk", "ldpc12", 0, 4, 1, 0, 7, Layout(1, 320, 240, 1, 1))
         raw = bytearray(header.encode(h)[: header.PAYLOAD_SIZE])

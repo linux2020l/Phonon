@@ -36,7 +36,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from imgsound import audio_io, filedata, image_codec, ldpc, packets, pipeline
+from phonon import audio_io, filedata, image_codec, ldpc, packets, pipeline
 
 
 def main() -> int:
@@ -48,8 +48,8 @@ def main() -> int:
     ap.add_argument("--passphrase", default=None,
                     help="for an encrypted transmission (else asked for when one arrives)")
     args = ap.parse_args()
-    from imgsound import rust_core
-    rust_core.enable()                 # the Rust core receives (IMGSOUND_CORE=0: Python)
+    from phonon import rust_core
+    rust_core.enable()                 # the Rust core receives (PHONON_CORE=0: Python)
 
     # Any format (WAV, or M4A from a phone recorder) at any sample rate:
     # converted to the protocol's 48 kHz here.
@@ -119,7 +119,7 @@ def open_file(r, passphrase):
     """filedata.decode, asking for the passphrase of an encrypted one (3 tries).
     Only asks when none was given (--passphrase) and a console is attached:
     getpass on Windows reads the console itself, even with stdin redirected."""
-    from imgsound import crypto
+    from phonon import crypto
     may_ask = passphrase is None and sys.stdin.isatty()
     for _ in range(3):
         try:
@@ -157,7 +157,7 @@ def save_file(r, out: Path, passphrase: str | None = None) -> int:
               + ", nothing written")
         return 1
     if f.signature is not None:
-        from imgsound import signing
+        from phonon import signing
         print("Signed:   " + signing.describe(f.signature)[1])
     if f.image and out.suffix:
         # An encrypted picture: written to OUT_IMAGE like a plain one.

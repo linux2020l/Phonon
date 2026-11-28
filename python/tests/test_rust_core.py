@@ -7,10 +7,10 @@ import threading
 import numpy as np
 import pytest
 
-from imgsound import channel, pipeline, rust_core, stream
-from imgsound.image_codec import LAYOUT_PREVIEW, Layout
+from phonon import channel, pipeline, rust_core, stream
+from phonon.image_codec import LAYOUT_PREVIEW, Layout
 
-pytestmark = pytest.mark.skipif(not rust_core.available(), reason="imgsound_core not built (maturin develop)")
+pytestmark = pytest.mark.skipif(not rust_core.available(), reason="phonon_core not built (maturin develop)")
 
 
 @pytest.fixture
@@ -157,7 +157,7 @@ def test_stream_same_and_threads():
 
 
 def test_switch(core_on):
-    """enable() makes the core's receiver; IMGSOUND_CORE=0 / disable() the reference."""
+    """enable() makes the core's receiver; PHONON_CORE=0 / disable() the reference."""
     assert type(stream.StreamReceiver()) is rust_core.StreamReceiver
     assert rust_core.label() == "Rust core"
     rust_core.disable()

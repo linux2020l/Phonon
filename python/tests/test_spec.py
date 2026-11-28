@@ -16,8 +16,8 @@ import zlib
 import numpy as np
 import pytest
 
-from imgsound import fountain, header, ldpc, modem_ofdm, packets, sync
-from imgsound.image_codec import Layout
+from phonon import fountain, header, ldpc, modem_ofdm, packets, sync
+from phonon.image_codec import Layout
 
 M32 = 0xFFFFFFFF
 
@@ -272,7 +272,7 @@ def test_ofdm_block_from_spec(profile, mod):
 
 def test_uneven_ofdm_block_from_spec():
     """air-1024qam-lo64 (6.3, uneven): the carriers below 2700 Hz carry 64QAM."""
-    from imgsound.modem import get_modem
+    from phonon.modem import get_modem
     assert modem_ofdm.UNEVEN["air-1024qam-lo64"] == ("air", "1024qam", "64qam", 2700.0)
     rng = random.Random(6)
     data = bytes(rng.randrange(256) for _ in range(255 * 3))

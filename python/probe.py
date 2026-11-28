@@ -7,7 +7,7 @@ Usage:
 Play OUT.wav through the path under test at the SAME volume you will use for
 real transmissions, record it (any format, any sample rate; start recording
 before playback, stop after it), then analyze the recording. See
-imgsound/probe.py for what is measured and how.
+phonon/probe.py for what is measured and how.
 
 Example:
     python probe.py make ../out/hwtest/probe.wav
@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from imgsound import audio_io, probe
+from phonon import audio_io, probe
 
 INK, INK_2, MUTED = "#0b0b0b", "#52514e", "#898781"
 GRID, AXIS, SURFACE = "#e1e0d9", "#c3c2b7", "#fcfcfb"

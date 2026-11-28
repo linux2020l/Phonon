@@ -49,7 +49,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from imgsound import audio_io, modem, modem_ofdm, pipeline  # noqa: E402
+from phonon import audio_io, modem, modem_ofdm, pipeline  # noqa: E402
 
 SR = 48000
 OUT = Path(__file__).resolve().parent.parent / "out" / "abtest"
@@ -102,7 +102,7 @@ TEST_CARD = Path(__file__).resolve().parent.parent / "samples" / "test_card.png"
 
 
 def _all_plan():
-    from imgsound import analog, header, ldpc
+    from phonon import analog, header, ldpc
     plan = []
     for name in header.MODEM_IDS:
         if name is None:
@@ -210,7 +210,7 @@ PLANS = {"clip": _clip_plan, "depth": _depth_plan, "all": _all_plan, "lo64": _lo
 
 
 def _rev_python(rev: str, code: str, *args: str) -> str:
-    """Run `code` with another revision's imgsound package first on sys.path (extracted
+    """Run `code` with another revision's phonon package first on sys.path (extracted
     once by live_regress); returns its stdout."""
     import subprocess
     import live_regress as lr
@@ -225,7 +225,7 @@ def _rev_python(rev: str, code: str, *args: str) -> str:
 
 _OLD_TX_CODE = """
 import numpy as np
-from imgsound import pipeline
+from phonon import pipeline
 payload = np.random.default_rng(int(sys.argv[2])).bytes(int(sys.argv[3]))
 if sys.argv[5] == "1":                      # no 7 kHz pilot
     pipeline.air_pilot = lambda modem, n: np.zeros(n)
@@ -288,7 +288,7 @@ def _transmit(name: str, settings: dict, folder: Path | None = None) -> np.ndarr
         x, _ = audio_io.load_recording(out)
         return x
     if settings.get("analog"):
-        from imgsound import analog
+        from phonon import analog
         x, _, preview = analog.transmit(settings.get("picture", TEST_CARD),
                                         max_size=settings.get("size", (320, 240)),
                                         params=pipeline.ProtocolParams(modem=name))
@@ -296,7 +296,7 @@ def _transmit(name: str, settings: dict, folder: Path | None = None) -> np.ndarr
             preview.save(folder / f"{name}_preview.png")
         return x
     if "picture" in settings:                   # a real picture (WebP, default quality)
-        from imgsound import image_codec
+        from phonon import image_codec
         layout, objects = image_codec.encode_layers(Path(settings["picture"]), "whole",
                                                     settings["size"])
         settings["bytes"] = len(objects[0])

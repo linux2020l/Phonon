@@ -1,4 +1,4 @@
-"""Phonon desktop app (the PC as a second station; see imgsound_gui/).
+"""Phonon desktop app (the PC as a second station; see phonon_gui/).
 
     python desktop.py            (or the shortcut made by make_shortcut.py)
 
@@ -17,8 +17,8 @@ from pathlib import Path
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from imgsound_gui.icon import ICO
-from imgsound_gui.main_window import MainWindow
+from phonon_gui.icon import ICO
+from phonon_gui.main_window import MainWindow
 
 ERROR_LOG = Path(__file__).resolve().parent.parent / "out" / "desktop_errors.log"
 
@@ -42,10 +42,10 @@ def main() -> int:
         # Own taskbar identity: otherwise Windows groups the window under
         # python(w).exe and shows Python's icon instead of ours.
         import ctypes
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Reyni.ImageOverSound")
-    # The protocol on the Rust core when it is built (imgsound/rust_core.py); the
-    # Python reference otherwise, or with IMGSOUND_CORE=0.
-    from imgsound import rust_core
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Reyni.Phonon")
+    # The protocol on the Rust core when it is built (phonon/rust_core.py); the
+    # Python reference otherwise, or with PHONON_CORE=0.
+    from phonon import rust_core
     rust_core.enable()
     app = QApplication(sys.argv)
     app.setWindowIcon(QIcon(str(ICO)))

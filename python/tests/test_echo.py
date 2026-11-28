@@ -1,10 +1,10 @@
-"""Late-echo canceller (imgsound.echo, DESIGN E26): a second-pass try that subtracts the
+"""Late-echo canceller (phonon.echo, DESIGN E26): a second-pass try that subtracts the
 room's echo beyond the cyclic prefix, rebuilt from the receiver's own decisions."""
 import numpy as np
 import pytest
 from scipy.signal import fftconvolve
 
-from imgsound import echo, pipeline
+from phonon import echo, pipeline
 
 PAYLOAD = np.random.default_rng(1).bytes(12000)
 
@@ -68,7 +68,7 @@ def test_the_recording_is_not_modified(tx, monkeypatch):
 def _blocks_seen(y, monkeypatch):
     """(start, ratio, DemodResult) of every block the receiver demodulated on y (the
     last try per start wins), via a spy on the modem."""
-    from imgsound.modem import get_modem
+    from phonon.modem import get_modem
     m = get_modem("air-256qam")
     seen = {}
     orig = m.demodulate_block
@@ -112,7 +112,7 @@ def test_finds_the_late_echo(tx, monkeypatch):
     ref = direct[a:a + len(cleaned)]
     # inside the blocks only (before the first block: the preamble and header, not rebuilt)
     s = slice(int(min(b[0] for b in blocks)) - a + 48 * 60, int(max(b[0] for b in blocks)) - a)
-    from imgsound.modem_ofdm import PILOT_NOTCH_HZ
+    from phonon.modem_ofdm import PILOT_NOTCH_HZ
 
     def on_carriers(e):
         # the Doppler pilot's tone in its notch is not rebuilt (it carries no data, the

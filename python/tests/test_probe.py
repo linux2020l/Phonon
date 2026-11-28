@@ -8,7 +8,7 @@ with a known sigma (exact noise density), and a known clock error.
 import numpy as np
 import pytest
 
-from imgsound import audio_io, channel, image_codec, pipeline, probe
+from phonon import audio_io, channel, image_codec, pipeline, probe
 
 FS = 48000
 ECHOES = ((0.0015, 0.4), (0.006, 0.25), (0.015, 0.1))  # same as channel.MODELS["acoustic"]
@@ -138,7 +138,7 @@ def test_hwtest_finds_every_section(tmp_path):
     """One-file test: a recording that starts early, through an echoey channel
     with a clock error, is cut into sections and every modem decodes."""
     from PIL import Image
-    from imgsound import hwtest
+    from phonon import hwtest
 
     img = tmp_path / "small.png"
     Image.fromarray(np.random.default_rng(2).integers(0, 256, (24, 32, 3), dtype=np.uint8)).save(img)

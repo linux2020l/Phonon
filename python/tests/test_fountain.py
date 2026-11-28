@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from imgsound import fountain
+from phonon import fountain
 
 
 def make_source(k, size=50, seed=0):

@@ -9,7 +9,7 @@ packets of different transmissions simply add up.
 import numpy as np
 from PIL import Image
 
-from imgsound import channel, image_codec, pipeline, stream
+from phonon import channel, image_codec, pipeline, stream
 
 FS = 48000
 P = pipeline.ProtocolParams(modem="room-qpsk")

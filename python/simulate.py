@@ -3,7 +3,7 @@
 Usage:
     python simulate.py IN.wav OUT.wav --channel fm [--snr 6] [--offset 30] [--seed 1]
 
-Channels: ideal, cable, fm, ssb, acoustic (see imgsound/channel.py).
+Channels: ideal, cable, fm, ssb, acoustic (see phonon/channel.py).
 --ir REC_ir.wav adds a MEASURED impulse response (written by probe.py / hwtest.py).
 --snr is in dB, in a 3 kHz bandwidth. Without --snr no noise is added.
 
@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
-from imgsound import audio_io, channel
+from phonon import audio_io, channel
 
 
 def main() -> int:

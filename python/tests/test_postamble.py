@@ -3,8 +3,8 @@ of a transmission is marked (REVIEW-2026-11-26, DECISIONS C4)."""
 import numpy as np
 import pytest
 
-from imgsound import channel, header, pipeline, sync
-from imgsound.stream import StreamReceiver
+from phonon import channel, header, pipeline, sync
+from phonon.stream import StreamReceiver
 
 FS = 48000
 

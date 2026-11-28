@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from imgsound import audio_io, channel, image_codec, modem_fsk, pipeline
+from phonon import audio_io, channel, image_codec, modem_fsk, pipeline
 
 
 def make_test_image(w=320, h=240) -> Image.Image:
@@ -92,7 +92,7 @@ def test_offset_scaling_inversion_noise():
 def test_dropout_repaired_only_with_erasures(use_erasures, expect_ok):
     """A 400 ms dropout = 25 bytes in ONE codeword (D=1). As unknown errors that is
     more than RS(255,223) can fix (16); flagged as erasures it is fine (<= 32)."""
-    from imgsound import channel, header, sync
+    from phonon import channel, header, sync
     # repair_fraction=0: otherwise the fountain code replaces the lost packet
     # and the test would no longer show what the erasures alone do.
     params = pipeline.ProtocolParams(modem="fsk4", fec="rs", rs_parity=32, interleave_depth=1,
@@ -132,7 +132,7 @@ def test_fountain_survives_lost_blocks():
     """Destroy 2 whole blocks = 8 packets, including 4 source symbols. K = 20,
     80 % repair -> 36 sent, 28 arrive: 8 more than K, so decoding fails with
     probability < 2^-8. The image must come back, whichever packets were lost."""
-    from imgsound import header, sync
+    from phonon import header, sync
     params = pipeline.ProtocolParams(repair_fraction=0.8)
     payload = np.random.default_rng(5).bytes(4000)    # K = 20, 36 sent
     tx = pipeline.transmit(payload, params=params)

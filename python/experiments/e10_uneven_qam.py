@@ -32,7 +32,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from imgsound import channel, header, modem, modem_ofdm, pipeline  # noqa: E402
+from phonon import channel, header, modem, modem_ofdm, pipeline  # noqa: E402
 
 FS = 48000
 ROOT = Path(__file__).resolve().parents[2]

@@ -1,9 +1,9 @@
-"""imgsound.native (the Rust core through ctypes) gives exactly what the Python code
+"""phonon.native (the Rust core through ctypes) gives exactly what the Python code
 gives. Skipped when the library is not built (python core/build_native.py)."""
 import numpy as np
 import pytest
 
-from imgsound import ldpc, native
+from phonon import ldpc, native
 
 pytestmark = pytest.mark.skipif(not native.available(), reason="native core not built")
 RNG = np.random.default_rng(7)
@@ -24,12 +24,12 @@ def test_ldpc_native_equals_numpy(name):
 
 
 def test_switch_off(monkeypatch):
-    monkeypatch.setenv("IMGSOUND_NATIVE", "0")
+    monkeypatch.setenv("PHONON_NATIVE", "0")
     native.reset()
     try:
         assert not native.available()
     finally:
-        monkeypatch.delenv("IMGSOUND_NATIVE")
+        monkeypatch.delenv("PHONON_NATIVE")
         native.reset()
     assert native.available()
 
@@ -37,7 +37,7 @@ def test_switch_off(monkeypatch):
 @pytest.mark.parametrize("mod", ["bpsk", "qpsk", "16qam", "64qam", "256qam", "1024qam", "4096qam"])
 def test_demappers_native_equal_numpy(mod, monkeypatch):
     """Soft and hard QAM demapping: noisy points of every modulation, native vs numpy."""
-    from imgsound import modem_ofdm as mo
+    from phonon import modem_ofdm as mo
     cfg = mo.MODULATIONS[mod]
     bits = RNG.integers(0, 2, 3000 * cfg[0]).astype(np.uint8)
     z = mo._map_cfg(cfg, bits)
@@ -46,28 +46,28 @@ def test_demappers_native_equal_numpy(mod, monkeypatch):
     z = z + sig * (RNG.standard_normal(z.shape) + 1j * RNG.standard_normal(z.shape))
     w = RNG.uniform(0.1, 5, z.shape)
     soft, hard = mo._soft_demap_cfg(cfg, z, w), mo._demap_cfg(cfg, z)      # native
-    monkeypatch.setenv("IMGSOUND_NATIVE", "0")
+    monkeypatch.setenv("PHONON_NATIVE", "0")
     native.reset()
     try:
         assert np.array_equal(soft, mo._soft_demap_cfg(cfg, z, w))         # numpy
         assert np.array_equal(hard, mo._demap_cfg(cfg, z))
     finally:
-        monkeypatch.delenv("IMGSOUND_NATIVE")
+        monkeypatch.delenv("PHONON_NATIVE")
         native.reset()
 
 
 def test_read_sinc_native_close_to_numpy(monkeypatch):
-    from imgsound import doppler
+    from phonon import doppler
     x = RNG.standard_normal(20000)
     pos = np.sort(RNG.uniform(-50, 20050, 30000))
     pos[:5] = [100.0, 100.5, 15.0, 19983.0, 19984.0]                # integers, edges
     ours = doppler.read_sinc(x, pos)
-    monkeypatch.setenv("IMGSOUND_NATIVE", "0")
+    monkeypatch.setenv("PHONON_NATIVE", "0")
     native.reset()
     try:
         ref = doppler.read_sinc(x, pos)
     finally:
-        monkeypatch.delenv("IMGSOUND_NATIVE")
+        monkeypatch.delenv("PHONON_NATIVE")
         native.reset()
     assert np.array_equal(ours == 0, ref == 0)                      # the same edges
     assert np.max(np.abs(ours - ref)) < 1e-12
@@ -84,7 +84,7 @@ def test_nearest_level_native_equals_numpy():
 
 def _air_recording(ppm=35.0, snr=20.0, n=2):
     """n air-16qam transmissions with gaps, a clock error and noise."""
-    from imgsound import channel, pipeline
+    from phonon import channel, pipeline
     rng = np.random.default_rng(3)
     parts = [np.zeros(30000)]
     for i in range(n):
@@ -98,7 +98,7 @@ def _air_recording(ppm=35.0, snr=20.0, n=2):
 def test_find_preambles_native_equals_python():
     """sync.find_all_preambles (native) vs the Python reference: same starts, header
     kinds, scores and offsets (to float rounding), on two transmissions and on noise."""
-    from imgsound import sync
+    from phonon import sync
     for x in (_air_recording(), _air_recording(snr=0.0),
               np.random.default_rng(1).standard_normal(200000)):
         ref = sync.find_all_preambles_python(x, 48000)
@@ -112,7 +112,7 @@ def test_find_preambles_native_equals_python():
 def test_dewarper_native_close_to_python():
     """The streaming dewarper (native) vs doppler.Dewarper, fed in uneven pieces: the
     same output lengths per call, values within 1e-9, the same pilot state."""
-    from imgsound import doppler
+    from phonon import doppler
     x = _air_recording(n=1)
     ref, ours = doppler.Dewarper(), doppler.make_dewarper()
     assert isinstance(ours, native.FrontEnd)
@@ -135,7 +135,7 @@ def test_ultra_downconverter_native_equals_python():
     """ultra.Downconverter (native) vs the Python class, on an ultra transmission with a
     clock error, fed in uneven pieces: the same output lengths and samples within 1e-9,
     the same pilot state; to_baseband too."""
-    from imgsound import channel, pipeline, ultra
+    from phonon import channel, pipeline, ultra
     rng = np.random.default_rng(11)
     tx = pipeline.transmit(rng.integers(0, 256, 2000, dtype=np.uint8).tobytes(),
                            params=pipeline.ProtocolParams(modem="ultra-qpsk"))

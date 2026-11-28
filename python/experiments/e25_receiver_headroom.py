@@ -149,8 +149,8 @@ def per_carrier_snr(res, gr, n_car):
 
 
 def analyze_run(run):
-    from imgsound import pipeline
-    from imgsound.modem import get_modem
+    from phonon import pipeline
+    from phonon.modem import get_modem
     label, result, pairs, note, pos, chans = e23.block_points(run)
     if pairs is None:
         return {"label": label, "result": result, "note": note}
@@ -271,7 +271,7 @@ def _align(x, y):
     the PREDICTED recording x * h, which has the room's echoes in it: one clear peak ->
     a smoothed curve). Returns (y warped, h, scatter of the last track in samples)."""
     from scipy.signal import correlate
-    from imgsound.doppler import read_sinc
+    from phonon.doppler import read_sinc
     n0 = min(len(x), 3 * SR_)
     d0 = int(np.argmax(np.abs(correlate(y[: n0 + 3 * SR_], x[:n0], mode="valid", method="fft"))))
     idx = np.arange(len(x))
@@ -293,15 +293,15 @@ def _band_power(sig, edges):
     """Power per band, the Doppler pilot's notch (its tone, which no fixed path predicts:
     the phone's clock moves it) left out."""
     from scipy.signal import welch
-    from imgsound.modem_ofdm import PILOT_NOTCH_HZ
+    from phonon.modem_ofdm import PILOT_NOTCH_HZ
     f, p = welch(sig, SR_, nperseg=4096)
     p = np.where((f > PILOT_NOTCH_HZ[0] - 100) & (f < PILOT_NOTCH_HZ[1] + 100), 0, p)
     return np.array([p[(f >= lo) & (f < hi)].sum() for lo, hi in zip(edges[:-1], edges[1:])])
 
 
 def echo_run(run):
-    from imgsound import pipeline
-    from imgsound.modem import get_modem
+    from phonon import pipeline
+    from phonon.modem import get_modem
     label = run[2]
     m = get_modem(e23.MODEM)
     p = m.profile
@@ -352,7 +352,7 @@ def main_echo():
     OUT.mkdir(parents=True, exist_ok=True)
     with ProcessPoolExecutor(len(e23.RUNS)) as ex:
         got = list(ex.map(echo_run, e23.RUNS))
-    from imgsound.modem import get_modem
+    from phonon.modem import get_modem
     m = get_modem(e23.MODEM)
     hz = m.carriers * m.profile.spacing_hz
     usable_ms = (m.profile.cp - m.profile.backoff) / SR_ * 1000
@@ -430,7 +430,7 @@ def main():
         print(f"  {o['label']:22} " + " ".join(f"{c:>14}" for c in cells) + f"  +-{o['window']}")
     print("  decodes: " + ", ".join(f"{k} {v}/{len(rows)}" for k, v in n_ok.items()))
     print("\nper 2 kHz band, median dB (receiver -> genie -> + ISI/ICI), all runs pooled:")
-    from imgsound.modem import get_modem
+    from phonon.modem import get_modem
     m = get_modem(e23.MODEM)
     hz = m.carriers * m.profile.spacing_hz
     for lo in range(0, 20000, 2000):

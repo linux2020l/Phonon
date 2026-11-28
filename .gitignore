@@ -30,4 +30,4 @@ core/target/
 *.pyd
 
 # The native core built for this PC (core/build_native.py)
-python/imgsound/_native/
+python/phonon/_native/

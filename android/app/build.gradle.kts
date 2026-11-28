@@ -1,8 +1,8 @@
 import java.util.Properties
 
-// The app's version: python/imgsound/versions.py APP_VERSION (one place for both apps).
+// The app's version: python/phonon/versions.py APP_VERSION (one place for both apps).
 val appVersion: String = Regex("APP_VERSION = \"([^\"]+)\"")
-    .find(rootProject.file("../python/imgsound/versions.py").readText())!!.groupValues[1]
+    .find(rootProject.file("../python/phonon/versions.py").readText())!!.groupValues[1]
 
 plugins {
     id("com.android.application")
@@ -11,14 +11,14 @@ plugins {
 }
 
 android {
-    namespace = "org.imageoversound.app"
+    namespace = "org.phonon.app"
     compileSdk = 36
     // The NDK cargo-ndk builds with (the newest in the SDK); naming it lets AGP strip the debug
-    // info from libimgsound_jni.so in the APK (an unstripped copy stays in build/ for crashes).
+    // info from libphonon_jni.so in the APK (an unstripped copy stays in build/ for crashes).
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
-        applicationId = "org.imageoversound.app"
+        applicationId = "org.phonon.app"
         manifestPlaceholders["appLabel"] = "Phonon"
         minSdk = 24
         targetSdk = 36
@@ -30,7 +30,7 @@ android {
     }
 
     buildFeatures { compose = true }
-    // The native core (Rust, ../../core/imgsound-jni), built by buildRustLibs below.
+    // The native core (Rust, ../../core/phonon-jni), built by buildRustLibs below.
     sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("rustJniLibs"))
     // The test card (../samples/test_card.png) as an app asset: "Test card" button.
     sourceSets["main"].assets.srcDir("../../samples")
@@ -52,11 +52,11 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
 
-// The protocol for the phone: core/imgsound-jni (the Rust core + the JNI calls of Core.kt)
+// The protocol for the phone: core/phonon-jni (the Rust core + the JNI calls of Core.kt)
 // built with cargo-ndk for the ABIs of abiFilters into build/rustJniLibs/<abi>/
-// libimgsound_jni.so, packed into the APK; Core.kt loads it (System.loadLibrary). Needs
+// libphonon_jni.so, packed into the APK; Core.kt loads it (System.loadLibrary). Needs
 // Rust with the Android targets, cargo-ndk and the NDK in the SDK (docs/CORE.md 11).
-// The modem texts come from core/imgsound-jni/src/table.json (make_table.py).
+// The modem texts come from core/phonon-jni/src/table.json (make_table.py).
 val buildRustLibs by tasks.registering(Exec::class) {
     val core = rootProject.projectDir.resolve("../core")
     val out = layout.buildDirectory.dir("rustJniLibs").get().asFile
@@ -68,12 +68,12 @@ val buildRustLibs by tasks.registering(Exec::class) {
     workingDir = core
     executable = File(home, ".cargo/bin/cargo" + if (System.getProperty("os.name").startsWith("Windows")) ".exe" else "").path
     args("ndk", "-t", "arm64-v8a", "-t", "x86_64", "-o", out.path,
-         "build", "--release", "-p", "imgsound-jni")
+         "build", "--release", "-p", "phonon-jni")
     if (ndk != null) environment("ANDROID_NDK_HOME", ndk.path)
     // Build output outside the project folder (OneDrive), as on the PC.
     environment("CARGO_TARGET_DIR", System.getenv("CARGO_TARGET_DIR") ?: File(home, ".cargo-target/phonon").path)
-    inputs.dir(core.resolve("imgsound-core/src"))
-    inputs.dir(core.resolve("imgsound-jni/src"))
+    inputs.dir(core.resolve("phonon-core/src"))
+    inputs.dir(core.resolve("phonon-jni/src"))
     outputs.dir(out)
 }
 tasks.named("preBuild") { dependsOn(buildRustLibs) }

@@ -24,7 +24,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from imgsound import audio_io, channel, header, modem, pipeline  # noqa: E402
+from phonon import audio_io, channel, header, modem, pipeline  # noqa: E402
 
 ROOT = HERE.parents[1]
 FS = 48000
@@ -75,7 +75,7 @@ def main():
         # /ldpc, 3 s apart, left speaker. The phone app cannot decode air-64qam (no
         # modem id there): record with "Save audio", analyse on the PC with this
         # script's --check.
-        from imgsound import image_codec
+        from phonon import image_codec
         layout, objs = image_codec.encode_layers(ROOT / "samples" / "test_card.png", "whole",
                                                  (1024, 768), 80, None)
         parts = [np.zeros(FS)]
@@ -88,7 +88,7 @@ def main():
         return
     if "--check" in sys.argv:
         x, _ = audio_io.load_recording(sys.argv[sys.argv.index("--check") + 1])
-        from imgsound import sync
+        from phonon import sync
         starts = [s.start for s in sync.find_all_preambles(x, FS) if s.score > 0.3]
         for a, b in zip(starts, starts[1:] + [len(x)]):
             try:

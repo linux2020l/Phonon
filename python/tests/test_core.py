@@ -1,7 +1,7 @@
 """The Rust core (core/, docs/CORE.md) against the Python reference, on random inputs:
-every function the core has so far must give exactly what imgsound gives. Skipped when
+every function the core has so far must give exactly what phonon gives. Skipped when
 the core's Python module is not built (from core/: maturin develop --release -m
-imgsound-py/Cargo.toml, into this venv)."""
+phonon-py/Cargo.toml, into this venv)."""
 import binascii
 import json
 import zlib
@@ -10,9 +10,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from imgsound import fec, fountain, packets
+from phonon import fec, fountain, packets
 
-core = pytest.importorskip("imgsound_core")
+core = pytest.importorskip("phonon_core")
 RNG = np.random.default_rng(2026)
 
 
@@ -101,7 +101,7 @@ def test_fountain_decoder_limits():
 
 # --- stage 2: FEC -------------------------------------------------------------------
 
-from imgsound import ldpc  # noqa: E402
+from phonon import ldpc  # noqa: E402
 
 
 @pytest.mark.parametrize("name", sorted(ldpc.CODES))
@@ -157,7 +157,7 @@ def test_rs_decode_equals_reference(nsym, n):
 
 # --- stage 3: OFDM transmitter --------------------------------------------------------
 
-from imgsound import modem as modem_lib  # noqa: E402
+from phonon import modem as modem_lib  # noqa: E402
 
 
 def _ofdm_names():
@@ -185,7 +185,7 @@ def test_fsk_receiver(header_kind):
     """fsk4 and the robust header's hopping 4-FSK: noisy, delayed, frequency-shifted
     signals give the same bytes, quality and soft bits (within float tolerance) and the
     same timing as FskModem.demodulate_block."""
-    from imgsound import channel, modem_fsk
+    from phonon import channel, modem_fsk
     p = modem_fsk.HEADER_PARAMS if header_kind else modem_fsk.FskParams()
     m = modem_fsk.FskModem(p)
     for snr, df in ((30, 0.0), (8, 3.0), (2, -2.0)):
@@ -200,7 +200,7 @@ def test_fsk_receiver(header_kind):
 
 
 def test_core_tables_are_up_to_date():
-    """core/imgsound-core/src/tables.rs = what core/make_tables.py makes from the
+    """core/phonon-core/src/tables.rs = what core/make_tables.py makes from the
     reference now (a changed filter in Python must be regenerated for the core)."""
     import importlib.util
     from pathlib import Path
@@ -214,7 +214,7 @@ def test_core_tables_are_up_to_date():
 @pytest.mark.parametrize("modem", ["narrow-qpsk", "air-16qam", "room-bpsk"])
 def test_preamble_search(modem):
     """sync.find_all_preambles in Rust: the same starts, header kinds and offsets."""
-    from imgsound import channel, pipeline, sync
+    from phonon import channel, pipeline, sync
     tx = pipeline.transmit(_bytes(3000), params=pipeline.ProtocolParams(modem=modem))
     for snr in (30, 5, 0):
         x = channel.add_noise(np.concatenate([np.zeros(9000), tx, np.zeros(9000)]), snr, 48000, RNG)
@@ -229,8 +229,8 @@ def test_preamble_search(modem):
 def test_header_receiver(kind):
     """header.demodulate in Rust: from clean to beyond the limit, the same header (or
     none) as the reference."""
-    from imgsound import channel, header
-    from imgsound.image_codec import Layout
+    from phonon import channel, header
+    from phonon.image_codec import Layout
     fast = {"robust": False, "fast": True, "air": header.AIR}[kind]
     h = header.Header("narrow-qpsk@1000-2000" if kind != "air" else "air-256qam", "ldpc23", 0, 24,
                       5, 10, 0xABCD, Layout(1, 1920, 1080, 1, 1), 20)
@@ -252,7 +252,7 @@ def test_dewarper():
     same output as the reference fed the same way (the delay track's float rounding:
     < 1e-9). Whole and pieces differ at the start in the reference too: until the pilot
     is confirmed, the audio passes through unchanged."""
-    from imgsound import channel, doppler, pipeline
+    from phonon import channel, doppler, pipeline
     tx = pipeline.transmit(_bytes(8000), params=pipeline.ProtocolParams(modem="air-16qam"))
     x = channel.add_noise(channel.clock_offset(np.concatenate([np.zeros(20000), tx, np.zeros(20000)]), 35),
                           25, 48000, RNG)
@@ -279,7 +279,7 @@ def _random_names(n):
 
 def test_safe_name_and_wrap():
     """filedata.safe_name / wrap / unwrap / split in Rust == Python, byte for byte."""
-    from imgsound import filedata
+    from phonon import filedata
     for name in _random_names(400):
         assert core.safe_name(name) == filedata.safe_name(name), repr(name)
     rng = np.random.default_rng(5)
@@ -302,8 +302,8 @@ def test_receive_chain(fec_name):
     the same messages, corrected counts, events (packet / object / partial), counters,
     object data and prefixes as the reference, from noisy soft bits of a real
     transmission's blocks (some codewords fail, so objects stay incomplete too)."""
-    from imgsound import pipeline
-    from imgsound.modem import DemodResult
+    from phonon import pipeline
+    from phonon.modem import DemodResult
     p = pipeline.ProtocolParams(modem="air-16qam", fec=fec_name, repair_fraction=0.05)
     rng = np.random.default_rng(len(fec_name))
     objs = [bytes(rng.integers(0, 256, n, dtype=np.uint8)) for n in (900, 5000)]
@@ -346,7 +346,7 @@ def _segment_checker(monkeypatch, seen):
     """Wrap pipeline._decode_segment: every segment the real receiver decodes is also
     decoded by the reference and by the core on a fresh state, and compared (events in
     order with the block SNR to 1e-9, counters, raw blocks); then the real call goes on."""
-    from imgsound import pipeline
+    from phonon import pipeline
     orig = pipeline._decode_segment
 
     def both(samples, start, n_blocks, first_block, df, p, image_id, st, clock_ratio=None,
@@ -393,7 +393,7 @@ def test_segment_decoder(monkeypatch, modem, snr, echo):
     """_SegmentDecoder + _second_pass (+ echo.cancel) in Rust == the reference on every
     segment pipeline.receive decodes: clock error, noise, and for dense QAM a room tail
     beyond the prefix (first-pass failures, second pass and echo canceller at work)."""
-    from imgsound import channel, pipeline
+    from phonon import channel, pipeline
     rng = np.random.default_rng(abs(hash(modem)) % 1000 + snr)
     p = pipeline.ProtocolParams(modem=modem)
     data = bytes(rng.integers(0, 256, 6000 if "qam" in modem else 1500, dtype=np.uint8))
@@ -409,8 +409,8 @@ def test_segment_decoder(monkeypatch, modem, snr, echo):
 
 
 def _py_event(kind, d):
-    """A pipeline event as the core's tuple (see imgsound-py events_py)."""
-    from imgsound import header
+    """A pipeline event as the core's tuple (see phonon-py events_py)."""
+    from phonon import header
     if kind == "preamble":
         s, h = d["sync"], d["header"]
         return ("preamble", s.start, s.score, s.freq_offset_hz,
@@ -454,7 +454,7 @@ def _compare_receive(x, memory=None, core_memory=None):
     """pipeline.receive vs core.receive on the same audio: the same result (every field)
     or the same error, and the same events in the same order. Returns the reference's
     result (None for an error)."""
-    from imgsound import pipeline
+    from phonon import pipeline
     ev = []
     try:
         ref, err = pipeline.receive(x, events=lambda kind_, **d: ev.append(_py_event(kind_, d)),
@@ -496,14 +496,14 @@ def _same_result(got, ref):
 
 
 def _noisy(tx, snr, rng, ppm=30.0, lead=24000):
-    from imgsound import channel
+    from phonon import channel
     x = np.concatenate([np.zeros(lead), tx, np.zeros(24000)])
     return channel.add_noise(channel.clock_offset(x, ppm), snr, 48000, rng)
 
 
 def test_receive_simple_and_rs():
     """One picture, then the same with Reed-Solomon (erasures), with noise and a clock error."""
-    from imgsound import pipeline
+    from phonon import pipeline
     rng = np.random.default_rng(1)
     data = bytes(rng.integers(0, 256, 5000, dtype=np.uint8))
     for p, snr in ((pipeline.ProtocolParams(modem="air-16qam"), 20),
@@ -515,12 +515,12 @@ def test_receive_long_with_a_lost_preamble():
     """A transmission of several 30 s segments whose second preamble is destroyed and
     whose start was not heard: inferred segments, late joining, the clock from the
     preambles' line."""
-    from imgsound import pipeline
+    from phonon import pipeline
     rng = np.random.default_rng(2)
     p = pipeline.ProtocolParams(modem="narrow-qpsk")
     data = bytes(rng.integers(0, 256, 30000, dtype=np.uint8))
     tx = pipeline.transmit(data, params=p)
-    from imgsound import sync
+    from phonon import sync
     starts = [s.start for s in sync.find_all_preambles_python(tx, 48000)]
     assert len(starts) >= 4
     tx[starts[2] - 2000: starts[2] + 30000] = 0        # the third preamble and header gone
@@ -532,8 +532,8 @@ def test_receive_long_with_a_lost_preamble():
 def test_receive_hybrid_and_file():
     """A hybrid picture (robust preview part + tiles part: two parts) and a file in
     several objects with fsk4 (robust headers)."""
-    from imgsound import pipeline
-    from imgsound.image_codec import LAYOUT_FILE, LAYOUT_PREVIEW, Layout
+    from phonon import pipeline
+    from phonon.image_codec import LAYOUT_FILE, LAYOUT_PREVIEW, Layout
     rng = np.random.default_rng(3)
     objs = [bytes(rng.integers(0, 256, n, dtype=np.uint8)) for n in (300, 2500, 2400, 2600, 2500)]
     lay = Layout(LAYOUT_PREVIEW, 640, 480, 2, 2)
@@ -549,7 +549,7 @@ def test_receive_hybrid_and_file():
 def test_receive_ultra_postamble_and_errors():
     """Ultra (the shifted-down band), a single short segment with its postamble (the
     clock guess), and the errors: silence, noise only."""
-    from imgsound import pipeline
+    from phonon import pipeline
     rng = np.random.default_rng(4)
     data = bytes(rng.integers(0, 256, 1500, dtype=np.uint8))
     tx = pipeline.transmit(data, params=pipeline.ProtocolParams(modem="ultra-qpsk"))
@@ -563,7 +563,7 @@ def test_receive_ultra_postamble_and_errors():
 def test_receive_memory():
     """Two transmissions of the same picture, each half heard: the second completes it
     with the packets the first left in RxMemory (the "memory" event, earlier_packets)."""
-    from imgsound import pipeline
+    from phonon import pipeline
     rng = np.random.default_rng(5)
     data = bytes(rng.integers(0, 256, 8000, dtype=np.uint8))
     p = pipeline.ProtocolParams(modem="air-16qam")
@@ -582,7 +582,7 @@ def _compare_stream(x, chunk=4800):
     """stream.StreamReceiver vs core.StreamReceiver fed the same pieces: the same events
     in the same order, each "done" with the same result (or None, the same reason) and
     the same source (live / batch). Returns the reference's "done" results."""
-    from imgsound import stream
+    from phonon import stream
     ev = []
 
     def emit(kind, **d):
@@ -618,8 +618,8 @@ def _compare_stream(x, chunk=4800):
 def test_stream_simple_long_and_hybrid():
     """A picture; a long transmission whose third preamble is lost (the segment is
     decoded at the predicted place); a hybrid picture (the part changes)."""
-    from imgsound import pipeline, sync
-    from imgsound.image_codec import LAYOUT_PREVIEW, Layout
+    from phonon import pipeline, sync
+    from phonon.image_codec import LAYOUT_PREVIEW, Layout
     rng = np.random.default_rng(11)
     data = bytes(rng.integers(0, 256, 5000, dtype=np.uint8))
     r = _compare_stream(_noisy(pipeline.transmit(data, params=pipeline.ProtocolParams(modem="air-16qam")), 24, rng))
@@ -640,7 +640,7 @@ def test_stream_simple_long_and_hybrid():
 def test_stream_back_to_back_and_cut_off():
     """Two pictures one after the other; a transmission cut off half-way and a "send
     more" round right after it (the cut-off rule, memory across transmissions)."""
-    from imgsound import pipeline
+    from phonon import pipeline
     rng = np.random.default_rng(12)
     p = pipeline.ProtocolParams(modem="air-16qam")
     a, b = (bytes(rng.integers(0, 256, 4000, dtype=np.uint8)) for _ in range(2))
@@ -658,7 +658,7 @@ def test_stream_back_to_back_and_cut_off():
 def test_stream_ultra_and_late_join():
     """An ultra transmission (the second band), and a transmission heard only from the
     middle on with its postamble (the late join's batch pass)."""
-    from imgsound import pipeline
+    from phonon import pipeline
     rng = np.random.default_rng(13)
     data = bytes(rng.integers(0, 256, 1500, dtype=np.uint8))
     tx = pipeline.transmit(data, params=pipeline.ProtocolParams(modem="ultra-qpsk"))
@@ -693,8 +693,8 @@ def test_transmit_objects(case):
     timeline (where each block sits, its packets) and the same airtime, for single
     pictures, several segments, files, hybrid (two parts), spread scheduling, uneven
     QAM, postamble, a custom band, lead-in + FM compensation, ultra and "send more"."""
-    from imgsound import pipeline
-    from imgsound.image_codec import Layout
+    from phonon import pipeline
+    from phonon.image_codec import Layout
     modem, extra, lay, sizes, codec, more = _TX_CASES[case]
     rng = np.random.default_rng(case)
     objs = [bytes(rng.integers(0, 256, n, dtype=np.uint8)) for n in sizes]
@@ -730,7 +730,7 @@ def _analog_picture(w=200, h=151, seed=0):
 def test_analog_encode_and_transmit(grey, quality):
     """analog.encode / transmit in Rust from the same row groups: the same meta frame,
     body grid and preview groups (float rounding), the same signal."""
-    from imgsound import analog, packets
+    from phonon import analog, packets
     img = _analog_picture()
     w, h = img.size
     groups = analog._groups(img, grey)
@@ -753,7 +753,7 @@ def test_analog_encode_and_transmit(grey, quality):
 def test_analog_picture_planes():
     """Picture <-> row groups (not normative): Rust's colour conversion and PIL-style
     resampling within a few levels of PIL's."""
-    from imgsound import analog
+    from phonon import analog
     img = _analog_picture(seed=1)
     w, h = img.size
     for grey in (False, True):
@@ -769,7 +769,7 @@ def test_analog_receiver(monkeypatch):
     """analog.Receiver in Rust == the reference on a noisy, clock-shifted transmission:
     every partial picture while the body arrives and the final one (row groups to 1e-6,
     SNR to 1e-6), fed the same growing prefixes; and a lost meta frame."""
-    from imgsound import analog, channel, header, pipeline, sync
+    from phonon import analog, channel, header, pipeline, sync
     rng = np.random.default_rng(3)
     img = _analog_picture(480, 320, seed=2)
     sig, layout, _ = analog.transmit(img, max_size=(4096, 4096), quality=60,
@@ -804,7 +804,7 @@ def test_analog_in_the_receivers():
     """An analog picture through core.receive and core.StreamReceiver == the reference:
     the result (picture by pixels, SNR), the events (progress pictures while the body
     arrives), a cut-off body (stream) and a lost meta frame."""
-    from imgsound import analog, channel
+    from phonon import analog, channel
     rng = np.random.default_rng(21)
     img = _analog_picture(480, 320, seed=4)
     sig, _, _ = analog.transmit(img, max_size=(4096, 4096), quality=60,
@@ -827,7 +827,7 @@ _FAST_KDF = dict(ops=1, mem_log2=13)
 def test_crypto_both_ways():
     """A blob sealed by one side opens on the other; the same bytes from the same salt /
     nonce; wrong passphrase, changed bytes and a refused cost are refused alike."""
-    from imgsound import crypto
+    from phonon import crypto
     rng = np.random.default_rng(3)
     for plain, pw in [(b"", "x"), (b"hello", "Reyni"), (rng.bytes(5000), "pa\u0301ss"),
                       (b"abc", "\u0418\u0432\u0430\u043d")]:
@@ -855,7 +855,7 @@ def test_signing_equal():
     """The same signed bytes from the same key and time; verify / describe / key file /
     fingerprint equal to the reference, for every trust status."""
     from nacl import signing as nsign
-    from imgsound import signing
+    from phonon import signing
     rng = np.random.default_rng(4)
     for call, data, when in [("UR0TEST", b"Image", 1764115200), ("ab1cd/p", rng.bytes(3000), 0),
                              ("X", b"", 4_000_000_000)]:
@@ -895,7 +895,7 @@ def test_files_sealed_and_signed(monkeypatch):
     """filedata.unwrap / peek / encode in the core == the reference for plain, signed,
     sealed and signed + sealed files, with the three errors the app tells apart."""
     from nacl import signing as nsign
-    from imgsound import crypto, filedata, pipeline, signing
+    from phonon import crypto, filedata, pipeline, signing
     monkeypatch.setattr(crypto, "KDF_OPS", 1)
     monkeypatch.setattr(crypto, "KDF_MEM_LOG2", 13)
     rng = np.random.default_rng(5)
@@ -932,7 +932,7 @@ def test_files_sealed_and_signed(monkeypatch):
 
 def test_rx_status_equal():
     """The lamps and the text line after every event == rx_status.RxStatus."""
-    from imgsound import rx_status
+    from phonon import rx_status
     rng = np.random.default_rng(6)
     modems = ["air-16qam", "narrow-bpsk", "air-1024qam-lo64", "narrow-qpsk@1000-2000", "fsk4", "air-scan-analog",
               "room-16qam", "air-4096qam"]
@@ -982,7 +982,7 @@ def test_picture_geometry(monkeypatch):
     import sys
     from pathlib import Path
     from PIL import Image
-    from imgsound import image_codec
+    from phonon import image_codec
     sys.path.insert(0, str(Path(__file__).parents[2] / "android/app/src/main/python"))
     monkeypatch.setattr(image_codec, "_webp", lambda img, q: b"w")
     import android_bridge
@@ -1009,7 +1009,7 @@ def test_picture_geometry(monkeypatch):
 def test_compact_ogg_equal():
     """voice.compact_ogg in the core: the same bytes (one packet per page, as Android's
     recorder writes; already compact or not Ogg: unchanged)."""
-    from imgsound import voice
+    from phonon import voice
     rng = np.random.default_rng(8)
     pk = [b"OpusHead" + rng.bytes(11), b"OpusTags" + rng.bytes(20)]
     pk += [rng.bytes(int(rng.integers(1, 600))) for _ in range(700)]
@@ -1024,7 +1024,7 @@ def test_compact_ogg_equal():
 
 
 
-# --- step 9, part B: the Android layer (imgsound-jni) == android_bridge.py ------------------
+# --- step 9, part B: the Android layer (phonon-jni) == android_bridge.py ------------------
 
 def _bridge():
     import sys
@@ -1034,20 +1034,20 @@ def _bridge():
 
 
 def test_modem_table_current():
-    """core/imgsound-jni/src/table.json is what make_table.py writes now."""
+    """core/phonon-jni/src/table.json is what make_table.py writes now."""
     import importlib.util
-    path = Path(__file__).parents[2] / "core/imgsound-jni/make_table.py"
+    path = Path(__file__).parents[2] / "core/phonon-jni/make_table.py"
     spec = importlib.util.spec_from_file_location("make_table", path)
     mt = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mt)
     assert json.loads(mt.OUT.read_text(encoding="utf-8")) == json.loads(json.dumps(mt.table())), \
-        "run: python ../core/imgsound-jni/make_table.py"
+        "run: python ../core/phonon-jni/make_table.py"
 
 
 def test_bridge_static_calls():
     """modem_choices, takes_band, modem_info, modem_with_band: the same answers."""
-    from imgsound import analog
-    from imgsound.modem import MODEMS
+    from phonon import analog
+    from phonon.modem import MODEMS
     b = _bridge()
     assert json.loads(core.app_call("modem_choices")) == json.loads(b.modem_choices())
     for m in list(MODEMS) + list(analog.ANALOG_MODEMS):
@@ -1069,7 +1069,7 @@ def test_wav_and_labels():
     """read_wav + resample, write_wav, segment_label, ProtocolParams.label / airtime."""
     import io
     from scipy.io import wavfile
-    from imgsound import audio_io, header, pipeline
+    from phonon import audio_io, header, pipeline
     rng = np.random.default_rng(9)
     x = rng.normal(0, 0.2, (3000, 2))
     x[:, 1] *= 0.3
@@ -1098,7 +1098,7 @@ def test_wav_and_labels():
             assert label == pp.label() and sym == pp.symbol_size and abs(air - pp.airtime_for_blocks(n)) < 1e-12
         for first, nb, total in [(0, 5, 0), (0, 10, 40), (30, 10, 40), (12, 12, 96)]:
             h = header.Header(m, pp.fec, pp.rs_parity, pp.interleave_depth, nb, first, 7,
-                              __import__("imgsound.image_codec", fromlist=["Layout"]).Layout(1, 320, 240, 1, 1),
+                              __import__("phonon.image_codec", fromlist=["Layout"]).Layout(1, 320, 240, 1, 1),
                               total_blocks=total)
             assert core.segment_label(header.encode(h)) == pipeline.segment_label(h)
 
@@ -1125,7 +1125,7 @@ def test_bridge_keys(tmp_path):
     with pytest.raises(ValueError):
         core.app_call("make_key", json.dumps(["OTHER"]))
     assert core.app_call("trust_key", json.dumps([got["line"]])) == "UR0TEST"
-    from imgsound import signing
+    from phonon import signing
     assert signing.KeyRing().keys == {"UR0TEST": {__import__("base64").b64decode(got["line"].split()[1])}}
     assert b.trust_key("ab1cd " + got["line"].split()[1]) == "AB1CD"
 
@@ -1155,7 +1155,7 @@ _BUILDS = [("air-16qam", "auto", 32, 0, -1, False, 0.0), ("narrow-bpsk", "rs", 3
 def test_bridge_transmit_file(tmp_path, monkeypatch):
     """encode_file + build (+ build_more, signal_pcm16, signal_wav): the same JSON and
     the same audio; sealed / signed: the same sizes and plan (other random bytes)."""
-    from imgsound import crypto
+    from phonon import crypto
     monkeypatch.setattr(crypto, "KDF_OPS", 1)
     monkeypatch.setattr(crypto, "KDF_MEM_LOG2", 13)
     b = _keys_both(tmp_path)
@@ -1193,7 +1193,7 @@ def test_bridge_transmit_file(tmp_path, monkeypatch):
 def _picture_objects(img, mode, cols, rows, size, quality, grey):
     """What the app's Kotlin side would hand over: the objects of encode_layers and the
     whole picture as one WebP (here made by Pillow, as the bridge on the PC does)."""
-    from imgsound import image_codec
+    from phonon import image_codec
     grid = (cols, rows) if mode != "whole" else None
     layout, objects = image_codec.encode_layers(img, mode, size, quality, grid, grey)
     _, whole = image_codec.encode_layers(img, "whole", size, quality, None, grey)
@@ -1205,7 +1205,7 @@ def test_bridge_transmit_picture():
     JSON and audio. An analog picture: the same note, preview within 3 levels, audio."""
     import io
     from PIL import Image
-    from imgsound import image_codec
+    from phonon import image_codec
     b = _bridge()
     img = _analog_picture(400, 300, seed=11)
     buf = io.BytesIO()
@@ -1244,7 +1244,7 @@ def test_bridge_transmit_picture():
     # the analog signal carries the pixel values, whose planes differ by the 2.5 levels above
     # (and so the image id and meta frame): not equal to the bridge's (from the same row
     # groups it is: test_analog_*). The reference receiver decodes it to the preview.
-    from imgsound import pipeline
+    from phonon import pipeline
     sg = np.frombuffer(core.app_call("signal_pcm16", json.dumps(["both", 1.0, False])), "<i2")[::2] / 32768.0
     assert len(sg) == len(b._tx["signal"])
     r = pipeline.receive(sg)
@@ -1320,7 +1320,7 @@ def test_bridge_receive(tmp_path, monkeypatch):
     """The receive screen: a signed + sealed file, a hybrid picture cut short and then
     completed by a second transmission (memory), an analog picture; events, lamps,
     file_info (locked, wrong passphrase, opened, saved) and parts equal."""
-    from imgsound import analog, channel, crypto, filedata, image_codec, pipeline
+    from phonon import analog, channel, crypto, filedata, image_codec, pipeline
     monkeypatch.setattr(crypto, "KDF_OPS", 1)
     monkeypatch.setattr(crypto, "KDF_MEM_LOG2", 13)
     b = _keys_both(tmp_path)
@@ -1356,7 +1356,7 @@ def test_bridge_feed_wav(tmp_path):
     """Open file: a 44.1 kHz stereo WAV through feed_wav == the bridge's (resampled the same)."""
     import io
     from scipy.io import wavfile
-    from imgsound import audio_io
+    from phonon import audio_io
     b = _bridge()
     b.encode_file(b"hello from a file " * 20, "hello.txt", False, "narrow-qpsk")
     b.build("narrow-qpsk", "auto", 32, 0, -1, False, "", False, 0.0)

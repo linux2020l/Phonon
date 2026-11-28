@@ -12,10 +12,10 @@ and the block SNR (DemodResult.snr_db, median and minimum over the blocks).
     python live_regress.py run ../out/regress/core.json --core
     python live_regress.py compare ../out/regress/A.json ../out/regress/B.json
 
---core: the Rust core's receiver (imgsound/rust_core.py, what the apps run) instead of the
+--core: the Rust core's receiver (phonon/rust_core.py, what the apps run) instead of the
 Python reference; compare the two to see that the apps receive what the reference does.
 
---rev: the receiver of another commit or tag (its python/imgsound, extracted once to
+--rev: the receiver of another commit or tag (its python/phonon, extracted once to
 out/regress/rev/), e.g. a checkpoint (docs/VERSIONS.md). An older receiver reads only its
 own header version: recordings made before header v7 need a receiver from before v7.
 Receivers before 2026-11-27 report no per-block events: first-pass failures and SNR "-".
@@ -46,11 +46,19 @@ DEFAULT_GLOBS = ["out/live/live_*.wav", "out/live/phone/*live_*.wav",
 SKIP = ("probe", "_ir.wav")
 SR = 48000
 LEAD_S = 0.5            # audio kept before a transmission's first preamble
+# The receiver's package: "phonon"; revisions before the rename (2026-11-28, the checkpoint
+# tags among them) call it "imgsound". one_file sets it per revision.
+PKG = "phonon"
+
+
+def _mod(name: str):
+    import importlib
+    return importlib.import_module(f"{PKG}.{name}")
 
 
 def _starts(x) -> list[int]:
     """Sample positions where a transmission begins (its first segment's preamble)."""
-    from imgsound import pipeline, sync
+    pipeline, sync = _mod("pipeline"), _mod("sync")
     out = []
     for s in sync.find_all_preambles(x, SR):
         h, _ = pipeline._read_header(x, s, SR)
@@ -62,7 +70,7 @@ def _starts(x) -> list[int]:
 def _decode(x) -> dict:
     """One transmission: what the receiver made of it."""
     import numpy as np
-    from imgsound import pipeline
+    pipeline = _mod("pipeline")
     blocks = []
 
     def events(kind, **d):
@@ -90,10 +98,12 @@ def _decode(x) -> dict:
 
 
 def one_file(path: str, pkg: str | None = None, core: bool = False) -> list[tuple[str, dict]]:
-    sys.path.insert(0, pkg or str(ROOT / "python"))   # before the first import of imgsound
-    from imgsound import audio_io
+    global PKG
+    sys.path.insert(0, pkg or str(ROOT / "python"))   # before the first import of the package
+    PKG = "imgsound" if pkg and (Path(pkg) / "imgsound").exists() else "phonon"
+    audio_io = _mod("audio_io")
     if core:
-        from imgsound import rust_core
+        rust_core = _mod("rust_core")
         if not rust_core.enable():
             raise SystemExit("--core: the core's module is not built (maturin develop)")
     x, _ = audio_io.load_recording(path)
@@ -115,16 +125,19 @@ def _git(*args) -> str:
 
 
 def _checkout(rev: str) -> tuple[str, str]:
-    """(folder holding that revision's imgsound package, its name for the JSON)."""
+    """(folder holding that revision's package, its name for the JSON). The package is
+    python/phonon, or python/imgsound before the rename."""
     sha = _git("rev-parse", "--short", f"{rev}^{{commit}}")
     folder = ROOT / "out" / "regress" / "rev" / sha
-    if not (folder / "imgsound").exists():
+    name = "phonon" if subprocess.run(["git", "cat-file", "-e", f"{sha}:python/phonon"], cwd=ROOT,
+                                      capture_output=True).returncode == 0 else "imgsound"
+    if not (folder / name).exists():
         folder.mkdir(parents=True, exist_ok=True)
         tar = folder / "src.tar"
-        _git("archive", "-o", str(tar), sha, "python/imgsound")
+        _git("archive", "-o", str(tar), sha, f"python/{name}")
         import tarfile
         with tarfile.open(tar) as t:
-            for m in t.getmembers():               # python/imgsound/x.py -> imgsound/x.py
+            for m in t.getmembers():               # python/phonon/x.py -> phonon/x.py
                 m.name = m.name.split("/", 1)[1] if "/" in m.name else m.name
                 if hasattr(tarfile, "data_filter"):   # Python 3.12+ / 3.10.12+: no odd paths
                     t.extract(m, folder, filter="data")
@@ -138,7 +151,9 @@ def run(out: Path, globs: list[str], rev: str | None = None, core: bool = False)
     files = sorted({str(f) for g in globs for f in ROOT.glob(g)
                     if not any(k in f.name for k in SKIP)})
     pkg, commit = _checkout(rev) if rev else (None, _git("describe", "--always", "--dirty", "--exclude", "*"))
-    vfile = Path(pkg or ROOT / "python") / "imgsound" / "versions.py"
+    base = Path(pkg or ROOT / "python")
+    vfile = next((base / n / "versions.py" for n in ("phonon", "imgsound") if (base / n).exists()),
+                 base / "phonon" / "versions.py")
     m = re.search(r'RX_VERSION = "([^"]+)"', vfile.read_text()) if vfile.exists() else None
     commit += f" {m.group(1)}" if m else ""          # receiver version (docs/VERSIONS.md)
     commit += " core" if core else ""

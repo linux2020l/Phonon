@@ -11,7 +11,7 @@ import numpy as np
 from scipy import signal as sps
 import pytest
 
-from imgsound import channel, measure, modem_fsk
+from phonon import channel, measure, modem_fsk
 
 FS = 48000
 
@@ -78,7 +78,7 @@ def test_limiter_caps_peaks():
 def test_rs_codeword_failure_matches_theory():
     """RS(255,223) on the ideal channel at -1.4 dB: measured codeword failure rate
     must agree with the binomial theory (validates the FEC layer end to end)."""
-    from imgsound import pipeline
+    from phonon import pipeline
     # fsk4 pinned: the theory below is for its BER (the default modem is narrow-bpsk since 2026-11-26)
     params = pipeline.ProtocolParams(modem="fsk4", fec="rs", rs_parity=32, interleave_depth=1,
                                      use_erasures=False)
@@ -108,7 +108,7 @@ def test_fsk_ber_matches_theory():
 def test_preamble_timing_and_offset_estimate(offset_hz):
     """Timing must not depend on frequency offset, and the offset must be measured
     (also beyond one tone step, which a Costas array resolves)."""
-    from imgsound import pipeline, sync
+    from phonon import pipeline, sync
     tx = pipeline.transmit(b"x" * 50)
     rx = channel.frequency_shift(tx, offset_hz, FS)
     s = sync.find_preamble(rx, FS)
@@ -123,7 +123,7 @@ def test_preamble_found_in_wideband_noise(snr_db):
     The detection limit (score 0.3) is ~-4.5 dB; the most sensitive data mode
     (fsk4 + LDPC) needs -2 dB, so detection is never the bottleneck. The timing
     itself stays within 2 samples down to -8 dB."""
-    from imgsound import pipeline
+    from phonon import pipeline
     # no postamble: find_data_start takes the strongest preamble, at -3 dB either one
     tx = pipeline.transmit(b"x" * 50, params=pipeline.ProtocolParams(postamble=False))
     rx = channel.add_noise(tx, snr_db, FS, np.random.default_rng(4))
@@ -134,7 +134,7 @@ def test_preamble_found_in_wideband_noise(snr_db):
 @pytest.mark.parametrize("which", ["first", "last"])
 def test_preamble_survives_three_destroyed_tones(which):
     """A dropout wiping out 3 of the 7 tones must not lose the whole image."""
-    from imgsound import pipeline, sync
+    from phonon import pipeline, sync
     payload = b"fade" * 100
     tx = pipeline.transmit(payload)
     slot = int(sync.SLOT_SECONDS * FS)
@@ -152,7 +152,7 @@ def test_preamble_test_vector():
     (checked as the strongest frequency of each 50 ms slot), then 10 ms of
     silence, then the blip sin(2*pi*(800 t + 20000 t^2)) for 30 ms with 2 ms
     raised-cosine fades (checked sample by sample)."""
-    from imgsound import sync
+    from phonon import sync
     expected = [1425, 1010, 1595, 775, 1960, 1745, 1245]   # Hz, slots 0..6
     x = sync.make_preamble(FS)
     slot = FS * 50 // 1000
@@ -175,7 +175,7 @@ def test_preamble_timing_in_reverberant_room():
     the direct sound): the preamble start must be the DIRECT sound within 1 ms.
     (The Costas tones alone were up to 6-10 ms off in recorded rooms; the blip
     fixes that.)"""
-    from imgsound import pipeline, sync
+    from phonon import pipeline, sync
     rng = np.random.default_rng(5)
     tx = pipeline.transmit(b"x" * 50)
     true = int(pipeline.LEAD_SILENCE_S * FS)
@@ -200,8 +200,8 @@ def test_no_false_preambles():
     """Noise, a steady tone, a slow sweep (like the old siren-like preamble) and
     every data modem must stay well below the detection threshold."""
     from scipy.signal import chirp
-    from imgsound import sync
-    from imgsound.modem import MODEMS, get_modem
+    from phonon import sync
+    from phonon.modem import MODEMS, get_modem
     rng = np.random.default_rng(0)
     t = np.arange(10 * FS) / FS
     signals = {"noise": rng.normal(0, 0.1, 20 * FS),
@@ -222,7 +222,7 @@ def test_no_false_preambles():
 def test_every_channel_passes_clean_signal(name):
     """Without noise, the image must get through every channel model intact.
     Raw bit errors are allowed only where the channel has dropouts (FEC fixes them)."""
-    from imgsound import pipeline
+    from phonon import pipeline
     model = channel.MODELS[name]
     # fm_mobile (15 % of the time muted) is too harsh for the default RS(255,223):
     # it needs the robust setting measured in M4 (RS(255,191) + 50 % repair).
@@ -276,7 +276,7 @@ def test_fast_preamble_test_vector():
     preamble is the same Costas part, then the blip DOWN:
     sin(2*pi*(2000 t - 20000 t^2)) for 30 ms, same fades (written out here
     independently from sync.py)."""
-    from imgsound import sync
+    from phonon import sync
     x, robust = sync.make_preamble(FS, fast_header=True), sync.make_preamble(FS)
     n_costas = 7 * (FS * 50 // 1000) + 480
     assert np.array_equal(x[:n_costas], robust[:n_costas])
@@ -294,7 +294,7 @@ def test_header_kind_from_blip(fast, model_name, snr):
     """The receiver reads the header kind from the blip direction; measured: no
     error on ssb / fm / acoustic and three recorded rooms from 0 dB (peak) on,
     where neither header decodes yet. Unclear (None) is allowed, wrong is not."""
-    from imgsound import pipeline, sync
+    from phonon import pipeline, sync
     rng = np.random.default_rng(2)
     seg = np.concatenate([sync.make_preamble(FS, fast), np.zeros(FS)])
     x = pipeline.AMPLITUDE * np.concatenate([np.zeros(FS // 2), seg, seg, seg])

@@ -1,11 +1,11 @@
-"""Near-ultrasonic transmissions (imgsound.ultra, ultra-* modems)."""
+"""Near-ultrasonic transmissions (phonon.ultra, ultra-* modems)."""
 
 import dataclasses
 
 import numpy as np
 import pytest
 
-from imgsound import channel, header, pipeline, stream, ultra
+from phonon import channel, header, pipeline, stream, ultra
 
 FS = 48000
 
@@ -116,7 +116,7 @@ def test_ultra_header_only_counts_in_the_shifted_copy():
     round) would put the receiver in the wrong band: taken as garbage."""
     h = header.Header("ultra-qpsk", "ldpc12", 0, 4, 3, 0, 77)
     x = pipeline.AMPLITUDE * np.concatenate([np.zeros(FS // 4), _segment_start(h), np.zeros(FS)])
-    from imgsound import sync
+    from phonon import sync
     s = sync.find_preamble(x, FS)
     assert pipeline._read_header(x, s, FS, ultra=True)[0] == h
     assert pipeline._read_header(x, s, FS, ultra=False)[0] is None
@@ -125,7 +125,7 @@ def test_ultra_header_only_counts_in_the_shifted_copy():
 def _segment_start(h):
     fast = pipeline.uses_fast_header(h.modem)
     gap = np.zeros(int(pipeline.GAP_S * FS))
-    from imgsound import sync
+    from phonon import sync
     return np.concatenate([sync.make_preamble(FS, fast), gap, header.modulate(h, fast), gap])
 
 
@@ -145,6 +145,6 @@ def test_stream_hears_both_bands():
 
 
 def test_ultra_has_no_custom_band():
-    from imgsound.modem import get_modem
+    from phonon.modem import get_modem
     with pytest.raises(ValueError, match="custom band"):
         get_modem("ultra-qpsk@1000-3000")

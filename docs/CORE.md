@@ -1,7 +1,7 @@
 # Phonon: the native core (plan)
 
 Status: **started 2026-11-28 in Rust** (the author's decision; stage plan in section 11). The protocol is developed in Python
-(`python/imgsound/`, the reference); Android runs the same Python through Chaquopy for
+(`python/phonon/`, the reference); Android runs the same Python through Chaquopy for
 testing. That is too slow on a phone (the analog decoder, LDPC of the dense modes, the
 streaming receiver at full rate) and drags 118 MB of Python into the APK. The native
 core replaces the Python protocol code on both Android and the PC. Milestone M11 in
@@ -163,7 +163,7 @@ returns object bytes (WebP) and, for analog, raw planes.
 ## 9. Testing harness
 
 - Python bindings of the core; the existing pytest suite runs against a backend switch
-  (`IMGSOUND_BACKEND=python|core`), so every test written so far tests the port.
+  (`PHONON_BACKEND=python|core`), so every test written so far tests the port.
 - Cross tests: Python TX -> core RX and core TX -> Python RX through the simulator for
   every modem and channel model.
 - Fuzzing of every parser (headers, packets, wrapped / sealed / signed blobs, analog
@@ -206,15 +206,15 @@ section.
 
 **Stage 1: workspace and the format-stable leaves** (porting order 1).
 - `core/` at the repository root (beside `python/` and `android/`), a Cargo workspace:
-  - `core/imgsound-core/`: the library (no I/O, no allocation from on-air numbers
+  - `core/phonon-core/`: the library (no I/O, no allocation from on-air numbers
     without a limit), modules as in section 4;
-  - `core/imgsound-py/`: PyO3 bindings, built with maturin into the venv as
-    `imgsound_core`;
-  - later `core/imgsound-ffi/`: the C ABI + UniFFI Kotlin bindings for Android.
+  - `core/phonon-py/`: PyO3 bindings, built with maturin into the venv as
+    `phonon_core`;
+  - later `core/phonon-ffi/`: the C ABI + UniFFI Kotlin bindings for Android.
 - Modules: `hash` (fmix32), `crc`, `interleave`, `packet`, `fountain` (bit-packed GF(2)).
 - Tests: Rust unit tests against the vectors of `tests/vectors.json` (read at test time,
   never copied by hand), plus Python tests that run the same inputs through
-  `imgsound` and `imgsound_core` and compare.
+  `phonon` and `phonon_core` and compare.
 
 Done 2026-11-28: `hash`, `crc` (CRC-32, CRC-16-CCITT), `interleave`, `packet`,
 `fountain` (bit-packed elimination: K = 1500 solved in 0.01 s vs 0.42 s in Python).
@@ -237,15 +237,15 @@ codewords fail (50 iterations); the Python list -> Rust copy still costs part of
 phone stays the receiver, but its hot spots call the core through **ctypes** (in
 Chaquopy's standard library; no Python wheel for Android needed): the core is built with
 `cargo ndk` as a `.so` with a small C ABI (`ldpc_decode`, later `ofdm_demod`, `echo`),
-put into the APK's jniLibs, and `imgsound` picks it when present (a backend switch with
+put into the APK's jniLibs, and `phonon` picks it when present (a backend switch with
 the Python code as fallback). FIRST measure where the phone's time goes (profile the
 receiver on the PC with the 50 cm recording; scale by the phone's ~3x slowdown) so that
 the first native function is the one that matters.
 
-Done 2026-11-28 (LDPC): `core/imgsound-ffi` (C ABI, `phonon_ldpc_decode`, all cores in
-parallel threads), `python/imgsound/native.py` (ctypes loader; `ldpc.decode` uses it when
+Done 2026-11-28 (LDPC): `core/phonon-ffi` (C ABI, `phonon_ldpc_decode`, all cores in
+parallel threads), `python/phonon/native.py` (ctypes loader; `ldpc.decode` uses it when
 present, `ldpc.decode_python` is the reference), `core/build_native.py` (PC build into
-`imgsound/_native/`), the Gradle task `buildRustLibs` (cargo-ndk, arm64-v8a + x86_64, into
+`phonon/_native/`), the Gradle task `buildRustLibs` (cargo-ndk, arm64-v8a + x86_64, into
 the APK). The app's top line says "native core on / OFF". Profile of the streaming
 receiver on the 50 cm live recording (PC, s per s of audio, before -> after): air-16qam
 0.12 -> 0.11, air-64qam 1.58 -> 0.24, air-1024qam 5.0 -> 0.54, air-4096qam 8.1 -> 0.92;
@@ -386,7 +386,7 @@ test_core.py: both directions for crypto, every trust status, every file kind wi
 without seal / signature, random event runs for the lamps, 38 sizes x 4 boxes x 7 modes
 for the geometry. 109 core tests pass.
 
-**Step 9 parts B and C** (done 2026-11-28): `core/imgsound-jni` (cdylib for the APK +
+**Step 9 parts B and C** (done 2026-11-28): `core/phonon-jni` (cdylib for the APK +
 rlib for the PC tests): `app.rs` = android_bridge's transmit calls and keys (modem table
 from `table.json`, written from Python by `make_table.py`), `rxapp.rs` = its Receiver (one
 World behind a Mutex holds every receiver and the shared RxMemory; events are taken one by
@@ -407,7 +407,7 @@ hybrid picture cut off then completed from memory, an analog picture and a 44.1 
 stereo WAV (events, lamps after every piece, file_info, parts). Analog TX from the app's
 RGB: planes within the documented 2.5 levels, so its audio is checked by decoding it.
 
-**The PC apps on the core** (2026-11-28): `imgsound/rust_core.py` maps pipeline.receive,
+**The PC apps on the core** (2026-11-28): `phonon/rust_core.py` maps pipeline.receive,
 pipeline.transmit_objects and stream.StreamReceiver to the PyO3 module (samples as bytes;
 results and events converted back to the reference's objects and keyword arguments);
 `pipeline.USE_CORE`, set by `rust_core.enable()` in desktop.py / encode.py / decode.py and by
@@ -426,7 +426,7 @@ refused, the right one opens it), an analog picture (carrier SNR 28.9 dB); phone
 picture built on the phone (air-16qam, 48/48, decoded by decode.py on the core).
 
 The `.core` id suffix and the old (Chaquopy) app were retired the same evening: the app is
-"Phonon" (`org.imageoversound.app`) again, on the core.
+"Phonon" (`org.phonon.app`) again, on the core.
 
 **Where it stands (2026-11-28 night):** porting order 1-9 done and live-tested; the
 Android app and the PC apps run on the core, Python is the reference and the place for

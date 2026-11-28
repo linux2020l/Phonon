@@ -313,53 +313,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
-name = "imgsound-core"
-version = "0.1.0"
-dependencies = [
- "argon2",
- "base64",
- "blake2",
- "chacha20poly1305",
- "ed25519-dalek",
- "flate2",
- "getrandom",
- "png",
- "rustfft",
- "serde_json",
- "sha2",
- "unicode-general-category",
- "unicode-normalization",
-]
-
-[[package]]
-name = "imgsound-ffi"
-version = "0.1.0"
-dependencies = [
- "imgsound-core",
- "rustfft",
-]
-
-[[package]]
-name = "imgsound-jni"
-version = "0.1.0"
-dependencies = [
- "base64",
- "imgsound-core",
- "jni",
- "serde_json",
-]
-
-[[package]]
-name = "imgsound-py"
-version = "0.1.0"
-dependencies = [
- "imgsound-core",
- "imgsound-jni",
- "pyo3",
- "serde_json",
-]
-
-[[package]]
 name = "indoc"
 version = "2.0.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -533,6 +486,53 @@ dependencies = [
  "base64ct",
  "rand_core",
  "subtle",
+]
+
+[[package]]
+name = "phonon-core"
+version = "0.1.0"
+dependencies = [
+ "argon2",
+ "base64",
+ "blake2",
+ "chacha20poly1305",
+ "ed25519-dalek",
+ "flate2",
+ "getrandom",
+ "png",
+ "rustfft",
+ "serde_json",
+ "sha2",
+ "unicode-general-category",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "phonon-ffi"
+version = "0.1.0"
+dependencies = [
+ "phonon-core",
+ "rustfft",
+]
+
+[[package]]
+name = "phonon-jni"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "jni",
+ "phonon-core",
+ "serde_json",
+]
+
+[[package]]
+name = "phonon-py"
+version = "0.1.0"
+dependencies = [
+ "phonon-core",
+ "phonon-jni",
+ "pyo3",
+ "serde_json",
 ]
 
 [[package]]

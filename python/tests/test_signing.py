@@ -1,8 +1,8 @@
-"""Signatures (imgsound/signing.py) and signed files (filedata)."""
+"""Signatures (phonon/signing.py) and signed files (filedata)."""
 import pytest
 from nacl import signing as nsign
 
-from imgsound import crypto, filedata, packets, pipeline, signing
+from phonon import crypto, filedata, packets, pipeline, signing
 
 # Computed by running signing.sign (signed v2) with this fixed key and time, 2026-11-26
 # (Ed25519 is deterministic); a port must produce the same bytes.
@@ -13,7 +13,7 @@ VECTOR_HEX = "8369264300075552305445535403a107bff3ce10be1d70dd18e74bc09967e4d630
 
 @pytest.fixture(autouse=True)
 def own_home(tmp_path, monkeypatch):
-    monkeypatch.setenv("IMGSOUND_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("PHONON_HOME", str(tmp_path / "home"))
 
 
 def fixed_signer(call="UR0TEST"):

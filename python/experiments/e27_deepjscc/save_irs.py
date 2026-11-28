@@ -5,7 +5,7 @@ The probe responses in out/hwtest/ir/ are useless above 16 kHz except run11 (the
 probe swept only to 16 kHz: -35..-60 dB there), so the air channel uses run11, these five
 and synthetic rooms.
 
-    python experiments/e27_deepjscc/save_irs.py    # ~1 min (imgsound venv) -> out/e27/irs/
+    python experiments/e27_deepjscc/save_irs.py    # ~1 min (phonon venv) -> out/e27/irs/
 """
 import sys
 from concurrent.futures import ProcessPoolExecutor
@@ -23,7 +23,7 @@ GOOD = [0, 2, 3, 5, 6]          # the runs E25 could align (response decays belo
 def one(i):
     import e23_bit_loading as e23
     import e25_receiver_headroom as e25
-    from imgsound import pipeline
+    from phonon import pipeline
     run = e23.RUNS[i]
     x = pipeline.transmit(np.random.default_rng(42).bytes(30000),
                           params=pipeline.ProtocolParams(modem=e23.MODEM, interleave_depth=run[3]))

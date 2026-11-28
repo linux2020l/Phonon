@@ -21,7 +21,7 @@ walkie-talkies and radios when there is no internet.
   - [docs/DESIGN.md](docs/DESIGN.md): the research log with all measurements (E1-E27).
   - [docs/ROADMAP.md](docs/ROADMAP.md): done / next / rejected, short.
   - [docs/VERSIONS.md](docs/VERSIONS.md): protocol (header) vs transmitter (TX-n) vs receiver
-    (RX-n) versions, `imgsound/versions.py`, and the `checkpoint-*` tags of setups that worked
+    (RX-n) versions, `phonon/versions.py`, and the `checkpoint-*` tags of setups that worked
     live. A change of the sent audio bumps TX_VERSION, a change of what the receiver decodes
     bumps RX_VERSION with its `live_regress.py compare` result; a new live success gets a tag.
   A change to anything normative updates PROTOCOL.md, its test vector and DECISIONS.md in
@@ -91,7 +91,7 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py encode.py SPEECH.wav ../out/v.wav --voice --modem air-16qam          # a voice message (Opus 6 kbit/s)
 & $py encode.py ../samples/test_card.png ../out/e.wav --modem air-16qam --encrypt  # encrypted (asks a passphrase; NOT on amateur bands)
 & $py decode.py ../out/e.wav ../out/e_rx.png --passphrase PASS               # open an encrypted one (else asked)
-& $py keys.py new CALLSIGN                                    # signing key pair (once; kept in %USERPROFILE%\.imgsound, never in the repo)
+& $py keys.py new CALLSIGN                                    # signing key pair (once; kept in %USERPROFILE%\.phonon, never in the repo)
 & $py encode.py "CQ de CALL" ../out/s.wav --text --sign     # signed (legal on amateur bands); keys.py trust "CALL KEY" on the RX side
 & $py encode.py ../samples/test_card.png ../out/b.wav --modem narrow-qpsk --band 1000-2000  # custom band
 & $py encode.py ../samples/test_card.png ../out/u.wav --modem ultra-16qam   # near ultrasound 17.4-20.4 kHz (experimental; decode.py finds it alone)
@@ -133,26 +133,26 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py simulate.py IN.wav OUT.wav --channel hf_poor --snr 10  # HF skywave: hf_good/moderate/poor/disturbed
 & $py desktop.py                                             # desktop GUI (PySide6): transmit, receive (live / file)
 & $py make_shortcut.py                                       # Desktop + Start menu shortcut for the GUI (pythonw, no console)
-& $py ../docs/design/icon/make_icons.py                     # the Phonon icon -> Android res (adaptive, themed, notification) + imgsound_gui/icon.ico
+& $py ../docs/design/icon/make_icons.py                     # the Phonon icon -> Android res (adaptive, themed, notification) + phonon_gui/icon.ico
 & $py compare.py --ir ../out/hwtest/ir/run5_ir.wav             # ours vs SSTV (~20 min) -> out/compare/
 & $py compare.py --systems codec2 --ir ../out/hwtest/ir/run5_ir.wav --out ../out/compare/codec2  # vs codec2
 ```
 
 Rust core (`core/`, docs/CORE.md; stage plan and log in its section 11): a Cargo workspace,
-`imgsound-core` (the library) + `imgsound-py` (Python module `imgsound_core`, PyO3, for the
-comparison tests) + `imgsound-ffi` (the C ABI that `imgsound/native.py` and the APK load).
+`phonon-core` (the library) + `phonon-py` (Python module `phonon_core`, PyO3, for the
+comparison tests) + `phonon-ffi` (the C ABI that `phonon/native.py` and the APK load).
 Since 2026-11-28 the whole protocol is in the core and equal to the Python reference:
 transmitter (`tx.rs`), batch receiver (`receiver.rs`), streaming receiver (`stream.rs`),
 analog modem (`analog.rs`, picture planes in `image.rs`), below them `segment.rs` /
 `echo.rs` / `rx.rs` (segment decoder, echo canceller, FEC -> fountain objects), `sync`,
 `header`, `ofdm`, `ofdm_rx`, `signals`, `doppler`, `ultra`, `ldpc`, `rs`, `fountain`,
-`packet`, `filedata`. The apps run on the core: Android through `imgsound-jni`, the PC apps
-(`desktop.py`, `encode.py`, `decode.py`) through `imgsound/rust_core.py`, which they switch on
+`packet`, `filedata`. The apps run on the core: Android through `phonon-jni`, the PC apps
+(`desktop.py`, `encode.py`, `decode.py`) through `phonon/rust_core.py`, which they switch on
 with `rust_core.enable()`: `pipeline.receive`, `pipeline.transmit_objects` and
-`stream.StreamReceiver` then run in the core (PyO3 module `imgsound_core`, usable across
+`stream.StreamReceiver` then run in the core (PyO3 module `phonon_core`, usable across
 threads), with the same results and events (`tests/test_rust_core.py`). The library itself
 stays on the Python reference (tests, experiments, sweeps; `tests/conftest.py` keeps it so);
-`IMGSOUND_CORE=0` keeps the apps on it too. On the core `pipeline.receive` reports its events
+`PHONON_CORE=0` keeps the apps on it too. On the core `pipeline.receive` reports its events
 at the end, not while decoding. Through the C ABI (ABI 5) LDPC, demapping, OFDM block
 demodulation, preamble search and the two front ends are native in the reference too. `tests/test_core.py` runs every Rust part
 against the reference on the same input (simulated channels and live recordings, event
@@ -160,15 +160,15 @@ by event); a port is measured before and after (two first ports were slower than
 `CARGO_TARGET_DIR` is set (user environment) outside OneDrive. From `core/`:
 
 ```powershell
-cargo test -p imgsound-core                                   # Rust unit tests + vectors.json
-& "$env:USERPROFILE\.venvs\imgsound\Scripts\maturin.exe" develop --release -m imgsound-py/Cargo.toml  # build into the venv (VIRTUAL_ENV set)
+cargo test -p phonon-core                                   # Rust unit tests + vectors.json
+& "$env:USERPROFILE\.venvs\imgsound\Scripts\maturin.exe" develop --release -m phonon-py/Cargo.toml  # build into the venv (VIRTUAL_ENV set)
 & $py -m pytest tests/test_core.py                            # (from python/) core == Python reference
-& $py ../core/build_native.py                                 # the C library for this PC -> python/imgsound/_native/ (ldpc.decode then runs in Rust)
+& $py ../core/build_native.py                                 # the C library for this PC -> python/phonon/_native/ (ldpc.decode then runs in Rust)
 ```
 
-`imgsound/native.py` loads that library through ctypes (PC) or by name from the APK
+`phonon/native.py` loads that library through ctypes (PC) or by name from the APK
 (Android: the Gradle task `buildRustLibs` runs cargo-ndk); without it everything runs in
-Python with the same results. `IMGSOUND_NATIVE=0` switches it off.
+Python with the same results. `PHONON_NATIVE=0` switches it off.
 
 Machine learning (neural receivers, DeepJSCC) has its own venv with PyTorch + CUDA 12.8
 (RTX 5060, sm_120), outside OneDrive: `%USERPROFILE%\.venvs\imgsound-ml` (`pip install torch
@@ -176,24 +176,24 @@ Machine learning (neural receivers, DeepJSCC) has its own venv with PyTorch + CU
 library must not depend on torch. `$ml` = that venv's python.exe; DIV2K photos in
 `%USERPROFILE%\datasets\div2k` (downloaded, outside OneDrive). GPU training makes fan noise too: never during an audio test.
 
-`desktop.py` (package `imgsound_gui/`) needs `pip install PySide6 sounddevice`; its tests run
+`desktop.py` (package `phonon_gui/`) needs `pip install PySide6 sounddevice`; its tests run
 with Qt's offscreen platform and are skipped without PySide6.
 Live listening saves everything heard ("Save audio", on by default; `audio_io.WavWriter`):
 the GUI to `out/live/live_*.wav`, the Android app to its external files dir, fetched with
-`adb pull /sdcard/Android/data/org.imageoversound.app/files/recordings ../out/live/phone`.
+`adb pull /sdcard/Android/data/org.phonon.app/files/recordings ../out/live/phone`.
 A failure seen live is then replayed on the PC (`decode.py` or the GUI's "Open recording").
 Before and after a receiver change, `live_regress.py` replays all of them (each transmission of
 a recording on its own) and `compare` lists what changed; recordings older than header v7 are skipped.
 `compare.py` needs `pip install sstv` (SSTV test tool only).
 
 Android app (`android/`): Kotlin + Jetpack Compose UI on the Rust core (since 2026-11-28,
-docs/CORE.md 11 step 9): `core/imgsound-jni` = the calls of the former Python bridge
+docs/CORE.md 11 step 9): `core/phonon-jni` = the calls of the former Python bridge
 (`android_bridge.py`, kept for the parity tests) with the same names and JSON (`app.rs`
 transmit / keys, `rxapp.rs` the receive screen, `lib.rs` the JNI glue), `Core.kt` /
 `CoreReceiver` call it, `Pictures.kt` does the pixels (EXIF, scaling, grey, WebP, composing
 tiles, partial WebP via ImageDecoder); the numbers come from the core (`picture_plan`).
-Modem texts and versions: `core/imgsound-jni/src/table.json`, written from Python by
-`& $py ../core/imgsound-jni/make_table.py` (test_core fails when it is stale).
+Modem texts and versions: `core/phonon-jni/src/table.json`, written from Python by
+`& $py ../core/phonon-jni/make_table.py` (test_core fails when it is stale).
 `tests/test_core.py` runs the bridge and the JNI layer side by side (JSON, audio, events,
 lamps, file_info). Live tests passed 2026-11-28 (`checkpoint-android-core-live`); the last
 Chaquopy build is the tag `android-chaquopy-last` (Python 3.10 / numpy 1.23.3 / scipy 1.8.1
@@ -203,7 +203,7 @@ only matter for rebuilding it: the `%USERPROFILE%\.venvs\imgsound310` venv). Bui
 The redesign (docs/design: mockup `mockup/phonon_ui.html`, brief `REDESIGN_PROMPT.md`) moves both
 apps onto ONE Compose Multiplatform UI in `android/shared` (commonMain = UI, `jvmCommonMain` = `Core.kt`,
 the same JNI calls on Android and the PC) with two shells: `android/app` (still its old screens until the
-new ones reach parity) and `android/desktop` (the PC app: `imgsound_jni.dll` in its resources, no Python;
+new ones reach parity) and `android/desktop` (the PC app: `phonon_jni.dll` in its resources, no Python;
 replaces the PySide GUI when done). From `android/`: `.\gradlew.bat :desktop:run` (the PC app),
 `:shared:desktopTest` (the core in a plain JVM), `:desktop:packageMsi` (installer; needs WiX 3).
 Compose Multiplatform 1.9.3 (built for Kotlin 2.2). Versions are pinned on purpose: AGP 8.13.2, Kotlin 2.2.21, Compose BOM 2025.10.01 (BOM
@@ -212,7 +212,7 @@ Compose Multiplatform 1.9.3 (built for Kotlin 2.2). Versions are pinned on purpo
 `bench_codec2.py`); Claude Code's auto mode blocks loading it, so the author runs that
 command with `!`.
 
-Library layout: `python/imgsound/` has one module per layer (`image_codec`, `filedata` (files, text and voice messages; `voice` = Opus encode / decode, Android Ogg page repacking;
+Library layout: `python/phonon/` has one module per layer (`image_codec`, `filedata` (files, text and voice messages; `voice` = Opus encode / decode, Android Ogg page repacking;
 CODEC_FILE, LAYOUT_FILE; DESIGN 3.7, 3.8; `crypto` = optional passphrase encryption of the whole
 wrapped file, Argon2id + XChaCha20-Poly1305 via PyNaCl 1.5.0 (`pip install pynacl==1.5.0`), DESIGN 3.9),
 `signing` (Ed25519 signatures with a callsign, `keys.py`; DESIGN 3.10), `doppler` (Doppler pilot:
@@ -244,7 +244,7 @@ image_id (GUI / app: one per run), so a later transmission of the same picture c
 `transmit_objects(more=r)` is a "Send more" round of new repair symbols; the GUI / app also
 have a beacon (repeat until Stop). DESIGN 3.3. Experimental modems (test version, ids fixed
 anyway): `air-64qam`, `air-256qam`, `air-1024qam` (E12: 1024QAM 53 kbit/s live over the air), and the analog picture modem
-`air-scan-analog` (`imgsound/analog.py`: a line scan over OFDM, row groups in 12 bands of carriers, no
+`air-scan-analog` (`phonon/analog.py`: a line scan over OFDM, row groups in 12 bands of carriers, no
 packets or FEC, the quality setting = % of each 32-pixel row segment's DCT coefficients sent;
 `pipeline.receive` and `stream` branch on the header's modem; it replaced the DCT analog
 narrow-analog / air-analog on 2026-11-26, ids retired). DESIGN 6, E3 / E4 / E15. GUI tests: Qt widgets must die in the GUI thread (`test_gui` fixture collects

@@ -3,7 +3,7 @@
 Status: **draft, not frozen** (2026-11-26). Header v7, packet v4, wrapped file v1,
 sealed v1, signed v2. This document describes what is on air, bit by bit, and what a
 transmitter and a receiver must do so that independent implementations interoperate.
-It was written from the code (`python/imgsound/`), which remains the reference: where
+It was written from the code (`python/phonon/`), which remains the reference: where
 the two disagree, the code is right and this document has a bug.
 
 Companion documents: [DECISIONS.md](DECISIONS.md) (why it is like this, what was
