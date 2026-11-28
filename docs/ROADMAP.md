@@ -209,6 +209,21 @@ before the protocol settles (the Python GUI is handier while it changes).
       fountain repair: "7:20, a clean receiver has it at ~6:40"); the repair packets only
       matter when some are lost. Check that the schedule lets a clean receiver complete that
       early (where the repair packets sit in pipeline.schedule), else say "at the end".
+    - **Packet map for big transmissions** (thousands of packets lagged the phone):
+      at most ~500 cells per object; above that a cell is a group of packets; the data a bit
+      set per object (not a map of cells); redrawn at most ~5 times a second, not per
+      packet. **Silhouette**: from the first header the K needed cells are drawn as an
+      outline and fill as packets arrive (the repair part paler, if the header gives the
+      total; else drawn as it comes). **Colours** (the author): a complete group blue; one
+      packet missing = a clearly visible but soft change (not a glaring red), more missing =
+      a smooth gradient further (interpolate in a perceptual colour space, e.g. OKLab, so
+      the steps look even; colour-blind safe: blue -> amber, not green -> red).
+    - **FEC margin per packet** (the author): each received cell shaded by how hard the FEC
+      worked for it (LDPC: bits corrected / iterations of its codeword; RS: bytes
+      corrected): pale = came through almost clean, deep = corrected a lot, so the user
+      sees whether the FEC was needed or could be lighter (a faster transmission). The
+      receiver sums it up: "FEC margin large: ldpc34 / less repair would have done", the
+      transmitter's next choice; later maybe automatic over a return channel.
     - **Language** in Settings: English and Ukrainian from the first release, more later.
       All UI texts in Compose Multiplatform string resources from the start (no hard-coded
       texts in the new screens), so a language is one translated file.
