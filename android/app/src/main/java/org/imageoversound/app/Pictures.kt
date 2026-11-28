@@ -204,13 +204,65 @@ object Pictures {
     }
 
     /**
-     * A part from the first bytes of its WebP only (a transmission cut off). ImageDecoder
-     * (Android 9+) decodes what it can of an incomplete file and leaves the rest empty
-     * (transparent, or black on some phones: seen on the S23+); the exact rows end where the
-     * empty run at the bottom begins. Returns (picture with the rows below grey, rows).
+     * A part from the first bytes of its WebP only (a transmission cut off), as
+     * image_codec.decode_partial on the PC: the missing end is filled with zeros up to the
+     * file's length (in every packet), so the decoder draws the WHOLE frame. VP8 keeps the
+     * prediction modes of every macroblock in its first partition, at the start of the file,
+     * so the rows below the received data are the decoder's prediction: a rough picture of
+     * the scene, not noise (compose shows it dimmed). Which rows are exact: decode again with
+     * other fillers (a random byte every 4th, then 16th byte); from the first row that
+     * differs on the filler decides; minus one macroblock row of margin.
+     * Returns (picture, exact rows), or null.
      */
     fun decodePartial(prefix: ByteArray, total: Int): Pair<Bitmap, Int>? {
         if (prefix.isEmpty() || prefix.size >= total || Build.VERSION.SDK_INT < 28) return null
+        val missing = total - prefix.size
+        val base = decodeWhole(prefix + ByteArray(missing)) ?: return decodeTruncated(prefix, total)
+        val (w, h) = base.width to base.height
+        val a = IntArray(w * h).also { base.getPixels(it, 0, w, 0, 0, w, h) }
+        val rnd = java.util.Random(0x1A5)
+        val others = mutableListOf<IntArray>()
+        for (step in intArrayOf(4, 16)) {
+            for (attempt in 0 until 4) {
+                if (others.size == 2) break
+                val tail = ByteArray(missing)
+                for (i in 0 until missing step step) tail[i] = (1 + rnd.nextInt(255)).toByte()
+                val b = decodeWhole(prefix + tail) ?: continue
+                if (b.width == w && b.height == h) others.add(IntArray(w * h).also { b.getPixels(it, 0, w, 0, 0, w, h) })
+            }
+        }
+        if (others.isEmpty()) return decodeTruncated(prefix, total)
+        var rows = h
+        for (b in others) {
+            for (y in 0 until rows) {
+                var same = true
+                for (x in 0 until w) if (a[y * w + x] != b[y * w + x]) { same = false; break }
+                if (!same) { rows = y; break }
+            }
+        }
+        if (rows < h) rows = maxOf(0, rows - PARTIAL_MARGIN_ROWS)
+        Log.i(TAG, "decodePartial: ${prefix.size}/$total B -> $rows/$h exact rows (+ prediction)")
+        return if (rows > 0) base to rows else null
+    }
+
+    private const val PARTIAL_MARGIN_ROWS = 16     // image_codec.PARTIAL_MARGIN_ROWS
+
+    /** A WebP decoded in full (software bitmap), or null if the decoder refuses it. */
+    private fun decodeWhole(bytes: ByteArray): Bitmap? = try {
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, _, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        }.copy(Bitmap.Config.ARGB_8888, false)
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * Fallback when the zero-filled file is refused: ImageDecoder decodes what it can of the
+     * truncated file and leaves the rest empty (transparent, or black on some phones: seen on
+     * the S23+); the exact rows end where the empty run at the bottom begins. Returns
+     * (picture with the rows below grey, rows).
+     */
+    private fun decodeTruncated(prefix: ByteArray, total: Int): Pair<Bitmap, Int>? {
         val bmp = try {
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(prefix))) { decoder, _, _ ->
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
