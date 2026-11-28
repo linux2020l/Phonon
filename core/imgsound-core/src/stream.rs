@@ -23,6 +23,7 @@ use crate::doppler::Dewarper;
 use crate::header::{Header, Kind, Layout};
 use crate::receiver::{self, data_freq_offset, header_kind, make_result, n_objects, sync_samples, PartParams,
                       ReceiveResult, Sync, MIN_PREAMBLE_SCORE};
+use crate::analog;
 use crate::rx::{Event, RxMemory, SharedState};
 use crate::segment::{RxModem, SegmentDecoder, MAX_TIMING_STEP};
 use crate::signals::AIR_PILOT_HZ;
@@ -154,7 +155,16 @@ pub enum StreamEvent {
     Done(Done),
 }
 
+/// An analog picture being received (the reference's session["analog"] and ["arx"]).
+struct AnalogSession {
+    s: Sync,
+    h: Header,
+    timing: f64,
+    rx: Option<crate::analog::Receiver>,
+}
+
 struct BandReceiver {
+    analog: Option<AnalogSession>,
     ultra: bool,
     front: FrontEnd,
     keep: i64,
@@ -172,7 +182,7 @@ impl BandReceiver {
         let front = if ultra { FrontEnd::Down(Box::new(Downconverter::new())) }
                     else { FrontEnd::Dewarp(Box::new(Dewarper::new(AIR_PILOT_HZ))) };
         BandReceiver {
-            ultra, front, keep: (keep_s * SR) as i64, buf: Buffer::default(),
+            analog: None, ultra, front, keep: (keep_s * SR) as i64, buf: Buffer::default(),
             pre_len: round_i(syncmod::preamble_seconds() * SR), searched_to: 0, last_search_end: 0,
             done_image: None, session: None, newer: None,
         }
@@ -201,6 +211,18 @@ impl BandReceiver {
     fn flush(&mut self, sh: &mut Shared, results: &mut Vec<Done>) {
         let y = self.front.flush();
         self.buf.data.extend_from_slice(&y);
+        if self.analog.is_some() {
+            if !self.receive_analog(sh, results) {
+                // the body was cut off
+                let d = Done { result: None, reason: "analog picture cut off".into(), batch: false };
+                results.push(d.clone());
+                if sh.listening {
+                    sh.events.push(StreamEvent::Done(d));
+                }
+                self.analog = None;
+            }
+            return;
+        }
         if let Some(mut dec) = self.session.as_mut().and_then(|s| s.dec.take()) {
             let st = self.session.as_ref().unwrap().st.clone();
             dec.step(&self.buf.data, &mut st.borrow_mut());
@@ -214,7 +236,13 @@ impl BandReceiver {
 
     fn process(&mut self, sh: &mut Shared, results: &mut Vec<Done>) {
         loop {
-            let changed = if self.session.is_none() { self.idle(sh, results) } else { self.receive(sh, results) };
+            let changed = if self.analog.is_some() {
+                self.receive_analog(sh, results)
+            } else if self.session.is_none() {
+                self.idle(sh, results)
+            } else {
+                self.receive(sh, results)
+            };
             if !changed {
                 return;
             }
@@ -299,15 +327,10 @@ impl BandReceiver {
     }
 
     fn start_session(&mut self, s: &Sync, h: &Header, timing: f64, sh: &mut Shared, results: &mut Vec<Done>) {
-        if h.modem == "air-scan-analog" {
-            // stage 3e: the analog modem is not in the core; the reference decodes it
+        if analog::is_analog(&h.modem) {
+            // an analog picture: one header + body; decoded while the body arrives
+            self.analog = Some(AnalogSession { s: s.clone(), h: h.clone(), timing, rx: None });
             Self::emit(sh, Event::Layout(h.layout));
-            let d = Done { result: None, reason: "analog picture: not in the native core yet".into(), batch: false };
-            results.push(d.clone());
-            if sh.listening {
-                sh.events.push(StreamEvent::Done(d));
-            }
-            self.searched_to = s.start + self.pre_len;
             return;
         }
         Self::emit(sh, Event::Layout(h.layout));
@@ -370,6 +393,37 @@ impl BandReceiver {
         sess.first_block = first_block;
         sess.df = df;
         sess.inferred = false;
+    }
+
+    /// The open analog picture (stream._receive_analog). true = finished (state changed).
+    fn receive_analog(&mut self, sh: &mut Shared, results: &mut Vec<Done>) -> bool {
+        let base = self.buf.base;
+        let a = self.analog.as_mut().unwrap();
+        let local = Sync { start: a.s.start - base, ..a.s.clone() };
+        let rx = a.rx.get_or_insert_with(|| receiver::analog_receiver(&local, &a.h, a.timing));
+        let mut evs = Vec::new();
+        let step = receiver::analog_result(&self.buf.data, &local, &a.h, rx, sh.listening, &mut evs);
+        for e in evs {
+            Self::emit(sh, e);
+        }
+        let r = match step {
+            receiver::AnalogStep::More => return false,
+            receiver::AnalogStep::Lost => None,
+            receiver::AnalogStep::Done(r) => Some(*r),
+        };
+        if r.is_some() {
+            self.done_image = Some(a.h.image_id);
+        }
+        let start = a.s.start;
+        let reason = if r.is_some() { String::new() } else { "analog meta frame lost".to_string() };
+        let d = Done { result: r, reason, batch: false };
+        results.push(d.clone());
+        if sh.listening {
+            sh.events.push(StreamEvent::Done(d));
+        }
+        self.searched_to = start + self.pre_len;
+        self.analog = None;
+        true
     }
 
     /// Advance the open transmission. true = state changed (call again).
@@ -624,7 +678,7 @@ impl StreamReceiver {
     }
 
     pub fn receiving(&self) -> bool {
-        self.bands.iter().any(|b| b.session.is_some())
+        self.bands.iter().any(|b| b.session.is_some() || b.analog.is_some())
     }
 
     pub fn pilot_locked(&self) -> bool {

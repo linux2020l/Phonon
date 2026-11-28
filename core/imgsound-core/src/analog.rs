@@ -1,8 +1,9 @@
-//! The analog picture modem's on-air tables (python/imgsound/analog.py, PROTOCOL 12):
-//! the meta frame, the training symbols' known values and the body's block lengths.
-//! The modem itself (line scan, DCT, power allocation, LLSE receiver) comes with the
-//! rest of the receiver (CORE.md 8, step 8); these are the parts a port must reproduce
-//! bit for bit, locked by the vectors analog_meta_frame / analog_training / analog_blocks.
+//! The analog picture modem (python/imgsound/analog.py, PROTOCOL 12; CORE.md 11, stage
+//! 3e): a line scan over OFDM. First its on-air tables, locked by the vectors
+//! analog_meta_frame / analog_training / analog_blocks (the meta frame, the training
+//! symbols' known values, the body's block lengths); below them the modem itself (row
+//! groups, DCT, SoftCast gains, channels and cells, the transmitter, the receiver with
+//! its clock search and LLSE estimate). The picture <-> planes steps are in image.rs.
 
 use crate::crc::crc16_ccitt;
 use crate::hash::fmix32;
@@ -113,5 +114,748 @@ mod tests {
             assert_eq!(b.iter().sum::<usize>(), n);
             assert!(b[..b.len() - 1].iter().all(|&x| x == BLOCK_SYMBOLS));
         }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// The modem itself (analog.py: line scan over OFDM; see its docstring for the design).
+
+use rustfft::num_complex::Complex64;
+
+use crate::header::{Header, Kind, Layout};
+use crate::image::{self, Filter};
+use crate::ofdm::{self, OfdmModem};
+use crate::ofdm_rx::median;
+
+pub const MODEM: &str = "air-scan-analog";
+pub const SEG: usize = 32;
+pub const BINS: [usize; 7] = [0, 1, 2, 4, 8, 16, 32];
+pub const N_CHANNELS: usize = 12;
+pub const FRONTS: usize = 4;
+pub const MIN_CHANNEL_SNR_DB: f64 = 0.0;
+pub const PAPR_DB: f64 = 14.0;
+pub const MAX_PIXELS: usize = 1 << 22;
+pub const DEFAULT_QUALITY: u32 = 100;
+pub const CLOCK_SYMBOLS: usize = 33;
+pub const PROGRESS_SYMBOLS: usize = 8;
+const LAYOUT_IMAGE: u8 = 1;
+const FS: f64 = 48000.0;
+
+pub fn is_analog(modem: &str) -> bool {
+    modem == MODEM
+}
+
+/// The OFDM of the analog modem: the air profile, QPSK pilots / training, 14 dB PAPR.
+pub fn modem() -> OfdmModem {
+    OfdmModem::new(ofdm::profile("air").unwrap(), ofdm::modulation("qpsk").unwrap(), Some(PAPR_DB), None)
+}
+
+/// Data cells per symbol (carriers minus the pilots; the same in every symbol).
+pub fn n_data(m: &OfdmModem) -> usize {
+    let nc = m.carriers.len();
+    nc - (0..nc).filter(|&j| m.is_pilot(0, j)).count()
+}
+
+/// The 32 x 32 orthonormal DCT-II matrix c[k][n] (scipy dct(norm="ortho")).
+fn dct_matrix() -> Vec<[f64; SEG]> {
+    (0..SEG).map(|k| {
+        let s = if k == 0 { (1.0 / SEG as f64).sqrt() } else { (2.0 / SEG as f64).sqrt() };
+        let mut row = [0.0; SEG];
+        for (n, v) in row.iter_mut().enumerate() {
+            *v = s * (std::f64::consts::PI * k as f64 * (2 * n + 1) as f64 / (2 * SEG) as f64).cos();
+        }
+        row
+    }).collect()
+}
+
+fn dct(x: &[f64], c: &[[f64; SEG]]) -> [f64; SEG] {
+    let mut out = [0.0; SEG];
+    for (k, o) in out.iter_mut().enumerate() {
+        *o = (0..SEG).map(|n| c[k][n] * x[n]).sum();
+    }
+    out
+}
+
+fn idct(x: &[f64], c: &[[f64; SEG]]) -> [f64; SEG] {
+    let mut out = [0.0; SEG];
+    for (n, o) in out.iter_mut().enumerate() {
+        *o = (0..SEG).map(|k| c[k][n] * x[k]).sum();
+    }
+    out
+}
+
+/// (3 kinds x 32) variances from the 18 meta bytes.
+pub fn lam_table(lam: &[u8; 18]) -> [[f64; SEG]; 3] {
+    let mut t = [[0.0; SEG]; 3];
+    for (kind, row) in t.iter_mut().enumerate() {
+        for (i, v) in row.iter_mut().enumerate() {
+            let bin = BINS.iter().rposition(|&b| b <= i).unwrap(); // searchsorted(right) - 1
+            *v = 2f64.powf(lam[kind * 6 + bin] as f64 / 8.0 - 4.0);
+        }
+    }
+    t
+}
+
+fn lam_bytes(table: &[[f64; SEG]; 3]) -> [u8; 18] {
+    let mut out = [0u8; 18];
+    for (kind, row) in table.iter().enumerate() {
+        for b in 0..6 {
+            let (lo, hi) = (BINS[b], BINS[b + 1]);
+            let v = (row[lo..hi].iter().sum::<f64>() / (hi - lo) as f64).max(1e-6);
+            out[kind * 6 + b] = (8.0 * (v.log2() + 4.0)).round_ties_even().clamp(0.0, 255.0) as u8;
+        }
+    }
+    out
+}
+
+pub fn keep_for(quality: u32) -> usize {
+    ((SEG as f64 * quality.clamp(1, 100) as f64 / 100.0).ceil() as usize).clamp(1, SEG)
+}
+
+fn pad(w: usize) -> usize {
+    w.div_ceil(SEG) * SEG
+}
+
+/// (width, kind) of each part of a group: 0 luma sum, 1 luma difference, 2 chroma.
+fn parts(width: usize, grey: bool) -> Vec<(usize, usize)> {
+    if grey { vec![(width, 0), (width, 1)] } else { vec![(width, 0), (width, 1), (width / 2, 2), (width / 2, 2)] }
+}
+
+/// (groups, kind of each segment of a group).
+pub fn layout(width: usize, height: usize, grey: bool) -> (usize, Vec<usize>) {
+    let kinds = parts(width, grey).iter().flat_map(|&(w, k)| std::iter::repeat_n(k, pad(w) / SEG)).collect();
+    (height.div_ceil(2), kinds)
+}
+
+/// Row groups (n_groups x n_seg * 32, values - 128) from the picture's planes: Y (w x h)
+/// and Cb / Cr already resized to (max(1, w / 2) x n_groups), as analog._groups.
+pub fn groups_from_planes(y: &[u8], cb: &[u8], cr: &[u8], w: usize, h: usize, grey: bool) -> Vec<f64> {
+    let (ng, kinds) = layout(w, h, grey);
+    let total = kinds.len() * SEG;
+    let cw = (w / 2).max(1);
+    let r2 = std::f64::consts::SQRT_2;
+    let yv = |r: usize, x: usize| y[r.min(h - 1) * w + x] as f64 - 128.0; // odd height: the last row again
+    let mut out = vec![0.0; ng * total];
+    for g in 0..ng {
+        let mut x0 = 0;
+        for (pi, &(pw, _)) in parts(w, grey).iter().enumerate() {
+            for x in 0..pad(pw) {
+                let xc = x.min(pw.max(1) - 1); // padded: the last column repeated
+                out[g * total + x0 + x] = match pi {
+                    0 => (yv(2 * g, xc) + yv(2 * g + 1, xc)) / r2,
+                    1 => (yv(2 * g, xc) - yv(2 * g + 1, xc)) / r2,
+                    2 => cb[g * cw + xc] as f64 - 128.0,
+                    _ => cr[g * cw + xc] as f64 - 128.0,
+                };
+            }
+            x0 += pad(pw);
+        }
+    }
+    out
+}
+
+/// Row groups of an RGB picture (analog._groups with this crate's colour conversion and
+/// PIL's BOX resampling of the chroma).
+pub fn image_to_groups(rgb: &[u8], w: usize, h: usize, grey: bool) -> Vec<f64> {
+    let [y, cb, cr] = image::rgb_to_ycbcr(rgb, w, h);
+    let ng = h.div_ceil(2);
+    let cw = (w / 2).max(1);
+    let (cbs, crs) = if grey {
+        (vec![], vec![])
+    } else {
+        (image::resize(&cb, w, h, cw, ng, Filter::Box), image::resize(&cr, w, h, cw, ng, Filter::Box))
+    };
+    groups_from_planes(&y, &cbs, &crs, w, h, grey)
+}
+
+/// RGB bytes from row groups (analog._picture).
+pub fn picture_from_groups(groups: &[f64], w: usize, h: usize, grey: bool) -> Vec<u8> {
+    let (ng, kinds) = layout(w, h, grey);
+    let total = kinds.len() * SEG;
+    let r2 = std::f64::consts::SQRT_2;
+    let to8 = |v: f64| (v + 128.0).round_ties_even().clamp(0.0, 255.0) as u8;
+    let ps = parts(w, grey);
+    let mut off = Vec::new();
+    let mut acc = 0;
+    for &(pw, _) in &ps {
+        off.push(acc);
+        acc += pad(pw);
+    }
+    let mut yp = vec![0u8; w * h];
+    for r in 0..h {
+        let g = r / 2;
+        for x in 0..w {
+            let (s, d) = (groups[g * total + off[0] + x], groups[g * total + off[1] + x]);
+            yp[r * w + x] = to8(if r % 2 == 0 { (s + d) / r2 } else { (s - d) / r2 });
+        }
+    }
+    if grey {
+        return yp.iter().flat_map(|&v| [v, v, v]).collect();
+    }
+    let cw = w / 2;
+    let plane = |o: usize| -> Vec<u8> {
+        let mut small = Vec::with_capacity(ng * cw);
+        for g in 0..ng {
+            for x in 0..cw {
+                small.push(to8(groups[g * total + o + x]));
+            }
+        }
+        image::resize(&small, cw, ng, w, h, Filter::Bilinear)
+    };
+    image::ycbcr_to_rgb(&yp, &plane(off[2]), &plane(off[3]))
+}
+
+/// Groups of lost channels from the nearest good groups above and below (np.interp).
+fn fill_groups(groups: &mut [f64], total: usize, bad: &[bool]) {
+    let good: Vec<usize> = (0..bad.len()).filter(|&i| !bad[i]).collect();
+    if good.len() == bad.len() || good.is_empty() {
+        return;
+    }
+    for g in (0..bad.len()).filter(|&i| bad[i]) {
+        let after = good.partition_point(|&q| q < g);
+        for col in 0..total {
+            groups[g * total + col] = if after == 0 {
+                groups[good[0] * total + col]
+            } else if after == good.len() {
+                groups[good[after - 1] * total + col]
+            } else {
+                let (a, b) = (good[after - 1], good[after]);
+                let (va, vb) = (groups[a * total + col], groups[b * total + col]);
+                va + (vb - va) * (g - a) as f64 / (b - a) as f64
+            };
+        }
+    }
+}
+
+fn strip(n_groups: usize) -> usize {
+    n_groups.div_ceil(FRONTS)
+}
+
+fn slots(n_groups: usize) -> usize {
+    strip(n_groups).div_ceil(N_CHANNELS / FRONTS)
+}
+
+/// Group sent by channel k in each slot (-1: none, padding).
+pub fn channel_groups(k: usize, n_groups: usize) -> Vec<i64> {
+    let per = N_CHANNELS / FRONTS;
+    let st = strip(n_groups);
+    (0..slots(n_groups)).map(|j| {
+        let within = j * per + k / FRONTS;
+        let g = (k % FRONTS) * st + within;
+        if within < st && g < n_groups { g as i64 } else { -1 }
+    }).collect()
+}
+
+fn reals_per_channel(w: usize, h: usize, grey: bool, keep: usize) -> usize {
+    let (ng, kinds) = layout(w, h, grey);
+    slots(ng) * kinds.len() * keep
+}
+
+/// Per channel: (symbol, data-cell column) of its cells, symbol by symbol.
+fn cells(m: &OfdmModem, n_sym: usize) -> Vec<Vec<(usize, usize)>> {
+    let nc = m.carriers.len();
+    let mut out = vec![vec![]; N_CHANNELS];
+    for s in (0..n_sym).filter(|&s| !is_training(s)) {
+        let mut col = 0;
+        for j in 0..nc {
+            if !m.is_pilot(s, j) {
+                out[j * N_CHANNELS / nc].push((s, col));
+                col += 1;
+            }
+        }
+    }
+    out
+}
+
+/// Cells per channel of a body of n_sym symbols, without building them.
+fn cells_per_channel(m: &OfdmModem, n_sym: usize) -> Vec<usize> {
+    let nc = m.carriers.len();
+    let ps = m.profile.pilot_spacing;
+    let per_res: Vec<Vec<usize>> = (0..ps).map(|r| {
+        let mut c = vec![0; N_CHANNELS];
+        (0..nc).filter(|&j| !m.is_pilot(r, j)).for_each(|j| c[j * N_CHANNELS / nc] += 1);
+        c
+    }).collect();
+    let mut out = vec![0; N_CHANNELS];
+    for s in (0..n_sym).filter(|&s| !is_training(s)) {
+        for k in 0..N_CHANNELS {
+            out[k] += per_res[s % ps][k];
+        }
+    }
+    out
+}
+
+/// Body symbols (training included) so that every channel has room for need_reals;
+/// None above 65535 (n_sym is 16 bits in the meta frame).
+pub fn n_symbols(m: &OfdmModem, need_reals: usize) -> Option<usize> {
+    let nd = n_data(m) as f64;
+    let mut data_sym = (need_reals as f64 / (nd / N_CHANNELS as f64 * 2.0)).ceil() as usize + 1;
+    loop {
+        let n = data_sym + data_sym.div_ceil(TRAIN_EVERY - 1) + 1;
+        if cells_per_channel(m, n).iter().min().unwrap() * 2 >= need_reals {
+            return (n <= 65535).then_some(n);
+        }
+        data_sym += 1;
+    }
+}
+
+/// SoftCast: g ~ lambda^-1/4, mean power g^2 lambda = 0.5 per real.
+fn gains(lam: &[f64]) -> Vec<f64> {
+    let g: Vec<f64> = lam.iter().map(|&l| l.max(1e-6).powf(-0.25)).collect();
+    let mean = g.iter().zip(lam).map(|(g, l)| g * g * l).sum::<f64>() / g.len() as f64;
+    let k = (0.5 / mean).sqrt();
+    g.iter().map(|v| v * k).collect()
+}
+
+/// n_seg x keep variances of the segments (their kind's table, the first keep).
+fn seg_lam(meta: &Meta, kinds: &[usize]) -> Vec<f64> {
+    let t = lam_table(&meta.lam);
+    kinds.iter().flat_map(|&k| t[k][..meta.keep as usize].to_vec()).collect()
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum AnalogError {
+    TooLarge { width: usize, height: usize },
+    TooManySymbols,
+}
+
+impl std::fmt::Display for AnalogError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            AnalogError::TooLarge { width, height } => {
+                write!(f, "analog picture of {width} x {height} (at most {MAX_PIXELS} pixels)")
+            }
+            AnalogError::TooManySymbols => {
+                write!(f, "analog picture needs more than 65535 symbols: make it smaller or send less detail")
+            }
+        }
+    }
+}
+
+/// What encode gives: the meta frame, the body grid (n_sym x n_data data cells) and the
+/// groups a receiver sees without noise (the preview).
+pub struct Encoded {
+    pub meta: Meta,
+    pub grid: Vec<Complex64>,
+    pub preview_groups: Vec<f64>,
+}
+
+/// analog.encode from the picture's row groups.
+pub fn encode(groups: &[f64], w: usize, h: usize, grey: bool, quality: u32) -> Result<Encoded, AnalogError> {
+    if w * h > MAX_PIXELS {
+        return Err(AnalogError::TooLarge { width: w, height: h });
+    }
+    let m = modem();
+    let keep = keep_for(quality);
+    let (ng, kinds) = layout(w, h, grey);
+    let ns = kinds.len();
+    let c = dct_matrix();
+    let mut coef = vec![0.0; ng * ns * SEG];
+    for gs in 0..ng * ns {
+        coef[gs * SEG..(gs + 1) * SEG].copy_from_slice(&dct(&groups[gs * SEG..(gs + 1) * SEG], &c));
+    }
+    let mut table = [[1.0; SEG]; 3];
+    for (k, row) in table.iter_mut().enumerate() {
+        let segs: Vec<usize> = (0..ns).filter(|&s| kinds[s] == k).collect();
+        if segs.is_empty() {
+            continue;
+        }
+        for (i, v) in row.iter_mut().enumerate() {
+            let mut acc = 0.0;
+            for g in 0..ng {
+                for &s in &segs {
+                    acc += coef[(g * ns + s) * SEG + i].powi(2);
+                }
+            }
+            *v = acc / (ng * segs.len()) as f64;
+        }
+    }
+    let n_sym = n_symbols(&m, reals_per_channel(w, h, grey, keep)).ok_or(AnalogError::TooManySymbols)?;
+    let meta = Meta { grey, n_sym: n_sym as u16, keep: keep as u8, lam: lam_bytes(&table) };
+    let lam = seg_lam(&meta, &kinds);
+    let g = gains(&lam);
+    let per = ns * keep;
+    let mut vals = vec![0.0; ng * per];
+    for gi in 0..ng {
+        for s in 0..ns {
+            for i in 0..keep {
+                vals[gi * per + s * keep + i] = coef[(gi * ns + s) * SEG + i] * g[s * keep + i];
+            }
+        }
+    }
+    let nd = n_data(&m);
+    let mut grid = vec![Complex64::new(0.0, 0.0); n_sym * nd];
+    for s in (0..n_sym).filter(|&s| is_training(s)) {
+        for col in 0..nd {
+            let (re, im) = training_value(s, col);
+            grid[s * nd + col] = Complex64::new(re, im);
+        }
+    }
+    for (k, cl) in cells(&m, n_sym).iter().enumerate() {
+        let mut stream = vec![0.0; 2 * cl.len()];
+        for (j, &gi) in channel_groups(k, ng).iter().enumerate() {
+            if gi >= 0 {
+                let gi = gi as usize;
+                stream[j * per..(j + 1) * per].copy_from_slice(&vals[gi * per..(gi + 1) * per]);
+            }
+        }
+        for (q, &(s, col)) in cl.iter().enumerate() {
+            grid[s * nd + col] = Complex64::new(stream[2 * q], stream[2 * q + 1]);
+        }
+    }
+    let mut preview_groups = vec![0.0; ng * ns * SEG];
+    for gs in 0..ng * ns {
+        let mut kept = [0.0; SEG];
+        kept[..keep].copy_from_slice(&coef[gs * SEG..gs * SEG + keep]);
+        preview_groups[gs * SEG..(gs + 1) * SEG].copy_from_slice(&idct(&kept, &c));
+    }
+    Ok(Encoded { meta, grid, preview_groups })
+}
+
+/// One body block's data cells (nb x n_data) -> samples (AnalogOfdm.modulate_values):
+/// the pilots restart in every block.
+fn modulate_values(m: &OfdmModem, cells: &[Complex64], nb: usize) -> Vec<f64> {
+    let nc = m.carriers.len();
+    let mut grid = vec![Complex64::new(0.0, 0.0); nb * nc];
+    let mut q = 0;
+    for s in 0..nb {
+        for j in 0..nc {
+            grid[s * nc + j] = if m.is_pilot(s, j) {
+                Complex64::new(OfdmModem::pilot_value(s, j), 0.0)
+            } else {
+                q += 1;
+                cells[q - 1]
+            };
+        }
+    }
+    m.modulate_grid(&grid, nb)
+}
+
+/// analog.transmit from an encoded picture: the whole signal and its Layout.
+pub fn transmit(enc: &Encoded, w: usize, h: usize, image_id: u16) -> (Vec<f64>, Layout) {
+    let m = modem();
+    let nd = n_data(&m);
+    let layout = Layout { mode: LAYOUT_IMAGE, width: w as u16, height: h as u16, cols: 1, rows: 1 };
+    let hd = Header { modem: MODEM.into(), fec: "ldpc".into(), rs_parity: 0, depth: 1, n_blocks: 1, first_block: 0,
+                      image_id, layout, total_blocks: 0, postamble: false, round: 0 };
+    let kind = crate::receiver::header_kind(MODEM);
+    let gap = (crate::tx::GAP_S * FS) as usize;
+    let mut sig = vec![0.0; (crate::tx::LEAD_SILENCE_S * FS) as usize];
+    sig.extend(crate::signals::preamble(kind != Kind::Robust));
+    sig.extend(vec![0.0; gap]);
+    sig.extend(crate::header::modulate(&hd, kind).expect("a valid analog header"));
+    sig.extend(vec![0.0; gap]);
+    sig.extend(crate::header::modulate_coded(&meta_coded(&enc.meta), kind));
+    sig.extend(vec![0.0; gap]);
+    let mut s0 = 0;
+    for nb in blocks(enc.meta.n_sym as usize) {
+        sig.extend(modulate_values(&m, &enc.grid[s0 * nd..(s0 + nb) * nd], nb));
+        s0 += nb;
+    }
+    sig.extend(vec![0.0; (crate::tx::TAIL_SILENCE_S * FS) as usize]);
+    if let Some((n0, n1)) = m.profile.notch_hz {
+        let c = (n0 + n1) / 2.0;
+        if m.profile.band_hz.0 < c && c < m.profile.band_hz.1 {
+            let p = crate::signals::pilot(sig.len(), c, crate::signals::PILOT_AMPLITUDE);
+            sig.iter_mut().zip(p).for_each(|(v, q)| *v += q);
+        }
+    }
+    sig.iter_mut().for_each(|v| *v *= crate::tx::AMPLITUDE);
+    (sig, layout)
+}
+
+/// The picture's id from the meta frame and a 16 x 12 thumbnail. (The reference hashes
+/// PIL's bicubic thumbnail; any deterministic one works: the id only has to be the same
+/// for the same picture from the same sender.)
+pub fn image_id(meta: &Meta, rgb: &[u8], w: usize, h: usize) -> u16 {
+    let mut thumb = Vec::with_capacity(16 * 12 * 3);
+    for c in 0..3 {
+        let plane: Vec<u8> = (0..w * h).map(|i| rgb[3 * i + c]).collect();
+        thumb.extend(image::resize(&plane, w, h, 16, 12, Filter::Box));
+    }
+    crate::packet::make_image_id(&[&meta.pack(), &thumb])
+}
+
+/// Seconds on air (analog.airtime); None if the picture is too large.
+pub fn airtime(w: usize, h: usize, grey: bool, quality: u32) -> Option<f64> {
+    let m = modem();
+    let kind = crate::receiver::header_kind(MODEM);
+    let n = n_symbols(&m, reals_per_channel(w, h, grey, keep_for(quality)))?;
+    Some(crate::tx::LEAD_SILENCE_S + crate::tx::TAIL_SILENCE_S + crate::receiver::sync_samples(kind) as f64 / FS
+         + crate::header::n_samples(kind) as f64 / FS + crate::tx::GAP_S + (n * m.profile.symbol()) as f64 / FS)
+}
+
+// --- receiver ---------------------------------------------------------------------------
+
+/// The meta frame after the header: (22 payload bytes or None, timing offset).
+fn meta_decode(samples: &[f64], start: usize, df: f64, kind: Kind) -> (Option<Vec<u8>>, f64) {
+    let Some(d) = crate::header::demodulate_coded(samples, start, df, kind) else { return (None, 0.0) };
+    let weak: Vec<usize> = (0..d.quality.len()).filter(|&i| d.quality[i] < 0.4).collect();
+    for erasures in [Some(weak.as_slice()), None] {
+        let Some((payload, _)) = rs::decode(&d.data, HEADER_PARITY, erasures) else { continue };
+        let (body, crc) = (&payload[..FRAME_BYTES], &payload[FRAME_BYTES..FRAME_BYTES + 2]);
+        if u16::from_be_bytes([crc[0], crc[1]]) == crc16_ccitt(body, 0xFFFF) {
+            return (Some(body.to_vec()), d.timing_offset);
+        }
+    }
+    (None, d.timing_offset)
+}
+
+fn expected_symbols(m: &OfdmModem, l: &Layout, meta: &Meta) -> Option<usize> {
+    let (w, h) = (l.width as usize, l.height as usize);
+    if w * h > MAX_PIXELS {
+        return None;
+    }
+    n_symbols(m, reals_per_channel(w, h, meta.grey, meta.keep as usize))
+}
+
+/// A received picture: its row groups, RGB bytes, the median channel SNR (dB).
+#[derive(Debug, Clone)]
+pub struct Picture {
+    pub groups: Vec<f64>,
+    pub rgb: Vec<u8>,
+    pub snr_db: f64,
+}
+
+/// The analog picture after its header, decoded while the body arrives (analog.Receiver).
+pub struct Receiver {
+    pub header: Header,
+    df: f64,
+    kind: Kind,
+    m: OfdmModem,
+    nd: usize,
+    data_start: i64,
+    step_len: i64,
+    pub meta: Option<Meta>,
+    pub lost: bool,
+    pub finished: bool,
+    pub result: Option<Picture>,
+    ratio: Option<f64>,
+    z: Vec<Complex64>,
+    h2: Vec<f64>,
+    done_sym: usize,
+    block: usize,
+    shown_sym: usize,
+    pos: i64,
+    blocks: Vec<usize>,
+    cells: Vec<Vec<(usize, usize)>>,
+}
+
+impl Receiver {
+    pub fn new(header: Header, data_start: i64, df: f64) -> Receiver {
+        let kind = crate::receiver::header_kind(&header.modem);
+        let m = modem();
+        let nd = n_data(&m);
+        let step_len = crate::header::n_samples(kind) as i64 + (crate::tx::GAP_S * FS) as i64;
+        Receiver { header, df, kind, m, nd, data_start, step_len, meta: None, lost: false, finished: false,
+                   result: None, ratio: None, z: vec![], h2: vec![], done_sym: 0, block: 0, shown_sym: 0, pos: 0,
+                   blocks: vec![], cells: vec![] }
+    }
+
+    fn values(&self, samples: &[f64], pos: i64, nb: usize, ratio: Option<f64>)
+              -> Option<(Vec<Complex64>, Vec<f64>, f64)> {
+        if pos < 0 {
+            return None;
+        }
+        let n_bytes = nb * self.nd * 2 / 8;
+        self.m.demodulate_values(samples, pos as usize, n_bytes, self.df, ratio).ok()
+    }
+
+    /// The clock that gives the smallest error on the first block's training symbols: a
+    /// 10 ppm grid, then +-5 ppm around the best in 2.5 ppm steps (analog._clock).
+    fn clock(&self, samples: &[f64], nb: usize) -> f64 {
+        let err = |ppm: f64| -> f64 {
+            let Some((z, _, _)) = self.values(samples, self.pos, nb, Some(1.0 / (1.0 + ppm * 1e-6))) else {
+                return f64::INFINITY;
+            };
+            let (mut acc, mut n) = (0.0, 0usize);
+            for s in (0..nb).filter(|&s| is_training(s)) {
+                for c in 0..self.nd {
+                    let (re, im) = training_value(s, c);
+                    acc += (z[s * self.nd + c] - Complex64::new(re, im)).norm_sqr();
+                    n += 1;
+                }
+            }
+            acc / n as f64
+        };
+        // the first minimum in the reference's dict order wins a tie
+        let mut best = (f64::INFINITY, -120.0);
+        for i in -12..=12 {
+            let p = 10.0 * i as f64;
+            let e = err(p);
+            if e < best.0 {
+                best = (e, p);
+            }
+        }
+        let b = best.1;
+        let mut fine = (f64::INFINITY, b);
+        for p in [b - 5.0, b - 2.5, b + 2.5, b + 5.0] {
+            let e = err(p);
+            if e < fine.0 {
+                fine = (e, p);
+            }
+        }
+        if best.0 < fine.0 {
+            fine = best;
+        }
+        1.0 / (1.0 + fine.1 * 1e-6)
+    }
+
+    /// Feed the recording so far; Some(picture) when enough new audio came (partial) or
+    /// when the body is complete (then `finished` and `result`).
+    pub fn step(&mut self, samples: &[f64]) -> Option<Picture> {
+        if self.lost || self.finished {
+            return None;
+        }
+        let sym = self.m.profile.symbol() as i64;
+        if self.meta.is_none() {
+            if self.data_start < 0 || self.data_start + self.step_len > samples.len() as i64 {
+                return None;
+            }
+            let (raw, timing) = meta_decode(samples, self.data_start as usize, self.df, self.kind);
+            let meta = raw.and_then(|r| Meta::unpack(&r));
+            // n_sym follows from the picture size, grey and keep: one that disagrees is garbage
+            let ok = meta.as_ref().is_some_and(|mt| {
+                (1..=SEG as u8).contains(&mt.keep)
+                    && expected_symbols(&self.m, &self.header.layout, mt) == Some(mt.n_sym as usize)
+            });
+            if !ok {
+                self.lost = true;
+                return None;
+            }
+            let mt = meta.unwrap();
+            self.pos = self.data_start + self.step_len + timing.clamp(-48.0, 48.0).round_ties_even() as i64;
+            self.blocks = blocks(mt.n_sym as usize);
+            self.cells = cells(&self.m, mt.n_sym as usize);
+            self.meta = Some(mt);
+        }
+        let n_sym = self.meta.as_ref().unwrap().n_sym as usize;
+        let avail = if self.pos + (n_sym - self.done_sym) as i64 * sym + 2 * sym <= samples.len() as i64 {
+            n_sym // the body is all here
+        } else {
+            // 2 symbols of margin: drift, timing steps (Python // floors)
+            n_sym.min(self.done_sym + ((samples.len() as i64 - self.pos).div_euclid(sym) - 2).max(0) as usize)
+        };
+        if self.ratio.is_none() {
+            let nc = self.blocks[0].min(CLOCK_SYMBOLS);
+            if avail < nc {
+                return None;
+            }
+            self.ratio = Some(self.clock(samples, nc));
+        }
+        while self.block < self.blocks.len() && self.done_sym + self.blocks[self.block] <= avail {
+            let nb = self.blocks[self.block];
+            let (z, h2, t) = self.values(samples, self.pos, nb, self.ratio)?;
+            self.z.extend(z);
+            self.h2.extend(h2);
+            self.pos += nb as i64 * sym + t.clamp(-48.0, 48.0).round_ties_even() as i64;
+            self.done_sym += nb;
+            self.block += 1;
+        }
+        if self.done_sym == n_sym {
+            self.finished = true;
+            let p = self.picture(&self.z, &self.h2, n_sym);
+            self.result = Some(p.clone());
+            return Some(p);
+        }
+        if avail - self.shown_sym < PROGRESS_SYMBOLS {
+            return None;
+        }
+        let (mut z, mut h2) = (self.z.clone(), self.h2.clone());
+        let mut extra = avail - self.done_sym;
+        if extra >= 4 {
+            match self.values(samples, self.pos, extra, self.ratio) {
+                Some((pz, ph, _)) => {
+                    z.extend(pz);
+                    h2.extend(ph);
+                }
+                None => extra = 0,
+            }
+        } else {
+            extra = 0;
+        }
+        let n = self.done_sym + extra;
+        if n == 0 {
+            return None;
+        }
+        self.shown_sym = avail;
+        Some(self.picture(&z, &h2, n))
+    }
+
+    /// The picture from the first n body symbols (not received yet: grey).
+    fn picture(&self, z: &[Complex64], h2: &[f64], n: usize) -> Picture {
+        let meta = self.meta.as_ref().unwrap();
+        let (w, h) = (self.header.layout.width as usize, self.header.layout.height as usize);
+        let (ng, kinds) = layout(w, h, meta.grey);
+        let ns = kinds.len();
+        let nd = self.nd;
+        let nc = self.m.carriers.len();
+        let ps = self.m.profile.pilot_spacing;
+        // the data carrier of each data cell, per pilot phase
+        let car_of: Vec<Vec<usize>> = (0..ps).map(|r| (0..nc).filter(|&j| !self.m.is_pilot(r, j)).collect()).collect();
+        // noise per carrier from the training symbols (x |H|^2), averaged over +-4 carriers
+        let (mut acc, mut cnt) = (vec![0.0; nc], vec![0.0; nc]);
+        for s in (0..n).filter(|&s| is_training(s)) {
+            for (c, &j) in car_of[s % ps].iter().enumerate() {
+                let (re, im) = training_value(s, c);
+                acc[j] += (z[s * nd + c] - Complex64::new(re, im)).norm_sqr() * h2[s * nd + c];
+                cnt[j] += 1.0;
+            }
+        }
+        let conv9 = |v: &[f64]| -> Vec<f64> {
+            (0..nc).map(|i| (i.saturating_sub(4)..(i + 5).min(nc)).map(|q| v[q]).sum()).collect()
+        };
+        let (a9, c9) = (conv9(&acc), conv9(&cnt));
+        let n0: Vec<f64> = a9.iter().zip(&c9).map(|(a, c)| a / c.max(1.0)).collect();
+        let keep = meta.keep as usize;
+        let lam = seg_lam(meta, &kinds);
+        let g = gains(&lam);
+        let gl: Vec<f64> = g.iter().zip(&lam).map(|(g, l)| g * l).collect();
+        let per = ns * keep;
+        let need = slots(ng) * per;
+        let mut coef = vec![0.0; ng * ns * SEG];
+        let mut bad = vec![false; ng];
+        let mut snrs = Vec::new();
+        for (k, cl) in self.cells.iter().enumerate() {
+            let cl: Vec<(usize, usize)> = cl.iter().cloned().filter(|c| c.0 < n).collect();
+            if cl.is_empty() {
+                continue;
+            }
+            let sc: Vec<f64> = cl.iter().map(|&(s, c)| n0[car_of[s % ps][c]] / h2[s * nd + c].max(1e-12) / 2.0).collect();
+            let got = (2 * cl.len()).min(need);
+            let mut y = vec![0.0; need];
+            let mut nv = vec![f64::INFINITY; need]; // not received: the LLSE gives 0
+            for i in 0..got {
+                let (s, c) = cl[i / 2];
+                let v = z[s * nd + c];
+                y[i] = if i % 2 == 0 { v.re } else { v.im };
+                nv[i] = sc[i / 2];
+            }
+            let snr = 10.0 * (0.5 / median(&sc).max(1e-12)).log10();
+            snrs.push(snr);
+            for (j, &gi) in channel_groups(k, ng).iter().enumerate() {
+                if gi < 0 {
+                    continue;
+                }
+                let gi = gi as usize;
+                for t in 0..per {
+                    let q = j * per + t;
+                    let (s, i) = (t / keep, t % keep);
+                    coef[(gi * ns + s) * SEG + i] = gl[t] / (g[t] * gl[t] + nv[q]) * y[q];
+                }
+                if snr < MIN_CHANNEL_SNR_DB {
+                    bad[gi] = true;
+                }
+            }
+        }
+        let c = dct_matrix();
+        let mut groups = vec![0.0; ng * ns * SEG];
+        for gs in 0..ng * ns {
+            groups[gs * SEG..(gs + 1) * SEG].copy_from_slice(&idct(&coef[gs * SEG..(gs + 1) * SEG], &c));
+        }
+        fill_groups(&mut groups, ns * SEG, &bad);
+        let rgb = picture_from_groups(&groups, w, h, meta.grey);
+        let snr_db = if snrs.is_empty() { f64::NAN } else { median(&snrs) };
+        Picture { groups, rgb, snr_db }
     }
 }

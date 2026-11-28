@@ -145,6 +145,25 @@ impl OfdmModem {
                             freq_offset_hz: f64, clock_ratio: Option<f64>,
                             channel_prior: Option<(&[Complex64], &[f64])>)
                             -> Result<DemodResult, DemodError> {
+        self.demodulate_inner(samples, start, n_bytes, freq_offset_hz, clock_ratio, channel_prior, None)
+    }
+
+    /// The analog modem's reading (analog.AnalogOfdm.demodulate_values): the block's
+    /// equalised data points z and their soft-bit weights (the reference captures both
+    /// where it would demap them), and the timing offset.
+    pub fn demodulate_values(&self, samples: &[f64], start: usize, n_bytes: usize, freq_offset_hz: f64,
+                             clock_ratio: Option<f64>) -> Result<(Vec<Complex64>, Vec<f64>, f64), DemodError> {
+        let mut cap = (vec![], vec![]);
+        let r = self.demodulate_inner(samples, start, n_bytes, freq_offset_hz, clock_ratio, None, Some(&mut cap))?;
+        Ok((cap.0, cap.1, r.timing_offset))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn demodulate_inner(&self, samples: &[f64], start: usize, n_bytes: usize,
+                        freq_offset_hz: f64, clock_ratio: Option<f64>,
+                        channel_prior: Option<(&[Complex64], &[f64])>,
+                        capture: Option<&mut (Vec<Complex64>, Vec<f64>)>)
+                        -> Result<DemodResult, DemodError> {
         let p = &self.profile;
         let n = p.fft_size;
         let nc = self.carriers.len();
@@ -371,6 +390,9 @@ impl OfdmModem {
             let s = pos_sym[i];
             *wv *= good[s] as u8 as f64;
             *wv /= sym_noise[s].max(1.0);
+        }
+        if let Some(c) = capture {
+            *c = (z.clone(), weights.clone());
         }
 
         let nb = n_bytes * 8;

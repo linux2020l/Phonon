@@ -339,6 +339,7 @@ fn events_py<'py>(py: Python<'py>, events: Vec<ic::rx::Event>) -> Vec<Bound<'py,
                 ("preamble", start, score, freq_offset_hz, h, newer).into_pyobject(py).unwrap().into_any()
             }
             Event::Layout(l) => ("layout", (l.mode, l.width, l.height, l.cols, l.rows)).into_pyobject(py).unwrap().into_any(),
+            Event::AnalogProgress { obj, data } => ("analog_progress", obj, PyBytes::new(py, &data)).into_pyobject(py).unwrap().into_any(),
             Event::Memory { image_id, note } => {
                 let (packets, known, k) = ic::receiver::note_parts(&note);
                 ("memory", image_id, packets, known, k).into_pyobject(py).unwrap().into_any()
@@ -432,6 +433,7 @@ fn result_dict<'py>(py: Python<'py>, r: &ic::receiver::ReceiveResult) -> PyResul
         part.set_item(o, (PyBytes::new(py, b), n))?;
     }
     d.set_item("partial", part)?;
+    d.set_item("analog_snr_db", r.analog_snr_db)?;
     Ok(d)
 }
 
@@ -548,6 +550,55 @@ fn airtime_objects(objects: Vec<Vec<u8>>, layout: (u8, u16, u16, u8, u8), modem:
     ic::tx::airtime_objects(&refs, &l, &p, more, more_fraction).map_err(|e| PyValueError::new_err(e.to_string()))
 }
 
+/// analog.encode in Rust from row groups: (meta bytes, grid re, grid im, preview groups).
+#[pyfunction]
+#[allow(clippy::type_complexity)]
+fn analog_encode<'py>(py: Python<'py>, groups: Vec<f64>, w: usize, h: usize, grey: bool, quality: u32)
+                      -> PyResult<(Bound<'py, PyBytes>, Vec<f64>, Vec<f64>, Vec<f64>)> {
+    let e = ic::analog::encode(&groups, w, h, grey, quality).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok((PyBytes::new(py, &e.meta.pack()), e.grid.iter().map(|c| c.re).collect(), e.grid.iter().map(|c| c.im).collect(),
+        e.preview_groups))
+}
+
+/// analog.transmit in Rust from row groups and an image id: the signal.
+#[pyfunction]
+fn analog_transmit(groups: Vec<f64>, w: usize, h: usize, grey: bool, quality: u32, image_id: u16) -> PyResult<Vec<f64>> {
+    let e = ic::analog::encode(&groups, w, h, grey, quality).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok(ic::analog::transmit(&e, w, h, image_id).0)
+}
+
+/// The row groups of an RGB picture (Rust's colour conversion + PIL-style BOX resize).
+#[pyfunction]
+fn analog_image_to_groups(rgb: &[u8], w: usize, h: usize, grey: bool) -> Vec<f64> {
+    ic::analog::image_to_groups(rgb, w, h, grey)
+}
+
+/// RGB bytes from row groups.
+#[pyfunction]
+fn analog_picture<'py>(py: Python<'py>, groups: Vec<f64>, w: usize, h: usize, grey: bool) -> Bound<'py, PyBytes> {
+    PyBytes::new(py, &ic::analog::picture_from_groups(&groups, w, h, grey))
+}
+
+/// analog.Receiver in Rust, fed `pieces` growing prefixes of the recording (the stream)
+/// or the whole: [(groups, rgb, snr, finished)] for every picture step() gave, and
+/// "lost" / "finished" / "more" at the end.
+#[pyfunction]
+#[allow(clippy::type_complexity)]
+fn analog_receive<'py>(py: Python<'py>, samples: Vec<f64>, data_start: i64, header: &[u8], df: f64, cuts: Vec<usize>)
+                       -> PyResult<(Vec<(Vec<f64>, Bound<'py, PyBytes>, f64, bool)>, String)> {
+    let mut newer = vec![];
+    let h = ic::header::decode(header, None, &mut newer).ok_or_else(|| PyValueError::new_err("bad header"))?;
+    let mut rx = ic::analog::Receiver::new(h, data_start, df);
+    let mut out = vec![];
+    for c in cuts {
+        if let Some(p) = rx.step(&samples[..c.min(samples.len())]) {
+            out.push((p.groups, PyBytes::new(py, &p.rgb), p.snr_db, rx.finished));
+        }
+    }
+    let state = if rx.lost { "lost" } else if rx.finished { "finished" } else { "more" };
+    Ok((out, state.to_string()))
+}
+
 #[pymodule]
 fn imgsound_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fmix32, m)?)?;
@@ -585,5 +636,10 @@ fn imgsound_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<StreamReceiver>()?;
     m.add_function(wrap_pyfunction!(transmit_objects, m)?)?;
     m.add_function(wrap_pyfunction!(airtime_objects, m)?)?;
+    m.add_function(wrap_pyfunction!(analog_encode, m)?)?;
+    m.add_function(wrap_pyfunction!(analog_transmit, m)?)?;
+    m.add_function(wrap_pyfunction!(analog_image_to_groups, m)?)?;
+    m.add_function(wrap_pyfunction!(analog_picture, m)?)?;
+    m.add_function(wrap_pyfunction!(analog_receive, m)?)?;
     Ok(())
 }

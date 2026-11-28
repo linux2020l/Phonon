@@ -14,6 +14,8 @@ flate2 = { version = "1", default-features = false, features = ["zlib"] }
 # file names (filedata.safe_name): NFC and the Unicode "C*" categories, as Python
 unicode-normalization = "0.1"
 unicode-general-category = "1"
+# the analog modem's received picture as PNG (pure Rust)
+png = "0.17"
 
 
 [dev-dependencies]

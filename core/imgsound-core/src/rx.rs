@@ -206,6 +206,8 @@ pub enum Event {
     Layout(crate::header::Layout),
     /// this picture was heard before (RxMemory)
     Memory { image_id: u16, note: MemoryNote },
+    /// an analog picture growing while its body arrives (PNG; rows not received: grey)
+    AnalogProgress { obj: u8, data: Vec<u8> },
 }
 
 /// What the receiver has collected so far, over all parts and segments (_RxState).

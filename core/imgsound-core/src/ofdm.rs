@@ -265,7 +265,7 @@ impl OfdmModem {
         self.classes.len() == 1
     }
 
-    fn is_pilot(&self, s: usize, j: usize) -> bool {
+    pub fn is_pilot(&self, s: usize, j: usize) -> bool {
         (j + s) % self.profile.pilot_spacing == 0
     }
 
@@ -314,8 +314,6 @@ impl OfdmModem {
 
     /// One block of data -> samples (Python OfdmModem.modulate_block).
     pub fn modulate_block(&self, data: &[u8]) -> Vec<f64> {
-        let p = &self.profile;
-        let n = p.fft_size;
         let nc = self.carriers.len();
         let n_sym = self.n_symbols(data.len());
         let n_bits = self.bits_in(n_sym);
@@ -344,6 +342,16 @@ impl OfdmModem {
             }
         }
 
+        self.modulate_grid(&grid, n_sym)
+    }
+
+    /// A grid of n_sym x carriers points (pilots included) -> samples: IFFT, level, PAPR
+    /// reduction, cyclic prefix, clipping (the second half of modulate_block; the analog
+    /// modem fills the data cells with its own values: analog.AnalogOfdm.modulate_values).
+    pub fn modulate_grid(&self, grid: &[Complex64], n_sym: usize) -> Vec<f64> {
+        let p = &self.profile;
+        let n = p.fft_size;
+        let nc = self.carriers.len();
         let rms = match self.papr_db {
             None => OUTPUT_RMS,
             Some(db) => 10f64.powf(-db / 20.0),

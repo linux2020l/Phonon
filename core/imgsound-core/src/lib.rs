@@ -21,6 +21,7 @@ pub mod filedata;
 pub mod fountain;
 pub mod hash;
 pub mod header;
+pub mod image;
 pub mod interleave;
 pub mod ldpc;
 pub mod ofdm;

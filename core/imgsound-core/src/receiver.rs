@@ -13,7 +13,7 @@ use crate::header::{self, Header, Kind, Layout, Newer};
 use crate::ldpc;
 use crate::rx::{BlockParams, Event, Fec, MemoryNote, RxMemory, RxState};
 use crate::segment::{RxModem, SegmentDecoder, MAX_TIMING_STEP};
-use crate::{doppler, ofdm, signals, sync, ultra};
+use crate::{analog, doppler, image, ofdm, signals, sync, ultra};
 
 pub const MIN_PREAMBLE_SCORE: f64 = 0.3;
 pub const GAP_S: f64 = 0.02;
@@ -26,7 +26,6 @@ const SR: f64 = 48000.0;
 const LAYOUT_RAW: u8 = 0;
 const LAYOUT_PREVIEW: u8 = 2;
 const LAYOUT_FILE: u8 = 3;
-const ANALOG_MODEMS: [&str; 1] = ["air-scan-analog"];
 
 fn round_i(x: f64) -> i64 {
     x.round_ties_even() as i64 // Python round()
@@ -225,8 +224,13 @@ pub enum ReceiveError {
     /// preambles found, no header decoded (newer: what was too new)
     NoHeader { preambles: usize, newer: Option<String> },
     NoPacket { codewords: usize, preambles: usize, headers: usize },
-    /// an analog picture (stage 3e), or a header naming a modem the core lacks
+    /// a header naming a modem or FEC the core lacks
     NotYet(String),
+    /// an analog picture whose meta frame could not be decoded
+    AnalogLost,
+    /// the recording ends inside an analog picture's body (Python: analog.NeedMoreAudio,
+    /// not a ReceiveError: pipeline.receive does not try the ultra band then)
+    AnalogNeedMoreAudio,
 }
 
 impl std::fmt::Display for ReceiveError {
@@ -240,6 +244,8 @@ impl std::fmt::Display for ReceiveError {
             ReceiveError::NoPacket { codewords, preambles, headers } => write!(
                 f, "No valid packet in {codewords} codewords ({preambles} preambles, {headers} headers)"),
             ReceiveError::NotYet(w) => write!(f, "{w}: not in the native core yet"),
+            ReceiveError::AnalogLost => write!(f, "analog picture: its meta frame could not be decoded"),
+            ReceiveError::AnalogNeedMoreAudio => write!(f, "analog picture: the recording ends inside its body"),
         }
     }
 }
@@ -271,6 +277,8 @@ pub struct ReceiveResult {
     pub raw_blocks: BTreeMap<i64, Vec<u8>>,
     pub earlier_packets: usize,
     pub partial: BTreeMap<usize, (Vec<u8>, u32)>,
+    /// analog pictures: the carrier SNR from the training symbols
+    pub analog_snr_db: Option<f64>,
 }
 
 impl ReceiveResult {
@@ -296,7 +304,7 @@ pub fn receive(samples: &[f64], use_erasures: bool, listening: bool, memory: Opt
     let mut memory = memory;
     let a = receive_band(&doppler::dewarp(samples, signals::AIR_PILOT_HZ), use_erasures, listening,
                          memory.as_deref_mut(), false);
-    if a.result.is_ok() {
+    if a.result.is_ok() || a.result == Err(ReceiveError::AnalogNeedMoreAudio) {
         return a;
     }
     let u = receive_band(&ultra::to_baseband(samples), use_erasures, listening, memory, true);
@@ -344,8 +352,15 @@ fn receive_band_inner(samples: &[f64], use_erasures: bool, listening: bool, mut 
     }
     place_postambles(&mut syncs, &mut headers);
     let first = headers[good[0]].0.clone().unwrap();
-    if ANALOG_MODEMS.contains(&first.modem.as_str()) {
-        return Err(ReceiveError::NotYet("analog picture".into()));
+    if analog::is_analog(&first.modem) {
+        // an analog picture: the other receiver
+        let (s, timing) = (&syncs[good[0]], headers[good[0]].1);
+        let mut rx = analog_receiver(s, &first, timing);
+        return match analog_result(samples, s, &first, &mut rx, listening, events) {
+            AnalogStep::Done(r) => Ok(*r),
+            AnalogStep::Lost => Err(ReceiveError::AnalogLost),
+            AnalogStep::More => Err(ReceiveError::AnalogNeedMoreAudio),
+        };
     }
     let (image_id, layout) = (first.image_id, first.layout);
     if listening {
@@ -549,10 +564,59 @@ pub fn make_result(st: &mut RxState, layout: &Layout, image_id: u16, n_syncs: us
         earlier_packets: st.n_before,
         partial,
         objects,
+        analog_snr_db: None,
     }
 }
 
 /// For the comparison tests: a MemoryNote's (packets, known, k).
 pub fn note_parts(n: &MemoryNote) -> (usize, Vec<(u8, u16)>, Vec<(u8, usize)>) {
     (n.packets, n.known.clone(), n.k.clone())
+}
+
+/// pipeline.analog_receiver: the analog receiver for the picture after preamble s / header h.
+pub fn analog_receiver(s: &Sync, h: &Header, timing: f64) -> analog::Receiver {
+    let data = s.start + sync_samples(header_kind(&h.modem)) + round_i(timing.clamp(-MAX_TIMING_STEP, MAX_TIMING_STEP));
+    analog::Receiver::new(h.clone(), data, data_freq_offset(&h.modem, s.freq_offset_hz))
+}
+
+/// What one analog_result call gives.
+pub enum AnalogStep {
+    Lost,
+    /// the body is not all there yet
+    More,
+    Done(Box<ReceiveResult>),
+}
+
+/// pipeline.analog_result: feed the receiver; the result with the picture as a PNG
+/// object once the body is complete ("analog_progress" events while it grows).
+pub fn analog_result(samples: &[f64], s: &Sync, h: &Header, rx: &mut analog::Receiver, listening: bool,
+                     events: &mut Vec<Event>) -> AnalogStep {
+    let shown = rx.step(samples);
+    if rx.lost {
+        return AnalogStep::Lost;
+    }
+    let (w, hh) = (h.layout.width as usize, h.layout.height as usize);
+    if !rx.finished {
+        if let (Some(p), true) = (shown, listening) {
+            events.push(Event::AnalogProgress { obj: 0, data: image::png_rgb(&p.rgb, w, hh) });
+        }
+        return AnalogStep::More;
+    }
+    let pic = rx.result.as_ref().unwrap();
+    let png = image::png_rgb(&pic.rgb, w, hh);
+    if listening {
+        events.push(Event::Layout(h.layout));
+        events.push(Event::Object { obj: 0, data: png.clone() });
+    }
+    let payload_len = png.len() as u32;
+    let mut objects = BTreeMap::new();
+    objects.insert(0, Some(png));
+    AnalogStep::Done(Box::new(ReceiveResult {
+        objects, layout: h.layout, codec: crate::packet::CODEC_WEBP, image_id: h.image_id, payload_len,
+        modem: h.modem.clone(), fec: "analog".into(), rs_parity: 0, interleave_depth: 1, k: 0, symbols_received: 0,
+        source_missing: vec![], codewords_total: 0, codewords_failed: 0, bytes_corrected: 0, syncs_found: 1,
+        headers_ok: 1, preamble_start_s: s.start as f64 / SR, preamble_score: s.score, freq_offset_hz: s.freq_offset_hz,
+        timing_drift: 0.0, raw_blocks: BTreeMap::new(), earlier_packets: 0, partial: BTreeMap::new(),
+        analog_snr_db: Some(pic.snr_db),
+    }))
 }

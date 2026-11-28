@@ -361,7 +361,7 @@ def _segment_checker(monkeypatch, seen):
         for a, b in zip(events, ev):
             if a[0] == "block":
                 assert a[:4] == b[:4] and (a[4] is None) == (b[4] is None)
-                assert a[4] is None or abs(a[4] - b[4]) < 1e-9
+                assert a[4] is None or abs(a[4] - b[4]) < 1e-6      # dB; float rounding over long streams
             else:
                 assert a == b, (a[:2], b[:2])
         assert (total, failed, corrected, drift) == (ref_st.total, ref_st.failed, ref_st.corrected,
@@ -425,12 +425,23 @@ def _py_event(kind, d):
     return (kind, *d.values())
 
 
-def _same_events(ours, ref):
+def _png_close(a, b, tol=3):
+    """Two PNG pictures (the core's and PIL's encoder: other bytes) with pixels within tol."""
+    import io
+    from PIL import Image
+    pa = np.asarray(Image.open(io.BytesIO(a)).convert("RGB"), dtype=float)
+    pb = np.asarray(Image.open(io.BytesIO(b)).convert("RGB"), dtype=float)
+    return pa.shape == pb.shape and np.max(np.abs(pa - pb)) <= tol
+
+
+def _same_events(ours, ref, analog=False):
     assert [e[0] for e in ours] == [e[0] for e in ref]
     for a, b in zip(ours, ref):
-        if a[0] == "block":
+        if a[0] == "analog_progress" or (analog and a[0] == "object"):
+            assert a[1] == b[1] and _png_close(a[2], b[2])
+        elif a[0] == "block":
             assert a[:4] == b[:4] and (a[4] is None) == (b[4] is None)
-            assert a[4] is None or abs(a[4] - b[4]) < 1e-9
+            assert a[4] is None or abs(a[4] - b[4]) < 1e-6      # dB; float rounding over long streams
         elif a[0] == "preamble":
             assert (a[1], a[4], a[5]) == (b[1], b[4], b[5])
             assert abs(a[2] - b[2]) < 1e-9 and abs(a[3] - b[3]) < 1e-9
@@ -450,12 +461,7 @@ def _compare_receive(x, memory=None, core_memory=None):
     except pipeline.ReceiveError as e:
         ref, err = None, str(e)
     got, got_err, events = core.receive(np.asarray(x, float).tolist(), memory=core_memory)
-    if got_err == "analog picture: not in the native core yet":     # stage 3e
-        assert err is not None and err.startswith("analog") or ref is not None and ref.analog_snr_db is not None
-        n = sum(e[0] == "preamble" for e in events)
-        _same_events(events, ev[:n])
-        return "analog"
-    _same_events(events, ev)
+    _same_events(events, ev, analog=ref is not None and ref.fec == "analog")
     assert got_err == err
     if ref is None:
         assert got is None
@@ -465,7 +471,14 @@ def _compare_receive(x, memory=None, core_memory=None):
 
 
 def _same_result(got, ref):
-    """A core result dict == a pipeline.ReceiveResult, field by field."""
+    """A core result dict == a pipeline.ReceiveResult, field by field (an analog
+    picture: its PNG by pixels, its SNR to 1e-6)."""
+    if ref.fec == "analog":
+        assert _png_close(got["objects"][0], ref.objects[0])
+        assert abs(got["analog_snr_db"] - ref.analog_snr_db) < 1e-6
+        got = dict(got, objects=ref.objects, payload_len=ref.payload_len)
+    else:
+        assert got["analog_snr_db"] is None
     l = ref.layout
     want = dict(objects=ref.objects, layout=(l.mode, l.width, l.height, l.cols, l.rows),
                 codec=ref.codec, image_id=ref.image_id, payload_len=ref.payload_len, modem=ref.modem,
@@ -588,16 +601,12 @@ def _compare_stream(x, chunk=4800):
     ref.flush()
     ours.flush()
     got += ours.take_events()
-    # stage 3e: an analog picture ends the core's comparison (its "done" says so)
-    cut = next((i for i, e in enumerate(got) if e[0] == "done"
-                and e[2] == "analog picture: not in the native core yet"), None)
-    if cut is not None:
-        got, ev = got[:cut], ev[:cut]
     assert [e[0] for e in got] == [e[0] for e in ev]
     dones = [e for e in got if e[0] == "done"]
-    _same_events([e for e in got if e[0] != "done"], [e for e in ev if e[0] != "done"])
+    _same_events([e for e in got if e[0] != "done"], [e for e in ev if e[0] != "done"],
+                 analog=any(e[0] == "analog_progress" for e in ev))
     ref_dones = [e for e in ev if e[0] == "done"]
-    for (_, r, reason, batch), (_, rr, rreason), src in zip(dones, ref_dones, ref.sources[:len(dones)]):
+    for (_, r, reason, batch), (_, rr, rreason), src in zip(dones, ref_dones, ref.sources):
         assert reason == rreason and batch == (src == "batch")
         assert (r is None) == (rr is None)
         if r is not None:
@@ -704,3 +713,105 @@ def test_transmit_objects(case):
     assert [(a, b, c, d, e, f, sorted(g)) for a, b, c, d, e, f, g in got_tl] == want
     at = core.airtime_objects(objs, lay, modem, more=more, **kw)
     assert abs(at - pipeline.airtime_objects(objs, layout, p, more=more)) < 1e-9
+
+
+def _analog_picture(w=200, h=151, seed=0):
+    """A small test picture with structure (gradients, edges, noise); odd height."""
+    from PIL import Image
+    rng = np.random.default_rng(seed)
+    y, x = np.mgrid[0:h, 0:w]
+    rgb = np.stack([(x * 255 // w), (y * 255 // h), ((x // 20 + y // 20) % 2) * 200 + 20], -1).astype(float)
+    rgb += rng.normal(0, 8, rgb.shape)
+    return Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8), "RGB")
+
+
+@pytest.mark.parametrize("grey,quality", [(False, 100), (False, 40), (True, 70)])
+def test_analog_encode_and_transmit(grey, quality):
+    """analog.encode / transmit in Rust from the same row groups: the same meta frame,
+    body grid and preview groups (float rounding), the same signal."""
+    from imgsound import analog, packets
+    img = _analog_picture()
+    w, h = img.size
+    groups = analog._groups(img, grey)
+    meta, grid, _ = analog.encode(img, grey, quality, "air-scan-analog")
+    mb, re, im, prev = core.analog_encode(groups.ravel().tolist(), w, h, grey, quality)
+    assert mb == meta.pack()
+    assert np.max(np.abs(np.array(re) + 1j * np.array(im) - grid.ravel())) < 1e-9
+    n_groups = -(-h // 2)
+    kept = analog.dct(groups.reshape(n_groups, -1, analog.SEG), norm="ortho", axis=2)
+    kept[:, :, analog.keep_for(quality):] = 0
+    want = analog.idct(kept, norm="ortho", axis=2).ravel()
+    assert np.max(np.abs(np.array(prev) - want)) < 1e-9
+    sig, layout, _ = analog.transmit(img, max_size=(4096, 4096), grey=grey, quality=quality,
+                                     params=type("P", (), {"modem": "air-scan-analog"})())
+    iid = packets.make_image_id(meta.pack(), np.asarray(img.resize((16, 12))).tobytes())
+    ours = core.analog_transmit(groups.ravel().tolist(), w, h, grey, quality, iid)
+    assert len(ours) == len(sig) and np.max(np.abs(np.array(ours) - sig)) < 1e-9
+
+
+def test_analog_picture_planes():
+    """Picture <-> row groups (not normative): Rust's colour conversion and PIL-style
+    resampling within a few levels of PIL's."""
+    from imgsound import analog
+    img = _analog_picture(seed=1)
+    w, h = img.size
+    for grey in (False, True):
+        ref = analog._groups(img, grey)
+        ours = np.array(core.analog_image_to_groups(img.tobytes(), w, h, grey)).reshape(ref.shape)
+        assert np.max(np.abs(ours - ref)) <= 2.5
+        pic = np.asarray(analog._picture(ref, w, h, grey), dtype=float)
+        mine = np.frombuffer(core.analog_picture(ref.ravel().tolist(), w, h, grey), np.uint8).reshape(h, w, 3)
+        assert np.max(np.abs(mine - pic)) <= 3 and np.mean(np.abs(mine - pic)) < 0.6
+
+
+def test_analog_receiver(monkeypatch):
+    """analog.Receiver in Rust == the reference on a noisy, clock-shifted transmission:
+    every partial picture while the body arrives and the final one (row groups to 1e-6,
+    SNR to 1e-6), fed the same growing prefixes; and a lost meta frame."""
+    from imgsound import analog, channel, header, pipeline, sync
+    rng = np.random.default_rng(3)
+    img = _analog_picture(480, 320, seed=2)
+    sig, layout, _ = analog.transmit(img, max_size=(4096, 4096), quality=60,
+                                     params=type("P", (), {"modem": "air-scan-analog"})())
+    x = channel.add_noise(channel.clock_offset(np.concatenate([np.zeros(9000), sig]), 35), 22, 48000, rng)
+    s = sync.find_all_preambles_python(x, 48000)[0]
+    h, timing = pipeline._read_header(x, s, 48000)
+    data = s.start + pipeline._sync_samples(48000, pipeline.uses_fast_header(h.modem)) + int(round(
+        np.clip(timing, -48, 48)))
+    df = pipeline.data_freq_offset(h.modem, s.freq_offset_hz)
+    seen = []
+    orig = analog._picture
+    monkeypatch.setattr(analog, "_picture", lambda g, *a: (seen.append(g.copy()), orig(g, *a))[1])
+    rx = analog.Receiver(h, data, df)
+    cuts = list(range(data + 20000, len(x), 4800)) + [len(x)]
+    ref = []
+    for c in cuts:
+        p = rx.step(x[:c])
+        if p is not None:
+            ref.append((seen[-1], rx.finished))
+    got, state = core.analog_receive(x.tolist(), data, header.encode(h), df, cuts)
+    assert state == "finished" and rx.finished
+    assert len(got) == len(ref) >= 3
+    for (g, rgb, snr, fin), (rg, rfin) in zip(got, ref):
+        assert fin == rfin and np.max(np.abs(np.array(g) - rg.ravel())) < 1e-6
+    assert abs(got[-1][2] - rx.result[1]) < 1e-6
+    lost, state = core.analog_receive((x * 0).tolist(), data, header.encode(h), df, [len(x)])
+    assert state == "lost" and not lost
+
+
+def test_analog_in_the_receivers():
+    """An analog picture through core.receive and core.StreamReceiver == the reference:
+    the result (picture by pixels, SNR), the events (progress pictures while the body
+    arrives), a cut-off body (stream) and a lost meta frame."""
+    from imgsound import analog, channel
+    rng = np.random.default_rng(21)
+    img = _analog_picture(480, 320, seed=4)
+    sig, _, _ = analog.transmit(img, max_size=(4096, 4096), quality=60,
+                                params=type("P", (), {"modem": "air-scan-analog"})())
+    x = channel.add_noise(channel.clock_offset(np.concatenate([np.zeros(20000), sig, np.zeros(20000)]), 30),
+                          24, 48000, rng)
+    r = _compare_receive(x)
+    assert r is not None and r.fec == "analog"
+    d = _compare_stream(x)
+    assert d and d[-1] is not None and d[-1].fec == "analog"
+    _compare_stream(x[: len(x) * 2 // 3])                 # the body cut off: "analog picture cut off"
