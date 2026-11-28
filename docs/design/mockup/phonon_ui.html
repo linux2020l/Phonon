@@ -575,7 +575,8 @@ function txPresets() {
   return `<div class="card"><span class="h">Where does the sound go?</span>
     <div class="presets">${Object.entries(PRESETS).map(([k, v]) => `<button class="preset" data-act="preset" data-v="${k}" aria-pressed="${k === S.tx.preset}">
       <b>${v.name}</b><span>${v.hint} · ~${mss(v.est)}${v.exp ? ' · <span class="exp">experimental</span>' : ""}</span></button>`).join("")}</div>
-    <div class="modemline"><b>${p.modem}</b> · ${p.rate}<br>${p.line}</div></div>`;
+    <div class="modemline"><b>${p.modem}</b> · ${p.rate}<br>${p.line}</div>
+    ${S.tx.preset === "close" ? `<div class="notice">${I.warn}<span><b>One speaker only</b> for the dense modes: Output → <b>Left only</b>. Two speakers cancel each other at some frequencies and the picture breaks. (Where this reminder lives: to be decided.)</span></div>` : ""}</div>`;
 }
 function txSettings(openFirst) {
   const p = PRESETS[S.tx.preset];
@@ -736,7 +737,7 @@ function rxSaved() {
 function listening() { return ["listen", "receiving"].includes(S.rx.state) || (["complete", "partial"].includes(S.rx.state) && S.rx.listening); }
 function rxInput() {
   return acc("in", "Input", `built-in mic · saving audio${S.rx.auto ? " · auto-stop" : ""}`, `${sel("idev", "Input device", ["Built-in microphone", "USB audio (radio)", "Headset"], "Built-in microphone")}
-    ${sel("isrc", "Microphone mode", ["Voice recognition (recommended)", "Unprocessed", "Default"], "Voice recognition (recommended)")}
+    ${sel("isrc", "Microphone mode", ["Unprocessed (recommended)", "Voice recognition", "Default"], "Unprocessed (recommended)")}
     ${sw("saveaud", "Save audio", "keeps a recording for analysis on the PC", true)}
     ${sw("autostop", "Stop when the transmission ends", "after its end marker (postamble), once the picture is complete; an incomplete one keeps listening for Send more", S.rx.auto)}`);
 }
@@ -797,7 +798,7 @@ function setScreen() {
   const dev = `<div class="card"><span class="h">Audio</span>
     ${sel("dout", "Output", ["System default", "Speakers (Realtek)", "USB audio (radio)", "Headphones"], "System default")}
     ${sel("din", "Input", ["System default", "Built-in microphone", "USB audio (radio)", "Headset"], "System default")}
-    ${sel("dmic", "Microphone mode", ["Voice recognition (recommended)", "Unprocessed", "Default"], "Voice recognition (recommended)")}
+    ${sel("dmic", "Microphone mode", ["Unprocessed (recommended)", "Voice recognition", "Default"], "Unprocessed (recommended)")}
     <label class="field"><span>Output level <b class="mono">80 %</b></span><input type="range" min="0" max="100" value="80"></label></div>`;
   const look = `<div class="card"><span class="h">Look and language</span>
     <div class="field"><span>Theme</span><div class="seg">${[["system", "System"], ["dark", "Dark"], ["light", "Light"]].map(([k, t]) => `<button data-act="theme" data-v="${k}" aria-pressed="${k === S.theme}">${t}</button>`).join("")}</div></div>

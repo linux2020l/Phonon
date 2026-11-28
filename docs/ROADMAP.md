@@ -224,6 +224,14 @@ before the protocol settles (the Python GUI is handier while it changes).
       sees whether the FEC was needed or could be lighter (a faster transmission). The
       receiver sums it up: "FEC margin large: ldpc34 / less repair would have done", the
       transmitter's next choice; later maybe automatic over a return channel.
+    - **Microphone mode: Unprocessed is the recommended default** (the author, from the live
+      tests), also on phones that do not report it (the S23+); fall back to voice recognition
+      only if recording with it fails. Today's app puts voice recognition first there.
+    - **One speaker for the dense modes**: a visible reminder (the author: "somewhere; how
+      later") that the air QAM modes need ONE speaker (Output: left only; two speakers cancel
+      each other at some frequencies, the 2026-11-27 finding). Options: a notice on the
+      Close range preset (mockup v6), the default speaker set to left for those modes, a
+      check before Play.
     - **Language** in Settings: English and Ukrainian from the first release, more later.
       All UI texts in Compose Multiplatform string resources from the start (no hard-coded
       texts in the new screens), so a language is one translated file.
