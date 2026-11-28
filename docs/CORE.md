@@ -274,6 +274,28 @@ recording's table identical; 524 tests pass. 4096QAM at 50 cm: 0.39 s per s of a
 `tables.rs` (filter taps generated from Python by `core/make_tables.py`, a test keeps it
 current): 24 of the 28 vectors match (left: analog x3, wrapped_file).
 
+Night 2026-11-28 (commits 0271d69 .. fd11ec1; the session ran out of its limit before
+this section was updated): the 4-FSK receiver, `sync` (the preamble search: coarse search,
+joint lag / offset refinement, tone turn, blip timing and kind; equal to
+`sync.find_all_preambles` down to 0 dB and on a live recording), the header receiver for
+the three kinds (`header.demodulate` equal from 30 to -8 dB) and `doppler` (PilotTracker +
+Dewarper, within 1e-10 of `doppler.dewarp`, whole or in pieces). Checked through the PyO3
+module only: not yet in the C ABI, so the receiver still ran them in Python.
+
+Done 2026-11-28 (day), ABI 5: wired in through the C ABI (`phonon_find_preambles`, a
+dewarper handle `phonon_dewarper_*`, a pilot tracker handle `phonon_tracker_*`):
+`sync.find_all_preambles` (48 kHz), `doppler.dewarp` / `doppler.make_dewarper()` (used by
+`stream`) and the ultra band's tracker in `ultra.Downconverter` run natively when the
+library is there; `*_python` are the references (`find_all_preambles_python`,
+`dewarp_python`, the Python classes). Measured first: the Rust preamble search was SLOWER
+than Python's (its refinement ran 34 linear FFT correlations of 65536 points); now one
+circular correlation of length >= the segment (enough for "valid" outputs) with the
+segment's spectrum computed once, and the Costas pattern by phasor rotation per tone: one
+preamble 78 ms (Python) -> 17 ms. Streaming receiver on 3 min of the 50 cm recording (PC):
+0.153 -> 0.109 s per s of audio; what is left in Python is < 15 % of the time. The header
+receiver and the 4-FSK receiver stay unwired: they do not show in the profile.
+tests/test_native.py: native == Python for these (16 tests).
+
 **Stage 3 and on:** porting order 3-9 (section 8): modems TX, modems RX, sync + header,
 batch and streaming receiver, doppler + ultra, analog; then Android without Chaquopy for
 the protocol. The pytest backend switch (section 9) runs the whole suite against the

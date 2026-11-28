@@ -43,7 +43,7 @@ time warp it measures (below: "Doppler pilot").
 import numpy as np
 from scipy.signal import firwin, kaiserord, oaconvolve
 
-from . import doppler
+from . import doppler, native
 
 SAMPLE_RATE = 48000
 SHIFT_HZ = 17000
@@ -131,7 +131,9 @@ class Downconverter:
         self._hp = np.zeros(HP_TAPS - 1)
         self._lp = np.zeros(LP_TAPS - 1, complex)
         # pass +-55 Hz, 70 dB from 145 Hz (the band's first carrier is 200 Hz away)
-        self.tracker = doppler.PilotTracker(PILOT_HZ, 55.0, 145.0)
+        # (in the native core when it is there: native.PilotTracker(ultra=True) has these filters)
+        self.tracker = (native.PilotTracker(PILOT_HZ, ultra=True) if native.available()
+                        else doppler.PilotTracker(PILOT_HZ, 55.0, 145.0))
         self._n = 0                         # input samples so far
         self._z = np.zeros(0, complex)      # complex baseband: _z[i] is raw time i - _DZ + _zbase
         self._zbase = 0

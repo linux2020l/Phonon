@@ -15,7 +15,10 @@ Where the library is looked for, first found wins:
 Ported so far: LDPC decoding (85-90 % of the receiver's time on dense QAM, profiled on
 the 50 cm live recording 2026-11-28), then the soft / hard QAM demapper (next ~35 %),
 the Doppler dewarper's sinc interpolation and the nearest-level search of the SNR estimate,
-then the whole OFDM block receiver (modem_ofdm.OfdmModem.demodulate_block).
+then the whole OFDM block receiver (modem_ofdm.OfdmModem.demodulate_block), then the
+preamble search (sync.find_all_preambles) and the streaming Doppler dewarper
+(doppler.Dewarper; ~25 % of the streaming receiver after the OFDM port) and the
+ultra band's pilot tracker (doppler.PilotTracker in ultra.Downconverter).
 """
 from __future__ import annotations
 
@@ -26,7 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
-ABI_VERSION = 4
+ABI_VERSION = 5
 _NAMES = {"win32": "imgsound_ffi.dll", "darwin": "libimgsound_ffi.dylib"}
 _lib = None
 _tried = False
@@ -80,6 +83,34 @@ def _load():
         lib.phonon_ofdm_demodulate.restype = ctypes.c_int32
         lib.phonon_ofdm_demodulate.argtypes = [s, d, d, s, s, d, p, z, z, z, d, d, p, p, p,
                                                p, p, p, p, p, p, p]
+        lib.phonon_find_preambles.restype = ctypes.c_int64
+        lib.phonon_find_preambles.argtypes = [p, z, d, p, p, p, p, z]
+        lib.phonon_dewarper_new.restype = p
+        lib.phonon_dewarper_new.argtypes = [d]
+        lib.phonon_dewarper_free.restype = None
+        lib.phonon_dewarper_free.argtypes = [p]
+        lib.phonon_dewarper_process.restype = ctypes.c_int64
+        lib.phonon_dewarper_process.argtypes = [p, p, z]
+        lib.phonon_dewarper_flush.restype = ctypes.c_int64
+        lib.phonon_dewarper_flush.argtypes = [p]
+        lib.phonon_dewarper_take.restype = ctypes.c_int32
+        lib.phonon_dewarper_take.argtypes = [p, p]
+        lib.phonon_dewarper_state.restype = ctypes.c_int32
+        lib.phonon_dewarper_state.argtypes = [p]
+        lib.phonon_tracker_new.restype = p
+        lib.phonon_tracker_new.argtypes = [d, ctypes.c_int32]
+        lib.phonon_tracker_free.restype = None
+        lib.phonon_tracker_free.argtypes = [p]
+        lib.phonon_tracker_process.restype = ctypes.c_int64
+        lib.phonon_tracker_process.argtypes = [p, p, z]
+        lib.phonon_tracker_track.restype = ctypes.c_int32
+        lib.phonon_tracker_track.argtypes = [p, p, p, z]
+        lib.phonon_tracker_forget_before.restype = ctypes.c_int64
+        lib.phonon_tracker_forget_before.argtypes = [p, d]
+        lib.phonon_tracker_state.restype = ctypes.c_int32
+        lib.phonon_tracker_state.argtypes = [p]
+        lib.phonon_tracker_latency.restype = ctypes.c_int64
+        lib.phonon_tracker_latency.argtypes = [p]
         _lib = lib
         break
     return _lib
@@ -210,3 +241,114 @@ def ofdm_demodulate(spec, samples, start, n_bytes, freq_offset_hz, clock_ratio, 
         raise RuntimeError(f"native OFDM demodulator failed (error {err})")
     snr = None if np.isnan(sc[2]) else float(sc[2])
     return (data.tobytes(), quality, float(sc[0]), llr, float(sc[1]), ch_re + 1j * ch_im, looks, snr)
+
+
+def find_preambles(samples, threshold: float) -> list[tuple[int, float, float, bool | None]]:
+    """sync.find_all_preambles at 48 kHz natively: [(start, score, offset Hz, fast or None)]."""
+    x = _f64(samples)
+    cap = 16
+    while True:
+        st, sc = np.zeros(cap, np.uint64), np.zeros(cap)
+        df, kind = np.zeros(cap), np.zeros(cap, np.int8)
+        n = _load().phonon_find_preambles(x.ctypes.data, len(x), float(threshold), st.ctypes.data,
+                                          sc.ctypes.data, df.ctypes.data, kind.ctypes.data, cap)
+        if n < 0:
+            raise RuntimeError(f"native preamble search failed (error {n})")
+        if n <= cap:
+            break
+        cap = n                            # more preambles than room: once more, big enough
+    return [(int(st[i]), float(sc[i]), float(df[i]), None if kind[i] < 0 else bool(kind[i]))
+            for i in range(n)]
+
+
+class _PilotState:
+    """What callers read from Dewarper.tracker (the receiver's lamp, stream.pilot_locked)."""
+
+    def __init__(self, owner):
+        self._owner = owner
+
+    @property
+    def locked(self) -> bool:
+        return bool(self._owner._state() & 1)
+
+    @property
+    def active(self) -> bool:
+        return bool(self._owner._state() & 2)
+
+
+class Dewarper:
+    """doppler.Dewarper (air pilot filters) in the core: the same process / flush and
+    tracker.locked / tracker.active. The Rust object lives until this one is collected."""
+
+    def __init__(self, hz: float):
+        self._lib = _load()                # kept: the module's _lib may be reset meanwhile
+        self._h = self._lib.phonon_dewarper_new(float(hz))
+        if not self._h:
+            raise RuntimeError("native dewarper could not be created")
+        self.tracker = _PilotState(self)
+
+    def _state(self) -> int:
+        return self._lib.phonon_dewarper_state(self._h)
+
+    def _take(self, n: int) -> np.ndarray:
+        if n < 0:
+            raise RuntimeError(f"native dewarper failed (error {n})")
+        out = np.zeros(n)
+        if n:
+            self._lib.phonon_dewarper_take(self._h, out.ctypes.data)
+        return out
+
+    def process(self, x) -> np.ndarray:
+        x = _f64(x)
+        return self._take(self._lib.phonon_dewarper_process(self._h, x.ctypes.data, len(x)))
+
+    def flush(self) -> np.ndarray:
+        return self._take(self._lib.phonon_dewarper_flush(self._h))
+
+    def __del__(self):
+        h, self._h = getattr(self, "_h", None), None
+        if h:
+            self._lib.phonon_dewarper_free(h)
+
+
+class PilotTracker:
+    """doppler.PilotTracker in the core, for ultra.Downconverter: process, dt / dd (numpy
+    copies of the delay track, refreshed after process / forget_before), forget_before,
+    latency, locked, active. `ultra` picks the loop filters (ultra 55 / 145 Hz, else air
+    25 / 70 Hz), the only two the core has tables for."""
+
+    def __init__(self, hz: float, ultra: bool):
+        self._lib = _load()
+        self._h = self._lib.phonon_tracker_new(float(hz), 1 if ultra else 0)
+        if not self._h:
+            raise RuntimeError("native pilot tracker could not be created")
+        self.hz = hz
+        self.latency = int(self._lib.phonon_tracker_latency(self._h))
+        self._read(1)
+
+    def _read(self, n: int) -> None:
+        if n < 0:
+            raise RuntimeError(f"native pilot tracker failed (error {n})")
+        self.dt, self.dd = np.zeros(n), np.zeros(n)
+        if self._lib.phonon_tracker_track(self._h, self.dt.ctypes.data, self.dd.ctypes.data, n):
+            raise RuntimeError("native pilot tracker: track length mismatch")
+
+    def process(self, x) -> None:
+        x = _f64(x)
+        self._read(self._lib.phonon_tracker_process(self._h, x.ctypes.data, len(x)))
+
+    def forget_before(self, t: float) -> None:
+        self._read(self._lib.phonon_tracker_forget_before(self._h, float(t)))
+
+    @property
+    def locked(self) -> bool:
+        return bool(self._lib.phonon_tracker_state(self._h) & 1)
+
+    @property
+    def active(self) -> bool:
+        return bool(self._lib.phonon_tracker_state(self._h) & 2)
+
+    def __del__(self):
+        h, self._h = getattr(self, "_h", None), None
+        if h:
+            self._lib.phonon_tracker_free(h)

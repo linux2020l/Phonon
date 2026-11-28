@@ -236,9 +236,26 @@ class Dewarper:
         return self.process(np.zeros(2 * self.tracker.latency + 4 * _HALF + 256))
 
 
+def make_dewarper(hz: float = AIR_PILOT_HZ):
+    """A streaming Dewarper with the default (air) filters: the native core's when it
+    is there (imgsound.native; same process / flush / tracker.locked / tracker.active,
+    output within 1e-9 of this module's), else the Python class above (the reference)."""
+    if native.available():
+        return native.Dewarper(hz)
+    return Dewarper(hz)
+
+
 def dewarp(samples: np.ndarray, hz: float = AIR_PILOT_HZ) -> np.ndarray:
-    """A whole recording, dewarped (same length). Without a pilot: unchanged."""
-    d = Dewarper(hz)
+    """A whole recording, dewarped (same length). Without a pilot: unchanged.
+    In the native core when it is there; dewarp_python is the reference."""
+    return _dewarp_with(make_dewarper(hz), samples)
+
+
+def dewarp_python(samples: np.ndarray, hz: float = AIR_PILOT_HZ) -> np.ndarray:
+    return _dewarp_with(Dewarper(hz), samples)
+
+
+def _dewarp_with(d, samples: np.ndarray) -> np.ndarray:
     out = np.concatenate([d.process(samples), d.flush()])
     if len(out) < len(samples):
         out = np.concatenate([out, np.zeros(len(samples) - len(out))])

@@ -84,6 +84,8 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.signal import correlate, resample_poly
 
+from . import native
+
 COSTAS = (3, 1, 4, 0, 6, 5, 2)
 SLOT_SECONDS = 0.05
 TONE_HZ = (775.0, 1010.0, 1245.0, 1425.0, 1595.0, 1745.0, 1960.0)  # by Costas value
@@ -310,7 +312,16 @@ def _vertex(score: np.ndarray, i: int) -> float:
 
 def find_all_preambles(samples: np.ndarray, sample_rate: int,
                        threshold: float = DETECT_THRESHOLD) -> list[SyncResult]:
-    """Every preamble in a recording (one per segment), in time order."""
+    """Every preamble in a recording (one per segment), in time order.
+    In the native core when it is there (48 kHz only: its filters are tables for that
+    rate); find_all_preambles_python is the reference."""
+    if sample_rate == 48000 and native.available():
+        return [SyncResult(*r) for r in native.find_preambles(samples, threshold)]
+    return find_all_preambles_python(samples, sample_rate, threshold)
+
+
+def find_all_preambles_python(samples: np.ndarray, sample_rate: int,
+                              threshold: float = DETECT_THRESHOLD) -> list[SyncResult]:
     samples = np.asarray(samples, dtype=np.float64)
     coarse = _coarse_scores(samples, sample_rate)
     if coarse is None:

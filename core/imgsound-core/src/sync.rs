@@ -176,11 +176,20 @@ fn pattern_analytic(offset_hz: f64) -> Vec<Complex64> {
     let mut out = Vec::with_capacity(7 * n);
     let mut acc = 0.0f64;
     for &t in &COSTAS_TONES {
-        for _ in 0..n {
-            acc += t + offset_hz;
-            let ph = 2.0 * PI * acc / FS;
-            out.push(Complex64::new(ph.cos(), ph.sin()));
+        // Within a tone the phase step is constant: rotate a phasor instead of a cos /
+        // sin per sample (6x faster; after one tone of 2400 steps the product differs
+        // from the direct value by ~1e-13). Each tone starts again from the exact value.
+        let f = t + offset_hz;
+        let step = Complex64::new((2.0 * PI * f / FS).cos(), (2.0 * PI * f / FS).sin());
+        acc += f;
+        let ph = 2.0 * PI * acc / FS;
+        let mut z = Complex64::new(ph.cos(), ph.sin());
+        out.push(z);
+        for _ in 1..n {
+            z *= step;
+            out.push(z);
         }
+        acc += f * (n - 1) as f64;
     }
     out
 }
@@ -198,22 +207,56 @@ fn blip_analytic(offset_hz: f64, down: bool) -> Vec<Complex64> {
     x
 }
 
-/// |scipy correlate(seg, pat, "valid")|: |sum_n seg[k + n] conj(pat[n])|, k = 0 ..=
-/// len(seg) - len(pat), by FFT.
-fn correlate_valid_abs(planner: &mut FftPlanner<f64>, seg: &[f64], pat: &[Complex64]) -> Vec<f64> {
-    let n_out = seg.len() + 1 - pat.len();
-    let l = (seg.len() + pat.len()).next_power_of_two();
-    let fwd = planner.plan_fft_forward(l);
-    let inv = planner.plan_fft_inverse(l);
-    let mut a: Vec<Complex64> = (0..l).map(|i| Complex64::new(if i < seg.len() { seg[i] } else { 0.0 }, 0.0)).collect();
-    let mut b: Vec<Complex64> = (0..l).map(|i| if i < pat.len() { pat[i] } else { Complex64::new(0.0, 0.0) }).collect();
-    fwd.process(&mut a);
-    fwd.process(&mut b);
-    for (x, y) in a.iter_mut().zip(&b) {
-        *x *= y.conj();
+/// Smallest n >= `min` with no prime factor above 5 (rustfft is fastest on those sizes).
+fn fast_len(min: usize) -> usize {
+    let mut n = min.max(1);
+    loop {
+        let mut m = n;
+        for p in [2, 3, 5] {
+            while m % p == 0 {
+                m /= p;
+            }
+        }
+        if m == 1 {
+            return n;
+        }
+        n += 1;
     }
-    inv.process(&mut a);
-    (0..n_out).map(|k| a[k].norm() / l as f64).collect()
+}
+
+/// |scipy correlate(seg, pat, "valid")| for one segment and many patterns: the
+/// segment's spectrum is computed once. Why a CIRCULAR correlation of length
+/// L >= len(seg) is enough: output k = sum_n seg[k + n] conj(pat[n]) for k <=
+/// len(seg) - len(pat) only reads seg up to index len(seg) - 1 < L, so nothing wraps
+/// around (a linear one needs len(seg) + len(pat), about twice the FFT size).
+struct SegCorrelator {
+    spec: Vec<Complex64>,
+    fwd: std::sync::Arc<dyn rustfft::Fft<f64>>,
+    inv: std::sync::Arc<dyn rustfft::Fft<f64>>,
+    seg_len: usize,
+}
+
+impl SegCorrelator {
+    fn new(planner: &mut FftPlanner<f64>, seg: &[f64]) -> SegCorrelator {
+        let l = fast_len(seg.len());
+        let fwd = planner.plan_fft_forward(l);
+        let inv = planner.plan_fft_inverse(l);
+        let mut spec: Vec<Complex64> = (0..l).map(|i| Complex64::new(if i < seg.len() { seg[i] } else { 0.0 }, 0.0)).collect();
+        fwd.process(&mut spec);
+        SegCorrelator { spec, fwd, inv, seg_len: seg.len() }
+    }
+
+    fn abs_valid(&self, pat: &[Complex64]) -> Vec<f64> {
+        let l = self.spec.len();
+        let n_out = self.seg_len + 1 - pat.len();
+        let mut b: Vec<Complex64> = (0..l).map(|i| if i < pat.len() { pat[i] } else { Complex64::new(0.0, 0.0) }).collect();
+        self.fwd.process(&mut b);
+        for (y, x) in b.iter_mut().zip(&self.spec) {
+            *y = x * y.conj();
+        }
+        self.inv.process(&mut b);
+        (0..n_out).map(|k| b[k].norm() / l as f64).collect()
+    }
 }
 
 /// Residual offset (Hz) from the phase turn WITHIN each tone (Python _tone_turn).
@@ -249,8 +292,9 @@ fn blip_timing(planner: &mut FftPlanner<f64>, samples: &[f64], start: i64, df: f
     }
     let seg = &samples[lo as usize..(hi + n) as usize];
     let mut best: Option<(f64, bool, usize, bool)> = None;
+    let cor = SegCorrelator::new(planner, seg);
     for down in [false, true] {
-        let corr = correlate_valid_abs(planner, seg, &blip_analytic(df, down));
+        let corr = cor.abs_valid(&blip_analytic(df, down));
         let k = argmax(&corr);
         let rms = (corr.iter().map(|c| c * c).sum::<f64>() / corr.len() as f64).sqrt();
         let clear = corr[k] >= BLIP_MIN_CONTRAST * rms;
@@ -290,11 +334,12 @@ fn refine(planner: &mut FftPlanner<f64>, samples: &[f64], t0: f64, df0: f64) -> 
     let mut best = (-1.0f64, lo, df0);
     let grids: [Vec<f64>; 2] = [(0..17).map(|i| -8.0 + i as f64).collect(),
                                 (0..17).map(|i| -1.0 + 0.125 * i as f64).collect()];
+    let cor = SegCorrelator::new(planner, seg);   // the same segment for all 34 offsets
     for grid in &grids {
         let centre = best.2;
         for &g in grid {
             let df = centre + g;
-            let corr = correlate_valid_abs(planner, seg, &pattern_analytic(df));
+            let corr = cor.abs_valid(&pattern_analytic(df));
             let w: Vec<f64> = corr.iter().zip(&weight).map(|(c, w)| c * w).collect();
             let k = argmax(&w);
             if w[k] > best.0 {

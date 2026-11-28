@@ -19,11 +19,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use imgsound_core::ofdm::{self, OfdmModem};
 use imgsound_core::ofdm_rx::DemodError;
-use imgsound_core::{demap, ldpc, resample};
+use imgsound_core::{demap, doppler, ldpc, resample, sync};
 use rustfft::num_complex::Complex64;
 
 /// Version of THIS interface: native.py refuses a library with another one.
-pub const ABI_VERSION: u32 = 4;
+pub const ABI_VERSION: u32 = 5;
 
 pub const OK: i32 = 0;
 pub const ERR_NULL: i32 = -1;
@@ -288,4 +288,229 @@ pub unsafe extern "C" fn phonon_ofdm_demodulate(
     sc[1] = r.residual_hz;
     sc[2] = r.snr_db.unwrap_or(f64::NAN);
     OK
+}
+
+/// Every preamble in `samples` (sync.find_all_preambles at 48 kHz). Writes up to `cap`
+/// results: start (sample index), score, frequency offset (Hz), header kind (1 = fast /
+/// air, 0 = robust, -1 = blip not clear). Returns how many were FOUND (may be > cap: the
+/// caller then calls again with bigger arrays), or a negative error.
+///
+/// # Safety
+/// `samples` = n doubles; each output array has room for `cap` values.
+#[no_mangle]
+pub unsafe extern "C" fn phonon_find_preambles(samples: *const f64, n: usize, threshold: f64,
+                                               out_start: *mut u64, out_score: *mut f64,
+                                               out_df: *mut f64, out_kind: *mut i8,
+                                               cap: usize) -> i64 {
+    if samples.is_null() || out_start.is_null() || out_score.is_null() || out_df.is_null()
+        || out_kind.is_null() {
+        return ERR_NULL as i64;
+    }
+    let samples = std::slice::from_raw_parts(samples, n);
+    let Ok(found) = catch_unwind(|| sync::find_all_preambles(samples, threshold)) else {
+        return ERR_PANIC as i64;
+    };
+    let m = found.len().min(cap);
+    let (st, sc) = (std::slice::from_raw_parts_mut(out_start, m), std::slice::from_raw_parts_mut(out_score, m));
+    let (df, kd) = (std::slice::from_raw_parts_mut(out_df, m), std::slice::from_raw_parts_mut(out_kind, m));
+    for (i, r) in found.iter().take(m).enumerate() {
+        st[i] = r.start as u64;
+        sc[i] = r.score;
+        df[i] = r.freq_offset_hz;
+        kd[i] = match r.fast_header { Some(true) => 1, Some(false) => 0, None => -1 };
+    }
+    found.len() as i64
+}
+
+/// A streaming dewarper (doppler.Dewarper) owned by the caller through a pointer.
+/// Rust idiom: `Box::into_raw` hands the heap object to C and forgets it; `Box::from_raw`
+/// in phonon_dewarper_free takes it back so Rust frees it. `out` keeps the samples the
+/// last process / flush produced until the caller copies them (phonon_dewarper_take).
+pub struct DewarperHandle {
+    d: doppler::Dewarper,
+    out: Vec<f64>,
+}
+
+/// A new dewarper for a pilot at `hz` (the air pilot's filters). Null on a panic.
+#[no_mangle]
+pub extern "C" fn phonon_dewarper_new(hz: f64) -> *mut DewarperHandle {
+    match catch_unwind(|| doppler::Dewarper::new(hz)) {
+        Ok(d) => Box::into_raw(Box::new(DewarperHandle { d, out: vec![] })),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// # Safety
+/// `h` from phonon_dewarper_new, freed once; null is ignored.
+#[no_mangle]
+pub unsafe extern "C" fn phonon_dewarper_free(h: *mut DewarperHandle) {
+    if !h.is_null() {
+        drop(Box::from_raw(h));
+    }
+}
+
+/// Feed n samples; returns how many output samples are ready (copy them with
+/// phonon_dewarper_take before the next call), or a negative error.
+///
+/// # Safety
+/// `h` a live handle, `x` = n doubles.
+#[no_mangle]
+pub unsafe extern "C" fn phonon_dewarper_process(h: *mut DewarperHandle, x: *const f64, n: usize) -> i64 {
+    if h.is_null() || (x.is_null() && n > 0) {
+        return ERR_NULL as i64;
+    }
+    let h = &mut *h;
+    let x: &[f64] = if n == 0 { &[] } else { std::slice::from_raw_parts(x, n) };
+    match catch_unwind(AssertUnwindSafe(|| h.d.process(x))) {
+        Ok(out) => {
+            h.out = out;
+            h.out.len() as i64
+        }
+        Err(_) => ERR_PANIC as i64,
+    }
+}
+
+/// What the filters still hold (Dewarper.flush); then as phonon_dewarper_process.
+///
+/// # Safety
+/// `h` a live handle.
+#[no_mangle]
+pub unsafe extern "C" fn phonon_dewarper_flush(h: *mut DewarperHandle) -> i64 {
+    if h.is_null() {
+        return ERR_NULL as i64;
+    }
+    let h = &mut *h;
+    match catch_unwind(AssertUnwindSafe(|| h.d.flush())) {
+        Ok(out) => {
+            h.out = out;
+            h.out.len() as i64
+        }
+        Err(_) => ERR_PANIC as i64,
+    }
+}
+
+/// Copy the ready output (its length = the last process / flush result) into `out`.
+///
+/// # Safety
+/// `h` a live handle, `out` room for that many doubles.
+#[no_mangle]
+pub unsafe extern "C" fn phonon_dewarper_take(h: *mut DewarperHandle, out: *mut f64) -> i32 {
+    if h.is_null() || out.is_null() {
+        return ERR_NULL;
+    }
+    let h = &mut *h;
+    std::slice::from_raw_parts_mut(out, h.out.len()).copy_from_slice(&h.out);
+    h.out.clear();
+    OK
+}
+
+/// Pilot state for the display and the receiver: bit 0 = locked (followed right now),
+/// bit 1 = active (the gate has opened at least once). Negative = error.
+///
+/// # Safety
+/// `h` a live handle.
+#[no_mangle]
+pub unsafe extern "C" fn phonon_dewarper_state(h: *const DewarperHandle) -> i32 {
+    if h.is_null() {
+        return ERR_NULL;
+    }
+    let t = &(*h).d.tracker;
+    (t.locked() as i32) | ((t.active as i32) << 1)
+}
+
+/// A pilot tracker alone (doppler.PilotTracker), for ultra.Downconverter, which does its
+/// own reading. `ultra` = 1: the ultra loop (pass 55 / stop 145 Hz), 0: the air loop.
+/// Null on a panic. Freed with phonon_tracker_free.
+#[no_mangle]
+pub extern "C" fn phonon_tracker_new(hz: f64, ultra: i32) -> *mut doppler::PilotTracker {
+    match catch_unwind(|| doppler::PilotTracker::new(hz, ultra != 0)) {
+        Ok(t) => Box::into_raw(Box::new(t)),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// # Safety
+/// `t` from phonon_tracker_new, freed once; null is ignored.
+#[no_mangle]
+pub unsafe extern "C" fn phonon_tracker_free(t: *mut doppler::PilotTracker) {
+    if !t.is_null() {
+        drop(Box::from_raw(t));
+    }
+}
+
+/// Feed n samples; returns the length of the delay track now (copy it with
+/// phonon_tracker_track), or a negative error.
+///
+/// # Safety
+/// `t` a live tracker, `x` = n doubles.
+#[no_mangle]
+pub unsafe extern "C" fn phonon_tracker_process(t: *mut doppler::PilotTracker, x: *const f64, n: usize) -> i64 {
+    if t.is_null() || (x.is_null() && n > 0) {
+        return ERR_NULL as i64;
+    }
+    let t = &mut *t;
+    let x: &[f64] = if n == 0 { &[] } else { std::slice::from_raw_parts(x, n) };
+    match catch_unwind(AssertUnwindSafe(|| t.process(x))) {
+        Ok(()) => t.dt.len() as i64,
+        Err(_) => ERR_PANIC as i64,
+    }
+}
+
+/// Copy the delay track: `out_t` (raw times) and `out_d` (delays), `n` values each,
+/// n = the track's length (the last process / forget result).
+///
+/// # Safety
+/// `t` a live tracker, outputs with room for n doubles.
+#[no_mangle]
+pub unsafe extern "C" fn phonon_tracker_track(t: *const doppler::PilotTracker, out_t: *mut f64,
+                                              out_d: *mut f64, n: usize) -> i32 {
+    if t.is_null() || out_t.is_null() || out_d.is_null() {
+        return ERR_NULL;
+    }
+    let t = &*t;
+    if n != t.dt.len() {
+        return ERR_ARG;
+    }
+    std::slice::from_raw_parts_mut(out_t, n).copy_from_slice(&t.dt);
+    std::slice::from_raw_parts_mut(out_d, n).copy_from_slice(&t.dd);
+    OK
+}
+
+/// PilotTracker.forget_before; returns the track's new length.
+///
+/// # Safety
+/// `t` a live tracker.
+#[no_mangle]
+pub unsafe extern "C" fn phonon_tracker_forget_before(t: *mut doppler::PilotTracker, before: f64) -> i64 {
+    if t.is_null() {
+        return ERR_NULL as i64;
+    }
+    let t = &mut *t;
+    t.forget_before(before);
+    t.dt.len() as i64
+}
+
+/// Bit 0 = locked, bit 1 = active (as phonon_dewarper_state); negative = error.
+///
+/// # Safety
+/// `t` a live tracker.
+#[no_mangle]
+pub unsafe extern "C" fn phonon_tracker_state(t: *const doppler::PilotTracker) -> i32 {
+    if t.is_null() {
+        return ERR_NULL;
+    }
+    let t = &*t;
+    (t.locked() as i32) | ((t.active as i32) << 1)
+}
+
+/// PilotTracker.latency (input samples).
+///
+/// # Safety
+/// `t` a live tracker.
+#[no_mangle]
+pub unsafe extern "C" fn phonon_tracker_latency(t: *const doppler::PilotTracker) -> i64 {
+    if t.is_null() {
+        return ERR_NULL as i64;
+    }
+    (*t).latency() as i64
 }

@@ -80,3 +80,83 @@ def test_nearest_level_native_equals_numpy():
     assert np.array_equal(native.nearest_level(v, levels), ref)
     lv2 = np.array([1.0, -1.0])                                      # a descending table
     assert np.array_equal(native.nearest_level(v, lv2), np.argmin(np.abs(v[:, None] - lv2), axis=1))
+
+
+def _air_recording(ppm=35.0, snr=20.0, n=2):
+    """n air-16qam transmissions with gaps, a clock error and noise."""
+    from imgsound import channel, pipeline
+    rng = np.random.default_rng(3)
+    parts = [np.zeros(30000)]
+    for i in range(n):
+        data = rng.integers(0, 256, 3000 + 1000 * i, dtype=np.uint8).tobytes()
+        parts += [pipeline.transmit(data, params=pipeline.ProtocolParams(modem="air-16qam")),
+                  np.zeros(40000)]
+    x = channel.clock_offset(np.concatenate(parts), ppm)
+    return channel.add_noise(x, snr, 48000, rng)
+
+
+def test_find_preambles_native_equals_python():
+    """sync.find_all_preambles (native) vs the Python reference: same starts, header
+    kinds, scores and offsets (to float rounding), on two transmissions and on noise."""
+    from imgsound import sync
+    for x in (_air_recording(), _air_recording(snr=0.0),
+              np.random.default_rng(1).standard_normal(200000)):
+        ref = sync.find_all_preambles_python(x, 48000)
+        ours = sync.find_all_preambles(x, 48000)
+        assert [(r.start, r.fast_header) for r in ours] == [(r.start, r.fast_header) for r in ref]
+        for a, b in zip(ours, ref):
+            assert abs(a.score - b.score) < 1e-9 and abs(a.freq_offset_hz - b.freq_offset_hz) < 1e-9
+    assert len(sync.find_all_preambles(_air_recording(), 48000)) == 4   # 2 x preamble + postamble
+
+
+def test_dewarper_native_close_to_python():
+    """The streaming dewarper (native) vs doppler.Dewarper, fed in uneven pieces: the
+    same output lengths per call, values within 1e-9, the same pilot state."""
+    from imgsound import doppler
+    x = _air_recording(n=1)
+    ref, ours = doppler.Dewarper(), doppler.make_dewarper()
+    assert isinstance(ours, native.Dewarper)
+    assert not ours.tracker.locked and not ours.tracker.active
+    rng = np.random.default_rng(5)
+    i = 0
+    while i < len(x):
+        step = int(rng.integers(1, 9000))
+        a, b = ref.process(x[i:i + step]), ours.process(x[i:i + step])
+        assert len(a) == len(b) and (not len(a) or np.max(np.abs(a - b)) < 1e-9)
+        assert (ref.tracker.locked, ref.tracker.active) == (ours.tracker.locked, ours.tracker.active)
+        i += step
+    a, b = ref.flush(), ours.flush()
+    assert len(a) == len(b) and np.max(np.abs(a - b)) < 1e-9
+    assert ours.tracker.active
+    assert np.max(np.abs(doppler.dewarp(x) - doppler.dewarp_python(x))) < 1e-9
+
+
+def test_ultra_downconverter_native_tracker(monkeypatch):
+    """ultra.Downconverter with the native pilot tracker vs the Python one, on an
+    ultra transmission with a clock error, fed in uneven pieces: the same output lengths
+    and samples within 1e-9, the same pilot state."""
+    from imgsound import channel, pipeline, ultra
+    rng = np.random.default_rng(11)
+    tx = pipeline.transmit(rng.integers(0, 256, 2000, dtype=np.uint8).tobytes(),
+                           params=pipeline.ProtocolParams(modem="ultra-qpsk"))
+    x = channel.add_noise(channel.clock_offset(np.concatenate([np.zeros(20000), tx, np.zeros(20000)]), 40),
+                          25, 48000, rng)
+    ours = ultra.Downconverter()
+    assert isinstance(ours.tracker, native.PilotTracker)
+    monkeypatch.setenv("IMGSOUND_NATIVE", "0")
+    native.reset()
+    try:
+        ref = ultra.Downconverter()
+    finally:
+        monkeypatch.delenv("IMGSOUND_NATIVE")
+        native.reset()
+    assert ours.tracker.latency == ref.tracker.latency
+    i = 0
+    while i < len(x):
+        step = int(rng.integers(1, 9000))
+        a, b = ref.process(x[i:i + step]), ours.process(x[i:i + step])
+        assert len(a) == len(b) and (not len(a) or np.max(np.abs(a - b)) < 1e-9)
+        assert (ref.tracker.locked, ref.tracker.active) == (ours.tracker.locked, ours.tracker.active)
+        i += step
+    a, b = ref.flush(), ours.flush()
+    assert len(a) == len(b) and np.max(np.abs(a - b)) < 1e-9 and ours.tracker.active

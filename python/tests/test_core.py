@@ -216,7 +216,7 @@ def test_preamble_search(modem):
     tx = pipeline.transmit(_bytes(3000), params=pipeline.ProtocolParams(modem=modem))
     for snr in (30, 5, 0):
         x = channel.add_noise(np.concatenate([np.zeros(9000), tx, np.zeros(9000)]), snr, 48000, RNG)
-        ref = sync.find_all_preambles(x, 48000)
+        ref = sync.find_all_preambles_python(x, 48000)
         ours = core.find_all_preambles(x.tolist(), sync.DETECT_THRESHOLD)
         assert [(r.start, r.fast_header) for r in ref] == [(s[0], s[3]) for s in ours]
         assert np.allclose([r.freq_offset_hz for r in ref], [s[2] for s in ours], atol=1e-9)
@@ -254,7 +254,7 @@ def test_dewarper():
     tx = pipeline.transmit(_bytes(8000), params=pipeline.ProtocolParams(modem="air-16qam"))
     x = channel.add_noise(channel.clock_offset(np.concatenate([np.zeros(20000), tx, np.zeros(20000)]), 35),
                           25, 48000, RNG)
-    ref = doppler.dewarp(x)
+    ref = doppler.dewarp_python(x)
     whole, _ = core.dewarp(x.tolist(), doppler.AIR_PILOT_HZ, 0)
     pieces, active = core.dewarp(x.tolist(), doppler.AIR_PILOT_HZ, 4800)
     d = doppler.Dewarper()
