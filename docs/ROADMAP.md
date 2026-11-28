@@ -251,9 +251,13 @@ before the protocol settles (the Python GUI is handier while it changes).
     - **Callsign on the picture** (the author; useful to radio amateurs, as on SSTV
       pictures): the callsign (from Keys) drawn into a corner of the sent picture before
       encoding: corner, size, colour with an outline so it reads on any background. It can
-      be DRAGGED to any place on the picture, but that edit step comes up only the first time
-      (to set it up); after that the saved place is used without asking, and it is changed
-      again from Settings ("Callsign position: edit"). A
+      be DRAGGED to any place on the picture and SCALED (pinch / a size slider), but that edit
+      step comes up only the first time (to set it up); after that the saved style is used
+      without asking, and it is changed again from Settings ("Callsign: edit"). Style: text
+      colour, an optional outline of any colour and width, an optional shadow (colour, offset,
+      blur), a few bundled fonts (open-licence ones, e.g. a monospace, a bold sans, a stencil
+      look; their licences go into the open-source list). No custom fonts for now (the author:
+      whoever wants a fancy card makes it in an image editor); maybe later. A
       Settings option, OFF by default; a hint offers it the first few times a picture is
       sent with a callsign set ("Add N0CALL to the picture?"), then stays quiet. Separate
       from the digital signature (that one proves the sender; this one is what people see).
