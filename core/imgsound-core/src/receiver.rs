@@ -5,7 +5,9 @@
 //! transmission whose first header is analog gives ReceiveError::NotYet.
 //! See the reference's docstrings for why each rule is as it is.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use crate::header::{self, Header, Kind, Layout, Newer};
 use crate::ldpc;
@@ -123,7 +125,7 @@ pub struct Sync {
 }
 
 /// pipeline.newer_version.
-fn newer_version(h: Option<&Header>, newer: &[Newer]) -> Option<String> {
+pub fn newer_version(h: Option<&Header>, newer: &[Newer]) -> Option<String> {
     if h.is_some() || newer.is_empty() {
         return None;
     }
@@ -365,21 +367,22 @@ fn receive_band_inner(samples: &[f64], use_erasures: bool, listening: bool, mut 
     let mut part_list: Vec<Vec<usize>> = parts.into_iter().map(|(_, v)| v).collect();
     part_list.sort_by_key(|idx| syncs[idx[0]].start); // stable, as Python's sorted
 
-    let (mut st, note) = match memory.as_deref_mut() {
-        Some(m) => m.take(image_id, listening),
-        None => (RxState { listening, ..Default::default() }, None),
+    let (st_rc, note) = match memory.as_deref_mut() {
+        Some(m) => m.state(image_id, listening),
+        None => (Rc::new(RefCell::new(RxState { listening, ..Default::default() })), None),
     };
     if let Some(note) = note {
         if listening {
             events.push(Event::Memory { image_id, note });
         }
     }
+    let mut st = st_rc.borrow_mut();
+    st.listening = listening;
     let mut part_params: Vec<PartParams> = Vec::new();
     let mut failure = None;
     for p_i in 0..part_list.len() {
         let t_from = if p_i > 0 { (syncs[*part_list[p_i - 1].last().unwrap()].start + 1) as f64 } else { f64::NEG_INFINITY };
         let t_to = if p_i + 1 < part_list.len() { syncs[part_list[p_i + 1][0]].start as f64 } else { samples.len() as f64 };
-        st.current_part = p_i;
         match receive_part(samples, &syncs, &headers, &part_list[p_i], t_from, t_to, use_erasures, &layout, &mut st) {
             Ok(pp) => part_params.push(pp),
             Err(e) => {
@@ -398,16 +401,13 @@ fn receive_band_inner(samples: &[f64], use_erasures: bool, listening: bool, mut 
     } else if st.objects.is_empty() {
         Err(ReceiveError::NoPacket { codewords: st.total, preambles: syncs.len(), headers: headers_ok })
     } else {
-        let main = st.main_part.and_then(|i| part_params.get(i)).unwrap_or(&part_params[0]).clone();
+        let main = st.main_params.clone().unwrap_or_else(|| part_params[0].clone());
         Ok(make_result(&mut st, &layout, image_id, syncs.len(), headers_ok, &syncs[good[0]], &main))
     };
     if let Some(m) = memory {
-        let complete = st.all_complete(n_objects(&layout));
-        if result.is_ok() && complete {
+        // (the state stays in the memory: it was put there by state())
+        if result.is_ok() && st.all_complete(n_objects(&layout)) {
             m.forget(image_id);
-        } else {
-            st.events.clear();
-            m.put(image_id, st);
         }
     }
     result
@@ -422,7 +422,9 @@ fn receive_part(samples: &[f64], syncs: &[Sync], headers: &[(Option<Header>, f64
     let anchor_h = headers[anchor_i].0.as_ref().unwrap();
     let pp = PartParams::from_header(anchor_h, use_erasures)
         .ok_or_else(|| ReceiveError::NotYet(format!("FEC {}", anchor_h.fec)))?;
-    let modem = RxModem::by_name(&anchor_h.modem).ok_or_else(|| ReceiveError::NotYet(format!("modem {}", anchor_h.modem)))?;
+    let modem = Rc::new(RxModem::by_name(&anchor_h.modem)
+        .ok_or_else(|| ReceiveError::NotYet(format!("modem {}", anchor_h.modem)))?);
+    st.current_params = Some(pp.clone());
     let bps = pp.blocks_per_segment(&modem);
     let block_samples = pp.block_samples(&modem);
     let sync_len = sync_samples(header_kind(&anchor_h.modem));
@@ -485,7 +487,7 @@ fn receive_part(samples: &[f64], syncs: &[Sync], headers: &[(Option<Header>, f64
             continue;
         }
         let start = seg_start + sync_len + round_i(h_timing.clamp(-MAX_TIMING_STEP, MAX_TIMING_STEP));
-        let mut dec = SegmentDecoder::new(&modem, pp.block, anchor_h.image_id, start, n_blocks, first_block, df,
+        let mut dec = SegmentDecoder::new(modem.clone(), pp.block, anchor_h.image_id, start, n_blocks, first_block, df,
                                           clock_ratio, clock_guess);
         dec.step(samples, st);
         dec.finish(samples, st);
@@ -497,7 +499,7 @@ fn receive_part(samples: &[f64], syncs: &[Sync], headers: &[(Option<Header>, f64
 }
 
 /// pipeline._make_result.
-fn make_result(st: &mut RxState, layout: &Layout, image_id: u16, n_syncs: usize, headers_ok: usize, anchor: &Sync,
+pub fn make_result(st: &mut RxState, layout: &Layout, image_id: u16, n_syncs: usize, headers_ok: usize, anchor: &Sync,
                main: &PartParams) -> ReceiveResult {
     for o in st.objects.values_mut() {
         if !o.complete() {

@@ -4,7 +4,9 @@
 //! CORE.md 11, stage 3a. The same steps and the same order as the reference, so the
 //! events and the counters come out equal (python/tests/test_core.py).
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use rustfft::num_complex::Complex64;
 
@@ -216,10 +218,10 @@ pub struct RxState {
     pub failed: usize,
     pub corrected: i64,
     pub max_drift: f64,
-    /// the part (index in receive_band's part list) being decoded now, and the one that
-    /// carries the main picture (the highest object; Python: main_params)
-    pub current_part: usize,
-    pub main_part: Option<usize>,
+    /// the parameters of the part being decoded now (set by the caller), and of the part
+    /// that carries the main picture (the highest object; Python: main_params)
+    pub current_params: Option<crate::receiver::PartParams>,
+    pub main_params: Option<crate::receiver::PartParams>,
     /// false = nobody listens: no events (pipeline: emit is _no_events)
     pub listening: bool,
     pub events: Vec<Event>,
@@ -256,7 +258,7 @@ impl RxState {
         let o = self.objects.get_mut(&obj).unwrap();
         o.decoder.add(pkt.esi, &pkt.data);
         if Some(&obj) == self.objects.keys().next_back() {
-            self.main_part = Some(self.current_part);
+            self.main_params = self.current_params.clone();
         }
         if !self.listening {
             return true;
@@ -285,49 +287,55 @@ impl RxState {
     }
 }
 
+/// A receiver state that several owners hold at once: Python's RxMemory hands out the
+/// SAME state object it keeps (the streaming receiver's live session and a batch pass
+/// over the same picture then work on one object). Rust idiom: `Rc` = shared ownership
+/// (freed when the last owner drops it), `RefCell` = borrowing checked at run time,
+/// so each user takes `.borrow_mut()` while it works on the state.
+pub type SharedState = Rc<RefCell<RxState>>;
+
 /// Packets of pictures not received completely, kept by image_id (pipeline.RxMemory).
 #[derive(Default)]
 pub struct RxMemory {
     /// in insertion order, newest last
-    states: Vec<(u16, RxState)>,
+    states: Vec<(u16, SharedState)>,
 }
 
 impl RxMemory {
-    /// The state to receive into: the remembered one with fresh counters, or a new one.
-    /// Returns it with (packets known before, (object, esi) pairs known, K per object)
-    /// for the "memory" event when packets were known.
-    pub fn take(&mut self, image_id: u16, listening: bool) -> (RxState, Option<MemoryNote>) {
+    /// The state to receive into (RxMemory.state): the remembered one with fresh
+    /// counters (statistics are per transmission), or a new one; kept as the newest
+    /// (the oldest beyond 8 dropped). Also returns the "memory" event's contents when
+    /// packets were known.
+    pub fn state(&mut self, image_id: u16, listening: bool) -> (SharedState, Option<MemoryNote>) {
         let mut note = None;
         let st = match self.states.iter().position(|(id, _)| *id == image_id) {
-            None => RxState::default(),
+            None => Rc::new(RefCell::new(RxState::default())),
             Some(i) => {
-                let old = self.states.remove(i).1;
-                let mut st = RxState { objects: old.objects, ..Default::default() };
-                st.n_before = st.packets();
-                if st.n_before > 0 {
-                    note = Some(MemoryNote {
-                        packets: st.n_before,
-                        known: st.objects.iter()
-                            .flat_map(|(&o, ob)| ob.decoder.symbols().keys().map(move |&e| (o, e)))
-                            .collect(),
-                        k: st.objects.iter().map(|(&o, ob)| (o, ob.k())).collect(),
-                    });
+                let st = self.states.remove(i).1;
+                {
+                    let mut s = st.borrow_mut();
+                    let objects = std::mem::take(&mut s.objects);
+                    *s = RxState { objects, ..Default::default() }; // counters reset in place
+                    s.n_before = s.packets();
+                    if s.n_before > 0 {
+                        note = Some(MemoryNote {
+                            packets: s.n_before,
+                            known: s.objects.iter()
+                                .flat_map(|(&o, ob)| ob.decoder.symbols().keys().map(move |&e| (o, e)))
+                                .collect(),
+                            k: s.objects.iter().map(|(&o, ob)| (o, ob.k())).collect(),
+                        });
+                    }
                 }
                 st
             }
         };
-        let mut st = st;
-        st.listening = listening;
-        (st, note)
-    }
-
-    /// Keep a state (after a transmission) as the newest; drops the oldest beyond 8.
-    pub fn put(&mut self, image_id: u16, st: RxState) {
-        self.states.retain(|(id, _)| *id != image_id);
-        self.states.push((image_id, st));
+        st.borrow_mut().listening = listening;
+        self.states.push((image_id, st.clone()));
         while self.states.len() > MAX_IMAGES {
             self.states.remove(0);
         }
+        (st, note)
     }
 
     pub fn forget(&mut self, image_id: u16) {
@@ -335,7 +343,7 @@ impl RxMemory {
     }
 
     pub fn packets(&self, image_id: u16) -> usize {
-        self.states.iter().find(|(id, _)| *id == image_id).map_or(0, |(_, s)| s.packets())
+        self.states.iter().find(|(id, _)| *id == image_id).map_or(0, |(_, s)| s.borrow().packets())
     }
 }
 

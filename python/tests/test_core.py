@@ -460,6 +460,12 @@ def _compare_receive(x, memory=None, core_memory=None):
     if ref is None:
         assert got is None
         return None
+    _same_result(got, ref)
+    return ref
+
+
+def _same_result(got, ref):
+    """A core result dict == a pipeline.ReceiveResult, field by field."""
     l = ref.layout
     want = dict(objects=ref.objects, layout=(l.mode, l.width, l.height, l.cols, l.rows),
                 codec=ref.codec, image_id=ref.image_id, payload_len=ref.payload_len, modem=ref.modem,
@@ -473,7 +479,6 @@ def _compare_receive(x, memory=None, core_memory=None):
         assert got[k] == v, k
     for k in ("preamble_start_s", "preamble_score", "freq_offset_hz"):
         assert abs(got[k] - getattr(ref, k)) < 1e-9, k
-    return ref
 
 
 def _noisy(tx, snr, rng, ppm=30.0, lead=24000):
@@ -557,3 +562,98 @@ def test_receive_memory():
     tx2 = pipeline.transmit_objects([data], pipeline.Layout(), params=p, more=1)
     r = _compare_receive(_noisy(tx2, 20, rng), mem, cmem)
     assert r is not None and r.earlier_packets > 0
+
+
+def _compare_stream(x, chunk=4800):
+    """stream.StreamReceiver vs core.StreamReceiver fed the same pieces: the same events
+    in the same order, each "done" with the same result (or None, the same reason) and
+    the same source (live / batch). Returns the reference's "done" results."""
+    from imgsound import stream
+    ev = []
+
+    def emit(kind, **d):
+        if kind == "done":
+            ev.append(("done", d["result"], d["reason"]))
+        else:
+            ev.append(_py_event(kind, d))
+
+    ref = stream.StreamReceiver(events=emit)
+    ours = core.StreamReceiver()
+    got = []
+    x = np.asarray(x, float)
+    for i in range(0, len(x), chunk):
+        ref.feed(x[i:i + chunk])
+        ours.feed(x[i:i + chunk].tolist())
+        got += ours.take_events()
+    ref.flush()
+    ours.flush()
+    got += ours.take_events()
+    # stage 3e: an analog picture ends the core's comparison (its "done" says so)
+    cut = next((i for i, e in enumerate(got) if e[0] == "done"
+                and e[2] == "analog picture: not in the native core yet"), None)
+    if cut is not None:
+        got, ev = got[:cut], ev[:cut]
+    assert [e[0] for e in got] == [e[0] for e in ev]
+    dones = [e for e in got if e[0] == "done"]
+    _same_events([e for e in got if e[0] != "done"], [e for e in ev if e[0] != "done"])
+    ref_dones = [e for e in ev if e[0] == "done"]
+    for (_, r, reason, batch), (_, rr, rreason), src in zip(dones, ref_dones, ref.sources[:len(dones)]):
+        assert reason == rreason and batch == (src == "batch")
+        assert (r is None) == (rr is None)
+        if r is not None:
+            _same_result(r, rr)
+    return [e[1] for e in ref_dones]
+
+
+def test_stream_simple_long_and_hybrid():
+    """A picture; a long transmission whose third preamble is lost (the segment is
+    decoded at the predicted place); a hybrid picture (the part changes)."""
+    from imgsound import pipeline, sync
+    from imgsound.image_codec import LAYOUT_PREVIEW, Layout
+    rng = np.random.default_rng(11)
+    data = bytes(rng.integers(0, 256, 5000, dtype=np.uint8))
+    r = _compare_stream(_noisy(pipeline.transmit(data, params=pipeline.ProtocolParams(modem="air-16qam")), 24, rng))
+    assert r and r[-1] is not None and r[-1].ok
+    tx = pipeline.transmit(bytes(rng.integers(0, 256, 30000, dtype=np.uint8)),
+                           params=pipeline.ProtocolParams(modem="narrow-qpsk"))
+    starts = [s.start for s in sync.find_all_preambles_python(tx, 48000)]
+    tx[starts[2] - 2000: starts[2] + 30000] = 0
+    r = _compare_stream(_noisy(tx, 12, rng), chunk=9600)
+    assert r and r[-1] is not None
+    objs = [bytes(rng.integers(0, 256, n, dtype=np.uint8)) for n in (300, 2500, 2400, 2600, 2500)]
+    tx = pipeline.transmit_objects(objs, Layout(LAYOUT_PREVIEW, 640, 480, 2, 2),
+                                   params=pipeline.ProtocolParams(modem="air-16qam"))
+    r = _compare_stream(_noisy(tx, 24, rng))
+    assert r and r[-1] is not None
+
+
+def test_stream_back_to_back_and_cut_off():
+    """Two pictures one after the other; a transmission cut off half-way and a "send
+    more" round right after it (the cut-off rule, memory across transmissions)."""
+    from imgsound import pipeline
+    rng = np.random.default_rng(12)
+    p = pipeline.ProtocolParams(modem="air-16qam")
+    a, b = (bytes(rng.integers(0, 256, 4000, dtype=np.uint8)) for _ in range(2))
+    tx = np.concatenate([pipeline.transmit(a, params=p), np.zeros(9600), pipeline.transmit(b, params=p)])
+    r = _compare_stream(_noisy(tx, 20, rng))
+    assert len(r) == 2
+    data = bytes(rng.integers(0, 256, 9000, dtype=np.uint8))
+    first = pipeline.transmit(data, params=p)
+    more = pipeline.transmit_objects([data], pipeline.Layout(), params=p, more=1)
+    tx = np.concatenate([first[: len(first) * 2 // 3], more])
+    r = _compare_stream(_noisy(tx, 20, rng))
+    assert r and r[-1] is not None
+
+
+def test_stream_ultra_and_late_join():
+    """An ultra transmission (the second band), and a transmission heard only from the
+    middle on with its postamble (the late join's batch pass)."""
+    from imgsound import pipeline
+    rng = np.random.default_rng(13)
+    data = bytes(rng.integers(0, 256, 1500, dtype=np.uint8))
+    tx = pipeline.transmit(data, params=pipeline.ProtocolParams(modem="ultra-qpsk"))
+    r = _compare_stream(_noisy(tx, 14, rng))
+    assert r and r[-1] is not None
+    tx = pipeline.transmit(bytes(rng.integers(0, 256, 6000, dtype=np.uint8)),
+                           params=pipeline.ProtocolParams(modem="air-16qam", postamble=True))
+    _compare_stream(_noisy(tx[len(tx) // 3:], 20, rng))

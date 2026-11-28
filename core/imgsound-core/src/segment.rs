@@ -5,6 +5,8 @@
 //! as a prior, the late-echo canceller). CORE.md 11, stage 3b. The order of the tries
 //! and every threshold are the reference's: see its docstrings for the reasons.
 
+use std::rc::Rc;
+
 use rustfft::num_complex::Complex64;
 
 use crate::echo::{self, EchoBlock};
@@ -97,8 +99,9 @@ fn slope(pts: &[(usize, f64)]) -> f64 {
     sxy / sxx
 }
 
-pub struct SegmentDecoder<'m> {
-    pub modem: &'m RxModem,
+pub struct SegmentDecoder {
+    /// shared: a streaming receiver keeps the decoder between pieces of audio
+    pub modem: Rc<RxModem>,
     pub p: BlockParams,
     pub image_id: u16,
     pub start: i64,
@@ -117,9 +120,9 @@ pub struct SegmentDecoder<'m> {
     block_samples: usize,
 }
 
-impl<'m> SegmentDecoder<'m> {
+impl SegmentDecoder {
     #[allow(clippy::too_many_arguments)]
-    pub fn new(modem: &'m RxModem, p: BlockParams, image_id: u16, start: i64, n_blocks: usize,
+    pub fn new(modem: Rc<RxModem>, p: BlockParams, image_id: u16, start: i64, n_blocks: usize,
                first_block: i64, df: f64, clock_ratio: Option<f64>, clock_guess: Option<f64>) -> Self {
         let block_samples = modem.samples_for_bytes(p.block_bytes());
         SegmentDecoder {
@@ -279,7 +282,7 @@ impl<'m> SegmentDecoder<'m> {
     /// The second pass, then a "codeword_failed" event for every codeword still lost.
     pub fn finish(&mut self, samples: &[f64], st: &mut RxState) {
         st.max_drift = st.max_drift.max(self.drift.abs());
-        second_pass(samples, &mut self.done, self.first_block, self.df, self.modem, &self.p,
+        second_pass(samples, &mut self.done, self.first_block, self.df, &self.modem, &self.p,
                     self.image_id, st, self.post_guess, self.block_samples);
         if st.listening {
             for x in &self.done {

@@ -341,6 +341,18 @@ cm recording in 30 s windows, phone recordings). PC speed: 10-30 % faster than t
 Python receiver with its native parts (the heavy parts were native already); the point
 is a receiver without Python for Android.
 
+3d done 2026-11-28: `stream.rs` (StreamReceiver with the two bands, the reference's state
+machine: idle search, header wait, segments while the audio arrives, next segment /
+part / picture, inferred segment after a lost preamble, cut-off rule, postamble end and
+late join, the final batch pass with the news filter). Receiver states are shared
+(`rx::SharedState` = Rc<RefCell<RxState>>) because the reference's RxMemory hands out the
+SAME object the live session holds: the batch pass resets its counters in place, and the
+live result depends on that. The main part is kept by its parameters (Python's
+main_params), not by an index. test_core.py: core.StreamReceiver == stream.StreamReceiver
+fed the same pieces (every event in order, each "done" with its result and source) on
+seven simulated cases and on 3.5 min of the live 50 cm recording (identical up to its
+analog picture, stage 3e).
+
 **Stage 3 and on:** porting order 3-9 (section 8): modems TX, modems RX, sync + header,
 batch and streaming receiver, doppler + ultra, analog; then Android without Chaquopy for
 the protocol. The pytest backend switch (section 9) runs the whole suite against the

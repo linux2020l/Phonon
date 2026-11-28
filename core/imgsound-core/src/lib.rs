@@ -32,6 +32,7 @@ pub mod rs;
 pub mod rx;
 pub mod segment;
 pub mod signals;
+pub mod stream;
 pub mod sync;
 pub mod tables;
 pub mod ultra;
