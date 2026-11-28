@@ -221,3 +221,25 @@ def test_preamble_search(modem):
         assert [(r.start, r.fast_header) for r in ref] == [(s[0], s[3]) for s in ours]
         assert np.allclose([r.freq_offset_hz for r in ref], [s[2] for s in ours], atol=1e-9)
         assert np.allclose([r.score for r in ref], [s[1] for s in ours], atol=1e-9)
+
+
+@pytest.mark.parametrize("kind", ["robust", "fast", "air"])
+def test_header_receiver(kind):
+    """header.demodulate in Rust: from clean to beyond the limit, the same header (or
+    none) as the reference."""
+    from imgsound import channel, header
+    from imgsound.image_codec import Layout
+    fast = {"robust": False, "fast": True, "air": header.AIR}[kind]
+    h = header.Header("narrow-qpsk@1000-2000" if kind != "air" else "air-256qam", "ldpc23", 0, 24,
+                      5, 10, 0xABCD, Layout(1, 1920, 1080, 1, 1), 20)
+    found = 0
+    for snr in (30, 10, 4, 0, -4, -8):
+        x = channel.add_noise(np.concatenate([np.zeros(700), header.modulate(h, fast), np.zeros(4000)]),
+                              snr, 48000, RNG)
+        ref, t = header.demodulate(x, 700, 0.0, fast)
+        ours, t2 = core.header_demodulate(x.tolist(), 700, 0.0, kind)
+        assert (ours is None) == (ref is None), snr
+        if ref is not None:
+            found += 1
+            assert ours == header.encode(ref) and abs(t - t2) < 1e-6
+    assert found >= 2

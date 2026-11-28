@@ -299,3 +299,82 @@ mod tests {
         assert_eq!((n, copies), (1173, 29));
     }
 }
+
+// --- receiver -------------------------------------------------------------------------
+
+/// What demodulating the 40 coded bytes of one kind gives (Python demodulate_coded).
+#[derive(Debug, Clone)]
+pub struct Coded {
+    pub data: Vec<u8>,
+    pub quality: Vec<f64>,
+    pub timing_offset: f64,
+    pub llr: Vec<f64>,
+}
+
+/// The 40 coded bytes at `start`; None past the end of the audio. Air kind: the copies'
+/// soft bits added, quality = each byte's weakest |sum| over the median (clipped to 0..1).
+pub fn demodulate_coded(samples: &[f64], start: usize, freq_offset_hz: f64, kind: Kind) -> Option<Coded> {
+    match kind {
+        Kind::Robust => {
+            let (data, quality, t, llr) = crate::signals::fsk_demodulate_block(
+                samples, start, CODED_SIZE, &FskParams::header(), freq_offset_hz)?;
+            Some(Coded { data, quality, timing_offset: t, llr })
+        }
+        Kind::Fast => {
+            let m = OfdmModem::by_name("narrow-bpsk").unwrap();
+            let d = m.demodulate_block(samples, start, CODED_SIZE, freq_offset_hz, None, None).ok()?;
+            Some(Coded { data: d.data, quality: d.quality, timing_offset: d.timing_offset, llr: d.llr })
+        }
+        Kind::Air => {
+            let (m, n_bytes, copies) = air();
+            let d = m.demodulate_block(samples, start, n_bytes, freq_offset_hz, None, None).ok()?;
+            let nb = CODED_SIZE * 8;
+            let mut llr = vec![0.0f64; nb];
+            for c in 0..copies {
+                for (i, l) in llr.iter_mut().enumerate() {
+                    *l += d.llr[c * nb + i];
+                }
+            }
+            let mut data = vec![0u8; CODED_SIZE];
+            for (i, &l) in llr.iter().enumerate() {
+                if l < 0.0 {
+                    data[i / 8] |= 0x80 >> (i % 8);
+                }
+            }
+            let weakest: Vec<f64> = llr.chunks(8).map(|c| c.iter().map(|v| v.abs()).fold(f64::INFINITY, f64::min)).collect();
+            let med = crate::ofdm_rx::median(&weakest).max(1e-12);
+            let quality = weakest.iter().map(|w| (w / med).clamp(0.0, 1.0)).collect();
+            Some(Coded { data, quality, timing_offset: d.timing_offset, llr })
+        }
+    }
+}
+
+/// The header that should start at `start`: (header or None, timing offset).
+pub fn demodulate(samples: &[f64], start: usize, freq_offset_hz: f64, kind: Kind,
+                  newer: &mut Vec<Newer>) -> (Option<Header>, f64) {
+    match demodulate_coded(samples, start, freq_offset_hz, kind) {
+        None => (None, 0.0),
+        Some(c) => (decode(&c.data, Some(&c.quality), newer), c.timing_offset),
+    }
+}
+
+#[cfg(test)]
+mod rx_tests {
+    use super::*;
+
+    #[test]
+    fn every_kind_round_trip() {
+        let h = Header { modem: "air-1024qam".into(), fec: "ldpc23".into(), rs_parity: 0, depth: 24,
+                         n_blocks: 3, first_block: 0, image_id: 77,
+                         layout: Layout { mode: 1, width: 1920, height: 1080, cols: 1, rows: 1 },
+                         total_blocks: 3, postamble: false, round: 0 };
+        for kind in [Kind::Robust, Kind::Fast, Kind::Air] {
+            let mut x = vec![0.0; 500];
+            x.extend(modulate(&h, kind).unwrap());
+            x.extend(vec![0.0; 2000]);
+            let (got, _) = demodulate(&x, 500, 0.0, kind, &mut vec![]);
+            assert_eq!(got.as_ref(), Some(&h), "{kind:?}");
+            assert_eq!(n_samples(kind), modulate(&h, kind).unwrap().len());
+        }
+    }
+}

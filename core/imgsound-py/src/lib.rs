@@ -195,6 +195,25 @@ fn find_all_preambles(py: Python<'_>, samples: Vec<f64>, threshold: f64)
         .into_iter().map(|r| (r.start, r.score, r.freq_offset_hz, r.fast_header)).collect()
 }
 
+fn kind_of(kind: &str) -> PyResult<ic::header::Kind> {
+    Ok(match kind {
+        "robust" => ic::header::Kind::Robust,
+        "fast" => ic::header::Kind::Fast,
+        "air" => ic::header::Kind::Air,
+        _ => return Err(PyValueError::new_err(format!("header kind {kind:?}"))),
+    })
+}
+
+/// The decoded header re-encoded (40 bytes, to compare with header.encode) or None,
+/// and the timing offset: header.demodulate in Rust.
+#[pyfunction]
+fn header_demodulate<'py>(py: Python<'py>, samples: Vec<f64>, start: usize, freq_offset_hz: f64,
+                          kind: &str) -> PyResult<(Option<Bound<'py, PyBytes>>, f64)> {
+    let k = kind_of(kind)?;
+    let (h, t) = ic::header::demodulate(&samples, start, freq_offset_hz, k, &mut vec![]);
+    Ok((h.map(|h| PyBytes::new(py, &ic::header::encode(&h).unwrap())), t))
+}
+
 #[pymodule]
 fn imgsound_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fmix32, m)?)?;
@@ -218,5 +237,6 @@ fn imgsound_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fsk_demodulate_block, m)?)?;
     m.add_function(wrap_pyfunction!(preamble, m)?)?;
     m.add_function(wrap_pyfunction!(find_all_preambles, m)?)?;
+    m.add_function(wrap_pyfunction!(header_demodulate, m)?)?;
     Ok(())
 }
