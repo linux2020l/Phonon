@@ -185,6 +185,20 @@ before the protocol settles (the Python GUI is handier while it changes).
     decisions. Gain at most the echo's energy share (~+0.3 dB at -12 dB, more in hard,
     reverberant rooms). First measure on the live recordings (live_regress), no new audio.
 
+21. **Decided with the author 2026-11-28 night (new UI, before the release):**
+    - **Saved receptions named for browsing**: date and time first (sorts by time), then what
+      it is, e.g. `2026-11-28_23-14-05_720p_air-16qam_complete.png`, a file:
+      `2026-11-28_23-14-05_report.pdf` (its own name kept), partial ones marked `_partial`
+      with the packets (`_68of134`). Callsign of a signed one in the name.
+    - **Auto-save** (on by default in Settings): leave a device listening and come back later:
+      every picture / file / message heard is saved as it completes (an unfinished one also
+      when its transmission ends), plus a log (time, modem, SNR, size, complete or not) and
+      a "received while away" list on the Receive screen. Listening already survives the
+      screen off (ListenService); the saved audio stays as it is.
+    - **Language** in Settings: English and Ukrainian from the first release, more later.
+      All UI texts in Compose Multiplatform string resources from the start (no hard-coded
+      texts in the new screens), so a language is one translated file.
+
 ## Later: SDR (not audio)
 
 Agreed 2026-11-26: for an SDR (HackRF, PlutoSDR, RTL-SDR for receive only) the protocol
