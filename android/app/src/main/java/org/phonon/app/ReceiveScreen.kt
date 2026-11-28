@@ -112,7 +112,7 @@ class RxState : RxListener {
 
     /** [recordDir]: also save everything heard there as live_<time>.wav (for
      *  replaying a failure on the PC: adb pull, then decode.py / the GUI). */
-    fun startListening(context: Context, source: Int, device: Device, recordDir: File?) {
+    fun startListening(context: Context, source: Int, device: AudioDevice, recordDir: File?) {
         val app = context.applicationContext
         clearPicture()
         preambles.clear()
@@ -153,7 +153,7 @@ class RxState : RxListener {
         }
         // Keeps listening alive with the screen off (foreground service + wake lock).
         ListenService.start(app)
-        recorder.start(source, device.info) { block ->
+        recorder.start(source, device) { block ->
             wav?.write(block)          // first: saved even if decoding fails or lags
             queue.put(block)
         }
@@ -329,8 +329,8 @@ class RxState : RxListener {
 fun ReceiveScreen(s: RxState) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val inputs = remember { devices(context, outputs = false) }
-    val sources = remember { audioSources(context) }
+    val inputs = remember { AudioDevices.inputs() }
+    val sources = remember { AudioDevices.sources() }
     // The microphone source is remembered between runs of the app (by its
     // Android id, so a list that changes order cannot pick the wrong one).
     val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }

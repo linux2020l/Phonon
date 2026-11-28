@@ -43,6 +43,9 @@ android {
 kotlin { jvmToolchain(17) }
 
 dependencies {
+    // Core.kt, the audio (Player, Recorder, SignalPlayback: the signal streamed from the core,
+    // never whole in memory) and Pictures: the code both apps share
+    implementation(project(":shared"))
     val composeBom = platform("androidx.compose:compose-bom:2025.10.01")
     implementation(composeBom)
     implementation("androidx.activity:activity-compose:1.11.0")

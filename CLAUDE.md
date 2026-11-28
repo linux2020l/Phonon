@@ -202,7 +202,7 @@ only matter for rebuilding it: the `%USERPROFILE%\.venvs\imgsound310` venv). Bui
 -> `app/build/outputs/apk/debug/app-debug.apk`; `adb install -r` it over wireless debugging.
 The redesign (docs/design: mockup `mockup/phonon_ui.html`, brief `REDESIGN_PROMPT.md`) moves both
 apps onto ONE Compose Multiplatform UI in `android/shared` (commonMain = UI, `jvmCommonMain` = `Core.kt`,
-the same JNI calls on Android and the PC) with two shells: `android/app` (still its old screens until the
+the same JNI calls on Android and the PC) with two shells: `android/app` (its old screens, already on the shared `Core.kt`, audio and `SignalPlayback`, until the
 new ones reach parity) and `android/desktop` (the PC app: `phonon_jni.dll` in its resources, no Python;
 replaces the PySide GUI when done). From `android/`: `.\gradlew.bat :desktop:run` (the PC app),
 `:shared:desktopTest` (the core in a plain JVM), `:desktop:packageMsi` (installer; needs WiX 3).

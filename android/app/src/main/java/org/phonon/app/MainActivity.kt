@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppContext.context = applicationContext     // the shared audio code needs it (devices, memory)
         enableEdgeToEdge()
         // Crash report without a cable: any uncaught error (Kotlin, or the core's
         // message inside a RuntimeException) is saved, then shown on the next start

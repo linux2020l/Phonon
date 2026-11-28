@@ -127,7 +127,11 @@ class TxState {
     var airtime by mutableStateOf(0.0)
     var playing by mutableStateOf(false)
     var position by mutableStateOf(0.0)         // seconds played
-    val player = Player()
+    /** Plays the signal streamed from the core (built ahead by this phone's measured speed:
+     *  a long transmission on a slow modem is never whole in memory). Lazy: AppContext is
+     *  set in MainActivity.onCreate, after this state is made. */
+    val player by lazy { SignalPlayback(Player(), AppContext.context.cacheDir) }
+    var playNote by mutableStateOf("")     // "building on disk: 40 %", an error
 
     /** The modem name sent with, with the custom band if one is chosen and the
      *  modem takes one: "narrow-qpsk@1000-2000" (the band goes into the header). */
@@ -145,7 +149,7 @@ val BAND_PRESETS = listOf(
 fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val outputs = remember { devices(context, outputs = true) }
+    val outputs = remember { AudioDevices.outputs() }
     LaunchedEffect(Unit) {
         if (s.keyInfo == null) s.keyInfo = JSONObject(withContext(Dispatchers.Default) { Core.str("key_info") })
     }
@@ -419,16 +423,10 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                             scope.launch { buildSignal(s, key) }
                             return@Button
                         }
-                        scope.launch {
-                            val pcm = withContext(Dispatchers.Default) {
-                                Core.bytes("signal_pcm16", s.speaker, s.level.toDouble(), false)
-                            }
-                            s.position = 0.0
-                            s.playingAirtime = s.airtime
-                            s.playingMore = false
-                            s.playing = true
-                            s.player.play(pcm, outputs[s.outputIdx].info, s.beacon) { s.playing = false }
-                        }
+                        s.position = 0.0
+                        s.playingAirtime = s.airtime
+                        s.playingMore = false
+                        play(s, outputs[s.outputIdx], more = false)
                     }) { Text(if (s.building) "Building..." else if (upToDate) "Transmit" else "Build signal") }
                     // New packets of the same picture: receivers that missed part of
                     // it keep what they heard and complete it with these.
@@ -438,16 +436,12 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                             val info = JSONObject(withContext(Dispatchers.Default) {
                                 Core.str("build_more", rnd)
                             })
-                            val pcm = withContext(Dispatchers.Default) {
-                                Core.bytes("signal_pcm16", s.speaker, s.level.toDouble(), true)
-                            }
                             s.moreRound = rnd
                             s.moreInfo = info.getString("text")
                             s.position = 0.0
                             s.playingAirtime = info.getDouble("airtime")
                             s.playingMore = true
-                            s.playing = true
-                            s.player.play(pcm, outputs[s.outputIdx].info) { s.playing = false }
+                            play(s, outputs[s.outputIdx], more = true)
                         }
                     }) { Text("Send more") }
                     OutlinedButton(enabled = s.playing, onClick = { s.player.stop() }) { Text("Stop") }
@@ -456,6 +450,7 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                     }
                 }
                 if (s.moreInfo.isNotEmpty()) Text(s.moreInfo, style = MaterialTheme.typography.bodySmall)
+                if (s.playNote.isNotEmpty()) Text(s.playNote, style = MaterialTheme.typography.bodySmall)
                 val total = if (s.playingAirtime > 0) s.playingAirtime else s.airtime
                 if (total > 0) {
                     LinearProgressIndicator(progress = { (minOf(s.position, total) / total).toFloat() },
@@ -496,10 +491,28 @@ private fun txCells(blocks: List<TxBlock>, t: Double): Map<Pair<Int, Int>, Cell>
     return out
 }
 
+/** Start playing the built signal (more = the "Send more" round); returns at once. */
+private fun play(s: TxState, device: AudioDevice, more: Boolean) {
+    s.playing = true
+    s.playNote = "preparing..."
+    s.player.start(s.speaker, s.level.toDouble(), more, device, loop = s.beacon && !more,
+        onProgress = { s.playNote = it },
+        onReady = { p -> s.playNote = if (p.onDisk) "built on disk first (this phone builds %.1fx real time)".format(p.rate) else "" },
+        onEnd = { s.playing = false },
+        onError = { s.playNote = "Error: $it" })
+}
+
+/** The signal into a WAV file: written piece by piece by the core into the cache (a long
+ *  transmission never in memory), then copied to the picked document. */
 private suspend fun saveTo(context: Context, uri: Uri, s: TxState) {
-    val wav = withContext(Dispatchers.Default) { Core.bytes("signal_wav", s.speaker, s.level.toDouble()) }
     withContext(Dispatchers.IO) {
-        context.contentResolver.openOutputStream(uri)?.use { it.write(wav) }
+        val f = java.io.File.createTempFile("transmission", ".wav", context.cacheDir)
+        try {
+            Core.str("signal_save", f.path, s.speaker, s.level.toDouble(), false)
+            context.contentResolver.openOutputStream(uri)?.use { out -> f.inputStream().use { it.copyTo(out) } }
+        } finally {
+            f.delete()
+        }
     }
 }
 
