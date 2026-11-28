@@ -1,0 +1,344 @@
+//! Preamble search (Python: `sync.py`, PROTOCOL 4): where each segment starts, its
+//! frequency offset, and the header kind (the blip's direction).
+//!
+//! Stage 1, coarse: decimate to 6 kHz, 50 ms Hann windows every 5 ms, for every window
+//! position and offset (5 Hz grid, +-300 Hz) the share of the band energy on the seven
+//! Costas tones, averaged over the slots. Stage 2 per peak: joint lag / offset search by
+//! correlation with the clean pattern, the offset refined from the phase turn within each
+//! tone, the start from the blip's matched filter. Same steps as the reference; FFT and
+//! sin / cos round differently in the last bits ("equivalent", CORE.md 7).
+
+use std::f64::consts::PI;
+
+use rustfft::num_complex::Complex64;
+use rustfft::FftPlanner;
+
+use crate::signals::{BLIP_GAP_SECONDS, BLIP_HZ, BLIP_SECONDS, COSTAS_TONES, FS, SLOT_SECONDS};
+use crate::tables::{DECIM8_H, HANN_300};
+
+/// Tone frequency by Costas value (the irregular grid of PROTOCOL 4).
+pub const TONE_HZ: [f64; 7] = [775.0, 1010.0, 1245.0, 1425.0, 1595.0, 1745.0, 1960.0];
+pub const MAX_OFFSET_HZ: f64 = 300.0;
+pub const DETECT_THRESHOLD: f64 = 0.3;
+const DECIM: usize = 8;
+const HOP: usize = 30; // 5 ms at 6 kHz
+const PAD: usize = 2;
+const DF_STEP: f64 = 5.0;
+const BLIP_SEARCH_S: f64 = 0.012;
+const BLIP_MIN_CONTRAST: f64 = 2.5;
+
+fn costas_seconds() -> f64 {
+    7.0 * SLOT_SECONDS
+}
+
+pub fn preamble_seconds() -> f64 {
+    costas_seconds() + BLIP_GAP_SECONDS + BLIP_SECONDS
+}
+
+/// One preamble found (Python SyncResult without `span`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SyncResult {
+    pub start: usize,
+    pub score: f64,
+    pub freq_offset_hz: f64,
+    /// blip down = fast / air header; None = blip not clear
+    pub fast_header: Option<bool>,
+}
+
+fn round_half_even(x: f64) -> i64 {
+    x.round_ties_even() as i64
+}
+
+/// scipy resample_poly(x, 1, 8): the centred 161-tap FIR, every 8th output.
+pub fn decimate8(x: &[f64]) -> Vec<f64> {
+    let n_out = x.len().div_ceil(DECIM);
+    let half = (DECIM8_H.len() - 1) / 2; // 80
+    (0..n_out)
+        .map(|m| {
+            let c = (DECIM * m + half) as i64; // y[m] = sum_j h[j] x[8m + 80 - j]
+            let mut acc = 0.0;
+            for (j, &h) in DECIM8_H.iter().enumerate() {
+                let i = c - j as i64;
+                if i >= 0 && (i as usize) < x.len() {
+                    acc += h * x[i as usize];
+                }
+            }
+            acc
+        })
+        .collect()
+}
+
+/// Coarse scores: (best score per window position, its offset, hop in input samples).
+fn coarse_scores(samples: &[f64]) -> Option<(Vec<f64>, Vec<f64>, usize)> {
+    let fs = FS / DECIM as f64;
+    let x = decimate8(samples);
+    let slot = (SLOT_SECONDS * fs).round() as usize; // 300
+    if x.len() < slot {
+        return None;
+    }
+    let n_win = (x.len() - slot) / HOP + 1;
+    if n_win < 7 * slot / HOP + 1 {
+        return None;
+    }
+    let nfft = slot * PAD;
+    let nb = nfft / 2 + 1;
+    let bin_hz = fs / nfft as f64;
+    let band = (TONE_HZ[0] - MAX_OFFSET_HZ - 50.0, TONE_HZ[6] + MAX_OFFSET_HZ + 50.0);
+    let mut planner = FftPlanner::<f64>::new();
+    let fft = planner.plan_fft_forward(nfft);
+    let mut e_tone = vec![0.0f64; n_win * nb];
+    let mut e_band = vec![0.0f64; n_win];
+    let mut buf = vec![Complex64::new(0.0, 0.0); nfft];
+    let mut spec = vec![0.0f64; nb];
+    for w in 0..n_win {
+        for (i, c) in buf.iter_mut().enumerate() {
+            *c = if i < slot { Complex64::new(x[w * HOP + i] * HANN_300[i], 0.0) } else { Complex64::new(0.0, 0.0) };
+        }
+        fft.process(&mut buf);
+        for k in 0..nb {
+            spec[k] = buf[k].norm_sqr();
+        }
+        e_band[w] = (0..nb).filter(|&k| {
+            let f = k as f64 * fs / nfft as f64;
+            f >= band.0 && f <= band.1
+        }).map(|k| spec[k]).sum();
+        for k in 0..nb {
+            // a tone's energy = its bin +-1 (np.roll wraps around)
+            e_tone[w * nb + k] = spec[k] + spec[(k + nb - 1) % nb] + spec[(k + 1) % nb];
+        }
+    }
+    let step = slot / HOP;
+    let n_pos = n_win - 6 * step;
+    let n_df = (2.0 * MAX_OFFSET_HZ / DF_STEP) as usize + 1;
+    let dfs: Vec<f64> = (0..n_df).map(|i| -MAX_OFFSET_HZ + DF_STEP * i as f64).collect();
+    let mut best_score = vec![0.0f64; n_pos];
+    let mut best_df = vec![0.0f64; n_pos];
+    let bins: Vec<Vec<usize>> = COSTAS_TONES.iter()
+        .map(|&t| dfs.iter().map(|&df| round_half_even((t + df) / bin_hz) as usize).collect())
+        .collect();
+    for p in 0..n_pos {
+        let mut best = f64::NEG_INFINITY;
+        let mut bi = 0;
+        for d in 0..n_df {
+            let mut s = 0.0;
+            for i in 0..7 {
+                let r = p + i * step;
+                s += e_tone[r * nb + bins[i][d]] / e_band[r].max(1e-30);
+            }
+            let s = s / 7.0;
+            if s > best {
+                best = s;
+                bi = d;
+            }
+        }
+        best_score[p] = best;
+        best_df[p] = dfs[bi];
+    }
+    Some((best_score, best_df, HOP * DECIM))
+}
+
+/// Local maxima above `threshold`, at least `min_distance` apart (strongest wins).
+fn peaks(score: &[f64], threshold: f64, min_distance: usize) -> Vec<usize> {
+    let mut cand: Vec<usize> = (0..score.len()).filter(|&i| score[i] > threshold).collect();
+    cand.sort_by(|&a, &b| score[b].total_cmp(&score[a]));
+    let mut chosen: Vec<usize> = Vec::new();
+    for i in cand {
+        if chosen.iter().all(|&c| i.abs_diff(c) >= min_distance) {
+            chosen.push(i);
+        }
+    }
+    chosen.sort();
+    chosen
+}
+
+fn vertex(score: &[f64], i: usize) -> f64 {
+    if i > 0 && i + 1 < score.len() {
+        let d = score[i - 1] - 2.0 * score[i] + score[i + 1];
+        if d < 0.0 {
+            return 0.5 * (score[i - 1] - score[i + 1]) / d;
+        }
+    }
+    0.0
+}
+
+fn fade_c(x: &mut [Complex64], r: usize) {
+    let n = x.len();
+    for i in 0..r.min(n) {
+        let g = 0.5 - 0.5 * (PI * i as f64 / r as f64).cos();
+        x[i] *= g;
+        x[n - 1 - i] *= g;
+    }
+}
+
+/// The Costas pattern as an analytic signal, shifted by `offset_hz`.
+fn pattern_analytic(offset_hz: f64) -> Vec<Complex64> {
+    let n = (SLOT_SECONDS * FS).round() as usize;
+    let mut out = Vec::with_capacity(7 * n);
+    let mut acc = 0.0f64;
+    for &t in &COSTAS_TONES {
+        for _ in 0..n {
+            acc += t + offset_hz;
+            let ph = 2.0 * PI * acc / FS;
+            out.push(Complex64::new(ph.cos(), ph.sin()));
+        }
+    }
+    out
+}
+
+fn blip_analytic(offset_hz: f64, down: bool) -> Vec<Complex64> {
+    let n = (BLIP_SECONDS * FS).round() as usize;
+    let (f0, f1) = if down { (BLIP_HZ.1, BLIP_HZ.0) } else { BLIP_HZ };
+    let rate = (f1 - f0) / BLIP_SECONDS;
+    let mut x: Vec<Complex64> = (0..n).map(|i| {
+        let t = i as f64 / FS;
+        let ph = 2.0 * PI * ((f0 + offset_hz) * t + 0.5 * rate * t * t);
+        Complex64::new(ph.cos(), ph.sin())
+    }).collect();
+    fade_c(&mut x, (0.002 * FS) as usize);
+    x
+}
+
+/// |scipy correlate(seg, pat, "valid")|: |sum_n seg[k + n] conj(pat[n])|, k = 0 ..=
+/// len(seg) - len(pat), by FFT.
+fn correlate_valid_abs(planner: &mut FftPlanner<f64>, seg: &[f64], pat: &[Complex64]) -> Vec<f64> {
+    let n_out = seg.len() + 1 - pat.len();
+    let l = (seg.len() + pat.len()).next_power_of_two();
+    let fwd = planner.plan_fft_forward(l);
+    let inv = planner.plan_fft_inverse(l);
+    let mut a: Vec<Complex64> = (0..l).map(|i| Complex64::new(if i < seg.len() { seg[i] } else { 0.0 }, 0.0)).collect();
+    let mut b: Vec<Complex64> = (0..l).map(|i| if i < pat.len() { pat[i] } else { Complex64::new(0.0, 0.0) }).collect();
+    fwd.process(&mut a);
+    fwd.process(&mut b);
+    for (x, y) in a.iter_mut().zip(&b) {
+        *x *= y.conj();
+    }
+    inv.process(&mut a);
+    (0..n_out).map(|k| a[k].norm() / l as f64).collect()
+}
+
+/// Residual offset (Hz) from the phase turn WITHIN each tone (Python _tone_turn).
+fn tone_turn(samples: &[f64], start: i64, df: f64) -> f64 {
+    let slot = (SLOT_SECONDS * FS).round() as i64;
+    let half = (0.45 * slot as f64) as i64;
+    let mut turn = Complex64::new(0.0, 0.0);
+    for (i, &tone) in COSTAS_TONES.iter().enumerate() {
+        let a = start + i as i64 * slot + (slot - 2 * half) / 2;
+        if a < 0 || (a + 2 * half) as usize > samples.len() {
+            continue;
+        }
+        let (mut s1, mut s2) = (Complex64::new(0.0, 0.0), Complex64::new(0.0, 0.0));
+        for n in 0..2 * half {
+            let ph = -2.0 * PI * (tone + df) * n as f64 / FS;
+            let z = Complex64::new(ph.cos(), ph.sin()) * samples[(a + n) as usize];
+            if n < half { s1 += z } else { s2 += z }
+        }
+        turn += s2 * s1.conj();
+    }
+    if turn.norm() > 0.0 { turn.im.atan2(turn.re) / (2.0 * PI * half as f64 / FS) } else { 0.0 }
+}
+
+/// Start from the blip near the Costas estimate, and its direction (Python _blip_timing).
+fn blip_timing(planner: &mut FftPlanner<f64>, samples: &[f64], start: i64, df: f64) -> (i64, Option<bool>) {
+    let at = start + ((costas_seconds() + BLIP_GAP_SECONDS) * FS).round() as i64;
+    let reach = (BLIP_SEARCH_S * FS) as i64;
+    let n = (BLIP_SECONDS * FS).round() as i64;
+    let lo = (at - reach).max(0);
+    let hi = (at + reach).min(samples.len() as i64 - n);
+    if hi <= lo {
+        return (start, None);
+    }
+    let seg = &samples[lo as usize..(hi + n) as usize];
+    let mut best: Option<(f64, bool, usize, bool)> = None;
+    for down in [false, true] {
+        let corr = correlate_valid_abs(planner, seg, &blip_analytic(df, down));
+        let k = argmax(&corr);
+        let rms = (corr.iter().map(|c| c * c).sum::<f64>() / corr.len() as f64).sqrt();
+        let clear = corr[k] >= BLIP_MIN_CONTRAST * rms;
+        if best.map_or(true, |b| corr[k] > b.0) {
+            best = Some((corr[k], clear, k, down));
+        }
+    }
+    let b = best.unwrap();
+    if !b.1 {
+        return (start, None);
+    }
+    (start + (lo + b.2 as i64 - at), Some(b.3))
+}
+
+fn argmax(v: &[f64]) -> usize {
+    let mut b = 0;
+    for i in 1..v.len() {
+        if v[i] > v[b] {
+            b = i;
+        }
+    }
+    b
+}
+
+/// Exact start, offset and header kind near a coarse (t0, df0) (Python _refine).
+fn refine(planner: &mut FftPlanner<f64>, samples: &[f64], t0: f64, df0: f64) -> (i64, f64, Option<bool>) {
+    let n = (costas_seconds() * FS).round() as i64;
+    let reach = (0.010 * FS) as i64;
+    let t0r = t0.round_ties_even() as i64;
+    let lo = (t0r - reach).max(0);
+    let hi = (t0r + reach).min(samples.len() as i64 - n);
+    if hi <= lo {
+        return (t0r, df0, None);
+    }
+    let seg = &samples[lo as usize..(hi + n) as usize];
+    let weight: Vec<f64> = (lo..=hi).map(|lag| 1.0 - 0.3 * (lag as f64 - t0).abs() / reach as f64).collect();
+    let mut best = (-1.0f64, lo, df0);
+    let grids: [Vec<f64>; 2] = [(0..17).map(|i| -8.0 + i as f64).collect(),
+                                (0..17).map(|i| -1.0 + 0.125 * i as f64).collect()];
+    for grid in &grids {
+        let centre = best.2;
+        for &g in grid {
+            let df = centre + g;
+            let corr = correlate_valid_abs(planner, seg, &pattern_analytic(df));
+            let w: Vec<f64> = corr.iter().zip(&weight).map(|(c, w)| c * w).collect();
+            let k = argmax(&w);
+            if w[k] > best.0 {
+                best = (w[k], lo + k as i64, df);
+            }
+        }
+    }
+    let (start, mut df) = (best.1, best.2);
+    df += tone_turn(samples, start, df);
+    let (start, fast) = blip_timing(planner, samples, start, df);
+    (start, df, fast)
+}
+
+/// Every preamble in a recording (one per segment), in time order.
+pub fn find_all_preambles(samples: &[f64], threshold: f64) -> Vec<SyncResult> {
+    let Some((score, dfs, hop)) = coarse_scores(samples) else { return vec![] };
+    let min_dist = (preamble_seconds() * FS / hop as f64) as usize;
+    let mut planner = FftPlanner::new();
+    peaks(&score, threshold, min_dist)
+        .into_iter()
+        .map(|i| {
+            let (start, df, fast) = refine(&mut planner, samples, (i as f64 + vertex(&score, i)) * hop as f64, dfs[i]);
+            SyncResult { start: start.max(0) as usize, score: score[i], freq_offset_hz: df, fast_header: fast }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::signals::preamble;
+
+    #[test]
+    fn finds_both_kinds_at_their_place() {
+        let mut x = vec![0.0; 30000];
+        x.extend(preamble(false));
+        x.extend(vec![0.0; 50000]);
+        x.extend(preamble(true));
+        x.extend(vec![0.0; 30000]);
+        let r = find_all_preambles(&x, DETECT_THRESHOLD);
+        assert_eq!(r.len(), 2);
+        let second = 30000 + preamble(false).len() + 50000;
+        assert_eq!((r[0].start, r[0].fast_header), (30000, Some(false)));
+        assert_eq!((r[1].start, r[1].fast_header), (second, Some(true)));
+        assert!(r[0].freq_offset_hz.abs() < 0.1 && r[0].score > 0.7);
+    }
+}

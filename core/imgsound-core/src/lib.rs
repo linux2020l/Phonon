@@ -24,4 +24,5 @@ pub mod packet;
 pub mod resample;
 pub mod rs;
 pub mod signals;
+pub mod sync;
 pub mod tables;

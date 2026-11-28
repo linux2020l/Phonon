@@ -187,6 +187,14 @@ fn preamble(fast_header: bool) -> Vec<f64> {
     ic::signals::preamble(fast_header)
 }
 
+/// [(start, score, freq_offset_hz, fast_header or None)], as sync.find_all_preambles.
+#[pyfunction]
+fn find_all_preambles(py: Python<'_>, samples: Vec<f64>, threshold: f64)
+                      -> Vec<(usize, f64, f64, Option<bool>)> {
+    py.detach(|| ic::sync::find_all_preambles(&samples, threshold))
+        .into_iter().map(|r| (r.start, r.score, r.freq_offset_hz, r.fast_header)).collect()
+}
+
 #[pymodule]
 fn imgsound_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fmix32, m)?)?;
@@ -209,5 +217,6 @@ fn imgsound_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fsk_modulate, m)?)?;
     m.add_function(wrap_pyfunction!(fsk_demodulate_block, m)?)?;
     m.add_function(wrap_pyfunction!(preamble, m)?)?;
+    m.add_function(wrap_pyfunction!(find_all_preambles, m)?)?;
     Ok(())
 }

@@ -207,3 +207,17 @@ def test_core_tables_are_up_to_date():
     mt = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mt)
     assert mt.OUT.read_text(encoding="utf-8") == mt.render()
+
+
+@pytest.mark.parametrize("modem", ["narrow-qpsk", "air-16qam", "room-bpsk"])
+def test_preamble_search(modem):
+    """sync.find_all_preambles in Rust: the same starts, header kinds and offsets."""
+    from imgsound import channel, pipeline, sync
+    tx = pipeline.transmit(_bytes(3000), params=pipeline.ProtocolParams(modem=modem))
+    for snr in (30, 5, 0):
+        x = channel.add_noise(np.concatenate([np.zeros(9000), tx, np.zeros(9000)]), snr, 48000, RNG)
+        ref = sync.find_all_preambles(x, 48000)
+        ours = core.find_all_preambles(x.tolist(), sync.DETECT_THRESHOLD)
+        assert [(r.start, r.fast_header) for r in ref] == [(s[0], s[3]) for s in ours]
+        assert np.allclose([r.freq_offset_hz for r in ref], [s[2] for s in ours], atol=1e-9)
+        assert np.allclose([r.score for r in ref], [s[1] for s in ours], atol=1e-9)

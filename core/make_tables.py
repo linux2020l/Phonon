@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from scipy.signal import firwin
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 from imgsound import doppler, ultra  # noqa: E402
@@ -30,6 +31,11 @@ def tables() -> dict[str, np.ndarray]:
         "PILOT_H2_AIR": doppler._lowpass(70.0, 25.0, 70.0, doppler.FS / doppler._D1),
         "PILOT_H2_ULTRA": doppler._lowpass(70.0, 55.0, 145.0, doppler.FS / doppler._D1),
         "PILOT_SMOOTH_W": doppler._SMOOTH_W,
+        # sync.py: resample_poly(x, 1, 8)'s anti-alias FIR (scipy's default design:
+        # firwin(2 * 10 * 8 + 1, 1 / 8, window=("kaiser", 5.0))) and the coarse search's
+        # Hann window of one 50 ms slot at 6 kHz
+        "DECIM8_H": firwin(161, 1 / 8, window=("kaiser", 5.0)),
+        "HANN_300": np.hanning(300),
     }
 
 
