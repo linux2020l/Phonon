@@ -138,7 +138,7 @@ def test_text_message_live_and_completed_by_send_more():
     x = channel.add_noise(np.concatenate([np.zeros(FS), half, np.zeros(3 * FS), more,
                                           np.zeros(FS)]), 25, FS, np.random.default_rng(6))
     events = []
-    rx = stream.StreamReceiver(events=lambda kind, **d: events.append(kind))
+    rx = stream.StreamReceiver(events=lambda kind, **d: events.append((kind, d)))
     for i in range(0, len(x), 4800):
         rx.feed(x[i: i + 4800])
     rx.flush()
@@ -146,7 +146,10 @@ def test_text_message_live_and_completed_by_send_more():
     assert rx.results[1].earlier_packets > 0
     f = filedata.decode(rx.results[1].layout, rx.results[1].objects)
     assert f.text and f.message == msg and f.name == filedata.TEXT_NAME
-    assert "partial" not in events                       # no picture preview for files
+    # a file's "partial" events: only its first source symbols, enough to show its name early
+    partial = [d for k, d in events if k == "partial"]
+    assert partial and len(partial) <= 2 * pipeline.FILE_PARTIALS and all(d["obj"] == 0 for d in partial)
+    assert filedata.peek(partial[0]["data"])[0] == filedata.TEXT_NAME
 
 
 def test_decode_py_saves_into_a_new_folder(tmp_path):

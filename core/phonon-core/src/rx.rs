@@ -12,11 +12,13 @@ use rustfft::num_complex::Complex64;
 
 use crate::fountain::Decoder;
 use crate::interleave::deinterleave;
-use crate::packet::{self, Packet, CODEC_WEBP, MAX_K};
+use crate::packet::{self, Packet, CODEC_FILE, CODEC_WEBP, MAX_K};
 use crate::{ldpc, rs};
 
 /// A byte with quality below this is an RS erasure (pipeline.ERASURE_THRESHOLD).
 pub const ERASURE_THRESHOLD: f64 = 0.4;
+/// A file's object 0: "partial" events for its first this many source symbols (the name).
+pub const FILE_PARTIALS: usize = 3;
 /// A "partial" event each time a picture's received start grows by 10 % of K.
 pub const PARTIAL_STEP: f64 = 0.1;
 /// Pictures RxMemory keeps (the oldest is dropped).
@@ -272,10 +274,17 @@ impl RxState {
             self.reported.insert(obj);
             let data = o.data().unwrap();
             self.events.push(Event::Object { obj, data });
-        } else if !self.reported.contains(&obj) && (pkt.esi as usize) < k && pkt.codec == CODEC_WEBP {
+        } else if !self.reported.contains(&obj) && (pkt.esi as usize) < k
+            && (pkt.codec == CODEC_WEBP || (pkt.codec == CODEC_FILE && obj == 0)) {
             let (n, data) = o.quick_prefix();
-            let step = ((PARTIAL_STEP * k as f64) as usize).max(2);
-            if n >= o.partial_reported + step {
+            // a picture: every PARTIAL_STEP of K (progressive display); a file: its first
+            // 1..FILE_PARTIALS source symbols only (enough for its name: filedata::peek)
+            let due = if pkt.codec == CODEC_WEBP {
+                n >= o.partial_reported + ((PARTIAL_STEP * k as f64) as usize).max(2)
+            } else {
+                n > o.partial_reported && n <= FILE_PARTIALS
+            };
+            if due {
                 o.partial_reported = n;
                 let length = o.first.obj_len;
                 self.events.push(Event::Partial { obj, data: data.unwrap(), length });

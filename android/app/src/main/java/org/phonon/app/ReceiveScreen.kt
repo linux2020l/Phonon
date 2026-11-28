@@ -561,4 +561,8 @@ fun SyncRow(st: JSONObject) {
     }
     val text = st.optString("text")
     if (text.isNotEmpty()) Text(text, style = MaterialTheme.typography.bodySmall)
+    // what is arriving and how far: "720p · 960×720 — packets 68 of 134 needed"
+    val progress = st.optString("progress")
+    if (progress.isNotEmpty()) Text(progress, style = MaterialTheme.typography.bodyMedium,
+        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
 }

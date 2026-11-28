@@ -72,12 +72,17 @@ class SyncStatus(QWidget):
         row.addStretch(1)
         self.text = QLabel()
         self.text.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        # what is arriving and how far ("720p · 960×720 — packets 68 of 134 needed")
+        self.progress = QLabel()
+        self.progress.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.progress.setStyleSheet("font-weight: bold;")
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         box.addLayout(row)
         box.addWidget(self.text)
+        box.addWidget(self.progress)
         self.show_state({k: "off" for k in self.lamps} | {"snr_db": None, "need_db": None,
-                                                          "text": ""})
+                                                          "text": "", "progress": ""})
 
     def show_state(self, s: dict) -> None:
         """s: rx_status.RxStatus.lamps()."""
@@ -85,3 +90,4 @@ class SyncStatus(QWidget):
             dot.setStyleSheet(f"background: {COLOURS[s[name]]}; border-radius: 6px;")
         self.bar.set(s["snr_db"], s["need_db"])
         self.text.setText(s["text"])
+        self.progress.setText(s.get("progress", ""))

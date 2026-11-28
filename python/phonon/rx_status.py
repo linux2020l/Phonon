@@ -18,6 +18,7 @@ with the input level and StreamReceiver.pilot_locked.
 """
 from __future__ import annotations
 
+from . import crypto, filedata, image_codec
 from .modem import base_modulation, split_band
 
 # Displayed SNR at the decoding threshold (codeword error rate 0.5), AWGN, measured
@@ -63,6 +64,9 @@ class RxStatus:
         self.modem = ""
         self.block_text = ""
         self._finished = False
+        self.layout = None            # the picture's / file's layout, from the first header
+        self.objects: dict[int, list] = {}   # obj -> [set of ESIs, K, solved]
+        self.file: tuple | str | None = None   # (name, size) from the file's start, or "sealed"
 
     def event(self, kind: str, **d) -> None:
         """Every event of stream.StreamReceiver / pipeline.receive, as it comes."""
@@ -73,6 +77,8 @@ class RxStatus:
             if self._finished:            # the next transmission: start the row again
                 self.reset()
             self.preamble = "ok"
+            if self.layout is None and getattr(h, "layout", None) is not None:
+                self.layout = h.layout
             if d.get("header") is not None:
                 self.header = "ok"
             elif self.header != "ok":
@@ -90,6 +96,18 @@ class RxStatus:
         elif kind in ("packet", "partial", "analog_progress"):
             if self.picture in ("off", "bad"):
                 self.picture = "warn"
+            if kind == "packet":
+                o = self.objects.setdefault(d["obj"], [set(), 0, False])
+                o[0].add(d["esi"])
+                o[1] = d["k"]
+            elif (kind == "partial" and d["obj"] == 0 and self.file is None and self.layout is not None
+                  and self.layout.mode == image_codec.LAYOUT_FILE):
+                seen = filedata.peek(d["data"])
+                self.file = (seen[0], seen[1]) if seen else "sealed" if crypto.is_sealed(d["data"]) else None
+        elif kind == "object":
+            self.objects.setdefault(d["obj"], [set(), 0, False])[2] = True
+        elif kind == "layout":
+            self.layout = d["layout"]
         elif kind == "done":
             r = d.get("result")
             self.picture = "ok" if r is not None and r.ok else "bad"
@@ -109,7 +127,34 @@ class RxStatus:
                 "preamble": self.preamble, "header": self.header,
                 "data": self.data, "picture": self.picture,
                 "snr_db": self.snr_db, "need_db": self.need_db, "modem": self.modem,
-                "text": self.text()}
+                "text": self.text(), "progress": self.progress()}
+
+    def progress(self) -> str:
+        """What is arriving and how far: the picture's size as a preset name ("720p ·
+        960×720") or the file's name and size, then the packets against the K of the parts
+        seen so far ("packets 68 of 134 needed", "parts 2 of 5"), or "complete". Empty
+        before the first header."""
+        lay = self.layout
+        if lay is None:
+            return ""
+        if lay.mode == image_codec.LAYOUT_FILE:
+            f = self.file
+            out = ("encrypted file" if f == "sealed" else f"{f[0]} · {filedata.describe_size(f[1])}"
+                   if f else "file")
+        else:
+            w, h = lay.width, lay.height
+            name = image_codec.size_name(w, h)
+            out = f"{name} · {w}×{h}" if name else f"{w}×{h} · {w * h / 1e6:.1f} Mpx"
+        if not self.objects:
+            return out
+        n_obj = lay.n_objects
+        done = sum(o[2] for o in self.objects.values())
+        if done >= n_obj:
+            return out + " — complete"
+        got = sum(o[1] if o[2] else min(len(o[0]), o[1]) for o in self.objects.values())
+        need = sum(o[1] for o in self.objects.values())
+        out += f" — packets {got} of {need} needed"
+        return out + (f", parts {done} of {n_obj}" if n_obj > 1 else "")
 
     def text(self) -> str:
         """One line under the bar: SNR, need, margin and the newest block."""

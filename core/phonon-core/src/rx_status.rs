@@ -74,7 +74,17 @@ pub struct Lamps {
     pub need_db: Option<f64>,
     pub modem: String,
     pub text: String,
+    /// what is arriving and how far: "720p · 960×720 — packets 68 of 134 needed"
+    pub progress: String,
 }
+
+/// A file being received: what its first bytes told (filedata::peek).
+#[derive(Debug, Clone, PartialEq)]
+enum FileSeen { Unknown, Named(String, u32), Sealed }
+
+/// One object's packets so far (distinct ESIs), its K and whether it is solved.
+#[derive(Debug, Clone, Default)]
+struct ObjSeen { esis: std::collections::BTreeSet<u16>, k: usize, done: bool }
 
 #[derive(Debug, Clone)]
 pub struct RxStatus {
@@ -87,12 +97,16 @@ pub struct RxStatus {
     modem: String,
     block_text: String,
     finished: bool,
+    layout: Option<crate::header::Layout>,
+    objects: std::collections::BTreeMap<u8, ObjSeen>,
+    file: FileSeen,
 }
 
 impl Default for RxStatus {
     fn default() -> Self {
         RxStatus { preamble: "off", header: "off", data: "off", picture: "off", snr_db: None, need: None,
-                   modem: String::new(), block_text: String::new(), finished: false }
+                   modem: String::new(), block_text: String::new(), finished: false, layout: None,
+                   objects: Default::default(), file: FileSeen::Unknown }
     }
 }
 
@@ -109,6 +123,9 @@ impl RxStatus {
                     *self = RxStatus::default(); // the next transmission: start the row again
                 }
                 self.preamble = "ok";
+                if let (None, Some(h)) = (&self.layout, header) {
+                    self.layout = Some(h.layout);
+                }
                 if header.is_some() {
                     self.header = "ok";
                 } else if self.header != "ok" {
@@ -130,7 +147,26 @@ impl RxStatus {
                 if self.picture == "off" || self.picture == "bad" {
                     self.picture = "warn";
                 }
+                match e {
+                    Event::Packet { obj, esi, k, .. } => {
+                        let o = self.objects.entry(*obj).or_default();
+                        o.esis.insert(*esi);
+                        o.k = *k;
+                    }
+                    Event::Partial { obj: 0, data, .. }
+                        if self.layout.is_some_and(|l| l.mode == crate::picture::LAYOUT_FILE)
+                            && self.file == FileSeen::Unknown => {
+                        self.file = match crate::filedata::peek(data) {
+                            Some((name, size, _)) => FileSeen::Named(name, size),
+                            None if crate::crypto::is_sealed(data) => FileSeen::Sealed,
+                            None => FileSeen::Unknown,
+                        };
+                    }
+                    _ => {}
+                }
             }
+            Event::Object { obj, .. } => self.objects.entry(*obj).or_default().done = true,
+            Event::Layout(l) => self.layout = Some(*l),
             _ => {}
         }
     }
@@ -154,7 +190,46 @@ impl RxStatus {
     pub fn lamps(&self, peak_db: Option<f64>, pilot_locked: bool) -> Lamps {
         Lamps { input: Self::input_state(peak_db), pilot: if pilot_locked { "ok" } else { "off" },
                 preamble: self.preamble, header: self.header, data: self.data, picture: self.picture,
-                snr_db: self.snr_db, need_db: self.need, modem: self.modem.clone(), text: self.text() }
+                snr_db: self.snr_db, need_db: self.need, modem: self.modem.clone(), text: self.text(),
+                progress: self.progress() }
+    }
+
+    /// What is arriving and how far (RxStatus.progress): the picture's size as a preset
+    /// name ("720p · 960×720") or the file's name and size, then the packets against the
+    /// K of the parts seen so far ("packets 68 of 134 needed", "parts 2 of 5"), or
+    /// "complete". Empty before the first header.
+    pub fn progress(&self) -> String {
+        use crate::picture::{size_name, LAYOUT_FILE};
+        let Some(l) = self.layout else { return String::new() };
+        let mut out = if l.mode == LAYOUT_FILE {
+            match &self.file {
+                FileSeen::Named(n, size) => format!("{n} · {}", crate::filedata::describe_size(*size as usize)),
+                FileSeen::Sealed => "encrypted file".to_string(),
+                FileSeen::Unknown => "file".to_string(),
+            }
+        } else {
+            let (w, h) = (l.width as u32, l.height as u32);
+            match size_name(w, h) {
+                Some(n) => format!("{n} · {w}×{h}"),
+                None => format!("{w}×{h} · {:.1} Mpx", (w as f64) * (h as f64) / 1e6),
+            }
+        };
+        if self.objects.is_empty() {
+            return out;
+        }
+        let n_obj = crate::receiver::n_objects(&l);
+        let done = self.objects.values().filter(|o| o.done).count();
+        if done >= n_obj {
+            out += " — complete";
+            return out;
+        }
+        let got: usize = self.objects.values().map(|o| if o.done { o.k } else { o.esis.len().min(o.k) }).sum();
+        let need: usize = self.objects.values().map(|o| o.k).sum();
+        out += &format!(" — packets {got} of {need} needed");
+        if n_obj > 1 {
+            out += &format!(", parts {done} of {n_obj}");
+        }
+        out
     }
 
     /// One line under the bar: SNR, need, margin and the newest block.

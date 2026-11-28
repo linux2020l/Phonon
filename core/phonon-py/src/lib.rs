@@ -356,7 +356,8 @@ fn rx_status_run<'py>(py: Python<'py>, events: Vec<Bound<'py, pyo3::types::PyTup
         match kind.as_str() {
             "preamble" => {
                 let (has, post): (bool, bool) = (e.get_item(1)?.extract()?, e.get_item(2)?.extract()?);
-                let header = has.then(|| ic::header::Header { postamble: post, ..test_header() });
+                let layout = match e.len() > 3 { true => lay(e.get_item(3)?.extract()?), false => Default::default() };
+                let header = has.then(|| ic::header::Header { postamble: post, layout, ..test_header() });
                 st.event(&Event::Preamble { start: 0, score: 1.0, freq_offset_hz: 0.0, header, newer: None,
                                             fast_header: None });
             }
@@ -364,6 +365,12 @@ fn rx_status_run<'py>(py: Python<'py>, events: Vec<Bound<'py, pyo3::types::PyTup
                 n: e.get_item(3)?.extract()?, snr_db: e.get_item(4)?.extract()?, modem: e.get_item(5)?.extract()?,
                 fec: e.get_item(6)?.extract()? }),
             "picture" => st.event(&Event::Packet { obj: 0, esi: 0, k: 1, block: 0 }),
+            "layout" => st.event(&Event::Layout(lay(e.get_item(1)?.extract()?))),
+            "packet" => st.event(&Event::Packet { obj: e.get_item(1)?.extract()?, esi: e.get_item(2)?.extract()?,
+                                                  k: e.get_item(3)?.extract()?, block: 0 }),
+            "object" => st.event(&Event::Object { obj: e.get_item(1)?.extract()?, data: vec![] }),
+            "partial" => st.event(&Event::Partial { obj: e.get_item(1)?.extract()?, data: e.get_item(2)?.extract()?,
+                                                    length: 0 }),
             "done" => st.done(e.get_item(1)?.extract()?),
             _ => return Err(PyValueError::new_err(kind)),
         }
@@ -377,12 +384,18 @@ fn rx_status_run<'py>(py: Python<'py>, events: Vec<Bound<'py, pyo3::types::PyTup
         d.set_item("need_db", l.need_db)?;
         d.set_item("modem", l.modem)?;
         d.set_item("text", l.text)?;
+        d.set_item("progress", l.progress)?;
         out.push(d);
     }
     Ok(out)
 }
 
-/// Any decodable header (rx_status only looks at postamble).
+/// (mode, width, height, cols, rows) -> Layout
+fn lay(t: (u8, u16, u16, u8, u8)) -> ic::header::Layout {
+    ic::header::Layout { mode: t.0, width: t.1, height: t.2, cols: t.3, rows: t.4 }
+}
+
+/// Any decodable header (rx_status only looks at postamble and layout).
 fn test_header() -> ic::header::Header {
     ic::header::Header {
         modem: "air-16qam".into(), fec: "ldpc23".into(), rs_parity: 0, depth: 1, n_blocks: 1, first_block: 0,

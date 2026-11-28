@@ -941,21 +941,29 @@ def test_rx_status_equal():
         for f in fecs:
             ref = rx_status.need_db(m, f)
             assert core.need_db(m, f) == (None if ref is None else pytest.approx(ref, abs=1e-12))
+    from phonon import crypto, filedata
+    from phonon.image_codec import Layout
     hdr = type("H", (), {})
-    for trial in range(30):
+    layouts = [(1, 960, 720, 1, 1), (2, 1920, 1080, 2, 2), (1, 6688, 5016, 1, 1), (3, 2, 0, 1, 1),
+               (3, 1, 0, 1, 1), (1, 192, 426, 1, 1)]
+    wrapped = filedata.wrap(b"x" * 5000, "report.pdf")
+    starts = [wrapped[:64], wrapped[:4], crypto.seal(wrapped, "pw", ops=1, mem_log2=13)[:64], bytes(range(64))]
+    for trial in range(60):
         ref, evs = rx_status.RxStatus(), []
         peak = [None, -80.0, -20.0, -2.0, -0.5][trial % 5]
         pilot = bool(trial % 2)
         for _ in range(25):
-            k = rng.integers(0, 4)
+            k = rng.integers(0, 8)
             if k == 0:
                 has, post = bool(rng.integers(0, 4)), bool(rng.integers(0, 2))
+                lay = layouts[rng.integers(0, len(layouts))]
                 h = None
                 if has:
                     h = hdr()
                     h.postamble = post
+                    h.layout = Layout(*lay)
                 ref.event("preamble", sync=None, header=h)
-                evs.append(("preamble", has, post))
+                evs.append(("preamble", has, post, lay))
             elif k == 1:
                 n = int(rng.integers(0, 12))
                 ok = int(rng.integers(0, n + 1))
@@ -965,8 +973,24 @@ def test_rx_status_equal():
                 ref.event("block", block=b, ok=ok, n=n, snr_db=snr, modem=m, fec=f)
                 evs.append(("block", b, ok, n, snr, m, f))
             elif k == 2:
-                ref.event("packet", obj=0)
+                ref.event("packet", obj=0, esi=0, k=1)
                 evs.append(("picture",))
+            elif k == 4:
+                lay = layouts[rng.integers(0, len(layouts))]
+                ref.event("layout", layout=Layout(*lay))
+                evs.append(("layout", lay))
+            elif k == 5:
+                obj, esi, kk = int(rng.integers(0, 3)), int(rng.integers(0, 40)), int(rng.integers(1, 30))
+                ref.event("packet", obj=obj, esi=esi, k=kk)
+                evs.append(("packet", obj, esi, kk))
+            elif k == 6:
+                obj = int(rng.integers(0, 3))
+                ref.event("object", obj=obj, data=b"")
+                evs.append(("object", obj))
+            elif k == 7:
+                obj, data = int(rng.integers(0, 2)), starts[rng.integers(0, len(starts))]
+                ref.event("partial", obj=obj, data=data, length=0)
+                evs.append(("partial", obj, data))
             else:
                 ok = [None, True, False][rng.integers(0, 3)]
                 ref.event("done", result=None if ok is None else type("R", (), {"ok": ok})())

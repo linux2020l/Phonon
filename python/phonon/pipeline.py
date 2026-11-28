@@ -648,6 +648,7 @@ def build_stream(payload: bytes, codec: int = packets.CODEC_WEBP,
     return b"".join(build_blocks(payload, codec, params))
 
 
+FILE_PARTIALS = 3     # a file's object 0: "partial" events for its first 3 source symbols
 PARTIAL_STEP = 0.1    # "partial" event each time the file's received start grows by 10 % of K
 MORE_FRACTION = 0.3   # "send more": each round adds this x K new repair symbols per object
 
@@ -1590,11 +1591,14 @@ def _add_codeword(message, n_fixed, p: ProtocolParams, image_id: int, st: _RxSta
         st.reported.add(pkt.obj)
         st.emit("object", obj=pkt.obj, data=o.data())
     elif (st.emit is not _no_events and pkt.obj not in st.reported and pkt.esi < o.decoder.k
-          and pkt.codec == packets.CODEC_WEBP):     # a file has no partial view
-        # Progressive display: the file's start grew by PARTIAL_STEP of K since
-        # the last report (sequential sending: source packets arrive in order).
+          and (pkt.codec == packets.CODEC_WEBP or (pkt.codec == packets.CODEC_FILE and pkt.obj == 0))):
+        # Progressive display: a picture's start grew by PARTIAL_STEP of K since the last
+        # report (sequential sending: source packets arrive in order); a file: its first
+        # FILE_PARTIALS source symbols only, enough for its name (rx_status, filedata.peek).
         n, data = o.quick_prefix()
-        if n >= o.partial_reported + max(2, int(PARTIAL_STEP * o.decoder.k)):
+        due = (n >= o.partial_reported + max(2, int(PARTIAL_STEP * o.decoder.k))
+               if pkt.codec == packets.CODEC_WEBP else o.partial_reported < n <= FILE_PARTIALS)
+        if due:
             o.partial_reported = n
             st.emit("partial", obj=pkt.obj, data=data, length=o.first.obj_len)
     return True

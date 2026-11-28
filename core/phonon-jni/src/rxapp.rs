@@ -119,7 +119,7 @@ pub fn call(h: i64, name: &str, a: &Args) -> Res {
             let l = r.status.lamps((level > -119.0).then_some(level), r.rx.pilot_locked());
             Ok(Out::Str(json!({"input": l.input, "pilot": l.pilot, "preamble": l.preamble, "header": l.header,
                                "data": l.data, "picture": l.picture, "snr_db": l.snr_db, "need_db": l.need_db,
-                               "modem": l.modem, "text": l.text}).to_string()))
+                               "modem": l.modem, "text": l.text, "progress": l.progress}).to_string()))
         }
         "file_info" => {
             let dir = a.0.first().and_then(|v| v.as_str()).unwrap_or("").to_string();

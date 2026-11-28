@@ -148,6 +148,32 @@ before the protocol settles (the Python GUI is handier while it changes).
     expected. First measure the per-carrier SNR after the echo canceller on the 4096QAM
     recordings, then a modem (E23 / lo64 style), then live.
 
+19. **Decided with the author 2026-11-28 evening** (order for the release and after):
+    - **Release 1.0 (no neural parts)**: files and text keep the smallest of Deflate / LZMA /
+      Zstandard / Brotli (+ a dictionary for short messages); lossless pictures the smallest
+      of WebP-lossless / PNG / JPEG XL lossless; measure AVIF and JPEG XL against WebP for
+      lossy photos; a **codec / compression-method field** in the format BEFORE the freeze,
+      so later codecs are new ids (old receivers say "update" instead of showing garbage).
+    - **Neural image codec** (1.x): integer entropy model (bit-exact on every CPU / NPU),
+      modern architecture (ELIC / TCM family, larger than E27's 8 M parameters is fine),
+      trained on the author's RTX 5060; channel-group latents sent in order so a cut-off
+      picture is decoded from what arrived (as the partial WebP). Generated detail only as
+      an EXPERIMENT, with a visible warning to the user.
+    - **DeepJSCC** (E27): FIRST test the trained `air_c16` (equal airtime vs air-scan-analog,
+      digital WebP and SSTV over SNR, rooms and FM, then live); THEN train a newer, larger
+      model (SwinJSCC / NTSCC family, layered DeepJSCC-l for "Send more").
+    - **Phonon Lite**: an edition of both apps without the neural parts (smaller, no model
+      files); the full edition adds them.
+    - **air-hi** (18) stays after the release.
+    - Done the same evening: video-like size limits up to 8K (`image_codec.SIZE_PRESETS`),
+      the receiver's progress line ("720p · 960×720 — packets 68 of 134 needed", a file's
+      name from its first packets: `rx_status.progress`), the rename to Phonon.
+    - Next: streaming signal build (big pictures on slow modems crashed the APK): the core
+      builds segment by segment, the buffer sized by the build speed measured on the device,
+      a memory cap per device with a clear message instead of a crash; Save WAV in pieces.
+    - Settings tab in the new UI (defaults: size, mode, quality, preset / modem, FEC, audio
+      devices, auto-stop, theme, language, folders).
+
 ## Later: SDR (not audio)
 
 Agreed 2026-11-26: for an SDR (HackRF, PlutoSDR, RTL-SDR for receive only) the protocol

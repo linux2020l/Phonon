@@ -115,6 +115,17 @@ class Layout:
         return (-(-self.width // PREVIEW_SCALE), -(-self.height // PREVIEW_SCALE))
 
 
+def size_name(width: int, height: int) -> str | None:
+    """The name a received picture is shown with: the smallest preset whose box (turned to
+    the picture) holds it, by its short name if it has one ("4K"), else "720p"; None above
+    8K. A 960x720 photo sent as 720p is "720p"; a 640x480 one is "480p" whatever was chosen."""
+    for name, box in SIZE_PRESETS.items():
+        bw, bh = fit_box((width, height), box)
+        if width <= bw and height <= bh:
+            return SIZE_NAMES.get(name, name)
+    return None
+
+
 def size_label(name: str) -> str:
     """'2160p (4K)', '720p'."""
     return f"{name} ({SIZE_NAMES[name]})" if name in SIZE_NAMES else name
