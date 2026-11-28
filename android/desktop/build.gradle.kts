@@ -1,0 +1,55 @@
+// The PC app (Windows) on the shared UI: a window around PhononApp, with the Rust core as
+// imgsound_jni.dll in the app's resources. `gradlew :desktop:run` starts it;
+// `gradlew :desktop:packageMsi` / `packageExe` build an installer (jpackage; needs WiX 3 on
+// the PATH) into desktop/build/compose/binaries/. No Python needed.
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+
+plugins {
+    id("org.jetbrains.kotlin.jvm")
+    id("org.jetbrains.compose")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// The app's version: python/imgsound/versions.py APP_VERSION (one place for every app).
+val appVersion: String = Regex("APP_VERSION = \"([^\"]+)\"")
+    .find(rootProject.file("../python/imgsound/versions.py").readText())!!.groupValues[1]
+
+kotlin { jvmToolchain(17) }
+
+dependencies {
+    implementation(project(":shared"))
+    implementation(compose.desktop.currentOs)
+}
+
+// The core next to the app: resources/<os>-<arch>/imgsound_jni.dll (Compose Desktop packs the
+// folder and names it in compose.application.resources.dir, where NativeLib finds it).
+val nativeDir = layout.buildDirectory.dir("native")
+val copyRustDll by tasks.registering(Copy::class) {
+    dependsOn(":shared:buildRustDll")
+    from(project(":shared").tasks.named("buildRustDll").map { it.outputs.files })
+    into(nativeDir.map { it.dir("windows-x64") })
+}
+
+compose.desktop {
+    application {
+        mainClass = "org.imageoversound.desktop.MainKt"
+        nativeDistributions {
+            targetFormats(TargetFormat.Msi, TargetFormat.Exe)
+            packageName = "Phonon"
+            // jpackage wants MAJOR.MINOR.BUILD
+            packageVersion = appVersion.split(".").let { (it + listOf("0", "0")).take(3) }.joinToString(".")
+            description = "Pictures, files, text and voice as sound"
+            vendor = "Reyni"
+            appResourcesRootDir.set(nativeDir)
+            windows {
+                iconFile.set(rootProject.file("../python/imgsound_gui/icon.ico"))
+                menu = true
+                shortcut = true
+                menuGroup = "Phonon"
+                // fixed: lets a newer installer replace an older one
+                upgradeUuid = "6f1c2a8e-3d4b-4b7a-9c55-0e2f8a1d7b31"
+            }
+        }
+    }
+}
+tasks.matching { it.name in setOf("prepareAppResources", "run", "createDistributable") }.configureEach { dependsOn(copyRustDll) }

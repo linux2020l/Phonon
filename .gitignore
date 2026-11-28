@@ -17,6 +17,8 @@ desktop.ini
 android/.gradle/
 android/build/
 android/app/build/
+android/shared/build/
+android/desktop/build/
 android/.idea/
 android/.kotlin/
 android/local.properties

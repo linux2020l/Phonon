@@ -200,7 +200,13 @@ Chaquopy build is the tag `android-chaquopy-last` (Python 3.10 / numpy 1.23.3 / 
 only matter for rebuilding it: the `%USERPROFILE%\.venvs\imgsound310` venv). Build and install (JDK 17, Android SDK in
 `%LOCALAPPDATA%\Android\Sdk`, from `android/`): `.\gradlew.bat assembleDebug` (runs cargo-ndk)
 -> `app/build/outputs/apk/debug/app-debug.apk`; `adb install -r` it over wireless debugging.
-Versions are pinned on purpose: AGP 8.13.2, Kotlin 2.2.21, Compose BOM 2025.10.01 (BOM
+The redesign (docs/design: mockup `mockup/phonon_ui.html`, brief `REDESIGN_PROMPT.md`) moves both
+apps onto ONE Compose Multiplatform UI in `android/shared` (commonMain = UI, `jvmCommonMain` = `Core.kt`,
+the same JNI calls on Android and the PC) with two shells: `android/app` (still its old screens until the
+new ones reach parity) and `android/desktop` (the PC app: `imgsound_jni.dll` in its resources, no Python;
+replaces the PySide GUI when done). From `android/`: `.\gradlew.bat :desktop:run` (the PC app),
+`:shared:desktopTest` (the core in a plain JVM), `:desktop:packageMsi` (installer; needs WiX 3).
+Compose Multiplatform 1.9.3 (built for Kotlin 2.2). Versions are pinned on purpose: AGP 8.13.2, Kotlin 2.2.21, Compose BOM 2025.10.01 (BOM
 2026.x needs AGP 9.1 and compileSdk 37: do not upgrade without moving to AGP 9). `--systems codec2` needs
 `libcodec2.dll` in `%USERPROFILE%\.venvs\codec2` (from the FreeDATA wheel, see
 `bench_codec2.py`); Claude Code's auto mode blocks loading it, so the author runs that

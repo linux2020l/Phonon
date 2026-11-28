@@ -15,4 +15,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "ImageOverSound"
-include(":app")
+include(":app", ":shared", ":desktop")   // shared = the new UI + core calls (Compose Multiplatform); desktop = the PC app

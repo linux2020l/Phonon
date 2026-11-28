@@ -21,7 +21,7 @@ Writes, from the same numbers (Pillow + numpy; no SVG renderer needed):
             (Android 13+ themed icons: the line style) and drawable/ic_notify.xml (the
             notification's small icon: the small style)
   PC:       python/imgsound_gui/icon.ico (16-32 px from the small style, 48-256 from the full
-            one) and icon.png
+            one) and icon.png; android/desktop/src/main/resources/phonon.png (the Compose PC app)
 Run (from the repo root): python docs/design/icon/make_icons.py
 """
 from pathlib import Path
@@ -325,6 +325,9 @@ def write_pc(full, small):
     frames = [(small if s <= 32 else full).resize((s, s), Image.LANCZOS) for s in sizes]
     frames[-1].save(GUI / "icon.ico", sizes=[(s, s) for s in sizes], append_images=frames[:-1])
     frames[-1].save(GUI / "icon.png")
+    res = ROOT / "android" / "desktop" / "src" / "main" / "resources"     # the Compose PC app's window icon
+    res.mkdir(parents=True, exist_ok=True)
+    frames[-1].save(res / "phonon.png")
 
 
 if __name__ == "__main__":
