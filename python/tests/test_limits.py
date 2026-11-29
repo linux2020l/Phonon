@@ -92,7 +92,7 @@ def test_passphrase_errors_stay_what_they_are():
 
 
 def test_analog_meta_symbol_count_must_match_the_picture():
-    m = analog.get_modem("air-scan-analog")
+    m = analog.get_modem("air-analog")
     lay = Layout(1, 64, 48, 1, 1)
     good = analog.n_symbols(m, analog._reals_per_channel(64, 48, False, 32))
     for n_sym, ok in ((good, True), (0, False), (good + 1, False), (65535, False)):

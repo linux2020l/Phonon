@@ -143,7 +143,7 @@ def _fast_plan():
         plan += [_pic(n, PIC_SIZES["fhd"], "fhd", run) for n in _FAST]
         plan.append(_pic("air-4096qam", PIC_SIZES["4k"], "4k", run))
         if run <= 2:
-            plan.append(("air-scan-analog 720p", f"run {run}", "air-scan-analog",
+            plan.append(("air-analog 720p", f"run {run}", "air-analog",
                          {"analog": True, "picture": str(PICS / "720p.png"), "size": PIC_SIZES["720p"]}))
         plan.append((f"{NEURAL} 720p", f"run {run}", NEURAL,
                      {"neural": True, "picture": str(PICS / "720p.png")}))

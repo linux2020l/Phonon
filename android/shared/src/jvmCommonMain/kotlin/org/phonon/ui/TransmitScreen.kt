@@ -163,14 +163,15 @@ private fun TxContent(wide: Boolean = false) {
 private fun TxModems() {
     val t = TxModel
     val s = SettingsStore.current
-    val fams = listOf("digital" to tr("Phonon"), "analog" to tr("Analog"), "sstv" to tr("SSTV"), "fav" to tr("★"))
+    val fams = listOf("digital" to tr("Phonon"), "neural" to tr("Neural"), "sstv" to tr("SSTV"), "fav" to tr("★"))
     val list = t.modems.filter { m ->
         if (t.family == "fav") m.id in s.favourites else m.family == t.family && m.id !in s.hidden
     }
     LaunchedEffect(t.family, t.encodeVersion) { t.computeAirtimes(list) }
     Section(tr("Modem")) {
         Segmented(null, fams, t.family) { t.family = it }
-        if (list.isEmpty()) Hint(if (t.family == "fav") tr("Star a modem (☆) to keep it here.") else tr("All modes of this family are hidden (Settings)."))
+        if (list.isEmpty()) Hint(if (t.family == "fav") tr("Star a modem (☆) to keep it here.")
+            else if (t.family == "neural") tr("Neural modems (DeepJSCC, names ending in -ml) are coming in the next version.") else tr("All modes of this family are hidden (Settings)."))
         // the list scrolls on its own (the author): a FINGER dragging past its end moves on to
         // the page, but the inertia of a fling that started inside the list stops at its end.
         // `page` remembers whether the finger's last move went to the page: then the fling

@@ -82,8 +82,8 @@
    "fsk4  (0.5 kbit/s, ~108 s/4 kB)"
   ],
   [
-   "air-scan-analog",
-   "air-scan-analog  (ANALOG, experimental; quality = % of detail)"
+   "air-analog",
+   "air-analog  (ANALOG, experimental; quality = % of detail)"
   ]
  ],
  "modems": {
@@ -135,6 +135,14 @@
    "info": "OFDM 64QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc23, fast header, depth 32, repair 20%\nEXPERIMENTAL: needs a very clean path (phone right at the speaker); failed live at ~1 m (2026-11-25)",
    "warn": 1000000
   },
+  "air-analog": {
+   "analog": true,
+   "band": false,
+   "description": "ANALOG picture (experimental), line scan over OFDM (air profile, 1564 carriers in 12 bands of rows): noise softens it, a lost band costs lines, never the whole picture",
+   "hard": 0,
+   "info": "ANALOG picture (experimental), line scan over OFDM (air profile, 1564 carriers in 12 bands of rows): noise softens it, a lost band costs lines, never the whole picture\nNo FEC, no packets: the quality slider sets the % of the picture's detail sent (airtime grows with it)",
+   "warn": 0
+  },
   "air-bpsk": {
    "analog": false,
    "band": true,
@@ -150,14 +158,6 @@
    "hard": 10000000,
    "info": "OFDM QPSK (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc12, fast header, depth 12, repair 20%\nhalf the speed of air-16qam, close range; a moving hand did not hurt it in any test",
    "warn": 1000000
-  },
-  "air-scan-analog": {
-   "analog": true,
-   "band": false,
-   "description": "ANALOG picture (experimental), line scan over OFDM (air profile, 1564 carriers in 12 bands of rows): noise softens it, a lost band costs lines, never the whole picture",
-   "hard": 0,
-   "info": "ANALOG picture (experimental), line scan over OFDM (air profile, 1564 carriers in 12 bands of rows): noise softens it, a lost band costs lines, never the whole picture\nNo FEC, no packets: the quality slider sets the % of the picture's detail sent (airtime grows with it)",
-   "warn": 0
   },
   "fsk4": {
    "analog": false,

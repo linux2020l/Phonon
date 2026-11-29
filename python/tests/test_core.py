@@ -734,7 +734,7 @@ def test_analog_encode_and_transmit(grey, quality):
     img = _analog_picture()
     w, h = img.size
     groups = analog._groups(img, grey)
-    meta, grid, _ = analog.encode(img, grey, quality, "air-scan-analog")
+    meta, grid, _ = analog.encode(img, grey, quality, "air-analog")
     mb, re, im, prev = core.analog_encode(groups.ravel().tolist(), w, h, grey, quality)
     assert mb == meta.pack()
     assert np.max(np.abs(np.array(re) + 1j * np.array(im) - grid.ravel())) < 1e-9
@@ -744,7 +744,7 @@ def test_analog_encode_and_transmit(grey, quality):
     want = analog.idct(kept, norm="ortho", axis=2).ravel()
     assert np.max(np.abs(np.array(prev) - want)) < 1e-9
     sig, layout, _ = analog.transmit(img, max_size=(4096, 4096), grey=grey, quality=quality,
-                                     params=type("P", (), {"modem": "air-scan-analog"})())
+                                     params=type("P", (), {"modem": "air-analog"})())
     iid = packets.make_image_id(meta.pack(), np.asarray(img.resize((16, 12))).tobytes())
     ours = core.analog_transmit(groups.ravel().tolist(), w, h, grey, quality, iid)
     assert len(ours) == len(sig) and np.max(np.abs(np.array(ours) - sig)) < 1e-9
@@ -773,7 +773,7 @@ def test_analog_receiver(monkeypatch):
     rng = np.random.default_rng(3)
     img = _analog_picture(480, 320, seed=2)
     sig, layout, _ = analog.transmit(img, max_size=(4096, 4096), quality=60,
-                                     params=type("P", (), {"modem": "air-scan-analog"})())
+                                     params=type("P", (), {"modem": "air-analog"})())
     x = channel.add_noise(channel.clock_offset(np.concatenate([np.zeros(9000), sig]), 35), 22, 48000, rng)
     s = sync.find_all_preambles_python(x, 48000)[0]
     h, timing = pipeline._read_header(x, s, 48000)
@@ -808,7 +808,7 @@ def test_analog_in_the_receivers():
     rng = np.random.default_rng(21)
     img = _analog_picture(480, 320, seed=4)
     sig, _, _ = analog.transmit(img, max_size=(4096, 4096), quality=60,
-                                params=type("P", (), {"modem": "air-scan-analog"})())
+                                params=type("P", (), {"modem": "air-analog"})())
     x = channel.add_noise(channel.clock_offset(np.concatenate([np.zeros(20000), sig, np.zeros(20000)]), 30),
                           24, 48000, rng)
     r = _compare_receive(x)
@@ -934,7 +934,7 @@ def test_rx_status_equal():
     """The lamps and the text line after every event == rx_status.RxStatus."""
     from phonon import rx_status
     rng = np.random.default_rng(6)
-    modems = ["air-16qam", "narrow-bpsk", "air-1024qam-lo64", "narrow-qpsk@1000-2000", "fsk4", "air-scan-analog",
+    modems = ["air-16qam", "narrow-bpsk", "air-1024qam-lo64", "narrow-qpsk@1000-2000", "fsk4", "air-analog",
               "room-16qam", "air-4096qam"]
     fecs = ["ldpc12", "ldpc23", "ldpc", "rs", "analog"]
     for m in modems:
@@ -1208,11 +1208,11 @@ def test_bridge_transmit_file(tmp_path, monkeypatch):
     for data, name, is_text, is_voice, modem in [(b"CQ CQ de UR0TEST " * 3, "message.txt", True, False, "air-16qam"),
                                                  (rng.bytes(9000), "data.bin", False, False, "narrow-bpsk"),
                                                  (rng.bytes(300_000), "big.bin", False, False, "room-16qam"),
-                                                 (b"x" * 10, "a.txt", False, False, "air-scan-analog")]:
+                                                 (b"x" * 10, "a.txt", False, False, "air-analog")]:
         ref = b.encode_file(data, name, is_text, modem, is_voice)
         got = core.app_call("encode_file", json.dumps([name, is_text, modem, is_voice]), [data])
         assert json.loads(got) == json.loads(ref)
-        if modem == "air-scan-analog":
+        if modem == "air-analog":
             continue
         for bp in _BUILDS[:3] if len(data) < 100_000 else _BUILDS[2:3]:
             for pw, sign in [("", False), ("pw", False), ("", True), ("pw", True)]:
@@ -1296,7 +1296,7 @@ def test_bridge_transmit_picture():
             _same_build(core.app_call("build", json.dumps(args)), b.build(*args))
             _same_pcm(core.app_call("signal_pcm16", json.dumps(["both", 1.0, False])), b.signal_pcm16("both", 1.0))
     # analog: Kotlin hands over RGB at the sent size (here: image_codec._load, as the bridge)
-    ref = json.loads(b.encode_picture(buf.getvalue(), "whole", 1, 1, 320, 240, 30, False, "air-scan-analog"))
+    ref = json.loads(b.encode_picture(buf.getvalue(), "whole", 1, 1, 320, 240, 30, False, "air-analog"))
     small = image_codec._load(img, (320, 240))
     got = json.loads(core.app_call("set_analog", json.dumps([small.width, small.height, False, 30]),
                                    [small.convert("RGB").tobytes()]))
@@ -1307,7 +1307,7 @@ def test_bridge_transmit_picture():
     from PIL import Image
     pa, pb = (np.asarray(Image.open(io.BytesIO(base64.b64decode(x["preview"]))), float) for x in (got, ref))
     assert pa.shape == pb.shape and np.max(np.abs(pa - pb)) <= 8 and np.mean(np.abs(pa - pb)) < 2
-    args = ["air-scan-analog", "auto", 32, 0, -1, False, "", False, 0.0]
+    args = ["air-analog", "auto", 32, 0, -1, False, "", False, 0.0]
     g, r = json.loads(core.app_call("build", json.dumps(args))), json.loads(b.build(*args))
     assert g["text"] == r["text"] and abs(g["airtime"] - r["airtime"]) < 1e-9
     # the analog signal carries the pixel values, whose planes differ by the 2.5 levels above
@@ -1417,7 +1417,7 @@ def test_bridge_receive(tmp_path, monkeypatch):
     _rx_both(b, p[: len(p) // 2], tmp_path / "h1")
     _rx_both(b, p, tmp_path / "h2")
     # an analog picture
-    sig, _, _ = analog.transmit(img, (320, 240), False, 40, type("P", (), {"modem": "air-scan-analog"})())
+    sig, _, _ = analog.transmit(img, (320, 240), False, 40, type("P", (), {"modem": "air-analog"})())
     _rx_both(b, pieces(sig, snr=28), tmp_path / "an")
 
 

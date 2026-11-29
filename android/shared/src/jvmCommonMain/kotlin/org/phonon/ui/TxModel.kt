@@ -130,7 +130,8 @@ object TxModel {
             it.jsonArray[0].jsonPrimitive.content to it.jsonArray[1].jsonPrimitive.content }
         // by raw bit rate, fastest first (the author: the core's order is by the time for a
         // small file, which put 4096QAM third)
-        pairs("modem_choices").map { (id, l) -> ModemChoice(id, l, if (id.endsWith("-analog")) "analog" else "digital") }
+        // tabs (the author, 2026-11-29): Phonon = digital + the analog line scan, Neural = "-ml"
+        pairs("modem_choices").map { (id, l) -> ModemChoice(id, l, if (id.endsWith("-ml")) "neural" else "digital") }
             .sortedByDescending { it.rawKbps ?: -1.0 } +
             pairs("sstv_choices").map { (id, l) -> ModemChoice(id, l, "sstv") }
     }

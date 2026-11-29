@@ -12,7 +12,7 @@ def test_need_db_by_modulation_and_rate():
     assert abs(rx_status.need_db("narrow-qpsk", "ldpc23") - 4.2) < 1e-9   # 2/3 needs more
     assert rx_status.need_db("narrow-qpsk@1000-2000", "ldpc12") == 1.7    # custom band
     assert rx_status.need_db("fsk4", "ldpc") is None                       # no pilots
-    assert rx_status.need_db("air-scan-analog", "") is None
+    assert rx_status.need_db("air-analog", "") is None
 
 
 def test_block_snr_matches_the_channel():

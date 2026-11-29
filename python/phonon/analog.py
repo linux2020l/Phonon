@@ -1,4 +1,4 @@
-"""Analog pictures: a LINE SCAN over OFDM (air-scan-analog, EXPERIMENTAL, since
+"""Analog pictures: a LINE SCAN over OFDM (air-analog, EXPERIMENTAL, since
 2026-11-26; DESIGN E15). Graceful degradation instead of the digital cliff.
 
 It replaced the DCT analog modems narrow-analog / air-analog (2026-11-25, E4):
@@ -63,8 +63,8 @@ from . import fec, header, image_codec, modem_ofdm, packets, sync
 from .image_codec import LAYOUT_IMAGE, Layout
 
 FS = 48000
-ANALOG_MODEMS = ("air-scan-analog",)
-PROFILE = {"air-scan-analog": "air"}
+ANALOG_MODEMS = ("air-analog",)
+PROFILE = {"air-analog": "air"}
 PAPR_DB = 14.0            # E15: 12 dB (the DCT analog's) left a clipping floor of ~23 dB PSNR
 TRAIN_EVERY = 16          # one known symbol in 16: ~6 % of the body
 BLOCK_SYMBOLS = 48        # demodulated in blocks; timing tracked between them

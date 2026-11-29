@@ -43,7 +43,7 @@ def test_modem_in_a_custom_band():
     assert modem.get_modem("narrow-qpsk@1000-2000") is m             # cached
 
 
-@pytest.mark.parametrize("name", ["fsk4@1000-2000", "air-scan-analog@1000-2000",
+@pytest.mark.parametrize("name", ["fsk4@1000-2000", "air-analog@1000-2000",
                                   "narrow-qpsk@1100-2000", "nope-qpsk@1000-2000"])
 def test_modems_that_take_no_such_band(name):
     with pytest.raises(ValueError):

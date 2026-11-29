@@ -250,7 +250,7 @@ image_id (GUI / app: one per run), so a later transmission of the same picture c
 `transmit_objects(more=r)` is a "Send more" round of new repair symbols; the GUI / app also
 have a beacon (repeat until Stop). DESIGN 3.3. Experimental modems (test version, ids fixed
 anyway): `air-64qam`, `air-256qam`, `air-1024qam` (E12: 1024QAM 53 kbit/s live over the air), and the analog picture modem
-`air-scan-analog` (`phonon/analog.py`: a line scan over OFDM, row groups in 12 bands of carriers, no
+`air-analog` (`phonon/analog.py`: a line scan over OFDM, row groups in 12 bands of carriers, no
 packets or FEC, the quality setting = % of each 32-pixel row segment's DCT coefficients sent;
 `pipeline.receive` and `stream` branch on the header's modem; it replaced the DCT analog
 narrow-analog / air-analog on 2026-11-26, ids retired). DESIGN 6, E3 / E4 / E15. GUI tests: Qt widgets must die in the GUI thread (`test_gui` fixture collects

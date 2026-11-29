@@ -40,7 +40,7 @@ Phonon -> AFT (Acoustic Fountain Transport: objects, fountain code, packets, FEC
 | **ADP-1** | Acoustic Dense Protocol | air-bpsk ... air-4096qam, air-1024qam-lo64 | full band next to the speaker: up to 60 kbit/s live today (4096QAM), ~140 kbit/s the goal |
 | **AHP-1** | Acoustic Hardened Protocol | fsk4, narrow-\*, room-\* | noise, distance, radios (FM / SSB): slow, strong FEC |
 | **AQP-1** | Acoustic Quiet Protocol | ultra-\* | near ultrasound 17.4-20.4 kHz: nearly inaudible |
-| **AAP-1** | Acoustic Analog Protocol | air-scan-analog (DeepJSCC experimental) | analog pictures, the idea of SSTV: degrades gracefully, no cliff; does not use AFT |
+| **AAP-1** | Acoustic Analog Protocol | air-analog (DeepJSCC experimental) | analog pictures, the idea of SSTV: degrades gracefully, no cliff; does not use AFT |
 | **AXP-1** | Acoustic eXtreme Protocol | none yet (reserved) | cable / line-in, a nearly ideal channel: denser QAM, wider band |
 
 N in XXP-N is the revision of that profile's specification. A full name: **Phonon TX-5 /

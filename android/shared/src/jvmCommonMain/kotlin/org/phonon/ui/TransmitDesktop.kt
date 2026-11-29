@@ -166,7 +166,7 @@ private fun TxMainArea(modifier: Modifier) {
 private fun TxModemTable(modifier: Modifier) {
     val t = TxModel
     val s = SettingsStore.current
-    val fams = listOf("digital" to tr("Phonon"), "analog" to tr("Analog"), "sstv" to tr("SSTV"), "fav" to tr("★"))
+    val fams = listOf("digital" to tr("Phonon"), "neural" to tr("Neural"), "sstv" to tr("SSTV"), "fav" to tr("★"))
     val list = t.modems.filter { m ->
         if (t.family == "fav") m.id in s.favourites else m.family == t.family && m.id !in s.hidden
     }
@@ -181,7 +181,8 @@ private fun TxModemTable(modifier: Modifier) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(30.dp))
         }
-        if (list.isEmpty()) Hint(if (t.family == "fav") tr("Star a modem (☆) to keep it here.") else tr("All modes of this family are hidden (Settings)."))
+        if (list.isEmpty()) Hint(if (t.family == "fav") tr("Star a modem (☆) to keep it here.")
+            else if (t.family == "neural") tr("Neural modems (DeepJSCC, names ending in -ml) are coming in the next version.") else tr("All modes of this family are hidden (Settings)."))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             list.forEach { m ->
                 val sel = m.id == t.modem

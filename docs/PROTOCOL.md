@@ -27,7 +27,7 @@ Contents:
 9. Fountain code
 10. Objects and layouts (pictures)
 11. Files, text, voice, encryption, signatures
-12. Analog pictures (air-scan-analog)
+12. Analog pictures (air-analog)
 13. Near ultrasound (ultra-*)
 14. Doppler pilot
 15. Receiver behaviour (reference)
@@ -78,7 +78,7 @@ with its own body; it shares the preamble and the segment header.
 Names (informative, not on air; README "Names", DECISIONS A6): the layers from "objects"
 to "FEC" are **AFT** (Acoustic Fountain Transport). The modems are grouped in **PHY
 profiles**: ADP-1 (air-\*), AHP-1 (fsk4, narrow-\*, room-\*), AQP-1 (ultra-\*), AAP-1
-(air-scan-analog), AXP-1 (reserved: cable). The modem id (5, 16) implies the PHY
+(air-analog), AXP-1 (reserved: cable). The modem id (5, 16) implies the PHY
 profile; the preamble and the segment header are shared by all of them.
 
 ## 3. The signal on air
@@ -343,7 +343,7 @@ fsk4, analog, ultra.
 | 21 | air-1024qam (exp.) | 117300 | ldpc23 | 48 | 20 % | fast |
 | 22 | air-4096qam (exp.) | 140760 | ldpc23 | 64 | 20 % | fast |
 | 23-27 | ultra-bpsk / qpsk / 16qam / 64qam / 256qam (exp.) | 1607 ... 12857 | ldpc12 / 12 / 23 / 23 / 23 | 4 | 20 % | robust / robust / fast / fast / fast |
-| 28 | air-scan-analog (exp., 12) | - | none | - | - | fast |
+| 28 | air-analog (exp., 12) | - | none | - | - | fast |
 | 29 | air-1024qam-lo64 (exp., uneven: < 2.7 kHz 64QAM) | 111540 | ldpc23 | 48 | 20 % | fast |
 | 4-9, 16, 18, 19 | retired (acoustic-*, wide-*, wide-64qam, narrow-analog, air-analog) | | | | | |
 
@@ -531,7 +531,7 @@ The first byte of the reassembled objects tells: 0x01 wrapped, 0x81 sealed, 0x83
 A signed or sealed picture is sent as ONE WebP in a wrapped file with bit 3 (layout 3),
 never as tiles (so a sealed picture looks like any file).
 
-## 12. Analog pictures (`analog.py`, `air-scan-analog`, id 28, experimental)
+## 12. Analog pictures (`analog.py`, `air-analog`, id 28, experimental)
 
 No packets, no FEC: the picture's values ride on the air profile's OFDM carriers.
 
@@ -539,7 +539,7 @@ No packets, no FEC: the picture's values ride on the air profile's OFDM carriers
 | lead | preamble (fast) | gap | header | gap | meta frame | gap | body | tail |
 ```
 
-- Header: as 5, modem `air-scan-analog`, fec field "ldpc"/0, depth 1, n_blocks 1,
+- Header: as 5, modem `air-analog`, fec field "ldpc"/0, depth 1, n_blocks 1,
   layout 1 (width, height, 1x1).
 - **Meta frame**: 22 bytes padded, + CRC-16 (as the header), RS 16 parity, modulated as
   the header's kind (5.2; the air header since v8): `flags (bit 0 grey) | n_sym (2) | keep (1..32)
@@ -593,7 +593,7 @@ A plain tone through the whole signal (lead and tail included): `0.12 cos(2 pi P
 48000)`, n counted from the first sample of the transmission, before `AMPLITUDE` (~-11 dB of
 the OFDM power), with fades (4) of r = min(960, n_total // 2) samples at both ends:
 
-- every OFDM modem whose band contains 7000 Hz (every air-* modem, air-scan-analog, a
+- every OFDM modem whose band contains 7000 Hz (every air-* modem, air-analog, a
   custom band of narrow / room reaching it): **7000 Hz**, in the notch 6925-7075 Hz (6.3);
 - ultra: **17 200 Hz** (on air, below the band).
 
@@ -649,7 +649,7 @@ Not normative, but what the reference receiver relies on:
 14 air-qpsk, 15 air-16qam, 16 retired (wide-64qam), 17 air-64qam,
 18-19 retired (narrow-analog, air-analog), 20 air-256qam, 21 air-1024qam,
 22 air-4096qam, 23 ultra-bpsk, 24 ultra-qpsk, 25 ultra-16qam, 26 ultra-64qam,
-27 ultra-256qam, 28 air-scan-analog, 29 air-1024qam-lo64
+27 ultra-256qam, 28 air-analog, 29 air-1024qam-lo64
 ```
 
 FEC_IDS: 0 rs, 1 ldpc, 2 ldpc23, 3 ldpc12 (append only).

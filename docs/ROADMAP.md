@@ -37,7 +37,7 @@ Everything below stays planned; this only says what the first release waits for.
 | 256QAM / 1024QAM (experimental ids) | **live over the air: 1024QAM 4K photo at 53.4 kbit/s net** | 6.1 E12 |
 | 4096QAM (experimental); LDPC decoder 2x faster (only undecoded codewords iterate) | sim: from ~48 dB, clean BER 1e-2 from the DAC limit | 6.1 E12 |
 | Near ultrasound `ultra-bpsk ... ultra-256qam` (17.4-20.4 kHz, transverter; experimental) | sim: 0.5-5.9 kbit/s net; not live yet | 3.11 |
-| Analog line scan `air-scan-analog` replaced the DCT analog (porridge live) | sim: same airtime, +4-9 dB on lost bands / rooms | 6.1 E15 |
+| Analog line scan `air-analog` replaced the DCT analog (porridge live) | sim: same airtime, +4-9 dB on lost bands / rooms | 6.1 E15 |
 
 ## Done on 2026-11-28: the protocol in Rust (docs/CORE.md 11)
 
@@ -66,6 +66,16 @@ Everything below stays planned; this only says what the first release waits for.
 | Decision-directed noise estimate (E7 variant) | lost badly on HF fading | E7 |
 
 ## Next (in this order unless decided otherwise)
+
+**Neural modems in both apps (next, the author 2026-11-29; DECISIONS F3):** two modems
+`air-jscc-c16-ml` and `air-jscc-h16-ml` (E27's models) in a "Neural" tab of Transmit, the
+receiver finds them alone. Steps: (1) export both to ONNX (fp16), run them in the core with
+tract (Rust, MIT / Apache), CPU; (2) the framing of `experiments/e27_deepjscc/live.py`
+(preamble, header, meta frame, body; live-tested) into the Python reference and the core,
+new modem ids, PROTOCOL.md + vector; (3) Transmit / Receive; (4) a build -> receive test
+with a PSNR floor. Later: a model trained down to 0 dB (`--snr 0 45`), the NPU.
+Done 2026-11-29: `air-scan-analog` renamed `air-analog`; Transmit tabs Phonon (digital +
+the analog) / Neural / SSTV / ★.
 
 **Long tests (next, the author 2026-11-29; `-Plong`, run by hand, ~30-60 min):** an 8K picture
 built and received in full on air-1024qam (~33 min of audio); a 10-20 MB file built and
@@ -136,7 +146,7 @@ before the protocol settles (the Python GUI is handier while it changes).
     E25 (neural receiver go / no-go): better channel estimate only +0.5 dB, residual Gaussian,
     no speaker compression; the live 1024QAM error IS echo beyond the 18 ms prefix (-27 dB).
     E26 (RX-9): that echo canceller in the receiver (second pass). Then DeepJSCC
-    (E27, learned analog picture modem vs air-scan-analog / SSTV; GPU venv imgsound-ml ready).
+    (E27, learned analog picture modem vs air-analog / SSTV; GPU venv imgsound-ml ready).
 15. **Receiver structure** (author's question 2026-11-26, CORE 4.1): one shared front end
     (preamble + header), a back end per protocol: make it an explicit strategy per profile
     in the core; to think over.
@@ -156,7 +166,7 @@ before the protocol settles (the Python GUI is handier while it changes).
       Chaquopy's Python 3.10 has (lzma?); Rust has all of them.
     - Pictures, analog: a **neural analog transmitter + receiver** (DeepJSCC, E27): graceful
       degradation where digital fails. Order: finish the baseline (air, then FM), compare
-      at equal airtime with air-scan-analog / digital / SSTV over SNR; if it wins on weak
+      at equal airtime with air-analog / digital / SSTV over SNR; if it wins on weak
       signals: SwinJSCC / NTSCC (content-adaptive length), layered (DeepJSCC-l: every
       "Send more" round sharpens it). Generative decoders (they invent detail) only as an
       EXPERIMENT and only on the receiving side: the same signal decoded twice, the plain
@@ -191,7 +201,7 @@ before the protocol settles (the Python GUI is handier while it changes).
       trained on the author's RTX 5060; channel-group latents sent in order so a cut-off
       picture is decoded from what arrived (as the partial WebP). Generated detail only as
       an EXPERIMENT, with a visible warning to the user.
-    - **DeepJSCC** (E27): FIRST test the trained `air_c16` (equal airtime vs air-scan-analog,
+    - **DeepJSCC** (E27): FIRST test the trained `air_c16` (equal airtime vs air-analog,
       digital WebP and SSTV over SNR, rooms and FM, then live); THEN train a newer, larger
       model (SwinJSCC / NTSCC family, layered DeepJSCC-l for "Send more").
     - **Phonon Lite**: an edition of both apps without the neural parts (smaller, no model

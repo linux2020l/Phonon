@@ -301,7 +301,7 @@ def test_analog_modem_in_transmit_tab(app, tmp_path):
     from phonon_gui.rx_tab import RxTab
     from phonon_gui.tx_tab import TxTab
     tx = TxTab()
-    tx.select_modem("air-scan-analog")
+    tx.select_modem("air-analog")
     end = time.time() + 30
     while "analog" not in tx.image_info.text() and time.time() < end:
         app.processEvents()
@@ -317,7 +317,7 @@ def test_analog_modem_in_transmit_tab(app, tmp_path):
     while rx.result is None and time.time() < end:
         app.processEvents()
         time.sleep(0.02)
-    assert rx.result is not None and rx.result.ok and rx.result.modem == "air-scan-analog"
+    assert rx.result is not None and rx.result.ok and rx.result.modem == "air-analog"
     assert "carrier SNR" in rx.summary.text()
 
 

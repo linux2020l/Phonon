@@ -97,7 +97,9 @@ class WindowBlock(nn.Module):
 
         tok = windows(xp)
         pad_mask = (windows(valid) == 0)[..., 0].repeat(B, 1)          # True = ignore
-        pad_mask[pad_mask.all(dim=1)] = False                             # all-pad windows: no NaN
+        # all-pad windows: none masked (no NaN); the same as pad_mask[pad_mask.all(1)] = False,
+        # written without indexing so that it exports to ONNX without NonZero / ScatterND
+        pad_mask = pad_mask & ~pad_mask.all(dim=1, keepdim=True)
         h = self.n1(tok)
         tok = tok + self.att(h, h, h, key_padding_mask=pad_mask, need_weights=False)[0]
         tok = tok + self.mlp(self.n2(tok))

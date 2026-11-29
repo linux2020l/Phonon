@@ -24,12 +24,12 @@ pub const MODEM_IDS: [Option<&str>; 30] = [
     Some("room-bpsk"), Some("room-qpsk"), Some("room-16qam"),
     Some("air-bpsk"), Some("air-qpsk"), Some("air-16qam"),
     None, Some("air-64qam"),
-    None, None, // narrow-analog, air-analog (retired)
+    None, None, // narrow-analog, the DCT air-analog (retired; the name now = the line scan, 2026-11-29)
     Some("air-256qam"), Some("air-1024qam"),
     Some("air-4096qam"),
     Some("ultra-bpsk"), Some("ultra-qpsk"), Some("ultra-16qam"),
     Some("ultra-64qam"), Some("ultra-256qam"),
-    Some("air-scan-analog"),
+    Some("air-analog"),
     Some("air-1024qam-lo64"),
 ];
 pub const FEC_IDS: [&str; 4] = ["rs", "ldpc", "ldpc23", "ldpc12"];

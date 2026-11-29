@@ -340,7 +340,7 @@ const gotColor = e => `color-mix(in oklab, var(--pok) ${Math.round(45 + 55 * Mat
 const missColor = f => `color-mix(in oklab, var(--pmiss) ${Math.round(50 + 50 * f)}%, var(--surface))`;
 const MODEMS = ["air-4096qam (140.8 kbit/s)", "air-1024qam (117.3 kbit/s)", "air-256qam (93.8 kbit/s)", "air-64qam (70.4 kbit/s)", "air-16qam (46.9 kbit/s)",
   "air-qpsk (23.5 kbit/s)", "room-16qam (10.0 kbit/s)", "ultra-16qam (6.4 kbit/s)", "narrow-16qam (5.5 kbit/s)", "narrow-qpsk (2.8 kbit/s)",
-  "narrow-bpsk (1.4 kbit/s)", "fsk4 (0.5 kbit/s)", "air-scan-analog (ANALOG, experimental)"];
+  "narrow-bpsk (1.4 kbit/s)", "fsk4 (0.5 kbit/s)", "air-analog (ANALOG, experimental)"];
 const OBJECTS = [{ name: "preview", n: 6, k: 4 }, { name: "tile 1,1", n: 10, k: 8 }, { name: "tile 2,1", n: 10, k: 8 }, { name: "tile 1,2", n: 10, k: 8 }, { name: "tile 2,2", n: 10, k: 8 }];
 const NPKT = OBJECTS.reduce((a, o) => a + o.n, 0);
 // packets lost on the way in the receive demo (deterministic)

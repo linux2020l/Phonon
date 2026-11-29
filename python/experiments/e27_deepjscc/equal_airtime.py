@@ -11,7 +11,7 @@ Systems, every one a complete transmission (silence, preamble, header, body):
                   T is fixed by the picture size and sets the budget for the others;
   air-qpsk/16qam/64qam xK   our digital modems (default FEC, 10 % repair, whole picture),
                   the best WebP quality whose transmission fits K * T (K = 1, 2, 4);
-  scan xK         air-scan-analog with the best quality (% of DCT coefficients) fitting K * T.
+  scan xK         air-analog with the best quality (% of DCT coefficients) fitting K * T.
 Channels: ideal (AWGN), the measured rooms touching and 50 cm (out/hwtest/ir, E28), all
 with a 30 ppm clock error. SNR: average power in 3 kHz (all systems are OFDM with the same
 clipping, so the reference does not favour one of them).
@@ -90,7 +90,7 @@ def tx_digital(img, modem, quality):
 
 def tx_scan(img, quality):
     from phonon import analog, pipeline
-    sig, _, preview = analog.transmit(img, SIZE, False, quality, pipeline.ProtocolParams(modem="air-scan-analog"))
+    sig, _, preview = analog.transmit(img, SIZE, False, quality, pipeline.ProtocolParams(modem="air-analog"))
     return sig
 
 

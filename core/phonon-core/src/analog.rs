@@ -127,7 +127,7 @@ use crate::image::{self, Filter};
 use crate::ofdm::{self, OfdmModem};
 use crate::ofdm_rx::median;
 
-pub const MODEM: &str = "air-scan-analog";
+pub const MODEM: &str = "air-analog";
 pub const SEG: usize = 32;
 pub const BINS: [usize; 7] = [0, 1, 2, 4, 8, 16, 32];
 pub const N_CHANNELS: usize = 12;

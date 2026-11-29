@@ -87,12 +87,12 @@ MODEM_IDS = ["fsk4",
              "room-bpsk", "room-qpsk", "room-16qam",
              "air-bpsk", "air-qpsk", "air-16qam",          # since 2026-11-25
              None, "air-64qam",                            # wide-64qam retired; air-64qam experimental
-             None, None,                                   # retired 2026-11-26: narrow-analog, air-analog (DCT, E4)
+             None, None,                                   # retired 2026-11-26: narrow-analog, the DCT air-analog (E4; the name now = the line scan, 2026-11-29)
              "air-256qam", "air-1024qam",                  # experimental (E12, 2026-11-26)
              "air-4096qam",                                # experimental (E12)
              "ultra-bpsk", "ultra-qpsk", "ultra-16qam",    # experimental: near ultrasound
              "ultra-64qam", "ultra-256qam",                # (phonon.ultra, 2026-11-26)
-             "air-scan-analog",                            # analog line scan (phonon.analog, E15)
+             "air-analog",                            # analog line scan (phonon.analog, E15)
              "air-1024qam-lo64"]                           # experimental: 1024QAM, < 2.7 kHz 64QAM (E23)
 # Append only: the index is on air. ldpc = rate 7/8, ldpc23 = 2/3, ldpc12 = 1/2.
 FEC_IDS = ["rs", "ldpc", "ldpc23", "ldpc12"]

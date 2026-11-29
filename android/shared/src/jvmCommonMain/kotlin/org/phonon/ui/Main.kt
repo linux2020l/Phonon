@@ -159,7 +159,7 @@ fun SettingsScreen(wide: Boolean, about: String) {
 private fun ModesSection() {
     val s = SettingsStore.current
     var open by remember { mutableStateOf<String?>(null) }
-    val families = listOf("digital" to tr("Phonon digital"), "analog" to tr("Phonon analog"), "sstv" to tr("Classic SSTV"))
+    val families = listOf("digital" to tr("Phonon"), "neural" to tr("Neural (ML)"), "sstv" to tr("Classic SSTV"))
     Section(tr("Modes in the transmit list")) {
         families.forEach { (fam, title) ->
             val ids = TxModel.modems.filter { it.family == fam }

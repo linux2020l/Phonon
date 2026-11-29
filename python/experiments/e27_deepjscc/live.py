@@ -1,8 +1,8 @@
 """E27 live: the trained DeepJSCC model over real sound (experiment, PC only, ML venv).
 
-The transmission is framed like air-scan-analog (phonon/analog.py), so it reuses
+The transmission is framed like air-analog (phonon/analog.py), so it reuses
 everything that already works live there: preamble + fast header (modem id
-air-scan-analog, the picture size in the layout), the meta frame, and a body of OFDM
+air-analog, the picture size in the layout), the meta frame, and a body of OFDM
 symbols with a known training symbol every TRAIN_EVERY and blocks of BLOCK_SYMBOLS.
 Only the data cells differ: they carry the encoder's complex latent values in sending
 order (symbol by symbol, data cells ascending), not a line scan. The meta frame says
@@ -42,7 +42,7 @@ ROOT = HERE.parents[2]
 # worker processes load the same model).
 import os                                                          # noqa: E402
 MODEL = ROOT / "out" / "e27" / os.environ.get("PHONON_JSCC_MODEL", "air_c16") / "model.pt"
-MODEM = "air-scan-analog"
+MODEM = "air-analog"
 FS = 48000
 NEURAL_KEEP = 0            # the meta frame's keep field: 0 = DeepJSCC latents, not a line scan
 

@@ -391,6 +391,17 @@ Picture cut into 4 strips filled at once (3 channels each); a lost band still co
 every 3rd group of one strip. **Live**: works as the author wants; decoding on the phone
 is slow (Python), solved by the native core.
 
+### F3. The line scan is named air-analog; neural modems join as their own family (2026-11-29)
+**Decision** (the author): `air-scan-analog` is renamed `air-analog` (the on-air id is
+unchanged, so old recordings decode as before; the name belonged to the retired DCT analog
+of F1, whose id stays retired). Neural (DeepJSCC, E27) modems come into both apps as an
+experimental family "Neural", named after their model and ending in `-ml`:
+`air-jscc-c16-ml` (air_c16, 8.2 M parameters: better below 10 dB) and `air-jscc-h16-ml`
+(air_h16, 23.8 M: +0.7-1.4 dB from 15 dB, worse below 10). Both, because neither is
+better everywhere. The one Phonon analog moves into the Phonon tab of Transmit. Inference
+in the core (tract, ONNX), CPU first. **Cost**: ~16 + ~48 MB of models in each app; the
+ROADMAP's "1.0 without neural parts" becomes "1.0 with them as experimental".
+
 ## G. Process rules (learned the hard way)
 
 - **Every on-air choice is an id in an append-only table**; retired ids are never reused.
@@ -420,6 +431,6 @@ is slow (Python), solved by the native core.
 - 4-FSK 250 baud header (v2): died in rooms -> robust hopping header (C2).
 - Chirp-pair preamble: siren-like, offset-sensitive -> Costas + blip (C1).
 - acoustic-* and wide-* profiles -> air (B3).
-- DCT analog narrow-analog / air-analog -> air-scan-analog (F1).
+- DCT analog narrow-analog / air-analog -> air-scan-analog (F1), renamed air-analog (F3).
 - fsk4 as the default modem -> narrow-bpsk (2026-11-26).
 - Air pilot at 6 kHz -> 7 kHz (B9).

@@ -65,7 +65,7 @@ def test_quality_falls_gracefully_with_noise(modem):
 
 
 def test_more_detail_costs_airtime_and_gives_a_sharper_picture():
-    p = pipeline.ProtocolParams(modem="air-scan-analog")
+    p = pipeline.ProtocolParams(modem="air-analog")
     s1, _, p1 = analog.transmit(CARD, (320, 240), True, 20, p)
     s2, _, p2 = analog.transmit(CARD, (320, 240), True, 80, p)
     assert len(s2) > len(s1)
@@ -74,7 +74,7 @@ def test_more_detail_costs_airtime_and_gives_a_sharper_picture():
 
 
 def test_streaming_receiver_decodes_analog():
-    p = pipeline.ProtocolParams(modem="air-scan-analog")
+    p = pipeline.ProtocolParams(modem="air-analog")
     sig, _, _ = analog.transmit(CARD, (320, 240), True, 30, p)
     x = channel.add_noise(np.concatenate([np.zeros(FS), sig, np.zeros(FS)]), 30, FS,
                           np.random.default_rng(2))
@@ -83,13 +83,13 @@ def test_streaming_receiver_decodes_analog():
     for i in range(0, len(x), 4800):
         rx.feed(x[i: i + 4800])
     rx.flush()
-    assert len(rx.results) == 1 and rx.results[0].ok and rx.results[0].modem == "air-scan-analog"
+    assert len(rx.results) == 1 and rx.results[0].ok and rx.results[0].modem == "air-analog"
     assert _psnr(rx.results[0], grey=True) > 18
     assert "object" in events and events[-1] == "done"
 
 
 def test_cut_off_analog_body_gives_no_result_but_no_crash():
-    p = pipeline.ProtocolParams(modem="air-scan-analog")
+    p = pipeline.ProtocolParams(modem="air-analog")
     sig, _, _ = analog.transmit(CARD, (320, 240), True, 30, p)
     rx = stream.StreamReceiver()
     x = np.concatenate([np.zeros(FS), sig[: len(sig) // 2]])
@@ -103,7 +103,7 @@ def test_a_lost_band_costs_lines_not_the_picture():
     """The reason for the line scan (E15): a path that passes only up to 7 kHz
     (a third of the carriers) still gives a picture; the lost channels' rows are
     filled from their neighbours. The DCT analog gave ~11 dB PSNR (porridge)."""
-    p = pipeline.ProtocolParams(modem="air-scan-analog")
+    p = pipeline.ProtocolParams(modem="air-analog")
     sig, _, _ = analog.transmit(CARD, (320, 240), False, 100, p)
     model = dataclasses.replace(channel.MODELS["ideal"], band_hz=(100.0, 7000.0), filter_order=8,
                                 clock_ppm=30)
@@ -119,7 +119,7 @@ def test_picture_grows_in_several_places_while_it_arrives():
     are grey), and the last progress picture is not the final one."""
     import io
     from PIL import Image
-    p = pipeline.ProtocolParams(modem="air-scan-analog")
+    p = pipeline.ProtocolParams(modem="air-analog")
     sig, _, _ = analog.transmit(CARD, (640, 480), True, 100, p)
     x = channel.add_noise(np.concatenate([np.zeros(FS // 2), sig, np.zeros(FS // 2)]), 35, FS,
                           np.random.default_rng(4))

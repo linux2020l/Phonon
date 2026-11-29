@@ -144,7 +144,7 @@ def main():
     ap.add_argument("--blocks", type=int, default=4, help="hybrid: attention blocks per stage")
     ap.add_argument("--resume", action="store_true",
                     help="continue out/e27/NAME from its last checkpoint (same command line + --resume)")
-    ap.add_argument("--papr", type=float, default=14.0, help="TX PAPR target dB (air-scan-analog: 14)")
+    ap.add_argument("--papr", type=float, default=14.0, help="TX PAPR target dB (air-analog: 14)")
     ap.add_argument("--snr", type=float, nargs=2, default=(10.0, 45.0), help="training SNR range (dB in 3 kHz)")
     ap.add_argument("--crop", type=int, default=256)
     ap.add_argument("--batch", type=int, default=16)
