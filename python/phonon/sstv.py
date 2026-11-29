@@ -871,7 +871,7 @@ class LiveReceiver:
         """The audio ended: a picture under way ends with what arrived."""
         if self.pic is not None:
             self._progress()
-            self._finish()
+            self._finish(stopped=self._now() < self.pic["end"])
 
     def take_events(self) -> list:
         ev, self.events = self.events, []
@@ -901,8 +901,10 @@ class LiveReceiver:
         if self.n >= p["next"]:
             p["next"] = self.n + int(self.PROGRESS_S * SR)
             self._progress()
-            if self._now() >= p["end"] + 0.2 or self._quiet():
-                self._finish()
+            if self._now() >= p["end"] + 0.2:
+                self._finish(stopped=False)
+            elif self._quiet():
+                self._finish(stopped=True)
             return True
         return False
 
@@ -995,15 +997,16 @@ class LiveReceiver:
         p["done_lines"] = int(todo[-1]) + 1
         self.events.append(("progress", self._picture(rows=p["done_lines"] * m.rows_per_line)))
 
-    def _finish(self) -> None:
-        """Every line again with the final fit, in pieces; the picture done."""
+    def _finish(self, stopped: bool) -> None:
+        """Every line again with the final fit, in pieces; the picture done. stopped:
+        it ended before its time (the sender stopped, or the audio did)."""
         p, m = self.pic, self.pic["m"]
         T = m.line_ms / 1000
         r = p["b"] / T
         k = np.arange(m.lines)
         line_start = p["a"] + p["b"] * k - m.sync_offset_ms / 1000 * r
         n_in = int((line_start + T * r <= self._now() + 0.01).sum())
-        if p["pulses"]:                 # not the silence after a sender that stopped
+        if stopped and p["pulses"]:     # not the silence after a sender that stopped
             n_in = min(n_in, int(np.rint((p["pulses"][-1] - p["a"]) / p["b"])) + 1)
         snr = _snr_from_rho(list(p["rho"].values()))
         per = max(1, int(self.CHUNK_S // T))

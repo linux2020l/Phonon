@@ -44,10 +44,20 @@ import java.io.File
  * Transmit (picture, every protocol setting, play / save) and
  * Receive (listen live or open a WAV; the picture builds up as it arrives).
  */
+/**
+ * The screens' state for the whole process, not one Activity: turning the phone
+ * re-creates the Activity, and a receiver running on (its thread, the recorder) must
+ * still report to the state the new screen shows (before: listening "broke" on a turn).
+ */
+object Session {
+    val tx = TxState()
+    val rx = RxState()
+}
+
 class MainActivity : ComponentActivity() {
-    // Kept here, not in the screens: switching tabs keeps settings and results.
-    private val tx = TxState()
-    private val rx = RxState()
+    // Kept outside the screens (and the Activity): tabs and turns keep settings and results.
+    private val tx get() = Session.tx
+    private val rx get() = Session.rx
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -69,7 +79,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
                 var modems by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
-                var tab by remember { mutableStateOf(0) }
+                var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }   // kept on a turn
                 var error by remember { mutableStateOf(lastCrash) }
                 var about by remember { mutableStateOf("") }   // versions + native core
                 LaunchedEffect(Unit) {
@@ -136,8 +146,12 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        tx.player.stop()
-        rx.stopListening()
+        // A turn of the phone (a configuration change) re-creates the Activity: playing
+        // and listening go on (their state is in Session). Only a real close stops them.
+        if (!isChangingConfigurations) {
+            tx.player.stop()
+            rx.stopListening()
+        }
         super.onDestroy()
     }
 }

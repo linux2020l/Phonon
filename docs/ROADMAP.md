@@ -456,7 +456,13 @@ before the protocol settles (the Python GUI is handier while it changes).
        mode without VIS, AFC, slant, SNR from the sync pulses, an SNR-adaptive pixel window
        (+6-7 dB luma PSNR at 15 dB over a single-pixel estimator); `encode.py --sstv`,
        `decode.py` falls back to SSTV. Not yet: Robot 12 / 24 colour, B/W 36, FAX480, AVT,
-       MN / MC; real MMSSTV / ISS recordings; the Rust port; the live receiver (stream).
+       MN / MC; real MMSSTV / ISS recordings.
+    7. **Rust port + live receiver DONE** (2026-11-29, E30 6): sstv.rs, `sstv::Live` in the
+       app's Receive, live-tested laptop -> phone (Robot 36, Martin M1, PD 120 without VIS).
+       Next: the edge smear in a room (a green stripe at Robot 36's right edge; E30 6);
+       a no-VIS picture placed by its end; SSTV transmit in the app (with the new screens);
+       Try harder. The author will compare other decoders (MMSSTV, QSSTV, Robot36) with
+       ours on the same recordings.
 
 ## Later: SDR (not audio)
 

@@ -2031,6 +2031,22 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     `encode.py IMAGE OUT.wav --sstv MODE [--no-vis]` sends one; `decode.py` tries SSTV
     when no Phonon transmission is found (`--sstv`: SSTV only). Receive time in Python
     ~3 s for a 36 s picture.
+    6. **Live** (2026-11-29, `LiveReceiver` = core `sstv::Live`, in the app's Receive next
+       to Phonon; laptop left speaker -> S23+ lying next to it, mic "voice recognition"):
+       Robot 36, Martin M1 complete, straight, clock +10..+14 ppm, tuning -1 Hz, SNR 12-13
+       dB; PD 120 without VIS (joined 30 s late) found by its sync pulses, 398 rows. The
+       same recording on the PC: luma PSNR 23.9 (Robot 36) / 25.6 dB (Martin M1), what AWGN
+       at that SNR gives. The SNR does NOT rise with the volume (50 % -> 75 %: input peak
+       -41 -> -29 dBFS, SNR 12 -> 12 dB, luma 23.9 -> 24.1): the "noise" is the room's echo
+       (it grows with the signal). **Edge smear**: the first 4 and last 4 columns are off
+       (mean error 35-95 vs 7 inside; Robot 36: a green stripe on the right = the colour
+       scan's end read into the next 1200 Hz sync, Cr = Cb = 0). Not a timing error
+       (shifting the lines -0.5 ms fixes the right edge and spoils the left), and confining
+       the pixel window to its scan made the picture 3 dB worse (rejected). Open: the
+       room's impulse response from the sync pulses (as E25 / E26 for Phonon) and an
+       equaliser, or edge columns from the inner ones. A no-VIS picture's rows start at
+       the top (unknown first line): when the sender ends normally, the rows could be
+       placed so the last one is the picture's last.
   - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
     clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
     core_hz)` (carrier classes; experimental, no modem id), `experiments/

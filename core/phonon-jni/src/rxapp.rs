@@ -41,6 +41,9 @@ pub struct RxApp {
     sstv: ic::sstv::Live,
     /// the SSTV picture being received or the last one done
     sstv_pic: Option<ic::sstv::Picture>,
+    /// the lamps show SSTV (an SSTV event came after the last Phonon preamble)
+    sstv_shown: bool,
+    sstv_done: bool,
 }
 
 enum Pending {
@@ -84,7 +87,8 @@ pub fn new_receiver() -> i64 {
     let rx = ic::stream::StreamReceiver::new(true, true, Some(w.memory.clone()));
     w.receivers.insert(h, RxApp { rx, status: Default::default(), layout: None, objects: BTreeMap::new(),
                                   partial: BTreeMap::new(), file: None, saved: String::new(), pending: VecDeque::new(),
-                                  sstv: ic::sstv::Live::new(true), sstv_pic: None });
+                                  sstv: ic::sstv::Live::new(true), sstv_pic: None,
+                                  sstv_shown: false, sstv_done: false });
     h
 }
 
@@ -140,6 +144,23 @@ pub fn call(h: i64, name: &str, a: &Args) -> Res {
         "status_json" => {
             let level = a.0.first().and_then(|v| v.as_f64()).unwrap_or(-120.0);
             let l = r.status.lamps((level > -119.0).then_some(level), r.rx.pilot_locked());
+            if let (true, Some(p)) = (r.sstv_shown, &r.sstv_pic) {
+                // SSTV: input, sync pulses, VIS (warn: mode from the pulses), mode, lines, picture
+                let m = p.mode;
+                let picture = if !r.sstv_done { "off" } else if p.rows >= m.height { "ok" } else { "warn" };
+                return Ok(Out::Str(json!({
+                    "labels": ["input", "sync", "VIS", "mode", "lines", "picture"],
+                    "input": l.input, "pilot": if p.syncs > 0 { "ok" } else { "off" },
+                    "preamble": if p.vis { "ok" } else { "warn" }, "header": "ok",
+                    "data": if p.rows > 0 { "ok" } else { "off" }, "picture": picture,
+                    "snr_db": if p.snr_db.is_finite() { json!(p.snr_db) } else { Value::Null },
+                    "need_db": Value::Null, "modem": format!("SSTV {}", m.name),
+                    "text": format!("SSTV {}{}, tuning {:+.0} Hz, clock {:+.0} ppm", m.name,
+                                    if p.vis { "" } else { " (no VIS: found by its sync pulses)" },
+                                    p.offset_hz, p.clock_ppm),
+                    "progress": format!("{} · {}×{} — rows {} of {}", m.name, m.width, m.height, p.rows, m.height)
+                }).to_string()));
+            }
             Ok(Out::Str(json!({"input": l.input, "pilot": l.pilot, "preamble": l.preamble, "header": l.header,
                                "data": l.data, "picture": l.picture, "snr_db": l.snr_db, "need_db": l.need_db,
                                "modem": l.modem, "text": l.text, "progress": l.progress}).to_string()))
@@ -184,6 +205,8 @@ impl RxApp {
                          "snr_db": if p.snr_db.is_finite() { json!(p.snr_db) } else { Value::Null },
                          "complete": p.rows >= m.height, "notes": p.notes});
         self.sstv_pic = Some(p);
+        self.sstv_shown = true;
+        self.sstv_done = kind == "sstv_done";
         (kind.to_string(), out.to_string())
     }
 
@@ -225,6 +248,7 @@ impl RxApp {
                 self.status.event(&ev);
                 match ev {
                     Event::Preamble { start, score, freq_offset_hz, header, newer, fast_header } => {
+                        self.sstv_shown = false;           // the lamps show Phonon again
                         let text = match &header {
                             None => newer.map(|n| format!("NEWER protocol ({n}): update the app")),
                             Some(h) => Some(format!("{}, {}, depth {}, {}", h.modem, h.fec, h.depth, ic::tx::segment_label(h))),

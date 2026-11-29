@@ -592,11 +592,13 @@ private fun lampColor(state: String) = when (state) {
 fun SyncRow(st: JSONObject) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        for (name in listOf("input", "pilot", "preamble", "header", "data", "picture")) {
+        // SSTV brings its own labels for the same six lamps (sync, VIS, mode, lines)
+        val labels = st.optJSONArray("labels")
+        for ((i, name) in listOf("input", "pilot", "preamble", "header", "data", "picture").withIndex()) {
             Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 Box(Modifier.size(10.dp).background(lampColor(st.optString(name)), CircleShape))
-                Text(name, style = MaterialTheme.typography.labelSmall)
+                Text(labels?.optString(i) ?: name, style = MaterialTheme.typography.labelSmall)
             }
         }
     }

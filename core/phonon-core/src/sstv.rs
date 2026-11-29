@@ -1219,7 +1219,8 @@ impl Live {
     pub fn flush(&mut self) {
         if self.pic.is_some() {
             self.progress();
-            self.finish();
+            let stopped = self.now() < self.pic.as_ref().unwrap().end;
+            self.finish(stopped);
         }
     }
 
@@ -1254,8 +1255,10 @@ impl Live {
             p.next = self.n + (PROGRESS_S * FS) as usize;
             self.progress();
             let end = self.pic.as_ref().unwrap().end;
-            if self.now() >= end + 0.2 || self.quiet() {
-                self.finish();
+            if self.now() >= end + 0.2 {
+                self.finish(false);
+            } else if self.quiet() {
+                self.finish(true);
             }
             return true;
         }
@@ -1386,8 +1389,9 @@ impl Live {
         self.events.push(LiveEvent::Progress(pic));
     }
 
-    /// Every line again with the final fit, in pieces; the picture done.
-    fn finish(&mut self) {
+    /// Every line again with the final fit, in pieces; the picture done. stopped: it
+    /// ended before its time (the sender stopped, or the audio did).
+    fn finish(&mut self, stopped: bool) {
         let p = self.pic.as_ref().unwrap();
         let m = p.m;
         let t_line = m.line_ms() / 1000.0;
@@ -1396,7 +1400,7 @@ impl Live {
             .map(|k| p.a + p.b * k as f64 - m.sync_offset_ms() / 1000.0 * r).collect();
         let now = self.now();
         let mut n_in = line_start.iter().filter(|ls| *ls + t_line * r <= now + 0.01).count();
-        if let Some(&last) = p.pulses.last() {
+        if let (true, Some(&last)) = (stopped, p.pulses.last()) {
             // not the silence after a sender that stopped
             n_in = n_in.min((rint((last - p.a) / p.b) + 1.0).max(0.0) as usize);
         }
