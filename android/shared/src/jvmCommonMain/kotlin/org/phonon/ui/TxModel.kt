@@ -66,6 +66,11 @@ object TxModel {
     var sign by mutableStateOf(false)
     var beacon by mutableStateOf(false)
     var speaker by mutableStateOf("both")
+    // the protocol's own settings (Advanced): auto = by modem
+    var fec by mutableStateOf("auto")              // auto | ldpc12 | ldpc23 | ldpc | rs
+    var depth by mutableStateOf(0)                 // interleaving depth, 0 = auto
+    var repair by mutableStateOf(-1f)              // repair packets %, -1 = auto
+    var band by mutableStateOf("own")              // own | 1000-2000 | 300-2700
 
     // what the encoded content looks like / is
     var preview by mutableStateOf<ImageBitmap?>(null)
@@ -83,6 +88,10 @@ object TxModel {
     var playingAirtime by mutableStateOf(0.0)
     var playNote by mutableStateOf("")
     var moreRound by mutableStateOf(0)
+    /** The packet map of the built signal: (object, label, K, packets) rows and the blocks
+     *  on air (start s, end s, [(object, packet)]). */
+    var mapRows by mutableStateOf(listOf<MapRowTx>())
+    var blocks by mutableStateOf(listOf<TxBlockUi>())
 
     val player by lazy { SignalPlayback(Player(), File(appDataDir(), "cache").apply { mkdirs() }) }
     private val ui = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -113,7 +122,16 @@ object TxModel {
 
     /** Everything the built signal depends on: while it differs, the button reads Build. */
     fun key(): List<Any?> = listOf(content, image, file, text, sizeIdx, mode, quality.toInt(), grey, modem,
-        encrypt, if (encrypt) passphrase else "", sign)
+        encrypt, if (encrypt) passphrase else "", sign, fec, depth, repair.toInt(), band)
+
+    /** The modem name sent with: with the custom band when chosen and the modem takes one
+     *  ("narrow-qpsk@1000-2000": the band goes into the header). */
+    fun sendModem(): String {
+        if (band == "own" || analogLike) return modem
+        val (lo, hi) = band.split("-").map { it.toInt() }
+        return runCatching { if (Core.str("takes_band", modem) == "True") Core.str("modem_with_band", modem, lo, hi) else modem }
+            .getOrDefault(modem)
+    }
 
     /** Encode the content with the current settings (the core keeps it for the build and
      *  for the airtime list); off the UI thread. */
@@ -169,11 +187,18 @@ object TxModel {
         plan = "Building…"
         thread(name = "build") {
             try {
-                val o = Json.parseToJsonElement(Core.str("build", modem, "auto", 32, 0, -1.0, false,
+                val o = Json.parseToJsonElement(Core.str("build", sendModem(), fec, 32, depth, repair.toDouble(), false,
                     if (encrypt && !analogLike) passphrase else "", sign && !analogLike, 0.0)).jsonObject
+                val rows = o["rows"]!!.jsonArray.map { r -> r.jsonArray.let {
+                    MapRowTx(it[0].jsonPrimitive.int, it[1].jsonPrimitive.content, it[2].jsonPrimitive.int, it[3].jsonPrimitive.int) } }
+                val blks = o["blocks"]!!.jsonArray.map { b -> b.jsonArray.let { a ->
+                    TxBlockUi(a[0].jsonPrimitive.double, a[1].jsonPrimitive.double,
+                        a[2].jsonArray.map { p -> p.jsonArray[0].jsonPrimitive.int to p.jsonArray[1].jsonPrimitive.int }) } }
                 post {
                     plan = humanFec(o["text"]!!.jsonPrimitive.content)
                     airtime = o["airtime"]!!.jsonPrimitive.double
+                    mapRows = rows
+                    blocks = blks
                     moreRound = 0
                     builtKey = snapshot
                     building = false
@@ -233,3 +258,9 @@ object TxModel {
     /** The key's state for signing: {} = no key yet. */
     fun keyInfo(): JsonObject = runCatching { Json.parseToJsonElement(Core.str("key_info")).jsonObject }.getOrElse { JsonObject(emptyMap()) }
 }
+
+/** A row of the packet map: one object (picture part, file part), its K and packets sent. */
+data class MapRowTx(val obj: Int, val label: String, val k: Int, val n: Int)
+
+/** A block on air: [start, end) seconds and its (object, packet) list. */
+data class TxBlockUi(val start: Double, val end: Double, val packets: List<Pair<Int, Int>>)

@@ -33,6 +33,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.ContentScale
@@ -64,8 +69,8 @@ fun TransmitScreen(wide: Boolean) {
         delay(300)
         t.encode()
     }
-    if (wide) Panes(true, { TxPresets(); TxContent() }, { TxModems() }, { TxActions(); TxAdvanced() })
-    else Panes(false, { TxPresets(); TxContent(); TxModems(); TxActions(); TxAdvanced() })
+    if (wide) Panes(true, { TxPresets(); TxContent() }, { TxModems() }, { TxActions(); TxPacketMap(); TxAdvanced() })
+    else Panes(false, { TxPresets(); TxContent(); TxModems(); TxActions(); TxPacketMap(); TxAdvanced() })
 }
 
 @Composable
@@ -147,7 +152,13 @@ private fun TxModems() {
     Section("Modem") {
         Segmented(null, fams, t.family) { t.family = it }
         if (list.isEmpty()) Hint(if (t.family == "fav") "Star a modem (☆) to keep it here." else "All modes of this family are hidden (Settings).")
-        Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+        // the list scrolls on its own; at its end the rest of a fling stops here instead of
+        // scrolling the whole screen (the author)
+        val swallow = remember { object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) = available
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity) = available
+        } }
+        Column(Modifier.heightIn(max = 420.dp).nestedScroll(swallow).verticalScroll(rememberScrollState())) {
             list.forEach { m ->
                 val sel = m.id == t.modem
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
@@ -229,6 +240,15 @@ private fun TxAdvanced() {
             LabeledSlider("Level", SettingsStore.current.level, 0.05f..2f, shown = { "${(it * 100).toInt()} %" }) { v ->
                 SettingsStore.update { it.copy(level = v) } }
             if (!t.analogLike) {
+                Dropdown("Error correction", listOf("auto" to "auto (by modem)", "ldpc12" to "LDPC 1/2 (robust)",
+                    "ldpc23" to "LDPC 2/3", "ldpc" to "LDPC 7/8 (fast)", "rs" to "Reed-Solomon (old)"), t.fec, { t.fec = it })
+                LabeledSlider("Repair packets", if (t.repair < 0) 10f else t.repair, 0f..100f, 19,
+                    shown = { if (t.repair < 0) "auto" else "${it.toInt()} %" }) { t.repair = it }
+                if (t.repair >= 0) OutlinedButton(onClick = { t.repair = -1f }) { Text("Repair: back to auto") }
+                Dropdown("Interleaving depth", listOf(0 to "auto (by modem)", 1 to "1", 4 to "4", 8 to "8", 16 to "16",
+                    24 to "24", 48 to "48"), t.depth, { t.depth = it })
+                Dropdown("Band", listOf("own" to "the modem's own band", "1000-2000" to "1000-2000 Hz (narrow radio filter)",
+                    "300-2700" to "300-2700 Hz (SSB / voice channel)"), t.band, { t.band = it })
                 SwitchRow("Encrypt", "with a passphrase: NOT allowed on amateur bands", t.encrypt) { t.encrypt = it }
                 if (t.encrypt) OutlinedTextField(t.passphrase, { t.passphrase = it }, Modifier.fillMaxWidth(),
                     label = { Text("Passphrase") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
@@ -240,3 +260,37 @@ private fun TxAdvanced() {
     }
 }
 
+
+/** The packets of the built signal: grey not sent, green sent, amber on air now (follows
+ *  the playback position). One row per object (picture part / file part). */
+@Composable
+private fun TxPacketMap() {
+    val t = TxModel
+    if (t.mapRows.isEmpty() || t.builtKey != t.key()) return
+    val sig = LocalSignal.current
+    val faint = MaterialTheme.colorScheme.surfaceVariant
+    val pos = if (t.playing && t.moreRound == 0) t.position else -1.0
+    val state = HashMap<Pair<Int, Int>, Int>()            // 1 sent, 2 on air
+    if (pos >= 0) for (b in t.blocks) {
+        val c = when { b.end <= pos -> 1; b.start <= pos -> 2; else -> break }
+        b.packets.forEach { state[it] = c }
+    }
+    Section("Packets") {
+        t.mapRows.forEach { r ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(r.label, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(56.dp))
+                androidx.compose.foundation.Canvas(Modifier.weight(1f).height(12.dp)) {
+                    val n = r.n.coerceAtLeast(1)
+                    val w = size.width / n
+                    for (e in 0 until n) {
+                        val c = when (state[r.obj to e]) { 1 -> sig.ok; 2 -> sig.air; else -> faint }
+                        drawRect(c, androidx.compose.ui.geometry.Offset(e * w, 0f),
+                            androidx.compose.ui.geometry.Size((w - 1f).coerceAtLeast(1f), size.height))
+                    }
+                }
+                Text("${r.k}/${r.n}", fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            }
+        }
+        Hint("Grey: not sent yet · green: sent · amber: on air. K of N are needed per part.")
+    }
+}

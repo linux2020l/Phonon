@@ -298,6 +298,9 @@ before the protocol settles (the Python GUI is handier while it changes).
       lamps in a column beside it (the author); off: the lamps in a row. Next version (the
       author): with the waterfall off, a COMPACT packet map takes its place beside the
       lamps; with it on, the packet map stays below.
+    - **Modem list order** (the author, 2026-11-29, later): fastest first for real (today
+      the core table's order: air-4096qam stands third although it is the fastest); sort
+      by the airtime computed for the current content.
     - **App icon choice** (the author, 2026-11-29, after a set of style variants of our icon:
       `Icons/`, not in git): Settings -> "App icon" (Android: activity-alias per icon; PC:
       the window / shortcut icon). Main stays the phosphor-green one, refined with details
