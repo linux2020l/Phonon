@@ -24,7 +24,7 @@ import org.phonon.app.AudioDevices
  */
 @Composable
 fun PhononMain(about: String) {
-    LaunchedEffect(Unit) { SettingsStore.load() }
+    LaunchedEffect(Unit) { SettingsStore.load(); RxModel.loadSaved() }
     val s = SettingsStore.current
     val theme = when (s.theme) { "Dark" -> ThemeMode.Dark; "Light" -> ThemeMode.Light; else -> ThemeMode.System }
     PhononApp(about, theme) { screen, wide ->

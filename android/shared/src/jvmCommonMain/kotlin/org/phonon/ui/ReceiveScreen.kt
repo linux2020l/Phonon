@@ -39,6 +39,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.booleanOrNull
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
@@ -54,9 +60,9 @@ fun ReceiveScreen(wide: Boolean) {
     val s = SettingsStore.current
     if (wide) Panes(true, { RxButtons(); RxStatus(m.status, m.levelDb, s) },
         { RxPicture() },
-        { RxResultCard(); RxSaved(); RxLog() })
+        { RxFileCard(); RxResultCard(); RxSaved(); RxLog() })
     else Panes(false, {
-        RxButtons(); RxStatus(m.status, m.levelDb, s); RxPicture(); RxResultCard(); RxSaved(); RxLog()
+        RxButtons(); RxStatus(m.status, m.levelDb, s); RxPicture(); RxFileCard(); RxResultCard(); RxSaved(); RxLog()
     })
 }
 
@@ -166,6 +172,7 @@ private fun Meter(title: String, value: String, frac: Float, mark: Float?, color
 private fun RxPicture() {
     val m = RxModel
     val sig = LocalSignal.current
+    if (m.picture == null && m.file != null) return
     Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).clip(RoundedCornerShape(10.dp)).background(sig.scope),
         contentAlignment = Alignment.Center) {
         val pic = m.picture
@@ -211,6 +218,64 @@ private fun RxLog() {
         if (RxModel.log.isEmpty()) Hint("No preambles yet.")
         Column(Modifier.heightIn(max = 260.dp)) {
             RxModel.log.take(20).forEach { Text(it, fontSize = 11.sp, fontFamily = FontFamily.Monospace) }
+        }
+    }
+}
+
+
+/**
+ * A file, a text message or encrypted / signed content: the passphrase field, the message,
+ * the file's name and size, and who signed it (green trusted, amber unknown key, red
+ * otherwise: colour AND words).
+ */
+@Composable
+private fun RxFileCard() {
+    val m = RxModel
+    val f = m.file ?: return
+    val sig = LocalSignal.current
+    fun b(k: String) = f[k]?.jsonPrimitive?.booleanOrNull == true
+    fun str(k: String) = f[k]?.jsonPrimitive?.contentOrNull ?: ""
+    val size = f["size"]?.jsonPrimitive?.intOrNull ?: 0
+    val sizeText = when {
+        size < 1000 -> "$size B"
+        size < 1_000_000 -> String.format(java.util.Locale.US, "%.1f kB", size / 1000.0)
+        else -> String.format(java.util.Locale.US, "%.2f MB", size / 1e6)
+    }
+    Section(null) {
+        when {
+            b("locked") -> {
+                Text("Encrypted · received complete", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Hint(if (b("wrong")) "Wrong passphrase (or the data was changed): check it with the sender and try again."
+                     else "It opens only with the sender's passphrase.")
+                OutlinedTextField(m.passphrase, { m.passphrase = it }, Modifier.fillMaxWidth(),
+                    label = { Text("Passphrase") }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation())
+                Button(onClick = { m.openSealed() }, enabled = !m.opening && m.passphrase.isNotEmpty()) {
+                    Text(if (m.opening) "Opening…" else "Open")
+                }
+            }
+            str("bad").isNotEmpty() -> Text("Received, but it cannot be opened: ${str("bad")}", color = sig.bad)
+            !b("complete") -> Text("Receiving " + (if (b("sealed")) "an encrypted file" else if (b("text")) "a text message"
+                else str("name").ifEmpty { "a file" }) + (if (size > 0) ", $sizeText" else "") +
+                ": ${f["parts"]?.jsonPrimitive?.intOrNull ?: 0} of ${f["n"]?.jsonPrimitive?.intOrNull ?: 0} part(s)",
+                fontWeight = FontWeight.SemiBold)
+            b("text") -> SelectionContainer {          // long press: copy the message
+                Text(str("message"), fontSize = 17.sp)
+            }
+            else -> {
+                Text(str("name"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Text(sizeText + (if (b("crc_ok")) "" else "  ·  CRC MISMATCH: damaged"),
+                    color = if (b("crc_ok")) MaterialTheme.colorScheme.onSurface else sig.bad)
+                if (b("voice")) Hint("Voice message: open it from the received folder (playback in the app comes next).")
+            }
+        }
+        (f["signature"] as? JsonObject)?.let { s ->
+            val status = s["status"]?.jsonPrimitive?.contentOrNull ?: ""
+            Text(s["text"]?.jsonPrimitive?.contentOrNull ?: "", color = when (status) {
+                "trusted" -> sig.ok; "unknown" -> sig.warn; else -> sig.bad })
+            if (status == "unknown") OutlinedButton(onClick = { m.trustSigner(s["line"]!!.jsonPrimitive.content) }) {
+                Text("Trust this key")
+            }
         }
     }
 }

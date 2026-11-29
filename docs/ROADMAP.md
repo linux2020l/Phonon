@@ -294,6 +294,10 @@ before the protocol settles (the Python GUI is handier while it changes).
       its band and interference); off = the lamps and the SNR bar stay. Optional
       **spectrum plot above the waterfall** as in SDR programs (WebSDR, SDR#): the current
       spectrum as a line (with a slow peak-hold and the modem's band marked), default OFF.
+      Done in the new UI (2026-11-29): the waterfall inside the receive status card, the
+      lamps in a column beside it (the author); off: the lamps in a row. Next version (the
+      author): with the waterfall off, a COMPACT packet map takes its place beside the
+      lamps; with it on, the packet map stays below.
     - **App icon choice** (the author, 2026-11-29, after a set of style variants of our icon:
       `Icons/`, not in git): Settings -> "App icon" (Android: activity-alias per icon; PC:
       the window / shortcut icon). Main stays the phosphor-green one, refined with details

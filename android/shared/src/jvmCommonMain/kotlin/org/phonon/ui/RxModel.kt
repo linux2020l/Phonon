@@ -69,6 +69,11 @@ object RxModel : RxListener {
     var result by mutableStateOf<RxResult?>(null)
     val log = mutableStateListOf<String>()
     val saved = mutableStateListOf<SavedItem>()
+    /** A file / message / encrypted or signed content: what the core knows of it (file_info). */
+    var file by mutableStateOf<JsonObject?>(null)
+    var passphrase by mutableStateOf("")
+    var opening by mutableStateOf(false)
+    private var savedLoaded = false
     val waterfall = WaterfallModel()
 
     private val recorder = Recorder()
@@ -164,7 +169,57 @@ object RxModel : RxListener {
         }
     }
 
+    /** The received folder's newest files (dated names sort by time): the list survives a
+     *  restart of the app. */
+    fun loadSaved() {
+        if (savedLoaded) return
+        savedLoaded = true
+        val names = receivedDir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() }
+            ?.map { it.name } ?: return
+        saved.addAll(names.take(30).map { SavedItem(it, !it.contains("_partial")) })
+    }
+
+    /** Try the passphrase on encrypted content (key derivation takes a moment: off the UI thread). */
+    fun openSealed() {
+        val r = receiver ?: return
+        val pw = passphrase
+        opening = true
+        thread(name = "open-sealed") {
+            val info = runCatching { Json.parseToJsonElement(r.fileInfo(receivedDir.path, pw)).jsonObject }.getOrNull()
+            val pic = runCatching { png(r.picturePng()) }.getOrNull()
+            post {
+                if (info != null) file = info
+                if (pic != null) picture = pic
+                opening = false
+                info?.get("saved")?.jsonPrimitive?.content?.takeIf { it.isNotEmpty() }?.let {
+                    val name = dated(it)
+                    saved.add(0, SavedItem(name, true))
+                    val what = if (info["text"]?.jsonPrimitive?.booleanOrNull == true) "Message" else "File"
+                    result = result?.copy(title = "$what opened", ok = true, lines = result!!.lines + "Saved: $name")
+                }
+            }
+        }
+    }
+
+    /** Add the signer's key to the trusted keys, then show the new status. */
+    fun trustSigner(line: String) {
+        thread(name = "trust") {
+            runCatching { org.phonon.app.Core.str("trust_key", line) }
+            openSealed()
+        }
+    }
+
+    /** A received file's name with the date in front (ROADMAP 21: dated names), renamed in
+     *  place; returns the new name (or the old one if the rename failed). */
+    private fun dated(path: String): String {
+        val f = File(path)
+        if (Regex("^\\d{4}-\\d{2}-\\d{2}_").containsMatchIn(f.name)) return f.name
+        val to = File(f.parentFile, "${stamp()}_${f.name}")
+        return if (!to.exists() && f.renameTo(to)) to.name else f.name
+    }
+
     private fun clear() {
+        file = null
         picture = null
         caption = ""
         result = null
@@ -217,6 +272,7 @@ object RxModel : RxListener {
             }
         }
         post {
+            if (file != null) this.file = file
             when (kind) {
                 "preamble" -> {
                     val h = d["header"]?.jsonPrimitive?.contentOrNullSafe() ?: "header not decoded"
@@ -244,7 +300,7 @@ object RxModel : RxListener {
                     val lines = mutableListOf(d["text"]!!.jsonPrimitive.content)
                     file?.get("message")?.jsonPrimitive?.content?.takeIf { it.isNotEmpty() }?.let { lines.add(0, it) }
                     val saveName = file?.get("saved")?.jsonPrimitive?.content?.takeIf { it.isNotEmpty() }
-                        ?.let { File(it).name } ?: savedName
+                        ?.let { dated(it) } ?: savedName
                     if (saveName != null) { lines.add("Saved: $saveName"); saved.add(0, SavedItem(saveName, ok)) }
                     result = RxResult(title, ok, lines)
                     val name = status?.get("progress")?.jsonPrimitive?.content?.substringBefore(" — ")
