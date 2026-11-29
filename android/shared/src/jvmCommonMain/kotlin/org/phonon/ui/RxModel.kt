@@ -45,6 +45,9 @@ object UiHooks {
     /** Let the user pick a file of this MIME type (image, audio, or any): its bytes
      *  and name, or (null, null) when cancelled. */
     var openFile: (mime: String, onPicked: (ByteArray?, String?) -> Unit) -> Unit = { _, cb -> cb(null, null) }
+    /** Save bytes where the user chooses (Android: the system "save as"; the PC: a file
+     *  dialog); the callback gets a message for the screen. */
+    var saveFile: (name: String, mime: String, bytes: ByteArray, done: (String) -> Unit) -> Unit = { _, _, _, d -> d("cannot save here") }
     /** The test card bundled with the app (Android: assets; the PC: resources). */
     var testCard: () -> ByteArray? = { null }
 }
@@ -219,6 +222,23 @@ object RxModel : RxListener {
         if (Regex("^\\d{4}-\\d{2}-\\d{2}_").containsMatchIn(f.name)) return f.name
         val to = File(f.parentFile, "${stamp()}_${f.name}")
         return if (!to.exists() && f.renameTo(to)) to.name else f.name
+    }
+
+    /** The picture received (Phonon: the received WebP itself when complete and whole, else
+     *  a PNG; SSTV: PNG) to where the user chooses. */
+    fun savePictureAs() {
+        val r = receiver ?: return
+        thread(name = "save-as") {
+            val sstv = status?.get("labels") != null
+            val pair: Pair<ByteArray, String>? = if (sstv) r.sstvPng().takeIf { it.isNotEmpty() }?.let { it to "png" }
+                else runCatching { r.savePicture() }.getOrNull()
+            if (pair == null) { post { statusLine = "Nothing to save yet" }; return@thread }
+            val (bytes, ext) = pair
+            val name = "${stamp()}_received.$ext"
+            post {
+                UiHooks.saveFile(name, if (ext == "webp") "image/webp" else "image/png", bytes) { msg -> post { statusLine = msg } }
+            }
+        }
     }
 
     private fun clear() {

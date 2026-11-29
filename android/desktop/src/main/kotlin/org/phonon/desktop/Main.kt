@@ -21,6 +21,13 @@ fun main() {
         val f = d.file?.let { java.io.File(d.directory, it) }
         cb(f?.let { runCatching { it.readBytes() }.getOrNull() }, f?.name)
     }
+    UiHooks.saveFile = { name, _, bytes, done ->
+        val d = java.awt.FileDialog(null as java.awt.Frame?, "Save", java.awt.FileDialog.SAVE)
+        d.file = name
+        d.isVisible = true
+        done(d.file?.let { f -> runCatching { java.io.File(d.directory, f).writeBytes(bytes); "Saved: ${d.directory}$f" }
+            .getOrElse { "Not saved: ${it.message}" } } ?: "Not saved")
+    }
     UiHooks.testCard = { Thread.currentThread().contextClassLoader.getResourceAsStream("test_card.png")?.use { it.readBytes() } }
     application {
         Window(onCloseRequest = ::exitApplication, title = about, icon = painterResource("phonon.png"),

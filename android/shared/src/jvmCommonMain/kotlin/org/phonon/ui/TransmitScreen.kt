@@ -152,14 +152,13 @@ private fun TxModems() {
     Section("Modem") {
         Segmented(null, fams, t.family) { t.family = it }
         if (list.isEmpty()) Hint(if (t.family == "fav") "Star a modem (☆) to keep it here." else "All modes of this family are hidden (Settings).")
-        // the list scrolls on its own; at its end the rest of a fling stops here instead of
-        // scrolling the whole screen (the author)
-        val swallow = remember { object : NestedScrollConnection {
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) = available
-            override suspend fun onPostFling(consumed: Velocity, available: Velocity) = available
-        } }
-        Column(Modifier.heightIn(max = 420.dp).nestedScroll(swallow).verticalScroll(rememberScrollState())) {
-            list.forEach { m ->
+        // part of the page (no scroll of its own: a finger on the list scrolls the page, and
+        // nothing is lost at its end; the author): the first 8 (the chosen one always), then
+        // "show all"
+        var all by remember(t.family) { mutableStateOf(false) }
+        val shown = if (all || list.size <= 9) list else (list.take(8) + list.filter { it.id == t.modem }).distinct()
+        Column {
+            shown.forEach { m ->
                 val sel = m.id == t.modem
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
                     .background(if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)
@@ -177,7 +176,10 @@ private fun TxModems() {
                 }
             }
         }
-        Hint("Time on air for this content with each modem's defaults; fastest first.")
+        if (list.size > 9) OutlinedButton(onClick = { all = !all }, modifier = Modifier.fillMaxWidth()) {
+            Text(if (all) "Show fewer" else "Show all (${list.size})")
+        }
+        Hint("Time on air for this content with each modem's defaults.")
     }
 }
 

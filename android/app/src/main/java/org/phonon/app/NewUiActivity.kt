@@ -43,6 +43,16 @@ class NewUiActivity : ComponentActivity() {
         }
     }
 
+    private var toSave: Triple<ByteArray, (String) -> Unit, String>? = null
+    private val saveDoc = registerForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
+        val (bytes, done, _) = toSave ?: return@registerForActivityResult
+        toSave = null
+        if (uri == null) done("Not saved") else thread {
+            done(runCatching { contentResolver.openOutputStream(uri)?.use { it.write(bytes) }; "Saved" }
+                .getOrElse { "Not saved: ${it.message}" })
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppContext.context = applicationContext
@@ -54,6 +64,7 @@ class NewUiActivity : ComponentActivity() {
         }
         UiHooks.listeningChanged = { on -> if (on) ListenService.start(app) else ListenService.stop(app) }
         UiHooks.openFile = { mime, cb -> picked = cb; pickFile.launch(mime) }
+        UiHooks.saveFile = { name, mime, bytes, done -> toSave = Triple(bytes, done, mime); saveDoc.launch(name) }
         UiHooks.testCard = { runCatching { assets.open("test_card.png").use { it.readBytes() } }.getOrNull() }
         enableEdgeToEdge()
         val about = runCatching { Core.str("about") }.getOrElse { "Phonon (core not loaded: ${it.message})" }

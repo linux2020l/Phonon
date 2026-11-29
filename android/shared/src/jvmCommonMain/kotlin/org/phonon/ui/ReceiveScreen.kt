@@ -192,6 +192,7 @@ private fun RxResultCard() {
     Section(null) {
         Text(r.title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = if (r.ok) sig.ok else sig.warn)
         r.lines.forEach { Text(it, fontSize = 13.sp, fontFamily = FontFamily.Monospace) }
+        if (RxModel.picture != null) OutlinedButton(onClick = { RxModel.savePictureAs() }) { Text("Save picture as…") }
         if (!r.ok && RxModel.listening) Hint("Still listening: the next transmission of this picture (again, Send more, a beacon) fills in what is missing.")
     }
 }
