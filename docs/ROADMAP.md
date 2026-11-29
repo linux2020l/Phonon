@@ -294,6 +294,13 @@ before the protocol settles (the Python GUI is handier while it changes).
       its band and interference); off = the lamps and the SNR bar stay. Optional
       **spectrum plot above the waterfall** as in SDR programs (WebSDR, SDR#): the current
       spectrum as a line (with a slow peak-hold and the modem's band marked), default OFF.
+    - **App icon choice** (the author, 2026-11-29, after a set of style variants of our icon:
+      `Icons/`, not in git): Settings -> "App icon" (Android: activity-alias per icon; PC:
+      the window / shortcut icon). Main stays the phosphor-green one, refined with details
+      from the green-CRT variant (light glow, scanlines, the scope grid); alternatives:
+      white line on black (also the base of the monochrome / notification icon), blue neon,
+      amber. All drawn by `docs/design/icon/make_icons.py` (vector layers, readable at
+      24 px), never pasted rasters. Not: metal / screws (mush at small sizes), radar ring.
     - **Performance presets for the post-processing** (the author): Weak / Normal /
       Powerful, separately for phones and for laptops / PCs: how much the receiver does
       live and after Stop (Try harder passes, second pass, echo canceller, Chase combining,
