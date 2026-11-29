@@ -111,6 +111,9 @@ class CoreReceiver(private val listener: RxListener) {
     /** The classic SSTV picture being received (or the last one) as PNG; empty: none. */
     fun sstvPng(): ByteArray = Core.rxCallBytes(handle, "sstv_png", "[]")
 
+    /** Classic SSTV next to Phonon on / off (Settings). */
+    fun detectSstv(on: Boolean) { Core.rxCallStr(handle, "detect_sstv", Core.json(arrayOf(on))) }
+
     /** The picture from what arrived so far, as PNG (empty: nothing to show), at most
      *  [Pictures.DISPLAY_MAX_SIDE] (full = true: the full size, for saving; may not fit a
      *  phone's memory for 8K: [savePicture] prefers the received file itself). */

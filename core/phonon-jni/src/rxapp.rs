@@ -44,6 +44,8 @@ pub struct RxApp {
     /// the lamps show SSTV (an SSTV event came after the last Phonon preamble)
     sstv_shown: bool,
     sstv_done: bool,
+    /// Settings -> "Classic SSTV too" (off: weak devices, false starts)
+    sstv_on: bool,
 }
 
 enum Pending {
@@ -88,7 +90,7 @@ pub fn new_receiver() -> i64 {
     w.receivers.insert(h, RxApp { rx, status: Default::default(), layout: None, objects: BTreeMap::new(),
                                   partial: BTreeMap::new(), file: None, saved: String::new(), pending: VecDeque::new(),
                                   sstv: ic::sstv::Live::new(true), sstv_pic: None,
-                                  sstv_shown: false, sstv_done: false });
+                                  sstv_shown: false, sstv_done: false, sstv_on: true });
     h
 }
 
@@ -101,8 +103,10 @@ pub fn feed(h: i64, x: &[f64]) -> Result<(), String> {
     with(h, |r| {
         r.rx.feed(x);
         r.pending.extend(r.rx.take_events().into_iter().map(Pending::Phonon));
-        r.sstv.feed(x);
-        r.pending.extend(r.sstv.take_events().into_iter().map(Pending::Sstv));
+        if r.sstv_on {
+            r.sstv.feed(x);
+            r.pending.extend(r.sstv.take_events().into_iter().map(Pending::Sstv));
+        }
     })
 }
 
@@ -137,6 +141,10 @@ pub fn wav_pieces(data: &[u8]) -> Result<Vec<Vec<f64>>, String> {
 
 pub fn call(h: i64, name: &str, a: &Args) -> Res {
     with(h, |r| match name {
+        "detect_sstv" => {
+            r.sstv_on = a.0.first().and_then(|v| v.as_bool()).unwrap_or(true);
+            Ok(Out::Str(String::new()))
+        }
         "receiving" => Ok(Out::Str(if r.rx.receiving() || r.sstv.receiving() { "True" } else { "False" }.into())),
         "sstv_png" => Ok(Out::Bytes(r.sstv_pic.as_ref().map_or(vec![], |p| {
             ic::image::png_rgb(&p.image, p.mode.width, p.mode.height)

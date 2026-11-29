@@ -30,6 +30,7 @@ fun PhononMain(about: String) {
     PhononApp(about, theme) { screen, wide ->
         when (screen) {
             Screen.Settings -> SettingsScreen(wide, about)
+            Screen.Receive -> ReceiveScreen(wide)
             else -> Placeholder(screen, wide)
         }
     }

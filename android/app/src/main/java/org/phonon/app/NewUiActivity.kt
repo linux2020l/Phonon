@@ -1,25 +1,55 @@
 package org.phonon.app
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.layout.Box
+import androidx.core.content.ContextCompat
+import kotlin.concurrent.thread
 import org.phonon.ui.PhononMain
+import org.phonon.ui.UiHooks
 
 /**
  * The new UI (android/shared, org.phonon.ui.PhononMain): the same screens as the PC app.
- * Its state lives outside this Activity (SettingsStore, the receiver), so a turn of the phone
- * keeps listening.
+ * Its state lives outside this Activity (SettingsStore, RxModel), so a turn of the phone
+ * keeps listening. This shell only gives the shared code what Android must do itself:
+ * the microphone permission, the foreground service that keeps listening alive with the
+ * screen off, and the file picker.
  */
 class NewUiActivity : ComponentActivity() {
+    private var micAnswer: ((Boolean) -> Unit)? = null
+    private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        micAnswer?.invoke(ok)
+        micAnswer = null
+    }
+    private var picked: ((ByteArray?) -> Unit)? = null
+    private val pickFile = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val cb = picked ?: return@registerForActivityResult
+        picked = null
+        if (uri == null) cb(null) else thread {
+            cb(runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull())
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppContext.context = applicationContext
+        val app = applicationContext
+        UiHooks.requestMic = { answer ->
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+                answer(true)
+            else { micAnswer = answer; askMic.launch(Manifest.permission.RECORD_AUDIO) }
+        }
+        UiHooks.listeningChanged = { on -> if (on) ListenService.start(app) else ListenService.stop(app) }
+        UiHooks.openFile = { cb -> picked = cb; pickFile.launch("audio/*") }
         enableEdgeToEdge()
         val about = runCatching { Core.str("about") }.getOrElse { "Phonon (core not loaded: ${it.message})" }
         setContent {

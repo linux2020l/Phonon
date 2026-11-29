@@ -1,0 +1,185 @@
+package org.phonon.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.phonon.app.Pixels
+import org.phonon.app.PlatformImages
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.log10
+import kotlin.math.max
+import kotlin.math.sin
+
+/**
+ * The waterfall (ROADMAP 21): the spectrum of what the input hears, newest row on top,
+ * 0-24 kHz. Settings: on / off, rows per second (speed), FFT size (frequency resolution),
+ * colours, and an SDR-style spectrum line above (default off).
+ *
+ * Fed from the recorder's thread ([push]); the screen redraws when [version] changes. The
+ * colour scale follows the noise floor (a slow 20th percentile), so a quiet microphone and a
+ * hot radio line both show their signals.
+ */
+class WaterfallModel(val cols: Int = 480, val rows: Int = 160) {
+    private val img = IntArray(cols * rows) { 0xFF020805.toInt() }
+    private var top = 0                         // ring: the row index of the newest row
+    private var buf = DoubleArray(0)
+    private var have = 0
+    private var sinceRow = 0
+    private var floor = -100.0
+    val spectrum = DoubleArray(cols)            // the newest row, 0..1 (the spectrum line)
+    var version by mutableIntStateOf(0)
+        private set
+
+    /** 16-bit mono little-endian PCM at 48 kHz. */
+    @Synchronized
+    fun push(pcm: ByteArray, s: Settings) {
+        val n = s.fftSize
+        if (buf.size != n) { buf = DoubleArray(n); have = 0 }
+        val hop = 48000 / s.waterfallRowsPerS.coerceIn(1, 100)
+        var changed = false
+        var i = 0
+        while (i + 1 < pcm.size) {
+            val v = ((pcm[i].toInt() and 0xFF) or (pcm[i + 1].toInt() shl 8)) / 32768.0
+            if (have < n) buf[have++] = v else { System.arraycopy(buf, 1, buf, 0, n - 1); buf[n - 1] = v }
+            if (++sinceRow >= hop && have == n) { sinceRow = 0; row(s); changed = true }
+            i += 2
+        }
+        if (changed) version++
+    }
+
+    private fun row(s: Settings) {
+        val n = buf.size
+        val re = DoubleArray(n) { buf[it] * (0.5 - 0.5 * cos(2 * PI * it / n)) }   // Hann
+        val im = DoubleArray(n)
+        fft(re, im)
+        // dB per column: the strongest bin in each column's slice of 0..24 kHz
+        val half = n / 2
+        val db = DoubleArray(cols) { c ->
+            val a = c * half / cols
+            val b = max(a + 1, (c + 1) * half / cols)
+            var m = 1e-20
+            for (k in a until b) m = max(m, re[k] * re[k] + im[k] * im[k])
+            10 * log10(m / (n.toDouble() * n / 4))
+        }
+        val sorted = db.sorted()
+        floor += 0.05 * (sorted[cols / 5] - floor)   // the noise floor, slowly
+        top = (top - 1 + rows) % rows
+        val pal = palette(s.colours)
+        for (c in 0 until cols) {
+            val v = ((db[c] - floor + 6) / 60).coerceIn(0.0, 1.0)
+            spectrum[c] = v
+            img[top * cols + c] = pal[(v * 255).toInt()]
+        }
+    }
+
+    /** The picture, newest row on top. */
+    @Synchronized
+    fun pixels(): Pixels {
+        val out = Pixels(cols, rows)
+        for (r in 0 until rows) System.arraycopy(img, ((top + r) % rows) * cols, out.argb, r * cols, cols)
+        return out
+    }
+
+    companion object {
+        private val cache = HashMap<String, IntArray>()
+
+        fun palette(name: String): IntArray = cache.getOrPut(name) {
+            IntArray(256) { i ->
+                val v = i / 255.0
+                val (r, g, b) = when (name) {
+                    "grey" -> Triple(v, v, v)
+                    "classic" -> when {       // black -> blue -> cyan -> yellow -> red
+                        v < 0.25 -> Triple(0.0, 0.0, v / 0.25)
+                        v < 0.5 -> Triple(0.0, (v - 0.25) / 0.25, 1.0)
+                        v < 0.75 -> Triple((v - 0.5) / 0.25, 1.0, 1 - (v - 0.5) / 0.25)
+                        else -> Triple(1.0, 1 - (v - 0.75) / 0.25, 0.0)
+                    }
+                    else -> if (v < 0.5) {    // phosphor: black -> green -> white (the mockup)
+                        val k = v / 0.5; Triple((2 + 20 * k) / 255, (8 + 100 * k) / 255, (5 + 50 * k) / 255)
+                    } else {
+                        val k = (v - 0.5) / 0.5; Triple((22 + 200 * k) / 255, (108 + 147 * k) / 255, (55 + 180 * k) / 255)
+                    }
+                }
+                (0xFF shl 24) or ((r * 255).toInt() shl 16) or ((g * 255).toInt() shl 8) or (b * 255).toInt()
+            }
+        }
+
+        /** In-place radix-2 FFT (n a power of two). */
+        fun fft(re: DoubleArray, im: DoubleArray) {
+            val n = re.size
+            var j = 0
+            for (i in 1 until n) {
+                var bit = n shr 1
+                while (j and bit != 0) { j = j xor bit; bit = bit shr 1 }
+                j = j xor bit
+                if (i < j) { var t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t }
+            }
+            var len = 2
+            while (len <= n) {
+                val ang = -2 * PI / len
+                for (i in 0 until n step len) for (k in 0 until len / 2) {
+                    val c = cos(ang * k); val s = sin(ang * k)
+                    val a = i + k; val b = a + len / 2
+                    val xr = re[b] * c - im[b] * s; val xi = re[b] * s + im[b] * c
+                    re[b] = re[a] - xr; im[b] = im[a] - xi; re[a] += xr; im[a] += xi
+                }
+                len = len shl 1
+            }
+        }
+    }
+}
+
+/** The waterfall card: optional spectrum line, the picture, a kHz axis. */
+@Composable
+fun Waterfall(m: WaterfallModel, s: Settings) {
+    val sig = LocalSignal.current
+    @Suppress("UNUSED_VARIABLE") val v = m.version      // redraw on new rows
+    val bmp = PlatformImages.imageBitmap(m.pixels())
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(sig.scope).padding(8.dp)) {
+        Text("SPECTRUM · 0–24 kHz · newest on top", fontSize = 10.sp, color = sig.scopeFg)
+        if (s.spectrumPlot) Canvas(Modifier.fillMaxWidth().height(48.dp)) {
+            val p = Path()
+            m.spectrum.forEachIndexed { i, y ->
+                val x = size.width * i / (m.spectrum.size - 1)
+                val yy = size.height * (1 - y.toFloat())
+                if (i == 0) p.moveTo(x, yy) else p.lineTo(x, yy)
+            }
+            drawLine(sig.scopeLine, Offset(0f, size.height - 1), Offset(size.width, size.height - 1))
+            drawPath(p, sig.phosphor, style = Stroke(1.5f))
+        }
+        Canvas(Modifier.fillMaxWidth().height(140.dp)) {
+            drawImage(bmp, IntOffset.Zero, IntSize(bmp.width, bmp.height), IntOffset.Zero,
+                IntSize(size.width.toInt(), size.height.toInt()))
+            for (k in 1 until 6) {                    // a grid line every 4 kHz
+                val x = size.width * k / 6
+                drawLine(sig.scopeLine, Offset(x, 0f), Offset(x, size.height))
+            }
+        }
+        Row(Modifier.fillMaxWidth()) {
+            listOf("0", "4", "8", "12", "16", "20", "24 kHz").forEachIndexed { i, t ->
+                Box(Modifier.weight(if (i == 6) 1.4f else 1f)) { Text(t, fontSize = 10.sp, color = sig.scopeFg) }
+            }
+        }
+    }
+}

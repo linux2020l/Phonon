@@ -1,0 +1,297 @@
+package org.phonon.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.phonon.app.AudioDevices
+import org.phonon.app.CoreReceiver
+import org.phonon.app.PlatformImages
+import org.phonon.app.Recorder
+import org.phonon.app.RxListener
+import org.phonon.app.SAMPLE_RATE
+import org.phonon.app.WavFileWriter
+import org.phonon.app.appDataDir
+import org.phonon.app.peakDb
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+/** What the platform shell provides (Android: permission, foreground service, file picker). */
+object UiHooks {
+    /** Ask for the microphone; the answer goes to the callback (the PC: always yes). */
+    var requestMic: (onResult: (Boolean) -> Unit) -> Unit = { it(true) }
+    /** Listening started / stopped (Android: the foreground service that keeps it alive). */
+    var listeningChanged: (Boolean) -> Unit = {}
+    /** Let the user pick a recording; null when cancelled. */
+    var openFile: (onPicked: (ByteArray?) -> Unit) -> Unit = { it(null) }
+}
+
+/** One thing received and saved (the "Received while you were away" list). */
+data class SavedItem(val name: String, val ok: Boolean)
+
+/** The result card after a transmission. */
+data class RxResult(val title: String, val ok: Boolean, val lines: List<String>)
+
+/**
+ * The receive side of the new UI: Recorder (its thread) -> queue -> decoder thread ->
+ * CoreReceiver -> events -> this state (on the UI thread) -> the screen. The queue decouples
+ * the two threads: when decoding falls behind for a moment, audio waits instead of being lost.
+ * One object for the app's life (not one screen's), so a turn of the phone keeps listening.
+ */
+object RxModel : RxListener {
+    var listening by mutableStateOf(false)
+    var stopping by mutableStateOf(false)
+    var statusLine by mutableStateOf("Press Listen and put the device next to the radio's speaker.")
+    var levelDb by mutableStateOf<Double?>(null)
+    var status by mutableStateOf<JsonObject?>(null)
+    var picture by mutableStateOf<ImageBitmap?>(null)
+    var caption by mutableStateOf("")
+    var result by mutableStateOf<RxResult?>(null)
+    val log = mutableStateListOf<String>()
+    val saved = mutableStateListOf<SavedItem>()
+    val waterfall = WaterfallModel()
+
+    private val recorder = Recorder()
+    private val queue = LinkedBlockingQueue<ByteArray>()
+    @Volatile private var decoding = false
+    @Volatile private var receiver: CoreReceiver? = null
+    private var wav: WavFileWriter? = null
+    private val ui = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    // what the current transmission is, for its saved name
+    private var size = ""
+    private var modem = ""
+
+    val receivedDir: File get() = File(appDataDir(), "received")
+    private val recordDir: File get() = File(appDataDir(), "recordings")
+    private fun post(f: () -> Unit) { ui.launch { f() } }
+
+    fun listen() {
+        if (listening) return
+        UiHooks.requestMic { ok ->
+            if (ok) start() else post { statusLine = "No permission to record: allow the microphone in the system settings." }
+        }
+    }
+
+    private fun start() {
+        val st = SettingsStore.current
+        clear()
+        receiver = CoreReceiver(this).also { it.detectSstv(st.detectSstv) }
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        wav = if (st.saveAudio) runCatching { recordDir.mkdirs(); WavFileWriter(File(recordDir, "live_$stamp.wav")) }.getOrNull() else null
+        queue.clear()
+        decoding = true
+        listening = true
+        stopping = false
+        statusLine = "Listening…"
+        UiHooks.listeningChanged(true)
+        thread(name = "decoder") {
+            var heard = 0.0
+            while (decoding || queue.isNotEmpty()) {
+                val block = queue.poll(200, TimeUnit.MILLISECONDS) ?: continue
+                heard += block.size / 2.0 / SAMPLE_RATE
+                try {
+                    receiver?.feedPcm16(block)
+                    pollStatus(levelDb ?: -120.0)
+                } catch (e: Exception) {
+                    post { statusLine = "Receiver error: ${e.message}" }
+                }
+            }
+            runCatching { receiver?.flush() }
+            post {
+                listening = false
+                stopping = false
+                statusLine = "Stopped after %.0f s".format(heard) +
+                    (wav?.let { "; audio saved: ${it.file.name}" } ?: "")
+                UiHooks.listeningChanged(false)
+            }
+        }
+        val src = AudioDevices.sources().let { s -> s.firstOrNull { it.first == st.micSource } ?: s.first() }.first
+        val dev = AudioDevices.inputs().firstOrNull { it.label == st.inputDevice }
+        recorder.start(src, dev) { block ->
+            wav?.write(block)               // first: saved even if decoding fails or lags
+            levelDb = peakDb(block)
+            if (SettingsStore.current.waterfall) waterfall.push(block, SettingsStore.current)
+            queue.put(block)
+        }
+    }
+
+    fun stop() {
+        recorder.stop()
+        wav?.close()
+        decoding = false
+        if (queue.isNotEmpty()) {
+            stopping = true
+            statusLine = "Stopping: decoding the last %.0f s heard…".format(queue.sumOf { it.size } / 2.0 / SAMPLE_RATE)
+        }
+    }
+
+    /** A recording (WAV) decoded the same way, events live. */
+    fun openRecording() {
+        UiHooks.openFile { bytes ->
+            if (bytes == null) return@openFile
+            post { clear(); statusLine = "Decoding the recording…" }
+            thread(name = "file-decoder") {
+                val r = CoreReceiver(this).also { it.detectSstv(SettingsStore.current.detectSstv) }
+                receiver = r
+                try {
+                    r.feedWav(bytes)
+                    pollStatus(-130.0)
+                    post { statusLine = "Recording decoded" }
+                } catch (e: Exception) {
+                    post { statusLine = "Cannot decode: ${e.message}" }
+                }
+            }
+        }
+    }
+
+    private fun clear() {
+        picture = null
+        caption = ""
+        result = null
+        status = null
+        log.clear()
+        size = ""
+        modem = ""
+    }
+
+    private fun pollStatus(level: Double) {
+        val js = receiver?.statusJson(level) ?: return
+        val o = Json.parseToJsonElement(js).jsonObject
+        post { status = o }
+    }
+
+    private fun png(bytes: ByteArray?): ImageBitmap? =
+        bytes?.takeIf { it.isNotEmpty() }?.let { b -> PlatformImages.decode(b)?.let { PlatformImages.imageBitmap(it) } }
+
+    private fun stamp(): String = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date())
+
+    /** Into the received folder, never over an existing file. */
+    private fun save(name: String, bytes: ByteArray): String? = runCatching {
+        receivedDir.mkdirs()
+        var f = File(receivedDir, name)
+        var i = 1
+        while (f.exists()) { f = File(receivedDir, name.replaceFirst(".", " ($i).")); i++ }
+        f.writeBytes(bytes)
+        f.name
+    }.getOrNull()
+
+    /** From the core, on the decoder thread. */
+    override fun onEvent(kind: String, json: String) {
+        val r = receiver ?: return
+        if (kind == "block") { pollStatus(levelDb ?: -120.0); return }
+        val d = Json.parseToJsonElement(json).jsonObject
+        if (kind.startsWith("sstv_")) return sstv(kind, d, r)
+        val showPicture = kind in setOf("object", "partial", "analog_progress", "done")
+        val pic = if (showPicture) runCatching { png(r.picturePng()) }.getOrNull() else null
+        // a file / message: complete ones are opened and saved by the core into receivedDir
+        val file = if (kind == "object" || kind == "done") runCatching {
+            Json.parseToJsonElement(r.fileInfo(receivedDir.path, "")).jsonObject.takeIf { it.isNotEmpty() }
+        }.getOrNull() else null
+        var savedName: String? = null
+        if (kind == "done" && SettingsStore.current.autoSave && file == null) {
+            val ok = d["ok"]?.jsonPrimitive?.boolean == true
+            runCatching { r.savePicture() }.getOrNull()?.let { (bytes, ext) ->
+                val n = d["n"]?.jsonPrimitive?.int ?: 0
+                val got = d["complete"]?.jsonPrimitive?.int ?: 0
+                savedName = save("${stamp()}_${size}_$modem" + (if (ok) "_complete" else "_partial_${got}of$n") + ".$ext", bytes)
+            }
+        }
+        post {
+            when (kind) {
+                "preamble" -> {
+                    val h = d["header"]?.jsonPrimitive?.contentOrNullSafe() ?: "header not decoded"
+                    if (modem.isEmpty()) modem = h.substringBefore(",").trim()
+                    log.add(0, String.format(Locale.US, "%s  score %.2f  %+.1f Hz  %s", clock(), d["score"]!!.jsonPrimitive.double,
+                        d["df"]!!.jsonPrimitive.double, h))
+                    if (log.size > 40) log.removeAt(log.size - 1)
+                }
+                "layout" -> {
+                    val sz = d["size"]?.jsonArray
+                    if (sz != null && sz.size == 2) size = "${sz[0].jsonPrimitive.int}x${sz[1].jsonPrimitive.int}"
+                    caption = "RECEIVING"
+                    result = null
+                }
+                "done" -> {
+                    val ok = d["ok"]?.jsonPrimitive?.boolean == true
+                    val n = d["n"]?.jsonPrimitive?.int ?: 0
+                    val what = when {
+                        file == null -> "Picture"
+                        file["text"]?.jsonPrimitive?.booleanOrNull == true -> "Message"
+                        file["voice"]?.jsonPrimitive?.booleanOrNull == true -> "Voice message"
+                        else -> "File"
+                    }
+                    val title = if (ok) "$what complete" else if (n > 0) "${d["complete"]!!.jsonPrimitive.int} of $n parts" else "Nothing received"
+                    val lines = mutableListOf(d["text"]!!.jsonPrimitive.content)
+                    file?.get("message")?.jsonPrimitive?.content?.takeIf { it.isNotEmpty() }?.let { lines.add(0, it) }
+                    val saveName = file?.get("saved")?.jsonPrimitive?.content?.takeIf { it.isNotEmpty() }
+                        ?.let { File(it).name } ?: savedName
+                    if (saveName != null) { lines.add("Saved: $saveName"); saved.add(0, SavedItem(saveName, ok)) }
+                    result = RxResult(title, ok, lines)
+                    caption = if (ok) size else "PARTIAL · kept for the next transmission"
+                    if (SettingsStore.current.autoStop && ok && listening) stop()
+                }
+            }
+            if (pic != null) picture = pic
+        }
+    }
+
+    private fun sstv(kind: String, d: JsonObject, r: CoreReceiver) {
+        val pic = runCatching { png(r.sstvPng()) }.getOrNull()
+        val name = d["name"]!!.jsonPrimitive.content
+        val rows = d["rows"]!!.jsonPrimitive.int
+        val height = d["height"]!!.jsonPrimitive.int
+        val snr = d["snr_db"]?.jsonPrimitive?.doubleOrNull
+        var savedName: String? = null
+        if (kind == "sstv_done" && SettingsStore.current.autoSave) {
+            val bytes = r.sstvPng()
+            if (bytes.isNotEmpty()) savedName = save("${stamp()}_sstv-${d["mode"]!!.jsonPrimitive.content}" +
+                (if (rows >= height) "" else "_partial_${rows}of$height") + ".png", bytes)
+        }
+        post {
+            when (kind) {
+                "sstv_start" -> {
+                    picture = null
+                    result = null
+                    caption = "SSTV $name · RECEIVING"
+                    log.add(0, "%s  SSTV %s%s".format(clock(), name,
+                        if (d["vis"]!!.jsonPrimitive.boolean) " (VIS)" else " (found by its sync pulses, no VIS)"))
+                }
+                "sstv_progress" -> caption = "SSTV $name · $rows of $height rows"
+                "sstv_done" -> {
+                    val ok = rows >= height
+                    val lines = mutableListOf("SSTV $name" + (snr?.let { String.format(Locale.US, ", SNR %.0f dB", it) } ?: "") +
+                        String.format(Locale.US, ", tuning %+.0f Hz, clock %+.0f ppm", d["offset_hz"]!!.jsonPrimitive.double,
+                            d["clock_ppm"]!!.jsonPrimitive.double))
+                    if (savedName != null) { lines.add("Saved: $savedName"); saved.add(0, SavedItem(savedName!!, ok)) }
+                    result = RxResult(if (ok) "SSTV picture complete" else "SSTV: $rows of $height rows", ok, lines)
+                    caption = "SSTV $name"
+                }
+            }
+            if (pic != null) picture = pic
+        }
+    }
+
+    private fun clock() = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+}
+
+private fun kotlinx.serialization.json.JsonPrimitive.contentOrNullSafe(): String? = if (isString) content else null
