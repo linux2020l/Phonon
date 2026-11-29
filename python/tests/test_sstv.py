@@ -236,6 +236,26 @@ def test_live_two_pictures_and_an_early_stop(robot36):
     assert done[0].rows == 240 and 60 < done[1].rows < 120
 
 
+def test_live_dropout_does_not_end_the_picture(robot36):
+    """5 s without signal in the middle (live: a phone speaker, noise, echo): the picture
+    goes on to its last row instead of closing early (the author, 2026-11-29)."""
+    x, _ = robot36
+    y = np.concatenate([np.zeros(SR // 2, np.float32), x, np.zeros(SR, np.float32)])
+    y[SR // 2 + 12 * SR: SR // 2 + 17 * SR] = 0
+    done = [p for k, p in live(y) if k == "done"]
+    assert len(done) == 1 and done[0].rows == 240
+
+
+def test_live_new_vis_ends_the_old_picture(robot36):
+    """A sender that gave up after 15 s and started again at once: the new VIS ends the
+    first picture (its rows up to its last pulse) and the second comes whole."""
+    x, _ = robot36
+    y = np.concatenate([np.zeros(SR // 2, np.float32), x[:15 * SR], x, np.zeros(SR, np.float32)])
+    done = [p for k, p in live(y) if k == "done"]
+    assert len(done) == 2
+    assert 60 < done[0].rows < 120 and done[1].rows == 240
+
+
 def test_live_ignores_phonon_and_noise():
     """Our own modems and plain noise never start an SSTV picture."""
     from phonon import pipeline

@@ -477,16 +477,23 @@ def _find_vis(bb: _Baseband, start_s: float = 0.0) -> list[tuple[float, float]]:
     return out
 
 
-def _read_vis(bb: _Baseband, t0: float, off: float) -> tuple[Mode | None, float, str]:
-    """(mode or None, time the picture starts, a note) for a leader found at t0."""
-    bit0 = t0 + 0.64
+VIS_SHIFTS = (0.0, -0.005, 0.005, -0.010, 0.010)
+
+
+def _read_vis_at(bb: _Baseband, t0: float, off: float, by_tone: bool, shift: float):
+    """One reading of the VIS bits: (mode or None, picture start, note). by_tone: the
+    standard detector, 1100 vs 1300 Hz energy over 26 of each bit's 30 ms; else each
+    bit's mean frequency over its late 18 ms (a tone settled) against 1200 Hz."""
+    bit0 = t0 + 0.64 + shift
 
     def bits(first, n):
-        # non-coherent FSK: the energy of 1100 Hz vs 1300 Hz over each bit
-        a = bit0 + (first + np.arange(n)) * 0.03 + 0.002
-        e1 = bb.tone(F_BIT1 + off, a, a + 0.026)
-        e0 = bb.tone(F_BIT0 + off, a, a + 0.026)
-        return [int(x > y) for x, y in zip(e1, e0)]
+        if by_tone:          # non-coherent FSK: the energy of 1100 Hz vs 1300 Hz over each bit
+            a = bit0 + (first + np.arange(n)) * 0.03 + 0.002
+            e1 = bb.tone(F_BIT1 + off, a, a + 0.026)
+            e0 = bb.tone(F_BIT0 + off, a, a + 0.026)
+            return [int(x > y) for x, y in zip(e1, e0)]
+        a = bit0 + (first + np.arange(n)) * 0.03 + 0.010
+        return [int(v < F_SYNC + off) for v in bb.freq(a, a + 0.018)]
 
     b = bits(0, 8)
     byte = sum(v << i for i, v in enumerate(b))
@@ -501,6 +508,30 @@ def _read_vis(bb: _Baseband, t0: float, off: float) -> tuple[Mode | None, float,
     start = bit0 + n_bits * 0.03 + 0.03
     m = BY_VIS.get(code)
     return m, start, "" if m else f"unknown VIS code {code:#x}"
+
+
+def _read_vis(bb: _Baseband, t0: float, off: float) -> tuple[Mode | None, float, str]:
+    """(mode or None, time the picture starts, a note) for a leader found at t0.
+
+    The standard reading first. Should it give no valid code: a second one for encoders
+    whose "0" is not at 1300 Hz or that glide slowly between tones (seen live with a
+    phone app, 2026-11-29: its "0" at 1380-1480 Hz, ~10 ms per step, so a "1"'s tail
+    flipped the next bit): each bit's settled frequency against 1200 Hz, read at a few
+    shifts of the leader's time; the valid code most shifts agree on (then the smallest
+    shift) is kept."""
+    m, start, note = _read_vis_at(bb, t0, off, True, 0.0)
+    if m is not None:
+        return m, start, note
+    votes: dict[int, list] = {}
+    for shift in VIS_SHIFTS:
+        m2, s2, _ = _read_vis_at(bb, t0, off, False, shift)
+        if m2 is not None:
+            votes.setdefault(m2.vis, []).append((abs(shift), m2, s2))
+    if not votes:
+        return None, 0.0, note
+    best = max(votes.values(), key=lambda v: (len(v), -min(x[0] for x in v)))
+    _, m2, s2 = min(best, key=lambda x: x[0])
+    return m2, s2, ""
 
 
 def _sync_track(bb: _Baseband, off: float, a: float, b: float):
@@ -848,8 +879,12 @@ class LiveReceiver:
     - A picture: every PROGRESS_S the new audio is read: its sync pulses join those so
       far, the line fit is redone, the lines now complete are drawn with the fit of
       that moment (the picture grows while it arrives).
-    - Its end (its time is over, or no sync pulse for QUIET_S / END_LINES lines: the
-      sender stopped): all lines are drawn again with the final fit, in pieces of
+    - Its end: its time is over, or a new VIS after its last sync pulse (the sender moved
+      on to the next picture), or the audio ends (flush, Stop). A silence alone never ends
+      it (the author, 2026-11-29): live, sync pulses drop out for seconds (noise, a phone
+      speaker, echo) and the picture used to close early. Rows after a sender that gave up
+      are kept only up to its last pulse when it ended before its time (Stop / a new VIS).
+      All lines are then drawn again with the final fit, in pieces of
       CHUNK_S (a phone never holds a 290 s picture's baseband at once). The result is
       the batch receiver's up to rounding (tests/test_sstv.py).
 
@@ -863,8 +898,6 @@ class LiveReceiver:
     NOVIS_WINDOW_S = 20.0
     NOVIS_SCORE = 0.6
     PROGRESS_S = 2.0
-    END_LINES = 3
-    QUIET_S = 3.0
     CHUNK_S = 20.0
 
     def __init__(self, detect_without_vis: bool = True):
@@ -921,8 +954,22 @@ class LiveReceiver:
             self._progress()
             if self._now() >= p["end"] + 0.2:
                 self._finish(stopped=False)
-            elif self._quiet():
-                self._finish(stopped=True)
+            else:
+                # a new picture's VIS: the sender moved on (gave up, or started again).
+                # Real when no pulse of this picture falls in the VIS's own 0.6 s (its two
+                # leaders and bits: inside a picture a pulse comes every line). The new
+                # picture's pulses, already taken in, are dropped first.
+                new = self._vis_candidate()
+                if new is not None:
+                    vis_t = new[4]
+                    # (the VIS's own 10 ms break at 1200 Hz, 0.30 s in, is no line pulse)
+                    inside = [q for q in p["pulses"] if vis_t + 0.02 <= q <= vis_t + 0.58
+                              and not vis_t + 0.28 <= q <= vis_t + 0.33]
+                    before = [q for q in p["pulses"] if q < vis_t]
+                    if not inside:
+                        p["pulses"] = before
+                        self._finish(stopped=True)
+                        self._begin(*new[:4])
             return True
         return False
 
@@ -942,6 +989,13 @@ class LiveReceiver:
             self.base = keep_from
 
     def _look_for_vis(self) -> None:
+        new = self._vis_candidate()
+        if new is not None:
+            self._begin(*new[:4])
+
+    def _vis_candidate(self):
+        """A whole VIS in the last VIS_WINDOW_S: (mode, offset, True, first line s, VIS s),
+        or None."""
         bb, t0 = self._region(self._now() - self.VIS_WINDOW_S, self._now())
         for tv, off in _find_vis(bb, 0.0):
             if t0 + tv < self.ignore_before:
@@ -950,8 +1004,8 @@ class LiveReceiver:
             if m is None or start > bb.seconds:    # (its bits not all heard yet)
                 continue
             head = sum(s_[2] for s_ in m.header) / 1000
-            self._begin(m, off, True, t0 + start + head + m.sync_offset_ms / 1000)
-            return
+            return m, off, True, t0 + start + head + m.sync_offset_ms / 1000, t0 + tv
+        return None
 
     def _look_without_vis(self) -> None:
         bb, t0 = self._region(self._now() - self.NOVIS_WINDOW_S, self._now())
@@ -975,12 +1029,6 @@ class LiveReceiver:
                         next=self.n)
         self._trim(int((first_sync - 0.5 * T - 0.1) * SR))
         self.events.append(("start", self._picture(rows=0)))
-
-    def _quiet(self) -> bool:
-        p = self.pic
-        T = p["m"].line_ms / 1000
-        last = p["pulses"][-1] if p["pulses"] else p["first"]
-        return self._now() - last > max((self.END_LINES + 1) * T, self.QUIET_S)
 
     def _progress(self) -> None:
         p, m = self.pic, self.pic["m"]

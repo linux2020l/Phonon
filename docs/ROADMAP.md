@@ -11,6 +11,7 @@ Everything below stays planned; this only says what the first release waits for.
 |---|---|
 | new Compose screens (21, mockup v9), EN + UK | callsign outline / shadow / fonts |
 | classic SSTV, main modes (25), Try harder for SSTV | neural codec, bigger DeepJSCC (19, 23) |
+| | neural models on an NPU (below) |
 | channel test, basic verdict (24) | |
 | airtime estimate, crop, simple callsign | |
 | system requirements, About, dated names, auto-save | |
@@ -494,6 +495,17 @@ before the protocol settles (the Python GUI is handier while it changes).
        2300 1500 Hz; our receiver ignores it, tested): send it too (default on, as MMSSTV);
        MMSSTV's FSK ID after the picture (the callsign): send it with the callsign of 21
        and show a received one.
+
+## Later: neural models on an NPU (after 1.0; the author's idea, 2026-11-29)
+
+The neural parts (DeepJSCC E27, a neural receiver) exported to ONNX and run by ONNX Runtime
+(MIT): on an NPU where there is one, on the CPU where not (the same code). Phones: NNAPI /
+LiteRT (most phones have an NPU now; it saves battery). The author's laptop: AMD Ryzen 7
+250 = XDNA NPU (~16 TOPS, Windows "NPU Compute Accelerator Device"): AMD Ryzen AI's ONNX
+Runtime (Vitis AI execution provider); DirectML on the Radeon 780M as the fallback. NOT for
+the DSP (FFT, sync, LDPC, SSTV: fast on the CPU, branchy, long sequences) nor for training
+(the RTX 5060). NPUs want fixed input shapes and usually 8-bit weights: check the quality
+after quantising. Not needed for 1.0 (no neural parts in it).
 
 ## Later: SDR (not audio)
 

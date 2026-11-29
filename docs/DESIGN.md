@@ -2058,6 +2058,26 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
        for SSTV's Try harder. A no-VIS picture's rows start at
        the top (unknown first line): when the sender ends normally, the rows could be
        placed so the last one is the picture's last.
+    7. **Live, part 2** (2026-11-29 evening, phone -> laptop, the new PC app). Two faults the
+       author saw ("SSTV works every other time"; a Robot 36 closed at row 181 of 240):
+       - *A silence ended the picture.* No sync pulse for 3 s (or 4 lines) was taken as the
+         sender's end; live, pulses drop out for seconds (phone speaker, noise, echo). Now
+         (the author: "switch auto-stop off for SSTV") a picture ends only at its time, at a
+         new VIS (real when none of its line pulses falls inside the VIS's 0.6 s, the VIS's
+         own 1200 Hz break excepted: the sender gave up or started again; the new picture's
+         pulses taken in so far are dropped from the old one) or at the audio's end / Stop
+         (then capped at its last pulse). Tests: 5 s of silence inside -> still 240 rows; a
+         picture cut at 15 s followed at once by a new one -> 2 pictures, the second whole.
+       - *A third-party phone encoder's VIS was not read.* Its "0" sits at 1380-1480 Hz
+         (not 1300) and it glides ~10 ms between tones, so the 1100-vs-1300 Hz energy test
+         read bit 4 (after a "1") as a "1": parity error, no picture (`out/live/pc/
+         encoder_robot36.wav`, strong: rms 0.1, all power in 1-2.5 kHz). Now, when the
+         standard reading gives no valid code: each bit's settled mean frequency (its last
+         18 of 30 ms) against 1200 Hz, at shifts 0, +-5, +-10 ms of the leader's time; the
+         valid code most shifts agree on (then the smallest shift). That recording: Robot 36,
+         240 rows, batch and live. Standard encoders keep the old path unchanged.
+       Our own phone Robot 36 to the laptop in the same session: 240 / 240 (SNR ~2 dB by
+       the sync estimate, the phone lying further away; moire from the room's echo).
   - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
     clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
     core_hz)` (carrier classes; experimental, no modem id), `experiments/

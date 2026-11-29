@@ -608,14 +608,25 @@ pub fn find_vis(bb: &Baseband, start_s: f64) -> Vec<(f64, f64)> {
 }
 
 /// (mode, time the picture starts, a note) for a leader found at t0.
-pub fn read_vis(bb: &Baseband, t0: f64, off: f64) -> (Option<&'static Mode>, f64, String) {
-    let bit0 = t0 + 0.64;
+const VIS_SHIFTS: [f64; 5] = [0.0, -0.005, 0.005, -0.010, 0.010];
+
+/// One reading of the VIS bits (sstv._read_vis_at): by_tone = the standard 1100 vs 1300 Hz
+/// energy over 26 of each bit's 30 ms; else each bit's mean frequency over its late 18 ms
+/// against 1200 Hz.
+fn read_vis_at(bb: &Baseband, t0: f64, off: f64, by_tone: bool, shift: f64) -> (Option<&'static Mode>, f64, String) {
+    let bit0 = t0 + 0.64 + shift;
     let bits = |first: usize, n: usize| -> Vec<u32> {
-        let a: Vec<f64> = (0..n).map(|i| bit0 + (first + i) as f64 * 0.03 + 0.002).collect();
-        let b: Vec<f64> = a.iter().map(|x| x + 0.026).collect();
-        let e1 = bb.tone_many(F_BIT1 + off, &a, &b);
-        let e0 = bb.tone_many(F_BIT0 + off, &a, &b);
-        e1.iter().zip(&e0).map(|(x, y)| (x > y) as u32).collect()
+        if by_tone {
+            let a: Vec<f64> = (0..n).map(|i| bit0 + (first + i) as f64 * 0.03 + 0.002).collect();
+            let b: Vec<f64> = a.iter().map(|x| x + 0.026).collect();
+            let e1 = bb.tone_many(F_BIT1 + off, &a, &b);
+            let e0 = bb.tone_many(F_BIT0 + off, &a, &b);
+            return e1.iter().zip(&e0).map(|(x, y)| (x > y) as u32).collect();
+        }
+        (0..n).map(|i| {
+            let a = bit0 + (first + i) as f64 * 0.03 + 0.010;
+            (bb.freq(a, a + 0.018) < F_SYNC + off) as u32
+        }).collect()
     };
     let b = bits(0, 8);
     let byte: u32 = b.iter().enumerate().map(|(i, v)| v << i).sum();
@@ -632,6 +643,45 @@ pub fn read_vis(bb: &Baseband, t0: f64, off: f64) -> (Option<&'static Mode>, f64
     match by_vis(code) {
         Some(m) => (Some(m), start, String::new()),
         None => (None, start, format!("unknown VIS code {code:#x}")),
+    }
+}
+
+/// (mode or None, time the picture starts, a note) for a leader found at t0 (sstv._read_vis):
+/// the standard reading first; without a valid code, the settled-frequency reading at a few
+/// shifts, the valid code most shifts agree on (then the smallest shift). For encoders whose
+/// "0" is not at 1300 Hz or that glide slowly between tones (seen live, 2026-11-29).
+pub fn read_vis(bb: &Baseband, t0: f64, off: f64) -> (Option<&'static Mode>, f64, String) {
+    let (m, start, note) = read_vis_at(bb, t0, off, true, 0.0);
+    if m.is_some() {
+        return (m, start, note);
+    }
+    // vis code -> [(|shift|, mode, start)], in the order first seen
+    let mut votes: Vec<(u32, Vec<(f64, &'static Mode, f64)>)> = vec![];
+    for &shift in &VIS_SHIFTS {
+        if let (Some(m2), s2, _) = read_vis_at(bb, t0, off, false, shift) {
+            match votes.iter_mut().find(|(v, _)| *v == m2.vis) {
+                Some((_, l)) => l.push((shift.abs(), m2, s2)),
+                None => votes.push((m2.vis, vec![(shift.abs(), m2, s2)])),
+            }
+        }
+    }
+    let key = |l: &Vec<(f64, &'static Mode, f64)>| (l.len(), -l.iter().map(|x| x.0).fold(f64::INFINITY, f64::min));
+    let mut best: Option<&Vec<(f64, &'static Mode, f64)>> = None;
+    for (_, l) in &votes {
+        // the first of equals wins, as Python's max
+        if best.map_or(true, |b| key(l).partial_cmp(&key(b)) == Some(std::cmp::Ordering::Greater)) {
+            best = Some(l);
+        }
+    }
+    match best {
+        None => (None, 0.0, note),
+        Some(l) => {
+            let mut pick = l[0];
+            for x in l {
+                if x.0 < pick.0 { pick = *x; }
+            }
+            (Some(pick.1), pick.2, String::new())
+        }
     }
 }
 
@@ -1204,8 +1254,6 @@ const NOVIS_S: f64 = 5.0;
 const NOVIS_WINDOW_S: f64 = 20.0;
 const NOVIS_SCORE: f64 = 0.6;
 const PROGRESS_S: f64 = 2.0;
-const END_LINES: f64 = 3.0;
-const QUIET_S: f64 = 3.0;
 const CHUNK_S: f64 = 20.0;
 const FS: f64 = SR as f64;
 
@@ -1270,8 +1318,20 @@ impl Live {
             let end = self.pic.as_ref().unwrap().end;
             if self.now() >= end + 0.2 {
                 self.finish(false);
-            } else if self.quiet() {
-                self.finish(true);
+            } else if let Some(new) = self.vis_candidate() {
+                // a new picture's VIS: the sender moved on. Real when no pulse of this
+                // picture falls in the VIS's own 0.6 s (inside a picture a pulse comes every
+                // line); the new picture's pulses, already taken in, are dropped first.
+                // A silence alone never ends a picture (the author, 2026-11-29).
+                let vis_t = new.4;
+                let p = self.pic.as_mut().unwrap();
+                // (the VIS's own 10 ms break at 1200 Hz, 0.30 s in, is no line pulse)
+                if !p.pulses.iter().any(|&q| q >= vis_t + 0.02 && q <= vis_t + 0.58
+                                         && !(q >= vis_t + 0.28 && q <= vis_t + 0.33)) {
+                    p.pulses.retain(|&q| q < vis_t);
+                    self.finish(true);
+                    self.begin(new.0, new.1, new.2, new.3);
+                }
             }
             return true;
         }
@@ -1298,6 +1358,13 @@ impl Live {
     }
 
     fn look_for_vis(&mut self) {
+        if let Some((m, off, vis, first, _)) = self.vis_candidate() {
+            self.begin(m, off, vis, first);
+        }
+    }
+
+    /// A whole VIS in the last VIS_WINDOW_S: (mode, offset, true, first line s, VIS s).
+    fn vis_candidate(&self) -> Option<(&'static Mode, f64, bool, f64, f64)> {
         let (bb, t0) = self.region(self.now() - VIS_WINDOW_S, self.now());
         for (tv, off) in find_vis(&bb, 0.0) {
             if t0 + tv < self.ignore_before {
@@ -1309,9 +1376,9 @@ impl Live {
                 continue;                       // its bits not all heard yet
             }
             let first = t0 + start + m.header_ms() / 1000.0 + m.sync_offset_ms() / 1000.0;
-            self.begin(m, off, true, first);
-            return;
+            return Some((m, off, true, first, t0 + tv));
         }
+        None
     }
 
     fn look_without_vis(&mut self) {
@@ -1335,13 +1402,6 @@ impl Live {
         self.trim(((first - 0.5 * t_line - 0.1) * FS).trunc() as i64);
         let pic = self.picture(0);
         self.events.push(LiveEvent::Start(pic));
-    }
-
-    fn quiet(&self) -> bool {
-        let p = self.pic.as_ref().unwrap();
-        let t_line = p.m.line_ms() / 1000.0;
-        let last = p.pulses.last().copied().unwrap_or(p.first);
-        self.now() - last > ((END_LINES + 1.0) * t_line).max(QUIET_S)
     }
 
     fn progress(&mut self) {
