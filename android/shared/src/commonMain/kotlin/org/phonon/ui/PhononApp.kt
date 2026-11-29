@@ -27,6 +27,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -56,30 +58,29 @@ enum class Screen(val title: String) {
  * bottom bar.
  */
 @Composable
-fun PhononApp(about: String, theme: ThemeMode = ThemeMode.System,
+fun PhononApp(about: String, theme: ThemeMode = ThemeMode.System, onDark: (Boolean) -> Unit = {},
               content: @Composable (screen: Screen, wide: Boolean) -> Unit = { s, w -> Placeholder(s, w) }) {
     var screen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(Screen.Receive) }
     val dark = when (theme) { ThemeMode.System -> isSystemInDarkTheme(); ThemeMode.Dark -> true; ThemeMode.Light -> false }
+    // the PC paints its window's title bar to match (Windows draws it, not Compose)
+    androidx.compose.runtime.LaunchedEffect(dark) { onDark(dark) }
     PhononTheme(dark) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val wide = maxWidth >= 840.dp
                 Column(Modifier.fillMaxSize()) {
-                    // the title bar carries nothing while receiving: on a phone Receive gets its
-                    // pixels (the author); a wide window keeps it, so the rail never jumps
-                    if (wide || screen != Screen.Receive) {
+                    // a wide window: the tabs sit in the title bar (no side rail: the width goes
+                    // to the panes; the author). A phone: the title bar carries nothing while
+                    // receiving, so Receive gets its pixels (the author); the tabs at the bottom.
+                    if (wide) {
+                        TopBar(about) { Tabs(screen) { screen = it } }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                    } else if (screen != Screen.Receive) {
                         TopBar(about)
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                     }
-                    if (wide) Row(Modifier.weight(1f)) {
-                        NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
-                            Screen.entries.forEach { s ->
-                                NavigationRailItem(selected = s == screen, onClick = { screen = s },
-                                    icon = { NavIcon(s) }, label = { Text(s.title) })
-                            }
-                        }
-                        Box(Modifier.weight(1f).fillMaxSize()) { content(screen, true) }
-                    } else {
+                    if (wide) Box(Modifier.weight(1f).fillMaxSize()) { content(screen, true) }
+                    else {
                         Box(Modifier.weight(1f).fillMaxWidth()) { content(screen, false) }
                         NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                             Screen.entries.forEach { s ->
@@ -95,13 +96,39 @@ fun PhononApp(about: String, theme: ThemeMode = ThemeMode.System,
 }
 
 @Composable
-private fun TopBar(about: String) {
-    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal = 16.dp, vertical = 10.dp),
+private fun TopBar(about: String, tabs: (@Composable () -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
+            .padding(horizontal = 16.dp, vertical = if (tabs != null) 4.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         PhononMark(Modifier.size(30.dp))
         Text("Phonon", fontWeight = FontWeight.Bold, fontSize = 18.sp)
         Text(about.removePrefix("Phonon ").removePrefix("v").let { "v$it" }, fontFamily = FontFamily.Monospace,
             fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (tabs != null) {
+            androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+            tabs()
+        }
+    }
+}
+
+/** The screens as tabs in the title bar of a wide window: icon + name, the current one
+ *  in the accent on a tinted pill. */
+@Composable
+private fun Tabs(current: Screen, onSelect: (Screen) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Screen.entries.forEach { s ->
+            val sel = s == current
+            val fg = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            Row(Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
+                    .background(if (sel) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                    .clickable { onSelect(s) }.padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides fg) {
+                    NavIcon(s)
+                }
+                Text(s.title, color = fg, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal, fontSize = 14.sp)
+            }
+        }
     }
 }
 

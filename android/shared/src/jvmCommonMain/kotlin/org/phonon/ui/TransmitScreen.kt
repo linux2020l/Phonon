@@ -107,7 +107,7 @@ private fun TxContent() {
                     if (p != null) Image(p, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
                         filterQuality = FilterQuality.Medium)
                     else Text("Pick a picture", color = sig.scopeFg)
-                    Text("AS THE RECEIVER WILL SEE IT", fontSize = 10.sp, color = sig.scopeFg,
+                    Text("RX PREVIEW", fontSize = 10.sp, color = sig.scopeFg,
                         modifier = Modifier.align(Alignment.BottomStart).background(sig.scope.copy(alpha = 0.7f)).padding(6.dp))
                 }
                 Text(t.info, fontSize = 12.sp, fontFamily = FontFamily.Monospace)

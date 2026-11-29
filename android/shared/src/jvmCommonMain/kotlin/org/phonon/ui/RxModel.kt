@@ -55,6 +55,8 @@ object UiHooks {
     var voiceStop: () -> Pair<ByteArray?, Double> = { null to 0.0 }
     /** Play an audio file (a voice message): Android MediaPlayer, the PC the system player. */
     var playAudio: (path: String) -> Unit = {}
+    /** The theme turned dark / light: the PC paints its window's title bar to match. */
+    var darkWindow: (Boolean) -> Unit = {}
     /** The test card bundled with the app (Android: assets; the PC: resources). */
     var testCard: () -> ByteArray? = { null }
 }

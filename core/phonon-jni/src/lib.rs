@@ -11,6 +11,7 @@
 
 pub mod app;
 pub mod rxapp;
+pub mod window;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 

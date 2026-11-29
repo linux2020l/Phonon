@@ -32,9 +32,21 @@ fun main() {
     // PC needs an Opus encoder (later), so voiceStart stays "cannot"
     UiHooks.playAudio = { path -> runCatching { java.awt.Desktop.getDesktop().open(java.io.File(path)) } }
     // by this class's loader: the UI thread's context loader is not the app's in the packaged app
+    // Windows draws the title bar: in the app's colours (the surface of the dark or light
+    // theme) through the core's window_caption (DWM); the window may not exist yet on the
+    // first call, so it tries for a few seconds
+    UiHooks.darkWindow = { dark ->
+        kotlin.concurrent.thread(isDaemon = true, name = "title-bar") {
+            val (caption, text) = if (dark) 0x0D1712 to 0xDCEFE3 else 0xFFFFFF to 0x0B1D13
+            for (i in 0 until 30) {
+                if (runCatching { Core.str("window_caption", dark, caption, text) }.getOrDefault("0") != "0") break
+                Thread.sleep(200)
+            }
+        }
+    }
     UiHooks.testCard = { UiHooks::class.java.getResourceAsStream("/test_card.png")?.use { it.readBytes() } }
     application {
-        Window(onCloseRequest = ::exitApplication, title = about, icon = painterResource("phonon.png"),
+        Window(onCloseRequest = ::exitApplication, title = if (about.contains("not loaded")) about else "Phonon", icon = painterResource("phonon.png"),
             state = rememberWindowState(width = 1280.dp, height = 840.dp)) {
             PhononMain(about)
         }

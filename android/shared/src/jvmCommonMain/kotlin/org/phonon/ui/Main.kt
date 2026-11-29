@@ -36,7 +36,7 @@ fun PhononMain(about: String) {
     LaunchedEffect(Unit) { SettingsStore.load(); RxModel.loadSaved() }
     val s = SettingsStore.current
     val theme = when (s.theme) { "Dark" -> ThemeMode.Dark; "Light" -> ThemeMode.Light; else -> ThemeMode.System }
-    PhononApp(about, theme) { screen, wide ->
+    PhononApp(about, theme, onDark = { UiHooks.darkWindow(it) }) { screen, wide ->
         when (screen) {
             Screen.Settings -> SettingsScreen(wide, about)
             Screen.Receive -> ReceiveScreen(wide)
