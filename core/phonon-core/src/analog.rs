@@ -141,8 +141,9 @@ pub const PROGRESS_SYMBOLS: usize = 8;
 const LAYOUT_IMAGE: u8 = 1;
 const FS: f64 = 48000.0;
 
+/// Framed as an analog picture: the line scan or a neural modem (jscc.rs, keep = 0).
 pub fn is_analog(modem: &str) -> bool {
-    modem == MODEM
+    modem == MODEM || crate::jscc::is_neural(modem)
 }
 
 /// The OFDM of the analog modem: the air profile, QPSK pilots / training, 14 dB PAPR.
@@ -533,12 +534,17 @@ fn modulate_values(m: &OfdmModem, cells: &[Complex64], nb: usize) -> Vec<f64> {
 
 /// analog.transmit from an encoded picture: the whole signal and its Layout.
 pub fn transmit(enc: &Encoded, w: usize, h: usize, image_id: u16) -> (Vec<f64>, Layout) {
+    transmit_as(MODEM, enc, w, h, image_id)
+}
+
+/// The analog frame under a given modem id (the line scan, or a neural modem: jscc.rs).
+pub fn transmit_as(modem_name: &str, enc: &Encoded, w: usize, h: usize, image_id: u16) -> (Vec<f64>, Layout) {
     let m = modem();
     let nd = n_data(&m);
     let layout = Layout { mode: LAYOUT_IMAGE, width: w as u16, height: h as u16, cols: 1, rows: 1 };
-    let hd = Header { modem: MODEM.into(), fec: "ldpc".into(), rs_parity: 0, depth: 1, n_blocks: 1, first_block: 0,
+    let hd = Header { modem: modem_name.into(), fec: "ldpc".into(), rs_parity: 0, depth: 1, n_blocks: 1, first_block: 0,
                       image_id, layout, total_blocks: 0, postamble: false, round: 0 };
-    let kind = crate::receiver::header_kind(MODEM);
+    let kind = crate::receiver::header_kind(modem_name);
     let gap = (crate::tx::GAP_S * FS) as usize;
     let mut sig = vec![0.0; (crate::tx::LEAD_SILENCE_S * FS) as usize];
     sig.extend(crate::signals::preamble(kind != Kind::Robust));
@@ -576,6 +582,13 @@ pub fn image_id(meta: &Meta, rgb: &[u8], w: usize, h: usize) -> u16 {
     crate::packet::make_image_id(&[&meta.pack(), &thumb])
 }
 
+/// Seconds on air of everything but the body: silence, preamble, header, meta frame, gaps.
+pub fn frame_seconds(modem_name: &str) -> f64 {
+    let kind = crate::receiver::header_kind(modem_name);
+    crate::tx::LEAD_SILENCE_S + crate::tx::TAIL_SILENCE_S + crate::receiver::sync_samples(kind) as f64 / FS
+        + crate::header::n_samples(kind) as f64 / FS + crate::tx::GAP_S
+}
+
 /// Seconds on air (analog.airtime); None if the picture is too large.
 pub fn airtime(w: usize, h: usize, grey: bool, quality: u32) -> Option<f64> {
     let m = modem();
@@ -601,10 +614,17 @@ fn meta_decode(samples: &[f64], start: usize, df: f64, kind: Kind) -> (Option<Ve
     (None, d.timing_offset)
 }
 
-fn expected_symbols(m: &OfdmModem, l: &Layout, meta: &Meta) -> Option<usize> {
+fn expected_symbols(m: &OfdmModem, l: &Layout, meta: &Meta, modem_name: &str) -> Option<usize> {
     let (w, h) = (l.width as usize, l.height as usize);
     if w * h > MAX_PIXELS {
         return None;
+    }
+    if crate::jscc::is_neural(modem_name) {
+        // a neural picture: its values decide (keep = 0, sides multiples of 16)
+        if meta.keep != crate::jscc::NEURAL_KEEP || crate::jscc::fit_size(w, h) != (w, h) {
+            return None;
+        }
+        return Some(crate::jscc::body_symbols(n_data(m), crate::jscc::n_values(modem_name, w, h)));
     }
     n_symbols(m, reals_per_channel(w, h, meta.grey, meta.keep as usize))
 }
@@ -715,9 +735,10 @@ impl Receiver {
             let (raw, timing) = meta_decode(samples, self.data_start as usize, self.df, self.kind);
             let meta = raw.and_then(|r| Meta::unpack(&r));
             // n_sym follows from the picture size, grey and keep: one that disagrees is garbage
+            let neural = crate::jscc::is_neural(&self.header.modem);
             let ok = meta.as_ref().is_some_and(|mt| {
-                (1..=SEG as u8).contains(&mt.keep)
-                    && expected_symbols(&self.m, &self.header.layout, mt) == Some(mt.n_sym as usize)
+                (neural || (1..=SEG as u8).contains(&mt.keep))
+                    && expected_symbols(&self.m, &self.header.layout, mt, &self.header.modem) == Some(mt.n_sym as usize)
             });
             if !ok {
                 self.lost = true;
@@ -758,8 +779,8 @@ impl Receiver {
             self.result = Some(p.clone());
             return Some(p);
         }
-        if avail - self.shown_sym < PROGRESS_SYMBOLS {
-            return None;
+        if crate::jscc::is_neural(&self.header.modem) || avail - self.shown_sym < PROGRESS_SYMBOLS {
+            return None; // neural: the picture at the end only
         }
         let (mut z, mut h2) = (self.z.clone(), self.h2.clone());
         let mut extra = avail - self.done_sym;
@@ -784,6 +805,9 @@ impl Receiver {
 
     /// The picture from the first n body symbols (not received yet: grey).
     fn picture(&self, z: &[Complex64], h2: &[f64], n: usize) -> Picture {
+        if crate::jscc::is_neural(&self.header.modem) {
+            return self.neural_picture(z, h2, n);
+        }
         let meta = self.meta.as_ref().unwrap();
         let (w, h) = (self.header.layout.width as usize, self.header.layout.height as usize);
         let (ng, kinds) = layout(w, h, meta.grey);
@@ -857,5 +881,40 @@ impl Receiver {
         let rgb = picture_from_groups(&groups, w, h, meta.grey);
         let snr_db = if snrs.is_empty() { f64::NAN } else { median(&snrs) };
         Picture { groups, rgb, snr_db }
+    }
+
+    /// A neural picture (jscc.received_values + the decoder): the data cells' values and
+    /// their reliability |H|^2 / noise (noise per carrier from the training symbols, +-4
+    /// carriers), the median SNR of those.
+    fn neural_picture(&self, z: &[Complex64], h2: &[f64], n: usize) -> Picture {
+        let nd = self.nd;
+        let nc = self.m.carriers.len();
+        let ps = self.m.profile.pilot_spacing;
+        let car_of: Vec<Vec<usize>> = (0..ps).map(|r| (0..nc).filter(|&j| !self.m.is_pilot(r, j)).collect()).collect();
+        let (mut acc, mut cnt) = (vec![0.0; nc], vec![0.0; nc]);
+        for s in (0..n).filter(|&s| is_training(s)) {
+            for (c, &j) in car_of[s % ps].iter().enumerate() {
+                let (re, im) = training_value(s, c);
+                acc[j] += (z[s * nd + c] - Complex64::new(re, im)).norm_sqr() * h2[s * nd + c];
+                cnt[j] += 1.0;
+            }
+        }
+        let conv9 = |v: &[f64]| -> Vec<f64> {
+            (0..nc).map(|i| (i.saturating_sub(4)..(i + 5).min(nc)).map(|q| v[q]).sum()).collect()
+        };
+        let (a9, c9) = (conv9(&acc), conv9(&cnt));
+        let n0: Vec<f64> = a9.iter().zip(&c9).map(|(a, c)| a / c.max(1.0)).collect();
+        let (mut vals, mut rel) = (Vec::new(), Vec::new());
+        for s in (0..n).filter(|&s| !is_training(s)) {
+            for (c, &j) in car_of[s % ps].iter().enumerate() {
+                let var = n0[j] / h2[s * nd + c].max(1e-12);
+                vals.push(z[s * nd + c]);
+                rel.push(1.0 / var.max(1e-6));
+            }
+        }
+        let snr_db = median(&rel.iter().map(|r| 10.0 * r.log10()).collect::<Vec<_>>());
+        let (w, h) = (self.header.layout.width as usize, self.header.layout.height as usize);
+        let rgb = crate::jscc::picture(&self.header.modem, w, h, &vals, &rel);
+        Picture { groups: vec![], rgb, snr_db }
     }
 }

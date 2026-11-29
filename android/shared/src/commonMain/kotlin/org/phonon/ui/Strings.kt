@@ -86,6 +86,7 @@ val UK: Map<String, String> = mapOf(
     "Voice" to "Голос",
     "Pick a picture" to "Виберіть картинку",
     "Pick picture" to "Вибрати картинку",
+    "Neural modem: the network sets the quality; the picture is cropped to multiples of 16. Larger pictures take longer to encode and decode." to "Нейромодем: якість задає мережа; картинка обрізається до кратного 16. Більші картинки довше кодуються й декодуються.",
     "Neural" to "Нейро",
     "Neural (ML)" to "Нейромодеми (ML)",
     "Neural modems (DeepJSCC, names ending in -ml) are coming in the next version." to "Нейромодеми (DeepJSCC, назви закінчуються на -ml) з'являться в наступній версії.",

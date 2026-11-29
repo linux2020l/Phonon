@@ -307,12 +307,21 @@ object Pictures {
             val origJson = buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive(ow)); add(kotlinx.serialization.json.JsonPrimitive(oh)) }
             return JsonObject(info + ("orig" to origJson)).toString()
         }
-        val analog = modem.endsWith("-analog")
+        val neural = Neural.isNeural(modem)
+        val analog = modem.endsWith("-analog") || neural
         val plan = Json.parseToJsonElement(Core.str("picture_plan", ow, oh, if (analog) "whole" else mode, cols, rows, maxW, maxH)).jsonObject
         val sent = plan["sent"]!!.jsonArray
         val (w, h) = sent[0].jsonPrimitive.int to sent[1].jsonPrimitive.int
         val scaled = stamped(scale(source(bytes, o, uw, uh, edit, w, h), w, h), stamp)
         val origJson = buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive(ow)); add(kotlinx.serialization.json.JsonPrimitive(oh)) }
+        if (neural) {
+            // the encoder network (loaded on first use; its file packed with the app)
+            if (!Neural.ensure(Neural.netOf(modem) + "_enc"))
+                throw IllegalArgumentException("this app has no model for $modem")
+            Neural.ensure(Neural.netOf(modem) + "_dec")                 // the preview
+            val info = Json.parseToJsonElement(Core.strWith("set_neural", arrayOf(rgbBytes(scaled)), modem, w, h)).jsonObject
+            return JsonObject(info + ("orig" to origJson)).toString()
+        }
         if (analog) {
             val info = Json.parseToJsonElement(Core.strWith("set_analog", arrayOf(rgbBytes(scaled)), w, h, grey, quality)).jsonObject
             return JsonObject(info + ("orig" to origJson)).toString()

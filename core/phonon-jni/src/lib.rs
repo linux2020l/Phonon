@@ -14,6 +14,7 @@ pub mod rxapp;
 pub mod window;
 pub mod dialogs;
 pub mod loopback;
+pub mod nets;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 

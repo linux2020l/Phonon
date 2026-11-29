@@ -1595,3 +1595,33 @@ def test_sstv_live(key, snr, vis):
         assert abs(o[5] - p.clock_ppm) < 0.01 and abs(o[6] - p.offset_hz) < 1e-6
         if np.isfinite(p.snr_db):
             assert abs(o[4] - p.snr_db) < 1e-6
+
+
+@pytest.mark.parametrize("modem", ["air-jscc-h16-ml", "air-jscc-c16-ml"])
+def test_jscc_transmit_and_receive(modem, monkeypatch):
+    """Neural modems (phonon/jscc.py vs jscc.rs): the same signal from the same values, and
+    after a simulated room the core's receiver builds the same decoder input as the
+    reference's (the networks are not compared here: nets.rs is checked against
+    onnxruntime in its own test)."""
+    from phonon import channel, jscc
+    w, h = 320, 240
+    rng = np.random.default_rng(4)
+    v = jscc.values_from_latent(rng.normal(size=(16, h // 16, w // 16)).astype(np.float32))
+    x, _ = jscc.transmit(v, w, h, modem)
+    xr = np.array(core.jscc_transmit(modem, v.real.tolist(), v.imag.tolist(), w, h))
+    assert len(xr) == len(x) and np.max(np.abs(xr - x)) < 1e-9
+    y = channel.simulate(channel.clock_offset(x, 30.0), channel.MODELS["ideal"], 48000, snr_db=30,
+                         rng=np.random.default_rng(5))
+    seen = {}
+    def decoder(m, inp):
+        seen["inp"] = inp
+        return np.full((3, h, w), 0.5, np.float32)
+    monkeypatch.setattr(jscc, "DECODER", decoder)
+    from phonon import pipeline
+    assert pipeline.receive(y).ok
+    got = np.array(core.jscc_decoder_input(y.tolist()), np.float32)
+    ref = seen["inp"].ravel()
+    assert got.shape == ref.shape
+    n = 16 * (h // 16) * (w // 16)                     # the values (re, im); then log10 reliability
+    assert np.max(np.abs(got[:n] - ref[:n])) < 1e-3
+    assert np.max(np.abs(got[n:] - ref[n:])) < 1e-3

@@ -895,6 +895,35 @@ fn analog_receive<'py>(py: Python<'py>, samples: Vec<f64>, data_start: i64, head
 }
 
 
+/// jscc.transmit in Rust: values (sending order, as re / im) -> the signal.
+#[pyfunction]
+fn jscc_transmit(modem: &str, re: Vec<f64>, im: Vec<f64>, w: usize, h: usize) -> PyResult<Vec<f64>> {
+    let v: Vec<_> = re.iter().zip(&im).map(|(&a, &b)| ic::jscc::Complex64::new(a, b)).collect();
+    ic::jscc::transmit(modem, &v, w, h).map(|(x, _)| x).map_err(PyValueError::new_err)
+}
+
+static JSCC_SEEN: std::sync::Mutex<Vec<f32>> = std::sync::Mutex::new(Vec::new());
+
+fn jscc_capture(_: &str, input: &[f32], _: usize, _: usize) -> Option<Vec<f32>> {
+    *JSCC_SEEN.lock().unwrap() = input.to_vec();
+    None
+}
+
+/// The core's receiver on a recording with a neural picture: the decoder's input it
+/// builds (empty: none), for the comparison with the reference (tests/test_core.py).
+#[pyfunction]
+fn jscc_decoder_input(py: Python<'_>, samples: Vec<f64>) -> Vec<f32> {
+    py.detach(|| {
+        let _g = rx_lock();
+        JSCC_SEEN.lock().unwrap().clear();
+        ic::jscc::set_decoder(Some(jscc_capture));
+        let _ = ic::receiver::receive(&samples, true, false, None);
+        ic::jscc::set_decoder(None);
+        std::mem::take(&mut *JSCC_SEEN.lock().unwrap())
+    })
+}
+
+
 // --- classic SSTV (sstv.rs) --------------------------------------------------------------
 
 /// The mode table: [(key, name, family, vis, width, height, seconds)].
@@ -1174,6 +1203,8 @@ fn phonon_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(airtime_objects, m)?)?;
     m.add_function(wrap_pyfunction!(analog_encode, m)?)?;
     m.add_function(wrap_pyfunction!(analog_transmit, m)?)?;
+    m.add_function(wrap_pyfunction!(jscc_transmit, m)?)?;
+    m.add_function(wrap_pyfunction!(jscc_decoder_input, m)?)?;
     m.add_function(wrap_pyfunction!(analog_image_to_groups, m)?)?;
     m.add_function(wrap_pyfunction!(analog_picture, m)?)?;
     m.add_function(wrap_pyfunction!(analog_receive, m)?)?;

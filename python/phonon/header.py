@@ -93,7 +93,8 @@ MODEM_IDS = ["fsk4",
              "ultra-bpsk", "ultra-qpsk", "ultra-16qam",    # experimental: near ultrasound
              "ultra-64qam", "ultra-256qam",                # (phonon.ultra, 2026-11-26)
              "air-analog",                            # analog line scan (phonon.analog, E15)
-             "air-1024qam-lo64"]                           # experimental: 1024QAM, < 2.7 kHz 64QAM (E23)
+             "air-1024qam-lo64",                           # experimental: 1024QAM, < 2.7 kHz 64QAM (E23)
+             "air-jscc-c16-ml", "air-jscc-h16-ml"]         # experimental: neural pictures (phonon.jscc, E27, 2026-11-29)
 # Append only: the index is on air. ldpc = rate 7/8, ldpc23 = 2/3, ldpc12 = 1/2.
 FEC_IDS = ["rs", "ldpc", "ldpc23", "ldpc12"]
 

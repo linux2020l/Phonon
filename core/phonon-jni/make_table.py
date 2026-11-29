@@ -17,8 +17,16 @@ OUT = Path(__file__).with_name("src") / "table.json"
 RANK_BYTES = 4000          # android_bridge.RANK_BYTES: modems ranked by airtime for 4 kB
 
 
+# the neural modems' labels (DECISIONS F3): what tells them apart (DESIGN E27, equal airtime)
+NEURAL = {"air-jscc-h16-ml": "NEURAL h16, newer: sharper from 15 dB, weaker below 10 dB",
+          "air-jscc-c16-ml": "NEURAL c16, older: more robust below 10 dB, a lower ceiling"}
+
+
 def info_text(modem: str) -> str:
     """android_bridge.modem_info"""
+    if modem in NEURAL:
+        return (f"{get_modem(modem).description}\nDeepJSCC (E27): the picture as analog values from a "
+                f"neural network, no FEC or packets: it degrades gradually with noise. {NEURAL[modem]}")
     if analog.is_analog(modem):
         return (f"{get_modem(modem).description}\nNo FEC, no packets: the quality slider sets "
                 "the % of the picture's detail sent (airtime grows with it)")
@@ -33,8 +41,9 @@ def table() -> dict:
     ranked = sorted((pipeline.ProtocolParams(modem=m).airtime_s(RANK_BYTES), m) for m in MODEMS)
     choices = [[m, f"{m}  ({get_modem(m).bit_rate / 1000:.1f} kbit/s, ~{t:.0f} s/4 kB)"] for t, m in ranked]
     choices += [[m, f"{m}  (ANALOG, experimental; quality = % of detail)"] for m in analog.ANALOG_MODEMS]
+    choices += [[m, f"{m}  ({label})"] for m, label in NEURAL.items()]
     modems = {}
-    for m in list(MODEMS) + list(analog.ANALOG_MODEMS):
+    for m in list(MODEMS) + list(analog.ANALOG_MODEMS) + list(NEURAL):
         warn, hard = filedata.limits(m) if not analog.is_analog(m) else (0, 0)
         modems[m] = {"info": info_text(m), "description": get_modem(m).description,
                      "band": modem_lib.supports_band(m), "analog": analog.is_analog(m),

@@ -195,7 +195,7 @@ def _get_modem(name: str, band: tuple[int, int] | None) -> Modem:
         return m
     if name == "fsk4":
         return modem_fsk.FskModem()
-    if name.endswith("-analog"):  # analog picture modems (phonon.analog, not in MODEMS)
+    if name.endswith("-analog") or name.endswith("-ml"):  # analog / neural picture modems (phonon.analog / jscc, not in MODEMS)
         from . import analog
         return analog.get_modem(name)
     if name == "header-fsk4":  # header only, not a data modem (not in MODEMS)

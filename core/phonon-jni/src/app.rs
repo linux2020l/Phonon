@@ -104,6 +104,8 @@ struct Tx {
     analog: Option<(Vec<u8>, usize, usize, bool, u32)>,
     /// a classic SSTV picture: (mode key, RGB at the mode's size); played like analog
     sstv: Option<(String, Vec<u8>)>,
+    /// a neural picture: (modem, the encoder's values in sending order, width, height)
+    neural: Option<(String, Vec<ic::jscc::Complex64>, usize, usize)>,
     /// the analog modem's whole signal (its pictures are small); digital signals are not
     /// kept: they are streamed (ic::tx_stream) from objects + params when played or saved
     analog_signal: Vec<f64>,
@@ -200,6 +202,16 @@ pub fn call(name: &str, a: &Args, blobs: &[Vec<u8>]) -> Res {
         "dialog_open" => crate::dialogs::open(&a.str(0)?, &a.str(1)?).map(Out::Str),
         "dialog_save" => crate::dialogs::save(&a.str(0)?, &a.str(1)?).map(Out::Str),
         "dialog_folder" => crate::dialogs::folder(&a.str(0)?, &a.str(1)?).map(Out::Str),
+        // neural modems (nets.rs, jscc): jscc_load(name; blobs = [ONNX]) once per network
+        // ("h16_enc", "h16_dec", "c16_enc", "c16_dec"); jscc_loaded(name) -> "True" / "False";
+        // set_neural(modem, w, h; blobs = [RGB]) as set_analog
+        "jscc_load" => {
+            crate::nets::load(&a.str(0)?, blobs.first().ok_or("the model's bytes are missing")?)?;
+            ic::jscc::set_decoder(Some(crate::nets::decode));
+            Ok("ok".to_string().into())
+        }
+        "jscc_loaded" => Ok((if crate::nets::loaded(&a.str(0)?) { "True" } else { "False" }).to_string().into()),
+        "set_neural" => set_neural(a, blobs).map(Out::Str),
         "loopback_devices" => crate::loopback::devices().map(Out::Str),
         "loopback_start" => crate::loopback::start(&a.str(0)?).map(Out::Str),
         "loopback_read" => crate::loopback::read().map(Out::Bytes),
@@ -468,6 +480,45 @@ fn set_analog(a: &Args, blobs: &[Vec<u8>]) -> Result<String, String> {
               "preview": B64.encode(preview)}).to_string())
 }
 
+/// set_neural(modem, width, height; blobs = [RGB at that size]): a neural picture. The
+/// picture is centre-cropped to multiples of 16, the encoder network turns it into values;
+/// the preview is the decoder on those values without noise (what a receiver sees at a
+/// high SNR). JSON as set_analog's.
+fn set_neural(a: &Args, blobs: &[Vec<u8>]) -> Result<String, String> {
+    let (modem, w, h) = (a.str(0)?, a.i64(1)? as usize, a.i64(2)? as usize);
+    let rgb = blobs.first().ok_or("the picture's RGB bytes are missing")?;
+    if rgb.len() != w * h * 3 || !ic::jscc::is_neural(&modem) {
+        return Err("RGB size does not match, or not a neural modem".into());
+    }
+    let (fw, fh) = ic::jscc::fit_size(w, h);
+    let (x0, y0) = ((w - fw.min(w)) / 2, (h - fh.min(h)) / 2);
+    let plane = fw * fh;
+    let mut img = vec![0f32; 3 * plane];
+    for y in 0..fh {
+        for x in 0..fw {
+            let (sx, sy) = ((x0 + x).min(w - 1), (y0 + y).min(h - 1));
+            for c in 0..3 {
+                img[c * plane + y * fw + x] = rgb[(sy * w + sx) * 3 + c] as f32 / 255.0;
+            }
+        }
+    }
+    let net = crate::nets::net_of(&modem);
+    let t0 = std::time::Instant::now();
+    let (_, lat) = crate::nets::run(&format!("{net}_enc"), [1, 3, fh, fw], img)?;
+    let values = ic::jscc::values_from_latent(&lat, ic::jscc::channels(&modem).unwrap_or(16));
+    let te = t0.elapsed().as_secs_f64();
+    let preview = ic::jscc::picture(&modem, fw, fh, &values, &vec![1e4; values.len()]);
+    let secs = ic::jscc::airtime(&modem, fw, fh);
+    let note = format!("neural picture ({net}, DeepJSCC): {fw}x{fh}, {secs:.1} s on air; the quality falls \
+                        gradually with noise (encoder {te:.1} s, preview {:.1} s on this device)",
+                       t0.elapsed().as_secs_f64() - te);
+    let mut t = tx();
+    *t = Tx { layout: Layout { mode: ic::picture::LAYOUT_IMAGE, width: fw as u16, height: fh as u16, cols: 1, rows: 1 },
+              neural: Some((modem.clone(), values, fw, fh)), ..Tx::default() };
+    Ok(json!({"sent": [fw, fh], "bytes": 0, "parts": [], "size_text": note,
+              "preview": B64.encode(ic::image::png_rgb(&preview, fw, fh))}).to_string())
+}
+
 /// Seconds on air of the content set last (set_picture / encode_file) with `modem` and its
 /// default settings, without building the sound: the transmit list shows it for every modem
 /// (ROADMAP 21, airtime for THIS picture). SSTV: the mode's fixed time; analog: its own
@@ -477,6 +528,13 @@ fn airtime(modem: &str) -> Result<f64, String> {
         return Ok(sstv_mode(modem)?.seconds() + 0.91);
     }
     let t = tx();
+    if ic::jscc::is_neural(modem) {
+        let (w, h) = (t.layout.width as usize, t.layout.height as usize);
+        if w == 0 || h == 0 || t.layout.mode != ic::picture::LAYOUT_IMAGE {
+            return Err("neural modems carry pictures only".into());
+        }
+        return Ok(ic::jscc::airtime(modem, w, h));
+    }
     if is_analog(modem) {
         let (w, h) = (t.layout.width as usize, t.layout.height as usize);
         return ic::analog::airtime(w, h, false, 50).ok_or_else(|| "no picture".to_string());
@@ -591,6 +649,19 @@ fn build(a: &Args) -> Result<String, String> {
         return Err("the analog modems cannot be encrypted or signed: choose a digital modem".into());
     }
     let mut t = tx();
+    if ic::jscc::is_neural(&modem) {
+        let (m, values, w, h) = t.neural.clone().filter(|n| n.0 == modem)
+            .ok_or("the neural modems carry pictures only: choose a picture (again, for this modem)")?;
+        let (sig, _) = ic::jscc::transmit(&m, &values, w, h)?;
+        let secs = sig.len() as f64 / FS;
+        t.analog_signal = sig;
+        t.params = None;
+        t.more_round = 0;
+        t.reader = None;
+        let desc = row(&modem).and_then(|r| r["info"].as_str()).unwrap_or("");
+        return Ok(json!({"airtime": secs, "rows": [], "blocks": [],
+                         "text": format!("Airtime {secs:.1} s\nNeural picture {w}x{h}\n{desc}")}).to_string());
+    }
     if analog {
         let (rgb, w, h, grey, q) = t.analog.clone().ok_or("the analog modems carry pictures only: choose a picture")?;
         let enc = ic::analog::encode(&ic::analog::image_to_groups(&rgb, w, h, grey), w, h, grey, q)

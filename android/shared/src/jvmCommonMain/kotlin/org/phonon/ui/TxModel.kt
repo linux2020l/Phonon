@@ -136,7 +136,8 @@ object TxModel {
             pairs("sstv_choices").map { (id, l) -> ModemChoice(id, l, "sstv") }
     }
 
-    val analogLike: Boolean get() = modem.endsWith("-analog") || modem.startsWith("sstv-")
+    /** No packets / FEC / Send more / encryption: the analog line scan, SSTV, the neural modems. */
+    val analogLike: Boolean get() = modem.endsWith("-analog") || modem.startsWith("sstv-") || modem.endsWith("-ml")
 
     /** Everything the built signal depends on: while it differs, the button reads Build. */
     fun key(): List<Any?> = listOf(content, image, file, text, voice, edit, stamp(), sizeIdx, mode, quality.toInt(), grey, modem,

@@ -181,8 +181,7 @@ private fun TxModemTable(modifier: Modifier) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(30.dp))
         }
-        if (list.isEmpty()) Hint(if (t.family == "fav") tr("Star a modem (☆) to keep it here.")
-            else if (t.family == "neural") tr("Neural modems (DeepJSCC, names ending in -ml) are coming in the next version.") else tr("All modes of this family are hidden (Settings)."))
+        if (list.isEmpty()) Hint(if (t.family == "fav") tr("Star a modem (☆) to keep it here.") else tr("All modes of this family are hidden (Settings)."))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             list.forEach { m ->
                 val sel = m.id == t.modem
@@ -216,6 +215,13 @@ private fun TxContentSettings() {
     if (t.content != "picture") return
     Panel(tr("Picture")) {
         if (t.modem.startsWith("sstv-")) { Hint(tr("SSTV: the mode fixes size and quality; the picture is cropped to fit.")); return@Panel }
+        if (t.modem.endsWith("-ml")) {
+            FormRow(tr("Size limit")) {
+                DeskSelect(t.sizes.indices.map { it to t.sizes[it].first }, t.sizeIdx.coerceAtLeast(0), { t.sizeIdx = it }, Modifier.weight(1f))
+            }
+            Hint(tr("Neural modem: the network sets the quality; the picture is cropped to multiples of 16. Larger pictures take longer to encode and decode."))
+            return@Panel
+        }
         FormRow(tr("Size limit")) {
             DeskSelect(t.sizes.indices.map { it to t.sizes[it].first }, t.sizeIdx.coerceAtLeast(0), { t.sizeIdx = it }, Modifier.weight(1f))
         }

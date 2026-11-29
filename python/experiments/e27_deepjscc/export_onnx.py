@@ -48,6 +48,14 @@ def to_fp16_weights(path: Path) -> None:
             new_inits.append(init)
     del g.initializer[:]
     g.initializer.extend(new_inits)
+    # no shape hints with the exporter's symbolic expressions ("16*hh", "s85"): tract derives
+    # every shape from the input's (it fails on those it cannot unify); plain names for H, W
+    del g.value_info[:]
+    for o in g.output:
+        o.type.tensor_type.ClearField("shape")
+    for i in g.input:
+        dims = i.type.tensor_type.shape.dim
+        dims[2].dim_param, dims[3].dim_param = "h", "w"
     nodes = list(g.node)
     del g.node[:]
     g.node.extend(casts + nodes)

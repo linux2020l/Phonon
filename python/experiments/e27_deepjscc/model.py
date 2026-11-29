@@ -85,7 +85,9 @@ class WindowBlock(nn.Module):
         s = w // 2 if self.shift else 0
         # pad so the (shifted) windows tile the map; padded places are masked
         pt, pl = s, s
-        pb, pr = (-(H + s)) % w, (-(W + s)) % w
+        # (w - n % w) % w = (-n) % w without a negative operand (runtimes differ on the sign
+        # of a remainder of a negative number; tract and ONNX Mod disagree there)
+        pb, pr = (w - (H + s) % w) % w, (w - (W + s) % w) % w
         xp = nn.functional.pad(x, (pl, pr, pt, pb))
         valid = nn.functional.pad(torch.ones(1, 1, H, W, device=x.device), (pl, pr, pt, pb))
         Hp, Wp = xp.shape[2], xp.shape[3]

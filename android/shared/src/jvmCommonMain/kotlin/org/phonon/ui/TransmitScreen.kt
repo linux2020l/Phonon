@@ -122,7 +122,10 @@ private fun TxContent(wide: Boolean = false) {
                         Text(if (t.edit.identity) tr("Crop") else tr("Crop ✓"))
                     }
                 }
-                if (!t.modem.startsWith("sstv-")) {
+                if (t.modem.endsWith("-ml")) {
+                    Dropdown(tr("Size limit"), t.sizes.indices.map { it to t.sizes[it].first }, t.sizeIdx.coerceAtLeast(0), { t.sizeIdx = it })
+                    Hint(tr("Neural modem: the network sets the quality; the picture is cropped to multiples of 16. Larger pictures take longer to encode and decode."))
+                } else if (!t.modem.startsWith("sstv-")) {
                     Dropdown(tr("Size limit"), t.sizes.indices.map { it to t.sizes[it].first }, t.sizeIdx.coerceAtLeast(0), { t.sizeIdx = it })
                     if (!t.analogLike) Dropdown(tr("Mode"), listOf("whole" to tr("whole picture"), "hybrid" to tr("hybrid (preview + 2×2 tiles)"),
                         "tiles" to tr("2×2 tiles"), "strips" to tr("4 strips (top down)")), t.mode, { t.mode = it })
@@ -170,8 +173,7 @@ private fun TxModems() {
     LaunchedEffect(t.family, t.encodeVersion) { t.computeAirtimes(list) }
     Section(tr("Modem")) {
         Segmented(null, fams, t.family) { t.family = it }
-        if (list.isEmpty()) Hint(if (t.family == "fav") tr("Star a modem (☆) to keep it here.")
-            else if (t.family == "neural") tr("Neural modems (DeepJSCC, names ending in -ml) are coming in the next version.") else tr("All modes of this family are hidden (Settings)."))
+        if (list.isEmpty()) Hint(if (t.family == "fav") tr("Star a modem (☆) to keep it here.") else tr("All modes of this family are hidden (Settings)."))
         // the list scrolls on its own (the author): a FINGER dragging past its end moves on to
         // the page, but the inertia of a fling that started inside the list stops at its end.
         // `page` remembers whether the finger's last move went to the page: then the fling

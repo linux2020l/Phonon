@@ -16,7 +16,7 @@ pub const MAX_SIDE: u32 = 8192;
 pub const MAX_PIXELS: u64 = 1 << 25;
 
 /// Modem ids (on air: append only; None = retired, PROTOCOL 5.1 / 16).
-pub const MODEM_IDS: [Option<&str>; 30] = [
+pub const MODEM_IDS: [Option<&str>; 32] = [
     Some("fsk4"),
     Some("narrow-bpsk"), Some("narrow-qpsk"), Some("narrow-16qam"),
     None, None, None, // acoustic-* (retired)
@@ -31,6 +31,7 @@ pub const MODEM_IDS: [Option<&str>; 30] = [
     Some("ultra-64qam"), Some("ultra-256qam"),
     Some("air-analog"),
     Some("air-1024qam-lo64"),
+    Some("air-jscc-c16-ml"), Some("air-jscc-h16-ml"), // neural pictures (jscc.rs, E27, 2026-11-29)
 ];
 pub const FEC_IDS: [&str; 4] = ["rs", "ldpc", "ldpc23", "ldpc12"];
 

@@ -63,8 +63,9 @@ from . import fec, header, image_codec, modem_ofdm, packets, sync
 from .image_codec import LAYOUT_IMAGE, Layout
 
 FS = 48000
-ANALOG_MODEMS = ("air-analog",)
-PROFILE = {"air-analog": "air"}
+ANALOG_MODEMS = ("air-analog",)       # the line scan
+# + the neural modems, framed like it (phonon.jscc: keep = 0): their OFDM is the same
+PROFILE = {m: "air" for m in ANALOG_MODEMS + ("air-jscc-c16-ml", "air-jscc-h16-ml")}
 PAPR_DB = 14.0            # E15: 12 dB (the DCT analog's) left a clipping floor of ~23 dB PSNR
 TRAIN_EVERY = 16          # one known symbol in 16: ~6 % of the body
 BLOCK_SYMBOLS = 48        # demodulated in blocks; timing tracked between them
@@ -81,7 +82,8 @@ MAX_PIXELS = 1 << 22      # analog pictures (PROTOCOL 12 / 16.3): 4.2 Mpx, ~2700
 
 
 def is_analog(modem: str) -> bool:
-    return modem in ANALOG_MODEMS
+    """Framed as an analog picture: the line scan or a neural modem (phonon.jscc)."""
+    return modem in PROFILE
 
 
 class NeedMoreAudio(Exception):
@@ -432,9 +434,14 @@ CLOCK_SYMBOLS = 33        # the clock search uses the first symbols (3 training 
 PROGRESS_SYMBOLS = 8      # a partial picture after at least this many new symbols
 
 
-def _expected_symbols(m, layout, meta) -> int:
+def _expected_symbols(m, layout, meta, modem: str = "air-analog") -> int:
     if layout.width * layout.height > MAX_PIXELS:
         return -1
+    from . import jscc
+    if jscc.is_neural(modem):              # a neural picture: its values decide (keep = 0)
+        if meta.keep != jscc.NEURAL_KEEP or (layout.width, layout.height) != jscc.fit_size(layout.width, layout.height):
+            return -1
+        return jscc.body_symbols(m, jscc.n_values(modem, layout.width, layout.height))
     try:
         return n_symbols(m, _reals_per_channel(layout.width, layout.height, meta.grey, meta.keep))
     except ValueError:
@@ -456,6 +463,7 @@ class Receiver:
         self.data_start = data_start
         self.step_len = header.n_samples(self.fast) + int(pipeline.GAP_S * FS)
         self.meta = None
+        self.neural = False        # a neural picture (phonon.jscc), known with the meta frame
         self.lost = self.finished = False
         self.result = None
         self.ratio = None
@@ -476,8 +484,10 @@ class Receiver:
             # n_sym follows from the picture size, grey and keep (PROTOCOL 12): a meta
             # frame that disagrees is garbage (REVIEW 3: n_sym 0 crashed, 65535 asked
             # for 2.5 GB), and the check adds 16 bits to its CRC-16.
-            if meta is None or not 1 <= meta.keep <= SEG or meta.n_sym != _expected_symbols(
-                    m, self.h.layout, meta):
+            from . import jscc
+            self.neural = jscc.is_neural(self.h.modem)
+            if meta is None or not (self.neural or 1 <= meta.keep <= SEG) or meta.n_sym != _expected_symbols(
+                    m, self.h.layout, meta, self.h.modem):
                 self.lost = True
                 return None
             self.meta = meta
@@ -506,8 +516,8 @@ class Receiver:
             self.finished = True
             self.result = self._picture(np.concatenate(self.z), np.concatenate(self.h2), n_sym)
             return self.result[0]
-        if avail - self.shown_sym < PROGRESS_SYMBOLS:
-            return None
+        if self.neural or avail - self.shown_sym < PROGRESS_SYMBOLS:
+            return None                                    # neural: the picture at the end only
         z, h2 = list(self.z), list(self.h2)
         extra = avail - self.done_sym
         if extra >= 4:                                     # the block that is still arriving
@@ -528,6 +538,11 @@ class Receiver:
     def _picture(self, z, h2, n):
         """Picture from the first n body symbols (the rest: not received = grey)."""
         m, meta = self.m, self.meta
+        if self.neural:                                    # the whole body: the decoder network
+            from . import jscc
+            v, rel, snr = jscc.received_values(m, z, h2, n)
+            w, hh = self.h.layout.width, self.h.layout.height
+            return jscc.picture(self.h.modem, w, hh, v, rel), snr
         is_train, known = self.is_train[:n], self.known[:n]
         if not is_train.any():
             return Image.new("RGB", (self.h.layout.width, self.h.layout.height), (128,) * 3), float("nan")

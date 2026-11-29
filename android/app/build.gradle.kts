@@ -36,6 +36,8 @@ android {
     sourceSets["main"].assets.srcDir("../../samples")
     // Ferris and the GitHub mark for Settings -> About (../brand/README.md)
     sourceSets["main"].assets.srcDir("../brand")
+    // the neural modems' networks (ONNX, python/experiments/e27_deepjscc/export_onnx.py)
+    sourceSets["main"].assets.srcDir("../models")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

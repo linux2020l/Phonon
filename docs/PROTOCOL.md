@@ -345,7 +345,8 @@ fsk4, analog, ultra.
 | 23-27 | ultra-bpsk / qpsk / 16qam / 64qam / 256qam (exp.) | 1607 ... 12857 | ldpc12 / 12 / 23 / 23 / 23 | 4 | 20 % | robust / robust / fast / fast / fast |
 | 28 | air-analog (exp., 12) | - | none | - | - | fast |
 | 29 | air-1024qam-lo64 (exp., uneven: < 2.7 kHz 64QAM) | 111540 | ldpc23 | 48 | 20 % | fast |
-| 4-9, 16, 18, 19 | retired (acoustic-*, wide-*, wide-64qam, narrow-analog, air-analog) | | | | | |
+| 30, 31 | air-jscc-c16-ml, air-jscc-h16-ml (exp., neural, 12.4) | - | none | - | - | fast |
+| 4-9, 16, 18, 19 | retired (acoustic-*, wide-*, wide-64qam, narrow-analog, the DCT air-analog; the name is the line scan's since 2026-11-29) | | | | | |
 
 Defaults are transmitter policy (the header carries the actual choice). Default
 depth for a profile with `min_block_symbols` (air: 8): the smallest of 4, 6, 8, 12,
@@ -573,6 +574,31 @@ Receiver behaviour: LLSE per coefficient with noise per carrier from the trainin
 symbols; a channel below 0 dB SNR is dropped and its groups are interpolated from the
 neighbouring groups; decodes block by block while the body arrives ("analog_progress").
 
+### 12.4 Neural pictures (`jscc.py`, `air-jscc-h16-ml` id 31, `air-jscc-c16-ml` id 30, experimental)
+
+DeepJSCC (DESIGN E27, DECISIONS F3): framed exactly as 12 (preamble, AIR header with the
+neural modem's id, the meta frame, the body with its training symbols and blocks); the
+meta frame has keep = 0, grey = 0, lam = 0. The model is named by the modem id; the
+networks are not part of this specification (their files: android/models), the values'
+format is:
+- **Picture**: width and height multiples of 16 (the transmitter centre-crops).
+- **Values**: the encoder's latent (C = 16, H/16, W/16) as C/2 complex values per place,
+  value k in (channel, row, column) order = lat[c] + i lat[c + C/2], scaled to mean power
+  1; n = W/16 x H/16 x C/2.
+- **Sending order**: v[i] = z[p[i]], p = Fisher-Yates (i from n-1 down to 1, j = r mod
+  (i + 1)) driven by xorshift32 (`x ^= x << 13; x ^= x >> 17; x ^= x << 5`, 32 bits)
+  seeded with (0xE27 x 2654435761 + n) mod 2^32 (1 if 0). Vector: n = 1000 begins 861,
+  153, 111, 223, 775, 509, 24, 831; n = 5 is [3, 4, 2, 1, 0].
+- **Body**: the data cells of the non-training symbols, symbols in order, cells ascending,
+  carry v[0..n), then 0; n_sym = the fewest symbols (training included) with room for n.
+- **Picture id**: make_image_id(meta bytes, the first 64 values as int8 of round(64 x re),
+  round(64 x im) interleaved, clipped to -128..127).
+
+Receiver behaviour: per cell the equalized value and its reliability |H|^2 / N0 (N0 per
+carrier from the training symbols, +-4 carriers, as 12); the decoder's input is
+(C + C/2, H/16, W/16): re and im back in place (clipped at +-4), then log10 of the
+reliability (at least 1e-3). No partial pictures: decoded when the body is complete.
+
 ## 13. Near ultrasound (`ultra.py`, ultra-*, experimental)
 
 The whole transmission (lead, preamble, header, blocks, tail) is built exactly as an
@@ -647,9 +673,10 @@ Not normative, but what the reference receiver relies on:
 0 fsk4, 1 narrow-bpsk, 2 narrow-qpsk, 3 narrow-16qam, 4-6 retired (acoustic-*),
 7-9 retired (wide-*), 10 room-bpsk, 11 room-qpsk, 12 room-16qam, 13 air-bpsk,
 14 air-qpsk, 15 air-16qam, 16 retired (wide-64qam), 17 air-64qam,
-18-19 retired (narrow-analog, air-analog), 20 air-256qam, 21 air-1024qam,
+18-19 retired (narrow-analog, the DCT air-analog), 20 air-256qam, 21 air-1024qam,
 22 air-4096qam, 23 ultra-bpsk, 24 ultra-qpsk, 25 ultra-16qam, 26 ultra-64qam,
-27 ultra-256qam, 28 air-analog, 29 air-1024qam-lo64
+27 ultra-256qam, 28 air-analog, 29 air-1024qam-lo64, 30 air-jscc-c16-ml,
+31 air-jscc-h16-ml
 ```
 
 FEC_IDS: 0 rs, 1 ldpc, 2 ldpc23, 3 ldpc12 (append only).

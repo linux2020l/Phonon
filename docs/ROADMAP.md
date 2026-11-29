@@ -75,7 +75,15 @@ tract (Rust, MIT / Apache), CPU; (2) the framing of `experiments/e27_deepjscc/li
 new modem ids, PROTOCOL.md + vector; (3) Transmit / Receive; (4) a build -> receive test
 with a PSNR floor. Later: a model trained down to 0 dB (`--snr 0 45`), the NPU.
 Done 2026-11-29: `air-scan-analog` renamed `air-analog`; Transmit tabs Phonon (digital +
-the analog) / Neural / SSTV / ★.
+the analog) / Neural / SSTV / ★. **Neural modems in both apps (2026-11-29, first version)**:
+ONNX export (fp16, tract == onnxruntime), the framing in the reference (`phonon/jscc.py`,
+PROTOCOL 12.4, ids 30 / 31) and the core (`jscc.rs`, the same signal and decoder input:
+test_core), the networks in phonon-jni (`nets.rs`, models loaded on first use), Transmit
+(Neural tab, the newer h16 first; the preview = the decoder without noise) and Receive (the
+receiver finds them alone); NeuralTest: both modems through the core's receiver, received vs
+preview 29.5 / 37.3 dB on a clean signal. Open: live test; speed on the phone (CPU, one
+thread); TX_VERSION / RX_VERSION with a live_regress compare; the models' place in git;
+a model trained down to 0 dB.
 
 **Long tests (next, the author 2026-11-29; `-Plong`, run by hand, ~30-60 min):** an 8K picture
 built and received in full on air-1024qam (~33 min of audio); a 10-20 MB file built and
