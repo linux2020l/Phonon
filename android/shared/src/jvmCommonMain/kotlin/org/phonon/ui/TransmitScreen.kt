@@ -65,7 +65,7 @@ fun TransmitScreen(wide: Boolean) {
     }
     // the content follows its settings at once (encoding one picture is quick); the pause
     // makes a burst of changes cost one encode; the signal waits for Build
-    LaunchedEffect(t.content, t.image, t.file, t.text, t.sizeIdx, t.mode, t.quality.toInt(), t.grey, t.modem) {
+    LaunchedEffect(t.content, t.image, t.file, t.text, t.voice, t.sizeIdx, t.mode, t.quality.toInt(), t.grey, t.modem) {
         delay(300)
         t.encode()
     }
@@ -96,7 +96,7 @@ private fun TxContent() {
     val t = TxModel
     val sig = LocalSignal.current
     Section(null) {
-        Segmented("What to send", listOf("picture" to "Picture", "file" to "File", "text" to "Text"), t.content) { t.content = it }
+        Segmented("What to send", listOf("picture" to "Picture", "file" to "File", "text" to "Text", "voice" to "Voice"), t.content) { t.content = it }
         when (t.content) {
             "picture" -> {
                 Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).clip(RoundedCornerShape(10.dp)).background(sig.scope),
@@ -130,6 +130,18 @@ private fun TxContent() {
                 Button(onClick = { UiHooks.openFile("*/*") { b, n -> if (b != null) { t.file = b; t.fileName = n ?: "file" } } }) {
                     Text("Pick file")
                 }
+            }
+            "voice" -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { t.toggleVoice() }) { Text(if (t.recordingVoice) "■  Stop recording" else "●  Record") }
+                    OutlinedButton(enabled = t.voice != null && !t.recordingVoice, onClick = { t.playVoice() }) { Text("▶  Play") }
+                }
+                Text(when {
+                    t.recordingVoice -> "Recording… press Stop recording when done."
+                    t.voiceNote.isNotEmpty() -> t.voiceNote
+                    t.voice == null -> "Record a voice message (Opus, ~0.8 kB per second of speech)."
+                    else -> String.format(Locale.US, "%.1f s recorded · ", t.voiceSeconds) + t.info
+                }, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
             }
             else -> {
                 OutlinedTextField(t.text, { t.text = it }, Modifier.fillMaxWidth().heightIn(min = 120.dp),
@@ -207,7 +219,7 @@ private fun airtimeText(s: Double): String = when {
 private fun TxActions() {
     val t = TxModel
     val upToDate = t.builtKey == t.key()
-    val hasSource = when (t.content) { "picture" -> t.image != null; "file" -> t.file != null; else -> t.text.isNotBlank() }
+    val hasSource = when (t.content) { "picture" -> t.image != null; "file" -> t.file != null; "voice" -> t.voice != null && !t.recordingVoice; else -> t.text.isNotBlank() }
     val keyMissing = t.encrypt && t.passphrase.isEmpty() && !t.analogLike
     Section(null) {
         if (t.playing) Button(onClick = { t.stop() }, modifier = Modifier.fillMaxWidth().height(56.dp),

@@ -28,6 +28,9 @@ fun main() {
         done(d.file?.let { f -> runCatching { java.io.File(d.directory, f).writeBytes(bytes); "Saved: ${d.directory}$f" }
             .getOrElse { "Not saved: ${it.message}" } } ?: "Not saved")
     }
+    // voice messages: played by the system's player (Java has no Opus); recording them on the
+    // PC needs an Opus encoder (later), so voiceStart stays "cannot"
+    UiHooks.playAudio = { path -> runCatching { java.awt.Desktop.getDesktop().open(java.io.File(path)) } }
     UiHooks.testCard = { Thread.currentThread().contextClassLoader.getResourceAsStream("test_card.png")?.use { it.readBytes() } }
     application {
         Window(onCloseRequest = ::exitApplication, title = about, icon = painterResource("phonon.png"),

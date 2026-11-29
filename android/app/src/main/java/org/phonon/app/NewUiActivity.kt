@@ -65,6 +65,13 @@ class NewUiActivity : ComponentActivity() {
         UiHooks.listeningChanged = { on -> if (on) ListenService.start(app) else ListenService.stop(app) }
         UiHooks.openFile = { mime, cb -> picked = cb; pickFile.launch(mime) }
         UiHooks.saveFile = { name, mime, bytes, done -> toSave = Triple(bytes, done, mime); saveDoc.launch(name) }
+        val voiceRec = VoiceRecorder(app)
+        UiHooks.voiceStart = { voiceRec.start() }
+        UiHooks.voiceStop = {
+            val secs = voiceRec.stop()
+            voiceRec.file.takeIf { it.length() > 0 }?.readBytes() to secs
+        }
+        UiHooks.playAudio = { path -> runCatching { VoicePlayer.play(path) } }
         UiHooks.testCard = { runCatching { assets.open("test_card.png").use { it.readBytes() } }.getOrNull() }
         enableEdgeToEdge()
         val about = runCatching { Core.str("about") }.getOrElse { "Phonon (core not loaded: ${it.message})" }

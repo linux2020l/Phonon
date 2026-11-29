@@ -48,6 +48,13 @@ object UiHooks {
     /** Save bytes where the user chooses (Android: the system "save as"; the PC: a file
      *  dialog); the callback gets a message for the screen. */
     var saveFile: (name: String, mime: String, bytes: ByteArray, done: (String) -> Unit) -> Unit = { _, _, _, d -> d("cannot save here") }
+    /** Voice messages (Android: MediaRecorder into Ogg/Opus 6 kbit/s, Voice.kt). Start
+     *  returns false when this device cannot record them (the PC for now, Android < 10). */
+    var voiceStart: () -> Boolean = { false }
+    /** Stop recording: the Ogg/Opus bytes (null if nothing) and the seconds recorded. */
+    var voiceStop: () -> Pair<ByteArray?, Double> = { null to 0.0 }
+    /** Play an audio file (a voice message): Android MediaPlayer, the PC the system player. */
+    var playAudio: (path: String) -> Unit = {}
     /** The test card bundled with the app (Android: assets; the PC: resources). */
     var testCard: () -> ByteArray? = { null }
 }
@@ -75,6 +82,8 @@ object RxModel : RxListener {
     var result by mutableStateOf<RxResult?>(null)
     val log = mutableStateListOf<String>()
     val saved = mutableStateListOf<SavedItem>()
+    /** The voice message just received (its saved file), for the Play button. */
+    var voicePath by mutableStateOf<String?>(null)
     /** A file / message / encrypted or signed content: what the core knows of it (file_info). */
     var file by mutableStateOf<JsonObject?>(null)
     var passphrase by mutableStateOf("")
@@ -325,6 +334,7 @@ object RxModel : RxListener {
                     val saveName = file?.get("saved")?.jsonPrimitive?.content?.takeIf { it.isNotEmpty() }
                         ?.let { dated(it) } ?: savedName
                     if (saveName != null) { lines.add("Saved: $saveName"); saved.add(0, SavedItem(saveName, ok)) }
+                    voicePath = if (what == "Voice message" && saveName != null) File(receivedDir, saveName).path else null
                     result = RxResult(title, ok, lines)
                     val name = status?.get("progress")?.jsonPrimitive?.content?.substringBefore(" — ")
                         ?.takeIf { it.isNotEmpty() } ?: size

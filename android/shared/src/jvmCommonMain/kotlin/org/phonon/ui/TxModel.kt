@@ -49,7 +49,13 @@ val PRESETS = listOf(
  */
 @OptIn(ExperimentalEncodingApi::class)
 object TxModel {
-    var content by mutableStateOf("picture")       // picture | file | text
+    var content by mutableStateOf("picture")       // picture | file | text | voice
+    // a voice message: the recorded Ogg/Opus bytes, the name it is sent under, its length
+    var voice by mutableStateOf<ByteArray?>(null)
+    var voiceName by mutableStateOf("")
+    var voiceSeconds by mutableStateOf(0.0)
+    var recordingVoice by mutableStateOf(false)
+    var voiceNote by mutableStateOf("")
     var image by mutableStateOf<ByteArray?>(null)
     var imageName by mutableStateOf("")
     var file by mutableStateOf<ByteArray?>(null)
@@ -121,7 +127,7 @@ object TxModel {
     val analogLike: Boolean get() = modem.endsWith("-analog") || modem.startsWith("sstv-")
 
     /** Everything the built signal depends on: while it differs, the button reads Build. */
-    fun key(): List<Any?> = listOf(content, image, file, text, sizeIdx, mode, quality.toInt(), grey, modem,
+    fun key(): List<Any?> = listOf(content, image, file, text, voice, sizeIdx, mode, quality.toInt(), grey, modem,
         encrypt, if (encrypt) passphrase else "", sign, fec, depth, repair.toInt(), band)
 
     /** The modem name sent with: with the custom band when chosen and the modem takes one
@@ -156,10 +162,11 @@ object TxModel {
                     }
                     else -> {
                         val isText = content == "text"
-                        val data = if (isText) text.toByteArray(Charsets.UTF_8) else file ?: return@thread
+                        val isVoice = content == "voice"
+                        val data = when { isText -> text.toByteArray(Charsets.UTF_8); isVoice -> voice; else -> file } ?: return@thread
                         if (data.isEmpty()) return@thread
                         val o = Json.parseToJsonElement(Core.strWith("encode_file", arrayOf(data),
-                            if (isText) "message.txt" else fileName, isText, modem)).jsonObject
+                            when { isText -> "message.txt"; isVoice -> voiceName; else -> fileName }, isText, modem, isVoice)).jsonObject
                         post { if (key() == snapshot) { preview = null; info = o["size_text"]!!.jsonPrimitive.content; encodeVersion++ } }
                     }
                 }
@@ -240,6 +247,35 @@ object TxModel {
     }
 
     fun stop() = player.stop()
+
+    /** Record / stop a voice message (the microphone permission first). */
+    fun toggleVoice() {
+        if (recordingVoice) {
+            val (bytes, secs) = UiHooks.voiceStop()
+            recordingVoice = false
+            voiceSeconds = secs
+            if (bytes != null && bytes.isNotEmpty()) {
+                voice = bytes
+                voiceName = SimpleDateFormat("'voice_'yyyyMMdd_HHmmss'.opus'", Locale.US).format(Date())
+                voiceNote = ""
+            } else voiceNote = "Nothing recorded"
+            return
+        }
+        UiHooks.requestMic { ok ->
+            post {
+                if (!ok) { voiceNote = "No microphone permission"; return@post }
+                recordingVoice = runCatching { UiHooks.voiceStart() }.getOrDefault(false)
+                if (!recordingVoice) voiceNote = "Voice messages are recorded on the phone (Android 10 or newer) for now."
+            }
+        }
+    }
+
+    /** Play the recorded voice message back (it is saved in the app's folder first). */
+    fun playVoice() {
+        val v = voice ?: return
+        val f = File(appDataDir(), "voice_play.opus")
+        runCatching { f.writeBytes(v); UiHooks.playAudio(f.path) }
+    }
 
     /** The signal as a WAV into the app's "sent" folder (dated name); written by the core in
      *  pieces (a long transmission is never whole in memory). */

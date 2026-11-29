@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -206,7 +207,10 @@ private fun RxSaved() {
         items.take(12).forEach {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(8.dp).clip(CircleShape).background(if (it.ok) sig.ok else sig.warn))
-                Text(it.name, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                Text(it.name, fontSize = 12.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
+                // a voice message plays from the list too
+                if (it.name.endsWith(".opus") || it.name.endsWith(".ogg")) Text("▶", fontSize = 18.sp,
+                    modifier = Modifier.clickable { UiHooks.playAudio(java.io.File(RxModel.receivedDir, it.name).path) }.padding(horizontal = 8.dp))
             }
         }
         Hint("In ${RxModel.receivedDir.path}")
@@ -267,7 +271,11 @@ private fun RxFileCard() {
                 Text(str("name"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 Text(sizeText + (if (b("crc_ok")) "" else "  ·  CRC MISMATCH: damaged"),
                     color = if (b("crc_ok")) MaterialTheme.colorScheme.onSurface else sig.bad)
-                if (b("voice")) Hint("Voice message: open it from the received folder (playback in the app comes next).")
+                if (b("voice")) {
+                    val p = m.voicePath
+                    if (p != null) Button(onClick = { UiHooks.playAudio(p) }) { Text("▶  Play voice message") }
+                    else Hint("Voice message: in the received folder.")
+                }
             }
         }
         (f["signature"] as? JsonObject)?.let { s ->
