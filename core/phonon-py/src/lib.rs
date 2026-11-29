@@ -928,6 +928,33 @@ fn sstv_receive<'py>(py: Python<'py>, samples: Vec<f64>, sr: u32)
 }
 
 
+/// sstv.LiveReceiver in Rust, fed `piece`-sample pieces (then flush): every event as
+/// (kind, key, rgb, rows, snr_db, clock_ppm, offset_hz, vis, start_s).
+#[pyfunction]
+#[pyo3(signature = (samples, piece, detect_without_vis=true))]
+#[allow(clippy::type_complexity)]
+fn sstv_live<'py>(py: Python<'py>, samples: Vec<f64>, piece: usize, detect_without_vis: bool)
+                  -> Vec<(String, String, Bound<'py, PyBytes>, usize, f64, f64, f64, bool, f64)> {
+    use ic::sstv::LiveEvent;
+    let mut rx = ic::sstv::Live::new(detect_without_vis);
+    let mut ev = vec![];
+    for c in samples.chunks(piece.max(1)) {
+        rx.feed(c);
+        ev.extend(rx.take_events());
+    }
+    rx.flush();
+    ev.extend(rx.take_events());
+    ev.into_iter().map(|e| {
+        let (kind, p) = match e {
+            LiveEvent::Start(p) => ("start", p),
+            LiveEvent::Progress(p) => ("progress", p),
+            LiveEvent::Done(p) => ("done", p),
+        };
+        (kind.to_string(), p.mode.key.to_string(), PyBytes::new(py, &p.image), p.rows, p.snr_db,
+         p.clock_ppm, p.offset_hz, p.vis, p.start_s)
+    }).collect()
+}
+
 // --- the Android layer (phonon-jni) -----------------------------------------------------
 
 fn app_out(py: Python<'_>, o: phonon_jni::app::Out) -> Py<PyAny> {
@@ -1153,6 +1180,7 @@ fn phonon_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(sstv_modes, m)?)?;
     m.add_function(wrap_pyfunction!(sstv_transmit, m)?)?;
     m.add_function(wrap_pyfunction!(sstv_receive, m)?)?;
+    m.add_function(wrap_pyfunction!(sstv_live, m)?)?;
     m.add_function(wrap_pyfunction!(probe_make, m)?)?;
     m.add_function(wrap_pyfunction!(probe_analyze, m)?)?;
     Ok(())

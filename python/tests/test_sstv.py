@@ -185,3 +185,62 @@ def test_pysstv_transmission(cls_name, key, min_psnr):
     p = sstv.receive(pad(x))[0]
     assert p.mode.key == key
     assert luma_psnr(p.image, np.asarray(img)) > min_psnr
+
+
+# --- the live receiver (the apps) ----------------------------------------------------
+
+def live(x: np.ndarray, piece: int = 4800, **kw) -> list:
+    rx = sstv.LiveReceiver(**kw)
+    ev = []
+    for i in range(0, len(x), piece):
+        rx.feed(x[i:i + piece])
+        ev += rx.take_events()
+    rx.flush()
+    return ev + rx.take_events()
+
+
+def test_live_equals_batch(robot36):
+    """Fed in 100 ms pieces: a start, the picture growing, and at the end the batch
+    receiver's picture (drawn again in pieces with the final line fit)."""
+    x, ref = robot36
+    x = pad(noisy(x, 15), 0.7, 3.0)
+    batch = sstv.receive(x)[0]
+    ev = live(x)
+    kinds = [k for k, _ in ev]
+    assert kinds[0] == "start" and kinds[-1] == "done" and kinds.count("done") == 1
+    rows = [p.rows for k, p in ev if k == "progress"]
+    assert len(rows) > 10 and rows == sorted(rows)
+    p = ev[-1][1]
+    assert p.mode.key == "robot-36" and p.rows == batch.rows
+    assert abs(p.snr_db - batch.snr_db) < 0.2
+    diff = np.abs(p.image.astype(int) - batch.image.astype(int))
+    assert diff.max() <= 3 and diff.mean() < 0.05
+
+
+def test_live_without_vis():
+    x = sstv.transmit(CARD, "robot-36", vis=False)
+    ev = live(np.concatenate([np.zeros(SR, np.float32), x[5 * SR:], np.zeros(3 * SR, np.float32)]))
+    done = [p for k, p in ev if k == "done"]
+    assert len(done) == 1 and done[0].mode.key == "robot-36" and not done[0].vis
+    assert done[0].rows > 150
+
+
+def test_live_two_pictures_and_an_early_stop(robot36):
+    """Two pictures back to back; the second stops after 15 s (the sender gave up):
+    it ends early, with the rows that came."""
+    x, _ = robot36
+    y = np.concatenate([np.zeros(SR // 2, np.float32), x, np.zeros(SR, np.float32),
+                        x[:15 * SR], np.zeros(5 * SR, np.float32)])
+    done = [p for k, p in live(y) if k == "done"]
+    assert len(done) == 2
+    assert done[0].rows == 240 and 60 < done[1].rows < 120
+
+
+def test_live_ignores_phonon_and_noise():
+    """Our own modems and plain noise never start an SSTV picture."""
+    from phonon import pipeline
+    sig = pipeline.transmit(bytes(range(256)) * 8, params=pipeline.ProtocolParams(
+        modem="narrow-qpsk"))
+    rng = np.random.default_rng(3)
+    y = np.concatenate([sig, rng.normal(0, 0.05, 25 * SR)]).astype(np.float32)
+    assert [k for k, _ in live(y)] == []

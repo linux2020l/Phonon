@@ -575,20 +575,29 @@ def _fit_lines(p: np.ndarray, t_first: float, T: float, n_lines: int):
     return float(a), float(b), int(inl.sum())
 
 
-def _sync_snr(bb: _Baseband, a: float, b: float, m: Mode, off: float) -> float:
-    """SNR (dB in 3 kHz) from the sync pulses at their fitted places: tone() is the
-    share rho = S / (S + N) of the power one 1200 Hz tone explains, in the baseband's
-    2 x _HALF_BAND. The median over the lines ignores a few faded or hit pulses. Works
-    without a VIS and reads the whole picture, not one moment."""
+def _sync_rho(bb: _Baseband, t: np.ndarray, m: Mode, off: float) -> np.ndarray:
+    """For sync pulses starting at t (s): tone() = the share rho = S / (S + N) of the
+    power one 1200 Hz tone explains, in the baseband's 2 x _HALF_BAND; over the pulse's
+    middle 80 % (its rounded edges are not the tone)."""
     L = m.sync_ms / 1000
-    t = a + b * np.arange(m.lines)
-    t = t[t + L <= bb.seconds]
-    if len(t) == 0:
+    return np.asarray(bb.tone(F_SYNC + off, t + 0.1 * L, t + 0.9 * L), dtype=np.float64)
+
+
+def _snr_from_rho(rho) -> float:
+    """SNR (dB in 3 kHz) from the lines' rho; the median ignores a few faded or hit
+    pulses."""
+    if len(rho) == 0:
         return float("nan")
-    # the pulse's middle 80 %: its rounded edges are not the tone
-    rho = float(np.median(bb.tone(F_SYNC + off, t + 0.1 * L, t + 0.9 * L)))
-    rho = min(max(rho, 1e-4), 1 - 1e-6)
-    return float(10 * np.log10(rho / (1 - rho) * 2 * _HALF_BAND / 3000))
+    r = min(max(float(np.median(rho)), 1e-4), 1 - 1e-6)
+    return float(10 * np.log10(r / (1 - r) * 2 * _HALF_BAND / 3000))
+
+
+def _sync_snr(bb: _Baseband, a: float, b: float, m: Mode, off: float) -> float:
+    """SNR (dB in 3 kHz) from the sync pulses at their fitted places. Works without a
+    VIS and reads the whole picture, not one moment."""
+    t = a + b * np.arange(m.lines)
+    t = t[t + m.sync_ms / 1000 <= bb.seconds]
+    return _snr_from_rho(_sync_rho(bb, t, m, off))
 
 
 def _mode_products(bb: _Baseband, m: Mode) -> np.ndarray:
@@ -650,29 +659,39 @@ def _decode_picture(bb: _Baseband, m: Mode, t_img: float, off: float, vis: bool,
     a, b, used = _fit_lines(p, first_sync, T, m.lines)
     r = b / T                                   # time scale (clock error)
     snr_db = _sync_snr(bb, a, b, m, off)
-    # pixel windows of every scan segment, per line
-    seg_t = []
-    acc = 0.0
-    for kind, what, ms in m.line:
-        seg_t.append((kind, what, acc, ms))
-        acc += ms
-    planes: dict[str, np.ndarray] = {}
-    d_mode = _mode_products(bb, m)
     k = np.arange(m.lines)
     line_start = a + b * k - s_off * r          # each line's start (s)
     inside = line_start + T * r <= bb.seconds + 0.01
+    planes = _render_lines(bb, m, line_start, r, snr_db, off)
+    got_rows = int(inside.sum()) * m.rows_per_line
+    img = _assemble(m, planes, got_rows)
+    return Picture(m, img, float(line_start[0] - head), vis, off, (r - 1) * 1e6, used,
+                   min(got_rows, m.height), snr_db)
+
+
+def _render_lines(bb: _Baseband, m: Mode, line_start: np.ndarray, r: float,
+                  snr_db: float, off: float) -> dict[str, np.ndarray]:
+    """Every scan channel of the lines starting at line_start (s in bb): channel ->
+    (lines x width) values 0..255."""
+    planes: dict[str, np.ndarray] = {}
+    d_mode = _mode_products(bb, m)
     w = m.width
-    for kind, what, t0, ms in seg_t:
-        if kind != "scan":
-            continue
-        px = np.arange(w + 1) * (ms / w) / 1000 * r
-        edges = line_start[:, None] + (t0 / 1000) * r + px[None, :]
-        pix = ms / w / 1000 * r
-        f = _pixel_freq(d_mode, edges[:, :-1], pix, _pixel_width(snr_db, pix)) - off
-        v = (f - F_BLACK) / (F_WHITE - F_BLACK) * 255.0
-        planes[what] = np.clip(v, 0, 255)
-    rows = m.height
-    img = np.full((rows, w, 3), 128, np.uint8)
+    acc = 0.0
+    for kind, what, ms in m.line:
+        if kind == "scan":
+            px = np.arange(w + 1) * (ms / w) / 1000 * r
+            edges = line_start[:, None] + (acc / 1000) * r + px[None, :]
+            pix = ms / w / 1000 * r
+            f = _pixel_freq(d_mode, edges[:, :-1], pix, _pixel_width(snr_db, pix)) - off
+            v = (f - F_BLACK) / (F_WHITE - F_BLACK) * 255.0
+            planes[what] = np.clip(v, 0, 255)
+        acc += ms
+    return planes
+
+
+def _assemble(m: Mode, planes: dict[str, np.ndarray], got_rows: int) -> np.ndarray:
+    """The planes (all lines) -> RGB uint8; rows from got_rows on grey."""
+    rows, w = m.height, m.width
     rpl = m.rows_per_line
     if m.colour == "rgb":
         rgb = np.stack([planes["R"], planes["G"], planes["B"]], axis=-1)
@@ -695,11 +714,9 @@ def _decode_picture(bb: _Baseband, m: Mode, t_img: float, off: float, vis: bool,
             Y[:] = planes["Y"]
             cr, cb = planes["RY"], planes["BY"]
         img = _rgb_from_ycc(np.stack([Y, cb, cr], axis=-1))
-    got_rows = int(inside.sum()) * rpl
-    img = np.array(img, dtype=np.uint8)         # writable (PIL arrays are read-only)
+    img = np.array(img, dtype=np.uint8)         # writable
     img[got_rows:] = 128
-    return Picture(m, img, float(line_start[0] - head), vis, off, (r - 1) * 1e6, used,
-                   min(got_rows, rows), snr_db)
+    return img
 
 
 def _modes_by_line() -> list[Mode]:
@@ -713,9 +730,9 @@ def _modes_by_line() -> list[Mode]:
     return out
 
 
-def _find_without_vis(bb: _Baseband) -> Picture | None:
-    """A picture whose VIS was not heard: the mode whose line period and sync length
-    explain the most sync pulses."""
+def _detect_without_vis(bb: _Baseband, min_score: float = 0.3):
+    """(mode, tuning offset, first sync pulse s) of a picture whose VIS was not heard:
+    the mode whose line period and sync length explain the most sync pulses."""
     best = None
     t_all, u_all = _sync_track(bb, 0.0, 0.0, bb.seconds)
     for m in _modes_by_line():
@@ -743,15 +760,24 @@ def _find_without_vis(bb: _Baseband) -> Picture | None:
         score = fit.sum() / max(span / T, 1)
         if best is None or score > best[0]:
             best = (score, m, float(p[1:][fit][0] - n[fit][0] * T))
-    if best is None or best[0] < 0.3:
+    if best is None or best[0] < min_score:
         return None
     _, m, p0 = best
     # tuning from the sync pulses themselves: their median frequency vs 1200 Hz
     q = p0 + np.arange(0, 40) * m.line_ms / 1000
     q = q[q + m.sync_ms / 1000 < bb.seconds]
     off = float(np.median(bb.freq(q + 0.0015, q + m.sync_ms / 1000 - 0.0015)) - F_SYNC)
-    if abs(off) > 250:
+    if abs(off) > 250 or not np.isfinite(off):
         off = 0.0
+    return m, off, p0
+
+
+def _find_without_vis(bb: _Baseband) -> Picture | None:
+    """A picture whose VIS was not heard, decoded from its first sync pulse on."""
+    found = _detect_without_vis(bb)
+    if found is None:
+        return None
+    m, off, p0 = found
     t_img = p0 - m.sync_offset_ms / 1000 - sum(s[2] for s in m.header) / 1000
     pic = _decode_picture(bb, m, t_img, off, vis=False, t_sync0=p0)
     pic.notes.append("mode found from the sync pulses (no VIS heard): rows start where "
@@ -787,6 +813,224 @@ def receive(samples: np.ndarray, sr: int = SR) -> list[Picture]:
         if p is not None:
             out.append(p)
     return out
+
+
+# --- live receiver (the apps) -------------------------------------------------------
+
+class LiveReceiver:
+    """SSTV while the audio arrives (the apps' Receive screen, next to the Phonon
+    StreamReceiver). feed() any amount of 48 kHz audio; take_events() gives
+    ("start", picture with no rows), ("progress", the rows so far), ("done", the
+    final picture), all Picture objects.
+
+    - Idle: every CHECK_S of new audio the last VIS_WINDOW_S are searched for a VIS
+      (a VIS is at most 1.15 s, so each one lies whole in some window); every NOVIS_S
+      the last NOVIS_WINDOW_S for a picture without one (a stricter score than for a
+      file: this runs on everything heard).
+    - A picture: every PROGRESS_S the new audio is read: its sync pulses join those so
+      far, the line fit is redone, the lines now complete are drawn with the fit of
+      that moment (the picture grows while it arrives).
+    - Its end (its time is over, or no sync pulse for QUIET_S / END_LINES lines: the
+      sender stopped): all lines are drawn again with the final fit, in pieces of
+      CHUNK_S (a phone never holds a 290 s picture's baseband at once). The result is
+      the batch receiver's up to rounding (tests/test_sstv.py).
+
+    The audio is kept as float32 from the picture's start; idle, the last
+    NOVIS_WINDOW_S only. Region starts are kept on the decimator's 4-sample grid, so
+    every region sees the same baseband samples as one long baseband would."""
+
+    CHECK_S = 1.0
+    VIS_WINDOW_S = 2.5
+    NOVIS_S = 5.0
+    NOVIS_WINDOW_S = 20.0
+    NOVIS_SCORE = 0.6
+    PROGRESS_S = 2.0
+    END_LINES = 3
+    QUIET_S = 3.0
+    CHUNK_S = 20.0
+
+    def __init__(self, detect_without_vis: bool = True):
+        self.detect_without_vis = detect_without_vis
+        self.buf = np.zeros(0, np.float32)
+        self.base = 0                   # absolute sample index of buf[0] (a multiple of 4)
+        self.n = 0                      # samples received
+        self.pic: dict | None = None
+        self.events: list = []
+        self.next_vis = int(self.VIS_WINDOW_S * SR)
+        self.next_novis = int(self.NOVIS_WINDOW_S * SR)
+        self.ignore_before = 0.0        # s: pictures before this are done
+
+    # -- audio in, events out
+    def feed(self, x) -> None:
+        self.buf = np.concatenate([self.buf, np.asarray(x, dtype=np.float32)])
+        self.n += len(x)
+        while self._step():
+            pass
+
+    def flush(self) -> None:
+        """The audio ended: a picture under way ends with what arrived."""
+        if self.pic is not None:
+            self._progress()
+            self._finish()
+
+    def take_events(self) -> list:
+        ev, self.events = self.events, []
+        return ev
+
+    @property
+    def receiving(self) -> bool:
+        return self.pic is not None
+
+    # -- steps
+    def _now(self) -> float:
+        return self.n / SR
+
+    def _step(self) -> bool:
+        if self.pic is None:
+            if self.n >= self.next_vis:
+                self.next_vis = self.n + int(self.CHECK_S * SR)
+                self._look_for_vis()
+                return True
+            if self.detect_without_vis and self.n >= self.next_novis:
+                self.next_novis = self.n + int(self.NOVIS_S * SR)
+                self._look_without_vis()
+                return True
+            self._trim(self.n - int(self.NOVIS_WINDOW_S * SR))
+            return False
+        p = self.pic
+        if self.n >= p["next"]:
+            p["next"] = self.n + int(self.PROGRESS_S * SR)
+            self._progress()
+            if self._now() >= p["end"] + 0.2 or self._quiet():
+                self._finish()
+            return True
+        return False
+
+    def _region(self, a_s: float, b_s: float):
+        """(baseband of the kept audio over [a_s, b_s), its start s), the start on the
+        4-sample grid."""
+        a = max(int(a_s * SR), self.base)
+        a += (-a) % _DECIM
+        b = max(min(int(b_s * SR), self.n), a)
+        return _Baseband(self.buf[a - self.base:b - self.base], SR), a / SR
+
+    def _trim(self, keep_from: int) -> None:
+        keep_from = min(keep_from, self.n)
+        keep_from -= keep_from % _DECIM
+        if keep_from > self.base:
+            self.buf = self.buf[keep_from - self.base:]
+            self.base = keep_from
+
+    def _look_for_vis(self) -> None:
+        bb, t0 = self._region(self._now() - self.VIS_WINDOW_S, self._now())
+        for tv, off in _find_vis(bb, 0.0):
+            if t0 + tv < self.ignore_before:
+                continue
+            m, start, _ = _read_vis(bb, tv, off)
+            if m is None or start > bb.seconds:    # (its bits not all heard yet)
+                continue
+            head = sum(s_[2] for s_ in m.header) / 1000
+            self._begin(m, off, True, t0 + start + head + m.sync_offset_ms / 1000)
+            return
+
+    def _look_without_vis(self) -> None:
+        bb, t0 = self._region(self._now() - self.NOVIS_WINDOW_S, self._now())
+        found = _detect_without_vis(bb, self.NOVIS_SCORE)
+        if found is None:
+            return
+        m, off, p0 = found
+        if t0 + p0 < self.ignore_before:
+            return
+        # rows start at the earliest line still kept
+        back = int(max(p0 - 0.05, 0.0) // (m.line_ms / 1000))
+        self._begin(m, off, False, t0 + p0 - back * m.line_ms / 1000)
+
+    def _begin(self, m: Mode, off: float, vis: bool, first_sync: float) -> None:
+        T = m.line_ms / 1000
+        head = sum(s_[2] for s_ in m.header) / 1000
+        start = first_sync - m.sync_offset_ms / 1000 - head
+        self.pic = dict(m=m, off=off, vis=vis, first=first_sync, pulses=[], rho={},
+                        done_lines=0, planes={}, region_to=first_sync - 0.5 * T,
+                        a=first_sync, b=T, used=0, end=start + m.seconds, start=start,
+                        next=self.n)
+        self._trim(int((first_sync - 0.5 * T - 0.1) * SR))
+        self.events.append(("start", self._picture(rows=0)))
+
+    def _quiet(self) -> bool:
+        p = self.pic
+        T = p["m"].line_ms / 1000
+        last = p["pulses"][-1] if p["pulses"] else p["first"]
+        return self._now() - last > max((self.END_LINES + 1) * T, self.QUIET_S)
+
+    def _progress(self) -> None:
+        p, m = self.pic, self.pic["m"]
+        T = m.line_ms / 1000
+        L = m.sync_ms / 1000
+        a_s = max(p["region_to"] - 1.5 * T, p["first"] - 0.5 * T)
+        bb, t0 = self._region(a_s - 0.02, self._now())
+        end = t0 + bb.seconds
+        t, u = _sync_track(bb, p["off"], a_s - t0, bb.seconds)
+        new, _ = _pulses(t, u, L, 0.5 * T, bb, p["off"])
+        last = p["pulses"][-1] if p["pulses"] else -1e9
+        for q in new + t0:
+            if q > last + 0.5 * T and q + L <= end - 0.002:
+                p["pulses"].append(float(q))
+                last = q
+        p["region_to"] = self._now()
+        a, b, used = _fit_lines(np.asarray(p["pulses"]), p["first"], T, m.lines)
+        p.update(a=a, b=b, used=used)
+        r = b / T
+        k = np.arange(m.lines)
+        sync_t = a + b * k
+        line_start = sync_t - m.sync_offset_ms / 1000 * r
+        ready = (line_start + T * r <= end - 0.002) & (line_start >= t0 + 0.005)
+        todo = k[ready & (k >= p["done_lines"])]
+        if len(todo) == 0:
+            return
+        for kk, v in zip(todo, _sync_rho(bb, sync_t[todo] - t0, m, p["off"])):
+            p["rho"][int(kk)] = float(v)
+        snr = _snr_from_rho(list(p["rho"].values()))
+        for ch, v in _render_lines(bb, m, line_start[todo] - t0, r, snr, p["off"]).items():
+            p["planes"].setdefault(ch, np.full((m.lines, m.width), 128.0))[todo] = v
+        p["done_lines"] = int(todo[-1]) + 1
+        self.events.append(("progress", self._picture(rows=p["done_lines"] * m.rows_per_line)))
+
+    def _finish(self) -> None:
+        """Every line again with the final fit, in pieces; the picture done."""
+        p, m = self.pic, self.pic["m"]
+        T = m.line_ms / 1000
+        r = p["b"] / T
+        k = np.arange(m.lines)
+        line_start = p["a"] + p["b"] * k - m.sync_offset_ms / 1000 * r
+        n_in = int((line_start + T * r <= self._now() + 0.01).sum())
+        if p["pulses"]:                 # not the silence after a sender that stopped
+            n_in = min(n_in, int(np.rint((p["pulses"][-1] - p["a"]) / p["b"])) + 1)
+        snr = _snr_from_rho(list(p["rho"].values()))
+        per = max(1, int(self.CHUNK_S // T))
+        planes: dict[str, np.ndarray] = {
+            ch: np.full((m.lines, m.width), 128.0) for kind, ch, _ in m.line if kind == "scan"}
+        for k0 in range(0, n_in, per):
+            k1 = min(k0 + per, n_in)
+            bb, t0 = self._region(line_start[k0] - 0.05, line_start[k1 - 1] + T * r + 0.05)
+            for ch, v in _render_lines(bb, m, line_start[k0:k1] - t0, r, snr, p["off"]).items():
+                planes[ch][k0:k1] = v
+        p["planes"] = planes
+        self.events.append(("done", self._picture(rows=min(n_in * m.rows_per_line, m.height))))
+        self.ignore_before = p["end"]
+        self.pic = None
+        self.next_vis = self.n + int(self.CHECK_S * SR)
+        self._trim(self.n - int(self.NOVIS_WINDOW_S * SR))
+
+    def _picture(self, rows: int) -> Picture:
+        p, m = self.pic, self.pic["m"]
+        img = (_assemble(m, p["planes"], rows) if p["planes"]
+               else np.full((m.height, m.width, 3), 128, np.uint8))
+        pic = Picture(m, img, p["start"], p["vis"], p["off"],
+                      (p["b"] / (m.line_ms / 1000) - 1) * 1e6, p["used"], rows,
+                      _snr_from_rho(list(p["rho"].values())))
+        if not p["vis"]:
+            pic.notes.append("mode found from the sync pulses (no VIS heard)")
+        return pic
 
 
 def save_picture(pic: Picture, path) -> None:

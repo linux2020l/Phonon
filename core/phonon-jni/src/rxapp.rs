@@ -2,6 +2,10 @@
 //! lamps, and what arrived (layout, objects, partly received parts, the file), with the
 //! same event JSON as the Python bridge.
 //!
+//! Classic SSTV (sstv::Live) listens to the same audio next to the Phonon receiver: its
+//! events ("sstv_start", "sstv_progress", "sstv_done") come in the same queue; the
+//! picture so far is "sstv_png".
+//!
 //! Threads: Kotlin feeds from a decoder thread and asks (file_info, the picture) from the
 //! event callback on that thread or from another one. All receivers and the memory of
 //! unfinished pictures (shared between receivers through Rc, as Python shares one
@@ -33,7 +37,15 @@ pub struct RxApp {
     partial: BTreeMap<u8, (Vec<u8>, u32)>,
     file: Option<FileData>,
     saved: String,
-    pending: VecDeque<StreamEvent>,
+    pending: VecDeque<Pending>,
+    sstv: ic::sstv::Live,
+    /// the SSTV picture being received or the last one done
+    sstv_pic: Option<ic::sstv::Picture>,
+}
+
+enum Pending {
+    Phonon(StreamEvent),
+    Sstv(ic::sstv::LiveEvent),
 }
 
 struct World {
@@ -71,7 +83,8 @@ pub fn new_receiver() -> i64 {
     w.next += 1;
     let rx = ic::stream::StreamReceiver::new(true, true, Some(w.memory.clone()));
     w.receivers.insert(h, RxApp { rx, status: Default::default(), layout: None, objects: BTreeMap::new(),
-                                  partial: BTreeMap::new(), file: None, saved: String::new(), pending: VecDeque::new() });
+                                  partial: BTreeMap::new(), file: None, saved: String::new(), pending: VecDeque::new(),
+                                  sstv: ic::sstv::Live::new(true), sstv_pic: None });
     h
 }
 
@@ -83,20 +96,27 @@ pub fn free(h: i64) {
 pub fn feed(h: i64, x: &[f64]) -> Result<(), String> {
     with(h, |r| {
         r.rx.feed(x);
-        r.pending.extend(r.rx.take_events());
+        r.pending.extend(r.rx.take_events().into_iter().map(Pending::Phonon));
+        r.sstv.feed(x);
+        r.pending.extend(r.sstv.take_events().into_iter().map(Pending::Sstv));
     })
 }
 
 pub fn flush(h: i64) -> Result<(), String> {
     with(h, |r| {
         r.rx.flush();
-        r.pending.extend(r.rx.take_events());
+        r.pending.extend(r.rx.take_events().into_iter().map(Pending::Phonon));
+        r.sstv.flush();
+        r.pending.extend(r.sstv.take_events().into_iter().map(Pending::Sstv));
     })
 }
 
 /// The next waiting event, applied to the state: (kind, JSON) for the listener.
 pub fn next_event(h: i64) -> Result<Option<(String, String)>, String> {
-    with(h, |r| r.pending.pop_front().map(|e| r.apply(e)))
+    with(h, |r| r.pending.pop_front().map(|e| match e {
+        Pending::Phonon(e) => r.apply(e),
+        Pending::Sstv(e) => r.apply_sstv(e),
+    }))
 }
 
 /// 16-bit mono little-endian PCM -> samples.
@@ -113,7 +133,10 @@ pub fn wav_pieces(data: &[u8]) -> Result<Vec<Vec<f64>>, String> {
 
 pub fn call(h: i64, name: &str, a: &Args) -> Res {
     with(h, |r| match name {
-        "receiving" => Ok(Out::Str(if r.rx.receiving() { "True" } else { "False" }.into())),
+        "receiving" => Ok(Out::Str(if r.rx.receiving() || r.sstv.receiving() { "True" } else { "False" }.into())),
+        "sstv_png" => Ok(Out::Bytes(r.sstv_pic.as_ref().map_or(vec![], |p| {
+            ic::image::png_rgb(&p.image, p.mode.width, p.mode.height)
+        }))),
         "status_json" => {
             let level = a.0.first().and_then(|v| v.as_f64()).unwrap_or(-120.0);
             let l = r.status.lamps((level > -119.0).then_some(level), r.rx.pilot_locked());
@@ -144,6 +167,24 @@ impl RxApp {
 
     fn label(&self, obj: usize) -> String {
         ic::picture::object_label(self.layout.as_ref(), obj)
+    }
+
+    /// An SSTV event: (kind, JSON); the picture itself through "sstv_png".
+    fn apply_sstv(&mut self, e: ic::sstv::LiveEvent) -> (String, String) {
+        use ic::sstv::LiveEvent;
+        let (kind, p) = match e {
+            LiveEvent::Start(p) => ("sstv_start", p),
+            LiveEvent::Progress(p) => ("sstv_progress", p),
+            LiveEvent::Done(p) => ("sstv_done", p),
+        };
+        let m = p.mode;
+        let out = json!({"mode": m.key, "name": m.name, "family": m.family, "width": m.width,
+                         "height": m.height, "seconds": m.seconds(), "rows": p.rows, "vis": p.vis,
+                         "offset_hz": p.offset_hz, "clock_ppm": p.clock_ppm,
+                         "snr_db": if p.snr_db.is_finite() { json!(p.snr_db) } else { Value::Null },
+                         "complete": p.rows >= m.height, "notes": p.notes});
+        self.sstv_pic = Some(p);
+        (kind.to_string(), out.to_string())
     }
 
     /// android_bridge.Receiver._event

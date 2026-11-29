@@ -809,18 +809,30 @@ fn fit_lines(p: &[f64], t_first: f64, t_line: f64, n_lines: usize) -> (f64, f64,
     (a, b, inl.len())
 }
 
+/// rho of sync pulses starting at t (sstv._sync_rho): the share of the power one
+/// 1200 Hz tone explains over the pulse's middle 80 %.
+fn sync_rho(bb: &Baseband, t: &[f64], m: &Mode, off: f64) -> Vec<f64> {
+    let l = m.sync_ms / 1000.0;
+    let ta: Vec<f64> = t.iter().map(|t| t + 0.1 * l).collect();
+    let tb: Vec<f64> = t.iter().map(|t| t + 0.9 * l).collect();
+    bb.tone_many(F_SYNC + off, &ta, &tb)
+}
+
+/// SNR (dB in 3 kHz) from the lines' rho (sstv._snr_from_rho).
+fn snr_from_rho(rho: &[f64]) -> f64 {
+    if rho.is_empty() {
+        return f64::NAN;
+    }
+    let r = median(rho).clamp(1e-4, 1.0 - 1e-6);
+    10.0 * (r / (1.0 - r) * 2.0 * HALF_BAND / 3000.0).log10()
+}
+
 /// SNR (dB in 3 kHz) from the sync pulses at their fitted places (sstv._sync_snr).
 fn sync_snr(bb: &Baseband, a: f64, b: f64, m: &Mode, off: f64) -> f64 {
     let l = m.sync_ms / 1000.0;
     let t: Vec<f64> = (0..m.lines()).map(|k| a + b * k as f64)
         .filter(|t| t + l <= bb.seconds).collect();
-    if t.is_empty() {
-        return f64::NAN;
-    }
-    let ta: Vec<f64> = t.iter().map(|t| t + 0.1 * l).collect();
-    let tb: Vec<f64> = t.iter().map(|t| t + 0.9 * l).collect();
-    let rho = median(&bb.tone_many(F_SYNC + off, &ta, &tb)).clamp(1e-4, 1.0 - 1e-6);
-    10.0 * (rho / (1.0 - rho) * 2.0 * HALF_BAND / 3000.0).log10()
+    snr_from_rho(&sync_rho(bb, &t, m, off))
 }
 
 /// d[n] = z[n] z*[n-1] after a low-pass as narrow as the mode allows (sstv._mode_products).
@@ -894,22 +906,49 @@ fn decode_picture(bb: &Baseband, m: &'static Mode, t_img: f64, off: f64, vis: bo
     let (a, b, used) = fit_lines(&p, first_sync, t_line, m.lines());
     let r = b / t_line;
     let snr_db = sync_snr(bb, a, b, m, off);
-    let d_mode = mode_products(bb, m);
-    let w = m.width;
     let lines = m.lines();
     let line_start: Vec<f64> = (0..lines).map(|k| a + b * k as f64 - s_off * r).collect();
     let inside = line_start.iter().filter(|ls| *ls + t_line * r <= bb.seconds + 0.01).count();
-    // the planes: channel -> lines x width values 0..255
-    let mut planes: Vec<(Ch, Vec<f64>)> = vec![];
+    let planes = render_lines(bb, m, &line_start, r, snr_db, off);
+    let got_rows = inside * m.rows_per_line;
+    Picture {
+        mode: m,
+        image: assemble(m, &planes, got_rows),
+        start_s: line_start[0] - head,
+        vis,
+        offset_hz: off,
+        clock_ppm: (r - 1.0) * 1e6,
+        syncs: used,
+        rows: got_rows.min(m.height),
+        snr_db,
+        notes: vec![],
+    }
+}
+
+/// The planes of a picture: per scan channel, lines x width values 0..255.
+type Planes = Vec<(Ch, Vec<f64>)>;
+
+fn empty_planes(m: &Mode) -> Planes {
+    m.line.iter()
+        .filter_map(|s| if let Seg::Scan(ch, _) = s { Some((*ch, vec![128.0; m.lines() * m.width])) } else { None })
+        .collect()
+}
+
+/// Every scan channel of the lines starting at line_start (s in bb): (channel, lines x
+/// width values 0..255) (sstv._render_lines).
+fn render_lines(bb: &Baseband, m: &Mode, line_start: &[f64], r: f64, snr_db: f64,
+                off: f64) -> Planes {
+    let d_mode = mode_products(bb, m);
+    let w = m.width;
+    let mut planes: Planes = vec![];
     let mut acc = 0.0;
     for s in &m.line {
         if let Seg::Scan(ch, ms) = s {
-            let t0 = acc;
             let pix = ms / w as f64 / 1000.0 * r;
             let width = pixel_width(snr_db, pix);
-            let mut v = Vec::with_capacity(lines * w);
-            for ls in &line_start {
-                let base = ls + (t0 / 1000.0) * r;
+            let mut v = Vec::with_capacity(line_start.len() * w);
+            for ls in line_start {
+                let base = ls + (acc / 1000.0) * r;
                 for x in 0..w {
                     let start = base + x as f64 * (ms / w as f64) / 1000.0 * r;
                     let f = pixel_freq(&d_mode, start, pix, width) - off;
@@ -920,8 +959,13 @@ fn decode_picture(bb: &Baseband, m: &'static Mode, t_img: f64, off: f64, vis: bo
         }
         acc += s.ms();
     }
+    planes
+}
+
+/// The planes (all lines) -> RGB bytes; rows from got_rows on grey (sstv._assemble).
+fn assemble(m: &Mode, planes: &Planes, got_rows: usize) -> Vec<u8> {
     let plane = |c: Ch| -> &Vec<f64> { &planes.iter().find(|(ch, _)| *ch == c).unwrap().1 };
-    let rows = m.height;
+    let (rows, w, lines) = (m.height, m.width, m.lines());
     let rpl = m.rows_per_line;
     let mut img = vec![128u8; rows * w * 3];
     let q = |v: f64| rint(v).clamp(0.0, 255.0) as u8;
@@ -948,13 +992,14 @@ fn decode_picture(bb: &Baseband, m: &'static Mode, t_img: f64, off: f64, vis: bo
             }
         }
         Colour::Ycc => {
+            let robot36 = planes.iter().any(|(c, _)| *c == Ch::C);
             for row in 0..rows {
                 for x in 0..w {
                     let (y, cb, cr) = if rpl == 2 {
                         let l = row / 2;
                         let yp = if row % 2 == 0 { plane(Ch::Y0) } else { plane(Ch::Y1) };
                         (yp[l * w + x], plane(Ch::BY)[l * w + x], plane(Ch::RY)[l * w + x])
-                    } else if planes.iter().any(|(c, _)| *c == Ch::C) {
+                    } else if robot36 {
                         // Robot 36: R-Y on even lines, B-Y on odd ones
                         let c = plane(Ch::C);
                         let even = (row / 2) * 2;
@@ -970,22 +1015,10 @@ fn decode_picture(bb: &Baseband, m: &'static Mode, t_img: f64, off: f64, vis: bo
             }
         }
     }
-    let got_rows = inside * rpl;
     if got_rows < rows {
         img[got_rows * w * 3..].fill(128);
     }
-    Picture {
-        mode: m,
-        image: img,
-        start_s: line_start[0] - head,
-        vis,
-        offset_hz: off,
-        clock_ppm: (r - 1.0) * 1e6,
-        syncs: used,
-        rows: got_rows.min(rows),
-        snr_db,
-        notes: vec![],
-    }
+    img
 }
 
 /// One mode per distinct (line period, sync): the first in table order.
@@ -1004,7 +1037,7 @@ fn modes_by_line() -> Vec<&'static Mode> {
 
 /// A picture whose VIS was not heard: the mode whose line period and sync length
 /// explain the most sync pulses (sstv._find_without_vis).
-fn find_without_vis(bb: &Baseband) -> Option<Picture> {
+fn detect_without_vis(bb: &Baseband, min_score: f64) -> Option<(&'static Mode, f64, f64)> {
     let (i0, u) = sync_track(bb, 0.0, 0.0, bb.seconds);
     let t0_all = i0 as f64 / RX_SR;
     let mut best: Option<(f64, &'static Mode, f64)> = None;
@@ -1045,7 +1078,7 @@ fn find_without_vis(bb: &Baseband) -> Option<Picture> {
         }
     }
     let (score, m, p0) = best?;
-    if score < 0.3 {
+    if score < min_score {
         return None;
     }
     let fs: Vec<f64> = (0..40)
@@ -1057,6 +1090,12 @@ fn find_without_vis(bb: &Baseband) -> Option<Picture> {
     if off.abs() > 250.0 || !off.is_finite() {
         off = 0.0;
     }
+    Some((m, off, p0))
+}
+
+/// A picture whose VIS was not heard, decoded from its first sync pulse on.
+fn find_without_vis(bb: &Baseband) -> Option<Picture> {
+    let (m, off, p0) = detect_without_vis(bb, 0.3)?;
     let t_img = p0 - m.sync_offset_ms() / 1000.0 - m.header_ms() / 1000.0;
     let mut pic = decode_picture(bb, m, t_img, off, false, Some(p0));
     pic.notes.push("mode found from the sync pulses (no VIS heard): rows start where the \
@@ -1099,6 +1138,307 @@ pub fn receive(samples: &[f64], sr: u32) -> Vec<Picture> {
         }
     }
     out
+}
+
+// --- live receiver (the apps) ------------------------------------------------------
+
+/// What the live receiver reports (sstv.LiveReceiver's events).
+#[derive(Clone, Debug)]
+pub enum LiveEvent {
+    /// a picture began (no rows yet): its mode, tuning, VIS or not
+    Start(Picture),
+    /// the rows so far
+    Progress(Picture),
+    /// the final picture
+    Done(Picture),
+}
+
+struct LivePic {
+    m: &'static Mode,
+    off: f64,
+    vis: bool,
+    first: f64,
+    pulses: Vec<f64>,
+    rho: std::collections::BTreeMap<usize, f64>,
+    done_lines: usize,
+    planes: Option<Planes>,
+    region_to: f64,
+    a: f64,
+    b: f64,
+    used: usize,
+    end: f64,
+    start: f64,
+    next: usize,
+}
+
+/// SSTV while the audio arrives: the port of sstv.LiveReceiver (its docstring explains
+/// the steps). feed() 48 kHz audio, take_events().
+pub struct Live {
+    pub detect_without_vis: bool,
+    buf: Vec<f32>,
+    base: usize,
+    n: usize,
+    pic: Option<LivePic>,
+    events: Vec<LiveEvent>,
+    next_vis: usize,
+    next_novis: usize,
+    ignore_before: f64,
+}
+
+const CHECK_S: f64 = 1.0;
+const VIS_WINDOW_S: f64 = 2.5;
+const NOVIS_S: f64 = 5.0;
+const NOVIS_WINDOW_S: f64 = 20.0;
+const NOVIS_SCORE: f64 = 0.6;
+const PROGRESS_S: f64 = 2.0;
+const END_LINES: f64 = 3.0;
+const QUIET_S: f64 = 3.0;
+const CHUNK_S: f64 = 20.0;
+const FS: f64 = SR as f64;
+
+impl Default for Live {
+    fn default() -> Self {
+        Self::new(true)
+    }
+}
+
+impl Live {
+    pub fn new(detect_without_vis: bool) -> Self {
+        Live { detect_without_vis, buf: vec![], base: 0, n: 0, pic: None, events: vec![],
+               next_vis: (VIS_WINDOW_S * FS) as usize, next_novis: (NOVIS_WINDOW_S * FS) as usize,
+               ignore_before: 0.0 }
+    }
+
+    pub fn feed(&mut self, x: &[f64]) {
+        self.buf.extend(x.iter().map(|v| *v as f32));
+        self.n += x.len();
+        while self.step() {}
+    }
+
+    /// The audio ended: a picture under way ends with what arrived.
+    pub fn flush(&mut self) {
+        if self.pic.is_some() {
+            self.progress();
+            self.finish();
+        }
+    }
+
+    pub fn take_events(&mut self) -> Vec<LiveEvent> {
+        std::mem::take(&mut self.events)
+    }
+
+    pub fn receiving(&self) -> bool {
+        self.pic.is_some()
+    }
+
+    fn now(&self) -> f64 {
+        self.n as f64 / FS
+    }
+
+    fn step(&mut self) -> bool {
+        let Some(p) = &mut self.pic else {
+            if self.n >= self.next_vis {
+                self.next_vis = self.n + (CHECK_S * FS) as usize;
+                self.look_for_vis();
+                return true;
+            }
+            if self.detect_without_vis && self.n >= self.next_novis {
+                self.next_novis = self.n + (NOVIS_S * FS) as usize;
+                self.look_without_vis();
+                return true;
+            }
+            self.trim(self.n as i64 - (NOVIS_WINDOW_S * FS) as i64);
+            return false;
+        };
+        if self.n >= p.next {
+            p.next = self.n + (PROGRESS_S * FS) as usize;
+            self.progress();
+            let end = self.pic.as_ref().unwrap().end;
+            if self.now() >= end + 0.2 || self.quiet() {
+                self.finish();
+            }
+            return true;
+        }
+        false
+    }
+
+    /// (baseband of the kept audio over [a_s, b_s), its start s), on the 4-sample grid.
+    fn region(&self, a_s: f64, b_s: f64) -> (Baseband, f64) {
+        let mut a = ((a_s * FS).trunc() as i64).max(self.base as i64) as usize;
+        a += (DECIM - a % DECIM) % DECIM;
+        let b = ((b_s * FS).trunc() as i64).min(self.n as i64).max(a as i64) as usize;
+        let x: Vec<f64> = self.buf[a - self.base..b - self.base].iter().map(|v| *v as f64).collect();
+        (Baseband::new(&x, SR), a as f64 / FS)
+    }
+
+    fn trim(&mut self, keep_from: i64) {
+        let k = keep_from.min(self.n as i64);
+        let k = k - k.rem_euclid(DECIM as i64);
+        if k > self.base as i64 {
+            let k = k as usize;
+            self.buf.drain(..k - self.base);
+            self.base = k;
+        }
+    }
+
+    fn look_for_vis(&mut self) {
+        let (bb, t0) = self.region(self.now() - VIS_WINDOW_S, self.now());
+        for (tv, off) in find_vis(&bb, 0.0) {
+            if t0 + tv < self.ignore_before {
+                continue;
+            }
+            let (m, start, _) = read_vis(&bb, tv, off);
+            let Some(m) = m else { continue };
+            if start > bb.seconds {
+                continue;                       // its bits not all heard yet
+            }
+            let first = t0 + start + m.header_ms() / 1000.0 + m.sync_offset_ms() / 1000.0;
+            self.begin(m, off, true, first);
+            return;
+        }
+    }
+
+    fn look_without_vis(&mut self) {
+        let (bb, t0) = self.region(self.now() - NOVIS_WINDOW_S, self.now());
+        let Some((m, off, p0)) = detect_without_vis(&bb, NOVIS_SCORE) else { return };
+        if t0 + p0 < self.ignore_before {
+            return;
+        }
+        // rows start at the earliest line still kept
+        let back = ((p0 - 0.05).max(0.0) / (m.line_ms() / 1000.0)).floor();
+        self.begin(m, off, false, t0 + p0 - back * m.line_ms() / 1000.0);
+    }
+
+    fn begin(&mut self, m: &'static Mode, off: f64, vis: bool, first: f64) {
+        let t_line = m.line_ms() / 1000.0;
+        let start = first - m.sync_offset_ms() / 1000.0 - m.header_ms() / 1000.0;
+        self.pic = Some(LivePic { m, off, vis, first, pulses: vec![], rho: Default::default(),
+                                  done_lines: 0, planes: None, region_to: first - 0.5 * t_line,
+                                  a: first, b: t_line, used: 0, end: start + m.seconds(), start,
+                                  next: self.n });
+        self.trim(((first - 0.5 * t_line - 0.1) * FS).trunc() as i64);
+        let pic = self.picture(0);
+        self.events.push(LiveEvent::Start(pic));
+    }
+
+    fn quiet(&self) -> bool {
+        let p = self.pic.as_ref().unwrap();
+        let t_line = p.m.line_ms() / 1000.0;
+        let last = p.pulses.last().copied().unwrap_or(p.first);
+        self.now() - last > ((END_LINES + 1.0) * t_line).max(QUIET_S)
+    }
+
+    fn progress(&mut self) {
+        let (m, off, first, region_to) = {
+            let p = self.pic.as_ref().unwrap();
+            (p.m, p.off, p.first, p.region_to)
+        };
+        let t_line = m.line_ms() / 1000.0;
+        let l = m.sync_ms / 1000.0;
+        let a_s = (region_to - 1.5 * t_line).max(first - 0.5 * t_line);
+        let (bb, t0) = self.region(a_s - 0.02, self.now());
+        let end = t0 + bb.seconds;
+        let (i0, u) = sync_track(&bb, off, a_s - t0, bb.seconds);
+        let new = pulses(&bb, i0, &u, l, 0.5 * t_line, Some(off));
+        let now = self.now();
+        let p = self.pic.as_mut().unwrap();
+        let mut last = p.pulses.last().copied().unwrap_or(-1e9);
+        for q in new {
+            let q = q + t0;
+            if q > last + 0.5 * t_line && q + l <= end - 0.002 {
+                p.pulses.push(q);
+                last = q;
+            }
+        }
+        p.region_to = now;
+        let (a, b, used) = fit_lines(&p.pulses, first, t_line, m.lines());
+        p.a = a;
+        p.b = b;
+        p.used = used;
+        let r = b / t_line;
+        let sync_t: Vec<f64> = (0..m.lines()).map(|k| a + b * k as f64).collect();
+        let line_start: Vec<f64> = sync_t.iter().map(|s| s - m.sync_offset_ms() / 1000.0 * r).collect();
+        let todo: Vec<usize> = (0..m.lines())
+            .filter(|&k| line_start[k] + t_line * r <= end - 0.002 && line_start[k] >= t0 + 0.005
+                    && k >= p.done_lines)
+            .collect();
+        if todo.is_empty() {
+            return;
+        }
+        let ts: Vec<f64> = todo.iter().map(|&k| sync_t[k] - t0).collect();
+        for (k, v) in todo.iter().zip(sync_rho(&bb, &ts, m, off)) {
+            p.rho.insert(*k, v);
+        }
+        let snr = snr_from_rho(&p.rho.values().copied().collect::<Vec<_>>());
+        let ls: Vec<f64> = todo.iter().map(|&k| line_start[k] - t0).collect();
+        let part = render_lines(&bb, m, &ls, r, snr, off);
+        let w = m.width;
+        let planes = p.planes.get_or_insert_with(|| empty_planes(m));
+        for (ch, v) in part {
+            let full = &mut planes.iter_mut().find(|(c, _)| *c == ch).unwrap().1;
+            for (i, &k) in todo.iter().enumerate() {
+                full[k * w..(k + 1) * w].copy_from_slice(&v[i * w..(i + 1) * w]);
+            }
+        }
+        p.done_lines = todo[todo.len() - 1] + 1;
+        let rows = p.done_lines * m.rows_per_line;
+        let pic = self.picture(rows);
+        self.events.push(LiveEvent::Progress(pic));
+    }
+
+    /// Every line again with the final fit, in pieces; the picture done.
+    fn finish(&mut self) {
+        let p = self.pic.as_ref().unwrap();
+        let m = p.m;
+        let t_line = m.line_ms() / 1000.0;
+        let r = p.b / t_line;
+        let line_start: Vec<f64> = (0..m.lines())
+            .map(|k| p.a + p.b * k as f64 - m.sync_offset_ms() / 1000.0 * r).collect();
+        let now = self.now();
+        let mut n_in = line_start.iter().filter(|ls| *ls + t_line * r <= now + 0.01).count();
+        if let Some(&last) = p.pulses.last() {
+            // not the silence after a sender that stopped
+            n_in = n_in.min((rint((last - p.a) / p.b) + 1.0).max(0.0) as usize);
+        }
+        let snr = snr_from_rho(&p.rho.values().copied().collect::<Vec<_>>());
+        let per = ((CHUNK_S / t_line).floor() as usize).max(1);
+        let (off, w, end) = (p.off, m.width, p.end);
+        let mut planes = empty_planes(m);
+        let mut k0 = 0;
+        while k0 < n_in {
+            let k1 = (k0 + per).min(n_in);
+            let (bb, t0) = self.region(line_start[k0] - 0.05, line_start[k1 - 1] + t_line * r + 0.05);
+            let ls: Vec<f64> = line_start[k0..k1].iter().map(|v| v - t0).collect();
+            for (ch, v) in render_lines(&bb, m, &ls, r, snr, off) {
+                let full = &mut planes.iter_mut().find(|(c, _)| *c == ch).unwrap().1;
+                full[k0 * w..k1 * w].copy_from_slice(&v);
+            }
+            k0 = k1;
+        }
+        self.pic.as_mut().unwrap().planes = Some(planes);
+        let pic = self.picture((n_in * m.rows_per_line).min(m.height));
+        self.events.push(LiveEvent::Done(pic));
+        self.ignore_before = end;
+        self.pic = None;
+        self.next_vis = self.n + (CHECK_S * FS) as usize;
+        self.trim(self.n as i64 - (NOVIS_WINDOW_S * FS) as i64);
+    }
+
+    fn picture(&self, rows: usize) -> Picture {
+        let p = self.pic.as_ref().unwrap();
+        let m = p.m;
+        let image = match &p.planes {
+            Some(pl) => assemble(m, pl, rows),
+            None => vec![128u8; m.width * m.height * 3],
+        };
+        let mut notes = vec![];
+        if !p.vis {
+            notes.push("mode found from the sync pulses (no VIS heard)".to_string());
+        }
+        Picture { mode: m, image, start_s: p.start, vis: p.vis, offset_hz: p.off,
+                  clock_ppm: (p.b / (m.line_ms() / 1000.0) - 1.0) * 1e6, syncs: p.used, rows,
+                  snr_db: snr_from_rho(&p.rho.values().copied().collect::<Vec<_>>()), notes }
+    }
 }
 
 #[cfg(test)]

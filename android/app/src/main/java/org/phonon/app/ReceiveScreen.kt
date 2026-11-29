@@ -211,6 +211,20 @@ class RxState : RxListener {
             return
         }
         val d = JSONObject(json)
+        if (kind.startsWith("sstv_")) {        // classic SSTV (core sstv.rs)
+            val png = receiver?.sstvPng()
+            // done: saved at once as DATE_TIME_MODE.png next to received files
+            val saved = if (kind == "sstv_done" && png != null && png.isNotEmpty() && receivedDir.isNotEmpty()) {
+                runCatching {
+                    val dir = File(receivedDir).apply { mkdirs() }
+                    val name = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) +
+                        "_" + d.getString("mode") + ".png"
+                    File(dir, name).apply { writeBytes(png) }.name
+                }.getOrNull()
+            } else null
+            ui.post { applySstv(kind, d, png, saved) }
+            return
+        }
         // A file: what is known of it (complete: also saved, on this thread). First,
         // so that an encrypted picture opened here has its picture_png below.
         val info = if (kind == "object" || kind == "done") {
@@ -228,6 +242,30 @@ class RxState : RxListener {
         ui.post {
             if (info != null) file = info
             apply(kind, d, png)
+        }
+    }
+
+    private fun applySstv(kind: String, d: JSONObject, png: ByteArray?, saved: String?) {
+        val name = d.getString("name")
+        val snr = if (d.isNull("snr_db")) "" else ", SNR %.0f dB".format(d.getDouble("snr_db"))
+        when (kind) {
+            "sstv_start" -> {
+                clearPicture()
+                status = "SSTV $name" + (if (d.getBoolean("vis")) "" else " (found without VIS)") +
+                    ": receiving, %.0f s".format(d.getDouble("seconds"))
+            }
+            "sstv_progress" -> {
+                png?.let { showPicture(it) }
+                status = "SSTV $name: ${d.getInt("rows")} of ${d.getInt("height")} rows$snr"
+            }
+            "sstv_done" -> {
+                png?.let { showPicture(it) }
+                summary = "SSTV $name " + (if (d.getBoolean("complete")) "complete" else
+                    "${d.getInt("rows")} of ${d.getInt("height")} rows") + snr +
+                    ", tuning %+.0f Hz, clock %+.0f ppm".format(d.getDouble("offset_hz"), d.getDouble("clock_ppm")) +
+                    (if (saved != null) ". Saved: $saved" else "")
+                if (listening) status = "listening for the next picture..."
+            }
         }
     }
 

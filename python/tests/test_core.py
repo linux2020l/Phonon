@@ -1559,3 +1559,39 @@ def test_sstv_receive(key, snr, vis):
     img = np.frombuffer(rgb, np.uint8).reshape(p.image.shape).astype(int)
     diff = np.abs(img - p.image.astype(int))
     assert diff.max() <= 2 and diff.mean() < 0.01
+
+
+# (no-VIS case with a little noise: lines in exact digital silence have a random phase,
+# which two implementations draw differently)
+@pytest.mark.parametrize("key,snr,vis", [("robot-36", 15, True), ("scottie-s2", None, True),
+                                          ("robot-36", 40, False)])
+def test_sstv_live(key, snr, vis):
+    """sstv.LiveReceiver in Rust == the reference fed the same 100 ms pieces: the same
+    events (start, every progress step, done) with the same rows, and the same pictures
+    (float sums in another order: a level or two on a few pixels)."""
+    from phonon import sstv
+    x = sstv.transmit(_SSTV_CARD, key, vis=vis).astype(np.float64)
+    p_sig = np.mean(x ** 2)
+    if not vis:
+        x = x[3 * 48000:]
+    x = np.concatenate([np.zeros(30000), x, np.zeros(3 * 48000)])
+    if snr is not None:                 # over the silence too
+        rng = np.random.default_rng(6)
+        x = x + rng.normal(0, np.sqrt(p_sig / 10 ** (snr / 10) * 8), len(x))
+    rx = sstv.LiveReceiver()
+    ref = []
+    for i in range(0, len(x), 4800):
+        rx.feed(x[i:i + 4800])
+        ref += rx.take_events()
+    rx.flush()
+    ref += rx.take_events()
+    ours = core.sstv_live(x.tolist(), 4800)
+    assert [(k, p.mode.key, p.rows, p.vis) for k, p in ref] == [(o[0], o[1], o[3], o[7]) for o in ours]
+    assert ref[-1][0] == "done"
+    for (k, p), o in zip(ref, ours):
+        img = np.frombuffer(o[2], np.uint8).reshape(p.image.shape).astype(int)
+        diff = np.abs(img - p.image.astype(int))
+        assert diff.max() <= 2 and diff.mean() < 0.01, k
+        assert abs(o[5] - p.clock_ppm) < 0.01 and abs(o[6] - p.offset_hz) < 1e-6
+        if np.isfinite(p.snr_db):
+            assert abs(o[4] - p.snr_db) < 1e-6
