@@ -184,13 +184,15 @@ def main():
     ap.add_argument("--channels", nargs="*", default=CHANNELS)
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--size", default="640x480", help="WxH of every picture (4:3)")
+    ap.add_argument("--model", default="air_c16", help="the DeepJSCC run under out/e27")
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     a = ap.parse_args()
     if a.quick:
         a.pictures, a.snrs = 2, [10, 25, 40]
     global SIZE, OUT
     SIZE = tuple(int(v) for v in a.size.split("x"))
-    OUT = OUT / a.size
+    OUT = OUT / a.size if a.model == "air_c16" else OUT / f"{a.model}_{a.size}"
+    os.environ["PHONON_JSCC_MODEL"] = a.model     # before live is imported, workers inherit it
     OUT.mkdir(parents=True, exist_ok=True)
     import live
     model = live.load_model()

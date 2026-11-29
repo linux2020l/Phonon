@@ -38,7 +38,10 @@ from phonon import analog, doppler, header, packets, pipeline, sync   # noqa: E4
 from phonon.image_codec import LAYOUT_IMAGE, Layout              # noqa: E402
 
 ROOT = HERE.parents[2]
-MODEL = ROOT / "out" / "e27" / "air_c16" / "model.pt"
+# PHONON_JSCC_MODEL = a run name under out/e27 (equal_airtime.py --model sets it, so its
+# worker processes load the same model).
+import os                                                          # noqa: E402
+MODEL = ROOT / "out" / "e27" / os.environ.get("PHONON_JSCC_MODEL", "air_c16") / "model.pt"
 MODEM = "air-scan-analog"
 FS = 48000
 NEURAL_KEEP = 0            # the meta frame's keep field: 0 = DeepJSCC latents, not a line scan

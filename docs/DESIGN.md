@@ -1900,6 +1900,24 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     a 720p photo), not the channel: it degrades smoothly and works in the rooms where the
     dense digital modems fail. A larger model (ROADMAP 19: SwinJSCC / NTSCC family) is
     worth training to lift the ceiling; the old model loses only on it.
+    **Bigger model `air_h16`** (2026-11-29; `train.py --name air_h16 --arch hybrid --width
+    128 --steps 100000`: conv + attention blocks, 23.8 M parameters, the same C = 16 and
+    airtime, SNR 10-45 dB, 440 min on the RTX 5060). Validation, mean of the last 5 checks:
+    DIV2K 21.0 / 24.6 / 25.9 -> 21.8 / 26.2 / 27.4 dB at 10 / 28 / 45 dB, the test card
+    16.6 / 21.6 / 21.7 -> 19.9 / 22.7 / 24.1. Equal airtime (`equal_airtime.py --model
+    air_h16`, out/e27/eq_h16_640.log, the same pictures, seeds and budgets as above):
+
+    | 640x480, jscc old -> new | 5 dB | 10 | 15 | 20 | 30 | 40 |
+    |---|---|---|---|---|---|---|
+    | ideal | 11.5 -> 8.4 | 15.4 -> 15.2 | 19.0 -> 19.8 | 21.0 -> 21.7 | 22.5 -> 23.5 | 22.8 -> 23.9 |
+    | touching | fail | 11.6 -> 11.5 | 16.5 -> 17.8 | 18.0 -> 19.4 | 20.4 -> 21.5 | 21.9 -> 22.8 |
+    | 50 cm room | 12.1 -> 11.2 | 13.7 -> 14.4 | 16.0 -> 16.5 | 17.9 -> 19.1 | 20.4 -> 21.4 | 21.7 -> 22.6 |
+
+    +0.7 to +1.4 dB from 15 dB up (the ceiling 22.8 -> 23.9); equal at 10 dB; WORSE below
+    the training range (ideal 5 dB: 8.4 dB, under the grey picture's ~10: the bigger model
+    extrapolates worse). The conclusions above stand: the gap to digital x4 above its cliff
+    shrinks from 6 to 5 dB. Next model: train down to 0 dB (`--snr 0 45`) so that low SNR
+    degrades instead of breaking; a 1.x item (ROADMAP: neural codec), not 1.0.
   - E28 the header in a room's echo at 50 cm (2026-11-27). Live (abtest `fast`, phone
     50 cm from the laptop's left speaker, parallel to it): 2 of 23 transmissions; every
     failure is the header, the data band's S/N is 27-44 dB. Impulse response from the
