@@ -278,6 +278,9 @@ before the protocol settles (the Python GUI is handier while it changes).
       Settings option, OFF by default; a hint offers it the first few times a picture is
       sent with a callsign set ("Add N0CALL to the picture?"), then stays quiet. Separate
       from the digital signature (that one proves the sender; this one is what people see).
+    - **SNR marks of the ultra modems a little high** (the author, 2026-11-29, not urgent): the
+      "needs ~N dB" mark (E29) of ultra-* sits above what decodes live; refit from ultra
+      recordings.
     - **Colour themes** (the author, 2026-11-29): accent styles besides today's phosphor
       green, e.g. blue, violet, amber, red, each in dark and light; Settings -> Look. Only
       the accent and its tints change (Material primary / secondary containers, the mark's

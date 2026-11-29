@@ -89,7 +89,9 @@ class WaterfallModel(val cols: Int = 480, val rows: Int = 160) {
         top = (top - 1 + rows) % rows
         val pal = palette(s.colours)
         for (c in 0 until cols) {
-            val v = ((db[c] - floor + 6) / 60).coerceIn(0.0, 1.0)
+            // Settings: brightness lifts the noise floor's colour, contrast = the dB range
+            // from dark to full (narrower = weak signals stand out more)
+            val v = ((db[c] - floor + s.waterfallBrightness) / s.waterfallRange).coerceIn(0.0, 1.0)
             spectrum[c] = v
             img[top * cols + c] = pal[(v * 255).toInt()]
         }

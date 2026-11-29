@@ -298,7 +298,7 @@ object TxModel {
      *  pieces (a long transmission is never whole in memory). */
     fun saveWav() {
         thread(name = "save-wav") {
-            val dir = File(appDataDir(), "sent").apply { mkdirs() }
+            val dir = RxModel.recordDir.apply { mkdirs() }       // the WAV folder (Settings)
             val f = File(dir, SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date()) + "_$modem.wav")
             val note = runCatching {
                 Core.str("signal_save", f.path, speaker, SettingsStore.current.level.toDouble(), false)

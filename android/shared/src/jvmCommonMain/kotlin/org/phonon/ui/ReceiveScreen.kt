@@ -218,6 +218,9 @@ private fun RxPicture(size: Modifier = Modifier.fillMaxWidth().aspectRatio(4f / 
             color = sig.scopeFg, textAlign = TextAlign.Center, modifier = Modifier.padding(24.dp))
         if (m.caption.isNotEmpty()) Text(m.caption.uppercase(), fontSize = 10.sp, color = sig.scopeFg,
             modifier = Modifier.align(Alignment.BottomStart).background(sig.scope.copy(alpha = 0.7f)).padding(6.dp))
+        // save it where you choose, right on the picture (the result card's button is often out of sight)
+        if (pic != null) androidx.compose.material3.FilledTonalButton(onClick = { m.savePictureAs() },
+            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) { Text("Save…", fontSize = 13.sp) }
     }
 }
 
@@ -240,20 +243,18 @@ private fun RxPacketMap(always: Boolean = false) {
             val got = (0 until r.n).count { m.received(r.obj, it) }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(r.label, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(56.dp))
-                androidx.compose.foundation.Canvas(Modifier.weight(1f).height(12.dp)) {
-                    val w = size.width / r.n.coerceAtLeast(1)
-                    for (e in 0 until r.n) {
-                        val c = if (m.received(r.obj, e)) (if (e < r.k) sig.ok else sig.ok.copy(alpha = 0.55f)) else faint
-                        drawRect(c, androidx.compose.ui.geometry.Offset(e * w, 0f),
-                            androidx.compose.ui.geometry.Size((w - 1f).coerceAtLeast(1f), size.height))
-                    }
-                }
+                PacketCells(r.n, SettingsStore.current.packetGrid, { from, until ->
+                    if (until - from == 1) {
+                        if (m.received(r.obj, from)) (if (from < r.k) sig.ok else sig.ok.copy(alpha = 0.55f)) else faint
+                    } else shareColor(faint, sig.ok, (from until until).count { m.received(r.obj, it) }.toFloat() / (until - from))
+                }, Modifier.weight(1f))
                 // received of the slots drawn, and K: any K rebuild the part
                 Text("$got/${r.n} · K ${r.k}", fontSize = 11.sp, fontFamily = FontFamily.Monospace,
                     color = if (got >= r.k) sig.ok else MaterialTheme.colorScheme.onSurface)
             }
         }
-        if (rows.isNotEmpty()) Hint("Green: received (lighter: repair packets) · grey: not yet. Any K of a part rebuild it.")
+        if (rows.isNotEmpty()) Hint("Green: received (lighter: repair packets) · grey: not yet. Any K of a part rebuild it." +
+            " Very many packets: a cell stands for several, its shade for how many arrived.")
     }
 }
 

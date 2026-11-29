@@ -78,7 +78,17 @@ fun SettingsScreen(wide: Boolean, about: String) {
                 s.autoStop) { v -> set { it.copy(autoStop = v) } }
             SwitchRow("Classic SSTV too", "Martin, Scottie, PD, Robot, MMSSTV... next to Phonon (off: weak devices, false starts)",
                 s.detectSstv) { v -> set { it.copy(detectSstv = v) } }
-            SwitchRow("Save the audio heard", "for analysis on the PC", s.saveAudio) { v -> set { it.copy(saveAudio = v) } }
+            SwitchRow("Save the audio heard", "for analysis on the PC; large (about 5 MB a minute)", s.saveAudio) { v -> set { it.copy(saveAudio = v) } }
+            Segmented("Packet map", listOf(false to "Strip", true to "Squares"), s.packetGrid) { v -> set { it.copy(packetGrid = v) } }
+            // the PC: where things go (two folders; Default = the app's own)
+            UiHooks.pickFolder?.let { pick ->
+                FolderRow("Received pictures and files", RxModel.receivedDir.path, s.receivedFolder.isNotBlank(), { set { it.copy(receivedFolder = "") } }) {
+                    pick(RxModel.receivedDir.path) { p -> if (p != null) set { it.copy(receivedFolder = p) } }
+                }
+                FolderRow("WAV files (recordings, Save WAV)", RxModel.recordDir.path, s.wavFolder.isNotBlank(), { set { it.copy(wavFolder = "") } }) {
+                    pick(RxModel.recordDir.path) { p -> if (p != null) set { it.copy(wavFolder = p) } }
+                }
+            }
         }
         Section("Waterfall") {
             SwitchRow("Waterfall", "the spectrum over time; off saves a little battery (not recommended: it shows what the radio hears)",
@@ -88,6 +98,10 @@ fun SettingsScreen(wide: Boolean, about: String) {
                     set { it.copy(waterfallRowsPerS = v.toInt()) } }
                 Dropdown("Frequency resolution", listOf(1024 to "1024 (47 Hz)", 2048 to "2048 (23 Hz)",
                     4096 to "4096 (12 Hz)", 8192 to "8192 (6 Hz)"), s.fftSize, { v -> set { it.copy(fftSize = v) } })
+                LabeledSlider("Contrast", s.waterfallRange.toFloat(), 20f..80f, 11, { "${(it + 0.5f).toInt()} dB range" }) { v ->
+                    set { it.copy(waterfallRange = (v + 0.5f).toInt()) } }
+                LabeledSlider("Brightness", s.waterfallBrightness.toFloat(), -10f..20f, 5, { "%+d dB".format((it + if (it < 0) -0.5f else 0.5f).toInt()) }) { v ->
+                    set { it.copy(waterfallBrightness = (v + if (v < 0) -0.5f else 0.5f).toInt()) } }
                 Segmented("Colours", listOf("phosphor" to "Phosphor", "classic" to "Classic", "grey" to "Grey"),
                     s.colours) { v -> set { it.copy(colours = v) } }
                 SwitchRow("Spectrum line above", "the level per frequency now, as on a WebSDR", s.spectrumPlot) { v ->
@@ -186,6 +200,20 @@ private fun PicturesSection() {
                 s.callsignCorner) { v -> set { it.copy(callsignCorner = v) } }
             LabeledSlider("Size", s.callsignSize.toFloat(), 4f..20f, 15, { "${(it + 0.5f).toInt()} %" }) { v ->
                 set { it.copy(callsignSize = (v + 0.5f).toInt()) } }
+        }
+    }
+}
+
+/** A folder setting: its path, Change…, and Default when it is not the app's own folder. */
+@Composable
+private fun FolderRow(title: String, path: String, custom: Boolean, onDefault: () -> Unit, onChange: () -> Unit) {
+    Column {
+        Text(title, style = MaterialTheme.typography.bodyLarge)
+        Text(path, fontSize = 12.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.material3.OutlinedButton(onClick = onChange) { Text("Change…") }
+            if (custom) androidx.compose.material3.TextButton(onClick = onDefault) { Text("Default") }
         }
     }
 }

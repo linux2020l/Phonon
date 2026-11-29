@@ -44,6 +44,13 @@ fun main() {
             }
         }
     }
+    UiHooks.pickFolder = { current, cb ->
+        val ch = javax.swing.JFileChooser(current).apply {
+            fileSelectionMode = javax.swing.JFileChooser.DIRECTORIES_ONLY
+            dialogTitle = "Choose a folder"
+        }
+        cb(if (ch.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) ch.selectedFile.path else null)
+    }
     UiHooks.testCard = { UiHooks::class.java.getResourceAsStream("/test_card.png")?.use { it.readBytes() } }
     application {
         Window(onCloseRequest = ::exitApplication, title = about, icon = painterResource("phonon.png"),

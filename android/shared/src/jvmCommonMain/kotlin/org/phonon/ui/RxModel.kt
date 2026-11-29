@@ -57,6 +57,9 @@ object UiHooks {
     var playAudio: (path: String) -> Unit = {}
     /** The theme turned dark / light: the PC paints its window's title bar to match. */
     var darkWindow: (Boolean) -> Unit = {}
+    /** Let the user choose a folder (the PC: a folder dialog); null = cancelled, or this
+     *  platform cannot (Android keeps its app folder). */
+    var pickFolder: ((current: String, onPicked: (String?) -> Unit) -> Unit)? = null
     /** The test card bundled with the app (Android: assets; the PC: resources). */
     var testCard: () -> ByteArray? = { null }
 }
@@ -115,8 +118,8 @@ object RxModel : RxListener {
     private var size = ""
     private var modem = ""
 
-    val receivedDir: File get() = File(appDataDir(), "received")
-    private val recordDir: File get() = File(appDataDir(), "recordings")
+    val receivedDir: File get() = SettingsStore.current.receivedFolder.takeIf { it.isNotBlank() }?.let(::File) ?: File(appDataDir(), "received")
+    val recordDir: File get() = SettingsStore.current.wavFolder.takeIf { it.isNotBlank() }?.let(::File) ?: File(appDataDir(), "recordings")
     private fun post(f: () -> Unit) { ui.launch { f() } }
 
     fun listen() {

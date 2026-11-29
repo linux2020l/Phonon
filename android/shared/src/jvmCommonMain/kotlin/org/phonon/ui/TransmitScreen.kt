@@ -313,15 +313,11 @@ private fun TxPacketMap() {
         t.mapRows.forEach { r ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(r.label, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(56.dp))
-                androidx.compose.foundation.Canvas(Modifier.weight(1f).height(12.dp)) {
-                    val n = r.n.coerceAtLeast(1)
-                    val w = size.width / n
-                    for (e in 0 until n) {
-                        val c = when (state[r.obj to e]) { 1 -> sig.ok; 2 -> sig.air; else -> faint }
-                        drawRect(c, androidx.compose.ui.geometry.Offset(e * w, 0f),
-                            androidx.compose.ui.geometry.Size((w - 1f).coerceAtLeast(1f), size.height))
-                    }
-                }
+                PacketCells(r.n, SettingsStore.current.packetGrid, { from, until ->
+                    val st = (from until until).map { state[r.obj to it] ?: 0 }
+                    if (st.any { it == 2 }) sig.air                     // on air now wins
+                    else shareColor(faint, sig.ok, st.count { it == 1 }.toFloat() / st.size)
+                }, Modifier.weight(1f))
                 Text("${r.k}/${r.n}", fontSize = 11.sp, fontFamily = FontFamily.Monospace)
             }
         }

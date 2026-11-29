@@ -20,14 +20,19 @@ data class Settings(
     // receiving
     val inputDevice: String = "System default",
     val micSource: Int = -1,                   // Android MediaRecorder.AudioSource; -1 = the first offered
-    val saveAudio: Boolean = true,             // keep a recording of what was heard (analysis on the PC)
+    val saveAudio: Boolean = false,            // keep a recording of what was heard (big: off by default; the author)
+    val receivedFolder: String = "",           // where received pictures / files go ("" = <app folder>/received)
+    val wavFolder: String = "",                // where WAV files go: recordings and Save WAV ("" = <app folder>/recordings)
+    val packetGrid: Boolean = false,           // packet map as classic squares (false: one strip per part)
     val autoSave: Boolean = true,              // save everything received as it completes
     val autoStop: Boolean = false,             // stop listening when a transmission ends (complete)
     val detectSstv: Boolean = true,            // classic SSTV next to Phonon
     // waterfall (ROADMAP 21): off is allowed but not recommended
     val waterfall: Boolean = true,
     val waterfallRowsPerS: Int = 20,           // speed: new rows per second
-    val fftSize: Int = 2048,                   // frequency resolution: 48000 / fftSize Hz per bin
+    val fftSize: Int = 2048,
+    val waterfallRange: Int = 60,              // contrast: dB from dark to full colour (20-80)
+    val waterfallBrightness: Int = 6,          // dB the noise floor is lifted (-10..20)                   // frequency resolution: 48000 / fftSize Hz per bin
     val spectrumPlot: Boolean = false,         // an SDR-style spectrum line above the waterfall
     val colours: String = "phosphor",          // phosphor | classic | grey
     // sending
