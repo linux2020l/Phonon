@@ -61,6 +61,7 @@ object TxModel {
     var file by mutableStateOf<ByteArray?>(null)
     var fileName by mutableStateOf("")
     var text by mutableStateOf("")
+    private var encodedKey: List<Any?>? = null       // what the core holds now (encode())
     var edit by mutableStateOf(org.phonon.app.PicEdit())   // turn, mirror, crop (CropEditor)
     var editing by mutableStateOf(false)
     var sizeIdx by mutableStateOf(-1)               // -1 = the core's default size
@@ -146,6 +147,11 @@ object TxModel {
      *  for the airtime list); off the UI thread. */
     fun encode() {
         val snapshot = key()
+        // the core holds the content AND the signal built from it: encoding again while it
+        // plays swaps what the player reads (a turn of the phone re-ran this and the sound
+        // stopped; the author). Nothing new: nothing to do; playing: after it ends.
+        if (snapshot == encodedKey || playing) return
+        encodedKey = snapshot
         thread(name = "encode") {
             try {
                 when (content) {
@@ -174,7 +180,7 @@ object TxModel {
                     }
                 }
             } catch (e: Exception) {
-                post { info = "Cannot encode: ${e.message}" }
+                post { info = "Cannot encode: ${e.message}"; encodedKey = null }   // the next change tries again
             }
         }
     }

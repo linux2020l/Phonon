@@ -65,7 +65,7 @@ fun TransmitScreen(wide: Boolean) {
     }
     // the content follows its settings at once (encoding one picture is quick); the pause
     // makes a burst of changes cost one encode; the signal waits for Build
-    LaunchedEffect(t.content, t.image, t.file, t.text, t.voice, t.edit, t.stamp(), t.sizeIdx, t.mode, t.quality.toInt(), t.grey, t.modem) {
+    LaunchedEffect(t.content, t.image, t.file, t.text, t.voice, t.edit, t.stamp(), t.sizeIdx, t.mode, t.quality.toInt(), t.grey, t.modem, t.playing) {
         delay(300)
         t.encode()
     }
