@@ -93,13 +93,13 @@ private fun RxButtons() {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (m.listening) Button(onClick = { m.stop() }, enabled = !m.stopping, modifier = Modifier.fillMaxWidth().height(56.dp),
             colors = ButtonDefaults.buttonColors(containerColor = LocalSignal.current.bad)) {
-            Text(if (m.stopping) "Stopping…" else "Stop listening", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Text(if (m.stopping) tr("Stopping…") else tr("Stop listening"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         } else Button(onClick = { m.listen() }, modifier = Modifier.fillMaxWidth().height(56.dp)) {
-            Text("Listen", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Text(tr("Listen"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         }
         // only while not listening: the space goes to the status while it runs (the author)
         if (!m.listening) OutlinedButton(onClick = { m.openRecording() }, modifier = Modifier.fillMaxWidth()) {
-            Text("Open recording (WAV)")
+            Text(tr("Open recording (WAV)"))
         }
         Hint(m.statusLine)
     }
@@ -214,13 +214,13 @@ private fun RxPicture(size: Modifier = Modifier.fillMaxWidth().aspectRatio(4f / 
         val pic = m.picture
         if (pic != null) Image(pic, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
             filterQuality = FilterQuality.Medium)
-        else Text(if (m.listening) "Listening… nothing received yet." else "Press Listen and put the device next to the radio's speaker.",
+        else Text(if (m.listening) tr("Listening… nothing received yet.") else tr("Press Listen and put the device next to the radio's speaker."),
             color = sig.scopeFg, textAlign = TextAlign.Center, modifier = Modifier.padding(24.dp))
         if (m.caption.isNotEmpty()) Text(m.caption.uppercase(), fontSize = 10.sp, color = sig.scopeFg,
             modifier = Modifier.align(Alignment.BottomStart).background(sig.scope.copy(alpha = 0.7f)).padding(6.dp))
         // save it where you choose, right on the picture (the result card's button is often out of sight)
         if (pic != null) androidx.compose.material3.FilledTonalButton(onClick = { m.savePictureAs() },
-            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) { Text("Save…", fontSize = 13.sp) }
+            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) { Text(tr("Save…"), fontSize = 13.sp) }
     }
 }
 
@@ -237,8 +237,8 @@ private fun RxPacketMap(always: Boolean = false) {
     if (rows.isEmpty() && !always) return
     val sig = LocalSignal.current
     val faint = MaterialTheme.colorScheme.surfaceVariant
-    Section("Packets") {
-        if (rows.isEmpty()) Hint("The packets of a transmission appear here as they arrive.")
+    Section(tr("Packets")) {
+        if (rows.isEmpty()) Hint(tr("The packets of a transmission appear here as they arrive."))
         rows.forEach { r ->
             val got = (0 until r.n).count { m.received(r.obj, it) }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -253,8 +253,7 @@ private fun RxPacketMap(always: Boolean = false) {
                     color = if (got >= r.k) sig.ok else MaterialTheme.colorScheme.onSurface)
             }
         }
-        if (rows.isNotEmpty()) Hint("Green: received (lighter: repair packets) · grey: not yet. Any K of a part rebuild it." +
-            " Very many packets: a cell stands for several, its shade for how many arrived.")
+        if (rows.isNotEmpty()) Hint(tr("Green: received (lighter: repair packets) · grey: not yet. Any K of a part rebuild it. Very many packets: a cell stands for several, its shade for how many arrived."))
     }
 }
 
@@ -265,8 +264,8 @@ private fun RxResultCard() {
     Section(null) {
         Text(r.title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = if (r.ok) sig.ok else sig.warn)
         r.lines.forEach { Text(it, fontSize = 13.sp, fontFamily = FontFamily.Monospace) }
-        if (RxModel.picture != null) OutlinedButton(onClick = { RxModel.savePictureAs() }) { Text("Save picture as…") }
-        if (!r.ok && RxModel.listening) Hint("Still listening: the next transmission of this picture (again, Send more, a beacon) fills in what is missing.")
+        if (RxModel.picture != null) OutlinedButton(onClick = { RxModel.savePictureAs() }) { Text(tr("Save picture as…")) }
+        if (!r.ok && RxModel.listening) Hint(tr("Still listening: the next transmission of this picture (again, Send more, a beacon) fills in what is missing."))
     }
 }
 
@@ -275,24 +274,24 @@ private fun RxSaved() {
     val items = RxModel.saved
     if (items.isEmpty()) return
     val sig = LocalSignal.current
-    Section("Received · auto-saved") {
+    Section(tr("Received · auto-saved")) {
         items.take(12).forEach {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(8.dp).clip(CircleShape).background(if (it.ok) sig.ok else sig.warn))
                 Text(it.name, fontSize = 12.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
                 // a voice message plays from the list too
-                if (it.name.endsWith(".opus") || it.name.endsWith(".ogg")) Text("▶", fontSize = 18.sp,
+                if (it.name.endsWith(".opus") || it.name.endsWith(".ogg")) Text(tr("▶"), fontSize = 18.sp,
                     modifier = Modifier.clickable { UiHooks.playAudio(java.io.File(RxModel.receivedDir, it.name).path) }.padding(horizontal = 8.dp))
             }
         }
-        Hint("In ${RxModel.receivedDir.path}")
+        Hint(trf("In %s", RxModel.receivedDir.path))
     }
 }
 
 @Composable
 private fun RxLog() {
-    Section("Preamble log · newest first") {
-        if (RxModel.log.isEmpty()) Hint("No preambles yet.")
+    Section(tr("Preamble log · newest first")) {
+        if (RxModel.log.isEmpty()) Hint(tr("No preambles yet."))
         Column(Modifier.heightIn(max = 260.dp)) {
             RxModel.log.take(20).forEach { Text(it, fontSize = 11.sp, fontFamily = FontFamily.Monospace) }
         }
@@ -321,20 +320,21 @@ private fun RxFileCard() {
     Section(null) {
         when {
             b("locked") -> {
-                Text("Encrypted · received complete", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                Hint(if (b("wrong")) "Wrong passphrase (or the data was changed): check it with the sender and try again."
-                     else "It opens only with the sender's passphrase.")
+                Text(tr("Encrypted · received complete"), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Hint(if (b("wrong")) tr("Wrong passphrase (or the data was changed): check it with the sender and try again.")
+                     else tr("It opens only with the sender's passphrase."))
                 OutlinedTextField(m.passphrase, { m.passphrase = it }, Modifier.fillMaxWidth(),
-                    label = { Text("Passphrase") }, singleLine = true,
+                    label = { Text(tr("Passphrase")) }, singleLine = true,
                     visualTransformation = PasswordVisualTransformation())
                 Button(onClick = { m.openSealed() }, enabled = !m.opening && m.passphrase.isNotEmpty()) {
-                    Text(if (m.opening) "Opening…" else "Open")
+                    Text(if (m.opening) tr("Opening…") else tr("Open"))
                 }
             }
-            str("bad").isNotEmpty() -> Text("Received, but it cannot be opened: ${str("bad")}", color = sig.bad)
-            !b("complete") -> Text("Receiving " + (if (b("sealed")) "an encrypted file" else if (b("text")) "a text message"
-                else str("name").ifEmpty { "a file" }) + (if (size > 0) ", $sizeText" else "") +
-                ": ${f["parts"]?.jsonPrimitive?.intOrNull ?: 0} of ${f["n"]?.jsonPrimitive?.intOrNull ?: 0} part(s)",
+            str("bad").isNotEmpty() -> Text(trf("Received, but it cannot be opened: %s", str("bad")), color = sig.bad)
+            !b("complete") -> Text(trf("Receiving %s%s: %d of %d part(s)",
+                if (b("sealed")) tr("an encrypted file") else if (b("text")) tr("a text message") else str("name").ifEmpty { tr("a file") },
+                if (size > 0) ", $sizeText" else "",
+                f["parts"]?.jsonPrimitive?.intOrNull ?: 0, f["n"]?.jsonPrimitive?.intOrNull ?: 0),
                 fontWeight = FontWeight.SemiBold)
             b("text") -> SelectionContainer {          // long press: copy the message
                 Text(str("message"), fontSize = 17.sp)
@@ -345,8 +345,8 @@ private fun RxFileCard() {
                     color = if (b("crc_ok")) MaterialTheme.colorScheme.onSurface else sig.bad)
                 if (b("voice")) {
                     val p = m.voicePath
-                    if (p != null) Button(onClick = { UiHooks.playAudio(p) }) { Text("▶  Play voice message") }
-                    else Hint("Voice message: in the received folder.")
+                    if (p != null) Button(onClick = { UiHooks.playAudio(p) }) { Text(tr("▶  Play voice message")) }
+                    else Hint(tr("Voice message: in the received folder."))
                 }
             }
         }
@@ -355,7 +355,7 @@ private fun RxFileCard() {
             Text(s["text"]?.jsonPrimitive?.contentOrNull ?: "", color = when (status) {
                 "trusted" -> sig.ok; "unknown" -> sig.warn; else -> sig.bad })
             if (status == "unknown") OutlinedButton(onClick = { m.trustSigner(s["line"]!!.jsonPrimitive.content) }) {
-                Text("Trust this key")
+                Text(tr("Trust this key"))
             }
         }
     }

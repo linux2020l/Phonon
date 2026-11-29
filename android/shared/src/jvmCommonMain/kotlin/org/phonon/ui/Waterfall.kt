@@ -163,7 +163,7 @@ fun Waterfall(m: WaterfallModel, s: Settings, modifier: Modifier = Modifier, com
     @Suppress("UNUSED_VARIABLE") val v = m.version      // redraw on new rows
     val bmp = PlatformImages.imageBitmap(m.pixels())
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(sig.scope).padding(if (compact) 6.dp else 8.dp)) {
-        if (!compact) Text("SPECTRUM · 0–24 kHz · newest on top", fontSize = 10.sp, color = sig.scopeFg)
+        if (!compact) Text(tr("SPECTRUM · 0–24 kHz · newest on top"), fontSize = 10.sp, color = sig.scopeFg)
         if (s.spectrumPlot) Canvas(Modifier.fillMaxWidth().height(if (compact) 36.dp else 48.dp)) {
             val p = Path()
             m.spectrum.forEachIndexed { i, y ->

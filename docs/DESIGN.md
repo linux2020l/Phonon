@@ -2078,6 +2078,9 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
          240 rows, batch and live. Standard encoders keep the old path unchanged.
        Our own phone Robot 36 to the laptop in the same session: 240 / 240 (SNR ~2 dB by
        the sync estimate, the phone lying further away; moire from the room's echo).
+       The author's own runs (Robot 36, live): MMSSTV's picture is clearly WORSE than our
+       core's, but its detection is good, maybe better than ours: what to learn from it (the
+       SSTV corpus, ROADMAP 1.x).
   - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
     clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
     core_hz)` (carrier classes; experimental, no modem id), `experiments/

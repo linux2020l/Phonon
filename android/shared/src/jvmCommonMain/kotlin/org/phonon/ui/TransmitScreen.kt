@@ -76,17 +76,17 @@ fun TransmitScreen(wide: Boolean) {
 @Composable
 private fun TxPresets() {
     val t = TxModel
-    Section("Where the sound goes") {
-        Segmented(null, PRESETS.map { it.third to it.second }, t.modem) { m ->
+    Section(tr("Where the sound goes")) {
+        Segmented(null, PRESETS.map { it.third to tr(it.second) }, t.modem) { m ->
             t.modem = m
             t.family = "digital"
         }
         Hint(when (t.modem) {
-            "narrow-bpsk" -> "Radio: a walkie-talkie or SSB, the most robust."
-            "room-16qam" -> "Room: speaker to microphone across a room."
-            "air-16qam" -> "Close: phone next to the speaker, fast."
-            "ultra-16qam" -> "Ultrasound: 17-20 kHz, nearly silent to people (experimental)."
-            else -> "Modem chosen below."
+            "narrow-bpsk" -> tr("Radio: a walkie-talkie or SSB, the most robust.")
+            "room-16qam" -> tr("Room: speaker to microphone across a room.")
+            "air-16qam" -> tr("Close: phone next to the speaker, fast.")
+            "ultra-16qam" -> tr("Ultrasound: 17-20 kHz, nearly silent to people (experimental).")
+            else -> tr("Modem chosen below.")
         })
     }
 }
@@ -96,7 +96,7 @@ private fun TxContent(wide: Boolean = false) {
     val t = TxModel
     val sig = LocalSignal.current
     Section(null) {
-        Segmented("What to send", listOf("picture" to "Picture", "file" to "File", "text" to "Text", "voice" to "Voice"), t.content) { t.content = it }
+        Segmented(tr("What to send"), listOf("picture" to tr("Picture"), "file" to tr("File"), "text" to tr("Text"), "voice" to tr("Voice")), t.content) { t.content = it }
         when (t.content) {
             "picture" -> {
                 val img = t.image
@@ -107,51 +107,51 @@ private fun TxContent(wide: Boolean = false) {
                     val p = t.preview
                     if (p != null) Image(p, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
                         filterQuality = FilterQuality.Medium)
-                    else Text("Pick a picture", color = sig.scopeFg)
-                    Text("RX PREVIEW", fontSize = 10.sp, color = sig.scopeFg,
+                    else Text(tr("Pick a picture"), color = sig.scopeFg)
+                    Text(tr("RX PREVIEW"), fontSize = 10.sp, color = sig.scopeFg,
                         modifier = Modifier.align(Alignment.BottomStart).background(sig.scope.copy(alpha = 0.7f)).padding(6.dp))
                 }
                 Text(t.info, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { UiHooks.openFile("image/*") { b, n -> if (b != null) t.post { t.setImage(b, n ?: "picture") } } }) {
-                        Text("Pick picture")
+                        Text(tr("Pick picture"))
                     }
-                    OutlinedButton(onClick = { UiHooks.testCard()?.let { t.setImage(it, "test card", crop = false) } }) { Text("Test card") }
+                    OutlinedButton(onClick = { UiHooks.testCard()?.let { t.setImage(it, "test card", crop = false) } }) { Text(tr("Test card")) }
                     if (img != null && !t.editing) OutlinedButton(onClick = { t.editing = true }) {
-                        Text(if (t.edit.identity) "Crop" else "Crop ✓")
+                        Text(if (t.edit.identity) tr("Crop") else tr("Crop ✓"))
                     }
                 }
                 if (!t.modem.startsWith("sstv-")) {
-                    Dropdown("Size limit", t.sizes.indices.map { it to t.sizes[it].first }, t.sizeIdx.coerceAtLeast(0), { t.sizeIdx = it })
-                    if (!t.analogLike) Dropdown("Mode", listOf("whole" to "whole picture", "hybrid" to "hybrid (preview + 2×2 tiles)",
-                        "tiles" to "2×2 tiles", "strips" to "4 strips (top down)"), t.mode, { t.mode = it })
-                    LabeledSlider(if (t.modem.endsWith("-analog")) "Detail sent" else "WebP quality", t.quality, 5f..100f,
+                    Dropdown(tr("Size limit"), t.sizes.indices.map { it to t.sizes[it].first }, t.sizeIdx.coerceAtLeast(0), { t.sizeIdx = it })
+                    if (!t.analogLike) Dropdown(tr("Mode"), listOf("whole" to tr("whole picture"), "hybrid" to tr("hybrid (preview + 2×2 tiles)"),
+                        "tiles" to tr("2×2 tiles"), "strips" to tr("4 strips (top down)")), t.mode, { t.mode = it })
+                    LabeledSlider(if (t.modem.endsWith("-analog")) tr("Detail sent") else tr("WebP quality"), t.quality, 5f..100f,
                         shown = { "${it.toInt()}" }) { t.quality = it }
-                    SwitchRow("Greyscale", "about a third smaller", t.grey) { t.grey = it }
-                } else Hint("SSTV: the mode fixes size and quality; the picture is cropped to fit.")
+                    SwitchRow(tr("Greyscale"), tr("about a third smaller"), t.grey) { t.grey = it }
+                } else Hint(tr("SSTV: the mode fixes size and quality; the picture is cropped to fit."))
             }
             "file" -> {
-                Text(if (t.file == null) "No file chosen" else t.fileName, fontWeight = FontWeight.SemiBold)
+                Text(if (t.file == null) tr("No file chosen") else t.fileName, fontWeight = FontWeight.SemiBold)
                 if (t.info.isNotEmpty() && t.file != null) Text(t.info, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 Button(onClick = { UiHooks.openFile("*/*") { b, n -> if (b != null) { t.file = b; t.fileName = n ?: "file" } } }) {
-                    Text("Pick file")
+                    Text(tr("Pick file"))
                 }
             }
             "voice" -> {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { t.toggleVoice() }) { Text(if (t.recordingVoice) "■  Stop recording" else "●  Record") }
-                    OutlinedButton(enabled = t.voice != null && !t.recordingVoice, onClick = { t.playVoice() }) { Text("▶  Play") }
+                    OutlinedButton(enabled = t.voice != null && !t.recordingVoice, onClick = { t.playVoice() }) { Text(tr("▶  Play")) }
                 }
                 Text(when {
-                    t.recordingVoice -> "Recording… press Stop recording when done."
+                    t.recordingVoice -> tr("Recording… press Stop recording when done.")
                     t.voiceNote.isNotEmpty() -> t.voiceNote
-                    t.voice == null -> "Record a voice message (Opus, ~0.8 kB per second of speech)."
+                    t.voice == null -> tr("Record a voice message (Opus, ~0.8 kB per second of speech).")
                     else -> String.format(Locale.US, "%.1f s recorded · ", t.voiceSeconds) + t.info
                 }, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
             }
             else -> {
                 OutlinedTextField(t.text, { t.text = it }, Modifier.fillMaxWidth().heightIn(min = 120.dp),
-                    label = { Text("Message") })
+                    label = { Text(tr("Message")) })
                 if (t.info.isNotEmpty() && t.text.isNotBlank()) Text(t.info, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
             }
         }
@@ -162,14 +162,14 @@ private fun TxContent(wide: Boolean = false) {
 private fun TxModems() {
     val t = TxModel
     val s = SettingsStore.current
-    val fams = listOf("digital" to "Phonon", "analog" to "Analog", "sstv" to "SSTV", "fav" to "★")
+    val fams = listOf("digital" to tr("Phonon"), "analog" to tr("Analog"), "sstv" to tr("SSTV"), "fav" to tr("★"))
     val list = t.modems.filter { m ->
         if (t.family == "fav") m.id in s.favourites else m.family == t.family && m.id !in s.hidden
     }
     LaunchedEffect(t.family, t.encodeVersion) { t.computeAirtimes(list) }
-    Section("Modem") {
+    Section(tr("Modem")) {
         Segmented(null, fams, t.family) { t.family = it }
-        if (list.isEmpty()) Hint(if (t.family == "fav") "Star a modem (☆) to keep it here." else "All modes of this family are hidden (Settings).")
+        if (list.isEmpty()) Hint(if (t.family == "fav") tr("Star a modem (☆) to keep it here.") else tr("All modes of this family are hidden (Settings)."))
         // the list scrolls on its own (the author): a FINGER dragging past its end moves on to
         // the page, but the inertia of a fling that started inside the list stops at its end.
         // `page` remembers whether the finger's last move went to the page: then the fling
@@ -211,7 +211,7 @@ private fun TxModems() {
                 }
             }
         }
-        Hint("Time on air for this content with each modem's defaults.")
+        Hint(tr("Time on air for this content with each modem's defaults."))
     }
 }
 
@@ -230,24 +230,24 @@ private fun TxActions() {
     Section(null) {
         if (t.playing) Button(onClick = { t.stop() }, modifier = Modifier.fillMaxWidth().height(56.dp),
             colors = ButtonDefaults.buttonColors(containerColor = LocalSignal.current.bad)) {
-            Text("Stop", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Text(tr("Stop"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         } else Button(onClick = { if (upToDate) t.play() else t.build() },
             enabled = hasSource && !keyMissing && !t.building, modifier = Modifier.fillMaxWidth().height(56.dp)) {
-            Text(if (t.building) "Building…" else if (upToDate) (if (t.beacon) "Transmit (beacon)" else "Transmit") else "Build signal",
+            Text(if (t.building) tr("Building…") else if (upToDate) (if (t.beacon) tr("Transmit (beacon)") else tr("Transmit")) else tr("Build signal"),
                 fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { t.play(more = true) }, enabled = upToDate && !t.playing && !t.analogLike,
-                modifier = Modifier.weight(1f)) { Text("Send more") }
+                modifier = Modifier.weight(1f)) { Text(tr("Send more")) }
             OutlinedButton(onClick = { t.saveWav() }, enabled = upToDate && !t.playing, modifier = Modifier.weight(1f)) {
-                Text("Save WAV")
+                Text(tr("Save WAV"))
             }
         }
         // self-test: listen on this device while it transmits (full duplex)
         OutlinedButton(onClick = { RxModel.listen(); if (upToDate) t.play() }, enabled = upToDate && !t.playing && !RxModel.listening,
-            modifier = Modifier.fillMaxWidth()) { Text("Self-test: listen while sending") }
-        if (keyMissing) Hint("Encryption is on: enter a passphrase (Advanced).")
-        Text(if (upToDate || t.building) t.plan else if (t.builtKey != null) "Settings changed: press Build signal." else "",
+            modifier = Modifier.fillMaxWidth()) { Text(tr("Self-test: listen while sending")) }
+        if (keyMissing) Hint(tr("Encryption is on: enter a passphrase (Advanced)."))
+        Text(if (upToDate || t.building) t.plan else if (t.builtKey != null) tr("Settings changed: press Build signal.") else "",
             fontSize = 12.sp, fontFamily = FontFamily.Monospace)
         val total = if (t.playingAirtime > 0) t.playingAirtime else t.airtime
         if (t.playing && total > 0) {
@@ -264,30 +264,30 @@ private fun TxAdvanced() {
     var open by remember { mutableStateOf(false) }
     Section(null) {
         Row(Modifier.fillMaxWidth().clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
-            Text("Advanced", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+            Text(tr("Advanced"), Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
             Text(if (open) "▲" else "▼")
         }
         if (open) {
-            SwitchRow("Beacon", "repeat until Stop (a picture for whoever tunes in)", t.beacon) { t.beacon = it }
-            Segmented("Speaker", listOf("both" to "Both", "left" to "Left", "right" to "Right"), t.speaker) { t.speaker = it }
-            Hint("16QAM and denser: one speaker (two cancel each other at some frequencies).")
-            LabeledSlider("Level", SettingsStore.current.level, 0.05f..2f, shown = { "${(it * 100).toInt()} %" }) { v ->
+            SwitchRow(tr("Beacon"), tr("repeat until Stop (a picture for whoever tunes in)"), t.beacon) { t.beacon = it }
+            Segmented(tr("Speaker"), listOf("both" to tr("Both"), "left" to tr("Left"), "right" to tr("Right")), t.speaker) { t.speaker = it }
+            Hint(tr("16QAM and denser: one speaker (two cancel each other at some frequencies)."))
+            LabeledSlider(tr("Level"), SettingsStore.current.level, 0.05f..2f, shown = { "${(it * 100).toInt()} %" }) { v ->
                 SettingsStore.update { it.copy(level = v) } }
             if (!t.analogLike) {
-                Dropdown("Error correction", listOf("auto" to "auto (by modem)", "ldpc12" to "LDPC 1/2 (robust)",
-                    "ldpc23" to "LDPC 2/3", "ldpc" to "LDPC 7/8 (fast)", "rs" to "Reed-Solomon (old)"), t.fec, { t.fec = it })
-                LabeledSlider("Repair packets", if (t.repair < 0) 10f else t.repair, 0f..100f, 19,
+                Dropdown(tr("Error correction"), listOf("auto" to tr("auto (by modem)"), "ldpc12" to tr("LDPC 1/2 (robust)"),
+                    "ldpc23" to tr("LDPC 2/3"), "ldpc" to tr("LDPC 7/8 (fast)"), "rs" to tr("Reed-Solomon (old)")), t.fec, { t.fec = it })
+                LabeledSlider(tr("Repair packets"), if (t.repair < 0) 10f else t.repair, 0f..100f, 19,
                     shown = { if (t.repair < 0) "auto" else "${it.toInt()} %" }) { t.repair = it }
-                if (t.repair >= 0) OutlinedButton(onClick = { t.repair = -1f }) { Text("Repair: back to auto") }
-                Dropdown("Interleaving depth", listOf(0 to "auto (by modem)", 1 to "1", 4 to "4", 8 to "8", 16 to "16",
-                    24 to "24", 48 to "48"), t.depth, { t.depth = it })
-                Dropdown("Band", listOf("own" to "the modem's own band", "1000-2000" to "1000-2000 Hz (narrow radio filter)",
-                    "300-2700" to "300-2700 Hz (SSB / voice channel)"), t.band, { t.band = it })
-                SwitchRow("Encrypt", "with a passphrase: NOT allowed on amateur bands", t.encrypt) { t.encrypt = it }
+                if (t.repair >= 0) OutlinedButton(onClick = { t.repair = -1f }) { Text(tr("Repair: back to auto")) }
+                Dropdown(tr("Interleaving depth"), listOf(0 to tr("auto (by modem)"), 1 to tr("1"), 4 to tr("4"), 8 to tr("8"), 16 to tr("16"),
+                    24 to tr("24"), 48 to tr("48")), t.depth, { t.depth = it })
+                Dropdown(tr("Band"), listOf("own" to tr("the modem's own band"), "1000-2000" to tr("1000-2000 Hz (narrow radio filter)"),
+                    "300-2700" to tr("300-2700 Hz (SSB / voice channel)")), t.band, { t.band = it })
+                SwitchRow(tr("Encrypt"), tr("with a passphrase: NOT allowed on amateur bands"), t.encrypt) { t.encrypt = it }
                 if (t.encrypt) OutlinedTextField(t.passphrase, { t.passphrase = it }, Modifier.fillMaxWidth(),
-                    label = { Text("Passphrase") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    label = { Text(tr("Passphrase")) }, singleLine = true, visualTransformation = PasswordVisualTransformation())
                 val k = remember { t.keyInfo() }
-                SwitchRow("Sign", if (k.isEmpty()) "make a signing key first (Keys)" else "with my callsign: legal on amateur bands",
+                SwitchRow(tr("Sign"), if (k.isEmpty()) "make a signing key first (Keys)" else "with my callsign: legal on amateur bands",
                     t.sign && k.isNotEmpty()) { if (k.isNotEmpty()) t.sign = it }
             }
         }
@@ -309,7 +309,7 @@ private fun TxPacketMap() {
         val c = when { b.end <= pos -> 1; b.start <= pos -> 2; else -> break }
         b.packets.forEach { state[it] = c }
     }
-    Section("Packets") {
+    Section(tr("Packets")) {
         t.mapRows.forEach { r ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(r.label, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(56.dp))
@@ -321,6 +321,6 @@ private fun TxPacketMap() {
                 Text("${r.k}/${r.n}", fontSize = 11.sp, fontFamily = FontFamily.Monospace)
             }
         }
-        Hint("Grey: not sent yet · green: sent · amber: on air. K of N are needed per part.")
+        Hint(tr("Grey: not sent yet · green: sent · amber: on air. K of N are needed per part."))
     }
 }

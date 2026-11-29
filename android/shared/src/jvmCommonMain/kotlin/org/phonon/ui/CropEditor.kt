@@ -58,7 +58,7 @@ fun CropEditor(bytes: ByteArray, onDone: () -> Unit) {
     Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).clip(RoundedCornerShape(10.dp)).background(sig.scope),
         contentAlignment = Alignment.Center) {
         val img = view
-        if (img == null) Text("…", color = sig.scopeFg)
+        if (img == null) Text(tr("…"), color = sig.scopeFg)
         else {
             Image(img, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             // which part of the frame the finger holds: 0 none, 1 the middle (move), 2..5 a corner
@@ -104,18 +104,18 @@ fun CropEditor(bytes: ByteArray, onDone: () -> Unit) {
             }
         }
     }
-    Segmented(null, listOf("free" to "Free", "1:1" to "1:1", "4:3" to "4:3", "16:9" to "16:9", "orig" to "Orig."), ratio) { v ->
+    Segmented(null, listOf("free" to tr("Free"), "1:1" to tr("1:1"), "4:3" to tr("4:3"), "16:9" to tr("16:9"), "orig" to tr("Orig.")), ratio) { v ->
         ratio = v
         val img = view ?: return@Segmented
         ratioOf(v, img)?.let { k -> t.edit = largest(t.edit, k, img.width.toFloat() / img.height) }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedButton(onClick = { t.edit = t.edit.turned() }) { Text("⟳ 90°", fontSize = 13.sp) }
-        OutlinedButton(onClick = { t.edit = t.edit.mirroredH() }) { Text("⇋", fontSize = 16.sp) }
-        OutlinedButton(onClick = { t.edit = t.edit.mirroredV() }) { Text("⇵", fontSize = 16.sp) }
-        OutlinedButton(onClick = { t.edit = PicEdit(); ratio = "free" }) { Text("Reset", fontSize = 13.sp) }
+        OutlinedButton(onClick = { t.edit = t.edit.turned() }) { Text(tr("⟳ 90°"), fontSize = 13.sp) }
+        OutlinedButton(onClick = { t.edit = t.edit.mirroredH() }) { Text(tr("⇋"), fontSize = 16.sp) }
+        OutlinedButton(onClick = { t.edit = t.edit.mirroredV() }) { Text(tr("⇵"), fontSize = 16.sp) }
+        OutlinedButton(onClick = { t.edit = PicEdit(); ratio = "free" }) { Text(tr("Reset"), fontSize = 13.sp) }
     }
-    Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Done") }
+    Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text(tr("Done")) }
 }
 
 /** Where the picture lies in a w x h box (ContentScale.Fit): x, y, width, height. */

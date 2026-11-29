@@ -60,29 +60,27 @@ fun KeysScreen(wide: Boolean) {
 private fun MyKey(info: JsonObject, changed: () -> Unit) {
     val clip = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
-    Section("My key") {
+    Section(tr("My key")) {
         val call = info["callsign"]?.jsonPrimitive?.content
         if (call != null) {
             Text(call, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-            Text("fingerprint " + (info["fingerprint"]?.jsonPrimitive?.content ?: ""), fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+            Text(tr("fingerprint ") + (info["fingerprint"]?.jsonPrimitive?.content ?: ""), fontFamily = FontFamily.Monospace, fontSize = 13.sp)
             val line = info["line"]?.jsonPrimitive?.content ?: ""
             SelectionContainer { Text(line, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            Button(onClick = { clip.setText(AnnotatedString(line)); copied = true }) { Text(if (copied) "Copied ✓" else "Copy my key") }
-            Hint("Give this line to the people who should recognise your transmissions: they add it under Trusted keys. " +
-                "It is the public half; the secret half stays on this device. Sign a transmission on Transmit → Sign.")
+            Button(onClick = { clip.setText(AnnotatedString(line)); copied = true }) { Text(if (copied) tr("Copied ✓") else tr("Copy my key")) }
+            Hint(tr("Give this line to the people who should recognise your transmissions: they add it under Trusted keys. It is the public half; the secret half stays on this device. Sign a transmission on Transmit → Sign."))
         } else {
             var newCall by remember { mutableStateOf("") }
             var error by remember { mutableStateOf("") }
-            Text("No key yet.", fontWeight = FontWeight.SemiBold)
+            Text(tr("No key yet."), fontWeight = FontWeight.SemiBold)
             OutlinedTextField(newCall, { newCall = it.uppercase().take(16); error = "" }, Modifier.fillMaxWidth(),
-                label = { Text("Callsign") }, singleLine = true)
+                label = { Text(tr("Callsign")) }, singleLine = true)
             Button(enabled = newCall.isNotBlank(), onClick = {
                 runCatching { Core.str("make_key", newCall.trim()) }
                     .onSuccess { changed() }.onFailure { error = it.message ?: "cannot make the key" }
-            }) { Text("Make key") }
+            }) { Text(tr("Make key")) }
             if (error.isNotEmpty()) Text(error, color = LocalSignal.current.bad)
-            Hint("A signing key proves who sent a transmission (callsign + Ed25519). Legal on amateur bands: " +
-                "it does not hide the content. Made once; kept only on this device.")
+            Hint(tr("A signing key proves who sent a transmission (callsign + Ed25519). Legal on amateur bands: it does not hide the content. Made once; kept only on this device."))
         }
     }
 }
@@ -92,9 +90,10 @@ private fun Trusted(keys: List<TrustedKey>, changed: () -> Unit) {
     val sig = LocalSignal.current
     var line by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
+    var noteBad by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<String?>(null) }    // the line asked about
-    Section("Trusted keys") {
-        if (keys.isEmpty()) Hint("None yet. A signed transmission from someone you trust shows their callsign in green.")
+    Section(tr("Trusted keys")) {
+        if (keys.isEmpty()) Hint(tr("None yet. A signed transmission from someone you trust shows their callsign in green."))
         keys.forEach { k ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -104,30 +103,29 @@ private fun Trusted(keys: List<TrustedKey>, changed: () -> Unit) {
                 }
                 if (removing == k.line) {
                     // a second tap: removing is not undone by itself
-                    TextButton(onClick = { removing = null }) { Text("Keep") }
+                    TextButton(onClick = { removing = null }) { Text(tr("Keep")) }
                     TextButton(onClick = {
                         runCatching { Core.str("untrust_key", k.line) }
-                            .onSuccess { note = "${k.callsign} removed"; changed() }
-                            .onFailure { note = it.message ?: "cannot remove" }
+                            .onSuccess { note = trf("%s removed", k.callsign); noteBad = false; changed() }
+                            .onFailure { note = it.message ?: tr("cannot remove"); noteBad = true }
                         removing = null
-                    }) { Text("Remove", color = sig.bad) }
-                } else TextButton(onClick = { removing = k.line }) { Text("Remove") }
+                    }) { Text(tr("Remove"), color = sig.bad) }
+                } else TextButton(onClick = { removing = k.line }) { Text(tr("Remove")) }
             }
         }
     }
-    Section("Add a key") {
+    Section(tr("Add a key")) {
         OutlinedTextField(line, { line = it; note = "" }, Modifier.fillMaxWidth(),
-            label = { Text("CALLSIGN KEY (the line they gave you)") }, singleLine = true,
+            label = { Text(tr("CALLSIGN KEY (the line they gave you)")) }, singleLine = true,
             textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(enabled = line.isNotBlank(), onClick = {
                 runCatching { Core.str("trust_key", line.trim()) }
-                    .onSuccess { call -> note = "$call trusted"; line = ""; changed() }
-                    .onFailure { note = "Not added: ${it.message}" }
-            }) { Text("Trust") }
+                    .onSuccess { call -> note = trf("%s trusted", call); noteBad = false; line = ""; changed() }
+                    .onFailure { note = trf("Not added: %s", it.message); noteBad = true }
+            }) { Text(tr("Trust")) }
         }
-        if (note.isNotEmpty()) Text(note, color = if (note.startsWith("Not")) sig.bad else sig.ok)
-        Hint("Only add a key you got from its owner directly (in person, a call you recognise): " +
-            "anyone can make a key with any callsign. A received signed message also offers \"Trust this key\".")
+        if (note.isNotEmpty()) Text(note, color = if (noteBad) sig.bad else sig.ok)
+        Hint(tr("Only add a key you got from its owner directly (in person, a call you recognise): anyone can make a key with any callsign. A received signed message also offers \"Trust this key\"."))
     }
 }

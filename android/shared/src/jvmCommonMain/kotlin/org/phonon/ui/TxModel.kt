@@ -180,7 +180,7 @@ object TxModel {
                     }
                 }
             } catch (e: Exception) {
-                post { info = "Cannot encode: ${e.message}"; encodedKey = null }   // the next change tries again
+                post { info = trf("Cannot encode: %s", e.message); encodedKey = null }   // the next change tries again
             }
         }
     }
@@ -200,7 +200,7 @@ object TxModel {
     fun build() {
         val snapshot = key()
         building = true
-        plan = "Building…"
+        plan = tr("Building…")
         thread(name = "build") {
             try {
                 val o = Json.parseToJsonElement(Core.str("build", sendModem(), fec, 32, depth, repair.toDouble(), false,
@@ -220,7 +220,7 @@ object TxModel {
                     building = false
                 }
             } catch (e: Exception) {
-                post { plan = "Error: ${e.message}"; builtKey = null; building = false }
+                post { plan = trf("Error: %s", e.message); builtKey = null; building = false }
             }
         }
     }
@@ -243,7 +243,7 @@ object TxModel {
             onProgress = { post { playNote = it } },
             onReady = { p -> post { if (p.onDisk) playNote = String.format(Locale.US, "built on disk first (%.1fx real time)", p.rate) } },
             onEnd = { post { playing = false } },
-            onError = { post { playNote = "Error: $it" } })
+            onError = { post { playNote = trf("Error: %s", it) } })
         thread(name = "tx-position", isDaemon = true) {
             while (playing) {
                 val f = player.framesPlayed
@@ -281,14 +281,14 @@ object TxModel {
                 voice = bytes
                 voiceName = SimpleDateFormat("'voice_'yyyyMMdd_HHmmss'.opus'", Locale.US).format(Date())
                 voiceNote = ""
-            } else voiceNote = "Nothing recorded"
+            } else voiceNote = tr("Nothing recorded")
             return
         }
         UiHooks.requestMic { ok ->
             post {
-                if (!ok) { voiceNote = "No microphone permission"; return@post }
+                if (!ok) { voiceNote = tr("No microphone permission"); return@post }
                 recordingVoice = runCatching { UiHooks.voiceStart() }.getOrDefault(false)
-                if (!recordingVoice) voiceNote = "Voice messages are recorded on the phone (Android 10 or newer) for now."
+                if (!recordingVoice) voiceNote = tr("Voice messages are recorded on the phone (Android 10 or newer) for now.")
             }
         }
     }

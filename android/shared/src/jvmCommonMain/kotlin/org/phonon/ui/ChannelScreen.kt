@@ -59,32 +59,30 @@ fun ChannelScreen(wide: Boolean) {
 @Composable
 private fun ChannelMeasure() {
     val c = ChannelModel
-    Section("Measure the sound path") {
-        Hint("The probe is 12.8 s of tones and a sweep. Put the two devices as you will use them " +
-            "(radio, room, cable), then: on the receiving one Record probe, on the sending one Play probe.")
+    Section(tr("Measure the sound path")) {
+        Hint(tr("The probe is 12.8 s of tones and a sweep. Put the two devices as you will use them (radio, room, cable), then: on the receiving one Record probe, on the sending one Play probe."))
         val busy = c.state != "idle"
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(enabled = !busy, onClick = { c.record() }) { Text("Record probe") }
-            OutlinedButton(enabled = !busy, onClick = { c.play() }) { Text("Play probe") }
+            Button(enabled = !busy, onClick = { c.record() }) { Text(tr("Record probe")) }
+            OutlinedButton(enabled = !busy, onClick = { c.play() }) { Text(tr("Play probe")) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(enabled = !busy, onClick = { c.record(self = true) }) { Text("Self-test (this device)") }
-            OutlinedButton(enabled = !busy, onClick = { c.openRecording() }) { Text("Open recording") }
+            OutlinedButton(enabled = !busy, onClick = { c.record(self = true) }) { Text(tr("Self-test (this device)")) }
+            OutlinedButton(enabled = !busy, onClick = { c.openRecording() }) { Text(tr("Open recording")) }
         }
         when (c.state) {
             "recording", "self" -> {
                 Text(String.format(Locale.US, "Recording %.0f s · input %s", c.seconds,
                     c.level?.let { String.format(Locale.US, "%.0f dBFS", it) } ?: "–"), fontWeight = FontWeight.SemiBold)
                 if (c.state == "recording") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(enabled = c.seconds > ChannelModel.PROBE_S, onClick = { c.analyse() }) { Text("Analyse now") }
-                    OutlinedButton(onClick = { c.cancel() }) { Text("Cancel") }
+                    Button(enabled = c.seconds > ChannelModel.PROBE_S, onClick = { c.analyse() }) { Text(tr("Analyse now")) }
+                    OutlinedButton(onClick = { c.cancel() }) { Text(tr("Cancel")) }
                 }
             }
-            "playing" -> OutlinedButton(onClick = { c.cancel() }) { Text("Stop") }
+            "playing" -> OutlinedButton(onClick = { c.cancel() }) { Text(tr("Stop")) }
         }
         if (c.note.isNotEmpty()) Text(c.note, fontSize = 13.sp)
-        Hint("Self-test: this device's own speaker to its own microphone (a rough look). The speaker " +
-            "and level are Transmit's (Speaker) and Settings' (Audio).")
+        Hint(tr("Self-test: this device's own speaker to its own microphone (a rough look). The speaker and level are Transmit's (Speaker) and Settings' (Audio)."))
     }
 }
 
@@ -102,20 +100,20 @@ private fun ChannelVerdict() {
     androidx.compose.runtime.LaunchedEffect(r) { ChannelModel.computeRates(modems.map { it.first }) }
     fun speed(id: String) = ChannelModel.rates[id]?.let { -it } ?: (1e9 + order.indexOf(id).let { i -> if (i < 0) 999 else i })
     val safe = modems.filter { it.second >= 3.0 }.sortedBy { speed(it.first) }
-    Section("Verdict") {
+    Section(tr("Verdict")) {
         val best = safe.firstOrNull()
         if (best != null) {
-            Text("This path carries ${best.first}", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = sig.ok)
+            Text(trf("This path carries %s", best.first), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = sig.ok)
             Text(String.format(Locale.US, "margin %+.1f dB · %d modem(s) with a safe margin (≥ 3 dB)", best.second, safe.size), fontSize = 13.sp)
-            Button(onClick = { TxModel.modem = best.first; TxModel.family = "digital" }) { Text("Use ${best.first} on Transmit") }
+            Button(onClick = { TxModel.modem = best.first; TxModel.family = "digital" }) { Text(trf("Use %s on Transmit", best.first)) }
         } else {
-            Text("No modem has a safe margin on this path", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = sig.bad)
-            Hint("Move the devices closer, turn the volume up (below clipping), use a cable or another band.")
+            Text(tr("No modem has a safe margin on this path"), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = sig.bad)
+            Hint(tr("Move the devices closer, turn the volume up (below clipping), use a cable or another band."))
         }
         // every modem: ok (≥ 3 dB), marginal (0..3), no
         modems.sortedBy { speed(it.first) }.forEach { (id, margin, eff) ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val (col, word) = when { margin >= 3 -> sig.ok to "ok"; margin >= 0 -> sig.warn to "marginal"; else -> sig.bad to "no" }
+                val (col, word) = when { margin >= 3 -> sig.ok to tr("ok"); margin >= 0 -> sig.warn to tr("marginal"); else -> sig.bad to tr("no") }
                 Box(Modifier.size(9.dp).clip(CircleShape).background(col))
                 Text(id, fontSize = 13.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
                 Text(ChannelModel.rates[id]?.let { String.format(Locale.US, "%.1f kbit/s  ", it / 1000) } ?: "", fontSize = 12.sp,
@@ -124,9 +122,7 @@ private fun ChannelVerdict() {
                     fontFamily = FontFamily.Monospace, color = col)
             }
         }
-        Hint("Fastest first: the net data rate with the modem's defaults. " +
-            "The SNR its band measured (noise and echo together) against what the modem needs (the receive SNR bar's marks). " +
-            "A rough guide: a live test decides.")
+        Hint(tr("Fastest first: the net data rate with the modem's defaults. The SNR its band measured (noise and echo together) against what the modem needs (the receive SNR bar's marks). A rough guide: a live test decides."))
     }
 }
 
@@ -136,7 +132,7 @@ private fun ChannelVerdict() {
 private fun ChannelPath() {
     val r = ChannelModel.report ?: return
     val sig = LocalSignal.current
-    Section("The path") {
+    Section(tr("The path")) {
         ResponsePlot(r)
         r["bands"]!!.jsonArray.map { it.jsonObject }.forEach { b ->
             Text(String.format(Locale.US, "%-6s %5.0f-%5.0f Hz  SNR %4.0f  echo %4.0f  → %4.0f dB",
@@ -147,9 +143,8 @@ private fun ChannelPath() {
         Text(String.format(Locale.US, "clock %+.0f ppm · tuning %+.1f Hz · input peak %.0f dBFS · noise %.0f dBFS (3 kHz)",
             r["clock_ppm"]!!.jsonPrimitive.double, r["freq_offset_hz"]!!.jsonPrimitive.double,
             r["peak_dbfs"]!!.jsonPrimitive.double, r["noise_dbfs_3k"]!!.jsonPrimitive.double), fontSize = 12.sp)
-        r["warnings"]!!.jsonArray.forEach { Text("⚠ " + it.jsonPrimitive.content, fontSize = 12.sp, color = sig.warn) }
-        Hint("SNR: the band's signal over the noise floor; echo: the useful sound over the echo that comes too late " +
-            "for the modem's guard time; → both together.")
+        r["warnings"]!!.jsonArray.forEach { Text(tr("⚠ ") + it.jsonPrimitive.content, fontSize = 12.sp, color = sig.warn) }
+        Hint(tr("SNR: the band's signal over the noise floor; echo: the useful sound over the echo that comes too late for the modem's guard time; → both together."))
     }
 }
 
@@ -175,7 +170,7 @@ private fun ResponsePlot(r: JsonObject) {
             drawPath(p, sig.phosphor, style = Stroke(2f))
         }
         // each label under its frequency on the log axis (the last one ends at the edge)
-        val marks = listOf(100.0 to "100 Hz", 300.0 to "300", 1000.0 to "1k", 3000.0 to "3k", 10000.0 to "10k", 22000.0 to "22k")
+        val marks = listOf(100.0 to tr("100 Hz"), 300.0 to tr("300"), 1000.0 to tr("1k"), 3000.0 to tr("3k"), 10000.0 to tr("10k"), 22000.0 to tr("22k"))
         androidx.compose.ui.layout.Layout({
             marks.forEach { Text(it.second, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }, Modifier.fillMaxWidth()) { ms, c ->
@@ -188,6 +183,6 @@ private fun ResponsePlot(r: JsonObject) {
                 }
             }
         }
-        Hint("Response, 0 to -50 dB below its best (grid every 10 dB).")
+        Hint(tr("Response, 0 to -50 dB below its best (grid every 10 dB)."))
     }
 }

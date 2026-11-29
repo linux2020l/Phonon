@@ -37,6 +37,7 @@ fun PhononMain(about: String) {
     remember { runCatching { org.phonon.app.Core.str("set_home", org.phonon.app.keysDir().path) } }
     LaunchedEffect(Unit) { SettingsStore.load(); RxModel.loadSaved() }
     val s = SettingsStore.current
+    Lang.code = s.language                     // every tr() follows (Compose state)
     val theme = when (s.theme) { "Dark" -> ThemeMode.Dark; "Light" -> ThemeMode.Light; else -> ThemeMode.System }
     PhononApp(about, theme, onDark = { UiHooks.darkWindow(it) }) { screen, wide ->
         when (screen) {
@@ -72,64 +73,64 @@ fun SettingsScreen(wide: Boolean, about: String) {
     val inputs = remember { AudioDevices.inputs().map { it.label } }
     val sources = remember { AudioDevices.sources() }
     Panes(wide, {
-        Section("Receiving") {
-            SwitchRow("Save everything received", "pictures, files and messages as they complete",
+        Section(tr("Receiving")) {
+            SwitchRow(tr("Save everything received"), tr("pictures, files and messages as they complete"),
                 s.autoSave) { v -> set { it.copy(autoSave = v) } }
-            SwitchRow("Stop when the transmission ends", "after its end marker, once complete; an incomplete one keeps listening for Send more",
+            SwitchRow(tr("Stop when the transmission ends"), tr("after its end marker, once complete; an incomplete one keeps listening for Send more"),
                 s.autoStop) { v -> set { it.copy(autoStop = v) } }
-            SwitchRow("Classic SSTV too", "Martin, Scottie, PD, Robot, MMSSTV... next to Phonon (off: weak devices, false starts)",
+            SwitchRow(tr("Classic SSTV too"), tr("Martin, Scottie, PD, Robot, MMSSTV... next to Phonon (off: weak devices, false starts)"),
                 s.detectSstv) { v -> set { it.copy(detectSstv = v) } }
-            SwitchRow("Save the audio heard", "for analysis on the PC; large (about 5 MB a minute)", s.saveAudio) { v -> set { it.copy(saveAudio = v) } }
-            Segmented("Packet map", listOf(false to "Strip", true to "Squares"), s.packetGrid) { v -> set { it.copy(packetGrid = v) } }
+            SwitchRow(tr("Save the audio heard"), tr("for analysis on the PC; large (about 5 MB a minute)"), s.saveAudio) { v -> set { it.copy(saveAudio = v) } }
+            Segmented(tr("Packet map"), listOf(false to tr("Strip"), true to tr("Squares")), s.packetGrid) { v -> set { it.copy(packetGrid = v) } }
             // the PC: where things go (two folders; Default = the app's own)
             UiHooks.pickFolder?.let { pick ->
-                FolderRow("Received pictures and files", RxModel.receivedDir.path, s.receivedFolder.isNotBlank(), { set { it.copy(receivedFolder = "") } }) {
+                FolderRow(tr("Received pictures and files"), RxModel.receivedDir.path, s.receivedFolder.isNotBlank(), { set { it.copy(receivedFolder = "") } }) {
                     pick(RxModel.receivedDir.path) { p -> if (p != null) set { it.copy(receivedFolder = p) } }
                 }
-                FolderRow("WAV files (recordings, Save WAV)", RxModel.recordDir.path, s.wavFolder.isNotBlank(), { set { it.copy(wavFolder = "") } }) {
+                FolderRow(tr("WAV files (recordings, Save WAV)"), RxModel.recordDir.path, s.wavFolder.isNotBlank(), { set { it.copy(wavFolder = "") } }) {
                     pick(RxModel.recordDir.path) { p -> if (p != null) set { it.copy(wavFolder = p) } }
                 }
             }
         }
-        Section("Waterfall") {
-            SwitchRow("Waterfall", "the spectrum over time; off saves a little battery (not recommended: it shows what the radio hears)",
+        Section(tr("Waterfall")) {
+            SwitchRow(tr("Waterfall"), tr("the spectrum over time; off saves a little battery (not recommended: it shows what the radio hears)"),
                 s.waterfall) { v -> set { it.copy(waterfall = v) } }
             if (s.waterfall) {
-                LabeledSlider("Speed", s.waterfallRowsPerS.toFloat(), 5f..50f, 8, { "${it.toInt()} rows/s" }) { v ->
+                LabeledSlider(tr("Speed"), s.waterfallRowsPerS.toFloat(), 5f..50f, 8, { "${it.toInt()} rows/s" }) { v ->
                     set { it.copy(waterfallRowsPerS = v.toInt()) } }
-                Dropdown("Frequency resolution", listOf(1024 to "1024 (47 Hz)", 2048 to "2048 (23 Hz)",
-                    4096 to "4096 (12 Hz)", 8192 to "8192 (6 Hz)"), s.fftSize, { v -> set { it.copy(fftSize = v) } })
-                LabeledSlider("Contrast", s.waterfallRange.toFloat(), 20f..80f, 11, { "${(it + 0.5f).toInt()} dB range" }) { v ->
+                Dropdown(tr("Frequency resolution"), listOf(1024 to tr("1024 (47 Hz)"), 2048 to tr("2048 (23 Hz)"),
+                    4096 to tr("4096 (12 Hz)"), 8192 to tr("8192 (6 Hz)")), s.fftSize, { v -> set { it.copy(fftSize = v) } })
+                LabeledSlider(tr("Contrast"), s.waterfallRange.toFloat(), 20f..80f, 11, { "${(it + 0.5f).toInt()} dB range" }) { v ->
                     set { it.copy(waterfallRange = (v + 0.5f).toInt()) } }
-                LabeledSlider("Brightness", s.waterfallBrightness.toFloat(), -10f..20f, 5, { "%+d dB".format((it + if (it < 0) -0.5f else 0.5f).toInt()) }) { v ->
+                LabeledSlider(tr("Brightness"), s.waterfallBrightness.toFloat(), -10f..20f, 5, { "%+d dB".format((it + if (it < 0) -0.5f else 0.5f).toInt()) }) { v ->
                     set { it.copy(waterfallBrightness = (v + if (v < 0) -0.5f else 0.5f).toInt()) } }
-                Segmented("Colours", listOf("phosphor" to "Phosphor", "classic" to "Classic", "grey" to "Grey"),
+                Segmented(tr("Colours"), listOf("phosphor" to tr("Phosphor"), "classic" to tr("Classic"), "grey" to tr("Grey")),
                     s.colours) { v -> set { it.copy(colours = v) } }
-                SwitchRow("Spectrum line above", "the level per frequency now, as on a WebSDR", s.spectrumPlot) { v ->
+                SwitchRow(tr("Spectrum line above"), tr("the level per frequency now, as on a WebSDR"), s.spectrumPlot) { v ->
                     set { it.copy(spectrumPlot = v) } }
             }
         }
     }, {
-        Section("Audio") {
-            Dropdown("Input", inputs.map { it to it }, s.inputDevice, { v -> set { it.copy(inputDevice = v) } })
-            if (sources.size > 1) Dropdown("Microphone mode", sources,
+        Section(tr("Audio")) {
+            Dropdown(tr("Input"), inputs.map { it to it }, s.inputDevice, { v -> set { it.copy(inputDevice = v) } })
+            if (sources.size > 1) Dropdown(tr("Microphone mode"), sources,
                 if (sources.any { it.first == s.micSource }) s.micSource else sources.first().first,
                 { v -> set { it.copy(micSource = v) } })
         }
-        Section("Look and language") {
-            Segmented("Theme", listOf("System" to "System", "Dark" to "Dark", "Light" to "Light"), s.theme) { v ->
+        Section(tr("Look and language")) {
+            Segmented(tr("Theme"), listOf("System" to tr("System"), "Dark" to tr("Dark"), "Light" to tr("Light")), s.theme) { v ->
                 set { it.copy(theme = v) } }
-            Segmented("Language", listOf("en" to "English", "uk" to "Українська"), s.language) { v ->
+            Segmented(tr("Language"), listOf("en" to tr("English"), "uk" to tr("Українська")), s.language) { v ->
                 set { it.copy(language = v) } }
-            if (wide) Segmented("Received picture (wide window)", listOf("left" to "Left", "right" to "Right"),
+            if (wide) Segmented(tr("Received picture (wide window)"), listOf("left" to tr("Left"), "right" to tr("Right")),
                 if (s.pictureRight) "right" else "left") { v -> set { it.copy(pictureRight = v == "right") } }
-            Hint("The Ukrainian texts arrive with the finished screens; more languages later (one file each).")
+            Hint(tr("Changes at once. More languages later: one file of texts each."))
         }
         PicturesSection()
         ModesSection()
-        Section("About") {
+        Section(tr("About")) {
             Text(about)
-            Hint("Pictures, files, text and voice as sound, without internet. Free software: GPL-3.0-or-later. Author: Reyni.")
+            Hint(tr("Pictures, files, text and voice as sound, without internet. Free software: GPL-3.0-or-later. Author: Reyni."))
         }
     })
 }
@@ -143,15 +144,15 @@ fun SettingsScreen(wide: Boolean, about: String) {
 private fun ModesSection() {
     val s = SettingsStore.current
     var open by remember { mutableStateOf<String?>(null) }
-    val families = listOf("digital" to "Phonon digital", "analog" to "Phonon analog", "sstv" to "Classic SSTV")
-    Section("Modes in the transmit list") {
+    val families = listOf("digital" to tr("Phonon digital"), "analog" to tr("Phonon analog"), "sstv" to tr("Classic SSTV"))
+    Section(tr("Modes in the transmit list")) {
         families.forEach { (fam, title) ->
             val ids = TxModel.modems.filter { it.family == fam }
             val shown = ids.count { it.id !in s.hidden }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).clickable { open = if (open == fam) null else fam }) {
                     Text(title, style = MaterialTheme.typography.bodyLarge)
-                    Hint("$shown of ${ids.size} shown · tap to choose")
+                    Hint(trf("%d of %d shown · tap to choose", shown, ids.size))
                 }
                 Switch(checked = shown > 0, onCheckedChange = { on ->
                     SettingsStore.update { st -> st.copy(hidden = if (on) st.hidden - ids.map { it.id }.toSet()
@@ -169,8 +170,8 @@ private fun ModesSection() {
                 }
             }
         }
-        Hint("Hidden modes leave the transmit list only: everything is still received.")
-        LabeledSlider("List height", s.modemRows.toFloat(), 3f..10f, 6, { "${(it + 0.5f).toInt()} modems" }) { v ->
+        Hint(tr("Hidden modes leave the transmit list only: everything is still received."))
+        LabeledSlider(tr("List height"), s.modemRows.toFloat(), 3f..10f, 6, { "${(it + 0.5f).toInt()} modems" }) { v ->
             SettingsStore.update { it.copy(modemRows = (v + 0.5f).toInt()) }
         }
     }
@@ -184,10 +185,10 @@ private fun ModesSection() {
 private fun PicturesSection() {
     val s = SettingsStore.current
     fun set(f: (Settings) -> Settings) = SettingsStore.update(f)
-    Section("Pictures") {
-        SwitchRow("Crop after picking", "frame, ratio, turn, mirror; Crop on Transmit any time", s.cropStep) { v ->
+    Section(tr("Pictures")) {
+        SwitchRow(tr("Crop after picking"), tr("frame, ratio, turn, mirror; Crop on Transmit any time"), s.cropStep) { v ->
             set { it.copy(cropStep = v) } }
-        SwitchRow("Callsign on the picture", "what people see, as on SSTV pictures (the signature proves the sender)",
+        SwitchRow(tr("Callsign on the picture"), tr("what people see, as on SSTV pictures (the signature proves the sender)"),
             s.callsignOnPicture) { v ->
             // the key's callsign as a start when none is set
             val fromKey = if (v && s.callsign.isBlank()) runCatching {
@@ -196,10 +197,10 @@ private fun PicturesSection() {
         }
         if (s.callsignOnPicture) {
             androidx.compose.material3.OutlinedTextField(s.callsign, { v -> set { it.copy(callsign = v.uppercase().take(16)) } },
-                Modifier.fillMaxWidth(), label = { Text("Callsign") }, singleLine = true)
-            Segmented("Corner", listOf("top-left" to "↖", "top-right" to "↗", "bottom-left" to "↙", "bottom-right" to "↘"),
+                Modifier.fillMaxWidth(), label = { Text(tr("Callsign")) }, singleLine = true)
+            Segmented(tr("Corner"), listOf("top-left" to tr("↖"), "top-right" to tr("↗"), "bottom-left" to tr("↙"), "bottom-right" to tr("↘")),
                 s.callsignCorner) { v -> set { it.copy(callsignCorner = v) } }
-            LabeledSlider("Size", s.callsignSize.toFloat(), 4f..20f, 15, { "${(it + 0.5f).toInt()} %" }) { v ->
+            LabeledSlider(tr("Size"), s.callsignSize.toFloat(), 4f..20f, 15, { "${(it + 0.5f).toInt()} %" }) { v ->
                 set { it.copy(callsignSize = (v + 0.5f).toInt()) } }
         }
     }
@@ -213,8 +214,8 @@ private fun FolderRow(title: String, path: String, custom: Boolean, onDefault: (
         Text(path, fontSize = 12.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            androidx.compose.material3.OutlinedButton(onClick = onChange) { Text("Change…") }
-            if (custom) androidx.compose.material3.TextButton(onClick = onDefault) { Text("Default") }
+            androidx.compose.material3.OutlinedButton(onClick = onChange) { Text(tr("Change…")) }
+            if (custom) androidx.compose.material3.TextButton(onClick = onDefault) { Text(tr("Default")) }
         }
     }
 }

@@ -62,14 +62,14 @@ object ChannelModel {
         if (state == "playing") return
         val s = SettingsStore.current
         val bytes = runCatching { Core.bytes("probe_pcm16", TxModel.speaker, s.level.toDouble()) }.getOrElse {
-            note = "Cannot make the probe: ${it.message}"; return
+            note = trf("Cannot make the probe: %s", it.message); return
         }
         if (state == "idle") state = "playing"
-        note = "Playing the probe (12.8 s)…"
+        note = tr("Playing the probe (12.8 s)…")
         val dev = AudioDevices.outputs().firstOrNull { it.label == s.outputDevice }
         player.play(pcmFeed(bytes), dev) {
             post {
-                if (state == "playing") { state = "idle"; note = "Probe played. The other device analyses its recording." }
+                if (state == "playing") { state = "idle"; note = tr("Probe played. The other device analyses its recording.") }
                 onEnd()
             }
         }
@@ -80,7 +80,7 @@ object ChannelModel {
         if (state != "idle") return
         UiHooks.requestMic { ok ->
             post {
-                if (!ok) { note = "No permission to record: allow the microphone in the system settings."; return@post }
+                if (!ok) { note = tr("No permission to record: allow the microphone in the system settings."); return@post }
                 startRecording(self)
             }
         }
@@ -116,7 +116,7 @@ object ChannelModel {
         player.stop()
         val bytes = synchronized(pcm) { pcm.toByteArray() }
         state = "analysing"
-        note = "Analysing…"
+        note = tr("Analysing…")
         thread(name = "probe-analyse") {
             val r = runCatching { Json.parseToJsonElement(Core.strWith("probe_analyze", arrayOf(bytes))).jsonObject }
             post { finish(r) }
@@ -127,7 +127,7 @@ object ChannelModel {
     fun openRecording() {
         UiHooks.openFile("audio/*") { bytes, _ ->
             if (bytes == null) return@openFile
-            post { state = "analysing"; note = "Analysing the recording…"; report = null }
+            post { state = "analysing"; note = tr("Analysing the recording…"); report = null }
             thread(name = "probe-analyse") {
                 val r = runCatching { Json.parseToJsonElement(Core.strWith("probe_analyze_wav", arrayOf(bytes))).jsonObject }
                 post { finish(r) }
@@ -139,12 +139,12 @@ object ChannelModel {
         recorder.stop()
         player.stop()
         state = "idle"
-        note = "Stopped."
+        note = tr("Stopped.")
     }
 
     private fun finish(r: Result<JsonObject>) {
         state = "idle"
         r.onSuccess { report = it; note = "" }
-            .onFailure { note = "No probe found in the recording (${it.message}). Was it playing, and loud enough?" }
+            .onFailure { note = trf("No probe found in the recording (%s). Was it playing, and loud enough?", it.message) }
     }
 }

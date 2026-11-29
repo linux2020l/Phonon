@@ -83,7 +83,7 @@ data class RxResult(val title: String, val ok: Boolean, val lines: List<String>)
 object RxModel : RxListener {
     var listening by mutableStateOf(false)
     var stopping by mutableStateOf(false)
-    var statusLine by mutableStateOf("Press Listen and put the device next to the radio's speaker.")
+    var statusLine by mutableStateOf(tr("Press Listen and put the device next to the radio's speaker."))
     var levelDb by mutableStateOf<Double?>(null)
     var status by mutableStateOf<JsonObject?>(null)
     var picture by mutableStateOf<ImageBitmap?>(null)
@@ -125,7 +125,7 @@ object RxModel : RxListener {
     fun listen() {
         if (listening) return
         UiHooks.requestMic { ok ->
-            if (ok) start() else post { statusLine = "No permission to record: allow the microphone in the system settings." }
+            if (ok) start() else post { statusLine = tr("No permission to record: allow the microphone in the system settings.") }
         }
     }
 
@@ -139,7 +139,7 @@ object RxModel : RxListener {
         decoding = true
         listening = true
         stopping = false
-        statusLine = "Listening…"
+        statusLine = tr("Listening…")
         UiHooks.listeningChanged(true)
         thread(name = "decoder") {
             var heard = 0.0
@@ -150,14 +150,14 @@ object RxModel : RxListener {
                     receiver?.feedPcm16(block)
                     pollStatus(levelDb ?: -120.0)
                 } catch (e: Exception) {
-                    post { statusLine = "Receiver error: ${e.message}" }
+                    post { statusLine = trf("Receiver error: %s", e.message) }
                 }
             }
             runCatching { receiver?.flush() }
             post {
                 listening = false
                 stopping = false
-                statusLine = "Stopped after %.0f s".format(heard) +
+                statusLine = tr("Stopped after %.0f s").format(heard) +
                     (wav?.let { "; audio saved: ${it.file.name}" } ?: "")
                 UiHooks.listeningChanged(false)
             }
@@ -178,7 +178,7 @@ object RxModel : RxListener {
         decoding = false
         if (queue.isNotEmpty()) {
             stopping = true
-            statusLine = "Stopping: decoding the last %.0f s heard…".format(queue.sumOf { it.size } / 2.0 / SAMPLE_RATE)
+            statusLine = tr("Stopping: decoding the last %.0f s heard…").format(queue.sumOf { it.size } / 2.0 / SAMPLE_RATE)
         }
     }
 
@@ -186,16 +186,16 @@ object RxModel : RxListener {
     fun openRecording() {
         UiHooks.openFile("audio/*") { bytes, _ ->
             if (bytes == null) return@openFile
-            post { clear(); statusLine = "Decoding the recording…" }
+            post { clear(); statusLine = tr("Decoding the recording…") }
             thread(name = "file-decoder") {
                 val r = CoreReceiver(this).also { it.detectSstv(SettingsStore.current.detectSstv) }
                 receiver = r
                 try {
                     r.feedWav(bytes)
                     pollStatus(-130.0)
-                    post { statusLine = "Recording decoded" }
+                    post { statusLine = tr("Recording decoded") }
                 } catch (e: Exception) {
-                    post { statusLine = "Cannot decode: ${e.message}" }
+                    post { statusLine = trf("Cannot decode: %s", e.message) }
                 }
             }
         }
@@ -227,7 +227,7 @@ object RxModel : RxListener {
                     val name = dated(it)
                     saved.add(0, SavedItem(name, true))
                     val what = if (info["text"]?.jsonPrimitive?.booleanOrNull == true) "Message" else "File"
-                    result = result?.copy(title = "$what opened", ok = true, lines = result!!.lines + "Saved: $name")
+                    result = result?.copy(title = trf("%s opened", tr(what)), ok = true, lines = result!!.lines + trf("Saved: %s", name))
                 }
             }
         }
@@ -258,7 +258,7 @@ object RxModel : RxListener {
             val sstv = status?.get("labels") != null
             val pair: Pair<ByteArray, String>? = if (sstv) r.sstvPng().takeIf { it.isNotEmpty() }?.let { it to "png" }
                 else runCatching { r.savePicture() }.getOrNull()
-            if (pair == null) { post { statusLine = "Nothing to save yet" }; return@thread }
+            if (pair == null) { post { statusLine = tr("Nothing to save yet") }; return@thread }
             val (bytes, ext) = pair
             val name = "${stamp()}_received.$ext"
             post {
@@ -358,7 +358,7 @@ object RxModel : RxListener {
                     clearMap()                      // a new picture; "memory" refills what was kept
                     val sz = d["size"]?.jsonArray
                     if (sz != null && sz.size == 2) size = "${sz[0].jsonPrimitive.int}x${sz[1].jsonPrimitive.int}"
-                    caption = "receiving · $size"
+                    caption = trf("receiving · %s", size)
                     result = null
                 }
                 "done" -> {
@@ -370,12 +370,12 @@ object RxModel : RxListener {
                         file["voice"]?.jsonPrimitive?.booleanOrNull == true -> "Voice message"
                         else -> "File"
                     }
-                    val title = if (ok) "$what complete" else if (n > 0) "${d["complete"]!!.jsonPrimitive.int} of $n parts" else "Nothing received"
+                    val title = if (ok) trf("%s complete", tr(what)) else if (n > 0) trf("%d of %d parts", d["complete"]!!.jsonPrimitive.int, n) else tr("Nothing received")
                     val lines = mutableListOf(humanFec(d["text"]!!.jsonPrimitive.content))
                     file?.get("message")?.jsonPrimitive?.content?.takeIf { it.isNotEmpty() }?.let { lines.add(0, it) }
                     val saveName = file?.get("saved")?.jsonPrimitive?.content?.takeIf { it.isNotEmpty() }
                         ?.let { dated(it) } ?: savedName
-                    if (saveName != null) { lines.add("Saved: $saveName"); saved.add(0, SavedItem(saveName, ok)) }
+                    if (saveName != null) { lines.add(trf("Saved: %s", saveName)); saved.add(0, SavedItem(saveName, ok)) }
                     voicePath = if (what == "Voice message" && saveName != null) File(receivedDir, saveName).path else null
                     result = RxResult(title, ok, lines)
                     val name = status?.get("progress")?.jsonPrimitive?.content?.substringBefore(" — ")
@@ -405,18 +405,18 @@ object RxModel : RxListener {
                 "sstv_start" -> {
                     picture = null
                     result = null
-                    caption = "SSTV $name · RECEIVING"
+                    caption = trf("SSTV %s · RECEIVING", name)
                     log.add(0, "%s  SSTV %s%s".format(clock(), name,
                         if (d["vis"]!!.jsonPrimitive.boolean) " (VIS)" else " (found by its sync pulses, no VIS)"))
                 }
-                "sstv_progress" -> caption = "SSTV $name · $rows of $height rows"
+                "sstv_progress" -> caption = trf("SSTV %s · %d of %d rows", name, rows, height)
                 "sstv_done" -> {
                     val ok = rows >= height
                     val lines = mutableListOf("SSTV $name" + (snr?.let { String.format(Locale.US, ", SNR %.0f dB", it) } ?: "") +
                         String.format(Locale.US, ", tuning %+.0f Hz, clock %+.0f ppm", d["offset_hz"]!!.jsonPrimitive.double,
                             d["clock_ppm"]!!.jsonPrimitive.double))
-                    if (savedName != null) { lines.add("Saved: $savedName"); saved.add(0, SavedItem(savedName!!, ok)) }
-                    result = RxResult(if (ok) "SSTV picture complete" else "SSTV: $rows of $height rows", ok, lines)
+                    if (savedName != null) { lines.add(trf("Saved: %s", savedName)); saved.add(0, SavedItem(savedName!!, ok)) }
+                    result = RxResult(if (ok) tr("SSTV picture complete") else trf("SSTV: %d of %d rows", rows, height), ok, lines)
                     caption = "SSTV $name"
                 }
             }

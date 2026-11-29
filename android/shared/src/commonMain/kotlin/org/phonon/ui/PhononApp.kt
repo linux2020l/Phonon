@@ -85,7 +85,7 @@ fun PhononApp(about: String, theme: ThemeMode = ThemeMode.System, onDark: (Boole
                         NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                             Screen.entries.forEach { s ->
                                 NavigationBarItem(selected = s == screen, onClick = { screen = s },
-                                    icon = { NavIcon(s) }, label = { Text(s.title) })
+                                    icon = { NavIcon(s) }, label = { Text(tr(s.title)) })
                             }
                         }
                     }
@@ -125,7 +125,7 @@ private fun Tabs(current: Screen, onSelect: (Screen) -> Unit) {
                 androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides fg) {
                     NavIcon(s)
                 }
-                Text(s.title, color = fg, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal, fontSize = 14.sp)
+                Text(tr(s.title), color = fg, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal, fontSize = 14.sp)
             }
         }
     }
