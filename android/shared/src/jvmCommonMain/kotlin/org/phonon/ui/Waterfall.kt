@@ -150,15 +150,16 @@ class WaterfallModel(val cols: Int = 480, val rows: Int = 160) {
     }
 }
 
-/** The waterfall card: optional spectrum line, the picture, a kHz axis. */
+/** The waterfall: optional spectrum line, the picture, a kHz axis. compact: inside the
+ *  receive status card next to the lamps (no title, a little lower). */
 @Composable
-fun Waterfall(m: WaterfallModel, s: Settings) {
+fun Waterfall(m: WaterfallModel, s: Settings, modifier: Modifier = Modifier, compact: Boolean = false) {
     val sig = LocalSignal.current
     @Suppress("UNUSED_VARIABLE") val v = m.version      // redraw on new rows
     val bmp = PlatformImages.imageBitmap(m.pixels())
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(sig.scope).padding(8.dp)) {
-        Text("SPECTRUM · 0–24 kHz · newest on top", fontSize = 10.sp, color = sig.scopeFg)
-        if (s.spectrumPlot) Canvas(Modifier.fillMaxWidth().height(48.dp)) {
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(sig.scope).padding(if (compact) 6.dp else 8.dp)) {
+        if (!compact) Text("SPECTRUM · 0–24 kHz · newest on top", fontSize = 10.sp, color = sig.scopeFg)
+        if (s.spectrumPlot) Canvas(Modifier.fillMaxWidth().height(if (compact) 36.dp else 48.dp)) {
             val p = Path()
             m.spectrum.forEachIndexed { i, y ->
                 val x = size.width * i / (m.spectrum.size - 1)
@@ -168,7 +169,7 @@ fun Waterfall(m: WaterfallModel, s: Settings) {
             drawLine(sig.scopeLine, Offset(0f, size.height - 1), Offset(size.width, size.height - 1))
             drawPath(p, sig.phosphor, style = Stroke(1.5f))
         }
-        Canvas(Modifier.fillMaxWidth().height(140.dp)) {
+        Canvas(Modifier.fillMaxWidth().height(if (compact) (if (s.spectrumPlot) 104.dp else 140.dp) else 140.dp)) {
             drawImage(bmp, IntOffset.Zero, IntSize(bmp.width, bmp.height), IntOffset.Zero,
                 IntSize(size.width.toInt(), size.height.toInt()))
             for (k in 1 until 6) {                    // a grid line every 4 kHz

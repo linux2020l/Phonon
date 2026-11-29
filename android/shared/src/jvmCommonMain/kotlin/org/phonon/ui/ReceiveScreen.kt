@@ -51,13 +51,11 @@ import kotlinx.serialization.json.jsonPrimitive
 fun ReceiveScreen(wide: Boolean) {
     val m = RxModel
     val s = SettingsStore.current
-    if (wide) Panes(true, { RxButtons(); RxStatus(m.status, m.levelDb) },
-        { RxPicture(); if (s.waterfall) Waterfall(m.waterfall, s) },
+    if (wide) Panes(true, { RxButtons(); RxStatus(m.status, m.levelDb, s) },
+        { RxPicture() },
         { RxResultCard(); RxSaved(); RxLog() })
     else Panes(false, {
-        RxButtons(); RxStatus(m.status, m.levelDb); RxPicture(); RxResultCard(); RxSaved()
-        if (s.waterfall) Waterfall(m.waterfall, s)
-        RxLog()
+        RxButtons(); RxStatus(m.status, m.levelDb, s); RxPicture(); RxResultCard(); RxSaved(); RxLog()
     })
 }
 
@@ -85,21 +83,46 @@ private fun lampColor(state: String): Color {
     return when (state) { "ok" -> sig.ok; "warn" -> sig.warn; "bad" -> sig.bad; else -> sig.faint }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * The status card: the lamps in a column on the left, the waterfall beside them (what the
+ * input hears and how far reception got, side by side), the level and SNR meters below. With
+ * the waterfall off (Settings) the meters take its place next to the lamps.
+ */
 @Composable
-fun RxStatus(st: JsonObject?, level: Double?) {
+fun RxStatus(st: JsonObject?, level: Double?, s: Settings) {
+    Section(null) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Lamps(st)
+            if (s.waterfall) Waterfall(RxModel.waterfall, s, Modifier.weight(1f), compact = true)
+            else Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) { Meters(st, level) }
+        }
+        if (s.waterfall) Meters(st, level)
+        st?.get("text")?.jsonPrimitive?.content?.takeIf { it.isNotEmpty() }?.let { Hint(it) }
+        st?.get("progress")?.jsonPrimitive?.content?.takeIf { it.isNotEmpty() }?.let {
+            Text(it, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+        }
+    }
+}
+
+/** How far reception got, top to bottom (Phonon: input ... picture; SSTV: its own names). */
+@Composable
+private fun Lamps(st: JsonObject?) {
     val names = listOf("input", "pilot", "preamble", "header", "data", "picture")
     val labels = st?.get("labels")?.jsonArray?.map { it.jsonPrimitive.content } ?: names
-    Section(null) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            names.forEachIndexed { i, n ->
-                val state = st?.get(n)?.jsonPrimitive?.content ?: "off"
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(lampColor(state)))
-                    Text(labels.getOrElse(i) { n }, fontSize = 12.sp)
-                }
+    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        names.forEachIndexed { i, n ->
+            val state = st?.get(n)?.jsonPrimitive?.content ?: "off"
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.size(11.dp).clip(CircleShape).background(lampColor(state)))
+                Text(labels.getOrElse(i) { n }, fontSize = 13.sp)
             }
         }
+    }
+}
+
+@Composable
+private fun Meters(st: JsonObject?, level: Double?) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // input level: -60 silent ... -12 hot ... -3 clipping
         Meter("Input level", level?.let { String.format(java.util.Locale.US, "%.0f dBFS", it) } ?: "—",
             frac = level?.let { ((it + 60) / 60).toFloat() } ?: 0f, mark = null,
@@ -111,10 +134,6 @@ fun RxStatus(st: JsonObject?, level: Double?) {
             frac = snr?.let { (it / 40).toFloat() } ?: 0f, mark = need?.let { (it / 40).toFloat() },
             color = if (snr != null && need != null && snr < need) LocalSignal.current.warn else LocalSignal.current.ok,
             scale = listOf("0", "10", "20", "30", "40 dB"))
-        st?.get("text")?.jsonPrimitive?.content?.takeIf { it.isNotEmpty() }?.let { Hint(it) }
-        st?.get("progress")?.jsonPrimitive?.content?.takeIf { it.isNotEmpty() }?.let {
-            Text(it, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-        }
     }
 }
 
