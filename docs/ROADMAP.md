@@ -12,6 +12,7 @@ Everything below stays planned; this only says what the first release waits for.
 | new Compose screens (21, mockup v9), EN + UK | callsign outline / shadow / fonts |
 | classic SSTV, main modes (25), Try harder for SSTV | neural codec, bigger DeepJSCC (19, 23) |
 | | neural models on an NPU (below) |
+| | receiver mode Auto / Phonon / SSTV (SSTV only: a more sensitive no-VIS search) and an SSTV view when SSTV arrives (manual mode, Try harder, slant, its picture history; no packet map); one Receive screen with auto-select, the two receivers stay technically separate (sstv::Live beside the Phonon receiver) (the author, 2026-11-29) |
 | | SSTV test corpus: live recordings of several encoders (MMSSTV, phone apps, QSSTV), a live_regress for SSTV, compared with Robot36 / MMSSTV decoding the same (the author tests SSTV by hand meanwhile) |
 | channel test, basic verdict (24) | |
 | airtime estimate, crop, simple callsign | |
