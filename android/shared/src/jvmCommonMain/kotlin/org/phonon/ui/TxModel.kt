@@ -61,6 +61,8 @@ object TxModel {
     var file by mutableStateOf<ByteArray?>(null)
     var fileName by mutableStateOf("")
     var text by mutableStateOf("")
+    var edit by mutableStateOf(org.phonon.app.PicEdit())   // turn, mirror, crop (CropEditor)
+    var editing by mutableStateOf(false)
     var sizeIdx by mutableStateOf(-1)               // -1 = the core's default size
     var mode by mutableStateOf("whole")             // whole | hybrid | tiles | strips
     var quality by mutableStateOf(50f)
@@ -101,7 +103,8 @@ object TxModel {
 
     val player by lazy { SignalPlayback(Player(), File(appDataDir(), "cache").apply { mkdirs() }) }
     private val ui = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private fun post(f: () -> Unit) { ui.launch { f() } }
+    /** Run on the UI thread (callbacks from pickers arrive on other threads). */
+    fun post(f: () -> Unit) { ui.launch { f() } }
 
     /** The size presets from the core: (label, long x short box); the default's index. */
     val sizes: List<Pair<String, Pair<Int, Int>>> by lazy {
@@ -127,7 +130,7 @@ object TxModel {
     val analogLike: Boolean get() = modem.endsWith("-analog") || modem.startsWith("sstv-")
 
     /** Everything the built signal depends on: while it differs, the button reads Build. */
-    fun key(): List<Any?> = listOf(content, image, file, text, voice, sizeIdx, mode, quality.toInt(), grey, modem,
+    fun key(): List<Any?> = listOf(content, image, file, text, voice, edit, stamp(), sizeIdx, mode, quality.toInt(), grey, modem,
         encrypt, if (encrypt) passphrase else "", sign, fec, depth, repair.toInt(), band)
 
     /** The modem name sent with: with the custom band when chosen and the modem takes one
@@ -151,7 +154,7 @@ object TxModel {
                         val (w, h) = sizes[if (sizeIdx < 0) defaultSize else sizeIdx].second
                         val (cols, rows) = when (mode) { "tiles", "hybrid" -> 2 to 2; "strips" -> 1 to 4; else -> 1 to 1 }
                         val o = Json.parseToJsonElement(Pictures.encodePicture(img, mode, cols, rows, w, h,
-                            quality.toInt(), grey, modem)).jsonObject
+                            quality.toInt(), grey, modem, edit, stamp())).jsonObject
                         val png = Base64.decode(o["preview"]!!.jsonPrimitive.content)
                         val pic = PlatformImages.decode(png)?.let { PlatformImages.imageBitmap(it) }
                         val orig = o["orig"]!!.jsonArray
@@ -247,6 +250,20 @@ object TxModel {
     }
 
     fun stop() = player.stop()
+
+    /** A new picture to send: no edit yet; the crop editor opens if Settings ask for it. */
+    fun setImage(bytes: ByteArray, name: String, crop: Boolean = SettingsStore.current.cropStep) {
+        image = bytes
+        imageName = name
+        edit = org.phonon.app.PicEdit()
+        editing = crop
+    }
+
+    /** The callsign to draw on the picture (Settings), or null. */
+    fun stamp(): org.phonon.app.Stamp? = SettingsStore.current.let {
+        if (it.callsignOnPicture && it.callsign.isNotBlank())
+            org.phonon.app.Stamp(it.callsign, it.callsignCorner, it.callsignSize / 100f) else null
+    }
 
     /** Record / stop a voice message (the microphone permission first). */
     fun toggleVoice() {

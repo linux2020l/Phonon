@@ -72,4 +72,47 @@ class PicturesTest {
         assertEquals(mean(full, 0, 0, 320, rows), mean(img, 0, 0, 320, rows), 0.001)   // the top is exact
         assertTrue(mean(img, 0, rows + 16, 320, 240 - rows - 16) > 5.0, "the guess below is not empty")
     }
+
+    /** Red on the left half, blue on the right, as a PNG file. */
+    private fun halves(w: Int, h: Int): ByteArray =
+        PlatformImages.png(Pixels(w, h, IntArray(w * h) { i -> if (i % w < w / 2) 0xFFFF0000.toInt() else 0xFF0000FF.toInt() }))
+
+    private fun sentPreview(bytes: ByteArray, e: PicEdit, stamp: Stamp? = null): Pair<List<Int>, Pixels> {
+        val info = Json.parseToJsonElement(Pictures.encodePicture(bytes, "whole", 1, 1, 640, 480, 90, false, "air-16qam", e, stamp)).jsonObject
+        val orig = info["orig"]!!.jsonArray.map { it.jsonPrimitive.int }
+        return orig to PlatformImages.decode(kotlin.io.encoding.Base64.decode(info["preview"]!!.jsonPrimitive.content))!!
+    }
+
+    private fun blue(p: Pixels): Double { var s = 0.0; p.argb.forEach { s += (it and 255) - ((it shr 16) and 255) }; return s / p.argb.size }
+
+    @Test
+    fun cropTurnAndMirrorBeforeSending() {
+        val png = halves(80, 40)
+        assertEquals(1, PlatformImages.orientation(png), "a PNG without EXIF is upright (not mirrored)")
+        // the right half: 40 x 40, blue
+        val (o1, p1) = sentPreview(png, PicEdit(l = 0.5f))
+        assertEquals(listOf(40, 40), o1)
+        assertTrue(blue(p1) > 200, "right half blue: ${blue(p1)}")
+        // a quarter turn clockwise: 40 x 80, the left (red) half on top; its bottom half is blue
+        val (o2, p2) = sentPreview(png, PicEdit().turned().copy(t = 0.5f))
+        assertEquals(listOf(40, 40), o2)
+        assertTrue(blue(p2) > 200, "turned, bottom half blue: ${blue(p2)}")
+        assertEquals(listOf(40, 80), sentPreview(png, PicEdit().turned()).first)
+        // mirrored: the right half is now red
+        assertTrue(blue(sentPreview(png, PicEdit().mirroredH().copy(l = 0.5f)).second) < -200)
+        // the frame turns with the picture: four turns = where it started
+        val e = PicEdit(l = 0.1f, t = 0.2f, r = 0.7f, b = 0.9f)
+        val back = e.turned().turned().turned().turned()
+        listOf(e.l to back.l, e.t to back.t, e.r to back.r, e.b to back.b).forEach { (a, b) -> assertEquals(a, b, 1e-6f) }
+    }
+
+    @Test
+    fun callsignDrawnInItsCorner() {
+        val grey = PlatformImages.png(Pixels.filled(320, 240, 0xFF808080.toInt()))
+        val (_, p) = sentPreview(grey, PicEdit(), Stamp("N0CALL", "bottom-left", 0.1f))
+        fun changed(x0: Int, y0: Int) = (y0 until y0 + 40).sumOf { y -> (x0 until x0 + 80).count { x ->
+            val c = p[x, y]; kotlin.math.abs(((c shr 8) and 255) - 128) > 60 } }
+        assertTrue(changed(0, p.height - 40) > 200, "letters in the bottom left corner")
+        assertEquals(0, changed(p.width - 80, 0), "nothing in the top right corner")
+    }
 }

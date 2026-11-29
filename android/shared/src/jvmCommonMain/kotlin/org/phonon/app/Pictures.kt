@@ -49,6 +49,27 @@ class Pixels(val width: Int, val height: Int, val argb: IntArray = IntArray(widt
     }
 }
 
+/**
+ * The sender's edit of a picture before it is sent (ROADMAP 21 "crop before sending"):
+ * [rot] quarter turns clockwise, then mirrors, then the crop [l, t, r, b] as fractions
+ * (0..1) of the turned and mirrored picture. Sender side only: the receiver just gets a
+ * picture of another size.
+ */
+data class PicEdit(val rot: Int = 0, val flipH: Boolean = false, val flipV: Boolean = false,
+                   val l: Float = 0f, val t: Float = 0f, val r: Float = 1f, val b: Float = 1f) {
+    val whole: Boolean get() = l <= 0f && t <= 0f && r >= 1f && b >= 1f
+    val identity: Boolean get() = whole && rot and 3 == 0 && !flipH && !flipV
+
+    /** Turned a quarter clockwise: the crop turns with the picture. */
+    fun turned(): PicEdit = copy(rot = (rot + 1) and 3, l = 1 - b, t = l, r = 1 - t, b = r)
+    fun mirroredH(): PicEdit = copy(flipH = !flipH, l = 1 - r, r = 1 - l)
+    fun mirroredV(): PicEdit = copy(flipV = !flipV, t = 1 - b, b = 1 - t)
+}
+
+/** A callsign drawn into a corner of the sent picture (ROADMAP 21, the simple version):
+ *  white with a black outline, [size] = letter height as a fraction of the shorter side. */
+data class Stamp(val text: String, val corner: String = "bottom-left", val size: Float = 0.08f)
+
 /** What each platform does with file formats (androidMain: Android codecs; desktopMain: Skia). */
 expect object PlatformImages {
     /** (width, height) as stored (before EXIF rotation), or null if not a picture. */
@@ -70,6 +91,10 @@ expect object PlatformImages {
 
     /** The pixels as a Compose picture, to show on screen. */
     fun imageBitmap(p: Pixels): androidx.compose.ui.graphics.ImageBitmap
+
+    /** [text] drawn into [corner] ("top-left", "bottom-right", ...): bold monospace,
+     *  white with a black outline (it reads on any background), letters [heightPx] tall. */
+    fun drawLabel(p: Pixels, text: String, corner: String, heightPx: Float): Pixels
 }
 
 /**
@@ -177,6 +202,50 @@ object Pictures {
         return out
     }
 
+    /** The user's turn and mirrors applied (the same 8 transforms as EXIF orientation). */
+    fun transform(p: Pixels, e: PicEdit): Pixels {
+        var q = when (e.rot and 3) { 1 -> upright(p, 6); 2 -> upright(p, 3); 3 -> upright(p, 8); else -> p }
+        if (e.flipH) q = upright(q, 2)
+        if (e.flipV) q = upright(q, 4)
+        return q
+    }
+
+    /** The edited picture's size in full resolution: (width, height) after the turn and the crop. */
+    private fun editedSize(uw: Int, uh: Int, e: PicEdit): Pair<Int, Int> {
+        val (tw, th) = if (e.rot and 1 == 1) uh to uw else uw to uh
+        return maxOf(1, Math.round((e.r - e.l) * tw)) to maxOf(1, Math.round((e.b - e.t) * th))
+    }
+
+    /** The edited picture (turned, mirrored, cropped), decoded at least about w x h. */
+    private fun source(bytes: ByteArray, o: Int, uw: Int, uh: Int, e: PicEdit, w: Int, h: Int): Pixels {
+        // the whole picture must be decoded large enough for the CROP to reach w x h
+        var nw = kotlin.math.ceil(w / (e.r - e.l).coerceAtLeast(0.01f)).toInt()
+        var nh = kotlin.math.ceil(h / (e.b - e.t).coerceAtLeast(0.01f)).toInt()
+        if (e.rot and 1 == 1) { val x = nw; nw = nh; nh = x }   // load() thinks in upright terms
+        val p = transform(load(bytes, o, uw, uh, nw, nh), e)
+        if (e.whole) return p
+        val x0 = (e.l * p.width).toInt().coerceIn(0, p.width - 1)
+        val y0 = (e.t * p.height).toInt().coerceIn(0, p.height - 1)
+        val x1 = Math.round(e.r * p.width).coerceIn(x0 + 1, p.width)
+        val y1 = Math.round(e.b * p.height).coerceIn(y0 + 1, p.height)
+        return p.crop(x0, y0, x1 - x0, y1 - y0)
+    }
+
+    /** The picture turned and mirrored but not cropped, at most [maxSide] (the crop editor). */
+    fun editorView(bytes: ByteArray, e: PicEdit, maxSide: Int = 1024): Pixels? {
+        val (bw, bh) = PlatformImages.bounds(bytes) ?: return null
+        val o = PlatformImages.orientation(bytes)
+        val (uw, uh) = if (o in 5..8) bh to bw else bw to bh
+        val k = minOf(1.0, maxSide.toDouble() / maxOf(uw, uh))
+        val (w, h) = maxOf(1, (uw * k).toInt()) to maxOf(1, (uh * k).toInt())
+        return transform(scale(load(bytes, o, uw, uh, w, h), w, h), e.copy(l = 0f, t = 0f, r = 1f, b = 1f))
+    }
+
+    /** The callsign drawn on (nothing without one). */
+    fun stamped(p: Pixels, s: Stamp?): Pixels =
+        if (s == null || s.text.isBlank()) p
+        else PlatformImages.drawLabel(p, s.text.trim(), s.corner, maxOf(9f, minOf(p.width, p.height) * s.size))
+
     /** A photo upright, decoded subsampled by a power of 2 while still at least twice w x h. */
     private fun load(bytes: ByteArray, o: Int, origW: Int, origH: Int, w: Int, h: Int): Pixels {
         var sample = 1
@@ -191,10 +260,12 @@ object Pictures {
      * analog: with "size_text" (android_bridge.encode_picture).
      */
     fun encodePicture(bytes: ByteArray, mode: String, cols: Int, rows: Int, maxW: Int, maxH: Int,
-                      quality: Int, grey: Boolean, modem: String): String {
+                      quality: Int, grey: Boolean, modem: String, edit: PicEdit = PicEdit(), stamp: Stamp? = null): String {
         val (bw, bh) = PlatformImages.bounds(bytes) ?: throw IllegalArgumentException("cannot decode this image")
         val o = PlatformImages.orientation(bytes)
-        val (ow, oh) = if (o in 5..8) bh to bw else bw to bh
+        val (uw, uh) = if (o in 5..8) bh to bw else bw to bh
+        // from here on "the picture" is the edited one (turned, mirrored, cropped)
+        val (ow, oh) = editedSize(uw, uh, edit)
         if (modem.startsWith("sstv-")) {
             // classic SSTV: the mode's fixed size, the picture scaled to cover it and centre-cropped
             val size = Json.parseToJsonElement(Core.str("sstv_size", modem)).jsonArray
@@ -202,7 +273,7 @@ object Pictures {
             val k = maxOf(w.toDouble() / ow, h.toDouble() / oh)
             val sw = maxOf(w, kotlin.math.ceil(ow * k).toInt())
             val sh = maxOf(h, kotlin.math.ceil(oh * k).toInt())
-            val fitted = scale(load(bytes, o, ow, oh, sw, sh), sw, sh).crop((sw - w) / 2, (sh - h) / 2, w, h)
+            val fitted = stamped(scale(source(bytes, o, uw, uh, edit, sw, sh), sw, sh).crop((sw - w) / 2, (sh - h) / 2, w, h), stamp)
             val info = Json.parseToJsonElement(Core.strWith("set_sstv", arrayOf(rgbBytes(fitted)), modem)).jsonObject
             val origJson = buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive(ow)); add(kotlinx.serialization.json.JsonPrimitive(oh)) }
             return JsonObject(info + ("orig" to origJson)).toString()
@@ -211,7 +282,7 @@ object Pictures {
         val plan = Json.parseToJsonElement(Core.str("picture_plan", ow, oh, if (analog) "whole" else mode, cols, rows, maxW, maxH)).jsonObject
         val sent = plan["sent"]!!.jsonArray
         val (w, h) = sent[0].jsonPrimitive.int to sent[1].jsonPrimitive.int
-        val scaled = scale(load(bytes, o, ow, oh, w, h), w, h)
+        val scaled = stamped(scale(source(bytes, o, uw, uh, edit, w, h), w, h), stamp)
         val origJson = buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive(ow)); add(kotlinx.serialization.json.JsonPrimitive(oh)) }
         if (analog) {
             val info = Json.parseToJsonElement(Core.strWith("set_analog", arrayOf(rgbBytes(scaled)), w, h, grey, quality)).jsonObject

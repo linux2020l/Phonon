@@ -65,7 +65,7 @@ fun TransmitScreen(wide: Boolean) {
     }
     // the content follows its settings at once (encoding one picture is quick); the pause
     // makes a burst of changes cost one encode; the signal waits for Build
-    LaunchedEffect(t.content, t.image, t.file, t.text, t.voice, t.sizeIdx, t.mode, t.quality.toInt(), t.grey, t.modem) {
+    LaunchedEffect(t.content, t.image, t.file, t.text, t.voice, t.edit, t.stamp(), t.sizeIdx, t.mode, t.quality.toInt(), t.grey, t.modem) {
         delay(300)
         t.encode()
     }
@@ -99,7 +99,9 @@ private fun TxContent() {
         Segmented("What to send", listOf("picture" to "Picture", "file" to "File", "text" to "Text", "voice" to "Voice"), t.content) { t.content = it }
         when (t.content) {
             "picture" -> {
-                Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).clip(RoundedCornerShape(10.dp)).background(sig.scope),
+                val img = t.image
+                if (t.editing && img != null) CropEditor(img) { t.editing = false }
+                else Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).clip(RoundedCornerShape(10.dp)).background(sig.scope),
                     contentAlignment = Alignment.Center) {
                     val p = t.preview
                     if (p != null) Image(p, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
@@ -110,10 +112,13 @@ private fun TxContent() {
                 }
                 Text(t.info, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { UiHooks.openFile("image/*") { b, n -> if (b != null) { t.image = b; t.imageName = n ?: "picture" } } }) {
+                    Button(onClick = { UiHooks.openFile("image/*") { b, n -> if (b != null) t.post { t.setImage(b, n ?: "picture") } } }) {
                         Text("Pick picture")
                     }
-                    OutlinedButton(onClick = { UiHooks.testCard()?.let { t.image = it; t.imageName = "test card" } }) { Text("Test card") }
+                    OutlinedButton(onClick = { UiHooks.testCard()?.let { t.setImage(it, "test card", crop = false) } }) { Text("Test card") }
+                    if (img != null && !t.editing) OutlinedButton(onClick = { t.editing = true }) {
+                        Text(if (t.edit.identity) "Crop" else "Crop ✓")
+                    }
                 }
                 if (!t.modem.startsWith("sstv-")) {
                     Dropdown("Size limit", t.sizes.indices.map { it to t.sizes[it].first }, t.sizeIdx.coerceAtLeast(0), { t.sizeIdx = it })

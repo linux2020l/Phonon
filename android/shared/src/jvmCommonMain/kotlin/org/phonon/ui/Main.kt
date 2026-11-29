@@ -105,6 +105,7 @@ fun SettingsScreen(wide: Boolean, about: String) {
                 set { it.copy(language = v) } }
             Hint("The Ukrainian texts arrive with the finished screens; more languages later (one file each).")
         }
+        PicturesSection()
         ModesSection()
         Section("About") {
             Text(about)
@@ -151,6 +152,35 @@ private fun ModesSection() {
         Hint("Hidden modes leave the transmit list only: everything is still received.")
         LabeledSlider("List height", s.modemRows.toFloat(), 3f..10f, 6, { "${(it + 0.5f).toInt()} modems" }) { v ->
             SettingsStore.update { it.copy(modemRows = (v + 0.5f).toInt()) }
+        }
+    }
+}
+
+/**
+ * Settings -> Pictures (ROADMAP 21): the crop step after picking, and the callsign drawn on
+ * sent pictures (the simple version: a corner and a size; white with a black outline).
+ */
+@Composable
+private fun PicturesSection() {
+    val s = SettingsStore.current
+    fun set(f: (Settings) -> Settings) = SettingsStore.update(f)
+    Section("Pictures") {
+        SwitchRow("Crop after picking", "frame, ratio, turn, mirror; Crop on Transmit any time", s.cropStep) { v ->
+            set { it.copy(cropStep = v) } }
+        SwitchRow("Callsign on the picture", "what people see, as on SSTV pictures (the signature proves the sender)",
+            s.callsignOnPicture) { v ->
+            // the key's callsign as a start when none is set
+            val fromKey = if (v && s.callsign.isBlank()) runCatching {
+                TxModel.keyInfo()["callsign"]?.let { (it as kotlinx.serialization.json.JsonPrimitive).content } }.getOrNull() else null
+            set { it.copy(callsignOnPicture = v, callsign = fromKey ?: it.callsign) }
+        }
+        if (s.callsignOnPicture) {
+            androidx.compose.material3.OutlinedTextField(s.callsign, { v -> set { it.copy(callsign = v.uppercase().take(16)) } },
+                Modifier.fillMaxWidth(), label = { Text("Callsign") }, singleLine = true)
+            Segmented("Corner", listOf("top-left" to "↖", "top-right" to "↗", "bottom-left" to "↙", "bottom-right" to "↘"),
+                s.callsignCorner) { v -> set { it.copy(callsignCorner = v) } }
+            LabeledSlider("Size", s.callsignSize.toFloat(), 4f..20f, 15, { "${(it + 0.5f).toInt()} %" }) { v ->
+                set { it.copy(callsignSize = (v + 0.5f).toInt()) } }
         }
     }
 }

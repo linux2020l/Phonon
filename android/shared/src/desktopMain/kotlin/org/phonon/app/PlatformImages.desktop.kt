@@ -48,7 +48,9 @@ actual object PlatformImages {
         return out
     }
 
-    actual fun orientation(data: ByteArray): Int = codec(data)?.encodedOrigin?.ordinal?.plus(1) ?: 1
+    // Skia's EncodedOrigin starts with UNUSED (ordinal 0), so TOP_LEFT's ordinal IS the EXIF
+    // value 1 (ordinal + 1 mirrored every picture sent from the PC; found 2026-11-29)
+    actual fun orientation(data: ByteArray): Int = codec(data)?.encodedOrigin?.ordinal?.takeIf { it in 1..8 } ?: 1
 
     actual fun webp(p: Pixels, quality: Int): ByteArray = encode(p, EncodedImageFormat.WEBP, quality)
     actual fun png(p: Pixels): ByteArray = encode(p, EncodedImageFormat.PNG, 100)
@@ -59,6 +61,31 @@ actual object PlatformImages {
 
     actual fun imageBitmap(p: Pixels): androidx.compose.ui.graphics.ImageBitmap =
         raster(p).toComposeImageBitmap()
+
+    actual fun drawLabel(p: Pixels, text: String, corner: String, heightPx: Float): Pixels {
+        val surface = org.jetbrains.skia.Surface.makeRasterN32Premul(p.width, p.height)
+        val canvas = surface.canvas
+        canvas.drawImage(raster(p), 0f, 0f)
+        val mgr = org.jetbrains.skia.FontMgr.default
+        val face = mgr.matchFamilyStyle("Consolas", org.jetbrains.skia.FontStyle.BOLD)
+            ?: mgr.matchFamilyStyle("DejaVu Sans Mono", org.jetbrains.skia.FontStyle.BOLD)
+            ?: mgr.matchFamilyStyle(null, org.jetbrains.skia.FontStyle.BOLD)
+        val font = org.jetbrains.skia.Font(face, heightPx)
+        val line = org.jetbrains.skia.TextLine.make(text, font)
+        val margin = heightPx * 0.4f
+        val x = if (corner.endsWith("right")) p.width - margin - line.width else margin
+        val y = if (corner.startsWith("top")) margin - font.metrics.ascent else p.height - margin - font.metrics.descent
+        val outline = org.jetbrains.skia.Paint().apply {
+            color = 0xFF000000.toInt(); isAntiAlias = true
+            mode = org.jetbrains.skia.PaintMode.STROKE
+            strokeWidth = heightPx * 0.16f
+            strokeJoin = org.jetbrains.skia.PaintStrokeJoin.ROUND
+        }
+        val fill = org.jetbrains.skia.Paint().apply { color = 0xFFFFFFFF.toInt(); isAntiAlias = true }
+        canvas.drawTextLine(line, x, y, outline)
+        canvas.drawTextLine(line, x, y, fill)
+        return fromBitmap(Bitmap.makeFromImage(surface.makeImageSnapshot()))
+    }
 
     private fun raster(p: Pixels): Image {
         val bytes = ByteArray(p.argb.size * 4)

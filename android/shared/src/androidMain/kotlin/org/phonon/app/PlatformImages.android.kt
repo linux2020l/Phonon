@@ -63,4 +63,27 @@ actual object PlatformImages {
 
     actual fun imageBitmap(p: Pixels): androidx.compose.ui.graphics.ImageBitmap =
         bitmap(p).asImageBitmap()
+
+    actual fun drawLabel(p: Pixels, text: String, corner: String, heightPx: Float): Pixels {
+        val bmp = bitmap(p).copy(Bitmap.Config.ARGB_8888, true)
+        val canvas = android.graphics.Canvas(bmp)
+        val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            textSize = heightPx
+            typeface = android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD)
+        }
+        val outline = android.graphics.Paint(fill).apply {
+            color = android.graphics.Color.BLACK
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = heightPx * 0.16f
+            strokeJoin = android.graphics.Paint.Join.ROUND
+        }
+        val fm = fill.fontMetrics
+        val margin = heightPx * 0.4f
+        val x = if (corner.endsWith("right")) bmp.width - margin - fill.measureText(text) else margin
+        val y = if (corner.startsWith("top")) margin - fm.ascent else bmp.height - margin - fm.descent
+        canvas.drawText(text, x, y, outline)    // the outline first, the letters over it
+        canvas.drawText(text, x, y, fill)
+        return pixels(bmp)
+    }
 }
