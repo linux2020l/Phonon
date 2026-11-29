@@ -99,7 +99,7 @@ private fun TxToolbar() {
             "picture" -> {
                 DeskButton(tr("Pick picture…"), { UiHooks.openFile("image/*") { b, n -> if (b != null) t.post { t.setImage(b, n ?: "picture") } } },
                     primary = true)
-                DeskButton(tr("Test card"), { UiHooks.testCard()?.let { t.setImage(it, "test card", crop = false) } })
+                TestCardButton { label, action -> DeskButton(label, action) }
                 if (t.image != null && !t.editing)
                     DeskButton(if (t.edit.identity) tr("Crop") else tr("Crop ✓"), { t.editing = true })
             }

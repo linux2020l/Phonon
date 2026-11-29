@@ -117,7 +117,7 @@ private fun TxContent(wide: Boolean = false) {
                     Button(onClick = { UiHooks.openFile("image/*") { b, n -> if (b != null) t.post { t.setImage(b, n ?: "picture") } } }) {
                         Text(tr("Pick picture"))
                     }
-                    OutlinedButton(onClick = { UiHooks.testCard()?.let { t.setImage(it, "test card", crop = false) } }) { Text(tr("Test card")) }
+                    TestCardButton { label, action -> OutlinedButton(onClick = action) { Text(label) } }
                     if (img != null && !t.editing) OutlinedButton(onClick = { t.editing = true }) {
                         Text(if (t.edit.identity) tr("Crop") else tr("Crop ✓"))
                     }
@@ -327,4 +327,21 @@ internal fun TxPacketMap(desk: Boolean = false) {
         Hint(tr("Grey: not sent yet · green: sent · amber: on air. K of N are needed per part."))
     }
     if (desk) Panel(tr("Packets"), content = body) else Section(tr("Packets"), content = body)
+}
+
+/** "Test card" with a choice: the small one (640 x 480) or Full HD (1920 x 1080, with a row
+ *  scale: how far a partly received picture is exact). [button] draws the button. */
+@Composable
+internal fun TestCardButton(button: @Composable (String, () -> Unit) -> Unit) {
+    val t = TxModel
+    var open by remember { mutableStateOf(false) }
+    Box {
+        button(tr("Test card ▾")) { open = true }
+        androidx.compose.material3.DropdownMenu(open, { open = false }) {
+            androidx.compose.material3.DropdownMenuItem({ Text(tr("Test card 640×480")) }, {
+                open = false; UiHooks.testCard()?.let { t.setImage(it, "test card", crop = false) } })
+            androidx.compose.material3.DropdownMenuItem({ Text(tr("Test card Full HD 1920×1080")) }, {
+                open = false; UiHooks.asset("test_card_full.png")?.let { t.setImage(it, "test card Full HD", crop = false) } })
+        }
+    }
 }
