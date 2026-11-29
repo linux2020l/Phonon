@@ -22,6 +22,10 @@ sourceSets["main"].resources.srcDir("../../samples")
 dependencies {
     implementation(project(":shared"))
     implementation(compose.desktop.currentOs)
+    // Dispatchers.Main on the PC (the Swing event thread): the screens' models post to it
+    // from their worker threads; without it every such post threw (Apache-2.0; the same
+    // version as kotlinx-coroutines-core in the build)
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.8.1")
 }
 
 // The core next to the app: resources/<os>-<arch>/phonon_jni.dll (Compose Desktop packs the

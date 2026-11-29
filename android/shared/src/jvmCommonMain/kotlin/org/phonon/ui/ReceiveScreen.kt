@@ -27,6 +27,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -59,9 +62,18 @@ import kotlinx.serialization.json.jsonPrimitive
 fun ReceiveScreen(wide: Boolean) {
     val m = RxModel
     val s = SettingsStore.current
-    if (wide) Panes(true, { RxButtons(); RxStatus(m.status, m.levelDb, s) },
-        { RxPicture() },
-        { RxFileCard(); RxResultCard(); RxSaved(); RxLog() })
+    // a wide window: the controls, lamps and results in a column on the left; on the right a
+    // big waterfall over the picture (as on a WebSDR), the main thing to watch on a PC
+    if (wide) Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.width(400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            RxButtons(); RxStatus(m.status, m.levelDb, s, waterfall = false); RxFileCard(); RxResultCard(); RxSaved(); RxLog()
+        }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            if (s.waterfall) Waterfall(RxModel.waterfall, s, height = 240.dp)
+            Box(Modifier.widthIn(max = 1000.dp)) { RxPicture() }
+        }
+    }
     else Panes(false, {
         RxButtons(); RxStatus(m.status, m.levelDb, s); RxPicture(); RxFileCard(); RxResultCard(); RxSaved(); RxLog()
     })
@@ -99,9 +111,9 @@ private fun lampColor(state: String): Color {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun RxStatus(st: JsonObject?, level: Double?, s: Settings) {
+fun RxStatus(st: JsonObject?, level: Double?, s: Settings, waterfall: Boolean = s.waterfall) {
     Section(null) {
-        if (s.waterfall) Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (waterfall) Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) { Lamps(st) }
             Waterfall(RxModel.waterfall, s, Modifier.weight(1f), compact = true)
         } else FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

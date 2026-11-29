@@ -31,7 +31,8 @@ fun main() {
     // voice messages: played by the system's player (Java has no Opus); recording them on the
     // PC needs an Opus encoder (later), so voiceStart stays "cannot"
     UiHooks.playAudio = { path -> runCatching { java.awt.Desktop.getDesktop().open(java.io.File(path)) } }
-    UiHooks.testCard = { Thread.currentThread().contextClassLoader.getResourceAsStream("test_card.png")?.use { it.readBytes() } }
+    // by this class's loader: the UI thread's context loader is not the app's in the packaged app
+    UiHooks.testCard = { UiHooks::class.java.getResourceAsStream("/test_card.png")?.use { it.readBytes() } }
     application {
         Window(onCloseRequest = ::exitApplication, title = about, icon = painterResource("phonon.png"),
             state = rememberWindowState(width = 1280.dp, height = 840.dp)) {

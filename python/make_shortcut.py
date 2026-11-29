@@ -59,8 +59,11 @@ def main() -> int:
         dest = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "Phonon"
         # the old copy is renamed aside first: a rename fails whole (nothing touched) while
         # the app runs, where deleting file by file would leave a half-removed app
-        old = dest.with_name("Phonon.old")
-        shutil.rmtree(old, ignore_errors=True)
+        for old in dest.parent.glob("Phonon.old*"):     # leftovers of earlier updates
+            shutil.rmtree(old, ignore_errors=True)
+        n = 0
+        while (old := dest.with_name(f"Phonon.old{n or ''}")).exists():
+            n += 1                                      # a leftover still locked: another name
         try:
             if dest.exists():
                 dest.rename(old)

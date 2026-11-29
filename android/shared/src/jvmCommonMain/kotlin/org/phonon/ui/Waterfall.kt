@@ -15,6 +15,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
@@ -153,7 +155,8 @@ class WaterfallModel(val cols: Int = 480, val rows: Int = 160) {
 /** The waterfall: optional spectrum line, the picture, a kHz axis. compact: inside the
  *  receive status card next to the lamps (no title, a little lower). */
 @Composable
-fun Waterfall(m: WaterfallModel, s: Settings, modifier: Modifier = Modifier, compact: Boolean = false) {
+fun Waterfall(m: WaterfallModel, s: Settings, modifier: Modifier = Modifier, compact: Boolean = false,
+              height: androidx.compose.ui.unit.Dp? = null) {
     val sig = LocalSignal.current
     @Suppress("UNUSED_VARIABLE") val v = m.version      // redraw on new rows
     val bmp = PlatformImages.imageBitmap(m.pixels())
@@ -169,7 +172,7 @@ fun Waterfall(m: WaterfallModel, s: Settings, modifier: Modifier = Modifier, com
             drawLine(sig.scopeLine, Offset(0f, size.height - 1), Offset(size.width, size.height - 1))
             drawPath(p, sig.phosphor, style = Stroke(1.5f))
         }
-        Canvas(Modifier.fillMaxWidth().height(if (compact) (if (s.spectrumPlot) 104.dp else 140.dp) else 140.dp)) {
+        Canvas(Modifier.fillMaxWidth().height(height ?: if (compact) (if (s.spectrumPlot) 104.dp else 140.dp) else 140.dp)) {
             drawImage(bmp, IntOffset.Zero, IntSize(bmp.width, bmp.height), IntOffset.Zero,
                 IntSize(size.width.toInt(), size.height.toInt()))
             for (k in 1 until 6) {                    // a grid line every 4 kHz
@@ -177,10 +180,14 @@ fun Waterfall(m: WaterfallModel, s: Settings, modifier: Modifier = Modifier, com
                 drawLine(sig.scopeLine, Offset(x, 0f), Offset(x, size.height))
             }
         }
-        Row(Modifier.fillMaxWidth()) {
-            listOf("0", "4", "8", "12", "16", "20", "24 kHz").forEachIndexed { i, t ->
-                Box(Modifier.weight(if (i == 6) 1.4f else 1f)) { Text(t, fontSize = 10.sp, color = sig.scopeFg) }
+        // each label under its grid line (0, 4 ... 20 kHz), "24 kHz" ending at the right edge
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val w = maxWidth
+            listOf("0", "4", "8", "12", "16", "20").forEachIndexed { i, t ->
+                Text(t, fontSize = 10.sp, color = sig.scopeFg,
+                    modifier = Modifier.offset(x = w * i / 6 - (if (i == 0) 0.dp else 5.dp)))
             }
+            Text("24 kHz", fontSize = 10.sp, color = sig.scopeFg, modifier = Modifier.align(Alignment.TopEnd))
         }
     }
 }

@@ -65,8 +65,9 @@ fun PhononApp(about: String, theme: ThemeMode = ThemeMode.System,
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val wide = maxWidth >= 840.dp
                 Column(Modifier.fillMaxSize()) {
-                    // the title bar carries nothing while receiving: Receive gets its pixels (the author)
-                    if (screen != Screen.Receive) {
+                    // the title bar carries nothing while receiving: on a phone Receive gets its
+                    // pixels (the author); a wide window keeps it, so the rail never jumps
+                    if (wide || screen != Screen.Receive) {
                         TopBar(about)
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                     }
