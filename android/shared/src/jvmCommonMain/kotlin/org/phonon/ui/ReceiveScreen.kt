@@ -75,13 +75,15 @@ fun ReceiveScreen(wide: Boolean) {
             RxFileCard(); RxResultCard(); RxSaved(); RxLog()
         }
         if (s.pictureRight) side()
+        // the picture about 60 % of the height, the packet map under it (the author)
         Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            RxPicture(Modifier.fillMaxWidth().weight(1f))
+            RxPicture(Modifier.fillMaxWidth().weight(1.5f))
+            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) { RxPacketMap(always = true) }
         }
         if (!s.pictureRight) side()
     }
     else Panes(false, {
-        RxButtons(); RxStatus(m.status, m.levelDb, s); RxPicture(); RxFileCard(); RxResultCard(); RxSaved(); RxLog()
+        RxButtons(); RxStatus(m.status, m.levelDb, s); RxPicture(); RxPacketMap(); RxFileCard(); RxResultCard(); RxSaved(); RxLog()
     })
 }
 
@@ -216,6 +218,42 @@ private fun RxPicture(size: Modifier = Modifier.fillMaxWidth().aspectRatio(4f / 
             color = sig.scopeFg, textAlign = TextAlign.Center, modifier = Modifier.padding(24.dp))
         if (m.caption.isNotEmpty()) Text(m.caption.uppercase(), fontSize = 10.sp, color = sig.scopeFg,
             modifier = Modifier.align(Alignment.BottomStart).background(sig.scope.copy(alpha = 0.7f)).padding(6.dp))
+    }
+}
+
+/**
+ * The receive packet map: a row per object (picture part, file part), a cell per packet:
+ * green received (lighter: repair packets beyond the first K), grey not (yet). K of the
+ * cells are enough to rebuild the part. [always]: shown empty too (the PC keeps its place).
+ */
+@Composable
+private fun RxPacketMap(always: Boolean = false) {
+    val m = RxModel
+    @Suppress("UNUSED_VARIABLE") val v = m.mapVersion       // redraw on new packets
+    val rows = m.mapRows.values.sortedBy { it.obj }
+    if (rows.isEmpty() && !always) return
+    val sig = LocalSignal.current
+    val faint = MaterialTheme.colorScheme.surfaceVariant
+    Section("Packets") {
+        if (rows.isEmpty()) Hint("The packets of a transmission appear here as they arrive.")
+        rows.forEach { r ->
+            val got = (0 until r.n).count { m.received(r.obj, it) }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(r.label, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(56.dp))
+                androidx.compose.foundation.Canvas(Modifier.weight(1f).height(12.dp)) {
+                    val w = size.width / r.n.coerceAtLeast(1)
+                    for (e in 0 until r.n) {
+                        val c = if (m.received(r.obj, e)) (if (e < r.k) sig.ok else sig.ok.copy(alpha = 0.55f)) else faint
+                        drawRect(c, androidx.compose.ui.geometry.Offset(e * w, 0f),
+                            androidx.compose.ui.geometry.Size((w - 1f).coerceAtLeast(1f), size.height))
+                    }
+                }
+                // received of the slots drawn, and K: any K rebuild the part
+                Text("$got/${r.n} · K ${r.k}", fontSize = 11.sp, fontFamily = FontFamily.Monospace,
+                    color = if (got >= r.k) sig.ok else MaterialTheme.colorScheme.onSurface)
+            }
+        }
+        if (rows.isNotEmpty()) Hint("Green: received (lighter: repair packets) · grey: not yet. Any K of a part rebuild it.")
     }
 }
 

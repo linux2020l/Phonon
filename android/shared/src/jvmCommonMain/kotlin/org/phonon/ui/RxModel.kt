@@ -64,6 +64,10 @@ object UiHooks {
 /** One thing received and saved (the "Received while you were away" list). */
 data class SavedItem(val name: String, val ok: Boolean)
 
+/** A row of the receive packet map: one object (picture part, file part), the K packets it
+ *  needs, and how many slots to draw (the highest packet number seen + 1, at least K). */
+data class MapRowRx(val obj: Int, val label: String, val k: Int, val n: Int)
+
 /** The result card after a transmission. */
 data class RxResult(val title: String, val ok: Boolean, val lines: List<String>)
 
@@ -84,6 +88,14 @@ object RxModel : RxListener {
     var result by mutableStateOf<RxResult?>(null)
     val log = mutableStateListOf<String>()
     val saved = mutableStateListOf<SavedItem>()
+    /** The receive packet map: rows by object, received (object, packet) cells; [mapVersion]
+     *  bumps on a change (a plain set: thousands of cells would be slow as Compose state). */
+    val mapRows = androidx.compose.runtime.mutableStateMapOf<Int, MapRowRx>()
+    val mapCells = HashSet<Long>()
+    var mapVersion by mutableStateOf(0)
+    private fun cell(obj: Int, esi: Int) = (obj.toLong() shl 32) or esi.toLong()
+    fun received(obj: Int, esi: Int) = cell(obj, esi) in mapCells
+    private fun clearMap() { mapRows.clear(); mapCells.clear(); mapVersion++ }
     /** The voice message just received (its saved file), for the Play button. */
     var voicePath by mutableStateOf<String?>(null)
     /** A file / message / encrypted or signed content: what the core knows of it (file_info). */
@@ -253,6 +265,7 @@ object RxModel : RxListener {
     }
 
     private fun clear() {
+        clearMap()
         file = null
         picture = null
         caption = ""
@@ -315,7 +328,31 @@ object RxModel : RxListener {
                         d["df"]!!.jsonPrimitive.double, humanFec(h)))
                     if (log.size > 40) log.removeAt(log.size - 1)
                 }
+                "packet" -> {
+                    val obj = d["obj"]!!.jsonPrimitive.int
+                    val esi = d["esi"]!!.jsonPrimitive.int
+                    val k = d["k"]!!.jsonPrimitive.int
+                    val old = mapRows[obj]
+                    mapRows[obj] = MapRowRx(obj, d["label"]?.jsonPrimitive?.content ?: "$obj", k, maxOf(old?.n ?: k, esi + 1, k))
+                    mapCells.add(cell(obj, esi))
+                    mapVersion++
+                }
+                "memory" -> {                       // a picture kept from an earlier transmission
+                    d["rows"]?.jsonArray?.forEach { r ->
+                        val a = r.jsonArray
+                        val obj = a[0].jsonPrimitive.int
+                        val k = a[2].jsonPrimitive.int
+                        mapRows[obj] = MapRowRx(obj, a[1].jsonPrimitive.content, k, maxOf(mapRows[obj]?.n ?: k, k))
+                    }
+                    d["cells"]?.jsonArray?.forEach { c ->
+                        val (obj, esi) = c.jsonArray.map { it.jsonPrimitive.int }
+                        mapCells.add(cell(obj, esi))
+                        mapRows[obj]?.let { r -> if (esi + 1 > r.n) mapRows[obj] = r.copy(n = esi + 1) }
+                    }
+                    mapVersion++
+                }
                 "layout" -> {
+                    clearMap()                      // a new picture; "memory" refills what was kept
                     val sz = d["size"]?.jsonArray
                     if (sz != null && sz.size == 2) size = "${sz[0].jsonPrimitive.int}x${sz[1].jsonPrimitive.int}"
                     caption = "receiving · $size"
@@ -392,6 +429,7 @@ private fun kotlinx.serialization.json.JsonPrimitive.contentOrNullSafe(): String
 /** The core's code ids as people read them: ldpc12 -> LDPC 1/2, ldpc23 -> LDPC 2/3,
  *  ldpc -> LDPC 7/8 (ldpc.CODES: k = 1016, 1360, 1784 of n = 2040). */
 fun humanFec(text: String): String = text
-    .replace(Regex("\bldpc12\b"), "LDPC 1/2")
-    .replace(Regex("\bldpc23\b"), "LDPC 2/3")
-    .replace(Regex("\bldpc\b"), "LDPC 7/8")
+    // "\\b" (a word boundary): a plain "\b" in a Kotlin string is the backspace character
+    .replace(Regex("\\bldpc12\\b"), "LDPC 1/2")
+    .replace(Regex("\\bldpc23\\b"), "LDPC 2/3")
+    .replace(Regex("\\bldpc\\b"), "LDPC 7/8")
