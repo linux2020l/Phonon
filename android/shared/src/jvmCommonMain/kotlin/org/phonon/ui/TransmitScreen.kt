@@ -69,7 +69,8 @@ fun TransmitScreen(wide: Boolean) {
         delay(300)
         t.encode()
     }
-    if (wide) Panes(true, { TxPresets(); TxContent(true) }, { TxModems() }, { TxActions(); TxPacketMap(); TxAdvanced() })
+    if (wide && isDesktop) TransmitDesktop()
+    else if (wide) Panes(true, { TxPresets(); TxContent(true) }, { TxModems() }, { TxActions(); TxPacketMap(); TxAdvanced() })
     else Panes(false, { TxPresets(); TxContent(); TxModems(); TxActions(); TxPacketMap(); TxAdvanced() })
 }
 
@@ -215,7 +216,7 @@ private fun TxModems() {
     }
 }
 
-private fun airtimeText(s: Double): String = when {
+internal fun airtimeText(s: Double): String = when {
     s < 60 -> String.format(Locale.US, "%.0f s", s)
     s < 3600 -> String.format(Locale.US, "%d:%02d", (s / 60).toInt(), (s % 60).toInt())
     else -> String.format(Locale.US, "%.1f h", s / 3600)
@@ -298,7 +299,7 @@ private fun TxAdvanced() {
 /** The packets of the built signal: grey not sent, green sent, amber on air now (follows
  *  the playback position). One row per object (picture part / file part). */
 @Composable
-private fun TxPacketMap() {
+internal fun TxPacketMap(desk: Boolean = false) {
     val t = TxModel
     if (t.mapRows.isEmpty() || t.builtKey != t.key()) return
     val sig = LocalSignal.current
@@ -309,7 +310,7 @@ private fun TxPacketMap() {
         val c = when { b.end <= pos -> 1; b.start <= pos -> 2; else -> break }
         b.packets.forEach { state[it] = c }
     }
-    Section(tr("Packets")) {
+    val body: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
         t.mapRows.forEach { r ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(r.label, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(56.dp))
@@ -323,4 +324,5 @@ private fun TxPacketMap() {
         }
         Hint(tr("Grey: not sent yet · green: sent · amber: on air. K of N are needed per part."))
     }
+    if (desk) Panel(tr("Packets"), content = body) else Section(tr("Packets"), content = body)
 }

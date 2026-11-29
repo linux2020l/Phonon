@@ -200,6 +200,10 @@ pub fn call(name: &str, a: &Args, blobs: &[Vec<u8>]) -> Res {
         "dialog_open" => crate::dialogs::open(&a.str(0)?, &a.str(1)?).map(Out::Str),
         "dialog_save" => crate::dialogs::save(&a.str(0)?, &a.str(1)?).map(Out::Str),
         "dialog_folder" => crate::dialogs::folder(&a.str(0)?, &a.str(1)?).map(Out::Str),
+        "loopback_devices" => crate::loopback::devices().map(Out::Str),
+        "loopback_start" => crate::loopback::start(&a.str(0)?).map(Out::Str),
+        "loopback_read" => crate::loopback::read().map(Out::Bytes),
+        "loopback_stop" => { crate::loopback::stop(); Ok("ok".to_string().into()) }
         "window_caption" => Ok(crate::window::set_caption(a.bool(0), a.i64(1)? as u32, a.i64(2)? as u32).to_string().into()),
         "about" => Ok(format!("Phonon v{} · {} · {} · Rust core", table()["app_version"].as_str().unwrap_or("?"),
                               table()["tx_version"].as_str().unwrap_or("?"),

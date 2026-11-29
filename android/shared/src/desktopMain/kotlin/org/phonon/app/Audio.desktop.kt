@@ -19,7 +19,16 @@ actual object AudioDevices {
             .map { AudioDevice(it, it.name) }
 
     actual fun outputs() = mixers(DataLine.Info(SourceDataLine::class.java, STEREO))
-    actual fun inputs() = mixers(DataLine.Info(TargetDataLine::class.java, MONO))
+    /** The microphones / line inputs, then "Loopback: <output>" = what that output plays
+     *  (WASAPI loopback in the core, loopback.rs: a WebSDR in the browser, an SDR program). */
+    actual fun inputs() = mixers(DataLine.Info(TargetDataLine::class.java, MONO)) + loopbacks()
+
+    private fun loopbacks(): List<AudioDevice> = runCatching {
+        kotlinx.serialization.json.Json.parseToJsonElement(Core.str("loopback_devices"))
+            .let { it as kotlinx.serialization.json.JsonArray }
+            .map { (it as kotlinx.serialization.json.JsonPrimitive).content }
+            .map { AudioDevice(Loopback(it), "Loopback: $it") }
+    }.getOrDefault(emptyList())
     actual fun sources(): List<Pair<Int, String>> = listOf(0 to "default")
 }
 
@@ -69,13 +78,18 @@ actual class Player actual constructor() : PcmSink {
     }
 }
 
+/** An input that records an output (the core's WASAPI loopback). */
+class Loopback(val output: String)
+
 actual class Recorder actual constructor() {
     @Volatile private var running = false
     @Volatile private var level = -120.0
     actual val levelDb: Double get() = level
+    @Volatile private var generation = 0
 
     actual fun start(source: Int, device: AudioDevice?, onChunk: (ByteArray) -> Unit) {
         stop()
+        (device?.ref as? Loopback)?.let { startLoopback(it, onChunk); return }
         val l = (device?.ref as? Mixer.Info)?.let { AudioSystem.getTargetDataLine(MONO, it) }
             ?: AudioSystem.getTargetDataLine(MONO)
         l.open(MONO, SAMPLE_RATE * 2)               // 1 s of slack
@@ -96,6 +110,31 @@ actual class Recorder actual constructor() {
                 }
             }
             l.stop(); l.close()
+        }
+    }
+
+    /** The core collects the loopback sound; read it every 50 ms, hand it on in 100 ms blocks. */
+    private fun startLoopback(lb: Loopback, onChunk: (ByteArray) -> Unit) {
+        Core.str("loopback_start", lb.output)
+        val my = ++generation                       // a quick stop + start: the old reader must not stop the new session
+        running = true
+        thread(name = "loopback-reader", isDaemon = true) {
+            val block = SAMPLE_RATE / 10 * 2
+            var pending = ByteArray(0)
+            try {
+                while (running && generation == my) {
+                    Thread.sleep(50)
+                    pending += Core.bytes("loopback_read")
+                    while (pending.size >= block) {
+                        val b = pending.copyOf(block)
+                        pending = pending.copyOfRange(block, pending.size)
+                        level = peakDb(b)
+                        onChunk(b)
+                    }
+                }
+            } finally {
+                if (generation == my) runCatching { Core.str("loopback_stop") }
+            }
         }
     }
 

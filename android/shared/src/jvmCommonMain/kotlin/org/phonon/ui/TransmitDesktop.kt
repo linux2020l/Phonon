@@ -1,0 +1,309 @@
+package org.phonon.ui
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.phonon.app.AudioDevices
+import java.util.Locale
+
+/*
+ * Transmit on a PC window (the author, 2026-11-29: the PC layout must look like a desktop
+ * program, not a phone's). A toolbar on top (what to send, its source, where the sound
+ * goes), the receiver's view of the picture as the main area with the packets under it,
+ * a side column with the modem table and the picture's settings as a form, and an action
+ * bar at the bottom (Transmit, Send more, the rest in "⋮", the plan / progress). The phone
+ * keeps TransmitScreen's one column.
+ */
+
+/** Quality presets (the author's plan: Fast / Balanced / Best, the exact slider in the same row). */
+private val QUALITY = listOf(30f to "Fast", 50f to "Balanced", 80f to "Best")
+
+@Composable
+fun TransmitDesktop() = CompactUi {
+    val t = TxModel
+    Column(Modifier.fillMaxSize()) {
+        TxToolbar()
+        HorizontalDivider()
+        Row(Modifier.weight(1f).fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TxMainArea(Modifier.weight(1f))
+                // the packets once a signal is built, under the picture (their own scroll when many)
+                if (t.mapRows.isNotEmpty() && t.builtKey == t.key())
+                    Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) { TxPacketMap(desk = true) }
+            }
+            Column(Modifier.width(400.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TxModemTable(Modifier.weight(1f))
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TxContentSettings()
+                    TxAdvancedPanel()
+                }
+            }
+        }
+        HorizontalDivider()
+        TxActionBar()
+    }
+}
+
+@Composable
+private fun TxToolbar() {
+    val t = TxModel
+    val s = SettingsStore.current
+    val outputs = remember { AudioDevices.outputs().map { it.label } }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        DeskTabs(listOf("picture" to tr("Picture"), "file" to tr("File"), "text" to tr("Text"), "voice" to tr("Voice")),
+            t.content, { t.content = it })
+        Spacer(Modifier.width(8.dp))
+        when (t.content) {
+            "picture" -> {
+                DeskButton(tr("Pick picture…"), { UiHooks.openFile("image/*") { b, n -> if (b != null) t.post { t.setImage(b, n ?: "picture") } } },
+                    primary = true)
+                DeskButton(tr("Test card"), { UiHooks.testCard()?.let { t.setImage(it, "test card", crop = false) } })
+                if (t.image != null && !t.editing)
+                    DeskButton(if (t.edit.identity) tr("Crop") else tr("Crop ✓"), { t.editing = true })
+            }
+            "file" -> DeskButton(tr("Pick file…"), { UiHooks.openFile("*/*") { b, n -> if (b != null) { t.file = b; t.fileName = n ?: "file" } } },
+                primary = true)
+            "voice" -> {
+                DeskButton(if (t.recordingVoice) tr("■  Stop recording") else tr("●  Record"), { t.toggleVoice() }, primary = true)
+                DeskButton(tr("▶  Play"), { t.playVoice() }, enabled = t.voice != null && !t.recordingVoice)
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        Text(tr("Output"), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        DeskSelect(outputs.map { it to it }, s.outputDevice, { v -> SettingsStore.update { it.copy(outputDevice = v) } },
+            Modifier.width(240.dp))
+    }
+}
+
+@Composable
+private fun TxMainArea(modifier: Modifier) {
+    val t = TxModel
+    val sig = LocalSignal.current
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        when (t.content) {
+            "picture" -> {
+                val img = t.image
+                if (t.editing && img != null) Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                    CropEditor(img) { t.editing = false }
+                } else Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(sig.scope),
+                    contentAlignment = Alignment.Center) {
+                    val p = t.preview
+                    if (p != null) Image(p, null, Modifier.fillMaxSize().padding(4.dp), contentScale = ContentScale.Fit,
+                        filterQuality = FilterQuality.Medium)
+                    else Text(tr("Pick a picture"), color = sig.scopeFg)
+                    Text(tr("RX PREVIEW"), fontSize = 10.sp, color = sig.scopeFg,
+                        modifier = Modifier.align(Alignment.TopStart).background(sig.scope.copy(alpha = 0.7f)).padding(6.dp))
+                }
+                Text(t.info, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+            }
+            "file" -> Panel(null, Modifier.weight(1f)) {
+                Text(if (t.file == null) tr("No file chosen") else t.fileName, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                if (t.info.isNotEmpty() && t.file != null) Text(t.info, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                if (t.file == null) Hint(tr("Any file: it arrives under its name, checked by its CRC."))
+            }
+            "voice" -> Panel(null, Modifier.weight(1f)) {
+                Text(when {
+                    t.recordingVoice -> tr("Recording… press Stop recording when done.")
+                    t.voiceNote.isNotEmpty() -> t.voiceNote
+                    t.voice == null -> tr("Record a voice message (Opus, ~0.8 kB per second of speech).")
+                    else -> String.format(Locale.US, "%.1f s recorded · ", t.voiceSeconds) + t.info
+                }, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+            }
+            else -> {
+                OutlinedTextField(t.text, { t.text = it }, Modifier.fillMaxWidth().weight(1f),
+                    label = { Text(tr("Message")) }, textStyle = MaterialTheme.typography.bodyMedium)
+                if (t.info.isNotEmpty() && t.text.isNotBlank()) Text(t.info, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+            }
+        }
+    }
+}
+
+/** The modems as a table: family tabs, then name | time on air | ★, the selected row filled. */
+@Composable
+private fun TxModemTable(modifier: Modifier) {
+    val t = TxModel
+    val s = SettingsStore.current
+    val fams = listOf("digital" to tr("Phonon"), "analog" to tr("Analog"), "sstv" to tr("SSTV"), "fav" to tr("★"))
+    val list = t.modems.filter { m ->
+        if (t.family == "fav") m.id in s.favourites else m.family == t.family && m.id !in s.hidden
+    }
+    LaunchedEffect(t.family, t.encodeVersion) { t.computeAirtimes(list) }
+    Panel(tr("Modem"), modifier) {
+        DeskTabs(fams, t.family, { t.family = it })
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+            Text(tr("Name"), Modifier.weight(1f), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tr("Time on air"), Modifier.width(80.dp), fontSize = 11.sp, textAlign = TextAlign.End,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(30.dp))
+        }
+        if (list.isEmpty()) Hint(if (t.family == "fav") tr("Star a modem (☆) to keep it here.") else tr("All modes of this family are hidden (Settings)."))
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            list.forEach { m ->
+                val sel = m.id == t.modem
+                Row(Modifier.fillMaxWidth().height(30.dp).clip(RoundedCornerShape(5.dp))
+                    .background(if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)
+                    .clickable { t.modem = m.id }.padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(m.label.substringBefore("  ("), Modifier.weight(1f), fontSize = 13.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (sel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+                    Text(t.airtimes[m.id]?.let { airtimeText(it) } ?: "…", Modifier.width(80.dp), fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace, textAlign = TextAlign.End)
+                    val fav = m.id in s.favourites
+                    Text(if (fav) "★" else "☆", fontSize = 15.sp, textAlign = TextAlign.Center,
+                        color = if (fav) LocalSignal.current.warn else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.width(30.dp).clickable {
+                            SettingsStore.update { it.copy(favourites = if (fav) it.favourites - m.id else it.favourites + m.id) }
+                        })
+                }
+            }
+        }
+    }
+}
+
+/** The picture's settings as a form (only for a picture; SSTV fixes them). */
+@Composable
+private fun TxContentSettings() {
+    val t = TxModel
+    if (t.content != "picture") return
+    Panel(tr("Picture")) {
+        if (t.modem.startsWith("sstv-")) { Hint(tr("SSTV: the mode fixes size and quality; the picture is cropped to fit.")); return@Panel }
+        FormRow(tr("Size limit")) {
+            DeskSelect(t.sizes.indices.map { it to t.sizes[it].first }, t.sizeIdx.coerceAtLeast(0), { t.sizeIdx = it }, Modifier.weight(1f))
+        }
+        if (!t.analogLike) FormRow(tr("Mode")) {
+            DeskSelect(listOf("whole" to tr("whole picture"), "hybrid" to tr("hybrid (preview + 2×2 tiles)"),
+                "tiles" to tr("2×2 tiles"), "strips" to tr("4 strips (top down)")), t.mode, { t.mode = it }, Modifier.weight(1f))
+        }
+        val analog = t.modem.endsWith("-analog")
+        FormRow(if (analog) tr("Detail sent") else tr("Quality")) {
+            DeskTabs(QUALITY.map { it.first to tr(it.second) }, QUALITY.firstOrNull { it.first == t.quality.toInt().toFloat() }?.first ?: -1f,
+                { t.quality = it })
+        }
+        FormRow("") { DeskSlider(t.quality, 5f..100f, "${t.quality.toInt()}") { t.quality = it.toInt().toFloat() } }
+        DeskCheck(tr("Greyscale"), t.grey, { t.grey = it }, tr("about a third smaller"))
+    }
+}
+
+@Composable
+private fun TxAdvancedPanel() {
+    val t = TxModel
+    var open by remember { mutableStateOf(false) }
+    Panel(null) {
+        Row(Modifier.fillMaxWidth().clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
+            Text(tr("Advanced"), Modifier.weight(1f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if (open) "▲" else "▼", fontSize = 11.sp)
+        }
+        if (!open) return@Panel
+        DeskCheck(tr("Beacon"), t.beacon, { t.beacon = it }, tr("repeat until Stop"))
+        FormRow(tr("Speaker")) {
+            DeskTabs(listOf("both" to tr("Both"), "left" to tr("Left"), "right" to tr("Right")), t.speaker, { t.speaker = it })
+        }
+        FormRow(tr("Level")) {
+            DeskSlider(SettingsStore.current.level, 0.05f..2f, "${(SettingsStore.current.level * 100).toInt()} %") { v ->
+                SettingsStore.update { it.copy(level = v) } }
+        }
+        if (t.analogLike) return@Panel
+        FormRow(tr("Error correction")) {
+            DeskSelect(listOf("auto" to tr("auto (by modem)"), "ldpc12" to tr("LDPC 1/2 (robust)"), "ldpc23" to tr("LDPC 2/3"),
+                "ldpc" to tr("LDPC 7/8 (fast)"), "rs" to tr("Reed-Solomon (old)")), t.fec, { t.fec = it }, Modifier.weight(1f))
+        }
+        FormRow(tr("Repair packets")) {
+            DeskSlider(if (t.repair < 0) 10f else t.repair, 0f..100f, if (t.repair < 0) tr("auto") else "${t.repair.toInt()} %", 19) { t.repair = it }
+        }
+        if (t.repair >= 0) FormRow("") { DeskButton(tr("Repair: back to auto"), { t.repair = -1f }) }
+        FormRow(tr("Interleaving")) {
+            DeskSelect(listOf(0 to tr("auto (by modem)"), 1 to "1", 4 to "4", 8 to "8", 16 to "16", 24 to "24", 48 to "48"),
+                t.depth, { t.depth = it }, Modifier.weight(1f))
+        }
+        FormRow(tr("Band")) {
+            DeskSelect(listOf("own" to tr("the modem's own band"), "1000-2000" to tr("1000-2000 Hz (narrow radio filter)"),
+                "300-2700" to tr("300-2700 Hz (SSB / voice channel)")), t.band, { t.band = it }, Modifier.weight(1f))
+        }
+        DeskCheck(tr("Encrypt"), t.encrypt, { t.encrypt = it }, tr("NOT allowed on amateur bands"))
+        if (t.encrypt) OutlinedTextField(t.passphrase, { t.passphrase = it }, Modifier.fillMaxWidth(),
+            label = { Text(tr("Passphrase")) }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+            textStyle = MaterialTheme.typography.bodyMedium)
+        val k = remember { t.keyInfo() }
+        DeskCheck(tr("Sign"), t.sign && k.isNotEmpty(), { if (k.isNotEmpty()) t.sign = it },
+            if (k.isEmpty()) tr("make a signing key first (Keys)") else tr("with my callsign: legal on amateur bands"))
+    }
+}
+
+/** Transmit / Stop, Send more, "⋮" (Save WAV, Self-test), then the plan or the progress. */
+@Composable
+private fun TxActionBar() {
+    val t = TxModel
+    val upToDate = t.builtKey == t.key()
+    val hasSource = when (t.content) { "picture" -> t.image != null; "file" -> t.file != null; "voice" -> t.voice != null && !t.recordingVoice; else -> t.text.isNotBlank() }
+    val keyMissing = t.encrypt && t.passphrase.isEmpty() && !t.analogLike
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (t.playing) DeskButton(tr("Stop"), { t.stop() }, Modifier.width(180.dp), color = LocalSignal.current.bad)
+        else DeskButton(if (t.building) tr("Building…") else if (upToDate) (if (t.beacon) tr("Transmit (beacon)") else tr("Transmit")) else tr("Build signal"),
+            { if (upToDate) t.play() else t.build() }, Modifier.width(180.dp), enabled = hasSource && !keyMissing && !t.building, primary = true)
+        DeskButton(tr("Send more"), { t.play(more = true) }, enabled = upToDate && !t.playing && !t.analogLike)
+        MoreMenu(listOf(
+            Triple(tr("Save WAV…"), upToDate && !t.playing) { t.saveWav() },
+            Triple(tr("Self-test: listen while sending"), upToDate && !t.playing && !RxModel.listening) { RxModel.listen(); t.play() },
+        ))
+        Spacer(Modifier.width(8.dp))
+        val total = if (t.playingAirtime > 0) t.playingAirtime else t.airtime
+        Column(Modifier.weight(1f)) {
+            if (t.playing && total > 0) {
+                LinearProgressIndicator(progress = { (minOf(t.position, total) / total).toFloat() }, modifier = Modifier.fillMaxWidth())
+                Text(String.format(Locale.US, "%.1f / %.1f s", minOf(t.position, total), total), fontSize = 12.sp)
+            } else {
+                val line = when {
+                    keyMissing -> tr("Encryption is on: enter a passphrase (Advanced).")
+                    t.playNote.isNotEmpty() -> t.playNote
+                    upToDate || t.building -> t.plan
+                    t.builtKey != null -> tr("Settings changed: press Build signal.")
+                    else -> ""
+                }
+                Text(line, fontSize = 12.sp, fontFamily = FontFamily.Monospace, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}

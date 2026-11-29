@@ -15,6 +15,7 @@ Everything below stays planned; this only says what the first release waits for.
 | | receiver mode Auto / Phonon / SSTV (SSTV only: a more sensitive no-VIS search) and an SSTV view when SSTV arrives (manual mode, Try harder, slant, its picture history; no packet map); one Receive screen with auto-select, the two receivers stay technically separate (sstv::Live beside the Phonon receiver) (the author, 2026-11-29) |
 | | MMSSTV Engine (JE3HHT's SSTV DLL, Windows only, freeware with its own terms) as a REFERENCE in the SSTV tests on the PC (decode the same recordings, compare), never shipped: our GPL-3.0 does not allow bundling it. Only if we cannot match it: a licence change / exception, the author's decision (2026-11-29) |
 | | SSTV test corpus: live recordings of several encoders (MMSSTV, phone apps, QSSTV), a live_regress for SSTV, compared with Robot36 / MMSSTV decoding the same (the author tests SSTV by hand meanwhile) |
+| | Android loopback (maybe never): AudioPlaybackCapture (Android 10+) could receive a WebSDR playing in the phone's browser, but needs the screen-capture consent each time and apps may forbid capture; a rare use on a phone. The PC has it (WASAPI loopback, 2026-11-29) |
 | channel test, basic verdict (24) | |
 | airtime estimate, crop, simple callsign | |
 | system requirements, About, dated names, auto-save | |
@@ -65,6 +66,13 @@ Everything below stays planned; this only says what the first release waits for.
 | Decision-directed noise estimate (E7 variant) | lost badly on HF fading | E7 |
 
 ## Next (in this order unless decided otherwise)
+
+**Long tests (next, the author 2026-11-29; `-Plong`, run by hand, ~30-60 min):** an 8K picture
+built and received in full on air-1024qam (~33 min of audio); a 10-20 MB file built and
+received, compared byte for byte; the receiver's peak memory on an hour-long signal (the
+phone!); the same with a clock error (--ppm 30). Done so far: BigBuildTest (1080p / 4K / 8K
+build on all 20 modems, auto-tiled) and LoopbackTest (-Pbig: every modem build -> receive at
+quality 90 within 120 s of airtime, a 4K auto-tiled picture through the fastest modem).
 
 **Release goal (the author, 2026-11-28):** after the full release Phonon installs like any
 ordinary app, on the phone and on the PC: an APK / store build and a Windows installer

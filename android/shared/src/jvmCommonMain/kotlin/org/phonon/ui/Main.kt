@@ -71,6 +71,7 @@ fun SettingsScreen(wide: Boolean, about: String) {
     val s = SettingsStore.current
     fun set(f: (Settings) -> Settings) = SettingsStore.update(f)
     val inputs = remember { AudioDevices.inputs().map { it.label } }
+    val outputs = remember { AudioDevices.outputs().map { it.label } }
     val sources = remember { AudioDevices.sources() }
     Panes(wide, {
         Section(tr("Receiving")) {
@@ -113,6 +114,7 @@ fun SettingsScreen(wide: Boolean, about: String) {
     }, {
         Section(tr("Audio")) {
             Dropdown(tr("Input"), inputs.map { it to it }, s.inputDevice, { v -> set { it.copy(inputDevice = v) } })
+            Dropdown(tr("Output"), outputs.map { it to it }, s.outputDevice, { v -> set { it.copy(outputDevice = v) } })
             if (sources.size > 1) Dropdown(tr("Microphone mode"), sources,
                 if (sources.any { it.first == s.micSource }) s.micSource else sources.first().first,
                 { v -> set { it.copy(micSource = v) } })
