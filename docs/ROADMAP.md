@@ -459,7 +459,9 @@ before the protocol settles (the Python GUI is handier while it changes).
        MN / MC; real MMSSTV / ISS recordings.
     7. **Rust port + live receiver DONE** (2026-11-29, E30 6): sstv.rs, `sstv::Live` in the
        app's Receive, live-tested laptop -> phone (Robot 36, Martin M1, PD 120 without VIS).
-       Next: the edge smear in a room (a green stripe at Robot 36's right edge; E30 6);
+       Edge smear (Robot 36's green right edge) fixed by an edge guard (E30 6); the
+       decision-directed equaliser (+0.6 dB, the left edge) goes into SSTV's Try harder.
+       Next:
        a no-VIS picture placed by its end; SSTV transmit in the app (with the new screens);
        Try harder. The author will compare other decoders (MMSSTV, QSSTV, Robot36) with
        ours on the same recordings.

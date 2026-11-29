@@ -2038,13 +2038,24 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
        same recording on the PC: luma PSNR 23.9 (Robot 36) / 25.6 dB (Martin M1), what AWGN
        at that SNR gives. The SNR does NOT rise with the volume (50 % -> 75 %: input peak
        -41 -> -29 dBFS, SNR 12 -> 12 dB, luma 23.9 -> 24.1): the "noise" is the room's echo
-       (it grows with the signal). **Edge smear**: the first 4 and last 4 columns are off
-       (mean error 35-95 vs 7 inside; Robot 36: a green stripe on the right = the colour
-       scan's end read into the next 1200 Hz sync, Cr = Cb = 0). Not a timing error
-       (shifting the lines -0.5 ms fixes the right edge and spoils the left), and confining
-       the pixel window to its scan made the picture 3 dB worse (rejected). Open: the
-       room's impulse response from the sync pulses (as E25 / E26 for Phonon) and an
-       equaliser, or edge columns from the inner ones. A no-VIS picture's rows start at
+       (it grows with the signal).
+       **Edge smear -> edge guard.** The first and last columns were off (Robot 36 from the
+       phone: mean error 55 / 84 / 91 in the last 3 columns vs ~30 inside: a green stripe =
+       the colour scan's end read into the next 1200 Hz sync, Cr = Cb = 0). Mostly OURS,
+       not the room: even a clean loopback had 59 in Robot 36's last column (16 inside):
+       the +-1700 Hz baseband filter smears the jump to the next tone over ~0.3 ms, 2
+       pixels of Robot 36's colour. Not timing (-0.5 ms fixes the right edge, spoils the
+       left). Fix: the pixel window stays EDGE_GUARD_S = 0.25 ms inside its scan segment
+       (an edge pixel takes its nearest clean samples). Last 3 columns, error: Robot 36
+       12 dB AWGN 19 / 37 / 73 -> ~21 / 25 / 31, PD 120 18 / 33 / 61 -> ~19 / 23 / 31,
+       phone Robot 36 55 / 84 / 91 -> 26 / 30 / 31, phone Martin M1 1 / 13 / 60 -> 1 / 4 /
+       10; clean pictures as good or better (Robot 36 36.7 -> 37.5 dB); guard 0.1-0.3 ms
+       tried (the phone wants more than AWGN: its microphone path smears too).
+       A decision-directed equaliser (the picture re-synthesised from the first pass,
+       one LS FIR of 63 taps at 12 kHz with a free phase per 5 ms block: a copy rebuilt
+       from decoded frequencies drifts in phase, a plain block LS made it 6 dB WORSE)
+       fixed the left edge of the phone's Robot 36 (40 -> 27 / 15 / 10) and +0.6 dB:
+       for SSTV's Try harder. A no-VIS picture's rows start at
        the top (unknown first line): when the sender ends normally, the rows could be
        placed so the last one is the picture's last.
   - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the

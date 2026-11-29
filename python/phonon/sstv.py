@@ -628,21 +628,38 @@ def _pixel_width(snr_db: float, pixel_s: float) -> float:
     return float(np.clip(w, 1.0, 6.0))
 
 
+EDGE_GUARD_S = 0.25e-3      # E30: the baseband filter smears a scan's ends this far
+
+
 def _pixel_freq(d: np.ndarray, start_s: np.ndarray, pixel_s: float,
-                width: float = 1.0) -> np.ndarray:
+                width: float = 1.0, seg=None) -> np.ndarray:
     """Frequency of every pixel (start times start_s, all pixel_s long): the products d
     summed over a window of `width` pixels centred on the pixel, weighted by a parabola.
     width 1 is Kay's weighted phase-difference estimator (as good as a least-squares fit
     of the phase line for one tone in white noise; its taper also keeps the neighbours'
     transitions out); wider windows trade sharpness for noise (_pixel_width). The window
     is placed with fractional precision: at 12 kHz a PD 120 pixel is only 2.3 samples,
-    and rounding its start to a sample threw a third of it away."""
+    and rounding its start to a sample threw a third of it away.
+
+    seg = (start, end) s of each row's scan segment (arrays over start_s's rows): the
+    window stays EDGE_GUARD_S inside it. The receiver's +-1700 Hz filter smears the
+    jump to the next tone over ~0.3 ms (2 pixels of Robot 36's colour), so an edge
+    pixel read up to the edge mixed in the neighbour (the next 1200 Hz sync: a green
+    right edge). Edge pixels take their nearest clean samples instead (E30)."""
     # d[i] = z[i] z*[i-1]: centre -0.25 sample (measured: the decimator's delay)
     ic = (start_s + pixel_s / 2) * RX_SR - 0.25
     h = max(width * pixel_s * RX_SR / 2, 1.0)
     K = int(np.ceil(h))
+    if seg is not None:
+        lo = ((np.asarray(seg[0]) + EDGE_GUARD_S) * RX_SR - 0.25)[:, None]
+        hi = ((np.asarray(seg[1]) - EDGE_GUARD_S) * RX_SR - 0.25)[:, None]
+        ok = hi - lo >= 1.0                     # (a segment too short for a guard: none)
+        ic = np.where(ok, np.clip(ic, lo + 0.5, hi - 0.5), ic)
     n = np.floor(ic)[..., None].astype(np.int64) + np.arange(-K, K + 2)
     w = np.clip(1 - ((n - ic[..., None]) / h) ** 2, 0, None)
+    if seg is not None:
+        inside = (n >= lo[..., None]) & (n <= hi[..., None])
+        w = np.where(inside | ~ok[..., None], w, 0.0)
     s = (d[np.clip(n, 0, len(d) - 1)] * w).sum(axis=-1)
     return F_LEADER + np.angle(s) * RX_SR / (2 * np.pi)
 
@@ -682,7 +699,8 @@ def _render_lines(bb: _Baseband, m: Mode, line_start: np.ndarray, r: float,
             px = np.arange(w + 1) * (ms / w) / 1000 * r
             edges = line_start[:, None] + (acc / 1000) * r + px[None, :]
             pix = ms / w / 1000 * r
-            f = _pixel_freq(d_mode, edges[:, :-1], pix, _pixel_width(snr_db, pix)) - off
+            f = _pixel_freq(d_mode, edges[:, :-1], pix, _pixel_width(snr_db, pix),
+                            (edges[:, 0], edges[:, -1])) - off
             v = (f - F_BLACK) / (F_WHITE - F_BLACK) * 255.0
             planes[what] = np.clip(v, 0, 255)
         acc += ms

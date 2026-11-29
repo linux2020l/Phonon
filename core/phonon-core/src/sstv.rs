@@ -879,16 +879,28 @@ pub fn pixel_width(snr_db: f64, pixel_s: f64) -> f64 {
 }
 
 /// Frequency of one pixel starting at start_s (sstv._pixel_freq).
-fn pixel_freq(d: &[C], start_s: f64, pixel_s: f64, width: f64) -> f64 {
-    let ic = (start_s + pixel_s / 2.0) * RX_SR - 0.25;
+/// The baseband filter smears a scan's ends this far (sstv.EDGE_GUARD_S, E30).
+const EDGE_GUARD_S: f64 = 0.25e-3;
+
+/// Frequency of one pixel; the window stays EDGE_GUARD_S inside the scan segment
+/// `seg` = (start, end) s (sstv._pixel_freq).
+fn pixel_freq(d: &[C], start_s: f64, pixel_s: f64, width: f64, seg: (f64, f64)) -> f64 {
+    let mut ic = (start_s + pixel_s / 2.0) * RX_SR - 0.25;
     let h = (width * pixel_s * RX_SR / 2.0).max(1.0);
+    let lo = (seg.0 + EDGE_GUARD_S) * RX_SR - 0.25;
+    let hi = (seg.1 - EDGE_GUARD_S) * RX_SR - 0.25;
+    let ok = hi - lo >= 1.0;
+    if ok {
+        ic = ic.clamp(lo + 0.5, hi - 0.5);
+    }
     let kk = h.ceil() as i64;
     let base = ic.floor() as i64;
     let last = d.len() as i64 - 1;
     let mut s = C::new(0.0, 0.0);
     for o in -kk..kk + 2 {
         let n = base + o;
-        let w = (1.0 - ((n as f64 - ic) / h).powi(2)).max(0.0);
+        let inside = !ok || ((n as f64) >= lo && (n as f64) <= hi);
+        let w = if inside { (1.0 - ((n as f64 - ic) / h).powi(2)).max(0.0) } else { 0.0 };
         s += d[n.clamp(0, last) as usize] * w;
     }
     F_LEADER + s.arg() * RX_SR / (2.0 * PI)
@@ -949,9 +961,10 @@ fn render_lines(bb: &Baseband, m: &Mode, line_start: &[f64], r: f64, snr_db: f64
             let mut v = Vec::with_capacity(line_start.len() * w);
             for ls in line_start {
                 let base = ls + (acc / 1000.0) * r;
+                let seg = (base, base + w as f64 * (ms / w as f64) / 1000.0 * r);
                 for x in 0..w {
                     let start = base + x as f64 * (ms / w as f64) / 1000.0 * r;
-                    let f = pixel_freq(&d_mode, start, pix, width) - off;
+                    let f = pixel_freq(&d_mode, start, pix, width, seg) - off;
                     v.push(((f - F_BLACK) / (F_WHITE - F_BLACK) * 255.0).clamp(0.0, 255.0));
                 }
             }
