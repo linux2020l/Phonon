@@ -90,7 +90,9 @@ class MainActivity : ComponentActivity() {
                             Core.call("set_home", keys)
                             about = Core.str("about")
                             val a = JSONArray(Core.str("modem_choices"))
-                            (0 until a.length()).map { a.getJSONArray(it).let { p -> p.getString(0) to p.getString(1) } }
+                            val sstv = JSONArray(Core.str("sstv_choices"))     // classic SSTV after ours
+                            (0 until a.length()).map { a.getJSONArray(it).let { p -> p.getString(0) to p.getString(1) } } +
+                                (0 until sstv.length()).map { sstv.getJSONArray(it).let { p -> p.getString(0) to p.getString(1) } }
                         }
                     } catch (e: Throwable) {            // shown, not a crash
                         error = "Start failed:\n" + android.util.Log.getStackTraceString(e)

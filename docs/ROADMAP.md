@@ -465,6 +465,14 @@ before the protocol settles (the Python GUI is handier while it changes).
        a no-VIS picture placed by its end; SSTV transmit in the app (with the new screens);
        Try harder. The author will compare other decoders (MMSSTV, QSSTV, Robot36) with
        ours on the same recordings.
+    8. **SSTV transmit in the Android app DONE** (2026-11-29): the 40 modes after ours in
+       the modem list ("sstv-<key>"), the picture scaled to cover the mode and centre-
+       cropped, played like the analog modem; live: phone -> laptop mic, Robot 36 decoded
+       (VIS, straight, SNR 7 dB through the phone's speaker). Next (the author, 2026-11-29):
+       MMSSTV sends a preamble before the VIS (8 x 100 ms: 1900 1500 1900 1500 2300 1500
+       2300 1500 Hz; our receiver ignores it, tested): send it too (default on, as MMSSTV);
+       MMSSTV's FSK ID after the picture (the callsign): send it with the callsign of 21
+       and show a received one.
 
 ## Later: SDR (not audio)
 

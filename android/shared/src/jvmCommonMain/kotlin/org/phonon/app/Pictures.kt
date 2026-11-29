@@ -192,6 +192,18 @@ object Pictures {
         val (bw, bh) = PlatformImages.bounds(bytes) ?: throw IllegalArgumentException("cannot decode this image")
         val o = PlatformImages.orientation(bytes)
         val (ow, oh) = if (o in 5..8) bh to bw else bw to bh
+        if (modem.startsWith("sstv-")) {
+            // classic SSTV: the mode's fixed size, the picture scaled to cover it and centre-cropped
+            val size = Json.parseToJsonElement(Core.str("sstv_size", modem)).jsonArray
+            val (w, h) = size[0].jsonPrimitive.int to size[1].jsonPrimitive.int
+            val k = maxOf(w.toDouble() / ow, h.toDouble() / oh)
+            val sw = maxOf(w, kotlin.math.ceil(ow * k).toInt())
+            val sh = maxOf(h, kotlin.math.ceil(oh * k).toInt())
+            val fitted = scale(load(bytes, o, ow, oh, sw, sh), sw, sh).crop((sw - w) / 2, (sh - h) / 2, w, h)
+            val info = Json.parseToJsonElement(Core.strWith("set_sstv", arrayOf(rgbBytes(fitted)), modem)).jsonObject
+            val origJson = buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive(ow)); add(kotlinx.serialization.json.JsonPrimitive(oh)) }
+            return JsonObject(info + ("orig" to origJson)).toString()
+        }
         val analog = modem.endsWith("-analog")
         val plan = Json.parseToJsonElement(Core.str("picture_plan", ow, oh, if (analog) "whole" else mode, cols, rows, maxW, maxH)).jsonObject
         val sent = plan["sent"]!!.jsonArray

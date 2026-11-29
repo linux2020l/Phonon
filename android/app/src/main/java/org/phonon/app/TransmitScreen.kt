@@ -292,7 +292,8 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                 Dropdown("Size limit", SIZE_PRESETS.indices.map { it to sizeLabel(it) },
                     s.sizeIdx, { s.sizeIdx = it })
                 // Analog: the same slider sets how much of the picture's detail is sent.
-                LabeledSlider(if (s.modem.endsWith("-analog")) "Detail sent (% per row segment)"
+                // (classic SSTV: no quality setting, the mode fixes everything)
+                if (!s.modem.startsWith("sstv-")) LabeledSlider(if (s.modem.endsWith("-analog")) "Detail sent (% per row segment)"
                               else "WebP quality", s.quality, 5f..100f, { s.quality = it },
                     { "${it.toInt()}" })
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -326,7 +327,7 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                 val infoModem = if (takesBand) s.sendModem else s.modem
                 Text(remember(infoModem) { Core.str("modem_info", infoModem) },
                     style = MaterialTheme.typography.bodySmall)
-                if (!s.modem.endsWith("-analog")) {   // analog has no FEC / packets
+                if (!s.modem.isAnalogLike()) {   // analog has no FEC / packets
                 Dropdown("FEC", listOf("auto" to "auto (by modem)", "ldpc" to "LDPC 7/8",
                     "ldpc23" to "LDPC 2/3", "ldpc12" to "LDPC 1/2", "rs" to "Reed-Solomon"),
                     s.fec, { s.fec = it })
@@ -343,7 +344,7 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                 // A tone before the transmission: keys a radio's VOX, opens a slow squelch.
                 Dropdown("Lead-in tone (VOX)", listOf(0 to "off", 1 to "0.5 s", 2 to "1 s"),
                     s.leadIn, { s.leadIn = it })
-                if (!s.modem.endsWith("-analog")) {
+                if (!s.modem.isAnalogLike()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Encrypt with a passphrase", Modifier.weight(1f))
                         Switch(checked = s.encrypt, onCheckedChange = { s.encrypt = it })
@@ -417,7 +418,7 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                     // One button: "Build signal" while the settings differ from the
                     // built signal's, then "Transmit" (press again to send).
                     // Encryption on but no passphrase: nothing would be encrypted, so no build.
-                    val keyMissing = s.encrypt && s.passphrase.isEmpty() && !s.modem.endsWith("-analog")
+                    val keyMissing = s.encrypt && s.passphrase.isEmpty() && !s.modem.isAnalogLike()
                     Button(enabled = hasSource && !keyMissing && !s.building && !s.playing, onClick = {
                         if (!upToDate) {
                             scope.launch { buildSignal(s, key) }
@@ -430,7 +431,7 @@ fun TransmitScreen(s: TxState, modems: List<Pair<String, String>>) {
                     }) { Text(if (s.building) "Building..." else if (upToDate) "Transmit" else "Build signal") }
                     // New packets of the same picture: receivers that missed part of
                     // it keep what they heard and complete it with these.
-                    OutlinedButton(enabled = upToDate && !s.playing && !s.modem.endsWith("-analog"), onClick = {
+                    OutlinedButton(enabled = upToDate && !s.playing && !s.modem.isAnalogLike(), onClick = {
                         scope.launch {
                             val rnd = s.moreRound + 1
                             val info = JSONObject(withContext(Dispatchers.Default) {
@@ -529,8 +530,8 @@ private suspend fun buildSignal(s: TxState, key: List<Any?>) {
         encodeContent(s)
         val plan = JSONObject(withContext(Dispatchers.Default) {
             Core.str("build", s.sendModem, s.fec, s.rsParity, s.depth, s.repair.toDouble(), s.fmComp,
-                if (s.encrypt && !s.modem.endsWith("-analog")) s.passphrase else "",
-                s.sign && !s.modem.endsWith("-analog"), s.leadIn * 0.5)
+                if (s.encrypt && !s.modem.isAnalogLike()) s.passphrase else "",
+                s.sign && !s.modem.isAnalogLike(), s.leadIn * 0.5)
         })
         s.plan = plan.getString("text")
         s.airtime = plan.getDouble("airtime")
@@ -602,3 +603,8 @@ private suspend fun encodePicture(s: TxState, img: ByteArray) {
         "${sent[0]}x${sent[1]} px, " + info.optString("size_text",
         "${info.getInt("bytes")} bytes" + (if (parts.length() > 1) " in ${parts.length()} parts" else ""))
 }
+
+
+/** Our analog modem and classic SSTV: one picture as a tone, no FEC, packets, Send more,
+ *  encryption or signature. */
+private fun String.isAnalogLike() = endsWith("-analog") || startsWith("sstv-")

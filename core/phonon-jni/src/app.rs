@@ -102,6 +102,8 @@ struct Tx {
     file_src: Option<(Vec<u8>, String, bool, bool)>,
     /// an analog picture: (RGB at the sent size, width, height, grey, quality)
     analog: Option<(Vec<u8>, usize, usize, bool, u32)>,
+    /// a classic SSTV picture: (mode key, RGB at the mode's size); played like analog
+    sstv: Option<(String, Vec<u8>)>,
     /// the analog modem's whole signal (its pictures are small); digital signals are not
     /// kept: they are streamed (ic::tx_stream) from objects + params when played or saved
     analog_signal: Vec<f64>,
@@ -201,6 +203,19 @@ pub fn call(name: &str, a: &Args, blobs: &[Vec<u8>]) -> Res {
         "modem_choices" => Ok(table()["choices"].to_string().into()),
         "takes_band" => Ok((if row(&a.str(0)?).is_some_and(|r| r["band"] == true) { "True" } else { "False" }).to_string().into()),
         "modem_with_band" => modem_with_band(&a.str(0)?, a.i64(1)?, a.i64(2)?).map(Out::Str),
+        "sstv_choices" => Ok(sstv_choices().into()),
+        "sstv_size" => {
+            let m = sstv_mode(&a.str(0)?)?;
+            Ok(json!([m.width, m.height]).to_string().into())
+        }
+        "set_sstv" => set_sstv(&a.str(0)?, blobs).map(Out::Str),
+        "modem_info" if a.str(0)?.starts_with("sstv-") => {
+            let m = sstv_mode(&a.str(0)?)?;
+            Ok(Out::Str(format!("Classic SSTV {} ({}): {}x{}, {:.0} s + 0.9 s VIS; {}",
+                                m.name, m.family, m.width, m.height, m.seconds(),
+                                "analog FM 1500-2300 Hz, read by MMSSTV, QSSTV, slowrx, Robot36. \
+                                 Not Phonon: no FEC, no packets")))
+        }
         "modem_info" => row(&a.str(0)?).map(|r| Out::Str(r["info"].as_str().unwrap_or("").to_string()))
             .ok_or_else(|| format!("unknown modem {:?}", a.str(0).unwrap_or_default())),
         "set_home" => {
@@ -401,6 +416,38 @@ fn set_analog(a: &Args, blobs: &[Vec<u8>]) -> Result<String, String> {
               "preview": B64.encode(preview)}).to_string())
 }
 
+/// "sstv-<key>" -> the SSTV mode.
+fn sstv_mode(modem: &str) -> Result<&'static ic::sstv::Mode, String> {
+    ic::sstv::get_mode(modem.trim_start_matches("sstv-")).ok_or_else(|| format!("unknown SSTV mode {modem:?}"))
+}
+
+/// The SSTV modes for the modem list: [["sstv-robot-36", "SSTV Robot 36  (37 s, 320x240)"], ...],
+/// by family as the table lists them.
+fn sstv_choices() -> String {
+    let v: Vec<Value> = ic::sstv::modes().iter()
+        .map(|m| json!([format!("sstv-{}", m.key),
+                        format!("SSTV {}  ({:.0} s, {}x{})", m.name, m.seconds() + 0.9, m.width, m.height)]))
+        .collect();
+    Value::Array(v).to_string()
+}
+
+/// set_sstv("sstv-<key>"; blobs = [RGB at the mode's size]): kept for build.
+fn set_sstv(modem: &str, blobs: &[Vec<u8>]) -> Result<String, String> {
+    let m = sstv_mode(modem)?;
+    let rgb = blobs.first().ok_or("the picture's RGB bytes are missing")?.clone();
+    if rgb.len() != m.width * m.height * 3 {
+        return Err("RGB size does not match the SSTV mode".into());
+    }
+    let preview = ic::image::png_rgb(&rgb, m.width, m.height);
+    let mut t = tx();
+    *t = Tx { layout: Layout { mode: ic::picture::LAYOUT_IMAGE, width: m.width as u16, height: m.height as u16,
+                               cols: 1, rows: 1 },
+              sstv: Some((m.key.to_string(), rgb)), ..Tx::default() };
+    Ok(json!({"sent": [m.width, m.height], "bytes": 0, "parts": [],
+              "size_text": format!("SSTV {}: {}x{}, {:.1} s on air", m.name, m.width, m.height, m.seconds() + 0.91),
+              "preview": B64.encode(preview)}).to_string())
+}
+
 fn params(modem: &str) -> Result<ic::tx::TxParams, String> {
     ic::tx::TxParams::new(modem, None, 32, None, None).ok_or_else(|| format!("unknown modem {modem:?}"))
 }
@@ -447,6 +494,24 @@ fn build(a: &Args) -> Result<String, String> {
     let repair_pct = a.f64(4)?;
     let (fm_comp, passphrase, sign) = (a.bool(5), a.str(6)?, a.bool(7));
     let lead_in = a.f64(8).unwrap_or(0.0);
+    if modem.starts_with("sstv-") {
+        let m = sstv_mode(&modem)?;
+        let mut t = tx();
+        let (key, rgb) = t.sstv.clone().filter(|(k, _)| k == m.key)
+            .ok_or("choose the picture again for this SSTV mode")?;
+        let m = ic::sstv::get_mode(&key).ok_or("unknown SSTV mode")?;
+        let sig: Vec<f64> = ic::sstv::transmit(&rgb, m, FS as u32, true).iter().map(|v| *v as f64).collect();
+        let secs = sig.len() as f64 / FS;
+        t.analog_signal = sig;
+        t.params = None;
+        t.more_round = 0;
+        t.reader = None;
+        return Ok(json!({"airtime": secs, "rows": [], "blocks": [],
+                         "text": format!("Airtime {secs:.1} s\nClassic SSTV {} ({}), {}x{}, VIS {:#x}\n{}",
+                                         m.name, m.family, m.width, m.height, m.vis,
+                                         "Analog FM 1500-2300 Hz: MMSSTV, QSSTV, slowrx, Robot36 receive it")})
+            .to_string());
+    }
     let analog = is_analog(&modem);
     if (!passphrase.is_empty() || sign) && analog {
         return Err("the analog modems cannot be encrypted or signed: choose a digital modem".into());

@@ -244,3 +244,18 @@ def test_live_ignores_phonon_and_noise():
     rng = np.random.default_rng(3)
     y = np.concatenate([sig, rng.normal(0, 0.05, 25 * SR)]).astype(np.float32)
     assert [k for k, _ in live(y)] == []
+
+
+def test_mmsstv_preamble_before_the_vis(robot36):
+    """MMSSTV sends 8 tones of 100 ms before the VIS (1900 1500 1900 1500 2300 1500 2300
+    1500 Hz): the VIS is still found, the picture still decodes."""
+    x, ref = robot36
+    t = np.arange(int(0.1 * SR)) / SR
+    pre, ph = [], 0.0
+    for hz in (1900, 1500, 1900, 1500, 2300, 1500, 2300, 1500):
+        pre.append(0.5 * np.sin(ph + 2 * np.pi * hz * t))
+        ph += 2 * np.pi * hz * len(t) / SR
+    y = pad(np.concatenate([np.concatenate(pre).astype(np.float32), x]))
+    p = sstv.receive(y)[0]
+    assert p.mode.key == "robot-36" and p.vis and p.rows == 240
+    assert luma_psnr(p.image, ref) > 30
