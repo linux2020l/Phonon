@@ -69,7 +69,7 @@ fun TransmitScreen(wide: Boolean) {
         delay(300)
         t.encode()
     }
-    if (wide) Panes(true, { TxPresets(); TxContent() }, { TxModems() }, { TxActions(); TxPacketMap(); TxAdvanced() })
+    if (wide) Panes(true, { TxPresets(); TxContent(true) }, { TxModems() }, { TxActions(); TxPacketMap(); TxAdvanced() })
     else Panes(false, { TxPresets(); TxContent(); TxModems(); TxActions(); TxPacketMap(); TxAdvanced() })
 }
 
@@ -92,7 +92,7 @@ private fun TxPresets() {
 }
 
 @Composable
-private fun TxContent() {
+private fun TxContent(wide: Boolean = false) {
     val t = TxModel
     val sig = LocalSignal.current
     Section(null) {
@@ -101,7 +101,8 @@ private fun TxContent() {
             "picture" -> {
                 val img = t.image
                 if (t.editing && img != null) CropEditor(img) { t.editing = false }
-                else Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).clip(RoundedCornerShape(10.dp)).background(sig.scope),
+                else Box((if (wide) Modifier.fillMaxWidth().height(210.dp) else Modifier.fillMaxWidth().aspectRatio(4f / 3f))
+                    .clip(RoundedCornerShape(10.dp)).background(sig.scope),
                     contentAlignment = Alignment.Center) {
                     val p = t.preview
                     if (p != null) Image(p, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit,

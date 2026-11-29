@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -113,12 +114,13 @@ private fun lampColor(state: String): Color {
 @Composable
 fun RxStatus(st: JsonObject?, level: Double?, s: Settings, waterfall: Boolean = s.waterfall) {
     Section(null) {
-        if (waterfall) Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) { Lamps(st) }
+        // one strip of the stages; beside the waterfall it stands upright and fills from the
+        // bottom (input at the foot, picture at the top, like a level meter; the author)
+        if (waterfall) Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            LampStrip(st, vertical = true, modifier = Modifier.width(84.dp).fillMaxHeight())
             Waterfall(RxModel.waterfall, s, Modifier.weight(1f), compact = true)
-        } else FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Lamps(st)
-        }
+        } else LampStrip(st, vertical = false, modifier = Modifier.fillMaxWidth().height(30.dp))
         Meters(st, level)
         st?.get("text")?.jsonPrimitive?.content?.takeIf { it.isNotEmpty() }?.let { Hint(it) }
         // what is arriving and how far; its name and size are on the picture's caption
@@ -128,18 +130,32 @@ fun RxStatus(st: JsonObject?, level: Double?, s: Settings, waterfall: Boolean = 
     }
 }
 
-/** How far reception got (Phonon: input ... picture; SSTV: its own names), in the caller's
- *  column or row. */
+/**
+ * How far reception got (Phonon: input ... picture; SSTV: its own names) as ONE strip of
+ * joined segments, each in its state's colour with its word inside (never colour alone).
+ * Across: input on the left. Upright: input at the bottom, picture at the top.
+ */
 @Composable
-private fun Lamps(st: JsonObject?) {
+private fun LampStrip(st: JsonObject?, vertical: Boolean, modifier: Modifier) {
     val names = listOf("input", "pilot", "preamble", "header", "data", "picture")
     val labels = st?.get("labels")?.jsonArray?.map { it.jsonPrimitive.content } ?: names
-    names.forEachIndexed { i, n ->
-        val state = st?.get(n)?.jsonPrimitive?.content ?: "off"
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.size(11.dp).clip(CircleShape).background(lampColor(state)))
-            Text(labels.getOrElse(i) { n }, fontSize = 13.sp)
+    val sig = LocalSignal.current
+    val order = if (vertical) names.indices.reversed() else names.indices
+    @Composable
+    fun segment(i: Int, m: Modifier) {
+        val state = st?.get(names[i])?.jsonPrimitive?.content ?: "off"
+        val lit = state != "off"
+        Box(m.background(if (lit) lampColor(state) else MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+            Text(labels.getOrElse(i) { names[i] }, fontSize = 11.sp, maxLines = 1,
+                fontWeight = if (lit) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (lit) Color(0xFF06110B) else sig.faint)
         }
+    }
+    val shape = RoundedCornerShape(8.dp)
+    if (vertical) Column(modifier.clip(shape), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        order.forEach { segment(it, Modifier.weight(1f).fillMaxWidth()) }
+    } else Row(modifier.clip(shape), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        order.forEach { segment(it, Modifier.weight(1f).fillMaxHeight()) }
     }
 }
 
