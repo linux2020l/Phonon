@@ -228,7 +228,7 @@ object RxModel : RxListener {
                 "layout" -> {
                     val sz = d["size"]?.jsonArray
                     if (sz != null && sz.size == 2) size = "${sz[0].jsonPrimitive.int}x${sz[1].jsonPrimitive.int}"
-                    caption = "RECEIVING"
+                    caption = "receiving · $size"
                     result = null
                 }
                 "done" -> {
@@ -247,7 +247,9 @@ object RxModel : RxListener {
                         ?.let { File(it).name } ?: savedName
                     if (saveName != null) { lines.add("Saved: $saveName"); saved.add(0, SavedItem(saveName, ok)) }
                     result = RxResult(title, ok, lines)
-                    caption = if (ok) size else "PARTIAL · kept for the next transmission"
+                    val name = status?.get("progress")?.jsonPrimitive?.content?.substringBefore(" — ")
+                        ?.takeIf { it.isNotEmpty() } ?: size
+                    caption = if (ok) name else "$name · partial, kept for the next transmission"
                     if (SettingsStore.current.autoStop && ok && listening) stop()
                 }
             }

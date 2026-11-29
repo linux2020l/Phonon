@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -69,7 +70,8 @@ private fun RxButtons() {
         } else Button(onClick = { m.listen() }, modifier = Modifier.fillMaxWidth().height(56.dp)) {
             Text("Listen", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         }
-        OutlinedButton(onClick = { m.openRecording() }, enabled = !m.listening, modifier = Modifier.fillMaxWidth()) {
+        // only while not listening: the space goes to the status while it runs (the author)
+        if (!m.listening) OutlinedButton(onClick = { m.openRecording() }, modifier = Modifier.fillMaxWidth()) {
             Text("Open recording (WAV)")
         }
         Hint(m.statusLine)
@@ -85,69 +87,69 @@ private fun lampColor(state: String): Color {
 
 /**
  * The status card: the lamps in a column on the left, the waterfall beside them (what the
- * input hears and how far reception got, side by side), the level and SNR meters below. With
- * the waterfall off (Settings) the meters take its place next to the lamps.
+ * input hears and how far reception got, side by side), the level and SNR meters below.
+ * With the waterfall off (Settings) the lamps stand in one row above the meters.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RxStatus(st: JsonObject?, level: Double?, s: Settings) {
     Section(null) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (s.waterfall) Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) { Lamps(st) }
+            Waterfall(RxModel.waterfall, s, Modifier.weight(1f), compact = true)
+        } else FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Lamps(st)
-            if (s.waterfall) Waterfall(RxModel.waterfall, s, Modifier.weight(1f), compact = true)
-            else Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) { Meters(st, level) }
         }
-        if (s.waterfall) Meters(st, level)
+        Meters(st, level)
         st?.get("text")?.jsonPrimitive?.content?.takeIf { it.isNotEmpty() }?.let { Hint(it) }
+        // what is arriving and how far; its name and size are on the picture's caption
         st?.get("progress")?.jsonPrimitive?.content?.takeIf { it.isNotEmpty() }?.let {
-            Text(it, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Text(it.substringAfter(" — "), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
         }
     }
 }
 
-/** How far reception got, top to bottom (Phonon: input ... picture; SSTV: its own names). */
+/** How far reception got (Phonon: input ... picture; SSTV: its own names), in the caller's
+ *  column or row. */
 @Composable
 private fun Lamps(st: JsonObject?) {
     val names = listOf("input", "pilot", "preamble", "header", "data", "picture")
     val labels = st?.get("labels")?.jsonArray?.map { it.jsonPrimitive.content } ?: names
-    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        names.forEachIndexed { i, n ->
-            val state = st?.get(n)?.jsonPrimitive?.content ?: "off"
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(Modifier.size(11.dp).clip(CircleShape).background(lampColor(state)))
-                Text(labels.getOrElse(i) { n }, fontSize = 13.sp)
-            }
+    names.forEachIndexed { i, n ->
+        val state = st?.get(n)?.jsonPrimitive?.content ?: "off"
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.size(11.dp).clip(CircleShape).background(lampColor(state)))
+            Text(labels.getOrElse(i) { n }, fontSize = 13.sp)
         }
     }
 }
 
 @Composable
 private fun Meters(st: JsonObject?, level: Double?) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        // input level: -60 silent ... -12 hot ... -3 clipping
-        Meter("Input level", level?.let { String.format(java.util.Locale.US, "%.0f dBFS", it) } ?: "—",
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // input level: the bar spans -60 (silent) ... 0 dBFS; above -3 = clipping (red)
+        Meter("Level", level?.let { String.format(java.util.Locale.US, "%.0f dBFS", it) } ?: "—",
             frac = level?.let { ((it + 60) / 60).toFloat() } ?: 0f, mark = null,
             color = if (level != null && level > -3) LocalSignal.current.bad else if (level != null && level < -50)
-                LocalSignal.current.faint else LocalSignal.current.ok, scale = listOf("−60 silent", "−12 hot", "−3 clip"))
+                LocalSignal.current.faint else LocalSignal.current.ok)
+        // SNR 0 ... 40 dB; the line = what the transmission's modem needs
         val snr = st?.get("snr_db")?.jsonPrimitive?.doubleOrNull
         val need = st?.get("need_db")?.jsonPrimitive?.doubleOrNull
-        Meter("SNR and what the modem needs", snr?.let { String.format(java.util.Locale.US, "%.1f dB", it) } ?: "—",
+        Meter("SNR", snr?.let { String.format(java.util.Locale.US, "%.1f dB", it) } ?: "—",
             frac = snr?.let { (it / 40).toFloat() } ?: 0f, mark = need?.let { (it / 40).toFloat() },
-            color = if (snr != null && need != null && snr < need) LocalSignal.current.warn else LocalSignal.current.ok,
-            scale = listOf("0", "10", "20", "30", "40 dB"))
+            color = if (snr != null && need != null && snr < need) LocalSignal.current.warn else LocalSignal.current.ok)
     }
 }
 
+/** One line: a short name, the bar, the value. */
 @Composable
-private fun Meter(title: String, value: String, frac: Float, mark: Float?, color: Color, scale: List<String>) {
-    val sig = LocalSignal.current
+private fun Meter(title: String, value: String, frac: Float, mark: Float?, color: Color) {
     val track = MaterialTheme.colorScheme.surfaceVariant
     val markColor = MaterialTheme.colorScheme.onSurface
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(title, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
-        }
-        Canvas(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp))) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(40.dp))
+        Canvas(Modifier.weight(1f).height(10.dp).clip(RoundedCornerShape(5.dp))) {
             drawRect(track)
             drawRect(color, size = Size(size.width * frac.coerceIn(0f, 1f), size.height))
             if (mark != null) {
@@ -155,9 +157,8 @@ private fun Meter(title: String, value: String, frac: Float, mark: Float?, color
                 drawLine(markColor, Offset(x, 0f), Offset(x, size.height), 3f)
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            scale.forEach { Text(it, fontSize = 10.sp, color = sig.faint) }
-        }
+        Text(value, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace,
+            textAlign = TextAlign.End, modifier = Modifier.width(76.dp))
     }
 }
 
