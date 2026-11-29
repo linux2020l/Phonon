@@ -63,16 +63,17 @@ import kotlinx.serialization.json.jsonPrimitive
 fun ReceiveScreen(wide: Boolean) {
     val m = RxModel
     val s = SettingsStore.current
-    // a wide window: the controls, lamps and results in a column on the left; on the right a
-    // big waterfall over the picture (as on a WebSDR), the main thing to watch on a PC
+    // a wide window (the author): on the left the controls, the lamp strip, the meters and the
+    // waterfall under them, then results and logs; the picture takes the rest, as tall as the
+    // window allows (the receive packet map goes under it when it exists)
     if (wide) Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Column(Modifier.width(400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            RxButtons(); RxStatus(m.status, m.levelDb, s, waterfall = false); RxFileCard(); RxResultCard(); RxSaved(); RxLog()
+        Column(Modifier.width(440.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            RxButtons(); RxStatus(m.status, m.levelDb, s, waterfall = false)
+            if (s.waterfall) Waterfall(RxModel.waterfall, s, height = 200.dp)
+            RxFileCard(); RxResultCard(); RxSaved(); RxLog()
         }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            if (s.waterfall) Waterfall(RxModel.waterfall, s, height = 240.dp)
-            Box(Modifier.widthIn(max = 1000.dp)) { RxPicture() }
+        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            RxPicture(Modifier.fillMaxWidth().weight(1f))
         }
     }
     else Panes(false, {
@@ -198,11 +199,11 @@ private fun Meter(title: String, value: String, frac: Float, mark: Float?, color
 }
 
 @Composable
-private fun RxPicture() {
+private fun RxPicture(size: Modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f)) {
     val m = RxModel
     val sig = LocalSignal.current
     if (m.picture == null && m.file != null) return
-    Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).clip(RoundedCornerShape(10.dp)).background(sig.scope),
+    Box(size.clip(RoundedCornerShape(10.dp)).background(sig.scope),
         contentAlignment = Alignment.Center) {
         val pic = m.picture
         if (pic != null) Image(pic, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit,

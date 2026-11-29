@@ -180,14 +180,22 @@ fun Waterfall(m: WaterfallModel, s: Settings, modifier: Modifier = Modifier, com
                 drawLine(sig.scopeLine, Offset(x, 0f), Offset(x, size.height))
             }
         }
-        // each label under its grid line (0, 4 ... 20 kHz), "24 kHz" ending at the right edge
-        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val w = maxWidth
-            listOf("0", "4", "8", "12", "16", "20").forEachIndexed { i, t ->
-                Text(t, fontSize = 10.sp, color = sig.scopeFg,
-                    modifier = Modifier.offset(x = w * i / 6 - (if (i == 0) 0.dp else 5.dp)))
+        // each label under its grid line (0, 4 ... 20 kHz), "24 kHz" ending at the right edge.
+        // A plain Layout, not BoxWithConstraints: the lamp strip beside the waterfall asks for
+        // intrinsic sizes, which BoxWithConstraints cannot give (it crashed the phone app)
+        androidx.compose.ui.layout.Layout({
+            listOf("0", "4", "8", "12", "16", "20", "24 kHz").forEach { Text(it, fontSize = 10.sp, color = sig.scopeFg) }
+        }, Modifier.fillMaxWidth()) { measurables, c ->
+            val ps = measurables.map { it.measure(c.copy(minWidth = 0)) }
+            val w = c.maxWidth
+            layout(w, ps.maxOf { it.height }) {
+                val end = w - ps[6].width              // where "24 kHz" starts
+                ps.forEachIndexed { i, p ->
+                    val x = when (i) { 0 -> 0; 6 -> end; else -> w * i / 6 - p.width / 2 }
+                    // a narrow screen: a label that would run into "24 kHz" is left out
+                    if (i == 6 || x + p.width + 6 < end) p.place(x, 0)
+                }
             }
-            Text("24 kHz", fontSize = 10.sp, color = sig.scopeFg, modifier = Modifier.align(Alignment.TopEnd))
         }
     }
 }

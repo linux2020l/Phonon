@@ -100,14 +100,13 @@ private fun TopBar(about: String, tabs: (@Composable () -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
             .padding(horizontal = 16.dp, vertical = if (tabs != null) 4.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        // a wide window (the PC): Windows' title bar above already shows the icon, the name
+        // and the version, so this bar holds the tabs only (the author: no "Phonon" twice)
+        if (tabs != null) { tabs(); return@Row }
         PhononMark(Modifier.size(30.dp))
         Text("Phonon", fontWeight = FontWeight.Bold, fontSize = 18.sp)
         Text(about.removePrefix("Phonon ").removePrefix("v").let { "v$it" }, fontFamily = FontFamily.Monospace,
             fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (tabs != null) {
-            androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
-            tabs()
-        }
     }
 }
 

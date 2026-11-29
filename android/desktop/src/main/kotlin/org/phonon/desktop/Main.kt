@@ -46,7 +46,7 @@ fun main() {
     }
     UiHooks.testCard = { UiHooks::class.java.getResourceAsStream("/test_card.png")?.use { it.readBytes() } }
     application {
-        Window(onCloseRequest = ::exitApplication, title = if (about.contains("not loaded")) about else "Phonon", icon = painterResource("phonon.png"),
+        Window(onCloseRequest = ::exitApplication, title = about, icon = painterResource("phonon.png"),
             state = rememberWindowState(width = 1280.dp, height = 840.dp)) {
             PhononMain(about)
         }
