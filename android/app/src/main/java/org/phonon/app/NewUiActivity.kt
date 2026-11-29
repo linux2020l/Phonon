@@ -73,6 +73,7 @@ class NewUiActivity : ComponentActivity() {
         }
         UiHooks.playAudio = { path -> runCatching { VoicePlayer.play(path) } }
         UiHooks.testCard = { runCatching { assets.open("test_card.png").use { it.readBytes() } }.getOrNull() }
+        UiHooks.asset = { n -> runCatching { assets.open(n).use { it.readBytes() } }.getOrNull() }
         enableEdgeToEdge()
         val about = runCatching { Core.str("about") }.getOrElse { "Phonon (core not loaded: ${it.message})" }
         setContent {

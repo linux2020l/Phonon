@@ -34,6 +34,8 @@ android {
     sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("rustJniLibs"))
     // The test card (../samples/test_card.png) as an app asset: "Test card" button.
     sourceSets["main"].assets.srcDir("../../samples")
+    // Ferris and the GitHub mark for Settings -> About (../brand/README.md)
+    sourceSets["main"].assets.srcDir("../brand")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

@@ -45,7 +45,7 @@ import org.phonon.app.PlatformImages
  * live (the encode waits for a pause in the dragging).
  */
 @Composable
-fun CropEditor(bytes: ByteArray, onDone: () -> Unit) {
+fun CropEditor(bytes: ByteArray, frame: Modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f), onDone: () -> Unit) {
     val t = TxModel
     val sig = LocalSignal.current
     var ratio by remember(bytes) { mutableStateOf("free") }
@@ -55,7 +55,8 @@ fun CropEditor(bytes: ByteArray, onDone: () -> Unit) {
             runCatching { Pictures.editorView(bytes, t.edit)?.let { PlatformImages.imageBitmap(it) } }.getOrNull()
         }
     }
-    Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).clip(RoundedCornerShape(10.dp)).background(sig.scope),
+    // frame: the picture's box (a phone: 4:3 across the width; the PC: what is left above the controls)
+    Box(frame.clip(RoundedCornerShape(10.dp)).background(sig.scope),
         contentAlignment = Alignment.Center) {
         val img = view
         if (img == null) Text(tr("…"), color = sig.scopeFg)

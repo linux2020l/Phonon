@@ -73,9 +73,8 @@ fun SettingsScreen(wide: Boolean, about: String) {
     val inputs = remember { AudioDevices.inputs().map { it.label } }
     val outputs = remember { AudioDevices.outputs().map { it.label } }
     val sources = remember { AudioDevices.sources() }
-    // one scrolling column on every screen size (the author: one moving tile, not three),
-    // compact on the PC; the order: sound devices, receiving, waterfall, sending, look, about
-    val body: @Composable () -> Unit = {
+    // left: sound devices, receiving, waterfall; right: sending, modes, look; About below
+    val left: @Composable () -> Unit = {
         Section(tr("Audio")) {
             Dropdown(tr("Input"), inputs.map { it to it }, s.inputDevice, { v -> set { it.copy(inputDevice = v) } })
             Dropdown(tr("Output"), outputs.map { it to it }, s.outputDevice, { v -> set { it.copy(outputDevice = v) } })
@@ -123,6 +122,8 @@ fun SettingsScreen(wide: Boolean, about: String) {
                     set { it.copy(spectrumPlot = v) } }
             }
         }
+    }
+    val right: @Composable () -> Unit = {
         PicturesSection()
         ModesSection()
         Section(tr("Look and language")) {
@@ -134,9 +135,19 @@ fun SettingsScreen(wide: Boolean, about: String) {
                 if (s.pictureRight) "right" else "left") { v -> set { it.copy(pictureRight = v == "right") } }
             Hint(tr("Changes at once. More languages later: one file of texts each."))
         }
-        AboutFooter(about)
     }
-    if (isDesktop) CompactUi { Panes(false, body) } else Panes(false, body)
+    // the PC (the author): two columns that scroll TOGETHER (one scroll for the page), the
+    // About footer across the bottom; a phone: one column
+    if (wide && isDesktop) CompactUi {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { left() }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { right() }
+            }
+            AboutFooter(about)
+        }
+    } else Panes(false, { left(); right(); AboutFooter(about) })
 }
 
 

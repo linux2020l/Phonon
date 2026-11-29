@@ -18,6 +18,8 @@ kotlin { jvmToolchain(17) }
 
 // The test card (../samples/test_card.png) as a class-path resource: "Test card" button.
 sourceSets["main"].resources.srcDir("../../samples")
+// Ferris and the GitHub mark for Settings -> About (../brand/README.md)
+sourceSets["main"].resources.srcDir("../brand")
 
 dependencies {
     implementation(project(":shared"))

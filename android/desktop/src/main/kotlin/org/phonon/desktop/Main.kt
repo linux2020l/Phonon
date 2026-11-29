@@ -66,6 +66,7 @@ fun main() {
         cb(path.takeIf { it.isNotEmpty() })
     }
     UiHooks.testCard = { UiHooks::class.java.getResourceAsStream("/test_card.png")?.use { it.readBytes() } }
+    UiHooks.asset = { n -> UiHooks::class.java.getResourceAsStream("/$n")?.use { it.readBytes() } }
     application {
         Window(onCloseRequest = ::exitApplication, title = about, icon = painterResource("phonon.png"),
             state = rememberWindowState(width = 1280.dp, height = 840.dp)) {

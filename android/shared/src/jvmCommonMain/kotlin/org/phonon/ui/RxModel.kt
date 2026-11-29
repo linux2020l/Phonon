@@ -62,6 +62,8 @@ object UiHooks {
     var pickFolder: ((current: String, onPicked: (String?) -> Unit) -> Unit)? = null
     /** The test card bundled with the app (Android: assets; the PC: resources). */
     var testCard: () -> ByteArray? = { null }
+    /** A bundled image by file name (android/brand: ferris.png, github_mark.png); null: none. */
+    var asset: (String) -> ByteArray? = { null }
 }
 
 /** One thing received and saved (the "Received while you were away" list). */

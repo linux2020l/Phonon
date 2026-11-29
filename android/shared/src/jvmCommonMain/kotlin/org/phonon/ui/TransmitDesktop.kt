@@ -125,8 +125,9 @@ private fun TxMainArea(modifier: Modifier) {
         when (t.content) {
             "picture" -> {
                 val img = t.image
-                if (t.editing && img != null) Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                    CropEditor(img) { t.editing = false }
+                // cropping: the picture fills the space above the crop controls, which stay in view
+                if (t.editing && img != null) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CropEditor(img, Modifier.fillMaxWidth().weight(1f)) { t.editing = false }
                 } else Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(sig.scope),
                     contentAlignment = Alignment.Center) {
                     val p = t.preview
