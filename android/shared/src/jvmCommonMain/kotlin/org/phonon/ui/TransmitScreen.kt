@@ -152,13 +152,16 @@ private fun TxModems() {
     Section("Modem") {
         Segmented(null, fams, t.family) { t.family = it }
         if (list.isEmpty()) Hint(if (t.family == "fav") "Star a modem (☆) to keep it here." else "All modes of this family are hidden (Settings).")
-        // part of the page (no scroll of its own: a finger on the list scrolls the page, and
-        // nothing is lost at its end; the author): the first 8 (the chosen one always), then
-        // "show all"
-        var all by remember(t.family) { mutableStateOf(false) }
-        val shown = if (all || list.size <= 9) list else (list.take(8) + list.filter { it.id == t.modem }).distinct()
-        Column {
-            shown.forEach { m ->
+        // the list scrolls on its own (the author): a FINGER dragging past its end moves on to
+        // the page, but the inertia of a fling stops at its end (onPostScroll passes on only
+        // the user's own drag; the fling's leftover scroll and velocity are kept here)
+        val edge = remember { object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) =
+                if (source == NestedScrollSource.UserInput) Offset.Zero else available
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity) = available
+        } }
+        Column(Modifier.heightIn(max = 420.dp).nestedScroll(edge).verticalScroll(rememberScrollState())) {
+            list.forEach { m ->
                 val sel = m.id == t.modem
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
                     .background(if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)
@@ -175,9 +178,6 @@ private fun TxModems() {
                         }.padding(8.dp))
                 }
             }
-        }
-        if (list.size > 9) OutlinedButton(onClick = { all = !all }, modifier = Modifier.fillMaxWidth()) {
-            Text(if (all) "Show fewer" else "Show all (${list.size})")
         }
         Hint("Time on air for this content with each modem's defaults.")
     }
