@@ -3,6 +3,18 @@
 What is done, what is next, and what was tried and rejected. Details and numbers
 are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short list.
 
+## Release 1.0 vs 1.x (agreed 2026-11-29: ship first, then grow)
+
+Everything below stays planned; this only says what the first release waits for.
+
+| 1.0 (must) | 1.x (after the release) |
+|---|---|
+| new Compose screens (21, mockup v9), EN + UK | spectrum plot, waterfall speed, colour schemes |
+| classic SSTV, main modes (25) | packet map with the FEC-margin gradient |
+| channel test, basic verdict (24) | callsign outline / shadow / fonts, Try harder for SSTV |
+| airtime estimate, crop, simple callsign | performance presets from a benchmark |
+| system requirements, About, dated names, auto-save | neural codec, bigger DeepJSCC (19, 23) |
+
 ## Done on 2026-11-25 / 26
 
 | Item | Result | DESIGN |
