@@ -67,6 +67,9 @@ expect object PlatformImages {
     /** A cut-off file decoded as far as the data goes, rows below empty (alpha 0 / black),
      *  or null if the platform cannot (the fallback of [Pictures.decodePartial]). */
     fun decodeTruncated(prefix: ByteArray, sample: Int = 1): Pixels?
+
+    /** The pixels as a Compose picture, to show on screen. */
+    fun imageBitmap(p: Pixels): androidx.compose.ui.graphics.ImageBitmap
 }
 
 /**

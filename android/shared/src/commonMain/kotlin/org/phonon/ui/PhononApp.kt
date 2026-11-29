@@ -44,8 +44,10 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** The four screens (docs/design/mockup/phonon_ui.html). */
-enum class Screen(val title: String) { Transmit("Transmit"), Receive("Receive"), Channel("Channel"), Keys("Keys") }
+/** The five screens (docs/design/mockup/phonon_ui.html). */
+enum class Screen(val title: String) {
+    Transmit("Transmit"), Receive("Receive"), Channel("Channel"), Keys("Keys"), Settings("Settings")
+}
 
 /**
  * The whole app, for both platforms. [about] is the version line from the core
@@ -54,9 +56,9 @@ enum class Screen(val title: String) { Transmit("Transmit"), Receive("Receive"),
  * bottom bar.
  */
 @Composable
-fun PhononApp(about: String, initialTheme: ThemeMode = ThemeMode.System) {
-    var theme by remember { mutableStateOf(initialTheme) }
-    var screen by remember { mutableStateOf(Screen.Receive) }
+fun PhononApp(about: String, theme: ThemeMode = ThemeMode.System,
+              content: @Composable (screen: Screen, wide: Boolean) -> Unit = { s, w -> Placeholder(s, w) }) {
+    var screen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(Screen.Receive) }
     val dark = when (theme) { ThemeMode.System -> isSystemInDarkTheme(); ThemeMode.Dark -> true; ThemeMode.Light -> false }
     PhononTheme(dark) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -72,9 +74,9 @@ fun PhononApp(about: String, initialTheme: ThemeMode = ThemeMode.System) {
                                     icon = { NavIcon(s) }, label = { Text(s.title) })
                             }
                         }
-                        Box(Modifier.weight(1f).fillMaxSize()) { ScreenContent(screen, wide, theme) { theme = it } }
+                        Box(Modifier.weight(1f).fillMaxSize()) { content(screen, true) }
                     } else {
-                        Box(Modifier.weight(1f).fillMaxWidth()) { ScreenContent(screen, wide, theme) { theme = it } }
+                        Box(Modifier.weight(1f).fillMaxWidth()) { content(screen, false) }
                         NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                             Screen.entries.forEach { s ->
                                 NavigationBarItem(selected = s == screen, onClick = { screen = s },
@@ -99,18 +101,13 @@ private fun TopBar(about: String) {
     }
 }
 
-/** Placeholder content until the screens move over (redesign step 4). */
+/** A screen not moved over yet (the redesign, step c). */
 @Composable
-private fun ScreenContent(screen: Screen, wide: Boolean, theme: ThemeMode, onTheme: (ThemeMode) -> Unit) {
+fun Placeholder(screen: Screen, wide: Boolean) {
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(screen.title, style = MaterialTheme.typography.headlineSmall)
         Text("This screen moves here in the next steps (docs/design/mockup/phonon_ui.html). Layout: ${if (wide) "wide (rail + panes)" else "phone (one column)"}.",
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (screen == Screen.Keys) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ThemeMode.entries.forEach { m ->
-                androidx.compose.material3.FilterChip(selected = m == theme, onClick = { onTheme(m) }, label = { Text(m.name) })
-            }
-        }
     }
 }
 
@@ -154,6 +151,14 @@ private fun NavIcon(s: Screen) {
             Screen.Receive -> { line(12f, 3f, 12f, 15f); line(7f, 10f, 12f, 15f, 17f, 10f); wave() }
             Screen.Channel -> { line(4f, 20f, 4f, 15f); line(8f, 20f, 8f, 9f); line(12f, 20f, 12f, 12f); line(16f, 20f, 16f, 6f); line(20f, 20f, 20f, 11f) }
             Screen.Keys -> { drawCircle(c, 4 * u, Offset(8 * u, 15 * u), style = st); line(11f, 12f, 20f, 3f); line(16f, 7f, 19f, 10f); line(14f, 9f, 16f, 11f) }
+            Screen.Settings -> {                   // a gear: a ring and 8 teeth
+                drawCircle(c, 3.2f * u, Offset(12 * u, 12 * u), style = st)
+                drawCircle(c, 6.8f * u, Offset(12 * u, 12 * u), style = st)
+                for (k in 0 until 8) {
+                    val a = k * PI.toFloat() / 4
+                    line(12 + 6.8f * cos(a), 12 + 6.8f * sin(a), 12 + 9.4f * cos(a), 12 + 9.4f * sin(a))
+                }
+            }
         }
     }
 }

@@ -3,6 +3,7 @@ package org.phonon.app
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
+import androidx.compose.ui.graphics.asImageBitmap
 import android.media.ExifInterface
 import android.os.Build
 import java.io.ByteArrayInputStream
@@ -59,4 +60,7 @@ actual object PlatformImages {
     }
 
     fun bitmap(p: Pixels): Bitmap = Bitmap.createBitmap(p.argb, p.width, p.height, Bitmap.Config.ARGB_8888)
+
+    actual fun imageBitmap(p: Pixels): androidx.compose.ui.graphics.ImageBitmap =
+        bitmap(p).asImageBitmap()
 }

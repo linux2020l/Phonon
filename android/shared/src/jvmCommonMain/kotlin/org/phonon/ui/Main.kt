@@ -1,0 +1,102 @@
+package org.phonon.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import org.phonon.app.AudioDevices
+
+/**
+ * The new UI of both apps (the redesign, step c): the shell (PhononApp, commonMain) with the
+ * screens that call the core. The Android app opens it as "Phonon (new UI)" next to the old
+ * screens until it does everything they do; the PC app is this.
+ */
+@Composable
+fun PhononMain(about: String) {
+    LaunchedEffect(Unit) { SettingsStore.load() }
+    val s = SettingsStore.current
+    val theme = when (s.theme) { "Dark" -> ThemeMode.Dark; "Light" -> ThemeMode.Light; else -> ThemeMode.System }
+    PhononApp(about, theme) { screen, wide ->
+        when (screen) {
+            Screen.Settings -> SettingsScreen(wide, about)
+            else -> Placeholder(screen, wide)
+        }
+    }
+}
+
+/** Columns on a wide window, one scrolling column on a phone. */
+@Composable
+fun Panes(wide: Boolean, vararg panes: @Composable () -> Unit) {
+    if (wide) Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        panes.forEach { p ->
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) { p() }
+        }
+    } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        panes.forEach { p -> Column(Modifier.widthIn(max = 720.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { p() } }
+    }
+}
+
+/** Settings (the mockup's Settings screen; more groups arrive with their screens). */
+@Composable
+fun SettingsScreen(wide: Boolean, about: String) {
+    val s = SettingsStore.current
+    fun set(f: (Settings) -> Settings) = SettingsStore.update(f)
+    val inputs = remember { AudioDevices.inputs().map { it.label } }
+    val sources = remember { AudioDevices.sources() }
+    Panes(wide, {
+        Section("Receiving") {
+            SwitchRow("Save everything received", "pictures, files and messages as they complete",
+                s.autoSave) { v -> set { it.copy(autoSave = v) } }
+            SwitchRow("Stop when the transmission ends", "after its end marker, once complete; an incomplete one keeps listening for Send more",
+                s.autoStop) { v -> set { it.copy(autoStop = v) } }
+            SwitchRow("Classic SSTV too", "Martin, Scottie, PD, Robot, MMSSTV... next to Phonon (off: weak devices, false starts)",
+                s.detectSstv) { v -> set { it.copy(detectSstv = v) } }
+            SwitchRow("Save the audio heard", "for analysis on the PC", s.saveAudio) { v -> set { it.copy(saveAudio = v) } }
+        }
+        Section("Waterfall") {
+            SwitchRow("Waterfall", "the spectrum over time; off saves a little battery (not recommended: it shows what the radio hears)",
+                s.waterfall) { v -> set { it.copy(waterfall = v) } }
+            if (s.waterfall) {
+                LabeledSlider("Speed", s.waterfallRowsPerS.toFloat(), 5f..50f, 8, { "${it.toInt()} rows/s" }) { v ->
+                    set { it.copy(waterfallRowsPerS = v.toInt()) } }
+                Dropdown("Frequency resolution", listOf(1024 to "1024 (47 Hz)", 2048 to "2048 (23 Hz)",
+                    4096 to "4096 (12 Hz)", 8192 to "8192 (6 Hz)"), s.fftSize, { v -> set { it.copy(fftSize = v) } })
+                Segmented("Colours", listOf("phosphor" to "Phosphor", "classic" to "Classic", "grey" to "Grey"),
+                    s.colours) { v -> set { it.copy(colours = v) } }
+                SwitchRow("Spectrum line above", "the level per frequency now, as on a WebSDR", s.spectrumPlot) { v ->
+                    set { it.copy(spectrumPlot = v) } }
+            }
+        }
+    }, {
+        Section("Audio") {
+            Dropdown("Input", inputs.map { it to it }, s.inputDevice, { v -> set { it.copy(inputDevice = v) } })
+            if (sources.size > 1) Dropdown("Microphone mode", sources,
+                if (sources.any { it.first == s.micSource }) s.micSource else sources.first().first,
+                { v -> set { it.copy(micSource = v) } })
+        }
+        Section("Look and language") {
+            Segmented("Theme", listOf("System" to "System", "Dark" to "Dark", "Light" to "Light"), s.theme) { v ->
+                set { it.copy(theme = v) } }
+            Segmented("Language", listOf("en" to "English", "uk" to "Українська"), s.language) { v ->
+                set { it.copy(language = v) } }
+            Hint("The Ukrainian texts arrive with the finished screens; more languages later (one file each).")
+        }
+        Section("About") {
+            Text(about)
+            Hint("Pictures, files, text and voice as sound, without internet. Free software: GPL-3.0-or-later. Author: Reyni.")
+        }
+    })
+}

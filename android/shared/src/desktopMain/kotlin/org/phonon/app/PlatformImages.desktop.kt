@@ -8,6 +8,7 @@ import org.jetbrains.skia.Data
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
+import androidx.compose.ui.graphics.toComposeImageBitmap
 
 /**
  * File formats on the PC: Skia (bundled with Compose Desktop; its WebP is libwebp, as
@@ -56,13 +57,20 @@ actual object PlatformImages {
      *  decode of Pictures.decodePartial is the normal path anyway). */
     actual fun decodeTruncated(prefix: ByteArray, sample: Int): Pixels? = null
 
-    private fun encode(p: Pixels, fmt: EncodedImageFormat, quality: Int): ByteArray {
+    actual fun imageBitmap(p: Pixels): androidx.compose.ui.graphics.ImageBitmap =
+        raster(p).toComposeImageBitmap()
+
+    private fun raster(p: Pixels): Image {
         val bytes = ByteArray(p.argb.size * 4)
         p.argb.forEachIndexed { i, c ->       // BGRA in memory = 0xAARRGGBB little endian
             bytes[4 * i] = c.toByte(); bytes[4 * i + 1] = (c shr 8).toByte()
             bytes[4 * i + 2] = (c shr 16).toByte(); bytes[4 * i + 3] = (c ushr 24).toByte()
         }
-        val img = Image.makeRaster(ImageInfo(p.width, p.height, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL), bytes, p.width * 4)
+        return Image.makeRaster(ImageInfo(p.width, p.height, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL), bytes, p.width * 4)
+    }
+
+    private fun encode(p: Pixels, fmt: EncodedImageFormat, quality: Int): ByteArray {
+        val img = raster(p)
         return img.encodeToData(fmt, quality)?.bytes ?: throw IllegalStateException("Skia cannot encode $fmt")
     }
 

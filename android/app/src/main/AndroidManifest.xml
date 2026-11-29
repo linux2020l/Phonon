@@ -23,6 +23,18 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- The new UI (the redesign, step c) as its own launcher entry until it does
+             everything the old screens do; then it replaces MainActivity. -->
+        <activity
+            android:name=".NewUiActivity"
+            android:label="Phonon (new UI)"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
         <service
             android:name=".ListenService"
             android:exported="false"
