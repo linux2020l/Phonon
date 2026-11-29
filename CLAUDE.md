@@ -98,7 +98,7 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py encode.py "CQ de CALL" ../out/s.wav --text --sign     # signed (legal on amateur bands); keys.py trust "CALL KEY" on the RX side
 & $py encode.py ../samples/test_card.png ../out/b.wav --modem narrow-qpsk --band 1000-2000  # custom band
 & $py encode.py ../samples/test_card.png ../out/u.wav --modem ultra-16qam   # near ultrasound 17.4-20.4 kHz (experimental; decode.py finds it alone)
-& $py encode.py ../samples/test_card.png ../out/s.wav --sstv pd-120   # classic SSTV (39 modes, phonon/sstv.py; DESIGN E30)
+& $py encode.py ../samples/test_card.png ../out/s.wav --sstv pd-120   # classic SSTV (40 modes, phonon/sstv.py; DESIGN E30)
 & $py decode.py ../out/s.wav ../out/s_rx.png                 # no Phonon found -> tried as SSTV (--sstv: SSTV only)
 & $py decode.py ../out/f.wav ../out/received/               # a file / message: saved under its name
 & $py make_test_card.py                                      # regenerate samples/test_card.png
@@ -152,7 +152,7 @@ transmitter (`tx.rs`), batch receiver (`receiver.rs`), streaming receiver (`stre
 analog modem (`analog.rs`, picture planes in `image.rs`), below them `segment.rs` /
 `echo.rs` / `rx.rs` (segment decoder, echo canceller, FEC -> fountain objects), `sync`,
 `header`, `ofdm`, `ofdm_rx`, `signals`, `doppler`, `ultra`, `ldpc`, `rs`, `fountain`, `probe` (the channel probe, ROADMAP 24),
-`packet`, `filedata`. The apps run on the core: Android through `phonon-jni`, the PC apps
+`packet`, `filedata`, `sstv` (classic SSTV, DESIGN E30). The apps run on the core: Android through `phonon-jni`, the PC apps
 (`desktop.py`, `encode.py`, `decode.py`) through `phonon/rust_core.py`, which they switch on
 with `rust_core.enable()`: `pipeline.receive`, `pipeline.transmit_objects` and
 `stream.StreamReceiver` then run in the core (PyO3 module `phonon_core`, usable across

@@ -1983,7 +1983,7 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
        A proper curve needs a ladder recording: each modem at stepped levels (abtest),
        when no GPU training runs (fan noise). That also gives the probe its thresholds.
   - E30 classic SSTV receiver (2026-11-29, ROADMAP 25, `phonon/sstv.py`,
-    `tests/test_sstv.py`). 39 modes (Martin, Scottie incl. DX, Wraase SC2, Pasokon, Robot
+    `tests/test_sstv.py`). 40 modes (Martin, Scottie incl. DX, Wraase SC2, Pasokon, Robot
     36 / 72, B/W 8 / 12 / 24, PD 50-290, MMSSTV MP / MR / ML with the 16-bit VIS); every
     mode's time = QSSTV's image time (20 ms or 100 ppm), the VIS codes and sizes = pySSTV
     (its Martin M2 is 160 wide, MMSSTV / QSSTV / slowrx 320: ours). The receiver works on

@@ -1502,3 +1502,60 @@ def test_probe_analyze_simulated_room():
     model = channel.ChannelModel("room", echoes=((0.012, 0.4), (0.045, 0.2)), clock_ppm=30.0)
     y = channel.simulate(x, model, 48000, 25.0, rng)
     _same_probe(core.probe_analyze(y.tolist()), probe.analyze(y))
+
+
+# --- classic SSTV (core sstv.rs vs phonon/sstv.py) ----------------------------------
+
+_SSTV_CARD = Path(__file__).resolve().parents[2] / "samples" / "test_card.png"
+
+
+def test_sstv_mode_table():
+    from phonon import sstv
+    ours = core.sstv_modes()
+    assert [m[0] for m in ours] == list(sstv.MODES)
+    for key, name, family, vis, w, h, sec in ours:
+        m = sstv.MODES[key]
+        assert (name, family, vis, w, h) == (m.name, m.family, m.vis, m.width, m.height)
+        assert abs(sec - m.seconds) < 1e-9
+
+
+@pytest.mark.parametrize("key", ["robot-36", "martin-m4", "scottie-s2", "pd-50", "mp-73",
+                                 "mr-73", "bw-8", "robot-72", "sc2-60"])
+def test_sstv_transmit(key):
+    """The same audio from the same pixels: every edge, every phase (float32)."""
+    from phonon import sstv
+    m = sstv.MODES[key]
+    rgb = sstv._fit(_SSTV_CARD, m)
+    ref = sstv.transmit(_SSTV_CARD, m)
+    ours = np.array(core.sstv_transmit(rgb.tobytes(), key), np.float32)
+    assert len(ours) == len(ref)
+    assert np.max(np.abs(ours - ref)) < 1e-5
+
+
+@pytest.mark.parametrize("key,snr,vis", [("robot-36", None, True), ("robot-36", 12, True),
+                                          ("martin-m2", 20, True), ("pd-50", 15, True),
+                                          ("robot-36", 20, False)])
+def test_sstv_receive(key, snr, vis):
+    """The core's receiver == the reference on the same audio: mode, timing, tuning,
+    SNR and the picture (float sums in another order: a level or two on a few pixels)."""
+    from phonon import sstv
+    m = sstv.MODES[key]
+    x = sstv.transmit(_SSTV_CARD, m, vis=vis).astype(np.float64)
+    if snr is not None:
+        rng = np.random.default_rng(5)
+        x = x + rng.normal(0, np.sqrt(np.mean(x ** 2) / 10 ** (snr / 10) * 8), len(x))
+    if not vis:
+        x = x[2 * 48000:]
+    else:
+        x = np.concatenate([np.zeros(12000), x])
+    ref = sstv.receive(x)
+    ours = core.sstv_receive(x.tolist(), 48000)
+    assert len(ours) == len(ref) == 1
+    k, rgb, start, v, off, ppm, syncs, rows, snr_db, notes = ours[0]
+    p = ref[0]
+    assert (k, v, rows, syncs) == (p.mode.key, p.vis, p.rows, p.syncs)
+    assert abs(start - p.start_s) < 1e-6 and abs(off - p.offset_hz) < 1e-6
+    assert abs(ppm - p.clock_ppm) < 0.01 and abs(snr_db - p.snr_db) < 1e-6
+    img = np.frombuffer(rgb, np.uint8).reshape(p.image.shape).astype(int)
+    diff = np.abs(img - p.image.astype(int))
+    assert diff.max() <= 2 and diff.mean() < 0.01

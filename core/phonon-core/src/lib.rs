@@ -40,6 +40,7 @@ pub mod segment;
 pub mod signals;
 pub mod signing;
 pub mod stream;
+pub mod sstv;
 pub mod sync;
 pub mod tables;
 pub mod tx;

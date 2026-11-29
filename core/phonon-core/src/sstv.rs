@@ -1,0 +1,1160 @@
+//! Classic SSTV (ROADMAP 25, DESIGN E30): the port of `python/phonon/sstv.py`.
+//!
+//! Not the Phonon protocol: a picture is one FM tone (1500 Hz black ... 2300 Hz white,
+//! 1200 Hz sync pulses) with a VIS code in front that names the mode. The Python module's
+//! docstring explains the modes and why the receiver works as it does; this file follows
+//! it function by function, with the same expressions in the same order, so that
+//! `tests/test_core.py` can compare the two on the same audio.
+//!
+//! The picture comes in and goes out as RGB bytes at the mode's size (rows x width x 3):
+//! scaling and cropping a photo is the app's job (Pictures.kt / PIL), as for our modems.
+
+use std::f64::consts::PI;
+
+use rustfft::num_complex::Complex64 as C;
+
+use crate::ofdm_rx::median;
+
+pub const SR: u32 = 48000;
+pub const AMPLITUDE: f64 = 0.5;
+pub const F_SYNC: f64 = 1200.0;
+pub const F_BLACK: f64 = 1500.0;
+pub const F_WHITE: f64 = 2300.0;
+pub const F_LEADER: f64 = 1900.0;
+pub const F_BIT1: f64 = 1100.0;
+pub const F_BIT0: f64 = 1300.0;
+const VIS_LEADER_MS: f64 = 300.0;
+const VIS_BREAK_MS: f64 = 10.0;
+const VIS_BIT_MS: f64 = 30.0;
+pub const EXT_VIS: u32 = 0x23;
+
+pub const RX_SR: f64 = 12000.0;
+const DECIM: usize = 4;
+const HALF_BAND: f64 = 1700.0;
+
+// --- modes --------------------------------------------------------------------------
+
+/// What a scan segment carries (sstv.py: the channel letters).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ch { R, G, B, Y, Y0, Y1, RY, BY, C, K }
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Seg {
+    /// a fixed tone (hz on even lines, hz on odd lines), ms
+    Tone(f64, f64, f64),
+    /// `width` pixels of a channel over ms
+    Scan(Ch, f64),
+}
+
+impl Seg {
+    pub fn ms(&self) -> f64 {
+        match self {
+            Seg::Tone(_, _, ms) => *ms,
+            Seg::Scan(_, ms) => *ms,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Colour { Rgb, Ycc, Grey }
+
+#[derive(Clone, Debug)]
+pub struct Mode {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub family: &'static str,
+    pub vis: u32,
+    pub width: usize,
+    pub height: usize,
+    pub line: Vec<Seg>,
+    pub sync_ms: f64,
+    pub rows_per_line: usize,
+    pub doubled: bool,
+    pub header: Vec<Seg>,
+    pub colour: Colour,
+}
+
+impl Mode {
+    pub fn lines(&self) -> usize {
+        self.height / self.rows_per_line
+    }
+
+    pub fn line_ms(&self) -> f64 {
+        self.line.iter().map(|s| s.ms()).sum()
+    }
+
+    fn header_ms(&self) -> f64 {
+        self.header.iter().map(|s| s.ms()).sum()
+    }
+
+    /// Where the line's sync pulse starts, from the start of the line.
+    pub fn sync_offset_ms(&self) -> f64 {
+        let mut t = 0.0;
+        for s in &self.line {
+            if let Seg::Tone(hz, _, _) = s {
+                if *hz == F_SYNC {
+                    return t;
+                }
+            }
+            t += s.ms();
+        }
+        0.0
+    }
+
+    /// Picture time without the VIS.
+    pub fn seconds(&self) -> f64 {
+        (self.header_ms() + self.lines() as f64 * self.line_ms()) / 1000.0
+    }
+}
+
+fn sync(ms: f64) -> Seg {
+    Seg::Tone(F_SYNC, F_SYNC, ms)
+}
+
+fn black(ms: f64) -> Seg {
+    Seg::Tone(F_BLACK, F_BLACK, ms)
+}
+
+fn tone(hz: f64, ms: f64) -> Seg {
+    Seg::Tone(hz, hz, ms)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn mode(key: &'static str, name: &'static str, family: &'static str, vis: u32, width: usize,
+        height: usize, line: Vec<Seg>, sync_ms: f64) -> Mode {
+    Mode { key, name, family, vis, width, height, line, sync_ms, rows_per_line: 1,
+           doubled: false, header: vec![], colour: Colour::Rgb }
+}
+
+fn martin(key: &'static str, name: &'static str, vis: u32, scan: f64, doubled: bool) -> Mode {
+    let line = vec![sync(4.862), black(0.572), Seg::Scan(Ch::G, scan), black(0.572),
+                    Seg::Scan(Ch::B, scan), black(0.572), Seg::Scan(Ch::R, scan), black(0.572)];
+    Mode { rows_per_line: if doubled { 2 } else { 1 }, doubled,
+           ..mode(key, name, "Martin", vis, 320, 256, line, 4.862) }
+}
+
+fn scottie(key: &'static str, name: &'static str, vis: u32, scan: f64, doubled: bool) -> Mode {
+    let line = vec![black(1.5), Seg::Scan(Ch::G, scan), black(1.5), Seg::Scan(Ch::B, scan),
+                    sync(9.0), black(1.5), Seg::Scan(Ch::R, scan)];
+    Mode { rows_per_line: if doubled { 2 } else { 1 }, doubled, header: vec![sync(9.0)],
+           ..mode(key, name, "Scottie", vis, 320, 256, line, 9.0) }
+}
+
+fn sc2(key: &'static str, name: &'static str, vis: u32, scan: f64) -> Mode {
+    let line = vec![sync(5.5225), black(0.5), Seg::Scan(Ch::R, scan), Seg::Scan(Ch::G, scan),
+                    Seg::Scan(Ch::B, scan)];
+    mode(key, name, "Wraase SC2", vis, 320, 256, line, 5.5225)
+}
+
+fn pasokon(key: &'static str, name: &'static str, vis: u32, unit_hz: f64) -> Mode {
+    let u = 1000.0 / unit_hz;
+    let line = vec![sync(25.0 * u), black(5.0 * u), Seg::Scan(Ch::R, 640.0 * u), black(5.0 * u),
+                    Seg::Scan(Ch::G, 640.0 * u), black(5.0 * u), Seg::Scan(Ch::B, 640.0 * u),
+                    black(5.0 * u)];
+    mode(key, name, "Pasokon", vis, 640, 496, line, 25.0 * u)
+}
+
+fn pd(key: &'static str, name: &'static str, vis: u32, width: usize, height: usize,
+      pixel_ms: f64) -> Mode {
+    let s = width as f64 * pixel_ms;
+    let line = vec![sync(20.0), black(2.08), Seg::Scan(Ch::Y0, s), Seg::Scan(Ch::RY, s),
+                    Seg::Scan(Ch::BY, s), Seg::Scan(Ch::Y1, s)];
+    Mode { rows_per_line: 2, colour: Colour::Ycc,
+           ..mode(key, name, "PD", vis, width, height, line, 20.0) }
+}
+
+fn mp(key: &'static str, name: &'static str, vis: u32, scan: f64) -> Mode {
+    let line = vec![sync(9.0), black(1.0), Seg::Scan(Ch::Y0, scan), Seg::Scan(Ch::RY, scan),
+                    Seg::Scan(Ch::BY, scan), Seg::Scan(Ch::Y1, scan)];
+    Mode { rows_per_line: 2, colour: Colour::Ycc,
+           ..mode(key, name, "MMSSTV MP", vis, 320, 256, line, 9.0) }
+}
+
+fn mr(key: &'static str, name: &'static str, family: &'static str, vis: u32, width: usize,
+      height: usize, y_scan: f64) -> Mode {
+    let line = vec![sync(9.0), black(1.0), Seg::Scan(Ch::Y, y_scan), black(0.1),
+                    Seg::Scan(Ch::RY, y_scan / 2.0), black(0.1), Seg::Scan(Ch::BY, y_scan / 2.0),
+                    black(0.1)];
+    Mode { colour: Colour::Ycc, ..mode(key, name, family, vis, width, height, line, 9.0) }
+}
+
+fn bw(key: &'static str, name: &'static str, vis: u32, width: usize, height: usize,
+      scan: f64) -> Mode {
+    Mode { colour: Colour::Grey,
+           ..mode(key, name, "Robot B/W", vis, width, height,
+                  vec![sync(7.0), Seg::Scan(Ch::K, scan)], 7.0) }
+}
+
+/// Every mode, in sstv.py's table order (the order matters: the mode search without a
+/// VIS keeps the first of two modes with the same line).
+pub fn modes() -> &'static [Mode] {
+    use std::sync::OnceLock;
+    static MODES: OnceLock<Vec<Mode>> = OnceLock::new();
+    MODES.get_or_init(|| {
+        vec![
+            martin("martin-m1", "Martin M1", 0x2C, 146.432, false),
+            martin("martin-m2", "Martin M2", 0x28, 73.216, false),
+            martin("martin-m3", "Martin M3", 0x24, 146.432, true),
+            martin("martin-m4", "Martin M4", 0x20, 73.216, true),
+            scottie("scottie-s1", "Scottie S1", 0x3C, 138.24, false),
+            scottie("scottie-s2", "Scottie S2", 0x38, 88.064, false),
+            scottie("scottie-s3", "Scottie S3", 0x34, 138.24, true),
+            scottie("scottie-s4", "Scottie S4", 0x30, 88.064, true),
+            scottie("scottie-dx", "Scottie DX", 0x4C, 345.6, false),
+            sc2("sc2-60", "Wraase SC2-60", 0x3B, 78.128),
+            sc2("sc2-120", "Wraase SC2-120", 0x3F, 156.512),
+            sc2("sc2-180", "Wraase SC2-180", 0x37, 235.0),
+            pasokon("pasokon-p3", "Pasokon P3", 0x71, 4800.0),
+            pasokon("pasokon-p5", "Pasokon P5", 0x72, 3200.0),
+            pasokon("pasokon-p7", "Pasokon P7", 0x73, 2400.0),
+            Mode { colour: Colour::Ycc,
+                   ..mode("robot-36", "Robot 36", "Robot", 0x08, 320, 240,
+                          vec![sync(9.0), black(3.0), Seg::Scan(Ch::Y, 88.0),
+                               Seg::Tone(F_BLACK, F_WHITE, 4.5), tone(F_LEADER, 1.5),
+                               Seg::Scan(Ch::C, 44.0)], 9.0) },
+            Mode { colour: Colour::Ycc,
+                   ..mode("robot-72", "Robot 72", "Robot", 0x0C, 320, 240,
+                          vec![sync(9.0), black(3.0), Seg::Scan(Ch::Y, 138.0), black(4.5),
+                               tone(F_LEADER, 1.5), Seg::Scan(Ch::RY, 69.0), tone(F_WHITE, 4.5),
+                               tone(F_LEADER, 1.5), Seg::Scan(Ch::BY, 69.0)], 9.0) },
+            bw("bw-8", "Robot B/W 8", 0x02, 160, 120, 59.9),
+            bw("bw-12", "Robot B/W 12", 0x06, 160, 120, 93.0),
+            bw("bw-24", "Robot B/W 24", 0x0A, 320, 240, 93.0),
+            pd("pd-50", "PD 50", 0x5D, 320, 256, 0.286),
+            pd("pd-90", "PD 90", 0x63, 320, 256, 0.532),
+            pd("pd-120", "PD 120", 0x5F, 640, 496, 0.19),
+            pd("pd-160", "PD 160", 0x62, 512, 400, 0.382),
+            pd("pd-180", "PD 180", 0x60, 640, 496, 0.286),
+            pd("pd-240", "PD 240", 0x61, 640, 496, 0.382),
+            pd("pd-290", "PD 290", 0x5E, 800, 616, 0.286),
+            mp("mp-73", "MMSSTV MP73", 0x2523, 140.0),
+            mp("mp-115", "MMSSTV MP115", 0x2923, 223.0),
+            mp("mp-140", "MMSSTV MP140", 0x2A23, 270.0),
+            mp("mp-175", "MMSSTV MP175", 0x2C23, 340.0),
+            mr("mr-73", "MMSSTV MR73", "MMSSTV MR", 0x4523, 320, 256, 138.0),
+            mr("mr-90", "MMSSTV MR90", "MMSSTV MR", 0x4623, 320, 256, 171.0),
+            mr("mr-115", "MMSSTV MR115", "MMSSTV MR", 0x4923, 320, 256, 220.0),
+            mr("mr-140", "MMSSTV MR140", "MMSSTV MR", 0x4A23, 320, 256, 269.0),
+            mr("mr-175", "MMSSTV MR175", "MMSSTV MR", 0x4C23, 320, 256, 337.0),
+            mr("ml-180", "MMSSTV ML180", "MMSSTV ML", 0x8523, 640, 496, 176.5),
+            mr("ml-240", "MMSSTV ML240", "MMSSTV ML", 0x8623, 640, 496, 236.5),
+            mr("ml-280", "MMSSTV ML280", "MMSSTV ML", 0x8923, 640, 496, 277.5),
+            mr("ml-320", "MMSSTV ML320", "MMSSTV ML", 0x8A23, 640, 496, 317.5),
+        ]
+    })
+}
+
+pub fn get_mode(key: &str) -> Option<&'static Mode> {
+    let k = key.to_lowercase().replace(['_', ' '], "-");
+    modes().iter().find(|m| m.key == k)
+}
+
+pub fn by_vis(code: u32) -> Option<&'static Mode> {
+    modes().iter().find(|m| m.vis == code)
+}
+
+// --- picture <-> channels -----------------------------------------------------------
+
+/// numpy's rint: round half to even.
+fn rint(x: f64) -> f64 {
+    x.round_ties_even()
+}
+
+/// RGB -> YCbCr, full range (JPEG), rounded to 8 bits (sstv._ycc).
+pub fn ycc(rgb: &[u8]) -> Vec<f64> {
+    let mut out = Vec::with_capacity(rgb.len());
+    for px in rgb.chunks_exact(3) {
+        let (r, g, b) = (px[0] as f64, px[1] as f64, px[2] as f64);
+        let y = 0.299 * r + 0.587 * g + 0.114 * b;
+        let cb = 128.0 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+        let cr = 128.0 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+        for v in [y, cb, cr] {
+            out.push(rint(v).clamp(0.0, 255.0));
+        }
+    }
+    out
+}
+
+/// YCbCr (any float) -> RGB bytes, rounded to 8 bits first (sstv._rgb_from_ycc).
+fn rgb_from_ycc(y: f64, cb: f64, cr: f64) -> [u8; 3] {
+    let q = |v: f64| rint(v).clamp(0.0, 255.0);
+    let (y, cb, cr) = (q(y), q(cb) - 128.0, q(cr) - 128.0);
+    let px = [y + 1.402 * cr, y - 0.344136 * cb - 0.714136 * cr, y + 1.772 * cb];
+    px.map(|v| rint(v).clamp(0.0, 255.0) as u8)
+}
+
+/// Pixel values 0..255 of channel ch on line k (sstv._line_values).
+fn line_values(m: &Mode, rgb: &[u8], ycc: &[f64], k: usize, ch: Ch) -> Vec<f64> {
+    let w = m.width;
+    let r = k * m.rows_per_line;
+    let rgb_at = |row: usize, x: usize, c: usize| rgb[(row * w + x) * 3 + c] as f64;
+    let ycc_at = |row: usize, x: usize, c: usize| ycc[(row * w + x) * 3 + c];
+    let rgb_idx = |ch: Ch| match ch { Ch::R => 0, Ch::G => 1, _ => 2 };
+    if m.doubled {
+        let c = rgb_idx(ch);
+        return (0..w).map(|x| (rgb_at(r, x, c) + rgb_at(r + 1, x, c)) / 2.0).collect();
+    }
+    match ch {
+        Ch::R | Ch::G | Ch::B => (0..w).map(|x| rgb_at(r, x, rgb_idx(ch))).collect(),
+        Ch::K | Ch::Y | Ch::Y0 => (0..w).map(|x| ycc_at(r, x, 0)).collect(),
+        Ch::Y1 => (0..w).map(|x| ycc_at(r + 1, x, 0)).collect(),
+        Ch::C | Ch::RY | Ch::BY => {
+            let ch = if ch == Ch::C { if k % 2 == 0 { Ch::RY } else { Ch::BY } } else { ch };
+            let idx = if ch == Ch::RY { 2 } else { 1 };
+            if m.rows_per_line == 2 {
+                (0..w).map(|x| (ycc_at(r, x, idx) + ycc_at(r + 1, x, idx)) / 2.0).collect()
+            } else {
+                (0..w).map(|x| ycc_at(r, x, idx)).collect()
+            }
+        }
+    }
+}
+
+// --- transmitter --------------------------------------------------------------------
+
+/// (hz, ms) of the VIS: leader, break, leader, start bit, bits, stop bit.
+pub fn vis_segments(code: u32) -> Vec<(f64, f64)> {
+    let mut seg = vec![(F_LEADER, VIS_LEADER_MS), (F_SYNC, VIS_BREAK_MS),
+                       (F_LEADER, VIS_LEADER_MS), (F_SYNC, VIS_BIT_MS)];
+    let bits: Vec<u32> = if code > 0x7F {
+        (0..16).map(|i| (code >> i) & 1).collect()
+    } else {
+        let mut b: Vec<u32> = (0..7).map(|i| (code >> i) & 1).collect();
+        let parity = b.iter().sum::<u32>() % 2;
+        b.push(parity);
+        b
+    };
+    seg.extend(bits.iter().map(|&b| (if b == 1 { F_BIT1 } else { F_BIT0 }, VIS_BIT_MS)));
+    seg.push((F_SYNC, VIS_BIT_MS));
+    seg
+}
+
+/// RGB bytes at the mode's size (height x width x 3) -> SSTV audio at sr.
+/// Phase-continuous; every edge at its exact time, rounded per edge (sstv.transmit).
+pub fn transmit(rgb: &[u8], m: &Mode, sr: u32, vis: bool) -> Vec<f32> {
+    assert_eq!(rgb.len(), m.width * m.height * 3, "picture size != mode size");
+    let ycc_v = if m.colour != Colour::Rgb { ycc(rgb) } else { vec![] };
+    let mut times = vec![0.0f64];
+    let mut freqs: Vec<f64> = vec![];
+    let mut push = |hz: f64, ms: f64, times: &mut Vec<f64>| {
+        freqs.push(hz);
+        let last = *times.last().unwrap();
+        times.push(last + ms);
+    };
+    if vis {
+        for (hz, ms) in vis_segments(m.vis) {
+            push(hz, ms, &mut times);
+        }
+    }
+    for s in &m.header {
+        if let Seg::Tone(hz, _, ms) = s {
+            push(*hz, *ms, &mut times);
+        }
+    }
+    for k in 0..m.lines() {
+        for s in &m.line {
+            match s {
+                Seg::Tone(even, odd, ms) => push(if k % 2 == 0 { *even } else { *odd }, *ms, &mut times),
+                Seg::Scan(ch, ms) => {
+                    let px = ms / m.width as f64;
+                    for v in line_values(m, rgb, &ycc_v, k, *ch) {
+                        push(F_BLACK + (F_WHITE - F_BLACK) * v / 255.0, px, &mut times);
+                    }
+                }
+            }
+        }
+    }
+    let edges: Vec<i64> = times.iter().map(|t| rint(t * sr as f64 / 1000.0) as i64).collect();
+    let total = (*edges.last().unwrap()).max(0) as usize;
+    let mut out = Vec::with_capacity(total);
+    let mut cum = 0.0f64;
+    let two_pi = 2.0 * PI;
+    for (i, f) in freqs.iter().enumerate() {
+        for _ in edges[i]..edges[i + 1] {
+            cum += f;
+            out.push((AMPLITUDE * (two_pi * cum / sr as f64).sin()) as f32);
+        }
+    }
+    out
+}
+
+// --- receiver -----------------------------------------------------------------------
+
+/// scipy.signal.firwin(numtaps, cutoff, fs) with its default Hamming window.
+fn firwin(numtaps: usize, cutoff: f64, fs: f64) -> Vec<f64> {
+    let c = cutoff / (fs / 2.0);
+    let alpha = 0.5 * (numtaps - 1) as f64;
+    let sinc = |x: f64| if x == 0.0 { 1.0 } else { (PI * x).sin() / (PI * x) };
+    let mut h: Vec<f64> = (0..numtaps)
+        .map(|i| {
+            let m = i as f64 - alpha;
+            let win = 0.54 - 0.46 * (2.0 * PI * i as f64 / (numtaps - 1) as f64).cos();
+            c * sinc(c * m) * win
+        })
+        .collect();
+    let s: f64 = h.iter().sum();
+    h.iter_mut().for_each(|v| *v /= s);
+    h
+}
+
+/// One SSTV picture found in a recording.
+#[derive(Clone, Debug)]
+pub struct Picture {
+    pub mode: &'static Mode,
+    /// RGB bytes, height x width x 3 (rows not received: grey 128)
+    pub image: Vec<u8>,
+    pub start_s: f64,
+    pub vis: bool,
+    pub offset_hz: f64,
+    pub clock_ppm: f64,
+    pub syncs: usize,
+    pub rows: usize,
+    pub snr_db: f64,
+    pub notes: Vec<String>,
+}
+
+/// The recording as a complex baseband around 1900 Hz at RX_SR plus running sums
+/// (sstv._Baseband).
+pub struct Baseband {
+    z: Vec<C>,
+    s: Vec<C>,
+    a: Vec<f64>,
+    p: Vec<f64>,
+    n: usize,
+    pub seconds: f64,
+}
+
+impl Baseband {
+    pub fn new(x: &[f64], sr: u32) -> Self {
+        let resampled;
+        let x = if sr != SR {
+            resampled = crate::wav::resample(x, sr, SR);
+            &resampled[..]
+        } else {
+            x
+        };
+        let lp = firwin(255, HALF_BAND, SR as f64);
+        let h: Vec<C> = lp.iter().enumerate()
+            .map(|(k, v)| C::from_polar(*v, 2.0 * PI * F_LEADER * (k as f64 - 127.0) / SR as f64))
+            .collect();
+        let len = x.len();
+        let n_out = len.div_ceil(DECIM);
+        let mut z = Vec::with_capacity(n_out);
+        for m in 0..n_out {
+            // oaconvolve(x, h, "same")[m * DECIM]: y[i] = sum h[k] x[i + 127 - k]
+            let i = (m * DECIM) as i64;
+            let mut acc = C::new(0.0, 0.0);
+            let k_lo = (i + 127 - len as i64 + 1).max(0) as usize;
+            let k_hi = ((i + 127) as usize).min(254);
+            for k in k_lo..=k_hi {
+                acc += h[k] * x[(i + 127 - k as i64) as usize];
+            }
+            let ph = C::from_polar(1.0, -2.0 * PI * F_LEADER * m as f64 / RX_SR);
+            z.push(acc * ph);
+        }
+        let n = z.len();
+        let mut s = vec![C::new(0.0, 0.0); n + 1];
+        let mut a = vec![0.0; n + 1];
+        let mut p = vec![0.0; n + 1];
+        for i in 0..n {
+            let d = if i == 0 { C::new(0.0, 0.0) } else { z[i] * z[i - 1].conj() };
+            s[i + 1] = s[i] + d;
+            a[i + 1] = a[i] + d.norm();
+            p[i + 1] = p[i] + z[i].norm_sqr();
+        }
+        Baseband { z, s, a, p, n, seconds: n as f64 / RX_SR }
+    }
+
+    fn idx(&self, t: f64) -> usize {
+        rint(t * RX_SR).clamp(0.0, self.n as f64) as usize
+    }
+
+    /// tone() for one window (sstv.py's scalar branch: the exact frequency).
+    fn tone_exact(&self, hz: f64, a: f64, b: f64) -> f64 {
+        let (ia, ib) = (self.idx(a), self.idx(b));
+        if ib <= ia {
+            return 0.0;
+        }
+        let mut s = C::new(0.0, 0.0);
+        for n in ia..ib {
+            s += self.z[n] * C::from_polar(1.0, -2.0 * PI * (hz - F_LEADER) * n as f64 / RX_SR);
+        }
+        s.norm_sqr() / ((ib - ia) as f64 * (self.p[ib] - self.p[ia]).max(1e-30))
+    }
+
+    /// tone() for a set of windows (sstv.py's array branch: the tone rounded to 5 Hz).
+    fn tone_key(hz: f64) -> f64 {
+        rint(hz / 5.0) * 5.0
+    }
+
+    fn tone_win(&self, key: f64, ia: usize, ib: usize) -> f64 {
+        let mut s = C::new(0.0, 0.0);
+        for n in ia..ib {
+            s += self.z[n] * C::from_polar(1.0, -2.0 * PI * (key - F_LEADER) * n as f64 / RX_SR);
+        }
+        let n = (ib.saturating_sub(ia)).max(1) as f64;
+        let pw = if ib > ia { self.p[ib] - self.p[ia] } else { 0.0 };
+        s.norm_sqr() / (n * pw.max(1e-30))
+    }
+
+    fn tone_many(&self, hz: f64, a: &[f64], b: &[f64]) -> Vec<f64> {
+        let key = Self::tone_key(hz);
+        a.iter().zip(b).map(|(&a, &b)| self.tone_win(key, self.idx(a), self.idx(b))).collect()
+    }
+
+    fn at(c: &[C], n: usize, t: f64) -> C {
+        let p = (t * RX_SR).clamp(0.0, n as f64);
+        let i = (p as usize).min(n - 1);
+        let frac = p - i as f64;
+        c[i] + (c[i + 1] - c[i]) * frac
+    }
+
+    fn at_r(c: &[f64], n: usize, t: f64) -> f64 {
+        let p = (t * RX_SR).clamp(0.0, n as f64);
+        let i = (p as usize).min(n - 1);
+        let frac = p - i as f64;
+        c[i] + (c[i + 1] - c[i]) * frac
+    }
+
+    /// Power-weighted frequency (Hz) over [a, b) seconds.
+    pub fn freq(&self, a: f64, b: f64) -> f64 {
+        let s = Self::at(&self.s, self.n, b) - Self::at(&self.s, self.n, a);
+        F_LEADER + s.arg() * RX_SR / (2.0 * PI)
+    }
+
+    pub fn coherence(&self, a: f64, b: f64) -> f64 {
+        let s = Self::at(&self.s, self.n, b) - Self::at(&self.s, self.n, a);
+        let m = Self::at_r(&self.a, self.n, b) - Self::at_r(&self.a, self.n, a);
+        s.norm() / m.max(1e-30)
+    }
+}
+
+/// numpy.arange(start, stop, step).
+fn arange(start: f64, stop: f64, step: f64) -> Vec<f64> {
+    let n = ((stop - start) / step).ceil();
+    if n <= 0.0 {
+        return vec![];
+    }
+    (0..n as usize).map(|i| start + i as f64 * step).collect()
+}
+
+fn argmax(v: &[f64]) -> usize {
+    let mut best = 0;
+    for (i, x) in v.iter().enumerate() {
+        if *x > v[best] {
+            best = i;
+        }
+    }
+    best
+}
+
+/// (leader start s, tuning offset Hz) of every VIS-like leader from start_s.
+pub fn find_vis(bb: &Baseband, start_s: f64) -> Vec<(f64, f64)> {
+    let t = arange(start_s, bb.seconds - 0.7, 0.002);
+    if t.is_empty() {
+        return vec![];
+    }
+    let mut off = vec![0.0; t.len()];
+    let mut score = vec![0.0; t.len()];
+    for (i, &ti) in t.iter().enumerate() {
+        let f1 = bb.freq(ti + 0.02, ti + 0.28);
+        let f2 = bb.freq(ti + 0.33, ti + 0.59);
+        let c1 = bb.coherence(ti + 0.02, ti + 0.28);
+        let c2 = bb.coherence(ti + 0.33, ti + 0.59);
+        let o = (f1 + f2) / 2.0 - F_LEADER;
+        off[i] = o;
+        if !((f1 - f2).abs() < 30.0 && o.abs() < 250.0 && c1 > 0.2 && c2 > 0.2) {
+            continue;
+        }
+        let e = bb.tone_exact(F_SYNC + o, ti + 0.301, ti + 0.309)
+            + bb.tone_exact(F_SYNC + o, ti + 0.612, ti + 0.638)
+            + bb.tone_exact(F_LEADER + o, ti + 0.02, ti + 0.28)
+            + bb.tone_exact(F_LEADER + o, ti + 0.33, ti + 0.59);
+        score[i] = if e > 1.2 { e } else { 0.0 };
+    }
+    let mut out = vec![];
+    let mut i = 0;
+    let dts = arange(-0.004, 0.004, 1.0 / RX_SR);
+    while i < t.len() {
+        if score[i] <= 0.0 {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < t.len() && t[j] - t[i] < 0.06 {
+            j += 1;
+        }
+        let k = i + argmax(&score[i..j]);
+        let tk0 = t[k];
+        let o = off[k];
+        let w = |hz: f64, a: f64, b: f64| -> Vec<f64> {
+            let a: Vec<f64> = dts.iter().map(|d| tk0 + d + a).collect();
+            let b: Vec<f64> = dts.iter().map(|d| tk0 + d + b).collect();
+            bb.tone_many(hz, &a, &b)
+        };
+        let e1 = w(F_SYNC + o, 0.3, 0.31);
+        let e2 = w(F_LEADER + o, 0.3, 0.31);
+        let e3 = w(F_LEADER + o, 0.29, 0.3);
+        let e4 = w(F_LEADER + o, 0.31, 0.32);
+        let e: Vec<f64> = (0..dts.len()).map(|q| e1[q] - e2[q] + e3[q] + e4[q]).collect();
+        let tk = tk0 + dts[argmax(&e)];
+        out.push((tk, o));
+        i = j;
+        while i < t.len() && t[i] < tk + 0.6 {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// (mode, time the picture starts, a note) for a leader found at t0.
+pub fn read_vis(bb: &Baseband, t0: f64, off: f64) -> (Option<&'static Mode>, f64, String) {
+    let bit0 = t0 + 0.64;
+    let bits = |first: usize, n: usize| -> Vec<u32> {
+        let a: Vec<f64> = (0..n).map(|i| bit0 + (first + i) as f64 * 0.03 + 0.002).collect();
+        let b: Vec<f64> = a.iter().map(|x| x + 0.026).collect();
+        let e1 = bb.tone_many(F_BIT1 + off, &a, &b);
+        let e0 = bb.tone_many(F_BIT0 + off, &a, &b);
+        e1.iter().zip(&e0).map(|(x, y)| (x > y) as u32).collect()
+    };
+    let b = bits(0, 8);
+    let byte: u32 = b.iter().enumerate().map(|(i, v)| v << i).sum();
+    let (code, n_bits) = if byte == EXT_VIS {
+        let b2 = bits(8, 8);
+        (EXT_VIS | (b2.iter().enumerate().map(|(i, v)| v << i).sum::<u32>() << 8), 16)
+    } else {
+        if b.iter().sum::<u32>() % 2 == 1 {
+            return (None, 0.0, format!("VIS parity error (byte {byte:#04x})"));
+        }
+        (byte & 0x7F, 8)
+    };
+    let start = bit0 + n_bits as f64 * 0.03 + 0.03;
+    match by_vis(code) {
+        Some(m) => (Some(m), start, String::new()),
+        None => (None, start, format!("unknown VIS code {code:#x}")),
+    }
+}
+
+/// Start sample and 'sync-ness' per sample over [a, b) (sstv._sync_track).
+fn sync_track(bb: &Baseband, off: f64, a: f64, b: f64) -> (usize, Vec<f64>) {
+    let i0 = ((a * RX_SR).trunc() as i64).max(0) as usize;
+    let i1 = ((b * RX_SR).trunc() as i64).min(bb.n as i64).max(0) as usize;
+    let u = (i0..i1.max(i0))
+        .map(|i| {
+            let t = i as f64 / RX_SR;
+            let f = bb.freq(t - 0.00025, t + 0.00025);
+            ((F_BLACK + off - f) / (F_BLACK - F_SYNC)).clamp(0.0, 1.0)
+        })
+        .collect();
+    (i0, u)
+}
+
+/// scipy.signal.find_peaks(x, height, distance): local maxima (the middle of a flat
+/// top), at least `height`, then the highest first, dropping neighbours closer than
+/// `distance`.
+fn find_peaks(x: &[f64], height: f64, distance: usize) -> Vec<usize> {
+    let mut peaks = vec![];
+    let n = x.len();
+    let mut i = 1;
+    while n >= 3 && i < n - 1 {
+        if x[i - 1] < x[i] {
+            let mut ahead = i + 1;
+            while ahead < n - 1 && x[ahead] == x[i] {
+                ahead += 1;
+            }
+            if x[ahead] < x[i] {
+                peaks.push((i + ahead - 1) / 2);
+                i = ahead;
+            }
+        }
+        i += 1;
+    }
+    peaks.retain(|&p| x[p] >= height);
+    if distance > 1 && peaks.len() > 1 {
+        let mut keep = vec![true; peaks.len()];
+        let mut order: Vec<usize> = (0..peaks.len()).collect();
+        order.sort_by(|&a, &b| x[peaks[a]].total_cmp(&x[peaks[b]]));
+        for &j in order.iter().rev() {
+            if !keep[j] {
+                continue;
+            }
+            let mut k = j;
+            while k > 0 && peaks[j] - peaks[k - 1] < distance {
+                keep[k - 1] = false;
+                k -= 1;
+            }
+            let mut k = j + 1;
+            while k < peaks.len() && peaks[k] - peaks[j] < distance {
+                keep[k] = false;
+                k += 1;
+            }
+        }
+        peaks = peaks.into_iter().zip(keep).filter(|(_, k)| *k).map(|(p, _)| p).collect();
+    }
+    peaks
+}
+
+/// Leading edges (s) of sync pulses (sstv._pulses). With `tuned` = Some(off): the
+/// matched 1200 Hz + off energy; without: the moving mean of u.
+fn pulses(bb: &Baseband, i0: usize, u: &[f64], sync_s: f64, min_gap_s: f64,
+          tuned: Option<f64>) -> Vec<f64> {
+    let l = (rint(sync_s * RX_SR) as usize).max(1);
+    if u.len() <= l {
+        return vec![];
+    }
+    let cnt = u.len() - l;
+    let (m, height) = match tuned {
+        Some(off) => {
+            // a running sum over the span (the Python array branch's cumsum)
+            let key = Baseband::tone_key(F_SYNC + off);
+            let ia: Vec<usize> = (0..cnt).map(|i| bb.idx((i0 + i) as f64 / RX_SR)).collect();
+            let ib: Vec<usize> = (0..cnt)
+                .map(|i| bb.idx((i0 + i) as f64 / RX_SR + l as f64 / RX_SR)).collect();
+            let lo = *ia.iter().min().unwrap();
+            let hi = *ib.iter().max().unwrap();
+            let mut w = vec![C::new(0.0, 0.0); hi - lo + 1];
+            for n in lo..hi {
+                w[n - lo + 1] = w[n - lo]
+                    + bb.z[n] * C::from_polar(1.0, -2.0 * PI * (key - F_LEADER) * n as f64 / RX_SR);
+            }
+            let m: Vec<f64> = (0..cnt)
+                .map(|i| {
+                    let (a, b) = (ia[i], ib[i]);
+                    let nn = (b.saturating_sub(a)).max(1) as f64;
+                    let pw = if b > a { bb.p[b] - bb.p[a] } else { 0.0 };
+                    let e = if b > a { (w[b - lo] - w[a - lo]).norm_sqr() } else { 0.0 };
+                    e / (nn * pw.max(1e-30))
+                })
+                .collect();
+            (m, 0.3)
+        }
+        None => {
+            let mut c = vec![0.0; u.len() + 1];
+            for i in 0..u.len() {
+                c[i + 1] = c[i] + u[i];
+            }
+            ((0..=cnt).map(|i| (c[i + l] - c[i]) / l as f64).collect::<Vec<_>>(), 0.5)
+        }
+    };
+    let pk = find_peaks(&m, height, ((min_gap_s * RX_SR) as usize).max(1));
+    pk.iter()
+        .map(|&p| {
+            let mut pos = p as f64;
+            if p > 0 && p < m.len() - 1 {
+                let (y0, y1, y2) = (m[p - 1], m[p], m[p + 1]);
+                let den = y0 - 2.0 * y1 + y2;
+                if den.abs() > 1e-12 {
+                    pos += 0.5 * (y0 - y2) / den;
+                }
+            }
+            i0 as f64 / RX_SR + pos / RX_SR
+        })
+        .collect()
+}
+
+/// (a, b, used): line k's sync at a + b k (sstv._fit_lines).
+fn fit_lines(p: &[f64], t_first: f64, t_line: f64, n_lines: usize) -> (f64, f64, usize) {
+    if p.len() < 3 {
+        return (t_first, t_line, 0);
+    }
+    let mut ratios = vec![];
+    for w in p.windows(2) {
+        let d = w[1] - w[0];
+        let n = rint(d / t_line);
+        if n >= 1.0 && (d / n.max(1.0) - t_line).abs() < 0.03 * t_line {
+            ratios.push(d / n);
+        }
+    }
+    let t_est = if ratios.len() >= 2 { median(&ratios) } else { t_line };
+    let mut pk: Vec<(f64, i64)> = p.iter()
+        .map(|&x| (x, rint((x - t_first) / t_est) as i64))
+        .filter(|&(_, k)| k >= 0 && (k as usize) < n_lines)
+        .collect();
+    if pk.len() < 3 {
+        return (t_first, t_est, pk.len());
+    }
+    // one pulse per line: the one closest to the rough grid
+    let resid = |x: f64, k: i64| (x - (t_first + k as f64 * t_est)).abs();
+    pk.sort_by(|a, b| a.1.cmp(&b.1).then(resid(a.0, a.1).total_cmp(&resid(b.0, b.1))));
+    pk.dedup_by_key(|e| e.1);
+    let (p, k): (Vec<f64>, Vec<f64>) = pk.iter().map(|&(x, k)| (x, k as f64)).unzip();
+    let idx: Vec<usize> = if p.len() > 400 {
+        let step = (p.len() - 1) as f64 / 399.0;
+        (0..400).map(|i| if i == 399 { p.len() - 1 } else { (i as f64 * step) as usize }).collect()
+    } else {
+        (0..p.len()).collect()
+    };
+    let mut sl = vec![];
+    for (ii, &i) in idx.iter().enumerate() {
+        for &j in &idx[ii + 1..] {
+            let dk = k[j] - k[i];
+            if dk > 0.0 {
+                sl.push((p[j] - p[i]) / dk);
+            }
+        }
+    }
+    let mut b = if sl.is_empty() { t_est } else { median(&sl) };
+    let mut a = median(&p.iter().zip(&k).map(|(x, k)| x - b * k).collect::<Vec<_>>());
+    let tol = 0.0015f64.max(0.002 * t_line);
+    let inl: Vec<usize> = (0..p.len()).filter(|&i| (p[i] - (a + b * k[i])).abs() < tol).collect();
+    if inl.len() >= 3 {
+        let nn = inl.len() as f64;
+        let kb = inl.iter().map(|&i| k[i]).sum::<f64>() / nn;
+        let pb = inl.iter().map(|&i| p[i]).sum::<f64>() / nn;
+        let sxy: f64 = inl.iter().map(|&i| (k[i] - kb) * (p[i] - pb)).sum();
+        let sxx: f64 = inl.iter().map(|&i| (k[i] - kb) * (k[i] - kb)).sum();
+        b = sxy / sxx;
+        a = pb - b * kb;
+    }
+    (a, b, inl.len())
+}
+
+/// SNR (dB in 3 kHz) from the sync pulses at their fitted places (sstv._sync_snr).
+fn sync_snr(bb: &Baseband, a: f64, b: f64, m: &Mode, off: f64) -> f64 {
+    let l = m.sync_ms / 1000.0;
+    let t: Vec<f64> = (0..m.lines()).map(|k| a + b * k as f64)
+        .filter(|t| t + l <= bb.seconds).collect();
+    if t.is_empty() {
+        return f64::NAN;
+    }
+    let ta: Vec<f64> = t.iter().map(|t| t + 0.1 * l).collect();
+    let tb: Vec<f64> = t.iter().map(|t| t + 0.9 * l).collect();
+    let rho = median(&bb.tone_many(F_SYNC + off, &ta, &tb)).clamp(1e-4, 1.0 - 1e-6);
+    10.0 * (rho / (1.0 - rho) * 2.0 * HALF_BAND / 3000.0).log10()
+}
+
+/// d[n] = z[n] z*[n-1] after a low-pass as narrow as the mode allows (sstv._mode_products).
+fn mode_products(bb: &Baseband, m: &Mode) -> Vec<C> {
+    let min_scan = m.line.iter()
+        .filter_map(|s| if let Seg::Scan(_, ms) = s { Some(*ms) } else { None })
+        .fold(f64::INFINITY, f64::min);
+    let pixel_s = min_scan / m.width as f64 / 1000.0;
+    let band = HALF_BAND.min(1.25 * (400.0 + 0.5 / pixel_s));
+    let filtered;
+    let z: &[C] = if band < HALF_BAND * 0.9 {
+        let g = firwin(63, band, RX_SR);
+        let len = bb.z.len() as i64;
+        filtered = (0..len)
+            .map(|i| {
+                let mut acc = C::new(0.0, 0.0);
+                for (k, gk) in g.iter().enumerate() {
+                    let j = i + 31 - k as i64;
+                    if j >= 0 && j < len {
+                        acc += bb.z[j as usize] * gk;
+                    }
+                }
+                acc
+            })
+            .collect::<Vec<C>>();
+        &filtered
+    } else {
+        &bb.z
+    };
+    let mut d = vec![C::new(0.0, 0.0); z.len()];
+    for i in 1..z.len() {
+        d[i] = z[i] * z[i - 1].conj();
+    }
+    d
+}
+
+/// The pixel window's width in pixels for a measured SNR (sstv._pixel_width, E30).
+pub fn pixel_width(snr_db: f64, pixel_s: f64) -> f64 {
+    if !snr_db.is_finite() {
+        return 1.0;
+    }
+    let w = 2.0 * 10f64.powf((20.0 - snr_db) / 30.0) * (0.457e-3 / pixel_s).powf(0.8);
+    w.clamp(1.0, 6.0)
+}
+
+/// Frequency of one pixel starting at start_s (sstv._pixel_freq).
+fn pixel_freq(d: &[C], start_s: f64, pixel_s: f64, width: f64) -> f64 {
+    let ic = (start_s + pixel_s / 2.0) * RX_SR - 0.25;
+    let h = (width * pixel_s * RX_SR / 2.0).max(1.0);
+    let kk = h.ceil() as i64;
+    let base = ic.floor() as i64;
+    let last = d.len() as i64 - 1;
+    let mut s = C::new(0.0, 0.0);
+    for o in -kk..kk + 2 {
+        let n = base + o;
+        let w = (1.0 - ((n as f64 - ic) / h).powi(2)).max(0.0);
+        s += d[n.clamp(0, last) as usize] * w;
+    }
+    F_LEADER + s.arg() * RX_SR / (2.0 * PI)
+}
+
+fn decode_picture(bb: &Baseband, m: &'static Mode, t_img: f64, off: f64, vis: bool,
+                  t_sync0: Option<f64>) -> Picture {
+    let t_line = m.line_ms() / 1000.0;
+    let s_off = m.sync_offset_ms() / 1000.0;
+    let head = m.header_ms() / 1000.0;
+    let first_sync = t_sync0.unwrap_or(t_img + head + s_off);
+    let span_end = first_sync + m.lines() as f64 * t_line * 1.04;
+    let (i0, u) = sync_track(bb, off, first_sync - 0.5 * t_line, span_end);
+    let p = pulses(bb, i0, &u, m.sync_ms / 1000.0, 0.5 * t_line, Some(off));
+    let (a, b, used) = fit_lines(&p, first_sync, t_line, m.lines());
+    let r = b / t_line;
+    let snr_db = sync_snr(bb, a, b, m, off);
+    let d_mode = mode_products(bb, m);
+    let w = m.width;
+    let lines = m.lines();
+    let line_start: Vec<f64> = (0..lines).map(|k| a + b * k as f64 - s_off * r).collect();
+    let inside = line_start.iter().filter(|ls| *ls + t_line * r <= bb.seconds + 0.01).count();
+    // the planes: channel -> lines x width values 0..255
+    let mut planes: Vec<(Ch, Vec<f64>)> = vec![];
+    let mut acc = 0.0;
+    for s in &m.line {
+        if let Seg::Scan(ch, ms) = s {
+            let t0 = acc;
+            let pix = ms / w as f64 / 1000.0 * r;
+            let width = pixel_width(snr_db, pix);
+            let mut v = Vec::with_capacity(lines * w);
+            for ls in &line_start {
+                let base = ls + (t0 / 1000.0) * r;
+                for x in 0..w {
+                    let start = base + x as f64 * (ms / w as f64) / 1000.0 * r;
+                    let f = pixel_freq(&d_mode, start, pix, width) - off;
+                    v.push(((f - F_BLACK) / (F_WHITE - F_BLACK) * 255.0).clamp(0.0, 255.0));
+                }
+            }
+            planes.push((*ch, v));
+        }
+        acc += s.ms();
+    }
+    let plane = |c: Ch| -> &Vec<f64> { &planes.iter().find(|(ch, _)| *ch == c).unwrap().1 };
+    let rows = m.height;
+    let rpl = m.rows_per_line;
+    let mut img = vec![128u8; rows * w * 3];
+    let q = |v: f64| rint(v).clamp(0.0, 255.0) as u8;
+    match m.colour {
+        Colour::Rgb => {
+            let (pr, pg, pb) = (plane(Ch::R), plane(Ch::G), plane(Ch::B));
+            for row in 0..rows {
+                let l = row / rpl;
+                for x in 0..w {
+                    let o = (row * w + x) * 3;
+                    img[o] = q(pr[l * w + x]);
+                    img[o + 1] = q(pg[l * w + x]);
+                    img[o + 2] = q(pb[l * w + x]);
+                }
+            }
+        }
+        Colour::Grey => {
+            let pk = plane(Ch::K);
+            for row in 0..rows {
+                for x in 0..w {
+                    let g = q(pk[row * w + x]);
+                    img[(row * w + x) * 3..(row * w + x) * 3 + 3].fill(g);
+                }
+            }
+        }
+        Colour::Ycc => {
+            for row in 0..rows {
+                for x in 0..w {
+                    let (y, cb, cr) = if rpl == 2 {
+                        let l = row / 2;
+                        let yp = if row % 2 == 0 { plane(Ch::Y0) } else { plane(Ch::Y1) };
+                        (yp[l * w + x], plane(Ch::BY)[l * w + x], plane(Ch::RY)[l * w + x])
+                    } else if planes.iter().any(|(c, _)| *c == Ch::C) {
+                        // Robot 36: R-Y on even lines, B-Y on odd ones
+                        let c = plane(Ch::C);
+                        let even = (row / 2) * 2;
+                        let odd = (even + 1).min(lines - 1);
+                        (plane(Ch::Y)[row * w + x], c[odd * w + x], c[even * w + x])
+                    } else {
+                        (plane(Ch::Y)[row * w + x], plane(Ch::BY)[row * w + x],
+                         plane(Ch::RY)[row * w + x])
+                    };
+                    let px = rgb_from_ycc(y, cb, cr);
+                    img[(row * w + x) * 3..(row * w + x) * 3 + 3].copy_from_slice(&px);
+                }
+            }
+        }
+    }
+    let got_rows = inside * rpl;
+    if got_rows < rows {
+        img[got_rows * w * 3..].fill(128);
+    }
+    Picture {
+        mode: m,
+        image: img,
+        start_s: line_start[0] - head,
+        vis,
+        offset_hz: off,
+        clock_ppm: (r - 1.0) * 1e6,
+        syncs: used,
+        rows: got_rows.min(rows),
+        snr_db,
+        notes: vec![],
+    }
+}
+
+/// One mode per distinct (line period, sync): the first in table order.
+fn modes_by_line() -> Vec<&'static Mode> {
+    let mut seen: Vec<(i64, u64)> = vec![];
+    let mut out = vec![];
+    for m in modes() {
+        let key = (rint(m.line_ms() * 10.0) as i64, m.sync_ms.to_bits());
+        if !seen.contains(&key) {
+            seen.push(key);
+            out.push(m);
+        }
+    }
+    out
+}
+
+/// A picture whose VIS was not heard: the mode whose line period and sync length
+/// explain the most sync pulses (sstv._find_without_vis).
+fn find_without_vis(bb: &Baseband) -> Option<Picture> {
+    let (i0, u) = sync_track(bb, 0.0, 0.0, bb.seconds);
+    let t0_all = i0 as f64 / RX_SR;
+    let mut best: Option<(f64, &'static Mode, f64)> = None;
+    for m in modes_by_line() {
+        let t_line = m.line_ms() / 1000.0;
+        let p = pulses(bb, i0, &u, m.sync_ms / 1000.0, 0.5 * t_line, None);
+        if p.len() < 8 {
+            continue;
+        }
+        let mut fit_p = vec![];        // (p[i + 1], n) of the pulses in the line rhythm
+        for w in p.windows(2) {
+            let d = w[1] - w[0];
+            let n = rint(d / t_line);
+            if n >= 1.0 && (d / n.max(1.0) - t_line).abs() < 0.01 * t_line {
+                fit_p.push((w[1], n));
+            }
+        }
+        if fit_p.len() < 6 {
+            continue;
+        }
+        let l = (m.sync_ms / 1000.0 * RX_SR) as usize;
+        let widths: Vec<f64> = fit_p.iter().take(40)
+            .map(|&(q, _)| {
+                let i = ((q - t0_all) * RX_SR) as usize;
+                let lo = i.saturating_sub(l / 2).min(u.len());
+                let hi = (i + 2 * l).min(u.len());
+                u[lo..hi].iter().filter(|v| **v > 0.5).count() as f64
+            })
+            .collect();
+        let wmed = median(&widths);
+        if !(0.7 * l as f64 <= wmed && wmed <= 1.35 * l as f64) {
+            continue;
+        }
+        let span = p[p.len() - 1] - p[0];
+        let score = fit_p.len() as f64 / (span / t_line).max(1.0);
+        if best.map_or(true, |b| score > b.0) {
+            best = Some((score, m, fit_p[0].0 - fit_p[0].1 * t_line));
+        }
+    }
+    let (score, m, p0) = best?;
+    if score < 0.3 {
+        return None;
+    }
+    let fs: Vec<f64> = (0..40)
+        .map(|i| p0 + i as f64 * m.line_ms() / 1000.0)
+        .filter(|q| q + m.sync_ms / 1000.0 < bb.seconds)
+        .map(|q| bb.freq(q + 0.0015, q + m.sync_ms / 1000.0 - 0.0015))
+        .collect();
+    let mut off = median(&fs) - F_SYNC;
+    if off.abs() > 250.0 || !off.is_finite() {
+        off = 0.0;
+    }
+    let t_img = p0 - m.sync_offset_ms() / 1000.0 - m.header_ms() / 1000.0;
+    let mut pic = decode_picture(bb, m, t_img, off, false, Some(p0));
+    pic.notes.push("mode found from the sync pulses (no VIS heard): rows start where the \
+                    recording does".into());
+    Some(pic)
+}
+
+/// Every SSTV picture in a recording: each VIS, its mode, the picture after it; if no
+/// VIS is heard, a picture found from its sync pulses alone (sstv.receive).
+pub fn receive(samples: &[f64], sr: u32) -> Vec<Picture> {
+    let bb = Baseband::new(samples, sr);
+    let mut out = vec![];
+    let mut t = 0.0;
+    loop {
+        let found = find_vis(&bb, t);
+        if found.is_empty() {
+            break;
+        }
+        let mut progressed = false;
+        for (t0, off) in found {
+            // the edge refinement may land a little before t (a recording that starts
+            // with the VIS gives t0 < 0)
+            if t0 < t - 0.01 {
+                continue;
+            }
+            let (m, start, _) = read_vis(&bb, t0, off);
+            let Some(m) = m else { continue };
+            out.push(decode_picture(&bb, m, start, off, true, None));
+            t = start + m.seconds() * 0.98;
+            progressed = true;
+            break;
+        }
+        if !progressed {
+            break;
+        }
+    }
+    if out.is_empty() {
+        if let Some(p) = find_without_vis(&bb) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card(m: &Mode) -> Vec<u8> {
+        // colour bars + a ramp: enough structure to see a misplaced pixel
+        let mut v = vec![0u8; m.width * m.height * 3];
+        for y in 0..m.height {
+            for x in 0..m.width {
+                let o = (y * m.width + x) * 3;
+                let bar = x * 8 / m.width;
+                v[o] = if bar & 1 == 0 { 230 } else { 20 };
+                v[o + 1] = if bar & 2 == 0 { 230 } else { 20 };
+                v[o + 2] = (y * 255 / m.height) as u8;
+            }
+        }
+        v
+    }
+
+    fn psnr(a: &[u8], b: &[u8]) -> f64 {
+        let mse: f64 = a.iter().zip(b).map(|(x, y)| (*x as f64 - *y as f64).powi(2)).sum::<f64>()
+            / a.len() as f64;
+        10.0 * (255.0f64.powi(2) / mse.max(1e-9)).log10()
+    }
+
+    #[test]
+    fn vis_codes_unique() {
+        let ms = modes();
+        for (i, a) in ms.iter().enumerate() {
+            for b in &ms[i + 1..] {
+                assert_ne!(a.vis, b.vis, "{} {}", a.key, b.key);
+            }
+        }
+        assert_eq!(ms.len(), 40);
+    }
+
+    #[test]
+    fn loopback_robot36_and_bw8() {
+        for key in ["robot-36", "bw-8"] {
+            let m = get_mode(key).unwrap();
+            let img = card(m);
+            let x: Vec<f64> = transmit(&img, m, SR, true).iter().map(|v| *v as f64).collect();
+            let mut y = vec![0.0; 24000];
+            y.extend(x);
+            let pics = receive(&y, SR);
+            assert_eq!(pics.len(), 1, "{key}");
+            assert_eq!(pics[0].mode.key, key);
+            let ref_img = if m.colour == Colour::Grey {
+                ycc(&img).chunks(3).flat_map(|p| [p[0] as u8; 3]).collect()
+            } else {
+                img.clone()
+            };
+            let q = psnr(&pics[0].image, &ref_img);
+            assert!(q > 22.0, "{key}: {q:.1} dB");
+        }
+    }
+}

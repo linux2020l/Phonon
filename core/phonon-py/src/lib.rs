@@ -895,6 +895,39 @@ fn analog_receive<'py>(py: Python<'py>, samples: Vec<f64>, data_start: i64, head
 }
 
 
+// --- classic SSTV (sstv.rs) --------------------------------------------------------------
+
+/// The mode table: [(key, name, family, vis, width, height, seconds)].
+#[pyfunction]
+fn sstv_modes() -> Vec<(String, String, String, u32, usize, usize, f64)> {
+    ic::sstv::modes().iter()
+        .map(|m| (m.key.into(), m.name.into(), m.family.into(), m.vis, m.width, m.height, m.seconds()))
+        .collect()
+}
+
+/// RGB bytes at the mode's size -> SSTV audio.
+#[pyfunction]
+#[pyo3(signature = (rgb, key, sr=48000, vis=true))]
+fn sstv_transmit(rgb: &[u8], key: &str, sr: u32, vis: bool) -> PyResult<Vec<f32>> {
+    let m = ic::sstv::get_mode(key).ok_or_else(|| PyValueError::new_err(format!("unknown SSTV mode {key}")))?;
+    if rgb.len() != m.width * m.height * 3 {
+        return Err(PyValueError::new_err("picture size != mode size"));
+    }
+    Ok(ic::sstv::transmit(rgb, m, sr, vis))
+}
+
+/// Every picture: [(key, rgb, start_s, vis, offset_hz, clock_ppm, syncs, rows, snr_db, notes)].
+#[pyfunction]
+#[allow(clippy::type_complexity)]
+fn sstv_receive<'py>(py: Python<'py>, samples: Vec<f64>, sr: u32)
+                     -> Vec<(String, Bound<'py, PyBytes>, f64, bool, f64, f64, usize, usize, f64, Vec<String>)> {
+    ic::sstv::receive(&samples, sr).into_iter()
+        .map(|p| (p.mode.key.to_string(), PyBytes::new(py, &p.image), p.start_s, p.vis, p.offset_hz,
+                  p.clock_ppm, p.syncs, p.rows, p.snr_db, p.notes))
+        .collect()
+}
+
+
 // --- the Android layer (phonon-jni) -----------------------------------------------------
 
 fn app_out(py: Python<'_>, o: phonon_jni::app::Out) -> Py<PyAny> {
@@ -1117,6 +1150,9 @@ fn phonon_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(analog_image_to_groups, m)?)?;
     m.add_function(wrap_pyfunction!(analog_picture, m)?)?;
     m.add_function(wrap_pyfunction!(analog_receive, m)?)?;
+    m.add_function(wrap_pyfunction!(sstv_modes, m)?)?;
+    m.add_function(wrap_pyfunction!(sstv_transmit, m)?)?;
+    m.add_function(wrap_pyfunction!(sstv_receive, m)?)?;
     m.add_function(wrap_pyfunction!(probe_make, m)?)?;
     m.add_function(wrap_pyfunction!(probe_analyze, m)?)?;
     Ok(())

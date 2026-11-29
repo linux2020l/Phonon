@@ -243,15 +243,23 @@ def _fit(image, mode: Mode) -> np.ndarray:
 
 
 def _ycc(rgb: np.ndarray) -> np.ndarray:
-    """RGB -> YCbCr, full range (JPEG / PIL, what the SSTV programs use)."""
-    from PIL import Image
-    return np.asarray(Image.fromarray(rgb, "RGB").convert("YCbCr"), dtype=np.float64)
+    """RGB -> YCbCr, full range (JPEG, what the SSTV programs use), rounded to 8 bits as
+    a picture would be. Written out (not PIL's fixed-point tables) so that the Rust
+    core computes the same numbers (core sstv.rs)."""
+    r, g, b = (rgb[..., i].astype(np.float64) for i in range(3))
+    y = 0.299 * r + 0.587 * g + 0.114 * b
+    cb = 128.0 - 0.168736 * r - 0.331264 * g + 0.5 * b
+    cr = 128.0 + 0.5 * r - 0.418688 * g - 0.081312 * b
+    return np.clip(np.rint(np.stack([y, cb, cr], axis=-1)), 0, 255)
 
 
 def _rgb_from_ycc(ycc: np.ndarray) -> np.ndarray:
-    from PIL import Image
-    return np.asarray(Image.fromarray(np.clip(np.rint(ycc), 0, 255).astype(np.uint8),
-                                      "YCbCr").convert("RGB"))
+    """YCbCr (any float) -> RGB uint8: rounded to 8 bits first, as a decoder stores it."""
+    q = np.clip(np.rint(ycc), 0, 255)
+    y, cb, cr = q[..., 0], q[..., 1] - 128.0, q[..., 2] - 128.0
+    rgb = np.stack([y + 1.402 * cr, y - 0.344136 * cb - 0.714136 * cr, y + 1.772 * cb],
+                   axis=-1)
+    return np.clip(np.rint(rgb), 0, 255).astype(np.uint8)
 
 
 def _line_values(mode: Mode, rgb: np.ndarray, ycc: np.ndarray | None, k: int, ch: str):

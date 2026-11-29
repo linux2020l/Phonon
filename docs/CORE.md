@@ -433,6 +433,16 @@ Android app and the PC apps run on the core, Python is the reference and the pla
 experiments. Before the release: one UI for both (Compose Multiplatform) and installers
 (ROADMAP, release goal).
 
+**Classic SSTV** (2026-11-29, ROADMAP 25, DESIGN E30): `sstv.rs` = `phonon/sstv.py` line by
+line (40 modes, transmitter, receiver: VIS / extended VIS / no VIS, AFC, slant, SNR from the
+sync pulses, the SNR-adaptive pixel window). The colour conversion is written out in both
+(full-range JPEG YCbCr, not PIL's tables) so they agree. PyO3: `sstv_modes`,
+`sstv_transmit` (RGB at the mode's size), `sstv_receive`; `tests/test_core.py -k sstv`: the
+same audio to 1e-5 for 9 modes, the same pictures (at most 2 levels on a few pixels),
+mode, timing, tuning and SNR (1e-6) clean, noisy and without a VIS. Speed: PD 120 (126 s
+of audio) 1.3 s vs Python 4.2 s, single thread; most of it the 255-tap input filter (an FFT
+filter if the phone needs it). Next: the JNI calls, a live SSTV receiver in the stream.
+
 **Stage 3 and on (the original plan):** porting order 3-9 (section 8): modems TX, modems RX, sync + header,
 batch and streaming receiver, doppler + ultra, analog; then Android without Chaquopy for
 the protocol. The pytest backend switch (section 9) runs the whole suite against the
