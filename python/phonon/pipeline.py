@@ -1079,6 +1079,8 @@ def receive_band(samples: np.ndarray, params: ProtocolParams | None = None,
         if st.all_complete(layout):
             break
 
+    if not st.objects and st.unknown_codec is not None:
+        raise ReceiveError(packets.unknown_codec_text(st.unknown_codec), st.raw_blocks)
     if not st.objects:
         raise ReceiveError(f"No valid packet in {st.total} codewords "
                            f"({len(syncs)} preambles, {headers_ok} headers)", st.raw_blocks)
@@ -1216,6 +1218,7 @@ class _RxState:
         self.emit = _no_events          # receive(events=...)
         self.reported: set[int] = set()  # objects already reported complete
         self.n_before = 0               # packets from earlier transmissions (RxMemory)
+        self.unknown_codec: int | None = None   # a packet in a codec this receiver lacks
 
     def all_complete(self, layout: Layout) -> bool:
         return (len(self.objects) == layout.n_objects
@@ -1574,6 +1577,9 @@ def _add_codeword(message, n_fixed, p: ProtocolParams, image_id: int, st: _RxSta
     if (pkt is None or pkt.image_id != image_id
             or packets.n_source(pkt.obj_len, p.packet_size) > packets.MAX_K):
         return False
+    if pkt.codec not in packets.KNOWN_CODECS:
+        st.unknown_codec = pkt.codec    # a newer format (PROTOCOL 8.1): never decoded as WebP
+        return True                     # the codeword itself was fine (clock tracking)
     st.corrected += n_fixed
     o = st.objects.get(pkt.obj)
     if o is not None and (o.first.obj_len != pkt.obj_len or o.decoder.symbol_size != p.symbol_size):

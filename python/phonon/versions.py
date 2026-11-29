@@ -14,8 +14,8 @@ with TX / RX on both apps ("Phonon v0.2 · TX-5 · RX-10 · Rust core"); the And
 takes its versionName from here (app/build.gradle.kts), the modem table from make_table.py.
 """
 APP_VERSION = "0.2"     # 0.2 (2026-11-28): both apps on the Rust core, Android without Python
-TX_VERSION = "TX-5"
-RX_VERSION = "RX-10"
+TX_VERSION = "TX-6"
+RX_VERSION = "RX-11"
 
 
 def label(engine: str = "") -> str:

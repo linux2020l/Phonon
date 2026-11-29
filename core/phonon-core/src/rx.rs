@@ -232,6 +232,8 @@ pub struct RxState {
     pub reported: BTreeSet<u8>,
     /// packets from earlier transmissions (RxMemory)
     pub n_before: usize,
+    /// a packet in a codec this receiver lacks (packet::is_known_codec)
+    pub unknown_codec: Option<u8>,
 }
 
 impl RxState {
@@ -246,6 +248,11 @@ impl RxState {
         let Some(pkt) = message.and_then(packet::parse_packet) else { return false };
         if pkt.image_id != image_id || packet::n_source(pkt.obj_len as usize, p.packet_size()) > MAX_K {
             return false;
+        }
+        if !packet::is_known_codec(pkt.codec) {
+            // a newer format (PROTOCOL 8.1): never decoded as WebP; the codeword was fine
+            self.unknown_codec = Some(pkt.codec);
+            return true;
         }
         self.corrected += n_fixed;
         let obj = pkt.obj;

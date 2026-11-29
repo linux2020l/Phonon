@@ -4,7 +4,7 @@
 //! ```text
 //! offset size field
 //! 0      1    version   4
-//! 1      1    codec     1 = WebP picture, 2 = file (filedata)
+//! 1      1    codec     content codec (registry: PROTOCOL 8.1, below)
 //! 2      2    image_id  the transmission
 //! 4      1    obj       object number
 //! 5      3    obj_len   object length in bytes (24 bit)
@@ -16,8 +16,21 @@
 use crate::crc::{crc32, crc32_update};
 
 pub const VERSION: u8 = 4;
+/// Content codec registry (PROTOCOL 8.1, packets.py): 1 WebP picture objects, 2 a
+/// wrapped file; 3-254 reserved for later codecs (JPEG XL, neural image codecs), 0 and
+/// 255 never used. A receiver decodes only the ids it knows (is_known_codec): others
+/// are dropped and reported as "a newer format: update" (unknown_codec_text).
 pub const CODEC_WEBP: u8 = 1;
 pub const CODEC_FILE: u8 = 2;
+
+pub fn is_known_codec(codec: u8) -> bool {
+    codec == CODEC_WEBP || codec == CODEC_FILE
+}
+
+/// What a receiver says about content in a codec it does not know.
+pub fn unknown_codec_text(codec: u8) -> String {
+    format!("content in a newer format (codec {codec}): update Phonon")
+}
 pub const HEADER_SIZE: usize = 10;
 pub const CRC_SIZE: usize = 4;
 pub const OVERHEAD: usize = HEADER_SIZE + CRC_SIZE;

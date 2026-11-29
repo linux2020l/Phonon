@@ -37,7 +37,7 @@ import dataclasses
 
 import numpy as np
 
-from . import analog, doppler, header, pipeline, sync, ultra as ultrasonic
+from . import analog, doppler, header, packets, pipeline, sync, ultra as ultrasonic
 from .pipeline import ProtocolParams
 
 HOP_S = 0.25            # preamble search interval while idle
@@ -507,7 +507,9 @@ class _BandReceiver:
         self.results.append(result)
         self.sources.append(source)
         self.emit("done", result=result,
-                  reason="" if result is not None else "no valid packet")
+                  reason="" if result is not None else
+                  packets.unknown_codec_text(st.unknown_codec) if st.unknown_codec is not None
+                  else "no valid packet")
         self.session = None
         self.searched_to = (resume_at if resume_at is not None
                             else min(self.buf.end - self.pre_len,

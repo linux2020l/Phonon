@@ -403,7 +403,7 @@ together (the LLRs are de-interleaved per byte).
 | offset | size | field |
 |---|---|---|
 | 0 | 1 | version = 4 |
-| 1 | 1 | codec: 1 = WebP picture, 2 = file (11) |
+| 1 | 1 | codec: the content codec (8.1) |
 | 2 | 2 | image_id |
 | 4 | 1 | obj: object number (10, 11) |
 | 5 | 3 | obj_len: object length in bytes (<= 16 777 215) |
@@ -418,6 +418,23 @@ together (the LLRs are de-interleaved per byte).
 - A packet with a bad CRC or another version is dropped (the CRC catches the LDPC /
   RS "corrections" to a wrong codeword).
 - K of an object = `ceil(obj_len / n)` (at least 1); every packet tells it.
+
+### 8.1 Content codec registry (since 2026-11-29, DECISIONS E6)
+
+| codec | content |
+|---|---|
+| 0 | never used |
+| 1 | WebP picture objects (10) |
+| 2 | a wrapped file (11) |
+| 3 .. 254 | reserved for later codecs (picture codecs such as JPEG XL, neural image codecs) |
+| 255 | never used |
+
+All packets of a transmission carry the same codec. Receiver behaviour (normative):
+decode only the codecs it knows. A packet with another codec is dropped (its codeword
+still counts as decoded for the receiver's own tracking) and never handed to a decoder
+of another codec; a transmission of which only such packets arrived is reported as
+"content in a newer format (codec N): update". A new codec = a new number here, the
+same commit as its decoder, test vector and DECISIONS record.
 
 ## 9. Fountain code (`fountain.py`)
 
@@ -465,15 +482,24 @@ decodes top-down: `image_codec.decode_partial`).
 
 ### 11.1 Wrapped file (`filedata.py`, codec 2, layout 3)
 
+Version 2 (since 2026-11-29, DECISIONS E6):
+
 | offset | size | field |
 |---|---|---|
-| 0 | 1 | version = 1 |
-| 1 | 1 | flags: bit 0 zlib-compressed, bit 1 text (UTF-8), bit 2 voice (Ogg/Opus), bit 3 picture (WebP) |
-| 2 | 4 | size of the content before compression |
-| 6 | 4 | CRC-32 of the content before compression |
-| 10 | 1 | N = name length (<= 200 bytes UTF-8) |
-| 11 | N | file name (no directories; the receiver cleans it again) |
-| 11+N | ... | content (zlib if bit 0) |
+| 0 | 1 | version = 2 |
+| 1 | 1 | flags: bit 1 text (UTF-8), bit 2 voice (Ogg/Opus), bit 3 picture (a format the receiver knows by its signature: WebP today); bits 0, 4-7 = 0 |
+| 2 | 1 | compression method: 0 stored, 1 zlib (RFC 1950); 2 .. 255 reserved |
+| 3 | 4 | size of the content before compression |
+| 7 | 4 | CRC-32 of the content before compression |
+| 11 | 1 | N = name length (<= 200 bytes UTF-8) |
+| 12 | N | file name (no directories; the receiver cleans it again) |
+| 12+N | ... | content (compressed by the method) |
+
+Receiver behaviour: a method or a version it does not know: "newer: update", never
+decoded as something else. Version 1 (2026-11-25 .. 11-28) is still read: the same
+without the method byte (the size at offset 2), flags bit 0 = zlib.
+Reserved method numbers are given after the measurements (ROADMAP 19: LZMA, Zstandard,
+Brotli, a dictionary for short messages, neural).
 
 Objects: the wrapped (or signed / sealed) bytes cut into `n = ceil(len / (2048 *
 symbol bytes))` nearly equal pieces (`step = ceil(len / n)`), at most 255. Header:
@@ -709,7 +735,7 @@ All computed by running the reference code, never typed in:
 3. **PAPR reduction, AMPLITUDE, lead / tail, the hard clip** are transmitter policy;
    say so in the code too (some look normative).
 4. **WebP** is libwebp's format; the receiver needs a WebP decoder (Android: the
-   platform's; PC: Pillow). A future codec needs a new codec id (JPEG XL preferred over
+   platform's; PC: Pillow). A future codec needs a new codec id (8.1; JPEG XL preferred over
    AVIF: a prefix of a progressive JPEG XL file is the whole picture at lower quality,
    REVIEW 5).
 5. ~~The air pilot vs custom bands~~ resolved 2026-11-26: the 7 kHz notch belongs to every

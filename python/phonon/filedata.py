@@ -3,9 +3,9 @@
 The protocol below this layer only moves objects (byte strings) with fountain
 codes; a picture is one WebP object or several tiles. A file is the same:
 
-1. The file is WRAPPED: a small prefix (name, size, CRC-32 of the content, flags)
-   followed by the content, zlib-compressed when that makes it smaller (photos,
-   ZIP, PDF are already compressed and stay as they are).
+1. The file is WRAPPED: a small prefix (name, size, CRC-32 of the content, flags,
+   compression method) followed by the content, compressed when that makes it smaller
+   (photos, ZIP, PDF are already compressed and stay as they are).
 2. The wrapped bytes are cut into objects of at most MAX_OBJECT_SYMBOLS fountain
    symbols each. Why not one object: decoding the fountain code costs O(K^3);
    K = 2048 takes ~0.2 s on a PC, a 10 MB file in one object (~64 000 symbols)
@@ -13,21 +13,29 @@ codes; a picture is one WebP object or several tiles. A file is the same:
 3. The segment header says "file" (Layout mode LAYOUT_FILE, width = number of
    objects), so a receiver knows before any packet arrives.
 
-Wrapped format (version 1, integers big-endian):
+Wrapped format (version 2 since 2026-11-29, integers big-endian):
 
     offset  size  field
-    0       1     version       1
-    1       1     flags         bit 0: content is zlib-compressed
+    0       1     version       2
+    1       1     flags         bit 0: 0 (was "zlib" in version 1; now the method byte)
                                 bit 1: a text message (UTF-8), shown, not only saved
                                 bit 2: a voice message (Ogg/Opus, voice.py): playable
-                                bit 3: a picture (WebP): shown as the picture
-                                       (only sent this way when sealed, below)
-    2       4     size          content size in bytes, before compression
-    6       4     crc32         CRC-32 of the content, before compression
-    10      1     name_len      N, UTF-8 bytes of the name (<= MAX_NAME_BYTES)
-    11      N     name          file name only, no directories (the receiver
+                                bit 3: a picture, shown as the picture: a format the
+                                       receiver knows by its signature (WebP today;
+                                       only sent this way when signed or sealed, below)
+                                bits 4-7: 0 (reserved)
+    2       1     method        compression of the content (METHODS): 0 stored,
+                                1 zlib (RFC 1950); 2-255 reserved for later methods
+                                (LZMA, Zstandard, Brotli, a dictionary for short
+                                messages, neural); an unknown one: BadFile "update"
+    3       4     size          content size in bytes, before compression
+    7       4     crc32         CRC-32 of the content, before compression
+    11      1     name_len      N, UTF-8 bytes of the name (<= MAX_NAME_BYTES)
+    12      N     name          file name only, no directories (the receiver
                                 cleans it again: never trust what came over the air)
-    11+N    ...   content
+    12+N    ...   content
+
+Version 1 (2026-11-25 .. 11-28) is still read: no method byte, flags bit 0 = zlib.
 
 Objects: the wrapped bytes cut into n nearly equal pieces, object i = piece i.
 
@@ -60,8 +68,8 @@ from pathlib import Path
 from . import crypto, packets, signing
 from .image_codec import LAYOUT_FILE, Layout
 
-VERSION = 1
-FLAG_ZLIB = 1
+VERSION = 2
+FLAG_ZLIB_V1 = 1                   # version 1 only: the content is zlib (now METHOD_ZLIB)
 FLAG_TEXT = 2
 FLAG_VOICE = 4
 FLAG_IMAGE = 8
@@ -69,7 +77,13 @@ MAX_NAME_BYTES = 200
 MAX_OBJECT_SYMBOLS = 2048          # fountain symbols per object (see 2. above)
 MAX_OBJECTS = 255                  # object number is 8 bits in every packet
 TEXT_NAME = "message.txt"
-_PREFIX = struct.Struct(">BBIIB")  # version, flags, size, crc32, name_len
+_PREFIX = struct.Struct(">BBBIIB")    # version, flags, method, size, crc32, name_len
+_PREFIX_V1 = struct.Struct(">BBIIB")  # version 1: no method byte
+# Compression methods (the method byte). A new method = a new number here, a decoder
+# in every receiver, and PROTOCOL 11.1; receivers without it say "update".
+METHOD_STORED = 0
+METHOD_ZLIB = 1
+METHODS = {METHOD_STORED: "stored", METHOD_ZLIB: "zlib"}
 
 # Size limits by modem speed (the author's choice, 2026-11-25): bytes ON AIR
 # (after compression). Fast modems: warn above 1 MB, refuse above 10 MB; slower
@@ -128,15 +142,35 @@ def wrap(data: bytes, name: str, text: bool = False, voice: bool = False,
          image: bool = False) -> bytes:
     """Content -> the wrapped bytes (prefix + content, compressed if smaller)."""
     flags = (FLAG_TEXT if text else 0) | (FLAG_VOICE if voice else 0) | (FLAG_IMAGE if image else 0)
-    body = data
+    method, body = METHOD_STORED, data
     packed = zlib.compress(data, 9)
     if len(packed) < len(data):
-        flags |= FLAG_ZLIB
-        body = packed
+        method, body = METHOD_ZLIB, packed
     raw_name = safe_name(name).encode("utf-8")[:MAX_NAME_BYTES]
     raw_name = raw_name.decode("utf-8", errors="ignore").encode("utf-8")   # no cut character
-    return (_PREFIX.pack(VERSION, flags, len(data), zlib.crc32(data), len(raw_name))
+    return (_PREFIX.pack(VERSION, flags, method, len(data), zlib.crc32(data), len(raw_name))
             + raw_name + body)
+
+
+def _prefix(wrapped: bytes) -> tuple[int, int, int, int, int, int] | None:
+    """(flags, method, size, crc, name_len, prefix size) of a version 1 or 2 file; None:
+    too short. Raises BadFile for another version."""
+    if not wrapped:
+        return None
+    version = wrapped[0]
+    if version == 1:
+        if len(wrapped) < _PREFIX_V1.size:
+            return None
+        _, flags, size, crc, n = _PREFIX_V1.unpack_from(wrapped)
+        method = METHOD_ZLIB if flags & FLAG_ZLIB_V1 else METHOD_STORED
+        return flags & ~FLAG_ZLIB_V1, method, size, crc, n, _PREFIX_V1.size
+    if version == VERSION:
+        if len(wrapped) < _PREFIX.size:
+            return None
+        _, flags, method, size, crc, n = _PREFIX.unpack_from(wrapped)
+        return flags, method, size, crc, n, _PREFIX.size
+    raise BadFile(f"file format version {version} (this program reads 1 and {VERSION}"
+                  + ("; update it)" if version > VERSION else ")"))
 
 
 def unwrap(wrapped: bytes, passphrase: str | None = None) -> FileData:
@@ -155,18 +189,18 @@ def unwrap(wrapped: bytes, passphrase: str | None = None) -> FileData:
         raise
     except ValueError as e:                      # unknown KDF, refused cost, damaged signed blob
         raise BadFile(str(e)) from None
-    if len(wrapped) < _PREFIX.size:
+    pre = _prefix(wrapped)
+    if pre is None:
         raise BadFile("too short for a file")
-    version, flags, size, crc, n = _PREFIX.unpack_from(wrapped)
-    if version != VERSION:
-        raise BadFile(f"file format version {version} (this program reads {VERSION}"
-                      + ("; update it)" if version > VERSION else ")"))
+    flags, method, size, crc, n, head = pre
+    if method not in METHODS:
+        raise BadFile(f"compressed with method {method}, newer than this program: update it")
     if size > MAX_FILE_BYTES:
         raise BadFile(f"a file of {size} bytes (at most {MAX_FILE_BYTES})")
-    start = _PREFIX.size + n
-    name = safe_name(wrapped[_PREFIX.size:start].decode("utf-8", errors="replace"))
+    start = head + n
+    name = safe_name(wrapped[head:start].decode("utf-8", errors="replace"))
     body = wrapped[start:]
-    if flags & FLAG_ZLIB:
+    if method == METHOD_ZLIB:
         d = zlib.decompressobj()
         try:
             body = d.decompress(body, size + 1)  # never more than announced (+1 to notice)
@@ -183,12 +217,15 @@ def peek(first_object: bytes) -> tuple[str, int, bool] | None:
     if signing.is_signed(first_object) and len(first_object) > 2:
         first_object = first_object[signing.inner_offset(first_object):]
     try:
-        version, flags, size, _, n = _PREFIX.unpack_from(first_object)
-    except struct.error:
+        pre = _prefix(first_object)
+    except BadFile:
         return None
-    if version != VERSION or len(first_object) < _PREFIX.size + n:
+    if pre is None:
         return None
-    name = first_object[_PREFIX.size:_PREFIX.size + n].decode("utf-8", errors="replace")
+    flags, _, size, _, n, head = pre
+    if len(first_object) < head + n:
+        return None
+    name = first_object[head:head + n].decode("utf-8", errors="replace")
     return safe_name(name), size, bool(flags & FLAG_TEXT)
 
 

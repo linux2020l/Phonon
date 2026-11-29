@@ -26,18 +26,61 @@ def test_wrapped_format_matches_an_independent_build():
     w = filedata.wrap(data, "notes.txt", text=True)
     body = zlib.compress(data, 9)
     name = b"notes.txt"
-    expect = (bytes([1, 0b11]) + struct.pack(">II", len(data), zlib.crc32(data))
+    # version 2, flags = text, method 1 = zlib
+    expect = (bytes([2, 0b10, 1]) + struct.pack(">II", len(data), zlib.crc32(data))
               + bytes([len(name)]) + name + body)
     assert w == expect
     f = filedata.unwrap(w)
     assert f.data == data and f.text and f.crc_ok and f.name == "notes.txt"
 
 
+def test_version_1_files_are_still_read():
+    """Version 1 (no method byte, flags bit 0 = zlib), as sent 2026-11-25 .. 11-28."""
+    data = b"abc" * 100
+    v1 = (bytes([1, 0b11]) + struct.pack(">II", len(data), zlib.crc32(data))
+          + bytes([9]) + b"notes.txt" + zlib.compress(data, 9))
+    f = filedata.unwrap(v1)
+    assert f.data == data and f.text and f.crc_ok and f.name == "notes.txt"
+    assert filedata.peek(v1) == ("notes.txt", len(data), True)
+    stored = bytes([1, 0]) + struct.pack(">II", 3, zlib.crc32(b"xyz")) + bytes([1]) + b"a" + b"xyz"
+    assert filedata.unwrap(stored).data == b"xyz"
+
+
+def test_a_newer_method_or_version_says_update():
+    """A compression method or format version this program lacks is refused with
+    "update", never decoded as something else (PROTOCOL 11.1)."""
+    w = bytearray(filedata.wrap(b"abc" * 100, "a.txt"))
+    w[2] = 7                                       # a method from the future
+    with pytest.raises(filedata.BadFile, match="method 7.*update"):
+        filedata.unwrap(bytes(w))
+    assert filedata.peek(bytes(w)) == ("a.txt", 300, False)   # the name is still readable
+    w[0] = 3
+    with pytest.raises(filedata.BadFile, match="version 3.*update"):
+        filedata.unwrap(bytes(w))
+    assert filedata.peek(bytes(w)) is None
+
+
+def test_an_unknown_content_codec_is_not_decoded():
+    """Packets in a codec this receiver lacks (a later picture codec, PROTOCOL 8.1) are
+    dropped and the transmission reported as "a newer format: update", by the batch
+    and the streaming receiver alike."""
+    obj = np.random.default_rng(3).bytes(400)
+    sig = pipeline.transmit_objects([obj], Layout(), codec=77, params=P)
+    with pytest.raises(pipeline.ReceiveError, match=r"newer format \(codec 77\): update"):
+        pipeline.receive(sig)
+    done = []
+    r = stream.StreamReceiver(events=lambda k, **d: done.append(d) if k == "done" else None,
+                              ultra=False)
+    r.feed(np.concatenate([sig, np.zeros(FS, np.float32)]))
+    r.flush()
+    assert done and done[0]["result"] is None and "codec 77" in done[0]["reason"]
+
+
 def test_incompressible_content_is_sent_as_it_is():
     data = np.random.default_rng(1).bytes(5000)
     w = filedata.wrap(data, "photo.jpg")
-    assert w[1] & filedata.FLAG_ZLIB == 0 and w.endswith(data)
-    assert len(w) == len(data) + 11 + len("photo.jpg")
+    assert w[2] == filedata.METHOD_STORED and w.endswith(data)
+    assert len(w) == len(data) + 12 + len("photo.jpg")
 
 
 def test_damage_is_detected_and_size_is_bounded():
@@ -52,7 +95,7 @@ def test_damage_is_detected_and_size_is_bounded():
     # A prefix announcing less than the stream inflates to ("zip bomb"): never more
     # than announced + 1 comes out.
     bomb = zlib.compress(b"\0" * 10_000_000, 9)
-    w = struct.pack(">BBIIB", 1, 1, 100, 0, 1) + b"x" + bomb
+    w = struct.pack(">BBBIIB", 2, 0, 1, 100, 0, 1) + b"x" + bomb
     f = filedata.unwrap(w)
     assert len(f.data) <= 101 and not f.crc_ok
 

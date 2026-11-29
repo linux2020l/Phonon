@@ -156,7 +156,9 @@ before the protocol settles (the Python GUI is handier while it changes).
       Zstandard / Brotli (+ a dictionary for short messages); lossless pictures the smallest
       of WebP-lossless / PNG / JPEG XL lossless; measure AVIF and JPEG XL against WebP for
       lossy photos; a **codec / compression-method field** in the format BEFORE the freeze,
-      so later codecs are new ids (old receivers say "update" instead of showing garbage).
+      so later codecs are new ids (old receivers say "update" instead of showing garbage):
+      **DONE 2026-11-29** (DECISIONS E6: codec registry PROTOCOL 8.1, wrapped file v2 with a
+      method byte; TX-6 / RX-11). The method numbers wait for the measurements.
     - **Neural image codec** (1.x): integer entropy model (bit-exact on every CPU / NPU),
       modern architecture (ELIC / TCM family, larger than E27's 8 M parameters is fine),
       trained on the author's RTX 5060; channel-group latents sent in order so a cut-off

@@ -224,6 +224,8 @@ pub enum ReceiveError {
     /// preambles found, no header decoded (newer: what was too new)
     NoHeader { preambles: usize, newer: Option<String> },
     NoPacket { codewords: usize, preambles: usize, headers: usize },
+    /// only packets in a content codec this receiver lacks (PROTOCOL 8.1)
+    UnknownCodec(u8),
     /// a header naming a modem or FEC the core lacks
     NotYet(String),
     /// an analog picture whose meta frame could not be decoded
@@ -243,6 +245,7 @@ impl std::fmt::Display for ReceiveError {
             ReceiveError::NoHeader { preambles, .. } => write!(f, "{preambles} preambles found, but no header could be decoded"),
             ReceiveError::NoPacket { codewords, preambles, headers } => write!(
                 f, "No valid packet in {codewords} codewords ({preambles} preambles, {headers} headers)"),
+            ReceiveError::UnknownCodec(c) => write!(f, "{}", crate::packet::unknown_codec_text(*c)),
             ReceiveError::NotYet(w) => write!(f, "{w}: not in the native core yet"),
             ReceiveError::AnalogLost => write!(f, "analog picture: its meta frame could not be decoded"),
             ReceiveError::AnalogNeedMoreAudio => write!(f, "analog picture: the recording ends inside its body"),
@@ -414,6 +417,8 @@ fn receive_band_inner(samples: &[f64], use_erasures: bool, listening: bool, mut 
     events.append(&mut st.events);
     let result = if let Some(e) = failure {
         Err(e)
+    } else if st.objects.is_empty() && st.unknown_codec.is_some() {
+        Err(ReceiveError::UnknownCodec(st.unknown_codec.unwrap()))
     } else if st.objects.is_empty() {
         Err(ReceiveError::NoPacket { codewords: st.total, preambles: syncs.len(), headers: headers_ok })
     } else {

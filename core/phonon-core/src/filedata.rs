@@ -2,9 +2,11 @@
 //! wrapped format and its cutting into objects; sealed (crypto.rs) and signed
 //! (signing.rs) blobs are opened by unwrap, made by encode.
 //!
-//! Wrapped format (version 1, integers big-endian):
-//!   0 version = 1 | 1 flags | 2 size (4) | 6 CRC-32 (4) | 10 N | 11 name (N) | content
-//! flags: bit 0 zlib, bit 1 text, bit 2 voice, bit 3 picture.
+//! Wrapped format (version 2 since 2026-11-29, integers big-endian):
+//!   0 version = 2 | 1 flags | 2 method | 3 size (4) | 7 CRC-32 (4) | 11 N | 12 name (N) | content
+//! flags: bit 1 text, bit 2 voice, bit 3 picture (bit 0 and 4-7: 0). method: 0 stored,
+//! 1 zlib; others reserved (an unknown one: "update"). Version 1 is still read: no method
+//! byte, flags bit 0 = zlib.
 //!
 //! zlib: compressing is transmitter policy (only when smaller), not normative; the C
 //! zlib behind flate2 here is the one Python's zlib module uses, so level 9 gives the
@@ -21,8 +23,11 @@ use unicode_normalization::UnicodeNormalization;
 use crate::crc::crc32;
 use crate::{crypto, signing};
 
-pub const VERSION: u8 = 1;
-pub const FLAG_ZLIB: u8 = 1;
+pub const VERSION: u8 = 2;
+/// version 1 only: the content is zlib (version 2: the method byte)
+pub const FLAG_ZLIB_V1: u8 = 1;
+pub const METHOD_STORED: u8 = 0;
+pub const METHOD_ZLIB: u8 = 1;
 pub const FLAG_TEXT: u8 = 2;
 pub const FLAG_VOICE: u8 = 4;
 pub const FLAG_IMAGE: u8 = 8;
@@ -31,7 +36,8 @@ pub const MAX_OBJECT_SYMBOLS: usize = 2048;
 pub const MAX_OBJECTS: usize = 255;
 pub const MAX_FILE_BYTES: u32 = 100_000_000;
 pub const TEXT_NAME: &str = "message.txt";
-const PREFIX: usize = 11;
+const PREFIX: usize = 12;
+const PREFIX_V1: usize = 11;
 /// first byte of a sealed (crypto.py) and of a signed (signing.py, v2) blob
 pub const SEALED_MAGIC: u8 = 0x81;
 pub const SIGNED_MAGIC: u8 = 0x83;
@@ -56,6 +62,8 @@ pub enum BadFile {
     TooShort,
     /// another format version (newer = "update the program")
     Version(u8),
+    /// a compression method this program lacks (newer: "update")
+    Method(u8),
     TooLarge(u32),
     Damaged(String),
 }
@@ -64,8 +72,9 @@ impl std::fmt::Display for BadFile {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
             BadFile::TooShort => write!(f, "too short for a file"),
-            BadFile::Version(v) => write!(f, "file format version {v} (this program reads {VERSION}{}",
+            BadFile::Version(v) => write!(f, "file format version {v} (this program reads 1 and {VERSION}{}",
                                           if *v > VERSION { "; update it)" } else { ")" }),
+            BadFile::Method(m) => write!(f, "compressed with method {m}, newer than this program: update it"),
             BadFile::TooLarge(n) => write!(f, "a file of {n} bytes (at most {MAX_FILE_BYTES})"),
             BadFile::Damaged(w) => write!(f, "{w}"),
         }
@@ -129,16 +138,15 @@ pub fn safe_name(name: &str) -> String {
 
 /// Content -> the wrapped bytes (prefix + content, compressed if smaller).
 pub fn wrap(data: &[u8], name: &str, text: bool, voice: bool, image: bool) -> Vec<u8> {
-    let mut flags = (if text { FLAG_TEXT } else { 0 }) | (if voice { FLAG_VOICE } else { 0 })
+    let flags = (if text { FLAG_TEXT } else { 0 }) | (if voice { FLAG_VOICE } else { 0 })
         | (if image { FLAG_IMAGE } else { 0 });
     let mut enc = ZlibEncoder::new(Vec::new(), Compression::new(9));
     enc.write_all(data).expect("writing to a Vec cannot fail");
     let packed = enc.finish().expect("writing to a Vec cannot fail");
-    let body: &[u8] = if packed.len() < data.len() {
-        flags |= FLAG_ZLIB;
-        &packed
+    let (method, body): (u8, &[u8]) = if packed.len() < data.len() {
+        (METHOD_ZLIB, &packed)
     } else {
-        data
+        (METHOD_STORED, data)
     };
     // at most 200 bytes, not cutting a character (Python: decode(errors="ignore"))
     let clean = safe_name(name);
@@ -147,7 +155,7 @@ pub fn wrap(data: &[u8], name: &str, text: bool, voice: bool, image: bool) -> Ve
         cut -= 1;
     }
     let raw_name = &clean.as_bytes()[..cut];
-    let mut out = vec![VERSION, flags];
+    let mut out = vec![VERSION, flags, method];
     out.extend_from_slice(&(data.len() as u32).to_be_bytes());
     out.extend_from_slice(&crc32(data).to_be_bytes());
     out.push(raw_name.len() as u8);
@@ -184,24 +192,57 @@ pub fn unwrap(wrapped: &[u8], passphrase: Option<&str>) -> Result<FileData, Open
     Ok(f)
 }
 
-fn unwrap_plain(wrapped: &[u8]) -> Result<FileData, BadFile> {
-    if wrapped.len() < PREFIX {
-        return Err(BadFile::TooShort);
+/// The prefix of a version 1 or 2 file (filedata._prefix).
+struct Prefix {
+    flags: u8,
+    method: u8,
+    size: u32,
+    crc: u32,
+    name_len: usize,
+    /// bytes before the name
+    head: usize,
+}
+
+/// None = too short; Err = another format version.
+fn prefix(w: &[u8]) -> Result<Option<Prefix>, BadFile> {
+    let Some(&version) = w.first() else { return Ok(None) };
+    let (head, method_at) = match version {
+        1 => (PREFIX_V1, None),
+        VERSION => (PREFIX, Some(2)),
+        v => return Err(BadFile::Version(v)),
+    };
+    if w.len() < head {
+        return Ok(None);
     }
-    let (version, flags) = (wrapped[0], wrapped[1]);
-    let size = u32::from_be_bytes(wrapped[2..6].try_into().unwrap());
-    let crc = u32::from_be_bytes(wrapped[6..10].try_into().unwrap());
-    let n = wrapped[10] as usize;
-    if version != VERSION {
-        return Err(BadFile::Version(version));
+    let at = head - 9; // size (4), CRC (4), name length (1) end the prefix
+    let flags = w[1];
+    let method = match method_at {
+        Some(i) => w[i],
+        None => if flags & FLAG_ZLIB_V1 != 0 { METHOD_ZLIB } else { METHOD_STORED },
+    };
+    Ok(Some(Prefix {
+        flags: if method_at.is_none() { flags & !FLAG_ZLIB_V1 } else { flags },
+        method,
+        size: u32::from_be_bytes(w[at..at + 4].try_into().unwrap()),
+        crc: u32::from_be_bytes(w[at + 4..at + 8].try_into().unwrap()),
+        name_len: w[at + 8] as usize,
+        head,
+    }))
+}
+
+fn unwrap_plain(wrapped: &[u8]) -> Result<FileData, BadFile> {
+    let p = prefix(wrapped)?.ok_or(BadFile::TooShort)?;
+    let (flags, size, crc) = (p.flags, p.size, p.crc);
+    if p.method != METHOD_STORED && p.method != METHOD_ZLIB {
+        return Err(BadFile::Method(p.method));
     }
     if size > MAX_FILE_BYTES {
         return Err(BadFile::TooLarge(size));
     }
-    let start = (PREFIX + n).min(wrapped.len());
-    let name = safe_name(&String::from_utf8_lossy(&wrapped[PREFIX..start]));
+    let start = (p.head + p.name_len).min(wrapped.len());
+    let name = safe_name(&String::from_utf8_lossy(&wrapped[p.head..start]));
     let mut body = wrapped[start..].to_vec();
-    if flags & FLAG_ZLIB != 0 {
+    if p.method == METHOD_ZLIB {
         let mut out = Vec::new();
         ZlibDecoder::new(&body[..]).take(size as u64 + 1).read_to_end(&mut out)
             .map_err(|e| BadFile::Damaged(e.to_string()))?;
@@ -218,15 +259,12 @@ pub fn peek(first_object: &[u8]) -> Option<(String, u32, bool)> {
     if signing::is_signed(o) && o.len() > 2 {
         o = o.get(signing::inner_offset(o)..).unwrap_or(&[]);
     }
-    if o.len() < PREFIX || o[0] != VERSION {
+    let p = prefix(o).ok().flatten()?;
+    if o.len() < p.head + p.name_len {
         return None;
     }
-    let n = o[10] as usize;
-    if o.len() < PREFIX + n {
-        return None;
-    }
-    let size = u32::from_be_bytes(o[2..6].try_into().unwrap());
-    Some((safe_name(&String::from_utf8_lossy(&o[PREFIX..PREFIX + n])), size, o[1] & FLAG_TEXT != 0))
+    let name = safe_name(&String::from_utf8_lossy(&o[p.head..p.head + p.name_len]));
+    Some((name, p.size, p.flags & FLAG_TEXT != 0))
 }
 
 /// Why encode refuses.
@@ -294,8 +332,29 @@ mod tests {
             let f = unwrap(&w, None).unwrap();
             assert_eq!((f.name.as_str(), f.data, f.text, f.crc_ok), ("hello.txt", data, true, true));
         }
-        assert_eq!(unwrap(&[2; 20], None), Err(OpenError::Bad(BadFile::Version(2))));
+        assert_eq!(unwrap(&[3; 20], None), Err(OpenError::Bad(BadFile::Version(3))));
         assert_eq!(unwrap(&[0x81, 1], None), Err(OpenError::NeedPassphrase));
+    }
+
+    #[test]
+    fn version_1_is_read_and_a_newer_method_says_update() {
+        // version 1: no method byte, flags bit 0 = zlib
+        let data = b"abc".repeat(100);
+        let mut v1 = vec![1, FLAG_ZLIB_V1 | FLAG_TEXT];
+        v1.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        v1.extend_from_slice(&crc32(&data).to_be_bytes());
+        v1.push(5);
+        v1.extend_from_slice(b"a.txt");
+        let mut enc = ZlibEncoder::new(Vec::new(), Compression::new(9));
+        enc.write_all(&data).unwrap();
+        v1.extend_from_slice(&enc.finish().unwrap());
+        let f = unwrap(&v1, None).unwrap();
+        assert_eq!((f.name.as_str(), &f.data, f.text, f.crc_ok), ("a.txt", &data, true, true));
+        assert_eq!(peek(&v1), Some(("a.txt".to_string(), 300, true)));
+        let mut w = wrap(&data, "a.txt", false, false, false);
+        w[2] = 7;
+        assert_eq!(unwrap(&w, None), Err(OpenError::Bad(BadFile::Method(7))));
+        assert_eq!(peek(&w), Some(("a.txt".to_string(), 300, false)));
     }
 
     #[test]

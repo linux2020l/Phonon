@@ -630,7 +630,12 @@ impl BandReceiver {
             self.done_image = Some(sess.image_id);
             sh.memory.borrow_mut().forget(sess.image_id);
         }
-        let reason = if result.is_some() { String::new() } else { "no valid packet".to_string() };
+        let unknown = st.borrow().unknown_codec;
+        let reason = match (&result, unknown) {
+            (Some(_), _) => String::new(),
+            (None, Some(c)) => crate::packet::unknown_codec_text(c),
+            (None, None) => "no valid packet".to_string(),
+        };
         let d = Done { result, reason, batch };
         results.push(d.clone());
         if sh.listening {

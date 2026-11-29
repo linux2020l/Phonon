@@ -70,7 +70,8 @@ def _prefix(flags, size, crc=0, name=b""):
 
 
 @pytest.mark.parametrize("blob", [
-    bytes([2, 0]) + bytes(20),                                 # a newer wrapped version
+    bytes([3, 0]) + bytes(20),                                 # a newer wrapped version
+    bytes([2, 0, 9]) + bytes(20),                              # an unknown compression method
     _prefix(1, 10) + b"\x78\x9cgarbage",                       # broken zlib
     bytes([0x81, 9]) + bytes(70),                              # sealed, unknown KDF
     bytes([0x82, 200]) + bytes(120),                           # signed, damaged

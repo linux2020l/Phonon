@@ -256,6 +256,6 @@
    "warn": 100000
   }
  },
- "rx_version": "RX-10",
- "tx_version": "TX-5"
+ "rx_version": "RX-11",
+ "tx_version": "TX-6"
 }

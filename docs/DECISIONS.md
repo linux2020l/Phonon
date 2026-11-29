@@ -350,6 +350,29 @@ shorter). **Rejected** 2026-11-26: dithering / 1-bit pictures (no saving over gr
 only a display matter for a 1-bit screen). Bilevel documents (JBIG2 / G4) remain an
 idea for text, maps, schemes.
 
+### E6. Codec registry and a compression-method byte, before the freeze (2026-11-29)
+**Why**: later codecs must arrive as new numbers, and an older receiver must say
+"update" instead of showing garbage. The author: neural compression will come too.
+Two places carry it:
+1. the packet's codec byte (it was already on air: 1 WebP, 2 file) becomes a REGISTRY
+   (PROTOCOL 8.1): 3-254 reserved for later content codecs (JPEG XL, AVIF, neural image
+   codecs), 0 / 255 never used. New normative receiver rule: decode only known ids; a
+   packet with another id is dropped, never handed to the WebP decoder, and the
+   transmission reported as "content in a newer format (codec N): update Phonon". Before
+   this the apps chose picture or file by the header's layout alone, so a JPEG XL
+   picture would have gone to the WebP decoder;
+2. the wrapped file v2 (PROTOCOL 11.1): a method byte (0 stored, 1 zlib, 2-255 reserved:
+   LZMA, Zstandard, Brotli, a dictionary for short messages, neural) instead of the zlib
+   flag; an unknown method: "update". The picture flag means "a picture in a format the
+   receiver knows by its signature" (not "WebP"), so a JPEG XL inside a signed or sealed
+   file needs no new version.
+**Rejected**: the codec in the segment header (every packet already carries it, and a
+packet is what a receiver keeps); keeping the received objects of an unknown codec
+(an old app could not save them in a useful form; the saved audio already lets a newer
+version open the transmission); a method field of 3 bits inside the flags (no room for
+the methods to come). **Cost**: +1 byte per file. **Compatibility**: version 1 files are
+still read. Which methods get numbers waits for the measurements (ROADMAP 19).
+
 ## F. Analog pictures
 
 ### F1. Line scan over OFDM replaced the DCT analog (E15)

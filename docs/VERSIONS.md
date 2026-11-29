@@ -2,7 +2,7 @@
 
 Three things have versions, kept apart on purpose (and the program itself: `APP_VERSION`
 in `phonon/versions.py`, its features, UI and platform, shown with them on both apps as
-**Phonon v0.2 · TX-5 · RX-10 · Rust core**; the Android versionName comes from it):
+**Phonon v0.2 · TX-6 · RX-11 · Rust core**; the Android versionName comes from it):
 
 - **Protocol** (the on-air format): `header.VERSION`, sent in every header. A receiver
   reads only its own version (an older recording needs an older receiver: `live_regress.py
@@ -17,7 +17,7 @@ receiver gets from the same audio bumps RX and adds its `live_regress.py compare
 result here. A setup that worked live gets a **checkpoint** tag (`checkpoint-*`, pushed),
 so it can be checked out, rebuilt and compared with the current code (receiver:
 `live_regress.py run OUT.json --rev TAG`; transmitter: `git worktree add ../cp TAG`, then
-`encode.py` there). Full name of a setup: **Phonon TX-5 / RX-10 · ADP-1 · air-4096qam** (program,
+`encode.py` there). Full name of a setup: **Phonon TX-6 / RX-11 · ADP-1 · air-4096qam** (program,
 transmitter / receiver, PHY profile with its spec revision, modulation; README "Names").
 
 ## Checkpoints
@@ -37,6 +37,7 @@ transmitter / receiver, PHY profile with its spec revision, modulation; README "
 | TX-3 | db1df5d | v7 | header v7 (postamble, round), postambles, 7 kHz notch in every profile; lead-in tone option (4070612) |
 | TX-4 | a8ddd79 | v7 | new experimental modem air-1024qam-lo64 (id 29); the other modems' audio unchanged |
 | TX-5 | 012f757 | v8 | the air modems' header / meta frame / postamble in the air kind (8 symbols air BPSK, 29 copies, 0.8 s; E28, DECISIONS C7) |
+| TX-6 | (codec field) | v8 | files: wrapped format v2 (a compression-method byte, DECISIONS E6); pictures unchanged |
 
 ## Receiver
 
@@ -52,3 +53,4 @@ transmitter / receiver, PHY profile with its spec revision, modulation; README "
 | RX-8 | be2432c | speed: clock search decodes only the 2 best candidates; faster LDPC (bit-exact) | identical to RX-7; corpus CPU 3446 -> 1332 s, 0.69 x real time on the PC for 1024QAM |
 | RX-9 | a8ec2ce | late-echo canceller in the second pass (E26: echo beyond the prefix rebuilt from the decisions and subtracted, twice) | 12/34 complete, 5725 lost (RX-8: 10/34, 6102); 7 better, 0 worse; replay 149 -> 227 s |
 | RX-10 | 012f757 | header v8: the air header (soft-combined copies), frequency offset 0 for the air modems' header and data (the preamble's is echo-biased, E28); reads v8 only (v7 recordings: `live_regress --rev 3047b0e`) | simulated 50 cm room: headers 2/2 (were 0/2); live: to do |
+| RX-11 | (codec field) | the content codec registry (PROTOCOL 8.1): packets of an unknown codec dropped, "newer format: update"; reads wrapped files v1 and v2 | live replay on the core: no change on the 71 transmissions both runs have (`out/regress/rx11_core.json` vs `after_pc_core.json`) |

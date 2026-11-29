@@ -8,7 +8,7 @@ Packet format (all integers big-endian), total size = packet_size bytes:
 
     offset  size  field
     0       1     version       packet format version, currently 4
-    1       1     codec         content codec ID (1 = WebP picture, 2 = file: phonon.filedata)
+    1       1     codec         content codec ID (registry below; PROTOCOL 8.1)
     2       2     image_id      identifies the transmission (all its objects)
     4       1     obj           object number (meaning: see image_codec.Layout)
     5       3     obj_len       length of this object in bytes
@@ -30,9 +30,21 @@ import zlib
 from dataclasses import dataclass
 
 VERSION = 4
+# Content codec registry (PROTOCOL 8.1): what every object of the transmission is.
+# 1 WebP picture objects (image_codec), 2 a wrapped file (filedata.py, since 2026-11-25);
+# 3-254 reserved for later codecs (picture codecs such as JPEG XL, neural image codecs);
+# 0 and 255 are never used. A receiver decodes only the ids it knows: a packet with
+# another id is dropped (never shown as WebP) and the transmission reported as "a newer
+# format: update" (unknown_codec_text). The saved audio lets a newer version open it.
 CODEC_WEBP = 1
-CODEC_FILE = 2        # a file or text message (filedata.py), since 2026-11-25
+CODEC_FILE = 2
+KNOWN_CODECS = frozenset({CODEC_WEBP, CODEC_FILE})
 CODEC_NAMES = {CODEC_WEBP: "webp", CODEC_FILE: "file"}
+
+
+def unknown_codec_text(codec: int) -> str:
+    """What a receiver says about content in a codec it does not know."""
+    return f"content in a newer format (codec {codec}): update Phonon"
 
 _HEADER = struct.Struct(">BBHB3sH")  # version, codec, image_id, obj, obj_len (24 bit), esi
 HEADER_SIZE = _HEADER.size           # 10
