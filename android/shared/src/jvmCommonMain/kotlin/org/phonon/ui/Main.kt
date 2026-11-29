@@ -44,6 +44,7 @@ fun PhononMain(about: String) {
             Screen.Receive -> ReceiveScreen(wide)
             Screen.Transmit -> TransmitScreen(wide)
             Screen.Keys -> KeysScreen(wide)
+            Screen.Channel -> ChannelScreen(wide)
             else -> Placeholder(screen, wide)
         }
     }

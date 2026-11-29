@@ -47,4 +47,30 @@ class CoreTest {
         kotlin.test.assertEquals(listOf("N0BBB"), calls())
         home.deleteRecursively()
     }
+
+    @Test
+    fun channelTestOnALoopback() {
+        // the probe played into the analysis directly (left channel of the stereo PCM, with
+        // 0.5 s of quiet around it and a little noise): a clean path, every modem fits
+        val st = Core.bytes("probe_pcm16", "both", 1.0)
+        val n = st.size / 4
+        val rnd = java.util.Random(1)
+        val pad = 24000
+        val mono = ByteArray((n + 2 * pad) * 2)
+        for (i in 0 until n + 2 * pad) {
+            val v = (if (i in pad until pad + n) {
+                val j = (i - pad) * 4
+                ((st[j + 1].toInt() shl 8) or (st[j].toInt() and 255)).toShort().toInt()
+            } else 0) + rnd.nextInt(7) - 3
+            mono[2 * i] = v.toByte(); mono[2 * i + 1] = (v shr 8).toByte()
+        }
+        val r = Json.parseToJsonElement(Core.strWith("probe_analyze", arrayOf(mono))).jsonObject
+        val ppm = r["clock_ppm"]!!.jsonPrimitive.content.toDouble()
+        assertTrue(kotlin.math.abs(ppm) < 1.0, "clock $ppm ppm")
+        val modems = r["modems"]!!.jsonArray
+        assertTrue(modems.size > 5, "${modems.size} modems")
+        val air16 = modems.map { it.jsonObject }.first { it["id"]!!.jsonPrimitive.content == "air-16qam" }
+        assertTrue(air16["margin"]!!.jsonPrimitive.content.toDouble() > 10, air16.toString())
+        assertTrue(r["response"]!!.jsonArray.size > 100)
+    }
 }

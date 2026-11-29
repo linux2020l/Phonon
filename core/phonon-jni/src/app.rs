@@ -228,6 +228,13 @@ pub fn call(name: &str, a: &Args, blobs: &[Vec<u8>]) -> Res {
         "make_key" => make_key(&a.str(0)?).map(Out::Str),
         "trust_key" => trust_key(&a.str(0)?).map(Out::Str),
         "trusted_keys" => Ok(trusted_keys().into()),
+        "net_rate" => net_rate(&a.str(0)?).map(|v| Out::Str(format!("{v:.1}"))),
+        "probe_pcm16" => Ok(Out::Bytes(probe_pcm16(&a.str(0)?, a.f64(1)?))),
+        "probe_analyze" => probe_report(&crate::rxapp::pcm16(blobs.first().ok_or("no recording")?)).map(Out::Str),
+        "probe_analyze_wav" => {
+            let (x, rate) = ic::wav::read(blobs.first().ok_or("no recording")?)?;
+            probe_report(&ic::wav::resample(&x, rate, FS as u32)).map(Out::Str)
+        }
         "untrust_key" => untrust_key(&a.str(0)?).map(Out::Str),
         "picture_plan" => picture_plan(a).map(Out::Str),
         "set_picture" => set_picture(a, blobs).map(Out::Str),
@@ -734,4 +741,73 @@ pub fn parts_json(layout: Option<&Layout>, objects: &std::collections::BTreeMap<
     json!({"layout": layout.map(layout_json),
            "objects": objects.iter().map(|(o, d)| (o.to_string(), Value::String(B64.encode(d)))).collect::<serde_json::Map<_, _>>(),
            "partial": partial.iter().map(|(o, (d, n))| (o.to_string(), json!([B64.encode(d), n]))).collect::<serde_json::Map<_, _>>()})
+}
+
+// ---------------------------------------------------------------- the channel test (Channel screen)
+
+/// The probe (ic::probe::make_probe, 12.8 s) as PCM16 stereo for the chosen speaker, at a level.
+fn probe_pcm16(speaker: &str, level: f64) -> Vec<u8> {
+    let x: Vec<f64> = ic::probe::make_probe().iter().map(|v| v * level).collect();
+    pcm16_stereo(&x, speaker)
+}
+
+/// A recording of the probe -> the Channel screen's JSON: the path (response, noise, echo,
+/// clock, level) and, per modem, the SNR its band measured against what it needs
+/// (rx_status::need_db, the same marks as the receive SNR bar; E29).
+fn probe_report(x: &[f64]) -> Result<String, String> {
+    let r = ic::probe::analyze(x)?;
+    let band = |b: &ic::probe::BandResult| json!({"name": b.name, "lo": b.band_hz.0, "hi": b.band_hz.1,
+        "snr": b.snr_db, "sir": b.sir_db, "eff": b.effective_db});
+    // the response on ~240 log-spaced points (enough for a plot, small for the screen)
+    let mut resp = vec![];
+    if r.freqs.len() > 1 {
+        let (lo, hi) = (100f64.max(r.freqs[1]), r.sweep_hz.1);
+        for k in 0..240 {
+            let f = lo * (hi / lo).powf(k as f64 / 239.0);
+            let i = r.freqs.partition_point(|&v| v < f).min(r.freqs.len() - 1);
+            if r.response_db[i].is_finite() {
+                resp.push(json!([r.freqs[i], r.response_db[i]]));
+            }
+        }
+    }
+    let mut modems = vec![];
+    if let Some(table) = table()["modems"].as_object() {
+        for (id, row) in table {
+            if row["analog"].as_bool() == Some(true) {
+                continue;
+            }
+            let profile = id.split('-').next().unwrap_or("");
+            let Some(b) = r.bands.iter().find(|b| b.name == profile) else { continue };
+            let Some(need) = ic::rx_status::need_db(id, ic::tx::default_fec(id)) else { continue };
+            modems.push(json!({"id": id, "profile": profile, "need": need, "eff": b.effective_db,
+                               "margin": b.effective_db - need}));
+        }
+    }
+    Ok(json!({"clock_ppm": r.clock_ppm, "freq_offset_hz": r.freq_offset_hz, "peak_dbfs": r.rec_peak_dbfs,
+              "clipped": r.clipped_samples, "noise_dbfs_3k": r.noise_dbfs_3k,
+              "bands": r.bands.iter().map(band).collect::<Vec<_>>(),
+              "extra_bands": r.extra_bands.iter().map(band).collect::<Vec<_>>(),
+              "response": resp, "warnings": r.warnings, "modems": modems}).to_string())
+}
+
+/// A modem's net data rate (bit/s) with its defaults: the airtime added by 100 kB more of a
+/// file (random bytes, no compression), so preambles and headers do not count. Ranks the
+/// modems by speed whatever is being sent (the Channel verdict; a small picture's airtime is
+/// all overhead and ranks nothing).
+fn net_rate(modem: &str) -> Result<f64, String> {
+    let p = params(modem)?;
+    let time = |n: usize| -> Result<f64, String> {
+        let mut s = 0x2545_F491u32;
+        let data: Vec<u8> = (0..n).map(|_| { s ^= s << 13; s ^= s >> 17; s ^= s << 5; s as u8 }).collect();
+        let objects = ic::filedata::encode(&data, "rate.bin", p.symbol_size(), false, false, false,
+                                           &ic::filedata::Seal { passphrase: None, signer: None })
+            .map_err(|e| format!("{e:?}"))?;
+        let l = Layout { mode: ic::picture::LAYOUT_FILE, width: objects.len() as u16, height: 0, cols: 1, rows: 1 };
+        let refs: Vec<&[u8]> = objects.iter().map(|o| o.as_slice()).collect();
+        let st = ic::tx_stream::TxStream::new(&refs, &l, ic::packet::CODEC_FILE, &p, 0, MORE_FRACTION)
+            .map_err(|e| e.to_string())?;
+        Ok(st.total_samples() as f64 / FS)
+    };
+    let (a, b) = (time(50_000)?, time(150_000)?);
+    Ok(100_000.0 * 8.0 / (b - a).max(1e-9))
 }
