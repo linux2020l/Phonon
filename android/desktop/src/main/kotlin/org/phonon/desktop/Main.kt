@@ -13,12 +13,15 @@ import org.phonon.ui.UiHooks
 fun main() {
     // The core loads here, before the window: a missing DLL shows up in the title, not as a crash.
     val about = runCatching { Core.str("about") }.getOrElse { "Phonon (core not loaded: ${it.message})" }
-    // the PC's file picker for "Open recording"
-    UiHooks.openFile = { cb ->
-        val d = java.awt.FileDialog(null as java.awt.Frame?, "Open a recording", java.awt.FileDialog.LOAD)
+    // the PC's file picker (Open recording, Pick picture, Pick file)
+    UiHooks.openFile = { mime, cb ->
+        val d = java.awt.FileDialog(null as java.awt.Frame?, if (mime.startsWith("image")) "Pick a picture"
+            else if (mime.startsWith("audio")) "Open a recording" else "Pick a file", java.awt.FileDialog.LOAD)
         d.isVisible = true
-        cb(d.file?.let { runCatching { java.io.File(d.directory, it).readBytes() }.getOrNull() })
+        val f = d.file?.let { java.io.File(d.directory, it) }
+        cb(f?.let { runCatching { it.readBytes() }.getOrNull() }, f?.name)
     }
+    UiHooks.testCard = { Thread.currentThread().contextClassLoader.getResourceAsStream("test_card.png")?.use { it.readBytes() } }
     application {
         Window(onCloseRequest = ::exitApplication, title = about, icon = painterResource("phonon.png"),
             state = rememberWindowState(width = 1280.dp, height = 840.dp)) {

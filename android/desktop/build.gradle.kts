@@ -16,6 +16,9 @@ val appVersion: String = Regex("APP_VERSION = \"([^\"]+)\"")
 
 kotlin { jvmToolchain(17) }
 
+// The test card (../samples/test_card.png) as a class-path resource: "Test card" button.
+sourceSets["main"].resources.srcDir("../../samples")
+
 dependencies {
     implementation(project(":shared"))
     implementation(compose.desktop.currentOs)

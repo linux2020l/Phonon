@@ -1,0 +1,235 @@
+package org.phonon.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.phonon.app.AudioDevices
+import org.phonon.app.Core
+import org.phonon.app.Pictures
+import org.phonon.app.PlatformImages
+import org.phonon.app.Player
+import org.phonon.app.SignalPlayback
+import org.phonon.app.appDataDir
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.concurrent.thread
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
+
+/** A modem of the transmit list: its id, its label (with kbit/s), and its family tab. */
+data class ModemChoice(val id: String, val label: String, val family: String)
+
+/** "Where the sound goes": a preset names a modem (the mockup's PRESETS). */
+val PRESETS = listOf(
+    Triple("radio", "Radio", "narrow-bpsk"),
+    Triple("room", "Room", "room-16qam"),
+    Triple("close", "Close", "air-16qam"),
+    Triple("ultra", "Ultra", "ultra-16qam"),
+)
+
+/**
+ * The transmit side of the new UI (the former Android TxState, now for both apps): what to
+ * send and how, the encoded content (kept by the core), the built signal and its playback.
+ * One object for the app's life, so tabs and turns keep everything.
+ */
+@OptIn(ExperimentalEncodingApi::class)
+object TxModel {
+    var content by mutableStateOf("picture")       // picture | file | text
+    var image by mutableStateOf<ByteArray?>(null)
+    var imageName by mutableStateOf("")
+    var file by mutableStateOf<ByteArray?>(null)
+    var fileName by mutableStateOf("")
+    var text by mutableStateOf("")
+    var sizeIdx by mutableStateOf(-1)               // -1 = the core's default size
+    var mode by mutableStateOf("whole")             // whole | hybrid | tiles | strips
+    var quality by mutableStateOf(50f)
+    var grey by mutableStateOf(false)
+    var modem by mutableStateOf("air-16qam")
+    var family by mutableStateOf("digital")         // digital | analog | sstv | fav
+    var encrypt by mutableStateOf(false)
+    var passphrase by mutableStateOf("")
+    var sign by mutableStateOf(false)
+    var beacon by mutableStateOf(false)
+    var speaker by mutableStateOf("both")
+
+    // what the encoded content looks like / is
+    var preview by mutableStateOf<ImageBitmap?>(null)
+    var info by mutableStateOf("")
+    var encodeVersion by mutableStateOf(0)          // bumps when the core holds new content
+    val airtimes = mutableStateMapOf<String, Double>()
+
+    // the built signal and its playback
+    var plan by mutableStateOf("")
+    var building by mutableStateOf(false)
+    var builtKey by mutableStateOf<List<Any?>?>(null)
+    var airtime by mutableStateOf(0.0)
+    var playing by mutableStateOf(false)
+    var position by mutableStateOf(0.0)
+    var playingAirtime by mutableStateOf(0.0)
+    var playNote by mutableStateOf("")
+    var moreRound by mutableStateOf(0)
+
+    val player by lazy { SignalPlayback(Player(), File(appDataDir(), "cache").apply { mkdirs() }) }
+    private val ui = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private fun post(f: () -> Unit) { ui.launch { f() } }
+
+    /** The size presets from the core: (label, long x short box); the default's index. */
+    val sizes: List<Pair<String, Pair<Int, Int>>> by lazy {
+        val j = Json.parseToJsonElement(Core.str("size_presets")).jsonObject
+        val default = j["default"]!!.jsonPrimitive.content
+        j["sizes"]!!.jsonArray.map { e ->
+            val o = e.jsonObject
+            val b = o["box"]!!.jsonArray
+            (o["label"]!!.jsonPrimitive.content + if (o["name"]!!.jsonPrimitive.content == default) " (default)" else "") to
+                (b[0].jsonPrimitive.int to b[1].jsonPrimitive.int)
+        }
+    }
+    val defaultSize: Int by lazy { sizes.indexOfFirst { it.first.endsWith("(default)") }.coerceAtLeast(0) }
+
+    /** Our modems (the core's table, fastest first) and the 40 SSTV modes, by family. */
+    val modems: List<ModemChoice> by lazy {
+        fun pairs(name: String) = Json.parseToJsonElement(Core.str(name)).jsonArray.map {
+            it.jsonArray[0].jsonPrimitive.content to it.jsonArray[1].jsonPrimitive.content }
+        pairs("modem_choices").map { (id, l) -> ModemChoice(id, l, if (id.endsWith("-analog")) "analog" else "digital") } +
+            pairs("sstv_choices").map { (id, l) -> ModemChoice(id, l, "sstv") }
+    }
+
+    val analogLike: Boolean get() = modem.endsWith("-analog") || modem.startsWith("sstv-")
+
+    /** Everything the built signal depends on: while it differs, the button reads Build. */
+    fun key(): List<Any?> = listOf(content, image, file, text, sizeIdx, mode, quality.toInt(), grey, modem,
+        encrypt, if (encrypt) passphrase else "", sign)
+
+    /** Encode the content with the current settings (the core keeps it for the build and
+     *  for the airtime list); off the UI thread. */
+    fun encode() {
+        val snapshot = key()
+        thread(name = "encode") {
+            try {
+                when (content) {
+                    "picture" -> {
+                        val img = image ?: return@thread
+                        val (w, h) = sizes[if (sizeIdx < 0) defaultSize else sizeIdx].second
+                        val (cols, rows) = when (mode) { "tiles", "hybrid" -> 2 to 2; "strips" -> 1 to 4; else -> 1 to 1 }
+                        val o = Json.parseToJsonElement(Pictures.encodePicture(img, mode, cols, rows, w, h,
+                            quality.toInt(), grey, modem)).jsonObject
+                        val png = Base64.decode(o["preview"]!!.jsonPrimitive.content)
+                        val pic = PlatformImages.decode(png)?.let { PlatformImages.imageBitmap(it) }
+                        val orig = o["orig"]!!.jsonArray
+                        val sent = o["sent"]!!.jsonArray
+                        val text = "${orig[0]}×${orig[1]} → ${sent[0]}×${sent[1]} · " +
+                            (o["size_text"]?.jsonPrimitive?.content ?: "${o["bytes"]!!.jsonPrimitive.int} bytes")
+                        post { if (key() == snapshot) { preview = pic; info = text; encodeVersion++ } }
+                    }
+                    else -> {
+                        val isText = content == "text"
+                        val data = if (isText) text.toByteArray(Charsets.UTF_8) else file ?: return@thread
+                        if (data.isEmpty()) return@thread
+                        val o = Json.parseToJsonElement(Core.strWith("encode_file", arrayOf(data),
+                            if (isText) "message.txt" else fileName, isText, modem)).jsonObject
+                        post { if (key() == snapshot) { preview = null; info = o["size_text"]!!.jsonPrimitive.content; encodeVersion++ } }
+                    }
+                }
+            } catch (e: Exception) {
+                post { info = "Cannot encode: ${e.message}" }
+            }
+        }
+    }
+
+    /** Seconds on air for the modems of a list (in the background, one by one). */
+    fun computeAirtimes(list: List<ModemChoice>) {
+        val version = encodeVersion
+        thread(name = "airtimes") {
+            for (m in list) {
+                if (encodeVersion != version) return@thread
+                val s = runCatching { Core.str("airtime", m.id).toDouble() }.getOrNull() ?: continue
+                post { if (encodeVersion == version) airtimes[m.id] = s }
+            }
+        }
+    }
+
+    fun build() {
+        val snapshot = key()
+        building = true
+        plan = "Building…"
+        thread(name = "build") {
+            try {
+                val o = Json.parseToJsonElement(Core.str("build", modem, "auto", 32, 0, -1.0, false,
+                    if (encrypt && !analogLike) passphrase else "", sign && !analogLike, 0.0)).jsonObject
+                post {
+                    plan = humanFec(o["text"]!!.jsonPrimitive.content)
+                    airtime = o["airtime"]!!.jsonPrimitive.double
+                    moreRound = 0
+                    builtKey = snapshot
+                    building = false
+                }
+            } catch (e: Exception) {
+                post { plan = "Error: ${e.message}"; builtKey = null; building = false }
+            }
+        }
+    }
+
+    fun play(more: Boolean = false) {
+        if (more) {
+            val o = runCatching { Json.parseToJsonElement(Core.str("build_more", moreRound + 1)).jsonObject }.getOrNull() ?: return
+            moreRound++
+            playingAirtime = o["airtime"]!!.jsonPrimitive.double
+            playNote = o["text"]!!.jsonPrimitive.content
+        } else {
+            playingAirtime = airtime
+            playNote = ""
+        }
+        position = 0.0
+        playing = true
+        val s = SettingsStore.current
+        val dev = AudioDevices.outputs().firstOrNull { it.label == s.outputDevice }
+        player.start(speaker, s.level.toDouble(), more, dev, loop = beacon && !more,
+            onProgress = { post { playNote = it } },
+            onReady = { p -> post { if (p.onDisk) playNote = String.format(Locale.US, "built on disk first (%.1fx real time)", p.rate) } },
+            onEnd = { post { playing = false } },
+            onError = { post { playNote = "Error: $it" } })
+        thread(name = "tx-position", isDaemon = true) {
+            while (playing) {
+                val f = player.framesPlayed
+                val period = player.periodFrames
+                val t = (if (period > 0) f % period else f) / 48000.0
+                post { position = t }
+                Thread.sleep(100)
+            }
+        }
+    }
+
+    fun stop() = player.stop()
+
+    /** The signal as a WAV into the app's "sent" folder (dated name); written by the core in
+     *  pieces (a long transmission is never whole in memory). */
+    fun saveWav() {
+        thread(name = "save-wav") {
+            val dir = File(appDataDir(), "sent").apply { mkdirs() }
+            val f = File(dir, SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date()) + "_$modem.wav")
+            val note = runCatching {
+                Core.str("signal_save", f.path, speaker, SettingsStore.current.level.toDouble(), false)
+                String.format(Locale.US, "WAV saved: %s (%.1f MB)", f.path, f.length() / 1e6)
+            }.getOrElse { "WAV not saved: ${it.message}" }
+            post { playNote = note }
+        }
+    }
+
+    /** The key's state for signing: {} = no key yet. */
+    fun keyInfo(): JsonObject = runCatching { Json.parseToJsonElement(Core.str("key_info")).jsonObject }.getOrElse { JsonObject(emptyMap()) }
+}

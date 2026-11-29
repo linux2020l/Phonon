@@ -31,6 +31,7 @@ fun PhononMain(about: String) {
         when (screen) {
             Screen.Settings -> SettingsScreen(wide, about)
             Screen.Receive -> ReceiveScreen(wide)
+            Screen.Transmit -> TransmitScreen(wide)
             else -> Placeholder(screen, wide)
         }
     }

@@ -42,8 +42,11 @@ object UiHooks {
     var requestMic: (onResult: (Boolean) -> Unit) -> Unit = { it(true) }
     /** Listening started / stopped (Android: the foreground service that keeps it alive). */
     var listeningChanged: (Boolean) -> Unit = {}
-    /** Let the user pick a recording; null when cancelled. */
-    var openFile: (onPicked: (ByteArray?) -> Unit) -> Unit = { it(null) }
+    /** Let the user pick a file of this MIME type (image, audio, or any): its bytes
+     *  and name, or (null, null) when cancelled. */
+    var openFile: (mime: String, onPicked: (ByteArray?, String?) -> Unit) -> Unit = { _, cb -> cb(null, null) }
+    /** The test card bundled with the app (Android: assets; the PC: resources). */
+    var testCard: () -> ByteArray? = { null }
 }
 
 /** One thing received and saved (the "Received while you were away" list). */
@@ -152,7 +155,7 @@ object RxModel : RxListener {
 
     /** A recording (WAV) decoded the same way, events live. */
     fun openRecording() {
-        UiHooks.openFile { bytes ->
+        UiHooks.openFile("audio/*") { bytes, _ ->
             if (bytes == null) return@openFile
             post { clear(); statusLine = "Decoding the recording…" }
             thread(name = "file-decoder") {
@@ -278,7 +281,7 @@ object RxModel : RxListener {
                     val h = d["header"]?.jsonPrimitive?.contentOrNullSafe() ?: "header not decoded"
                     if (modem.isEmpty()) modem = h.substringBefore(",").trim()
                     log.add(0, String.format(Locale.US, "%s  score %.2f  %+.1f Hz  %s", clock(), d["score"]!!.jsonPrimitive.double,
-                        d["df"]!!.jsonPrimitive.double, h))
+                        d["df"]!!.jsonPrimitive.double, humanFec(h)))
                     if (log.size > 40) log.removeAt(log.size - 1)
                 }
                 "layout" -> {
@@ -297,7 +300,7 @@ object RxModel : RxListener {
                         else -> "File"
                     }
                     val title = if (ok) "$what complete" else if (n > 0) "${d["complete"]!!.jsonPrimitive.int} of $n parts" else "Nothing received"
-                    val lines = mutableListOf(d["text"]!!.jsonPrimitive.content)
+                    val lines = mutableListOf(humanFec(d["text"]!!.jsonPrimitive.content))
                     file?.get("message")?.jsonPrimitive?.content?.takeIf { it.isNotEmpty() }?.let { lines.add(0, it) }
                     val saveName = file?.get("saved")?.jsonPrimitive?.content?.takeIf { it.isNotEmpty() }
                         ?.let { dated(it) } ?: savedName
@@ -353,3 +356,10 @@ object RxModel : RxListener {
 }
 
 private fun kotlinx.serialization.json.JsonPrimitive.contentOrNullSafe(): String? = if (isString) content else null
+
+/** The core's code ids as people read them: ldpc12 -> LDPC 1/2, ldpc23 -> LDPC 2/3,
+ *  ldpc -> LDPC 7/8 (ldpc.CODES: k = 1016, 1360, 1784 of n = 2040). */
+fun humanFec(text: String): String = text
+    .replace(Regex("\bldpc12\b"), "LDPC 1/2")
+    .replace(Regex("\bldpc23\b"), "LDPC 2/3")
+    .replace(Regex("\bldpc\b"), "LDPC 7/8")

@@ -30,12 +30,16 @@ class NewUiActivity : ComponentActivity() {
         micAnswer?.invoke(ok)
         micAnswer = null
     }
-    private var picked: ((ByteArray?) -> Unit)? = null
+    private var picked: ((ByteArray?, String?) -> Unit)? = null
     private val pickFile = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val cb = picked ?: return@registerForActivityResult
         picked = null
-        if (uri == null) cb(null) else thread {
-            cb(runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull())
+        if (uri == null) cb(null, null) else thread {
+            val name = runCatching {
+                contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+            }.getOrNull() ?: uri.lastPathSegment
+            cb(runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull(), name)
         }
     }
 
@@ -49,7 +53,8 @@ class NewUiActivity : ComponentActivity() {
             else { micAnswer = answer; askMic.launch(Manifest.permission.RECORD_AUDIO) }
         }
         UiHooks.listeningChanged = { on -> if (on) ListenService.start(app) else ListenService.stop(app) }
-        UiHooks.openFile = { cb -> picked = cb; pickFile.launch("audio/*") }
+        UiHooks.openFile = { mime, cb -> picked = cb; pickFile.launch(mime) }
+        UiHooks.testCard = { runCatching { assets.open("test_card.png").use { it.readBytes() } }.getOrNull() }
         enableEdgeToEdge()
         val about = runCatching { Core.str("about") }.getOrElse { "Phonon (core not loaded: ${it.message})" }
         setContent {

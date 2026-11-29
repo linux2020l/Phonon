@@ -203,6 +203,7 @@ pub fn call(name: &str, a: &Args, blobs: &[Vec<u8>]) -> Res {
         "modem_choices" => Ok(table()["choices"].to_string().into()),
         "takes_band" => Ok((if row(&a.str(0)?).is_some_and(|r| r["band"] == true) { "True" } else { "False" }).to_string().into()),
         "modem_with_band" => modem_with_band(&a.str(0)?, a.i64(1)?, a.i64(2)?).map(Out::Str),
+        "airtime" => airtime(&a.str(0)?).map(|s| Out::Str(format!("{s:.3}"))),
         "sstv_choices" => Ok(sstv_choices().into()),
         "sstv_size" => {
             let m = sstv_mode(&a.str(0)?)?;
@@ -414,6 +415,28 @@ fn set_analog(a: &Args, blobs: &[Vec<u8>]) -> Result<String, String> {
               analog: Some((rgb, w, h, grey, q)), ..Tx::default() };
     Ok(json!({"sent": [w, h], "bytes": 0, "parts": [], "size_text": analog_note(w, h, grey, q),
               "preview": B64.encode(preview)}).to_string())
+}
+
+/// Seconds on air of the content set last (set_picture / encode_file) with `modem` and its
+/// default settings, without building the sound: the transmit list shows it for every modem
+/// (ROADMAP 21, airtime for THIS picture). SSTV: the mode's fixed time; analog: its own
+/// formula for the picture's size at the default detail.
+fn airtime(modem: &str) -> Result<f64, String> {
+    if modem.starts_with("sstv-") {
+        return Ok(sstv_mode(modem)?.seconds() + 0.91);
+    }
+    let t = tx();
+    if is_analog(modem) {
+        let (w, h) = (t.layout.width as usize, t.layout.height as usize);
+        return ic::analog::airtime(w, h, false, 50).ok_or_else(|| "no picture".to_string());
+    }
+    if t.objects.is_empty() {
+        return Err("nothing to send yet".into());
+    }
+    let p = params(modem)?;
+    let refs: Vec<&[u8]> = t.objects.iter().map(|o| o.as_slice()).collect();
+    let s = ic::tx_stream::TxStream::new(&refs, &t.layout, t.codec, &p, 0, MORE_FRACTION).map_err(|e| e.to_string())?;
+    Ok(s.total_samples() as f64 / FS)
 }
 
 /// "sstv-<key>" -> the SSTV mode.
