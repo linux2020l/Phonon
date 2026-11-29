@@ -91,6 +91,7 @@ val UK: Map<String, String> = mapOf(
     "Crop ✓" to "Обрізано ✓",
     "RX PREVIEW" to "ЯК ПОБАЧИТЬ ПРИЙМАЧ",
     "Size limit" to "Обмеження розміру",
+    "Sent as %d×%d tiles: in one piece it is too large for this modem." to "Надсилається плитками %d×%d: цілою вона завелика для цього модема.",
     "Mode" to "Режим",
     "whole picture" to "уся картинка",
     "hybrid (preview + 2×2 tiles)" to "гібрид (прев'ю + 2×2 плитки)",

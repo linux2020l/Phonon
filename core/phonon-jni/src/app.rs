@@ -196,6 +196,10 @@ fn now() -> u32 {
 /// One call by name (android_bridge's function names). blobs: byte arguments.
 pub fn call(name: &str, a: &Args, blobs: &[Vec<u8>]) -> Res {
     match name {
+        // the PC's Explorer dialogs (dialogs.rs): the path, "" = cancelled
+        "dialog_open" => crate::dialogs::open(&a.str(0)?, &a.str(1)?).map(Out::Str),
+        "dialog_save" => crate::dialogs::save(&a.str(0)?, &a.str(1)?).map(Out::Str),
+        "dialog_folder" => crate::dialogs::folder(&a.str(0)?, &a.str(1)?).map(Out::Str),
         "window_caption" => Ok(crate::window::set_caption(a.bool(0), a.i64(1)? as u32, a.i64(2)? as u32).to_string().into()),
         "about" => Ok(format!("Phonon v{} · {} · {} · Rust core", table()["app_version"].as_str().unwrap_or("?"),
                               table()["tx_version"].as_str().unwrap_or("?"),
@@ -228,6 +232,8 @@ pub fn call(name: &str, a: &Args, blobs: &[Vec<u8>]) -> Res {
         "make_key" => make_key(&a.str(0)?).map(Out::Str),
         "trust_key" => trust_key(&a.str(0)?).map(Out::Str),
         "trusted_keys" => Ok(trusted_keys().into()),
+        // the largest one object (picture part) may be with this modem: MAX_K source symbols
+        "object_limit" => params(&a.str(0)?).map(|p| Out::Str((ic::packet::MAX_K * p.symbol_size()).to_string())),
         "net_rate" => net_rate(&a.str(0)?).map(|v| Out::Str(format!("{v:.1}"))),
         "probe_pcm16" => Ok(Out::Bytes(probe_pcm16(&a.str(0)?, a.f64(1)?))),
         "probe_analyze" => probe_report(&crate::rxapp::pcm16(blobs.first().ok_or("no recording")?)).map(Out::Str),

@@ -2,6 +2,7 @@ package org.phonon.app
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
@@ -261,6 +262,34 @@ object Pictures {
      */
     fun encodePicture(bytes: ByteArray, mode: String, cols: Int, rows: Int, maxW: Int, maxH: Int,
                       quality: Int, grey: Boolean, modem: String, edit: PicEdit = PicEdit(), stamp: Stamp? = null): String {
+        // One part (object) carries at most MAX_K fountain symbols (packet.MAX_K = 8192): a 4K / 8K
+        // picture at a high quality is larger than that in one piece (the author: 8K did not
+        // build on some modems). Then the picture goes as tiles, the grid grown until every part
+        // fits (at most 15 x 15); the JSON says so in "auto_grid".
+        val limit = runCatching { Core.str("object_limit", modem).toLong() }.getOrDefault(Long.MAX_VALUE)
+        var (m, c, r) = Triple(mode, cols, rows)
+        repeat(6) {
+            val out = encodePictureOnce(bytes, m, c, r, maxW, maxH, quality, grey, modem, edit, stamp)
+            val o = Json.parseToJsonElement(out).jsonObject
+            val parts = (o["parts"] as? kotlinx.serialization.json.JsonArray)
+                ?.mapNotNull { (it as? kotlinx.serialization.json.JsonArray)?.getOrNull(1)?.jsonPrimitive?.content?.toLongOrNull() }
+            val biggest = parts?.maxOrNull() ?: return out        // SSTV / analog: no parts
+            if (biggest <= limit) {
+                return if (m == mode && c == cols && r == rows) out
+                       else JsonObject(o + ("auto_grid" to buildJsonArray { add(JsonPrimitive(c)); add(JsonPrimitive(r)) })).toString()
+            }
+            if (c >= 15 && r >= 15) return@repeat
+            // the area per part shrinks by the overshoot (+15 %: small tiles compress a little worse)
+            val f = kotlin.math.sqrt(biggest.toDouble() / limit * 1.15)
+            c = minOf(15, maxOf(c + 1, kotlin.math.ceil(c * f).toInt()))
+            r = minOf(15, maxOf(r + 1, kotlin.math.ceil(r * f).toInt()))
+            if (m == "whole" || m == "strips") m = "tiles"
+        }
+        throw IllegalArgumentException("too large even as 15×15 tiles: lower the size limit or the quality")
+    }
+
+    private fun encodePictureOnce(bytes: ByteArray, mode: String, cols: Int, rows: Int, maxW: Int, maxH: Int,
+                                  quality: Int, grey: Boolean, modem: String, edit: PicEdit, stamp: Stamp?): String {
         val (bw, bh) = PlatformImages.bounds(bytes) ?: throw IllegalArgumentException("cannot decode this image")
         val o = PlatformImages.orientation(bytes)
         val (uw, uh) = if (o in 5..8) bh to bw else bw to bh

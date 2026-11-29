@@ -71,4 +71,7 @@ val buildRustDll by tasks.registering(Exec::class) {
 tasks.named<Test>("desktopTest") {
     dependsOn(buildRustDll)
     systemProperty("phonon.native.dir", cargoTarget.resolve("release").path)
+    // the big-picture build test (BigBuildTest): -Pbig; 8K pictures need the room
+    if (project.hasProperty("big")) systemProperty("phonon.big", "1")
+    maxHeapSize = "4g"
 }

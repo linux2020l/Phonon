@@ -166,7 +166,10 @@ object TxModel {
                         val orig = o["orig"]!!.jsonArray
                         val sent = o["sent"]!!.jsonArray
                         val text = "${orig[0]}×${orig[1]} → ${sent[0]}×${sent[1]} · " +
-                            (o["size_text"]?.jsonPrimitive?.content ?: "${o["bytes"]!!.jsonPrimitive.int} bytes")
+                            (o["size_text"]?.jsonPrimitive?.content ?: "${o["bytes"]!!.jsonPrimitive.int} bytes") +
+                            ((o["auto_grid"] as? kotlinx.serialization.json.JsonArray)?.let { g ->
+                                "\n" + trf("Sent as %d×%d tiles: in one piece it is too large for this modem.",
+                                    g[0].jsonPrimitive.int, g[1].jsonPrimitive.int) } ?: "")
                         post { if (key() == snapshot) { preview = pic; info = text; encodeVersion++ } }
                     }
                     else -> {

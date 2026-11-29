@@ -6,6 +6,7 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import org.phonon.app.Core
+import java.io.File
 import org.phonon.ui.PhononMain
 import org.phonon.ui.UiHooks
 
@@ -13,20 +14,30 @@ import org.phonon.ui.UiHooks
 fun main() {
     // The core loads here, before the window: a missing DLL shows up in the title, not as a crash.
     val about = runCatching { Core.str("about") }.getOrElse { "Phonon (core not loaded: ${it.message})" }
-    // the PC's file picker (Open recording, Pick picture, Pick file)
+    // the PC's file dialogs: Windows' own Explorer dialogs through the core (dialogs.rs,
+    // rfd); Java's as the fallback (another system, or the core without them)
+    fun native(name: String, vararg args: Any?): String? =
+        runCatching { Core.str(name, *args) }.getOrNull()          // null: not available here
     UiHooks.openFile = { mime, cb ->
-        val d = java.awt.FileDialog(null as java.awt.Frame?, if (mime.startsWith("image")) "Pick a picture"
-            else if (mime.startsWith("audio")) "Open a recording" else "Pick a file", java.awt.FileDialog.LOAD)
-        d.isVisible = true
-        val f = d.file?.let { java.io.File(d.directory, it) }
+        val kind = if (mime.startsWith("image")) "image" else if (mime.startsWith("audio")) "audio" else "any"
+        val title = when (kind) { "image" -> "Pick a picture"; "audio" -> "Open a recording"; else -> "Pick a file" }
+        val path = native("dialog_open", title, kind) ?: run {
+            val d = java.awt.FileDialog(null as java.awt.Frame?, title, java.awt.FileDialog.LOAD)
+            d.isVisible = true
+            d.file?.let { java.io.File(d.directory, it).path } ?: ""
+        }
+        val f = path.takeIf { it.isNotEmpty() }?.let(::File)
         cb(f?.let { runCatching { it.readBytes() }.getOrNull() }, f?.name)
     }
     UiHooks.saveFile = { name, _, bytes, done ->
-        val d = java.awt.FileDialog(null as java.awt.Frame?, "Save", java.awt.FileDialog.SAVE)
-        d.file = name
-        d.isVisible = true
-        done(d.file?.let { f -> runCatching { java.io.File(d.directory, f).writeBytes(bytes); "Saved: ${d.directory}$f" }
-            .getOrElse { "Not saved: ${it.message}" } } ?: "Not saved")
+        val path = native("dialog_save", "Save", name) ?: run {
+            val d = java.awt.FileDialog(null as java.awt.Frame?, "Save", java.awt.FileDialog.SAVE)
+            d.file = name
+            d.isVisible = true
+            d.file?.let { java.io.File(d.directory, it).path } ?: ""
+        }
+        done(if (path.isEmpty()) "Not saved"
+             else runCatching { File(path).writeBytes(bytes); "Saved: $path" }.getOrElse { "Not saved: ${it.message}" })
     }
     // voice messages: played by the system's player (Java has no Opus); recording them on the
     // PC needs an Opus encoder (later), so voiceStart stays "cannot"
@@ -45,11 +56,14 @@ fun main() {
         }
     }
     UiHooks.pickFolder = { current, cb ->
-        val ch = javax.swing.JFileChooser(current).apply {
-            fileSelectionMode = javax.swing.JFileChooser.DIRECTORIES_ONLY
-            dialogTitle = "Choose a folder"
+        val path = native("dialog_folder", "Choose a folder", current) ?: run {
+            val ch = javax.swing.JFileChooser(current).apply {
+                fileSelectionMode = javax.swing.JFileChooser.DIRECTORIES_ONLY
+                dialogTitle = "Choose a folder"
+            }
+            if (ch.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) ch.selectedFile.path else ""
         }
-        cb(if (ch.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) ch.selectedFile.path else null)
+        cb(path.takeIf { it.isNotEmpty() })
     }
     UiHooks.testCard = { UiHooks::class.java.getResourceAsStream("/test_card.png")?.use { it.readBytes() } }
     application {

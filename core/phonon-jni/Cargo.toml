@@ -15,3 +15,9 @@ phonon-core = { path = "../phonon-core" }
 jni = "0.21"
 serde_json = "1"
 base64 = "0.22"
+
+# Windows only: the system's own file dialogs (the Explorer "Open" / "Save as" / folder
+# picker, IFileDialog) for the PC app; Java's dialogs look old or foreign (the author).
+# rfd: MIT. Not built for Android.
+[target.'cfg(windows)'.dependencies]
+rfd = { version = "0.15", default-features = false }
