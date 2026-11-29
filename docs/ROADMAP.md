@@ -9,11 +9,14 @@ Everything below stays planned; this only says what the first release waits for.
 
 | 1.0 (must) | 1.x (after the release) |
 |---|---|
-| new Compose screens (21, mockup v9), EN + UK | spectrum plot, waterfall speed, colour schemes |
-| classic SSTV, main modes (25) | packet map with the FEC-margin gradient |
-| channel test, basic verdict (24) | callsign outline / shadow / fonts, Try harder for SSTV |
-| airtime estimate, crop, simple callsign | performance presets from a benchmark |
-| system requirements, About, dated names, auto-save | neural codec, bigger DeepJSCC (19, 23) |
+| new Compose screens (21, mockup v9), EN + UK | callsign outline / shadow / fonts |
+| classic SSTV, main modes (25), Try harder for SSTV | neural codec, bigger DeepJSCC (19, 23) |
+| channel test, basic verdict (24) | |
+| airtime estimate, crop, simple callsign | |
+| system requirements, About, dated names, auto-save | |
+| packet map with the FEC-margin gradient (the author: in 1.0) | |
+| performance presets from a benchmark (the author: in 1.0) | |
+| spectrum plot, waterfall speed, colour schemes (the author: in 1.0) | |
 
 ## Done on 2026-11-25 / 26
 
