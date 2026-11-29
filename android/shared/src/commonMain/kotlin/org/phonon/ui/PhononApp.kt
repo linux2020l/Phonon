@@ -153,7 +153,11 @@ private fun NavIcon(s: Screen) {
             Screen.Transmit -> { line(12f, 15f, 12f, 3f); line(7f, 8f, 12f, 3f, 17f, 8f); wave() }
             Screen.Receive -> { line(12f, 3f, 12f, 15f); line(7f, 10f, 12f, 15f, 17f, 10f); wave() }
             Screen.Channel -> { line(4f, 20f, 4f, 15f); line(8f, 20f, 8f, 9f); line(12f, 20f, 12f, 12f); line(16f, 20f, 16f, 6f); line(20f, 20f, 20f, 11f) }
-            Screen.Keys -> { drawCircle(c, 4 * u, Offset(8 * u, 15 * u), style = st); line(11f, 12f, 20f, 3f); line(16f, 7f, 19f, 10f); line(14f, 9f, 16f, 11f) }
+            Screen.Keys -> {                       // a key on the diagonal, its box centred on (12, 12):
+                // the ring's edge meets the shaft on the same axis, the teeth square to it
+                drawCircle(c, 4.2f * u, Offset(8.5f * u, 15.5f * u), style = st)
+                line(11.5f, 12.5f, 20f, 4f); line(17f, 7f, 19.3f, 9.3f); line(14.5f, 9.5f, 16.3f, 11.3f)
+            }
             Screen.Settings -> {                   // a gear: a ring and 8 teeth
                 drawCircle(c, 3.2f * u, Offset(12 * u, 12 * u), style = st)
                 drawCircle(c, 6.8f * u, Offset(12 * u, 12 * u), style = st)

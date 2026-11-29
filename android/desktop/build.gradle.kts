@@ -27,7 +27,7 @@ dependencies {
 // The core next to the app: resources/<os>-<arch>/phonon_jni.dll (Compose Desktop packs the
 // folder and names it in compose.application.resources.dir, where NativeLib finds it).
 val nativeDir = layout.buildDirectory.dir("native")
-val copyRustDll by tasks.registering(Copy::class) {
+val copyRustDll by tasks.registering(Sync::class) {   // Sync: an old DLL name does not linger
     dependsOn(":shared:buildRustDll")
     from(project(":shared").tasks.named("buildRustDll").map { it.outputs.files })
     into(nativeDir.map { it.dir("windows-x64") })
