@@ -227,6 +227,8 @@ pub fn call(name: &str, a: &Args, blobs: &[Vec<u8>]) -> Res {
         "key_info" => Ok(key_info().into()),
         "make_key" => make_key(&a.str(0)?).map(Out::Str),
         "trust_key" => trust_key(&a.str(0)?).map(Out::Str),
+        "trusted_keys" => Ok(trusted_keys().into()),
+        "untrust_key" => untrust_key(&a.str(0)?).map(Out::Str),
         "picture_plan" => picture_plan(a).map(Out::Str),
         "set_picture" => set_picture(a, blobs).map(Out::Str),
         "set_analog" => set_analog(a, blobs).map(Out::Str),
@@ -313,9 +315,40 @@ fn keyring() -> ic::signing::KeyRing {
         .and_then(|t| ic::signing::KeyRing::parse(&t).ok()).unwrap_or_default()
 }
 
+/// The trusted keys (the Keys screen): [{"callsign", "fingerprint", "line"}], by callsign.
+fn trusted_keys() -> String {
+    let list: Vec<_> = keyring().keys.iter().flat_map(|(call, keys)| keys.iter().map(move |k| json!({
+        "callsign": call, "fingerprint": ic::signing::fingerprint(k),
+        "line": format!("{call} {}", ic::signing::key_text(k))}))).collect();
+    serde_json::Value::Array(list).to_string()
+}
+
+/// Remove one trusted key ("CALLSIGN KEY", as trusted_keys gives it): the file's other lines
+/// (comments too) stay as they are. Returns the callsign.
+fn untrust_key(line: &str) -> Result<String, String> {
+    let mut one = ic::signing::KeyRing::default();
+    let (call, text) = one.add(line)?;
+    let path = home()?.join("trusted_keys.txt");
+    let old = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let kept: Vec<&str> = old.lines().filter(|l| {
+        let body = l.split('#').next().unwrap().trim();
+        // the same key in any spelling of the line (case of the callsign, spaces)
+        ic::signing::KeyRing::default().add(body).map_or(true, |(_, t)| t != text)
+    }).collect();
+    let mut out = kept.join("\n");
+    if !out.is_empty() { out.push('\n'); }
+    std::fs::write(&path, out).map_err(|e| e.to_string())?;
+    Ok(call)
+}
+
 fn trust_key(line: &str) -> Result<String, String> {
     use std::io::Write;
-    let (call, text) = keyring().add(line)?;
+    let mut ring = keyring();
+    let before = ring.keys.values().map(|v| v.len()).sum::<usize>();
+    let (call, text) = ring.add(line)?;
+    if ring.keys.values().map(|v| v.len()).sum::<usize>() == before {
+        return Ok(call);                 // already trusted: not written twice
+    }
     let h = home()?;
     std::fs::create_dir_all(&h).map_err(|e| e.to_string())?;
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(h.join("trusted_keys.txt"))

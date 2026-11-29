@@ -2,6 +2,8 @@ package org.phonon.app
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -27,5 +29,22 @@ class CoreTest {
         assertTrue(plan.contains("airtime"), plan)
         val pcm = Core.bytes("signal_pcm16", "both", 0.8, false)
         assertTrue(pcm.size > 48_000, "signal of ${pcm.size} bytes")
+    }
+
+    @Test
+    fun trustListAndRemoveKeys() {
+        // a temporary key folder (never the user's ~/.phonon)
+        val home = kotlin.io.path.createTempDirectory("phonon-keys").toFile()
+        Core.str("set_home", home.path)
+        val a = "N0AAA " + java.util.Base64.getEncoder().encodeToString(ByteArray(32) { 1 })
+        val b = "N0BBB " + java.util.Base64.getEncoder().encodeToString(ByteArray(32) { 2 })
+        Core.str("trust_key", a); Core.str("trust_key", b); Core.str("trust_key", a)   // the third: no duplicate
+        fun calls() = Json.parseToJsonElement(Core.str("trusted_keys")).jsonArray.map {
+            it.jsonObject["callsign"]!!.jsonPrimitive.content }
+        kotlin.test.assertEquals(listOf("N0AAA", "N0BBB"), calls())
+        kotlin.test.assertEquals(2, java.io.File(home, "trusted_keys.txt").readLines().count { it.isNotBlank() })
+        Core.str("untrust_key", a)
+        kotlin.test.assertEquals(listOf("N0BBB"), calls())
+        home.deleteRecursively()
     }
 }

@@ -278,6 +278,11 @@ before the protocol settles (the Python GUI is handier while it changes).
       Settings option, OFF by default; a hint offers it the first few times a picture is
       sent with a callsign set ("Add N0CALL to the picture?"), then stays quiet. Separate
       from the digital signature (that one proves the sender; this one is what people see).
+    - **Colour themes** (the author, 2026-11-29): accent styles besides today's phosphor
+      green, e.g. blue, violet, amber, red, each in dark and light; Settings -> Look. Only
+      the accent and its tints change (Material primary / secondary containers, the mark's
+      pulse); the status colours (ok / warn / bad) and the scope surfaces stay, so a lamp or
+      a packet cell means the same in every theme. Windows' title bar follows (window_caption).
     - **Waterfall (FFT) colours to choose** in Settings (the author): phosphor green (today's,
       default), viridis / inferno (even steps, colour-blind safe), grey, the classic SDR
       blue-yellow-red; the scope background stays dark in every theme.

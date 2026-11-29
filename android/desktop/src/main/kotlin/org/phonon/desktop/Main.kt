@@ -48,6 +48,15 @@ fun main() {
     application {
         Window(onCloseRequest = ::exitApplication, title = about, icon = painterResource("phonon.png"),
             state = rememberWindowState(width = 1280.dp, height = 840.dp)) {
+            // every size of the icon (docs/design/icon/make_icons.py): Windows takes the nearest,
+            // so the title bar shows the small style (4 dots + pulse) sharp, not the full icon
+            // shrunk to a blur (the author)
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                val set = listOf(16, 20, 24, 32, 40, 48, 64, 128, 256).mapNotNull { s ->
+                    UiHooks::class.java.getResourceAsStream("/icons/phonon_$s.png")?.use { javax.imageio.ImageIO.read(it) }
+                }
+                if (set.isNotEmpty()) window.iconImages = set
+            }
             PhononMain(about)
         }
     }

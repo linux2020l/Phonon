@@ -33,6 +33,8 @@ import org.phonon.app.AudioDevices
  */
 @Composable
 fun PhononMain(about: String) {
+    // the core's key folder, before any screen asks for the key (signing, Keys)
+    remember { runCatching { org.phonon.app.Core.str("set_home", org.phonon.app.keysDir().path) } }
     LaunchedEffect(Unit) { SettingsStore.load(); RxModel.loadSaved() }
     val s = SettingsStore.current
     val theme = when (s.theme) { "Dark" -> ThemeMode.Dark; "Light" -> ThemeMode.Light; else -> ThemeMode.System }
@@ -41,6 +43,7 @@ fun PhononMain(about: String) {
             Screen.Settings -> SettingsScreen(wide, about)
             Screen.Receive -> ReceiveScreen(wide)
             Screen.Transmit -> TransmitScreen(wide)
+            Screen.Keys -> KeysScreen(wide)
             else -> Placeholder(screen, wide)
         }
     }

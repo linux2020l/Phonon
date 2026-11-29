@@ -328,6 +328,11 @@ def write_pc(full, small):
     res = ROOT / "android" / "desktop" / "src" / "main" / "resources"     # the Compose PC app's window icon
     res.mkdir(parents=True, exist_ok=True)
     frames[-1].save(res / "phonon.png")
+    # the window's icon set (title bar 16-24 px, taskbar 24-48 px by the display scale):
+    # Windows picks the nearest size, so the title bar gets the small style, sharp
+    (res / "icons").mkdir(exist_ok=True)
+    for s in (16, 20, 24, 32, 40, 48, 64, 128, 256):
+        (small if s <= 40 else full).resize((s, s), Image.LANCZOS).save(res / "icons" / f"phonon_{s}.png")
 
 
 if __name__ == "__main__":
