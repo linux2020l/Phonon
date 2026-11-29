@@ -276,7 +276,9 @@ before the protocol settles (the Python GUI is handier while it changes).
     - **Waterfall settings** (the author, 2026-11-29): scroll speed (slow / normal / fast,
       i.e. FFT lines per second) next to the colour schemes; a switch to turn the waterfall
       OFF for weak devices, marked "not recommended" (it is how one sees a signal arrive,
-      its band and interference); off = the lamps and the SNR bar stay.
+      its band and interference); off = the lamps and the SNR bar stay. Optional
+      **spectrum plot above the waterfall** as in SDR programs (WebSDR, SDR#): the current
+      spectrum as a line (with a slow peak-hold and the modem's band marked), default OFF.
     - **Performance presets for the post-processing** (the author): Weak / Normal /
       Powerful, separately for phones and for laptops / PCs: how much the receiver does
       live and after Stop (Try harder passes, second pass, echo canceller, Chase combining,
