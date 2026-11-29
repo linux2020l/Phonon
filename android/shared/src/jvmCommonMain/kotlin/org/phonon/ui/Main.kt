@@ -14,6 +14,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.material3.Switch
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.unit.dp
 import org.phonon.app.AudioDevices
 
@@ -96,9 +105,49 @@ fun SettingsScreen(wide: Boolean, about: String) {
                 set { it.copy(language = v) } }
             Hint("The Ukrainian texts arrive with the finished screens; more languages later (one file each).")
         }
+        ModesSection()
         Section("About") {
             Text(about)
             Hint("Pictures, files, text and voice as sound, without internet. Free software: GPL-3.0-or-later. Author: Reyni.")
         }
     })
+}
+
+
+/**
+ * Settings -> Modes (ROADMAP 25.4): a switch per family and a checkbox per mode. Hidden modes
+ * only leave the transmit list; the receiver still decodes everything.
+ */
+@Composable
+private fun ModesSection() {
+    val s = SettingsStore.current
+    var open by remember { mutableStateOf<String?>(null) }
+    val families = listOf("digital" to "Phonon digital", "analog" to "Phonon analog", "sstv" to "Classic SSTV")
+    Section("Modes in the transmit list") {
+        families.forEach { (fam, title) ->
+            val ids = TxModel.modems.filter { it.family == fam }
+            val shown = ids.count { it.id !in s.hidden }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).clickable { open = if (open == fam) null else fam }) {
+                    Text(title, style = MaterialTheme.typography.bodyLarge)
+                    Hint("$shown of ${ids.size} shown · tap to choose")
+                }
+                Switch(checked = shown > 0, onCheckedChange = { on ->
+                    SettingsStore.update { st -> st.copy(hidden = if (on) st.hidden - ids.map { it.id }.toSet()
+                        else st.hidden + ids.map { it.id }) }
+                })
+            }
+            if (open == fam) Column {
+                ids.forEach { m ->
+                    Row(Modifier.fillMaxWidth().clickable {
+                        SettingsStore.update { st -> st.copy(hidden = if (m.id in st.hidden) st.hidden - m.id else st.hidden + m.id) }
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = m.id !in s.hidden, onCheckedChange = null)
+                        Text(m.label.substringBefore("  ("), fontSize = 14.sp)
+                    }
+                }
+            }
+        }
+        Hint("Hidden modes leave the transmit list only: everything is still received.")
+    }
 }
