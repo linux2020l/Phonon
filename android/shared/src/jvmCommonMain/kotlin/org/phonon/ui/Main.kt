@@ -149,5 +149,8 @@ private fun ModesSection() {
             }
         }
         Hint("Hidden modes leave the transmit list only: everything is still received.")
+        LabeledSlider("List height", s.modemRows.toFloat(), 3f..10f, 6, { "${(it + 0.5f).toInt()} modems" }) { v ->
+            SettingsStore.update { it.copy(modemRows = (v + 0.5f).toInt()) }
+        }
     }
 }

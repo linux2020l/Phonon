@@ -153,14 +153,28 @@ private fun TxModems() {
         Segmented(null, fams, t.family) { t.family = it }
         if (list.isEmpty()) Hint(if (t.family == "fav") "Star a modem (☆) to keep it here." else "All modes of this family are hidden (Settings).")
         // the list scrolls on its own (the author): a FINGER dragging past its end moves on to
-        // the page, but the inertia of a fling stops at its end (onPostScroll passes on only
-        // the user's own drag; the fling's leftover scroll and velocity are kept here)
+        // the page, but the inertia of a fling that started inside the list stops at its end.
+        // `page` remembers whether the finger's last move went to the page: then the fling
+        // after it belongs to the page too and keeps its inertia; otherwise the fling's
+        // leftover scroll and velocity are kept here.
         val edge = remember { object : NestedScrollConnection {
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) =
-                if (source == NestedScrollSource.UserInput) Offset.Zero else available
-            override suspend fun onPostFling(consumed: Velocity, available: Velocity) = available
+            var page = false
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput) {
+                    if (available.y != 0f) page = true else if (consumed.y != 0f) page = false
+                    return Offset.Zero
+                }
+                return if (page) Offset.Zero else available
+            }
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                val toPage = page
+                page = false
+                return if (toPage) Velocity.Zero else available
+            }
         } }
-        Column(Modifier.heightIn(max = 420.dp).nestedScroll(edge).verticalScroll(rememberScrollState())) {
+        // as tall as the number of modems Settings asks for (a row is 52 dp: the radio
+        // button's 48 dp touch target + 2 x 2 dp padding)
+        Column(Modifier.heightIn(max = (52 * s.modemRows).dp).nestedScroll(edge).verticalScroll(rememberScrollState())) {
             list.forEach { m ->
                 val sel = m.id == t.modem
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
