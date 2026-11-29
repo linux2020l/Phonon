@@ -273,6 +273,27 @@ before the protocol settles (the Python GUI is handier while it changes).
     - **Language** in Settings: English and Ukrainian from the first release, more later.
       All UI texts in Compose Multiplatform string resources from the start (no hard-coded
       texts in the new screens), so a language is one translated file.
+    - **Waterfall settings** (the author, 2026-11-29): scroll speed (slow / normal / fast,
+      i.e. FFT lines per second) next to the colour schemes; a switch to turn the waterfall
+      OFF for weak devices, marked "not recommended" (it is how one sees a signal arrive,
+      its band and interference); off = the lamps and the SNR bar stay.
+    - **Performance presets for the post-processing** (the author): Weak / Normal /
+      Powerful, separately for phones and for laptops / PCs: how much the receiver does
+      live and after Stop (Try harder passes, second pass, echo canceller, Chase combining,
+      waterfall rate, SSTV's deep pass). Default from a short measured benchmark on first
+      start (the speed of one test block, as the streamed transmitter already measures),
+      changeable in Settings; "Auto" re-measures. The presets are named by what they do
+      ("live only" / "live + one deep pass" / "everything"), with the time they cost.
+    - **System requirements** (README + the app's About / Help), measured, not guessed:
+      CPU / RAM per preset and per modem class (which phone class keeps up live with
+      which modem: from the speed benchmark on our devices); the AUDIO side is a
+      requirement too: a sound card without resampling artefacts (48 kHz native), a
+      microphone without forced noise suppression (Unprocessed / Voice recognition source,
+      or a USB / line-in input), speakers that reproduce the modem's band (air modes need
+      ~16-20 kHz; a laptop speaker that stops at 15 kHz needs a custom band or a slower
+      modem: E10 run5), one speaker for 16QAM and denser; for radio: a cable interface
+      (USB-C DAC/ADC or sound card + PTT/VOX). The channel test (24) checks the audio side
+      on the user's own devices and says which requirement fails.
 
 22. **Live receiver closer to the offline pass** (the author, 2026-11-28 night; which variant:
     to be discussed after the measurement). The offline pass ("Open recording", decode.py)
