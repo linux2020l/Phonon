@@ -1918,6 +1918,17 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     extrapolates worse). The conclusions above stand: the gap to digital x4 above its cliff
     shrinks from 6 to 5 dB. Next model: train down to 0 dB (`--snr 0 45`) so that low SNR
     degrades instead of breaking; a 1.x item (ROADMAP: neural codec), not 1.0.
+    **Observation (the author, 2026-11-29; not acted on yet):** in both models' test card
+    the GREEN bar at the top is less saturated / less clean than the other colours.
+    Candidate causes, to check before the next training: the green-magenta axis is the one
+    learned last (see above), so the models may be short of it; DIV2K (natural photos) has
+    few pure saturated greens; the MSE loss in RGB weights all channels equally while the
+    eye is most sensitive to green. Checks: per-channel error on the card's colour bars;
+    the share of saturated green pixels in DIV2K; a loss in a luma/chroma space or with
+    synthetic colour patches added to the training crops. The author's precision: it is
+    the green bar's EDGES that blur most, maybe because the card's background is greenish
+    too (low contrast to its neighbour, so little error for MSE to correct). Check: the
+    edge width per bar, and the bars on a neutral background.
   - E28 the header in a room's echo at 50 cm (2026-11-27). Live (abtest `fast`, phone
     50 cm from the laptop's left speaker, parallel to it): 2 of 23 transmissions; every
     failure is the header, the data band's S/N is 27-44 dB. Impulse response from the
@@ -1971,6 +1982,55 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
        (rx_status.py and the core's rx_status.rs, same table), BPSK / QPSK stay on AWGN.
        A proper curve needs a ladder recording: each modem at stepped levels (abtest),
        when no GPU training runs (fan noise). That also gives the probe its thresholds.
+  - E30 classic SSTV receiver (2026-11-29, ROADMAP 25, `phonon/sstv.py`,
+    `tests/test_sstv.py`). 39 modes (Martin, Scottie incl. DX, Wraase SC2, Pasokon, Robot
+    36 / 72, B/W 8 / 12 / 24, PD 50-290, MMSSTV MP / MR / ML with the 16-bit VIS); every
+    mode's time = QSSTV's image time (20 ms or 100 ppm), the VIS codes and sizes = pySSTV
+    (its Martin M2 is 160 wide, MMSSTV / QSSTV / slowrx 320: ours). The receiver works on
+    the whole recording as a complex baseband (1900 Hz, 12 kHz, +-1700 Hz):
+    1. **VIS**: two 300 ms leaders found by frequency + coherence every 2 ms, then matched
+       tone energy (break, start bit, leaders); bits by 1100 vs 1300 Hz tone energy over
+       26 ms. Found down to 5 dB (3 kHz). A recording that starts with the VIS: the
+       edge refinement can land 0.2 ms before 0 s; fixed (the candidate was dropped).
+    2. **Timing**: every sync pulse by matched 1200 Hz energy; the line period from their
+       spacing (+-3 %), Theil-Sen + least squares: 2000 ppm read as 2000 +- 1, a 60 Hz
+       tuning error taken out to ~1.5 Hz (AFC on the leader).
+    3. **SNR from the sync pulses**: the share of power one 1200 Hz tone explains, median
+       over the lines (with or without a VIS): 10-40 dB read to +0.2..+0.5 dB.
+    4. **Pixel estimator** (the main finding). A pixel's frequency = the angle of the
+       products z[n] z*[n-1] summed over a parabolic window centred on the pixel. Width 1
+       pixel = Kay's estimator: best when clean (its taper keeps the neighbours'
+       transitions out), but noisy. Luma PSNR (dB) on the test card, AWGN, by width:
+
+       | martin-m1 | clean | 30 | 25 | 20 | 15 | 10 | 5 |
+       |---|---|---|---|---|---|---|---|
+       | 1 (Kay) | 49.9 | 37.1 | 32.3 | 27.4 | 22.7 | 18.0 | 13.8 |
+       | 2 | 34.6 | 34.2 | 33.4 | 31.5 | 28.1 | 23.1 | 17.0 |
+       | 4 | 29.1 | 29.0 | 29.0 | 28.8 | 28.0 | 25.2 | 19.4 |
+       | **adaptive** | **50.1** | **37.9** | **34.5** | **31.9** | **28.9** | **25.3** | **20.2** |
+
+       Noise in a pixel falls as 1 / (SNR x window), the blur grows as window^2, so the best
+       width grows as SNR^(-1/3) (x2 per 10 dB, seen on Martin); short pixels gain more:
+       `_pixel_width` = 2 x 10^((20 - SNR) / 30) x (0.457 ms / pixel)^0.8, 1..6, per scan
+       segment (Robot's 0.14 ms colour pixels get wider windows than its luma), from the
+       measured SNR. Two more fixes in the same step: the window placed with fractional
+       precision (a PD 120 pixel is 2.3 samples at 12 kHz: rounding its start lost a
+       third), and centred 0.25 sample early (the decimator's delay; measured, +4 dB clean
+       on Robot 36). Adaptive vs Kay at 15 dB: pd-120 17.5 -> 24.5, robot-36 18.0 ->
+       25.5, martin-m1 22.7 -> 28.9 dB; never worse in any cell. A fixed-filter receiver
+       (MMSSTV) picks one point of this trade-off for every signal; this one reads the
+       signal's SNR and takes the best point. Fitted on one picture (the test card): a
+       picture with finer detail would want narrower windows; Try harder can offer
+       sharper / smoother on the saved audio. Next candidates: a 2-D window (the noise is
+       independent between lines too, so averaging across lines blurs less than a wider
+       window along one); interoperability with real MMSSTV / QSSTV audio and ISS
+       recordings.
+    5. **Without VIS**: the mode whose line period and pulse width explain the most sync
+       pulses; the width is now counted around the pulse (a walk from the leading edge,
+       where the sync-ness is ~0.5, stopped at once and rejected Robot 36).
+    `encode.py IMAGE OUT.wav --sstv MODE [--no-vis]` sends one; `decode.py` tries SSTV
+    when no Phonon transmission is found (`--sstv`: SSTV only). Receive time in Python
+    ~3 s for a 36 s picture.
   - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
     clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
     core_hz)` (carrier classes; experimental, no modem id), `experiments/

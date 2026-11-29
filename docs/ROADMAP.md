@@ -452,6 +452,11 @@ before the protocol settles (the Python GUI is handier while it changes).
     5. **Order**: after the codec field (ROADMAP 19, before the format freeze): Python
        reference (line formats, VIS, slant) tested against pySSTV and public ISS SSTV
        recordings, then the Rust port, then the new Compose screens WITH the families.
+    6. **Status 2026-11-29: Python reference DONE** (E30): 39 modes, VIS + extended VIS,
+       mode without VIS, AFC, slant, SNR from the sync pulses, an SNR-adaptive pixel window
+       (+6-7 dB luma PSNR at 15 dB over a single-pixel estimator); `encode.py --sstv`,
+       `decode.py` falls back to SSTV. Not yet: Robot 12 / 24 colour, B/W 36, FAX480, AVT,
+       MN / MC; real MMSSTV / ISS recordings; the Rust port; the live receiver (stream).
 
 ## Later: SDR (not audio)
 

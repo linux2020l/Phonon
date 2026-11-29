@@ -25,6 +25,10 @@ The best picture that can be built from what arrived is written:
 For a complete single-picture transmission and an OUT_IMAGE ending in .webp,
 the received WebP bytes are written as they are (bit-exact).
 
+A recording with no Phonon transmission is tried as classic SSTV (phonon/sstv.py:
+every picture with its VIS, or one found from its sync pulses); --sstv skips Phonon.
+Several SSTV pictures are written as OUT_1.png, OUT_2.png, ...
+
 Exit codes: 0 = complete picture, 1 = partial picture written (or nothing
 usable), 2 = nothing could be received.
 
@@ -47,6 +51,8 @@ def main() -> int:
                     help="do not mark weak bytes as RS erasures (for comparison)")
     ap.add_argument("--passphrase", default=None,
                     help="for an encrypted transmission (else asked for when one arrives)")
+    ap.add_argument("--sstv", action="store_true",
+                    help="classic SSTV only (else tried when no Phonon transmission is found)")
     args = ap.parse_args()
     from phonon import rust_core
     rust_core.enable()                 # the Rust core receives (PHONON_CORE=0: Python)
@@ -57,12 +63,15 @@ def main() -> int:
     if rate_in != 48000:
         print(f"Input:    {rate_in} Hz, resampled to 48000 Hz")
 
+    if args.sstv:
+        return decode_sstv(samples, args.out_image)
     rx_options = pipeline.ProtocolParams(use_erasures=not args.no_erasures)
     try:
         r = pipeline.receive(samples, rx_options)
     except pipeline.ReceiveError as e:
-        print(f"ERROR: {e}")
-        return 2
+        print(f"Phonon:   {e}; trying classic SSTV")
+        code = decode_sstv(samples, args.out_image)
+        return code if code != 2 else 2
 
     lay = r.layout
     mode = {0: "raw", 1: "tiles" if lay.n_tiles > 1 else "whole", 2: "hybrid",
@@ -113,6 +122,32 @@ def main() -> int:
     print(f"RESULT:   PARTIAL, written {args.out_image}: {what}"
           f"{pic.coverage:.0%} of the picture in full detail")
     return 1
+
+
+def decode_sstv(samples, out_image: Path) -> int:
+    """Classic SSTV: every picture in the recording (0 = all complete, 1 = some rows
+    missing, 2 = none)."""
+    from phonon import sstv
+    pics = sstv.receive(samples)
+    if not pics:
+        print("ERROR: no Phonon transmission and no SSTV picture found")
+        return 2
+    out_image.parent.mkdir(parents=True, exist_ok=True)
+    code = 0
+    for i, p in enumerate(pics, 1):
+        path = out_image if len(pics) == 1 else out_image.with_name(
+            f"{out_image.stem}_{i}{out_image.suffix}")
+        sstv.save_picture(p, path)
+        how = "VIS" if p.vis else "sync pulses (no VIS)"
+        print(f"SSTV:     {p.mode.name} at {p.start_s:.1f} s (mode from {how}), "
+              f"SNR {p.snr_db:.0f} dB, tuning {p.offset_hz:+.0f} Hz, clock {p.clock_ppm:+.0f} ppm")
+        for n in p.notes:
+            print(f"          {n}")
+        full = p.rows >= p.mode.height
+        print(f"RESULT:   {'OK' if full else 'PARTIAL'}, written {path}"
+              + ("" if full else f" ({p.rows} of {p.mode.height} rows)"))
+        code = max(code, 0 if full else 1)
+    return code
 
 
 def open_file(r, passphrase):

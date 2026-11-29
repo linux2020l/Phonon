@@ -7,6 +7,7 @@ Usage:
     python encode.py ANY_FILE OUT.wav --file [--modem ...]        # the file as it is
     python encode.py "message text" OUT.wav --text [--modem ...]  # a text message
     python encode.py SPEECH.wav OUT.wav --voice [--modem ...]     # a voice message (Opus 6 kbit/s)
+    python encode.py IMAGE OUT.wav --sstv pd-120 [--no-vis]       # classic SSTV (not Phonon)
 
 Modems: fsk4 (robust, 500 bit/s) or <profile>-<bpsk|qpsk|16qam> with profile
 narrow (FM/SSB radio), acoustic (speaker -> mic), wide (audio cable), room
@@ -21,6 +22,10 @@ Examples:
     python encode.py ../docs/DESIGN.md ../out/design.wav --file --modem air-16qam
     python encode.py "Test, test" ../out/msg.wav --text --modem narrow-qpsk
     python encode.py ../samples/test_card.png ../out/band.wav --modem narrow-qpsk --band 1000-2000
+
+--sstv MODE sends a classic analog SSTV picture instead (phonon/sstv.py: Martin, Scottie,
+Wraase SC2, Pasokon, Robot, B/W, PD, MMSSTV MP / MR / ML; MMSSTV, QSSTV, slowrx and
+Robot36 receive it); the picture is scaled and cropped to the mode's size.
 
 decode.py needs none of these settings: every segment header announces them.
 """
@@ -126,7 +131,14 @@ def main() -> int:
     ap.add_argument("--sign", action="store_true",
                     help="sign with your key (keys.py new CALLSIGN first): legal on amateur "
                          "bands, the receiver sees who sent it and that nothing was changed")
+    from phonon import sstv
+    ap.add_argument("--sstv", choices=list(sstv.MODES), default=None, metavar="MODE",
+                    help="classic SSTV instead of Phonon: " + ", ".join(sstv.MODES))
+    ap.add_argument("--no-vis", action="store_true",
+                    help="with --sstv: no VIS code in front (receivers must find the mode)")
     args = ap.parse_args()
+    if args.sstv:
+        return encode_sstv(args)
     if args.width or args.height:
         args.max_size = (args.width or args.height, args.height or args.width)
     else:
@@ -238,6 +250,19 @@ def send_file(args, params) -> int:
     print(f"FEC:      {params.label()}")
     print(f"Airtime:  {len(signal) / params.sample_rate:.1f} s")
     print(f"Written:  {args.out_wav}")
+    return 0
+
+
+def encode_sstv(args) -> int:
+    """Classic SSTV: the picture as one FM tone, no protocol (phonon/sstv.py)."""
+    from phonon import sstv
+    m = sstv.MODES[args.sstv]
+    signal = sstv.transmit(args.image, m, vis=not args.no_vis)
+    args.out_wav.parent.mkdir(parents=True, exist_ok=True)
+    audio_io.write_wav(args.out_wav, signal, sstv.SR, args.speaker)
+    print(f"SSTV:     {m.name} ({m.family}), {m.width}x{m.height}, "
+          f"{'no VIS' if args.no_vis else f'VIS {m.vis:#x}'}")
+    print(f"Written:  {args.out_wav} ({len(signal) / sstv.SR:.1f} s)")
     return 0
 
 

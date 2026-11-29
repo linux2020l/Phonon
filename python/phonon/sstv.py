@@ -25,10 +25,12 @@ The receiver (receive), why it can beat the classic decoders
 MMSSTV-era decoders measure the frequency sample by sample in real time and correct the
 slant from a few sync pulses. Here the whole recording is there, so:
 
-- the frequency of a pixel is the phase advance of the complex baseband summed over the
-  pixel's whole interval (angle of sum z[n] z*[n-1]): every sample counts, weighted by
-  its own power, so a fade or a noise burst counts less (an estimate close to the
-  optimum for one tone in noise, not an average of noisy instantaneous frequencies);
+- the frequency of a pixel is the phase advance of the complex baseband summed over a
+  window around the pixel (angle of sum z[n] z*[n-1], parabolic weights): every sample
+  counts, weighted by its own power, so a fade or a noise burst counts less. The
+  window's width follows the SNR measured on the sync pulses: one pixel (Kay's
+  estimator, sharpest) on a clean signal, up to 6 on a noisy one (DESIGN E30: +6-7 dB
+  at 15 dB); a fixed-filter decoder must pick one compromise for every signal;
 - AFC: the tuning error of an SSB receiver (tens of Hz on HF) is measured on the VIS
   leader (or the sync pulses) and taken out of every pixel;
 - slant: ALL sync pulses of the picture are found, the line period comes from their
@@ -340,6 +342,7 @@ class Picture:
     clock_ppm: float           # line period vs nominal
     syncs: int                 # sync pulses used for the timing
     rows: int                  # picture rows inside the recording
+    snr_db: float = float("nan")   # measured on the sync pulses, in 3 kHz
     notes: list = field(default_factory=list)
 
 
@@ -564,6 +567,22 @@ def _fit_lines(p: np.ndarray, t_first: float, T: float, n_lines: int):
     return float(a), float(b), int(inl.sum())
 
 
+def _sync_snr(bb: _Baseband, a: float, b: float, m: Mode, off: float) -> float:
+    """SNR (dB in 3 kHz) from the sync pulses at their fitted places: tone() is the
+    share rho = S / (S + N) of the power one 1200 Hz tone explains, in the baseband's
+    2 x _HALF_BAND. The median over the lines ignores a few faded or hit pulses. Works
+    without a VIS and reads the whole picture, not one moment."""
+    L = m.sync_ms / 1000
+    t = a + b * np.arange(m.lines)
+    t = t[t + L <= bb.seconds]
+    if len(t) == 0:
+        return float("nan")
+    # the pulse's middle 80 %: its rounded edges are not the tone
+    rho = float(np.median(bb.tone(F_SYNC + off, t + 0.1 * L, t + 0.9 * L)))
+    rho = min(max(rho, 1e-4), 1 - 1e-6)
+    return float(10 * np.log10(rho / (1 - rho) * 2 * _HALF_BAND / 3000))
+
+
 def _mode_products(bb: _Baseband, m: Mode) -> np.ndarray:
     """d[n] = z[n] z*[n-1] for the pixels, after a low-pass as narrow as the mode
     allows: the FM picture signal needs about +-(400 Hz deviation + half the pixel
@@ -580,17 +599,34 @@ def _mode_products(bb: _Baseband, m: Mode) -> np.ndarray:
     return d
 
 
-def _pixel_freq(d: np.ndarray, start_s: np.ndarray, pixel_s: float) -> np.ndarray:
-    """Frequency of every pixel (start times start_s, all pixel_s long) by Kay's weighted
-    phase-difference estimator: the products d over the pixel, weighted by a parabola
-    (the weights that make the phase-difference estimate as good as a least-squares fit
-    of the phase line; plain averaging of d only sees the pixel's two ends)."""
-    N = max(int(round(pixel_s * RX_SR)), 2)        # samples per pixel
-    k = np.arange(N - 1)
-    w = 1.5 * N / (N * N - 1) * (1 - ((k - (N / 2 - 1)) / (N / 2)) ** 2)
-    i0 = np.rint(start_s * RX_SR).astype(np.int64) + 1     # d[i] pairs samples i-1, i
-    idx = np.clip(i0[..., None] + k, 0, len(d) - 1)
-    s = (d[idx] * w).sum(axis=-1)
+def _pixel_width(snr_db: float, pixel_s: float) -> float:
+    """The pixel window's width in pixels for a measured SNR (E30). Noise in a pixel's
+    frequency falls as 1 / (SNR x window), the blur a wider window adds grows as its
+    square, so the best width grows as (1 / SNR)^(1/3): x2 per 10 dB less. Short pixels
+    (PD, Robot's colour) are noisier and gain more. Fitted on the test card (pd-120,
+    robot-36, martin-m1 at 5-30 dB): 1 = Kay's single-pixel window above ~30 dB."""
+    if not np.isfinite(snr_db):
+        return 1.0
+    w = 2.0 * 10 ** ((20.0 - snr_db) / 30) * (0.457e-3 / pixel_s) ** 0.8
+    return float(np.clip(w, 1.0, 6.0))
+
+
+def _pixel_freq(d: np.ndarray, start_s: np.ndarray, pixel_s: float,
+                width: float = 1.0) -> np.ndarray:
+    """Frequency of every pixel (start times start_s, all pixel_s long): the products d
+    summed over a window of `width` pixels centred on the pixel, weighted by a parabola.
+    width 1 is Kay's weighted phase-difference estimator (as good as a least-squares fit
+    of the phase line for one tone in white noise; its taper also keeps the neighbours'
+    transitions out); wider windows trade sharpness for noise (_pixel_width). The window
+    is placed with fractional precision: at 12 kHz a PD 120 pixel is only 2.3 samples,
+    and rounding its start to a sample threw a third of it away."""
+    # d[i] = z[i] z*[i-1]: centre -0.25 sample (measured: the decimator's delay)
+    ic = (start_s + pixel_s / 2) * RX_SR - 0.25
+    h = max(width * pixel_s * RX_SR / 2, 1.0)
+    K = int(np.ceil(h))
+    n = np.floor(ic)[..., None].astype(np.int64) + np.arange(-K, K + 2)
+    w = np.clip(1 - ((n - ic[..., None]) / h) ** 2, 0, None)
+    s = (d[np.clip(n, 0, len(d) - 1)] * w).sum(axis=-1)
     return F_LEADER + np.angle(s) * RX_SR / (2 * np.pi)
 
 
@@ -605,6 +641,7 @@ def _decode_picture(bb: _Baseband, m: Mode, t_img: float, off: float, vis: bool,
     p, _ = _pulses(t, u, m.sync_ms / 1000, 0.5 * T, bb, off)
     a, b, used = _fit_lines(p, first_sync, T, m.lines)
     r = b / T                                   # time scale (clock error)
+    snr_db = _sync_snr(bb, a, b, m, off)
     # pixel windows of every scan segment, per line
     seg_t = []
     acc = 0.0
@@ -622,7 +659,8 @@ def _decode_picture(bb: _Baseband, m: Mode, t_img: float, off: float, vis: bool,
             continue
         px = np.arange(w + 1) * (ms / w) / 1000 * r
         edges = line_start[:, None] + (t0 / 1000) * r + px[None, :]
-        f = _pixel_freq(d_mode, edges[:, :-1], ms / w / 1000 * r) - off
+        pix = ms / w / 1000 * r
+        f = _pixel_freq(d_mode, edges[:, :-1], pix, _pixel_width(snr_db, pix)) - off
         v = (f - F_BLACK) / (F_WHITE - F_BLACK) * 255.0
         planes[what] = np.clip(v, 0, 255)
     rows = m.height
@@ -653,7 +691,7 @@ def _decode_picture(bb: _Baseband, m: Mode, t_img: float, off: float, vis: bool,
     img = np.array(img, dtype=np.uint8)         # writable (PIL arrays are read-only)
     img[got_rows:] = 128
     return Picture(m, img, float(line_start[0] - head), vis, off, (r - 1) * 1e6, used,
-                   min(got_rows, rows))
+                   min(got_rows, rows), snr_db)
 
 
 def _modes_by_line() -> list[Mode]:
@@ -686,11 +724,10 @@ def _find_without_vis(bb: _Baseband) -> Picture | None:
         L = int(m.sync_ms / 1000 * RX_SR)
         widths = []
         for q in p[1:][fit][:40]:
+            # samples that look like sync around the pulse (not a walk from the edge:
+            # u is ~0.5 exactly at the leading edge, so a walk could stop at once)
             i = int((q - t_all[0]) * RX_SR)
-            j = i
-            while j < len(u_all) and u_all[j] > 0.5:
-                j += 1
-            widths.append(j - i)
+            widths.append(int((u_all[max(i - L // 2, 0):i + 2 * L] > 0.5).sum()))
         wmed = float(np.median(widths)) if widths else 0
         if not (0.7 * L <= wmed <= 1.35 * L):
             continue
@@ -726,8 +763,8 @@ def receive(samples: np.ndarray, sr: int = SR) -> list[Picture]:
             break
         progressed = False
         for t0, off in found:
-            if t0 < t:
-                continue
+            if t0 < t - 0.01:     # (the edge refinement may land a little before t:
+                continue          #  a recording that starts with the VIS gives t0 < 0)
             m, start, note = _read_vis(bb, t0, off)
             if m is None:
                 continue

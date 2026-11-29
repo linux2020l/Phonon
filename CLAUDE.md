@@ -98,6 +98,8 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py encode.py "CQ de CALL" ../out/s.wav --text --sign     # signed (legal on amateur bands); keys.py trust "CALL KEY" on the RX side
 & $py encode.py ../samples/test_card.png ../out/b.wav --modem narrow-qpsk --band 1000-2000  # custom band
 & $py encode.py ../samples/test_card.png ../out/u.wav --modem ultra-16qam   # near ultrasound 17.4-20.4 kHz (experimental; decode.py finds it alone)
+& $py encode.py ../samples/test_card.png ../out/s.wav --sstv pd-120   # classic SSTV (39 modes, phonon/sstv.py; DESIGN E30)
+& $py decode.py ../out/s.wav ../out/s_rx.png                 # no Phonon found -> tried as SSTV (--sstv: SSTV only)
 & $py decode.py ../out/f.wav ../out/received/               # a file / message: saved under its name
 & $py make_test_card.py                                      # regenerate samples/test_card.png
 & $py simulate.py ../out/test.wav ../out/test_fm.wav --channel fm --snr 8   # channel sim
