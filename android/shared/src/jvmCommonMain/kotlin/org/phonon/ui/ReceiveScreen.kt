@@ -63,18 +63,22 @@ import kotlinx.serialization.json.jsonPrimitive
 fun ReceiveScreen(wide: Boolean) {
     val m = RxModel
     val s = SettingsStore.current
-    // a wide window (the author): on the left the controls, the lamp strip, the meters and the
-    // waterfall under them, then results and logs; the picture takes the rest, as tall as the
-    // window allows (the receive packet map goes under it when it exists)
+    // a wide window (the author): the picture as tall as the window allows (the receive packet
+    // map goes under it when it exists); beside it a column with the controls, the lamp strip,
+    // the meters, the waterfall, then results and logs. The picture on the left by default, as
+    // in ham radio programs (the author); Settings can put it on the right.
     if (wide) Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Column(Modifier.width(440.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        @Composable
+        fun side() = Column(Modifier.width(440.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             RxButtons(); RxStatus(m.status, m.levelDb, s, waterfall = false)
             if (s.waterfall) Waterfall(RxModel.waterfall, s, height = 200.dp)
             RxFileCard(); RxResultCard(); RxSaved(); RxLog()
         }
+        if (s.pictureRight) side()
         Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             RxPicture(Modifier.fillMaxWidth().weight(1f))
         }
+        if (!s.pictureRight) side()
     }
     else Panes(false, {
         RxButtons(); RxStatus(m.status, m.levelDb, s); RxPicture(); RxFileCard(); RxResultCard(); RxSaved(); RxLog()

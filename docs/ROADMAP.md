@@ -298,6 +298,12 @@ before the protocol settles (the Python GUI is handier while it changes).
       lamps in a column beside it (the author); off: the lamps in a row. Next version (the
       author): with the waterfall off, a COMPACT packet map takes its place beside the
       lamps; with it on, the packet map stays below.
+      The lamps became ONE strip (2026-11-29, the author): across on the PC, upright beside
+      the waterfall on the phone (input at the bottom). PC receive layout (the author): the
+      picture on the left as in ham radio programs (Settings: right), the controls, lamps,
+      meters and waterfall in a column beside it; the RECEIVE packet map goes under the
+      picture across its width (~120 dp: a row per object, a cell per packet: grey missing,
+      green received, amber repaired by FEC), on the phone under the picture.
     - **Modem list order** (the author, 2026-11-29, later): fastest first for real (today
       the core table's order: air-4096qam stands third although it is the fastest); sort
       by the airtime computed for the current content.

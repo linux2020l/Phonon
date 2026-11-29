@@ -35,6 +35,7 @@ data class Settings(
     val level: Float = 1.0f,
     val favourites: Set<String> = emptySet(),  // starred modems (the ★ tab)
     val hidden: Set<String> = emptySet(),      // modems hidden from the transmit list
+    val pictureRight: Boolean = false,         // PC receive: the picture on the right (default left, as in ham programs)
     val modemRows: Int = 6,                    // how many modems the transmit list shows at once (3-10)
     // pictures (ROADMAP 21)
     val cropStep: Boolean = true,              // the crop editor opens after a picture is picked

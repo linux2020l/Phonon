@@ -103,6 +103,8 @@ fun SettingsScreen(wide: Boolean, about: String) {
                 set { it.copy(theme = v) } }
             Segmented("Language", listOf("en" to "English", "uk" to "Українська"), s.language) { v ->
                 set { it.copy(language = v) } }
+            if (wide) Segmented("Received picture (wide window)", listOf("left" to "Left", "right" to "Right"),
+                if (s.pictureRight) "right" else "left") { v -> set { it.copy(pictureRight = v == "right") } }
             Hint("The Ukrainian texts arrive with the finished screens; more languages later (one file each).")
         }
         PicturesSection()
