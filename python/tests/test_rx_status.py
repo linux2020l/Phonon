@@ -55,6 +55,22 @@ def test_lamps_follow_a_transmission():
     assert (s.data, s.picture, s.snr_db) == ("off", "off", None)
 
 
+
+def test_another_picture_resets_the_lamps():
+    """A new picture starting before the last one ended (no done: cut off) starts the row
+    again (the author, 2026-11-29: the lamps stayed at the old picture's state); the same
+    picture's next header keeps them."""
+    class H:
+        def __init__(self, image_id):
+            self.image_id, self.postamble, self.layout = image_id, False, None
+    s = rx_status.RxStatus()
+    s.event("preamble", sync=None, header=H(7))
+    s.event("block", block=0, ok=24, n=24, snr_db=13.0, modem="air-16qam", fec="ldpc23")
+    s.event("preamble", sync=None, header=H(7))                        # the same picture
+    assert (s.data, s.picture) == ("ok", "warn")
+    s.event("preamble", sync=None, header=H(8))                        # another one
+    assert (s.data, s.picture, s.snr_db) == ("off", "off", None) and s.header == "ok"
+
 def test_stream_shows_status():
     """A streamed air-16qam transmission (with its Doppler pilot): block events carry
     an SNR above what 16QAM needs, the pilot is followed, every lamp ends green."""

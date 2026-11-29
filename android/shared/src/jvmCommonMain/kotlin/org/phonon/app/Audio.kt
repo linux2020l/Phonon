@@ -8,6 +8,11 @@ import kotlin.math.max
 
 const val SAMPLE_RATE = 48000
 
+/** The recorder's block length (ms): the waterfall's refresh = 1000 / this (Settings ->
+ *  Waterfall -> Refresh; the author: a fast waterfall feels much better). Read at start(). */
+@Volatile var recorderBlockMs: Int = 100
+fun recorderBlockBytes(): Int = SAMPLE_RATE * recorderBlockMs.coerceIn(10, 200) / 1000 * 2
+
 /** An audio device the user can pick; [ref] is the platform's handle (null = the system's choice). */
 class AudioDevice(val ref: Any?, val label: String) {
     override fun toString() = label

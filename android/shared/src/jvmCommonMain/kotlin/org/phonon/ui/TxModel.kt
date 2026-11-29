@@ -32,7 +32,11 @@ import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
 /** A modem of the transmit list: its id, its label (with kbit/s), and its family tab. */
-data class ModemChoice(val id: String, val label: String, val family: String)
+data class ModemChoice(val id: String, val label: String, val family: String) {
+    /** The modem's raw bit rate (kbit/s) from its label "name  (117.3 kbit/s, ...)"; null: analog / SSTV. */
+    val rawKbps: Double? get() = Regex("""\(([\d.]+) kbit/s""").find(label)?.groupValues?.get(1)?.toDoubleOrNull()
+    val rawText: String get() = rawKbps?.let { if (it >= 10) "%.0f kbit/s".format(java.util.Locale.US, it) else "%.1f kbit/s".format(java.util.Locale.US, it) } ?: ""
+}
 
 /** "Where the sound goes": a preset names a modem (the mockup's PRESETS). */
 val PRESETS = listOf(
@@ -120,11 +124,14 @@ object TxModel {
     }
     val defaultSize: Int by lazy { sizes.indexOfFirst { it.first.endsWith("(default)") }.coerceAtLeast(0) }
 
-    /** Our modems (the core's table, fastest first) and the 40 SSTV modes, by family. */
+    /** Our modems (by raw bit rate, fastest first) and the 40 SSTV modes, by family. */
     val modems: List<ModemChoice> by lazy {
         fun pairs(name: String) = Json.parseToJsonElement(Core.str(name)).jsonArray.map {
             it.jsonArray[0].jsonPrimitive.content to it.jsonArray[1].jsonPrimitive.content }
-        pairs("modem_choices").map { (id, l) -> ModemChoice(id, l, if (id.endsWith("-analog")) "analog" else "digital") } +
+        // by raw bit rate, fastest first (the author: the core's order is by the time for a
+        // small file, which put 4096QAM third)
+        pairs("modem_choices").map { (id, l) -> ModemChoice(id, l, if (id.endsWith("-analog")) "analog" else "digital") }
+            .sortedByDescending { it.rawKbps ?: -1.0 } +
             pairs("sstv_choices").map { (id, l) -> ModemChoice(id, l, "sstv") }
     }
 

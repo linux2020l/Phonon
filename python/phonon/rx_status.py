@@ -71,6 +71,7 @@ class RxStatus:
         self.layout = None            # the picture's / file's layout, from the first header
         self.objects: dict[int, list] = {}   # obj -> [set of ESIs, K, solved]
         self.file: tuple | str | None = None   # (name, size) from the file's start, or "sealed"
+        self.image_id: int | None = None      # the transmission's picture / file (its header)
 
     def event(self, kind: str, **d) -> None:
         """Every event of stream.StreamReceiver / pipeline.receive, as it comes."""
@@ -78,8 +79,14 @@ class RxStatus:
             h = d.get("header")
             if self._finished and getattr(h, "postamble", False):
                 return                    # the END of the transmission just shown (its postamble)
-            if self._finished:            # the next transmission: start the row again
+            # the next transmission: start the row again. Also when ANOTHER picture starts
+            # before the last one ended (no done: cut off, or its end not heard): its lamps
+            # must not stay (the author, 2026-11-29)
+            new_id = getattr(h, "image_id", None)
+            if self._finished or (new_id is not None and self.image_id is not None and new_id != self.image_id):
                 self.reset()
+            if new_id is not None:
+                self.image_id = new_id
             self.preamble = "ok"
             if self.layout is None and getattr(h, "layout", None) is not None:
                 self.layout = h.layout

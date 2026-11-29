@@ -140,7 +140,7 @@ Phonon is free software: you can redistribute it and/or modify it under the term
 GNU General Public License as published by the Free Software Foundation, either version 3
 of the License, or (at your option) any later version. See [LICENSE](LICENSE).
 
-Copyright (C) 2026 Reyni.
+Copyright (C) 2026 Rey.N.
 
 Anyone who distributes a modified Phonon must publish its source under the same license.
 The components Phonon is built with keep their own (permissive) licenses: MIT, Apache-2.0,

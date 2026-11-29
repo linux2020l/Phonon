@@ -46,7 +46,7 @@ compose.desktop {
             // jpackage wants MAJOR.MINOR.BUILD
             packageVersion = appVersion.split(".").let { (it + listOf("0", "0")).take(3) }.joinToString(".")
             description = "Pictures, files, text and voice as sound"
-            vendor = "Reyni"
+            vendor = "Rey.N"
             appResourcesRootDir.set(nativeDir)
             windows {
                 iconFile.set(rootProject.file("../python/phonon_gui/icon.ico"))

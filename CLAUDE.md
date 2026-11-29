@@ -32,7 +32,7 @@ interleaving -> modem (own OFDM / MFSK) -> audio. RX is the reverse.
 
 ## About the author / how to work
 
-- The author (use the name **"Reyni"** wherever an author name is needed) is strong in
+- The author (use the name **"Rey.N"** wherever an author name is needed) is strong in
   electronics, embedded, and DSP-adjacent hardware (STM32, CAN, RTOS, power electronics).
   **Do not explain basic electronics or signal concepts at an introductory level.**
 - The author is a **beginner in programming**:
@@ -47,7 +47,7 @@ interleaving -> modem (own OFDM / MFSK) -> audio. RX is the reverse.
 - **Language:** chat explanations in **Ukrainian**. Code, comments, README, CLAUDE.md,
   docs, and commit messages in **English**.
 - **Privacy:** never put the author's personal data (real name, email, callsign, location)
-  into the project. Use "Reyni" if an author name is needed.
+  into the project. Use "Rey.N" if an author name is needed (the author, 2026-11-29; "Reyni" before).
 - Propose the structure or plan and wait for approval before large changes. Don't
   silently expand the scope.
 - **License:** GPL-3.0-or-later (`LICENSE`, chosen 2026-11-29: no closed copies). Any new

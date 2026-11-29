@@ -202,6 +202,8 @@ private fun TxModems() {
                     verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected = sel, onClick = { t.modem = m.id })
                     Text(m.label.substringBefore("  ("), Modifier.weight(1f), fontSize = 14.sp)
+                    Text(m.rawText, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.End, modifier = Modifier.width(70.dp))
                     Text(t.airtimes[m.id]?.let { airtimeText(it) } ?: "…", fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace, textAlign = TextAlign.End, modifier = Modifier.width(64.dp))
                     val fav = m.id in s.favourites

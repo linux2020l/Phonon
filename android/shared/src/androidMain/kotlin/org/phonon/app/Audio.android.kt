@@ -130,7 +130,7 @@ actual class Recorder actual constructor() {
         running = true
         thread(name = "recorder") {
             rec.startRecording()
-            val block = ByteArray(SAMPLE_RATE / 10 * 2)               // 100 ms mono 16-bit
+            val block = ByteArray(recorderBlockBytes())               // mono 16-bit, recorderBlockMs long
             while (running) {
                 var got = 0
                 while (got < block.size && running) {

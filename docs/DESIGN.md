@@ -1,6 +1,6 @@
 # Phonon: Design
 
-Status: **draft**, protocol design phase. Author: Reyni.
+Status: **draft**, protocol design phase. Author: Rey.N.
 
 This document records the design decisions and why we made them. The exact bit-level frame
 format will be written in a separate protocol specification (`docs/SPEC.md`) once the

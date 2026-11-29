@@ -101,13 +101,14 @@ pub struct RxStatus {
     layout: Option<crate::header::Layout>,
     objects: std::collections::BTreeMap<u8, ObjSeen>,
     file: FileSeen,
+    image_id: Option<u16>, // the transmission's picture / file (its header)
 }
 
 impl Default for RxStatus {
     fn default() -> Self {
         RxStatus { preamble: "off", header: "off", data: "off", picture: "off", snr_db: None, need: None,
                    modem: String::new(), block_text: String::new(), finished: false, layout: None,
-                   objects: Default::default(), file: FileSeen::Unknown }
+                   objects: Default::default(), file: FileSeen::Unknown, image_id: None }
     }
 }
 
@@ -120,8 +121,15 @@ impl RxStatus {
                 if self.finished && post {
                     return; // the END of the transmission just shown (its postamble)
                 }
-                if self.finished {
-                    *self = RxStatus::default(); // the next transmission: start the row again
+                // the next transmission: start the row again. Also when ANOTHER picture starts
+                // before the last one ended (no done: cut off, or its end not heard): its
+                // lamps must not stay (the author, 2026-11-29)
+                let new_id = header.as_ref().map(|h| h.image_id);
+                if self.finished || (new_id.is_some() && self.image_id.is_some() && new_id != self.image_id) {
+                    *self = RxStatus::default();
+                }
+                if new_id.is_some() {
+                    self.image_id = new_id;
                 }
                 self.preamble = "ok";
                 if let (None, Some(h)) = (&self.layout, header) {

@@ -164,6 +164,7 @@ object RxModel : RxListener {
         }
         val src = AudioDevices.sources().let { s -> s.firstOrNull { it.first == st.micSource } ?: s.first() }.first
         val dev = AudioDevices.inputs().firstOrNull { it.label == st.inputDevice }
+        org.phonon.app.recorderBlockMs = 1000 / st.waterfallFps.coerceIn(5, 100)
         recorder.start(src, dev) { block ->
             wav?.write(block)               // first: saved even if decoding fails or lags
             levelDb = peakDb(block)

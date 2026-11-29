@@ -73,7 +73,16 @@ fun SettingsScreen(wide: Boolean, about: String) {
     val inputs = remember { AudioDevices.inputs().map { it.label } }
     val outputs = remember { AudioDevices.outputs().map { it.label } }
     val sources = remember { AudioDevices.sources() }
-    Panes(wide, {
+    // one scrolling column on every screen size (the author: one moving tile, not three),
+    // compact on the PC; the order: sound devices, receiving, waterfall, sending, look, about
+    val body: @Composable () -> Unit = {
+        Section(tr("Audio")) {
+            Dropdown(tr("Input"), inputs.map { it to it }, s.inputDevice, { v -> set { it.copy(inputDevice = v) } })
+            Dropdown(tr("Output"), outputs.map { it to it }, s.outputDevice, { v -> set { it.copy(outputDevice = v) } })
+            if (sources.size > 1) Dropdown(tr("Microphone mode"), sources,
+                if (sources.any { it.first == s.micSource }) s.micSource else sources.first().first,
+                { v -> set { it.copy(micSource = v) } })
+        }
         Section(tr("Receiving")) {
             SwitchRow(tr("Save everything received"), tr("pictures, files and messages as they complete"),
                 s.autoSave) { v -> set { it.copy(autoSave = v) } }
@@ -97,7 +106,10 @@ fun SettingsScreen(wide: Boolean, about: String) {
             SwitchRow(tr("Waterfall"), tr("the spectrum over time; off saves a little battery (not recommended: it shows what the radio hears)"),
                 s.waterfall) { v -> set { it.copy(waterfall = v) } }
             if (s.waterfall) {
-                LabeledSlider(tr("Speed"), s.waterfallRowsPerS.toFloat(), 5f..50f, 8, { "${it.toInt()} rows/s" }) { v ->
+                Segmented(tr("Refresh"), listOf(10 to "10 Hz", 25 to "25 Hz", 50 to "50 Hz", 100 to "100 Hz"), s.waterfallFps) { v ->
+                    set { it.copy(waterfallFps = v) } }
+                Hint(tr("How often the picture moves (applies on the next Listen); higher = smoother, a little more CPU."))
+                LabeledSlider(tr("Speed"), s.waterfallRowsPerS.toFloat(), 5f..100f, 18, { "${it.toInt()} rows/s" }) { v ->
                     set { it.copy(waterfallRowsPerS = v.toInt()) } }
                 Dropdown(tr("Frequency resolution"), listOf(1024 to tr("1024 (47 Hz)"), 2048 to tr("2048 (23 Hz)"),
                     4096 to tr("4096 (12 Hz)"), 8192 to tr("8192 (6 Hz)")), s.fftSize, { v -> set { it.copy(fftSize = v) } })
@@ -111,14 +123,8 @@ fun SettingsScreen(wide: Boolean, about: String) {
                     set { it.copy(spectrumPlot = v) } }
             }
         }
-    }, {
-        Section(tr("Audio")) {
-            Dropdown(tr("Input"), inputs.map { it to it }, s.inputDevice, { v -> set { it.copy(inputDevice = v) } })
-            Dropdown(tr("Output"), outputs.map { it to it }, s.outputDevice, { v -> set { it.copy(outputDevice = v) } })
-            if (sources.size > 1) Dropdown(tr("Microphone mode"), sources,
-                if (sources.any { it.first == s.micSource }) s.micSource else sources.first().first,
-                { v -> set { it.copy(micSource = v) } })
-        }
+        PicturesSection()
+        ModesSection()
         Section(tr("Look and language")) {
             Segmented(tr("Theme"), listOf("System" to tr("System"), "Dark" to tr("Dark"), "Light" to tr("Light")), s.theme) { v ->
                 set { it.copy(theme = v) } }
@@ -128,13 +134,9 @@ fun SettingsScreen(wide: Boolean, about: String) {
                 if (s.pictureRight) "right" else "left") { v -> set { it.copy(pictureRight = v == "right") } }
             Hint(tr("Changes at once. More languages later: one file of texts each."))
         }
-        PicturesSection()
-        ModesSection()
-        Section(tr("About")) {
-            Text(about)
-            Hint(tr("Pictures, files, text and voice as sound, without internet. Free software: GPL-3.0-or-later. Author: Reyni."))
-        }
-    })
+        AboutFooter(about)
+    }
+    if (isDesktop) CompactUi { Panes(false, body) } else Panes(false, body)
 }
 
 

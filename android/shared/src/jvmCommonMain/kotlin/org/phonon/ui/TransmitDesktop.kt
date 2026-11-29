@@ -64,10 +64,12 @@ fun TransmitDesktop() = CompactUi {
         HorizontalDivider()
         Row(Modifier.weight(1f).fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                TxMainArea(Modifier.weight(1f))
-                // the packets once a signal is built, under the picture (their own scroll when many)
+                // the picture at most 360 dp high (the author: smaller), the packets below in the
+                // rest of the column (their own scroll when many); text and files take it all
+                TxMainArea(if (t.content == "picture" && !t.editing) Modifier.height(360.dp) else Modifier.weight(1f))
                 if (t.mapRows.isNotEmpty() && t.builtKey == t.key())
-                    Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) { TxPacketMap(desk = true) }
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { TxPacketMap(desk = true) }
+                else if (t.content == "picture" && !t.editing) Spacer(Modifier.weight(1f))
             }
             Column(Modifier.width(400.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 TxModemTable(Modifier.weight(1f))
@@ -172,6 +174,8 @@ private fun TxModemTable(modifier: Modifier) {
         DeskTabs(fams, t.family, { t.family = it })
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
             Text(tr("Name"), Modifier.weight(1f), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tr("Raw rate"), Modifier.width(80.dp), fontSize = 11.sp, textAlign = TextAlign.End,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(tr("Time on air"), Modifier.width(80.dp), fontSize = 11.sp, textAlign = TextAlign.End,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(30.dp))
@@ -187,6 +191,8 @@ private fun TxModemTable(modifier: Modifier) {
                     Text(m.label.substringBefore("  ("), Modifier.weight(1f), fontSize = 13.sp, maxLines = 1,
                         overflow = TextOverflow.Ellipsis, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
                         color = if (sel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+                    Text(m.rawText, Modifier.width(80.dp), fontSize = 12.sp, textAlign = TextAlign.End,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(t.airtimes[m.id]?.let { airtimeText(it) } ?: "…", Modifier.width(80.dp), fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace, textAlign = TextAlign.End)
                     val fav = m.id in s.favourites

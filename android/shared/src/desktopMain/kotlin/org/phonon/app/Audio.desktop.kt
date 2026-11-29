@@ -96,7 +96,7 @@ actual class Recorder actual constructor() {
         running = true
         thread(name = "recorder", isDaemon = true) {
             l.start()
-            val block = ByteArray(SAMPLE_RATE / 10 * 2)     // 100 ms mono 16-bit
+            val block = ByteArray(recorderBlockBytes())     // mono 16-bit, recorderBlockMs long
             while (running) {
                 var got = 0
                 while (got < block.size && running) {
@@ -113,17 +113,17 @@ actual class Recorder actual constructor() {
         }
     }
 
-    /** The core collects the loopback sound; read it every 50 ms, hand it on in 100 ms blocks. */
+    /** The core collects the loopback sound; read it twice a block, hand it on in recorderBlockMs blocks. */
     private fun startLoopback(lb: Loopback, onChunk: (ByteArray) -> Unit) {
         Core.str("loopback_start", lb.output)
         val my = ++generation                       // a quick stop + start: the old reader must not stop the new session
         running = true
         thread(name = "loopback-reader", isDaemon = true) {
-            val block = SAMPLE_RATE / 10 * 2
+            val block = recorderBlockBytes()
             var pending = ByteArray(0)
             try {
                 while (running && generation == my) {
-                    Thread.sleep(50)
+                    Thread.sleep(maxOf(5L, recorderBlockMs / 2L))
                     pending += Core.bytes("loopback_read")
                     while (pending.size >= block) {
                         val b = pending.copyOf(block)

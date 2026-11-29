@@ -263,7 +263,7 @@ before the protocol settles (the Python GUI is handier while it changes).
       and a switch in Settings to bring it back. Its exact place may still move; it must
       not be forgotten.
     - **About = author + open source** (the author, 2026-11-29: Phonon is open source):
-      author Reyni, the GitHub profile and the project page, the licence, and "Built with open
+      author Rey.N, the GitHub profile and the project page, the licence, and "Built with open
       source" with every component's licence plus an "All licences" screen with the full
       texts (MIT / Apache-2.0 / BSD require shipping them: generate the list from Cargo and
       Gradle, e.g. cargo-about + AboutLibraries, so it never goes stale). **Licence chosen
