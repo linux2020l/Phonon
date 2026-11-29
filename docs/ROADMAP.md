@@ -13,6 +13,7 @@ Everything below stays planned; this only says what the first release waits for.
 | classic SSTV, main modes (25), Try harder for SSTV | neural codec, bigger DeepJSCC (19, 23) |
 | | neural models on an NPU (below) |
 | | receiver mode Auto / Phonon / SSTV (SSTV only: a more sensitive no-VIS search) and an SSTV view when SSTV arrives (manual mode, Try harder, slant, its picture history; no packet map); one Receive screen with auto-select, the two receivers stay technically separate (sstv::Live beside the Phonon receiver) (the author, 2026-11-29) |
+| | MMSSTV Engine (JE3HHT's SSTV DLL, Windows only, freeware with its own terms) as a REFERENCE in the SSTV tests on the PC (decode the same recordings, compare), never shipped: our GPL-3.0 does not allow bundling it. Only if we cannot match it: a licence change / exception, the author's decision (2026-11-29) |
 | | SSTV test corpus: live recordings of several encoders (MMSSTV, phone apps, QSSTV), a live_regress for SSTV, compared with Robot36 / MMSSTV decoding the same (the author tests SSTV by hand meanwhile) |
 | channel test, basic verdict (24) | |
 | airtime estimate, crop, simple callsign | |
