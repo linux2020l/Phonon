@@ -127,7 +127,9 @@ fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[u8]>) -> (Vec
                     };
                     let r2 = |x: f64| (x * 100.0).round() / 100.0;
                     v["post"] = json!({"windows": d.post.windows, "skipped": d.post.skipped,
-                                       "secs": r2(d.post.secs), "longest_s": r2(d.post.longest_s)});
+                                       "secs": r2(d.post.secs), "longest_s": r2(d.post.longest_s),
+                                       "objects_before": format!("{}/{}", d.post.objects_heard, d.post.objects_total),
+                                       "missing_before": d.post.missing_before, "k_before": d.post.k_before});
                     if let Some(want) = expect {
                         // complete AND the very bytes sent (a wrong "complete" would be a bug)
                         v["payload_ok"] = json!(d.result.as_ref().and_then(|r| r.payload()).is_some_and(|p| p == want));

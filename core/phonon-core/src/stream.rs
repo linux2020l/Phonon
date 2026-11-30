@@ -165,6 +165,13 @@ pub struct PostStats {
     pub skipped: usize,
     pub secs: f64,
     pub longest_s: f64,
+    /// before the post-processing (to choose when it is worth running, plan 5.3b, variant
+    /// B): the objects heard / in the layout, and the source symbols the heard but
+    /// incomplete objects still lacked (sum over them of K minus the decoder's rank)
+    pub objects_heard: usize,
+    pub objects_total: usize,
+    pub missing_before: usize,
+    pub k_before: usize,
 }
 
 struct Shared<'a> {
@@ -666,6 +673,14 @@ impl BandReceiver {
         let mut result: Option<ReceiveResult> = None;
         let mut batch = false;
         let mut post = PostStats::default();
+        if !complete {
+            let s = st.borrow();
+            post.objects_heard = s.objects.len();
+            post.objects_total = n_objects(&sess.layout);
+            post.k_before = s.objects.values().map(|o| o.k()).sum();
+            post.missing_before = s.objects.values().filter(|o| !o.complete())
+                .map(|o| o.k().saturating_sub(o.decoder.rank())).sum();
+        }
         if !complete {
             // one batch pass over everything kept; only news is passed on
             let (mut seen, mut reported) = {
