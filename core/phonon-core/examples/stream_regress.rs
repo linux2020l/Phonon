@@ -89,11 +89,12 @@ fn one(path: &Path) -> Value {
     };
     drop(bytes);
     let x = wav::resample(&x, rate, SR);
-    let (done, _) = listen(x.chunks(SR as usize / 10).map(|c| c.to_vec()), None);
+    let (done, _, longest_feed) = listen(x.chunks(SR as usize / 10).map(|c| c.to_vec()), None);
     let audio_s = x.len() as f64 / SR as f64;
     let secs = t0.elapsed().as_secs_f64();
     json!({"audio_s": (audio_s * 10.0).round() / 10.0, "decode_s": (secs * 10.0).round() / 10.0,
-           "realtime": (secs / audio_s.max(1e-9) * 1000.0).round() / 1000.0, "done": done})
+           "realtime": (secs / audio_s.max(1e-9) * 1000.0).round() / 1000.0,
+           "longest_feed_s": (longest_feed * 1000.0).round() / 1000.0, "done": done})
 }
 
 /// `trace NAME`: print every event of the one case traced (not used by run / sim).
@@ -114,6 +115,7 @@ fn trace_event(e: &StreamEvent) {
         StreamEvent::Rx(Event::Packet { .. }) | StreamEvent::Rx(Event::Partial { .. }) => {}
         StreamEvent::Rx(Event::Object { obj, data }) => println!("           OBJECT {obj} complete ({} bytes)", data.len()),
         StreamEvent::Rx(other) => println!("           {other:?}"),
+        StreamEvent::Post { done, total } => println!("           post-processing {done}/{total}"),
         StreamEvent::Done(d) => println!("DONE ok {:?} batch {} reason {:?} post {:?}",
                                          d.result.as_ref().map(|r| r.ok()), d.batch, d.reason, d.post),
         #[allow(unreachable_patterns)]
@@ -123,8 +125,10 @@ fn trace_event(e: &StreamEvent) {
 
 /// Pieces of audio through a fresh stream receiver: its "done"s (with "payload_ok" when
 /// the sent bytes are given) and the seconds the receiver itself took.
-fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[u8]>) -> (Vec<Value>, f64) {
+fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[u8]>) -> (Vec<Value>, f64, f64) {
     let mut rx_s = 0.0;
+    // the longest single feed (with its events): how long a call can block the app
+    let mut longest_feed = 0.0f64;
     let mut rx = StreamReceiver::new(true, true, None);
     // block events of the transmission now open, moved to its "done" when it ends
     let mut blocks: Vec<(usize, usize, Option<f64>)> = vec![];
@@ -175,13 +179,15 @@ fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[u8]>) -> (Vec
         let t = Instant::now();
         rx.feed(&piece);
         take(&mut rx, &mut done, &mut blocks);
-        rx_s += t.elapsed().as_secs_f64();
+        let dt = t.elapsed().as_secs_f64();
+        rx_s += dt;
+        longest_feed = longest_feed.max(dt);
     }
     let t = Instant::now();
     rx.flush();
     take(&mut rx, &mut done, &mut blocks);
     rx_s += t.elapsed().as_secs_f64();
-    (done, rx_s)
+    (done, rx_s, longest_feed)
 }
 
 // ------------------------------------------------------------------ simulated transmissions
@@ -275,11 +281,12 @@ fn sim_one(c: &Case) -> Value {
         }
     });
     // (the channel's output comes in its own piece sizes; the receiver gets them as they come)
-    let (done, rx_s) = listen(pieces, Some(&payload));
+    let (done, rx_s, longest_feed) = listen(pieces, Some(&payload));
     let audio_s = (audio + lead.len()) as f64 / SR as f64;
     json!({"modem": c.modem, "snr_db": c.snr_db, "bytes": payload.len(), "audio_s": (audio_s * 10.0).round() / 10.0,
            "decode_s": (rx_s * 10.0).round() / 10.0, "realtime": (rx_s / audio_s * 1000.0).round() / 1000.0,
-           "total_s": (t0.elapsed().as_secs_f64() * 10.0).round() / 10.0, "done": done})
+           "total_s": (t0.elapsed().as_secs_f64() * 10.0).round() / 10.0,
+           "longest_feed_s": (longest_feed * 1000.0).round() / 1000.0, "done": done})
 }
 
 fn sim(out: &str, seconds: f64, seeds: u64) {
@@ -380,6 +387,9 @@ fn write_results(out: &str, all: BTreeMap<String, Value>, t0: Instant) {
         .fold((0.0, "", ""), |m, x| if x.0 > m.0 { x } else { m });
     let declined = posts.iter().filter(|p| p["declined"] == true).count();
     println!("post-processing: {pw} windows decoded, {ps} skipped, {declined} transmissions declined, {psecs:.0} s; longest window {:.1} s ({}, {})", longest.0, longest.2, longest.1);
+    let lf = all.iter().filter_map(|(n, v)| Some((v["longest_feed_s"].as_f64()?, n.as_str())))
+        .fold((0.0, ""), |m, x| if x.0 > m.0 { x } else { m });
+    println!("longest single feed: {:.3} s ({})", lf.0, lf.1);
     let j = json!({"commit": commit, "core_changed": dirty, "results": all});
     std::fs::write(out, serde_json::to_string_pretty(&j).unwrap()).unwrap();
     println!("-> {out}");

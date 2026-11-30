@@ -114,6 +114,7 @@ pub fn fec_decode_block(data: &[u8], quality: &[f64], llr: &[f64], p: &BlockPara
 }
 
 /// Everything collected for one object (pipeline._ObjectState).
+#[derive(Clone)]
 pub struct ObjectState {
     pub first: Packet,
     pub decoder: Decoder,
@@ -215,7 +216,8 @@ pub enum Event {
 }
 
 /// What the receiver has collected so far, over all parts and segments (_RxState).
-#[derive(Default)]
+/// (Clone + Send: the post-processing decodes a copy on its own thread, stream.rs)
+#[derive(Default, Clone)]
 pub struct RxState {
     /// by object number (a BTreeMap: max() = the last key, as Python's max(dict))
     pub objects: BTreeMap<u8, ObjectState>,

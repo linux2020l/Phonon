@@ -728,6 +728,7 @@ impl StreamReceiver {
         for e in events {
             match e {
                 ic::stream::StreamEvent::Rx(ev) => rx.push(ev),
+                ic::stream::StreamEvent::Post { .. } => {}
                 ic::stream::StreamEvent::Done(d) => {
                     out.extend(events_py(py, std::mem::take(&mut rx)));
                     let r = match &d.result {

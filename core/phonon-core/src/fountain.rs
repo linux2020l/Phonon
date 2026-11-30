@@ -88,6 +88,7 @@ pub enum DecoderError {
 }
 
 /// One kept row of the decoder's echelon form, stored at its column `c` (its lowest coefficient).
+#[derive(Clone)]
 enum Pivot {
     /// Source symbol c itself, as received: the coefficient row is the unit row c and the
     /// data is `symbols[c]` (not copied: most kept rows are these).
@@ -111,6 +112,7 @@ enum Pivot {
 /// The result equals the full elimination's ([`Decoder::solve_from_scratch`], kept as the
 /// tests' reference): the reduced row echelon form of the received rows is unique, so the
 /// same source symbols are determined, with the same bytes.
+#[derive(Clone)]
 pub struct Decoder {
     k: usize,
     symbol_size: usize,

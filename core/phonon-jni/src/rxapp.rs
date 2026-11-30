@@ -235,6 +235,8 @@ impl RxApp {
     /// android_bridge.Receiver._event
     fn apply(&mut self, e: StreamEvent) -> (String, String) {
         let (kind, out): (&str, Value) = match e {
+            // the post-processing's progress (the UI shows it later; unknown kinds are ignored)
+            StreamEvent::Post { done, total } => ("post", json!({"done": done, "total": total})),
             StreamEvent::Done(d) => {
                 self.status.done(d.result.as_ref().map(|r| r.ok()));
                 let out = match d.result {

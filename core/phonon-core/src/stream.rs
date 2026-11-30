@@ -8,8 +8,10 @@
 //!             next segment, other settings of the same picture = next part, another
 //!             picture = a new transmission; none after a full segment = decode the
 //!             segment at the predicted place anyway
-//!   done      every object complete, or the transmission ended: if something is
-//!             missing, one batch pass (receiver::receive_band) over the audio kept so far
+//!   done      every object complete, or the transmission ended: if little is missing,
+//!             the post-processing (the batch receiver, window by window, over the raw
+//!             audio kept) on its own thread while the live receiver listens on; "done"
+//!             when it ends (or is cancelled: cancel_post, a new transmission)
 //!
 //! Two bands: one BandReceiver on the audio (dewarped by the air pilot) and one on the
 //! ultrasonic band shifted down; both share the results and the memory. The analog
@@ -17,14 +19,17 @@
 //! without a result. The same events and results as the reference, piece for piece.
 
 use std::cell::RefCell;
+use std::collections::{BTreeSet, VecDeque};
 use std::rc::Rc;
+use std::thread::JoinHandle;
+use std::time::Instant;
 
 use crate::doppler::Dewarper;
 use crate::header::{Header, Kind, Layout};
 use crate::receiver::{self, data_freq_offset, header_kind, make_result, n_objects, sync_samples, PartParams,
                       ReceiveResult, Sync, MIN_PREAMBLE_SCORE};
 use crate::analog;
-use crate::rx::{Event, RxMemory, SharedState};
+use crate::rx::{Event, RxMemory, RxState, SharedState};
 use crate::segment::{RxModem, SegmentDecoder, MAX_TIMING_STEP};
 use crate::store::{AudioStore, SampleFormat};
 use crate::signals::AIR_PILOT_HZ;
@@ -177,6 +182,8 @@ pub struct PostStats {
     pub k_before: usize,
     /// not run: not worth it (POST_MAX_MISSING)
     pub declined: bool,
+    /// stopped before its last window (cancel_post, or a new transmission began)
+    pub cancelled: bool,
 }
 
 /// The post-processing runs only when it has a chance (plan 5.3b, variant B, the author
@@ -208,6 +215,31 @@ struct Shared<'a> {
 pub enum StreamEvent {
     Rx(Event),
     Done(Done),
+    /// the post-processing's progress: windows decoded / in all (its "done" follows)
+    Post { done: usize, total: usize },
+}
+
+/// One window of a post-processing on its own thread: the picture's state after it and
+/// the window's events.
+type PostRun = JoinHandle<(RxState, Vec<Event>)>;
+
+/// A transmission's post-processing (stability plan 5.3b-2): the windows left, decoded
+/// one at a time on a thread of their own, each on a COPY of the picture's state (a
+/// cancelled window leaves the state as it was); the live receiver goes on listening
+/// meanwhile. Its "done" goes out when the last window ends.
+struct PostJob {
+    sess: Session,
+    st: SharedState,
+    /// packets and objects already reported (only news is passed on)
+    seen: BTreeSet<(u8, u16)>,
+    reported: BTreeSet<u8>,
+    /// the live pass's counters: the post-processing only adds packets
+    live: (usize, usize, i64, f64),
+    todo: VecDeque<(i64, i64)>,
+    total: usize,
+    post: PostStats,
+    batch: bool,
+    running: Option<(PostRun, Instant)>,
 }
 
 /// An analog picture being received (the reference's session["analog"] and ["arx"]).
@@ -230,6 +262,7 @@ struct BandReceiver {
     done_image: Option<u16>,
     session: Option<Session>,
     newer: Option<String>,
+    post: Option<PostJob>,
 }
 
 impl BandReceiver {
@@ -239,7 +272,7 @@ impl BandReceiver {
         BandReceiver {
             analog: None, ultra, front, keep: (keep_s * SR) as i64, buf: Buffer::default(),
             pre_len: round_i(syncmod::preamble_seconds() * SR), searched_to: 0, last_search_end: 0,
-            done_image: None, session: None, newer: None,
+            done_image: None, session: None, newer: None, post: None,
         }
     }
 
@@ -287,9 +320,14 @@ impl BandReceiver {
         if self.session.is_some() {
             self.finalize(None, sh, results);
         }
+        // the end of the input: the post-processing may take the time it needs
+        while self.post.is_some() {
+            self.post_poll(true, sh, results);
+        }
     }
 
     fn process(&mut self, sh: &mut Shared, results: &mut Vec<Done>) {
+        self.post_poll(false, sh, results);
         loop {
             let changed = if self.analog.is_some() {
                 self.receive_analog(sh, results)
@@ -383,6 +421,9 @@ impl BandReceiver {
     }
 
     fn start_session(&mut self, s: &Sync, h: &Header, timing: f64, sh: &mut Shared, results: &mut Vec<Done>) {
+        // a new transmission wins over the last one's post-processing (the author,
+        // 2026-11-30): that one's "done" goes out now with what it has
+        self.post_cancel(sh, results);
         if analog::is_analog(&h.modem) {
             // an analog picture: one header + body; decoded while the body arrives
             self.analog = Some(AnalogSession { s: s.clone(), h: h.clone(), timing, rx: None });
@@ -661,12 +702,12 @@ impl BandReceiver {
         true
     }
 
-    /// Band samples [a, b) made again from the raw store: the raw stretch they came from
-    /// (found through the journal) plus RAW_MARGIN_S on both sides (the pilot tracker
-    /// locks there), through a fresh front end. The window's samples are not aligned with
-    /// the band's (the receiver finds the preambles in it itself); a stretch the store no
+    /// The raw audio band samples [a, b) came from (found through the journal), plus
+    /// RAW_MARGIN_S on both sides (the pilot tracker locks there); a fresh front end makes
+    /// them band samples again (on the post-processing's thread). They are not aligned
+    /// with the band's (the receiver finds the preambles itself); a stretch the store no
     /// longer has (or never had: a failed disk) comes back shorter or empty.
-    fn band_window(sh: &mut Shared, ultra: bool, a: i64, b: i64) -> Vec<f64> {
+    fn raw_window(sh: &mut Shared, a: i64, b: i64) -> Vec<f64> {
         let margin = (RAW_MARGIN_S * SR) as i64;
         let to_raw = |band: i64| -> i64 {
             let j = sh.journal;
@@ -680,20 +721,15 @@ impl BandReceiver {
         };
         let ra = (to_raw(a) - margin).max(0) as u64;
         let rb = (to_raw(b) + margin).max(0) as u64;
-        let raw = sh.store.read(ra, (rb - ra.min(rb)) as usize).unwrap_or_default();
-        if raw.is_empty() {
-            return raw;
-        }
-        if ultra { crate::ultra::to_baseband(&raw) } else { crate::doppler::dewarp(&raw, AIR_PILOT_HZ) }
+        sh.store.read(ra, (rb - ra.min(rb)) as usize).unwrap_or_default()
     }
 
-    /// Report the transmission ("done") and go back to listening.
+    /// The transmission ended: back to listening at once; "done" now, or when its
+    /// post-processing ends.
     fn finalize(&mut self, resume_at: Option<i64>, sh: &mut Shared, results: &mut Vec<Done>) {
         let sess = self.session.take().unwrap();
         let st = sess.st.clone();
         let complete = { let mut s = st.borrow_mut(); !s.objects.is_empty() && s.all_complete(n_objects(&sess.layout)) };
-        let mut result: Option<ReceiveResult> = None;
-        let mut batch = false;
         let mut post = PostStats::default();
         if !complete {
             let s = st.borrow();
@@ -704,69 +740,156 @@ impl BandReceiver {
                 .map(|o| o.k().saturating_sub(o.decoder.rank())).sum();
         }
         post.declined = !complete && !sess.late && !post.worth_it();
-        if !complete && !post.declined {
-            // one batch pass over everything kept; only news is passed on
-            let (mut seen, mut reported) = {
-                let s = st.borrow();
-                let seen: std::collections::BTreeSet<(u8, u16)> = s.objects.iter()
-                    .flat_map(|(&o, ob)| ob.decoder.symbols().keys().map(move |&e| (o, e))).collect();
-                (seen, s.reported.clone())
-            };
-            // The post-processing (stability plan P5): the transmission's audio again, window
-            // by window, read from the raw store (not kept in RAM), each window through a
-            // fresh front end and the batch receiver, straight into this transmission's
-            // state; only news is passed on. A window = two segments + a preamble, one
-            // segment apart: every segment is whole in one, with a neighbour (a segment
-            // whose preamble was lost is placed by its neighbours). It stops as soon as
-            // everything is complete. The counters stay the live pass's: the
-            // post-processing only adds packets.
-            if let Some(seg) = sess.part.as_ref().map(|p| p.seg_len) {
-                let end = resume_at.or(sess.rescan_from).unwrap_or(self.buf.end());
-                let start = sess.lookback_from.max(0);
-                let live = { let s = st.borrow(); (s.total, s.failed, s.corrected, s.max_drift) };
-                let n_obj = n_objects(&sess.layout);
-                let (win, hop) = (2 * seg + self.pre_len, seg);
-                let mut a = start;
-                while a < end {
-                    let b = (a + win).min(end);
-                    let needed = Self::window_needed(&sess.clean, a, b);
-                    let t0 = std::time::Instant::now();
-                    let audio = if needed { Self::band_window(sh, self.ultra, a, b) } else { vec![] };
-                    if needed && audio.len() as i64 >= self.pre_len {
-                        let out = receiver::receive_band_into(&audio, true, sh.listening, st.clone(), sess.image_id,
-                                                              self.ultra);
-                        for e in out.events {
-                            let keep = match &e {
-                                Event::Packet { obj, esi, .. } => seen.insert((*obj, *esi)),
-                                Event::Object { obj, .. } => reported.insert(*obj),
-                                Event::Preamble { .. } | Event::Layout(_) | Event::CodewordFailed { .. }
-                                | Event::Memory { .. } | Event::Block { .. } => false,
-                                _ => true,
-                            };
-                            if keep {
-                                Self::emit(sh, e);
-                            }
-                        }
-                        batch = true;
-                    }
-                    if needed {
-                        let dt = t0.elapsed().as_secs_f64();
-                        post.windows += 1;
-                        post.secs += dt;
-                        post.longest_s = post.longest_s.max(dt);
-                    } else {
-                        post.skipped += 1;
-                    }
-                    if b >= end || st.borrow_mut().all_complete(n_obj) {
-                        break;
-                    }
-                    a += hop;
+        self.searched_to = match resume_at {
+            Some(r) => r,
+            None => (self.buf.end() - self.pre_len).min(sess.rescan_from.unwrap_or(self.buf.end())),
+        };
+        self.last_search_end = 0;
+        // The post-processing (stability plan P5): the transmission's audio again, window
+        // by window, read from the raw store (not kept in RAM), each window through a
+        // fresh front end and the batch receiver; only news is passed on. A window = two
+        // segments + a preamble, one segment apart: every segment is whole in one, with a
+        // neighbour (a segment whose preamble was lost is placed by its neighbours).
+        // Windows of segments the live pass decoded whole are skipped. It stops as soon as
+        // everything is complete. The counters stay the live pass's.
+        let seg = sess.part.as_ref().map(|p| p.seg_len);
+        if let (false, false, Some(seg)) = (complete, post.declined, seg) {
+            let end = resume_at.or(sess.rescan_from).unwrap_or(self.buf.end());
+            let (win, hop) = (2 * seg + self.pre_len, seg);
+            let mut todo = VecDeque::new();
+            let mut a = sess.lookback_from.max(0);
+            while a < end {
+                let b = (a + win).min(end);
+                if Self::window_needed(&sess.clean, a, b) {
+                    todo.push_back((a, b));
+                } else {
+                    post.skipped += 1;
                 }
-                let mut s = st.borrow_mut();
-                (s.total, s.failed, s.corrected, s.max_drift) = live;
+                if b >= end {
+                    break;
+                }
+                a += hop;
             }
+            let (seen, reported, live) = {
+                let s = st.borrow();
+                let seen = s.objects.iter().flat_map(|(&o, ob)| ob.decoder.symbols().keys().map(move |&e| (o, e)))
+                    .collect();
+                (seen, s.reported.clone(), (s.total, s.failed, s.corrected, s.max_drift))
+            };
+            let total = todo.len();
+            self.post = Some(PostJob { sess, st, seen, reported, live, todo, total, post, batch: false, running: None });
+            self.post_next(sh, results);
+            return;
         }
-        if result.is_none() && !st.borrow().objects.is_empty() {
+        self.finish(sess, st, false, post, sh, results);
+    }
+
+    /// Start the post-processing's next window on its own thread, or end it ("done")
+    /// when nothing is left or everything is complete.
+    fn post_next(&mut self, sh: &mut Shared, results: &mut Vec<Done>) {
+        loop {
+            let job = self.post.as_mut().unwrap();
+            let complete = job.st.borrow_mut().all_complete(n_objects(&job.sess.layout));
+            let next = if complete { None } else { job.todo.pop_front() };
+            let Some((a, b)) = next else {
+                let job = self.post.take().unwrap();
+                self.post_end(job, sh, results);
+                return;
+            };
+            let t0 = Instant::now();
+            let raw = Self::raw_window(sh, a, b);
+            let job = self.post.as_mut().unwrap();
+            if (raw.len() as i64) < self.pre_len {
+                // (the store no longer has this stretch)
+                job.post.windows += 1;
+                continue;
+            }
+            // the thread gets the raw audio and a copy of the state: nothing it touches
+            // is shared (RxState is plain data, Send)
+            let state = job.st.borrow().clone();
+            let (ultra, listening, image_id) = (self.ultra, sh.listening, job.sess.image_id);
+            let run = std::thread::Builder::new().name("phonon-post".into()).spawn(move || {
+                let audio = if ultra { crate::ultra::to_baseband(&raw) } else { crate::doppler::dewarp(&raw, AIR_PILOT_HZ) };
+                let st = Rc::new(RefCell::new(state));
+                let out = receiver::receive_band_into(&audio, true, listening, st.clone(), image_id, ultra);
+                let state = match Rc::try_unwrap(st) {
+                    Ok(cell) => cell.into_inner(),
+                    Err(rc) => rc.borrow().clone(),
+                };
+                (state, out.events)
+            });
+            match run {
+                Ok(h) => job.running = Some((h, t0)),
+                // no thread to be had: end the post-processing with what there is
+                Err(_) => {
+                    let job = self.post.take().unwrap();
+                    self.post_end(job, sh, results);
+                }
+            }
+            return;
+        }
+    }
+
+    /// The post-processing's window finished (or, with `wait`, once it finishes): its
+    /// state becomes the picture's, its news is passed on, the next window starts.
+    fn post_poll(&mut self, wait: bool, sh: &mut Shared, results: &mut Vec<Done>) {
+        let Some(job) = self.post.as_mut() else { return };
+        let Some((run, _)) = job.running.as_ref() else {
+            self.post_next(sh, results);
+            return;
+        };
+        if !wait && !run.is_finished() {
+            return;
+        }
+        let (run, t0) = job.running.take().unwrap();
+        if let Ok((state, events)) = run.join() {
+            *job.st.borrow_mut() = state;
+            for e in events {
+                let keep = match &e {
+                    Event::Packet { obj, esi, .. } => job.seen.insert((*obj, *esi)),
+                    Event::Object { obj, .. } => job.reported.insert(*obj),
+                    Event::Preamble { .. } | Event::Layout(_) | Event::CodewordFailed { .. }
+                    | Event::Memory { .. } | Event::Block { .. } => false,
+                    _ => true,
+                };
+                if keep {
+                    Self::emit(sh, e);
+                }
+            }
+            job.batch = true;
+        } // (a panic on the thread: the state stays as it was)
+        let dt = t0.elapsed().as_secs_f64();
+        job.post.windows += 1;
+        job.post.secs += dt;
+        job.post.longest_s = job.post.longest_s.max(dt);
+        if sh.listening {
+            sh.events.push(StreamEvent::Post { done: job.total - job.todo.len(), total: job.total });
+        }
+        self.post_next(sh, results);
+    }
+
+    /// Stop the post-processing now (its window still running is left to finish on its
+    /// own, its result unused): "done" with what there is.
+    fn post_cancel(&mut self, sh: &mut Shared, results: &mut Vec<Done>) {
+        if let Some(mut job) = self.post.take() {
+            job.post.cancelled = job.running.take().is_some() || !job.todo.is_empty();
+            self.post_end(job, sh, results);
+        }
+    }
+
+    fn post_end(&mut self, job: PostJob, sh: &mut Shared, results: &mut Vec<Done>) {
+        {
+            let mut s = job.st.borrow_mut();
+            (s.total, s.failed, s.corrected, s.max_drift) = job.live;
+        }
+        self.finish(job.sess, job.st, job.batch, job.post, sh, results);
+    }
+
+    /// The transmission's result and "done".
+    fn finish(&mut self, sess: Session, st: SharedState, batch: bool, post: PostStats, sh: &mut Shared,
+              results: &mut Vec<Done>) {
+        let mut result: Option<ReceiveResult> = None;
+        if !st.borrow().objects.is_empty() {
             let mut s = st.borrow_mut();
             // (no part: the header named a modem the core lacks; only the memory's packets)
             if let Some(main) = s.main_params.clone().or_else(|| sess.part.as_ref().map(|p| p.params.clone())) {
@@ -791,11 +914,6 @@ impl BandReceiver {
         if sh.listening {
             sh.events.push(StreamEvent::Done(d));
         }
-        self.searched_to = match resume_at {
-            Some(r) => r,
-            None => (self.buf.end() - self.pre_len).min(sess.rescan_from.unwrap_or(self.buf.end())),
-        };
-        self.last_search_end = 0;
     }
 }
 
@@ -887,8 +1005,24 @@ impl StreamReceiver {
         }
     }
 
+    /// A transmission is being received, or post-processed (its raw audio is kept).
     pub fn receiving(&self) -> bool {
-        self.bands.iter().any(|b| b.session.is_some() || b.analog.is_some())
+        self.bands.iter().any(|b| b.session.is_some() || b.analog.is_some() || b.post.is_some())
+    }
+
+    /// A post-processing is running.
+    pub fn post_processing(&self) -> bool {
+        self.bands.iter().any(|b| b.post.is_some())
+    }
+
+    /// Stop the post-processing (the app's Cancel): its "done" comes with what there is.
+    pub fn cancel_post(&mut self) {
+        let mem = self.memory.clone();
+        for (b, j) in self.bands.iter_mut().zip(self.journal.iter_mut()) {
+            let mut sh = Shared { memory: &mem, events: &mut self.events, listening: self.listening,
+                                  store: &mut self.store, journal: j };
+            b.post_cancel(&mut sh, &mut self.results);
+        }
     }
 
     pub fn pilot_locked(&self) -> bool {
@@ -944,6 +1078,61 @@ mod tests {
         assert!(j.windows(2).all(|w| w[1].0 >= w[0].0 && w[1].1 >= w[0].1));
         let (r, b) = j[j.len() - 2];
         assert!((r as i64 - b).abs() < sr as i64, "raw {r} vs band {b}");
+    }
+
+    /// A transmission heard only from 1 s after its last data preamble: the receiver joins
+    /// at the postamble and post-processes (the setup of the late-join tests).
+    fn late_join_setup() -> (Vec<f64>, usize) {
+        let p = TxParams::new("air-16qam", None, 0, None, None).unwrap();
+        let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+        let payload: Vec<u8> = (0..150_000u32).map(|i| (i * 13 % 251) as u8).collect();
+        let (sig, _) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap();
+        let mut all = StreamReceiver::new(true, false, None);
+        feed_all(&mut all, &sig);
+        all.flush();
+        let starts: Vec<i64> = all.take_events().iter().filter_map(|e| match e {
+            StreamEvent::Rx(Event::Preamble { start, header: Some(h), .. }) if !h.postamble => Some(*start),
+            _ => None,
+        }).collect();
+        let from = (*starts.last().unwrap() as usize) + SR as usize;
+        (sig, from)
+    }
+
+    /// The post-processing runs on its own thread: the live receiver takes more audio
+    /// meanwhile, and "done" comes later without a flush, after a progress event.
+    #[test]
+    fn the_post_processing_runs_beside_the_live_receiver() {
+        let (sig, from) = late_join_setup();
+        let mut rx = StreamReceiver::new(true, false, None);
+        feed_all(&mut rx, &sig[from..]);
+        let mut waited = 0;
+        while rx.results.is_empty() && waited < 600 {
+            rx.feed(&vec![0.0; 4800]); // 100 ms of silence
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            waited += 1;
+        }
+        let d = rx.results.first().expect("a done without flush");
+        assert!(d.result.as_ref().is_some_and(|r| r.symbols_received > 0) && !d.post.cancelled, "{:?}", d.post);
+        assert!(rx.take_events().iter().any(|e| matches!(e, StreamEvent::Post { .. })));
+        assert!(!rx.post_processing());
+    }
+
+    /// Cancel: "done" at once with what there is, marked cancelled.
+    #[test]
+    fn a_cancelled_post_processing_reports_at_once() {
+        let (sig, from) = late_join_setup();
+        let mut rx = StreamReceiver::new(true, false, None);
+        // up to the postamble's header: the late join starts the post-processing
+        let mut i = from;
+        while !rx.post_processing() && i < sig.len() {
+            rx.feed(&sig[i..(i + 4800).min(sig.len())]);
+            i += 4800;
+        }
+        assert!(rx.post_processing(), "no post-processing started");
+        rx.cancel_post();
+        assert!(!rx.post_processing());
+        let d = rx.results.first().expect("a done at once");
+        assert!(d.post.cancelled, "{:?}", d.post);
     }
 
     /// Joining at the postamble (every data preamble missed): nothing is decoded live, so
