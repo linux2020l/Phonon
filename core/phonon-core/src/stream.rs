@@ -152,6 +152,19 @@ pub struct Done {
     pub result: Option<ReceiveResult>,
     pub reason: String,
     pub batch: bool,
+    /// what the post-processing cost (stability plan 5.3b: measured before it is sliced)
+    pub post: PostStats,
+}
+
+/// The post-processing of one transmission: windows decoded / skipped (decoded whole
+/// live), the seconds they took in all and the longest single window (the longest time
+/// one call would block if the post-processing ran one window per call).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PostStats {
+    pub windows: usize,
+    pub skipped: usize,
+    pub secs: f64,
+    pub longest_s: f64,
 }
 
 struct Shared<'a> {
@@ -229,7 +242,7 @@ impl BandReceiver {
         if self.analog.is_some() {
             if !self.receive_analog(sh, results) {
                 // the body was cut off
-                let d = Done { result: None, reason: "analog picture cut off".into(), batch: false };
+                let d = Done { result: None, reason: "analog picture cut off".into(), batch: false, post: PostStats::default() };
                 results.push(d.clone());
                 if sh.listening {
                     sh.events.push(StreamEvent::Done(d));
@@ -434,7 +447,7 @@ impl BandReceiver {
         }
         let start = a.s.start;
         let reason = if r.is_some() { String::new() } else { "analog meta frame lost".to_string() };
-        let d = Done { result: r, reason, batch: false };
+        let d = Done { result: r, reason, batch: false, post: PostStats::default() };
         results.push(d.clone());
         if sh.listening {
             sh.events.push(StreamEvent::Done(d));
@@ -652,6 +665,7 @@ impl BandReceiver {
         let complete = { let mut s = st.borrow_mut(); !s.objects.is_empty() && s.all_complete(n_objects(&sess.layout)) };
         let mut result: Option<ReceiveResult> = None;
         let mut batch = false;
+        let mut post = PostStats::default();
         if !complete {
             // one batch pass over everything kept; only news is passed on
             let (mut seen, mut reported) = {
@@ -678,6 +692,7 @@ impl BandReceiver {
                 while a < end {
                     let b = (a + win).min(end);
                     let needed = Self::window_needed(&sess.clean, a, b);
+                    let t0 = std::time::Instant::now();
                     let audio = if needed { Self::band_window(sh, self.ultra, a, b) } else { vec![] };
                     if needed && audio.len() as i64 >= self.pre_len {
                         let out = receiver::receive_band_into(&audio, true, sh.listening, st.clone(), sess.image_id,
@@ -695,6 +710,14 @@ impl BandReceiver {
                             }
                         }
                         batch = true;
+                    }
+                    if needed {
+                        let dt = t0.elapsed().as_secs_f64();
+                        post.windows += 1;
+                        post.secs += dt;
+                        post.longest_s = post.longest_s.max(dt);
+                    } else {
+                        post.skipped += 1;
                     }
                     if b >= end || st.borrow_mut().all_complete(n_obj) {
                         break;
@@ -725,7 +748,7 @@ impl BandReceiver {
             (None, Some(c)) => crate::packet::unknown_codec_text(c),
             (None, None) => "no valid packet".to_string(),
         };
-        let d = Done { result, reason, batch };
+        let d = Done { result, reason, batch, post };
         results.push(d.clone());
         if sh.listening {
             sh.events.push(StreamEvent::Done(d));
