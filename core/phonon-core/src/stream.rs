@@ -26,6 +26,7 @@ use crate::receiver::{self, data_freq_offset, header_kind, make_result, n_object
 use crate::analog;
 use crate::rx::{Event, RxMemory, SharedState};
 use crate::segment::{RxModem, SegmentDecoder, MAX_TIMING_STEP};
+use crate::store::{AudioStore, SampleFormat};
 use crate::signals::AIR_PILOT_HZ;
 use crate::sync as syncmod;
 use crate::ultra::Downconverter;
@@ -33,6 +34,9 @@ use crate::ultra::Downconverter;
 pub const HOP_S: f64 = 0.25;
 pub const NEXT_TOLERANCE_S: f64 = 0.3;
 pub const KEEP_S: f64 = 60.0;
+/// Raw audio kept in the store while no transmission is open (P5): the bands' KEEP_S, plus
+/// room for the front ends' delay.
+pub const STORE_KEEP_S: f64 = KEEP_S + 10.0;
 pub const CUT_BLOCKS: usize = 2;
 const SR: f64 = 48000.0;
 
@@ -657,6 +661,14 @@ pub struct StreamReceiver {
     bands: Vec<BandReceiver>,
     pub results: Vec<Done>,
     pub events: Vec<StreamEvent>,
+    /// The raw input as it came (before the bands' front ends), kept for the
+    /// post-processing (stability plan P5): in memory unless the app gives a file store
+    /// (set_store). While nothing is being received only the last STORE_KEEP_S stay.
+    store: AudioStore,
+    /// Per band: (raw samples in, band samples out) after every piece. The front ends
+    /// delay and (dewarping) stretch the audio, so a stretch of a band's audio is found
+    /// in the raw audio through these pairs.
+    journal: Vec<Vec<(u64, i64)>>,
 }
 
 impl StreamReceiver {
@@ -665,22 +677,61 @@ impl StreamReceiver {
         if ultra {
             bands.push(BandReceiver::new(true, KEEP_S));
         }
-        StreamReceiver { memory: memory.unwrap_or_default(), listening, bands, results: vec![], events: vec![] }
+        let journal = vec![vec![]; bands.len()];
+        // in memory, as f32: lossless for 16 / 24-bit and float audio
+        let store = AudioStore::in_memory(SampleFormat::F32);
+        StreamReceiver { memory: memory.unwrap_or_default(), listening, bands, results: vec![], events: vec![], store,
+                         journal }
+    }
+
+    /// Keep the raw audio in this store (the app's files, in the microphone's format)
+    /// instead of memory. Before the first piece only.
+    pub fn set_store(&mut self, store: AudioStore) -> Result<(), String> {
+        if self.store.end() > 0 {
+            return Err("set_store: audio was already fed".into());
+        }
+        self.store = store;
+        Ok(())
+    }
+
+    /// The raw audio store (P5).
+    pub fn store(&self) -> &AudioStore {
+        &self.store
     }
 
     pub fn feed(&mut self, x: &[f64]) {
+        self.store.append(x);
         let mem = self.memory.clone();
-        for b in self.bands.iter_mut() {
+        for (b, j) in self.bands.iter_mut().zip(self.journal.iter_mut()) {
             let mut sh = Shared { memory: &mem, events: &mut self.events, listening: self.listening };
             b.feed(x, &mut sh, &mut self.results);
+            j.push((self.store.end(), b.buf.end()));
         }
+        self.forget_old_audio();
     }
 
     pub fn flush(&mut self) {
         let mem = self.memory.clone();
-        for b in self.bands.iter_mut() {
+        for (b, j) in self.bands.iter_mut().zip(self.journal.iter_mut()) {
             let mut sh = Shared { memory: &mem, events: &mut self.events, listening: self.listening };
             b.flush(&mut sh, &mut self.results);
+            j.push((self.store.end(), b.buf.end()));
+        }
+        self.forget_old_audio();
+    }
+
+    /// While nothing is being received, the raw audio before the last STORE_KEEP_S (and
+    /// the journal entries before it) are not needed any more.
+    fn forget_old_audio(&mut self) {
+        if self.receiving() {
+            return;
+        }
+        self.store.discard_before(self.store.end().saturating_sub((STORE_KEEP_S * SR) as u64));
+        let start = self.store.start();
+        for j in self.journal.iter_mut() {
+            // keep the last entry before the start: a stretch beginning there needs it
+            let k = j.partition_point(|e| e.0 < start).saturating_sub(1);
+            j.drain(..k);
         }
     }
 
@@ -695,5 +746,51 @@ impl StreamReceiver {
     /// The events so far (cleared).
     pub fn take_events(&mut self) -> Vec<StreamEvent> {
         std::mem::take(&mut self.events)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::header::Layout;
+    use crate::packet::CODEC_WEBP;
+    use crate::picture::LAYOUT_RAW;
+    use crate::tx::{transmit_objects, TxParams};
+
+    fn feed_all(rx: &mut StreamReceiver, x: &[f64]) {
+        for piece in x.chunks(4800) {
+            rx.feed(piece);
+        }
+    }
+
+    /// The raw store (P5): everything while a transmission is open, only the last
+    /// STORE_KEEP_S (+ one chunk) while idle.
+    #[test]
+    fn the_store_keeps_a_minute_when_idle_and_the_whole_transmission_when_receiving() {
+        let sr = SR as usize;
+        let mut rx = StreamReceiver::new(true, false, None);
+        // 3 minutes of silence: only the last ~70 s (+ a chunk) stay
+        feed_all(&mut rx, &vec![0.0; 180 * sr]);
+        let kept = (rx.store().end() - rx.store().start()) as f64 / SR;
+        assert!(kept >= STORE_KEEP_S && kept <= STORE_KEEP_S + crate::store::CHUNK_S as f64, "{kept} s kept");
+        // a transmission: while it is open, nothing of it is forgotten
+        let p = TxParams::new("air-16qam", None, 0, None, None).unwrap();
+        let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+        let payload: Vec<u8> = (0..60_000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let (sig, _) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap();
+        let start = rx.store().end();
+        let half = sig.len() / 2;
+        feed_all(&mut rx, &sig[..half]);
+        assert!(rx.receiving(), "the transmission is open");
+        assert!(rx.store().start() <= start, "its start is still kept");
+        feed_all(&mut rx, &sig[half..]);
+        feed_all(&mut rx, &vec![0.0; 3 * sr]);
+        rx.flush();
+        assert!(rx.results.iter().any(|d| d.result.as_ref().is_some_and(|r| r.payload() == Some(&payload))));
+        // the journal: raw and band ends grow together (the band lags by the front end)
+        let j = &rx.journal[0];
+        assert!(j.windows(2).all(|w| w[1].0 >= w[0].0 && w[1].1 >= w[0].1));
+        let (r, b) = j[j.len() - 2];
+        assert!((r as i64 - b).abs() < sr as i64, "raw {r} vs band {b}");
     }
 }

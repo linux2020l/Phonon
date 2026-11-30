@@ -145,6 +145,20 @@ pub fn call(h: i64, name: &str, a: &Args) -> Res {
             r.sstv_on = a.0.first().and_then(|v| v.as_bool()).unwrap_or(true);
             Ok(Out::Str(String::new()))
         }
+        "spool" => {
+            // spool(folder, format): the raw audio a post-processing may need goes to files
+            // in this folder, in the source's format ("i16" the recorder, "f32" a file),
+            // not to memory (stability plan P5). Before the first piece.
+            let dir = a.0.first().and_then(|v| v.as_str()).ok_or("spool: no folder")?;
+            let fmt = match a.0.get(1).and_then(|v| v.as_str()).unwrap_or("i16") {
+                "i16" => ic::store::SampleFormat::I16,
+                "i24" => ic::store::SampleFormat::I24,
+                _ => ic::store::SampleFormat::F32,
+            };
+            let io = crate::spool::FileChunks::new(Path::new(dir))?;
+            r.rx.set_store(ic::store::AudioStore::new(fmt, Box::new(io)))?;
+            Ok(Out::Str(String::new()))
+        }
         "receiving" => Ok(Out::Str(if r.rx.receiving() || r.sstv.receiving() { "True" } else { "False" }.into())),
         "sstv_png" => Ok(Out::Bytes(r.sstv_pic.as_ref().map_or(vec![], |p| {
             ic::image::png_rgb(&p.image, p.mode.width, p.mode.height)

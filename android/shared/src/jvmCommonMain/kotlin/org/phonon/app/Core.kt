@@ -114,6 +114,14 @@ class CoreReceiver(private val listener: RxListener) {
     /** Classic SSTV next to Phonon on / off (Settings). */
     fun detectSstv(on: Boolean) { Core.rxCallStr(handle, "detect_sstv", Core.json(arrayOf(on))) }
 
+    /** The raw audio the post-processing may need goes to files in [dir] (deleted with the
+     *  receiver), in [format]: "i16" for the recorder's 16-bit blocks, "f32" for a file
+     *  (any format, resampled). Without it the core keeps that audio in memory. Call it
+     *  before the first feed. A failure (no such folder) leaves it in memory. */
+    fun spool(dir: File, format: String) {
+        runCatching { Core.rxCallStr(handle, "spool", Core.json(arrayOf(dir.absolutePath, format))) }
+    }
+
     /** The picture from what arrived so far, as PNG (empty: nothing to show), at most
      *  [Pictures.DISPLAY_MAX_SIDE] (full = true: the full size, for saving; may not fit a
      *  phone's memory for 8K: [savePicture] prefers the received file itself). */

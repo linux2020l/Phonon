@@ -133,7 +133,7 @@ object RxModel : RxListener {
     private fun start() {
         val st = SettingsStore.current
         clear()
-        receiver = CoreReceiver(this).also { it.detectSstv(st.detectSstv) }
+        receiver = CoreReceiver(this).also { it.detectSstv(st.detectSstv); it.spool(File(appDataDir(), "tmp"), "i16") }
         org.phonon.app.Neural.loadDecoders()          // a neural picture can be shown when it comes
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         wav = if (st.saveAudio) runCatching { recordDir.mkdirs(); WavFileWriter(File(recordDir, "live_$stamp.wav")) }.getOrNull() else null
@@ -207,7 +207,7 @@ object RxModel : RxListener {
             post { clear(); statusLine = tr("Decoding the recording…") }
             thread(name = "file-decoder") {
                 org.phonon.app.Neural.NETS.forEach { runCatching { org.phonon.app.Neural.ensure("${it}_dec") } }
-                val r = CoreReceiver(this).also { it.detectSstv(SettingsStore.current.detectSstv) }
+                val r = CoreReceiver(this).also { it.detectSstv(SettingsStore.current.detectSstv); it.spool(File(appDataDir(), "tmp"), "f32") }
                 receiver = r
                 try {
                     r.feedWav(bytes)
