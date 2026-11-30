@@ -78,7 +78,7 @@ class LoopbackTest {
             .filter { it["name"]!!.jsonPrimitive.content != "original" }
             .map { o -> o["name"]!!.jsonPrimitive.content to o["box"]!!.jsonArray.let { b -> b[0].jsonPrimitive.int to b[1].jsonPrimitive.int } }
         val modems = Json.parseToJsonElement(Core.str("modem_choices")).jsonArray.map { it.jsonArray[0].jsonPrimitive.content }
-            .filter { !it.endsWith("-analog") }
+            .filter { !it.endsWith("-analog") && !it.endsWith("-ml") }   // neural modems: NeuralTest (needs the models)
         val failures = mutableListOf<String>()
         for (m in modems) {
             val t0 = System.currentTimeMillis()
