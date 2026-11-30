@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use crate::header::{self, Header, Kind, Layout, Newer};
 use crate::ldpc;
-use crate::rx::{BlockParams, Event, Fec, MemoryNote, RxMemory, RxState};
+use crate::rx::{SharedState, BlockParams, Event, Fec, MemoryNote, RxMemory, RxState};
 use crate::segment::{RxModem, SegmentDecoder, MAX_TIMING_STEP};
 use crate::{analog, doppler, image, ofdm, signals, sync, ultra};
 
@@ -324,11 +324,30 @@ pub fn receive(samples: &[f64], use_erasures: bool, listening: bool, memory: Opt
 pub fn receive_band(samples: &[f64], use_erasures: bool, listening: bool, memory: Option<&mut RxMemory>,
                     ultra: bool) -> Outcome {
     let mut events = Vec::new();
-    let result = receive_band_inner(samples, use_erasures, listening, memory, ultra, &mut events);
+    let result = receive_band_inner(samples, use_erasures, listening, Target::Memory(memory), ultra, &mut events);
     Outcome { result, events }
 }
 
-fn receive_band_inner(samples: &[f64], use_erasures: bool, listening: bool, mut memory: Option<&mut RxMemory>,
+/// receive_band for one window of a transmission whose state is already open (the
+/// stream's post-processing, stability plan P5): only picture `image_id`'s segments are
+/// decoded, straight into `st` (its fountain decoders), without RxMemory, which would
+/// reset the state's counters at every window.
+pub fn receive_band_into(samples: &[f64], use_erasures: bool, listening: bool, st: SharedState, image_id: u16,
+                         ultra: bool) -> Outcome {
+    let mut events = Vec::new();
+    let result = receive_band_inner(samples, use_erasures, listening, Target::State { st, image_id }, ultra, &mut events);
+    Outcome { result, events }
+}
+
+/// Where receive_band puts what it decodes.
+enum Target<'a> {
+    /// a state from the memory of unfinished pictures (or a fresh one)
+    Memory(Option<&'a mut RxMemory>),
+    /// this state, for this picture only
+    State { st: SharedState, image_id: u16 },
+}
+
+fn receive_band_inner(samples: &[f64], use_erasures: bool, listening: bool, target: Target,
                       ultra: bool, events: &mut Vec<Event>) -> Result<ReceiveResult, ReceiveError> {
     let mut syncs: Vec<Sync> = sync::find_all_preambles(samples, sync::DETECT_THRESHOLD).into_iter()
         .filter(|s| s.score >= MIN_PREAMBLE_SCORE)
@@ -342,7 +361,10 @@ fn receive_band_inner(samples: &[f64], use_erasures: bool, listening: bool, mut 
     let mut headers: Vec<(Option<Header>, f64)> = syncs.iter().zip(newer.iter_mut())
         .map(|(s, nv)| read_header(samples, s, ultra, nv)).collect();
     let headers_ok = headers.iter().filter(|h| h.0.is_some()).count();
-    let good: Vec<usize> = (0..headers.len()).filter(|&i| headers[i].0.is_some()).collect();
+    let only = match &target { Target::State { image_id, .. } => Some(*image_id), Target::Memory(_) => None };
+    let good: Vec<usize> = (0..headers.len())
+        .filter(|&i| headers[i].0.as_ref().is_some_and(|h| only.is_none_or(|id| h.image_id == id)))
+        .collect();
     if listening {
         for ((s, (h, _)), nv) in syncs.iter().zip(&headers).zip(&newer) {
             events.push(Event::Preamble { start: s.start, score: s.score, freq_offset_hz: s.freq_offset_hz,
@@ -386,9 +408,14 @@ fn receive_band_inner(samples: &[f64], use_erasures: bool, listening: bool, mut 
     let mut part_list: Vec<Vec<usize>> = parts.into_iter().map(|(_, v)| v).collect();
     part_list.sort_by_key(|idx| syncs[idx[0]].start); // stable, as Python's sorted
 
-    let (st_rc, note) = match memory.as_deref_mut() {
-        Some(m) => m.state(image_id, listening),
-        None => (Rc::new(RefCell::new(RxState { listening, ..Default::default() })), None),
+    let (mut memory, given) = match target {
+        Target::Memory(m) => (m, None),
+        Target::State { st, .. } => (None, Some(st)),
+    };
+    let (st_rc, note) = match (given, memory.as_deref_mut()) {
+        (Some(st), _) => (st, None),
+        (None, Some(m)) => m.state(image_id, listening),
+        (None, None) => (Rc::new(RefCell::new(RxState { listening, ..Default::default() })), None),
     };
     if let Some(note) = note {
         if listening {

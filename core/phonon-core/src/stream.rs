@@ -37,6 +37,9 @@ pub const KEEP_S: f64 = 60.0;
 /// Raw audio kept in the store while no transmission is open (P5): the bands' KEEP_S, plus
 /// room for the front ends' delay.
 pub const STORE_KEEP_S: f64 = KEEP_S + 10.0;
+/// Raw audio read on both sides of a post-processing window (the front end's pilot
+/// tracker locks in it).
+pub const RAW_MARGIN_S: f64 = 3.0;
 pub const CUT_BLOCKS: usize = 2;
 const SR: f64 = 48000.0;
 
@@ -150,6 +153,9 @@ struct Shared<'a> {
     memory: &'a RefCell<RxMemory>,
     events: &'a mut Vec<StreamEvent>,
     listening: bool,
+    /// the raw input and this band's journal (the post-processing reads them, P5)
+    store: &'a mut AudioStore,
+    journal: &'a [(u64, i64)],
 }
 
 /// What the stream reports: the receiver's events, or the end of a transmission.
@@ -577,6 +583,32 @@ impl BandReceiver {
         true
     }
 
+    /// Band samples [a, b) made again from the raw store: the raw stretch they came from
+    /// (found through the journal) plus RAW_MARGIN_S on both sides (the pilot tracker
+    /// locks there), through a fresh front end. The window's samples are not aligned with
+    /// the band's (the receiver finds the preambles in it itself); a stretch the store no
+    /// longer has (or never had: a failed disk) comes back shorter or empty.
+    fn band_window(sh: &mut Shared, ultra: bool, a: i64, b: i64) -> Vec<f64> {
+        let margin = (RAW_MARGIN_S * SR) as i64;
+        let to_raw = |band: i64| -> i64 {
+            let j = sh.journal;
+            if j.is_empty() {
+                return band;
+            }
+            // the first entry at or after this band sample: the band lags the raw input
+            // by the front end's delay there
+            let k = j.partition_point(|e| e.1 < band).min(j.len() - 1);
+            j[k].0 as i64 - (j[k].1 - band)
+        };
+        let ra = (to_raw(a) - margin).max(0) as u64;
+        let rb = (to_raw(b) + margin).max(0) as u64;
+        let raw = sh.store.read(ra, (rb - ra.min(rb)) as usize).unwrap_or_default();
+        if raw.is_empty() {
+            return raw;
+        }
+        if ultra { crate::ultra::to_baseband(&raw) } else { crate::doppler::dewarp(&raw, AIR_PILOT_HZ) }
+    }
+
     /// Report the transmission ("done") and go back to listening.
     fn finalize(&mut self, resume_at: Option<i64>, sh: &mut Shared, results: &mut Vec<Done>) {
         let sess = self.session.take().unwrap();
@@ -584,7 +616,6 @@ impl BandReceiver {
         let complete = { let mut s = st.borrow_mut(); !s.objects.is_empty() && s.all_complete(n_objects(&sess.layout)) };
         let mut result: Option<ReceiveResult> = None;
         let mut batch = false;
-        let base = self.buf.base;
         if !complete {
             // one batch pass over everything kept; only news is passed on
             let (mut seen, mut reported) = {
@@ -593,31 +624,48 @@ impl BandReceiver {
                     .flat_map(|(&o, ob)| ob.decoder.symbols().keys().map(move |&e| (o, e))).collect();
                 (seen, s.reported.clone())
             };
-            let end = resume_at.or(sess.rescan_from).unwrap_or(self.buf.end()) - base;
-            let start = (sess.lookback_from - base).max(0);
-            let (a, b) = (start.min(self.buf.data.len() as i64) as usize,
-                          end.clamp(0, self.buf.data.len() as i64) as usize);
-            let audio: &[f64] = if b > a { &self.buf.data[a..b] } else { &[] };
-            let out = {
-                let mut mem = sh.memory.borrow_mut();
-                receiver::receive_band(audio, true, sh.listening, Some(&mut mem), self.ultra)
-            };
-            for e in out.events {
-                let keep = match &e {
-                    Event::Packet { obj, esi, .. } => seen.insert((*obj, *esi)),
-                    Event::Object { obj, .. } => reported.insert(*obj),
-                    Event::Preamble { .. } | Event::Layout(_) | Event::CodewordFailed { .. } | Event::Memory { .. } => false,
-                    _ => true,
-                };
-                if keep {
-                    Self::emit(sh, e);
+            // The post-processing (stability plan P5): the transmission's audio again, window
+            // by window, read from the raw store (not kept in RAM), each window through a
+            // fresh front end and the batch receiver, straight into this transmission's
+            // state; only news is passed on. A window = two segments + a preamble, one
+            // segment apart: every segment is whole in one, with a neighbour (a segment
+            // whose preamble was lost is placed by its neighbours). It stops as soon as
+            // everything is complete. The counters stay the live pass's: the
+            // post-processing only adds packets.
+            if let Some(seg) = sess.part.as_ref().map(|p| p.seg_len) {
+                let end = resume_at.or(sess.rescan_from).unwrap_or(self.buf.end());
+                let start = sess.lookback_from.max(0);
+                let live = { let s = st.borrow(); (s.total, s.failed, s.corrected, s.max_drift) };
+                let n_obj = n_objects(&sess.layout);
+                let (win, hop) = (2 * seg + self.pre_len, seg);
+                let mut a = start;
+                while a < end {
+                    let b = (a + win).min(end);
+                    let audio = Self::band_window(sh, self.ultra, a, b);
+                    if audio.len() as i64 >= self.pre_len {
+                        let out = receiver::receive_band_into(&audio, true, sh.listening, st.clone(), sess.image_id,
+                                                              self.ultra);
+                        for e in out.events {
+                            let keep = match &e {
+                                Event::Packet { obj, esi, .. } => seen.insert((*obj, *esi)),
+                                Event::Object { obj, .. } => reported.insert(*obj),
+                                Event::Preamble { .. } | Event::Layout(_) | Event::CodewordFailed { .. }
+                                | Event::Memory { .. } | Event::Block { .. } => false,
+                                _ => true,
+                            };
+                            if keep {
+                                Self::emit(sh, e);
+                            }
+                        }
+                        batch = true;
+                    }
+                    if b >= end || st.borrow_mut().all_complete(n_obj) {
+                        break;
+                    }
+                    a += hop;
                 }
-            }
-            if let Ok(r) = out.result {
-                if r.image_id == sess.image_id {
-                    result = Some(r);
-                    batch = true;
-                }
+                let mut s = st.borrow_mut();
+                (s.total, s.failed, s.corrected, s.max_drift) = live;
             }
         }
         if result.is_none() && !st.borrow().objects.is_empty() {
@@ -703,8 +751,11 @@ impl StreamReceiver {
         self.store.append(x);
         let mem = self.memory.clone();
         for (b, j) in self.bands.iter_mut().zip(self.journal.iter_mut()) {
-            let mut sh = Shared { memory: &mem, events: &mut self.events, listening: self.listening };
-            b.feed(x, &mut sh, &mut self.results);
+            {
+                let mut sh = Shared { memory: &mem, events: &mut self.events, listening: self.listening,
+                                      store: &mut self.store, journal: j };
+                b.feed(x, &mut sh, &mut self.results);
+            }
             j.push((self.store.end(), b.buf.end()));
         }
         self.forget_old_audio();
@@ -713,8 +764,11 @@ impl StreamReceiver {
     pub fn flush(&mut self) {
         let mem = self.memory.clone();
         for (b, j) in self.bands.iter_mut().zip(self.journal.iter_mut()) {
-            let mut sh = Shared { memory: &mem, events: &mut self.events, listening: self.listening };
-            b.flush(&mut sh, &mut self.results);
+            {
+                let mut sh = Shared { memory: &mem, events: &mut self.events, listening: self.listening,
+                                      store: &mut self.store, journal: j };
+                b.flush(&mut sh, &mut self.results);
+            }
             j.push((self.store.end(), b.buf.end()));
         }
         self.forget_old_audio();

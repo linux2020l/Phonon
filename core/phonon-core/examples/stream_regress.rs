@@ -119,6 +119,8 @@ fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[u8]>) -> (Vec
                             "ok": r.ok(), "modem": r.modem, "fec": r.fec,
                             "objects": format!("{}/{}", r.objects.values().filter(|o| o.is_some()).count(), r.objects.len()),
                             "total": r.codewords_total, "lost": r.codewords_failed,
+                            // how close to complete: distinct symbols vs the source symbols needed
+                            "symbols": r.symbols_received, "k": r.k,
                             "first_fail": first_fail, "snr_med": snr_med, "batch": d.batch,
                         }),
                         None => json!({"ok": false, "reason": d.reason, "first_fail": first_fail, "batch": d.batch}),
@@ -333,8 +335,11 @@ fn compare(a: &str, b: &str) {
     println!("A {} {}  ->  B {} {}", a, ja["commit"], b, jb["commit"]);
     let empty = serde_json::Map::new();
     let (ra, rb) = (ja["results"].as_object().unwrap_or(&empty), jb["results"].as_object().unwrap_or(&empty));
-    let key = |d: &Value| format!("ok={} objects={} lost={} first_fail={} batch={}{}", d["ok"], d["objects"], d["lost"],
-                                  d["first_fail"], d["batch"], d.get("reason").map_or(String::new(), |r| format!(" {r}")));
+    // the outcome: complete, objects, fountain symbols collected (the counters of codewords
+    // and the batch flag are shown, but they are bookkeeping, not what was received)
+    let key = |d: &Value| format!("ok={} objects={} symbols={}/{}{}", d["ok"], d["objects"], d["symbols"], d["k"],
+                                  d.get("reason").map_or(String::new(), |r| format!(" {r}")));
+    let info = |d: &Value| format!("   (lost={} first_fail={} batch={})", d["lost"], d["first_fail"], d["batch"]);
     let (mut same, mut diff, mut ok_a, mut ok_b) = (0, 0, 0, 0);
     let mut names: Vec<&String> = ra.keys().chain(rb.keys()).collect();
     names.sort();
@@ -350,7 +355,10 @@ fn compare(a: &str, b: &str) {
                 same += 1;
             } else {
                 diff += 1;
-                println!("{name}#{i}\n   A {}\n   B {}", x.unwrap_or("-".into()), y.unwrap_or("-".into()));
+                println!("{name}#{i}
+   A {}{}
+   B {}{}", x.unwrap_or("-".into()), da.get(i).map(info).unwrap_or_default(),
+                         y.unwrap_or("-".into()), db.get(i).map(info).unwrap_or_default());
             }
         }
     }
