@@ -40,6 +40,7 @@ pub mod rx_status;
 pub mod segment;
 pub mod signals;
 pub mod signing;
+pub mod store;
 pub mod stream;
 pub mod sstv;
 pub mod sync;
