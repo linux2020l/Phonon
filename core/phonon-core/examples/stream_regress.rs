@@ -289,6 +289,13 @@ fn sim(out: &str, seconds: f64, seeds: u64) {
 
 /// One simulated case with every event printed (the same case as in `sim`).
 fn trace(name: &str, seconds: f64, seeds: u64) {
+    if name.ends_with(".wav") {
+        // a recording: every event of it
+        TRACE.store(true, Ordering::Relaxed);
+        let v = one(&root().join(name));
+        println!("{}", serde_json::to_string_pretty(&v["done"]).unwrap());
+        return;
+    }
     // any modem, not only those of MODEMS: the name's first word
     let modem = name.split(' ').next().unwrap_or("");
     let Some(c) = sim_cases(seconds, seeds, &[modem]).into_iter().find(|c| c.name == name) else {
@@ -435,7 +442,8 @@ fn main() {
     match args.first().map(|s| s.as_str()) {
         Some("run") if args.len() >= 2 => run(&args[1], &args[2..]),
         Some("compare") if args.len() == 3 => compare(&args[1], &args[2]),
-        // trace "air-qpsk snr+2 clean s1" [SECONDS] [SEEDS]: one sim case, every event
+        // trace "air-qpsk snr+2 clean s1" [SECONDS] [SEEDS]: one sim case, every event;
+        // trace out/live/REC.wav: one recording, every event
         Some("trace") if args.len() >= 2 => {
             let seconds = args.get(2).and_then(|v| v.parse().ok()).unwrap_or(60.0);
             let seeds = args.get(3).and_then(|v| v.parse().ok()).unwrap_or(2);
