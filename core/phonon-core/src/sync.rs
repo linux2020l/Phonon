@@ -69,7 +69,90 @@ pub fn decimate8(x: &[f64]) -> Vec<f64> {
 }
 
 /// Coarse scores: (best score per window position, its offset, hop in input samples).
+///
+/// The score of position p needs the tone energies of windows p, p + step, ..., p + 6 step
+/// (the preamble's 7 tones), so only the last 6 step + 1 windows are kept, in a ring:
+/// 61 x 301 values whatever the length. (Before stability plan P4 every window of the
+/// whole recording was kept: 200 windows x 301 bins x 8 bytes = 480 kB per second of
+/// audio, more than the audio itself, 1.7 GB for an hour.) Same arithmetic in the same
+/// order as before (`coarse_scores_reference` in the tests): the same scores, bit for bit.
 fn coarse_scores(samples: &[f64]) -> Option<(Vec<f64>, Vec<f64>, usize)> {
+    let fs = FS / DECIM as f64;
+    let x = decimate8(samples);
+    let slot = (SLOT_SECONDS * fs).round() as usize; // 300
+    if x.len() < slot {
+        return None;
+    }
+    let n_win = (x.len() - slot) / HOP + 1;
+    if n_win < 7 * slot / HOP + 1 {
+        return None;
+    }
+    let nfft = slot * PAD;
+    let nb = nfft / 2 + 1;
+    let bin_hz = fs / nfft as f64;
+    let band = (TONE_HZ[0] - MAX_OFFSET_HZ - 50.0, TONE_HZ[6] + MAX_OFFSET_HZ + 50.0);
+    let step = slot / HOP;
+    let n_pos = n_win - 6 * step;
+    let n_df = (2.0 * MAX_OFFSET_HZ / DF_STEP) as usize + 1;
+    let dfs: Vec<f64> = (0..n_df).map(|i| -MAX_OFFSET_HZ + DF_STEP * i as f64).collect();
+    let bins: Vec<Vec<usize>> = COSTAS_TONES.iter()
+        .map(|&t| dfs.iter().map(|&df| round_half_even((t + df) / bin_hz) as usize).collect())
+        .collect();
+    let mut planner = FftPlanner::<f64>::new();
+    let fft = planner.plan_fft_forward(nfft);
+    // the ring: window w lives in row w % ring
+    let ring = 6 * step + 1;
+    let mut e_tone = vec![0.0f64; ring * nb];
+    let mut e_band = vec![0.0f64; ring];
+    let mut buf = vec![Complex64::new(0.0, 0.0); nfft];
+    let mut spec = vec![0.0f64; nb];
+    let mut best_score = vec![0.0f64; n_pos];
+    let mut best_df = vec![0.0f64; n_pos];
+    for w in 0..n_win {
+        let row = w % ring;
+        for (i, c) in buf.iter_mut().enumerate() {
+            *c = if i < slot { Complex64::new(x[w * HOP + i] * HANN_300[i], 0.0) } else { Complex64::new(0.0, 0.0) };
+        }
+        fft.process(&mut buf);
+        for k in 0..nb {
+            spec[k] = buf[k].norm_sqr();
+        }
+        e_band[row] = (0..nb).filter(|&k| {
+            let f = k as f64 * fs / nfft as f64;
+            f >= band.0 && f <= band.1
+        }).map(|k| spec[k]).sum();
+        for k in 0..nb {
+            // a tone's energy = its bin +-1 (np.roll wraps around)
+            e_tone[row * nb + k] = spec[k] + spec[(k + nb - 1) % nb] + spec[(k + 1) % nb];
+        }
+        // window w is the last (7th) tone of position p = w - 6 step: score it now
+        if w < 6 * step {
+            continue;
+        }
+        let p = w - 6 * step;
+        let mut best = f64::NEG_INFINITY;
+        let mut bi = 0;
+        for d in 0..n_df {
+            let mut s = 0.0;
+            for i in 0..7 {
+                let r = (p + i * step) % ring;
+                s += e_tone[r * nb + bins[i][d]] / e_band[r].max(1e-30);
+            }
+            let s = s / 7.0;
+            if s > best {
+                best = s;
+                bi = d;
+            }
+        }
+        best_score[p] = best;
+        best_df[p] = dfs[bi];
+    }
+    Some((best_score, best_df, HOP * DECIM))
+}
+
+/// The coarse scores as before P4 (every window kept): the reference of the ring version.
+#[cfg(test)]
+fn coarse_scores_reference(samples: &[f64]) -> Option<(Vec<f64>, Vec<f64>, usize)> {
     let fs = FS / DECIM as f64;
     let x = decimate8(samples);
     let slot = (SLOT_SECONDS * fs).round() as usize; // 300
@@ -371,6 +454,32 @@ pub fn find_all_preambles(samples: &[f64], threshold: f64) -> Vec<SyncResult> {
 mod tests {
     use super::*;
     use crate::signals::preamble;
+
+    /// The ring version gives the very same scores and offsets as keeping every window:
+    /// noise with preambles of both kinds at odd places, too short inputs, an exact fit.
+    #[test]
+    fn ring_scores_equal_the_full_table() {
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut noise = |n: usize| -> Vec<f64> {
+            (0..n).map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                (seed >> 11) as f64 / (1u64 << 53) as f64 - 0.5
+            }).collect()
+        };
+        let mut x = noise(30_011);
+        x.extend(preamble(false).iter().map(|v| v * 0.3));
+        x.extend(noise(77_777));
+        x.extend(preamble(true).iter().map(|v| v * 0.1));
+        x.extend(noise(12_345));
+        for len in [0, 1000, 17_000, 23_000, x.len()] {
+            let a = coarse_scores(&x[..len]);
+            let b = coarse_scores_reference(&x[..len]);
+            assert_eq!(a, b, "length {len}");
+        }
+        assert!(coarse_scores(&x).is_some());
+    }
 
     #[test]
     fn finds_both_kinds_at_their_place() {
