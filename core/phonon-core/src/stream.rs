@@ -129,6 +129,9 @@ struct Session {
     good_before: usize,
     rescan_from: Option<i64>,
     cut_searched: i64,
+    /// joined at the postamble: nothing was decoded live, the post-processing is the
+    /// whole reception (always run)
+    late: bool,
     /// where the open segment's preamble starts (also a guessed one's)
     seg_from: i64,
     /// [start, end) of the segments the live pass decoded whole, every codeword good: the
@@ -172,6 +175,23 @@ pub struct PostStats {
     pub objects_total: usize,
     pub missing_before: usize,
     pub k_before: usize,
+    /// not run: not worth it (POST_MAX_MISSING)
+    pub declined: bool,
+}
+
+/// The post-processing runs only when it has a chance (plan 5.3b, variant B, the author
+/// 2026-11-30): every object of the picture heard and at most this share of their source
+/// symbols missing. Measured after the clock fix (5f24423): it completed 1 of 83
+/// simulated transmissions (2 of 995 symbols missing) and 0 of 20 live ones (median
+/// 52 % / 86 % missing), for ~2700 s of CPU. A picture not completed stays in the
+/// memory of unfinished pictures: a repeat completes it.
+pub const POST_MAX_MISSING: f64 = 0.10;
+
+impl PostStats {
+    fn worth_it(&self) -> bool {
+        self.objects_total > 0 && self.objects_heard == self.objects_total
+            && self.missing_before as f64 <= POST_MAX_MISSING * self.k_before as f64
+    }
 }
 
 struct Shared<'a> {
@@ -355,6 +375,7 @@ impl BandReceiver {
         let base = self.buf.base;
         if let Some(sess) = self.session.as_mut() {
             sess.dec = None;
+            sess.late = true;
             sess.lookback_from = base;
             sess.rescan_from = Some(s.start + sync_samples(blip_kind(s)));
             self.finalize(None, sh, results);
@@ -377,7 +398,7 @@ impl BandReceiver {
         self.session = Some(Session {
             image_id: h.image_id, layout: h.layout, anchor: s.clone(), st, syncs: 1, headers: 1, dec: None, part: None,
             n_before, lookback_from: 0, next_at: 0, n_blocks: 0, first_block: 0, df: 0.0, inferred: false,
-            good_before: 0, rescan_from: None, cut_searched: 0, seg_from: s.start, clean: vec![],
+            good_before: 0, rescan_from: None, cut_searched: 0, seg_from: s.start, clean: vec![], late: false,
         });
         if !self.start_part(s, h, timing) {
             // a modem or FEC the core lacks: report the transmission as not received
@@ -682,7 +703,8 @@ impl BandReceiver {
             post.missing_before = s.objects.values().filter(|o| !o.complete())
                 .map(|o| o.k().saturating_sub(o.decoder.rank())).sum();
         }
-        if !complete {
+        post.declined = !complete && !sess.late && !post.worth_it();
+        if !complete && !post.declined {
             // one batch pass over everything kept; only news is passed on
             let (mut seen, mut reported) = {
                 let s = st.borrow();
@@ -922,6 +944,34 @@ mod tests {
         assert!(j.windows(2).all(|w| w[1].0 >= w[0].0 && w[1].1 >= w[0].1));
         let (r, b) = j[j.len() - 2];
         assert!((r as i64 - b).abs() < sr as i64, "raw {r} vs band {b}");
+    }
+
+    /// Joining at the postamble (every data preamble missed): nothing is decoded live, so
+    /// the post-processing is the whole reception and runs whatever is missing.
+    #[test]
+    fn a_late_join_is_post_processed() {
+        let p = TxParams::new("air-16qam", None, 0, None, None).unwrap();
+        let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+        let payload: Vec<u8> = (0..150_000u32).map(|i| (i * 13 % 251) as u8).collect();
+        let (sig, _) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap();
+        // where the preambles are: one receiver hears it all
+        let mut all = StreamReceiver::new(true, false, None);
+        feed_all(&mut all, &sig);
+        all.flush();
+        let starts: Vec<i64> = all.take_events().iter().filter_map(|e| match e {
+            StreamEvent::Rx(Event::Preamble { start, header: Some(h), .. }) if !h.postamble => Some(*start),
+            _ => None,
+        }).collect();
+        assert!(starts.len() >= 2, "{} data preambles", starts.len());
+        // another one starts listening 1 s after the last data preamble
+        let from = (*starts.last().unwrap() as usize) + SR as usize;
+        let mut rx = StreamReceiver::new(true, false, None);
+        feed_all(&mut rx, &sig[from..]);
+        feed_all(&mut rx, &vec![0.0; 2 * SR as usize]);
+        rx.flush();
+        let d = rx.results.iter().find(|d| d.result.is_some()).expect("a result");
+        assert!(!d.post.declined && d.post.windows > 0, "{:?}", d.post);
+        assert!(d.result.as_ref().unwrap().symbols_received > 0);
     }
 
     /// The post-processing skips a window only when clean segments cover all of it

@@ -157,7 +157,8 @@ fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[u8]>) -> (Vec
                     v["post"] = json!({"windows": d.post.windows, "skipped": d.post.skipped,
                                        "secs": r2(d.post.secs), "longest_s": r2(d.post.longest_s),
                                        "objects_before": format!("{}/{}", d.post.objects_heard, d.post.objects_total),
-                                       "missing_before": d.post.missing_before, "k_before": d.post.k_before});
+                                       "missing_before": d.post.missing_before, "k_before": d.post.k_before,
+                                       "declined": d.post.declined});
                     if let Some(want) = expect {
                         // complete AND the very bytes sent (a wrong "complete" would be a bug)
                         v["payload_ok"] = json!(d.result.as_ref().and_then(|r| r.payload()).is_some_and(|p| p == want));
@@ -370,8 +371,8 @@ fn write_results(out: &str, all: BTreeMap<String, Value>, t0: Instant) {
     let longest = all.iter().flat_map(|(name, v)| v["done"].as_array().into_iter().flatten()
         .filter_map(move |d| Some((d.get("post")?["longest_s"].as_f64()?, name.as_str(), d["modem"].as_str().unwrap_or("?")))))
         .fold((0.0, "", ""), |m, x| if x.0 > m.0 { x } else { m });
-    println!("post-processing: {pw} windows decoded, {ps} skipped, {psecs:.0} s; longest window {:.1} s ({}, {})",
-             longest.0, longest.2, longest.1);
+    let declined = posts.iter().filter(|p| p["declined"] == true).count();
+    println!("post-processing: {pw} windows decoded, {ps} skipped, {declined} transmissions declined, {psecs:.0} s; longest window {:.1} s ({}, {})", longest.0, longest.2, longest.1);
     let j = json!({"commit": commit, "core_changed": dirty, "results": all});
     std::fs::write(out, serde_json::to_string_pretty(&j).unwrap()).unwrap();
     println!("-> {out}");
