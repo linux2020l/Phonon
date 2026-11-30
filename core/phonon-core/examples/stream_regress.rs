@@ -10,6 +10,13 @@
 //!   cargo run --release -p phonon-core --example stream_regress -- run ../out/regress/stream_NAME.json
 //!   cargo run --release -p phonon-core --example stream_regress -- run OUT.json out/live/live_2026*.wav
 //!   cargo run --release -p phonon-core --example stream_regress -- compare A.json B.json
+//!   cargo run --release -p phonon-core --example stream_regress -- sim ../out/regress/sim_NAME.json [SECONDS] [SEEDS]
+//!
+//! `sim`: simulated transmissions instead of recordings (channel.rs): every modem of
+//! MODEMS at SNRs around its need_db mark, clean / with short bursts / with long fades
+//! (whole preambles lost), 30 ppm clock error, random bytes of about SECONDS of airtime;
+//! "payload_ok" checks the received bytes against the sent ones. Nothing in memory grows
+//! with SECONDS except the receiver itself (the transmitter and the channel stream).
 //!
 //! The default recordings are those of live_regress.py (DEFAULT_GLOBS): the recordings in
 //! out/live, not the files that were played. ~1-3 min on 16 cores for the 84 recordings.
@@ -20,12 +27,22 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
+use phonon_core::channel::{Channel, ChannelParams, Rng};
+use phonon_core::header::Layout;
+use phonon_core::packet::CODEC_WEBP;
+use phonon_core::picture::LAYOUT_RAW;
 use phonon_core::rx::Event;
+use phonon_core::rx_status::need_db;
+use phonon_core::segment::RxModem;
 use phonon_core::stream::{StreamEvent, StreamReceiver};
+use phonon_core::tx::{self, TxParams};
+use phonon_core::tx_stream::TxStream;
 use phonon_core::wav;
 use serde_json::{json, Value};
 
 const SR: u32 = 48000;
+/// "send more" fraction (the apps' MORE_FRACTION; unused here: round 0)
+const MORE: f64 = 0.3;
 const DEFAULT_GLOBS: [&str; 5] = ["out/live/live_*.wav", "out/live/phone/*live_*.wav", "out/live/morning/rec*.wav",
                                   "out/live/ab_pilot/rec*.wav", "out/live/ab_pilot/*_rec.wav"];
 
@@ -72,6 +89,17 @@ fn one(path: &Path) -> Value {
     };
     drop(bytes);
     let x = wav::resample(&x, rate, SR);
+    let (done, _) = listen(x.chunks(SR as usize / 10).map(|c| c.to_vec()), None);
+    let audio_s = x.len() as f64 / SR as f64;
+    let secs = t0.elapsed().as_secs_f64();
+    json!({"audio_s": (audio_s * 10.0).round() / 10.0, "decode_s": (secs * 10.0).round() / 10.0,
+           "realtime": (secs / audio_s.max(1e-9) * 1000.0).round() / 1000.0, "done": done})
+}
+
+/// Pieces of audio through a fresh stream receiver: its "done"s (with "payload_ok" when
+/// the sent bytes are given) and the seconds the receiver itself took.
+fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[u8]>) -> (Vec<Value>, f64) {
+    let mut rx_s = 0.0;
     let mut rx = StreamReceiver::new(true, true, None);
     // block events of the transmission now open, moved to its "done" when it ends
     let mut blocks: Vec<(usize, usize, Option<f64>)> = vec![];
@@ -85,7 +113,7 @@ fn one(path: &Path) -> Value {
                     let mut snr: Vec<f64> = blocks.iter().filter_map(|b| b.2).collect();
                     snr.sort_by(|a, b| a.partial_cmp(b).unwrap());
                     let snr_med = snr.get(snr.len() / 2).map(|v| (v * 10.0).round() / 10.0);
-                    let v = match &d.result {
+                    let mut v = match &d.result {
                         Some(r) => json!({
                             "at_s": (r.preamble_start_s * 10.0).round() / 10.0,
                             "ok": r.ok(), "modem": r.modem, "fec": r.fec,
@@ -95,6 +123,10 @@ fn one(path: &Path) -> Value {
                         }),
                         None => json!({"ok": false, "reason": d.reason, "first_fail": first_fail, "batch": d.batch}),
                     };
+                    if let Some(want) = expect {
+                        // complete AND the very bytes sent (a wrong "complete" would be a bug)
+                        v["payload_ok"] = json!(d.result.as_ref().and_then(|r| r.payload()).is_some_and(|p| p == want));
+                    }
                     done.push(v);
                     blocks.clear();
                 }
@@ -103,16 +135,180 @@ fn one(path: &Path) -> Value {
         }
         rx.results.clear(); // (the stream keeps every result otherwise: P5 notes it)
     };
-    for piece in x.chunks(SR as usize / 10) {
-        rx.feed(piece);
+    for piece in pieces {
+        let t = Instant::now();
+        rx.feed(&piece);
         take(&mut rx, &mut done, &mut blocks);
+        rx_s += t.elapsed().as_secs_f64();
     }
+    let t = Instant::now();
     rx.flush();
     take(&mut rx, &mut done, &mut blocks);
-    let audio_s = x.len() as f64 / SR as f64;
-    let secs = t0.elapsed().as_secs_f64();
-    json!({"audio_s": (audio_s * 10.0).round() / 10.0, "decode_s": (secs * 10.0).round() / 10.0,
-           "realtime": (secs / audio_s.max(1e-9) * 1000.0).round() / 1000.0, "done": done})
+    rx_s += t.elapsed().as_secs_f64();
+    (done, rx_s)
+}
+
+// ------------------------------------------------------------------ simulated transmissions
+
+/// Dropout profiles: none; short bursts (flutter, clicks); long fades that can take a
+/// whole preamble or header (1.5 s every 45 s on average).
+const DROPS: [(&str, Option<(f64, f64)>); 3] = [("clean", None), ("bursts", Some((1.0, 0.02))), ("fades", Some((1.0 / 45.0, 1.5)))];
+/// SNR relative to the modem's need_db mark IN ITS OWN BAND: below, at, above, well above.
+/// (need_db is an in-band SNR; the channel's SNR is in 3 kHz, the project's reference:
+/// a modem B Hz wide gets 10 log10(B / 3000) dB more in 3 kHz terms.)
+const SNR_OFFSETS: [f64; 5] = [-2.0, 0.0, 2.0, 4.0, 10.0];
+const MODEMS: [&str; 8] = ["air-16qam", "air-64qam", "air-256qam", "air-1024qam", "room-16qam", "narrow-qpsk",
+                           "ultra-64qam", "air-qpsk"];
+const CLOCK_PPM: f64 = 30.0;
+
+struct Case {
+    name: String,
+    modem: String,
+    snr_db: f64,
+    drops: Option<(f64, f64)>,
+    seed: u64,
+    seconds: f64,
+}
+
+/// Random bytes whose transmission on `modem` lasts about `seconds`.
+fn payload_for(p: &TxParams, seconds: f64, seed: u64) -> Vec<u8> {
+    let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+    let mut n = 4000usize;
+    for _ in 0..4 {
+        let a = tx::airtime_objects(&[&vec![0u8; n]], &raw, p, 0, MORE).unwrap_or(seconds);
+        n = ((n as f64 * seconds / a.max(1.0)) as usize).clamp(64, 4_000_000);
+    }
+    let mut r = Rng::new(seed);
+    (0..n).map(|_| r.next_u64() as u8).collect()
+}
+
+/// One simulated transmission: built in pieces, through the channel, into the receiver.
+fn sim_one(c: &Case) -> Value {
+    let t0 = Instant::now();
+    let p = TxParams::new(&c.modem, None, 0, None, None).unwrap();
+    let payload = payload_for(&p, c.seconds, c.seed);
+    let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+    // codec WebP: what a picture is sent as (the receiver does not decode it, it hands the bytes on)
+    let stream = || TxStream::new(&[&payload], &raw, CODEC_WEBP, &p, 0, MORE).unwrap();
+    // the clean signal's active power (channel::active_power, streamed: peak, then the
+    // energy between the first and the last sample above 1 % of it)
+    let mut peak = 0.0f64;
+    let mut s = stream();
+    while let Ok(x) = s.read(SR as usize) {
+        if x.is_empty() { break; }
+        peak = x.iter().fold(peak, |m, v| m.max(v.abs()));
+    }
+    let (mut first, mut last, mut i, mut e, mut e_last) = (None, 0u64, 0u64, 0.0, 0.0);
+    let mut s = stream();
+    while let Ok(x) = s.read(SR as usize) {
+        if x.is_empty() { break; }
+        for v in x {
+            if v.abs() > 0.01 * peak {
+                first.get_or_insert(i);
+                last = i;
+            }
+            if first.is_some() {
+                e += v * v;
+                if last == i { e_last = e; }
+            }
+            i += 1;
+        }
+    }
+    let power = e_last / (last + 1 - first.unwrap_or(0)) as f64;
+    let mut ch = Channel::new(ChannelParams { snr_db: Some(c.snr_db), signal_power: power, dropouts: c.drops,
+                                              clock_ppm: CLOCK_PPM, seed: c.seed });
+    // the receiver hears 2 s of noise before and after (it must find the start itself)
+    let lead = vec![0.0; 2 * SR as usize];
+    let mut s = stream();
+    let mut audio = 0usize;
+    let mut tail_done = false;
+    let pieces = std::iter::from_fn(|| {
+        if audio == 0 {
+            audio += lead.len();
+            return Some(ch.process(&lead));
+        }
+        match s.read(SR as usize / 10) {
+            Ok(x) if !x.is_empty() => { audio += x.len(); Some(ch.process(&x)) }
+            _ if !tail_done => {
+                tail_done = true;
+                let mut y = ch.process(&lead);
+                y.extend(ch.flush());
+                Some(y)
+            }
+            _ => None,
+        }
+    });
+    // (the channel's output comes in its own piece sizes; the receiver gets them as they come)
+    let (done, rx_s) = listen(pieces, Some(&payload));
+    let audio_s = (audio + lead.len()) as f64 / SR as f64;
+    json!({"modem": c.modem, "snr_db": c.snr_db, "bytes": payload.len(), "audio_s": (audio_s * 10.0).round() / 10.0,
+           "decode_s": (rx_s * 10.0).round() / 10.0, "realtime": (rx_s / audio_s * 1000.0).round() / 1000.0,
+           "total_s": (t0.elapsed().as_secs_f64() * 10.0).round() / 10.0, "done": done})
+}
+
+fn sim(out: &str, seconds: f64, seeds: u64) {
+    let mut cases = Vec::new();
+    for m in MODEMS {
+        let need = need_db(m, tx::default_fec(m)).unwrap_or(10.0);
+        let bw = match RxModem::by_name(m) {
+            Some(RxModem::Ofdm(o)) => o.carriers.len() as f64 * o.profile.spacing_hz(),
+            _ => 3000.0,
+        };
+        let need = need + 10.0 * (bw / 3000.0).log10();
+        for off in SNR_OFFSETS {
+            for (dname, drops) in DROPS {
+                for seed in 1..=seeds {
+                    let snr_db = ((need + off) * 10.0).round() / 10.0;
+                    cases.push(Case { name: format!("{m} snr{off:+} {dname} s{seed}"), modem: m.to_string(), snr_db,
+                                      drops, seed: seed * 1000 + (off * 10.0) as u64, seconds });
+                }
+            }
+        }
+    }
+    run_cases(out, cases.len(), |i| (cases[i].name.clone(), sim_one(&cases[i])));
+}
+
+/// Run n jobs on all cores; print each, write the JSON.
+fn run_cases(out: &str, n: usize, job: impl Fn(usize) -> (String, Value) + Sync) {
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(n.max(1));
+    println!("{n} jobs on {threads} threads");
+    let next = AtomicUsize::new(0);
+    let results: Mutex<BTreeMap<String, Value>> = Mutex::new(BTreeMap::new());
+    let t0 = Instant::now();
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::SeqCst);
+                if i >= n { break; }
+                let (name, v) = job(i);
+                let d = v["done"].as_array().cloned().unwrap_or_default();
+                let ok = d.iter().filter(|x| x["ok"] == true).count();
+                println!("{:>5.0} s  {name}: {ok}/{} complete, {} s of audio, receiver {} s", t0.elapsed().as_secs_f64(),
+                         d.len(), v["audio_s"], v["decode_s"]);
+                results.lock().unwrap().insert(name, v);
+            });
+        }
+    });
+    write_results(out, results.into_inner().unwrap(), t0);
+}
+
+fn write_results(out: &str, all: BTreeMap<String, Value>, t0: Instant) {
+    let commit = std::process::Command::new("git").args(["rev-parse", "--short", "HEAD"]).current_dir(root())
+        .output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    let dirty = std::process::Command::new("git").args(["status", "--porcelain", "core"]).current_dir(root())
+        .output().ok().is_some_and(|o| !o.stdout.is_empty());
+    let n_ok: usize = all.values().map(|v| v["done"].as_array().map_or(0, |d| d.iter().filter(|x| x["ok"] == true).count())).sum();
+    let n: usize = all.values().map(|v| v["done"].as_array().map_or(0, |d| d.len())).sum();
+    let bad: usize = all.values().map(|v| v["done"].as_array().map_or(0, |d| d.iter()
+        .filter(|x| x["ok"] == true && x.get("payload_ok").is_some_and(|p| p == false)).count())).sum();
+    let audio: f64 = all.values().filter_map(|v| v["audio_s"].as_f64()).sum();
+    let dec: f64 = all.values().filter_map(|v| v["decode_s"].as_f64()).sum();
+    println!("{n_ok}/{n} transmissions complete{}; {audio:.0} s of audio, receiver {dec:.0} s ({:.3} s per s); {:.0} s",
+             if bad > 0 { format!(", {bad} COMPLETE WITH WRONG BYTES") } else { String::new() },
+             dec / audio.max(1e-9), t0.elapsed().as_secs_f64());
+    let j = json!({"commit": commit, "core_changed": dirty, "results": all});
+    std::fs::write(out, serde_json::to_string_pretty(&j).unwrap()).unwrap();
+    println!("-> {out}");
 }
 
 fn run(out: &str, patterns: &[String]) {
@@ -123,41 +319,11 @@ fn run(out: &str, patterns: &[String]) {
     files.dedup();
     // the biggest first: the threads finish together
     files.sort_by_key(|f| std::cmp::Reverse(std::fs::metadata(f).map(|m| m.len()).unwrap_or(0)));
-    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(files.len().max(1));
-    println!("{} recordings on {threads} threads", files.len());
-    let next = AtomicUsize::new(0);
-    let results: Mutex<BTreeMap<String, Value>> = Mutex::new(BTreeMap::new());
     let live = root().join("out/live");
-    let t0 = Instant::now();
-    std::thread::scope(|s| {
-        for _ in 0..threads {
-            s.spawn(|| loop {
-                let i = next.fetch_add(1, Ordering::SeqCst);
-                let Some(f) = files.get(i) else { break };
-                let v = one(f);
-                let name = f.strip_prefix(&live).unwrap_or(f).to_string_lossy().replace('\\', "/");
-                let n_ok = v["done"].as_array().map_or(0, |d| d.iter().filter(|x| x["ok"] == true).count());
-                let n = v["done"].as_array().map_or(0, |d| d.len());
-                println!("{:>5.0} s  {name}: {n_ok}/{n} complete, {} s of audio in {} s", t0.elapsed().as_secs_f64(),
-                         v["audio_s"], v["decode_s"]);
-                results.lock().unwrap().insert(name, v);
-            });
-        }
+    run_cases(out, files.len(), |i| {
+        let f = &files[i];
+        (f.strip_prefix(&live).unwrap_or(f).to_string_lossy().replace('\\', "/"), one(f))
     });
-    let commit = std::process::Command::new("git").args(["rev-parse", "--short", "HEAD"]).current_dir(root())
-        .output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
-    let dirty = std::process::Command::new("git").args(["status", "--porcelain", "core"]).current_dir(root())
-        .output().ok().is_some_and(|o| !o.stdout.is_empty());
-    let all = results.into_inner().unwrap();
-    let n_ok: usize = all.values().map(|v| v["done"].as_array().map_or(0, |d| d.iter().filter(|x| x["ok"] == true).count())).sum();
-    let n: usize = all.values().map(|v| v["done"].as_array().map_or(0, |d| d.len())).sum();
-    let audio: f64 = all.values().filter_map(|v| v["audio_s"].as_f64()).sum();
-    let dec: f64 = all.values().filter_map(|v| v["decode_s"].as_f64()).sum();
-    println!("{n_ok}/{n} transmissions complete; {audio:.0} s of audio in {dec:.0} s of decoding ({:.3} s per s); {:.0} s",
-             dec / audio.max(1e-9), t0.elapsed().as_secs_f64());
-    let j = json!({"commit": commit, "core_changed": dirty, "results": all});
-    std::fs::write(out, serde_json::to_string_pretty(&j).unwrap()).unwrap();
-    println!("-> {out}");
 }
 
 /// What a change of the receiver did: every transmission whose outcome differs.
@@ -196,6 +362,12 @@ fn main() {
     match args.first().map(|s| s.as_str()) {
         Some("run") if args.len() >= 2 => run(&args[1], &args[2..]),
         Some("compare") if args.len() == 3 => compare(&args[1], &args[2]),
-        _ => eprintln!("usage: stream_regress run OUT.json [GLOB ...] | compare A.json B.json"),
+        Some("sim") if args.len() >= 2 => {
+            // sim OUT.json [SECONDS per transmission, default 60] [SEEDS, default 1]
+            let seconds = args.get(2).and_then(|v| v.parse().ok()).unwrap_or(60.0);
+            let seeds = args.get(3).and_then(|v| v.parse().ok()).unwrap_or(1);
+            sim(&args[1], seconds, seeds)
+        }
+        _ => eprintln!("usage: stream_regress run OUT.json [GLOB ...] | sim OUT.json [SECONDS] [SEEDS] | compare A.json B.json"),
     }
 }

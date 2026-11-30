@@ -13,6 +13,7 @@
 //!   `Result<T, E>` is "a T or an error E", used where Python raises.
 
 pub mod analog;
+pub mod channel;
 pub mod crc;
 pub mod crypto;
 pub mod demap;
