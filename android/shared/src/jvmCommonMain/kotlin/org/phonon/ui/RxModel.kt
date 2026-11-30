@@ -43,6 +43,12 @@ object UiHooks {
     /** Let the user pick a file of this MIME type (image, audio, or any): its bytes
      *  and name, or (null, null) when cancelled. */
     var openFile: (mime: String, onPicked: (ByteArray?, String?) -> Unit) -> Unit = { _, cb -> cb(null, null) }
+    /** The same, as a stream (a recording can be hours long: never read whole): the
+     *  stream (the receiver closes it), its name and its size in bytes (-1: unknown), or
+     *  (null, null, -1) when cancelled. Without one: through openFile. */
+    var openStream: (mime: String, onPicked: (java.io.InputStream?, String?, Long) -> Unit) -> Unit = { mime, cb ->
+        openFile(mime) { b, n -> cb(b?.inputStream(), n, b?.size?.toLong() ?: -1L) }
+    }
     /** Save bytes where the user chooses (Android: the system "save as"; the PC: a file
      *  dialog); the callback gets a message for the screen. */
     var saveFile: (name: String, mime: String, bytes: ByteArray, done: (String) -> Unit) -> Unit = { _, _, _, d -> d("cannot save here") }
@@ -201,22 +207,42 @@ object RxModel : RxListener {
         }
     }
 
-    /** A recording (WAV) decoded the same way, events live. */
+    /** A recording (WAV) decoded the same way, events live. Read 64 kB at a time (stability
+     *  plan P6: an hour-long recording never whole in memory); the core decodes it as a
+     *  file (its result does not depend on how fast this device is). */
     fun openRecording() {
-        UiHooks.openFile("audio/*") { bytes, _ ->
-            if (bytes == null) return@openFile
+        UiHooks.openStream("audio/*") { input, _, size ->
+            if (input == null) return@openStream
             post { clear(); statusLine = tr("Decoding the recording…") }
             thread(name = "file-decoder") {
-                org.phonon.app.Neural.NETS.forEach { runCatching { org.phonon.app.Neural.ensure("${it}_dec") } }
-                val r = CoreReceiver(this).also { it.detectSstv(SettingsStore.current.detectSstv); it.spool(File(appDataDir(), "tmp"), "f32") }
-                receiver?.close()       // the one before (a file still decoding there stops with an error)
-                receiver = r
-                try {
-                    r.feedWav(bytes)
-                    pollStatus(-130.0)
-                    post { statusLine = tr("Recording decoded") }
-                } catch (e: Exception) {
-                    post { statusLine = trf("Cannot decode: %s", e.message) }
+                input.use { inp ->
+                    org.phonon.app.Neural.NETS.forEach { runCatching { org.phonon.app.Neural.ensure("${it}_dec") } }
+                    val r = CoreReceiver(this).also { it.detectSstv(SettingsStore.current.detectSstv); it.spool(File(appDataDir(), "tmp"), "f32") }
+                    receiver?.close()       // the one before (a file still decoding there stops with an error)
+                    receiver = r
+                    try {
+                        val buf = ByteArray(65536)
+                        var read = 0L
+                        var shown = -1
+                        while (true) {
+                            val n = inp.read(buf)
+                            if (n < 0) break
+                            if (n == 0) continue
+                            r.feedWavChunk(if (n == buf.size) buf else buf.copyOf(n))
+                            read += n
+                            val pct = if (size > 0) (100 * read / size).toInt().coerceAtMost(100) else -1
+                            if (pct >= 0 && pct != shown) {
+                                shown = pct
+                                post { statusLine = trf("Decoding the recording… %d %%", pct) }
+                            }
+                        }
+                        r.feedWavEnd()
+                        pollStatus(-130.0)
+                        post { statusLine = tr("Recording decoded") }
+                    } catch (e: Exception) {
+                        // (replaced by a new one: Listen or another file; that one speaks now)
+                        if (receiver === r) post { statusLine = trf("Cannot decode: %s", e.message) }
+                    }
                 }
             }
         }

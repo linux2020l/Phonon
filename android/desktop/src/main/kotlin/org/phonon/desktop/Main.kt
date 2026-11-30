@@ -18,7 +18,7 @@ fun main() {
     // rfd); Java's as the fallback (another system, or the core without them)
     fun native(name: String, vararg args: Any?): String? =
         runCatching { Core.str(name, *args) }.getOrNull()          // null: not available here
-    UiHooks.openFile = { mime, cb ->
+    fun pickPath(mime: String): File? {
         val kind = if (mime.startsWith("image")) "image" else if (mime.startsWith("audio")) "audio" else "any"
         val title = when (kind) { "image" -> "Pick a picture"; "audio" -> "Open a recording"; else -> "Pick a file" }
         val path = native("dialog_open", title, kind) ?: run {
@@ -26,8 +26,17 @@ fun main() {
             d.isVisible = true
             d.file?.let { java.io.File(d.directory, it).path } ?: ""
         }
-        val f = path.takeIf { it.isNotEmpty() }?.let(::File)
+        return path.takeIf { it.isNotEmpty() }?.let(::File)
+    }
+    UiHooks.openFile = { mime, cb ->
+        val f = pickPath(mime)
         cb(f?.let { runCatching { it.readBytes() }.getOrNull() }, f?.name)
+    }
+    // a recording as a stream (P6: never read whole)
+    UiHooks.openStream = { mime, cb ->
+        val f = pickPath(mime)
+        val input = f?.let { runCatching { java.io.BufferedInputStream(java.io.FileInputStream(it), 65536) }.getOrNull() }
+        cb(input, f?.name, if (input != null) f.length() else -1L)
     }
     UiHooks.saveFile = { name, _, bytes, done ->
         val path = native("dialog_save", "Save", name) ?: run {

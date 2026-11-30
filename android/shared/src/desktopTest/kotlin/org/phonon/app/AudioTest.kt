@@ -112,4 +112,41 @@ class AudioTest {
         }
         assertTrue(peakDb(mono) > -30.0, "peak ${peakDb(mono)} dBFS")
     }
+
+    /** P6: a recording opened piece by piece (rxFeedWavChunk, odd sizes, then rxFeedWavEnd)
+     *  gives the same events as the whole file (rxFeedWav). */
+    @Test
+    fun aRecordingFedInPiecesGivesTheSameEvents() {
+        Core.strWith("encode_file", arrayOf("CQ de N0CALL".toByteArray()), "message.txt", true, "air-16qam")
+        Core.str("build", "air-16qam", "auto", 32, 0, -1.0, false, "", false, 0.0)
+        val stereo = Core.bytes("signal_pcm16", "both", 0.8, false)
+        val mono = ByteArray(stereo.size / 2)
+        for (i in 0 until stereo.size / 4) { mono[2 * i] = stereo[4 * i]; mono[2 * i + 1] = stereo[4 * i + 1] }
+        val f = File.createTempFile("phonon", ".wav")
+        WavFileWriter(f).apply { write(mono); close() }
+        val wav = f.readBytes()
+        f.delete()
+        fun events(feed: (Long, RxListener) -> Unit): List<Pair<String, String>> {
+            val out = mutableListOf<Pair<String, String>>()
+            val h = Core.rxNew()
+            try {
+                feed(h, object : RxListener { override fun onEvent(kind: String, json: String) { out += kind to json } })
+            } finally {
+                Core.rxFree(h)
+            }
+            return out
+        }
+        val whole = events { h, l -> Core.rxFeedWav(h, wav, l) }
+        val pieces = events { h, l ->
+            var i = 0
+            while (i < wav.size) {
+                val n = minOf(7777, wav.size - i)
+                Core.rxFeedWavChunk(h, wav.copyOfRange(i, i + n), l)
+                i += n
+            }
+            Core.rxFeedWavEnd(h, l)
+        }
+        assertTrue(whole.any { it.first == "done" }, "events: ${whole.map { it.first }}")
+        assertEquals(whole.map { it.first }, pieces.map { it.first })
+    }
 }

@@ -29,6 +29,8 @@ object Core {
     @JvmStatic external fun rxFree(handle: Long)
     @JvmStatic external fun rxFeed(handle: Long, pcm: ByteArray, listener: RxListener?)
     @JvmStatic external fun rxFeedWav(handle: Long, wav: ByteArray, listener: RxListener?)
+    @JvmStatic external fun rxFeedWavChunk(handle: Long, bytes: ByteArray, listener: RxListener?)
+    @JvmStatic external fun rxFeedWavEnd(handle: Long, listener: RxListener?)
     @JvmStatic external fun rxFlush(handle: Long, listener: RxListener?)
     @JvmStatic external fun rxCallStr(handle: Long, name: String, args: String): String
     @JvmStatic external fun rxCallBytes(handle: Long, name: String, args: String): ByteArray
@@ -94,6 +96,14 @@ class CoreReceiver(private val listener: RxListener) {
 
     /** A whole WAV file (any rate, mono or stereo): fed in 100 ms pieces, then flushed. */
     fun feedWav(wav: ByteArray) = Core.rxFeedWav(handle, wav, listener)
+
+    /** The next bytes of a WAV file being opened (any size; the file is never whole in
+     *  memory, stability plan P6). The core decodes them as a file, not a microphone: it
+     *  waits for its own threads, so this call may take seconds (never on the UI thread). */
+    fun feedWavChunk(bytes: ByteArray) = Core.rxFeedWavChunk(handle, bytes, listener)
+
+    /** The end of that WAV file: the rest, then flushed. */
+    fun feedWavEnd() = Core.rxFeedWavEnd(handle, listener)
 
     fun flush() = Core.rxFlush(handle, listener)
 

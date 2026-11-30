@@ -43,6 +43,27 @@ class NewUiActivity : ComponentActivity() {
         }
     }
 
+    private var streamPicked: ((java.io.InputStream?, String?, Long) -> Unit)? = null
+    /** A file as a stream (a recording: never read whole, P6), with its name and size. */
+    private val pickStream = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val cb = streamPicked ?: return@registerForActivityResult
+        streamPicked = null
+        if (uri == null) cb(null, null, -1L) else thread {
+            var name: String? = null
+            var size = -1L
+            runCatching {
+                contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME,
+                                                   android.provider.OpenableColumns.SIZE), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        name = c.getString(0)
+                        if (!c.isNull(1)) size = c.getLong(1)
+                    }
+                }
+            }
+            cb(runCatching { contentResolver.openInputStream(uri) }.getOrNull(), name ?: uri.lastPathSegment, size)
+        }
+    }
+
     private var toSave: Triple<ByteArray, (String) -> Unit, String>? = null
     private val saveDoc = registerForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
         val (bytes, done, _) = toSave ?: return@registerForActivityResult
@@ -64,6 +85,7 @@ class NewUiActivity : ComponentActivity() {
         }
         UiHooks.listeningChanged = { on -> if (on) ListenService.start(app) else ListenService.stop(app) }
         UiHooks.openFile = { mime, cb -> picked = cb; pickFile.launch(mime) }
+        UiHooks.openStream = { mime, cb -> streamPicked = cb; pickStream.launch(mime) }
         UiHooks.saveFile = { name, mime, bytes, done -> toSave = Triple(bytes, done, mime); saveDoc.launch(name) }
         val voiceRec = VoiceRecorder(app)
         UiHooks.voiceStart = { voiceRec.start() }
