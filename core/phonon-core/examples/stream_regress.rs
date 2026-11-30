@@ -175,7 +175,19 @@ fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[u8]>) -> (Vec
         }
         rx.results.clear(); // (the stream keeps every result otherwise: P5 notes it)
     };
+    // PHONON_REALTIME=1: pieces at the pace of the audio, as a microphone gives them (the
+    // longest feed then shows what blocks an app, not waits for threads that only a
+    // replay faster than real time causes)
+    let realtime = std::env::var("PHONON_REALTIME").is_ok();
+    let (start, mut fed) = (Instant::now(), 0usize);
     for piece in pieces {
+        if realtime {
+            let due = std::time::Duration::from_secs_f64(fed as f64 / SR as f64);
+            if let Some(w) = due.checked_sub(start.elapsed()) {
+                std::thread::sleep(w);
+            }
+            fed += piece.len();
+        }
         let t = Instant::now();
         rx.feed(&piece);
         take(&mut rx, &mut done, &mut blocks);

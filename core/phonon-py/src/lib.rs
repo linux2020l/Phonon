@@ -540,7 +540,7 @@ fn decode_segment<'py>(py: Python<'py>, samples: Vec<f64>, start: i64, n_blocks:
     let m = ic::segment::RxModem::by_name(modem).ok_or_else(|| PyValueError::new_err(format!("unknown modem {modem:?}")))?;
     let st = py.detach(|| {
         let mut st = ic::rx::RxState { listening: true, ..Default::default() };
-        let mut dec = ic::segment::SegmentDecoder::new(std::rc::Rc::new(m), p, image_id, start, n_blocks, first_block, df,
+        let mut dec = ic::segment::SegmentDecoder::new(std::sync::Arc::new(m), p, image_id, start, n_blocks, first_block, df,
                                                        clock_ratio, clock_guess);
         dec.names = (modem.to_string(), fec.to_string());
         dec.step(&samples, &mut st);

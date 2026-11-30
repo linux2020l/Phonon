@@ -5,7 +5,7 @@
 //! as a prior, the late-echo canceller). CORE.md 11, stage 3b. The order of the tries
 //! and every threshold are the reference's: see its docstrings for the reasons.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use rustfft::num_complex::Complex64;
 
@@ -106,7 +106,7 @@ fn slope(pts: &[(usize, f64)]) -> f64 {
 
 pub struct SegmentDecoder {
     /// shared: a streaming receiver keeps the decoder between pieces of audio
-    pub modem: Rc<RxModem>,
+    pub modem: Arc<RxModem>,
     pub p: BlockParams,
     pub image_id: u16,
     pub start: i64,
@@ -135,7 +135,7 @@ pub struct SegmentDecoder {
 
 impl SegmentDecoder {
     #[allow(clippy::too_many_arguments)]
-    pub fn new(modem: Rc<RxModem>, p: BlockParams, image_id: u16, start: i64, n_blocks: usize,
+    pub fn new(modem: Arc<RxModem>, p: BlockParams, image_id: u16, start: i64, n_blocks: usize,
                first_block: i64, df: f64, clock_ratio: Option<f64>, clock_guess: Option<f64>) -> Self {
         let block_samples = modem.samples_for_bytes(p.block_bytes());
         SegmentDecoder {
@@ -320,9 +320,44 @@ impl SegmentDecoder {
 
     /// The second pass, then a "codeword_failed" event for every codeword still lost.
     pub fn finish(&mut self, samples: &[f64], st: &mut RxState) {
+        let rescue = second_pass_compute(samples, &mut self.done, self.first_block, self.df, &self.modem, &self.p,
+                                         self.image_id, self.post_guess, self.block_samples);
+        let done = std::mem::take(&mut self.done);
+        self.finish_with(done, rescue, st);
+    }
+
+    /// The second pass as work for another thread (the stream receiver: it would block
+    /// the live receiver for seconds near the threshold), or None when there is nothing
+    /// to retry: then finish() costs nothing. The blocks go with it (finish_with brings
+    /// them back); the audio is a copy of the segment with a margin.
+    pub fn second_pass_job(&mut self, samples: &[f64]) -> Option<SecondPass> {
+        let all_ok = |x: &DoneBlock| x.oks.iter().all(|&o| o);
+        if self.done.iter().all(all_ok) || !self.done.iter().any(|x| has_channel(&x.demod)) {
+            return None;
+        }
+        // the echo canceller reads ECHO_TAPS around the blocks, the demodulator a few
+        // samples: 1 s on both sides gives the same results as the whole recording
+        let margin = 48_000i64;
+        let lo = (self.done.iter().map(|x| x.start).min().unwrap() - margin).max(0);
+        let hi = (samples.len() as i64)
+            .min(self.done.iter().map(|x| x.start).max().unwrap() + self.block_samples as i64 + margin);
+        let mut done = std::mem::take(&mut self.done);
+        for x in done.iter_mut() {
+            x.start -= lo;
+        }
+        Some(SecondPass {
+            audio: samples[lo as usize..hi.max(lo) as usize].to_vec(), lo, done, first_block: self.first_block,
+            df: self.df, modem: self.modem.clone(), p: self.p, image_id: self.image_id, clock_guess: self.post_guess,
+            block_samples: self.block_samples,
+        })
+    }
+
+    /// The second pass's blocks and rescued codewords into the state (on the receiver's
+    /// thread), then a "codeword_failed" event for every codeword still lost.
+    pub fn finish_with(&mut self, done: Vec<DoneBlock>, rescue: Rescue, st: &mut RxState) {
+        self.done = done;
         st.max_drift = st.max_drift.max(self.drift.abs());
-        second_pass(samples, &mut self.done, self.first_block, self.df, &self.modem, &self.p,
-                    self.image_id, st, self.post_guess, self.block_samples);
+        rescue.apply(&self.done, self.first_block, &self.p, self.image_id, st);
         if st.listening {
             for x in &self.done {
                 for (i, &ok) in x.oks.iter().enumerate() {
@@ -335,12 +370,62 @@ impl SegmentDecoder {
     }
 }
 
+/// A segment's second pass to run on another thread (SegmentDecoder::second_pass_job):
+/// everything it reads, owned (the audio a copy, block starts relative to it).
+pub struct SecondPass {
+    audio: Vec<f64>,
+    lo: i64,
+    done: Vec<DoneBlock>,
+    first_block: i64,
+    df: f64,
+    modem: Arc<RxModem>,
+    p: BlockParams,
+    image_id: u16,
+    clock_guess: Option<f64>,
+    block_samples: usize,
+}
+
+impl SecondPass {
+    /// Run it: the blocks (starts as before) and what it rescued, for finish_with.
+    pub fn run(mut self) -> (Vec<DoneBlock>, Rescue) {
+        let rescue = second_pass_compute(&self.audio, &mut self.done, self.first_block, self.df, &self.modem,
+                                         &self.p, self.image_id, self.clock_guess, self.block_samples);
+        for x in self.done.iter_mut() {
+            x.start += self.lo;
+        }
+        (self.done, rescue)
+    }
+}
+
+/// What a second pass rescued, in the order it found it: codewords (index into done,
+/// codeword, message, corrected bytes) and the raw bytes of tries that decoded more.
+#[derive(Default)]
+pub struct Rescue {
+    codewords: Vec<(usize, usize, Vec<u8>, i64)>,
+    raw: Vec<(i64, Vec<u8>)>,
+}
+
+impl Rescue {
+    /// Into the state, as the second pass used to add them itself.
+    fn apply(self, done: &[DoneBlock], first_block: i64, p: &BlockParams, image_id: u16, st: &mut RxState) {
+        for (b, data) in self.raw {
+            st.raw_blocks.insert(b, data);
+        }
+        for (i, _, message, n_fixed) in self.codewords {
+            let b = first_block + done[i].blk as i64;
+            let added = st.add_codeword(Some(&message), n_fixed, p, image_id, b);
+            debug_assert!(added, "codeword_usable and add_codeword disagree");
+            st.failed -= 1;
+        }
+    }
+}
+
 /// Retry the given blocks (indices into done) on `audio` (index 0 = recording sample
-/// `offset`) with each channel prior in `tries`; codewords still lost are added.
+/// `offset`) with each channel prior in `tries`; codewords still lost are rescued.
 #[allow(clippy::too_many_arguments)]
 fn retry(audio: &[f64], offset: i64, done: &mut [DoneBlock], which: &[usize],
          tries: &[Option<&(Vec<Complex64>, Vec<f64>)>], df: f64, modem: &RxModem, p: &BlockParams,
-         image_id: u16, first_block: i64, st: &mut RxState, clock_guess: Option<f64>) {
+         image_id: u16, first_block: i64, rescue: &mut Rescue, clock_guess: Option<f64>) {
     for &i in which {
         let x = &mut done[i];
         if x.oks.iter().all(|&o| o) {
@@ -352,13 +437,13 @@ fn retry(audio: &[f64], offset: i64, done: &mut [DoneBlock], which: &[usize],
             let results = fec_decode_block(&d.data, &d.quality, &d.llr, p, 0);
             let b = first_block + x.blk as i64;
             if n_ok(&results) > x.oks.iter().filter(|&&o| o).count() {
-                st.raw_blocks.insert(b, d.data.clone());
+                rescue.raw.push((b, d.data.clone()));
             }
             // only codewords still lost are added: a try never replaces one that decoded
-            for (j, (message, n_fixed)) in results.iter().enumerate() {
-                if !x.oks[j] && st.add_codeword(message.as_deref(), *n_fixed, p, image_id, b) {
+            for (j, (message, n_fixed)) in results.into_iter().enumerate() {
+                if !x.oks[j] && RxState::codeword_usable(message.as_deref(), p, image_id) {
                     x.oks[j] = true;
-                    st.failed -= 1;
+                    rescue.codewords.push((i, j, message.unwrap(), n_fixed));
                 }
             }
             if x.oks.iter().all(|&o| o) {
@@ -368,16 +453,28 @@ fn retry(audio: &[f64], offset: i64, done: &mut [DoneBlock], which: &[usize],
     }
 }
 
-/// pipeline._second_pass.
+/// pipeline._second_pass: computed (sets done's oks, returns what it rescued) and added
+/// to the state at once.
 #[allow(clippy::too_many_arguments)]
 pub fn second_pass(samples: &[f64], done: &mut [DoneBlock], first_block: i64, df: f64, modem: &RxModem,
                    p: &BlockParams, image_id: u16, st: &mut RxState, clock_guess: Option<f64>,
                    block_samples: usize) {
+    let rescue = second_pass_compute(samples, done, first_block, df, modem, p, image_id, clock_guess, block_samples);
+    rescue.apply(done, first_block, p, image_id, st);
+}
+
+/// The second pass without the state: marks the rescued codewords in done's oks and
+/// returns them (Rescue::apply adds them).
+#[allow(clippy::too_many_arguments)]
+pub fn second_pass_compute(samples: &[f64], done: &mut [DoneBlock], first_block: i64, df: f64, modem: &RxModem,
+                           p: &BlockParams, image_id: u16, clock_guess: Option<f64>,
+                           block_samples: usize) -> Rescue {
+    let mut rescue = Rescue::default();
     let all_ok = |x: &DoneBlock| x.oks.iter().all(|&o| o);
     let mut failed: Vec<usize> = (0..done.len()).filter(|&i| !all_ok(&done[i])).collect();
     let with_channel: Vec<usize> = (0..done.len()).filter(|&i| has_channel(&done[i].demod)).collect();
     if failed.is_empty() || with_channel.is_empty() {
-        return; // all decoded, or not OFDM
+        return rescue; // all decoded, or not OFDM
     }
     // the offset left over: the blocks' residuals weighted by their pilot looks
     let w: Vec<f64> = with_channel.iter().map(|&i| done[i].demod.channel_looks.iter().sum()).collect();
@@ -393,11 +490,11 @@ pub fn second_pass(samples: &[f64], done: &mut [DoneBlock], first_block: i64, df
     let tries: Vec<Option<&(Vec<Complex64>, Vec<f64>)>> =
         if residual.abs() >= MIN_RESIDUAL_HZ { vec![None, Some(&prior)] } else { vec![Some(&prior)] };
     let dfr = df + residual;
-    retry(samples, 0, done, &failed, &tries, dfr, modem, p, image_id, first_block, st, clock_guess);
+    retry(samples, 0, done, &failed, &tries, dfr, modem, p, image_id, first_block, &mut rescue, clock_guess);
     failed.retain(|&i| !all_ok(&done[i]));
-    let RxModem::Ofdm(ofdm) = modem else { return };
+    let RxModem::Ofdm(ofdm) = modem else { return rescue };
     if !ECHO_CANCEL || failed.is_empty() {
-        return;
+        return rescue;
     }
     // Still lost: the late echo subtracted from a copy of the audio, from every OFDM
     // block's decisions; iterated (blocks demodulated again on the cleaned audio).
@@ -407,7 +504,7 @@ pub fn second_pass(samples: &[f64], done: &mut [DoneBlock], first_block: i64, df
     for it in 0..ECHO_ITERATIONS {
         let eb: Vec<EchoBlock> = blocks.iter().map(|(s, r, d)| EchoBlock { start: *s, ratio: *r, demod: d }).collect();
         let Some((off, audio)) = echo::cancel(samples, &eb, ofdm, block_samples, df) else { break };
-        retry(&audio, off, done, &failed, &tries2, dfr, modem, p, image_id, first_block, st, clock_guess);
+        retry(&audio, off, done, &failed, &tries2, dfr, modem, p, image_id, first_block, &mut rescue, clock_guess);
         failed.retain(|&i| !all_ok(&done[i]));
         if failed.is_empty() || it == ECHO_ITERATIONS - 1 {
             break;
@@ -418,4 +515,5 @@ pub fn second_pass(samples: &[f64], done: &mut [DoneBlock], first_block: i64, df
             }
         }
     }
+    rescue
 }

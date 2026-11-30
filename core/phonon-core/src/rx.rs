@@ -245,6 +245,15 @@ impl RxState {
         self.objects.len() == n_objects && self.objects.values_mut().all(|o| o.try_solve())
     }
 
+    /// Whether add_codeword would take this codeword (true) or not: it depends on the
+    /// codeword alone, not on the state (the second pass decides on its own thread and
+    /// the receiver adds them later, segment.rs).
+    pub fn codeword_usable(message: Option<&[u8]>, p: &BlockParams, image_id: u16) -> bool {
+        let Some(pkt) = message.and_then(packet::parse_packet) else { return false };
+        let k = packet::n_source(pkt.obj_len as usize, p.packet_size());
+        pkt.image_id == image_id && k <= MAX_K && (!packet::is_known_codec(pkt.codec) || k >= 1)
+    }
+
     /// Hand one decoded codeword to the fountain decoder (_add_codeword). false = not
     /// usable (no packet, another picture, an object above the K limit).
     pub fn add_codeword(&mut self, message: Option<&[u8]>, n_fixed: i64, p: &BlockParams,

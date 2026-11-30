@@ -470,7 +470,7 @@ fn receive_part(samples: &[f64], syncs: &[Sync], headers: &[(Option<Header>, f64
     let anchor_h = headers[anchor_i].0.as_ref().unwrap();
     let pp = PartParams::from_header(anchor_h, use_erasures)
         .ok_or_else(|| ReceiveError::NotYet(format!("FEC {}", anchor_h.fec)))?;
-    let modem = Rc::new(RxModem::by_name(&anchor_h.modem)
+    let modem = std::sync::Arc::new(RxModem::by_name(&anchor_h.modem)
         .ok_or_else(|| ReceiveError::NotYet(format!("modem {}", anchor_h.modem)))?);
     st.current_params = Some(pp.clone());
     let bps = pp.blocks_per_segment(&modem);

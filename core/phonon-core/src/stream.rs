@@ -30,7 +30,7 @@ use crate::receiver::{self, data_freq_offset, header_kind, make_result, n_object
                       ReceiveResult, Sync, MIN_PREAMBLE_SCORE};
 use crate::analog;
 use crate::rx::{Event, RxMemory, RxState, SharedState};
-use crate::segment::{RxModem, SegmentDecoder, MAX_TIMING_STEP};
+use crate::segment::{DoneBlock, Rescue, RxModem, SegmentDecoder, MAX_TIMING_STEP};
 use crate::store::{AudioStore, SampleFormat};
 use crate::signals::AIR_PILOT_HZ;
 use crate::sync as syncmod;
@@ -105,7 +105,7 @@ impl FrontEnd {
 /// One part of the open transmission (the reference's session["part"]).
 struct Part {
     params: PartParams,
-    modem: Rc<RxModem>,
+    modem: std::sync::Arc<RxModem>,
     key: (String, String, u8, u8, u8),
     /// (segment number in the part, preamble start) of the preambles heard
     syncs: Vec<(i64, i64)>,
@@ -137,6 +137,10 @@ struct Session {
     /// joined at the postamble: nothing was decoded live, the post-processing is the
     /// whole reception (always run)
     late: bool,
+    /// the last finished segment's second pass, running on its own thread
+    second: Option<SecondRun>,
+    /// rescan_from was set by the postamble: a second pass ending later keeps it
+    rescan_fixed: bool,
     /// where the open segment's preamble starts (also a guessed one's)
     seg_from: i64,
     /// [start, end) of the segments the live pass decoded whole, every codeword good: the
@@ -219,6 +223,18 @@ pub enum StreamEvent {
     Post { done: usize, total: usize },
 }
 
+/// A finished segment's second pass on its own thread (it would hold the live receiver
+/// for seconds near the threshold): the live receiver decodes the next segment
+/// meanwhile and adds what it rescued when it ends (Session.second).
+struct SecondRun {
+    dec: SegmentDecoder,
+    run: JoinHandle<(Vec<DoneBlock>, Rescue)>,
+    /// the band buffer's base when the segment ended (dec's positions are relative to it)
+    base: i64,
+    seg_from: i64,
+    n_blocks: usize,
+}
+
 /// One window of a post-processing on its own thread: the picture's state after it and
 /// the window's events.
 type PostRun = JoinHandle<(RxState, Vec<Event>)>;
@@ -263,6 +279,10 @@ struct BandReceiver {
     session: Option<Session>,
     newer: Option<String>,
     post: Option<PostJob>,
+    /// a transmission that ended while its last segment's second pass still runs: its
+    /// end (finalize) waits for it, and so does the search for the next transmission
+    /// (the audio waits in the buffer), so every decision is the one it would have been
+    closing: Option<(Session, Option<i64>, i64)>,
 }
 
 impl BandReceiver {
@@ -272,7 +292,7 @@ impl BandReceiver {
         BandReceiver {
             analog: None, ultra, front, keep: (keep_s * SR) as i64, buf: Buffer::default(),
             pre_len: round_i(syncmod::preamble_seconds() * SR), searched_to: 0, last_search_end: 0,
-            done_image: None, session: None, newer: None, post: None,
+            done_image: None, session: None, newer: None, post: None, closing: None,
         }
     }
 
@@ -299,36 +319,53 @@ impl BandReceiver {
     fn flush(&mut self, sh: &mut Shared, results: &mut Vec<Done>) {
         let y = self.front.flush();
         self.buf.data.extend_from_slice(&y);
-        if self.analog.is_some() {
-            if !self.receive_analog(sh, results) {
-                // the body was cut off
-                let d = Done { result: None, reason: "analog picture cut off".into(), batch: false, post: PostStats::default() };
-                results.push(d.clone());
-                if sh.listening {
-                    sh.events.push(StreamEvent::Done(d));
+        loop {
+            if self.analog.is_some() {
+                if !self.receive_analog(sh, results) {
+                    // the body was cut off
+                    let d = Done { result: None, reason: "analog picture cut off".into(), batch: false,
+                                   post: PostStats::default() };
+                    results.push(d.clone());
+                    if sh.listening {
+                        sh.events.push(StreamEvent::Done(d));
+                    }
+                    self.analog = None;
                 }
-                self.analog = None;
+                break;
             }
-            return;
+            if let Some(mut dec) = self.session.as_mut().and_then(|s| s.dec.take()) {
+                let st = self.session.as_ref().unwrap().st.clone();
+                dec.step(&self.buf.data, &mut st.borrow_mut());
+                Self::drain(sh, &st);
+                self.finish_segment(dec, sh);
+            }
+            if self.session.is_some() {
+                self.finalize(None, sh, results);
+            }
+            if self.closing.is_none() {
+                break;
+            }
+            // the end of the input: the last second pass may take the time it needs; the
+            // audio that came meanwhile (fed faster than real time: a recording) is
+            // searched and decoded then, as live feeds would have done
+            self.closing_poll(true, sh, results);
+            self.process(sh, results);
         }
-        if let Some(mut dec) = self.session.as_mut().and_then(|s| s.dec.take()) {
-            let st = self.session.as_ref().unwrap().st.clone();
-            dec.step(&self.buf.data, &mut st.borrow_mut());
-            Self::drain(sh, &st);
-            self.finish_segment(&mut dec, sh);
-        }
-        if self.session.is_some() {
-            self.finalize(None, sh, results);
-        }
-        // the end of the input: the post-processing may take the time it needs
         while self.post.is_some() {
             self.post_poll(true, sh, results);
         }
     }
 
     fn process(&mut self, sh: &mut Shared, results: &mut Vec<Done>) {
+        if !self.closing_poll(false, sh, results) {
+            return; // (the audio waits in the buffer)
+        }
+        self.second_poll(false, sh);
         self.post_poll(false, sh, results);
         loop {
+            if self.closing.is_some() {
+                return; // a transmission is ending: no search before its end is decided
+            }
             let changed = if self.analog.is_some() {
                 self.receive_analog(sh, results)
             } else if self.session.is_none() {
@@ -439,7 +476,7 @@ impl BandReceiver {
         self.session = Some(Session {
             image_id: h.image_id, layout: h.layout, anchor: s.clone(), st, syncs: 1, headers: 1, dec: None, part: None,
             n_before, lookback_from: 0, next_at: 0, n_blocks: 0, first_block: 0, df: 0.0, inferred: false,
-            good_before: 0, rescan_from: None, cut_searched: 0, seg_from: s.start, clean: vec![], late: false,
+            good_before: 0, rescan_from: None, cut_searched: 0, seg_from: s.start, clean: vec![], late: false, second: None, rescan_fixed: false,
         });
         if !self.start_part(s, h, timing) {
             // a modem or FEC the core lacks: report the transmission as not received
@@ -459,7 +496,7 @@ impl BandReceiver {
         let seg_len = sync_samples(header_kind(&h.modem)) + bps * params.block_samples(&modem);
         let sess = self.session.as_mut().unwrap();
         sess.st.borrow_mut().current_params = Some(params.clone());
-        sess.part = Some(Part { params, modem: Rc::new(modem), key: key_of(h), syncs: vec![], j: -1, seg_len,
+        sess.part = Some(Part { params, modem: std::sync::Arc::new(modem), key: key_of(h), syncs: vec![], j: -1, seg_len,
                                 bps: bps as usize });
         self.start_segment(s, h.first_block as i64, h.n_blocks as usize, timing);
         true
@@ -540,7 +577,7 @@ impl BandReceiver {
             let sess = self.session.as_mut().unwrap();
             let layout = sess.layout;
             if st.borrow_mut().all_complete(n_objects(&layout)) {
-                self.finish_segment(&mut dec, sh);
+                self.finish_segment(dec, sh);
                 self.finalize(None, sh, results);
                 return true;
             }
@@ -555,23 +592,78 @@ impl BandReceiver {
                 sess.dec = Some(dec);
                 return false;
             }
-            self.finish_segment(&mut dec, sh);
             let base = self.buf.base;
             self.session.as_mut().unwrap().next_at = dec.start + base; // the next segment starts here
+            self.finish_segment(dec, sh);
         }
         self.next_segment(sh, results)
     }
 
-    fn finish_segment(&mut self, dec: &mut SegmentDecoder, sh: &mut Shared) {
-        let st = self.session.as_ref().unwrap().st.clone();
-        dec.finish(&self.buf.data, &mut st.borrow_mut());
-        Self::drain(sh, &st);
-        self.note_empty_tail(dec);
+    /// The segment's last block is decoded: its second pass starts on a thread of its own
+    /// (or, with nothing to retry, the segment is done at once).
+    fn finish_segment(&mut self, mut dec: SegmentDecoder, sh: &mut Shared) {
+        // the one before must have ended (it has, unless the CPU is behind the audio)
+        self.second_poll(true, sh);
         let base = self.buf.base;
         let sess = self.session.as_mut().unwrap();
-        if dec.done.len() == sess.n_blocks && dec.done.iter().all(|x| x.oks.iter().all(|&o| o)) {
-            sess.clean.push((sess.seg_from, dec.start + base));
+        let (seg_from, n_blocks) = (sess.seg_from, sess.n_blocks);
+        let Some(job) = dec.second_pass_job(&self.buf.data) else {
+            Self::segment_done(sess, dec, None, base, seg_from, n_blocks, sh);
+            return;
+        };
+        match std::thread::Builder::new().name("phonon-second".into()).spawn(move || job.run()) {
+            Ok(run) => sess.second = Some(SecondRun { dec, run, base, seg_from, n_blocks }),
+            Err(_) => Self::segment_done(sess, dec, None, base, seg_from, n_blocks, sh), // (no thread: no 2nd pass)
         }
+    }
+
+    /// The segment's second pass ended (or, with `wait`, once it ends): what it rescued
+    /// goes into the state.
+    fn second_poll(&mut self, wait: bool, sh: &mut Shared) {
+        let Some(sess) = self.session.as_mut() else { return };
+        Self::second_apply(sess, wait, sh);
+    }
+
+    fn second_apply(sess: &mut Session, wait: bool, sh: &mut Shared) -> bool {
+        let Some(r) = sess.second.as_ref() else { return true };
+        if !wait && !r.run.is_finished() {
+            return false;
+        }
+        let r = sess.second.take().unwrap();
+        // (a panic on the thread: the blocks are gone, the segment ends without them)
+        let out = r.run.join().ok();
+        Self::segment_done(sess, r.dec, out, r.base, r.seg_from, r.n_blocks, sh);
+        true
+    }
+
+    /// A segment with its second pass done: its rescued codewords into the state, the
+    /// codewords still lost reported, the empty tail and a whole segment noted.
+    #[allow(clippy::too_many_arguments)]
+    fn segment_done(sess: &mut Session, mut dec: SegmentDecoder, out: Option<(Vec<DoneBlock>, Rescue)>, base: i64,
+                    seg_from: i64, n_blocks: usize, sh: &mut Shared) {
+        let st = sess.st.clone();
+        let (done, rescue) = out.unwrap_or_else(|| (std::mem::take(&mut dec.done), Rescue::default()));
+        dec.finish_with(done, rescue, &mut st.borrow_mut());
+        Self::drain(sh, &st);
+        let bad = Self::trailing_bad(&dec);
+        if !sess.rescan_fixed {
+            sess.rescan_from = if bad > 0 { Some(dec.done[dec.done.len() - bad].start + base) } else { None };
+        }
+        if dec.done.len() == n_blocks && dec.done.iter().all(|x| x.oks.iter().all(|&o| o)) {
+            sess.clean.push((seg_from, dec.start + base));
+        }
+    }
+
+    /// The transmission that ended while its last second pass ran: once that ends, its
+    /// end as it would have been. false = still waiting (nothing else may happen).
+    fn closing_poll(&mut self, wait: bool, sh: &mut Shared, results: &mut Vec<Done>) -> bool {
+        let Some((sess, _, _)) = self.closing.as_mut() else { return true };
+        if !Self::second_apply(sess, wait, sh) {
+            return false;
+        }
+        let (sess, resume_at, end) = self.closing.take().unwrap();
+        self.finalize_session(sess, resume_at, end, sh, results);
+        true
     }
 
     /// Whether the post-processing window [a, b) holds anything the live pass did not
@@ -623,6 +715,14 @@ impl BandReceiver {
                 return false;
             }
             let (h, _) = self.read_header(&s);
+            let sess = self.session.as_mut().unwrap();
+            if h.as_ref().is_some_and(|h| h.postamble && h.image_id == sess.image_id) {
+                // this transmission's own end marker, not a new transmission: the segment
+                // ends first (next_segment reads it). Heard here only when the audio is
+                // ahead of the decoder (a recording, or after a second pass waited).
+                sess.cut_searched = s.start + self.pre_len;
+                return false;
+            }
             if h.is_some() {
                 Self::emit(sh, self.preamble_event(&s, &h));
                 self.finalize(Some(s.start), sh, results);
@@ -665,6 +765,7 @@ impl BandReceiver {
                 }
                 if h.postamble {
                     sess.rescan_from = Some(s.start + sync_samples(blip_kind(&s)));
+                    sess.rescan_fixed = true;
                     self.finalize(None, sh, results);
                     return true;
                 }
@@ -688,6 +789,9 @@ impl BandReceiver {
         // no preamble where the next segment would start
         let sess = self.session.as_ref().unwrap();
         if sess.n_blocks == sess.part.as_ref().unwrap().bps && !sess.inferred {
+            // (good_before must include the last segment's second pass)
+            self.second_poll(true, sh);
+            let sess = self.session.as_ref().unwrap();
             let ghost = Sync { start: at, score: 0.0, freq_offset_hz: sess.df, fast_header: None, span: None };
             let (fb, nb) = (sess.first_block + sess.n_blocks as i64, sess.n_blocks);
             self.start_segment(&ghost, fb, nb, 0.0);
@@ -727,7 +831,19 @@ impl BandReceiver {
     /// The transmission ended: back to listening at once; "done" now, or when its
     /// post-processing ends.
     fn finalize(&mut self, resume_at: Option<i64>, sh: &mut Shared, results: &mut Vec<Done>) {
-        let sess = self.session.take().unwrap();
+        let mut sess = self.session.take().unwrap();
+        // (where the band ended when the transmission did: the end is decided as of then)
+        let end = self.buf.end();
+        if !Self::second_apply(&mut sess, false, sh) {
+            self.closing = Some((sess, resume_at, end));
+            return;
+        }
+        self.finalize_session(sess, resume_at, end, sh, results);
+    }
+
+    /// `buf_end`: the band's end when the transmission ended.
+    fn finalize_session(&mut self, sess: Session, resume_at: Option<i64>, buf_end: i64, sh: &mut Shared,
+                        results: &mut Vec<Done>) {
         let st = sess.st.clone();
         let complete = { let mut s = st.borrow_mut(); !s.objects.is_empty() && s.all_complete(n_objects(&sess.layout)) };
         let mut post = PostStats::default();
@@ -742,7 +858,7 @@ impl BandReceiver {
         post.declined = !complete && !sess.late && !post.worth_it();
         self.searched_to = match resume_at {
             Some(r) => r,
-            None => (self.buf.end() - self.pre_len).min(sess.rescan_from.unwrap_or(self.buf.end())),
+            None => (buf_end - self.pre_len).min(sess.rescan_from.unwrap_or(buf_end)),
         };
         self.last_search_end = 0;
         // The post-processing (stability plan P5): the transmission's audio again, window
@@ -754,7 +870,7 @@ impl BandReceiver {
         // everything is complete. The counters stay the live pass's.
         let seg = sess.part.as_ref().map(|p| p.seg_len);
         if let (false, false, Some(seg)) = (complete, post.declined, seg) {
-            let end = resume_at.or(sess.rescan_from).unwrap_or(self.buf.end());
+            let end = resume_at.or(sess.rescan_from).unwrap_or(buf_end);
             let (win, hop) = (2 * seg + self.pre_len, seg);
             let mut todo = VecDeque::new();
             let mut a = sess.lookback_from.max(0);
@@ -1007,7 +1123,7 @@ impl StreamReceiver {
 
     /// A transmission is being received, or post-processed (its raw audio is kept).
     pub fn receiving(&self) -> bool {
-        self.bands.iter().any(|b| b.session.is_some() || b.analog.is_some() || b.post.is_some())
+        self.bands.iter().any(|b| b.session.is_some() || b.analog.is_some() || b.post.is_some() || b.closing.is_some())
     }
 
     /// A post-processing is running.
@@ -1021,6 +1137,8 @@ impl StreamReceiver {
         for (b, j) in self.bands.iter_mut().zip(self.journal.iter_mut()) {
             let mut sh = Shared { memory: &mem, events: &mut self.events, listening: self.listening,
                                   store: &mut self.store, journal: j };
+            // (a transmission still ending: its last second pass is waited for, seconds)
+            b.closing_poll(true, &mut sh, &mut self.results);
             b.post_cancel(&mut sh, &mut self.results);
         }
     }
