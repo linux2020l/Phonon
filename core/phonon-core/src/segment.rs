@@ -155,6 +155,26 @@ impl SegmentDecoder {
         self.blk >= self.n_blocks
     }
 
+    /// The audio `samples` index 0 moved k samples later (the stream receiver dropped the
+    /// audio before it, stability plan 5.4): every position the decoder holds moves with
+    /// it (the clock estimate's points too: a slope through points from before and after
+    /// a shift would be wrong).
+    pub fn shift(&mut self, k: i64) {
+        self.start -= k;
+        for x in self.done.iter_mut() {
+            x.start -= k;
+        }
+        for p in self.seen.iter_mut() {
+            p.1 -= k as f64;
+        }
+    }
+
+    /// The earliest audio position (index into `samples`) this decoder may still read:
+    /// its next block, or its first decoded one (the second pass reads them again).
+    pub fn earliest(&self) -> i64 {
+        self.done.iter().map(|x| x.start).min().unwrap_or(self.start).min(self.start)
+    }
+
     fn demod(&self, samples: &[f64], df: f64, ratio: Option<f64>,
              prior: Option<&(Vec<Complex64>, Vec<f64>)>) -> Result<DemodResult, ()> {
         self.modem.demodulate(samples, self.start, self.p.block_bytes(), df, ratio, prior)

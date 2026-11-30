@@ -89,12 +89,13 @@ fn one(path: &Path) -> Value {
     };
     drop(bytes);
     let x = wav::resample(&x, rate, SR);
-    let (done, _, longest_feed) = listen(x.chunks(SR as usize / 10).map(|c| c.to_vec()), None);
+    let (done, _, longest_feed, max_buf) = listen(x.chunks(SR as usize / 10).map(|c| c.to_vec()), None);
     let audio_s = x.len() as f64 / SR as f64;
     let secs = t0.elapsed().as_secs_f64();
     json!({"audio_s": (audio_s * 10.0).round() / 10.0, "decode_s": (secs * 10.0).round() / 10.0,
            "realtime": (secs / audio_s.max(1e-9) * 1000.0).round() / 1000.0,
-           "longest_feed_s": (longest_feed * 1000.0).round() / 1000.0, "done": done})
+           "longest_feed_s": (longest_feed * 1000.0).round() / 1000.0,
+           "max_buffer_s": (max_buf * 10.0).round() / 10.0, "done": done})
 }
 
 /// `trace NAME`: print every event of the one case traced (not used by run / sim).
@@ -124,11 +125,13 @@ fn trace_event(e: &StreamEvent) {
 }
 
 /// Pieces of audio through a fresh stream receiver: its "done"s (with "payload_ok" when
-/// the sent bytes are given) and the seconds the receiver itself took.
-fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[u8]>) -> (Vec<Value>, f64, f64) {
+/// the sent bytes are given), the seconds the receiver itself took, the longest single
+/// feed and the longest band buffer (seconds of audio, stability plan 5.4).
+fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[u8]>) -> (Vec<Value>, f64, f64, f64) {
     let mut rx_s = 0.0;
     // the longest single feed (with its events): how long a call can block the app
     let mut longest_feed = 0.0f64;
+    let mut max_buf = 0.0f64;
     let mut rx = StreamReceiver::new(true, true, None);
     // block events of the transmission now open, moved to its "done" when it ends
     let mut blocks: Vec<(usize, usize, Option<f64>)> = vec![];
@@ -193,12 +196,13 @@ fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[u8]>) -> (Vec
         let dt = t.elapsed().as_secs_f64();
         rx_s += dt;
         longest_feed = longest_feed.max(dt);
+        max_buf = max_buf.max(rx.band_buffer_s());
     }
     let t = Instant::now();
     rx.flush();
     take(&mut rx, &mut done, &mut blocks);
     rx_s += t.elapsed().as_secs_f64();
-    (done, rx_s, longest_feed)
+    (done, rx_s, longest_feed, max_buf)
 }
 
 // ------------------------------------------------------------------ simulated transmissions
@@ -292,12 +296,13 @@ fn sim_one(c: &Case) -> Value {
         }
     });
     // (the channel's output comes in its own piece sizes; the receiver gets them as they come)
-    let (done, rx_s, longest_feed) = listen(pieces, Some(&payload));
+    let (done, rx_s, longest_feed, max_buf) = listen(pieces, Some(&payload));
     let audio_s = (audio + lead.len()) as f64 / SR as f64;
     json!({"modem": c.modem, "snr_db": c.snr_db, "bytes": payload.len(), "audio_s": (audio_s * 10.0).round() / 10.0,
            "decode_s": (rx_s * 10.0).round() / 10.0, "realtime": (rx_s / audio_s * 1000.0).round() / 1000.0,
            "total_s": (t0.elapsed().as_secs_f64() * 10.0).round() / 10.0,
-           "longest_feed_s": (longest_feed * 1000.0).round() / 1000.0, "done": done})
+           "longest_feed_s": (longest_feed * 1000.0).round() / 1000.0,
+           "max_buffer_s": (max_buf * 10.0).round() / 10.0, "done": done})
 }
 
 fn sim(out: &str, seconds: f64, seeds: u64) {
@@ -401,6 +406,9 @@ fn write_results(out: &str, all: BTreeMap<String, Value>, t0: Instant) {
     let lf = all.iter().filter_map(|(n, v)| Some((v["longest_feed_s"].as_f64()?, n.as_str())))
         .fold((0.0, ""), |m, x| if x.0 > m.0 { x } else { m });
     println!("longest single feed: {:.3} s ({})", lf.0, lf.1);
+    let mb = all.iter().filter_map(|(n, v)| Some((v["max_buffer_s"].as_f64()?, v["audio_s"].as_f64()?, n.as_str())))
+        .fold((0.0, 0.0, ""), |m, x| if x.0 > m.0 { x } else { m });
+    println!("longest band buffer: {:.1} s of audio ({}, {:.0} s long)", mb.0, mb.2, mb.1);
     let j = json!({"commit": commit, "core_changed": dirty, "results": all});
     std::fs::write(out, serde_json::to_string_pretty(&j).unwrap()).unwrap();
     println!("-> {out}");

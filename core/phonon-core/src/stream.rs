@@ -46,6 +46,12 @@ pub const STORE_KEEP_S: f64 = KEEP_S + 10.0;
 /// tracker locks in it).
 pub const RAW_MARGIN_S: f64 = 3.0;
 pub const CUT_BLOCKS: usize = 2;
+/// While a transmission is open (stability plan 5.4), the band keeps the audio from this
+/// much before the earliest point anything may still read (the second pass reads its
+/// blocks with 1 s on both sides) ...
+pub const LIVE_MARGIN_S: f64 = 1.0;
+/// ... and drops it only once this much more has piled up (a drop moves the rest).
+pub const LIVE_SLACK_S: f64 = 10.0;
 const SR: f64 = 48000.0;
 
 fn round_i(x: f64) -> i64 {
@@ -283,6 +289,10 @@ struct BandReceiver {
     /// end (finalize) waits for it, and so does the search for the next transmission
     /// (the audio waits in the buffer), so every decision is the one it would have been
     closing: Option<(Session, Option<i64>, i64)>,
+    /// Where the band's audio would begin if only the idle search dropped it (as before
+    /// stability plan 5.4): a late join looks back to here (the post-processing reads the
+    /// raw store, not the band), so trimming the band changes nothing it decodes.
+    floor: i64,
 }
 
 impl BandReceiver {
@@ -292,7 +302,7 @@ impl BandReceiver {
         BandReceiver {
             analog: None, ultra, front, keep: (keep_s * SR) as i64, buf: Buffer::default(),
             pre_len: round_i(syncmod::preamble_seconds() * SR), searched_to: 0, last_search_end: 0,
-            done_image: None, session: None, newer: None, post: None, closing: None,
+            done_image: None, session: None, newer: None, post: None, closing: None, floor: 0,
         }
     }
 
@@ -314,6 +324,38 @@ impl BandReceiver {
         let y = self.front.process(x);
         self.buf.data.extend_from_slice(&y);
         self.process(sh, results);
+        self.trim_live();
+    }
+
+    /// Stability plan 5.4: while a digital transmission is open, the band keeps only the
+    /// audio still needed (it used to keep the whole transmission: 1.4 GB an hour as
+    /// f64). Needed: the open segment from its preamble (its decoder and second pass),
+    /// and the place a new transmission is looked for after this one ends (rescan_from:
+    /// the bad tail of the last segment, maybe the one before). Everything else in the
+    /// session is absolute; only the open segment decoder counts in buffer positions
+    /// (shifted here). A second pass running took its audio along. Not while the
+    /// transmission is closing (its end decides where the search resumes) or for an
+    /// analog picture (its receiver counts from the picture's start).
+    fn trim_live(&mut self) {
+        if self.closing.is_some() || self.analog.is_some() {
+            return;
+        }
+        let base = self.buf.base;
+        let Some(sess) = self.session.as_mut() else { return };
+        let mut keep_from = sess.seg_from.min(sess.rescan_from.unwrap_or(i64::MAX));
+        if let Some(dec) = sess.dec.as_ref() {
+            keep_from = keep_from.min(dec.earliest() + base);
+        }
+        keep_from -= (LIVE_MARGIN_S * SR) as i64;
+        let k = keep_from - base;
+        if k < (LIVE_SLACK_S * SR) as i64 {
+            return;
+        }
+        self.buf.drop_before(keep_from);
+        let k = self.buf.base - base; // (what was dropped: never beyond the buffer's end)
+        if let Some(dec) = sess.dec.as_mut() {
+            dec.shift(k);
+        }
     }
 
     fn flush(&mut self, sh: &mut Shared, results: &mut Vec<Done>) {
@@ -438,13 +480,17 @@ impl BandReceiver {
         if self.buf.data.len() as i64 > self.keep + SR as i64 {
             self.buf.drop_before(end - self.keep); // keep KEEP_S of audio while idle
         }
+        if end - self.floor > self.keep + SR as i64 {
+            self.floor = end - self.keep;
+        }
         false
     }
 
     /// A postamble heard while idle: one batch pass over the kept audio, "done".
     fn late_join(&mut self, s: &Sync, h: Header, sh: &mut Shared, results: &mut Vec<Done>) {
         self.start_session(s, &Header { postamble: false, ..h }, 0.0, sh, results);
-        let base = self.buf.base;
+        // look back as far as the band kept audio before 5.4 trimmed it (`floor`)
+        let base = self.floor;
         if let Some(sess) = self.session.as_mut() {
             sess.dec = None;
             sess.late = true;
@@ -1146,6 +1192,11 @@ impl StreamReceiver {
         }
     }
 
+    /// The longest band buffer now, seconds (stability plan 5.4: measured by stream_regress).
+    pub fn band_buffer_s(&self) -> f64 {
+        self.bands.iter().map(|b| b.buf.data.len() as f64 / SR).fold(0.0, f64::max)
+    }
+
     pub fn pilot_locked(&self) -> bool {
         self.bands.iter().any(|b| b.front.locked())
     }
@@ -1236,6 +1287,30 @@ mod tests {
         assert!(j.windows(2).all(|w| w[1].0 >= w[0].0 && w[1].1 >= w[0].1));
         let (r, b) = j[j.len() - 2];
         assert!((r as i64 - b).abs() < sr as i64, "raw {r} vs band {b}");
+    }
+
+    /// 5.4: during a long transmission the band keeps about one segment (plus the open
+    /// one's start, the margin and the slack), not the whole transmission; the picture
+    /// still arrives whole.
+    #[test]
+    fn a_long_transmission_keeps_a_bounded_band_buffer() {
+        let p = TxParams::new("air-16qam", None, 0, None, None).unwrap();
+        let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+        let payload: Vec<u8> = (0..600_000u32).map(|i| (i * 11 % 251) as u8).collect();
+        let (sig, _) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap();
+        let sig_s = sig.len() as f64 / SR;
+        let mut rx = StreamReceiver::new(true, false, None);
+        let mut max_buf = 0.0f64;
+        for piece in sig.chunks(4800).chain(std::iter::once(&vec![0.0; 2 * SR as usize][..])) {
+            rx.feed(piece);
+            max_buf = max_buf.max(rx.band_buffer_s());
+        }
+        rx.flush();
+        let ok = dones(rx.take_events()).iter().any(|d| d.result.as_ref().is_some_and(|r| r.payload() == Some(&payload)));
+        assert!(ok, "not received whole");
+        assert!(sig_s > 150.0, "{sig_s} s: too short to show anything");
+        eprintln!("band buffer: at most {max_buf:.1} s of {sig_s:.0} s");
+        assert!(max_buf < 80.0, "{max_buf:.1} s of {sig_s:.0} s kept");
     }
 
     /// A transmission heard only from 1 s after its last data preamble: the receiver joins
