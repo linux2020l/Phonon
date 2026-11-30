@@ -129,6 +129,11 @@ struct Session {
     good_before: usize,
     rescan_from: Option<i64>,
     cut_searched: i64,
+    /// where the open segment's preamble starts (also a guessed one's)
+    seg_from: i64,
+    /// [start, end) of the segments the live pass decoded whole, every codeword good: the
+    /// post-processing has nothing to win there and skips windows made only of them
+    clean: Vec<(i64, i64)>,
 }
 
 fn key_of(h: &Header) -> (String, String, u8, u8, u8) {
@@ -352,7 +357,7 @@ impl BandReceiver {
         self.session = Some(Session {
             image_id: h.image_id, layout: h.layout, anchor: s.clone(), st, syncs: 1, headers: 1, dec: None, part: None,
             n_before, lookback_from: 0, next_at: 0, n_blocks: 0, first_block: 0, df: 0.0, inferred: false,
-            good_before: 0, rescan_from: None, cut_searched: 0,
+            good_before: 0, rescan_from: None, cut_searched: 0, seg_from: s.start, clean: vec![],
         });
         if !self.start_part(s, h, timing) {
             // a modem or FEC the core lacks: report the transmission as not received
@@ -405,6 +410,7 @@ impl BandReceiver {
         sess.first_block = first_block;
         sess.df = df;
         sess.inferred = false;
+        sess.seg_from = s.start;
     }
 
     /// The open analog picture (stream._receive_analog). true = finished (state changed).
@@ -478,6 +484,36 @@ impl BandReceiver {
         dec.finish(&self.buf.data, &mut st.borrow_mut());
         Self::drain(sh, &st);
         self.note_empty_tail(dec);
+        let base = self.buf.base;
+        let sess = self.session.as_mut().unwrap();
+        if dec.done.len() == sess.n_blocks && dec.done.iter().all(|x| x.oks.iter().all(|&o| o)) {
+            sess.clean.push((sess.seg_from, dec.start + base));
+        }
+    }
+
+    /// Whether the post-processing window [a, b) holds anything the live pass did not
+    /// decode whole: a stretch longer than the next-preamble tolerance (the joints between
+    /// clean segments are a few samples off) outside every clean segment.
+    fn window_needed(clean: &[(i64, i64)], a: i64, b: i64) -> bool {
+        let tol = (NEXT_TOLERANCE_S * SR) as i64;
+        let mut at = a; // [a, at) is covered by clean segments
+        for &(c0, c1) in clean {
+            // clean is in time order: segments follow each other
+            if c1 <= at {
+                continue;
+            }
+            if c0 >= b {
+                break; // starts after the window: only the window's own tail counts
+            }
+            if c0 - at > tol {
+                return true; // a gap before this clean segment
+            }
+            at = at.max(c1);
+            if at >= b {
+                return false;
+            }
+        }
+        b - at > tol
     }
 
     fn trailing_bad(dec: &SegmentDecoder) -> usize {
@@ -641,8 +677,9 @@ impl BandReceiver {
                 let mut a = start;
                 while a < end {
                     let b = (a + win).min(end);
-                    let audio = Self::band_window(sh, self.ultra, a, b);
-                    if audio.len() as i64 >= self.pre_len {
+                    let needed = Self::window_needed(&sess.clean, a, b);
+                    let audio = if needed { Self::band_window(sh, self.ultra, a, b) } else { vec![] };
+                    if needed && audio.len() as i64 >= self.pre_len {
                         let out = receiver::receive_band_into(&audio, true, sh.listening, st.clone(), sess.image_id,
                                                               self.ultra);
                         for e in out.events {
@@ -846,5 +883,19 @@ mod tests {
         assert!(j.windows(2).all(|w| w[1].0 >= w[0].0 && w[1].1 >= w[0].1));
         let (r, b) = j[j.len() - 2];
         assert!((r as i64 - b).abs() < sr as i64, "raw {r} vs band {b}");
+    }
+
+    /// The post-processing skips a window only when clean segments cover all of it
+    /// (joints of a few samples between them do not count as gaps).
+    #[test]
+    fn a_window_of_clean_segments_is_skipped() {
+        let need = BandReceiver::window_needed;
+        let clean = [(20_000, 50_000), (50_010, 100_000), (300_000, 400_000)];
+        assert!(!need(&clean, 21_000, 99_000), "inside two clean segments with a joint");
+        assert!(!need(&clean, 20_000, 100_000 + 1000), "a short tail past the last one");
+        assert!(need(&clean, 0, 99_000), "the audio before the first clean segment");
+        assert!(need(&clean, 90_000, 310_000), "a lost segment between clean ones");
+        assert!(need(&clean, 350_000, 450_000), "the end after the last clean segment");
+        assert!(need(&[], 0, 100_000), "no clean segment");
     }
 }
