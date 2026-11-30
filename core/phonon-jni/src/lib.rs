@@ -168,13 +168,26 @@ pub extern "system" fn Java_org_phonon_app_Core_rxFeed<'l>(
 pub extern "system" fn Java_org_phonon_app_Core_rxFeedWav<'l>(
     mut env: JNIEnv<'l>, _c: JClass<'l>, h: jlong, wav: JByteArray<'l>, listener: JObject<'l>) {
     guard(&mut env, |env| {
-        for piece in rxapp::wav_pieces(&bytes_in(env, &wav)?)? {
-            rxapp::feed(h, &piece)?;
-            deliver(env, h, &listener)?;
-        }
-        rxapp::flush(h)?;
-        deliver(env, h, &listener)
+        let data = bytes_in(env, &wav)?;
+        rxapp::feed_wav(h, &data, &mut || deliver(env, h, &listener))
     })
+}
+
+/// The next bytes of a WAV file being opened (P6: read piece by piece, any size).
+#[no_mangle]
+pub extern "system" fn Java_org_phonon_app_Core_rxFeedWavChunk<'l>(
+    mut env: JNIEnv<'l>, _c: JClass<'l>, h: jlong, bytes: JByteArray<'l>, listener: JObject<'l>) {
+    guard(&mut env, |env| {
+        let data = bytes_in(env, &bytes)?;
+        rxapp::wav_chunk(h, &data, &mut || deliver(env, h, &listener))
+    })
+}
+
+/// The end of the WAV file being opened: the rest, then flush.
+#[no_mangle]
+pub extern "system" fn Java_org_phonon_app_Core_rxFeedWavEnd<'l>(
+    mut env: JNIEnv<'l>, _c: JClass<'l>, h: jlong, listener: JObject<'l>) {
+    guard(&mut env, |env| rxapp::wav_end(h, &mut || deliver(env, h, &listener)))
 }
 
 #[no_mangle]

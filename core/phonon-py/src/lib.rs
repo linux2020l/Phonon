@@ -1036,16 +1036,14 @@ fn rx_feed(h: i64, pcm: &[u8]) -> PyResult<Vec<(String, String)>> {
     rx_events(h)
 }
 
-/// A whole WAV file in 100 ms pieces, then flush (as rxFeedWav); the events.
+/// A whole WAV file, as rxFeedWav reads it (P6: piece by piece, file mode); the events.
 #[pyfunction]
 fn rx_feed_wav(h: i64, wav: &[u8]) -> PyResult<Vec<(String, String)>> {
     let mut out = vec![];
-    for piece in phonon_jni::rxapp::wav_pieces(wav).map_err(PyValueError::new_err)? {
-        phonon_jni::rxapp::feed(h, &piece).map_err(PyValueError::new_err)?;
-        out.extend(rx_events(h)?);
-    }
-    phonon_jni::rxapp::flush(h).map_err(PyValueError::new_err)?;
-    out.extend(rx_events(h)?);
+    phonon_jni::rxapp::feed_wav(h, wav, &mut || {
+        out.extend(rx_events(h).map_err(|e| e.to_string())?);
+        Ok(())
+    }).map_err(PyValueError::new_err)?;
     Ok(out)
 }
 

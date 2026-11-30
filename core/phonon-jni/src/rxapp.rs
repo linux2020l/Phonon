@@ -46,6 +46,8 @@ pub struct RxApp {
     sstv_done: bool,
     /// Settings -> "Classic SSTV too" (off: weak devices, false starts)
     sstv_on: bool,
+    /// a WAV file being read piece by piece (P6): its decoder and 100 ms pieces
+    wav: Option<(ic::wav::StreamDecoder, ic::wav::Pieces)>,
 }
 
 enum Pending {
@@ -90,7 +92,7 @@ pub fn new_receiver() -> i64 {
     w.receivers.insert(h, RxApp { rx, status: Default::default(), layout: None, objects: BTreeMap::new(),
                                   partial: BTreeMap::new(), file: None, saved: String::new(), pending: VecDeque::new(),
                                   sstv: ic::sstv::Live::new(true), sstv_pic: None,
-                                  sstv_shown: false, sstv_done: false, sstv_on: true });
+                                  sstv_shown: false, sstv_done: false, sstv_on: true, wav: None });
     h
 }
 
@@ -130,6 +132,82 @@ pub fn next_event(h: i64) -> Result<Option<(String, String)>, String> {
 /// 16-bit mono little-endian PCM -> samples.
 pub fn pcm16(data: &[u8]) -> Vec<f64> {
     data.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f64 / 32768.0).collect()
+}
+
+/// File mode (P6): while the receiver's work waits for one of its threads, wait (the
+/// World's lock released, so other calls, the UI's too, go on) and go on with feed(&[]);
+/// the events after each step are delivered.
+fn catch_up(h: i64, deliver: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
+    loop {
+        let (jobs, running) = with(h, |r| (r.rx.has_jobs(), r.rx.running()))?;
+        if !jobs {
+            return Ok(());
+        }
+        if running {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            continue;
+        }
+        with(h, |r| {
+            r.rx.feed(&[]);
+            r.pending.extend(r.rx.take_events().into_iter().map(Pending::Phonon));
+        })?;
+        deliver()?;
+    }
+}
+
+/// The receiver reads a WAV file (P6): a file, not a microphone (StreamReceiver::set_wait),
+/// read from the start; `channel` of a stereo file (None: the louder in its first
+/// seconds). Called by wav_chunk when not yet.
+pub fn wav_begin(h: i64, channel: Option<usize>) -> Result<(), String> {
+    with(h, |r| {
+        r.rx.set_wait(true);
+        r.wav = Some((ic::wav::StreamDecoder::new(FS as u32, channel), ic::wav::Pieces::new(FS as usize / 10)));
+    })
+}
+
+fn feed_pieces(h: i64, pieces: Vec<Vec<f64>>, deliver: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
+    for piece in pieces {
+        feed(h, &piece)?;
+        deliver()?;
+        catch_up(h, deliver)?;
+    }
+    Ok(())
+}
+
+/// The next bytes of a WAV file (any size): decoded and fed in 100 ms pieces, as a
+/// microphone gives them; the file is never whole in memory.
+pub fn wav_chunk(h: i64, bytes: &[u8], deliver: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
+    if with(h, |r| r.wav.is_none())? {
+        wav_begin(h, None)?;
+    }
+    let pieces = with(h, |r| -> Result<Vec<Vec<f64>>, String> {
+        let (d, p) = r.wav.as_mut().unwrap();
+        Ok(p.push(&d.push(bytes)?))
+    })??;
+    feed_pieces(h, pieces, deliver)
+}
+
+/// The end of the WAV file: the samples still held, then flush.
+pub fn wav_end(h: i64, deliver: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
+    let pieces = with(h, |r| -> Result<Vec<Vec<f64>>, String> {
+        let Some((mut d, mut p)) = r.wav.take() else { return Ok(vec![]) };
+        let mut out = p.push(&d.finish()?);
+        out.extend(p.finish());
+        Ok(out)
+    })??;
+    feed_pieces(h, pieces, deliver)?;
+    flush(h)?;
+    deliver()
+}
+
+/// A whole WAV file in memory (the old screens): the same way, 64 kB at a time, its
+/// louder channel chosen over the whole file (as wav::read does).
+pub fn feed_wav(h: i64, data: &[u8], deliver: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
+    wav_begin(h, Some(ic::wav::louder_channel(data)?))?;
+    for c in data.chunks(65536) {
+        wav_chunk(h, c, deliver)?;
+    }
+    wav_end(h, deliver)
 }
 
 /// A whole WAV file: (samples at 48 kHz in 100 ms pieces).

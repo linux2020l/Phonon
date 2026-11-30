@@ -218,6 +218,12 @@ struct Shared<'a> {
     /// the raw input and this band's journal (the post-processing reads them, P5)
     store: &'a mut AudioStore,
     journal: &'a [(u64, i64)],
+    /// a file, not a microphone (StreamReceiver::set_wait): no work goes on while a
+    /// thread runs (the audio waits in the buffer) ...
+    wait: bool,
+    /// ... and here the threads are waited for (flush, settle); without it the caller
+    /// waits (StreamReceiver::running) and goes on with feed(&[])
+    block: bool,
 }
 
 /// What the stream reports: the receiver's events, or the end of a transmission.
@@ -396,12 +402,24 @@ impl BandReceiver {
     }
 
     fn process(&mut self, sh: &mut Shared, results: &mut Vec<Done>) {
+        if sh.wait && sh.block {
+            self.settle(sh, results);
+        }
         if !self.closing_poll(false, sh, results) {
             return; // (the audio waits in the buffer)
         }
         self.second_poll(false, sh);
         self.post_poll(false, sh, results);
         loop {
+            if sh.wait {
+                // a file: no work beside a thread (the result then does not depend on how
+                // fast it runs); a blocking caller waits for it here
+                if sh.block {
+                    self.settle(sh, results);
+                } else if self.jobs() {
+                    return;
+                }
+            }
             if self.closing.is_some() {
                 return; // a transmission is ending: no search before its end is decided
             }
@@ -415,6 +433,31 @@ impl BandReceiver {
             if !changed {
                 return;
             }
+        }
+    }
+
+    /// Work waiting for a thread: a second pass, a closing transmission, a post-processing.
+    fn jobs(&self) -> bool {
+        self.closing.is_some() || self.post.is_some() || self.session.as_ref().is_some_and(|s| s.second.is_some())
+    }
+
+    /// A thread of that work has not ended yet.
+    fn running(&self) -> bool {
+        let second = |s: &Session| s.second.as_ref().is_some_and(|r| !r.run.is_finished());
+        self.closing.as_ref().is_some_and(|c| second(&c.0))
+            || self.session.as_ref().is_some_and(second)
+            || self.post.as_ref().is_some_and(|p| p.running.as_ref().is_some_and(|r| !r.0.is_finished()))
+    }
+
+    /// A file (P6, StreamReceiver::set_wait) with a caller that may block: every thread's
+    /// work is waited for and taken in at once, as if the CPU were infinitely fast: the
+    /// second pass, the end of a closing transmission and its whole post-processing. The
+    /// result then does not depend on the CPU, and no audio piles up meanwhile.
+    fn settle(&mut self, sh: &mut Shared, results: &mut Vec<Done>) {
+        self.closing_poll(true, sh, results);
+        self.second_poll(true, sh);
+        while self.post.is_some() {
+            self.post_poll(true, sh, results);
         }
     }
 
@@ -1098,6 +1141,8 @@ pub struct StreamReceiver {
     /// delay and (dewarping) stretch the audio, so a stretch of a band's audio is found
     /// in the raw audio through these pairs.
     journal: Vec<Vec<(u64, i64)>>,
+    /// a file, not a microphone (set_wait)
+    wait: bool,
 }
 
 impl StreamReceiver {
@@ -1110,7 +1155,7 @@ impl StreamReceiver {
         // in memory, as f32: lossless for 16 / 24-bit and float audio
         let store = AudioStore::in_memory(SampleFormat::F32);
         StreamReceiver { memory: memory.unwrap_or_default(), listening, bands, results: vec![], events: vec![], store,
-                         journal }
+                         journal, wait: false }
     }
 
     /// Keep the raw audio in this store (the app's files, in the microphone's format)
@@ -1123,18 +1168,49 @@ impl StreamReceiver {
         Ok(())
     }
 
+    /// A file rather than a microphone (stability plan P6): the receiver waits for its
+    /// threads (second pass, post-processing) instead of going on with the next audio, so
+    /// the result does not depend on how fast the CPU is or the file is fed, and no audio
+    /// piles up while they run. A microphone must not wait (it would fall behind).
+    pub fn set_wait(&mut self, on: bool) {
+        self.wait = on;
+    }
+
     /// The raw audio store (P5).
     pub fn store(&self) -> &AudioStore {
         &self.store
     }
 
     pub fn feed(&mut self, x: &[f64]) {
+        self.feed_as(x, false);
+    }
+
+    /// File mode (set_wait): the work held back while a thread ran, done now, waiting for
+    /// every thread on the way (for callers that may block: tests, stream_regress).
+    pub fn settle(&mut self) {
+        self.feed_as(&[], true);
+    }
+
+    /// Some work waits for a thread (a second pass, a transmission closing, a
+    /// post-processing). In file mode (set_wait) nothing goes on meanwhile: the caller
+    /// waits until `running()` is false, then calls feed(&[]) (a lock released in
+    /// between), and again while this stays true.
+    pub fn has_jobs(&self) -> bool {
+        self.bands.iter().any(|b| b.jobs())
+    }
+
+    /// One of those threads has not ended yet.
+    pub fn running(&self) -> bool {
+        self.bands.iter().any(|b| b.running())
+    }
+
+    fn feed_as(&mut self, x: &[f64], block: bool) {
         self.store.append(x);
         let mem = self.memory.clone();
         for (b, j) in self.bands.iter_mut().zip(self.journal.iter_mut()) {
             {
                 let mut sh = Shared { memory: &mem, events: &mut self.events, listening: self.listening,
-                                      store: &mut self.store, journal: j };
+                                      store: &mut self.store, journal: j, wait: self.wait, block };
                 b.feed(x, &mut sh, &mut self.results);
             }
             j.push((self.store.end(), b.buf.end()));
@@ -1147,7 +1223,7 @@ impl StreamReceiver {
         for (b, j) in self.bands.iter_mut().zip(self.journal.iter_mut()) {
             {
                 let mut sh = Shared { memory: &mem, events: &mut self.events, listening: self.listening,
-                                      store: &mut self.store, journal: j };
+                                      store: &mut self.store, journal: j, wait: self.wait, block: true };
                 b.flush(&mut sh, &mut self.results);
             }
             j.push((self.store.end(), b.buf.end()));
@@ -1185,7 +1261,7 @@ impl StreamReceiver {
         let mem = self.memory.clone();
         for (b, j) in self.bands.iter_mut().zip(self.journal.iter_mut()) {
             let mut sh = Shared { memory: &mem, events: &mut self.events, listening: self.listening,
-                                  store: &mut self.store, journal: j };
+                                  store: &mut self.store, journal: j, wait: self.wait, block: true };
             // (a transmission still ending: its last second pass is waited for, seconds)
             b.closing_poll(true, &mut sh, &mut self.results);
             b.post_cancel(&mut sh, &mut self.results);
@@ -1329,6 +1405,41 @@ mod tests {
         }).collect();
         let from = (*starts.last().unwrap() as usize) + SR as usize;
         (sig, from)
+    }
+
+    /// P6, file mode: the same results whether the caller waits for the threads with its
+    /// lock released (has_jobs / running / feed(&[]), as the app does) or blocks
+    /// (settle), with a post-processing on the way (a late join), and nothing cancelled.
+    #[test]
+    fn a_file_decodes_the_same_however_its_caller_waits() {
+        let (sig, from) = late_join_setup();
+        let run = |blocking: bool| -> Vec<(Option<ReceiveResult>, String, bool, usize, bool)> {
+            let mut rx = StreamReceiver::new(true, false, None);
+            rx.set_wait(true);
+            let mut events = vec![];
+            for piece in sig[from..].chunks(4800).chain(std::iter::once(&vec![0.0; 2 * SR as usize][..])) {
+                rx.feed(piece);
+                if blocking {
+                    rx.settle();
+                } else {
+                    while rx.has_jobs() {
+                        while rx.running() {
+                            std::thread::sleep(std::time::Duration::from_millis(1));
+                        }
+                        rx.feed(&[]);
+                    }
+                }
+                assert!(!rx.has_jobs());
+                events.extend(rx.take_events());
+            }
+            rx.flush();
+            events.extend(rx.take_events());
+            dones(events).into_iter().map(|d| (d.result, d.reason, d.batch, d.post.windows, d.post.cancelled)).collect()
+        };
+        let (a, b) = (run(false), run(true));
+        assert!(!a.is_empty() && a.iter().all(|d| !d.4), "nothing cancelled");
+        assert!(a.iter().any(|d| d.2 && d.3 > 0), "a post-processing ran");
+        assert!(a == b, "pausing and blocking differ");
     }
 
     /// The post-processing runs on its own thread: the live receiver takes more audio

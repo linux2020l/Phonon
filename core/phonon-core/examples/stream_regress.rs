@@ -2,7 +2,10 @@
 //! a regression check on real sound for changes of the stream receiver. Rust only (the
 //! Python reference and its live_regress.py are legacy since 2026-11-30).
 //!
-//! Every recording is fed to `StreamReceiver` in 100 ms pieces, like a microphone, and
+//! Every recording is read as the app opens a file (P6: 64 kB at a time through
+//! wav::StreamDecoder, the receiver in its file mode: set_wait) and fed to
+//! `StreamReceiver` in 100 ms pieces; PHONON_REALTIME=1 feeds them at the pace of the
+//! audio with the file mode off, as a microphone does. Every
 //! every "done" is noted: where, complete or not, objects, codewords lost after the second
 //! pass, first-pass failures (from the "block" events), median block SNR, and whether the
 //! final batch pass gave it. Run from core/ (the paths are relative to the project root):
@@ -76,21 +79,51 @@ fn glob(pattern: &str) -> Vec<PathBuf> {
     out
 }
 
+/// A recording as the app reads a file (P6): 64 kB at a time through the stream decoder,
+/// in 100 ms pieces; never whole in memory. Err: not a WAV (seen in its first bytes).
+fn file_pieces(path: &Path) -> Result<impl Iterator<Item = Vec<f64>>, String> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut dec = wav::StreamDecoder::new(SR, None);
+    let mut pieces = wav::Pieces::new(SR as usize / 10);
+    let mut queue: std::collections::VecDeque<Vec<f64>> = Default::default();
+    let mut buf = vec![0u8; 65536];
+    let mut ended = false;
+    // the header is checked before the receiver starts
+    let n = f.read(&mut buf).map_err(|e| e.to_string())?;
+    queue.extend(pieces.push(&dec.push(&buf[..n])?));
+    if n == 0 {
+        dec.finish()?;
+    }
+    Ok(std::iter::from_fn(move || loop {
+        if let Some(p) = queue.pop_front() {
+            return Some(p);
+        }
+        if ended {
+            return None;
+        }
+        // (a read error ends the file there, as its end would)
+        let n = f.read(&mut buf).unwrap_or(0);
+        if n == 0 {
+            ended = true;
+            queue.extend(pieces.push(&dec.finish().unwrap_or_default()));
+            queue.extend(pieces.finish());
+        } else {
+            queue.extend(pieces.push(&dec.push(&buf[..n]).unwrap_or_default()));
+        }
+    }))
+}
+
 /// One recording through the stream receiver: its "done"s and the time it took.
 fn one(path: &Path) -> Value {
     let t0 = Instant::now();
-    let bytes = match std::fs::read(path) {
-        Ok(b) => b,
-        Err(e) => return json!({"error": e.to_string()}),
-    };
-    let (x, rate) = match wav::read(&bytes) {
-        Ok(r) => r,
+    let pieces = match file_pieces(path) {
+        Ok(p) => p,
         Err(e) => return json!({"error": e}),
     };
-    drop(bytes);
-    let x = wav::resample(&x, rate, SR);
-    let (done, _, longest_feed, max_buf) = listen(x.chunks(SR as usize / 10).map(|c| c.to_vec()), None);
-    let audio_s = x.len() as f64 / SR as f64;
+    let mut n = 0usize;
+    let (done, _, longest_feed, max_buf) = listen(pieces.inspect(|p| n += p.len()), None);
+    let audio_s = n as f64 / SR as f64;
     let secs = t0.elapsed().as_secs_f64();
     json!({"audio_s": (audio_s * 10.0).round() / 10.0, "decode_s": (secs * 10.0).round() / 10.0,
            "realtime": (secs / audio_s.max(1e-9) * 1000.0).round() / 1000.0,
@@ -124,6 +157,17 @@ fn trace_event(e: &StreamEvent) {
     }
 }
 
+/// File mode (P6), as the app does it with its lock released in between: while work
+/// waits for a thread, wait for the thread, then go on with feed(&[]).
+fn catch_up(rx: &mut StreamReceiver) {
+    while rx.has_jobs() {
+        while rx.running() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        rx.feed(&[]);
+    }
+}
+
 /// Pieces of audio through a fresh stream receiver: its "done"s (with "payload_ok" when
 /// the sent bytes are given), the seconds the receiver itself took, the longest single
 /// feed and the longest band buffer (seconds of audio, stability plan 5.4).
@@ -133,6 +177,8 @@ fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[u8]>) -> (Vec
     let mut longest_feed = 0.0f64;
     let mut max_buf = 0.0f64;
     let mut rx = StreamReceiver::new(true, true, None);
+    // a file (P6): the receiver waits for its threads; in real time it must not (a mic)
+    rx.set_wait(std::env::var("PHONON_REALTIME").is_err());
     // block events of the transmission now open, moved to its "done" when it ends
     let mut blocks: Vec<(usize, usize, Option<f64>)> = vec![];
     let mut done: Vec<Value> = vec![];
@@ -192,6 +238,9 @@ fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[u8]>) -> (Vec
         }
         let t = Instant::now();
         rx.feed(&piece);
+        if !realtime {
+            catch_up(&mut rx);
+        }
         take(&mut rx, &mut done, &mut blocks);
         let dt = t.elapsed().as_secs_f64();
         rx_s += dt;
