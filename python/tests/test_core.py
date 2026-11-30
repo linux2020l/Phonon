@@ -487,7 +487,8 @@ def _same_result(got, ref):
                 symbols_received=ref.symbols_received, source_missing=ref.source_missing,
                 codewords_total=ref.codewords_total, codewords_failed=ref.codewords_failed,
                 bytes_corrected=ref.bytes_corrected, syncs_found=ref.syncs_found,
-                headers_ok=ref.headers_ok, timing_drift=ref.timing_drift, raw_blocks=ref.raw_blocks,
+                # (no raw_blocks: the core keeps none, stability plan 5.5; decode_segment does)
+                headers_ok=ref.headers_ok, timing_drift=ref.timing_drift, raw_blocks={},
                 earlier_packets=ref.earlier_packets, partial=ref.partial)
     for k, v in want.items():
         assert got[k] == v, k

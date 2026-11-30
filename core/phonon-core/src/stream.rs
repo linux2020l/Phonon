@@ -325,10 +325,7 @@ impl BandReceiver {
                     // the body was cut off
                     let d = Done { result: None, reason: "analog picture cut off".into(), batch: false,
                                    post: PostStats::default() };
-                    results.push(d.clone());
-                    if sh.listening {
-                        sh.events.push(StreamEvent::Done(d));
-                    }
+                    report(d, sh, results);
                     self.analog = None;
                 }
                 break;
@@ -555,10 +552,7 @@ impl BandReceiver {
         let start = a.s.start;
         let reason = if r.is_some() { String::new() } else { "analog meta frame lost".to_string() };
         let d = Done { result: r, reason, batch: false, post: PostStats::default() };
-        results.push(d.clone());
-        if sh.listening {
-            sh.events.push(StreamEvent::Done(d));
-        }
+        report(d, sh, results);
         self.searched_to = start + self.pre_len;
         self.analog = None;
         true
@@ -1026,10 +1020,18 @@ impl BandReceiver {
             (None, None) => "no valid packet".to_string(),
         };
         let d = Done { result, reason, batch, post };
-        results.push(d.clone());
-        if sh.listening {
-            sh.events.push(StreamEvent::Done(d));
-        }
+        report(d, sh, results);
+    }
+}
+
+/// A transmission's "done" goes to ONE place (stability plan 5.5): the events when
+/// somebody listens (every app), else the results (take_results). It used to go to both,
+/// and the results were never cleared: every picture heard stayed in memory.
+fn report(d: Done, sh: &mut Shared, results: &mut Vec<Done>) {
+    if sh.listening {
+        sh.events.push(StreamEvent::Done(d));
+    } else {
+        results.push(d);
     }
 }
 
@@ -1039,7 +1041,8 @@ pub struct StreamReceiver {
     pub memory: Rc<RefCell<RxMemory>>,
     pub listening: bool,
     bands: Vec<BandReceiver>,
-    pub results: Vec<Done>,
+    /// the "done" results when nobody listens (see report); taken by take_results
+    results: Vec<Done>,
     pub events: Vec<StreamEvent>,
     /// The raw input as it came (before the bands' front ends), kept for the
     /// post-processing (stability plan P5): in memory unless the app gives a file store
@@ -1151,6 +1154,11 @@ impl StreamReceiver {
     pub fn take_events(&mut self) -> Vec<StreamEvent> {
         std::mem::take(&mut self.events)
     }
+
+    /// The "done" results so far (cleared); only a receiver nobody listens to has any.
+    pub fn take_results(&mut self) -> Vec<Done> {
+        std::mem::take(&mut self.results)
+    }
 }
 
 #[cfg(test)]
@@ -1164,6 +1172,38 @@ mod tests {
     fn feed_all(rx: &mut StreamReceiver, x: &[f64]) {
         for piece in x.chunks(4800) {
             rx.feed(piece);
+        }
+    }
+
+    /// The "done" results among events (a listening receiver reports them only there).
+    fn dones(events: Vec<StreamEvent>) -> Vec<Done> {
+        events.into_iter().filter_map(|e| match e {
+            StreamEvent::Done(d) => Some(d),
+            _ => None,
+        }).collect()
+    }
+
+    /// 5.5: a "done" goes to one place: the events when listening (nothing is kept in the
+    /// results), the results when not (taken once); the demodulated blocks are not kept.
+    #[test]
+    fn a_done_is_reported_once_and_not_kept() {
+        let p = TxParams::new("air-16qam", None, 0, None, None).unwrap();
+        let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+        let payload: Vec<u8> = (0..8_000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let (sig, _) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap();
+        let tail = vec![0.0; 2 * SR as usize];
+        for listening in [true, false] {
+            let mut rx = StreamReceiver::new(listening, false, None);
+            feed_all(&mut rx, &sig);
+            feed_all(&mut rx, &tail);
+            rx.flush();
+            let (from_events, from_results) = (dones(rx.take_events()), rx.take_results());
+            let got = if listening { &from_events } else { &from_results };
+            assert_eq!(from_events.len() + from_results.len(), 1, "listening {listening}");
+            let r = got[0].result.as_ref().expect("a result");
+            assert_eq!(r.payload(), Some(&payload));
+            assert!(r.raw_blocks.is_empty(), "raw blocks kept");
+            assert!(rx.take_results().is_empty(), "taken twice");
         }
     }
 
@@ -1190,7 +1230,7 @@ mod tests {
         feed_all(&mut rx, &sig[half..]);
         feed_all(&mut rx, &vec![0.0; 3 * sr]);
         rx.flush();
-        assert!(rx.results.iter().any(|d| d.result.as_ref().is_some_and(|r| r.payload() == Some(&payload))));
+        assert!(dones(rx.take_events()).iter().any(|d| d.result.as_ref().is_some_and(|r| r.payload() == Some(&payload))));
         // the journal: raw and band ends grow together (the band lags by the front end)
         let j = &rx.journal[0];
         assert!(j.windows(2).all(|w| w[1].0 >= w[0].0 && w[1].1 >= w[0].1));
@@ -1223,15 +1263,16 @@ mod tests {
         let (sig, from) = late_join_setup();
         let mut rx = StreamReceiver::new(true, false, None);
         feed_all(&mut rx, &sig[from..]);
-        let mut waited = 0;
-        while rx.results.is_empty() && waited < 600 {
+        let (mut waited, mut events) = (0, rx.take_events());
+        while !events.iter().any(|e| matches!(e, StreamEvent::Done(_))) && waited < 600 {
             rx.feed(&vec![0.0; 4800]); // 100 ms of silence
             std::thread::sleep(std::time::Duration::from_millis(20));
+            events.extend(rx.take_events());
             waited += 1;
         }
-        let d = rx.results.first().expect("a done without flush");
+        assert!(events.iter().any(|e| matches!(e, StreamEvent::Post { .. })));
+        let d = dones(events).into_iter().next().expect("a done without flush");
         assert!(d.result.as_ref().is_some_and(|r| r.symbols_received > 0) && !d.post.cancelled, "{:?}", d.post);
-        assert!(rx.take_events().iter().any(|e| matches!(e, StreamEvent::Post { .. })));
         assert!(!rx.post_processing());
     }
 
@@ -1249,7 +1290,7 @@ mod tests {
         assert!(rx.post_processing(), "no post-processing started");
         rx.cancel_post();
         assert!(!rx.post_processing());
-        let d = rx.results.first().expect("a done at once");
+        let d = dones(rx.take_events()).into_iter().next().expect("a done at once");
         assert!(d.post.cancelled, "{:?}", d.post);
     }
 
@@ -1276,7 +1317,7 @@ mod tests {
         feed_all(&mut rx, &sig[from..]);
         feed_all(&mut rx, &vec![0.0; 2 * SR as usize]);
         rx.flush();
-        let d = rx.results.iter().find(|d| d.result.is_some()).expect("a result");
+        let d = dones(rx.take_events()).into_iter().find(|d| d.result.is_some()).expect("a result");
         assert!(!d.post.declined && d.post.windows > 0, "{:?}", d.post);
         assert!(d.result.as_ref().unwrap().symbols_received > 0);
     }

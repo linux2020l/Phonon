@@ -37,6 +37,10 @@ def _same(a, b, path="", tol=1e-6):
     if dataclasses.is_dataclass(a):
         assert type(a) is type(b), path
         for f in dataclasses.fields(a):
+            if f.name == "raw_blocks":
+                # the core (b) keeps no demodulated blocks (stability plan 5.5): measurements only
+                assert getattr(b, f.name) == {}, path
+                continue
             _same(getattr(a, f.name), getattr(b, f.name), f"{path}.{f.name}", tol)
     elif isinstance(a, dict):
         assert a.keys() == b.keys(), path

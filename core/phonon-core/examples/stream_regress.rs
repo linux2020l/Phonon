@@ -173,7 +173,6 @@ fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[u8]>) -> (Vec
                 _ => {}
             }
         }
-        rx.results.clear(); // (the stream keeps every result otherwise: P5 notes it)
     };
     // PHONON_REALTIME=1: pieces at the pace of the audio, as a microphone gives them (the
     // longest feed then shows what blocks an app, not waits for threads that only a

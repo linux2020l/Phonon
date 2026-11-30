@@ -221,7 +221,11 @@ pub enum Event {
 pub struct RxState {
     /// by object number (a BTreeMap: max() = the last key, as Python's max(dict))
     pub objects: BTreeMap<u8, ObjectState>,
+    /// The demodulated bytes of every block, for measurements (BER) only: kept when
+    /// keep_raw is set (the comparison tests), else empty. Nothing decodes from them, and
+    /// over a long transmission they grow to tens of MB (stability plan 5.5).
     pub raw_blocks: BTreeMap<i64, Vec<u8>>,
+    pub keep_raw: bool,
     pub total: usize,
     pub failed: usize,
     pub corrected: i64,

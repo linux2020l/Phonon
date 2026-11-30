@@ -219,7 +219,9 @@ impl SegmentDecoder {
                 (d, results) = self.with_prior(samples, ratio, d, results);
             }
             let b = self.first_block + self.blk as i64;
-            st.raw_blocks.insert(b, d.data.clone());
+            if st.keep_raw {
+                st.raw_blocks.insert(b, d.data.clone());
+            }
             let mut oks = Vec::with_capacity(results.len());
             for (message, n_fixed) in &results {
                 st.total += 1;
@@ -408,8 +410,8 @@ pub struct Rescue {
 impl Rescue {
     /// Into the state, as the second pass used to add them itself.
     fn apply(self, done: &[DoneBlock], first_block: i64, p: &BlockParams, image_id: u16, st: &mut RxState) {
-        for (b, data) in self.raw {
-            st.raw_blocks.insert(b, data);
+        if st.keep_raw {
+            st.raw_blocks.extend(self.raw);
         }
         for (i, _, message, n_fixed) in self.codewords {
             let b = first_block + done[i].blk as i64;

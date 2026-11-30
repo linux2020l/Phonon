@@ -594,7 +594,8 @@ pub fn make_result(st: &mut RxState, layout: &Layout, image_id: u16, n_syncs: us
         preamble_score: anchor.score,
         freq_offset_hz: anchor.freq_offset_hz,
         timing_drift: st.max_drift,
-        raw_blocks: st.raw_blocks.clone(),
+        // (taken, not copied: the state ends with its result)
+        raw_blocks: std::mem::take(&mut st.raw_blocks),
         earlier_packets: st.n_before,
         partial,
         objects,
