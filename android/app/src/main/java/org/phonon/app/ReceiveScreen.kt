@@ -133,7 +133,7 @@ class RxState : RxListener {
         status = "listening..."
         thread(name = "decoder") {
             while (decoding || queue.isNotEmpty()) {
-                val block = queue.poll(200, TimeUnit.MILLISECONDS) ?: continue
+                val block = takeFeedPiece(queue) ?: continue   // >= 100 ms, not the recorder's block
                 seconds += block.size / 2.0 / SAMPLE_RATE
                 try {
                     receiver?.feedPcm16(block)

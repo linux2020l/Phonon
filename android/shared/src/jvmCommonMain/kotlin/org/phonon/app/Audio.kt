@@ -13,6 +13,41 @@ const val SAMPLE_RATE = 48000
 @Volatile var recorderBlockMs: Int = 100
 fun recorderBlockBytes(): Int = SAMPLE_RATE * recorderBlockMs.coerceIn(10, 200) / 1000 * 2
 
+/** The core is fed at least FEED_MIN_MS of audio per call, whatever the recorder's block
+ *  (the waterfall's refresh, down to 10 ms): every feed has a fixed cost in the receiver
+ *  (it checks the open transmission after each piece), so 10 ms blocks cost ten times the
+ *  calls of 100 ms ones for the same audio. */
+const val FEED_MIN_MS = 100
+/** When decoding fell behind, the waiting blocks go in together, up to this much per call. */
+const val FEED_MAX_MS = 1000
+
+/** The next piece for the core from the recorder's [queue]: blocks joined until at least
+ *  FEED_MIN_MS (or until none comes for [waitMs]: the recorder stopped), then whatever else
+ *  already waits, up to FEED_MAX_MS. null = nothing came within [waitMs]. */
+fun takeFeedPiece(queue: java.util.concurrent.BlockingQueue<ByteArray>, waitMs: Long = 200): ByteArray? {
+    val unit = java.util.concurrent.TimeUnit.MILLISECONDS
+    val first = queue.poll(waitMs, unit) ?: return null
+    val minBytes = SAMPLE_RATE * FEED_MIN_MS / 1000 * 2
+    val maxBytes = SAMPLE_RATE * FEED_MAX_MS / 1000 * 2
+    val parts = arrayListOf(first)
+    var n = first.size
+    while (n < minBytes) {
+        val b = queue.poll(waitMs, unit) ?: break
+        parts += b; n += b.size
+    }
+    while (true) {
+        // peek + poll: only this (decoder) thread takes from the queue, so the block peeked is the one polled
+        val b = queue.peek() ?: break
+        if (n + b.size > maxBytes) break
+        queue.poll(); parts += b; n += b.size
+    }
+    if (parts.size == 1) return first
+    val out = ByteArray(n)
+    var at = 0
+    for (p in parts) { p.copyInto(out, at); at += p.size }
+    return out
+}
+
 /** An audio device the user can pick; [ref] is the platform's handle (null = the system's choice). */
 class AudioDevice(val ref: Any?, val label: String) {
     override fun toString() = label

@@ -147,7 +147,7 @@ object RxModel : RxListener {
         thread(name = "decoder") {
             var heard = 0.0
             while (decoding || queue.isNotEmpty()) {
-                val block = queue.poll(200, TimeUnit.MILLISECONDS) ?: continue
+                val block = org.phonon.app.takeFeedPiece(queue) ?: continue   // >= 100 ms, not the waterfall's block
                 heard += block.size / 2.0 / SAMPLE_RATE
                 try {
                     receiver?.feedPcm16(block)

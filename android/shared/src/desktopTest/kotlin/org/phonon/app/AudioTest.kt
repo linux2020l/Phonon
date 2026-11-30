@@ -14,6 +14,26 @@ class AudioTest {
     }
 
     @Test
+    fun feedPiecesAreAtLeast100msWhateverTheRecorderBlock() {
+        val q = java.util.concurrent.LinkedBlockingQueue<ByteArray>()
+        val ms10 = SAMPLE_RATE / 100 * 2                       // a 10 ms block (waterfall at 100 Hz)
+        repeat(10) { i -> q.put(ByteArray(ms10) { i.toByte() }) }
+        val p = takeFeedPiece(q, 50)!!
+        assertEquals(10 * ms10, p.size)                          // ten blocks joined, in order
+        assertEquals(0, p[0].toInt()); assertEquals(9, p[p.size - 1].toInt())
+        // behind: 300 blocks wait -> one call takes up to 1 s of them
+        repeat(300) { q.put(ByteArray(ms10)) }
+        assertEquals(100 * ms10, takeFeedPiece(q, 50)!!.size)
+        assertEquals(200, q.size)
+        // the recorder stopped after 30 ms: what there is, not a wait for more
+        q.clear(); repeat(3) { q.put(ByteArray(ms10)) }
+        assertEquals(3 * ms10, takeFeedPiece(q, 50)!!.size)
+        assertEquals(null, takeFeedPiece(q, 50))
+        // a 100 ms block passes as it is
+        q.put(ByteArray(10 * ms10)); assertEquals(10 * ms10, takeFeedPiece(q, 50)!!.size)
+    }
+
+    @Test
     fun wavWriterRoundTripsThroughTheReceiver() {
         // a text signal from the core, written as the recorder would (mono), decoded by the core
         Core.strWith("encode_file", arrayOf("CQ de N0CALL".toByteArray()), "message.txt", true, "air-16qam")
