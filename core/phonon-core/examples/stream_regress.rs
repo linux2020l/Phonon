@@ -96,6 +96,31 @@ fn one(path: &Path) -> Value {
            "realtime": (secs / audio_s.max(1e-9) * 1000.0).round() / 1000.0, "done": done})
 }
 
+/// `trace NAME`: print every event of the one case traced (not used by run / sim).
+static TRACE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn trace_event(e: &StreamEvent) {
+    let s = |x: i64| x as f64 / SR as f64;
+    match e {
+        StreamEvent::Rx(Event::Preamble { start, score, header, fast_header, .. }) => {
+            let h = header.as_ref().map(|h| format!("blocks {}+{} round {} postamble {}", h.first_block, h.n_blocks,
+                                                    h.round, h.postamble))
+                .unwrap_or_else(|| "NO HEADER".into());
+            println!("{:8.2} s  preamble score {score:.2} fast {fast_header:?}: {h}", s(*start));
+        }
+        StreamEvent::Rx(Event::Block { block, ok, n, snr_db, .. }) =>
+            println!("           block {block:4}: {ok:3}/{n:3} ok  snr {snr_db:?}"),
+        StreamEvent::Rx(Event::CodewordFailed { block, index }) => println!("           codeword failed: block {block} #{index}"),
+        StreamEvent::Rx(Event::Packet { .. }) | StreamEvent::Rx(Event::Partial { .. }) => {}
+        StreamEvent::Rx(Event::Object { obj, data }) => println!("           OBJECT {obj} complete ({} bytes)", data.len()),
+        StreamEvent::Rx(other) => println!("           {other:?}"),
+        StreamEvent::Done(d) => println!("DONE ok {:?} batch {} reason {:?} post {:?}",
+                                         d.result.as_ref().map(|r| r.ok()), d.batch, d.reason, d.post),
+        #[allow(unreachable_patterns)]
+        _ => {}
+    }
+}
+
 /// Pieces of audio through a fresh stream receiver: its "done"s (with "payload_ok" when
 /// the sent bytes are given) and the seconds the receiver itself took.
 fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[u8]>) -> (Vec<Value>, f64) {
@@ -106,6 +131,9 @@ fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[u8]>) -> (Vec
     let mut done: Vec<Value> = vec![];
     let take = |rx: &mut StreamReceiver, done: &mut Vec<Value>, blocks: &mut Vec<(usize, usize, Option<f64>)>| {
         for e in rx.take_events() {
+            if TRACE.load(Ordering::Relaxed) {
+                trace_event(&e);
+            }
             match e {
                 StreamEvent::Rx(Event::Block { ok, n, snr_db, .. }) => blocks.push((ok, n, snr_db)),
                 StreamEvent::Done(d) => {
@@ -254,8 +282,27 @@ fn sim_one(c: &Case) -> Value {
 }
 
 fn sim(out: &str, seconds: f64, seeds: u64) {
+    let cases = sim_cases(seconds, seeds, &MODEMS);
+    run_cases(out, cases.len(), |i| (cases[i].name.clone(), sim_one(&cases[i])));
+}
+
+/// One simulated case with every event printed (the same case as in `sim`).
+fn trace(name: &str, seconds: f64, seeds: u64) {
+    // any modem, not only those of MODEMS: the name's first word
+    let modem = name.split(' ').next().unwrap_or("");
+    let Some(c) = sim_cases(seconds, seeds, &[modem]).into_iter().find(|c| c.name == name) else {
+        eprintln!("no case {name:?}");
+        return;
+    };
+    println!("{} at {} dB (3 kHz), {} s", c.name, c.snr_db, c.seconds);
+    TRACE.store(true, Ordering::Relaxed);
+    let v = sim_one(&c);
+    println!("{}", serde_json::to_string_pretty(&v["done"]).unwrap());
+}
+
+fn sim_cases(seconds: f64, seeds: u64, modems: &[&str]) -> Vec<Case> {
     let mut cases = Vec::new();
-    for m in MODEMS {
+    for &m in modems {
         let need = need_db(m, tx::default_fec(m)).unwrap_or(10.0);
         let bw = match RxModem::by_name(m) {
             Some(RxModem::Ofdm(o)) => o.carriers.len() as f64 * o.profile.spacing_hz(),
@@ -272,7 +319,7 @@ fn sim(out: &str, seconds: f64, seeds: u64) {
             }
         }
     }
-    run_cases(out, cases.len(), |i| (cases[i].name.clone(), sim_one(&cases[i])));
+    cases
 }
 
 /// Run n jobs on all cores; print each, write the JSON.
@@ -387,6 +434,12 @@ fn main() {
     match args.first().map(|s| s.as_str()) {
         Some("run") if args.len() >= 2 => run(&args[1], &args[2..]),
         Some("compare") if args.len() == 3 => compare(&args[1], &args[2]),
+        // trace "air-qpsk snr+2 clean s1" [SECONDS] [SEEDS]: one sim case, every event
+        Some("trace") if args.len() >= 2 => {
+            let seconds = args.get(2).and_then(|v| v.parse().ok()).unwrap_or(60.0);
+            let seeds = args.get(3).and_then(|v| v.parse().ok()).unwrap_or(2);
+            trace(&args[1], seconds, seeds)
+        }
         Some("sim") if args.len() >= 2 => {
             // sim OUT.json [SECONDS per transmission, default 60] [SEEDS, default 1]
             let seconds = args.get(2).and_then(|v| v.parse().ok()).unwrap_or(60.0);

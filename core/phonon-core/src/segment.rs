@@ -22,6 +22,11 @@ pub const CLOCK_SEARCH_DECODE: usize = 2;
 pub const FIRST_PASS_PRIOR: bool = true;
 pub const ECHO_CANCEL: bool = true;
 pub const ECHO_ITERATIONS: usize = 2;
+/// With the Doppler pilot locked the front end has already taken out the clock error:
+/// what is left was within -5.7 .. +2.5 ppm in 322 simulated and +-6 ppm in the live
+/// segments (2026-11-30). A clock estimate beyond this is noise (two blocks' timing gave
+/// -32 .. +65 ppm) and is not applied.
+pub const LOCKED_MAX_PPM: f64 = 10.0;
 
 /// CLOCK_SEARCH_PPM = [s * m for m in range(15, 106, 15) for s in (-1, 1)].
 pub fn clock_search_ppm() -> Vec<f64> {
@@ -120,6 +125,12 @@ pub struct SegmentDecoder {
     block_samples: usize,
     /// (modem, FEC) names for the "block" events (the part's header)
     pub names: (String, String),
+    /// the front end's Doppler pilot was locked when the segment began (set by the
+    /// stream receiver): the clock is corrected already, only a small residual is believed
+    pub pilot_locked: bool,
+    /// a failed block was already tried again without the clock estimate; not again
+    /// until a block decodes (bounds the extra work on a hopeless signal)
+    retried: bool,
 }
 
 impl SegmentDecoder {
@@ -130,8 +141,14 @@ impl SegmentDecoder {
         SegmentDecoder {
             modem, p, image_id, start, n_blocks, first_block, df, clock_ratio, ratio_guess: None,
             post_guess: clock_guess, df_checked: false, searches: 0, blk: 0, drift: 0.0, seen: vec![],
-            done: vec![], block_samples, names: Default::default(),
+            done: vec![], block_samples, names: Default::default(), pilot_locked: false, retried: false,
         }
+    }
+
+    /// A clock ratio as applied: none if the pilot is locked and the ratio is further
+    /// from 1 than LOCKED_MAX_PPM.
+    fn believable(&self, ratio: Option<f64>) -> Option<f64> {
+        ratio.filter(|r| !self.pilot_locked || ((r - 1.0) * 1e6).abs() <= LOCKED_MAX_PPM)
     }
 
     pub fn finished(&self) -> bool {
@@ -160,9 +177,9 @@ impl SegmentDecoder {
             if self.start + bs > samples.len() as i64 {
                 return; // its audio is not (yet) there
             }
-            let mut ratio = self.clock_ratio;
+            let mut ratio = self.believable(self.clock_ratio);
             if ratio.is_none() && self.seen.len() >= 2 {
-                ratio = Some(slope(&self.seen) / bs as f64);
+                ratio = self.believable(Some(slope(&self.seen) / bs as f64));
             }
             if ratio.is_none() {
                 ratio = self.ratio_guess;
@@ -172,7 +189,25 @@ impl SegmentDecoder {
             if !self.df_checked && has_channel(&d) {
                 (d, results) = self.fix_offset(samples, ratio, d, results);
             }
-            if ratio.is_none() && has_channel(&d) && self.searches < CLOCK_SEARCH_BLOCKS
+            // a wrong clock estimate must not hold for the rest of the segment: a block
+            // that fails with it is tried without it; if that makes the block good (half
+            // its codewords or more), the estimate is dropped and built again from the
+            // blocks that follow. ("More codewords" is not enough: a dropout fails the
+            // block either way, and one lucky codeword would throw a good estimate away.)
+            if ratio.is_some() && !self.retried && 2 * n_ok(&results) < results.len() {
+                self.retried = true;
+                if let Ok(d2) = self.demod(samples, self.df, None, None) {
+                    let results2 = self.decode(&d2);
+                    if 2 * n_ok(&results2) >= results2.len() {
+                        (ratio, d, results) = (None, d2, results2);
+                        self.clock_ratio = None;
+                        self.ratio_guess = None;
+                        self.seen.clear();
+                    }
+                }
+            }
+            // (with the pilot locked the search's clock errors are all beyond LOCKED_MAX_PPM)
+            if ratio.is_none() && !self.pilot_locked && has_channel(&d) && self.searches < CLOCK_SEARCH_BLOCKS
                 && n_ok(&results) < results.len() {
                 self.searches += 1;
                 if let Some((r, d2, res2)) = self.search_clock(samples, n_ok(&results)) {
@@ -199,6 +234,7 @@ impl SegmentDecoder {
             // clock tracking: only from blocks where at least half the codewords decoded
             let mut step = 0i64;
             if 2 * oks.iter().filter(|&&o| o).count() >= oks.len() {
+                self.retried = false;
                 self.seen.push((self.blk, self.start as f64 + d.timing_offset));
                 step = d.timing_offset.clamp(-MAX_TIMING_STEP, MAX_TIMING_STEP).round_ties_even() as i64;
             }
