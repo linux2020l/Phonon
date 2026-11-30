@@ -87,13 +87,43 @@ pub enum DecoderError {
     BadK(usize),
 }
 
+/// One kept row of the decoder's echelon form, stored at its column `c` (its lowest coefficient).
+enum Pivot {
+    /// Source symbol c itself, as received: the coefficient row is the unit row c and the
+    /// data is `symbols[c]` (not copied: most kept rows are these).
+    Unit,
+    /// A reduced row: its coefficients from word `from` = c / 64 on (the bits below c are
+    /// zero, the words before `from` are not stored) and its reduced data.
+    Dense { from: usize, words: Vec<u64>, data: Vec<u8> },
+}
+
 /// Collects the received symbols of one object and solves for its source symbols.
+///
+/// Incremental ("on the fly") elimination: every symbol is reduced by the rows kept so far
+/// the moment it arrives, and kept as the row of its lowest remaining coefficient, or
+/// dropped (it told nothing new). The elimination's work is so done once, spread over the
+/// reception, and [`Decoder::rank`] (= K when everything can be solved) is known at every
+/// moment. Before (stability plan P3, 2026-11-30) every check ran a whole elimination from
+/// scratch: 0.48 s for K = 8192 on a PC, repeated at every piece of audio for every
+/// complete object, so the receiver fell behind real time. [`Decoder::solve`] now only
+/// substitutes back.
+///
+/// The result equals the full elimination's ([`Decoder::solve_from_scratch`], kept as the
+/// tests' reference): the reduced row echelon form of the received rows is unique, so the
+/// same source symbols are determined, with the same bytes.
 pub struct Decoder {
     k: usize,
     symbol_size: usize,
     image_id: u16,
     /// esi -> data. A BTreeMap is kept sorted by esi, as Python's `sorted(symbols)`.
     symbols: BTreeMap<u16, Vec<u8>>,
+    /// pivots[c] = the kept row whose lowest coefficient is column c
+    pivots: Vec<Option<Pivot>>,
+    rank: usize,
+}
+
+fn xor_into(acc: &mut [u8], x: &[u8]) {
+    acc.iter_mut().zip(x).for_each(|(a, b)| *a ^= b);
 }
 
 impl Decoder {
@@ -101,15 +131,62 @@ impl Decoder {
         if k == 0 || k > MAX_K {
             return Err(DecoderError::BadK(k));
         }
-        Ok(Decoder { k, symbol_size, image_id, symbols: BTreeMap::new() })
+        let mut pivots = Vec::with_capacity(k);
+        pivots.resize_with(k, || None);
+        Ok(Decoder { k, symbol_size, image_id, symbols: BTreeMap::new(), pivots, rank: 0 })
     }
 
     /// Add a received symbol; a duplicate esi is ignored (the first one counts).
     /// Data of another length is cut or zero-padded to the symbol size.
     pub fn add(&mut self, esi: u16, data: &[u8]) {
+        if self.symbols.contains_key(&esi) {
+            return;
+        }
         let mut d = data.to_vec();
         d.resize(self.symbol_size, 0);
-        self.symbols.entry(esi).or_insert(d);
+        let e = esi as usize;
+        if e < self.k && self.pivots[e].is_none() {
+            // a source symbol whose column is still free: kept as it is (no copy, no XOR)
+            self.pivots[e] = Some(Pivot::Unit);
+            self.rank += 1;
+            self.symbols.insert(esi, d);
+            return;
+        }
+        let mut row = coefficient_words(self.image_id, esi, self.k);
+        let mut acc = d.clone();
+        self.symbols.insert(esi, d);
+        self.reduce_and_keep(&mut row, &mut acc);
+    }
+
+    /// Reduce a new row by the kept ones, lowest column first; keep it at its first free
+    /// column, or drop it when it became zero (a combination of rows already kept).
+    fn reduce_and_keep(&mut self, row: &mut [u64], data: &mut [u8]) {
+        let mut w = 0; // the words before w are zero
+        loop {
+            while w < row.len() && row[w] == 0 {
+                w += 1;
+            }
+            if w == row.len() {
+                return; // nothing new
+            }
+            let c = w * 64 + row[w].trailing_zeros() as usize;
+            match &self.pivots[c] {
+                None => {
+                    self.pivots[c] = Some(Pivot::Dense { from: w, words: row[w..].to_vec(), data: data.to_vec() });
+                    self.rank += 1;
+                    return;
+                }
+                Some(Pivot::Unit) => {
+                    row[w] &= !(1u64 << (c % 64));
+                    xor_into(data, &self.symbols[&(c as u16)]);
+                }
+                Some(Pivot::Dense { from, words, data: kept }) => {
+                    // the kept row has bit c and nothing below it: this clears bit c
+                    row[*from..].iter_mut().zip(words).for_each(|(x, y)| *x ^= y);
+                    xor_into(data, kept);
+                }
+            }
+        }
     }
 
     pub fn n_received(&self) -> usize {
@@ -121,14 +198,86 @@ impl Decoder {
         self.k
     }
 
+    /// Independent rows kept so far; = K when every source symbol can be solved.
+    pub fn rank(&self) -> usize {
+        self.rank
+    }
+
     /// The received symbols by esi (sorted).
     pub fn symbols(&self) -> &BTreeMap<u16, Vec<u8>> {
         &self.symbols
     }
 
-    /// Gaussian elimination over GF(2), the same steps as the Python reference.
-    /// Returns (source symbols, known): rows not determined are zero and not known.
+    /// (source symbols, known): the ones not determined are zero and not known.
+    ///
+    /// Back substitution, highest column first, so the higher rows are final when a row
+    /// needs them. A kept row c has, above c, columns with a kept row and free columns
+    /// (no row). Column j with a determined row: one XOR of source symbol j. Column j with
+    /// an undetermined row: that row (its own column + free columns only) is added, which
+    /// clears j and may add or cancel free columns. Row c is determined when no free
+    /// column is left. The XORs only ever touch free columns and j itself, so the columns
+    /// with a kept row to clear are those the row has at the start. A complete object
+    /// (rank = K) has no free column: one XOR of data per coefficient, once.
     pub fn solve(&self) -> (Vec<Vec<u8>>, Vec<bool>) {
+        let k = self.k;
+        let n_words = k.div_ceil(64);
+        let mut source = vec![vec![0u8; self.symbol_size]; k];
+        let mut known = vec![false; k];
+        // undetermined rows: (reduced coefficients, full width; reduced data), by column
+        let mut open: BTreeMap<usize, (Vec<u64>, Vec<u8>)> = BTreeMap::new();
+        for c in (0..k).rev() {
+            match &self.pivots[c] {
+                None => {}
+                Some(Pivot::Unit) => {
+                    source[c] = self.symbols[&(c as u16)].clone();
+                    known[c] = true;
+                }
+                Some(Pivot::Dense { from, words, data }) => {
+                    let mut row = vec![0u64; n_words];
+                    row[*from..].copy_from_slice(words);
+                    let mut acc = data.clone();
+                    // the columns above c that have a kept row (fixed: see above)
+                    let mut above: Vec<usize> = Vec::new();
+                    for (wi, &word) in row.iter().enumerate().skip(*from) {
+                        let mut bits = word;
+                        while bits != 0 {
+                            let j = wi * 64 + bits.trailing_zeros() as usize;
+                            bits &= bits - 1;
+                            if j > c && self.pivots[j].is_some() {
+                                above.push(j);
+                            }
+                        }
+                    }
+                    for j in above {
+                        if known[j] {
+                            row[j / 64] &= !(1u64 << (j % 64));
+                            xor_into(&mut acc, &source[j]);
+                        } else {
+                            let (rj, dj) = &open[&j];
+                            row.iter_mut().zip(rj).for_each(|(x, y)| *x ^= y);
+                            xor_into(&mut acc, dj);
+                        }
+                    }
+                    // determined = only its own bit c is left
+                    let only_c = row.iter().enumerate()
+                        .all(|(wi, &x)| x == if wi == c / 64 { 1u64 << (c % 64) } else { 0 });
+                    if only_c {
+                        source[c] = acc;
+                        known[c] = true;
+                    } else {
+                        open.insert(c, (row, acc));
+                    }
+                }
+            }
+        }
+        (source, known)
+    }
+
+    /// The full Gaussian elimination from scratch over every received symbol (the solver
+    /// before P3, the same steps as the Python reference had). Kept as the reference that
+    /// [`Decoder::solve`] is tested against, and for `examples/fountain_bench.rs`; the
+    /// receiver does not use it.
+    pub fn solve_from_scratch(&self) -> (Vec<Vec<u8>>, Vec<bool>) {
         let k = self.k;
         let mut a: Vec<Vec<u64>> =
             self.symbols.keys().map(|&e| coefficient_words(self.image_id, e, k)).collect();
@@ -204,6 +353,72 @@ mod tests {
         let (got, known) = dec.solve();
         assert_eq!(known.iter().filter(|&&x| x).count(), 1);
         assert!(known[3] && got[3] == src[3]);
+    }
+
+    /// A tiny deterministic generator (xorshift): no rand crate in the core.
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n as u64) as usize
+        }
+    }
+
+    /// The incremental decoder against the full elimination from scratch: the same
+    /// (source, known) for random objects, losses, orders, duplicates and too few symbols.
+    #[test]
+    fn incremental_solve_equals_the_full_elimination() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        for case in 0..400 {
+            let k = 1 + rng.below(if case % 10 == 0 { 300 } else { 70 });
+            let sym = 1 + rng.below(24);
+            let image_id = rng.next() as u16;
+            let payload: Vec<u8> = (0..k * sym).map(|_| rng.next() as u8).collect();
+            let src = split_source(&payload, sym);
+            let mut dec = Decoder::new(k, sym, image_id).unwrap();
+            // from almost nothing to well over K, source and repair symbols mixed, in a random order
+            let n = rng.below(k + k / 2 + 6) + 1;
+            for _ in 0..n {
+                let esi = if rng.below(3) == 0 { rng.below(k) } else { k + rng.below(2 * k + 8) };
+                dec.add(esi as u16, &encode_symbol(&src, image_id, esi as u16));
+                if rng.below(8) == 0 {
+                    // a duplicate esi with other data: ignored (the first one counts)
+                    dec.add(esi as u16, &vec![0xA5; sym]);
+                }
+            }
+            let (got, known) = dec.solve();
+            let (want, want_known) = dec.solve_from_scratch();
+            assert_eq!(known, want_known, "case {case}: k {k}, {} symbols", dec.n_received());
+            assert_eq!(got, want, "case {case}");
+            assert_eq!(dec.rank() == k, known.iter().all(|&x| x), "case {case}: rank {}", dec.rank());
+            for (i, &kn) in known.iter().enumerate() {
+                if kn {
+                    assert_eq!(got[i], src[i], "case {case}: source symbol {i}");
+                }
+            }
+        }
+    }
+
+    /// K = 8192 (MAX_K) with 10 % of the packets lost: complete, equal to the source, and
+    /// the decoder's rank says so before solving.
+    #[test]
+    fn biggest_object_with_losses() {
+        let (k, sym, id) = (MAX_K, 8, 0x0BAD);
+        let payload: Vec<u8> = (0..k * sym).map(|i| (i as u32).wrapping_mul(2654435761).to_le_bytes()[3]).collect();
+        let src = split_source(&payload, sym);
+        let mut dec = Decoder::new(k, sym, id).unwrap();
+        for esi in (0..(k + k / 5) as u32).filter(|e| e % 10 != 7) {
+            dec.add(esi as u16, &encode_symbol(&src, id, esi as u16));
+        }
+        assert_eq!(dec.rank(), k);
+        let (got, known) = dec.solve();
+        assert!(known.iter().all(|&x| x));
+        assert_eq!(got, src);
     }
 
     #[test]

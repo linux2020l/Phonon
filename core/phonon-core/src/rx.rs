@@ -135,9 +135,11 @@ impl ObjectState {
         self.decoder.k()
     }
 
-    /// Solve when there are K symbols or more; true = every source symbol known.
+    /// true = every source symbol known. Solves once, when the decoder's rank reaches K
+    /// (it knows its rank at every moment); a complete object is never solved again, an
+    /// incomplete one costs nothing here (this runs after every piece of audio).
     pub fn try_solve(&mut self) -> bool {
-        if self.decoder.n_received() >= self.decoder.k() {
+        if !self.complete() && self.decoder.rank() == self.decoder.k() {
             self.solved = Some(self.decoder.solve());
         }
         self.complete()
