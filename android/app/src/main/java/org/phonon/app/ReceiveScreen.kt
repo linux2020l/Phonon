@@ -60,8 +60,6 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -104,7 +102,8 @@ class RxState : RxListener {
     var seconds = 0.0
 
     val recorder = Recorder()
-    private val queue = LinkedBlockingQueue<ByteArray>()
+    // bounded in memory, the rest waits on disk (never dropped): RxQueue.kt
+    private val queue = RxAudioQueue({ File(appDataDir(), "tmp") })
     @Volatile private var decoding = false
     @Volatile var receiver: CoreReceiver? = null
     @Volatile private var wav: WavFileWriter? = null
@@ -133,7 +132,7 @@ class RxState : RxListener {
         status = "listening..."
         thread(name = "decoder") {
             while (decoding || queue.isNotEmpty()) {
-                val block = takeFeedPiece(queue) ?: continue   // >= 100 ms, not the recorder's block
+                val block = queue.takePiece() ?: continue   // >= 100 ms, not the recorder's block
                 seconds += block.size / 2.0 / SAMPLE_RATE
                 try {
                     receiver?.feedPcm16(block)
@@ -143,6 +142,7 @@ class RxState : RxListener {
                 }
             }
             receiver?.flush()
+            queue.clear()               // deletes the disk file, if one was needed
             val saved = recordPath.orEmpty()
             ui.post {
                 listening = false
@@ -165,7 +165,7 @@ class RxState : RxListener {
         decoding = false
         if (queue.isNotEmpty())
             status = "stopping: decoding the last %.0f s heard...".format(
-                queue.sumOf { it.size } / 2.0 / SAMPLE_RATE)
+                queue.lagSeconds())
     }
 
     /** Decode a WAV file the same way (fed in pieces, events live). */

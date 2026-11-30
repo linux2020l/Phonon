@@ -13,24 +13,58 @@ class AudioTest {
         assertTrue(AudioDevices.inputs().isNotEmpty())
     }
 
+    private fun tmpDir() = kotlin.io.path.createTempDirectory("rxq").toFile()
+
     @Test
     fun feedPiecesAreAtLeast100msWhateverTheRecorderBlock() {
-        val q = java.util.concurrent.LinkedBlockingQueue<ByteArray>()
+        val q = RxAudioQueue({ tmpDir() })
         val ms10 = SAMPLE_RATE / 100 * 2                       // a 10 ms block (waterfall at 100 Hz)
         repeat(10) { i -> q.put(ByteArray(ms10) { i.toByte() }) }
-        val p = takeFeedPiece(q, 50)!!
+        val p = q.takePiece(50)!!
         assertEquals(10 * ms10, p.size)                          // ten blocks joined, in order
         assertEquals(0, p[0].toInt()); assertEquals(9, p[p.size - 1].toInt())
         // behind: 300 blocks wait -> one call takes up to 1 s of them
         repeat(300) { q.put(ByteArray(ms10)) }
-        assertEquals(100 * ms10, takeFeedPiece(q, 50)!!.size)
-        assertEquals(200, q.size)
+        assertEquals(100 * ms10, q.takePiece(50)!!.size)
+        assertEquals(200L * ms10, q.queuedBytes())
+        assertEquals(2.0, q.lagSeconds(), 1e-9)
         // the recorder stopped after 30 ms: what there is, not a wait for more
         q.clear(); repeat(3) { q.put(ByteArray(ms10)) }
-        assertEquals(3 * ms10, takeFeedPiece(q, 50)!!.size)
-        assertEquals(null, takeFeedPiece(q, 50))
+        assertEquals(3 * ms10, q.takePiece(50)!!.size)
+        assertEquals(null, q.takePiece(50))
         // a 100 ms block passes as it is
-        q.put(ByteArray(10 * ms10)); assertEquals(10 * ms10, takeFeedPiece(q, 50)!!.size)
+        q.put(ByteArray(10 * ms10)); assertEquals(10 * ms10, q.takePiece(50)!!.size)
+    }
+
+    @Test
+    fun audioBeyondTheMemoryLimitWaitsOnDiskInOrder() {
+        val dir = tmpDir()
+        val ms10 = SAMPLE_RATE / 100 * 2
+        val q = RxAudioQueue({ dir }, ramLimit = 5L * ms10)        // 50 ms in memory, the rest on disk
+        // 3 s of audio whose every 16-bit sample is its own index: any loss or reordering shows
+        val n = 300
+        fun block(i: Int) = ByteArray(ms10).also { b ->
+            for (j in 0 until ms10 / 2) { val v = i * (ms10 / 2) + j; b[2 * j] = v.toByte(); b[2 * j + 1] = (v shr 8).toByte() }
+        }
+        repeat(n) { q.put(block(it)) }
+        assertTrue(q.usedDisk)
+        assertEquals(1, dir.listFiles()!!.count { it.name.startsWith("rx_spill") })
+        assertEquals(n.toLong() * ms10, q.queuedBytes())
+        val got = java.io.ByteArrayOutputStream()
+        // read half, then more audio arrives (it must queue behind the disk part), read the rest
+        while (got.size() < n / 2 * ms10) got.write(q.takePiece(50)!!)
+        repeat(20) { q.put(block(n + it)) }
+        while (true) got.write(q.takePiece(50) ?: break)
+        val all = got.toByteArray()
+        assertEquals((n + 20) * ms10, all.size)
+        for (k in 0 until all.size / 2) {
+            val v = (all[2 * k].toInt() and 0xff) or ((all[2 * k + 1].toInt() and 0xff) shl 8)
+            assertEquals(k and 0xffff, v, "sample $k")
+        }
+        // read to its end: the file is emptied and new audio waits in memory again
+        q.put(block(0)); assertEquals(ms10.toLong(), q.queuedBytes())
+        q.clear()
+        assertEquals(0, dir.listFiles()!!.count { it.name.startsWith("rx_spill") })   // deleted
     }
 
     @Test

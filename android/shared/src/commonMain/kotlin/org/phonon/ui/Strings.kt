@@ -16,6 +16,8 @@ val UK: Map<String, String> = mapOf(
     // Receive
     "Listen" to "Слухати",
     "Listening…" to "Слухаю…",
+    "Listening… the receiver is %d s behind" to "Слухаю… приймач відстає на %d с",
+    "Listening… the receiver is %d s behind (the waiting audio is on disk)" to "Слухаю… приймач відстає на %d с (аудіо чекає на диску)",
     "Listening… nothing received yet." to "Слухаю… поки нічого не прийнято.",
     "Stop listening" to "Зупинити",
     "Stopping…" to "Зупиняю…",

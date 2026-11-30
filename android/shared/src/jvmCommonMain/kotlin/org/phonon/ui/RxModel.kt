@@ -32,8 +32,6 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /** What the platform shell provides (Android: permission, foreground service, file picker). */
@@ -111,7 +109,8 @@ object RxModel : RxListener {
     val waterfall = WaterfallModel()
 
     private val recorder = Recorder()
-    private val queue = LinkedBlockingQueue<ByteArray>()
+    // recorder -> decoder; bounded in memory, the rest waits on disk (never dropped)
+    private val queue = org.phonon.app.RxAudioQueue({ File(appDataDir(), "tmp") })
     @Volatile private var decoding = false
     @Volatile private var receiver: CoreReceiver? = null
     private var wav: WavFileWriter? = null
@@ -146,8 +145,9 @@ object RxModel : RxListener {
         UiHooks.listeningChanged(true)
         thread(name = "decoder") {
             var heard = 0.0
+            var lagShown = 0            // whole seconds shown in the status line, 0 = none
             while (decoding || queue.isNotEmpty()) {
-                val block = org.phonon.app.takeFeedPiece(queue) ?: continue   // >= 100 ms, not the waterfall's block
+                val block = queue.takePiece() ?: continue   // >= 100 ms, not the waterfall's block
                 heard += block.size / 2.0 / SAMPLE_RATE
                 try {
                     receiver?.feedPcm16(block)
@@ -155,8 +155,22 @@ object RxModel : RxListener {
                 } catch (e: Exception) {
                     post { statusLine = trf("Receiver error: %s", e.message) }
                 }
+                // decoding slower than real time: say so (shown from 3 s behind, gone below 1 s)
+                val lag = queue.lagSeconds().toInt()
+                if (decoding && lag != lagShown && (lag >= 3 || (lagShown > 0 && lag < 1))) {
+                    lagShown = if (lag >= 1) lag else 0
+                    val disk = queue.usedDisk
+                    post {
+                        statusLine = when {
+                            lagShown == 0 -> tr("Listening…")
+                            disk -> trf("Listening… the receiver is %d s behind (the waiting audio is on disk)", lagShown)
+                            else -> trf("Listening… the receiver is %d s behind", lagShown)
+                        }
+                    }
+                }
             }
             runCatching { receiver?.flush() }
+            queue.clear()               // deletes the disk file, if one was needed
             post {
                 listening = false
                 stopping = false
@@ -182,7 +196,7 @@ object RxModel : RxListener {
         decoding = false
         if (queue.isNotEmpty()) {
             stopping = true
-            statusLine = tr("Stopping: decoding the last %.0f s heard…").format(queue.sumOf { it.size } / 2.0 / SAMPLE_RATE)
+            statusLine = tr("Stopping: decoding the last %.0f s heard…").format(queue.lagSeconds())
         }
     }
 
