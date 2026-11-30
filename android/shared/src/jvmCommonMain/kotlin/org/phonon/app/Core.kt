@@ -166,7 +166,17 @@ class CoreReceiver(private val listener: RxListener) {
         return if (png.isEmpty()) null else png to "png"
     }
 
-    fun close() = Core.rxFree(handle)
+    @Volatile private var closed = false
 
-    protected fun finalize() = close()
+    /** Frees the core's receiver: its buffers, its partly received picture's state, its
+     *  spool files. Call it when the receiver is replaced (each Listen / Open recording
+     *  makes a new one). There is no finalize() any more: the GC saw only this small
+     *  object and freed the core's tens of MB late, and on Android a finalize() waiting
+     *  for the core's lock (a long decode holds it) is killed after 10 s by the system's
+     *  finalizer watchdog, taking the app with it. A second close() does nothing. */
+    fun close() {
+        if (closed) return
+        closed = true
+        Core.rxFree(handle)
+    }
 }

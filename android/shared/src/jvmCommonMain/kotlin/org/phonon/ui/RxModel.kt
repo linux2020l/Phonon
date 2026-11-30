@@ -133,6 +133,7 @@ object RxModel : RxListener {
     private fun start() {
         val st = SettingsStore.current
         clear()
+        receiver?.close()           // the last session's receiver: its buffers and files go now
         receiver = CoreReceiver(this).also { it.detectSstv(st.detectSstv); it.spool(File(appDataDir(), "tmp"), "i16") }
         org.phonon.app.Neural.loadDecoders()          // a neural picture can be shown when it comes
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
@@ -208,6 +209,7 @@ object RxModel : RxListener {
             thread(name = "file-decoder") {
                 org.phonon.app.Neural.NETS.forEach { runCatching { org.phonon.app.Neural.ensure("${it}_dec") } }
                 val r = CoreReceiver(this).also { it.detectSstv(SettingsStore.current.detectSstv); it.spool(File(appDataDir(), "tmp"), "f32") }
+                receiver?.close()       // the one before (a file still decoding there stops with an error)
                 receiver = r
                 try {
                     r.feedWav(bytes)

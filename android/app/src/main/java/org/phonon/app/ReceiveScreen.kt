@@ -123,6 +123,7 @@ class RxState : RxListener {
         // decodes: decoding dense QAM on the phone can run several times slower
         // than real time, and the file must not wait for it.
         wav = recordPath?.let { WavFileWriter(File(it)) }
+        receiver?.close()              // the last session's receiver: its buffers and files go now
         receiver = CoreReceiver(this).also { it.spool(File(appDataDir(), "tmp"), "i16") }
         sync = null
         queue.clear()
@@ -175,6 +176,7 @@ class RxState : RxListener {
         status = "decoding the file..."
         thread(name = "file-decoder") {
             val r = CoreReceiver(this).also { it.spool(File(appDataDir(), "tmp"), "f32") }
+            receiver?.close()
             receiver = r
             ui.post { sync = null }
             try {
