@@ -115,6 +115,7 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"
 & $py abtest.py make all; & $py abtest.py play all            # every modem once, fsk4 ... 4096QAM, ultra, analog (6.0 min)
 & $py abtest.py make clip; & $py abtest.py play clip          # build + play (5.1 min); the phone records
 & $py abtest.py check clip REC.wav                           # per level and variant: complete / lost / SNR
+& $py spectrum.py REC.wav [REC2.wav] --from 5 --to 55              # high-res spectrogram + average spectrum (notches, out-of-band) -> out/fft/
 & $py probe.py make ../out/hwtest/probe.wav                         # channel probe signal (12.8 s)
 & $py probe.py analyze ../out/hwtest/rec_probe.m4a                 # analyze a real recording of it
 & $py simulate.py IN.wav OUT.wav --channel ideal --ir ../out/hwtest/REC_ir.wav --snr 30  # measured path
