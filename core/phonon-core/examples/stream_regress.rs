@@ -15,6 +15,14 @@
 //!   cargo run --release -p phonon-core --example stream_regress -- compare A.json B.json
 //!   cargo run --release -p phonon-core --example stream_regress -- sim ../out/regress/sim_NAME.json [SECONDS] [SEEDS]
 //!
+//! Long tests (stability plan P7): `sim OUT.json 1800 1 --only "air-1024qam snr+4 clean s1"`
+//! runs the named cases only; a payload too big for one object (MAX_K symbols) goes as
+//! tiles of an 8K picture (7680 x 4320), `--grid 15x15` sets the tiles; PHONON_SPOOL=DIR
+//! keeps the raw audio in files there, as the apps do (else in memory). Memory:
+//! PHONON_HEAP=1 prints every receiver step that allocates over 64 MB on top (a counting
+//! allocator), PHONON_NO_RX=1 makes the audio without receiving it (the transmitter's
+//! and the channel's own share of the process).
+//!
 //! `sim`: simulated transmissions instead of recordings (channel.rs): every modem of
 //! MODEMS at SNRs around its need_db mark, clean / with short bursts / with long fades
 //! (whole preambles lost), 30 ppm clock error, random bytes of about SECONDS of airtime;
@@ -32,8 +40,9 @@ use std::time::Instant;
 
 use phonon_core::channel::{Channel, ChannelParams, Rng};
 use phonon_core::header::Layout;
-use phonon_core::packet::CODEC_WEBP;
-use phonon_core::picture::LAYOUT_RAW;
+use phonon_core::packet::{CODEC_WEBP, MAX_K};
+use phonon_core::picture::{LAYOUT_IMAGE, LAYOUT_RAW};
+use phonon_core::store::{AudioStore, ChunkIo, SampleFormat};
 use phonon_core::rx::Event;
 use phonon_core::rx_status::need_db;
 use phonon_core::segment::RxModem;
@@ -44,6 +53,30 @@ use phonon_core::wav;
 use serde_json::{json, Value};
 
 const SR: u32 = 48000;
+
+/// The heap in use and its peak since the last reset (P7: what one receiver step
+/// allocates on top; every thread counts).
+struct Counting;
+static HEAP: AtomicUsize = AtomicUsize::new(0);
+static HEAP_PEAK: AtomicUsize = AtomicUsize::new(0);
+
+unsafe impl std::alloc::GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 {
+        let p = unsafe { std::alloc::System.alloc(l) };
+        if !p.is_null() {
+            let now = HEAP.fetch_add(l.size(), Ordering::Relaxed) + l.size();
+            HEAP_PEAK.fetch_max(now, Ordering::Relaxed);
+        }
+        p
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) {
+        unsafe { std::alloc::System.dealloc(p, l) };
+        HEAP.fetch_sub(l.size(), Ordering::Relaxed);
+    }
+}
+
+#[global_allocator]
+static ALLOC: Counting = Counting;
 /// "send more" fraction (the apps' MORE_FRACTION; unused here: round 0)
 const MORE: f64 = 0.3;
 const DEFAULT_GLOBS: [&str; 5] = ["out/live/live_*.wav", "out/live/phone/*live_*.wav", "out/live/morning/rec*.wav",
@@ -157,6 +190,32 @@ fn trace_event(e: &StreamEvent) {
     }
 }
 
+/// The raw audio store's chunks as files in a folder (the apps' spool, P7).
+struct DiskChunks(PathBuf);
+
+impl ChunkIo for DiskChunks {
+    fn append(&mut self, id: u64, bytes: &[u8]) -> Result<(), String> {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(self.0.join(format!("{id}.raw")))
+            .map_err(|e| e.to_string())?;
+        f.write_all(bytes).map_err(|e| e.to_string())
+    }
+
+    fn read(&mut self, id: u64, offset: usize, len: usize) -> Result<Vec<u8>, String> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut f = std::fs::File::open(self.0.join(format!("{id}.raw"))).map_err(|e| e.to_string())?;
+        f.seek(SeekFrom::Start(offset as u64)).map_err(|e| e.to_string())?;
+        let mut b = vec![0u8; len];
+        let n = f.read(&mut b).map_err(|e| e.to_string())?;
+        b.truncate(n);
+        Ok(b)
+    }
+
+    fn remove(&mut self, id: u64) {
+        let _ = std::fs::remove_file(self.0.join(format!("{id}.raw")));
+    }
+}
+
 /// File mode (P6), as the app does it with its lock released in between: while work
 /// waits for a thread, wait for the thread, then go on with feed(&[]).
 fn catch_up(rx: &mut StreamReceiver) {
@@ -171,12 +230,21 @@ fn catch_up(rx: &mut StreamReceiver) {
 /// Pieces of audio through a fresh stream receiver: its "done"s (with "payload_ok" when
 /// the sent bytes are given), the seconds the receiver itself took, the longest single
 /// feed and the longest band buffer (seconds of audio, stability plan 5.4).
-fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[u8]>) -> (Vec<Value>, f64, f64, f64) {
+fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[Vec<u8>]>) -> (Vec<Value>, f64, f64, f64) {
     let mut rx_s = 0.0;
     // the longest single feed (with its events): how long a call can block the app
     let mut longest_feed = 0.0f64;
     let mut max_buf = 0.0f64;
     let mut rx = StreamReceiver::new(true, true, None);
+    // PHONON_SPOOL=DIR: the raw audio in files, as the apps keep it (P7: memory measured
+    // as an app has it)
+    let spool = std::env::var("PHONON_SPOOL").ok().map(|d| {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = PathBuf::from(d).join(format!("rx{}_{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        std::fs::create_dir_all(&dir).expect("PHONON_SPOOL: cannot create the folder");
+        rx.set_store(AudioStore::new(SampleFormat::F32, Box::new(DiskChunks(dir.clone())))).unwrap();
+        dir
+    });
     // a file (P6): the receiver waits for its threads; in real time it must not (a mic)
     rx.set_wait(std::env::var("PHONON_REALTIME").is_err());
     // block events of the transmission now open, moved to its "done" when it ends
@@ -213,8 +281,10 @@ fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[u8]>) -> (Vec
                                        "missing_before": d.post.missing_before, "k_before": d.post.k_before,
                                        "declined": d.post.declined});
                     if let Some(want) = expect {
-                        // complete AND the very bytes sent (a wrong "complete" would be a bug)
-                        v["payload_ok"] = json!(d.result.as_ref().and_then(|r| r.payload()).is_some_and(|p| p == want));
+                        // complete AND the very bytes sent, every object (a wrong "complete"
+                        // would be a bug)
+                        v["payload_ok"] = json!(d.result.as_ref().is_some_and(|r| r.objects.len() == want.len()
+                            && want.iter().enumerate().all(|(i, w)| r.objects.get(&i) == Some(&Some(w.clone())))));
                     }
                     done.push(v);
                     blocks.clear();
@@ -227,7 +297,14 @@ fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[u8]>) -> (Vec
     // longest feed then shows what blocks an app, not waits for threads that only a
     // replay faster than real time causes)
     let realtime = std::env::var("PHONON_REALTIME").is_ok();
+    // PHONON_NO_RX=1: the audio is made but not received (P7: the transmitter's and the
+    // channel's own memory, to tell the receiver's apart)
+    if std::env::var("PHONON_NO_RX").is_ok() {
+        pieces.for_each(drop);
+        return (vec![], 0.0, 0.0, 0.0);
+    }
     let (start, mut fed) = (Instant::now(), 0usize);
+    let (mut heap_max, mut step_max, mut fed_s) = (0usize, 0usize, 0usize);
     for piece in pieces {
         if realtime {
             let due = std::time::Duration::from_secs_f64(fed as f64 / SR as f64);
@@ -237,10 +314,20 @@ fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[u8]>) -> (Vec
             fed += piece.len();
         }
         let t = Instant::now();
+        let before = HEAP.load(Ordering::Relaxed);
+        HEAP_PEAK.store(before, Ordering::Relaxed);
         rx.feed(&piece);
         if !realtime {
             catch_up(&mut rx);
         }
+        let step = HEAP_PEAK.load(Ordering::Relaxed).saturating_sub(before);
+        heap_max = heap_max.max(HEAP.load(Ordering::Relaxed));
+        if step > 64 << 20 && std::env::var("PHONON_HEAP").is_ok() {
+            eprintln!("heap step {:.0} MB at {:.1} s (heap {:.0} MB)", step as f64 / 1048576.0,
+                      fed_s as f64 / SR as f64, HEAP.load(Ordering::Relaxed) as f64 / 1048576.0);
+        }
+        step_max = step_max.max(step);
+        fed_s += piece.len();
         take(&mut rx, &mut done, &mut blocks);
         let dt = t.elapsed().as_secs_f64();
         rx_s += dt;
@@ -251,6 +338,14 @@ fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[u8]>) -> (Vec
     rx.flush();
     take(&mut rx, &mut done, &mut blocks);
     rx_s += t.elapsed().as_secs_f64();
+    drop(rx);
+    if std::env::var("PHONON_HEAP").is_ok() {
+        eprintln!("heap: at most {:.0} MB in use; the largest step allocated {:.0} MB on top",
+                  heap_max as f64 / 1048576.0, step_max as f64 / 1048576.0);
+    }
+    if let Some(dir) = spool {
+        let _ = std::fs::remove_dir_all(dir);
+    }
     (done, rx_s, longest_feed, max_buf)
 }
 
@@ -274,28 +369,47 @@ struct Case {
     drops: Option<(f64, f64)>,
     seed: u64,
     seconds: f64,
+    /// the tiles of an 8K picture (None: one raw object, or tiles when it does not fit)
+    grid: Option<(u32, u32)>,
 }
 
-/// Random bytes whose transmission on `modem` lasts about `seconds`.
-fn payload_for(p: &TxParams, seconds: f64, seed: u64) -> Vec<u8> {
+/// Random bytes whose transmission on `modem` lasts about `seconds`: one raw object, or
+/// (too big for one object, or a grid asked for) the tiles of an 8K picture.
+fn payload_for(p: &TxParams, seconds: f64, seed: u64, grid: Option<(u32, u32)>) -> (Layout, Vec<Vec<u8>>) {
     let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+    // the most one object carries (MAX_K source symbols), with room to spare
+    let cap = MAX_K * 9 / 10 * p.symbol_size();
     let mut n = 4000usize;
     for _ in 0..4 {
-        let a = tx::airtime_objects(&[&vec![0u8; n]], &raw, p, 0, MORE).unwrap_or(seconds);
-        n = ((n as f64 * seconds / a.max(1.0)) as usize).clamp(64, 4_000_000);
+        // (estimated as one object: tiles add a little per object)
+        let a = tx::airtime_objects(&[&vec![0u8; n.min(cap)]], &raw, p, 0, MORE).unwrap_or(seconds)
+            * (n as f64 / n.min(cap) as f64);
+        n = ((n as f64 * seconds / a.max(1.0)) as usize).clamp(64, 64_000_000);
     }
     let mut r = Rng::new(seed);
-    (0..n).map(|_| r.next_u64() as u8).collect()
+    let bytes: Vec<u8> = (0..n).map(|_| r.next_u64() as u8).collect();
+    let (cols, rows) = match grid {
+        Some(g) => g,
+        None if n <= cap => return (raw, vec![bytes]),
+        None => {
+            let k = n.div_ceil(cap) as u32;
+            let c = (k as f64).sqrt().ceil() as u32;
+            (c, k.div_ceil(c))
+        }
+    };
+    let l = Layout { mode: LAYOUT_IMAGE, width: 7680, height: 4320, cols: cols as u8, rows: rows as u8 };
+    let per = n.div_ceil((cols * rows) as usize);
+    (l, bytes.chunks(per).map(|c| c.to_vec()).collect())
 }
 
 /// One simulated transmission: built in pieces, through the channel, into the receiver.
 fn sim_one(c: &Case) -> Value {
     let t0 = Instant::now();
     let p = TxParams::new(&c.modem, None, 0, None, None).unwrap();
-    let payload = payload_for(&p, c.seconds, c.seed);
-    let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+    let (layout, objects) = payload_for(&p, c.seconds, c.seed, c.grid);
+    let refs: Vec<&[u8]> = objects.iter().map(|o| o.as_slice()).collect();
     // codec WebP: what a picture is sent as (the receiver does not decode it, it hands the bytes on)
-    let stream = || TxStream::new(&[&payload], &raw, CODEC_WEBP, &p, 0, MORE).unwrap();
+    let stream = || TxStream::new(&refs, &layout, CODEC_WEBP, &p, 0, MORE).unwrap();
     // the clean signal's active power (channel::active_power, streamed: peak, then the
     // energy between the first and the last sample above 1 % of it)
     let mut peak = 0.0f64;
@@ -345,17 +459,30 @@ fn sim_one(c: &Case) -> Value {
         }
     });
     // (the channel's output comes in its own piece sizes; the receiver gets them as they come)
-    let (done, rx_s, longest_feed, max_buf) = listen(pieces, Some(&payload));
+    let (done, rx_s, longest_feed, max_buf) = listen(pieces, Some(&objects));
     let audio_s = (audio + lead.len()) as f64 / SR as f64;
-    json!({"modem": c.modem, "snr_db": c.snr_db, "bytes": payload.len(), "audio_s": (audio_s * 10.0).round() / 10.0,
+    json!({"modem": c.modem, "snr_db": c.snr_db, "bytes": objects.iter().map(|o| o.len()).sum::<usize>(),
+           "objects_sent": objects.len(), "audio_s": (audio_s * 10.0).round() / 10.0,
            "decode_s": (rx_s * 10.0).round() / 10.0, "realtime": (rx_s / audio_s * 1000.0).round() / 1000.0,
            "total_s": (t0.elapsed().as_secs_f64() * 10.0).round() / 10.0,
            "longest_feed_s": (longest_feed * 1000.0).round() / 1000.0,
            "max_buffer_s": (max_buf * 10.0).round() / 10.0, "done": done})
 }
 
-fn sim(out: &str, seconds: f64, seeds: u64) {
-    let cases = sim_cases(seconds, seeds, &MODEMS);
+fn sim(out: &str, seconds: f64, seeds: u64, only: &[String], grid: Option<(u32, u32)>) {
+    // --only: those cases (any modem, not only those of MODEMS: the name's first word)
+    let mut cases = if only.is_empty() {
+        sim_cases(seconds, seeds, &MODEMS)
+    } else {
+        let modems: Vec<&str> = only.iter().filter_map(|n| n.split(' ').next()).collect();
+        sim_cases(seconds, seeds, &modems).into_iter().filter(|c| only.contains(&c.name)).collect()
+    };
+    if only.len() > cases.len() {
+        eprintln!("--only: {} of {} cases found", cases.len(), only.len());
+    }
+    for c in cases.iter_mut() {
+        c.grid = grid;
+    }
     run_cases(out, cases.len(), |i| (cases[i].name.clone(), sim_one(&cases[i])));
 }
 
@@ -394,7 +521,7 @@ fn sim_cases(seconds: f64, seeds: u64, modems: &[&str]) -> Vec<Case> {
                 for seed in 1..=seeds {
                     let snr_db = ((need + off) * 10.0).round() / 10.0;
                     cases.push(Case { name: format!("{m} snr{off:+} {dname} s{seed}"), modem: m.to_string(), snr_db,
-                                      drops, seed: seed * 1000 + (off * 10.0) as u64, seconds });
+                                      drops, seed: seed * 1000 + (off * 10.0) as u64, seconds, grid: None });
                 }
             }
         }
@@ -529,10 +656,23 @@ fn main() {
         }
         Some("sim") if args.len() >= 2 => {
             // sim OUT.json [SECONDS per transmission, default 60] [SEEDS, default 1]
-            let seconds = args.get(2).and_then(|v| v.parse().ok()).unwrap_or(60.0);
-            let seeds = args.get(3).and_then(|v| v.parse().ok()).unwrap_or(1);
-            sim(&args[1], seconds, seeds)
+            //     [--only "CASE NAME"]... [--grid CxR]
+            let pos: Vec<&String> = args[2..].iter().take_while(|a| !a.starts_with("--")).collect();
+            let seconds = pos.first().and_then(|v| v.parse().ok()).unwrap_or(60.0);
+            let seeds = pos.get(1).and_then(|v| v.parse().ok()).unwrap_or(1);
+            let (mut only, mut grid) = (vec![], None);
+            let mut i = 2 + pos.len();
+            while i + 1 < args.len() {
+                match args[i].as_str() {
+                    "--only" => only.push(args[i + 1].clone()),
+                    "--grid" => grid = args[i + 1].split_once('x')
+                        .and_then(|(c, r)| Some((c.parse().ok()?, r.parse().ok()?))),
+                    a => eprintln!("unknown option {a}"),
+                }
+                i += 2;
+            }
+            sim(&args[1], seconds, seeds, &only, grid)
         }
-        _ => eprintln!("usage: stream_regress run OUT.json [GLOB ...] | sim OUT.json [SECONDS] [SEEDS] | compare A.json B.json"),
+        _ => eprintln!("usage: stream_regress run OUT.json [GLOB ...] | sim OUT.json [SECONDS] [SEEDS] [--only CASE]... [--grid CxR] | compare A.json B.json"),
     }
 }
