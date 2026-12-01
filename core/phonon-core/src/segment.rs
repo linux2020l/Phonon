@@ -520,11 +520,15 @@ pub fn second_pass_compute(samples: &[f64], done: &mut [DoneBlock], first_block:
     }
     // Still lost: the late echo subtracted from a copy of the audio, from every OFDM
     // block's decisions; iterated (blocks demodulated again on the cleaned audio).
-    let mut blocks: Vec<(i64, Option<f64>, DemodResult)> = with_channel.iter()
-        .map(|&i| (done[i].start, done[i].ratio.or(clock_guess), done[i].demod.clone())).collect();
+    // (start, clock ratio, decisions, timing): all the rebuild needs (P7a: not a clone of
+    // every block's whole demodulation)
+    let mut blocks: Vec<(i64, Option<f64>, Vec<u8>, f64)> = with_channel.iter()
+        .map(|&i| (done[i].start, done[i].ratio.or(clock_guess), done[i].demod.data.clone(), done[i].demod.timing_offset))
+        .collect();
     let tries2 = [None, Some(&prior)];
     for it in 0..ECHO_ITERATIONS {
-        let eb: Vec<EchoBlock> = blocks.iter().map(|(s, r, d)| EchoBlock { start: *s, ratio: *r, demod: d }).collect();
+        let eb: Vec<EchoBlock> = blocks.iter()
+            .map(|(s, r, d, t)| EchoBlock { start: *s, ratio: *r, data: d, timing_offset: *t }).collect();
         let Some((off, audio)) = echo::cancel(samples, &eb, ofdm, block_samples, df) else { break };
         retry(&audio, off, done, &failed, &tries2, dfr, modem, p, image_id, first_block, &mut rescue, clock_guess);
         failed.retain(|&i| !all_ok(&done[i]));
@@ -533,7 +537,7 @@ pub fn second_pass_compute(samples: &[f64], done: &mut [DoneBlock], first_block:
         }
         for b in blocks.iter_mut() {
             if let Ok(d) = modem.demodulate(&audio, b.0 - off, p.block_bytes(), dfr, b.1, None) {
-                b.2 = d;
+                (b.2, b.3) = (d.data, d.timing_offset);
             }
         }
     }
