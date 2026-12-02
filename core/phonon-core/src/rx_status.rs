@@ -171,6 +171,9 @@ pub struct RxStatus {
     active: bool,
     /// its modem, from the header (the pilot lamp)
     tx_modem: String,
+    /// when it ended (done or cut off): a transmission without a pilot keeps the pilot lamp
+    /// merged until its lamps are out (FADE_S), not only while it runs (the author, 2026-12-02)
+    tx_ended: Option<f64>,
     /// audio seconds so far
     now: f64,
     /// every block's (ok, n) of this transmission, newest result per block: the data lamp
@@ -190,7 +193,7 @@ pub struct RxStatus {
 impl Default for RxStatus {
     fn default() -> Self {
         RxStatus { input: Lamp::OFF, pilot: Lamp::OFF, preamble: Lamp::OFF, header: Lamp::OFF, data: Lamp::OFF, picture: Lamp::OFF, active: false,
-                   tx_modem: String::new(), now: 0.0, blocks: Default::default(), snr_db: None, need: None,
+                   tx_modem: String::new(), tx_ended: None, now: 0.0, blocks: Default::default(), snr_db: None, need: None,
                    modem: String::new(), block_text: String::new(), finished: false, layout: None,
                    objects: Default::default(), file: FileSeen::Unknown, image_id: None }
     }
@@ -305,6 +308,7 @@ impl RxStatus {
         self.header.ended = t;
         self.finished = true;
         self.active = false;
+        self.tx_ended = t;
     }
 
     /// The receiver stopped receiving and no "done" came: the transmission was cut off.
@@ -376,7 +380,8 @@ impl RxStatus {
         let picture = show("picture", &self.picture, true);
         Lamps { input, pilot,
                 preamble, header, data, picture, content: self.content(), pale,
-                pilot_merged: self.active && !has_pilot(&self.tx_modem),
+                pilot_merged: !self.tx_modem.is_empty() && !has_pilot(&self.tx_modem)
+                    && (self.active || self.tx_ended.is_some_and(|t| self.now - t < FADE_S)),
                 snr_db: self.snr_db, need_db: self.need, modem: self.modem.clone(), text: self.text(),
                 progress: self.progress() }
     }
@@ -565,12 +570,22 @@ mod tests {
     }
 
     #[test]
-    fn pilot_merged_only_while_a_transmission_without_pilot_runs() {
+    fn pilot_merged_while_a_transmission_without_pilot_runs_and_fades() {
         let mut s = RxStatus::default();
         assert!(!s.lamps(None, false).pilot_merged);
         s.event(&preamble(Some(header("narrow-bpsk", 1, 1, false))));
         assert!(s.lamps(None, false).pilot_merged);
+        s.set_time(10.0);
         s.done(Some(true), None);
+        // still merged while its lamps fade ...
+        s.set_time(29.0);
+        assert!(s.lamps(None, false).pilot_merged);
+        // ... and back once they are out
+        s.set_time(30.5);
+        assert!(!s.lamps(None, false).pilot_merged);
+        // a transmission with a pilot brings it back at once
+        s.set_time(12.0);
+        s.event(&preamble(Some(header("air-16qam", 2, 1, false))));
         assert!(!s.lamps(None, false).pilot_merged);
         for m in ["air-16qam", "air-1024qam-lo64", "ultra-16qam", "air-analog"] {
             let mut s = RxStatus::default();
