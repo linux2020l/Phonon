@@ -70,18 +70,12 @@ impl Drop for Span {
     }
 }
 
-/// When a codeword's decoding started (None: not profiling).
-pub fn codeword_start() -> Option<Instant> {
-    on().then(Instant::now)
-}
-
-pub fn codeword_end(t: Option<Instant>, decoded: bool, iterations: u32) {
-    if let Some(t) = t {
-        let c = &CW[usize::from(!decoded)];
-        c[0].fetch_add(1, Ordering::Relaxed);
-        c[1].fetch_add(iterations as u64, Ordering::Relaxed);
-        c[2].fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
-    }
+/// One decoded (or failed) codeword: its iterations and decoding time.
+pub fn codeword_ns(decoded: bool, iterations: u32, ns: u64) {
+    let c = &CW[usize::from(!decoded)];
+    c[0].fetch_add(1, Ordering::Relaxed);
+    c[1].fetch_add(iterations as u64, Ordering::Relaxed);
+    c[2].fetch_add(ns, Ordering::Relaxed);
 }
 
 /// Everything measured so far: (name, seconds, calls) per stage, then the codewords

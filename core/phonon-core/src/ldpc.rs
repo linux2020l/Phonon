@@ -10,6 +10,9 @@
 //! (factor 0.75) on 2026-12-02 (stability plan B1b): on BPSK + AWGN it needs 1.6-1.9x
 //! fewer iterations with a lower frame error rate at every point; on the live
 //! recordings and the simulated channels it loses fewer codewords (DECISIONS D1).
+//! Since B2 (2026-12-02) it runs in f32 with 8 codewords side by side in SIMD lanes:
+//! 6-7x faster on one core, every codeword's result and iterations equal to decoding it
+//! alone.
 
 use std::sync::OnceLock;
 
@@ -17,7 +20,9 @@ use crate::hash::fmix32;
 
 pub const N: usize = 2040;
 pub const COL_WEIGHT: usize = 3;
-pub const NORMALIZATION: f64 = 0.8;
+pub const NORMALIZATION: f32 = 0.8;
+/// Codewords decoded side by side, one SIMD lane each (B2).
+const LANES: usize = 8;
 pub const MAX_ITERATIONS: u32 = 50;
 /// The most edges of one check in the three codes (24 in the rate 7/8 one).
 const MAX_CHECK_DEGREE: usize = 32;
@@ -187,118 +192,17 @@ impl Code {
         Some(out)
     }
 
-    /// All parity checks hold for these hard decisions (true = bit 1).
-    fn checks_hold(&self, hard: &[bool]) -> bool {
-        self.starts.windows(2).all(|w| {
-            (w[0]..w[1]).fold(false, |p, e| p ^ hard[self.var[e] as usize]) == false
-        })
-    }
-
-    /// Unsatisfied parity checks (the profiler's trace only, B1).
-    fn unsatisfied(&self, hard: &[bool]) -> u32 {
-        self.starts.windows(2).filter(|w| (w[0]..w[1]).fold(false, |p, e| p ^ hard[self.var[e] as usize])).count() as u32
-    }
-
-    fn message_from(&self, total: &[f64]) -> Vec<u8> {
-        let mut out = vec![0u8; self.k / 8];
-        for (i, &pos) in self.info.iter().enumerate() {
-            if total[pos as usize] < 0.0 {
-                out[i / 8] |= 0x80 >> (i % 8);
-            }
-        }
-        out
-    }
-
     /// Soft decode one codeword: N LLRs (positive = bit 0) -> (message or None,
-    /// iterations); None after MAX_ITERATIONS.
-    ///
-    /// Layered (row-by-row) normalized min-sum: the checks are processed one after the
-    /// other, and each one updates the totals of its bits AT ONCE, so the next check in
-    /// the same iteration already sees them. Flooding (all checks from the old totals,
-    /// then all bits) needs about twice the iterations for the same result (B1b).
+    /// iterations); None after MAX_ITERATIONS. The same decoder as
+    /// [`decode_many`](Self::decode_many), with one lane.
     pub fn decode(&self, llr: &[f64]) -> (Option<Vec<u8>>, u32) {
-        self.layered(llr, NORMALIZATION)
-    }
-
-    /// [`decode`](Self::decode) with the normalization factor `alpha`.
-    fn layered(&self, llr: &[f64], alpha: f64) -> (Option<Vec<u8>>, u32) {
         assert_eq!(llr.len(), N, "an LDPC codeword has {N} LLRs");
-        let mut hard: Vec<bool> = llr.iter().map(|&l| l < 0.0).collect();
-        if self.checks_hold(&hard) {
-            return (Some(self.message_from(llr)), 0);
-        }
-        let mut r = vec![0.0f64; self.chk.len()]; // check -> variable messages, per edge
-        let mut total = llr.to_vec(); // channel LLR + all incoming messages, per bit
-        // the messages into one check (total minus this check's own last message)
-        let mut q = [0.0f64; MAX_CHECK_DEGREE];
-        // the profiler's trace (B1): unsatisfied checks before and after each iteration
-        let mut trace = crate::profile::on().then(|| vec![self.unsatisfied(&hard)]);
-        // ... and a hash of the input (B1a: does a retry decode the very same LLRs again?)
-        let input = trace.is_some().then(|| crate::profile::ldpc_input(llr));
-        for it in 1..=MAX_ITERATIONS {
-            for w in self.starts.windows(2) {
-                let (vars, rs) = (&self.var[w[0]..w[1]], &mut r[w[0]..w[1]]);
-                let q = &mut q[..vars.len()];
-                let mut sign_par = false;
-                let (mut min1, mut min2) = (f64::INFINITY, f64::INFINITY);
-                let mut at_min = 0; // the edge holding min1
-                for (i, (&v, &re)) in vars.iter().zip(rs.iter()).enumerate() {
-                    let m = total[v as usize] - re;
-                    q[i] = m;
-                    sign_par ^= m < 0.0;
-                    let mag = m.abs();
-                    if mag < min1 {
-                        min2 = min1;
-                        min1 = mag;
-                        at_min = i;
-                    } else if mag < min2 {
-                        min2 = mag;
-                    }
-                }
-                // new message on each edge: the product of the OTHER edges' signs times
-                // the smallest OTHER magnitude, scaled; the bit's total takes it at once
-                let (small, other_small) = (alpha * min1, alpha * min2);
-                for (i, (&v, re)) in vars.iter().zip(rs.iter_mut()).enumerate() {
-                    let m = q[i];
-                    let mag = if i == at_min { other_small } else { small };
-                    let msg = if sign_par ^ (m < 0.0) { -mag } else { mag };
-                    *re = msg;
-                    total[v as usize] = m + msg;
-                }
-            }
-            for (h, &t) in hard.iter_mut().zip(&total) {
-                *h = t < 0.0;
-            }
-            if self.checks_hold(&hard) {
-                if let Some(t) = trace.as_mut() {
-                    t.push(0);
-                    crate::profile::ldpc_trace(t, Some(it), self.starts.len() - 1, input.unwrap_or_default());
-                }
-                return (Some(self.message_from(&total)), it);
-            }
-            if let Some(t) = trace.as_mut() {
-                t.push(self.unsatisfied(&hard));
-            }
-        }
-        if let Some(t) = trace.as_ref() {
-            crate::profile::ldpc_trace(t, None, self.starts.len() - 1, input.unwrap_or_default());
-        }
-        (None, MAX_ITERATIONS)
-    }
-}
-
-impl Code {
-    /// decode, counted by the profiler (B0) when it is on.
-    fn decode_counted(&self, llr: &[f64]) -> (Option<Vec<u8>>, u32) {
-        let t = crate::profile::codeword_start();
-        let r = self.decode(llr);
-        crate::profile::codeword_end(t, r.0.is_some(), r.1);
-        r
+        self.decode_lanes::<1>(llr).pop().expect("one codeword in, one result out")
     }
 
     /// Decode many codewords (`llr` = n x N values, codeword after codeword) on up to
     /// `threads` threads (0 = as many as the CPU has). The codewords are independent, so
-    /// the results equal decoding them one by one, in the same order.
+    /// the results equal decoding them one by one, in the same order, whatever the split.
     pub fn decode_many(&self, llr: &[f64], threads: usize) -> Vec<(Option<Vec<u8>>, u32)> {
         let _p = crate::profile::span(crate::profile::Stage::Ldpc);
         assert_eq!(llr.len() % N, 0, "llr length is not a multiple of {N}");
@@ -308,9 +212,10 @@ impl Code {
         } else {
             threads
         }
-        .min(n.max(1));
+        // each thread gets at least LANES codewords: fewer would leave lanes idle
+        .min(n.div_ceil(LANES).max(1));
         if threads <= 1 {
-            return llr.chunks(N).map(|cw| self.decode_counted(cw)).collect();
+            return self.decode_lanes::<LANES>(llr);
         }
         // Split the codewords into `threads` runs; thread::scope lets the threads borrow
         // `llr` and `self` and guarantees they have finished when the scope ends.
@@ -318,10 +223,189 @@ impl Code {
         std::thread::scope(|s| {
             let handles: Vec<_> = llr
                 .chunks(per * N)
-                .map(|part| s.spawn(move || part.chunks(N).map(|cw| self.decode_counted(cw)).collect::<Vec<_>>()))
+                .map(|part| s.spawn(move || self.decode_lanes::<LANES>(part)))
                 .collect();
             handles.into_iter().flat_map(|h| h.join().expect("LDPC thread panicked")).collect()
         })
+    }
+
+    /// The decoder: layered (row-by-row) normalized min-sum, L codewords side by side.
+    ///
+    /// Layered: the checks are processed one after the other, and each one updates the
+    /// totals of its bits AT ONCE, so the next check in the same iteration already sees
+    /// them. Flooding (all checks from the old totals, then all bits) needs about twice
+    /// the iterations for the same result (B1b).
+    ///
+    /// Side by side (B2): every codeword of a block has the same H, so L of them walk the
+    /// same edges together; each value is an array [f32; L], one LANE per codeword, and
+    /// the loops over the lanes become SIMD instructions (SSE on the PC, NEON on the
+    /// phone). The decoder is limited by memory latency (the scattered reads of
+    /// `total[v]`), not by arithmetic, and one scattered read now brings L values.
+    /// The lanes never mix: lane l computes exactly what a one-lane decoder computes, so
+    /// L = 8 and L = 1 give the same bits and iterations (test `lanes_equal_one_lane`).
+    ///
+    /// A lane whose codeword is done (decoded, or MAX_ITERATIONS) takes the next one at
+    /// once: a hopeless codeword runs 50 iterations, a good one about 8, and the good
+    /// ones must not wait for it. A lane with no codeword left is set to zeros, which
+    /// stay zeros (no growth, no NaN) and are ignored.
+    fn decode_lanes<const L: usize>(&self, llr: &[f64]) -> Vec<(Option<Vec<u8>>, u32)> {
+        use crate::profile;
+        let n = llr.len() / N;
+        let mut out: Vec<(Option<Vec<u8>>, u32)> = vec![(None, 0); n];
+        let mut total = vec![[0.0f32; L]; N]; // channel LLR + all incoming messages, per bit
+        let mut r = vec![[0.0f32; L]; self.chk.len()]; // check -> bit messages, per edge
+        let mut hard = vec![0u32; N]; // per bit: bit l set = lane l decides 1 (total < 0)
+        let mut slot: [Option<usize>; L] = [None; L]; // the codeword in each lane
+        let mut iters = [0u32; L];
+        let mut next = 0; // the next codeword to load
+        let profiling = profile::on();
+        // the profiler's per-lane record: decoding time, the unsatisfied-check trace (B1)
+        // and the input's hash (B1a)
+        let mut prof: Vec<(u64, Vec<u32>, u64)> = vec![(0, Vec::new(), 0); if profiling { L } else { 0 }];
+        loop {
+            for l in 0..L {
+                while slot[l].is_none() && next < n {
+                    let c = next;
+                    next += 1;
+                    let src = &llr[c * N..(c + 1) * N];
+                    for (t, &x) in total.iter_mut().zip(src) {
+                        t[l] = x as f32;
+                    }
+                    let unsat = self.lane_unsatisfied(&total, l);
+                    if unsat == 0 {
+                        // the hard decisions are a codeword already
+                        out[c] = (Some(self.lane_message(&total, l)), 0);
+                        if profiling {
+                            profile::codeword_ns(true, 0, 0);
+                            profile::ldpc_trace(&[0], Some(0), self.starts.len() - 1, profile::ldpc_input(src));
+                        }
+                        continue;
+                    }
+                    slot[l] = Some(c);
+                    iters[l] = 0;
+                    if profiling {
+                        prof[l] = (0, vec![unsat], profile::ldpc_input(src));
+                    }
+                }
+                if slot[l].is_none() {
+                    total.iter_mut().for_each(|t| t[l] = 0.0); // r of a free lane is 0 already
+                }
+            }
+            let active = slot.iter().filter(|s| s.is_some()).count();
+            if active == 0 {
+                break;
+            }
+            let t0 = profiling.then(std::time::Instant::now);
+            self.iterate(&mut total, &mut r);
+
+            // Which lanes still have unsatisfied checks: XOR of the decision masks over
+            // each check's bits = the lanes where that check fails.
+            for (h, t) in hard.iter_mut().zip(&total) {
+                *h = (0..L).fold(0, |m, l| m | (u32::from(t[l] < 0.0) << l));
+            }
+            let mut failing = 0u32;
+            let mut counts = [0u32; L]; // unsatisfied checks per lane (profiler only)
+            for w in self.starts.windows(2) {
+                let m = self.var[w[0]..w[1]].iter().fold(0, |m, &v| m ^ hard[v as usize]);
+                failing |= m;
+                if profiling {
+                    (0..L).for_each(|l| counts[l] += (m >> l) & 1);
+                }
+            }
+            let share = t0.map_or(0, |t| t.elapsed().as_nanos() as u64 / active as u64);
+            for l in 0..L {
+                let Some(c) = slot[l] else { continue };
+                iters[l] += 1;
+                if profiling {
+                    prof[l].0 += share;
+                    prof[l].1.push(counts[l]);
+                }
+                let decoded = (failing >> l) & 1 == 0;
+                if !decoded && iters[l] < MAX_ITERATIONS {
+                    continue;
+                }
+                out[c] = (decoded.then(|| self.lane_message(&total, l)), iters[l]);
+                if profiling {
+                    let (ns, trace, input) = std::mem::take(&mut prof[l]);
+                    profile::codeword_ns(decoded, iters[l], ns);
+                    profile::ldpc_trace(&trace, decoded.then_some(iters[l]), self.starts.len() - 1, input);
+                }
+                slot[l] = None;
+                // the next codeword in this lane must start from zero messages
+                r.iter_mut().for_each(|e| e[l] = 0.0);
+            }
+        }
+        out
+    }
+
+    /// One layered iteration over all checks, every lane.
+    fn iterate<const L: usize>(&self, total: &mut [[f32; L]], r: &mut [[f32; L]]) {
+        const SIGN: u32 = 0x8000_0000;
+        // the messages into one check (total minus this check's own last message)
+        let mut q = [[0.0f32; L]; MAX_CHECK_DEGREE];
+        for w in self.starts.windows(2) {
+            let (vars, rs) = (&self.var[w[0]..w[1]], &mut r[w[0]..w[1]]);
+            // per lane: the XOR of the messages' sign bits, the two smallest magnitudes
+            // and the edge holding the smallest. Written as selects (no branches), so
+            // the lanes run in SIMD.
+            let mut par = [0u32; L];
+            let mut min1 = [f32::INFINITY; L];
+            let mut min2 = [f32::INFINITY; L];
+            let mut at = [0u32; L];
+            for (i, (&v, re)) in vars.iter().zip(rs.iter()).enumerate() {
+                let t = &total[v as usize];
+                let qi = &mut q[i];
+                for l in 0..L {
+                    let m = t[l] - re[l];
+                    qi[l] = m;
+                    par[l] ^= m.to_bits();
+                    let mag = m.abs();
+                    let below1 = mag < min1[l];
+                    let below2 = mag < min2[l];
+                    min2[l] = if below1 { min1[l] } else if below2 { mag } else { min2[l] };
+                    at[l] = if below1 { i as u32 } else { at[l] };
+                    min1[l] = if below1 { mag } else { min1[l] };
+                }
+            }
+            // new message on each edge: the product of the OTHER edges' signs times the
+            // smallest OTHER magnitude, scaled; the bit's total takes it at once
+            let mut small = [0.0f32; L];
+            let mut other_small = [0.0f32; L];
+            for l in 0..L {
+                small[l] = NORMALIZATION * min1[l];
+                other_small[l] = NORMALIZATION * min2[l];
+            }
+            for (i, (&v, re)) in vars.iter().zip(rs.iter_mut()).enumerate() {
+                let t = &mut total[v as usize];
+                let qi = &q[i];
+                for l in 0..L {
+                    let m = qi[l];
+                    let mag = if at[l] == i as u32 { other_small[l] } else { small[l] };
+                    // mag >= 0; its sign = the other edges' signs = all signs XOR its own
+                    let msg = f32::from_bits(mag.to_bits() | ((par[l] ^ m.to_bits()) & SIGN));
+                    re[l] = msg;
+                    t[l] = m + msg;
+                }
+            }
+        }
+    }
+
+    /// Unsatisfied checks of lane `l`'s hard decisions.
+    fn lane_unsatisfied<const L: usize>(&self, total: &[[f32; L]], l: usize) -> u32 {
+        self.starts.windows(2)
+            .filter(|w| self.var[w[0]..w[1]].iter().fold(false, |p, &v| p ^ (total[v as usize][l] < 0.0)))
+            .count() as u32
+    }
+
+    /// The message bits of lane `l`'s hard decisions.
+    fn lane_message<const L: usize>(&self, total: &[[f32; L]], l: usize) -> Vec<u8> {
+        let mut out = vec![0u8; self.k / 8];
+        for (i, &pos) in self.info.iter().enumerate() {
+            if total[pos as usize][l] < 0.0 {
+                out[i / 8] |= 0x80 >> (i % 8);
+            }
+        }
+        out
     }
 }
 
@@ -359,6 +443,31 @@ mod tests {
             let (got, it) = c.decode(&llr);
             assert_eq!(got.as_deref(), Some(&msg[..]), "k = {k}");
             assert!(it >= 1);
+        }
+    }
+
+    /// The side-by-side decoder (8 lanes, lanes refilled as codewords finish) gives
+    /// exactly what decoding each codeword alone gives: message and iterations.
+    #[test]
+    fn lanes_equal_one_lane() {
+        let mut rng = crate::channel::Rng::new(7);
+        for k in [1784, 1360, 1016] {
+            let c = code(k).unwrap();
+            // 21 codewords (not a multiple of 8) from clean to hopeless, mixed in order
+            let mut llr = Vec::new();
+            for i in 0..21 {
+                let msg: Vec<u8> = (0..k / 8).map(|_| rng.next_u64() as u8).collect();
+                let cw = c.encode(&msg).unwrap();
+                let sigma = [0.3, 0.8, 1.0, 1.3, 2.5][i % 5];
+                for b in 0..N {
+                    let x = if (cw[b / 8] >> (7 - b % 8)) & 1 == 1 { -1.0 } else { 1.0 };
+                    llr.push(2.0 * (x + sigma * rng.normal()) / (sigma * sigma));
+                }
+            }
+            let alone: Vec<_> = llr.chunks(N).map(|cw| c.decode(cw)).collect();
+            assert!(alone.iter().any(|r| r.0.is_some()) && alone.iter().any(|r| r.0.is_none()), "k = {k}: a mix");
+            assert_eq!(c.decode_lanes::<LANES>(&llr), alone, "k = {k}");
+            assert_eq!(c.decode_many(&llr, 3), alone, "k = {k}, threads");
         }
     }
 }

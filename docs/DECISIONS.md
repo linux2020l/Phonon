@@ -302,6 +302,19 @@ With a x1.25 margin no rule saves more than ~2 % of the rate 2/3 work; a cap on 
 iterations loses decodable codewords (30 iterations: 0.7 % of them live). The same LLRs
 are not decoded twice in practice (live: 4 blocks of ~14 600). **Revisit if**: a learned
 or trend-based predictor; the measuring code is in git history (commits 0e30fa1, b164ab1).
+**Side by side in f32 (2026-12-02, stability B2, receiver only)**: the layered decoder is
+limited by memory latency (each check waits for the totals the previous one wrote), not
+by arithmetic: f32 alone was only 1.06x faster. The codewords of a block share H, so 8
+of them now walk the same edges together, one SIMD lane each (`[f32; 8]` arrays, no
+unsafe), and a lane takes the next codeword as soon as its own is done. One core,
+BPSK + AWGN, 12 points x 512 codewords (`examples/ldpc_bench.rs`): 5.36 -> 0.84 s
+(6.4x; hopeless rate 1/2 codewords 385 -> 2839 per s), every codeword's result and
+iterations equal to the f64 decoder. Lanes never mix: 8 lanes == 1 lane bit for bit
+(test). Streaming regress: live 105 transmissions all the same; sim 238 of 240 the same,
+complete 160 = 160, two cases differ by one codeword (air-1024qam snr-2: 669 -> 670 lost,
+fails in both; air-64qam snr+4 bursts: 247 -> 246, complete in both): f32 rounding,
+reproducible; accepted by the author. **Rejected**: f64 lanes (half the lanes per
+register for no measured gain), `std::simd` (nightly only).
 
 ### D2. Fountain code (random linear over GF(2)) on top
 **Why**: a one-way link always loses some packets; any K (+ a few) packets rebuild an

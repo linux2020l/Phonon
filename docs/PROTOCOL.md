@@ -392,6 +392,8 @@ reference uses Gauss-Jordan elimination). The 2040 codeword bits are packed MSB 
 
 Receiver behaviour: layered (check by check) normalized min-sum (factor 0.8), up to 50
 iterations, early stop when all checks hold; only codewords not yet decoded iterate. The
+core computes in f32, 8 codewords side by side (SIMD lanes; a codeword's result does not
+depend on its neighbours). The
 Python reference (`ldpc.decode_python`) still floods with factor 0.75 (DECISIONS D1).
 
 ### 7.3 Interleaving
