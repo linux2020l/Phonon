@@ -525,8 +525,9 @@ shows it with the signature (v1, magic 0x82, had no time: replays looked new).
 `0x81 | kdf = 1 (Argon2id, libsodium crypto_pwhash v1.3) | ops | mem_log2 | salt (16)
 | nonce (24) | XChaCha20-Poly1305 ciphertext + tag (16)`, AAD = bytes 0..43, key =
 Argon2id(NFC-normalized UTF-8 passphrase, salt, ops, 2^mem_log2 bytes), 32 bytes.
-Transmitter default ops 3, mem_log2 26 (64 MiB); receiver refuses ops outside 1..16 or
-mem_log2 outside 13..28. Overhead 60.
+Transmitter default ops 3, mem_log2 26 (64 MiB); receiver refuses ops outside 1..8 or
+mem_log2 outside 13..26 (64 MiB: no more than a transmitter uses; 1..16 / 13..28 until
+2026-12-02, DECISIONS E3). Overhead 60.
 
 ### 11.4 Order and recognition
 
@@ -739,7 +740,7 @@ cannot open; a transmitter refuses to send it.
 | source symbols K of one object | <= 8192 (files: objects of <= 2048) | packet (obj_len) |
 | file content after decompression | <= 100 000 000 bytes | wrapped file |
 | analog n_sym | exactly the value 12 computes from (width, height, grey, keep), <= 65535 | meta frame |
-| sealed KDF | ops 1..16, mem_log2 13..28 | sealed blob |
+| sealed KDF | ops 1..8, mem_log2 13..26 | sealed blob |
 | callsign | 1..16 bytes | signed blob |
 
 Receivers raise one kind of error for a file they cannot open (damaged, hostile, newer

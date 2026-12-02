@@ -48,9 +48,11 @@ MAGIC = 0x81
 KDF_ARGON2ID = 1
 KDF_OPS = 3                     # libsodium "moderate" passes
 KDF_MEM_LOG2 = 26               # 64 MiB (libsodium "interactive" memory)
-# A receiver refuses costs above these (a forged blob must not make it allocate GBs).
-MAX_OPS = 16
-MAX_MEM_LOG2 = 28               # 256 MiB
+# A receiver refuses costs above these: a forged or hostile blob must not make a phone
+# allocate more than the transmitter's own 64 MiB or run Argon2 for long (16 / 2^28
+# until 2026-12-02, DECISIONS E3).
+MAX_OPS = 8
+MAX_MEM_LOG2 = 26               # 64 MiB
 SALT_SIZE = pwhash.argon2id.SALTBYTES                                      # 16
 NONCE_SIZE = bindings.crypto_aead_xchacha20poly1305_ietf_NPUBBYTES        # 24
 TAG_SIZE = bindings.crypto_aead_xchacha20poly1305_ietf_ABYTES             # 16

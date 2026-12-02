@@ -20,9 +20,11 @@ pub const MAGIC: u8 = 0x81;
 pub const KDF_ARGON2ID: u8 = 1;
 pub const KDF_OPS: u8 = 3;
 pub const KDF_MEM_LOG2: u8 = 26;
-/// a receiver refuses costs above these (a forged blob must not make it allocate GBs)
-pub const MAX_OPS: u8 = 16;
-pub const MAX_MEM_LOG2: u8 = 28;
+/// a receiver refuses costs above these: a forged or hostile blob must not make a phone
+/// allocate more than the transmitter's own 64 MiB, or run Argon2 for long (C6b: the
+/// caps were 16 / 2^28 = 256 MiB until 2026-12-02)
+pub const MAX_OPS: u8 = 8;
+pub const MAX_MEM_LOG2: u8 = 26;
 pub const SALT_SIZE: usize = 16;
 pub const NONCE_SIZE: usize = 24;
 pub const TAG_SIZE: usize = 16;
@@ -135,8 +137,16 @@ mod tests {
         let mut t = s.clone();
         t[2] = 2; // the cost is in the AAD
         assert_eq!(open(&t, "pw"), Err(CryptoError::WrongPassphrase));
-        let mut t = s;
+        let mut t = s.clone();
         t[3] = 40;
         assert!(matches!(open(&t, "pw"), Err(CryptoError::Bad(_))));
+        // the receiver's caps (C6b): refused before any key derivation
+        for (ops, mem) in [(MAX_OPS + 1, 13), (1, MAX_MEM_LOG2 + 1), (0, 13), (1, 12)] {
+            let mut t = s.clone();
+            (t[2], t[3]) = (ops, mem);
+            assert!(matches!(open(&t, "pw"), Err(CryptoError::Bad(_))), "ops {ops}, mem 2^{mem}");
+        }
+        // the transmitter's own cost is accepted
+        assert!(KDF_OPS <= MAX_OPS && KDF_MEM_LOG2 <= MAX_MEM_LOG2);
     }
 }

@@ -382,6 +382,12 @@ depth, repair or "Send more" do not change them. A modem with another symbol siz
 them into other objects: another image_id (unavoidable). **Cost**: a re-sent sealed
 picture repeats its salt and nonce, which is safe (same key, same plaintext, same
 ciphertext: nothing new is revealed).
+**Receiver caps (2026-12-02, stability C6b, normative)**: a receiver accepted any cost up
+to ops 16 and 2^28 bytes (256 MiB) from the sealed blob: a hostile transmission could make
+a phone allocate 256 MiB (out of memory kills the app) and run Argon2 for seconds on every
+try. Now ops 1..8, mem_log2 13..26: the transmitter's own cost (3, 2^26 = 64 MiB) with
+room for more passes, no more memory. **Rejected**: a lower memory cap (64 MiB is
+libsodium's "interactive" level; less weakens every passphrase against offline guessing).
 
 ### E4. Signatures with a callsign (Ed25519)
 Legal on amateur bands; the content stays readable; trust list per receiver. **v2
