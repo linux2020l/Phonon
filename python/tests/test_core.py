@@ -908,7 +908,7 @@ def test_files_sealed_and_signed(monkeypatch):
                              (rng.bytes(900), "v.opus", {"voice": True}), (rng.bytes(3000), "p.webp", {"image": True})]:
         for pw, sg in [(None, None), (None, signer), ("pw", None), ("pw", signer)]:
             monkeypatch.setattr("time.time", lambda: 1764115200.7)
-            layout, objs = filedata.encode(data, name, params, check_limit=False, passphrase=pw, signer=sg, **kind)
+            layout, objs = filedata.encode(data, name, params, passphrase=pw, signer=sg, **kind)
             wrapped = b"".join(objs)
             ref = filedata.decode(layout, dict(enumerate(objs)), pw)
             assert core.file_unwrap(wrapped, pw) == _file_tuple(ref)

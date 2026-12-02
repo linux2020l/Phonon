@@ -1,5 +1,5 @@
 """Write core/phonon-jni/src/table.json: the texts and numbers the app shows about the
-modems (labels, descriptions, hints, size limits, TX / RX versions), taken from the Python
+modems (labels, descriptions, hints, TX / RX versions), taken from the Python
 reference by running it. The JNI layer embeds the file; tests/test_core.py fails when it
 is out of date. Run from python/ after changing a modem, a hint or a version:
 
@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))   # the phonon package
-from phonon import analog, filedata, modem as modem_lib, pipeline, versions
+from phonon import analog, modem as modem_lib, pipeline, versions
 from phonon.modem import MODEMS, get_modem
 
 OUT = Path(__file__).with_name("src") / "table.json"
@@ -46,10 +46,8 @@ def table() -> dict:
     choices += [[m, f"{m}  ({label})"] for m, label in NEURAL.items()]
     modems = {}
     for m in list(MODEMS) + list(analog.ANALOG_MODEMS) + list(NEURAL):
-        warn, hard = filedata.limits(m) if not analog.is_analog(m) else (0, 0)
         modems[m] = {"info": info_text(m), "description": get_modem(m).description,
-                     "band": modem_lib.supports_band(m), "analog": analog.is_analog(m),
-                     "warn": warn, "hard": hard}
+                     "band": modem_lib.supports_band(m), "analog": analog.is_analog(m)}
     return {"app_version": versions.APP_VERSION, "tx_version": versions.TX_VERSION,
             "rx_version": versions.RX_VERSION,
             "choices": choices, "modems": modems}

@@ -291,27 +291,21 @@ def encode_picture(image_bytes, mode: str, cols: int, rows: int, max_w: int, max
 def encode_file(data, name: str, is_text: bool, modem: str, is_voice: bool = False) -> str:
     """A file or a text message (UTF-8 bytes) to send (kept here for build):
     JSON like encode_picture's, without a preview; size_text says the sizes and
-    whether it is over this modem's warning / limit (filedata.limits)."""
+    whether the analog modems can carry it (no limit by modem speed: E1)."""
     data = bytes(data)
     if is_voice:      # Android's recorder: one Ogg page per 20 ms packet -> full pages (voice.py)
         data = voice.compact_ogg(data)
     params = pipeline.ProtocolParams(modem=modem if not analog.is_analog(modem) else "air-16qam")
-    layout, objects = filedata.encode(data, name, params, bool(is_text), check_limit=False,
-                                      voice=bool(is_voice))
+    layout, objects = filedata.encode(data, name, params, bool(is_text), voice=bool(is_voice))
     _tx.update(layout=layout, objects=objects, signal=None, codec=packets.CODEC_FILE,
                plain=(layout, objects, packets.CODEC_FILE),
                file_src=(data, name, bool(is_text), bool(is_voice)))
     on_air = sum(map(len, objects))
-    warn, hard = filedata.limits(params.modem)
     what = "Text message" if is_text else "Voice message" if is_voice else filedata.safe_name(name)
     text = (f"{what}: {filedata.describe_size(len(data))}, on air {filedata.describe_size(on_air)}"
             f"{' (zlib)' if on_air < len(data) else ''}, {len(objects)} part(s)")
     if analog.is_analog(modem):
         text += "\nThe analog modems carry pictures only: choose a digital modem."
-    elif on_air > hard:
-        text += f"\nTOO LARGE for {modem}: at most {filedata.describe_size(hard)}"
-    elif on_air > warn:
-        text += f"\nLarge for {modem} (over {filedata.describe_size(warn)}): long airtime"
     return json.dumps({"orig": [0, 0], "sent": [0, 0], "bytes": on_air, "parts": [],
                        "size_text": text, "preview": ""})
 
@@ -344,7 +338,7 @@ def build(modem: str, fec: str, rs_parity: int, depth: int, repair_pct: float,
                                                         signer=signer)
             else:
                 data, name, text, is_voice = _tx["file_src"]
-                layout, objects = filedata.encode(data, name, params, text, check_limit=False,
+                layout, objects = filedata.encode(data, name, params, text,
                                                   voice=is_voice, passphrase=passphrase or None,
                                                   signer=signer)
             codec = packets.CODEC_FILE
@@ -361,10 +355,6 @@ def build(modem: str, fec: str, rs_parity: int, depth: int, repair_pct: float,
     if codec == packets.CODEC_FILE:
         if analog.is_analog(modem):
             raise ValueError("the analog modems carry pictures only")
-        hard = filedata.limits(modem)[1]
-        if sum(map(len, _tx["objects"])) > hard:
-            raise filedata.FileTooLarge(f"too large for {modem}: at most "
-                                        f"{filedata.describe_size(hard)} on air")
     timeline = []
     sig = pipeline.transmit_objects(_tx["objects"], _tx["layout"], codec=codec, params=params,
                                     timeline=timeline)

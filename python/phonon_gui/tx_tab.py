@@ -91,20 +91,13 @@ def object_label(layout, obj: int) -> str:
 
 def _file_note(data: bytes, name: str, text: bool, objects: list[bytes], params,
                voice_s: float | None = None) -> str:
-    """What the Transmit tab says about a file / message (HTML): sizes, limits."""
+    """What the Transmit tab says about a file / message (HTML): its sizes."""
     on_air = sum(len(o) for o in objects)
-    warn, hard = filedata.limits(params.modem)
     what = ("Text message" if text else f"Voice message, {voice_s:.1f} s" if voice_s is not None
             else f"<b>{filedata.safe_name(name)}</b>")
     note = (f"{what}: {filedata.describe_size(len(data))}, on air "
             f"{filedata.describe_size(on_air)}"
             f"{' (zlib)' if on_air < len(data) else ''}, {len(objects)} part(s)")
-    if on_air > hard:
-        note += (f"<br><b style='color:#c00'>Too large for {params.modem}: at most "
-                 f"{filedata.describe_size(hard)}</b>")
-    elif on_air > warn:
-        note += (f"<br><b style='color:#c60'>Large for {params.modem} (over "
-                 f"{filedata.describe_size(warn)}): long airtime</b>")
     return note
 
 
@@ -617,7 +610,7 @@ class TxTab(QWidget):
 
             def encode():
                 data, name, text, is_voice = source
-                layout, objects = filedata.encode(data, name, params, text, check_limit=False,
+                layout, objects = filedata.encode(data, name, params, text,
                                                   voice=is_voice)
                 return job_id, layout, objects, _file_note(data, name, text, objects, params,
                                                            voice_s if is_voice else None)

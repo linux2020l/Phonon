@@ -123,16 +123,19 @@ def test_save_never_overwrites(tmp_path):
     assert p1.read_bytes() == b"1" and p2.read_bytes() == b"2"
 
 
-def test_size_limits_by_modem_speed():
-    assert filedata.limits("air-64qam") == (1_000_000, 10_000_000)
-    assert filedata.limits("air-qpsk") == (1_000_000, 10_000_000)
-    assert filedata.limits("room-16qam") == (100_000, 1_000_000)
-    assert filedata.limits("fsk4") == (100_000, 1_000_000)
+def test_only_the_protocol_limits_refuse():
+    """No limit by modem speed (E1): 1.1 MB on narrow-qpsk (refused by the old 1 MB
+    limit) is fine; only MAX_OBJECTS objects on air and MAX_FILE_BYTES of content refuse."""
     big = np.random.default_rng(2).bytes(1_100_000)
-    with pytest.raises(filedata.FileTooLarge):
-        filedata.encode(big, "big.bin", pipeline.ProtocolParams(modem="narrow-qpsk"))
-    lay, objs = filedata.encode(big, "big.bin", pipeline.ProtocolParams(modem="air-16qam"))
+    lay, objs = filedata.encode(big, "big.bin", pipeline.ProtocolParams(modem="narrow-qpsk"))
     assert lay.mode == LAYOUT_FILE and lay.n_objects == len(objs) > 1
+    sym = 16
+    most = filedata.MAX_OBJECTS * filedata.MAX_OBJECT_SYMBOLS * sym
+    assert len(filedata.split(bytes(most), sym)) == filedata.MAX_OBJECTS
+    with pytest.raises(filedata.FileTooLarge):
+        filedata.split(bytes(most + 1), sym)
+    with pytest.raises(filedata.FileTooLarge):
+        filedata.encode(bytes(filedata.MAX_FILE_BYTES + 1), "huge.bin", pipeline.ProtocolParams())
 
 
 def test_big_file_is_split_into_objects_of_limited_k():

@@ -329,6 +329,13 @@ val UK: Map<String, String> = mapOf(
     "Hidden modes leave the transmit list only: everything is still received." to
         "Приховані режими зникають лише зі списку передачі: приймається все, як і раніше.",
     "List height" to "Висота списку",
+    "Warn of a long airtime" to "Попереджати про довгий ефір",
+    "Never" to "Ніколи",
+    "over %d min" to "понад %d хв",
+    "Long airtime with this modem: %s (over %d min)" to "Довгий ефір із цим модемом: %s (понад %d хв)",
+    "%d s" to "%d с",
+    "%d min" to "%d хв",
+    "%d h %d min" to "%d год %d хв",
     "About" to "Про програму",
 )
 

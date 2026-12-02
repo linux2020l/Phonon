@@ -423,6 +423,24 @@ version open the transmission); a method field of 3 bits inside the flags (no ro
 the methods to come). **Cost**: +1 byte per file. **Compatibility**: version 1 files are
 still read. Which methods get numbers waits for the measurements (ROADMAP 19).
 
+### E7. No size limit by modem speed; a long-airtime warning (2026-12-02, stability plan E1)
+**Was** (the author, 2026-11-25): files, text and voice limited by the modem's speed on
+the bytes on air: air-qpsk and faster warned above 1 MB and refused above 10 MB, slower
+modems warned above 100 kB and refused above 1 MB ("TOO LARGE"). The reason then: the
+transmitter built the whole signal in memory as f64.
+**Now**: the transmitter streams (TxStream, stability plan A / C5a), so the length of a
+transmission costs no memory. The author: "no more airtime limits". Only the protocol's
+limits refuse: the content a receiver opens (MAX_FILE_BYTES, 100 MB) and 255 objects of
+2048 symbols on air (59 MB with BPSK / QPSK packets, 81 MB with 16QAM and denser, 109 MB
+fsk4), with a message that says how much this modem carries. The apps warn under the
+modem list when the chosen modem needs longer than a setting (10 min by default, 5-120
+min or never; Settings -> Modes). Pictures were never limited this way (tiles, MAX_K).
+**Rejected**: a per-modem limit in the table (it encoded a memory problem that is gone);
+the warning in the core's text (a UI choice, so it lives in the UI with its setting).
+**Cost**: a receiver of a big file holds it while it arrives (fountain decoders: about
+1 kB per symbol with K = 2048, ~250 MB for the largest file; the protocol allowed a
+sender that much before too). Not on air: no protocol change.
+
 ## F. Analog pictures
 
 ### F1. Line scan over OFDM replaced the DCT analog (E15)

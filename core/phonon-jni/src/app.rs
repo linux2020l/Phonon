@@ -53,12 +53,6 @@ fn is_analog(modem: &str) -> bool {
     ic::analog::is_analog(modem)
 }
 
-/// (warn above, refuse above) bytes on air (filedata.limits).
-fn limits(modem: &str) -> (usize, usize) {
-    row(modem).map_or((100_000, 1_000_000), |r| (r["warn"].as_u64().unwrap_or(0) as usize,
-                                                 r["hard"].as_u64().unwrap_or(0) as usize))
-}
-
 // --- arguments ------------------------------------------------------------------------
 
 pub struct Args<'a>(pub &'a [Value]);
@@ -674,19 +668,15 @@ fn encode_file(a: &Args, blobs: &[Vec<u8>]) -> Result<String, String> {
     let p = params(if is_analog(&modem) { "air-16qam" } else { &modem })?;
     let objects = ic::filedata::encode(&data, &name, p.symbol_size(), is_text, is_voice, false,
                                        &ic::filedata::Seal { passphrase: None, signer: None })
-        .map_err(|e| format!("{e:?}"))?;
+        .map_err(|e| e.to_string())?;
     let on_air: usize = objects.iter().map(|o| o.len()).sum();
-    let (warn, hard) = limits(&p.modem);
     let what = if is_text { "Text message".to_string() } else if is_voice { "Voice message".to_string() }
                else { ic::filedata::safe_name(&name) };
     let mut text = format!("{what}: {}, on air {}{}, {} part(s)", describe_size(data.len()), describe_size(on_air),
                            if on_air < data.len() { " (zlib)" } else { "" }, objects.len());
+    // (no size limit by modem speed any more, E1: the app warns of a long airtime itself)
     if is_analog(&modem) {
         text += "\nThe analog modems carry pictures only: choose a digital modem.";
-    } else if on_air > hard {
-        text += &format!("\nTOO LARGE for {modem}: at most {}", describe_size(hard));
-    } else if on_air > warn {
-        text += &format!("\nLarge for {modem} (over {}): long airtime", describe_size(warn));
     }
     let l = Layout { mode: ic::picture::LAYOUT_FILE, width: objects.len() as u16, height: 0, cols: 1, rows: 1 };
     let mut t = tx();
@@ -795,21 +785,15 @@ fn build(a: &Args) -> Result<String, String> {
                 } else {
                     let (data, name, text, voice) = file_src.ok_or("the file is missing")?;
                     ic::filedata::seal_wrapped(&data, &name, text, voice, false, &seal)
-                }.map_err(|e| format!("{e:?}"))?)
+                }.map_err(|e| e.to_string())?)
             }
         };
-        objects = ic::filedata::cut(&blob, p.symbol_size()).map_err(|e| format!("{e:?}"))?;
+        objects = ic::filedata::cut(&blob, p.symbol_size()).map_err(|e| e.to_string())?;
         layout = Layout { mode: ic::picture::LAYOUT_FILE, width: objects.len() as u16, height: 0, cols: 1, rows: 1 };
         codec = ic::packet::CODEC_FILE;
         sealed_now = Some((key, blob));
     }
     let payload: usize = objects.iter().map(|o| o.len()).sum();
-    if codec == ic::packet::CODEC_FILE {
-        let hard = limits(&modem).1;
-        if payload > hard {
-            return Err(format!("too large for {modem}: at most {} on air", ic::filedata::describe_size(hard)));
-        }
-    }
     let refs: Vec<&[u8]> = objects.iter().map(|o| o.as_slice()).collect();
     // the plan only: the audio is streamed when played or saved (signal_open / signal_save)
     let stream = ic::tx_stream::TxStream::new(&refs, &layout, codec, &p, 0, MORE_FRACTION).map_err(|e| e.to_string())?;
@@ -1096,6 +1080,27 @@ mod tests {
         // the next Send plays the new build
         let next: Value = serde_json::from_str(&text(run("signal_open", json!(["left", 0.8, false]), &[]))).unwrap();
         assert_ne!(next["frames"], opened["frames"]);
+    }
+
+    #[test]
+    fn no_size_limit_by_modem_speed() {
+        // E1: 2 MB on narrow-qpsk (the old limit of the slow modems: 1 MB) builds; only the
+        // protocol's 255 objects refuse, with the most this modem carries in the message
+        let _s = serial();
+        let mut x = 0x2545_F491u32;
+        let data: Vec<u8> = (0..2_000_000).map(|_| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; x as u8 }).collect();
+        let o: Value = serde_json::from_str(&text(run("encode_file", json!(["big.bin", false, "narrow-qpsk", false]), &[data])))
+            .unwrap();
+        assert!(!o["size_text"].as_str().unwrap().contains("LARGE"), "{}", o["size_text"]);
+        let plan: Value = serde_json::from_str(&text(run("build", json!(["narrow-qpsk", "auto", 32, 0, -1.0, false, "", false, 0.0]), &[])))
+            .unwrap();
+        assert!(plan["airtime"].as_f64().unwrap() > 3600.0);
+        // 60 MB of noise (zeros would shrink in zlib) > 59.01 MB = 255 x 2048 x 113 B
+        let mut x = 1u32;
+        let huge: Vec<u8> = (0..60_000_000).map(|_| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; x as u8 }).collect();
+        let v = json!(["huge.bin", false, "narrow-qpsk", false]);
+        let e = call("encode_file", &Args(v.as_array().unwrap()), &[huge]).err().unwrap();
+        assert!(e.contains("too large") && e.contains("59.01 MB"), "{e}");
     }
 
     #[test]

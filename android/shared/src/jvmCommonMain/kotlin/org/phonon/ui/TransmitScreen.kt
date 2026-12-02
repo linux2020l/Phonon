@@ -219,6 +219,7 @@ private fun TxModems() {
                 }
             }
         }
+        LongAirtimeNote()
         Hint(tr("Time on air for this content with each modem's defaults."))
     }
 }
@@ -246,6 +247,31 @@ internal fun AirtimeCell(seconds: Double?, pending: Boolean, pulse: () -> Float,
     Text(seconds?.let { airtimeText(it) } ?: if (pending) "…" else "—",
         modifier.graphicsLayer { alpha = if (waiting) pulse() else 1f },
         fontSize = size, fontFamily = FontFamily.Monospace, textAlign = TextAlign.End)
+}
+
+/**
+ * A long time on air for this content with the chosen modem. There is no size limit by
+ * modem any more (E1, 2026-12-02, DECISIONS E7: the transmitter streams); instead this warning, from
+ * Settings -> "Warn of a long airtime" (10 min by default, 0 = off).
+ */
+@Composable
+internal fun LongAirtimeNote() {
+    val t = TxModel
+    val over = SettingsStore.current.longAirtimeMin
+    val s = t.airtimes[t.modem] ?: return
+    if (over <= 0 || s <= over * 60.0) return
+    Text(trf("Long airtime with this modem: %s (over %d min)", durationText(s), over),
+        fontSize = 12.sp, color = LocalSignal.current.warn)
+}
+
+/** A duration in hours and minutes ("1 h 12 min", "25 min"; under a minute: seconds). */
+internal fun durationText(s: Double): String {
+    val min = ((s + 30) / 60).toInt()
+    return when {
+        s < 60 -> trf("%d s", (s + 0.5).toInt())
+        min < 60 -> trf("%d min", min)
+        else -> trf("%d h %d min", min / 60, min % 60)
+    }
 }
 
 internal fun airtimeText(s: Double): String = when {

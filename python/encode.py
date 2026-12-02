@@ -234,7 +234,6 @@ def send_file(args, params) -> int:
     except filedata.FileTooLarge as e:
         print(f"ERROR: {e}")
         return 2
-    warn, _ = filedata.limits(params.modem)
     on_air = sum(len(o) for o in objects)
     signal = pipeline.transmit_objects(objects, layout, codec=packets.CODEC_FILE, params=params)
     args.out_wav.parent.mkdir(parents=True, exist_ok=True)
@@ -245,8 +244,6 @@ def send_file(args, params) -> int:
           f"on air {filedata.describe_size(on_air)} (with its name"
           f"{', zlib' if on_air < len(data) else ''}"
           f"{', ENCRYPTED' if args.passphrase else ''}), {len(objects)} object(s)")
-    if on_air > warn:
-        print(f"WARNING:  more than {filedata.describe_size(warn)} for {params.modem}")
     print(f"FEC:      {params.label()}")
     print(f"Airtime:  {len(signal) / params.sample_rate:.1f} s")
     print(f"Written:  {args.out_wav}")

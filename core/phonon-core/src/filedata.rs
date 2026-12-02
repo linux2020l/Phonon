@@ -273,12 +273,36 @@ pub fn peek_flags(first_object: &[u8]) -> Option<(String, u32, u8)> {
     Some((name, p.size, p.flags))
 }
 
-/// Why encode refuses.
+/// Why encode refuses. Only the protocol's limits refuse (stability plan E1, 2026-12-02): the content
+/// a receiver opens at most, and the objects a transmission carries at most. There is no
+/// limit by modem speed any more: the transmitter streams, a long airtime is the app's
+/// warning (DECISIONS E7).
 #[derive(Debug, Clone, PartialEq)]
 pub enum EncodeError {
-    /// FileTooLarge: content over MAX_FILE_BYTES, or more than 255 objects
-    TooLarge(String),
+    /// the content's bytes: over MAX_FILE_BYTES, a receiver would not open it
+    ContentTooLarge(usize),
+    /// the bytes on air (wrapped, maybe sealed) and the most that fit in MAX_OBJECTS
+    /// objects of MAX_OBJECT_SYMBOLS symbols of this symbol size
+    TooManyObjects { bytes: usize, most: usize },
     EmptyPassphrase,
+}
+
+impl std::fmt::Display for EncodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            EncodeError::ContentTooLarge(n) => write!(f, "too large: {}; a receiver opens at most {}",
+                                                      describe_size(*n), describe_size(MAX_FILE_BYTES as usize)),
+            EncodeError::TooManyObjects { bytes, most } => write!(f, "too large: {} on air; this modem's packets carry at most {}",
+                                                                  describe_size(*bytes), describe_size(*most)),
+            EncodeError::EmptyPassphrase => write!(f, "an empty passphrase"),
+        }
+    }
+}
+
+/// The most bytes on air that fit in one transmission with this symbol size (255 objects
+/// of 2048 symbols: 59 MB for BPSK / QPSK packets, 81 MB for 16QAM and denser).
+pub fn capacity(symbol_size: usize) -> usize {
+    MAX_OBJECTS * MAX_OBJECT_SYMBOLS * symbol_size
 }
 
 /// What to put around the content (filedata.encode's options).
@@ -301,7 +325,7 @@ pub fn encode(data: &[u8], name: &str, symbol_size: usize, text: bool, voice: bo
 pub fn seal_wrapped(data: &[u8], name: &str, text: bool, voice: bool, image: bool, seal: &Seal)
                     -> Result<Vec<u8>, EncodeError> {
     if data.len() > MAX_FILE_BYTES as usize {
-        return Err(EncodeError::TooLarge(format!("{} bytes; a receiver opens at most {MAX_FILE_BYTES}", data.len())));
+        return Err(EncodeError::ContentTooLarge(data.len()));
     }
     let mut wrapped = wrap(data, name, text, voice, image);
     if let Some((s, when)) = seal.signer {
@@ -316,7 +340,7 @@ pub fn seal_wrapped(data: &[u8], name: &str, text: bool, voice: bool, image: boo
 /// The second half of [`encode`]: the wrapped bytes cut into objects for symbol_size.
 pub fn cut(wrapped: &[u8], symbol_size: usize) -> Result<Vec<Vec<u8>>, EncodeError> {
     let n = wrapped.len();
-    split(wrapped, symbol_size).ok_or_else(|| EncodeError::TooLarge(format!("{n} bytes need more than {MAX_OBJECTS} objects")))
+    split(wrapped, symbol_size).ok_or(EncodeError::TooManyObjects { bytes: n, most: capacity(symbol_size) })
 }
 
 /// filedata.describe_size
@@ -353,6 +377,22 @@ mod tests {
         }
         assert_eq!(unwrap(&[3; 20], None), Err(OpenError::Bad(BadFile::Version(3))));
         assert_eq!(unwrap(&[0x81, 1], None), Err(OpenError::NeedPassphrase));
+    }
+
+    /// The only size refusals left (E1): over 255 objects of 2048 symbols on air, and
+    /// content over MAX_FILE_BYTES. A small symbol size keeps the test's buffer small.
+    #[test]
+    fn only_the_protocol_limits_refuse() {
+        let sym = 16;
+        let most = capacity(sym);
+        assert_eq!(cut(&vec![7; most], sym).unwrap().len(), MAX_OBJECTS);
+        assert_eq!(cut(&vec![7; most + 1], sym), Err(EncodeError::TooManyObjects { bytes: most + 1, most }));
+        let big = vec![0; MAX_FILE_BYTES as usize + 1];
+        let seal = Seal { passphrase: None, signer: None };
+        assert_eq!(seal_wrapped(&big, "a.bin", false, false, false, &seal), Err(EncodeError::ContentTooLarge(big.len())));
+        // 5 MB on air: refused by the old limit of the slow modems (1 MB), fine now
+        let sym = 113;          // BPSK / QPSK packets
+        assert_eq!(cut(&vec![1; 5_000_000], sym).unwrap().len(), 5_000_000usize.div_ceil(MAX_OBJECT_SYMBOLS * sym));
     }
 
     #[test]

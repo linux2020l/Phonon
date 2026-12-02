@@ -189,6 +189,9 @@ private fun ModesSection() {
         LabeledSlider(tr("List height"), s.modemRows.toFloat(), 3f..10f, 6, { "${(it + 0.5f).toInt()} modems" }) { v ->
             SettingsStore.update { it.copy(modemRows = (v + 0.5f).toInt()) }
         }
+        // (E1: no size limit by modem any more, only this warning under the modem list)
+        Dropdown(tr("Warn of a long airtime"), listOf(0 to tr("Never")) + listOf(5, 10, 15, 30, 60, 120).map { it to trf("over %d min", it) },
+            s.longAirtimeMin, { v -> SettingsStore.update { it.copy(longAirtimeMin = v) } })
     }
 }
 

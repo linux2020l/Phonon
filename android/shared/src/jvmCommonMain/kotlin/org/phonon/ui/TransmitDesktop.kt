@@ -205,6 +205,7 @@ private fun TxModemTable(modifier: Modifier) {
                 }
             }
         }
+        LongAirtimeNote()
     }
 }
 

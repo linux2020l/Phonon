@@ -288,7 +288,7 @@ fn file_encode<'py>(py: Python<'py>, data: &[u8], name: &str, symbol_size: usize
     };
     let seal = ic::filedata::Seal { passphrase, signer: s.as_ref().map(|(s, w)| (s, *w)) };
     let objs = ic::filedata::encode(data, name, symbol_size, text, voice, image, &seal)
-        .map_err(|e| PyValueError::new_err(format!("{e:?}")))?;
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
     Ok(objs.iter().map(|o| PyBytes::new(py, o)).collect())
 }
 

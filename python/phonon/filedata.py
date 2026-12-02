@@ -85,14 +85,9 @@ METHOD_STORED = 0
 METHOD_ZLIB = 1
 METHODS = {METHOD_STORED: "stored", METHOD_ZLIB: "zlib"}
 
-# Size limits by modem speed (the author's choice, 2026-11-25): bytes ON AIR
-# (after compression). Fast modems: warn above 1 MB, refuse above 10 MB; slower
-# ones: warn above 100 kB, refuse above 1 MB. "Fast" = air-qpsk and
-# up: net >= FAST_KBPS with headers, segments and fountain repair counted
-# (air-qpsk 7.8, air-16qam ~19, air-64qam 29.6; room-16qam ~5 is slow).
-FAST_KBPS = 7.0
-LIMITS_FAST = (1_000_000, 10_000_000)
-LIMITS_SLOW = (100_000, 1_000_000)
+# No size limit by modem speed (stability plan E1, 2026-12-02; DECISIONS E7): only the protocol's
+# limits refuse (MAX_FILE_BYTES of content, MAX_OBJECTS objects on air). The apps
+# warn of a long airtime themselves (a setting, 10 min by default).
 
 
 class FileTooLarge(ValueError):
@@ -124,18 +119,6 @@ class FileData:
     @property
     def message(self) -> str:
         return self.data.decode("utf-8", errors="replace")
-
-
-def net_kbps(modem: str) -> float:
-    """Net payload rate of a modem with its default settings, kbit/s."""
-    from . import pipeline
-    n = 64_000
-    return 8 * n / pipeline.ProtocolParams(modem=modem).airtime_s(n) / 1000
-
-
-def limits(modem: str) -> tuple[int, int]:
-    """(warn above, refuse above) bytes on air for this modem."""
-    return LIMITS_FAST if net_kbps(modem) >= FAST_KBPS else LIMITS_SLOW
 
 
 def wrap(data: bytes, name: str, text: bool = False, voice: bool = False,
@@ -245,12 +228,12 @@ def split(wrapped: bytes, symbol_size: int) -> list[bytes]:
 
 
 def encode(data: bytes, name: str, params, text: bool = False,
-           check_limit: bool = True, voice: bool = False, image: bool = False,
+           voice: bool = False, image: bool = False,
            passphrase: str | None = None,
            signer: "signing.Signer | None" = None) -> tuple[Layout, list[bytes]]:
     """A file (or a text message) -> (Layout, objects) for pipeline.transmit_objects
-    with codec=packets.CODEC_FILE. params: pipeline.ProtocolParams (symbol size,
-    and the modem for the size limit). passphrase: seal it (crypto.py; not on
+    with codec=packets.CODEC_FILE. params: pipeline.ProtocolParams (its symbol
+    size). passphrase: seal it (crypto.py; not on
     amateur bands). signer: sign it (signing.py; fine on amateur bands)."""
     if len(data) > MAX_FILE_BYTES:
         raise FileTooLarge(f"{len(data)} bytes; a receiver opens at most {MAX_FILE_BYTES}")
@@ -259,12 +242,6 @@ def encode(data: bytes, name: str, params, text: bool = False,
         wrapped = signing.sign(wrapped, signer)
     if passphrase:
         wrapped = crypto.seal(wrapped, passphrase)
-    if check_limit:
-        _, hard = limits(params.modem)
-        if len(wrapped) > hard:
-            raise FileTooLarge(f"{len(wrapped) / 1e6:.2f} MB on air; {params.modem} allows "
-                               f"{hard / 1e6:g} MB (faster modems: up to "
-                               f"{LIMITS_FAST[1] / 1e6:g} MB)")
     objects = split(wrapped, params.symbol_size)
     return Layout(LAYOUT_FILE, len(objects), 0, 1, 1), objects
 

@@ -302,9 +302,10 @@ two new ids: packet codec `CODEC_FILE` = 2 and header layout mode `LAYOUT_FILE` 
 - Large files are cut into objects of at most 2048 fountain symbols (decoding costs
   O(K^3): K = 2048 with 10 % loss takes ~0.2 s on a PC; one 10 MB object would take
   hours, and the esi is 16 bits). Up to 255 objects.
-- Size limits on the bytes on air (the author's choice): modems from wide-qpsk /
-  air-qpsk up (net >= 7 kbit/s with headers and repair) warn above 1 MB and refuse
-  above 10 MB; slower ones warn above 100 kB and refuse above 1 MB.
+- Size limits on the bytes on air (the author's choice, 2026-11-25; DROPPED 2026-12-02,
+  DECISIONS E7): modems from wide-qpsk / air-qpsk up warned above 1 MB and refused above
+  10 MB; slower ones warned above 100 kB and refused above 1 MB. Now only the protocol's
+  limits (100 MB content, 255 objects) refuse; the apps warn of a long airtime.
 - A text message is a file named `message.txt` with the text flag: the receiver
   shows it, not only saves it.
 - Receiver safety: the name is cleaned (last path component, no control / reserved
