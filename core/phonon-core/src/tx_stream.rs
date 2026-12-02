@@ -57,6 +57,9 @@ pub struct TxStream {
     timeline: Vec<BlockOnAir>,
     fm_scale: Option<f64>, // Some: FM compensation on, with this peak rescaling
     ultra: bool,
+    /// ultra: the mixer's 48 values (it repeats every 48 samples; E2b: a cos() per filter
+    /// tap made ultra 13x real time on a PC); the same expression, so the same numbers
+    ultra_mix: [f64; 48],
     pilot_hz: Option<f64>,
     // reading state
     next_piece: usize,
@@ -95,7 +98,7 @@ impl TxStream {
         let total_blocks: usize = plans.iter().map(|b| b.n_blocks()).sum();
         let mut s = TxStream {
             pieces: Vec::new(), parts: Vec::new(), codec, image_id, lengths: Vec::new(), total: 0, timeline: Vec::new(),
-            fm_scale: None, ultra, pilot_hz: None, next_piece: 0, next_unit: 0, stage: VecDeque::new(), stage_base: 0,
+            fm_scale: None, ultra, ultra_mix: ultra_mix(), pilot_hz: None, next_piece: 0, next_unit: 0, stage: VecDeque::new(), stage_base: 0,
             produced: 0, fm_state: (0.0, 0.0),
         };
         // sync lengths per kind (preamble + gaps + header; the header's length is fixed per kind)
@@ -298,20 +301,24 @@ impl TxStream {
         while self.stage_base + self.stage.len() < need && self.stage_next()? {}
         let mut out = Vec::with_capacity(end - self.produced);
         let n = self.total as i64;
+        self.stage.make_contiguous(); // one slice for the filter's inner loop (E2b)
+        let stage = self.stage.as_slices().0;
         for o in self.produced..end {
             let v = if self.ultra {
                 // ultra_shift_up: mixer, then the full convolution's samples d .. d + n
+                // (the same products summed in the same order: i ascending)
                 let c = o as i64 + d as i64;
-                let lo = (c - (h.len() as i64 - 1)).max(0);
-                let hi = c.min(n - 1);
-                let mut acc = 0.0;
-                for i in lo..=hi {
-                    let mix = 2.0 * (2.0 * PI * signals::ULTRA_SHIFT_HZ * (i as usize % 48) as f64 / SR).cos();
-                    acc += self.stage[i as usize - self.stage_base] * mix * h[(c - i) as usize];
+                let lo = (c - (h.len() as i64 - 1)).max(0) as usize;
+                let hi = c.min(n - 1) as usize;
+                let c = c as usize;
+                let (mut acc, mut k) = (0.0, lo % 48);
+                for (x, t) in stage[lo - self.stage_base..=hi - self.stage_base].iter().zip(h[c - hi..=c - lo].iter().rev()) {
+                    acc += x * self.ultra_mix[k] * t;
+                    k = if k == 47 { 0 } else { k + 1 };
                 }
                 acc + self.pilot_at(o, signals::ULTRA_PILOT_HZ)
             } else {
-                let x = self.stage[o - self.stage_base];
+                let x = stage[o - self.stage_base];
                 match self.pilot_hz {
                     Some(hz) => x + self.pilot_at(o, hz),
                     None => x,
@@ -353,6 +360,11 @@ fn sync_piece_len(cache: &mut std::collections::HashMap<(bool, u8), usize>, h: &
         + header::modulate(h, kind).map_err(TxError::BadModem)?.len();
     cache.insert(key, n);
     Ok(n)
+}
+
+/// The ultra mixer over one period (ultra_shift_up's cosine at sample i % 48).
+fn ultra_mix() -> [f64; 48] {
+    std::array::from_fn(|k| 2.0 * (2.0 * PI * signals::ULTRA_SHIFT_HZ * k as f64 / SR).cos())
 }
 
 /// Samples of n blocks (each block_bytes long: depth codewords), without coding them.
