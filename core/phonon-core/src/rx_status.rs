@@ -71,9 +71,15 @@ pub const FADE_S: f64 = 20.0;
 
 /// What a lamp shows `age` seconds after its end (None: not ended): (state, pale).
 pub fn faded(state: &'static str, age: Option<f64>) -> (&'static str, bool) {
+    faded_after(state, age, HOLD_S)
+}
+
+/// The same with its own hold: the input and pilot lamps show what is heard NOW, so
+/// they go pale at once when it stops (hold 0; the author, 2026-12-02).
+pub fn faded_after(state: &'static str, age: Option<f64>, hold: f64) -> (&'static str, bool) {
     match age {
         None => (state, false),
-        Some(a) if a < HOLD_S => (state, false),
+        Some(a) if a < hold => (state, false),
         Some(a) if a < FADE_S => (state, state != "off"),
         Some(_) => ("off", false),
     }
@@ -138,6 +144,11 @@ impl Lamp {
 
     fn shown(&self, now: f64) -> (&'static str, bool) {
         faded(self.state, self.ended.map(|t| now - t))
+    }
+
+    /// Pale as soon as it ended (the input and pilot lamps).
+    fn shown_now(&self, now: f64) -> (&'static str, bool) {
+        faded_after(self.state, self.ended.map(|t| now - t), 0.0)
     }
 }
 
@@ -350,19 +361,19 @@ impl RxStatus {
     pub fn lamps(&mut self, peak_db: Option<f64>, pilot_locked: bool) -> Lamps {
         self.hear(peak_db, pilot_locked);
         let mut pale = vec![];
-        let mut show = |name: &'static str, l: &Lamp| {
-            let (s, p) = l.shown(self.now);
+        let mut show = |name: &'static str, l: &Lamp, hold: bool| {
+            let (s, p) = if hold { l.shown(self.now) } else { l.shown_now(self.now) };
             if p {
                 pale.push(name);
             }
             s
         };
-        let input = show("input", &self.input);
-        let pilot = show("pilot", &self.pilot);
-        let preamble = show("preamble", &self.preamble);
-        let header = show("header", &self.header);
-        let data = show("data", &self.data);
-        let picture = show("picture", &self.picture);
+        let input = show("input", &self.input, false);
+        let pilot = show("pilot", &self.pilot, false);
+        let preamble = show("preamble", &self.preamble, true);
+        let header = show("header", &self.header, true);
+        let data = show("data", &self.data, true);
+        let picture = show("picture", &self.picture, true);
         Lamps { input, pilot,
                 preamble, header, data, picture, content: self.content(), pale,
                 pilot_merged: self.active && !has_pilot(&self.tx_modem),
@@ -478,9 +489,10 @@ mod tests {
         let l = s.lamps(Some(-20.0), true);
         assert_eq!((l.input, l.pilot), ("ok", "ok"));
         s.set_time(2.0);
-        let l = s.lamps(Some(-80.0), false); // quiet: the last state holds
-        assert_eq!((l.input, l.pilot, l.pale.len()), ("ok", "ok", 0));
-        s.set_time(8.0);
+        let l = s.lamps(Some(-80.0), false); // quiet: pale at once, no hold
+        assert_eq!((l.input, l.pilot), ("ok", "ok"));
+        assert_eq!(l.pale, vec!["input", "pilot"]);
+        s.set_time(20.5);
         let l = s.lamps(Some(-80.0), false);
         assert_eq!((l.input, l.pilot), ("ok", "ok"));
         assert_eq!(l.pale, vec!["input", "pilot"]);
