@@ -69,6 +69,17 @@ fn nearest_point(m: &Modulation, z: Complex64) -> Complex64 {
 
 /// Python NOISE_SMOOTH_CARRIERS, NOISE_FLOOR, SNR_BIAS_DB.
 const NOISE_SMOOTH_CARRIERS: usize = 8;
+
+/// Short holes (DESIGN E31): a symbol whose FFT window has a 5 ms stretch below
+/// HOLE_LOW x the block's median level (a 20 ms dropout inside a 100 ms symbol) or above
+/// HOLE_HIGH x (a click). Its pilots keep ~0.8 of their level, above the 0.4 dropout
+/// test, but they are smeared (the hole spreads every carrier over its neighbours): in
+/// the estimates they made the whole block's channel wrong (air-256qam: EVM 28 -> 18 dB
+/// on all symbols). Such a symbol is kept out of the estimates; its soft bits stay,
+/// weighted by its own pilots' scatter around the channel of the others.
+const HOLE_WINDOW: usize = 240;
+const HOLE_LOW: f64 = 0.35;
+const HOLE_HIGH: f64 = 4.0;
 const NOISE_FLOOR: f64 = 0.1;
 
 fn snr_bias_db(profile: &str) -> f64 {
@@ -294,7 +305,24 @@ impl OfdmModem {
             .collect();
         let med_level = median(&level).max(1e-12);
         let rel_level: Vec<f64> = level.iter().map(|l| l / med_level).collect();
-        let good: Vec<bool> = rel_level.iter().map(|&r| r > 0.4).collect();
+        let mut good: Vec<bool> = rel_level.iter().map(|&r| r > 0.4).collect();
+        // Short holes and clicks (HOLE_*): out of the estimates, but not erased (hole).
+        let rms: Vec<Vec<f64>> = (0..n_sym).map(|s| {
+            let o = s * sym + p.cp - b;
+            seg[o..o + n].chunks(HOLE_WINDOW)
+                .map(|c| (c.iter().map(|v| v * v).sum::<f64>() / c.len() as f64).sqrt()).collect()
+        }).collect();
+        let all: Vec<f64> = rms.iter().flatten().cloned().collect();
+        let m = median(&all).max(1e-12);
+        let mut hole = vec![false; n_sym];
+        for s in 0..n_sym {
+            let lo = rms[s].iter().cloned().fold(f64::INFINITY, f64::min);
+            let hi = rms[s].iter().cloned().fold(0.0, f64::max);
+            if good[s] && (lo < HOLE_LOW * m || hi > HOLE_HIGH * m) {
+                hole[s] = true;
+                good[s] = false;
+            }
+        }
         let any_good = good.iter().any(|&g| g);
 
         // 1) Timing: phase slope between neighbouring pilots exactly ps carriers apart.
@@ -405,6 +433,12 @@ impl OfdmModem {
             snr_db = Some(10.0 * median(&ratio).max(1e-30).log10() - snr_bias_db(p.name));
         }
         let r_sym: Vec<f64> = (0..n_sym).map(|s| {
+            if hole[s] {
+                // its pilots (not in the estimates) against the channel of the others
+                let js: Vec<usize> = (0..nc).filter(|&j| is_pilot(s, j) && looks[j] > 0.0).collect();
+                return js.iter().map(|&j| (aligned[s * nc + j] - h[s * nc + j]).norm_sqr()).sum::<f64>()
+                    / (js.len() as f64).max(1.0);
+            }
             let ws: f64 = (0..nc).map(|j| w[s * nc + j]).sum();
             (0..nc).map(|j| resid[s * nc + j]).sum::<f64>() / ws.max(1e-12)
         }).collect();
@@ -442,7 +476,7 @@ impl OfdmModem {
         for (i, wv) in weights.iter_mut().enumerate() {
             *wv *= scale;
             let s = pos_sym[i];
-            *wv *= good[s] as u8 as f64;
+            *wv *= (good[s] || hole[s]) as u8 as f64;
             *wv /= sym_noise[s].max(1.0);
         }
         if let Some(c) = capture {
@@ -619,6 +653,47 @@ mod tests {
             let r = m.demodulate_block(&x, 1000, data.len(), 0.0, None, None).unwrap();
             assert_eq!(r.data, data, "{name}");
             assert!(r.snr_db.unwrap() > 12.0, "{name}: snr {:?}", r.snr_db); // PAPR clipping noise
+        }
+    }
+
+    /// A 20 ms hole in one symbol of an air-256qam block (30 dB SNR) leaves the other
+    /// symbols' bit errors as they are without it (HOLE_*: before, 6 % -> 8.5 % on all).
+    #[test]
+    fn a_short_hole_spares_the_other_symbols() {
+        let m = OfdmModem::by_name("air-256qam").unwrap();
+        let per = m.row_bits[0];                                // bits per symbol (uniform)
+        let n_sym = 10;
+        let n_bytes = n_sym * per / 8;
+        let mut rng: u64 = 99;
+        let mut next = move || { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; rng };
+        let data: Vec<u8> = (0..n_bytes).map(|_| next() as u8).collect();
+        let sig = m.modulate_block(&data);
+        let p_sig = sig.iter().map(|v| v * v).sum::<f64>() / sig.len() as f64;
+        let std = (p_sig / 1e3 * 8.0).sqrt();                  // 30 dB in 3 kHz
+        let lead = 4000;
+        let noise: Vec<f64> = (0..sig.len() + 2 * lead).map(|_| {
+            let a = (next() >> 11) as f64 / (1u64 << 53) as f64;
+            let b = (next() >> 11) as f64 / (1u64 << 53) as f64;
+            std * (-2.0 * a.max(1e-300).ln()).sqrt() * (2.0 * std::f64::consts::PI * b).cos()
+        }).collect();
+        let sym = m.profile.symbol();
+        let bits = |d: &[u8]| -> Vec<u8> { d.iter().flat_map(|b| (0..8).rev().map(move |i| (b >> i) & 1)).collect() };
+        let sent = bits(&data);
+        let ber = |hole: bool| -> Vec<f64> {
+            let mut x = vec![0.0; lead];
+            x.extend_from_slice(&sig);
+            x.extend(vec![0.0; lead]);
+            if hole {
+                let a = lead + 5 * sym + m.profile.cp + m.profile.fft_size / 2 - 480;
+                x[a..a + 960].iter_mut().for_each(|v| *v = 0.0);
+            }
+            x.iter_mut().zip(&noise).for_each(|(v, n)| *v += n);
+            let got = bits(&m.demodulate_block(&x, lead, n_bytes, 0.0, None, None).unwrap().data);
+            (0..n_sym).map(|s| (s * per..(s + 1) * per).filter(|&i| got[i] != sent[i]).count() as f64 / per as f64).collect()
+        };
+        let (clean, holed) = (ber(false), ber(true));
+        for s in (0..n_sym).filter(|&s| s != 5) {
+            assert!(holed[s] < clean[s] + 0.01, "symbol {s}: {:.3} with the hole, {:.3} without", holed[s], clean[s]);
         }
     }
 }

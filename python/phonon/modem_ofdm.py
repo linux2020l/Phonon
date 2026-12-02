@@ -287,6 +287,10 @@ NOISE_SMOOTH_CARRIERS = 8
 # own pilot scatter (relative to the median symbol, never above 1). Receiver only.
 # E19 (DESIGN): "noise" won (air dropouts, HF fading; live recordings unchanged).
 DROPOUT_WEIGHTING = "noise"
+# Short holes (DESIGN E31): 5 ms windows; below / above these x the block's median level
+HOLE_WINDOW = 240
+HOLE_LOW = 0.35
+HOLE_HIGH = 4.0
 # DemodResult.snr_db: the pilots' estimate reads high by this much per profile (each pilot
 # is averaged into the channel estimate it is compared with; AWGN, 2026-11-27).
 SNR_BIAS_DB = {"narrow": 1.0, "ultra": 1.0, "room": 1.6, "air": 2.1}
@@ -681,6 +685,19 @@ class OfdmModem(Modem):
         level = np.sqrt(np.mean(np.abs(hp) ** 2, axis=1))
         rel_level = level / max(np.median(level), 1e-12)
         good = rel_level > 0.4
+        # Short holes and clicks (DESIGN E31, HOLE_*): a 5 ms stretch of the symbol's FFT
+        # window far below (a 20 ms dropout) or above (a click) the block's median level.
+        # Its pilots keep ~0.8 of their level (above the 0.4 test) but are smeared over
+        # their neighbours: in the estimates they spoilt the whole block's channel. Such a
+        # symbol is kept out of the estimates; its soft bits stay, weighted by its own
+        # pilots' scatter around the channel of the others.
+        rms = [[np.sqrt(np.mean(seg[o + a : o + min(a + HOLE_WINDOW, p.fft_size)] ** 2))
+                for a in range(0, p.fft_size, HOLE_WINDOW)]
+               for o in np.arange(n_sym) * p.symbol + p.cp - b]
+        m = max(np.median(np.concatenate([np.asarray(r) for r in rms])), 1e-12)
+        hole = np.array([bool(good[s]) and (min(rms[s]) < HOLE_LOW * m or max(rms[s]) > HOLE_HIGH * m)
+                         for s in range(n_sym)], bool)
+        good = good & ~hole
 
         # 1) Timing: phase slope between neighbouring pilots (ps carriers apart).
         #    The clock drift makes the timing a straight line in time. Its rate
@@ -787,6 +804,9 @@ class OfdmModem(Modem):
             # half inside a dropout keeps 0.5-0.7 of its pilot level, above the 0.4
             # test, but its FFT window is half empty: its pilots scatter widely.
             r = (np.abs(aligned - h) ** 2 * w).sum(axis=1) / np.maximum(w.sum(axis=1), 1e-12)
+            for s in np.flatnonzero(hole):                         # its pilots vs the others' channel
+                js = mask[s] & (looks > 0)
+                r[s] = (np.abs(aligned[s, js] - h[s, js]) ** 2).sum() / max(js.sum(), 1)
             sym_noise = r / max(np.median(r[good]) if good.any() else np.median(r), 1e-30)
         h = h * np.exp(1j * cpe)[:, None] * np.conj(derot * spin)  # put phases back
 
@@ -796,7 +816,7 @@ class OfdmModem(Modem):
         weights = self._llr_weight(z, hd, pilot_noise, data_pos)
         if DROPOUT_WEIGHTING != "off":
             sym = np.nonzero(data_pos)[0]                          # symbol of each data point
-            weights = weights * good[sym]
+            weights = weights * (good | hole)[sym]
             if DROPOUT_WEIGHTING == "scale":                       # partly hit symbols: less trust
                 weights = weights * np.minimum(rel_level, 1.0)[sym] ** 2
             if sym_noise is not None:                              # "noise": 1 / that symbol's noise
