@@ -38,15 +38,18 @@ actual object AudioDevices {
     actual fun outputs() = list(AudioManager.GET_DEVICES_OUTPUTS)
     actual fun inputs() = list(AudioManager.GET_DEVICES_INPUTS)
 
-    /** UNPROCESSED is what the hardware tests used (no noise suppression, no automatic gain):
-     *  not every phone offers it. Some (Samsung) do not report it although recording with it
-     *  works: then it is still offered, after voice recognition. */
+    /** UNPROCESSED is what the hardware tests used (no noise suppression, no automatic gain)
+     *  and it is the default (the first entry) on EVERY phone. Some (Samsung S23+) do not
+     *  report it although recording with it works; voice recognition was the default there
+     *  until 2026-12-02, and its processing cost dense QAM (4096QAM failed at the same SNR
+     *  that passes with UNPROCESSED) and the ultra band (above the speech band). A phone
+     *  without it records as DEFAULT instead: then voice recognition is the one to try. */
     actual fun sources(): List<Pair<Int, String>> {
         val unprocessed = am.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true"
         return buildList {
-            if (unprocessed) add(MediaRecorder.AudioSource.UNPROCESSED to "unprocessed (best)")
+            add(MediaRecorder.AudioSource.UNPROCESSED to
+                if (unprocessed) "unprocessed (best)" else "unprocessed (best; not reported by this phone)")
             add(MediaRecorder.AudioSource.VOICE_RECOGNITION to "voice recognition")
-            if (!unprocessed) add(MediaRecorder.AudioSource.UNPROCESSED to "unprocessed (not reported by this phone)")
             add(MediaRecorder.AudioSource.MIC to "microphone (with processing)")
         }
     }
