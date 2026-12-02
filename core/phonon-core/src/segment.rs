@@ -59,6 +59,7 @@ impl RxModem {
     /// result has an empty channel (Python: channel None).
     pub fn demodulate(&self, samples: &[f64], start: i64, n_bytes: usize, df: f64, ratio: Option<f64>,
                       prior: Option<&(Vec<Complex64>, Vec<f64>)>) -> Result<DemodResult, ()> {
+        let _p = crate::profile::span(crate::profile::Stage::Demod);
         if start < 0 {
             return Err(());
         }
@@ -312,6 +313,7 @@ impl SegmentDecoder {
     #[allow(clippy::type_complexity)]
     fn search_clock(&self, samples: &[f64], n_now: usize)
                     -> Option<(f64, DemodResult, Vec<(Option<Vec<u8>>, i64)>)> {
+        let _p = crate::profile::span(crate::profile::Stage::ClockSearch);
         let mut cands: Vec<(f64, f64, DemodResult)> = Vec::new();
         for ppm in clock_search_ppm() {
             let ratio = 1.0 / (1.0 + ppm * 1e-6);
@@ -451,6 +453,7 @@ impl Rescue {
 fn retry(audio: &[f64], offset: i64, done: &mut [DoneBlock], which: &[usize],
          tries: &[Option<&(Vec<Complex64>, Vec<f64>)>], df: f64, modem: &RxModem, p: &BlockParams,
          image_id: u16, first_block: i64, rescue: &mut Rescue, clock_guess: Option<f64>) {
+    let _p = crate::profile::span(crate::profile::Stage::Retry);
     for &i in which {
         let x = &mut done[i];
         if x.oks.iter().all(|&o| o) {
@@ -494,6 +497,7 @@ pub fn second_pass(samples: &[f64], done: &mut [DoneBlock], first_block: i64, df
 pub fn second_pass_compute(samples: &[f64], done: &mut [DoneBlock], first_block: i64, df: f64, modem: &RxModem,
                            p: &BlockParams, image_id: u16, clock_guess: Option<f64>,
                            block_samples: usize) -> Rescue {
+    let _p = crate::profile::span(crate::profile::Stage::SecondPass);
     let mut rescue = Rescue::default();
     let all_ok = |x: &DoneBlock| x.oks.iter().all(|&o| o);
     let mut failed: Vec<usize> = (0..done.len()).filter(|&i| !all_ok(&done[i])).collect();

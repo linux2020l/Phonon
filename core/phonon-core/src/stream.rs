@@ -343,7 +343,9 @@ impl BandReceiver {
     }
 
     fn feed(&mut self, x: &[f64], sh: &mut Shared, results: &mut Vec<Done>) {
+        let p = crate::profile::span(crate::profile::Stage::Front);
         let y = self.front.process(x);
+        drop(p);
         self.buf.data.extend_from_slice(&y);
         self.process(sh, results);
         self.trim_live();
@@ -645,6 +647,7 @@ impl BandReceiver {
     /// A neural picture's decoder runs on its own thread: false until it is done, or with
     /// `wait` it is waited for.
     fn receive_analog(&mut self, sh: &mut Shared, results: &mut Vec<Done>, wait: bool) -> bool {
+        let _p = crate::profile::span(crate::profile::Stage::Analog);
         let base = self.buf.base;
         let a = self.analog.as_mut().unwrap();
         let local = Sync { start: a.s.start - base, ..a.s.clone() };
@@ -1071,6 +1074,7 @@ impl BandReceiver {
             let (ultra, listening, image_id) = (self.ultra, sh.listening, job.sess.image_id);
             let cancel = job.cancel.clone();
             let run = std::thread::Builder::new().name("phonon-post".into()).spawn(move || {
+                let _p = crate::profile::span(crate::profile::Stage::Post);
                 crate::cancel::install(cancel);
                 let audio = if ultra { crate::ultra::to_baseband(&raw) } else { crate::doppler::dewarp(&raw, AIR_PILOT_HZ) };
                 let st = Rc::new(RefCell::new(state));
@@ -1276,6 +1280,7 @@ impl StreamReceiver {
             {
                 let mut sh = Shared { memory: &mem, events: &mut self.events, listening: self.listening,
                                       store: &mut self.store, journal: j, wait: self.wait, block };
+                let _p = crate::profile::span(if b.ultra { crate::profile::Stage::FeedUltra } else { crate::profile::Stage::FeedAudible });
                 b.feed(x, &mut sh, &mut self.results);
             }
             j.push((self.store.end(), b.buf.end()));

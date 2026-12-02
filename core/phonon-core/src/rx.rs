@@ -262,6 +262,7 @@ impl RxState {
     /// usable (no packet, another picture, an object above the K limit).
     pub fn add_codeword(&mut self, message: Option<&[u8]>, n_fixed: i64, p: &BlockParams,
                         image_id: u16, block: i64) -> bool {
+        let _p = crate::profile::span(crate::profile::Stage::Fountain);
         let Some(pkt) = message.and_then(packet::parse_packet) else { return false };
         if pkt.image_id != image_id || packet::n_source(pkt.obj_len as usize, p.packet_size()) > MAX_K {
             return false;

@@ -270,10 +270,19 @@ impl Code {
 }
 
 impl Code {
+    /// decode, counted by the profiler (B0) when it is on.
+    fn decode_counted(&self, llr: &[f64]) -> (Option<Vec<u8>>, u32) {
+        let t = crate::profile::codeword_start();
+        let r = self.decode(llr);
+        crate::profile::codeword_end(t, r.0.is_some(), r.1);
+        r
+    }
+
     /// Decode many codewords (`llr` = n x N values, codeword after codeword) on up to
     /// `threads` threads (0 = as many as the CPU has). The codewords are independent, so
     /// the results equal decoding them one by one, in the same order.
     pub fn decode_many(&self, llr: &[f64], threads: usize) -> Vec<(Option<Vec<u8>>, u32)> {
+        let _p = crate::profile::span(crate::profile::Stage::Ldpc);
         assert_eq!(llr.len() % N, 0, "llr length is not a multiple of {N}");
         let n = llr.len() / N;
         let threads = if threads == 0 {
@@ -283,7 +292,7 @@ impl Code {
         }
         .min(n.max(1));
         if threads <= 1 {
-            return llr.chunks(N).map(|cw| self.decode(cw)).collect();
+            return llr.chunks(N).map(|cw| self.decode_counted(cw)).collect();
         }
         // Split the codewords into `threads` runs; thread::scope lets the threads borrow
         // `llr` and `self` and guarantees they have finished when the scope ends.
@@ -291,7 +300,7 @@ impl Code {
         std::thread::scope(|s| {
             let handles: Vec<_> = llr
                 .chunks(per * N)
-                .map(|part| s.spawn(move || part.chunks(N).map(|cw| self.decode(cw)).collect::<Vec<_>>()))
+                .map(|part| s.spawn(move || part.chunks(N).map(|cw| self.decode_counted(cw)).collect::<Vec<_>>()))
                 .collect();
             handles.into_iter().flat_map(|h| h.join().expect("LDPC thread panicked")).collect()
         })

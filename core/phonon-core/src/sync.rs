@@ -438,6 +438,7 @@ fn refine(planner: &mut FftPlanner<f64>, samples: &[f64], t0: f64, df0: f64) -> 
 
 /// Every preamble in a recording (one per segment), in time order.
 pub fn find_all_preambles(samples: &[f64], threshold: f64) -> Vec<SyncResult> {
+    let _p = crate::profile::span(crate::profile::Stage::Search);
     let Some((score, dfs, hop)) = coarse_scores(samples) else { return vec![] };
     let min_dist = (preamble_seconds() * FS / hop as f64) as usize;
     let mut planner = FftPlanner::new();

@@ -140,6 +140,7 @@ pub fn newer_version(h: Option<&Header>, newer: &[Newer]) -> Option<String> {
 
 /// pipeline._read_header: (header or None, timing offset) after preamble `s`.
 pub fn read_header(samples: &[f64], s: &Sync, ultra: bool, newer: &mut Vec<Newer>) -> (Option<Header>, f64) {
+    let _p = crate::profile::span(crate::profile::Stage::Header);
     let at = s.start + round_i(sync::preamble_seconds() * SR) + (GAP_S * SR) as i64;
     let mut kinds = match s.fast_header {
         Some(true) => vec![Kind::Fast, Kind::Air, Kind::Robust],

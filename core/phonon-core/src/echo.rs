@@ -206,6 +206,7 @@ pub fn impulse_response(x_hat: &[f64], y: &[f64], band_hz: (f64, f64), notch_hz:
 /// the same blocks for the fit and the subtraction, as the second pass calls it).
 pub fn cancel(samples: &[f64], blocks: &[EchoBlock], modem: &OfdmModem, block_samples: usize,
               df: f64) -> Option<(i64, Vec<f64>)> {
+    let _p = crate::profile::span(crate::profile::Stage::Echo);
     if blocks.is_empty() {
         return None;
     }

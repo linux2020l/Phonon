@@ -531,7 +531,9 @@ fn sim_cases(seconds: f64, seeds: u64, modems: &[&str]) -> Vec<Case> {
 
 /// Run n jobs on all cores; print each, write the JSON.
 fn run_cases(out: &str, n: usize, job: impl Fn(usize) -> (String, Value) + Sync) {
-    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(n.max(1));
+    // PHONON_JOBS=N: N recordings at a time (1 for clean stage times with PHONON_PROFILE)
+    let threads = std::env::var("PHONON_JOBS").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&j| j > 0)
+        .unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4)).min(n.max(1));
     println!("{n} jobs on {threads} threads");
     let next = AtomicUsize::new(0);
     let results: Mutex<BTreeMap<String, Value>> = Mutex::new(BTreeMap::new());
@@ -567,6 +569,9 @@ fn write_results(out: &str, all: BTreeMap<String, Value>, t0: Instant) {
     println!("{n_ok}/{n} transmissions complete{}; {audio:.0} s of audio, receiver {dec:.0} s ({:.3} s per s); {:.0} s",
              if bad > 0 { format!(", {bad} COMPLETE WITH WRONG BYTES") } else { String::new() },
              dec / audio.max(1e-9), t0.elapsed().as_secs_f64());
+    if phonon_core::profile::on() {
+        print_profile(audio, dec);
+    }
     // the post-processing (5.3b): what it cost in all and the longest single window
     let posts: Vec<&Value> = all.values().filter_map(|v| v["done"].as_array()).flatten()
         .filter_map(|d| d.get("post")).collect();
@@ -674,5 +679,27 @@ fn main() {
             sim(&args[1], seconds, seeds, &only, grid)
         }
         _ => eprintln!("usage: stream_regress run OUT.json [GLOB ...] | sim OUT.json [SECONDS] [SEEDS] [--only CASE]... [--grid CxR] | compare A.json B.json"),
+    }
+}
+
+/// PHONON_PROFILE=1 (stability plan B0): where the receiver's time went, summed over every
+/// recording and thread. "per audio s" = seconds of work per second of audio; "share" =
+/// of the receiver's own time (decode_s: the feeds and flushes, the waits for threads
+/// included). Containers include the leaves called inside them.
+fn print_profile(audio: f64, dec: f64) {
+    let r = phonon_core::profile::report();
+    println!("\nPROFILE ({audio:.0} s of audio, receiver {dec:.1} s; times summed over threads)");
+    println!("  {:<40} {:>10} {:>10} {:>12} {:>8}", "stage", "seconds", "calls", "per audio s", "share");
+    for (i, (name, secs, calls)) in r.stages.iter().enumerate() {
+        if i == phonon_core::profile::CONTAINERS {
+            println!("  -- leaves (inside the above) --");
+        }
+        println!("  {:<40} {:>10.2} {:>10} {:>12.5} {:>7.1}%", name, secs, calls, secs / audio.max(1e-9),
+                 100.0 * secs / dec.max(1e-9));
+    }
+    for (k, label) in ["decoded", "failed"].iter().enumerate() {
+        let (n, it, secs) = r.codewords[k];
+        println!("  LDPC codewords {label:<8} {n:>9}, mean {:.1} iterations, {:.1} us each, {secs:.2} s in all",
+                 it as f64 / (n.max(1)) as f64, 1e6 * secs / (n.max(1)) as f64);
     }
 }
