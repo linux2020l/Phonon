@@ -146,7 +146,8 @@ struct SealKey {
 }
 
 /// What a signal is made from, copied out of Tx (cheap: the coded content, not the audio)
-/// so that making it (every packet coded: seconds for a big picture) runs without the lock.
+/// so that making it runs without the lock (the plan is quick since E2a, but the FM
+/// compensation pass of a long signal still takes seconds).
 struct Snapshot {
     layout: Layout,
     objects: Vec<Vec<u8>>,
@@ -197,7 +198,7 @@ impl Snapshot {
         ic::tx_stream::TxStream::new(&refs, &self.layout, self.codec, p, round, MORE_FRACTION).map_err(|e| e.to_string())
     }
 
-    /// A reader of the signal (call it WITHOUT the lock: a digital one codes every packet).
+    /// A reader of the signal (call it WITHOUT the lock: see Snapshot).
     fn open(self, speaker: &str, level: f64, more: bool) -> Result<(Reader, usize), String> {
         let (source, total) = if self.params.is_none() && !self.analog_signal.is_empty() && !more {
             let n = self.analog_signal.len();

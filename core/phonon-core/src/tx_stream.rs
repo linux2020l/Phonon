@@ -2,10 +2,13 @@
 //! built while they play, so a long transmission (a big picture on a slow modem: hours of
 //! audio, gigabytes as one array) needs only a few seconds of audio in memory.
 //!
-//! The plan (packets, codewords, the timeline) is made up front: it is small (the coded
-//! bytes). The audio is made piece by piece: lead-in, then per segment its preamble +
-//! header and its blocks, the postamble, the tail. The steps that span the whole signal
-//! are done in a streaming way with the same arithmetic:
+//! The plan (which packet goes in which block, the timeline) is made up front: it needs
+//! no coding, so Send waits only for it (stability plan E2a; it used to code every packet
+//! first: 1.6 s for 8 MB on a PC, and again on every Send). A block is coded (fountain
+//! symbol, packet, FEC, interleaving) when the signal reaches it. The audio is made piece
+//! by piece: lead-in, then per segment its preamble + header and its blocks (OFDM one
+//! block at a time, FSK a segment at a time), the postamble, the tail. The steps that span
+//! the whole signal are done in a streaming way with the same arithmetic:
 //!   FM pre-emphasis compensation: the first-order filter carries its state; its peak
 //!     rescaling needs the whole signal's peaks before and after the filter: a first
 //!     pass computes them without keeping the audio (twice the work, no memory);
@@ -36,11 +39,20 @@ enum Piece {
     Blocks { part: usize, first: usize, n: usize },
 }
 
+/// One part of the transmission: its modem, samples per block (OFDM), and plan.
+struct Part {
+    modem: RxModem,
+    block_samples: usize,
+    plan: tx::PartPlan,
+}
+
 /// The signal of one transmission, read in pieces with [`TxStream::read`].
 pub struct TxStream {
     pieces: Vec<Piece>,
-    blocks: Vec<(RxModem, usize, Vec<Vec<u8>>)>, // per part: modem, block samples, blocks
-    lengths: Vec<usize>,                          // samples of each piece
+    parts: Vec<Part>,
+    codec: u8,
+    image_id: u16,
+    lengths: Vec<usize>, // samples of each piece
     total: usize,
     timeline: Vec<BlockOnAir>,
     fm_scale: Option<f64>, // Some: FM compensation on, with this peak rescaling
@@ -48,6 +60,7 @@ pub struct TxStream {
     pilot_hz: Option<f64>,
     // reading state
     next_piece: usize,
+    next_unit: usize, // within a Blocks piece of an OFDM modem: the next block
     stage: VecDeque<f64>, // after FM, before the ultra filter / pilot: samples [stage_base ..)
     stage_base: usize,
     produced: usize, // output samples handed out so far
@@ -74,15 +87,15 @@ impl TxStream {
         }
         let part_list = if more == 0 { tx::parts(objects, l, p) } else { tx::more_part(objects, l, p, more, more_fraction)? };
         let seq = tx::send_order(l);
-        let mut built = Vec::new();
+        let mut plans = Vec::new();
         for part in &part_list {
             let rank: Vec<usize> = part.objs.iter().map(|o| seq.iter().position(|s| s == o).unwrap_or(0)).collect();
-            built.push(tx::part_blocks(objects, part, codec, image_id, &rank)?);
+            plans.push(tx::PartPlan::new(objects, part, &rank)?);
         }
-        let total_blocks: usize = built.iter().map(|b| b.0.len()).sum();
+        let total_blocks: usize = plans.iter().map(|b| b.n_blocks()).sum();
         let mut s = TxStream {
-            pieces: Vec::new(), blocks: Vec::new(), lengths: Vec::new(), total: 0, timeline: Vec::new(),
-            fm_scale: None, ultra, pilot_hz: None, next_piece: 0, stage: VecDeque::new(), stage_base: 0,
+            pieces: Vec::new(), parts: Vec::new(), codec, image_id, lengths: Vec::new(), total: 0, timeline: Vec::new(),
+            fm_scale: None, ultra, pilot_hz: None, next_piece: 0, next_unit: 0, stage: VecDeque::new(), stage_base: 0,
             produced: 0, fm_state: (0.0, 0.0),
         };
         // sync lengths per kind (preamble + gaps + header; the header's length is fixed per kind)
@@ -90,15 +103,15 @@ impl TxStream {
         let mut at: usize = pieces.iter().map(|q| s.piece_len_simple(q, gap)).sum();
         let (mut segment, mut block_index) = (0usize, 0usize);
         let mut last_h: Option<Header> = None;
-        for (pi, (part, (blocks, order))) in part_list.iter().zip(built).enumerate() {
-            let pp = &part.params;
+        for (pi, plan) in plans.into_iter().enumerate() {
+            let pp = &plan.params;
             let m = pp.modem_obj();
-            let d = pp.depth;
             let per_seg = pp.blocks_per_segment();
             let bs = pp.block_samples();
+            let n_blocks = plan.n_blocks();
             let k_of = |o: usize| crate::packet::n_source(objects[o].len(), pp.packet_size());
-            for first in (0..blocks.len()).step_by(per_seg) {
-                let n = per_seg.min(blocks.len() - first);
+            for first in (0..n_blocks).step_by(per_seg) {
+                let n = per_seg.min(n_blocks - first);
                 let h = Header {
                     modem: pp.modem.clone(), fec: pp.fec.clone(), rs_parity: if pp.fec == "rs" { pp.rs_parity } else { 0 },
                     depth: pp.depth as u8, n_blocks: n as u8, first_block: (block_index + first) as u16,
@@ -109,7 +122,7 @@ impl TxStream {
                 at += sl;
                 for j in 0..n {
                     let b = first + j;
-                    let pk: Vec<(usize, usize)> = order[b * d..(b + 1) * d].to_vec();
+                    let pk = plan.packets(b);
                     let mut ks: Vec<(usize, usize)> = Vec::new();
                     for &(o, _) in &pk {
                         if !ks.iter().any(|x| x.0 == o) {
@@ -121,15 +134,15 @@ impl TxStream {
                 }
                 pieces.push(Piece::Sync(h.clone(), kind));
                 pieces.push(Piece::Blocks { part: pi, first, n });
-                at += blocks_len(&m, bs, &blocks[first..first + n]);
+                at += blocks_len(&m, pp, n);
                 last_h = Some(h);
                 segment += 1;
             }
-            block_index += blocks.len();
-            s.blocks.push((m, bs, blocks));
+            block_index += n_blocks;
+            s.parts.push(Part { modem: m, block_samples: bs, plan });
         }
         let lp = &part_list.last().unwrap().params;
-        let last_n = s.blocks.last().unwrap().2.len();
+        let last_n = s.parts.last().unwrap().plan.n_blocks();
         if let (Some(kind), Some(h)) = (lp.postamble_kind(last_n.div_ceil(lp.blocks_per_segment())), last_h) {
             pieces.push(Piece::Sync(Header { postamble: true, ..h }, kind));
         }
@@ -139,9 +152,9 @@ impl TxStream {
         for i in 0..s.pieces.len() {
             let len = match &s.pieces[i] {
                 Piece::Sync(h, k) => sync_piece_len(&mut sync_len, h, *k, gap)?,
-                Piece::Blocks { part, first, n } => {
-                    let (m, bs, b) = &s.blocks[*part];
-                    blocks_len(m, *bs, &b[*first..first + n])
+                Piece::Blocks { part, n, .. } => {
+                    let q = &s.parts[*part];
+                    blocks_len(&q.modem, &q.plan.params, *n)
                 }
                 q => s.piece_len_simple(q, gap),
             };
@@ -179,10 +192,26 @@ impl TxStream {
         self.produced
     }
 
-    /// The raw samples of piece i (before the whole-signal steps).
-    fn raw_piece(&self, i: usize) -> Result<Vec<f64>, TxError> {
+    /// The raw samples (before the whole-signal steps) of piece i from its unit j on: an
+    /// OFDM piece of blocks comes one block at a time (j = the block within the piece),
+    /// coded here; every other piece whole. true: the piece is done.
+    fn unit(&self, i: usize, j: usize) -> Result<(Vec<f64>, bool), TxError> {
         let gap = (GAP_S * SR) as usize;
-        Ok(match &self.pieces[i] {
+        if let Piece::Blocks { part, first, n } = &self.pieces[i] {
+            let q = &self.parts[*part];
+            return Ok(match &q.modem {
+                RxModem::Ofdm(o) => {
+                    let x = o.modulate_block(&q.plan.block(first + j, self.codec, self.image_id));
+                    debug_assert_eq!(x.len(), q.block_samples);
+                    (x, j + 1 == *n)
+                }
+                RxModem::Fsk(_) => {
+                    let blocks: Vec<Vec<u8>> = (*first..first + n).map(|b| q.plan.block(b, self.codec, self.image_id)).collect();
+                    (tx::modulate_blocks(&q.modem, &blocks), true)
+                }
+            });
+        }
+        Ok((match &self.pieces[i] {
             Piece::Zeros(n) => vec![0.0; *n],
             Piece::LeadIn(n) => tx::lead_in_tone(*n),
             Piece::Sync(h, kind) => {
@@ -192,11 +221,8 @@ impl TxStream {
                 v.extend(vec![0.0; gap]);
                 v
             }
-            Piece::Blocks { part, first, n } => {
-                let (m, _, b) = &self.blocks[*part];
-                tx::modulate_blocks(m, &b[*first..first + n])
-            }
-        })
+            Piece::Blocks { .. } => unreachable!("above"),
+        }, true))
     }
 
     /// The FM compensation's rescaling: peak before / peak after the filter, over the whole
@@ -205,8 +231,11 @@ impl TxStream {
         let (num, den) = tx::fm_compensation_filter();
         let (mut xp, mut yp) = (0.0, 0.0);
         let (mut before, mut after) = (0.0f64, 0.0f64);
-        for i in 0..self.pieces.len() {
-            for x in self.raw_piece(i)? {
+        let (mut i, mut j) = (0, 0);
+        while i < self.pieces.len() {
+            let (raw, done) = self.unit(i, j)?;
+            (i, j) = if done { (i + 1, 0) } else { (i, j + 1) };
+            for x in raw {
                 let y = (num[0] * x + num[1] * xp - den[1] * yp) / den[0];
                 xp = x;
                 yp = y;
@@ -222,8 +251,13 @@ impl TxStream {
         if self.next_piece >= self.pieces.len() {
             return Ok(false);
         }
-        let raw = self.raw_piece(self.next_piece)?;
-        self.next_piece += 1;
+        let (raw, done) = self.unit(self.next_piece, self.next_unit)?;
+        if done {
+            self.next_piece += 1;
+            self.next_unit = 0;
+        } else {
+            self.next_unit += 1;
+        }
         if let Some(scale) = self.fm_scale {
             let (num, den) = tx::fm_compensation_filter();
             let (mut xp, mut yp) = self.fm_state;
@@ -321,10 +355,11 @@ fn sync_piece_len(cache: &mut std::collections::HashMap<(bool, u8), usize>, h: &
     Ok(n)
 }
 
-fn blocks_len(m: &RxModem, bs: usize, blocks: &[Vec<u8>]) -> usize {
+/// Samples of n blocks (each block_bytes long: depth codewords), without coding them.
+fn blocks_len(m: &RxModem, p: &TxParams, n: usize) -> usize {
     match m {
-        RxModem::Ofdm(_) => blocks.len() * bs,
-        RxModem::Fsk(p) => blocks.iter().map(|b| b.len()).sum::<usize>() * 4 * p.samples_per_symbol(),
+        RxModem::Ofdm(_) => n * p.block_samples(),
+        RxModem::Fsk(f) => n * p.block_bytes() * 4 * f.samples_per_symbol(),
     }
 }
 

@@ -1,0 +1,126 @@
+//! The transmitter's checks for the stability plan E (transmitters):
+//!
+//!   cargo run --release -p phonon-core --example tx_check -- hash OUT.txt
+//!       one line per case (every digital modem x content x variant): the hash of the
+//!       samples' bits and of the timeline. Two runs, before and after a transmitter
+//!       change that must not change the audio, give the same file (`fc` / `diff`).
+//!   cargo run --release -p phonon-core --example tx_check -- bench
+//!       TxStream::new (the plan: what Send waits for) and reading the audio, timed
+//!       for big contents; heap per case with PHONON_HEAP=1 is not counted here.
+
+use std::time::Instant;
+
+use phonon_core::header::{self, Layout};
+use phonon_core::tx::{self, TxParams};
+use phonon_core::tx_stream::TxStream;
+
+/// FNV-1a over 64-bit words.
+fn fnv(h: &mut u64, word: u64) {
+    for b in word.to_le_bytes() {
+        *h ^= b as u64;
+        *h = h.wrapping_mul(0x0000_0100_0000_01B3);
+    }
+}
+
+fn obj(n: usize, s: usize) -> Vec<u8> {
+    // noise-like bytes (a pattern would make every codeword alike)
+    let mut x = 0x2545_F491u32 ^ (s as u32).wrapping_mul(0x9E37_79B9);
+    (0..n).map(|_| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; x as u8 }).collect()
+}
+
+fn hash(out: &str) {
+    let contents: Vec<(&str, Vec<Vec<u8>>, Layout)> = vec![
+        ("raw", vec![obj(3000, 0)], Layout { mode: 0, width: 0, height: 0, cols: 1, rows: 1 }),
+        ("file", vec![obj(5000, 1), obj(5000, 2), obj(1200, 3)], Layout { mode: 3, width: 3, height: 0, cols: 1, rows: 1 }),
+        ("hybrid", vec![obj(700, 4), obj(4000, 5), obj(3900, 6), obj(4100, 7), obj(3800, 8)],
+         Layout { mode: 2, width: 640, height: 480, cols: 2, rows: 2 }),
+        ("tiles", vec![obj(2500, 9), obj(2600, 10), obj(2400, 11), obj(2700, 12)],
+         Layout { mode: 1, width: 640, height: 480, cols: 2, rows: 2 }),
+    ];
+    let mut modems: Vec<String> = header::MODEM_IDS.iter().flatten()
+        .filter(|m| !phonon_core::analog::is_analog(m) && !phonon_core::jscc::is_neural(m)).map(|m| m.to_string()).collect();
+    modems.push("narrow-qpsk@1000-2000".into());
+    let mut lines = Vec::new();
+    for modem in &modems {
+        let ultra = modem.starts_with("ultra-");
+        for (what, objs, l) in &contents {
+            let refs: Vec<&[u8]> = objs.iter().map(|o| o.as_slice()).collect();
+            // (more round, lead-in s, FM compensation, fec)
+            let mut variants = vec![(0usize, 0.0, false, None), (1, 0.0, false, None)];
+            if !ultra {
+                variants.push((0, 1.5, true, None));
+            }
+            if *what == "raw" {
+                variants.push((0, 0.0, false, Some("rs")));
+            }
+            for (more, lead, fm, fec) in variants {
+                let mut p = TxParams::new(modem, fec, 32, None, None).unwrap();
+                p.lead_in_s = lead;
+                p.fm_emphasis_comp = fm;
+                let s = TxStream::new(&refs, l, 2, &p, more, tx::MORE_FRACTION).unwrap();
+                let (sig, timeline) = s.collect().unwrap();
+                let (mut hs, mut ht) = (0xCBF2_9CE4_8422_2325u64, 0xCBF2_9CE4_8422_2325u64);
+                sig.iter().for_each(|x| fnv(&mut hs, x.to_bits()));
+                for b in &timeline {
+                    for v in [b.start, b.end, b.block, b.segment] {
+                        fnv(&mut ht, v as u64);
+                    }
+                    b.packets.iter().chain(&b.n_source).for_each(|&(o, e)| { fnv(&mut ht, o as u64); fnv(&mut ht, e as u64) });
+                }
+                let line = format!("{modem:22} {what:6} more {more} lead {lead} fm {fm:5} fec {:4} samples {:9} signal {hs:016x} timeline {ht:016x}",
+                                   fec.unwrap_or("auto"), sig.len());
+                println!("{line}");
+                lines.push(line);
+            }
+        }
+    }
+    std::fs::write(out, lines.join("\n") + "\n").unwrap();
+    eprintln!("{} cases -> {out}", lines.len());
+}
+
+fn bench() {
+    // (modem, content bytes, FM compensation, seconds of audio to read)
+    let cases = [("air-16qam", 8_000_000usize, false, 120.0), ("air-4096qam", 8_000_000, false, 120.0),
+                 ("narrow-bpsk", 1_000_000, false, 120.0), ("narrow-bpsk", 1_000_000, true, 120.0),
+                 ("ultra-qpsk", 1_000_000, false, 60.0), ("fsk4", 100_000, false, 120.0)];
+    for (modem, size, fm, read_s) in cases {
+        let p0 = TxParams::new(modem, None, 32, None, None).unwrap();
+        // a file of `size` bytes, cut as filedata cuts it (255 objects at most)
+        let per = phonon_core::filedata::MAX_OBJECT_SYMBOLS * p0.symbol_size();
+        let n = size.div_ceil(per);
+        let objs: Vec<Vec<u8>> = (0..n).map(|i| obj(size.div_ceil(n).min(size - i * size.div_ceil(n)), i)).collect();
+        let refs: Vec<&[u8]> = objs.iter().map(|o| o.as_slice()).collect();
+        let l = Layout { mode: 3, width: n as u16, height: 0, cols: 1, rows: 1 };
+        let mut p = p0.clone();
+        p.fm_emphasis_comp = fm;
+        let t = Instant::now();
+        let mut s = TxStream::new(&refs, &l, 2, &p, 0, tx::MORE_FRACTION).unwrap();
+        let new_s = t.elapsed().as_secs_f64();
+        let total = s.total_samples() as f64 / 48000.0;
+        let want = ((read_s * 48000.0) as usize).min(s.total_samples());
+        let t = Instant::now();
+        let mut got = 0;
+        let mut longest = 0.0f64;
+        while got < want {
+            let t1 = Instant::now();
+            let c = s.read(4800).unwrap();          // 100 ms pieces, as a player asks
+            longest = longest.max(t1.elapsed().as_secs_f64());
+            if c.is_empty() {
+                break;
+            }
+            got += c.len();
+        }
+        let read = t.elapsed().as_secs_f64();
+        println!("{modem:12} {:>6} kB fm {fm:5}: airtime {:7.1} min, new {new_s:6.3} s, read {:5.0}x real time ({:.1} s of audio), longest 100 ms read {:.1} ms",
+                 size / 1000, total / 60.0, got as f64 / 48000.0 / read, got as f64 / 48000.0, longest * 1000.0);
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(|s| s.as_str()) {
+        Some("hash") if args.len() == 2 => hash(&args[1]),
+        Some("bench") => bench(),
+        _ => eprintln!("usage: tx_check hash OUT.txt | bench"),
+    }
+}

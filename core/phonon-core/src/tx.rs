@@ -424,25 +424,49 @@ pub(crate) fn fm_compensation_filter() -> ([f64; 2], [f64; 2]) {
 }
 
 
-/// The blocks of one part (pipeline._build_part_blocks), object numbers global.
-pub(crate) fn part_blocks(objects: &[&[u8]], part: &TxPart, codec: u8, image_id: u16, rank: &[usize])
-               -> Result<(Vec<Vec<u8>>, Vec<(usize, usize)>), TxError> {
-    let p = &part.params;
-    let sizes: Vec<usize> = part.objs.iter().map(|&o| objects[o].len()).collect();
-    let order = schedule(&sizes, &part.repairs, p, part.first_esi.as_deref(), part.n_packets.as_deref(), Some(rank))?;
-    let sources: Vec<Vec<Vec<u8>>> = part.objs.iter().map(|&o| fountain::split_source(objects[o], p.symbol_size())).collect();
-    let codewords: Vec<Vec<u8>> = order.iter().map(|&(i, esi)| {
-        let o = part.objs[i];
-        let sym = fountain::encode_symbol(&sources[i], image_id, esi as u16);
-        let pkt = packet::build_packet(codec, image_id, o as u8, objects[o].len() as u32, esi as u32, &sym)
-            .expect("checked sizes");
-        p.fec_encode(&pkt)
-    }).collect();
-    let blocks = codewords.chunks(p.depth).map(|c| {
-        let refs: Vec<&[u8]> = c.iter().map(|v| v.as_slice()).collect();
+/// One part's plan (pipeline._build_part_blocks without the coding): the order on air
+/// as (index into part.objs, esi) and each object's source symbols. A block is coded only
+/// when the signal reaches it ([`PartPlan::block`], stability plan E2a): Send waits for
+/// the plan alone, and the coded content is never all in memory.
+pub(crate) struct PartPlan {
+    pub params: TxParams,
+    pub objs: Vec<usize>,
+    pub order: Vec<(usize, usize)>,
+    sources: Vec<Vec<Vec<u8>>>,
+    sizes: Vec<usize>,
+}
+
+impl PartPlan {
+    pub fn new(objects: &[&[u8]], part: &TxPart, rank: &[usize]) -> Result<PartPlan, TxError> {
+        let p = &part.params;
+        let sizes: Vec<usize> = part.objs.iter().map(|&o| objects[o].len()).collect();
+        let order = schedule(&sizes, &part.repairs, p, part.first_esi.as_deref(), part.n_packets.as_deref(), Some(rank))?;
+        let sources = part.objs.iter().map(|&o| fountain::split_source(objects[o], p.symbol_size())).collect();
+        Ok(PartPlan { params: p.clone(), objs: part.objs.clone(), order, sources, sizes })
+    }
+
+    pub fn n_blocks(&self) -> usize {
+        self.order.len() / self.params.depth
+    }
+
+    /// The packets of block b as (object number, esi), object numbers global.
+    pub fn packets(&self, b: usize) -> Vec<(usize, usize)> {
+        let d = self.params.depth;
+        self.order[b * d..(b + 1) * d].iter().map(|&(i, e)| (self.objs[i], e)).collect()
+    }
+
+    /// Block b coded and interleaved: its depth codewords (fountain symbol, packet, FEC).
+    pub fn block(&self, b: usize, codec: u8, image_id: u16) -> Vec<u8> {
+        let (p, d) = (&self.params, self.params.depth);
+        let codewords: Vec<Vec<u8>> = self.order[b * d..(b + 1) * d].iter().map(|&(i, esi)| {
+            let sym = fountain::encode_symbol(&self.sources[i], image_id, esi as u16);
+            let pkt = packet::build_packet(codec, image_id, self.objs[i] as u8, self.sizes[i] as u32, esi as u32, &sym)
+                .expect("checked sizes");
+            p.fec_encode(&pkt)
+        }).collect();
+        let refs: Vec<&[u8]> = codewords.iter().map(|v| v.as_slice()).collect();
         interleave(&refs)
-    }).collect();
-    Ok((blocks, order.into_iter().map(|(i, e)| (part.objs[i], e)).collect()))
+    }
 }
 
 pub(crate) fn modulate_blocks(m: &RxModem, blocks: &[Vec<u8>]) -> Vec<f64> {
