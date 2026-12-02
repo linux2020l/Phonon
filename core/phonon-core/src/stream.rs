@@ -21,6 +21,8 @@
 use std::cell::RefCell;
 use std::collections::{BTreeSet, VecDeque};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Instant;
 
@@ -137,7 +139,6 @@ struct Session {
     first_block: i64,
     df: f64,
     inferred: bool,
-    good_before: usize,
     rescan_from: Option<i64>,
     cut_searched: i64,
     /// joined at the postamble: nothing was decoded live, the post-processing is the
@@ -268,6 +269,8 @@ struct PostJob {
     post: PostStats,
     batch: bool,
     running: Option<(PostRun, Instant)>,
+    /// raised when the window running is no longer wanted (crate::cancel, C3b)
+    cancel: Arc<AtomicBool>,
 }
 
 /// An analog picture being received (the reference's session["analog"] and ["arx"]).
@@ -302,6 +305,16 @@ struct BandReceiver {
     /// stability plan 5.4): a late join looks back to here (the post-processing reads the
     /// raw store, not the band), so trimming the band changes nothing it decodes.
     floor: i64,
+}
+
+/// A receiver closed (or replaced) with a post-processing window running: the window
+/// stops at its next block instead of running on for nothing (C3b).
+impl Drop for BandReceiver {
+    fn drop(&mut self) {
+        if let Some(job) = &self.post {
+            job.cancel.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 impl BandReceiver {
@@ -571,7 +584,7 @@ impl BandReceiver {
         self.session = Some(Session {
             image_id: h.image_id, layout: h.layout, anchor: s.clone(), st, syncs: 1, headers: 1, dec: None, part: None,
             n_before, lookback_from: 0, next_at: 0, n_blocks: 0, first_block: 0, df: 0.0, inferred: false,
-            good_before: 0, rescan_from: None, cut_searched: 0, seg_from: s.start, clean: vec![], late: false, second: None, rescan_fixed: false,
+            rescan_from: None, cut_searched: 0, seg_from: s.start, clean: vec![], late: false, second: None, rescan_fixed: false,
         });
         if !self.start_part(s, h, timing) {
             // a modem or FEC the core lacks: report the transmission as not received
@@ -714,8 +727,11 @@ impl BandReceiver {
                 self.finalize(None, sh, results);
                 return true;
             }
-            let good = { let s = st.borrow(); s.total - s.failed };
-            if sess.inferred && dec.blk >= 2 && good == sess.good_before {
+            // (counted in the guessed segment's own blocks, not as the state's total before
+            // and after: that needed the last segment's second pass waited for, on the
+            // feed: ~2 s, stability plan C3a)
+            let good = dec.done.iter().map(|b| b.oks.iter().filter(|&&o| o).count()).sum::<usize>();
+            if sess.inferred && dec.blk >= 2 && good == 0 {
                 // a segment guessed after a lost preamble, its first two blocks gave nothing
                 self.note_empty_tail(&dec);
                 self.finalize(None, sh, results);
@@ -922,17 +938,12 @@ impl BandReceiver {
         // no preamble where the next segment would start
         let sess = self.session.as_ref().unwrap();
         if sess.n_blocks == sess.part.as_ref().unwrap().bps && !sess.inferred {
-            // (good_before must include the last segment's second pass)
-            self.second_poll(true, sh);
-            let sess = self.session.as_ref().unwrap();
             let ghost = Sync { start: at, score: 0.0, freq_offset_hz: sess.df, fast_header: None, span: None };
             let (fb, nb) = (sess.first_block + sess.n_blocks as i64, sess.n_blocks);
             self.start_segment(&ghost, fb, nb, 0.0);
             let sess = self.session.as_mut().unwrap();
             sess.part.as_mut().unwrap().syncs.pop(); // a guessed position must not steer the clock
             sess.inferred = true;
-            let s = sess.st.borrow();
-            sess.good_before = s.total - s.failed;
             return true;
         }
         self.finalize(None, sh, results);
@@ -1026,7 +1037,8 @@ impl BandReceiver {
                 (seen, s.reported.clone(), (s.total, s.failed, s.corrected, s.max_drift))
             };
             let total = todo.len();
-            self.post = Some(PostJob { sess, st, seen, reported, live, todo, total, post, batch: false, running: None });
+            self.post = Some(PostJob { sess, st, seen, reported, live, todo, total, post, batch: false, running: None,
+                                   cancel: Arc::new(AtomicBool::new(false)) });
             self.post_next(sh, results);
             return;
         }
@@ -1057,7 +1069,9 @@ impl BandReceiver {
             // is shared (RxState is plain data, Send)
             let state = job.st.borrow().clone();
             let (ultra, listening, image_id) = (self.ultra, sh.listening, job.sess.image_id);
+            let cancel = job.cancel.clone();
             let run = std::thread::Builder::new().name("phonon-post".into()).spawn(move || {
+                crate::cancel::install(cancel);
                 let audio = if ultra { crate::ultra::to_baseband(&raw) } else { crate::doppler::dewarp(&raw, AIR_PILOT_HZ) };
                 let st = Rc::new(RefCell::new(state));
                 let out = receiver::receive_band_into(&audio, true, listening, st.clone(), image_id, ultra);
@@ -1121,6 +1135,7 @@ impl BandReceiver {
     /// own, its result unused): "done" with what there is.
     fn post_cancel(&mut self, sh: &mut Shared, results: &mut Vec<Done>) {
         if let Some(mut job) = self.post.take() {
+            job.cancel.store(true, Ordering::Relaxed); // its window running stops soon
             job.post.cancelled = job.running.take().is_some() || !job.todo.is_empty();
             self.post_end(job, sh, results);
         }
@@ -1358,6 +1373,27 @@ mod tests {
             StreamEvent::Done(d) => Some(d),
             _ => None,
         }).collect()
+    }
+
+    /// C3b: on a thread whose cancel flag is raised the batch pass (a post-processing
+    /// window) decodes no block; the same signal decodes on a thread without one.
+    #[test]
+    fn a_cancelled_window_decodes_nothing() {
+        let p = TxParams::new("air-16qam", None, 0, None, None).unwrap();
+        let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+        let payload: Vec<u8> = (0..20_000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let (sig, _) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap();
+        let sig = std::sync::Arc::new(sig);
+        let run = |raised: bool| {
+            let sig = sig.clone();
+            std::thread::spawn(move || {
+                crate::cancel::install(Arc::new(AtomicBool::new(raised)));
+                let r = receiver::receive(&sig, true, false, None);
+                r.result.as_ref().map(|r| r.codewords_total).unwrap_or(0)
+            }).join().unwrap()
+        };
+        assert!(run(false) > 0, "the signal itself does not decode");
+        assert_eq!(run(true), 0, "a cancelled pass decoded blocks");
     }
 
     /// C2a: a neural picture's decoder runs on its own thread "phonon-neural" (a live feed
@@ -1608,6 +1644,51 @@ mod tests {
         let d = dones(rx.take_events()).into_iter().find(|d| d.result.is_some()).expect("a result");
         assert!(!d.post.declined && d.post.windows > 0, "{:?}", d.post);
         assert!(d.result.as_ref().unwrap().symbols_received > 0);
+    }
+
+    /// C3a (a timing check, run in release: cargo test --release -p phonon-core --lib
+    /// -- --ignored ghost --nocapture): a segment whose preamble is lost (here: zeroed)
+    /// is guessed ("ghost"); the feed that guesses it no longer waits for the previous
+    /// segment's second pass (here given work by a 0.4 s dropout). Before C3a that wait
+    /// was up to ~2 s on one feed (air-64qam, fades).
+    #[test]
+    #[ignore]
+    fn ghost_segment_feed_does_not_wait() {
+        let p = TxParams::new("air-16qam", None, 0, None, None).unwrap();
+        let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+        let payload: Vec<u8> = (0..400_000u32).map(|i| (i * 11 % 251) as u8).collect();
+        let (mut sig, _) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap();
+        let mut all = StreamReceiver::new(true, false, None);
+        feed_all(&mut all, &sig);
+        all.flush();
+        let starts: Vec<i64> = all.take_events().iter().filter_map(|e| match e {
+            StreamEvent::Rx(Event::Preamble { start, header: Some(h), .. }) if !h.postamble => Some(*start),
+            _ => None,
+        }).collect();
+        assert!(starts.len() >= 3, "{} data preambles", starts.len());
+        let (a, b) = (starts[0] as usize, starts[1] as usize);
+        let mid = (a + b) / 2;
+        sig[mid..mid + (0.4 * SR) as usize].iter_mut().for_each(|v| *v = 0.0); // a dropout: work for the 2nd pass
+        let pre = receiver::sync_samples(receiver::header_kind(&p.modem)) as usize;
+        sig[b..b + pre].iter_mut().for_each(|v| *v = 0.0); // the second preamble lost
+        let mut rx = StreamReceiver::new(true, false, None);
+        let (mut longest, mut at) = (0.0f64, 0usize);
+        for (i, piece) in sig.chunks(4800).chain(std::iter::once(&vec![0.0; 2 * SR as usize][..])).enumerate() {
+            let t = std::time::Instant::now();
+            rx.feed(piece);
+            let dt = t.elapsed().as_secs_f64();
+            if dt > longest {
+                (longest, at) = (dt, i * 4800);
+            }
+        }
+        rx.flush();
+        let ok = dones(rx.take_events()).iter().any(|d| d.result.as_ref().is_some_and(|r| r.payload() == Some(&payload)));
+        eprintln!("longest feed {longest:.3} s at {:.1} s (second preamble at {:.1} s); whole: {ok}",
+                  at as f64 / SR, b as f64 / SR);
+        assert!(ok, "not received whole");
+        // (this PC, 2026-12-02: before C3a 0.95 s on the feed that guessed the ghost,
+        // after 0.40 s elsewhere: a segment's ordinary end)
+        assert!(longest < 0.7, "a feed took {longest:.3} s");
     }
 
     /// The post-processing skips a window only when clean segments cover all of it

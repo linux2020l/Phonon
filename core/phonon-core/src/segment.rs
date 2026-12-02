@@ -189,6 +189,9 @@ impl SegmentDecoder {
     pub fn step(&mut self, samples: &[f64], st: &mut RxState) {
         let bs = self.block_samples as i64;
         while self.blk < self.n_blocks {
+            if crate::cancel::requested() {
+                return; // (a post-processing window no longer wanted: crate::cancel)
+            }
             if self.start < 0 {
                 self.start += bs; // this block began before the recording did
                 self.blk += 1;
