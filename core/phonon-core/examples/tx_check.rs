@@ -96,6 +96,12 @@ fn bench() {
         let t = Instant::now();
         let mut s = TxStream::new(&refs, &l, 2, &p, 0, tx::MORE_FRACTION).unwrap();
         let new_s = t.elapsed().as_secs_f64();
+        if let Some(k) = s.fm_scale() {
+            // what Send costs when Build kept the FM rescaling (E2c)
+            let t = Instant::now();
+            let _ = TxStream::new_with_fm_scale(&refs, &l, 2, &p, 0, tx::MORE_FRACTION, Some(k)).unwrap();
+            println!("{modem:12} with the build's FM scale: new {:.3} s", t.elapsed().as_secs_f64());
+        }
         let total = s.total_samples() as f64 / 48000.0;
         let want = ((read_s * 48000.0) as usize).min(s.total_samples());
         let t = Instant::now();

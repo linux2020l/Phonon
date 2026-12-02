@@ -74,6 +74,15 @@ impl TxStream {
     /// The same arguments as tx::transmit_objects.
     pub fn new(objects: &[&[u8]], l: &Layout, codec: u8, p: &TxParams, more: usize, more_fraction: f64)
                -> Result<TxStream, TxError> {
+        Self::new_with_fm_scale(objects, l, codec, p, more, more_fraction, None)
+    }
+
+    /// As [`TxStream::new`], with the FM compensation's rescaling already known
+    /// ([`TxStream::fm_scale`] of a stream of the same signal): no pass over the whole
+    /// signal (E2c: the apps make it at Build and used to make it again at every Send;
+    /// a 4 h narrow-bpsk signal: 16 s on a PC). None: computed when FM is on.
+    pub fn new_with_fm_scale(objects: &[&[u8]], l: &Layout, codec: u8, p: &TxParams, more: usize, more_fraction: f64,
+                             fm_scale: Option<f64>) -> Result<TxStream, TxError> {
         let image_id = crate::packet::make_image_id(objects);
         let gap = (GAP_S * SR) as usize;
         let ultra = is_ultra(&p.modem);
@@ -165,7 +174,10 @@ impl TxStream {
         }
         s.total = s.lengths.iter().sum();
         if p.fm_emphasis_comp {
-            s.fm_scale = Some(s.fm_peak_scale()?);
+            s.fm_scale = Some(match fm_scale {
+                Some(k) => k,
+                None => s.fm_peak_scale()?,
+            });
         }
         if !ultra {
             s.pilot_hz = air_pilot_hz(&p.modem_obj());
@@ -178,6 +190,12 @@ impl TxStream {
             Piece::Zeros(n) | Piece::LeadIn(n) => *n,
             _ => 0,
         }
+    }
+
+    /// The FM compensation's rescaling (None: FM compensation off), for
+    /// [`TxStream::new_with_fm_scale`].
+    pub fn fm_scale(&self) -> Option<f64> {
+        self.fm_scale
     }
 
     /// Samples of the whole signal.
@@ -411,6 +429,22 @@ mod tests {
             }
             assert!(got.len() == whole.len() && got.iter().zip(&whole).all(|(a, b)| a.to_bits() == b.to_bits()), "{modem}");
         }
+    }
+
+    /// A stream made with the FM rescaling of an earlier one (E2c) == one that computes it.
+    #[test]
+    fn known_fm_scale_gives_the_same_signal() {
+        let data: Vec<u8> = (0..3000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let raw = Layout { mode: 0, width: 0, height: 0, cols: 1, rows: 1 };
+        let mut p = TxParams::new("narrow-bpsk", None, 0, None, None).unwrap();
+        p.fm_emphasis_comp = true;
+        let first = TxStream::new(&[&data], &raw, 0, &p, 0, tx::MORE_FRACTION).unwrap();
+        let k = first.fm_scale().expect("FM on");
+        let (a, _) = first.collect().unwrap();
+        let (b, _) = TxStream::new_with_fm_scale(&[&data], &raw, 0, &p, 0, tx::MORE_FRACTION, Some(k)).unwrap().collect().unwrap();
+        assert!(a.len() == b.len() && a.iter().zip(&b).all(|(x, y)| x.to_bits() == y.to_bits()));
+        p.fm_emphasis_comp = false;
+        assert_eq!(TxStream::new(&[&data], &raw, 0, &p, 0, tx::MORE_FRACTION).unwrap().fm_scale(), None);
     }
 
     /// tx::airtime_objects (the plan only, no encoding: what the apps' modem list shows,

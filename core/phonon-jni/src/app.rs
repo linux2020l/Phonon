@@ -125,6 +125,9 @@ struct Tx {
     /// the "Send more" round built last (0 = none)
     more_round: usize,
     params: Option<ic::tx::TxParams>,
+    /// the FM compensation's rescaling of the last build's signal (E2c: Send reuses it
+    /// instead of a pass over the whole signal; None: FM off)
+    fm_scale: Option<f64>,
     /// the signal being played (signal_open / signal_read); saving and the whole-signal
     /// calls read their own
     reader: Option<Reader>,
@@ -153,6 +156,7 @@ struct Snapshot {
     objects: Vec<Vec<u8>>,
     codec: u8,
     params: Option<ic::tx::TxParams>,
+    fm_scale: Option<f64>,
     more_round: usize,
     analog_signal: Arc<Vec<f64>>,
 }
@@ -182,7 +186,7 @@ impl Tx {
 
     fn snapshot(&self) -> Snapshot {
         Snapshot { layout: self.layout, objects: self.objects.clone(), codec: self.codec, params: self.params.clone(),
-                   more_round: self.more_round, analog_signal: self.analog_signal.clone() }
+                   fm_scale: self.fm_scale, more_round: self.more_round, analog_signal: self.analog_signal.clone() }
     }
 }
 
@@ -195,7 +199,10 @@ impl Snapshot {
             return Err("build Send more first".into());
         }
         let refs: Vec<&[u8]> = self.objects.iter().map(|o| o.as_slice()).collect();
-        ic::tx_stream::TxStream::new(&refs, &self.layout, self.codec, p, round, MORE_FRACTION).map_err(|e| e.to_string())
+        // the build's FM rescaling (a "Send more" round is another signal: its own pass)
+        let known = if round == 0 { self.fm_scale } else { None };
+        ic::tx_stream::TxStream::new_with_fm_scale(&refs, &self.layout, self.codec, p, round, MORE_FRACTION, known)
+            .map_err(|e| e.to_string())
     }
 
     /// A reader of the signal (call it WITHOUT the lock: see Snapshot).
@@ -721,6 +728,7 @@ fn build(a: &Args) -> Result<String, String> {
         store(&mut |t: &mut Tx| {
             t.analog_signal = Arc::new(sig.take().unwrap_or_default());
             t.params = None;
+            t.fm_scale = None;
         })
     };
     if modem.starts_with("sstv-") {
@@ -824,6 +832,7 @@ fn build(a: &Args) -> Result<String, String> {
     let rows: Vec<Value> = k_of.iter().map(|(&o, &k)| json!([o, ic::picture::object_label(Some(&layout), o), k, n_of[&o]])).collect();
     let blocks: Vec<Value> = timeline.iter().map(|b| json!([b.start as f64 / FS, b.end as f64 / FS,
         b.packets.iter().map(|&(o, e)| [o, e]).collect::<Vec<_>>()])).collect();
+    let fm_scale = stream.fm_scale();
     drop(stream);
     let mut kept = Some((layout, objects, codec, p, sealed_now));
     store(&mut |t: &mut Tx| {
@@ -836,6 +845,7 @@ fn build(a: &Args) -> Result<String, String> {
         t.codec = codec;
         t.analog_signal = Arc::default();
         t.params = Some(p);
+        t.fm_scale = fm_scale;
     })?;
     Ok(json!({"airtime": airtime, "text": text, "rows": rows, "blocks": blocks}).to_string())
 }
@@ -1102,6 +1112,23 @@ mod tests {
         let v = json!(["huge.bin", false, "narrow-qpsk", false]);
         let e = call("encode_file", &Args(v.as_array().unwrap()), &[huge]).err().unwrap();
         assert!(e.contains("too large") && e.contains("59.01 MB"), "{e}");
+    }
+
+    /// E2c: a build with FM compensation keeps its rescaling for Send (no second pass
+    /// over the whole signal); a build without FM drops it. (The signal made with the
+    /// kept value is the same: tx_stream::tests::known_fm_scale_gives_the_same_signal.)
+    #[test]
+    fn send_reuses_the_builds_fm_scale() {
+        let _s = serial();
+        let data: Vec<u8> = (0..3000u32).map(|i| (i * 7 % 251) as u8).collect();
+        run("encode_file", json!(["d.bin", false, "narrow-bpsk", false]), &[data]);
+        for fm in [true, false] {
+            run("build", json!(["narrow-bpsk", "auto", 32, 0, -1.0, fm, "", false, 0.0]), &[]);
+            let snap = tx().snapshot();
+            assert_eq!(snap.fm_scale.is_some(), fm);
+            let n = bytes(run("signal_pcm16", json!(["both", 0.8, false]), &[])).len();
+            assert!(n > 0);
+        }
     }
 
     #[test]
