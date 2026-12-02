@@ -119,7 +119,9 @@ object RxModel : RxListener {
     private val queue = org.phonon.app.RxAudioQueue({ File(appDataDir(), "tmp") })
     @Volatile private var decoding = false
     @Volatile private var receiver: CoreReceiver? = null
-    private var wav: WavFileWriter? = null
+    @Volatile private var wav: WavFileWriter? = null
+    // why listening ended early or the audio was not saved (added to the last status line)
+    @Volatile private var stopNote = ""
     private val ui = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     // what the current transmission is, for its saved name
     private var size = ""
@@ -149,6 +151,7 @@ object RxModel : RxListener {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         wav = if (st.saveAudio) runCatching { recordDir.mkdirs(); WavFileWriter(File(recordDir, "live_$stamp.wav")) }.getOrNull() else null
         queue.clear()
+        stopNote = ""
         decoding = true
         listening = true
         stopping = false
@@ -195,18 +198,35 @@ object RxModel : RxListener {
                 listening = false
                 stopping = false
                 statusLine = tr("Stopped after %.0f s").format(heard) +
-                    (wav?.let { "; audio saved: ${it.file.name}" } ?: "")
+                    (wav?.let { "; audio saved: ${it.file.name}" } ?: "") + stopNote
                 UiHooks.listeningChanged(false)
             }
         }
         val src = AudioDevices.sources().let { s -> s.firstOrNull { it.first == st.micSource } ?: s.first() }.first
         val dev = AudioDevices.inputs().firstOrNull { it.label == st.inputDevice }
         org.phonon.app.recorderBlockMs = 1000 / st.waterfallFps.coerceIn(5, 100)
-        recorder.start(src, dev) { block ->
-            wav?.write(block)               // first: saved even if decoding fails or lags
+        recorder.start(src, dev, { block ->
+            writeWav(block)                 // first: saved even if decoding fails or lags
             levelDb = peakDb(block)
             if (SettingsStore.current.waterfall) waterfall.push(block, SettingsStore.current)
             queue.put(block)
+        }) { reason ->
+            // the input is gone (a call, another app, unplugged) or could not be opened:
+            // listening ends as after Stop, what was heard is still decoded (C4a)
+            stopNote = "; " + trf("Microphone lost: %s", reason)
+            post { if (listening && decoding) stop() }
+        }
+    }
+
+    /** One block into the WAV; a failure (the disk full) closes it, listening goes on. */
+    private fun writeWav(block: ByteArray) {
+        val w = wav ?: return
+        try {
+            w.write(block)
+        } catch (e: Exception) {
+            wav = null
+            runCatching { w.close() }
+            stopNote += "; " + trf("audio not saved: %s", e.message ?: e.toString())
         }
     }
 

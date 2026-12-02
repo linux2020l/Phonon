@@ -96,11 +96,19 @@ object ChannelModel {
                else "Recording: start the probe on the other device now (Channel → Play probe)."
         val src = AudioDevices.sources().let { l -> l.firstOrNull { it.first == s.micSource } ?: l.first() }.first
         val dev = AudioDevices.inputs().firstOrNull { it.label == s.inputDevice }
-        recorder.start(src, dev) { block ->
+        recorder.start(src, dev, { block ->
             synchronized(pcm) { pcm.write(block) }
             val sec = pcm.size() / 2.0 / SAMPLE_RATE
             post { seconds = sec; level = peakDb(block) }
             if (!self && sec >= RECORD_S) post { analyse() }
+        }) { reason ->
+            // the input is gone or could not be opened (C4a): say so, analyse what came in
+            post {
+                if (state == "recording" || state == "self") {
+                    analyse()
+                    note = trf("Microphone lost: %s", reason)
+                }
+            }
         }
         // the self-test: the probe starts half a second into the recording, which ends 1 s after it
         if (self) thread(name = "self-test", isDaemon = true) {

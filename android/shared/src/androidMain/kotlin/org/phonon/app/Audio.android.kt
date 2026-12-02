@@ -116,39 +116,63 @@ actual class Player actual constructor() : PcmSink {
 }
 
 actual class Recorder actual constructor() {
-    @Volatile private var running = false
+    // the session running (a new object per start; null = stopped): an old thread sees
+    // that it is no longer the current one and ends
+    @Volatile private var session: Any? = null
     @Volatile private var level = -120.0
     actual val levelDb: Double get() = level
 
     @SuppressLint("MissingPermission")  // the screen asks for RECORD_AUDIO first
-    actual fun start(source: Int, device: AudioDevice?, onChunk: (ByteArray) -> Unit) {
-        stop()
-        val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val rec = AudioRecord(source, SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT, max(minBuf, SAMPLE_RATE * 2))   // 1 s of slack
-        (device?.ref as? AudioDeviceInfo)?.let { rec.preferredDevice = it }
-        running = true
+    actual fun start(source: Int, device: AudioDevice?, onChunk: (ByteArray) -> Unit, onError: (String) -> Unit) {
+        val me = Any()
+        session = me
         thread(name = "recorder") {
-            rec.startRecording()
-            val block = ByteArray(recorderBlockBytes())               // mono 16-bit, recorderBlockMs long
-            while (running) {
-                var got = 0
-                while (got < block.size && running) {
-                    val n = rec.read(block, got, block.size - got)
-                    if (n <= 0) break
-                    got += n
+            var rec: AudioRecord? = null
+            try {
+                val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                if (minBuf <= 0) error("this input does not record 48 kHz mono")
+                val r = AudioRecord(source, SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT, max(minBuf, SAMPLE_RATE * 2))   // 1 s of slack
+                rec = r
+                if (r.state != AudioRecord.STATE_INITIALIZED) error("the microphone cannot be opened (another app uses it?)")
+                (device?.ref as? AudioDeviceInfo)?.let { r.preferredDevice = it }
+                r.startRecording()
+                if (r.recordingState != AudioRecord.RECORDSTATE_RECORDING) error("the microphone did not start (another app uses it?)")
+                val block = ByteArray(recorderBlockBytes())               // mono 16-bit, recorderBlockMs long
+                var empty = 0
+                while (session === me) {
+                    var got = 0
+                    while (got < block.size && session === me) {
+                        val n = r.read(block, got, block.size - got)
+                        // < 0: an error code, and it stays so (ERROR_DEAD_OBJECT when a call or
+                        // another app takes the input, or the device is unplugged)
+                        if (n < 0) error("the microphone stopped (code $n): a call, another app, or the device unplugged")
+                        if (n == 0) {
+                            // a blocking read gives 0 only when something is wrong: 1 s of it = lost
+                            if (++empty > 100) error("the microphone gives no sound")
+                            Thread.sleep(10)
+                        } else empty = 0
+                        got += n
+                    }
+                    if (got == block.size) {
+                        level = peakDb(block)
+                        onChunk(block.copyOf())
+                    }
                 }
-                if (got == block.size) {
-                    level = peakDb(block)
-                    onChunk(block.copyOf())
+            } catch (e: Throwable) {
+                if (session === me) {
+                    session = null
+                    onError(e.message ?: e.toString())
                 }
+            } finally {
+                runCatching { rec?.stop() }
+                runCatching { rec?.release() }
             }
-            rec.stop(); rec.release()
         }
     }
 
     actual fun stop() {
-        running = false
+        session = null
     }
 }
 

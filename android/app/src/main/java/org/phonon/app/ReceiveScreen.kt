@@ -107,6 +107,8 @@ class RxState : RxListener {
     @Volatile private var decoding = false
     @Volatile var receiver: CoreReceiver? = null
     @Volatile private var wav: WavFileWriter? = null
+    // why listening ended early or the audio was not saved (added to the last status line)
+    @Volatile private var stopNote = ""
     private val ui = Handler(Looper.getMainLooper())
 
     /** [recordDir]: also save everything heard there as live_<time>.wav (for
@@ -131,6 +133,7 @@ class RxState : RxListener {
         sync = null
         queue.clear()
         seconds = 0.0
+        stopNote = ""
         decoding = true
         listening = true
         status = "listening..."
@@ -161,14 +164,26 @@ class RxState : RxListener {
                 listening = false
                 ListenService.stop(app)
                 status = "stopped after %.0f s".format(seconds) +
-                    if (saved.isNotEmpty()) "; audio saved: ${File(saved).name}" else ""
+                    (if (saved.isNotEmpty() && wav != null) "; audio saved: ${File(saved).name}" else "") + stopNote
             }
         }
         // Keeps listening alive with the screen off (foreground service + wake lock).
         ListenService.start(app)
-        recorder.start(source, device) { block ->
-            wav?.write(block)          // first: saved even if decoding fails or lags
+        recorder.start(source, device, { block ->
+            // first: saved even if decoding fails or lags; a failure (the disk full) closes
+            // the file and listening goes on (C4a)
+            wav?.let { w ->
+                try { w.write(block) } catch (e: Exception) {
+                    wav = null
+                    runCatching { w.close() }
+                    stopNote += "; audio not saved: ${e.message}"
+                }
+            }
             queue.put(block)
+        }) { reason ->
+            // the input is gone (a call, another app, unplugged): as after Stop (C4a)
+            stopNote = "; microphone lost: $reason"
+            ui.post { if (listening && decoding) stopListening() }
         }
     }
 

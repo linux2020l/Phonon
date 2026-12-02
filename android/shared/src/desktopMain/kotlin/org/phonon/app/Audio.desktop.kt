@@ -82,47 +82,65 @@ actual class Player actual constructor() : PcmSink {
 class Loopback(val output: String)
 
 actual class Recorder actual constructor() {
-    @Volatile private var running = false
+    // the session running (a new object per start; null = stopped): an old thread sees
+    // that it is no longer the current one and ends
+    @Volatile private var session: Any? = null
     @Volatile private var level = -120.0
     actual val levelDb: Double get() = level
-    @Volatile private var generation = 0
 
-    actual fun start(source: Int, device: AudioDevice?, onChunk: (ByteArray) -> Unit) {
-        stop()
-        (device?.ref as? Loopback)?.let { startLoopback(it, onChunk); return }
-        val l = (device?.ref as? Mixer.Info)?.let { AudioSystem.getTargetDataLine(MONO, it) }
-            ?: AudioSystem.getTargetDataLine(MONO)
-        l.open(MONO, SAMPLE_RATE * 2)               // 1 s of slack
-        running = true
+    actual fun start(source: Int, device: AudioDevice?, onChunk: (ByteArray) -> Unit, onError: (String) -> Unit) {
+        val me = Any()
+        session = me
+        (device?.ref as? Loopback)?.let { startLoopback(it, me, onChunk, onError); return }
+        // the line is opened on the thread: a busy or vanished device throws there, not
+        // into the button's click
         thread(name = "recorder", isDaemon = true) {
-            l.start()
-            val block = ByteArray(recorderBlockBytes())     // mono 16-bit, recorderBlockMs long
-            while (running) {
-                var got = 0
-                while (got < block.size && running) {
-                    val n = l.read(block, got, block.size - got)
-                    if (n <= 0) break
-                    got += n
+            var line: javax.sound.sampled.TargetDataLine? = null
+            try {
+                val l = (device?.ref as? Mixer.Info)?.let { AudioSystem.getTargetDataLine(MONO, it) }
+                    ?: AudioSystem.getTargetDataLine(MONO)
+                line = l
+                l.open(MONO, SAMPLE_RATE * 2)               // 1 s of slack
+                l.start()
+                val block = ByteArray(recorderBlockBytes())     // mono 16-bit, recorderBlockMs long
+                var empty = 0
+                while (session === me) {
+                    var got = 0
+                    while (got < block.size && session === me) {
+                        // read blocks until the block is full; less only when the line stopped
+                        // or went away (a USB device unplugged): 1 s of nothing = lost
+                        val n = l.read(block, got, block.size - got)
+                        if (n <= 0) {
+                            if (++empty > 100) error("the input gives no sound (unplugged?)")
+                            Thread.sleep(10)
+                        } else empty = 0
+                        got += maxOf(0, n)
+                    }
+                    if (got == block.size) {
+                        level = peakDb(block)
+                        onChunk(block.copyOf())
+                    }
                 }
-                if (got == block.size) {
-                    level = peakDb(block)
-                    onChunk(block.copyOf())
+            } catch (e: Throwable) {
+                if (session === me) {
+                    session = null
+                    onError(e.message ?: e.toString())
                 }
+            } finally {
+                runCatching { line?.stop() }
+                runCatching { line?.close() }
             }
-            l.stop(); l.close()
         }
     }
 
     /** The core collects the loopback sound; read it twice a block, hand it on in recorderBlockMs blocks. */
-    private fun startLoopback(lb: Loopback, onChunk: (ByteArray) -> Unit) {
-        Core.str("loopback_start", lb.output)
-        val my = ++generation                       // a quick stop + start: the old reader must not stop the new session
-        running = true
+    private fun startLoopback(lb: Loopback, me: Any, onChunk: (ByteArray) -> Unit, onError: (String) -> Unit) {
         thread(name = "loopback-reader", isDaemon = true) {
             val block = recorderBlockBytes()
             var pending = ByteArray(0)
             try {
-                while (running && generation == my) {
+                Core.str("loopback_start", lb.output)       // (a core call: not on the UI thread)
+                while (session === me) {
                     Thread.sleep(maxOf(5L, recorderBlockMs / 2L))
                     pending += Core.bytes("loopback_read")
                     while (pending.size >= block) {
@@ -132,14 +150,20 @@ actual class Recorder actual constructor() {
                         onChunk(b)
                     }
                 }
+            } catch (e: Throwable) {
+                if (session === me) {
+                    session = null
+                    onError(e.message ?: e.toString())
+                }
             } finally {
-                if (generation == my) runCatching { Core.str("loopback_stop") }
+                // stopped, not replaced: a quick stop + start must not stop the new session
+                if (session == null) runCatching { Core.str("loopback_stop") }
             }
         }
     }
 
     actual fun stop() {
-        running = false
+        session = null
     }
 }
 

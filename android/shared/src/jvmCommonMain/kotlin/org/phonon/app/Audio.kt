@@ -64,9 +64,19 @@ fun pcmFeed(pcm: ByteArray, piece: Int = SAMPLE_RATE / 10 * 4): PcmFeed {
  * Records 48 kHz mono 16-bit and hands every 100 ms block to onChunk (on its own thread;
  * keep that quick: put it in a queue). [levelDb]: the last block's peak, dBFS.
  */
+/**
+ * The microphone (or another input) on a thread of its own, in recorderBlockMs blocks.
+ * Everything that can go wrong there (the input cannot be opened, another app or a call
+ * takes it, a USB DAC or headset is unplugged, [onChunk] throws) ends the recording and
+ * goes to [onError] with a short reason: an exception left on that thread would close the
+ * Android app, and a read that only returns errors used to spin at 100 % CPU while the
+ * screen said "Listening" (stability plan C4a). [onError] runs on the recorder's thread,
+ * once, and not after [stop]. Each start is a session of its own: a quick stop + start
+ * never leaves the old thread running beside the new one.
+ */
 expect class Recorder() {
     val levelDb: Double
-    fun start(source: Int, device: AudioDevice?, onChunk: (ByteArray) -> Unit)
+    fun start(source: Int, device: AudioDevice?, onChunk: (ByteArray) -> Unit, onError: (String) -> Unit = {})
     fun stop()
 }
 
