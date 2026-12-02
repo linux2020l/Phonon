@@ -260,19 +260,28 @@ class RxState : RxListener {
             receiver?.fileInfo(receivedDir, passphrase)
                 ?.let { JSONObject(it) }?.takeIf { it.length() > 0 }
         } else null
-        val png = if (kind == "object" || kind == "done" || kind == "partial" || kind == "analog_progress") {
-            try {
-                receiver?.picturePng()
-            } catch (e: OutOfMemoryError) {
-                ui.post { status = "picture too large to show on this device (it is still received)" }
-                null
+        // the picture is drawn on its own thread, the newest request only (stability plan
+        // C4c: composing it here, on the decoder thread, at every part's progress made the
+        // audio wait, more the bigger the picture)
+        val r = receiver
+        if (r != null && (kind == "object" || kind == "done" || kind == "partial" || kind == "analog_progress")) {
+            painter.submit {
+                val png = try {
+                    r.picturePng()
+                } catch (e: OutOfMemoryError) {
+                    ui.post { status = "picture too large to show on this device (it is still received)" }
+                    null
+                }
+                if (png != null && png.isNotEmpty()) ui.post { if (receiver === r) showPicture(png) }
             }
-        } else null
+        }
         ui.post {
             if (info != null) file = info
-            apply(kind, d, png)
+            apply(kind, d, null)
         }
     }
+
+    private val painter = LatestWorker("picture")
 
     private fun applySstv(kind: String, d: JSONObject, png: ByteArray?, saved: String?) {
         val name = d.getString("name")

@@ -135,22 +135,27 @@ class CoreReceiver(private val listener: RxListener) {
     /** The picture from what arrived so far, as PNG (empty: nothing to show), at most
      *  [Pictures.DISPLAY_MAX_SIDE] (full = true: the full size, for saving; may not fit a
      *  phone's memory for 8K: [savePicture] prefers the received file itself). */
-    fun picturePng(full: Boolean = false): ByteArray {
+    fun picturePng(full: Boolean = false): ByteArray =
+        picturePixels(full)?.let { PlatformImages.png(it) } ?: ByteArray(0)
+
+    /** The same picture as pixels (null: nothing to show), for the screen: no PNG made
+     *  and read back (stability plan C4c). */
+    fun picturePixels(full: Boolean = false): Pixels? {
         val parts = Core.rxCallStr(handle, "parts", "[]")
         val json = kotlinx.serialization.json.Json.parseToJsonElement(parts) as kotlinx.serialization.json.JsonObject
         fun flag(k: String) = (json[k] as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"
         val pic = if (flag("file")) {
             if (flag("file_image")) {                   // an encrypted / signed picture
                 val data = fileBytes()
-                val (w, h) = PlatformImages.bounds(data) ?: return ByteArray(0)
+                val (w, h) = PlatformImages.bounds(data) ?: return null
                 PlatformImages.decode(data, if (full) 1 else Pictures.displaySample(w, h))
             } else null
         } else {
-            val layout = json["layout"] as? kotlinx.serialization.json.JsonObject ?: return ByteArray(0)
+            val layout = json["layout"] as? kotlinx.serialization.json.JsonObject ?: return null
             fun int(k: String) = (layout[k] as kotlinx.serialization.json.JsonPrimitive).content.toInt()
             Pictures.composeParts(parts, if (full) 1 else Pictures.displaySample(int("width"), int("height")))
         }
-        return pic?.let { PlatformImages.png(it) } ?: ByteArray(0)
+        return pic
     }
 
     /**

@@ -298,7 +298,7 @@ object RxModel : RxListener {
         opening = true
         thread(name = "open-sealed") {
             val info = runCatching { Json.parseToJsonElement(r.fileInfo(receivedDir.path, pw)).jsonObject }.getOrNull()
-            val pic = runCatching { png(r.picturePng()) }.getOrNull()
+            val pic = runCatching { r.picturePixels()?.let { PlatformImages.imageBitmap(it) } }.getOrNull()
             post {
                 if (info != null) file = info
                 if (pic != null) picture = pic
@@ -386,8 +386,7 @@ object RxModel : RxListener {
         if (kind == "block") { pollStatus(levelDb ?: -120.0); return }
         val d = Json.parseToJsonElement(json).jsonObject
         if (kind.startsWith("sstv_")) return sstv(kind, d, r)
-        val showPicture = kind in setOf("object", "partial", "analog_progress", "done")
-        val pic = if (showPicture) runCatching { png(r.picturePng()) }.getOrNull() else null
+        if (kind in setOf("object", "partial", "analog_progress", "done")) showPicture(r)
         // a file / message: complete ones are opened and saved by the core into receivedDir
         val file = if (kind == "object" || kind == "done") runCatching {
             Json.parseToJsonElement(r.fileInfo(receivedDir.path, "")).jsonObject.takeIf { it.isNotEmpty() }
@@ -464,9 +463,29 @@ object RxModel : RxListener {
                     if (SettingsStore.current.autoStop && ok && listening) stop()
                 }
             }
-            if (pic != null) picture = pic
         }
     }
+
+    /**
+     * The picture as it stands, drawn on the "picture" thread (C4c): every part's progress
+     * used to compose the WHOLE picture again on the decoder thread (all parts fetched,
+     * every tile decoded, made a PNG and read back), so a picture of many tiles cost work
+     * growing with the square of its size there, and the audio waited. Now the decoder
+     * only asks; the newest request is drawn when the last drawing ends (the ones between
+     * are skipped, the last one never), from the receiver's state at that moment.
+     */
+    private fun showPicture(r: CoreReceiver) = painter.submit {
+        val pic = try {
+            r.picturePixels()?.let { PlatformImages.imageBitmap(it) }
+        } catch (e: OutOfMemoryError) {
+            null
+        } catch (e: Exception) {
+            null
+        }
+        if (pic != null) post { if (receiver === r) picture = pic }
+    }
+
+    private val painter = org.phonon.app.LatestWorker("picture")
 
     private fun sstv(kind: String, d: JsonObject, r: CoreReceiver) {
         val pic = runCatching { png(r.sstvPng()) }.getOrNull()
