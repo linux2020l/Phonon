@@ -10,8 +10,62 @@
 use rustfft::num_complex::Complex64;
 use rustfft::FftPlanner;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
 use crate::demap::{hard_demap, soft_demap, Pam};
 use crate::ofdm::{Modulation, OfdmModem, SAMPLE_RATE};
+
+/// Diagnostics only (examples/constellation.rs): one demodulated block as the receiver saw
+/// it, handed to a sink when one is set. Nothing in the receiver reads it back; with no
+/// sink (the default, and always in the apps) it costs one atomic load per block.
+pub struct BlockDump<'a> {
+    pub profile: &'static str,
+    pub fft_size: usize,
+    /// FFT bin of every carrier (frequency = bin * 48000 / fft_size)
+    pub carriers: &'a [usize],
+    /// bits per point on every carrier (uneven modems differ by carrier)
+    pub carrier_bpc: Vec<usize>,
+    /// the block's first sample in the receiver's buffer (a retry has the same one)
+    pub start: usize,
+    pub n_sym: usize,
+    /// equalised data points, symbol by symbol, carriers ascending
+    pub z: &'a [Complex64],
+    /// the nearest constellation point of each (a hard decision: decision-directed EVM)
+    pub ideal: Vec<Complex64>,
+    /// soft-bit weights (0 = a dropout symbol)
+    pub weights: &'a [f64],
+    pub pos_sym: &'a [usize],
+    pub pos_car: &'a [usize],
+    /// the block's channel per carrier from the pilots (0 = no pilot look)
+    pub channel: &'a [Complex64],
+    /// pilot noise per carrier (smoothed, the receiver's own estimate)
+    pub pilot_noise: &'a [f64],
+    pub snr_db: Option<f64>,
+}
+
+type DumpSink = Box<dyn Fn(&BlockDump) + Send + Sync>;
+static DUMP_ON: AtomicBool = AtomicBool::new(false);
+static DUMP_SINK: Mutex<Option<DumpSink>> = Mutex::new(None);
+
+/// Set (Some) or clear (None) the sink of every OFDM block demodulated from now on, on
+/// any thread (diagnostics; see BlockDump).
+pub fn set_block_dump(sink: Option<DumpSink>) {
+    let on = sink.is_some();
+    *DUMP_SINK.lock().unwrap() = sink;
+    DUMP_ON.store(on, Ordering::SeqCst);
+}
+
+/// The nearest point of modulation `m` to `z` (the hard decision, as demap_points takes it).
+fn nearest_point(m: &Modulation, z: Complex64) -> Complex64 {
+    match &m.pam {
+        None => Complex64::new(if z.re < 0.0 { -1.0 } else { 1.0 }, 0.0),
+        Some((levels, _)) => {
+            let near = |v: f64| *levels.iter().min_by(|a, b| (v - **a).abs().total_cmp(&(v - **b).abs())).unwrap();
+            Complex64::new(near(z.re / m.scale) * m.scale, near(z.im / m.scale) * m.scale)
+        }
+    }
+}
 
 /// Python NOISE_SMOOTH_CARRIERS, NOISE_FLOOR, SNR_BIAS_DB.
 const NOISE_SMOOTH_CARRIERS: usize = 8;
@@ -438,6 +492,18 @@ impl OfdmModem {
                         llr[starts[i] + t] = lc[q * m.bpc + t];
                     }
                 }
+            }
+        }
+        if DUMP_ON.load(Ordering::Relaxed) {
+            if let Some(sink) = DUMP_SINK.lock().unwrap().as_ref() {
+                let cls = |j: usize| &self.classes[self.carrier_class[j]];
+                sink(&BlockDump {
+                    profile: p.name, fft_size: n, carriers: &self.carriers,
+                    carrier_bpc: (0..nc).map(|j| cls(j).bpc).collect(), start, n_sym,
+                    z: &z, ideal: z.iter().zip(&pos_car).map(|(&v, &j)| nearest_point(cls(j), v)).collect(),
+                    weights: &weights, pos_sym: &pos_sym, pos_car: &pos_car,
+                    channel: &block_channel, pilot_noise: &pilot_noise, snr_db,
+                });
             }
         }
         bits.truncate(nb);

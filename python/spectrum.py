@@ -8,6 +8,8 @@ For each recording, writes DIR/NAME.png (default out/fft/) with two panels:
   2. the average spectrum over the chosen time range (Welch, 65536 points = 0.73 Hz),
      in dB, so the depth and spacing of the notches can be read off.
 Two or more files are also overlaid in DIR/compare.png (average spectra only).
+--format svg|pdf also writes each average spectrum alone as a vector file, DIR/NAME_avg.svg
+(.pdf), and the overlay as DIR/compare.svg (.pdf): sharp at any zoom, for reading notches.
 
 A comb of notches spaced df apart means an echo whose path is c / df longer than the
 direct one (343 m/s / 1500 Hz = 23 cm). Energy above the signal band, rising with the
@@ -63,6 +65,25 @@ def plot_one(path, x, out_png):
     return fa, pa
 
 
+def plot_avg_vector(name, f, p, out_path):
+    """The average spectrum alone, as a vector file (the spectrogram stays raster in the PNG)."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(16, 6))
+    ax.plot(f, p, lw=0.4)
+    ax.set_xlim(0, FS / 2)
+    ax.set_ylim(p.max() - 80, p.max() + 3)
+    ax.set_xlabel("Hz")
+    ax.set_ylabel("dB")
+    ax.grid(True, alpha=0.3)
+    ax.set_title(name + "  average spectrum (Welch 65536 pt, 0.73 Hz)")
+    fig.tight_layout()
+    fig.savefig(out_path)
+    plt.close(fig)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -70,6 +91,8 @@ def main():
     ap.add_argument("--from", dest="t0", type=float, default=0.0, help="start, s")
     ap.add_argument("--to", dest="t1", type=float, default=None, help="end, s")
     ap.add_argument("--out", default=os.path.join("..", "out", "fft"))
+    ap.add_argument("--format", default="png", choices=["png", "svg", "pdf"],
+                    help="svg / pdf: also the average spectra as vector files")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
 
@@ -81,6 +104,10 @@ def main():
         png = os.path.join(a.out, name + ".png")
         spectra.append((name, *plot_one(path, x, png)))
         print("->", png)
+        if a.format != "png":
+            vec = os.path.join(a.out, f"{name}_avg.{a.format}")
+            plot_avg_vector(name, *spectra[-1][1:], vec)
+            print("->", vec)
 
     if len(spectra) > 1:
         import matplotlib.pyplot as plt
@@ -97,6 +124,10 @@ def main():
         png = os.path.join(a.out, "compare.png")
         fig.savefig(png, dpi=110)
         print("->", png)
+        if a.format != "png":
+            vec = os.path.join(a.out, f"compare.{a.format}")
+            fig.savefig(vec)
+            print("->", vec)
     return 0
 
 
