@@ -451,7 +451,8 @@ object RxModel : RxListener {
                     }
                     val title = if (ok) trf("%s complete", tr(what)) else if (n > 0) trf("%d of %d parts", d["complete"]!!.jsonPrimitive.int, n) else tr("Nothing received")
                     val lines = mutableListOf(humanFec(d["text"]!!.jsonPrimitive.content))
-                    file?.get("message")?.jsonPrimitive?.content?.takeIf { it.isNotEmpty() }?.let { lines.add(0, it) }
+                    // (a text message's words are on the file card, where they can be copied:
+                    // not again here; the author, 2026-12-02: it was shown twice)
                     val saveName = file?.get("saved")?.jsonPrimitive?.content?.takeIf { it.isNotEmpty() }
                         ?.let { dated(it) } ?: savedName
                     if (saveName != null) { lines.add(trf("Saved: %s", saveName)); saved.add(0, SavedItem(saveName, ok)) }

@@ -318,13 +318,11 @@ impl RxStatus {
         }
     }
 
-    /// What the last lamp stands for (Lamps.content). While nothing is shown on it and
-    /// nothing is received, the default name.
+    /// What the last lamp stands for (Lamps.content): what the last transmission carried,
+    /// also after its lamps went out, until a new one says otherwise (the author,
+    /// 2026-12-02); "picture" before any.
     pub fn content(&self) -> &'static str {
         use crate::filedata::{FLAG_IMAGE, FLAG_TEXT, FLAG_VOICE};
-        if !self.active && self.picture.shown(self.now).0 == "off" {
-            return "picture";
-        }
         match self.layout {
             Some(l) if l.mode == crate::picture::LAYOUT_FILE => match &self.file {
                 FileSeen::Named(_, _, f) if f & FLAG_TEXT != 0 => "text",
@@ -630,7 +628,18 @@ mod tests {
             assert_eq!(whole.content(), want);
         }
         let mut s = RxStatus::default();
+        assert_eq!(s.content(), "picture");
         s.event(&preamble(Some(header("air-16qam", 1, 1, false))));
+        assert_eq!(s.content(), "picture");
+        // the last kind stays after the lamps are out, until the next transmission
+        let mut s = RxStatus::default();
+        s.event(&preamble(Some(header("air-16qam", 1, LAYOUT_FILE, false))));
+        s.event(&Event::Object { obj: 0, data: crate::filedata::wrap(b"CQ", "message.txt", true, false, false) });
+        s.done(Some(true), None);
+        s.set_time(60.0);
+        assert_eq!(s.lamps(None, false).picture, "off");
+        assert_eq!(s.content(), "text");
+        s.event(&preamble(Some(header("air-16qam", 2, 1, false))));
         assert_eq!(s.content(), "picture");
     }
 }
