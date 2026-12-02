@@ -52,7 +52,7 @@ class SignalPlayback(private val player: PcmSink, private val cacheDir: File,
         stopped = false
         thread(name = "signal-prepare", isDaemon = true) {
             try {
-                prepareAndPlay(speaker, level, more, device, loop, loopGapS, onProgress, onReady, onEnd)
+                prepareAndPlay(speaker, level, more, device, loop, loopGapS, onProgress, onReady, onEnd, onError)
             } catch (e: Throwable) {
                 onError(e.message ?: e.toString())
                 onEnd()
@@ -72,7 +72,7 @@ class SignalPlayback(private val player: PcmSink, private val cacheDir: File,
 
     private fun prepareAndPlay(speaker: String, level: Double, more: Boolean, device: AudioDevice?, loop: Boolean,
                                loopGapS: Double, onProgress: (String) -> Unit, onReady: (PlaybackPlan) -> Unit,
-                               onEnd: () -> Unit) {
+                               onEnd: () -> Unit, onError: (String) -> Unit) {
         val total = open(speaker, level, more)
         val seconds = total.toDouble() / SAMPLE_RATE
         // measure: build up to PROBE_S and time it
@@ -119,6 +119,8 @@ class SignalPlayback(private val player: PcmSink, private val cacheDir: File,
                     if (!loop) break
                 }
             } catch (e: Throwable) {
+                // the sound ends here: say why (it used to stop without a word; C5a)
+                if (!stopped) onError(e.message ?: e.toString())
                 stopped = true
             }
         }

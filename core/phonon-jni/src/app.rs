@@ -9,7 +9,7 @@
 //! runs here.
 
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::STANDARD as B64;
@@ -89,8 +89,26 @@ impl Args<'_> {
 
 // --- the transmit screen's state (android_bridge._tx) -----------------------------------
 
+/// Which content the transmit state holds: every new Tx (set_picture, encode_file, ...: they
+/// all start from Tx::default()) gets the next number. A build that ran without the lock
+/// stores its result only if the content is still the one it started from.
+#[derive(Clone, Copy, PartialEq)]
+struct Generation(u64);
+
+impl Default for Generation {
+    fn default() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Generation(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
+/// The transmit state, behind one lock (tx()). Stability plan C5a: the lock is held only to
+/// copy things in or out, never for the long work (coding every packet of a big picture
+/// takes seconds; holding the lock meanwhile made signal_read wait while the sound played,
+/// and the transmission had gaps): that work runs on a copy (Snapshot, build's copies).
 #[derive(Default)]
 struct Tx {
+    generation: Generation,
     layout: Layout,
     objects: Vec<Vec<u8>>,
     codec: u8,
@@ -108,12 +126,25 @@ struct Tx {
     neural: Option<(String, Vec<ic::jscc::Complex64>, usize, usize)>,
     /// the analog modem's whole signal (its pictures are small); digital signals are not
     /// kept: they are streamed (ic::tx_stream) from objects + params when played or saved
-    analog_signal: Vec<f64>,
+    /// (shared, not copied, by the readers playing or saving it)
+    analog_signal: Arc<Vec<f64>>,
     /// the "Send more" round built last (0 = none)
     more_round: usize,
     params: Option<ic::tx::TxParams>,
-    /// the signal being read (signal_open / signal_read)
+    /// the signal being played (signal_open / signal_read); saving and the whole-signal
+    /// calls read their own
     reader: Option<Reader>,
+}
+
+/// What a signal is made from, copied out of Tx (cheap: the coded content, not the audio)
+/// so that making it (every packet coded: seconds for a big picture) runs without the lock.
+struct Snapshot {
+    layout: Layout,
+    objects: Vec<Vec<u8>>,
+    codec: u8,
+    params: Option<ic::tx::TxParams>,
+    more_round: usize,
+    analog_signal: Arc<Vec<f64>>,
 }
 
 /// A signal being read in pieces: the digital stream, or a place in the analog signal.
@@ -125,10 +156,17 @@ struct Reader {
 
 enum Source {
     Stream(Box<ic::tx_stream::TxStream>),
-    Analog(usize),
+    Analog(Arc<Vec<f64>>, usize),
 }
 
 impl Tx {
+    fn snapshot(&self) -> Snapshot {
+        Snapshot { layout: self.layout, objects: self.objects.clone(), codec: self.codec, params: self.params.clone(),
+                   more_round: self.more_round, analog_signal: self.analog_signal.clone() }
+    }
+}
+
+impl Snapshot {
     /// The digital signal of the last build (more = its "Send more" round), as a stream.
     fn stream(&self, more: bool) -> Result<ic::tx_stream::TxStream, String> {
         let p = self.params.as_ref().ok_or("build first")?;
@@ -140,9 +178,11 @@ impl Tx {
         ic::tx_stream::TxStream::new(&refs, &self.layout, self.codec, p, round, MORE_FRACTION).map_err(|e| e.to_string())
     }
 
-    fn open(&self, speaker: &str, level: f64, more: bool) -> Result<(Reader, usize), String> {
+    /// A reader of the signal (call it WITHOUT the lock: a digital one codes every packet).
+    fn open(self, speaker: &str, level: f64, more: bool) -> Result<(Reader, usize), String> {
         let (source, total) = if self.params.is_none() && !self.analog_signal.is_empty() && !more {
-            (Source::Analog(0), self.analog_signal.len())
+            let n = self.analog_signal.len();
+            (Source::Analog(self.analog_signal, 0), n)
         } else {
             let s = self.stream(more)?;
             let n = s.total_samples();
@@ -150,22 +190,28 @@ impl Tx {
         };
         Ok((Reader { source, speaker: speaker.to_string(), level }, total))
     }
+}
 
-    /// Up to `frames` samples of the open reader (scaled by its level); empty at the end.
+impl Reader {
+    /// Up to `frames` samples (scaled by the level); empty at the end.
     fn read(&mut self, frames: usize) -> Result<Vec<f64>, String> {
-        let r = self.reader.as_mut().ok_or("signal_open first")?;
-        let x = match &mut r.source {
+        let x = match &mut self.source {
             Source::Stream(s) => s.read(frames).map_err(|e| e.to_string())?,
-            Source::Analog(pos) => {
-                let end = (*pos + frames).min(self.analog_signal.len());
-                let v = self.analog_signal[*pos..end].to_vec();
+            Source::Analog(sig, pos) => {
+                let end = (*pos + frames).min(sig.len());
+                let v = sig[*pos..end].to_vec();
                 *pos = end;
                 v
             }
         };
-        let level = r.level;
-        Ok(x.into_iter().map(|v| v * level).collect())
+        Ok(x.into_iter().map(|v| v * self.level).collect())
     }
+}
+
+/// A reader of the current signal, made without holding the lock.
+fn open_reader(speaker: &str, level: f64, more: bool) -> Result<(Reader, usize), String> {
+    let snap = tx().snapshot();
+    snap.open(speaker, level, more)
 }
 
 /// 16-bit stereo PCM, little endian, L R interleaved; "left" / "right" silences the other side.
@@ -267,33 +313,32 @@ pub fn call(name: &str, a: &Args, blobs: &[Vec<u8>]) -> Res {
         "build_more" => build_more(a.i64(0)? as usize).map(Out::Str),
         "signal_pcm16" => signal_pcm16(&a.str(0)?, a.f64(1)?, a.bool(2)).map(Out::Bytes),
         "signal_wav" => {
-            let mut t = tx();
-            let (r, _) = t.open("both", a.f64(1).unwrap_or(1.0), false)?;
-            t.reader = Some(r);
+            // (its own reader: a signal being played goes on)
+            let (mut r, _) = open_reader("both", a.f64(1).unwrap_or(1.0), false)?;
             let mut x = Vec::new();
             loop {
-                let c = t.read(1 << 16)?;
+                let c = r.read(1 << 16)?;
                 if c.is_empty() {
                     break;
                 }
                 x.extend(c);
             }
-            t.reader = None;
             Ok(Out::Bytes(ic::wav::write(&x, FS as u32, &a.str(0)?)))
         }
         // The signal in pieces (a long transmission is never in memory as a whole):
         // signal_open(speaker, level, more) -> {"frames", "seconds"}; signal_read(frames) ->
         // PCM16 stereo bytes (empty: the end); signal_save(path, speaker, level, more) -> {"bytes"}.
         "signal_open" => {
-            let mut t = tx();
-            let (r, total) = t.open(&a.str(0)?, a.f64(1)?, a.bool(2))?;
-            t.reader = Some(r);
+            let (r, total) = open_reader(&a.str(0)?, a.f64(1)?, a.bool(2))?;
+            tx().reader = Some(r);
             Ok(json!({"frames": total, "seconds": total as f64 / FS}).to_string().into())
         }
         "signal_read" => {
+            // (under the lock, but one piece only: ~1 ms for 100 ms of sound)
             let mut t = tx();
-            let x = t.read(a.i64(0)?.max(0) as usize)?;
-            let speaker = t.reader.as_ref().map_or("both".to_string(), |r| r.speaker.clone());
+            let r = t.reader.as_mut().ok_or("signal_open first")?;
+            let x = r.read(a.i64(0)?.max(0) as usize)?;
+            let speaker = r.speaker.clone();
             if x.is_empty() {
                 t.reader = None;
             }
@@ -551,8 +596,10 @@ fn airtime(modem: &str) -> Result<f64, String> {
     }
     let p = params(modem)?;
     let refs: Vec<&[u8]> = t.objects.iter().map(|o| o.as_slice()).collect();
-    let s = ic::tx_stream::TxStream::new(&refs, &t.layout, t.codec, &p, 0, MORE_FRACTION).map_err(|e| e.to_string())?;
-    Ok(s.total_samples() as f64 / FS)
+    // from the plan only (the packet order), nothing coded: milliseconds, where the whole
+    // signal's plan took seconds for a big picture, for every modem of the list, under the
+    // lock (stability plan C5a; equal to the signal's length: tx_stream's test)
+    ic::tx::airtime_objects(&refs, &t.layout, &p, 0, MORE_FRACTION).map_err(|e| e.to_string())
 }
 
 /// "sstv-<key>" -> the SSTV mode.
@@ -633,18 +680,39 @@ fn build(a: &Args) -> Result<String, String> {
     let repair_pct = a.f64(4)?;
     let (fm_comp, passphrase, sign) = (a.bool(5), a.str(6)?, a.bool(7));
     let lead_in = a.f64(8).unwrap_or(0.0);
+    // The content, copied: the work below (coding every packet, sealing, an analog or SSTV
+    // signal) runs without the lock; `store` keeps the result only if the content is still
+    // the same (stability plan C5a).
+    let (generation, sstv, neural, analog_src, plain, whole_webp, file_src) = {
+        let t = tx();
+        (t.generation, t.sstv.clone(), t.neural.clone(), t.analog.clone(), t.plain.clone(), t.whole_webp.clone(),
+         t.file_src.clone())
+    };
+    let store = |f: &mut dyn FnMut(&mut Tx)| -> Result<(), String> {
+        let mut t = tx();
+        if t.generation != generation {
+            return Err("the picture or file changed while building: build again".into());
+        }
+        f(&mut t);
+        t.more_round = 0;
+        t.reader = None;
+        Ok(())
+    };
+    // an analog, neural or SSTV signal: kept whole (their pictures are small)
+    let store_signal = |sig: Vec<f64>| {
+        let mut sig = Some(sig);
+        store(&mut |t: &mut Tx| {
+            t.analog_signal = Arc::new(sig.take().unwrap_or_default());
+            t.params = None;
+        })
+    };
     if modem.starts_with("sstv-") {
         let m = sstv_mode(&modem)?;
-        let mut t = tx();
-        let (key, rgb) = t.sstv.clone().filter(|(k, _)| k == m.key)
-            .ok_or("choose the picture again for this SSTV mode")?;
+        let (key, rgb) = sstv.filter(|(k, _)| k == m.key).ok_or("choose the picture again for this SSTV mode")?;
         let m = ic::sstv::get_mode(&key).ok_or("unknown SSTV mode")?;
         let sig: Vec<f64> = ic::sstv::transmit(&rgb, m, FS as u32, true).iter().map(|v| *v as f64).collect();
         let secs = sig.len() as f64 / FS;
-        t.analog_signal = sig;
-        t.params = None;
-        t.more_round = 0;
-        t.reader = None;
+        store_signal(sig)?;
         return Ok(json!({"airtime": secs, "rows": [], "blocks": [],
                          "text": format!("Airtime {secs:.1} s\nClassic SSTV {} ({}), {}x{}, VIS {:#x}\n{}",
                                          m.name, m.family, m.width, m.height, m.vis,
@@ -655,31 +723,24 @@ fn build(a: &Args) -> Result<String, String> {
     if (!passphrase.is_empty() || sign) && analog {
         return Err("the analog modems cannot be encrypted or signed: choose a digital modem".into());
     }
-    let mut t = tx();
     if ic::jscc::is_neural(&modem) {
-        let (m, values, w, h) = t.neural.clone().filter(|n| n.0 == modem)
+        let (m, values, w, h) = neural.filter(|n| n.0 == modem)
             .ok_or("the neural modems carry pictures only: choose a picture (again, for this modem)")?;
         let (sig, _) = ic::jscc::transmit(&m, &values, w, h)?;
         let secs = sig.len() as f64 / FS;
-        t.analog_signal = sig;
-        t.params = None;
-        t.more_round = 0;
-        t.reader = None;
+        store_signal(sig)?;
         let desc = row(&modem).and_then(|r| r["info"].as_str()).unwrap_or("");
         return Ok(json!({"airtime": secs, "rows": [], "blocks": [],
                          "text": format!("Airtime {secs:.1} s\nNeural picture {w}x{h}\n{desc}")}).to_string());
     }
     if analog {
-        let (rgb, w, h, grey, q) = t.analog.clone().ok_or("the analog modems carry pictures only: choose a picture")?;
+        let (rgb, w, h, grey, q) = analog_src.ok_or("the analog modems carry pictures only: choose a picture")?;
         let enc = ic::analog::encode(&ic::analog::image_to_groups(&rgb, w, h, grey), w, h, grey, q)
             .map_err(|e| e.to_string())?;
         let id = ic::analog::image_id(&enc.meta, &rgb, w, h);
         let (sig, _) = ic::analog::transmit(&enc, w, h, id);
         let secs = sig.len() as f64 / FS;
-        t.analog_signal = sig;
-        t.params = None;
-        t.more_round = 0;
-        t.reader = None;
+        store_signal(sig)?;
         let desc = row(&modem).and_then(|r| r["description"].as_str()).unwrap_or("");
         return Ok(json!({"airtime": secs, "rows": [], "blocks": [],
                          "text": format!("Airtime {secs:.1} s\n{}\n{desc}", analog_note(w, h, grey, q))}).to_string());
@@ -690,32 +751,29 @@ fn build(a: &Args) -> Result<String, String> {
     p.fm_emphasis_comp = fm_comp;
     p.lead_in_s = if modem.starts_with("ultra-") { 0.0 } else { lead_in };
     let s = if sign { Some(signer()?) } else { None };
-    let (mut layout, mut objects, mut codec) = t.plain.clone().ok_or("nothing to send: choose a picture or a file")?;
+    let (mut layout, mut objects, mut codec) = plain.ok_or("nothing to send: choose a picture or a file")?;
     if !passphrase.is_empty() || s.is_some() {
         // always from the plain content (a build without encryption after one with)
         let seal = ic::filedata::Seal { passphrase: Some(&passphrase).filter(|p| !p.is_empty()).map(|p| p.as_str()),
                                         signer: s.as_ref().map(|s| (s, now())) };
         objects = if codec == ic::packet::CODEC_WEBP {
-            let webp = t.whole_webp.clone().ok_or("the whole picture is missing")?;
+            let webp = whole_webp.ok_or("the whole picture is missing")?;
             ic::filedata::encode(&webp, "picture.webp", p.symbol_size(), false, false, true, &seal)
         } else {
-            let (data, name, text, voice) = t.file_src.clone().ok_or("the file is missing")?;
+            let (data, name, text, voice) = file_src.ok_or("the file is missing")?;
             ic::filedata::encode(&data, &name, p.symbol_size(), text, voice, false, &seal)
         }.map_err(|e| format!("{e:?}"))?;
         layout = Layout { mode: ic::picture::LAYOUT_FILE, width: objects.len() as u16, height: 0, cols: 1, rows: 1 };
         codec = ic::packet::CODEC_FILE;
     }
-    t.layout = layout;
-    t.objects = objects;
-    t.codec = codec;
-    let payload: usize = t.objects.iter().map(|o| o.len()).sum();
+    let payload: usize = objects.iter().map(|o| o.len()).sum();
     if codec == ic::packet::CODEC_FILE {
         let hard = limits(&modem).1;
         if payload > hard {
             return Err(format!("too large for {modem}: at most {} on air", ic::filedata::describe_size(hard)));
         }
     }
-    let refs: Vec<&[u8]> = t.objects.iter().map(|o| o.as_slice()).collect();
+    let refs: Vec<&[u8]> = objects.iter().map(|o| o.as_slice()).collect();
     // the plan only: the audio is streamed when played or saved (signal_open / signal_save)
     let stream = ic::tx_stream::TxStream::new(&refs, &layout, codec, &p, 0, MORE_FRACTION).map_err(|e| e.to_string())?;
     let airtime = stream.total_samples() as f64 / FS;
@@ -744,19 +802,26 @@ fn build(a: &Args) -> Result<String, String> {
     let rows: Vec<Value> = k_of.iter().map(|(&o, &k)| json!([o, ic::picture::object_label(Some(&layout), o), k, n_of[&o]])).collect();
     let blocks: Vec<Value> = timeline.iter().map(|b| json!([b.start as f64 / FS, b.end as f64 / FS,
         b.packets.iter().map(|&(o, e)| [o, e]).collect::<Vec<_>>()])).collect();
-    t.analog_signal.clear();
-    t.more_round = 0;
-    t.reader = None;
-    t.params = Some(p);
+    drop(stream);
+    let mut kept = Some((layout, objects, codec, p));
+    store(&mut |t: &mut Tx| {
+        let (layout, objects, codec, p) = kept.take().expect("stored once");
+        t.layout = layout;
+        t.objects = objects;
+        t.codec = codec;
+        t.analog_signal = Arc::default();
+        t.params = Some(p);
+    })?;
     Ok(json!({"airtime": airtime, "text": text, "rows": rows, "blocks": blocks}).to_string())
 }
 
+/// A "Send more" round: its airtime from the plan (no packet coded: this runs on the app's
+/// UI thread; the signal is made when played).
 fn build_more(rnd: usize) -> Result<String, String> {
     let mut t = tx();
     let p = t.params.clone().ok_or("build first")?;
     let refs: Vec<&[u8]> = t.objects.iter().map(|o| o.as_slice()).collect();
-    let s = ic::tx_stream::TxStream::new(&refs, &t.layout, t.codec, &p, rnd, MORE_FRACTION).map_err(|e| e.to_string())?;
-    let secs = s.total_samples() as f64 / FS;
+    let secs = ic::tx::airtime_objects(&refs, &t.layout, &p, rnd, MORE_FRACTION).map_err(|e| e.to_string())?;
     t.more_round = rnd;
     Ok(json!({"airtime": secs, "text": format!("Send more round {rnd}: {secs:.1} s of new packets ({:.0}% of K)",
                                                MORE_FRACTION * 100.0)}).to_string())
@@ -765,44 +830,50 @@ fn build_more(rnd: usize) -> Result<String, String> {
 /// The whole signal as 16-bit stereo PCM (AudioTrack). Kept for the old screens: a long
 /// transmission is read with signal_open / signal_read instead.
 fn signal_pcm16(speaker: &str, level: f64, more: bool) -> Result<Vec<u8>, String> {
-    let mut t = tx();
-    let (r, total) = t.open(speaker, level, more)?;
-    t.reader = Some(r);
+    // (its own reader, without the lock: a signal being played goes on)
+    let (mut r, total) = open_reader(speaker, level, more)?;
     let mut out = Vec::with_capacity(total * 4);
     loop {
-        let x = t.read(1 << 16)?;
+        let x = r.read(1 << 16)?;
         if x.is_empty() {
             break;
         }
         out.extend(pcm16_stereo(&x, speaker));
     }
-    t.reader = None;
     Ok(out)
 }
 
 /// The signal into a WAV file, piece by piece (ic::wav::write's format: mono for "both",
-/// else stereo with one side silent). JSON {"bytes", "seconds"}.
+/// else stereo with one side silent). JSON {"bytes", "seconds"}. Its own reader, without
+/// the lock (stability plan C5a: saving an hour of sound held it for the whole save, so
+/// Send waited silently); a failed save leaves no half-written file.
 fn signal_save(path: &str, speaker: &str, level: f64, more: bool) -> Result<String, String> {
     use std::io::Write;
-    let mut t = tx();
-    let (r, total) = t.open(speaker, level, more)?;
-    t.reader = Some(r);
+    let (mut r, total) = open_reader(speaker, level, more)?;
     let ch: usize = if speaker == "both" { 1 } else { 2 };
-    let n = (total * ch * 2) as u32;
+    // a WAV file counts its bytes in 32 bits: at most 4 GB (12 h mono, 6 h stereo)
+    let n = u32::try_from(total * ch * 2).ok().filter(|n| *n <= u32::MAX - 36).ok_or_else(|| {
+        format!("{:.1} h of sound is too long for a WAV file (at most 4 GB)", total as f64 / FS / 3600.0)
+    })?;
     let mut head = ic::wav::write(&[], FS as u32, speaker);
     head[4..8].copy_from_slice(&(36 + n).to_le_bytes());
     head[40..44].copy_from_slice(&n.to_le_bytes());
-    let mut f = std::io::BufWriter::new(std::fs::File::create(path).map_err(|e| format!("{path}: {e}"))?);
-    f.write_all(&head).map_err(|e| e.to_string())?;
-    loop {
-        let x = t.read(1 << 16)?;
-        if x.is_empty() {
-            break;
+    let mut write = || -> Result<(), String> {
+        let mut f = std::io::BufWriter::new(std::fs::File::create(path).map_err(|e| format!("{path}: {e}"))?);
+        f.write_all(&head).map_err(|e| e.to_string())?;
+        loop {
+            let x = r.read(1 << 16)?;
+            if x.is_empty() {
+                break;
+            }
+            f.write_all(&ic::wav::write(&x, FS as u32, speaker)[44..]).map_err(|e| e.to_string())?;
         }
-        f.write_all(&ic::wav::write(&x, FS as u32, speaker)[44..]).map_err(|e| e.to_string())?;
+        f.flush().map_err(|e| e.to_string())
+    };
+    if let Err(e) = write() {
+        let _ = std::fs::remove_file(path);
+        return Err(e);
     }
-    t.reader = None;
-    f.flush().map_err(|e| e.to_string())?;
     Ok(json!({"bytes": 44 + n as u64, "seconds": total as f64 / FS}).to_string())
 }
 
@@ -898,4 +969,67 @@ fn net_rate(modem: &str) -> Result<f64, String> {
     };
     let (a, b) = (time(50_000)?, time(150_000)?);
     Ok(100_000.0 * 8.0 / (b - a).max(1e-9))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(name: &str, args: Value, blobs: &[Vec<u8>]) -> Out {
+        let v = args.as_array().unwrap().clone();
+        call(name, &Args(&v), blobs).unwrap_or_else(|e| panic!("{name}: {e}"))
+    }
+
+    fn text(o: Out) -> String {
+        match o {
+            Out::Str(s) => s,
+            Out::Bytes(_) => panic!("text expected"),
+        }
+    }
+
+    fn bytes(o: Out) -> Vec<u8> {
+        match o {
+            Out::Bytes(b) => b,
+            Out::Str(s) => panic!("bytes expected, got {s}"),
+        }
+    }
+
+    /// Stability plan C5a, one test (the transmit state is one per process): the modem
+    /// list's airtime (from the plan) == the built signal's; saving a WAV or making the
+    /// whole signal while a signal is being played leaves the player reading on.
+    #[test]
+    fn airtime_and_readers() {
+        let data: Vec<u8> = (0..9000u32).map(|i| (i * 7 % 251) as u8).collect();
+        for modem in ["air-16qam", "narrow-bpsk", "fsk4", "ultra-qpsk"] {
+            run("encode_file", json!(["data.bin", false, modem, false]), &[data.clone()]);
+            let listed: f64 = text(run("airtime", json!([modem]), &[])).parse().unwrap();
+            let plan: Value = serde_json::from_str(&text(run("build", json!([modem, "auto", 32, 0, -1.0, false, "", false, 0.0]), &[])))
+                .unwrap();
+            let built = plan["airtime"].as_f64().unwrap();
+            assert!((listed - built).abs() < 1e-3, "{modem}: listed {listed} s, built {built} s");
+        }
+        // a player reads a piece, a save and a whole-signal call run, the player goes on
+        let opened: Value = serde_json::from_str(&text(run("signal_open", json!(["both", 0.8, false]), &[]))).unwrap();
+        let frames = opened["frames"].as_u64().unwrap() as usize;
+        let mut got = bytes(run("signal_read", json!([4800]), &[])).len() / 4;
+        let path = std::env::temp_dir().join(format!("phonon_c5a_{}.wav", std::process::id()));
+        let saved: Value = serde_json::from_str(&text(run("signal_save", json!([path.to_str().unwrap(), "both", 0.8, false]), &[])))
+            .unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), saved["bytes"].as_u64().unwrap());
+        assert_eq!(saved["bytes"].as_u64().unwrap(), 44 + 2 * frames as u64);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(bytes(run("signal_pcm16", json!(["both", 0.8, false]), &[])).len(), 4 * frames);
+        loop {
+            let n = bytes(run("signal_read", json!([48000]), &[])).len() / 4;
+            if n == 0 {
+                break;
+            }
+            got += n;
+        }
+        assert_eq!(got, frames, "the player read the whole signal");
+        // a save that cannot be written leaves nothing and says why
+        let bad = std::env::temp_dir().join("phonon_no_such_dir").join("x.wav");
+        let v = json!([bad.to_str().unwrap(), "both", 0.8, false]);
+        assert!(call("signal_save", &Args(v.as_array().unwrap()), &[]).is_err());
+    }
 }

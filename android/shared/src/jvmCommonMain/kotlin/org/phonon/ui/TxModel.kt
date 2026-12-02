@@ -206,17 +206,21 @@ object TxModel {
 
     private val encoder = org.phonon.app.LatestWorker("encode")
 
-    /** Seconds on air for the modems of a list (in the background, one by one). */
+    /** Seconds on air for the modems of a list (in the background, one by one; one list at
+     *  a time, the newest next: each change used to start one more thread). The core reads
+     *  them from the plan without coding anything (C5a). */
     fun computeAirtimes(list: List<ModemChoice>) {
         val version = encodeVersion
-        thread(name = "airtimes") {
+        airtimeWorker.submit {
             for (m in list) {
-                if (encodeVersion != version) return@thread
+                if (encodeVersion != version) return@submit
                 val s = runCatching { Core.str("airtime", m.id).toDouble() }.getOrNull() ?: continue
                 post { if (encodeVersion == version) airtimes[m.id] = s }
             }
         }
     }
+
+    private val airtimeWorker = org.phonon.app.LatestWorker("airtimes")
 
     fun build() {
         val snapshot = key()
@@ -240,6 +244,9 @@ object TxModel {
                     builtKey = snapshot
                     building = false
                 }
+            } catch (e: OutOfMemoryError) {
+                // (an Error, not an Exception: "Building…" stayed for ever; C5a)
+                post { plan = tr("Cannot encode: not enough memory. Choose a smaller size."); builtKey = null; building = false }
             } catch (e: Exception) {
                 post { plan = trf("Error: %s", e.message); builtKey = null; building = false }
             }

@@ -365,4 +365,42 @@ mod tests {
             assert!(got.len() == whole.len() && got.iter().zip(&whole).all(|(a, b)| a.to_bits() == b.to_bits()), "{modem}");
         }
     }
+
+    /// tx::airtime_objects (the plan only, no encoding: what the apps' modem list shows,
+    /// stability plan C5a) == the streamed signal's length, for every digital modem and kind
+    /// of content: one object, a file of several, a hybrid picture (robust preview part +
+    /// the rest), tiles, a "send more" round, a lead-in tone, a custom band.
+    #[test]
+    fn airtime_from_the_plan_equals_the_signal() {
+        let obj = |n: usize, s: usize| -> Vec<u8> { (0..n).map(|i| ((i * 31 + s * 7) % 251) as u8).collect() };
+        let one = vec![obj(3000, 0)];
+        let file = vec![obj(5000, 1), obj(5000, 2), obj(1200, 3)];
+        let hybrid = vec![obj(700, 4), obj(4000, 5), obj(3900, 6), obj(4100, 7), obj(3800, 8)];
+        let tiles = vec![obj(2500, 9), obj(2600, 10), obj(2400, 11), obj(2700, 12)];
+        let contents: [(&str, Vec<Vec<u8>>, Layout); 4] = [
+            ("raw", one, Layout { mode: 0, width: 0, height: 0, cols: 1, rows: 1 }),
+            ("file", file, Layout { mode: 3, width: 3, height: 0, cols: 1, rows: 1 }),
+            ("hybrid", hybrid, Layout { mode: 2, width: 640, height: 480, cols: 2, rows: 2 }),
+            ("tiles", tiles, Layout { mode: 1, width: 640, height: 480, cols: 2, rows: 2 }),
+        ];
+        let mut modems: Vec<String> = header::MODEM_IDS.iter().flatten()
+            .filter(|m| !crate::analog::is_analog(m) && !crate::jscc::is_neural(m)).map(|m| m.to_string()).collect();
+        modems.push("narrow-qpsk@1000-2000".into());
+        for modem in &modems {
+            for (what, objs, l) in &contents {
+                let refs: Vec<&[u8]> = objs.iter().map(|o| o.as_slice()).collect();
+                for (more, lead) in [(0usize, 0.0), (1, 0.0), (0, 1.5)] {
+                    let mut p = TxParams::new(modem, None, 32, None, None).unwrap();
+                    if lead > 0.0 && is_ultra(modem) {
+                        continue; // (no lead-in tone on the ultra modems)
+                    }
+                    p.lead_in_s = lead;
+                    let s = TxStream::new(&refs, l, 0, &p, more, tx::MORE_FRACTION).unwrap();
+                    let plan = tx::airtime_objects(&refs, l, &p, more, tx::MORE_FRACTION).unwrap();
+                    let signal = s.total_samples() as f64 / SR;
+                    assert!((plan - signal).abs() < 1e-9, "{modem} {what} more {more} lead {lead}: plan {plan} s, signal {signal} s");
+                }
+            }
+        }
+    }
 }
