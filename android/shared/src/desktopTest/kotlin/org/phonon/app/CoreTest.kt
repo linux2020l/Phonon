@@ -33,6 +33,52 @@ class CoreTest {
         assertTrue(names["air-16qam"] == "air-16qam", names.toString())
     }
 
+    /** The receive lamps through the JNI layer: a text message arrives (the last lamp is
+     *  named "text"; narrow-bpsk has no pilot: merged while it plays), then silence: the
+     *  result holds 5 s, is pale until 20 s, then the lamps go out (the author, 2026-12-02). */
+    @Test
+    fun lampsHoldPaleAndGoOutAfterATransmission() {
+        Core.strWith("encode_file", arrayOf("CQ de N0CALL".toByteArray()), "message.txt", true, "narrow-bpsk")
+        Core.str("build", "narrow-bpsk", "auto", 32, 0, -1.0, false, "", false, 0.0)
+        val stereo = Core.bytes("signal_pcm16", "both", 0.8, false)
+        val mono = ByteArray(stereo.size / 2)
+        for (i in 0 until stereo.size / 4) { mono[2 * i] = stereo[4 * i]; mono[2 * i + 1] = stereo[4 * i + 1] }
+        var done = false
+        var merged = false
+        val rx = CoreReceiver(object : RxListener {
+            override fun onEvent(kind: String, json: String) { if (kind == "done") done = true }
+        })
+        fun status() = Json.parseToJsonElement(rx.statusJson(-20.0)).jsonObject
+        fun lamps(o: kotlinx.serialization.json.JsonObject) =
+            listOf("preamble", "header", "data", "picture").map { o[it]!!.jsonPrimitive.content }
+        fun pale(o: kotlinx.serialization.json.JsonObject) = o["pale"]!!.jsonArray.map { it.jsonPrimitive.content }
+        try {
+            val step = 9600                                    // 100 ms of 16-bit mono at 48 kHz
+            var i = 0
+            while (i < mono.size) {
+                rx.feedPcm16(mono.copyOfRange(i, minOf(mono.size, i + step))); i += step
+                merged = merged || status()["pilot_merged"]!!.jsonPrimitive.content == "true"
+            }
+            val silence = ByteArray(step)
+            fun quiet(seconds: Int) = repeat(seconds * 10) { rx.feedPcm16(silence) }
+            var waited = 0
+            while (!done && waited < 10) { quiet(1); waited++ }
+            assertTrue(done, "no done")
+            assertTrue(merged, "pilot not merged for narrow-bpsk")
+            var s = status()
+            assertTrue(s["content"]!!.jsonPrimitive.content == "text", s.toString())
+            assertTrue(lamps(s) == listOf("ok", "ok", "ok", "ok") && pale(s).isEmpty(), s.toString())
+            quiet(7)
+            s = status()
+            assertTrue(lamps(s) == listOf("ok", "ok", "ok", "ok") && pale(s).size == 4, s.toString())
+            quiet(15)
+            s = status()
+            assertTrue(lamps(s) == listOf("off", "off", "off", "off") && pale(s).isEmpty(), s.toString())
+        } finally {
+            rx.close()
+        }
+    }
+
     @Test
     fun buildsATextSignal() {
         val built = Core.strWith("encode_file", arrayOf("CQ de N0CALL".toByteArray()), "message.txt", true, "air-16qam")

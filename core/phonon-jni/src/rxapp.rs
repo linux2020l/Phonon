@@ -50,6 +50,8 @@ pub struct RxApp {
     /// the lamps show SSTV (an SSTV event came after the last Phonon preamble)
     sstv_shown: bool,
     sstv_done: bool,
+    /// when the SSTV picture ended (audio seconds): its lamps fade like Phonon's
+    sstv_ended: Option<f64>,
     /// Settings -> "Classic SSTV too" (off: weak devices, false starts)
     sstv_on: bool,
     /// a WAV file being read piece by piece (P6): its decoder and 100 ms pieces
@@ -99,7 +101,7 @@ pub fn new_receiver() -> i64 {
                                   partial: BTreeMap::new(), file: None, saved: String::new(), content: 0, failed: vec![],
                                   pending: VecDeque::new(),
                                   sstv: ic::sstv::Live::new(true), sstv_pic: None,
-                                  sstv_shown: false, sstv_done: false, sstv_on: true, wav: None });
+                                  sstv_shown: false, sstv_done: false, sstv_ended: None, sstv_on: true, wav: None });
     h
 }
 
@@ -255,16 +257,33 @@ pub fn call(h: i64, name: &str, a: &Args) -> Res {
         }))),
         "status_json" => {
             let level = a.0.first().and_then(|v| v.as_f64()).unwrap_or(-120.0);
+            let now = r.now();
+            r.status.set_time(now);
+            // cut off: the receiver stopped, no "done" came and none waits in the queue
+            if r.status.active() && r.pending.is_empty() && !r.rx.receiving() {
+                r.status.stopped();
+            }
             let l = r.status.lamps((level > -119.0).then_some(level), r.rx.pilot_locked());
             if let (true, Some(p)) = (r.sstv_shown, &r.sstv_pic) {
-                // SSTV: input, sync pulses, VIS (warn: mode from the pulses), mode, lines, picture
+                // SSTV: input, sync pulses, VIS (warn: mode from the pulses), mode, lines, picture;
+                // after its end the lamps (not input) hold, pale and go out like Phonon's
                 let m = p.mode;
                 let picture = if !r.sstv_done { "off" } else if p.rows >= m.height { "ok" } else { "warn" };
+                let age = r.sstv_ended.map(|t| now - t);
+                let mut pale = vec![];
+                let mut f = |name: &'static str, s: &'static str| {
+                    let (s, p) = ic::rx_status::faded(s, age);
+                    if p {
+                        pale.push(name);
+                    }
+                    s
+                };
+                let lamps = [f("pilot", if p.syncs > 0 { "ok" } else { "off" }), f("preamble", if p.vis { "ok" } else { "warn" }),
+                             f("header", "ok"), f("data", if p.rows > 0 { "ok" } else { "off" }), f("picture", picture)];
                 return Ok(Out::Str(json!({
                     "labels": ["input", "sync", "VIS", "mode", "lines", "picture"],
-                    "input": l.input, "pilot": if p.syncs > 0 { "ok" } else { "off" },
-                    "preamble": if p.vis { "ok" } else { "warn" }, "header": "ok",
-                    "data": if p.rows > 0 { "ok" } else { "off" }, "picture": picture,
+                    "input": l.input, "pilot": lamps[0], "preamble": lamps[1], "header": lamps[2],
+                    "data": lamps[3], "picture": lamps[4], "content": "picture", "pale": pale, "pilot_merged": false,
                     "snr_db": if p.snr_db.is_finite() { json!(p.snr_db) } else { Value::Null },
                     "need_db": Value::Null, "modem": format!("SSTV {}", m.name),
                     "text": format!("SSTV {}{}, tuning {:+.0} Hz, clock {:+.0} ppm", m.name,
@@ -274,7 +293,8 @@ pub fn call(h: i64, name: &str, a: &Args) -> Res {
                 }).to_string()));
             }
             Ok(Out::Str(json!({"input": l.input, "pilot": l.pilot, "preamble": l.preamble, "header": l.header,
-                               "data": l.data, "picture": l.picture, "snr_db": l.snr_db, "need_db": l.need_db,
+                               "data": l.data, "picture": l.picture, "content": l.content, "pale": l.pale,
+                               "pilot_merged": l.pilot_merged, "snr_db": l.snr_db, "need_db": l.need_db,
                                "modem": l.modem, "text": l.text, "progress": l.progress}).to_string()))
         }
         "file_bytes" => Ok(Out::Bytes(r.file.as_ref().map_or(vec![], |f| f.data.clone()))),
@@ -289,6 +309,11 @@ pub fn call(h: i64, name: &str, a: &Args) -> Res {
 }
 
 impl RxApp {
+    /// Audio seconds fed so far: the lamps' clock (a file read fast keeps its end state).
+    fn now(&self) -> f64 {
+        self.rx.store().end() as f64 / FS
+    }
+
     fn is_file(&self) -> bool {
         self.layout.is_some_and(|l| l.mode == ic::picture::LAYOUT_FILE)
     }
@@ -314,6 +339,7 @@ impl RxApp {
         self.sstv_pic = Some(p);
         self.sstv_shown = true;
         self.sstv_done = kind == "sstv_done";
+        self.sstv_ended = self.sstv_done.then(|| self.now());
         (kind.to_string(), out.to_string())
     }
 
@@ -323,7 +349,11 @@ impl RxApp {
             // the post-processing's progress (the UI shows it later; unknown kinds are ignored)
             StreamEvent::Post { done, total } => ("post", json!({"done": done, "total": total})),
             StreamEvent::Done(d) => {
-                self.status.done(d.result.as_ref().map(|r| r.ok()));
+                self.status.set_time(self.now());
+                // the data lamp after the end: the share of ALL the transmission's codewords
+                let share = d.result.as_ref().filter(|r| r.codewords_total > 0)
+                    .map(|r| r.codewords_total.saturating_sub(r.codewords_failed) as f64 / r.codewords_total as f64);
+                self.status.done(d.result.as_ref().map(|r| r.ok()), share);
                 let out = match d.result {
                     Some(r) => {
                         for (&o, v) in &r.objects {
@@ -354,6 +384,7 @@ impl RxApp {
                 ("done", out)
             }
             StreamEvent::Rx(ev) => {
+                self.status.set_time(self.now());
                 self.status.event(&ev);
                 match ev {
                     Event::Preamble { start, score, freq_offset_hz, header, newer, fast_header } => {

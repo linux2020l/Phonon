@@ -25,6 +25,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -141,28 +147,52 @@ fun RxStatus(st: JsonObject?, level: Double?, s: Settings, waterfall: Boolean = 
  * How far reception got (Phonon: input ... picture; SSTV: its own names) as ONE strip of
  * joined segments, each in its state's colour with its word inside (never colour alone).
  * Across: input on the left. Upright: input at the bottom, picture at the top.
+ *
+ * The core decides the states (rx_status.rs): an ended transmission's result holds 5 s,
+ * then shows pale ("pale") until 20 s, then goes out. The last lamp is named by what
+ * arrives ("content": picture, file, text, voice, encrypted). While a transmission
+ * without a pilot is received ("pilot_merged") the pilot segment shrinks into input.
+ * Every colour change fades in ~0.2 s, like an incandescent bulb, instead of blinking
+ * (the author, 2026-12-02); the animations run only while something changes.
  */
 @Composable
 private fun LampStrip(st: JsonObject?, vertical: Boolean, modifier: Modifier) {
     val names = listOf("input", "pilot", "preamble", "header", "data", "picture")
-    val labels = st?.get("labels")?.jsonArray?.map { it.jsonPrimitive.content } ?: names
+    val content = st?.get("content")?.jsonPrimitive?.contentOrNull ?: "picture"
+    val labels = st?.get("labels")?.jsonArray?.map { it.jsonPrimitive.content } ?: (names.dropLast(1) + content)
+    val pale = st?.get("pale")?.jsonArray?.map { it.jsonPrimitive.content }?.toSet() ?: emptySet()
+    val merged = st?.get("pilot_merged")?.jsonPrimitive?.booleanOrNull == true
+    // 1 = the pilot segment shown, 0 = merged into input (input takes its share)
+    val pilotShare by animateFloatAsState(if (merged) 0f else 1f, tween(250), label = "pilot")
     val sig = LocalSignal.current
+    val idle = MaterialTheme.colorScheme.surfaceVariant
     val order = if (vertical) names.indices.reversed() else names.indices
     @Composable
     fun segment(i: Int, m: Modifier) {
         val state = st?.get(names[i])?.jsonPrimitive?.content ?: "off"
         val lit = state != "off"
-        Box(m.background(if (lit) lampColor(state) else MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-            Text(labels.getOrElse(i) { names[i] }, fontSize = 11.sp, maxLines = 1,
-                fontWeight = if (lit) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (lit) Color(0xFF06110B) else sig.faint)
+        val faint = names[i] in pale
+        val target = when {
+            !lit -> idle
+            faint -> lerp(lampColor(state), idle, 0.6f)
+            else -> lampColor(state)
+        }
+        val ink = Color(0xFF06110B)
+        val bg by animateColorAsState(target, tween(220), label = "lamp")
+        val fg by animateColorAsState(when { !lit -> sig.faint; faint -> ink.copy(alpha = 0.55f); else -> ink },
+            tween(220), label = "word")
+        Box(m.background(bg), contentAlignment = Alignment.Center) {
+            Text(lampWord(labels.getOrElse(i) { names[i] }), fontSize = 11.sp, maxLines = 1, softWrap = false,
+                fontWeight = if (lit && !faint) FontWeight.SemiBold else FontWeight.Normal, color = fg)
         }
     }
+    // the weight of each segment: input grows by what the pilot gives up
+    fun share(i: Int) = when (i) { 0 -> 2f - pilotShare; 1 -> pilotShare; else -> 1f }
     val shape = RoundedCornerShape(8.dp)
     if (vertical) Column(modifier.clip(shape), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        order.forEach { segment(it, Modifier.weight(1f).fillMaxWidth()) }
+        order.forEach { i -> key(i) { if (share(i) > 0.01f) segment(i, Modifier.weight(share(i)).fillMaxWidth()) } }
     } else Row(modifier.clip(shape), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        order.forEach { segment(it, Modifier.weight(1f).fillMaxHeight()) }
+        order.forEach { i -> key(i) { if (share(i) > 0.01f) segment(i, Modifier.weight(share(i)).fillMaxHeight()) } }
     }
 }
 

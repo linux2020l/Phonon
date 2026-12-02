@@ -371,7 +371,7 @@ fn rx_status_run<'py>(py: Python<'py>, events: Vec<Bound<'py, pyo3::types::PyTup
             "object" => st.event(&Event::Object { obj: e.get_item(1)?.extract()?, data: vec![] }),
             "partial" => st.event(&Event::Partial { obj: e.get_item(1)?.extract()?, data: e.get_item(2)?.extract()?,
                                                     length: 0 }),
-            "done" => st.done(e.get_item(1)?.extract()?),
+            "done" => st.done(e.get_item(1)?.extract()?, None),
             _ => return Err(PyValueError::new_err(kind)),
         }
         let l = st.lamps(peak_db, pilot);

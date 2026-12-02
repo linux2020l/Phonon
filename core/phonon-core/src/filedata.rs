@@ -255,6 +255,12 @@ fn unwrap_plain(wrapped: &[u8]) -> Result<FileData, BadFile> {
 
 /// (name, size, text) from object 0 alone (filedata.peek); None for a sealed file.
 pub fn peek(first_object: &[u8]) -> Option<(String, u32, bool)> {
+    peek_flags(first_object).map(|(name, size, flags)| (name, size, flags & FLAG_TEXT != 0))
+}
+
+/// (name, size, flags: FLAG_TEXT / FLAG_VOICE / FLAG_IMAGE) from object 0 alone; None for
+/// a sealed file. The receiver display names its last lamp by them (text, voice, ...).
+pub fn peek_flags(first_object: &[u8]) -> Option<(String, u32, u8)> {
     let mut o = first_object;
     if signing::is_signed(o) && o.len() > 2 {
         o = o.get(signing::inner_offset(o)..).unwrap_or(&[]);
@@ -264,7 +270,7 @@ pub fn peek(first_object: &[u8]) -> Option<(String, u32, bool)> {
         return None;
     }
     let name = safe_name(&String::from_utf8_lossy(&o[p.head..p.head + p.name_len]));
-    Some((name, p.size, p.flags & FLAG_TEXT != 0))
+    Some((name, p.size, p.flags))
 }
 
 /// Why encode refuses.

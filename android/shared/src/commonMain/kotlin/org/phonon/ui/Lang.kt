@@ -19,3 +19,9 @@ fun tr(s: String): String = when (Lang.code) {
     "uk" -> UK[s] ?: s
     else -> s
 }
+
+/** A receive lamp's word in the current language (UK_LAMPS). */
+fun lampWord(s: String): String = when (Lang.code) {
+    "uk" -> UK_LAMPS[s] ?: s
+    else -> s
+}

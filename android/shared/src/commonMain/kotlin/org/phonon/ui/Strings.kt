@@ -329,3 +329,14 @@ val UK: Map<String, String> = mapOf(
     "List height" to "Висота списку",
     "About" to "Про програму",
 )
+
+/**
+ * The receive lamps' words (core status_json: the stage names, the last lamp's content
+ * kind, SSTV's own names). Apart from UK: short lowercase words like "text" or "file"
+ * would clash with other keys there. Short on purpose: a lamp is ~55-84 dp wide.
+ */
+val UK_LAMPS: Map<String, String> = mapOf(
+    "input" to "вхід", "pilot" to "пілот", "preamble" to "преамбула", "header" to "заголовок",
+    "data" to "дані", "picture" to "картинка", "file" to "файл", "text" to "текст", "voice" to "голос",
+    "encrypted" to "шифр", "sync" to "синхро", "mode" to "режим", "lines" to "рядки",
+)

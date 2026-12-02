@@ -1,5 +1,6 @@
 //! The receiver's lamps and SNR bar for a display (python/phonon/rx_status.py, DESIGN
-//! E21). Not normative: display only. Feed it every receiver event, poll lamps().
+//! E21). Not normative: display only. Feed it every receiver event (set_time before each),
+//! poll lamps(); done() / stopped() end a transmission.
 //!
 //! Lamps: input, pilot, preamble, header, data, picture; each "off" | "ok" | "warn" | "bad".
 
@@ -62,6 +63,35 @@ pub fn need_db(modem: &str, fec: &str) -> Option<f64> {
     Some(n + rate_db(fec) - rate_db(default))
 }
 
+/// After a transmission ends, its lamps keep their colour this long (seconds of audio) ...
+pub const HOLD_S: f64 = 5.0;
+/// ... then show it pale until this age, then go out: the display shows what happens NOW,
+/// an old result only fading (the author, 2026-12-02).
+pub const FADE_S: f64 = 20.0;
+
+/// What a lamp shows `age` seconds after its end (None: not ended): (state, pale).
+pub fn faded(state: &'static str, age: Option<f64>) -> (&'static str, bool) {
+    match age {
+        None => (state, false),
+        Some(a) if a < HOLD_S => (state, false),
+        Some(a) if a < FADE_S => (state, state != "off"),
+        Some(_) => ("off", false),
+    }
+}
+
+/// The transmission carries a Doppler pilot: the air profile has it in its carrier notch,
+/// the ultra modems always (tx_stream). Without one the display joins the pilot lamp to
+/// the input lamp while such a transmission is received (the author, 2026-12-02).
+pub fn has_pilot(modem: &str) -> bool {
+    let b = base_name(modem);
+    b.starts_with("air-") || b.starts_with("ultra-")
+}
+
+/// ok / warn / bad by the share of decoded codewords.
+fn share_state(share: f64) -> &'static str {
+    if share >= DATA_OK { "ok" } else if share >= DATA_WARN { "warn" } else { "bad" }
+}
+
 /// The lamps for the display (RxStatus.lamps).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Lamps {
@@ -70,7 +100,14 @@ pub struct Lamps {
     pub preamble: &'static str,
     pub header: &'static str,
     pub data: &'static str,
+    /// the last lamp (its name: `content`)
     pub picture: &'static str,
+    /// what the last lamp stands for: picture | file | text | voice | encrypted
+    pub content: &'static str,
+    /// the lamps showing an ended transmission's result pale (HOLD_S .. FADE_S after it)
+    pub pale: Vec<&'static str>,
+    /// a transmission without a pilot is being received: the pilot lamp joins the input lamp
+    pub pilot_merged: bool,
     pub snr_db: Option<f64>,
     pub need_db: Option<f64>,
     pub modem: String,
@@ -79,20 +116,51 @@ pub struct Lamps {
     pub progress: String,
 }
 
-/// A file being received: what its first bytes told (filedata::peek).
+/// A file being received: what its first bytes told (filedata::peek_flags).
 #[derive(Debug, Clone, PartialEq)]
-enum FileSeen { Unknown, Named(String, u32), Sealed }
+enum FileSeen { Unknown, Named(String, u32, u8), Sealed }
 
 /// One object's packets so far (distinct ESIs), its K and whether it is solved.
 #[derive(Debug, Clone, Default)]
 struct ObjSeen { esis: std::collections::BTreeSet<u16>, k: usize, done: bool }
 
+/// One lamp of a transmission: its state and, once that transmission has ended (or the
+/// lamp showed something that ended at once, a stray preamble), when (audio seconds).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Lamp { state: &'static str, ended: Option<f64> }
+
+impl Lamp {
+    const OFF: Lamp = Lamp { state: "off", ended: None };
+
+    fn on(state: &'static str) -> Lamp {
+        Lamp { state, ended: None }
+    }
+
+    fn shown(&self, now: f64) -> (&'static str, bool) {
+        faded(self.state, self.ended.map(|t| now - t))
+    }
+}
+
+/// The receiver's display state. Lamps input and pilot show the input NOW; preamble,
+/// header, data and the last lamp show one transmission, from its first readable header
+/// to its end ("done", or the receiver stopping without one: cut off), then its result
+/// for HOLD_S, pale until FADE_S, then nothing. Time is the audio's (set_time), so a
+/// recording opened from a file keeps its end state on the screen.
 #[derive(Debug, Clone)]
 pub struct RxStatus {
-    preamble: &'static str,
-    header: &'static str,
-    data: &'static str,
-    picture: &'static str,
+    preamble: Lamp,
+    header: Lamp,
+    data: Lamp,
+    picture: Lamp,
+    /// a transmission is being received (a readable header came) and has not ended
+    active: bool,
+    /// its modem, from the header (the pilot lamp)
+    tx_modem: String,
+    /// audio seconds so far
+    now: f64,
+    /// every block's (ok, n) of this transmission, newest result per block: the data lamp
+    /// of a transmission cut off without a "done"
+    blocks: std::collections::BTreeMap<i64, (usize, usize)>,
     snr_db: Option<f64>,
     need: Option<f64>,
     modem: String,
@@ -106,84 +174,148 @@ pub struct RxStatus {
 
 impl Default for RxStatus {
     fn default() -> Self {
-        RxStatus { preamble: "off", header: "off", data: "off", picture: "off", snr_db: None, need: None,
+        RxStatus { preamble: Lamp::OFF, header: Lamp::OFF, data: Lamp::OFF, picture: Lamp::OFF, active: false,
+                   tx_modem: String::new(), now: 0.0, blocks: Default::default(), snr_db: None, need: None,
                    modem: String::new(), block_text: String::new(), finished: false, layout: None,
                    objects: Default::default(), file: FileSeen::Unknown, image_id: None }
     }
 }
 
 impl RxStatus {
+    /// The audio time now (seconds since the receiver started): before each event and poll.
+    pub fn set_time(&mut self, now_s: f64) {
+        self.now = now_s;
+    }
+
+    /// A transmission is being received (a readable header, no end yet).
+    pub fn active(&self) -> bool {
+        self.active
+    }
+
     /// Every receiver event, as it comes.
     pub fn event(&mut self, e: &Event) {
         match e {
-            Event::Preamble { header, .. } => {
-                let post = header.as_ref().is_some_and(|h| h.postamble);
-                if self.finished && post {
-                    return; // the END of the transmission just shown (its postamble)
+            Event::Preamble { header, .. } => match header {
+                Some(h) => {
+                    if self.finished && h.postamble {
+                        return; // the END of the transmission just shown (its postamble)
+                    }
+                    // the next transmission: start the row again. Also when ANOTHER picture
+                    // starts before the last one ended (cut off, or its end not heard): its
+                    // lamps must not stay (the author, 2026-11-29)
+                    if !self.active || self.image_id.is_some_and(|id| id != h.image_id) {
+                        *self = RxStatus { now: self.now, ..RxStatus::default() };
+                    }
+                    self.active = true;
+                    self.image_id = Some(h.image_id);
+                    self.tx_modem = h.modem.clone();
+                    self.preamble = Lamp::on("ok");
+                    self.header = Lamp::on("ok");
+                    if self.layout.is_none() {
+                        self.layout = Some(h.layout);
+                    }
                 }
-                // the next transmission: start the row again. Also when ANOTHER picture starts
-                // before the last one ended (no done: cut off, or its end not heard): its
-                // lamps must not stay (the author, 2026-11-29)
-                let new_id = header.as_ref().map(|h| h.image_id);
-                if self.finished || (new_id.is_some() && self.image_id.is_some() && new_id != self.image_id) {
-                    *self = RxStatus::default();
+                None if self.active => {
+                    // a segment of this transmission whose header could not be read
+                    self.preamble = Lamp::on("ok");
+                    if self.header.state != "ok" {
+                        self.header = Lamp::on("bad");
+                    }
                 }
-                if new_id.is_some() {
-                    self.image_id = new_id;
+                None => {
+                    // a start without a readable header while nothing is received (noise, an
+                    // echo, a sender too new): shown and faded on its own; the last result
+                    // stays on the other lamps (the author, 2026-12-02)
+                    self.preamble = Lamp { state: "warn", ended: Some(self.now) };
+                    self.header = Lamp { state: "bad", ended: Some(self.now) };
                 }
-                self.preamble = "ok";
-                if let (None, Some(h)) = (&self.layout, header) {
-                    self.layout = Some(h.layout);
-                }
-                if header.is_some() {
-                    self.header = "ok";
-                } else if self.header != "ok" {
-                    self.header = "bad"; // heard the start, could not read its header
-                }
-            }
+            },
             Event::Block { block, ok, n, snr_db, modem, fec } => {
-                let share = *ok as f64 / (*n).max(1) as f64;
-                self.data = if share >= DATA_OK { "ok" } else if share >= DATA_WARN { "warn" } else { "bad" };
+                if !self.active {
+                    return;
+                }
+                let n = (*n).max(1);
+                self.data = Lamp::on(share_state(*ok as f64 / n as f64));
+                self.blocks.insert(*block, (*ok, n));
                 self.snr_db = *snr_db;
                 self.modem = modem.clone();
                 self.need = need_db(modem, fec);
-                self.block_text = format!("block {block}: {ok}/{} codewords", (*n).max(1));
-                if self.picture == "off" {
-                    self.picture = "warn";
-                }
+                self.block_text = format!("block {block}: {ok}/{n} codewords");
             }
-            Event::Packet { .. } | Event::Partial { .. } | Event::AnalogProgress { .. } => {
-                if self.picture == "off" || self.picture == "bad" {
-                    self.picture = "warn";
+            Event::Packet { .. } | Event::Partial { .. } | Event::AnalogProgress { .. } | Event::Object { .. } => {
+                // the last lamp lights with the first PACKET, not with the first block: a
+                // block of failed codewords brought nothing (the author, 2026-12-02)
+                if self.active && self.picture.state == "off" {
+                    self.picture = Lamp::on("warn");
                 }
-                match e {
-                    Event::Packet { obj, esi, k, .. } => {
-                        let o = self.objects.entry(*obj).or_default();
-                        o.esis.insert(*esi);
-                        o.k = *k;
-                    }
-                    Event::Partial { obj: 0, data, .. }
-                        if self.layout.is_some_and(|l| l.mode == crate::picture::LAYOUT_FILE)
-                            && self.file == FileSeen::Unknown => {
-                        self.file = match crate::filedata::peek(data) {
-                            Some((name, size, _)) => FileSeen::Named(name, size),
+                if let Event::Packet { obj, esi, k, .. } = e {
+                    let o = self.objects.entry(*obj).or_default();
+                    o.esis.insert(*esi);
+                    o.k = *k;
+                }
+                // a file's name and kind from its first bytes: a partly received first
+                // object, or the whole one (a short message decodes at once, no partial)
+                if let Event::Partial { obj: 0, data, .. } | Event::Object { obj: 0, data } = e {
+                    if self.layout.is_some_and(|l| l.mode == crate::picture::LAYOUT_FILE) && self.file == FileSeen::Unknown {
+                        self.file = match crate::filedata::peek_flags(data) {
+                            Some((name, size, flags)) => FileSeen::Named(name, size, flags),
                             None if crate::crypto::is_sealed(data) => FileSeen::Sealed,
                             None => FileSeen::Unknown,
                         };
                     }
-                    _ => {}
+                }
+                if let Event::Object { obj, .. } = e {
+                    self.objects.entry(*obj).or_default().done = true;
                 }
             }
-            Event::Object { obj, .. } => self.objects.entry(*obj).or_default().done = true,
             Event::Layout(l) => self.layout = Some(*l),
             _ => {}
         }
     }
 
-    /// The "done" event: ok = Some(result.ok), None = no result.
-    pub fn done(&mut self, ok: Option<bool>) {
-        self.picture = if ok == Some(true) { "ok" } else { "bad" };
+    /// The "done" event: ok = Some(result.ok), None = no result; share = the decoded part
+    /// of the transmission's codewords (None: from the blocks seen). Ends the transmission.
+    pub fn done(&mut self, ok: Option<bool>, share: Option<f64>) {
+        let t = Some(self.now);
+        self.picture = Lamp { state: if ok == Some(true) { "ok" } else { "bad" }, ended: t };
+        let share = share.or_else(|| {
+            let (ok, n) = self.blocks.values().fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+            (n > 0).then(|| ok as f64 / n as f64)
+        });
+        self.data = match share {
+            Some(s) => Lamp { state: share_state(s), ended: t },
+            None => Lamp { ended: t, ..self.data },
+        };
+        self.preamble.ended = t;
+        self.header.ended = t;
         self.finished = true;
+        self.active = false;
+    }
+
+    /// The receiver stopped receiving and no "done" came: the transmission was cut off.
+    pub fn stopped(&mut self) {
+        if self.active {
+            self.done(None, None);
+        }
+    }
+
+    /// What the last lamp stands for (Lamps.content). While nothing is shown on it and
+    /// nothing is received, the default name.
+    pub fn content(&self) -> &'static str {
+        use crate::filedata::{FLAG_IMAGE, FLAG_TEXT, FLAG_VOICE};
+        if !self.active && self.picture.shown(self.now).0 == "off" {
+            return "picture";
+        }
+        match self.layout {
+            Some(l) if l.mode == crate::picture::LAYOUT_FILE => match &self.file {
+                FileSeen::Named(_, _, f) if f & FLAG_TEXT != 0 => "text",
+                FileSeen::Named(_, _, f) if f & FLAG_VOICE != 0 => "voice",
+                FileSeen::Named(_, _, f) if f & FLAG_IMAGE != 0 => "picture",
+                FileSeen::Sealed => "encrypted",
+                _ => "file",
+            },
+            _ => "picture",
+        }
     }
 
     pub fn input_state(peak_db: Option<f64>) -> &'static str {
@@ -197,8 +329,21 @@ impl RxStatus {
     }
 
     pub fn lamps(&self, peak_db: Option<f64>, pilot_locked: bool) -> Lamps {
+        let mut pale = vec![];
+        let mut show = |name: &'static str, l: &Lamp| {
+            let (s, p) = l.shown(self.now);
+            if p {
+                pale.push(name);
+            }
+            s
+        };
+        let preamble = show("preamble", &self.preamble);
+        let header = show("header", &self.header);
+        let data = show("data", &self.data);
+        let picture = show("picture", &self.picture);
         Lamps { input: Self::input_state(peak_db), pilot: if pilot_locked { "ok" } else { "off" },
-                preamble: self.preamble, header: self.header, data: self.data, picture: self.picture,
+                preamble, header, data, picture, content: self.content(), pale,
+                pilot_merged: self.active && !has_pilot(&self.tx_modem),
                 snr_db: self.snr_db, need_db: self.need, modem: self.modem.clone(), text: self.text(),
                 progress: self.progress() }
     }
@@ -212,7 +357,7 @@ impl RxStatus {
         let Some(l) = self.layout else { return String::new() };
         let mut out = if l.mode == LAYOUT_FILE {
             match &self.file {
-                FileSeen::Named(n, size) => format!("{n} · {}", crate::filedata::describe_size(*size as usize)),
+                FileSeen::Named(n, size, _) => format!("{n} · {}", crate::filedata::describe_size(*size as usize)),
                 FileSeen::Sealed => "encrypted file".to_string(),
                 FileSeen::Unknown => "file".to_string(),
             }
@@ -252,5 +397,168 @@ impl RxStatus {
             s += &format!("; {}", self.block_text);
         }
         s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::header::{Header, Layout};
+
+    fn header(modem: &str, image_id: u16, mode: u8, postamble: bool) -> Header {
+        Header { modem: modem.into(), fec: "ldpc23".into(), rs_parity: 0, depth: 1, n_blocks: 1, first_block: 0,
+                 image_id, layout: Layout { mode, width: 960, height: 720, cols: 1, rows: 1 },
+                 total_blocks: 1, postamble, round: 0 }
+    }
+
+    fn preamble(h: Option<Header>) -> Event {
+        Event::Preamble { start: 0, score: 1.0, freq_offset_hz: 0.0, header: h, newer: None, fast_header: None }
+    }
+
+    fn block(b: i64, ok: usize, n: usize) -> Event {
+        Event::Block { block: b, ok, n, snr_db: Some(20.0), modem: "air-16qam".into(), fec: "ldpc23".into() }
+    }
+
+    fn packet() -> Event {
+        Event::Packet { obj: 0, esi: 0, k: 4, block: 0 }
+    }
+
+    /// (preamble, header, data, picture) and the pale ones at time t
+    fn at(s: &mut RxStatus, t: f64) -> (Vec<&'static str>, Vec<&'static str>) {
+        s.set_time(t);
+        let l = s.lamps(None, false);
+        (vec![l.preamble, l.header, l.data, l.picture], l.pale)
+    }
+
+    #[test]
+    fn result_holds_then_pales_then_goes_out() {
+        let mut s = RxStatus::default();
+        s.set_time(1.0);
+        s.event(&preamble(Some(header("air-16qam", 7, 1, false))));
+        s.event(&block(0, 10, 10));
+        s.event(&packet());
+        s.set_time(10.0);
+        s.done(Some(true), Some(1.0));
+        assert_eq!(at(&mut s, 14.9), (vec!["ok", "ok", "ok", "ok"], vec![]));
+        assert_eq!(at(&mut s, 16.0).1, vec!["preamble", "header", "data", "picture"]);
+        assert_eq!(at(&mut s, 16.0).0, vec!["ok", "ok", "ok", "ok"]);
+        assert_eq!(at(&mut s, 30.1), (vec!["off", "off", "off", "off"], vec![]));
+        // its postamble after the end changes nothing
+        s.set_time(10.5);
+        s.event(&preamble(Some(header("air-16qam", 7, 1, true))));
+        assert!(!s.active());
+    }
+
+    #[test]
+    fn last_lamp_waits_for_a_packet_not_a_block() {
+        let mut s = RxStatus::default();
+        s.event(&preamble(Some(header("air-16qam", 1, 1, false))));
+        s.event(&block(0, 0, 12));
+        assert_eq!(at(&mut s, 0.0).0, vec!["ok", "ok", "bad", "off"]);
+        s.event(&packet());
+        assert_eq!(at(&mut s, 0.0).0[3], "warn");
+    }
+
+    #[test]
+    fn cut_off_transmission_ends_red() {
+        let mut s = RxStatus::default();
+        s.event(&preamble(Some(header("air-16qam", 1, 1, false))));
+        s.event(&block(0, 12, 12));
+        s.event(&block(1, 2, 12));
+        s.event(&packet());
+        s.set_time(8.0);
+        s.stopped();
+        // data: the whole transmission's share (14 / 24 = warn), not the last block's
+        assert_eq!(at(&mut s, 9.0).0, vec!["ok", "ok", "warn", "bad"]);
+        assert_eq!(at(&mut s, 29.0).0, vec!["off", "off", "off", "off"]);
+    }
+
+    #[test]
+    fn stray_preamble_does_not_wipe_the_result() {
+        let mut s = RxStatus::default();
+        s.event(&preamble(Some(header("air-16qam", 1, 1, false))));
+        s.event(&packet());
+        s.set_time(10.0);
+        s.done(Some(true), Some(1.0));
+        s.set_time(11.0);
+        s.event(&preamble(None));
+        assert_eq!(at(&mut s, 11.0).0, vec!["warn", "bad", "ok", "ok"]);
+        // each fades on its own clock
+        assert_eq!(at(&mut s, 15.5).1, vec!["data", "picture"]);
+        assert_eq!(at(&mut s, 30.5).0, vec!["warn", "bad", "off", "off"]);
+        assert_eq!(at(&mut s, 31.5).0, vec!["off", "off", "off", "off"]);
+    }
+
+    #[test]
+    fn data_after_the_end_is_the_whole_transmission() {
+        let mut s = RxStatus::default();
+        s.event(&preamble(Some(header("air-16qam", 1, 1, false))));
+        s.event(&block(5, 0, 10)); // the last block failed ...
+        s.done(Some(true), Some(0.95)); // ... but 95 % of all codewords decoded
+        assert_eq!(at(&mut s, 0.0).0[2], "ok");
+    }
+
+    #[test]
+    fn another_picture_starts_a_new_row() {
+        let mut s = RxStatus::default();
+        s.event(&preamble(Some(header("air-16qam", 1, 1, false))));
+        s.event(&block(0, 0, 10));
+        s.event(&preamble(Some(header("air-16qam", 2, 1, false))));
+        assert_eq!(at(&mut s, 0.0).0, vec!["ok", "ok", "off", "off"]);
+    }
+
+    #[test]
+    fn pilot_merged_only_while_a_transmission_without_pilot_runs() {
+        let mut s = RxStatus::default();
+        assert!(!s.lamps(None, false).pilot_merged);
+        s.event(&preamble(Some(header("narrow-bpsk", 1, 1, false))));
+        assert!(s.lamps(None, false).pilot_merged);
+        s.done(Some(true), None);
+        assert!(!s.lamps(None, false).pilot_merged);
+        for m in ["air-16qam", "air-1024qam-lo64", "ultra-16qam", "air-analog"] {
+            let mut s = RxStatus::default();
+            s.event(&preamble(Some(header(m, 1, 1, false))));
+            assert!(!s.lamps(None, false).pilot_merged, "{m}");
+        }
+    }
+
+    /// has_pilot agrees with what the transmitter sends: every OFDM modem of the air
+    /// profile has its notch (the pilot's place) inside its band, no other profile has.
+    #[test]
+    fn has_pilot_matches_the_profiles() {
+        for name in crate::header::MODEM_IDS.iter().flatten() {
+            let Some(m) = crate::ofdm::OfdmModem::by_name(name) else { continue };
+            let in_band = m.profile.notch_hz.is_some_and(|(a, b)| {
+                let c = (a + b) / 2.0;
+                m.profile.band_hz.0 < c && c < m.profile.band_hz.1
+            });
+            if !name.starts_with("ultra-") {
+                assert_eq!(has_pilot(name), in_band, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn content_names_what_arrives() {
+        use crate::picture::LAYOUT_FILE;
+        let kinds = [(crate::filedata::wrap(b"CQ", "message.txt", true, false, false), "text"),
+                     (crate::filedata::wrap(b"opus", "voice.ogg", false, true, false), "voice"),
+                     (crate::filedata::wrap(b"webp", "photo.webp", false, false, true), "picture"),
+                     (crate::filedata::wrap(&[7; 100], "report.pdf", false, false, false), "file"),
+                     (crate::crypto::seal_with(b"x", "pw", 1, 13, &[1; crate::crypto::SALT_SIZE],
+                                               &[2; crate::crypto::NONCE_SIZE]).unwrap(), "encrypted")];
+        for (data, want) in kinds {
+            let mut s = RxStatus::default();
+            s.event(&preamble(Some(header("air-16qam", 1, LAYOUT_FILE, false))));
+            assert_eq!(s.content(), "file"); // known as a file before its first bytes
+            let mut whole = s.clone();
+            s.event(&Event::Partial { obj: 0, data: data.clone(), length: 0 });
+            assert_eq!(s.content(), want);
+            whole.event(&Event::Object { obj: 0, data });
+            assert_eq!(whole.content(), want);
+        }
+        let mut s = RxStatus::default();
+        s.event(&preamble(Some(header("air-16qam", 1, 1, false))));
+        assert_eq!(s.content(), "picture");
     }
 }
