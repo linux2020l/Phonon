@@ -290,7 +290,18 @@ transmissions: complete 47 = 47, lost 14851 -> 14705, one transmission
 (live_20261130_191037 #1, air-1024qam-lo64) complete in both but 6 -> 17 codewords lost
 before the fountain (0.75 layered: 7). **Cost**: one iteration costs 6-33 % more time
 than a flooding one (the next check waits for the totals the previous one wrote); the
-hopeless codewords still run 50 iterations (early stop: B1a).
+hopeless codewords still run 50 iterations.
+**No early stop for hopeless codewords (2026-12-02, stability B1a, measured)**: they are
+94 % of the LDPC work (32 % of the receiver on the live recordings, 60 % on the weak
+simulated channels), but nothing measured separates them safely from codewords that
+still decode. On the layered decoder late decoders keep 15-18 % of their checks
+unsatisfied for the first 10 iterations, like hopeless ones; before decoding, even
+without the erased bits, a codeword that decoded had 47 % (noise: 50 %): a rate 2/3 check
+covers 9 bits, so at a raw bit error rate of 10 % it fails with (1 - 0.8^9) / 2 = 43 %.
+With a x1.25 margin no rule saves more than ~2 % of the rate 2/3 work; a cap on the
+iterations loses decodable codewords (30 iterations: 0.7 % of them live). The same LLRs
+are not decoded twice in practice (live: 4 blocks of ~14 600). **Revisit if**: a learned
+or trend-based predictor; the measuring code is in git history (commits 0e30fa1, b164ab1).
 
 ### D2. Fountain code (random linear over GF(2)) on top
 **Why**: a one-way link always loses some packets; any K (+ a few) packets rebuild an
