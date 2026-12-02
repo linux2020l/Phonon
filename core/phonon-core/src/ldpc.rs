@@ -42,8 +42,6 @@ pub struct Code {
     pub var: Vec<u32>,
     /// First edge of every check (checks are contiguous in `chk`), plus the end.
     starts: Vec<usize>,
-    /// The 3 edges of every variable, ascending (the order the reference sums them in).
-    var_edges: Vec<[u32; COL_WEIGHT]>,
     /// Where the message bits sit in the codeword (the non-pivot columns, ascending).
     pub info: Vec<u32>,
     pivots: Vec<u32>,
@@ -117,12 +115,6 @@ impl Code {
         let (chk, var) = build_edges(k);
         let mut starts: Vec<usize> = (0..chk.len()).filter(|&i| i == 0 || chk[i] != chk[i - 1]).collect();
         starts.push(chk.len());
-        let mut var_edges = vec![[0u32; COL_WEIGHT]; N];
-        let mut fill = vec![0usize; N];
-        for (e, &v) in var.iter().enumerate() {
-            var_edges[v as usize][fill[v as usize]] = e as u32;
-            fill[v as usize] += 1;
-        }
 
         // Gauss-Jordan elimination of H over GF(2): the pivots and the reduced rows.
         let mut h = vec![[0u64; WORDS]; m];
@@ -156,7 +148,7 @@ impl Code {
         let info: Vec<u32> = (0..N as u32).filter(|&c| !is_pivot[c as usize]).take(k).collect();
         h.truncate(pivots.len());
         assert!(starts.windows(2).all(|w| w[1] - w[0] <= MAX_CHECK_DEGREE), "a check with too many edges");
-        Code { k, chk, var, starts, var_edges, info, pivots, reduced: h }
+        Code { k, chk, var, starts, info, pivots, reduced: h }
     }
 
     pub fn message_bytes(&self) -> usize {

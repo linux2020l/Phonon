@@ -94,6 +94,12 @@ pub struct Report {
     /// per stop rule: (name, decoded codewords it would have lost, iterations it would
     /// have run in all, iterations run now in all)
     pub rules: Vec<(String, u64, u64, u64)>,
+    /// B1a: per code (its number of checks) and iteration T of [`AT`]: the most
+    /// unsatisfied checks after T among codewords that decoded LATER than T, and the
+    /// failed codewords by their percentage of unsatisfied checks after T (0 ..= 100)
+    pub at: Vec<(usize, u32, u64, Vec<u64>)>,
+    /// B1a: failed codewords and iterations run in all, per code (checks, failed, iterations)
+    pub per_code: Vec<(usize, u64, u64)>,
 }
 
 pub fn report() -> Report {
@@ -105,8 +111,17 @@ pub fn report() -> Report {
     let rules = rule_names().into_iter().enumerate()
         .map(|(i, n)| (n, RULE_LOST[i].load(Ordering::Relaxed), RULE_ITERS[i].load(Ordering::Relaxed), now))
         .collect();
+    let mut at = Vec::new();
+    let mut per_code = Vec::new();
+    for (c, &checks) in CODE_CHECKS.iter().enumerate() {
+        per_code.push((checks, CODE_FAILED[c].load(Ordering::Relaxed), CODE_ITERS[c].load(Ordering::Relaxed)));
+        for (t, &it) in AT.iter().enumerate() {
+            let hist = AT_FAILED[c][t].iter().map(|h| h.load(Ordering::Relaxed)).collect();
+            at.push((checks, it, AT_DECODED_MAX[c][t].load(Ordering::Relaxed), hist));
+        }
+    }
     Report { stages, codewords: [cw(0), cw(1)], decoded_at: HIST.iter().map(|h| h.load(Ordering::Relaxed)).collect(),
-             rules }
+             rules, at, per_code }
 }
 
 // --- LDPC early-stop candidates (stability plan B1: measured before one is chosen) ------
@@ -126,6 +141,21 @@ static RULE_LOST: [AtomicU64; RULES] = [ZERO; RULES];
 static RULE_ITERS: [AtomicU64; RULES] = [ZERO; RULES];
 static RULE_NOW: AtomicU64 = ZERO;
 
+// B1a: thresholds by iteration, per code. The codes by their number of checks (N - K).
+const CODE_CHECKS: [usize; 3] = [256, 680, 1024];
+/// the iterations a threshold is looked at after
+const AT: [u32; 12] = [2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30];
+#[allow(clippy::declare_interior_mutable_const)]
+const ZERO_101: [AtomicU64; 101] = [ZERO; 101];
+#[allow(clippy::declare_interior_mutable_const)]
+const ZERO_AT: [AtomicU64; AT.len()] = [ZERO; AT.len()];
+#[allow(clippy::declare_interior_mutable_const)]
+const ZERO_AT_HIST: [[AtomicU64; 101]; AT.len()] = [ZERO_101; AT.len()];
+static AT_DECODED_MAX: [[AtomicU64; AT.len()]; 3] = [ZERO_AT; 3];
+static AT_FAILED: [[[AtomicU64; 101]; AT.len()]; 3] = [ZERO_AT_HIST; 3];
+static CODE_FAILED: [AtomicU64; 3] = [ZERO; 3];
+static CODE_ITERS: [AtomicU64; 3] = [ZERO; 3];
+
 fn rule_names() -> Vec<String> {
     CAPS.iter().map(|c| format!("cap {c}")).chain(STALLS.iter().map(|w| format!("stall {w}")))
         .chain(FRACS.iter().map(|(t, f)| format!("frac {t} {f}")))
@@ -140,6 +170,24 @@ pub fn ldpc_trace(weights: &[u32], decoded: Option<u32>, checks: usize) {
         HIST[d as usize].fetch_add(1, Ordering::Relaxed);
     }
     RULE_NOW.fetch_add(ran as u64, Ordering::Relaxed);
+    if let Some(c) = CODE_CHECKS.iter().position(|&m| m == checks) {
+        CODE_ITERS[c].fetch_add(ran as u64, Ordering::Relaxed);
+        if decoded.is_none() {
+            CODE_FAILED[c].fetch_add(1, Ordering::Relaxed);
+        }
+        for (t, &it) in AT.iter().enumerate() {
+            // the weight after iteration `it`: only codewords still running then count
+            let Some(&u) = weights.get(it as usize).filter(|&&u| u > 0) else { continue };
+            match decoded {
+                Some(_) => {
+                    AT_DECODED_MAX[c][t].fetch_max(u as u64, Ordering::Relaxed);
+                }
+                None => {
+                    AT_FAILED[c][t][(100 * u as usize / checks).min(100)].fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }
+    }
     let mut stops: Vec<u32> = CAPS.to_vec();
     for &w in &STALLS {
         // the iteration the rule stops after (it never stops at a success: that is checked first)

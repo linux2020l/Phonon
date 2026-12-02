@@ -715,4 +715,21 @@ fn print_profile(audio: f64, dec: f64) {
     for (name, lost, iters, now) in &r.rules {
         println!("  {name:<10} {lost:>14} {:>15.1}%", 100.0 * *iters as f64 / (*now).max(1) as f64);
     }
+    // B1a: per code and iteration T, the highest unsatisfied share among codewords that
+    // still decoded later (the lowest SAFE threshold), and how much LDPC work a stop at
+    // T with that threshold x 1.25 (the margin) would save on the failed codewords
+    let all_now: u64 = r.per_code.iter().map(|p| p.2).sum();
+    for &(checks, failed, iters) in &r.per_code {
+        println!("  code with {checks} checks: {failed} failed codewords, {iters} iterations ({:.1}% of all LDPC work)",
+                 100.0 * iters as f64 / all_now.max(1) as f64);
+        println!("    {:>4} {:>16} {:>14} {:>22} {:>16}", "T", "decoded max %", "x1.25 = stop >", "failed stopped there", "code work left");
+        for (c, t, max_u, hist) in r.at.iter().filter(|a| a.0 == checks) {
+            let max_pct = 100.0 * *max_u as f64 / *c as f64;
+            let thr = (1.25 * max_pct).ceil() as usize; // whole-percent bins: stop if bin >= thr
+            let stopped: u64 = hist.iter().skip(thr.min(101)).sum();
+            let left = iters as f64 - stopped as f64 * (50 - t) as f64;
+            println!("    {t:>4} {max_pct:>15.1}% {:>13}% {:>13} ({:>5.1}%) {:>15.1}%", thr, stopped,
+                     100.0 * stopped as f64 / failed.max(1) as f64, 100.0 * left / iters.max(1) as f64);
+        }
+    }
 }
