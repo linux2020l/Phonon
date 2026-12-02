@@ -17,10 +17,10 @@ class AutoBuildTest {
             assertTrue(t.needsBuildStep(m, encrypt = true, buildEncrypted = true), m)
             assertFalse(t.needsBuildStep(m, encrypt = true, buildEncrypted = false), m)
         }
-        // the analog line scan and SSTV still make their whole signal (E5, E6)
-        for (m in listOf("air-analog", "sstv-pd-120")) {
-            assertTrue(t.needsBuildStep(m, encrypt = false, buildEncrypted = false), m)
-        }
+        // the analog line scan still makes its whole signal (E5)
+        assertTrue(t.needsBuildStep("air-analog", encrypt = false, buildEncrypted = false))
+        // SSTV builds by itself (E6: made while it is read)
+        assertFalse(t.needsBuildStep("sstv-pd-120", encrypt = false, buildEncrypted = true))
         // the neural modems build by themselves (E4: their signal takes 5 ms)
         for (m in listOf("air-jscc-h16-ml", "air-jscc-c16-ml")) {
             assertFalse(t.needsBuildStep(m, encrypt = false, buildEncrypted = true), m)

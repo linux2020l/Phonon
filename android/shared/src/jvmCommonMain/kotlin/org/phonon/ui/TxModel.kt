@@ -292,8 +292,8 @@ object TxModel {
 
     private val airtimeWorker = org.phonon.app.LatestWorker("airtimes")
 
-    /** A Build step stays (stability plan E3) for the analog line scan and SSTV (they
-     *  still make the whole signal: plan E5, E6), and for encrypted
+    /** A Build step stays (stability plan E3) for the analog line scan (it still makes
+     *  the whole signal: plan E5), and for encrypted
      *  content while Settings asks for it (the passphrase's key derivation takes seconds on
      *  a phone: Build does it before Transmit is pressed). Everything else builds by itself:
      *  its plan takes milliseconds since E2. */
@@ -302,9 +302,11 @@ object TxModel {
     fun needsBuildStep(modem: String, encrypt: Boolean, buildEncrypted: Boolean): Boolean {
         // (the neural modems build by themselves since E4: their signal takes 5 ms; the
         // encoder runs when the picture is chosen, its preview after it in the background)
-        val whole = modem.endsWith("-analog") || modem.startsWith("sstv-")
-        // (a neural picture is never encrypted: the encrypt switch does not apply to it)
-        return whole || (encrypt && buildEncrypted && !modem.endsWith("-ml"))
+        // (SSTV too since E6: its signal is made while it is read)
+        val whole = modem.endsWith("-analog")
+        // (neural and SSTV pictures are never encrypted: the switch does not apply to them)
+        val plain = modem.endsWith("-ml") || modem.startsWith("sstv-")
+        return whole || (encrypt && buildEncrypted && !plain)
     }
 
     /** There is something to send. */

@@ -331,51 +331,136 @@ pub fn vis_segments(code: u32) -> Vec<(f64, f64)> {
 
 /// RGB bytes at the mode's size (height x width x 3) -> SSTV audio at sr.
 /// Phase-continuous; every edge at its exact time, rounded per edge (sstv.transmit).
+/// The whole signal: [`SstvStream`] read to the end.
 pub fn transmit(rgb: &[u8], m: &Mode, sr: u32, vis: bool) -> Vec<f32> {
-    assert_eq!(rgb.len(), m.width * m.height * 3, "picture size != mode size");
-    let ycc_v = if m.colour != Colour::Rgb { ycc(rgb) } else { vec![] };
-    let mut times = vec![0.0f64];
-    let mut freqs: Vec<f64> = vec![];
-    let mut push = |hz: f64, ms: f64, times: &mut Vec<f64>| {
-        freqs.push(hz);
-        let last = *times.last().unwrap();
-        times.push(last + ms);
-    };
-    if vis {
-        for (hz, ms) in vis_segments(m.vis) {
-            push(hz, ms, &mut times);
+    let mut st = SstvStream::new(rgb.to_vec(), m, sr, vis);
+    let mut out = Vec::with_capacity(st.total_samples());
+    loop {
+        let c = st.read(1 << 16);
+        if c.is_empty() {
+            break;
         }
+        out.extend(c);
     }
-    for s in &m.header {
-        if let Seg::Tone(hz, _, ms) = s {
-            push(*hz, *ms, &mut times);
+    out
+}
+
+/// The SSTV signal made while it is read (stability plan E6): a slow mode is minutes of
+/// audio (Pasokon P7: 407 s, 78 MB as f32, and the app kept an f64 copy too: +234 MB);
+/// this keeps the picture and one line's tones. The same samples as the whole signal
+/// was: the same times summed in the same order, each edge rounded alike, the phase
+/// accumulated per sample.
+pub struct SstvStream {
+    rgb: Vec<u8>,
+    ycc: Vec<f64>,
+    mode: &'static Mode,
+    sr: f64,
+    /// (hz, ms) of the tones being sent (first the VIS and the mode's header, then one line
+    /// at a time); `seg` = the next one; `line` = the next line to make
+    tones: Vec<(f64, f64)>,
+    seg: usize,
+    line: usize,
+    /// time (ms) and sample of the current tone's start and end; its frequency
+    t_ms: f64,
+    from: i64,
+    to: i64,
+    hz: f64,
+    at: i64,
+    cum: f64,
+    total: usize,
+}
+
+impl SstvStream {
+    pub fn new(rgb: Vec<u8>, m: &Mode, sr: u32, vis: bool) -> SstvStream {
+        assert_eq!(rgb.len(), m.width * m.height * 3, "picture size != mode size");
+        // (a Mode is one of modes(): 'static)
+        let mode = get_mode(m.key).expect("a known mode");
+        let ycc = if m.colour != Colour::Rgb { ycc(&rgb) } else { vec![] };
+        let mut prefix = vec![];
+        if vis {
+            prefix.extend(vis_segments(m.vis));
         }
-    }
-    for k in 0..m.lines() {
-        for s in &m.line {
-            match s {
-                Seg::Tone(even, odd, ms) => push(if k % 2 == 0 { *even } else { *odd }, *ms, &mut times),
-                Seg::Scan(ch, ms) => {
-                    let px = ms / m.width as f64;
-                    for v in line_values(m, rgb, &ycc_v, k, *ch) {
-                        push(F_BLACK + (F_WHITE - F_BLACK) * v / 255.0, px, &mut times);
+        for s in &m.header {
+            if let Seg::Tone(hz, _, ms) = s {
+                prefix.push((*hz, *ms));
+            }
+        }
+        // the length: the same sum of times, without the pixels' values
+        let mut t = 0.0f64;
+        for &(_, ms) in &prefix {
+            t += ms;
+        }
+        for _ in 0..m.lines() {
+            for s in &m.line {
+                match s {
+                    Seg::Tone(_, _, ms) => t += ms,
+                    Seg::Scan(_, ms) => {
+                        let px = ms / m.width as f64;
+                        for _ in 0..m.width {
+                            t += px;
+                        }
                     }
                 }
             }
         }
+        let total = (rint(t * sr as f64 / 1000.0) as i64).max(0) as usize;
+        SstvStream { rgb, ycc, mode, sr: sr as f64, tones: prefix, seg: 0, line: 0,
+                     t_ms: 0.0, from: 0, to: 0, hz: 0.0, at: 0, cum: 0.0, total }
     }
-    let edges: Vec<i64> = times.iter().map(|t| rint(t * sr as f64 / 1000.0) as i64).collect();
-    let total = (*edges.last().unwrap()).max(0) as usize;
-    let mut out = Vec::with_capacity(total);
-    let mut cum = 0.0f64;
-    let two_pi = 2.0 * PI;
-    for (i, f) in freqs.iter().enumerate() {
-        for _ in edges[i]..edges[i + 1] {
-            cum += f;
-            out.push((AMPLITUDE * (two_pi * cum / sr as f64).sin()) as f32);
+
+    pub fn total_samples(&self) -> usize {
+        self.total
+    }
+
+    /// The next tone, making the next line's when the current list ends. false: the end.
+    fn next_tone(&mut self) -> bool {
+        while self.seg >= self.tones.len() {
+            let m = self.mode;
+            if self.line >= m.lines() {
+                return false;
+            }
+            let k = self.line;
+            self.line += 1;
+            self.tones.clear();
+            self.seg = 0;
+            for s in &m.line {
+                match s {
+                    Seg::Tone(even, odd, ms) => self.tones.push((if k % 2 == 0 { *even } else { *odd }, *ms)),
+                    Seg::Scan(ch, ms) => {
+                        let px = ms / m.width as f64;
+                        for v in line_values(m, &self.rgb, &self.ycc, k, *ch) {
+                            self.tones.push((F_BLACK + (F_WHITE - F_BLACK) * v / 255.0, px));
+                        }
+                    }
+                }
+            }
         }
+        let (hz, ms) = self.tones[self.seg];
+        self.seg += 1;
+        self.from = rint(self.t_ms * self.sr / 1000.0) as i64;
+        self.t_ms += ms;
+        self.to = rint(self.t_ms * self.sr / 1000.0) as i64;
+        self.hz = hz;
+        self.at = self.from;
+        true
     }
-    out
+
+    /// Up to `max` samples; empty at the end.
+    pub fn read(&mut self, max: usize) -> Vec<f32> {
+        let mut out = Vec::with_capacity(max.min(self.total));
+        let two_pi = 2.0 * PI;
+        while out.len() < max {
+            if self.at >= self.to && !self.next_tone() {
+                break;
+            }
+            while self.at < self.to && out.len() < max {
+                self.cum += self.hz;
+                out.push((AMPLITUDE * (two_pi * self.cum / self.sr).sin()) as f32);
+                self.at += 1;
+            }
+        }
+        out
+    }
 }
 
 // --- receiver -----------------------------------------------------------------------
@@ -1521,6 +1606,77 @@ impl Live {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The former whole-signal transmitter (before E6), the oracle for SstvStream.
+    /// RGB bytes at the mode's size (height x width x 3) -> SSTV audio at sr.
+    /// Phase-continuous; every edge at its exact time, rounded per edge (sstv.transmit).
+    fn transmit_whole(rgb: &[u8], m: &Mode, sr: u32, vis: bool) -> Vec<f32> {
+        assert_eq!(rgb.len(), m.width * m.height * 3, "picture size != mode size");
+        let ycc_v = if m.colour != Colour::Rgb { ycc(rgb) } else { vec![] };
+        let mut times = vec![0.0f64];
+        let mut freqs: Vec<f64> = vec![];
+        let mut push = |hz: f64, ms: f64, times: &mut Vec<f64>| {
+            freqs.push(hz);
+            let last = *times.last().unwrap();
+            times.push(last + ms);
+        };
+        if vis {
+            for (hz, ms) in vis_segments(m.vis) {
+                push(hz, ms, &mut times);
+            }
+        }
+        for s in &m.header {
+            if let Seg::Tone(hz, _, ms) = s {
+                push(*hz, *ms, &mut times);
+            }
+        }
+        for k in 0..m.lines() {
+            for s in &m.line {
+                match s {
+                    Seg::Tone(even, odd, ms) => push(if k % 2 == 0 { *even } else { *odd }, *ms, &mut times),
+                    Seg::Scan(ch, ms) => {
+                        let px = ms / m.width as f64;
+                        for v in line_values(m, rgb, &ycc_v, k, *ch) {
+                            push(F_BLACK + (F_WHITE - F_BLACK) * v / 255.0, px, &mut times);
+                        }
+                    }
+                }
+            }
+        }
+        let edges: Vec<i64> = times.iter().map(|t| rint(t * sr as f64 / 1000.0) as i64).collect();
+        let total = (*edges.last().unwrap()).max(0) as usize;
+        let mut out = Vec::with_capacity(total);
+        let mut cum = 0.0f64;
+        let two_pi = 2.0 * PI;
+        for (i, f) in freqs.iter().enumerate() {
+            for _ in edges[i]..edges[i + 1] {
+                cum += f;
+                out.push((AMPLITUDE * (two_pi * cum / sr as f64).sin()) as f32);
+            }
+        }
+        out
+    }
+
+    /// E6: the streamed SSTV signal == the former whole one, sample for sample, for every
+    /// mode family (read in odd pieces), and its length is known before reading.
+    #[test]
+    fn streamed_equals_whole() {
+        for m in modes().iter().filter(|m| ["robot-36", "martin-m1", "scottie-s1", "pd-120", "pasokon-p3", "mp-73", "bw-8", "sc2-60", "mr-73", "ml-180", "robot-72", "scottie-dx"].contains(&m.key)) {
+            let rgb: Vec<u8> = (0..m.width * m.height * 3).map(|i| ((i * 31 + i / 7) % 256) as u8).collect();
+            let whole = transmit_whole(&rgb, m, 48000, true);
+            let mut st = SstvStream::new(rgb.clone(), m, 48000, true);
+            assert_eq!(st.total_samples(), whole.len(), "{}", m.key);
+            let mut got = vec![];
+            for step in [1usize, 4799, 48000, 13].iter().cycle() {
+                let c = st.read(*step);
+                if c.is_empty() {
+                    break;
+                }
+                got.extend(c);
+            }
+            assert!(got.len() == whole.len() && got.iter().zip(&whole).all(|(a, b)| a.to_bits() == b.to_bits()), "{}", m.key);
+        }
+    }
 
     fn card(m: &Mode) -> Vec<u8> {
         // colour bars + a ramp: enough structure to see a misplaced pixel

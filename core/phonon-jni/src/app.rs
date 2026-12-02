@@ -116,6 +116,8 @@ struct Tx {
     analog: Option<(Vec<u8>, usize, usize, bool, u32)>,
     /// a classic SSTV picture: (mode key, RGB at the mode's size); played like analog
     sstv: Option<(String, Vec<u8>)>,
+    /// the last build was this SSTV picture: its signal is made while read (E6)
+    sstv_built: bool,
     /// a neural picture: (modem, the encoder's values in sending order, width, height)
     neural: Option<(String, Vec<ic::jscc::Complex64>, usize, usize)>,
     /// the analog modem's whole signal (its pictures are small); digital signals are not
@@ -159,6 +161,8 @@ struct Snapshot {
     fm_scale: Option<f64>,
     more_round: usize,
     analog_signal: Arc<Vec<f64>>,
+    /// a built SSTV picture: (mode key, RGB)
+    sstv: Option<(String, Vec<u8>)>,
 }
 
 /// A signal being read in pieces: the digital stream, or a place in the analog signal.
@@ -171,6 +175,7 @@ struct Reader {
 enum Source {
     Stream(Box<ic::tx_stream::TxStream>),
     Analog(Arc<Vec<f64>>, usize),
+    Sstv(Box<ic::sstv::SstvStream>),
 }
 
 impl Tx {
@@ -186,7 +191,8 @@ impl Tx {
 
     fn snapshot(&self) -> Snapshot {
         Snapshot { layout: self.layout, objects: self.objects.clone(), codec: self.codec, params: self.params.clone(),
-                   fm_scale: self.fm_scale, more_round: self.more_round, analog_signal: self.analog_signal.clone() }
+                   fm_scale: self.fm_scale, more_round: self.more_round, analog_signal: self.analog_signal.clone(),
+                   sstv: if self.sstv_built { self.sstv.clone() } else { None } }
     }
 }
 
@@ -207,7 +213,12 @@ impl Snapshot {
 
     /// A reader of the signal (call it WITHOUT the lock: see Snapshot).
     fn open(self, speaker: &str, level: f64, more: bool) -> Result<(Reader, usize), String> {
-        let (source, total) = if self.params.is_none() && !self.analog_signal.is_empty() && !more {
+        let (source, total) = if let (Some((key, rgb)), false) = (self.sstv.clone(), more) {
+            let m = ic::sstv::get_mode(&key).ok_or("unknown SSTV mode")?;
+            let s = ic::sstv::SstvStream::new(rgb, m, FS as u32, true);
+            let n = s.total_samples();
+            (Source::Sstv(Box::new(s)), n)
+        } else if self.params.is_none() && !self.analog_signal.is_empty() && !more {
             let n = self.analog_signal.len();
             (Source::Analog(self.analog_signal, 0), n)
         } else {
@@ -224,6 +235,7 @@ impl Reader {
     fn read(&mut self, frames: usize) -> Result<Vec<f64>, String> {
         let x = match &mut self.source {
             Source::Stream(s) => s.read(frames).map_err(|e| e.to_string())?,
+            Source::Sstv(s) => s.read(frames).into_iter().map(|v| v as f64).collect(),
             Source::Analog(sig, pos) => {
                 let end = (*pos + frames).min(sig.len());
                 let v = sig[*pos..end].to_vec();
@@ -739,6 +751,7 @@ fn build(a: &Args) -> Result<String, String> {
         if t.generation != generation {
             return Err("the picture or file changed while building: build again".into());
         }
+        t.sstv_built = false; // (set again by an SSTV build)
         f(&mut t);
         t.more_round = 0;
         // (a signal being played plays on: its reader has its own copy; the next Send
@@ -758,9 +771,14 @@ fn build(a: &Args) -> Result<String, String> {
         let m = sstv_mode(&modem)?;
         let (key, rgb) = sstv.filter(|(k, _)| k == m.key).ok_or("choose the picture again for this SSTV mode")?;
         let m = ic::sstv::get_mode(&key).ok_or("unknown SSTV mode")?;
-        let sig: Vec<f64> = ic::sstv::transmit(&rgb, m, FS as u32, true).iter().map(|v| *v as f64).collect();
-        let secs = sig.len() as f64 / FS;
-        store_signal(sig)?;
+        // made while it is read (E6): a slow mode is minutes of audio
+        let secs = ic::sstv::SstvStream::new(rgb, m, FS as u32, true).total_samples() as f64 / FS;
+        store(&mut |t: &mut Tx| {
+            t.analog_signal = Arc::default();
+            t.params = None;
+            t.fm_scale = None;
+            t.sstv_built = true;
+        })?;
         return Ok(json!({"airtime": secs, "rows": [], "blocks": [],
                          "text": format!("Airtime {secs:.1} s\nClassic SSTV {} ({}), {}x{}, VIS {:#x}\n{}",
                                          m.name, m.family, m.width, m.height, m.vis,
@@ -1152,6 +1170,24 @@ mod tests {
             let n = bytes(run("signal_pcm16", json!(["both", 0.8, false]), &[])).len();
             assert!(n > 0);
         }
+    }
+
+    /// E6: an SSTV build keeps no signal; what is read (the whole-signal call here) is the
+    /// SSTV transmitter's signal, sample for sample, and as long as the build said.
+    #[test]
+    fn sstv_is_streamed() {
+        let _s = serial();
+        let m = ic::sstv::get_mode("robot-36").unwrap();
+        let rgb: Vec<u8> = (0..m.width * m.height * 3).map(|i| (i % 251) as u8).collect();
+        run("set_sstv", json!(["sstv-robot-36"]), &[rgb.clone()]);
+        let plan: Value = serde_json::from_str(&text(run("build", json!(["sstv-robot-36", "auto", 32, 0, -1.0, false, "", false, 0.0]), &[])))
+            .unwrap();
+        assert!(tx().analog_signal.is_empty() && tx().sstv_built);
+        let want = ic::sstv::transmit(&rgb, m, FS as u32, true);
+        assert_eq!((plan["airtime"].as_f64().unwrap() * FS).round() as usize, want.len());
+        let got = bytes(run("signal_pcm16", json!(["both", 0.8, false]), &[]));
+        let pcm: Vec<f64> = want.iter().map(|v| *v as f64 * 0.8).collect();
+        assert_eq!(got, pcm16_stereo(&pcm, "both"));
     }
 
     #[test]
