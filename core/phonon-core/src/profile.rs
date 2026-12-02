@@ -89,6 +89,11 @@ pub fn codeword_end(t: Option<Instant>, decoded: bool, iterations: u32) {
 pub struct Report {
     pub stages: Vec<(&'static str, f64, u64)>,
     pub codewords: [(u64, u64, f64); 2],
+    /// decoded codewords by the iteration they decoded at (0 ..= 50)
+    pub decoded_at: Vec<u64>,
+    /// per stop rule: (name, decoded codewords it would have lost, iterations it would
+    /// have run in all, iterations run now in all)
+    pub rules: Vec<(String, u64, u64, u64)>,
 }
 
 pub fn report() -> Report {
@@ -96,5 +101,79 @@ pub fn report() -> Report {
         .collect();
     let cw = |k: usize| (CW[k][0].load(Ordering::Relaxed), CW[k][1].load(Ordering::Relaxed),
                          CW[k][2].load(Ordering::Relaxed) as f64 / 1e9);
-    Report { stages, codewords: [cw(0), cw(1)] }
+    let now = RULE_NOW.load(Ordering::Relaxed);
+    let rules = rule_names().into_iter().enumerate()
+        .map(|(i, n)| (n, RULE_LOST[i].load(Ordering::Relaxed), RULE_ITERS[i].load(Ordering::Relaxed), now))
+        .collect();
+    Report { stages, codewords: [cw(0), cw(1)], decoded_at: HIST.iter().map(|h| h.load(Ordering::Relaxed)).collect(),
+             rules }
+}
+
+// --- LDPC early-stop candidates (stability plan B1: measured before one is chosen) ------
+
+/// "cap C": at most C iterations. "stall W": stop when the fewest unsatisfied checks
+/// seen so far has not fallen for W iterations in a row.
+const CAPS: [u32; 6] = [10, 15, 20, 25, 30, 40];
+const STALLS: [u32; 7] = [3, 4, 5, 6, 8, 10, 15];
+/// "frac T F": stop after iteration T if more than F of the checks are still unsatisfied
+const FRACS: [(u32, f64); 12] = [(5, 0.1), (5, 0.2), (5, 0.3), (10, 0.05), (10, 0.1), (10, 0.2), (15, 0.05), (15, 0.1),
+                                 (20, 0.03), (20, 0.05), (20, 0.1), (30, 0.03)];
+/// "ratio T R": stop after iteration T if more than R x the checks unsatisfied at the start remain
+const RATIOS: [(u32, f64); 6] = [(10, 0.5), (10, 0.8), (20, 0.3), (20, 0.5), (30, 0.2), (30, 0.3)];
+const RULES: usize = CAPS.len() + STALLS.len() + FRACS.len() + RATIOS.len();
+static HIST: [AtomicU64; 51] = [ZERO; 51];
+static RULE_LOST: [AtomicU64; RULES] = [ZERO; RULES];
+static RULE_ITERS: [AtomicU64; RULES] = [ZERO; RULES];
+static RULE_NOW: AtomicU64 = ZERO;
+
+fn rule_names() -> Vec<String> {
+    CAPS.iter().map(|c| format!("cap {c}")).chain(STALLS.iter().map(|w| format!("stall {w}")))
+        .chain(FRACS.iter().map(|(t, f)| format!("frac {t} {f}")))
+        .chain(RATIOS.iter().map(|(t, r)| format!("ratio {t} {r}"))).collect()
+}
+
+/// One codeword's trace: unsatisfied checks before the first iteration and after each
+/// (0 last if it decoded, at iteration `decoded`); what each rule would have done.
+pub fn ldpc_trace(weights: &[u32], decoded: Option<u32>, checks: usize) {
+    let ran = decoded.unwrap_or((weights.len() - 1) as u32);
+    if let Some(d) = decoded {
+        HIST[d as usize].fetch_add(1, Ordering::Relaxed);
+    }
+    RULE_NOW.fetch_add(ran as u64, Ordering::Relaxed);
+    let mut stops: Vec<u32> = CAPS.to_vec();
+    for &w in &STALLS {
+        // the iteration the rule stops after (it never stops at a success: that is checked first)
+        let (mut best, mut since, mut stop) = (weights[0], 0u32, u32::MAX);
+        for (it, &u) in weights.iter().enumerate().skip(1) {
+            if u == 0 {
+                break;
+            }
+            if u < best {
+                best = u;
+                since = 0;
+            } else {
+                since += 1;
+                if since >= w {
+                    stop = it as u32;
+                    break;
+                }
+            }
+        }
+        stops.push(stop);
+    }
+    // a threshold rule looks at the weight after iteration T (a codeword that decoded by
+    // then is never stopped: its trace ends before T)
+    let at = |t: u32| weights.get(t as usize).copied();
+    for &(t, f) in &FRACS {
+        stops.push(if at(t).is_some_and(|u| u as f64 > f * checks as f64) { t } else { u32::MAX });
+    }
+    for &(t, r) in &RATIOS {
+        stops.push(if at(t).is_some_and(|u| u as f64 > r * weights[0] as f64) { t } else { u32::MAX });
+    }
+    for (i, &s) in stops.iter().enumerate() {
+        if decoded.is_some_and(|d| d > s) {
+            RULE_LOST[i].fetch_add(1, Ordering::Relaxed);
+        }
+        RULE_ITERS[i].fetch_add(ran.min(s) as u64, Ordering::Relaxed);
+    }
 }

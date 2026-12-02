@@ -197,6 +197,11 @@ impl Code {
         })
     }
 
+    /// Unsatisfied parity checks (the profiler's trace only, B1).
+    fn unsatisfied(&self, hard: &[bool]) -> u32 {
+        self.starts.windows(2).filter(|w| (w[0]..w[1]).fold(false, |p, e| p ^ hard[self.var[e] as usize])).count() as u32
+    }
+
     fn message_from(&self, total: &[f64]) -> Vec<u8> {
         let mut out = vec![0u8; self.k / 8];
         for (i, &pos) in self.info.iter().enumerate() {
@@ -220,6 +225,9 @@ impl Code {
         let mut q = vec![0.0f64; n_edges]; // variable -> check
         let mut total = llr.to_vec();
         let mut hard = hard;
+        // the profiler's trace (B1): unsatisfied checks before and after each iteration;
+        // measured only, the decoding is the same
+        let mut trace = crate::profile::on().then(|| vec![self.unsatisfied(&hard)]);
         for it in 1..=MAX_ITERATIONS {
             for w in self.starts.windows(2) {
                 let (s, end) = (w[0], w[1]);
@@ -262,8 +270,18 @@ impl Code {
                 hard[v] = total[v] < 0.0;
             }
             if self.checks_hold(&hard) {
+                if let Some(t) = trace.as_mut() {
+                    t.push(0);
+                    crate::profile::ldpc_trace(t, Some(it), self.starts.len() - 1);
+                }
                 return (Some(self.message_from(&total)), it);
             }
+            if let Some(t) = trace.as_mut() {
+                t.push(self.unsatisfied(&hard));
+            }
+        }
+        if let Some(t) = trace.as_ref() {
+            crate::profile::ldpc_trace(t, None, self.starts.len() - 1);
         }
         (None, MAX_ITERATIONS)
     }

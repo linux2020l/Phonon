@@ -702,4 +702,17 @@ fn print_profile(audio: f64, dec: f64) {
         println!("  LDPC codewords {label:<8} {n:>9}, mean {:.1} iterations, {:.1} us each, {secs:.2} s in all",
                  it as f64 / (n.max(1)) as f64, 1e6 * secs / (n.max(1)) as f64);
     }
+    // B1: when do codewords decode, and what would each early-stop rule have cost
+    let total: u64 = r.decoded_at.iter().sum();
+    let last = r.decoded_at.iter().rposition(|&n| n > 0).unwrap_or(0);
+    let late = |from: usize| r.decoded_at[from..].iter().sum::<u64>();
+    println!("  decoded at iteration: latest {last}; after 10: {}, after 15: {}, after 20: {}, after 25: {}, \
+              after 30: {}, after 40: {} (of {total})", late(11), late(16), late(21), late(26), late(31), late(41));
+    let hist: Vec<String> = r.decoded_at.iter().enumerate().skip(1).filter(|(_, &n)| n > 0)
+        .map(|(i, n)| format!("{i}:{n}")).collect();
+    println!("  histogram {}", hist.join(" "));
+    println!("  {:<10} {:>14} {:>16}", "rule", "decoded lost", "LDPC work left");
+    for (name, lost, iters, now) in &r.rules {
+        println!("  {name:<10} {lost:>14} {:>15.1}%", 100.0 * *iters as f64 / (*now).max(1) as f64);
+    }
 }
