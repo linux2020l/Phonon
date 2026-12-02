@@ -35,6 +35,15 @@ import kotlin.io.encoding.ExperimentalEncodingApi
 data class ModemChoice(val id: String, val label: String, val family: String) {
     /** The modem's raw bit rate (kbit/s) from its label "name  (117.3 kbit/s, ...)"; null: analog / SSTV. */
     val rawKbps: Double? get() = Regex("""\(([\d.]+) kbit/s""").find(label)?.groupValues?.get(1)?.toDoubleOrNull()
+    /** The name in the lists: the id ("air-16qam"), but a neural modem by its version,
+     *  as its description says ("Neural V2 (h16)", from the label "air-jscc-h16-ml  (NEURAL
+     *  V2 (h16), newer: ...)"): two ids that differ in one letter told the user nothing. */
+    val listName: String get() {
+        val id = label.substringBefore("  (")
+        if ("-jscc-" !in id) return id
+        val inner = label.substringAfter("  (", "").substringBefore(", ").trim()
+        return if (inner.startsWith("NEURAL ")) "Neural " + inner.removePrefix("NEURAL ") else id
+    }
     val rawText: String get() = rawKbps?.let { if (it >= 10) "%.0f kbit/s".format(java.util.Locale.US, it) else "%.1f kbit/s".format(java.util.Locale.US, it) } ?: ""
 }
 
@@ -90,6 +99,11 @@ object TxModel {
     var info by mutableStateOf("")
     var encodeVersion by mutableStateOf(0)          // bumps when the core holds new content
     val airtimes = mutableStateMapOf<String, Double>()
+    /** The airtimes are being worked out (new content or another list): a missing one is
+     *  shown as a pulsing "…", not as a dash (UI fix 2026-12-02, the author: the old values
+     *  stayed on screen while new ones were computed). */
+    var airtimesPending by mutableStateOf(false)
+    private var airtimeSeq = 0
 
     // the built signal and its playback
     var plan by mutableStateOf("")
@@ -172,6 +186,7 @@ object TxModel {
         encodedKey = snapshot
         val seq = ++encodeSeq
         encoding = true
+        airtimes.clear()                // they belong to the content being replaced
         // done: Build / Send again (only the newest request counts: LatestWorker skips the
         // ones replaced before they ran); the core's content is new, so is any build
         fun finished() = post { if (seq == encodeSeq) encoding = false }
@@ -228,11 +243,18 @@ object TxModel {
      *  them from the plan without coding anything (C5a). */
     fun computeAirtimes(list: List<ModemChoice>) {
         val version = encodeVersion
+        val seq = ++airtimeSeq
+        airtimesPending = true
         airtimeWorker.submit {
-            for (m in list) {
-                if (encodeVersion != version) return@submit
-                val s = runCatching { Core.str("airtime", m.id).toDouble() }.getOrNull() ?: continue
-                post { if (encodeVersion == version) airtimes[m.id] = s }
+            try {
+                for (m in list) {
+                    if (encodeVersion != version) return@submit
+                    val s = runCatching { Core.str("airtime", m.id).toDouble() }.getOrNull() ?: continue
+                    post { if (encodeVersion == version) airtimes[m.id] = s }
+                }
+            } finally {
+                // only the newest list ends the wait (an older one may be skipped or stop early)
+                post { if (seq == airtimeSeq) airtimesPending = false }
             }
         }
     }

@@ -171,6 +171,7 @@ private fun TxModemTable(modifier: Modifier) {
         if (t.family == "fav") m.id in s.favourites else m.family == t.family && m.id !in s.hidden
     }
     LaunchedEffect(t.family, t.encodeVersion) { t.computeAirtimes(list) }
+    val pulse = airtimePulse(t.encoding || t.airtimesPending)
     Panel(tr("Modem"), modifier) {
         DeskTabs(fams, t.family, { t.family = it })
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
@@ -189,13 +190,12 @@ private fun TxModemTable(modifier: Modifier) {
                     .background(if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)
                     .clickable { t.modem = m.id }.padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text(m.label.substringBefore("  ("), Modifier.weight(1f), fontSize = 13.sp, maxLines = 1,
+                    Text(m.listName, Modifier.weight(1f), fontSize = 13.sp, maxLines = 1,
                         overflow = TextOverflow.Ellipsis, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
                         color = if (sel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
                     Text(m.rawText, Modifier.width(80.dp), fontSize = 12.sp, textAlign = TextAlign.End,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(t.airtimes[m.id]?.let { airtimeText(it) } ?: "…", Modifier.width(80.dp), fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace, textAlign = TextAlign.End)
+                    AirtimeCell(t.airtimes[m.id], t.encoding || t.airtimesPending, pulse, Modifier.width(80.dp), 12.sp)
                     val fav = m.id in s.favourites
                     Text(if (fav) "★" else "☆", fontSize = 15.sp, textAlign = TextAlign.Center,
                         color = if (fav) LocalSignal.current.warn else MaterialTheme.colorScheme.onSurfaceVariant,

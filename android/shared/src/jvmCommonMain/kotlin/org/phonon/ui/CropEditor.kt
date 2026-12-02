@@ -105,6 +105,9 @@ fun CropEditor(bytes: ByteArray, frame: Modifier = Modifier.fillMaxWidth().aspec
             }
         }
     }
+    // "Done" first, right under the picture (the author, 2026-12-02): the button used most,
+    // and on a phone the controls below it may be off the screen
+    Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text(tr("Done")) }
     Segmented(null, listOf("free" to tr("Free"), "1:1" to tr("1:1"), "4:3" to tr("4:3"), "16:9" to tr("16:9"), "orig" to tr("Orig.")), ratio) { v ->
         ratio = v
         val img = view ?: return@Segmented
@@ -116,7 +119,6 @@ fun CropEditor(bytes: ByteArray, frame: Modifier = Modifier.fillMaxWidth().aspec
         OutlinedButton(onClick = { t.edit = t.edit.mirroredV() }) { Text(tr("⇵"), fontSize = 16.sp) }
         OutlinedButton(onClick = { t.edit = PicEdit(); ratio = "free" }) { Text(tr("Reset"), fontSize = 13.sp) }
     }
-    Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text(tr("Done")) }
 }
 
 /** Where the picture lies in a w x h box (ContentScale.Fit): x, y, width, height. */

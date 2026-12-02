@@ -21,6 +21,18 @@ class CoreTest {
         assertTrue(choices.size > 10, "only ${choices.size} modems")
     }
 
+    /** The lists name the neural modems by version, as the core's labels describe them. */
+    @Test
+    fun neuralModemsListedByVersion() {
+        val names = Json.parseToJsonElement(Core.str("modem_choices")).jsonArray.map { p ->
+            val a = p.jsonArray
+            org.phonon.ui.ModemChoice(a[0].jsonPrimitive.content, a[1].jsonPrimitive.content, "").let { it.id to it.listName }
+        }.toMap()
+        assertTrue(names["air-jscc-h16-ml"] == "Neural V2 (h16)", names.toString())
+        assertTrue(names["air-jscc-c16-ml"] == "Neural V1 (c16)", names.toString())
+        assertTrue(names["air-16qam"] == "air-16qam", names.toString())
+    }
+
     @Test
     fun buildsATextSignal() {
         val built = Core.strWith("encode_file", arrayOf("CQ de N0CALL".toByteArray()), "message.txt", true, "air-16qam")

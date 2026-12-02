@@ -28,6 +28,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -171,6 +173,7 @@ private fun TxModems() {
         if (t.family == "fav") m.id in s.favourites else m.family == t.family && m.id !in s.hidden
     }
     LaunchedEffect(t.family, t.encodeVersion) { t.computeAirtimes(list) }
+    val pulse = airtimePulse(t.encoding || t.airtimesPending)
     Section(tr("Modem")) {
         Segmented(null, fams, t.family) { t.family = it }
         if (list.isEmpty()) Hint(if (t.family == "fav") tr("Star a modem (☆) to keep it here.") else tr("All modes of this family are hidden (Settings)."))
@@ -204,11 +207,10 @@ private fun TxModems() {
                     .clickable { t.modem = m.id }.padding(horizontal = 4.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected = sel, onClick = { t.modem = m.id })
-                    Text(m.label.substringBefore("  ("), Modifier.weight(1f), fontSize = 14.sp)
+                    Text(m.listName, Modifier.weight(1f), fontSize = 14.sp)
                     Text(m.rawText, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.End, modifier = Modifier.width(70.dp))
-                    Text(t.airtimes[m.id]?.let { airtimeText(it) } ?: "…", fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace, textAlign = TextAlign.End, modifier = Modifier.width(64.dp))
+                    AirtimeCell(t.airtimes[m.id], t.encoding || t.airtimesPending, pulse, Modifier.width(64.dp), 12.sp)
                     val fav = m.id in s.favourites
                     Text(if (fav) "★" else "☆", fontSize = 20.sp, color = if (fav) LocalSignal.current.warn else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.clickable {
@@ -219,6 +221,31 @@ private fun TxModems() {
         }
         Hint(tr("Time on air for this content with each modem's defaults."))
     }
+}
+
+/**
+ * One slow pulse for the "…" of a list's airtimes still being worked out, shared by all
+ * its rows. It runs only while `active`; the cells read it in their draw phase (graphicsLayer),
+ * so a frame of the pulse redraws them without recomposing the list.
+ */
+@Composable
+internal fun airtimePulse(active: Boolean): () -> Float {
+    if (!active) return { 1f }
+    val a by androidx.compose.animation.core.rememberInfiniteTransition(label = "airtimes").animateFloat(
+        0.25f, 1f, androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(700), androidx.compose.animation.core.RepeatMode.Reverse),
+        label = "pulse")
+    return { a }
+}
+
+/** A modem's time on air: the value, a pulsing "…" while it is worked out, "—" if it failed. */
+@Composable
+internal fun AirtimeCell(seconds: Double?, pending: Boolean, pulse: () -> Float, modifier: Modifier,
+                         size: androidx.compose.ui.unit.TextUnit) {
+    val waiting = seconds == null && pending
+    Text(seconds?.let { airtimeText(it) } ?: if (pending) "…" else "—",
+        modifier.graphicsLayer { alpha = if (waiting) pulse() else 1f },
+        fontSize = size, fontFamily = FontFamily.Monospace, textAlign = TextAlign.End)
 }
 
 internal fun airtimeText(s: Double): String = when {

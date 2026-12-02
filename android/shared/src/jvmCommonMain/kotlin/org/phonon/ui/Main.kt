@@ -180,7 +180,7 @@ private fun ModesSection() {
                         SettingsStore.update { st -> st.copy(hidden = if (m.id in st.hidden) st.hidden - m.id else st.hidden + m.id) }
                     }, verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = m.id !in s.hidden, onCheckedChange = null)
-                        Text(m.label.substringBefore("  ("), fontSize = 14.sp)
+                        Text(m.listName, fontSize = 14.sp)
                     }
                 }
             }
