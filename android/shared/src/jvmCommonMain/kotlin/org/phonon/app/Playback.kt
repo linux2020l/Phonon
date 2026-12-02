@@ -33,7 +33,12 @@ data class PlaybackPlan(val seconds: Double, val rate: Double, val aheadSeconds:
  */
 class SignalPlayback(private val player: PcmSink, private val cacheDir: File,
                      private val memoryCapBytes: Long = playbackMemoryCap()) {
-    @Volatile private var stopped = false
+    /** One start's stop flag. Each start gets its own: with one shared flag, start() set it
+     *  back to false at once, and the previous start's producer thread (waiting in the queue
+     *  or in a core call) went on reading the NEW signal: pieces went to the wrong player,
+     *  and whichever reached the end first took the core's reader from the other. */
+    private class Session { @Volatile var stopped = false }
+    @Volatile private var session = Session()
     @Volatile var periodFrames = 0L          // frames per beacon round (signal + gap); 0 = no loop
         private set
 
@@ -49,10 +54,11 @@ class SignalPlayback(private val player: PcmSink, private val cacheDir: File,
               loopGapS: Double = 1.0, onProgress: (String) -> Unit = {}, onReady: (PlaybackPlan) -> Unit = {},
               onEnd: () -> Unit, onError: (String) -> Unit) {
         stop()
-        stopped = false
+        val s = Session()
+        session = s
         thread(name = "signal-prepare", isDaemon = true) {
             try {
-                prepareAndPlay(speaker, level, more, device, loop, loopGapS, onProgress, onReady, onEnd, onError)
+                prepareAndPlay(s, speaker, level, more, device, loop, loopGapS, onProgress, onReady, onEnd, onError)
             } catch (e: Throwable) {
                 onError(e.message ?: e.toString())
                 onEnd()
@@ -61,7 +67,7 @@ class SignalPlayback(private val player: PcmSink, private val cacheDir: File,
     }
 
     fun stop() {
-        stopped = true
+        session.stopped = true
         player.stop()
     }
 
@@ -70,7 +76,7 @@ class SignalPlayback(private val player: PcmSink, private val cacheDir: File,
         return Regex("\"frames\":(\\d+)").find(info)!!.groupValues[1].toLong()
     }
 
-    private fun prepareAndPlay(speaker: String, level: Double, more: Boolean, device: AudioDevice?, loop: Boolean,
+    private fun prepareAndPlay(s: Session, speaker: String, level: Double, more: Boolean, device: AudioDevice?, loop: Boolean,
                                loopGapS: Double, onProgress: (String) -> Unit, onReady: (PlaybackPlan) -> Unit,
                                onEnd: () -> Unit, onError: (String) -> Unit) {
         val total = open(speaker, level, more)
@@ -79,7 +85,7 @@ class SignalPlayback(private val player: PcmSink, private val cacheDir: File,
         val first = ArrayList<ByteArray>()
         var built = 0L
         val t0 = System.nanoTime()
-        while (built < PROBE_S * SAMPLE_RATE && !stopped) {
+        while (built < PROBE_S * SAMPLE_RATE && !s.stopped) {
             val p = Core.bytes("signal_read", CHUNK)
             if (p.isEmpty()) break
             first += p
@@ -93,7 +99,7 @@ class SignalPlayback(private val player: PcmSink, private val cacheDir: File,
         periodFrames = if (loop) total + gapBytes / 4 else 0L
         if (aheadBytes > memoryCapBytes) {
             // too slow for this length in memory: the whole signal to disk first, then play the file
-            playFromDisk(first, total, speaker, level, more, device, loop, gapBytes, onProgress, onReady, onEnd,
+            playFromDisk(s, first, total, speaker, level, more, device, loop, gapBytes, onProgress, onReady, onEnd,
                          PlaybackPlan(seconds, rate, seconds, true))
             return
         }
@@ -105,41 +111,41 @@ class SignalPlayback(private val player: PcmSink, private val cacheDir: File,
         thread(name = "signal-build", isDaemon = true) {
             var round = 0
             try {
-                while (!stopped) {
+                while (!s.stopped) {
                     if (round > 0) {
                         open(speaker, level, more)
                     }
-                    while (!stopped) {
+                    while (!s.stopped) {
                         val p = Core.bytes("signal_read", CHUNK)
                         if (p.isEmpty()) break
-                        while (!stopped && !queue.offer(p, 100, TimeUnit.MILLISECONDS)) { /* full: wait */ }
+                        while (!s.stopped && !queue.offer(p, 100, TimeUnit.MILLISECONDS)) { /* full: wait */ }
                     }
-                    while (!stopped && !queue.offer(end, 100, TimeUnit.MILLISECONDS)) { }
+                    while (!s.stopped && !queue.offer(end, 100, TimeUnit.MILLISECONDS)) { }
                     round++
                     if (!loop) break
                 }
             } catch (e: Throwable) {
                 // the sound ends here: say why (it used to stop without a word; C5a)
-                if (!stopped) onError(e.message ?: e.toString())
-                stopped = true
+                if (!s.stopped) onError(e.message ?: e.toString())
+                s.stopped = true
             }
         }
         // wait until aheadS seconds are ready (or the whole signal)
         val wantPieces = ceil(aheadS * 10).toInt()
-        while (!stopped && queue.size < wantPieces && queue.none { it === end }) Thread.sleep(20)
+        while (!s.stopped && queue.size < wantPieces && queue.none { it === end }) Thread.sleep(20)
         onReady(PlaybackPlan(seconds, rate, aheadS, false))
         player.play(PcmFeed {
             while (true) {
-                if (stopped) return@PcmFeed null
+                if (s.stopped) return@PcmFeed null
                 val p = queue.poll(100, TimeUnit.MILLISECONDS) ?: continue
-                if (p === end) return@PcmFeed if (loop && !stopped) ByteArray(gapBytes) else null
+                if (p === end) return@PcmFeed if (loop && !s.stopped) ByteArray(gapBytes) else null
                 return@PcmFeed p
             }
             @Suppress("UNREACHABLE_CODE") null
         }, device, onEnd)
     }
 
-    private fun playFromDisk(first: List<ByteArray>, total: Long, speaker: String, level: Double, more: Boolean,
+    private fun playFromDisk(s: Session, first: List<ByteArray>, total: Long, speaker: String, level: Double, more: Boolean,
                              device: AudioDevice?, loop: Boolean, gapBytes: Int, onProgress: (String) -> Unit,
                              onReady: (PlaybackPlan) -> Unit, onEnd: () -> Unit, plan: PlaybackPlan) {
         val f = File.createTempFile("phonon-signal", ".pcm", cacheDir)
@@ -147,7 +153,7 @@ class SignalPlayback(private val player: PcmSink, private val cacheDir: File,
         RandomAccessFile(f, "rw").use { out ->
             first.forEach { out.write(it) }
             var done = first.sumOf { it.size } / 4L
-            while (!stopped) {
+            while (!s.stopped) {
                 val p = Core.bytes("signal_read", CHUNK)
                 if (p.isEmpty()) break
                 out.write(p)
@@ -155,16 +161,16 @@ class SignalPlayback(private val player: PcmSink, private val cacheDir: File,
                 if (done % (SAMPLE_RATE * 10) < CHUNK) onProgress("building on disk: ${100 * done / max(total, 1)} %")
             }
         }
-        if (stopped) { f.delete(); onEnd(); return }
+        if (s.stopped) { f.delete(); onEnd(); return }
         onReady(plan)
         val inp = RandomAccessFile(f, "r")
         val buf = ByteArray(CHUNK * 4)
         player.play(PcmFeed {
-            if (stopped) return@PcmFeed null
+            if (s.stopped) return@PcmFeed null
             val n = inp.read(buf)
             when {
                 n > 0 -> buf.copyOf(n)
-                loop && !stopped -> { inp.seek(0); ByteArray(gapBytes) }
+                loop && !s.stopped -> { inp.seek(0); ByteArray(gapBytes) }
                 else -> null
             }
         }, device) {

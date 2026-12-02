@@ -164,6 +164,7 @@ val UK: Map<String, String> = mapOf(
     "Time on air for this content with each modem's defaults." to "Час в ефірі для цього вмісту з типовими налаштуваннями кожного модема.",
     "Build signal" to "Побудувати сигнал",
     "Building…" to "Будую…",
+    "Preparing…" to "Готую…",
     "Transmit (beacon)" to "Передавати (маяк)",
     "Settings changed: press Build signal." to "Налаштування змінено: натисніть «Побудувати сигнал».",
     "Send more" to "Ще пакети",

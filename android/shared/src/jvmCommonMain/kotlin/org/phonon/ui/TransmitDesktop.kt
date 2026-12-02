@@ -289,14 +289,14 @@ private fun TxAdvancedPanel() {
 @Composable
 private fun TxActionBar() {
     val t = TxModel
-    val upToDate = t.builtKey == t.key()
+    val upToDate = t.upToDate()
     val hasSource = when (t.content) { "picture" -> t.image != null; "file" -> t.file != null; "voice" -> t.voice != null && !t.recordingVoice; else -> t.text.isNotBlank() }
     val keyMissing = t.encrypt && t.passphrase.isEmpty() && !t.analogLike
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (t.playing) DeskButton(tr("Stop"), { t.stop() }, Modifier.width(180.dp), color = LocalSignal.current.bad)
-        else DeskButton(if (t.building) tr("Building…") else if (upToDate) (if (t.beacon) tr("Transmit (beacon)") else tr("Transmit")) else tr("Build signal"),
-            { if (upToDate) t.play() else t.build() }, Modifier.width(180.dp), enabled = hasSource && !keyMissing && !t.building, primary = true)
+        else DeskButton(if (t.building) tr("Building…") else if (t.encoding) tr("Preparing…") else if (upToDate) (if (t.beacon) tr("Transmit (beacon)") else tr("Transmit")) else tr("Build signal"),
+            { if (upToDate) t.play() else t.build() }, Modifier.width(180.dp), enabled = hasSource && !keyMissing && !t.building && !t.encoding, primary = true)
         DeskButton(tr("Send more"), { t.play(more = true) }, enabled = upToDate && !t.playing && !t.analogLike)
         MoreMenu(listOf(
             Triple(tr("Save WAV…"), upToDate && !t.playing) { t.saveWav() },

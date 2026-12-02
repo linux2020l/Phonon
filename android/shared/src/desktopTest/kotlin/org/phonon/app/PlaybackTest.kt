@@ -69,6 +69,53 @@ class PlaybackTest {
         assertContentEquals(whole, run(Sink(), 0L).out.toByteArray())
     }
 
+    /** A sink that keeps each play() apart (its own buffer and stop flag); the first one
+     *  plays slowly, as a sound card does. */
+    private class RunsSink : PcmSink {
+        class Run { val out = ByteArrayOutputStream(); @Volatile var stop = false }
+        val runs = java.util.Collections.synchronizedList(mutableListOf<Run>())
+        @Volatile private var cur = Run()
+        @Volatile override var playing = false
+        override val framesPlayed: Long get() = cur.out.size() / 4L
+        override fun play(feed: PcmFeed, device: AudioDevice?, onEnd: () -> Unit) {
+            val r = Run()
+            cur = r
+            val slow = runs.isEmpty()
+            runs += r
+            playing = true
+            thread {
+                while (!r.stop) {
+                    val p = feed.next() ?: break
+                    r.out.write(p)
+                    if (slow) Thread.sleep(2)
+                }
+                playing = false
+                onEnd()
+            }
+        }
+        override fun stop() { cur.stop = true }
+    }
+
+    /** Stop, then Send again at once: the second signal plays whole and without an error
+     *  (one stop flag for all starts let the first start's producer read on from the second
+     *  signal: pieces lost, or "signal_open first" when it reached the end; 2026-12-02). */
+    @Test
+    fun stopThenSendPlaysTheWholeNewSignal() {
+        build("narrow-qpsk")
+        val whole = Core.bytes("signal_pcm16", "both", 0.8, false)
+        val sink = RunsSink()
+        val pb = SignalPlayback(sink, Files.createTempDirectory("phonon").toFile(), 512L shl 20)
+        var error: String? = null
+        pb.start("both", 0.8, false, null, onEnd = {}, onError = { error = it })
+        val t0 = System.nanoTime()
+        while ((sink.runs.isEmpty() || sink.runs[0].out.size() < 4 * 4800) && System.nanoTime() - t0 < 60e9) Thread.sleep(5)
+        val done = CountDownLatch(1)
+        pb.start("both", 0.8, false, null, onEnd = { done.countDown() }, onError = { error = it })
+        assertTrue(done.await(120, TimeUnit.SECONDS), "the second playback did not end")
+        assertTrue(error == null, "error: $error")
+        assertContentEquals(whole, sink.runs.last().out.toByteArray())
+    }
+
     @Test
     fun beaconRepeatsWithTheGap() {
         build("air-16qam")

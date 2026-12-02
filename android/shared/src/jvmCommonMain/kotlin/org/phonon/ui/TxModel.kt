@@ -94,6 +94,15 @@ object TxModel {
     // the built signal and its playback
     var plan by mutableStateOf("")
     var building by mutableStateOf(false)
+    /** The content is being encoded (a 4K picture: seconds). Build and Send wait for it:
+     *  when it finishes the core holds the new content, and a build made before it is gone
+     *  (Build became instant with C5a, so it used to finish first, and Send then failed with
+     *  "signal_open first"; 2026-12-02, the author). */
+    var encoding by mutableStateOf(false)
+    private var encodeSeq = 0
+
+    /** The built signal is the one for the current settings and content. */
+    fun upToDate(): Boolean = !encoding && builtKey == key()
     var builtKey by mutableStateOf<List<Any?>?>(null)
     var airtime by mutableStateOf(0.0)
     var playing by mutableStateOf(false)
@@ -161,11 +170,17 @@ object TxModel {
         // stopped; the author). Nothing new: nothing to do; playing: after it ends.
         if (snapshot == encodedKey || playing) return
         encodedKey = snapshot
+        val seq = ++encodeSeq
+        encoding = true
+        // done: Build / Send again (only the newest request counts: LatestWorker skips the
+        // ones replaced before they ran); the core's content is new, so is any build
+        fun finished() = post { if (seq == encodeSeq) encoding = false }
         // one encoding at a time, the newest request next (C4b: each change of a setting
         // used to start one more thread; with an 8K photo several copies at once ran out
         // of memory)
         encoder.submit {
             try {
+                post { builtKey = null }      // (the core's content is replaced below)
                 when (content) {
                     "picture" -> {
                         val img = image ?: return@submit
@@ -200,6 +215,8 @@ object TxModel {
                 post { info = tr("Cannot encode: not enough memory. Choose a smaller size."); encodedKey = null }
             } catch (e: Exception) {
                 post { info = trf("Cannot encode: %s", e.message); encodedKey = null }   // the next change tries again
+            } finally {
+                finished()
             }
         }
     }

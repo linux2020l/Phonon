@@ -230,7 +230,7 @@ internal fun airtimeText(s: Double): String = when {
 @Composable
 private fun TxActions() {
     val t = TxModel
-    val upToDate = t.builtKey == t.key()
+    val upToDate = t.upToDate()
     val hasSource = when (t.content) { "picture" -> t.image != null; "file" -> t.file != null; "voice" -> t.voice != null && !t.recordingVoice; else -> t.text.isNotBlank() }
     val keyMissing = t.encrypt && t.passphrase.isEmpty() && !t.analogLike
     Section(null) {
@@ -238,8 +238,8 @@ private fun TxActions() {
             colors = ButtonDefaults.buttonColors(containerColor = LocalSignal.current.bad)) {
             Text(tr("Stop"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         } else Button(onClick = { if (upToDate) t.play() else t.build() },
-            enabled = hasSource && !keyMissing && !t.building, modifier = Modifier.fillMaxWidth().height(56.dp)) {
-            Text(if (t.building) tr("Building…") else if (upToDate) (if (t.beacon) tr("Transmit (beacon)") else tr("Transmit")) else tr("Build signal"),
+            enabled = hasSource && !keyMissing && !t.building && !t.encoding, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+            Text(if (t.building) tr("Building…") else if (t.encoding) tr("Preparing…") else if (upToDate) (if (t.beacon) tr("Transmit (beacon)") else tr("Transmit")) else tr("Build signal"),
                 fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

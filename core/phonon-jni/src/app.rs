@@ -175,6 +175,16 @@ enum Source {
 }
 
 impl Tx {
+    /// New content (a picture, a file, ...): everything goes, but a signal being played
+    /// plays on. Its reader has its own copy of what it plays (C5a); dropping it made the
+    /// player's next read fail ("signal_open first") when a picture's encoding finished
+    /// after Build and Send had been pressed (2026-12-02, the author).
+    fn replace(&mut self, new: Tx) {
+        let reader = self.reader.take();
+        *self = new;
+        self.reader = reader;
+    }
+
     fn snapshot(&self) -> Snapshot {
         Snapshot { layout: self.layout, objects: self.objects.clone(), codec: self.codec, params: self.params.clone(),
                    more_round: self.more_round, analog_signal: self.analog_signal.clone() }
@@ -510,8 +520,8 @@ fn set_picture(a: &Args, blobs: &[Vec<u8>]) -> Result<String, String> {
     let parts: Vec<Value> = objects.iter().enumerate()
         .map(|(o, b)| json!([ic::picture::object_label(Some(&l), o), b.len()])).collect();
     let bytes: usize = objects.iter().map(|o| o.len()).sum();
-    *t = Tx { layout: l, objects: objects.clone(), codec: ic::packet::CODEC_WEBP,
-              plain: Some((l, objects, ic::packet::CODEC_WEBP)), whole_webp: Some(blobs[n].clone()), ..Tx::default() };
+    t.replace(Tx { layout: l, objects: objects.clone(), codec: ic::packet::CODEC_WEBP,
+              plain: Some((l, objects, ic::packet::CODEC_WEBP)), whole_webp: Some(blobs[n].clone()), ..Tx::default() });
     Ok(json!({"bytes": bytes, "parts": parts}).to_string())
 }
 
@@ -534,8 +544,8 @@ fn set_analog(a: &Args, blobs: &[Vec<u8>]) -> Result<String, String> {
     let enc = ic::analog::encode(&ic::analog::image_to_groups(&rgb, w, h, grey), w, h, grey, q).map_err(|e| e.to_string())?;
     let preview = ic::image::png_rgb(&ic::analog::picture_from_groups(&enc.preview_groups, w, h, grey), w, h);
     let mut t = tx();
-    *t = Tx { layout: Layout { mode: ic::picture::LAYOUT_IMAGE, width: w as u16, height: h as u16, cols: 1, rows: 1 },
-              analog: Some((rgb, w, h, grey, q)), ..Tx::default() };
+    t.replace(Tx { layout: Layout { mode: ic::picture::LAYOUT_IMAGE, width: w as u16, height: h as u16, cols: 1, rows: 1 },
+              analog: Some((rgb, w, h, grey, q)), ..Tx::default() });
     Ok(json!({"sent": [w, h], "bytes": 0, "parts": [], "size_text": analog_note(w, h, grey, q),
               "preview": B64.encode(preview)}).to_string())
 }
@@ -580,8 +590,8 @@ fn set_neural(a: &Args, blobs: &[Vec<u8>]) -> Result<String, String> {
                         gradually with noise (encoder {te:.1} s, preview {:.1} s on this device)",
                        t0.elapsed().as_secs_f64() - te);
     let mut t = tx();
-    *t = Tx { layout: Layout { mode: ic::picture::LAYOUT_IMAGE, width: fw as u16, height: fh as u16, cols: 1, rows: 1 },
-              neural: Some((modem.clone(), values, fw, fh)), ..Tx::default() };
+    t.replace(Tx { layout: Layout { mode: ic::picture::LAYOUT_IMAGE, width: fw as u16, height: fh as u16, cols: 1, rows: 1 },
+              neural: Some((modem.clone(), values, fw, fh)), ..Tx::default() });
     Ok(json!({"sent": [fw, fh], "bytes": 0, "parts": [], "size_text": note,
               "preview": B64.encode(ic::image::png_rgb(&preview, fw, fh))}).to_string())
 }
@@ -641,9 +651,9 @@ fn set_sstv(modem: &str, blobs: &[Vec<u8>]) -> Result<String, String> {
     }
     let preview = ic::image::png_rgb(&rgb, m.width, m.height);
     let mut t = tx();
-    *t = Tx { layout: Layout { mode: ic::picture::LAYOUT_IMAGE, width: m.width as u16, height: m.height as u16,
+    t.replace(Tx { layout: Layout { mode: ic::picture::LAYOUT_IMAGE, width: m.width as u16, height: m.height as u16,
                                cols: 1, rows: 1 },
-              sstv: Some((m.key.to_string(), rgb)), ..Tx::default() };
+              sstv: Some((m.key.to_string(), rgb)), ..Tx::default() });
     Ok(json!({"sent": [m.width, m.height], "bytes": 0, "parts": [],
               "size_text": format!("SSTV {}: {}x{}, {:.1} s on air", m.name, m.width, m.height, m.seconds() + 0.91),
               "preview": B64.encode(preview)}).to_string())
@@ -680,9 +690,9 @@ fn encode_file(a: &Args, blobs: &[Vec<u8>]) -> Result<String, String> {
     }
     let l = Layout { mode: ic::picture::LAYOUT_FILE, width: objects.len() as u16, height: 0, cols: 1, rows: 1 };
     let mut t = tx();
-    *t = Tx { layout: l, objects: objects.clone(), codec: ic::packet::CODEC_FILE,
+    t.replace(Tx { layout: l, objects: objects.clone(), codec: ic::packet::CODEC_FILE,
               plain: Some((l, objects, ic::packet::CODEC_FILE)), file_src: Some((data, name, is_text, is_voice)),
-              ..Tx::default() };
+              ..Tx::default() });
     Ok(json!({"orig": [0, 0], "sent": [0, 0], "bytes": on_air, "parts": [], "size_text": text, "preview": ""}).to_string())
 }
 
@@ -710,7 +720,8 @@ fn build(a: &Args) -> Result<String, String> {
         }
         f(&mut t);
         t.more_round = 0;
-        t.reader = None;
+        // (a signal being played plays on: its reader has its own copy; the next Send
+        // opens the new build)
         Ok(())
     };
     // an analog, neural or SSTV signal: kept whole (their pictures are small)
@@ -1057,6 +1068,34 @@ mod tests {
         assert_eq!(id(&build_sealed("air-16qam", 10.0, "other")), id(&other));
         run("encode_file", json!(["data.bin", false, "air-16qam", false]), &[data]);
         assert_ne!(build_sealed("air-16qam", -1.0, "other"), other, "new content: sealed again");
+    }
+
+    /// A signal being played plays to its end when new content is chosen and built
+    /// meanwhile (a picture's encoding finished after Build and Send: "signal_open first").
+    #[test]
+    fn new_content_does_not_stop_the_signal_being_played() {
+        let _s = serial();
+        let data: Vec<u8> = (0..3000u32).map(|i| (i * 7 % 251) as u8).collect();
+        run("encode_file", json!(["a.bin", false, "air-16qam", false]), &[data.clone()]);
+        run("build", json!(["air-16qam", "auto", 32, 0, -1.0, false, "", false, 0.0]), &[]);
+        let opened: Value = serde_json::from_str(&text(run("signal_open", json!(["left", 0.8, false]), &[]))).unwrap();
+        let frames = opened["frames"].as_u64().unwrap() as usize;
+        let mut got = bytes(run("signal_read", json!([4800]), &[])).len() / 4;
+        // other content, built: the player reads on
+        run("encode_file", json!(["b.bin", false, "narrow-bpsk", false]), &[data[..500].to_vec()]);
+        got += bytes(run("signal_read", json!([4800]), &[])).len() / 4;
+        run("build", json!(["narrow-bpsk", "auto", 32, 0, -1.0, false, "", false, 0.0]), &[]);
+        loop {
+            let n = bytes(run("signal_read", json!([48000]), &[])).len() / 4;
+            if n == 0 {
+                break;
+            }
+            got += n;
+        }
+        assert_eq!(got, frames, "the first signal played to its end");
+        // the next Send plays the new build
+        let next: Value = serde_json::from_str(&text(run("signal_open", json!(["left", 0.8, false]), &[]))).unwrap();
+        assert_ne!(next["frames"], opened["frames"]);
     }
 
     #[test]
