@@ -37,6 +37,12 @@ pub struct RxApp {
     partial: BTreeMap<u8, (Vec<u8>, u32)>,
     file: Option<FileData>,
     saved: String,
+    /// the received content's number: +1 with every new layout (an open that ran without
+    /// the lock keeps its result only for the content it started from, C6c)
+    content: u64,
+    /// what opening this content gave, by passphrase (its digest; None = no passphrase):
+    /// a wrong one is not tried again (Argon2id: seconds on a phone, C6c)
+    failed: Vec<(Option<[u8; 32]>, OpenError)>,
     pending: VecDeque<Pending>,
     sstv: ic::sstv::Live,
     /// the SSTV picture being received or the last one done
@@ -90,7 +96,8 @@ pub fn new_receiver() -> i64 {
     w.next += 1;
     let rx = ic::stream::StreamReceiver::new(true, true, Some(w.memory.clone()));
     w.receivers.insert(h, RxApp { rx, status: Default::default(), layout: None, objects: BTreeMap::new(),
-                                  partial: BTreeMap::new(), file: None, saved: String::new(), pending: VecDeque::new(),
+                                  partial: BTreeMap::new(), file: None, saved: String::new(), content: 0, failed: vec![],
+                                  pending: VecDeque::new(),
                                   sstv: ic::sstv::Live::new(true), sstv_pic: None,
                                   sstv_shown: false, sstv_done: false, sstv_on: true, wav: None });
     h
@@ -218,6 +225,11 @@ pub fn wav_pieces(data: &[u8]) -> Result<Vec<Vec<f64>>, String> {
 }
 
 pub fn call(h: i64, name: &str, a: &Args) -> Res {
+    if name == "file_info" {
+        let dir = a.0.first().and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let pw = a.0.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        return file_info(h, &dir, &pw).map(Out::Str);
+    }
     with(h, |r| match name {
         "detect_sstv" => {
             r.sstv_on = a.0.first().and_then(|v| v.as_bool()).unwrap_or(true);
@@ -264,11 +276,6 @@ pub fn call(h: i64, name: &str, a: &Args) -> Res {
             Ok(Out::Str(json!({"input": l.input, "pilot": l.pilot, "preamble": l.preamble, "header": l.header,
                                "data": l.data, "picture": l.picture, "snr_db": l.snr_db, "need_db": l.need_db,
                                "modem": l.modem, "text": l.text, "progress": l.progress}).to_string()))
-        }
-        "file_info" => {
-            let dir = a.0.first().and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let pw = a.0.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string();
-            Ok(Out::Str(r.file_info(&dir, &pw)))
         }
         "file_bytes" => Ok(Out::Bytes(r.file.as_ref().map_or(vec![], |f| f.data.clone()))),
         "parts" => {
@@ -365,6 +372,8 @@ impl RxApp {
                         self.partial.clear();
                         self.file = None;
                         self.saved.clear();
+                        self.content += 1;
+                        self.failed.clear();
                         ("layout", json!({"n": ic::receiver::n_objects(&l), "file": l.mode == ic::picture::LAYOUT_FILE,
                                           "size": [l.width, l.height]}))
                     }
@@ -396,27 +405,54 @@ impl RxApp {
         (kind.to_string(), out.to_string())
     }
 
-    /// android_bridge.Receiver.file_info: what is known of a file; once complete it is
-    /// opened (with the passphrase if sealed) and saved into dir.
-    fn file_info(&mut self, dir: &str, passphrase: &str) -> String {
+    /// The whole file's bytes and the content's number, if it is complete, not opened yet,
+    /// and this passphrase has not failed on it before.
+    fn open_job(&self, passphrase: &str) -> Option<(Vec<u8>, u64)> {
+        let l = self.layout.filter(|l| l.mode == ic::picture::LAYOUT_FILE)?;
+        let n = ic::receiver::n_objects(&l);
+        if self.file.is_some() || !(0..n).all(|i| self.objects.contains_key(&(i as u8)))
+            || self.failure(passphrase).is_some() {
+            return None;
+        }
+        Some(((0..n).flat_map(|i| self.objects[&(i as u8)].iter().copied()).collect(), self.content))
+    }
+
+    fn failure(&self, passphrase: &str) -> Option<&OpenError> {
+        let d = digest(passphrase);
+        self.failed.iter().find(|(k, _)| *k == d).map(|(_, e)| e)
+    }
+
+    /// What opening content number `content` gave: kept if it is still this content and no
+    /// other call opened it meanwhile; an opened file is saved into dir.
+    fn opened(&mut self, content: u64, passphrase: &str, result: Result<FileData, OpenError>, dir: &str) {
+        if content != self.content || self.file.is_some() {
+            return;
+        }
+        match result {
+            Ok(f) => {
+                self.saved = save(Path::new(dir), &f).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+                self.file = Some(f);
+            }
+            Err(e) => self.failed.push((digest(passphrase), e)),
+        }
+    }
+
+    /// android_bridge.Receiver.file_info's answer from what is known now.
+    fn file_json(&self, passphrase: &str) -> String {
         let Some(l) = self.layout.filter(|l| l.mode == ic::picture::LAYOUT_FILE) else { return "{}".into() };
         let n = ic::receiver::n_objects(&l);
         let sealed = self.objects.get(&0).is_some_and(|o| ic::crypto::is_sealed(o));
         let have = self.objects.len();
-        if self.file.is_none() && (0..n).all(|i| self.objects.contains_key(&(i as u8))) {
-            let joined: Vec<u8> = (0..n).flat_map(|i| self.objects[&(i as u8)].iter().copied()).collect();
-            match ic::filedata::unwrap(&joined, Some(passphrase)) {
-                Err(e @ (OpenError::NeedPassphrase | OpenError::WrongPassphrase)) => {
+        if self.file.is_none() {
+            match self.failure(passphrase) {
+                Some(e @ (OpenError::NeedPassphrase | OpenError::WrongPassphrase)) => {
                     return json!({"complete": false, "locked": true, "sealed": true,
-                                  "wrong": e == OpenError::WrongPassphrase, "parts": have, "n": n}).to_string();
+                                  "wrong": *e == OpenError::WrongPassphrase, "parts": have, "n": n}).to_string();
                 }
-                Err(OpenError::Bad(b)) => {
+                Some(OpenError::Bad(b)) => {
                     return json!({"complete": false, "bad": b.to_string(), "sealed": sealed, "parts": have, "n": n}).to_string();
                 }
-                Ok(f) => {
-                    self.saved = save(Path::new(dir), &f).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-                    self.file = Some(f);
-                }
+                None => {}
             }
         }
         let Some(f) = &self.file else {
@@ -430,6 +466,25 @@ impl RxApp {
                "message": if f.text { String::from_utf8_lossy(&f.data).into_owned() } else { String::new() },
                "crc_ok": f.crc_ok, "saved": self.saved}).to_string()
     }
+}
+
+/// The passphrase's digest (crypto::passphrase_digest; None: no passphrase).
+fn digest(passphrase: &str) -> Option<[u8; 32]> {
+    (!passphrase.is_empty()).then(|| ic::crypto::passphrase_digest(passphrase))
+}
+
+/// android_bridge.Receiver.file_info: what is known of a file; once complete it is opened
+/// (with the passphrase if sealed) and saved into dir. Opening (Argon2id for a sealed
+/// file: 1-3 s on a phone; decompressing) runs WITHOUT the World's lock, so feeding the
+/// live audio and the other calls go on meanwhile (stability C6c): the bytes are copied
+/// out under the lock, opened, and the result is kept under the lock again if the
+/// receiver still has the same content.
+fn file_info(h: i64, dir: &str, passphrase: &str) -> Result<String, String> {
+    if let Some((joined, content)) = with(h, |r| r.open_job(passphrase))? {
+        let result = ic::filedata::unwrap(&joined, Some(passphrase));
+        with(h, |r| r.opened(content, passphrase, result, dir))?;
+    }
+    with(h, |r| r.file_json(passphrase))
 }
 
 /// filedata.save: into dir under its clean name, never overwriting ("name (1).ext").
@@ -448,4 +503,61 @@ fn save(dir: &Path, f: &FileData) -> std::io::Result<PathBuf> {
     }
     std::fs::write(&path, &f.data)?;
     Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A receiver holding a whole sealed file, as if it had been received.
+    fn receiver_with_sealed(pw: &str) -> i64 {
+        let seal = ic::filedata::Seal { passphrase: Some(pw), signer: None };
+        let objects = ic::filedata::encode(b"meet at noon", "note.txt", 64, true, false, false, &seal).unwrap();
+        let h = new_receiver();
+        with(h, |r| {
+            r.layout = Some(Layout { mode: ic::picture::LAYOUT_FILE, width: objects.len() as u16, height: 0,
+                                     cols: 1, rows: 1 });
+            r.content += 1;
+            r.objects = objects.into_iter().enumerate().map(|(i, o)| (i as u8, o)).collect();
+        }).unwrap();
+        h
+    }
+
+    fn info(h: i64, pw: &str) -> Value {
+        let dir = std::env::temp_dir().join(format!("phonon_c6c_{}", std::process::id()));
+        let v = serde_json::from_str(&file_info(h, dir.to_str().unwrap(), pw).unwrap()).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        v
+    }
+
+    /// C6c: a wrong passphrase is answered from memory the second time (no Argon2id); the
+    /// right one opens the file; while a file is being opened, the receiver is not locked.
+    #[test]
+    fn file_opened_without_the_lock() {
+        let h = receiver_with_sealed("right");
+        let v = info(h, "");
+        assert_eq!((v["locked"].as_bool(), v["wrong"].as_bool()), (Some(true), Some(false)), "{v}");
+        let v = info(h, "wrong");
+        assert_eq!((v["locked"].as_bool(), v["wrong"].as_bool()), (Some(true), Some(true)), "{v}");
+        assert!(with(h, |r| r.open_job("wrong").is_none()).unwrap(), "a wrong passphrase is not tried twice");
+        assert_eq!(info(h, "wrong")["wrong"].as_bool(), Some(true));
+        assert_eq!(with(h, |r| r.failed.len()).unwrap(), 2, "(none and wrong)");
+
+        // the right passphrase on another thread; meanwhile the World's lock is free
+        let start = std::time::Instant::now();
+        let opener = std::thread::spawn(move || info(h, "right"));
+        let mut longest_wait = std::time::Duration::ZERO;
+        while !opener.is_finished() {
+            let t = std::time::Instant::now();
+            with(h, |r| r.file.is_none()).unwrap();
+            longest_wait = longest_wait.max(t.elapsed());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let opening = start.elapsed();
+        let v = opener.join().unwrap();
+        assert_eq!((v["complete"].as_bool(), v["message"].as_str()), (Some(true), Some("meet at noon")), "{v}");
+        // (Argon2id with 64 MiB takes far longer than a lock held for copying a few bytes)
+        assert!(longest_wait * 4 < opening, "the lock was held while opening: waited {longest_wait:?} of {opening:?}");
+        free(h);
+    }
 }
