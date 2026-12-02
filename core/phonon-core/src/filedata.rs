@@ -286,6 +286,14 @@ pub struct Seal<'a> {
 /// the wrapped bytes, signed, then sealed, cut into objects for symbol_size.
 pub fn encode(data: &[u8], name: &str, symbol_size: usize, text: bool, voice: bool, image: bool, seal: &Seal)
               -> Result<Vec<Vec<u8>>, EncodeError> {
+    cut(&seal_wrapped(data, name, text, voice, image, seal)?, symbol_size)
+}
+
+/// The first half of [`encode`]: the wrapped bytes, signed, then sealed (a fresh random
+/// salt and nonce, a signing time: every call gives other bytes, so the app keeps the
+/// result while nothing changes, stability C6a).
+pub fn seal_wrapped(data: &[u8], name: &str, text: bool, voice: bool, image: bool, seal: &Seal)
+                    -> Result<Vec<u8>, EncodeError> {
     if data.len() > MAX_FILE_BYTES as usize {
         return Err(EncodeError::TooLarge(format!("{} bytes; a receiver opens at most {MAX_FILE_BYTES}", data.len())));
     }
@@ -296,8 +304,13 @@ pub fn encode(data: &[u8], name: &str, symbol_size: usize, text: bool, voice: bo
     if let Some(pw) = seal.passphrase.filter(|p| !p.is_empty()) {
         wrapped = crypto::seal(&wrapped, pw).map_err(|_| EncodeError::EmptyPassphrase)?;
     }
+    Ok(wrapped)
+}
+
+/// The second half of [`encode`]: the wrapped bytes cut into objects for symbol_size.
+pub fn cut(wrapped: &[u8], symbol_size: usize) -> Result<Vec<Vec<u8>>, EncodeError> {
     let n = wrapped.len();
-    split(&wrapped, symbol_size).ok_or_else(|| EncodeError::TooLarge(format!("{n} bytes need more than {MAX_OBJECTS} objects")))
+    split(wrapped, symbol_size).ok_or_else(|| EncodeError::TooLarge(format!("{n} bytes need more than {MAX_OBJECTS} objects")))
 }
 
 /// filedata.describe_size

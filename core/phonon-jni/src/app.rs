@@ -134,6 +134,21 @@ struct Tx {
     /// the signal being played (signal_open / signal_read); saving and the whole-signal
     /// calls read their own
     reader: Option<Reader>,
+    /// the content sealed and / or signed by the last such build, and what it was made
+    /// from (C6a). Sealing takes a fresh random salt and nonce, signing the time: sealing
+    /// again would give other bytes, another image_id, and a receiver could not complete
+    /// a copy it got partly from the build before. A build with the same content,
+    /// passphrase and signer takes these bytes again.
+    sealed: Option<(SealKey, Arc<Vec<u8>>)>,
+}
+
+/// What sealed content was made from: the content (its Generation), the passphrase (a
+/// digest, never the passphrase itself), the signer (callsign, public key).
+#[derive(Clone, PartialEq)]
+struct SealKey {
+    generation: Generation,
+    passphrase: Option<[u8; 32]>,
+    signer: Option<(String, [u8; 32])>,
 }
 
 /// What a signal is made from, copied out of Tx (cheap: the coded content, not the audio)
@@ -683,10 +698,10 @@ fn build(a: &Args) -> Result<String, String> {
     // The content, copied: the work below (coding every packet, sealing, an analog or SSTV
     // signal) runs without the lock; `store` keeps the result only if the content is still
     // the same (stability plan C5a).
-    let (generation, sstv, neural, analog_src, plain, whole_webp, file_src) = {
+    let (generation, sstv, neural, analog_src, plain, whole_webp, file_src, sealed_before) = {
         let t = tx();
         (t.generation, t.sstv.clone(), t.neural.clone(), t.analog.clone(), t.plain.clone(), t.whole_webp.clone(),
-         t.file_src.clone())
+         t.file_src.clone(), t.sealed.clone())
     };
     let store = |f: &mut dyn FnMut(&mut Tx)| -> Result<(), String> {
         let mut t = tx();
@@ -752,19 +767,30 @@ fn build(a: &Args) -> Result<String, String> {
     p.lead_in_s = if modem.starts_with("ultra-") { 0.0 } else { lead_in };
     let s = if sign { Some(signer()?) } else { None };
     let (mut layout, mut objects, mut codec) = plain.ok_or("nothing to send: choose a picture or a file")?;
+    let mut sealed_now = None;
     if !passphrase.is_empty() || s.is_some() {
-        // always from the plain content (a build without encryption after one with)
-        let seal = ic::filedata::Seal { passphrase: Some(&passphrase).filter(|p| !p.is_empty()).map(|p| p.as_str()),
-                                        signer: s.as_ref().map(|s| (s, now())) };
-        objects = if codec == ic::packet::CODEC_WEBP {
-            let webp = whole_webp.ok_or("the whole picture is missing")?;
-            ic::filedata::encode(&webp, "picture.webp", p.symbol_size(), false, false, true, &seal)
-        } else {
-            let (data, name, text, voice) = file_src.ok_or("the file is missing")?;
-            ic::filedata::encode(&data, &name, p.symbol_size(), text, voice, false, &seal)
-        }.map_err(|e| format!("{e:?}"))?;
+        // always from the plain content (a build without encryption after one with); the
+        // bytes sealed before when nothing they were made from changed (C6a)
+        let key = SealKey { generation, passphrase: (!passphrase.is_empty()).then(|| ic::crypto::passphrase_digest(&passphrase)),
+                            signer: s.as_ref().map(|s| (s.callsign.clone(), s.public_key())) };
+        let blob = match sealed_before.filter(|(k, _)| *k == key) {
+            Some((_, blob)) => blob,
+            None => {
+                let seal = ic::filedata::Seal { passphrase: key.passphrase.map(|_| passphrase.as_str()),
+                                                signer: s.as_ref().map(|s| (s, now())) };
+                Arc::new(if codec == ic::packet::CODEC_WEBP {
+                    let webp = whole_webp.ok_or("the whole picture is missing")?;
+                    ic::filedata::seal_wrapped(&webp, "picture.webp", false, false, true, &seal)
+                } else {
+                    let (data, name, text, voice) = file_src.ok_or("the file is missing")?;
+                    ic::filedata::seal_wrapped(&data, &name, text, voice, false, &seal)
+                }.map_err(|e| format!("{e:?}"))?)
+            }
+        };
+        objects = ic::filedata::cut(&blob, p.symbol_size()).map_err(|e| format!("{e:?}"))?;
         layout = Layout { mode: ic::picture::LAYOUT_FILE, width: objects.len() as u16, height: 0, cols: 1, rows: 1 };
         codec = ic::packet::CODEC_FILE;
+        sealed_now = Some((key, blob));
     }
     let payload: usize = objects.iter().map(|o| o.len()).sum();
     if codec == ic::packet::CODEC_FILE {
@@ -803,9 +829,12 @@ fn build(a: &Args) -> Result<String, String> {
     let blocks: Vec<Value> = timeline.iter().map(|b| json!([b.start as f64 / FS, b.end as f64 / FS,
         b.packets.iter().map(|&(o, e)| [o, e]).collect::<Vec<_>>()])).collect();
     drop(stream);
-    let mut kept = Some((layout, objects, codec, p));
+    let mut kept = Some((layout, objects, codec, p, sealed_now));
     store(&mut |t: &mut Tx| {
-        let (layout, objects, codec, p) = kept.take().expect("stored once");
+        let (layout, objects, codec, p, sealed_now) = kept.take().expect("stored once");
+        if sealed_now.is_some() {
+            t.sealed = sealed_now; // (a plain build keeps it: sealing again later reuses it)
+        }
         t.layout = layout;
         t.objects = objects;
         t.codec = codec;
@@ -997,8 +1026,42 @@ mod tests {
     /// Stability plan C5a, one test (the transmit state is one per process): the modem
     /// list's airtime (from the plan) == the built signal's; saving a WAV or making the
     /// whole signal while a signal is being played leaves the player reading on.
+    /// The tests share the one transmit state (tx()): one at a time.
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn build_sealed(modem: &str, repair_pct: f64, passphrase: &str) -> Vec<Vec<u8>> {
+        run("build", json!([modem, "auto", 32, 0, repair_pct, false, passphrase, false, 0.0]), &[]);
+        tx().objects.clone()
+    }
+
+    /// C6a: building again with the same content and passphrase sends the same bytes (the
+    /// same image_id), whatever else changed; another passphrase or new content: new ones.
+    #[test]
+    fn sealed_content_kept_between_builds() {
+        let _s = serial();
+        let data: Vec<u8> = (0..5000u32).map(|i| (i * 13 % 251) as u8).collect();
+        run("encode_file", json!(["data.bin", false, "air-16qam", false]), &[data.clone()]);
+        let a = build_sealed("air-16qam", -1.0, "secret");
+        assert!(ic::crypto::is_sealed(&a[0]));
+        assert_eq!(build_sealed("air-16qam", 40.0, "secret"), a, "other repair: same sealed bytes");
+        let other = build_sealed("air-16qam", -1.0, "other");
+        assert_ne!(other, a, "another passphrase");
+        assert!(!ic::crypto::is_sealed(&build_sealed("air-16qam", -1.0, "")[0]), "plain build");
+        // (the cache holds the last sealed build: "other")
+        assert_eq!(build_sealed("air-16qam", -1.0, "other"), other, "after a plain build");
+        let id = |o: &Vec<Vec<u8>>| ic::packet::make_image_id(&o.iter().map(|v| v.as_slice()).collect::<Vec<_>>());
+        assert_eq!(id(&build_sealed("air-16qam", 10.0, "other")), id(&other));
+        run("encode_file", json!(["data.bin", false, "air-16qam", false]), &[data]);
+        assert_ne!(build_sealed("air-16qam", -1.0, "other"), other, "new content: sealed again");
+    }
+
     #[test]
     fn airtime_and_readers() {
+        let _s = serial();
         let data: Vec<u8> = (0..9000u32).map(|i| (i * 7 % 251) as u8).collect();
         for modem in ["air-16qam", "narrow-bpsk", "fsk4", "ultra-qpsk"] {
             run("encode_file", json!(["data.bin", false, modem, false]), &[data.clone()]);

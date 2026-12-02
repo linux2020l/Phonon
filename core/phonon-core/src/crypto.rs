@@ -54,6 +54,20 @@ fn key(passphrase: &str, salt: &[u8], ops: u8, mem_log2: u8) -> [u8; 32] {
     out
 }
 
+/// A digest of the passphrase that tells two passphrases apart without keeping them
+/// (BLAKE2b-256 of a domain label and the NFC form): the app's caches of sealed content (C6a) and of
+/// passphrases that did not open something (C6c) hold this, never the passphrase.
+pub fn passphrase_digest(passphrase: &str) -> [u8; 32] {
+    use blake2::digest::{Update, VariableOutput};
+    let pw: String = passphrase.nfc().collect();
+    let mut h = blake2::Blake2bVar::new(32).expect("32 is a valid BLAKE2b size");
+    h.update(b"phonon passphrase digest");
+    h.update(pw.as_bytes());
+    let mut out = [0u8; 32];
+    h.finalize_variable(&mut out).expect("the output size matches");
+    out
+}
+
 /// Encrypt with fresh random salt and nonce (seal_with: fixed ones, test vectors only).
 pub fn seal(plain: &[u8], passphrase: &str) -> Result<Vec<u8>, CryptoError> {
     let mut salt = [0u8; SALT_SIZE];

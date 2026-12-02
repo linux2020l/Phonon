@@ -373,6 +373,15 @@ Argon2id + XChaCha20-Poly1305 via libsodium; the whole wrapped file sealed befor
 is cut into objects (FEC, fountain, RxMemory unchanged; name, type and size hidden).
 **Rejected**: public-key encryption ("military radio level, not needed"), size padding.
 **Constraint**: off by default; illegal on amateur bands.
+**Same bytes on a rebuild (2026-12-02, stability C6a, transmitter policy)**: sealing takes
+a fresh salt and nonce (signing: the time), so every build used to give other bytes and
+another image_id: a receiver could not complete a copy it got partly from the build
+before. The apps keep the sealed (and / or signed) bytes while the content, the
+passphrase (kept as a BLAKE2b digest, never itself) and the signer stay the same; FEC,
+depth, repair or "Send more" do not change them. A modem with another symbol size cuts
+them into other objects: another image_id (unavoidable). **Cost**: a re-sent sealed
+picture repeats its salt and nonce, which is safe (same key, same plaintext, same
+ciphertext: nothing new is revealed).
 
 ### E4. Signatures with a callsign (Ed25519)
 Legal on amateur bands; the content stays readable; trust list per receiver. **v2
