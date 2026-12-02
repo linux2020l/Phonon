@@ -197,8 +197,10 @@ def decode(llr: np.ndarray, k: int = K) -> tuple[bytes | None, int]:
     (B, N) for several codewords at once. Returns (message bytes or None,
     iterations) for a single codeword, or a list of those for a batch.
 
-    Runs in the native core (phonon.native, Rust: the same results, ~10-50x faster
-    on failing codewords) when its library is there, else in numpy below."""
+    Runs in the native core (phonon.native, Rust: ~10-50x faster on failing codewords)
+    when its library is there, else in numpy below. Since 2026-12-02 the core decodes
+    LAYERED (DECISIONS D1): the same or more codewords decoded, in fewer iterations,
+    so the results and iteration counts are no longer identical to numpy's."""
     llr = np.asarray(llr, dtype=float)
     if native.available():
         out = native.ldpc_decode(np.atleast_2d(llr), k)

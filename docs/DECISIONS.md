@@ -280,6 +280,17 @@ interleaving are FEC-independent. Defaults: fsk4 7/8 (already at 0 dB), BPSK / Q
 1/2 (QPSK + 1/2 is 4 dB more robust than BPSK + 7/8 at the same airtime), 16QAM and
 denser 2/3. **Evidence**: M-H, hardware runs 6-7. **Cost**: LDPC decoding CPU (dense
 modes on a phone).
+**Decoder (2026-12-02, stability B1b, receiver only)**: layered normalized min-sum,
+factor 0.8, replaced the reference's flooding min-sum (0.75). BPSK + AWGN, 2000
+codewords per point: FER lower at every point (e.g. 7/8 at Eb/N0 3.5 dB 0.337 -> 0.287,
+1/2 at 1.5 dB 0.180 -> 0.118), 1.6-1.9x fewer iterations for the decoded ones. Factor
+0.75 vs 0.8 vs 0.85 vs 0.9 layered: 0.8 best overall. Streaming regress (core): sim 240
+cases 158 -> 160 complete, none worse, lost codewords 61366 -> 59321; live 106
+transmissions: complete 47 = 47, lost 14851 -> 14705, one transmission
+(live_20261130_191037 #1, air-1024qam-lo64) complete in both but 6 -> 17 codewords lost
+before the fountain (0.75 layered: 7). **Cost**: one iteration costs 6-33 % more time
+than a flooding one (the next check waits for the totals the previous one wrote); the
+hopeless codewords still run 50 iterations (early stop: B1a).
 
 ### D2. Fountain code (random linear over GF(2)) on top
 **Why**: a one-way link always loses some packets; any K (+ a few) packets rebuild an

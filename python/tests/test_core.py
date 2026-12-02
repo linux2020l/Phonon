@@ -116,18 +116,19 @@ def test_ldpc_matrix_and_encoder(name):
 
 
 @pytest.mark.parametrize("name", sorted(ldpc.CODES))
-def test_ldpc_decoder_equals_reference(name):
-    """BPSK + noise from clean to hopeless: the same messages, failures AND iteration
-    counts as the numpy decoder (same float operations in the same order)."""
+def test_ldpc_decoder_not_worse_than_reference(name):
+    """BPSK + noise from clean to hopeless: the core (layered, DECISIONS D1) decodes
+    only the sent messages and at least as many codewords as the numpy decoder."""
     k = ldpc.CODES[name]
     msgs = [_bytes(k // 8) for _ in range(48)]
     bits = np.array([np.unpackbits(np.frombuffer(ldpc.encode(m, k), np.uint8)) for m in msgs])
     for sigma in (0.3, 0.6, 0.8, 0.9, 1.0, 1.5):
         y = (1 - 2.0 * bits) + sigma * RNG.standard_normal(bits.shape)
         llr = 2 * y / sigma**2
-        ref = ldpc.decode(llr, k)
+        ref = ldpc.decode_python(llr, k)
         ours = core.ldpc_decode(llr.ravel().tolist(), k)
-        assert ours == ref, sigma
+        assert all(m is None or m == sent for (m, _), sent in zip(ours, msgs)), sigma
+        assert sum(m is not None for m, _ in ours) >= sum(m is not None for m, _ in ref), sigma
 
 
 def test_rs_encode():

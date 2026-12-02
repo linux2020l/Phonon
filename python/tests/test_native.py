@@ -1,5 +1,5 @@
-"""phonon.native (the Rust core through ctypes) gives exactly what the Python code
-gives. Skipped when the library is not built (python core/build_native.py)."""
+"""phonon.native (the Rust core through ctypes) gives what the Python code gives (LDPC:
+the same or better, DECISIONS D1). Skipped when the library is not built (python core/build_native.py)."""
 import numpy as np
 import pytest
 
@@ -10,17 +10,21 @@ RNG = np.random.default_rng(7)
 
 
 @pytest.mark.parametrize("name", sorted(ldpc.CODES))
-def test_ldpc_native_equals_numpy(name):
+def test_ldpc_native_not_worse_than_numpy(name):
+    """The core decodes layered (DECISIONS D1): only the sent messages, at least as many
+    codewords as numpy's flooding decoder; threads and the decode() entry change nothing."""
     k = ldpc.CODES[name]
     msgs = [RNG.integers(0, 256, k // 8, dtype=np.uint8).tobytes() for _ in range(64)]
     bits = np.array([np.unpackbits(np.frombuffer(ldpc.encode(m, k), np.uint8)) for m in msgs])
     for sigma in (0.4, 0.8, 0.95, 2.0):
         llr = 2 * ((1 - 2.0 * bits) + sigma * RNG.standard_normal(bits.shape)) / sigma**2
         ref = ldpc.decode_python(llr, k)
-        assert native.ldpc_decode(llr, k) == ref
-        assert native.ldpc_decode(llr, k, threads=1) == ref       # threads change nothing
-        assert ldpc.decode(llr, k) == ref                          # decode() uses native
-        assert ldpc.decode(llr[3], k) == ref[3]                    # a single codeword
+        ours = native.ldpc_decode(llr, k)
+        assert all(m is None or m == sent for (m, _), sent in zip(ours, msgs)), sigma
+        assert sum(m is not None for m, _ in ours) >= sum(m is not None for m, _ in ref), sigma
+        assert native.ldpc_decode(llr, k, threads=1) == ours      # threads change nothing
+        assert ldpc.decode(llr, k) == ours                         # decode() uses native
+        assert ldpc.decode(llr[3], k) == ours[3]                   # a single codeword
 
 
 def test_switch_off(monkeypatch):

@@ -390,8 +390,9 @@ determined: the codeword is the unique x with H x = 0 (any solver gives the same
 reference uses Gauss-Jordan elimination). The 2040 codeword bits are packed MSB first into
 255 bytes.
 
-Receiver behaviour: normalized min-sum (factor 0.75), up to 50 iterations, early
-stop when all checks hold; only codewords not yet decoded iterate.
+Receiver behaviour: layered (check by check) normalized min-sum (factor 0.8), up to 50
+iterations, early stop when all checks hold; only codewords not yet decoded iterate. The
+Python reference (`ldpc.decode_python`) still floods with factor 0.75 (DECISIONS D1).
 
 ### 7.3 Interleaving
 

@@ -5,9 +5,11 @@
 //! H is BUILT by a normative procedure (column weight 3, no 4-cycles where avoidable,
 //! lowest degree, fmix32 tie-break), so it is not stored anywhere: [`Code::new`] builds it.
 //!
-//! The decoder is the same normalized min-sum (factor 0.75, up to 50 iterations, early
-//! stop) in the same floating-point order as the numpy reference, so the decoded bits AND
-//! the iteration counts are identical (tests/test_core.py checks this).
+//! The decoder is a LAYERED normalized min-sum (factor 0.8, up to 50 iterations, early
+//! stop when all checks hold). It replaced the numpy reference's flooding schedule
+//! (factor 0.75) on 2026-12-02 (stability plan B1b): on BPSK + AWGN it needs 1.6-1.9x
+//! fewer iterations with a lower frame error rate at every point; on the live
+//! recordings and the simulated channels it loses fewer codewords (DECISIONS D1).
 
 use std::sync::OnceLock;
 
@@ -15,8 +17,10 @@ use crate::hash::fmix32;
 
 pub const N: usize = 2040;
 pub const COL_WEIGHT: usize = 3;
-pub const NORMALIZATION: f64 = 0.75;
+pub const NORMALIZATION: f64 = 0.8;
 pub const MAX_ITERATIONS: u32 = 50;
+/// The most edges of one check in the three codes (24 in the rate 7/8 one).
+const MAX_CHECK_DEGREE: usize = 32;
 pub const CODEWORD_BYTES: usize = N / 8;
 const WORDS: usize = N.div_ceil(64); // 32 u64 per bit-packed row of H
 
@@ -151,6 +155,7 @@ impl Code {
         };
         let info: Vec<u32> = (0..N as u32).filter(|&c| !is_pivot[c as usize]).take(k).collect();
         h.truncate(pivots.len());
+        assert!(starts.windows(2).all(|w| w[1] - w[0] <= MAX_CHECK_DEGREE), "a check with too many edges");
         Code { k, chk, var, starts, var_edges, info, pivots, reduced: h }
     }
 
@@ -213,61 +218,62 @@ impl Code {
     }
 
     /// Soft decode one codeword: N LLRs (positive = bit 0) -> (message or None,
-    /// iterations). Python `ldpc.decode` for one row; None after MAX_ITERATIONS.
+    /// iterations); None after MAX_ITERATIONS.
+    ///
+    /// Layered (row-by-row) normalized min-sum: the checks are processed one after the
+    /// other, and each one updates the totals of its bits AT ONCE, so the next check in
+    /// the same iteration already sees them. Flooding (all checks from the old totals,
+    /// then all bits) needs about twice the iterations for the same result (B1b).
     pub fn decode(&self, llr: &[f64]) -> (Option<Vec<u8>>, u32) {
+        self.layered(llr, NORMALIZATION)
+    }
+
+    /// [`decode`](Self::decode) with the normalization factor `alpha`.
+    fn layered(&self, llr: &[f64], alpha: f64) -> (Option<Vec<u8>>, u32) {
         assert_eq!(llr.len(), N, "an LDPC codeword has {N} LLRs");
-        let hard: Vec<bool> = llr.iter().map(|&l| l < 0.0).collect();
+        let mut hard: Vec<bool> = llr.iter().map(|&l| l < 0.0).collect();
         if self.checks_hold(&hard) {
             return (Some(self.message_from(llr)), 0);
         }
-        let n_edges = self.chk.len();
-        let mut r = vec![0.0f64; n_edges]; // check -> variable messages
-        let mut q = vec![0.0f64; n_edges]; // variable -> check
-        let mut total = llr.to_vec();
-        let mut hard = hard;
-        // the profiler's trace (B1): unsatisfied checks before and after each iteration;
-        // measured only, the decoding is the same
+        let mut r = vec![0.0f64; self.chk.len()]; // check -> variable messages, per edge
+        let mut total = llr.to_vec(); // channel LLR + all incoming messages, per bit
+        // the messages into one check (total minus this check's own last message)
+        let mut q = [0.0f64; MAX_CHECK_DEGREE];
+        // the profiler's trace (B1): unsatisfied checks before and after each iteration
         let mut trace = crate::profile::on().then(|| vec![self.unsatisfied(&hard)]);
         for it in 1..=MAX_ITERATIONS {
             for w in self.starts.windows(2) {
-                let (s, end) = (w[0], w[1]);
-                // Extrinsic messages into this check, the parity of their signs and the
-                // two smallest magnitudes (the reference's reduceat steps, per check).
+                let (vars, rs) = (&self.var[w[0]..w[1]], &mut r[w[0]..w[1]]);
+                let q = &mut q[..vars.len()];
                 let mut sign_par = false;
-                let mut min1 = f64::INFINITY;
-                for e in s..end {
-                    q[e] = total[self.var[e] as usize] - r[e];
-                    sign_par ^= q[e] < 0.0;
-                    min1 = min1.min(q[e].abs());
-                }
-                let mut n_min = 0u32;
-                let mut min2 = f64::INFINITY;
-                for e in s..end {
-                    let mag = q[e].abs();
-                    if mag == min1 {
-                        n_min += 1;
-                    } else {
-                        min2 = min2.min(mag);
+                let (mut min1, mut min2) = (f64::INFINITY, f64::INFINITY);
+                let mut at_min = 0; // the edge holding min1
+                for (i, (&v, &re)) in vars.iter().zip(rs.iter()).enumerate() {
+                    let m = total[v as usize] - re;
+                    q[i] = m;
+                    sign_par ^= m < 0.0;
+                    let mag = m.abs();
+                    if mag < min1 {
+                        min2 = min1;
+                        min1 = mag;
+                        at_min = i;
+                    } else if mag < min2 {
+                        min2 = mag;
                     }
                 }
-                if n_min >= 2 {
-                    min2 = min1;
-                }
-                for e in s..end {
-                    let mag = q[e].abs();
-                    let other = if mag == min1 && n_min == 1 { min2 } else { min1 };
-                    let neg = q[e] < 0.0;
-                    let sign = if sign_par ^ neg { -1.0 } else { 1.0 };
-                    r[e] = NORMALIZATION * sign * other;
+                // new message on each edge: the product of the OTHER edges' signs times
+                // the smallest OTHER magnitude, scaled; the bit's total takes it at once
+                let (small, other_small) = (alpha * min1, alpha * min2);
+                for (i, (&v, re)) in vars.iter().zip(rs.iter_mut()).enumerate() {
+                    let m = q[i];
+                    let mag = if i == at_min { other_small } else { small };
+                    let msg = if sign_par ^ (m < 0.0) { -mag } else { mag };
+                    *re = msg;
+                    total[v as usize] = m + msg;
                 }
             }
-            // New totals: channel LLR + the sum of the incoming messages, summed in the
-            // reference's order (0 + r_e0 + r_e1 + r_e2, then added to the LLR).
-            for v in 0..N {
-                let [a, b, c] = self.var_edges[v];
-                let sum = ((0.0 + r[a as usize]) + r[b as usize]) + r[c as usize];
-                total[v] = llr[v] + sum;
-                hard[v] = total[v] < 0.0;
+            for (h, &t) in hard.iter_mut().zip(&total) {
+                *h = t < 0.0;
             }
             if self.checks_hold(&hard) {
                 if let Some(t) = trace.as_mut() {
