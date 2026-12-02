@@ -58,6 +58,16 @@ _CONFIRM = 100                # ms the pilot must be there before it counts (a h
                               # header tone or a transient is not a pilot); its phase steps
                               # in those ms are then added afterwards (the preamble comes
                               # 0.3 s after the pilot starts and must already be dewarped)
+# Holes (DESIGN E31): while the pilot is followed, a drop below _HOLE_IN x its level (into a
+# hole; out of it above _HOLE_OUT x) is coasted on the mean step instead of measured (its
+# phase is noise), then bridged: the turn measured across the hole, taken nearest to the
+# predicted one. A hole longer than _HOLE_MAX ms is a new level or a fade: that level is
+# taken, bridged if the pilot is above _HOLE_FLOOR x the old level.
+_HOLE_IN = 0.7
+_HOLE_OUT = 0.85
+_HOLE_MAX = 50
+_HOLE_FLOOR = 0.3
+_LEVEL_ALPHA = 0.02           # the level and the mean step: ~50 ms averages while followed
 
 
 def pilot(n: int, hz: float, amplitude: float = PILOT_AMPLITUDE) -> np.ndarray:
@@ -105,6 +115,9 @@ class PilotTracker:
         self.dt = [-1e9]
         self.dd = [0.0]
         self.active = False              # the gate has opened at least once
+        self._level = 0.0                # the pilot's level while followed
+        self._mean_inc = 0.0             # its mean step (samples per ms)
+        self._hole = None                # in a hole: (last value before it, ms since, delay coasted)
 
     @property
     def locked(self) -> bool:
@@ -133,6 +146,31 @@ class PilotTracker:
             t = (m0 + j - d2) * _D1 - d1
             d = self._raw_d[-1] if self._raw_d else 0.0
             a = abs(v)
+            if self.active and self._run >= _CONFIRM:
+                low = a < (_HOLE_OUT if self._hole is not None else _HOLE_IN) * self._level
+                too_long = self._hole is not None and self._hole[1] >= _HOLE_MAX
+                if low and not too_long:
+                    before, steps, coasted = self._hole or (self._last if self._last is not None else v, 0, 0.0)
+                    self._hole = (before, steps + 1, coasted + self._mean_inc)
+                    d += self._mean_inc
+                    self._push(t, d)
+                    continue
+                if too_long:
+                    if a < _HOLE_FLOOR * self._level:
+                        self._hole = None                        # no bridge: go on from here
+                        self._last = v
+                    self._level = a
+                if self._hole is not None:
+                    # the turn across the hole, the nearest to steps + 1 mean steps
+                    before, steps, coasted = self._hole
+                    self._hole = None
+                    pred = -self._mean_inc * (steps + 1) * 2 * np.pi * self.hz / FS
+                    dphi = np.angle(v * np.conj(before)) - pred
+                    dphi -= np.round(dphi / (2 * np.pi)) * 2 * np.pi
+                    d += -(pred + dphi) / (2 * np.pi * self.hz) * FS - coasted
+                    self._last = v
+                    self._push(t, d)
+                    continue
             self._m1 += _CV_ALPHA * (a - self._m1)
             self._m2 += _CV_ALPHA * (a * a - self._m2)
             strong = (self._m2 > 1e-9                            # not digital silence
@@ -157,13 +195,18 @@ class PilotTracker:
                         self._pending = []
                     self.active = True
                     d += inc
+                    self._mean_inc += _LEVEL_ALPHA * (inc - self._mean_inc)
+                    self._level += _LEVEL_ALPHA * (a - self._level)
             self._last = v
-            self._raw_t.append(t)
-            self._raw_d.append(d)
-            if len(self._raw_d) == 2 * _SMOOTH + 1:             # smoothed value for the middle one
-                self.dt.append(self._raw_t[_SMOOTH])
-                self.dd.append(float(np.dot(_SMOOTH_W, self._raw_d)))
-                del self._raw_t[0], self._raw_d[0]
+            self._push(t, d)
+
+    def _push(self, t, d) -> None:
+        self._raw_t.append(t)
+        self._raw_d.append(d)
+        if len(self._raw_d) == 2 * _SMOOTH + 1:                 # smoothed value for the middle one
+            self.dt.append(self._raw_t[_SMOOTH])
+            self.dd.append(float(np.dot(_SMOOTH_W, self._raw_d)))
+            del self._raw_t[0], self._raw_d[0]
 
     def forget_before(self, t: float) -> None:
         """Drop track values the consumer no longer needs (it has read up to t)."""

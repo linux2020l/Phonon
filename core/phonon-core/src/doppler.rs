@@ -26,6 +26,17 @@ const GATE_ALPHA: f64 = 0.05;
 const STEADY: f64 = 0.08;
 const CV_ALPHA: f64 = 0.03;
 const CONFIRM: usize = 100;
+/// Holes (DESIGN E31): while the pilot is followed, a drop below HOLE_IN x its level (into
+/// a hole; out of it above HOLE_OUT x) is coasted on the mean step instead of measured
+/// (its phase is noise), then bridged: the turn measured across the hole, taken nearest
+/// to the predicted one. A hole longer than HOLE_MAX steps (1 ms) is a new level or a
+/// fade: that level is taken, bridged if the pilot is above HOLE_FLOOR x the old level.
+const HOLE_IN: f64 = 0.7;
+const HOLE_OUT: f64 = 0.85;
+const HOLE_MAX: usize = 50;
+const HOLE_FLOOR: f64 = 0.3;
+/// the level and the mean step: averaged over ~50 steps while the pilot is followed
+const LEVEL_ALPHA: f64 = 0.02;
 
 fn gcd(a: usize, b: usize) -> usize {
     if b == 0 { a } else { gcd(b, a % b) }
@@ -55,6 +66,11 @@ pub struct PilotTracker {
     pub dd: Vec<f64>,
     /// the gate has opened at least once
     pub active: bool,
+    /// the pilot's level and the mean step (samples per step) while it is followed
+    level: f64,
+    mean_inc: f64,
+    /// in a hole: the last value before it, the steps since, the delay coasted meanwhile
+    hole: Option<(Complex64, usize, f64)>,
 }
 
 impl PilotTracker {
@@ -72,6 +88,7 @@ impl PilotTracker {
             t2: vec![Complex64::new(0.0, 0.0); h2.len() - 1],
             n: 0, m: 0, last: None, gate: Complex64::new(0.0, 0.0), run: 0, pending: vec![],
             m1: 0.0, m2: 0.0, raw_t: vec![], raw_d: vec![], dt: vec![-1e9], dd: vec![0.0], active: false,
+            level: 0.0, mean_inc: 0.0, hole: None,
         }
     }
 
@@ -125,6 +142,36 @@ impl PilotTracker {
             let t = ((m0 + j) as f64 - d2 as f64) * D1 as f64 - d1 as f64;
             let mut d = self.raw_d.last().cloned().unwrap_or(0.0);
             let a = v.norm();
+            if self.active && self.run >= CONFIRM {
+                let low = a < if self.hole.is_some() { HOLE_OUT } else { HOLE_IN } * self.level;
+                let too_long = self.hole.is_some_and(|h| h.1 >= HOLE_MAX);
+                if low && !too_long {
+                    let h = self.hole.get_or_insert((self.last.unwrap_or(v), 0, 0.0));
+                    h.1 += 1;
+                    h.2 += self.mean_inc;
+                    d += self.mean_inc;
+                    self.push(t, d);
+                    continue;
+                }
+                if too_long {
+                    if a < HOLE_FLOOR * self.level {
+                        self.hole = None;       // no bridge: go on from here
+                        self.last = Some(v);
+                    }
+                    self.level = a;
+                }
+                if let Some((before, steps, coasted)) = self.hole.take() {
+                    // the turn across the hole, the nearest to steps + 1 mean steps
+                    let pred = -self.mean_inc * (steps + 1) as f64 * 2.0 * PI * self.hz / FS;
+                    let turn = v * before.conj();
+                    let mut dphi = turn.im.atan2(turn.re) - pred;
+                    dphi -= (dphi / (2.0 * PI)).round() * 2.0 * PI;
+                    d += -(pred + dphi) / (2.0 * PI * self.hz) * FS - coasted;
+                    self.last = Some(v);
+                    self.push(t, d);
+                    continue;
+                }
+            }
             self.m1 += CV_ALPHA * (a - self.m1);
             self.m2 += CV_ALPHA * (a * a - self.m2);
             let strong = self.m2 > 1e-9 && self.m2 / (self.m1 * self.m1).max(1e-30) - 1.0 < STEADY;
@@ -159,18 +206,25 @@ impl PilotTracker {
                         }
                         self.active = true;
                         d += inc;
+                        self.mean_inc += LEVEL_ALPHA * (inc - self.mean_inc);
+                        self.level += LEVEL_ALPHA * (a - self.level);
                     }
                 }
             }
             self.last = Some(v);
-            self.raw_t.push(t);
-            self.raw_d.push(d);
-            if self.raw_d.len() == 2 * SMOOTH + 1 {
-                self.dt.push(self.raw_t[SMOOTH]);
-                self.dd.push(PILOT_SMOOTH_W.iter().zip(&self.raw_d).map(|(w, d)| w * d).sum());
-                self.raw_t.remove(0);
-                self.raw_d.remove(0);
-            }
+            self.push(t, d);
+        }
+    }
+
+    /// One raw track value; the smoothed one for the middle of the window.
+    fn push(&mut self, t: f64, d: f64) {
+        self.raw_t.push(t);
+        self.raw_d.push(d);
+        if self.raw_d.len() == 2 * SMOOTH + 1 {
+            self.dt.push(self.raw_t[SMOOTH]);
+            self.dd.push(PILOT_SMOOTH_W.iter().zip(&self.raw_d).map(|(w, d)| w * d).sum());
+            self.raw_t.remove(0);
+            self.raw_d.remove(0);
         }
     }
 
@@ -256,4 +310,47 @@ pub fn dewarp(samples: &[f64], hz: f64) -> Vec<f64> {
     out.extend(d.flush());
     out.resize(samples.len(), 0.0);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::signals::{AIR_PILOT_HZ, PILOT_AMPLITUDE};
+
+    /// The air pilot (15 dB in 3 kHz, the receiver's clock 30 ppm fast) muted for 20 ms
+    /// once a second: the track stays on its straight line through the holes (HOLE_*:
+    /// within 0.09 samples; without the hold it wandered up to 0.66 samples, DESIGN E31).
+    #[test]
+    fn the_track_holds_through_short_holes() {
+        let secs = 12;
+        let n = secs * FS as usize;
+        let r = 1.0 + 30e-6;
+        let noise_std = (PILOT_AMPLITUDE * PILOT_AMPLITUDE / 2.0 / 10f64.powf(1.5) * 8.0).sqrt();
+        let mut rng: u64 = 12345;
+        let mut u = move || { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; (rng >> 11) as f64 / (1u64 << 53) as f64 };
+        let x: Vec<f64> = (0..n).map(|i| {
+            let f = (i as f64 / FS).fract();
+            let s = if f > 0.5 && f < 0.52 { 0.0 } else {
+                PILOT_AMPLITUDE * (2.0 * PI * AIR_PILOT_HZ * i as f64 * r / FS).cos()
+            };
+            let (a, b) = (u().max(1e-300), u());
+            s + noise_std * (-2.0 * a.ln()).sqrt() * (2.0 * PI * b).cos()
+        }).collect();
+        let mut tr = PilotTracker::new(AIR_PILOT_HZ, false);
+        for c in x.chunks(4800) {
+            tr.process(c);
+        }
+        let d_at = |t: f64| interp(t, &tr.dt, &tr.dd);
+        let (t0, t1) = (0.2 * FS, 0.45 * FS);
+        let slope = (d_at(t1) - d_at(t0)) / (t1 - t0);
+        for k in 1..secs - 1 {
+            let e0 = d_at((k as f64 + 0.45) * FS) - (d_at(t0) + slope * ((k as f64 + 0.45) * FS - t0));
+            let mut q = (k as f64 + 0.3) * FS;
+            while q < (k as f64 + 0.82) * FS {
+                let e = d_at(q) - (d_at(t0) + slope * (q - t0)) - e0;
+                assert!(e.abs() < 0.15, "hole {k}: the track {e:+.3} samples off its line");
+                q += 24.0;
+            }
+        }
+    }
 }

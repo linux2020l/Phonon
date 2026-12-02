@@ -2081,6 +2081,47 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
        The author's own runs (Robot 36, live): MMSSTV's picture is clearly WORSE than our
        core's, but its detection is good, maybe better than ours: what to learn from it (the
        SSTV corpus, ROADMAP 1.x).
+  - E31 short dropouts in the air modems (2026-12-02, the stability repair; the author:
+    "reception quality matters as much as stability"). Simulated "bursts" (20 ms muted
+    once a second on average, `stream_regress sim`) wrecked the air modems even at +10
+    dB: air-1024qam lost 1608 of 2467 symbols, air-256qam 754 of 1985, air-64qam at +2 dB
+    did not complete; long fades, ultra and narrow barely suffered. Not the clock (the
+    same with 0 ppm) and no pilot-tracker cycle slips. Two causes, found with one block
+    demodulated in isolation (a 20 ms hole in symbol 5 of 10, 30 dB):
+    1. **The demodulator.** The hole sits inside a ~100 ms symbol: its pilots keep ~0.8
+       of their level, above the 0.4 dropout test (E19), but the gap smears every carrier
+       over its neighbours, and those pilots spoil the whole block's timing, phase and
+       channel estimate: bit errors 6 % -> 8.5 % on EVERY symbol (1024QAM 5 -> 10 %).
+       Fix (`ofdm_rx.rs` / `modem_ofdm.py`, HOLE_*): the symbol's FFT window in 5 ms
+       stretches; one below 0.35 x the block's median level (a hole) or above 4 x (a
+       click) keeps the symbol out of the estimates. Its soft bits stay, weighted by its
+       own pilots' scatter around the channel of the others ("soft"; erasing the whole
+       100 ms symbol for 20 ms lost data near the threshold: air-16qam +0 dB worse, a
+       room-16qam +10 dB transmission no longer completed). Isolated block: the other
+       symbols back to their clean error rate. Full regression (240 simulated cases, 177
+       live transmissions): simulated 160 -> 165 complete, 36 better, none lost
+       (room-16qam bursts lose 4-8 symbols more, still complete); live: no change at all
+       (no short holes in them: the detector never fired).
+    2. **The pilot tracker** (the dewarper, E16). In the hole it keeps adding phase steps
+       of noise: the time axis wobbles (pilot at 15 dB, 30 ppm: up to 0.66 samples, ~0.26
+       on average around each hole; ~10 degrees on the top carriers of 1024QAM); with 1.
+       alone the neighbours of a hole stay ~2 dB worse. Fix (`doppler.rs` / `doppler.py`,
+       HOLE_*): while the pilot is followed, a drop below 0.7 x its level (out again above
+       0.85: hysteresis) is coasted on the mean step, then bridged by the phase turn
+       measured across the hole, taken nearest to the predicted one: the wobble 0.09
+       samples at most. A "hole" longer than 50 ms is a new level or a fade: that level is
+       taken (bridged if the pilot is above 0.3 x the old level). Detector history: a
+       fixed 0.7 without hysteresis also fired on live acoustic fades, 0.3 missed holes
+       at low SNR (air-qpsk +4 dB lost a completion), 0.5-0.6 flickered in and out of
+       holes; giving up after 50 ms by re-confirming the pilot made a recording whose
+       pilot level dropped for good loop through "holes" every 150 ms.
+    Both together, full regression: simulated 160 -> 176 of 240 complete (17 more, 33
+    better, none lost; the only worse are room-16qam bursts: 4-8 symbols more, still
+    complete); live 111 -> 112 of 177 transmissions complete, none worse. Examples:
+    air-1024qam +10 dB bursts 1608 -> 240 lost and complete, air-256qam +4 dB 1174 -> 81,
+    air-64qam +2 dB 496 -> 32, air-qpsk +4 dB 40 -> 0. Tests: `ofdm_rx`
+    a_short_hole_spares_the_other_symbols, `doppler` the_track_holds_through_short_holes
+    (both fail without their fix).
   - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
     clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
     core_hz)` (carrier classes; experimental, no modem id), `experiments/
