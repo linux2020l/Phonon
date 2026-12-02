@@ -112,16 +112,19 @@ struct Tx {
     whole_webp: Option<Vec<u8>>,
     /// a file: (data, name, text, voice)
     file_src: Option<(Vec<u8>, String, bool, bool)>,
-    /// an analog picture: (RGB at the sent size, width, height, grey, quality)
-    analog: Option<(Vec<u8>, usize, usize, bool, u32)>,
+    /// an analog picture, encoded once when chosen (E5)
+    analog: Option<AnalogSrc>,
+    /// the last build was this analog picture: its signal is made while read (E5)
+    analog_built: bool,
     /// a classic SSTV picture: (mode key, RGB at the mode's size); played like analog
     sstv: Option<(String, Vec<u8>)>,
     /// the last build was this SSTV picture: its signal is made while read (E6)
     sstv_built: bool,
     /// a neural picture: (modem, the encoder's values in sending order, width, height)
     neural: Option<(String, Vec<ic::jscc::Complex64>, usize, usize)>,
-    /// the analog modem's whole signal (its pictures are small); digital signals are not
-    /// kept: they are streamed (ic::tx_stream) from objects + params when played or saved
+    /// a neural picture's whole signal (at most 480p: a few seconds); the others are not
+    /// kept: they are streamed (digital: ic::tx_stream from objects + params, analog:
+    /// ic::analog::AnalogStream, SSTV: ic::sstv::SstvStream) when played or saved
     /// (shared, not copied, by the readers playing or saving it)
     analog_signal: Arc<Vec<f64>>,
     /// the "Send more" round built last (0 = none)
@@ -139,6 +142,18 @@ struct Tx {
     /// a copy it got partly from the build before. A build with the same content,
     /// passphrase and signer takes these bytes again.
     sealed: Option<(SealKey, Arc<Vec<u8>>)>,
+}
+
+/// An analog picture to send: encoded (DCT, gains, the symbol grid; ~50 MB for the
+/// largest, 4 megapixels) when chosen, so a build and every Send only stream it out (E5).
+#[derive(Clone)]
+struct AnalogSrc {
+    enc: Arc<ic::analog::Encoded>,
+    image_id: u16,
+    w: usize,
+    h: usize,
+    grey: bool,
+    quality: u32,
 }
 
 /// What sealed content was made from: the content (its Generation), the passphrase (a
@@ -163,6 +178,8 @@ struct Snapshot {
     analog_signal: Arc<Vec<f64>>,
     /// a built SSTV picture: (mode key, RGB)
     sstv: Option<(String, Vec<u8>)>,
+    /// a built analog picture
+    analog: Option<AnalogSrc>,
 }
 
 /// A signal being read in pieces: the digital stream, or a place in the analog signal.
@@ -175,6 +192,7 @@ struct Reader {
 enum Source {
     Stream(Box<ic::tx_stream::TxStream>),
     Analog(Arc<Vec<f64>>, usize),
+    AnalogStream(Box<ic::analog::AnalogStream>),
     Sstv(Box<ic::sstv::SstvStream>),
 }
 
@@ -192,7 +210,8 @@ impl Tx {
     fn snapshot(&self) -> Snapshot {
         Snapshot { layout: self.layout, objects: self.objects.clone(), codec: self.codec, params: self.params.clone(),
                    fm_scale: self.fm_scale, more_round: self.more_round, analog_signal: self.analog_signal.clone(),
-                   sstv: if self.sstv_built { self.sstv.clone() } else { None } }
+                   sstv: if self.sstv_built { self.sstv.clone() } else { None },
+                   analog: if self.analog_built { self.analog.clone() } else { None } }
     }
 }
 
@@ -218,6 +237,10 @@ impl Snapshot {
             let s = ic::sstv::SstvStream::new(rgb, m, FS as u32, true);
             let n = s.total_samples();
             (Source::Sstv(Box::new(s)), n)
+        } else if let (Some(a), false) = (self.analog.clone(), more) {
+            let s = ic::analog::AnalogStream::new(ic::analog::MODEM, a.enc, a.w, a.h, a.image_id);
+            let n = s.total_samples();
+            (Source::AnalogStream(Box::new(s)), n)
         } else if self.params.is_none() && !self.analog_signal.is_empty() && !more {
             let n = self.analog_signal.len();
             (Source::Analog(self.analog_signal, 0), n)
@@ -236,6 +259,7 @@ impl Reader {
         let x = match &mut self.source {
             Source::Stream(s) => s.read(frames).map_err(|e| e.to_string())?,
             Source::Sstv(s) => s.read(frames).into_iter().map(|v| v as f64).collect(),
+            Source::AnalogStream(s) => s.read(frames),
             Source::Analog(sig, pos) => {
                 let end = (*pos + frames).min(sig.len());
                 let v = sig[*pos..end].to_vec();
@@ -556,11 +580,16 @@ fn set_analog(a: &Args, blobs: &[Vec<u8>]) -> Result<String, String> {
     if rgb.len() != w * h * 3 {
         return Err("RGB size does not match".into());
     }
-    let enc = ic::analog::encode(&ic::analog::image_to_groups(&rgb, w, h, grey), w, h, grey, q).map_err(|e| e.to_string())?;
+    // encoded once, here (a build only streams it out: E5)
+    let mut enc = ic::analog::encode(&ic::analog::image_to_groups(&rgb, w, h, grey), w, h, grey, q).map_err(|e| e.to_string())?;
     let preview = ic::image::png_rgb(&ic::analog::picture_from_groups(&enc.preview_groups, w, h, grey), w, h);
+    enc.preview_groups = Vec::new(); // (as big as the grid, needed only for the preview)
+    let image_id = ic::analog::image_id(&enc.meta, &rgb, w, h);
+    drop(rgb);
+    let src = AnalogSrc { enc: Arc::new(enc), image_id, w, h, grey, quality: q };
     let mut t = tx();
     t.replace(Tx { layout: Layout { mode: ic::picture::LAYOUT_IMAGE, width: w as u16, height: h as u16, cols: 1, rows: 1 },
-              analog: Some((rgb, w, h, grey, q)), ..Tx::default() });
+              analog: Some(src), ..Tx::default() });
     Ok(json!({"sent": [w, h], "bytes": 0, "parts": [], "size_text": analog_note(w, h, grey, q),
               "preview": B64.encode(preview)}).to_string())
 }
@@ -752,13 +781,14 @@ fn build(a: &Args) -> Result<String, String> {
             return Err("the picture or file changed while building: build again".into());
         }
         t.sstv_built = false; // (set again by an SSTV build)
+        t.analog_built = false; // (and by an analog one)
         f(&mut t);
         t.more_round = 0;
         // (a signal being played plays on: its reader has its own copy; the next Send
         // opens the new build)
         Ok(())
     };
-    // an analog, neural or SSTV signal: kept whole (their pictures are small)
+    // a neural signal: kept whole (its pictures are small: 480p at most)
     let store_signal = |sig: Vec<f64>| {
         let mut sig = Some(sig);
         store(&mut |t: &mut Tx| {
@@ -800,13 +830,16 @@ fn build(a: &Args) -> Result<String, String> {
                          "text": format!("Airtime {secs:.1} s\nNeural picture {w}x{h}\n{desc}")}).to_string());
     }
     if analog {
-        let (rgb, w, h, grey, q) = analog_src.ok_or("the analog modems carry pictures only: choose a picture")?;
-        let enc = ic::analog::encode(&ic::analog::image_to_groups(&rgb, w, h, grey), w, h, grey, q)
-            .map_err(|e| e.to_string())?;
-        let id = ic::analog::image_id(&enc.meta, &rgb, w, h);
-        let (sig, _) = ic::analog::transmit(&enc, w, h, id);
-        let secs = sig.len() as f64 / FS;
-        store_signal(sig)?;
+        let a = analog_src.ok_or("the analog modems carry pictures only: choose a picture")?;
+        let (w, h, grey, q) = (a.w, a.h, a.grey, a.quality);
+        // made while it is read (E5): the build only measures it
+        let secs = ic::analog::AnalogStream::new(ic::analog::MODEM, a.enc, w, h, a.image_id).total_samples() as f64 / FS;
+        store(&mut |t: &mut Tx| {
+            t.analog_signal = Arc::default();
+            t.params = None;
+            t.fm_scale = None;
+            t.analog_built = true;
+        })?;
         let desc = row(&modem).and_then(|r| r["description"].as_str()).unwrap_or("");
         return Ok(json!({"airtime": secs, "rows": [], "blocks": [],
                          "text": format!("Airtime {secs:.1} s\n{}\n{desc}", analog_note(w, h, grey, q))}).to_string());
@@ -1188,6 +1221,28 @@ mod tests {
         let got = bytes(run("signal_pcm16", json!(["both", 0.8, false]), &[]));
         let pcm: Vec<f64> = want.iter().map(|v| *v as f64 * 0.8).collect();
         assert_eq!(got, pcm16_stereo(&pcm, "both"));
+    }
+
+    #[test]
+    fn analog_is_streamed() {
+        let _s = serial();
+        let (w, h) = (96, 64);
+        let rgb: Vec<u8> = (0..w * h * 3).map(|i| (i * 13 % 251) as u8).collect();
+        run("set_analog", json!([w, h, false, 80]), &[rgb.clone()]);
+        let plan: Value = serde_json::from_str(&text(run("build", json!(["air-analog", "auto", 32, 0, -1.0, false, "", false, 0.0]), &[])))
+            .unwrap();
+        assert!(tx().analog_signal.is_empty() && tx().analog_built);
+        let enc = ic::analog::encode(&ic::analog::image_to_groups(&rgb, w, h, false), w, h, false, 80).unwrap();
+        let id = ic::analog::image_id(&enc.meta, &rgb, w, h);
+        let want = ic::analog::transmit(enc, w, h, id).0;
+        assert_eq!((plan["airtime"].as_f64().unwrap() * FS).round() as usize, want.len());
+        let got = bytes(run("signal_pcm16", json!(["both", 0.8, false]), &[]));
+        let pcm: Vec<f64> = want.iter().map(|v| v * 0.8).collect();
+        assert_eq!(got, pcm16_stereo(&pcm, "both"));
+        // a digital build after it plays the digital signal, not the analog one
+        run("encode_file", json!(["data.bin", false, "air-16qam", false]), &[vec![7u8; 3000]]);
+        run("build", json!(["air-16qam", "auto", 32, 0, -1.0, false, "", false, 0.0]), &[]);
+        assert!(!tx().analog_built && tx().analog.is_none());
     }
 
     #[test]

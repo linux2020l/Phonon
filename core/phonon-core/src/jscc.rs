@@ -141,7 +141,7 @@ pub fn transmit(modem: &str, values: &[Complex64], w: usize, h: usize) -> Result
     let (meta, g) = grid(&m, values);
     let image_id = crate::packet::make_image_id(&[&meta.pack(), &values_digest(values)]);
     let enc = analog::Encoded { meta, grid: g, preview_groups: vec![] };
-    Ok(analog::transmit_as(modem, &enc, w, h, image_id))
+    Ok(analog::transmit_as(modem, enc, w, h, image_id))
 }
 
 /// The airtime of a w x h picture (jscc.airtime).

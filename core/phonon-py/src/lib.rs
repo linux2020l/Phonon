@@ -861,7 +861,7 @@ fn analog_encode<'py>(py: Python<'py>, groups: Vec<f64>, w: usize, h: usize, gre
 #[pyfunction]
 fn analog_transmit(groups: Vec<f64>, w: usize, h: usize, grey: bool, quality: u32, image_id: u16) -> PyResult<Vec<f64>> {
     let e = ic::analog::encode(&groups, w, h, grey, quality).map_err(|e| PyValueError::new_err(e.to_string()))?;
-    Ok(ic::analog::transmit(&e, w, h, image_id).0)
+    Ok(ic::analog::transmit(e, w, h, image_id).0)
 }
 
 /// The row groups of an RGB picture (Rust's colour conversion + PIL-style BOX resize).

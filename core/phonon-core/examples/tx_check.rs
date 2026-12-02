@@ -7,7 +7,14 @@
 //!   cargo run --release -p phonon-core --example tx_check -- bench
 //!       TxStream::new (the plan: what Send waits for) and reading the audio, timed
 //!       for big contents; heap per case with PHONON_HEAP=1 is not counted here.
+//!   cargo run --release -p phonon-core --example tx_check -- analog OUT.txt
+//!       the analog line scan (E5): one hash line per picture case (the same file before
+//!       and after a change that must not change the audio), then a 2048 x 2048 picture
+//!       timed: encode, the signal, reading it, and the heap's peak above the start.
+//!       A third argument WAV saves that picture's signal (for the receiver's memory:
+//!       PHONON_HEAP=1 stream_regress run OUT.json WAV).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use phonon_core::header::{self, Layout};
@@ -21,6 +28,27 @@ fn fnv(h: &mut u64, word: u64) {
         *h = h.wrapping_mul(0x0000_0100_0000_01B3);
     }
 }
+
+/// Counts the heap in use and its peak (for the analog case's memory).
+struct Counting;
+static HEAP: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+unsafe impl std::alloc::GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 {
+        let p = unsafe { std::alloc::System.alloc(l) };
+        let now = HEAP.fetch_add(l.size(), Ordering::Relaxed) + l.size();
+        PEAK.fetch_max(now, Ordering::Relaxed);
+        p
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) {
+        unsafe { std::alloc::System.dealloc(p, l) };
+        HEAP.fetch_sub(l.size(), Ordering::Relaxed);
+    }
+}
+
+#[global_allocator]
+static ALLOC: Counting = Counting;
 
 fn obj(n: usize, s: usize) -> Vec<u8> {
     // noise-like bytes (a pattern would make every codeword alike)
@@ -122,11 +150,104 @@ fn bench() {
     }
 }
 
+/// A test picture: smooth gradients plus a little noise (DCT detail in every segment).
+fn picture(w: usize, h: usize) -> Vec<u8> {
+    let mut x = 0x1234_5678u32;
+    let mut rgb = Vec::with_capacity(w * h * 3);
+    for y in 0..h {
+        for i in 0..w {
+            for c in 0..3 {
+                x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+                let v = (i * 255 / w.max(1) + y * 97 / h.max(1) + c * 60) % 256;
+                rgb.push((v as i32 + (x % 17) as i32 - 8).clamp(0, 255) as u8);
+            }
+        }
+    }
+    rgb
+}
+
+/// The analog signal as the apps send it (one function, so the bench and the hash see
+/// the same path before and after E5).
+fn analog_signal(rgb: &[u8], w: usize, h: usize, grey: bool, q: u32) -> Vec<f64> {
+    use phonon_core::analog;
+    let enc = analog::encode(&analog::image_to_groups(rgb, w, h, grey), w, h, grey, q).unwrap();
+    let id = analog::image_id(&enc.meta, rgb, w, h);
+    analog::transmit(enc, w, h, id).0
+}
+
+fn analog(out: &str, wav: Option<&str>) {
+    use phonon_core::analog;
+    let mut lines = vec![];
+    for (w, h, grey, q) in [(64, 48, false, 100), (33, 17, true, 37), (640, 480, false, 50), (100, 75, true, 100),
+                            (320, 240, false, 1), (47, 200, false, 80)] {
+        let rgb = picture(w, h);
+        let sig = analog_signal(&rgb, w, h, grey, q);
+        let mut hs = 0xcbf2_9ce4_8422_2325u64;
+        for v in &sig {
+            fnv(&mut hs, v.to_bits());
+        }
+        lines.push(format!("{w}x{h} grey {grey} q {q}: {} samples, {hs:016x}", sig.len()));
+    }
+    std::fs::write(out, lines.join("
+") + "
+").unwrap();
+    println!("{}", lines.join("
+"));
+    let (w, h, q) = (2048, 2048, 100);
+    let rgb = picture(w, h);
+    let base = HEAP.load(Ordering::Relaxed);
+    PEAK.store(base, Ordering::Relaxed);
+    let t = Instant::now();
+    let enc = analog::encode(&analog::image_to_groups(&rgb, w, h, false), w, h, false, q).unwrap();
+    let id = analog::image_id(&enc.meta, &rgb, w, h);
+    let t_enc = t.elapsed().as_secs_f64();
+    let enc_peak = PEAK.load(Ordering::Relaxed) - base;
+    let kept = HEAP.load(Ordering::Relaxed) - base;
+    // as the apps send it since E5: the encoded picture kept, the signal read in 100 ms
+    // pieces as a player asks (the whole signal is never made)
+    let enc = std::sync::Arc::new(enc);
+    PEAK.store(HEAP.load(Ordering::Relaxed), Ordering::Relaxed);
+    let t = Instant::now();
+    let mut s = analog::AnalogStream::new(analog::MODEM, enc.clone(), w, h, id);
+    let t_new = t.elapsed().as_secs_f64();
+    let (mut got, mut longest) = (0usize, 0.0f64);
+    let t = Instant::now();
+    loop {
+        let t1 = Instant::now();
+        let c = s.read(4800);
+        longest = longest.max(t1.elapsed().as_secs_f64());
+        if c.is_empty() {
+            break;
+        }
+        got += c.len();
+    }
+    let t_read = t.elapsed().as_secs_f64();
+    let stream_peak = PEAK.load(Ordering::Relaxed) - base;
+    drop(s);
+    // the whole signal at once (transmit), for comparison
+    let enc = std::sync::Arc::try_unwrap(enc).ok().unwrap();
+    PEAK.store(HEAP.load(Ordering::Relaxed), Ordering::Relaxed);
+    let t = Instant::now();
+    let (sig, _) = analog::transmit(enc, w, h, id);
+    let t_sig = t.elapsed().as_secs_f64();
+    let sig_peak = PEAK.load(Ordering::Relaxed) - base;
+    println!("{w}x{h} colour q {q}: {:.1} s of audio; encode {t_enc:.2} s (peak +{} MB, kept {} MB)",
+             sig.len() as f64 / 48000.0, enc_peak >> 20, kept >> 20);
+    println!("  streamed: new {:.1} ms, read {:.0}x real time, longest 100 ms read {:.1} ms, peak +{} MB (incl. the kept picture)",
+             t_new * 1000.0, got as f64 / 48000.0 / t_read, longest * 1000.0, stream_peak >> 20);
+    println!("  whole signal: {t_sig:.2} s (peak +{} MB)", sig_peak >> 20);
+    if let Some(path) = wav {
+        std::fs::write(path, phonon_core::wav::write(&sig, 48000, "both")).unwrap();
+        println!("  saved {path}");
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(|s| s.as_str()) {
         Some("hash") if args.len() == 2 => hash(&args[1]),
         Some("bench") => bench(),
-        _ => eprintln!("usage: tx_check hash OUT.txt | bench"),
+        Some("analog") if args.len() >= 2 => analog(&args[1], args.get(2).map(|s| s.as_str())),
+        _ => eprintln!("usage: tx_check hash OUT.txt | bench | analog OUT.txt [WAV]"),
     }
 }

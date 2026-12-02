@@ -1420,7 +1420,7 @@ mod tests {
                 .map(|i| Complex64::new(((i * 7) % 5) as f64 / 2.0 - 1.0, ((i * 3) % 5) as f64 / 2.0 - 1.0)).collect();
             let (mt, g) = jscc::grid(&analog::modem(), &vals);
             let enc = analog::Encoded { meta: mt, grid: g, preview_groups: vec![] };
-            analog::transmit_as(modem, &enc, w, h, 77).0
+            analog::transmit_as(modem, enc, w, h, 77).0
         };
         let tail = vec![0.0; 2 * SR as usize];
         // live (no wait) and a file (wait): the picture is the decoder's, made on its thread

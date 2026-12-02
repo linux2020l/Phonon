@@ -120,6 +120,8 @@ mod tests {
 // ---------------------------------------------------------------------------------------
 // The modem itself (analog.py: line scan over OFDM; see its docstring for the design).
 
+use std::sync::Arc;
+
 use rustfft::num_complex::Complex64;
 
 use crate::header::{Header, Kind, Layout};
@@ -533,41 +535,127 @@ fn modulate_values(m: &OfdmModem, cells: &[Complex64], nb: usize) -> Vec<f64> {
 }
 
 /// analog.transmit from an encoded picture: the whole signal and its Layout.
-pub fn transmit(enc: &Encoded, w: usize, h: usize, image_id: u16) -> (Vec<f64>, Layout) {
+pub fn transmit(enc: Encoded, w: usize, h: usize, image_id: u16) -> (Vec<f64>, Layout) {
     transmit_as(MODEM, enc, w, h, image_id)
 }
 
-/// The analog frame under a given modem id (the line scan, or a neural modem: jscc.rs).
-pub fn transmit_as(modem_name: &str, enc: &Encoded, w: usize, h: usize, image_id: u16) -> (Vec<f64>, Layout) {
-    let m = modem();
-    let nd = n_data(&m);
-    let layout = Layout { mode: LAYOUT_IMAGE, width: w as u16, height: h as u16, cols: 1, rows: 1 };
-    let hd = Header { modem: modem_name.into(), fec: "ldpc".into(), rs_parity: 0, depth: 1, n_blocks: 1, first_block: 0,
-                      image_id, layout, total_blocks: 0, postamble: false, round: 0 };
-    let kind = crate::receiver::header_kind(modem_name);
-    let gap = (crate::tx::GAP_S * FS) as usize;
-    let mut sig = vec![0.0; (crate::tx::LEAD_SILENCE_S * FS) as usize];
-    sig.extend(crate::signals::preamble(kind != Kind::Robust));
-    sig.extend(vec![0.0; gap]);
-    sig.extend(crate::header::modulate(&hd, kind).expect("a valid analog header"));
-    sig.extend(vec![0.0; gap]);
-    sig.extend(crate::header::modulate_coded(&meta_coded(&enc.meta), kind));
-    sig.extend(vec![0.0; gap]);
-    let mut s0 = 0;
-    for nb in blocks(enc.meta.n_sym as usize) {
-        sig.extend(modulate_values(&m, &enc.grid[s0 * nd..(s0 + nb) * nd], nb));
-        s0 += nb;
-    }
-    sig.extend(vec![0.0; (crate::tx::TAIL_SILENCE_S * FS) as usize]);
-    if let Some((n0, n1)) = m.profile.notch_hz {
-        let c = (n0 + n1) / 2.0;
-        if m.profile.band_hz.0 < c && c < m.profile.band_hz.1 {
-            let p = crate::signals::pilot(sig.len(), c, crate::signals::PILOT_AMPLITUDE);
-            sig.iter_mut().zip(p).for_each(|(v, q)| *v += q);
-        }
-    }
-    sig.iter_mut().for_each(|v| *v *= crate::tx::AMPLITUDE);
+/// The analog frame under a given modem id (the line scan, or a neural modem: jscc.rs),
+/// whole: the stream below read to its end.
+pub fn transmit_as(modem_name: &str, enc: Encoded, w: usize, h: usize, image_id: u16) -> (Vec<f64>, Layout) {
+    let mut s = AnalogStream::new(modem_name, Arc::new(enc), w, h, image_id);
+    let layout = s.layout();
+    let sig = s.read(s.total_samples());
     (sig, layout)
+}
+
+/// The analog frame made while it is read (stability plan E5): the whole signal of a
+/// 4-megapixel picture is ~5 min of audio, 110 MB as f64, and building it took a peak of
+/// ~370 MB. This keeps the encoded picture (shared: the app keeps it too) and makes one
+/// body block (48 OFDM symbols, ~1 s) at a time; the start (silence, preamble, header,
+/// meta frame: ~2 s) is made up front. The samples are the ones the whole signal had:
+/// each block was modulated on its own anyway (the pilots restart per block), and the
+/// Doppler pilot is computed per sample from its index, with the same edge ramps.
+pub struct AnalogStream {
+    enc: Arc<Encoded>,
+    m: OfdmModem,
+    layout: Layout,
+    /// body block lengths; `block` = the next one to make, `sym` = its first symbol
+    blocks: Vec<usize>,
+    block: usize,
+    sym: usize,
+    /// samples made and not yet read (before the pilot and the amplitude), from `pos`
+    buf: Vec<f64>,
+    pos: usize,
+    tail_made: bool,
+    /// index of the next sample read; the total
+    at: usize,
+    total: usize,
+    /// the Doppler pilot's frequency, if this modem has one in its band
+    pilot_hz: Option<f64>,
+}
+
+impl AnalogStream {
+    pub fn new(modem_name: &str, enc: Arc<Encoded>, w: usize, h: usize, image_id: u16) -> AnalogStream {
+        let m = modem();
+        let layout = Layout { mode: LAYOUT_IMAGE, width: w as u16, height: h as u16, cols: 1, rows: 1 };
+        let hd = Header { modem: modem_name.into(), fec: "ldpc".into(), rs_parity: 0, depth: 1, n_blocks: 1, first_block: 0,
+                          image_id, layout, total_blocks: 0, postamble: false, round: 0 };
+        let kind = crate::receiver::header_kind(modem_name);
+        let gap = (crate::tx::GAP_S * FS) as usize;
+        let mut sig = vec![0.0; (crate::tx::LEAD_SILENCE_S * FS) as usize];
+        sig.extend(crate::signals::preamble(kind != Kind::Robust));
+        sig.extend(vec![0.0; gap]);
+        sig.extend(crate::header::modulate(&hd, kind).expect("a valid analog header"));
+        sig.extend(vec![0.0; gap]);
+        sig.extend(crate::header::modulate_coded(&meta_coded(&enc.meta), kind));
+        sig.extend(vec![0.0; gap]);
+        let n_sym = enc.meta.n_sym as usize;
+        let total = sig.len() + n_sym * m.profile.symbol() + (crate::tx::TAIL_SILENCE_S * FS) as usize;
+        let pilot_hz = m.profile.notch_hz.map(|(n0, n1)| (n0 + n1) / 2.0)
+            .filter(|&c| m.profile.band_hz.0 < c && c < m.profile.band_hz.1);
+        AnalogStream { enc, m, layout, blocks: blocks(n_sym), block: 0, sym: 0, buf: sig, pos: 0, tail_made: false,
+                       at: 0, total, pilot_hz }
+    }
+
+    pub fn layout(&self) -> Layout {
+        self.layout
+    }
+
+    pub fn total_samples(&self) -> usize {
+        self.total
+    }
+
+    /// The next piece of the signal into `buf`: a body block, then the tail. false: the end.
+    fn refill(&mut self) -> bool {
+        let nd = n_data(&self.m);
+        if self.block < self.blocks.len() {
+            let nb = self.blocks[self.block];
+            self.buf = modulate_values(&self.m, &self.enc.grid[self.sym * nd..(self.sym + nb) * nd], nb);
+            self.block += 1;
+            self.sym += nb;
+        } else if !self.tail_made {
+            self.buf = vec![0.0; (crate::tx::TAIL_SILENCE_S * FS) as usize];
+            self.tail_made = true;
+        } else {
+            return false;
+        }
+        self.pos = 0;
+        true
+    }
+
+    /// Up to `max` samples; empty at the end.
+    pub fn read(&mut self, max: usize) -> Vec<f64> {
+        let mut out = Vec::with_capacity(max.min(self.total - self.at));
+        while out.len() < max {
+            if self.pos >= self.buf.len() && !self.refill() {
+                break;
+            }
+            let k = (max - out.len()).min(self.buf.len() - self.pos);
+            for &v in &self.buf[self.pos..self.pos + k] {
+                let v = match self.pilot_hz {
+                    Some(hz) => v + pilot_sample(self.at, self.total, hz),
+                    None => v,
+                };
+                out.push(v * crate::tx::AMPLITUDE);
+                self.at += 1;
+            }
+            self.pos += k;
+        }
+        out
+    }
+}
+
+/// Sample `i` of signals::pilot(n, hz, PILOT_AMPLITUDE), the same arithmetic.
+fn pilot_sample(i: usize, n: usize, hz: f64) -> f64 {
+    let mut p = crate::signals::PILOT_AMPLITUDE * (2.0 * std::f64::consts::PI * hz * i as f64 / FS).cos();
+    let r = (n / 2).min((0.02 * FS) as usize);
+    let ramp = |j: usize| 0.5 - 0.5 * (std::f64::consts::PI * j as f64 / r.max(1) as f64).cos();
+    if i < r {
+        p *= ramp(i);
+    } else if i >= n - r {
+        p *= ramp(r - 1 - (i - (n - r)));
+    }
+    p
 }
 
 /// The picture's id from the meta frame and a 16 x 12 thumbnail. (The reference hashes
@@ -946,5 +1034,76 @@ impl Receiver {
         }
         let snr_db = median(&rel.iter().map(|r| 10.0 * r.log10()).collect::<Vec<_>>());
         (vals, rel, snr_db)
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+
+    /// The whole-signal transmitter as it was before E5 (kept here to compare with).
+    fn transmit_whole(modem_name: &str, enc: &Encoded, w: usize, h: usize, image_id: u16) -> Vec<f64> {
+        let m = modem();
+        let nd = n_data(&m);
+        let layout = Layout { mode: LAYOUT_IMAGE, width: w as u16, height: h as u16, cols: 1, rows: 1 };
+        let hd = Header { modem: modem_name.into(), fec: "ldpc".into(), rs_parity: 0, depth: 1, n_blocks: 1, first_block: 0,
+                          image_id, layout, total_blocks: 0, postamble: false, round: 0 };
+        let kind = crate::receiver::header_kind(modem_name);
+        let gap = (crate::tx::GAP_S * FS) as usize;
+        let mut sig = vec![0.0; (crate::tx::LEAD_SILENCE_S * FS) as usize];
+        sig.extend(crate::signals::preamble(kind != Kind::Robust));
+        sig.extend(vec![0.0; gap]);
+        sig.extend(crate::header::modulate(&hd, kind).expect("a valid analog header"));
+        sig.extend(vec![0.0; gap]);
+        sig.extend(crate::header::modulate_coded(&meta_coded(&enc.meta), kind));
+        sig.extend(vec![0.0; gap]);
+        let mut s0 = 0;
+        for nb in blocks(enc.meta.n_sym as usize) {
+            sig.extend(modulate_values(&m, &enc.grid[s0 * nd..(s0 + nb) * nd], nb));
+            s0 += nb;
+        }
+        sig.extend(vec![0.0; (crate::tx::TAIL_SILENCE_S * FS) as usize]);
+        if let Some((n0, n1)) = m.profile.notch_hz {
+            let c = (n0 + n1) / 2.0;
+            if m.profile.band_hz.0 < c && c < m.profile.band_hz.1 {
+                let p = crate::signals::pilot(sig.len(), c, crate::signals::PILOT_AMPLITUDE);
+                sig.iter_mut().zip(p).for_each(|(v, q)| *v += q);
+            }
+        }
+        sig.iter_mut().for_each(|v| *v *= crate::tx::AMPLITUDE);
+        sig
+    }
+
+    fn picture(w: usize, h: usize) -> Vec<u8> {
+        (0..w * h * 3).map(|i| ((i * 37 + i / 7 * 11) % 251) as u8).collect()
+    }
+
+    #[test]
+    fn streamed_equals_whole() {
+        for (w, h, grey, q) in [(64, 48, false, 100), (33, 17, true, 37), (160, 120, false, 50), (47, 90, true, 1)] {
+            let rgb = picture(w, h);
+            let enc = encode(&image_to_groups(&rgb, w, h, grey), w, h, grey, q).unwrap();
+            let id = image_id(&enc.meta, &rgb, w, h);
+            let whole = transmit_whole(MODEM, &enc, w, h, id);
+            let enc = Arc::new(enc);
+            // read in odd pieces: a piece ends inside a block, across blocks, at the end
+            let mut s = AnalogStream::new(MODEM, enc.clone(), w, h, id);
+            assert_eq!(s.total_samples(), whole.len(), "{w}x{h}");
+            let mut got = vec![];
+            for k in [1usize, 4799, 48000, 7, 100_000].iter().cycle() {
+                let c = s.read(*k);
+                if c.is_empty() {
+                    break;
+                }
+                got.extend(c);
+            }
+            assert_eq!(got.len(), whole.len(), "{w}x{h}");
+            assert!(got.iter().zip(&whole).all(|(a, b)| a.to_bits() == b.to_bits()), "{w}x{h} grey {grey} q {q}");
+            drop(s);
+            // and transmit (the stream read at once) for the same picture
+            let enc = Arc::try_unwrap(enc).ok().expect("one owner left");
+            let (sig, _) = transmit(enc, w, h, id);
+            assert!(sig.iter().zip(&whole).all(|(a, b)| a.to_bits() == b.to_bits()) && sig.len() == whole.len());
+        }
     }
 }
