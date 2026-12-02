@@ -71,6 +71,12 @@ fun TransmitScreen(wide: Boolean) {
         delay(300)
         t.encode()
     }
+    // the signal follows too (stability plan E3), once the content is encoded: its plan
+    // takes milliseconds. A passphrase waits for a longer pause (its key derivation is slow).
+    LaunchedEffect(t.key(), t.encodeVersion, t.encoding, t.playing, SettingsStore.current.buildEncrypted) {
+        delay(if (t.encrypt) 1000 else 300)
+        t.autoBuild()
+    }
     if (wide && isDesktop) TransmitDesktop()
     else if (wide) Panes(true, { TxPresets(); TxContent(true) }, { TxModems() }, { TxActions(); TxPacketMap(); TxAdvanced() })
     else Panes(false, { TxPresets(); TxContent(); TxModems(); TxActions(); TxPacketMap(); TxAdvanced() })
@@ -284,16 +290,16 @@ internal fun airtimeText(s: Double): String = when {
 private fun TxActions() {
     val t = TxModel
     val upToDate = t.upToDate()
-    val hasSource = when (t.content) { "picture" -> t.image != null; "file" -> t.file != null; "voice" -> t.voice != null && !t.recordingVoice; else -> t.text.isNotBlank() }
-    val keyMissing = t.encrypt && t.passphrase.isEmpty() && !t.analogLike
+    val keyMissing = t.keyMissing()
     Section(null) {
         if (t.playing) Button(onClick = { t.stop() }, modifier = Modifier.fillMaxWidth().height(56.dp),
             colors = ButtonDefaults.buttonColors(containerColor = LocalSignal.current.bad)) {
             Text(tr("Stop"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-        } else Button(onClick = { if (upToDate) t.play() else t.build() },
-            enabled = hasSource && !keyMissing && !t.building && !t.encoding, modifier = Modifier.fillMaxWidth().height(56.dp)) {
-            Text(if (t.building) tr("Building…") else if (t.encoding) tr("Preparing…") else if (upToDate) (if (t.beacon) tr("Transmit (beacon)") else tr("Transmit")) else tr("Build signal"),
-                fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        } else {
+            val (label, usable) = t.mainButton()
+            Button(onClick = { t.mainAction() }, enabled = usable, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+                Text(label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { t.play(more = true) }, enabled = upToDate && !t.playing && !t.analogLike,
@@ -306,8 +312,7 @@ private fun TxActions() {
         OutlinedButton(onClick = { RxModel.listen(); if (upToDate) t.play() }, enabled = upToDate && !t.playing && !RxModel.listening,
             modifier = Modifier.fillMaxWidth()) { Text(tr("Self-test: listen while sending")) }
         if (keyMissing) Hint(tr("Encryption is on: enter a passphrase (Advanced)."))
-        Text(if (upToDate || t.building) t.plan else if (t.builtKey != null) tr("Settings changed: press Build signal.") else "",
-            fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+        Text(t.planLine(), fontSize = 12.sp, fontFamily = FontFamily.Monospace)
         val total = if (t.playingAirtime > 0) t.playingAirtime else t.airtime
         if (t.playing && total > 0) {
             LinearProgressIndicator(progress = { (minOf(t.position, total) / total).toFloat() }, modifier = Modifier.fillMaxWidth())

@@ -124,6 +124,14 @@ fun SettingsScreen(wide: Boolean, about: String) {
         }
     }
     val right: @Composable () -> Unit = {
+        Section(tr("Sending")) {
+            SwitchRow(tr("Build step for encrypted content"),
+                tr("the key from the passphrase takes about 1 s on a PC and several on a phone: Build makes it before you press Transmit, so the sound starts at once (off: built by itself, after a pause in typing)"),
+                s.buildEncrypted) { v -> set { it.copy(buildEncrypted = v) } }
+            // (E1: no size limit by modem any more, only this warning under the modem list)
+            Dropdown(tr("Warn of a long airtime"), listOf(0 to tr("Never")) + listOf(5, 10, 15, 30, 60, 120).map { it to trf("over %d min", it) },
+                s.longAirtimeMin, { v -> set { it.copy(longAirtimeMin = v) } })
+        }
         PicturesSection()
         ModesSection()
         Section(tr("Look and language")) {
@@ -189,9 +197,6 @@ private fun ModesSection() {
         LabeledSlider(tr("List height"), s.modemRows.toFloat(), 3f..10f, 6, { "${(it + 0.5f).toInt()} modems" }) { v ->
             SettingsStore.update { it.copy(modemRows = (v + 0.5f).toInt()) }
         }
-        // (E1: no size limit by modem any more, only this warning under the modem list)
-        Dropdown(tr("Warn of a long airtime"), listOf(0 to tr("Never")) + listOf(5, 10, 15, 30, 60, 120).map { it to trf("over %d min", it) },
-            s.longAirtimeMin, { v -> SettingsStore.update { it.copy(longAirtimeMin = v) } })
     }
 }
 

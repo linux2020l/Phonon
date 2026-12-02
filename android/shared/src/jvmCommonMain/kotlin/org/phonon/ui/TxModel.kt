@@ -261,14 +261,83 @@ object TxModel {
 
     private val airtimeWorker = org.phonon.app.LatestWorker("airtimes")
 
+    /** A Build step stays (stability plan E3) for the analog line scan, SSTV and the
+     *  neural modems (they still make the whole signal: plan E4-E6), and for encrypted
+     *  content while Settings asks for it (the passphrase's key derivation takes seconds on
+     *  a phone: Build does it before Transmit is pressed). Everything else builds by itself:
+     *  its plan takes milliseconds since E2. */
+    fun needsBuildStep(): Boolean = needsBuildStep(modem, encrypt, SettingsStore.current.buildEncrypted)
+
+    fun needsBuildStep(modem: String, encrypt: Boolean, buildEncrypted: Boolean): Boolean {
+        val analog = modem.endsWith("-analog") || modem.startsWith("sstv-") || modem.endsWith("-ml")
+        return analog || (encrypt && buildEncrypted)
+    }
+
+    /** There is something to send. */
+    fun hasSource(): Boolean = when (content) {
+        "picture" -> image != null; "file" -> file != null; "voice" -> voice != null && !recordingVoice; else -> text.isNotBlank()
+    }
+
+    /** Encryption is on and its passphrase is still empty. */
+    fun keyMissing(): Boolean = encrypt && passphrase.isEmpty() && !analogLike
+
+    /** The settings of the last build that failed (its error is in `plan`): no new
+     *  automatic build for them, and the button says why it is off. */
+    var failedKey by mutableStateOf<List<Any?>?>(null)
+
+    /** Build without a button press (E3): after each change, once the content is encoded,
+     *  unless a Build step stays (needsBuildStep) or nothing new is to be built. */
+    fun autoBuild() {
+        if (needsBuildStep() || encoding || playing || !hasSource() || keyMissing()) return
+        val k = key()
+        if (builtKey == k || failedKey == k) return
+        build()
+    }
+
+    /** The main button: its text, and whether it can be pressed. */
+    fun mainButton(): Pair<String, Boolean> {
+        val ready = upToDate()
+        val send = if (beacon) tr("Transmit (beacon)") else tr("Transmit")
+        val usable = hasSource() && !keyMissing() && !building && !encoding
+        return when {
+            ready -> send to usable
+            needsBuildStep() -> (if (building) tr("Building…") else if (encoding) tr("Preparing…") else tr("Build signal")) to usable
+            // built by itself: Transmit as soon as it is; off while preparing or after an error
+            failedKey == key() || !hasSource() || keyMissing() -> send to false
+            else -> tr("Preparing…") to false
+        }
+    }
+
+    /** What the main button does. */
+    fun mainAction() { if (upToDate()) play() else build() }
+
+    /** The line under the buttons when nothing plays: the plan, an error, or what to do. */
+    fun planLine(): String = when {
+        upToDate() || building || failedKey == key() -> plan
+        needsBuildStep() && builtKey != null -> tr("Settings changed: press Build signal.")
+        else -> ""
+    }
+
     fun build() {
         val snapshot = key()
+        val seq = ++buildSeq
         building = true
-        plan = tr("Building…")
-        thread(name = "build") {
+        if (needsBuildStep()) plan = tr("Building…")
+        // the settings as they are now (the job runs later, on its own thread)
+        val args = arrayOf<Any>(sendModem(), fec, 32, depth, repair.toDouble(), false,
+            if (encrypt && !analogLike) passphrase else "", sign && !analogLike, 0.0)
+        fun done() { if (seq == buildSeq) building = false }
+        // the content this build is made from: a new encoding that started meanwhile
+        // replaces it in the core (and refuses the build there: "changed while building"),
+        // so then neither the result nor the error counts; the end of that encoding
+        // brings the next build (encodeVersion is a key of the automatic one)
+        val version = encodeVersion
+        fun current() = encodeVersion == version && !encoding
+        // one build at a time, the newest next (E3: builds follow every change; each used
+        // to start a thread of its own)
+        builder.submit {
             try {
-                val o = Json.parseToJsonElement(Core.str("build", sendModem(), fec, 32, depth, repair.toDouble(), false,
-                    if (encrypt && !analogLike) passphrase else "", sign && !analogLike, 0.0)).jsonObject
+                val o = Json.parseToJsonElement(Core.str("build", *args)).jsonObject
                 val rows = o["rows"]!!.jsonArray.map { r -> r.jsonArray.let {
                     MapRowTx(it[0].jsonPrimitive.int, it[1].jsonPrimitive.content, it[2].jsonPrimitive.int, it[3].jsonPrimitive.int) } }
                 val blks = o["blocks"]!!.jsonArray.map { b -> b.jsonArray.let { a ->
@@ -280,17 +349,20 @@ object TxModel {
                     mapRows = rows
                     blocks = blks
                     moreRound = 0
-                    builtKey = snapshot
-                    building = false
+                    if (current()) { builtKey = snapshot; failedKey = null }
+                    done()
                 }
             } catch (e: OutOfMemoryError) {
                 // (an Error, not an Exception: "Building…" stayed for ever; C5a)
-                post { plan = tr("Cannot encode: not enough memory. Choose a smaller size."); builtKey = null; building = false }
+                post { plan = tr("Cannot encode: not enough memory. Choose a smaller size."); builtKey = null; if (current()) failedKey = snapshot; done() }
             } catch (e: Exception) {
-                post { plan = trf("Error: %s", e.message); builtKey = null; building = false }
+                post { plan = trf("Error: %s", e.message); builtKey = null; if (current()) failedKey = snapshot; done() }
             }
         }
     }
+
+    private val builder = org.phonon.app.LatestWorker("build")
+    private var buildSeq = 0
 
     fun play(more: Boolean = false) {
         if (more) {

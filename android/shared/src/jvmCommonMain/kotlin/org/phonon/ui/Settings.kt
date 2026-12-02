@@ -43,7 +43,8 @@ data class Settings(
     val hidden: Set<String> = emptySet(),      // modems hidden from the transmit list
     val pictureRight: Boolean = false,         // PC receive: the picture on the right (default left, as in ham programs)
     val modemRows: Int = 6,                    // how many modems the transmit list shows at once (3-10)
-    val longAirtimeMin: Int = 10,              // warn when the chosen modem needs longer on air (min; 0 = never; E1)
+    val longAirtimeMin: Int = 10,
+    val buildEncrypted: Boolean = true,        // encrypted content keeps a Build step (Argon2id: seconds on a phone; E3)              // warn when the chosen modem needs longer on air (min; 0 = never; E1)
     // pictures (ROADMAP 21)
     val cropStep: Boolean = true,              // the crop editor opens after a picture is picked
     val callsignOnPicture: Boolean = false,    // draw the callsign into a corner of sent pictures
