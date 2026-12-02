@@ -148,6 +148,10 @@ impl Lamp {
 /// recording opened from a file keeps its end state on the screen.
 #[derive(Debug, Clone)]
 pub struct RxStatus {
+    /// what the input heard last (input level, pilot lock): when it goes quiet it holds,
+    /// pales and goes out like the transmission's lamps (the author, 2026-12-02)
+    input: Lamp,
+    pilot: Lamp,
     preamble: Lamp,
     header: Lamp,
     data: Lamp,
@@ -174,7 +178,7 @@ pub struct RxStatus {
 
 impl Default for RxStatus {
     fn default() -> Self {
-        RxStatus { preamble: Lamp::OFF, header: Lamp::OFF, data: Lamp::OFF, picture: Lamp::OFF, active: false,
+        RxStatus { input: Lamp::OFF, pilot: Lamp::OFF, preamble: Lamp::OFF, header: Lamp::OFF, data: Lamp::OFF, picture: Lamp::OFF, active: false,
                    tx_modem: String::new(), now: 0.0, blocks: Default::default(), snr_db: None, need: None,
                    modem: String::new(), block_text: String::new(), finished: false, layout: None,
                    objects: Default::default(), file: FileSeen::Unknown, image_id: None }
@@ -204,7 +208,7 @@ impl RxStatus {
                     // starts before the last one ended (cut off, or its end not heard): its
                     // lamps must not stay (the author, 2026-11-29)
                     if !self.active || self.image_id.is_some_and(|id| id != h.image_id) {
-                        *self = RxStatus { now: self.now, ..RxStatus::default() };
+                        *self = RxStatus { now: self.now, input: self.input, pilot: self.pilot, ..RxStatus::default() };
                     }
                     self.active = true;
                     self.image_id = Some(h.image_id);
@@ -328,7 +332,23 @@ impl RxStatus {
         }
     }
 
-    pub fn lamps(&self, peak_db: Option<f64>, pilot_locked: bool) -> Lamps {
+    /// What the input hears now: a lamp that was lit and goes out starts its fade.
+    fn hear(&mut self, peak_db: Option<f64>, pilot_locked: bool) {
+        let now = self.now;
+        let follow = |l: &mut Lamp, live: &'static str| {
+            if live != "off" {
+                *l = Lamp::on(live);
+            } else if l.state != "off" && l.ended.is_none() {
+                l.ended = Some(now);
+            }
+        };
+        follow(&mut self.input, Self::input_state(peak_db));
+        follow(&mut self.pilot, if pilot_locked { "ok" } else { "off" });
+    }
+
+    /// The lamps now (the input's level and the pilot's lock as the receiver has them).
+    pub fn lamps(&mut self, peak_db: Option<f64>, pilot_locked: bool) -> Lamps {
+        self.hear(peak_db, pilot_locked);
         let mut pale = vec![];
         let mut show = |name: &'static str, l: &Lamp| {
             let (s, p) = l.shown(self.now);
@@ -337,11 +357,13 @@ impl RxStatus {
             }
             s
         };
+        let input = show("input", &self.input);
+        let pilot = show("pilot", &self.pilot);
         let preamble = show("preamble", &self.preamble);
         let header = show("header", &self.header);
         let data = show("data", &self.data);
         let picture = show("picture", &self.picture);
-        Lamps { input: Self::input_state(peak_db), pilot: if pilot_locked { "ok" } else { "off" },
+        Lamps { input, pilot,
                 preamble, header, data, picture, content: self.content(), pale,
                 pilot_merged: self.active && !has_pilot(&self.tx_modem),
                 snr_db: self.snr_db, need_db: self.need, modem: self.modem.clone(), text: self.text(),
@@ -447,6 +469,29 @@ mod tests {
         s.set_time(10.5);
         s.event(&preamble(Some(header("air-16qam", 7, 1, true))));
         assert!(!s.active());
+    }
+
+    #[test]
+    fn input_and_pilot_fade_like_the_others() {
+        let mut s = RxStatus::default();
+        s.set_time(1.0);
+        let l = s.lamps(Some(-20.0), true);
+        assert_eq!((l.input, l.pilot), ("ok", "ok"));
+        s.set_time(2.0);
+        let l = s.lamps(Some(-80.0), false); // quiet: the last state holds
+        assert_eq!((l.input, l.pilot, l.pale.len()), ("ok", "ok", 0));
+        s.set_time(8.0);
+        let l = s.lamps(Some(-80.0), false);
+        assert_eq!((l.input, l.pilot), ("ok", "ok"));
+        assert_eq!(l.pale, vec!["input", "pilot"]);
+        // a new transmission does not clear them
+        s.event(&preamble(Some(header("air-16qam", 1, 1, false))));
+        s.set_time(22.5);
+        let l = s.lamps(Some(-80.0), false);
+        assert_eq!((l.input, l.pilot), ("off", "off"));
+        // heard again: lit at once; clipping shows as it is
+        let l = s.lamps(Some(-0.5), false);
+        assert_eq!(l.input, "bad");
     }
 
     #[test]

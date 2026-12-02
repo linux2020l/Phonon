@@ -270,7 +270,8 @@ pub fn call(h: i64, name: &str, a: &Args) -> Res {
                 let m = p.mode;
                 let picture = if !r.sstv_done { "off" } else if p.rows >= m.height { "ok" } else { "warn" };
                 let age = r.sstv_ended.map(|t| now - t);
-                let mut pale = vec![];
+                // (input fades by what it heard, as with Phonon)
+                let mut pale: Vec<&str> = l.pale.iter().filter(|n| **n == "input").cloned().collect();
                 let mut f = |name: &'static str, s: &'static str| {
                     let (s, p) = ic::rx_status::faded(s, age);
                     if p {
