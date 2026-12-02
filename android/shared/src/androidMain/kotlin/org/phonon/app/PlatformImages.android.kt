@@ -33,11 +33,11 @@ actual object PlatformImages {
     actual fun webp(p: Pixels, quality: Int): ByteArray {
         @Suppress("DEPRECATION")
         val fmt = if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
-        return ByteArrayOutputStream().also { bitmap(p).compress(fmt, quality, it) }.toByteArray()
+        return ByteArrayOutputStream().also { val b = bitmap(p); b.compress(fmt, quality, it); b.recycle() }.toByteArray()
     }
 
     actual fun png(p: Pixels): ByteArray =
-        ByteArrayOutputStream().also { bitmap(p).compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        ByteArrayOutputStream().also { val b = bitmap(p); b.compress(Bitmap.CompressFormat.PNG, 100, it); b.recycle() }.toByteArray()
 
     /** ImageDecoder (Android 9+) decodes what it can of an incomplete file and leaves the rest
      *  empty (transparent, or black on some phones: seen on the S23+). */
@@ -54,9 +54,14 @@ actual object PlatformImages {
         }
     }
 
+    /** The pixels of a bitmap made for this call; the bitmap is freed at once (its native
+     *  memory, ~130 MB for 8K, would otherwise wait for the GC beside the copy; C4b). */
     fun pixels(b: Bitmap): Pixels {
         val bmp = if (b.config == Bitmap.Config.ARGB_8888) b else b.copy(Bitmap.Config.ARGB_8888, false)
-        return Pixels(bmp.width, bmp.height).also { bmp.getPixels(it.argb, 0, bmp.width, 0, 0, bmp.width, bmp.height) }
+        val p = Pixels(bmp.width, bmp.height).also { bmp.getPixels(it.argb, 0, bmp.width, 0, 0, bmp.width, bmp.height) }
+        if (bmp !== b) bmp.recycle()
+        b.recycle()
+        return p
     }
 
     fun bitmap(p: Pixels): Bitmap = Bitmap.createBitmap(p.argb, p.width, p.height, Bitmap.Config.ARGB_8888)

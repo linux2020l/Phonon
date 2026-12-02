@@ -343,7 +343,10 @@ object Pictures {
         val whole = if (mode == "whole") objects[0] else PlatformImages.webp(pic, quality)
         val info = Json.parseToJsonElement(Core.strWith("set_picture", (objects + whole).toTypedArray(),
             layout.int("mode"), w, h, layout.int("cols"), layout.int("rows"))).jsonObject
-        val composed = compose(layout, objects.withIndex().associate { it.index to it.value }, emptyMap())
+        // the preview at display size (decoded subsampled: an 8K picture is never composed
+        // whole in memory a second time just to be shown; C4b)
+        val composed = compose(layout, objects.withIndex().associate { it.index to it.value }, emptyMap(),
+                               displaySample(w, h))
         return buildJsonObject {
             put("orig", origJson); put("sent", sent)
             put("bytes", info.int("bytes")); put("parts", info["parts"]!!)

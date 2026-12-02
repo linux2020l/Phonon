@@ -30,6 +30,7 @@ val UK: Map<String, String> = mapOf(
     "Cannot decode: %s" to "Не вдалося декодувати: %s",
     "Receiver error: %s" to "Помилка приймача: %s",
     "Microphone lost: %s" to "Мікрофон втрачено: %s",
+    "Cannot encode: not enough memory. Choose a smaller size." to "Не вдалося закодувати: не вистачає пам'яті. Виберіть менший розмір.",
     "audio not saved: %s" to "аудіо не збережено: %s",
     "Press Listen and put the device next to the radio's speaker." to "Натисніть «Слухати» і покладіть пристрій біля динаміка радіостанції.",
     "No permission to record: allow the microphone in the system settings." to "Немає дозволу на запис: дозвольте мікрофон у системних налаштуваннях.",

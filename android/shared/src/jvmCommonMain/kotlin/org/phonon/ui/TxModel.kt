@@ -161,16 +161,20 @@ object TxModel {
         // stopped; the author). Nothing new: nothing to do; playing: after it ends.
         if (snapshot == encodedKey || playing) return
         encodedKey = snapshot
-        thread(name = "encode") {
+        // one encoding at a time, the newest request next (C4b: each change of a setting
+        // used to start one more thread; with an 8K photo several copies at once ran out
+        // of memory)
+        encoder.submit {
             try {
                 when (content) {
                     "picture" -> {
-                        val img = image ?: return@thread
+                        val img = image ?: return@submit
                         val (w, h) = sizes[if (sizeIdx < 0) defaultSize else sizeIdx].second
                         val (cols, rows) = when (mode) { "tiles", "hybrid" -> 2 to 2; "strips" -> 1 to 4; else -> 1 to 1 }
                         val o = Json.parseToJsonElement(Pictures.encodePicture(img, mode, cols, rows, w, h,
                             quality.toInt(), grey, modem, edit, stamp())).jsonObject
                         val png = Base64.decode(o["preview"]!!.jsonPrimitive.content)
+                        // (the preview is made at display size already: Pictures.encodePicture)
                         val pic = PlatformImages.decode(png)?.let { PlatformImages.imageBitmap(it) }
                         val orig = o["orig"]!!.jsonArray
                         val sent = o["sent"]!!.jsonArray
@@ -184,18 +188,23 @@ object TxModel {
                     else -> {
                         val isText = content == "text"
                         val isVoice = content == "voice"
-                        val data = when { isText -> text.toByteArray(Charsets.UTF_8); isVoice -> voice; else -> file } ?: return@thread
-                        if (data.isEmpty()) return@thread
+                        val data = when { isText -> text.toByteArray(Charsets.UTF_8); isVoice -> voice; else -> file } ?: return@submit
+                        if (data.isEmpty()) return@submit
                         val o = Json.parseToJsonElement(Core.strWith("encode_file", arrayOf(data),
                             when { isText -> "message.txt"; isVoice -> voiceName; else -> fileName }, isText, modem, isVoice)).jsonObject
                         post { if (key() == snapshot) { preview = null; info = o["size_text"]!!.jsonPrimitive.content; encodeVersion++ } }
                     }
                 }
+            } catch (e: OutOfMemoryError) {
+                // (an Error, not an Exception: on a thread it used to close the app)
+                post { info = tr("Cannot encode: not enough memory. Choose a smaller size."); encodedKey = null }
             } catch (e: Exception) {
                 post { info = trf("Cannot encode: %s", e.message); encodedKey = null }   // the next change tries again
             }
         }
     }
+
+    private val encoder = org.phonon.app.LatestWorker("encode")
 
     /** Seconds on air for the modems of a list (in the background, one by one). */
     fun computeAirtimes(list: List<ModemChoice>) {
