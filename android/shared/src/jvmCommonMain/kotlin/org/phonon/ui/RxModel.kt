@@ -107,6 +107,8 @@ object RxModel : RxListener {
     private fun clearMap() { mapRows.clear(); mapCells.clear(); mapVersion++ }
     /** The voice message just received (its saved file), for the Play button. */
     var voicePath by mutableStateOf<String?>(null)
+    /** Where the received file / message was saved (the received folder): "Save as…" copies it. */
+    var savedFile by mutableStateOf<String?>(null)
     /** A file / message / encrypted or signed content: what the core knows of it (file_info). */
     var file by mutableStateOf<JsonObject?>(null)
     var passphrase by mutableStateOf("")
@@ -305,6 +307,7 @@ object RxModel : RxListener {
                 opening = false
                 info?.get("saved")?.jsonPrimitive?.content?.takeIf { it.isNotEmpty() }?.let {
                     val name = dated(it)
+                    savedFile = File(receivedDir, name).path
                     saved.add(0, SavedItem(name, true))
                     val what = if (info["text"]?.jsonPrimitive?.booleanOrNull == true) "Message" else "File"
                     result = result?.copy(title = trf("%s opened", tr(what)), ok = true, lines = result!!.lines + trf("Saved: %s", name))
@@ -347,9 +350,25 @@ object RxModel : RxListener {
         }
     }
 
+    /** The received file or message (already in the received folder) to where the user
+     *  chooses, under its own name (the author, 2026-12-02: files had no save button). */
+    fun saveFileAs() {
+        val path = savedFile ?: return
+        thread(name = "save-file-as") {
+            val f = File(path)
+            val bytes = runCatching { f.readBytes() }.getOrNull()
+            if (bytes == null) { post { statusLine = tr("Nothing to save yet") }; return@thread }
+            // the name without the date the received folder put in front of it
+            val name = f.name.replaceFirst(Regex("""^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_"""), "")
+            val mime = java.net.URLConnection.guessContentTypeFromName(name) ?: "application/octet-stream"
+            post { UiHooks.saveFile(name, mime, bytes) { msg -> post { statusLine = msg } } }
+        }
+    }
+
     private fun clear() {
         clearMap()
         file = null
+        savedFile = null
         picture = null
         caption = ""
         result = null
@@ -439,6 +458,7 @@ object RxModel : RxListener {
                     if (sz != null && sz.size == 2) size = "${sz[0].jsonPrimitive.int}x${sz[1].jsonPrimitive.int}"
                     caption = trf("receiving · %s", size)
                     result = null
+                    savedFile = null
                 }
                 "done" -> {
                     val ok = d["ok"]?.jsonPrimitive?.boolean == true
@@ -457,6 +477,7 @@ object RxModel : RxListener {
                         ?.let { dated(it) } ?: savedName
                     if (saveName != null) { lines.add(trf("Saved: %s", saveName)); saved.add(0, SavedItem(saveName, ok)) }
                     voicePath = if (what == "Voice message" && saveName != null) File(receivedDir, saveName).path else null
+                    savedFile = if (file != null && saveName != null) File(receivedDir, saveName).path else null
                     result = RxResult(title, ok, lines)
                     val name = status?.get("progress")?.jsonPrimitive?.content?.substringBefore(" — ")
                         ?.takeIf { it.isNotEmpty() } ?: size

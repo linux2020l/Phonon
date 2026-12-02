@@ -46,6 +46,8 @@ val UK: Map<String, String> = mapOf(
     "No preambles yet." to "Преамбул ще не було.",
     "Save picture as…" to "Зберегти картинку як…",
     "Save…" to "Зберегти…",
+    "Save file as…" to "Зберегти файл як…",
+    "Save message as…" to "Зберегти повідомлення як…",
     "Nothing to save yet" to "Поки нічого зберігати",
     "Still listening: the next transmission of this picture (again, Send more, a beacon) fills in what is missing." to
         "Слухаю далі: наступна передача цієї картинки (повтор, «Ще пакети», маяк) доповнить те, чого бракує.",

@@ -380,6 +380,10 @@ private fun RxFileCard() {
                 }
             }
         }
+        // already in the received folder; "Save as…" puts a copy where you choose
+        if (b("complete") && m.savedFile != null) OutlinedButton(onClick = { m.saveFileAs() }) {
+            Text(tr(if (b("text")) "Save message as…" else "Save file as…"))
+        }
         (f["signature"] as? JsonObject)?.let { s ->
             val status = s["status"]?.jsonPrimitive?.contentOrNull ?: ""
             Text(s["text"]?.jsonPrimitive?.contentOrNull ?: "", color = when (status) {
