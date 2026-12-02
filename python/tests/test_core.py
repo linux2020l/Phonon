@@ -1289,13 +1289,13 @@ def _same_bridge_events(got, ref):
 
 
 def _same_status(got, ref):
-    """The bridge's status_json == the core's, except the lamps of the transmission (the
+    """The bridge's status_json == the core's, except the lamps (input and pilot fade too: the
     core's own rules since 2026-12-02, test_rx_status_equal) and the fields only the core has."""
     g, r = json.loads(got), json.loads(ref)
     for f in ("snr_db", "need_db"):
         a, c = g.pop(f), r.pop(f)
         assert (a is None) == (c is None) and (a is None or abs(a - c) < 1e-6)
-    for f in ("preamble", "header", "data", "picture", "content", "pale", "pilot_merged"):
+    for f in ("input", "pilot", "preamble", "header", "data", "picture", "content", "pale", "pilot_merged"):
         g.pop(f, None)
         r.pop(f, None)
     assert g == r
