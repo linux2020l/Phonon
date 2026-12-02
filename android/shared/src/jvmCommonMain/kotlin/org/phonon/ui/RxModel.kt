@@ -139,8 +139,12 @@ object RxModel : RxListener {
     private fun start() {
         val st = SettingsStore.current
         clear()
-        receiver?.close()           // the last session's receiver: its buffers and files go now
-        receiver = CoreReceiver(this).also { it.detectSstv(st.detectSstv); it.spool(File(appDataDir(), "tmp"), "i16") }
+        // The receiver is made (and the last one closed) on the decoder thread below, not
+        // here: every core call waits for the core's one lock, which another thread's
+        // decoding can hold for seconds (a file still decoding, the tail after Stop), and
+        // this is the UI thread (stability plan C1a: no core call on the UI thread).
+        val old = receiver
+        receiver = null
         org.phonon.app.Neural.loadDecoders()          // a neural picture can be shown when it comes
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         wav = if (st.saveAudio) runCatching { recordDir.mkdirs(); WavFileWriter(File(recordDir, "live_$stamp.wav")) }.getOrNull() else null
@@ -151,6 +155,15 @@ object RxModel : RxListener {
         statusLine = tr("Listening…")
         UiHooks.listeningChanged(true)
         thread(name = "decoder") {
+            // the last session's receiver: its buffers and files go now; then the new one
+            // (the microphone already fills the queue meanwhile: nothing heard is lost)
+            runCatching { old?.close() }
+            try {
+                receiver = CoreReceiver(this).also { it.detectSstv(st.detectSstv); it.spool(File(appDataDir(), "tmp"), "i16") }
+            } catch (e: Exception) {
+                // (no receiver: the loop below still drains the queue, so Stop works)
+                post { statusLine = trf("Receiver error: %s", e.message) }
+            }
             var heard = 0.0
             var lagShown = 0            // whole seconds shown in the status line, 0 = none
             while (decoding || queue.isNotEmpty()) {

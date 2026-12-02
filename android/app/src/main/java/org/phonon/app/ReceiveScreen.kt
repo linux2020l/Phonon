@@ -123,8 +123,11 @@ class RxState : RxListener {
         // decodes: decoding dense QAM on the phone can run several times slower
         // than real time, and the file must not wait for it.
         wav = recordPath?.let { WavFileWriter(File(it)) }
-        receiver?.close()              // the last session's receiver: its buffers and files go now
-        receiver = CoreReceiver(this).also { it.spool(File(appDataDir(), "tmp"), "i16") }
+        // The receiver is made (and the last one closed) on the decoder thread below, not
+        // here: every core call waits for the core's one lock, which another thread's
+        // decoding can hold for seconds, and this is the UI thread (stability plan C1a).
+        val old = receiver
+        receiver = null
         sync = null
         queue.clear()
         seconds = 0.0
@@ -132,6 +135,15 @@ class RxState : RxListener {
         listening = true
         status = "listening..."
         thread(name = "decoder") {
+            // the last session's receiver: its buffers and files go now; then the new one
+            // (the recorder already fills the queue meanwhile: nothing heard is lost)
+            runCatching { old?.close() }
+            try {
+                receiver = CoreReceiver(this).also { it.spool(File(appDataDir(), "tmp"), "i16") }
+            } catch (e: Exception) {
+                // (no receiver: the loop below still drains the queue, so Stop works)
+                ui.post { summary = "Receiver error: ${e.message}" }
+            }
             while (decoding || queue.isNotEmpty()) {
                 val block = queue.takePiece() ?: continue   // >= 100 ms, not the recorder's block
                 seconds += block.size / 2.0 / SAMPLE_RATE
@@ -142,7 +154,7 @@ class RxState : RxListener {
                     ui.post { summary = "Receiver error: ${e.message}" }
                 }
             }
-            receiver?.flush()
+            runCatching { receiver?.flush() }
             queue.clear()               // deletes the disk file, if one was needed
             val saved = recordPath.orEmpty()
             ui.post {
