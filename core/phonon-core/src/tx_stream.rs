@@ -398,7 +398,7 @@ mod tests {
                     let s = TxStream::new(&refs, l, 0, &p, more, tx::MORE_FRACTION).unwrap();
                     let plan = tx::airtime_objects(&refs, l, &p, more, tx::MORE_FRACTION).unwrap();
                     let signal = s.total_samples() as f64 / SR;
-                    assert!((plan - signal).abs() < 1e-9, "{modem} {what} more {more} lead {lead}: plan {plan} s, signal {signal} s");
+                    assert!(plan == signal, "{modem} {what} more {more} lead {lead}: plan {plan} s, signal {signal} s");
                 }
             }
         }

@@ -462,17 +462,18 @@ pub fn transmit_objects(objects: &[&[u8]], l: &Layout, codec: u8, p: &TxParams, 
 /// pipeline.airtime_objects (seconds), from the same plan without building the audio.
 pub fn airtime_objects(objects: &[&[u8]], l: &Layout, p: &TxParams, more: usize, more_fraction: f64) -> Result<f64, TxError> {
     let part_list = if more == 0 { parts(objects, l, p) } else { more_part(objects, l, p, more, more_fraction)? };
-    let lead = |q: &TxParams| if q.lead_in_s != 0.0 { (q.lead_in_samples() + (GAP_S * SR) as usize) as f64 / SR } else { 0.0 };
-    let mut total = LEAD_SILENCE_S + TAIL_SILENCE_S;
+    // Counted in whole samples, as TxStream lays the signal out, and divided once at the
+    // end: a sum of seconds per piece drifts in the last digits (6.9399999 s, not 6.94).
+    let lead = if p.lead_in_s != 0.0 { p.lead_in_samples() + (GAP_S * SR) as usize } else { 0 };
+    let mut total = (LEAD_SILENCE_S * SR) as usize + (TAIL_SILENCE_S * SR) as usize + lead;
     for (i, part) in part_list.iter().enumerate() {
         let sizes: Vec<usize> = part.objs.iter().map(|&o| objects[o].len()).collect();
         let pp = &part.params;
         let n_blocks = schedule(&sizes, &part.repairs, pp, part.first_esi.as_deref(), part.n_packets.as_deref(), None)?.len() / pp.depth;
         let n_segments = n_blocks.div_ceil(pp.blocks_per_segment());
         let kind = if i + 1 == part_list.len() { pp.postamble_kind(n_segments) } else { None };
-        total += n_segments as f64 * sync_samples(pp.header_kind()) as f64 / SR
-            + kind.map_or(0.0, |k| sync_samples(k) as f64 / SR)
-            + (n_blocks * pp.block_samples()) as f64 / SR;
+        let sync = |k| sync_samples(k) as usize; // a sync signal's length (never negative)
+        total += n_segments * sync(pp.header_kind()) + kind.map_or(0, sync) + n_blocks * pp.block_samples();
     }
-    Ok(total + lead(p))
+    Ok(total as f64 / SR)
 }
