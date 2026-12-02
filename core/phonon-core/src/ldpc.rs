@@ -233,6 +233,8 @@ impl Code {
         let mut q = [0.0f64; MAX_CHECK_DEGREE];
         // the profiler's trace (B1): unsatisfied checks before and after each iteration
         let mut trace = crate::profile::on().then(|| vec![self.unsatisfied(&hard)]);
+        // ... and a hash of the input (B1a: does a retry decode the very same LLRs again?)
+        let input = trace.is_some().then(|| crate::profile::ldpc_input(llr));
         for it in 1..=MAX_ITERATIONS {
             for w in self.starts.windows(2) {
                 let (vars, rs) = (&self.var[w[0]..w[1]], &mut r[w[0]..w[1]]);
@@ -270,7 +272,7 @@ impl Code {
             if self.checks_hold(&hard) {
                 if let Some(t) = trace.as_mut() {
                     t.push(0);
-                    crate::profile::ldpc_trace(t, Some(it), self.starts.len() - 1);
+                    crate::profile::ldpc_trace(t, Some(it), self.starts.len() - 1, input.unwrap_or_default());
                 }
                 return (Some(self.message_from(&total)), it);
             }
@@ -279,7 +281,7 @@ impl Code {
             }
         }
         if let Some(t) = trace.as_ref() {
-            crate::profile::ldpc_trace(t, None, self.starts.len() - 1);
+            crate::profile::ldpc_trace(t, None, self.starts.len() - 1, input.unwrap_or_default());
         }
         (None, MAX_ITERATIONS)
     }

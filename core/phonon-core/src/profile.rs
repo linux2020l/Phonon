@@ -100,6 +100,8 @@ pub struct Report {
     pub at: Vec<(usize, u32, u64, Vec<u64>)>,
     /// B1a: failed codewords and iterations run in all, per code (checks, failed, iterations)
     pub per_code: Vec<(usize, u64, u64)>,
+    /// B1a: decodes of an input decoded before: [decoded, failed] x [count, iterations]
+    pub repeats: [[u64; 2]; 2],
 }
 
 pub fn report() -> Report {
@@ -121,7 +123,8 @@ pub fn report() -> Report {
         }
     }
     Report { stages, codewords: [cw(0), cw(1)], decoded_at: HIST.iter().map(|h| h.load(Ordering::Relaxed)).collect(),
-             rules, at, per_code }
+             rules, at, per_code,
+             repeats: [0, 1].map(|k| [0, 1].map(|j| REPEAT[k][j].load(Ordering::Relaxed))) }
 }
 
 // --- LDPC early-stop candidates (stability plan B1: measured before one is chosen) ------
@@ -144,7 +147,8 @@ static RULE_NOW: AtomicU64 = ZERO;
 // B1a: thresholds by iteration, per code. The codes by their number of checks (N - K).
 const CODE_CHECKS: [usize; 3] = [256, 680, 1024];
 /// the iterations a threshold is looked at after
-const AT: [u32; 12] = [2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30];
+/// (0 = before the first iteration: the hard decisions of the channel LLRs)
+const AT: [u32; 12] = [0, 1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30];
 #[allow(clippy::declare_interior_mutable_const)]
 const ZERO_101: [AtomicU64; 101] = [ZERO; 101];
 #[allow(clippy::declare_interior_mutable_const)]
@@ -155,6 +159,18 @@ static AT_DECODED_MAX: [[AtomicU64; AT.len()]; 3] = [ZERO_AT; 3];
 static AT_FAILED: [[[AtomicU64; 101]; AT.len()]; 3] = [ZERO_AT_HIST; 3];
 static CODE_FAILED: [AtomicU64; 3] = [ZERO; 3];
 static CODE_ITERS: [AtomicU64; 3] = [ZERO; 3];
+/// inputs seen before (hashes) and the decodes of an input seen before: [decoded, failed]
+/// x [count, iterations]
+static SEEN: std::sync::Mutex<Option<std::collections::HashSet<u64>>> = std::sync::Mutex::new(None);
+static REPEAT: [[AtomicU64; 2]; 2] = [[ZERO; 2], [ZERO; 2]];
+
+/// A hash of the decoder's exact input (B1a: is the very same codeword decoded again?).
+pub fn ldpc_input(llr: &[f64]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    llr.iter().for_each(|l| l.to_bits().hash(&mut h));
+    h.finish()
+}
 
 fn rule_names() -> Vec<String> {
     CAPS.iter().map(|c| format!("cap {c}")).chain(STALLS.iter().map(|w| format!("stall {w}")))
@@ -164,12 +180,20 @@ fn rule_names() -> Vec<String> {
 
 /// One codeword's trace: unsatisfied checks before the first iteration and after each
 /// (0 last if it decoded, at iteration `decoded`); what each rule would have done.
-pub fn ldpc_trace(weights: &[u32], decoded: Option<u32>, checks: usize) {
+pub fn ldpc_trace(weights: &[u32], decoded: Option<u32>, checks: usize, input: u64) {
     let ran = decoded.unwrap_or((weights.len() - 1) as u32);
     if let Some(d) = decoded {
         HIST[d as usize].fetch_add(1, Ordering::Relaxed);
     }
     RULE_NOW.fetch_add(ran as u64, Ordering::Relaxed);
+    {
+        let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        if !seen.get_or_insert_with(Default::default).insert(input) {
+            let k = usize::from(decoded.is_none());
+            REPEAT[k][0].fetch_add(1, Ordering::Relaxed);
+            REPEAT[k][1].fetch_add(ran as u64, Ordering::Relaxed);
+        }
+    }
     if let Some(c) = CODE_CHECKS.iter().position(|&m| m == checks) {
         CODE_ITERS[c].fetch_add(ran as u64, Ordering::Relaxed);
         if decoded.is_none() {

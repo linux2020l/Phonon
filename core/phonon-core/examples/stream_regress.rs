@@ -722,14 +722,21 @@ fn print_profile(audio: f64, dec: f64) {
     for &(checks, failed, iters) in &r.per_code {
         println!("  code with {checks} checks: {failed} failed codewords, {iters} iterations ({:.1}% of all LDPC work)",
                  100.0 * iters as f64 / all_now.max(1) as f64);
-        println!("    {:>4} {:>16} {:>14} {:>22} {:>16}", "T", "decoded max %", "x1.25 = stop >", "failed stopped there", "code work left");
+        println!("    {:>4} {:>14} {:>28} {:>28}", "T", "decoded max %", "no margin: failed stopped", "x1.25: failed stopped");
         for (c, t, max_u, hist) in r.at.iter().filter(|a| a.0 == checks) {
             let max_pct = 100.0 * *max_u as f64 / *c as f64;
-            let thr = (1.25 * max_pct).ceil() as usize; // whole-percent bins: stop if bin >= thr
-            let stopped: u64 = hist.iter().skip(thr.min(101)).sum();
-            let left = iters as f64 - stopped as f64 * (50 - t) as f64;
-            println!("    {t:>4} {max_pct:>15.1}% {:>13}% {:>13} ({:>5.1}%) {:>15.1}%", thr, stopped,
-                     100.0 * stopped as f64 / failed.max(1) as f64, 100.0 * left / iters.max(1) as f64);
+            // whole-percent bins: stop if the bin is >= thr (a bin above the decoded max)
+            let col = |thr: usize| {
+                let stopped: u64 = hist.iter().skip(thr.min(101)).sum();
+                let left = iters as f64 - stopped as f64 * (50 - t) as f64;
+                format!("{:>5.1}% (work {:>5.1}%)", 100.0 * stopped as f64 / failed.max(1) as f64,
+                        100.0 * left / iters.max(1) as f64)
+            };
+            println!("    {t:>4} {max_pct:>13.1}% {:>28} {:>28}", col(max_pct.floor() as usize + 1),
+                     col((1.25 * max_pct).ceil() as usize));
         }
     }
+    let [[rd, rdi], [rf, rfi]] = r.repeats;
+    println!("  repeated inputs (the very same LLRs decoded again): {rd} decoded ({rdi} iterations), {rf} failed \
+              ({rfi} iterations = {:.1}% of all LDPC work)", 100.0 * rfi as f64 / all_now.max(1) as f64);
 }
