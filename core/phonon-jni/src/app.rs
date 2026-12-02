@@ -285,6 +285,7 @@ pub fn call(name: &str, a: &Args, blobs: &[Vec<u8>]) -> Res {
         }
         "jscc_loaded" => Ok((if crate::nets::loaded(&a.str(0)?) { "True" } else { "False" }).to_string().into()),
         "set_neural" => set_neural(a, blobs).map(Out::Str),
+        "neural_preview" => neural_preview().map(Out::Str),
         "loopback_devices" => crate::loopback::devices().map(Out::Str),
         "loopback_start" => crate::loopback::start(&a.str(0)?).map(Out::Str),
         "loopback_read" => crate::loopback::read().map(Out::Bytes),
@@ -552,12 +553,26 @@ fn set_analog(a: &Args, blobs: &[Vec<u8>]) -> Result<String, String> {
               "preview": B64.encode(preview)}).to_string())
 }
 
-/// set_neural(modem, width, height; blobs = [RGB at that size]): a neural picture. The
-/// picture is centre-cropped to multiples of 16, the encoder network turns it into values;
-/// the preview is the decoder on those values without noise (what a receiver sees at a
-/// high SNR). JSON as set_analog's.
+/// neural_preview(): the neural picture's preview, the decoder on the encoder's values
+/// without noise (E4a), made without the lock, for the app's preview thread. JSON
+/// {"preview": PNG base64, "seconds"}. The app checks that its content did not change
+/// meanwhile (this decodes the values the core held when called).
+fn neural_preview() -> Result<String, String> {
+    let (modem, values, w, h) = tx().neural.clone().ok_or("no neural picture")?;
+    let t0 = std::time::Instant::now();
+    let preview = ic::jscc::picture(&modem, w, h, &values, &vec![1e4; values.len()]);
+    Ok(json!({"preview": B64.encode(ic::image::png_rgb(&preview, w, h)), "seconds": t0.elapsed().as_secs_f64()}).to_string())
+}
+
+/// set_neural(modem, width, height[, defer_preview]; blobs = [RGB at that size]): a neural
+/// picture. The picture is centre-cropped to multiples of 16, the encoder network turns it
+/// into values; the preview is the decoder on those values without noise (what a receiver
+/// sees at a high SNR). JSON as set_analog's. defer_preview (stability plan E4a): the
+/// preview is the cropped picture itself, and neural_preview makes the decoder's later:
+/// it is 2/3 of the time (480p: ~3.5 s on a PC, 3-5x that on a phone), and Send waited
+/// for it.
 fn set_neural(a: &Args, blobs: &[Vec<u8>]) -> Result<String, String> {
-    let (modem, w, h) = (a.str(0)?, a.i64(1)? as usize, a.i64(2)? as usize);
+    let (modem, w, h, defer) = (a.str(0)?, a.i64(1)? as usize, a.i64(2)? as usize, a.bool(3));
     let rgb = blobs.first().ok_or("the picture's RGB bytes are missing")?;
     if rgb.len() != w * h * 3 || !ic::jscc::is_neural(&modem) {
         return Err("RGB size does not match, or not a neural modem".into());
@@ -579,18 +594,26 @@ fn set_neural(a: &Args, blobs: &[Vec<u8>]) -> Result<String, String> {
             }
         }
     }
+    // (deferred preview: the picture as cropped, RGB; the network takes img itself)
+    let cropped: Option<Vec<u8>> = defer.then(|| (0..fw * fh * 3).map(|i| (img[(i % 3) * plane + i / 3] * 255.0).round() as u8).collect());
     let net = crate::nets::net_of(&modem);
     let t0 = std::time::Instant::now();
     let (_, lat) = crate::nets::run(&format!("{net}_enc"), [1, 3, fh, fw], img)?;
     let values = ic::jscc::values_from_latent(&lat, ic::jscc::channels(&modem).unwrap_or(16));
     let te = t0.elapsed().as_secs_f64();
-    let preview = ic::jscc::picture(&modem, fw, fh, &values, &vec![1e4; values.len()]);
+    let preview = if defer {
+        // the picture as cropped (the network's own preview: neural_preview)
+        cropped.unwrap_or_default()
+    } else {
+        ic::jscc::picture(&modem, fw, fh, &values, &vec![1e4; values.len()])
+    };
     let secs = ic::jscc::airtime(&modem, fw, fh);
     // V2 = the newer model (h16), V1 = the older (c16): the names the app shows
     let ver = if net == "h16" { "V2" } else { "V1" };
+    let times = if defer { format!("encoder {te:.1} s on this device") }
+                else { format!("encoder {te:.1} s, preview {:.1} s on this device", t0.elapsed().as_secs_f64() - te) };
     let note = format!("neural picture {ver} ({net}, DeepJSCC): {fw}x{fh},{secs:.1} s on air; the quality falls \
-                        gradually with noise (encoder {te:.1} s, preview {:.1} s on this device)",
-                       t0.elapsed().as_secs_f64() - te);
+                        gradually with noise ({times})");
     let mut t = tx();
     t.replace(Tx { layout: Layout { mode: ic::picture::LAYOUT_IMAGE, width: fw as u16, height: fh as u16, cols: 1, rows: 1 },
               neural: Some((modem.clone(), values, fw, fh)), ..Tx::default() });

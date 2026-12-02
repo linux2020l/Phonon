@@ -119,6 +119,8 @@ private fun TxContent(wide: Boolean = false) {
                     else Text(tr("Pick a picture"), color = sig.scopeFg)
                     Text(tr("RX PREVIEW"), fontSize = 10.sp, color = sig.scopeFg,
                         modifier = Modifier.align(Alignment.BottomStart).background(sig.scope.copy(alpha = 0.7f)).padding(6.dp))
+                    if (t.previewPending) Text(tr("network preview…"), fontSize = 10.sp, color = sig.scopeFg,
+                        modifier = Modifier.align(Alignment.TopEnd).background(sig.scope.copy(alpha = 0.7f)).padding(6.dp))
                 }
                 Text(t.info, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

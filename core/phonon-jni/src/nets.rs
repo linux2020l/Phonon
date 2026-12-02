@@ -22,6 +22,11 @@ struct Net {
 
 static NETS: Mutex<Option<HashMap<String, Net>>> = Mutex::new(None);
 
+/// One network run at a time (stability plan E4c): a 480p decoder alone peaks at ~500 MB
+/// on a PC; the transmitter's preview and the receiver's decoder used to run at once (1 GB
+/// on a phone). The other waits (each runs on a thread of its own: no UI waits).
+static ONE_RUN: Mutex<()> = Mutex::new(());
+
 /// Load (or replace) a network from ONNX bytes under a name ("c16_enc", "h16_dec", ...).
 pub fn load(name: &str, onnx: &[u8]) -> Result<(), String> {
     let model = tract_onnx::onnx().model_for_read(&mut std::io::Cursor::new(onnx)).map_err(|e| format!("{name}: {e}"))?;
@@ -55,6 +60,7 @@ fn plan(name: &str, shape: [usize; 4]) -> Result<Plan, String> {
 pub fn run(name: &str, shape: [usize; 4], input: Vec<f32>) -> Result<(Vec<usize>, Vec<f32>), String> {
     let p = plan(name, shape)?;
     let t = tract_ndarray::Array4::from_shape_vec(shape, input).map_err(|e| e.to_string())?;
+    let _one = ONE_RUN.lock().unwrap_or_else(|e| e.into_inner());
     let out = p.run(tvec!(Tensor::from(t).into())).map_err(|e| format!("{name}: {e}"))?;
     let o = out[0].to_plain_array_view::<f32>().map_err(|e| e.to_string())?;
     Ok((o.shape().to_vec(), o.iter().copied().collect()))

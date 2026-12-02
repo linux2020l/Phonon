@@ -261,7 +261,8 @@ object Pictures {
      * analog: with "size_text" (android_bridge.encode_picture).
      */
     fun encodePicture(bytes: ByteArray, mode: String, cols: Int, rows: Int, maxW: Int, maxH: Int,
-                      quality: Int, grey: Boolean, modem: String, edit: PicEdit = PicEdit(), stamp: Stamp? = null): String {
+                      quality: Int, grey: Boolean, modem: String, edit: PicEdit = PicEdit(), stamp: Stamp? = null,
+                      deferNeuralPreview: Boolean = false): String {
         // One part (object) carries at most MAX_K fountain symbols (packet.MAX_K = 8192): a 4K / 8K
         // picture at a high quality is larger than that in one piece (the author: 8K did not
         // build on some modems). Then the picture goes as tiles, the grid grown until every part
@@ -269,7 +270,7 @@ object Pictures {
         val limit = runCatching { Core.str("object_limit", modem).toLong() }.getOrDefault(Long.MAX_VALUE)
         var (m, c, r) = Triple(mode, cols, rows)
         repeat(6) {
-            val out = encodePictureOnce(bytes, m, c, r, maxW, maxH, quality, grey, modem, edit, stamp)
+            val out = encodePictureOnce(bytes, m, c, r, maxW, maxH, quality, grey, modem, edit, stamp, deferNeuralPreview)
             val o = Json.parseToJsonElement(out).jsonObject
             val parts = (o["parts"] as? kotlinx.serialization.json.JsonArray)
                 ?.mapNotNull { (it as? kotlinx.serialization.json.JsonArray)?.getOrNull(1)?.jsonPrimitive?.content?.toLongOrNull() }
@@ -289,7 +290,8 @@ object Pictures {
     }
 
     private fun encodePictureOnce(bytes: ByteArray, mode: String, cols: Int, rows: Int, maxW: Int, maxH: Int,
-                                  quality: Int, grey: Boolean, modem: String, edit: PicEdit, stamp: Stamp?): String {
+                                  quality: Int, grey: Boolean, modem: String, edit: PicEdit, stamp: Stamp?,
+                                  deferNeuralPreview: Boolean): String {
         val (bw, bh) = PlatformImages.bounds(bytes) ?: throw IllegalArgumentException("cannot decode this image")
         val o = PlatformImages.orientation(bytes)
         val (uw, uh) = if (o in 5..8) bh to bw else bw to bh
@@ -322,7 +324,10 @@ object Pictures {
             if (!Neural.ensure(Neural.netOf(modem) + "_enc"))
                 throw IllegalArgumentException("this app has no model for $modem")
             Neural.ensure(Neural.netOf(modem) + "_dec")                 // the preview
-            val info = Json.parseToJsonElement(Core.strWith("set_neural", arrayOf(rgbBytes(scaled)), modem, w, h)).jsonObject
+            // deferNeuralPreview (E4a): the preview is the cropped picture; the network's own
+            // comes later from "neural_preview" (2/3 of the time: Send no longer waits for it)
+            val info = Json.parseToJsonElement(Core.strWith("set_neural", arrayOf(rgbBytes(scaled)), modem, w, h,
+                deferNeuralPreview)).jsonObject
             return JsonObject(info + ("orig" to origJson)).toString()
         }
         if (analog) {

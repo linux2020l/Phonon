@@ -330,6 +330,7 @@ val UK: Map<String, String> = mapOf(
         "Приховані режими зникають лише зі списку передачі: приймається все, як і раніше.",
     "List height" to "Висота списку",
     "Warn of a long airtime" to "Попереджати про довгий ефір",
+    "network preview…" to "превʼю мережі…",
     "Sending" to "Передача",
     "Build step for encrypted content" to "Окремий крок «Побудувати» для зашифрованого",
     "the key from the passphrase takes about 1 s on a PC and several on a phone: Build makes it before you press Transmit, so the sound starts at once (off: built by itself, after a pause in typing)" to

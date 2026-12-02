@@ -96,6 +96,9 @@ object TxModel {
 
     // what the encoded content looks like / is
     var preview by mutableStateOf<ImageBitmap?>(null)
+    /** A neural picture's preview is being computed (E4a): `preview` shows the picture as
+     *  cropped until the network's arrives. */
+    var previewPending by mutableStateOf(false)
     var info by mutableStateOf("")
     var encodeVersion by mutableStateOf(0)          // bumps when the core holds new content
     val airtimes = mutableStateMapOf<String, Double>()
@@ -186,6 +189,7 @@ object TxModel {
         encodedKey = snapshot
         val seq = ++encodeSeq
         encoding = true
+        previewPending = false
         airtimes.clear()                // they belong to the content being replaced
         // done: Build / Send again (only the newest request counts: LatestWorker skips the
         // ones replaced before they ran); the core's content is new, so is any build
@@ -201,8 +205,9 @@ object TxModel {
                         val img = image ?: return@submit
                         val (w, h) = sizes[if (sizeIdx < 0) defaultSize else sizeIdx].second
                         val (cols, rows) = when (mode) { "tiles", "hybrid" -> 2 to 2; "strips" -> 1 to 4; else -> 1 to 1 }
+                        val neural = org.phonon.app.Neural.isNeural(modem)
                         val o = Json.parseToJsonElement(Pictures.encodePicture(img, mode, cols, rows, w, h,
-                            quality.toInt(), grey, modem, edit, stamp())).jsonObject
+                            quality.toInt(), grey, modem, edit, stamp(), deferNeuralPreview = neural)).jsonObject
                         val png = Base64.decode(o["preview"]!!.jsonPrimitive.content)
                         // (the preview is made at display size already: Pictures.encodePicture)
                         val pic = PlatformImages.decode(png)?.let { PlatformImages.imageBitmap(it) }
@@ -213,7 +218,12 @@ object TxModel {
                             ((o["auto_grid"] as? kotlinx.serialization.json.JsonArray)?.let { g ->
                                 "\n" + trf("Sent as %d×%d tiles: in one piece it is too large for this modem.",
                                     g[0].jsonPrimitive.int, g[1].jsonPrimitive.int) } ?: "")
-                        post { if (key() == snapshot) { preview = pic; info = text; encodeVersion++ } }
+                        post {
+                            if (key() == snapshot) {
+                                preview = pic; info = text; encodeVersion++
+                                if (neural) neuralPreview(snapshot)
+                            }
+                        }
                     }
                     else -> {
                         val isText = content == "text"
@@ -238,6 +248,27 @@ object TxModel {
 
     private val encoder = org.phonon.app.LatestWorker("encode")
 
+    /** The neural picture's own preview (the decoder network: seconds; E4a), after the
+     *  encoding, on a thread of its own; shown only if the content is still the same. */
+    private fun neuralPreview(snapshot: List<Any?>) {
+        previewPending = true
+        val version = encodeVersion
+        previewer.submit {
+            val pic = runCatching {
+                val o = Json.parseToJsonElement(Core.str("neural_preview")).jsonObject
+                PlatformImages.decode(Base64.decode(o["preview"]!!.jsonPrimitive.content))?.let { PlatformImages.imageBitmap(it) }
+            }.getOrNull()
+            post {
+                if (encodeVersion == version && key() == snapshot) {
+                    if (pic != null) preview = pic
+                    previewPending = false
+                }
+            }
+        }
+    }
+
+    private val previewer = org.phonon.app.LatestWorker("neural-preview")
+
     /** Seconds on air for the modems of a list (in the background, one by one; one list at
      *  a time, the newest next: each change used to start one more thread). The core reads
      *  them from the plan without coding anything (C5a). */
@@ -261,16 +292,19 @@ object TxModel {
 
     private val airtimeWorker = org.phonon.app.LatestWorker("airtimes")
 
-    /** A Build step stays (stability plan E3) for the analog line scan, SSTV and the
-     *  neural modems (they still make the whole signal: plan E4-E6), and for encrypted
+    /** A Build step stays (stability plan E3) for the analog line scan and SSTV (they
+     *  still make the whole signal: plan E5, E6), and for encrypted
      *  content while Settings asks for it (the passphrase's key derivation takes seconds on
      *  a phone: Build does it before Transmit is pressed). Everything else builds by itself:
      *  its plan takes milliseconds since E2. */
     fun needsBuildStep(): Boolean = needsBuildStep(modem, encrypt, SettingsStore.current.buildEncrypted)
 
     fun needsBuildStep(modem: String, encrypt: Boolean, buildEncrypted: Boolean): Boolean {
-        val analog = modem.endsWith("-analog") || modem.startsWith("sstv-") || modem.endsWith("-ml")
-        return analog || (encrypt && buildEncrypted)
+        // (the neural modems build by themselves since E4: their signal takes 5 ms; the
+        // encoder runs when the picture is chosen, its preview after it in the background)
+        val whole = modem.endsWith("-analog") || modem.startsWith("sstv-")
+        // (a neural picture is never encrypted: the encrypt switch does not apply to it)
+        return whole || (encrypt && buildEncrypted && !modem.endsWith("-ml"))
     }
 
     /** There is something to send. */
