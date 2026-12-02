@@ -6,7 +6,8 @@
 //!   decoder: lat (1, C + C/2, H/16, W/16) -> img (1, 3, H, W) in 0..1
 //!
 //! The apps hand the model files over once (`jscc_load`); a network is parsed once and
-//! made runnable per picture size (an optimized plan per size, the last few kept).
+//! made runnable per picture size (an optimized plan per size; only the last one is kept:
+//! each holds hundreds of MB once run, stability plan C2a).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -44,7 +45,7 @@ fn plan(name: &str, shape: [usize; 4]) -> Result<Plan, String> {
         .into_optimized().map_err(|e| format!("{name}: {e}"))?
         .into_runnable().map_err(|e| e.to_string())?;
     net.plans.push((key, p.clone()));
-    if net.plans.len() > 3 {
+    if net.plans.len() > 1 {
         net.plans.remove(0);
     }
     Ok(p)

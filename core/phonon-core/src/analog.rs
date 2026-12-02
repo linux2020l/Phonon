@@ -621,7 +621,8 @@ fn expected_symbols(m: &OfdmModem, l: &Layout, meta: &Meta, modem_name: &str) ->
     }
     if crate::jscc::is_neural(modem_name) {
         // a neural picture: its values decide (keep = 0, sides multiples of 16)
-        if meta.keep != crate::jscc::NEURAL_KEEP || crate::jscc::fit_size(w, h) != (w, h) {
+        // (at most 480p: a bigger one is invalid, no network ever runs on it)
+        if meta.keep != crate::jscc::NEURAL_KEEP || !crate::jscc::size_ok(w, h) {
             return None;
         }
         return Some(crate::jscc::body_symbols(n_data(m), crate::jscc::n_values(modem_name, w, h)));
@@ -648,8 +649,15 @@ pub struct Receiver {
     step_len: i64,
     pub meta: Option<Meta>,
     pub lost: bool,
+    /// lost because it is a neural picture above 480p (jscc::size_ok)
+    pub too_big: bool,
     pub finished: bool,
     pub result: Option<Picture>,
+    /// A neural picture's decoder is left to the caller (the stream receiver runs it on
+    /// its own thread): when finished, `result` has no RGB yet and `neural_input` holds the
+    /// decoder's values and reliabilities (set_rgb puts the picture in).
+    pub defer_neural: bool,
+    pub neural_input: Option<(Vec<Complex64>, Vec<f64>)>,
     ratio: Option<f64>,
     z: Vec<Complex64>,
     h2: Vec<f64>,
@@ -667,8 +675,8 @@ impl Receiver {
         let m = modem();
         let nd = n_data(&m);
         let step_len = crate::header::n_samples(kind) as i64 + (crate::tx::GAP_S * FS) as i64;
-        Receiver { header, df, kind, m, nd, data_start, step_len, meta: None, lost: false, finished: false,
-                   result: None, ratio: None, z: vec![], h2: vec![], done_sym: 0, block: 0, shown_sym: 0, pos: 0,
+        Receiver { header, df, kind, m, nd, data_start, step_len, meta: None, lost: false, too_big: false,
+                   finished: false, result: None, defer_neural: false, neural_input: None, ratio: None, z: vec![], h2: vec![], done_sym: 0, block: 0, shown_sym: 0, pos: 0,
                    blocks: vec![], cells: vec![] }
     }
 
@@ -742,6 +750,8 @@ impl Receiver {
             });
             if !ok {
                 self.lost = true;
+                let (w, h) = (self.header.layout.width as usize, self.header.layout.height as usize);
+                self.too_big = neural && !crate::jscc::size_ok(w, h);
                 return None;
             }
             let mt = meta.unwrap();
@@ -775,6 +785,13 @@ impl Receiver {
         }
         if self.done_sym == n_sym {
             self.finished = true;
+            if self.defer_neural && crate::jscc::is_neural(&self.header.modem) {
+                let (vals, rel, snr_db) = self.neural_values(&self.z, &self.h2, n_sym);
+                self.neural_input = Some((vals, rel));
+                let p = Picture { groups: vec![], rgb: vec![], snr_db };
+                self.result = Some(p.clone());
+                return Some(p);
+            }
             let p = self.picture(&self.z, &self.h2, n_sym);
             self.result = Some(p.clone());
             return Some(p);
@@ -887,6 +904,21 @@ impl Receiver {
     /// their reliability |H|^2 / noise (noise per carrier from the training symbols, +-4
     /// carriers), the median SNR of those.
     fn neural_picture(&self, z: &[Complex64], h2: &[f64], n: usize) -> Picture {
+        let (vals, rel, snr_db) = self.neural_values(z, h2, n);
+        let (w, h) = (self.header.layout.width as usize, self.header.layout.height as usize);
+        let rgb = crate::jscc::picture(&self.header.modem, w, h, &vals, &rel);
+        Picture { groups: vec![], rgb, snr_db }
+    }
+
+    /// The deferred decoder's picture (defer_neural): RGB bytes of the picture's size.
+    pub fn set_rgb(&mut self, rgb: Vec<u8>) {
+        if let Some(p) = self.result.as_mut() {
+            p.rgb = rgb;
+        }
+    }
+
+    /// A neural picture's decoder input: (values, reliabilities, median SNR dB).
+    fn neural_values(&self, z: &[Complex64], h2: &[f64], n: usize) -> (Vec<Complex64>, Vec<f64>, f64) {
         let nd = self.nd;
         let nc = self.m.carriers.len();
         let ps = self.m.profile.pilot_spacing;
@@ -913,8 +945,6 @@ impl Receiver {
             }
         }
         let snr_db = median(&rel.iter().map(|r| 10.0 * r.log10()).collect::<Vec<_>>());
-        let (w, h) = (self.header.layout.width as usize, self.header.layout.height as usize);
-        let rgb = crate::jscc::picture(&self.header.modem, w, h, &vals, &rel);
-        Picture { groups: vec![], rgb, snr_db }
+        (vals, rel, snr_db)
     }
 }

@@ -309,7 +309,10 @@ object Pictures {
         }
         val neural = Neural.isNeural(modem)
         val analog = modem.endsWith("-analog") || neural
-        val plan = Json.parseToJsonElement(Core.str("picture_plan", ow, oh, if (analog) "whole" else mode, cols, rows, maxW, maxH)).jsonObject
+        // neural: at most 480p whatever size is chosen (the networks' memory grows with the
+        // area: the core refuses more; stability plan C2a)
+        val (bw2, bh2) = if (neural) minOf(maxW, 854) to minOf(maxH, 480) else maxW to maxH
+        val plan = Json.parseToJsonElement(Core.str("picture_plan", ow, oh, if (analog) "whole" else mode, cols, rows, bw2, bh2)).jsonObject
         val sent = plan["sent"]!!.jsonArray
         val (w, h) = sent[0].jsonPrimitive.int to sent[1].jsonPrimitive.int
         val scaled = stamped(scale(source(bytes, o, uw, uh, edit, w, h), w, h), stamp)

@@ -87,11 +87,11 @@
   ],
   [
    "air-jscc-h16-ml",
-   "air-jscc-h16-ml  (NEURAL h16, newer: sharper from 15 dB, weaker below 10 dB)"
+   "air-jscc-h16-ml  (NEURAL V2 (h16), newer: sharper from 15 dB, weaker below 10 dB; up to 480p)"
   ],
   [
    "air-jscc-c16-ml",
-   "air-jscc-c16-ml  (NEURAL c16, older: more robust below 10 dB, a lower ceiling)"
+   "air-jscc-c16-ml  (NEURAL V1 (c16), older: more robust below 10 dB, a lower ceiling; up to 480p)"
   ]
  ],
  "modems": {
@@ -164,7 +164,7 @@
    "band": false,
    "description": "ANALOG picture (experimental), line scan over OFDM (air profile, 1564 carriers in 12 bands of rows): noise softens it, a lost band costs lines, never the whole picture",
    "hard": 0,
-   "info": "ANALOG picture (experimental), line scan over OFDM (air profile, 1564 carriers in 12 bands of rows): noise softens it, a lost band costs lines, never the whole picture\nDeepJSCC (E27): the picture as analog values from a neural network, no FEC or packets: it degrades gradually with noise. NEURAL c16, older: more robust below 10 dB, a lower ceiling",
+   "info": "ANALOG picture (experimental), line scan over OFDM (air profile, 1564 carriers in 12 bands of rows): noise softens it, a lost band costs lines, never the whole picture\nDeepJSCC (E27): the picture as analog values from a neural network, no FEC or packets: it degrades gradually with noise. NEURAL V1 (c16), older: more robust below 10 dB, a lower ceiling; up to 480p",
    "warn": 0
   },
   "air-jscc-h16-ml": {
@@ -172,7 +172,7 @@
    "band": false,
    "description": "ANALOG picture (experimental), line scan over OFDM (air profile, 1564 carriers in 12 bands of rows): noise softens it, a lost band costs lines, never the whole picture",
    "hard": 0,
-   "info": "ANALOG picture (experimental), line scan over OFDM (air profile, 1564 carriers in 12 bands of rows): noise softens it, a lost band costs lines, never the whole picture\nDeepJSCC (E27): the picture as analog values from a neural network, no FEC or packets: it degrades gradually with noise. NEURAL h16, newer: sharper from 15 dB, weaker below 10 dB",
+   "info": "ANALOG picture (experimental), line scan over OFDM (air profile, 1564 carriers in 12 bands of rows): noise softens it, a lost band costs lines, never the whole picture\nDeepJSCC (E27): the picture as analog values from a neural network, no FEC or packets: it degrades gradually with noise. NEURAL V2 (h16), newer: sharper from 15 dB, weaker below 10 dB; up to 480p",
    "warn": 0
   },
   "air-qpsk": {

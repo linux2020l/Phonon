@@ -402,6 +402,23 @@ better everywhere. The one Phonon analog moves into the Phonon tab of Transmit. 
 in the core (tract, ONNX), CPU first. **Cost**: ~16 + ~48 MB of models in each app; the
 ROADMAP's "1.0 without neural parts" becomes "1.0 with them as experimental".
 
+### F4. Neural pictures at most 480p; shown as V1 / V2 (2026-12-02, stability plan C2a)
+**Decision** (the author): a neural picture is at most 848 x 480 (either orientation), on
+both sides: the transmitter scales the chosen size down to it and the core refuses more;
+a receiver treats a bigger header as invalid and never runs a network on it. The decoder
+runs on its own thread ("phonon-neural"), not inside the feed. The networks keep one
+optimized plan each, not three. In the apps the newer model (`air-jscc-h16-ml`) is shown as
+**V2**, the older (`air-jscc-c16-ml`) as **V1**; the on-air names and ids stay.
+**Why**: the networks' memory and time grow with the area (tract on a PC, decoder: 480p
+~0.5 GB / ~4.5 s, 720p ~1.1 GB / ~10 s, 1080p ~2.7 GB / ~21 s; a phone is 3-5x slower).
+Out of memory is an abort the app cannot catch: big neural pictures killed it on the
+transmitter (encoder + preview) and on any receiver that heard one (a remote crash). The
+decoder inside the feed held the core's lock for that long. h16 / c16 were easy to mix up.
+**Rejected**: tiling the networks over a big picture (borders, untested quality); a
+smaller preview on the transmitter (it would not be the picture a receiver gets).
+**Cost**: no neural pictures above 480p (3.9 s on air at 480p, 5.4 s at 720p: little time saved); old
+recordings of bigger neural pictures no longer decode.
+
 ## G. Process rules (learned the hard way)
 
 - **Every on-air choice is an id in an append-only table**; retired ids are never reused.

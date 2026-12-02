@@ -276,6 +276,9 @@ struct AnalogSession {
     h: Header,
     timing: f64,
     rx: Option<crate::analog::Receiver>,
+    /// a neural picture's decoder network, on its own thread "phonon-neural" (stability
+    /// plan C2a: seconds at 480p on a phone; the feed does not wait for it): its RGB
+    neural: Option<std::thread::JoinHandle<Vec<u8>>>,
 }
 
 struct BandReceiver {
@@ -369,7 +372,8 @@ impl BandReceiver {
         self.buf.data.extend_from_slice(&y);
         loop {
             if self.analog.is_some() {
-                if !self.receive_analog(sh, results) {
+                // (the end of the input: a neural decoder running is waited for)
+                if !self.receive_analog(sh, results, true) {
                     // the body was cut off
                     let d = Done { result: None, reason: "analog picture cut off".into(), batch: false,
                                    post: PostStats::default() };
@@ -424,7 +428,7 @@ impl BandReceiver {
                 return; // a transmission is ending: no search before its end is decided
             }
             let changed = if self.analog.is_some() {
-                self.receive_analog(sh, results)
+                self.receive_analog(sh, results, false)
             } else if self.session.is_none() {
                 self.idle(sh, results)
             } else {
@@ -439,6 +443,7 @@ impl BandReceiver {
     /// Work waiting for a thread: a second pass, a closing transmission, a post-processing.
     fn jobs(&self) -> bool {
         self.closing.is_some() || self.post.is_some() || self.session.as_ref().is_some_and(|s| s.second.is_some())
+            || self.analog.as_ref().is_some_and(|a| a.neural.is_some())
     }
 
     /// A thread of that work has not ended yet.
@@ -447,6 +452,7 @@ impl BandReceiver {
         self.closing.as_ref().is_some_and(|c| second(&c.0))
             || self.session.as_ref().is_some_and(second)
             || self.post.as_ref().is_some_and(|p| p.running.as_ref().is_some_and(|r| !r.0.is_finished()))
+            || self.analog.as_ref().is_some_and(|a| a.neural.as_ref().is_some_and(|n| !n.is_finished()))
     }
 
     /// A file (P6, StreamReceiver::set_wait) with a caller that may block: every thread's
@@ -458,6 +464,9 @@ impl BandReceiver {
         self.second_poll(true, sh);
         while self.post.is_some() {
             self.post_poll(true, sh, results);
+        }
+        if self.analog.as_ref().is_some_and(|a| a.neural.is_some()) {
+            self.receive_analog(sh, results, true);
         }
     }
 
@@ -549,7 +558,7 @@ impl BandReceiver {
         self.post_cancel(sh, results);
         if analog::is_analog(&h.modem) {
             // an analog picture: one header + body; decoded while the body arrives
-            self.analog = Some(AnalogSession { s: s.clone(), h: h.clone(), timing, rx: None });
+            self.analog = Some(AnalogSession { s: s.clone(), h: h.clone(), timing, rx: None, neural: None });
             Self::emit(sh, Event::Layout(h.layout));
             return;
         }
@@ -620,18 +629,53 @@ impl BandReceiver {
     }
 
     /// The open analog picture (stream._receive_analog). true = finished (state changed).
-    fn receive_analog(&mut self, sh: &mut Shared, results: &mut Vec<Done>) -> bool {
+    /// A neural picture's decoder runs on its own thread: false until it is done, or with
+    /// `wait` it is waited for.
+    fn receive_analog(&mut self, sh: &mut Shared, results: &mut Vec<Done>, wait: bool) -> bool {
         let base = self.buf.base;
         let a = self.analog.as_mut().unwrap();
         let local = Sync { start: a.s.start - base, ..a.s.clone() };
-        let rx = a.rx.get_or_insert_with(|| receiver::analog_receiver(&local, &a.h, a.timing));
+        if let Some(run) = a.neural.as_ref() {
+            if !wait && !run.is_finished() {
+                return false;
+            }
+            // (a panic on the thread: the picture stays grey)
+            let rgb = a.neural.take().unwrap().join().ok()
+                .unwrap_or_else(|| vec![128; 3 * a.h.layout.width as usize * a.h.layout.height as usize]);
+            if let Some(rx) = a.rx.as_mut() {
+                rx.set_rgb(rgb);
+            }
+        }
+        let rx = a.rx.get_or_insert_with(|| {
+            let mut rx = receiver::analog_receiver(&local, &a.h, a.timing);
+            rx.defer_neural = true;
+            rx
+        });
         let mut evs = Vec::new();
         let step = receiver::analog_result(&self.buf.data, &local, &a.h, rx, sh.listening, &mut evs);
-        for e in evs {
+        for e in evs.drain(..) {
             Self::emit(sh, e);
+        }
+        if let receiver::AnalogStep::Neural = step {
+            let (vals, rel) = rx.neural_input.take().unwrap_or_default();
+            let h = a.h.clone();
+            match std::thread::Builder::new().name("phonon-neural".into())
+                .spawn(move || receiver::neural_rgb(&h, &vals, &rel)) {
+                Ok(run) => a.neural = Some(run),
+                Err(_) => {
+                    // (no thread: the picture stays grey)
+                    let (w, hh) = (a.h.layout.width as usize, a.h.layout.height as usize);
+                    rx.set_rgb(vec![128; 3 * w * hh]);
+                }
+            }
+            if a.neural.is_some() && !wait {
+                return false;
+            }
+            return self.receive_analog(sh, results, wait);
         }
         let r = match step {
             receiver::AnalogStep::More => return false,
+            receiver::AnalogStep::Neural => unreachable!(),
             receiver::AnalogStep::Lost => None,
             receiver::AnalogStep::Done(r) => Some(*r),
         };
@@ -639,7 +683,13 @@ impl BandReceiver {
             self.done_image = Some(a.h.image_id);
         }
         let start = a.s.start;
-        let reason = if r.is_some() { String::new() } else { "analog meta frame lost".to_string() };
+        let reason = if r.is_some() {
+            String::new()
+        } else if a.rx.as_ref().is_some_and(|rx| rx.too_big) {
+            format!("a neural picture above 480p ({}x{}): not decoded", a.h.layout.width, a.h.layout.height)
+        } else {
+            "analog meta frame lost".to_string()
+        };
         let d = Done { result: r, reason, batch: false, post: PostStats::default() };
         report(d, sh, results);
         self.searched_to = start + self.pre_len;
@@ -1308,6 +1358,58 @@ mod tests {
             StreamEvent::Done(d) => Some(d),
             _ => None,
         }).collect()
+    }
+
+    /// C2a: a neural picture's decoder runs on its own thread "phonon-neural" (a live feed
+    /// does not wait for it; a file and flush do), and one above 480p is never decoded.
+    #[test]
+    fn neural_decoder_on_its_own_thread_and_the_480p_limit() {
+        use crate::jscc::{self, Complex64};
+        static THREADS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+        fn dec(_m: &str, _x: &[f32], h: usize, w: usize) -> Option<Vec<f32>> {
+            THREADS.lock().unwrap().push(std::thread::current().name().unwrap_or("?").to_string());
+            std::thread::sleep(std::time::Duration::from_millis(300)); // a slow network
+            Some(vec![0.2; 3 * 16 * h * 16 * w])
+        }
+        // (the only test that sets the decoder: the others expect none or never reach it)
+        jscc::set_decoder(Some(dec));
+        let modem = "air-jscc-c16-ml";
+        let make = |w: usize, h: usize| -> Vec<f64> {
+            let vals: Vec<Complex64> = (0..jscc::n_values(modem, w, h))
+                .map(|i| Complex64::new(((i * 7) % 5) as f64 / 2.0 - 1.0, ((i * 3) % 5) as f64 / 2.0 - 1.0)).collect();
+            let (mt, g) = jscc::grid(&analog::modem(), &vals);
+            let enc = analog::Encoded { meta: mt, grid: g, preview_groups: vec![] };
+            analog::transmit_as(modem, &enc, w, h, 77).0
+        };
+        let tail = vec![0.0; 2 * SR as usize];
+        // live (no wait) and a file (wait): the picture is the decoder's, made on its thread
+        for wait in [false, true] {
+            THREADS.lock().unwrap().clear();
+            let mut rx = StreamReceiver::new(true, false, None);
+            rx.set_wait(wait);
+            feed_all(&mut rx, &make(64, 48));
+            feed_all(&mut rx, &tail);
+            rx.flush();
+            let d = dones(rx.take_events());
+            assert_eq!(d.len(), 1, "wait {wait}: {:?}", d.iter().map(|d| &d.reason).collect::<Vec<_>>());
+            let r = d[0].result.as_ref().expect("a picture");
+            // the decoder's 0.2 everywhere -> 51 (grey without a decoder would be 128)
+            assert_eq!(r.objects[&0].as_deref(), Some(crate::image::png_rgb(&vec![51; 3 * 64 * 48], 64, 48).as_slice()),
+                       "wait {wait}: not the decoder's picture");
+            assert_eq!(*THREADS.lock().unwrap(), vec!["phonon-neural".to_string()], "wait {wait}");
+        }
+        // above 480p: refused by the transmitter, and a receiver never runs the network on it
+        assert!(jscc::transmit(modem, &[], 864, 480).is_err());
+        THREADS.lock().unwrap().clear();
+        let mut rx = StreamReceiver::new(true, false, None);
+        feed_all(&mut rx, &make(864, 480));
+        feed_all(&mut rx, &tail);
+        rx.flush();
+        let d = dones(rx.take_events());
+        assert!(d.iter().all(|d| d.result.is_none()), "a picture above 480p was decoded");
+        assert!(d.iter().any(|d| d.reason.contains("480p")), "{:?}", d.iter().map(|d| &d.reason).collect::<Vec<_>>());
+        assert!(THREADS.lock().unwrap().is_empty(), "the network ran");
+        jscc::set_decoder(None);
     }
 
     /// 5.5: a "done" goes to one place: the events when listening (nothing is kept in the

@@ -382,7 +382,15 @@ fn receive_band_inner(samples: &[f64], use_erasures: bool, listening: bool, targ
         // an analog picture: the other receiver
         let (s, timing) = (&syncs[good[0]], headers[good[0]].1);
         let mut rx = analog_receiver(s, &first, timing);
-        return match analog_result(samples, s, &first, &mut rx, listening, events) {
+        let mut step = analog_result(samples, s, &first, &mut rx, listening, events);
+        if let AnalogStep::Neural = step {
+            // (only with defer_neural, which this batch pass does not set)
+            let (v, r) = rx.neural_input.take().unwrap_or_default();
+            rx.set_rgb(neural_rgb(&first, &v, &r));
+            step = analog_result(samples, s, &first, &mut rx, listening, events);
+        }
+        return match step {
+            AnalogStep::Neural => Err(ReceiveError::AnalogLost),
             AnalogStep::Done(r) => Ok(*r),
             AnalogStep::Lost => Err(ReceiveError::AnalogLost),
             AnalogStep::More => Err(ReceiveError::AnalogNeedMoreAudio),
@@ -619,7 +627,15 @@ pub enum AnalogStep {
     Lost,
     /// the body is not all there yet
     More,
+    /// a neural picture's body is all there, its decoder deferred (Receiver::defer_neural):
+    /// run neural_rgb on rx.neural_input, rx.set_rgb, then analog_result again
+    Neural,
     Done(Box<ReceiveResult>),
+}
+
+/// The deferred neural decoder (AnalogStep::Neural): the picture's RGB bytes.
+pub fn neural_rgb(h: &Header, vals: &[crate::jscc::Complex64], rel: &[f64]) -> Vec<u8> {
+    crate::jscc::picture(&h.modem, h.layout.width as usize, h.layout.height as usize, vals, rel)
 }
 
 /// pipeline.analog_result: feed the receiver; the result with the picture as a PNG
@@ -636,6 +652,9 @@ pub fn analog_result(samples: &[f64], s: &Sync, h: &Header, rx: &mut analog::Rec
             events.push(Event::AnalogProgress { obj: 0, data: image::png_rgb(&p.rgb, w, hh) });
         }
         return AnalogStep::More;
+    }
+    if rx.neural_input.is_some() && rx.result.as_ref().is_some_and(|p| p.rgb.is_empty()) {
+        return AnalogStep::Neural;
     }
     let pic = rx.result.as_ref().unwrap();
     let png = image::png_rgb(&pic.rgb, w, hh);

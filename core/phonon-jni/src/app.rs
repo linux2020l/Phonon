@@ -491,6 +491,11 @@ fn set_neural(a: &Args, blobs: &[Vec<u8>]) -> Result<String, String> {
         return Err("RGB size does not match, or not a neural modem".into());
     }
     let (fw, fh) = ic::jscc::fit_size(w, h);
+    if !ic::jscc::size_ok(fw, fh) {
+        // (the networks' memory grows with the area: a bigger one could kill the app)
+        return Err(format!("a neural picture is at most {}x{} (480p): choose 480p or smaller, not {fw}x{fh}",
+                           ic::jscc::MAX_LONG, ic::jscc::MAX_SHORT));
+    }
     let (x0, y0) = ((w - fw.min(w)) / 2, (h - fh.min(h)) / 2);
     let plane = fw * fh;
     let mut img = vec![0f32; 3 * plane];
@@ -509,7 +514,9 @@ fn set_neural(a: &Args, blobs: &[Vec<u8>]) -> Result<String, String> {
     let te = t0.elapsed().as_secs_f64();
     let preview = ic::jscc::picture(&modem, fw, fh, &values, &vec![1e4; values.len()]);
     let secs = ic::jscc::airtime(&modem, fw, fh);
-    let note = format!("neural picture ({net}, DeepJSCC): {fw}x{fh}, {secs:.1} s on air; the quality falls \
+    // V2 = the newer model (h16), V1 = the older (c16): the names the app shows
+    let ver = if net == "h16" { "V2" } else { "V1" };
+    let note = format!("neural picture {ver} ({net}, DeepJSCC): {fw}x{fh},{secs:.1} s on air; the quality falls \
                         gradually with noise (encoder {te:.1} s, preview {:.1} s on this device)",
                        t0.elapsed().as_secs_f64() - te);
     let mut t = tx();

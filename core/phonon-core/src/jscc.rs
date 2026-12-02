@@ -18,6 +18,13 @@ pub const PATCH: usize = 16;
 pub const CLIP: f64 = 4.0;
 pub const MIN_REL: f64 = 1e-3;
 const PERM_KEY: u64 = 0xE27;
+/// The largest neural picture (PROTOCOL: neural modems; DECISIONS): the "480p" box,
+/// 854 x 480 cut to multiples of 16, either way round. The networks' memory and time grow
+/// with the area (decoder ~0.5 GB and ~4.5 s on a PC at this size, 2.7 GB at 1080p: out of
+/// memory = the app killed); a receiver treats a bigger one as invalid and never runs a
+/// network on it.
+pub const MAX_LONG: usize = 848;
+pub const MAX_SHORT: usize = 480;
 
 pub fn is_neural(modem: &str) -> bool {
     MODEMS.iter().any(|m| m.0 == modem)
@@ -30,6 +37,11 @@ pub fn channels(modem: &str) -> Option<usize> {
 /// The picture size sent: each side down to a multiple of 16 (at least 16).
 pub fn fit_size(w: usize, h: usize) -> (usize, usize) {
     ((w / PATCH * PATCH).max(PATCH), (h / PATCH * PATCH).max(PATCH))
+}
+
+/// A neural picture of w x h may be sent and received (multiples of 16, at most 480p).
+pub fn size_ok(w: usize, h: usize) -> bool {
+    fit_size(w, h) == (w, h) && w.max(h) <= MAX_LONG && w.min(h) <= MAX_SHORT
 }
 
 pub fn n_values(modem: &str, w: usize, h: usize) -> usize {
@@ -119,6 +131,9 @@ pub fn values_digest(values: &[Complex64]) -> Vec<u8> {
 
 /// Values in sending order -> (signal, Layout) (jscc.transmit).
 pub fn transmit(modem: &str, values: &[Complex64], w: usize, h: usize) -> Result<(Vec<f64>, Layout), String> {
+    if is_neural(modem) && !size_ok(w, h) {
+        return Err(format!("a neural picture is at most {MAX_LONG}x{MAX_SHORT} (480p), not {w}x{h}"));
+    }
     if !is_neural(modem) || fit_size(w, h) != (w, h) || values.len() != n_values(modem, w, h) {
         return Err(format!("{} values do not fit a {w}x{h} picture of {modem}", values.len()));
     }
@@ -148,6 +163,9 @@ pub fn set_decoder(d: Option<Decoder>) {
 
 /// The received picture as RGB bytes: the decoder on the values (grey without one).
 pub fn picture(modem: &str, w: usize, h: usize, values: &[Complex64], rel: &[f64]) -> Vec<u8> {
+    if !size_ok(w, h) {
+        return vec![128; 3 * w * h]; // (never a network on a picture this big)
+    }
     let (hh, ww) = (h / PATCH, w / PATCH);
     let dec = *DECODER.read().unwrap();
     let out = dec.and_then(|d| d(modem, &decoder_input(values, rel, channels(modem).unwrap_or(16), hh, ww), hh, ww));
@@ -175,6 +193,15 @@ mod tests {
     fn permutation_vector() {
         assert_eq!(&permutation(1000)[..8], &[861, 153, 111, 223, 775, 509, 24, 831]);
         assert_eq!(permutation(5), vec![3, 4, 2, 1, 0]);
+    }
+
+    /// The 480p limit (PROTOCOL: neural modems): either orientation, multiples of 16.
+    #[test]
+    fn size_limit() {
+        assert!(size_ok(848, 480) && size_ok(480, 848) && size_ok(16, 16));
+        assert!(!size_ok(864, 480) && !size_ok(848, 496) && !size_ok(1280, 720) && !size_ok(850, 480));
+        assert!(transmit("air-jscc-c16-ml", &[], 1280, 720).is_err());
+        assert_eq!(picture("air-jscc-c16-ml", 1280, 720, &[], &[]), vec![128; 3 * 1280 * 720]);
     }
 
     #[test]

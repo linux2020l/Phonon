@@ -581,7 +581,10 @@ neural modem's id, the meta frame, the body with its training symbols and blocks
 meta frame has keep = 0, grey = 0, lam = 0. The model is named by the modem id; the
 networks are not part of this specification (their files: android/models), the values'
 format is:
-- **Picture**: width and height multiples of 16 (the transmitter centre-crops).
+- **Picture**: width and height multiples of 16 (the transmitter centre-crops), at most
+  848 x 480 either way round (the "480p" box cut to multiples of 16; DECISIONS F4). A
+  header naming a neural modem with a bigger picture is invalid: the receiver drops it
+  without running a network (`jscc::size_ok`). Pictures only: no files, text or voice.
 - **Values**: the encoder's latent (C = 16, H/16, W/16) as C/2 complex values per place,
   value k in (channel, row, column) order = lat[c] + i lat[c + C/2], scaled to mean power
   1; n = W/16 x H/16 x C/2.
@@ -597,7 +600,8 @@ format is:
 Receiver behaviour: per cell the equalized value and its reliability |H|^2 / N0 (N0 per
 carrier from the training symbols, +-4 carriers, as 12); the decoder's input is
 (C + C/2, H/16, W/16): re and im back in place (clipped at +-4), then log10 of the
-reliability (at least 1e-3). No partial pictures: decoded when the body is complete.
+reliability (at least 1e-3). No partial pictures: decoded when the body is complete, by a
+streaming receiver on a thread of its own (the audio goes on meanwhile).
 
 ## 13. Near ultrasound (`ultra.py`, ultra-*, experimental)
 

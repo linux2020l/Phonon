@@ -18,8 +18,10 @@ RANK_BYTES = 4000          # android_bridge.RANK_BYTES: modems ranked by airtime
 
 
 # the neural modems' labels (DECISIONS F3): what tells them apart (DESIGN E27, equal airtime)
-NEURAL = {"air-jscc-h16-ml": "NEURAL h16, newer: sharper from 15 dB, weaker below 10 dB",
-          "air-jscc-c16-ml": "NEURAL c16, older: more robust below 10 dB, a lower ceiling"}
+# V2 = the newer model, V1 = the older (the author, 2026-12-02: h16 / c16 were easy to mix up);
+# the modem names stay (they are on air). Both: pictures only, at most 480p (jscc.rs, C2a).
+NEURAL = {"air-jscc-h16-ml": "NEURAL V2 (h16), newer: sharper from 15 dB, weaker below 10 dB; up to 480p",
+          "air-jscc-c16-ml": "NEURAL V1 (c16), older: more robust below 10 dB, a lower ceiling; up to 480p"}
 
 
 def info_text(modem: str) -> str:
