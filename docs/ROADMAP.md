@@ -77,8 +77,8 @@ No new features until it is closed (the author). Left:
   reference (DECISIONS H1): `test_stream_back_to_back_and_cut_off`,
   `test_stream_ultra_and_late_join`, `test_bridge_static_calls`, `test_bridge_receive`.
   To decide: rewrite them to check the outcome, or remove them;
-- the neural models (`android/models/*.onnx`, 66 MB) are not in git: a fresh clone builds an
-  app without the neural modems. Where they go is the author's decision;
+- (done 2026-12-03, 37f0293: the neural models are in git; both builds check them against
+  `android/models.sha256`.)
 - B3 (faster preamble search) waits for measurements on the phone.
 
 **Queued for after the rework (the author agreed, 2026-12-02/03):**
