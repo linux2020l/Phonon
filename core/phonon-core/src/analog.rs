@@ -100,6 +100,21 @@ pub fn blocks(n_sym: usize) -> Vec<usize> {
 mod tests {
     use super::*;
 
+    /// The receiver's table gives every channel the cells cells() lists, in its order.
+    #[test]
+    fn channel_cols_equal_cells() {
+        let m = modem();
+        let ps = m.profile.pilot_spacing;
+        let t = channel_cols(&m);
+        for n_sym in [1, 7, 23, 100] {
+            for (k, want) in cells(&m, n_sym).iter().enumerate() {
+                let got: Vec<(usize, usize)> = (0..n_sym).filter(|&s| !is_training(s))
+                    .flat_map(|s| t[s % ps][k].iter().map(move |&c| (s, c))).collect();
+                assert_eq!(&got, want, "n_sym {n_sym} channel {k}");
+            }
+        }
+    }
+
     #[test]
     fn meta_round_trip() {
         let m = Meta { grey: true, n_sym: 1234, keep: 20, lam: [7; 18] };
@@ -373,6 +388,25 @@ fn cells(m: &OfdmModem, n_sym: usize) -> Vec<Vec<(usize, usize)>> {
         }
     }
     out
+}
+
+/// cells() as a table (the receiver's, stability S5): per pilot phase (s % pilot_spacing),
+/// per channel, the data-cell columns of that channel in a symbol. A channel's cells are
+/// then (s, col) for every non-training s, col by col: the same order, without a list of
+/// every cell of the body (16 bytes per cell, 70 MB for a 4-megapixel picture).
+fn channel_cols(m: &OfdmModem) -> Vec<Vec<Vec<usize>>> {
+    let nc = m.carriers.len();
+    (0..m.profile.pilot_spacing).map(|r| {
+        let mut out = vec![vec![]; N_CHANNELS];
+        let mut col = 0;
+        for j in 0..nc {
+            if !m.is_pilot(r, j) {
+                out[j * N_CHANNELS / nc].push(col);
+                col += 1;
+            }
+        }
+        out
+    }).collect()
 }
 
 /// Cells per channel of a body of n_sym symbols, without building them.
@@ -726,6 +760,7 @@ fn expected_symbols(m: &OfdmModem, l: &Layout, meta: &Meta, modem_name: &str) ->
 /// A received picture: its row groups, RGB bytes, the median channel SNR (dB).
 #[derive(Debug, Clone)]
 pub struct Picture {
+    /// (empty unless the receiver's keep_groups: only the Python comparison reads them)
     pub groups: Vec<f64>,
     pub rgb: Vec<u8>,
     pub snr_db: f64,
@@ -759,7 +794,11 @@ pub struct Receiver {
     shown_sym: usize,
     pos: i64,
     blocks: Vec<usize>,
-    cells: Vec<Vec<(usize, usize)>>,
+    /// channel_cols: per pilot phase and channel, the data-cell columns
+    chan_cols: Vec<Vec<Vec<usize>>>,
+    /// Picture.groups filled (phonon-py's comparison with the reference); else empty: the
+    /// final picture's copy of them was 50 MB for a 4-megapixel one, read by nobody
+    pub keep_groups: bool,
 }
 
 impl Receiver {
@@ -770,7 +809,7 @@ impl Receiver {
         let step_len = crate::header::n_samples(kind) as i64 + (crate::tx::GAP_S * FS) as i64;
         Receiver { header, df, kind, m, nd, data_start, step_len, meta: None, lost: false, too_big: false,
                    finished: false, result: None, defer_neural: false, neural_input: None, ratio: None, z: vec![], h2: vec![], done_sym: 0, block: 0, shown_sym: 0, pos: 0,
-                   blocks: vec![], cells: vec![] }
+                   blocks: vec![], chan_cols: vec![], keep_groups: false }
     }
 
     /// The first sample (index into the samples given to step) this receiver still reads:
@@ -870,7 +909,7 @@ impl Receiver {
             let mt = meta.unwrap();
             self.pos = self.data_start + self.step_len + timing.clamp(-48.0, 48.0).round_ties_even() as i64;
             self.blocks = blocks(mt.n_sym as usize);
-            self.cells = cells(&self.m, mt.n_sym as usize);
+            self.chan_cols = channel_cols(&self.m);
             // the whole body's values, allocated once (growing by doubling would hold up to
             // twice that; the shown pictures append their tail here for a moment)
             self.z.reserve_exact(mt.n_sym as usize * self.nd);
@@ -979,8 +1018,10 @@ impl Receiver {
         let mut coef = vec![0.0; ng * ns * SEG];
         let mut bad = vec![false; ng];
         let mut snrs = Vec::new();
-        for (k, cl) in self.cells.iter().enumerate() {
-            let cl: Vec<(usize, usize)> = cl.iter().cloned().filter(|c| c.0 < n).collect();
+        for k in 0..N_CHANNELS {
+            // this channel's cells of the first n symbols (as cells() lists them)
+            let cl: Vec<(usize, usize)> = (0..n).filter(|&s| !is_training(s))
+                .flat_map(|s| self.chan_cols[s % ps][k].iter().map(move |&c| (s, c))).collect();
             if cl.is_empty() {
                 continue;
             }
@@ -1022,7 +1063,7 @@ impl Receiver {
         fill_groups(&mut groups, ns * SEG, &bad);
         let rgb = picture_from_groups(&groups, w, h, meta.grey);
         let snr_db = if snrs.is_empty() { f64::NAN } else { median(&snrs) };
-        Picture { groups, rgb, snr_db }
+        Picture { groups: if self.keep_groups { groups } else { Vec::new() }, rgb, snr_db }
     }
 
     /// A neural picture (jscc.received_values + the decoder): the data cells' values and

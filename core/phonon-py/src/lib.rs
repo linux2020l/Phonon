@@ -886,6 +886,7 @@ fn analog_receive<'py>(py: Python<'py>, samples: Vec<f64>, data_start: i64, head
     let mut newer = vec![];
     let h = ic::header::decode(header, None, &mut newer).ok_or_else(|| PyValueError::new_err("bad header"))?;
     let mut rx = ic::analog::Receiver::new(h, data_start, df);
+    rx.keep_groups = true;
     let mut out = vec![];
     for c in cuts {
         if let Some(p) = rx.step(&samples[..c.min(samples.len())]) {

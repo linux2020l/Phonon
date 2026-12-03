@@ -316,7 +316,16 @@ fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[Vec<u8>]>) ->
     // PHONON_NO_RX=1: the audio is made but not received (P7: the transmitter's and the
     // channel's own memory, to tell the receiver's apart)
     if std::env::var("PHONON_NO_RX").is_ok() {
-        pieces.for_each(drop);
+        // (the heap is reported here too: it is the share to subtract from a run with
+        // the receiver)
+        let mut heap_max = 0usize;
+        for piece in pieces {
+            heap_max = heap_max.max(HEAP.load(Ordering::Relaxed));
+            drop(piece);
+        }
+        if std::env::var("PHONON_HEAP").is_ok() {
+            eprintln!("heap without a receiver: at most {:.0} MB in use", heap_max as f64 / 1048576.0);
+        }
         return (vec![], 0.0, 0.0, 0.0);
     }
     let (start, mut fed) = (Instant::now(), 0usize);
