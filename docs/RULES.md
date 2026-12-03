@@ -111,3 +111,6 @@ measured before and after, on both platforms (section 3). The rules found so far
   card with its labels again. `UiCounters` counts compositions for the tests.
 - **Nothing but reading on the microphone thread** (section 1): the work on each block runs
   behind a bounded `ChunkPump`; a block dropped there is counted and shown, never silent.
+- **Background work reaches the UI in batches**: changes from a worker thread go into one
+  ordered queue that the UI thread applies together at most ~20 times a second, never one
+  UI-thread run per event (`RxModel.post`). A budget test counts the runs (`RxBudgetTest`).

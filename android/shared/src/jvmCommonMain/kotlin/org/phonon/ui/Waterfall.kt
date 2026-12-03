@@ -258,4 +258,9 @@ fun Waterfall(m: WaterfallModel, s: Settings, modifier: Modifier = Modifier, com
  */
 internal object UiCounters {
     @Volatile var waterfall = 0
+    /** RxModel: changes handed to the UI thread, and the UI-thread runs that applied them. */
+    @Volatile var rxPosts = 0
+    @Volatile var rxDispatches = 0
+    /** RxModel: new status objects (each one recomposes the status card). */
+    @Volatile var rxStatus = 0
 }

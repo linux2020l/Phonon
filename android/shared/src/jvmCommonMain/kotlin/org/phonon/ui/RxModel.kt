@@ -33,6 +33,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.concurrent.thread
+import kotlinx.coroutines.delay
 
 /** What the platform shell provides (Android: permission, foreground service, file picker). */
 object UiHooks {
@@ -137,7 +138,28 @@ object RxModel : RxListener {
 
     val receivedDir: File get() = SettingsStore.current.receivedFolder.takeIf { it.isNotBlank() }?.let(::File) ?: File(appDataDir(), "received")
     val recordDir: File get() = SettingsStore.current.wavFolder.takeIf { it.isNotBlank() }?.let(::File) ?: File(appDataDir(), "recordings")
-    private fun post(f: () -> Unit) { ui.launch { f() } }
+    /**
+     * A change for the UI thread (UI rework C4). Changes wait in one queue, in the order they
+     * were made, and the UI thread applies them together at most every [BATCH_MS]: one
+     * recomposition for a batch. Every event used to be a run of its own on the UI thread,
+     * each one recomposing the packet map: 566 for one Full HD picture on air-256qam, ~280 a
+     * second while a recording decodes (RxBudgetTest).
+     */
+    private fun post(f: () -> Unit) {
+        UiCounters.rxPosts++
+        pending.add(f)
+        if (flushing.compareAndSet(false, true)) ui.launch {
+            delay(BATCH_MS)
+            // (cleared before draining: a change added meanwhile schedules the next run; none
+            // is lost, and one that comes in time is applied in this run, still in order)
+            flushing.set(false)
+            UiCounters.rxDispatches++
+            while (true) (pending.poll() ?: break)()
+        }
+    }
+    private val pending = java.util.concurrent.ConcurrentLinkedQueue<() -> Unit>()
+    private val flushing = java.util.concurrent.atomic.AtomicBoolean(false)
+    private const val BATCH_MS = 50L
 
     fun listen() {
         if (listening) return
@@ -182,7 +204,7 @@ object RxModel : RxListener {
                 heard += block.size / 2.0 / SAMPLE_RATE
                 try {
                     receiver?.feedPcm16(block)
-                    pollStatus(levelDb ?: -120.0)
+                    pollStatus(levelDb ?: -120.0, force = false)
                 } catch (e: Exception) {
                     post { statusLine = trf("Receiver error: %s", e.message) }
                 }
@@ -387,10 +409,18 @@ object RxModel : RxListener {
         modem = ""
     }
 
-    private fun pollStatus(level: Double) {
+    @Volatile private var lastStatus = 0L
+
+    /** The receiver's status for the screen; while listening at most every 100 ms (C4: it
+     *  came after every piece of audio and every block, each a new object for the status
+     *  card), [force] for the last one (the end of a file, a finished block). */
+    private fun pollStatus(level: Double, force: Boolean = true) {
+        val now = System.nanoTime()
+        if (!force && now - lastStatus < 100_000_000L) return
+        lastStatus = now
         val js = receiver?.statusJson(level) ?: return
         val o = Json.parseToJsonElement(js).jsonObject
-        post { status = o }
+        post { UiCounters.rxStatus++; status = o }
     }
 
     private fun png(bytes: ByteArray?): ImageBitmap? =
@@ -411,7 +441,7 @@ object RxModel : RxListener {
     /** From the core, on the decoder thread. */
     override fun onEvent(kind: String, json: String) {
         val r = receiver ?: return
-        if (kind == "block") { pollStatus(levelDb ?: -120.0); return }
+        if (kind == "block") { pollStatus(levelDb ?: -120.0, force = false); return }
         val d = Json.parseToJsonElement(json).jsonObject
         if (kind.startsWith("sstv_")) return sstv(kind, d, r)
         if (kind in setOf("object", "partial", "analog_progress", "done")) showPicture(r)

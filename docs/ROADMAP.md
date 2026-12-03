@@ -98,8 +98,11 @@ fix at a time, before/after, on both platforms:
   second of sound at FFT 8192 (14x), the same rows as before (`WaterfallTest` against the
   old code kept in the tests). Its state is read while drawing, so a row redraws the
   picture without composing the waterfall again (`WaterfallDrawTest`, `UiCounters`).
-- C4: Receive: the status and the packet map at most ~10 updates a second, in batches, not
-  one coroutine per event.
+- C4 done: Receive's changes go to the UI thread in one ordered queue, applied together at
+  most every 50 ms (every event was a UI-thread run of its own: 566 for a Full HD picture
+  on air-256qam, ~280 a second while a recording decodes; now 16); the core's status at
+  most every 100 ms while listening (forced at the end). `RxBudgetTest` holds the budget:
+  at most one UI-thread run per 50 ms of decoding.
 - Then the other screens against RULES 5.
 
 **Queued for after the rework (the author agreed, 2026-12-02/03):**
