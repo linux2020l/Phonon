@@ -271,7 +271,7 @@ experiments switching NOISE_WEIGHTING ...). Outputs within 1e-14 of numpy; the 5
 recording's table identical; 524 tests pass. 4096QAM at 50 cm: 0.39 s per s of audio
 (8.1 in the morning). `signals` (4-FSK TX / RX, preamble, Doppler pilot, ultra shift-up),
 `header` (fields, encode / decode with the receiver limits, the three kinds' TX) and
-`tables.rs` (filter taps generated from Python by `core/make_tables.py`, a test keeps it
+`tables.rs` (filter taps generated from Python by `core/make_filter_tables.py`, a test keeps it
 current): 24 of the 28 vectors match (left: analog x3, wrapped_file).
 
 Night 2026-11-28 (commits 0271d69 .. fd11ec1; the session ran out of its limit before
@@ -388,7 +388,7 @@ for the geometry. 109 core tests pass.
 
 **Step 9 parts B and C** (done 2026-11-28): `core/phonon-jni` (cdylib for the APK +
 rlib for the PC tests): `app.rs` = android_bridge's transmit calls and keys (modem table
-from `table.json`, written from Python by `make_table.py`), `rxapp.rs` = its Receiver (one
+from `table.json`, written from Python by `make_modem_table.py`), `rxapp.rs` = its Receiver (one
 World behind a Mutex holds every receiver and the shared RxMemory; events are taken one by
 one under the lock and handed to Kotlin without it, since the listener calls back),
 `lib.rs` = JNI (`callStr` / `callBytes` with a JSON array of arguments and byte arrays,

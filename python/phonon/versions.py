@@ -11,7 +11,7 @@ Names are given by the author (docs/VERSIONS.md); until then only the numbers.
 
 APP_VERSION is the program's own version (the apps: their features, UI, platform), shown
 with TX / RX on both apps ("Phonon v0.2 · TX-5 · RX-10 · Rust core"); the Android build
-takes its versionName from here (app/build.gradle.kts), the modem table from make_table.py.
+takes its versionName from here (app/build.gradle.kts), the modem table from make_modem_table.py.
 """
 APP_VERSION = "0.2"     # 0.2 (2026-11-28): both apps on the Rust core, Android without Python
 TX_VERSION = "TX-7"

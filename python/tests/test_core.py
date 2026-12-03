@@ -201,12 +201,12 @@ def test_fsk_receiver(header_kind):
 
 
 def test_core_tables_are_up_to_date():
-    """core/phonon-core/src/tables.rs = what core/make_tables.py makes from the
+    """core/phonon-core/src/tables.rs = what core/make_filter_tables.py makes from the
     reference now (a changed filter in Python must be regenerated for the core)."""
     import importlib.util
     from pathlib import Path
-    path = Path(__file__).resolve().parents[2] / "core" / "make_tables.py"
-    spec = importlib.util.spec_from_file_location("make_tables", path)
+    path = Path(__file__).resolve().parents[2] / "core" / "make_filter_tables.py"
+    spec = importlib.util.spec_from_file_location("make_filter_tables", path)
     mt = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mt)
     assert mt.OUT.read_text(encoding="utf-8") == mt.render()
@@ -1081,14 +1081,14 @@ def _bridge():
 
 
 def test_modem_table_current():
-    """core/phonon-jni/src/table.json is what make_table.py writes now."""
+    """core/phonon-jni/src/table.json is what make_modem_table.py writes now."""
     import importlib.util
-    path = Path(__file__).parents[2] / "core/phonon-jni/make_table.py"
-    spec = importlib.util.spec_from_file_location("make_table", path)
+    path = Path(__file__).parents[2] / "core/phonon-jni/make_modem_table.py"
+    spec = importlib.util.spec_from_file_location("make_modem_table", path)
     mt = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mt)
     assert json.loads(mt.OUT.read_text(encoding="utf-8")) == json.loads(json.dumps(mt.table())), \
-        "run: python ../core/phonon-jni/make_table.py"
+        "run: python ../core/phonon-jni/make_modem_table.py"
 
 
 def test_bridge_static_calls():

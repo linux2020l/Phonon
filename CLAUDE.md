@@ -216,7 +216,7 @@ transmit / keys, `rxapp.rs` the receive screen, `lib.rs` the JNI glue), `Core.kt
 `CoreReceiver` call it, `Pictures.kt` does the pixels (EXIF, scaling, grey, WebP, composing
 tiles, partial WebP via ImageDecoder); the numbers come from the core (`picture_plan`).
 Modem texts and versions: `core/phonon-jni/src/table.json`, written from Python by
-`& $py ../core/phonon-jni/make_table.py` (test_core fails when it is stale).
+`& $py ../core/phonon-jni/make_modem_table.py` (test_core fails when it is stale).
 `tests/test_core.py` runs the bridge and the JNI layer side by side (JSON, audio, events,
 lamps, file_info). Live tests passed 2026-11-28 (`checkpoint-android-core-live`); the last
 Chaquopy build is the tag `android-chaquopy-last` (Python 3.10 / numpy 1.23.3 / scipy 1.8.1

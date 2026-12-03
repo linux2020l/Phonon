@@ -3,7 +3,7 @@ modems (labels, descriptions, hints, TX / RX versions), taken from the Python
 reference by running it. The JNI layer embeds the file; tests/test_core.py fails when it
 is out of date. Run from python/ after changing a modem, a hint or a version:
 
-    & $py ../core/phonon-jni/make_table.py
+    & $py ../core/phonon-jni/make_modem_table.py
 """
 import json
 import sys

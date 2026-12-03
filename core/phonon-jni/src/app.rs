@@ -36,7 +36,7 @@ impl From<String> for Out {
 
 pub type Res = Result<Out, String>;
 
-// --- the modem table (make_table.py: texts and numbers from the Python reference) ------
+// --- the modem table (make_modem_table.py: texts and numbers from the Python reference) ------
 
 fn table() -> &'static Value {
     static T: OnceLock<Value> = OnceLock::new();
