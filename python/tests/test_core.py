@@ -603,7 +603,22 @@ def _compare_stream(x, chunk=4800):
         got += ours.take_events()
     ref.flush()
     ours.flush()
-    got += ours.take_events()
+    tail = ours.take_events()
+    # RX-14 (DECISIONS C10): at the end of the input the core also searches the front
+    # end's delayed tail, and may find there the POSTAMBLE of a picture it has already
+    # completed (skipped, but reported as a preamble, as it would be live). The reference
+    # never searches there. Only these extra events are allowed, and only when they are
+    # exactly the difference; everything else must still match event by event.
+    from phonon import header
+    done_ids = {e[1]["image_id"] for e in got + tail if e[0] == "done" and _complete(e[1])}
+
+    def known_postamble(e):
+        h = header.decode(e[4]) if e[0] == "preamble" and e[4] is not None else None
+        return h is not None and h.postamble and h.image_id in done_ids
+    extra = [e for e in tail if known_postamble(e)]
+    if extra and len(got) + len(tail) - len(extra) == len(ev):
+        tail = [e for e in tail if not known_postamble(e)]
+    got += tail
     assert [e[0] for e in got] == [e[0] for e in ev]
     dones = [e for e in got if e[0] == "done"]
     _same_events([e for e in got if e[0] != "done"], [e for e in ev if e[0] != "done"],

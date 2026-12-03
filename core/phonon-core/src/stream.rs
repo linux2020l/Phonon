@@ -296,6 +296,8 @@ struct BandReceiver {
     pre_len: i64,
     searched_to: i64,
     last_search_end: i64,
+    /// flush is running: no more audio will come, so a header is read with what there is
+    at_end: bool,
     done_image: Option<u16>,
     session: Option<Session>,
     newer: Option<String>,
@@ -327,7 +329,7 @@ impl BandReceiver {
         BandReceiver {
             analog: None, ultra, front, keep: (keep_s * SR) as i64, buf: Buffer::default(),
             pre_len: round_i(syncmod::preamble_seconds() * SR), searched_to: 0, last_search_end: 0,
-            done_image: None, session: None, newer: None, post: None, closing: None, floor: 0,
+            at_end: false, done_image: None, session: None, newer: None, post: None, closing: None, floor: 0,
         }
     }
 
@@ -405,6 +407,16 @@ impl BandReceiver {
     fn flush(&mut self, sh: &mut Shared, results: &mut Vec<Done>) {
         let y = self.front.flush();
         self.buf.data.extend_from_slice(&y);
+        if self.session.is_none() && self.analog.is_none() && self.closing.is_none() {
+            // RX-14: the front end's delayed tail has never been searched (idle searches
+            // every HOP_S of NEW audio only). Without this, a preamble near the end of a
+            // file was lost: a transmission whose start is cut, ending < ~1 s before the
+            // end of the recording, never got its postamble's late join (DESIGN E33).
+            self.last_search_end = i64::MIN / 2;
+            self.at_end = true;
+            self.process(sh, results);
+            self.at_end = false;
+        }
         loop {
             if self.analog.is_some() {
                 // (the end of the input: a neural decoder running is waited for)
@@ -522,7 +534,10 @@ impl BandReceiver {
     }
 
     fn header_ready(&self, s: &Sync) -> bool {
-        s.start + sync_samples(blip_kind(s)) + MAX_TIMING_STEP as i64 <= self.buf.end()
+        // A fast blip waits for the longest fast kind (air, 0.8 s); at the end of the input
+        // no more audio comes, so a shorter header (narrow fast, 0.24 s) is read as it is
+        // (a header cut short simply does not decode, as in the batch receiver).
+        self.at_end || s.start + sync_samples(blip_kind(s)) + MAX_TIMING_STEP as i64 <= self.buf.end()
     }
 
     fn read_header(&mut self, s: &Sync) -> (Option<Header>, f64) {
@@ -1500,6 +1515,29 @@ mod tests {
             assert!(r.raw_blocks.is_empty(), "raw blocks kept");
             assert!(rx.take_results().is_empty(), "taken twice");
         }
+    }
+
+    /// RX-14 (DESIGN E33): a single-segment narrow-16qam whose start is lost (a VOX that
+    /// keys late) is joined late by its postamble, also when the recording ends right
+    /// after the transmission: flush searches the front end's delayed tail and reads a
+    /// header with the audio there is. Before, the postamble stayed in that unsearched
+    /// tail, or waited for audio of the longest (air) header kind, and nothing was found.
+    #[test]
+    fn a_postamble_at_the_end_of_a_file_is_found() {
+        let p = TxParams::new("narrow-16qam", None, 0, None, None).unwrap();
+        let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+        let payload: Vec<u8> = (0..1_000u32).map(|i| (i * 11 % 251) as u8).collect();
+        let (mut sig, _) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap();
+        let cut = (0.6 * SR) as usize;       // 0.3 s lead silence + most of the first preamble
+        sig[..cut].iter_mut().for_each(|v| *v = 0.0);
+        let mut rx = StreamReceiver::new(true, false, None);
+        for piece in sig.chunks(SR as usize / 4) {   // 0.25 s, as the apps feed it
+            rx.feed(piece);
+        }
+        rx.flush();
+        let got = dones(rx.take_events());
+        assert_eq!(got.len(), 1, "one transmission");
+        assert_eq!(got[0].result.as_ref().and_then(|r| r.payload()), Some(&payload));
     }
 
     /// The raw store (P5): everything while a transmission is open, only the last

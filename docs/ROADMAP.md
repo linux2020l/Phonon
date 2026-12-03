@@ -82,6 +82,18 @@ No new features until it is closed (the author). Left:
 **Queued for after the rework (the author agreed, 2026-12-02/03):**
 - transmit: drag and drop, a Paste button (text, picture, files), many files one after
   another as separate transmissions, archiving (to discuss);
+- receive: a live constellation view (the author, 2026-12-03, after SDR++'s TETRA
+  demodulator; design to discuss first). The core already has the equalised points
+  (`--example constellation`, `constellation.py` draws them offline). Sketch: the stream
+  receiver emits a small, capped "constellation" event per OFDM block (a decimated sample
+  of <= ~256 points + the modulation + the block's SNR), only while the UI asks for it
+  (no cost otherwise); the Compose receive screen draws it on a Canvas with the ideal
+  grid and a short fading persistence; FSK shows its tone energies instead, the analog
+  modem nothing. Placement (the author, 2026-12-03): the receive screen already has the
+  FFT, so the constellation is an OPTION in Settings (what the panel shows: FFT or
+  constellation), not a second panel, plus a quick switch by tapping the panel (agreed).
+  Live, block by block while the audio arrives (the first pass's points). Open: rate (a few per second), whether the SNR bar /
+  lamps go beside it.
 - the receiver's memory for very large files: completed objects on disk (~335 MB at the
   largest 81 MB file, DECISIONS H2). Measure the transmitter's own share for such a file;
 - dropouts in the dense QAMs;
@@ -92,9 +104,9 @@ No new features until it is closed (the author). Left:
     impulse response sets not yet;
   - before the two-radio stage, a radio model: VOX attack and squelch tail, FM below
     threshold with discriminator clicks DONE in `channel.py` (DESIGN E33: fm_rf,
-    fm_rf_wide, --cnr / --vox / --tail-ms). Found: a single-segment narrow-16qam with
-    its start lost is not joined late by its fast postamble. A port to `channel.rs`
-    only with the author's yes;
+    fm_rf_wide, --cnr / --vox / --tail-ms). Found and fixed (RX-14, DECISIONS C10):
+    the stream receiver's flush did not search the end of a file. A port to
+    `channel.rs` only with the author's yes;
 - radios: acoustic coupling through the two 433 MHz handhelds, then a cable, then two-way
   modems in branches (half-duplex first);
 - an SDR receiver to measure the radios.

@@ -2212,12 +2212,16 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     0-0.5 s): every case complete except narrow-16qam without a lead-in at a 300 ms
     attack. Checked further: fsk4 / narrow-bpsk / narrow-qpsk come through even with a
     1.2 s attack and no lead-in: the start is lost, the robust postamble at the end is
-    found and the buffered data decoded (late join). narrow-16qam is lost from ~0.4-0.6 s
+    found and the buffered data decoded (late join). narrow-16qam was lost from ~0.4-0.6 s
     of lost start, with or without the radio model (the start zeroed in an ideal channel:
-    no event at all), although a single segment ends with a postamble in its own (fast)
-    kind: **the fast postamble does not give a late join to a single-segment narrow-16qam
-    transmission** (a receiver gap, to examine on its own). A lead-in of 0.1 s already
-    saves the 300 ms attack. The transmissions have no pause longer than 22 ms (GAP_S), so
+    no event at all), while the batch receiver and the Python reference decoded it: the
+    stream receiver's `flush` never searched the front end's delayed tail, where the
+    postamble of a file ending right after the transmission sat, and a fast blip waited
+    for the longest fast header (air, 0.8 s) before reading its 0.24 s header. Fixed in
+    RX-14 (DECISIONS C10): every case of part B complete (`out/e33/vox_rx14*`),
+    narrow-16qam without a lead-in up to a 0.9 s attack (1.2 s: the header read, too
+    little data left at 10 % repair). Live listening was never affected (audio goes on
+    after a transmission), only files ending right after one. The transmissions have no pause longer than 22 ms (GAP_S), so
     a VOX hang of any usual length never unkeys inside one.
     Results `out/e33/results.json`, `results_summary.txt`, `results_cnr.png`.
   - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the

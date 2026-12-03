@@ -280,6 +280,22 @@ reading both kinds for room (the kind read would have to replace the modem's kin
 every segment position: ~8 places in the core for 9 test recordings); bumping the header
 version (every live recording unreadable).
 
+### C10. The end of the input is searched too (receiver only, 2026-12-03, RX-14, E33)
+**Decision**: at the end of the input (`StreamReceiver::flush`), while no transmission is
+open, the band searches the audio its front end hands over last, and a preamble found
+there gets its header read with the audio there is (`at_end`), instead of waiting for the
+longest header kind of its blip (air, 0.8 s, for any fast blip). **Why**: E33 (VOX at the
+transmitting radio): a single-segment narrow-16qam whose start the VOX ate is found only by
+its postamble; in a file ending right after the transmission that postamble sat in the
+front end's delayed tail, which `flush` appended but never searched, and its 0.24 s fast
+header could not wait for 0.8 s of audio. Nothing at all was found, while the batch
+receiver and the Python reference decoded it. **Evidence**: E33 part B narrow-16qam without
+a lead-in, 300 ms attack: 0 -> 2 of 2 complete, complete now up to a 0.9 s attack (1.2 s:
+header read, too little data left); `stream.rs` test
+a_postamble_at_the_end_of_a_file_is_found fails without either half; `stream_regress`
+live 171 and sim 240 identical (every corpus file has audio after its transmissions).
+**Cost**: one search more per flush. Live listening never reaches it: the audio goes on.
+
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND
 frequency, +-300 Hz), then a 30 ms chirp whose direction tells the header kind.
