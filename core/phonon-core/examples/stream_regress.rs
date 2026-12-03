@@ -250,6 +250,8 @@ fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[Vec<u8>]>) ->
     // block events of the transmission now open, moved to its "done" when it ends
     let mut blocks: Vec<(usize, usize, Option<f64>)> = vec![];
     let mut done: Vec<Value> = vec![];
+    // analog pictures shown while they arrived (since the last "done")
+    let previews = std::cell::Cell::new(0usize);
     let take = |rx: &mut StreamReceiver, done: &mut Vec<Value>, blocks: &mut Vec<(usize, usize, Option<f64>)>| {
         for e in rx.take_events() {
             if TRACE.load(Ordering::Relaxed) {
@@ -257,6 +259,7 @@ fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[Vec<u8>]>) ->
             }
             match e {
                 StreamEvent::Rx(Event::Block { ok, n, snr_db, .. }) => blocks.push((ok, n, snr_db)),
+                StreamEvent::Rx(Event::AnalogProgress { .. }) => previews.set(previews.get() + 1),
                 StreamEvent::Done(d) => {
                     let first_fail: usize = blocks.iter().map(|b| b.1 - b.0).sum();
                     let mut snr: Vec<f64> = blocks.iter().filter_map(|b| b.2).collect();
@@ -280,6 +283,19 @@ fn listen(pieces: impl Iterator<Item = Vec<f64>>, expect: Option<&[Vec<u8>]>) ->
                                        "objects_before": format!("{}/{}", d.post.objects_heard, d.post.objects_total),
                                        "missing_before": d.post.missing_before, "k_before": d.post.k_before,
                                        "declined": d.post.declined});
+                    if let Some(r) = d.result.as_ref().filter(|r| r.fec == "analog") {
+                        // the analog picture itself (its PNG's hash: any pixel changed shows),
+                        // its SNR, and how many pictures were shown while it arrived
+                        let mut h = 0xcbf2_9ce4_8422_2325u64;
+                        for b in r.objects.get(&0).cloned().flatten().unwrap_or_default() {
+                            h ^= b as u64;
+                            h = h.wrapping_mul(0x0000_0100_0000_01B3);
+                        }
+                        v["picture"] = json!(format!("{h:016x}"));
+                        v["analog_snr"] = json!(r.analog_snr_db.map(|x| (x * 100.0).round() / 100.0));
+                        v["previews"] = json!(previews.get());
+                    }
+                    previews.set(0);
                     if let Some(want) = expect {
                         // complete AND the very bytes sent, every object (a wrong "complete"
                         // would be a bug)
@@ -621,7 +637,11 @@ fn compare(a: &str, b: &str) {
     // and the batch flag are shown, but they are bookkeeping, not what was received)
     let key = |d: &Value| format!("ok={} objects={} symbols={}/{}{}", d["ok"], d["objects"], d["symbols"], d["k"],
                                   d.get("reason").map_or(String::new(), |r| format!(" {r}")));
-    let info = |d: &Value| format!("   (lost={} first_fail={} batch={})", d["lost"], d["first_fail"], d["batch"]);
+    let info = |d: &Value| format!("   (lost={} first_fail={} batch={}{})", d["lost"], d["first_fail"], d["batch"],
+                                   d.get("picture").map_or(String::new(), |p| format!(" picture={p} snr={} previews={}",
+                                                                                     d["analog_snr"], d["previews"])));
+    // an analog picture differs when both runs recorded its hash and they disagree
+    let picture = |d: &Value| d.get("picture").cloned();
     let (mut same, mut diff, mut ok_a, mut ok_b) = (0, 0, 0, 0);
     let mut names: Vec<&String> = ra.keys().chain(rb.keys()).collect();
     names.sort();
@@ -633,7 +653,9 @@ fn compare(a: &str, b: &str) {
         ok_b += db.iter().filter(|d| d["ok"] == true).count();
         for i in 0..da.len().max(db.len()) {
             let (x, y) = (da.get(i).map(key), db.get(i).map(key));
-            if x == y {
+            let (pa, pb) = (da.get(i).and_then(picture), db.get(i).and_then(picture));
+            let same_picture = pa.is_none() || pb.is_none() || pa == pb;
+            if x == y && same_picture {
                 same += 1;
             } else {
                 diff += 1;

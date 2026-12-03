@@ -846,6 +846,10 @@ impl Receiver {
             self.pos = self.data_start + self.step_len + timing.clamp(-48.0, 48.0).round_ties_even() as i64;
             self.blocks = blocks(mt.n_sym as usize);
             self.cells = cells(&self.m, mt.n_sym as usize);
+            // the whole body's values, allocated once (growing by doubling would hold up to
+            // twice that; the shown pictures append their tail here for a moment)
+            self.z.reserve_exact(mt.n_sym as usize * self.nd);
+            self.h2.reserve_exact(mt.n_sym as usize * self.nd);
             self.meta = Some(mt);
         }
         let n_sym = self.meta.as_ref().unwrap().n_sym as usize;
@@ -887,13 +891,16 @@ impl Receiver {
         if crate::jscc::is_neural(&self.header.modem) || avail - self.shown_sym < PROGRESS_SYMBOLS {
             return None; // neural: the picture at the end only
         }
-        let (mut z, mut h2) = (self.z.clone(), self.h2.clone());
+        // the symbols after the last whole block join the shown picture: appended to the
+        // values for this picture only and cut off after it (a copy of all the values per
+        // shown picture was 72 MB for a 4-megapixel one: stability, analog receiver)
+        let done_len = self.z.len();
         let mut extra = avail - self.done_sym;
         if extra >= 4 {
             match self.values(samples, self.pos, extra, self.ratio) {
                 Some((pz, ph, _)) => {
-                    z.extend(pz);
-                    h2.extend(ph);
+                    self.z.extend(pz);
+                    self.h2.extend(ph);
                 }
                 None => extra = 0,
             }
@@ -901,11 +908,13 @@ impl Receiver {
             extra = 0;
         }
         let n = self.done_sym + extra;
-        if n == 0 {
-            return None;
+        let shown = (n > 0).then(|| self.picture(&self.z, &self.h2, n));
+        self.z.truncate(done_len);
+        self.h2.truncate(done_len);
+        if shown.is_some() {
+            self.shown_sym = avail;
         }
-        self.shown_sym = avail;
-        Some(self.picture(&z, &h2, n))
+        shown
     }
 
     /// The picture from the first n body symbols (not received yet: grey).
@@ -978,9 +987,12 @@ impl Receiver {
             }
         }
         let c = dct_matrix();
-        let mut groups = vec![0.0; ng * ns * SEG];
+        // the coefficients become the groups, segment by segment, in place (a second array
+        // as big was 48 MB for a 4-megapixel picture)
+        let mut groups = coef;
         for gs in 0..ng * ns {
-            groups[gs * SEG..(gs + 1) * SEG].copy_from_slice(&idct(&coef[gs * SEG..(gs + 1) * SEG], &c));
+            let seg = idct(&groups[gs * SEG..(gs + 1) * SEG], &c);
+            groups[gs * SEG..(gs + 1) * SEG].copy_from_slice(&seg);
         }
         fill_groups(&mut groups, ns * SEG, &bad);
         let rgb = picture_from_groups(&groups, w, h, meta.grey);
