@@ -138,7 +138,7 @@ MODELS: dict[str, ChannelModel] = {
 
 
 # Models whose noise is set by an SNR (all but the RF ones, which take a CNR): the
-# choices of sweep.py and degrade.py.
+# choices of sweep.py and experiments/degrade.py.
 SNR_MODELS = [n for n, m in MODELS.items() if not m.rf]
 
 

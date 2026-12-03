@@ -1,7 +1,7 @@
 """How does the received PICTURE degrade with SNR, per image mode (M7)?
 
-Usage:
-    python degrade.py [--image ../samples/test_card.png] [--channel fm]
+Usage (from python/):
+    python experiments/degrade.py [--image ../samples/test_card.png] [--channel fm]
                       [--modem narrow-qpsk] [--modes whole tiles hybrid]
                       [--snr 10 13 16 19 22] [--trials 4] [--snr-ref peak] [--ppm 30]
                       [--out ../out/sweeps/degrade]
@@ -28,7 +28,9 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
-from phonon import channel, image_codec, pipeline
+# The phonon package is one folder up (python/), as in the other experiments.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from phonon import channel, image_codec, pipeline  # noqa: E402
 from phonon.modem import MODEMS
 
 SECONDS_PER_AIRTIME_SECOND = 0.03

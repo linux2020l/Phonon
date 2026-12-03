@@ -17,7 +17,7 @@ LDPC (soft decisions) or Reed-Solomon FEC + interleaving -> modem -> WAV, and ba
 - One-way link: the receiver needs any ~K of the transmitted packets and never answers.
 - Image modes (`encode.py --mode`): `whole` (default, shortest airtime), `tiles` (a lost
   tile is a hole), `hybrid` (a preview sent with a more robust modem, then the picture:
-  with a weak signal you still get a blurry preview, at ~+50 % airtime). `degrade.py`
+  with a weak signal you still get a blurry preview, at ~+50 % airtime). `experiments/degrade.py`
   shows what arrives at each SNR.
 - Both modems track the clock drift between the two sound cards.
 - FEC: LDPC(2040,1784) with soft decisions (default) or Reed-Solomon (`encode.py --fec rs`,
@@ -124,7 +124,7 @@ python/tests/    round-trip tests
 samples/         synthetic test images (no personal photos)
 out/             generated files (not in git):
   hwtest/        hardware test file + schedule; put recordings here
-  sweeps/        sweep.py / degrade.py results (csv + png)
+  sweeps/        sweep.py / experiments/degrade.py results (csv + png)
   milestones/    example WAVs and decoded images from M1-M7
                  (ad-hoc files from encode/simulate/decode go to out/ itself)
 ```
