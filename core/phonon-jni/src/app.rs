@@ -665,7 +665,8 @@ fn set_neural(a: &Args, blobs: &[Vec<u8>]) -> Result<String, String> {
 /// Seconds on air of the content set last (set_picture / encode_file) with `modem` and its
 /// default settings, without building the sound: the transmit list shows it for every modem
 /// (ROADMAP 21, airtime for THIS picture). SSTV: the mode's fixed time; analog: its own
-/// formula for the picture's size at the default detail.
+/// formula, for the analog picture set last (its grey / detail), else for the digital
+/// picture's size at the default detail.
 fn airtime(modem: &str) -> Result<f64, String> {
     if modem.starts_with("sstv-") {
         return Ok(sstv_mode(modem)?.seconds() + 0.91);
@@ -679,6 +680,11 @@ fn airtime(modem: &str) -> Result<f64, String> {
         return Ok(ic::jscc::airtime(modem, w, h));
     }
     if is_analog(modem) {
+        // the analog picture set last: with its own grey / detail (what Build will send);
+        // a digital picture: its size at the default detail
+        if let Some(a) = &t.analog {
+            return ic::analog::airtime(a.w, a.h, a.grey, a.quality).ok_or_else(|| "no picture".to_string());
+        }
         let (w, h) = (t.layout.width as usize, t.layout.height as usize);
         return ic::analog::airtime(w, h, false, 50).ok_or_else(|| "no picture".to_string());
     }
@@ -1239,6 +1245,15 @@ mod tests {
         let got = bytes(run("signal_pcm16", json!(["both", 0.8, false]), &[]));
         let pcm: Vec<f64> = want.iter().map(|v| v * 0.8).collect();
         assert_eq!(got, pcm16_stereo(&pcm, "both"));
+        // the modem list's time is the built one, also in grey at another detail (it was
+        // always colour at 50 %)
+        for (grey, q) in [(false, 80), (true, 20)] {
+            run("set_analog", json!([w, h, grey, q]), &[rgb.clone()]);
+            let listed: f64 = text(run("airtime", json!(["air-analog"]), &[])).parse().unwrap();
+            let plan: Value = serde_json::from_str(&text(run("build", json!(["air-analog", "auto", 32, 0, -1.0, false, "", false, 0.0]), &[])))
+                .unwrap();
+            assert!((listed - plan["airtime"].as_f64().unwrap()).abs() < 1e-3, "grey {grey} q {q}");
+        }
         // a digital build after it plays the digital signal, not the analog one
         run("encode_file", json!(["data.bin", false, "air-16qam", false]), &[vec![7u8; 3000]]);
         run("build", json!(["air-16qam", "auto", 32, 0, -1.0, false, "", false, 0.0]), &[]);
