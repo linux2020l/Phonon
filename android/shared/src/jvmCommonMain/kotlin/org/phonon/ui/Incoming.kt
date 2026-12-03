@@ -63,7 +63,7 @@ object IncomingContent {
     /**
      * What arrived becomes the transmit screen's content (picture, file or text), and the
      * app switches to Transmit. Files are read on a worker thread (a big file must not stall
-     * the UI).
+     * the UI). Several files go to the queue ([TxQueue]).
      */
     fun accept(inc: Incoming) {
         val t = TxModel
@@ -74,7 +74,21 @@ object IncomingContent {
             is Incoming.Picture -> { t.content = "picture"; t.setImage(inc.png, inc.name) }
             is Incoming.Files -> when {
                 inc.items.isEmpty() -> {}
-                else -> acceptOne(inc.items[0])   // several: the queue (next step) takes them all
+                inc.items.size == 1 -> acceptOne(inc.items[0])
+                else -> TxQueue.add(inc.items)          // several: each its own transmission
+            }
+        }
+    }
+
+    /** The Pick picture / Pick file buttons: one file, or several (to the queue) where the
+     *  platform's picker allows it. */
+    fun pick(mime: String) {
+        val many = UiHooks.openFiles
+        if (many != null) many(mime) { items -> if (items.isNotEmpty()) TxModel.post { accept(Incoming.Files(items)) } }
+        else UiHooks.openFile(mime) { b, n ->
+            if (b != null) TxModel.post {
+                val name = n ?: if (mime.startsWith("image")) "picture" else "file"
+                accept(Incoming.Files(listOf(Incoming.Item(name, b.size.toLong(), mime.takeIf { it.startsWith("image") }) { b.inputStream() })))
             }
         }
     }

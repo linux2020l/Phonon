@@ -89,6 +89,8 @@ object TxModel {
     var incomingNote by mutableStateOf("")
     var text by mutableStateOf("")
     private var encodedKey: List<Any?>? = null       // what the core holds now (encode())
+    /** The last encoding succeeded (a failed one forgets its key, so the next change retries). */
+    fun encodedOk(): Boolean = encodedKey != null
     var edit by mutableStateOf(org.phonon.app.PicEdit())   // turn, mirror, crop (CropEditor)
     var editing by mutableStateOf(false)
     var sizeIdx by mutableStateOf(-1)               // -1 = the core's default size
@@ -363,7 +365,8 @@ object TxModel {
     fun mainButton(): Pair<String, Boolean> {
         val ready = upToDate()
         val send = if (beacon) tr("Transmit (beacon)") else tr("Transmit")
-        val usable = hasSource() && !keyMissing() && !building && !encoding
+        // (the queue drives the transmitter itself while it runs)
+        val usable = hasSource() && !keyMissing() && !building && !encoding && !TxQueue.running
         return when {
             ready -> send to usable
             needsBuildStep() -> (if (building) tr("Building…") else if (encoding) tr("Preparing…") else tr("Build signal")) to usable

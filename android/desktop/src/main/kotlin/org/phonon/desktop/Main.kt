@@ -92,6 +92,19 @@ fun main() {
         val f = pickPath(mime)
         cb(f?.let { runCatching { it.readBytes() }.getOrNull() }, f?.name)
     }
+    // one or more files (several: the transmit queue); only paths here, read at their turn
+    UiHooks.openFiles = { mime, cb ->
+        val kind = if (mime.startsWith("image")) "image" else "any"
+        val title = if (kind == "image") "Pick pictures" else "Pick files"
+        val joined = native("dialog_open_many", title, kind) ?: run {
+            val d = java.awt.FileDialog(null as java.awt.Frame?, title, java.awt.FileDialog.LOAD)
+            d.isMultipleMode = true
+            d.isVisible = true
+            d.files.joinToString("\n") { it.path }
+        }
+        cb(joined.split('\n').filter { it.isNotBlank() }.map(::File).filter { it.isFile }
+            .map { f -> Incoming.Item(f.name, f.length(), null) { java.io.BufferedInputStream(f.inputStream(), 65536) } })
+    }
     // a recording as a stream (P6: never read whole)
     UiHooks.openStream = { mime, cb ->
         val f = pickPath(mime)

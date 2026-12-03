@@ -79,8 +79,8 @@ fun TransmitScreen(wide: Boolean) {
         t.autoBuild()
     }
     if (wide && isDesktop) TransmitDesktop()
-    else if (wide) Panes(true, { TxPresets(); TxContent(true) }, { TxModems() }, { TxActions(); TxPacketMap(); TxAdvanced() })
-    else Panes(false, { TxPresets(); TxContent(); TxModems(); TxActions(); TxPacketMap(); TxAdvanced() })
+    else if (wide) Panes(true, { TxPresets(); QueuePanel(false); TxContent(true) }, { TxModems() }, { TxActions(); TxPacketMap(); TxAdvanced() })
+    else Panes(false, { TxPresets(); QueuePanel(false); TxContent(); TxModems(); TxActions(); TxPacketMap(); TxAdvanced() })
 }
 
 @Composable
@@ -126,7 +126,7 @@ private fun TxContent(wide: Boolean = false) {
                 }
                 Text(t.info, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { UiHooks.openFile("image/*") { b, n -> if (b != null) t.post { t.setImage(b, n ?: "picture") } } }) {
+                    Button(onClick = { IncomingContent.pick("image/*") }) {
                         Text(tr("Pick picture"))
                     }
                     TestCardButton { label, action -> OutlinedButton(onClick = action) { Text(label) } }
@@ -151,7 +151,7 @@ private fun TxContent(wide: Boolean = false) {
                 Text(if (t.file == null) tr("No file chosen") else t.fileName, fontWeight = FontWeight.SemiBold)
                 if (t.info.isNotEmpty() && t.file != null) Text(t.info, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { UiHooks.openFile("*/*") { b, n -> if (b != null) { t.file = b; t.fileName = n ?: "file" } } }) {
+                    Button(onClick = { IncomingContent.pick("*/*") }) {
                         Text(tr("Pick file"))
                     }
                     OutlinedButton(onClick = { IncomingContent.paste() }) { Text(tr("Paste")) }
@@ -306,7 +306,7 @@ private fun TxActions() {
     val upToDate = t.upToDate()
     val keyMissing = t.keyMissing()
     Section(null) {
-        if (t.playing) Button(onClick = { t.stop() }, modifier = Modifier.fillMaxWidth().height(56.dp),
+        if (t.playing) Button(onClick = { if (TxQueue.running) TxQueue.stop() else t.stop() }, modifier = Modifier.fillMaxWidth().height(56.dp),
             colors = ButtonDefaults.buttonColors(containerColor = LocalSignal.current.bad)) {
             Text(tr("Stop"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         } else {

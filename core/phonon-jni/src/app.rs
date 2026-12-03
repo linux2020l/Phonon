@@ -309,6 +309,7 @@ pub fn call(name: &str, a: &Args, blobs: &[Vec<u8>]) -> Res {
     match name {
         // the PC's Explorer dialogs (dialogs.rs): the path, "" = cancelled
         "dialog_open" => crate::dialogs::open(&a.str(0)?, &a.str(1)?).map(Out::Str),
+        "dialog_open_many" => crate::dialogs::open_many(&a.str(0)?, &a.str(1)?).map(Out::Str),
         "dialog_save" => crate::dialogs::save(&a.str(0)?, &a.str(1)?).map(Out::Str),
         "dialog_folder" => crate::dialogs::folder(&a.str(0)?, &a.str(1)?).map(Out::Str),
         // neural modems (nets.rs, jscc): jscc_load(name; blobs = [ONNX]) once per network

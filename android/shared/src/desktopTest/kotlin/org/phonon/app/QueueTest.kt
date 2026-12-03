@@ -1,0 +1,78 @@
+package org.phonon.app
+
+import org.phonon.ui.Incoming
+import org.phonon.ui.QState
+import org.phonon.ui.QueueSender
+import org.phonon.ui.TxQueue
+import java.util.Collections
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** The transmit queue's own logic, with a fake transmitter (no core, no sound). */
+class QueueTest {
+    private val log = Collections.synchronizedList(mutableListOf<String>())
+
+    private inner class Fake(val failOn: String? = null, val sendMs: Long = 30) : QueueSender {
+        @Volatile var stopped = false
+        override fun prepare(item: Incoming.Item): String? { log += "prepare ${item.name}"; return if (item.name == failOn) "bad file" else null }
+        override fun send() {
+            log += "send"
+            val until = System.currentTimeMillis() + sendMs
+            while (!stopped && System.currentTimeMillis() < until) Thread.sleep(2)
+        }
+        override fun stop() { stopped = true }
+    }
+
+    private fun item(n: String) = Incoming.Item(n, 10) { ByteArray(10).inputStream() }
+
+    private fun waitIdle() {
+        val until = System.currentTimeMillis() + 10_000
+        while (TxQueue.running && System.currentTimeMillis() < until) Thread.sleep(5)
+        assertTrue(!TxQueue.running, "the queue ended")
+    }
+
+    @BeforeTest
+    fun setUp() { TxQueue.ui = { it() }; TxQueue.clear() }
+
+    @AfterTest
+    fun tearDown() { TxQueue.clear() }
+
+    @Test
+    fun sendsInOrderSkipsAFailureAndPausesBetween() {
+        TxQueue.sender = Fake(failOn = "b.png")
+        TxQueue.add(listOf(item("a.txt"), item("b.png"), item("c.zip")))
+        val t0 = System.currentTimeMillis()
+        TxQueue.start(gapS = 0.2)
+        waitIdle()
+        assertEquals(listOf("prepare a.txt", "send", "prepare b.png", "prepare c.zip", "send"), log.toList())
+        assertEquals(listOf(QState.Sent, QState.Failed, QState.Sent), TxQueue.entries.map { it.state })
+        assertEquals("bad file", TxQueue.entries[1].note)
+        // two sends of 30 ms and one pause of 0.2 s between them (the failed one sent nothing)
+        assertTrue(System.currentTimeMillis() - t0 >= 250, "the pause was kept")
+    }
+
+    @Test
+    fun stopLeavesTheRestWaiting() {
+        val fake = Fake(sendMs = 5_000)
+        TxQueue.sender = fake
+        TxQueue.add(listOf(item("a"), item("b"), item("c")))
+        TxQueue.start(gapS = 0.0)
+        while (TxQueue.entries[0].state != QState.Sending) Thread.sleep(2)
+        TxQueue.stop()
+        waitIdle()
+        assertEquals(listOf(QState.Stopped, QState.Waiting, QState.Waiting), TxQueue.entries.map { it.state })
+        assertEquals(2, TxQueue.waiting())
+    }
+
+    @Test
+    fun holdsAtMostFifty() {
+        TxQueue.add((1..60).map { item("f$it") })
+        assertEquals(TxQueue.MAX_ITEMS, TxQueue.entries.size)
+        assertTrue(TxQueue.note.isNotEmpty(), "the refused ones are mentioned")
+        TxQueue.clear()
+        assertEquals(0, TxQueue.entries.size)
+    }
+}

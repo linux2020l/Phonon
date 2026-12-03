@@ -64,6 +64,9 @@ object UiHooks {
     /** Let the user choose a folder (the PC: a folder dialog); null = cancelled, or this
      *  platform cannot (Android keeps its app folder). */
     var pickFolder: ((current: String, onPicked: (String?) -> Unit) -> Unit)? = null
+    /** Let the user pick ONE OR MORE files (several go to the transmit queue): not read yet,
+     *  an empty list when cancelled. null: this platform picks one at a time (openFile). */
+    var openFiles: ((mime: String, onPicked: (List<Incoming.Item>) -> Unit) -> Unit)? = null
     /** What the system clipboard holds, as content for the transmit screen (Incoming):
      *  null = nothing usable. Called on the UI thread (Paste button, the PC's Ctrl+V). */
     var clipboard: () -> Incoming? = { null }

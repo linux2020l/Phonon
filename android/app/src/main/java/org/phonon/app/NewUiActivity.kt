@@ -45,6 +45,15 @@ class NewUiActivity : ComponentActivity() {
         }
     }
 
+    private var manyPicked: ((List<Incoming.Item>) -> Unit)? = null
+    /** One or more files (several: the transmit queue); their names and sizes looked up off
+     *  the UI thread, the contents read only at their turn. */
+    private val pickMany = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        val cb = manyPicked ?: return@registerForActivityResult
+        manyPicked = null
+        thread { cb(uris.map(::item)) }
+    }
+
     private var streamPicked: ((java.io.InputStream?, String?, Long) -> Unit)? = null
     /** A file as a stream (a recording: never read whole, P6), with its name and size. */
     private val pickStream = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -141,6 +150,7 @@ class NewUiActivity : ComponentActivity() {
         UiHooks.listeningChanged = { on -> if (on) ListenService.start(app) else ListenService.stop(app) }
         UiHooks.openFile = { mime, cb -> picked = cb; pickFile.launch(mime) }
         UiHooks.openStream = { mime, cb -> streamPicked = cb; pickStream.launch(mime) }
+        UiHooks.openFiles = { mime, cb -> manyPicked = cb; pickMany.launch(mime) }
         UiHooks.saveFile = { name, mime, bytes, done -> toSave = Triple(bytes, done, mime); saveDoc.launch(name) }
         val voiceRec = VoiceRecorder(app)
         UiHooks.voiceStart = { voiceRec.start() }

@@ -21,6 +21,13 @@ mod imp {
         Ok(d.pick_file().map(|p| p.display().to_string()).unwrap_or_default())
     }
 
+    /// Several files (the transmit queue): their paths one per line, "" = cancelled.
+    pub fn open_many(title: &str, kind: &str) -> Result<String, String> {
+        let d = with_filter(FileDialog::new().set_title(title), kind);
+        Ok(d.pick_files().map(|v| v.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n"))
+            .unwrap_or_default())
+    }
+
     pub fn save(title: &str, name: &str) -> Result<String, String> {
         let d = FileDialog::new().set_title(title).set_file_name(name);
         Ok(d.save_file().map(|p| p.display().to_string()).unwrap_or_default())
@@ -38,8 +45,9 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     pub fn open(_: &str, _: &str) -> Result<String, String> { Err("unsupported".into()) }
+    pub fn open_many(_: &str, _: &str) -> Result<String, String> { Err("unsupported".into()) }
     pub fn save(_: &str, _: &str) -> Result<String, String> { Err("unsupported".into()) }
     pub fn folder(_: &str, _: &str) -> Result<String, String> { Err("unsupported".into()) }
 }
 
-pub use imp::{folder, open, save};
+pub use imp::{folder, open, open_many, save};

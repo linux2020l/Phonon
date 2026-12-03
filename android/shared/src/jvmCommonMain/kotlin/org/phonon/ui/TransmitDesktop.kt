@@ -98,13 +98,13 @@ private fun TxToolbar() {
         Spacer(Modifier.width(8.dp))
         when (t.content) {
             "picture" -> {
-                DeskButton(tr("Pick picture…"), { UiHooks.openFile("image/*") { b, n -> if (b != null) t.post { t.setImage(b, n ?: "picture") } } },
+                DeskButton(tr("Pick picture…"), { IncomingContent.pick("image/*") },
                     primary = true)
                 TestCardButton { label, action -> DeskButton(label, action) }
                 if (t.image != null && !t.editing)
                     DeskButton(if (t.edit.identity) tr("Crop") else tr("Crop ✓"), { t.editing = true })
             }
-            "file" -> DeskButton(tr("Pick file…"), { UiHooks.openFile("*/*") { b, n -> if (b != null) { t.file = b; t.fileName = n ?: "file" } } },
+            "file" -> DeskButton(tr("Pick file…"), { IncomingContent.pick("*/*") },
                 primary = true)
             "voice" -> {
                 DeskButton(if (t.recordingVoice) tr("■  Stop recording") else tr("●  Record"), { t.toggleVoice() }, primary = true)
@@ -126,6 +126,7 @@ private fun TxMainArea(modifier: Modifier) {
     val sig = LocalSignal.current
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (t.incomingNote.isNotEmpty()) Text(t.incomingNote, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+        QueuePanel(desk = true)
         when (t.content) {
             "picture" -> {
                 val img = t.image
@@ -307,7 +308,8 @@ private fun TxActionBar() {
     val keyMissing = t.keyMissing()
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (t.playing) DeskButton(tr("Stop"), { t.stop() }, Modifier.width(180.dp), color = LocalSignal.current.bad)
+        // (while the queue runs, Stop stops the whole queue, not only the file on air)
+        if (t.playing) DeskButton(tr("Stop"), { if (TxQueue.running) TxQueue.stop() else t.stop() }, Modifier.width(180.dp), color = LocalSignal.current.bad)
         else t.mainButton().let { (label, usable) ->
             DeskButton(label, { t.mainAction() }, Modifier.width(180.dp), enabled = usable, primary = true)
         }
