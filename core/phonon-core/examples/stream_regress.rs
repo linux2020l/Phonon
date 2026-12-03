@@ -400,7 +400,8 @@ fn payload_for(p: &TxParams, seconds: f64, seed: u64, grid: Option<(u32, u32)>) 
         // (estimated as one object: tiles add a little per object)
         let a = tx::airtime_objects(&[&vec![0u8; n.min(cap)]], &raw, p, 0, MORE).unwrap_or(seconds)
             * (n as f64 / n.min(cap) as f64);
-        n = ((n as f64 * seconds / a.max(1.0)) as usize).clamp(64, 64_000_000);
+        // (up to the protocol's largest file, MAX_FILE_BYTES)
+        n = ((n as f64 * seconds / a.max(1.0)) as usize).clamp(64, 100_000_000);
     }
     let mut r = Rng::new(seed);
     let bytes: Vec<u8> = (0..n).map(|_| r.next_u64() as u8).collect();
@@ -692,8 +693,16 @@ fn main() {
             while i + 1 < args.len() {
                 match args[i].as_str() {
                     "--only" => only.push(args[i + 1].clone()),
-                    "--grid" => grid = args[i + 1].split_once('x')
-                        .and_then(|(c, r)| Some((c.parse().ok()?, r.parse().ok()?))),
+                    "--grid" => {
+                        grid = args[i + 1].split_once('x')
+                            .and_then(|(c, r)| Some((c.parse().ok()?, r.parse().ok()?)));
+                        // the header holds 4 bits each (picture.rs checks the same): 15x17
+                        // went out as 15x1 without a word
+                        if !grid.is_some_and(|(c, r): (u32, u32)| (1..=15).contains(&c) && (1..=15).contains(&r)) {
+                            eprintln!("--grid CxR: 1 to 15 tiles each way");
+                            std::process::exit(2);
+                        }
+                    }
                     a => eprintln!("unknown option {a}"),
                 }
                 i += 2;

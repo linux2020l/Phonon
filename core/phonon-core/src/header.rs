@@ -124,6 +124,11 @@ pub fn encode(h: &Header) -> Result<Vec<u8>, String> {
     let fec_id = FEC_IDS.iter().position(|f| *f == h.fec).ok_or(format!("unknown FEC {:?}", h.fec))?;
     let (lo, hi) = band.map_or((0, 0), |(a, b)| (a / BAND_STEP_HZ, b / BAND_STEP_HZ));
     let l = &h.layout;
+    // 4 bits each on air: 15 x 17 tiles went out as 15 x 1 without a word (picture.rs
+    // checks the apps' layouts before; this keeps every other caller honest)
+    if l.cols > 15 || l.rows > 15 {
+        return Err(format!("{} x {} tiles (at most 15 x 15)", l.cols, l.rows));
+    }
     let mut f = Vec::with_capacity(PAYLOAD_SIZE);
     f.extend_from_slice(&[VERSION, modem_id as u8, fec_id as u8, h.rs_parity, h.depth, h.n_blocks]);
     f.extend_from_slice(&h.first_block.to_be_bytes());
@@ -279,6 +284,22 @@ mod tests {
                  n_blocks: 7, first_block: 14, image_id: 0xBEEF,
                  layout: Layout { mode: 2, width: 320, height: 240, cols: 2, rows: 3 },
                  total_blocks: 30, postamble: true, round: 2 }
+    }
+
+    /// More than 15 tiles either way does not fit the 4 bits: refused, not cut.
+    #[test]
+    fn too_many_tiles_refused() {
+        let mut h = sample();
+        for (c, r) in [(15, 15), (1, 1)] {
+            h.layout.cols = c;
+            h.layout.rows = r;
+            assert!(encode(&h).is_ok(), "{c} x {r}");
+        }
+        for (c, r) in [(15, 17), (16, 1), (1, 16)] {
+            h.layout.cols = c;
+            h.layout.rows = r;
+            assert!(encode(&h).is_err(), "{c} x {r}");
+        }
     }
 
     #[test]
