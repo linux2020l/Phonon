@@ -2,7 +2,7 @@
 
 Three things have versions, kept apart on purpose (and the program itself: `APP_VERSION`
 in `phonon/versions.py`, its features, UI and platform, shown with them on both apps as
-**Phonon v0.2 · TX-6 · RX-12 · Rust core**; the Android versionName comes from it):
+**Phonon v0.2 · TX-6 · RX-13 · Rust core**; the Android versionName comes from it):
 
 - **Protocol** (the on-air format): `header.VERSION`, sent in every header. A receiver
   reads only its own version (an older recording needs an older receiver: `live_regress.py
@@ -19,7 +19,7 @@ the core: every live recording plus 240 simulations (RULES.md 2); `live_regress.
 for the Python reference. A setup that worked live gets a **checkpoint** tag (`checkpoint-*`, pushed),
 so it can be checked out, rebuilt and compared with the current code (receiver:
 `live_regress.py run OUT.json --rev TAG`; transmitter: `git worktree add ../cp TAG`, then
-`encode.py` there). Full name of a setup: **Phonon TX-6 / RX-12 · ADP-1 · air-4096qam** (program,
+`encode.py` there). Full name of a setup: **Phonon TX-6 / RX-13 · ADP-1 · air-4096qam** (program,
 transmitter / receiver, PHY profile with its spec revision, modulation; README "Names").
 
 ## Checkpoints
@@ -57,6 +57,7 @@ transmitter / receiver, PHY profile with its spec revision, modulation; README "
 | RX-10 | 012f757 | header v8: the air header (soft-combined copies), frequency offset 0 for the air modems' header and data (the preamble's is echo-biased, E28); reads v8 only (v7 recordings: `live_regress --rev 3047b0e`) | simulated 50 cm room: headers 2/2 (were 0/2); live: to do |
 | RX-11 | 21bbfbb | the content codec registry (PROTOCOL 8.1): packets of an unknown codec dropped, "newer format: update"; reads wrapped files v1 and v2 | live replay on the core: no change on the 71 transmissions both runs have (`out/regress/rx11_core.json` vs `after_pc_core.json`) |
 | RX-12 | 21bbfbb..0b7579c | the core's stability rework (DECISIONS H): bounded memory and threads (second pass, post-processing, neural decoder); clock: a locked pilot is trusted, an estimate over 10 ppm not applied, a failed block retried once without it (5f24423); layered normalized min-sum LDPC, factor 0.8, 8 lanes in f32 (B1b / B2a: ±1 codeword); dropouts as soft holes + pilot hold (E31); receiver caps (C6b), neural at most 480p (F4); analog and SSTV memory (H4: pictures bit-identical) | measured step by step on `stream_regress` (the rework changed the tool, so there is no single run against RX-11): dropouts sim 160 -> 176 / 240 complete and live 111 -> 112, none worse; the last steps identical. Baselines now: `out/regress/live_s5.json` (177 transmissions, 112 complete), `sim_s5.json` (240, 176 complete) |
+| RX-13 | (this commit) | frequency offset from the cyclic prefixes on a segment's first OFDM block, kept when it decodes strictly more (DECISIONS C8, DESIGN E32: the preamble's is reverberation-biased) | `stream_regress`: live 177/177 and sim 240/240 identical to RX-12 (`live_tie_never.json`, `sim_tie_never.json` = baselines); E32 rooms room-bpsk 55/55 -> 68/67, room-qpsk 56/60 -> 69/73 (20/35 dB) |
 
 The transmitter stayed TX-6 through the rework: every change of plan E kept the audio
 sample for sample (DECISIONS H3, `tx_check hash`).

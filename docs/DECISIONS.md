@@ -236,6 +236,27 @@ for the narrow fast header (it is the radio modes' header too); fixing the pream
 offset estimate (the pilot makes it unnecessary for the air modems; the narrow modes in a
 radio have no such echo).
 
+### C8. Frequency offset from the cyclic prefixes (receiver only, 2026-12-03, RX-13, E32)
+**Decision**: on the first OFDM block of a segment, if the preamble's offset (or that + the
+pilots' residual) does not decode every codeword, the receiver also tries the offset from
+the cyclic prefixes (`OfdmModem::cp_offset`: the second half of each prefix against the
+end of its symbol; the turn over N samples is the offset alone, the channel cancels). It
+is kept for the segment only when its block decodes strictly MORE codewords. **Why**: E32
+(100 simulated rooms) showed what C7 left open for the room-* and narrow-* modems: the
+preamble's offset is biased by reverberation (no offset simulated, yet 0.64 Hz median, 5.5
+Hz at worst), beyond the room profile's own +-1 Hz; the prefixes' estimate was 0.02 Hz
+median, 0.11 Hz at worst for room. **Evidence**: E32 at 20 / 35 dB complete room-bpsk 55 ->
+68 / 55 -> 67, room-qpsk 56 -> 69 / 60 -> 73 of 100; narrow-qpsk unchanged; `stream_regress`
+identical on all 177 live and 240 simulated transmissions. **Rejected**: taking the
+prefixes' offset on a tie too (also "nothing decoded", when the offset still serves the
+following blocks): one room more (room-bpsk 35 dB 68), but where the echo outlasts half
+the prefix (narrow, 8 ms, in a room) its estimate is biased (0.2 Hz median, 2 Hz at
+worst) and narrow-qpsk lost codewords in 12 rooms and a completion; with a coherence gate
+of 0.7 still 6 simulations changed by +-1-2 codewords near the noise threshold. Fixing the
+preamble's own estimate: its 50 ms tones cannot outlast a room's reverberation. **Cost**:
+one more demodulation + decoding of a segment's first block, only when it is not all
+decoded.
+
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND
 frequency, +-300 Hz), then a 30 ms chirp whose direction tells the header kind.

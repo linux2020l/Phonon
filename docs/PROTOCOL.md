@@ -655,7 +655,10 @@ Not normative, but what the reference receiver relies on:
    weighted by |H|^2 / per-carrier noise; LDPC or RS (with erasures from per-byte
    quality < 0.4). Clock drift from the preambles' spacing or a search
    (+-15..105 ppm) when the first blocks fail; frequency residual checked on the first
-   OFDM block of a segment. A block that fails is retried with the channel of the
+   OFDM block of a segment: the preamble's offset, that + the pilots' residual, and (RX-13,
+   when the block is not all decoded) that + the cyclic prefixes' turn (each prefix's second
+   half against the symbol's end, unambiguous +-fs / 2N); the one decoding the most
+   codewords is kept, the prefixes' only when strictly more (DECISIONS C8, DESIGN E32). A block that fails is retried with the channel of the
    segment's earlier blocks added to its own (pilots only, decoded or not); a second pass
    with the channel estimate of all the segment's blocks. Still lost (RX-9, DESIGN E26):
    the room's echo beyond the usable prefix is subtracted from a copy of the audio (the

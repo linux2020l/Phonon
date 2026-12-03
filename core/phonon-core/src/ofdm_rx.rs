@@ -223,6 +223,62 @@ impl OfdmModem {
         Ok((cap.0, cap.1, r.timing_offset))
     }
 
+    /// The frequency offset left in a block after `freq_offset_hz`, from its cyclic
+    /// prefixes (DESIGN E32): the prefix is a copy of the symbol's end, so on a channel
+    /// that does not change within a symbol, prefix sample i and sample i + N differ only
+    /// by the turn 2*pi*offset*N/fs (every carrier makes whole turns in N samples). Only
+    /// the second half of each prefix is used: the first carries the previous symbol's
+    /// echo. An echo within that half does not bias the turn; a longer one dilutes it and
+    /// biases it a little (the signal's own correlation at the echo's lag): in E32's rooms
+    /// 0.02 Hz median, 0.11 Hz at worst for room (45 ms prefix), 0.2 / 2 Hz for narrow
+    /// (8 ms), against the preamble's 0.6 / 5.5 Hz (its 50 ms tones never settle).
+    /// Unambiguous within +-fs / (2N): 6.25 Hz for room / air, 12.5 Hz for narrow.
+    /// Returns (offset Hz to add to freq_offset_hz, coherence 0..1), or None when the
+    /// block's audio is not all there.
+    pub fn cp_offset(&self, samples: &[f64], start: usize, n_bytes: usize, freq_offset_hz: f64)
+                     -> Option<(f64, f64)> {
+        let p = &self.profile;
+        let n = p.fft_size;
+        let sym = p.symbol();
+        let n_sym = self.n_symbols(n_bytes);
+        let len = n_sym * sym;
+        let half = p.cp / 2;
+        if n_sym == 0 || half == 0 || start + len > samples.len() {
+            return None;
+        }
+        // Analytic signal of the block, only the carriers' band (+-20 Hz for the offset
+        // itself): out-of-band noise and other signals would only dilute the turn.
+        let mut planner = FftPlanner::<f64>::new();
+        let mut a: Vec<Complex64> = samples[start..start + len].iter().map(|&v| Complex64::new(v, 0.0)).collect();
+        planner.plan_fft_forward(len).process(&mut a);
+        let (k_lo, k_hi) = (*self.carriers.first()? as f64, *self.carriers.last()? as f64);
+        let hz = |k: f64| k * SAMPLE_RATE / n as f64 + freq_offset_hz;
+        let bin = |f: f64| f * len as f64 / SAMPLE_RATE;
+        let (lo, hi) = (bin(hz(k_lo) - 20.0).floor().max(1.0) as usize, bin(hz(k_hi) + 20.0).ceil() as usize);
+        for (i, c) in a.iter_mut().enumerate() {
+            if i < lo || i > hi.min(len.div_ceil(2) - 1) {
+                *c = Complex64::new(0.0, 0.0);
+            }
+        }
+        planner.plan_fft_inverse(len).process(&mut a);
+        let w = -2.0 * std::f64::consts::PI * freq_offset_hz / SAMPLE_RATE;
+        let z = |i: usize| a[i] * cis(w * i as f64);
+        let (mut acc, mut pa, mut pb) = (Complex64::new(0.0, 0.0), 0.0, 0.0);
+        for s in 0..n_sym {
+            for i in s * sym + p.cp - half..s * sym + p.cp {
+                let (x, y) = (z(i), z(i + n));
+                acc += x.conj() * y;
+                pa += x.norm_sqr();
+                pb += y.norm_sqr();
+            }
+        }
+        if pa <= 0.0 || pb <= 0.0 {
+            return None;
+        }
+        let offset = acc.arg() / (2.0 * std::f64::consts::PI * n as f64 / SAMPLE_RATE);
+        Some((offset, acc.norm() / (pa * pb).sqrt()))
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn demodulate_inner(&self, samples: &[f64], start: usize, n_bytes: usize,
                         freq_offset_hz: f64, clock_ratio: Option<f64>,
@@ -653,6 +709,41 @@ mod tests {
             let r = m.demodulate_block(&x, 1000, data.len(), 0.0, None, None).unwrap();
             assert_eq!(r.data, data, "{name}");
             assert!(r.snr_db.unwrap() > 12.0, "{name}: snr {:?}", r.snr_db); // PAPR clipping noise
+        }
+    }
+
+    /// cp_offset reads a 2 Hz offset through two strong echoes inside half the prefix
+    /// (at 0.4 and 0.9 of it), with the demodulation told 0 Hz; and 0 once told 2 Hz.
+    #[test]
+    fn cyclic_prefix_reads_the_offset_through_echoes() {
+        for name in ["room-bpsk", "narrow-qpsk", "air-16qam"] {
+            let m = OfdmModem::by_name(name).unwrap();
+            let data: Vec<u8> = (0..m.row_bits[0] * 12 / 8).map(|i| (i * 37 + 11) as u8).collect();
+            let lead = 6000;
+            let mut x = vec![0.0; lead];
+            x.extend(m.modulate_block(&data));
+            x.extend(vec![0.0; lead]);
+            let half = m.profile.cp / 2;
+            let (d1, d2) = (half * 2 / 5, half * 9 / 10);
+            let y: Vec<f64> = (0..x.len()).map(|i| {
+                x[i] + if i >= d1 { 0.6 * x[i - d1] } else { 0.0 } + if i >= d2 { 0.4 * x[i - d2] } else { 0.0 }
+            }).collect();
+            // shifted by +2 Hz (analytic signal x e^(j 2 pi 2 t), real part)
+            let n = y.len();
+            let mut a: Vec<Complex64> = y.iter().map(|&v| Complex64::new(v, 0.0)).collect();
+            let mut planner = FftPlanner::<f64>::new();
+            planner.plan_fft_forward(n).process(&mut a);
+            for (i, c) in a.iter_mut().enumerate() {
+                *c *= if i == 0 { 1.0 } else if i < n.div_ceil(2) { 2.0 } else { 0.0 } / n as f64;
+            }
+            planner.plan_fft_inverse(n).process(&mut a);
+            let y: Vec<f64> = a.iter().enumerate()
+                .map(|(i, c)| (c * cis(2.0 * std::f64::consts::PI * 2.0 * i as f64 / SAMPLE_RATE)).re).collect();
+            let (off, rho) = m.cp_offset(&y, lead, data.len(), 0.0).unwrap();
+            assert!((off - 2.0).abs() < 0.05, "{name}: {off} Hz");
+            assert!(rho > 0.8, "{name}: coherence {rho}");
+            let (off, _) = m.cp_offset(&y, lead, data.len(), 2.0).unwrap();
+            assert!(off.abs() < 0.05, "{name}: {off} Hz left");
         }
     }
 

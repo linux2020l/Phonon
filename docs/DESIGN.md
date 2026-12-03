@@ -2160,6 +2160,14 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     5. air at 20 dB: 0 of 100 is the noise (the band is ~6x wider than 3 kHz), at 35 dB
        the echo beyond its 20 ms prefix: complete up to ~-9 dB of late energy (16QAM),
        ~-14 dB (64QAM). Expected: air is the close-range profile.
+    Fix of 1 (RX-13, DECISIONS C8): the offset from the cyclic prefixes, tried on a
+    segment's first block (prototype on the 100 rooms, the true offset 0 or 3 Hz: error
+    0.016 Hz median, 0.11 Hz max for room-bpsk; narrow-qpsk 0.21 / 1.95 Hz, its 8 ms
+    prefix shorter than the rooms' echo). Kept only when that block decodes more
+    codewords. Complete at 20 / 35 dB: room-bpsk 55 / 55 -> 68 / 67, room-qpsk 56 / 60 -> 69
+    / 73, narrow-qpsk 42 / 42 unchanged; live and simulated regression identical. The run
+    computes each room once (`out/e32/irs/`): recomputing it per reception on 16 processes
+    ran the PC (32 GB) out of memory. Results `out/e32/rx12.json` (before), `tie_never.json`.
   - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
     clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
     core_hz)` (carrier classes; experimental, no modem id), `experiments/

@@ -16,9 +16,10 @@ equal). Per room it also records the response's shape: measured RT60, direct-to-
 ratio, and the energy later than each OFDM profile's cyclic prefix (8 / 20 / 45 ms), the
 part the receiver cannot absorb.
 
-    python experiments/e32_rooms.py                     # 100 rooms x 6 modems x 2 SNRs -> out/e32/
+    python experiments/e32_rooms.py                     # 100 rooms x 6 modems x 2 SNRs -> out/e32/results*
     python experiments/e32_rooms.py --rooms 20 --snr 35 # quicker
-    python experiments/e32_rooms.py --report            # only the tables + plot, from results.json
+    python experiments/e32_rooms.py --modems room-bpsk narrow-qpsk --name NAME --workers 8
+    python experiments/e32_rooms.py --report --name NAME   # only the tables + plot, from NAME.json
 
 Not modelled: the speaker's and microphone's own frequency response (only the room),
 movement, non-uniform walls, furniture. Not normative.
@@ -141,7 +142,7 @@ def _receive(y: np.ndarray, payload: bytes, echo: bool) -> dict:
 def run_case(room_seed: int, modem: str, snr: float) -> dict:
     from phonon import channel
     x, payload = _tx(modem)
-    h = make_room(room_seed)["h"]   # recomputed here: cheaper than shipping it to the worker
+    h = np.load(OUT / "irs" / f"{room_seed}.npy")   # computed once by _room_info
     model = dataclasses.replace(channel.MODELS["ideal"], impulse_response=h, clock_ppm=PPM)
     rng = np.random.default_rng([room_seed, MODEMS.index(modem), int(snr * 10)])
     y = channel.simulate(np.asarray(x), model, FS, snr_db=snr, rng=rng)
@@ -242,28 +243,31 @@ def main() -> int:
     ap.add_argument("--snr", type=float, nargs="+", default=[20.0, 35.0])
     ap.add_argument("--bytes", type=int, default=PAYLOAD_BYTES)
     ap.add_argument("--workers", type=int, default=os.cpu_count())
-    ap.add_argument("--report", action="store_true", help="only the tables + plot from results.json")
+    ap.add_argument("--modems", nargs="+", default=MODEMS, choices=MODEMS)
+    ap.add_argument("--name", default="results", help="file stem in out/e32/ (NAME.json, NAME_summary.txt, NAME_rooms.png)")
+    ap.add_argument("--report", action="store_true", help="only the tables + plot from NAME.json")
     a = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     if a.report:
-        res = json.loads((OUT / "results.json").read_text())
+        res = json.loads((OUT / f"{a.name}.json").read_text())
     else:
         t0 = time.time()
         airtime = build_tx(a.bytes)
         seeds = list(range(1, a.rooms + 1))
-        audio_s = len(seeds) * len(a.snr) * sum(airtime.values())
+        audio_s = len(seeds) * len(a.snr) * sum(airtime[m] for m in a.modems)
         est = audio_s * SECONDS_PER_AIRTIME_S / max(a.workers, 1)
-        print(f"Plan: {len(seeds)} rooms x {len(MODEMS)} modems x {len(a.snr)} SNRs = "
-              f"{len(seeds) * len(MODEMS) * len(a.snr)} receptions, {audio_s / 60:.0f} min of audio "
-              f"({', '.join(f'{m} {t:.1f} s' for m, t in airtime.items())}); "
+        print(f"Plan: {len(seeds)} rooms x {len(a.modems)} modems x {len(a.snr)} SNRs = "
+              f"{len(seeds) * len(a.modems) * len(a.snr)} receptions, {audio_s / 60:.0f} min of audio "
+              f"({', '.join(f'{m} {airtime[m]:.1f} s' for m in a.modems)}); "
               f"expected ~{est / 60:.0f} min on {a.workers} workers (+ the echo-on reruns)", flush=True)
+        (OUT / "irs").mkdir(exist_ok=True)
+        # the rooms first, on at most 4 processes (each may need a few GB, see _room_info)
+        with ProcessPoolExecutor(min(a.workers, 4)) as ex:
+            rooms = list(ex.map(_room_info, seeds))
+        print(f"  rooms ready ({time.time() - t0:.0f} s): RT60 measured "
+              f"{min(r['rt60'] for r in rooms):.2f}-{max(r['rt60'] for r in rooms):.2f} s", flush=True)
         with ProcessPoolExecutor(a.workers) as ex:
-            rooms = []
-            for r in ex.map(_room_info, seeds):
-                rooms.append(r)
-            print(f"  rooms ready ({time.time() - t0:.0f} s): RT60 measured "
-                  f"{min(r['rt60'] for r in rooms):.2f}-{max(r['rt60'] for r in rooms):.2f} s", flush=True)
-            futs = [ex.submit(run_case, s, m, snr) for s in seeds for m in MODEMS for snr in a.snr]
+            futs = [ex.submit(run_case, s, m, snr) for s in seeds for m in a.modems for snr in a.snr]
             cases = []
             for k, f in enumerate(as_completed(futs), 1):
                 cases.append(f.result())
@@ -274,18 +278,23 @@ def main() -> int:
         cases.sort(key=lambda c: (c["modem"], c["snr"], c["room"]))
         res = dict(payload_bytes=a.bytes, ppm=PPM, snrs=a.snr, airtime_s=airtime, rooms=rooms,
                    cases=cases, run_s=round(time.time() - t0, 1))
-        (OUT / "results.json").write_text(json.dumps(res, indent=1))
+        (OUT / f"{a.name}.json").write_text(json.dumps(res, indent=1))
     text = report(res)
     print(text)
-    (OUT / "summary.txt").write_text(text + "\n")
-    plot(res, OUT / "rooms.png")
-    print(f"-> {OUT / 'summary.txt'}, {OUT / 'rooms.png'}")
+    (OUT / f"{a.name}_summary.txt").write_text(text + "\n")
+    plot(res, OUT / f"{a.name}_rooms.png")
+    print(f"-> {OUT / (a.name + '_summary.txt')}, {OUT / (a.name + '_rooms.png')}")
     return 0
 
 
 def _room_info(seed: int) -> dict:
+    """A room's geometry and shape; its impulse response saved for the receptions. Once
+    per room: the image source method needs a lot of memory for an RT60 of 1 s (orders up
+    to ~140), so the receptions must not recompute it (the first version did, and 16
+    processes ran out of memory together)."""
     r = make_room(seed)
     h = r.pop("h")
+    np.save(OUT / "irs" / f"{seed}.npy", h)
     return r | ir_shape(h)
 
 

@@ -15,7 +15,7 @@ takes its versionName from here (app/build.gradle.kts), the modem table from mak
 """
 APP_VERSION = "0.2"     # 0.2 (2026-11-28): both apps on the Rust core, Android without Python
 TX_VERSION = "TX-6"
-RX_VERSION = "RX-12"
+RX_VERSION = "RX-13"
 
 
 def label(engine: str = "") -> str:

@@ -278,22 +278,49 @@ impl SegmentDecoder {
         }
     }
 
-    /// The first OFDM block: correct the preamble's offset by the pilots' residual if
-    /// the block then decodes at least as many codewords.
+    /// The first OFDM block: the preamble's offset, corrected by the pilots' residual
+    /// and, separately, by the cyclic prefixes' (OfdmModem::cp_offset, DESIGN E32: a
+    /// room's reverberation biases the preamble's estimate by up to ~5 Hz, beyond the
+    /// pilots' +-1 Hz in room). The offset whose block decodes the most codewords is
+    /// kept for the segment; the prefixes' only when it decodes strictly more (on a tie
+    /// the pilots', then the preamble's, as before): taking it on a tie too gained one
+    /// room in E32 but cost codewords where the echo outlasts half the prefix (narrow in
+    /// a room) and near the noise threshold (DECISIONS C8).
     fn fix_offset(&mut self, samples: &[f64], ratio: Option<f64>, d: DemodResult,
                   results: Vec<(Option<Vec<u8>>, i64)>) -> (DemodResult, Vec<(Option<Vec<u8>>, i64)>) {
         self.df_checked = true;
+        let base = self.df;
         let res = d.residual_hz;
-        if res.abs() < MIN_RESIDUAL_HZ {
-            return (d, results);
+        let mut tried = vec![base];
+        let mut best = (base, d, results);
+        if res.abs() >= MIN_RESIDUAL_HZ {
+            tried.push(base + res);
+            if let Ok(d2) = self.demod(samples, base + res, ratio, None) {
+                let results2 = self.decode(&d2);
+                if n_ok(&results2) >= n_ok(&best.2) {
+                    best = (base + res, d2, results2);
+                }
+            }
         }
-        let Ok(d2) = self.demod(samples, self.df + res, ratio, None) else { return (d, results) };
-        let results2 = self.decode(&d2);
-        if n_ok(&results2) >= n_ok(&results) {
-            self.df += res;
-            return (d2, results2);
+        // (all decoded already: the prefixes' offset cannot decode more, not computed)
+        let cp = match (self.modem.as_ref(), usize::try_from(self.start)) {
+            (RxModem::Ofdm(m), Ok(start)) if n_ok(&best.2) < best.2.len() =>
+                m.cp_offset(samples, start, self.p.block_bytes(), base),
+            _ => None,
+        };
+        if let Some((c, _coherence)) = cp {
+            let df = base + c;
+            if tried.iter().all(|t| (df - t).abs() >= MIN_RESIDUAL_HZ) {
+                if let Ok(d3) = self.demod(samples, df, ratio, None) {
+                    let results3 = self.decode(&d3);
+                    if n_ok(&results3) > n_ok(&best.2) {
+                        best = (df, d3, results3);
+                    }
+                }
+            }
         }
-        (d, results)
+        self.df = best.0;
+        (best.1, best.2)
     }
 
     /// The block again with the segment's earlier channel as a prior; kept only if it
