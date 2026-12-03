@@ -163,6 +163,7 @@ val UK: Map<String, String> = mapOf(
     "Analog" to "Аналог",
     "Star a modem (☆) to keep it here." to "Позначте модем зірочкою (☆), щоб він був тут.",
     "All modes of this family are hidden (Settings)." to "Усі режими цієї родини приховано (Налаштування).",
+    "Greyed out: these modes carry a picture only." to "Сірі: ці режими передають лише картинку.",
     "Time on air for this content with each modem's defaults." to "Час в ефірі для цього вмісту з типовими налаштуваннями кожного модема.",
     "Build signal" to "Побудувати сигнал",
     "Building…" to "Будую…",

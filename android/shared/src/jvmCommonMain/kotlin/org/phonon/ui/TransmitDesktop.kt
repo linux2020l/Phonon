@@ -31,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.ContentScale
@@ -185,19 +186,25 @@ private fun TxModemTable(modifier: Modifier) {
             Spacer(Modifier.width(30.dp))
         }
         if (list.isEmpty()) Hint(if (t.family == "fav") tr("Star a modem (☆) to keep it here.") else tr("All modes of this family are hidden (Settings)."))
+        if (list.any { !t.canCarry(it.id) }) Hint(tr("Greyed out: these modes carry a picture only."))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             list.forEach { m ->
                 val sel = m.id == t.modem
+                // a file, text or voice: the picture-only modems greyed out, not selectable
+                val ok = t.canCarry(m.id)
                 Row(Modifier.fillMaxWidth().height(30.dp).clip(RoundedCornerShape(5.dp))
                     .background(if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)
-                    .clickable { t.modem = m.id }.padding(horizontal = 8.dp),
+                    .clickable(enabled = ok) { t.modem = m.id }.padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text(m.listName, Modifier.weight(1f), fontSize = 13.sp, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (sel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
-                    Text(m.rawText, Modifier.width(80.dp), fontSize = 12.sp, textAlign = TextAlign.End,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    AirtimeCell(t.airtimes[m.id], t.encoding || t.airtimesPending, pulse, Modifier.width(80.dp), 12.sp)
+                    Row(Modifier.weight(1f).alpha(if (ok) 1f else 0.38f), verticalAlignment = Alignment.CenterVertically) {
+                        Text(m.listName, Modifier.weight(1f), fontSize = 13.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (sel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+                        Text(m.rawText, Modifier.width(80.dp), fontSize = 12.sp, textAlign = TextAlign.End,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        AirtimeCell(if (ok) t.airtimes[m.id] else null, ok && (t.encoding || t.airtimesPending), pulse,
+                            Modifier.width(80.dp), 12.sp)
+                    }
                     val fav = m.id in s.favourites
                     Text(if (fav) "★" else "☆", fontSize = 15.sp, textAlign = TextAlign.Center,
                         color = if (fav) LocalSignal.current.warn else MaterialTheme.colorScheme.onSurfaceVariant,

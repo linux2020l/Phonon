@@ -40,6 +40,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.ContentScale
@@ -207,18 +208,24 @@ private fun TxModems() {
         } }
         // as tall as the number of modems Settings asks for (a row is 52 dp: the radio
         // button's 48 dp touch target + 2 x 2 dp padding)
+        if (list.any { !t.canCarry(it.id) }) Hint(tr("Greyed out: these modes carry a picture only."))
         Column(Modifier.heightIn(max = (52 * s.modemRows).dp).nestedScroll(edge).verticalScroll(rememberScrollState())) {
             list.forEach { m ->
                 val sel = m.id == t.modem
+                // a file, text or voice: the picture-only modems greyed out, not selectable
+                val ok = t.canCarry(m.id)
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
                     .background(if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)
-                    .clickable { t.modem = m.id }.padding(horizontal = 4.dp, vertical = 2.dp),
+                    .clickable(enabled = ok) { t.modem = m.id }.padding(horizontal = 4.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = sel, onClick = { t.modem = m.id })
-                    Text(m.listName, Modifier.weight(1f), fontSize = 14.sp)
-                    Text(m.rawText, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.End, modifier = Modifier.width(70.dp))
-                    AirtimeCell(t.airtimes[m.id], t.encoding || t.airtimesPending, pulse, Modifier.width(64.dp), 12.sp)
+                    RadioButton(selected = sel, onClick = { t.modem = m.id }, enabled = ok)
+                    Row(Modifier.weight(1f).alpha(if (ok) 1f else 0.38f), verticalAlignment = Alignment.CenterVertically) {
+                        Text(m.listName, Modifier.weight(1f), fontSize = 14.sp)
+                        Text(m.rawText, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.End, modifier = Modifier.width(70.dp))
+                        AirtimeCell(if (ok) t.airtimes[m.id] else null, ok && (t.encoding || t.airtimesPending), pulse,
+                            Modifier.width(64.dp), 12.sp)
+                    }
                     val fav = m.id in s.favourites
                     Text(if (fav) "★" else "☆", fontSize = 20.sp, color = if (fav) LocalSignal.current.warn else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.clickable {

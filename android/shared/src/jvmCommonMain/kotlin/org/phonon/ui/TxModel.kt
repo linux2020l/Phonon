@@ -62,7 +62,19 @@ val PRESETS = listOf(
  */
 @OptIn(ExperimentalEncodingApi::class)
 object TxModel {
-    var content by mutableStateOf("picture")       // picture | file | text | voice
+    private var contentState by mutableStateOf("picture")
+    /** picture | file | text | voice. A file, text or voice cannot go with a modem that
+     *  carries pictures only: the modem then goes back to the last one that carries any
+     *  content (the list shows the others greyed out, canCarry). */
+    var content: String
+        get() = contentState
+        set(v) {
+            contentState = v
+            if (!canCarry(modem)) {
+                modem = lastDataModem
+                if (family == "neural" || family == "sstv") family = "digital"
+            }
+        }
     // a voice message: the recorded Ogg/Opus bytes, the name it is sent under, its length
     var voice by mutableStateOf<ByteArray?>(null)
     var voiceName by mutableStateOf("")
@@ -81,7 +93,15 @@ object TxModel {
     var mode by mutableStateOf("whole")             // whole | hybrid | tiles | strips
     var quality by mutableStateOf(50f)
     var grey by mutableStateOf(false)
-    var modem by mutableStateOf("air-16qam")
+    private var modemState by mutableStateOf("air-16qam")
+    var modem: String
+        get() = modemState
+        set(v) {
+            modemState = v
+            if (!picturesOnly(v)) lastDataModem = v
+        }
+    // the last chosen modem that carries any content (see content)
+    private var lastDataModem = "air-16qam"
     var family by mutableStateOf("digital")         // digital | analog | sstv | fav
     var encrypt by mutableStateOf(false)
     var passphrase by mutableStateOf("")
@@ -163,7 +183,14 @@ object TxModel {
     }
 
     /** No packets / FEC / Send more / encryption: the analog line scan, SSTV, the neural modems. */
-    val analogLike: Boolean get() = modem.endsWith("-analog") || modem.startsWith("sstv-") || modem.endsWith("-ml")
+    val analogLike: Boolean get() = picturesOnly(modem)
+
+    /** The analog line scan, SSTV and the neural modems carry a picture, nothing else (the
+     *  core refuses a file or text for them at Build). */
+    fun picturesOnly(id: String): Boolean = id.endsWith("-analog") || id.startsWith("sstv-") || id.endsWith("-ml")
+
+    /** This modem can carry the content chosen now (the lists grey out the others). */
+    fun canCarry(id: String): Boolean = content == "picture" || !picturesOnly(id)
 
     /** Everything the built signal depends on: while it differs, the button reads Build. */
     fun key(): List<Any?> = listOf(content, image, file, text, voice, edit, stamp(), sizeIdx, mode, quality.toInt(), grey, modem,
