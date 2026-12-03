@@ -138,6 +138,20 @@ fun SettingsScreen(wide: Boolean, about: String) {
         }
     }
     val right: @Composable () -> Unit = {
+        // first: theme, language and the interface switch are what people look for (the author
+        // could not find the UI switch at the bottom)
+        Section(tr("Look and language")) {
+            Segmented(tr("Theme"), listOf("System" to tr("System"), "Dark" to tr("Dark"), "Light" to tr("Light")), s.theme) { v ->
+                set { it.copy(theme = v) } }
+            Segmented(tr("Language"), listOf("en" to tr("English"), "uk" to tr("Українська")), s.language) { v ->
+                set { it.copy(language = v) } }
+            // UI v2 (the mockup's look) beside the current one, to compare on one device
+            Segmented(tr("Interface"), listOf("v1" to tr("Current"), "v2" to tr("New (v2)")), s.ui) { v ->
+                set { it.copy(ui = v) } }
+            if (wide) Segmented(tr("Received picture (wide window)"), listOf("left" to tr("Left"), "right" to tr("Right")),
+                if (s.pictureRight) "right" else "left") { v -> set { it.copy(pictureRight = v == "right") } }
+            Hint(tr("Changes at once. More languages later: one file of texts each."))
+        }
         Section(tr("Sending")) {
             SwitchRow(tr("Build step for encrypted content"),
                 tr("the key from the passphrase takes about 1 s on a PC and several on a phone: Build makes it before you press Transmit, so the sound starts at once (off: built by itself, after a pause in typing)"),
@@ -152,18 +166,6 @@ fun SettingsScreen(wide: Boolean, about: String) {
         }
         PicturesSection()
         ModesSection()
-        Section(tr("Look and language")) {
-            Segmented(tr("Theme"), listOf("System" to tr("System"), "Dark" to tr("Dark"), "Light" to tr("Light")), s.theme) { v ->
-                set { it.copy(theme = v) } }
-            Segmented(tr("Language"), listOf("en" to tr("English"), "uk" to tr("Українська")), s.language) { v ->
-                set { it.copy(language = v) } }
-            // UI v2 (the mockup's look) beside the current one, to compare on one device
-            Segmented(tr("Interface"), listOf("v1" to tr("Current"), "v2" to tr("New (v2)")), s.ui) { v ->
-                set { it.copy(ui = v) } }
-            if (wide) Segmented(tr("Received picture (wide window)"), listOf("left" to tr("Left"), "right" to tr("Right")),
-                if (s.pictureRight) "right" else "left") { v -> set { it.copy(pictureRight = v == "right") } }
-            Hint(tr("Changes at once. More languages later: one file of texts each."))
-        }
     }
     // the PC (the author): two columns that scroll TOGETHER (one scroll for the page), the
     // About footer across the bottom; a phone: one column
