@@ -214,7 +214,7 @@ a recording on its own) and `compare` lists what changed; recordings older than 
 
 Android app (`android/`): Kotlin + Jetpack Compose UI on the Rust core (since 2026-11-28,
 docs/CORE.md 11 step 9): `core/phonon-jni` = the calls of the former Python bridge
-(`android_bridge.py`, kept for the parity tests) with the same names and JSON (`app.rs`
+(`python/tests/android_bridge.py`, kept for the parity tests) with the same names and JSON (`app.rs`
 transmit / keys, `rxapp.rs` the receive screen, `lib.rs` the JNI glue), `Core.kt` /
 `CoreReceiver` call it, `Pictures.kt` does the pixels (EXIF, scaling, grey, WebP, composing
 tiles, partial WebP via ImageDecoder); the numbers come from the core (`picture_plan`).

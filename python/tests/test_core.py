@@ -1010,7 +1010,7 @@ def test_picture_geometry(monkeypatch):
     from pathlib import Path
     from PIL import Image
     from phonon import image_codec
-    sys.path.insert(0, str(Path(__file__).parents[2] / "android/app/src/main/python"))
+    sys.path.insert(0, str(Path(__file__).parent))   # android_bridge.py lives next to this file
     monkeypatch.setattr(image_codec, "_webp", lambda img, q: b"w")
     import android_bridge
     rng = np.random.default_rng(7)
@@ -1075,7 +1075,7 @@ def test_compact_ogg_equal():
 
 def _bridge():
     import sys
-    sys.path.insert(0, str(Path(__file__).parents[2] / "android/app/src/main/python"))
+    sys.path.insert(0, str(Path(__file__).parent))   # android_bridge.py lives next to this file
     import android_bridge
     return android_bridge
 

@@ -1,4 +1,7 @@
-"""Bridge between the Kotlin app and the phonon package (run by Chaquopy).
+"""Bridge between the Kotlin app and the phonon package (run by Chaquopy until 2026-11-28).
+
+Now only the reference for tests/test_core.py: the Rust JNI layer (core/phonon-jni) must
+give the same JSON, audio and events. The app itself no longer runs Python.
 
 Kotlin calls these functions from background threads. Everything crosses the
 border as plain types: str (JSON for anything structured), bytes, numbers.
