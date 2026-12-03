@@ -279,6 +279,9 @@ struct AnalogSession {
     h: Header,
     timing: f64,
     rx: Option<crate::analog::Receiver>,
+    /// the band buffer's base when `rx` was made: the result's preamble time is counted
+    /// from it (the buffer is trimmed behind the receiver since then)
+    base0: i64,
     /// a neural picture's decoder network, on its own thread "phonon-neural" (stability
     /// plan C2a: seconds at 480p on a phone; the feed does not wait for it): its RGB
     neural: Option<std::thread::JoinHandle<Vec<u8>>>,
@@ -361,7 +364,24 @@ impl BandReceiver {
     /// transmission is closing (its end decides where the search resumes) or for an
     /// analog picture (its receiver counts from the picture's start).
     fn trim_live(&mut self) {
-        if self.closing.is_some() || self.analog.is_some() {
+        if self.closing.is_some() {
+            return;
+        }
+        if let Some(a) = self.analog.as_mut() {
+            // an analog picture: only what its receiver still reads (it kept the whole
+            // picture: 292 s, 112 MB for a 4-megapixel one, and after it the search went
+            // over all of it again)
+            let Some(from) = a.rx.as_ref().and_then(|rx| rx.needed_from()) else { return };
+            let base = self.buf.base;
+            let keep_from = from + base - (LIVE_MARGIN_S * SR) as i64;
+            if keep_from - base < (LIVE_SLACK_S * SR) as i64 {
+                return;
+            }
+            self.buf.drop_before(keep_from);
+            let k = self.buf.base - base;
+            if let Some(rx) = a.rx.as_mut() {
+                rx.shift(k);
+            }
             return;
         }
         let base = self.buf.base;
@@ -573,7 +593,7 @@ impl BandReceiver {
         self.post_cancel(sh, results);
         if analog::is_analog(&h.modem) {
             // an analog picture: one header + body; decoded while the body arrives
-            self.analog = Some(AnalogSession { s: s.clone(), h: h.clone(), timing, rx: None, neural: None });
+            self.analog = Some(AnalogSession { s: s.clone(), h: h.clone(), timing, rx: None, base0: 0, neural: None });
             Self::emit(sh, Event::Layout(h.layout));
             return;
         }
@@ -650,7 +670,12 @@ impl BandReceiver {
         let _p = crate::profile::span(crate::profile::Stage::Analog);
         let base = self.buf.base;
         let a = self.analog.as_mut().unwrap();
+        if a.rx.is_none() {
+            a.base0 = base;
+        }
+        // (the receiver was made with positions from base0; trim_live shifts it since)
         let local = Sync { start: a.s.start - base, ..a.s.clone() };
+        let local0 = Sync { start: a.s.start - a.base0, ..a.s.clone() };
         if let Some(run) = a.neural.as_ref() {
             if !wait && !run.is_finished() {
                 return false;
@@ -668,7 +693,7 @@ impl BandReceiver {
             rx
         });
         let mut evs = Vec::new();
-        let step = receiver::analog_result(&self.buf.data, &local, &a.h, rx, sh.listening, &mut evs);
+        let step = receiver::analog_result(&self.buf.data, &local0, &a.h, rx, sh.listening, &mut evs);
         for e in evs.drain(..) {
             Self::emit(sh, e);
         }

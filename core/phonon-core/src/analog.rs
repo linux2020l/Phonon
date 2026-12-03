@@ -773,6 +773,26 @@ impl Receiver {
                    blocks: vec![], cells: vec![] }
     }
 
+    /// The first sample (index into the samples given to step) this receiver still reads:
+    /// the meta frame's start until it is read, then the next body symbol's. None: it
+    /// reads no more (finished or lost). The stream receiver drops the audio before it.
+    pub fn needed_from(&self) -> Option<i64> {
+        if self.lost || self.finished {
+            None
+        } else if self.meta.is_none() {
+            Some(self.data_start)
+        } else {
+            Some(self.pos)
+        }
+    }
+
+    /// The samples given to step lost their first k (the buffer was trimmed): every
+    /// position moves k back.
+    pub fn shift(&mut self, k: i64) {
+        self.data_start -= k;
+        self.pos -= k;
+    }
+
     fn values(&self, samples: &[f64], pos: i64, nb: usize, ratio: Option<f64>)
               -> Option<(Vec<Complex64>, Vec<f64>, f64)> {
         if pos < 0 {
