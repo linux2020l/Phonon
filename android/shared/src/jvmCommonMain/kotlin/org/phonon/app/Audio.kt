@@ -76,6 +76,8 @@ fun pcmFeed(pcm: ByteArray, piece: Int = SAMPLE_RATE / 10 * 4): PcmFeed {
  */
 expect class Recorder() {
     val levelDb: Double
+    /** Sound dropped this session because the work on the blocks fell 2 s behind (ChunkPump). */
+    val lostMs: Double
     fun start(source: Int, device: AudioDevice?, onChunk: (ByteArray) -> Unit, onError: (String) -> Unit = {})
     fun stop()
 }

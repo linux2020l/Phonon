@@ -87,9 +87,12 @@ fix at a time, before/after, on both platforms:
   place (dimmed while a change is built); "Crop after picking" off by default
   (`cropAfterPick`). Tests `CropDraftTest`, `CropLayoutTest` (Compose UI test: the old rule
   moved the editor's Done from y 567 to 244 when a build finished).
-- C1: the PC microphone came in 250 ms bursts (Java Sound's 1 s line buffer): the waterfall,
-  level and status jump 4x a second. A 100 ms buffer gave none; check for overruns, then
-  measure the phone (a block-timing log).
+- C1 done: the PC microphone came in 250 ms bursts (Java Sound's 1 s line buffer: 85 % of
+  the blocks in bursts, gaps up to 266 ms; the waterfall, level and status jumped 4x a
+  second). Now a 100 ms line and `ChunkPump`: the microphone thread only reads, the work
+  on each block runs on "recorder-work" (both platforms), bounded, a drop counted and shown.
+  After: 0 bursts in 60 s, gaps median 26 / max 79 ms, nothing lost. The phone: the
+  recorder logs its timing at Stop (`adb logcat -s System.out`), to be read on the next APK.
 - C2: the waterfall: a ring buffer instead of a shift per sample, cos/sin tables, off the
   recorder thread (1.2-4.4 % of a PC core now; the phone more).
 - C4: Receive: the status and the packet map at most ~10 updates a second, in batches, not

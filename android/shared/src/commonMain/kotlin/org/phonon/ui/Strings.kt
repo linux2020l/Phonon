@@ -237,6 +237,7 @@ val UK: Map<String, String> = mapOf(
     "Open recording" to "Відкрити запис",
     "Analyse now" to "Аналізувати зараз",
     "Cancel" to "Скасувати",
+    "%.0f ms of sound lost: the app fell behind" to "%.0f мс звуку втрачено: застосунок не встигав",
     "Self-test: this device's own speaker to its own microphone (a rough look). The speaker and level are Transmit's (Speaker) and Settings' (Audio)." to
         "Самоперевірка: власний динамік пристрою до його ж мікрофона (груба оцінка). Динамік і рівень беруться з Передачі (Динамік) і Налаштувань (Аудіо).",
     "Playing the probe (12.8 s)…" to "Відтворюю пробний сигнал (12,8 с)…",

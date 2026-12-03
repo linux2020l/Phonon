@@ -87,11 +87,24 @@ actual class Recorder actual constructor() {
     @Volatile private var session: Any? = null
     @Volatile private var level = -120.0
     actual val levelDb: Double get() = level
+    // the blocks go to a thread of their own (UI rework C1): this thread only reads
+    @Volatile private var pump: ChunkPump? = null
+    actual val lostMs: Double get() = pump?.lostMs ?: 0.0
+
+    /** The session [me] ends with [reason], once (the reader and the pump may both fail). */
+    private fun fail(me: Any, reason: String, onError: (String) -> Unit) {
+        val mine = synchronized(this) { if (session === me) { session = null; true } else false }
+        if (mine) onError(reason)
+    }
+
+    private fun newPump(me: Any, onChunk: (ByteArray) -> Unit, onError: (String) -> Unit) =
+        ChunkPump("recorder-work", onChunk, { fail(me, it, onError) }).also { pump = it }
 
     actual fun start(source: Int, device: AudioDevice?, onChunk: (ByteArray) -> Unit, onError: (String) -> Unit) {
         val me = Any()
         session = me
-        (device?.ref as? Loopback)?.let { startLoopback(it, me, onChunk, onError); return }
+        val pump = newPump(me, onChunk, onError)
+        (device?.ref as? Loopback)?.let { startLoopback(it, me, pump, onError); return }
         // the line is opened on the thread: a busy or vanished device throws there, not
         // into the button's click
         thread(name = "recorder", isDaemon = true) {
@@ -100,7 +113,11 @@ actual class Recorder actual constructor() {
                 val l = (device?.ref as? Mixer.Info)?.let { AudioSystem.getTargetDataLine(MONO, it) }
                     ?: AudioSystem.getTargetDataLine(MONO)
                 line = l
-                l.open(MONO, SAMPLE_RATE * 2)               // 1 s of slack
+                // 100 ms (UI rework C1): Java Sound hands a line's sound over in quarters of
+                // its buffer, so the 1 s used before came in 250 ms bursts (6 blocks at once:
+                // the waterfall and meters jumped 4x a second); 100 ms gave none in 10 s and
+                // lost nothing in 30 s (UiAuditBench). The pump keeps this thread free to read.
+                l.open(MONO, SAMPLE_RATE * 2 / 10)
                 l.start()
                 val block = ByteArray(recorderBlockBytes())     // mono 16-bit, recorderBlockMs long
                 var empty = 0
@@ -118,15 +135,14 @@ actual class Recorder actual constructor() {
                     }
                     if (got == block.size) {
                         level = peakDb(block)
-                        onChunk(block.copyOf())
+                        pump.offer(block.copyOf())
                     }
                 }
             } catch (e: Throwable) {
-                if (session === me) {
-                    session = null
-                    onError(e.message ?: e.toString())
-                }
+                fail(me, e.message ?: e.toString(), onError)
             } finally {
+                pump.close()
+                println("recorder (pc): " + pump.timing())   // the phone: adb logcat -s System.out
                 runCatching { line?.stop() }
                 runCatching { line?.close() }
             }
@@ -134,7 +150,7 @@ actual class Recorder actual constructor() {
     }
 
     /** The core collects the loopback sound; read it twice a block, hand it on in recorderBlockMs blocks. */
-    private fun startLoopback(lb: Loopback, me: Any, onChunk: (ByteArray) -> Unit, onError: (String) -> Unit) {
+    private fun startLoopback(lb: Loopback, me: Any, pump: ChunkPump, onError: (String) -> Unit) {
         thread(name = "loopback-reader", isDaemon = true) {
             val block = recorderBlockBytes()
             var pending = ByteArray(0)
@@ -147,15 +163,14 @@ actual class Recorder actual constructor() {
                         val b = pending.copyOf(block)
                         pending = pending.copyOfRange(block, pending.size)
                         level = peakDb(b)
-                        onChunk(b)
+                        pump.offer(b)
                     }
                 }
             } catch (e: Throwable) {
-                if (session === me) {
-                    session = null
-                    onError(e.message ?: e.toString())
-                }
+                fail(me, e.message ?: e.toString(), onError)
             } finally {
+                pump.close()
+                println("recorder (pc): " + pump.timing())   // the phone: adb logcat -s System.out
                 // stopped, not replaced: a quick stop + start must not stop the new session
                 if (session == null) runCatching { Core.str("loopback_stop") }
             }

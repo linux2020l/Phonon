@@ -205,8 +205,11 @@ object RxModel : RxListener {
             post {
                 listening = false
                 stopping = false
+                // (sound the app could not keep up with: said, never hidden; ChunkPump)
+                val lost = recorder.lostMs
                 statusLine = tr("Stopped after %.0f s").format(heard) +
-                    (wav?.let { "; audio saved: ${it.file.name}" } ?: "") + stopNote
+                    (wav?.let { "; audio saved: ${it.file.name}" } ?: "") + stopNote +
+                    (if (lost > 0) "; " + trf("%.0f ms of sound lost: the app fell behind", lost) else "")
                 UiHooks.listeningChanged(false)
             }
         }

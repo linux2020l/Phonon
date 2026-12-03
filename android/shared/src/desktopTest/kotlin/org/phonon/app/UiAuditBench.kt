@@ -30,14 +30,14 @@ class UiAuditBench {
         val l = runCatching { javax.sound.sampled.AudioSystem.getTargetDataLine(fmt) }.getOrNull()
             ?: return println("AUDIT mic: no input")
         l.close()
-        for (bufMs in listOf(1000, 400, 200, 100, 50)) {
+        for (bufMs in listOf(1000, 200, 160, 120, 100)) {
             val line = javax.sound.sampled.AudioSystem.getTargetDataLine(fmt)
             line.open(fmt, 48000 * 2 * bufMs / 1000); line.start()
             val block = ByteArray(48000 * 40 / 1000 * 2)
             val times = ArrayList<Double>()
             val t0 = System.nanoTime()
             var overrun = 0
-            while (times.size < 50) {                         // 2 s
+            while (times.size < 250) {                        // 10 s
                 var got = 0
                 while (got < block.size) got += maxOf(0, line.read(block, got, block.size - got))
                 if (line.available() >= line.bufferSize) overrun++
@@ -72,6 +72,60 @@ class UiAuditBench {
         }
         val te = ms { repeat(5) { Pictures.editorView(src, PicEdit()) } }
         println("AUDIT editorView (the crop screen's picture): %.0f ms".format(te / 5))
+    }
+
+    /** Is any sound lost with a small line buffer? 30 s per size, frames read vs the wall
+     *  clock (a sound card's clock is within ~100 ppm: 0.003 s in 30 s; a lost block is 0.04 s).
+     *  The reading thread also does what the recorder's callback does today (WAV write, peak,
+     *  the waterfall) to see whether that is enough to overrun. */
+    @Test
+    fun micLoss() {
+        asked()
+        val fmt = javax.sound.sampled.AudioFormat(48000f, 16, 1, true, false)
+        val wf = org.phonon.ui.WaterfallModel()
+        val st = Settings(fftSize = 8192, waterfallRowsPerS = 20)
+        for (bufMs in listOf(100, 160, 1000)) {
+            val line = javax.sound.sampled.AudioSystem.getTargetDataLine(fmt)
+            line.open(fmt, 48000 * 2 * bufMs / 1000); line.start()
+            val block = ByteArray(48000 * 40 / 1000 * 2)
+            val wav = java.io.File.createTempFile("audit", ".wav"); val w = WavFileWriter(wav)
+            fun readBlock() { var got = 0; while (got < block.size) got += maxOf(0, line.read(block, got, block.size - got)) }
+            repeat(25) { readBlock() }                          // 1 s warm-up
+            while (line.available() > 0) line.read(block, 0, minOf(block.size, line.available() / 2 * 2))
+            val t0 = System.nanoTime(); var frames = 0L; var maxGap = 0.0; var last = t0
+            while (System.nanoTime() - t0 < 30_000_000_000L) {
+                readBlock(); frames += block.size / 2
+                val now = System.nanoTime(); maxGap = maxOf(maxGap, (now - last) / 1e6); last = now
+                w.write(block); peakDb(block); wf.push(block, st)
+            }
+            val secs = (System.nanoTime() - t0) / 1e9
+            val missing = secs * 48000 - frames - line.available() / 2
+            line.stop(); line.close(); w.close(); wav.delete()
+            println("AUDIT mic loss buffer %d ms: %.2f s, missing %.0f frames = %.1f ms, max gap between blocks %.0f ms"
+                .format(bufMs, secs, missing, missing / 48.0, maxGap))
+        }
+    }
+
+    /** After C1: the real Recorder (100 ms line, the pump) with Receive's work on each block
+     *  (WAV, peak, the waterfall at FFT 8192), 60 s: how evenly blocks come, and any loss. */
+    @Test
+    fun recorderAfter() {
+        asked()
+        recorderBlockMs = 40
+        val wf = org.phonon.ui.WaterfallModel()
+        val st = Settings(fftSize = 8192, waterfallRowsPerS = 20)
+        val wav = java.io.File.createTempFile("audit", ".wav"); val w = WavFileWriter(wav)
+        var frames = 0L; var t0 = 0L
+        val r = Recorder()
+        r.start(0, null, { b ->
+            if (t0 == 0L) t0 = System.nanoTime() - 40_000_000L     // the first block = 40 ms heard
+            frames += b.size / 2; w.write(b); peakDb(b); wf.push(b, st)
+        }) { println("AUDIT recorder error: $it") }
+        Thread.sleep(60_000)
+        val secs = (System.nanoTime() - t0) / 1e9
+        r.stop(); Thread.sleep(300); w.close(); wav.delete()
+        println("AUDIT recorder after C1: %.1f s, frames vs clock %.0f ms, pump lost %.0f ms"
+            .format(secs, (secs * 48000 - frames) / 48.0, r.lostMs))
     }
 
     @Test

@@ -124,11 +124,24 @@ actual class Recorder actual constructor() {
     @Volatile private var session: Any? = null
     @Volatile private var level = -120.0
     actual val levelDb: Double get() = level
+    // the blocks go to a thread of their own (UI rework C1): this thread only reads
+    @Volatile private var pump: ChunkPump? = null
+    actual val lostMs: Double get() = pump?.lostMs ?: 0.0
+
+    /** The session [me] ends with [reason], once (the reader and the pump may both fail). */
+    private fun fail(me: Any, reason: String, onError: (String) -> Unit) {
+        val mine = synchronized(this) { if (session === me) { session = null; true } else false }
+        if (mine) onError(reason)
+    }
+
+    private fun newPump(me: Any, onChunk: (ByteArray) -> Unit, onError: (String) -> Unit) =
+        ChunkPump("recorder-work", onChunk, { fail(me, it, onError) }).also { pump = it }
 
     @SuppressLint("MissingPermission")  // the screen asks for RECORD_AUDIO first
     actual fun start(source: Int, device: AudioDevice?, onChunk: (ByteArray) -> Unit, onError: (String) -> Unit) {
         val me = Any()
         session = me
+        val pump = newPump(me, onChunk, onError)
         thread(name = "recorder") {
             var rec: AudioRecord? = null
             try {
@@ -159,15 +172,14 @@ actual class Recorder actual constructor() {
                     }
                     if (got == block.size) {
                         level = peakDb(block)
-                        onChunk(block.copyOf())
+                        pump.offer(block.copyOf())
                     }
                 }
             } catch (e: Throwable) {
-                if (session === me) {
-                    session = null
-                    onError(e.message ?: e.toString())
-                }
+                fail(me, e.message ?: e.toString(), onError)
             } finally {
+                pump.close()
+                println("recorder (android): " + pump.timing())   // the phone: adb logcat -s System.out
                 runCatching { rec?.stop() }
                 runCatching { rec?.release() }
             }
