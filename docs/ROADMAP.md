@@ -129,6 +129,11 @@ No new features until it is closed (the author). Left:
   (shield icons, fingerprint, "another key" case), the kv table under the preamble log,
   lead-in tone (VOX) and FM pre-emphasis switches on Transmit, sending defaults and Reset
   in Settings, Try harder, the FEC-effort packet map (1.0, below).
+  **Step 1 done (2026-12-04):** the kit (`ui2/Kit2.kt`: Plex bundled from `android/fonts`,
+  cards, buttons with icons, segments, switches, accordions, scope, status pill), the shell
+  (`Shell2.kt`) and Receive (`ReceiveScreen2.kt`); Settings -> Look and language ->
+  Interface switches; the other screens are the current ones in Plex. Next: the author
+  compares, then Transmit v2.
 - **packet map with the FEC-margin gradient: in 1.0** (the author, again 2026-12-04), after
   Receive v2. Needs a per-codeword "how hard the LDPC worked" from the core (a new capped
   event, Rust + Python reference + test_core parity) and the advice to the sender ("LDPC

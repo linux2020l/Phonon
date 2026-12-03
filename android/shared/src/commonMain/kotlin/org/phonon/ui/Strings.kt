@@ -361,6 +361,23 @@ val UK: Map<String, String> = mapOf(
     "%d min" to "%d хв",
     "%d h %d min" to "%d год %d хв",
     "About" to "Про програму",
+    // UI v2 (org.phonon.ui2)
+    "Interface" to "Інтерфейс",
+    "Current" to "Поточний",
+    "New (v2)" to "Новий (v2)",
+    "Idle" to "Простій",
+    "Listening" to "Слухаю",
+    "On air" to "В ефірі",
+    "Preamble log" to "Журнал преамбул",
+    "%d preambles" to "преамбул: %d",
+    "%s needs ~%s dB · margin %s dB" to "%s потребує ~%s дБ · запас %s дБ",
+    "%d received · %d / %d parts" to "отримано %d · частин %d / %d",
+    "not yet" to "ще ні",
+    "received" to "отримано",
+    "repair" to "ремонтні",
+    "Any K packets of a part rebuild it." to "Будь-які K пакетів частини відновлюють її.",
+    "Play voice message" to "Відтворити голосове",
+    "the typeface of the new interface (SIL OFL 1.1)" to "шрифт нового інтерфейсу (SIL OFL 1.1)",
 )
 
 /**

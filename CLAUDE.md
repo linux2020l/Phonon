@@ -231,7 +231,9 @@ apps onto ONE Compose Multiplatform UI in `android/shared` (commonMain = UI, `jv
 the same JNI calls on Android and the PC) with two shells: `android/app` (its old screens, already on the shared `Core.kt`, audio and `SignalPlayback`, until the
 new ones reach parity) and `android/desktop` (the PC app: `phonon_jni.dll` in its resources, no Python;
 replaces the PySide GUI when done). From `android/`: `.\gradlew.bat :desktop:run` (the PC app),
-`:shared:desktopTest` (the core in a plain JVM), `:desktop:packageMsi` (installer; needs WiX 3).
+`:shared:desktopTest` (the core in a plain JVM), `:desktop:packageMsi` (installer; needs WiX 3). UI v2 (the mockup's
+look, ROADMAP "UI v2"): `android/shared/.../org/phonon/ui2` on the same models, chosen in Settings ->
+Interface (`Settings.ui` = v1 | v2); IBM Plex fonts in `android/fonts` (OFL).
 Compose Multiplatform 1.9.3 (built for Kotlin 2.2). Versions are pinned on purpose: AGP 8.13.2, Kotlin 2.2.21, Compose BOM 2025.10.01 (BOM
 2026.x needs AGP 9.1 and compileSdk 37: do not upgrade without moving to AGP 9). `--systems codec2` needs
 `libcodec2.dll` in `%USERPROFILE%\.venvs\codec2` (from the FreeDATA wheel, see

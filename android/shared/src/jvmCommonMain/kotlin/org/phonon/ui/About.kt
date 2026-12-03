@@ -37,6 +37,7 @@ private val BUILT_WITH = listOf(
     "WebP · Opus" to "pictures and voice messages",
     "Ed25519 · Argon2id + XChaCha20-Poly1305" to "signatures (legal on amateur bands); optional encryption",
     "cpal · rfd · jni" to "the PC's loopback input, Windows' own file dialogs, the Kotlin ↔ Rust bridge",
+    "IBM Plex Sans · Mono" to "the typeface of the new interface (SIL OFL 1.1)",
 )
 
 /**

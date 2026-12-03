@@ -176,7 +176,7 @@ internal fun raisedCosine(t: Double, beta: Double = 0.5): Double {
 }
 
 @Composable
-private fun NavIcon(s: Screen) {
+internal fun NavIcon(s: Screen) {
     val c = androidx.compose.material3.LocalContentColor.current
     Canvas(Modifier.size(24.dp)) {
         val u = size.minDimension / 24f

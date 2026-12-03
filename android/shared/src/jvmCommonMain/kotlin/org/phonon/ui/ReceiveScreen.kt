@@ -107,13 +107,13 @@ private fun RxButtons() {
         if (!m.listening) OutlinedButton(onClick = { m.openRecording() }, modifier = Modifier.fillMaxWidth()) {
             Text(tr("Open recording (WAV)"))
         }
-        Hint(m.statusLine)
+        Hint(tr(m.statusLine))      // tr: the first line was made before the language loaded
     }
 }
 
 /** ok / warn / bad / off -> a colour; the word goes next to it (never colour alone). */
 @Composable
-private fun lampColor(state: String): Color {
+internal fun lampColor(state: String): Color {
     val sig = LocalSignal.current
     return when (state) { "ok" -> sig.ok; "warn" -> sig.warn; "bad" -> sig.bad; else -> sig.faint }
 }
@@ -156,7 +156,7 @@ fun RxStatus(st: JsonObject?, level: Double?, s: Settings, waterfall: Boolean = 
  * (the author, 2026-12-02); the animations run only while something changes.
  */
 @Composable
-private fun LampStrip(st: JsonObject?, vertical: Boolean, modifier: Modifier) {
+internal fun LampStrip(st: JsonObject?, vertical: Boolean, modifier: Modifier) {
     val names = listOf("input", "pilot", "preamble", "header", "data", "picture")
     val content = st?.get("content")?.jsonPrimitive?.contentOrNull ?: "picture"
     val labels = st?.get("labels")?.jsonArray?.map { it.jsonPrimitive.content } ?: (names.dropLast(1) + content)

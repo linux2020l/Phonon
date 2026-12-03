@@ -38,6 +38,8 @@ android {
     sourceSets["main"].assets.srcDir("../brand")
     // the neural modems' networks (ONNX, python/experiments/e27_deepjscc/export_onnx.py)
     sourceSets["main"].assets.srcDir("../models")
+    // IBM Plex Sans + Mono for UI v2 (../fonts, SIL OFL 1.1: OFL-IBM-Plex.txt)
+    sourceSets["main"].assets.srcDir("../fonts")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

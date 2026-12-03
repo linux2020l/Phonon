@@ -39,6 +39,20 @@ fun PhononMain(about: String) {
     val s = SettingsStore.current
     Lang.code = s.language                     // every tr() follows (Compose state)
     val theme = when (s.theme) { "Dark" -> ThemeMode.Dark; "Light" -> ThemeMode.Light; else -> ThemeMode.System }
+    // UI v2: its own shell and the screens moved so far; the rest are the current ones in
+    // v2's type (Settings stays reachable, so the switch back is always there)
+    if (s.ui == "v2") {
+        org.phonon.ui2.PhononApp2(about, theme, onDark = { UiHooks.darkWindow(it) }) { screen, wide ->
+            when (screen) {
+                Screen.Receive -> org.phonon.ui2.ReceiveScreen2(wide)
+                Screen.Settings -> SettingsScreen(wide, about)
+                Screen.Transmit -> TransmitScreen(wide)
+                Screen.Keys -> KeysScreen(wide)
+                Screen.Channel -> ChannelScreen(wide)
+            }
+        }
+        return
+    }
     PhononApp(about, theme, onDark = { UiHooks.darkWindow(it) }) { screen, wide ->
         when (screen) {
             Screen.Settings -> SettingsScreen(wide, about)
@@ -143,6 +157,9 @@ fun SettingsScreen(wide: Boolean, about: String) {
                 set { it.copy(theme = v) } }
             Segmented(tr("Language"), listOf("en" to tr("English"), "uk" to tr("Українська")), s.language) { v ->
                 set { it.copy(language = v) } }
+            // UI v2 (the mockup's look) beside the current one, to compare on one device
+            Segmented(tr("Interface"), listOf("v1" to tr("Current"), "v2" to tr("New (v2)")), s.ui) { v ->
+                set { it.copy(ui = v) } }
             if (wide) Segmented(tr("Received picture (wide window)"), listOf("left" to tr("Left"), "right" to tr("Right")),
                 if (s.pictureRight) "right" else "left") { v -> set { it.copy(pictureRight = v == "right") } }
             Hint(tr("Changes at once. More languages later: one file of texts each."))
