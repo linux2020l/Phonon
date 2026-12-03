@@ -353,3 +353,93 @@ def test_hf_channel_keeps_mean_power_and_fades():
     ratio = np.mean(env ** 2) / np.mean(np.abs(sps.hilbert(x))[fs:-fs] ** 2)
     assert 0.6 < ratio < 1.4                                     # one realization of a fade
     assert np.percentile(env, 2) < 0.25 * np.median(env)        # deep fades happen
+
+
+# --- FM radio link (E33) ----------------------------------------------------
+
+def _rf_noise(z, cnr_db, bw, seed):
+    n0 = 1.0 / (10 ** (cnr_db / 10) * bw)
+    rng = np.random.default_rng(seed)
+    return np.sqrt(n0 * FS / 2) * (rng.standard_normal(len(z)) + 1j * rng.standard_normal(len(z))), n0
+
+
+def test_fm_modulate_then_discriminate_is_exact():
+    """Without noise and filter the discriminator returns the audio sample for sample
+    (the phase is the running sum of the audio, its step is the audio again)."""
+    x = tone(1300, 0.2, amp=0.35)
+    y = channel.fm_discriminate(channel.fm_modulate(x, 2500.0, 0.4, FS), 2500.0, 0.4, FS)
+    assert np.allclose(y[1:], x[1:], atol=1e-9)
+
+
+def test_fm_link_noise_matches_theory():
+    """Above the FM threshold the discriminator's noise is parabolic: only the noise
+    in quadrature with the carrier moves the phase (N0/2 per Hz of the C = 1 carrier),
+    and frequency = d(phase)/dt multiplies its density by f^2. In 300-3000 Hz:
+    (1/3)(3000^3 - 300^3) N0 Hz^2, i.e. that / deviation^2 in audio units."""
+    dev, bw = 2500.0, 11000.0
+    z = channel.fm_modulate(tone(1000, 4), dev, 1.0, FS)
+    clean = channel.fm_discriminate(channel.if_filter(z, bw, FS), dev, 1.0, FS)
+    noise, n0 = _rf_noise(z, 20.0, bw, 1)
+    y = channel.fm_discriminate(channel.if_filter(z + noise, bw, FS), dev, 1.0, FS)
+    e = channel.bandpass(y - clean, (300.0, 3000.0), FS, 8)[4800:-4800]
+    theory = (3000.0 ** 3 - 300.0 ** 3) / 3 * n0 / dev ** 2
+    assert 10 * np.log10(np.var(e) / theory) == pytest.approx(0.0, abs=0.3)
+
+
+def test_fm_link_clicks_below_threshold():
+    """The threshold effect: no clicks well above ~10 dB CNR, hundreds per second below."""
+    dev, bw = 2500.0, 11000.0
+    z = channel.fm_modulate(tone(1000, 2), dev, 1.0, FS)
+    clean = channel.fm_discriminate(channel.if_filter(z, bw, FS), dev, 1.0, FS)
+    clicks = {}
+    for cnr in (20.0, 6.0):
+        noise, _ = _rf_noise(z, cnr, bw, 2)
+        y = channel.fm_discriminate(channel.if_filter(z + noise, bw, FS), dev, 1.0, FS)
+        clicks[cnr] = np.sum(np.abs(y - clean) > 2.0) / 2     # spikes above 2x full scale, per s
+    assert clicks[20.0] == 0
+    assert clicks[6.0] > 100
+
+
+def test_vox_mask_attack_hang_and_rekey():
+    """The first ATTACK of the sound is lost; a pause shorter than HANG keeps the radio
+    keyed; a longer one unkeys it and the next sound pays the attack again."""
+    def on(a, b):
+        return np.ones(int((b - a) * FS))
+    def off(a, b):
+        return np.zeros(int(round((b - a) * FS)))
+    # sound 0.5-1.5 s, short pause (0.1 s), sound 1.6-2.0, long pause (0.6 s), sound 2.6-3.0
+    x = 0.3 * np.concatenate([off(0, 0.5), on(0.5, 1.5), off(1.5, 1.6), on(1.6, 2.0),
+                              off(2.0, 2.6), on(2.6, 3.0), off(3.0, 4.0)])
+    k = channel.vox_mask(x, FS, attack_s=0.2, hang_s=0.3)
+    at = lambda s: bool(k[int(s * FS)])
+    assert not at(0.65) and at(0.75)          # keyed 0.2 s after the onset
+    assert at(1.55) and at(2.25)              # 0.1 s pause bridged; hang after 2.0 s
+    assert not at(2.35)                       # 0.3 s hang over: unkeyed
+    assert not at(2.75) and at(2.85)          # attack again
+    assert at(3.25) and not at(3.35)
+
+
+def test_radio_link_vox_and_squelch_tail():
+    """Silent until the VOX keys, the signal while keyed, then a noise burst of the
+    squelch tail, then silence."""
+    x = np.concatenate([np.zeros(FS // 2), tone(1000, 1.0, amp=0.3), np.zeros(2 * FS)])
+    model = dataclasses.replace(channel.MODELS["fm_rf"], vox=(0.2, 0.3), squelch_tail_s=0.15)
+    y = channel.radio_link(x, model, FS, None, np.random.default_rng(3), vox_input=x)
+    seg = lambda a, b: y[int(a * FS): int(b * FS)]
+    assert np.all(seg(0, 0.69) == 0)                         # before the key (VOX attack)
+    assert rms(seg(0.75, 1.45)) == pytest.approx(0.3 / np.sqrt(2), rel=0.05)   # the tone
+    assert rms(seg(1.81, 1.94)) > 0.3                        # squelch tail: loud noise
+    assert np.all(seg(1.96, 3.5) == 0)                       # squelch closed
+
+
+def test_rf_model_takes_cnr_not_snr():
+    x = tone(1000, 0.2)
+    with pytest.raises(ValueError):
+        channel.simulate(x, channel.MODELS["fm_rf"], FS, snr_db=10.0)
+    with pytest.raises(ValueError):
+        channel.simulate(x, channel.MODELS["fm"], FS, cnr_db=10.0)
+    with pytest.raises(ValueError):   # an audio path stage on an RF model is not ignored
+        channel.simulate(x, dataclasses.replace(channel.MODELS["fm_rf"], freq_offset_hz=20.0), FS)
+    a = channel.simulate(x, channel.MODELS["fm_rf"], FS, rng=np.random.default_rng(5), cnr_db=8.0)
+    b = channel.simulate(x, channel.MODELS["fm_rf"], FS, rng=np.random.default_rng(5), cnr_db=8.0)
+    assert np.array_equal(a, b)       # seeded: repeatable

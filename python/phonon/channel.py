@@ -7,6 +7,10 @@ Processing chain (each stage is skipped if the model does not use it):
                -> frequency offset
     RX radio:  de-emphasis -> + noise -> RX band-pass
 
+RF models (fm_rf, fm_rf_wide; E33) replace the "air" stage and the audio noise with
+the radio link: FM modulator -> RF noise at a CNR -> IF filter -> discriminator,
+optionally keyed by a VOX and followed by a squelch tail (radio_link).
+
 Why in this order:
 * The limiter sits AFTER pre-emphasis, as in a real FM transmitter (the deviation
   limiter). So high audio frequencies, boosted by pre-emphasis, clip first.
@@ -62,6 +66,15 @@ class ChannelModel:
     # Receiver AGC (automatic gain control), see agc(): (attack s, release s).
     # SSB receivers: fast ~(0.002, 0.1), slow ~(0.01, 1.0).
     agc: tuple[float, float] | None = None
+    # A real FM radio link (see radio_link): (peak deviation Hz, IF bandwidth Hz).
+    # The noise is then RF noise at a carrier-to-noise ratio (simulate's cnr_db),
+    # added before the discriminator, instead of audio noise after it.
+    rf: tuple[float, float] | None = None
+    # VOX at the transmitting radio (see vox_mask): (attack s, hang s). RF models only.
+    vox: tuple[float, float] | None = None
+    # Receiving radio: the noise burst heard after the carrier drops, before its
+    # squelch closes. 0 = a radio with squelch tail elimination. RF models only.
+    squelch_tail_s: float = 0.0
 
 
 MODELS: dict[str, ChannelModel] = {
@@ -81,6 +94,19 @@ MODELS: dict[str, ChannelModel] = {
         "fm_mobile", "fm + frequent long dropouts (driving, obstacles): 0.5/s x 300 ms",
         band_hz=(300.0, 2800.0), emphasis_tau_s=750e-6, limiter_level=0.4,
         dropouts=(0.5, 0.3)),
+    # The same audio chain as "fm", but with the radio link itself modelled (E33):
+    # FM modulation, RF noise at a CNR, IF filter, discriminator. Below the FM
+    # threshold (~10 dB CNR) the discriminator clicks, which audio noise cannot show.
+    # IF bandwidth ~ Carson's rule for ~3 kHz audio: 2 x (2.5 + 3) = 11 kHz fits a
+    # 12.5 kHz channel, 2 x (5 + 3) = 16 kHz a 25 kHz channel. CNR is in that bandwidth.
+    "fm_rf": ChannelModel(
+        "fm_rf", "NBFM radio link, 12.5 kHz channel: 2.5 kHz deviation, 11 kHz IF, RF noise (--cnr)",
+        band_hz=(300.0, 2800.0), emphasis_tau_s=750e-6, limiter_level=0.4,
+        rf=(2500.0, 11000.0), squelch_tail_s=0.15),
+    "fm_rf_wide": ChannelModel(
+        "fm_rf_wide", "FM radio link, 25 kHz channel: 5 kHz deviation, 16 kHz IF, RF noise (--cnr)",
+        band_hz=(300.0, 2800.0), emphasis_tau_s=750e-6, limiter_level=0.4,
+        rf=(5000.0, 16000.0), squelch_tail_s=0.15),
     "ssb": ChannelModel(
         "ssb", "SSB HF: 300-2700 Hz, 20 Hz tuning offset",
         band_hz=(300.0, 2700.0), freq_offset_hz=20.0),
@@ -109,6 +135,11 @@ MODELS: dict[str, ChannelModel] = {
         band_hz=(16500.0, 21000.0),
         echoes=((0.0015, 0.3), (0.006, 0.15), (0.015, 0.05))),
 }
+
+
+# Models whose noise is set by an SNR (all but the RF ones, which take a CNR): the
+# choices of sweep.py and degrade.py.
+SNR_MODELS = [n for n, m in MODELS.items() if not m.rf]
 
 
 # --- individual stages ------------------------------------------------------
@@ -410,6 +441,132 @@ def add_noise(x: np.ndarray, snr_db: float, fs: int, rng: np.random.Generator,
     return x + rng.normal(0.0, sigma, len(x))
 
 
+# --- FM radio link (E33) ----------------------------------------------------
+#
+# Simulated in complex baseband at the audio rate: 48 kHz complex covers +-24 kHz,
+# more than the widest IF filter (16 kHz), so no oversampling is needed.
+
+VOX_THRESHOLD = 0.02   # VOX keys on a peak above this (-34 dBFS) at the radio's input
+_VOX_BLOCK_S = 0.001   # the VOX state is updated every 1 ms
+_IF_FILTER_ORDER = 6   # Butterworth: a ceramic / crystal IF filter is about this steep
+
+
+def fm_modulate(audio: np.ndarray, deviation_hz: float, full_scale: float, fs: int) -> np.ndarray:
+    """Unit-power complex FM carrier: an audio value of +-full_scale = +-deviation_hz.
+
+    The instantaneous frequency is proportional to the audio, so the phase is its
+    running sum (an integral)."""
+    phase = 2 * np.pi * (deviation_hz / full_scale) * np.cumsum(audio) / fs
+    return np.exp(1j * phase)
+
+
+def fm_discriminate(z: np.ndarray, deviation_hz: float, full_scale: float, fs: int) -> np.ndarray:
+    """Instantaneous frequency of z, scaled back to audio (+-deviation_hz -> +-full_scale).
+
+    The phase step between neighbouring samples, angle(z[n] * conj(z[n-1])), is the
+    frequency without any phase unwrapping. Near the FM threshold the noise now and
+    then turns the phasor once around the origin: a step of ~2*pi, i.e. a click.
+    That is the real discriminator's behaviour, and why the model is not audio noise."""
+    step = np.angle(z[1:] * np.conj(z[:-1]))
+    out = np.empty(len(z))
+    out[0] = 0.0
+    out[1:] = step * fs / (2 * np.pi) * (full_scale / deviation_hz)
+    return out
+
+
+def if_filter(z: np.ndarray, bandwidth_hz: float, fs: int) -> np.ndarray:
+    """The receiver's IF (channel) filter: +-bandwidth/2 around the carrier.
+
+    A low-pass with real coefficients filters I and Q alike, which is exactly a
+    band-pass centred on the carrier in complex baseband."""
+    sos = sps.butter(_IF_FILTER_ORDER, bandwidth_hz / 2, fs=fs, output="sos")
+    return sps.sosfilt(sos, z)
+
+
+def vox_mask(x: np.ndarray, fs: int, attack_s: float, hang_s: float,
+             threshold: float = VOX_THRESHOLD) -> np.ndarray:
+    """When a VOX-keyed radio transmits (True per sample), for the audio x at its input.
+
+    - Keys attack_s after the audio first rises above threshold: the start of the
+      sound is lost (the radio's PLL lock and the far squelch opening are counted
+      in the attack too).
+    - Stays keyed while the audio keeps coming back within hang_s, then unkeys.
+      A pause longer than hang_s unkeys it, and the next sound pays the attack again.
+    A small state machine over 1 ms blocks (a loop in Python, ~30 ms per minute)."""
+    blk = max(1, int(round(_VOX_BLOCK_S * fs)))
+    nb = -(-len(x) // blk)                               # ceil
+    pad = np.zeros(nb * blk)
+    pad[: len(x)] = np.abs(x)
+    active = pad.reshape(nb, blk).max(axis=1) > threshold
+    attack_b = int(round(attack_s / _VOX_BLOCK_S))
+    hang_b = int(round(hang_s / _VOX_BLOCK_S))
+    keyed = np.zeros(nb, dtype=bool)
+    on, onset, last = False, None, -10 ** 9
+    for i in range(nb):
+        if active[i]:
+            last = i
+            if onset is None:
+                onset = i
+        if i - last > hang_b:                            # silent too long: unkey, forget
+            on, onset = False, None
+        elif not on and onset is not None and i - onset >= attack_b:
+            on = True
+        keyed[i] = on
+    return np.repeat(keyed, blk)[: len(x)]
+
+
+def _falling_edges(mask: np.ndarray) -> np.ndarray:
+    """Indices where mask goes True -> False (and the end, if it is still True there)."""
+    m = np.concatenate([mask.astype(np.int8), [0]])
+    return np.flatnonzero(np.diff(m) == -1) + 1
+
+
+def radio_link(audio: np.ndarray, model: "ChannelModel", fs: int, cnr_db: float | None,
+               rng: np.random.Generator, vox_input: np.ndarray | None = None) -> np.ndarray:
+    """From the transmitting radio's modulator to the receiving radio's discriminator.
+
+    audio: the TX radio's audio after its emphasis, limiter and filter (simulate does
+    those). Returns the discriminator output (before de-emphasis), with the receiver's
+    squelch applied: silent where no carrier comes in, a noise burst of
+    model.squelch_tail_s after each carrier drop.
+
+    CNR: carrier power / noise power in the IF bandwidth. cnr_db=None: no RF noise
+    (but the squelch tail is still noise, at any level: without a carrier the
+    discriminator output does not depend on the noise level).
+
+    The squelch is assumed open while the carrier is on, also at a low CNR (squelch
+    off / "monitor", as for data reception); a real squelch would close below its
+    threshold as well. vox_input: the audio the VOX listens to (simulate passes the
+    radio's input); the carrier is on everywhere if model.vox is None.
+    """
+    deviation_hz, if_bw_hz = model.rf
+    full_scale = model.limiter_level or 1.0
+    n = len(audio)
+    keyed = (vox_mask(vox_input if vox_input is not None else audio, fs, *model.vox)
+             if model.vox else np.ones(n, dtype=bool))
+    z = fm_modulate(audio, deviation_hz, full_scale, fs) * keyed
+    # complex white noise: N0 = C / (CNR * B_IF) per Hz, so N0 * fs per complex sample
+    if cnr_db is not None:
+        n0 = 1.0 / (10 ** (cnr_db / 10) * if_bw_hz)
+        sigma = np.sqrt(n0 * fs / 2)
+    else:
+        sigma = 0.0
+    noise = np.zeros(n, dtype=complex)
+    off = ~keyed
+    if sigma > 0:
+        noise = sigma * (rng.standard_normal(n) + 1j * rng.standard_normal(n))
+    elif off.any():   # no carrier and no noise: the tail still needs some noise
+        noise[off] = rng.standard_normal(off.sum()) + 1j * rng.standard_normal(off.sum())
+    d = fm_discriminate(if_filter(z + noise, if_bw_hz, fs), deviation_hz, full_scale, fs)
+    # the receiver's squelch: open with the carrier, plus the tail after each drop
+    heard = keyed.copy()
+    tail = int(round(model.squelch_tail_s * fs))
+    for e in _falling_edges(keyed):
+        if e < n:                    # a drop inside the recording (not its end)
+            heard[e: e + tail] = True
+    return np.where(heard, d, 0.0)
+
+
 # --- the whole channel ------------------------------------------------------
 
 def peak_reference_power(x: np.ndarray) -> float:
@@ -431,8 +588,13 @@ def simulate(
     snr_db: float | None = None,
     rng: np.random.Generator | None = None,
     snr_reference: str = "average",
+    cnr_db: float | None = None,
 ) -> np.ndarray:
     """Pass audio x through the channel model. snr_db=None means no noise.
+
+    RF models (model.rf, E33) take cnr_db instead of snr_db: RF noise at that
+    carrier-to-noise ratio in the IF bandwidth (radio_link). Their path is the radio
+    link itself: echoes, fading, offset and dropouts are not part of them.
 
     snr_reference: "average" - SNR relative to the signal's mean power (default);
                    "peak"    - relative to a sine with the same peak (see
@@ -442,6 +604,10 @@ def simulate(
     """
     rng = rng if rng is not None else np.random.default_rng()
     y = np.asarray(x, dtype=np.float64)
+    if model.rf:
+        _check_rf_model(model, snr_db)
+    elif cnr_db is not None or model.vox or model.squelch_tail_s:
+        raise ValueError(f"{model.name}: CNR, VOX and squelch tail need an RF model (fm_rf ...)")
 
     # TX radio
     if model.emphasis_tau_s:
@@ -458,6 +624,11 @@ def simulate(
     # measured run-5 room, fsk4 2.9 -> 8.5 dB), i.e. ~8 dB more noise for OFDM
     # that a real transmitter would not cause.
     tx_peak_power = peak_reference_power(y) if snr_reference == "peak" else 0.0
+
+    if model.rf:
+        # the radio link replaces the audio path; the VOX listens to the radio's input
+        y = radio_link(y, model, fs, cnr_db, rng, vox_input=np.asarray(x, dtype=np.float64))
+        return _rx_radio(y, model, fs)
 
     # propagation
     if model.echoes:
@@ -494,11 +665,30 @@ def simulate(
         y = emphasis(y, model.emphasis_tau_s, fs, inverse=True)
     if snr_db is not None:
         y = add_noise(y, snr_db, fs, rng, signal_power)
+    return _rx_radio(y, model, fs, emphasis_done=True)
+
+
+def _rx_radio(y: np.ndarray, model: ChannelModel, fs: int, emphasis_done: bool = False) -> np.ndarray:
+    """The receiving radio after its detector, and the sound card that records it."""
+    if model.emphasis_tau_s and not emphasis_done:
+        y = emphasis(y, model.emphasis_tau_s, fs, inverse=True)
     if model.band_hz:
         y = bandpass(y, model.band_hz, fs, model.filter_order)
     if model.agc:
         y = agc(y, fs, *model.agc)
     if model.clock_ppm:
         y = clock_offset(y, model.clock_ppm)  # the RX sound card samples it
-
     return y
+
+
+def _check_rf_model(model: ChannelModel, snr_db: float | None) -> None:
+    """An RF model with a stage it does not model is an error, not silently ignored."""
+    if snr_db is not None:
+        raise ValueError(f"{model.name} is an RF model: give cnr_db (--cnr), not snr_db")
+    unused = [k for k, v in (("echoes", model.echoes), ("impulse_response", model.impulse_response),
+                             ("moving_echo", model.moving_echo), ("moving_source", model.moving_source),
+                             ("hf_fading", model.hf_fading), ("freq_offset_hz", model.freq_offset_hz),
+                             ("dropouts", model.dropouts))
+              if v is not None and (not isinstance(v, (tuple, float)) or v)]
+    if unused:
+        raise ValueError(f"{model.name}: an RF model does not apply {', '.join(unused)}")

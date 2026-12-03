@@ -116,7 +116,7 @@ def contact_sheet(sheet, modes, snrs, ref_img, path: Path, title: str):
 def main() -> int:
     ap = argparse.ArgumentParser(description="Picture quality vs SNR per image mode")
     ap.add_argument("--image", type=Path, default=Path("../samples/test_card.png"))
-    ap.add_argument("--channel", choices=channel.MODELS, default="fm")
+    ap.add_argument("--channel", choices=channel.SNR_MODELS, default="fm")
     ap.add_argument("--modem", choices=MODEMS, default="narrow-qpsk")
     ap.add_argument("--modes", nargs="+", choices=image_codec.MODES, default=list(image_codec.MODES))
     ap.add_argument("--snr", nargs="+", type=float, default=[10, 13, 16, 19, 22])

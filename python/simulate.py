@@ -6,10 +6,14 @@ Usage:
 Channels: ideal, cable, fm, ssb, acoustic (see phonon/channel.py).
 --ir REC_ir.wav adds a MEASURED impulse response (written by probe.py / hwtest.py).
 --snr is in dB, in a 3 kHz bandwidth. Without --snr no noise is added.
+RF models (fm_rf, fm_rf_wide: a real FM link, E33) take --cnr instead: carrier to noise
+in the IF bandwidth; --vox ATTACK_MS[,HANG_MS] keys the transmitting radio by VOX,
+--tail-ms sets the receiver's squelch tail (0 = squelch tail elimination).
 
 Example:
     python simulate.py ../out/test.wav ../out/test_fm.wav --channel fm --snr 8
     python decode.py ../out/test_fm.wav ../out/test_fm_rx.png
+    python simulate.py ../out/test.wav ../out/test_rf.wav --channel fm_rf --cnr 12 --vox 150,500 --ppm 30
 """
 
 import argparse
@@ -44,6 +48,13 @@ def main() -> int:
     ap.add_argument("--move", default=None, metavar="AMP_CM,HZ",
                     help="the phone itself moves +-AMP_CM at HZ (Doppler of the whole signal); "
                          "e.g. 5,1 = 0.31 m/s")
+    ap.add_argument("--cnr", type=float, default=None,
+                    help="RF models only: carrier-to-noise ratio in dB in the IF bandwidth")
+    ap.add_argument("--vox", default=None, metavar="ATTACK_MS[,HANG_MS]",
+                    help="RF models only: the transmitting radio is keyed by VOX; the first "
+                         "ATTACK_MS of sound are lost, it unkeys after HANG_MS (default 500) of silence")
+    ap.add_argument("--tail-ms", type=float, default=None,
+                    help="RF models only: squelch tail after each carrier drop (model default 150)")
     args = ap.parse_args()
 
     model = channel.MODELS[args.channel]
@@ -59,9 +70,19 @@ def main() -> int:
         model = dataclasses.replace(model, freq_offset_hz=args.offset)
     if args.ppm is not None:
         model = dataclasses.replace(model, clock_ppm=args.ppm)
+    if args.vox is not None:
+        ms = [float(v) for v in args.vox.split(",")]
+        model = dataclasses.replace(model, vox=(ms[0] / 1000, (ms[1] if len(ms) > 1 else 500.0) / 1000))
+    if args.tail_ms is not None:
+        model = dataclasses.replace(model, squelch_tail_s=args.tail_ms / 1000)
 
     x, fs = audio_io.read_wav(args.in_wav)
-    y = channel.simulate(x, model, fs, args.snr, np.random.default_rng(args.seed), args.snr_ref)
+    try:
+        y = channel.simulate(x, model, fs, args.snr, np.random.default_rng(args.seed), args.snr_ref,
+                             cnr_db=args.cnr)
+    except ValueError as e:   # e.g. --snr on an RF model, --vox on an audio one
+        print(f"Error: {e}", file=sys.stderr)
+        return 2
 
     # Keep the output inside -1..1 so the WAV is not clipped on writing.
     # (Gain does not matter to the receiver; clipping would.)
@@ -71,7 +92,10 @@ def main() -> int:
 
     args.out_wav.parent.mkdir(parents=True, exist_ok=True)
     audio_io.write_wav(args.out_wav, y, fs)
-    snr = "no noise" if args.snr is None else f"SNR {args.snr:g} dB"
+    snr = ("no noise" if args.snr is None and args.cnr is None
+           else f"CNR {args.cnr:g} dB" if args.cnr is not None else f"SNR {args.snr:g} dB")
+    if model.vox:
+        snr += f", VOX attack {model.vox[0] * 1000:g} ms hang {model.vox[1] * 1000:g} ms"
     print(f"Channel:  {model.name} ({model.description}), offset {model.freq_offset_hz:g} Hz, {snr}")
     print(f"Written:  {args.out_wav}")
     return 0

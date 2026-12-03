@@ -196,8 +196,8 @@ def plot(rows, names, configs, n_bytes, trials, ppm, path: Path, snr_ref="averag
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="BER / packet loss / image success vs SNR")
-    ap.add_argument("--channels", nargs="+", choices=channel.MODELS,
-                    default=list(channel.MODELS))
+    ap.add_argument("--channels", nargs="+", choices=channel.SNR_MODELS,
+                    default=list(channel.SNR_MODELS))   # RF models (CNR): experiments/e33_radio.py
     ap.add_argument("--configs", nargs="+", default=["fsk4:32/4e+20"],
                     help='"[MODEM:]RS_PARITY/DEPTH[e][+REPAIR%%]", e.g. 32/4e+20 qpsk:32/4e+20')
     ap.add_argument("--snr-min", type=float, default=-2)

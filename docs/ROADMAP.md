@@ -88,9 +88,13 @@ No new features until it is closed (the author). Left:
 - FT8-style ideas (a branch);
 - an audit before the repository goes public;
 - simulation:
-  - hundreds of rooms (pyroomacoustics, measured room impulse response sets);
+  - hundreds of rooms (pyroomacoustics) DONE (DESIGN E32, RX-13, TX-7); measured room
+    impulse response sets not yet;
   - before the two-radio stage, a radio model: VOX attack and squelch tail, FM below
-    threshold with discriminator clicks;
+    threshold with discriminator clicks DONE in `channel.py` (DESIGN E33: fm_rf,
+    fm_rf_wide, --cnr / --vox / --tail-ms). Found: a single-segment narrow-16qam with
+    its start lost is not joined late by its fast postamble. A port to `channel.rs`
+    only with the author's yes;
 - radios: acoustic coupling through the two 433 MHz handhelds, then a cable, then two-way
   modems in branches (half-duplex first);
 - an SDR receiver to measure the radios.

@@ -155,6 +155,8 @@ cargo run --release -p phonon-core --example constellation -- out/live/phone/REC
 & $py experiments/e32_rooms.py                              # E32: 100 simulated rooms (pyroomacoustics) x 6 modems, echo canceller off/on (~3 min) -> out/e32/
 & $ml experiments/e27_deepjscc/train.py --name air_c16 --profile air --kind air --c 16   # E27 DeepJSCC (GPU, ~1.8 h) -> out/e27/NAME/
 & $py simulate.py IN.wav OUT.wav --channel hf_poor --snr 10  # HF skywave: hf_good/moderate/poor/disturbed
+& $py simulate.py IN.wav OUT.wav --channel fm_rf --cnr 8 --vox 150,500 --ppm 30   # FM radio link: RF noise (CNR), VOX, squelch tail (fm_rf_wide: 25 kHz)
+& $py experiments/e33_radio.py                              # E33: narrow modems over the FM link, CNR threshold + VOX lead-in (~2 min) -> out/e33/
 & $py desktop.py                                             # desktop GUI (PySide6): transmit, receive (live / file)
 & $py make_shortcut.py                                       # Desktop + Start menu shortcuts: "Phonon (new UI)" (copies the built :desktop:createDistributable to %LOCALAPPDATA%\Programs\Phonon; rerun after a rebuild) + "Phonon" (PySide GUI)
 & $py ../docs/design/icon/make_icons.py                     # the Phonon icon -> Android res (adaptive, themed, notification) + phonon_gui/icon.ico

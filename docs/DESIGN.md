@@ -2174,6 +2174,52 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     69 / 73 -> 0 / 45 / 72 / 76, room-16qam 16 / 23 -> 21 / 33 (20 / 35 dB). room-16qam is
     now limited by its data (60-70 rooms "no valid packet": 16QAM needs the late energy
     below ~-13 dB).
+  - E33 a modelled FM radio link (2026-12-03, before the two-radio stage;
+    `experiments/e33_radio.py`, ~2 min on 16 cores). The "fm" model was audio only
+    (emphasis, limiter, band-pass, white audio noise). New RF models in `channel.py`
+    (`radio_link`): the same TX audio chain, then complex-baseband FM (unit carrier),
+    complex RF noise at a CNR in the IF bandwidth, a 6th-order IF filter, the
+    discriminator angle(z[n] conj z[n-1]), squelch, de-emphasis, 300-2800 Hz. `fm_rf`:
+    2.5 kHz deviation, 11 kHz IF (a 12.5 kHz channel); `fm_rf_wide`: 5 kHz, 16 kHz (25 kHz).
+    Optional VOX at the transmitting radio (`vox_mask`: attack, hang; 1 ms blocks, keys on
+    a peak above -34 dBFS) and a squelch tail (0.15 s of discriminator noise after each
+    carrier drop). `simulate.py --channel fm_rf --cnr DB [--vox ATTACK_MS,HANG_MS]
+    [--tail-ms MS]`. Checked against theory (`test_channel.py`): above threshold the
+    output noise in 300-3000 Hz is (1/3)(f2^3 - f1^3) N0 / deviation^2 within 0.3 dB (only
+    the quadrature half of the noise moves the phase); clicks: none at 20 dB CNR, 0.5/s at
+    12, 9/s at 10, 85/s at 8, 430/s at 6 dB (2.5 kHz, 11 kHz IF): the classic ~10 dB FM
+    threshold. Not modelled: a squelch closing at low CNR (assumed open, "monitor"), RF
+    fading, carrier offset (it becomes DC and is filtered out), the radio's own audio
+    response. Payload 1000 B, 30 ppm, the core's StreamReceiver, 5 seeds per point.
+    **Part A, CNR threshold** (all 5 complete from this CNR up; audio SNR there, 3 kHz):
+
+    | modem | fm_rf | + fm-comp | fm_rf_wide | + fm-comp |
+    |---|---|---|---|---|
+    | fsk4 | 3 dB (0.7) | 4 dB | 1 dB (0.8) | 3 dB |
+    | narrow-bpsk | 3 dB (-1.0) | 5 dB | 2 dB (0.7) | 3 dB |
+    | narrow-qpsk | 4 dB (1.6) | 6 dB | 3 dB (2.9) | 4 dB |
+    | narrow-16qam | 8 dB (11.6) | 10 dB | 7 dB (13.5) | 7 dB |
+
+    1. The robust modems work BELOW the FM threshold (3-4 dB CNR, hundreds of clicks per
+       second): the LDPC with interleaving takes the clicks as short bursts. Only
+       narrow-16qam needs the CNR near the threshold (8 dB).
+    2. The wide link gains 1-2 dB (more FM improvement from the larger deviation).
+    3. `--fm-comp` costs 1-2 dB at the threshold on the RF link too, as M6 found with the
+       audio model (after the de-emphasis the top carriers arrive weaker than flat noise).
+       Its gain (no limiter error floor at high SNR) depends on how hard the radio's input
+       is driven, which only a real radio shows. Off by default stays.
+    **Part B, VOX** (fm_rf, CNR 30 dB, hang 0.5 s, 2 seeds; attack 50-300 ms, lead-in
+    0-0.5 s): every case complete except narrow-16qam without a lead-in at a 300 ms
+    attack. Checked further: fsk4 / narrow-bpsk / narrow-qpsk come through even with a
+    1.2 s attack and no lead-in: the start is lost, the robust postamble at the end is
+    found and the buffered data decoded (late join). narrow-16qam is lost from ~0.4-0.6 s
+    of lost start, with or without the radio model (the start zeroed in an ideal channel:
+    no event at all), although a single segment ends with a postamble in its own (fast)
+    kind: **the fast postamble does not give a late join to a single-segment narrow-16qam
+    transmission** (a receiver gap, to examine on its own). A lead-in of 0.1 s already
+    saves the 300 ms attack. The transmissions have no pause longer than 22 ms (GAP_S), so
+    a VOX hang of any usual length never unkeys inside one.
+    Results `out/e33/results.json`, `results_summary.txt`, `results_cnr.png`.
   - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
     clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
     core_hz)` (carrier classes; experimental, no modem id), `experiments/
