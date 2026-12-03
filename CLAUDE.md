@@ -23,7 +23,11 @@ walkie-talkies and radios when there is no internet.
   - [docs/VERSIONS.md](docs/VERSIONS.md): protocol (header) vs transmitter (TX-n) vs receiver
     (RX-n) versions, `phonon/versions.py`, and the `checkpoint-*` tags of setups that worked
     live. A change of the sent audio bumps TX_VERSION, a change of what the receiver decodes
-    bumps RX_VERSION with its `live_regress.py compare` result; a new live success gets a tag.
+    bumps RX_VERSION with its `stream_regress compare` result (live + sim); a new live
+    success gets a tag.
+  - [docs/RULES.md](docs/RULES.md): what never to do (memory, threads, caps, tests), the
+    checklist of a change with commands and times, how work is done. Read before changing
+    the core, the apps or the tools.
   A change to anything normative updates PROTOCOL.md, its test vector and DECISIONS.md in
   the same commit.
 
@@ -79,6 +83,16 @@ keep a working end-to-end encode/decode at every step.
 - Bandwidth is a **configurable profile**, never a hard-coded constant.
 - Keep the prototype deterministic and testable: fixed random seeds in the simulator,
   and round-trip tests (encode -> channel -> decode -> compare).
+- **Never** (RULES.md 1, from the core's stability rework):
+  - hold a whole transmission or recording in memory, or raw audio as f64;
+  - recompute everything for every new piece;
+  - do long work under a shared lock, on the UI thread or on the microphone thread;
+  - leave a queue unbounded, start a thread per event, or leave a resource open;
+  - trust a size read from the air before its cap;
+  - swallow an error;
+  - change the on-air format without PROTOCOL.md + vector + DECISIONS;
+  - fix a test to match the code.
+  The Rust core is the reference; Python is for experiments (DECISIONS H1).
 
 ## Commands
 

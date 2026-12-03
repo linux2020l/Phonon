@@ -1,0 +1,86 @@
+# Rules for changing Phonon
+
+All code in this project is written by Claude Code with the author. These rules come from
+the core's stability rework (2026-11-30 .. 12-03, [DECISIONS.md](DECISIONS.md) H). They
+are what went wrong once, what found it, and how to keep it from coming back. Read them
+before a change to the core, the apps or the tools. The process rules that are older than
+the rework are in DECISIONS.md G.
+
+## 1. Never
+
+**Memory and time**
+- **Never hold a whole transmission or recording in memory, and never keep raw audio as
+  f64.** The raw store keeps the source's sample format (16-bit) and spools to disk in the
+  apps. Long buffers are trimmed behind what the receiver still needs.
+- **Never recompute everything at every new piece.** This covers re-solving the fountain
+  code, re-encoding all parts as base64, and rebuilding the whole picture for every
+  preview. Work grows with what is new; previews are throttled (at most ~40 per picture).
+- **Never keep a list as big as the signal when a small table gives the same answer.**
+  The analog receiver had a list of every OFDM cell: 70 MB for a 4-megapixel picture,
+  where a table per pilot phase and channel is a few kB (DECISIONS H4).
+- **Never do long work under a shared lock, on the UI thread or on the microphone thread.**
+  Decoders, second passes, post-processing, neural networks and pictures each run on their
+  own named thread. A new transmission cancels post-processing.
+- **No unbounded queues, no thread per event, no resource left open.** Receivers are closed
+  explicitly; one worker per job keeps only the newest request (`LatestWorker`).
+- **Never trust a size read from the air before checking it against a cap.** In Rust an
+  out-of-memory error is an abort, not an exception: a picture size from a header could
+  crash the app remotely. The caps are in PROTOCOL.md (receiver caps, DECISIONS C6b, F4).
+
+**Correctness**
+- **Never swallow an error silently.** A failed recorder, a full disk or an OOM while
+  encoding must reach the user as a message, and the app goes on.
+- **Never change anything on air without PROTOCOL.md, its test vector and a DECISIONS
+  record in the same commit.** The tile grid is 4 bits each way: 15 x 17 went out as 15 x 1
+  without a word, until the header encoder refused it.
+- **Never fix a test to match the code.** Find out which one is wrong. A test may be changed
+  when it checked something that is no longer meant, and the commit says why. Example:
+  test_sstv_live now feeds 16-bit audio, as the apps do.
+- **Never quote a time from a parallel or file-mode run as an effect.** Fast replays wait
+  for threads that a live microphone never waits for; use `PHONON_REALTIME=1` for real time.
+
+## 2. Checklist for a change
+
+Run from `core/` unless noted. Say how long each run takes before starting it.
+
+| check | command | time | pass |
+|---|---|---|---|
+| core unit tests + vectors | `cargo test --release -p phonon-core` | ~1 min | all green |
+| app layer | `cargo test --release -p phonon-jni` | ~1 min | all green |
+| live recordings | `cargo run --release -p phonon-core --example stream_regress -- run ../out/regress/NAME.json` then `compare BASE.json NAME.json` | ~4 min | identical when no behaviour change was meant, else none worse |
+| simulations | `... stream_regress -- sim ../out/regress/sim_NAME.json 60 2` then `compare` | ~8 min | same rule |
+| memory | `PHONON_HEAP=1` with `run` or `sim` (every step over 64 MB printed); `PHONON_NO_RX=1` for the transmitter's and channel's own share | as the run | no new large step; flat in time |
+| real time | `PHONON_REALTIME=1 ... run OUT.json REC.wav` | the recording's length | longest feed well under a second |
+| long transmissions | `sim OUT.json 1800 1 --only "CASE"`, `--grid CxR` (1..15), `PHONON_SPOOL=DIR` | 30-60 min | complete, bytes right, memory flat |
+| Kotlin | `.\gradlew.bat :shared:desktopTest` and compile both shells (`:app:compileDebugKotlin :desktop:compileKotlin`) (from `android/`) | a few min | green |
+| Python | `& $py -m pytest tests/test_core.py` (from `python/`; rebuild `phonon_core` with maturin first) | several min | only the known failures (ROADMAP) |
+| transmitter audio | `cargo run --release -p phonon-core --example tx_check -- hash OUT` and compare with the reference hash file | a few min | identical unless the audio is meant to change (then TX_VERSION) |
+
+The current baselines are named in [VERSIONS.md](VERSIONS.md). If some cases get better and
+others get worse, show the numbers and let the author decide.
+
+## 3. How work is done
+
+- **Design first**: the problem with measurements, the concrete change, what it costs, how
+  it will be checked. Code only after the author's "yes", also for steps that were planned.
+- **Small steps**: one commit per step, its tests green, pushed. A finding on the side goes
+  into the queue (ROADMAP), not into the current step.
+- **Measure before and after**: the first Rust ports were slower than numpy, and a guess
+  about where memory goes was wrong twice (S5: the one-time list, not the previews).
+  `PHONON_HEAP`, `stream_regress` (`run`, `sim`, `trace`), the `profile` spans in the core and `tx_check` exist for this.
+- **Results stay the same unless a change is meant**: a picture hash, every live
+  transmission, the transmitter's audio hash. "Probably the same" is not checked.
+- **Write the state down at milestones** (memory, these docs) and start the next large step
+  in a fresh session rather than one long one.
+
+## 4. Adding things without extra work
+
+- **A modem**: DECISIONS C6 (id appended to `header.MODEM_IDS`, never reordered; PROTOCOL.md
+  and a vector; `sweep.py` against the previous one; `table.json` regenerated).
+- **A content kind**: the codec registry (DECISIONS E6, PROTOCOL 8.1), not a new layout.
+- **A setting**: `Settings` in the shared UI (the `detectSstv` pattern), with its
+  translation in `Strings.kt`.
+- **A receiver event**: `StreamEvent` in the core, its JSON in `rxapp.rs`, the Kotlin
+  `RxModel.onEvent`; never heavy work in the event handler itself.
+- **Tools to reuse**: `stream_regress` (live + sim + compare), `trace` (every event of one
+  recording or case), the channel simulator (`channel.rs`), `constellation`, `probe.py`.

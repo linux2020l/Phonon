@@ -1,4 +1,4 @@
-# Roadmap (status 2026-11-28)
+# Roadmap (status 2026-12-03)
 
 What is done, what is next, and what was tried and rejected. Details and numbers
 are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short list.
@@ -66,6 +66,36 @@ Everything below stays planned; this only says what the first release waits for.
 | Decision-directed noise estimate (E7 variant) | lost badly on HF fading | E7 |
 
 ## Next (in this order unless decided otherwise)
+
+**Core stability rework (2026-11-30 .. 12-03, DECISIONS H, CORE.md 12, RULES.md): code done.**
+No new features until it is closed (the author). Left:
+- a new APK and the live checks: Kotlin progress + Cancel of the post-processing, a call
+  while listening, unplugging the USB audio adapter, 8K pictures, Open recording streamed
+  on the phone;
+- then a `checkpoint-*` tag (TX-6 / RX-12);
+- the four known failures of `tests/test_core.py`, which compare event lists with the old
+  reference (DECISIONS H1): `test_stream_back_to_back_and_cut_off`,
+  `test_stream_ultra_and_late_join`, `test_bridge_static_calls`, `test_bridge_receive`.
+  To decide: rewrite them to check the outcome, or remove them;
+- the neural models (`android/models/*.onnx`, 66 MB) are not in git: a fresh clone builds an
+  app without the neural modems. Where they go is the author's decision;
+- B3 (faster preamble search) waits for measurements on the phone.
+
+**Queued for after the rework (the author agreed, 2026-12-02/03):**
+- transmit: drag and drop, a Paste button (text, picture, files), many files one after
+  another as separate transmissions, archiving (to discuss);
+- the receiver's memory for very large files: completed objects on disk (~335 MB at the
+  largest 81 MB file, DECISIONS H2). Measure the transmitter's own share for such a file;
+- dropouts in the dense QAMs;
+- FT8-style ideas (a branch);
+- an audit before the repository goes public;
+- simulation:
+  - hundreds of rooms (pyroomacoustics, measured room impulse response sets);
+  - before the two-radio stage, a radio model: VOX attack and squelch tail, FM below
+    threshold with discriminator clicks;
+- radios: acoustic coupling through the two 433 MHz handhelds, then a cable, then two-way
+  modems in branches (half-duplex first);
+- an SDR receiver to measure the radios.
 
 **Neural modems in both apps (next, the author 2026-11-29; DECISIONS F3):** two modems
 `air-jscc-c16-ml` and `air-jscc-h16-ml` (E27's models) in a "Neural" tab of Transmit, the

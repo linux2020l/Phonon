@@ -234,6 +234,6 @@
    "info": "OFDM QPSK (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc12, robust header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound, twice ultra-bpsk's speed"
   }
  },
- "rx_version": "RX-11",
+ "rx_version": "RX-12",
  "tx_version": "TX-6"
 }

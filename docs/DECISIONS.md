@@ -6,7 +6,7 @@ something, read why it is the way it is, and what broke the last time it was
 different. When a decision changes, edit its record (do not delete the old reasoning:
 move it to "Superseded") and update [PROTOCOL.md](PROTOCOL.md).
 
-Status 2026-11-26. Numbers are simulated unless marked **live**.
+Status 2026-12-03. Numbers are simulated unless marked **live**.
 
 Format of a record: **Decision** / Why / Alternatives (why not) / Cost / Evidence /
 Revisit if.
@@ -507,9 +507,102 @@ recordings of bigger neural pictures no longer decode.
 - **Measure a port, do not assume it is faster**: the first Rust preamble search and
   ultra downconverter were slower than numpy (linear FFT correlations of 65536 points, a
   direct 261-tap FIR); profile before and after every native step (CORE.md 11).
+- **The rules of the stability rework** (memory, threads, caps, the checklist of a change)
+  are in [RULES.md](RULES.md).
 - **Gates and detectors need a "nothing there" test** (noise, every other modem): the
   Doppler gate passed motion tests and silently warped every other modem until the full
   test suite caught it.
+
+## H. The core's stability rework (2026-11-30 .. 12-03)
+
+The Rust core began as a line-by-line copy of the numpy prototype: whole arrays,
+everything recomputed from scratch for every new piece, event parity with Python. It
+worked on short tests and failed on long ones: the fountain code was solved again for
+every piece, queues had no bound, a whole transmission was kept as f64, there was a batch
+pass over the whole recording, calls blocked, and receivers were never closed. The rework
+fixed this step by step (plan A-E, memory notes and commits). The lessons are in
+[RULES.md](RULES.md).
+
+### H1. The Rust core is the reference; Python is for experiments (2026-11-30, the author)
+**Decision**: the receiver and the transmitter are judged on their results, not on matching
+the Python reference event for event. A change must be "not worse" on `stream_regress`
+(every live recording and 240 simulations), and identical where no change of behaviour is
+meant. **Why**: event parity locked in the prototype's design: a fix that streams or
+bounds memory changes when and how often events come. **Alternatives**: keep Python in
+lockstep. That doubles every fix, and numpy idioms do not stream. **Cost**: four
+`tests/test_core.py` tests that compare event lists with the reference fail since then
+(ROADMAP, known failures). Python stays the place for experiments, sweeps and tools. The
+on-air format still binds both: `test_spec.py`, `vectors.json`, PROTOCOL.md. **Evidence**:
+baselines in VERSIONS.md (RX-12).
+
+### H2. Receiving in bounded memory and time (plan A, P1-P7)
+**Decision**:
+- Raw audio is kept in its source format (16-bit), spooled to disk by the apps
+  (`PHONON_SPOOL` in the tools).
+- The band buffer is trimmed behind the earliest sample the receiver still needs (~61 s).
+- The fountain code is solved incrementally; the preamble search runs on a ring.
+- The segment second pass runs on its own thread (`phonon-second`).
+- Post-processing (a window-by-window retry from the store) runs on `phonon-post`, only
+  when it has a chance (at most 10 % missing and every object heard), and a new
+  transmission cancels it.
+- A transmission's result is reported once.
+
+**Why**: an app listens for hours; nothing may grow with time, and no call may block the
+audio. **Cost**: more states in `stream.rs` (closing, deferred finalize), and file replays
+need a file mode (`set_wait`) to stay deterministic. **Evidence**: longest single feed
+3.05 -> 0.08 s on a real-time replay; a 16-minute file peaks at 237 MB (was 944 MB), a
+2.7-hour file at 105 MB; receiver memory flat over 30- and 60-minute simulations. At the
+largest file (81 MB, 225 objects, 2.8 h of air-4096qam) the receiver holds at least ~335 MB:
+about 4 bytes per received byte, linear in the file's size. **Revisit if**: very large
+files must be received on small phones: keep the completed objects on disk.
+
+### H3. Transmitters stream; Build only where preparation is slow (plan E, 2026-12-02/03)
+**Decision**:
+- `TxStream` codes each block when it is read (the plan holds only order and sources).
+- The ultra mixer uses a table; the FM compensation scale is kept from the build.
+- The analog line scan and SSTV are generated while they are read.
+- The neural encoder runs when the picture is chosen, its preview in the background.
+- The Build step stays only for encrypted content while Settings asks for it: Argon2id
+  takes seconds on a phone.
+
+The sent audio is unchanged (TX-6): `tx_check hash` over 253 cases, `streamed_equals_whole`
+for analog and SSTV. **Why**: Send must start the sound without a pause, and a long
+transmission must not be held in memory. **Evidence**: `TxStream::new` for an 8 MB picture
+1.63 -> 0.03 s; ultra 13x -> 119x real time; Send with FM compensation 16.4 -> 0.03 s;
+analog 2048 x 2048 transmit peak +374 -> +107 MB.
+
+### H4. Picture receivers: the memory of one picture (2026-12-03)
+**Decision**:
+- **Analog**:
+  - no copy of the received values for a preview, inverse DCT in place;
+  - at most ~40 previews per picture (`MAX_SHOWN`);
+  - the band buffer trimmed behind the analog receiver;
+  - no list of every OFDM cell: a table per pilot phase and channel (`channel_cols`);
+  - the row groups kept only for the Python comparison (`keep_groups`).
+- **SSTV**: the live buffer holds 16-bit samples.
+
+Every picture stays bit-identical. **Alternatives**: f32 coefficients would halve a
+preview's 72 MB, but may change pixels: not taken. **Evidence** (4-megapixel analog, the
+protocol's largest: `out/regress/analog_4mp.wav`):
+- receiver time 85 -> 14 s for 292 s of audio;
+- heap peak 445 -> 196 MB, buffer 292 -> 61 s;
+- picture hash `1f3bf7fc5f6f68f8` unchanged; live 177/177 and sim 240/240 identical.
+
+SSTV's longest mode needs 39 MB instead of 78 MB, with identical events on 16-bit audio.
+
+### H5. The apps: no core call or heavy work on the UI or microphone thread (plan C1, C4)
+**Decision**:
+- Both shells make and close the receiver on the decoder thread.
+- A recorder error stops its thread and shows "Microphone lost".
+- A WAV that cannot be written is closed, and listening goes on.
+- Encoding, previews and received pictures run on latest-wins workers (`LatestWorker`):
+  one decode at a time, OOM reported as "choose a smaller size".
+- The received picture is drawn on its own thread, without a PNG round trip.
+
+**Why**: an unplugged USB audio adapter span the recorder thread at 100 % CPU, an
+exception on it crashed Android, and every partial event recomposed the whole picture on
+the decoder thread. **Evidence**: desktopTest (RecorderTest, latest-wins tests). The live
+checks (a call while listening, unplugging the adapter, 8K) wait for the next APK.
 
 ## Superseded
 

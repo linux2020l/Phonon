@@ -449,10 +449,35 @@ the protocol. The pytest backend switch (section 9) runs the whole suite against
 core as it grows.
 
 Rules for the port:
-- Python stays the reference and the place for experiments; the core never gets a feature
-  Python does not have (section 10).
+- (Until 2026-11-30: Python stays the reference; the core never gets a feature Python does
+  not have. Superseded by section 12: the core is the reference, Python is for experiments.)
 - Every on-air table (modem ids, profiles, code rates, constellations) has ONE source of
   truth; the core gets a test that compares its tables with Python's.
 - `unsafe` only in the FFI layer; parsers fuzzed (`cargo fuzz`) before the Android switch.
 - The author is new to Rust: code commented where Rust idioms are not obvious (ownership,
   `Result`, iterators), and every stage says how to build and test it.
+
+## 12. The stability rework (2026-11-30 .. 12-03)
+
+The ported core behaved like the numpy prototype it was copied from: whole arrays, work
+redone from scratch for every new piece, nothing bounded. Fine on short tests, not in an
+app that listens for hours. The rework (DECISIONS H, the rules in [RULES.md](RULES.md)):
+
+| plan | what | main commits |
+|---|---|---|
+| A | memory and blocking of the receiver: feed >= 100 ms, incremental fountain, preamble ring, raw store in the source format + spool, post-processing in windows on its own thread, segment second pass on its own thread, results once, buffer trimmed, file mode for replays | 21272d8 .. f158000 |
+| B | speed: LDPC layered normalized min-sum (0.8) in 8 f32 lanes; front-end benchmarks (the incremental search B3 waits for phone measurements) | a3830bd, 0496c1a, 16bc736 |
+| C | audits and fixes: JNI threads (C1), neural size cap 480p and decoder thread (C2), cancel flags (C3), Kotlin recorder / workers / picture thread (C4), transmitter readers and airtime (C5), sealing and receiver caps (C6) | 324ef39 .. 164e1a9 |
+| E | transmitters stream: size limits by speed dropped (E1), lazy coding + ultra table + FM scale (E2), auto-build (E3), neural preview off the Send path (E4), analog and SSTV generated while read (E5, E6) | e35c337 .. 23f4fa3 |
+| after | analog receiver memory (7b5ea9a, eefe150, b5d0141, 0b7579c), SSTV live buffer 16-bit (16bbb57), small defects (b2584d1, 07163f6, 6c5d61c, d41cff7) | |
+
+Tools made for it (`core/phonon-core/examples/`): `stream_regress` (live recordings and
+simulations through the streaming receiver, `compare`, `trace`, `PHONON_HEAP`,
+`PHONON_REALTIME`, `PHONON_SPOOL`, `PHONON_NO_RX`, `--only`, `--grid`), `tx_check` (the
+transmitter's audio hashes and speed), `ldpc_bench`, `front_bench`, `fountain_bench`,
+`constellation`; the channel simulator `channel.rs`.
+
+Still open (ROADMAP): the live checks with a new APK (Kotlin progress + Cancel of the
+post-processing, a call while listening, unplugging the USB audio adapter, 8K) and a
+checkpoint tag; four Python `test_core` tests that compare event lists with the old
+reference.
