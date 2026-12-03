@@ -53,7 +53,7 @@ Run from `core/` unless noted. Say how long each run takes before starting it.
 | real time | `PHONON_REALTIME=1 ... run OUT.json REC.wav` | the recording's length | longest feed well under a second |
 | long transmissions | `sim OUT.json 1800 1 --only "CASE"`, `--grid CxR` (1..15), `PHONON_SPOOL=DIR` | 30-60 min | complete, bytes right, memory flat |
 | Kotlin | `.\gradlew.bat :shared:desktopTest` and compile both shells (`:app:compileDebugKotlin :desktop:compileKotlin`) (from `android/`) | a few min | green |
-| Python | `& $py -m pytest tests/test_core.py` (from `python/`; rebuild `phonon_core` with maturin first) | several min | only the known failures (ROADMAP) |
+| Python | `& $py -m pytest tests/test_core.py` (from `python/`; rebuild `phonon_core` with maturin first) | ~4 min | all green |
 | transmitter audio | `cargo run --release -p phonon-core --example tx_check -- hash OUT` and compare with the reference hash file | a few min | identical unless the audio is meant to change (then TX_VERSION) |
 
 The current baselines are named in [VERSIONS.md](VERSIONS.md). If some cases get better and

@@ -479,5 +479,5 @@ transmitter's audio hashes and speed), `ldpc_bench`, `front_bench`, `fountain_be
 
 Still open (ROADMAP): the live checks with a new APK (Kotlin progress + Cancel of the
 post-processing, a call while listening, unplugging the USB audio adapter, 8K) and a
-checkpoint tag; four Python `test_core` tests that compare event lists with the old
-reference.
+checkpoint tag. (The four Python `test_core` tests that compared event lists with the old
+reference now judge the outcome: 2026-12-03.)

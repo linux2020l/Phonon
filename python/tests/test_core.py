@@ -617,6 +617,43 @@ def _compare_stream(x, chunk=4800):
     return [e[1] for e in ref_dones]
 
 
+def _stream_not_worse(x, chunk=4800):
+    """stream.StreamReceiver vs core.StreamReceiver fed the same pieces, judged on the
+    outcome. Since 2026-11-30 the core is the reference (DECISIONS H1): when and how often
+    its events come is its own (second pass and post-processing on threads, results once),
+    so only this is required: every transmission the old reference received complete, the
+    core receives complete too, with the same objects. Returns the core's results."""
+    from phonon import stream
+    ref_done = []
+
+    def emit(kind, **d):
+        if kind == "done":
+            ref_done.append(d["result"])
+
+    ref = stream.StreamReceiver(events=emit)
+    ours = core.StreamReceiver()
+    got = []
+    x = np.asarray(x, float)
+    for i in range(0, len(x), chunk):
+        ref.feed(x[i:i + chunk])
+        ours.feed(x[i:i + chunk].tolist())
+        got += ours.take_events()
+    ref.flush()
+    ours.flush()
+    got += ours.take_events()
+    dones = [e[1] for e in got if e[0] == "done" and e[1] is not None]
+    # (a core result is complete when every object arrived, as ReceiveResult.ok)
+    complete = [r for r in dones if all(v is not None for v in r["objects"].values())]
+    for rr in ref_done:
+        if rr is not None and rr.ok:
+            assert any(r["objects"] == rr.objects for r in complete),                 "the old reference received a transmission complete that the core did not"
+    return dones
+
+
+def _complete(r) -> bool:
+    return r is not None and all(v is not None for v in r["objects"].values())
+
+
 def test_stream_simple_long_and_hybrid():
     """A picture; a long transmission whose third preamble is lost (the segment is
     decoded at the predicted place); a hybrid picture (the part changes)."""
@@ -647,14 +684,16 @@ def test_stream_back_to_back_and_cut_off():
     p = pipeline.ProtocolParams(modem="air-16qam")
     a, b = (bytes(rng.integers(0, 256, 4000, dtype=np.uint8)) for _ in range(2))
     tx = np.concatenate([pipeline.transmit(a, params=p), np.zeros(9600), pipeline.transmit(b, params=p)])
-    r = _compare_stream(_noisy(tx, 20, rng))
-    assert len(r) == 2
+    r = _stream_not_worse(_noisy(tx, 20, rng))
+    assert [x["objects"] for x in r if _complete(x)] == [{0: a}, {0: b}]
     data = bytes(rng.integers(0, 256, 9000, dtype=np.uint8))
     first = pipeline.transmit(data, params=p)
     more = pipeline.transmit_objects([data], pipeline.Layout(), params=p, more=1)
     tx = np.concatenate([first[: len(first) * 2 // 3], more])
-    r = _compare_stream(_noisy(tx, 20, rng))
-    assert r and r[-1] is not None
+    r = _stream_not_worse(_noisy(tx, 20, rng))
+    # a result for the cut-off transmission (complete or not: neither receiver completes it
+    # from these two pieces alone; the app's RxMemory does, test_receive_memory)
+    assert r and r[-1]["image_id"] == packets.make_image_id(data)
 
 
 def test_stream_ultra_and_late_join():
@@ -664,11 +703,12 @@ def test_stream_ultra_and_late_join():
     rng = np.random.default_rng(13)
     data = bytes(rng.integers(0, 256, 1500, dtype=np.uint8))
     tx = pipeline.transmit(data, params=pipeline.ProtocolParams(modem="ultra-qpsk"))
-    r = _compare_stream(_noisy(tx, 14, rng))
-    assert r and r[-1] is not None
+    r = _stream_not_worse(_noisy(tx, 14, rng))
+    assert r and _complete(r[-1]) and r[-1]["objects"] == {0: data}
     tx = pipeline.transmit(bytes(rng.integers(0, 256, 6000, dtype=np.uint8)),
                            params=pipeline.ProtocolParams(modem="air-16qam", postamble=True))
-    _compare_stream(_noisy(tx[len(tx) // 3:], 20, rng))
+    # heard from a third in: whatever the old reference made of it, the core at least
+    _stream_not_worse(_noisy(tx[len(tx) // 3:], 20, rng))
 
 
 _TX_CASES = [
@@ -1041,7 +1081,10 @@ def test_bridge_static_calls():
     from phonon import analog
     from phonon.modem import MODEMS
     b = _bridge()
-    assert json.loads(core.app_call("modem_choices")) == json.loads(b.modem_choices())
+    # the neural modems are the core's alone (the Python bridge was retired before them)
+    got = json.loads(core.app_call("modem_choices"))
+    assert [c for c in got if not c[0].endswith("-ml")] == json.loads(b.modem_choices())
+    assert {c[0] for c in got if c[0].endswith("-ml")} == {"air-jscc-h16-ml", "air-jscc-c16-ml"}
     for m in list(MODEMS) + list(analog.ANALOG_MODEMS):
         assert core.app_call("takes_band", json.dumps([m])) == str(b.takes_band(m))
         assert core.app_call("modem_info", json.dumps([m])) == b.modem_info(m)
@@ -1288,36 +1331,26 @@ def _same_bridge_events(got, ref):
         assert a == c, (k, a, c)
 
 
-def _same_status(got, ref):
-    """The bridge's status_json == the core's, except the lamps (input and pilot fade too: the
-    core's own rules since 2026-12-02, test_rx_status_equal) and the fields only the core has."""
-    g, r = json.loads(got), json.loads(ref)
-    for f in ("snr_db", "need_db"):
-        a, c = g.pop(f), r.pop(f)
-        assert (a is None) == (c is None) and (a is None or abs(a - c) < 1e-6)
-    for f in ("input", "pilot", "preamble", "header", "data", "picture", "content", "pale", "pilot_merged"):
-        g.pop(f, None)
-        r.pop(f, None)
-    assert g == r
-
-
 def _rx_both(b, pcm_pieces, tmp_path, passphrase=""):
     """Feed the same 16-bit pieces to the bridge's Receiver and to the core's; compare the
-    events, the lamps after each piece, and at the end file_info and the parts."""
+    outcome: a transmission the bridge received complete is complete in the core too, and
+    at the end file_info, the file and the parts are the same. The events on the way (when
+    and how often) and the lamps are the core's own since it is the reference (DECISIONS H1,
+    2026-11-30); rx_status has its own Rust tests."""
     lis = _Listener()
     ref = b.Receiver(lis)
     h = core.rx_new()
     got = []
     for piece in pcm_pieces:
-        n0 = len(lis.events)
         ref.feed_pcm16(piece)
-        ev = core.rx_feed(h, piece)
-        got += ev
-        _same_bridge_events(ev, lis.events[n0:])
-        _same_status(core.rx_call(h, "status_json", json.dumps([-20.0])), ref.status_json(-20.0))
+        got += core.rx_feed(h, piece)
     ref.flush()
     got += core.rx_flush(h)
-    _same_bridge_events(got, lis.events)
+
+    def ok_dones(ev):
+        return sum(1 for k, j in ev if k == "done" and json.loads(j).get("ok"))
+
+    assert ok_dones(got) >= ok_dones(lis.events)
     assert core.rx_call(h, "receiving") == str(ref.receiving)
     d1, d2 = tmp_path / "a", tmp_path / "b"
     for pw in ["", passphrase] if passphrase else [""]:

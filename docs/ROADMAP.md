@@ -73,10 +73,8 @@ No new features until it is closed (the author). Left:
   while listening, unplugging the USB audio adapter, 8K pictures, Open recording streamed
   on the phone;
 - then a `checkpoint-*` tag (TX-6 / RX-12);
-- the four known failures of `tests/test_core.py`, which compare event lists with the old
-  reference (DECISIONS H1): `test_stream_back_to_back_and_cut_off`,
-  `test_stream_ultra_and_late_join`, `test_bridge_static_calls`, `test_bridge_receive`.
-  To decide: rewrite them to check the outcome, or remove them;
+- (done 2026-12-03: the four old `tests/test_core.py` tests judge the outcome, not the
+  event order: `_stream_not_worse`, `_rx_both`; the whole file passes, 144 tests.)
 - (done 2026-12-03, 37f0293: the neural models are in git; both builds check them against
   `android/models.sha256`.)
 - B3 (faster preamble search) waits for measurements on the phone.
@@ -96,6 +94,9 @@ No new features until it is closed (the author). Left:
 - radios: acoustic coupling through the two 433 MHz handhelds, then a cable, then two-way
   modems in branches (half-duplex first);
 - an SDR receiver to measure the radios.
+- **final UI polish, after the new features** (the author, 2026-12-03): the author has
+  an artifact of how the app should look, made in another Claude account. Discuss it with
+  the author before any change.
 
 **Neural modems in both apps (next, the author 2026-11-29; DECISIONS F3):** two modems
 `air-jscc-c16-ml` and `air-jscc-h16-ml` (E27's models) in a "Neural" tab of Transmit, the
