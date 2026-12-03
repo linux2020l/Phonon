@@ -8,6 +8,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -83,8 +84,15 @@ fun TransmitScreen(wide: Boolean) {
     }
     if (wide && isDesktop) TransmitDesktop()
     else if (wide) Panes(true, { TxPresets(); QueuePanel(false); TxContent(true) }, { TxModems() }, { TxActions(); TxPacketMap(); TxAdvanced() })
-    else Panes(false, { TxPresets(); QueuePanel(false); TxContent(); TxModems(); TxActions(); TxPacketMap(); TxAdvanced() })
+    else TransmitPhone()
 }
+
+/** The phone's one column, without the effects above (LayoutStabilityTest draws it alone). */
+@Composable
+internal fun TransmitPhone() =
+    // the packet map last: it comes with the first build and its height follows the content,
+    // so nothing may stand under it (layout check L2: Advanced jumped by its height)
+    Panes(false, { TxPresets(); QueuePanel(false); TxContent(); TxModems(); TxActions(); TxAdvanced(); TxPacketMap() })
 
 @Composable
 private fun TxPresets() {
@@ -104,6 +112,7 @@ private fun TxPresets() {
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun TxContent(wide: Boolean = false) {
     val t = TxModel
@@ -130,12 +139,15 @@ private fun TxContent(wide: Boolean = false) {
                 // (the crop editor is a mode of its own: the size line and the buttons that
                 // would replace the picture wait until Done / Cancel)
                 if (!t.editing) Text(t.info, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                if (!t.editing) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // the buttons wrap onto a second row on a narrow phone, and Crop is always
+                // there (greyed out without a picture): layout check L3, four buttons in one
+                // row squeezed Paste into a column of letters and pushed the screen down
+                if (!t.editing) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { IncomingContent.pick("image/*") }) {
                         Text(tr("Pick picture"))
                     }
                     TestCardButton { label, action -> OutlinedButton(onClick = action) { Text(label) } }
-                    if (img != null && !t.editing) OutlinedButton(onClick = { t.editing = true }) {
+                    OutlinedButton(onClick = { t.editing = true }, enabled = img != null) {
                         Text(if (t.edit.identity) tr("Crop") else tr("Crop ✓"))
                     }
                     OutlinedButton(onClick = { IncomingContent.paste() }) { Text(tr("Paste")) }
@@ -330,14 +342,20 @@ private fun TxActions() {
         // self-test: listen on this device while it transmits (full duplex)
         OutlinedButton(onClick = { RxModel.listen(); if (upToDate) t.play() }, enabled = upToDate && !t.playing && !RxModel.listening,
             modifier = Modifier.fillMaxWidth()) { Text(tr("Self-test: listen while sending")) }
-        if (keyMissing) Hint(tr("Encryption is on: enter a passphrase (Advanced)."))
-        Text(t.planLine(), fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+        // one place of a fixed size for the progress and the plan / note / warning, as on
+        // the PC's action bar (layout check L2: the bar, the time and the note used to come
+        // and go below the buttons and push everything under them)
         val total = if (t.playingAirtime > 0) t.playingAirtime else t.airtime
-        if (t.playing && total > 0) {
-            LinearProgressIndicator(progress = { (minOf(t.position, total) / total).toFloat() }, modifier = Modifier.fillMaxWidth())
-            Text(String.format(Locale.US, "%.1f / %.1f s", minOf(t.position, total), total), fontSize = 12.sp)
-        }
-        if (t.playNote.isNotEmpty()) Hint(t.playNote)
+        val onAir = t.playing && total > 0
+        LinearProgressIndicator(progress = { if (onAir) (minOf(t.position, total) / total).toFloat() else 0f },
+            modifier = Modifier.fillMaxWidth().alpha(if (onAir) 1f else 0f))
+        Text(when {
+            onAir -> String.format(Locale.US, "%.1f / %.1f s", minOf(t.position, total), total)
+            keyMissing -> tr("Encryption is on: enter a passphrase (Advanced).")
+            t.playNote.isNotEmpty() -> t.playNote
+            else -> t.planLine()
+        }, fontSize = 12.sp, fontFamily = FontFamily.Monospace, minLines = 2, maxLines = 2,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }
 
@@ -409,9 +427,10 @@ internal fun TxPacketMap(desk: Boolean = false) {
         }
         Hint(tr("Grey: not sent yet · green: sent · amber: on air. K of N are needed per part."))
     }
-    val shown: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit =
-        if (!stale) body else { { Column(Modifier.alpha(0.4f)) { body() } } }
-    if (desk) Panel(tr("Packets"), content = shown) else Section(tr("Packets"), content = shown)
+    // dimmed on the panel itself: wrapping the rows in one more Column lost the panel's
+    // spacing between them, and the map shrank by 8-20 px whenever it dimmed (layout check L1)
+    val dim = Modifier.alpha(if (stale) 0.4f else 1f)
+    if (desk) Panel(tr("Packets"), dim, content = body) else Section(tr("Packets"), dim, content = body)
 }
 
 /** "Test card" with a choice: the small one (640 x 480) or Full HD (1920 x 1080, with a row

@@ -24,6 +24,7 @@ val UK: Map<String, String> = mapOf(
     "Stopped after %.0f s" to "Зупинено через %.0f с",
     "Stopping: decoding the last %.0f s heard…" to "Зупиняю: декодую останні %.0f с почутого…",
     "Open recording (WAV)" to "Відкрити запис (WAV)",
+    "Open WAV…" to "Відкрити WAV…",
     "Decoding the recording…" to "Декодую запис…",
     "Decoding the recording… %d %%" to "Декодую запис… %d %%",
     "Recording decoded" to "Запис декодовано",

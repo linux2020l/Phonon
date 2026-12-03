@@ -103,7 +103,21 @@ fix at a time, before/after, on both platforms:
   on air-256qam, ~280 a second while a recording decodes; now 16); the core's status at
   most every 100 ms while listening (forced at the end). `RxBudgetTest` holds the budget:
   at most one UI-thread run per 50 ms of decoding.
-- Then the other screens against RULES 5.
+- Layout check done (automated UI testing, step 2): `LayoutStabilityTest` walks Transmit
+  (PC 1400x900, phone 412x900) and Receive (a picture, a file) through their states, set
+  in the models without the core, and fails when an element with the same text moves or
+  changes size (report + a PNG per state in `build/reports/layout-stability`). It found 8
+  (L1-L8), fixed: the dimmed packet map lost its row spacing (L1); the phone's progress /
+  note / packet map pushed the column (L2: one fixed status slot, the map last); four
+  picture buttons squeezed Paste on a phone (L3: they wrap, Crop always there); the PC
+  toolbar's Crop came and went (L4); the SNR text and progress line came with the header
+  (L5: lines kept); Open recording vanished while listening (L7: Listen | Open WAV… in
+  one row); the picture area vanished for a file (L8: it stays and names the file).
+  Accepted: the preamble log (last card) moves as results arrive above it (L6); the phone's
+  crop editor shifts what is under it. Checked: the old C3 rule fails it (Done -323 px).
+- Next (automated UI testing): performance budgets (compositions per state change), a
+  monkey test with a fixed seed, a UI test with every new feature; Settings, Keys,
+  Channel and Transmit's text / voice / file / queue states into the layout check.
 
 **Queued for after the rework (the author agreed, 2026-12-02/03):**
 - transmit: drag and drop, a Paste button (text, picture, files), many files one after

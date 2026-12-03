@@ -97,15 +97,21 @@ fun ReceiveScreen(wide: Boolean) {
 private fun RxButtons() {
     val m = RxModel
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (m.listening) Button(onClick = { m.stop() }, enabled = !m.stopping, modifier = Modifier.fillMaxWidth().height(56.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = LocalSignal.current.bad)) {
-            Text(if (m.stopping) tr("Stopping…") else tr("Stop listening"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-        } else Button(onClick = { m.listen() }, modifier = Modifier.fillMaxWidth().height(56.dp)) {
-            Text(tr("Listen"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-        }
-        // only while not listening: the space goes to the status while it runs (the author)
-        if (!m.listening) OutlinedButton(onClick = { m.openRecording() }, modifier = Modifier.fillMaxWidth()) {
-            Text(tr("Open recording (WAV)"))
+        // Listen / Stop and Open recording side by side, Open greyed out while listening
+        // (layout check L7: Open recording used to vanish while listening, to give the
+        // status its space, and the whole screen jumped 48-56 px at Listen and at Stop;
+        // one row keeps that space and nothing moves)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (m.listening) Button(onClick = { m.stop() }, enabled = !m.stopping, modifier = Modifier.weight(1f).height(56.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = LocalSignal.current.bad)) {
+                Text(if (m.stopping) tr("Stopping…") else tr("Stop listening"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1)
+            } else Button(onClick = { m.listen() }, modifier = Modifier.weight(1f).height(56.dp)) {
+                Text(tr("Listen"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            }
+            OutlinedButton(onClick = { m.openRecording() }, enabled = !m.listening, modifier = Modifier.height(56.dp)) {
+                Text(tr("Open WAV…"), maxLines = 1)
+            }
         }
         Hint(tr(m.statusLine))      // tr: the first line was made before the language loaded
     }
@@ -135,11 +141,14 @@ fun RxStatus(st: JsonObject?, level: Double?, s: Settings, waterfall: Boolean = 
             Waterfall(RxModel.waterfall, s, Modifier.weight(1f), compact = true)
         } else LampStrip(st, vertical = false, modifier = Modifier.fillMaxWidth().height(30.dp))
         Meters(st, level)
-        st?.get("text")?.jsonPrimitive?.content?.takeIf { it.isNotEmpty() }?.let { Hint(it) }
+        // the SNR text (2 lines) and what is arriving (1 line) keep their lines when empty:
+        // layout check L5, they came with the header and pushed the waterfall / picture down
+        Text(st?.get("text")?.jsonPrimitive?.content ?: "", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, minLines = 2, maxLines = 2,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         // what is arriving and how far; its name and size are on the picture's caption
-        st?.get("progress")?.jsonPrimitive?.content?.takeIf { it.isNotEmpty() }?.let {
-            Text(it.substringAfter(" — "), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-        }
+        Text(st?.get("progress")?.jsonPrimitive?.content?.substringAfter(" — ") ?: "", fontWeight = FontWeight.SemiBold,
+            fontSize = 14.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }
 
@@ -238,14 +247,20 @@ private fun Meter(title: String, value: String, frac: Float, mark: Float?, color
 private fun RxPicture(size: Modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f)) {
     val m = RxModel
     val sig = LocalSignal.current
-    if (m.picture == null && m.file != null) return
+    // the area stays when a file or a message arrives instead of a picture (layout check L8:
+    // it vanished and the packet map jumped up by its height); it names what is arriving,
+    // the file card below has the details
+    val f = m.file
     Box(size.clip(RoundedCornerShape(10.dp)).background(sig.scope),
         contentAlignment = Alignment.Center) {
         val pic = m.picture
         if (pic != null) Image(pic, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
             filterQuality = FilterQuality.Medium)
-        else Text(if (m.listening) tr("Listening… nothing received yet.") else tr("Press Listen and put the device next to the radio's speaker."),
-            color = sig.scopeFg, textAlign = TextAlign.Center, modifier = Modifier.padding(24.dp))
+        else Text(when {
+            f != null -> f["name"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotEmpty() } ?: tr("a file")
+            m.listening -> tr("Listening… nothing received yet.")
+            else -> tr("Press Listen and put the device next to the radio's speaker.")
+        }, color = sig.scopeFg, textAlign = TextAlign.Center, modifier = Modifier.padding(24.dp))
         if (m.caption.isNotEmpty()) Text(m.caption.uppercase(), fontSize = 10.sp, color = sig.scopeFg,
             modifier = Modifier.align(Alignment.BottomStart).background(sig.scope.copy(alpha = 0.7f)).padding(6.dp))
         // save it where you choose, right on the picture (the result card's button is often out of sight)

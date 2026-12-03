@@ -114,3 +114,8 @@ measured before and after, on both platforms (section 3). The rules found so far
 - **Background work reaches the UI in batches**: changes from a worker thread go into one
   ordered queue that the UI thread applies together at most ~20 times a second, never one
   UI-thread run per event (`RxModel.post`). A budget test counts the runs (`RxBudgetTest`).
+- **What comes later gets its place kept**: a line that a job fills (progress, a note, the
+  SNR text) keeps its lines while empty; a button that is not usable now is greyed out,
+  not removed; something whose height follows the content (the packet map) goes last, so
+  nothing stands under it. `LayoutStabilityTest` walks the screens through their states
+  and fails when an element moves; a new screen or state goes into it.
