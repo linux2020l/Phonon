@@ -1,4 +1,4 @@
-# Roadmap (status 2026-12-03)
+# Roadmap (status 2026-12-04)
 
 What is done, what is next, and what was tried and rejected. Details and numbers
 are in [DESIGN.md](DESIGN.md) (section numbers below); this file is the short list.
@@ -110,9 +110,51 @@ No new features until it is closed (the author). Left:
 - radios: acoustic coupling through the two 433 MHz handhelds, then a cable, then two-way
   modems in branches (half-duplex first);
 - an SDR receiver to measure the radios.
-- **final UI polish, after the new features** (the author, 2026-12-03): the author has
-  an artifact of how the app should look, made in another Claude account. Discuss it with
-  the author before any change.
+- **UI v2 = the mockup's look** (the author, 2026-12-04: "the old mockup is prettier"). The
+  artifact the author pointed to is our own mockup (`docs/design/mockup/phonon_ui.html`).
+  Plan agreed: a second set of screens in `org.phonon.ui2` on the SAME models (`TxModel`,
+  `RxModel`, `SettingsStore`), a Phonon component kit from the mockup's CSS (IBM Plex Sans
+  + Mono, cards with a thin line, own segments / switches / fields, buttons with icons,
+  accordions with a summary, scope captions and kHz axis, a big airtime clock, preset
+  cards), switched in Settings ("Interface: current / new") on both platforms, so both can
+  be compared on one device and the better parts taken from either. The author's own UI
+  decisions stay (lamp strip beside the waterfall, PC tabs in the title bar, compact
+  meters, picture on the left, the PC Transmit layout, the modem list with airtimes, the
+  queue, the Channel screen). Tag `ui-v1` before it starts; while v2 is built the old UI
+  gets fixes only; the loser is deleted once the author chooses. Order: kit + Receive,
+  then Transmit, Settings, Keys, Channel. Mockup items still missing in the app (the
+  2026-12-04 comparison): status pill (Idle / Listening / On air), values under the lamps,
+  SNR margin line, preset cards with their airtime, the clean-receiver time, the
+  one-speaker reminder by the presets, tile grid over the received picture, signature card
+  (shield icons, fingerprint, "another key" case), the kv table under the preamble log,
+  lead-in tone (VOX) and FM pre-emphasis switches on Transmit, sending defaults and Reset
+  in Settings, Try harder, the FEC-effort packet map (1.0, below).
+- **packet map with the FEC-margin gradient: in 1.0** (the author, again 2026-12-04), after
+  Receive v2. Needs a per-codeword "how hard the LDPC worked" from the core (a new capped
+  event, Rust + Python reference + test_core parity) and the advice to the sender ("LDPC
+  3/4 would have done"); design first.
+
+**Ideas kept from session notes (moved here 2026-12-04, so a new session sees them):**
+- ultra-* receive much worse live than their audible twins (ultra-256qam fails, ultra-64qam
+  only close): measure first (probe over 17-20.4 kHz on the phone + laptop: speaker / MEMS
+  response, tweeter beaming, Doppler and clock error 8x in Hz), then decide fix or label
+  "short range";
+- a two-way automatic channel test that picks the modem: after the probe, a turn-taking
+  exchange on the most robust modem, the receiver sends back the fastest modem the channel
+  carries, the transmitter offers it as a button; pauses for radios without VOX; needs a
+  small "link report" format (protocol change). Per-band bit loading can ride on the same
+  exchange (the receiver reports notches; E23 modems exist);
+- a typed core API instead of call-by-name + JSON, each receiver its own state, so other
+  shells and community mods can embed the core; new modems must never break anything (the
+  regression harness is the gate);
+- neural modems: a "repeats" setting (2-4x, the receiver averages: +3 dB per doubling);
+  later a model with more values per picture;
+- LDPC normalisation 0.8 vs 0.75: re-check on new live dense-QAM recordings (so far 0.8
+  better on 2 recordings, 0.75 on 1);
+- room-* modems against heavy reverberation (E32: room-16qam data limited by late echo
+  above ~-13 dB): TX changes allowed there (longer prefix, other carrier spacing);
+- the header kind as a parameter (needs the kind read carried through the segment layout);
+- a compact packet map in the waterfall's place when the waterfall is off.
 
 **Neural modems in both apps (next, the author 2026-11-29; DECISIONS F3):** two modems
 `air-jscc-c16-ml` and `air-jscc-h16-ml` (E27's models) in a "Neural" tab of Transmit, the
