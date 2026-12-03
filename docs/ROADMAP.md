@@ -115,9 +115,18 @@ fix at a time, before/after, on both platforms:
   one row); the picture area vanished for a file (L8: it stays and names the file).
   Accepted: the preamble log (last card) moves as results arrive above it (L6); the phone's
   crop editor shifts what is under it. Checked: the old C3 rule fails it (Done -323 px).
-- Next (automated UI testing): performance budgets (compositions per state change), a
-  monkey test with a fixed seed, a UI test with every new feature; Settings, Keys,
-  Channel and Transmit's text / voice / file / queue states into the layout check.
+- Composition budgets done (step 4): `RecomposeBudgetTest` counts, with Compose's own
+  tracer (no counters in the app), the composable calls one frequent change costs
+  (playback position, level, status, a packet, a log line, the picture, one airtime, a
+  quality step), each with a budget (~1.5x measured) and functions that must not run.
+  Fixed on the way: one airtime composed the whole modem list (189 -> 15 calls: a row
+  reads its own value through derivedStateOf; a SnapshotStateMap read wakes every reader),
+  a status every lamp segment (145 -> 46: LampStripOf skips equal lamps), a quality step on
+  the phone the whole content section (273 -> 102: QualitySlider). Checked: the old row
+  read fails it (195 > 25).
+- Next (automated UI testing): a monkey test with a fixed seed, a UI test with every new
+  feature; Settings, Keys, Channel and Transmit's text / voice / file / queue states into
+  the layout check.
 
 **Queued for after the rework (the author agreed, 2026-12-02/03):**
 - transmit: drag and drop, a Paste button (text, picture, files), many files one after

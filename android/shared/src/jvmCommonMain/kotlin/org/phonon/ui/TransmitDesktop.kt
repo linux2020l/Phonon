@@ -197,33 +197,43 @@ private fun TxModemTable(modifier: Modifier) {
         if (list.isEmpty()) Hint(if (t.family == "fav") tr("Star a modem (☆) to keep it here.") else tr("All modes of this family are hidden (Settings)."))
         if (list.any { !t.canCarry(it.id) }) Hint(tr("Greyed out: these modes carry a picture only."))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            list.forEach { m ->
-                val sel = m.id == t.modem
-                // a file, text or voice: the picture-only modems greyed out, not selectable
-                val ok = t.canCarry(m.id)
-                Row(Modifier.fillMaxWidth().height(30.dp).clip(RoundedCornerShape(5.dp))
-                    .background(if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)
-                    .clickable(enabled = ok) { t.modem = m.id }.padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f).alpha(if (ok) 1f else 0.38f), verticalAlignment = Alignment.CenterVertically) {
-                        Text(m.listName, Modifier.weight(1f), fontSize = 13.sp, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (sel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
-                        Text(m.rawText, Modifier.width(80.dp), fontSize = 12.sp, textAlign = TextAlign.End,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        AirtimeCell(if (ok) t.airtimes[m.id] else null, ok && (t.encoding || t.airtimesPending), pulse,
-                            Modifier.width(80.dp), 12.sp)
-                    }
-                    val fav = m.id in s.favourites
-                    Text(if (fav) "★" else "☆", fontSize = 15.sp, textAlign = TextAlign.Center,
-                        color = if (fav) LocalSignal.current.warn else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.width(30.dp).clickable {
-                            SettingsStore.update { it.copy(favourites = if (fav) it.favourites - m.id else it.favourites + m.id) }
-                        })
-                }
-            }
+            // a row of its own: an airtime that arrives composes its row, not the list
+            // (budget check: the whole list of 23 ran again for every value)
+            list.forEach { m -> androidx.compose.runtime.key(m.id) { DeskModemRow(m, pulse) } }
         }
         LongAirtimeNote()
+    }
+}
+
+/** One modem in the PC's table: name, raw rate, time on air, ★. */
+@Composable
+private fun DeskModemRow(m: ModemChoice, pulse: () -> Float) {
+    val t = TxModel
+    val s = SettingsStore.current
+    val sel = m.id == t.modem
+    // a file, text or voice: the picture-only modems greyed out, not selectable
+    val ok = t.canCarry(m.id)
+    // its own value only: reading the map itself would wake every row for each value
+    val air by androidx.compose.runtime.remember(m.id) { androidx.compose.runtime.derivedStateOf { t.airtimes[m.id] } }
+    Row(Modifier.fillMaxWidth().height(30.dp).clip(RoundedCornerShape(5.dp))
+        .background(if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)
+        .clickable(enabled = ok) { t.modem = m.id }.padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).alpha(if (ok) 1f else 0.38f), verticalAlignment = Alignment.CenterVertically) {
+            Text(m.listName, Modifier.weight(1f), fontSize = 13.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (sel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+            Text(m.rawText, Modifier.width(80.dp), fontSize = 12.sp, textAlign = TextAlign.End,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            AirtimeCell(if (ok) air else null, ok && (t.encoding || t.airtimesPending), pulse,
+                Modifier.width(80.dp), 12.sp)
+        }
+        val fav = m.id in s.favourites
+        Text(if (fav) "★" else "☆", fontSize = 15.sp, textAlign = TextAlign.Center,
+            color = if (fav) LocalSignal.current.warn else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(30.dp).clickable {
+                SettingsStore.update { it.copy(favourites = if (fav) it.favourites - m.id else it.favourites + m.id) }
+            })
     }
 }
 

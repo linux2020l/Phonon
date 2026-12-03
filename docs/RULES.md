@@ -119,3 +119,7 @@ measured before and after, on both platforms (section 3). The rules found so far
   not removed; something whose height follows the content (the packet map) goes last, so
   nothing stands under it. `LayoutStabilityTest` walks the screens through their states
   and fails when an element moves; a new screen or state goes into it.
+- **A frequent change wakes only what shows it**: a value that changes many times (an
+  airtime per modem, a lamp, a slider) is read by the smallest composable that shows it;
+  one entry of a `SnapshotStateMap` is read through `derivedStateOf` (a plain read wakes
+  every reader of the map). `RecomposeBudgetTest` holds a budget per change.

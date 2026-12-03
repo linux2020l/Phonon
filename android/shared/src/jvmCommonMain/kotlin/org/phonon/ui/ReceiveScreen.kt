@@ -166,11 +166,26 @@ fun RxStatus(st: JsonObject?, level: Double?, s: Settings, waterfall: Boolean = 
  */
 @Composable
 internal fun LampStrip(st: JsonObject?, vertical: Boolean, modifier: Modifier) {
-    val names = listOf("input", "pilot", "preamble", "header", "data", "picture")
+    val names = LAMP_NAMES
     val content = st?.get("content")?.jsonPrimitive?.contentOrNull ?: "picture"
     val labels = st?.get("labels")?.jsonArray?.map { it.jsonPrimitive.content } ?: (names.dropLast(1) + content)
     val pale = st?.get("pale")?.jsonArray?.map { it.jsonPrimitive.content }?.toSet() ?: emptySet()
     val merged = st?.get("pilot_merged")?.jsonPrimitive?.booleanOrNull == true
+    // the strip itself is skipped while no lamp changes: a status comes up to 10 times a
+    // second, mostly with a new SNR only (budget check: 6 segments composed again each time)
+    LampStripOf(Lamps(names.map { st?.get(it)?.jsonPrimitive?.content ?: "off" }, labels, pale, merged), vertical, modifier)
+}
+
+private val LAMP_NAMES = listOf("input", "pilot", "preamble", "header", "data", "picture")
+
+/** What the lamp strip shows; equal values = nothing to draw again. */
+@androidx.compose.runtime.Immutable
+internal data class Lamps(val states: List<String>, val labels: List<String>, val pale: Set<String>, val merged: Boolean)
+
+@Composable
+private fun LampStripOf(lamps: Lamps, vertical: Boolean, modifier: Modifier) {
+    val names = LAMP_NAMES
+    val (states, labels, pale, merged) = lamps
     // 1 = the pilot segment shown, 0 = merged into input (input takes its share)
     val pilotShare by animateFloatAsState(if (merged) 0f else 1f, tween(250), label = "pilot")
     val sig = LocalSignal.current
@@ -178,7 +193,7 @@ internal fun LampStrip(st: JsonObject?, vertical: Boolean, modifier: Modifier) {
     val order = if (vertical) names.indices.reversed() else names.indices
     @Composable
     fun segment(i: Int, m: Modifier) {
-        val state = st?.get(names[i])?.jsonPrimitive?.content ?: "off"
+        val state = states[i]
         val lit = state != "off"
         val faint = names[i] in pale
         val target = when {

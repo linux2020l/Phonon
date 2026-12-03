@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.runtime.mutableStateOf
@@ -159,8 +160,7 @@ private fun TxContent(wide: Boolean = false) {
                     Dropdown(tr("Size limit"), t.sizes.indices.map { it to t.sizes[it].first }, t.sizeIdx.coerceAtLeast(0), { t.sizeIdx = it })
                     if (!t.analogLike) Dropdown(tr("Mode"), listOf("whole" to tr("whole picture"), "hybrid" to tr("hybrid (preview + 2×2 tiles)"),
                         "tiles" to tr("2×2 tiles"), "strips" to tr("4 strips (top down)")), t.mode, { t.mode = it })
-                    LabeledSlider(if (t.modem.endsWith("-analog")) tr("Detail sent") else tr("WebP quality"), t.quality, 5f..100f,
-                        shown = { "${it.toInt()}" }) { t.quality = it }
+                    QualitySlider()
                     SwitchRow(tr("Greyscale"), tr("about a third smaller"), t.grey) { t.grey = it }
                 } else Hint(tr("SSTV: the mode fixes size and quality; the picture is cropped to fit."))
             }
@@ -193,6 +193,15 @@ private fun TxContent(wide: Boolean = false) {
             }
         }
     }
+}
+
+/** The quality slider on its own: a drag step composes the slider, not the whole content
+ *  section (budget check: 273 composable calls per step before). */
+@Composable
+private fun QualitySlider() {
+    val t = TxModel
+    LabeledSlider(if (t.modem.endsWith("-analog")) tr("Detail sent") else tr("WebP quality"), t.quality, 5f..100f,
+        shown = { "${it.toInt()}" }) { t.quality = it }
 }
 
 @Composable
@@ -232,32 +241,41 @@ private fun TxModems() {
         // button's 48 dp touch target + 2 x 2 dp padding)
         if (list.any { !t.canCarry(it.id) }) Hint(tr("Greyed out: these modes carry a picture only."))
         Column(Modifier.heightIn(max = (52 * s.modemRows).dp).nestedScroll(edge).verticalScroll(rememberScrollState())) {
-            list.forEach { m ->
-                val sel = m.id == t.modem
-                // a file, text or voice: the picture-only modems greyed out, not selectable
-                val ok = t.canCarry(m.id)
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                    .background(if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)
-                    .clickable(enabled = ok) { t.modem = m.id }.padding(horizontal = 4.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = sel, onClick = { t.modem = m.id }, enabled = ok)
-                    Row(Modifier.weight(1f).alpha(if (ok) 1f else 0.38f), verticalAlignment = Alignment.CenterVertically) {
-                        Text(m.listName, Modifier.weight(1f), fontSize = 14.sp)
-                        Text(m.rawText, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.End, modifier = Modifier.width(70.dp))
-                        AirtimeCell(if (ok) t.airtimes[m.id] else null, ok && (t.encoding || t.airtimesPending), pulse,
-                            Modifier.width(64.dp), 12.sp)
-                    }
-                    val fav = m.id in s.favourites
-                    Text(if (fav) "★" else "☆", fontSize = 20.sp, color = if (fav) LocalSignal.current.warn else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.clickable {
-                            SettingsStore.update { it.copy(favourites = if (fav) it.favourites - m.id else it.favourites + m.id) }
-                        }.padding(8.dp))
-                }
-            }
+            // a row of its own: an airtime that arrives composes its row, not the list
+            list.forEach { m -> key(m.id) { PhoneModemRow(m, pulse) } }
         }
         LongAirtimeNote()
         Hint(tr("Time on air for this content with each modem's defaults."))
+    }
+}
+
+/** One modem in the phone's list: radio button, name, raw rate, time on air, ★. */
+@Composable
+private fun PhoneModemRow(m: ModemChoice, pulse: () -> Float) {
+    val t = TxModel
+    val s = SettingsStore.current
+    val sel = m.id == t.modem
+    // a file, text or voice: the picture-only modems greyed out, not selectable
+    val ok = t.canCarry(m.id)
+    // its own value only: reading the map itself would wake every row for each value
+    val air by androidx.compose.runtime.remember(m.id) { androidx.compose.runtime.derivedStateOf { t.airtimes[m.id] } }
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+        .background(if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)
+        .clickable(enabled = ok) { t.modem = m.id }.padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(selected = sel, onClick = { t.modem = m.id }, enabled = ok)
+        Row(Modifier.weight(1f).alpha(if (ok) 1f else 0.38f), verticalAlignment = Alignment.CenterVertically) {
+            Text(m.listName, Modifier.weight(1f), fontSize = 14.sp)
+            Text(m.rawText, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.End, modifier = Modifier.width(70.dp))
+            AirtimeCell(if (ok) air else null, ok && (t.encoding || t.airtimesPending), pulse,
+                Modifier.width(64.dp), 12.sp)
+        }
+        val fav = m.id in s.favourites
+        Text(if (fav) "★" else "☆", fontSize = 20.sp, color = if (fav) LocalSignal.current.warn else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.clickable {
+                SettingsStore.update { it.copy(favourites = if (fav) it.favourites - m.id else it.favourites + m.id) }
+            }.padding(8.dp))
     }
 }
 
