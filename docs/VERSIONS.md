@@ -2,7 +2,7 @@
 
 Three things have versions, kept apart on purpose (and the program itself: `APP_VERSION`
 in `phonon/versions.py`, its features, UI and platform, shown with them on both apps as
-**Phonon v0.2 · TX-6 · RX-13 · Rust core**; the Android versionName comes from it):
+**Phonon v0.2 · TX-7 · RX-13 · Rust core**; the Android versionName comes from it):
 
 - **Protocol** (the on-air format): `header.VERSION`, sent in every header. A receiver
   reads only its own version (an older recording needs an older receiver: `live_regress.py
@@ -19,7 +19,7 @@ the core: every live recording plus 240 simulations (RULES.md 2); `live_regress.
 for the Python reference. A setup that worked live gets a **checkpoint** tag (`checkpoint-*`, pushed),
 so it can be checked out, rebuilt and compared with the current code (receiver:
 `live_regress.py run OUT.json --rev TAG`; transmitter: `git worktree add ../cp TAG`, then
-`encode.py` there). Full name of a setup: **Phonon TX-6 / RX-13 · ADP-1 · air-4096qam** (program,
+`encode.py` there). Full name of a setup: **Phonon TX-7 / RX-13 · ADP-1 · air-4096qam** (program,
 transmitter / receiver, PHY profile with its spec revision, modulation; README "Names").
 
 ## Checkpoints
@@ -40,6 +40,7 @@ transmitter / receiver, PHY profile with its spec revision, modulation; README "
 | TX-4 | a8ddd79 | v7 | new experimental modem air-1024qam-lo64 (id 29); the other modems' audio unchanged |
 | TX-5 | 012f757 | v8 | the air modems' header / meta frame / postamble in the air kind (8 symbols air BPSK, 29 copies, 0.8 s; E28, DECISIONS C7) |
 | TX-6 | 21bbfbb | v8 | files: wrapped format v2 (a compression-method byte, DECISIONS E6); pictures unchanged |
+| TX-7 | (this commit) | v8 | the room modems' header / meta frame / postamble in the air kind, their data read with offset 0 (E32, DECISIONS C9); header version unchanged on purpose: room-bpsk / -qpsk recordings of TX-6 and older are no longer read (6 live transmissions; `--rev`; the 3 room-16qam ones still are). `stream_regress`: live otherwise identical by content (112 -> 106 complete = those 6), sim 176 = 176 complete, only the 29 room-16qam cases changed (new audio): lost codewords +0 dB 174 -> 137, +2 55 -> 45, +4 16 -> 19, +10 9 -> 12; E32 complete room-bpsk 68 / 67 -> 68 / 70, room-qpsk 69 / 73 -> 72 / 76, room-16qam 16 / 23 -> 21 / 33 (20 / 35 dB). New baselines `live_tx7.json`, `sim_tx7.json` |
 
 ## Receiver
 

@@ -229,11 +229,14 @@ total_blocks` when total_blocks > 0, a band (if any) is allowed for that modem (
   bits (reference; any combining is allowed). It is read with frequency offset 0 (the air
   pilot's dewarping, 14, removes the clock error and the Doppler; the preamble's own
   offset is biased by a long room echo: -2 Hz at 50 cm, DESIGN E28), and so is the data
-  of these modems.
+  of these modems. The room modems (since TX-7) send no pilot: their data is read with 0
+  too, the receiver's first-block check (15.3: the cyclic prefixes' offset, RX-13) taking
+  out what is left; they are acoustic modems, a radio's real offset is not expected.
 - **Which**: `pipeline.uses_fast_header(modem)` (normative, the receiver checks it): the
-  air header for every `air-*` modem in its own band (no custom band); the fast header
-  for the other modems whose modulation is 16QAM or denser and for `air-*` with a custom
-  band; the robust one otherwise. A custom band that does not contain 400-2600 Hz
+  air header for every `air-*` and `room-*` modem in its own band (no custom band; room
+  since TX-7, DESIGN E32, DECISIONS C9); the fast header for the other modems whose
+  modulation is 16QAM or denser and for `air-*` with a custom band; the robust one
+  otherwise. A custom band that does not contain 400-2600 Hz
   forces the robust header. The blip (4) says robust (up) or fast (down: the fast or
   the air header, the receiver tries both). A header received in the other kind than its modem
   requires is garbage.
@@ -757,7 +760,8 @@ All computed by running the reference code, never typed in:
   interleaved block, a fountain repair symbol, OFDM blocks (narrow BPSK / QPSK / 16QAM,
   room QPSK, air 16QAM / 1024QAM, ultra QPSK; no PAPR reduction), fsk4 block, robust header
   signal, the air header's block bytes and signal (no PAPR reduction), both preambles, wrapped file, analog meta frame, analog training values, analog
-  block split, ultra shift-up of a known baseband, air pilot tone. Bytes as SHA-256 + the
+  block split, ultra shift-up of a known baseband, air pilot tone, the header kind of every
+  modem (5 "Which", plus custom bands; TX-7). Bytes as SHA-256 + the
   first bytes; signals as SHA-256 of round(x * 2^24) (int32) + the first samples.
 - An independent implementation from this document's text: `tests/test_spec.py` (LDPC H
   and encoder, fountain, packet, header with own CRC-16 and RS, OFDM blocks, preambles).

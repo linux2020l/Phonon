@@ -257,6 +257,29 @@ preamble's own estimate: its 50 ms tones cannot outlast a room's reverberation. 
 one more demodulation + decoding of a segment's first block, only when it is not all
 decoded.
 
+### C9. The air header for the room modems too (TX-7, 2026-12-03, E32)
+**Decision**: `room-bpsk`, `room-qpsk`, `room-16qam` (own band) send header, meta frame and
+postamble in the air kind (C7), and their data is read with offset 0 (RX-13 C8 takes out
+the rest). **Why**: E32, 100 simulated rooms: room-16qam's fast header (8 ms prefix) was
+not read in 73, the robust header of room-bpsk / -qpsk (4-FSK, 16 ms tones) in 24, the
+air header (8 air BPSK symbols, 29 soft-combined copies over 300 Hz - 20 kHz) in none.
+**Evidence**: complete of 100 rooms at 5 / 10 / 20 / 35 dB: room-bpsk 15 / 56 / 68 / 67
+-> 31 / 59 / 68 / 70; room-qpsk 0 / 37 / 69 / 73 -> 0 / 45 / 72 / 76; room-16qam (fast
+-> air) 16 / 23 -> 21 / 33 at 20 / 35 dB (robust: 14 / 30). Noise only (no room, 10 seeds,
+30 ppm): the air header is lost below +2 dB, the robust one reads there, but room-bpsk's
+data needs +4 dB either way (both 10/10 from +4); room-qpsk 0 -> 9/10 at +6 dB. The header
+is 0.8 s instead of 2.18 s (robust) per segment. **Cost**: the robust header's reach
+below the data's threshold (it only helped completing a picture over several repeats at
+~0-2 dB); no real frequency offset for the room modems (acoustic; a radio has narrow);
+not yet live-tested at 2-3 m, where a laptop speaker beams the upper band; and, the
+header version kept (the author, 2026-12-03, protocol not frozen), the room recordings
+of TX-6 and older are no longer read (6 room-bpsk / -qpsk live transmissions, all complete
+before; read them with `--rev`; the 3 room-16qam ones still are). Simulated regression:
+176 = 176 complete, room-16qam's lost codewords fewer near the threshold, +3 at +4 / +10 dB. **Rejected**: the robust header for room-16qam (24 rooms lost, 2.2 s);
+reading both kinds for room (the kind read would have to replace the modem's kind in
+every segment position: ~8 places in the core for 9 test recordings); bumping the header
+version (every live recording unreadable).
+
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND
 frequency, +-300 Hz), then a 30 ms chirp whose direction tells the header kind.

@@ -138,12 +138,14 @@ def uses_fast_header(modem: str) -> bool:
 
     Returns the header kind: False = robust, True = fast, header.AIR = the air
     kind (v8): the air profile's modems in their own band, whose fast header broke
-    on a room's echo at 50 cm (header.AIR, DESIGN E28)."""
+    on a room's echo at 50 cm (header.AIR, DESIGN E28), and since TX-7 the room
+    profile's (E32, 100 simulated rooms: the fast header was lost in 73, the robust
+    one in 24, the air header in none; DECISIONS C9)."""
     base, band = split_band(modem)
     if band is not None and not (band[0] <= header.FAST_HEADER_BAND_HZ[0]
                              and band[1] >= header.FAST_HEADER_BAND_HZ[1]):
         return False
-    if band is None and base.startswith("air"):
+    if band is None and (base.startswith("air") or base.startswith("room")):
         return header.AIR
     return (base_modulation(base) in ("16qam", "64qam", "256qam", "1024qam", "4096qam")
             or base.startswith("air"))

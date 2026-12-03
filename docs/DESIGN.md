@@ -2168,6 +2168,12 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     / 73, narrow-qpsk 42 / 42 unchanged; live and simulated regression identical. The run
     computes each room once (`out/e32/irs/`): recomputing it per reception on 16 processes
     ran the PC (32 GB) out of memory. Results `out/e32/rx12.json` (before), `tie_never.json`.
+    Fix of 2 and 3 (TX-7, DECISIONS C9): the room modems send the air header (hdr_*.json,
+    air_*.json, lo_robust.json): read in all 100 rooms (fast 27, robust 76); complete at
+    5 / 10 / 20 / 35 dB room-bpsk 15 / 56 / 68 / 67 -> 31 / 59 / 68 / 70, room-qpsk 0 / 37 /
+    69 / 73 -> 0 / 45 / 72 / 76, room-16qam 16 / 23 -> 21 / 33 (20 / 35 dB). room-16qam is
+    now limited by its data (60-70 rooms "no valid packet": 16QAM needs the late energy
+    below ~-13 dB).
   - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
     clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
     core_hz)` (carrier classes; experimental, no modem id), `experiments/

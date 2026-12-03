@@ -259,7 +259,7 @@ with frequency hopping, `modem_fsk.HEADER_PARAMS`, 2.18 s); it is not a data mod
 1000-2000 Hz); the band travels in the header, everything else passes the full name through
 (use `split_band(name)[0]` for rules by modem). Since header v4, 16QAM and air modes use a fast header instead (the same bytes in
 `narrow-bpsk`, 0.24 s, `pipeline.uses_fast_header`); since v8 the air modems (own band) use
-the AIR header (`header.AIR`: 8 symbols air BPSK, 29 copies, 0.8 s; `uses_fast_header`
+the AIR header (and the room modems since TX-7, E32) (`header.AIR`: 8 symbols air BPSK, 29 copies, 0.8 s; `uses_fast_header`
 returns the kind False / True / "air", truthy = fast) and are read with frequency offset 0
 (`pipeline.data_freq_offset`, E28); the preamble's blip direction (up = robust, down = fast
 or air) tells the receiver which one follows. The receiver is settings-free;

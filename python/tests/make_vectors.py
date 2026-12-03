@@ -77,6 +77,13 @@ def vectors() -> dict:
     base = 0.3 * np.sin(2 * np.pi * 1000 * t) + 0.2 * np.sin(2 * np.pi * 2500 * t)
     v["ultra_shift_up"] = _signal(ultra.shift_up(base))
     v["pilot_air"] = _signal(doppler.pilot(4800, doppler.AIR_PILOT_HZ))
+    # PROTOCOL 5 "Which": the header kind every modem sends (normative; TX-7 moved room
+    # to the air kind), plus custom bands on both sides of the fast header's band
+    from phonon import modem as _modem, pipeline
+    kind = {False: "robust", True: "fast", header.AIR: "air"}
+    names = list(_modem.MODEMS) + ["narrow-16qam@1000-2000", "narrow-16qam@400-2600",
+                                    "air-qpsk@300-20000", "room-qpsk@800-6000", "room-16qam@300-3000"]
+    v["header_kind"] = {n: kind[pipeline.uses_fast_header(n)] for n in names}
     return v
 
 

@@ -55,7 +55,9 @@ pub fn header_kind(modem: &str) -> Kind {
             return Kind::Robust;
         }
     }
-    if band.is_none() && base.starts_with("air") {
+    // the air header: air (E28) and, since TX-7, room (E32: a room's echo broke the fast
+    // header in 73 of 100 rooms and the robust one in 24, the air header in none)
+    if band.is_none() && (base.starts_with("air") || base.starts_with("room")) {
         return Kind::Air;
     }
     if matches!(base_modulation(base), "16qam" | "64qam" | "256qam" | "1024qam" | "4096qam") || base.starts_with("air") {

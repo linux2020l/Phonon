@@ -130,6 +130,22 @@ fn header_vectors() {
     check_signal("header_air", &m.modulate_block(&header::air_block(&coded)));
 }
 
+/// PROTOCOL 5 "Which": every modem's header kind as the reference has it.
+#[test]
+fn header_kind_vector() {
+    let all = vectors();
+    let kinds = all["header_kind"].as_object().unwrap();
+    assert!(kinds.len() > 20, "the vector lists every modem");
+    for (name, k) in kinds {
+        let want = match k.as_str().unwrap() {
+            "air" => Kind::Air,
+            "fast" => Kind::Fast,
+            _ => Kind::Robust,
+        };
+        assert_eq!(phonon_core::receiver::header_kind(name), want, "{name}");
+    }
+}
+
 #[test]
 fn wrapped_file_vector() {
     let data = b"hello, world
