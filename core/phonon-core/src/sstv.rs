@@ -1323,7 +1323,10 @@ struct LivePic {
 /// the steps). feed() 48 kHz audio, take_events().
 pub struct Live {
     pub detect_without_vis: bool,
-    buf: Vec<f32>,
+    /// the audio kept, as 16-bit samples (x 32768): the last picture is drawn again from
+    /// it at its end, so a long mode keeps minutes (Pasokon P7: 407 s, 78 MB as f32, 39 MB
+    /// so). The apps' audio is 16-bit (i / 32768): kept exactly.
+    buf: Vec<i16>,
     base: usize,
     n: usize,
     pic: Option<LivePic>,
@@ -1331,6 +1334,16 @@ pub struct Live {
     next_vis: usize,
     next_novis: usize,
     ignore_before: f64,
+}
+
+/// A sample as the live buffer keeps it (x 32768, rounded): a 16-bit one (i / 32768)
+/// exactly, any other within 1 / 65536.
+fn to_i16(v: f64) -> i16 {
+    (v * 32768.0).round().clamp(-32768.0, 32767.0) as i16
+}
+
+fn from_i16(v: i16) -> f64 {
+    v as f64 / 32768.0
 }
 
 const CHECK_S: f64 = 1.0;
@@ -1356,7 +1369,7 @@ impl Live {
     }
 
     pub fn feed(&mut self, x: &[f64]) {
-        self.buf.extend(x.iter().map(|v| *v as f32));
+        self.buf.extend(x.iter().map(|&v| to_i16(v)));
         self.n += x.len();
         while self.step() {}
     }
@@ -1428,7 +1441,7 @@ impl Live {
         let mut a = ((a_s * FS).trunc() as i64).max(self.base as i64) as usize;
         a += (DECIM - a % DECIM) % DECIM;
         let b = ((b_s * FS).trunc() as i64).min(self.n as i64).max(a as i64) as usize;
-        let x: Vec<f64> = self.buf[a - self.base..b - self.base].iter().map(|v| *v as f64).collect();
+        let x: Vec<f64> = self.buf[a - self.base..b - self.base].iter().map(|&v| from_i16(v)).collect();
         (Baseband::new(&x, SR), a as f64 / FS)
     }
 
@@ -1606,6 +1619,16 @@ impl Live {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_buffer_keeps_16_bit_audio_exactly() {
+        for i in i16::MIN..=i16::MAX {
+            let v = i as f64 / 32768.0;
+            assert_eq!(from_i16(to_i16(v)).to_bits(), v.to_bits());
+        }
+        assert_eq!(to_i16(1.5), i16::MAX);
+        assert_eq!(to_i16(-1.5), i16::MIN);
+    }
 
     /// The former whole-signal transmitter (before E6), the oracle for SstvStream.
     /// RGB bytes at the mode's size (height x width x 3) -> SSTV audio at sr.
