@@ -140,6 +140,11 @@ pub const MAX_PIXELS: usize = 1 << 22;
 pub const DEFAULT_QUALITY: u32 = 100;
 pub const CLOCK_SYMBOLS: usize = 33;
 pub const PROGRESS_SYMBOLS: usize = 8;
+/// At most about this many pictures are shown while one arrives: each is the whole
+/// picture made again (a 4-megapixel one every 8 symbols was 358 of them, the receiver's
+/// work growing with the square of the picture's length). Pictures up to ~320 symbols
+/// (~30 s on air) still show every 8 symbols.
+pub const MAX_SHOWN: usize = 40;
 const LAYOUT_IMAGE: u8 = 1;
 const FS: f64 = 48000.0;
 
@@ -888,7 +893,7 @@ impl Receiver {
             self.result = Some(p.clone());
             return Some(p);
         }
-        if crate::jscc::is_neural(&self.header.modem) || avail - self.shown_sym < PROGRESS_SYMBOLS {
+        if crate::jscc::is_neural(&self.header.modem) || avail - self.shown_sym < PROGRESS_SYMBOLS.max(n_sym / MAX_SHOWN) {
             return None; // neural: the picture at the end only
         }
         // the symbols after the last whole block join the shown picture: appended to the
