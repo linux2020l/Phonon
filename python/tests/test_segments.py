@@ -173,17 +173,18 @@ def test_fast_header_for_16qam():
     """16QAM and wide modes use the 0.24 s fast header (since v4): the
     transmission is ~1.9 s shorter per segment and still decodes; a preamble
     whose blip was misread (fast <-> robust) still finds its header, since the
-    receiver tries the other kind too."""
+    receiver tries the other kind too. (narrow-*: the room modems send the air
+    header since TX-7, DECISIONS C9; that kind is locked by the header_kind vector.)"""
     import dataclasses
-    fast = pipeline.ProtocolParams(modem="room-16qam")
-    assert fast.fast_header and not pipeline.ProtocolParams(modem="room-qpsk").fast_header
+    fast = pipeline.ProtocolParams(modem="narrow-16qam")
+    assert fast.fast_header is True and not pipeline.ProtocolParams(modem="narrow-qpsk").fast_header
     payload = np.random.default_rng(10).bytes(3000)
     tx = pipeline.transmit(payload, params=fast)
     robust_len = header.n_samples(False) - header.n_samples(True)
     assert robust_len > 1.9 * FS
     rx = channel.add_noise(tx, 30, FS, np.random.default_rng(11))
     r = pipeline.receive(rx)
-    assert r.ok and r.payload == payload and r.modem == "room-16qam"
+    assert r.ok and r.payload == payload and r.modem == "narrow-16qam"
     orig = sync.find_all_preambles
     flipped = lambda *a, **k: [dataclasses.replace(s, fast_header=not s.fast_header)  # noqa: E731
                                for s in orig(*a, **k)]
@@ -349,8 +350,10 @@ def test_headers_announce_the_whole_transmission():
 def test_robust_header_retried_at_earlier_timing(monkeypatch):
     """E14: in a reverberant room the preamble's timing lands late and the robust
     header reads only a few ms earlier. The receiver retries at those shifts and
-    returns the shift as part of the timing (the data is read with it)."""
-    h = header.Header(modem="room-bpsk", rs_parity=0, depth=4, fec="ldpc12", first_block=0,
+    returns the shift as part of the timing (the data is read with it). The retry is
+    for any robust header: narrow-bpsk, since the room modems send the air header
+    (TX-7, DECISIONS C9) and a robust one naming them is rejected as the wrong kind."""
+    h = header.Header(modem="narrow-bpsk", rs_parity=0, depth=4, fec="ldpc12", first_block=0,
                       n_blocks=3, image_id=0x1234, total_blocks=3)
     sig = header.modulate(h)
     true_at = 5000
