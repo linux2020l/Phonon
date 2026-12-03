@@ -136,14 +136,11 @@ cargo run --release -p phonon-core --example constellation -- out/live/phone/REC
 & $py probe.py analyze ../out/hwtest/rec_probe.m4a                 # analyze a real recording of it
 & $py simulate.py IN.wav OUT.wav --channel ideal --ir ../out/hwtest/REC_ir.wav --snr 30  # measured path
 & $py simulate.py IN.wav OUT.wav --channel ideal --hand 0.5,0.32,10,1 --snr 30 --ppm 30   # waved hand (moving echo)
-& $py experiments/e4_analog.py --band narrow                # E4 (historic: the DCT analog, run at commit f7fa25b)
 & $py experiments/hf_study.py                               # E6: HF fading (Watterson) vs modem (~11 min) -> out/hf/
 & $py experiments/e7_noise_weights.py                       # E7: soft-bit weights per carrier (~12 min) -> out/e7/
 & $py experiments/e8_fast_fsk.py                            # E8: faster 4-FSK for FM vs fsk4 / narrow-bpsk (~7 min) -> out/e8/
 & $py experiments/e9_header_margin.py                       # E9: does the header fail before the data? (~7 min) -> out/e9/
 & $py experiments/e10_uneven_qam.py                         # E10: uneven QAM across the air band (~60 min) -> out/e10/
-& $py experiments/e11_analog_agc.py                         # E11 (historic: the DCT analog, run at commit f7fa25b)
-& $py experiments/e15_line_scan.py                          # E15: analog line scan vs DCT analog (~1 min; at commit f7fa25b) -> out/e15/
 & $py experiments/e12_dense_qam.py --quick                  # E12: 256 / 1024QAM on a cable (~3 min; full grid ~20 min) -> out/e12/
 & $py experiments/e17_air_depth.py                          # E17: air interleaving depth vs dropouts (~18 min) -> out/e17/
 & $py experiments/e18_ace.py                                # E18: ACE vs clip + filter at equal peak (~2 min) -> out/e18/

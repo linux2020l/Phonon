@@ -764,7 +764,7 @@ WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
    its own fountain code, packets of all objects spread evenly over the transmission).
    The segment header (v2) carries the picture layout and the FEC type. `encode.py
    --mode whole|tiles|hybrid [--grid CxR]`; `decode.py` writes the best picture it can
-   build (preview scaled up + every tile that arrived). `degrade.py` measures the result
+   build (preview scaled up + every tile that arrived). `experiments/degrade.py` measures the result
    and writes a contact sheet of what the receiver shows.
 
    **Finding:** extra repair symbols alone did NOT make the preview survive on FM: below
@@ -1322,7 +1322,7 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     the simulator (fm: emphasis + limiter; measured rooms). Risks to measure: limiter /
     PAPR, channel-estimate error turning into picture noise. If analog wins at low SNR:
     HDA next (DC / low coefficients in a digital layer).
-    **First prototype (2026-11-25, `experiments/e4_analog.py`):** 320x240, full-plane DCT
+    **First prototype (2026-11-25, `experiments/e4_analog.py`, code at commit f7fa25b):** 320x240, full-plane DCT
     per Y / Cb / Cr (4:2:0), log-spaced chunks (90 for Y, 72 per chroma plane), 6-bit
     variance codes, greedy chunk selection for the body length, g ~ lambda^(-1/4), a fixed
     random permutation over the body, our OFDM with scattered pilots (the data modem's own
@@ -2245,7 +2245,7 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
   - E11 analog picture under a receiver's AGC (2026-11-26, review: "AGC distorts the
     DCT amplitudes"). `channel.ChannelModel.agc = (attack s, release s)` (peak
     envelope per ms, one-pole attack / release, gain to a constant level, on signal +
-    noise as in a radio); `experiments/e11_analog_agc.py`, narrow-analog PSNR vs the
+    noise as in a radio); `experiments/e11_analog_agc.py` (code at commit f7fa25b), narrow-analog PSNR vs the
     sender's preview on SSB (3 trials):
 
     | AGC | 5 dB | 10 | 15 | 20 | 30 |
