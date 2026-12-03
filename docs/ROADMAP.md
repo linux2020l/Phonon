@@ -79,6 +79,23 @@ No new features until it is closed (the author). Left:
   `android/models.sha256`.)
 - B3 (faster preamble search) waits for measurements on the phone.
 
+**UI rework (from 2026-12-04, the author: "fix the UI like the core"; RULES.md 5).** UI v2
+below is paused meanwhile. Audit with numbers (`UiAuditBench`, `PHONON_AUDIT=1`), then one
+fix at a time, before/after, on both platforms:
+- C3 done: the crop editor works on a draft (Done applies it once, Cancel drops it), is a
+  mode of its own, nothing is encoded or built while it is open; the packet map keeps its
+  place (dimmed while a change is built); "Crop after picking" off by default
+  (`cropAfterPick`). Tests `CropDraftTest`, `CropLayoutTest` (Compose UI test: the old rule
+  moved the editor's Done from y 567 to 244 when a build finished).
+- C1: the PC microphone came in 250 ms bursts (Java Sound's 1 s line buffer): the waterfall,
+  level and status jump 4x a second. A 100 ms buffer gave none; check for overruns, then
+  measure the phone (a block-timing log).
+- C2: the waterfall: a ring buffer instead of a shift per sample, cos/sin tables, off the
+  recorder thread (1.2-4.4 % of a PC core now; the phone more).
+- C4: Receive: the status and the packet map at most ~10 updates a second, in batches, not
+  one coroutine per event.
+- Then the other screens against RULES 5.
+
 **Queued for after the rework (the author agreed, 2026-12-02/03):**
 - transmit: drag and drop, a Paste button (text, picture, files), many files one after
   another as separate transmissions, archiving (to discuss);

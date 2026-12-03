@@ -212,6 +212,8 @@ object TxModel {
     /** Encode the content with the current settings (the core keeps it for the build and
      *  for the airtime list); off the UI thread. */
     fun encode() {
+        // not while the crop editor is open (C3): its frame is a draft until Done
+        if (editing) return
         val snapshot = key()
         // the core holds the content AND the signal built from it: encoding again while it
         // plays swaps what the player reads (a turn of the phone re-ran this and the sound
@@ -355,7 +357,7 @@ object TxModel {
     /** Build without a button press (E3): after each change, once the content is encoded,
      *  unless a Build step stays (needsBuildStep) or nothing new is to be built. */
     fun autoBuild() {
-        if (needsBuildStep() || encoding || playing || !hasSource() || keyMissing()) return
+        if (editing || needsBuildStep() || encoding || playing || !hasSource() || keyMissing()) return
         val k = key()
         if (builtKey == k || failedKey == k) return
         build()
@@ -465,7 +467,7 @@ object TxModel {
     fun stop() = player.stop()
 
     /** A new picture to send: no edit yet; the crop editor opens if Settings ask for it. */
-    fun setImage(bytes: ByteArray, name: String, crop: Boolean = SettingsStore.current.cropStep) {
+    fun setImage(bytes: ByteArray, name: String, crop: Boolean = SettingsStore.current.cropAfterPick) {
         image = bytes
         imageName = name
         edit = org.phonon.app.PicEdit()

@@ -50,7 +50,10 @@ data class Settings(
     val queueGapS: Int = 2,                    // the queue: seconds of silence between two transmissions
     val buildEncrypted: Boolean = true,        // encrypted content keeps a Build step (Argon2id: seconds on a phone; E3)              // warn when the chosen modem needs longer on air (min; 0 = never; E1)
     // pictures (ROADMAP 21)
-    val cropStep: Boolean = true,              // the crop editor opens after a picture is picked
+    // the crop editor opens after a picture is picked; off by default (the author, 2026-12-04).
+    // (renamed from cropStep: settings files saved every field, so the old name's "true"
+    // would have kept it on; an unknown key is ignored on load)
+    val cropAfterPick: Boolean = false,
     val callsignOnPicture: Boolean = false,    // draw the callsign into a corner of sent pictures
     val callsign: String = "",
     val callsignCorner: String = "bottom-left",

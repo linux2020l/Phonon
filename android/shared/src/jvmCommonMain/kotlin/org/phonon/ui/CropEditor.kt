@@ -41,18 +41,27 @@ import org.phonon.app.PlatformImages
 /**
  * Crop before sending (ROADMAP 21): the whole picture with a frame dragged by its corners
  * (or moved by its middle), free or locked to a ratio, plus a quarter turn and mirrors.
- * Every change goes straight into TxModel.edit, so the size and the airtimes follow it
- * live (the encode waits for a pause in the dragging).
+ *
+ * The editor works on a DRAFT of its own (UI rework C3, 2026-12-04): a drag changes only
+ * the draft, which only this editor reads, so nothing else on the screen redraws and
+ * nothing is encoded or built while the frame moves. Done hands the draft to
+ * TxModel.edit once (one encode follows); Cancel drops it. It used to write TxModel.edit
+ * on every move: each pause re-encoded the photo and rebuilt the signal, and the packet
+ * map that came back with the build took half of the editor's space (the author: the
+ * editor "shrinks by itself").
  */
 @Composable
-fun CropEditor(bytes: ByteArray, frame: Modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f), onDone: () -> Unit) {
+fun CropEditor(bytes: ByteArray, frame: Modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f)) {
     val t = TxModel
     val sig = LocalSignal.current
     var ratio by remember(bytes) { mutableStateOf("free") }
+    // the draft, from the edit in force when the editor opened
+    var draft by remember(bytes) { mutableStateOf(t.edit) }
     // the picture turned and mirrored (not cropped), small enough for the screen
-    val view by produceState<ImageBitmap?>(null, bytes, t.edit.rot, t.edit.flipH, t.edit.flipV) {
+    val view by produceState<ImageBitmap?>(null, bytes, draft.rot, draft.flipH, draft.flipV) {
+        val e = draft
         value = withContext(Dispatchers.Default) {
-            runCatching { Pictures.editorView(bytes, t.edit)?.let { PlatformImages.imageBitmap(it) } }.getOrNull()
+            runCatching { Pictures.editorView(bytes, e)?.let { PlatformImages.imageBitmap(it) } }.getOrNull()
         }
     }
     // frame: the picture's box (a phone: 4:3 across the width; the PC: what is left above the controls)
@@ -70,7 +79,7 @@ fun CropEditor(bytes: ByteArray, frame: Modifier = Modifier.fillMaxWidth().aspec
                 detectDragGestures(
                     onDragStart = { p ->
                         val (ox, oy, dw, dh) = area()
-                        val e = t.edit
+                        val e = draft
                         val corners = listOf(e.l to e.t, e.r to e.t, e.l to e.b, e.r to e.b)
                             .map { (x, y) -> Offset(ox + x * dw, oy + y * dh) }
                         val near = corners.withIndex().minByOrNull { (it.value - p).getDistance() }!!
@@ -85,11 +94,11 @@ fun CropEditor(bytes: ByteArray, frame: Modifier = Modifier.fillMaxWidth().aspec
                         if (grab == 0) return@detectDragGestures
                         change.consume()
                         val (_, _, dw, dh) = area()
-                        t.edit = dragged(t.edit, grab, d.x / dw, d.y / dh, ratioOf(ratio, img), img.width.toFloat() / img.height)
+                        draft = dragged(draft, grab, d.x / dw, d.y / dh, ratioOf(ratio, img), img.width.toFloat() / img.height)
                     })
             }) {
                 val (ox, oy, dw, dh) = fitted(size.width, size.height, img)
-                val e = t.edit
+                val e = draft
                 val l = ox + e.l * dw; val tp = oy + e.t * dh; val r = ox + e.r * dw; val b = oy + e.b * dh
                 val shade = Color.Black.copy(alpha = 0.55f)
                 // dim what is cut away, then the frame and its corner handles
@@ -107,17 +116,20 @@ fun CropEditor(bytes: ByteArray, frame: Modifier = Modifier.fillMaxWidth().aspec
     }
     // "Done" first, right under the picture (the author, 2026-12-02): the button used most,
     // and on a phone the controls below it may be off the screen
-    Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text(tr("Done")) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { t.edit = draft; t.editing = false }, modifier = Modifier.weight(1f)) { Text(tr("Done")) }
+        OutlinedButton(onClick = { t.editing = false }) { Text(tr("Cancel")) }
+    }
     Segmented(null, listOf("free" to tr("Free"), "1:1" to tr("1:1"), "4:3" to tr("4:3"), "16:9" to tr("16:9"), "orig" to tr("Orig.")), ratio) { v ->
         ratio = v
         val img = view ?: return@Segmented
-        ratioOf(v, img)?.let { k -> t.edit = largest(t.edit, k, img.width.toFloat() / img.height) }
+        ratioOf(v, img)?.let { k -> draft = largest(draft, k, img.width.toFloat() / img.height) }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedButton(onClick = { t.edit = t.edit.turned() }) { Text(tr("⟳ 90°"), fontSize = 13.sp) }
-        OutlinedButton(onClick = { t.edit = t.edit.mirroredH() }) { Text(tr("⇋"), fontSize = 16.sp) }
-        OutlinedButton(onClick = { t.edit = t.edit.mirroredV() }) { Text(tr("⇵"), fontSize = 16.sp) }
-        OutlinedButton(onClick = { t.edit = PicEdit(); ratio = "free" }) { Text(tr("Reset"), fontSize = 13.sp) }
+        OutlinedButton(onClick = { draft = draft.turned() }) { Text(tr("⟳ 90°"), fontSize = 13.sp) }
+        OutlinedButton(onClick = { draft = draft.mirroredH() }) { Text(tr("⇋"), fontSize = 16.sp) }
+        OutlinedButton(onClick = { draft = draft.mirroredV() }) { Text(tr("⇵"), fontSize = 16.sp) }
+        OutlinedButton(onClick = { draft = PicEdit(); ratio = "free" }) { Text(tr("Reset"), fontSize = 13.sp) }
     }
 }
 

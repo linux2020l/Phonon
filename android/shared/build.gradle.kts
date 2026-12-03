@@ -38,7 +38,15 @@ kotlin {
         }
         val desktopTest by getting {
             // Skia's native part for this PC (the app gets it from :desktop)
-            dependencies { implementation(kotlin("test")); implementation(compose.desktop.currentOs) }
+            dependencies {
+                implementation(kotlin("test")); implementation(compose.desktop.currentOs)
+                // Compose's own test rules (Apache-2.0, tests only, not shipped): layout checks
+                // of the screens without a window or a mouse (UI rework, RULES 5)
+                @OptIn(org.jetbrains.compose.ExperimentalComposeLibrary::class)
+                implementation(compose.uiTest)
+                // Dispatchers.Main on the PC (the models post to it), as :desktop has it
+                implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.8.1")
+            }
         }
     }
 }

@@ -68,7 +68,8 @@ fun TransmitDesktop() = CompactUi {
                 // the picture at most 360 dp high (the author: smaller), the packets below in the
                 // rest of the column (their own scroll when many); text and files take it all
                 TxMainArea(if (t.content == "picture" && !t.editing) Modifier.height(360.dp) else Modifier.weight(1f))
-                if (t.mapRows.isNotEmpty() && t.builtKey == t.key())
+                // (the map's place does not depend on the build: a change dims it, RULES 5)
+                if (t.mapRows.isNotEmpty() && !t.editing)
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { TxPacketMap(desk = true) }
                 else if (t.content == "picture" && !t.editing) Spacer(Modifier.weight(1f))
             }
@@ -126,13 +127,14 @@ private fun TxMainArea(modifier: Modifier) {
     val sig = LocalSignal.current
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (t.incomingNote.isNotEmpty()) Text(t.incomingNote, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
-        QueuePanel(desk = true)
+        // the crop editor owns this column while open: nothing above or below it comes or goes
+        if (!t.editing) QueuePanel(desk = true)
         when (t.content) {
             "picture" -> {
                 val img = t.image
                 // cropping: the picture fills the space above the crop controls, which stay in view
                 if (t.editing && img != null) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CropEditor(img, Modifier.fillMaxWidth().weight(1f)) { t.editing = false }
+                    CropEditor(img, Modifier.fillMaxWidth().weight(1f))
                 } else Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(sig.scope),
                     contentAlignment = Alignment.Center) {
                     val p = t.preview
@@ -144,7 +146,7 @@ private fun TxMainArea(modifier: Modifier) {
                     if (t.previewPending) Text(tr("network preview…"), fontSize = 10.sp, color = sig.scopeFg,
                         modifier = Modifier.align(Alignment.TopEnd).background(sig.scope.copy(alpha = 0.7f)).padding(6.dp))
                 }
-                Text(t.info, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                if (!t.editing) Text(t.info, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
             }
             "file" -> Panel(null, Modifier.weight(1f)) {
                 Text(if (t.file == null) tr("No file chosen") else t.fileName, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)

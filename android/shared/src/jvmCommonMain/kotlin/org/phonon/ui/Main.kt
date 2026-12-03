@@ -232,8 +232,8 @@ private fun PicturesSection() {
     val s = SettingsStore.current
     fun set(f: (Settings) -> Settings) = SettingsStore.update(f)
     Section(tr("Pictures")) {
-        SwitchRow(tr("Crop after picking"), tr("frame, ratio, turn, mirror; Crop on Transmit any time"), s.cropStep) { v ->
-            set { it.copy(cropStep = v) } }
+        SwitchRow(tr("Crop after picking"), tr("frame, ratio, turn, mirror; Crop on Transmit any time"), s.cropAfterPick) { v ->
+            set { it.copy(cropAfterPick = v) } }
         SwitchRow(tr("Callsign on the picture"), tr("what people see, as on SSTV pictures (the signature proves the sender)"),
             s.callsignOnPicture) { v ->
             // the key's callsign as a start when none is set

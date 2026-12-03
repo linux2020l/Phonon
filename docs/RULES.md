@@ -90,3 +90,19 @@ others get worse, show the numbers and let the author decide.
   `RxModel.onEvent`; never heavy work in the event handler itself.
 - **Tools to reuse**: `stream_regress` (live + sim + compare), `trace` (every event of one
   recording or case), the channel simulator (`channel.rs`), `constellation`, `probe.py`.
+
+## 5. The apps' UI (the UI rework, from 2026-12-04)
+
+The UI gets the same treatment as the core: audit with numbers, then one fix at a time, each
+measured before and after, on both platforms (section 3). The rules found so far:
+
+- **A panel's size and place never depend on background work.** Something that comes later
+  (a build, a decode) is shown in a place kept for it, or the last result stays dimmed
+  while the next is made; a panel does not appear and vanish with a job. (C3: the packet
+  map came back after every automatic build and took half of the crop editor's space.)
+- **An editor works on a draft.** A drag or a typed character changes only the editor's
+  own state; the model gets the result once, on Done, and only then is anything encoded or
+  built. Cancel drops the draft. (C3: every move of the crop frame was the real edit, so
+  every pause re-encoded a 12 MP photo, ~0.7 s on the PC, and rebuilt the signal.)
+- **An editor is a mode of its own**: while it is open, what would replace its subject
+  (other pickers, the queue, size lines) waits; nothing around it comes or goes.

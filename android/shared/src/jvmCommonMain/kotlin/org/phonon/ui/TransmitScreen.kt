@@ -67,14 +67,17 @@ fun TransmitScreen(wide: Boolean) {
         if (t.sizeIdx < 0) t.sizeIdx = t.defaultSize
     }
     // the content follows its settings at once (encoding one picture is quick); the pause
-    // makes a burst of changes cost one encode; the signal waits for Build
-    LaunchedEffect(t.content, t.image, t.file, t.text, t.voice, t.edit, t.stamp(), t.sizeIdx, t.mode, t.quality.toInt(), t.grey, t.modem, t.playing) {
+    // makes a burst of changes cost one encode. Not while the crop editor is open (UI rework
+    // C3): the picture is encoded once, after Done, with the frame chosen there
+    LaunchedEffect(t.content, t.image, t.file, t.text, t.voice, t.edit, t.stamp(), t.sizeIdx, t.mode, t.quality.toInt(), t.grey, t.modem, t.playing, t.editing) {
+        if (t.editing) return@LaunchedEffect
         delay(300)
         t.encode()
     }
     // the signal follows too (stability plan E3), once the content is encoded: its plan
     // takes milliseconds. A passphrase waits for a longer pause (its key derivation is slow).
-    LaunchedEffect(t.key(), t.encodeVersion, t.encoding, t.playing, SettingsStore.current.buildEncrypted) {
+    LaunchedEffect(t.key(), t.encodeVersion, t.encoding, t.playing, SettingsStore.current.buildEncrypted, t.editing) {
+        if (t.editing) return@LaunchedEffect
         delay(if (t.encrypt) 1000 else 300)
         t.autoBuild()
     }
@@ -111,7 +114,7 @@ private fun TxContent(wide: Boolean = false) {
         when (t.content) {
             "picture" -> {
                 val img = t.image
-                if (t.editing && img != null) CropEditor(img) { t.editing = false }
+                if (t.editing && img != null) CropEditor(img)
                 else Box((if (wide) Modifier.fillMaxWidth().height(210.dp) else Modifier.fillMaxWidth().aspectRatio(4f / 3f))
                     .clip(RoundedCornerShape(10.dp)).background(sig.scope),
                     contentAlignment = Alignment.Center) {
@@ -124,8 +127,10 @@ private fun TxContent(wide: Boolean = false) {
                     if (t.previewPending) Text(tr("network preview…"), fontSize = 10.sp, color = sig.scopeFg,
                         modifier = Modifier.align(Alignment.TopEnd).background(sig.scope.copy(alpha = 0.7f)).padding(6.dp))
                 }
-                Text(t.info, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // (the crop editor is a mode of its own: the size line and the buttons that
+                // would replace the picture wait until Done / Cancel)
+                if (!t.editing) Text(t.info, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                if (!t.editing) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { IncomingContent.pick("image/*") }) {
                         Text(tr("Pick picture"))
                     }
@@ -374,14 +379,17 @@ private fun TxAdvanced() {
 
 
 /** The packets of the built signal: grey not sent, green sent, amber on air now (follows
- *  the playback position). One row per object (picture part / file part). */
+ *  the playback position). One row per object (picture part / file part). While a change
+ *  is being built the last map stays, dimmed (RULES 5: a panel does not come and go with
+ *  background work; it used to vanish on every change and push the screen around). */
 @Composable
 internal fun TxPacketMap(desk: Boolean = false) {
     val t = TxModel
-    if (t.mapRows.isEmpty() || t.builtKey != t.key()) return
+    if (t.mapRows.isEmpty() || t.editing) return
+    val stale = t.builtKey != t.key()
     val sig = LocalSignal.current
     val faint = MaterialTheme.colorScheme.surfaceVariant
-    val pos = if (t.playing && t.moreRound == 0) t.position else -1.0
+    val pos = if (t.playing && t.moreRound == 0 && !stale) t.position else -1.0
     val state = HashMap<Pair<Int, Int>, Int>()            // 1 sent, 2 on air
     if (pos >= 0) for (b in t.blocks) {
         val c = when { b.end <= pos -> 1; b.start <= pos -> 2; else -> break }
@@ -401,7 +409,9 @@ internal fun TxPacketMap(desk: Boolean = false) {
         }
         Hint(tr("Grey: not sent yet · green: sent · amber: on air. K of N are needed per part."))
     }
-    if (desk) Panel(tr("Packets"), content = body) else Section(tr("Packets"), content = body)
+    val shown: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit =
+        if (!stale) body else { { Column(Modifier.alpha(0.4f)) { body() } } }
+    if (desk) Panel(tr("Packets"), content = shown) else Section(tr("Packets"), content = shown)
 }
 
 /** "Test card" with a choice: the small one (640 x 480) or Full HD (1920 x 1080, with a row
