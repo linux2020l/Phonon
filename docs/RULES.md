@@ -70,6 +70,12 @@ others get worse, show the numbers and let the author decide.
   `PHONON_HEAP`, `stream_regress` (`run`, `sim`, `trace`), the `profile` spans in the core and `tx_check` exist for this.
 - **Results stay the same unless a change is meant**: a picture hash, every live
   transmission, the transmitter's audio hash. "Probably the same" is not checked.
+- **A problem found on one platform is checked on the other** (the author, 2026-12-04): a bug
+  or slowness seen in the PC app is looked for in the phone app, and the other way round,
+  before the fix is designed; the finding says where it was checked and what was found
+  there. Most of the UI is one code (`android/shared`), but audio, pictures, files and
+  threads are not (`desktopMain` / `androidMain`): e.g. the PC microphone came in 250 ms
+  bursts from Java Sound's 1 s buffer, Android's AudioRecord reads differently.
 - **Write the state down at milestones** (memory, these docs) and start the next large step
   in a fresh session rather than one long one.
 
