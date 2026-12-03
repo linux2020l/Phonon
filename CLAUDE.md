@@ -152,6 +152,7 @@ cargo run --release -p phonon-core --example constellation -- out/live/phone/REC
 & $py experiments/e25_receiver_headroom.py                   # E25: what a better (neural) receiver could win (~3 min) -> out/e25/
 & $py experiments/e25_receiver_headroom.py --echo            # E25 part 2: room path vs the clean signal, echo budget (~1 min)
 & $py experiments/e29_snr_marks.py                           # E29: the SNR bar's "needs ~N dB" marks from live recordings (~3 min) -> out/e29/
+& $py experiments/e32_rooms.py                              # E32: 100 simulated rooms (pyroomacoustics) x 6 modems, echo canceller off/on (~3 min) -> out/e32/
 & $ml experiments/e27_deepjscc/train.py --name air_c16 --profile air --kind air --c 16   # E27 DeepJSCC (GPU, ~1.8 h) -> out/e27/NAME/
 & $py simulate.py IN.wav OUT.wav --channel hf_poor --snr 10  # HF skywave: hf_good/moderate/poor/disturbed
 & $py desktop.py                                             # desktop GUI (PySide6): transmit, receive (live / file)

@@ -2123,6 +2123,43 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     air-64qam +2 dB 496 -> 32, air-qpsk +4 dB 40 -> 0. Tests: `ofdm_rx`
     a_short_hole_spares_the_other_symbols, `doppler` the_track_holds_through_short_holes
     (both fail without their fix).
+  - E32 simulated rooms (2026-12-03, after the stability repair; `experiments/e32_rooms.py`,
+    pyroomacoustics 0.10.1 (MIT, in the imgsound venv only, never imported by the library)).
+    100 seeded shoebox rooms (floor 3-8 m, height 2.4-3.2 m, RT60 0.2-1.0 s Sabine with
+    uniform walls, speaker -> mic 0.3-3 m log-uniform, image source method), a 2000-byte
+    payload in room-bpsk / -qpsk / -16qam, air-16qam / -64qam, narrow-qpsk, AWGN 20 and 35
+    dB (average, 3 kHz), 30 ppm; received by the core's StreamReceiver, the late-echo
+    canceller off (new switch PHONON_NO_ECHO, `segment.rs` echo_cancel_on) and on. 1200
+    receptions, ~3 min on 16 cores. Complete of 100 (canceller off -> on):
+        room-bpsk 55 / 55 (20 and 35 dB), room-qpsk 56 / 60, room-16qam 16 / 21 -> 23,
+        air-16qam 0 / 26, air-64qam 0 / 10, narrow-qpsk 40 -> 42 / 42.
+    **The model is harsher than our real rooms**: direct-to-reverberant ratio 0-10 dB and
+    -6 .. -15 dB of energy later than 20 ms, against 9-24 dB and -15 .. -29 dB in the 13
+    measured responses (`out/hwtest/ir`); only run9 (~2 m, where only room-bpsk decoded
+    live) looks like a typical simulated room. Omnidirectional source, no furniture, no
+    speaker response: a stress test, not a forecast. Findings:
+    1. **The preamble's frequency estimate is biased by reverberation** (sync._tone_turn:
+       the phase turn within each ~50 ms Costas tone, which never reaches a steady state
+       in a room with RT60 0.5-1 s). No offset was simulated, yet |df| was 0.64 Hz median,
+       1.9 Hz at 90 %, 5.5 Hz at most. room-bpsk completes had |df| 0.26 Hz median, its
+       "no valid packet" failures (header read, every codeword lost) 1.21 Hz: beyond what
+       the room profile's own residual-offset tracking takes (+-1 Hz). Room 3 (RT60 0.58 s,
+       0.37 m, -10.5 dB after 45 ms): 1.1 Hz, block SNR -0.8 dB, nothing decoded; with the
+       offset forced to 0 block SNR 7.7 dB and complete. The same failure with the room's
+       response cut at 40 ms (inside the 45 ms prefix), so it is not the echo beyond the
+       prefix. The air modems are spared since E28 (their pilot; offset 0).
+    2. **room-16qam is lost at its header**: 73 of 100 "nothing found" at 35 dB, even in
+       mild rooms (room 2: RT60 0.22 s, -15.5 dB after 45 ms, where room-bpsk / -qpsk
+       complete). It uses the fast header (narrow-bpsk, 8 ms prefix; `uses_fast_header`:
+       16QAM "needs 16+ dB anyway"), which a room's echo breaks, as it broke air's (E28).
+       Not the offset: forcing it to 0 did not help.
+    3. The robust header (header-fsk4) fails in ~24 rooms, all very reverberant (-5 .. -8
+       dB after 45 ms, RT60 0.5-1 s, 1.3-3 m): worse than any measured room.
+    4. The echo canceller rarely helps here (+2 room-16qam, +2 narrow-qpsk): most failures
+       decode nothing, so it has no decisions to rebuild the echo from.
+    5. air at 20 dB: 0 of 100 is the noise (the band is ~6x wider than 3 kHz), at 35 dB
+       the echo beyond its 20 ms prefix: complete up to ~-9 dB of late energy (16QAM),
+       ~-14 dB (64QAM). Expected: air is the close-range profile.
   - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
     clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
     core_hz)` (carrier classes; experimental, no modem id), `experiments/

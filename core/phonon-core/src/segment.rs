@@ -21,6 +21,13 @@ pub const CLOCK_SEARCH_BLOCKS: usize = 3;
 pub const CLOCK_SEARCH_DECODE: usize = 2;
 pub const FIRST_PASS_PRIOR: bool = true;
 pub const ECHO_CANCEL: bool = true;
+/// The late-echo canceller on? ECHO_CANCEL, unless the environment variable
+/// PHONON_NO_ECHO is set (not "0"): a switch for experiments that measure what the
+/// canceller adds (E32 rooms). Read at every second pass, so one process can measure
+/// both (a second pass is rare; reading the environment costs microseconds).
+pub fn echo_cancel_on() -> bool {
+    ECHO_CANCEL && !std::env::var("PHONON_NO_ECHO").is_ok_and(|v| v != "0" && !v.is_empty())
+}
 pub const ECHO_ITERATIONS: usize = 2;
 /// With the Doppler pilot locked the front end has already taken out the clock error:
 /// what is left was within -5.7 .. +2.5 ppm in 322 simulated and +-6 ppm in the live
@@ -522,7 +529,7 @@ pub fn second_pass_compute(samples: &[f64], done: &mut [DoneBlock], first_block:
     retry(samples, 0, done, &failed, &tries, dfr, modem, p, image_id, first_block, &mut rescue, clock_guess);
     failed.retain(|&i| !all_ok(&done[i]));
     let RxModem::Ofdm(ofdm) = modem else { return rescue };
-    if !ECHO_CANCEL || failed.is_empty() {
+    if !echo_cancel_on() || failed.is_empty() {
         return rescue;
     }
     // Still lost: the late echo subtracted from a copy of the audio, from every OFDM
