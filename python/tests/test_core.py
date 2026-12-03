@@ -1531,6 +1531,10 @@ def test_sstv_live(key, snr, vis):
     if snr is not None:                 # over the silence too
         rng = np.random.default_rng(6)
         x = x + rng.normal(0, np.sqrt(p_sig / 10 ** (snr / 10) * 8), len(x))
+    # 16-bit audio, as the apps give it (microphone, WAV): the core keeps the live SSTV
+    # buffer as i16 (sstv.rs to_i16), so a float64 input would be rounded on its side only
+    # and the two receivers would not see the same samples. Same rounding as to_i16.
+    x = np.clip(np.round(x * 32768.0), -32768, 32767) / 32768.0
     rx = sstv.LiveReceiver()
     ref = []
     for i in range(0, len(x), 4800):
