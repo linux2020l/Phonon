@@ -102,10 +102,14 @@ TEST_CARD = Path(__file__).resolve().parent.parent / "samples" / "test_card.png"
 
 
 def _all_plan():
-    from phonon import analog, header, ldpc
+    from phonon import analog, header, jscc, ldpc
     plan = []
     for name in header.MODEM_IDS:
         if name is None:
+            continue
+        # the neural modems need their networks (not in this venv): analog.is_analog is
+        # true for them too, and analog.transmit sent a line scan under a neural header
+        if jscc.is_neural(name):
             continue
         if analog.is_analog(name):
             plan.append(("all", name, name, {"analog": True}))
