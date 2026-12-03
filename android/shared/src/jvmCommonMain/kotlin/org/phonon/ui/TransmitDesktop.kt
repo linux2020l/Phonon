@@ -111,6 +111,8 @@ private fun TxToolbar() {
                 DeskButton(tr("▶  Play"), { t.playVoice() }, enabled = t.voice != null && !t.recordingVoice)
             }
         }
+        // a picture, a file or text from the clipboard (also Ctrl+V; or drop it on the window)
+        if (t.content != "voice") DeskButton(tr("Paste"), { IncomingContent.paste() })
         Spacer(Modifier.weight(1f))
         Text(tr("Output"), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         DeskSelect(outputs.map { it to it }, s.outputDevice, { v -> SettingsStore.update { it.copy(outputDevice = v) } },
@@ -123,6 +125,7 @@ private fun TxMainArea(modifier: Modifier) {
     val t = TxModel
     val sig = LocalSignal.current
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (t.incomingNote.isNotEmpty()) Text(t.incomingNote, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
         when (t.content) {
             "picture" -> {
                 val img = t.image
@@ -134,7 +137,7 @@ private fun TxMainArea(modifier: Modifier) {
                     val p = t.preview
                     if (p != null) Image(p, null, Modifier.fillMaxSize().padding(4.dp), contentScale = ContentScale.Fit,
                         filterQuality = FilterQuality.Medium)
-                    else Text(tr("Pick a picture"), color = sig.scopeFg)
+                    else Text(tr("Pick, drop or paste a picture"), color = sig.scopeFg)
                     Text(tr("RX PREVIEW"), fontSize = 10.sp, color = sig.scopeFg,
                         modifier = Modifier.align(Alignment.TopStart).background(sig.scope.copy(alpha = 0.7f)).padding(6.dp))
                     if (t.previewPending) Text(tr("network preview…"), fontSize = 10.sp, color = sig.scopeFg,
@@ -145,7 +148,8 @@ private fun TxMainArea(modifier: Modifier) {
             "file" -> Panel(null, Modifier.weight(1f)) {
                 Text(if (t.file == null) tr("No file chosen") else t.fileName, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 if (t.info.isNotEmpty() && t.file != null) Text(t.info, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                if (t.file == null) Hint(tr("Any file: it arrives under its name, checked by its CRC."))
+                if (t.file == null) Hint(tr("Any file: it arrives under its name, checked by its CRC.") + " " +
+                    tr("Drop files on the window or paste them (Ctrl+V)."))
             }
             "voice" -> Panel(null, Modifier.weight(1f)) {
                 Text(when {

@@ -107,6 +107,7 @@ private fun TxContent(wide: Boolean = false) {
     val sig = LocalSignal.current
     Section(null) {
         Segmented(tr("What to send"), listOf("picture" to tr("Picture"), "file" to tr("File"), "text" to tr("Text"), "voice" to tr("Voice")), t.content) { t.content = it }
+        if (t.incomingNote.isNotEmpty()) Text(t.incomingNote, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
         when (t.content) {
             "picture" -> {
                 val img = t.image
@@ -132,6 +133,7 @@ private fun TxContent(wide: Boolean = false) {
                     if (img != null && !t.editing) OutlinedButton(onClick = { t.editing = true }) {
                         Text(if (t.edit.identity) tr("Crop") else tr("Crop ✓"))
                     }
+                    OutlinedButton(onClick = { IncomingContent.paste() }) { Text(tr("Paste")) }
                 }
                 if (t.modem.endsWith("-ml")) {
                     Dropdown(tr("Size limit"), t.sizes.indices.map { it to t.sizes[it].first }, t.sizeIdx.coerceAtLeast(0), { t.sizeIdx = it })
@@ -148,8 +150,11 @@ private fun TxContent(wide: Boolean = false) {
             "file" -> {
                 Text(if (t.file == null) tr("No file chosen") else t.fileName, fontWeight = FontWeight.SemiBold)
                 if (t.info.isNotEmpty() && t.file != null) Text(t.info, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                Button(onClick = { UiHooks.openFile("*/*") { b, n -> if (b != null) { t.file = b; t.fileName = n ?: "file" } } }) {
-                    Text(tr("Pick file"))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { UiHooks.openFile("*/*") { b, n -> if (b != null) { t.file = b; t.fileName = n ?: "file" } } }) {
+                        Text(tr("Pick file"))
+                    }
+                    OutlinedButton(onClick = { IncomingContent.paste() }) { Text(tr("Paste")) }
                 }
             }
             "voice" -> {

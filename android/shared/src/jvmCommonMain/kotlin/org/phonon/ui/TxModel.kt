@@ -85,6 +85,8 @@ object TxModel {
     var imageName by mutableStateOf("")
     var file by mutableStateOf<ByteArray?>(null)
     var fileName by mutableStateOf("")
+    /** What happened to content dropped / pasted / shared in (Incoming): "" = nothing to say. */
+    var incomingNote by mutableStateOf("")
     var text by mutableStateOf("")
     private var encodedKey: List<Any?>? = null       // what the core holds now (encode())
     var edit by mutableStateOf(org.phonon.app.PicEdit())   // turn, mirror, crop (CropEditor)

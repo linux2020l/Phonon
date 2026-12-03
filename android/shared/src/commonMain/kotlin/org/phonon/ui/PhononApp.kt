@@ -57,10 +57,17 @@ enum class Screen(val title: String) {
  * >= 840 dp) get a navigation rail and the panes side by side; a phone gets one column and a
  * bottom bar.
  */
+/** The screen shown, outside the composition: content dropped, pasted or shared into the
+ *  app switches to Transmit, and the PC's Ctrl+V acts only on Transmit. One app, one
+ *  window: a plain object (it survives a phone's turn as the models do). */
+object AppNav {
+    var screen by mutableStateOf(Screen.Receive)
+}
+
 @Composable
 fun PhononApp(about: String, theme: ThemeMode = ThemeMode.System, onDark: (Boolean) -> Unit = {},
               content: @Composable (screen: Screen, wide: Boolean) -> Unit = { s, w -> Placeholder(s, w) }) {
-    var screen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(Screen.Receive) }
+    var screen by AppNav::screen
     val dark = when (theme) { ThemeMode.System -> isSystemInDarkTheme(); ThemeMode.Dark -> true; ThemeMode.Light -> false }
     // the PC paints its window's title bar to match (Windows draws it, not Compose)
     androidx.compose.runtime.LaunchedEffect(dark) { onDark(dark) }

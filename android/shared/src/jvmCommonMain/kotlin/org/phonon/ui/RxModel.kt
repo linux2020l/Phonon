@@ -64,6 +64,9 @@ object UiHooks {
     /** Let the user choose a folder (the PC: a folder dialog); null = cancelled, or this
      *  platform cannot (Android keeps its app folder). */
     var pickFolder: ((current: String, onPicked: (String?) -> Unit) -> Unit)? = null
+    /** What the system clipboard holds, as content for the transmit screen (Incoming):
+     *  null = nothing usable. Called on the UI thread (Paste button, the PC's Ctrl+V). */
+    var clipboard: () -> Incoming? = { null }
     /** The test card bundled with the app (Android: assets; the PC: resources). */
     var testCard: () -> ByteArray? = { null }
     /** A bundled image by file name (android/brand: ferris.png, github_mark.png); null: none. */

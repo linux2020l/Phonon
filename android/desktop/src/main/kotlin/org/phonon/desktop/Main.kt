@@ -1,14 +1,74 @@
 package org.phonon.desktop
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.awtTransferable
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.sp
+import java.awt.datatransfer.DataFlavor
+import java.awt.datatransfer.Transferable
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import org.phonon.app.Core
 import java.io.File
+import org.phonon.ui.AppNav
+import org.phonon.ui.Incoming
+import org.phonon.ui.IncomingContent
 import org.phonon.ui.PhononMain
+import org.phonon.ui.Screen
 import org.phonon.ui.UiHooks
+import org.phonon.ui.tr
+
+/** What a drop or the clipboard holds, as content for the transmit screen: files first
+ *  (Explorer's copy / drag), then a picture (a browser's "copy image", a screenshot), then
+ *  text. Folders are skipped. null: nothing usable. */
+private fun fromTransferable(t: Transferable?): Incoming? {
+    if (t == null) return null
+    if (t.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
+        val files = (t.getTransferData(DataFlavor.javaFileListFlavor) as List<*>).filterIsInstance<File>().filter { it.isFile }
+        if (files.isNotEmpty())
+            return Incoming.Files(files.map { f -> Incoming.Item(f.name, f.length(), null) { java.io.BufferedInputStream(f.inputStream(), 65536) } })
+    }
+    if (t.isDataFlavorSupported(DataFlavor.imageFlavor)) {
+        val img = t.getTransferData(DataFlavor.imageFlavor) as? java.awt.Image
+        if (img != null && img.getWidth(null) > 0) return Incoming.Picture(toPng(img), "pasted picture.png")
+    }
+    if (t.isDataFlavorSupported(DataFlavor.stringFlavor)) {
+        val text = t.getTransferData(DataFlavor.stringFlavor) as? String
+        if (!text.isNullOrBlank()) return Incoming.Text(text)
+    }
+    return null
+}
+
+/** A clipboard picture (any java.awt.Image) as PNG bytes: lossless, the encoder resizes it. */
+private fun toPng(img: java.awt.Image): ByteArray {
+    val bi = img as? java.awt.image.BufferedImage
+        ?: java.awt.image.BufferedImage(img.getWidth(null), img.getHeight(null), java.awt.image.BufferedImage.TYPE_INT_ARGB)
+            .also { b -> b.createGraphics().apply { drawImage(img, 0, 0, null); dispose() } }
+    return java.io.ByteArrayOutputStream().also { javax.imageio.ImageIO.write(bi, "png", it) }.toByteArray()
+}
 
 /** The PC app: one window with the shared UI (org.phonon.ui.PhononMain). */
 fun main() {
@@ -75,10 +135,18 @@ fun main() {
         cb(path.takeIf { it.isNotEmpty() })
     }
     UiHooks.testCard = { UiHooks::class.java.getResourceAsStream("/test_card.png")?.use { it.readBytes() } }
+    UiHooks.clipboard = { fromTransferable(java.awt.Toolkit.getDefaultToolkit().systemClipboard.getContents(null)) }
     UiHooks.asset = { n -> UiHooks::class.java.getResourceAsStream("/$n")?.use { it.readBytes() } }
     application {
         Window(onCloseRequest = ::exitApplication, title = about, icon = painterResource("phonon.png"),
-            state = rememberWindowState(width = 1280.dp, height = 840.dp)) {
+            state = rememberWindowState(width = 1280.dp, height = 840.dp),
+            // Ctrl+V on Transmit: content from the clipboard. onKeyEvent (not the preview) comes
+            // after the focused element, so a text field keeps its own paste
+            onKeyEvent = { e ->
+                if (e.type == KeyEventType.KeyDown && e.isCtrlPressed && e.key == Key.V && AppNav.screen == Screen.Transmit) {
+                    IncomingContent.paste(); true
+                } else false
+            }) {
             // every size of the icon (docs/design/icon/make_icons.py): Windows takes the nearest,
             // so the title bar shows the small style (4 dots + pulse) sharp, not the full icon
             // shrunk to a blur (the author)
@@ -88,7 +156,37 @@ fun main() {
                 }
                 if (set.isNotEmpty()) window.iconImages = set
             }
-            PhononMain(about)
+            DropArea { PhononMain(about) }
+        }
+    }
+}
+
+/** The whole window takes dropped files, pictures and text (to Transmit); while something is
+ *  dragged over it, a frame and a line say so. */
+@OptIn(ExperimentalComposeUiApi::class)
+@androidx.compose.runtime.Composable
+private fun DropArea(content: @androidx.compose.runtime.Composable () -> Unit) {
+    var over by remember { mutableStateOf(false) }
+    val target = remember {
+        object : DragAndDropTarget {
+            override fun onEntered(event: DragAndDropEvent) { over = true }
+            override fun onExited(event: DragAndDropEvent) { over = false }
+            override fun onEnded(event: DragAndDropEvent) { over = false }
+            override fun onDrop(event: DragAndDropEvent): Boolean {
+                over = false
+                val inc = runCatching { fromTransferable(event.awtTransferable) }.getOrElse {
+                    org.phonon.ui.TxModel.incomingNote = it.message ?: it.toString(); return false
+                } ?: return false
+                IncomingContent.accept(inc)
+                return true
+            }
+        }
+    }
+    Box(Modifier.fillMaxSize().dragAndDropTarget(shouldStartDragAndDrop = { true }, target = target)) {
+        content()
+        if (over) Box(Modifier.fillMaxSize().background(Color(0x5520C080)).border(3.dp, Color(0xFF20C080)),
+            contentAlignment = Alignment.Center) {
+            BasicText(tr("Drop to send"), style = TextStyle(fontSize = 28.sp, color = Color.White))
         }
     }
 }
