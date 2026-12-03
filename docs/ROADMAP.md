@@ -93,8 +93,11 @@ fix at a time, before/after, on both platforms:
   on each block runs on "recorder-work" (both platforms), bounded, a drop counted and shown.
   After: 0 bursts in 60 s, gaps median 26 / max 79 ms, nothing lost. The phone: the
   recorder logs its timing at Stop (`adb logcat -s System.out`), to be read on the next APK.
-- C2: the waterfall: a ring buffer instead of a shift per sample, cos/sin tables, off the
-  recorder thread (1.2-4.4 % of a PC core now; the phone more).
+- C2 done: the waterfall: a ring of samples (the old code shifted the whole FFT buffer by
+  one per sample), window and cos/sin tables, no allocation per row: 43.1 -> 3.1 ms per
+  second of sound at FFT 8192 (14x), the same rows as before (`WaterfallTest` against the
+  old code kept in the tests). Its state is read while drawing, so a row redraws the
+  picture without composing the waterfall again (`WaterfallDrawTest`, `UiCounters`).
 - C4: Receive: the status and the packet map at most ~10 updates a second, in batches, not
   one coroutine per event.
 - Then the other screens against RULES 5.

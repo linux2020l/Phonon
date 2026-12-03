@@ -106,3 +106,8 @@ measured before and after, on both platforms (section 3). The rules found so far
   every pause re-encoded a 12 MP photo, ~0.7 s on the PC, and rebuilt the signal.)
 - **An editor is a mode of its own**: while it is open, what would replace its subject
   (other pickers, the queue, size lines) waits; nothing around it comes or goes.
+- **What changes many times a second is read while drawing**, not while composing (a
+  `Canvas` reads the state): a new waterfall row redraws a picture, it does not compose a
+  card with its labels again. `UiCounters` counts compositions for the tests.
+- **Nothing but reading on the microphone thread** (section 1): the work on each block runs
+  behind a bounded `ChunkPump`; a block dropped there is counted and shown, never silent.
