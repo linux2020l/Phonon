@@ -3,3 +3,4 @@
 *.png binary
 *.wav binary
 *.webp binary
+*.onnx binary

@@ -83,4 +83,4 @@ val buildRustLibs by tasks.registering(Exec::class) {
     inputs.dir(core.resolve("phonon-jni/src"))
     outputs.dir(out)
 }
-tasks.named("preBuild") { dependsOn(buildRustLibs) }
+tasks.named("preBuild") { dependsOn(buildRustLibs, ":checkModels") }   // (models: ../build.gradle.kts)

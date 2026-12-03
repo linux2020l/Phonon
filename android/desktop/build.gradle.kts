@@ -64,6 +64,8 @@ compose.desktop {
     }
 }
 tasks.matching { it.name in setOf("prepareAppResources", "run", "createDistributable") }.configureEach { dependsOn(copyRustDll) }
+// the neural models present and unchanged (../build.gradle.kts checkModels)
+tasks.named("processResources") { dependsOn(":checkModels") }
 // the packaged app must notice a new core: Compose's own up-to-date check missed a DLL that
 // changed alone (no Kotlin change), and the app kept the old core (2026-11-29)
 tasks.matching { it.name in setOf("prepareAppResources", "createDistributable", "packageMsi", "packageExe") }
