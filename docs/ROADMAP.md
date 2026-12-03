@@ -124,9 +124,17 @@ fix at a time, before/after, on both platforms:
   a status every lamp segment (145 -> 46: LampStripOf skips equal lamps), a quality step on
   the phone the whole content section (273 -> 102: QualitySlider). Checked: the old row
   read fails it (195 > 25).
-- Next (automated UI testing): a monkey test with a fixed seed, a UI test with every new
-  feature; Settings, Keys, Channel and Transmit's text / voice / file / queue states into
-  the layout check.
+- Monkey done (step 3): `MonkeyTest` opens the whole app (every screen, the real core) and
+  clicks enabled elements in a fixed-seed order, types into fields now and then, changes
+  screen every 25 steps; it fails on an exception in the UI or any thread, and stops if
+  anything plays or listens (a deny list keeps sound, the microphone, the clipboard, links
+  and the language out). 300 steps per window in the suite; `-Pmonkey=2000 -PmonkeySeed=N`
+  for a hunt. Found: "Copy my key" threw out of the click when the Windows clipboard was
+  busy (now said on the card; `KeysCopyTest`). Also: the Kotlin tests wrote into the
+  author's ~/Phonon (now `build/test-home`), a JVM per test class (shared models), and a
+  race in RxBudgetTest (an old result ended its wait).
+- Next (automated UI testing): a UI test with every new feature; Settings, Keys, Channel and
+  Transmit's text / voice / file / queue states into the layout check.
 
 **Queued for after the rework (the author agreed, 2026-12-02/03):**
 - transmit: drag and drop, a Paste button (text, picture, files), many files one after

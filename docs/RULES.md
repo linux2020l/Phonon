@@ -36,6 +36,10 @@ the rework are in DECISIONS.md G.
 - **Never fix a test to match the code.** Find out which one is wrong. A test may be changed
   when it checked something that is no longer meant, and the commit says why. Example:
   test_sstv_live now feeds 16-bit audio, as the apps do.
+- **Never let a test touch the author's things**: the Kotlin tests run with a home of their
+  own (`build/test-home`, emptied each run; the monkey has its own), and no test writes the
+  system clipboard, opens a link, plays sound or opens the microphone. (RxBudgetTest saved
+  its pictures into the real received folder until 2026-12-04.)
 - **Never quote a time from a parallel or file-mode run as an effect.** Fast replays wait
   for threads that a live microphone never waits for; use `PHONON_REALTIME=1` for real time.
 
@@ -52,7 +56,8 @@ Run from `core/` unless noted. Say how long each run takes before starting it.
 | memory | `PHONON_HEAP=1` with `run` or `sim` (every step over 64 MB printed); `PHONON_NO_RX=1` for the transmitter's and channel's own share | as the run | no new large step; flat in time |
 | real time | `PHONON_REALTIME=1 ... run OUT.json REC.wav` | the recording's length | longest feed well under a second |
 | long transmissions | `sim OUT.json 1800 1 --only "CASE"`, `--grid CxR` (1..15), `PHONON_SPOOL=DIR` | 30-60 min | complete, bytes right, memory flat |
-| Kotlin | `.\gradlew.bat :shared:desktopTest` and compile both shells (`:app:compileDebugKotlin :desktop:compileKotlin`) (from `android/`) | a few min | green |
+| Kotlin | `.\gradlew.bat :shared:desktopTest` and compile both shells (`:app:compileDebugKotlin :desktop:compileKotlin`) (from `android/`) | ~2 min | green |
+| UI hunt (a UI change) | `.\gradlew.bat :shared:desktopTest --tests "org.phonon.ui.MonkeyTest" -Pmonkey=2000 -PmonkeySeed=N` (from `android/`; steps in `build/reports/monkey`) | ~3 min | OK in both windows |
 | Python | `& $py -m pytest tests/test_core.py` (from `python/`; rebuild `phonon_core` with maturin first) | ~4 min | all green |
 | transmitter audio | `cargo run --release -p phonon-core --example tx_check -- hash OUT` and compare with the reference hash file | a few min | identical unless the audio is meant to change (then TX_VERSION) |
 

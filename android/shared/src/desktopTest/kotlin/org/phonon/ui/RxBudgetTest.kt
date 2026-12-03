@@ -31,6 +31,9 @@ class RxBudgetTest {
             UiHooks.openStream = { _, cb -> cb(wav.inputStream(), wav.name, wav.length()) }
             val p0 = UiCounters.rxPosts; val d0 = UiCounters.rxDispatches; val s0 = UiCounters.rxStatus
             val t0 = System.currentTimeMillis()
+            // the last result goes first: openRecording clears it only in its first batch, and
+            // a test run after another one saw the old result and stopped waiting at once
+            RxModel.result = null
             RxModel.openRecording()
             while (RxModel.result == null && System.currentTimeMillis() - t0 < 120_000) Thread.sleep(50)
             Thread.sleep(500)                                   // the last changes

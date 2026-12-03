@@ -82,4 +82,16 @@ tasks.named<Test>("desktopTest") {
     // the big-picture build test (BigBuildTest): -Pbig; 8K pictures need the room
     if (project.hasProperty("big")) systemProperty("phonon.big", "1")
     maxHeapSize = "4g"
+    // the tests never touch the author's ~/Phonon and ~/.phonon (settings, received
+    // pictures, recordings, keys): they get a home of their own, emptied before each run
+    // (RxBudgetTest used to save its pictures into the real received folder)
+    val testHome = layout.buildDirectory.dir("test-home").get().asFile
+    systemProperty("user.home", testHome.path)
+    doFirst { testHome.deleteRecursively(); testHome.mkdirs() }
+    // a JVM per test class: the models are shared objects, and MonkeyTest leaves them in
+    // a random state; no class may depend on what another left behind
+    forkEvery = 1
+    // the monkey's length (MonkeyTest): -Pmonkey=N steps per window
+    (project.findProperty("monkey") as String?)?.let { systemProperty("phonon.monkey", it) }
+    (project.findProperty("monkeySeed") as String?)?.let { systemProperty("phonon.monkey.seed", it) }
 }

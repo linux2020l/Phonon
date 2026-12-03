@@ -67,7 +67,15 @@ private fun MyKey(info: JsonObject, changed: () -> Unit) {
             Text(tr("fingerprint ") + (info["fingerprint"]?.jsonPrimitive?.content ?: ""), fontFamily = FontFamily.Monospace, fontSize = 13.sp)
             val line = info["line"]?.jsonPrimitive?.content ?: ""
             SelectionContainer { Text(line, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            Button(onClick = { clip.setText(AnnotatedString(line)); copied = true }) { Text(if (copied) tr("Copied ✓") else tr("Copy my key")) }
+            // the system clipboard can be busy (Windows: another program holds it open): a
+            // failed copy is said, it does not throw out of the click (found by MonkeyTest)
+            var copyError by remember { mutableStateOf("") }
+            Button(onClick = {
+                runCatching { clip.setText(AnnotatedString(line)) }
+                    .onSuccess { copied = true; copyError = "" }
+                    .onFailure { copied = false; copyError = trf("Cannot copy: %s", it.message ?: it.toString()) }
+            }) { Text(if (copied) tr("Copied ✓") else tr("Copy my key")) }
+            if (copyError.isNotEmpty()) Text(copyError, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
             Hint(tr("Give this line to the people who should recognise your transmissions: they add it under Trusted keys. It is the public half; the secret half stays on this device. Sign a transmission on Transmit → Sign."))
         } else {
             var newCall by remember { mutableStateOf("") }
