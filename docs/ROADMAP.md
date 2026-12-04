@@ -23,8 +23,9 @@ Updated 2026-12-04. A finding on the side of a step goes in here, not into the s
    DECISIONS I1-I8), in this order: I1 receivers without the global lock (done
    2026-12-04) -> I4 "Python only on the core" in 4 steps (1 vectors + `test_spec` on the
    core: done; 2 `sweep.py` on the core: done; 3a the GUI, the parity tests and the finished
-   experiments out: done; 3b + 4 every tool on `phonon-py`, then the whole Python protocol and
-   `phonon-ffi` (I3) out, `python/` split (I7), the core's comments cite the spec) -> I5
+   experiments out: done; 3b every tool on `phonon-py`, then the whole Python protocol and
+   `phonon-ffi` (I3) out: done; left: `python/` split (I7), the core's comments cite the
+   spec) -> I5
    remove the old Android screens (parity list first) -> I6 rename `android/` to `apps/`
    -> I2 the typed core API, step by step.
    I8 (one executor for one-shot Kotlin jobs) any time, UI level.

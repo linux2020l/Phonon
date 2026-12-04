@@ -29,5 +29,3 @@ android/build.log
 core/target/
 *.pyd
 
-# The native core built for this PC (core/build_native.py)
-python/phonon/_native/

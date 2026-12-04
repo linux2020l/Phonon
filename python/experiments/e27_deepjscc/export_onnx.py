@@ -1,8 +1,8 @@
 """E27 -> the apps: export a trained DeepJSCC model's encoder and decoder networks to ONNX
-(fp16 weights, float32 in and out), for the core (tract, phonon-jni/src/jscc.rs).
+(fp16 weights, float32 in and out), for the core (tract, phonon-jni/src/nets.rs).
 
 Only the NETWORKS are exported; what is around them is the protocol and lives in the
-reference (phonon/jscc.py) and the core: the encoder's latent (C, H/16, W/16) -> C/2
+core (phonon-core/src/jscc.rs): the encoder's latent (C, H/16, W/16) -> C/2
 complex values per place, mean power 1, our own spreading permutation; the decoder's
 input = the values back in place, clipped at +-4, and log10 of their reliability.
 
@@ -26,7 +26,7 @@ from onnx import helper, numpy_helper
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from live import load_model          # noqa: E402
+from model import load_model         # noqa: E402
 
 ROOT = HERE.parents[2]
 

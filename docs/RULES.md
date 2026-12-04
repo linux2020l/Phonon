@@ -64,7 +64,7 @@ Run from `core/` unless noted. Say how long each run takes before starting it.
 | UI hunt (a UI change) | `.\gradlew.bat :shared:desktopTest --tests "org.phonon.ui.MonkeyTest" -Pmonkey=2000 -PmonkeySeed=N` (from `android/`; steps in `build/reports/monkey`) | ~3 min | OK in both windows |
 | Python on the core | `& $py -m pytest tests/test_core_checks.py tests/test_spec.py tests/test_measure.py` (from `python/`; rebuild `phonon_core` with maturin first) | ~30 s | all green |
 | transmitter audio | `cargo run --release -p phonon-core --example tx_check -- hash OUT` and compare with the reference hash file | a few min | identical unless the audio is meant to change (then TX_VERSION) |
-| Python, all (before a commit that changes behaviour) | `& $py -m pytest` (from `python/`) | ~12 min | all green (E33: two failures of an earlier commit went unseen because only parts were run) |
+| Python, all (before a commit that changes behaviour) | `& $py -m pytest` (from `python/`) | ~2 min | all green (E33: two failures of an earlier commit went unseen because only parts were run) |
 | PC app (after an app change) | `.\gradlew.bat :desktop:createDistributable` then `& $py ../python/make_shortcut.py` (from `android/`) | ~2 min | the installed app is the new one |
 
 The current baselines are named in [VERSIONS.md](VERSIONS.md). If some cases get better and

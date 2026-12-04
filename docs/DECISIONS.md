@@ -848,7 +848,8 @@ gives Python the whole core. Two bindings = two places to keep in step.
 **Cost**: not alone: `sweep.py` (the modem comparison) runs the Python receiver and is fast
 only through `phonon-ffi` (LDPC, demapper, preamble search); without it 10-50x slower. So
 it goes in I4 step 3, after `sweep.py` moved to the core (step 2).
-**Status**: open, with I4.
+**Status**: done 2026-12-04 (with I4 step 3: `core/phonon-ffi`, `core/build_native.py`,
+`python/phonon/native.py` removed).
 
 ### I4. Python only on the core: no second implementation of the protocol
 **Decision** (the author, 2026-12-04, replacing the first answer "keep the Python
@@ -918,7 +919,12 @@ over the block's real length, not the modem's nominal rate). The older tests tha
 `measure.run_trial` with `ProtocolParams` now measure the core too (`Config.of`).
 (step 3a): full pytest green after the removal (the flaky parity test
 `test_segment_decoder`, its seed from the per-process `hash()`, went with it).
-**Status**: open; steps 1, 2, 3a done.
+(step 3b): every tool on the core, then 24 protocol modules, their 22 tests, `phonon-ffi`
+removed: pytest 506 tests in 6:17 -> 118 in 1:37, all green; the robust header's hopping
+check (was `test_segments.py`) moved to `test_spec.py`, now the whole signal from the
+text (equal to the core's to 1e-9, was: the strongest tone per symbol).
+**Status**: open; steps 1-3 done; left: the core's comments cite the spec (I7, the split
+of `python/`, follows).
 
 ### I5. One Android UI: the old screens removed after parity
 **Decision**: `MainActivity`, the old `ReceiveScreen` / `TransmitScreen` and what only they

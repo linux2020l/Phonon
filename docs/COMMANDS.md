@@ -24,18 +24,15 @@ Paths in the examples are relative to that folder.
 | SSTV comparison | `& $py -m pip install sstv` (only `compare.py`) |
 | ML venv | new venv `imgsound-ml`, `pip install torch --index-url https://download.pytorch.org/whl/cu128`, then `requirements.txt`, then the core's module into it (its training channel takes the OFDM grid from the core: from `core/`, `$env:VIRTUAL_ENV = "$env:USERPROFILE\.venvs\imgsound-ml"; & "$env:USERPROFILE\.venvs\imgsound\Scripts\maturin.exe" develop --release -m phonon-py/Cargo.toml`); DIV2K photos in `%USERPROFILE%\datasets\div2k` |
 | core into the main venv | `& "$env:USERPROFILE\.venvs\imgsound\Scripts\maturin.exe" develop --release -m phonon-py/Cargo.toml` (from `core/`, `VIRTUAL_ENV` set) |
-| native library for Python | `& $py ../core/build_native.py` -> `python/phonon/_native/` (ctypes) |
 | codec2 (comparison) | `libcodec2.dll` in `%USERPROFILE%\.venvs\codec2` (from the FreeDATA wheel, see `bench_codec2.py`); auto mode blocks loading it, the author runs it with `!` |
 
-Environment switches: `PHONON_CORE=0` keeps the PC apps on the Python reference;
-`PHONON_NATIVE=0` switches off the ctypes library; `CARGO_TARGET_DIR` (user environment)
-is outside OneDrive.
+`CARGO_TARGET_DIR` (user environment) is outside OneDrive.
 
 ## 2. Tests
 
 | what | command | time |
 |---|---|---|
-| Python, all | `& $py -m pytest` | ~12 min |
+| Python, all | `& $py -m pytest` | ~2 min |
 | core vs generated tables, libsodium, Pillow | `& $py -m pytest tests/test_core_checks.py` (rebuild `phonon_core` first) | ~15 s |
 | core unit tests + vectors | `cargo test --release -p phonon-core` | ~1 min |
 | rewrite the test vectors (after a deliberate format change only; prints what changed) | `cargo run --release -p phonon-core --example make_vectors` | seconds |
@@ -47,9 +44,8 @@ is outside OneDrive.
 | neural models' hashes | `.\gradlew.bat checkModels` (both builds run it) | seconds |
 
 Notes for writing tests:
-- `tests/conftest.py` keeps the Python library on the Python reference.
-- RS tests pass `fec="rs"`; tests of a specific layout pin `fec`, `repair_fraction` and
-  `SYNC_INTERVAL_S`.
+- A test of a specific layout pins `fec`, `rs_parity`, `depth` and `repair` in its
+  `measure.Config`.
 - Kotlin tests run with their own home (`build/test-home`), never the author's.
 
 ## 3. Regressions (before and after a receiver or transmitter change)
@@ -162,4 +158,3 @@ on 2026-12-04 (DECISIONS I4); their results are in DESIGN.md, their scripts at t
 | E29 | `& $py experiments/e29_snr_marks.py` | ~3 min |
 | E32 | `& $py experiments/e32_rooms.py` (`--modems`, `--name`; rooms on <= 4 processes) | ~3 min |
 | E33 | `& $py experiments/e33_radio.py` | ~2 min |
-| M7 | `& $py experiments/degrade.py` (picture quality vs SNR per image mode) -> `out/sweeps/degrade` | |

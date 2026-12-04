@@ -89,7 +89,7 @@ cargo run --release -p phonon-core --example stream_regress -- run ../out/regres
 cargo run --release -p phonon-core --example stream_regress -- compare A.json B.json
 .\gradlew.bat :shared:desktopTest                           # (android/) Kotlin + UI, ~1.5 min
 .\gradlew.bat :desktop:createDistributable; & $py ../python/make_shortcut.py   # (android/) rebuild + install the PC app
-& $py -m pytest                                             # (python/) ~12 min
+& $py -m pytest                                             # (python/) ~2 min
 & $py encode.py ../samples/test_card.png ../out/test.wav    # (python/) picture -> WAV
 & $py decode.py ../out/test.wav ../out/test_rx.png          # WAV -> picture, exit 0 = CRC OK
 ```

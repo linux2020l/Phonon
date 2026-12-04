@@ -180,3 +180,13 @@ class DeepJSCC(nn.Module):
 
     def ratio(self) -> float:
         return self.c / 1536
+
+
+def load_model(path, device: str = "cpu") -> DeepJSCC:
+    """A model saved by train.py (out/e27/NAME/model.pt: its arguments + weights), ready
+    for inference (eval mode)."""
+    ck = torch.load(path, map_location=device)
+    a = ck["args"]
+    m = DeepJSCC(a["c"], a["width"], a.get("arch", "conv"), a.get("blocks", 4)).to(device)
+    m.load_state_dict(ck["model"])
+    return m.eval()

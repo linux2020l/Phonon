@@ -822,7 +822,7 @@ fn f64s(data: &[u8]) -> Vec<f64> {
     data.chunks_exact(8).map(|b| f64::from_le_bytes(b.try_into().unwrap())).collect()
 }
 
-/// receive with the samples as little-endian f64 bytes (the apps: rust_core.py).
+/// receive with the samples as little-endian f64 bytes (a numpy buffer, no Python list).
 #[pyfunction]
 #[pyo3(signature = (data, use_erasures=true, listening=true, memory=None, band=None))]
 #[allow(clippy::type_complexity)]
@@ -885,7 +885,7 @@ fn transmit_objects(py: Python<'_>, objects: Vec<Vec<u8>>, layout: (u8, u16, u16
     Ok((sig, tl.into_iter().map(|b| (b.start, b.end, b.block, b.segment, b.modem, b.packets, b.n_source)).collect()))
 }
 
-/// transmit_objects with the signal as little-endian f64 bytes (the apps: rust_core.py).
+/// transmit_objects with the signal as little-endian f64 bytes (a numpy buffer, no Python list).
 #[pyfunction]
 #[pyo3(signature = (objects, layout, codec, modem, fec=None, rs_parity=32, depth=None, repair=None,
                     robust_preview=true, sequential=true, postamble=None, lead_in_s=0.0,

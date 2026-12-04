@@ -209,6 +209,22 @@ def test_header_from_spec():
         assert payload + rs_parity(payload, 16) == coded
 
 
+# --- 5.2 robust header (hopping) and 6.2 fsk4 -----------------------------------------------
+
+@pytest.mark.parametrize("header", [True, False])
+def test_fsk_from_spec(header):
+    """The whole signal from the text: tone per symbol, continuous phase (inclusive running
+    sum, as the preamble), 1 ms raised-cosine fades. Only the header hops."""
+    sym, hop = (768, (0.0, 62.5, 125.0, 187.5)) if header else (192, (0.0,))
+    data = bytes(random.Random(5).randrange(256) for _ in range(40))
+    bits = "".join(f"{b:08b}" for b in data)                      # 2 bits per symbol, MSB first
+    tones = [1000 + 250 * (0, 1, 3, 2)[int(bits[2 * k: 2 * k + 2], 2)] + hop[k % len(hop)]
+             for k in range(len(bits) // 2)]
+    mine = _fade(np.sin(2 * np.pi * np.cumsum(np.repeat(tones, sym)) / 48000), 48)
+    ref = np.array(core.fsk_modulate(data, header))
+    assert len(mine) == len(ref) and np.max(np.abs(mine - ref)) < 1e-9
+
+
 # --- 6.3 OFDM ---------------------------------------------------------------------------------
 
 PROF = {"narrow": (400, 2600, 1920, 384, None), "room": (800, 6000, 3840, 2160, None),

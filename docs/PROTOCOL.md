@@ -3,8 +3,9 @@
 Status: **draft, not frozen** (2026-11-26). Header v7, packet v4, wrapped file v1,
 sealed v1, signed v2. This document describes what is on air, bit by bit, and what a
 transmitter and a receiver must do so that independent implementations interoperate.
-It was written from the code (`python/phonon/`), which remains the reference: where
-the two disagree, the code is right and this document has a bug.
+It was first written from the Python code; the reference is now the Rust core
+(`core/phonon-core/src/`, DECISIONS H1), whose module names the sections give: where
+the two disagree, the core is right and this document has a bug.
 
 Companion documents: [DECISIONS.md](DECISIONS.md) (why it is like this, what was
 rejected, the trade-offs), [ARCHITECTURE.md](ARCHITECTURE.md) (the code's layers, threads, what
@@ -152,7 +153,7 @@ Transmitter policy (`ProtocolParams.postamble`, None = auto), not for analog:
   marker that also carries the last segment's header when the channel lets the fast
   header through (a robust one would cost 3 s where a preamble comes every 30 s anyway).
 
-## 4. Preamble (`sync.py`)
+## 4. Preamble (`sync.rs`, `signals.rs`)
 
 Normative. 0.39 s, peak amplitude 1.0 before `AMPLITUDE`.
 
@@ -174,16 +175,16 @@ n = 0 .. r-1, and the last r samples by w reversed (w[r-1-n]).
    (96-sample) fades. **Up 800 -> 2000 Hz =
    the robust header follows; down 2000 -> 800 Hz = the fast header follows.**
 
-Test vectors: `tests/test_channel.py::test_preamble_test_vector`,
-`::test_fast_preamble_test_vector`.
+Test vectors: `preamble_robust`, `preamble_fast` (17); from this text:
+`tests/test_spec.py::test_preamble_from_spec`.
 
 Receiver behaviour: coarse search on a 6 kHz decimated copy (share of band energy on
 the 7 expected tones, per slot, 5 ms hop, +-300 Hz offset in 5 Hz steps, threshold
 0.3), refinement on 48 kHz (joint timing / offset correlation, then offset from the
 phase turn within the tones, then timing from the blip's matched filter, which also
-gives its direction). Details in `sync.py`'s docstring.
+gives its direction). Details in `sync.rs`'s module comment.
 
-## 5. Segment header (`header.py`)
+## 5. Segment header (`header.rs`)
 
 ### 5.1 Fields (24 bytes)
 
@@ -369,7 +370,7 @@ fixed by the FEC:
 | ldpc23 | LDPC(2040, 1360), rate 2/3 | 170 | 156 |
 | ldpc12 | LDPC(2040, 1016), rate 1/2 | 127 | 113 |
 
-### 7.2 LDPC (`ldpc.py`)
+### 7.2 LDPC (`ldpc.rs`)
 
 Normative construction of the parity-check matrix H (M = 2040 - K checks c = 0..M-1,
 column weight 3). Variables v = 0, 1, ..., 2039 in this order each get 3 distinct checks,
@@ -382,8 +383,8 @@ edge e = 0, 1, 2 one after another. For edge e of v:
    variables already connected);
 4. among those take the one with the smallest `fmix32((v << 16) | (c << 2) | e)`.
 The order of steps 2 and 3 matters: the other order gives a different H for the rate-7/8
-code. Variable v is added to its 3 checks after all three are chosen. Locked by a checksum
-per code (`tests/test_ldpc.py`) and an independent implementation (`tests/test_spec.py`).
+code. Variable v is added to its 3 checks after all three are chosen. Locked by the three LDPC
+codeword vectors (17) and an independent implementation (`tests/test_spec.py`).
 
 Systematic encoding: a column of H is a **pivot** if it is not a sum (GF(2)) of the
 columns before it. All three codes' H have full rank M (checked), so there are exactly M
@@ -405,7 +406,7 @@ A block of D codewords c_0 .. c_{D-1} is sent **column by column**: byte i of
 codeword r is at block position `i * D + r`. For LDPC the 8 bits of a byte travel
 together (the LLRs are de-interleaved per byte).
 
-## 8. Packets (`packets.py`)
+## 8. Packets (`packet.rs`)
 
 | offset | size | field |
 |---|---|---|
@@ -443,7 +444,7 @@ of another codec; a transmission of which only such packets arrived is reported 
 "content in a newer format (codec N): update". A new codec = a new number here, the
 same commit as its decoder, test vector and DECISIONS record.
 
-## 9. Fountain code (`fountain.py`)
+## 9. Fountain code (`fountain.rs`)
 
 Systematic random linear code over GF(2), one per object.
 
@@ -460,9 +461,10 @@ Systematic random linear code over GF(2), one per object.
   total rounded up to whole blocks with more repair symbols of the largest object.
   "Send more" round r sends `ceil(0.3 K)` NEW repair symbols per object (esi values no
   earlier round used), same image_id, so a receiver adds them to what it kept.
-- Test vector: `tests/test_fountain.py::test_coefficients_test_vector`.
+- Test vector: `fountain_repair_symbol` (17); the coefficients from this text:
+  `tests/test_spec.py::test_fountain_from_spec`.
 
-## 10. Objects and layouts (pictures, `image_codec.py`)
+## 10. Objects and layouts (pictures, `picture.rs`)
 
 The header's layout fields say how objects form the picture:
 
@@ -487,7 +489,7 @@ decodes top-down: `image_codec.decode_partial`).
 
 ## 11. Files, text, voice, encryption, signatures
 
-### 11.1 Wrapped file (`filedata.py`, codec 2, layout 3)
+### 11.1 Wrapped file (`filedata.rs`, codec 2, layout 3)
 
 Version 2 (since 2026-11-29, DECISIONS E6):
 
@@ -515,7 +517,7 @@ layout_mode 3, width = n.
 Transmitter policy: compress only when smaller; text = name `message.txt`, bit 1;
 voice = Opus 6 kbit/s, 16 kHz mono in Ogg (`voice.py`), name `voice_<time>.opus`, bit 2.
 
-### 11.2 Signed (`signing.py`), legal on amateur bands
+### 11.2 Signed (`signing.rs`), legal on amateur bands
 
 Signed v2: `0x83 | time (4, unsigned, seconds since 1970-01-01 UTC, the sender's clock) |
 N (1..16) | callsign (ASCII A-Z 0-9 / -) | Ed25519 public key (32) | wrapped file |
@@ -523,7 +525,7 @@ Ed25519 signature (64) over every byte before it`. Overhead 102 + N. The time is
 the signature, so a replayed message shows its true (old) signing time; the receiver
 shows it with the signature (v1, magic 0x82, had no time: replays looked new).
 
-### 11.3 Sealed (`crypto.py`), NOT allowed on amateur bands
+### 11.3 Sealed (`crypto.rs`), NOT allowed on amateur bands
 
 `0x81 | kdf = 1 (Argon2id, libsodium crypto_pwhash v1.3) | ops | mem_log2 | salt (16)
 | nonce (24) | XChaCha20-Poly1305 ciphertext + tag (16)`, AAD = bytes 0..43, key =
@@ -539,7 +541,7 @@ The first byte of the reassembled objects tells: 0x01 wrapped, 0x81 sealed, 0x83
 A signed or sealed picture is sent as ONE WebP in a wrapped file with bit 3 (layout 3),
 never as tiles (so a sealed picture looks like any file).
 
-## 12. Analog pictures (`analog.py`, `air-analog`, id 28, experimental)
+## 12. Analog pictures (`analog.rs`, `air-analog`, id 28, experimental)
 
 No packets, no FEC: the picture's values ride on the air profile's OFDM carriers.
 
@@ -581,7 +583,7 @@ Receiver behaviour: LLSE per coefficient with noise per carrier from the trainin
 symbols; a channel below 0 dB SNR is dropped and its groups are interpolated from the
 neighbouring groups; decodes block by block while the body arrives ("analog_progress").
 
-### 12.4 Neural pictures (`jscc.py`, `air-jscc-h16-ml` id 31, `air-jscc-c16-ml` id 30, experimental)
+### 12.4 Neural pictures (`jscc.rs`, `air-jscc-h16-ml` id 31, `air-jscc-c16-ml` id 30, experimental)
 
 DeepJSCC (DESIGN E27, DECISIONS F3): framed exactly as 12 (preamble, AIR header with the
 neural modem's id, the meta frame, the body with its training symbols and blocks); the
@@ -610,7 +612,7 @@ carrier from the training symbols, +-4 carriers, as 12); the decoder's input is
 reliability (at least 1e-3). No partial pictures: decoded when the body is complete, by a
 streaming receiver on a thread of its own (the audio goes on meanwhile).
 
-## 13. Near ultrasound (`ultra.py`, ultra-*, experimental)
+## 13. Near ultrasound (`ultra.rs`, ultra-*, experimental)
 
 The whole transmission (lead, preamble, header, blocks, tail) is built exactly as an
 audible one with the ultra profile in the **baseband** 400-3400 Hz, then:
@@ -624,7 +626,7 @@ The header's modem id (ultra-*) confirms the band: a header read in the other ba
 garbage. Receiver behaviour: the same high-pass, a complex mix down, a low-pass, the
 pilot's time warp removed (14), then the normal receiver.
 
-## 14. Doppler pilot (`doppler.py`)
+## 14. Doppler pilot (`doppler.rs`)
 
 A plain tone through the whole signal (lead and tail included): `0.12 cos(2 pi P n /
 48000)`, n counted from the first sample of the transmission, before `AMPLITUDE` (~-11 dB of
@@ -675,7 +677,7 @@ Not normative, but what the reference receiver relies on:
    unfinished pictures by image_id across transmissions, and the soft bits of failed LDPC
    codewords may be kept by (image_id, round, settings, block, codeword) so an identical
    repeat that fails again is decoded from the sum (Chase combining: planned, native core).
-5. Streaming (`stream.py`): the same, block by block as the audio arrives, two bands
+5. Streaming (`stream.rs`): the same, block by block as the audio arrives, two bands
    (audible, ultra) in parallel; a final batch pass over the kept audio when a
    transmission ends incomplete.
 
@@ -766,11 +768,11 @@ All computed by running the reference code (the Rust core), never typed in:
   modem (5 "Which", plus custom bands; TX-7). Bytes as SHA-256 + the
   first bytes; signals as SHA-256 of round(x * 2^24) (int32) + the first samples.
 - An independent implementation from this document's text: `python/tests/test_spec.py`
-  (LDPC H and encoder, fountain, packet, header with own CRC-16 and RS, OFDM blocks,
-  preambles), compared with the core.
-- sealed blob (`test_crypto.py`, checked with an independent libsodium binding), signed v2
-  blob (`test_signing.py`, layout and signature checked directly with libsodium), header
-  hopping (`test_segments.py`).
+  (LDPC H and encoder, fountain, packet, header with own CRC-16 and RS, the robust header's
+  hopping 4-FSK and `fsk4`, OFDM blocks, preambles), compared with the core.
+- sealed blob and signed v2 blob: the core's libsodium vectors (`crypto.rs`, `signing.rs`)
+  and `python/tests/test_core_checks.py` (both ways with PyNaCl, an independent libsodium
+  binding: layout and signature).
 
 ## 18. Known issues of the specification (fix before freezing)
 

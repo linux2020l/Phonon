@@ -1,19 +1,16 @@
-"""phonon: the Phonon protocol (Python reference).
+"""phonon: the Python tools of Phonon, all on the Rust core (module `phonon_core`, built
+from core/phonon-py; DECISIONS I4: Python has no protocol of its own).
 
-One module per protocol layer (see docs/DESIGN.md, section 3):
-
-    image_codec  - image <-> compressed bytes (WebP)
-    packets      - image bytes <-> self-describing packets with CRC
-    fec          - Reed-Solomon codewords + interleaving
-    sync         - preamble: start time and frequency offset of the signal
-    modem_fsk    - bytes <-> audio samples (4-FSK)
-    pipeline     - glues the layers together: payload bytes <-> full audio signal
-    audio_io     - WAV file read/write
-
-Test bench (not part of the protocol):
-
-    channel      - channel simulator (FM, SSB, acoustic, cable, ...)
-    measure      - BER / packet loss / success measurements and theory curves
+    app        - the apps' calls (the same names as Kotlin's Core.kt): the CLI's shell
+    pictures   - pixels for app (as Kotlin's Pictures.kt)
+    recordings - the transmissions found in a recording (lab tools)
+    measure    - BER / packet loss / success measurements and theory curves (sweep.py)
+    channel    - channel simulator (FM, SSB, acoustic, cable, ...): only spoils sound
+    hwtest     - hardware test files and their check
+    probe      - channel probe analysis
+    voice      - Opus voice messages (PyAV)
+    audio_io   - WAV file read/write
+    versions   - TX / RX / app versions
 """
 
 __version__ = "0.1.0"

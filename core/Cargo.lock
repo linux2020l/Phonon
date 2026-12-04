@@ -1320,14 +1320,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "phonon-ffi"
-version = "0.1.0"
-dependencies = [
- "phonon-core",
- "rustfft",
-]
-
-[[package]]
 name = "phonon-jni"
 version = "0.1.0"
 dependencies = [
