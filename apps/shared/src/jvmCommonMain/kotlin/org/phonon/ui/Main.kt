@@ -155,8 +155,10 @@ fun SettingsScreen(wide: Boolean, about: String) {
                     set { it.copy(waterfallRowsPerS = v.toInt()) } }
                 Dropdown(tr("Frequency resolution"), listOf(1024 to tr("1024 (47 Hz)"), 2048 to tr("2048 (23 Hz)"),
                     4096 to tr("4096 (12 Hz)"), 8192 to tr("8192 (6 Hz)")), s.fftSize, { v -> set { it.copy(fftSize = v) } })
-                LabeledSlider(tr("Contrast"), s.waterfallRange.toFloat(), 20f..80f, 11, { "${(it + 0.5f).toInt()} dB range" }) { v ->
-                    set { it.copy(waterfallRange = (v + 0.5f).toInt()) } }
+                // right = more contrast = fewer dB from dark to full colour (it ran the other way
+                // round: the author had it at its "maximum", 80 dB, and saw the least)
+                LabeledSlider(tr("Contrast"), 90f - s.waterfallRange, 10f..80f, 13, { "${(90.5f - it).toInt()} dB range" }) { v ->
+                    set { it.copy(waterfallRange = (90.5f - v).toInt()) } }
                 LabeledSlider(tr("Brightness"), s.waterfallBrightness.toFloat(), -10f..20f, 5, { "%+d dB".format((it + if (it < 0) -0.5f else 0.5f).toInt()) }) { v ->
                     set { it.copy(waterfallBrightness = (v + if (v < 0) -0.5f else 0.5f).toInt()) } }
                 Segmented(tr("Colours"), listOf("phosphor" to tr("Phosphor"), "classic" to tr("Classic"), "grey" to tr("Grey")),

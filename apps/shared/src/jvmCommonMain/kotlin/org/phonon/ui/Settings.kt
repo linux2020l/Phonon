@@ -36,7 +36,7 @@ data class Settings(
     val waterfallRowsPerS: Int = 20,           // speed: new rows per second
     val waterfallFps: Int = 25,                // refresh: the recorder's blocks per second (recorderBlockMs = 1000 / this)
     val fftSize: Int = 2048,
-    val waterfallRange: Int = 60,              // contrast: dB from dark to full colour (20-80)
+    val waterfallRange: Int = 60,              // contrast: dB from dark to full colour (10-80; less = more contrast)
     val waterfallBrightness: Int = 6,          // dB the noise floor is lifted (-10..20)                   // frequency resolution: 48000 / fftSize Hz per bin
     val spectrumPlot: Boolean = false,         // an SDR-style spectrum line above the waterfall
     val colours: String = "phosphor",          // phosphor | classic | grey
