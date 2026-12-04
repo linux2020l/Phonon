@@ -1,6 +1,6 @@
-//! The receive screen on the Rust core (android_bridge.Receiver): a StreamReceiver, the
-//! lamps, and what arrived (layout, objects, partly received parts, the file), with the
-//! same event JSON as the Python bridge.
+//! The receive screen on the Rust core: a StreamReceiver, the lamps, and what arrived
+//! (layout, objects, partly received parts, the file), as event JSON for Kotlin's
+//! RxModel (and the Python CLI's phonon/app.py Receiver).
 //!
 //! Classic SSTV (sstv::Live) listens to the same audio next to the Phonon receiver: its
 //! events ("sstv_start", "sstv_progress", "sstv_done") come in the same queue; the

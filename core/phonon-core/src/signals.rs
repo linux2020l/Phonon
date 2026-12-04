@@ -1,7 +1,7 @@
-//! Transmitter signals besides the OFDM blocks: 4-FSK (Python `modem_fsk.modulate`), the
-//! preamble (`sync.make_preamble`), the Doppler pilot (`doppler.pilot`) and the shift up
-//! to near ultrasound (`ultra.shift_up`). Float math (sin, cumsum): equal to the
-//! reference within float tolerance, checked against the vectors of PROTOCOL 17.
+//! Transmitter signals besides the OFDM blocks: 4-FSK (PROTOCOL 6.2, 5.2), the preamble
+//! (4), the Doppler pilot (14) and the shift up to near ultrasound (13). Float math (sin,
+//! cumsum): a port matches within float tolerance, checked against the vectors of
+//! PROTOCOL 17 and by tests/test_spec.py.
 
 use std::f64::consts::PI;
 
@@ -9,7 +9,7 @@ use crate::tables;
 
 pub const FS: f64 = 48000.0;
 
-/// 4-FSK parameters (Python FskParams).
+/// 4-FSK parameters.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FskParams {
     pub baud: f64,
@@ -157,8 +157,7 @@ pub fn ultra_shift_up(x: &[f64]) -> Vec<f64> {
         .collect()
 }
 
-// --- 4-FSK receiver (Python modem_fsk: _tone_magnitudes, demodulate_with_quality,
-// soft_bits, FskModem.demodulate_block) -------------------------------------------------
+// --- 4-FSK receiver: tone magnitudes, hard and soft bits, quality per byte --------------
 
 /// Tone index -> 2-bit value (inverse of GRAY).
 pub const GRAY_INV: [usize; 4] = [0, 1, 3, 2];

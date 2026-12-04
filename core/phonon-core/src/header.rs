@@ -1,4 +1,4 @@
-//! Segment header (Python: `header.py`, PROTOCOL 5): 24 bytes, CRC-16, shortened
+//! Segment header (PROTOCOL 5): 24 bytes, CRC-16, shortened
 //! RS(40, 24), sent in one of three kinds (robust 4-FSK with hopping, fast narrow BPSK,
 //! air: air BPSK with 29 copies). This file: the fields, encode / decode with the receiver
 //! limits, the modem and FEC id tables, custom bands, and the TRANSMITTER of the kinds.
@@ -40,7 +40,7 @@ pub const MIN_BAND_WIDTH_HZ: u32 = 500;
 pub const MAX_BAND_HZ: u32 = 20000;
 pub const SYNC_BAND_HZ: (u32, u32) = (1000, 2000);
 
-/// How the objects form the picture (Python image_codec.Layout).
+/// How the objects form the picture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Layout {
     pub mode: u8,
@@ -195,7 +195,7 @@ fn decode_with(coded: &[u8], erasures: Option<&[usize]>, newer: &mut Vec<Newer>)
 }
 
 /// RS decode, CRC and field checks. Weak bytes (quality < 0.4) are tried as erasures
-/// first, then only the HEADER_PARITY / 2 weakest, then none (Python header.decode).
+/// first, then only the HEADER_PARITY / 2 weakest, then none.
 pub fn decode(coded: &[u8], quality: Option<&[f64]>, newer: &mut Vec<Newer>) -> Option<Header> {
     let mut tries: Vec<Option<Vec<usize>>> = vec![None];
     if let Some(q) = quality {
@@ -324,7 +324,7 @@ mod tests {
 
 // --- receiver -------------------------------------------------------------------------
 
-/// What demodulating the 40 coded bytes of one kind gives (Python demodulate_coded).
+/// What demodulating the 40 coded bytes of one kind gives.
 #[derive(Debug, Clone)]
 pub struct Coded {
     pub data: Vec<u8>,

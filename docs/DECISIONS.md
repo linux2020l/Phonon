@@ -79,7 +79,7 @@ replaced (text kept at the end).
 | I1 | Receivers without a shared global lock | active | 2026-12-04 |
 | I2 | A typed core API, the bindings thin wrappers over it | open | 2026-12-04 |
 | I3 | Python reaches the core through `phonon-py` only | done (with I4) | 2026-12-04 |
-| I4 | Python only on the core: no second implementation of the protocol | open; steps 1-3 and I7 done | 2026-12-04 |
+| I4 | Python only on the core: no second implementation of the protocol | done | 2026-12-04 |
 | I5 | One Android UI: the old screens removed after parity | open | 2026-12-04 |
 | I6 | `android/` renamed `apps/` | open | 2026-12-04 |
 | I7 | `python/` split into CLI and lab | done | 2026-12-04 |
@@ -923,8 +923,9 @@ over the block's real length, not the modem's nominal rate). The older tests tha
 removed: pytest 506 tests in 6:17 -> 118 in 1:37, all green; the robust header's hopping
 check (was `test_segments.py`) moved to `test_spec.py`, now the whole signal from the
 text (equal to the core's to 1e-9, was: the strongest tone per symbol).
-**Status**: open; steps 1-3 and the split of `python/` (I7) done; left: the core's
-comments cite the spec.
+**Status**: done 2026-12-04: steps 1-3, the split of `python/` (I7), the core's comments
+cite PROTOCOL / DECISIONS / DESIGN (RULES 3), and `phonon-py` keeps only what Python
+calls (about 45 wrappers of the parity tests removed).
 
 ### I5. One Android UI: the old screens removed after parity
 **Decision**: `MainActivity`, the old `ReceiveScreen` / `TransmitScreen` and what only they

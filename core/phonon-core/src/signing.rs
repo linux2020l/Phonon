@@ -1,4 +1,4 @@
-//! Digital signatures, Ed25519 (python/phonon/signing.py, PROTOCOL 11.3). Legal on
+//! Digital signatures, Ed25519 (PROTOCOL 11.2). Legal on
 //! amateur bands: the content stays readable, the signature proves who sent exactly
 //! these bytes.
 //!
@@ -143,7 +143,7 @@ pub fn verify(blob: &[u8]) -> Result<(Vec<u8>, Signature), String> {
     if !(1..=MAX_CALLSIGN).contains(&n) || blob.len() < c0 + n + KEY_SIZE + SIG_SIZE {
         return Err("damaged signed object".into());
     }
-    // Python: decode("ascii", errors="replace") -> U+FFFD for every byte >= 0x80
+    // ASCII; every byte >= 0x80 becomes U+FFFD (shown, never trusted)
     let callsign: String = blob[c0..c0 + n].iter().map(|&b| if b < 0x80 { b as char } else { '\u{FFFD}' }).collect();
     let pk = &blob[c0 + n..c0 + n + KEY_SIZE];
     let (body, sig) = blob.split_at(blob.len() - SIG_SIZE);
@@ -161,7 +161,7 @@ pub struct KeyRing {
 }
 
 impl KeyRing {
-    /// The trusted keys file's text (lines that do not parse are an error, as in Python).
+    /// The trusted keys file's text (a line that does not parse is an error).
     pub fn parse(text: &str) -> Result<KeyRing, String> {
         let mut r = KeyRing::default();
         for line in text.lines() {
@@ -253,7 +253,7 @@ mod tests {
         assert!(clean_callsign("ab cd").is_err());
     }
 
-    /// tests/test_signing.py's vector (libsodium): the same bytes
+    /// A vector made with libsodium: the same bytes
     #[test]
     fn libsodium_vector() {
         let seed: [u8; 32] = core::array::from_fn(|i| i as u8);

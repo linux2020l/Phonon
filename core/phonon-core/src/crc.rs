@@ -1,5 +1,5 @@
-//! Checksums (Python: `zlib.crc32` for packets and files, `binascii.crc_hqx` for the
-//! segment header and the analog meta frame).
+//! Checksums (PROTOCOL 1): CRC-32 (the zlib one) for packets and files, CRC-16/CCITT-FALSE
+//! for the segment header and the analog meta frame.
 
 /// Table for CRC-32 (IEEE 802.3, reflected polynomial 0xEDB88320), built at compile time:
 /// `const fn` runs in the compiler, so the table costs nothing at run time.

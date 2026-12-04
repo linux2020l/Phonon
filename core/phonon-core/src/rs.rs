@@ -1,11 +1,11 @@
-//! Reed-Solomon over GF(2^8) (Python: `fec.py`, which uses the `reedsolo` library;
-//! PROTOCOL 1 and 7.1). Primitive polynomial 0x11D, generator alpha = 2, first root
+//! Reed-Solomon over GF(2^8) (PROTOCOL 1 and 7.1; the conventions of the `reedsolo`
+//! library). Primitive polynomial 0x11D, generator alpha = 2, first root
 //! alpha^0 (fcr = 0), systematic: message bytes, then parity bytes. A shortened code
 //! (the segment header, the analog meta frame) is the same code with a shorter message.
 //!
 //! The decoder follows reedsolo's `rs_correct_msg` step by step (Forney syndromes ->
 //! Berlekamp-Massey -> Chien search -> Forney magnitudes -> check), so that it gives the
-//! same answer as the reference not only within the code's capacity but also where it
+//! same answer as reedsolo not only within the code's capacity but also where it
 //! fails or miscorrects. Polynomials are stored highest degree first, as in reedsolo.
 
 /// GF(2^8) log / exp tables, built at compile time.
@@ -52,7 +52,8 @@ fn div(x: u8, y: u8) -> Option<u8> {
     Some(GF.exp[(GF.log[x as usize] as usize + 255 - GF.log[y as usize] as usize) % 255])
 }
 
-/// alpha^power for any integer power (reedsolo: gf_pow(2, power), Python's % is positive).
+/// alpha^power for any integer power (reedsolo: gf_pow(2, power); the power modulo 255
+/// is taken non-negative).
 fn alpha_pow(power: i64) -> u8 {
     GF.exp[power.rem_euclid(255) as usize]
 }
@@ -171,8 +172,8 @@ fn error_locator(synd: &[u8], nsym: usize, erase_count: usize) -> Option<Vec<u8>
         let k = i + shift;
         let mut delta = synd[k];
         for j in 1..err_loc.len() {
-            // reedsolo indexes synd[K - j]; a negative index in Python counts from the
-            // end of the list: kept as is, so the results match even in that corner.
+            // reedsolo (a Python library) indexes synd[K - j]; a negative index there
+            // counts from the end of the list: kept as is, so the results match even in that corner.
             let idx = k as i64 - j as i64;
             let idx = if idx < 0 { (idx + synd.len() as i64) as usize } else { idx as usize };
             delta ^= mul(err_loc[err_loc.len() - (j + 1)], synd[idx]);
@@ -270,9 +271,9 @@ fn correct(codeword: &[u8], nsym: usize, erase_pos: &[usize]) -> Option<(Vec<u8>
     Some((fixed[..k].to_vec(), all.len()))
 }
 
-/// codeword -> (message, number of corrected bytes), or None if uncorrectable
-/// (Python `fec.decode`): with erasures (byte positions known to be unreliable) first if
-/// there are 1..=nsym of them, then without. `nsym` = 0: the codeword is the message.
+/// codeword -> (message, number of corrected bytes), or None if uncorrectable: with
+/// erasures (byte positions known to be unreliable) first if there are 1..=nsym of them,
+/// then without. `nsym` = 0: the codeword is the message.
 pub fn decode(codeword: &[u8], nsym: usize, erasures: Option<&[usize]>) -> Option<(Vec<u8>, usize)> {
     if nsym == 0 {
         return Some((codeword.to_vec(), 0));

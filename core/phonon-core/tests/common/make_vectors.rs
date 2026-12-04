@@ -1,8 +1,8 @@
 //! The test vectors of PROTOCOL.md 17, computed by RUNNING the core (never typed in).
 //! Shared by the check (`tests/vectors.rs`: the core still gives `tests/vectors.json`) and
 //! the writer (`examples/make_vectors.rs`: after a deliberate format change), so the two
-//! can never compute them differently. Since 2026-12-04 the core makes them (DECISIONS I4);
-//! before, python/tests/make_vectors.py did, with the same inputs and the same file format.
+//! can never compute them differently. Since 2026-12-04 the core makes them (DECISIONS I4;
+//! before, a Python script did, with the same inputs and the same file format).
 //!
 //! Each vector: the inputs are fixed here; the output is stored as its SHA-256 plus its
 //! first bytes / samples, so a port can see where it differs. Bytes: `{sha256, len, head}`

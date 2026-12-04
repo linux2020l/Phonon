@@ -1,12 +1,12 @@
-//! Preamble search (Python: `sync.py`, PROTOCOL 4): where each segment starts, its
+//! Preamble search (PROTOCOL 4): where each segment starts, its
 //! frequency offset, and the header kind (the blip's direction).
 //!
 //! Stage 1, coarse: decimate to 6 kHz, 50 ms Hann windows every 5 ms, for every window
 //! position and offset (5 Hz grid, +-300 Hz) the share of the band energy on the seven
 //! Costas tones, averaged over the slots. Stage 2 per peak: joint lag / offset search by
 //! correlation with the clean pattern, the offset refined from the phase turn within each
-//! tone, the start from the blip's matched filter. Same steps as the reference; FFT and
-//! sin / cos round differently in the last bits ("equivalent", ARCHITECTURE 2).
+//! tone, the start from the blip's matched filter. A receiver algorithm: "equivalent",
+//! not bit-exact (ARCHITECTURE 2).
 
 use std::f64::consts::PI;
 
@@ -35,7 +35,7 @@ pub fn preamble_seconds() -> f64 {
     costas_seconds() + BLIP_GAP_SECONDS + BLIP_SECONDS
 }
 
-/// One preamble found (Python SyncResult without `span`).
+/// One preamble found.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SyncResult {
     pub start: usize,
@@ -342,7 +342,7 @@ impl SegCorrelator {
     }
 }
 
-/// Residual offset (Hz) from the phase turn WITHIN each tone (Python _tone_turn).
+/// Residual offset (Hz) from the phase turn WITHIN each tone.
 fn tone_turn(samples: &[f64], start: i64, df: f64) -> f64 {
     let slot = (SLOT_SECONDS * FS).round() as i64;
     let half = (0.45 * slot as f64) as i64;
@@ -363,7 +363,7 @@ fn tone_turn(samples: &[f64], start: i64, df: f64) -> f64 {
     if turn.norm() > 0.0 { turn.im.atan2(turn.re) / (2.0 * PI * half as f64 / FS) } else { 0.0 }
 }
 
-/// Start from the blip near the Costas estimate, and its direction (Python _blip_timing).
+/// Start from the blip near the Costas estimate, and its direction.
 fn blip_timing(planner: &mut FftPlanner<f64>, samples: &[f64], start: i64, df: f64) -> (i64, Option<bool>) {
     let at = start + ((costas_seconds() + BLIP_GAP_SECONDS) * FS).round() as i64;
     let reach = (BLIP_SEARCH_S * FS) as i64;
@@ -402,7 +402,7 @@ fn argmax(v: &[f64]) -> usize {
     b
 }
 
-/// Exact start, offset and header kind near a coarse (t0, df0) (Python _refine).
+/// Exact start, offset and header kind near a coarse (t0, df0).
 fn refine(planner: &mut FftPlanner<f64>, samples: &[f64], t0: f64, df0: f64) -> (i64, f64, Option<bool>) {
     let n = (costas_seconds() * FS).round() as i64;
     let reach = (0.010 * FS) as i64;

@@ -1,8 +1,7 @@
-//! The transmitter (python/phonon/pipeline.py: default_fec / repair / depth, schedule,
-//! object_repairs, _parts, _more_part, _build_part_blocks, transmit_objects, lead_in_tone,
-//! air_pilot, _fm_emphasis_compensation): a picture's objects -> the audio on air.
-//! core plan 11, stage 4. Every rule and its reason is in the reference's docstrings; the
-//! signal was the reference's to float rounding (compared until 2026-12-04, tag python-reference-last).
+//! The transmitter: a picture's objects -> the audio on air. The rules: PROTOCOL 2-9 and
+//! the transmitter policy in each section; the reasons: DECISIONS B / C (the first Python
+//! transmitter's docstrings, tag python-reference-last, python/phonon/pipeline.py, have
+//! the longer story; its signal was this one's to float rounding until 2026-12-04).
 
 use std::f64::consts::PI;
 
@@ -30,7 +29,8 @@ const SR: f64 = 48000.0;
 const LAYOUT_PREVIEW: u8 = 2;
 const LAYOUT_FILE: u8 = 3;
 
-/// pipeline.MORE_ROBUST: the modem of a hybrid picture's preview part.
+/// The modem of a hybrid picture's preview part (PROTOCOL 3.3: the preview in its own,
+/// more robust part).
 pub fn more_robust(base: &str) -> &str {
     match base {
         "narrow-16qam" => "narrow-qpsk", "narrow-qpsk" => "narrow-bpsk", "narrow-bpsk" => "fsk4",
@@ -84,7 +84,7 @@ fn supports_band(base: &str) -> bool {
     }
 }
 
-/// The transmission settings (pipeline.ProtocolParams on the TX side).
+/// The transmission settings.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TxParams {
     pub modem: String,
@@ -153,7 +153,8 @@ impl TxParams {
         header_kind(&self.modem)
     }
 
-    /// pipeline.default_depth.
+    /// The interleaving depth when the caller gives none (PROTOCOL 3.3 / 6.5: 1 unless the
+    /// profile has min_block_symbols).
     fn default_depth(&self) -> usize {
         let RxModem::Ofdm(m) = self.modem_obj() else { return 4 };
         let need = m.profile.min_block_symbols;
@@ -241,7 +242,7 @@ impl std::fmt::Display for TxError {
     }
 }
 
-/// pipeline.schedule: the (object, esi) order on air.
+/// The (object, esi) order on air (PROTOCOL 10: sequential or interleaved objects).
 pub fn schedule(sizes: &[usize], repairs: &[f64], p: &TxParams, first_esi: Option<&[usize]>,
                 n_packets: Option<&[usize]>, rank: Option<&[usize]>) -> Result<Vec<(usize, usize)>, TxError> {
     // sort key: (rank, i) for sequential sending, else (-1, (i + 0.5) / n); then object, esi
@@ -304,7 +305,8 @@ pub fn send_order(l: &Layout) -> Vec<usize> {
     (0..first).chain(tiles.into_iter().map(|i| first + i)).collect()
 }
 
-/// pipeline.object_repairs: the preview of a hybrid picture gets extra protection.
+/// Repair fraction per object (PROTOCOL 9): the preview of a hybrid picture gets extra
+/// protection.
 pub fn object_repairs(l: &Layout, sizes: &[usize], p: &TxParams) -> Vec<f64> {
     let mut r = vec![p.repair_fraction; sizes.len()];
     if l.mode == LAYOUT_PREVIEW {
@@ -324,7 +326,7 @@ pub struct TxPart {
     pub n_packets: Option<Vec<usize>>,
 }
 
-/// pipeline._parts: one part, or two for a hybrid picture with a robust preview.
+/// One part, or two for a hybrid picture with a robust preview (PROTOCOL 3.3).
 pub fn parts(objects: &[&[u8]], l: &Layout, p: &TxParams) -> Vec<TxPart> {
     let sizes: Vec<usize> = objects.iter().map(|o| o.len()).collect();
     let repairs = object_repairs(l, &sizes, p);
@@ -352,7 +354,7 @@ pub fn parts(objects: &[&[u8]], l: &Layout, p: &TxParams) -> Vec<TxPart> {
     vec![TxPart { params: p.clone(), objs: (0..objects.len()).collect(), repairs, first_esi: None, n_packets: None }]
 }
 
-/// pipeline._more_part: "send more" round `more` (>= 1): new repair symbols only.
+/// "Send more" round `more` (>= 1): new repair symbols only (PROTOCOL 9).
 pub fn more_part(objects: &[&[u8]], l: &Layout, p: &TxParams, more: usize, fraction: f64) -> Result<Vec<TxPart>, TxError> {
     let mut used = vec![0usize; objects.len()];
     for part in parts(objects, l, p) {
@@ -368,7 +370,7 @@ pub fn more_part(objects: &[&[u8]], l: &Layout, p: &TxParams, more: usize, fract
                      first_esi: Some(first), n_packets: Some(n) }])
 }
 
-/// Where one interleaved block sits in the signal (pipeline.BlockOnAir).
+/// Where one interleaved block sits in the signal.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BlockOnAir {
     pub start: usize,
@@ -380,7 +382,7 @@ pub struct BlockOnAir {
     pub n_source: Vec<(usize, usize)>,
 }
 
-/// pipeline.segment_label: "blocks 12-23 of 96, ~41 s left" for a segment header.
+/// "blocks 12-23 of 96, ~41 s left" for a segment header (the transmitter's display).
 pub fn segment_label(h: &header::Header) -> String {
     let text = format!("blocks {}-{}", h.first_block, h.first_block as i64 + h.n_blocks as i64 - 1);
     if h.total_blocks == 0 {
@@ -392,7 +394,7 @@ pub fn segment_label(h: &header::Header) -> String {
     format!("{text} of {}, ~{left:.0} s left", h.total_blocks)
 }
 
-/// pipeline.lead_in_tone.
+/// The optional lead-in tone before the first preamble (PROTOCOL 3.1), with short fades.
 pub fn lead_in_tone(n: usize) -> Vec<f64> {
     let mut x: Vec<f64> = (0..n).map(|i| LEAD_IN_AMPLITUDE * (2.0 * PI * LEAD_IN_HZ * i as f64 / SR).sin()).collect();
     let r = (n / 2).min((0.005 * SR) as usize);
@@ -424,7 +426,7 @@ pub(crate) fn fm_compensation_filter() -> ([f64; 2], [f64; 2]) {
 }
 
 
-/// One part's plan (pipeline._build_part_blocks without the coding): the order on air
+/// One part's plan (without the coding): the order on air
 /// as (index into part.objs, esi) and each object's source symbols. A block is coded only
 /// when the signal reaches it ([`PartPlan::block`], stability plan E2a): Send waits for
 /// the plan alone, and the coded content is never all in memory.
@@ -476,14 +478,14 @@ pub(crate) fn modulate_blocks(m: &RxModem, blocks: &[Vec<u8>]) -> Vec<f64> {
     }
 }
 
-/// pipeline.transmit_objects: the whole signal, and one BlockOnAir per block. Built from
+/// The whole signal at once, and one BlockOnAir per block (tests, CLI). Built from
 /// the streamed signal (tx_stream::TxStream), which an app reads piece by piece instead.
 pub fn transmit_objects(objects: &[&[u8]], l: &Layout, codec: u8, p: &TxParams, more: usize, more_fraction: f64)
                         -> Result<(Vec<f64>, Vec<BlockOnAir>), TxError> {
     crate::tx_stream::TxStream::new(objects, l, codec, p, more, more_fraction)?.collect()
 }
 
-/// pipeline.airtime_objects (seconds), from the same plan without building the audio.
+/// The airtime in seconds, from the same plan without building the audio.
 pub fn airtime_objects(objects: &[&[u8]], l: &Layout, p: &TxParams, more: usize, more_fraction: f64) -> Result<f64, TxError> {
     let part_list = if more == 0 { parts(objects, l, p) } else { more_part(objects, l, p, more, more_fraction)? };
     // Counted in whole samples, as TxStream lays the signal out, and divided once at the

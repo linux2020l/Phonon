@@ -1,4 +1,4 @@
-//! The channel probe (python/phonon/probe.py; ROADMAP 24): a 12.8 s test signal that
+//! The channel probe (roadmap snapshot 24; how it is used: HARDWARE_TESTS): a 12.8 s test signal that
 //! measures a real audio path, and its analysis. Not part of the on-air protocol: a
 //! measurement tool, now in the core so both apps can run the channel test.
 //!
@@ -9,9 +9,10 @@
 //! analyze() gives the frequency response, the noise floor, SNR and echo beyond the
 //! prefix per profile band, the clock error, level linearity (AGC) and distortion.
 //!
-//! Equal to the Python version within floating-point rounding (compared on the saved
-//! probe recordings until 2026-12-04, tag python-reference-last): the same windows (scipy's tukey / periodic hann), the same
-//! Welch PSD, the same FFT lengths (scipy.fft.next_fast_len: 11-smooth).
+//! The analysis follows scipy's definitions (tukey / periodic hann windows, the Welch PSD,
+//! FFT lengths of scipy.fft.next_fast_len: 11-smooth); the first Python version gave the
+//! same numbers within float rounding on the saved probe recordings (until 2026-12-04, tag
+//! python-reference-last).
 
 use std::f64::consts::PI;
 
@@ -404,7 +405,7 @@ pub fn analyze(samples: &[f64]) -> Result<ProbeReport, String> {
         .iter()
         .map(|&band| { let (h, t) = deconvolve(&mut ff, band); (band, h, t) })
         .collect();
-    // max() in Python keeps the FIRST of equal keys
+    // the FIRST of equal keys wins
     let mut best = 0;
     for i in 1..tried.len() {
         if sharpness(&tried[i].2) > sharpness(&tried[best].2) {
@@ -610,7 +611,7 @@ mod tests {
     }
 
     /// A probe made before the sweep reached 22 kHz is recognised: no high bands, a warning
-    /// (was python/tests/test_probe.py, moved here with DECISIONS I4).
+    /// (moved here from the Python tests with DECISIONS I4).
     #[test]
     fn an_old_probe_is_read_without_its_high_bands() {
         let mut x = vec![0.0; 20000];

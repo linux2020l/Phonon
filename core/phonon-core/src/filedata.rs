@@ -1,4 +1,4 @@
-//! Files, text and voice messages (python/phonon/filedata.py, PROTOCOL 11.1): the
+//! Files, text and voice messages (PROTOCOL 11.1): the
 //! wrapped format and its cutting into objects; sealed (crypto.rs) and signed
 //! (signing.rs) blobs are opened by unwrap, made by encode.
 //!
@@ -9,8 +9,8 @@
 //! byte, flags bit 0 = zlib.
 //!
 //! zlib: compressing is transmitter policy (only when smaller), not normative; the C
-//! zlib behind flate2 here is the one Python's zlib module uses, so level 9 gives the
-//! same bytes and the wrapped_file vector matches exactly.
+//! zlib behind flate2 here is the reference zlib, so level 9 gives the same bytes as any
+//! zlib and the wrapped_file vector is exact.
 
 use std::io::{Read, Write};
 
@@ -38,7 +38,7 @@ pub const MAX_FILE_BYTES: u32 = 100_000_000;
 pub const TEXT_NAME: &str = "message.txt";
 const PREFIX: usize = 12;
 const PREFIX_V1: usize = 11;
-/// first byte of a sealed (crypto.py) and of a signed (signing.py, v2) blob
+/// first byte of a sealed (crypto.rs) and of a signed (signing.rs, v2) blob
 pub const SEALED_MAGIC: u8 = 0x81;
 pub const SIGNED_MAGIC: u8 = 0x83;
 
@@ -122,7 +122,7 @@ pub fn safe_name(name: &str) -> String {
     }
     let chars: Vec<char> = name.chars().collect();
     if chars.len() > 120 {
-        // Python rpartition("."): the extension after the last dot
+        // the extension = after the last dot
         name = match name.rfind('.') {
             Some(i) if name[i + 1..].chars().count() <= 10 => {
                 let ext = &name[i + 1..];
@@ -148,7 +148,7 @@ pub fn wrap(data: &[u8], name: &str, text: bool, voice: bool, image: bool) -> Ve
     } else {
         (METHOD_STORED, data)
     };
-    // at most 200 bytes, not cutting a character (Python: decode(errors="ignore"))
+    // at most 200 bytes, not cutting a character (a cut character is dropped)
     let clean = safe_name(name);
     let mut cut = clean.len().min(MAX_NAME_BYTES);
     while !clean.is_char_boundary(cut) {

@@ -1,4 +1,4 @@
-//! Packet layer (Python: `packets.py`, PROTOCOL 8): self-describing packets with a CRC.
+//! Packet layer (PROTOCOL 8): self-describing packets with a CRC.
 //!
 //! Format, all integers big-endian, total = packet size:
 //! ```text
@@ -16,7 +16,7 @@
 use crate::crc::{crc32, crc32_update};
 
 pub const VERSION: u8 = 4;
-/// Content codec registry (PROTOCOL 8.1, packets.py): 1 WebP picture objects, 2 a
+/// Content codec registry (PROTOCOL 8.1): 1 WebP picture objects, 2 a
 /// wrapped file; 3-254 reserved for later codecs (JPEG XL, neural image codecs), 0 and
 /// 255 never used. A receiver decodes only the ids it knows (is_known_codec): others
 /// are dropped and reported as "a newer format: update" (unknown_codec_text).
@@ -52,7 +52,7 @@ pub struct Packet {
     pub data: Vec<u8>,
 }
 
-/// Why a packet could not be built (Python raises ValueError).
+/// Why a packet could not be built.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BuildError {
     EsiOutOfRange(u32),
@@ -100,8 +100,8 @@ pub fn build_packet(codec: u8, image_id: u16, obj: u8, obj_len: u32, esi: u32,
 }
 
 /// The packet, or None if it is too short, the CRC is wrong or the version unknown.
-/// (Python's parse_packet raises on input shorter than its header; here such input is
-/// simply invalid: the receiver parses bytes from the air.)
+/// (Input shorter than the header is simply invalid, not an error: the receiver parses
+/// bytes from the air.)
 pub fn parse_packet(raw: &[u8]) -> Option<Packet> {
     if raw.len() < OVERHEAD {
         return None;

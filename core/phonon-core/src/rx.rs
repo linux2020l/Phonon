@@ -1,8 +1,7 @@
-//! The receiver after demodulation (python/phonon/pipeline.py: _fec_decode_block,
-//! _ObjectState, _RxState, _add_codeword, RxMemory, _channel_prior): a demodulated
-//! block -> its codewords -> packets -> the fountain decoder of each object.
-//! core plan 11, stage 3a. The same steps and the same order as the reference, so the
-//! events and the counters came out equal (compared until 2026-12-04, tag python-reference-last).
+//! The receiver after demodulation (PROTOCOL 15): a demodulated block -> its codewords
+//! -> packets -> the fountain decoder of each object; the memory of incomplete pictures
+//! across transmissions. The first Python receiver gave the same events and counters
+//! (compared until 2026-12-04, tag python-reference-last).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -14,7 +13,7 @@ use crate::interleave::deinterleave;
 use crate::packet::{self, Packet, CODEC_FILE, CODEC_WEBP, MAX_K};
 use crate::{ldpc, rs};
 
-/// A byte with quality below this is an RS erasure (pipeline.ERASURE_THRESHOLD).
+/// A byte with quality below this is an RS erasure.
 pub const ERASURE_THRESHOLD: f64 = 0.4;
 /// A file's object 0: "partial" events for its first this many source symbols (the name).
 pub const FILE_PARTIALS: usize = 3;
@@ -58,7 +57,7 @@ impl BlockParams {
 
 /// Decode the `depth` codewords of one demodulated block (data and quality per byte,
 /// 8 LLRs per byte). Returns (message or None, corrected bytes) per codeword, in
-/// codeword order; corrected = -1 for a failure (Python fec.decode).
+/// codeword order; corrected = -1 for a failure.
 pub fn fec_decode_block(data: &[u8], quality: &[f64], llr: &[f64], p: &BlockParams,
                         threads: usize) -> Vec<(Option<Vec<u8>>, i64)> {
     let depth = p.depth;
@@ -112,7 +111,7 @@ pub fn fec_decode_block(data: &[u8], quality: &[f64], llr: &[f64], p: &BlockPara
     }
 }
 
-/// Everything collected for one object (pipeline._ObjectState).
+/// Everything collected for one object.
 #[derive(Clone)]
 pub struct ObjectState {
     pub first: Packet,
@@ -218,10 +217,10 @@ pub enum Event {
 /// (Clone + Send: the post-processing decodes a copy on its own thread, stream.rs)
 #[derive(Default, Clone)]
 pub struct RxState {
-    /// by object number (a BTreeMap: max() = the last key, as Python's max(dict))
+    /// by object number (a BTreeMap: the highest object = the last key)
     pub objects: BTreeMap<u8, ObjectState>,
     /// The demodulated bytes of every block, for measurements (BER) only: kept when
-    /// keep_raw is set (the comparison tests), else empty. Nothing decodes from them, and
+    /// keep_raw is set (receive_measured: sweeps), else empty. Nothing decodes from them, and
     /// over a long transmission they grow to tens of MB (stability plan 5.5).
     pub raw_blocks: BTreeMap<i64, Vec<u8>>,
     pub keep_raw: bool,
@@ -230,7 +229,7 @@ pub struct RxState {
     pub corrected: i64,
     pub max_drift: f64,
     /// the parameters of the part being decoded now (set by the caller), and of the part
-    /// that carries the main picture (the highest object; Python: main_params)
+    /// that carries the main picture (the highest object)
     pub current_params: Option<crate::receiver::PartParams>,
     pub main_params: Option<crate::receiver::PartParams>,
     /// false = nobody listens: no events (pipeline: emit is _no_events)
@@ -373,7 +372,7 @@ impl<T: Default> Default for Locked<T> {
 /// picture then work on one object).
 pub type SharedState = Locked<RxState>;
 
-/// Packets of pictures not received completely, kept by image_id (pipeline.RxMemory).
+/// Packets of pictures not received completely, kept by image_id.
 #[derive(Default)]
 pub struct RxMemory {
     /// in insertion order, newest last
@@ -426,7 +425,7 @@ impl RxMemory {
     }
 }
 
-/// The "memory" event's contents (pipeline.RxMemory.state).
+/// The "memory" event's contents.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MemoryNote {
     pub packets: usize,

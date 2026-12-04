@@ -1,6 +1,6 @@
 //! Live recordings through the STREAMING receiver, as the apps hear them (stability plan P5):
-//! a regression check on real sound for changes of the stream receiver. Rust only (the
-//! Python reference and its live_regress.py are legacy since 2026-11-30).
+//! a regression check on real sound for changes of the stream receiver (RULES 2,
+//! docs/VERSIONS.md).
 //!
 //! Every recording is read as the app opens a file (P6: 64 kB at a time through
 //! wav::StreamDecoder, the receiver in its file mode: set_wait) and fed to
@@ -29,7 +29,7 @@
 //! "payload_ok" checks the received bytes against the sent ones. Nothing in memory grows
 //! with SECONDS except the receiver itself (the transmitter and the channel stream).
 //!
-//! The default recordings are those of live_regress.py (DEFAULT_GLOBS): the recordings in
+//! The default recordings are python/phonon/recordings.py's DEFAULT_GLOBS: the recordings in
 //! out/live, not the files that were played. ~1-3 min on 16 cores for the 84 recordings.
 
 use std::collections::BTreeMap;

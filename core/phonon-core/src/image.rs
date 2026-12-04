@@ -1,5 +1,5 @@
-//! The few picture operations the analog modem needs (python/phonon/analog.py does
-//! them with PIL): RGB <-> YCbCr, PIL's BOX / BILINEAR resampling of one 8-bit plane,
+//! The few picture operations the analog modem needs (done like Pillow, the PC tools'
+//! library): RGB <-> YCbCr, PIL's BOX / BILINEAR resampling of one 8-bit plane,
 //! PNG encoding. Not normative: the analog modem's on-air values are DCT coefficients of
 //! these planes, so a ±1 level difference only changes the picture by that much.
 //!

@@ -1,13 +1,12 @@
-//! Optional passphrase encryption of a whole wrapped file (python/phonon/crypto.py,
-//! PROTOCOL 11.2). NOT allowed on amateur bands; off by default.
+//! Optional passphrase encryption of a whole wrapped file (PROTOCOL 11.3). NOT allowed on amateur bands; off by default.
 //!
 //! Sealed format (version 1):
 //!   0 magic 0x81 | 1 kdf = 1 (Argon2id v1.3) | 2 ops | 3 mem_log2 | 4 salt (16) |
 //!   20 nonce (24) | 44 XChaCha20-Poly1305 ciphertext + 16-byte tag (AAD = bytes 0..43)
 //!
-//! The Python reference runs libsodium (PyNaCl): crypto_pwhash (Argon2id, parallelism 1,
-//! memory in bytes) and crypto_aead_xchacha20poly1305_ietf. The RustCrypto crates used
-//! here implement the same standards (RFC 9106 Argon2id, the XChaCha20-Poly1305 draft),
+//! The format is libsodium's: crypto_pwhash (Argon2id, parallelism 1, memory in bytes) and
+//! crypto_aead_xchacha20poly1305_ietf. The RustCrypto crates used here implement the same
+//! standards (RFC 9106 Argon2id, the XChaCha20-Poly1305 draft),
 //! so a blob sealed on one side opens on the other (python/tests/test_core_checks.py checks
 //! both ways against libsodium through PyNaCl). No cryptography of our own.
 
@@ -36,7 +35,7 @@ pub enum CryptoError {
     /// the passphrase is wrong, or the sealed bytes were changed (crypto.WrongPassphrase)
     WrongPassphrase,
     EmptyPassphrase,
-    /// not sealed, unknown KDF, refused cost (Python: ValueError -> filedata.BadFile)
+    /// not sealed, unknown KDF, refused cost (the app shows it as a bad file)
     Bad(String),
 }
 
@@ -117,7 +116,7 @@ pub fn open(blob: &[u8], passphrase: &str) -> Result<Vec<u8>, CryptoError> {
 mod tests {
     use super::*;
 
-    /// tests/test_crypto.py's vector (libsodium via PyNaCl): the same bytes
+    /// A vector made with libsodium (PyNaCl): the same bytes
     #[test]
     fn libsodium_vector() {
         let salt: [u8; 16] = core::array::from_fn(|i| i as u8);

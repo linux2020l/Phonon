@@ -1,5 +1,4 @@
-//! The analog picture modem (python/phonon/analog.py, PROTOCOL 12; core plan 11, stage
-//! 3e): a line scan over OFDM. First its on-air tables, locked by the vectors
+//! The analog picture modem (PROTOCOL 12, DESIGN E4 / E15): a line scan over OFDM. First its on-air tables, locked by the vectors
 //! analog_meta_frame / analog_training / analog_blocks (the meta frame, the training
 //! symbols' known values, the body's block lengths); below them the modem itself (row
 //! groups, DCT, SoftCast gains, channels and cells, the transmitter, the receiver with
@@ -133,7 +132,7 @@ mod tests {
 }
 
 // ---------------------------------------------------------------------------------------
-// The modem itself (analog.py: line scan over OFDM; see its docstring for the design).
+// The modem itself: a line scan over OFDM (the design: DESIGN E4 / E15, PROTOCOL 12).
 
 use std::sync::Arc;
 
@@ -760,7 +759,7 @@ fn expected_symbols(m: &OfdmModem, l: &Layout, meta: &Meta, modem_name: &str) ->
 /// A received picture: its row groups, RGB bytes, the median channel SNR (dB).
 #[derive(Debug, Clone)]
 pub struct Picture {
-    /// (empty unless the receiver's keep_groups: only the Python comparison reads them)
+    /// the received DCT groups (empty unless the receiver's keep_groups: for measurements)
     pub groups: Vec<f64>,
     pub rgb: Vec<u8>,
     pub snr_db: f64,
@@ -920,7 +919,7 @@ impl Receiver {
         let avail = if self.pos + (n_sym - self.done_sym) as i64 * sym + 2 * sym <= samples.len() as i64 {
             n_sym // the body is all here
         } else {
-            // 2 symbols of margin: drift, timing steps (Python // floors)
+            // 2 symbols of margin: drift, timing steps (div_euclid: rounds toward minus infinity)
             n_sym.min(self.done_sym + ((samples.len() as i64 - self.pos).div_euclid(sym) - 2).max(0) as usize)
         };
         if self.ratio.is_none() {

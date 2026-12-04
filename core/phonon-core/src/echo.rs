@@ -1,4 +1,4 @@
-//! Late-echo canceller for OFDM (python/phonon/echo.py; DESIGN E26, RX-9): the
+//! Late-echo canceller for OFDM (DESIGN E26, RX-9): the
 //! transmitter's audio rebuilt from the receiver's own decisions, the room's impulse
 //! response estimated from it, and the part of the echo later than the usable cyclic
 //! prefix subtracted from a COPY of the recording. Used by the second pass only.

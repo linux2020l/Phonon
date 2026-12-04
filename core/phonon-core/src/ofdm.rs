@@ -1,8 +1,8 @@
-//! OFDM modem (Python: `modem_ofdm.py`, PROTOCOL 6.3). This file: the profiles (as a
-//! table, like Python's PROFILES), the constellations, the known sequences (pilots,
-//! scrambler) and the TRANSMITTER (`modulate_block`). The receiver comes in a later step.
+//! OFDM modem (PROTOCOL 6.3). This file: the profiles (as a table), the constellations,
+//! the known sequences (pilots, scrambler) and the TRANSMITTER (`modulate_block`). The
+//! receiver is ofdm_rx.rs.
 //!
-//! The transmitter's samples come from float math (FFT): equal to the reference within
+//! The transmitter's samples come from float math (FFT): a port must match them within
 //! float tolerance (ARCHITECTURE 2), checked against the vectors of PROTOCOL 17 (which round
 //! every sample to 2^-24).
 
@@ -20,7 +20,7 @@ pub const PAPR_ITERATIONS: usize = 4;
 /// The Doppler pilot's notch, in every profile (PROTOCOL 6.3).
 pub const PILOT_NOTCH_HZ: (f64, f64) = (6925.0, 7075.0);
 
-/// An OFDM profile (Python: OfdmProfile). Receiver-only fields are kept for later.
+/// An OFDM profile. Receiver-only fields are kept for later.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Profile {
     pub name: &'static str,
@@ -69,7 +69,7 @@ impl Profile {
     }
 }
 
-/// The profiles of PROTOCOL 6.3 (Python: modem_ofdm.PROFILES).
+/// The profiles of PROTOCOL 6.3.
 pub fn profile(name: &str) -> Option<Profile> {
     let base = Profile {
         name: "",
@@ -98,7 +98,7 @@ pub fn profile(name: &str) -> Option<Profile> {
 }
 
 /// A modulation: bits per carrier, the per-axis Gray PAM (None = BPSK) and the scale
-/// to unit mean energy (Python: MODULATIONS).
+/// to unit mean energy.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Modulation {
     pub name: &'static str,
@@ -109,7 +109,7 @@ pub struct Modulation {
 }
 
 /// 2^bits-PAM, levels -(L-1)..(L-1) step 2, level i carries the bits of i ^ (i >> 1)
-/// (Python _gray_pam; _PAM4 / _PAM8 follow the same rule).
+/// (PROTOCOL 6.3).
 fn gray_pam(bits: usize) -> (Vec<f64>, Vec<u8>) {
     let n = 1usize << bits;
     let levels = (0..n).map(|i| -(n as f64 - 1.0) + 2.0 * i as f64).collect();
@@ -132,7 +132,7 @@ pub fn modulation(name: &str) -> Option<Modulation> {
     };
     Some(match name {
         "bpsk" => Modulation { name: "bpsk", bpc: 1, pam: None, scale: 1.0 },
-        // QPSK's 2-PAM is (+1, -1) with bit 0 -> +1 (Python _PAM2): NOT the -1, +1 order.
+        // QPSK's 2-PAM is (+1, -1) with bit 0 -> +1: NOT the -1, +1 order.
         "qpsk" => Modulation { name: "qpsk", bpc: 2, pam: Some((vec![1.0, -1.0], vec![0, 1])),
                                scale: 1.0 / 2f64.sqrt() },
         "16qam" => qam(4, 10.0, "16qam"),
@@ -166,7 +166,7 @@ impl Modulation {
     }
 }
 
-/// PAPR target by profile and modulation (Python default_papr_db); None = not clipped.
+/// PAPR target by profile and modulation; None = not clipped.
 pub fn default_papr_db(profile: &str, modulation: &str) -> Option<f64> {
     if profile == "ultra" {
         match modulation {
@@ -216,7 +216,7 @@ impl OfdmModem {
         let mut carrier_class = vec![0usize; carriers.len()];
         if let Some((m, low_hz)) = edge {
             classes.push(m);
-            // Python: carriers outside core_hz = (low_hz, inf) -> class 1
+            // carriers below low_hz (outside the core band) -> class 1
             for (c, &k) in carrier_class.iter_mut().zip(&carriers) {
                 let f = k as f64 * sp;
                 if f < low_hz || f > f64::INFINITY {
@@ -312,7 +312,7 @@ impl OfdmModem {
         (0..n).map(|i| (fmix32(i as u32 + 0xA5A5) & 0xFF) as u8).collect()
     }
 
-    /// One block of data -> samples (Python OfdmModem.modulate_block).
+    /// One block of data -> samples.
     pub fn modulate_block(&self, data: &[u8]) -> Vec<f64> {
         let nc = self.carriers.len();
         let n_sym = self.n_symbols(data.len());
@@ -401,7 +401,7 @@ impl OfdmModem {
         }
     }
 
-    /// Iterative clipping and filtering of the symbol bodies (Python _reduce_papr):
+    /// Iterative clipping and filtering of the symbol bodies:
     /// clip at full scale, then remove what the clipping put outside our carriers.
     fn reduce_papr(&self, body: &mut [f64], n_sym: usize) {
         let n = self.profile.fft_size;

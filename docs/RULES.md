@@ -90,6 +90,11 @@ the author asks (the phone must be at hand).
   bursts from Java Sound's 1 s buffer, Android's AudioRecord reads differently.
 - **Write the state down at milestones** (memory, these docs) and start the next large step
   in a fresh session rather than one long one.
+- **Code cites the spec, not another implementation** (DECISIONS I4): a comment says which
+  PROTOCOL section a rule comes from and where its reason is (DECISIONS, DESIGN), never
+  "as the Python version does". A rule that matters for a port (a tie, a rounding) is
+  stated in words ("the first of equals wins", "round half to even"). The first Python
+  reference is history (tag `python-reference-last`), cited only as such.
 
 ## 4. Adding things without extra work
 

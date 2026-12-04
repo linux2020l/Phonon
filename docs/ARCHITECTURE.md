@@ -197,7 +197,7 @@ the order in [ROADMAP.md](ROADMAP.md) 1.
 | I1 | Receivers stop sharing one global lock: each handle its own state and lock (`rx::Locked`); the shared RxMemory locked only for a moment | done 2026-12-04 |
 | I2 | A typed core API (`phonon-api` crate: handles, no globals), `phonon-jni` and `phonon-py` thin wrappers over it; replaces call-by-name + JSON step by step | open |
 | I3 | `phonon-ffi` removed; Python reaches the core through `phonon-py` only | done 2026-12-04 (I4 step 3) |
-| I4 | Python only on the core: the CLI, the lab and `test_spec.py` stay; the Python protocol (TX and RX), the PySide GUI and the finished experiments go (4 steps) | steps 1-3 done 2026-12-04 (vectors and `test_spec.py` on the core; `sweep.py` on the core; GUI, parity tests, finished experiments removed; every tool on the core, the Python protocol removed); left: the core's comments cite the spec |
+| I4 | Python only on the core: the CLI, the lab and `test_spec.py` stay; the Python protocol (TX and RX), the PySide GUI and the finished experiments go | done 2026-12-04 (every tool on the core, the Python protocol, `phonon-ffi` and the unused `phonon-py` wrappers removed; the core's comments cite the spec) |
 | I5 | The old Android screens are removed after a parity list | open |
 | I6 | `android/` renamed `apps/` (it holds the PC app too) | open |
 | I7 | `python/` split into CLI and lab (`tools/`, `lab/`) | done 2026-12-04 |

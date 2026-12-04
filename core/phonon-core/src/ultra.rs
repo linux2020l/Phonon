@@ -1,9 +1,9 @@
-//! The near-ultrasonic receiver's front end (python/phonon/ultra.py, Downconverter):
+//! The near-ultrasonic receiver's front end (PROTOCOL 13):
 //! on-air audio (17.4-20.4 kHz) -> baseband (400-3400 Hz), in pieces, with the Doppler
 //! of a moving phone removed by the 17.2 kHz pilot. The transmitter side
 //! (`signals::ultra_shift_up`) is in signals.rs.
 //!
-//! Steps per piece, as the reference:
+//! Steps per piece:
 //! 1. the pilot tracker follows the pilot (doppler::PilotTracker, ultra loop);
 //! 2. high-pass (ULTRA_HP, 261 taps): keeps speech / music below 16.6 kHz out;
 //! 3. complex mix down by 17 kHz (a 48-entry table: 17 / 48 cycles per sample);
@@ -160,7 +160,7 @@ impl Downconverter {
         let z_end = self.zbase + self.z.len() as i64 - DZ - 3; // last raw time with 2 samples after it
         let tail_max = dd[dd.len().saturating_sub(200)..].iter().map(|v| v.abs()).fold(0.0, f64::max);
         let lim = (*dt.last().unwrap()).min(z_end as f64 - tail_max - 2.0);
-        let s_end = lim.trunc() as i64; // Python int(): toward zero
+        let s_end = lim.trunc() as i64; // toward zero
         if s_end < self.s {
             return vec![];
         }

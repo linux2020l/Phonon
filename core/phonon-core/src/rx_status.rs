@@ -1,5 +1,4 @@
-//! The receiver's lamps and SNR bar for a display (python/phonon/rx_status.py, DESIGN
-//! E21). Not normative: display only. Feed it every receiver event (set_time before each),
+//! The receiver's lamps and SNR bar for a display (DESIGN E21, E29). Not normative: display only. Feed it every receiver event (set_time before each),
 //! poll lamps(); done() / stopped() end a transmission.
 //!
 //! Lamps: input, pilot, preamble, header, data, picture; each "off" | "ok" | "warn" | "bad".
@@ -8,7 +7,7 @@ use crate::rx::Event;
 
 /// SNR (dB, as the block's snr_db) at the first-pass decoding threshold with each
 /// modulation's default LDPC rate (BPSK / QPSK 1/2, the rest 2/3): live room recordings
-/// (DESIGN E29, 2026-11-29) where they exist, else AWGN (E21). Same table as rx_status.py.
+/// (DESIGN E29, 2026-11-29) where they exist, else AWGN (E21).
 fn need_default(m: &str) -> Option<f64> {
     Some(match m {
         "bpsk" => -1.5,
@@ -22,7 +21,7 @@ fn need_default(m: &str) -> Option<f64> {
     })
 }
 
-/// Other code rates relative to rate 2/3 (unknown names: 0, as Python's .get(fec, 0.0)).
+/// Other code rates relative to rate 2/3 (an unknown name: 0).
 fn rate_db(fec: &str) -> f64 {
     match fec {
         "ldpc12" => -2.5,

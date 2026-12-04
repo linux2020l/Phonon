@@ -1,9 +1,8 @@
-//! The batch receiver (python/phonon/pipeline.py: receive, receive_band, _read_header,
-//! _place_postambles, _postamble_clock, _receive_part, _make_result): a recording ->
-//! preambles -> headers -> parts -> segments (segment.rs) -> the picture's objects.
-//! core plan 11, stage 3c. The analog modem's branch is not here yet (stage 3e): a
-//! transmission whose first header is analog gives ReceiveError::NotYet.
-//! See the reference's docstrings for why each rule is as it is.
+//! The batch receiver (PROTOCOL 15): a recording -> preambles -> headers -> parts ->
+//! segments (segment.rs) -> the picture's objects; analog and neural pictures through
+//! analog.rs. The reasons for its rules: DECISIONS B / C and DESIGN (the first Python
+//! receiver's docstrings, tag python-reference-last, python/phonon/pipeline.py, have the
+//! longer story).
 
 use std::collections::BTreeMap;
 
@@ -26,7 +25,7 @@ const LAYOUT_PREVIEW: u8 = 2;
 const LAYOUT_FILE: u8 = 3;
 
 fn round_i(x: f64) -> i64 {
-    x.round_ties_even() as i64 // Python round()
+    x.round_ties_even() as i64 // a tie goes to the even number (as numpy's round)
 }
 
 pub fn n_objects(l: &Layout) -> usize {
@@ -45,7 +44,7 @@ fn base_modulation(base: &str) -> &str {
     base.split_once('-').map_or(base, |(_, m)| m)
 }
 
-/// pipeline.uses_fast_header: the header kind a modem's segments carry.
+/// The header kind a modem's segments carry (PROTOCOL 5.2, 6.5).
 pub fn header_kind(modem: &str) -> Kind {
     let Ok((base, band)) = header::split_band(modem) else { return Kind::Robust };
     if let Some((lo, hi)) = band {
@@ -69,17 +68,18 @@ pub fn is_ultra(modem: &str) -> bool {
     modem.starts_with("ultra-")
 }
 
-/// pipeline.data_freq_offset.
+/// The frequency offset the data blocks are read with: the preamble's, or 0 after an air
+/// header (PROTOCOL 5.2: air and room read with offset 0).
 pub fn data_freq_offset(modem: &str, preamble_hz: f64) -> f64 {
     if header_kind(modem) == Kind::Air { 0.0 } else { preamble_hz }
 }
 
-/// pipeline._sync_samples: preamble + gap + header + gap.
+/// Samples from a segment's start to its first block: preamble + gap + header + gap (3.2).
 pub fn sync_samples(kind: Kind) -> i64 {
     round_i(sync::preamble_seconds() * SR) + 2 * (GAP_S * SR) as i64 + header::n_samples(kind) as i64
 }
 
-/// A segment's parameters from its header (pipeline.ProtocolParams on the RX side).
+/// A segment's parameters from its header.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PartParams {
     pub modem: String,
@@ -123,7 +123,8 @@ pub struct Sync {
     pub span: Option<i64>,
 }
 
-/// pipeline.newer_version.
+/// What was too new to read, for the message "update the app" (PROTOCOL 16.2): the
+/// highest header version seen, else the first unknown modem id; None if a header was read.
 pub fn newer_version(h: Option<&Header>, newer: &[Newer]) -> Option<String> {
     if h.is_some() || newer.is_empty() {
         return None;
@@ -138,7 +139,7 @@ pub fn newer_version(h: Option<&Header>, newer: &[Newer]) -> Option<String> {
     })
 }
 
-/// pipeline._read_header: (header or None, timing offset) after preamble `s`.
+/// The header after preamble `s` (PROTOCOL 5): (header or None, timing offset).
 pub fn read_header(samples: &[f64], s: &Sync, ultra: bool, newer: &mut Vec<Newer>) -> (Option<Header>, f64) {
     let _p = crate::profile::span(crate::profile::Stage::Header);
     let at = s.start + round_i(sync::preamble_seconds() * SR) + (GAP_S * SR) as i64;
@@ -178,7 +179,7 @@ pub fn read_header(samples: &[f64], s: &Sync, ultra: bool, newer: &mut Vec<Newer
     (None, 0.0)
 }
 
-/// pipeline._place_postambles: a postamble becomes its segment's start.
+/// A postamble becomes its segment's start (PROTOCOL 3.5).
 fn place_postambles(syncs: &mut [Sync], headers: &mut [(Option<Header>, f64)]) {
     for i in 0..syncs.len() {
         let Some(h) = headers[i].0.clone() else { continue };
@@ -194,7 +195,8 @@ fn place_postambles(syncs: &mut [Sync], headers: &mut [(Option<Header>, f64)]) {
     }
 }
 
-/// pipeline._postamble_clock.
+/// The clock ratio from a segment's preamble and its postamble (PROTOCOL 3.5), if within
+/// MAX_CLOCK_PPM.
 fn postamble_clock(pre: &Sync, post: Option<&Sync>) -> Option<f64> {
     let post = post?;
     let span = post.span?;
@@ -231,8 +233,8 @@ pub enum ReceiveError {
     NotYet(String),
     /// an analog picture whose meta frame could not be decoded
     AnalogLost,
-    /// the recording ends inside an analog picture's body (Python: analog.NeedMoreAudio,
-    /// not a ReceiveError: pipeline.receive does not try the ultra band then)
+    /// the recording ends inside an analog picture's body (receive() does not try the ultra
+    /// band then: more audio is the answer, not another band)
     AnalogNeedMoreAudio,
 }
 
@@ -254,7 +256,7 @@ impl std::fmt::Display for ReceiveError {
     }
 }
 
-/// pipeline.ReceiveResult (without the analog SNR).
+/// What a receive gives: the objects and the counters.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReceiveResult {
     pub objects: BTreeMap<usize, Option<Vec<u8>>>,
@@ -302,7 +304,7 @@ pub struct Outcome {
     pub events: Vec<Event>,
 }
 
-/// pipeline.receive: the air pilot's warp undone, receive_band; if nothing, the
+/// The whole receiver: the air pilot's warp undone, receive_band; if nothing, the
 /// ultrasonic band shifted down. The audible error wins unless a preamble was found there.
 pub fn receive(samples: &[f64], use_erasures: bool, listening: bool, memory: Option<&mut RxMemory>) -> Outcome {
     let mut memory = memory;
@@ -343,7 +345,7 @@ pub fn receive_measured(samples: &[f64], use_erasures: bool) -> (Result<ReceiveR
     if u.0 == Err(ReceiveError::NoPreamble) { a } else { u }
 }
 
-/// pipeline.receive_band.
+/// One band's receiver: preambles, headers, parts, segments, the result.
 pub fn receive_band(samples: &[f64], use_erasures: bool, listening: bool, memory: Option<&mut RxMemory>,
                     ultra: bool) -> Outcome {
     let mut events = Vec::new();
@@ -439,7 +441,7 @@ fn receive_band_inner(samples: &[f64], use_erasures: bool, listening: bool, targ
         }
     }
     let mut part_list: Vec<Vec<usize>> = parts.into_iter().map(|(_, v)| v).collect();
-    part_list.sort_by_key(|idx| syncs[idx[0]].start); // stable, as Python's sorted
+    part_list.sort_by_key(|idx| syncs[idx[0]].start); // stable: equal starts keep their order
 
     let (mut memory, given, raw_out) = match target {
         Target::Memory(m) => (m, None, None),
@@ -503,7 +505,7 @@ fn receive_band_inner(samples: &[f64], use_erasures: bool, listening: bool, targ
     result
 }
 
-/// pipeline._receive_part: every segment of one part.
+/// Every segment of one part (PROTOCOL 3.3).
 #[allow(clippy::too_many_arguments)]
 fn receive_part(samples: &[f64], syncs: &[Sync], headers: &[(Option<Header>, f64)], idx: &[usize], t_from: f64,
                 t_to: f64, use_erasures: bool, layout: &Layout, st: &mut RxState) -> Result<PartParams, ReceiveError> {
@@ -589,7 +591,7 @@ fn receive_part(samples: &[f64], syncs: &[Sync], headers: &[(Option<Header>, f64
     Ok(pp)
 }
 
-/// pipeline._make_result.
+/// The result from the state: objects, counters, the main part's parameters.
 pub fn make_result(st: &mut RxState, layout: &Layout, image_id: u16, n_syncs: usize, headers_ok: usize, anchor: &Sync,
                main: &PartParams) -> ReceiveResult {
     for o in st.objects.values_mut() {
@@ -650,7 +652,7 @@ pub fn note_parts(n: &MemoryNote) -> (usize, Vec<(u8, u16)>, Vec<(u8, usize)>) {
     (n.packets, n.known.clone(), n.k.clone())
 }
 
-/// pipeline.analog_receiver: the analog receiver for the picture after preamble s / header h.
+/// The analog receiver for the picture after preamble s / header h (PROTOCOL 12).
 pub fn analog_receiver(s: &Sync, h: &Header, timing: f64) -> analog::Receiver {
     let data = s.start + sync_samples(header_kind(&h.modem)) + round_i(timing.clamp(-MAX_TIMING_STEP, MAX_TIMING_STEP));
     analog::Receiver::new(h.clone(), data, data_freq_offset(&h.modem, s.freq_offset_hz))
@@ -672,7 +674,7 @@ pub fn neural_rgb(h: &Header, vals: &[crate::jscc::Complex64], rel: &[f64]) -> V
     crate::jscc::picture(&h.modem, h.layout.width as usize, h.layout.height as usize, vals, rel)
 }
 
-/// pipeline.analog_result: feed the receiver; the result with the picture as a PNG
+/// Feeds the analog receiver; the result with the picture as a PNG
 /// object once the body is complete ("analog_progress" events while it grows).
 pub fn analog_result(samples: &[f64], s: &Sync, h: &Header, rx: &mut analog::Receiver, listening: bool,
                      events: &mut Vec<Event>) -> AnalogStep {

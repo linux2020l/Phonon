@@ -1,11 +1,12 @@
-//! OFDM receiver for one block (Python: `OfdmModem.demodulate_block`), step by step in
-//! the reference's order: frequency shift, FFT per symbol, timing slope, residual
+//! OFDM receiver for one block (PROTOCOL 6.3 receiver behaviour, 15), step by step:
+//! frequency shift, FFT per symbol, timing slope, residual
 //! frequency, common phase, per-carrier channel, noise per carrier and per symbol, SNR,
 //! equalisation, soft and hard bits, quality per byte.
 //!
 //! A receiver algorithm: "equivalent", not bit-exact (ARCHITECTURE 2). The FFTs, sin / cos /
-//! atan2 differ from numpy in the last bits; until 2026-12-04 (tag python-reference-last) the outputs
-//! were compared within a tolerance, the decoded bytes exactly.
+//! atan2 of another implementation may differ in the last bits; the first Python receiver
+//! (until 2026-12-04, tag python-reference-last) matched within a tolerance, the decoded
+//! bytes exactly.
 
 use rustfft::num_complex::Complex64;
 use rustfft::FftPlanner;
@@ -67,7 +68,7 @@ fn nearest_point(m: &Modulation, z: Complex64) -> Complex64 {
     }
 }
 
-/// Python NOISE_SMOOTH_CARRIERS, NOISE_FLOOR, SNR_BIAS_DB.
+/// The noise estimate's smoothing, floor and SNR bias (receiver tuning, not normative).
 const NOISE_SMOOTH_CARRIERS: usize = 8;
 
 /// Short holes (DESIGN E31): a symbol whose FFT window has a 5 ms stretch below
@@ -91,7 +92,7 @@ fn snr_bias_db(profile: &str) -> f64 {
     }
 }
 
-/// What one block gives (Python modem.DemodResult).
+/// What one block gives.
 #[derive(Debug, Clone)]
 pub struct DemodResult {
     pub data: Vec<u8>,
@@ -171,7 +172,7 @@ fn box_sum<T: Copy + Default + std::ops::Add<Output = T>>(a: &[T], rows: usize, 
     out
 }
 
-/// Python _weighted_time_average: (average, total weight); average 0 where the weight is 0.
+/// Weighted box average: (average, total weight); average 0 where the weight is 0.
 fn weighted_average(x: &[Complex64], w: &[f64], rows: usize, cols: usize, f: usize,
                     t: usize) -> (Vec<Complex64>, Vec<f64>) {
     let wx: Vec<Complex64> = x.iter().zip(w).map(|(a, &b)| a * b).collect();
@@ -183,7 +184,7 @@ fn weighted_average(x: &[Complex64], w: &[f64], rows: usize, cols: usize, f: usi
     (avg, den)
 }
 
-/// Python _smooth_carriers: per-carrier mean of total / count over +-half carriers,
+/// Per-carrier mean of total / count over +-half carriers,
 /// floored at NOISE_FLOOR x its median.
 fn smooth_carriers(total: &[f64], count: &[f64], half: usize) -> Vec<f64> {
     let n = total.len();
@@ -198,14 +199,14 @@ fn smooth_carriers(total: &[f64], count: &[f64], half: usize) -> Vec<f64> {
         .collect()
 }
 
-/// The receiver's errors (Python raises ValueError).
+/// The receiver's errors.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DemodError {
     TooShort,
 }
 
 impl OfdmModem {
-    /// Demodulate one block of `n_bytes` starting at `start` (Python demodulate_block).
+    /// Demodulate one block of `n_bytes` starting at `start`.
     pub fn demodulate_block(&self, samples: &[f64], start: usize, n_bytes: usize,
                             freq_offset_hz: f64, clock_ratio: Option<f64>,
                             channel_prior: Option<(&[Complex64], &[f64])>)
@@ -657,8 +658,8 @@ fn demap_points(m: &Modulation, z: &[Complex64], w: &[f64]) -> (Vec<u8>, Vec<f64
     }
 }
 
-/// SNR from the data points' scatter around the nearest constellation point
-/// (Python _dd_snr_db): per carrier, median over the carriers.
+/// SNR from the data points' scatter around the nearest constellation point: per carrier,
+/// median over the carriers.
 fn dd_snr_db(m: &Modulation, z: &[Complex64], carrier: &[usize], nc: usize) -> f64 {
     if z.is_empty() {
         return f64::INFINITY;

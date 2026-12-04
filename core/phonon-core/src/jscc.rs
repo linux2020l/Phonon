@@ -1,5 +1,4 @@
-//! Neural picture modems' framing (python/phonon/jscc.py, the reference; DESIGN E27,
-//! DECISIONS F3). Framed as the analog line scan (analog.rs) with keep = 0; the data cells
+//! Neural picture modems' framing (PROTOCOL 12.4, DESIGN E27, DECISIONS F3). Framed as the analog line scan (analog.rs) with keep = 0; the data cells
 //! carry the encoder's latent values in sending order. The networks are not here: the
 //! app layer (phonon-jni nets.rs) runs them and registers the decoder with `set_decoder`
 //! (without one a received neural picture is grey).
@@ -188,7 +187,8 @@ pub fn picture(modem: &str, w: usize, h: usize, values: &[Complex64], rel: &[f64
 mod tests {
     use super::*;
 
-    /// The same order as the reference (python/tests/test_jscc.py PERM_1000_HEAD).
+    /// The order's first values, as the trained networks expect them (they were trained
+    /// with this permutation: a change breaks the models).
     #[test]
     fn permutation_vector() {
         assert_eq!(&permutation(1000)[..8], &[861, 153, 111, 223, 775, 509, 24, 831]);

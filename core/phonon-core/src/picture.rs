@@ -1,4 +1,4 @@
-//! The picture's geometry (python/phonon/image_codec.py): sizes, tile borders, the
+//! The picture's geometry (PROTOCOL 10): sizes, tile borders, the
 //! preview size, object labels. The pixels themselves (scaling, WebP, composing the
 //! received tiles) are the app's job (Android: Bitmap; PC: Pillow); the numbers that the
 //! receiver must agree on come from here.

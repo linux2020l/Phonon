@@ -1,6 +1,5 @@
-//! WAV files as bytes, and sample-rate conversion (python/phonon/audio_io.py: read_wav,
-//! write_wav, resample). Not normative; the same numbers as the reference so a file
-//! opened on the phone decodes as it does on the PC.
+//! WAV files as bytes, and sample-rate conversion. Not normative; one implementation for
+//! both apps, so a file opened on the phone decodes as it does on the PC.
 
 use std::f64::consts::PI;
 

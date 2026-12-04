@@ -1,4 +1,4 @@
-//! LDPC codes with soft-decision decoding (Python: `ldpc.py`, PROTOCOL 7.2).
+//! LDPC codes with soft-decision decoding (PROTOCOL 7.2).
 //!
 //! Every codeword is N = 2040 bits (255 bytes); the rate is set by the message bits K:
 //! "ldpc" 1784 (7/8), "ldpc23" 1360 (2/3), "ldpc12" 1016 (1/2). The parity-check matrix
@@ -6,7 +6,7 @@
 //! lowest degree, fmix32 tie-break), so it is not stored anywhere: [`Code::new`] builds it.
 //!
 //! The decoder is a LAYERED normalized min-sum (factor 0.8, up to 50 iterations, early
-//! stop when all checks hold). It replaced the numpy reference's flooding schedule
+//! stop when all checks hold). It replaced the first flooding schedule
 //! (factor 0.75) on 2026-12-02 (stability plan B1b): on BPSK + AWGN it needs 1.6-1.9x
 //! fewer iterations with a lower frame error rate at every point; on the live
 //! recordings and the simulated channels it loses fewer codewords (DECISIONS D1).
@@ -58,7 +58,7 @@ fn get(row: &[u64; WORDS], col: usize) -> bool {
     (row[col / 64] >> (col % 64)) & 1 == 1
 }
 
-/// H by the normative steps of PROTOCOL 7.2 (Python `parity_check_edges`).
+/// H by the normative steps of PROTOCOL 7.2.
 fn build_edges(k: usize) -> (Vec<u32>, Vec<u32>) {
     let m = N - k;
     let mut check_deg = vec![0u32; m];

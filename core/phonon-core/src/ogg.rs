@@ -1,9 +1,9 @@
-//! Compact Ogg pages for voice messages (python/phonon/voice.py, compact_ogg).
+//! Compact Ogg pages for voice messages (PROTOCOL 11.1: voice = Opus in Ogg).
 //!
 //! Android's MediaRecorder writes every 20 ms Opus packet into its own Ogg page (28
 //! bytes of page header for ~10 bytes of speech). compact_ogg repacks the packets into
-//! full pages (up to 255 lacing values): the standard Ogg Opus file any player reads,
-//! and the same bytes as the Python reference.
+//! full pages (up to 255 lacing values): the standard Ogg Opus file any player reads
+//! (tests/test_core_checks.py compares it with an independent Ogg writer).
 //!
 //! Ogg page: "OggS", version 0, flags (1 continued, 2 first, 4 last), granule (i64 LE),
 //! serial, page number, CRC-32 (poly 0x04C11DB7, not reflected, init 0, over the page

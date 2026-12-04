@@ -1,4 +1,4 @@
-//! Block interleaving (Python: `fec.interleave` / `fec.deinterleave`, PROTOCOL 7).
+//! Block interleaving (PROTOCOL 7).
 //!
 //! D equal-length codewords are sent column by column: byte 0 of every codeword, then
 //! byte 1 of every codeword, ... A burst of lost bytes is then spread over D codewords.

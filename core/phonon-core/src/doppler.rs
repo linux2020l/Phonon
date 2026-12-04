@@ -1,4 +1,4 @@
-//! Doppler pilot tracking and dewarping (Python: `doppler.py`, PROTOCOL 14, DESIGN E16).
+//! Doppler pilot tracking and dewarping (PROTOCOL 14, DESIGN E16).
 //!
 //! PilotTracker follows the phase of a steady pilot tone (air: 7 kHz in the carrier notch)
 //! and turns it into the path's delay track D(t); Dewarper reads the audio at t = s + D(s)
@@ -250,7 +250,7 @@ pub fn interp(x: f64, xp: &[f64], fp: &[f64]) -> f64 {
     fp[i] + (fp[i + 1] - fp[i]) * (x - xp[i]) / (xp[i + 1] - xp[i])
 }
 
-/// Audio in pieces -> the same audio with the pilot's time warp undone (Python Dewarper).
+/// Audio in pieces -> the same audio with the pilot's time warp undone.
 pub struct Dewarper {
     pub tracker: PilotTracker,
     x: Vec<f64>,
@@ -273,7 +273,7 @@ impl Dewarper {
         let x_end = self.base + self.x.len() as i64 - 1;
         let tail_max = dd[dd.len().saturating_sub(200)..].iter().map(|v| v.abs()).fold(0.0, f64::max);
         let lim = (*dt.last().unwrap()).min(x_end as f64 - tail_max - HALF as f64 - 1.0);
-        let s_end = lim.trunc() as i64; // Python int(): toward zero
+        let s_end = lim.trunc() as i64; // toward zero
         if s_end < self.s {
             return vec![];
         }

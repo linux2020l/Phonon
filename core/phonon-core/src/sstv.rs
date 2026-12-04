@@ -1,10 +1,10 @@
-//! Classic SSTV (ROADMAP 25, DESIGN E30): the port of `python/phonon/sstv.py`.
+//! Classic SSTV (DESIGN E30, roadmap snapshot 25), first ported from a Python module.
 //!
 //! Not the Phonon protocol: a picture is one FM tone (1500 Hz black ... 2300 Hz white,
-//! 1200 Hz sync pulses) with a VIS code in front that names the mode. The Python module's
-//! docstring explains the modes and why the receiver works as it does; this file follows
-//! it function by function, with the same expressions in the same order, so that
-//! the two could be compared on the same audio (until 2026-12-04, tag python-reference-last).
+//! 1200 Hz sync pulses) with a VIS code in front that names the mode. The modes and the
+//! receiver's reasons: DESIGN E30 (and the first Python module's docstring, tag
+//! python-reference-last, python/phonon/sstv.py, which this file followed function by
+//! function, so the two were compared on the same audio until 2026-12-04).
 //!
 //! The picture comes in and goes out as RGB bytes at the mode's size (rows x width x 3):
 //! scaling and cropping a photo is the app's job (Pictures.kt / PIL), as for our modems.
@@ -34,7 +34,7 @@ const HALF_BAND: f64 = 1700.0;
 
 // --- modes --------------------------------------------------------------------------
 
-/// What a scan segment carries (sstv.py: the channel letters).
+/// What a scan segment carries (the channel letters of the mode tables).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ch { R, G, B, Y, Y0, Y1, RY, BY, C, K }
 
@@ -185,7 +185,7 @@ fn bw(key: &'static str, name: &'static str, vis: u32, width: usize, height: usi
                   vec![sync(7.0), Seg::Scan(Ch::K, scan)], 7.0) }
 }
 
-/// Every mode, in sstv.py's table order (the order matters: the mode search without a
+/// Every mode, in a fixed order (the order matters: the mode search without a
 /// VIS keeps the first of two modes with the same line).
 pub fn modes() -> &'static [Mode] {
     use std::sync::OnceLock;
@@ -554,7 +554,7 @@ impl Baseband {
         rint(t * RX_SR).clamp(0.0, self.n as f64) as usize
     }
 
-    /// tone() for one window (sstv.py's scalar branch: the exact frequency).
+    /// tone() for one window: the exact frequency.
     fn tone_exact(&self, hz: f64, a: f64, b: f64) -> f64 {
         let (ia, ib) = (self.idx(a), self.idx(b));
         if ib <= ia {
@@ -567,7 +567,7 @@ impl Baseband {
         s.norm_sqr() / ((ib - ia) as f64 * (self.p[ib] - self.p[ia]).max(1e-30))
     }
 
-    /// tone() for a set of windows (sstv.py's array branch: the tone rounded to 5 Hz).
+    /// tone() for a set of windows: the tone rounded to 5 Hz (one table per tone).
     fn tone_key(hz: f64) -> f64 {
         rint(hz / 5.0) * 5.0
     }
@@ -753,7 +753,7 @@ pub fn read_vis(bb: &Baseband, t0: f64, off: f64) -> (Option<&'static Mode>, f64
     let key = |l: &Vec<(f64, &'static Mode, f64)>| (l.len(), -l.iter().map(|x| x.0).fold(f64::INFINITY, f64::min));
     let mut best: Option<&Vec<(f64, &'static Mode, f64)>> = None;
     for (_, l) in &votes {
-        // the first of equals wins, as Python's max
+        // the first of equals wins
         if best.map_or(true, |b| key(l).partial_cmp(&key(b)) == Some(std::cmp::Ordering::Greater)) {
             best = Some(l);
         }
@@ -840,7 +840,7 @@ fn pulses(bb: &Baseband, i0: usize, u: &[f64], sync_s: f64, min_gap_s: f64,
     let cnt = u.len() - l;
     let (m, height) = match tuned {
         Some(off) => {
-            // a running sum over the span (the Python array branch's cumsum)
+            // a running sum over the span
             let key = Baseband::tone_key(F_SYNC + off);
             let ia: Vec<usize> = (0..cnt).map(|i| bb.idx((i0 + i) as f64 / RX_SR)).collect();
             let ib: Vec<usize> = (0..cnt)

@@ -93,7 +93,7 @@ profile; the preamble and the segment header are shared by all of them.
 - Lead and tail: silence (`LEAD_SILENCE_S = TAIL_SILENCE_S = 0.3`). Transmitter policy,
   but the Doppler pilot (14) runs through them, and the receiver relies on ~0.2 s of
   pilot before the first preamble (14).
-- Lead-in tone (transmitter policy, off by default; `ProtocolParams.lead_in_s`): a steady
+- Lead-in tone (transmitter policy, off by default; `TxParams.lead_in_s`): a steady
   1500 Hz tone of that length (amplitude 0.5, 5 ms fades), then 20 ms of silence, before
   the first preamble. It keys a radio's VOX and lets a squelch / CTCSS open before the
   preamble. The receiver ignores it (a steady tone scores <= 0.2 on the preamble search).
@@ -146,7 +146,7 @@ Receiver behaviour (reference): when a one-segment part's preamble AND postamble
 heard, their distance over the sent one is the clock ratio (error ~3 ppm): a candidate of
 the clock search on the first blocks, and the clock of the second pass if none was found.
 
-Transmitter policy (`ProtocolParams.postamble`, None = auto), not for analog:
+Transmitter policy (`TxParams.postamble`, None = auto), not for analog:
 - the last part has ONE segment: a postamble in the part's own header kind (fast 0.65 s,
   robust 2.97 s): without it such a transmission cannot be joined late at all;
 - longer: a fast-header postamble (0.65 s) when the band contains 400-2600 Hz: an end
@@ -479,9 +479,9 @@ Tile borders (normative, integer arithmetic): x edge i = `(2 i width + cols) // 
 y edge j = `(2 j height + rows) // (2 rows)` (i * width / cols rounded half up).
 Every picture object is a complete WebP file (lossy, any quality / size: transmitter
 policy; "greyscale" is a WebP of a grey picture). Transmitter policy: send order =
-preview, then tiles from the centre outwards (`Layout.send_order`), strips (a 1 x N grid,
+preview, then tiles from the centre outwards (`tx::send_order`), strips (a 1 x N grid,
 `image_codec` mode "strips", ~64 rows each) from the top down, each object's packets
-together (`ProtocolParams.sequential`).
+together (`TxParams.sequential`).
 
 Receiver behaviour: shows the preview scaled up, every complete tile on top, and for
 an incomplete object the top rows its received source symbols give (a WebP prefix

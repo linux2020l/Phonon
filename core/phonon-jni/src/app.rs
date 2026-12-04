@@ -1,6 +1,6 @@
-//! The app's calls on the Rust core: android_bridge.py's API, function by function, with
-//! the same arguments and the same JSON. No JVM here (lib.rs is the JNI glue), so the PC
-//! tests run it directly.
+//! The app's calls on the Rust core: by name, with JSON arguments and results (Core.kt;
+//! the Python CLI's phonon/app.py makes the same calls). No JVM here (lib.rs is the JNI
+//! glue), so the PC tests run it directly.
 //!
 //! What stays in Kotlin: pixels (decoding a photo, EXIF rotation, scaling, WebP, composing
 //! the received tiles), audio devices, files the user picks. Kotlin asks `picture_plan`
@@ -36,7 +36,7 @@ impl From<String> for Out {
 
 pub type Res = Result<Out, String>;
 
-// --- the modem table (make_modem_table.py: texts and numbers from the Python reference) ------
+// --- the modem table (make_modem_table.py: the apps' texts, the numbers from the core) -------
 
 fn table() -> &'static Value {
     static T: OnceLock<Value> = OnceLock::new();
@@ -427,7 +427,7 @@ fn modem_with_band(modem: &str, lo: i64, hi: i64) -> Result<String, String> {
     Ok(name)
 }
 
-// --- keys (signing.py's files in the app's private storage) -------------------------------
+// --- keys (signing.rs's key files, in the app's private storage) --------------------------
 
 fn key_info() -> String {
     let Ok(h) = home() else { return "{}".into() };
@@ -522,7 +522,7 @@ fn layout_json(l: &Layout) -> Value {
 
 /// picture_plan(image_w, image_h, mode, cols, rows, max_w, max_h): the sent size and the
 /// layout encode_layers would make (Kotlin then scales, cuts and compresses). cols = 0: the
-/// mode's own grid (tiles 2x2, hybrid 1x1, strips about STRIP_HEIGHT rows each; encode.py).
+/// mode's own grid (tiles 2x2, hybrid 1x1, strips about STRIP_HEIGHT rows each).
 /// size_presets(): the size limits to offer, smallest first, then "original": JSON
 /// {"default": "240p", "sizes": [{"name", "label" ("2160p (4K)"), "box": [w, h]}...]}.
 fn size_presets() -> String {

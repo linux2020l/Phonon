@@ -1,7 +1,8 @@
-//! Phonon protocol core: the reference implementation (DECISIONS H1), ported from the
-//! Python prototype (`python/phonon/`; the port's log: docs/history/core-plan-2026-11.md).
+//! Phonon protocol core: the reference implementation (DECISIONS H1), first ported from a
+//! Python prototype (the port's log: docs/history/core-plan-2026-11.md; the prototype at
+//! the tag python-reference-last).
 //!
-//! Each module says which Python module it came from; the on-air format is specified in
+//! Each module cites the PROTOCOL section it implements; the on-air format is specified in
 //! docs/PROTOCOL.md, and what must match bit for bit is in docs/ARCHITECTURE.md 2. The
 //! layers, threads and rules of this crate: docs/ARCHITECTURE.md.
 //!
@@ -9,8 +10,8 @@
 //! - `pub` = visible outside the module; everything else is private.
 //! - `&[u8]` is a borrowed byte slice (like a pointer + length in C, but checked);
 //!   `Vec<u8>` is an owned, growable byte array.
-//! - `Option<T>` is "a T or nothing" (`Some(x)` / `None`), used where Python returns None;
-//!   `Result<T, E>` is "a T or an error E", used where Python raises.
+//! - `Option<T>` is "a T or nothing" (`Some(x)` / `None`), like a nullable pointer;
+//!   `Result<T, E>` is "a T or an error E": an error the caller must look at.
 
 pub mod analog;
 pub mod cancel;

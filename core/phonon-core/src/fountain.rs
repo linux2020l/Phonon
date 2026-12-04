@@ -1,10 +1,10 @@
-//! Fountain code (Python: `fountain.py`, PROTOCOL 9): a systematic random linear code
+//! Fountain code (PROTOCOL 9): a systematic random linear code
 //! over GF(2). Symbol esi < K is source symbol esi itself; esi >= K is the XOR of a
 //! pseudo-random subset of the source symbols, chosen by [`coefficient_words`]. The
 //! receiver solves for the K source symbols from ANY K (or a few more) received symbols.
 //!
 //! The coefficient rows are bit-packed here (64 coefficients per u64), so the Gaussian
-//! elimination XORs 64 columns at once; the Python version uses one bool per byte.
+//! elimination XORs 64 columns at once.
 
 use std::collections::BTreeMap;
 
@@ -46,7 +46,7 @@ pub fn coefficient_words(image_id: u16, esi: u16, k: usize) -> Vec<u64> {
     row
 }
 
-/// The same row as one bool per source symbol (as Python's `fountain.coefficients`).
+/// The same row as one bool per source symbol.
 pub fn coefficients(image_id: u16, esi: u16, k: usize) -> Vec<bool> {
     let row = coefficient_words(image_id, esi, k);
     (0..k).map(|j| bit(&row, j)).collect()
@@ -117,7 +117,7 @@ pub struct Decoder {
     k: usize,
     symbol_size: usize,
     image_id: u16,
-    /// esi -> data. A BTreeMap is kept sorted by esi, as Python's `sorted(symbols)`.
+    /// esi -> data. A BTreeMap is kept sorted by esi: the solver takes the symbols in that order.
     symbols: BTreeMap<u16, Vec<u8>>,
     /// pivots[c] = the kept row whose lowest coefficient is column c
     pivots: Vec<Option<Pivot>>,
@@ -276,7 +276,7 @@ impl Decoder {
     }
 
     /// The full Gaussian elimination from scratch over every received symbol (the solver
-    /// before P3, the same steps as the Python reference had). Kept as the reference that
+    /// before P3). Kept as the reference that
     /// [`Decoder::solve`] is tested against, and for `examples/fountain_bench.rs`; the
     /// receiver does not use it.
     pub fn solve_from_scratch(&self) -> (Vec<Vec<u8>>, Vec<bool>) {

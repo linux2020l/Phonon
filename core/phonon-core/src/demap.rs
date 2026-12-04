@@ -1,8 +1,8 @@
-//! QAM / PAM demapping (Python: `modem_ofdm._soft_demap_cfg` / `_demap_cfg`).
+//! QAM / PAM demapping (PROTOCOL 6.3: the Gray-coded PAM per axis).
 //!
 //! A square QAM point is two PAM values (I and Q), each a level of a Gray-coded table
 //! (`levels[i]` carries the bits `gray[i][0..nbits]`, MSB first). The tables come from the
-//! caller (data-driven: MODULATIONS in modem_ofdm.py), so every modulation, present or
+//! caller (data-driven: ofdm.rs's modulation table), so every modulation, present or
 //! future, goes through the same two functions.
 //!
 //! Soft bits are max-log LLRs (positive = bit 0): per axis value x and bit j,

@@ -1,12 +1,12 @@
-//! Channel simulator (the Rust successor of python/phonon/channel.py, legacy since
-//! 2026-11-30): what a transmission goes through before the receiver hears it. For the
+//! Channel simulator (the core's small one; the lab's full simulator is
+//! python/phonon/channel.py, DECISIONS I4): what a transmission goes through before the receiver hears it. For the
 //! tests and the regression runs (examples/stream_regress.rs `sim`); not used by the apps.
 //!
 //! STREAMING: audio in pieces in, pieces out, so an hour-long transmission is simulated
 //! without holding it (P7: memory must not grow with the length). Deterministic: the same
 //! seed and the same audio give the same output, however the audio is cut into pieces.
 //!
-//! The order is the Python model's: propagation (dropouts), then the receiver's radio
+//! The order is the lab simulator's: propagation (dropouts), then the receiver's radio
 //! (noise), then its sound card (clock error). Definitions as there:
 //! - SNR in a 3 kHz bandwidth (NOISE_REF_BW_HZ), relative to the signal's mean power
 //!   ("average" reference; the caller gives that power, measured before the dropouts);
@@ -14,7 +14,7 @@
 //!   average (a Poisson process: burst errors, a squelch closing, a fade);
 //! - clock: the receiver's sound card off by `clock_ppm`: output sample j is the input at
 //!   position j (1 + ppm 1e-6), band-limited: a 64-tap sinc with a Kaiser window
-//!   evaluated at the exact fractional position, weights summed to 1 (Python used an FFT
+//!   evaluated at the exact fractional position, weights summed to 1 (the first version used an FFT
 //!   resample; linear interpolation had made the high profiles look far worse than they
 //!   are). The position is taken from the absolute index, so pieces do not matter.
 

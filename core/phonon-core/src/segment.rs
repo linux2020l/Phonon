@@ -1,9 +1,9 @@
-//! The segment decoder (python/phonon/pipeline.py: _SegmentDecoder, _second_pass):
-//! the blocks of one segment demodulated and decoded into the receiver state, in steps
+//! The segment decoder (PROTOCOL 15): the blocks of one segment demodulated and decoded into the receiver state, in steps
 //! for a stream (step() decodes every block whose audio is there), then a second pass
 //! over the blocks with lost codewords (the segment's frequency residual, its channel
-//! as a prior, the late-echo canceller). core plan 11, stage 3b. The order of the tries
-//! and every threshold are the reference's: see its docstrings for the reasons.
+//! as a prior, the late-echo canceller). The reasons for the order of the tries and the
+//! thresholds: DECISIONS B and DESIGN (the first Python receiver's docstrings, tag
+//! python-reference-last, python/phonon/pipeline.py, have the longer story).
 
 use std::sync::Arc;
 
@@ -62,8 +62,8 @@ impl RxModem {
         }
     }
 
-    /// demodulate_block; Err = the audio ends too early (Python's ValueError). An FSK
-    /// result has an empty channel (Python: channel None).
+    /// One block demodulated; Err = the audio ends too early. An FSK result has an empty
+    /// channel (FSK has no carriers to estimate).
     pub fn demodulate(&self, samples: &[f64], start: i64, n_bytes: usize, df: f64, ratio: Option<f64>,
                       prior: Option<&(Vec<Complex64>, Vec<f64>)>) -> Result<DemodResult, ()> {
         let _p = crate::profile::span(crate::profile::Stage::Demod);
@@ -354,7 +354,7 @@ impl SegmentDecoder {
             let d = self.demod(samples, self.df, Some(ratio), None).ok()?;
             cands.push((d.snr_db.unwrap_or(f64::NEG_INFINITY), ratio, d));
         }
-        // stable sort, best SNR first (Python: sort(key=-snr))
+        // stable sort, best SNR first (equal SNRs keep their order)
         cands.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
         let mut tries: Vec<(f64, DemodResult)> = cands.into_iter().take(CLOCK_SEARCH_DECODE)
             .map(|(_, r, d)| (r, d)).collect();
@@ -515,8 +515,8 @@ fn retry(audio: &[f64], offset: i64, done: &mut [DoneBlock], which: &[usize],
     }
 }
 
-/// pipeline._second_pass: computed (sets done's oks, returns what it rescued) and added
-/// to the state at once.
+/// The second pass over the blocks with lost codewords (module comment): computed (sets
+/// done's oks, returns what it rescued) and added to the state at once.
 #[allow(clippy::too_many_arguments)]
 pub fn second_pass(samples: &[f64], done: &mut [DoneBlock], first_block: i64, df: f64, modem: &RxModem,
                    p: &BlockParams, image_id: u16, st: &mut RxState, clock_guess: Option<f64>,
