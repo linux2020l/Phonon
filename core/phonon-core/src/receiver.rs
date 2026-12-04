@@ -5,13 +5,11 @@
 //! transmission whose first header is analog gives ReceiveError::NotYet.
 //! See the reference's docstrings for why each rule is as it is.
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 
 use crate::header::{self, Header, Kind, Layout, Newer};
 use crate::ldpc;
-use crate::rx::{SharedState, BlockParams, Event, Fec, MemoryNote, RxMemory, RxState};
+use crate::rx::{SharedState, BlockParams, Event, Fec, Locked, MemoryNote, RxMemory, RxState};
 use crate::segment::{RxModem, SegmentDecoder, MAX_TIMING_STEP};
 use crate::{analog, doppler, image, ofdm, signals, sync, ultra};
 
@@ -426,14 +424,14 @@ fn receive_band_inner(samples: &[f64], use_erasures: bool, listening: bool, targ
     let (st_rc, note) = match (given, memory.as_deref_mut()) {
         (Some(st), _) => (st, None),
         (None, Some(m)) => m.state(image_id, listening),
-        (None, None) => (Rc::new(RefCell::new(RxState { listening, ..Default::default() })), None),
+        (None, None) => (Locked::new(RxState { listening, ..Default::default() }), None),
     };
     if let Some(note) = note {
         if listening {
             events.push(Event::Memory { image_id, note });
         }
     }
-    let mut st = st_rc.borrow_mut();
+    let mut st = st_rc.lock();
     st.listening = listening;
     let mut part_params: Vec<PartParams> = Vec::new();
     let mut failure = None;

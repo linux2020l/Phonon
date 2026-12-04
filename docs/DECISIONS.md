@@ -76,7 +76,7 @@ replaced (text kept at the end).
 | H3 | Transmitters stream; Build only where preparation is slow | active | 2026-12-03 |
 | H4 | Picture receivers: the memory of one picture | active | 2026-12-03 |
 | H5 | The apps: no core call or heavy work on the UI or microphone thread | active | 2026-12 |
-| I1 | Receivers without a shared global lock | open | 2026-12-04 |
+| I1 | Receivers without a shared global lock | active | 2026-12-04 |
 | I2 | A typed core API, the bindings thin wrappers over it | open | 2026-12-04 |
 | I3 | Python reaches the core through `phonon-py` only | open | 2026-12-04 |
 | I4 | Python: normative TX cross-check and the lab; no receiver twin, no PySide GUI | open | 2026-12-04 |
@@ -812,8 +812,21 @@ changed.
 waits for the live receiver and the other way round, and a status request waits for a whole
 feed (RULES 1: no long work under a shared lock). The cause is the shared RxMemory, an
 `Rc<RefCell>` (a single-thread reference) made `Send` by hand.
-**Cost**: a core change: design first, then `stream_regress` identical.
-**Status**: open, first.
+**Done 2026-12-04**: `rx::Locked<T>` (`Arc<Mutex<T>>`, poison-tolerant) replaces
+`Rc<RefCell>` for the memory and the picture states in the core; `phonon-jni` keeps each
+receiver as a `Locked<RxApp>` (the table is locked only to find one; a closed receiver goes
+when its last call ends, outside the table's lock); `phonon-py` drops its global `RX_LOCK`
+and its `unsafe` wrapper the same way. No `unsafe impl Send` is left in either binding.
+Behaviour unchanged: the memory is still shared, so a WAV file can still complete a
+picture heard live.
+**Rejected**: a memory per receiver (a file could no longer complete a live picture); a
+thread per receiver owning it (a bigger change for no gain).
+**Cost**: a lock per step instead of a run-time borrow check: not measurable (below).
+**Evidence**: `rxapp::tests::a_busy_receiver_never_blocks_another` (fails with the old
+single lock: "another receiver waited 2.0 s"); `stream_regress` live: 171 the same, 0
+different against RX-14; decode time 86.1 s vs 88.5 s for the code before, same machine and
+hour (the RX-14 baseline's 52.2 s was a faster state of the PC); core 104, `test_core` +
+`test_rust_core` 149, desktopTest 65 tests green.
 
 ### I2. A typed core API, the bindings thin wrappers over it
 **Decision**: a `phonon-api` crate with typed calls and handles and no process-wide state

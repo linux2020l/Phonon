@@ -20,11 +20,14 @@ Updated 2026-12-04. A finding on the side of a step goes in here, not into the s
    header, DECISIONS C7 / C9), REVIEW-2026-11-26 and REDESIGN_PROMPT into `docs/history/`,
    the dead commit ids in every doc mapped to the rewritten history.
 2. **Architecture changes** agreed 2026-12-04 ([ARCHITECTURE.md](ARCHITECTURE.md) 7,
-   DECISIONS I1-I8), in this order: I1 receivers without the global lock (core: design +
-   yes first) -> I3 remove `phonon-ffi` -> I5 remove the old Android screens (parity list
+   DECISIONS I1-I8), in this order: I1 receivers without the global lock (done
+   2026-12-04) -> I3 remove `phonon-ffi` -> I5 remove the old Android screens (parity list
    first) -> I6 rename `android/` to `apps/` -> I4 + I7 Python: the receiver twin and the
    PySide GUI out, `python/` split into CLI and lab -> I2 the typed core API, step by step.
    I8 (one executor for one-shot Kotlin jobs) any time, UI level.
+   Found on the side (I1): `:shared:desktopTest` does not see a rebuilt `phonon_jni.dll` as
+   a change and reports the last run's results ("UP-TO-DATE"); until the DLL is made an
+   input of the test task, run it with `--rerun` after a core change (COMMANDS, RULES 2).
 3. **Claude Code skills**: research public skills (official first, each read before it is
    recommended) and propose project skills (receiver regression check, APK build / install /
    pull recordings, PC app rebuild, the full RULES 2 checklist).

@@ -39,7 +39,7 @@ is outside OneDrive.
 | core == Python reference | `& $py -m pytest tests/test_core.py` (rebuild `phonon_core` first) | ~4 min |
 | core unit tests + vectors | `cargo test --release -p phonon-core` | ~1 min |
 | app layer (JNI calls) | `cargo test --release -p phonon-jni` | ~1 min |
-| Kotlin + UI | `.\gradlew.bat :shared:desktopTest` | ~1.5 min |
+| Kotlin + UI | `.\gradlew.bat :shared:desktopTest` (add `--rerun` after a core change: the task does not see a new `phonon_jni.dll`) | ~1.5 min |
 | both shells compile | `.\gradlew.bat :app:compileDebugKotlin :desktop:compileKotlin` | ~1 min |
 | monkey (UI hunt) | `.\gradlew.bat :shared:desktopTest --tests "org.phonon.ui.MonkeyTest" -Pmonkey=2000 -PmonkeySeed=N` (steps in `build/reports/monkey`) | ~3 min |
 | neural models' hashes | `.\gradlew.bat checkModels` (both builds run it) | seconds |

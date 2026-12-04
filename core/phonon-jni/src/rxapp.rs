@@ -7,22 +7,22 @@
 //! picture so far is "sstv_png".
 //!
 //! Threads: Kotlin feeds from a decoder thread and asks (file_info, the picture) from the
-//! event callback on that thread or from another one. All receivers and the memory of
-//! unfinished pictures (shared between receivers through Rc, as Python shares one
-//! RxMemory) live in one World behind one Mutex; every call locks it, so the Rc values
-//! are never touched by two threads at once. Events are taken one by one under the lock
-//! and handed to Kotlin with the lock released (the callback calls back in).
+//! event callback on that thread or from another one. Each receiver has its own lock
+//! (DECISIONS I1): a call locks only the receiver it names, so one receiver decoding never
+//! makes another wait. The World (the table of receivers and the memory of unfinished
+//! pictures they share) is locked only to find a receiver, never while one works; the
+//! shared memory is locked by the core only for the moment it is read or changed. Events
+//! are taken one by one under the receiver's lock and handed to Kotlin with the lock
+//! released (the callback calls back in).
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::sync::{Mutex, MutexGuard};
 
 use phonon_core as ic;
 use ic::filedata::{FileData, OpenError};
 use ic::header::Layout;
-use ic::rx::Event;
+use ic::rx::{Event, Locked};
 use ic::stream::StreamEvent;
 use serde_json::{json, Value};
 
@@ -66,29 +66,34 @@ enum Pending {
 struct World {
     /// unfinished pictures by image_id, while the app runs (outlives a receiver: a later
     /// transmission completes them even after Stop / Listen)
-    memory: Rc<RefCell<ic::rx::RxMemory>>,
-    receivers: HashMap<i64, RxApp>,
+    memory: Locked<ic::rx::RxMemory>,
+    /// each receiver behind its own lock (a `Locked` clone is one more owner, not a copy)
+    receivers: HashMap<i64, Locked<RxApp>>,
     next: i64,
 }
 
-// SAFETY: the Rc / RefCell values inside never leave the World, and the World is only
-// reached through WORLD's Mutex: one thread at a time.
-unsafe impl Send for World {}
-
+/// Only to find, add or remove a receiver: never held while one works.
 static WORLD: Mutex<Option<World>> = Mutex::new(None);
 
 fn world() -> MutexGuard<'static, Option<World>> {
     let mut w = WORLD.lock().unwrap_or_else(|e| e.into_inner());
     if w.is_none() {
-        *w = Some(World { memory: Rc::new(RefCell::new(Default::default())), receivers: HashMap::new(), next: 1 });
+        *w = Some(World { memory: Locked::default(), receivers: HashMap::new(), next: 1 });
     }
     w
 }
 
+/// Receiver `h`, found under the World's lock, which is released at once.
+fn receiver(h: i64) -> Result<Locked<RxApp>, String> {
+    let g = world();
+    g.as_ref().unwrap().receivers.get(&h).cloned().ok_or_else(|| "this receiver was closed".to_string())
+}
+
+/// `f` on receiver `h`, under that receiver's own lock only.
 fn with<T>(h: i64, f: impl FnOnce(&mut RxApp) -> T) -> Result<T, String> {
-    let mut g = world();
-    let r = g.as_mut().unwrap().receivers.get_mut(&h).ok_or("this receiver was closed")?;
-    Ok(f(r))
+    let r = receiver(h)?;
+    let mut g = r.lock();
+    Ok(f(&mut g))
 }
 
 pub fn new_receiver() -> i64 {
@@ -97,16 +102,20 @@ pub fn new_receiver() -> i64 {
     let h = w.next;
     w.next += 1;
     let rx = ic::stream::StreamReceiver::new(true, true, Some(w.memory.clone()));
-    w.receivers.insert(h, RxApp { rx, status: Default::default(), layout: None, objects: BTreeMap::new(),
+    w.receivers.insert(h, Locked::new(RxApp { rx, status: Default::default(), layout: None, objects: BTreeMap::new(),
                                   partial: BTreeMap::new(), file: None, saved: String::new(), content: 0, failed: vec![],
                                   pending: VecDeque::new(),
                                   sstv: ic::sstv::Live::new(true), sstv_pic: None,
-                                  sstv_shown: false, sstv_done: false, sstv_ended: None, sstv_on: true, wav: None });
+                                  sstv_shown: false, sstv_done: false, sstv_ended: None, sstv_on: true, wav: None }));
     h
 }
 
+/// Close receiver `h`. Its state goes when the last call still using it ends (a feed on
+/// another thread finishes first); never under the World's lock, as dropping a receiver
+/// waits for its threads.
 pub fn free(h: i64) {
-    world().as_mut().unwrap().receivers.remove(&h);
+    let r = world().as_mut().unwrap().receivers.remove(&h);
+    drop(r);
 }
 
 /// Decode these samples; their events wait in `pending` (next_event).
@@ -144,7 +153,7 @@ pub fn pcm16(data: &[u8]) -> Vec<f64> {
 }
 
 /// File mode (P6): while the receiver's work waits for one of its threads, wait (the
-/// World's lock released, so other calls, the UI's too, go on) and go on with feed(&[]);
+/// receiver's lock released, so other calls, the UI's too, go on) and go on with feed(&[]);
 /// the events after each step are delivered.
 fn catch_up(h: i64, deliver: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
     loop {
@@ -507,7 +516,7 @@ fn digest(passphrase: &str) -> Option<[u8; 32]> {
 
 /// android_bridge.Receiver.file_info: what is known of a file; once complete it is opened
 /// (with the passphrase if sealed) and saved into dir. Opening (Argon2id for a sealed
-/// file: 1-3 s on a phone; decompressing) runs WITHOUT the World's lock, so feeding the
+/// file: 1-3 s on a phone; decompressing) runs WITHOUT the receiver's lock, so feeding the
 /// live audio and the other calls go on meanwhile (stability C6c): the bytes are copied
 /// out under the lock, opened, and the result is kept under the lock again if the
 /// receiver still has the same content.
@@ -575,7 +584,7 @@ mod tests {
         assert_eq!(info(h, "wrong")["wrong"].as_bool(), Some(true));
         assert_eq!(with(h, |r| r.failed.len()).unwrap(), 2, "(none and wrong)");
 
-        // the right passphrase on another thread; meanwhile the World's lock is free
+        // the right passphrase on another thread; meanwhile the receiver's lock is free
         let start = std::time::Instant::now();
         let opener = std::thread::spawn(move || info(h, "right"));
         let mut longest_wait = std::time::Duration::ZERO;
@@ -591,5 +600,34 @@ mod tests {
         // (Argon2id with 64 MiB takes far longer than a lock held for copying a few bytes)
         assert!(longest_wait * 4 < opening, "the lock was held while opening: waited {longest_wait:?} of {opening:?}");
         free(h);
+    }
+    /// DECISIONS I1: a receiver at work (here its lock held for 2 s, as a long feed holds
+    /// it) never makes a call on another receiver wait, and closing the busy one returns
+    /// at once (its state goes when the work ends). With the former single World lock
+    /// both calls below waited the whole 2 s.
+    #[test]
+    fn a_busy_receiver_never_blocks_another() {
+        use std::time::{Duration, Instant};
+        let (a, b) = (new_receiver(), new_receiver());
+        let busy = receiver(a).unwrap();
+        let (started, is_busy) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let _g = busy.lock();
+            started.send(()).unwrap();
+            std::thread::sleep(Duration::from_secs(2));
+        });
+        is_busy.recv().unwrap();
+        let t = Instant::now();
+        feed(b, &vec![0.0; FS as usize / 10]).unwrap();
+        with(b, |r| r.rx.receiving()).unwrap();
+        let other = t.elapsed();
+        let t = Instant::now();
+        free(a);
+        let closing = t.elapsed();
+        assert!(other < Duration::from_millis(500), "another receiver waited {other:?}");
+        assert!(closing < Duration::from_millis(500), "closing the busy receiver waited {closing:?}");
+        assert!(with(a, |_| ()).is_err(), "a closed receiver is gone");
+        holder.join().unwrap();
+        free(b);
     }
 }

@@ -38,7 +38,7 @@ beside:  python/   experiments, sweeps, tools, an independent second implementat
 | layer | folder | owns | must not |
 |---|---|---|---|
 | protocol | `core/phonon-core` | the protocol's state: transmitter plans, receivers, RxMemory, the caps on on-air numbers | open files or devices, know about Kotlin / Python, keep global state, start a thread outside the list in section 4 |
-| app services | `core/phonon-jni` | what an app needs beyond the protocol: keys and trusted keys on disk, the home folder, the ONNX networks, the PC's dialogs and loopback capture, a receiver per handle | decide protocol behaviour (that belongs in the core), do long work under a lock shared by handles (RULES 1; today it does: section 7, I1) |
+| app services | `core/phonon-jni` | what an app needs beyond the protocol: keys and trusted keys on disk, the home folder, the ONNX networks, the PC's dialogs and loopback capture, a receiver per handle | decide protocol behaviour (that belongs in the core), do long work under a lock shared by handles (RULES 1, DECISIONS I1) |
 | models | `android/shared/src/jvmCommonMain` (`org.phonon.app`, `*Model.kt`) | threads, the lifetime of each core handle, the audio devices, files the user picks | call the core or do heavy work on the UI or microphone thread (DECISIONS H5) |
 | UI | `android/shared/src/*/org/phonon/ui` | nothing but what is on screen | call `Core` directly, block, start threads |
 | shells | `android/app`, `android/desktop` | the platform's entry point, permissions, system pickers (`UiHooks`) | hold app logic (the old Android screens still do: I5) |
@@ -134,6 +134,11 @@ threads that use it; the core owns the receiver's state behind the handle; the p
 layer owns the process-wide resources (networks, home folder, keys). A handle is used by
 one feeding thread; other threads only ask for its status.
 
+**Locks** (DECISIONS I1): each receiver handle has its own lock, held for one call; the
+table of handles is locked only to find one; the memory of unfinished pictures and each
+picture's state are `rx::Locked` (`Arc<Mutex>`), locked for one step. Order: the memory
+before a picture's state. No `unsafe` holds any of this together.
+
 ## 5. How the layers talk
 
 - **Kotlin -> Rust**: JNI, all through `Core.kt` (`org.phonon.app.Core`; the JNI function
@@ -186,8 +191,8 @@ the order in [ROADMAP.md](ROADMAP.md) 1.
 
 | id | change | status |
 |---|---|---|
-| I1 | Receivers stop sharing one global lock: each handle its own state and lock; the shared RxMemory locked only for a moment (`rxapp.rs` `static WORLD` runs every feed under one Mutex) | open, first; core change: design + yes |
-| I2 | A typed core API (`phonon-api` crate: handles, no globals), `phonon-jni` and `phonon-py` thin wrappers over it; replaces call-by-name + JSON step by step | open, after I1 |
+| I1 | Receivers stop sharing one global lock: each handle its own state and lock (`rx::Locked`); the shared RxMemory locked only for a moment | done 2026-12-04 |
+| I2 | A typed core API (`phonon-api` crate: handles, no globals), `phonon-jni` and `phonon-py` thin wrappers over it; replaces call-by-name + JSON step by step | open |
 | I3 | `phonon-ffi` removed; Python reaches the core through `phonon-py` only | open |
 | I4 | Python keeps the normative TX parts as an independent cross-check and the lab; its receiver twin and the PySide GUI are removed | open |
 | I5 | The old Android screens are removed after a parity list | open |

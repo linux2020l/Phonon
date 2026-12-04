@@ -4,9 +4,8 @@
 //! core plan 11, stage 3a. The same steps and the same order as the reference, so the
 //! events and the counters come out equal (python/tests/test_core.py).
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use rustfft::num_complex::Complex64;
 
@@ -323,12 +322,56 @@ impl RxState {
     }
 }
 
-/// A receiver state that several owners hold at once: Python's RxMemory hands out the
-/// SAME state object it keeps (the streaming receiver's live session and a batch pass
-/// over the same picture then work on one object). Rust idiom: `Rc` = shared ownership
-/// (freed when the last owner drops it), `RefCell` = borrowing checked at run time,
-/// so each user takes `.borrow_mut()` while it works on the state.
-pub type SharedState = Rc<RefCell<RxState>>;
+/// A value several owners hold at once, possibly on different threads (DECISIONS I1).
+/// Rust idiom: `Arc` = shared ownership across threads (freed when the last owner drops
+/// it), `Mutex` = one thread at a time; each user takes [`Locked::lock`] for as long as it
+/// works on the value, and the guard it gets unlocks when it goes out of scope.
+///
+/// Lock order, to never deadlock: the memory ([`RxMemory`]) before a picture's state,
+/// never a state's lock while waiting for the memory's. A lock is not re-entrant: a
+/// second `lock()` of the same value while the first guard lives blocks for ever (where
+/// the former `RefCell` would have panicked), so take one guard per statement or block.
+pub struct Locked<T>(Arc<Mutex<T>>);
+
+impl<T> Locked<T> {
+    pub fn new(v: T) -> Self {
+        Locked(Arc::new(Mutex::new(v)))
+    }
+
+    /// The value, locked until the guard is dropped. A thread that panicked while holding
+    /// it leaves the value as it was ("poisoned"): it is used anyway, as everywhere in the
+    /// core (a panic is a bug that the tests catch, not a state to recover from).
+    pub fn lock(&self) -> MutexGuard<'_, T> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The value itself when this is its last owner, else a copy of it.
+    pub fn into_value(self) -> T where T: Clone {
+        match Arc::try_unwrap(self.0) {
+            Ok(m) => m.into_inner().unwrap_or_else(|e| e.into_inner()),
+            Err(arc) => arc.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+        }
+    }
+}
+
+// (by hand: derive(Clone) would ask T: Clone, but a clone here is one more owner of the
+// same value, not a copy of it)
+impl<T> Clone for Locked<T> {
+    fn clone(&self) -> Self {
+        Locked(self.0.clone())
+    }
+}
+
+impl<T: Default> Default for Locked<T> {
+    fn default() -> Self {
+        Locked::new(T::default())
+    }
+}
+
+/// A receiver state that several owners hold at once: RxMemory hands out the SAME state
+/// object it keeps (the streaming receiver's live session and a batch pass over the same
+/// picture then work on one object).
+pub type SharedState = Locked<RxState>;
 
 /// Packets of pictures not received completely, kept by image_id (pipeline.RxMemory).
 #[derive(Default)]
@@ -345,11 +388,11 @@ impl RxMemory {
     pub fn state(&mut self, image_id: u16, listening: bool) -> (SharedState, Option<MemoryNote>) {
         let mut note = None;
         let st = match self.states.iter().position(|(id, _)| *id == image_id) {
-            None => Rc::new(RefCell::new(RxState::default())),
+            None => Locked::new(RxState::default()),
             Some(i) => {
                 let st = self.states.remove(i).1;
                 {
-                    let mut s = st.borrow_mut();
+                    let mut s = st.lock();
                     let objects = std::mem::take(&mut s.objects);
                     *s = RxState { objects, ..Default::default() }; // counters reset in place
                     s.n_before = s.packets();
@@ -366,7 +409,7 @@ impl RxMemory {
                 st
             }
         };
-        st.borrow_mut().listening = listening;
+        st.lock().listening = listening;
         self.states.push((image_id, st.clone()));
         while self.states.len() > MAX_IMAGES {
             self.states.remove(0);
@@ -379,7 +422,7 @@ impl RxMemory {
     }
 
     pub fn packets(&self, image_id: u16) -> usize {
-        self.states.iter().find(|(id, _)| *id == image_id).map_or(0, |(_, s)| s.borrow().packets())
+        self.states.iter().find(|(id, _)| *id == image_id).map_or(0, |(_, s)| s.lock().packets())
     }
 }
 

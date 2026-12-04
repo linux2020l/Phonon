@@ -18,9 +18,7 @@
 //! picture modem is not here yet (stage 3e): its transmission ends with a "done" event
 //! without a result. The same events and results as the reference, piece for piece.
 
-use std::cell::RefCell;
 use std::collections::{BTreeSet, VecDeque};
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -31,7 +29,7 @@ use crate::header::{Header, Kind, Layout};
 use crate::receiver::{self, data_freq_offset, header_kind, make_result, n_objects, sync_samples, PartParams,
                       ReceiveResult, Sync, MIN_PREAMBLE_SCORE};
 use crate::analog;
-use crate::rx::{Event, RxMemory, RxState, SharedState};
+use crate::rx::{Event, Locked, RxMemory, RxState, SharedState};
 use crate::segment::{DoneBlock, Rescue, RxModem, SegmentDecoder, MAX_TIMING_STEP};
 use crate::store::{AudioStore, SampleFormat};
 use crate::signals::AIR_PILOT_HZ;
@@ -213,7 +211,7 @@ impl PostStats {
 }
 
 struct Shared<'a> {
-    memory: &'a RefCell<RxMemory>,
+    memory: &'a Locked<RxMemory>,
     events: &'a mut Vec<StreamEvent>,
     listening: bool,
     /// the raw input and this band's journal (the post-processing reads them, P5)
@@ -341,7 +339,7 @@ impl BandReceiver {
 
     /// The live state's events (packets, blocks, ...) moved to the stream's list.
     fn drain(sh: &mut Shared, st: &SharedState) {
-        let evs = std::mem::take(&mut st.borrow_mut().events);
+        let evs = std::mem::take(&mut st.lock().events);
         if sh.listening {
             sh.events.extend(evs.into_iter().map(StreamEvent::Rx));
         }
@@ -431,7 +429,7 @@ impl BandReceiver {
             }
             if let Some(mut dec) = self.session.as_mut().and_then(|s| s.dec.take()) {
                 let st = self.session.as_ref().unwrap().st.clone();
-                dec.step(&self.buf.data, &mut st.borrow_mut());
+                dec.step(&self.buf.data, &mut st.lock());
                 Self::drain(sh, &st);
                 self.finish_segment(dec, sh);
             }
@@ -613,11 +611,11 @@ impl BandReceiver {
             return;
         }
         Self::emit(sh, Event::Layout(h.layout));
-        let (st, note) = sh.memory.borrow_mut().state(h.image_id, sh.listening);
+        let (st, note) = sh.memory.lock().state(h.image_id, sh.listening);
         if let Some(note) = note {
             Self::emit(sh, Event::Memory { image_id: h.image_id, note });
         }
-        let n_before = st.borrow().n_before;
+        let n_before = st.lock().n_before;
         self.session = Some(Session {
             image_id: h.image_id, layout: h.layout, anchor: s.clone(), st, syncs: 1, headers: 1, dec: None, part: None,
             n_before, lookback_from: 0, next_at: 0, n_blocks: 0, first_block: 0, df: 0.0, inferred: false,
@@ -640,7 +638,7 @@ impl BandReceiver {
         let bps = params.blocks_per_segment(&modem);
         let seg_len = sync_samples(header_kind(&h.modem)) + bps * params.block_samples(&modem);
         let sess = self.session.as_mut().unwrap();
-        sess.st.borrow_mut().current_params = Some(params.clone());
+        sess.st.lock().current_params = Some(params.clone());
         sess.part = Some(Part { params, modem: std::sync::Arc::new(modem), key: key_of(h), syncs: vec![], j: -1, seg_len,
                                 bps: bps as usize });
         self.start_segment(s, h.first_block as i64, h.n_blocks as usize, timing);
@@ -758,14 +756,14 @@ impl BandReceiver {
         let sess = self.session.as_mut().unwrap();
         let st = sess.st.clone();
         if let Some(mut dec) = sess.dec.take() {
-            dec.step(&self.buf.data, &mut st.borrow_mut());
+            dec.step(&self.buf.data, &mut st.lock());
             Self::drain(sh, &st);
             if self.cut_off(&dec, sh, results) {
                 return true;
             }
             let sess = self.session.as_mut().unwrap();
             let layout = sess.layout;
-            if st.borrow_mut().all_complete(n_objects(&layout)) {
+            if st.lock().all_complete(n_objects(&layout)) {
                 self.finish_segment(dec, sh);
                 self.finalize(None, sh, results);
                 return true;
@@ -835,7 +833,7 @@ impl BandReceiver {
                     seg_from: i64, n_blocks: usize, sh: &mut Shared) {
         let st = sess.st.clone();
         let (done, rescue) = out.unwrap_or_else(|| (std::mem::take(&mut dec.done), Rescue::default()));
-        dec.finish_with(done, rescue, &mut st.borrow_mut());
+        dec.finish_with(done, rescue, &mut st.lock());
         Self::drain(sh, &st);
         let bad = Self::trailing_bad(&dec);
         if !sess.rescan_fixed {
@@ -1032,10 +1030,10 @@ impl BandReceiver {
     fn finalize_session(&mut self, sess: Session, resume_at: Option<i64>, buf_end: i64, sh: &mut Shared,
                         results: &mut Vec<Done>) {
         let st = sess.st.clone();
-        let complete = { let mut s = st.borrow_mut(); !s.objects.is_empty() && s.all_complete(n_objects(&sess.layout)) };
+        let complete = { let mut s = st.lock(); !s.objects.is_empty() && s.all_complete(n_objects(&sess.layout)) };
         let mut post = PostStats::default();
         if !complete {
-            let s = st.borrow();
+            let s = st.lock();
             post.objects_heard = s.objects.len();
             post.objects_total = n_objects(&sess.layout);
             post.k_before = s.objects.values().map(|o| o.k()).sum();
@@ -1074,7 +1072,7 @@ impl BandReceiver {
                 a += hop;
             }
             let (seen, reported, live) = {
-                let s = st.borrow();
+                let s = st.lock();
                 let seen = s.objects.iter().flat_map(|(&o, ob)| ob.decoder.symbols().keys().map(move |&e| (o, e)))
                     .collect();
                 (seen, s.reported.clone(), (s.total, s.failed, s.corrected, s.max_drift))
@@ -1093,7 +1091,7 @@ impl BandReceiver {
     fn post_next(&mut self, sh: &mut Shared, results: &mut Vec<Done>) {
         loop {
             let job = self.post.as_mut().unwrap();
-            let complete = job.st.borrow_mut().all_complete(n_objects(&job.sess.layout));
+            let complete = job.st.lock().all_complete(n_objects(&job.sess.layout));
             let next = if complete { None } else { job.todo.pop_front() };
             let Some((a, b)) = next else {
                 let job = self.post.take().unwrap();
@@ -1110,19 +1108,16 @@ impl BandReceiver {
             }
             // the thread gets the raw audio and a copy of the state: nothing it touches
             // is shared (RxState is plain data, Send)
-            let state = job.st.borrow().clone();
+            let state = job.st.lock().clone();
             let (ultra, listening, image_id) = (self.ultra, sh.listening, job.sess.image_id);
             let cancel = job.cancel.clone();
             let run = std::thread::Builder::new().name("phonon-post".into()).spawn(move || {
                 let _p = crate::profile::span(crate::profile::Stage::Post);
                 crate::cancel::install(cancel);
                 let audio = if ultra { crate::ultra::to_baseband(&raw) } else { crate::doppler::dewarp(&raw, AIR_PILOT_HZ) };
-                let st = Rc::new(RefCell::new(state));
+                let st = Locked::new(state);
                 let out = receiver::receive_band_into(&audio, true, listening, st.clone(), image_id, ultra);
-                let state = match Rc::try_unwrap(st) {
-                    Ok(cell) => cell.into_inner(),
-                    Err(rc) => rc.borrow().clone(),
-                };
+                let state = st.into_value();
                 (state, out.events)
             });
             match run {
@@ -1150,7 +1145,7 @@ impl BandReceiver {
         }
         let (run, t0) = job.running.take().unwrap();
         if let Ok((state, events)) = run.join() {
-            *job.st.borrow_mut() = state;
+            *job.st.lock() = state;
             for e in events {
                 let keep = match &e {
                     Event::Packet { obj, esi, .. } => job.seen.insert((*obj, *esi)),
@@ -1187,7 +1182,7 @@ impl BandReceiver {
 
     fn post_end(&mut self, job: PostJob, sh: &mut Shared, results: &mut Vec<Done>) {
         {
-            let mut s = job.st.borrow_mut();
+            let mut s = job.st.lock();
             (s.total, s.failed, s.corrected, s.max_drift) = job.live;
         }
         self.finish(job.sess, job.st, job.batch, job.post, sh, results);
@@ -1197,8 +1192,8 @@ impl BandReceiver {
     fn finish(&mut self, sess: Session, st: SharedState, batch: bool, post: PostStats, sh: &mut Shared,
               results: &mut Vec<Done>) {
         let mut result: Option<ReceiveResult> = None;
-        if !st.borrow().objects.is_empty() {
-            let mut s = st.borrow_mut();
+        if !st.lock().objects.is_empty() {
+            let mut s = st.lock();
             // (no part: the header named a modem the core lacks; only the memory's packets)
             if let Some(main) = s.main_params.clone().or_else(|| sess.part.as_ref().map(|p| p.params.clone())) {
                 result = Some(make_result(&mut s, &sess.layout, sess.image_id, sess.syncs, sess.headers, &sess.anchor, &main));
@@ -1209,9 +1204,9 @@ impl BandReceiver {
         }
         if result.as_ref().is_some_and(|r| r.ok()) {
             self.done_image = Some(sess.image_id);
-            sh.memory.borrow_mut().forget(sess.image_id);
+            sh.memory.lock().forget(sess.image_id);
         }
-        let unknown = st.borrow().unknown_codec;
+        let unknown = st.lock().unknown_codec;
         let reason = match (&result, unknown) {
             (Some(_), _) => String::new(),
             (None, Some(c)) => crate::packet::unknown_codec_text(c),
@@ -1236,7 +1231,7 @@ fn report(d: Done, sh: &mut Shared, results: &mut Vec<Done>) {
 /// Listens on both bands (stream.StreamReceiver): feed / flush, the events and the
 /// "done" results of either band in order.
 pub struct StreamReceiver {
-    pub memory: Rc<RefCell<RxMemory>>,
+    pub memory: Locked<RxMemory>,
     pub listening: bool,
     bands: Vec<BandReceiver>,
     /// the "done" results when nobody listens (see report); taken by take_results
@@ -1255,7 +1250,7 @@ pub struct StreamReceiver {
 }
 
 impl StreamReceiver {
-    pub fn new(listening: bool, ultra: bool, memory: Option<Rc<RefCell<RxMemory>>>) -> StreamReceiver {
+    pub fn new(listening: bool, ultra: bool, memory: Option<Locked<RxMemory>>) -> StreamReceiver {
         let mut bands = vec![BandReceiver::new(false, KEEP_S)];
         if ultra {
             bands.push(BandReceiver::new(true, KEEP_S));

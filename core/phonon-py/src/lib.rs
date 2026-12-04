@@ -552,69 +552,30 @@ fn decode_segment<'py>(py: Python<'py>, samples: Vec<f64>, start: i64, n_blocks:
     Ok((events_py(py, st.events), st.total, st.failed, st.corrected, st.max_drift, raw))
 }
 
-/// The receivers' state is shared through Rc (a memory and the stream receivers that use
-/// it hold the same objects), which is not thread-safe by itself. The desktop GUI makes a
-/// receiver in one thread and feeds it in another, so every object below is reached only
-/// while holding RX_LOCK: one thread at a time. The lock is taken without the GIL (inside
-/// py.detach) and Python objects are made after it is released, so a thread waiting for
-/// the lock never holds what the lock holder needs.
-static RX_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-fn rx_lock() -> std::sync::MutexGuard<'static, ()> {
-    RX_LOCK.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// A value only touched under RX_LOCK (also when dropped). Interior access (an
-/// UnsafeCell): the Python methods take &self, so PyO3's per-object borrow flag never
-/// refuses a second thread (the GUI asks `receiving` while its listener thread feeds);
-/// RX_LOCK is what keeps them apart.
-struct Locked<T>(std::cell::UnsafeCell<std::mem::ManuallyDrop<T>>);
-
-// SAFETY: see RX_LOCK: every access, including the drop, holds the lock.
-unsafe impl<T> Send for Locked<T> {}
-unsafe impl<T> Sync for Locked<T> {}
-
-impl<T> Locked<T> {
-    fn new(v: T) -> Self {
-        Locked(std::cell::UnsafeCell::new(std::mem::ManuallyDrop::new(v)))
-    }
-
-    /// The value; only while holding RX_LOCK (a method, so a closure captures the whole
-    /// Locked, which is Send).
-    #[allow(clippy::mut_from_ref)]
-    fn get(&self) -> &mut T {
-        // SAFETY: the caller holds RX_LOCK: no other reference is in use
-        unsafe { &mut *self.0.get() }
-    }
-}
-
-impl<T> Drop for Locked<T> {
-    fn drop(&mut self) {
-        let _g = rx_lock();
-        // SAFETY: dropped once, here
-        unsafe { std::mem::ManuallyDrop::drop(self.0.get_mut()) }
-    }
-}
-
-type SharedMemory = std::rc::Rc<std::cell::RefCell<ic::rx::RxMemory>>;
+/// The receivers and the memory they share are each behind their own lock (the core's
+/// `Locked`, DECISIONS I1): a receiver decoding never makes another wait. The desktop GUI
+/// makes a receiver in one thread and feeds it in another, so the Python methods take
+/// &self and lock inside. A lock is taken without the GIL (inside py.detach) and Python
+/// objects are made after it is released, so a thread waiting for a lock never holds what
+/// the lock holder needs.
+use ic::rx::Locked;
 
 /// pipeline.RxMemory in Rust (for receive(memory=...) and StreamReceiver(memory=...)).
 #[pyclass]
 struct RxMemory {
-    inner: Locked<SharedMemory>,
+    inner: Locked<ic::rx::RxMemory>,
 }
 
 #[pymethods]
 impl RxMemory {
     #[new]
     fn new() -> Self {
-        let _g = rx_lock();
-        RxMemory { inner: Locked::new(Default::default()) }
+        RxMemory { inner: Locked::default() }
     }
 
-    fn packets(&self, image_id: u16) -> usize {
-        let _g = rx_lock();
-        self.inner.get().borrow().packets(image_id)
+    fn packets(&self, py: Python<'_>, image_id: u16) -> usize {
+        let inner = &self.inner;
+        py.detach(|| inner.lock().packets(image_id))
     }
 }
 
@@ -675,57 +636,45 @@ impl StreamReceiver {
     #[new]
     #[pyo3(signature = (listening=true, ultra=true, memory=None))]
     fn new(listening: bool, ultra: bool, memory: Option<PyRef<'_, RxMemory>>) -> Self {
-        let _g = rx_lock();
-        let mem = memory.map(|m| m.inner.get().clone());
+        let mem = memory.map(|m| m.inner.clone());
         StreamReceiver { inner: Locked::new(ic::stream::StreamReceiver::new(listening, ultra, mem)) }
     }
 
     /// Decode these samples (the GIL is released meanwhile).
     fn feed(&self, py: Python<'_>, samples: Vec<f64>) {
         let inner = &self.inner;
-        py.detach(|| {
-            let _g = rx_lock();
-            inner.get().feed(&samples);
-        });
+        py.detach(|| inner.lock().feed(&samples));
     }
 
     /// feed with the samples as little-endian f64 bytes (numpy's tobytes: no list).
     fn feed_bytes(&self, py: Python<'_>, data: &[u8]) {
         let samples = f64s(data);
         let inner = &self.inner;
-        py.detach(|| {
-            let _g = rx_lock();
-            inner.get().feed(&samples);
-        });
+        py.detach(|| inner.lock().feed(&samples));
     }
 
     fn flush(&self, py: Python<'_>) {
         let inner = &self.inner;
-        py.detach(|| {
-            let _g = rx_lock();
-            inner.get().flush();
-        });
+        py.detach(|| inner.lock().flush());
     }
 
     #[getter]
-    fn receiving(&self) -> bool {
-        let _g = rx_lock();
-        self.inner.get().receiving()
+    fn receiving(&self, py: Python<'_>) -> bool {
+        let inner = &self.inner;
+        py.detach(|| inner.lock().receiving())
     }
 
     #[getter]
-    fn pilot_locked(&self) -> bool {
-        let _g = rx_lock();
-        self.inner.get().pilot_locked()
+    fn pilot_locked(&self, py: Python<'_>) -> bool {
+        let inner = &self.inner;
+        py.detach(|| inner.lock().pilot_locked())
     }
 
     fn take_events<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, pyo3::types::PyTuple>>> {
         let mut out = Vec::new();
         let mut rx = Vec::new();
-        let events = {
-            let _g = rx_lock();
-            self.inner.get().take_events()
-        };
+        let inner = &self.inner;
+        let events = py.detach(|| inner.lock().take_events());
         for e in events {
             match e {
                 ic::stream::StreamEvent::Rx(ev) => rx.push(ev),
@@ -770,8 +719,8 @@ fn receive<'py>(py: Python<'py>, samples: Vec<f64>, use_erasures: bool, listenin
     let mem = memory.as_ref().map(|m| &m.inner);
     let band = band.map(|b| b.to_string());
     let out = py.detach(|| {
-        let _g = rx_lock();
-        let mut guard = mem.map(|m| m.get().borrow_mut());
+        // (the memory stays locked for the whole batch pass: it works on its states)
+        let mut guard = mem.map(|m| m.lock());
         let mem = guard.as_deref_mut();
         let out = match band.as_deref() {
             None => ic::receiver::receive(&samples, use_erasures, listening, mem),
@@ -906,6 +855,7 @@ fn jscc_transmit(modem: &str, re: Vec<f64>, im: Vec<f64>, w: usize, h: usize) ->
 }
 
 static JSCC_SEEN: std::sync::Mutex<Vec<f32>> = std::sync::Mutex::new(Vec::new());
+static JSCC_ONE_RUN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn jscc_capture(_: &str, input: &[f32], _: usize, _: usize) -> Option<Vec<f32>> {
     *JSCC_SEEN.lock().unwrap() = input.to_vec();
@@ -917,7 +867,8 @@ fn jscc_capture(_: &str, input: &[f32], _: usize, _: usize) -> Option<Vec<f32>> 
 #[pyfunction]
 fn jscc_decoder_input(py: Python<'_>, samples: Vec<f64>) -> Vec<f32> {
     py.detach(|| {
-        let _g = rx_lock();
+        // one at a time: the decoder hook is process-wide
+        let _g = JSCC_ONE_RUN.lock().unwrap_or_else(|e| e.into_inner());
         JSCC_SEEN.lock().unwrap().clear();
         ic::jscc::set_decoder(Some(jscc_capture));
         let _ = ic::receiver::receive(&samples, true, false, None);
