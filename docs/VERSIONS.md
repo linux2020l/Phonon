@@ -15,11 +15,11 @@ Commit ids below are those of the history rewritten on 2026-12-04 (the public re
 | program | **v0.2** (2026-11-28: both apps on the Rust core, Android without Python) | the file `VERSION` in the repository root (read by both Gradle builds and `versions.py`) |
 | protocol (on-air format) | header **v8** | `header.VERSION`, sent in every header |
 | transmitter | **TX-7** | `TX_VERSION` |
-| receiver | **RX-14** | `RX_VERSION` |
-| baselines | `out/regress/live_rx14.json` (171 live transmissions, 106 complete), `sim_rx14.json` (240 simulations, 176 complete) | `stream_regress` |
+| receiver | **RX-15** | `RX_VERSION` |
+| baselines | `out/regress/live_rx15.json` (171 live transmissions, 106 complete), `sim_rx15.json` (240 simulations, 176 complete) | `stream_regress` |
 
-Both apps show it as **Phonon v0.2 · TX-7 · RX-14 · Rust core**. Full name of a setup:
-**Phonon TX-7 / RX-14 · ADP-1 · air-4096qam** (program, transmitter / receiver, PHY
+Both apps show it as **Phonon v0.2 · TX-7 · RX-15 · Rust core**. Full name of a setup:
+**Phonon TX-7 / RX-15 · ADP-1 · air-4096qam** (program, transmitter / receiver, PHY
 profile with its spec revision, modulation; DECISIONS A6).
 
 ## Rules
@@ -52,7 +52,7 @@ profile with its spec revision, modulation; DECISIONS A6).
 | `checkpoint-android-core-live` | 192876d (2026-11-28) | the Android app on the Rust core: laptop <-> phone live tests passed (picture, text, file, sealed, analog) (TX-5, RX-10). |
 | `ui-v1` | 6544378 (2026-12-03) | the UI before UI v2 (with the transmit queue); a UI state, not a live checkpoint (TX-7, RX-14). |
 
-Waiting: a checkpoint for TX-7 / RX-14 after the live room tests with the next APK.
+Waiting: a checkpoint for TX-7 / RX-15 after the live room tests with the next APK.
 
 ## Transmitter
 
@@ -82,8 +82,9 @@ Results of RX-1 .. RX-10 are `live_regress.py` runs of the Python receiver; from
 | RX-7 | 2e14b84 | first pass borrows the earlier blocks' channel (short blocks) | 10/34, 6102 lost, 6402 first-pass; 8 better, 0 worse |
 | RX-8 | f4f4608 | speed: clock search decodes only the 2 best candidates; faster LDPC (bit-exact) | identical to RX-7; corpus CPU 3446 -> 1332 s, 0.69 x real time on the PC for 1024QAM |
 | RX-9 | b7d0d95 | late-echo canceller in the second pass (E26: echo beyond the prefix rebuilt from the decisions and subtracted, twice) | 12/34 complete, 5725 lost (RX-8: 10/34, 6102); 7 better, 0 worse; replay 149 -> 227 s |
-| RX-10 | b125689 | header v8: the air header (soft-combined copies), frequency offset 0 for the air modems' header and data (the preamble's is echo-biased, E28); reads v8 only (v7 recordings: `live_regress --rev ca9a60b`) | simulated 50 cm room: headers 2/2 (were 0/2) |
+| RX-10 | b125689 | header v8: the air header (soft-combined copies), frequency offset 0 for the air modems' header and data (the preamble's is echo-biased, E28); reads v8 only (v7 recordings: the receiver of ca9a60b) | simulated 50 cm room: headers 2/2 (were 0/2) |
 | RX-11 | 3097c8a | the content codec registry (PROTOCOL 8.1): packets of an unknown codec dropped, "newer format: update"; reads wrapped files v1 and v2 | live replay on the core: no change on the 71 transmissions both runs have (`out/regress/rx11_core.json` vs `after_pc_core.json`) |
 | RX-12 | 3097c8a..305d5f5 | the core's stability rework (DECISIONS H): bounded memory and threads (second pass, post-processing, neural decoder); clock: a locked pilot is trusted, an estimate over 10 ppm not applied, a failed block retried once without it (9a0de65); layered normalized min-sum LDPC, factor 0.8, 8 lanes in f32 (D1: ±1 codeword); dropouts as soft holes + pilot hold (E31); receiver caps (E3), neural at most 480p (F4); analog and SSTV memory (H4: pictures bit-identical) | measured step by step on `stream_regress` (the rework changed the tool, so there is no single run against RX-11): dropouts sim 160 -> 176 / 240 complete and live 111 -> 112, none worse; the last steps identical. Baselines then `live_s5.json` (177 transmissions, 112 complete), `sim_s5.json` (240, 176 complete) |
 | RX-13 | 418ea5b | frequency offset from the cyclic prefixes on a segment's first OFDM block, kept when it decodes strictly more (DECISIONS C8, DESIGN E32: the preamble's is reverberation-biased) | live 177/177 and sim 240/240 identical to RX-12; E32 rooms room-bpsk 55/55 -> 68/67, room-qpsk 56/60 -> 69/73 (20/35 dB) |
 | RX-14 | 5eb0706 | the end of the input is searched: `flush` searches the front end's delayed tail and reads a header with the audio there is (DECISIONS C10, DESIGN E33: a single-segment narrow-16qam whose start a VOX ate, ending at the end of a file, was not found at all) | live 171/171 and sim 240/240 identical to TX-7 (`live_rx14.json`, `sim_rx14.json` = the current baselines); E33 VOX narrow-16qam without lead-in: 300 ms attack 0 -> 2 of 2, complete up to 0.9 s |
+| RX-15 | 9878e8f | a file fed in pieces (the apps' "open recording", decode.py) takes a finished neural decoder's thread in: such a file hung the receiver since 12-02 (live listening was not hit) | live 171/171 and sim 240/240 identical to RX-14 (`live_rx15.json`, `sim_rx15.json` = the current baselines; the regress settles every thread, so it never met the hang); a neural picture from a file: hung -> decoded (stream test, `test_cli`, abtest `all`) |

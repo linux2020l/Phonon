@@ -39,7 +39,7 @@ Updated 2026-12-04. A finding on the side of a step goes in here, not into the s
    waterfall's panel (FFT or constellation, a Settings option + a tap to switch).
 6. **Final UI polish**; UI v2 (the mockup's look, `org.phonon.ui2`) is paused until the
    author decides; the loser of v1 / v2 is deleted then (snapshot "UI v2").
-7. **APK + live checks + checkpoint tag TX-7 / RX-14** (when the author is home with the
+7. **APK + live checks + checkpoint tag TX-7 / RX-15** (when the author is home with the
    phone): HARDWARE_TESTS.md section 4.
 
 ## 2. Release 1.0
