@@ -1,4 +1,4 @@
-//! Neural picture modems' framing (PROTOCOL 12.4, DESIGN E27, DECISIONS F3). Framed as the analog line scan (analog.rs) with keep = 0; the data cells
+//! Neural picture modems' framing (PROTOCOL 12.2, DESIGN E27, DECISIONS F3). Framed as the analog line scan (analog.rs) with keep = 0; the data cells
 //! carry the encoder's latent values in sending order. The networks are not here: the
 //! app layer (phonon-jni nets.rs) runs them and registers the decoder with `set_decoder`
 //! (without one a received neural picture is grey).
