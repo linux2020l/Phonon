@@ -151,6 +151,8 @@ fun SettingsScreen(wide: Boolean, about: String) {
                 Segmented(tr("The panel shows"), listOf(false to tr("Waterfall"), true to tr("Constellation")), s.constellation) { v ->
                     set { it.copy(constellation = v) } }
                 Hint(tr("A tap on the panel switches too. The constellation: the received points of the last two blocks."))
+                SwitchRow(tr("Constellation after a reception"), tr("for 10 s, then the waterfall again; it stays if listening has stopped"),
+                    s.constellationAfter) { v -> set { it.copy(constellationAfter = v) } }
                 Segmented(tr("Refresh"), listOf(10 to "10 Hz", 25 to "25 Hz", 50 to "50 Hz", 100 to "100 Hz"), s.waterfallFps) { v ->
                     set { it.copy(waterfallFps = v) } }
                 Hint(tr("How often the picture moves (applies on the next Listen); higher = smoother, a little more CPU."))
@@ -193,6 +195,8 @@ fun SettingsScreen(wide: Boolean, about: String) {
             // (E1: no size limit by modem any more, only this warning under the modem list)
             Dropdown(tr("Warn of a long airtime"), listOf(0 to tr("Never")) + listOf(5, 10, 15, 30, 60, 120).map { it to trf("over %d min", it) },
                 s.longAirtimeMin, { v -> set { it.copy(longAirtimeMin = v) } })
+            SwitchRow(tr("4K and 8K pictures"), tr("in the list of size limits; they take very long on air"), s.bigSizes) { v ->
+                set { it.copy(bigSizes = v) } }
             // the queue (several files, each its own transmission): silence between two of them
             // (a VOX lets go, the receiver closes the last one; 0 = right after)
             Dropdown(tr("Pause between queued files"), listOf(0, 1, 2, 3, 5, 10, 20, 30).map { it to trf("%d s", it) },

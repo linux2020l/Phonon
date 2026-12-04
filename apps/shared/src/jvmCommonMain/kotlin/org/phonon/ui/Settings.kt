@@ -34,6 +34,7 @@ data class Settings(
     // waterfall (ROADMAP 21): off is allowed but not recommended
     val waterfall: Boolean = true,
     val constellation: Boolean = false,        // its panel shows the constellation instead (a tap switches)
+    val constellationAfter: Boolean = true,    // the constellation for 10 s after a reception (PointsPeek)
     val waterfallRowsPerS: Int = 20,           // speed: new rows per second
     val waterfallFps: Int = 25,                // refresh: the recorder's blocks per second (recorderBlockMs = 1000 / this)
     val fftSize: Int = 2048,
@@ -49,6 +50,7 @@ data class Settings(
     val pictureRight: Boolean = false,         // PC receive: the picture on the right (default left, as in ham programs)
     val modemRows: Int = 6,                    // how many modems the transmit list shows at once (3-10)
     val longAirtimeMin: Int = 10,
+    val bigSizes: Boolean = false,             // 4K and 8K among the size limits (hours on air; the author: off)
     val queueGapS: Int = 2,                    // the queue: seconds of silence between two transmissions
     // the radio (old screens' options, kept by DECISIONS I5): a tone before each
     // transmission keys a VOX and opens a slow squelch (0 = none; ultra never takes one),

@@ -86,8 +86,7 @@ Not yet live: room-\* with the air header (TX-7) at 2-3 m; anything through a ra
   adapter, an 8K picture.
 - New app features: drop, paste and the transmit queue on the PC; share, paste and the queue
   on the phone.
-- The constellation on the receive panel (a tap on the waterfall): phone and PC, air-16qam and
-  a slow modem (narrow-bpsk: a block every ~6 s).
+- The constellation on the receive panel, live on the PC (the phone: run 19).
 - Listening that ends by itself: the end after "Stop when nothing is received for" (Settings ->
   Receiving; at least 1 h) and the notification that says why. The rest was checked on the phone
   on 2026-12-04 (add4078): the permission is asked on the first Listen; the notification's Stop
@@ -255,3 +254,23 @@ app (add4078), the author at the PC. The distance was not noted. Signals: `out/h
 2. Three app bugs found and fixed, each with a test: a picture saved under the first modem's
    name (a62b743), a file shown under the old picture (d99bf5d), the contrast slider reversed
    (a7dd6e1). The phone gets them with the next APK.
+
+### Run 19 (2026-12-05): the constellation view, ultra to the phone
+
+Laptop's left speaker -> S23+ app, driven and photographed over adb; the distance was not
+noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
+
+| signal | result | SNR (margin) |
+|---|---|---|
+| picture, ultra-64qam | complete | 30.2 dB (+11.2) |
+| picture, ultra-16qam | complete | 23.9 dB (+12.9) |
+| picture, ultra-qpsk | complete | 17.1 dB (+15.4) |
+| picture, ultra-bpsk | complete | 17.5 dB (+19.0) |
+| file, ultra-16qam | complete | 22.6 dB (+11.6) |
+
+1. All on the first try, each picture saved under its own modem's name (a62b743 checked live).
+2. The constellation follows every block; after a reception it shows by itself for 10 s, a new
+   transmission or a tap ends it, one chosen by hand stays.
+3. Found live only: the postamble (a header after "done") looked like a new transmission and
+   hid the points at once; now told apart, with a test on the real core.
+4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).

@@ -128,6 +128,10 @@ object RxModel : RxListener {
     val waterfall = WaterfallModel()
     /** The last two blocks' points, newest first (only while the panel shows them). */
     var constellation by mutableStateOf(emptyList<org.phonon.app.ConstellationView>())
+    /** The constellation shown by itself after a reception. */
+    internal val peek by lazy { PointsPeek(ui) }
+    // decoder thread: blocks came since the last transmission's end (else its points are old)
+    @Volatile private var newPoints = false
 
     private val recorder = Recorder()
     // recorder -> decoder; bounded in memory, the rest waits on disk (never dropped)
@@ -467,6 +471,7 @@ object RxModel : RxListener {
         result = null
         status = null
         constellation = emptyList()
+        peek.hide()
         log.clear()
         size = ""
     }
@@ -506,6 +511,7 @@ object RxModel : RxListener {
         // new points come with a block; a new modem's preamble or an SSTV picture drops the old
         if (e is org.phonon.app.RxEvent.Block || e is org.phonon.app.RxEvent.Preamble ||
             (e is org.phonon.app.RxEvent.Sstv && e.phase == "start")) showConstellation(r)
+        peekAfter(e, r)
         if (e is org.phonon.app.RxEvent.Block) { pollStatus(levelDb ?: -120.0, force = false); return }
         if (e is org.phonon.app.RxEvent.Sstv) return sstv(e.phase, e.info, r)
         when (e) {
@@ -614,7 +620,48 @@ object RxModel : RxListener {
 
     private val painter = org.phonon.app.LatestWorker("picture")
 
-    /** On the decoder thread; asks the core only while the panel shows the constellation. */
+    /** On the decoder thread: the constellation by itself after a reception, gone when the
+     *  next one begins. Noise that looked like a start (no header, no VIS) ends nothing. */
+    private fun peekAfter(e: org.phonon.app.RxEvent, r: CoreReceiver) {
+        when (e) {
+            is org.phonon.app.RxEvent.Block -> { newPoints = true; if (peek.on) post { peek.hide() } }
+            is org.phonon.app.RxEvent.Preamble -> if (e.header != null && !e.postamble) {
+                newPoints = false                   // (the points so far are the last transmission's)
+                post { peek.hide() }
+            }
+            is org.phonon.app.RxEvent.Sstv -> if (e.phase == "start" && e.info.vis) post { peek.hide() }
+            is org.phonon.app.RxEvent.Done -> {
+                val s = SettingsStore.current
+                val show = newPoints && s.waterfall && s.constellationAfter
+                newPoints = false
+                val c = if (show) r.constellation() else return
+                if (c.points.isNotEmpty()) post {
+                    if (receiver !== r) return@post
+                    constellation = withNewest(constellation, c)
+                    peek.ended { listening && !stopping }
+                }
+            }
+            else -> {}
+        }
+    }
+
+    /** The panel was switched to the constellation: what the core kept of the last block (it
+     *  stays after the end of a transmission). Not on the UI thread: it waits for the receiver. */
+    fun refreshConstellation() {
+        val r = receiver ?: return
+        pointsWorker.submit {
+            try {
+                showConstellation(r)
+            } catch (e: Exception) {
+                // (closed meanwhile, another listening began: nothing to show or tell)
+                post { if (receiver === r) statusLine = e.message ?: e.toString() }
+            }
+        }
+    }
+
+    private val pointsWorker = org.phonon.app.LatestWorker("constellation")
+
+    /** Never on the UI thread; asks the core only while the panel shows the constellation. */
     private fun showConstellation(r: CoreReceiver) {
         val s = SettingsStore.current
         if (!s.waterfall || !s.constellation) return

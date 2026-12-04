@@ -170,6 +170,10 @@ object TxModel {
             (o.label + if (o.name == p.default) " (default)" else "") to (o.limit[0] to o.limit[1])
         }
     }
+    /** The limits to choose from: 4K and 8K only when Settings ask for them (or one is chosen). */
+    fun sizeChoices(): List<Pair<Int, String>> = sizes.indices
+        .filter { SettingsStore.current.bigSizes || it == sizeIdx || sizes[it].second.let { (w, _) -> w !in 3840..7680 } }
+        .map { it to sizes[it].first }
     val defaultSize: Int by lazy { sizes.indexOfFirst { it.first.endsWith("(default)") }.coerceAtLeast(0) }
 
     /** Our modems (by raw bit rate, fastest first) and the 40 SSTV modes, by family. */
@@ -475,8 +479,22 @@ object TxModel {
 
     fun stop() = player.stop()
 
+    /** The test card follows the size limit: Full HD above 480p, else the small one. Until
+     *  another picture (or one of the two cards) is chosen. */
+    var autoCard by mutableStateOf(false)
+
+    fun followCard() {
+        if (!autoCard || editing || !edit.identity) return      // (a frame drawn on this card stays its own)
+        val full = sizes[if (sizeIdx < 0) defaultSize else sizeIdx].second.let { (w, h) -> minOf(w, h) } > 480
+        val name = if (full) "test card Full HD" else "test card"
+        if (image != null && imageName == name) return
+        image = (if (full) UiHooks.asset("test_card_full.png") else UiHooks.testCard()) ?: return
+        imageName = name
+    }
+
     /** A new picture to send: no edit yet; the crop editor opens if Settings ask for it. */
     fun setImage(bytes: ByteArray, name: String, crop: Boolean = SettingsStore.current.cropAfterPick) {
+        autoCard = false
         image = bytes
         imageName = name
         edit = org.phonon.app.PicEdit()

@@ -37,6 +37,19 @@ class ConstellationTest {
     }
 
     @Test
+    fun everyPointStaysOnThePlot() {
+        for (levels in listOf(2, 4, 8, 64)) {
+            val outer = onPlot(1000f, levels)
+            val step = 2 * outer / (levels - 1)
+            assertEquals(1f, outer + step / 2, 1e-4f, "$levels levels: half a step around the outer points")
+            assertEquals(1f, onPlot(32767f, levels))
+            assertEquals(-1f, onPlot(-32768f, levels))
+        }
+        assertEquals(listOf("16QAM", "1024QAM", "QPSK"),
+            listOf("ultra-16qam", "air-1024qam-lo64", "narrow-qpsk@1000-2000").map(::modulationOf))
+    }
+
+    @Test
     fun aTapSwitchesAndNothingMoves() {
         for ((wide, w) in listOf(false to 420, true to 1400)) runDesktopComposeUiTest(w, 1000) {
             SettingsStore.update { Settings() }

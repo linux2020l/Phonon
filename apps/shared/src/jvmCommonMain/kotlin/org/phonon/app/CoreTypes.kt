@@ -344,7 +344,8 @@ data class ConstellationView(
 sealed interface RxEvent {
     /** a preamble: where (s), how sure, the tuning offset (Hz), the header's summary (null: not decoded) */
     @Serializable data class Preamble(val t: Double = 0.0, val score: Double = 0.0, val df: Double = 0.0,
-                                      val blip: String = "", val header: String? = null) : RxEvent
+                                      val blip: String = "", val header: String? = null,
+                                      /** the header repeated at the transmission's END */ val postamble: Boolean = false) : RxEvent
     /** a new picture or file: its number of objects, file or picture, its size [w, h] */
     @Serializable data class Layout(val n: Int = 0, val file: Boolean = false, val size: List<Int> = emptyList()) : RxEvent
     @Serializable data class Packet(val obj: Int = 0, val esi: Int = 0, val k: Int = 0, val block: Long = 0,

@@ -65,9 +65,10 @@ fun TransmitScreen(wide: Boolean) {
     val t = TxModel
     // the test card until something is picked
     LaunchedEffect(Unit) {
-        if (t.image == null) UiHooks.testCard()?.let { t.image = it; t.imageName = "test card" }
         if (t.sizeIdx < 0) t.sizeIdx = t.defaultSize
+        if (t.image == null) t.autoCard = true
     }
+    LaunchedEffect(t.sizeIdx, t.autoCard, t.edit, t.editing) { t.followCard() }
     // the content follows its settings at once (encoding one picture is quick); the pause
     // makes a burst of changes cost one encode. Not while the crop editor is open (UI rework
     // C3): the picture is encoded once, after Done, with the frame chosen there
@@ -154,10 +155,10 @@ private fun TxContent(wide: Boolean = false) {
                     OutlinedButton(onClick = { IncomingContent.paste() }) { Text(tr("Paste")) }
                 }
                 if (t.modem.endsWith("-ml")) {
-                    Dropdown(tr("Size limit"), t.sizes.indices.map { it to t.sizes[it].first }, t.sizeIdx.coerceAtLeast(0), { t.sizeIdx = it })
+                    Dropdown(tr("Size limit"), t.sizeChoices(), t.sizeIdx.coerceAtLeast(0), { t.sizeIdx = it })
                     Hint(tr("Neural modem: the network sets the quality; the picture is cropped to multiples of 16. Larger pictures take longer to encode and decode."))
                 } else if (!t.modem.startsWith("sstv-")) {
-                    Dropdown(tr("Size limit"), t.sizes.indices.map { it to t.sizes[it].first }, t.sizeIdx.coerceAtLeast(0), { t.sizeIdx = it })
+                    Dropdown(tr("Size limit"), t.sizeChoices(), t.sizeIdx.coerceAtLeast(0), { t.sizeIdx = it })
                     if (!t.analogLike) Dropdown(tr("Mode"), listOf("whole" to tr("whole picture"), "hybrid" to tr("hybrid (preview + 2×2 tiles)"),
                         "tiles" to tr("2×2 tiles"), "strips" to tr("4 strips (top down)")), t.mode, { t.mode = it })
                     QualitySlider()
@@ -464,6 +465,8 @@ internal fun TestCardButton(button: @Composable (String, () -> Unit) -> Unit) {
     Box {
         button(tr("Test card ▾")) { open = true }
         androidx.compose.material3.DropdownMenu(open, { open = false }) {
+            androidx.compose.material3.DropdownMenuItem({ Text(tr("Test card by the size limit")) }, {
+                open = false; t.edit = org.phonon.app.PicEdit(); t.editing = false; t.autoCard = true; t.followCard() })
             androidx.compose.material3.DropdownMenuItem({ Text(tr("Test card 640×480")) }, {
                 open = false; UiHooks.testCard()?.let { t.setImage(it, "test card", crop = false) } })
             androidx.compose.material3.DropdownMenuItem({ Text(tr("Test card Full HD 1920×1080")) }, {

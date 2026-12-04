@@ -182,7 +182,14 @@ internal fun NavIcon(s: Screen) {
         val u = size.minDimension / 24f
         val st = Stroke(1.8f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
         fun line(vararg pts: Float) { val p = Path(); p.moveTo(pts[0] * u, pts[1] * u); var i = 2; while (i < pts.size) { p.lineTo(pts[i] * u, pts[i + 1] * u); i += 2 }; drawPath(p, c, style = st) }
-        fun wave() { val p = Path(); p.moveTo(3 * u, 19 * u); for (n in 1..36) { val x = 3 + 18f * n / 36; p.lineTo(x * u, (19 - 1.6f * sin((x - 3) / 6f * 2 * PI.toFloat())) * u) }; drawPath(p, c, style = st) }
+        // the mockup's wave, one and a half calm periods (three small ones were a ripple)
+        fun wave() {
+            val p = Path()
+            p.moveTo(3 * u, 19 * u)
+            for ((x, y) in listOf(3f to 16.5f, 9f to 21.5f, 15f to 16.5f))
+                p.cubicTo((x + 2) * u, y * u, (x + 4) * u, y * u, (x + 6) * u, 19 * u)
+            drawPath(p, c, style = st)
+        }
         when (s) {
             Screen.Transmit -> { line(12f, 15f, 12f, 3f); line(7f, 8f, 12f, 3f, 17f, 8f); wave() }
             Screen.Receive -> { line(12f, 3f, 12f, 15f); line(7f, 10f, 12f, 15f, 17f, 10f); wave() }

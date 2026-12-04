@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,18 +33,33 @@ internal fun withNewest(shown: List<ConstellationView>, c: ConstellationView): L
 }
 
 /**
+ * Where a coordinate [v] (1000 = the outermost ideal point) of a grid of [levels] lies on the
+ * plot, -1 (one edge) to 1 (the other). The outermost points keep half a grid step around
+ * them, as the inner ones have: QPSK's clouds ran out of the panel when every modulation had
+ * the same margin (the author, 2026-12-05). A point still further out is drawn on the edge.
+ */
+internal fun onPlot(v: Float, levels: Int): Float = (v / 1000f * (levels - 1) / levels).coerceIn(-1f, 1f)
+
+/** The modulation in a modem's name: "ultra-16qam" -> 16QAM, "air-1024qam-lo64" -> 1024QAM. */
+internal fun modulationOf(modem: String): String = modem.split('-', '@').getOrElse(1) { modem }.uppercase()
+
+/**
  * The receive screen's panel: the waterfall or the constellation (Settings; a tap switches).
  * The waterfall is always laid out and only not drawn under the constellation, so the panel
  * has the same size either way and nothing on the screen moves.
  */
 @Composable
 internal fun ScopePanel(s: Settings, modifier: Modifier = Modifier, compact: Boolean = false, height: Dp? = null) {
+    // switched on (here or in Settings): the last block's points at once, not with the next block
+    LaunchedEffect(s.constellation) { if (s.constellation) RxModel.refreshConstellation() }
+    // chosen by hand, or for a moment after a reception
+    val points = s.constellation || (s.constellationAfter && RxModel.peek.on)
     Box(modifier.clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = tr("Switch waterfall / constellation")) {
-        RxModel.constellation = emptyList()                  // (points from before the last switch are old)
-        SettingsStore.update { it.copy(constellation = !it.constellation) }
+        RxModel.peek.hide()                                  // a tap always shows the other one
+        SettingsStore.update { it.copy(constellation = !points) }
     }) {
-        Waterfall(RxModel.waterfall, s, Modifier.drawWithContent { if (!s.constellation) drawContent() }, compact, height)
-        if (s.constellation) Constellation(RxModel.constellation, Modifier.matchParentSize())
+        Waterfall(RxModel.waterfall, s, Modifier.drawWithContent { if (!points) drawContent() }, compact, height)
+        if (points) Constellation(RxModel.constellation, Modifier.matchParentSize())
     }
 }
 
@@ -59,17 +75,19 @@ private fun Constellation(blocks: List<ConstellationView>, modifier: Modifier) {
             return@Box
         }
         Canvas(Modifier.fillMaxSize()) {
-            // the outermost ideal points at 80 % of the half side: room for the noise around them
-            val unit = minOf(size.width, size.height) / 2 * 0.8f / 1000
-            fun at(re: Float, im: Float) = Offset(center.x + re * unit, center.y - im * unit)
             val levels = 1 shl maxOf(1, c.bpc / 2)
+            val half = minOf(size.width, size.height) / 2
+            // in the middle, or further right where the text at the left needs its place (a phone)
+            val cx = maxOf(center.x, 52.dp.toPx() + half).coerceAtMost(maxOf(center.x, size.width - half))
+            fun at(re: Float, im: Float) = Offset(cx + half * onPlot(re, levels), center.y - half * onPlot(im, levels))
             val axis = List(levels) { -1000f + 2000f * it / (levels - 1) }
             // (from 256QAM on the grid would hide the points)
             if (c.bpc == 1) for (v in axis) drawCircle(sig.scopeFg, 4.dp.toPx(), at(v, 0f), alpha = 0.5f,
                 style = androidx.compose.ui.graphics.drawscope.Stroke(1f))
             else if (levels <= 8) for (v in axis) {
-                drawLine(sig.scopeLine, at(v, -1200f), at(v, 1200f))
-                drawLine(sig.scopeLine, at(-1200f, v), at(1200f, v))
+                // (the waterfall's grid colour could hardly be seen here; the author, 2026-12-05)
+                drawLine(sig.scopeFg, at(v, -9999f), at(v, 9999f), 1.dp.toPx(), alpha = 0.35f)
+                drawLine(sig.scopeFg, at(-9999f, v), at(9999f, v), 1.dp.toPx(), alpha = 0.35f)
             }
             for ((i, b) in blocks.withIndex().reversed()) {
                 val p = b.points
@@ -77,7 +95,7 @@ private fun Constellation(blocks: List<ConstellationView>, modifier: Modifier) {
                     sig.phosphor, 1.5.dp.toPx(), StrokeCap.Round, alpha = if (i == 0) 0.9f else 0.25f)
             }
         }
-        Text(c.modem.substringAfter('-').uppercase() + (c.snrDb?.let { String.format(Locale.US, "\n%.1f dB", it) } ?: ""),
+        Text(modulationOf(c.modem) + (c.snrDb?.let { String.format(Locale.US, "\n%.1f dB", it) } ?: ""),
             fontSize = 10.sp, lineHeight = 13.sp, color = sig.scopeFg)
     }
 }

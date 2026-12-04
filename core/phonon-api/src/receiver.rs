@@ -68,7 +68,8 @@ enum Pending {
 #[serde(untagged)]
 pub enum RxEvent {
     /// a preamble: where (seconds), how sure, the tuning offset, the header's summary
-    Preamble { t: f64, score: f64, df: f64, blip: &'static str, header: Option<String> },
+    /// (postamble: the header repeated at the END of a transmission, after its "done")
+    Preamble { t: f64, score: f64, df: f64, blip: &'static str, header: Option<String>, postamble: bool },
     /// a new picture or file: its number of objects, file or picture, its size
     Layout { n: usize, file: bool, size: [u16; 2] },
     Packet { obj: u8, esi: u16, k: usize, block: i64, label: String },
@@ -461,7 +462,9 @@ impl RxApp {
             let picture = if !self.sstv_done { "off" } else if p.rows >= m.height { "ok" } else { "warn" };
             let age = self.sstv_ended.map(|t| now - t);
             // (input fades by what it heard, as with Phonon)
-            let mut pale: Vec<&'static str> = l.pale.iter().filter(|n| **n == "input").cloned().collect();
+            // while a picture's lines arrive it is heard, however quiet
+            let hearing = !self.sstv_done && level > -119.0 && (l.input == "off" || l.pale.contains(&"input"));
+            let mut pale: Vec<&'static str> = l.pale.iter().filter(|n| **n == "input" && !hearing).cloned().collect();
             let mut f = |name: &'static str, s: &'static str| {
                 let (s, p) = ic::rx_status::faded(s, age);
                 if p {
@@ -473,7 +476,7 @@ impl RxApp {
                          f("header", "ok"), f("data", if p.rows > 0 { "ok" } else { "off" }), f("picture", picture)];
             return RxStatusView {
                 labels: Some(["input", "sync", "VIS", "mode", "lines", "picture"]),
-                input: l.input, pilot: lamps[0], preamble: lamps[1], header: lamps[2], data: lamps[3], picture: lamps[4],
+                input: if hearing { "ok" } else { l.input }, pilot: lamps[0], preamble: lamps[1], header: lamps[2], data: lamps[3], picture: lamps[4],
                 content: "picture", pale, pilot_merged: false,
                 snr_db: p.snr_db.is_finite().then_some(p.snr_db), need_db: None, modem: format!("SSTV {}", m.name),
                 text: format!("SSTV {}{}, tuning {:+.0} Hz, clock {:+.0} ppm", m.name,
@@ -500,7 +503,8 @@ impl RxApp {
                               snr_db: p.snr_db.is_finite().then_some(p.snr_db), complete: p.rows >= m.height,
                               notes: p.notes.clone() };
         self.sstv_pic = Some(p);
-        if kind == 0 {
+        // (one found by its sync pulses only may be noise: the last points stay)
+        if kind == 0 && info.vis {
             self.constellation = ConstellationView::default();
         }
         self.sstv_shown = true;
@@ -564,8 +568,9 @@ impl RxApp {
                             None => newer.map(|n| format!("NEWER protocol ({n}): update the app")),
                             Some(h) => Some(format!("{}, {}, depth {}, {}", h.modem, h.fec, h.depth, ic::tx::segment_label(h))),
                         };
+                        let postamble = header.as_ref().is_some_and(|h| h.postamble);
                         let blip = match fast_header { Some(true) => "fast", Some(false) => "robust", None => "?" };
-                        RxEvent::Preamble { t: start as f64 / FS, score, df: freq_offset_hz, blip, header: text }
+                        RxEvent::Preamble { t: start as f64 / FS, score, df: freq_offset_hz, blip, header: text, postamble }
                     }
                     Event::Layout(l) => {
                         self.layout = Some(l);

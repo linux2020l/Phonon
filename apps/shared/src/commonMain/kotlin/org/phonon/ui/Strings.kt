@@ -131,6 +131,9 @@ val UK: Map<String, String> = mapOf(
     "Neural (ML)" to "Нейромодеми (ML)",
     "Neural modems (DeepJSCC, names ending in -ml) are coming in the next version." to "Нейромодеми (DeepJSCC, назви закінчуються на -ml) з'являться в наступній версії.",
     "Test card ▾" to "Тестова картинка ▾",
+    "Test card by the size limit" to "Тестова картинка за розміром",
+    "4K and 8K pictures" to "Картинки 4K і 8K",
+    "in the list of size limits; they take very long on air" to "у списку розмірів; передаються дуже довго",
     "Test card 640×480" to "Тестова картинка 640×480",
     "Test card Full HD 1920×1080" to "Тестова картинка Full HD 1920×1080",
     "Author: %s" to "Автор: %s",
@@ -341,6 +344,9 @@ val UK: Map<String, String> = mapOf(
     "Constellation" to "Сузір'я",
     "A tap on the panel switches too. The constellation: the received points of the last two blocks." to
         "Дотик до панелі теж перемикає. Сузір'я: прийняті точки двох останніх блоків.",
+    "Constellation after a reception" to "Сузір'я після прийому",
+    "for 10 s, then the waterfall again; it stays if listening has stopped" to
+        "на 10 с, потім знову водоспад; якщо прослуховування зупинено, лишається",
     "Switch waterfall / constellation" to "Перемкнути водоспад / сузір'я",
     "Points come with each received block (not for FSK, analog, neural and SSTV)" to
         "Точки з'являються з кожним прийнятим блоком (крім FSK, аналогових, нейронних і SSTV)",

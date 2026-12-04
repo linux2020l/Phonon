@@ -354,7 +354,10 @@ impl RxStatus {
                 l.ended = Some(now);
             }
         };
-        follow(&mut self.input, Self::input_state(peak_db));
+        // a transmission being received IS heard, however quiet (the author, 2026-12-05: the
+        // input lamp went out under the lit ones); None: not listening, a file
+        let quiet = self.active && peak_db.is_some() && Self::input_state(peak_db) == "off";
+        follow(&mut self.input, if quiet { "ok" } else { Self::input_state(peak_db) });
         follow(&mut self.pilot, if pilot_locked { "ok" } else { "off" });
     }
 
@@ -499,11 +502,16 @@ mod tests {
         let l = s.lamps(Some(-80.0), false);
         assert_eq!((l.input, l.pilot), ("ok", "ok"));
         assert_eq!(l.pale, vec!["input", "pilot"]);
-        // a new transmission does not clear them
-        s.event(&preamble(Some(header("air-16qam", 1, 1, false))));
         s.set_time(22.5);
         let l = s.lamps(Some(-80.0), false);
         assert_eq!((l.input, l.pilot), ("off", "off"));
+        // a quiet transmission being received keeps the input lamp lit; at its end it pales
+        s.event(&preamble(Some(header("air-16qam", 1, 1, false))));
+        let l = s.lamps(Some(-80.0), false);
+        assert_eq!((l.input, l.pilot, l.pale), ("ok", "off", vec![]));
+        s.done(Some(true), Some(1.0));
+        s.set_time(23.0);
+        assert_eq!(s.lamps(Some(-80.0), false).pale, vec!["input"]);
         // heard again: lit at once; clipping shows as it is
         let l = s.lamps(Some(-0.5), false);
         assert_eq!(l.input, "bad");

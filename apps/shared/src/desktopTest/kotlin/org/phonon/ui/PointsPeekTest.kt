@@ -1,0 +1,86 @@
+package org.phonon.ui
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/** The constellation shown by itself after a reception: when it comes and when it goes. */
+class PointsPeekTest {
+    // the test's clock: each wait lasts until the test lets it pass
+    private val pass = Channel<Unit>()
+    private val waits = mutableListOf<Long>()
+    private val peek = PointsPeek(CoroutineScope(Dispatchers.Unconfined)) { waits += it; pass.receive() }
+    private fun tick() = assertEquals(true, pass.trySend(Unit).isSuccess, "nothing waits")
+
+    @Test
+    fun tenSecondsThenTheWaterfall() {
+        peek.ended { true }
+        assertEquals(false, peek.on, "not before the quiet moment")
+        tick()
+        assertEquals(true, peek.on)
+        tick()
+        assertEquals(false, peek.on)
+        assertEquals(listOf(PointsPeek.QUIET_MS, PointsPeek.SHOW_MS), waits)
+    }
+
+    /** The real core's events: the postamble comes after "done" and looked like a new
+     *  transmission, so on the phone the points never came up (2026-12-05). */
+    @Test
+    fun aRealReceptionShowsItsPoints() {
+        val tx = org.phonon.app.CoreTransmitter()
+        tx.encodeFile("CQ de N0CALL".toByteArray(), "message.txt", true, "ultra-16qam")
+        tx.build(org.phonon.app.BuildOptions("ultra-16qam"))
+        val wav = java.io.File.createTempFile("peek", ".wav")
+        tx.signalSave(wav.path, "left", 0.8, false)
+        val hook = UiHooks.openStream
+        try {
+            UiHooks.openStream = { _, cb -> cb(wav.inputStream(), wav.name, wav.length()) }
+            RxModel.result = null
+            RxModel.openRecording()
+            val t0 = System.currentTimeMillis()
+            while (!RxModel.peek.on && System.currentTimeMillis() - t0 < 60_000) Thread.sleep(50)
+            assertEquals(true, RxModel.peek.on)
+            Thread.sleep(500)
+            assertEquals(true, RxModel.peek.on, "it stays (not listening)")
+            assertEquals(4, RxModel.constellation.first().bpc)
+        } finally {
+            UiHooks.openStream = hook
+            wav.delete()
+            RxModel.peek.hide()
+        }
+    }
+
+    @Test
+    fun itStaysWhenListeningHasStopped() {
+        peek.ended { false }
+        tick(); tick()
+        assertEquals(true, peek.on)
+        peek.hide()                                 // the next listening
+        assertEquals(false, peek.on)
+    }
+
+    @Test
+    fun aNewTransmissionEndsIt() {
+        peek.ended { true }
+        peek.hide()                                 // at once: it never comes up (no blinking)
+        assertEquals(false, pass.trySend(Unit).isSuccess, "the timer is cancelled")
+        assertEquals(false, peek.on)
+        peek.ended { true }
+        tick()
+        peek.hide()                                 // while it is shown
+        assertEquals(false, peek.on)
+    }
+
+    @Test
+    fun theLastReceptionsTimerDoesNotEndTheNextOnes() {
+        peek.ended { true }
+        tick()
+        peek.ended { true }                         // another one: its own ten seconds
+        tick()                                      // (its quiet moment, not the old timer's end)
+        assertEquals(true, peek.on)
+        tick()
+        assertEquals(false, peek.on)
+    }
+}

@@ -255,13 +255,13 @@ private fun TxContentSettings() {
         if (t.modem.startsWith("sstv-")) { Hint(tr("SSTV: the mode fixes size and quality; the picture is cropped to fit.")); return@Panel }
         if (t.modem.endsWith("-ml")) {
             FormRow(tr("Size limit")) {
-                DeskSelect(t.sizes.indices.map { it to t.sizes[it].first }, t.sizeIdx.coerceAtLeast(0), { t.sizeIdx = it }, Modifier.weight(1f))
+                DeskSelect(t.sizeChoices(), t.sizeIdx.coerceAtLeast(0), { t.sizeIdx = it }, Modifier.weight(1f))
             }
             Hint(tr("Neural modem: the network sets the quality; the picture is cropped to multiples of 16. Larger pictures take longer to encode and decode."))
             return@Panel
         }
         FormRow(tr("Size limit")) {
-            DeskSelect(t.sizes.indices.map { it to t.sizes[it].first }, t.sizeIdx.coerceAtLeast(0), { t.sizeIdx = it }, Modifier.weight(1f))
+            DeskSelect(t.sizeChoices(), t.sizeIdx.coerceAtLeast(0), { t.sizeIdx = it }, Modifier.weight(1f))
         }
         if (!t.analogLike) FormRow(tr("Mode")) {
             DeskSelect(listOf("whole" to tr("whole picture"), "hybrid" to tr("hybrid (preview + 2×2 tiles)"),
