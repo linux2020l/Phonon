@@ -4,8 +4,8 @@
 //! equalisation, soft and hard bits, quality per byte.
 //!
 //! A receiver algorithm: "equivalent", not bit-exact (ARCHITECTURE 2). The FFTs, sin / cos /
-//! atan2 differ from numpy in the last bits; tests/test_native.py checks the outputs
-//! within a tolerance and that the decoded bytes are the same.
+//! atan2 differ from numpy in the last bits; until 2026-12-04 (tag python-reference-last) the outputs
+//! were compared within a tolerance, the decoded bytes exactly.
 
 use rustfft::num_complex::Complex64;
 use rustfft::FftPlanner;

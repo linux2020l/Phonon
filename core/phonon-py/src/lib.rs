@@ -1,5 +1,5 @@
-//! Python module `phonon_core`: thin wrappers around phonon-core, so the pytest suite
-//! can compare the Rust port with the Python reference (python/tests/test_core.py).
+//! Python module `phonon_core`: thin wrappers around phonon-core for the Python CLI, the
+//! lab (sweeps, experiments) and the tests (DECISIONS I4: Python only on the core).
 //! Build into the venv (from core/):  maturin develop --release -m phonon-py/Cargo.toml
 //!
 //! PyO3 notes: `#[pyfunction]` makes a Rust function callable from Python; `&[u8]`
@@ -972,7 +972,7 @@ fn jscc_capture(_: &str, input: &[f32], _: usize, _: usize) -> Option<Vec<f32>> 
 }
 
 /// The core's receiver on a recording with a neural picture: the decoder's input it
-/// builds (empty: none), for the comparison with the reference (tests/test_core.py).
+/// builds (empty: none).
 #[pyfunction]
 fn jscc_decoder_input(py: Python<'_>, samples: Vec<f64>) -> Vec<f32> {
     py.detach(|| {

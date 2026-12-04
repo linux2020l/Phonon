@@ -8,8 +8,8 @@
 //! The Python reference runs libsodium (PyNaCl): crypto_pwhash (Argon2id, parallelism 1,
 //! memory in bytes) and crypto_aead_xchacha20poly1305_ietf. The RustCrypto crates used
 //! here implement the same standards (RFC 9106 Argon2id, the XChaCha20-Poly1305 draft),
-//! so a blob sealed on one side opens on the other (test_core.py checks both ways and
-//! the sealed vector). No cryptography of our own.
+//! so a blob sealed on one side opens on the other (python/tests/test_core_checks.py checks
+//! both ways against libsodium through PyNaCl). No cryptography of our own.
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};

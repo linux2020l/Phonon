@@ -35,8 +35,9 @@ profile with its spec revision, modulation; DECISIONS A6).
   its `stream_regress compare` result (live + simulations, on the core: DECISIONS H1) to the
   table below. New baselines are named in "Now".
 - A setup that worked live gets a **checkpoint** tag (`checkpoint-*`, pushed). To compare
-  with it: receiver `live_regress.py run OUT.json --rev TAG` (the Python receiver of that
-  commit); transmitter `git worktree add ../cp TAG`, then `encode.py` there.
+  with it: `git worktree add ../cp TAG`, then that commit's own tools there: the receiver
+  with `stream_regress run` (tags before it: `live_regress.py run`), the transmitter with
+  `encode.py`.
 - Versions bump in `VERSION` (program) or `versions.py` (TX / RX), the modem table (`make_modem_table.py` ->
   `core/phonon-jni/src/table.json`) and this file, in the same commit.
 

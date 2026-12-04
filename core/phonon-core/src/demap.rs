@@ -8,7 +8,7 @@
 //! Soft bits are max-log LLRs (positive = bit 0): per axis value x and bit j,
 //! min over levels with bit j = 1 of (x - level)^2  minus  the same over bit j = 0,
 //! times the point's weight. The same float operations as the numpy reference, so the
-//! results are identical bit for bit (tests/test_native.py).
+//! results were identical bit for bit (compared until 2026-12-04, tag python-reference-last).
 
 /// One axis table: the levels and their Gray bits (`gray[i * nbits + j]` = bit j of level i).
 pub struct Pam<'a> {

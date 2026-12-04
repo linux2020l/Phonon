@@ -45,7 +45,7 @@ from PIL import Image, ImageOps
 # shorter side is at most N and the longer at most N*16/9; a picture is only ever made
 # smaller. A 4:3 photo at 240p is 320x240 (Robot36 / Martin M1), at 720p 960x720.
 # Transmitter policy only: the receiver reads the real size from the header. The core
-# has the same table (picture.rs SIZE_PRESETS; tests/test_core.py compares them).
+# has the same table (picture.rs SIZE_PRESETS; tests/test_core_checks.py compares them).
 SIZE_PRESETS = {"144p": (256, 144), "240p": (426, 240), "360p": (640, 360), "480p": (854, 480),
                 "720p": (1280, 720), "1080p": (1920, 1080), "1440p": (2560, 1440),
                 "2160p": (3840, 2160), "4320p": (7680, 4320)}

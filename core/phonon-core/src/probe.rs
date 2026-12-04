@@ -9,8 +9,8 @@
 //! analyze() gives the frequency response, the noise floor, SNR and echo beyond the
 //! prefix per profile band, the clock error, level linearity (AGC) and distortion.
 //!
-//! Equal to the reference within floating-point rounding (tests/test_core.py on the
-//! saved probe recordings): the same windows (scipy's tukey / periodic hann), the same
+//! Equal to the Python version within floating-point rounding (compared on the saved
+//! probe recordings until 2026-12-04, tag python-reference-last): the same windows (scipy's tukey / periodic hann), the same
 //! Welch PSD, the same FFT lengths (scipy.fft.next_fast_len: 11-smooth).
 
 use std::f64::consts::PI;

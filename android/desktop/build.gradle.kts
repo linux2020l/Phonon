@@ -54,7 +54,7 @@ compose.desktop {
             vendor = "Rey.N"
             appResourcesRootDir.set(nativeDir)
             windows {
-                iconFile.set(rootProject.file("../python/phonon_gui/icon.ico"))
+                iconFile.set(rootProject.file("desktop/icon.ico"))   // docs/design/icon/make_icons.py
                 menu = true
                 shortcut = true
                 menuGroup = "Phonon"

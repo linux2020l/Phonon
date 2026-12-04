@@ -4,10 +4,10 @@ instead of in Python, with the same arguments, results and events.
 
 The library stays on the Python reference by default (tests, experiments, measurements:
 Python is where the protocol is changed and studied). The apps switch the core on at
-start with enable(): desktop.py, encode.py, decode.py; live_regress.py with --core.
-tests/test_core.py shows the core equal to the reference on the same input, and
-tests/test_rust_core.py that this switch changes nothing an app sees. PHONON_CORE=0
-keeps everything in Python.
+start with enable(): encode.py, decode.py; live_regress.py with --core. (The tests
+that compared the core with the reference went on 2026-12-04, tag
+python-reference-last; this module goes with DECISIONS I4.) PHONON_CORE=0 keeps
+everything in Python.
 
 Differences an app may notice:
 - pipeline.receive reports its events at the end, not while it decodes (the core

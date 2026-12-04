@@ -2,7 +2,7 @@
 //! the recording at fractional sample positions with a windowed sinc of 32 taps.
 //!
 //! A receiver algorithm, so "equivalent" rather than bit-exact (ARCHITECTURE 2): sin() here and
-//! in numpy may differ in the last bit; tests/test_native.py allows 1e-12.
+//! in numpy may differ in the last bit (the comparison until 2026-12-04 allowed 1e-12).
 
 pub const HALF: i64 = 16; // taps -15 ..= 16 around floor(pos)
 

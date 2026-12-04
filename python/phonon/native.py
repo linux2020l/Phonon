@@ -1,7 +1,7 @@
 """The native core (Rust, core/phonon-ffi) for the hot spots, through ctypes.
 
 Optional: without the library everything runs in Python as before, with the same
-results (tests/test_native.py checks that native == Python). ctypes is in the standard
+results (checked by tests/test_native.py until 2026-12-04; this binding goes with I3). ctypes is in the standard
 library and needs no build per Python version, so the same mechanism works in the PC
 venvs and in Chaquopy's Python on the phone (core plan 11, stage 2b: docs/history/core-plan-2026-11.md).
 

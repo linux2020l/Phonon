@@ -181,7 +181,7 @@ before a picture's state. No `unsafe` holds any of this together.
 
 **Python** (`python/`): `phonon/` one module per layer (the same names as the core's
 modules, plus `image_codec`, `voice`, `audio_io`, `channel`, `measure`, `hwtest`, `native`,
-`rust_core`), `phonon_gui/` + `desktop.py` (the old PySide GUI, to be removed: I4), top-level
+`rust_core`; the protocol modules go with I4), top-level
 scripts and `experiments/` ([COMMANDS.md](COMMANDS.md)), `tests/`.
 
 ## 7. Agreed changes (2026-12-04)
@@ -194,7 +194,7 @@ the order in [ROADMAP.md](ROADMAP.md) 1.
 | I1 | Receivers stop sharing one global lock: each handle its own state and lock (`rx::Locked`); the shared RxMemory locked only for a moment | done 2026-12-04 |
 | I2 | A typed core API (`phonon-api` crate: handles, no globals), `phonon-jni` and `phonon-py` thin wrappers over it; replaces call-by-name + JSON step by step | open |
 | I3 | `phonon-ffi` removed; Python reaches the core through `phonon-py` only | open, in I4 step 3 |
-| I4 | Python only on the core: the CLI, the lab and `test_spec.py` stay; the Python protocol (TX and RX), the PySide GUI and the finished experiments go (4 steps) | step 1 done 2026-12-04 (vectors from the core, `test_spec.py` on the core) |
+| I4 | Python only on the core: the CLI, the lab and `test_spec.py` stay; the Python protocol (TX and RX), the PySide GUI and the finished experiments go (4 steps) | steps 1, 2, 3a done 2026-12-04 (vectors and `test_spec.py` on the core; `sweep.py` on the core; GUI, parity tests, finished experiments removed) |
 | I5 | The old Android screens are removed after a parity list | open |
 | I6 | `android/` renamed `apps/` (it holds the PC app too) | open |
 | I7 | `python/` split into CLI and lab | open, in I4 step 4 |

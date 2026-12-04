@@ -20,8 +20,9 @@ Writes, from the same numbers (Pillow + numpy; no SVG renderer needed):
             66/108 safe zone; mipmap-anydpi-v26/ic_launcher.xml), drawable/ic_launcher_monochrome.xml
             (Android 13+ themed icons: the line style) and drawable/ic_notify.xml (the
             notification's small icon: the small style)
-  PC:       python/phonon_gui/icon.ico (16-32 px from the small style, 48-256 from the full
-            one) and icon.png; android/desktop/src/main/resources/phonon.png (the Compose PC app)
+  PC:       android/desktop/icon.ico (the installer's and the shortcut's icon: 16-32 px from
+            the small style, 48-256 from the full one); android/desktop/src/main/resources:
+            phonon.png and icons/ (the window's icon set)
 Run (from the repo root): python docs/design/icon/make_icons.py
 """
 from pathlib import Path
@@ -32,7 +33,7 @@ from PIL import Image, ImageDraw, ImageFilter
 OUT = Path(__file__).parent
 ROOT = OUT.parents[2]
 RES = ROOT / "android" / "app" / "src" / "main" / "res"
-GUI = ROOT / "python" / "phonon_gui"
+PC = ROOT / "android" / "desktop"
 FG_K = 0.62                     # adaptive foreground / monochrome scale: the 66/108 safe zone
 S = 1024                        # canvas
 C = S / 2
@@ -323,9 +324,8 @@ def write_pc(full, small):
     """icon.ico: the small style where 16 dots would blur (16-32 px), the full one above."""
     sizes = [16, 24, 32, 48, 64, 128, 256]
     frames = [(small if s <= 32 else full).resize((s, s), Image.LANCZOS) for s in sizes]
-    frames[-1].save(GUI / "icon.ico", sizes=[(s, s) for s in sizes], append_images=frames[:-1])
-    frames[-1].save(GUI / "icon.png")
-    res = ROOT / "android" / "desktop" / "src" / "main" / "resources"     # the Compose PC app's window icon
+    frames[-1].save(PC / "icon.ico", sizes=[(s, s) for s in sizes], append_images=frames[:-1])
+    res = PC / "src" / "main" / "resources"     # the Compose PC app's window icon
     res.mkdir(parents=True, exist_ok=True)
     frames[-1].save(res / "phonon.png")
     # the window's icon set (title bar 16-24 px, taskbar 24-48 px by the display scale):
@@ -346,4 +346,4 @@ if __name__ == "__main__":
     write_android(full)
     write_pc(full, small)
     print("clearance (px):", {k: round(clearance(v), 1) for k, v in STYLES.items()})
-    print("written to", OUT, RES, GUI)
+    print("written to", OUT, RES, PC)

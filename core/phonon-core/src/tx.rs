@@ -2,7 +2,7 @@
 //! object_repairs, _parts, _more_part, _build_part_blocks, transmit_objects, lead_in_tone,
 //! air_pilot, _fm_emphasis_compensation): a picture's objects -> the audio on air.
 //! core plan 11, stage 4. Every rule and its reason is in the reference's docstrings; the
-//! signal is the reference's to float rounding (python/tests/test_core.py).
+//! signal was the reference's to float rounding (compared until 2026-12-04, tag python-reference-last).
 
 use std::f64::consts::PI;
 

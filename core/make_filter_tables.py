@@ -5,7 +5,7 @@ Run from python/ after a change of one of these filters, then rebuild the core:
 
     python ../core/make_filter_tables.py
 
-tests/test_core.py fails if the file is out of date."""
+python/tests/test_core_checks.py fails if the file is out of date."""
 import sys
 from pathlib import Path
 

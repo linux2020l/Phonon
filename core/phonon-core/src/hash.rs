@@ -22,7 +22,7 @@ mod tests {
     #[test]
     fn known_values() {
         // fmix32(0) = 0 (a bijection that keeps 0); the others computed with Python's
-        // fountain.fmix32 (tests/test_core.py checks many more against it).
+        // fountain.fmix32 (compared on many more until 2026-12-04, tag python-reference-last).
         assert_eq!(fmix32(0), 0);
         assert_ne!(fmix32(1), 1);
     }

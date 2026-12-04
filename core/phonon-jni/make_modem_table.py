@@ -1,6 +1,6 @@
 """Write core/phonon-jni/src/table.json: the texts and numbers the app shows about the
 modems (labels, descriptions, hints, TX / RX versions), taken from the Python
-reference by running it. The JNI layer embeds the file; tests/test_core.py fails when it
+reference by running it. The JNI layer embeds the file; tests/test_core_checks.py fails when it
 is out of date. Run from python/ after changing a modem, a hint or a version:
 
     & $py ../core/phonon-jni/make_modem_table.py

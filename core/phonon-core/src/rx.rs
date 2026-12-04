@@ -2,7 +2,7 @@
 //! _ObjectState, _RxState, _add_codeword, RxMemory, _channel_prior): a demodulated
 //! block -> its codewords -> packets -> the fountain decoder of each object.
 //! core plan 11, stage 3a. The same steps and the same order as the reference, so the
-//! events and the counters come out equal (python/tests/test_core.py).
+//! events and the counters came out equal (compared until 2026-12-04, tag python-reference-last).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};

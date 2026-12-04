@@ -8,7 +8,7 @@ expect fun appDataDir(): File
 
 /** Where the signing key and the trusted keys live (never in the received folder): Android's
  *  PRIVATE files dir (the old screens' place, so an existing key stays); on the PC
- *  ~/.phonon, shared with keys.py and the PySide GUI. */
+ *  ~/.phonon, shared with keys.py. */
 expect fun keysDir(): File
 
 /** A bundled font file (android/fonts, read with UiHooks.asset) as a Compose font. Android

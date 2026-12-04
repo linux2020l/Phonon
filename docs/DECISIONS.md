@@ -79,7 +79,7 @@ replaced (text kept at the end).
 | I1 | Receivers without a shared global lock | active | 2026-12-04 |
 | I2 | A typed core API, the bindings thin wrappers over it | open | 2026-12-04 |
 | I3 | Python reaches the core through `phonon-py` only | open (with I4) | 2026-12-04 |
-| I4 | Python only on the core: no second implementation of the protocol | open; steps 1-2 done | 2026-12-04 |
+| I4 | Python only on the core: no second implementation of the protocol | open; steps 1, 2, 3a done | 2026-12-04 |
 | I5 | One Android UI: the old screens removed after parity | open | 2026-12-04 |
 | I6 | `android/` renamed `apps/` | open | 2026-12-04 |
 | I7 | `python/` split into CLI and lab | open (I4 step 4) | 2026-12-04 |
@@ -167,7 +167,8 @@ UI change is made once. Python in the APK (Chaquopy) was too slow and 118 MB.
 **Cost**: Compose Multiplatform pins the Kotlin / AGP / BOM versions (CLAUDE.md 5); the
 platform parts (audio, pictures, files, threads) are still written twice
 (`androidMain` / `desktopMain`), so a problem found on one is checked on the other (RULES 3).
-The old PySide GUI and the old Android screens stay until the new UI reaches parity.
+The old Android screens stay until the new UI reaches parity (I5); the old PySide GUI was
+removed on 2026-12-04 (I4).
 
 ### A10. License GPL-3.0-or-later (2026-11-29)
 **Decision** (the author): GPL-3.0-or-later for everything (`LICENSE`, README, the Rust
@@ -861,9 +862,23 @@ experiments are removed (git history keeps them; DESIGN.md keeps their results).
    (`transmit_measured`, `receive_measured`: the core's blocks and the demodulated
    bytes, also of a failed attempt, for the raw BER); only the channel models
    (`channel.py`, a lab tool) and the theory curves stay Python (done 2026-12-04);
-3. `phonon-ffi` (I3), the Python receiver, the GUI and the finished experiments removed;
-4. the Python transmitter removed; the independent checks of `test_crypto`,
-   `test_signing`, `test_segments` (libsodium) moved to the core; `python/` split (I7).
+3. re-cut on 2026-12-04 (the transmitter and receiver share modules: `modem_ofdm`,
+   `ldpc`, `analog`, `sstv`, `ultra`, `pipeline`; cutting the receiver out first would
+   cut them twice):
+   3a. what needs no replacement removed (done 2026-12-04, tag `python-reference-last`
+       before it): the PySide GUI (its icon moved to `android/desktop/icon.ico`; the app
+       version moved to the root file `VERSION`), the core-vs-Python parity tests
+       (`test_core.py` without its 7 lasting checks, now `test_core_checks.py`;
+       `android_bridge.py`, `test_rust_core.py`, `test_native.py`), the finished
+       experiments E3, E5, E6, E7-E10, E12, E17-E19, `stream_vs_batch`. Kept for now:
+       `live_regress.py` (`abtest.py` and E29 use its helpers), E23 / E25 (E27's
+       `save_irs.py` uses them);
+   3b + 4 together: every remaining tool (`encode`, `decode`, `hwtest`, `probe`, `abtest`,
+       `compare`, `constellation`, E29, the modem table) on `phonon-py`, then the whole
+       Python protocol and `phonon-ffi` (I3) removed; the independent checks of
+       `test_crypto`, `test_signing`, `test_segments` (libsodium) moved to the core;
+       `python/` split (I7); then the "pipeline.X / Python" comments in the core rewritten
+       to cite PROTOCOL / DECISIONS.
 **Why**: since H1 the Python receiver is not kept in step with the core, so measurements on
 it drift from what the apps do, and a Python transmitter kept as a cross-check would make
 every format change twice while the format is still open (A8). The independent check of
@@ -884,7 +899,9 @@ naming the field.
 printed bit rate of narrow-qpsk is 2742 instead of 2750 bit/s (the core's: block bytes
 over the block's real length, not the modem's nominal rate). The older tests that call
 `measure.run_trial` with `ProtocolParams` now measure the core too (`Config.of`).
-**Status**: open; steps 1-2 done.
+(step 3a): full pytest green after the removal (the flaky parity test
+`test_segment_decoder`, its seed from the per-process `hash()`, went with it).
+**Status**: open; steps 1, 2, 3a done.
 
 ### I5. One Android UI: the old screens removed after parity
 **Decision**: `MainActivity`, the old `ReceiveScreen` / `TransmitScreen` and what only they

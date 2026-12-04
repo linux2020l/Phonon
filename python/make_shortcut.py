@@ -2,15 +2,14 @@
 
     python make_shortcut.py
 
-Two apps, as on the phone until the new UI reaches parity:
-
-- "Phonon (new UI)": the PC app on the shared Compose UI (android/desktop, no Python).
-  Build it first, from android/:  .\\gradlew.bat :desktop:createDistributable
-  This script copies the built app (Phonon.exe + its own Java runtime, ~120 MB) to
-  %LOCALAPPDATA%\\Programs\\Phonon (outside OneDrive, like an installed program) and
-  points the shortcut at it. Run the script again after each rebuild to update it
-  (close the app first: Windows cannot replace files of a running program).
-- "Phonon": the older PySide GUI, desktop.py, run by the venv's pythonw.exe (no console).
+"Phonon (new UI)": the PC app on the shared Compose UI (android/desktop, no Python).
+Build it first, from android/:  .\\gradlew.bat :desktop:createDistributable
+This script copies the built app (Phonon.exe + its own Java runtime, ~120 MB) to
+%LOCALAPPDATA%\\Programs\\Phonon (outside OneDrive, like an installed program) and
+points the shortcut at it. Run the script again after each rebuild to update it
+(close the app first: Windows cannot replace files of a running program).
+The older PySide GUI and its "Phonon" shortcut were removed on 2026-12-04 (DECISIONS I4):
+delete that shortcut by hand if it is still there.
 
 The paths are taken from where this script and the running Python are, so nothing
 personal is stored in the project.
@@ -24,7 +23,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 BUILT = HERE.parent / "android" / "desktop" / "build" / "compose" / "binaries" / "main" / "app" / "Phonon"
-ICON = HERE / "phonon_gui" / "icon.ico"
+ICON = HERE.parent / "android" / "desktop" / "icon.ico"   # docs/design/icon/make_icons.py
 
 
 def shortcut(name: str, target: Path, args: str, workdir: Path, icon: Path) -> str:
@@ -75,12 +74,6 @@ def main() -> int:
         made.append(shortcut("Phonon (new UI)", dest / "Phonon.exe", "", dest, ICON))
     else:
         print("Phonon (new UI) not built yet: from android/ run  .\\gradlew.bat :desktop:createDistributable")
-    # the older PySide GUI
-    pythonw = Path(sys.executable).with_name("pythonw.exe")
-    if pythonw.exists():
-        made.append(shortcut("Phonon", pythonw, f'"{HERE / "desktop.py"}"', HERE, ICON))
-    else:
-        print(f"Phonon (PySide GUI) skipped: {pythonw} not found (run this with the venv's python.exe)")
     if made:
         print("Created / updated:\n  " + "\n  ".join(made))
     return 0 if made else 2

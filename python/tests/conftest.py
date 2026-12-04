@@ -1,6 +1,6 @@
 """Every test runs the library's Python reference (pipeline.USE_CORE off), whatever ran
-before it: the tests check the reference and its internals. test_rust_core.py switches
-the Rust core on itself (phonon/rust_core.py)."""
+before it: these tests check the Python modules and their internals (until DECISIONS I4
+removes them); tests on the core call phonon_core directly."""
 import pytest
 
 from phonon import pipeline

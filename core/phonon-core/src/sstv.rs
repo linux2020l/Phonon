@@ -4,7 +4,7 @@
 //! 1200 Hz sync pulses) with a VIS code in front that names the mode. The Python module's
 //! docstring explains the modes and why the receiver works as it does; this file follows
 //! it function by function, with the same expressions in the same order, so that
-//! `tests/test_core.py` can compare the two on the same audio.
+//! the two could be compared on the same audio (until 2026-12-04, tag python-reference-last).
 //!
 //! The picture comes in and goes out as RGB bytes at the mode's size (rows x width x 3):
 //! scaling and cropping a photo is the app's job (Pictures.kt / PIL), as for our modems.

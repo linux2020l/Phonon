@@ -19,7 +19,7 @@ Paths in the examples are relative to that folder.
 | what | command |
 |---|---|
 | main venv | `py -3.12 -m venv $env:USERPROFILE\.venvs\imgsound` then `& $py -m pip install -r requirements.txt` |
-| PC GUI (PySide) | `& $py -m pip install PySide6 sounddevice` |
+| audio devices (only `abtest.py`) | `& $py -m pip install sounddevice` |
 | encryption | `& $py -m pip install pynacl==1.5.0` |
 | SSTV comparison | `& $py -m pip install sstv` (only `compare.py`) |
 | ML venv | new venv `imgsound-ml`, `pip install torch --index-url https://download.pytorch.org/whl/cu128`, then `requirements.txt`; DIV2K photos in `%USERPROFILE%\datasets\div2k` |
@@ -36,7 +36,7 @@ is outside OneDrive.
 | what | command | time |
 |---|---|---|
 | Python, all | `& $py -m pytest` | ~12 min |
-| core == Python reference | `& $py -m pytest tests/test_core.py` (rebuild `phonon_core` first) | ~4 min |
+| core vs generated tables, libsodium, Pillow | `& $py -m pytest tests/test_core_checks.py` (rebuild `phonon_core` first) | ~15 s |
 | core unit tests + vectors | `cargo test --release -p phonon-core` | ~1 min |
 | rewrite the test vectors (after a deliberate format change only; prints what changed) | `cargo run --release -p phonon-core --example make_vectors` | seconds |
 | the format from PROTOCOL.md's text vs the core | `& $py -m pytest tests/test_spec.py` (rebuild `phonon_core` first) | seconds |
@@ -50,9 +50,6 @@ Notes for writing tests:
 - `tests/conftest.py` keeps the Python library on the Python reference.
 - RS tests pass `fec="rs"`; tests of a specific layout pin `fec`, `repair_fraction` and
   `SYNC_INTERVAL_S`.
-- PySide GUI tests run with Qt's offscreen platform and are skipped without PySide6;
-  widgets must die in the GUI thread (the `test_gui` fixture collects garbage; Job threads
-  are named `workers.JOB_THREAD`).
 - Kotlin tests run with their own home (`build/test-home`), never the author's.
 
 ## 3. Regressions (before and after a receiver or transmitter change)
@@ -66,7 +63,6 @@ Notes for writing tests:
 | memory | `PHONON_HEAP=1` with `run` / `sim` (steps over 64 MB); `PHONON_NO_RX=1` = TX + channel only | as the run |
 | real time | `PHONON_REALTIME=1 ... run OUT.json REC.wav` | the recording's length |
 | transmitter audio | `cargo run --release -p phonon-core --example tx_check -- hash OUT.txt` (also `bench`, `analog OUT.txt [WAV]`) | a few min |
-| Python receiver on live recordings | `& $py live_regress.py run ../out/regress/NAME.json`, `compare A.json B.json`; `--core` = the core; `--rev TAG` = an older receiver | ~6 min |
 
 The current baselines are named in [VERSIONS.md](VERSIONS.md).
 
@@ -75,14 +71,13 @@ The current baselines are named in [VERSIONS.md](VERSIONS.md).
 | what | command |
 |---|---|
 | PC app (Compose, no Python) | `.\gradlew.bat :desktop:run` |
-| PC app, installed copy | `.\gradlew.bat :desktop:createDistributable` then `& $py make_shortcut.py` (copies it to `%LOCALAPPDATA%\Programs\Phonon`, makes "Phonon (new UI)" + "Phonon" shortcuts; rerun after every rebuild) |
+| PC app, installed copy | `.\gradlew.bat :desktop:createDistributable` then `& $py make_shortcut.py` (copies it to `%LOCALAPPDATA%\Programs\Phonon`, makes the "Phonon (new UI)" shortcut; rerun after every rebuild) |
 | PC installer | `.\gradlew.bat :desktop:packageMsi` (needs WiX 3) |
 | Android APK | `.\gradlew.bat assembleDebug` (runs cargo-ndk) -> `app/build/outputs/apk/debug/app-debug.apk`; `adb install -r` it (only when the author asks) |
 | phone recordings | `adb pull /sdcard/Android/data/org.phonon.app/files/recordings ../out/live/phone` |
-| old PySide GUI | `& $py desktop.py` |
-| modem table for the apps | `& $py ../core/phonon-jni/make_modem_table.py` (test_core fails when it is stale) |
+| modem table for the apps | `& $py ../core/phonon-jni/make_modem_table.py` (`tests/test_core_checks.py` fails when it is stale) |
 | filter tables of the core | `& $py ../core/make_filter_tables.py` |
-| icons | `& $py ../docs/design/icon/make_icons.py` -> Android res + `phonon_gui/icon.ico` |
+| icons | `& $py ../docs/design/icon/make_icons.py` -> Android res + `android/desktop/icon.ico` + the PC window icons |
 
 ## 5. Transmit and receive from the command line
 
@@ -147,26 +142,17 @@ recording") and becomes part of the regression corpus. Procedure and log:
 
 ## 8. Experiments (DESIGN.md E-numbers)
 
-All from `python/`, results under `out/eN/` unless noted. They may use all cores.
+All from `python/`, results under `out/eN/` unless noted. They may use all cores. The
+finished ones (E3, E5, E6 `hf_study`, E7-E10, E12, E17-E19, `stream_vs_batch`) were removed
+on 2026-12-04 (DECISIONS I4); their results are in DESIGN.md, their scripts at the tag
+`python-reference-last` (`git show python-reference-last:python/experiments/NAME.py`).
 
 | E | command | time |
 |---|---|---|
-| E3 | `& $py experiments/e3_air64qam.py` (`--wav FILE`: live-test file) | 3-5 min |
-| E5 | `& $py experiments/e5_image_modes.py` (photos in `out/photos/`) | ~1 min |
-| E6 | `& $py experiments/hf_study.py` -> `out/hf/` | ~11 min |
-| E7 | `& $py experiments/e7_noise_weights.py` | ~12 min |
-| E8 | `& $py experiments/e8_fast_fsk.py` | ~7 min |
-| E9 | `& $py experiments/e9_header_margin.py` | ~7 min |
-| E10 | `& $py experiments/e10_uneven_qam.py` | ~60 min |
-| E12 | `& $py experiments/e12_dense_qam.py --quick` (full grid ~20 min) | ~3 min |
-| E17 | `& $py experiments/e17_air_depth.py` | ~18 min |
-| E18 | `& $py experiments/e18_ace.py` | ~2 min |
-| E19 | `& $py experiments/e19_dropout_llr.py` | ~18 min |
-| E23 | `& $py experiments/e23_bit_loading.py` | ~5 min |
-| E25 | `& $py experiments/e25_receiver_headroom.py` (`--echo`: part 2, ~1 min) | ~3 min |
+| E23 | `& $py experiments/e23_bit_loading.py` (kept: E27's `save_irs.py` uses it) | ~5 min |
+| E25 | `& $py experiments/e25_receiver_headroom.py` (`--echo`: part 2, ~1 min; kept for `save_irs.py`) | ~3 min |
 | E27 | `& $ml experiments/e27_deepjscc/train.py --name air_c16 --profile air --kind air --c 16` (GPU; never during an audio test: fan noise); export: `& $ml experiments/e27_deepjscc/export_onnx.py air_c16 ../android/models/jscc_c16` | ~1.8 h |
 | E29 | `& $py experiments/e29_snr_marks.py` | ~3 min |
 | E32 | `& $py experiments/e32_rooms.py` (`--modems`, `--name`; rooms on <= 4 processes) | ~3 min |
 | E33 | `& $py experiments/e33_radio.py` | ~2 min |
 | M7 | `& $py experiments/degrade.py` (picture quality vs SNR per image mode) -> `out/sweeps/degrade` | |
-| ROADMAP 22 | `& $py experiments/stream_vs_batch.py` (`--limit 20`: smoke test) | 15-30 min |
