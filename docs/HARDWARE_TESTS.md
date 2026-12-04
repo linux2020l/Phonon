@@ -6,24 +6,13 @@ not transmit over the air; read DESIGN.md section 8 before any on-air test.
 
 ## Tools
 
-- `hwtest.py make` / `hwtest.py check`: the whole test in one file (below).
-- `probe.py make` / `probe.py analyze`: a 12.8 s test signal and its analysis
-  (frequency response, SNR per profile, echo energy outside the cyclic prefix,
-  clock error, level linearity / AGC, distortion, clipping). See `phonon/probe.py`.
-- Both write `REC_ir.wav`, the measured impulse response (300 ms). `simulate.py --ir` and
-  `sweep.py --ir` replay that real path in the simulator (`channel.measured_model`), so a
-  protocol change can be checked against a real path without recording again.
-- `live_regress.py run OUT.json` / `compare A.json B.json`: every saved live recording
-  (out/live/), cut into its transmissions, decoded with the current receiver: complete or
-  not, codewords lost, first-pass failures, block SNR. Run before and after a receiver
-  change: the regression check on real sound. Recordings older than header v7 (2026-11-26)
-  have no readable header and are not counted. Baseline 71d10bd: 10 / 34 transmissions
-  complete (most of the rest are the both-speakers and pilot A/B files of 2026-11-26).
-- `abtest.py make / play / check PLAN`: live A/B with the variants interleaved, LEFT
-  speaker only; `loop` plays and records with the PC's own microphone (one clock: no clock
-  error). Plans: `clip` (PAPR targets, 4 levels per pair), `depth` (air-1024qam 48 / 24 / 96).
-- `decode.py` and `probe.py analyze` read WAV or compressed recordings (M4A from a
-  phone voice recorder, MP3, ...) at any sample rate (PyAV, resampled to 48 kHz).
+Commands: [COMMANDS.md](COMMANDS.md) section 7 (hwtest, probe, abtest, spectrum,
+constellation) and section 3 (`stream_regress`: every saved live recording, cut into its
+transmissions, decoded again: the regression check on real sound). `probe.py` and
+`hwtest.py` also write `REC_ir.wav`, the measured impulse response (300 ms), which
+`simulate.py --ir` / `sweep.py --ir` replay (`channel.measured_model`), so a change can be
+checked against a real path without recording again. Recordings may be WAV or compressed
+(M4A from a phone, MP3), any rate.
 
 SNR from the probe is in 3 kHz, **peak reference**: against a sine with the same
 peak as the transmission, i.e. the same convention as the M5-M7 simulator tables.
