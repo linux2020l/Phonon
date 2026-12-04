@@ -50,6 +50,7 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 | item | status |
 |---|---|
 | new Compose screens, EN + UK | in use on both platforms; UI rework ongoing; UI v2 paused |
+| **final UI polish** (the author: in 1.0, 2026-12-04) | open: section 1 item 6; before it the author decides UI v1 or v2 (the other is deleted) and the UI tests of item 4 cover every screen |
 | classic SSTV, main modes | done (40 modes, live) |
 | channel test with a verdict (snapshot 24) | Channel screen and verdict in the apps; verdict levels proven on live recordings (24.3): open; in 1.0 only levels 1 guaranteed, 2 reliable live and 4 at the edge (level 3 "maximum with Try harder" comes with Try harder, after 1.0) |
 | airtime estimate, crop, simple callsign on the picture | done |
