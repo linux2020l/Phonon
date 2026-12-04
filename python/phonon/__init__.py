@@ -21,7 +21,7 @@ from pathlib import Path
 
 __version__ = "0.1.0"
 
-# The repository's root (samples/, out/, VERSION, android/models): this file is
+# The repository's root (samples/, out/, VERSION, apps/models): this file is
 # python/phonon/__init__.py, so two folders up. Scripts in tools/ and lab/ use it instead
 # of counting folders from their own place, so moving a script breaks no path.
 ROOT = Path(__file__).resolve().parents[2]

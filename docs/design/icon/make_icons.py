@@ -15,13 +15,13 @@ constellation) and never touches the outer ones (checked below).
 Writes, from the same numbers (Pillow + numpy; no SVG renderer needed):
   here:     phonon_full.svg / .png, phonon_line.svg / .png, phonon_small.svg / .png (vector
             sources and previews), preview_sizes.png (every style at 256 ... 16 px)
-  Android:  android/app/src/main/res: mipmap-*/ic_launcher.png (legacy), the adaptive icon
+  Android:  apps/app/src/main/res: mipmap-*/ic_launcher.png (legacy), the adaptive icon
             (mipmap-*/ic_launcher_background.png + _foreground.png, the foreground inside the
             66/108 safe zone; mipmap-anydpi-v26/ic_launcher.xml), drawable/ic_launcher_monochrome.xml
             (Android 13+ themed icons: the line style) and drawable/ic_notify.xml (the
             notification's small icon: the small style)
-  PC:       android/desktop/icon.ico (the installer's and the shortcut's icon: 16-32 px from
-            the small style, 48-256 from the full one); android/desktop/src/main/resources:
+  PC:       apps/desktop/icon.ico (the installer's and the shortcut's icon: 16-32 px from
+            the small style, 48-256 from the full one); apps/desktop/src/main/resources:
             phonon.png and icons/ (the window's icon set)
 Run (from the repo root): python docs/design/icon/make_icons.py
 """
@@ -32,8 +32,8 @@ from PIL import Image, ImageDraw, ImageFilter
 
 OUT = Path(__file__).parent
 ROOT = OUT.parents[2]
-RES = ROOT / "android" / "app" / "src" / "main" / "res"
-PC = ROOT / "android" / "desktop"
+RES = ROOT / "apps" / "app" / "src" / "main" / "res"
+PC = ROOT / "apps" / "desktop"
 FG_K = 0.62                     # adaptive foreground / monochrome scale: the 66/108 safe zone
 S = 1024                        # canvas
 C = S / 2

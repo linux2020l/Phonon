@@ -56,10 +56,10 @@ Transmitter and receiver versions (TX-n / RX-n): [VERSIONS.md](docs/VERSIONS.md)
 
 There are no ready-made downloads yet; build from source (Windows).
 
-- **PC app**: install Rust (rustup) and JDK 17, then from `android/`:
+- **PC app**: install Rust (rustup) and JDK 17, then from `apps/`:
   `.\gradlew.bat :desktop:run` (builds the core and starts the app).
 - **Android app**: additionally the Android SDK + NDK, the Android Rust targets and
-  `cargo-ndk`; from `android/`: `.\gradlew.bat assembleDebug`, then install
+  `cargo-ndk`; from `apps/`: `.\gradlew.bat assembleDebug`, then install
   `app/build/outputs/apk/debug/app-debug.apk` (Android 7.0 or newer).
 - **Command line (Python)**: a venv with `python/requirements.txt`, the core's module
   (`maturin develop`, [docs/COMMANDS.md](docs/COMMANDS.md) 1) and `pip install -e .` from
@@ -77,7 +77,7 @@ Every other command (tests, channel simulator, hardware tests, experiments):
 
 ```
 core/      the Rust core: the whole protocol (reference implementation), C ABI, JNI, Python module
-android/   the apps: shared Compose UI, Android shell, PC (desktop) shell, neural models
+apps/   the apps: shared Compose UI, Android shell, PC (desktop) shell, neural models
 python/    the Python version of the protocol: experiments, simulator, test and lab tools
 docs/      specification, decisions, research log, roadmap, rules, commands
 samples/   synthetic test pictures

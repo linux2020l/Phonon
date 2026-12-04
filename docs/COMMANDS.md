@@ -11,7 +11,7 @@ $py = "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"      # main venv (ou
 $ml = "$env:USERPROFILE\.venvs\imgsound-ml\Scripts\python.exe"   # PyTorch + CUDA venv (E27 only)
 ```
 
-Where to run: `python/` for `$py` scripts, `core/` for `cargo`, `android/` for `gradlew.bat`.
+Where to run: `python/` for `$py` scripts, `core/` for `cargo`, `apps/` for `gradlew.bat`.
 Paths in the examples are relative to that folder. Python: `tools/` = the CLI and the
 hardware tools, `lab/` = sweeps, simulator, comparisons, `lab/experiments/`.
 
@@ -75,7 +75,7 @@ The current baselines are named in [VERSIONS.md](VERSIONS.md).
 | phone recordings | `adb pull /sdcard/Android/data/org.phonon.app/files/recordings ../out/live/phone` |
 | modem table for the apps | `& $py ../core/phonon-jni/make_modem_table.py` (`tests/test_core_checks.py` fails when it is stale) |
 | filter tables of the core | `& $py ../core/make_filter_tables.py` |
-| icons | `& $py ../docs/design/icon/make_icons.py` -> Android res + `android/desktop/icon.ico` + the PC window icons |
+| icons | `& $py ../docs/design/icon/make_icons.py` -> Android res + `apps/desktop/icon.ico` + the PC window icons |
 
 ## 5. Transmit and receive from the command line
 
@@ -155,7 +155,7 @@ I4); their results are in DESIGN.md, their scripts in git history (most at the t
 
 | E | command | time |
 |---|---|---|
-| E27 | `& $ml lab/experiments/e27_deepjscc/train.py --name air_c16 --profile air --kind air --c 16` (GPU; never during an audio test: fan noise); export: `& $ml lab/experiments/e27_deepjscc/export_onnx.py air_c16 ../android/models/jscc_c16` | ~1.8 h |
+| E27 | `& $ml lab/experiments/e27_deepjscc/train.py --name air_c16 --profile air --kind air --c 16` (GPU; never during an audio test: fan noise); export: `& $ml lab/experiments/e27_deepjscc/export_onnx.py air_c16 ../apps/models/jscc_c16` | ~1.8 h |
 | E29 | `& $py lab/experiments/e29_snr_marks.py` | ~3 min |
 | E32 | `& $py lab/experiments/e32_rooms.py` (`--modems`, `--name`; rooms on <= 4 processes) | ~3 min |
 | E33 | `& $py lab/experiments/e33_radio.py` | ~2 min |

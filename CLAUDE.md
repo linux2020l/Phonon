@@ -11,7 +11,7 @@ alternative to analog SSTV, for when there is no internet.
 State (2026-12): the protocol is specified (`docs/PROTOCOL.md`, **not frozen**: format
 changes are welcome, no backward compatibility until the author says "frozen"). The Rust
 core (`core/`) is the reference implementation (DECISIONS H1); the Android app and the PC
-app run on it with one shared Compose UI (`android/`). Python (`python/`) is for
+app run on it with one shared Compose UI (`apps/`). Python (`python/`) is for
 experiments, tools and comparison tests. Goal of the 1.0 release: an ordinary installable
 app on the phone and the PC. Tests so far: WAV, simulator, acoustic; two real radios next.
 
@@ -87,8 +87,8 @@ Most used (full list: [docs/COMMANDS.md](docs/COMMANDS.md)):
 cargo test --release -p phonon-core                         # (core/) ~1 min
 cargo run --release -p phonon-core --example stream_regress -- run ../out/regress/NAME.json   # (core/) ~4 min
 cargo run --release -p phonon-core --example stream_regress -- compare A.json B.json
-.\gradlew.bat :shared:desktopTest                           # (android/) Kotlin + UI, ~1.5 min
-.\gradlew.bat :desktop:createDistributable; & $py ../python/tools/make_shortcut.py   # (android/) rebuild + install the PC app
+.\gradlew.bat :shared:desktopTest                           # (apps/) Kotlin + UI, ~1.5 min
+.\gradlew.bat :desktop:createDistributable; & $py ../python/tools/make_shortcut.py   # (apps/) rebuild + install the PC app
 & $py -m pytest                                             # (python/) ~2 min
 & $py tools/encode.py ../samples/test_card.png ../out/test.wav    # (python/) picture -> WAV
 & $py tools/decode.py ../out/test.wav ../out/test_rx.png          # WAV -> picture, exit 0 = CRC OK

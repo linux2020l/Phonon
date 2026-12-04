@@ -588,7 +588,7 @@ neighbouring groups; decodes block by block while the body arrives ("analog_prog
 DeepJSCC (DESIGN E27, DECISIONS F3): framed exactly as 12 (preamble, AIR header with the
 neural modem's id, the meta frame, the body with its training symbols and blocks); the
 meta frame has keep = 0, grey = 0, lam = 0. The model is named by the modem id; the
-networks are not part of this specification (their files: android/models), the values'
+networks are not part of this specification (their files: apps/models), the values'
 format is:
 - **Picture**: width and height multiples of 16 (the transmitter centre-crops), at most
   848 x 480 either way round (the "480p" box cut to multiples of 16; DECISIONS F4). A

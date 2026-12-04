@@ -81,7 +81,7 @@ replaced (text kept at the end).
 | I3 | Python reaches the core through `phonon-py` only | done (with I4) | 2026-12-04 |
 | I4 | Python only on the core: no second implementation of the protocol | done | 2026-12-04 |
 | I5 | One Android UI: the old screens removed after parity | done | 2026-12-04 |
-| I6 | `android/` renamed `apps/` | open | 2026-12-04 |
+| I6 | `android/` renamed `apps/` | done | 2026-12-04 |
 | I7 | `python/` split into CLI and lab | done | 2026-12-04 |
 | I8 | One-shot app jobs on one bounded executor | open | 2026-12-04 |
 
@@ -160,8 +160,8 @@ alongside the old), after renumbering the modem ids.
 ### A9. Apps: one Compose Multiplatform UI on the Rust core, no Python (2026-11-28)
 **Decision** (the author): the 1.0 release is an ordinary installable app on the phone (APK)
 and the PC (Windows installer, no Python). Both use one UI in Kotlin with Compose
-Multiplatform (`android/shared`) and the Rust core through JNI (`phonon-jni`; a `.dll` on
-the PC); two thin shells (`android/app`, `android/desktop`).
+Multiplatform (`apps/shared`) and the Rust core through JNI (`phonon-jni`; a `.dll` on
+the PC); two thin shells (`apps/app`, `apps/desktop`).
 **Why**: the author wants to give the app to other people and keep both apps identical: a
 UI change is made once. Python in the APK (Chaquopy) was too slow and 118 MB.
 **Cost**: Compose Multiplatform pins the Kotlin / AGP / BOM versions (CLAUDE.md 5); the
@@ -695,7 +695,7 @@ preview on the transmitter (it would not be the picture a receiver gets).
 saved); old recordings of bigger neural pictures no longer decode.
 
 ### F5. Neural models in git, checked by hash in both builds (2026-12-03)
-**Decision**: the networks (`android/models/*.onnx`) are in git; `android/models.sha256`
+**Decision**: the networks (`apps/models/*.onnx`) are in git; `apps/models.sha256`
 names each with its SHA-256, and the Gradle task `checkModels` (run by both apps' builds)
 stops the build on a missing or changed model. A new model is a deliberate new line there.
 **Why**: the networks are part of the protocol: a build without them, or with other
@@ -868,7 +868,7 @@ experiments are removed (git history keeps them; DESIGN.md keeps their results).
    `ldpc`, `analog`, `sstv`, `ultra`, `pipeline`; cutting the receiver out first would
    cut them twice):
    3a. what needs no replacement removed (done 2026-12-04, tag `python-reference-last`
-       before it): the PySide GUI (its icon moved to `android/desktop/icon.ico`; the app
+       before it): the PySide GUI (its icon moved to `apps/desktop/icon.ico`; the app
        version moved to the root file `VERSION`), the core-vs-Python parity tests
        (`test_core.py` without its 7 lasting checks, now `test_core_checks.py`;
        `android_bridge.py`, `test_rust_core.py`, `test_native.py`), the finished
@@ -929,7 +929,7 @@ calls (about 45 wrappers of the parity tests removed).
 
 ### I5. One Android UI: the old screens removed after parity
 **Decision**: `MainActivity`, the old `ReceiveScreen` / `TransmitScreen` and what only they
-use in `android/app` go once a parity list shows the new UI does all they do.
+use in `apps/app` go once a parity list shows the new UI does all they do.
 **Why**: two UIs on one core, the old one unmaintained.
 **Parity list** (2026-12-04): the shared UI already did all but four things, now moved:
 the lead-in tone for a VOX and the FM pre-emphasis compensation (Settings -> Radio, into
@@ -944,7 +944,8 @@ Locked by `OldScreensParityTest`.
 **Decision**: the Gradle project folder becomes `apps/`, in one commit with every path
 (Gradle, docs, CLAUDE.md, `make_shortcut.py`).
 **Why**: it holds the PC app too.
-**Status**: open.
+**Status**: done 2026-12-04 (`git mv`, every `android/` path in code and docs; the history
+in `docs/history/` keeps the old name).
 
 ### I7. `python/` split into CLI and lab
 **Decision**: the flat scripts in `python/` are split into the CLI (encode, decode, ...) and

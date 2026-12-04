@@ -10,8 +10,8 @@ input = the values back in place, clipped at +-4, and log10 of their reliability
     decoder: lat (1, C + C/2, H/16, W/16) -> img (1, 3, H, W) in 0..1
 
     $ml = "$env:USERPROFILE\\.venvs\\imgsound-ml\\Scripts\\python.exe"
-    & $ml lab/experiments/e27_deepjscc/export_onnx.py air_c16 ../android/models/jscc_c16
-    & $ml lab/experiments/e27_deepjscc/export_onnx.py air_h16 ../android/models/jscc_h16
+    & $ml lab/experiments/e27_deepjscc/export_onnx.py air_c16 ../apps/models/jscc_c16
+    & $ml lab/experiments/e27_deepjscc/export_onnx.py air_h16 ../apps/models/jscc_h16
 Writes NAME_enc.onnx and NAME_dec.onnx and checks them against PyTorch (onnxruntime).
 """
 from __future__ import annotations

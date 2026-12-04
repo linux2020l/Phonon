@@ -1,5 +1,5 @@
 """The picture work of the command-line tools, with Pillow: what the apps do in Kotlin
-(android/shared/.../Pictures.kt). A photo upright, scaled to the sent size, grey, WebP; the
+(apps/shared/.../Pictures.kt). A photo upright, scaled to the sent size, grey, WebP; the
 received parts composed into the best picture that can be shown.
 
 The NUMBERS (the sent size, the tile borders, the preview size, the object order) come

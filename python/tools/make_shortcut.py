@@ -2,8 +2,8 @@
 
     python tools/make_shortcut.py
 
-"Phonon": the PC app on the shared Compose UI (android/desktop, no Python).
-Build it first, from android/:  .\\gradlew.bat :desktop:createDistributable
+"Phonon": the PC app on the shared Compose UI (apps/desktop, no Python).
+Build it first, from apps/:  .\\gradlew.bat :desktop:createDistributable
 This script copies the built app (Phonon.exe + its own Java runtime, ~120 MB) to
 %LOCALAPPDATA%\\Programs\\Phonon (outside OneDrive, like an installed program) and
 points the shortcut at it. Run the script again after each rebuild to update it
@@ -24,8 +24,8 @@ from pathlib import Path
 
 from phonon import ROOT
 
-BUILT = ROOT / "android" / "desktop" / "build" / "compose" / "binaries" / "main" / "app" / "Phonon"
-ICON = ROOT / "android" / "desktop" / "icon.ico"   # docs/design/icon/make_icons.py
+BUILT = ROOT / "apps" / "desktop" / "build" / "compose" / "binaries" / "main" / "app" / "Phonon"
+ICON = ROOT / "apps" / "desktop" / "icon.ico"   # docs/design/icon/make_icons.py
 
 
 def shortcut(name: str, target: Path, args: str, workdir: Path, icon: Path, replaces: str = "") -> str:
@@ -77,7 +77,7 @@ def main() -> int:
         shutil.rmtree(old, ignore_errors=True)
         made.append(shortcut("Phonon", dest / "Phonon.exe", "", dest, ICON, replaces="Phonon (new UI)"))
     else:
-        print("Phonon not built yet: from android/ run  .\\gradlew.bat :desktop:createDistributable")
+        print("Phonon not built yet: from apps/ run  .\\gradlew.bat :desktop:createDistributable")
     if made:
         print("Created / updated:\n  " + "\n  ".join(made))
     return 0 if made else 2

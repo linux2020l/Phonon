@@ -13,17 +13,17 @@ __pycache__/
 Thumbs.db
 desktop.ini
 
-# Android (android/): build outputs, IDE files, machine-specific SDK path
-android/.gradle/
-android/build/
-android/app/build/
-android/shared/build/
-android/desktop/build/
-android/.idea/
-android/.kotlin/
-android/local.properties
+# Android (apps/): build outputs, IDE files, machine-specific SDK path
+apps/.gradle/
+apps/build/
+apps/app/build/
+apps/shared/build/
+apps/desktop/build/
+apps/.idea/
+apps/.kotlin/
+apps/local.properties
 *.apk
-android/build.log
+apps/build.log
 
 # Rust core (core/): build outputs go to CARGO_TARGET_DIR outside OneDrive; this is a fallback
 core/target/

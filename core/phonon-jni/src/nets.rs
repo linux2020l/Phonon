@@ -99,7 +99,7 @@ mod tests {
     fn tract_matches_onnxruntime() {
         let Ok(dir) = std::env::var("PHONON_JREF") else { return };
         let d = std::path::Path::new(&dir);
-        let models = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../android/models");
+        let models = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/models");
         for name in ["c16", "h16"] {
             for part in ["enc", "dec"] {
                 load(&format!("{name}_{part}"), &std::fs::read(models.join(format!("jscc_{name}_{part}.onnx"))).unwrap()).unwrap();

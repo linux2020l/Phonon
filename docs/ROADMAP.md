@@ -26,7 +26,7 @@ Updated 2026-12-04. A finding on the side of a step goes in here, not into the s
    experiments out: done; 3b every tool on `phonon-py`, then the whole Python protocol and
    `phonon-ffi` (I3) out: done; `python/` split into `tools/` + `lab/` (I7): done; the core's
    comments cite the spec: done) -> I5
-   remove the old Android screens (parity list first): done -> I6 rename `android/` to `apps/`
+   remove the old Android screens (parity list first): done -> I6 rename `android/` to `apps/`: done
    -> I2 the typed core API, step by step.
    I8 (one executor for one-shot Kotlin jobs) any time, UI level.
 3. **Claude Code skills**: research public skills (official first, each read before it is

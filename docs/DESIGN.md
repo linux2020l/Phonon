@@ -1087,7 +1087,7 @@ WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
    section 6.1.
 10. **M10: user-facing apps for testing.** Desktop GUI (`desktop.py`, PySide6): Transmit
     with a live packet map, Receive from a file or live (microphone / USB input).
-    Android app (`android/`, Kotlin + Compose): Transmit and Receive (live) screens; the
+    Android app (`apps/`, Kotlin + Compose): Transmit and Receive (live) screens; the
     protocol is the Python package run by Chaquopy (Python 3.10, numpy 1.23, scipy 1.8),
     WebP through Android's Bitmap API (Pillow on Android has none); microphone source
     `UNPROCESSED` where available. First app-to-app test: hardware run 10 (PC -> phone,

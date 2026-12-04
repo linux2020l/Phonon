@@ -17,7 +17,7 @@ Everything is sent and received by the Rust core as the apps do it (DECISIONS I4
 pictures are set with the apps' calls (phonon/app.py), random payloads go through the
 core's transmitter (measure.transmit_payload), each cut of a recording through the apps'
 stream receiver (phonon/recordings.py); analog and neural pictures through one of the
-apps' receivers, with their networks from android/models.
+apps' receivers, with their networks from apps/models.
 
 Plans (PLANS):
   "depth" air-1024qam interleaving depth 48 / 24 / 96, twice (E20 had one run only).

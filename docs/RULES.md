@@ -60,12 +60,12 @@ Run from `core/` unless noted. Say how long each run takes before starting it.
 | memory | `PHONON_HEAP=1` with `run` or `sim` (every step over 64 MB printed); `PHONON_NO_RX=1` for the transmitter's and channel's own share | as the run | no new large step; flat in time |
 | real time | `PHONON_REALTIME=1 ... run OUT.json REC.wav` | the recording's length | longest feed well under a second |
 | long transmissions | `sim OUT.json 1800 1 --only "CASE"`, `--grid CxR` (1..15), `PHONON_SPOOL=DIR` | 30-60 min | complete, bytes right, memory flat |
-| Kotlin | `.\gradlew.bat :shared:desktopTest` and compile both shells (`:app:compileDebugKotlin :desktop:compileKotlin`) (from `android/`) | ~2 min | green |
-| UI hunt (a UI change) | `.\gradlew.bat :shared:desktopTest --tests "org.phonon.ui.MonkeyTest" -Pmonkey=2000 -PmonkeySeed=N` (from `android/`; steps in `build/reports/monkey`) | ~3 min | OK in both windows |
+| Kotlin | `.\gradlew.bat :shared:desktopTest` and compile both shells (`:app:compileDebugKotlin :desktop:compileKotlin`) (from `apps/`) | ~2 min | green |
+| UI hunt (a UI change) | `.\gradlew.bat :shared:desktopTest --tests "org.phonon.ui.MonkeyTest" -Pmonkey=2000 -PmonkeySeed=N` (from `apps/`; steps in `build/reports/monkey`) | ~3 min | OK in both windows |
 | Python on the core | `& $py -m pytest tests/test_core_checks.py tests/test_spec.py tests/test_measure.py` (from `python/`; rebuild `phonon_core` with maturin first) | ~30 s | all green |
 | transmitter audio | `cargo run --release -p phonon-core --example tx_check -- hash OUT` and compare with the reference hash file | a few min | identical unless the audio is meant to change (then TX_VERSION) |
 | Python, all (before a commit that changes behaviour) | `& $py -m pytest` (from `python/`) | ~2 min | all green (E33: two failures of an earlier commit went unseen because only parts were run) |
-| PC app (after an app change) | `.\gradlew.bat :desktop:createDistributable` then `& $py ../python/tools/make_shortcut.py` (from `android/`) | ~2 min | the installed app is the new one |
+| PC app (after an app change) | `.\gradlew.bat :desktop:createDistributable` then `& $py ../python/tools/make_shortcut.py` (from `apps/`) | ~2 min | the installed app is the new one |
 
 The current baselines are named in [VERSIONS.md](VERSIONS.md). If some cases get better and
 others get worse, show the numbers and let the author decide. The APK is built only when
@@ -85,7 +85,7 @@ the author asks (the phone must be at hand).
 - **A problem found on one platform is checked on the other** (the author, 2026-12-04): a bug
   or slowness seen in the PC app is looked for in the phone app, and the other way round,
   before the fix is designed; the finding says where it was checked and what was found
-  there. Most of the UI is one code (`android/shared`), but audio, pictures, files and
+  there. Most of the UI is one code (`apps/shared`), but audio, pictures, files and
   threads are not (`desktopMain` / `androidMain`): e.g. the PC microphone came in 250 ms
   bursts from Java Sound's 1 s buffer, Android's AudioRecord reads differently.
 - **Write the state down at milestones** (memory, these docs) and start the next large step

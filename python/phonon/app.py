@@ -25,7 +25,7 @@ import phonon_core as _core
 
 from . import ROOT, pictures
 
-MODELS = ROOT / "android" / "models"       # the neural modems' networks (ONNX, in git: F5)
+MODELS = ROOT / "apps" / "models"       # the neural modems' networks (ONNX, in git: F5)
 CHUNK = 65536                              # bytes of a recording read at a time
 
 
@@ -104,7 +104,7 @@ def use_keys() -> Path:
 # --- the neural modems' networks -------------------------------------------------------------
 
 def load_nets(part: str = "dec") -> list[str]:
-    """Load the neural networks of this kind ("enc" / "dec") found in android/models (once
+    """Load the neural networks of this kind ("enc" / "dec") found in apps/models (once
     per process); the names loaded. Without them a neural picture is not decoded."""
     done = []
     for f in sorted(MODELS.glob(f"jscc_*_{part}.onnx")):
