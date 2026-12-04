@@ -23,9 +23,9 @@ class RxBudgetTest {
         // (the tests run in apps/shared)
         val card = File(if (w > 640) "../../samples/test_card_full.png" else "../../samples/test_card.png").readBytes()
         Pictures.encodePicture(card, "whole", 1, 1, w, h, q, false, modem)
-        Core.str("build", modem, "auto", 32, 0, -1.0, false, "", false, 0.0)
+        org.phonon.app.CoreTx.build(org.phonon.app.BuildOptions(modem))
         val wav = File.createTempFile("rxbudget", ".wav")
-        Core.str("signal_save", wav.path, "left", 0.8, false)
+        org.phonon.app.CoreTx.signalSave(wav.path, "left", 0.8, false)
         val hook = UiHooks.openStream
         try {
             UiHooks.openStream = { _, cb -> cb(wav.inputStream(), wav.name, wav.length()) }

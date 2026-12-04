@@ -72,8 +72,7 @@ class SignalPlayback(private val player: PcmSink, private val cacheDir: File,
     }
 
     private fun open(speaker: String, level: Double, more: Boolean): Long {
-        val info = Core.str("signal_open", speaker, level, more)
-        return Regex("\"frames\":(\\d+)").find(info)!!.groupValues[1].toLong()
+        return CoreTx.signalOpen(speaker, level, more).frames
     }
 
     private fun prepareAndPlay(s: Session, speaker: String, level: Double, more: Boolean, device: AudioDevice?, loop: Boolean,
@@ -86,7 +85,7 @@ class SignalPlayback(private val player: PcmSink, private val cacheDir: File,
         var built = 0L
         val t0 = System.nanoTime()
         while (built < PROBE_S * SAMPLE_RATE && !s.stopped) {
-            val p = Core.bytes("signal_read", CHUNK)
+            val p = CoreTx.signalRead(CHUNK)
             if (p.isEmpty()) break
             first += p
             built += p.size / 4
@@ -116,7 +115,7 @@ class SignalPlayback(private val player: PcmSink, private val cacheDir: File,
                         open(speaker, level, more)
                     }
                     while (!s.stopped) {
-                        val p = Core.bytes("signal_read", CHUNK)
+                        val p = CoreTx.signalRead(CHUNK)
                         if (p.isEmpty()) break
                         while (!s.stopped && !queue.offer(p, 100, TimeUnit.MILLISECONDS)) { /* full: wait */ }
                     }
@@ -154,7 +153,7 @@ class SignalPlayback(private val player: PcmSink, private val cacheDir: File,
             first.forEach { out.write(it) }
             var done = first.sumOf { it.size } / 4L
             while (!s.stopped) {
-                val p = Core.bytes("signal_read", CHUNK)
+                val p = CoreTx.signalRead(CHUNK)
                 if (p.isEmpty()) break
                 out.write(p)
                 done += p.size / 4

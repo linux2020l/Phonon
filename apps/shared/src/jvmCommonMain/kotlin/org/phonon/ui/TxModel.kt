@@ -163,13 +163,9 @@ object TxModel {
 
     /** The size presets from the core: (label, long x short box); the default's index. */
     val sizes: List<Pair<String, Pair<Int, Int>>> by lazy {
-        val j = Json.parseToJsonElement(Core.str("size_presets")).jsonObject
-        val default = j["default"]!!.jsonPrimitive.content
-        j["sizes"]!!.jsonArray.map { e ->
-            val o = e.jsonObject
-            val b = o["box"]!!.jsonArray
-            (o["label"]!!.jsonPrimitive.content + if (o["name"]!!.jsonPrimitive.content == default) " (default)" else "") to
-                (b[0].jsonPrimitive.int to b[1].jsonPrimitive.int)
+        val p = org.phonon.app.CoreTx.sizePresets()
+        p.sizes.map { o ->
+            (o.label + if (o.name == p.default) " (default)" else "") to (o.limit[0] to o.limit[1])
         }
     }
     val defaultSize: Int by lazy { sizes.indexOfFirst { it.first.endsWith("(default)") }.coerceAtLeast(0) }
@@ -203,7 +199,7 @@ object TxModel {
 
     /** The core's build arguments: build(modem, fec, rs_parity, depth, repair_pct, fm_comp,
      *  passphrase, sign, lead_in_s), with the radio options from Settings. */
-    fun buildArgs(s: Settings = SettingsStore.current): Array<Any> = arrayOf(sendModem(), fec, 32, depth,
+    fun buildOptions(s: Settings = SettingsStore.current) = org.phonon.app.BuildOptions(sendModem(), fec, 32, depth,
         repair.toDouble(), s.fmEmphasisComp, if (encrypt && !analogLike) passphrase else "", sign && !analogLike,
         s.leadInMs / 1000.0)
 
@@ -246,18 +242,16 @@ object TxModel {
                         val (w, h) = sizes[if (sizeIdx < 0) defaultSize else sizeIdx].second
                         val (cols, rows) = when (mode) { "tiles", "hybrid" -> 2 to 2; "strips" -> 1 to 4; else -> 1 to 1 }
                         val neural = org.phonon.app.Neural.isNeural(modem)
-                        val o = Json.parseToJsonElement(Pictures.encodePicture(img, mode, cols, rows, w, h,
-                            quality.toInt(), grey, modem, edit, stamp(), deferNeuralPreview = neural)).jsonObject
-                        val png = Base64.decode(o["preview"]!!.jsonPrimitive.content)
+                        val o = Pictures.encodePicture(img, mode, cols, rows, w, h,
+                            quality.toInt(), grey, modem, edit, stamp(), deferNeuralPreview = neural)
                         // (the preview is made at display size already: Pictures.encodePicture)
-                        val pic = PlatformImages.decode(png)?.let { PlatformImages.imageBitmap(it) }
-                        val orig = o["orig"]!!.jsonArray
-                        val sent = o["sent"]!!.jsonArray
+                        val pic = PlatformImages.decode(o.previewPng())?.let { PlatformImages.imageBitmap(it) }
+                        val orig = o.orig!!
+                        val sent = o.sent!!
                         val text = "${orig[0]}×${orig[1]} → ${sent[0]}×${sent[1]} · " +
-                            (o["size_text"]?.jsonPrimitive?.content ?: "${o["bytes"]!!.jsonPrimitive.int} bytes") +
-                            ((o["auto_grid"] as? kotlinx.serialization.json.JsonArray)?.let { g ->
-                                "\n" + trf("Sent as %d×%d tiles: in one piece it is too large for this modem.",
-                                    g[0].jsonPrimitive.int, g[1].jsonPrimitive.int) } ?: "")
+                            (o.sizeText ?: "${o.bytes} bytes") +
+                            (o.autoGrid?.let { (gc, gr) ->
+                                "\n" + trf("Sent as %d×%d tiles: in one piece it is too large for this modem.", gc, gr) } ?: "")
                         post {
                             if (key() == snapshot) {
                                 preview = pic; info = text; encodeVersion++
@@ -270,9 +264,9 @@ object TxModel {
                         val isVoice = content == "voice"
                         val data = when { isText -> text.toByteArray(Charsets.UTF_8); isVoice -> voice; else -> file } ?: return@submit
                         if (data.isEmpty()) return@submit
-                        val o = Json.parseToJsonElement(Core.strWith("encode_file", arrayOf(data),
-                            when { isText -> "message.txt"; isVoice -> voiceName; else -> fileName }, isText, modem, isVoice)).jsonObject
-                        post { if (key() == snapshot) { preview = null; info = o["size_text"]!!.jsonPrimitive.content; encodeVersion++ } }
+                        val o = org.phonon.app.CoreTx.encodeFile(data,
+                            when { isText -> "message.txt"; isVoice -> voiceName; else -> fileName }, isText, modem, isVoice)
+                        post { if (key() == snapshot) { preview = null; info = o.sizeText ?: ""; encodeVersion++ } }
                     }
                 }
             } catch (e: OutOfMemoryError) {
@@ -295,8 +289,7 @@ object TxModel {
         val version = encodeVersion
         previewer.submit {
             val pic = runCatching {
-                val o = Json.parseToJsonElement(Core.str("neural_preview")).jsonObject
-                PlatformImages.decode(Base64.decode(o["preview"]!!.jsonPrimitive.content))?.let { PlatformImages.imageBitmap(it) }
+                PlatformImages.decode(org.phonon.app.CoreTx.neuralPreview().png())?.let { PlatformImages.imageBitmap(it) }
             }.getOrNull()
             post {
                 if (encodeVersion == version && key() == snapshot) {
@@ -320,7 +313,7 @@ object TxModel {
             try {
                 for (m in list) {
                     if (encodeVersion != version) return@submit
-                    val s = runCatching { Core.str("airtime", m.id).toDouble() }.getOrNull() ?: continue
+                    val s = runCatching { org.phonon.app.CoreTx.airtime(m.id) }.getOrNull() ?: continue
                     post { if (encodeVersion == version) airtimes[m.id] = s }
                 }
             } finally {
@@ -401,7 +394,7 @@ object TxModel {
         building = true
         if (needsBuildStep()) plan = tr("Building…")
         // the settings as they are now (the job runs later, on its own thread)
-        val args = buildArgs()
+        val options = buildOptions()
         fun done() { if (seq == buildSeq) building = false }
         // the content this build is made from: a new encoding that started meanwhile
         // replaces it in the core (and refuses the build there: "changed while building"),
@@ -413,15 +406,12 @@ object TxModel {
         // to start a thread of its own)
         builder.submit {
             try {
-                val o = Json.parseToJsonElement(Core.str("build", *args)).jsonObject
-                val rows = o["rows"]!!.jsonArray.map { r -> r.jsonArray.let {
-                    MapRowTx(it[0].jsonPrimitive.int, it[1].jsonPrimitive.content, it[2].jsonPrimitive.int, it[3].jsonPrimitive.int) } }
-                val blks = o["blocks"]!!.jsonArray.map { b -> b.jsonArray.let { a ->
-                    TxBlockUi(a[0].jsonPrimitive.double, a[1].jsonPrimitive.double,
-                        a[2].jsonArray.map { p -> p.jsonArray[0].jsonPrimitive.int to p.jsonArray[1].jsonPrimitive.int }) } }
+                val o = org.phonon.app.CoreTx.build(options)
+                val rows = o.rowList().map { MapRowTx(it.obj, it.label, it.k, it.n) }
+                val blks = o.blockList().map { TxBlockUi(it.start, it.end, it.packets) }
                 post {
-                    plan = humanFec(o["text"]!!.jsonPrimitive.content)
-                    airtime = o["airtime"]!!.jsonPrimitive.double
+                    plan = humanFec(o.text)
+                    airtime = o.airtime
                     mapRows = rows
                     blocks = blks
                     moreRound = 0
@@ -442,10 +432,10 @@ object TxModel {
 
     fun play(more: Boolean = false) {
         if (more) {
-            val o = runCatching { Json.parseToJsonElement(Core.str("build_more", moreRound + 1)).jsonObject }.getOrNull() ?: return
+            val o = runCatching { org.phonon.app.CoreTx.buildMore(moreRound + 1) }.getOrNull() ?: return
             moreRound++
-            playingAirtime = o["airtime"]!!.jsonPrimitive.double
-            playNote = o["text"]!!.jsonPrimitive.content
+            playingAirtime = o.airtime
+            playNote = o.text
         } else {
             playingAirtime = airtime
             playNote = ""
@@ -522,7 +512,7 @@ object TxModel {
             val dir = RxModel.recordDir.apply { mkdirs() }       // the WAV folder (Settings)
             val f = File(dir, SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date()) + "_$modem.wav")
             val note = runCatching {
-                Core.str("signal_save", f.path, speaker, SettingsStore.current.level.toDouble(), false)
+                org.phonon.app.CoreTx.signalSave(f.path, speaker, SettingsStore.current.level.toDouble(), false)
                 String.format(Locale.US, "WAV saved: %s (%.1f MB)", f.path, f.length() / 1e6)
             }.getOrElse { "WAV not saved: ${it.message}" }
             post { playNote = note }

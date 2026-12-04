@@ -145,3 +145,131 @@ data class Parts(
         kotlin.io.encoding.Base64.decode(p[0].content) to p[1].content.toInt()
     }
 }
+
+// --- the transmitter (phonon-api transmitter.rs, pictures.rs) --------------------------------
+
+/**
+ * What setting the content gave (phonon-api transmitter.rs ContentSet): its size on air,
+ * its parts, and for the analog, neural and SSTV pictures what is sent and a preview.
+ * [autoGrid] is the app's own (Pictures.encodePicture grew the grid so every part fits):
+ * not from the core, not in the JSON.
+ */
+@Serializable
+data class ContentSet(
+    /** the picture's own size [width, height] (encode_file: [0, 0]; the app adds it for a picture) */
+    val orig: List<Int>? = null,
+    /** the size sent [width, height] (a file: [0, 0]) */
+    val sent: List<Int>? = null,
+    /** bytes on air (0: an analog / neural / SSTV picture) */
+    val bytes: Long = 0,
+    /** the parts: [label, bytes] each (JSON pairs; [partSizes] reads them) */
+    val parts: List<List<kotlinx.serialization.json.JsonPrimitive>> = emptyList(),
+    /** one line about it */
+    @SerialName("size_text") val sizeText: String? = null,
+    /** PNG of what a receiver sees with no noise, base64 ("" for a file) */
+    val preview: String? = null,
+    @kotlinx.serialization.Transient val autoGrid: Pair<Int, Int>? = null,
+) {
+    /** The parts' sizes in bytes. */
+    fun partSizes(): List<Long> = parts.map { it[1].content.toLong() }
+
+    @OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
+    fun previewPng(): ByteArray = preview?.takeIf { it.isNotEmpty() }?.let { kotlin.io.encoding.Base64.decode(it) } ?: ByteArray(0)
+}
+
+/** The neural picture's preview made later (phonon-api transmitter.rs NeuralPreview). */
+@Serializable
+data class NeuralPreview(
+    /** PNG, base64 */
+    val preview: String = "",
+    val seconds: Double = 0.0,
+) {
+    @OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
+    fun png(): ByteArray = kotlin.io.encoding.Base64.decode(preview)
+}
+
+/** The transmission planned (phonon-api transmitter.rs BuildReport). */
+@Serializable
+data class BuildReport(
+    /** seconds on air */
+    val airtime: Double = 0.0,
+    /** the lines the transmit screen shows */
+    val text: String = "",
+    /** per object: [obj, label, K source packets, N packets sent] */
+    val rows: List<List<kotlinx.serialization.json.JsonPrimitive>> = emptyList(),
+    /** per block: [start s, end s, its packets [[obj, esi], ...]] */
+    val blocks: List<List<kotlinx.serialization.json.JsonElement>> = emptyList(),
+) {
+    /** One object of the plan: K source packets, N sent. */
+    data class Row(val obj: Int, val label: String, val k: Int, val n: Int)
+
+    /** One block on air: when, and which (obj, esi) packets it carries. */
+    data class Block(val start: Double, val end: Double, val packets: List<Pair<Int, Int>>)
+
+    fun rowList(): List<Row> = rows.map { Row(it[0].content.toInt(), it[1].content, it[2].content.toInt(), it[3].content.toInt()) }
+
+    fun blockList(): List<Block> = blocks.map { b ->
+        fun num(i: Int) = (b[i] as kotlinx.serialization.json.JsonPrimitive).content.toDouble()
+        val packets = (b[2] as kotlinx.serialization.json.JsonArray).map { p ->
+            val a = p as kotlinx.serialization.json.JsonArray
+            (a[0] as kotlinx.serialization.json.JsonPrimitive).content.toInt() to
+                (a[1] as kotlinx.serialization.json.JsonPrimitive).content.toInt()
+        }
+        Block(num(0), num(1), packets)
+    }
+}
+
+/** A "Send more" round planned (phonon-api transmitter.rs MoreReport). */
+@Serializable
+data class MoreReport(val airtime: Double = 0.0, val text: String = "")
+
+/** A signal opened for reading in pieces (phonon-api transmitter.rs SignalInfo). */
+@Serializable
+data class SignalInfo(val frames: Long = 0, val seconds: Double = 0.0)
+
+/** A signal written to a WAV file (phonon-api transmitter.rs SavedSignal). */
+@Serializable
+data class SavedSignal(val bytes: Long = 0, val seconds: Double = 0.0)
+
+/** The sent size and the layout of a picture (phonon-api pictures.rs PicturePlan). */
+@Serializable
+data class PicturePlan(
+    /** [width, height] after the size limit */
+    val sent: List<Int> = emptyList(),
+    val layout: LayoutInfo = LayoutInfo(),
+    @SerialName("preview_quality") val previewQuality: Int = 0,
+)
+
+/** One size limit to offer (phonon-api pictures.rs SizePreset). */
+@Serializable
+data class SizePreset(
+    val name: String = "",
+    /** "2160p (4K)" */
+    val label: String = "",
+    /** the limit [long side, short side] */
+    @SerialName("box") val limit: List<Int> = emptyList(),
+)
+
+/** The size limits, smallest first, then "original" (phonon-api pictures.rs SizePresets). */
+@Serializable
+data class SizePresets(val default: String = "", val sizes: List<SizePreset> = emptyList())
+
+/** What to build (phonon-api transmitter.rs BuildOptions; sent as the call's arguments). */
+data class BuildOptions(
+    val modem: String,
+    /** "auto": the modem's default */
+    val fec: String = "auto",
+    /** Reed-Solomon parity bytes (fec "rs" only) */
+    val rsParity: Int = 32,
+    val depth: Int = 0,
+    /** repair packets, % of K; negative: the modem's default */
+    val repairPct: Double = -1.0,
+    /** FM pre-emphasis compensation (a radio's FM path) */
+    val fmComp: Boolean = false,
+    /** "": not encrypted */
+    val passphrase: String = "",
+    /** signed with the station's key */
+    val sign: Boolean = false,
+    /** a tone before the signal for a radio's VOX, seconds */
+    val leadInS: Double = 0.0,
+)

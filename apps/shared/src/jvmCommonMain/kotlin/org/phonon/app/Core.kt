@@ -60,6 +60,75 @@ object Core {
     fun bytes(name: String, vararg args: Any?): ByteArray = callBytes(name, json(args), null)
 }
 
+/**
+ * The transmitter's calls, typed (DECISIONS I2 step 3b): the content to send, the build,
+ * the signal. The core keeps one content and one built signal (step 4 gives each user its
+ * own transmitter). Like every core call: from a background thread.
+ */
+object CoreTx {
+    private inline fun <reified T> typed(json: String): T = CoreJson.decodeFromString(json)
+
+    /** A file, text message or voice message to send ([data] = its bytes). */
+    fun encodeFile(data: ByteArray, name: String, isText: Boolean, modem: String, isVoice: Boolean = false): ContentSet =
+        typed(Core.strWith("encode_file", arrayOf(data), name, isText, modem, isVoice))
+
+    /** A picture as WebP parts: [objects] in object order, then [whole] = the whole picture. */
+    fun setPicture(objects: List<ByteArray>, whole: ByteArray, layout: LayoutInfo, width: Int, height: Int): ContentSet =
+        typed(Core.strWith("set_picture", (objects + whole).toTypedArray(), layout.mode, width, height, layout.cols, layout.rows))
+
+    /** A picture for an analog modem: [rgb] = width x height x 3 bytes. */
+    fun setAnalog(rgb: ByteArray, width: Int, height: Int, grey: Boolean, quality: Int): ContentSet =
+        typed(Core.strWith("set_analog", arrayOf(rgb), width, height, grey, quality))
+
+    /** A picture for a neural modem; [deferPreview]: its preview later from [neuralPreview]. */
+    fun setNeural(rgb: ByteArray, modem: String, width: Int, height: Int, deferPreview: Boolean): ContentSet =
+        typed(Core.strWith("set_neural", arrayOf(rgb), modem, width, height, deferPreview))
+
+    /** A picture for a classic SSTV mode, already at [sstvSize]. */
+    fun setSstv(rgb: ByteArray, modem: String): ContentSet = typed(Core.strWith("set_sstv", arrayOf(rgb), modem))
+
+    fun neuralPreview(): NeuralPreview = typed(Core.str("neural_preview"))
+
+    /** The fixed picture size of an SSTV mode. */
+    fun sstvSize(modem: String): Pair<Int, Int> {
+        val s = typed<List<Int>>(Core.str("sstv_size", modem))
+        return s[0] to s[1]
+    }
+
+    /** The largest part (bytes) one object may carry on this modem. */
+    fun objectLimit(modem: String): Long = Core.str("object_limit", modem).toLong()
+
+    /** The sent size and layout of a picture of [imageW] x [imageH]; cols 0: the mode's grid. */
+    fun picturePlan(imageW: Int, imageH: Int, mode: String, cols: Int, rows: Int, maxW: Int, maxH: Int): PicturePlan =
+        typed(Core.str("picture_plan", imageW, imageH, mode, cols, rows, maxW, maxH))
+
+    fun sizePresets(): SizePresets = typed(Core.str("size_presets"))
+
+    /** Seconds on air of the content on [modem] (from the plan: nothing is coded). */
+    fun airtime(modem: String): Double = Core.str("airtime", modem).toDouble()
+
+    fun build(o: BuildOptions): BuildReport = typed(Core.str("build", o.modem, o.fec, o.rsParity, o.depth, o.repairPct,
+        o.fmComp, o.passphrase, o.sign, o.leadInS))
+
+    /** "Send more": round [round] of extra repair packets. */
+    fun buildMore(round: Int): MoreReport = typed(Core.str("build_more", round))
+
+    /** The built signal, opened to be read in pieces ([signalRead]). */
+    fun signalOpen(speaker: String, level: Double, more: Boolean): SignalInfo =
+        typed(Core.str("signal_open", speaker, level, more))
+
+    /** The next [frames] of the opened signal as 16-bit stereo PCM; empty: the end. */
+    fun signalRead(frames: Int): ByteArray = Core.bytes("signal_read", frames)
+
+    /** The whole signal at once as 16-bit stereo PCM (short signals, tests). */
+    fun signalPcm16(speaker: String, level: Double, more: Boolean): ByteArray =
+        Core.bytes("signal_pcm16", speaker, level, more)
+
+    /** The signal written to a WAV file at [path], in pieces. */
+    fun signalSave(path: String, speaker: String, level: Double, more: Boolean): SavedSignal =
+        typed(Core.str("signal_save", path, speaker, level, more))
+}
+
 /** Called by the receiver (on the thread that feeds it) for every event. */
 interface RxListener {
     fun onEvent(kind: String, json: String)

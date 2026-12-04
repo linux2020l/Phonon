@@ -23,11 +23,11 @@ class PicturesTest {
 
     @Test
     fun encodesAndComposesAPicture() {
-        val info = Json.parseToJsonElement(Pictures.encodePicture(card, "hybrid", 2, 2, 640, 480, 60, false, "air-16qam")).jsonObject
-        val sent = info["sent"]!!.jsonArray.map { it.jsonPrimitive.int }
+        val info = Pictures.encodePicture(card, "hybrid", 2, 2, 640, 480, 60, false, "air-16qam")
+        val sent = info.sent!!
         assertTrue(sent[0] in 1..640 && sent[1] in 1..480, "sent $sent")
-        assertTrue(info["bytes"]!!.jsonPrimitive.int > 500)
-        val preview = PlatformImages.decode(kotlin.io.encoding.Base64.decode(info["preview"]!!.jsonPrimitive.content))
+        assertTrue(info.bytes > 500)
+        val preview = PlatformImages.decode(info.previewPng())
         assertNotNull(preview)
         assertEquals(sent, listOf(preview.width, preview.height))
     }
@@ -78,9 +78,8 @@ class PicturesTest {
         PlatformImages.png(Pixels(w, h, IntArray(w * h) { i -> if (i % w < w / 2) 0xFFFF0000.toInt() else 0xFF0000FF.toInt() }))
 
     private fun sentPreview(bytes: ByteArray, e: PicEdit, stamp: Stamp? = null): Pair<List<Int>, Pixels> {
-        val info = Json.parseToJsonElement(Pictures.encodePicture(bytes, "whole", 1, 1, 640, 480, 90, false, "air-16qam", e, stamp)).jsonObject
-        val orig = info["orig"]!!.jsonArray.map { it.jsonPrimitive.int }
-        return orig to PlatformImages.decode(kotlin.io.encoding.Base64.decode(info["preview"]!!.jsonPrimitive.content))!!
+        val info = Pictures.encodePicture(bytes, "whole", 1, 1, 640, 480, 90, false, "air-16qam", e, stamp)
+        return info.orig!! to PlatformImages.decode(info.previewPng())!!
     }
 
     private fun blue(p: Pixels): Double { var s = 0.0; p.argb.forEach { s += (it and 255) - ((it shr 16) and 255) }; return s / p.argb.size }

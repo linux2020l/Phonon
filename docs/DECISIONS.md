@@ -77,7 +77,7 @@ replaced (text kept at the end).
 | H4 | Picture receivers: the memory of one picture | active | 2026-12-03 |
 | H5 | The apps: no core call or heavy work on the UI or microphone thread | active | 2026-12 |
 | I1 | Receivers without a shared global lock | active | 2026-12-04 |
-| I2 | A typed core API, the bindings thin wrappers over it | steps 1-2 done, 3 in progress (3a done), 4 open | 2026-12-04 |
+| I2 | A typed core API, the bindings thin wrappers over it | steps 1-2 done, 3 in progress (3a, 3b done), 4 open | 2026-12-04 |
 | I3 | Python reaches the core through `phonon-py` only | done (with I4) | 2026-12-04 |
 | I4 | Python only on the core: no second implementation of the protocol | done | 2026-12-04 |
 | I5 | One Android UI: the old screens removed after parity | done | 2026-12-04 |
@@ -860,8 +860,13 @@ decoder. Step 3 by groups of calls: (3a, 2026-12-04) the receiver's answers
 `CoreJson`; `CoreContractTest` receives real transmissions (signed text, sealed: no and a
 wrong passphrase) and fails on a key the core sends that Kotlin lacks or a Kotlin field
 the core never sent (checked: renaming `snr_db` on one side fails it). The receiver's
-events (`RxListener`) are still JSON. Next: 3b transmitter, 3c keys, 3d modems + probe,
-3e the rest (then `Core.str` private). Step 4 open.
+events (`RxListener`) are still JSON. (3b, 2026-12-04) the transmitter: `CoreTx` (typed
+calls: `encodeFile`, `set*`, `picturePlan`, `sizePresets`, `build(BuildOptions)`,
+`buildMore`, `signal*`, `airtime`, `objectLimit`, `sstvSize`) returning `ContentSet`,
+`BuildReport`, `MoreReport`, `SignalInfo`, `SavedSignal`, `PicturePlan`, `SizePresets`;
+`Pictures.encodePicture` returns a `ContentSet` (its auto grid a field of the app's own, not
+in the JSON); the contract test covers them (`NeuralPreview` only where the model files
+are). Next: 3c keys, 3d modems + probe, 3e the rest (then `Core.str` private). Step 4 open.
 
 ### I3. Python reaches the core through `phonon-py` only
 **Decision**: `phonon-ffi` (C ABI through ctypes, `python/phonon/native.py`) is removed.

@@ -39,16 +39,15 @@ class LoopbackTest {
 
     private fun obj(s: String) = Json.parseToJsonElement(s).jsonObject
 
-    /** Encode + build; (encode JSON, airtime s). */
-    private fun build(src: ByteArray, box: Pair<Int, Int>, modem: String): Pair<JsonObject, Double> {
-        val enc = obj(Pictures.encodePicture(src, "whole", 1, 1, box.first, box.second, 90, false, modem))
-        val plan = obj(Core.str("build", modem, "auto", 32, 0, -1.0, false, "", false, 0.0))
-        return enc to plan["airtime"]!!.jsonPrimitive.content.toDouble()
+    /** Encode + build; (what was encoded, airtime s). */
+    private fun build(src: ByteArray, box: Pair<Int, Int>, modem: String): Pair<ContentSet, Double> {
+        val enc = Pictures.encodePicture(src, "whole", 1, 1, box.first, box.second, 90, false, modem)
+        return enc to CoreTx.build(BuildOptions(modem)).airtime
     }
 
     /** The built signal into a fresh receiver; (done event, received picture size or null). */
     private fun receive(): Pair<JsonObject?, Pair<Int, Int>?> {
-        val stereo = Core.bytes("signal_pcm16", "both", 0.8, false)
+        val stereo = CoreTx.signalPcm16("both", 0.8, false)
         val mono = ByteArray(stereo.size / 2)
         for (i in 0 until stereo.size / 4) { mono[2 * i] = stereo[4 * i]; mono[2 * i + 1] = stereo[4 * i + 1] }
         var done: JsonObject? = null
@@ -67,16 +66,13 @@ class LoopbackTest {
         }
     }
 
-    private fun sent(enc: JsonObject): Pair<Int, Int> =
-        enc["sent"]!!.jsonArray.let { it[0].jsonPrimitive.int to it[1].jsonPrimitive.int }
+    private fun sent(enc: ContentSet): Pair<Int, Int> = enc.sent!!.let { it[0] to it[1] }
 
     @Test
     fun everyModemDeliversAHighQualityPicture() {
         assumeTrue("run with -Pbig", System.getProperty("phonon.big") == "1")
         val src = photo(3840, 2160)
-        val sizes = obj(Core.str("size_presets"))["sizes"]!!.jsonArray.map { it.jsonObject }
-            .filter { it["name"]!!.jsonPrimitive.content != "original" }
-            .map { o -> o["name"]!!.jsonPrimitive.content to o["box"]!!.jsonArray.let { b -> b[0].jsonPrimitive.int to b[1].jsonPrimitive.int } }
+        val sizes = CoreTx.sizePresets().sizes.filter { it.name != "original" }.map { o -> o.name to (o.limit[0] to o.limit[1]) }
         val modems = Json.parseToJsonElement(Core.str("modem_choices")).jsonArray.map { it.jsonArray[0].jsonPrimitive.content }
             .filter { !it.endsWith("-analog") && !it.endsWith("-ml") }   // neural modems: NeuralTest (needs the models)
         val failures = mutableListOf<String>()
@@ -99,7 +95,7 @@ class LoopbackTest {
                     failures += "$m $name: done=$done, picture $got, sent $want"
                     "FAIL  %-16s %-6s air %6.1f s  %s".format(m, name, air, done?.get("text")?.jsonPrimitive?.content ?: "no done event")
                 } else "ok    %-16s %-6s air %6.1f s  %dx%d, %d bytes".format(m, name, air, want.first, want.second,
-                    enc["bytes"]!!.jsonPrimitive.int)
+                    enc.bytes)
             }.getOrElse { e -> failures += "$m: ${e.message}"; "FAIL  %-16s %s".format(m, e.message?.lineSequence()?.first()) }
             println("LOOP " + line + "  (%.1f s)".format((System.currentTimeMillis() - t0) / 1000.0))
         }
@@ -111,7 +107,7 @@ class LoopbackTest {
         assumeTrue("run with -Pbig", System.getProperty("phonon.big") == "1")
         val modem = Json.parseToJsonElement(Core.str("modem_choices")).jsonArray.first().jsonArray[0].jsonPrimitive.content
         val (enc, air) = build(photo(3840, 2160), 3840 to 2160, modem)
-        val grid = enc["auto_grid"]
+        val grid = enc.autoGrid
         println("LOOP 4K on $modem: airtime %.1f s, auto_grid %s".format(air, grid))
         assertTrue(grid != null, "a 4K picture at quality 90 should need tiles: $enc")
         val (done, got) = receive()

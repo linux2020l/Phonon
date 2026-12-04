@@ -57,9 +57,9 @@ class CoreContractTest {
     private class Reception(val status: List<String>, val files: List<String>, val parts: String)
 
     private fun receive(sign: Boolean, sealWith: String, passphrases: List<String>): Reception {
-        Core.strWith("encode_file", arrayOf("CQ de N0CALL".toByteArray()), "message.txt", true, "air-16qam")
-        Core.str("build", "air-16qam", "auto", 32, 0, -1.0, false, sealWith, sign, 0.0)
-        val stereo = Core.bytes("signal_pcm16", "both", 0.8, false)
+        CoreTx.encodeFile("CQ de N0CALL".toByteArray(), "message.txt", true, "air-16qam")
+        CoreTx.build(BuildOptions("air-16qam", passphrase = sealWith, sign = sign))
+        val stereo = CoreTx.signalPcm16("both", 0.8, false)
         val mono = ByteArray(stereo.size / 2)
         for (i in 0 until stereo.size / 4) { mono[2 * i] = stereo[4 * i]; mono[2 * i + 1] = stereo[4 * i + 1] }
         val statuses = mutableListOf<String>()
@@ -81,6 +81,47 @@ class CoreContractTest {
         } finally {
             rx.close()
         }
+    }
+
+    /** One answer of the transmitter: strictly into [ser], and every Kotlin field sent. */
+    private fun <T> txAnswer(ser: KSerializer<T>, json: String, sample: T, never: Set<String> = emptySet()): T {
+        val seen = mutableSetOf<String>()
+        val v = strictly(ser, json, seen)
+        allSent(ser, sample, seen, never)
+        return v
+    }
+
+    @Test
+    fun transmitterAnswersMatchTheKotlinClasses() {
+        // a file: every field of ContentSet ([autoGrid] is the app's own, not serialized)
+        val file = txAnswer(ContentSet.serializer(),
+            Core.strWith("encode_file", arrayOf("CQ de N0CALL".toByteArray()), "message.txt", true, "air-16qam"), ContentSet())
+        assertTrue(file.bytes > 0, file.toString())
+        // a picture's parts: [label, bytes] pairs (a file has none)
+        val card = java.io.File("../../samples/test_card.png").readBytes()     // (the tests run in apps/shared)
+        val pic = Pictures.encodePicture(card, "tiles", 2, 2, 640, 480, 60, false, "air-16qam")
+        assertTrue(pic.partSizes().size == 4 && pic.partSizes().all { it > 0 }, pic.toString())
+        val built = txAnswer(BuildReport.serializer(),
+            Core.str("build", "air-16qam", "auto", 32, 0, -1.0, false, "", false, 0.0), BuildReport())
+        assertTrue(built.airtime > 0 && built.rowList().isNotEmpty() && built.blockList().isNotEmpty(), built.toString())
+        val more = txAnswer(MoreReport.serializer(), Core.str("build_more", 1), MoreReport())
+        assertTrue(more.airtime > 0, more.toString())
+        val open = txAnswer(SignalInfo.serializer(), Core.str("signal_open", "both", 0.8, false), SignalInfo())
+        assertTrue(open.frames > 0, open.toString())
+        val wav = java.io.File(home, "signal.wav")
+        val saved = txAnswer(SavedSignal.serializer(), Core.str("signal_save", wav.path, "left", 0.8, false), SavedSignal())
+        assertEquals(wav.length(), saved.bytes)
+        // pictures: the plan (with its layout) and the size presets
+        val plan = txAnswer(PicturePlan.serializer(), Core.str("picture_plan", 1920, 1080, "hybrid", 0, 0, 1280, 720), PicturePlan())
+        allSent(LayoutInfo.serializer(), LayoutInfo(),
+            Json.parseToJsonElement(Core.str("picture_plan", 1920, 1080, "hybrid", 0, 0, 1280, 720)).jsonObject["layout"]!!
+                .jsonObject.keys)
+        assertEquals(listOf(1280, 720), plan.sent)
+        val presets = txAnswer(SizePresets.serializer(), Core.str("size_presets"), SizePresets())
+        assertTrue(presets.sizes.any { it.name == presets.default }, presets.toString())
+        txAnswer(SizePreset.serializer(), Json.parseToJsonElement(Core.str("size_presets")).jsonObject["sizes"]!!
+            .let { (it as kotlinx.serialization.json.JsonArray)[0].toString() }, SizePreset())
+        // NeuralPreview: only with the networks' model files (NeuralTest, when present)
     }
 
     @Test

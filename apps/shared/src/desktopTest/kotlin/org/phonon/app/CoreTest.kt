@@ -38,9 +38,9 @@ class CoreTest {
      *  result holds 5 s, is pale until 20 s, then the lamps go out (the author, 2026-12-02). */
     @Test
     fun lampsHoldPaleAndGoOutAfterATransmission() {
-        Core.strWith("encode_file", arrayOf("CQ de N0CALL".toByteArray()), "message.txt", true, "narrow-bpsk")
-        Core.str("build", "narrow-bpsk", "auto", 32, 0, -1.0, false, "", false, 0.0)
-        val stereo = Core.bytes("signal_pcm16", "both", 0.8, false)
+        CoreTx.encodeFile("CQ de N0CALL".toByteArray(), "message.txt", true, "narrow-bpsk")
+        CoreTx.build(BuildOptions("narrow-bpsk"))
+        val stereo = CoreTx.signalPcm16("both", 0.8, false)
         val mono = ByteArray(stereo.size / 2)
         for (i in 0 until stereo.size / 4) { mono[2 * i] = stereo[4 * i]; mono[2 * i + 1] = stereo[4 * i + 1] }
         var done = false
@@ -80,11 +80,11 @@ class CoreTest {
 
     @Test
     fun buildsATextSignal() {
-        val built = Core.strWith("encode_file", arrayOf("CQ de N0CALL".toByteArray()), "message.txt", true, "air-16qam")
-        assertTrue(built.isNotEmpty())
-        val plan = Core.str("build", "air-16qam", "auto", 32, 0, -1.0, false, "", false, 0.0)
-        assertTrue(plan.contains("airtime"), plan)
-        val pcm = Core.bytes("signal_pcm16", "both", 0.8, false)
+        val built = CoreTx.encodeFile("CQ de N0CALL".toByteArray(), "message.txt", true, "air-16qam")
+        assertTrue(built.bytes > 0, built.toString())
+        val plan = CoreTx.build(BuildOptions("air-16qam"))
+        assertTrue(plan.airtime > 0, plan.toString())
+        val pcm = CoreTx.signalPcm16("both", 0.8, false)
         assertTrue(pcm.size > 48_000, "signal of ${pcm.size} bytes")
     }
 

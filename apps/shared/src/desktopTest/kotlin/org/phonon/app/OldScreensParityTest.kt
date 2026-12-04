@@ -23,19 +23,17 @@ import kotlin.test.assertTrue
 class OldScreensParityTest {
     @Test
     fun radioOptionsReachTheBuild() {
-        // build(modem, fec, rs_parity, depth, repair_pct, fm_comp, passphrase, sign, lead_in_s)
-        val off = TxModel.buildArgs(Settings())
-        assertEquals(false, off[5]); assertEquals(0.0, off[8])
-        val on = TxModel.buildArgs(Settings(leadInMs = 1000, fmEmphasisComp = true))
-        assertEquals(true, on[5]); assertEquals(1.0, on[8])
+        val off = TxModel.buildOptions(Settings())
+        assertEquals(false, off.fmComp); assertEquals(0.0, off.leadInS)
+        val on = TxModel.buildOptions(Settings(leadInMs = 1000, fmEmphasisComp = true))
+        assertEquals(true, on.fmComp); assertEquals(1.0, on.leadInS)
     }
 
     @Test
     fun aLeadInToneLengthensTheSignalByItsLengthAndItsGap() {
-        Core.strWith("encode_file", arrayOf("CQ de N0CALL".toByteArray()), "message.txt", true, "narrow-bpsk")
-        fun airtime(fm: Boolean, leadIn: Double) = Json.parseToJsonElement(
-            Core.str("build", "narrow-bpsk", "auto", 32, 0, -1.0, fm, "", false, leadIn))
-            .jsonObject["airtime"]!!.jsonPrimitive.double
+        CoreTx.encodeFile("CQ de N0CALL".toByteArray(), "message.txt", true, "narrow-bpsk")
+        fun airtime(fm: Boolean, leadIn: Double) =
+            CoreTx.build(BuildOptions("narrow-bpsk", fmComp = fm, leadInS = leadIn)).airtime
         val plain = airtime(false, 0.0)
         // PROTOCOL 3.1: the tone, then 20 ms of silence before the first preamble
         assertEquals(1.0 + 0.020, airtime(false, 1.0) - plain, 0.001)

@@ -67,7 +67,7 @@ class UiAuditBench {
             val e = PicEdit(l = crop, t = crop, r = 1 - crop, b = 1 - crop)
             val te = ms { Pictures.encodePicture(src, "whole", 1, 1, 1280, 720, 70, false, "air-16qam", e) }
             var n = 0
-            val ta = ms { for (m in modems) runCatching { Core.str("airtime", m) }.onSuccess { n++ } }
+            val ta = ms { for (m in modems) runCatching { CoreTx.airtime(m) }.onSuccess { n++ } }
             println("AUDIT crop %.2f: encode %.0f ms, airtimes %d modems %.0f ms".format(crop, te, n, ta))
         }
         val te = ms { repeat(5) { Pictures.editorView(src, PicEdit()) } }

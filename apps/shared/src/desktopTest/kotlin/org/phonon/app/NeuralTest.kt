@@ -36,12 +36,11 @@ class NeuralTest {
         val card = File(System.getProperty("user.dir"), "../../samples/test_card.png").readBytes()
         for (modem in listOf("air-jscc-h16-ml", "air-jscc-c16-ml")) {
             val t0 = System.currentTimeMillis()
-            val enc = Json.parseToJsonElement(Pictures.encodePicture(card, "whole", 1, 1, 320, 240, 90, false, modem)).jsonObject
-            val sent = enc["sent"]!!.jsonArray.let { it[0].jsonPrimitive.int to it[1].jsonPrimitive.int }
-            @OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
-            val preview = PlatformImages.decode(kotlin.io.encoding.Base64.decode(enc["preview"]!!.jsonPrimitive.content))!!
-            val plan = Json.parseToJsonElement(Core.str("build", modem, "auto", 32, 0, -1.0, false, "", false, 0.0)).jsonObject
-            val stereo = Core.bytes("signal_pcm16", "both", 0.8, false)
+            val enc = Pictures.encodePicture(card, "whole", 1, 1, 320, 240, 90, false, modem)
+            val sent = enc.sent!!.let { it[0] to it[1] }
+            val preview = PlatformImages.decode(enc.previewPng())!!
+            val plan = CoreTx.build(BuildOptions(modem))
+            val stereo = CoreTx.signalPcm16("both", 0.8, false)
             val mono = ByteArray(stereo.size / 2)
             for (i in 0 until stereo.size / 4) { mono[2 * i] = stereo[4 * i]; mono[2 * i + 1] = stereo[4 * i + 1] }
             var done: kotlinx.serialization.json.JsonObject? = null
@@ -57,7 +56,7 @@ class NeuralTest {
             assertTrue(done?.get("ok")?.jsonPrimitive?.boolean == true, "$modem: done $done")
             assertTrue(got != null && got.width == sent.first && got.height == sent.second, "$modem: picture ${got?.width}x${got?.height}, sent $sent")
             val p = psnr(got!!, preview)
-            println("NEURAL $modem ${sent.first}x${sent.second}: airtime ${plan["airtime"]}, received vs preview PSNR %.1f dB (%.1f s)"
+            println("NEURAL $modem ${sent.first}x${sent.second}: airtime ${plan.airtime}, received vs preview PSNR %.1f dB (%.1f s)"
                 .format(p, (System.currentTimeMillis() - t0) / 1000.0))
             assertTrue(p > 25.0, "$modem: PSNR $p")
         }

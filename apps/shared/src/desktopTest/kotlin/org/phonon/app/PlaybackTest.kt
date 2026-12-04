@@ -38,8 +38,8 @@ class PlaybackTest {
     }
 
     private fun build(modem: String) {
-        Core.strWith("encode_file", arrayOf(ByteArray(6000) { (it * 13).toByte() }), "data.bin", false, modem)
-        Core.str("build", modem, "auto", 32, 0, -1.0, false, "", false, 0.0)
+        CoreTx.encodeFile(ByteArray(6000) { (it * 13).toByte() }, "data.bin", false, modem)
+        CoreTx.build(BuildOptions(modem))
     }
 
     private fun run(sink: Sink, cap: Long, loop: Boolean = false): Sink {
@@ -56,14 +56,14 @@ class PlaybackTest {
     @Test
     fun inMemoryEqualsTheWholeSignal() {
         build("narrow-qpsk")
-        val whole = Core.bytes("signal_pcm16", "both", 0.8, false)
+        val whole = CoreTx.signalPcm16("both", 0.8, false)
         assertContentEquals(whole, run(Sink(), 512L shl 20).out.toByteArray())
     }
 
     @Test
     fun onDiskWhenTheMemoryCapIsTooSmall() {
         build("narrow-qpsk")
-        val whole = Core.bytes("signal_pcm16", "both", 0.8, false)
+        val whole = CoreTx.signalPcm16("both", 0.8, false)
         // a cap of 1 byte: nothing may be built ahead in memory, so the file path is taken
         // (only when the device is slower than real time; force it by a cap below any need)
         assertContentEquals(whole, run(Sink(), 0L).out.toByteArray())
@@ -102,7 +102,7 @@ class PlaybackTest {
     @Test
     fun stopThenSendPlaysTheWholeNewSignal() {
         build("narrow-qpsk")
-        val whole = Core.bytes("signal_pcm16", "both", 0.8, false)
+        val whole = CoreTx.signalPcm16("both", 0.8, false)
         val sink = RunsSink()
         val pb = SignalPlayback(sink, Files.createTempDirectory("phonon").toFile(), 512L shl 20)
         var error: String? = null
@@ -119,7 +119,7 @@ class PlaybackTest {
     @Test
     fun beaconRepeatsWithTheGap() {
         build("air-16qam")
-        val whole = Core.bytes("signal_pcm16", "both", 0.8, false)
+        val whole = CoreTx.signalPcm16("both", 0.8, false)
         val got = run(Sink(stopAfter = 120), 512L shl 20, loop = true).out.toByteArray()
         // at least two rounds: signal, 0.5 s of silence, the signal again
         val gap = ByteArray((0.5 * SAMPLE_RATE).toInt() * 4)

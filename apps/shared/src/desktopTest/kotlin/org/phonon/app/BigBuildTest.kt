@@ -34,9 +34,7 @@ class BigBuildTest {
     fun everyModemBuildsBigPictures() {
         assumeTrue("run with -Pbig", System.getProperty("phonon.big") == "1")
         val src = photo(7680, 4320)
-        val presets = Json.parseToJsonElement(Core.str("size_presets")).jsonObject
-        val sizes = presets["sizes"]!!.jsonArray.map { it.jsonObject }
-            .map { o -> o["name"]!!.jsonPrimitive.content to o["box"]!!.jsonArray.let { b -> b[0].jsonPrimitive.content.toInt() to b[1].jsonPrimitive.content.toInt() } }
+        val sizes = CoreTx.sizePresets().sizes.map { o -> o.name to (o.limit[0] to o.limit[1]) }
             .filter { it.first in setOf("1080p", "2160p", "4320p") }
         val modems = Json.parseToJsonElement(Core.str("modem_choices")).jsonArray.map { it.jsonArray[0].jsonPrimitive.content }
             .filter { !it.endsWith("-analog") }
@@ -44,10 +42,8 @@ class BigBuildTest {
         for ((label, wh) in sizes) for (m in modems) {
             val t0 = System.currentTimeMillis()
             val line = runCatching {
-                val enc = Json.parseToJsonElement(Pictures.encodePicture(src, "whole", 1, 1, wh.first, wh.second, 90, false, m)).jsonObject
-                val bytes = enc["bytes"]!!.jsonPrimitive.content.toInt()
-                val plan = Core.str("build", m, "auto", 32, 0, -1.0, false, "", false, 0.0)
-                val air = Json.parseToJsonElement(plan).jsonObject["airtime"]?.jsonPrimitive?.content ?: "?"
+                val bytes = Pictures.encodePicture(src, "whole", 1, 1, wh.first, wh.second, 90, false, m).bytes
+                val air = CoreTx.build(BuildOptions(m)).airtime
                 "ok    %-16s %-6s %8d bytes  airtime %s s".format(m, label, bytes, air)
             }.getOrElse { e ->
                 val msg = (e.message ?: e.toString()).lineSequence().first().take(140)

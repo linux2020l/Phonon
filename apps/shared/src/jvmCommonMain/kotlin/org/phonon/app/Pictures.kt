@@ -1,15 +1,5 @@
 package org.phonon.app
 
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.int
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 import java.util.Random
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -257,28 +247,24 @@ object Pictures {
     }
 
     /**
-     * Encode the picture to send (kept by the core for "build") and describe it: JSON
-     * {"orig", "sent", "bytes", "parts", "preview" (base64 PNG: what a receiver sees)},
-     * analog: with "size_text" (android_bridge.encode_picture).
+     * Encode the picture to send (kept by the core for "build") and describe it: its own
+     * size ([ContentSet.orig]), the size sent, the bytes and parts, the preview (PNG: what a
+     * receiver sees); analog: with a size line (android_bridge.encode_picture).
      */
     fun encodePicture(bytes: ByteArray, mode: String, cols: Int, rows: Int, maxW: Int, maxH: Int,
                       quality: Int, grey: Boolean, modem: String, edit: PicEdit = PicEdit(), stamp: Stamp? = null,
-                      deferNeuralPreview: Boolean = false): String {
+                      deferNeuralPreview: Boolean = false): ContentSet {
         // One part (object) carries at most MAX_K fountain symbols (packet.MAX_K = 8192): a 4K / 8K
         // picture at a high quality is larger than that in one piece (the author: 8K did not
         // build on some modems). Then the picture goes as tiles, the grid grown until every part
-        // fits (at most 15 x 15); the JSON says so in "auto_grid".
-        val limit = runCatching { Core.str("object_limit", modem).toLong() }.getOrDefault(Long.MAX_VALUE)
+        // fits (at most 15 x 15); [ContentSet.autoGrid] says so.
+        val limit = runCatching { CoreTx.objectLimit(modem) }.getOrDefault(Long.MAX_VALUE)
         var (m, c, r) = Triple(mode, cols, rows)
         repeat(6) {
             val out = encodePictureOnce(bytes, m, c, r, maxW, maxH, quality, grey, modem, edit, stamp, deferNeuralPreview)
-            val o = Json.parseToJsonElement(out).jsonObject
-            val parts = (o["parts"] as? kotlinx.serialization.json.JsonArray)
-                ?.mapNotNull { (it as? kotlinx.serialization.json.JsonArray)?.getOrNull(1)?.jsonPrimitive?.content?.toLongOrNull() }
-            val biggest = parts?.maxOrNull() ?: return out        // SSTV / analog: no parts
+            val biggest = out.partSizes().maxOrNull() ?: return out        // SSTV / analog: no parts
             if (biggest <= limit) {
-                return if (m == mode && c == cols && r == rows) out
-                       else JsonObject(o + ("auto_grid" to buildJsonArray { add(JsonPrimitive(c)); add(JsonPrimitive(r)) })).toString()
+                return if (m == mode && c == cols && r == rows) out else out.copy(autoGrid = c to r)
             }
             if (c >= 15 && r >= 15) return@repeat
             // the area per part shrinks by the overshoot (+15 %: small tiles compress a little worse)
@@ -292,34 +278,30 @@ object Pictures {
 
     private fun encodePictureOnce(bytes: ByteArray, mode: String, cols: Int, rows: Int, maxW: Int, maxH: Int,
                                   quality: Int, grey: Boolean, modem: String, edit: PicEdit, stamp: Stamp?,
-                                  deferNeuralPreview: Boolean): String {
+                                  deferNeuralPreview: Boolean): ContentSet {
         val (bw, bh) = PlatformImages.bounds(bytes) ?: throw IllegalArgumentException("cannot decode this image")
         val o = PlatformImages.orientation(bytes)
         val (uw, uh) = if (o in 5..8) bh to bw else bw to bh
         // from here on "the picture" is the edited one (turned, mirrored, cropped)
         val (ow, oh) = editedSize(uw, uh, edit)
+        val orig = listOf(ow, oh)
         if (modem.startsWith("sstv-")) {
             // classic SSTV: the mode's fixed size, the picture scaled to cover it and centre-cropped
-            val size = Json.parseToJsonElement(Core.str("sstv_size", modem)).jsonArray
-            val (w, h) = size[0].jsonPrimitive.int to size[1].jsonPrimitive.int
+            val (w, h) = CoreTx.sstvSize(modem)
             val k = maxOf(w.toDouble() / ow, h.toDouble() / oh)
             val sw = maxOf(w, kotlin.math.ceil(ow * k).toInt())
             val sh = maxOf(h, kotlin.math.ceil(oh * k).toInt())
             val fitted = stamped(scale(source(bytes, o, uw, uh, edit, sw, sh), sw, sh).crop((sw - w) / 2, (sh - h) / 2, w, h), stamp)
-            val info = Json.parseToJsonElement(Core.strWith("set_sstv", arrayOf(rgbBytes(fitted)), modem)).jsonObject
-            val origJson = buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive(ow)); add(kotlinx.serialization.json.JsonPrimitive(oh)) }
-            return JsonObject(info + ("orig" to origJson)).toString()
+            return CoreTx.setSstv(rgbBytes(fitted), modem).copy(orig = orig)
         }
         val neural = Neural.isNeural(modem)
         val analog = modem.endsWith("-analog") || neural
         // neural: at most 480p whatever size is chosen (the networks' memory grows with the
         // area: the core refuses more; stability plan C2a)
         val (bw2, bh2) = if (neural) minOf(maxW, 854) to minOf(maxH, 480) else maxW to maxH
-        val plan = Json.parseToJsonElement(Core.str("picture_plan", ow, oh, if (analog) "whole" else mode, cols, rows, bw2, bh2)).jsonObject
-        val sent = plan["sent"]!!.jsonArray
-        val (w, h) = sent[0].jsonPrimitive.int to sent[1].jsonPrimitive.int
+        val plan = CoreTx.picturePlan(ow, oh, if (analog) "whole" else mode, cols, rows, bw2, bh2)
+        val (w, h) = plan.sent[0] to plan.sent[1]
         val scaled = stamped(scale(source(bytes, o, uw, uh, edit, w, h), w, h), stamp)
-        val origJson = buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive(ow)); add(kotlinx.serialization.json.JsonPrimitive(oh)) }
         if (neural) {
             // the encoder network (loaded on first use; its file packed with the app)
             if (!Neural.ensure(Neural.netOf(modem) + "_enc"))
@@ -327,35 +309,26 @@ object Pictures {
             Neural.ensure(Neural.netOf(modem) + "_dec")                 // the preview
             // deferNeuralPreview (E4a): the preview is the cropped picture; the network's own
             // comes later from "neural_preview" (2/3 of the time: Send no longer waits for it)
-            val info = Json.parseToJsonElement(Core.strWith("set_neural", arrayOf(rgbBytes(scaled)), modem, w, h,
-                deferNeuralPreview)).jsonObject
-            return JsonObject(info + ("orig" to origJson)).toString()
+            return CoreTx.setNeural(rgbBytes(scaled), modem, w, h, deferNeuralPreview).copy(orig = orig)
         }
-        if (analog) {
-            val info = Json.parseToJsonElement(Core.strWith("set_analog", arrayOf(rgbBytes(scaled)), w, h, grey, quality)).jsonObject
-            return JsonObject(info + ("orig" to origJson)).toString()
-        }
+        if (analog) return CoreTx.setAnalog(rgbBytes(scaled), w, h, grey, quality).copy(orig = orig)
         val pic = if (grey) grey(scaled) else scaled
-        val layout = CoreJson.decodeFromJsonElement(LayoutInfo.serializer(), plan["layout"]!!)
+        val layout = plan.layout
         val tiles = layout.boxes.map { b ->
             PlatformImages.webp(pic.crop(b[0], b[1], b[2] - b[0], b[3] - b[1]), quality)
         }
         val objects = if (layout.mode == LAYOUT_PREVIEW) {
             val ps = layout.preview
-            listOf(PlatformImages.webp(scale(pic, ps[0], ps[1]), plan.int("preview_quality"))) + tiles
+            listOf(PlatformImages.webp(scale(pic, ps[0], ps[1]), plan.previewQuality)) + tiles
         } else tiles
         val whole = if (mode == "whole") objects[0] else PlatformImages.webp(pic, quality)
-        val info = Json.parseToJsonElement(Core.strWith("set_picture", (objects + whole).toTypedArray(),
-            layout.mode, w, h, layout.cols, layout.rows)).jsonObject
+        val info = CoreTx.setPicture(objects, whole, layout, w, h)
         // the preview at display size (decoded subsampled: an 8K picture is never composed
         // whole in memory a second time just to be shown; C4b)
         val composed = compose(layout, objects.withIndex().associate { it.index to it.value }, emptyMap(),
                                displaySample(w, h))
-        return buildJsonObject {
-            put("orig", origJson); put("sent", sent)
-            put("bytes", info.int("bytes")); put("parts", info["parts"]!!)
-            put("preview", composed?.let { Base64.encode(PlatformImages.png(it)) } ?: "")
-        }.toString()
+        return info.copy(orig = orig, sent = plan.sent,
+            preview = composed?.let { Base64.encode(PlatformImages.png(it)) } ?: "")
     }
 
     /** The receiver's parts (layout, objects, partly received parts) -> picture,
@@ -467,5 +440,4 @@ object Pictures {
         return out to rows
     }
 
-    private fun JsonObject.int(key: String) = this[key]!!.jsonPrimitive.int
 }
