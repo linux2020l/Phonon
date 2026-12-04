@@ -142,24 +142,27 @@ def test_analog_line_scan(tmp_path, home):
     assert pictures.psnr(got, Image.open(CARD)) > 20
 
 
-def test_compressed_recording_and_44k1(tmp_path, home):
-    """A phone's recording: another rate and a compressed format (PyAV)."""
+def test_phone_recorder_m4a_44k1(tmp_path, home):
+    """What a phone's voice recorder makes of a transmission: 44.1 kHz, AAC 128 kbit/s in
+    an M4A (PyAV); air-qpsk comes through it whole."""
     av = pytest.importorskip("av")
     from phonon import audio_io
-    run("encode.py", CARD, tmp_path / "a.wav", "--modem", MODEM, home=home)
+    run("encode.py", CARD, tmp_path / "a.wav", "--modem", "air-qpsk", home=home)
     x, _ = audio_io.load_recording(tmp_path / "a.wav")
-    y = audio_io.resample(x, 48000, 44100)
-    with av.open(str(tmp_path / "a.flac"), "w") as out:
-        st = out.add_stream("flac", rate=44100, layout="mono")
-        frame = av.AudioFrame.from_ndarray((np.clip(y, -1, 1) * 32767).astype(np.int16)[None, :],
-                                           format="s16", layout="mono")
-        frame.rate = 44100
-        for pkt in st.encode(frame):
-            out.mux(pkt)
+    y = audio_io.resample(x, 48000, 44100).astype(np.float32)
+    with av.open(str(tmp_path / "a.m4a"), "w") as out:
+        st = out.add_stream("aac", rate=44100, layout="mono")
+        st.bit_rate = 128000
+        for i in range(0, len(y), 1024):
+            frame = av.AudioFrame.from_ndarray(y[None, i:i + 1024], format="fltp", layout="mono")
+            frame.rate = 44100
+            for pkt in st.encode(frame):
+                out.mux(pkt)
         for pkt in st.encode(None):
             out.mux(pkt)
-    p = run("decode.py", tmp_path / "a.flac", tmp_path / "f.png", home=home)
+    p = run("decode.py", tmp_path / "a.m4a", tmp_path / "f.webp", home=home)
     assert "44100 Hz" in p.stdout
+    assert (tmp_path / "f.webp").read_bytes() == app.set_picture(pictures.open_upright(CARD), MODEM)["objects"][0]
 
 
 def test_nothing_received(tmp_path, home):

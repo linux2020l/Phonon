@@ -7,7 +7,8 @@ Usage:
 Play OUT.wav through the path under test at the SAME volume you will use for
 real transmissions, record it (any format, any sample rate; start recording
 before playback, stop after it), then analyze the recording. See
-phonon/probe.py for what is measured and how.
+core/phonon-core/src/probe.rs for what is measured and how (the same code as the
+apps' Channel screen).
 
 Example:
     python probe.py make ../out/hwtest/probe.wav
@@ -48,7 +49,7 @@ def print_report(r: probe.ProbeReport, rate_in: int) -> None:
             print(f"  {b.name:9s} {b.band_hz[0]:5.0f}-{b.band_hz[1]:<6.0f} {b.snr_db:8.1f} dB"
                   f"       {b.sir_db:6.1f} dB  {b.effective_db:6.1f} dB")
     print()
-    ok = probe.suggest_modems(r)
+    ok = r.suggest
     if ok:
         print("Try first:  " + ", ".join(f"{m} ({eff:.0f} >= {db:.0f} dB, run {run})"
                                          for m, eff, db, run in ok))
@@ -79,7 +80,7 @@ def plot(r: probe.ProbeReport, title: str, path: Path) -> bool:
     ax_f.plot(f, 10 * np.log10(smooth), color=INK, lw=1.6)
     # Each profile's band as a bar along the bottom, labelled with its result.
     trans = ax_f.get_xaxis_transform()  # x in data units, y in axes fraction
-    for b, y in zip(r.bands, (0.04, 0.15, 0.26)):
+    for b, y in zip(r.bands, (0.04, 0.15, 0.26, 0.37)):
         color = probe.PROFILE_COLORS[b.name]
         ax_f.plot(b.band_hz, (y, y), color=color, lw=5, solid_capstyle="butt", transform=trans)
         ax_f.annotate(f"{b.name}: {b.effective_db:.0f} dB effective", xy=(b.band_hz[0], y),
@@ -94,8 +95,7 @@ def plot(r: probe.ProbeReport, title: str, path: Path) -> bool:
 
     # 2. Impulse response: how long do the echoes last?
     ax_ir.plot(r.ir_t_ms, r.ir_db, color=INK, lw=1.0)
-    for (name, prof), y in zip(probe._profiles().items(), (0.97, 0.90, 0.83)):
-        guard_ms = (prof.cp - prof.backoff) / probe.FS * 1000
+    for (name, guard_ms), y in zip(probe.GUARD_MS.items(), (0.97, 0.90, 0.83, 0.76)):
         ax_ir.axvline(guard_ms, color=probe.PROFILE_COLORS[name], lw=1.4, ls="--")
         ax_ir.annotate(f"{name} prefix", xy=(guard_ms, y), xycoords=("data", "axes fraction"),
                        color=probe.PROFILE_COLORS[name], fontsize=9, va="top", ha="left",

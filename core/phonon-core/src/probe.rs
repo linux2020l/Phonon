@@ -113,11 +113,17 @@ fn tone(amp: f64) -> Vec<f64> {
 
 /// The probe signal (mono, 48 kHz, peak AMPLITUDE).
 pub fn make_probe() -> Vec<f64> {
+    probe_with_sweep(SWEEP_F)
+}
+
+/// The probe with this sweep band (LEGACY_SWEEP_F: as probes were made before 2026-11-25;
+/// analyze still reads their recordings).
+fn probe_with_sweep(band: (f64, f64)) -> Vec<f64> {
     let pre: Vec<f64> = signals::preamble(false).iter().map(|v| AMPLITUDE * v).collect();
     let mut x = vec![0.0; sec(LEAD_S)];
     x.extend(&pre);
     x.extend(vec![0.0; sec(NOISE_S)]);
-    x.extend(sweep(SWEEP_F));
+    x.extend(sweep(band));
     x.extend(vec![0.0; sec(RING_S)]);
     for db in STEPS_DB {
         x.extend(tone(AMPLITUDE * 10f64.powf(db / 20.0)));
@@ -592,5 +598,44 @@ mod tests {
             assert!(b.snr_db > 40.0, "{b:?}");
         }
         assert!(r.steps_rx_db.iter().zip(STEPS_DB).all(|(a, b)| (a - b).abs() < 0.2));
+    }
+
+    fn with_noise(mut x: Vec<f64>, sigma: f64) -> Vec<f64> {
+        let mut s = 7u64;
+        for v in x.iter_mut() {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            *v += ((s >> 33) as f64 / (1u64 << 31) as f64 - 0.5) * sigma * 12f64.sqrt();
+        }
+        x
+    }
+
+    /// A probe made before the sweep reached 22 kHz is recognised: no high bands, a warning
+    /// (was python/tests/test_probe.py, moved here with DECISIONS I4).
+    #[test]
+    fn an_old_probe_is_read_without_its_high_bands() {
+        let mut x = vec![0.0; 20000];
+        x.extend(probe_with_sweep(LEGACY_SWEEP_F));
+        let r = analyze(&with_noise(x, 0.01)).unwrap();
+        assert_eq!(r.sweep_hz, LEGACY_SWEEP_F);
+        assert!(r.extra_bands.is_empty());
+        assert!(r.warnings.iter().any(|w| w.contains("old probe")), "{:?}", r.warnings);
+    }
+
+    /// The hint lists every mode whose band is at least as good as in the live run where it
+    /// worked, fastest first; nothing on a poor path.
+    #[test]
+    fn suggestions_come_from_live_runs() {
+        let mut x = vec![0.0; 20000];
+        x.extend(make_probe());
+        let mut r = analyze(&with_noise(x, 1e-4)).unwrap();
+        for b in r.bands.iter_mut() {
+            b.effective_db = 30.0;
+        }
+        let all: Vec<String> = KNOWN_WORKING_DB.iter().map(|k| k.0.to_string()).collect();
+        assert_eq!(suggest_modems(&r).into_iter().map(|s| s.0).collect::<Vec<_>>(), all);
+        for b in r.bands.iter_mut() {
+            b.effective_db = 5.0;
+        }
+        assert!(suggest_modems(&r).is_empty());
     }
 }

@@ -29,14 +29,14 @@ import sys
 import time
 from pathlib import Path
 
-from phonon import audio_io, hwtest, pipeline, probe
+from phonon import audio_io, hwtest, probe
 import probe as probe_cli  # the probe.py script next to this one: report + plot
 
 
 def _spec(text: str) -> str:
     """argparse check of a MODEM or MODEM/FEC name."""
     try:
-        pipeline.params_from_spec(text)
+        hwtest.split_spec(text)
     except ValueError as e:
         raise argparse.ArgumentTypeError(str(e))
     return text
@@ -66,16 +66,14 @@ def main() -> int:
     args = ap.parse_args()
 
     if args.cmd == "make":
-        x, schedule = hwtest.build(args.image, args.modems)
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        audio_io.write_wav(args.out, x, hwtest.FS, args.speaker)
+        schedule = hwtest.build(args.image, args.modems, args.out, args.speaker)
         sched_path = args.out.with_suffix(".json")
         hwtest.save_schedule(sched_path, schedule)
         print(f"Image:     {args.image} ({schedule['image_bytes']} bytes as WebP)")
         print(f"  probe            {len(probe.make_probe()) / hwtest.FS:6.1f} s")
         for s in schedule["sections"]:
             print(f"  {s['modem']:22s} {s['length'] / hwtest.FS:6.1f} s")
-        print(f"Written:   {args.out} ({len(x) / hwtest.FS / 60:.1f} min, speaker: "
+        print(f"Written:   {args.out} ({schedule['seconds'] / 60:.1f} min, speaker: "
               f"{args.speaker}) and {sched_path}")
         return 0
 
@@ -165,12 +163,11 @@ def check(recording: Path, schedule_path: Path, ir_path: Path | None = None) -> 
     print("Modem            Result")
     for r in results:
         if not r.found:
-            line = f"nothing received ({r.error})"
+            line = f"nothing received ({r.text})"
         elif r.ok:
             line = "OK, picture intact"
         else:
-            line = (f"FAILED: {r.codewords_ok}/{r.codewords_total} codewords OK, "
-                    f"{r.objects_complete}/{r.objects_total} objects complete")
+            line = f"FAILED: {r.text}"
         if r.picture is not None:
             tag = r.modem.replace("/", "_")   # "acoustic-qpsk/ldpc12" -> a file name
             out = recording.with_name(f"{recording.stem}_{tag}.png")

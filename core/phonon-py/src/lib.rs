@@ -1186,6 +1186,26 @@ fn probe_make() -> Vec<f64> {
     ic::probe::make_probe()
 }
 
+/// The probe's fixed numbers for the tools (probe.py, hwtest.py): {"fs", "amplitude",
+/// "preamble_a_s" (where preamble A starts in the probe file), "steps_db" (the level
+/// steps), "guard_ms" {profile: its cyclic prefix minus the FFT backoff, ms: echoes
+/// shorter than this do no harm}}.
+#[pyfunction]
+fn probe_info(py: Python<'_>) -> PyResult<Bound<'_, pyo3::types::PyDict>> {
+    let d = pyo3::types::PyDict::new(py);
+    d.set_item("fs", ic::signals::FS)?;
+    d.set_item("amplitude", ic::tx::AMPLITUDE)?;
+    d.set_item("preamble_a_s", ic::probe::LEAD_S)?;
+    d.set_item("steps_db", ic::probe::STEPS_DB.to_vec())?;
+    let g = pyo3::types::PyDict::new(py);
+    for name in ic::probe::PROFILE_NAMES {
+        let p = ic::ofdm::profile(name).expect("profile");
+        g.set_item(name, (p.cp - p.backoff) as f64 / ic::signals::FS * 1000.0)?;
+    }
+    d.set_item("guard_ms", g)?;
+    Ok(d)
+}
+
 fn band_dict<'py>(py: Python<'py>, b: &ic::probe::BandResult) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
     let d = pyo3::types::PyDict::new(py);
     d.set_item("name", &b.name)?;
@@ -1200,6 +1220,9 @@ fn band_dict<'py>(py: Python<'py>, b: &ic::probe::BandResult) -> PyResult<Bound<
 #[pyfunction]
 fn probe_analyze<'py>(py: Python<'py>, samples: Vec<f64>) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
     let r = ic::probe::analyze(&samples).map_err(PyValueError::new_err)?;
+    // the modes worth trying first: (MODEM/FEC, effective SNR of its band, SNR it worked
+    // at live, hardware run), fastest first
+    let suggest = ic::probe::suggest_modems(&r);
     let d = pyo3::types::PyDict::new(py);
     d.set_item("start", r.start)?;
     d.set_item("clock_ratio", r.clock_ratio)?;
@@ -1221,6 +1244,7 @@ fn probe_analyze<'py>(py: Python<'py>, samples: Vec<f64>) -> PyResult<Bound<'py,
     d.set_item("steps_rx_db", r.steps_rx_db)?;
     d.set_item("steps_thd_pct", r.steps_thd_pct)?;
     d.set_item("warnings", r.warnings)?;
+    d.set_item("suggest", suggest)?;
     d.set_item("impulse_response", r.impulse_response)?;
     Ok(d)
 }
@@ -1304,6 +1328,7 @@ fn phonon_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(sstv_receive, m)?)?;
     m.add_function(wrap_pyfunction!(sstv_live, m)?)?;
     m.add_function(wrap_pyfunction!(probe_make, m)?)?;
+    m.add_function(wrap_pyfunction!(probe_info, m)?)?;
     m.add_function(wrap_pyfunction!(probe_analyze, m)?)?;
     Ok(())
 }

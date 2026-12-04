@@ -1,4 +1,5 @@
-"""Tests for the hardware-test tools: the channel probe and reading real recordings.
+"""Tests for the hardware-test tools: the channel probe (run by the core) and reading real
+recordings.
 
 The probe is checked against channels whose answer is known analytically:
 echoes with fixed gains (exact frequency response and echo energy), white noise
@@ -8,7 +9,7 @@ with a known sigma (exact noise density), and a known clock error.
 import numpy as np
 import pytest
 
-from phonon import audio_io, channel, image_codec, pipeline, probe
+from phonon import audio_io, channel, probe
 
 FS = 48000
 ECHOES = ((0.0015, 0.4), (0.006, 0.25), (0.015, 0.1))  # same as channel.MODELS["acoustic"]
@@ -121,19 +122,6 @@ def test_load_recording_m4a(tmp_path):
     assert _peak_freq(x, 48000) == pytest.approx(1500, abs=2)
 
 
-def test_transmission_survives_phone_recorder(tmp_path):
-    """OFDM through what a phone recorder does: 44.1 kHz, AAC 128 kbit/s."""
-    rng = np.random.default_rng(5)
-    payload = rng.integers(0, 256, 600, dtype=np.uint8).tobytes()
-    params = pipeline.ProtocolParams(modem="air-qpsk")
-    tx = pipeline.transmit(payload, params=params)
-    path = tmp_path / "rec.m4a"
-    _write_m4a(path, audio_io.resample(tx, FS, 44100), 44100)
-    x, _ = audio_io.load_recording(path)
-    r = pipeline.receive(x)
-    assert r.ok and r.payload == payload
-
-
 def test_hwtest_finds_every_section(tmp_path):
     """One-file test: a recording that starts early, through an echoey channel
     with a clock error, is cut into sections and every modem decodes."""
@@ -142,7 +130,8 @@ def test_hwtest_finds_every_section(tmp_path):
 
     img = tmp_path / "small.png"
     Image.fromarray(np.random.default_rng(2).integers(0, 256, (24, 32, 3), dtype=np.uint8)).save(img)
-    x, schedule = hwtest.build(img, ["air-qpsk", "fsk4"])
+    schedule = hwtest.build(img, ["air-qpsk", "fsk4"], tmp_path / "hw.wav", "both")
+    x, _ = audio_io.load_recording(tmp_path / "hw.wav")
     y = np.concatenate([np.zeros(3 * FS), x])          # recorder started 3 s early
     y = channel.add_echoes(y, ECHOES, FS)
     y = channel.clock_offset(y, 30.0)
@@ -150,7 +139,7 @@ def test_hwtest_finds_every_section(tmp_path):
     report, results = hwtest.check(y, schedule)
     assert report.clock_ppm == pytest.approx(30.0, abs=3.0)
     assert [r.modem for r in results] == ["air-qpsk", "fsk4"]
-    assert all(r.ok for r in results), results
+    assert all(r.ok and r.picture.complete for r in results), results
 
 
 def test_measured_impulse_response_roundtrip(tmp_path, echo_report):
@@ -172,26 +161,13 @@ def test_measured_impulse_response_roundtrip(tmp_path, echo_report):
             assert b2.sir_db > 25, b1.name
 
 
-def test_suggestions_come_from_real_runs():
-    """The hint lists every mode whose band is at least as good as in the real run
-    where it worked, fastest first; on run 6's path (effective room 21.8,
-    narrow 13.4 dB) that is every mode in the table."""
-    from types import SimpleNamespace as NS
-    bands = [NS(name="narrow", effective_db=13.4), NS(name="air", effective_db=16.5),
-             NS(name="room", effective_db=21.8)]
-    got = [m for m, *_ in probe.suggest_modems(NS(bands=bands))]
-    assert got == [m for m, *_ in probe.KNOWN_WORKING_DB]
-    poor = [NS(name=b.name, effective_db=5.0) for b in bands]
-    assert probe.suggest_modems(NS(bands=poor)) == []
-
-
-def test_high_bands_and_old_probes(echo_report, monkeypatch):
+def test_high_bands(echo_report):
     """The sweep reaches 22 kHz, so the bands above the profiles are measured:
     with white noise and the ECHOES path their SNR matches the known answer.
-    A path that cuts above 17 kHz shows it. A probe made before the change
-    (sweep to 16 kHz) is recognised and gives no high bands, only a warning."""
-    assert echo_report.sweep_hz == probe.SWEEP_F
-    assert {b.name for b in echo_report.extra_bands} == {name for name, _ in probe.CANDIDATE_BANDS}
+    A path that cuts above 17 kHz shows it. (Old probes, sweep to 16 kHz, and the modem
+    hints: core tests in probe.rs.)"""
+    assert echo_report.sweep_hz == (100.0, 22000.0)
+    assert {b.name for b in echo_report.extra_bands} == {"15-18k", "18-20k", "20-21.3k", "wide20"}
 
     # Without a clock error: channel.clock_offset's linear interpolation would
     # itself dull 15-20 kHz by several dB (correctly measured, but not the
@@ -208,11 +184,3 @@ def test_high_bands_and_old_probes(echo_report, monkeypatch):
     # 8th-order roll-off from 17 kHz: ~4 dB at 18 kHz, ~11 at 20, ~16 at 21.3
     assert hi["18-20k"] < hi["15-18k"] - 10
     assert hi["20-21.3k"] < hi["18-20k"] - 5
-
-    monkeypatch.setattr(probe, "SWEEP_F", probe.LEGACY_SWEEP_F)
-    old = probe.make_probe()                 # as probes were made before the change
-    monkeypatch.undo()
-    old = np.concatenate([np.zeros(20000), old])
-    r_old = probe.analyze(old + rng.normal(0.0, 0.01, len(old)))
-    assert r_old.sweep_hz == probe.LEGACY_SWEEP_F
-    assert r_old.extra_bands == [] and any("old probe" in w for w in r_old.warnings)
