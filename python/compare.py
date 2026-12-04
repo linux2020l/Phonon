@@ -56,7 +56,8 @@ from phonon import app, channel, pictures
 import bench_codec2
 
 FS = 48000
-REF_SIZE = (426, 240)  # the 240p size limit: a 4:3 picture is sent at 320 x 240
+REF_SIZE = (320, 240)    # what every system must deliver: SSTV's picture size
+SEND_LIMIT = (426, 240)  # the apps' 240p size limit: a 4:3 picture is sent at 320 x 240
 
 # Our modems per channel: the ones whose band fits it (narrow-* and fsk4 for
 # radio, air-* / room-* for speaker -> microphone; acoustic-* until 2026-11-26).
@@ -79,7 +80,7 @@ def ours_tx(image: Path, spec: str) -> np.ndarray:
     """ "narrow-qpsk" (default FEC) or "narrow-qpsk/ldpc12": the picture as the apps send
     it (whole, 240p, quality 50), by the core's transmitter."""
     modem, fec = app.split_spec(spec)
-    info = app.set_picture(pictures.open_upright(image), modem, "whole", None, REF_SIZE)
+    info = app.set_picture(pictures.open_upright(image), modem, "whole", None, SEND_LIMIT)
     lay = info["layout"]
     sig, _ = phonon_core.transmit_objects_bytes(
         info["objects"], (lay["mode"], lay["width"], lay["height"], lay["cols"], lay["rows"]),
@@ -229,7 +230,7 @@ def main() -> int:
         # Loss of each SSTV format itself (no channel): part of the ideal bound.
         format_psnr = {m: sstv_rx(tx["sstv", m], ref) for m in SSTV_MODES}
     # codec2 carries exactly our WebP bytes, so a complete picture has our PSNR.
-    webp = app.set_picture(pictures.open_upright(a.image), "fsk4", "whole", None, REF_SIZE)["objects"][0]
+    webp = app.set_picture(pictures.open_upright(a.image), "fsk4", "whole", None, SEND_LIMIT)["objects"][0]
     webp_psnr = pictures.psnr(ref, pictures.decode_image(webp))
     if "codec2" in a.systems:
         for m in bench_codec2.MODES:
