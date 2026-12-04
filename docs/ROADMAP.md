@@ -22,10 +22,7 @@ Updated 2026-12-04. A finding on the side of a step goes in here, not into the s
    comments cite the spec: done) -> I5
    remove the old Android screens (parity list first): done -> I6 rename `android/` to `apps/`: done
    -> I2 the typed core API, step by step.
-   I8 (one executor for one-shot Kotlin jobs) any time, UI level.
-   Found in the docs check (2026-12-04): the apps' modem table (`make_modem_table.py` ->
-   `table.json`) says "fast header" for the air and room modems (they send the air header,
-   DECISIONS C7 / C9), and gives the neural modems the line scan's description.
+   I8 (one executor for one-shot Kotlin jobs): done 2026-12-04.
 2. **Automated UI tests** (UI rework, RULES 5): a UI test with every new feature;
    Settings, Keys, Channel and Transmit's text / voice / file / queue states into
    `LayoutStabilityTest`.

@@ -83,7 +83,7 @@ replaced (text kept at the end).
 | I5 | One Android UI: the old screens removed after parity | done | 2026-12-04 |
 | I6 | `android/` renamed `apps/` | done | 2026-12-04 |
 | I7 | `python/` split into CLI and lab | done | 2026-12-04 |
-| I8 | One-shot app jobs on one bounded executor | open | 2026-12-04 |
+| I8 | One-shot app jobs on one bounded executor | active | 2026-12-04 |
 
 The process rules that were section G are in [RULES.md](RULES.md) section 6.
 
@@ -962,9 +962,15 @@ every move).
 ### I8. One-shot app jobs on one bounded executor
 **Decision**: save-as, trust, open-sealed, the probes and similar one-shot jobs in the
 Kotlin models run on one bounded executor instead of a new thread each.
-**Why**: RULES 1 (no thread per event, no unbounded queue); today each is a bare
+**Why**: RULES 1 (no thread per event, no unbounded queue); each was a bare
 `thread(name = ...)`.
-**Status**: open, UI level.
+**How** (done 2026-12-04): `org.phonon.app.Jobs`, 2 daemon threads (a quick save need not
+wait behind a probe analysis), a queue of 16; a full queue refuses the job and the model
+says "Busy, try again". A job's exception goes to the uncaught handler (CrashReport) with
+the job's name, as before. Long-lived loops keep their own thread; "only the newest counts"
+work stays on `LatestWorker`. The self-test's sleeping threads became UI-scope timers.
+Checked by `JobsTest` (bounded, two at most, errors reported).
+**Status**: done.
 
 ## Superseded
 

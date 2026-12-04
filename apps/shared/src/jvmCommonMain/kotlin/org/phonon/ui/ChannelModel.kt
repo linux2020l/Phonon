@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -18,7 +19,6 @@ import org.phonon.app.SAMPLE_RATE
 import org.phonon.app.pcmFeed
 import org.phonon.app.peakDb
 import java.io.ByteArrayOutputStream
-import kotlin.concurrent.thread
 
 /**
  * The channel test (ROADMAP 24, the Channel screen): the probe (12.8 s: preambles, a sweep
@@ -39,7 +39,7 @@ object ChannelModel {
     fun computeRates(ids: List<String>) {
         val todo = ids.filter { it !in rates }
         if (todo.isEmpty()) return
-        thread(name = "net-rates", isDaemon = true) {
+        job("net-rates") {
             for (id in todo) {
                 val v = runCatching { Core.str("net_rate", id).toDouble() }.getOrNull() ?: continue
                 post { rates[id] = v }
@@ -111,9 +111,10 @@ object ChannelModel {
             }
         }
         // the self-test: the probe starts half a second into the recording, which ends 1 s after it
-        if (self) thread(name = "self-test", isDaemon = true) {
-            Thread.sleep(500)
-            post { play { thread(isDaemon = true) { Thread.sleep(1000); post { analyse() } } } }
+        // (timers on the UI scope, not sleeping threads: I8)
+        if (self) ui.launch {
+            delay(500)
+            play { ui.launch { delay(1000); analyse() } }
         }
     }
 
@@ -125,7 +126,7 @@ object ChannelModel {
         val bytes = synchronized(pcm) { pcm.toByteArray() }
         state = "analysing"
         note = tr("Analysing…")
-        thread(name = "probe-analyse") {
+        job("probe-analyse") {
             val r = runCatching { Json.parseToJsonElement(Core.strWith("probe_analyze", arrayOf(bytes))).jsonObject }
             post { finish(r) }
         }
@@ -136,10 +137,18 @@ object ChannelModel {
         UiHooks.openFile("audio/*") { bytes, _ ->
             if (bytes == null) return@openFile
             post { state = "analysing"; note = tr("Analysing the recording…"); report = null }
-            thread(name = "probe-analyse") {
+            job("probe-analyse") {
                 val r = runCatching { Json.parseToJsonElement(Core.strWith("probe_analyze_wav", arrayOf(bytes))).jsonObject }
                 post { finish(r) }
             }
+        }
+    }
+
+    /** A one-shot job on the shared bounded pool (DECISIONS I8); refused when it is full. */
+    private fun job(name: String, f: () -> Unit) {
+        if (!org.phonon.app.Jobs.submit(name, f)) post {
+            if (state == "analysing") state = "idle"
+            note = tr("Busy, try again")
         }
     }
 

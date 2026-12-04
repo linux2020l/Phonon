@@ -518,7 +518,7 @@ object TxModel {
     /** The signal as a WAV into the app's "sent" folder (dated name); written by the core in
      *  pieces (a long transmission is never whole in memory). */
     fun saveWav() {
-        thread(name = "save-wav") {
+        val ok = org.phonon.app.Jobs.submit("save-wav") {
             val dir = RxModel.recordDir.apply { mkdirs() }       // the WAV folder (Settings)
             val f = File(dir, SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date()) + "_$modem.wav")
             val note = runCatching {
@@ -527,6 +527,7 @@ object TxModel {
             }.getOrElse { "WAV not saved: ${it.message}" }
             post { playNote = note }
         }
+        if (!ok) playNote = tr("Busy, try again")      // the shared job pool is full (I8)
     }
 
     /** The key's state for signing: {} = no key yet. */

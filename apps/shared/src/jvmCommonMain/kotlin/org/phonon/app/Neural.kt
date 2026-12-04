@@ -26,7 +26,7 @@ object Neural {
 
     /** The decoders, so that a neural picture heard can be shown (receive start; background). */
     fun loadDecoders() {
-        kotlin.concurrent.thread(name = "neural-load", isDaemon = true) {
+        Jobs.submit("neural-load") {
             NETS.forEach { runCatching { ensure("${it}_dec") } }
         }
     }

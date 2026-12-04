@@ -51,6 +51,7 @@ val UK: Map<String, String> = mapOf(
     "Save file as…" to "Зберегти файл як…",
     "Save message as…" to "Зберегти повідомлення як…",
     "Nothing to save yet" to "Поки нічого зберігати",
+    "Busy, try again" to "Зайнято, спробуйте ще раз",
     "Still listening: the next transmission of this picture (again, Send more, a beacon) fills in what is missing." to
         "Слухаю далі: наступна передача цієї картинки (повтор, «Ще пакети», маяк) доповнить те, чого бракує.",
     "Picture" to "Картинка",

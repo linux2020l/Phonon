@@ -329,7 +329,7 @@ object RxModel : RxListener {
         val r = receiver ?: return
         val pw = passphrase
         opening = true
-        thread(name = "open-sealed") {
+        job("open-sealed", onRefused = { opening = false }) {
             val info = runCatching { Json.parseToJsonElement(r.fileInfo(receivedDir.path, pw)).jsonObject }.getOrNull()
             val pic = runCatching { r.picturePixels()?.let { PlatformImages.imageBitmap(it) } }.getOrNull()
             post {
@@ -349,7 +349,7 @@ object RxModel : RxListener {
 
     /** Add the signer's key to the trusted keys, then show the new status. */
     fun trustSigner(line: String) {
-        thread(name = "trust") {
+        job("trust") {
             runCatching { org.phonon.app.Core.str("trust_key", line) }
             openSealed()
         }
@@ -368,11 +368,11 @@ object RxModel : RxListener {
      *  a PNG; SSTV: PNG) to where the user chooses. */
     fun savePictureAs() {
         val r = receiver ?: return
-        thread(name = "save-as") {
+        job("save-as") {
             val sstv = status?.get("labels") != null
             val pair: Pair<ByteArray, String>? = if (sstv) r.sstvPng().takeIf { it.isNotEmpty() }?.let { it to "png" }
                 else runCatching { r.savePicture() }.getOrNull()
-            if (pair == null) { post { statusLine = tr("Nothing to save yet") }; return@thread }
+            if (pair == null) { post { statusLine = tr("Nothing to save yet") }; return@job }
             val (bytes, ext) = pair
             val name = "${stamp()}_received.$ext"
             post {
@@ -385,15 +385,20 @@ object RxModel : RxListener {
      *  chooses, under its own name (the author, 2026-12-02: files had no save button). */
     fun saveFileAs() {
         val path = savedFile ?: return
-        thread(name = "save-file-as") {
+        job("save-file-as") {
             val f = File(path)
             val bytes = runCatching { f.readBytes() }.getOrNull()
-            if (bytes == null) { post { statusLine = tr("Nothing to save yet") }; return@thread }
+            if (bytes == null) { post { statusLine = tr("Nothing to save yet") }; return@job }
             // the name without the date the received folder put in front of it
             val name = f.name.replaceFirst(Regex("""^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_"""), "")
             val mime = java.net.URLConnection.guessContentTypeFromName(name) ?: "application/octet-stream"
             post { UiHooks.saveFile(name, mime, bytes) { msg -> post { statusLine = msg } } }
         }
+    }
+
+    /** A one-shot job on the shared bounded pool (DECISIONS I8); refused when it is full. */
+    private fun job(name: String, onRefused: () -> Unit = {}, f: () -> Unit) {
+        if (!org.phonon.app.Jobs.submit(name, f)) post { onRefused(); statusLine = tr("Busy, try again") }
     }
 
     private fun clear() {

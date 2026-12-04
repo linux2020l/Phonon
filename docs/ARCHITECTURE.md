@@ -124,8 +124,11 @@ Events go up as they happen; pictures and files are decoded to pixels above the 
 setting wins, one at a time) -> Playback ("signal-prepare" / "signal-build" read PCM
 pieces) -> "player" (platform). `TxQueue` sends queued files on "tx-queue".
 
-**Other**: "net-rates", "probe-analyse", "self-test" (ChannelModel); one-shot threads for
-save-as, trust, open-sealed (to become one bounded executor: I8); in the core, the LDPC
+**Other**: one-shot jobs (save-as, save-file-as, trust, open-sealed, save-wav,
+net-rates, probe-analyse, neural-load) run on `Jobs`, one pool of 2 threads with a queue of
+16 that refuses when full (I8); the self-test's waits are timers on the UI scope. Threads
+of their own are only long-lived loops (player, recorder, decoder, file-decoder, ChunkPump,
+tx-position, tx-queue, incoming, the PC title bar) and `LatestWorker`s. In the core, the LDPC
 decoder splits a block across cores inside one call (`thread::scope`), `cancel.rs` serves
 the post-processing.
 
@@ -202,7 +205,7 @@ the order in [ROADMAP.md](ROADMAP.md) 1.
 | I5 | The old Android screens are removed after a parity list | done 2026-12-04 |
 | I6 | `android/` renamed `apps/` (it holds the PC app too) | done 2026-12-04 |
 | I7 | `python/` split into CLI and lab (`tools/`, `lab/`) | done 2026-12-04 |
-| I8 | One-shot Kotlin jobs (save-as, trust, open-sealed, probes) on one bounded executor | open, UI level |
+| I8 | One-shot Kotlin jobs (save-as, trust, open-sealed, probes) on one bounded executor | done 2026-12-04 (`Jobs.kt`, JobsTest) |
 
 ## 8. Known gaps
 
