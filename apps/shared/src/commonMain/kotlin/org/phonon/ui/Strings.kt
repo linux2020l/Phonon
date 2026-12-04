@@ -310,6 +310,17 @@ val UK: Map<String, String> = mapOf(
     "Stop when the transmission ends" to "Зупиняти після кінця передачі",
     "after its end marker, once complete; an incomplete one keeps listening for Send more" to
         "після мітки кінця, якщо все прийнято; неповна передача й далі чекає на «Ще пакети»",
+    "Stop when nothing is received for" to "Зупиняти, якщо нічого не прийнято",
+    "%d h" to "%d год",
+    "never" to "ніколи",
+    "Nothing received yet" to "Ще нічого не прийнято",
+    "Last received at %s" to "Останній прийом о %s",
+    "Nothing received for a long time: listening stops in %d min" to
+        "Давно нічого не прийнято: прослуховування зупиниться через %d хв",
+    "Touch the app to go on." to "Торкніться програми, щоб слухати далі.",
+    "Listening stopped: nothing received for %d h" to "Прослуховування зупинено: нічого не прийнято за %d год",
+    "nothing received for %d h" to "нічого не прийнято за %d год",
+    "Keep listening" to "Слухати далі",
     "Classic SSTV too" to "Також класичне SSTV",
     "Martin, Scottie, PD, Robot, MMSSTV... next to Phonon (off: weak devices, false starts)" to
         "Martin, Scottie, PD, Robot, MMSSTV… поряд із Phonon (вимкніть: слабкі пристрої, хибні старти)",

@@ -1,6 +1,7 @@
 package org.phonon.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,6 +15,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +38,26 @@ import org.phonon.app.AudioDevices
  */
 @Composable
 fun PhononMain(about: String) {
+    // opening the app or touching it counts as use: a listening then does not stop by itself
+    Box(Modifier.fillMaxSize().pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) RxModel.keepListening()
+        }
+    }, propagateMinConstraints = true) {
+        KeepListeningWhenOpened()
+        Screens(about)
+    }
+}
+
+/** (on its own, so that a focus change redraws nothing else) */
+@Composable
+private fun KeepListeningWhenOpened() {
+    val focused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(focused) { if (focused) RxModel.keepListening() }
+}
+
+@Composable
+private fun Screens(about: String) {
     // the core's key folder, before any screen asks for the key (signing, Keys)
     remember { runCatching { org.phonon.app.CoreStation.setHome(org.phonon.app.keysDir().path) } }
     LaunchedEffect(Unit) { SettingsStore.load(); RxModel.loadSaved() }
@@ -103,6 +128,8 @@ fun SettingsScreen(wide: Boolean, about: String) {
                 s.autoSave) { v -> set { it.copy(autoSave = v) } }
             SwitchRow(tr("Stop when the transmission ends"), tr("after its end marker, once complete; an incomplete one keeps listening for Send more"),
                 s.autoStop) { v -> set { it.copy(autoStop = v) } }
+            Dropdown(tr("Stop when nothing is received for"), listOf(1, 2, 4, 8).map { it to trf("%d h", it) } + (0 to tr("never")),
+                s.idleStopH, { v -> set { it.copy(idleStopH = v) } })
             SwitchRow(tr("Classic SSTV too"), tr("Martin, Scottie, PD, Robot, MMSSTV... next to Phonon (off: weak devices, false starts)"),
                 s.detectSstv) { v -> set { it.copy(detectSstv = v) } }
             SwitchRow(tr("Save the audio heard"), tr("for analysis on the PC; large (about 5 MB a minute)"), s.saveAudio) { v -> set { it.copy(saveAudio = v) } }

@@ -125,6 +125,9 @@ Events go up as they happen; pictures and files are decoded to pixels above the 
   "picture"     LatestWorker: draws the picture being received, newest request only
 ```
 
+A listening nobody needs ends by itself (`IdleStop`, asked by "decoder" after each piece; its
+clock is the sound heard): nothing received and the app not used for the time in Settings.
+
 **Transmit**: `LatestWorker`s "encode", "airtimes", "neural-preview", "build" (the newest
 setting wins, one at a time) -> Playback ("signal-prepare" / "signal-build" read PCM
 pieces) -> "player" (platform). `TxQueue` sends queued files on "tx-queue".

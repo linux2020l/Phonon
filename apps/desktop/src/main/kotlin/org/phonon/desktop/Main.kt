@@ -37,6 +37,7 @@ import org.phonon.ui.AppNav
 import org.phonon.ui.Incoming
 import org.phonon.ui.IncomingContent
 import org.phonon.ui.PhononMain
+import org.phonon.ui.RxModel
 import org.phonon.ui.Screen
 import org.phonon.ui.UiHooks
 import org.phonon.ui.tr
@@ -151,7 +152,8 @@ fun main() {
     UiHooks.clipboard = { fromTransferable(java.awt.Toolkit.getDefaultToolkit().systemClipboard.getContents(null)) }
     UiHooks.asset = { n -> UiHooks::class.java.getResourceAsStream("/$n")?.use { it.readBytes() } }
     application {
-        Window(onCloseRequest = ::exitApplication, title = about, icon = painterResource("phonon.png"),
+        // (the taskbar shows the title: a minimised app that listens says so)
+        Window(onCloseRequest = ::exitApplication, title = if (RxModel.listening) "● " + tr("Listening") + " · " + about else about, icon = painterResource("phonon.png"),
             state = rememberWindowState(width = 1280.dp, height = 840.dp),
             // Ctrl+V on Transmit: content from the clipboard. onKeyEvent (not the preview) comes
             // after the focused element, so a text field keeps its own paste

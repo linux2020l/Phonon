@@ -32,6 +32,10 @@ class NewUiActivity : ComponentActivity() {
         micAnswer?.invoke(ok)
         micAnswer = null
     }
+    /** Android 13+: without this permission the listening notification stays hidden. */
+    private val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) ListenService.refresh(applicationContext)
+    }
     private var picked: ((ByteArray?, String?) -> Unit)? = null
     private val pickFile = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val cb = picked ?: return@registerForActivityResult
@@ -148,7 +152,17 @@ class NewUiActivity : ComponentActivity() {
                 answer(true)
             else { micAnswer = answer; askMic.launch(Manifest.permission.RECORD_AUDIO) }
         }
-        UiHooks.listeningChanged = { on -> if (on) ListenService.start(app) else ListenService.stop(app) }
+        UiHooks.listeningChanged = { on ->
+            if (on) {
+                ListenService.start(app)
+                // (listening starts whatever the answer is; Android asks at most twice)
+                if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                    ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                    askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else ListenService.stop(app)
+        }
+        UiHooks.listenNoteChanged = { ListenService.refresh(app) }
+        UiHooks.idleStopped = { why -> ListenService.sayStopped(app, why) }
         UiHooks.openFile = { mime, cb -> picked = cb; pickFile.launch(mime) }
         UiHooks.openStream = { mime, cb -> streamPicked = cb; pickStream.launch(mime) }
         UiHooks.openFiles = { mime, cb -> manyPicked = cb; pickMany.launch(mime) }

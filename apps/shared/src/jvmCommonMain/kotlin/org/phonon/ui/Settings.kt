@@ -29,6 +29,7 @@ data class Settings(
     val packetGrid: Boolean = false,           // packet map as classic squares (false: one strip per part)
     val autoSave: Boolean = true,              // save everything received as it completes
     val autoStop: Boolean = false,             // stop listening when a transmission ends (complete)
+    val idleStopH: Int = 2,                    // stop listening after so many hours with nothing received (0 = never; IdleStop)
     val detectSstv: Boolean = true,            // classic SSTV next to Phonon
     // waterfall (ROADMAP 21): off is allowed but not recommended
     val waterfall: Boolean = true,

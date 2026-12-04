@@ -41,6 +41,10 @@ object UiHooks {
     var requestMic: (onResult: (Boolean) -> Unit) -> Unit = { it(true) }
     /** Listening started / stopped (Android: the foreground service that keeps it alive). */
     var listeningChanged: (Boolean) -> Unit = {}
+    /** What the listening notification says changed (RxModel.listenNote; Android). */
+    var listenNoteChanged: () -> Unit = {}
+    /** Listening ended by itself (IdleStop): why, for a notification (Android). */
+    var idleStopped: (String) -> Unit = {}
     /** Let the user pick a file of this MIME type (image, audio, or any): its bytes
      *  and name, or (null, null) when cancelled. */
     var openFile: (mime: String, onPicked: (ByteArray?, String?) -> Unit) -> Unit = { _, cb -> cb(null, null) }
@@ -131,6 +135,14 @@ object RxModel : RxListener {
     @Volatile private var wav: WavFileWriter? = null
     // why listening ended early or the audio was not saved (added to the last status line)
     @Volatile private var stopNote = ""
+    @Volatile private var idle = IdleStop()
+    /** The listening notification's text: what was received last, or that listening ends soon. */
+    @Volatile var listenNote = ""
+        private set
+    /** Listening ends in a few minutes unless the app is used (the notification offers it). */
+    @Volatile var stopsSoon = false
+        private set
+    private var lastReceived = ""
     private val ui = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     // what the current transmission is, for its saved name
     private var size = ""
@@ -168,6 +180,45 @@ object RxModel : RxListener {
         }
     }
 
+    /** The app was opened or touched, or the notification's button pressed. */
+    fun keepListening() = idle.touch()
+
+    /** Something arrived (not only noise that looked like a start): listening is needed. */
+    private fun receivedSomething(whole: Boolean) {
+        idle.touch()
+        if (!whole || !listening) return
+        lastReceived = trf("Last received at %s", clock().take(5))
+        note(lastReceived, soon = false)
+    }
+
+    private fun note(text: String, soon: Boolean) {
+        listenNote = text
+        stopsSoon = soon
+        post { UiHooks.listenNoteChanged() }
+    }
+
+    /** From the decoder thread after each piece: the warning, its end, the stop (IdleStop). */
+    private fun checkIdle(heard: Double) {
+        val hours = SettingsStore.current.idleStopH
+        when (idle.tick(heard, hours * 3600.0)) {
+            IdleStop.Step.None -> {}
+            IdleStop.Step.Warn -> {
+                val text = trf("Nothing received for a long time: listening stops in %d min", (IdleStop.WARN_S / 60).toInt())
+                note(text, soon = true)
+                post { statusLine = "$text. " + tr("Touch the app to go on.") }
+            }
+            IdleStop.Step.Resume -> {
+                note(lastReceived, soon = false)
+                post { if (listening && !stopping) statusLine = tr("Listening…") }
+            }
+            IdleStop.Step.Stop -> {
+                val text = trf("Listening stopped: nothing received for %d h", hours)
+                stopNote = "; " + trf("nothing received for %d h", hours)
+                post { if (listening && decoding) { stop(); UiHooks.idleStopped(text) } }
+            }
+        }
+    }
+
     private fun start() {
         val st = SettingsStore.current
         clear()
@@ -182,6 +233,10 @@ object RxModel : RxListener {
         wav = if (st.saveAudio) runCatching { recordDir.mkdirs(); WavFileWriter(File(recordDir, "live_$stamp.wav")) }.getOrNull() else null
         queue.clear()
         stopNote = ""
+        idle = IdleStop()
+        lastReceived = tr("Nothing received yet")
+        listenNote = lastReceived
+        stopsSoon = false
         decoding = true
         listening = true
         stopping = false
@@ -208,6 +263,7 @@ object RxModel : RxListener {
                 } catch (e: Exception) {
                     post { statusLine = trf("Receiver error: %s", e.message) }
                 }
+                if (decoding) checkIdle(heard)
                 // decoding slower than real time: say so (shown from 3 s behind, gone below 1 s)
                 val lag = queue.lagSeconds().toInt()
                 if (decoding && lag != lagShown && (lag >= 3 || (lagShown > 0 && lag < 1))) {
@@ -448,6 +504,11 @@ object RxModel : RxListener {
         val e = org.phonon.app.RxEvent.parse(kind, json)
         if (e is org.phonon.app.RxEvent.Block) { pollStatus(levelDb ?: -120.0, force = false); return }
         if (e is org.phonon.app.RxEvent.Sstv) return sstv(e.phase, e.info, r)
+        when (e) {
+            is org.phonon.app.RxEvent.Packet, is org.phonon.app.RxEvent.AnalogProgress -> receivedSomething(whole = false)
+            is org.phonon.app.RxEvent.Done -> if (e.ok || e.complete > 0) receivedSomething(whole = true)
+            else -> {}
+        }
         if (e is org.phonon.app.RxEvent.ObjectDone || e is org.phonon.app.RxEvent.Partial ||
             e is org.phonon.app.RxEvent.AnalogProgress || e is org.phonon.app.RxEvent.Done) showPicture(r)
         // a file / message: complete ones are opened and saved by the core into receivedDir
@@ -551,6 +612,8 @@ object RxModel : RxListener {
         val rows = d.rows
         val height = d.height
         val snr = d.snrDb
+        // (one found by its sync pulses only may be noise: it counts when it is whole)
+        if (d.vis || (phase == "done" && d.complete)) receivedSomething(whole = phase == "done")
         var savedName: String? = null
         if (phase == "done" && SettingsStore.current.autoSave) {
             val bytes = r.sstvPng()
