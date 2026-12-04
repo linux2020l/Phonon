@@ -237,3 +237,19 @@ Laptop speaker -> S23+ app, several distances and speakers (`out/live/phone/live
    notches, uniform in time; 37.1 dB in 215026. 4096QAM's decision-directed EVM saturates
    at ~36 dB.
 4. Idea from it (after the rework): bit loading / skipping notched carriers (E23).
+
+### Run 18 (2026-12-04): ultra through the laptop's speaker, the new app
+
+Laptop's own speaker (the output device named: Windows' default was the headphones) -> S23+
+app (add4078), the author at the PC. The distance was not noted. Signals: `out/hwtest/run18/`.
+
+| content | result |
+|---|---|
+| pictures, ultra-bpsk / qpsk / 16qam / 64qam | all complete on the first try; ultra-64qam at SNR 19.6 dB, margin only +0.6 dB |
+| text message, file | received |
+
+1. Movement near the devices gives Doppler in the ultra band: repeat a failed transmission
+   before calling it a bug.
+2. Three app bugs found and fixed, each with a test: a picture saved under the first modem's
+   name (a62b743), a file shown under the old picture (d99bf5d), the contrast slider reversed
+   (a7dd6e1). The phone gets them with the next APK.
