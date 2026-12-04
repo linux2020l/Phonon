@@ -550,6 +550,9 @@ object RxModel : RxListener {
                 }
                 is org.phonon.app.RxEvent.Layout -> {
                     clearMap()                      // a new picture; "memory" refills what was kept
+                    // what is not this content's goes: a file used to come in under the last picture
+                    // (a picture after a picture: the old one stays until the new one is drawn)
+                    if (e.file) picture = null else this.file = null
                     if (e.size.size == 2) size = "${e.size[0]}x${e.size[1]}"
                     caption = trf("receiving · %s", size)
                     result = null
@@ -624,6 +627,7 @@ object RxModel : RxListener {
             when (phase) {
                 "start" -> {
                     picture = null
+                    file = null
                     result = null
                     caption = trf("SSTV %s · RECEIVING", name)
                     log.add(0, "%s  SSTV %s%s".format(clock(), name,
