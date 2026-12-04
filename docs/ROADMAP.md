@@ -50,14 +50,13 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 | item | status |
 |---|---|
 | new Compose screens, EN + UK | in use on both platforms; UI rework ongoing; UI v2 paused |
-| classic SSTV, main modes | done (40 modes, live); Try harder for SSTV: to check |
-| channel test with a verdict (snapshot 24) | Channel screen and verdict in the apps; verdict levels proven on live recordings (24.3): open |
+| classic SSTV, main modes | done (40 modes, live) |
+| channel test with a verdict (snapshot 24) | Channel screen and verdict in the apps; verdict levels proven on live recordings (24.3): open; in 1.0 only levels 1 guaranteed, 2 reliable live and 4 at the edge (level 3 "maximum with Try harder" comes with Try harder, after 1.0) |
 | airtime estimate, crop, simple callsign on the picture | done |
 | About (author, licences), dated names, auto-save | done; **system requirements** (measured, README + About): open |
 | waterfall speed, spectrum plot, colour themes | done |
 | **packet map with the FEC-margin gradient** (the author: in 1.0) | open: a per-codeword "how hard the LDPC worked" event from the core, the advice to the sender; design first (snapshot 21, "FEC margin per packet") |
 | **performance presets from a benchmark** (the author: in 1.0) | open: Weak / Normal / Powerful per device class, what runs live and after Stop, default from a short benchmark (snapshot 21) |
-| **Try harder** after Stop | open: deep post-processing of the saved audio on request or automatically (snapshot 22) |
 | microphone source Unprocessed by default | to check: the app takes "the first offered" (snapshot 21) |
 | a Windows installer | `:desktop:packageMsi` exists (WiX 3); a signed release build: open |
 
@@ -74,6 +73,13 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   speed on the phone; a "repeats" setting (2-4x, +3 dB per doubling).
 - **air-hi / eXtreme**: bit loading by the measured band, 16384QAM in 5-12 kHz (snapshot 18);
   earlier and simpler: air-4096qam with sparser edges.
+- **Try harder** after Stop (moved out of 1.0 by the author 2026-12-04): deep
+  post-processing of the saved audio on request or automatically. A plain batch pass over
+  the saved audio wins nothing over the live receiver (measured 2026-11-29, 20 live
+  transmissions), so it needs new receiver algorithms, each measured on live recordings
+  first: Chase combining across beacon repeats, decision-directed channel tracking, echo
+  combining (snapshot 22, 20). With it: the channel test's verdict level 3 (snapshot 24.2)
+  and Try harder for SSTV.
 - **Phonon Lite**: both apps without the neural parts (snapshot 19).
 - App icon choice in Settings (snapshot 21); callsign style (outline, shadow, fonts).
 - README showcase with the real app: screenshots, measured numbers, a demo page.
