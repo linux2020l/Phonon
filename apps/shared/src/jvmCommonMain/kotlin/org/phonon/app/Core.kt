@@ -36,7 +36,7 @@ object Core {
     @JvmStatic external fun rxCallBytes(handle: Long, name: String, args: String): ByteArray
 
     /** The arguments as the JSON array the core reads (null -> JSON null). */
-    fun json(args: Array<out Any?>): String = buildJsonArray {
+    internal fun json(args: Array<out Any?>): String = buildJsonArray {
         for (a in args) add(
             when (a) {
                 null -> JsonNull
@@ -47,17 +47,15 @@ object Core {
             })
     }.toString()
 
-    fun str(name: String, vararg args: Any?): String = callStr(name, json(args), null)
+    // The calls by name: internal (this module only, its tests included). The app outside it
+    // and the shells use the typed objects below (CoreTx, CoreKeys, ...; DECISIONS I2), so a
+    // call or a field renamed in the core fails at compile time or in CoreContractTest.
+    internal fun str(name: String, vararg args: Any?): String = callStr(name, json(args), null)
 
-    fun strWith(name: String, blobs: Array<ByteArray>, vararg args: Any?): String =
+    internal fun strWith(name: String, blobs: Array<ByteArray>, vararg args: Any?): String =
         callStr(name, json(args), blobs)
 
-    /** A call whose result does not matter. */
-    fun call(name: String, vararg args: Any?) {
-        callStr(name, json(args), null)
-    }
-
-    fun bytes(name: String, vararg args: Any?): ByteArray = callBytes(name, json(args), null)
+    internal fun bytes(name: String, vararg args: Any?): ByteArray = callBytes(name, json(args), null)
 }
 
 /**
@@ -148,6 +146,20 @@ object CoreKeys {
 
     /** Stop trusting a key ("CALLSIGN KEY"); returns the callsign. */
     fun untrust(line: String): String = Core.str("untrust_key", line)
+}
+
+/** The station: where its keys live (DECISIONS I2 step 3e). */
+object CoreStation {
+    /** The folder of the signing key and the trusted keys (the app's own; a test's temporary one). */
+    fun setHome(path: String) { Core.str("set_home", path) }
+}
+
+/** The neural modems' networks (ONNX), loaded into the core once (DECISIONS I2 step 3e). */
+object CoreNets {
+    fun loaded(name: String): Boolean = Core.str("jscc_loaded", name) == "True"
+
+    /** Load the network [name] ("h16_enc") from its ONNX file's bytes. */
+    fun load(name: String, onnx: ByteArray) { Core.strWith("jscc_load", arrayOf(onnx), name) }
 }
 
 /** The modems, typed (DECISIONS I2 step 3d): what the lists offer and what a modem can do. */

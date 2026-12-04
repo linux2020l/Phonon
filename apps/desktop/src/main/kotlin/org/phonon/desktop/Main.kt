@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
-import org.phonon.app.Core
+import org.phonon.app.CorePc
 import java.io.File
 import org.phonon.ui.AppNav
 import org.phonon.ui.Incoming
@@ -77,12 +77,11 @@ fun main() {
     val about = runCatching { org.phonon.app.CoreModems.about() }.getOrElse { "Phonon (core not loaded: ${it.message})" }
     // the PC's file dialogs: Windows' own Explorer dialogs through the core (dialogs.rs,
     // rfd); Java's as the fallback (another system, or the core without them)
-    fun native(name: String, vararg args: Any?): String? =
-        runCatching { Core.str(name, *args) }.getOrNull()          // null: not available here
+    fun native(call: () -> String): String? = runCatching { call() }.getOrNull()   // null: not available here
     fun pickPath(mime: String): File? {
         val kind = if (mime.startsWith("image")) "image" else if (mime.startsWith("audio")) "audio" else "any"
         val title = when (kind) { "image" -> "Pick a picture"; "audio" -> "Open a recording"; else -> "Pick a file" }
-        val path = native("dialog_open", title, kind) ?: run {
+        val path = native { CorePc.dialogOpen(title, kind) } ?: run {
             val d = java.awt.FileDialog(null as java.awt.Frame?, title, java.awt.FileDialog.LOAD)
             d.isVisible = true
             d.file?.let { java.io.File(d.directory, it).path } ?: ""
@@ -97,7 +96,7 @@ fun main() {
     UiHooks.openFiles = { mime, cb ->
         val kind = if (mime.startsWith("image")) "image" else "any"
         val title = if (kind == "image") "Pick pictures" else "Pick files"
-        val joined = native("dialog_open_many", title, kind) ?: run {
+        val joined = native { CorePc.dialogOpenMany(title, kind) } ?: run {
             val d = java.awt.FileDialog(null as java.awt.Frame?, title, java.awt.FileDialog.LOAD)
             d.isMultipleMode = true
             d.isVisible = true
@@ -113,7 +112,7 @@ fun main() {
         cb(input, f?.name, if (input != null) f.length() else -1L)
     }
     UiHooks.saveFile = { name, _, bytes, done ->
-        val path = native("dialog_save", "Save", name) ?: run {
+        val path = native { CorePc.dialogSave("Save", name) } ?: run {
             val d = java.awt.FileDialog(null as java.awt.Frame?, "Save", java.awt.FileDialog.SAVE)
             d.file = name
             d.isVisible = true
@@ -133,13 +132,13 @@ fun main() {
         kotlin.concurrent.thread(isDaemon = true, name = "title-bar") {
             val (caption, text) = if (dark) 0x0D1712 to 0xDCEFE3 else 0xFFFFFF to 0x0B1D13
             for (i in 0 until 30) {
-                if (runCatching { Core.str("window_caption", dark, caption, text) }.getOrDefault("0") != "0") break
+                if (runCatching { CorePc.windowCaption(dark, caption, text) }.getOrDefault(false)) break
                 Thread.sleep(200)
             }
         }
     }
     UiHooks.pickFolder = { current, cb ->
-        val path = native("dialog_folder", "Choose a folder", current) ?: run {
+        val path = native { CorePc.dialogFolder("Choose a folder", current) } ?: run {
             val ch = javax.swing.JFileChooser(current).apply {
                 fileSelectionMode = javax.swing.JFileChooser.DIRECTORIES_ONLY
                 dialogTitle = "Choose a folder"

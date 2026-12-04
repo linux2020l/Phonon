@@ -445,75 +445,66 @@ object RxModel : RxListener {
     /** From the core, on the decoder thread. */
     override fun onEvent(kind: String, json: String) {
         val r = receiver ?: return
-        if (kind == "block") { pollStatus(levelDb ?: -120.0, force = false); return }
-        val d = Json.parseToJsonElement(json).jsonObject
-        if (kind.startsWith("sstv_")) return sstv(kind, d, r)
-        if (kind in setOf("object", "partial", "analog_progress", "done")) showPicture(r)
+        val e = org.phonon.app.RxEvent.parse(kind, json)
+        if (e is org.phonon.app.RxEvent.Block) { pollStatus(levelDb ?: -120.0, force = false); return }
+        if (e is org.phonon.app.RxEvent.Sstv) return sstv(e.phase, e.info, r)
+        if (e is org.phonon.app.RxEvent.ObjectDone || e is org.phonon.app.RxEvent.Partial ||
+            e is org.phonon.app.RxEvent.AnalogProgress || e is org.phonon.app.RxEvent.Done) showPicture(r)
         // a file / message: complete ones are opened and saved by the core into receivedDir
-        val file = if (kind == "object" || kind == "done") runCatching {
+        val file = if (e is org.phonon.app.RxEvent.ObjectDone || e is org.phonon.app.RxEvent.Done) runCatching {
             r.fileInfo(receivedDir.path, "").takeIf { !it.isEmpty() }
         }.getOrNull() else null
         var savedName: String? = null
-        if (kind == "done" && SettingsStore.current.autoSave && file == null) {
-            val ok = d["ok"]?.jsonPrimitive?.boolean == true
+        if (e is org.phonon.app.RxEvent.Done && SettingsStore.current.autoSave && file == null) {
             runCatching { r.savePicture() }.getOrNull()?.let { (bytes, ext) ->
-                val n = d["n"]?.jsonPrimitive?.int ?: 0
-                val got = d["complete"]?.jsonPrimitive?.int ?: 0
-                savedName = save("${stamp()}_${size}_$modem" + (if (ok) "_complete" else "_partial_${got}of$n") + ".$ext", bytes)
+                savedName = save("${stamp()}_${size}_$modem" + (if (e.ok) "_complete" else "_partial_${e.complete}of${e.n}") + ".$ext", bytes)
             }
         }
         post {
             if (file != null) this.file = file
-            when (kind) {
-                "preamble" -> {
-                    val h = d["header"]?.jsonPrimitive?.contentOrNullSafe() ?: "header not decoded"
+            when (e) {
+                is org.phonon.app.RxEvent.Preamble -> {
+                    val h = e.header ?: "header not decoded"
                     if (modem.isEmpty()) modem = h.substringBefore(",").trim()
-                    log.add(0, String.format(Locale.US, "%s  score %.2f  %+.1f Hz  %s", clock(), d["score"]!!.jsonPrimitive.double,
-                        d["df"]!!.jsonPrimitive.double, humanFec(h)))
+                    log.add(0, String.format(Locale.US, "%s  score %.2f  %+.1f Hz  %s", clock(), e.score, e.df, humanFec(h)))
                     if (log.size > 40) log.removeAt(log.size - 1)
                 }
-                "packet" -> {
-                    val obj = d["obj"]!!.jsonPrimitive.int
-                    val esi = d["esi"]!!.jsonPrimitive.int
-                    val k = d["k"]!!.jsonPrimitive.int
-                    val old = mapRows[obj]
-                    mapRows[obj] = MapRowRx(obj, d["label"]?.jsonPrimitive?.content ?: "$obj", k, maxOf(old?.n ?: k, esi + 1, k))
-                    mapCells.add(cell(obj, esi))
+                is org.phonon.app.RxEvent.Packet -> {
+                    val old = mapRows[e.obj]
+                    mapRows[e.obj] = MapRowRx(e.obj, e.label.ifEmpty { "${e.obj}" }, e.k, maxOf(old?.n ?: e.k, e.esi + 1, e.k))
+                    mapCells.add(cell(e.obj, e.esi))
                     mapVersion++
                 }
-                "memory" -> {                       // a picture kept from an earlier transmission
-                    d["rows"]?.jsonArray?.forEach { r ->
-                        val a = r.jsonArray
-                        val obj = a[0].jsonPrimitive.int
-                        val k = a[2].jsonPrimitive.int
-                        mapRows[obj] = MapRowRx(obj, a[1].jsonPrimitive.content, k, maxOf(mapRows[obj]?.n ?: k, k))
+                is org.phonon.app.RxEvent.Memory -> {      // a picture kept from an earlier transmission
+                    e.rows.forEach { a ->
+                        val obj = a[0].content.toInt()
+                        val k = a[2].content.toInt()
+                        mapRows[obj] = MapRowRx(obj, a[1].content, k, maxOf(mapRows[obj]?.n ?: k, k))
                     }
-                    d["cells"]?.jsonArray?.forEach { c ->
-                        val (obj, esi) = c.jsonArray.map { it.jsonPrimitive.int }
+                    e.cells.forEach { (obj, esi) ->
                         mapCells.add(cell(obj, esi))
                         mapRows[obj]?.let { r -> if (esi + 1 > r.n) mapRows[obj] = r.copy(n = esi + 1) }
                     }
                     mapVersion++
                 }
-                "layout" -> {
+                is org.phonon.app.RxEvent.Layout -> {
                     clearMap()                      // a new picture; "memory" refills what was kept
-                    val sz = d["size"]?.jsonArray
-                    if (sz != null && sz.size == 2) size = "${sz[0].jsonPrimitive.int}x${sz[1].jsonPrimitive.int}"
+                    if (e.size.size == 2) size = "${e.size[0]}x${e.size[1]}"
                     caption = trf("receiving · %s", size)
                     result = null
                     savedFile = null
                 }
-                "done" -> {
-                    val ok = d["ok"]?.jsonPrimitive?.boolean == true
-                    val n = d["n"]?.jsonPrimitive?.int ?: 0
+                is org.phonon.app.RxEvent.Done -> {
+                    val ok = e.ok
+                    val n = e.n
                     val what = when {
                         file == null -> "Picture"
                         file.text == true -> "Message"
                         file.voice == true -> "Voice message"
                         else -> "File"
                     }
-                    val title = if (ok) trf("%s complete", tr(what)) else if (n > 0) trf("%d of %d parts", d["complete"]!!.jsonPrimitive.int, n) else tr("Nothing received")
-                    val lines = mutableListOf(humanFec(d["text"]!!.jsonPrimitive.content))
+                    val title = if (ok) trf("%s complete", tr(what)) else if (n > 0) trf("%d of %d parts", e.complete, n) else tr("Nothing received")
+                    val lines = mutableListOf(humanFec(e.text))
                     // (a text message's words are on the file card, where they can be copied:
                     // not again here; the author, 2026-12-02: it was shown twice)
                     val saveName = file?.saved?.takeIf { it.isNotEmpty() }
@@ -527,6 +518,7 @@ object RxModel : RxListener {
                     caption = if (ok) name else "$name · partial, kept for the next transmission"
                     if (SettingsStore.current.autoStop && ok && listening) stop()
                 }
+                else -> {}                          // the rest: shown through the status and the picture
             }
         }
     }
@@ -552,33 +544,33 @@ object RxModel : RxListener {
 
     private val painter = org.phonon.app.LatestWorker("picture")
 
-    private fun sstv(kind: String, d: JsonObject, r: CoreReceiver) {
+    /** A classic SSTV picture: [phase] "start", "progress" or "done". */
+    private fun sstv(phase: String, d: org.phonon.app.SstvInfo, r: CoreReceiver) {
         val pic = runCatching { png(r.sstvPng()) }.getOrNull()
-        val name = d["name"]!!.jsonPrimitive.content
-        val rows = d["rows"]!!.jsonPrimitive.int
-        val height = d["height"]!!.jsonPrimitive.int
-        val snr = d["snr_db"]?.jsonPrimitive?.doubleOrNull
+        val name = d.name
+        val rows = d.rows
+        val height = d.height
+        val snr = d.snrDb
         var savedName: String? = null
-        if (kind == "sstv_done" && SettingsStore.current.autoSave) {
+        if (phase == "done" && SettingsStore.current.autoSave) {
             val bytes = r.sstvPng()
-            if (bytes.isNotEmpty()) savedName = save("${stamp()}_sstv-${d["mode"]!!.jsonPrimitive.content}" +
+            if (bytes.isNotEmpty()) savedName = save("${stamp()}_sstv-${d.mode}" +
                 (if (rows >= height) "" else "_partial_${rows}of$height") + ".png", bytes)
         }
         post {
-            when (kind) {
-                "sstv_start" -> {
+            when (phase) {
+                "start" -> {
                     picture = null
                     result = null
                     caption = trf("SSTV %s · RECEIVING", name)
                     log.add(0, "%s  SSTV %s%s".format(clock(), name,
-                        if (d["vis"]!!.jsonPrimitive.boolean) " (VIS)" else " (found by its sync pulses, no VIS)"))
+                        if (d.vis) " (VIS)" else " (found by its sync pulses, no VIS)"))
                 }
-                "sstv_progress" -> caption = trf("SSTV %s · %d of %d rows", name, rows, height)
-                "sstv_done" -> {
+                "progress" -> caption = trf("SSTV %s · %d of %d rows", name, rows, height)
+                "done" -> {
                     val ok = rows >= height
                     val lines = mutableListOf("SSTV $name" + (snr?.let { String.format(Locale.US, ", SNR %.0f dB", it) } ?: "") +
-                        String.format(Locale.US, ", tuning %+.0f Hz, clock %+.0f ppm", d["offset_hz"]!!.jsonPrimitive.double,
-                            d["clock_ppm"]!!.jsonPrimitive.double))
+                        String.format(Locale.US, ", tuning %+.0f Hz, clock %+.0f ppm", d.offsetHz, d.clockPpm))
                     if (savedName != null) { lines.add(trf("Saved: %s", savedName)); saved.add(0, SavedItem(savedName!!, ok)) }
                     result = RxResult(if (ok) tr("SSTV picture complete") else trf("SSTV: %d of %d rows", rows, height), ok, lines)
                     caption = "SSTV $name"
@@ -591,7 +583,6 @@ object RxModel : RxListener {
     private fun clock() = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
 }
 
-private fun kotlinx.serialization.json.JsonPrimitive.contentOrNullSafe(): String? = if (isString) content else null
 
 /** The core's code ids as people read them: ldpc12 -> LDPC 1/2, ldpc23 -> LDPC 2/3,
  *  ldpc -> LDPC 7/8 (ldpc.CODES: k = 1016, 1360, 1784 of n = 2040). */

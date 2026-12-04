@@ -323,3 +323,79 @@ data class ProbeView(
     val warnings: List<String> = emptyList(),
     val modems: List<ModemMargin> = emptyList(),
 )
+
+// --- the receiver's events (phonon-api receiver.rs RxEvent) ----------------------------------
+
+/**
+ * What the receiver tells, in order (phonon-api receiver.rs RxEvent). The core sends each
+ * event as (kind, JSON of its fields) to [RxListener]; [parse] makes it one of these.
+ */
+sealed interface RxEvent {
+    /** a preamble: where (s), how sure, the tuning offset (Hz), the header's summary (null: not decoded) */
+    @Serializable data class Preamble(val t: Double = 0.0, val score: Double = 0.0, val df: Double = 0.0,
+                                      val blip: String = "", val header: String? = null) : RxEvent
+    /** a new picture or file: its number of objects, file or picture, its size [w, h] */
+    @Serializable data class Layout(val n: Int = 0, val file: Boolean = false, val size: List<Int> = emptyList()) : RxEvent
+    @Serializable data class Packet(val obj: Int = 0, val esi: Int = 0, val k: Int = 0, val block: Long = 0,
+                                    val label: String = "") : RxEvent
+    @Serializable data class CodewordFailed(val block: Long = 0) : RxEvent
+    /** this picture was heard before: [obj, esi] cells received, rows [obj, label, k] */
+    @Serializable data class Memory(val packets: Int = 0, val cells: List<List<Int>> = emptyList(),
+                                    val rows: List<List<kotlinx.serialization.json.JsonPrimitive>> = emptyList()) : RxEvent
+    /** a part received partly */
+    @Serializable data class Partial(val obj: Int = 0) : RxEvent
+    /** a part complete */
+    @Serializable data class ObjectDone(val obj: Int = 0, val label: String = "") : RxEvent
+    /** an analog picture growing */
+    @Serializable data class AnalogProgress(val obj: Int = 0) : RxEvent
+    /** a block decoded (no fields): time to refresh the status */
+    data object Block : RxEvent
+    /** the post-processing's progress */
+    @Serializable data class Post(val done: Int = 0, val total: Int = 0) : RxEvent
+    /** the transmission's end: complete parts of n */
+    @Serializable data class Done(val ok: Boolean = false, val complete: Int = 0, val n: Int = 0, val text: String = "") : RxEvent
+    /** a classic SSTV picture: started, growing, done */
+    data class Sstv(val phase: String, val info: SstvInfo) : RxEvent
+    /** a kind this app does not know (a newer core) */
+    data class Unknown(val kind: String) : RxEvent
+
+    companion object {
+        /** The event the core sent as [kind] + [json]. */
+        fun parse(kind: String, json: String): RxEvent = when (kind) {
+            "preamble" -> CoreJson.decodeFromString<Preamble>(json)
+            "layout" -> CoreJson.decodeFromString<Layout>(json)
+            "packet" -> CoreJson.decodeFromString<Packet>(json)
+            "codeword_failed" -> CoreJson.decodeFromString<CodewordFailed>(json)
+            "memory" -> CoreJson.decodeFromString<Memory>(json)
+            "partial" -> CoreJson.decodeFromString<Partial>(json)
+            "object" -> CoreJson.decodeFromString<ObjectDone>(json)
+            "analog_progress" -> CoreJson.decodeFromString<AnalogProgress>(json)
+            "block" -> Block
+            "post" -> CoreJson.decodeFromString<Post>(json)
+            "done" -> CoreJson.decodeFromString<Done>(json)
+            "sstv_start", "sstv_progress", "sstv_done" ->
+                Sstv(kind.removePrefix("sstv_"), CoreJson.decodeFromString<SstvInfo>(json))
+            else -> Unknown(kind)
+        }
+    }
+}
+
+/** A classic SSTV picture being received (phonon-api receiver.rs SstvInfo). */
+@Serializable
+data class SstvInfo(
+    val mode: String = "",
+    val name: String = "",
+    val family: String = "",
+    val width: Int = 0,
+    val height: Int = 0,
+    val seconds: Double = 0.0,
+    /** rows received so far */
+    val rows: Int = 0,
+    /** found by its VIS code (false: by its sync pulses) */
+    val vis: Boolean = false,
+    @SerialName("offset_hz") val offsetHz: Double = 0.0,
+    @SerialName("clock_ppm") val clockPpm: Double = 0.0,
+    @SerialName("snr_db") val snrDb: Double? = null,
+    val complete: Boolean = false,
+    val notes: List<String> = emptyList(),
+)

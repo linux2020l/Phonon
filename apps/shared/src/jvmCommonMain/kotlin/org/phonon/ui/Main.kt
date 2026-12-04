@@ -34,7 +34,7 @@ import org.phonon.app.AudioDevices
 @Composable
 fun PhononMain(about: String) {
     // the core's key folder, before any screen asks for the key (signing, Keys)
-    remember { runCatching { org.phonon.app.Core.str("set_home", org.phonon.app.keysDir().path) } }
+    remember { runCatching { org.phonon.app.CoreStation.setHome(org.phonon.app.keysDir().path) } }
     LaunchedEffect(Unit) { SettingsStore.load(); RxModel.loadSaved() }
     val s = SettingsStore.current
     Lang.code = s.language                     // every tr() follows (Compose state)

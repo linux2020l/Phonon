@@ -21,7 +21,7 @@ import kotlin.test.Test
 class KeysCopyTest {
     @Test
     fun aBusyClipboardIsSaidNotThrown() = runDesktopComposeUiTest(412, 860) {
-        Core.str("set_home", Files.createTempDirectory("keys").toString())
+        org.phonon.app.CoreStation.setHome(Files.createTempDirectory("keys").toString())
         org.phonon.app.CoreKeys.make("TEST1")
         val busy = object : ClipboardManager {
             override fun getText(): AnnotatedString? = null

@@ -24,10 +24,7 @@ actual object AudioDevices {
     actual fun inputs() = mixers(DataLine.Info(TargetDataLine::class.java, MONO)) + loopbacks()
 
     private fun loopbacks(): List<AudioDevice> = runCatching {
-        kotlinx.serialization.json.Json.parseToJsonElement(Core.str("loopback_devices"))
-            .let { it as kotlinx.serialization.json.JsonArray }
-            .map { (it as kotlinx.serialization.json.JsonPrimitive).content }
-            .map { AudioDevice(Loopback(it), "Loopback: $it") }
+        CorePc.loopbackDevices().map { AudioDevice(Loopback(it), "Loopback: $it") }
     }.getOrDefault(emptyList())
     actual fun sources(): List<Pair<Int, String>> = listOf(0 to "default")
 }
@@ -155,10 +152,10 @@ actual class Recorder actual constructor() {
             val block = recorderBlockBytes()
             var pending = ByteArray(0)
             try {
-                Core.str("loopback_start", lb.output)       // (a core call: not on the UI thread)
+                CorePc.loopbackStart(lb.output)       // (a core call: not on the UI thread)
                 while (session === me) {
                     Thread.sleep(maxOf(5L, recorderBlockMs / 2L))
-                    pending += Core.bytes("loopback_read")
+                    pending += CorePc.loopbackRead()
                     while (pending.size >= block) {
                         val b = pending.copyOf(block)
                         pending = pending.copyOfRange(block, pending.size)
@@ -172,7 +169,7 @@ actual class Recorder actual constructor() {
                 pump.close()
                 println("recorder (pc): " + pump.timing())   // the phone: adb logcat -s System.out
                 // stopped, not replaced: a quick stop + start must not stop the new session
-                if (session == null) runCatching { Core.str("loopback_stop") }
+                if (session == null) runCatching { CorePc.loopbackStop() }
             }
         }
     }

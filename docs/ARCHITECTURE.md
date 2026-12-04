@@ -151,11 +151,15 @@ before a picture's state. No `unsafe` holds any of this together.
 ## 5. How the layers talk
 
 - **Kotlin -> Rust**: JNI, all through `Core.kt` (`org.phonon.app.Core`; the JNI function
-  names follow that class, so it keeps its name and package). Today calls go by name with
-  JSON arguments and results (`Core.str("airtime", ...)`), about 50 names in phonon-api
-  `json.rs` (the platform's few in phonon-jni `lib.rs`); the receiver is a handle (`rxNew` /
-  `rxFeed` / `rxFlush` / `rxFree`) with events through `RxListener`. The JSON is phonon-api's
-  typed results serialized (serde): one place defines each shape (I2, option A).
+  names follow that class, so it keeps its name and package). On the wire the calls go by
+  name with JSON (about 50 names in phonon-api `json.rs`, the platform's few in phonon-jni
+  `lib.rs`); the JSON is phonon-api's typed results serialized (serde). In Kotlin they are
+  typed (I2 step 3): `CoreTx`, `CoreKeys`, `CoreModems`, `CoreProbe`, `CoreStation`,
+  `CoreNets` (`Core.kt`), `CorePc` (desktopMain), the receiver `CoreReceiver` (a handle:
+  `rxNew` / `rxFeed` / `rxFlush` / `rxFree`) with events through `RxListener`, parsed by
+  `RxEvent.parse`; the classes in `CoreTypes.kt` mirror the serde structs and
+  `CoreContractTest` holds the two sides together. `Core.str` & co. are `internal`: the
+  shells cannot call by name.
 - **Python -> Rust**: `phonon-py` only (PyO3 module `phonon_core`). The CLI goes through
   the apps' calls (`phonon/app.py`, the same names as `Core.kt`), the lab tools through
   the protocol functions (`phonon/measure.py`, `phonon/recordings.py`).
@@ -209,7 +213,7 @@ the order in [ROADMAP.md](ROADMAP.md) 1.
 | id | change | status |
 |---|---|---|
 | I1 | Receivers stop sharing one global lock: each handle its own state and lock (`rx::Locked`); the shared RxMemory locked only for a moment | done 2026-12-04 |
-| I2 | A typed core API (`phonon-api` crate: handles, no globals), `phonon-jni` and `phonon-py` thin wrappers over it; the JSON = its typed results serialized + a Kotlin contract test (option A) | steps 1 + 2 done 2026-12-04 (crate, thin bindings); 3 (Kotlin classes + contract test): 3a receiver, 3b transmitter, 3c keys, 3d modems + probe done 2026-12-04, 3e open; 4 (a transmitter per TxModel / TxQueue) open |
+| I2 | A typed core API (`phonon-api` crate: handles, no globals), `phonon-jni` and `phonon-py` thin wrappers over it; the JSON = its typed results serialized + a Kotlin contract test (option A) | steps 1 + 2 done 2026-12-04 (crate, thin bindings); 3 (Kotlin classes + contract test) done 2026-12-04 (3a receiver, 3b transmitter, 3c keys, 3d modems + probe, 3e the rest + events, calls by name internal); 4 (a transmitter per TxModel / TxQueue) open |
 | I3 | `phonon-ffi` removed; Python reaches the core through `phonon-py` only | done 2026-12-04 (I4 step 3) |
 | I4 | Python only on the core: the CLI, the lab and `test_spec.py` stay; the Python protocol (TX and RX), the PySide GUI and the finished experiments go | done 2026-12-04 (every tool on the core, the Python protocol, `phonon-ffi` and the unused `phonon-py` wrappers removed; the core's comments cite the spec) |
 | I5 | The old Android screens are removed after a parity list | done 2026-12-04 |

@@ -77,7 +77,7 @@ replaced (text kept at the end).
 | H4 | Picture receivers: the memory of one picture | active | 2026-12-03 |
 | H5 | The apps: no core call or heavy work on the UI or microphone thread | active | 2026-12 |
 | I1 | Receivers without a shared global lock | active | 2026-12-04 |
-| I2 | A typed core API, the bindings thin wrappers over it | steps 1-2 done, 3 in progress (3a-3d done), 4 open | 2026-12-04 |
+| I2 | A typed core API, the bindings thin wrappers over it | steps 1-3 done, 4 open | 2026-12-04 |
 | I3 | Python reaches the core through `phonon-py` only | done (with I4) | 2026-12-04 |
 | I4 | Python only on the core: no second implementation of the protocol | done | 2026-12-04 |
 | I5 | One Android UI: the old screens removed after parity | done | 2026-12-04 |
@@ -869,8 +869,11 @@ in the JSON); the contract test covers them (`NeuralPreview` only where the mode
 are). (3c) the keys: `CoreKeys` (`mine()`: null without a key, `make`, `trusted`,
 `trust`, `untrust`) with `KeyInfo`. (3d) `CoreModems` (`about`, `choices`,
 `sstvChoices`, `takesBand`, `withBand`, `netRate`) and `CoreProbe` (`pcm16`, `analyze`,
-`analyzeWav` -> `ProbeView` with `ProbeBand`, `ModemMargin`). Next: 3e the rest (then
-`Core.str` private). Step 4 open.
+`analyzeWav` -> `ProbeView` with `ProbeBand`, `ModemMargin`). (3e) `CoreStation`,
+`CoreNets`, `CorePc` (the PC's dialogs, loopback, title bar); the receiver's events as
+`RxEvent` (one class per kind, `RxEvent.parse`; a kind the app does not know is
+`Unknown`, and the contract test fails on one); `Core.str` / `strWith` / `bytes` /
+`json` are `internal`. Step 3 done 2026-12-04. Step 4 open.
 
 ### I3. Python reaches the core through `phonon-py` only
 **Decision**: `phonon-ffi` (C ABI through ctypes, `python/phonon/native.py`) is removed.

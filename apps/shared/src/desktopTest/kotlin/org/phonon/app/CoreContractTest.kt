@@ -54,7 +54,8 @@ class CoreContractTest {
 
     /** A text message built and received through a fresh receiver: its statuses, its file
      *  info (once per passphrase) and its parts, as the core's JSON. */
-    private class Reception(val status: List<String>, val files: List<String>, val parts: String)
+    private class Reception(val status: List<String>, val files: List<String>, val parts: String,
+                            val events: List<Pair<String, String>>)
 
     private fun receive(sign: Boolean, sealWith: String, passphrases: List<String>): Reception {
         CoreTx.encodeFile("CQ de N0CALL".toByteArray(), "message.txt", true, "air-16qam")
@@ -63,7 +64,8 @@ class CoreContractTest {
         val mono = ByteArray(stereo.size / 2)
         for (i in 0 until stereo.size / 4) { mono[2 * i] = stereo[4 * i]; mono[2 * i + 1] = stereo[4 * i + 1] }
         val statuses = mutableListOf<String>()
-        val rx = CoreReceiver(object : RxListener { override fun onEvent(kind: String, json: String) {} })
+        val events = java.util.Collections.synchronizedList(mutableListOf<Pair<String, String>>())
+        val rx = CoreReceiver(object : RxListener { override fun onEvent(kind: String, json: String) { events += kind to json } })
         val dir = java.io.File(home, "received")
         try {
             val step = 9600                                    // 100 ms of 16-bit mono at 48 kHz
@@ -77,7 +79,7 @@ class CoreContractTest {
             statuses += Core.rxCallStr(rx.handle, "status_json", "[-20.0]")
             val files = passphrases.map { pw ->
                 Core.rxCallStr(rx.handle, "file_info", Core.json(arrayOf(dir.path, pw))) }
-            return Reception(statuses, files, Core.rxCallStr(rx.handle, "parts", "[]"))
+            return Reception(statuses, files, Core.rxCallStr(rx.handle, "parts", "[]"), events.toList())
         } finally {
             rx.close()
         }
@@ -186,6 +188,28 @@ class CoreContractTest {
         // arriving: "parts" / "n" come with locked too; "bad" needs a damaged file
         allSent(FileInfo.serializer(), FileInfo(), fileKeys, never = setOf("bad"))
         allSent(SignatureInfo.serializer(), SignatureInfo(), sigKeys)
+
+        // the events: each kind strictly into its class, every field sent
+        val events = signed.events + sealed.events
+        val byKind = events.groupBy({ it.first }, { it.second })
+        val serializers: Map<String, Pair<KSerializer<*>, Any>> = mapOf(
+            "preamble" to (RxEvent.Preamble.serializer() to RxEvent.Preamble()),
+            "layout" to (RxEvent.Layout.serializer() to RxEvent.Layout()),
+            "packet" to (RxEvent.Packet.serializer() to RxEvent.Packet()),
+            "object" to (RxEvent.ObjectDone.serializer() to RxEvent.ObjectDone()),
+            "done" to (RxEvent.Done.serializer() to RxEvent.Done()))
+        for ((kind, pair) in serializers) {
+            val list = assertNotNull(byKind[kind], "no \"$kind\" event: ${byKind.keys}")
+            @Suppress("UNCHECKED_CAST") val ser = pair.first as KSerializer<Any>
+            val seen = mutableSetOf<String>()
+            list.forEach { strictly(ser, it, seen) }
+            allSent(ser, pair.second, seen)
+        }
+        // every kind the app does not know is a failure here (RxEvent.Unknown in the app)
+        val unknown = byKind.keys.filter { RxEvent.parse(it, byKind[it]!!.first()) is RxEvent.Unknown }
+        assertEquals(emptyList(), unknown, "event kinds the app does not know")
+        val end = RxEvent.parse("done", byKind["done"]!!.first()) as RxEvent.Done
+        assertTrue(end.ok, end.toString())
 
         // what arrived: a file's layout and its objects
         val partsKeys = mutableSetOf<String>()

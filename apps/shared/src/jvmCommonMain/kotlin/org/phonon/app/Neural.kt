@@ -18,9 +18,9 @@ object Neural {
     /** Load one network ("h16_enc") if it is not yet; false: its file is not in this app. */
     @Synchronized
     fun ensure(name: String): Boolean {
-        if (runCatching { Core.str("jscc_loaded", name) == "True" }.getOrDefault(false)) return true
+        if (runCatching { CoreNets.loaded(name) }.getOrDefault(false)) return true
         val bytes = UiHooks.asset("jscc_$name.onnx") ?: return false
-        Core.strWith("jscc_load", arrayOf(bytes), name)
+        CoreNets.load(name, bytes)
         return true
     }
 

@@ -91,7 +91,7 @@ class CoreTest {
     fun trustListAndRemoveKeys() {
         // a temporary key folder (never the user's ~/.phonon)
         val home = kotlin.io.path.createTempDirectory("phonon-keys").toFile()
-        Core.str("set_home", home.path)
+        CoreStation.setHome(home.path)
         val a = "N0AAA " + java.util.Base64.getEncoder().encodeToString(ByteArray(32) { 1 })
         val b = "N0BBB " + java.util.Base64.getEncoder().encodeToString(ByteArray(32) { 2 })
         CoreKeys.trust(a); CoreKeys.trust(b); CoreKeys.trust(a)   // the third: no duplicate
