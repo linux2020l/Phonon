@@ -86,6 +86,8 @@ Not yet live: room-\* with the air header (TX-7) at 2-3 m; anything through a ra
   adapter, an 8K picture.
 - New app features: drop, paste and the transmit queue on the PC; share, paste and the queue
   on the phone.
+- The constellation on the receive panel (a tap on the waterfall): phone and PC, air-16qam and
+  a slow modem (narrow-bpsk: a block every ~6 s).
 - Listening that ends by itself: the end after "Stop when nothing is received for" (Settings ->
   Receiving; at least 1 h) and the notification that says why. The rest was checked on the phone
   on 2026-12-04 (add4078): the permission is asked on the first Listen; the notification's Stop

@@ -282,6 +282,9 @@ class CoreReceiver(private val listener: RxListener) {
 
     fun fileBytes(): ByteArray = Core.rxCallBytes(handle, "file_bytes", "[]")
 
+    /** The last block's points (ask only while they are shown; never on the UI thread). */
+    fun constellation(): ConstellationView = CoreJson.decodeFromString(Core.rxCallStr(handle, "constellation", "[]"))
+
     /** The classic SSTV picture being received (or the last one) as PNG; empty: none. */
     fun sstvPng(): ByteArray = Core.rxCallBytes(handle, "sstv_png", "[]")
 

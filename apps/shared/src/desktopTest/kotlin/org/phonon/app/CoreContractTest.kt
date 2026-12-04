@@ -55,7 +55,7 @@ class CoreContractTest {
 
     /** A text message built and received through a fresh receiver: its statuses, its file
      *  info (once per passphrase) and its parts, as the core's JSON. */
-    private class Reception(val status: List<String>, val files: List<String>, val parts: String,
+    private class Reception(val status: List<String>, val files: List<String>, val parts: String, val points: String,
                             val events: List<Pair<String, String>>)
 
     private fun receive(sign: Boolean, sealWith: String, passphrases: List<String>): Reception {
@@ -80,7 +80,8 @@ class CoreContractTest {
             statuses += Core.rxCallStr(rx.handle, "status_json", "[-20.0]")
             val files = passphrases.map { pw ->
                 Core.rxCallStr(rx.handle, "file_info", Core.json(arrayOf(dir.path, pw))) }
-            return Reception(statuses, files, Core.rxCallStr(rx.handle, "parts", "[]"), events.toList())
+            return Reception(statuses, files, Core.rxCallStr(rx.handle, "parts", "[]"),
+                Core.rxCallStr(rx.handle, "constellation", "[]"), events.toList())
         } finally {
             rx.close()
         }
@@ -171,6 +172,10 @@ class CoreContractTest {
         val last = (signed.status + sealed.status).map { strictly(RxStatusView.serializer(), it, statusKeys) }.last()
         assertEquals("ok", last.data, last.toString())
         allSent(RxStatusView.serializer(), RxStatusView(), statusKeys, never = setOf("labels"))   // labels: SSTV only
+
+        // the last block's points
+        val points = txAnswer(ConstellationView.serializer(), signed.points, ConstellationView())
+        assertTrue(points.modem == "air-16qam" && points.bpc == 4 && points.points.size in 2..4096, points.toString())
 
         // the file card: complete + signed, locked, wrong passphrase
         val fileKeys = mutableSetOf<String>()

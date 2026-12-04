@@ -324,6 +324,17 @@ data class ProbeView(
     val modems: List<ModemMargin> = emptyList(),
 )
 
+/** The last block's points (phonon-api receiver.rs ConstellationView). */
+@Serializable
+data class ConstellationView(
+    val modem: String = "",
+    /** bits per point; 0 = no points (none yet, or FSK, analog, SSTV) */
+    val bpc: Int = 0,
+    @SerialName("snr_db") val snrDb: Double? = null,
+    /** re, im, re, im ...; 1000 = the outermost ideal point */
+    val points: List<Int> = emptyList(),
+)
+
 // --- the receiver's events (phonon-api receiver.rs RxEvent) ----------------------------------
 
 /**

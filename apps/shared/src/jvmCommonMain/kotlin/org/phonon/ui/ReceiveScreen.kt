@@ -71,7 +71,7 @@ fun ReceiveScreen(wide: Boolean) {
         @Composable
         fun side() = Column(Modifier.width(440.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             RxButtons(); RxStatus(m.status, m.levelDb, s, waterfall = false)
-            if (s.waterfall) Waterfall(RxModel.waterfall, s, height = 200.dp)
+            if (s.waterfall) ScopePanel(s, height = 200.dp)
             RxFileCard(); RxResultCard(); RxSaved(); RxLog()
         }
         if (s.pictureRight) side()
@@ -132,7 +132,7 @@ fun RxStatus(st: RxStatusView?, level: Double?, s: Settings, waterfall: Boolean 
         if (waterfall) Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min),
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             LampStrip(st, vertical = true, modifier = Modifier.width(84.dp).fillMaxHeight())
-            Waterfall(RxModel.waterfall, s, Modifier.weight(1f), compact = true)
+            ScopePanel(s, Modifier.weight(1f), compact = true)
         } else LampStrip(st, vertical = false, modifier = Modifier.fillMaxWidth().height(30.dp))
         Meters(st, level)
         // the SNR text (2 lines) and what is arriving (1 line) keep their lines when empty:

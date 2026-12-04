@@ -126,6 +126,8 @@ object RxModel : RxListener {
     var opening by mutableStateOf(false)
     private var savedLoaded = false
     val waterfall = WaterfallModel()
+    /** The last two blocks' points, newest first (only while the panel shows them). */
+    var constellation by mutableStateOf(emptyList<org.phonon.app.ConstellationView>())
 
     private val recorder = Recorder()
     // recorder -> decoder; bounded in memory, the rest waits on disk (never dropped)
@@ -464,6 +466,7 @@ object RxModel : RxListener {
         caption = ""
         result = null
         status = null
+        constellation = emptyList()
         log.clear()
         size = ""
     }
@@ -500,6 +503,9 @@ object RxModel : RxListener {
     override fun onEvent(kind: String, json: String) {
         val r = receiver ?: return
         val e = org.phonon.app.RxEvent.parse(kind, json)
+        // new points come with a block; a new modem's preamble or an SSTV picture drops the old
+        if (e is org.phonon.app.RxEvent.Block || e is org.phonon.app.RxEvent.Preamble ||
+            (e is org.phonon.app.RxEvent.Sstv && e.phase == "start")) showConstellation(r)
         if (e is org.phonon.app.RxEvent.Block) { pollStatus(levelDb ?: -120.0, force = false); return }
         if (e is org.phonon.app.RxEvent.Sstv) return sstv(e.phase, e.info, r)
         when (e) {
@@ -607,6 +613,14 @@ object RxModel : RxListener {
     }
 
     private val painter = org.phonon.app.LatestWorker("picture")
+
+    /** On the decoder thread; asks the core only while the panel shows the constellation. */
+    private fun showConstellation(r: CoreReceiver) {
+        val s = SettingsStore.current
+        if (!s.waterfall || !s.constellation) return
+        val c = r.constellation()
+        post { if (receiver === r) constellation = withNewest(constellation, c) }
+    }
 
     /** A classic SSTV picture: [phase] "start", "progress" or "done". */
     private fun sstv(phase: String, d: org.phonon.app.SstvInfo, r: CoreReceiver) {

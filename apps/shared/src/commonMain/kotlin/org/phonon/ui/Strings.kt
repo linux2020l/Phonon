@@ -337,6 +337,13 @@ val UK: Map<String, String> = mapOf(
     "Waterfall" to "Водоспад",
     "the spectrum over time; off saves a little battery (not recommended: it shows what the radio hears)" to
         "спектр у часі; вимкнення трохи береже батарею (не радимо: він показує, що чує радіо)",
+    "The panel shows" to "Панель показує",
+    "Constellation" to "Сузір'я",
+    "A tap on the panel switches too. The constellation: the received points of the last two blocks." to
+        "Дотик до панелі теж перемикає. Сузір'я: прийняті точки двох останніх блоків.",
+    "Switch waterfall / constellation" to "Перемкнути водоспад / сузір'я",
+    "Points come with each received block (not for FSK, analog, neural and SSTV)" to
+        "Точки з'являються з кожним прийнятим блоком (крім FSK, аналогових, нейронних і SSTV)",
     "Speed" to "Швидкість",
     "Frequency resolution" to "Роздільність за частотою",
     "Contrast" to "Контраст",

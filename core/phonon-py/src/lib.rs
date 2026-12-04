@@ -302,7 +302,7 @@ fn events_py<'py>(py: Python<'py>, events: Vec<ic::rx::Event>) -> Vec<Bound<'py,
             Event::Packet { obj, esi, k, block } => ("packet", obj, esi, k, block).into_pyobject(py).unwrap().into_any(),
             Event::Object { obj, data } => ("object", obj, PyBytes::new(py, &data)).into_pyobject(py).unwrap().into_any(),
             Event::Partial { obj, data, length } => ("partial", obj, PyBytes::new(py, &data), length).into_pyobject(py).unwrap().into_any(),
-            Event::Block { block, ok, n, snr_db, modem, fec } => ("block", block, ok, n, snr_db, modem, fec).into_pyobject(py).unwrap().into_any(),
+            Event::Block { block, ok, n, snr_db, modem, fec, .. } => ("block", block, ok, n, snr_db, modem, fec).into_pyobject(py).unwrap().into_any(),
             Event::CodewordFailed { block, index } => ("codeword_failed", block, index).into_pyobject(py).unwrap().into_any(),
             Event::Preamble { start, score, freq_offset_hz, header, newer, fast_header } => {
                 let h = header.map(|h| PyBytes::new(py, &ic::header::encode(&h).unwrap()));

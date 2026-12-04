@@ -33,6 +33,7 @@ data class Settings(
     val detectSstv: Boolean = true,            // classic SSTV next to Phonon
     // waterfall (ROADMAP 21): off is allowed but not recommended
     val waterfall: Boolean = true,
+    val constellation: Boolean = false,        // its panel shows the constellation instead (a tap switches)
     val waterfallRowsPerS: Int = 20,           // speed: new rows per second
     val waterfallFps: Int = 25,                // refresh: the recorder's blocks per second (recorderBlockMs = 1000 / this)
     val fftSize: Int = 2048,

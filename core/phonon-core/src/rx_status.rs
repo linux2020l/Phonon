@@ -247,7 +247,7 @@ impl RxStatus {
                     self.header = Lamp { state: "bad", ended: Some(self.now) };
                 }
             },
-            Event::Block { block, ok, n, snr_db, modem, fec } => {
+            Event::Block { block, ok, n, snr_db, modem, fec, .. } => {
                 if !self.active {
                     return;
                 }
@@ -451,7 +451,8 @@ mod tests {
     }
 
     fn block(b: i64, ok: usize, n: usize) -> Event {
-        Event::Block { block: b, ok, n, snr_db: Some(20.0), modem: "air-16qam".into(), fec: "ldpc23".into() }
+        Event::Block { block: b, ok, n, snr_db: Some(20.0), modem: "air-16qam".into(), fec: "ldpc23".into(),
+                       view: Default::default() }
     }
 
     fn packet() -> Event {

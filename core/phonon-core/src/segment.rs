@@ -78,6 +78,7 @@ impl RxModem {
                 .map(|(data, quality, timing_offset, llr)| DemodResult {
                     data, quality, timing_offset, llr, residual_hz: 0.0, channel: vec![],
                     channel_looks: vec![], snr_db: None,
+                    view: Default::default(),
                 })
                 .ok_or(()),
         }
@@ -262,7 +263,8 @@ impl SegmentDecoder {
             if st.listening {
                 st.events.push(Event::Block { block: b, ok: oks.iter().filter(|&&o| o).count(), n: oks.len(),
                                               snr_db: d.snr_db, modem: self.names.0.clone(),
-                                              fec: self.names.1.clone() });
+                                              fec: self.names.1.clone(),
+                                              view: std::mem::take(&mut d.view) });
             }
             // clock tracking: only from blocks where at least half the codewords decoded
             let mut step = 0i64;

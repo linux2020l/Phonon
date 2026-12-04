@@ -148,6 +148,9 @@ fun SettingsScreen(wide: Boolean, about: String) {
             SwitchRow(tr("Waterfall"), tr("the spectrum over time; off saves a little battery (not recommended: it shows what the radio hears)"),
                 s.waterfall) { v -> set { it.copy(waterfall = v) } }
             if (s.waterfall) {
+                Segmented(tr("The panel shows"), listOf(false to tr("Waterfall"), true to tr("Constellation")), s.constellation) { v ->
+                    set { it.copy(constellation = v) } }
+                Hint(tr("A tap on the panel switches too. The constellation: the received points of the last two blocks."))
                 Segmented(tr("Refresh"), listOf(10 to "10 Hz", 25 to "25 Hz", 50 to "50 Hz", 100 to "100 Hz"), s.waterfallFps) { v ->
                     set { it.copy(waterfallFps = v) } }
                 Hint(tr("How often the picture moves (applies on the next Listen); higher = smoother, a little more CPU."))

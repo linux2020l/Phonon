@@ -54,6 +54,8 @@ struct RxApp {
     sstv_on: bool,
     /// a WAV file being read piece by piece (P6): its decoder and 100 ms pieces
     wav: Option<(ic::wav::StreamDecoder, ic::wav::Pieces)>,
+    /// the last block's points (one block's, replaced by the next)
+    constellation: ConstellationView,
 }
 
 enum Pending {
@@ -156,6 +158,16 @@ pub struct RxStatusView {
     pub progress: String,
 }
 
+/// The last block's points, for the live constellation view (ofdm_rx::Constellation: the
+/// scale). No points: none yet, or a modem without a constellation (FSK, analog, SSTV).
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+pub struct ConstellationView {
+    pub modem: String,
+    pub bpc: usize,
+    pub snr_db: Option<f64>,
+    pub points: Vec<i16>,
+}
+
 /// What arrived so far, for the shell's picture composer. JSON: the objects as base64.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Parts {
@@ -229,7 +241,8 @@ impl Receiver {
         Receiver { station, state: Locked::new(RxApp {
             rx, status: Default::default(), layout: None, objects: BTreeMap::new(), partial: BTreeMap::new(), file: None,
             saved: String::new(), content: 0, failed: vec![], pending: VecDeque::new(), sstv: ic::sstv::Live::new(true),
-            sstv_pic: None, sstv_shown: false, sstv_done: false, sstv_ended: None, sstv_on: true, wav: None }) }
+            sstv_pic: None, sstv_shown: false, sstv_done: false, sstv_ended: None, sstv_on: true, wav: None,
+                                                     constellation: Default::default() }) }
     }
 
     /// `f` under this receiver's lock.
@@ -379,6 +392,11 @@ impl Receiver {
         self.with(|r| r.file.as_ref().map_or(vec![], |f| f.data.clone()))
     }
 
+    /// The last block's points (asked for only while a view shows them).
+    pub fn constellation(&self) -> ConstellationView {
+        self.with(|r| r.constellation.clone())
+    }
+
     /// What arrived so far.
     pub fn parts(&self) -> Parts {
         self.with(|r| Parts { layout: r.layout.as_ref().map(LayoutInfo::of), objects: r.objects.clone(),
@@ -482,6 +500,9 @@ impl RxApp {
                               snr_db: p.snr_db.is_finite().then_some(p.snr_db), complete: p.rows >= m.height,
                               notes: p.notes.clone() };
         self.sstv_pic = Some(p);
+        if kind == 0 {
+            self.constellation = ConstellationView::default();
+        }
         self.sstv_shown = true;
         self.sstv_done = kind == 2;
         self.sstv_ended = self.sstv_done.then(|| self.now());
@@ -535,6 +556,10 @@ impl RxApp {
                 match ev {
                     Event::Preamble { start, score, freq_offset_hz, header, newer, fast_header } => {
                         self.sstv_shown = false; // the lamps show Phonon again
+                        // another modem: the last one's points are not its own
+                        if let Some(h) = header.as_ref().filter(|h| h.modem != self.constellation.modem) {
+                            self.constellation = ConstellationView { modem: h.modem.clone(), ..Default::default() };
+                        }
                         let text = match &header {
                             None => newer.map(|n| format!("NEWER protocol ({n}): update the app")),
                             Some(h) => Some(format!("{}, {}, depth {}, {}", h.modem, h.fec, h.depth, ic::tx::segment_label(h))),
@@ -574,7 +599,10 @@ impl RxApp {
                         self.objects.insert(obj, data);
                         RxEvent::AnalogProgress { obj }
                     }
-                    Event::Block { .. } => RxEvent::Block {},
+                    Event::Block { modem, snr_db, view, .. } => {
+                        self.constellation = ConstellationView { modem, bpc: view.bpc, snr_db, points: view.points };
+                        RxEvent::Block {}
+                    }
                 }
             }
         }

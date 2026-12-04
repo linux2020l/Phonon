@@ -175,6 +175,7 @@ impl Session {
             "status_json" => Ok(js(&r.status(a.0.first().and_then(|v| v.as_f64()).unwrap_or(-120.0)))),
             "file_bytes" => Ok(Out::Bytes(r.file_bytes())),
             "parts" => Ok(js(&r.parts())),
+            "constellation" => Ok(js(&r.constellation())),
             _ => Err(format!("no such receiver call: {name}")),
         }
     }

@@ -92,6 +92,32 @@ fn snr_bias_db(profile: &str) -> f64 {
     }
 }
 
+/// The live constellation view keeps at most this many of a block's points (air: ~12 000).
+pub const VIEW_POINTS: usize = 2048;
+
+/// A block's equalised data points for the live constellation view: a display copy,
+/// nothing in the receiver reads it. Fixed size whatever comes from the air.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Constellation {
+    /// bits per point (1 = BPSK, 4 = 16QAM ...); 0 = no points (FSK)
+    pub bpc: usize,
+    /// re, im, re, im ...; 1000 = the outermost ideal point, so the ideal grid is
+    /// 2^(bpc / 2) even steps from -1000 to 1000 on both axes (BPSK: +-1000, 0)
+    pub points: Vec<i16>,
+}
+
+impl Constellation {
+    /// Evenly picked points of modulation `m`; `which`: their indices in `z`.
+    fn of(m: &Modulation, z: &[Complex64], which: &[usize]) -> Constellation {
+        let outer = m.scale * m.pam.as_ref().map_or(1.0, |(l, _)| l.len() as f64 - 1.0);
+        let n = which.len().min(VIEW_POINTS);
+        // (a float -> i16 cast saturates: a wild point lands on the edge, NaN on 0)
+        let milli = |v: f64| (v / outer * 1000.0) as i16;
+        let points = (0..n).map(|i| z[which[i * which.len() / n]]).flat_map(|c| [milli(c.re), milli(c.im)]).collect();
+        Constellation { bpc: m.bpc, points }
+    }
+}
+
 /// What one block gives.
 #[derive(Debug, Clone)]
 pub struct DemodResult {
@@ -103,6 +129,8 @@ pub struct DemodResult {
     pub channel: Vec<Complex64>,
     pub channel_looks: Vec<f64>,
     pub snr_db: Option<f64>,
+    /// for the display only
+    pub view: Constellation,
 }
 
 /// numpy's median (the mean of the two middle values for an even count).
@@ -597,6 +625,12 @@ impl OfdmModem {
                 });
             }
         }
+        // for the display: the modulation most carriers have (uneven modems), no dropouts
+        let carriers_of = |c: usize| self.carrier_class.iter().filter(|&&k| k == c).count();
+        let shown = (0..self.classes.len()).max_by_key(|&c| carriers_of(c)).unwrap_or(0);
+        let which: Vec<usize> = (0..z.len())
+            .filter(|&i| weights[i] > 0.0 && self.carrier_class[pos_car[i]] == shown).collect();
+        let view = Constellation::of(&self.classes[shown], &z, &which);
         bits.truncate(nb);
         llr.truncate(nb);
         let scr = Self::scrambler(n_bytes);
@@ -628,7 +662,7 @@ impl OfdmModem {
         let quality: Vec<f64> = per_bit.chunks(8).map(|c| c.iter().cloned().fold(f64::INFINITY, f64::min)).collect();
         let residual_hz = cpe_rate / (2.0 * std::f64::consts::PI * sym as f64 / SAMPLE_RATE);
         Ok(DemodResult { data, quality, timing_offset, llr, residual_hz, channel: block_channel,
-                         channel_looks: looks, snr_db })
+                         channel_looks: looks, snr_db, view })
     }
 }
 
@@ -710,6 +744,35 @@ mod tests {
             let r = m.demodulate_block(&x, 1000, data.len(), 0.0, None, None).unwrap();
             assert_eq!(r.data, data, "{name}");
             assert!(r.snr_db.unwrap() > 12.0, "{name}: snr {:?}", r.snr_db); // PAPR clipping noise
+        }
+    }
+
+    /// The display's points: capped, and on the ideal grid the view draws (its scale).
+    #[test]
+    fn view_points_lie_on_the_grid() {
+        for (name, bpc) in [("narrow-bpsk", 1), ("narrow-qpsk", 2), ("air-16qam", 4), ("air-64qam", 6),
+                            ("air-1024qam-lo64", 10)] {
+            let m = OfdmModem::by_name(name).unwrap();
+            let data: Vec<u8> = (0..6120u32).map(|i| (i * 7 + 3) as u8).collect();
+            let mut x = vec![0.0; 1000];
+            x.extend(m.modulate_block(&data));
+            x.extend(vec![0.0; 1000]);
+            let v = m.demodulate_block(&x, 1000, data.len(), 0.0, None, None).unwrap().view;
+            assert_eq!(v.bpc, bpc, "{name}");
+            assert!(!v.points.is_empty() && v.points.len() <= 2 * VIEW_POINTS, "{name}: {}", v.points.len());
+            if bpc > 4 {
+                continue; // (denser grids: the PAPR clipping noise is near their step)
+            }
+            let l = 1 << (bpc / 2).max(1);
+            let step = 2000.0 / (l as f64 - 1.0);
+            let off = |p: i16| {
+                let k = ((p as f64 + 1000.0) / step).round().clamp(0.0, l as f64 - 1.0);
+                (p as f64 + 1000.0 - k * step).abs()
+            };
+            let mut d: Vec<f64> = v.points.chunks(2)
+                .map(|p| if bpc == 1 { off(p[0]).max((p[1] as f64).abs()) } else { off(p[0]).max(off(p[1])) }).collect();
+            d.sort_by(f64::total_cmp);
+            assert!(d[d.len() / 2] < step / 4.0, "{name}: median distance {} of a step {step}", d[d.len() / 2]);
         }
     }
 
