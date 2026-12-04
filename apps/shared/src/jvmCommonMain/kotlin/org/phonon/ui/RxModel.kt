@@ -350,7 +350,7 @@ object RxModel : RxListener {
     /** Add the signer's key to the trusted keys, then show the new status. */
     fun trustSigner(line: String) {
         job("trust") {
-            runCatching { org.phonon.app.Core.str("trust_key", line) }
+            runCatching { org.phonon.app.CoreKeys.trust(line) }
             openSealed()
         }
     }

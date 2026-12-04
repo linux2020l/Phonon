@@ -129,6 +129,27 @@ object CoreTx {
         typed(Core.str("signal_save", path, speaker, level, more))
 }
 
+/**
+ * The station's signing keys, typed (DECISIONS I2 step 3c): my key (made once, its secret
+ * half never leaves the device) and the keys I trust (a signature from one shows green).
+ * The keys live in the station's home folder (set_home).
+ */
+object CoreKeys {
+    /** My key; null: none made yet. */
+    fun mine(): KeyInfo? = Core.str("key_info").takeIf { it != "{}" }?.let { CoreJson.decodeFromString(it) }
+
+    /** Make my key for [callsign] (refused when there is one). */
+    fun make(callsign: String): KeyInfo = CoreJson.decodeFromString(Core.str("make_key", callsign))
+
+    fun trusted(): List<KeyInfo> = CoreJson.decodeFromString(Core.str("trusted_keys"))
+
+    /** Trust a key ("CALLSIGN KEY"); returns the callsign. One already trusted is not added twice. */
+    fun trust(line: String): String = Core.str("trust_key", line)
+
+    /** Stop trusting a key ("CALLSIGN KEY"); returns the callsign. */
+    fun untrust(line: String): String = Core.str("untrust_key", line)
+}
+
 /** Called by the receiver (on the thread that feeds it) for every event. */
 interface RxListener {
     fun onEvent(kind: String, json: String)

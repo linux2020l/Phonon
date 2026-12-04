@@ -249,7 +249,7 @@ private fun PicturesSection() {
             s.callsignOnPicture) { v ->
             // the key's callsign as a start when none is set
             val fromKey = if (v && s.callsign.isBlank()) runCatching {
-                TxModel.keyInfo()["callsign"]?.let { (it as kotlinx.serialization.json.JsonPrimitive).content } }.getOrNull() else null
+                TxModel.keyInfo()?.callsign }.getOrNull() else null
             set { it.copy(callsignOnPicture = v, callsign = fromKey ?: it.callsign) }
         }
         if (s.callsignOnPicture) {

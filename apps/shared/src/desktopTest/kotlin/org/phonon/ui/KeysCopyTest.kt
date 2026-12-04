@@ -22,7 +22,7 @@ class KeysCopyTest {
     @Test
     fun aBusyClipboardIsSaidNotThrown() = runDesktopComposeUiTest(412, 860) {
         Core.str("set_home", Files.createTempDirectory("keys").toString())
-        Core.str("make_key", "TEST1")
+        org.phonon.app.CoreKeys.make("TEST1")
         val busy = object : ClipboardManager {
             override fun getText(): AnnotatedString? = null
             override fun setText(annotatedString: AnnotatedString) = throw IllegalStateException("cannot open system clipboard")

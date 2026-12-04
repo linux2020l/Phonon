@@ -95,12 +95,11 @@ class CoreTest {
         Core.str("set_home", home.path)
         val a = "N0AAA " + java.util.Base64.getEncoder().encodeToString(ByteArray(32) { 1 })
         val b = "N0BBB " + java.util.Base64.getEncoder().encodeToString(ByteArray(32) { 2 })
-        Core.str("trust_key", a); Core.str("trust_key", b); Core.str("trust_key", a)   // the third: no duplicate
-        fun calls() = Json.parseToJsonElement(Core.str("trusted_keys")).jsonArray.map {
-            it.jsonObject["callsign"]!!.jsonPrimitive.content }
+        CoreKeys.trust(a); CoreKeys.trust(b); CoreKeys.trust(a)   // the third: no duplicate
+        fun calls() = CoreKeys.trusted().map { it.callsign }
         kotlin.test.assertEquals(listOf("N0AAA", "N0BBB"), calls())
         kotlin.test.assertEquals(2, java.io.File(home, "trusted_keys.txt").readLines().count { it.isNotBlank() })
-        Core.str("untrust_key", a)
+        CoreKeys.untrust(a)
         kotlin.test.assertEquals(listOf("N0BBB"), calls())
         home.deleteRecursively()
     }

@@ -125,6 +125,17 @@ class CoreContractTest {
     }
 
     @Test
+    fun keyAnswersMatchTheKotlinClasses() {
+        assertEquals("{}", Core.str("key_info"))                 // no key yet: CoreKeys.mine() = null
+        val made = txAnswer(KeyInfo.serializer(), Core.str("make_key", "N0KEY"), KeyInfo())
+        assertEquals(made, txAnswer(KeyInfo.serializer(), Core.str("key_info"), KeyInfo()))
+        assertEquals("N0KEY", Core.str("trust_key", made.line))
+        val list = Json.parseToJsonElement(Core.str("trusted_keys")) as kotlinx.serialization.json.JsonArray
+        assertEquals(1, list.size)
+        assertEquals(made, txAnswer(KeyInfo.serializer(), list[0].toString(), KeyInfo()))
+    }
+
+    @Test
     fun receiverAnswersMatchTheKotlinClasses() {
         Core.str("make_key", "N0CALL")
         val signed = receive(sign = true, sealWith = "", passphrases = listOf(""))

@@ -209,7 +209,7 @@ the order in [ROADMAP.md](ROADMAP.md) 1.
 | id | change | status |
 |---|---|---|
 | I1 | Receivers stop sharing one global lock: each handle its own state and lock (`rx::Locked`); the shared RxMemory locked only for a moment | done 2026-12-04 |
-| I2 | A typed core API (`phonon-api` crate: handles, no globals), `phonon-jni` and `phonon-py` thin wrappers over it; the JSON = its typed results serialized + a Kotlin contract test (option A) | steps 1 + 2 done 2026-12-04 (crate, thin bindings); 3 (Kotlin classes + contract test): 3a receiver answers + 3b transmitter done 2026-12-04, 3c-e open; 4 (a transmitter per TxModel / TxQueue) open |
+| I2 | A typed core API (`phonon-api` crate: handles, no globals), `phonon-jni` and `phonon-py` thin wrappers over it; the JSON = its typed results serialized + a Kotlin contract test (option A) | steps 1 + 2 done 2026-12-04 (crate, thin bindings); 3 (Kotlin classes + contract test): 3a receiver, 3b transmitter, 3c keys done 2026-12-04, 3d-e open; 4 (a transmitter per TxModel / TxQueue) open |
 | I3 | `phonon-ffi` removed; Python reaches the core through `phonon-py` only | done 2026-12-04 (I4 step 3) |
 | I4 | Python only on the core: the CLI, the lab and `test_spec.py` stay; the Python protocol (TX and RX), the PySide GUI and the finished experiments go | done 2026-12-04 (every tool on the core, the Python protocol, `phonon-ffi` and the unused `phonon-py` wrappers removed; the core's comments cite the spec) |
 | I5 | The old Android screens are removed after a parity list | done 2026-12-04 |

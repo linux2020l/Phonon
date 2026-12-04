@@ -24,15 +24,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import org.phonon.app.Core
+import org.phonon.app.CoreKeys
+import org.phonon.app.KeyInfo
 
 /** One trusted key: who, its short fingerprint, and the "CALLSIGN KEY" line it came from. */
-data class TrustedKey(val callsign: String, val fingerprint: String, val line: String)
 
 /**
  * Keys (ROADMAP 21, DESIGN T8): my signing key (callsign, fingerprint, the line to give
@@ -45,27 +40,19 @@ fun KeysScreen(wide: Boolean) {
     // bumps after every change, so both cards read the core again
     var version by remember { mutableStateOf(0) }
     val mine = remember(version) { TxModel.keyInfo() }
-    val trusted = remember(version) {
-        runCatching {
-            Json.parseToJsonElement(Core.str("trusted_keys")).jsonArray.map {
-                val o = it.jsonObject
-                TrustedKey(o["callsign"]!!.jsonPrimitive.content, o["fingerprint"]!!.jsonPrimitive.content, o["line"]!!.jsonPrimitive.content)
-            }
-        }.getOrDefault(emptyList())
-    }
+    val trusted = remember(version) { runCatching { CoreKeys.trusted() }.getOrDefault(emptyList()) }
     Panes(wide, { MyKey(mine) { version++ } }, { Trusted(trusted) { version++ } })
 }
 
 @Composable
-private fun MyKey(info: JsonObject, changed: () -> Unit) {
+private fun MyKey(info: KeyInfo?, changed: () -> Unit) {
     val clip = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
     Section(tr("My key")) {
-        val call = info["callsign"]?.jsonPrimitive?.content
-        if (call != null) {
-            Text(call, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-            Text(tr("fingerprint ") + (info["fingerprint"]?.jsonPrimitive?.content ?: ""), fontFamily = FontFamily.Monospace, fontSize = 13.sp)
-            val line = info["line"]?.jsonPrimitive?.content ?: ""
+        if (info != null) {
+            Text(info.callsign, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Text(tr("fingerprint ") + info.fingerprint, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+            val line = info.line
             SelectionContainer { Text(line, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             // the system clipboard can be busy (Windows: another program holds it open): a
             // failed copy is said, it does not throw out of the click (found by MonkeyTest)
@@ -84,7 +71,7 @@ private fun MyKey(info: JsonObject, changed: () -> Unit) {
             OutlinedTextField(newCall, { newCall = it.uppercase().take(16); error = "" }, Modifier.fillMaxWidth(),
                 label = { Text(tr("Callsign")) }, singleLine = true)
             Button(enabled = newCall.isNotBlank(), onClick = {
-                runCatching { Core.str("make_key", newCall.trim()) }
+                runCatching { CoreKeys.make(newCall.trim()) }
                     .onSuccess { changed() }.onFailure { error = it.message ?: "cannot make the key" }
             }) { Text(tr("Make key")) }
             if (error.isNotEmpty()) Text(error, color = LocalSignal.current.bad)
@@ -94,7 +81,7 @@ private fun MyKey(info: JsonObject, changed: () -> Unit) {
 }
 
 @Composable
-private fun Trusted(keys: List<TrustedKey>, changed: () -> Unit) {
+private fun Trusted(keys: List<KeyInfo>, changed: () -> Unit) {
     val sig = LocalSignal.current
     var line by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
@@ -113,7 +100,7 @@ private fun Trusted(keys: List<TrustedKey>, changed: () -> Unit) {
                     // a second tap: removing is not undone by itself
                     TextButton(onClick = { removing = null }) { Text(tr("Keep")) }
                     TextButton(onClick = {
-                        runCatching { Core.str("untrust_key", k.line) }
+                        runCatching { CoreKeys.untrust(k.line) }
                             .onSuccess { note = trf("%s removed", k.callsign); noteBad = false; changed() }
                             .onFailure { note = it.message ?: tr("cannot remove"); noteBad = true }
                         removing = null
@@ -128,7 +115,7 @@ private fun Trusted(keys: List<TrustedKey>, changed: () -> Unit) {
             textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(enabled = line.isNotBlank(), onClick = {
-                runCatching { Core.str("trust_key", line.trim()) }
+                runCatching { CoreKeys.trust(line.trim()) }
                     .onSuccess { call -> note = trf("%s trusted", call); noteBad = false; line = ""; changed() }
                     .onFailure { note = trf("Not added: %s", it.message); noteBad = true }
             }) { Text(tr("Trust")) }

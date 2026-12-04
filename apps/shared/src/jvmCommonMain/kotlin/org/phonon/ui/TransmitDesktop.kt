@@ -309,8 +309,8 @@ private fun TxAdvancedPanel() {
             label = { Text(tr("Passphrase")) }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
             textStyle = MaterialTheme.typography.bodyMedium)
         val k = remember { t.keyInfo() }
-        DeskCheck(tr("Sign"), t.sign && k.isNotEmpty(), { if (k.isNotEmpty()) t.sign = it },
-            if (k.isEmpty()) tr("make a signing key first (Keys)") else tr("with my callsign: legal on amateur bands"))
+        DeskCheck(tr("Sign"), t.sign && k != null, { if (k != null) t.sign = it },
+            if (k == null) tr("make a signing key first (Keys)") else tr("with my callsign: legal on amateur bands"))
     }
 }
 

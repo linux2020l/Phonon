@@ -521,7 +521,8 @@ object TxModel {
     }
 
     /** The key's state for signing: {} = no key yet. */
-    fun keyInfo(): JsonObject = runCatching { Json.parseToJsonElement(Core.str("key_info")).jsonObject }.getOrElse { JsonObject(emptyMap()) }
+    /** My signing key (null: none, or it could not be read). */
+    fun keyInfo(): org.phonon.app.KeyInfo? = runCatching { org.phonon.app.CoreKeys.mine() }.getOrNull()
 }
 
 /** A row of the packet map: one object (picture part, file part), its K and packets sent. */

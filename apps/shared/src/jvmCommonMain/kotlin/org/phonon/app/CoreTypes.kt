@@ -273,3 +273,14 @@ data class BuildOptions(
     /** a tone before the signal for a radio's VOX, seconds */
     val leadInS: Double = 0.0,
 )
+
+// --- the station's keys (phonon-api station.rs) ----------------------------------------------
+
+/** A signing key's public half (phonon-api station.rs KeyInfo): mine or a trusted one. */
+@Serializable
+data class KeyInfo(
+    val callsign: String = "",
+    val fingerprint: String = "",
+    /** "CALLSIGN KEY": what another station pastes to trust it */
+    val line: String = "",
+)
