@@ -49,12 +49,14 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from phonon import channel, image_codec, pipeline
+import phonon_core
+
+from phonon import app, channel, pictures
 
 import bench_codec2
 
 FS = 48000
-REF_SIZE = image_codec.DEFAULT_MAX_SIZE  # 320 x 240
+REF_SIZE = (426, 240)  # the 240p size limit: a 4:3 picture is sent at 320 x 240
 
 # Our modems per channel: the ones whose band fits it (narrow-* and fsk4 for
 # radio, air-* / room-* for speaker -> microphone; acoustic-* until 2026-11-26).
@@ -73,27 +75,25 @@ def reference(image: Path) -> Image.Image:
 
 # --- our protocol -----------------------------------------------------------
 
-def ours_params(spec: str) -> pipeline.ProtocolParams:
-    """ "narrow-qpsk" (default FEC) or "narrow-qpsk/ldpc12" (modem/FEC)."""
-    return pipeline.params_from_spec(spec)
-
-
-def ours_tx(image: Path, spec: str):
-    layout, objects = image_codec.encode_layers(image, "whole", REF_SIZE,
-                                                image_codec.DEFAULT_QUALITY, None)
-    return pipeline.transmit_objects(objects, layout, params=ours_params(spec))
+def ours_tx(image: Path, spec: str) -> np.ndarray:
+    """ "narrow-qpsk" (default FEC) or "narrow-qpsk/ldpc12": the picture as the apps send
+    it (whole, 240p, quality 50), by the core's transmitter."""
+    modem, fec = app.split_spec(spec)
+    info = app.set_picture(pictures.open_upright(image), modem, "whole", None, REF_SIZE)
+    lay = info["layout"]
+    sig, _ = phonon_core.transmit_objects_bytes(
+        info["objects"], (lay["mode"], lay["width"], lay["height"], lay["cols"], lay["rows"]),
+        1, modem, fec=fec)
+    return np.frombuffer(sig, dtype="<f8").copy()
 
 
 def ours_rx(rx: np.ndarray, ref: Image.Image) -> float | None:
-    """PSNR of the received picture, or None if no complete picture arrived."""
-    try:
-        r = pipeline.receive(rx)
-    except pipeline.ReceiveError:
+    """PSNR of the received picture, or None if no complete picture arrived (the core's
+    receiver)."""
+    d, _, _ = phonon_core.receive_bytes(np.ascontiguousarray(rx, dtype="<f8").tobytes(), True, False, None)
+    if d is None or not all(v is not None for v in d["objects"].values()):
         return None
-    if not r.ok:
-        return None
-    pic = image_codec.compose(r.layout, r.objects)
-    return image_codec.psnr(ref, pic.image) if pic else None
+    return pictures.psnr(ref, pictures.decode_image(d["objects"][0]))
 
 
 # --- SSTV -------------------------------------------------------------------
@@ -164,7 +164,7 @@ def sstv_rx(rx: np.ndarray, ref: Image.Image) -> float | None:
     if not pics:
         return None
     pic = pics[0].convert("RGB").crop((0, 0) + REF_SIZE)
-    return image_codec.psnr(ref, pic)
+    return pictures.psnr(ref, pic)
 
 
 # --- the comparison ---------------------------------------------------------
@@ -229,10 +229,8 @@ def main() -> int:
         # Loss of each SSTV format itself (no channel): part of the ideal bound.
         format_psnr = {m: sstv_rx(tx["sstv", m], ref) for m in SSTV_MODES}
     # codec2 carries exactly our WebP bytes, so a complete picture has our PSNR.
-    _, objects = image_codec.encode_layers(a.image, "whole", REF_SIZE,
-                                           image_codec.DEFAULT_QUALITY, None)
-    webp = objects[0]
-    webp_psnr = image_codec.psnr(ref, image_codec.decode_image(webp))
+    webp = app.set_picture(pictures.open_upright(a.image), "fsk4", "whole", None, REF_SIZE)["objects"][0]
+    webp_psnr = pictures.psnr(ref, pictures.decode_image(webp))
     if "codec2" in a.systems:
         for m in bench_codec2.MODES:
             x, _ = bench_codec2.transmit(webp, m)

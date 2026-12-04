@@ -29,14 +29,14 @@ import sys
 import time
 from pathlib import Path
 
-from phonon import audio_io, hwtest, probe
+from phonon import app, audio_io, hwtest, probe
 import probe as probe_cli  # the probe.py script next to this one: report + plot
 
 
 def _spec(text: str) -> str:
     """argparse check of a MODEM or MODEM/FEC name."""
     try:
-        hwtest.split_spec(text)
+        app.split_spec(text)
     except ValueError as e:
         raise argparse.ArgumentTypeError(str(e))
     return text

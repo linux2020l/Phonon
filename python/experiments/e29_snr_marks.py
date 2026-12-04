@@ -1,8 +1,8 @@
 """E29: calibrate the receiver's "needs ~N dB" marks (rx_status.need_db) on live sound.
 
 The marks were measured on AWGN (DESIGN E21). The author sees modems decode below them in
-a room, so this replays every live recording, cuts it into transmissions (as
-live_regress.py does), and keeps every data block the receiver reports: its displayed SNR
+a room, so this replays every live recording through the apps' stream receiver
+(phonon/recordings.py: every transmission on its own), and keeps every data block it reports: its displayed SNR
 (DemodResult.snr_db) and how many of its codewords decoded in the FIRST pass (what the live
 receiver shows). Per modulation + FEC rate it then finds:
 
@@ -16,8 +16,8 @@ receiver shows). Per modulation + FEC rate it then finds:
     python experiments/e29_snr_marks.py            # ~5-10 min on all cores -> out/e29/
     python experiments/e29_snr_marks.py --report   # only the tables, from out/e29/blocks.json
 
-Runs on the Rust core's receiver (what the apps run). Recordings in a header older than v7
-cannot be read and are skipped. Not normative: display marks only.
+Runs on the Rust core's receiver (what the apps run). Recordings in a header older than the
+receiver's cannot be read and give nothing. Not normative: display marks only.
 """
 from __future__ import annotations
 
@@ -34,61 +34,41 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
-import live_regress as lr  # noqa: E402
+from phonon import recordings  # noqa: E402
 
-OUT = lr.ROOT / "out" / "e29"
-# live_regress's recordings plus everything pulled from the phone app (recordings/ holds
-# the full set; phone/*.wav are copies of some of them).
-GLOBS = lr.DEFAULT_GLOBS + ["out/live/phone/recordings/live_*.wav"]
+OUT = recordings.ROOT / "out" / "e29"
+# the lab's recordings plus everything pulled from the phone app (recordings/ holds the
+# full set; phone/*.wav are copies of some of them).
+GLOBS = recordings.DEFAULT_GLOBS + ["out/live/phone/recordings/live_*.wav"]
 STAMP = re.compile(r"live_\d{8}_\d{6}")
+ORDER = ["bpsk", "qpsk", "16qam", "64qam", "256qam", "1024qam", "4096qam"]   # slowest first
 
 
 def _files() -> list[str]:
     """Every recording once: copies of the same take (same live_DATE_TIME stamp) count once."""
     seen, out = set(), []
-    for g in GLOBS:
-        for f in sorted(lr.ROOT.glob(g)):
-            if any(k in f.name for k in lr.SKIP):
-                continue
-            m = STAMP.search(f.name)
-            key = m.group(0) if m else str(f)
-            if key not in seen:
-                seen.add(key)
-                out.append(str(f))
+    for f in recordings.files(GLOBS):
+        m = STAMP.search(f.name)
+        key = m.group(0) if m else str(f)
+        if key not in seen:
+            seen.add(key)
+            out.append(str(f))
     return out
 
 
-def _decode(x) -> dict:
-    from phonon import pipeline
-    blocks = []
-
-    def events(kind, **d):
-        if kind == "block":
-            blocks.append(dict(snr=d.get("snr_db"), ok=d["ok"], n=d["n"],
-                               modem=d.get("modem"), fec=d.get("fec")))
-    try:
-        r = pipeline.receive(x, events=events)
-        res = dict(ok=bool(r.ok), modem=r.modem, fec=r.fec)
-    except pipeline.ReceiveError as e:
-        res = dict(ok=False, error=str(e)[:80])
-    res["blocks"] = blocks
-    return res
-
-
 def one_file(path: str) -> list[tuple[str, dict]]:
-    from phonon import audio_io, rust_core
-    if not rust_core.enable():
-        raise SystemExit("the core's module is not built (maturin develop)")
+    """Every transmission of a recording: ok, modem, fec and its blocks (first pass)."""
+    from phonon import audio_io
     x, _ = audio_io.load_recording(path)
-    name = Path(path).relative_to(lr.ROOT / "out" / "live").as_posix()
-    starts = lr._starts(x)
-    if len(starts) <= 1:
-        return [(name, _decode(x))]
-    lead = int(lr.LEAD_S * lr.SR)
+    name = Path(path).relative_to(recordings.ROOT / "out" / "live").as_posix()
     out = []
-    for i, s in enumerate(starts):
-        end = starts[i + 1] - lead if i + 1 < len(starts) else len(x)
-        out.append((f"{name}#{i}", _decode(x[max(0, s - lead):end])))
+    for i, t in enumerate(recordings.transmissions(x)):
+        blocks = [dict(snr=b["snr_db"], ok=b["ok"], n=b["n"], modem=b["modem"], fec=b["fec"])
+                  for b in t["blocks"]]
+        res = dict(ok=t["ok"], modem=t.get("modem"), fec=t.get("fec"), blocks=blocks)
+        if "error" in res:
+            res["error"] = t["error"]
+        out.append((f"{name}#{i}", res))
     return out
 
 
@@ -105,10 +85,16 @@ def run() -> dict:
                           f"{'OK ' if v['ok'] else 'no '}{v.get('modem') or '':16} "
                           f"{len(v['blocks'])} blocks", flush=True)
     OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / "blocks.json").write_text(json.dumps(dict(commit=lr._git("describe", "--always", "--dirty"),
+    (OUT / "blocks.json").write_text(json.dumps(dict(commit=recordings.git("describe", "--always", "--dirty"),
                                                      results=res), indent=1))
     print(f"-> {OUT / 'blocks.json'} ({time.time() - t0:.0f} s)")
     return res
+
+
+def _modulation(modem: str) -> str:
+    """"air-1024qam-lo64@300-9000" -> "1024qam" (an uneven modem: its main modulation)."""
+    parts = modem.split("@")[0].split("-")
+    return parts[1] if len(parts) > 1 else parts[0]
 
 
 def _split(points: list[tuple[float, bool]]) -> float | None:
@@ -128,22 +114,21 @@ def _split(points: list[tuple[float, bool]]) -> float | None:
 
 
 def report(res: dict) -> str:
-    from phonon import rx_status
-    from phonon.modem import base_modulation, split_band
+    import phonon_core
     groups = defaultdict(lambda: dict(blocks=[], complete=[], failed=[], modems=set()))
     for v in res.values():
         bl = [b for b in v["blocks"] if b["snr"] is not None and b["modem"]]
         if not bl:
             continue
         for b in bl:
-            g = groups[(base_modulation(b["modem"]), b["fec"])]
+            g = groups[(_modulation(b["modem"]), b["fec"])]
             g["blocks"].append(b)
-            g["modems"].add(split_band(b["modem"])[0])
+            g["modems"].add(b["modem"].split("@")[0])
         snrs = sorted(b["snr"] for b in bl)
         med = snrs[len(snrs) // 2]
-        g = groups[(base_modulation(bl[0]["modem"]), bl[0]["fec"])]
+        g = groups[(_modulation(bl[0]["modem"]), bl[0]["fec"])]
         (g["complete"] if v["ok"] else g["failed"]).append(med)
-    order = list(rx_status._NEED_DEFAULT)
+    order = ORDER
     lines = ["| modulation | FEC | blocks (good/bad) | AWGN mark | live mark50 | clean (lowest) "
              "| complete (lowest median) | transmissions ok/all | modems |",
              "|---|---|---|---|---|---|---|---|---|"]
@@ -154,7 +139,7 @@ def report(res: dict) -> str:
         m50 = _split(pts)
         clean = min((b["snr"] for b in g["blocks"] if b["ok"] == b["n"]), default=None)
         comp = min(g["complete"], default=None)
-        awgn = rx_status.need_db(mod, fec)
+        awgn = phonon_core.need_db(f"air-{mod}", fec)    # the AWGN mark of that modulation
         f = lambda x: "-" if x is None else f"{x:.1f}"
         lines.append(f"| {mod} | {fec} | {good}/{len(pts) - good} | {f(awgn)} | {f(m50)} | {f(clean)} "
                      f"| {f(comp)} | {len(g['complete'])}/{len(g['complete']) + len(g['failed'])} "

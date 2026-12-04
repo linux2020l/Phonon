@@ -155,14 +155,13 @@ def run_case(room_seed: int, modem: str, snr: float) -> dict:
 # ---------------------------------------------------------------- main
 
 def build_tx(n_bytes: int) -> dict:
-    from phonon import pipeline, rust_core
-    rust_core.enable()   # the core's transmitter (the apps'); falls back to the reference
+    from phonon import measure    # the core's transmitter (the apps')
     (OUT / "tx").mkdir(parents=True, exist_ok=True)
     payload = np.random.default_rng(32).integers(0, 256, n_bytes, dtype=np.uint8).tobytes()
     (OUT / "tx" / "payload.bin").write_bytes(payload)
     airtime = {}
     for m in MODEMS:
-        x = pipeline.transmit(payload, params=pipeline.ProtocolParams(modem=m))
+        x = measure.transmit_payload(payload, m)
         x = np.concatenate([x, np.zeros(FS // 2)])   # room tail + receiver flush
         np.save(OUT / "tx" / f"{m}.npy", x.astype(np.float64))
         airtime[m] = len(x) / FS

@@ -47,16 +47,6 @@ MODEMS = ["air-16qam/ldpc", "room-16qam/ldpc", "air-16qam/ldpc23",
           "air-qpsk/ldpc", "room-qpsk/ldpc"]
 
 
-def split_spec(spec: str) -> tuple[str, str | None]:
-    """"MODEM/FEC" or "MODEM" -> (modem, fec or None); ValueError if unknown."""
-    modem, _, fec = spec.partition("/")
-    if modem not in app.modems() or app.is_analog(modem) or app.is_neural(modem):
-        raise ValueError(f"{modem!r}: not one of the digital modems ({', '.join(app.modems())})")
-    if fec and fec not in app.fec_names():
-        raise ValueError(f"{fec!r}: FEC is one of {', '.join(app.fec_names())}")
-    return modem, fec or None
-
-
 class _Writer:
     """A 16-bit WAV written piece by piece: mono for "both", else stereo with the other
     channel silent (a laptop plays it from ONE speaker: two make a comb filter, run 5)."""
@@ -89,7 +79,7 @@ class _Writer:
 
 def build(image: Path, modems=MODEMS, out: Path = Path("hwtest.wav"), speaker: str = "left") -> dict:
     """Write the test WAV to `out` (never whole in memory) and return its schedule."""
-    specs = [(m, *split_spec(m)) for m in modems]
+    specs = [(m, *app.split_spec(m)) for m in modems]
     info = app.set_picture(pictures.open_upright(image), specs[0][1])
     w = _Writer(out, speaker)
     sections = []

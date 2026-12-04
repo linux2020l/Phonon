@@ -68,6 +68,16 @@ class Config:
         return _info(self, n_bytes)
 
 
+def transmit_payload(payload: bytes, modem: str, fm_emphasis_comp: bool = False,
+                     lead_in_s: float = 0.0) -> np.ndarray:
+    """One opaque payload (raw layout, one object) with the modem's default FEC, depth and
+    repair, by the core's transmitter (the apps'): what E32 / E33 send through a channel.
+    lead_in_s: a tone before the first preamble (a radio's VOX opening, E33)."""
+    sig, _ = core.transmit_objects_bytes([payload], (0, 0, 0, 1, 1), 1, modem, lead_in_s=lead_in_s,
+                                         fm_emphasis_comp=fm_emphasis_comp)
+    return np.frombuffer(sig, dtype="<f8").copy()
+
+
 @lru_cache(maxsize=64)
 def _info(cfg: Config, n_bytes: int) -> dict:
     return cfg.transmit(bytes(n_bytes))[2]

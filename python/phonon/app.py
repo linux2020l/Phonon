@@ -78,6 +78,16 @@ def with_band(modem: str, band: tuple[int, int] | None) -> str:
     return call("modem_with_band", modem, band[0], band[1])
 
 
+def split_spec(spec: str) -> tuple[str, str | None]:
+    """"MODEM/FEC" or "MODEM" -> (modem, fec or None); ValueError if unknown."""
+    modem, _, fec = spec.partition("/")
+    if modem not in modems() or is_analog(modem) or is_neural(modem):
+        raise ValueError(f"{modem!r}: not one of the digital modems ({', '.join(modems())})")
+    if fec and fec not in fec_names():
+        raise ValueError(f"{fec!r}: FEC is one of {', '.join(fec_names())}")
+    return modem, fec or None
+
+
 # --- keys ----------------------------------------------------------------------------------
 
 def keys_home() -> Path:

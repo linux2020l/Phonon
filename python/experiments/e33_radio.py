@@ -61,15 +61,13 @@ def tx_name(modem: str, comp: bool, lead_in_s: float) -> str:
 
 def build_tx(variants: list[tuple[str, bool, float]]) -> dict:
     """Every (modem, fm-comp, lead-in) transmission once, by the core's transmitter."""
-    from phonon import pipeline, rust_core
-    rust_core.enable()
+    from phonon import measure    # the core's transmitter (the apps')
     (OUT / "tx").mkdir(parents=True, exist_ok=True)
     payload = np.random.default_rng(33).integers(0, 256, PAYLOAD_BYTES, dtype=np.uint8).tobytes()
     (OUT / "tx" / "payload.bin").write_bytes(payload)
     airtime = {}
     for modem, comp, lead in variants:
-        p = pipeline.ProtocolParams(modem=modem, fm_emphasis_comp=comp, lead_in_s=lead)
-        x = pipeline.transmit(payload, params=p)
+        x = measure.transmit_payload(payload, modem, fm_emphasis_comp=comp, lead_in_s=lead)
         x = np.concatenate([x, np.zeros(FS // 2)])     # squelch tail + receiver flush
         name = tx_name(modem, comp, lead)
         np.save(OUT / "tx" / f"{name}.npy", x.astype(np.float64))
