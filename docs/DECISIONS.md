@@ -155,7 +155,9 @@ format kept for recordings nobody else has would block them.
 with an older revision's receiver (VERSIONS.md: a worktree of it). Every change still updates PROTOCOL.md, its
 test vector and this file in the same commit, and bumps TX / RX versions.
 **Revisit if**: the freeze: then C6's rules apply (permanent ids, new header version read
-alongside the old), after renumbering the modem ids.
+alongside the old), after renumbering the modem ids. Planned (the author, 2026-12-04:
+"probably"): frozen with 1.0, after all the live tests; new modem ideas then go on in
+branches; a critical flaw found later may still break compatibility, and users update.
 
 ### A9. Apps: one Compose Multiplatform UI on the Rust core, no Python (2026-11-28)
 **Decision** (the author): the 1.0 release is an ordinary installable app on the phone (APK)
