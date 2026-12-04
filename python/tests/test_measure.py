@@ -49,3 +49,19 @@ def test_info_and_params_like():
     class Params:   # the fields of pipeline.ProtocolParams that Config.of reads
         modem, fec, rs_parity, interleave_depth, repair_fraction, use_erasures = "fsk4", "rs", 32, 4, 0.2, True
     assert measure.Config.of(Params()) == measure.Config("fsk4", "rs", 32, 4, 0.2, True)
+
+
+@pytest.mark.parametrize("name, snr_db", [("narrow-bpsk", 0), ("narrow-qpsk", 4), ("narrow-16qam", 12)])
+def test_ofdm_ber_within_1_5_db_of_theory(name, snr_db):
+    """The core's OFDM block on the ideal channel: implementation loss (pilot-based
+    channel estimation) must stay small, the measured BER no worse than theory at 1.5 dB
+    lower SNR (CLAUDE.md: if not, the measurement is wrong, not the theory). PAPR
+    reduction off: its clipping noise is a separate, deliberate cost."""
+    import phonon_core as core
+    rng = np.random.default_rng(1)
+    data = rng.bytes(4080)
+    x = np.concatenate([np.zeros(5000), 0.5 * np.asarray(core.ofdm_modulate_block(name, data, False)), np.zeros(5000)])
+    y = channel.add_noise(x, snr_db, measure.SAMPLE_RATE, rng)
+    got = core.ofdm_demodulate_block(name, y.tolist(), 5000, len(data))
+    ber = measure.count_bit_errors(data, got) / (len(data) * 8)
+    assert measure.theory_ber(snr_db, name) < ber < measure.theory_ber(snr_db - 1.5, name)

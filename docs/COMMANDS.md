@@ -22,7 +22,7 @@ Paths in the examples are relative to that folder.
 | audio devices (only `abtest.py`) | `& $py -m pip install sounddevice` |
 | encryption | `& $py -m pip install pynacl==1.5.0` |
 | SSTV comparison | `& $py -m pip install sstv` (only `compare.py`) |
-| ML venv | new venv `imgsound-ml`, `pip install torch --index-url https://download.pytorch.org/whl/cu128`, then `requirements.txt`; DIV2K photos in `%USERPROFILE%\datasets\div2k` |
+| ML venv | new venv `imgsound-ml`, `pip install torch --index-url https://download.pytorch.org/whl/cu128`, then `requirements.txt`, then the core's module into it (its training channel takes the OFDM grid from the core: from `core/`, `$env:VIRTUAL_ENV = "$env:USERPROFILE\.venvs\imgsound-ml"; & "$env:USERPROFILE\.venvs\imgsound\Scripts\maturin.exe" develop --release -m phonon-py/Cargo.toml`); DIV2K photos in `%USERPROFILE%\datasets\div2k` |
 | core into the main venv | `& "$env:USERPROFILE\.venvs\imgsound\Scripts\maturin.exe" develop --release -m phonon-py/Cargo.toml` (from `core/`, `VIRTUAL_ENV` set) |
 | native library for Python | `& $py ../core/build_native.py` -> `python/phonon/_native/` (ctypes) |
 | codec2 (comparison) | `libcodec2.dll` in `%USERPROFILE%\.venvs\codec2` (from the FreeDATA wheel, see `bench_codec2.py`); auto mode blocks loading it, the author runs it with `!` |

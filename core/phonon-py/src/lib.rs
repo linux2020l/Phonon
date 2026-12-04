@@ -209,6 +209,77 @@ fn protocol_tables(py: Python<'_>) -> PyResult<Bound<'_, pyo3::types::PyDict>> {
     Ok(d)
 }
 
+/// What the apps' modem table and the lab tools need to know of a modem, from the core
+/// (DECISIONS I4: the Python twin that answered this is gone): {"analog", "band"} for
+/// every modem; for a digital one also "bit_rate" (data bits per second, pilots and
+/// prefix excluded), "fec", "depth", "repair" (the defaults), "fast_header" (a fast or
+/// air header, not the robust one) and "airtime_s" (one object of `payload` bytes).
+#[pyfunction]
+#[pyo3(signature = (name, payload=4000))]
+fn modem_facts<'py>(py: Python<'py>, name: &str, payload: usize) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+    let d = pyo3::types::PyDict::new(py);
+    let base = ic::header::split_band(name).map(|(b, _)| b.to_string()).unwrap_or_else(|_| name.to_string());
+    d.set_item("analog", ic::analog::is_analog(name) || ic::jscc::is_neural(name))?;
+    d.set_item("band", ic::header::supports_band(&base))?;
+    if ic::analog::is_analog(name) || ic::jscc::is_neural(name) {
+        return Ok(d);
+    }
+    let p = ic::tx::TxParams::new(name, None, 0, None, None)
+        .ok_or_else(|| PyValueError::new_err(format!("unknown modem {name:?}")))?;
+    let bit_rate = match ic::segment::RxModem::by_name(name) {
+        Some(ic::segment::RxModem::Ofdm(m)) => {
+            let rows = &m.row_bits;
+            rows.iter().sum::<usize>() as f64 / rows.len() as f64 * ic::ofdm::SAMPLE_RATE / m.profile.symbol() as f64
+        }
+        Some(ic::segment::RxModem::Fsk(f)) => f.baud * 2.0,
+        None => return Err(PyValueError::new_err(format!("unknown modem {name:?}"))),
+    };
+    let raw = ic::header::Layout { mode: ic::picture::LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+    let obj = vec![0u8; payload];
+    let airtime = ic::tx::airtime_objects(&[&obj], &raw, &p, 0, 0.0).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    d.set_item("bit_rate", bit_rate)?;
+    d.set_item("fec", p.fec.clone())?;
+    d.set_item("depth", p.depth)?;
+    d.set_item("repair", p.repair_fraction)?;
+    d.set_item("fast_header", p.header_kind() != ic::header::Kind::Robust)?;
+    d.set_item("airtime_s", airtime)?;
+    Ok(d)
+}
+
+/// An OFDM modem's grid (E27's training channel builds the same grid in PyTorch):
+/// fft_size, cp, backoff, symbol, pilot_spacing (a carrier j of symbol s is a pilot when
+/// (j + s) % pilot_spacing == 0; its value: PROTOCOL 6.3), carriers (FFT bins), bpc of
+/// the main modulation; and the transmitter's level constants output_rms, clip,
+/// papr_iterations.
+#[pyfunction]
+fn ofdm_layout<'py>(py: Python<'py>, name: &str) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+    let m = ic::ofdm::OfdmModem::by_name(name)
+        .ok_or_else(|| PyValueError::new_err(format!("unknown OFDM modem {name:?}")))?;
+    let d = pyo3::types::PyDict::new(py);
+    d.set_item("fft_size", m.profile.fft_size)?;
+    d.set_item("cp", m.profile.cp)?;
+    d.set_item("backoff", m.profile.backoff)?;
+    d.set_item("symbol", m.profile.symbol())?;
+    d.set_item("pilot_spacing", m.profile.pilot_spacing)?;
+    d.set_item("carriers", m.carriers.clone())?;
+    d.set_item("bpc", m.classes[0].bpc)?;
+    d.set_item("output_rms", ic::ofdm::OUTPUT_RMS)?;
+    d.set_item("clip", ic::ofdm::CLIP)?;
+    d.set_item("papr_iterations", ic::ofdm::PAPR_ITERATIONS)?;
+    Ok(d)
+}
+
+/// OFDM receiver by modem name: the n_bytes of one block starting at `start` (hard
+/// decisions), or None when the audio is too short. For the ideal-channel BER against
+/// theory (CLAUDE.md: the implementation loss must stay small).
+#[pyfunction]
+fn ofdm_demodulate_block<'py>(py: Python<'py>, name: &str, samples: Vec<f64>, start: usize, n_bytes: usize)
+                              -> PyResult<Option<Bound<'py, PyBytes>>> {
+    let m = ic::ofdm::OfdmModem::by_name(name)
+        .ok_or_else(|| PyValueError::new_err(format!("unknown OFDM modem {name:?}")))?;
+    Ok(m.demodulate_block(&samples, start, n_bytes, 0.0, None, None).ok().map(|r| PyBytes::new(py, &r.data)))
+}
+
 #[pyfunction]
 fn ofdm_samples_for_bytes(name: &str, n_bytes: usize) -> PyResult<usize> {
     let m = ic::ofdm::OfdmModem::by_name(name)
@@ -1269,6 +1340,9 @@ fn phonon_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ofdm_modulate_block, m)?)?;
     m.add_function(wrap_pyfunction!(header_encode, m)?)?;
     m.add_function(wrap_pyfunction!(protocol_tables, m)?)?;
+    m.add_function(wrap_pyfunction!(modem_facts, m)?)?;
+    m.add_function(wrap_pyfunction!(ofdm_layout, m)?)?;
+    m.add_function(wrap_pyfunction!(ofdm_demodulate_block, m)?)?;
     m.add_function(wrap_pyfunction!(ofdm_samples_for_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(fsk_modulate, m)?)?;
     m.add_function(wrap_pyfunction!(fsk_demodulate_block, m)?)?;

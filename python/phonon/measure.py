@@ -23,7 +23,6 @@ from scipy.stats import binom
 import phonon_core as core
 
 from . import channel
-from .modem import get_modem   # theory formulas only (to move here with I4 step 4)
 
 SAMPLE_RATE = 48000
 CODEWORD_SIZE = 255   # bytes of one FEC codeword (RS(255, k); LDPC codewords are as long)
@@ -141,9 +140,44 @@ def run_trial(
 
 # --- theory for the ideal AWGN channel --------------------------------------
 
+def _fsk_ser(snr_db, baud: float):
+    """4-FSK (non-coherent, orthogonal tones) symbol error rate. SNR (3 kHz) -> Es/N0 =
+    SNR * 3000 / baud. Ps = sum_{k=1}^{M-1} (-1)^(k+1) C(M-1,k)/(k+1) exp(-k/(k+1) Es/N0)."""
+    from math import comb
+    m = 4
+    esn0 = 10 ** (np.asarray(snr_db, dtype=float) / 10) * 3000.0 / baud
+    return sum((-1) ** (k + 1) * comb(m - 1, k) / (k + 1) * np.exp(-k / (k + 1) * esn0)
+               for k in range(1, m))
+
+
+def _ofdm_ebn0(snr_db, layout: dict):
+    """SNR in 3 kHz -> Eb/N0 of the data bits. Power is shared equally by all carriers
+    (pilots included) and the cyclic prefix carries no new information:
+        Eb/N0 = SNR * 3000 * T_symbol / (n_carriers * bits_per_carrier)."""
+    snr = 10 ** (np.asarray(snr_db, dtype=float) / 10)
+    return snr * 3000.0 * (layout["symbol"] / SAMPLE_RATE) / (len(layout["carriers"]) * layout["bpc"])
+
+
 def theory_ber(snr_db, modem: str = "fsk4"):
-    """Raw BER of the modem in AWGN at this SNR (in 3 kHz)."""
-    return get_modem(modem).theory_ber(snr_db)
+    """Raw BER of the modem in AWGN at this SNR (in 3 kHz). fsk4: all 3 wrong symbols
+    equally likely, BER = Ps * 2/3. OFDM (coherent, perfect channel knowledge): BPSK and
+    Gray QPSK Q(sqrt(2 Eb/N0)); denser: the Gray 16QAM nearest-neighbour approximation."""
+    from scipy.special import erfc
+    if modem == "fsk4":
+        return _fsk_ser(snr_db, core.modem_facts(modem)["bit_rate"] / 2) * 2 / 3
+    lay = core.ofdm_layout(modem)
+    e = _ofdm_ebn0(snr_db, lay)
+    if lay["bpc"] <= 2:
+        return 0.5 * erfc(np.sqrt(e))
+    return 3 / 8 * erfc(np.sqrt(0.4 * e))
+
+
+def theory_byte_error(snr_db, modem: str = "fsk4"):
+    """Probability that a byte is wrong: fsk4 = 4 symbols, any of them wrong; OFDM = at
+    least one of 8 independent bits wrong."""
+    if modem == "fsk4":
+        return 1 - (1 - _fsk_ser(snr_db, core.modem_facts(modem)["bit_rate"] / 2)) ** 4
+    return 1 - (1 - theory_ber(snr_db, modem)) ** 8
 
 
 def theory_codeword_failure(snr_db, rs_parity: int, modem: str = "fsk4"):
@@ -152,5 +186,5 @@ def theory_codeword_failure(snr_db, rs_parity: int, modem: str = "fsk4"):
     Byte errors are taken as independent (true for AWGN), so the number of bad
     bytes in a codeword is binomial(255, p_byte).
     """
-    p_byte = get_modem(modem).theory_byte_error(snr_db)
+    p_byte = theory_byte_error(snr_db, modem)
     return binom.sf(rs_parity // 2, CODEWORD_SIZE, p_byte)  # P(errors > t)

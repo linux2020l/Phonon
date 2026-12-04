@@ -1,21 +1,76 @@
-"""Write core/phonon-jni/src/table.json: the texts and numbers the app shows about the
-modems (labels, descriptions, hints, TX / RX versions), taken from the Python
-reference by running it. The JNI layer embeds the file; tests/test_core_checks.py fails when it
-is out of date. Run from python/ after changing a modem, a hint or a version:
+"""Write core/phonon-jni/src/table.json: the texts and numbers the apps show about the
+modems (labels, descriptions, hints, TX / RX versions). The texts live here (the apps'
+words, not the protocol's); every number comes from the core (phonon_core.modem_facts:
+bit rate, default FEC, depth, repair, header kind, airtime), the versions from
+phonon/versions.py. The JNI layer embeds the file; tests/test_core_checks.py fails when
+it is out of date. Run from python/ after changing a modem, a text or a version:
 
     & $py ../core/phonon-jni/make_modem_table.py
+
+(Until DECISIONS I4 the texts and numbers came from the Python twin of the protocol; the
+first table made this way was byte-identical to its last one.)
 """
 import json
 import sys
 from pathlib import Path
 
+import phonon_core
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))   # the phonon package
-from phonon import analog, modem as modem_lib, pipeline, versions
-from phonon.modem import MODEMS, get_modem
+from phonon import versions  # noqa: E402
 
 OUT = Path(__file__).with_name("src") / "table.json"
-RANK_BYTES = 4000          # android_bridge.RANK_BYTES: modems ranked by airtime for 4 kB
+RANK_BYTES = 4000          # the modems are ranked by their airtime for 4 kB
 
+# (digital modems, then the analog ones)
+DIGITAL = ['fsk4', 'narrow-bpsk', 'narrow-qpsk', 'narrow-16qam', 'room-bpsk', 'room-qpsk', 'room-16qam', 'air-bpsk', 'air-qpsk', 'air-16qam', 'air-64qam', 'air-256qam', 'air-1024qam', 'air-4096qam', 'ultra-bpsk', 'ultra-qpsk', 'ultra-16qam', 'ultra-64qam', 'ultra-256qam', 'air-1024qam-lo64']
+ANALOG = ['air-analog']
+DESCRIPTIONS = {
+    'fsk4': '4-FSK, 250 baud, tones 1000-1750 Hz, constant envelope',
+    'narrow-bpsk': 'OFDM BPSK (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms',
+    'narrow-qpsk': 'OFDM QPSK (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms',
+    'narrow-16qam': 'OFDM 16QAM (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms',
+    'room-bpsk': 'OFDM BPSK (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms',
+    'room-qpsk': 'OFDM QPSK (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms',
+    'room-16qam': 'OFDM 16QAM (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms',
+    'air-bpsk': 'OFDM BPSK (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms',
+    'air-qpsk': 'OFDM QPSK (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms',
+    'air-16qam': 'OFDM 16QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms',
+    'air-64qam': 'OFDM 64QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms',
+    'air-256qam': 'OFDM 256QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms',
+    'air-1024qam': 'OFDM 1024QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms',
+    'air-4096qam': 'OFDM 4096QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms',
+    'ultra-bpsk': 'OFDM BPSK (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms',
+    'ultra-qpsk': 'OFDM QPSK (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms',
+    'ultra-16qam': 'OFDM 16QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms',
+    'ultra-64qam': 'OFDM 64QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms',
+    'ultra-256qam': 'OFDM 256QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms',
+    'air-1024qam-lo64': 'OFDM 1024QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms',
+    'air-analog': 'ANALOG picture (experimental), line scan over OFDM (air profile, 1564 carriers in 12 bands of rows): noise softens it, a lost band costs lines, never the whole picture',
+    'air-jscc-h16-ml': 'ANALOG picture (experimental), line scan over OFDM (air profile, 1564 carriers in 12 bands of rows): noise softens it, a lost band costs lines, never the whole picture',
+    'air-jscc-c16-ml': 'ANALOG picture (experimental), line scan over OFDM (air profile, 1564 carriers in 12 bands of rows): noise softens it, a lost band costs lines, never the whole picture',
+}
+HINTS = {
+    'air-256qam': 'EXPERIMENTAL: close range or cable (simulated from ~33 dB SNR; ~42 kbit/s net, 58 with LDPC 7/8); not tested live yet',
+    'air-4096qam': 'EXPERIMENTAL: 12 bits per carrier, ~61 kbit/s net; simulated from ~48 dB, with a raw BER of 1 % from the DAC limit alone: cable first',
+    'air-1024qam': 'EXPERIMENTAL: live over the air, phone at the laptop: 4K photo at 53 kbit/s net (2026-11-26); cable ~70 with LDPC 7/8 (simulated)',
+    'air-1024qam-lo64': "EXPERIMENTAL: air-1024qam with the carriers below 2.7 kHz at 64QAM (a speaker's weak low end; E23): 5 % slower, should decode where air-1024qam just fails; not tested live yet",
+    'air-64qam': 'EXPERIMENTAL: needs a very clean path (phone right at the speaker); failed live at ~1 m (2026-11-25)',
+    'air-16qam': 'fastest at close range (laptop <-> phone, < 1 m) and for the audio cable; a moving hand or phone costs blocks',
+    'air-qpsk': 'half the speed of air-16qam, close range; a moving hand did not hurt it in any test',
+    'air-bpsk': 'close range, most robust of the air modes',
+    'room-16qam': 'speaker -> mic across a room (1-3 m), still air',
+    'room-qpsk': 'across a room (1-3 m), robust',
+    'room-bpsk': 'the most robust mode in a reverberant room: the only one that decoded at ~2 m',
+    'fsk4': 'FM / SSB radio without fading: works down to ~0 dB SNR, slow; NOT for HF skywave (fails on 2 ms multipath: use narrow-bpsk, DESIGN E6)',
+    'narrow-bpsk': 'HF skywave (SSB, 100-1000+ km): the most robust there, ~6 dB on moderate / poor fading (simulated, DESIGN E6)',
+    'narrow-qpsk': "HF / radio, twice narrow-bpsk's speed; ~9-12 dB on HF fading",
+    'ultra-bpsk': 'EXPERIMENTAL: near ultrasound 17.4-20.4 kHz (inaudible to most adults); most robust of them; speaker -> mic directly, no radio, no Telegram',
+    'ultra-qpsk': "EXPERIMENTAL: near ultrasound, twice ultra-bpsk's speed",
+    'ultra-16qam': 'EXPERIMENTAL: near ultrasound, close range, hold the phone still',
+    'ultra-64qam': 'EXPERIMENTAL: near ultrasound, very close range (not tested live)',
+    'ultra-256qam': 'EXPERIMENTAL: near ultrasound, needs ~30 dB at 19 kHz (not tested live)',
+}
 
 # the neural modems' labels (DECISIONS F3): what tells them apart (DESIGN E27, equal airtime)
 # V2 = the newer model, V1 = the older (the author, 2026-12-02: h16 / c16 were easy to mix up);
@@ -24,30 +79,28 @@ NEURAL = {"air-jscc-h16-ml": "NEURAL V2 (h16), newer: sharper from 15 dB, weaker
           "air-jscc-c16-ml": "NEURAL V1 (c16), older: more robust below 10 dB, a lower ceiling; up to 480p"}
 
 
-def info_text(modem: str) -> str:
-    """android_bridge.modem_info"""
+def info_text(modem: str, f: dict) -> str:
+    """The modem's info line in the apps."""
     if modem in NEURAL:
-        return (f"{get_modem(modem).description}\nDeepJSCC (E27): the picture as analog values from a "
+        return (f"{DESCRIPTIONS[modem]}\nDeepJSCC (E27): the picture as analog values from a "
                 f"neural network, no FEC or packets: it degrades gradually with noise. {NEURAL[modem]}")
-    if analog.is_analog(modem):
-        return (f"{get_modem(modem).description}\nNo FEC, no packets: the quality slider sets "
+    if f["analog"]:
+        return (f"{DESCRIPTIONS[modem]}\nNo FEC, no packets: the quality slider sets "
                 "the % of the picture's detail sent (airtime grows with it)")
-    p = pipeline.ProtocolParams(modem=modem)
-    return (f"{get_modem(modem).description}\nFEC by default: {pipeline.default_fec(modem)}, "
-            f"{'fast' if p.fast_header else 'robust'} header, depth {p.interleave_depth}, "
-            f"repair {p.repair_fraction:.0%}"
-            + (f"\n{pipeline.modem_hint(modem)}" if pipeline.modem_hint(modem) else ""))
+    return (f"{DESCRIPTIONS[modem]}\nFEC by default: {f['fec']}, "
+            f"{'fast' if f['fast_header'] else 'robust'} header, depth {f['depth']}, "
+            f"repair {f['repair']:.0%}"
+            + (f"\n{HINTS[modem]}" if modem in HINTS else ""))
 
 
 def table() -> dict:
-    ranked = sorted((pipeline.ProtocolParams(modem=m).airtime_s(RANK_BYTES), m) for m in MODEMS)
-    choices = [[m, f"{m}  ({get_modem(m).bit_rate / 1000:.1f} kbit/s, ~{t:.0f} s/4 kB)"] for t, m in ranked]
-    choices += [[m, f"{m}  (ANALOG, experimental; quality = % of detail)"] for m in analog.ANALOG_MODEMS]
+    facts = {m: phonon_core.modem_facts(m, RANK_BYTES) for m in DIGITAL + ANALOG + list(NEURAL)}
+    ranked = sorted((facts[m]["airtime_s"], m) for m in DIGITAL)
+    choices = [[m, f"{m}  ({facts[m]['bit_rate'] / 1000:.1f} kbit/s, ~{t:.0f} s/4 kB)"] for t, m in ranked]
+    choices += [[m, f"{m}  (ANALOG, experimental; quality = % of detail)"] for m in ANALOG]
     choices += [[m, f"{m}  ({label})"] for m, label in NEURAL.items()]
-    modems = {}
-    for m in list(MODEMS) + list(analog.ANALOG_MODEMS) + list(NEURAL):
-        modems[m] = {"info": info_text(m), "description": get_modem(m).description,
-                     "band": modem_lib.supports_band(m), "analog": analog.is_analog(m)}
+    modems = {m: {"info": info_text(m, f), "description": DESCRIPTIONS[m], "band": f["band"],
+                  "analog": f["analog"]} for m, f in facts.items()}
     return {"app_version": versions.APP_VERSION, "tx_version": versions.TX_VERSION,
             "rx_version": versions.RX_VERSION,
             "choices": choices, "modems": modems}

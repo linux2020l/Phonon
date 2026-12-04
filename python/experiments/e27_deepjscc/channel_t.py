@@ -1,6 +1,6 @@
 """E27: the audio channel in PyTorch, differentiable, for training DeepJSCC (DESIGN E27).
 
-The same OFDM as our modems (phonon.modem_ofdm), in the time domain at 48 kHz, on the GPU:
+The same OFDM as our modems (the core's grid: phonon_core.ofdm_layout), in the time domain at 48 kHz, on the GPU:
   transmit   complex values -> the data positions of the profile's OFDM grid (pilots in
              their places), inverse FFT per symbol, the same output level and PAPR
              reduction (clip + filter, PAPR_ITERATIONS) as OfdmModem, cyclic prefix,
@@ -28,11 +28,42 @@ import torch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+import phonon_core                                # noqa: E402
 from phonon import channel as npchannel           # noqa: E402
-from phonon import modem_ofdm                     # noqa: E402
-from phonon.modem import get_modem                # noqa: E402
 
 FS = 48000
+
+
+def _fmix32(x: np.ndarray) -> np.ndarray:
+    """The protocol's 32-bit hash (PROTOCOL: fmix32, MurmurHash3's finalizer), vectorized."""
+    h = x.astype(np.uint64) & np.uint64(0xFFFFFFFF)
+    h ^= h >> np.uint64(16)
+    h = (h * np.uint64(0x85EBCA6B)) & np.uint64(0xFFFFFFFF)
+    h ^= h >> np.uint64(13)
+    h = (h * np.uint64(0xC2B2AE35)) & np.uint64(0xFFFFFFFF)
+    h ^= h >> np.uint64(16)
+    return h
+
+
+class _Grid:
+    """The core's OFDM grid of one modem (phonon_core.ofdm_layout): carrier j of symbol s
+    is a pilot when (j + s) % pilot_spacing == 0, its value 1 - 2 * (fmix32((s << 12) | j)
+    & 1) (PROTOCOL 6.3)."""
+
+    def __init__(self, modem: str):
+        self.lay = phonon_core.ofdm_layout(modem)
+        self.carriers = np.asarray(self.lay["carriers"])
+
+    def pilot_mask(self, n_sym: int) -> np.ndarray:
+        s, j = np.meshgrid(np.arange(n_sym), np.arange(len(self.carriers)), indexing="ij")
+        return (j + s) % self.lay["pilot_spacing"] == 0
+
+    def pilot_values(self, n_sym: int) -> np.ndarray:
+        s, j = np.meshgrid(np.arange(n_sym), np.arange(len(self.carriers)), indexing="ij")
+        keys = (s.astype(np.uint64) << np.uint64(12)) | j.astype(np.uint64)
+        return 1.0 - 2.0 * (_fmix32(keys) & np.uint64(1)).astype(float)
+
+
 IR_DIR = ROOT.parent / "out" / "hwtest" / "ir"
 
 
@@ -96,15 +127,16 @@ class OfdmChannel:
 
     def __init__(self, profile: str = "air", kind: str = "air", papr_db: float = 14.0,
                  device: str = "cuda", synthetic_share: float = 0.5, seed: int = 0):
-        m = get_modem(f"{profile}-qpsk")
-        p = m.profile
+        m = _Grid(f"{profile}-qpsk")
+        lay = m.lay
         self.profile, self.kind, self.device = profile, kind, device
-        self.N, self.cp, self.b = p.fft_size, p.cp, p.backoff
+        self.N, self.cp, self.b = lay["fft_size"], lay["cp"], lay["backoff"]
+        self.clip, self.papr_iterations = lay["clip"], lay["papr_iterations"]
         self.sym = self.N + self.cp
         self.k = torch.as_tensor(m.carriers, device=device)
         self.n_car = len(m.carriers)
         self.m = m
-        self.rms = 10 ** (-papr_db / 20) if papr_db is not None else modem_ofdm.OUTPUT_RMS
+        self.rms = 10 ** (-papr_db / 20) if papr_db is not None else lay["output_rms"]
         self.papr = papr_db is not None
         self.band_mask = torch.zeros(self.N // 2 + 1, dtype=torch.bool, device=device)
         self.band_mask[self.k] = True
@@ -118,15 +150,15 @@ class OfdmChannel:
     def grid(self, n_sym: int):
         """(pilot mask, pilot values) of n_sym symbols, cached, on the device."""
         if n_sym not in self._grids:
-            mask = self.m._pilot_mask(n_sym)
-            pv = self.m._pilot_values(n_sym)
+            mask = self.m.pilot_mask(n_sym)
+            pv = self.m.pilot_values(n_sym)
             self._grids[n_sym] = (torch.as_tensor(mask, device=self.device),
                                   torch.as_tensor(pv, dtype=torch.complex64, device=self.device))
         return self._grids[n_sym]
 
     def n_symbols(self, n_values: int) -> int:
         n = 1
-        while (~self.m._pilot_mask(n)).sum() < n_values:
+        while (~self.m.pilot_mask(n)).sum() < n_values:
             n += 1
         return n
 
@@ -150,13 +182,13 @@ class OfdmChannel:
         body = torch.fft.irfft(spec, n=self.N, dim=-1)
         body = body * (self.rms * self.N / np.sqrt(2 * self.n_car))
         if self.papr:                            # OfdmModem._reduce_papr
-            for _ in range(modem_ofdm.PAPR_ITERATIONS):
-                body = torch.clamp(body, -modem_ofdm.CLIP, modem_ofdm.CLIP)
+            for _ in range(self.papr_iterations):
+                body = torch.clamp(body, -self.clip, self.clip)
                 s = torch.fft.rfft(body, dim=-1)
                 s = s * self.band_mask
                 body = torch.fft.irfft(s, n=self.N, dim=-1)
         sym = torch.cat([body[..., -self.cp:], body], dim=-1)
-        return torch.clamp(sym.reshape(B, -1), -modem_ofdm.CLIP, modem_ofdm.CLIP)
+        return torch.clamp(sym.reshape(B, -1), -self.clip, self.clip)
 
     # --- channel -----------------------------------------------------------------------
 
