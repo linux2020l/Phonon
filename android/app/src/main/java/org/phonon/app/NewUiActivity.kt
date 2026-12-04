@@ -141,6 +141,7 @@ class NewUiActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppContext.context = applicationContext
+        CrashReport.install()                 // before anything can fail (appDataDir needs the context)
         val app = applicationContext
         UiHooks.requestMic = { answer ->
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)

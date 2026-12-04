@@ -198,7 +198,14 @@ object TxModel {
 
     /** Everything the built signal depends on: while it differs, the button reads Build. */
     fun key(): List<Any?> = listOf(content, image, file, text, voice, edit, stamp(), sizeIdx, mode, quality.toInt(), grey, modem,
-        encrypt, if (encrypt) passphrase else "", sign, fec, depth, repair.toInt(), band)
+        encrypt, if (encrypt) passphrase else "", sign, fec, depth, repair.toInt(), band,
+        SettingsStore.current.leadInMs, SettingsStore.current.fmEmphasisComp)
+
+    /** The core's build arguments: build(modem, fec, rs_parity, depth, repair_pct, fm_comp,
+     *  passphrase, sign, lead_in_s), with the radio options from Settings. */
+    fun buildArgs(s: Settings = SettingsStore.current): Array<Any> = arrayOf(sendModem(), fec, 32, depth,
+        repair.toDouble(), s.fmEmphasisComp, if (encrypt && !analogLike) passphrase else "", sign && !analogLike,
+        s.leadInMs / 1000.0)
 
     /** The modem name sent with: with the custom band when chosen and the modem takes one
      *  ("narrow-qpsk@1000-2000": the band goes into the header). */
@@ -394,8 +401,7 @@ object TxModel {
         building = true
         if (needsBuildStep()) plan = tr("Building…")
         // the settings as they are now (the job runs later, on its own thread)
-        val args = arrayOf<Any>(sendModem(), fec, 32, depth, repair.toDouble(), false,
-            if (encrypt && !analogLike) passphrase else "", sign && !analogLike, 0.0)
+        val args = buildArgs()
         fun done() { if (seq == buildSeq) building = false }
         // the content this build is made from: a new encoding that started meanwhile
         // replaces it in the core (and refuses the build there: "changed while building"),

@@ -48,6 +48,12 @@ data class Settings(
     val modemRows: Int = 6,                    // how many modems the transmit list shows at once (3-10)
     val longAirtimeMin: Int = 10,
     val queueGapS: Int = 2,                    // the queue: seconds of silence between two transmissions
+    // the radio (old screens' options, kept by DECISIONS I5): a tone before each
+    // transmission keys a VOX and opens a slow squelch (0 = none; ultra never takes one),
+    // and the FM pre-emphasis compensation (the radio lifts the top carriers ~8 dB into
+    // its limiter, DESIGN 6 M5)
+    val leadInMs: Int = 0,
+    val fmEmphasisComp: Boolean = false,
     val buildEncrypted: Boolean = true,        // encrypted content keeps a Build step (Argon2id: seconds on a phone; E3)              // warn when the chosen modem needs longer on air (min; 0 = never; E1)
     // pictures (ROADMAP 21)
     // the crop editor opens after a picture is picked; off by default (the author, 2026-12-04).

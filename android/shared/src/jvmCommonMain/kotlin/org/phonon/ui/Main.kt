@@ -43,6 +43,7 @@ fun PhononMain(about: String) {
     // v2's type (Settings stays reachable, so the switch back is always there)
     if (s.ui == "v2") {
         org.phonon.ui2.PhononApp2(about, theme, onDark = { UiHooks.darkWindow(it) }) { screen, wide ->
+            CrashDialog()                      // the last crash's report, once (inside the theme)
             when (screen) {
                 Screen.Receive -> org.phonon.ui2.ReceiveScreen2(wide)
                 Screen.Settings -> SettingsScreen(wide, about)
@@ -54,6 +55,7 @@ fun PhononMain(about: String) {
         return
     }
     PhononApp(about, theme, onDark = { UiHooks.darkWindow(it) }) { screen, wide ->
+        CrashDialog()                          // the last crash's report, once (inside the theme)
         when (screen) {
             Screen.Settings -> SettingsScreen(wide, about)
             Screen.Receive -> ReceiveScreen(wide)
@@ -163,6 +165,15 @@ fun SettingsScreen(wide: Boolean, about: String) {
             // (a VOX lets go, the receiver closes the last one; 0 = right after)
             Dropdown(tr("Pause between queued files"), listOf(0, 1, 2, 3, 5, 10, 20, 30).map { it to trf("%d s", it) },
                 s.queueGapS, { v -> set { it.copy(queueGapS = v) } })
+        }
+        // a radio through a cable (the old screens' two options, DECISIONS I5)
+        Section(tr("Radio")) {
+            Dropdown(tr("Tone before transmitting (VOX)"), listOf(0 to tr("Off"), 500 to "0.5 s", 1000 to "1 s"),
+                s.leadInMs, { v -> set { it.copy(leadInMs = v) } })
+            Hint(tr("keys a radio's VOX and opens a slow squelch before the signal starts"))
+            SwitchRow(tr("FM pre-emphasis compensation"),
+                tr("for an FM radio: lowers the top of the signal that the radio's pre-emphasis lifts into its limiter"),
+                s.fmEmphasisComp) { v -> set { it.copy(fmEmphasisComp = v) } }
         }
         PicturesSection()
         ModesSection()

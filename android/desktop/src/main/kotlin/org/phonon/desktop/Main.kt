@@ -72,6 +72,7 @@ private fun toPng(img: java.awt.Image): ByteArray {
 
 /** The PC app: one window with the shared UI (org.phonon.ui.PhononMain). */
 fun main() {
+    org.phonon.app.CrashReport.install()    // an uncaught error -> crash.txt, shown at the next start
     // The core loads here, before the window: a missing DLL shows up in the title, not as a crash.
     val about = runCatching { Core.str("about") }.getOrElse { "Phonon (core not loaded: ${it.message})" }
     // the PC's file dialogs: Windows' own Explorer dialogs through the core (dialogs.rs,
