@@ -3,8 +3,8 @@
 All code in this project is written by Claude Code with the author. These rules come from
 the core's stability rework (2026-11-30 .. 12-03, [DECISIONS.md](DECISIONS.md) H). They
 are what went wrong once, what found it, and how to keep it from coming back. Read them
-before a change to the core, the apps or the tools. The process rules that are older than
-the rework are in DECISIONS.md G.
+before a change to the core, the apps or the tools. Section 6 holds the older rules from the
+protocol work (formerly DECISIONS.md G).
 
 ## 1. Never
 
@@ -128,3 +128,27 @@ measured before and after, on both platforms (section 3). The rules found so far
   airtime per modem, a lamp, a slider) is read by the smallest composable that shows it;
   one entry of a `SnapshotStateMap` is read through `derivedStateOf` (a plain read wakes
   every reader of the map). `RecomposeBudgetTest` holds a budget per change.
+
+## 6. Lessons from the protocol work (before the rework)
+
+- **Every on-air choice is an id in an append-only table**; retired ids are never reused.
+- **Test vectors are computed by running code, never typed in**, ideally checked by an
+  independent implementation. `tests/test_spec.py` is that implementation, written from
+  PROTOCOL.md's text only; its first run found two places where the text did not define the
+  signal (REVIEW 2.1, 2.3). A failing test_spec means the code or the text is wrong: fix one
+  of them, never the test to match the code.
+- **No `round()` on an on-air value** (Python rounds half to even, C / Rust do not):
+  integer formulas only (REVIEW 2.4).
+- **Ideal-channel BER must match theory**; if not, the measurement is wrong.
+- **Compare modems with the same SNR reference** (average favours OFDM by its PAPR; peak is
+  what a peak-limited radio sees) and always with a clock error (`--ppm 30`).
+- **Simulate the real defect before fixing it** (moving phone, lost band, room IR): every
+  live failure of 2026-11-25/26 was reproduced in `channel.py` first.
+- **A receiver-side improvement that cannot be checked on old recordings is suspect**: keep
+  recordings, replay them after changes (format changes break them: note it).
+- **Measure a port, do not assume it is faster**: the first Rust preamble search and ultra
+  downconverter were slower than numpy (linear FFT correlations of 65536 points, a direct
+  261-tap FIR).
+- **Gates and detectors need a "nothing there" test** (noise, every other modem): the
+  Doppler gate passed motion tests and silently warped every other modem until the full
+  test suite caught it.

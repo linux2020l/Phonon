@@ -1,15 +1,83 @@
 # Phonon: decisions and trade-offs
 
-One record per decision: the problem, the options, what was chosen, what it costs,
-and where it was measured (DESIGN.md section / experiment). Purpose: before changing
-something, read why it is the way it is, and what broke the last time it was
-different. When a decision changes, edit its record (do not delete the old reasoning:
-move it to "Superseded") and update [PROTOCOL.md](PROTOCOL.md).
+**What**: one record per decision: what was chosen, why, what was rejected, what it costs,
+the evidence. **Read** before changing something a record covers: it says what broke the
+last time it was different. **Not here**: the bit-level format ([PROTOCOL.md](PROTOCOL.md)),
+the measurements in full ([DESIGN.md](DESIGN.md) E-numbers), how work is done
+([RULES.md](RULES.md)).
 
-Status 2026-12-03. Numbers are simulated unless marked **live**.
+When a decision changes: edit its record, move the old reasoning to
+[Superseded](#superseded) (never delete it), and update PROTOCOL.md if it is on air.
+Numbers are simulated unless marked **live**. Record fields: **Decision**, **Why**,
+**Rejected**, **Cost**, **Evidence**, **Revisit if**, **Status** (only those that apply).
 
-Format of a record: **Decision** / Why / Alternatives (why not) / Cost / Evidence /
-Revisit if.
+Updated 2026-12-04.
+
+## Index
+
+Status: **active** = in force; **open** = proposed or planned, not done; **superseded** =
+replaced (text kept at the end).
+
+| id | decision | status | date |
+|---|---|---|---|
+| A1 | One-way broadcast, no return channel | active | |
+| A2 | Settings-free receiver | active | |
+| A3 | Layers: codec -> objects -> fountain -> packets -> FEC -> modem | active | |
+| A4 | Python reference first, a native core later | superseded by H1 | 2026-11-28 |
+| A5 | Every on-air number is bounded | active | 2026-11-26 |
+| A6 | Names: Phonon, AFT, PHY profiles | active | 2026-11-28 |
+| A7 | The Rust core ported to equal the Python reference | superseded by H1 | 2026-11-28 |
+| A8 | The protocol is not frozen: no backward compatibility yet | active | 2026-11-27 / 12-02 |
+| A9 | Apps: one Compose Multiplatform UI on the Rust core, no Python | active | 2026-11-28 |
+| A10 | License GPL-3.0-or-later | active | 2026-11-29 |
+| B1 | Own modem, standard everything else | active | |
+| B2 | OFDM for data, 4-FSK only as fallback | active | |
+| B3 | Profiles instead of one modem | active | 2026-11-25 |
+| B4 | Scattered pilots 1 in 4 | active | |
+| B5 | Cyclic prefix per profile | active | |
+| B6 | Soft decisions with per-carrier and per-symbol weights | active | 2026-11-27 |
+| B7 | PAPR: clip + filter to a target per modulation | active; lower targets open | 2026-11-27 |
+| B8 | Custom band `@LO-HI` | active | |
+| B9 | Doppler pilot tone | active | |
+| B10 | Near ultrasound as a transverter | active | |
+| B11 | Dense QAM (64-4096QAM) kept experimental | active | |
+| B12 | The 7 kHz notch belongs to every profile | active | 2026-11-26 |
+| B13 | Uneven 1024QAM for a weak low end (`air-1024qam-lo64`) | active, experimental | 2026-11-27 |
+| C1 | Costas-array preamble + blip | active | |
+| C2 | A segment header every ~30 s, three kinds | active | |
+| C3 | Robust-header retries at earlier timings | active | |
+| C4 | No frequent sync word; a postamble instead | active | 2026-11-26 |
+| C5 | Header v7: flags and round | active | 2026-11-26 |
+| C6 | Rules for adding modems | active | 2026-11-27 |
+| C7 | Header v8: the air header, frequency offset 0 for air | active | 2026-11-27 |
+| C8 | Frequency offset from the cyclic prefixes (RX-13) | active | 2026-12-03 |
+| C9 | The air header for the room modems too (TX-7) | active | 2026-12-03 |
+| C10 | The end of the input is searched too (RX-14) | active | 2026-12-03 |
+| D1 | LDPC with soft decisions; RS kept; layered f32 decoder | active | 2026-12-02 |
+| D2 | Fountain code (random linear over GF(2)) | active | |
+| D3 | Interleaving depth by modem | active | 2026-11-27 |
+| D4 | Repair 10 %, 20 % for air and ultra | active | |
+| D5 | Chase combining of repeats | open (not built) | 2026-11-26 |
+| D6 | Beacon rounds alternate repeats and new symbols | open | 2026-11-26 |
+| E1 | WebP, whole / tiles / hybrid preview | active | |
+| E2 | Files, text, voice as wrapped objects | active | |
+| E3 | Encryption: passphrase only; same bytes on a rebuild; receiver caps | active | 2026-12-02 |
+| E4 | Signatures with a callsign (Ed25519) | active | 2026-11-26 |
+| E5 | Greyscale; no dithering | active | 2026-11-26 |
+| E6 | Codec registry and a compression-method byte | active | 2026-11-29 |
+| E7 | No size limit by modem speed; a long-airtime warning | active | 2026-12-02 |
+| F1 | Line scan over OFDM replaced the DCT analog | active | |
+| F2 | Analog shown while it arrives, 4 fronts | active | |
+| F3 | `air-analog` name; neural modems as their own family | active | 2026-11-29 |
+| F4 | Neural pictures at most 480p; shown as V1 / V2 | active | 2026-12-02 |
+| F5 | Neural models in git, checked by hash in both builds | active | 2026-12-03 |
+| H1 | The Rust core is the reference; Python is for experiments | active | 2026-11-30 |
+| H2 | Receiving in bounded memory and time | active | 2026-12 |
+| H3 | Transmitters stream; Build only where preparation is slow | active | 2026-12-03 |
+| H4 | Picture receivers: the memory of one picture | active | 2026-12-03 |
+| H5 | The apps: no core call or heavy work on the UI or microphone thread | active | 2026-12 |
+
+The process rules that were section G are in [RULES.md](RULES.md) section 6.
 
 ---
 
@@ -19,40 +87,39 @@ Revisit if.
 **Decision**: the receiver never talks back; everything it needs is in the signal.
 **Why**: walkie-talkies, radios and a speaker in a room are one-way in practice; many
 receivers may listen; a return channel doubles the airtime of every exchange.
-**Alternatives**: ARQ (ask for missing packets): needs a second transmitter and turns
-the protocol into a session. **Cost**: lost packets must be covered in advance
-(fountain repair, A3), and the receiver must work without settings (A2).
-**Revisit if**: a duplex link appears (e.g. two phones): "send more" (C4) is the
-manual version today.
+**Rejected**: ARQ (ask for missing packets): needs a second transmitter and turns the
+protocol into a session.
+**Cost**: lost packets must be covered in advance (fountain repair, D2), and the receiver
+must work without settings (A2).
+**Revisit if**: a duplex link appears (e.g. two phones): "send more" (C5) is the manual
+version today.
 
 ### A2. Settings-free receiver
 **Decision**: every segment header names the modem, FEC, depth, layout and band; the
 receiver tries the ultrasonic band on its own.
-**Why**: the user at the receiving end cannot know the sender's choices; it also lets
-a receiver join mid-transmission. **Cost**: a header every ~30 s (C2) and the rule that
-every on-air choice is an id in a table (PROTOCOL 16). **Evidence**: M6.
+**Why**: the user at the receiving end cannot know the sender's choices; it also lets a
+receiver join mid-transmission.
+**Cost**: a header every ~30 s (C2) and the rule that every on-air choice is an id in a
+table (PROTOCOL 16).
+**Evidence**: M6.
 
 ### A3. Layered: codec -> objects -> fountain -> packets -> FEC -> modem
 **Decision**: classic layers, each replaceable; a packet is exactly one FEC codeword.
 **Why**: a new modem, FEC or codec is one id in a table; tests per layer.
-**Alternatives**: joint source-channel coding (the analog modem, D1, does that for
-pictures only). **Cost**: packet header + CRC = 14 bytes per codeword (6-11 %).
-
-### A4. Python reference first, a native core later
-**Decision**: the protocol is developed in Python (numpy / scipy); Android runs the
-same Python via Chaquopy for testing; a C / C++ / Rust core comes after the format
-freeze. **Changed 2026-11-28**: Rust, started before the freeze (CORE.md 2, 11). **Cost**: the phone is slow (analog decoding, LDPC of dense modes); the
-Python receiver is the reference. **See**: CORE.md.
+**Rejected**: joint source-channel coding for everything (the analog modem, F1, does that
+for pictures only).
+**Cost**: packet header + CRC = 14 bytes per codeword (6-11 %).
 
 ### A5. Every on-air number is bounded (PROTOCOL 16.3)
 **Decision**: fixed limits for picture size, K per object, decompressed file size and the
 analog meta frame; receivers refuse values outside them, transmitters do not send them; a
 file that cannot be opened raises one error type (`filedata.BadFile`); a header of a NEWER
-version is reported as such. **Why**: REVIEW-2026-11-26: a valid header asked the picture
-composer for 12.9 GB, a 48 kB zlib bomb inflated to 50 MB (4 GiB possible), a newer wrapped
-file crashed the GUI / app (uncaught ValueError). CRCs do not help against a hostile or
-broken sender. **Cost**: a 4K photo fits (8.3 of 33.5 Mpx); objects over 8192 symbols
-(~0.9-1.8 MB) must be tiles or a file.
+version is reported as such.
+**Why**: REVIEW-2026-11-26: a valid header asked the picture composer for 12.9 GB, a 48 kB
+zlib bomb inflated to 50 MB (4 GiB possible), a newer wrapped file crashed the GUI / app
+(uncaught ValueError). CRCs do not help against a hostile or broken sender.
+**Cost**: a 4K photo fits (8.3 of 33.5 Mpx); objects over 8192 symbols (~0.9-1.8 MB) must
+be tiles or a file.
 
 ### A6. Names: Phonon, AFT, PHY profiles (2026-11-28)
 **Decision** (the author's): the program is **Phonon**; the shared digital transport
@@ -60,464 +127,533 @@ broken sender. **Cost**: a 4K photo fits (8.3 of 33.5 Mpx); objects over 8192 sy
 **ADP-1** (air-\*), **AHP-1** (fsk4, narrow-\*, room-\*), **AQP-1** (ultra-\*), **AAP-1**
 (analog), **AXP-1** (reserved for cable / line-in), N = revision of the profile's spec.
 **Why**: one name per thing a user picks (speed vs robustness vs quiet vs analog), and a
-revision number per profile instead of one for everything. **Not on air**: the modem id
-already implies the profile, so no format change. **Cost**: "profile" in the code means
-the band (narrow / room / air / ultra); the docs say "PHY profile" for the new groups.
-Kept: the Android package id `org.phonon.app` (a new id = a new app on the phone)
-and the repository name. **Rejected**: AQP folded into AXP (the author's first sketch
-called the extreme profile "ultra", but the ultra-\* modems are the slow, quiet ones).
-"Phonon" is also a KDE / Qt multimedia library: kept anyway (the author, 2026-11-28).
+revision number per profile instead of one for everything. Not on air: the modem id
+already implies the profile, so no format change.
+**Cost**: "profile" in the code means the band (narrow / room / air / ultra); the docs say
+"PHY profile" for the new groups. Kept: the Android package id `org.phonon.app` (a new id =
+a new app on the phone) and the repository name.
+**Rejected**: AQP folded into AXP (the author's first sketch called the extreme profile
+"ultra", but the ultra-\* modems are the slow, quiet ones). "Phonon" is also a KDE / Qt
+multimedia library: kept anyway (the author, 2026-11-28).
 
-### A7. The Rust core is the reference, ported step by step (2026-11-28)
-**Decision**: every module is ported to `core/` with the same steps and the same order of
-tries as the Python reference, and is accepted only when `tests/test_core.py` shows it
-equal on the same input: bit for bit for anything on air (vectors), to float rounding for
-signals, event by event for the receivers (simulated channels and live recordings).
-Python stays the place for experiments; the core never gets a feature Python lacks.
-**Why**: two implementations that agree are the best test of both, and the apps can then
-move to the core without a behaviour change. **Details that follow from it**: the
-receiver's states are shared (`Rc<RefCell>`) because Python's RxMemory hands out the same
-object the live session holds; zlib runs on the C library (flate2 + libz-sys) so wrapped
-files compress to the same bytes; the analog modem's picture <-> planes steps (PIL's
-colour conversion and resampling) are only close (±2.5 levels), as they are not on air.
-**Cost**: every receiver change is made twice (Python first, then Rust) until Python is
-retired from the apps. **Rejected**: a free rewrite tested only by round trips (it would
-not show where it differs from the reference that the live tests validated).
+### A8. The protocol is not frozen: no backward compatibility yet (2026-11-27 / 12-02)
+**Decision** (the author): until the author says "frozen", the format (header, packets,
+modem ids, file prefix) may change for any improvement, and no design effort goes into
+compatibility with older versions ("do not think about backward compatibility until I say
+explicitly that the protocol is frozen", 2026-12-02).
+**Why**: neural codecs, learned decoders and the room modems needed format changes; a
+format kept for recordings nobody else has would block them.
+**Cost**: older live recordings may stop decoding (C9: 6 room transmissions); they are read
+with an older receiver (`live_regress --rev`). Every change still updates PROTOCOL.md, its
+test vector and this file in the same commit, and bumps TX / RX versions.
+**Revisit if**: the freeze: then C6's rules apply (permanent ids, new header version read
+alongside the old), after renumbering the modem ids.
+
+### A9. Apps: one Compose Multiplatform UI on the Rust core, no Python (2026-11-28)
+**Decision** (the author): the 1.0 release is an ordinary installable app on the phone (APK)
+and the PC (Windows installer, no Python). Both use one UI in Kotlin with Compose
+Multiplatform (`android/shared`) and the Rust core through JNI (`phonon-jni`; a `.dll` on
+the PC); two thin shells (`android/app`, `android/desktop`).
+**Why**: the author wants to give the app to other people and keep both apps identical: a
+UI change is made once. Python in the APK (Chaquopy) was too slow and 118 MB.
+**Cost**: Compose Multiplatform pins the Kotlin / AGP / BOM versions (CLAUDE.md 5); the
+platform parts (audio, pictures, files, threads) are still written twice
+(`androidMain` / `desktopMain`), so a problem found on one is checked on the other (RULES 3).
+The old PySide GUI and the old Android screens stay until the new UI reaches parity.
+
+### A10. License GPL-3.0-or-later (2026-11-29)
+**Decision** (the author): GPL-3.0-or-later for everything (`LICENSE`, README, the Rust
+crates).
+**Why**: no closed copies: anyone who distributes a modified Phonon must publish its source.
+**Cost**: every dependency must be compatible (MIT, Apache-2.0, BSD, zlib, OFL, LGPL: yes;
+GPL-2.0-only or proprietary: no) and is listed in the app's open-source list. MMSSTV's
+engine may only be a test reference on the PC, never shipped (ROADMAP).
 
 ## B. Modem
 
 ### B1. Own modem, standard everything else
-**Decision**: the modem is our own (the project's novelty); image codec, FEC
-algorithms, crypto are standard libraries. **Why**: the audio channel (FM pre-emphasis,
-limiters, rooms, phones) is where off-the-shelf modems (SSTV, codec2 DATAC) lose; the
-rest is solved well elsewhere.
+**Decision**: the modem is our own (the project's novelty); image codec, FEC algorithms,
+crypto are standard.
+**Why**: the audio channel (FM pre-emphasis, limiters, rooms, phones) is where
+off-the-shelf modems (SSTV, codec2 DATAC) lose; the rest is solved well elsewhere.
 
 ### B2. OFDM for data, 4-FSK only as fallback
-**Decision**: OFDM with a cyclic prefix and scattered pilots for all fast modes; fsk4
-kept (FM without fading, ~0 dB).
-**Why**: ~0.5 bit/s/Hz (FSK) -> 1-6 bit/s/Hz; echoes shorter than the prefix are
-equalized with one complex gain per carrier. **Cost**: PAPR ~10.5 dB natural (B7),
-sensitivity to Doppler (B9). **Evidence**: M5, M6, hardware runs 5-13.
-**Alternatives**: SC-FDE (one carrier, lower PAPR): planned as an experiment for
-radios (ROADMAP 13c); MFSK: too slow.
+**Decision**: OFDM with a cyclic prefix and scattered pilots for all fast modes; fsk4 kept
+(FM without fading, ~0 dB).
+**Why**: ~0.5 bit/s/Hz (FSK) -> 1-6 bit/s/Hz; echoes shorter than the prefix are equalized
+with one complex gain per carrier.
+**Rejected**: MFSK: too slow. SC-FDE (one carrier, lower PAPR): open, planned as an
+experiment for radios (ROADMAP 13c).
+**Cost**: PAPR ~10.5 dB natural (B7), sensitivity to Doppler (B9).
+**Evidence**: M5, M6, hardware runs 5-13.
 
 ### B3. Profiles instead of one modem
-**Decision**: narrow (radio), room (reverberant rooms), air (close acoustics, cable),
-ultra (near ultrasound); bandwidth is a parameter, never a constant.
+**Decision**: narrow (radio), room (reverberant rooms), air (close acoustics, cable), ultra
+(near ultrasound); bandwidth is a parameter, never a constant.
 **Why**: a 2.2 kHz radio channel, a room with 40 ms of echo and a 20 kHz cable need
-different spacing / prefix. **Evidence**: DESIGN 4.2, profile study 2026-11-25:
-air replaced acoustic and wide (beat both live), their ids retired.
+different spacing / prefix.
+**Evidence**: DESIGN 4.2, profile study 2026-11-25: air replaced acoustic and wide (beat
+both live), their ids retired.
 
 ### B4. Scattered pilots (1 in 4, shifting by one carrier per symbol)
-**Why**: a 15 ms echo ripples the response every ~67 Hz: a fixed pilot comb cannot
-follow it; with the shift every carrier is a pilot every 4 symbols, estimated per
-carrier over +-SMOOTH symbols. **Cost**: 25 % of the carriers. **Rejected**: pilots
-1/8 (E13: needs 3-6 dB more SNR for 1024QAM), decision-directed estimates (E7 variant:
-lost badly on HF fading).
+**Decision**: every 4th carrier is a pilot, the comb shifts by one carrier per symbol;
+every carrier is estimated over +-SMOOTH symbols.
+**Why**: a 15 ms echo ripples the response every ~67 Hz: a fixed pilot comb cannot follow
+it; with the shift every carrier is a pilot every 4 symbols.
+**Rejected**: pilots 1/8 (E13: needs 3-6 dB more SNR for 1024QAM), decision-directed
+estimates (E7 variant: lost badly on HF fading).
+**Cost**: 25 % of the carriers.
 
 ### B5. Cyclic prefix per profile
-narrow 8 ms (radio has little echo), room 45 ms (rooms reflect ~40 ms; symbol doubled
-to 80 ms so the prefix stays ~1/3), air 20 ms (close range), ultra 16 ms.
+**Decision**: narrow 8 ms (radio has little echo), room 45 ms (rooms reflect ~40 ms;
+symbol doubled to 80 ms so the prefix stays ~1/3), air 20 ms (close range), ultra 16 ms.
 **Rejected**: air prefix 10 ms (E13: only +4 %, no margin).
 
-### B6. Soft decisions with per-carrier noise weights (E7)
-**Decision**: LLRs weighted by |H|^2 / sigma_k^2, sigma from the pilots' scatter,
-smoothed over +-8 carriers, floored at 0.1 x median. **Evidence**: live recordings 768
--> 431 failed codewords; a noisy band 0/6 -> 6/6. **Rejected**: decision-directed noise.
-**Extended (E19, 2026-11-27)**: also per SYMBOL: a symbol inside a dropout (pilots < 0.4
-x median) gets weight 0, and every symbol is divided by its own pilot scatter relative to
-the median symbol (never up-weighted). A dropout reaches the LDPC as erasures, not as
-confident wrong bits. **Evidence**: air-16qam with 0.3 s dropouts at depth 72: 33 -> 9 %
-codewords lost; HF hf_poor narrow-16qam 3/8 -> 8/8 at 24 dB, hf_disturbed narrow-bpsk
-from 12 -> 9 dB; 63 live recordings unchanged (1647 -> 1623 failed codewords).
-**Rejected**: erasing by the level test alone (a symbol half inside a dropout keeps 0.5-
-0.7 of its level and still breaks the block). Receiver only.
+### B6. Soft decisions with per-carrier and per-symbol noise weights (E7, E19)
+**Decision**: LLRs weighted by |H|^2 / sigma_k^2, sigma from the pilots' scatter, smoothed
+over +-8 carriers, floored at 0.1 x median. Since E19 (2026-11-27) also per SYMBOL: a
+symbol inside a dropout (pilots < 0.4 x median) gets weight 0, and every symbol is divided
+by its own pilot scatter relative to the median symbol (never up-weighted). A dropout
+reaches the LDPC as erasures, not as confident wrong bits. Receiver only.
+**Rejected**: decision-directed noise; erasing by the level test alone (a symbol half
+inside a dropout keeps 0.5-0.7 of its level and still breaks the block).
+**Evidence**: per carrier: live recordings 768 -> 431 failed codewords; a noisy band 0/6
+-> 6/6. Per symbol: air-16qam with 0.3 s dropouts at depth 72: 33 -> 9 % codewords lost;
+HF hf_poor narrow-16qam 3/8 -> 8/8 at 24 dB, hf_disturbed narrow-bpsk from 12 -> 9 dB; 63
+live recordings unchanged (1647 -> 1623 failed codewords).
 
 ### B7. PAPR: clip + filter to a target per modulation
 **Decision**: 6 dB (BPSK / QPSK), 8 (16QAM), 9 (64QAM), 11 (256QAM), none for 1024 /
 4096QAM; ultra 10 / 12 dB for 64 / 256QAM (fewer carriers clip harder).
-**Why**: equal PEAK power is what a radio or a speaker limits; QPSK gains ~3.5 dB at
-6 dB PAPR. **Cost**: clipping noise floor (dense QAM: E12). **Evidence**: M5, E12, ultra.
-**Revisit**: SC-FDE (13c) would lower PAPR at the source. E18 (2026-11-27): 4 dB instead
-of 6 for BPSK / QPSK gains ~1 dB at equal peak with the same out-of-band power; ACE
-rejected (0.1-0.5 dB more than clipping harder, at equal out-of-band power). 16QAM+ and
-FM / HF checked: proposal BPSK / QPSK 4, air 16QAM 6, 64QAM 7, 256QAM 9 dB (+~1 dB on
-linear paths), narrow 16QAM stays 8 (through an FM radio 6 dB loses ~1 dB). Waits for
-the author and a live A/B.
-Live A/B ready: `abtest.py clip` plays each pair at 4 levels around its threshold. Simulated
-(white noise at a fixed level + 12 ppm, `abtest.py check` of the plan): B7 decodes at the level
-where today's target fails for QPSK (-28 dB: 27/48 lost vs 0) and 64QAM (-14 dB: 66/96 vs 3),
-with fewer first-pass failures for 16 / 256QAM (14 vs 0) one level above their limit.
+**Why**: equal PEAK power is what a radio or a speaker limits; QPSK gains ~3.5 dB at 6 dB
+PAPR.
+**Rejected**: ACE (E18: 0.1-0.5 dB more than clipping harder, at equal out-of-band power).
+**Cost**: clipping noise floor (dense QAM: E12).
+**Evidence**: M5, E12, ultra.
+**Status (open)**: E18 (2026-11-27) proposes lower targets: BPSK / QPSK 4, air 16QAM 6,
+64QAM 7, 256QAM 9 dB (+~1 dB on linear paths; 4 instead of 6 for BPSK / QPSK gains ~1 dB at
+equal peak with the same out-of-band power); narrow 16QAM stays 8 (through an FM radio 6 dB
+loses ~1 dB). Waits for the author and a live A/B: `abtest.py clip` plays each pair at 4
+levels around its threshold. Simulated (white noise at a fixed level + 12 ppm, `abtest.py
+check`): the proposal decodes at the level where today's target fails for QPSK (-28 dB:
+27/48 lost vs 0) and 64QAM (-14 dB: 66/96 vs 3), with fewer first-pass failures for 16 /
+256QAM (14 vs 0) one level above their limit.
+**Revisit if**: SC-FDE (ROADMAP 13c) would lower PAPR at the source.
 
 ### B8. Custom band (`@LO-HI`)
-**Why**: a radio with a narrow filter, a noisy part of the spectrum. **Constraint**:
-must contain 1000-2000 Hz (preamble, robust header). **Rejected**: subband puncturing
-with a mask (Wi-Fi 7): one-way, the sender cannot know the receiver's noise.
-
-### B12. The 7 kHz notch belongs to every profile (2026-11-26)
-Instead of forbidding custom bands near 7 kHz (a data carrier there, steady for one
-80-125 ms symbol, could open the dewarper's gate), every OFDM profile leaves 6925-7075 Hz
-free where its band contains it, and such a modem sends the pilot too. No default band of
-narrow / room reaches 7 kHz: nothing changes for them; a custom band gets Doppler
-correction for free.
+**Decision**: an OFDM modem name may end in `@LO-HI`; the band travels in the header.
+**Why**: a radio with a narrow filter, a noisy part of the spectrum.
+**Cost**: the band must contain 1000-2000 Hz (preamble, robust header).
+**Rejected**: subband puncturing with a mask (Wi-Fi 7): one-way, the sender cannot know the
+receiver's noise.
 
 ### B9. Doppler pilot tone (ultra 17.2 kHz, air 7 kHz in a notch)
-**Problem**: a phone in a hand is a time warp (0.1 m/s = 290 ppm); **live**: ultra-bpsk
-lost packets only while the phone moved; simulated: air-16qam from 0.03 m/s, ultra-16qam
-from 0.13 m/s. The preamble's one offset per segment cannot follow a changing speed.
-**Decision**: a tone (~-11 dB of the signal) through the whole transmission; the
-receiver follows its phase and undoes the warp before anything else; no pilot = audio
-unchanged. **Alternatives**: Costas loop on the data (no power cost, but threshold,
-ambiguity, single carrier only; OFDM has no simple equivalent); denser pilots / per-symbol
-tracking inside OFDM (does not undo a warp that differs 60x across 300-20000 Hz).
-**Cost**: ~0.3 dB of power, ~1-2 dB at ultra-qpsk's lowest edge, 12 air carriers
-(0.8 %), ~0.1 s receiver latency, CPU. **Evidence**: DESIGN 3.11, E16: no codeword lost
-up to 0.63 m/s; unchanged standing still and in measured rooms. **Pitfalls found**: a
-gate on phase consistency alone opens on noise; a power-ratio gate fails for ultra
-(carriers 200 Hz away); a 200 ms confirmation left the preamble undewarped; a pilot at
-6 kHz collided with room-* carriers (moved to 7 kHz).
+**Decision**: a tone (~-11 dB of the signal) through the whole transmission; the receiver
+follows its phase and undoes the warp before anything else; no pilot = audio unchanged.
+**Why**: a phone in a hand is a time warp (0.1 m/s = 290 ppm); **live**: ultra-bpsk lost
+packets only while the phone moved; simulated: air-16qam from 0.03 m/s, ultra-16qam from
+0.13 m/s. The preamble's one offset per segment cannot follow a changing speed.
+**Rejected**: Costas loop on the data (no power cost, but threshold, ambiguity, single
+carrier only; OFDM has no simple equivalent); denser pilots / per-symbol tracking inside
+OFDM (does not undo a warp that differs 60x across 300-20000 Hz).
+**Cost**: ~0.3 dB of power, ~1-2 dB at ultra-qpsk's lowest edge, 12 air carriers (0.8 %),
+~0.1 s receiver latency, CPU.
+**Evidence**: DESIGN 3.11, E16: no codeword lost up to 0.63 m/s; unchanged standing still
+and in measured rooms. Pitfalls found: a gate on phase consistency alone opens on noise; a
+power-ratio gate fails for ultra (carriers 200 Hz away); a 200 ms confirmation left the
+preamble undewarped; a pilot at 6 kHz collided with room-\* carriers (moved to 7 kHz).
 
 ### B10. Near ultrasound as a transverter
 **Decision**: ultra = an audible narrow-band transmission shifted up 17 kHz
-(17.4-20.4 kHz). **Why**: all proven sync / header / OFDM code reused; only the
-frequency translation is new. **Cost**: ~3 kHz of band (0.5-5.9 kbit/s net), no radio,
-no lossy codecs (Telegram / Bluetooth cut > 16 kHz). **Evidence**: **live** nearly
-inaudible, speech next to it costs nothing; ultra-256qam passed badly (needs ~24 dB).
+(17.4-20.4 kHz).
+**Why**: all proven sync / header / OFDM code reused; only the frequency translation is
+new.
+**Cost**: ~3 kHz of band (0.5-5.9 kbit/s net), no radio, no lossy codecs (Telegram /
+Bluetooth cut > 16 kHz).
+**Evidence**: **live** nearly inaudible, speech next to it costs nothing; ultra-256qam
+passed badly (needs ~24 dB).
 
 ### B11. Dense QAM (64-4096QAM) kept experimental
-**Evidence**: **live** air-1024qam: a 4K photo at 53 kbit/s net at ~95 % of the
-channel's Shannon limit; 4096QAM: headers fine, no codeword over the air (E12, E13).
+**Decision**: the dense air modems stay experimental.
 **Rejected**: uneven QAM across the band (E10: same speed-for-SNR line), lower RMS for
-headroom (costs more than it gains), "clean-*" presets (author: not worth it).
+headroom (costs more than it gains), "clean-\*" presets (the author: not worth it).
+**Evidence**: **live** air-1024qam: a 4K photo at 53 kbit/s net at ~95 % of the channel's
+Shannon limit; 4096QAM: headers fine, no codeword over the air (E12, E13).
+
+### B12. The 7 kHz notch belongs to every profile (2026-11-26)
+**Decision**: every OFDM profile leaves 6925-7075 Hz free where its band contains it, and
+such a modem sends the Doppler pilot too.
+**Why**: instead of forbidding custom bands near 7 kHz (a data carrier there, steady for
+one 80-125 ms symbol, could open the dewarper's gate). No default band of narrow / room
+reaches 7 kHz, so nothing changes for them; a custom band gets Doppler correction for free.
 
 ### B13. An uneven 1024QAM for a weak low end (E23, 2026-11-27, experimental)
-**Decision** (the author, 2026-11-27): `air-1024qam-lo64` (id 29; the name is temporary):
-air-1024qam with the carriers below 2.7 kHz at 64QAM. **Why**: on the measured live
-channel the laptop speaker's lowest band is ~12 dB below the middle in every run; per-band
-QAM gains nothing while 1024QAM fits but turns the cliff (a whole step down to 256QAM, -20 %)
-into -5 %: by the BICM model 10 of 10 morning runs decode instead of 6. **Cost**: 4.9 % of
-the speed; chosen on the same recordings it is judged by (a live A/B decides); other
-speakers have other low ends. **Rejected for now**: a per-band modulation field in the
-header (5G-like adaptation needs a return channel, A1); a finer code-rate ladder (+12 % in
-E23) stays an option. **Format**: a new modem id only, header unchanged (PROTOCOL 6.3).
+**Decision** (the author): `air-1024qam-lo64` (id 29; the name is temporary): air-1024qam
+with the carriers below 2.7 kHz at 64QAM. Format: a new modem id only, header unchanged
+(PROTOCOL 6.3).
+**Why**: on the measured live channel the laptop speaker's lowest band is ~12 dB below the
+middle in every run; per-band QAM gains nothing while 1024QAM fits but turns the cliff (a
+whole step down to 256QAM, -20 %) into -5 %: by the BICM model 10 of 10 morning runs decode
+instead of 6.
+**Rejected for now**: a per-band modulation field in the header (5G-like adaptation needs
+a return channel, A1); a finer code-rate ladder (+12 % in E23) stays an option.
+**Cost**: 4.9 % of the speed; chosen on the same recordings it is judged by (a live A/B
+decides); other speakers have other low ends.
 
 ## C. Framing and sync
 
+### C1. Costas-array preamble + blip
+**Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,
++-300 Hz), then a 30 ms chirp whose direction tells the header kind.
+**Why**: constant envelope (FM limiter); a single chirp broke with frequency offset (M2);
+an up/down chirp pair sounded like an air-raid siren (unacceptable in Ukraine); 7 pure
+tones time poorly in rooms (+-12 ms), the blip gives ~1 ms.
+**Rejected**: Zadoff-Chu (chirp-like: offset becomes timing error; siren-like).
+
+### C2. A segment header every ~30 s, three kinds
+**Decision**: every segment starts with a preamble and a header in one of three kinds
+(PROTOCOL 5.2), chosen by the modem (`pipeline.uses_fast_header`): **air**, 8 air BPSK
+symbols with 29 copies (0.8 s): air-\* (since C7) and room-\* (since C9) in their own band;
+**fast**, the header's bytes in narrow-bpsk (0.24 s): 16QAM and denser, and air-\* in a
+custom band; **robust** 4-FSK with frequency hopping (2.56 s, decodes wherever any data mode
+does): everything else (fsk4, BPSK / QPSK), and any custom band without 400-2600 Hz.
+**Why**: hardware runs: plain 4-FSK headers died in rooms (one tone in a notch every time);
+without a header nothing is received. The fast and air kinds serve modes that need a good
+channel anyway.
+**Rejected**: soft-decoded / polar header (E9: no gain where it matters).
+**Evidence**: v3 header 100 % on recorded rooms where v2 got 0-87 %; E9: the header never
+fails before the data, except the 2 m room (E14).
+
+### C3. Robust-header retries at earlier timings (E14, receiver only)
+**Decision**: when the robust header fails, the receiver retries it at -4..-10 ms.
+**Why**: in a reverberant room the preamble lands 9-10 ms late.
+**Evidence**: the retries read 24/24 headers from 0 dB. Format unchanged.
+
+### C4. Frequent sync word (from LRPT): not adopted -> a postamble instead (2026-11-26)
+**Decision** (REVIEW 4): a POSTAMBLE (PROTOCOL 3.5): the preamble + header once more after
+the last block, flagged; the receiver finds the transmission at its end and decodes the
+audio it kept. Long robust transmissions get a fast-header postamble as an end marker
+(the author: "for long ones just mark the end"); a robust postamble only when the last part
+has one segment. Since 2026-11-27 preamble + postamble also measure the clock of a
+one-segment transmission (receiver only).
+**Why**: solves the short transmission that could not be joined late, a first preamble cut
+by VOX / squelch, and marks the end. A frequent sync word was tested 2026-11-26: audio
+dropouts do not shift time, clean blocks after a dropout are lost only rarely; its gain
+would only be a faster live start when joining late, at 1-3 % always.
+**Rejected**: a second preamble in the middle of a short transmission (same cost, no end
+marker); a marker per block (1-3 % always).
+**Cost**: 0.65 s with the fast header; a robust postamble 2.97 s.
+**Evidence**: live 1024QAM without the Doppler pilot, phone 12 ppm off: depth 24 0 -> 141
+of 240 codewords, depth 48 12 -> 0 lost (DESIGN E20).
+
 ### C5. Header v7: flags and round (2026-11-26)
-The two reserved bytes became `flags` (bit 0 postamble) and `round` ("send more" round,
-0 = the transmission itself). **Why round**: Chase combining (D5) may only add the soft
-bits of IDENTICAL codewords; block b of "send more" round 1 is another codeword than
-block b of round 0, and nothing else in the header told them apart.
+**Decision**: the two reserved bytes became `flags` (bit 0 postamble) and `round` ("send
+more" round, 0 = the transmission itself).
+**Why** (round): Chase combining (D5) may only add the soft bits of IDENTICAL codewords;
+block b of "send more" round 1 is another codeword than block b of round 0, and nothing
+else in the header told them apart.
 
 ### C6. Rules for adding modems (2026-11-27, the author agreed)
-**Decision**: PROTOCOL 16.2a: an unknown modem id in a sound header = "update the
-program" (receiver done); experimental ids 200-254, redefinable while experimental; a
-permanent id (< 200) is its definition forever after the freeze, an improvement is a new
-id; 255 reserved for an extension; frame changes after the freeze only with a new header
-version that new receivers read alongside the old ones. **Why**: old programs keep working
-and say why they cannot decode instead of showing garbage; experiments do not use up the
-id space. **Planned before the freeze**: remove the retired ids, renumber in a fixed order.
+**Decision**: PROTOCOL 16.2a: an unknown modem id in a sound header = "update the program"
+(receiver done); experimental ids 200-254, redefinable while experimental; a permanent id
+(< 200) is its definition forever after the freeze, an improvement is a new id; 255
+reserved for an extension; frame changes after the freeze only with a new header version
+that new receivers read alongside the old ones.
+**Why**: old programs keep working and say why they cannot decode instead of showing
+garbage; experiments do not use up the id space.
+**Status (open)**: before the freeze: remove the retired ids, renumber in a fixed order.
 
 ### C7. Header v8: the air header, frequency offset 0 for the air modems (2026-11-27, E28)
 **Decision**: the air modems (default band) send header, meta frame and postamble as 8
 symbols of air BPSK on all air carriers, the 40 bytes 29 times (0.80 s, PROTOCOL 5.2);
-their header and data are read with frequency offset 0 (after the pilot's dewarping),
-not the preamble's. **Why**: live 2026-11-27, laptop speaker -> phone at 50 cm: 2 of 23
-transmissions, every failure a header (S/N 27-44 dB in every band; the room's echo
-beyond 8 ms only 12 dB below the direct sound, -26 dB with the phone touching the
-speaker). Simulated with that measured response: the fast header has 18-22 of 40 bytes
-wrong at ANY SNR (8 ms prefix, 400-2600 Hz where a laptop speaker radiates least), and
-the preamble's offset is -2 Hz off (the echo builds up within each 50 ms tone, which
-`sync._tone_turn` assumes cannot happen): 66 % of an air BPSK block's bits wrong with it,
-1 % with 0. **Evidence**: same simulation, new code: headers 2/2 for air-qpsk / 16QAM /
-64QAM at 25-40 dB; air-qpsk and air-16qam (40 dB) complete. **Cost**: +0.56 s per segment
-(~2 %), old v7 recordings only with `live_regress --rev`. **Rejected**: a longer prefix
-for the narrow fast header (it is the radio modes' header too); fixing the preamble's
-offset estimate (the pilot makes it unnecessary for the air modems; the narrow modes in a
-radio have no such echo).
+their header and data are read with frequency offset 0 (after the pilot's dewarping), not
+the preamble's.
+**Why**: live 2026-11-27, laptop speaker -> phone at 50 cm: 2 of 23 transmissions, every
+failure a header (S/N 27-44 dB in every band; the room's echo beyond 8 ms only 12 dB below
+the direct sound, -26 dB with the phone touching the speaker). Simulated with that measured
+response: the fast header has 18-22 of 40 bytes wrong at ANY SNR (8 ms prefix, 400-2600 Hz
+where a laptop speaker radiates least), and the preamble's offset is -2 Hz off (the echo
+builds up within each 50 ms tone, which `sync._tone_turn` assumes cannot happen): 66 % of
+an air BPSK block's bits wrong with it, 1 % with 0.
+**Rejected**: a longer prefix for the narrow fast header (it is the radio modes' header
+too); fixing the preamble's offset estimate (the pilot makes it unnecessary for the air
+modems; the narrow modes in a radio have no such echo).
+**Cost**: +0.56 s per segment (~2 %); old v7 recordings only with `live_regress --rev`.
+**Evidence**: same simulation, new code: headers 2/2 for air-qpsk / 16QAM / 64QAM at 25-40
+dB; air-qpsk and air-16qam (40 dB) complete.
 
 ### C8. Frequency offset from the cyclic prefixes (receiver only, 2026-12-03, RX-13, E32)
 **Decision**: on the first OFDM block of a segment, if the preamble's offset (or that + the
 pilots' residual) does not decode every codeword, the receiver also tries the offset from
-the cyclic prefixes (`OfdmModem::cp_offset`: the second half of each prefix against the
-end of its symbol; the turn over N samples is the offset alone, the channel cancels). It
-is kept for the segment only when its block decodes strictly MORE codewords. **Why**: E32
-(100 simulated rooms) showed what C7 left open for the room-* and narrow-* modems: the
-preamble's offset is biased by reverberation (no offset simulated, yet 0.64 Hz median, 5.5
-Hz at worst), beyond the room profile's own +-1 Hz; the prefixes' estimate was 0.02 Hz
-median, 0.11 Hz at worst for room. **Evidence**: E32 at 20 / 35 dB complete room-bpsk 55 ->
-68 / 55 -> 67, room-qpsk 56 -> 69 / 60 -> 73 of 100; narrow-qpsk unchanged; `stream_regress`
-identical on all 177 live and 240 simulated transmissions. **Rejected**: taking the
-prefixes' offset on a tie too (also "nothing decoded", when the offset still serves the
-following blocks): one room more (room-bpsk 35 dB 68), but where the echo outlasts half
-the prefix (narrow, 8 ms, in a room) its estimate is biased (0.2 Hz median, 2 Hz at
-worst) and narrow-qpsk lost codewords in 12 rooms and a completion; with a coherence gate
-of 0.7 still 6 simulations changed by +-1-2 codewords near the noise threshold. Fixing the
-preamble's own estimate: its 50 ms tones cannot outlast a room's reverberation. **Cost**:
-one more demodulation + decoding of a segment's first block, only when it is not all
-decoded.
+the cyclic prefixes (`OfdmModem::cp_offset`: the second half of each prefix against the end
+of its symbol; the turn over N samples is the offset alone, the channel cancels). It is
+kept for the segment only when its block decodes strictly MORE codewords.
+**Why**: E32 (100 simulated rooms) showed what C7 left open for the room-\* and narrow-\*
+modems: the preamble's offset is biased by reverberation (no offset simulated, yet 0.64 Hz
+median, 5.5 Hz at worst), beyond the room profile's own +-1 Hz; the prefixes' estimate was
+0.02 Hz median, 0.11 Hz at worst for room.
+**Rejected**: taking the prefixes' offset on a tie too (also "nothing decoded", when the
+offset still serves the following blocks): one room more (room-bpsk 35 dB 68), but where
+the echo outlasts half the prefix (narrow, 8 ms, in a room) its estimate is biased (0.2 Hz
+median, 2 Hz at worst) and narrow-qpsk lost codewords in 12 rooms and a completion; with a
+coherence gate of 0.7 still 6 simulations changed by +-1-2 codewords near the noise
+threshold. Fixing the preamble's own estimate: its 50 ms tones cannot outlast a room's
+reverberation.
+**Cost**: one more demodulation + decoding of a segment's first block, only when it is not
+all decoded.
+**Evidence**: E32 at 20 / 35 dB complete room-bpsk 55 -> 68 / 55 -> 67, room-qpsk 56 -> 69
+/ 60 -> 73 of 100; narrow-qpsk unchanged; `stream_regress` identical on all 177 live and
+240 simulated transmissions.
 
 ### C9. The air header for the room modems too (TX-7, 2026-12-03, E32)
 **Decision**: `room-bpsk`, `room-qpsk`, `room-16qam` (own band) send header, meta frame and
-postamble in the air kind (C7), and their data is read with offset 0 (RX-13 C8 takes out
-the rest). **Why**: E32, 100 simulated rooms: room-16qam's fast header (8 ms prefix) was
-not read in 73, the robust header of room-bpsk / -qpsk (4-FSK, 16 ms tones) in 24, the
-air header (8 air BPSK symbols, 29 soft-combined copies over 300 Hz - 20 kHz) in none.
-**Evidence**: complete of 100 rooms at 5 / 10 / 20 / 35 dB: room-bpsk 15 / 56 / 68 / 67
--> 31 / 59 / 68 / 70; room-qpsk 0 / 37 / 69 / 73 -> 0 / 45 / 72 / 76; room-16qam (fast
--> air) 16 / 23 -> 21 / 33 at 20 / 35 dB (robust: 14 / 30). Noise only (no room, 10 seeds,
-30 ppm): the air header is lost below +2 dB, the robust one reads there, but room-bpsk's
-data needs +4 dB either way (both 10/10 from +4); room-qpsk 0 -> 9/10 at +6 dB. The header
-is 0.8 s instead of 2.18 s (robust) per segment. **Cost**: the robust header's reach
-below the data's threshold (it only helped completing a picture over several repeats at
-~0-2 dB); no real frequency offset for the room modems (acoustic; a radio has narrow);
-not yet live-tested at 2-3 m, where a laptop speaker beams the upper band; and, the
-header version kept (the author, 2026-12-03, protocol not frozen), the room recordings
-of TX-6 and older are no longer read (6 room-bpsk / -qpsk live transmissions, all complete
-before; read them with `--rev`; the 3 room-16qam ones still are). Simulated regression:
-176 = 176 complete, room-16qam's lost codewords fewer near the threshold, +3 at +4 / +10 dB. **Rejected**: the robust header for room-16qam (24 rooms lost, 2.2 s);
-reading both kinds for room (the kind read would have to replace the modem's kind in
-every segment position: ~8 places in the core for 9 test recordings); bumping the header
-version (every live recording unreadable).
+postamble in the air kind (C7), and their data is read with offset 0 (RX-13's C8 takes out
+the rest). The header version is kept (A8): room recordings of TX-6 and older are no longer
+read.
+**Why**: E32, 100 simulated rooms: room-16qam's fast header (8 ms prefix) was not read in
+73, the robust header of room-bpsk / -qpsk (4-FSK, 16 ms tones) in 24, the air header (8
+air BPSK symbols, 29 soft-combined copies over 300 Hz - 20 kHz) in none.
+**Rejected**: the robust header for room-16qam (24 rooms lost, 2.56 s); reading both kinds
+for room (the kind read would have to replace the modem's kind in every segment position:
+~8 places in the core for 9 test recordings); bumping the header version (every live
+recording unreadable).
+**Cost**: the robust header's reach below the data's threshold (it only helped completing a
+picture over several repeats at ~0-2 dB); no real frequency offset for the room modems
+(acoustic; a radio has narrow); not yet live-tested at 2-3 m, where a laptop speaker beams
+the upper band; 6 room-bpsk / -qpsk live transmissions (all complete before) need `--rev`
+(the 3 room-16qam ones are still read).
+**Evidence**: complete of 100 rooms at 5 / 10 / 20 / 35 dB: room-bpsk 15 / 56 / 68 / 67 ->
+31 / 59 / 68 / 70; room-qpsk 0 / 37 / 69 / 73 -> 0 / 45 / 72 / 76; room-16qam (fast -> air)
+16 / 23 -> 21 / 33 at 20 / 35 dB (robust: 14 / 30). Noise only (no room, 10 seeds, 30 ppm):
+the air header is lost below +2 dB, the robust one reads there, but room-bpsk's data needs
++4 dB either way (both 10/10 from +4); room-qpsk 0 -> 9/10 at +6 dB. The header is 0.8 s
+instead of 2.56 s (robust) per segment. Simulated regression: 176 = 176 complete,
+room-16qam's lost codewords fewer near the threshold, +3 at +4 / +10 dB.
 
 ### C10. The end of the input is searched too (receiver only, 2026-12-03, RX-14, E33)
 **Decision**: at the end of the input (`StreamReceiver::flush`), while no transmission is
-open, the band searches the audio its front end hands over last, and a preamble found
-there gets its header read with the audio there is (`at_end`), instead of waiting for the
-longest header kind of its blip (air, 0.8 s, for any fast blip). **Why**: E33 (VOX at the
-transmitting radio): a single-segment narrow-16qam whose start the VOX ate is found only by
-its postamble; in a file ending right after the transmission that postamble sat in the
-front end's delayed tail, which `flush` appended but never searched, and its 0.24 s fast
-header could not wait for 0.8 s of audio. Nothing at all was found, while the batch
-receiver and the Python reference decoded it. **Evidence**: E33 part B narrow-16qam without
-a lead-in, 300 ms attack: 0 -> 2 of 2 complete, complete now up to a 0.9 s attack (1.2 s:
-header read, too little data left); `stream.rs` test
-a_postamble_at_the_end_of_a_file_is_found fails without either half; `stream_regress`
-live 171 and sim 240 identical (every corpus file has audio after its transmissions).
+open, the band searches the audio its front end hands over last, and a preamble found there
+gets its header read with the audio there is (`at_end`), instead of waiting for the longest
+header kind of its blip (air, 0.8 s, for any fast blip).
+**Why**: E33 (VOX at the transmitting radio): a single-segment narrow-16qam whose start the
+VOX ate is found only by its postamble; in a file ending right after the transmission that
+postamble sat in the front end's delayed tail, which `flush` appended but never searched,
+and its 0.24 s fast header could not wait for 0.8 s of audio. Nothing at all was found,
+while the batch receiver and the Python reference decoded it.
 **Cost**: one search more per flush. Live listening never reaches it: the audio goes on.
-
-### C1. Costas-array preamble + blip
-**Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND
-frequency, +-300 Hz), then a 30 ms chirp whose direction tells the header kind.
-**Why**: constant envelope (FM limiter); a single chirp broke with frequency offset
-(M2); an up/down chirp pair sounded like an air-raid siren (unacceptable in Ukraine);
-7 pure tones time poorly in rooms (+-12 ms), the blip gives ~1 ms.
-**Rejected**: Zadoff-Chu (chirp-like: offset becomes timing error; siren-like).
-
-### C2. A segment header every ~30 s, two kinds
-**Decision**: robust 4-FSK with frequency hopping (2.56 s, decodes wherever any data
-mode does) or a fast OFDM header (0.24 s) for the modes that need a good channel anyway.
-**Why**: hardware runs: plain 4-FSK headers died in rooms (one tone in a notch every
-time); without a header nothing is received. **Evidence**: v3 header 100 % on recorded
-rooms where v2 got 0-87 %; E9: the header never fails before the data, except the 2 m
-room (E14). **Rejected**: soft-decoded / polar header (E9: no gain where it matters).
-
-### C3. Robust-header retries at earlier timings (E14, receiver only)
-In a reverberant room the preamble lands 9-10 ms late; retries at -4..-10 ms read 24/24
-headers from 0 dB. Format unchanged.
-
-### C4. Frequent sync word (from LRPT): not adopted -> a postamble instead
-Quick tests 2026-11-26: audio dropouts do not shift time, clean blocks after a dropout
-are lost only rarely; the gain would be a faster live start when joining late. Cost
-1-3 %, always. **Decision (2026-11-26, REVIEW 4)**: a POSTAMBLE (PROTOCOL 3.5): the
-preamble + header once more after the last block, flagged; the receiver finds the
-transmission at its end and decodes the audio it kept. Solves the short transmission
-that could not be joined late, a first preamble cut by VOX / squelch, and marks the end.
-**Cost**: 0.65 s with the fast header; a robust (2.97 s) postamble only when the last
-part has one segment. Longer robust transmissions get a fast-header postamble as an end
-marker (author, 2026-11-26: "for long ones just mark the end").
-**Also (2026-11-27)**: preamble + postamble measure the clock of a one-segment
-transmission (receiver only). Live 1024QAM without the Doppler pilot, phone 12 ppm off:
-depth 24 0 -> 141 of 240 codewords, depth 48 12 -> 0 lost (DESIGN E20).
-**Alternatives**: a second preamble in the middle of a short transmission (same cost, no
-end marker); a marker per block (1-3 % always).
+**Evidence**: E33 part B narrow-16qam without a lead-in, 300 ms attack: 0 -> 2 of 2
+complete, complete now up to a 0.9 s attack (1.2 s: header read, too little data left);
+`stream.rs` test a_postamble_at_the_end_of_a_file_is_found fails without either half;
+`stream_regress` live 171 and sim 240 identical (every corpus file has audio after its
+transmissions).
 
 ## D. Error protection
 
 ### D1. LDPC (rate 1/2, 2/3, 7/8) with soft decisions; RS kept
-**Why**: 2-3 dB over hard RS at the same rate; all codes are 2040 bits so blocks and
-interleaving are FEC-independent. Defaults: fsk4 7/8 (already at 0 dB), BPSK / QPSK
-1/2 (QPSK + 1/2 is 4 dB more robust than BPSK + 7/8 at the same airtime), 16QAM and
-denser 2/3. **Evidence**: M-H, hardware runs 6-7. **Cost**: LDPC decoding CPU (dense
-modes on a phone).
-**Decoder (2026-12-02, stability B1b, receiver only)**: layered normalized min-sum,
-factor 0.8, replaced the reference's flooding min-sum (0.75). BPSK + AWGN, 2000
-codewords per point: FER lower at every point (e.g. 7/8 at Eb/N0 3.5 dB 0.337 -> 0.287,
-1/2 at 1.5 dB 0.180 -> 0.118), 1.6-1.9x fewer iterations for the decoded ones. Factor
-0.75 vs 0.8 vs 0.85 vs 0.9 layered: 0.8 best overall. Streaming regress (core): sim 240
-cases 158 -> 160 complete, none worse, lost codewords 61366 -> 59321; live 106
-transmissions: complete 47 = 47, lost 14851 -> 14705, one transmission
-(live_20261130_191037 #1, air-1024qam-lo64) complete in both but 6 -> 17 codewords lost
-before the fountain (0.75 layered: 7). **Cost**: one iteration costs 6-33 % more time
-than a flooding one (the next check waits for the totals the previous one wrote); the
-hopeless codewords still run 50 iterations.
-**No early stop for hopeless codewords (2026-12-02, stability B1a, measured)**: they are
+**Decision**: LDPC with soft decisions by default, RS selectable; all codes are 2040 bits so
+blocks and interleaving are FEC-independent. Defaults: fsk4 7/8 (already at 0 dB), BPSK /
+QPSK 1/2 (QPSK + 1/2 is 4 dB more robust than BPSK + 7/8 at the same airtime), 16QAM and
+denser 2/3.
+**Why**: 2-3 dB over hard RS at the same rate.
+**Cost**: LDPC decoding CPU (dense modes on a phone).
+**Evidence**: M-H, hardware runs 6-7.
+
+**Decoder: layered normalized min-sum, factor 0.8** (2026-12-02, stability B1b, receiver
+only), replaced the reference's flooding min-sum (0.75). BPSK + AWGN, 2000 codewords per
+point: FER lower at every point (e.g. 7/8 at Eb/N0 3.5 dB 0.337 -> 0.287, 1/2 at 1.5 dB
+0.180 -> 0.118), 1.6-1.9x fewer iterations for the decoded ones. Factor 0.75 vs 0.8 vs 0.85
+vs 0.9 layered: 0.8 best overall. Streaming regress (core): sim 240 cases 158 -> 160
+complete, none worse, lost codewords 61366 -> 59321; live 106 transmissions: complete 47 =
+47, lost 14851 -> 14705, one transmission (live_20261130_191037 #1, air-1024qam-lo64)
+complete in both but 6 -> 17 codewords lost before the fountain (0.75 layered: 7). Cost:
+one iteration costs 6-33 % more time than a flooding one (the next check waits for the
+totals the previous one wrote); the hopeless codewords still run 50 iterations. Revisit:
+factor 0.75 against new live dense-QAM recordings.
+
+**No early stop for hopeless codewords** (2026-12-02, stability B1a, measured): they are
 94 % of the LDPC work (32 % of the receiver on the live recordings, 60 % on the weak
-simulated channels), but nothing measured separates them safely from codewords that
-still decode. On the layered decoder late decoders keep 15-18 % of their checks
-unsatisfied for the first 10 iterations, like hopeless ones; before decoding, even
-without the erased bits, a codeword that decoded had 47 % (noise: 50 %): a rate 2/3 check
-covers 9 bits, so at a raw bit error rate of 10 % it fails with (1 - 0.8^9) / 2 = 43 %.
-With a x1.25 margin no rule saves more than ~2 % of the rate 2/3 work; a cap on the
-iterations loses decodable codewords (30 iterations: 0.7 % of them live). The same LLRs
-are not decoded twice in practice (live: 4 blocks of ~14 600). **Revisit if**: a learned
-or trend-based predictor; the measuring code is in git history (commits 0e30fa1, b164ab1).
-**Side by side in f32 (2026-12-02, stability B2, receiver only)**: the layered decoder is
-limited by memory latency (each check waits for the totals the previous one wrote), not
-by arithmetic: f32 alone was only 1.06x faster. The codewords of a block share H, so 8
-of them now walk the same edges together, one SIMD lane each (`[f32; 8]` arrays, no
-unsafe), and a lane takes the next codeword as soon as its own is done. One core,
-BPSK + AWGN, 12 points x 512 codewords (`examples/ldpc_bench.rs`): 5.36 -> 0.84 s
-(6.4x; hopeless rate 1/2 codewords 385 -> 2839 per s), every codeword's result and
-iterations equal to the f64 decoder. Lanes never mix: 8 lanes == 1 lane bit for bit
-(test). Streaming regress: live 105 transmissions all the same; sim 238 of 240 the same,
-complete 160 = 160, two cases differ by one codeword (air-1024qam snr-2: 669 -> 670 lost,
-fails in both; air-64qam snr+4 bursts: 247 -> 246, complete in both): f32 rounding,
-reproducible; accepted by the author. **Rejected**: f64 lanes (half the lanes per
-register for no measured gain), `std::simd` (nightly only).
+simulated channels), but nothing measured separates them safely from codewords that still
+decode. On the layered decoder late decoders keep 15-18 % of their checks unsatisfied for
+the first 10 iterations, like hopeless ones; before decoding, even without the erased bits,
+a codeword that decoded had 47 % (noise: 50 %): a rate 2/3 check covers 9 bits, so at a raw
+bit error rate of 10 % it fails with (1 - 0.8^9) / 2 = 43 %. With a x1.25 margin no rule
+saves more than ~2 % of the rate 2/3 work; a cap on the iterations loses decodable
+codewords (30 iterations: 0.7 % of them live). The same LLRs are not decoded twice in
+practice (live: 4 blocks of ~14 600). Revisit if: a learned or trend-based predictor; the
+measuring code is in git history (commits 0e30fa1, b164ab1).
+
+**Side by side in f32** (2026-12-02, stability B2, receiver only): the layered decoder is
+limited by memory latency (each check waits for the totals the previous one wrote), not by
+arithmetic: f32 alone was only 1.06x faster. The codewords of a block share H, so 8 of them
+now walk the same edges together, one SIMD lane each (`[f32; 8]` arrays, no unsafe), and a
+lane takes the next codeword as soon as its own is done. One core, BPSK + AWGN, 12 points x
+512 codewords (`examples/ldpc_bench.rs`): 5.36 -> 0.84 s (6.4x; hopeless rate 1/2 codewords
+385 -> 2839 per s), every codeword's result and iterations equal to the f64 decoder. Lanes
+never mix: 8 lanes == 1 lane bit for bit (test). Streaming regress: live 105 transmissions
+all the same; sim 238 of 240 the same, complete 160 = 160, two cases differ by one codeword
+(air-1024qam snr-2: 669 -> 670 lost, fails in both; air-64qam snr+4 bursts: 247 -> 246,
+complete in both): f32 rounding, reproducible; accepted by the author. Rejected: f64 lanes
+(half the lanes per register for no measured gain), `std::simd` (nightly only).
 
 ### D2. Fountain code (random linear over GF(2)) on top
+**Decision**: a random linear fountain code over GF(2) per object.
 **Why**: a one-way link always loses some packets; any K (+ a few) packets rebuild an
-object, from any transmission (RxMemory, "send more", beacons). **Alternatives**: LT
-codes (30-50 % overhead at our K), RaptorQ (complex, patents history). **Cost**: O(K^3)
-decoding: objects limited to 2048 symbols (files are cut into objects). **Pitfall**: a
-linear PRNG (xorshift) for the coefficients made the system rank-deficient.
+object, from any transmission (RxMemory, "send more", beacons).
+**Rejected**: LT codes (30-50 % overhead at our K), RaptorQ (complex, patents history).
+**Cost**: O(K^3) decoding: objects limited to 2048 symbols (files are cut into objects).
+**Evidence** (pitfall): a linear PRNG (xorshift) for the coefficients made the system
+rank-deficient.
 
 ### D3. Interleaving depth by modem
-4 codewords, or enough for >= 8 OFDM symbols in the air profile (otherwise half of
-air's carriers never see a pilot inside a block: 99 % loss). **Cost**: a block of
-air-16qam is 1.1 s: a 0.3 s dropout destroys it (quick test 2026-11-26).
-**Checked (E17 / E19, 2026-11-27)**: a deeper block alone made it worse (the dropout went
+**Decision**: 4 codewords, or enough for >= 8 OFDM symbols in the air profile (otherwise
+half of air's carriers never see a pilot inside a block: 99 % loss).
+**Cost**: a block of air-16qam is 1.1 s: a 0.3 s dropout destroys it (quick test
+2026-11-26).
+**Evidence** (E17 / E19, 2026-11-27): a deeper block alone made it worse (the dropout went
 to the LDPC as errors); with E19's per-symbol weights depth 72 (3.2 s) cuts the loss for
-0.3 s x 0.2/s from 21 to 9 %, but a 1 s dropout then costs more (11 -> 25 %), the
-airtime grows (+20 %) and the first picture comes later. Kept as it is; the fountain
-repair and "Send more" cover the rest.
+0.3 s x 0.2/s from 21 to 9 %, but a 1 s dropout then costs more (11 -> 25 %), the airtime
+grows (+20 %) and the first picture comes later. Kept as it is; the fountain repair and
+"Send more" cover the rest.
 
 ### D4. Repair 10 %, 20 % for air and ultra (E1)
-An air block of 1.1 s holds up to 24 codewords; one notification sound or hand
+**Decision**: fountain repair symbols 10 % of K, 20 % for air and ultra.
+**Why**: an air block of 1.1 s holds up to 24 codewords; one notification sound or hand
 movement costs a whole block; 10 % left no margin for a second one (run 12).
 **Rejected**: 8 % for 1024QAM (E13: run-12 lesson).
 
 ### D5. Chase combining of repeats (receiver, 2026-11-26)
-A codeword that failed is kept as soft bits (LLRs) by (image, round, settings, block,
-codeword); when the identical codeword fails again (beacon, "send again"), the sum is
-decoded: noise adds up incoherently, the signal coherently: two receptions ~ one at +3 dB.
+**Decision**: a codeword that failed is kept as soft bits (LLRs) by (image, round,
+settings, block, codeword); when the identical codeword fails again (beacon, "send
+again"), the sum is decoded: noise adds up incoherently, the signal coherently: two
+receptions ~ one at +3 dB. From LTE / 5G HARQ.
 **Why**: a beacon at the edge of range lost the same weak codewords every round.
-**Cost**: memory (2040 float32 = 8 kB per failed codeword, capped). From LTE / 5G HARQ.
-**Status**: planned for the native core (author, 2026-11-26); the header's `round` field
-(C5) is already there so the format does not change then.
+**Cost**: memory (2040 float32 = 8 kB per failed codeword, capped).
+**Status (open)**: not built yet (ROADMAP); the header's `round` field (C5) is already
+there, so the format does not change then.
 
 ### D6. Beacon rounds alternate repeats and new symbols (2026-11-26)
-Round sequence 0, 1, 0, 2, 0, 3, ...: the transmission itself (a late joiner gets the
-layout and the robust preview; identical to the previous full round for D5), then a "send
-more" round with new repair symbols (every packet of it is useful to a receiver that kept
-the earlier ones; an identical repeat is useful only where it fills a hole).
-**Status**: liked, beacons to be discussed further; with the native core (building a
-round on the phone in Python takes seconds).
+**Decision**: round sequence 0, 1, 0, 2, 0, 3, ...: the transmission itself (a late joiner
+gets the layout and the robust preview; identical to the previous full round for D5), then
+a "send more" round with new repair symbols.
+**Why**: every packet of a "send more" round is useful to a receiver that kept the earlier
+ones; an identical repeat is useful only where it fills a hole.
+**Status (open)**: the author liked it; beacons to be discussed further.
 
 ## E. Content
 
 ### E1. WebP, whole / tiles / hybrid preview
-**Why**: smallest widely available lossy codec on Android and PC; a WebP prefix
-decodes top-down (partial pictures). Tiles: a lost tile is a hole (+15-60 % bytes);
-hybrid: a robust preview first. **Revisit**: AVIF / JPEG XL (~30 % smaller, needs NDK)
-— deferred by the author. Strips (1 x N tiles, top-down) agreed as a new mode
-(ROADMAP 13b).
+**Decision**: pictures as WebP, sent whole, as tiles, or as a robust preview first
+(hybrid).
+**Why**: smallest widely available lossy codec on Android and PC; a WebP prefix decodes
+top-down (partial pictures). Tiles: a lost tile is a hole (+15-60 % bytes); hybrid: a
+robust preview first.
+**Revisit if**: AVIF / JPEG XL (~30 % smaller, needs NDK): deferred by the author. Strips
+(1 x N tiles, top-down) agreed as a new mode (ROADMAP 13b).
 
 ### E2. Files, text, voice as wrapped objects
-One mechanism for everything (CRC, name, flags, zlib when smaller); voice = Opus
-6 kbit/s (built into Android), Codec2 later without a format change.
+**Decision**: one mechanism for everything (CRC, name, flags, compression when smaller);
+voice = Opus 6 kbit/s (built into Android).
+**Revisit if**: Codec2 for voice: possible later without a format change.
 
 ### E3. Encryption: passphrase only (author's decision)
-Argon2id + XChaCha20-Poly1305 via libsodium; the whole wrapped file sealed before it
-is cut into objects (FEC, fountain, RxMemory unchanged; name, type and size hidden).
+**Decision**: Argon2id + XChaCha20-Poly1305 via libsodium; the whole wrapped file sealed
+before it is cut into objects (FEC, fountain, RxMemory unchanged; name, type and size
+hidden). Off by default; illegal on amateur bands.
 **Rejected**: public-key encryption ("military radio level, not needed"), size padding.
-**Constraint**: off by default; illegal on amateur bands.
-**Same bytes on a rebuild (2026-12-02, stability C6a, transmitter policy)**: sealing takes
-a fresh salt and nonce (signing: the time), so every build used to give other bytes and
-another image_id: a receiver could not complete a copy it got partly from the build
-before. The apps keep the sealed (and / or signed) bytes while the content, the
-passphrase (kept as a BLAKE2b digest, never itself) and the signer stay the same; FEC,
-depth, repair or "Send more" do not change them. A modem with another symbol size cuts
-them into other objects: another image_id (unavoidable). **Cost**: a re-sent sealed
-picture repeats its salt and nonce, which is safe (same key, same plaintext, same
-ciphertext: nothing new is revealed).
-**Receiver caps (2026-12-02, stability C6b, normative)**: a receiver accepted any cost up
-to ops 16 and 2^28 bytes (256 MiB) from the sealed blob: a hostile transmission could make
-a phone allocate 256 MiB (out of memory kills the app) and run Argon2 for seconds on every
-try. Now ops 1..8, mem_log2 13..26: the transmitter's own cost (3, 2^26 = 64 MiB) with
-room for more passes, no more memory. **Rejected**: a lower memory cap (64 MiB is
-libsodium's "interactive" level; less weakens every passphrase against offline guessing).
+
+**Same bytes on a rebuild** (2026-12-02, stability C6a, transmitter policy): sealing takes a
+fresh salt and nonce (signing: the time), so every build used to give other bytes and
+another image_id: a receiver could not complete a copy it got partly from the build before.
+The apps keep the sealed (and / or signed) bytes while the content, the passphrase (kept as
+a BLAKE2b digest, never itself) and the signer stay the same; FEC, depth, repair or "Send
+more" do not change them. A modem with another symbol size cuts them into other objects:
+another image_id (unavoidable). Cost: a re-sent sealed picture repeats its salt and nonce,
+which is safe (same key, same plaintext, same ciphertext: nothing new is revealed).
+
+**Receiver caps** (2026-12-02, stability C6b, normative): a receiver accepted any cost up to
+ops 16 and 2^28 bytes (256 MiB) from the sealed blob: a hostile transmission could make a
+phone allocate 256 MiB (out of memory kills the app) and run Argon2 for seconds on every
+try. Now ops 1..8, mem_log2 13..26: the transmitter's own cost (3, 2^26 = 64 MiB) with room
+for more passes, no more memory. Rejected: a lower memory cap (64 MiB is libsodium's
+"interactive" level; less weakens every passphrase against offline guessing).
 
 ### E4. Signatures with a callsign (Ed25519)
-Legal on amateur bands; the content stays readable; trust list per receiver. **v2
-(2026-11-26)**: the signing time is inside the signature: a replayed message (recorded and
-sent again later) shows its real age instead of looking new. +4 bytes.
+**Decision**: Ed25519 signatures with a callsign; the content stays readable; trust list per
+receiver. v2 (2026-11-26): the signing time is inside the signature.
+**Why**: legal on amateur bands. The time: a replayed message (recorded and sent again
+later) shows its real age instead of looking new.
+**Cost**: +4 bytes (v2).
 
-### E5. Greyscale and dithering
-Grey = a grey WebP (11-30 % fewer bytes; the analog modem drops chroma: ~25-30 %
-shorter). **Rejected** 2026-11-26: dithering / 1-bit pictures (no saving over grey;
-only a display matter for a 1-bit screen). Bilevel documents (JBIG2 / G4) remain an
-idea for text, maps, schemes.
+### E5. Greyscale; no dithering (2026-11-26)
+**Decision**: grey = a grey WebP (11-30 % fewer bytes; the analog modem drops chroma:
+~25-30 % shorter).
+**Rejected**: dithering / 1-bit pictures (no saving over grey; only a display matter for a
+1-bit screen).
+**Revisit if**: bilevel documents (JBIG2 / G4) for text, maps, schemes: an idea.
 
 ### E6. Codec registry and a compression-method byte, before the freeze (2026-11-29)
-**Why**: later codecs must arrive as new numbers, and an older receiver must say
-"update" instead of showing garbage. The author: neural compression will come too.
-Two places carry it:
+**Decision**: two places carry the codec:
 1. the packet's codec byte (it was already on air: 1 WebP, 2 file) becomes a REGISTRY
    (PROTOCOL 8.1): 3-254 reserved for later content codecs (JPEG XL, AVIF, neural image
-   codecs), 0 / 255 never used. New normative receiver rule: decode only known ids; a
-   packet with another id is dropped, never handed to the WebP decoder, and the
-   transmission reported as "content in a newer format (codec N): update Phonon". Before
-   this the apps chose picture or file by the header's layout alone, so a JPEG XL
-   picture would have gone to the WebP decoder;
+   codecs), 0 / 255 never used. Normative receiver rule: decode only known ids; a packet
+   with another id is dropped, never handed to the WebP decoder, and the transmission
+   reported as "content in a newer format (codec N): update Phonon". Before this the apps
+   chose picture or file by the header's layout alone, so a JPEG XL picture would have gone
+   to the WebP decoder;
 2. the wrapped file v2 (PROTOCOL 11.1): a method byte (0 stored, 1 zlib, 2-255 reserved:
    LZMA, Zstandard, Brotli, a dictionary for short messages, neural) instead of the zlib
    flag; an unknown method: "update". The picture flag means "a picture in a format the
    receiver knows by its signature" (not "WebP"), so a JPEG XL inside a signed or sealed
    file needs no new version.
+**Why**: later codecs must arrive as new numbers, and an older receiver must say "update"
+instead of showing garbage. The author: neural compression will come too.
 **Rejected**: the codec in the segment header (every packet already carries it, and a
-packet is what a receiver keeps); keeping the received objects of an unknown codec
-(an old app could not save them in a useful form; the saved audio already lets a newer
-version open the transmission); a method field of 3 bits inside the flags (no room for
-the methods to come). **Cost**: +1 byte per file. **Compatibility**: version 1 files are
-still read. Which methods get numbers waits for the measurements (ROADMAP 19).
+packet is what a receiver keeps); keeping the received objects of an unknown codec (an old
+app could not save them in a useful form; the saved audio already lets a newer version open
+the transmission); a method field of 3 bits inside the flags (no room for the methods to
+come).
+**Cost**: +1 byte per file. Version 1 files are still read. Which methods get numbers waits
+for the measurements (ROADMAP 19).
 
 ### E7. No size limit by modem speed; a long-airtime warning (2026-12-02, stability plan E1)
-**Was** (the author, 2026-11-25): files, text and voice limited by the modem's speed on
-the bytes on air: air-qpsk and faster warned above 1 MB and refused above 10 MB, slower
-modems warned above 100 kB and refused above 1 MB ("TOO LARGE"). The reason then: the
+**Decision**: only the protocol's limits refuse: the content a receiver opens
+(MAX_FILE_BYTES, 100 MB) and 255 objects of 2048 symbols on air (59 MB with BPSK / QPSK
+packets, 81 MB with 16QAM and denser, 109 MB fsk4), with a message that says how much this
+modem carries. The apps warn under the modem list when the chosen modem needs longer than a
+setting (10 min by default, 5-120 min or never; Settings -> Modes). Pictures were never
+limited this way (tiles, MAX_K). Not on air: no protocol change.
+**Why**: the transmitter streams now (TxStream, H3), so the length of a transmission costs no
+memory. The author: "no more airtime limits". Before (the author, 2026-11-25): files, text
+and voice were limited by the modem's speed (air-qpsk and faster warned above 1 MB and
+refused above 10 MB, slower modems warned above 100 kB and refused above 1 MB) because the
 transmitter built the whole signal in memory as f64.
-**Now**: the transmitter streams (TxStream, stability plan A / C5a), so the length of a
-transmission costs no memory. The author: "no more airtime limits". Only the protocol's
-limits refuse: the content a receiver opens (MAX_FILE_BYTES, 100 MB) and 255 objects of
-2048 symbols on air (59 MB with BPSK / QPSK packets, 81 MB with 16QAM and denser, 109 MB
-fsk4), with a message that says how much this modem carries. The apps warn under the
-modem list when the chosen modem needs longer than a setting (10 min by default, 5-120
-min or never; Settings -> Modes). Pictures were never limited this way (tiles, MAX_K).
-**Rejected**: a per-modem limit in the table (it encoded a memory problem that is gone);
-the warning in the core's text (a UI choice, so it lives in the UI with its setting).
-**Cost**: a receiver of a big file holds it while it arrives (fountain decoders: about
-1 kB per symbol with K = 2048, ~250 MB for the largest file; the protocol allowed a
-sender that much before too). Not on air: no protocol change.
+**Rejected**: a per-modem limit in the table (it encoded a memory problem that is gone); the
+warning in the core's text (a UI choice, so it lives in the UI with its setting).
+**Cost**: a receiver of a big file holds it while it arrives (fountain decoders: about 1 kB
+per symbol with K = 2048, ~250 MB for the largest file; the protocol allowed a sender that
+much before too).
 
-## F. Analog pictures
+## F. Analog and neural pictures
 
 ### F1. Line scan over OFDM replaced the DCT analog (E15)
-**Problem**: the DCT analog (E4) spread every coefficient of the whole picture over the
-whole band; **live** a lost band (headset mic > 15 kHz, room notches) became noise over
-the whole picture ("porridge"). **Decision**: row groups in 12 bands of carriers,
-local compaction (luma sum / difference + 32-point DCT, SoftCast gains, LLSE); a lost
-band costs rows, filled from neighbours. **Evidence**: same airtime, same quality in
-noise from 15 dB, +4-9 dB on lost bands and a measured room. **Rejected**: an FM line
-scan like SSTV (12 FM channels + pilot): 2-4x the airtime for the same quality, smears
-in rooms (no equalizer); narrow analog for radio (classic SSTV covers it). **Cost**:
-weaker below ~12 dB (no global compaction), a fast AGC costs 4 dB (no per-symbol gain).
+**Decision**: row groups in 12 bands of carriers, local compaction (luma sum / difference +
+32-point DCT, SoftCast gains, LLSE); a lost band costs rows, filled from neighbours.
+**Why**: the DCT analog (E4) spread every coefficient of the whole picture over the whole
+band; **live** a lost band (headset mic > 15 kHz, room notches) became noise over the whole
+picture ("porridge").
+**Rejected**: an FM line scan like SSTV (12 FM channels + pilot): 2-4x the airtime for the
+same quality, smears in rooms (no equalizer); narrow analog for radio (classic SSTV covers
+it).
+**Cost**: weaker below ~12 dB (no global compaction), a fast AGC costs 4 dB (no per-symbol
+gain).
+**Evidence**: same airtime, same quality in noise from 15 dB, +4-9 dB on lost bands and a
+measured room.
 
-### F2. Shown while it arrives, 4 fronts
-Picture cut into 4 strips filled at once (3 channels each); a lost band still costs only
-every 3rd group of one strip. **Live**: works as the author wants; decoding on the phone
-is slow (Python), solved by the native core.
+### F2. Analog shown while it arrives, 4 fronts
+**Decision**: the picture is cut into 4 strips filled at once (3 channels each); a lost
+band still costs only every 3rd group of one strip.
+**Evidence**: **live** works as the author wants; decoding on the phone, slow in Python,
+runs in the core now.
 
 ### F3. The line scan is named air-analog; neural modems join as their own family (2026-11-29)
 **Decision** (the author): `air-scan-analog` is renamed `air-analog` (the on-air id is
@@ -525,75 +661,63 @@ unchanged, so old recordings decode as before; the name belonged to the retired 
 of F1, whose id stays retired). Neural (DeepJSCC, E27) modems come into both apps as an
 experimental family "Neural", named after their model and ending in `-ml`:
 `air-jscc-c16-ml` (air_c16, 8.2 M parameters: better below 10 dB) and `air-jscc-h16-ml`
-(air_h16, 23.8 M: +0.7-1.4 dB from 15 dB, worse below 10). Both, because neither is
-better everywhere. The one Phonon analog moves into the Phonon tab of Transmit. Inference
-in the core (tract, ONNX), CPU first. **Cost**: ~16 + ~48 MB of models in each app; the
-ROADMAP's "1.0 without neural parts" becomes "1.0 with them as experimental".
+(air_h16, 23.8 M: +0.7-1.4 dB from 15 dB, worse below 10). Both, because neither is better
+everywhere. The one Phonon analog moves into the Phonon tab of Transmit. Inference in the
+core (tract, ONNX), CPU first.
+**Cost**: ~16 + ~48 MB of models in each app; the ROADMAP's "1.0 without neural parts"
+becomes "1.0 with them as experimental".
 
 ### F4. Neural pictures at most 480p; shown as V1 / V2 (2026-12-02, stability plan C2a)
 **Decision** (the author): a neural picture is at most 848 x 480 (either orientation), on
-both sides: the transmitter scales the chosen size down to it and the core refuses more;
-a receiver treats a bigger header as invalid and never runs a network on it. The decoder
-runs on its own thread ("phonon-neural"), not inside the feed. The networks keep one
-optimized plan each, not three. In the apps the newer model (`air-jscc-h16-ml`) is shown as
-**V2**, the older (`air-jscc-c16-ml`) as **V1**; the on-air names and ids stay.
+both sides: the transmitter scales the chosen size down to it and the core refuses more; a
+receiver treats a bigger header as invalid and never runs a network on it. The decoder runs
+on its own thread ("phonon-neural"), not inside the feed. The networks keep one optimized
+plan each, not three. In the apps the newer model (`air-jscc-h16-ml`) is shown as **V2**,
+the older (`air-jscc-c16-ml`) as **V1**; the on-air names and ids stay.
 **Why**: the networks' memory and time grow with the area (tract on a PC, decoder: 480p
-~0.5 GB / ~4.5 s, 720p ~1.1 GB / ~10 s, 1080p ~2.7 GB / ~21 s; a phone is 3-5x slower).
-Out of memory is an abort the app cannot catch: big neural pictures killed it on the
+~0.5 GB / ~4.5 s, 720p ~1.1 GB / ~10 s, 1080p ~2.7 GB / ~21 s; a phone is 3-5x slower). Out
+of memory is an abort the app cannot catch: big neural pictures killed it on the
 transmitter (encoder + preview) and on any receiver that heard one (a remote crash). The
 decoder inside the feed held the core's lock for that long. h16 / c16 were easy to mix up.
-**Rejected**: tiling the networks over a big picture (borders, untested quality); a
-smaller preview on the transmitter (it would not be the picture a receiver gets).
-**Cost**: no neural pictures above 480p (3.9 s on air at 480p, 5.4 s at 720p: little time saved); old
-recordings of bigger neural pictures no longer decode.
+**Rejected**: tiling the networks over a big picture (borders, untested quality); a smaller
+preview on the transmitter (it would not be the picture a receiver gets).
+**Cost**: no neural pictures above 480p (3.9 s on air at 480p, 5.4 s at 720p: little time
+saved); old recordings of bigger neural pictures no longer decode.
 
-## G. Process rules (learned the hard way)
-
-- **Every on-air choice is an id in an append-only table**; retired ids are never reused.
-- **Test vectors are computed by running code, never typed in**, ideally checked by an
-  independent implementation. `tests/test_spec.py` is that implementation, written from
-  PROTOCOL.md's text only; its first run found two places where the text did not define the
-  signal (REVIEW 2.1, 2.3). A failing test_spec means the code or the text is wrong: fix
-  one of them, never the test to match the code.
-- **No `round()` on an on-air value** (Python rounds half to even, C / Rust do not):
-  integer formulas only (REVIEW 2.4).
-- **Ideal-channel BER must match theory**; if not, the measurement is wrong.
-- **Compare modems with the same SNR reference** (average favours OFDM by its PAPR;
-  peak is what a peak-limited radio sees) and always with a clock error (`--ppm 30`).
-- **Simulate the real defect before fixing it** (moving phone, lost band, room IR):
-  every live failure of 2026-11-25/26 was reproduced in `channel.py` first.
-- **A receiver-side improvement that cannot be checked on old recordings is suspect**;
-  keep recordings, replay them after changes (format changes break them: note it).
-- **Measure a port, do not assume it is faster**: the first Rust preamble search and
-  ultra downconverter were slower than numpy (linear FFT correlations of 65536 points, a
-  direct 261-tap FIR); profile before and after every native step (CORE.md 11).
-- **The rules of the stability rework** (memory, threads, caps, the checklist of a change)
-  are in [RULES.md](RULES.md).
-- **Gates and detectors need a "nothing there" test** (noise, every other modem): the
-  Doppler gate passed motion tests and silently warped every other modem until the full
-  test suite caught it.
+### F5. Neural models in git, checked by hash in both builds (2026-12-03)
+**Decision**: the networks (`android/models/*.onnx`) are in git; `android/models.sha256`
+names each with its SHA-256, and the Gradle task `checkModels` (run by both apps' builds)
+stops the build on a missing or changed model. A new model is a deliberate new line there.
+**Why**: the networks are part of the protocol: a build without them, or with other
+weights, makes an app whose neural modems cannot talk to the apps already out there.
+**Cost**: ~64 MB in the repository. The exporter's stack traces (source paths) are stripped
+at export (`export_onnx.py`; the models in history were cleaned 2026-12-04).
 
 ## H. The core's stability rework (2026-11-30 .. 12-03)
 
-The Rust core began as a line-by-line copy of the numpy prototype: whole arrays,
-everything recomputed from scratch for every new piece, event parity with Python. It
-worked on short tests and failed on long ones: the fountain code was solved again for
-every piece, queues had no bound, a whole transmission was kept as f64, there was a batch
-pass over the whole recording, calls blocked, and receivers were never closed. The rework
-fixed this step by step (plan A-E, memory notes and commits). The lessons are in
-[RULES.md](RULES.md).
+The Rust core began as a line-by-line copy of the numpy prototype: whole arrays, everything
+recomputed from scratch for every new piece, event parity with Python. It worked on short
+tests and failed on long ones: the fountain code was solved again for every piece, queues
+had no bound, a whole transmission was kept as f64, there was a batch pass over the whole
+recording, calls blocked, and receivers were never closed. The rework fixed this step by
+step (plan A-E). The lessons are in [RULES.md](RULES.md).
 
 ### H1. The Rust core is the reference; Python is for experiments (2026-11-30, the author)
 **Decision**: the receiver and the transmitter are judged on their results, not on matching
 the Python reference event for event. A change must be "not worse" on `stream_regress`
 (every live recording and 240 simulations), and identical where no change of behaviour is
-meant. **Why**: event parity locked in the prototype's design: a fix that streams or
-bounds memory changes when and how often events come. **Alternatives**: keep Python in
-lockstep. That doubles every fix, and numpy idioms do not stream. **Cost**: four
-`tests/test_core.py` tests that compare event lists with the reference fail since then
-(ROADMAP, known failures). Python stays the place for experiments, sweeps and tools. The
-on-air format still binds both: `test_spec.py`, `vectors.json`, PROTOCOL.md. **Evidence**:
-baselines in VERSIONS.md (RX-12).
+meant. Python stays the place for experiments, sweeps and tools. The on-air format still
+binds both: `test_spec.py`, `vectors.json`, PROTOCOL.md.
+**Why**: event parity locked in the prototype's design: a fix that streams or bounds memory
+changes when and how often events come.
+**Rejected**: keep Python in lockstep (A7): that doubles every fix, and numpy idioms do not
+stream.
+**Cost**: the `tests/test_core.py` tests that compared event lists with the reference
+failed after this; since 2026-12-03 they judge the outcome instead.
+Still true from the port (A7): zlib runs on the C library (flate2 + libz-sys) so wrapped
+files compress to the same bytes; the analog modem's picture <-> planes steps (PIL's colour
+conversion and resampling) are only close (±2.5 levels), as they are not on air.
+**Evidence**: baselines in [VERSIONS.md](VERSIONS.md).
 
 ### H2. Receiving in bounded memory and time (plan A, P1-P7)
 **Decision**:
@@ -602,19 +726,21 @@ baselines in VERSIONS.md (RX-12).
 - The band buffer is trimmed behind the earliest sample the receiver still needs (~61 s).
 - The fountain code is solved incrementally; the preamble search runs on a ring.
 - The segment second pass runs on its own thread (`phonon-second`).
-- Post-processing (a window-by-window retry from the store) runs on `phonon-post`, only
-  when it has a chance (at most 10 % missing and every object heard), and a new
-  transmission cancels it.
+- Post-processing (a window-by-window retry from the store) runs on `phonon-post`, only when
+  it has a chance (at most 10 % missing and every object heard), and a new transmission
+  cancels it.
 - A transmission's result is reported once.
 
 **Why**: an app listens for hours; nothing may grow with time, and no call may block the
-audio. **Cost**: more states in `stream.rs` (closing, deferred finalize), and file replays
-need a file mode (`set_wait`) to stay deterministic. **Evidence**: longest single feed
-3.05 -> 0.08 s on a real-time replay; a 16-minute file peaks at 237 MB (was 944 MB), a
-2.7-hour file at 105 MB; receiver memory flat over 30- and 60-minute simulations. At the
-largest file (81 MB, 225 objects, 2.8 h of air-4096qam) the receiver holds at least ~335 MB:
-about 4 bytes per received byte, linear in the file's size. **Revisit if**: very large
-files must be received on small phones: keep the completed objects on disk.
+audio.
+**Cost**: more states in `stream.rs` (closing, deferred finalize), and file replays need a
+file mode (`set_wait`) to stay deterministic.
+**Evidence**: longest single feed 3.05 -> 0.08 s on a real-time replay; a 16-minute file
+peaks at 237 MB (was 944 MB), a 2.7-hour file at 105 MB; receiver memory flat over 30- and
+60-minute simulations. At the largest file (81 MB, 225 objects, 2.8 h of air-4096qam) the
+receiver holds at least ~335 MB: about 4 bytes per received byte, linear in the file's size.
+**Revisit if**: very large files must be received on small phones: keep the completed
+objects on disk.
 
 ### H3. Transmitters stream; Build only where preparation is slow (plan E, 2026-12-02/03)
 **Decision**:
@@ -626,49 +752,71 @@ files must be received on small phones: keep the completed objects on disk.
   takes seconds on a phone.
 
 The sent audio is unchanged (TX-6): `tx_check hash` over 253 cases, `streamed_equals_whole`
-for analog and SSTV. **Why**: Send must start the sound without a pause, and a long
-transmission must not be held in memory. **Evidence**: `TxStream::new` for an 8 MB picture
-1.63 -> 0.03 s; ultra 13x -> 119x real time; Send with FM compensation 16.4 -> 0.03 s;
-analog 2048 x 2048 transmit peak +374 -> +107 MB.
+for analog and SSTV.
+**Why**: Send must start the sound without a pause, and a long transmission must not be held
+in memory.
+**Evidence**: `TxStream::new` for an 8 MB picture 1.63 -> 0.03 s; ultra 13x -> 119x real
+time; Send with FM compensation 16.4 -> 0.03 s; analog 2048 x 2048 transmit peak +374 ->
++107 MB.
 
 ### H4. Picture receivers: the memory of one picture (2026-12-03)
 **Decision**:
-- **Analog**:
-  - no copy of the received values for a preview, inverse DCT in place;
-  - at most ~40 previews per picture (`MAX_SHOWN`);
-  - the band buffer trimmed behind the analog receiver;
-  - no list of every OFDM cell: a table per pilot phase and channel (`channel_cols`);
-  - the row groups kept only for the Python comparison (`keep_groups`).
+- **Analog**: no copy of the received values for a preview, inverse DCT in place; at most
+  ~40 previews per picture (`MAX_SHOWN`); the band buffer trimmed behind the analog
+  receiver; no list of every OFDM cell: a table per pilot phase and channel
+  (`channel_cols`); the row groups kept only for the Python comparison (`keep_groups`).
 - **SSTV**: the live buffer holds 16-bit samples.
 
-Every picture stays bit-identical. **Alternatives**: f32 coefficients would halve a
-preview's 72 MB, but may change pixels: not taken. **Evidence** (4-megapixel analog, the
-protocol's largest: `out/regress/analog_4mp.wav`):
-- receiver time 85 -> 14 s for 292 s of audio;
-- heap peak 445 -> 196 MB, buffer 292 -> 61 s;
-- picture hash `1f3bf7fc5f6f68f8` unchanged; live 177/177 and sim 240/240 identical.
-
-SSTV's longest mode needs 39 MB instead of 78 MB, with identical events on 16-bit audio.
+Every picture stays bit-identical.
+**Rejected**: f32 coefficients would halve a preview's 72 MB, but may change pixels.
+**Evidence** (4-megapixel analog, the protocol's largest: `out/regress/analog_4mp.wav`):
+receiver time 85 -> 14 s for 292 s of audio; heap peak 445 -> 196 MB, buffer 292 -> 61 s;
+picture hash `1f3bf7fc5f6f68f8` unchanged; live 177/177 and sim 240/240 identical. SSTV's
+longest mode needs 39 MB instead of 78 MB, with identical events on 16-bit audio.
 
 ### H5. The apps: no core call or heavy work on the UI or microphone thread (plan C1, C4)
 **Decision**:
 - Both shells make and close the receiver on the decoder thread.
 - A recorder error stops its thread and shows "Microphone lost".
 - A WAV that cannot be written is closed, and listening goes on.
-- Encoding, previews and received pictures run on latest-wins workers (`LatestWorker`):
-  one decode at a time, OOM reported as "choose a smaller size".
+- Encoding, previews and received pictures run on latest-wins workers (`LatestWorker`): one
+  decode at a time, OOM reported as "choose a smaller size".
 - The received picture is drawn on its own thread, without a PNG round trip.
 
-**Why**: an unplugged USB audio adapter span the recorder thread at 100 % CPU, an
-exception on it crashed Android, and every partial event recomposed the whole picture on
-the decoder thread. **Evidence**: desktopTest (RecorderTest, latest-wins tests). The live
-checks (a call while listening, unplugging the adapter, 8K) wait for the next APK.
+**Why**: an unplugged USB audio adapter spun the recorder thread at 100 % CPU, an exception
+on it crashed Android, and every partial event recomposed the whole picture on the decoder
+thread.
+**Evidence**: desktopTest (RecorderTest, latest-wins tests). The live checks (a call while
+listening, unplugging the adapter, 8K) wait for the next APK.
 
 ## Superseded
 
+### A4. Python reference first, a native core later (superseded by A7, then H1)
+**Was**: the protocol is developed in Python (numpy / scipy); Android runs the same Python
+via Chaquopy for testing; a C / C++ / Rust core comes after the format freeze. Changed
+2026-11-28: Rust, started before the freeze (CORE.md 2, 11). Cost then: the phone was slow
+(analog decoding, LDPC of dense modes); the Python receiver was the reference. The last
+Chaquopy build is the tag `android-chaquopy-last`.
+
+### A7. The Rust core ported to equal the Python reference (2026-11-28; superseded by H1)
+**Was**: every module is ported to `core/` with the same steps and the same order of tries as
+the Python reference, and is accepted only when `tests/test_core.py` shows it equal on the
+same input: bit for bit for anything on air (vectors), to float rounding for signals, event
+by event for the receivers (simulated channels and live recordings). Python stays the place
+for experiments; the core never gets a feature Python lacks. Why: two implementations that
+agree are the best test of both, and the apps can then move to the core without a behaviour
+change. Details that followed: the receiver's states were shared (`Rc<RefCell>`) because
+Python's RxMemory hands out the same object the live session holds; zlib on the C library;
+the analog picture <-> planes steps only close (the last two still hold, see H1). Cost:
+every receiver change made twice. Rejected then: a free rewrite tested only by round trips.
+**Why superseded**: H1 (2026-11-30): event parity locked in the prototype's design.
+
+### Earlier choices
 - 4-FSK 250 baud header (v2): died in rooms -> robust hopping header (C2).
 - Chirp-pair preamble: siren-like, offset-sensitive -> Costas + blip (C1).
-- acoustic-* and wide-* profiles -> air (B3).
+- acoustic-\* and wide-\* profiles -> air (B3).
 - DCT analog narrow-analog / air-analog -> air-scan-analog (F1), renamed air-analog (F3).
 - fsk4 as the default modem -> narrow-bpsk (2026-11-26).
 - Air pilot at 6 kHz -> 7 kHz (B9).
+- Size limits by modem speed -> protocol limits + a long-airtime warning (E7).
+- Flooding min-sum LDPC decoder (factor 0.75) -> layered (D1).

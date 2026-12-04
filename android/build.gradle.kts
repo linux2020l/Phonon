@@ -15,7 +15,7 @@ plugins {
 // protocol: a build without them would make an app without the neural modems, and other
 // ones could not talk to the apps already out there. models.sha256 names them with their
 // hashes; both apps check them before building, so a missing or changed model stops the
-// build with a message (a new model = a deliberate new line here, DECISIONS F3 / F4).
+// build with a message (a new model = a deliberate new line here, DECISIONS F5).
 tasks.register("checkModels") {
     val dir = layout.projectDirectory.dir("models")
     val sums = layout.projectDirectory.file("models.sha256")

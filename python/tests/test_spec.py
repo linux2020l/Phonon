@@ -1,7 +1,7 @@
 """An INDEPENDENT implementation of the normative parts, written from the text of
 docs/PROTOCOL.md (not from the code), compared with the reference library.
 
-This is what DECISIONS.md G asks for: a test vector checked by a second implementation.
+This is what RULES.md 6 asks for: a test vector checked by a second implementation.
 If one of these fails after a change, either the change broke the format or PROTOCOL.md
 no longer describes it: fix one of them, never this file to match the code blindly.
 (REVIEW-2026-11-26: the first run found PROTOCOL 7.2's construction order ambiguous and
