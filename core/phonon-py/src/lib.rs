@@ -149,12 +149,64 @@ fn rs_decode<'py>(py: Python<'py>, codeword: &[u8], nsym: usize, erasures: Optio
     }
 }
 
-/// OFDM transmitter by modem name (with its default PAPR reduction): samples of one block.
+/// OFDM transmitter by modem name: samples of one block. papr_reduction=False: without
+/// PAPR reduction (as the test vectors; a "profile-modulation" name only), else the
+/// modem's default.
 #[pyfunction]
-fn ofdm_modulate_block(name: &str, data: &[u8]) -> PyResult<Vec<f64>> {
-    let m = ic::ofdm::OfdmModem::by_name(name)
-        .ok_or_else(|| PyValueError::new_err(format!("unknown OFDM modem {name:?}")))?;
+#[pyo3(signature = (name, data, papr_reduction=true))]
+fn ofdm_modulate_block(name: &str, data: &[u8], papr_reduction: bool) -> PyResult<Vec<f64>> {
+    let unknown = || PyValueError::new_err(format!("unknown OFDM modem {name:?}"));
+    let m = if papr_reduction {
+        ic::ofdm::OfdmModem::by_name(name).ok_or_else(unknown)?
+    } else {
+        let (p, md) = name.split_once('-').ok_or_else(unknown)?;
+        ic::ofdm::OfdmModem::new(ic::ofdm::profile(p).ok_or_else(unknown)?,
+                                 ic::ofdm::modulation(md).ok_or_else(unknown)?, None, None)
+    };
     Ok(m.modulate_block(data))
+}
+
+/// The segment header's 40 bytes on air (header.encode), from its fields; layout =
+/// (mode, width, height, cols, rows).
+#[pyfunction]
+#[pyo3(signature = (modem, fec, rs_parity, depth, n_blocks, first_block, image_id, layout, total_blocks,
+                    postamble=false, round=0))]
+#[allow(clippy::too_many_arguments)]
+fn header_encode<'py>(py: Python<'py>, modem: &str, fec: &str, rs_parity: u8, depth: u8, n_blocks: u8,
+                      first_block: u16, image_id: u16, layout: (u8, u16, u16, u8, u8), total_blocks: u16,
+                      postamble: bool, round: u8) -> PyResult<Bound<'py, PyBytes>> {
+    let (mode, width, height, cols, rows) = layout;
+    let h = ic::header::Header { modem: modem.into(), fec: fec.into(), rs_parity, depth, n_blocks, first_block,
+                                 image_id, layout: ic::header::Layout { mode, width, height, cols, rows },
+                                 total_blocks, postamble, round };
+    ic::header::encode(&h).map(|b| PyBytes::new(py, &b)).map_err(PyValueError::new_err)
+}
+
+/// The on-air tables a second implementation checks against (tests/test_spec.py):
+/// modem_ids (None = retired), fec_ids, header_version, ldpc_n, ldpc_codes {name: k},
+/// uneven {name: (profile, modulation, low modulation, below Hz)}.
+#[pyfunction]
+fn protocol_tables(py: Python<'_>) -> PyResult<Bound<'_, pyo3::types::PyDict>> {
+    let d = pyo3::types::PyDict::new(py);
+    d.set_item("modem_ids", ic::header::MODEM_IDS.to_vec())?;
+    d.set_item("fec_ids", ic::header::FEC_IDS.to_vec())?;
+    d.set_item("header_version", ic::header::VERSION)?;
+    d.set_item("ldpc_n", ic::ldpc::N)?;
+    let codes = pyo3::types::PyDict::new(py);
+    for name in ic::header::FEC_IDS {
+        if let Some(k) = ic::ldpc::k_of(name) {
+            codes.set_item(name, k)?;
+        }
+    }
+    d.set_item("ldpc_codes", codes)?;
+    let uneven = pyo3::types::PyDict::new(py);
+    for name in ic::header::MODEM_IDS.iter().flatten() {
+        if let Some(u) = ic::ofdm::uneven(name) {
+            uneven.set_item(name, u)?;
+        }
+    }
+    d.set_item("uneven", uneven)?;
+    Ok(d)
 }
 
 #[pyfunction]
@@ -1110,6 +1162,8 @@ fn phonon_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(rs_encode, m)?)?;
     m.add_function(wrap_pyfunction!(rs_decode, m)?)?;
     m.add_function(wrap_pyfunction!(ofdm_modulate_block, m)?)?;
+    m.add_function(wrap_pyfunction!(header_encode, m)?)?;
+    m.add_function(wrap_pyfunction!(protocol_tables, m)?)?;
     m.add_function(wrap_pyfunction!(ofdm_samples_for_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(fsk_modulate, m)?)?;
     m.add_function(wrap_pyfunction!(fsk_demodulate_block, m)?)?;

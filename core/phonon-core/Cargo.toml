@@ -28,6 +28,8 @@ getrandom = "0.2"
 
 
 [dev-dependencies]
-# only for the tests: read python/tests/vectors.json and hash outputs as it does
+# only for the tests and examples/make_vectors.rs: the test vectors (tests/vectors.json)
+# as JSON, written as Python's json module did (serde), outputs hashed with SHA-256
+serde = "1"
 serde_json = "1"
 sha2 = "0.10"

@@ -1312,6 +1312,7 @@ dependencies = [
  "getrandom 0.2.17",
  "png",
  "rustfft",
+ "serde",
  "serde_json",
  "sha2",
  "unicode-general-category",

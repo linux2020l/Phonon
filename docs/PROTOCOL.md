@@ -754,8 +754,10 @@ format), besides the passphrase errors.
 
 ## 17. Test vectors
 
-All computed by running the reference code, never typed in:
-- `tests/vectors.json` (made by `tests/make_vectors.py`, checked by `tests/test_vectors.py`):
+All computed by running the reference code (the Rust core), never typed in:
+- `core/phonon-core/tests/vectors.json` (written by `cargo run --release -p phonon-core
+  --example make_vectors`, computed in `core/phonon-core/tests/common/make_vectors.rs`,
+  checked by `cargo test -p phonon-core --test vectors`):
   packet, header (with postamble flag and round), RS codeword, the three LDPC codewords,
   interleaved block, a fountain repair symbol, OFDM blocks (narrow BPSK / QPSK / 16QAM,
   room QPSK, air 16QAM / 1024QAM, ultra QPSK; no PAPR reduction), fsk4 block, robust header
@@ -763,8 +765,9 @@ All computed by running the reference code, never typed in:
   block split, ultra shift-up of a known baseband, air pilot tone, the header kind of every
   modem (5 "Which", plus custom bands; TX-7). Bytes as SHA-256 + the
   first bytes; signals as SHA-256 of round(x * 2^24) (int32) + the first samples.
-- An independent implementation from this document's text: `tests/test_spec.py` (LDPC H
-  and encoder, fountain, packet, header with own CRC-16 and RS, OFDM blocks, preambles).
+- An independent implementation from this document's text: `python/tests/test_spec.py`
+  (LDPC H and encoder, fountain, packet, header with own CRC-16 and RS, OFDM blocks,
+  preambles), compared with the core.
 - sealed blob (`test_crypto.py`, checked with an independent libsodium binding), signed v2
   blob (`test_signing.py`, layout and signature checked directly with libsodium), header
   hopping (`test_segments.py`).

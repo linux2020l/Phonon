@@ -1,15 +1,14 @@
-"""Compute the test vectors of PROTOCOL.md 17 by RUNNING the reference code and write
-tests/vectors.json (never type a vector in by hand). Run from python/ after a
-deliberate format change, review the diff, commit it with the change:
-
-    python tests/make_vectors.py
+"""The test vectors of PROTOCOL.md 17 as the PYTHON library computes them, to check that
+it still agrees with the core (tests/test_vectors.py). The vectors themselves are made by
+the core since 2026-12-04 (core/phonon-core/tests/vectors.json, written by
+`cargo run --release -p phonon-core --example make_vectors`, DECISIONS I4); this file goes
+with the Python transmitter (step 4 of "Python only on the core").
 
 Each vector: the inputs (fixed, small) and the SHA-256 of the output, plus the first
 bytes / samples so a port can see where it differs. Float signals are compared as
 round(x * 2^24) (int32): far coarser than float noise (~1e-16), far finer than any real
-difference. tests/test_vectors.py checks the library against the file."""
+difference."""
 import hashlib
-import json
 import sys
 from pathlib import Path
 
@@ -20,7 +19,6 @@ from phonon import (analog, doppler, fec, filedata, fountain, header, ldpc,  # n
                       modem_fsk, modem_ofdm, packets, sync, ultra)
 from phonon.image_codec import Layout  # noqa: E402
 
-OUT = Path(__file__).with_name("vectors.json")
 MSG = bytes(range(256)) * 4                      # a fixed byte pattern
 
 
@@ -85,8 +83,3 @@ def vectors() -> dict:
                                     "air-qpsk@300-20000", "room-qpsk@800-6000", "room-16qam@300-3000"]
     v["header_kind"] = {n: kind[pipeline.uses_fast_header(n)] for n in names}
     return v
-
-
-if __name__ == "__main__":
-    OUT.write_text(json.dumps(vectors(), indent=1, sort_keys=True) + "\n", encoding="utf-8")
-    print(f"wrote {OUT}")

@@ -1,7 +1,7 @@
-"""The library still produces the test vectors of PROTOCOL.md 17 (tests/vectors.json,
-computed by tests/make_vectors.py from the reference code). A failure here means the
-on-air format changed: if on purpose, regenerate the file, update PROTOCOL.md and
-DECISIONS.md in the same commit; if not, it is a bug."""
+"""The Python library still produces the test vectors of PROTOCOL.md 17 as the core made
+them (core/phonon-core/tests/vectors.json). A failure here after a deliberate format
+change in the core means the Python transmitter was not changed with it (it is being
+retired: DECISIONS I4); after any other change, it is a bug."""
 import json
 from pathlib import Path
 
@@ -9,7 +9,8 @@ import pytest
 
 import make_vectors
 
-STORED = json.loads(Path(__file__).with_name("vectors.json").read_text(encoding="utf-8"))
+FILE = Path(__file__).resolve().parents[2] / "core" / "phonon-core" / "tests" / "vectors.json"
+STORED = json.loads(FILE.read_text(encoding="utf-8"))
 NOW = make_vectors.vectors()
 
 

@@ -1,5 +1,6 @@
 """An INDEPENDENT implementation of the normative parts, written from the text of
-docs/PROTOCOL.md (not from the code), compared with the reference library.
+docs/PROTOCOL.md (not from the code), compared with the Rust core (the reference
+implementation, DECISIONS H1), reached through its Python module `phonon_core`.
 
 This is what RULES.md 6 asks for: a test vector checked by a second implementation.
 If one of these fails after a change, either the change broke the format or PROTOCOL.md
@@ -7,7 +8,10 @@ no longer describes it: fix one of them, never this file to match the code blind
 (REVIEW-2026-11-26: the first run found PROTOCOL 7.2's construction order ambiguous and
 the phase origin of the preamble undocumented.)
 
-Nothing below imports the reference for the computation itself."""
+Nothing below uses the core for the computation itself, only for the result to compare
+with, and nothing imports the Python library `phonon` (DECISIONS I4: the core is checked
+here without a second full implementation to keep in step). The core module must be
+built (maturin, COMMANDS 1): without it this file fails, it is never skipped."""
 import math
 import random
 import struct
@@ -16,10 +20,10 @@ import zlib
 import numpy as np
 import pytest
 
-from phonon import fountain, header, ldpc, modem_ofdm, packets, sync
-from phonon.image_codec import Layout
+import phonon_core as core
 
 M32 = 0xFFFFFFFF
+TABLES = core.protocol_tables()                  # the on-air tables the core uses
 
 
 def fmix32(h):                                   # PROTOCOL 1
@@ -101,13 +105,21 @@ def build_h(k, n=2040):
     return {(c, v) for v in range(n) for c in vchecks[v]}
 
 
-@pytest.mark.parametrize("name", list(ldpc.CODES))
+def test_tables_from_spec():
+    """The tables of PROTOCOL 5.1 and 7.2 the tests below take their names from."""
+    assert TABLES["header_version"] == 8
+    assert TABLES["fec_ids"] == ["rs", "ldpc", "ldpc23", "ldpc12"]
+    assert TABLES["ldpc_n"] == 2040
+    assert TABLES["ldpc_codes"] == {"ldpc": 1784, "ldpc23": 1360, "ldpc12": 1016}
+
+
+@pytest.mark.parametrize("name", list(TABLES["ldpc_codes"]))
 def test_ldpc_from_spec(name):
-    k = ldpc.CODES[name]
-    n = ldpc.N
+    k = TABLES["ldpc_codes"][name]
+    n = TABLES["ldpc_n"]
     edges = build_h(k)
-    chk, var = ldpc.parity_check_edges(k)
-    assert edges == set(zip(chk.tolist(), var.tolist()))
+    chk, var = core.ldpc_edges(k)
+    assert edges == set(zip(chk, var))
     # Encoder: pivot = a column not in the span of the columns before it.
     cols = [0] * n
     for c, v in edges:
@@ -143,7 +155,7 @@ def test_ldpc_from_spec(name):
         for c in pivots:
             x[c] = (combo >> c) & 1
         mine = bytes(sum(x[8 * i + j] << (7 - j) for j in range(8)) for i in range(n // 8))
-        assert mine == ldpc.encode(msg, k)
+        assert mine == core.ldpc_encode(msg, k)
 
 
 # --- 9 fountain, 8 packet, 5.1 header -----------------------------------------------------
@@ -162,7 +174,7 @@ def test_fountain_from_spec():
                 mine += [bool((word >> j) & 1) for j in range(min(32, k - 32 * w))]
             if not any(mine):
                 mine[esi % k] = True
-        assert mine == fountain.coefficients(image_id, esi, k).tolist()
+        assert mine == core.fountain_coefficients(image_id, esi, k)
 
 
 def test_packet_from_spec():
@@ -174,26 +186,27 @@ def test_packet_from_spec():
         body = (bytes([4, codec]) + iid.to_bytes(2, "big") + bytes([obj])
                 + olen.to_bytes(3, "big") + esi.to_bytes(2, "big") + data)
         assert (body + zlib.crc32(body).to_bytes(4, "big")
-                == packets.build_packet(codec, iid, obj, olen, esi, data))
+                == core.build_packet(codec, iid, obj, olen, esi, data))
 
 
 def test_header_from_spec():
     rng = random.Random(4)
-    names = [n for n in header.MODEM_IDS if n]
+    ids, fecs = TABLES["modem_ids"], TABLES["fec_ids"]
+    names = [n for n in ids if n]
     for _ in range(30):
         modem = rng.choice(names)
-        lay = Layout(1, rng.randrange(1, 4097), rng.randrange(1, 4097),
-                     rng.randrange(1, 16), rng.randrange(1, 16))
-        h = header.Header(modem, rng.choice(header.FEC_IDS), rng.randrange(129),
-                          rng.randrange(1, 256), rng.randrange(256), rng.randrange(65536),
-                          rng.randrange(65536), lay, rng.randrange(65536))
-        fields = struct.pack(">BBBBBBHHBHHBBBHH", header.VERSION, header.MODEM_IDS.index(modem),
-                             header.FEC_IDS.index(h.fec), h.rs_parity, h.depth, h.n_blocks,
-                             h.first_block, h.image_id, lay.mode, lay.width, lay.height,
-                             (lay.cols << 4) | lay.rows, 0, 0, h.total_blocks,
-                             header.encode(h)[20] << 8 | header.encode(h)[21])
+        lay = (1, rng.randrange(1, 4097), rng.randrange(1, 4097), rng.randrange(1, 16), rng.randrange(1, 16))
+        fec, parity, depth = rng.choice(fecs), rng.randrange(129), rng.randrange(1, 256)
+        n_blocks, first, image_id, total = (rng.randrange(256), rng.randrange(65536),
+                                            rng.randrange(65536), rng.randrange(65536))
+        coded = core.header_encode(modem, fec, parity, depth, n_blocks, first, image_id, lay, total)
+        mode, width, height, cols, rows = lay
+        fields = struct.pack(">BBBBBBHHBHHBBBHH", TABLES["header_version"], ids.index(modem),
+                             fecs.index(fec), parity, depth, n_blocks, first, image_id,
+                             mode, width, height, (cols << 4) | rows, 0, 0, total,
+                             coded[20] << 8 | coded[21])
         payload = fields + struct.pack(">H", crc16(fields))
-        assert payload + rs_parity(payload, 16) == header.encode(h)
+        assert payload + rs_parity(payload, 16) == coded
 
 
 # --- 6.3 OFDM ---------------------------------------------------------------------------------
@@ -263,8 +276,7 @@ def ofdm_block(profile, mod, data, low=None):
 def test_ofdm_block_from_spec(profile, mod):
     rng = random.Random(5)
     data = bytes(rng.randrange(256) for _ in range(255 * 3))
-    m = modem_ofdm.OfdmModem(modem_ofdm.PROFILES[profile], mod, None)   # no PAPR reduction
-    ref = m.modulate_block(data)
+    ref = np.array(core.ofdm_modulate_block(f"{profile}-{mod}", data, papr_reduction=False))
     mine = ofdm_block(profile, mod, data)
     assert len(mine) == len(ref)
     assert np.max(np.abs(mine - ref)) < 1e-9
@@ -272,11 +284,10 @@ def test_ofdm_block_from_spec(profile, mod):
 
 def test_uneven_ofdm_block_from_spec():
     """air-1024qam-lo64 (6.3, uneven): the carriers below 2700 Hz carry 64QAM."""
-    from phonon.modem import get_modem
-    assert modem_ofdm.UNEVEN["air-1024qam-lo64"] == ("air", "1024qam", "64qam", 2700.0)
+    assert TABLES["uneven"] == {"air-1024qam-lo64": ("air", "1024qam", "64qam", 2700.0)}
     rng = random.Random(6)
     data = bytes(rng.randrange(256) for _ in range(255 * 3))
-    ref = get_modem("air-1024qam-lo64").modulate_block(data)    # 1024QAM: no PAPR reduction
+    ref = np.array(core.ofdm_modulate_block("air-1024qam-lo64", data))   # 1024QAM: no PAPR reduction
     mine = ofdm_block("air", "1024qam", data, low=("64qam", 2700))
     assert len(mine) == len(ref)
     assert np.max(np.abs(mine - ref)) < 1e-9
@@ -309,5 +320,5 @@ def test_preamble_from_spec(fast):
     t = np.arange(1440) / 48000
     blip = _fade(np.sin(2 * np.pi * (f0 * t + 0.5 * (f1 - f0) / 0.03 * t ** 2)), 96)
     mine = np.concatenate([costas, np.zeros(480), blip])
-    ref = sync.make_preamble(48000, fast)
+    ref = np.array(core.preamble(fast))
     assert len(mine) == len(ref) and np.max(np.abs(mine - ref)) < 1e-9

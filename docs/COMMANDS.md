@@ -38,6 +38,8 @@ is outside OneDrive.
 | Python, all | `& $py -m pytest` | ~12 min |
 | core == Python reference | `& $py -m pytest tests/test_core.py` (rebuild `phonon_core` first) | ~4 min |
 | core unit tests + vectors | `cargo test --release -p phonon-core` | ~1 min |
+| rewrite the test vectors (after a deliberate format change only; prints what changed) | `cargo run --release -p phonon-core --example make_vectors` | seconds |
+| the format from PROTOCOL.md's text vs the core | `& $py -m pytest tests/test_spec.py` (rebuild `phonon_core` first) | seconds |
 | app layer (JNI calls) | `cargo test --release -p phonon-jni` | ~1 min |
 | Kotlin + UI | `.\gradlew.bat :shared:desktopTest` | ~1.5 min |
 | both shells compile | `.\gradlew.bat :app:compileDebugKotlin :desktop:compileKotlin` | ~1 min |

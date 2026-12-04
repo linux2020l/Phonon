@@ -1,0 +1,195 @@
+//! The test vectors of PROTOCOL.md 17, computed by RUNNING the core (never typed in).
+//! Shared by the check (`tests/vectors.rs`: the core still gives `tests/vectors.json`) and
+//! the writer (`examples/make_vectors.rs`: after a deliberate format change), so the two
+//! can never compute them differently. Since 2026-12-04 the core makes them (DECISIONS I4);
+//! before, python/tests/make_vectors.py did, with the same inputs and the same file format.
+//!
+//! Each vector: the inputs are fixed here; the output is stored as its SHA-256 plus its
+//! first bytes / samples, so a port can see where it differs. Bytes: `{sha256, len, head}`
+//! with the first 16 bytes as hex. Signals: the samples rounded to 2^-24 as int32 (ties to
+//! even), hashed: far coarser than float noise (~1e-16), far finer than any real
+//! difference; `head` = the first 4 samples rounded to 9 decimals.
+
+// (each user takes the parts it needs: the test does not write, the writer does not compare)
+#![allow(dead_code)]
+
+use phonon_core::header::{self, Header, Kind, Layout};
+use phonon_core::{analog, filedata, fountain, interleave, ldpc, ofdm, packet, receiver, rs, signals};
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+
+/// The fixed byte pattern: bytes(range(256)) * 4.
+pub fn msg() -> Vec<u8> {
+    (0..1024).map(|i| (i % 256) as u8).collect()
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn bytes(b: &[u8]) -> Value {
+    json!({"sha256": hex(&Sha256::digest(b)), "len": b.len(), "head": hex(&b[..b.len().min(16)])})
+}
+
+/// A number rounded to 9 decimals as Python's round(x, 9) does it: through the correctly
+/// rounded decimal text, not x * 1e9 (which rounds twice).
+fn round9(x: f64) -> f64 {
+    format!("{x:.9}").parse().unwrap()
+}
+
+fn signal(x: &[f64]) -> Value {
+    let q: Vec<u8> = x.iter()
+        .flat_map(|&s| ((s * (1u64 << 24) as f64).round_ties_even() as i32).to_le_bytes())
+        .collect();
+    json!({"sha256": hex(&Sha256::digest(&q)), "len": x.len(),
+           "head": x.iter().take(4).map(|&v| round9(v)).collect::<Vec<_>>()})
+}
+
+/// The header of the vectors: air-16qam, ldpc23, depth 24, 7 blocks from block 14,
+/// image 0xBEEF, a 320x240 picture in 2 x 3 tiles, 30 blocks in all, postamble, round 2.
+pub fn vector_header() -> Header {
+    Header { modem: "air-16qam".into(), fec: "ldpc23".into(), rs_parity: 0, depth: 24, n_blocks: 7,
+             first_block: 14, image_id: 0xBEEF,
+             layout: Layout { mode: 2, width: 320, height: 240, cols: 2, rows: 3 },
+             total_blocks: 30, postamble: true, round: 2 }
+}
+
+/// An OFDM modem WITHOUT PAPR reduction (as every OFDM vector but the uneven one).
+fn bare_ofdm(profile: &str, modulation: &str) -> ofdm::OfdmModem {
+    ofdm::OfdmModem::new(ofdm::profile(profile).unwrap(), ofdm::modulation(modulation).unwrap(), None, None)
+}
+
+/// Every vector by name (a sorted map, as the file stores them).
+pub fn vectors() -> Value {
+    let m = msg();
+    let mut v = Map::new();
+    let mut put = |name: &str, x: Value| {
+        v.insert(name.to_string(), x);
+    };
+
+    put("packet", bytes(&packet::build_packet(1, 0xBEEF, 2, 5000, 300, &m[..113]).unwrap()));
+    let h = vector_header();
+    let coded = header::encode(&h).unwrap();
+    put("header", bytes(&coded));
+    put("rs_codeword", bytes(&rs::encode(&m[..223], 32).unwrap()));
+    for name in ["ldpc", "ldpc23", "ldpc12"] {
+        let k = ldpc::k_of(name).unwrap();
+        put(&format!("ldpc_{name}"), bytes(&ldpc::code(k).unwrap().encode(&m[..k / 8]).unwrap()));
+    }
+    let cws: Vec<Vec<u8>> = (0..4).map(|i| rs::encode(&m[i * 223..(i + 1) * 223], 32).unwrap()).collect();
+    let refs: Vec<&[u8]> = cws.iter().map(|c| c.as_slice()).collect();
+    put("interleaved_block", bytes(&interleave::interleave(&refs)));
+    put("fountain_repair_symbol",
+        bytes(&fountain::encode_symbol(&fountain::split_source(&m, 113), 0xBEEF, 40)));
+
+    for (profile, mods) in [("narrow", &["bpsk", "qpsk", "16qam"][..]), ("room", &["qpsk"][..]),
+                            ("air", &["16qam", "1024qam"][..]), ("ultra", &["qpsk"][..])] {
+        for md in mods {
+            put(&format!("ofdm_{profile}_{md}"), signal(&bare_ofdm(profile, md).modulate_block(&m[..510])));
+        }
+    }
+    // the uneven modem with its default PAPR setting (1024QAM: none)
+    let lo64 = ofdm::OfdmModem::by_name("air-1024qam-lo64").unwrap();
+    put("ofdm_air_1024qam_lo64", signal(&lo64.modulate_block(&m[..510])));
+
+    put("fsk4_block", signal(&signals::fsk_modulate(&m[..64], &signals::FskParams::data())));
+    put("header_fsk4", signal(&header::modulate(&h, Kind::Robust).unwrap()));
+    // the air header: its block (copies + zeros), and that block as air BPSK
+    let air_block = header::air_block(&coded);
+    put("header_air_block", bytes(&air_block));
+    put("header_air", signal(&bare_ofdm("air", "bpsk").modulate_block(&air_block)));
+    put("preamble_robust", signal(&signals::preamble(false)));
+    put("preamble_fast", signal(&signals::preamble(true)));
+    put("wrapped_file", bytes(&filedata::wrap(&b"hello, world\n".repeat(20), "hello.txt", true, false, false)));
+
+    let mut lam = [0u8; 18];
+    for (i, b) in lam.iter_mut().enumerate() {
+        *b = 40 + i as u8;
+    }
+    put("analog_meta_frame", bytes(&analog::meta_coded(&analog::Meta { grey: false, n_sym: 56, keep: 32, lam })));
+    // the training values of a 64-symbol body with 1173 data cells: all real parts, symbol
+    // after symbol, then all imaginary parts
+    let (n_sym, n_data) = (64, 1173);
+    let vals: Vec<(f64, f64)> = (0..n_sym).filter(|&s| analog::is_training(s))
+        .flat_map(|s| (0..n_data).map(move |c| analog::training_value(s, c)))
+        .collect();
+    let x: Vec<f64> = vals.iter().map(|v| v.0).chain(vals.iter().map(|v| v.1)).collect();
+    put("analog_training", signal(&x));
+    let n_syms = [56usize, 72, 120, 168, 250];
+    put("analog_blocks", json!({"n_sym": n_syms,
+                                "blocks": n_syms.iter().map(|&n| analog::blocks(n)).collect::<Vec<_>>()}));
+
+    let base: Vec<f64> = (0..4800).map(|i| {
+        let t = i as f64 / 48000.0;
+        0.3 * (2.0 * std::f64::consts::PI * 1000.0 * t).sin() + 0.2 * (2.0 * std::f64::consts::PI * 2500.0 * t).sin()
+    }).collect();
+    put("ultra_shift_up", signal(&signals::ultra_shift_up(&base)));
+    put("pilot_air", signal(&signals::pilot(4800, signals::AIR_PILOT_HZ, signals::PILOT_AMPLITUDE)));
+
+    // PROTOCOL 5 "Which": the header kind of every digital modem (the analog and neural
+    // ones send the air header by their own rule), plus custom bands on both sides of the
+    // fast header's band
+    let mut names: Vec<String> = header::MODEM_IDS.iter().flatten()
+        .filter(|n| !analog::is_analog(n)).map(|n| n.to_string()).collect();
+    names.extend(["narrow-16qam@1000-2000", "narrow-16qam@400-2600", "air-qpsk@300-20000",
+                  "room-qpsk@800-6000", "room-16qam@300-3000"].map(String::from));
+    let kinds: Map<String, Value> = names.into_iter().map(|n| {
+        let k = match receiver::header_kind(&n) {
+            Kind::Air => "air",
+            Kind::Fast => "fast",
+            Kind::Robust => "robust",
+        };
+        (n, json!(k))
+    }).collect();
+    put("header_kind", Value::Object(kinds));
+    Value::Object(v)
+}
+
+/// Where the vectors live (core/phonon-core/tests/vectors.json).
+pub fn path() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("vectors.json")
+}
+
+/// The file's text: as Python's json.dumps(indent=1, sort_keys=True), one newline at the end.
+pub fn to_text(v: &Value) -> String {
+    let mut out = Vec::new();
+    let fmt = serde_json::ser::PrettyFormatter::with_indent(b" ");
+    let mut ser = serde_json::Serializer::with_formatter(&mut out, fmt);
+    serde::Serialize::serialize(v, &mut ser).unwrap();
+    String::from_utf8(out).unwrap() + "\n"
+}
+
+/// The differences between two vector sets, one line each ("" = the same). The first
+/// samples ("head" of a signal) may differ by float noise (< 1e-12): they are hints for a
+/// port; the hash is the check.
+pub fn differences(want: &Value, got: &Value) -> Vec<String> {
+    fn walk(path: &str, a: &Value, b: &Value, out: &mut Vec<String>) {
+        match (a, b) {
+            (Value::Object(x), Value::Object(y)) => {
+                for k in x.keys().chain(y.keys().filter(|k| !x.contains_key(*k))) {
+                    match (x.get(k), y.get(k)) {
+                        (Some(p), Some(q)) => walk(&format!("{path}/{k}"), p, q, out),
+                        (Some(_), None) => out.push(format!("{path}/{k}: missing")),
+                        (None, _) => out.push(format!("{path}/{k}: new")),
+                    }
+                }
+            }
+            (Value::Array(x), Value::Array(y)) if x.len() == y.len() => {
+                for (i, (p, q)) in x.iter().zip(y).enumerate() {
+                    walk(&format!("{path}[{i}]"), p, q, out);
+                }
+            }
+            (Value::Number(p), Value::Number(q)) if p.is_f64() || q.is_f64() => {
+                let (p, q) = (p.as_f64().unwrap(), q.as_f64().unwrap());
+                if (p - q).abs() >= 1e-12 {
+                    out.push(format!("{path}: {p} != {q}"));
+                }
+            }
+            _ if a == b => {}
+            _ => out.push(format!("{path}: {a} != {b}")),
+        }
+    }
+    let mut out = Vec::new();
+    walk("", want, got, &mut out);
+    out
+}

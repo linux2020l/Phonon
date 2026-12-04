@@ -31,8 +31,8 @@ Updated 2026-12-04 (agreed with the author in the architecture discussion of tha
 │ protocol    phonon-core: the whole protocol, TX and RX; no files, no     │
 │ (Rust)      devices, no UI                                                │
 └──────────────────────────────────────────────────────────────────────────┘
-beside:  python/   experiments, sweeps, tools, an independent second implementation
-                   (normative parts), the CLI; reaches the core through phonon-py
+beside:  python/   the CLI, the lab (sweeps, experiments, tools) and the format check
+                   from PROTOCOL.md's text, on the core through phonon-py
 ```
 
 | layer | folder | owns | must not |
@@ -42,7 +42,7 @@ beside:  python/   experiments, sweeps, tools, an independent second implementat
 | models | `android/shared/src/jvmCommonMain` (`org.phonon.app`, `*Model.kt`) | threads, the lifetime of each core handle, the audio devices, files the user picks | call the core or do heavy work on the UI or microphone thread (DECISIONS H5) |
 | UI | `android/shared/src/*/org/phonon/ui` | nothing but what is on screen | call `Core` directly, block, start threads |
 | shells | `android/app`, `android/desktop` | the platform's entry point, permissions, system pickers (`UiHooks`) | hold app logic (the old Android screens still do: I5) |
-| Python | `python/` | experiments, `sweep.py`, CLI, tools; the normative TX parts as a cross-check of the vectors | be what the apps run; be kept in lockstep with the core's receiver (H1) |
+| Python | `python/` | the CLI, the lab (`sweep.py`, experiments, hardware tools), `tests/test_spec.py` (the format from PROTOCOL.md's text, checked against the core) | be what the apps run; hold a second implementation of the protocol (being removed: I4) |
 
 One rule across all of them: the receiver has no settings (DECISIONS A2), so nothing above
 the core may need to tell it what is coming.
@@ -148,7 +148,7 @@ before a picture's state. No `unsafe` holds any of this together.
   events through `RxListener`. To become a typed API (I2).
 - **Python -> Rust**: `phonon-py` (PyO3 module `phonon_core`, `phonon/rust_core.py`) and
   still `phonon-ffi` (C ABI through ctypes, `phonon/native.py`, made for the phone's
-  Chaquopy Python; to be removed: I3).
+  Chaquopy Python; to be removed with I4 step 3).
 - **Errors**: a core error comes up as an exception with the core's message; nothing is
   swallowed (RULES 1).
 
@@ -193,11 +193,11 @@ the order in [ROADMAP.md](ROADMAP.md) 1.
 |---|---|---|
 | I1 | Receivers stop sharing one global lock: each handle its own state and lock (`rx::Locked`); the shared RxMemory locked only for a moment | done 2026-12-04 |
 | I2 | A typed core API (`phonon-api` crate: handles, no globals), `phonon-jni` and `phonon-py` thin wrappers over it; replaces call-by-name + JSON step by step | open |
-| I3 | `phonon-ffi` removed; Python reaches the core through `phonon-py` only | open |
-| I4 | Python keeps the normative TX parts as an independent cross-check and the lab; its receiver twin and the PySide GUI are removed | open |
+| I3 | `phonon-ffi` removed; Python reaches the core through `phonon-py` only | open, in I4 step 3 |
+| I4 | Python only on the core: the CLI, the lab and `test_spec.py` stay; the Python protocol (TX and RX), the PySide GUI and the finished experiments go (4 steps) | step 1 done 2026-12-04 (vectors from the core, `test_spec.py` on the core) |
 | I5 | The old Android screens are removed after a parity list | open |
 | I6 | `android/` renamed `apps/` (it holds the PC app too) | open |
-| I7 | `python/` split into CLI and lab, after I4 | open |
+| I7 | `python/` split into CLI and lab | open, in I4 step 4 |
 | I8 | One-shot Kotlin jobs (save-as, trust, open-sealed, probes) on one bounded executor | open, UI level |
 
 ## 8. Known gaps

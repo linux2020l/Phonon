@@ -78,11 +78,11 @@ replaced (text kept at the end).
 | H5 | The apps: no core call or heavy work on the UI or microphone thread | active | 2026-12 |
 | I1 | Receivers without a shared global lock | active | 2026-12-04 |
 | I2 | A typed core API, the bindings thin wrappers over it | open | 2026-12-04 |
-| I3 | Python reaches the core through `phonon-py` only | open | 2026-12-04 |
-| I4 | Python: normative TX cross-check and the lab; no receiver twin, no PySide GUI | open | 2026-12-04 |
+| I3 | Python reaches the core through `phonon-py` only | open (with I4) | 2026-12-04 |
+| I4 | Python only on the core: no second implementation of the protocol | open; step 1 done | 2026-12-04 |
 | I5 | One Android UI: the old screens removed after parity | open | 2026-12-04 |
 | I6 | `android/` renamed `apps/` | open | 2026-12-04 |
-| I7 | `python/` split into CLI and lab | open | 2026-12-04 |
+| I7 | `python/` split into CLI and lab | open (I4 step 4) | 2026-12-04 |
 | I8 | One-shot app jobs on one bounded executor | open | 2026-12-04 |
 
 The process rules that were section G are in [RULES.md](RULES.md) section 6.
@@ -843,18 +843,39 @@ the core cannot be embedded in another shell or extended by a mod without touchi
 **Decision**: `phonon-ffi` (C ABI through ctypes, `python/phonon/native.py`) is removed.
 **Why**: it was made for Chaquopy's Python on the phone (retired, A9); `phonon-py` already
 gives Python the whole core. Two bindings = two places to keep in step.
-**Status**: open.
+**Cost**: not alone: `sweep.py` (the modem comparison) runs the Python receiver and is fast
+only through `phonon-ffi` (LDPC, demapper, preamble search); without it 10-50x slower. So
+it goes in I4 step 3, after `sweep.py` moved to the core (step 2).
+**Status**: open, with I4.
 
-### I4. Python: normative TX cross-check and the lab; no receiver twin, no PySide GUI
-**Decision**: `python/phonon` keeps the normative transmitter parts (packets, fountain,
-LDPC, RS, header, OFDM / fsk4 TX, filedata, analog framing) as an independent second
-implementation that checks `vectors.json`, and the lab (sweeps, experiments, tools, the
-CLI) on the core through `phonon-py`. The Python receiver (stream, pipeline.receive, echo,
-rx_status and their helpers) and the PySide GUI (`phonon_gui/`, `desktop.py`) are removed.
+### I4. Python only on the core: no second implementation of the protocol
+**Decision** (the author, 2026-12-04, replacing the first answer "keep the Python
+transmitter as a cross-check"): Python keeps the CLI, the lab (sweeps, new experiments,
+hardware tools) and `tests/test_spec.py`, all on the core through `phonon-py`. The Python
+implementation of the protocol (transmitter and receiver), the PySide GUI and the finished
+experiments are removed (git history keeps them; DESIGN.md keeps their results). Steps:
+1. the format checks on the core: the vectors made by the core
+   (`examples/make_vectors.rs`, `core/phonon-core/tests/vectors.json`), `test_spec.py`
+   compared with the core (done 2026-12-04);
+2. `sweep.py` on the core (old and new numbers shown before the commit);
+3. `phonon-ffi` (I3), the Python receiver, the GUI and the finished experiments removed;
+4. the Python transmitter removed; the independent checks of `test_crypto`,
+   `test_signing`, `test_segments` (libsodium) moved to the core; `python/` split (I7).
 **Why**: since H1 the Python receiver is not kept in step with the core, so measurements on
-it drift away from what the apps do; the apps replaced the GUI.
-**Cost**: tests and experiments that use the Python receiver move to the core or go.
-**Status**: open.
+it drift from what the apps do, and a Python transmitter kept as a cross-check would make
+every format change twice while the format is still open (A8). The independent check of
+the format stays: `test_spec.py`, written from PROTOCOL.md's text (it found two ambiguities
+in 2026-11), now against the core.
+**Rejected**: keeping the Python transmitter as a second implementation (double work per
+format change); quick numpy prototypes of the protocol (new receiver work is judged on
+`stream_regress` in the core anyway, H1).
+**Cost**: 3-4 sessions; Python measurements of internals the core does not expose need a
+`phonon-py` function first.
+**Evidence** (step 1): the core's vectors equal the Python-made file in every field (only
+7 numbers are written differently: `1.96e-07` -> `1.96e-7`); `test_spec.py` 23 passed
+against the core (a new test of the tables); a changed vector fails the core's test
+naming the field.
+**Status**: open; step 1 done.
 
 ### I5. One Android UI: the old screens removed after parity
 **Decision**: `MainActivity`, the old `ReceiveScreen` / `TransmitScreen` and what only they
@@ -870,7 +891,7 @@ use in `android/app` go once a parity list shows the new UI does all they do.
 
 ### I7. `python/` split into CLI and lab
 **Decision**: the flat scripts in `python/` are split into the CLI (encode, decode, ...) and
-lab tools, after I4.
+lab tools, in I4 step 4.
 **Status**: open.
 
 ### I8. One-shot app jobs on one bounded executor
