@@ -25,9 +25,6 @@ Updated 2026-12-04. A finding on the side of a step goes in here, not into the s
    first) -> I6 rename `android/` to `apps/` -> I4 + I7 Python: the receiver twin and the
    PySide GUI out, `python/` split into CLI and lab -> I2 the typed core API, step by step.
    I8 (one executor for one-shot Kotlin jobs) any time, UI level.
-   Found on the side (I1): `:shared:desktopTest` does not see a rebuilt `phonon_jni.dll` as
-   a change and reports the last run's results ("UP-TO-DATE"); until the DLL is made an
-   input of the test task, run it with `--rerun` after a core change (COMMANDS, RULES 2).
 3. **Claude Code skills**: research public skills (official first, each read before it is
    recommended) and propose project skills (receiver regression check, APK build / install /
    pull recordings, PC app rebuild, the full RULES 2 checklist).

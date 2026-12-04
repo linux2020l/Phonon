@@ -74,10 +74,16 @@ val buildRustDll by tasks.registering(Exec::class) {
     environment("CARGO_TARGET_DIR", cargoTarget.path)
     inputs.dir(core.resolve("phonon-core/src"))
     inputs.dir(core.resolve("phonon-jni/src"))
+    // (a changed dependency or version rebuilds it too)
+    inputs.files(core.resolve("Cargo.toml"), core.resolve("Cargo.lock"),
+                 core.resolve("phonon-core/Cargo.toml"), core.resolve("phonon-jni/Cargo.toml"))
     outputs.file(cargoTarget.resolve("release/" + System.mapLibraryName("phonon_jni")))
 }
 tasks.named<Test>("desktopTest") {
     dependsOn(buildRustDll)
+    // the DLL is an input: a rebuilt core runs the tests again (without this they stayed
+    // UP-TO-DATE after a core change and showed the last run's results, 2026-12-04)
+    inputs.files(buildRustDll).withPropertyName("coreDll")
     systemProperty("phonon.native.dir", cargoTarget.resolve("release").path)
     // the big-picture build test (BigBuildTest): -Pbig; 8K pictures need the room
     if (project.hasProperty("big")) systemProperty("phonon.big", "1")
