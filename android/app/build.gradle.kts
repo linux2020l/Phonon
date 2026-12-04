@@ -1,8 +1,7 @@
 import java.util.Properties
 
-// The app's version: python/phonon/versions.py APP_VERSION (one place for both apps).
-val appVersion: String = Regex("APP_VERSION = \"([^\"]+)\"")
-    .find(rootProject.file("../python/phonon/versions.py").readText())!!.groupValues[1]
+// The app's version: the file VERSION in the repository root (one place for both apps).
+val appVersion: String = rootProject.file("../VERSION").readText().trim()
 
 plugins {
     id("com.android.application")

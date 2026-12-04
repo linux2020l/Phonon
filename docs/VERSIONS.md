@@ -12,7 +12,7 @@ Commit ids below are those of the history rewritten on 2026-12-04 (the public re
 
 | what | value | where |
 |---|---|---|
-| program | **v0.2** (2026-11-28: both apps on the Rust core, Android without Python) | `APP_VERSION` in `python/phonon/versions.py`; the Android versionName comes from it |
+| program | **v0.2** (2026-11-28: both apps on the Rust core, Android without Python) | the file `VERSION` in the repository root (read by both Gradle builds and `versions.py`) |
 | protocol (on-air format) | header **v8** | `header.VERSION`, sent in every header |
 | transmitter | **TX-7** | `TX_VERSION` |
 | receiver | **RX-14** | `RX_VERSION` |
@@ -37,7 +37,7 @@ profile with its spec revision, modulation; DECISIONS A6).
 - A setup that worked live gets a **checkpoint** tag (`checkpoint-*`, pushed). To compare
   with it: receiver `live_regress.py run OUT.json --rev TAG` (the Python receiver of that
   commit); transmitter `git worktree add ../cp TAG`, then `encode.py` there.
-- Versions bump in `versions.py`, the modem table (`make_modem_table.py` ->
+- Versions bump in `VERSION` (program) or `versions.py` (TX / RX), the modem table (`make_modem_table.py` ->
   `core/phonon-jni/src/table.json`) and this file, in the same commit.
 
 ## Tags

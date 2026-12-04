@@ -10,9 +10,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// The app's version: python/phonon/versions.py APP_VERSION (one place for every app).
-val appVersion: String = Regex("APP_VERSION = \"([^\"]+)\"")
-    .find(rootProject.file("../python/phonon/versions.py").readText())!!.groupValues[1]
+// The app's version: the file VERSION in the repository root (one place for every app).
+val appVersion: String = rootProject.file("../VERSION").readText().trim()
 
 kotlin { jvmToolchain(17) }
 
