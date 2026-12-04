@@ -7,6 +7,7 @@ import kotlin.test.Test
 /** UI audit (2026-12-04): what the UI's parts cost, measured. Opens the microphone, so only
  *  on request: PHONON_AUDIT=1 .\gradlew.bat :shared:desktopTest --tests "org.phonon.app.UiAuditBench" */
 class UiAuditBench {
+    private val tx = CoreTransmitter()
     private fun asked() = org.junit.Assume.assumeTrue("PHONON_AUDIT=1", System.getenv("PHONON_AUDIT") == "1")
 
     private fun pcm(seconds: Double): ByteArray {
@@ -64,9 +65,9 @@ class UiAuditBench {
         val modems = CoreModems.choices().map { it.first }
         for (crop in listOf(0f, 0.01f, 0.02f, 0.03f)) {
             val e = PicEdit(l = crop, t = crop, r = 1 - crop, b = 1 - crop)
-            val te = ms { Pictures.encodePicture(src, "whole", 1, 1, 1280, 720, 70, false, "air-16qam", e) }
+            val te = ms { Pictures.encodePicture(tx, src, "whole", 1, 1, 1280, 720, 70, false, "air-16qam", e) }
             var n = 0
-            val ta = ms { for (m in modems) runCatching { CoreTx.airtime(m) }.onSuccess { n++ } }
+            val ta = ms { for (m in modems) runCatching { tx.airtime(m) }.onSuccess { n++ } }
             println("AUDIT crop %.2f: encode %.0f ms, airtimes %d modems %.0f ms".format(crop, te, n, ta))
         }
         val te = ms { repeat(5) { Pictures.editorView(src, PicEdit()) } }

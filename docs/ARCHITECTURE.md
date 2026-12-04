@@ -140,7 +140,7 @@ the post-processing.
 **Who owns what**: a Kotlin model owns its core handle from `rxNew` to `rxFree` and the
 threads that use it; phonon-api owns the receiver's state behind the handle; a binding's
 session owns the station (home folder, keys, the receivers' shared memory) and the
-transmitter; the networks are the process's (phonon-api `nets.rs`). A handle is used by
+transmitters by handle (plus one without a handle, for the Python CLI); the networks are the process's (phonon-api `nets.rs`). A handle is used by
 one feeding thread; other threads only ask for its status.
 
 **Locks** (DECISIONS I1): each receiver handle has its own lock, held for one call; the
@@ -154,8 +154,9 @@ before a picture's state. No `unsafe` holds any of this together.
   names follow that class, so it keeps its name and package). On the wire the calls go by
   name with JSON (about 50 names in phonon-api `json.rs`, the platform's few in phonon-jni
   `lib.rs`); the JSON is phonon-api's typed results serialized (serde). In Kotlin they are
-  typed (I2 step 3): `CoreTx`, `CoreKeys`, `CoreModems`, `CoreProbe`, `CoreStation`,
-  `CoreNets` (`Core.kt`), `CorePc` (desktopMain), the receiver `CoreReceiver` (a handle:
+  typed (I2 step 3): `CorePictures`, `CoreKeys`, `CoreModems`, `CoreProbe`, `CoreStation`,
+  `CoreNets` (`Core.kt`), `CorePc` (desktopMain), the transmitter `CoreTransmitter`
+  (a handle: `txNew` / `txFree`) and the receiver `CoreReceiver` (a handle:
   `rxNew` / `rxFeed` / `rxFlush` / `rxFree`) with events through `RxListener`, parsed by
   `RxEvent.parse`; the classes in `CoreTypes.kt` mirror the serde structs and
   `CoreContractTest` holds the two sides together. `Core.str` & co. are `internal`: the

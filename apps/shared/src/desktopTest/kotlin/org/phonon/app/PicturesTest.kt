@@ -13,6 +13,7 @@ import kotlin.test.assertTrue
 
 /** The shared picture code on the PC (Skia): send a test card, compose it, a cut-off part. */
 class PicturesTest {
+    private val tx = CoreTransmitter()
     private val card = File("../../samples/test_card.png").readBytes()
 
     private fun mean(p: Pixels, x0: Int, y0: Int, w: Int, h: Int): Double {
@@ -23,7 +24,7 @@ class PicturesTest {
 
     @Test
     fun encodesAndComposesAPicture() {
-        val info = Pictures.encodePicture(card, "hybrid", 2, 2, 640, 480, 60, false, "air-16qam")
+        val info = Pictures.encodePicture(tx, card, "hybrid", 2, 2, 640, 480, 60, false, "air-16qam")
         val sent = info.sent!!
         assertTrue(sent[0] in 1..640 && sent[1] in 1..480, "sent $sent")
         assertTrue(info.bytes > 500)
@@ -78,7 +79,7 @@ class PicturesTest {
         PlatformImages.png(Pixels(w, h, IntArray(w * h) { i -> if (i % w < w / 2) 0xFFFF0000.toInt() else 0xFF0000FF.toInt() }))
 
     private fun sentPreview(bytes: ByteArray, e: PicEdit, stamp: Stamp? = null): Pair<List<Int>, Pixels> {
-        val info = Pictures.encodePicture(bytes, "whole", 1, 1, 640, 480, 90, false, "air-16qam", e, stamp)
+        val info = Pictures.encodePicture(tx, bytes, "whole", 1, 1, 640, 480, 90, false, "air-16qam", e, stamp)
         return info.orig!! to PlatformImages.decode(info.previewPng())!!
     }
 

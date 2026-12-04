@@ -13,6 +13,7 @@ import kotlin.test.assertTrue
  * Full HD one, decoded in ~2 s); now they are applied in batches.
  */
 class RxBudgetTest {
+    private val tx = org.phonon.app.CoreTransmitter()
     @Test
     fun oneTransmission() = run("air-16qam", 640, 480, 70)
 
@@ -22,10 +23,10 @@ class RxBudgetTest {
     private fun run(modem: String, w: Int, h: Int, q: Int) {
         // (the tests run in apps/shared)
         val card = File(if (w > 640) "../../samples/test_card_full.png" else "../../samples/test_card.png").readBytes()
-        Pictures.encodePicture(card, "whole", 1, 1, w, h, q, false, modem)
-        org.phonon.app.CoreTx.build(org.phonon.app.BuildOptions(modem))
+        Pictures.encodePicture(tx, card, "whole", 1, 1, w, h, q, false, modem)
+        tx.build(org.phonon.app.BuildOptions(modem))
         val wav = File.createTempFile("rxbudget", ".wav")
-        org.phonon.app.CoreTx.signalSave(wav.path, "left", 0.8, false)
+        tx.signalSave(wav.path, "left", 0.8, false)
         val hook = UiHooks.openStream
         try {
             UiHooks.openStream = { _, cb -> cb(wav.inputStream(), wav.name, wav.length()) }

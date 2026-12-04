@@ -1,6 +1,6 @@
 //! The API by name, with JSON arguments and results: what the JNI layer (Kotlin's Core.kt)
 //! and phonon-py (the Python CLI's phonon/app.py) call. A [`Session`] is one shell's
-//! station, its transmitter and its receivers by handle; each binding keeps one.
+//! station, its transmitters and its receivers by handle; each binding keeps one.
 //!
 //! A call: its name, its arguments as a JSON array, byte arguments ("blobs": a file, a
 //! picture's parts). Its result: text (JSON, or a plain answer such as "True") or bytes.
@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use phonon_core as ic;
 use ic::header::Layout;
@@ -78,10 +78,15 @@ impl Args<'_> {
     }
 }
 
-/// One shell's station, transmitter and receivers.
+/// One shell's station, transmitters and receivers.
 pub struct Session {
     station: Station,
+    /// the transmitter of the calls without a handle (the Python CLI: one content, one
+    /// transmission, then the process ends)
     tx: Transmitter,
+    /// the transmitters by handle (the apps: one for the Transmit screen, one for the
+    /// queue); locked only to find, add or remove one, as the receivers
+    transmitters: Mutex<HashMap<i64, Arc<Transmitter>>>,
     /// the receivers by handle; locked only to find, add or remove one, never while one
     /// works (DECISIONS I1)
     receivers: Mutex<HashMap<i64, Receiver>>,
@@ -96,15 +101,32 @@ impl Default for Session {
 
 impl Session {
     pub fn new() -> Session {
-        Session { station: Station::new(), tx: Transmitter::new(), receivers: Mutex::new(HashMap::new()), next: AtomicI64::new(1) }
+        Session { station: Station::new(), tx: Transmitter::new(), transmitters: Mutex::new(HashMap::new()),
+                  receivers: Mutex::new(HashMap::new()), next: AtomicI64::new(1) }
     }
 
     pub fn station(&self) -> &Station {
         &self.station
     }
 
-    pub fn transmitter(&self) -> &Transmitter {
-        &self.tx
+    /// A new transmitter, with no content yet: its handle.
+    pub fn tx_new(&self) -> i64 {
+        let h = self.next.fetch_add(1, Ordering::Relaxed);
+        self.transmitters.lock().unwrap_or_else(|e| e.into_inner()).insert(h, Arc::new(Transmitter::new()));
+        h
+    }
+
+    /// Close transmitter `h`: its content and signal go when the last call using it ends.
+    pub fn tx_free(&self, h: i64) {
+        let t = self.transmitters.lock().unwrap_or_else(|e| e.into_inner()).remove(&h);
+        drop(t);
+    }
+
+    /// One call on transmitter `h` by name. blobs: the byte arguments.
+    pub fn tx_call(&self, h: i64, name: &str, a: &Args, blobs: &[Vec<u8>]) -> Res {
+        let t = self.transmitters.lock().unwrap_or_else(|e| e.into_inner()).get(&h).cloned()
+            .ok_or_else(|| "this transmitter was closed".to_string())?;
+        self.transmit(&t, name, a, blobs)
     }
 
     /// A new receiver of the station: its handle.
@@ -157,9 +179,9 @@ impl Session {
         }
     }
 
-    /// One call by name. blobs: the byte arguments.
+    /// One call by name that needs no handle: the station, the tables, the probe. A
+    /// transmitter's call without a handle goes to the session's own one.
     pub fn call(&self, name: &str, a: &Args, blobs: &[Vec<u8>]) -> Res {
-        let tx = &self.tx;
         let blob = |what: &str| blobs.first().ok_or_else(|| what.to_string());
         Ok(match name {
             // neural modems (nets.rs): jscc_load(name; blobs = [ONNX]) once per network
@@ -169,20 +191,13 @@ impl Session {
                 "ok".into()
             }
             "jscc_loaded" => yes_no(crate::nets::loaded(&a.str(0)?)),
-            // set_neural(modem, w, h[, defer_preview]; blobs = [RGB at that size])
-            "set_neural" => js(&tx.set_neural(&a.str(0)?, blob("the picture's RGB bytes are missing")?,
-                                              a.i64(1)? as usize, a.i64(2)? as usize, a.bool(3))?),
-            "neural_preview" => js(&tx.neural_preview()?),
             "about" => modems::about().into(),
             "self_test" => modems::self_test().into(),
             "modem_choices" => js(&modems::choices()),
             "takes_band" => yes_no(modems::takes_band(&a.str(0)?)),
             "modem_with_band" => modems::with_band(&a.str(0)?, a.i64(1)?, a.i64(2)?)?.into(),
-            "airtime" => format!("{:.3}", tx.airtime(&a.str(0)?)?).into(),
             "sstv_choices" => js(&modems::sstv_choices()),
             "sstv_size" => js(&modems::sstv_size(&a.str(0)?)?),
-            // set_sstv("sstv-<key>"; blobs = [RGB at the mode's size])
-            "set_sstv" => js(&tx.set_sstv(&a.str(0)?, blob("the picture's RGB bytes are missing")?.clone())?),
             "modem_info" => modems::info(&a.str(0)?)?.into(),
             "set_home" => {
                 self.station.set_home(a.str(0)?);
@@ -205,6 +220,22 @@ impl Session {
                 js(&pictures::picture_plan((a.i64(0)? as u32, a.i64(1)? as u32), &a.str(2)?, grid,
                                            (a.i64(5)? as u32, a.i64(6)? as u32))?)
             }
+            "size_presets" => js(&pictures::size_presets()),
+            _ => return self.transmit(&self.tx, name, a, blobs),
+        })
+    }
+
+    /// The transmitter's calls by name, on `tx`.
+    fn transmit(&self, tx: &Transmitter, name: &str, a: &Args, blobs: &[Vec<u8>]) -> Res {
+        let blob = |what: &str| blobs.first().ok_or_else(|| what.to_string());
+        Ok(match name {
+            // set_neural(modem, w, h[, defer_preview]; blobs = [RGB at that size])
+            "set_neural" => js(&tx.set_neural(&a.str(0)?, blob("the picture's RGB bytes are missing")?,
+                                              a.i64(1)? as usize, a.i64(2)? as usize, a.bool(3))?),
+            "neural_preview" => js(&tx.neural_preview()?),
+            "airtime" => format!("{:.3}", tx.airtime(&a.str(0)?)?).into(),
+            // set_sstv("sstv-<key>"; blobs = [RGB at the mode's size])
+            "set_sstv" => js(&tx.set_sstv(&a.str(0)?, blob("the picture's RGB bytes are missing")?.clone())?),
             // set_picture(mode, width, height, cols, rows; blobs = the objects in object
             // order, then the whole picture as one WebP)
             "set_picture" => {
@@ -219,7 +250,6 @@ impl Session {
             // set_analog(width, height, grey, quality; blobs = [RGB at that size])
             "set_analog" => js(&tx.set_analog(blob("the picture's RGB bytes are missing")?.clone(), a.i64(0)? as usize,
                                               a.i64(1)? as usize, a.bool(2), a.i64(3)? as u32)?),
-            "size_presets" => js(&pictures::size_presets()),
             // encode_file(name, is_text, modem, is_voice; blobs = [data])
             "encode_file" => js(&tx.encode_file(blob("the file's bytes are missing")?, &a.str(0)?, a.bool(1), &a.str(2)?,
                                                 a.bool(3))?),

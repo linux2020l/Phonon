@@ -19,6 +19,7 @@ import kotlin.test.assertTrue
  * The models come from apps/models (export_onnx.py).
  */
 class NeuralTest {
+    private val tx = CoreTransmitter()
     private fun psnr(a: Pixels, b: Pixels): Double {
         var se = 0.0
         for (i in a.argb.indices) for (s in intArrayOf(0, 8, 16)) {
@@ -36,11 +37,11 @@ class NeuralTest {
         val card = File(System.getProperty("user.dir"), "../../samples/test_card.png").readBytes()
         for (modem in listOf("air-jscc-h16-ml", "air-jscc-c16-ml")) {
             val t0 = System.currentTimeMillis()
-            val enc = Pictures.encodePicture(card, "whole", 1, 1, 320, 240, 90, false, modem)
+            val enc = Pictures.encodePicture(tx, card, "whole", 1, 1, 320, 240, 90, false, modem)
             val sent = enc.sent!!.let { it[0] to it[1] }
             val preview = PlatformImages.decode(enc.previewPng())!!
-            val plan = CoreTx.build(BuildOptions(modem))
-            val stereo = CoreTx.signalPcm16("both", 0.8, false)
+            val plan = tx.build(BuildOptions(modem))
+            val stereo = tx.signalPcm16("both", 0.8, false)
             val mono = ByteArray(stereo.size / 2)
             for (i in 0 until stereo.size / 4) { mono[2 * i] = stereo[4 * i]; mono[2 * i + 1] = stereo[4 * i + 1] }
             var done: kotlinx.serialization.json.JsonObject? = null

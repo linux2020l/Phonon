@@ -873,7 +873,11 @@ are). (3c) the keys: `CoreKeys` (`mine()`: null without a key, `make`, `trusted`
 `CoreNets`, `CorePc` (the PC's dialogs, loopback, title bar); the receiver's events as
 `RxEvent` (one class per kind, `RxEvent.parse`; a kind the app does not know is
 `Unknown`, and the contract test fails on one); `Core.str` / `strWith` / `bytes` /
-`json` are `internal`. Step 3 done 2026-12-04. Step 4 open.
+`json` are `internal`. Step 3 done 2026-12-04. Step 4: (4a, 2026-12-04) transmitters by
+handle as the receivers (`Session::tx_new` / `tx_call`, `txNew` in JNI): `CoreTx` is now the
+class `CoreTransmitter` (its own content, build and signal) and `CorePictures` (sizes and
+layouts, no transmitter needed); `TxModel` owns one. The Python CLI keeps the session's own
+transmitter (calls without a handle). (4b) the queue's own transmitter: open.
 
 ### I3. Python reaches the core through `phonon-py` only
 **Decision**: `phonon-ffi` (C ABI through ctypes, `python/phonon/native.py`) is removed.

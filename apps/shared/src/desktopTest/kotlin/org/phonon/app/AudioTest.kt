@@ -7,6 +7,7 @@ import kotlin.test.assertTrue
 
 /** The PC's audio side without playing anything aloud: devices, the WAV writer, a recording fed back to the core. */
 class AudioTest {
+    private val tx = CoreTransmitter()
     @Test
     fun listsDevices() {
         assertTrue(AudioDevices.outputs().first().ref == null)    // "System default" first
@@ -70,9 +71,9 @@ class AudioTest {
     @Test
     fun theReceiverSpoolsItsAudioToFilesAndRemovesThem() {
         // a text signal, fed as the recorder would (16-bit mono), with the audio on disk
-        CoreTx.encodeFile("CQ de N0CALL".toByteArray(), "message.txt", true, "air-16qam")
-        CoreTx.build(BuildOptions("air-16qam"))
-        val stereo = CoreTx.signalPcm16("both", 0.8, false)
+        tx.encodeFile("CQ de N0CALL".toByteArray(), "message.txt", true, "air-16qam")
+        tx.build(BuildOptions("air-16qam"))
+        val stereo = tx.signalPcm16("both", 0.8, false)
         val mono = ByteArray(stereo.size / 2)
         for (i in 0 until stereo.size / 4) { mono[2 * i] = stereo[4 * i]; mono[2 * i + 1] = stereo[4 * i + 1] }
         val dir = tmpDir()
@@ -94,9 +95,9 @@ class AudioTest {
     @Test
     fun wavWriterRoundTripsThroughTheReceiver() {
         // a text signal from the core, written as the recorder would (mono), decoded by the core
-        CoreTx.encodeFile("CQ de N0CALL".toByteArray(), "message.txt", true, "air-16qam")
-        CoreTx.build(BuildOptions("air-16qam"))
-        val stereo = CoreTx.signalPcm16("both", 0.8, false)
+        tx.encodeFile("CQ de N0CALL".toByteArray(), "message.txt", true, "air-16qam")
+        tx.build(BuildOptions("air-16qam"))
+        val stereo = tx.signalPcm16("both", 0.8, false)
         val mono = ByteArray(stereo.size / 2)
         for (i in 0 until stereo.size / 4) { mono[2 * i] = stereo[4 * i]; mono[2 * i + 1] = stereo[4 * i + 1] }
         val f = File.createTempFile("phonon", ".wav")
@@ -117,9 +118,9 @@ class AudioTest {
      *  gives the same events as the whole file (rxFeedWav). */
     @Test
     fun aRecordingFedInPiecesGivesTheSameEvents() {
-        CoreTx.encodeFile("CQ de N0CALL".toByteArray(), "message.txt", true, "air-16qam")
-        CoreTx.build(BuildOptions("air-16qam"))
-        val stereo = CoreTx.signalPcm16("both", 0.8, false)
+        tx.encodeFile("CQ de N0CALL".toByteArray(), "message.txt", true, "air-16qam")
+        tx.build(BuildOptions("air-16qam"))
+        val stereo = tx.signalPcm16("both", 0.8, false)
         val mono = ByteArray(stereo.size / 2)
         for (i in 0 until stereo.size / 4) { mono[2 * i] = stereo[4 * i]; mono[2 * i + 1] = stereo[4 * i + 1] }
         val f = File.createTempFile("phonon", ".wav")

@@ -1,6 +1,6 @@
 //! JNI glue: the `external fun`s of Kotlin's `org.phonon.app.Core` (Core.kt), a thin layer
 //! over phonon-api (DECISIONS I2): the API by name (phonon_api::json) of the one session
-//! of this process (the app's station, its transmitter, its receivers), plus what only
+//! of this process (the app's station, its transmitters, its receivers), plus what only
 //! the PC app's platform gives: Explorer dialogs, the loopback recording, the window caption.
 //!
 //! Every call crosses as plain types: a function name, its arguments as a JSON array,
@@ -8,7 +8,7 @@
 //! a ByteArray back. An error is thrown as a java.lang.RuntimeException with the message;
 //! a Rust panic is caught and thrown the same way (the app shows it, it does not crash).
 //!
-//! The receiver is a handle (a Long). rxFeed / rxFlush deliver its events to the given
+//! A transmitter and a receiver are handles (a Long). rxFeed / rxFlush deliver its events to the given
 //! listener (`RxListener.onEvent(kind, json)`) on the calling thread, one at a time, with
 //! no lock held, so the listener may call back (file_info, parts).
 
@@ -140,6 +140,39 @@ pub extern "system" fn Java_org_phonon_app_Core_callBytes<'l>(
     guard(&mut env, |env| {
         let (n, a, b) = (string(env, &name)?, json_args(env, &args)?, blobs(env, &data)?);
         let o = call(&n, &Args(&a), &b)?;
+        out_bytes(env, o)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_phonon_app_Core_txNew<'l>(mut env: JNIEnv<'l>, _c: JClass<'l>) -> jlong {
+    guard(&mut env, |_| Ok(session().tx_new()))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_phonon_app_Core_txFree<'l>(mut env: JNIEnv<'l>, _c: JClass<'l>, h: jlong) {
+    guard(&mut env, |_| {
+        session().tx_free(h);
+        Ok(())
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_phonon_app_Core_txCallStr<'l>(
+    mut env: JNIEnv<'l>, _c: JClass<'l>, h: jlong, name: JString<'l>, args: JString<'l>, data: JObjectArray<'l>) -> jstring {
+    guard(&mut env, |env| {
+        let (n, a, b) = (string(env, &name)?, json_args(env, &args)?, blobs(env, &data)?);
+        let o = session().tx_call(h, &n, &Args(&a), &b)?;
+        out_string(env, o)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_phonon_app_Core_txCallBytes<'l>(
+    mut env: JNIEnv<'l>, _c: JClass<'l>, h: jlong, name: JString<'l>, args: JString<'l>, data: JObjectArray<'l>) -> jbyteArray {
+    guard(&mut env, |env| {
+        let (n, a, b) = (string(env, &name)?, json_args(env, &args)?, blobs(env, &data)?);
+        let o = session().tx_call(h, &n, &Args(&a), &b)?;
         out_bytes(env, o)
     })
 }

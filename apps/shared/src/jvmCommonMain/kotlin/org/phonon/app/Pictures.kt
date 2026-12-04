@@ -247,21 +247,21 @@ object Pictures {
     }
 
     /**
-     * Encode the picture to send (kept by the core for "build") and describe it: its own
+     * Encode the picture to send (kept by [tx] for its build) and describe it: its own
      * size ([ContentSet.orig]), the size sent, the bytes and parts, the preview (PNG: what a
      * receiver sees); analog: with a size line (android_bridge.encode_picture).
      */
-    fun encodePicture(bytes: ByteArray, mode: String, cols: Int, rows: Int, maxW: Int, maxH: Int,
+    fun encodePicture(tx: CoreTransmitter, bytes: ByteArray, mode: String, cols: Int, rows: Int, maxW: Int, maxH: Int,
                       quality: Int, grey: Boolean, modem: String, edit: PicEdit = PicEdit(), stamp: Stamp? = null,
                       deferNeuralPreview: Boolean = false): ContentSet {
         // One part (object) carries at most MAX_K fountain symbols (packet.MAX_K = 8192): a 4K / 8K
         // picture at a high quality is larger than that in one piece (the author: 8K did not
         // build on some modems). Then the picture goes as tiles, the grid grown until every part
         // fits (at most 15 x 15); [ContentSet.autoGrid] says so.
-        val limit = runCatching { CoreTx.objectLimit(modem) }.getOrDefault(Long.MAX_VALUE)
+        val limit = runCatching { CorePictures.objectLimit(modem) }.getOrDefault(Long.MAX_VALUE)
         var (m, c, r) = Triple(mode, cols, rows)
         repeat(6) {
-            val out = encodePictureOnce(bytes, m, c, r, maxW, maxH, quality, grey, modem, edit, stamp, deferNeuralPreview)
+            val out = encodePictureOnce(tx, bytes, m, c, r, maxW, maxH, quality, grey, modem, edit, stamp, deferNeuralPreview)
             val biggest = out.partSizes().maxOrNull() ?: return out        // SSTV / analog: no parts
             if (biggest <= limit) {
                 return if (m == mode && c == cols && r == rows) out else out.copy(autoGrid = c to r)
@@ -276,7 +276,7 @@ object Pictures {
         throw IllegalArgumentException("too large even as 15×15 tiles: lower the size limit or the quality")
     }
 
-    private fun encodePictureOnce(bytes: ByteArray, mode: String, cols: Int, rows: Int, maxW: Int, maxH: Int,
+    private fun encodePictureOnce(tx: CoreTransmitter, bytes: ByteArray, mode: String, cols: Int, rows: Int, maxW: Int, maxH: Int,
                                   quality: Int, grey: Boolean, modem: String, edit: PicEdit, stamp: Stamp?,
                                   deferNeuralPreview: Boolean): ContentSet {
         val (bw, bh) = PlatformImages.bounds(bytes) ?: throw IllegalArgumentException("cannot decode this image")
@@ -287,19 +287,19 @@ object Pictures {
         val orig = listOf(ow, oh)
         if (modem.startsWith("sstv-")) {
             // classic SSTV: the mode's fixed size, the picture scaled to cover it and centre-cropped
-            val (w, h) = CoreTx.sstvSize(modem)
+            val (w, h) = CorePictures.sstvSize(modem)
             val k = maxOf(w.toDouble() / ow, h.toDouble() / oh)
             val sw = maxOf(w, kotlin.math.ceil(ow * k).toInt())
             val sh = maxOf(h, kotlin.math.ceil(oh * k).toInt())
             val fitted = stamped(scale(source(bytes, o, uw, uh, edit, sw, sh), sw, sh).crop((sw - w) / 2, (sh - h) / 2, w, h), stamp)
-            return CoreTx.setSstv(rgbBytes(fitted), modem).copy(orig = orig)
+            return tx.setSstv(rgbBytes(fitted), modem).copy(orig = orig)
         }
         val neural = Neural.isNeural(modem)
         val analog = modem.endsWith("-analog") || neural
         // neural: at most 480p whatever size is chosen (the networks' memory grows with the
         // area: the core refuses more; stability plan C2a)
         val (bw2, bh2) = if (neural) minOf(maxW, 854) to minOf(maxH, 480) else maxW to maxH
-        val plan = CoreTx.picturePlan(ow, oh, if (analog) "whole" else mode, cols, rows, bw2, bh2)
+        val plan = CorePictures.picturePlan(ow, oh, if (analog) "whole" else mode, cols, rows, bw2, bh2)
         val (w, h) = plan.sent[0] to plan.sent[1]
         val scaled = stamped(scale(source(bytes, o, uw, uh, edit, w, h), w, h), stamp)
         if (neural) {
@@ -309,9 +309,9 @@ object Pictures {
             Neural.ensure(Neural.netOf(modem) + "_dec")                 // the preview
             // deferNeuralPreview (E4a): the preview is the cropped picture; the network's own
             // comes later from "neural_preview" (2/3 of the time: Send no longer waits for it)
-            return CoreTx.setNeural(rgbBytes(scaled), modem, w, h, deferNeuralPreview).copy(orig = orig)
+            return tx.setNeural(rgbBytes(scaled), modem, w, h, deferNeuralPreview).copy(orig = orig)
         }
-        if (analog) return CoreTx.setAnalog(rgbBytes(scaled), w, h, grey, quality).copy(orig = orig)
+        if (analog) return tx.setAnalog(rgbBytes(scaled), w, h, grey, quality).copy(orig = orig)
         val pic = if (grey) grey(scaled) else scaled
         val layout = plan.layout
         val tiles = layout.boxes.map { b ->
@@ -322,7 +322,7 @@ object Pictures {
             listOf(PlatformImages.webp(scale(pic, ps[0], ps[1]), plan.previewQuality)) + tiles
         } else tiles
         val whole = if (mode == "whole") objects[0] else PlatformImages.webp(pic, quality)
-        val info = CoreTx.setPicture(objects, whole, layout, w, h)
+        val info = tx.setPicture(objects, whole, layout, w, h)
         // the preview at display size (decoded subsampled: an 8K picture is never composed
         // whole in memory a second time just to be shown; C4b)
         val composed = compose(layout, objects.withIndex().associate { it.index to it.value }, emptyMap(),

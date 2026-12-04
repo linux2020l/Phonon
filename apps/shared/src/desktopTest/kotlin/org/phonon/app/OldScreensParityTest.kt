@@ -21,6 +21,7 @@ import kotlin.test.assertTrue
 
 /** DECISIONS I5: what only the old Android screens did, now in the shared UI (both platforms). */
 class OldScreensParityTest {
+    private val tx = CoreTransmitter()
     @Test
     fun radioOptionsReachTheBuild() {
         val off = TxModel.buildOptions(Settings())
@@ -31,9 +32,9 @@ class OldScreensParityTest {
 
     @Test
     fun aLeadInToneLengthensTheSignalByItsLengthAndItsGap() {
-        CoreTx.encodeFile("CQ de N0CALL".toByteArray(), "message.txt", true, "narrow-bpsk")
+        tx.encodeFile("CQ de N0CALL".toByteArray(), "message.txt", true, "narrow-bpsk")
         fun airtime(fm: Boolean, leadIn: Double) =
-            CoreTx.build(BuildOptions("narrow-bpsk", fmComp = fm, leadInS = leadIn)).airtime
+            tx.build(BuildOptions("narrow-bpsk", fmComp = fm, leadInS = leadIn)).airtime
         val plain = airtime(false, 0.0)
         // PROTOCOL 3.1: the tone, then 20 ms of silence before the first preamble
         assertEquals(1.0 + 0.020, airtime(false, 1.0) - plain, 0.001)

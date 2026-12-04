@@ -23,6 +23,7 @@ import kotlin.test.assertTrue
  *   .\gradlew.bat :shared:desktopTest --tests "org.phonon.app.LoopbackTest" -Pbig
  */
 class LoopbackTest {
+    private val tx = CoreTransmitter()
     private val maxAirS = 120.0
 
     private fun photo(w: Int, h: Int): ByteArray {
@@ -41,13 +42,13 @@ class LoopbackTest {
 
     /** Encode + build; (what was encoded, airtime s). */
     private fun build(src: ByteArray, box: Pair<Int, Int>, modem: String): Pair<ContentSet, Double> {
-        val enc = Pictures.encodePicture(src, "whole", 1, 1, box.first, box.second, 90, false, modem)
-        return enc to CoreTx.build(BuildOptions(modem)).airtime
+        val enc = Pictures.encodePicture(tx, src, "whole", 1, 1, box.first, box.second, 90, false, modem)
+        return enc to tx.build(BuildOptions(modem)).airtime
     }
 
     /** The built signal into a fresh receiver; (done event, received picture size or null). */
     private fun receive(): Pair<JsonObject?, Pair<Int, Int>?> {
-        val stereo = CoreTx.signalPcm16("both", 0.8, false)
+        val stereo = tx.signalPcm16("both", 0.8, false)
         val mono = ByteArray(stereo.size / 2)
         for (i in 0 until stereo.size / 4) { mono[2 * i] = stereo[4 * i]; mono[2 * i + 1] = stereo[4 * i + 1] }
         var done: JsonObject? = null
@@ -72,7 +73,7 @@ class LoopbackTest {
     fun everyModemDeliversAHighQualityPicture() {
         assumeTrue("run with -Pbig", System.getProperty("phonon.big") == "1")
         val src = photo(3840, 2160)
-        val sizes = CoreTx.sizePresets().sizes.filter { it.name != "original" }.map { o -> o.name to (o.limit[0] to o.limit[1]) }
+        val sizes = CorePictures.sizePresets().sizes.filter { it.name != "original" }.map { o -> o.name to (o.limit[0] to o.limit[1]) }
         val modems = CoreModems.choices().map { it.first }
             .filter { !it.endsWith("-analog") && !it.endsWith("-ml") }   // neural modems: NeuralTest (needs the models)
         val failures = mutableListOf<String>()

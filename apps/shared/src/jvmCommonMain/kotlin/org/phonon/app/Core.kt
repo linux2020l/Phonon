@@ -25,6 +25,10 @@ object Core {
 
     @JvmStatic private external fun callStr(name: String, args: String, blobs: Array<ByteArray>?): String
     @JvmStatic private external fun callBytes(name: String, args: String, blobs: Array<ByteArray>?): ByteArray
+    @JvmStatic external fun txNew(): Long
+    @JvmStatic external fun txFree(handle: Long)
+    @JvmStatic external fun txCallStr(handle: Long, name: String, args: String, blobs: Array<ByteArray>?): String
+    @JvmStatic external fun txCallBytes(handle: Long, name: String, args: String, blobs: Array<ByteArray>?): ByteArray
     @JvmStatic external fun rxNew(): Long
     @JvmStatic external fun rxFree(handle: Long)
     @JvmStatic external fun rxFeed(handle: Long, pcm: ByteArray, listener: RxListener?)
@@ -48,7 +52,7 @@ object Core {
     }.toString()
 
     // The calls by name: internal (this module only, its tests included). The app outside it
-    // and the shells use the typed objects below (CoreTx, CoreKeys, ...; DECISIONS I2), so a
+    // and the shells use the typed classes below (CoreTransmitter, CoreKeys, ...; DECISIONS I2), so a
     // call or a field renamed in the core fails at compile time or in CoreContractTest.
     internal fun str(name: String, vararg args: Any?): String = callStr(name, json(args), null)
 
@@ -59,33 +63,74 @@ object Core {
 }
 
 /**
- * The transmitter's calls, typed (DECISIONS I2 step 3b): the content to send, the build,
- * the signal. The core keeps one content and one built signal (step 4 gives each user its
- * own transmitter). Like every core call: from a background thread.
+ * A transmitter of its own (DECISIONS I2 step 4): the content to send, its build, its
+ * signal. Two of them do not touch each other (the Transmit screen has one, the queue
+ * another). Like every core call: from a background thread. [close] frees what it holds
+ * (an encoded picture is tens of MB).
  */
-object CoreTx {
+class CoreTransmitter : AutoCloseable {
+    /** The core's transmitter (internal: the contract test reads its raw JSON). */
+    internal val handle = Core.txNew()
+    private val closed = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    internal fun str(name: String, vararg args: Any?): String = Core.txCallStr(handle, name, Core.json(args), null)
+    internal fun strWith(name: String, blobs: Array<ByteArray>, vararg args: Any?): String =
+        Core.txCallStr(handle, name, Core.json(args), blobs)
+    private fun bytes(name: String, vararg args: Any?): ByteArray = Core.txCallBytes(handle, name, Core.json(args), null)
     private inline fun <reified T> typed(json: String): T = CoreJson.decodeFromString(json)
 
     /** A file, text message or voice message to send ([data] = its bytes). */
     fun encodeFile(data: ByteArray, name: String, isText: Boolean, modem: String, isVoice: Boolean = false): ContentSet =
-        typed(Core.strWith("encode_file", arrayOf(data), name, isText, modem, isVoice))
+        typed(strWith("encode_file", arrayOf(data), name, isText, modem, isVoice))
 
     /** A picture as WebP parts: [objects] in object order, then [whole] = the whole picture. */
     fun setPicture(objects: List<ByteArray>, whole: ByteArray, layout: LayoutInfo, width: Int, height: Int): ContentSet =
-        typed(Core.strWith("set_picture", (objects + whole).toTypedArray(), layout.mode, width, height, layout.cols, layout.rows))
+        typed(strWith("set_picture", (objects + whole).toTypedArray(), layout.mode, width, height, layout.cols, layout.rows))
 
     /** A picture for an analog modem: [rgb] = width x height x 3 bytes. */
     fun setAnalog(rgb: ByteArray, width: Int, height: Int, grey: Boolean, quality: Int): ContentSet =
-        typed(Core.strWith("set_analog", arrayOf(rgb), width, height, grey, quality))
+        typed(strWith("set_analog", arrayOf(rgb), width, height, grey, quality))
 
     /** A picture for a neural modem; [deferPreview]: its preview later from [neuralPreview]. */
     fun setNeural(rgb: ByteArray, modem: String, width: Int, height: Int, deferPreview: Boolean): ContentSet =
-        typed(Core.strWith("set_neural", arrayOf(rgb), modem, width, height, deferPreview))
+        typed(strWith("set_neural", arrayOf(rgb), modem, width, height, deferPreview))
 
-    /** A picture for a classic SSTV mode, already at [sstvSize]. */
-    fun setSstv(rgb: ByteArray, modem: String): ContentSet = typed(Core.strWith("set_sstv", arrayOf(rgb), modem))
+    /** A picture for a classic SSTV mode, already at [CorePictures.sstvSize]. */
+    fun setSstv(rgb: ByteArray, modem: String): ContentSet = typed(strWith("set_sstv", arrayOf(rgb), modem))
 
-    fun neuralPreview(): NeuralPreview = typed(Core.str("neural_preview"))
+    fun neuralPreview(): NeuralPreview = typed(str("neural_preview"))
+
+    /** Seconds on air of the content on [modem] (from the plan: nothing is coded). */
+    fun airtime(modem: String): Double = str("airtime", modem).toDouble()
+
+    fun build(o: BuildOptions): BuildReport = typed(str("build", o.modem, o.fec, o.rsParity, o.depth, o.repairPct,
+        o.fmComp, o.passphrase, o.sign, o.leadInS))
+
+    /** "Send more": round [round] of extra repair packets. */
+    fun buildMore(round: Int): MoreReport = typed(str("build_more", round))
+
+    /** The built signal, opened to be read in pieces ([signalRead]). */
+    fun signalOpen(speaker: String, level: Double, more: Boolean): SignalInfo =
+        typed(str("signal_open", speaker, level, more))
+
+    /** The next [frames] of the opened signal as 16-bit stereo PCM; empty: the end. */
+    fun signalRead(frames: Int): ByteArray = bytes("signal_read", frames)
+
+    /** The whole signal at once as 16-bit stereo PCM (short signals, tests). */
+    fun signalPcm16(speaker: String, level: Double, more: Boolean): ByteArray =
+        bytes("signal_pcm16", speaker, level, more)
+
+    /** The signal written to a WAV file at [path], in pieces. */
+    fun signalSave(path: String, speaker: String, level: Double, more: Boolean): SavedSignal =
+        typed(str("signal_save", path, speaker, level, more))
+
+    /** A second close() does nothing; a call after it is an error ("closed"). */
+    override fun close() { if (closed.compareAndSet(false, true)) Core.txFree(handle) }
+}
+
+/** What a picture may be sent as: sizes and layouts. Needs no transmitter. */
+object CorePictures {
+    private inline fun <reified T> typed(json: String): T = CoreJson.decodeFromString(json)
 
     /** The fixed picture size of an SSTV mode. */
     fun sstvSize(modem: String): Pair<Int, Int> {
@@ -101,30 +146,6 @@ object CoreTx {
         typed(Core.str("picture_plan", imageW, imageH, mode, cols, rows, maxW, maxH))
 
     fun sizePresets(): SizePresets = typed(Core.str("size_presets"))
-
-    /** Seconds on air of the content on [modem] (from the plan: nothing is coded). */
-    fun airtime(modem: String): Double = Core.str("airtime", modem).toDouble()
-
-    fun build(o: BuildOptions): BuildReport = typed(Core.str("build", o.modem, o.fec, o.rsParity, o.depth, o.repairPct,
-        o.fmComp, o.passphrase, o.sign, o.leadInS))
-
-    /** "Send more": round [round] of extra repair packets. */
-    fun buildMore(round: Int): MoreReport = typed(Core.str("build_more", round))
-
-    /** The built signal, opened to be read in pieces ([signalRead]). */
-    fun signalOpen(speaker: String, level: Double, more: Boolean): SignalInfo =
-        typed(Core.str("signal_open", speaker, level, more))
-
-    /** The next [frames] of the opened signal as 16-bit stereo PCM; empty: the end. */
-    fun signalRead(frames: Int): ByteArray = Core.bytes("signal_read", frames)
-
-    /** The whole signal at once as 16-bit stereo PCM (short signals, tests). */
-    fun signalPcm16(speaker: String, level: Double, more: Boolean): ByteArray =
-        Core.bytes("signal_pcm16", speaker, level, more)
-
-    /** The signal written to a WAV file at [path], in pieces. */
-    fun signalSave(path: String, speaker: String, level: Double, more: Boolean): SavedSignal =
-        typed(Core.str("signal_save", path, speaker, level, more))
 }
 
 /**

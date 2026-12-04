@@ -17,7 +17,7 @@ fun interface PcmFeed {
 data class PlaybackPlan(val seconds: Double, val rate: Double, val aheadSeconds: Double, val onDisk: Boolean)
 
 /**
- * Plays the built signal (the core's signal_open / signal_read) without ever having all of
+ * Plays the built signal of [tx] (the core's signal_open / signal_read) without ever having all of
  * it in memory, on fast and slow devices alike (the author's requirement, 2026-11-28).
  *
  * A producer thread reads 100 ms pieces from the core into a queue; the [Player] takes them.
@@ -31,7 +31,7 @@ data class PlaybackPlan(val seconds: Double, val rate: Double, val aheadSeconds:
  *     WAV file (the disk, not the memory) and played from there ([onProgress] shows it).
  * Beacon (loop): after each round [loopGapS] of silence, then the signal again.
  */
-class SignalPlayback(private val player: PcmSink, private val cacheDir: File,
+class SignalPlayback(private val tx: CoreTransmitter, private val player: PcmSink, private val cacheDir: File,
                      private val memoryCapBytes: Long = playbackMemoryCap()) {
     /** One start's stop flag. Each start gets its own: with one shared flag, start() set it
      *  back to false at once, and the previous start's producer thread (waiting in the queue
@@ -72,7 +72,7 @@ class SignalPlayback(private val player: PcmSink, private val cacheDir: File,
     }
 
     private fun open(speaker: String, level: Double, more: Boolean): Long {
-        return CoreTx.signalOpen(speaker, level, more).frames
+        return tx.signalOpen(speaker, level, more).frames
     }
 
     private fun prepareAndPlay(s: Session, speaker: String, level: Double, more: Boolean, device: AudioDevice?, loop: Boolean,
@@ -85,7 +85,7 @@ class SignalPlayback(private val player: PcmSink, private val cacheDir: File,
         var built = 0L
         val t0 = System.nanoTime()
         while (built < PROBE_S * SAMPLE_RATE && !s.stopped) {
-            val p = CoreTx.signalRead(CHUNK)
+            val p = tx.signalRead(CHUNK)
             if (p.isEmpty()) break
             first += p
             built += p.size / 4
@@ -115,7 +115,7 @@ class SignalPlayback(private val player: PcmSink, private val cacheDir: File,
                         open(speaker, level, more)
                     }
                     while (!s.stopped) {
-                        val p = CoreTx.signalRead(CHUNK)
+                        val p = tx.signalRead(CHUNK)
                         if (p.isEmpty()) break
                         while (!s.stopped && !queue.offer(p, 100, TimeUnit.MILLISECONDS)) { /* full: wait */ }
                     }
@@ -153,7 +153,7 @@ class SignalPlayback(private val player: PcmSink, private val cacheDir: File,
             first.forEach { out.write(it) }
             var done = first.sumOf { it.size } / 4L
             while (!s.stopped) {
-                val p = CoreTx.signalRead(CHUNK)
+                val p = tx.signalRead(CHUNK)
                 if (p.isEmpty()) break
                 out.write(p)
                 done += p.size / 4

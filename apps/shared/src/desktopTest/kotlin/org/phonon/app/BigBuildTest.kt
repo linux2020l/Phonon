@@ -17,6 +17,7 @@ import kotlin.test.assertTrue
  * Prints one line per modem and size; fails if any build that the modem allows fails.
  */
 class BigBuildTest {
+    private val tx = CoreTransmitter()
     private fun photo(w: Int, h: Int): ByteArray {
         val rnd = java.util.Random(7)
         val px = IntArray(w * h)
@@ -34,7 +35,7 @@ class BigBuildTest {
     fun everyModemBuildsBigPictures() {
         assumeTrue("run with -Pbig", System.getProperty("phonon.big") == "1")
         val src = photo(7680, 4320)
-        val sizes = CoreTx.sizePresets().sizes.map { o -> o.name to (o.limit[0] to o.limit[1]) }
+        val sizes = CorePictures.sizePresets().sizes.map { o -> o.name to (o.limit[0] to o.limit[1]) }
             .filter { it.first in setOf("1080p", "2160p", "4320p") }
         val modems = CoreModems.choices().map { it.first }
             .filter { !it.endsWith("-analog") }
@@ -42,8 +43,8 @@ class BigBuildTest {
         for ((label, wh) in sizes) for (m in modems) {
             val t0 = System.currentTimeMillis()
             val line = runCatching {
-                val bytes = Pictures.encodePicture(src, "whole", 1, 1, wh.first, wh.second, 90, false, m).bytes
-                val air = CoreTx.build(BuildOptions(m)).airtime
+                val bytes = Pictures.encodePicture(tx, src, "whole", 1, 1, wh.first, wh.second, 90, false, m).bytes
+                val air = tx.build(BuildOptions(m)).airtime
                 "ok    %-16s %-6s %8d bytes  airtime %s s".format(m, label, bytes, air)
             }.getOrElse { e ->
                 val msg = (e.message ?: e.toString()).lineSequence().first().take(140)

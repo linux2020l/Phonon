@@ -156,14 +156,16 @@ object TxModel {
     var mapRows by mutableStateOf(listOf<MapRowTx>())
     var blocks by mutableStateOf(listOf<TxBlockUi>())
 
-    val player by lazy { SignalPlayback(Player(), File(appDataDir(), "cache").apply { mkdirs() }) }
+    /** This screen's transmitter (the queue has its own); for the app's life. */
+    val tx by lazy { org.phonon.app.CoreTransmitter() }
+    val player by lazy { SignalPlayback(tx, Player(), File(appDataDir(), "cache").apply { mkdirs() }) }
     private val ui = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     /** Run on the UI thread (callbacks from pickers arrive on other threads). */
     fun post(f: () -> Unit) { ui.launch { f() } }
 
     /** The size presets from the core: (label, long x short box); the default's index. */
     val sizes: List<Pair<String, Pair<Int, Int>>> by lazy {
-        val p = org.phonon.app.CoreTx.sizePresets()
+        val p = org.phonon.app.CorePictures.sizePresets()
         p.sizes.map { o ->
             (o.label + if (o.name == p.default) " (default)" else "") to (o.limit[0] to o.limit[1])
         }
@@ -240,7 +242,7 @@ object TxModel {
                         val (w, h) = sizes[if (sizeIdx < 0) defaultSize else sizeIdx].second
                         val (cols, rows) = when (mode) { "tiles", "hybrid" -> 2 to 2; "strips" -> 1 to 4; else -> 1 to 1 }
                         val neural = org.phonon.app.Neural.isNeural(modem)
-                        val o = Pictures.encodePicture(img, mode, cols, rows, w, h,
+                        val o = Pictures.encodePicture(tx, img, mode, cols, rows, w, h,
                             quality.toInt(), grey, modem, edit, stamp(), deferNeuralPreview = neural)
                         // (the preview is made at display size already: Pictures.encodePicture)
                         val pic = PlatformImages.decode(o.previewPng())?.let { PlatformImages.imageBitmap(it) }
@@ -262,7 +264,7 @@ object TxModel {
                         val isVoice = content == "voice"
                         val data = when { isText -> text.toByteArray(Charsets.UTF_8); isVoice -> voice; else -> file } ?: return@submit
                         if (data.isEmpty()) return@submit
-                        val o = org.phonon.app.CoreTx.encodeFile(data,
+                        val o = tx.encodeFile(data,
                             when { isText -> "message.txt"; isVoice -> voiceName; else -> fileName }, isText, modem, isVoice)
                         post { if (key() == snapshot) { preview = null; info = o.sizeText ?: ""; encodeVersion++ } }
                     }
@@ -287,7 +289,7 @@ object TxModel {
         val version = encodeVersion
         previewer.submit {
             val pic = runCatching {
-                PlatformImages.decode(org.phonon.app.CoreTx.neuralPreview().png())?.let { PlatformImages.imageBitmap(it) }
+                PlatformImages.decode(tx.neuralPreview().png())?.let { PlatformImages.imageBitmap(it) }
             }.getOrNull()
             post {
                 if (encodeVersion == version && key() == snapshot) {
@@ -311,7 +313,7 @@ object TxModel {
             try {
                 for (m in list) {
                     if (encodeVersion != version) return@submit
-                    val s = runCatching { org.phonon.app.CoreTx.airtime(m.id) }.getOrNull() ?: continue
+                    val s = runCatching { tx.airtime(m.id) }.getOrNull() ?: continue
                     post { if (encodeVersion == version) airtimes[m.id] = s }
                 }
             } finally {
@@ -404,7 +406,7 @@ object TxModel {
         // to start a thread of its own)
         builder.submit {
             try {
-                val o = org.phonon.app.CoreTx.build(options)
+                val o = tx.build(options)
                 val rows = o.rowList().map { MapRowTx(it.obj, it.label, it.k, it.n) }
                 val blks = o.blockList().map { TxBlockUi(it.start, it.end, it.packets) }
                 post {
@@ -430,7 +432,7 @@ object TxModel {
 
     fun play(more: Boolean = false) {
         if (more) {
-            val o = runCatching { org.phonon.app.CoreTx.buildMore(moreRound + 1) }.getOrNull() ?: return
+            val o = runCatching { tx.buildMore(moreRound + 1) }.getOrNull() ?: return
             moreRound++
             playingAirtime = o.airtime
             playNote = o.text
@@ -510,7 +512,7 @@ object TxModel {
             val dir = RxModel.recordDir.apply { mkdirs() }       // the WAV folder (Settings)
             val f = File(dir, SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date()) + "_$modem.wav")
             val note = runCatching {
-                org.phonon.app.CoreTx.signalSave(f.path, speaker, SettingsStore.current.level.toDouble(), false)
+                tx.signalSave(f.path, speaker, SettingsStore.current.level.toDouble(), false)
                 String.format(Locale.US, "WAV saved: %s (%.1f MB)", f.path, f.length() / 1e6)
             }.getOrElse { "WAV not saved: ${it.message}" }
             post { playNote = note }

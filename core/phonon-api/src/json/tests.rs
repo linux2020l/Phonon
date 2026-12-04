@@ -85,3 +85,24 @@ fn receivers_by_handle() {
     assert_eq!(s.rx_call(a, "receiving", &Args(&[])).err().unwrap(), "this receiver was closed");
     assert_eq!(text(s.rx_call(b, "receiving", &Args(&[])).unwrap()), "False");
 }
+
+#[test]
+fn transmitters_by_handle() {
+    let s = Session::new();
+    let (a, b) = (s.tx_new(), s.tx_new());
+    assert_ne!(a, b);
+    let run = |h: i64, name: &str, args: Value, blobs: &[Vec<u8>]| s.tx_call(h, name, &Args(args.as_array().unwrap()), blobs);
+    let file = serde_json::json!(["a.txt", true, "air-16qam", false]);
+    let air = |h: i64| text(run(h, "airtime", serde_json::json!(["air-16qam"]), &[]).ok().unwrap()).parse::<f64>().unwrap();
+    run(a, "encode_file", file.clone(), &[b"hello".to_vec()]).ok().unwrap();
+    let before = air(a);
+    // another transmitter's content does not touch this one's (bytes that do not compress)
+    let mut x = 1u32;
+    let noise: Vec<u8> = (0..20_000).map(|_| { x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); (x >> 24) as u8 }).collect();
+    run(b, "encode_file", file, &[noise]).ok().unwrap();
+    assert_eq!(air(a), before);
+    assert!(air(b) > before);
+    s.tx_free(a);
+    assert_eq!(run(a, "airtime", serde_json::json!(["air-16qam"]), &[]).err().unwrap(), "this transmitter was closed");
+    assert!(air(b) > before);
+}
