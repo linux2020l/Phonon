@@ -77,7 +77,7 @@ replaced (text kept at the end).
 | H4 | Picture receivers: the memory of one picture | active | 2026-12-03 |
 | H5 | The apps: no core call or heavy work on the UI or microphone thread | active | 2026-12 |
 | I1 | Receivers without a shared global lock | active | 2026-12-04 |
-| I2 | A typed core API, the bindings thin wrappers over it | steps 1-3 done, 4 open | 2026-12-04 |
+| I2 | A typed core API, the bindings thin wrappers over it | done | 2026-12-04 |
 | I3 | Python reaches the core through `phonon-py` only | done (with I4) | 2026-12-04 |
 | I4 | Python only on the core: no second implementation of the protocol | done | 2026-12-04 |
 | I5 | One Android UI: the old screens removed after parity | done | 2026-12-04 |
@@ -879,7 +879,13 @@ are). (3c) the keys: `CoreKeys` (`mine()`: null without a key, `make`, `trusted`
 handle as the receivers (`Session::tx_new` / `tx_call`, `txNew` in JNI): `CoreTx` is now the
 class `CoreTransmitter` (its own content, build and signal) and `CorePictures` (sizes and
 layouts, no transmitter needed); `TxModel` owns one. The Python CLI keeps the session's own
-transmitter (calls without a handle). (4b) the queue's own transmitter: open.
+transmitter (calls without a handle). (4b, 2026-12-04) `QueueTransmitter`: the queue's own
+transmitter and player for one run, with the Transmit screen's settings at Send queue
+(`QueueSettings`); the screen stays free to prepare the next picture, only Transmit waits
+(one speaker). Rejected (the author chose): the screen following the file on air with its
+packet map. Before, the queue drove `TxModel`: it replaced the draft, could send a picture
+chosen meanwhile, and sent files in the clear when Encrypt was on without a passphrase.
+I2 done.
 
 ### I3. Python reaches the core through `phonon-py` only
 **Decision**: `phonon-ffi` (C ABI through ctypes, `python/phonon/native.py`) is removed.

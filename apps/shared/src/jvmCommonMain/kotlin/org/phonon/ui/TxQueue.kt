@@ -4,6 +4,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import org.phonon.app.AudioDevices
+import org.phonon.app.BuildOptions
+import org.phonon.app.CoreTransmitter
+import org.phonon.app.PcmSink
+import org.phonon.app.Player
+import org.phonon.app.SignalPlayback
+import org.phonon.app.appDataDir
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -12,24 +20,31 @@ import kotlin.concurrent.thread
 class QueueEntry(val item: Incoming.Item) {
     var state by mutableStateOf(QState.Waiting)
     var note by mutableStateOf("")            // the error of a failed one
+    var played by mutableStateOf(0.0)         // on air: seconds sent, of [airtime]
+    var airtime by mutableStateOf(0.0)
 }
 
 enum class QState { Waiting, Preparing, Sending, Sent, Failed, Stopped }
 
-/** What the queue needs from the transmitter (TxModel; a fake one in the tests). Both calls
- *  block the queue's thread. */
+/** What the queue sends with (a fake one in the tests). [begin] comes on the UI thread, the
+ *  rest on the queue's thread, which they block; [stop] from any. */
 interface QueueSender {
-    /** Make this file the content and build its signal: null when ready, else the error. */
+    /** A run starts: take the settings as they are now. */
+    fun begin() {}
+    /** Read this file and build its signal: null when ready, else the error. */
     fun prepare(item: Incoming.Item): String?
-    /** Play the built signal; returns when it has ended or was stopped. */
-    fun send()
+    /** Play the built signal; returns when it has ended or was stopped: null, else the error. */
+    fun send(onProgress: (played: Double, airtime: Double) -> Unit): String?
     /** Stop what plays now. */
     fun stop()
+    /** The run has ended: free what it held. */
+    fun end() {}
 }
 
 /**
- * Several files sent one after another, each as a transmission of its own with the current
- * settings (the receiver saves each on its own). Only names and how to open them are kept:
+ * Several files sent one after another, each as a transmission of its own, with the settings
+ * of the Transmit screen when the run started (the receiver saves each on its own). The queue
+ * has its own transmitter: the screen stays free to prepare the next picture (DECISIONS I2 4b). Only names and how to open them are kept:
  * each file is read and built just before its turn, so one transmission at a time is in
  * memory (RULES 1). At most [MAX_ITEMS]. Between two transmissions a pause of Settings ->
  * "Pause between queued files", counted from the end of the last one (the next one is
@@ -43,7 +58,7 @@ object TxQueue {
         private set
     var note by mutableStateOf("")
 
-    var sender: QueueSender = TxModelSender
+    var sender: QueueSender = QueueTransmitter()
     /** Runs a state change on the UI thread (tests: at once). */
     var ui: (() -> Unit) -> Unit = { TxModel.post(it) }
 
@@ -72,8 +87,9 @@ object TxQueue {
     fun start(gapS: Double) {
         if (running || waiting() == 0) return
         stopRequested = false
-        running = true
         note = ""
+        try { sender.begin() } catch (e: Exception) { note = trf("Queue stopped: %s", e.message ?: e.toString()); return }
+        running = true
         thread(name = "tx-queue", isDaemon = true) { run(gapS) }
     }
 
@@ -98,64 +114,91 @@ object TxQueue {
                     Thread.sleep(20)
                 if (stopRequested) { set(e, QState.Waiting); break }
                 set(e, QState.Sending)
-                sender.send()
+                val failed = sender.send { played, airtime -> ui { e.played = played; e.airtime = airtime } }
                 lastEnd = System.currentTimeMillis()
-                set(e, if (stopRequested) QState.Stopped else QState.Sent)
+                if (stopRequested) set(e, QState.Stopped)
+                else if (failed != null) set(e, QState.Failed, failed)
+                else set(e, QState.Sent)
             }
         } catch (x: Exception) {
             ui { note = trf("Queue stopped: %s", x.message ?: x.toString()) }
         } finally {
+            runCatching { sender.end() }.onFailure { x -> ui { note = trf("Queue stopped: %s", x.message ?: x.toString()) } }
             ui { running = false }
         }
     }
 }
 
-/** The queue's transmitter: TxModel, driven step by step as the buttons would (the content,
- *  its encoding, the build, the playback), waiting for each step on the queue's thread. */
-object TxModelSender : QueueSender {
-    private const val STEP_TIMEOUT_MS = 30 * 60 * 1000L   // a step that never ends is an error, not a hang
-
-    /** Runs f on the UI thread and waits for it. */
-    private fun <T> onUi(f: () -> T): T {
-        val latch = CountDownLatch(1)
-        var r: Result<T>? = null
-        TxModel.post { r = runCatching(f); latch.countDown() }
-        if (!latch.await(STEP_TIMEOUT_MS, TimeUnit.MILLISECONDS)) throw IllegalStateException("the UI did not answer")
-        return r!!.getOrThrow()
+/** How a picture is sent: its parts, the size limit, the quality, the callsign drawn on it. */
+class PictureSettings(val mode: String, val box: Pair<Int, Int>, val quality: Int, val grey: Boolean,
+                      val stamp: org.phonon.app.Stamp?) {
+    /** Makes the picture [tx]'s content. (A neural one: its own preview comes later, if asked for.) */
+    fun encode(tx: CoreTransmitter, bytes: ByteArray, modem: String,
+               edit: org.phonon.app.PicEdit = org.phonon.app.PicEdit()): org.phonon.app.ContentSet {
+        val (cols, rows) = when (mode) { "tiles", "hybrid" -> 2 to 2; "strips" -> 1 to 4; else -> 1 to 1 }
+        return org.phonon.app.Pictures.encodePicture(tx, bytes, mode, cols, rows, box.first, box.second, quality, grey,
+            modem, edit, stamp, deferNeuralPreview = org.phonon.app.Neural.isNeural(modem))
     }
+}
 
-    /** Waits until cond (read on the UI thread) holds. */
-    private fun await(what: String, cond: () -> Boolean) {
-        val until = System.currentTimeMillis() + STEP_TIMEOUT_MS
-        while (!onUi(cond)) {
-            if (System.currentTimeMillis() > until) throw IllegalStateException("$what took too long")
-            Thread.sleep(50)
-        }
+/** What one run of the queue sends with: a change on the Transmit screen does not reach it.
+ *  Pictures and other files may go with different modems (SSTV carries pictures only). */
+class QueueSettings(val picture: PictureSettings, val pictureModem: String, val pictureBuild: BuildOptions,
+                    val fileModem: String, val fileBuild: BuildOptions,
+                    val speaker: String, val level: Double, val outputDevice: String,
+                    /** encryption is on without a passphrase: nothing may go out in the clear */
+                    val keyMissing: Boolean)
+
+/** The queue's own transmitter and player (the core's CoreTransmitter lives for one run). */
+class QueueTransmitter(private val settings: () -> QueueSettings = { TxModel.queueSettings() },
+                       private val sink: () -> PcmSink = { Player() }) : QueueSender {
+    private class Run(val s: QueueSettings, val tx: CoreTransmitter, val player: SignalPlayback) {
+        @Volatile var stopped = false
+        var airtime = 0.0
+    }
+    @Volatile private var run: Run? = null
+
+    override fun begin() {
+        val tx = CoreTransmitter()
+        run = Run(settings(), tx, SignalPlayback(tx, sink(), File(appDataDir(), "cache").apply { mkdirs() }))
     }
 
     override fun prepare(item: Incoming.Item): String? {
-        val t = TxModel
-        val bytes = try { IncomingContent.read(item) } catch (e: Exception) { return e.message ?: e.toString() }
+        val r = run ?: return "no run"
         val picture = IncomingContent.isPicture(item)
-        onUi {
-            t.incomingNote = ""
-            t.beacon = false                              // the queue sends each once
-            if (picture) { t.content = "picture"; t.setImage(bytes, item.name, crop = false) }
-            else { t.content = "file"; t.file = bytes; t.fileName = item.name }
-            t.encode()
+        val modem = if (picture) r.s.pictureModem else r.s.fileModem
+        if (r.s.keyMissing && !TxModel.picturesOnly(modem)) return tr("Encryption is on: enter a passphrase (Advanced).")
+        return try {
+            val bytes = IncomingContent.read(item)
+            if (picture) r.s.picture.encode(r.tx, bytes, modem) else r.tx.encodeFile(bytes, item.name, false, modem)
+            r.airtime = r.tx.build(if (picture) r.s.pictureBuild else r.s.fileBuild).airtime
+            null
+        } catch (e: OutOfMemoryError) {
+            tr("Cannot encode: not enough memory. Choose a smaller size.")
+        } catch (e: Exception) {
+            trf("Cannot encode: %s", e.message ?: e.toString())
         }
-        await("encoding") { !t.encoding }
-        if (!onUi { t.encodedOk() }) return onUi { t.info }       // "Cannot encode: ..."
-        onUi { t.build() }
-        await("building") { !t.building }
-        return onUi { if (t.builtKey == t.key()) null else t.plan.ifEmpty { tr("Cannot build the signal") } }
     }
 
-    override fun send() {
-        val t = TxModel
-        onUi { t.play() }
-        await("sending") { !t.playing }
+    override fun send(onProgress: (played: Double, airtime: Double) -> Unit): String? {
+        val r = run ?: return "no run"
+        val ended = CountDownLatch(1)
+        var error: String? = null
+        val device = AudioDevices.outputs().firstOrNull { it.label == r.s.outputDevice }
+        r.player.start(r.s.speaker, r.s.level, false, device, onEnd = { ended.countDown() }, onError = { error = it })
+        if (r.stopped) r.player.stop()                 // (Stop came before the start)
+        while (!ended.await(200, TimeUnit.MILLISECONDS)) onProgress(r.player.framesPlayed / 48000.0, r.airtime)
+        return error
     }
 
-    override fun stop() { TxModel.post { TxModel.stop() } }
+    override fun stop() {
+        val r = run ?: return
+        r.stopped = true
+        r.player.stop()
+    }
+
+    override fun end() {
+        run?.tx?.close()
+        run = null
+    }
 }

@@ -358,7 +358,7 @@ fun Switch2(title: String, small: String?, checked: Boolean, onChange: (Boolean)
 @Composable
 fun StatusPill() {
     val t = tok()
-    val onAir = TxModel.playing
+    val onAir = !TxModel.speakerFree
     val listening = RxModel.listening
     val c = when { onAir -> t.air; listening -> t.ok; else -> t.muted }
     val label = when { onAir -> tr("On air"); listening -> tr("Listening"); else -> tr("Idle") }

@@ -199,17 +199,29 @@ object TxModel {
 
     /** The core's build arguments: build(modem, fec, rs_parity, depth, repair_pct, fm_comp,
      *  passphrase, sign, lead_in_s), with the radio options from Settings. */
-    fun buildOptions(s: Settings = SettingsStore.current) = org.phonon.app.BuildOptions(sendModem(), fec, 32, depth,
-        repair.toDouble(), s.fmEmphasisComp, if (encrypt && !analogLike) passphrase else "", sign && !analogLike,
+    fun buildOptions(s: Settings = SettingsStore.current, m: String = modem) = org.phonon.app.BuildOptions(sendModem(m), fec, 32, depth,
+        repair.toDouble(), s.fmEmphasisComp, if (encrypt && !picturesOnly(m)) passphrase else "", sign && !picturesOnly(m),
         s.leadInMs / 1000.0)
+
+    /** How a picture is sent, as the settings are now. */
+    private fun pictureSettings() = PictureSettings(mode, sizes[if (sizeIdx < 0) defaultSize else sizeIdx].second,
+        quality.toInt(), grey, stamp())
+
+    /** What the queue sends with: the settings as they are when Send queue is pressed. */
+    fun queueSettings(): QueueSettings {
+        val s = SettingsStore.current
+        val fileModem = if (picturesOnly(modem)) lastDataModem else modem      // (files need a modem that carries them)
+        return QueueSettings(pictureSettings(), modem, buildOptions(s, modem), fileModem, buildOptions(s, fileModem),
+            speaker, s.level.toDouble(), s.outputDevice, encrypt && passphrase.isEmpty())
+    }
 
     /** The modem name sent with: with the custom band when chosen and the modem takes one
      *  ("narrow-qpsk@1000-2000": the band goes into the header). */
-    fun sendModem(): String {
-        if (band == "own" || analogLike) return modem
+    fun sendModem(m: String = modem): String {
+        if (band == "own" || picturesOnly(m)) return m
         val (lo, hi) = band.split("-").map { it.toInt() }
-        return runCatching { if (org.phonon.app.CoreModems.takesBand(modem)) org.phonon.app.CoreModems.withBand(modem, lo, hi) else modem }
-            .getOrDefault(modem)
+        return runCatching { if (org.phonon.app.CoreModems.takesBand(m)) org.phonon.app.CoreModems.withBand(m, lo, hi) else m }
+            .getOrDefault(m)
     }
 
     /** Encode the content with the current settings (the core keeps it for the build and
@@ -239,11 +251,8 @@ object TxModel {
                 when (content) {
                     "picture" -> {
                         val img = image ?: return@submit
-                        val (w, h) = sizes[if (sizeIdx < 0) defaultSize else sizeIdx].second
-                        val (cols, rows) = when (mode) { "tiles", "hybrid" -> 2 to 2; "strips" -> 1 to 4; else -> 1 to 1 }
                         val neural = org.phonon.app.Neural.isNeural(modem)
-                        val o = Pictures.encodePicture(tx, img, mode, cols, rows, w, h,
-                            quality.toInt(), grey, modem, edit, stamp(), deferNeuralPreview = neural)
+                        val o = pictureSettings().encode(tx, img, modem, edit)
                         // (the preview is made at display size already: Pictures.encodePicture)
                         val pic = PlatformImages.decode(o.previewPng())?.let { PlatformImages.imageBitmap(it) }
                         val orig = o.orig!!
@@ -367,10 +376,9 @@ object TxModel {
     fun mainButton(): Pair<String, Boolean> {
         val ready = upToDate()
         val send = if (beacon) tr("Transmit (beacon)") else tr("Transmit")
-        // (the queue drives the transmitter itself while it runs)
-        val usable = hasSource() && !keyMissing() && !building && !encoding && !TxQueue.running
+        val usable = hasSource() && !keyMissing() && !building && !encoding
         return when {
-            ready -> send to usable
+            ready -> send to (usable && !TxQueue.running)      // (one speaker: the queue plays on it)
             needsBuildStep() -> (if (building) tr("Building…") else if (encoding) tr("Preparing…") else tr("Build signal")) to usable
             // built by itself: Transmit as soon as it is; off while preparing or after an error
             failedKey == key() || !hasSource() || keyMissing() -> send to false
@@ -383,6 +391,7 @@ object TxModel {
 
     /** The line under the buttons when nothing plays: the plan, an error, or what to do. */
     fun planLine(): String = when {
+        TxQueue.running -> tr("The queue is sending: this can go when it ends.")
         upToDate() || building || failedKey == key() -> plan
         needsBuildStep() && builtKey != null -> tr("Settings changed: press Build signal.")
         else -> ""
@@ -430,7 +439,11 @@ object TxModel {
     private val builder = org.phonon.app.LatestWorker("build")
     private var buildSeq = 0
 
+    /** Nothing plays: neither this screen's signal nor the queue's. */
+    val speakerFree: Boolean get() = !playing && !TxQueue.running
+
     fun play(more: Boolean = false) {
+        if (TxQueue.running) return
         if (more) {
             val o = runCatching { tx.buildMore(moreRound + 1) }.getOrNull() ?: return
             moreRound++

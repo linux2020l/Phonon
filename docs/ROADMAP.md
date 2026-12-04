@@ -13,33 +13,23 @@ Updated 2026-12-04. A finding on the side of a step goes in here, not into the s
 
 ## 1. Now (in this order, agreed with the author 2026-12-04)
 
-1. **Architecture changes** agreed 2026-12-04 ([ARCHITECTURE.md](ARCHITECTURE.md) 7,
-   DECISIONS I1-I8), in this order: I1 receivers without the global lock (done
-   2026-12-04) -> I4 "Python only on the core" in 4 steps (1 vectors + `test_spec` on the
-   core: done; 2 `sweep.py` on the core: done; 3a the GUI, the parity tests and the finished
-   experiments out: done; 3b every tool on `phonon-py`, then the whole Python protocol and
-   `phonon-ffi` (I3) out: done; `python/` split into `tools/` + `lab/` (I7): done; the core's
-   comments cite the spec: done) -> I5
-   remove the old Android screens (parity list first): done -> I6 rename `android/` to `apps/`: done
-   -> I2 the typed core API, step by step (steps 1-3 done 2026-12-04; step 4 next).
-   I8 (one executor for one-shot Kotlin jobs): done 2026-12-04.
-2. **Automated UI tests** (UI rework, RULES 5): a UI test with every new feature;
+1. **Automated UI tests** (UI rework, RULES 5): a UI test with every new feature;
    Settings, Keys, Channel and Transmit's text / voice / file / queue states into
    `LayoutStabilityTest`.
-3. **Live constellation view** on Receive (design first; snapshot "Queued for after the
+2. **Live constellation view** on Receive (design first; snapshot "Queued for after the
    rework"): a capped per-block event from the core while the UI asks for it, drawn on the
    waterfall's panel (FFT or constellation, a Settings option + a tap to switch).
-4. **Final UI polish**; UI v2 (the mockup's look, `org.phonon.ui2`) is paused until the
+3. **Final UI polish**; UI v2 (the mockup's look, `org.phonon.ui2`) is paused until the
    author decides; the loser of v1 / v2 is deleted then (snapshot "UI v2").
    At its very end: details and icons to redraw, which look better in the mockup artifact
    (the author will list them, 2026-12-04).
-5. **Notifications, done properly** (the author, 2026-12-04; design first): one while
+4. **Notifications, done properly** (the author, 2026-12-04; design first): one while
    transmitting too, with the files of the queue, a progress bar and Stop, next to the
    listening one; one for everything received (pictures, files, messages, voice). To check
    with it: Android has no foreground service for transmitting
    (`ListenService` is for the microphone only), so a long transmission with the screen off
    may be stopped by the system.
-6. **APK + live checks + checkpoint tag TX-7 / RX-15** (when the author is home with the
+5. **APK + live checks + checkpoint tag TX-7 / RX-15** (when the author is home with the
    phone): HARDWARE_TESTS.md section 4.
 
 ## 2. Release 1.0
@@ -50,7 +40,7 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 | item | status |
 |---|---|
 | new Compose screens, EN + UK | in use on both platforms; UI rework ongoing; UI v2 paused |
-| **final UI polish** (the author: in 1.0, 2026-12-04) | open: section 1 item 4; before it the author decides UI v1 or v2 (the other is deleted) and the UI tests of item 2 cover every screen |
+| **final UI polish** (the author: in 1.0, 2026-12-04) | open: section 1 item 3; before it the author decides UI v1 or v2 (the other is deleted) and the UI tests of item 1 cover every screen |
 | classic SSTV, main modes | done (40 modes, live) |
 | channel test with a verdict (snapshot 24) | Channel screen and verdict in the apps; verdict levels proven on live recordings (24.3): open; in 1.0 only levels 1 guaranteed, 2 reliable live and 4 at the edge (level 3 "maximum with Try harder" comes with Try harder, after 1.0) |
 | airtime estimate, crop, simple callsign on the picture | done |
@@ -60,8 +50,8 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 | **performance presets from a benchmark** (the author: in 1.0) | open: Weak / Normal / Powerful per device class, what runs live and after Stop, default from a short benchmark (snapshot 21) |
 | microphone source Unprocessed by default | to check: the app takes "the first offered" (snapshot 21) |
 | a Windows installer | `:desktop:packageMsi` exists (WiX 3); a signed release build: open |
-| **live constellation view** on Receive (the author: in 1.0, 2026-12-04) | open: design first (section 1 item 3) |
-| **typed core API, I2** (the author: in 1.0, 2026-12-04, carefully) | tag `i2-before`; steps 1 + 2 done 2026-12-04 (crate `phonon-api`, jni + py thin over it: one move, as the call names and the JSON did not change; undone by one `git revert`). Steps 3 (Kotlin classes + contract test) and 4 (a transmitter per TxModel / TxQueue): one group of calls per commit, the old call kept beside the new one until desktopTest, pytest and stream_regress (identical) pass on the new one, then the old one removed in its own commit (DECISIONS I2) |
+| **live constellation view** on Receive (the author: in 1.0, 2026-12-04) | open: design first (section 1 item 2) |
+| typed core API (DECISIONS I2) | done |
 
 ## 3. After 1.0
 
@@ -139,8 +129,6 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 - Bilevel documents (JBIG2 / G4) for text, maps, schemes.
 
 **Core and apps**
-- A typed core API instead of call-by-name + JSON, each receiver its own state, so other
-  shells and mods can embed the core; new modems must never break anything.
 - USB-C audio on Android: reopen the stream when the device is unplugged / plugged.
 - Long tests by hand (`-Plong`): an 8K picture on air-1024qam (~33 min), a 10-20 MB file,
   the receiver's peak memory over an hour on the phone, with `--ppm 30` (BigBuildTest and

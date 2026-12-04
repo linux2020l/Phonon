@@ -341,7 +341,7 @@ private fun TxActions() {
     val upToDate = t.upToDate()
     val keyMissing = t.keyMissing()
     Section(null) {
-        if (t.playing) Button(onClick = { if (TxQueue.running) TxQueue.stop() else t.stop() }, modifier = Modifier.fillMaxWidth().height(56.dp),
+        if (t.playing) Button(onClick = { t.stop() }, modifier = Modifier.fillMaxWidth().height(56.dp),
             colors = ButtonDefaults.buttonColors(containerColor = LocalSignal.current.bad)) {
             Text(tr("Stop"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         } else {
@@ -351,14 +351,14 @@ private fun TxActions() {
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { t.play(more = true) }, enabled = upToDate && !t.playing && !t.analogLike,
+            OutlinedButton(onClick = { t.play(more = true) }, enabled = upToDate && t.speakerFree && !t.analogLike,
                 modifier = Modifier.weight(1f)) { Text(tr("Send more")) }
             OutlinedButton(onClick = { t.saveWav() }, enabled = upToDate && !t.playing, modifier = Modifier.weight(1f)) {
                 Text(tr("Save WAV"))
             }
         }
         // self-test: listen on this device while it transmits (full duplex)
-        OutlinedButton(onClick = { RxModel.listen(); if (upToDate) t.play() }, enabled = upToDate && !t.playing && !RxModel.listening,
+        OutlinedButton(onClick = { RxModel.listen(); if (upToDate) t.play() }, enabled = upToDate && t.speakerFree && !RxModel.listening,
             modifier = Modifier.fillMaxWidth()) { Text(tr("Self-test: listen while sending")) }
         // one place of a fixed size for the progress and the plan / note / warning, as on
         // the PC's action bar (layout check L2: the bar, the time and the note used to come

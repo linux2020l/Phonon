@@ -322,15 +322,14 @@ private fun TxActionBar() {
     val keyMissing = t.keyMissing()
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        // (while the queue runs, Stop stops the whole queue, not only the file on air)
-        if (t.playing) DeskButton(tr("Stop"), { if (TxQueue.running) TxQueue.stop() else t.stop() }, Modifier.width(180.dp), color = LocalSignal.current.bad)
+        if (t.playing) DeskButton(tr("Stop"), { t.stop() }, Modifier.width(180.dp), color = LocalSignal.current.bad)
         else t.mainButton().let { (label, usable) ->
             DeskButton(label, { t.mainAction() }, Modifier.width(180.dp), enabled = usable, primary = true)
         }
-        DeskButton(tr("Send more"), { t.play(more = true) }, enabled = upToDate && !t.playing && !t.analogLike)
+        DeskButton(tr("Send more"), { t.play(more = true) }, enabled = upToDate && t.speakerFree && !t.analogLike)
         MoreMenu(listOf(
             Triple(tr("Save WAV…"), upToDate && !t.playing) { t.saveWav() },
-            Triple(tr("Self-test: listen while sending"), upToDate && !t.playing && !RxModel.listening) { RxModel.listen(); t.play() },
+            Triple(tr("Self-test: listen while sending"), upToDate && t.speakerFree && !RxModel.listening) { RxModel.listen(); t.play() },
         ))
         Spacer(Modifier.width(8.dp))
         val total = if (t.playingAirtime > 0) t.playingAirtime else t.airtime

@@ -34,6 +34,13 @@ private fun mark(s: QState): String = when (s) {
     QState.Sent -> "✓"; QState.Failed -> "✗"; QState.Stopped -> "■"
 }
 
+/** How far the file on air is, in its size's place (on its own: it changes 5 times a second). */
+@Composable
+private fun QueueTime(e: QueueEntry) {
+    Text(String.format(java.util.Locale.US, "%.0f / %.0f s", minOf(e.played, e.airtime), e.airtime), fontSize = 12.sp,
+        fontFamily = FontFamily.Monospace, color = LocalSignal.current.ok)
+}
+
 /**
  * The transmit queue (several files, each its own transmission), shown on Transmit while it
  * holds any: one line per file (state, name, size, its error), Send queue / Stop queue and
@@ -55,7 +62,8 @@ fun QueuePanel(desk: Boolean) {
                         Text(e.item.name, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (e.note.isNotEmpty()) Text(e.note, fontSize = 11.sp, color = sig.bad)
                     }
-                    Text(sizeText(e.item.size), fontSize = 12.sp, fontFamily = FontFamily.Monospace,
+                    if (e.state == QState.Sending) QueueTime(e)
+                    else Text(sizeText(e.item.size), fontSize = 12.sp, fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (e.state != QState.Preparing && e.state != QState.Sending)
                         TextButton(onClick = { q.remove(e) }) { Text("✕", fontSize = 12.sp) }
@@ -64,7 +72,7 @@ fun QueuePanel(desk: Boolean) {
         }
         if (q.note.isNotEmpty()) Text(q.note, fontSize = 12.sp, color = sig.bad)
         val waiting = q.waiting()
-        val canStart = !q.running && waiting > 0 && !TxModel.playing
+        val canStart = !q.running && waiting > 0 && !TxModel.playing && !TxModel.keyMissing()
         val start = { q.start(SettingsStore.current.queueGapS.toDouble()) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (desk) {
@@ -77,7 +85,7 @@ fun QueuePanel(desk: Boolean) {
                 OutlinedButton(onClick = { q.clear() }, enabled = !q.running) { Text(tr("Clear")) }
             }
         }
-        Hint(trf("Each file is its own transmission with the settings below; %d s between them (Settings).",
+        Hint(trf("Each file is its own transmission with the settings below as they are at Send queue; %d s between them (Settings).",
             SettingsStore.current.queueGapS))
     }
     val title = trf("Queue: %d files", q.entries.size)

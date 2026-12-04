@@ -18,10 +18,11 @@ class QueueTest {
     private inner class Fake(val failOn: String? = null, val sendMs: Long = 30) : QueueSender {
         @Volatile var stopped = false
         override fun prepare(item: Incoming.Item): String? { log += "prepare ${item.name}"; return if (item.name == failOn) "bad file" else null }
-        override fun send() {
+        override fun send(onProgress: (Double, Double) -> Unit): String? {
             log += "send"
             val until = System.currentTimeMillis() + sendMs
             while (!stopped && System.currentTimeMillis() < until) Thread.sleep(2)
+            return null
         }
         override fun stop() { stopped = true }
     }
