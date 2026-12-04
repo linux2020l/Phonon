@@ -32,3 +32,6 @@ core/target/
 
 # pip install -e python (pyproject.toml) leaves its metadata here
 *.egg-info/
+
+# Claude Code: personal settings of this machine (the shared ones are .claude/settings.json)
+.claude/settings.local.json

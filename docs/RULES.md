@@ -67,7 +67,9 @@ Run from `core/` unless noted. Say how long each run takes before starting it.
 | Python, all (before a commit that changes behaviour) | `& $py -m pytest` (from `python/`) | ~2 min | all green (E33: two failures of an earlier commit went unseen because only parts were run) |
 | PC app (after an app change) | `.\gradlew.bat :desktop:createDistributable` then `& $py ../python/tools/make_shortcut.py` (from `apps/`) | ~2 min | the installed app is the new one |
 
-The current baselines are named in [VERSIONS.md](VERSIONS.md). If some cases get better and
+The `verify` skill (`.claude/skills/verify`) picks and runs the rows a change needs (cargo,
+Kotlin, phonon-py + pytest, the live regression) and prints one table; the other rows stay
+by hand. The current baselines are named in [VERSIONS.md](VERSIONS.md). If some cases get better and
 others get worse, show the numbers and let the author decide. The APK is built only when
 the author asks (the phone must be at hand).
 
