@@ -1,11 +1,11 @@
-"""Write core/phonon-jni/src/table.json: the texts and numbers the apps show about the
+"""Write core/phonon-api/src/table.json: the texts and numbers the apps show about the
 modems (labels, descriptions, hints, TX / RX versions). The texts live here (the apps'
 words, not the protocol's); every number comes from the core (phonon_core.modem_facts:
 bit rate, default FEC, depth, repair, header kind (PROTOCOL 5.2), airtime), the versions from
-phonon/versions.py. The JNI layer embeds the file; tests/test_core_checks.py fails when
+phonon/versions.py. phonon-api (modems.rs) embeds the file; tests/test_core_checks.py fails when
 it is out of date. Run from python/ after changing a modem, a text or a version:
 
-    & $py ../core/phonon-jni/make_modem_table.py
+    & $py ../core/phonon-api/make_modem_table.py
 
 (Until DECISIONS I4 the texts and numbers came from the Python twin of the protocol; the
 first table made this way was byte-identical to its last one.)

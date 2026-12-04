@@ -21,7 +21,7 @@ Updated 2026-12-04. A finding on the side of a step goes in here, not into the s
    `phonon-ffi` (I3) out: done; `python/` split into `tools/` + `lab/` (I7): done; the core's
    comments cite the spec: done) -> I5
    remove the old Android screens (parity list first): done -> I6 rename `android/` to `apps/`: done
-   -> I2 the typed core API, step by step.
+   -> I2 the typed core API, step by step (steps 1-2 done 2026-12-04; 3-4 next).
    I8 (one executor for one-shot Kotlin jobs): done 2026-12-04.
 2. **Automated UI tests** (UI rework, RULES 5): a UI test with every new feature;
    Settings, Keys, Channel and Transmit's text / voice / file / queue states into
@@ -53,7 +53,7 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 | microphone source Unprocessed by default | to check: the app takes "the first offered" (snapshot 21) |
 | a Windows installer | `:desktop:packageMsi` exists (WiX 3); a signed release build: open |
 | **live constellation view** on Receive (the author: in 1.0, 2026-12-04) | open: design first (section 1 item 3) |
-| **typed core API, I2** (the author: in 1.0, 2026-12-04, carefully) | open, after I4-I6: a tag before it starts; one group of calls per commit, the old call kept beside the new one until desktopTest, pytest and stream_regress (identical) pass on the new one, then the old one removed in its own commit; so any step is undone alone (`git revert`) or all of them by the tag |
+| **typed core API, I2** (the author: in 1.0, 2026-12-04, carefully) | tag `i2-before`; steps 1 + 2 done 2026-12-04 (crate `phonon-api`, jni + py thin over it: one move, as the call names and the JSON did not change; undone by one `git revert`). Steps 3 (Kotlin classes + contract test) and 4 (a transmitter per TxModel / TxQueue): one group of calls per commit, the old call kept beside the new one until desktopTest, pytest and stream_regress (identical) pass on the new one, then the old one removed in its own commit (DECISIONS I2) |
 
 ## 3. After 1.0
 

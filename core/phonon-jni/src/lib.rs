@@ -1,4 +1,7 @@
-//! JNI glue: the `external fun`s of Kotlin's `org.phonon.app.Core` (Core.kt).
+//! JNI glue: the `external fun`s of Kotlin's `org.phonon.app.Core` (Core.kt), a thin layer
+//! over phonon-api (DECISIONS I2): the API by name (phonon_api::json) of the one session
+//! of this process (the app's station, its transmitter, its receivers), plus what only
+//! the PC app's platform gives: Explorer dialogs, the loopback recording, the window caption.
 //!
 //! Every call crosses as plain types: a function name, its arguments as a JSON array,
 //! byte arrays for binary arguments (a picture's WebP objects, a file), and a String or
@@ -9,22 +12,50 @@
 //! listener (`RxListener.onEvent(kind, json)`) on the calling thread, one at a time, with
 //! no lock held, so the listener may call back (file_info, parts).
 
-pub mod app;
-pub mod rxapp;
 pub mod window;
 pub mod dialogs;
 pub mod loopback;
-pub mod nets;
-pub mod spool;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::OnceLock;
 
 use jni::objects::{JByteArray, JClass, JObject, JObjectArray, JString, JValue};
 use jni::sys::{jbyteArray, jlong, jstring};
 use jni::JNIEnv;
 use serde_json::Value;
 
-use app::{Args, Out};
+use phonon_api::json::{Args, Out, Res, Session};
+use phonon_api::Receiver;
+
+/// The app's session: one per process, as Kotlin's Core is one object.
+pub fn session() -> &'static Session {
+    static S: OnceLock<Session> = OnceLock::new();
+    S.get_or_init(Session::new)
+}
+
+/// One call by name: the platform's own, else the API's.
+pub fn call(name: &str, a: &Args, blobs: &[Vec<u8>]) -> Res {
+    match name {
+        // the PC's Explorer dialogs (dialogs.rs): the path, "" = cancelled
+        "dialog_open" => dialogs::open(&a.str(0)?, &a.str(1)?).map(Out::Str),
+        "dialog_open_many" => dialogs::open_many(&a.str(0)?, &a.str(1)?).map(Out::Str),
+        "dialog_save" => dialogs::save(&a.str(0)?, &a.str(1)?).map(Out::Str),
+        "dialog_folder" => dialogs::folder(&a.str(0)?, &a.str(1)?).map(Out::Str),
+        "loopback_devices" => loopback::devices().map(Out::Str),
+        "loopback_start" => loopback::start(&a.str(0)?).map(Out::Str),
+        "loopback_read" => loopback::read().map(Out::Bytes),
+        "loopback_stop" => {
+            loopback::stop();
+            Ok("ok".into())
+        }
+        "window_caption" => Ok(window::set_caption(a.bool(0), a.i64(1)? as u32, a.i64(2)? as u32).to_string().into()),
+        _ => session().call(name, a, blobs),
+    }
+}
+
+fn receiver(h: jlong) -> Result<Receiver, String> {
+    session().receiver(h)
+}
 
 /// Run f; an Err or a panic becomes a pending Java exception (and the default return).
 fn guard<T: Default>(env: &mut JNIEnv, f: impl FnOnce(&mut JNIEnv) -> Result<T, String>) -> T {
@@ -49,14 +80,7 @@ fn string(env: &mut JNIEnv, s: &JString) -> Result<String, String> {
 }
 
 fn json_args(env: &mut JNIEnv, s: &JString) -> Result<Vec<Value>, String> {
-    let t = string(env, s)?;
-    if t.is_empty() {
-        return Ok(vec![]);
-    }
-    match serde_json::from_str(&t).map_err(|e| e.to_string())? {
-        Value::Array(v) => Ok(v),
-        v => Ok(vec![v]),
-    }
+    phonon_api::json::parse_args(&string(env, s)?)
 }
 
 fn blobs(env: &mut JNIEnv, arr: &JObjectArray) -> Result<Vec<Vec<u8>>, String> {
@@ -105,7 +129,7 @@ pub extern "system" fn Java_org_phonon_app_Core_callStr<'l>(
     mut env: JNIEnv<'l>, _c: JClass<'l>, name: JString<'l>, args: JString<'l>, data: JObjectArray<'l>) -> jstring {
     guard(&mut env, |env| {
         let (n, a, b) = (string(env, &name)?, json_args(env, &args)?, blobs(env, &data)?);
-        let o = app::call(&n, &Args(&a), &b)?;
+        let o = call(&n, &Args(&a), &b)?;
         out_string(env, o)
     })
 }
@@ -115,32 +139,33 @@ pub extern "system" fn Java_org_phonon_app_Core_callBytes<'l>(
     mut env: JNIEnv<'l>, _c: JClass<'l>, name: JString<'l>, args: JString<'l>, data: JObjectArray<'l>) -> jbyteArray {
     guard(&mut env, |env| {
         let (n, a, b) = (string(env, &name)?, json_args(env, &args)?, blobs(env, &data)?);
-        let o = app::call(&n, &Args(&a), &b)?;
+        let o = call(&n, &Args(&a), &b)?;
         out_bytes(env, o)
     })
 }
 
 #[no_mangle]
 pub extern "system" fn Java_org_phonon_app_Core_rxNew<'l>(mut env: JNIEnv<'l>, _c: JClass<'l>) -> jlong {
-    guard(&mut env, |_| Ok(rxapp::new_receiver()))
+    guard(&mut env, |_| Ok(session().rx_new()))
 }
 
 #[no_mangle]
 pub extern "system" fn Java_org_phonon_app_Core_rxFree<'l>(mut env: JNIEnv<'l>, _c: JClass<'l>, h: jlong) {
     guard(&mut env, |_| {
-        rxapp::free(h);
+        session().rx_free(h);
         Ok(())
     })
 }
 
 /// Hand every waiting event of receiver h to listener.onEvent(kind, json).
-fn deliver(env: &mut JNIEnv, h: jlong, listener: &JObject) -> Result<(), String> {
-    while let Some((kind, js)) = rxapp::next_event(h)? {
+fn deliver(env: &mut JNIEnv, r: &Receiver, listener: &JObject) -> Result<(), String> {
+    while let Some(e) = r.next_event() {
+        let (kind, js) = (e.kind(), e.json());
         if listener.is_null() {
             continue;
         }
         let r = env.with_local_frame(4, |env| -> jni::errors::Result<()> {
-            let k = env.new_string(&kind)?;
+            let k = env.new_string(kind)?;
             let j = env.new_string(&js)?;
             env.call_method(listener, "onEvent", "(Ljava/lang/String;Ljava/lang/String;)V",
                             &[JValue::Object(&k), JValue::Object(&j)])?;
@@ -158,9 +183,9 @@ fn deliver(env: &mut JNIEnv, h: jlong, listener: &JObject) -> Result<(), String>
 pub extern "system" fn Java_org_phonon_app_Core_rxFeed<'l>(
     mut env: JNIEnv<'l>, _c: JClass<'l>, h: jlong, pcm: JByteArray<'l>, listener: JObject<'l>) {
     guard(&mut env, |env| {
-        let x = rxapp::pcm16(&bytes_in(env, &pcm)?);
-        rxapp::feed(h, &x)?;
-        deliver(env, h, &listener)
+        let r = receiver(h)?;
+        r.feed(&phonon_api::pcm16(&bytes_in(env, &pcm)?));
+        deliver(env, &r, &listener)
     })
 }
 
@@ -168,8 +193,9 @@ pub extern "system" fn Java_org_phonon_app_Core_rxFeed<'l>(
 pub extern "system" fn Java_org_phonon_app_Core_rxFeedWav<'l>(
     mut env: JNIEnv<'l>, _c: JClass<'l>, h: jlong, wav: JByteArray<'l>, listener: JObject<'l>) {
     guard(&mut env, |env| {
+        let r = receiver(h)?;
         let data = bytes_in(env, &wav)?;
-        rxapp::feed_wav(h, &data, &mut || deliver(env, h, &listener))
+        Ok(r.feed_wav(&data, &mut || deliver(env, &r, &listener).map_err(phonon_api::Error::Core))?)
     })
 }
 
@@ -178,8 +204,9 @@ pub extern "system" fn Java_org_phonon_app_Core_rxFeedWav<'l>(
 pub extern "system" fn Java_org_phonon_app_Core_rxFeedWavChunk<'l>(
     mut env: JNIEnv<'l>, _c: JClass<'l>, h: jlong, bytes: JByteArray<'l>, listener: JObject<'l>) {
     guard(&mut env, |env| {
+        let r = receiver(h)?;
         let data = bytes_in(env, &bytes)?;
-        rxapp::wav_chunk(h, &data, &mut || deliver(env, h, &listener))
+        Ok(r.wav_chunk(&data, &mut || deliver(env, &r, &listener).map_err(phonon_api::Error::Core))?)
     })
 }
 
@@ -187,15 +214,19 @@ pub extern "system" fn Java_org_phonon_app_Core_rxFeedWavChunk<'l>(
 #[no_mangle]
 pub extern "system" fn Java_org_phonon_app_Core_rxFeedWavEnd<'l>(
     mut env: JNIEnv<'l>, _c: JClass<'l>, h: jlong, listener: JObject<'l>) {
-    guard(&mut env, |env| rxapp::wav_end(h, &mut || deliver(env, h, &listener)))
+    guard(&mut env, |env| {
+        let r = receiver(h)?;
+        Ok(r.wav_end(&mut || deliver(env, &r, &listener).map_err(phonon_api::Error::Core))?)
+    })
 }
 
 #[no_mangle]
 pub extern "system" fn Java_org_phonon_app_Core_rxFlush<'l>(
     mut env: JNIEnv<'l>, _c: JClass<'l>, h: jlong, listener: JObject<'l>) {
     guard(&mut env, |env| {
-        rxapp::flush(h)?;
-        deliver(env, h, &listener)
+        let r = receiver(h)?;
+        r.flush();
+        deliver(env, &r, &listener)
     })
 }
 
@@ -204,7 +235,7 @@ pub extern "system" fn Java_org_phonon_app_Core_rxCallStr<'l>(
     mut env: JNIEnv<'l>, _c: JClass<'l>, h: jlong, name: JString<'l>, args: JString<'l>) -> jstring {
     guard(&mut env, |env| {
         let (n, a) = (string(env, &name)?, json_args(env, &args)?);
-        let o = rxapp::call(h, &n, &Args(&a))?;
+        let o = session().rx_call(h, &n, &Args(&a))?;
         out_string(env, o)
     })
 }
@@ -214,7 +245,7 @@ pub extern "system" fn Java_org_phonon_app_Core_rxCallBytes<'l>(
     mut env: JNIEnv<'l>, _c: JClass<'l>, h: jlong, name: JString<'l>, args: JString<'l>) -> jbyteArray {
     guard(&mut env, |env| {
         let (n, a) = (string(env, &name)?, json_args(env, &args)?);
-        let o = rxapp::call(h, &n, &Args(&a))?;
+        let o = session().rx_call(h, &n, &Args(&a))?;
         out_bytes(env, o)
     })
 }

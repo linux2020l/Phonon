@@ -1,6 +1,6 @@
 ---
 name: pc-app
-description: Rebuild the Phonon PC app and install it where the author's "Phonon" shortcut points (%LOCALAPPDATA%\Programs\Phonon). Use it after every change that the PC app shows (apps/shared, apps/desktop, the core through phonon-jni) once the checks are green, so the author's installed app is the new one, and when the author says "rebuild the PC app", "update the app on the PC", "встанови нову версію".
+description: Rebuild the Phonon PC app and install it where the author's "Phonon" shortcut points (%LOCALAPPDATA%\Programs\Phonon). Use it after every change that the PC app shows (apps/shared, apps/desktop, the core through phonon-api / phonon-jni) once the checks are green, so the author's installed app is the new one, and when the author says "rebuild the PC app", "update the app on the PC", "встанови нову версію".
 ---
 
 # pc-app

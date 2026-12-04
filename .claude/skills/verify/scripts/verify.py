@@ -8,6 +8,7 @@
 Which checks follow from which paths (docs/RULES.md 2):
   core/phonon-core, core/Cargo.*  -> cargo tests (core + jni), Kotlin, phonon-py + pytest,
                                      and the live regression when src/ or stream_regress changed
+  core/phonon-api                 -> cargo test of api + jni, Kotlin, phonon-py + pytest
   core/phonon-jni                 -> cargo test of jni, Kotlin
   core/phonon-py                  -> maturin into the main venv, pytest
   apps/                           -> Kotlin: desktopTest + both shells compiled
@@ -61,8 +62,9 @@ def changed_paths(since: str | None) -> list[str]:
 
 def plan_for(paths: list[str], everything: bool, regress: bool) -> list[str]:
     core = everything or any(p.startswith(("core/phonon-core/", "core/Cargo.")) for p in paths)
-    jni = everything or any(p.startswith("core/phonon-jni/") for p in paths)
-    pyext = everything or any(p.startswith("core/phonon-py/") for p in paths)
+    api = everything or any(p.startswith("core/phonon-api/") for p in paths)
+    jni = everything or api or any(p.startswith("core/phonon-jni/") for p in paths)
+    pyext = everything or api or any(p.startswith("core/phonon-py/") for p in paths)
     apps = everything or any(p.startswith("apps/") for p in paths)
     python = everything or any(p.startswith("python/") for p in paths)
     receiver = everything or any(p.startswith(("core/phonon-core/src/", "core/phonon-core/examples/stream_regress"))
@@ -92,7 +94,8 @@ def run(name: str, cmd: list[str], cwd: Path, env: dict | None = None) -> tuple[
 
 
 def cargo_tests(only_jni: bool) -> dict:
-    pkgs = ["-p", "phonon-jni"] if only_jni else ["-p", "phonon-core", "-p", "phonon-jni"]
+    # (phonon-api with the jni: the apps' calls live there; quick, a few seconds)
+    pkgs = ["-p", "phonon-api", "-p", "phonon-jni"] if only_jni else ["-p", "phonon-core", "-p", "phonon-api", "-p", "phonon-jni"]
     rc, out, s = run("cargo", ["cargo", "test", "--release", *pkgs], ROOT / "core")
     passed = sum(int(m) for m in re.findall(r"test result: \w+\. (\d+) passed", out))
     failed = sum(int(m) for m in re.findall(r"test result: \w+\. \d+ passed; (\d+) failed", out))

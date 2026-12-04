@@ -43,10 +43,10 @@ def test_core_tables_are_up_to_date():
 
 
 def test_modem_table_current():
-    """core/phonon-jni/src/table.json is what make_modem_table.py writes now."""
-    mt = _load(ROOT / "core" / "phonon-jni" / "make_modem_table.py", "make_modem_table")
+    """core/phonon-api/src/table.json is what make_modem_table.py writes now."""
+    mt = _load(ROOT / "core" / "phonon-api" / "make_modem_table.py", "make_modem_table")
     assert json.loads(mt.OUT.read_text(encoding="utf-8")) == json.loads(json.dumps(mt.table())), \
-        "run: python ../core/phonon-jni/make_modem_table.py"
+        "run: python ../core/phonon-api/make_modem_table.py"
 
 
 # --- picture sizes -----------------------------------------------------------------------

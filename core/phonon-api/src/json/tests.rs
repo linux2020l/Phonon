@@ -1,0 +1,87 @@
+//! The API by name: the JSON the shells read is the typed results' (a few shapes pinned
+//! here; the Kotlin contract test checks the rest).
+
+use super::*;
+
+fn call(s: &Session, name: &str, args: Value, blobs: &[Vec<u8>]) -> Out {
+    let v = args.as_array().unwrap().clone();
+    s.call(name, &Args(&v), blobs).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+fn text(o: Out) -> String {
+    match o {
+        Out::Str(s) => s,
+        Out::Bytes(_) => panic!("text expected"),
+    }
+}
+
+fn obj(o: Out) -> serde_json::Map<String, Value> {
+    match serde_json::from_str(&text(o)).unwrap() {
+        Value::Object(m) => m,
+        v => panic!("an object expected: {v}"),
+    }
+}
+
+fn keys(m: &serde_json::Map<String, Value>) -> Vec<&str> {
+    let mut k: Vec<&str> = m.keys().map(|k| k.as_str()).collect();
+    k.sort();
+    k
+}
+
+#[test]
+fn file_build_and_signal_by_name() {
+    let s = Session::new();
+    let set = obj(call(&s, "encode_file", serde_json::json!(["a.txt", true, "air-16qam", false]), &[b"hello".to_vec()]));
+    assert_eq!(keys(&set), ["bytes", "orig", "parts", "preview", "sent", "size_text"]);
+    assert_eq!(set["preview"], "");
+    let airtime: f64 = text(call(&s, "airtime", serde_json::json!(["air-16qam"]), &[])).parse().unwrap();
+    let b = obj(call(&s, "build", serde_json::json!(["air-16qam", "auto", 32, 0, -1.0, false, "", false, 0.0]), &[]));
+    assert_eq!(keys(&b), ["airtime", "blocks", "rows", "text"]);
+    assert!((b["airtime"].as_f64().unwrap() - airtime).abs() < 1e-3);
+    // rows: [obj, label, k, n]; blocks: [start, end, [[obj, esi], ...]]
+    assert_eq!(b["rows"][0].as_array().unwrap().len(), 4);
+    assert!(b["blocks"][0][2][0].is_array());
+    let o = obj(call(&s, "signal_open", serde_json::json!(["both", 0.5, false]), &[]));
+    assert_eq!(keys(&o), ["frames", "seconds"]);
+    match call(&s, "signal_read", serde_json::json!([480]), &[]) {
+        Out::Bytes(b) => assert_eq!(b.len(), 480 * 4),
+        Out::Str(_) => panic!("bytes expected"),
+    }
+    let e = s.call("no_such", &Args(&[]), &[]).err().unwrap();
+    assert_eq!(e, "no such call: no_such");
+}
+
+#[test]
+fn tables_by_name() {
+    let s = Session::new();
+    let choices: Vec<(String, String)> = serde_json::from_str(&text(call(&s, "modem_choices", serde_json::json!([]), &[]))).unwrap();
+    assert!(choices.len() > 10 && choices.iter().any(|(m, _)| m == "air-16qam"));
+    let p = obj(call(&s, "size_presets", serde_json::json!([]), &[]));
+    assert_eq!(p["sizes"][0].as_object().map(keys), Some(vec!["box", "label", "name"]));
+    let plan = obj(call(&s, "picture_plan", serde_json::json!([1920, 1080, "tiles", 0, 0, 640, 480]), &[]));
+    assert_eq!(keys(&plan), ["layout", "preview_quality", "sent"]);
+    assert_eq!(keys(plan["layout"].as_object().unwrap()),
+               ["boxes", "cols", "first_tile", "height", "labels", "mode", "n_objects", "preview", "rows", "width"]);
+    assert_eq!(text(call(&s, "takes_band", serde_json::json!(["narrow-qpsk"]), &[])), "True");
+    assert_eq!(text(call(&s, "key_info", serde_json::json!([]), &[])), "{}", "no home: no key");
+}
+
+#[test]
+fn receivers_by_handle() {
+    let s = Session::new();
+    let (a, b) = (s.rx_new(), s.rx_new());
+    assert_ne!(a, b);
+    s.receiver(a).unwrap().feed(&vec![0.0; 4800]);
+    let st = match s.rx_call(a, "status_json", &Args(&[serde_json::json!(-120.0)])).unwrap() {
+        Out::Str(t) => serde_json::from_str::<Value>(&t).unwrap(),
+        Out::Bytes(_) => panic!(),
+    };
+    assert_eq!(st["input"], "off", "{st}");
+    assert!(st.get("labels").is_none(), "Phonon's lamps: no labels of their own");
+    let parts = s.rx_call(b, "parts", &Args(&[])).ok().map(|o| text(o)).unwrap();
+    assert_eq!(parts, r#"{"layout":null,"objects":{},"partial":{},"file":false,"file_image":false}"#);
+    assert_eq!(text(s.rx_call(b, "file_info", &Args(&[])).unwrap()), "{}");
+    s.rx_free(a);
+    assert_eq!(s.rx_call(a, "receiving", &Args(&[])).err().unwrap(), "this receiver was closed");
+    assert_eq!(text(s.rx_call(b, "receiving", &Args(&[])).unwrap()), "False");
+}

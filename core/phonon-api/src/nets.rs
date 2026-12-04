@@ -5,9 +5,12 @@
 //!   encoder: img (1, 3, H, W) in 0..1 -> lat (1, C, H/16, W/16)
 //!   decoder: lat (1, C + C/2, H/16, W/16) -> img (1, 3, H, W) in 0..1
 //!
-//! The apps hand the model files over once (`jscc_load`); a network is parsed once and
+//! The shells hand the model files over once ([`load`]); a network is parsed once and
 //! made runnable per picture size (an optimized plan per size; only the last one is kept:
 //! each holds hundreds of MB once run, stability plan C2a).
+//!
+//! The process's networks, not a station's (lib.rs): the core reaches the decoder through
+//! its process-wide hook (phonon_core::jscc::set_decoder), which [`load`] sets.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -28,9 +31,12 @@ static NETS: Mutex<Option<HashMap<String, Net>>> = Mutex::new(None);
 static ONE_RUN: Mutex<()> = Mutex::new(());
 
 /// Load (or replace) a network from ONNX bytes under a name ("c16_enc", "h16_dec", ...).
-pub fn load(name: &str, onnx: &[u8]) -> Result<(), String> {
-    let model = tract_onnx::onnx().model_for_read(&mut std::io::Cursor::new(onnx)).map_err(|e| format!("{name}: {e}"))?;
+/// The core's decoder hook is set to [`decode`] (it finds no decoder until one is loaded).
+pub fn load(name: &str, onnx: &[u8]) -> crate::Result<()> {
+    let model = tract_onnx::onnx().model_for_read(&mut std::io::Cursor::new(onnx))
+        .map_err(|e| crate::invalid(format!("{name}: {e}")))?;
     NETS.lock().unwrap().get_or_insert_with(HashMap::new).insert(name.to_string(), Net { model, plans: vec![] });
+    phonon_core::jscc::set_decoder(Some(decode));
     Ok(())
 }
 

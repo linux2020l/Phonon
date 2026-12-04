@@ -64,7 +64,7 @@ dependencies {
 // built with cargo-ndk for the ABIs of abiFilters into build/rustJniLibs/<abi>/
 // libphonon_jni.so, packed into the APK; Core.kt loads it (System.loadLibrary). Needs
 // Rust with the Android targets, cargo-ndk and the NDK in the SDK (docs/COMMANDS.md setup; history: docs/history/core-plan-2026-11.md 11, stage 0).
-// The modem texts come from core/phonon-jni/src/table.json (make_modem_table.py).
+// The modem texts come from core/phonon-api/src/table.json (make_modem_table.py).
 val buildRustLibs by tasks.registering(Exec::class) {
     val core = rootProject.projectDir.resolve("../core")
     val out = layout.buildDirectory.dir("rustJniLibs").get().asFile
@@ -82,6 +82,7 @@ val buildRustLibs by tasks.registering(Exec::class) {
     environment("CARGO_TARGET_DIR", System.getenv("CARGO_TARGET_DIR") ?: File(home, ".cargo-target/phonon").path)
     inputs.dir(core.resolve("phonon-core/src"))
     inputs.dir(core.resolve("phonon-jni/src"))
+    inputs.dir(core.resolve("phonon-api/src"))
     outputs.dir(out)
 }
 tasks.named("preBuild") { dependsOn(buildRustLibs, ":checkModels") }   // (models: ../build.gradle.kts)

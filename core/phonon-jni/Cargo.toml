@@ -1,22 +1,20 @@
 [package]
 name = "phonon-jni"
-description = "Phonon's Android layer: the app's calls (android_bridge.py's API) on the Rust core, through JNI"
+description = "Phonon's JNI layer for the apps (Android and the PC): phonon-api's calls by name, plus the PC's platform (dialogs, loopback, window caption)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [lib]
-# cdylib: libphonon_jni.so for the APK; rlib: the PC tests (app.rs without a JVM)
+# cdylib: libphonon_jni.so for the APK, phonon_jni.dll for the PC app; rlib: cargo test
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-phonon-core = { path = "../phonon-core" }
+# the typed API the apps call by name (DECISIONS I2)
+phonon-api = { path = "../phonon-api" }
 # the Java Native Interface (Kotlin's `external fun`s)
 jni = "0.21"
 serde_json = "1"
-base64 = "0.22"
-# the neural modems' networks (DeepJSCC, ONNX) on the CPU, nets.rs. MIT / Apache-2.0
-tract-onnx = "0.23"
 
 # Windows only: the system's own file dialogs (the Explorer "Open" / "Save as" / folder
 # picker, IFileDialog) for the PC app; Java's dialogs look old or foreign (the author).

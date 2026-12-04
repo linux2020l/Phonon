@@ -1,0 +1,261 @@
+//! The API by name, with JSON arguments and results: what the JNI layer (Kotlin's Core.kt)
+//! and phonon-py (the Python CLI's phonon/app.py) call. A [`Session`] is one shell's
+//! station, its transmitter and its receivers by handle; each binding keeps one.
+//!
+//! A call: its name, its arguments as a JSON array, byte arguments ("blobs": a file, a
+//! picture's parts). Its result: text (JSON, or a plain answer such as "True") or bytes.
+//! The JSON results are the typed results of this crate serialized (serde): a renamed
+//! field changes them here, in one place, where the contract test of the shells sees it
+//! (DECISIONS I2, option A).
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::Mutex;
+
+use phonon_core as ic;
+use ic::header::Layout;
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::transmitter::BuildOptions;
+use crate::{modems, pictures, probe, Receiver, Station, Transmitter};
+
+/// What a call gives the shell.
+pub enum Out {
+    Str(String),
+    Bytes(Vec<u8>),
+}
+
+impl From<String> for Out {
+    fn from(s: String) -> Self {
+        Out::Str(s)
+    }
+}
+
+impl From<&str> for Out {
+    fn from(s: &str) -> Self {
+        Out::Str(s.to_string())
+    }
+}
+
+pub type Res = Result<Out, String>;
+
+/// A typed result as its JSON.
+fn js<T: Serialize>(v: &T) -> Out {
+    Out::Str(serde_json::to_string(v).expect("a result serializes"))
+}
+
+fn yes_no(b: bool) -> Out {
+    (if b { "True" } else { "False" }).into()
+}
+
+/// A call's arguments (a JSON array), read leniently as the shells send them: a missing
+/// or null string is "", a number may come as text, a bool as a number.
+pub struct Args<'a>(pub &'a [Value]);
+
+impl Args<'_> {
+    pub fn str(&self, i: usize) -> Result<String, String> {
+        match self.0.get(i) {
+            Some(Value::String(s)) => Ok(s.clone()),
+            Some(Value::Null) | None => Ok(String::new()),
+            Some(v) => Ok(v.to_string()),
+        }
+    }
+    pub fn f64(&self, i: usize) -> Result<f64, String> {
+        self.0.get(i).and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+            .ok_or_else(|| format!("argument {i}: a number"))
+    }
+    pub fn i64(&self, i: usize) -> Result<i64, String> {
+        self.f64(i).map(|v| v as i64)
+    }
+    pub fn bool(&self, i: usize) -> bool {
+        match self.0.get(i) {
+            Some(Value::Bool(b)) => *b,
+            Some(v) => v.as_f64().is_some_and(|x| x != 0.0),
+            None => false,
+        }
+    }
+}
+
+/// One shell's station, transmitter and receivers.
+pub struct Session {
+    station: Station,
+    tx: Transmitter,
+    /// the receivers by handle; locked only to find, add or remove one, never while one
+    /// works (DECISIONS I1)
+    receivers: Mutex<HashMap<i64, Receiver>>,
+    next: AtomicI64,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Session::new()
+    }
+}
+
+impl Session {
+    pub fn new() -> Session {
+        Session { station: Station::new(), tx: Transmitter::new(), receivers: Mutex::new(HashMap::new()), next: AtomicI64::new(1) }
+    }
+
+    pub fn station(&self) -> &Station {
+        &self.station
+    }
+
+    pub fn transmitter(&self) -> &Transmitter {
+        &self.tx
+    }
+
+    /// A new receiver of the station: its handle.
+    pub fn rx_new(&self) -> i64 {
+        let h = self.next.fetch_add(1, Ordering::Relaxed);
+        self.receivers.lock().unwrap_or_else(|e| e.into_inner()).insert(h, self.station.receiver());
+        h
+    }
+
+    /// Close receiver `h`. Its state goes when the last call still using it ends (a feed on
+    /// another thread finishes first); never under the table's lock, as dropping a receiver
+    /// waits for its threads.
+    pub fn rx_free(&self, h: i64) {
+        let r = self.receivers.lock().unwrap_or_else(|e| e.into_inner()).remove(&h);
+        drop(r);
+    }
+
+    /// Receiver `h` (found under the table's lock, which is released at once).
+    pub fn receiver(&self, h: i64) -> Result<Receiver, String> {
+        self.receivers.lock().unwrap_or_else(|e| e.into_inner()).get(&h).cloned()
+            .ok_or_else(|| "this receiver was closed".to_string())
+    }
+
+    /// The next waiting event of receiver `h`: (kind, JSON).
+    pub fn rx_next_event(&self, h: i64) -> Result<Option<(String, String)>, String> {
+        Ok(self.receiver(h)?.next_event().map(|e| (e.kind().to_string(), e.json())))
+    }
+
+    /// One call on receiver `h` by name.
+    pub fn rx_call(&self, h: i64, name: &str, a: &Args) -> Res {
+        let r = self.receiver(h)?;
+        match name {
+            "file_info" => Ok(js(&r.file_info(Path::new(&a.str(0)?), &a.str(1)?))),
+            "detect_sstv" => {
+                r.detect_sstv(a.0.first().and_then(|v| v.as_bool()).unwrap_or(true));
+                Ok("".into())
+            }
+            "spool" => {
+                // spool(folder, format): before the first piece
+                let dir = a.0.first().and_then(|v| v.as_str()).ok_or("spool: no folder")?;
+                r.spool(Path::new(dir), a.0.get(1).and_then(|v| v.as_str()).unwrap_or("i16"))?;
+                Ok("".into())
+            }
+            "receiving" => Ok(yes_no(r.receiving())),
+            "sstv_png" => Ok(Out::Bytes(r.sstv_png())),
+            "status_json" => Ok(js(&r.status(a.0.first().and_then(|v| v.as_f64()).unwrap_or(-120.0)))),
+            "file_bytes" => Ok(Out::Bytes(r.file_bytes())),
+            "parts" => Ok(js(&r.parts())),
+            _ => Err(format!("no such receiver call: {name}")),
+        }
+    }
+
+    /// One call by name. blobs: the byte arguments.
+    pub fn call(&self, name: &str, a: &Args, blobs: &[Vec<u8>]) -> Res {
+        let tx = &self.tx;
+        let blob = |what: &str| blobs.first().ok_or_else(|| what.to_string());
+        Ok(match name {
+            // neural modems (nets.rs): jscc_load(name; blobs = [ONNX]) once per network
+            // ("h16_enc", "h16_dec", "c16_enc", "c16_dec"); jscc_loaded(name) -> "True" / "False"
+            "jscc_load" => {
+                crate::nets::load(&a.str(0)?, blob("the model's bytes are missing")?)?;
+                "ok".into()
+            }
+            "jscc_loaded" => yes_no(crate::nets::loaded(&a.str(0)?)),
+            // set_neural(modem, w, h[, defer_preview]; blobs = [RGB at that size])
+            "set_neural" => js(&tx.set_neural(&a.str(0)?, blob("the picture's RGB bytes are missing")?,
+                                              a.i64(1)? as usize, a.i64(2)? as usize, a.bool(3))?),
+            "neural_preview" => js(&tx.neural_preview()?),
+            "about" => modems::about().into(),
+            "self_test" => modems::self_test().into(),
+            "modem_choices" => js(&modems::choices()),
+            "takes_band" => yes_no(modems::takes_band(&a.str(0)?)),
+            "modem_with_band" => modems::with_band(&a.str(0)?, a.i64(1)?, a.i64(2)?)?.into(),
+            "airtime" => format!("{:.3}", tx.airtime(&a.str(0)?)?).into(),
+            "sstv_choices" => js(&modems::sstv_choices()),
+            "sstv_size" => js(&modems::sstv_size(&a.str(0)?)?),
+            // set_sstv("sstv-<key>"; blobs = [RGB at the mode's size])
+            "set_sstv" => js(&tx.set_sstv(&a.str(0)?, blob("the picture's RGB bytes are missing")?.clone())?),
+            "modem_info" => modems::info(&a.str(0)?)?.into(),
+            "set_home" => {
+                self.station.set_home(a.str(0)?);
+                "".into()
+            }
+            "key_info" => self.station.key().map_or_else(|| "{}".into(), |k| js(&k)),
+            "make_key" => js(&self.station.make_key(&a.str(0)?)?),
+            "trust_key" => self.station.trust_key(&a.str(0)?)?.into(),
+            "untrust_key" => self.station.untrust_key(&a.str(0)?)?.into(),
+            "trusted_keys" => js(&self.station.trusted_keys()),
+            "object_limit" => modems::object_limit(&a.str(0)?)?.to_string().into(),
+            "net_rate" => format!("{:.1}", modems::net_rate(&a.str(0)?)?).into(),
+            "probe_pcm16" => Out::Bytes(probe::probe_pcm16(&a.str(0)?, a.f64(1)?)),
+            "probe_analyze" => js(&probe::analyze(&crate::pcm16(blob("no recording")?))?),
+            "probe_analyze_wav" => js(&probe::analyze_wav(blob("no recording")?)?),
+            // picture_plan(image_w, image_h, mode, cols, rows, max_w, max_h); cols 0: the mode's grid
+            "picture_plan" => {
+                let cols = a.i64(3).unwrap_or(0);
+                let grid = if cols == 0 { None } else { Some((cols as u32, a.i64(4)? as u32)) };
+                js(&pictures::picture_plan((a.i64(0)? as u32, a.i64(1)? as u32), &a.str(2)?, grid,
+                                           (a.i64(5)? as u32, a.i64(6)? as u32))?)
+            }
+            // set_picture(mode, width, height, cols, rows; blobs = the objects in object
+            // order, then the whole picture as one WebP)
+            "set_picture" => {
+                let l = Layout { mode: a.i64(0)? as u8, width: a.i64(1)? as u16, height: a.i64(2)? as u16,
+                                 cols: a.i64(3)? as u8, rows: a.i64(4)? as u8 };
+                let n = ic::receiver::n_objects(&l);
+                if blobs.len() != n + 1 {
+                    return Err(format!("{n} objects + the whole picture expected, got {}", blobs.len()));
+                }
+                js(&tx.set_picture(l, blobs[..n].to_vec(), blobs[n].clone())?)
+            }
+            // set_analog(width, height, grey, quality; blobs = [RGB at that size])
+            "set_analog" => js(&tx.set_analog(blob("the picture's RGB bytes are missing")?.clone(), a.i64(0)? as usize,
+                                              a.i64(1)? as usize, a.bool(2), a.i64(3)? as u32)?),
+            "size_presets" => js(&pictures::size_presets()),
+            // encode_file(name, is_text, modem, is_voice; blobs = [data])
+            "encode_file" => js(&tx.encode_file(blob("the file's bytes are missing")?, &a.str(0)?, a.bool(1), &a.str(2)?,
+                                                a.bool(3))?),
+            // build(modem, fec, rs_parity, depth, repair_pct, fm_comp, passphrase, sign, lead_in_s)
+            "build" => {
+                let fec = a.str(1)?;
+                let o = BuildOptions { modem: a.str(0)?, rs_parity: if fec == "rs" { a.i64(2)? as u8 } else { 0 }, fec,
+                                       depth: a.i64(3)?.max(0) as usize, repair_pct: a.f64(4)?, fm_comp: a.bool(5),
+                                       passphrase: a.str(6)?, sign: a.bool(7), lead_in_s: a.f64(8).unwrap_or(0.0) };
+                js(&tx.build(&o, &self.station)?)
+            }
+            "build_more" => js(&tx.build_more(a.i64(0)? as usize)?),
+            "signal_pcm16" => Out::Bytes(tx.signal_pcm16(&a.str(0)?, a.f64(1)?, a.bool(2))?),
+            // signal_wav(speaker, level): the whole signal as a WAV file
+            "signal_wav" => Out::Bytes(tx.signal_wav(&a.str(0)?, a.f64(1).unwrap_or(1.0))?),
+            // The signal in pieces (a long transmission is never in memory as a whole):
+            // signal_open(speaker, level, more) -> {"frames", "seconds"}; signal_read(frames) ->
+            // PCM16 stereo bytes (empty: the end); signal_save(path, speaker, level, more) -> {"bytes", "seconds"}.
+            "signal_open" => js(&tx.open_signal(&a.str(0)?, a.f64(1)?, a.bool(2))?),
+            "signal_read" => Out::Bytes(tx.read_signal(a.i64(0)?.max(0) as usize)?),
+            "signal_save" => js(&tx.save_signal(Path::new(&a.str(0)?), &a.str(1)?, a.f64(2)?, a.bool(3))?),
+            _ => return Err(format!("no such call: {name}")),
+        })
+    }
+}
+
+/// A shell's arguments as text (a JSON array, or one value) -> the list.
+pub fn parse_args(text: &str) -> Result<Vec<Value>, String> {
+    if text.is_empty() {
+        return Ok(vec![]);
+    }
+    match serde_json::from_str(text).map_err(|e| e.to_string())? {
+        Value::Array(v) => Ok(v),
+        v => Ok(vec![v]),
+    }
+}
+
+#[cfg(test)]
+mod tests;

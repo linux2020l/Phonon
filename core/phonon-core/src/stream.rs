@@ -1477,7 +1477,7 @@ mod tests {
         };
         let tail = vec![0.0; 2 * SR as usize];
         // live (no wait), a file (wait) and a file the apps' way (wait, and after every
-        // piece feed(&[]) while has_jobs, as rxapp::catch_up: it hung, RX-15): the picture
+        // piece feed(&[]) while has_jobs, as phonon-api's Receiver::catch_up: it hung, RX-15): the picture
         // is the decoder's, made on its thread
         for (wait, apps) in [(false, false), (true, false), (true, true)] {
             THREADS.lock().unwrap().clear();

@@ -6,7 +6,7 @@ import org.phonon.ui.UiHooks
  * The neural modems' networks (DeepJSCC, DESIGN E27): ONNX files packed with the app
  * (apps/models: jscc_<net>_<enc|dec>.onnx), handed to the core once, when first needed
  * (each is 7-25 MB and takes memory: a phone that never sends a neural picture never loads
- * an encoder). The core runs them (phonon-jni nets.rs).
+ * an encoder). The core runs them (phonon-api nets.rs).
  */
 object Neural {
     val NETS = listOf("h16", "c16")

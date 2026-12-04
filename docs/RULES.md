@@ -105,7 +105,7 @@ the author asks (the phone must be at hand).
 - **A content kind**: the codec registry (DECISIONS E6, PROTOCOL 8.1), not a new layout.
 - **A setting**: `Settings` in the shared UI (the `detectSstv` pattern), with its
   translation in `Strings.kt`.
-- **A receiver event**: `StreamEvent` in the core, its JSON in `rxapp.rs`, the Kotlin
+- **A receiver event**: `StreamEvent` in the core, its `RxEvent` in phonon-api `receiver.rs`, the Kotlin
   `RxModel.onEvent`; never heavy work in the event handler itself.
 - **Tools to reuse**: `stream_regress` (live + sim + compare), `trace` (every event of one
   recording or case), the channel simulator (`channel.rs`), `constellation`, `probe.py`.

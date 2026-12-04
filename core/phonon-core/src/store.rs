@@ -12,7 +12,7 @@
 //!
 //! The core does no file I/O itself (ARCHITECTURE 2): it defines the store and where its chunks
 //! go ([`ChunkIo`]); [`MemoryChunks`] keeps them in memory (tests, short sessions), the
-//! apps give files (phonon-jni `spool.rs`).
+//! apps give files (phonon-api `spool.rs`).
 
 use std::collections::BTreeMap;
 

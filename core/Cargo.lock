@@ -1300,6 +1300,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
 
 [[package]]
+name = "phonon-api"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "phonon-core",
+ "serde",
+ "serde_json",
+ "tract-onnx",
+]
+
+[[package]]
 name = "phonon-core"
 version = "0.1.0"
 dependencies = [
@@ -1323,21 +1334,19 @@ dependencies = [
 name = "phonon-jni"
 version = "0.1.0"
 dependencies = [
- "base64",
  "cpal",
  "jni",
- "phonon-core",
+ "phonon-api",
  "rfd",
  "serde_json",
- "tract-onnx",
 ]
 
 [[package]]
 name = "phonon-py"
 version = "0.1.0"
 dependencies = [
+ "phonon-api",
  "phonon-core",
- "phonon-jni",
  "pyo3",
  "serde_json",
 ]

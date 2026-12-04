@@ -77,7 +77,7 @@ replaced (text kept at the end).
 | H4 | Picture receivers: the memory of one picture | active | 2026-12-03 |
 | H5 | The apps: no core call or heavy work on the UI or microphone thread | active | 2026-12 |
 | I1 | Receivers without a shared global lock | active | 2026-12-04 |
-| I2 | A typed core API, the bindings thin wrappers over it | open | 2026-12-04 |
+| I2 | A typed core API, the bindings thin wrappers over it | steps 1-2 done, 3-4 open | 2026-12-04 |
 | I3 | Python reaches the core through `phonon-py` only | done (with I4) | 2026-12-04 |
 | I4 | Python only on the core: no second implementation of the protocol | done | 2026-12-04 |
 | I5 | One Android UI: the old screens removed after parity | done | 2026-12-04 |
@@ -824,7 +824,8 @@ picture heard live.
 **Rejected**: a memory per receiver (a file could no longer complete a live picture); a
 thread per receiver owning it (a bigger change for no gain).
 **Cost**: a lock per step instead of a run-time borrow check: not measurable (below).
-**Evidence**: `rxapp::tests::a_busy_receiver_never_blocks_another` (fails with the old
+**Evidence**: `rxapp::tests::a_busy_receiver_never_blocks_another` (since I2 in phonon-api
+`receiver::tests`; it fails with the old
 single lock: "another receiver waited 2.0 s"); `stream_regress` live: 171 the same, 0
 different against RX-14; decode time 86.1 s vs 88.5 s for the code before, same machine and
 hour (the RX-14 baseline's 52.2 s was a faster state of the PC); core 104, `test_core` +
@@ -839,7 +840,21 @@ wrappers over it. Replaces call-by-name + JSON one screen at a time. Whether the
 the core cannot be embedded in another shell or extended by a mod without touching the app
 (the author's wish of 2026-12-02: adding modems and features must never break anything).
 **Cost**: several sessions; desktopTest and stream_regress at each step.
-**Status**: open, after I1.
+**Shape** (the author, 2026-12-04: option A): the shells keep calling by name with JSON, but
+the JSON is the typed results of `phonon-api` serialized (serde), and a contract test checks
+the Kotlin classes against them; rejected: (B) one typed JNI function per call (~40 hand
+written signatures on both sides, a wrong one crashes the process, and every other language
+would need its own). Later the Kotlin classes may be generated from the Rust types (A+).
+**Steps**: (1) crate `core/phonon-api`: `Station` (home, keys, the receivers' shared
+memory), `Transmitter`, `Receiver`, the modem table, the probe, `Error`; `json.rs` = the
+same by name in a `Session`; (2) `phonon-jni` and `phonon-py` thin over it (one `Session`
+each), no Kotlin or CLI change; (3) Kotlin `@Serializable` classes + the contract test;
+(4) a `Transmitter` handle each for TxModel and TxQueue. Tag `i2-before` before step 1.
+**Status**: steps 1 + 2 done 2026-12-04 (one move: the names and the JSON stay; `TX`,
+`HOME`, `WORLD` gone; each test its own transmitter, `two_transmitters_are_independent`).
+Left process-wide: the neural networks (`nets.rs`), as the core's decoder hook
+(`jscc::set_decoder`) is; a station's own networks need the core receiver to take a
+decoder. Steps 3, 4 open.
 
 ### I3. Python reaches the core through `phonon-py` only
 **Decision**: `phonon-ffi` (C ABI through ctypes, `python/phonon/native.py`) is removed.

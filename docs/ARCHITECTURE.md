@@ -24,21 +24,26 @@ Updated 2026-12-04 (agreed with the author in the architecture discussion of tha
 │ (Kotlin)    core's handles; Audio, ChunkPump, RxQueue, LatestWorker,     │
 │             Playback, Pictures; Core.kt = the one door to the core       │
 ├═══════════════════════════════ JNI ══════════════════════════════════════┤
-│ app         phonon-jni: the app's calls, keys and the home folder on     │
-│ services    disk, the neural networks (ONNX, tract), Windows file        │
-│ (Rust)      dialogs and WASAPI loopback, the modem table                 │
+│ binding     phonon-jni: the API by name for Kotlin, plus the PC's        │
+│ (Rust)      platform: Windows file dialogs, WASAPI loopback, caption     │
+├──────────────────────────────────────────────────────────────────────────┤
+│ API         phonon-api: Station (home, keys, the receivers' shared       │
+│ (Rust)      memory), Transmitter, Receiver, the modem table, the probe,  │
+│             the neural networks (ONNX, tract); json.rs = it by name      │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ protocol    phonon-core: the whole protocol, TX and RX; no files, no     │
 │ (Rust)      devices, no UI                                                │
 └──────────────────────────────────────────────────────────────────────────┘
 beside:  python/   the CLI, the lab (sweeps, experiments, tools) and the format check
-                   from PROTOCOL.md's text, on the core through phonon-py
+                   from PROTOCOL.md's text, on the core through phonon-py (the CLI
+                   through phonon-api, as the apps)
 ```
 
 | layer | folder | owns | must not |
 |---|---|---|---|
 | protocol | `core/phonon-core` | the protocol's state: transmitter plans, receivers, RxMemory, the caps on on-air numbers | open files or devices, know about Kotlin / Python, keep global state, start a thread outside the list in section 4 |
-| app services | `core/phonon-jni` | what an app needs beyond the protocol: keys and trusted keys on disk, the home folder, the ONNX networks, the PC's dialogs and loopback capture, a receiver per handle | decide protocol behaviour (that belongs in the core), do long work under a lock shared by handles (RULES 1, DECISIONS I1) |
+| API | `core/phonon-api` | what a shell does with the core, typed: a `Station` (home folder, keys and trusted keys on disk, the memory of unfinished pictures its receivers share), `Transmitter`s, `Receiver`s, the modem table, the probe, the ONNX networks; `json.rs` = the same by name for the bindings | decide protocol behaviour (that belongs in the core), keep process-wide state (one exception: the networks, the core's decoder hook is process-wide), do long work under a lock shared by handles (RULES 1, DECISIONS I1) |
+| bindings | `core/phonon-jni`, `core/phonon-py` | one `json::Session` each (the app's or the Python process's), the conversion of arguments and events; jni also the PC's platform: dialogs, loopback capture, window caption | hold app logic (it belongs in phonon-api) |
 | models | `apps/shared/src/jvmCommonMain` (`org.phonon.app`, `*Model.kt`) | threads, the lifetime of each core handle, the audio devices, files the user picks | call the core or do heavy work on the UI or microphone thread (DECISIONS H5) |
 | UI | `apps/shared/src/*/org/phonon/ui` | nothing but what is on screen | call `Core` directly, block, start threads |
 | shells | `apps/app`, `apps/desktop` | the platform's entry point, permissions, system pickers (`UiHooks`) | hold app logic (the old Android screens still do: I5) |
@@ -133,8 +138,9 @@ decoder splits a block across cores inside one call (`thread::scope`), `cancel.r
 the post-processing.
 
 **Who owns what**: a Kotlin model owns its core handle from `rxNew` to `rxFree` and the
-threads that use it; the core owns the receiver's state behind the handle; the phonon-jni
-layer owns the process-wide resources (networks, home folder, keys). A handle is used by
+threads that use it; phonon-api owns the receiver's state behind the handle; a binding's
+session owns the station (home folder, keys, the receivers' shared memory) and the
+transmitter; the networks are the process's (phonon-api `nets.rs`). A handle is used by
 one feeding thread; other threads only ask for its status.
 
 **Locks** (DECISIONS I1): each receiver handle has its own lock, held for one call; the
@@ -146,9 +152,10 @@ before a picture's state. No `unsafe` holds any of this together.
 
 - **Kotlin -> Rust**: JNI, all through `Core.kt` (`org.phonon.app.Core`; the JNI function
   names follow that class, so it keeps its name and package). Today calls go by name with
-  JSON arguments and results (`Core.str("airtime", ...)`), about 50 names in `app.rs` and
-  `rxapp.rs`; the receiver is a handle (`rxNew` / `rxFeed` / `rxFlush` / `rxFree`) with
-  events through `RxListener`. To become a typed API (I2).
+  JSON arguments and results (`Core.str("airtime", ...)`), about 50 names in phonon-api
+  `json.rs` (the platform's few in phonon-jni `lib.rs`); the receiver is a handle (`rxNew` /
+  `rxFeed` / `rxFlush` / `rxFree`) with events through `RxListener`. The JSON is phonon-api's
+  typed results serialized (serde): one place defines each shape (I2, option A).
 - **Python -> Rust**: `phonon-py` only (PyO3 module `phonon_core`). The CLI goes through
   the apps' calls (`phonon/app.py`, the same names as `Core.kt`), the lab tools through
   the protocol functions (`phonon/measure.py`, `phonon/recordings.py`).
@@ -168,9 +175,12 @@ before a picture's state. No `unsafe` holds any of this together.
   (channel probe), `store` + `wav` (audio store, WAV bytes), `cancel`, `profile` (stage
   timers), `tables` (filter taps from `core/make_filter_tables.py`), `channel` (simulator).
   Examples: `stream_regress`, `tx_check`, `constellation`, benches ([COMMANDS.md](COMMANDS.md)).
-- `phonon-jni`, the app services: `lib.rs` (JNI glue), `app.rs` (transmit, keys, modem
-  table), `rxapp.rs` (receive handles), `nets.rs` (ONNX), `loopback.rs`, `window.rs`,
-  `spool.rs`; `table.json` generated by `make_modem_table.py`.
+- `phonon-api`, the typed API (I2): `station.rs` (home, keys, signatures), `transmitter.rs`
+  (content, build, the signal read in pieces), `receiver.rs` (events, parts, file, lamps),
+  `modems.rs` (+ `table.json` generated by `make_modem_table.py`), `pictures.rs`,
+  `probe.rs`, `nets.rs` (ONNX), `spool.rs` (audio chunks on disk), `json.rs` (by name).
+- `phonon-jni`, the JNI glue over `json.rs` (`lib.rs`) and the PC's platform:
+  `dialogs.rs`, `loopback.rs`, `window.rs`.
 - `phonon-py` (PyO3), Python's only way into the core.
 
 **Apps** (`apps/`, Gradle, Compose Multiplatform; named `android/` until I6):
@@ -199,7 +209,7 @@ the order in [ROADMAP.md](ROADMAP.md) 1.
 | id | change | status |
 |---|---|---|
 | I1 | Receivers stop sharing one global lock: each handle its own state and lock (`rx::Locked`); the shared RxMemory locked only for a moment | done 2026-12-04 |
-| I2 | A typed core API (`phonon-api` crate: handles, no globals), `phonon-jni` and `phonon-py` thin wrappers over it; replaces call-by-name + JSON step by step | open |
+| I2 | A typed core API (`phonon-api` crate: handles, no globals), `phonon-jni` and `phonon-py` thin wrappers over it; the JSON = its typed results serialized + a Kotlin contract test (option A) | steps 1 + 2 done 2026-12-04 (crate, thin bindings); 3 (Kotlin classes + contract test), 4 (a transmitter per TxModel / TxQueue) open |
 | I3 | `phonon-ffi` removed; Python reaches the core through `phonon-py` only | done 2026-12-04 (I4 step 3) |
 | I4 | Python only on the core: the CLI, the lab and `test_spec.py` stay; the Python protocol (TX and RX), the PySide GUI and the finished experiments go | done 2026-12-04 (every tool on the core, the Python protocol, `phonon-ffi` and the unused `phonon-py` wrappers removed; the core's comments cite the spec) |
 | I5 | The old Android screens are removed after a parity list | done 2026-12-04 |
@@ -216,5 +226,6 @@ the order in [ROADMAP.md](ROADMAP.md) 1.
   idle listening on two bands < 10 % CPU; air-16qam / air-1024qam in real time with
   < 50 % CPU; an analog picture complete < 0.5 s after its end; fountain K = 2048 < 50 ms;
   a 30 kB picture built < 0.2 s.
-- Process-wide state in `phonon-jni` (`TX`, `HOME`, `NETS`): one transmitter per process
-  (I2).
+- The neural networks are process-wide (phonon-api `nets.rs`): the core calls the decoder
+  through a process-wide hook (`jscc::set_decoder`). Two stations in one process share them;
+  making them a station's needs the core's receiver to take a decoder (I2, later).

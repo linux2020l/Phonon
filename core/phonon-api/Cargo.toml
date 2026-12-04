@@ -1,0 +1,15 @@
+[package]
+name = "phonon-api"
+description = "Phonon's typed API for the shells (the apps, the Python CLI, a mod): a station, transmitters, receivers; no process-wide state (DECISIONS I2)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+phonon-core = { path = "../phonon-core" }
+# the results' types serialize to the JSON the shells read (json.rs): MIT / Apache-2.0
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+# the neural modems' networks (DeepJSCC, ONNX) on the CPU, nets.rs. MIT / Apache-2.0
+tract-onnx = "0.23"

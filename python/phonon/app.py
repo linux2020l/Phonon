@@ -1,8 +1,8 @@
 """The apps' calls on the Rust core, from Python (DECISIONS I4).
 
 The command-line tools (encode.py, decode.py, keys.py) are a third shell next to the phone
-app and the PC app: they make the SAME calls on the core (core/phonon-jni app.rs and
-rxapp.rs, reached through phonon_core.app_call and rx_*), so running a tool runs exactly
+app and the PC app: they make the SAME calls on the core (core/phonon-api, by name
+through phonon_core.app_call and rx_*, as the JNI layer does for the apps), so running a tool runs exactly
 the code the apps run. What the apps keep in Kotlin, the tools keep here: the pixels
 (pictures.py, Pillow), the audio formats a phone records in (PyAV), the console.
 
@@ -186,7 +186,7 @@ def signal_pieces(n: int = 48000):
 # --- receive ---------------------------------------------------------------------------------
 
 class Receiver:
-    """One of the apps' receivers (rxapp.rs): Phonon and classic SSTV at once, events as
+    """One of the apps' receivers (phonon-api receiver.rs): Phonon and classic SSTV at once, events as
     (kind, dict). Close it (or use `with`): its state lives in the core."""
 
     def __init__(self):

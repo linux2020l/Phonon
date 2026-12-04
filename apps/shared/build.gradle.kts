@@ -74,6 +74,7 @@ val buildRustDll by tasks.registering(Exec::class) {
     environment("CARGO_TARGET_DIR", cargoTarget.path)
     inputs.dir(core.resolve("phonon-core/src"))
     inputs.dir(core.resolve("phonon-jni/src"))
+    inputs.dir(core.resolve("phonon-api/src"))
     // (a changed dependency or version rebuilds it too)
     inputs.files(core.resolve("Cargo.toml"), core.resolve("Cargo.lock"),
                  core.resolve("phonon-core/Cargo.toml"), core.resolve("phonon-jni/Cargo.toml"))

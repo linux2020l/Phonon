@@ -1,12 +1,13 @@
 # The native core of Phonon (docs/ARCHITECTURE.md). A Cargo "workspace" = several Rust packages
 # ("crates") built together:
 #   phonon-core  the protocol library itself (no I/O, no Python, no Android)
+#   phonon-api   the typed API for the shells: station, transmitters, receivers (DECISIONS I2)
 #   phonon-py    its Python module `phonon_core` (PyO3): the CLI, the lab and the tests
-#   phonon-jni   the apps' services and their JNI interface (Android and the PC app)
+#   phonon-jni   the apps' JNI interface over phonon-api (Android and the PC app)
 # Build output goes to %CARGO_TARGET_DIR% (set outside OneDrive), not into this folder.
 [workspace]
 resolver = "2"
-members = ["phonon-core", "phonon-py", "phonon-jni"]
+members = ["phonon-core", "phonon-api", "phonon-py", "phonon-jni"]
 
 [workspace.package]
 version = "0.1.0"

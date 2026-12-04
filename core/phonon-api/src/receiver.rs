@@ -1,0 +1,764 @@
+//! A receiver: one listening (or file reading) session. Audio in, events out ([`RxEvent`]),
+//! and what arrived: the picture's parts, a file, the lamps' state.
+//!
+//! Classic SSTV (sstv::Live) listens to the same audio next to the Phonon receiver: its
+//! events come in the same queue; the picture so far is [`Receiver::sstv_png`].
+//!
+//! Threads: a shell feeds from a decoder thread and asks (file_info, the picture) from the
+//! event callback on that thread or from another one. Each receiver has its own lock
+//! (DECISIONS I1): one receiver decoding never makes another wait. The station's memory
+//! of unfinished pictures is locked by the core only for the moment it is read or
+//! changed. Events are taken one by one under the receiver's lock and handed to the shell
+//! with the lock released (its callback may call back in).
+
+use std::collections::{BTreeMap, VecDeque};
+use std::path::{Path, PathBuf};
+
+use phonon_core as ic;
+use ic::filedata::{FileData, OpenError};
+use ic::header::Layout;
+use ic::rx::{Event, Locked};
+use ic::stream::StreamEvent;
+use serde::Serialize;
+
+use crate::pictures::LayoutInfo;
+use crate::serde_bytes::{b64_map, b64_partial};
+use crate::station::SignatureInfo;
+use crate::{invalid, Error, Result, Station, FS};
+
+struct RxApp {
+    rx: ic::stream::StreamReceiver,
+    status: ic::rx_status::RxStatus,
+    layout: Option<Layout>,
+    objects: BTreeMap<u8, Vec<u8>>,
+    /// obj -> (first bytes, length): parts received only partly
+    partial: BTreeMap<u8, (Vec<u8>, u32)>,
+    file: Option<FileData>,
+    saved: String,
+    /// the received content's number: +1 with every new layout (an open that ran without
+    /// the lock keeps its result only for the content it started from, C6c)
+    content: u64,
+    /// what opening this content gave, by passphrase (its digest; None = no passphrase):
+    /// a wrong one is not tried again (Argon2id: seconds on a phone, C6c)
+    failed: Vec<(Option<[u8; 32]>, OpenError)>,
+    pending: VecDeque<Pending>,
+    sstv: ic::sstv::Live,
+    /// the SSTV picture being received or the last one done
+    sstv_pic: Option<ic::sstv::Picture>,
+    /// the lamps show SSTV (an SSTV event came after the last Phonon preamble)
+    sstv_shown: bool,
+    sstv_done: bool,
+    /// when the SSTV picture ended (audio seconds): its lamps fade like Phonon's
+    sstv_ended: Option<f64>,
+    /// Settings -> "Classic SSTV too" (off: weak devices, false starts)
+    sstv_on: bool,
+    /// a WAV file being read piece by piece (P6): its decoder and 100 ms pieces
+    wav: Option<(ic::wav::StreamDecoder, ic::wav::Pieces)>,
+}
+
+enum Pending {
+    Phonon(StreamEvent),
+    Sstv(ic::sstv::LiveEvent),
+}
+
+/// What the receiver tells, in order. JSON: the fields of each kind ([`RxEvent::kind`]).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum RxEvent {
+    /// a preamble: where (seconds), how sure, the tuning offset, the header's summary
+    Preamble { t: f64, score: f64, df: f64, blip: &'static str, header: Option<String> },
+    /// a new picture or file: its number of objects, file or picture, its size
+    Layout { n: usize, file: bool, size: [u16; 2] },
+    Packet { obj: u8, esi: u16, k: usize, block: i64, label: String },
+    CodewordFailed { block: i64 },
+    /// this picture was heard before: what is known of it
+    Memory { packets: usize, cells: Vec<[usize; 2]>, rows: Vec<(u8, String, usize)> },
+    /// a part received partly
+    Partial { obj: u8 },
+    /// a part complete
+    Object { obj: u8, label: String },
+    /// an analog picture growing
+    AnalogProgress { obj: u8 },
+    Block {},
+    /// the post-processing's progress
+    Post { done: usize, total: usize },
+    /// the transmission's end
+    Done { ok: bool, complete: usize, n: usize, text: String },
+    SstvStart(SstvInfo),
+    SstvProgress(SstvInfo),
+    SstvDone(SstvInfo),
+}
+
+impl RxEvent {
+    /// The event's name for the shells: "preamble", "layout", ..., "sstv_done".
+    pub fn kind(&self) -> &'static str {
+        match self {
+            RxEvent::Preamble { .. } => "preamble",
+            RxEvent::Layout { .. } => "layout",
+            RxEvent::Packet { .. } => "packet",
+            RxEvent::CodewordFailed { .. } => "codeword_failed",
+            RxEvent::Memory { .. } => "memory",
+            RxEvent::Partial { .. } => "partial",
+            RxEvent::Object { .. } => "object",
+            RxEvent::AnalogProgress { .. } => "analog_progress",
+            RxEvent::Block {} => "block",
+            RxEvent::Post { .. } => "post",
+            RxEvent::Done { .. } => "done",
+            RxEvent::SstvStart(_) => "sstv_start",
+            RxEvent::SstvProgress(_) => "sstv_progress",
+            RxEvent::SstvDone(_) => "sstv_done",
+        }
+    }
+
+    /// The event's fields as JSON.
+    pub fn json(&self) -> String {
+        serde_json::to_string(self).expect("an event serializes")
+    }
+}
+
+/// A classic SSTV picture being received.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SstvInfo {
+    pub mode: &'static str,
+    pub name: &'static str,
+    pub family: &'static str,
+    pub width: usize,
+    pub height: usize,
+    pub seconds: f64,
+    pub rows: usize,
+    pub vis: bool,
+    pub offset_hz: f64,
+    pub clock_ppm: f64,
+    pub snr_db: Option<f64>,
+    pub complete: bool,
+    pub notes: Vec<String>,
+}
+
+/// The lamps, the SNR bar and the progress line.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RxStatusView {
+    /// SSTV: the lamps' own names (input, sync, VIS, mode, lines, picture)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub labels: Option<[&'static str; 6]>,
+    pub input: &'static str,
+    pub pilot: &'static str,
+    pub preamble: &'static str,
+    pub header: &'static str,
+    pub data: &'static str,
+    pub picture: &'static str,
+    pub content: &'static str,
+    pub pale: Vec<&'static str>,
+    pub pilot_merged: bool,
+    pub snr_db: Option<f64>,
+    pub need_db: Option<f64>,
+    pub modem: String,
+    pub text: String,
+    pub progress: String,
+}
+
+/// What arrived so far, for the shell's picture composer. JSON: the objects as base64.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Parts {
+    pub layout: Option<LayoutInfo>,
+    #[serde(serialize_with = "b64_map")]
+    pub objects: BTreeMap<u8, Vec<u8>>,
+    /// obj -> (first bytes, full length)
+    #[serde(serialize_with = "b64_partial")]
+    pub partial: BTreeMap<u8, (Vec<u8>, u32)>,
+    /// the content is a file
+    pub file: bool,
+    /// the file is a picture (sent sealed or signed)
+    pub file_image: bool,
+}
+
+/// What is known of a received file. Empty (every field None): not a file. The fields
+/// present say how far it is: arriving (name, size, text, parts of n), locked (a
+/// passphrase needed or wrong), bad, or complete (opened and saved).
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+pub struct FileInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub complete: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locked: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wrong: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bad: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sealed: Option<bool>,
+    /// complete: the signature (null: not signed)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signature: Option<Option<SignatureInfo>>,
+    /// complete: a text message's text
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crc_ok: Option<bool>,
+    /// complete: where it was saved ("": not saved)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved: Option<String>,
+    /// parts received
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parts: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub n: Option<usize>,
+}
+
+/// A receiver of a station (Station::receiver). A clone is the same receiver (one more
+/// owner): its state goes when the last owner drops it (a feed on another thread finishes
+/// first).
+#[derive(Clone)]
+pub struct Receiver {
+    state: Locked<RxApp>,
+    station: Station,
+}
+
+impl Receiver {
+    pub(crate) fn new(station: Station, memory: Locked<ic::rx::RxMemory>) -> Receiver {
+        let rx = ic::stream::StreamReceiver::new(true, true, Some(memory));
+        Receiver { station, state: Locked::new(RxApp {
+            rx, status: Default::default(), layout: None, objects: BTreeMap::new(), partial: BTreeMap::new(), file: None,
+            saved: String::new(), content: 0, failed: vec![], pending: VecDeque::new(), sstv: ic::sstv::Live::new(true),
+            sstv_pic: None, sstv_shown: false, sstv_done: false, sstv_ended: None, sstv_on: true, wav: None }) }
+    }
+
+    /// `f` under this receiver's lock.
+    fn with<T>(&self, f: impl FnOnce(&mut RxApp) -> T) -> T {
+        let mut g = self.state.lock();
+        f(&mut g)
+    }
+
+    /// Decode these samples (48 kHz); their events wait for [`Self::next_event`].
+    pub fn feed(&self, x: &[f64]) {
+        self.with(|r| {
+            r.rx.feed(x);
+            r.pending.extend(r.rx.take_events().into_iter().map(Pending::Phonon));
+            if r.sstv_on {
+                r.sstv.feed(x);
+                r.pending.extend(r.sstv.take_events().into_iter().map(Pending::Sstv));
+            }
+        })
+    }
+
+    /// The end of the audio: what is still held is decoded.
+    pub fn flush(&self) {
+        self.with(|r| {
+            r.rx.flush();
+            r.pending.extend(r.rx.take_events().into_iter().map(Pending::Phonon));
+            r.sstv.flush();
+            r.pending.extend(r.sstv.take_events().into_iter().map(Pending::Sstv));
+        })
+    }
+
+    /// The next waiting event, applied to the receiver's state.
+    pub fn next_event(&self) -> Option<RxEvent> {
+        self.with(|r| r.pending.pop_front().map(|e| match e {
+            Pending::Phonon(e) => r.apply(e),
+            Pending::Sstv(e) => r.apply_sstv(e),
+        }))
+    }
+
+    /// File mode (P6): while the receiver's work waits for one of its threads, wait (the
+    /// receiver's lock released, so other calls, the UI's too, go on) and go on with
+    /// feed(&[]); `deliver` takes the events after each step.
+    fn catch_up(&self, deliver: &mut dyn FnMut() -> Result<()>) -> Result<()> {
+        loop {
+            let (jobs, running) = self.with(|r| (r.rx.has_jobs(), r.rx.running()));
+            if !jobs {
+                return Ok(());
+            }
+            if running {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                continue;
+            }
+            self.with(|r| {
+                r.rx.feed(&[]);
+                r.pending.extend(r.rx.take_events().into_iter().map(Pending::Phonon));
+            });
+            deliver()?;
+        }
+    }
+
+    /// The receiver reads a WAV file (P6): a file, not a microphone (StreamReceiver::set_wait),
+    /// read from the start; `channel` of a stereo file (None: the louder in its first
+    /// seconds). [`Self::wav_chunk`] calls it when not yet.
+    pub fn wav_begin(&self, channel: Option<usize>) {
+        self.with(|r| {
+            r.rx.set_wait(true);
+            r.wav = Some((ic::wav::StreamDecoder::new(FS as u32, channel), ic::wav::Pieces::new(FS as usize / 10)));
+        })
+    }
+
+    fn feed_pieces(&self, pieces: Vec<Vec<f64>>, deliver: &mut dyn FnMut() -> Result<()>) -> Result<()> {
+        for piece in pieces {
+            self.feed(&piece);
+            deliver()?;
+            self.catch_up(deliver)?;
+        }
+        Ok(())
+    }
+
+    /// The next bytes of a WAV file (any size): decoded and fed in 100 ms pieces, as a
+    /// microphone gives them; the file is never whole in memory. `deliver` is called
+    /// whenever events wait (it takes them with next_event).
+    pub fn wav_chunk(&self, bytes: &[u8], deliver: &mut dyn FnMut() -> Result<()>) -> Result<()> {
+        if self.with(|r| r.wav.is_none()) {
+            self.wav_begin(None);
+        }
+        let pieces = self.with(|r| -> Result<Vec<Vec<f64>>> {
+            let (d, p) = r.wav.as_mut().unwrap();
+            Ok(p.push(&d.push(bytes).map_err(invalid)?))
+        })?;
+        self.feed_pieces(pieces, deliver)
+    }
+
+    /// The end of the WAV file: the samples still held, then flush.
+    pub fn wav_end(&self, deliver: &mut dyn FnMut() -> Result<()>) -> Result<()> {
+        let pieces = self.with(|r| -> Result<Vec<Vec<f64>>> {
+            let Some((mut d, mut p)) = r.wav.take() else { return Ok(vec![]) };
+            let mut out = p.push(&d.finish().map_err(invalid)?);
+            out.extend(p.finish());
+            Ok(out)
+        })?;
+        self.feed_pieces(pieces, deliver)?;
+        self.flush();
+        deliver()
+    }
+
+    /// A whole WAV file in memory: the same way, 64 kB at a time, its louder channel chosen
+    /// over the whole file (as wav::read does).
+    pub fn feed_wav(&self, data: &[u8], deliver: &mut dyn FnMut() -> Result<()>) -> Result<()> {
+        self.wav_begin(Some(ic::wav::louder_channel(data).map_err(invalid)?));
+        for c in data.chunks(65536) {
+            self.wav_chunk(c, deliver)?;
+        }
+        self.wav_end(deliver)
+    }
+
+    /// Classic SSTV next to Phonon on / off (Settings).
+    pub fn detect_sstv(&self, on: bool) {
+        self.with(|r| r.sstv_on = on)
+    }
+
+    /// The raw audio a post-processing may need goes to files in this folder, in the
+    /// source's format ("i16" the recorder, "i24", "f32" a file), not to memory (stability
+    /// plan P5). Before the first piece.
+    pub fn spool(&self, dir: &Path, format: &str) -> Result<()> {
+        let fmt = match format {
+            "i16" => ic::store::SampleFormat::I16,
+            "i24" => ic::store::SampleFormat::I24,
+            _ => ic::store::SampleFormat::F32,
+        };
+        let io = crate::spool::FileChunks::new(dir).map_err(Error::Io)?;
+        self.with(|r| r.rx.set_store(ic::store::AudioStore::new(fmt, Box::new(io))))?;
+        Ok(())
+    }
+
+    /// A transmission (Phonon or SSTV) is being received.
+    pub fn receiving(&self) -> bool {
+        self.with(|r| r.rx.receiving() || r.sstv.receiving())
+    }
+
+    /// The classic SSTV picture being received (or the last one) as PNG; empty: none.
+    pub fn sstv_png(&self) -> Vec<u8> {
+        self.with(|r| r.sstv_pic.as_ref().map_or(vec![], |p| ic::image::png_rgb(&p.image, p.mode.width, p.mode.height)))
+    }
+
+    /// A received file's bytes (empty: none complete).
+    pub fn file_bytes(&self) -> Vec<u8> {
+        self.with(|r| r.file.as_ref().map_or(vec![], |f| f.data.clone()))
+    }
+
+    /// What arrived so far.
+    pub fn parts(&self) -> Parts {
+        self.with(|r| Parts { layout: r.layout.as_ref().map(LayoutInfo::of), objects: r.objects.clone(),
+                              partial: r.partial.clone(), file: r.is_file(),
+                              file_image: r.file.as_ref().is_some_and(|f| f.image) })
+    }
+
+    /// The lamps now; level_db: the input level (below -119: not listening).
+    pub fn status(&self, level_db: f64) -> RxStatusView {
+        self.with(|r| r.status_view(level_db))
+    }
+
+    /// What is known of a file; once complete it is opened (with the passphrase if sealed)
+    /// and saved into dir. Opening (Argon2id for a sealed file: 1-3 s on a phone;
+    /// decompressing) runs WITHOUT the receiver's lock, so feeding the live audio and the
+    /// other calls go on meanwhile (stability C6c): the bytes are copied out under the
+    /// lock, opened, and the result is kept under the lock again if the receiver still has
+    /// the same content.
+    pub fn file_info(&self, dir: &Path, passphrase: &str) -> FileInfo {
+        if let Some((joined, content)) = self.with(|r| r.open_job(passphrase)) {
+            let result = ic::filedata::unwrap(&joined, Some(passphrase));
+            self.with(|r| r.opened(content, passphrase, result, dir));
+        }
+        let info = self.with(|r| r.file_info(passphrase));
+        // the signature against the station's trusted keys (read without the receiver's lock)
+        match info {
+            (mut fi, Some(sig)) => {
+                fi.signature = Some(Some(self.station.signature(&sig)));
+                fi
+            }
+            (fi, None) => fi,
+        }
+    }
+}
+
+impl RxApp {
+    /// Audio seconds fed so far: the lamps' clock (a file read fast keeps its end state).
+    fn now(&self) -> f64 {
+        self.rx.store().end() as f64 / FS
+    }
+
+    fn is_file(&self) -> bool {
+        self.layout.is_some_and(|l| l.mode == ic::picture::LAYOUT_FILE)
+    }
+
+    fn label(&self, obj: usize) -> String {
+        ic::picture::object_label(self.layout.as_ref(), obj)
+    }
+
+    fn status_view(&mut self, level: f64) -> RxStatusView {
+        let now = self.now();
+        self.status.set_time(now);
+        // cut off: the receiver stopped, no "done" came and none waits in the queue
+        if self.status.active() && self.pending.is_empty() && !self.rx.receiving() {
+            self.status.stopped();
+        }
+        let l = self.status.lamps((level > -119.0).then_some(level), self.rx.pilot_locked());
+        if let (true, Some(p)) = (self.sstv_shown, &self.sstv_pic) {
+            // SSTV: input, sync pulses, VIS (warn: mode from the pulses), mode, lines, picture;
+            // after its end the lamps (not input) hold, pale and go out like Phonon's
+            let m = p.mode;
+            let picture = if !self.sstv_done { "off" } else if p.rows >= m.height { "ok" } else { "warn" };
+            let age = self.sstv_ended.map(|t| now - t);
+            // (input fades by what it heard, as with Phonon)
+            let mut pale: Vec<&'static str> = l.pale.iter().filter(|n| **n == "input").cloned().collect();
+            let mut f = |name: &'static str, s: &'static str| {
+                let (s, p) = ic::rx_status::faded(s, age);
+                if p {
+                    pale.push(name);
+                }
+                s
+            };
+            let lamps = [f("pilot", if p.syncs > 0 { "ok" } else { "off" }), f("preamble", if p.vis { "ok" } else { "warn" }),
+                         f("header", "ok"), f("data", if p.rows > 0 { "ok" } else { "off" }), f("picture", picture)];
+            return RxStatusView {
+                labels: Some(["input", "sync", "VIS", "mode", "lines", "picture"]),
+                input: l.input, pilot: lamps[0], preamble: lamps[1], header: lamps[2], data: lamps[3], picture: lamps[4],
+                content: "picture", pale, pilot_merged: false,
+                snr_db: p.snr_db.is_finite().then_some(p.snr_db), need_db: None, modem: format!("SSTV {}", m.name),
+                text: format!("SSTV {}{}, tuning {:+.0} Hz, clock {:+.0} ppm", m.name,
+                              if p.vis { "" } else { " (no VIS: found by its sync pulses)" }, p.offset_hz, p.clock_ppm),
+                progress: format!("{} · {}×{} — rows {} of {}", m.name, m.width, m.height, p.rows, m.height),
+            };
+        }
+        RxStatusView { labels: None, input: l.input, pilot: l.pilot, preamble: l.preamble, header: l.header, data: l.data,
+                       picture: l.picture, content: l.content, pale: l.pale, pilot_merged: l.pilot_merged,
+                       snr_db: l.snr_db, need_db: l.need_db, modem: l.modem, text: l.text, progress: l.progress }
+    }
+
+    /// An SSTV event; the picture itself through sstv_png.
+    fn apply_sstv(&mut self, e: ic::sstv::LiveEvent) -> RxEvent {
+        use ic::sstv::LiveEvent;
+        let (kind, p) = match e {
+            LiveEvent::Start(p) => (0, p),
+            LiveEvent::Progress(p) => (1, p),
+            LiveEvent::Done(p) => (2, p),
+        };
+        let m = p.mode;
+        let info = SstvInfo { mode: m.key, name: m.name, family: m.family, width: m.width, height: m.height,
+                              seconds: m.seconds(), rows: p.rows, vis: p.vis, offset_hz: p.offset_hz, clock_ppm: p.clock_ppm,
+                              snr_db: p.snr_db.is_finite().then_some(p.snr_db), complete: p.rows >= m.height,
+                              notes: p.notes.clone() };
+        self.sstv_pic = Some(p);
+        self.sstv_shown = true;
+        self.sstv_done = kind == 2;
+        self.sstv_ended = self.sstv_done.then(|| self.now());
+        match kind {
+            0 => RxEvent::SstvStart(info),
+            1 => RxEvent::SstvProgress(info),
+            _ => RxEvent::SstvDone(info),
+        }
+    }
+
+    fn apply(&mut self, e: StreamEvent) -> RxEvent {
+        match e {
+            StreamEvent::Post { done, total } => RxEvent::Post { done, total },
+            StreamEvent::Done(d) => {
+                self.status.set_time(self.now());
+                // the data lamp after the end: the share of ALL the transmission's codewords
+                let share = d.result.as_ref().filter(|r| r.codewords_total > 0)
+                    .map(|r| r.codewords_total.saturating_sub(r.codewords_failed) as f64 / r.codewords_total as f64);
+                self.status.done(d.result.as_ref().map(|r| r.ok()), share);
+                match d.result {
+                    Some(r) => {
+                        for (&o, v) in &r.objects {
+                            if let Some(v) = v {
+                                self.objects.insert(o as u8, v.clone());
+                            }
+                        }
+                        self.partial = r.partial.iter().filter(|(o, _)| !self.objects.contains_key(&(**o as u8)))
+                            .map(|(&o, p)| (o as u8, p.clone())).collect();
+                        let total = r.codewords_total;
+                        let mut text = format!("{}, {}, depth {}; {} preambles, {} headers, codewords {}/{total}, offset {:+.2} Hz",
+                                               r.modem, r.fec, r.interleave_depth, r.syncs_found, r.headers_ok,
+                                               total - r.codewords_failed, r.freq_offset_hz);
+                        if let Some(snr) = r.analog_snr_db {
+                            text += &format!("; analog, carrier SNR {snr:.1} dB");
+                        }
+                        if r.earlier_packets > 0 {
+                            text += &format!("; {} packets kept from an earlier transmission", r.earlier_packets);
+                        }
+                        if !r.ok() {
+                            text += ". Kept: the next transmission of this picture (again, Send more, a beacon) adds what is missing";
+                        }
+                        RxEvent::Done { ok: r.ok(), complete: r.objects.values().filter(|v| v.is_some()).count(),
+                                        n: ic::receiver::n_objects(&r.layout), text }
+                    }
+                    None => RxEvent::Done { ok: false, complete: 0, n: 0, text: d.reason },
+                }
+            }
+            StreamEvent::Rx(ev) => {
+                self.status.set_time(self.now());
+                self.status.event(&ev);
+                match ev {
+                    Event::Preamble { start, score, freq_offset_hz, header, newer, fast_header } => {
+                        self.sstv_shown = false; // the lamps show Phonon again
+                        let text = match &header {
+                            None => newer.map(|n| format!("NEWER protocol ({n}): update the app")),
+                            Some(h) => Some(format!("{}, {}, depth {}, {}", h.modem, h.fec, h.depth, ic::tx::segment_label(h))),
+                        };
+                        let blip = match fast_header { Some(true) => "fast", Some(false) => "robust", None => "?" };
+                        RxEvent::Preamble { t: start as f64 / FS, score, df: freq_offset_hz, blip, header: text }
+                    }
+                    Event::Layout(l) => {
+                        self.layout = Some(l);
+                        self.objects.clear();
+                        self.partial.clear();
+                        self.file = None;
+                        self.saved.clear();
+                        self.content += 1;
+                        self.failed.clear();
+                        RxEvent::Layout { n: ic::receiver::n_objects(&l), file: l.mode == ic::picture::LAYOUT_FILE,
+                                          size: [l.width, l.height] }
+                    }
+                    Event::Packet { obj, esi, k, block } =>
+                        RxEvent::Packet { obj, esi, k, block, label: self.label(obj as usize) },
+                    Event::CodewordFailed { block, .. } => RxEvent::CodewordFailed { block },
+                    Event::Memory { note, .. } => RxEvent::Memory {
+                        packets: note.packets,
+                        cells: note.known.iter().map(|&(o, e)| [o as usize, e as usize]).collect(),
+                        rows: note.k.iter().map(|&(o, k)| (o, self.label(o as usize), k)).collect() },
+                    Event::Partial { obj, data, length } => {
+                        if !self.objects.contains_key(&obj) {
+                            self.partial.insert(obj, (data, length));
+                        }
+                        RxEvent::Partial { obj }
+                    }
+                    Event::Object { obj, data } => {
+                        self.objects.insert(obj, data);
+                        RxEvent::Object { obj, label: self.label(obj as usize) }
+                    }
+                    Event::AnalogProgress { obj, data } => {
+                        self.objects.insert(obj, data);
+                        RxEvent::AnalogProgress { obj }
+                    }
+                    Event::Block { .. } => RxEvent::Block {},
+                }
+            }
+        }
+    }
+
+    /// The whole file's bytes and the content's number, if it is complete, not opened yet,
+    /// and this passphrase has not failed on it before.
+    fn open_job(&self, passphrase: &str) -> Option<(Vec<u8>, u64)> {
+        let l = self.layout.filter(|l| l.mode == ic::picture::LAYOUT_FILE)?;
+        let n = ic::receiver::n_objects(&l);
+        if self.file.is_some() || !(0..n).all(|i| self.objects.contains_key(&(i as u8)))
+            || self.failure(passphrase).is_some() {
+            return None;
+        }
+        Some(((0..n).flat_map(|i| self.objects[&(i as u8)].iter().copied()).collect(), self.content))
+    }
+
+    fn failure(&self, passphrase: &str) -> Option<&OpenError> {
+        let d = digest(passphrase);
+        self.failed.iter().find(|(k, _)| *k == d).map(|(_, e)| e)
+    }
+
+    /// What opening content number `content` gave: kept if it is still this content and no
+    /// other call opened it meanwhile; an opened file is saved into dir.
+    fn opened(&mut self, content: u64, passphrase: &str, result: std::result::Result<FileData, OpenError>, dir: &Path) {
+        if content != self.content || self.file.is_some() {
+            return;
+        }
+        match result {
+            Ok(f) => {
+                self.saved = save(dir, &f).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+                self.file = Some(f);
+            }
+            Err(e) => self.failed.push((digest(passphrase), e)),
+        }
+    }
+
+    /// What is known now, and the signature to describe (outside this lock).
+    fn file_info(&self, passphrase: &str) -> (FileInfo, Option<ic::signing::Signature>) {
+        let Some(l) = self.layout.filter(|l| l.mode == ic::picture::LAYOUT_FILE) else { return (FileInfo::default(), None) };
+        let n = ic::receiver::n_objects(&l);
+        let sealed = self.objects.get(&0).is_some_and(|o| ic::crypto::is_sealed(o));
+        let have = self.objects.len();
+        if self.file.is_none() {
+            match self.failure(passphrase) {
+                Some(e @ (OpenError::NeedPassphrase | OpenError::WrongPassphrase)) => {
+                    return (FileInfo { complete: Some(false), locked: Some(true), sealed: Some(true),
+                                       wrong: Some(*e == OpenError::WrongPassphrase), parts: Some(have), n: Some(n),
+                                       ..FileInfo::default() }, None);
+                }
+                Some(OpenError::Bad(b)) => {
+                    return (FileInfo { complete: Some(false), bad: Some(b.to_string()), sealed: Some(sealed),
+                                       parts: Some(have), n: Some(n), ..FileInfo::default() }, None);
+                }
+                None => {}
+            }
+        }
+        let Some(f) = &self.file else {
+            let info = self.objects.get(&0).and_then(|o| ic::filedata::peek(o));
+            return (FileInfo { complete: Some(false), name: Some(info.as_ref().map_or(String::new(), |i| i.0.clone())),
+                               size: Some(info.as_ref().map_or(0, |i| i.1 as usize)),
+                               text: Some(info.as_ref().is_some_and(|i| i.2)), sealed: Some(sealed), parts: Some(have),
+                               n: Some(n), ..FileInfo::default() }, None);
+        };
+        (FileInfo { complete: Some(true), name: Some(f.name.clone()), size: Some(f.data.len()), text: Some(f.text),
+                    voice: Some(f.voice), image: Some(f.image), sealed: Some(f.sealed), signature: Some(None),
+                    message: Some(if f.text { String::from_utf8_lossy(&f.data).into_owned() } else { String::new() }),
+                    crc_ok: Some(f.crc_ok), saved: Some(self.saved.clone()), ..FileInfo::default() },
+         f.signature.clone())
+    }
+}
+
+/// The passphrase's digest (crypto::passphrase_digest; None: no passphrase).
+fn digest(passphrase: &str) -> Option<[u8; 32]> {
+    (!passphrase.is_empty()).then(|| ic::crypto::passphrase_digest(passphrase))
+}
+
+/// Into dir under its clean name, never overwriting ("name (1).ext").
+fn save(dir: &Path, f: &FileData) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let name = ic::filedata::safe_name(&f.name);
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 => (&name[..i], &name[i..]),
+        _ => (name.as_str(), ""),
+    };
+    let mut path = dir.join(&name);
+    let mut i = 1;
+    while path.exists() {
+        path = dir.join(format!("{stem} ({i}){ext}"));
+        i += 1;
+    }
+    std::fs::write(&path, &f.data)?;
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A receiver holding a whole sealed file, as if it had been received.
+    fn receiver_with_sealed(pw: &str) -> Receiver {
+        let seal = ic::filedata::Seal { passphrase: Some(pw), signer: None };
+        let objects = ic::filedata::encode(b"meet at noon", "note.txt", 64, true, false, false, &seal).unwrap();
+        let r = Station::new().receiver();
+        r.with(|r| {
+            r.layout = Some(Layout { mode: ic::picture::LAYOUT_FILE, width: objects.len() as u16, height: 0, cols: 1, rows: 1 });
+            r.content += 1;
+            r.objects = objects.into_iter().enumerate().map(|(i, o)| (i as u8, o)).collect();
+        });
+        r
+    }
+
+    fn info(r: &Receiver, pw: &str) -> FileInfo {
+        let dir = std::env::temp_dir().join(format!("phonon_c6c_{}_{}", std::process::id(), pw));
+        let v = r.file_info(&dir, pw);
+        let _ = std::fs::remove_dir_all(&dir);
+        v
+    }
+
+    /// C6c: a wrong passphrase is answered from memory the second time (no Argon2id); the
+    /// right one opens the file; while a file is being opened, the receiver is not locked.
+    #[test]
+    fn file_opened_without_the_lock() {
+        let r = receiver_with_sealed("right");
+        let v = info(&r, "");
+        assert_eq!((v.locked, v.wrong), (Some(true), Some(false)), "{v:?}");
+        let v = info(&r, "wrong");
+        assert_eq!((v.locked, v.wrong), (Some(true), Some(true)), "{v:?}");
+        assert!(r.with(|r| r.open_job("wrong").is_none()), "a wrong passphrase is not tried twice");
+        assert_eq!(info(&r, "wrong").wrong, Some(true));
+        assert_eq!(r.with(|r| r.failed.len()), 2, "(none and wrong)");
+
+        // the right passphrase on another thread; meanwhile the receiver's lock is free
+        let start = std::time::Instant::now();
+        let other = r.clone();
+        let opener = std::thread::spawn(move || info(&other, "right"));
+        let mut longest_wait = std::time::Duration::ZERO;
+        while !opener.is_finished() {
+            let t = std::time::Instant::now();
+            r.with(|r| r.file.is_none());
+            longest_wait = longest_wait.max(t.elapsed());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let opening = start.elapsed();
+        let v = opener.join().unwrap();
+        assert_eq!((v.complete, v.message.as_deref()), (Some(true), Some("meet at noon")), "{v:?}");
+        // (Argon2id with 64 MiB takes far longer than a lock held for copying a few bytes)
+        assert!(longest_wait * 4 < opening, "the lock was held while opening: waited {longest_wait:?} of {opening:?}");
+    }
+
+    /// DECISIONS I1: a receiver at work (here its lock held for 2 s, as a long feed holds
+    /// it) never makes a call on another receiver of the same station wait.
+    #[test]
+    fn a_busy_receiver_never_blocks_another() {
+        use std::time::{Duration, Instant};
+        let station = Station::new();
+        let (a, b) = (station.receiver(), station.receiver());
+        let busy = a.state.clone();
+        let (started, is_busy) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let _g = busy.lock();
+            started.send(()).unwrap();
+            std::thread::sleep(Duration::from_secs(2));
+        });
+        is_busy.recv().unwrap();
+        let t = Instant::now();
+        b.feed(&vec![0.0; FS as usize / 10]);
+        b.receiving();
+        let other = t.elapsed();
+        let t = Instant::now();
+        drop(a);
+        let closing = t.elapsed();
+        assert!(other < Duration::from_millis(500), "another receiver waited {other:?}");
+        assert!(closing < Duration::from_millis(500), "closing the busy receiver waited {closing:?}");
+        holder.join().unwrap();
+    }
+
+    /// The JSON shapes the shells read: an empty FileInfo is {}, an event its fields only.
+    #[test]
+    fn json_shapes() {
+        assert_eq!(serde_json::to_string(&FileInfo::default()).unwrap(), "{}");
+        assert_eq!(RxEvent::Block {}.json(), "{}");
+        assert_eq!(RxEvent::Partial { obj: 3 }.json(), r#"{"obj":3}"#);
+        let done = RxEvent::Done { ok: true, complete: 1, n: 1, text: "x".into() };
+        assert_eq!((done.kind(), done.json().as_str()), ("done", r#"{"ok":true,"complete":1,"n":1,"text":"x"}"#));
+    }
+}

@@ -1,5 +1,5 @@
 """E27 -> the apps: export a trained DeepJSCC model's encoder and decoder networks to ONNX
-(fp16 weights, float32 in and out), for the core (tract, phonon-jni/src/nets.rs).
+(fp16 weights, float32 in and out), for the core (tract, phonon-api/src/nets.rs).
 
 Only the NETWORKS are exported; what is around them is the protocol and lives in the
 core (phonon-core/src/jscc.rs): the encoder's latent (C, H/16, W/16) -> C/2

@@ -604,102 +604,108 @@ fn receive_measured<'py>(py: Python<'py>, data: &[u8], use_erasures: bool)
     }
 }
 
-// --- the Android layer (phonon-jni) -----------------------------------------------------
+// --- the apps' API (phonon-api, DECISIONS I2): the CLI is a shell like the apps -----------
 
-fn app_out(py: Python<'_>, o: phonon_jni::app::Out) -> Py<PyAny> {
+/// This Python process's session (its station, transmitter and receivers), as the apps
+/// have theirs in the JNI layer.
+fn session() -> &'static phonon_api::json::Session {
+    static S: std::sync::OnceLock<phonon_api::json::Session> = std::sync::OnceLock::new();
+    S.get_or_init(phonon_api::json::Session::new)
+}
+
+fn app_out(py: Python<'_>, o: phonon_api::json::Out) -> Py<PyAny> {
     match o {
-        phonon_jni::app::Out::Str(s) => s.into_pyobject(py).unwrap().into_any().unbind(),
-        phonon_jni::app::Out::Bytes(b) => PyBytes::new(py, &b).into_any().unbind(),
+        phonon_api::json::Out::Str(s) => s.into_pyobject(py).unwrap().into_any().unbind(),
+        phonon_api::json::Out::Bytes(b) => PyBytes::new(py, &b).into_any().unbind(),
     }
 }
 
 fn json_list(args: &str) -> PyResult<Vec<serde_json::Value>> {
-    match serde_json::from_str(args).map_err(|e| PyValueError::new_err(e.to_string()))? {
-        serde_json::Value::Array(v) => Ok(v),
-        v => Ok(vec![v]),
-    }
+    phonon_api::json::parse_args(args).map_err(PyValueError::new_err)
 }
 
-/// phonon-jni app::call: (name, JSON array of arguments, byte arguments) -> str | bytes.
+/// phonon_api::json::Session::call: (name, JSON array of arguments, byte arguments) -> str | bytes.
 #[pyfunction]
 #[pyo3(signature = (name, args="[]", blobs=vec![]))]
 fn app_call(py: Python<'_>, name: &str, args: &str, blobs: Vec<Vec<u8>>) -> PyResult<Py<PyAny>> {
     let a = json_list(args)?;
-    let o = phonon_jni::app::call(name, &phonon_jni::app::Args(&a), &blobs).map_err(PyValueError::new_err)?;
+    let o = session().call(name, &phonon_api::json::Args(&a), &blobs).map_err(PyValueError::new_err)?;
     Ok(app_out(py, o))
 }
 
 #[pyfunction]
 fn rx_new() -> i64 {
-    phonon_jni::rxapp::new_receiver()
+    session().rx_new()
 }
 
 #[pyfunction]
 fn rx_free(h: i64) {
-    phonon_jni::rxapp::free(h)
+    session().rx_free(h)
 }
 
-fn rx_events(h: i64) -> PyResult<Vec<(String, String)>> {
+fn receiver(h: i64) -> PyResult<phonon_api::Receiver> {
+    session().receiver(h).map_err(PyValueError::new_err)
+}
+
+/// The waiting events as (kind, json).
+fn events(r: &phonon_api::Receiver) -> Vec<(String, String)> {
+    std::iter::from_fn(|| r.next_event()).map(|e| (e.kind().to_string(), e.json())).collect()
+}
+
+/// Run a file-mode call, collecting the events it delivers.
+fn collect(r: &phonon_api::Receiver, f: impl FnOnce(&mut dyn FnMut() -> phonon_api::Result<()>) -> phonon_api::Result<()>)
+           -> PyResult<Vec<(String, String)>> {
     let mut out = vec![];
-    while let Some(e) = phonon_jni::rxapp::next_event(h).map_err(PyValueError::new_err)? {
-        out.push(e);
-    }
+    f(&mut || {
+        out.extend(events(r));
+        Ok(())
+    }).map_err(|e| PyValueError::new_err(e.to_string()))?;
     Ok(out)
 }
 
 /// Feed 16-bit PCM; the events as (kind, json).
 #[pyfunction]
 fn rx_feed(h: i64, pcm: &[u8]) -> PyResult<Vec<(String, String)>> {
-    phonon_jni::rxapp::feed(h, &phonon_jni::rxapp::pcm16(pcm)).map_err(PyValueError::new_err)?;
-    rx_events(h)
+    let r = receiver(h)?;
+    r.feed(&phonon_api::pcm16(pcm));
+    Ok(events(&r))
 }
 
 /// A whole WAV file, as rxFeedWav reads it (P6: piece by piece, file mode); the events.
 #[pyfunction]
 fn rx_feed_wav(h: i64, wav: &[u8]) -> PyResult<Vec<(String, String)>> {
-    let mut out = vec![];
-    phonon_jni::rxapp::feed_wav(h, wav, &mut || {
-        out.extend(rx_events(h).map_err(|e| e.to_string())?);
-        Ok(())
-    }).map_err(PyValueError::new_err)?;
-    Ok(out)
+    let r = receiver(h)?;
+    collect(&r, |d| r.feed_wav(wav, d))
 }
 
 /// The next bytes of a WAV file (any size, from its first byte on), fed in file mode as the
-/// apps read a file (rxapp::wav_chunk): decode.py reads a recording 64 kB at a time, so it
-/// is never whole in memory. The events.
+/// apps read a file (Receiver::wav_chunk): decode.py reads a recording 64 kB at a time, so
+/// it is never whole in memory. The events.
 #[pyfunction]
 fn rx_wav_chunk(h: i64, bytes: &[u8]) -> PyResult<Vec<(String, String)>> {
-    let mut out = vec![];
-    phonon_jni::rxapp::wav_chunk(h, bytes, &mut || {
-        out.extend(rx_events(h).map_err(|e| e.to_string())?);
-        Ok(())
-    }).map_err(PyValueError::new_err)?;
-    Ok(out)
+    let r = receiver(h)?;
+    collect(&r, |d| r.wav_chunk(bytes, d))
 }
 
 /// The end of the WAV file given to rx_wav_chunk (then flush); the events.
 #[pyfunction]
 fn rx_wav_end(h: i64) -> PyResult<Vec<(String, String)>> {
-    let mut out = vec![];
-    phonon_jni::rxapp::wav_end(h, &mut || {
-        out.extend(rx_events(h).map_err(|e| e.to_string())?);
-        Ok(())
-    }).map_err(PyValueError::new_err)?;
-    Ok(out)
+    let r = receiver(h)?;
+    collect(&r, |d| r.wav_end(d))
 }
 
 #[pyfunction]
 fn rx_flush(h: i64) -> PyResult<Vec<(String, String)>> {
-    phonon_jni::rxapp::flush(h).map_err(PyValueError::new_err)?;
-    rx_events(h)
+    let r = receiver(h)?;
+    r.flush();
+    Ok(events(&r))
 }
 
 #[pyfunction]
 #[pyo3(signature = (h, name, args="[]"))]
 fn rx_call(py: Python<'_>, h: i64, name: &str, args: &str) -> PyResult<Py<PyAny>> {
     let a = json_list(args)?;
-    let o = phonon_jni::rxapp::call(h, name, &phonon_jni::app::Args(&a)).map_err(PyValueError::new_err)?;
+    let o = session().rx_call(h, name, &phonon_api::json::Args(&a)).map_err(PyValueError::new_err)?;
     Ok(app_out(py, o))
 }
 

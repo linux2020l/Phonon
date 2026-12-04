@@ -39,7 +39,7 @@ profile with its spec revision, modulation; DECISIONS A6).
   with `stream_regress run` (tags before it: `live_regress.py run`), the transmitter with
   `encode.py`.
 - Versions bump in `VERSION` (program) or `versions.py` (TX / RX), the modem table (`make_modem_table.py` ->
-  `core/phonon-jni/src/table.json`) and this file, in the same commit.
+  `core/phonon-api/src/table.json`) and this file, in the same commit.
 
 ## Tags
 

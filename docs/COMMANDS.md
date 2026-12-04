@@ -73,7 +73,7 @@ The current baselines are named in [VERSIONS.md](VERSIONS.md).
 | PC installer | `.\gradlew.bat :desktop:packageMsi` (needs WiX 3) |
 | Android APK | `.\gradlew.bat assembleDebug` (runs cargo-ndk) -> `app/build/outputs/apk/debug/app-debug.apk`; `adb install -r` it (only when the author asks) |
 | phone recordings | `adb pull /sdcard/Android/data/org.phonon.app/files/recordings ../out/live/phone` |
-| modem table for the apps | `& $py ../core/phonon-jni/make_modem_table.py` (`tests/test_core_checks.py` fails when it is stale) |
+| modem table for the apps | `& $py ../core/phonon-api/make_modem_table.py` (`tests/test_core_checks.py` fails when it is stale) |
 | filter tables of the core | `& $py ../core/make_filter_tables.py` |
 | icons | `& $py ../docs/design/icon/make_icons.py` -> Android res + `apps/desktop/icon.ico` + the PC window icons |
 
