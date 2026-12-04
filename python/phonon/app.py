@@ -175,6 +175,15 @@ def save_signal(path, speaker: str = "both") -> dict:
     return json.loads(call("signal_save", str(path), speaker, 1.0, False))
 
 
+def signal_pieces(n: int = 48000):
+    """The built sound n samples at a time, as 16-bit mono PCM bytes (never whole in memory)."""
+    import numpy as np
+    call("signal_open", "both", 1.0, False)
+    while piece := call("signal_read", n):
+        # stereo L R from the core, both sides equal for "both": one of them
+        yield np.frombuffer(piece, "<i2").reshape(-1, 2)[:, 0].tobytes()
+
+
 # --- receive ---------------------------------------------------------------------------------
 
 class Receiver:

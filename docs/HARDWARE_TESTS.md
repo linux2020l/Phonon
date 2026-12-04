@@ -20,7 +20,7 @@ PC ("Open recording" or `decode.py`) before anything is changed.
 
 **Tools** ([COMMANDS.md](COMMANDS.md) 7):
 - `abtest.py`: live plans with interleaved variants, left speaker only (`all` = every modem
-  once, `clip`, `depth`, ...); `check PLAN REC.wav` gives complete / lost / SNR per
+  once, `depth`, `lo64`, ...); `check PLAN REC.wav` gives complete / lost / SNR per
   transmission; `loop` plays and records with the PC's own microphone (one clock).
 - `hwtest.py make / check / watch`: one file with the probe and a set of modems
   (`hwtest.MODEMS`: air / room 16QAM and QPSK at several code rates; `--modems` picks any
@@ -81,12 +81,13 @@ Not yet live: room-\* with the air header (TX-7) at 2-3 m; anything through a ra
 ## 4. Waiting for a live test
 
 - room-\* with the air header (TX-7, DECISIONS C9) at 2-3 m; new room recordings for the
-  corpus; then a checkpoint tag for TX-7 / RX-14.
+  corpus; then a checkpoint tag for TX-7 / RX-15.
 - The apps' robustness (DECISIONS H5): a phone call while listening, unplugging a USB audio
   adapter, an 8K picture.
 - New app features: drop, paste and the transmit queue on the PC; share, paste and the queue
   on the phone.
-- Lower PAPR targets (DECISIONS B7): `abtest.py clip`.
+- Lower PAPR targets (DECISIONS B7): needs a PAPR-target option in the core's transmitter
+  first (the old `abtest.py clip` plan went with the Python twin, DECISIONS I4).
 - The two radios: a cable test first (`probe.py` through the radio's jack, then the narrow
   modems and fsk4 with `--fm-comp` and a lead-in tone; E33's VOX findings).
 

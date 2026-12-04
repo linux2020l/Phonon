@@ -152,7 +152,7 @@ explicitly that the protocol is frozen", 2026-12-02).
 **Why**: neural codecs, learned decoders and the room modems needed format changes; a
 format kept for recordings nobody else has would block them.
 **Cost**: older live recordings may stop decoding (C9: 6 room transmissions); they are read
-with an older receiver (`live_regress --rev`). Every change still updates PROTOCOL.md, its
+with an older revision's receiver (VERSIONS.md: a worktree of it). Every change still updates PROTOCOL.md, its
 test vector and this file in the same commit, and bumps TX / RX versions.
 **Revisit if**: the freeze: then C6's rules apply (permanent ids, new header version read
 alongside the old), after renumbering the modem ids.
@@ -242,8 +242,9 @@ PAPR.
 **Status (open)**: E18 (2026-11-27) proposes lower targets: BPSK / QPSK 4, air 16QAM 6,
 64QAM 7, 256QAM 9 dB (+~1 dB on linear paths; 4 instead of 6 for BPSK / QPSK gains ~1 dB at
 equal peak with the same out-of-band power); narrow 16QAM stays 8 (through an FM radio 6 dB
-loses ~1 dB). Waits for the author and a live A/B: `abtest.py clip` plays each pair at 4
-levels around its threshold. Simulated (white noise at a fixed level + 12 ppm, `abtest.py
+loses ~1 dB). Waits for the author and a live A/B, each pair at 4 levels around its
+threshold (the `abtest.py clip` plan did it on the Python twin; on the core it needs a
+PAPR-target option in the transmitter first, ROADMAP). Simulated (white noise at a fixed level + 12 ppm, `abtest.py
 check`): the proposal decodes at the level where today's target fails for QPSK (-28 dB:
 27/48 lost vs 0) and 64QAM (-14 dB: 66/96 vs 3), with fewer first-pass failures for 16 /
 256QAM (14 vs 0) one level above their limit.
@@ -387,7 +388,7 @@ an air BPSK block's bits wrong with it, 1 % with 0.
 **Rejected**: a longer prefix for the narrow fast header (it is the radio modes' header
 too); fixing the preamble's offset estimate (the pilot makes it unnecessary for the air
 modems; the narrow modes in a radio have no such echo).
-**Cost**: +0.56 s per segment (~2 %); old v7 recordings only with `live_regress --rev`.
+**Cost**: +0.56 s per segment (~2 %); old v7 recordings only with an older revision's receiver.
 **Evidence**: same simulation, new code: headers 2/2 for air-qpsk / 16QAM / 64QAM at 25-40
 dB; air-qpsk and air-16qam (40 dB) complete.
 
@@ -892,7 +893,7 @@ experiments are removed (git history keeps them; DESIGN.md keeps their results).
          `out/e27/irs/` is kept); E27's `model`, `train`, `channel_t` (its OFDM numbers from
          `protocol_tables`) and `export_onnx` stay;
        - `abtest.py` keeps the plans depth, all, lo64, fast, slow, lift on the core; `clip`
-         (PAPR, answered by B7) and `tx1024` (old revisions, answered 2026-12-02) go; its
+         (PAPR: B7's live A/B waits for a PAPR-target option in the core's transmitter) and `tx1024` (old revisions, answered 2026-12-02) go; its
          neural row is received by the apps' receiver; `live_regress.py` goes, its helpers
          move into the library.
 **Why**: since H1 the Python receiver is not kept in step with the core, so measurements on

@@ -69,7 +69,7 @@ def synthetic_ir(rng: np.random.Generator, n: int = 14400) -> np.ndarray:
 # probe.py responses usable for the FULL air band (the older probe swept only to 16 kHz:
 # runs 1-9 are -35..-60 dB above it, a dead band that is the probe's, not the room's)
 FULL_BAND_IRS = ("run11_ir.wav",)
-E25_IR_DIR = ROOT.parent / "out" / "e27" / "irs"      # save_irs.py: the morning room, measured
+E25_IR_DIR = ROOT.parent / "out" / "e27" / "irs"      # the morning room, measured (by save_irs.py, removed with I4)
 
 
 def load_irs():

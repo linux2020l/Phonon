@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import io
 import json
-import wave
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -47,58 +46,26 @@ MODEMS = ["air-16qam/ldpc", "room-16qam/ldpc", "air-16qam/ldpc23",
           "air-qpsk/ldpc", "room-qpsk/ldpc"]
 
 
-class _Writer:
-    """A 16-bit WAV written piece by piece: mono for "both", else stereo with the other
-    channel silent (a laptop plays it from ONE speaker: two make a comb filter, run 5)."""
-
-    def __init__(self, path: Path, speaker: str):
-        if speaker not in audio_io.SPEAKERS:
-            raise ValueError(f"speaker must be one of {audio_io.SPEAKERS}")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self.speaker, self.n = speaker, 0
-        self.w = wave.open(str(path), "wb")
-        self.w.setnchannels(1 if speaker == "both" else 2)
-        self.w.setsampwidth(2)
-        self.w.setframerate(FS)
-
-    def pcm(self, mono: np.ndarray) -> None:
-        """int16 mono samples."""
-        if self.speaker != "both":
-            st = np.zeros((len(mono), 2), np.int16)
-            st[:, audio_io.SPEAKERS.index(self.speaker) - 1] = mono
-            mono = st
-        self.w.writeframes(np.ascontiguousarray(mono, "<i2").tobytes())
-        self.n += len(mono)
-
-    def floats(self, x: np.ndarray) -> None:
-        self.pcm(np.round(np.clip(x, -1, 1) * 32767).astype(np.int16))
-
-    def close(self) -> None:
-        self.w.close()
-
-
 def build(image: Path, modems=MODEMS, out: Path = Path("hwtest.wav"), speaker: str = "left") -> dict:
     """Write the test WAV to `out` (never whole in memory) and return its schedule."""
     specs = [(m, *app.split_spec(m)) for m in modems]
     info = app.set_picture(pictures.open_upright(image), specs[0][1])
-    w = _Writer(out, speaker)
+    gap = np.zeros(int(GAP_S * FS))
     sections = []
-    try:
-        w.floats(probe.make_probe())
+    # (mono for "both", else stereo with the other channel silent: a laptop plays it from
+    # ONE speaker, two make a comb filter, run 5)
+    with audio_io.WavWriter(out, FS, speaker) as w:
+        w.write(probe.make_probe())
         for spec, modem, fec in specs:
             app.build(modem, fec)
-            w.pcm(np.zeros(int(GAP_S * FS), np.int16))
-            start = w.n
-            app.call("signal_open", "both", 1.0, False)
-            while piece := app.call("signal_read", PIECE):
-                # stereo L R from the core, both sides equal: one of them
-                w.pcm(np.frombuffer(piece, "<i2").reshape(-1, 2)[:, 0])
-            sections.append({"modem": spec, "start": start, "length": w.n - start})
-        w.pcm(np.zeros(int(GAP_S * FS), np.int16))
-    finally:
-        w.close()
+            w.write(gap)
+            start = w.frames
+            for pcm in app.signal_pieces(PIECE):
+                w.write_pcm16(pcm)
+            sections.append({"modem": spec, "start": start, "length": w.frames - start})
+        w.write(gap)
     return {"version": 1, "sample_rate": FS, "image": str(image), "image_bytes": info["bytes"],
-            "probe_start": int(probe.PREAMBLE_A_S * FS), "sections": sections, "seconds": w.n / FS}
+            "probe_start": int(probe.PREAMBLE_A_S * FS), "sections": sections, "seconds": w.seconds}
 
 
 def save_schedule(path: Path, schedule: dict) -> None:

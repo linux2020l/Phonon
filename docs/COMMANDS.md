@@ -136,7 +136,7 @@ The 3-channel x 2-config x 15-SNR x 3-trial sweep takes ~10 min.
 |---|---|---|
 | one-file hardware test | `& $py hwtest.py make` (left speaker), `check ../out/hwtest/REC.m4a`, `watch FOLDER` -> `out/hwtest/runN/` | 2.1 min file |
 | channel probe | `& $py probe.py make ../out/hwtest/probe.wav`, `analyze REC.m4a` (also writes `REC_ir.wav`) | 12.8 s file |
-| live A/B plans | `& $py abtest.py list`; `make PLAN`, `play PLAN`, `check PLAN REC.wav`; `loop` = PC records itself. `all` = every modem once (6.0 min), `clip` (5.1 min), `depth` | as listed |
+| live A/B plans | `& $py abtest.py list`; `make PLAN`, `play PLAN`, `check PLAN REC.wav`; `loop` = PC records itself. `all` = every modem once, analog and neural included; `depth`, `lo64`, `fast` (`make fast --photo PHOTO`), `slow`, `lift` | as listed |
 | spectrogram | `& $py spectrum.py REC.wav [REC2.wav] --from 5 --to 55` -> `out/fft/` (`--format svg`) | seconds |
 | constellation | `cargo run --release -p phonon-core --example constellation -- out/live/phone/REC.wav` then `& $py constellation.py REC [REC2]` -> `out/constellation/` | seconds |
 | ours vs SSTV | `& $py compare.py --ir ../out/hwtest/ir/run5_ir.wav` -> `out/compare/` | ~20 min |
