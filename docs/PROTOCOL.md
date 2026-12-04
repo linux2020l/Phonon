@@ -7,8 +7,8 @@ It was written from the code (`python/phonon/`), which remains the reference: wh
 the two disagree, the code is right and this document has a bug.
 
 Companion documents: [DECISIONS.md](DECISIONS.md) (why it is like this, what was
-rejected, the trade-offs), [CORE.md](CORE.md) (the native core: module boundaries, API,
-porting rules), [DESIGN.md](DESIGN.md) (the research log with all measurements).
+rejected, the trade-offs), [ARCHITECTURE.md](ARCHITECTURE.md) (the code's layers, threads, what
+a second implementation must match), [DESIGN.md](DESIGN.md) (the research log with all measurements).
 
 **Normative** = required for interoperability (a different choice breaks decoding).
 **Transmitter policy** = a choice the sender makes; the receiver does not need to know

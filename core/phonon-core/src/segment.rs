@@ -2,7 +2,7 @@
 //! the blocks of one segment demodulated and decoded into the receiver state, in steps
 //! for a stream (step() decodes every block whose audio is there), then a second pass
 //! over the blocks with lost codewords (the segment's frequency residual, its channel
-//! as a prior, the late-echo canceller). CORE.md 11, stage 3b. The order of the tries
+//! as a prior, the late-echo canceller). core plan 11, stage 3b. The order of the tries
 //! and every threshold are the reference's: see its docstrings for the reasons.
 
 use std::sync::Arc;

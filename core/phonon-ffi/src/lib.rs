@@ -1,8 +1,8 @@
 //! A plain C interface to the core: what `python/phonon/native.py` calls through
 //! ctypes. ctypes needs no Python headers and no build per Python version, so the same
-//! library works in the PC venvs and in Chaquopy's Python on the phone (CORE.md 11, 2b).
+//! library works in the PC venvs and in Chaquopy's Python on the phone (core plan 11, 2b).
 //!
-//! Rules of this file (the only place with `unsafe` in the core, CORE.md 11):
+//! Rules of this file (the only place with `unsafe` in the core, core plan 11):
 //! - every function is `extern "C"` with `#[no_mangle]`, so its name in the library is
 //!   exactly the Rust name and it uses the C calling convention;
 //! - pointers come from Python (numpy arrays); each function checks them for null and

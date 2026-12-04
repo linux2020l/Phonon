@@ -6,7 +6,7 @@
 //! Costas tones, averaged over the slots. Stage 2 per peak: joint lag / offset search by
 //! correlation with the clean pattern, the offset refined from the phase turn within each
 //! tone, the start from the blip's matched filter. Same steps as the reference; FFT and
-//! sin / cos round differently in the last bits ("equivalent", CORE.md 7).
+//! sin / cos round differently in the last bits ("equivalent", ARCHITECTURE 2).
 
 use std::f64::consts::PI;
 

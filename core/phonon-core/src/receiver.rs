@@ -1,7 +1,7 @@
 //! The batch receiver (python/phonon/pipeline.py: receive, receive_band, _read_header,
 //! _place_postambles, _postamble_clock, _receive_part, _make_result): a recording ->
 //! preambles -> headers -> parts -> segments (segment.rs) -> the picture's objects.
-//! CORE.md 11, stage 3c. The analog modem's branch is not here yet (stage 3e): a
+//! core plan 11, stage 3c. The analog modem's branch is not here yet (stage 3e): a
 //! transmission whose first header is analog gives ReceiveError::NotYet.
 //! See the reference's docstrings for why each rule is as it is.
 

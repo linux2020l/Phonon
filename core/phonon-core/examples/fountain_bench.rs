@@ -1,4 +1,4 @@
-//! What the fountain decoder costs on a big object (docs/CORE.md 6; stability plan P3).
+//! What the fountain decoder costs on a big object (docs/ARCHITECTURE.md 8; stability plan P3).
 //!
 //! Run (from core/):  cargo run --release -p phonon-core --example fountain_bench
 //!

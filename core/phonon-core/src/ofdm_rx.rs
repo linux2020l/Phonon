@@ -3,7 +3,7 @@
 //! frequency, common phase, per-carrier channel, noise per carrier and per symbol, SNR,
 //! equalisation, soft and hard bits, quality per byte.
 //!
-//! A receiver algorithm: "equivalent", not bit-exact (CORE.md 7). The FFTs, sin / cos /
+//! A receiver algorithm: "equivalent", not bit-exact (ARCHITECTURE 2). The FFTs, sin / cos /
 //! atan2 differ from numpy in the last bits; tests/test_native.py checks the outputs
 //! within a tolerance and that the decoded bytes are the same.
 

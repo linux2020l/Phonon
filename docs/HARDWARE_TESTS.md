@@ -197,7 +197,7 @@ RX-10, 3 rounds per placement with 15 s pauses to move the phone):**
 ### Run 16 (2026-11-28): the Android app on the Rust core, both ways
 
 The core app on the S23+ next to the laptop (tag `checkpoint-android-core-live`, TX-5 /
-RX-10; from CORE.md 11 step 9 D):
+RX-10; from core plan 11 step 9 D, history/core-plan-2026-11.md):
 
 | direction | content | result |
 |---|---|---|

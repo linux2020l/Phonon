@@ -28,7 +28,7 @@ settings: everything it needs is in the segment headers.
 | [docs/RULES.md](docs/RULES.md) | before changing the core, the apps or the tools: never-list, change checklist with times, how work is done, UI rules |
 | [docs/COMMANDS.md](docs/COMMANDS.md) | to run anything: setup, tests, regressions, apps, CLI, simulator, hardware, experiments |
 | [docs/VERSIONS.md](docs/VERSIONS.md) | a change of the sent audio (TX_VERSION) or of what the receiver decodes (RX_VERSION, with `stream_regress compare`); `checkpoint-*` tags of live successes; current baselines |
-| [docs/CORE.md](docs/CORE.md) | where the code is (section 0), the core's structure and its history |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | where the code is, the layers, threads and who owns what, before crossing a layer |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | what is next, what was rejected |
 | [docs/DESIGN.md](docs/DESIGN.md) | the research log with every measurement (E1-E33) |
 | [docs/HARDWARE_TESTS.md](docs/HARDWARE_TESTS.md) | live tests: procedure and results |

@@ -1,3 +1,14 @@
+# The native core's plan and port log, 2026-11-28 .. 12-03 (history)
+
+**History.** The former docs/CORE.md, unchanged below this note: the plan for the Rust
+core (language, module boundaries, API sketch, porting order) and the log of the port
+(section 11) and of the stability rework (section 12). The current structure is
+[ARCHITECTURE.md](../ARCHITECTURE.md). The code cites sections of this file as
+"core plan N" (e.g. "core plan 11, stage 3b"). Links below are relative to docs/ and may
+not resolve from this folder.
+
+---
+
 # Phonon: the native core (plan)
 
 Status: **started 2026-11-28 in Rust** (the author's decision; stage plan in section 11). The protocol is developed in Python

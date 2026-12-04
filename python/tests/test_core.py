@@ -1,4 +1,4 @@
-"""The Rust core (core/, docs/CORE.md) against the Python reference, on random inputs:
+"""The Rust core (core/, docs/ARCHITECTURE.md) against the Python reference, on random inputs:
 every function the core has so far must give exactly what phonon gives. Skipped when
 the core's Python module is not built (from core/: maturin develop --release -m
 phonon-py/Cargo.toml, into this venv)."""

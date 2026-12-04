@@ -1,5 +1,5 @@
 //! The streaming receiver (python/phonon/stream.py): audio in pieces as it comes from
-//! a microphone; a transmission decoded while it plays (CORE.md 11, stage 3d).
+//! a microphone; a transmission decoded while it plays (core plan 11, stage 3d).
 //!
 //!   idle      every HOP_S, look for a preamble in the newest audio
 //!   preamble  wait for the header's audio, read it; no header = false alarm

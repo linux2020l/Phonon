@@ -1,4 +1,4 @@
-//! The analog picture modem (python/phonon/analog.py, PROTOCOL 12; CORE.md 11, stage
+//! The analog picture modem (python/phonon/analog.py, PROTOCOL 12; core plan 11, stage
 //! 3e): a line scan over OFDM. First its on-air tables, locked by the vectors
 //! analog_meta_frame / analog_training / analog_blocks (the meta frame, the training
 //! symbols' known values, the body's block lengths); below them the modem itself (row

@@ -1,9 +1,9 @@
-//! Phonon protocol core: the Rust port of the Python reference (`python/phonon/`).
+//! Phonon protocol core: the reference implementation (DECISIONS H1), ported from the
+//! Python prototype (`python/phonon/`; the port's log: docs/history/core-plan-2026-11.md).
 //!
-//! Each module mirrors one Python module and says which one; the on-air format is
-//! specified in docs/PROTOCOL.md and must match the reference bit for bit (CORE.md 7).
-//! Ported so far (CORE.md 11): stage 1 (the format-stable leaves), stage 2 (LDPC, RS),
-//! stage 3 (OFDM / FSK TX and RX, sync, header, doppler, ultra).
+//! Each module says which Python module it came from; the on-air format is specified in
+//! docs/PROTOCOL.md, and what must match bit for bit is in docs/ARCHITECTURE.md 2. The
+//! layers, threads and rules of this crate: docs/ARCHITECTURE.md.
 //!
 //! Rust notes for the reader new to it:
 //! - `pub` = visible outside the module; everything else is private.

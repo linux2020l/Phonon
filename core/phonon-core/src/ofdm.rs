@@ -3,7 +3,7 @@
 //! scrambler) and the TRANSMITTER (`modulate_block`). The receiver comes in a later step.
 //!
 //! The transmitter's samples come from float math (FFT): equal to the reference within
-//! float tolerance (CORE.md 7), checked against the vectors of PROTOCOL 17 (which round
+//! float tolerance (ARCHITECTURE 2), checked against the vectors of PROTOCOL 17 (which round
 //! every sample to 2^-24).
 
 use std::sync::Arc;

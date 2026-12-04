@@ -1,7 +1,7 @@
 //! The receiver after demodulation (python/phonon/pipeline.py: _fec_decode_block,
 //! _ObjectState, _RxState, _add_codeword, RxMemory, _channel_prior): a demodulated
 //! block -> its codewords -> packets -> the fountain decoder of each object.
-//! CORE.md 11, stage 3a. The same steps and the same order as the reference, so the
+//! core plan 11, stage 3a. The same steps and the same order as the reference, so the
 //! events and the counters come out equal (python/tests/test_core.py).
 
 use std::cell::RefCell;

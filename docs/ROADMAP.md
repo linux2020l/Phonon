@@ -15,14 +15,16 @@ Updated 2026-12-04. A finding on the side of a step goes in here, not into the s
 
 1. **Docs rework**, doc by doc (read in full -> list of problems -> the author's yes ->
    rewrite -> commit). Done: CLAUDE.md + COMMANDS.md, README, DECISIONS, VERSIONS, RULES +
-   HARDWARE_TESTS, ROADMAP. Left: CORE.md -> ARCHITECTURE.md (after item 2), DESIGN.md ->
-   research log, a check of PROTOCOL.md (its 6.5 table's header column is stale: air and
-   room use the air header, DECISIONS C7 / C9), REVIEW-2026-11-26 and REDESIGN_PROMPT into
-   `docs/history/`, the dead commit ids in every doc mapped to the rewritten history.
-2. **Architecture discussion**: a one-page layer map, ownership and thread boundaries, the
-   open decisions (retire the old Android screens and the PySide GUI after parity; rename
-   `android/`, which holds the PC app too; split the flat `python/` into apps vs lab tools;
-   `out/` is 7.3 GB inside OneDrive).
+   HARDWARE_TESTS, ROADMAP, CORE.md -> ARCHITECTURE.md. Left: DESIGN.md -> research log, a
+   check of PROTOCOL.md (its 6.5 table's header column is stale: air and room use the air
+   header, DECISIONS C7 / C9), REVIEW-2026-11-26 and REDESIGN_PROMPT into `docs/history/`,
+   the dead commit ids in every doc mapped to the rewritten history.
+2. **Architecture changes** agreed 2026-12-04 ([ARCHITECTURE.md](ARCHITECTURE.md) 7,
+   DECISIONS I1-I8), in this order: I1 receivers without the global lock (core: design +
+   yes first) -> I3 remove `phonon-ffi` -> I5 remove the old Android screens (parity list
+   first) -> I6 rename `android/` to `apps/` -> I4 + I7 Python: the receiver twin and the
+   PySide GUI out, `python/` split into CLI and lab -> I2 the typed core API, step by step.
+   I8 (one executor for one-shot Kotlin jobs) any time, UI level.
 3. **Claude Code skills**: research public skills (official first, each read before it is
    recommended) and propose project skills (receiver regression check, APK build / install /
    pull recordings, PC app rebuild, the full RULES 2 checklist).

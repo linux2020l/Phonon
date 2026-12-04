@@ -64,7 +64,7 @@ dependencies {
 // The protocol for the phone: core/phonon-jni (the Rust core + the JNI calls of Core.kt)
 // built with cargo-ndk for the ABIs of abiFilters into build/rustJniLibs/<abi>/
 // libphonon_jni.so, packed into the APK; Core.kt loads it (System.loadLibrary). Needs
-// Rust with the Android targets, cargo-ndk and the NDK in the SDK (docs/CORE.md 11).
+// Rust with the Android targets, cargo-ndk and the NDK in the SDK (docs/COMMANDS.md setup; history: docs/history/core-plan-2026-11.md 11, stage 0).
 // The modem texts come from core/phonon-jni/src/table.json (make_modem_table.py).
 val buildRustLibs by tasks.registering(Exec::class) {
     val core = rootProject.projectDir.resolve("../core")

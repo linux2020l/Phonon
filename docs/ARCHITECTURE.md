@@ -1,0 +1,208 @@
+# Architecture
+
+**What**: the layers of Phonon's code, what each owns and must not do, where the threads
+are, how the layers talk, where the code is, and the agreed changes to this structure.
+**Read** before adding a module, a thread, a binding or an app feature that crosses a
+layer. **Not here**: the on-air format ([PROTOCOL.md](PROTOCOL.md)), why each decision was
+taken ([DECISIONS.md](DECISIONS.md)), how work is done ([RULES.md](RULES.md)), the history of
+the port to Rust ([history/core-plan-2026-11.md](history/core-plan-2026-11.md), cited in
+the code as "core plan N").
+
+Updated 2026-12-04 (agreed with the author in the architecture discussion of that day).
+
+## 1. Layers
+
+```
+┌──────────────────────────────────────────────────────────────────────────┐
+│ shells      android/app      Activity, ListenService, the system pickers │
+│             android/desktop  the PC window (Main.kt)                      │
+├──────────────────────────────────────────────────────────────────────────┤
+│ UI          shared/ui        Compose screens, one set for both platforms │
+│             shared/ui2       UI v2, paused                                │
+├──────────────────────────────────────────────────────────────────────────┤
+│ models      RxModel, TxModel, ChannelModel: screen state, threads, the   │
+│ (Kotlin)    core's handles; Audio, ChunkPump, RxQueue, LatestWorker,     │
+│             Playback, Pictures; Core.kt = the one door to the core       │
+├═══════════════════════════════ JNI ══════════════════════════════════════┤
+│ app         phonon-jni: the app's calls, keys and the home folder on     │
+│ services    disk, the neural networks (ONNX, tract), Windows file        │
+│ (Rust)      dialogs and WASAPI loopback, the modem table                 │
+├──────────────────────────────────────────────────────────────────────────┤
+│ protocol    phonon-core: the whole protocol, TX and RX; no files, no     │
+│ (Rust)      devices, no UI                                                │
+└──────────────────────────────────────────────────────────────────────────┘
+beside:  python/   experiments, sweeps, tools, an independent second implementation
+                   (normative parts), the CLI; reaches the core through phonon-py
+```
+
+| layer | folder | owns | must not |
+|---|---|---|---|
+| protocol | `core/phonon-core` | the protocol's state: transmitter plans, receivers, RxMemory, the caps on on-air numbers | open files or devices, know about Kotlin / Python, keep global state, start a thread outside the list in section 4 |
+| app services | `core/phonon-jni` | what an app needs beyond the protocol: keys and trusted keys on disk, the home folder, the ONNX networks, the PC's dialogs and loopback capture, a receiver per handle | decide protocol behaviour (that belongs in the core), do long work under a lock shared by handles (RULES 1; today it does: section 7, I1) |
+| models | `android/shared/src/jvmCommonMain` (`org.phonon.app`, `*Model.kt`) | threads, the lifetime of each core handle, the audio devices, files the user picks | call the core or do heavy work on the UI or microphone thread (DECISIONS H5) |
+| UI | `android/shared/src/*/org/phonon/ui` | nothing but what is on screen | call `Core` directly, block, start threads |
+| shells | `android/app`, `android/desktop` | the platform's entry point, permissions, system pickers (`UiHooks`) | hold app logic (the old Android screens still do: I5) |
+| Python | `python/` | experiments, `sweep.py`, CLI, tools; the normative TX parts as a cross-check of the vectors | be what the apps run; be kept in lockstep with the core's receiver (H1) |
+
+One rule across all of them: the receiver has no settings (DECISIONS A2), so nothing above
+the core may need to tell it what is coming.
+
+## 2. The core's rules
+
+- **No I/O.** The core takes and returns bytes and samples; files, devices, clocks and
+  dialogs are above it. Audio kept for post-processing goes to an `AudioStore` whose chunks
+  the caller places (`store.rs`; the app spools them to disk).
+- **Bounded.** Every size read from the air has its cap before it allocates (PROTOCOL 16.3,
+  DECISIONS A5); every queue has a bound; long signals are built and read in pieces
+  (`tx_stream.rs`, `stream.rs`, DECISIONS H2 / H3).
+- **The reference.** The core is the reference implementation (DECISIONS H1): a change is
+  judged by `stream_regress` ("not worse" on every live recording and the simulations),
+  the on-air format by `vectors.json` and `test_spec.py`.
+- **Bit-exact vs equivalent** (what a second implementation, including Python, must match):
+  - *bit-exact*: every normative part of PROTOCOL.md: headers, FEC codewords, packets,
+    fountain symbols, interleaving, scrambler, pilots, constellation points, the cell grid
+    of every OFDM block, wrapped / sealed / signed blobs (except the zlib bytes and the
+    random salt / nonce), the analog meta frame and value placement;
+  - *float tolerance* (|difference| < 1e-9 of full scale): the samples of fsk4 / OFDM
+    (without PAPR reduction, at the nominal RMS), preamble, pilot tone;
+  - *policy with a mask* (any implementation meeting the stated filter / level): the ultra
+    shift-up FIR, PAPR reduction, AMPLITUDE, the analog colour conversion and resizes;
+  - *equivalent* (other numbers allowed, results judged): every receiver algorithm.
+- **No `round()` on an on-air value** (Python rounds half to even, Rust does not; RULES).
+- **A new modem** is a table row where it can be (an OFDM profile, a rate), gets a fixed id
+  appended to `header.MODEM_IDS` (PROTOCOL 16, DECISIONS C6), a vector, and a
+  `stream_regress` run against the previous modem.
+- **One front end, a back end per modem.** One preamble search and header reader for
+  everything (the receiver cannot know what comes); the header's modem id picks the back
+  end: fsk4, OFDM, analog / neural, the ultra band's down-converter. Not yet done: the
+  per-profile receiver strategy as an explicit `RxStrategy` (header retries for room, HF
+  tracking for narrow, clock search for air); today these are branches in `segment.rs` and
+  `receiver.rs`.
+
+## 3. Data flow
+
+**Transmit** (`tx.rs` plans, `tx_stream.rs` builds while it plays):
+
+```
+content (picture WebP / file / text / Opus voice; wrap, seal, sign: filedata, crypto, signing)
+ -> objects + layout (picture.rs: tiles, preview)          app: pixels, WebP, Opus
+ -> packets (packet.rs, CRC, ids) -> fountain (fountain.rs)
+ -> FEC (ldpc.rs / rs.rs) + interleaving -> modem (ofdm.rs, signals.rs fsk4, analog.rs,
+    jscc.rs, ultra.rs, sstv.rs) -> preamble + headers (sync.rs, header.rs) -> PCM pieces
+```
+
+**Receive** (`stream.rs`, the streaming receiver; `receiver.rs` is the batch one for files
+and tests):
+
+```
+PCM >= 100 ms per feed -> front end: preamble search (sync.rs), Doppler / ultra
+(doppler.rs, ultra.rs), header (header.rs)
+ -> segment decoder (segment.rs: ofdm_rx.rs, demap.rs, echo.rs, second pass)
+ -> FEC -> packets -> fountain objects (rx.rs) -> events (StreamEvent)
+ -> RxMemory: unfinished pictures, kept across transmissions while the app runs
+ -> after Stop: post-processing in windows over the stored audio (store.rs)
+```
+
+Events go up as they happen; pictures and files are decoded to pixels above the core.
+
+## 4. Threads and ownership
+
+**Receive** (one listening session):
+
+```
+"recorder" (platform)  reads only, offers blocks
+  -> ChunkPump  bounded (2 s), a dropped block is counted, never silent
+  -> "decoder"  RxQueue joins blocks to >= 100 ms -> Core.rxFeed -> core stream.rs
+                   core threads: phonon-second (segment second pass)
+                                 phonon-post   (post-processing after Stop, cancellable)
+                                 phonon-neural (neural picture decoder)
+                 events -> RxListener on "decoder" -> RxModel -> UI thread (Main)
+  "picture"     LatestWorker: draws the picture being received, newest request only
+```
+
+**Transmit**: `LatestWorker`s "encode", "airtimes", "neural-preview", "build" (the newest
+setting wins, one at a time) -> Playback ("signal-prepare" / "signal-build" read PCM
+pieces) -> "player" (platform). `TxQueue` sends queued files on "tx-queue".
+
+**Other**: "net-rates", "probe-analyse", "self-test" (ChannelModel); one-shot threads for
+save-as, trust, open-sealed (to become one bounded executor: I8); in the core, the LDPC
+decoder splits a block across cores inside one call (`thread::scope`), `cancel.rs` serves
+the post-processing.
+
+**Who owns what**: a Kotlin model owns its core handle from `rxNew` to `rxFree` and the
+threads that use it; the core owns the receiver's state behind the handle; the phonon-jni
+layer owns the process-wide resources (networks, home folder, keys). A handle is used by
+one feeding thread; other threads only ask for its status.
+
+## 5. How the layers talk
+
+- **Kotlin -> Rust**: JNI, all through `Core.kt` (`org.phonon.app.Core`; the JNI function
+  names follow that class, so it keeps its name and package). Today calls go by name with
+  JSON arguments and results (`Core.str("airtime", ...)`), about 50 names in `app.rs` and
+  `rxapp.rs`; the receiver is a handle (`rxNew` / `rxFeed` / `rxFlush` / `rxFree`) with
+  events through `RxListener`. To become a typed API (I2).
+- **Python -> Rust**: `phonon-py` (PyO3 module `phonon_core`, `phonon/rust_core.py`) and
+  still `phonon-ffi` (C ABI through ctypes, `phonon/native.py`, made for the phone's
+  Chaquopy Python; to be removed: I3).
+- **Errors**: a core error comes up as an exception with the core's message; nothing is
+  swallowed (RULES 1).
+
+## 6. Code map
+
+**Rust** (`core/`, a Cargo workspace):
+- `phonon-core`, the protocol. Transmitter `tx.rs` + `tx_stream.rs`; streaming receiver
+  `stream.rs`, batch receiver `receiver.rs`; below them `segment.rs` (segment decoder),
+  `echo.rs` (late-echo canceller, E26), `rx.rs` (FEC -> fountain objects), `rx_status.rs`
+  (lamps, SNR bar, E21); `sync`, `header`, `ofdm`, `ofdm_rx`, `demap`, `signals` (fsk4,
+  preamble, pilot), `doppler`, `ultra`, `resample`, `ldpc`, `rs`, `interleave`, `fountain`,
+  `packet`, `crc`, `hash`, `filedata`, `crypto`, `signing`, `ogg`, `picture`, `image` +
+  `analog` (analog modem), `jscc` (neural framing), `sstv` (classic SSTV, E30), `probe`
+  (channel probe), `store` + `wav` (audio store, WAV bytes), `cancel`, `profile` (stage
+  timers), `tables` (filter taps from `core/make_filter_tables.py`), `channel` (simulator).
+  Examples: `stream_regress`, `tx_check`, `constellation`, benches ([COMMANDS.md](COMMANDS.md)).
+- `phonon-jni`, the app services: `lib.rs` (JNI glue), `app.rs` (transmit, keys, modem
+  table), `rxapp.rs` (receive handles), `nets.rs` (ONNX), `loopback.rs`, `window.rs`,
+  `spool.rs`; `table.json` generated by `make_modem_table.py`.
+- `phonon-py` (PyO3), `phonon-ffi` (C ABI, ABI 5; to be removed).
+
+**Apps** (`android/`, Gradle, Compose Multiplatform; to be renamed `apps/`: I6):
+- `shared`: `commonMain` (strings, theme, the app frame), `jvmCommonMain` (`Core.kt`, the
+  models, the screens, both platforms), `desktopMain` / `androidMain` (audio, pictures,
+  files per platform), `desktopTest` (unit, layout, recomposition budget, monkey tests).
+- `app`: the Android shell (`NewUiActivity`; the old `MainActivity` + screens until I5).
+- `desktop`: the PC shell (`phonon_jni.dll` in its resources, no Python).
+- `models/*.onnx` + `models.sha256`: the neural modems' networks, checked by both builds.
+- `fonts` (IBM Plex, OFL), `brand`.
+
+**Python** (`python/`): `phonon/` one module per layer (the same names as the core's
+modules, plus `image_codec`, `voice`, `audio_io`, `channel`, `measure`, `hwtest`, `native`,
+`rust_core`), `phonon_gui/` + `desktop.py` (the old PySide GUI, to be removed: I4), top-level
+scripts and `experiments/` ([COMMANDS.md](COMMANDS.md)), `tests/`.
+
+## 7. Agreed changes (2026-12-04)
+
+The author's answers to the architecture discussion; the reasons are in DECISIONS group I,
+the order in [ROADMAP.md](ROADMAP.md) 1.
+
+| id | change | status |
+|---|---|---|
+| I1 | Receivers stop sharing one global lock: each handle its own state and lock; the shared RxMemory locked only for a moment (`rxapp.rs` `static WORLD` runs every feed under one Mutex) | open, first; core change: design + yes |
+| I2 | A typed core API (`phonon-api` crate: handles, no globals), `phonon-jni` and `phonon-py` thin wrappers over it; replaces call-by-name + JSON step by step | open, after I1 |
+| I3 | `phonon-ffi` removed; Python reaches the core through `phonon-py` only | open |
+| I4 | Python keeps the normative TX parts as an independent cross-check and the lab; its receiver twin and the PySide GUI are removed | open |
+| I5 | The old Android screens are removed after a parity list | open |
+| I6 | `android/` renamed `apps/` (it holds the PC app too) | open |
+| I7 | `python/` split into CLI and lab, after I4 | open |
+| I8 | One-shot Kotlin jobs (save-as, trust, open-sealed, probes) on one bounded executor | open, UI level |
+
+## 8. Known gaps
+
+- No fuzzing of the parsers (headers, packets, wrapped / sealed / signed blobs, analog
+  meta) yet; the caps are tested by unit tests only.
+- No CI: the checks of RULES 2 run on the author's PC.
+- Performance targets (a mid-range phone, one core), not all measured on a phone yet:
+  idle listening on two bands < 10 % CPU; air-16qam / air-1024qam in real time with
+  < 50 % CPU; an analog picture complete < 0.5 s after its end; fountain K = 2048 < 50 ms;
+  a 30 kB picture built < 0.2 s.
+- Process-wide state in `phonon-jni` (`TX`, `HOME`, `NETS`): one transmitter per process
+  (I2).

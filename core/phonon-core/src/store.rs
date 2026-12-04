@@ -10,7 +10,7 @@
 //! - in chunks of [`CHUNK_S`] seconds, so the old audio is forgotten a whole chunk at a
 //!   time without rewriting anything ([`AudioStore::discard_before`]).
 //!
-//! The core does no file I/O itself (CORE.md 1): it defines the store and where its chunks
+//! The core does no file I/O itself (ARCHITECTURE 2): it defines the store and where its chunks
 //! go ([`ChunkIo`]); [`MemoryChunks`] keeps them in memory (tests, short sessions), the
 //! apps give files (phonon-jni `spool.rs`).
 

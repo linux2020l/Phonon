@@ -76,6 +76,14 @@ replaced (text kept at the end).
 | H3 | Transmitters stream; Build only where preparation is slow | active | 2026-12-03 |
 | H4 | Picture receivers: the memory of one picture | active | 2026-12-03 |
 | H5 | The apps: no core call or heavy work on the UI or microphone thread | active | 2026-12 |
+| I1 | Receivers without a shared global lock | open | 2026-12-04 |
+| I2 | A typed core API, the bindings thin wrappers over it | open | 2026-12-04 |
+| I3 | Python reaches the core through `phonon-py` only | open | 2026-12-04 |
+| I4 | Python: normative TX cross-check and the lab; no receiver twin, no PySide GUI | open | 2026-12-04 |
+| I5 | One Android UI: the old screens removed after parity | open | 2026-12-04 |
+| I6 | `android/` renamed `apps/` | open | 2026-12-04 |
+| I7 | `python/` split into CLI and lab | open | 2026-12-04 |
+| I8 | One-shot app jobs on one bounded executor | open | 2026-12-04 |
 
 The process rules that were section G are in [RULES.md](RULES.md) section 6.
 
@@ -789,12 +797,82 @@ thread.
 **Evidence**: desktopTest (RecorderTest, latest-wins tests). The live checks (a call while
 listening, unplugging the adapter, 8K) wait for the next APK.
 
+## I. Architecture (2026-12-04, the author)
+
+From the architecture discussion of 2026-12-04: the layers as they are, what is wrong with
+them, and the agreed changes. The structure itself is in [ARCHITECTURE.md](ARCHITECTURE.md);
+the order of the work in [ROADMAP.md](ROADMAP.md) 1.
+
+### I1. Receivers without a shared global lock
+**Decision**: each receiver handle in `phonon-jni` gets its own state and lock; the RxMemory
+the receivers share (unfinished pictures) is locked only for the moment it is read or
+changed.
+**Why**: `rxapp.rs` keeps every receiver in one `static WORLD: Mutex<World>`, and every
+`rx.feed` (the decoding itself) runs under that lock: a WAV file decoded while listening
+waits for the live receiver and the other way round, and a status request waits for a whole
+feed (RULES 1: no long work under a shared lock). The cause is the shared RxMemory, an
+`Rc<RefCell>` (a single-thread reference) made `Send` by hand.
+**Cost**: a core change: design first, then `stream_regress` identical.
+**Status**: open, first.
+
+### I2. A typed core API, the bindings thin wrappers over it
+**Decision**: a `phonon-api` crate with typed calls and handles and no process-wide state
+(today `TX`, `HOME`, `NETS` in `phonon-jni`); `phonon-jni` and `phonon-py` become thin
+wrappers over it. Replaces call-by-name + JSON one screen at a time. Whether the bindings are generated
+(UniFFI-style) is decided once the API's shape is known.
+**Why**: a renamed JSON field or call fails only at run time; one transmitter per process;
+the core cannot be embedded in another shell or extended by a mod without touching the app
+(the author's wish of 2026-12-02: adding modems and features must never break anything).
+**Cost**: several sessions; desktopTest and stream_regress at each step.
+**Status**: open, after I1.
+
+### I3. Python reaches the core through `phonon-py` only
+**Decision**: `phonon-ffi` (C ABI through ctypes, `python/phonon/native.py`) is removed.
+**Why**: it was made for Chaquopy's Python on the phone (retired, A9); `phonon-py` already
+gives Python the whole core. Two bindings = two places to keep in step.
+**Status**: open.
+
+### I4. Python: normative TX cross-check and the lab; no receiver twin, no PySide GUI
+**Decision**: `python/phonon` keeps the normative transmitter parts (packets, fountain,
+LDPC, RS, header, OFDM / fsk4 TX, filedata, analog framing) as an independent second
+implementation that checks `vectors.json`, and the lab (sweeps, experiments, tools, the
+CLI) on the core through `phonon-py`. The Python receiver (stream, pipeline.receive, echo,
+rx_status and their helpers) and the PySide GUI (`phonon_gui/`, `desktop.py`) are removed.
+**Why**: since H1 the Python receiver is not kept in step with the core, so measurements on
+it drift away from what the apps do; the apps replaced the GUI.
+**Cost**: tests and experiments that use the Python receiver move to the core or go.
+**Status**: open.
+
+### I5. One Android UI: the old screens removed after parity
+**Decision**: `MainActivity`, the old `ReceiveScreen` / `TransmitScreen` and what only they
+use in `android/app` go once a parity list shows the new UI does all they do.
+**Why**: two UIs on one core, the old one unmaintained.
+**Status**: open.
+
+### I6. `android/` renamed `apps/`
+**Decision**: the Gradle project folder becomes `apps/`, in one commit with every path
+(Gradle, docs, CLAUDE.md, `make_shortcut.py`).
+**Why**: it holds the PC app too.
+**Status**: open.
+
+### I7. `python/` split into CLI and lab
+**Decision**: the flat scripts in `python/` are split into the CLI (encode, decode, ...) and
+lab tools, after I4.
+**Status**: open.
+
+### I8. One-shot app jobs on one bounded executor
+**Decision**: save-as, trust, open-sealed, the probes and similar one-shot jobs in the
+Kotlin models run on one bounded executor instead of a new thread each.
+**Why**: RULES 1 (no thread per event, no unbounded queue); today each is a bare
+`thread(name = ...)`.
+**Status**: open, UI level.
+
 ## Superseded
 
 ### A4. Python reference first, a native core later (superseded by A7, then H1)
 **Was**: the protocol is developed in Python (numpy / scipy); Android runs the same Python
 via Chaquopy for testing; a C / C++ / Rust core comes after the format freeze. Changed
-2026-11-28: Rust, started before the freeze (CORE.md 2, 11). Cost then: the phone was slow
+2026-11-28: Rust, started before the freeze (core plan 2, 11: history/core-plan-2026-11.md). Cost then: the phone was slow
 (analog decoding, LDPC of dense modes); the Python receiver was the reference. The last
 Chaquopy build is the tag `android-chaquopy-last`.
 
