@@ -27,9 +27,9 @@ import androidx.compose.ui.unit.dp
 import org.phonon.app.AudioDevices
 
 /**
- * The new UI of both apps (the redesign, step c): the shell (PhononApp, commonMain) with the
- * screens that call the core. The Android app opens it as "Phonon (new UI)" next to the old
- * screens until it does everything they do; the PC app is this.
+ * The UI of both apps (the redesign, step c): the shell (PhononApp, commonMain) with the
+ * screens that call the core. The Android app (NewUiActivity) and the PC app both show
+ * this; the old Android screens are gone (DECISIONS I5).
  */
 @Composable
 fun PhononMain(about: String) {

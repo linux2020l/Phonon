@@ -12,7 +12,7 @@ import android.media.MediaRecorder
 import kotlin.concurrent.thread
 import kotlin.math.max
 
-/** The application context, set once by the Android shell (MainActivity) before any audio call. */
+/** The application context, set once by the Android shell (NewUiActivity) before any audio call. */
 object AppContext {
     lateinit var context: Context
 }

@@ -15,13 +15,13 @@ import android.os.PowerManager
 /**
  * Keeps live listening alive while the screen is off or another app is in front.
  *
- * The recording itself stays where it is (Recorder + decoder threads of RxState);
+ * The recording itself stays where it is (the shared RxModel's recorder and decoder threads);
  * this service only tells Android that the app is doing user-visible work with
  * the microphone (a foreground service of type "microphone", with a notification)
  * and holds a partial wake lock so the CPU keeps decoding with the screen off.
  * Without it, Android (Doze, app standby; Android 14+ strictly) may stop the
  * microphone or freeze the process minutes after the screen goes off.
- * Started when listening starts, stopped when it ends (RxState).
+ * Started when listening starts, stopped when it ends (UiHooks.listeningChanged, set by NewUiActivity).
  */
 class ListenService : Service() {
     private var wake: PowerManager.WakeLock? = null
@@ -53,7 +53,7 @@ class ListenService : Service() {
 
     private fun notification(): Notification {
         val open = PendingIntent.getActivity(this, 0,
-            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            Intent(this, NewUiActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE)
         val b = if (Build.VERSION.SDK_INT >= 26) {
             val nm = getSystemService(NotificationManager::class.java)

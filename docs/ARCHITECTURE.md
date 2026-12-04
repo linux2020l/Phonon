@@ -174,7 +174,8 @@ before a picture's state. No `unsafe` holds any of this together.
 - `shared`: `commonMain` (strings, theme, the app frame), `jvmCommonMain` (`Core.kt`, the
   models, the screens, both platforms), `desktopMain` / `androidMain` (audio, pictures,
   files per platform), `desktopTest` (unit, layout, recomposition budget, monkey tests).
-- `app`: the Android shell (`NewUiActivity`; the old `MainActivity` + screens until I5).
+- `app`: the Android shell (`NewUiActivity`: permissions, pickers, the listening service,
+  voice; the screens are all in `shared`).
 - `desktop`: the PC shell (`phonon_jni.dll` in its resources, no Python).
 - `models/*.onnx` + `models.sha256`: the neural modems' networks, checked by both builds.
 - `fonts` (IBM Plex, OFL), `brand`.
@@ -198,7 +199,7 @@ the order in [ROADMAP.md](ROADMAP.md) 1.
 | I2 | A typed core API (`phonon-api` crate: handles, no globals), `phonon-jni` and `phonon-py` thin wrappers over it; replaces call-by-name + JSON step by step | open |
 | I3 | `phonon-ffi` removed; Python reaches the core through `phonon-py` only | done 2026-12-04 (I4 step 3) |
 | I4 | Python only on the core: the CLI, the lab and `test_spec.py` stay; the Python protocol (TX and RX), the PySide GUI and the finished experiments go | done 2026-12-04 (every tool on the core, the Python protocol, `phonon-ffi` and the unused `phonon-py` wrappers removed; the core's comments cite the spec) |
-| I5 | The old Android screens are removed after a parity list | open |
+| I5 | The old Android screens are removed after a parity list | done 2026-12-04 |
 | I6 | `android/` renamed `apps/` (it holds the PC app too) | open |
 | I7 | `python/` split into CLI and lab (`tools/`, `lab/`) | done 2026-12-04 |
 | I8 | One-shot Kotlin jobs (save-as, trust, open-sealed, probes) on one bounded executor | open, UI level |

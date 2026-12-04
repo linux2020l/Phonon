@@ -115,7 +115,7 @@ class NewUiActivity : ComponentActivity() {
         return if (text.isNullOrBlank()) null else Incoming.Text(text)
     }
 
-    /** "Share -> Phonon (new UI)" from another app: one file, several (the queue) or text. */
+    /** "Share -> Phonon" from another app: one file, several (the queue) or text. */
     @Suppress("DEPRECATION")                 // the typed getParcelable* need API 33
     private fun shared(intent: android.content.Intent?) {
         intent ?: return

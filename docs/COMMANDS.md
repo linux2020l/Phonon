@@ -69,7 +69,7 @@ The current baselines are named in [VERSIONS.md](VERSIONS.md).
 | what | command |
 |---|---|
 | PC app (Compose, no Python) | `.\gradlew.bat :desktop:run` |
-| PC app, installed copy | `.\gradlew.bat :desktop:createDistributable` then `& $py ../python/tools/make_shortcut.py` (copies it to `%LOCALAPPDATA%\Programs\Phonon`, makes the "Phonon (new UI)" shortcut; rerun after every rebuild) |
+| PC app, installed copy | `.\gradlew.bat :desktop:createDistributable` then `& $py ../python/tools/make_shortcut.py` (copies it to `%LOCALAPPDATA%\Programs\Phonon`, makes the "Phonon" shortcut (and deletes the older "Phonon (new UI)" one); rerun after every rebuild) |
 | PC installer | `.\gradlew.bat :desktop:packageMsi` (needs WiX 3) |
 | Android APK | `.\gradlew.bat assembleDebug` (runs cargo-ndk) -> `app/build/outputs/apk/debug/app-debug.apk`; `adb install -r` it (only when the author asks) |
 | phone recordings | `adb pull /sdcard/Android/data/org.phonon.app/files/recordings ../out/live/phone` |

@@ -2,14 +2,15 @@
 
     python tools/make_shortcut.py
 
-"Phonon (new UI)": the PC app on the shared Compose UI (android/desktop, no Python).
+"Phonon": the PC app on the shared Compose UI (android/desktop, no Python).
 Build it first, from android/:  .\\gradlew.bat :desktop:createDistributable
 This script copies the built app (Phonon.exe + its own Java runtime, ~120 MB) to
 %LOCALAPPDATA%\\Programs\\Phonon (outside OneDrive, like an installed program) and
 points the shortcut at it. Run the script again after each rebuild to update it
 (close the app first: Windows cannot replace files of a running program).
-The older PySide GUI and its "Phonon" shortcut were removed on 2026-12-04 (DECISIONS I4):
-delete that shortcut by hand if it is still there.
+There is one UI now (DECISIONS I4, I5), so the shortcut is plain "Phonon": an old "Phonon"
+shortcut (the removed PySide GUI) is overwritten, and the earlier "Phonon (new UI)" one,
+made by this script before, is deleted.
 
 The paths are taken from where this script and the running Python are, so nothing
 personal is stored in the project.
@@ -27,12 +28,14 @@ BUILT = ROOT / "android" / "desktop" / "build" / "compose" / "binaries" / "main"
 ICON = ROOT / "android" / "desktop" / "icon.ico"   # docs/design/icon/make_icons.py
 
 
-def shortcut(name: str, target: Path, args: str, workdir: Path, icon: Path) -> str:
+def shortcut(name: str, target: Path, args: str, workdir: Path, icon: Path, replaces: str = "") -> str:
     """A .lnk on the Desktop and in the Start menu. WScript.Shell is Windows' built-in COM
-    object for shortcuts; PowerShell creates it without any extra Python package."""
+    object for shortcuts; PowerShell creates it without any extra Python package.
+    `replaces`: an older name of this shortcut, deleted from both places."""
     ps = f"""
 $sh = New-Object -ComObject WScript.Shell
 foreach ($dir in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {{
+    if ('{replaces}' -ne '') {{ Remove-Item -LiteralPath (Join-Path $dir '{replaces}.lnk') -ErrorAction SilentlyContinue }}
     $lnk = $sh.CreateShortcut((Join-Path $dir '{name}.lnk'))
     $lnk.TargetPath = '{target}'
     $lnk.Arguments = '{args}'
@@ -68,13 +71,13 @@ def main() -> int:
             if dest.exists():
                 dest.rename(old)
         except OSError:
-            print(f"ERROR: cannot replace {dest}: close Phonon (new UI) and run this again")
+            print(f"ERROR: cannot replace {dest}: close Phonon and run this again")
             return 3
         shutil.copytree(BUILT, dest)
         shutil.rmtree(old, ignore_errors=True)
-        made.append(shortcut("Phonon (new UI)", dest / "Phonon.exe", "", dest, ICON))
+        made.append(shortcut("Phonon", dest / "Phonon.exe", "", dest, ICON, replaces="Phonon (new UI)"))
     else:
-        print("Phonon (new UI) not built yet: from android/ run  .\\gradlew.bat :desktop:createDistributable")
+        print("Phonon not built yet: from android/ run  .\\gradlew.bat :desktop:createDistributable")
     if made:
         print("Created / updated:\n  " + "\n  ".join(made))
     return 0 if made else 2

@@ -80,7 +80,7 @@ replaced (text kept at the end).
 | I2 | A typed core API, the bindings thin wrappers over it | open | 2026-12-04 |
 | I3 | Python reaches the core through `phonon-py` only | done (with I4) | 2026-12-04 |
 | I4 | Python only on the core: no second implementation of the protocol | done | 2026-12-04 |
-| I5 | One Android UI: the old screens removed after parity | open | 2026-12-04 |
+| I5 | One Android UI: the old screens removed after parity | done | 2026-12-04 |
 | I6 | `android/` renamed `apps/` | open | 2026-12-04 |
 | I7 | `python/` split into CLI and lab | done | 2026-12-04 |
 | I8 | One-shot app jobs on one bounded executor | open | 2026-12-04 |
@@ -931,7 +931,14 @@ calls (about 45 wrappers of the parity tests removed).
 **Decision**: `MainActivity`, the old `ReceiveScreen` / `TransmitScreen` and what only they
 use in `android/app` go once a parity list shows the new UI does all they do.
 **Why**: two UIs on one core, the old one unmaintained.
-**Status**: open.
+**Parity list** (2026-12-04): the shared UI already did all but four things, now moved:
+the lead-in tone for a VOX and the FM pre-emphasis compensation (Settings -> Radio, into
+the core's build), the crash report (crash.txt shown at the next start; now on the PC
+too), and the listening notification (it opened `MainActivity`; now `NewUiActivity`).
+Locked by `OldScreensParityTest`.
+**Status**: done 2026-12-04: `MainActivity`, the old `ReceiveScreen`, `TransmitScreen` and
+`Widgets` removed (about 1560 lines); one launcher entry, "Phonon". `Voice.kt` and
+`ListenService` stay (the shared UI uses them).
 
 ### I6. `android/` renamed `apps/`
 **Decision**: the Gradle project folder becomes `apps/`, in one commit with every path
