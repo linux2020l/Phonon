@@ -86,10 +86,11 @@ Not yet live: room-\* with the air header (TX-7) at 2-3 m; anything through a ra
   adapter, an 8K picture.
 - New app features: drop, paste and the transmit queue on the PC; share, paste and the queue
   on the phone.
-- Listening that ends by itself (phone; 2026-12-04): the permission for notifications is asked
-  on the first Listen; the notification shows the time, has Stop, comes back when swiped away;
-  the app swiped from the recent apps stops listening, the Home button and the screen off do
-  not; after "Stop when nothing is received for" (Settings -> Receiving) it stops and says why.
+- Listening that ends by itself: the end after "Stop when nothing is received for" (Settings ->
+  Receiving; at least 1 h) and the notification that says why. The rest was checked on the phone
+  on 2026-12-04 (add4078): the permission is asked on the first Listen; the notification's Stop
+  ends it; a swiped notification comes back; the app swiped from the recent apps stops
+  listening, the Home button and the screen off (20 s) do not.
 - Lower PAPR targets (DECISIONS B7): needs a PAPR-target option in the core's transmitter
   first (the old `abtest.py clip` plan went with the Python twin, DECISIONS I4).
 - The two radios: a cable test first (`probe.py` through the radio's jack, then the narrow
