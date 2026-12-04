@@ -107,6 +107,7 @@ expect object PlatformImages {
  */
 @OptIn(ExperimentalEncodingApi::class)
 object Pictures {
+    const val LAYOUT_IMAGE = 1
     const val LAYOUT_PREVIEW = 2
     private const val LAYOUT_RAW = 0
     private const val LAYOUT_FILE = 3
@@ -335,19 +336,17 @@ object Pictures {
             return JsonObject(info + ("orig" to origJson)).toString()
         }
         val pic = if (grey) grey(scaled) else scaled
-        val layout = plan["layout"]!!.jsonObject
-        val boxes = layout["boxes"]!!.jsonArray
-        val tiles = boxes.map { bx ->
-            val b = bx.jsonArray.map { it.jsonPrimitive.int }
+        val layout = CoreJson.decodeFromJsonElement(LayoutInfo.serializer(), plan["layout"]!!)
+        val tiles = layout.boxes.map { b ->
             PlatformImages.webp(pic.crop(b[0], b[1], b[2] - b[0], b[3] - b[1]), quality)
         }
-        val objects = if (layout.int("mode") == LAYOUT_PREVIEW) {
-            val ps = layout["preview"]!!.jsonArray
-            listOf(PlatformImages.webp(scale(pic, ps[0].jsonPrimitive.int, ps[1].jsonPrimitive.int), plan.int("preview_quality"))) + tiles
+        val objects = if (layout.mode == LAYOUT_PREVIEW) {
+            val ps = layout.preview
+            listOf(PlatformImages.webp(scale(pic, ps[0], ps[1]), plan.int("preview_quality"))) + tiles
         } else tiles
         val whole = if (mode == "whole") objects[0] else PlatformImages.webp(pic, quality)
         val info = Json.parseToJsonElement(Core.strWith("set_picture", (objects + whole).toTypedArray(),
-            layout.int("mode"), w, h, layout.int("cols"), layout.int("rows"))).jsonObject
+            layout.mode, w, h, layout.cols, layout.rows)).jsonObject
         // the preview at display size (decoded subsampled: an 8K picture is never composed
         // whole in memory a second time just to be shown; C4b)
         val composed = compose(layout, objects.withIndex().associate { it.index to it.value }, emptyMap(),
@@ -359,17 +358,13 @@ object Pictures {
         }.toString()
     }
 
-    /** The receiver's "parts" JSON (layout, objects, partly received parts) -> picture,
+    /** The receiver's parts (layout, objects, partly received parts) -> picture,
      *  subsampled by [sample] (1 = full size; [displaySample] for the screen). */
-    fun composeParts(partsJson: String, sample: Int = 1): Pixels? {
-        val parts = Json.parseToJsonElement(partsJson).jsonObject
-        val layout = parts["layout"] as? JsonObject ?: return null
-        val objects = parts["objects"]!!.jsonObject.entries.associate { (k, v) -> k.toInt() to Base64.decode(v.jsonPrimitive.content) }
-        val partial = parts["partial"]!!.jsonObject.entries.associate { (k, v) ->
-            val p = v.jsonArray
-            k.toInt() to (Base64.decode(p[0].jsonPrimitive.content) to p[1].jsonPrimitive.int)
-        }
-        if (objects.isEmpty() && partial.isEmpty()) return null
+    fun composeParts(parts: Parts, sample: Int = 1): Pixels? {
+        val layout = parts.layout ?: return null
+        if (parts.objects.isEmpty() && parts.partial.isEmpty()) return null
+        val objects = parts.objectBytes()
+        val partial = parts.partialBytes()
         return compose(layout, objects, partial, sample)
     }
 
@@ -381,11 +376,11 @@ object Pictures {
      * subsampled (the decoders do it, so the full size is never in memory) and placed at
      * 1/sample.
      */
-    fun compose(layout: JsonObject, objects: Map<Int, ByteArray>, partial: Map<Int, Pair<ByteArray, Int>>,
+    fun compose(layout: LayoutInfo, objects: Map<Int, ByteArray>, partial: Map<Int, Pair<ByteArray, Int>>,
                 sample: Int = 1): Pixels? {
-        val mode = layout.int("mode")
+        val mode = layout.mode
         if (mode == LAYOUT_RAW || mode == LAYOUT_FILE) return null
-        val (fw, fh) = layout.int("width") to layout.int("height")
+        val (fw, fh) = layout.width to layout.height
         if (fw <= 0 || fh <= 0) return null
         val (w, h) = (fw + sample - 1) / sample to (fh + sample - 1) / sample
         val canvas = Pixels.filled(w, h, GREY)
@@ -395,10 +390,10 @@ object Pictures {
             canvas.paste(bilinear(it, w, h), 0, 0)
             hasPreview = true
         }
-        val first = layout.int("first_tile")
+        val first = layout.firstTile
         var covered = 0L
-        layout["boxes"]!!.jsonArray.forEachIndexed { t, bx ->
-            val (l, top, r, b) = bx.jsonArray.map { it.jsonPrimitive.int }
+        layout.boxes.forEachIndexed { t, bx ->
+            val (l, top, r, b) = bx
             val obj = first + t
             val tile = objects[obj]?.let(::dec)
             val (x, y) = l / sample to top / sample

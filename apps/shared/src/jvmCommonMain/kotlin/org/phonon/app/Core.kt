@@ -89,7 +89,8 @@ internal object NativeLib {
  * completes them).
  */
 class CoreReceiver(private val listener: RxListener) {
-    private val handle = Core.rxNew()
+    /** The core's receiver (internal: the contract test reads its raw JSON). */
+    internal val handle = Core.rxNew()
 
     /** 16-bit mono PCM, little endian (the recorder's blocks). */
     fun feedPcm16(pcm: ByteArray) = Core.rxFeed(handle, pcm, listener)
@@ -109,12 +110,16 @@ class CoreReceiver(private val listener: RxListener) {
 
     val receiving: Boolean get() = Core.rxCallStr(handle, "receiving", "[]") == "True"
 
-    /** The lamps + SNR bar + progress line: JSON (see rx_status). levelDb below -119: not listening. */
-    fun statusJson(levelDb: Double): String = Core.rxCallStr(handle, "status_json", Core.json(arrayOf(levelDb)))
+    /** The lamps + SNR bar + progress line. levelDb below -119: not listening. */
+    fun status(levelDb: Double): RxStatusView =
+        CoreJson.decodeFromString(Core.rxCallStr(handle, "status_json", Core.json(arrayOf(levelDb))))
 
     /** A file / message: what is known; complete: opened and saved into [saveDir]. */
-    fun fileInfo(saveDir: String, passphrase: String): String =
-        Core.rxCallStr(handle, "file_info", Core.json(arrayOf(saveDir, passphrase)))
+    fun fileInfo(saveDir: String, passphrase: String): FileInfo =
+        CoreJson.decodeFromString(Core.rxCallStr(handle, "file_info", Core.json(arrayOf(saveDir, passphrase))))
+
+    /** What arrived so far: the layout, the parts whole and cut off. */
+    fun parts(): Parts = CoreJson.decodeFromString(Core.rxCallStr(handle, "parts", "[]"))
 
     fun fileBytes(): ByteArray = Core.rxCallBytes(handle, "file_bytes", "[]")
 
@@ -141,21 +146,15 @@ class CoreReceiver(private val listener: RxListener) {
     /** The same picture as pixels (null: nothing to show), for the screen: no PNG made
      *  and read back (stability plan C4c). */
     fun picturePixels(full: Boolean = false): Pixels? {
-        val parts = Core.rxCallStr(handle, "parts", "[]")
-        val json = kotlinx.serialization.json.Json.parseToJsonElement(parts) as kotlinx.serialization.json.JsonObject
-        fun flag(k: String) = (json[k] as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"
-        val pic = if (flag("file")) {
-            if (flag("file_image")) {                   // an encrypted / signed picture
-                val data = fileBytes()
-                val (w, h) = PlatformImages.bounds(data) ?: return null
-                PlatformImages.decode(data, if (full) 1 else Pictures.displaySample(w, h))
-            } else null
-        } else {
-            val layout = json["layout"] as? kotlinx.serialization.json.JsonObject ?: return null
-            fun int(k: String) = (layout[k] as kotlinx.serialization.json.JsonPrimitive).content.toInt()
-            Pictures.composeParts(parts, if (full) 1 else Pictures.displaySample(int("width"), int("height")))
+        val parts = parts()
+        if (parts.file) {
+            if (!parts.fileImage) return null
+            val data = fileBytes()                          // an encrypted / signed picture
+            val (w, h) = PlatformImages.bounds(data) ?: return null
+            return PlatformImages.decode(data, if (full) 1 else Pictures.displaySample(w, h))
         }
-        return pic
+        val layout = parts.layout ?: return null
+        return Pictures.composeParts(parts, if (full) 1 else Pictures.displaySample(layout.width, layout.height))
     }
 
     /**
@@ -165,17 +164,11 @@ class CoreReceiver(private val listener: RxListener) {
      * when that does not fit in memory. null: nothing to save.
      */
     fun savePicture(): Pair<ByteArray, String>? {
-        val parts = Core.rxCallStr(handle, "parts", "[]")
-        val json = kotlinx.serialization.json.Json.parseToJsonElement(parts) as kotlinx.serialization.json.JsonObject
-        val layout = json["layout"] as? kotlinx.serialization.json.JsonObject
-        val objects = json["objects"] as? kotlinx.serialization.json.JsonObject
-        val partial = json["partial"] as? kotlinx.serialization.json.JsonObject
-        if (layout != null && objects != null && objects.size == 1 && (partial?.isEmpty() != false) &&
-            (layout["mode"] as kotlinx.serialization.json.JsonPrimitive).content.toInt() == 1 &&
-            (layout["boxes"] as kotlinx.serialization.json.JsonArray).size == 1) {
-            @OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
-            val webp = kotlin.io.encoding.Base64.decode((objects.values.first() as kotlinx.serialization.json.JsonPrimitive).content)
-            return webp to "webp"
+        val parts = parts()
+        val layout = parts.layout
+        if (layout != null && parts.objects.size == 1 && parts.partial.isEmpty() &&
+            layout.mode == Pictures.LAYOUT_IMAGE && layout.boxes.size == 1) {
+            return parts.objectBytes().values.first() to "webp"
         }
         val png = try { picturePng(full = true) } catch (e: OutOfMemoryError) { picturePng() }
         return if (png.isEmpty()) null else png to "png"

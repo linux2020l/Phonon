@@ -40,7 +40,7 @@ class PicturesTest {
         assertEquals(2, Pictures.displaySample(2560, 1920))
         val pic = Pictures.scale(PlatformImages.decode(card)!!, 1024, 768)
         val webp = PlatformImages.webp(pic, 80)
-        val layout = Json.parseToJsonElement("""{"mode":1,"width":1024,"height":768,"first_tile":0,"boxes":[[0,0,1024,768]]}""").jsonObject
+        val layout = LayoutInfo(mode = 1, width = 1024, height = 768, firstTile = 0, boxes = listOf(listOf(0, 0, 1024, 768)))
         val small = assertNotNull(Pictures.compose(layout, mapOf(0 to webp), emptyMap(), sample = 4))
         assertEquals(256 to 192, small.width to small.height)
         val full = PlatformImages.decode(webp)!!

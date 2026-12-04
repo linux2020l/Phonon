@@ -98,7 +98,7 @@ object RxModel : RxListener {
     var stopping by mutableStateOf(false)
     var statusLine by mutableStateOf(tr("Press Listen and put the device next to the radio's speaker."))
     var levelDb by mutableStateOf<Double?>(null)
-    var status by mutableStateOf<JsonObject?>(null)
+    var status by mutableStateOf<org.phonon.app.RxStatusView?>(null)
     var picture by mutableStateOf<ImageBitmap?>(null)
     var caption by mutableStateOf("")
     var result by mutableStateOf<RxResult?>(null)
@@ -117,7 +117,7 @@ object RxModel : RxListener {
     /** Where the received file / message was saved (the received folder): "Save as…" copies it. */
     var savedFile by mutableStateOf<String?>(null)
     /** A file / message / encrypted or signed content: what the core knows of it (file_info). */
-    var file by mutableStateOf<JsonObject?>(null)
+    var file by mutableStateOf<org.phonon.app.FileInfo?>(null)
     var passphrase by mutableStateOf("")
     var opening by mutableStateOf(false)
     private var savedLoaded = false
@@ -330,17 +330,17 @@ object RxModel : RxListener {
         val pw = passphrase
         opening = true
         job("open-sealed", onRefused = { opening = false }) {
-            val info = runCatching { Json.parseToJsonElement(r.fileInfo(receivedDir.path, pw)).jsonObject }.getOrNull()
+            val info = runCatching { r.fileInfo(receivedDir.path, pw) }.getOrNull()
             val pic = runCatching { r.picturePixels()?.let { PlatformImages.imageBitmap(it) } }.getOrNull()
             post {
                 if (info != null) file = info
                 if (pic != null) picture = pic
                 opening = false
-                info?.get("saved")?.jsonPrimitive?.content?.takeIf { it.isNotEmpty() }?.let {
+                info?.saved?.takeIf { it.isNotEmpty() }?.let {
                     val name = dated(it)
                     savedFile = File(receivedDir, name).path
                     saved.add(0, SavedItem(name, true))
-                    val what = if (info["text"]?.jsonPrimitive?.booleanOrNull == true) "Message" else "File"
+                    val what = if (info.text == true) "Message" else "File"
                     result = result?.copy(title = trf("%s opened", tr(what)), ok = true, lines = result!!.lines + trf("Saved: %s", name))
                 }
             }
@@ -369,7 +369,7 @@ object RxModel : RxListener {
     fun savePictureAs() {
         val r = receiver ?: return
         job("save-as") {
-            val sstv = status?.get("labels") != null
+            val sstv = status?.labels != null
             val pair: Pair<ByteArray, String>? = if (sstv) r.sstvPng().takeIf { it.isNotEmpty() }?.let { it to "png" }
                 else runCatching { r.savePicture() }.getOrNull()
             if (pair == null) { post { statusLine = tr("Nothing to save yet") }; return@job }
@@ -423,8 +423,7 @@ object RxModel : RxListener {
         val now = System.nanoTime()
         if (!force && now - lastStatus < 100_000_000L) return
         lastStatus = now
-        val js = receiver?.statusJson(level) ?: return
-        val o = Json.parseToJsonElement(js).jsonObject
+        val o = receiver?.status(level) ?: return
         post { UiCounters.rxStatus++; status = o }
     }
 
@@ -452,7 +451,7 @@ object RxModel : RxListener {
         if (kind in setOf("object", "partial", "analog_progress", "done")) showPicture(r)
         // a file / message: complete ones are opened and saved by the core into receivedDir
         val file = if (kind == "object" || kind == "done") runCatching {
-            Json.parseToJsonElement(r.fileInfo(receivedDir.path, "")).jsonObject.takeIf { it.isNotEmpty() }
+            r.fileInfo(receivedDir.path, "").takeIf { !it.isEmpty() }
         }.getOrNull() else null
         var savedName: String? = null
         if (kind == "done" && SettingsStore.current.autoSave && file == null) {
@@ -509,21 +508,21 @@ object RxModel : RxListener {
                     val n = d["n"]?.jsonPrimitive?.int ?: 0
                     val what = when {
                         file == null -> "Picture"
-                        file["text"]?.jsonPrimitive?.booleanOrNull == true -> "Message"
-                        file["voice"]?.jsonPrimitive?.booleanOrNull == true -> "Voice message"
+                        file.text == true -> "Message"
+                        file.voice == true -> "Voice message"
                         else -> "File"
                     }
                     val title = if (ok) trf("%s complete", tr(what)) else if (n > 0) trf("%d of %d parts", d["complete"]!!.jsonPrimitive.int, n) else tr("Nothing received")
                     val lines = mutableListOf(humanFec(d["text"]!!.jsonPrimitive.content))
                     // (a text message's words are on the file card, where they can be copied:
                     // not again here; the author, 2026-12-02: it was shown twice)
-                    val saveName = file?.get("saved")?.jsonPrimitive?.content?.takeIf { it.isNotEmpty() }
+                    val saveName = file?.saved?.takeIf { it.isNotEmpty() }
                         ?.let { dated(it) } ?: savedName
                     if (saveName != null) { lines.add(trf("Saved: %s", saveName)); saved.add(0, SavedItem(saveName, ok)) }
                     voicePath = if (what == "Voice message" && saveName != null) File(receivedDir, saveName).path else null
                     savedFile = if (file != null && saveName != null) File(receivedDir, saveName).path else null
                     result = RxResult(title, ok, lines)
-                    val name = status?.get("progress")?.jsonPrimitive?.content?.substringBefore(" — ")
+                    val name = status?.progress?.substringBefore(" — ")
                         ?.takeIf { it.isNotEmpty() } ?: size
                     caption = if (ok) name else "$name · partial, kept for the next transmission"
                     if (SettingsStore.current.autoStop && ok && listening) stop()

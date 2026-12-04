@@ -49,16 +49,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.booleanOrNull
+import org.phonon.app.RxStatusView
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
-import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * Receive (the mockup's rxScreen): Listen / Stop, the lamps and meters, the picture as it
@@ -131,7 +125,7 @@ internal fun lampColor(state: String): Color {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun RxStatus(st: JsonObject?, level: Double?, s: Settings, waterfall: Boolean = s.waterfall) {
+fun RxStatus(st: RxStatusView?, level: Double?, s: Settings, waterfall: Boolean = s.waterfall) {
     Section(null) {
         // one strip of the stages; beside the waterfall it stands upright and fills from the
         // bottom (input at the foot, picture at the top, like a level meter; the author)
@@ -143,11 +137,11 @@ fun RxStatus(st: JsonObject?, level: Double?, s: Settings, waterfall: Boolean = 
         Meters(st, level)
         // the SNR text (2 lines) and what is arriving (1 line) keep their lines when empty:
         // layout check L5, they came with the header and pushed the waterfall / picture down
-        Text(st?.get("text")?.jsonPrimitive?.content ?: "", style = MaterialTheme.typography.bodySmall,
+        Text(st?.text ?: "", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant, minLines = 2, maxLines = 2,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         // what is arriving and how far; its name and size are on the picture's caption
-        Text(st?.get("progress")?.jsonPrimitive?.content?.substringAfter(" — ") ?: "", fontWeight = FontWeight.SemiBold,
+        Text(st?.progress?.substringAfter(" — ") ?: "", fontWeight = FontWeight.SemiBold,
             fontSize = 14.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }
@@ -165,15 +159,15 @@ fun RxStatus(st: JsonObject?, level: Double?, s: Settings, waterfall: Boolean = 
  * (the author, 2026-12-02); the animations run only while something changes.
  */
 @Composable
-internal fun LampStrip(st: JsonObject?, vertical: Boolean, modifier: Modifier) {
+internal fun LampStrip(st: RxStatusView?, vertical: Boolean, modifier: Modifier) {
     val names = LAMP_NAMES
-    val content = st?.get("content")?.jsonPrimitive?.contentOrNull ?: "picture"
-    val labels = st?.get("labels")?.jsonArray?.map { it.jsonPrimitive.content } ?: (names.dropLast(1) + content)
-    val pale = st?.get("pale")?.jsonArray?.map { it.jsonPrimitive.content }?.toSet() ?: emptySet()
-    val merged = st?.get("pilot_merged")?.jsonPrimitive?.booleanOrNull == true
+    val content = st?.content ?: "picture"
+    val labels = st?.labels ?: (names.dropLast(1) + content)
+    val pale = st?.pale?.toSet() ?: emptySet()
+    val merged = st?.pilotMerged == true
     // the strip itself is skipped while no lamp changes: a status comes up to 10 times a
     // second, mostly with a new SNR only (budget check: 6 segments composed again each time)
-    LampStripOf(Lamps(names.map { st?.get(it)?.jsonPrimitive?.content ?: "off" }, labels, pale, merged), vertical, modifier)
+    LampStripOf(Lamps(names.map { st?.lamp(it) ?: "off" }, labels, pale, merged), vertical, modifier)
 }
 
 private val LAMP_NAMES = listOf("input", "pilot", "preamble", "header", "data", "picture")
@@ -221,7 +215,7 @@ private fun LampStripOf(lamps: Lamps, vertical: Boolean, modifier: Modifier) {
 }
 
 @Composable
-private fun Meters(st: JsonObject?, level: Double?) {
+private fun Meters(st: RxStatusView?, level: Double?) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // input level: the bar spans -60 (silent) ... 0 dBFS; above -3 = clipping (red)
         Meter("Level", level?.let { String.format(java.util.Locale.US, "%.0f dBFS", it) } ?: "—",
@@ -229,8 +223,8 @@ private fun Meters(st: JsonObject?, level: Double?) {
             color = if (level != null && level > -3) LocalSignal.current.bad else if (level != null && level < -50)
                 LocalSignal.current.faint else LocalSignal.current.ok)
         // SNR 0 ... 40 dB; the line = what the transmission's modem needs
-        val snr = st?.get("snr_db")?.jsonPrimitive?.doubleOrNull
-        val need = st?.get("need_db")?.jsonPrimitive?.doubleOrNull
+        val snr = st?.snrDb
+        val need = st?.needDb
         Meter("SNR", snr?.let { String.format(java.util.Locale.US, "%.1f dB", it) } ?: "—",
             frac = snr?.let { (it / 40).toFloat() } ?: 0f, mark = need?.let { (it / 40).toFloat() },
             color = if (snr != null && need != null && snr < need) LocalSignal.current.warn else LocalSignal.current.ok)
@@ -272,7 +266,7 @@ private fun RxPicture(size: Modifier = Modifier.fillMaxWidth().aspectRatio(4f / 
         if (pic != null) Image(pic, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
             filterQuality = FilterQuality.Medium)
         else Text(when {
-            f != null -> f["name"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotEmpty() } ?: tr("a file")
+            f != null -> f.name?.takeIf { it.isNotEmpty() } ?: tr("a file")
             m.listening -> tr("Listening… nothing received yet.")
             else -> tr("Press Listen and put the device next to the radio's speaker.")
         }, color = sig.scopeFg, textAlign = TextAlign.Center, modifier = Modifier.padding(24.dp))
@@ -369,9 +363,7 @@ private fun RxFileCard() {
     val m = RxModel
     val f = m.file ?: return
     val sig = LocalSignal.current
-    fun b(k: String) = f[k]?.jsonPrimitive?.booleanOrNull == true
-    fun str(k: String) = f[k]?.jsonPrimitive?.contentOrNull ?: ""
-    val size = f["size"]?.jsonPrimitive?.intOrNull ?: 0
+    val size = f.size ?: 0
     val sizeText = when {
         size < 1000 -> "$size B"
         size < 1_000_000 -> String.format(java.util.Locale.US, "%.1f kB", size / 1000.0)
@@ -379,9 +371,9 @@ private fun RxFileCard() {
     }
     Section(null) {
         when {
-            b("locked") -> {
+            f.locked == true -> {
                 Text(tr("Encrypted · received complete"), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                Hint(if (b("wrong")) tr("Wrong passphrase (or the data was changed): check it with the sender and try again.")
+                Hint(if (f.wrong == true) tr("Wrong passphrase (or the data was changed): check it with the sender and try again.")
                      else tr("It opens only with the sender's passphrase."))
                 OutlinedTextField(m.passphrase, { m.passphrase = it }, Modifier.fillMaxWidth(),
                     label = { Text(tr("Passphrase")) }, singleLine = true,
@@ -390,20 +382,20 @@ private fun RxFileCard() {
                     Text(if (m.opening) tr("Opening…") else tr("Open"))
                 }
             }
-            str("bad").isNotEmpty() -> Text(trf("Received, but it cannot be opened: %s", str("bad")), color = sig.bad)
-            !b("complete") -> Text(trf("Receiving %s%s: %d of %d part(s)",
-                if (b("sealed")) tr("an encrypted file") else if (b("text")) tr("a text message") else str("name").ifEmpty { tr("a file") },
+            !f.bad.isNullOrEmpty() -> Text(trf("Received, but it cannot be opened: %s", f.bad), color = sig.bad)
+            f.complete != true -> Text(trf("Receiving %s%s: %d of %d part(s)",
+                if (f.sealed == true) tr("an encrypted file") else if (f.text == true) tr("a text message") else (f.name ?: "").ifEmpty { tr("a file") },
                 if (size > 0) ", $sizeText" else "",
-                f["parts"]?.jsonPrimitive?.intOrNull ?: 0, f["n"]?.jsonPrimitive?.intOrNull ?: 0),
+                f.parts ?: 0, f.n ?: 0),
                 fontWeight = FontWeight.SemiBold)
-            b("text") -> SelectionContainer {          // long press: copy the message
-                Text(str("message"), fontSize = 17.sp)
+            f.text == true -> SelectionContainer {          // long press: copy the message
+                Text(f.message ?: "", fontSize = 17.sp)
             }
             else -> {
-                Text(str("name"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                Text(sizeText + (if (b("crc_ok")) "" else "  ·  CRC MISMATCH: damaged"),
-                    color = if (b("crc_ok")) MaterialTheme.colorScheme.onSurface else sig.bad)
-                if (b("voice")) {
+                Text(f.name ?: "", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Text(sizeText + (if (f.crcOk == true) "" else "  ·  CRC MISMATCH: damaged"),
+                    color = if (f.crcOk == true) MaterialTheme.colorScheme.onSurface else sig.bad)
+                if (f.voice == true) {
                     val p = m.voicePath
                     if (p != null) Button(onClick = { UiHooks.playAudio(p) }) { Text(tr("▶  Play voice message")) }
                     else Hint(tr("Voice message: in the received folder."))
@@ -411,14 +403,13 @@ private fun RxFileCard() {
             }
         }
         // already in the received folder; "Save as…" puts a copy where you choose
-        if (b("complete") && m.savedFile != null) OutlinedButton(onClick = { m.saveFileAs() }) {
-            Text(tr(if (b("text")) "Save message as…" else "Save file as…"))
+        if (f.complete == true && m.savedFile != null) OutlinedButton(onClick = { m.saveFileAs() }) {
+            Text(tr(if (f.text == true) "Save message as…" else "Save file as…"))
         }
-        (f["signature"] as? JsonObject)?.let { s ->
-            val status = s["status"]?.jsonPrimitive?.contentOrNull ?: ""
-            Text(s["text"]?.jsonPrimitive?.contentOrNull ?: "", color = when (status) {
+        f.signature?.let { s ->
+            Text(s.text, color = when (s.status) {
                 "trusted" -> sig.ok; "unknown" -> sig.warn; else -> sig.bad })
-            if (status == "unknown") OutlinedButton(onClick = { m.trustSigner(s["line"]!!.jsonPrimitive.content) }) {
+            if (s.status == "unknown") OutlinedButton(onClick = { m.trustSigner(s.line) }) {
                 Text(tr("Trust this key"))
             }
         }

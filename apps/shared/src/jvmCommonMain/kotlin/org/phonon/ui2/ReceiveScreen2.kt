@@ -41,12 +41,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonPrimitive
+import org.phonon.app.RxStatusView
+import org.phonon.app.SignatureInfo
 import org.phonon.ui.LampStrip
 import org.phonon.ui.PacketCells
 import org.phonon.ui.RxModel
@@ -134,8 +130,8 @@ private fun Status(s: Settings, waterfall: Boolean, raised: Boolean = false, sta
         } else LampStrip(st, vertical = false, modifier = Modifier.fillMaxWidth().height(30.dp))
         Meters(st, m.levelDb)
         SnrLine(st)
-        st?.get("text")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotEmpty() }?.let { Sub(it) }
-        st?.get("progress")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotEmpty() }?.let {
+        st?.text?.takeIf { it.isNotEmpty() }?.let { Sub(it) }
+        st?.progress?.takeIf { it.isNotEmpty() }?.let {
             Text(it.substringAfter(" — "), style = monoStyle(13, FontWeight.Medium))
         }
         // a phone: the app's status line here (its buttons are in the dock below)
@@ -145,7 +141,7 @@ private fun Status(s: Settings, waterfall: Boolean, raised: Boolean = false, sta
 
 /** The two meters, one line each (the author): name, the bar (.bar with its zones), the value. */
 @Composable
-private fun Meters(st: JsonObject?, level: Double?) {
+private fun Meters(st: RxStatusView?, level: Double?) {
     val t = tok()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // input level -60 ... 0 dBFS: hot from -12 (amber zone), clipping from -3 (red zone)
@@ -158,8 +154,8 @@ private fun Meters(st: JsonObject?, level: Double?) {
             }
         }
         // SNR 0 ... 40 dB: grey up to what the modem needs, then the margin green (amber if < 3 dB)
-        val snr = st?.get("snr_db")?.jsonPrimitive?.doubleOrNull
-        val need = st?.get("need_db")?.jsonPrimitive?.doubleOrNull
+        val snr = st?.snrDb
+        val need = st?.needDb
         Meter(tr("SNR"), snr?.let { String.format(Locale.US, "%.1f dB", it) } ?: "—") { _ ->
             fun x(db: Double) = (size.width * (db / 40).coerceIn(0.0, 1.0)).toFloat()
             if (snr != null) {
@@ -194,10 +190,10 @@ private fun Meter(name: String, value: String, draw: androidx.compose.ui.graphic
 
 /** "SNR 22.5 dB · air-16qam needs ~11 · margin +11.5" (the mockup's .snrline). */
 @Composable
-private fun SnrLine(st: JsonObject?) {
-    val snr = st?.get("snr_db")?.jsonPrimitive?.doubleOrNull ?: return
-    val need = st["need_db"]?.jsonPrimitive?.doubleOrNull ?: return
-    val modem = st["modem"]?.jsonPrimitive?.contentOrNull ?: ""
+private fun SnrLine(st: RxStatusView?) {
+    val snr = st?.snrDb ?: return
+    val need = st.needDb ?: return
+    val modem = st.modem
     val margin = snr - need
     val t = tok()
     Text(trf("%s needs ~%s dB · margin %s dB", modem, String.format(Locale.US, "%.0f", need),
@@ -336,9 +332,7 @@ private fun FileCard() {
     val m = RxModel
     val f = m.file ?: return
     val t = tok()
-    fun b(k: String) = f[k]?.jsonPrimitive?.booleanOrNull == true
-    fun str(k: String) = f[k]?.jsonPrimitive?.contentOrNull ?: ""
-    val size = f["size"]?.jsonPrimitive?.intOrNull ?: 0
+    val size = f.size ?: 0
     val sizeText = when {
         size < 1000 -> "$size B"
         size < 1_000_000 -> String.format(Locale.US, "%.1f kB", size / 1000.0)
@@ -346,56 +340,56 @@ private fun FileCard() {
     }
     Card2 {
         when {
-            b("locked") -> {
+            f.locked == true -> {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon2(Ico.Lock, Modifier.size(26.dp), t.fg)
                     Text(tr("Encrypted · received complete"), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 }
-                if (b("wrong")) Notice(tr("Wrong passphrase (or the data was changed): check it with the sender and try again."), bad = true)
+                if (f.wrong == true) Notice(tr("Wrong passphrase (or the data was changed): check it with the sender and try again."), bad = true)
                 else Sub(tr("It opens only with the sender's passphrase."))
                 OutlinedTextField(m.passphrase, { m.passphrase = it }, Modifier.fillMaxWidth(),
                     label = { Text(tr("Passphrase")) }, singleLine = true, visualTransformation = PasswordVisualTransformation())
                 Btn2(if (m.opening) tr("Opening…") else tr("Open"), { m.openSealed() }, Modifier.fillMaxWidth(), BtnKind.Primary,
                     enabled = !m.opening && m.passphrase.isNotEmpty())
             }
-            str("bad").isNotEmpty() -> Notice(trf("Received, but it cannot be opened: %s", str("bad")), bad = true)
-            !b("complete") -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            !f.bad.isNullOrEmpty() -> Notice(trf("Received, but it cannot be opened: %s", f.bad), bad = true)
+            f.complete != true -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon2(Ico.File, Modifier.size(22.dp), t.muted)
                 Text(trf("Receiving %s%s: %d of %d part(s)",
-                    if (b("sealed")) tr("an encrypted file") else if (b("text")) tr("a text message") else str("name").ifEmpty { tr("a file") },
+                    if (f.sealed == true) tr("an encrypted file") else if (f.text == true) tr("a text message") else (f.name ?: "").ifEmpty { tr("a file") },
                     if (size > 0) ", $sizeText" else "",
-                    f["parts"]?.jsonPrimitive?.intOrNull ?: 0, f["n"]?.jsonPrimitive?.intOrNull ?: 0), fontWeight = FontWeight.SemiBold)
+                    f.parts ?: 0, f.n ?: 0), fontWeight = FontWeight.SemiBold)
             }
-            b("text") -> SelectionContainer {          // long press: copy the message
-                Text(str("message"), Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(t.raised)
+            f.text == true -> SelectionContainer {          // long press: copy the message
+                Text(f.message ?: "", Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(t.raised)
                     .border(1.dp, t.line, RoundedCornerShape(8.dp)).padding(12.dp), fontSize = 16.sp, lineHeight = 24.sp)
             }
             else -> {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Icon2(Ico.File, Modifier.size(40.dp), t.accent)
                     Column(Modifier.weight(1f)) {
-                        Text(str("name"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                        Text(sizeText + (if (b("crc_ok")) "" else "  ·  CRC MISMATCH: damaged"),
-                            style = monoStyle(12, color = if (b("crc_ok")) t.muted else t.bad))
+                        Text(f.name ?: "", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        Text(sizeText + (if (f.crcOk == true) "" else "  ·  CRC MISMATCH: damaged"),
+                            style = monoStyle(12, color = if (f.crcOk == true) t.muted else t.bad))
                     }
                 }
-                if (b("voice")) {
+                if (f.voice == true) {
                     val p = m.voicePath
                     if (p != null) Btn2(tr("Play voice message"), { UiHooks.playAudio(p) }, Modifier.fillMaxWidth(), BtnKind.Primary, Ico.Play)
                     else Sub(tr("Voice message: in the received folder."))
                 }
             }
         }
-        if (b("complete") && m.savedFile != null) Btn2(tr(if (b("text")) "Save message as…" else "Save file as…"),
+        if (f.complete == true && m.savedFile != null) Btn2(tr(if (f.text == true) "Save message as…" else "Save file as…"),
             { m.saveFileAs() }, Modifier.fillMaxWidth(), BtnKind.Plain, Ico.Save)
-        (f["signature"] as? JsonObject)?.let { Signature(it) }
+        f.signature?.let { Signature(it) }
     }
 }
 
 @Composable
-private fun Signature(s: JsonObject) {
+private fun Signature(s: SignatureInfo) {
     val t = tok()
-    val status = s["status"]?.jsonPrimitive?.contentOrNull ?: ""
+    val status = s.status
     val (ico, c) = when (status) {
         "trusted" -> Ico.ShieldOk to t.ok
         "unknown" -> Ico.ShieldQ to t.warn
@@ -408,8 +402,8 @@ private fun Signature(s: JsonObject) {
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Icon2(ico, Modifier.size(24.dp), c)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(s["text"]?.jsonPrimitive?.contentOrNull ?: "", fontSize = 13.sp, lineHeight = 18.sp)
-            if (status == "unknown") Btn2(tr("Trust this key"), { RxModel.trustSigner(s["line"]!!.jsonPrimitive.content) },
+            Text(s.text, fontSize = 13.sp, lineHeight = 18.sp)
+            if (status == "unknown") Btn2(tr("Trust this key"), { RxModel.trustSigner(s.line) },
                 kind = BtnKind.Plain, small = true)
         }
     }

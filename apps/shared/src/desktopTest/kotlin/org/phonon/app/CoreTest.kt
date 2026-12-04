@@ -48,16 +48,15 @@ class CoreTest {
         val rx = CoreReceiver(object : RxListener {
             override fun onEvent(kind: String, json: String) { if (kind == "done") done = true }
         })
-        fun status() = Json.parseToJsonElement(rx.statusJson(-20.0)).jsonObject
-        fun lamps(o: kotlinx.serialization.json.JsonObject) =
-            listOf("preamble", "header", "data", "picture").map { o[it]!!.jsonPrimitive.content }
-        fun pale(o: kotlinx.serialization.json.JsonObject) = o["pale"]!!.jsonArray.map { it.jsonPrimitive.content }
+        fun status() = rx.status(-20.0)
+        fun lamps(o: RxStatusView) = listOf("preamble", "header", "data", "picture").map { o.lamp(it) }
+        fun pale(o: RxStatusView) = o.pale
         try {
             val step = 9600                                    // 100 ms of 16-bit mono at 48 kHz
             var i = 0
             while (i < mono.size) {
                 rx.feedPcm16(mono.copyOfRange(i, minOf(mono.size, i + step))); i += step
-                merged = merged || status()["pilot_merged"]!!.jsonPrimitive.content == "true"
+                merged = merged || status().pilotMerged
             }
             val silence = ByteArray(step)
             fun quiet(seconds: Int) = repeat(seconds * 10) { rx.feedPcm16(silence) }
@@ -66,7 +65,7 @@ class CoreTest {
             assertTrue(done, "no done")
             assertTrue(merged, "pilot not merged for narrow-bpsk")
             var s = status()
-            assertTrue(s["content"]!!.jsonPrimitive.content == "text", s.toString())
+            assertTrue(s.content == "text", s.toString())
             assertTrue(lamps(s) == listOf("ok", "ok", "ok", "ok") && pale(s).isEmpty(), s.toString())
             quiet(7)
             s = status()

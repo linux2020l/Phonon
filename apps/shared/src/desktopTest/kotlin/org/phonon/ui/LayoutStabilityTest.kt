@@ -1,5 +1,7 @@
 package org.phonon.ui
 
+import org.phonon.app.RxStatusView
+import org.phonon.app.FileInfo
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -116,14 +118,12 @@ class LayoutStabilityTest {
         )
     }
 
-    private fun status(vararg lit: Pair<String, String>, snr: Double? = null, progress: String = "") = buildJsonObject {
-        for (n in listOf("input", "pilot", "preamble", "header", "data", "picture"))
-            put(n, lit.firstOrNull { it.first == n }?.second ?: "off")
-        if (snr != null) {
-            put("snr_db", snr); put("need_db", 14.0)
-            put("text", "SNR %.1f dB (needs ~14 for air-16qam: margin %+.1f)".format(java.util.Locale.US, snr, snr - 14))
-        }
-        if (progress.isNotEmpty()) put("progress", progress)
+    private fun status(vararg lit: Pair<String, String>, snr: Double? = null, progress: String = ""): RxStatusView {
+        fun l(n: String) = lit.firstOrNull { it.first == n }?.second ?: "off"
+        return RxStatusView(input = l("input"), pilot = l("pilot"), preamble = l("preamble"), header = l("header"),
+            data = l("data"), picture = l("picture"), snrDb = snr, needDb = snr?.let { 14.0 },
+            text = snr?.let { "SNR %.1f dB (needs ~14 for air-16qam: margin %+.1f)".format(java.util.Locale.US, it, it - 14) } ?: "",
+            progress = progress)
     }
 
     private fun rxReset() {
@@ -176,10 +176,8 @@ class LayoutStabilityTest {
     /** A file arrives instead of a picture (the file card instead of the picture area). */
     private fun rxFileSteps(): List<Step> {
         val m = RxModel
-        fun info(parts: Int, complete: Boolean) = buildJsonObject {
-            put("name", "notes.txt"); put("size", 4200); put("parts", parts); put("n", 3)
-            put("complete", complete); put("crc_ok", complete)
-        }
+        fun info(parts: Int, complete: Boolean) =
+            FileInfo(name = "notes.txt", size = 4200, parts = parts, n = 3, complete = complete, crcOk = complete)
         return listOf(
             Step("idle") { rxReset() },
             Step("listening") { m.listening = true; m.statusLine = "Listening…"; m.status = status("input" to "ok") },

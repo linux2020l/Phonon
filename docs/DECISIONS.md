@@ -77,7 +77,7 @@ replaced (text kept at the end).
 | H4 | Picture receivers: the memory of one picture | active | 2026-12-03 |
 | H5 | The apps: no core call or heavy work on the UI or microphone thread | active | 2026-12 |
 | I1 | Receivers without a shared global lock | active | 2026-12-04 |
-| I2 | A typed core API, the bindings thin wrappers over it | steps 1-2 done, 3-4 open | 2026-12-04 |
+| I2 | A typed core API, the bindings thin wrappers over it | steps 1-2 done, 3 in progress (3a done), 4 open | 2026-12-04 |
 | I3 | Python reaches the core through `phonon-py` only | done (with I4) | 2026-12-04 |
 | I4 | Python only on the core: no second implementation of the protocol | done | 2026-12-04 |
 | I5 | One Android UI: the old screens removed after parity | done | 2026-12-04 |
@@ -854,7 +854,14 @@ each), no Kotlin or CLI change; (3) Kotlin `@Serializable` classes + the contrac
 `HOME`, `WORLD` gone; each test its own transmitter, `two_transmitters_are_independent`).
 Left process-wide: the neural networks (`nets.rs`), as the core's decoder hook
 (`jscc::set_decoder`) is; a station's own networks need the core receiver to take a
-decoder. Steps 3, 4 open.
+decoder. Step 3 by groups of calls: (3a, 2026-12-04) the receiver's answers
+(`status_json`, `file_info`, `parts`) are Kotlin classes (`apps/shared/.../app/CoreTypes.kt`:
+`RxStatusView`, `FileInfo`, `SignatureInfo`, `Parts`, `LayoutInfo`), read through
+`CoreJson`; `CoreContractTest` receives real transmissions (signed text, sealed: no and a
+wrong passphrase) and fails on a key the core sends that Kotlin lacks or a Kotlin field
+the core never sent (checked: renaming `snr_db` on one side fails it). The receiver's
+events (`RxListener`) are still JSON. Next: 3b transmitter, 3c keys, 3d modems + probe,
+3e the rest (then `Core.str` private). Step 4 open.
 
 ### I3. Python reaches the core through `phonon-py` only
 **Decision**: `phonon-ffi` (C ABI through ctypes, `python/phonon/native.py`) is removed.

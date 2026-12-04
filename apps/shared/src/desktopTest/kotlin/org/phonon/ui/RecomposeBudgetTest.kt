@@ -1,5 +1,7 @@
 package org.phonon.ui
 
+import org.phonon.app.RxStatusView
+import org.phonon.app.FileInfo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Composer
 import androidx.compose.runtime.CompositionLocalProvider
@@ -80,11 +82,9 @@ class RecomposeBudgetTest {
         Step("quality 50 -> 51", 150, listOf("TxModemTable", "TxModems", "TxContent", "Dropdown")) { TxModel.quality = 51f },
     )
 
-    private fun status(snr: Double) = buildJsonObject {
-        for (n in listOf("input", "pilot", "preamble", "header", "data")) put(n, "ok")
-        put("picture", "warn"); put("snr_db", snr); put("need_db", 14.0)
-        put("text", "SNR $snr dB"); put("progress", "air-16qam — picture, 18 kB: 22 of 40")
-    }
+    private fun status(snr: Double) = RxStatusView(input = "ok", pilot = "ok", preamble = "ok", header = "ok",
+        data = "ok", picture = "warn", snrDb = snr, needDb = 14.0, text = "SNR $snr dB",
+        progress = "air-16qam — picture, 18 kB: 22 of 40")
     private val rxSetup: () -> Unit = {
         val m = RxModel
         m.listening = true; m.stopping = false; m.statusLine = "Listening…"; m.levelDb = -32.0; m.status = status(20.0)
