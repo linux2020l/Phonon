@@ -59,6 +59,8 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 | **performance presets from a benchmark** (the author: in 1.0) | open: Weak / Normal / Powerful per device class, what runs live and after Stop, default from a short benchmark (snapshot 21) |
 | microphone source Unprocessed by default | to check: the app takes "the first offered" (snapshot 21) |
 | a Windows installer | `:desktop:packageMsi` exists (WiX 3); a signed release build: open |
+| **live constellation view** on Receive (the author: in 1.0, 2026-12-04) | open: design first (section 1 item 5) |
+| **typed core API, I2** (the author: in 1.0, 2026-12-04, carefully) | open, after I4-I6: a tag before it starts; one group of calls per commit, the old call kept beside the new one until desktopTest, pytest and stream_regress (identical) pass on the new one, then the old one removed in its own commit; so any step is undone alone (`git revert`) or all of them by the tag |
 
 ## 3. After 1.0
 
@@ -87,6 +89,18 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 
 ## 4. Research and ideas (each: measure first, then a design for the author)
 
+**Apps**
+- SSTV picture fitting (the author's idea 2026-12-04, still to think over, not agreed): a
+  choice **Fill** (cover the mode's native frame, edges cut, today's only way) or **Fit**
+  (the whole picture scaled down, black bars). It must work together with the crop editor
+  (Settings "Crop after picking"): order photo -> crop (turn, mirror, frame) -> Fill / Fit
+  to the mode's native size -> callsign. Proposed: a "SSTV" ratio in the editor (the
+  mode's own, e.g. 5:4 for Martin M1) chosen by itself with Fill, so the frame is exactly
+  what goes on air and Fill cuts nothing more; Fit keeps the editor as it is; a mode
+  change never rewrites the user's crop (the preview shows the difference). No core or
+  on-air change (SSTV gets RGB at its size). `compare.py` then gives each SSTV mode its
+  native size too (today one 320x240 reference, Martin M1 padded to 320x256).
+
 **Receiver**
 - Chase combining of repeats (DECISIONS D5; the header's `round` is ready).
 - Decision-directed channel tracking: decoded codewords as extra pilots (dense QAM, motion).
@@ -100,7 +114,9 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 
 **Modems and format**
 - SC-FDE / DFT-s-OFDM for radios (3-5 dB lower PAPR): a plan first (snapshot 3, 13c).
-- Lower PAPR targets (DECISIONS B7): live A/B `abtest.py clip`.
+- Lower PAPR targets (DECISIONS B7): a PAPR-target option in the core's transmitter (design
+  first), then an `abtest.py` plan for the live A/B (the old `clip` plan went with the
+  Python twin, DECISIONS I4).
 - room-\* against heavy reverberation (E32: room-16qam limited by late echo above ~-13 dB):
   longer prefix, other carrier spacing (TX changes allowed for room-\*).
 - Bit loading / skipping notched carriers (E23, HARDWARE_TESTS run 17).
