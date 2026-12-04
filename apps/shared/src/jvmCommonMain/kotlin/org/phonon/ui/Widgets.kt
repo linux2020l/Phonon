@@ -1,10 +1,12 @@
 package org.phonon.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -28,6 +30,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -106,6 +110,22 @@ fun LabeledSlider(label: String, value: Float, range: ClosedFloatingPointRange<F
         Slider(value, onChange, valueRange = range, steps = steps)
     }
 }
+
+/**
+ * A button's text that changes with the state (Record / Stop recording): as wide as the
+ * widest of [others] too, so what stands beside the button does not jump (RULES 5).
+ */
+@Composable
+fun StableText(text: String, others: List<String>, fontSize: androidx.compose.ui.unit.TextUnit = androidx.compose.ui.unit.TextUnit.Unspecified) {
+    Box(contentAlignment = Alignment.Center) {
+        others.forEach { Text(it, Modifier.alpha(0f).clearAndSetSemantics {}, fontSize = fontSize, maxLines = 1) }
+        Text(text, fontSize = fontSize, maxLines = 1)
+    }
+}
+
+/** For a text field with a label: empty it is 67 dp high, with text 64, and what stands below
+ *  jumped at the first letter. */
+val fieldHeight = Modifier.heightIn(min = 68.dp)
 
 /** A short explanation under a control. */
 @Composable

@@ -166,7 +166,8 @@ private fun TxContent(wide: Boolean = false) {
             }
             "file" -> {
                 Text(if (t.file == null) tr("No file chosen") else t.fileName, fontWeight = FontWeight.SemiBold)
-                if (t.info.isNotEmpty() && t.file != null) Text(t.info, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                // (its line is there from the start: the size comes with the encoding, RULES 5)
+                Text(if (t.file != null) t.info else "", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { IncomingContent.pick("*/*") }) {
                         Text(tr("Pick file"))
@@ -176,7 +177,8 @@ private fun TxContent(wide: Boolean = false) {
             }
             "voice" -> {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { t.toggleVoice() }) { Text(if (t.recordingVoice) "■  Stop recording" else "●  Record") }
+                    Button(onClick = { t.toggleVoice() }) { 
+                        StableText(if (t.recordingVoice) tr("■  Stop recording") else tr("●  Record"), listOf(tr("■  Stop recording"), tr("●  Record"))) }
                     OutlinedButton(enabled = t.voice != null && !t.recordingVoice, onClick = { t.playVoice() }) { Text(tr("▶  Play")) }
                 }
                 Text(when {
@@ -184,12 +186,12 @@ private fun TxContent(wide: Boolean = false) {
                     t.voiceNote.isNotEmpty() -> t.voiceNote
                     t.voice == null -> tr("Record a voice message (Opus, ~0.8 kB per second of speech).")
                     else -> String.format(Locale.US, "%.1f s recorded · ", t.voiceSeconds) + t.info
-                }, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                }, fontSize = 12.sp, fontFamily = FontFamily.Monospace, minLines = 2)
             }
             else -> {
                 OutlinedTextField(t.text, { t.text = it }, Modifier.fillMaxWidth().heightIn(min = 120.dp),
                     label = { Text(tr("Message")) })
-                if (t.info.isNotEmpty() && t.text.isNotBlank()) Text(t.info, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                Text(if (t.text.isNotBlank()) t.info else "", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
             }
         }
     }
@@ -313,9 +315,11 @@ internal fun AirtimeCell(seconds: Double?, pending: Boolean, pulse: () -> Float,
 internal fun LongAirtimeNote() {
     val t = TxModel
     val over = SettingsStore.current.longAirtimeMin
-    val s = t.airtimes[t.modem] ?: return
-    if (over <= 0 || s <= over * 60.0) return
-    Text(trf("Long airtime with this modem: %s (over %d min)", durationText(s), over),
+    if (over <= 0) return
+    // its line is there from the start (RULES 5): the airtime comes after each change, and the
+    // Transmit button below used to jump as the warning came and went
+    val s = t.airtimes[t.modem] ?: 0.0
+    Text(if (s > over * 60.0) trf("Long airtime with this modem: %s (over %d min)", durationText(s), over) else "",
         fontSize = 12.sp, color = LocalSignal.current.warn)
 }
 
@@ -403,7 +407,7 @@ private fun TxAdvanced() {
                 Dropdown(tr("Band"), listOf("own" to tr("the modem's own band"), "1000-2000" to tr("1000-2000 Hz (narrow radio filter)"),
                     "300-2700" to tr("300-2700 Hz (SSB / voice channel)")), t.band, { t.band = it })
                 SwitchRow(tr("Encrypt"), tr("with a passphrase: NOT allowed on amateur bands"), t.encrypt) { t.encrypt = it }
-                if (t.encrypt) OutlinedTextField(t.passphrase, { t.passphrase = it }, Modifier.fillMaxWidth(),
+                if (t.encrypt) OutlinedTextField(t.passphrase, { t.passphrase = it }, fieldHeight.fillMaxWidth(),
                     label = { Text(tr("Passphrase")) }, singleLine = true, visualTransformation = PasswordVisualTransformation())
                 val k = remember { t.keyInfo() }
                 SwitchRow(tr("Sign"), if (k == null) "make a signing key first (Keys)" else "with my callsign: legal on amateur bands",

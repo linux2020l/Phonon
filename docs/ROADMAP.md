@@ -13,23 +13,20 @@ Updated 2026-12-04. A finding on the side of a step goes in here, not into the s
 
 ## 1. Now (in this order, agreed with the author 2026-12-04)
 
-1. **Automated UI tests** (UI rework, RULES 5): a UI test with every new feature;
-   Settings, Keys, Channel and Transmit's text / voice / file / queue states into
-   `LayoutStabilityTest`.
-2. **Live constellation view** on Receive (design first; snapshot "Queued for after the
+1. **Live constellation view** on Receive (design first; snapshot "Queued for after the
    rework"): a capped per-block event from the core while the UI asks for it, drawn on the
    waterfall's panel (FFT or constellation, a Settings option + a tap to switch).
-3. **Final UI polish**; UI v2 (the mockup's look, `org.phonon.ui2`) is paused until the
+2. **Final UI polish**; UI v2 (the mockup's look, `org.phonon.ui2`) is paused until the
    author decides; the loser of v1 / v2 is deleted then (snapshot "UI v2").
    At its very end: details and icons to redraw, which look better in the mockup artifact
    (the author will list them, 2026-12-04).
-4. **Notifications, done properly** (the author, 2026-12-04; design first): one while
+3. **Notifications, done properly** (the author, 2026-12-04; design first): one while
    transmitting too, with the files of the queue, a progress bar and Stop, next to the
    listening one; one for everything received (pictures, files, messages, voice). To check
    with it: Android has no foreground service for transmitting
    (`ListenService` is for the microphone only), so a long transmission with the screen off
    may be stopped by the system.
-5. **APK + live checks + checkpoint tag TX-7 / RX-15** (when the author is home with the
+4. **APK + live checks + checkpoint tag TX-7 / RX-15** (when the author is home with the
    phone): HARDWARE_TESTS.md section 4.
 
 ## 2. Release 1.0
@@ -40,7 +37,7 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 | item | status |
 |---|---|
 | new Compose screens, EN + UK | in use on both platforms; UI rework ongoing; UI v2 paused |
-| **final UI polish** (the author: in 1.0, 2026-12-04) | open: section 1 item 3; before it the author decides UI v1 or v2 (the other is deleted) and the UI tests of item 1 cover every screen |
+| **final UI polish** (the author: in 1.0, 2026-12-04) | open: section 1 item 2; before it the author decides UI v1 or v2 (the other is deleted); the UI tests cover every screen |
 | classic SSTV, main modes | done (40 modes, live) |
 | channel test with a verdict (snapshot 24) | Channel screen and verdict in the apps; verdict levels proven on live recordings (24.3): open; in 1.0 only levels 1 guaranteed, 2 reliable live and 4 at the edge (level 3 "maximum with Try harder" comes with Try harder, after 1.0) |
 | airtime estimate, crop, simple callsign on the picture | done |
@@ -50,7 +47,7 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 | **performance presets from a benchmark** (the author: in 1.0) | open: Weak / Normal / Powerful per device class, what runs live and after Stop, default from a short benchmark (snapshot 21) |
 | microphone source Unprocessed by default | to check: the app takes "the first offered" (snapshot 21) |
 | a Windows installer | `:desktop:packageMsi` exists (WiX 3); a signed release build: open |
-| **live constellation view** on Receive (the author: in 1.0, 2026-12-04) | open: design first (section 1 item 2) |
+| **live constellation view** on Receive (the author: in 1.0, 2026-12-04) | open: design first (section 1 item 1) |
 | typed core API (DECISIONS I2) | done |
 
 ## 3. After 1.0

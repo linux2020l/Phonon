@@ -67,11 +67,19 @@ fun TransmitDesktop() = CompactUi {
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 // the picture at most 360 dp high (the author: smaller), the packets below in the
                 // rest of the column (their own scroll when many); text and files take it all
-                TxMainArea(if (t.content == "picture" && !t.editing) Modifier.height(360.dp) else Modifier.weight(1f))
+                // (with a queue, which stands above it, two thirds of the column: three files used
+                // to leave 80 dp for the picture)
+                TxMainArea(when {
+                    TxQueue.entries.isNotEmpty() && !t.editing -> Modifier.weight(2f)
+                    t.content == "picture" && !t.editing -> Modifier.height(360.dp)
+                    else -> Modifier.weight(1f)
+                })
                 // (the map's place does not depend on the build: a change dims it, RULES 5)
                 if (t.mapRows.isNotEmpty() && !t.editing)
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { TxPacketMap(desk = true) }
-                else if (t.content == "picture" && !t.editing) Spacer(Modifier.weight(1f))
+                // the map's place is kept from the start, for a text too: the message field used
+                // to shrink by half at the first automatic build, in the middle of typing
+                else if (!t.editing) Spacer(Modifier.weight(1f))
             }
             Column(Modifier.width(400.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 TxModemTable(Modifier.weight(1f))
@@ -110,7 +118,8 @@ private fun TxToolbar() {
             "file" -> DeskButton(tr("Pick file…"), { IncomingContent.pick("*/*") },
                 primary = true)
             "voice" -> {
-                DeskButton(if (t.recordingVoice) tr("■  Stop recording") else tr("●  Record"), { t.toggleVoice() }, primary = true)
+                DeskButton(if (t.recordingVoice) tr("■  Stop recording") else tr("●  Record"), { t.toggleVoice() }, primary = true,
+                    others = listOf(tr("■  Stop recording"), tr("●  Record")))
                 DeskButton(tr("▶  Play"), { t.playVoice() }, enabled = t.voice != null && !t.recordingVoice)
             }
         }
@@ -167,7 +176,7 @@ private fun TxMainArea(modifier: Modifier) {
             else -> {
                 OutlinedTextField(t.text, { t.text = it }, Modifier.fillMaxWidth().weight(1f),
                     label = { Text(tr("Message")) }, textStyle = MaterialTheme.typography.bodyMedium)
-                if (t.info.isNotEmpty() && t.text.isNotBlank()) Text(t.info, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                Text(if (t.text.isNotBlank()) t.info else "", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
             }
         }
     }

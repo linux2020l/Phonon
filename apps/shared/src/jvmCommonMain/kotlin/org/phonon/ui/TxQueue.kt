@@ -55,7 +55,7 @@ object TxQueue {
 
     val entries = mutableStateListOf<QueueEntry>()
     var running by mutableStateOf(false)
-        private set
+        internal set                              // (the layout tests show a running queue)
     var note by mutableStateOf("")
 
     var sender: QueueSender = QueueTransmitter()

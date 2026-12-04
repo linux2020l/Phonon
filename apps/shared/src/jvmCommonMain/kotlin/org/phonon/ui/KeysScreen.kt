@@ -68,7 +68,7 @@ private fun MyKey(info: KeyInfo?, changed: () -> Unit) {
             var newCall by remember { mutableStateOf("") }
             var error by remember { mutableStateOf("") }
             Text(tr("No key yet."), fontWeight = FontWeight.SemiBold)
-            OutlinedTextField(newCall, { newCall = it.uppercase().take(16); error = "" }, Modifier.fillMaxWidth(),
+            OutlinedTextField(newCall, { newCall = it.uppercase().take(16); error = "" }, fieldHeight.fillMaxWidth(),
                 label = { Text(tr("Callsign")) }, singleLine = true)
             Button(enabled = newCall.isNotBlank(), onClick = {
                 runCatching { CoreKeys.make(newCall.trim()) }
@@ -120,7 +120,7 @@ private fun Trusted(keys: List<KeyInfo>, changed: () -> Unit) {
                     .onFailure { note = trf("Not added: %s", it.message); noteBad = true }
             }) { Text(tr("Trust")) }
         }
-        if (note.isNotEmpty()) Text(note, color = if (noteBad) sig.bad else sig.ok)
+        Text(note, color = if (noteBad) sig.bad else sig.ok)      // (its line is kept while empty: RULES 5)
         Hint(tr("Only add a key you got from its owner directly (in person, a call you recognise): anyone can make a key with any callsign. A received signed message also offers \"Trust this key\"."))
     }
 }

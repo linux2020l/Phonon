@@ -59,14 +59,16 @@ fun QueuePanel(desk: Boolean) {
                     Text(mark(e.state), Modifier.width(16.dp), fontSize = 14.sp, color = when (e.state) {
                         QState.Sent -> sig.ok; QState.Failed -> sig.bad; else -> MaterialTheme.colorScheme.onSurface })
                     Column(Modifier.weight(1f)) {
-                        Text(e.item.name, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (e.note.isNotEmpty()) Text(e.note, fontSize = 11.sp, color = sig.bad)
+                        // (two tight lines fit the row's height: an error does not push the rows below)
+                        Text(e.item.name, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (e.note.isNotEmpty()) Text(e.note, fontSize = 11.sp, lineHeight = 14.sp, color = sig.bad)
                     }
                     if (e.state == QState.Sending) QueueTime(e)
                     else Text(sizeText(e.item.size), fontSize = 12.sp, fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (e.state != QState.Preparing && e.state != QState.Sending)
-                        TextButton(onClick = { q.remove(e) }) { Text("✕", fontSize = 12.sp) }
+                    // (always there, greyed out while the file is on its way: RULES 5)
+                    TextButton(onClick = { q.remove(e) }, enabled = e.state != QState.Preparing && e.state != QState.Sending) {
+                        Text("✕", fontSize = 12.sp) }
                 }
             }
         }
@@ -74,14 +76,15 @@ fun QueuePanel(desk: Boolean) {
         val waiting = q.waiting()
         val canStart = !q.running && waiting > 0 && !TxModel.playing && !TxModel.keyMissing()
         val start = { q.start(SettingsStore.current.queueGapS.toDouble()) }
+        val labels = listOf(tr("Stop queue"), trf("Send queue (%d)", TxQueue.MAX_ITEMS))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (desk) {
-                if (q.running) DeskButton(tr("Stop queue"), { q.stop() }, color = sig.bad)
-                else DeskButton(trf("Send queue (%d)", waiting), start, enabled = canStart, primary = true)
+                if (q.running) DeskButton(tr("Stop queue"), { q.stop() }, color = sig.bad, others = labels)
+                else DeskButton(trf("Send queue (%d)", waiting), start, enabled = canStart, primary = true, others = labels)
                 DeskButton(tr("Clear"), { q.clear() }, enabled = !q.running)
             } else {
-                if (q.running) Button(onClick = { q.stop() }) { Text(tr("Stop queue")) }
-                else Button(onClick = start, enabled = canStart) { Text(trf("Send queue (%d)", waiting)) }
+                if (q.running) Button(onClick = { q.stop() }) { StableText(tr("Stop queue"), labels) }
+                else Button(onClick = start, enabled = canStart) { StableText(trf("Send queue (%d)", waiting), labels) }
                 OutlinedButton(onClick = { q.clear() }, enabled = !q.running) { Text(tr("Clear")) }
             }
         }

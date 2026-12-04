@@ -136,8 +136,12 @@ measured before and after, on both platforms (section 3). The rules found so far
 - **What comes later gets its place kept**: a line that a job fills (progress, a note, the
   SNR text) keeps its lines while empty; a button that is not usable now is greyed out,
   not removed; something whose height follows the content (the packet map) goes last, so
-  nothing stands under it. `LayoutStabilityTest` walks the screens through their states
-  and fails when an element moves; a new screen or state goes into it.
+  nothing stands under it. A button whose text changes is as wide as its widest text
+  (`StableText`). What the USER opens (a switch with its settings) may move only what stands
+  below it. `LayoutStabilityTest` walks every screen through its states and fails when an
+  element moves; a new screen or state goes into it (every new feature comes with its UI
+  test), and its pictures of the states are looked at too: a hole or a squeezed panel moves
+  nothing.
 - **A frequent change wakes only what shows it**: a value that changes many times (an
   airtime per modem, a lamp, a slider) is read by the smallest composable that shows it;
   one entry of a `SnapshotStateMap` is read through `derivedStateOf` (a plain read wakes

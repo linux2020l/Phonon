@@ -281,7 +281,7 @@ private fun PicturesSection() {
         }
         if (s.callsignOnPicture) {
             androidx.compose.material3.OutlinedTextField(s.callsign, { v -> set { it.copy(callsign = v.uppercase().take(16)) } },
-                Modifier.fillMaxWidth(), label = { Text(tr("Callsign")) }, singleLine = true)
+                fieldHeight.fillMaxWidth(), label = { Text(tr("Callsign")) }, singleLine = true)
             Segmented(tr("Corner"), listOf("top-left" to tr("↖"), "top-right" to tr("↗"), "bottom-left" to tr("↙"), "bottom-right" to tr("↘")),
                 s.callsignCorner) { v -> set { it.copy(callsignCorner = v) } }
             LabeledSlider(tr("Size"), s.callsignSize.toFloat(), 4f..20f, 15, { "${(it + 0.5f).toInt()} %" }) { v ->

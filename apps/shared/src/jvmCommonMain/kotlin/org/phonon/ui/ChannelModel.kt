@@ -33,18 +33,18 @@ object ChannelModel {
     var seconds by mutableStateOf(0.0)          // recorded so far
     var level by mutableStateOf<Double?>(null)  // input peak dBFS while recording
     var report by mutableStateOf<org.phonon.app.ProbeView?>(null)
-    /** Net data rate (bit/s) per modem with its defaults (core net_rate): the verdict's speed order. */
-    val rates = androidx.compose.runtime.mutableStateMapOf<String, Double>()
+    /** Net data rate (bit/s) per modem with its defaults (core net_rate): the verdict's speed
+     *  order. Set together with [report] ([withRates]): a list that gets its order later jumps
+     *  under the finger (RULES 5). */
+    var rates by mutableStateOf<Map<String, Double>>(emptyMap())
 
-    fun computeRates(ids: List<String>) {
-        val todo = ids.filter { it !in rates }
-        if (todo.isEmpty()) return
-        job("net-rates") {
-            for (id in todo) {
-                val v = runCatching { org.phonon.app.CoreModems.netRate(id) }.getOrNull() ?: continue
-                post { rates[id] = v }
-            }
-        }
+    /** The modems' rates for a report, on the job's thread; the ones known already are kept. */
+    private fun withRates(r: org.phonon.app.ProbeView): Pair<org.phonon.app.ProbeView, Map<String, Double>> {
+        val known = rates
+        // (a modem without a rate goes last, in the core's order)
+        return r to r.modems.mapNotNull { m ->
+            (known[m.id] ?: runCatching { org.phonon.app.CoreModems.netRate(m.id) }.getOrNull())?.let { m.id to it }
+        }.toMap()
     }
 
     /** The probe lasts this long (s); a recording must hold it whole. */
@@ -127,7 +127,7 @@ object ChannelModel {
         state = "analysing"
         note = tr("Analysing…")
         job("probe-analyse") {
-            val r = runCatching { org.phonon.app.CoreProbe.analyze(bytes) }
+            val r = runCatching { withRates(org.phonon.app.CoreProbe.analyze(bytes)) }
             post { finish(r) }
         }
     }
@@ -138,7 +138,7 @@ object ChannelModel {
             if (bytes == null) return@openFile
             post { state = "analysing"; note = tr("Analysing the recording…"); report = null }
             job("probe-analyse") {
-                val r = runCatching { org.phonon.app.CoreProbe.analyzeWav(bytes) }
+                val r = runCatching { withRates(org.phonon.app.CoreProbe.analyzeWav(bytes)) }
                 post { finish(r) }
             }
         }
@@ -159,9 +159,9 @@ object ChannelModel {
         note = tr("Stopped.")
     }
 
-    private fun finish(r: Result<org.phonon.app.ProbeView>) {
+    private fun finish(r: Result<Pair<org.phonon.app.ProbeView, Map<String, Double>>>) {
         state = "idle"
-        r.onSuccess { report = it; note = "" }
+        r.onSuccess { (view, speeds) -> rates = speeds; report = view; note = "" }
             .onFailure { note = trf("No probe found in the recording (%s). Was it playing, and loud enough?", it.message) }
     }
 }

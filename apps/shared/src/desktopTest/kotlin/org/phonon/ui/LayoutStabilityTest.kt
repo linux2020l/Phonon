@@ -2,7 +2,8 @@ package org.phonon.ui
 
 import org.phonon.app.RxStatusView
 import org.phonon.app.FileInfo
-import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -15,6 +16,16 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.test.runDesktopComposeUiTest
@@ -56,6 +67,7 @@ class LayoutStabilityTest {
     private val knownMovers = mapOf(
         "PREAMBLE LOG" to "the last card: results, files and packets above it come with what arrives",
         "12:00:01  preamble" to "a line of the preamble log (the last card)",
+        "b.zip" to "a failed file of the queue: its name makes room for the error inside its own row",
         "No preambles yet." to "the preamble log's hint (the last card)",
     )
 
@@ -73,9 +85,31 @@ class LayoutStabilityTest {
     @Test fun receiveFilePc() = check("Receive file PC", 1400, 900, rxFileSteps()) { CompactUi { ReceiveScreen(true) } }
     @Test fun receiveFilePhone() = check("Receive file phone", 412, 900, rxFileSteps()) { CompactPhone { ReceiveScreen(false) } }
 
+    @Test fun transmitTextPc() = check("Transmit text PC", 1400, 900, textSteps()) { TransmitDesktop() }
+    @Test fun transmitTextPhone() = check("Transmit text phone", 412, 900, textSteps()) { CompactPhone { TransmitPhone() } }
+    @Test fun transmitFilePc() = check("Transmit file PC", 1400, 900, fileSteps()) { TransmitDesktop() }
+    @Test fun transmitFilePhone() = check("Transmit file phone", 412, 900, fileSteps()) { CompactPhone { TransmitPhone() } }
+    @Test fun transmitVoicePc() = check("Transmit voice PC", 1400, 900, voiceSteps()) { TransmitDesktop() }
+    @Test fun transmitVoicePhone() = check("Transmit voice phone", 412, 900, voiceSteps()) { CompactPhone { TransmitPhone() } }
+    @Test fun transmitQueuePc() = check("Transmit queue PC", 1400, 900, queueSteps()) { TransmitDesktop() }
+    @Test fun transmitQueuePhone() = check("Transmit queue phone", 412, 900, queueSteps()) { CompactPhone { TransmitPhone() } }
+    @Test fun channelPc() = check("Channel PC", 1400, 900, channelSteps()) { ChannelScreen(true) }
+    @Test fun channelPhone() = check("Channel phone", 412, 900, channelSteps()) { CompactPhone { ChannelScreen(false) } }
+    @Test fun settingsPc() = check("Settings PC", 1400, 900, settingsSteps()) { SettingsScreen(true, "test") }
+    @Test fun settingsPhone() = check("Settings phone", 412, 900, settingsSteps()) { CompactPhone { SettingsScreen(false, "test") } }
+    @Test fun keysPc() = withKeys { check("Keys PC", 1400, 900, keysSteps()) { KeysScreen(true) } }
+    @Test fun keysPhone() = withKeys { check("Keys phone", 412, 900, keysSteps()) { CompactPhone { KeysScreen(false) } } }
+
     // ---- the states -------------------------------------------------------------------
 
-    private class Step(val name: String, val set: () -> Unit)
+    /**
+     * One state of the screen. [set] changes the models; [act] uses the screen itself (a
+     * click). [under]: the USER did this step at the element with this text (a switch that
+     * opens its settings): what stands below that element may move, the element itself and
+     * everything above it may not.
+     */
+    private class Step(val name: String, val under: String? = null, val act: (ComposeUiTest.() -> Unit)? = null,
+                       val set: () -> Unit = {})
 
     private val card: ByteArray by lazy {
         PlatformImages.png(Pixels(640, 480, IntArray(640 * 480) { 0xFF336699.toInt() }))
@@ -116,6 +150,168 @@ class LayoutStabilityTest {
             Step("a build ends while cropping") { t.builtKey = t.key(); t.plan = "air-16qam · 14.0 s · 2 blocks" },
             Step("crop done") { t.editing = false },
         )
+    }
+
+    /** The transmit screen empty, with this kind of content chosen. */
+    private fun txReset(kind: String) {
+        txSteps().first().set()
+        val t = TxModel
+        t.content = kind; t.text = ""; t.file = null; t.fileName = ""; t.voice = null; t.voiceName = ""
+        t.voiceSeconds = 0.0; t.recordingVoice = false; t.voiceNote = ""; t.incomingNote = ""
+        t.airtimes.clear(); TxQueue.entries.clear(); TxQueue.note = ""; TxQueue.running = false
+    }
+
+    /** From the content chosen to sent: the same for a text, a file and a voice message. */
+    private fun sendSteps(info: String): List<Step> {
+        val t = TxModel
+        return listOf(
+            Step("encoding") { t.encoding = true },
+            Step("encoded") { t.encoding = false; t.info = info },
+            Step("a long airtime is known") { t.airtimes["air-16qam"] = 1500.0 },
+            Step("building") { t.building = true },
+            Step("built") {
+                t.building = false
+                t.mapRows = listOf(MapRowTx(0, "file", 12, 16))
+                t.blocks = listOf(TxBlockUi(0.0, 4.0, (0 until 16).map { 0 to it }))
+                t.airtime = 4.0; t.plan = "air-16qam · 4.0 s · 1 block · 16 packets"; t.builtKey = t.key()
+            },
+            Step("playing") { t.playing = true; t.playingAirtime = 4.0; t.position = 1.0 },
+            Step("played") { t.playing = false; t.position = 0.0; t.playNote = "Sent: 4.0 s." },
+            Step("changed (rebuilding)") { t.grey = !t.grey; t.building = true },
+            Step("build failed") {
+                t.building = false; t.builtKey = null; t.failedKey = t.key(); t.plan = "Error: test failure"
+            },
+        )
+    }
+
+    private fun textSteps() = listOf(
+        Step("empty") { txReset("text") },
+        Step("typed") { TxModel.text = "73 de TEST1" },
+    ) + sendSteps("11 bytes") + Step("a second line") { TxModel.text = "73 de TEST1\nGL" }
+
+    private fun fileSteps() = listOf(
+        Step("empty") { txReset("file") },
+        Step("picked") { TxModel.file = ByteArray(4200); TxModel.fileName = "notes.txt" },
+    ) + sendSteps("4.2 kB, sent as 2.9 kB")
+
+    private fun voiceSteps() = listOf(
+        Step("empty") { txReset("voice") },
+        Step("recording") { TxModel.recordingVoice = true },
+        Step("recorded") {
+            TxModel.recordingVoice = false; TxModel.voice = ByteArray(3000); TxModel.voiceName = "voice.opus"
+            TxModel.voiceSeconds = 4.2
+        },
+    ) + sendSteps("3.0 kB")
+
+    /** Three files in the queue, sent one by one; the second fails. */
+    private fun queueSteps(): List<Step> {
+        val q = TxQueue
+        fun set(i: Int, s: QState, note: String = "") { q.entries[i].state = s; q.entries[i].note = note }
+        return listOf(
+            Step("waiting") {
+                txReset("picture")
+                listOf("a.png", "b.zip", "c.txt").forEach { n ->
+                    q.entries.add(QueueEntry(Incoming.Item(n, 24_000) { ByteArray(0).inputStream() }))
+                }
+            },
+            Step("preparing") { q.running = true; set(0, QState.Preparing) },
+            Step("sending") { set(0, QState.Sending); q.entries[0].airtime = 14.0; q.entries[0].played = 3.0 },
+            Step("the next one is prepared") { set(0, QState.Sent); set(1, QState.Preparing) },
+            Step("it fails") { set(1, QState.Failed, "Cannot encode: test failure") },
+            Step("the last one is prepared") { set(2, QState.Preparing) },
+            Step("the last one is sent") { set(2, QState.Sending); q.entries[2].airtime = 9.0 },
+            Step("finished") { set(2, QState.Sent); q.running = false },
+        )
+    }
+
+    private fun channelSteps(): List<Step> {
+        val c = ChannelModel
+        // (ids the core does not know: no rates are worked out behind the test's back)
+        val ids = listOf("test-a" to 9.0, "test-b" to 5.0, "test-c" to 1.0, "test-d" to -4.0)
+        val report = org.phonon.app.ProbeView(clockPpm = 12.0, peakDbfs = -9.0, noiseDbfs3k = -61.0,
+            bands = listOf(org.phonon.app.ProbeBand(name = "air", lo = 1000.0, hi = 11000.0, snr = 31.0, sir = 28.0, eff = 26.0)),
+            response = (0..40).map { listOf(100.0 * Math.pow(220.0, it / 40.0), -it / 4.0) },
+            modems = ids.map { (id, m) -> org.phonon.app.ModemMargin(id = id, eff = 26.0, margin = m) })
+        return listOf(
+            Step("idle") { c.state = "idle"; c.note = ""; c.report = null; c.level = null; c.seconds = 0.0; c.rates = emptyMap() },
+            Step("playing") { c.state = "playing"; c.note = "Playing the probe (12.8 s)…" },
+            Step("played") { c.state = "idle"; c.note = "Probe played. The other device analyses its recording." },
+            Step("recording") {
+                c.state = "recording"
+                c.note = "Recording: start the probe on the other device now (Channel → Play probe)."
+            },
+            Step("sound comes in") { c.seconds = 3.0; c.level = -14.0 },
+            Step("analysing") { c.state = "analysing"; c.note = "Analysing…" },
+            // (the speeds come with the report: they used to come one by one and re-sort the list)
+            Step("the verdict") {
+                c.state = "idle"; c.note = ""; c.report = report
+                c.rates = mapOf("test-a" to 9_000.0, "test-b" to 30_000.0, "test-c" to 60_000.0, "test-d" to 90_000.0)
+            },
+            Step("another measurement") { c.state = "playing"; c.note = "Playing the probe (12.8 s)…" },
+            Step("self-test") { c.state = "self"; c.report = null; c.note = "Self-test: playing and recording on this device…" },
+            Step("no probe found") {
+                c.state = "idle"; c.note = "No probe found in the recording (too quiet). Was it playing, and loud enough?"
+            },
+        )
+    }
+
+    private fun settingsSteps(): List<Step> {
+        fun set(f: (Settings) -> Settings) = SettingsStore.update(f)
+        return listOf(
+            Step("defaults") { set { Settings() }; UiHooks.pickFolder = { _, cb -> cb(null) } },
+            // work elsewhere in the app changes nothing here
+            Step("listening and sending") { RxModel.listening = true; TxModel.playing = true; TxModel.encoding = true },
+            Step("stopped") { RxModel.listening = false; TxModel.playing = false; TxModel.encoding = false },
+            Step("waterfall off", under = "the spectrum over time") { set { it.copy(waterfall = false) } },
+            Step("waterfall on", under = "the spectrum over time") { set { it.copy(waterfall = true) } },
+            Step("callsign on the picture", under = "Callsign on the picture") {
+                set { it.copy(callsignOnPicture = true, callsign = "TEST1") }
+            },
+            Step("a mode family opened", under = "Neural (ML)", act = { press("Neural (ML)") }),
+            Step("its modes hidden") { set { s -> s.copy(hidden = TxModel.modems.filter { it.family == "neural" }.map { it.id }.toSet()) } },
+            Step("a folder chosen", under = "Received pictures and files") { set { it.copy(receivedFolder = "C:/received") } },
+            Step("light theme") { set { it.copy(theme = "Light") } },
+        )
+    }
+
+    private var friend = ""                      // the line of somebody else's key
+
+    private fun keysSteps() = listOf(
+        Step("no key"),
+        Step("a callsign typed", act = { onNode(hasSetTextAction() and hasText("Callsign")).performTextInput("TEST1") }),
+        Step("key made", under = "MY KEY", act = { press("Make key") }),
+        Step("copied", act = { press("Copy my key") }),
+        Step("a wrong key added", act = {
+            onNode(hasSetTextAction() and hasText("CALLSIGN KEY", substring = true)).performTextInput("TEST2 nonsense")
+            press("Trust")
+        }),
+        Step("a right one typed", act = {
+            onNode(hasSetTextAction() and hasText("CALLSIGN KEY", substring = true)).performTextReplacement(friend)
+        }),
+        Step("trusted", under = "TRUSTED KEYS", act = { press("Trust") }),
+        Step("remove asked", act = { press("Remove") }),
+        Step("kept", act = { press("Keep") }),
+    )
+
+    /** A key folder of the test's own, and a second person's key line. */
+    private fun withKeys(body: () -> Unit) {
+        fun home() = java.nio.file.Files.createTempDirectory("keys").toString()
+        org.phonon.app.CoreStation.setHome(home())
+        org.phonon.app.CoreKeys.make("TEST2")
+        friend = org.phonon.app.CoreKeys.mine()!!.line
+        org.phonon.app.CoreStation.setHome(home())
+        body()
+    }
+
+    /** A click without scrolling to the element (a scroll would move everything). */
+    private fun ComposeUiTest.press(text: String) {
+        onNodeWithText(text).performSemanticsAction(SemanticsActions.OnClick)
+    }
+
+    /** The real clipboard is not touched (RULES 1). */
+    private val clipboard = object : ClipboardManager {
+        override fun getText(): AnnotatedString? = null
+        override fun setText(annotatedString: AnnotatedString) {}
     }
 
     private fun status(vararg lit: Pair<String, String>, snr: Double? = null, progress: String = ""): RxStatusView {
@@ -207,8 +403,11 @@ class LayoutStabilityTest {
             runDesktopComposeUiTest(w, h) {
                 runOnIdle { steps.first().set() }
                 setContent {
-                    CompositionLocalProvider(LocalDensity provides Density(1f)) {
-                        Box(Modifier.size(DpSize(w.dp, h.dp))) { PhononTheme(true) { content() } }
+                    CompositionLocalProvider(LocalDensity provides Density(1f), LocalClipboardManager provides clipboard) {
+                        PhononTheme(true) {
+                            // (the app's background, so the pictures look like the app)
+                            Surface(Modifier.size(DpSize(w.dp, h.dp)), color = MaterialTheme.colorScheme.background) { content() }
+                        }
                     }
                 }
                 waitForIdle()
@@ -216,13 +415,18 @@ class LayoutStabilityTest {
                 var prev = steps.first().name
                 for (s in steps.drop(1)) {
                     runOnIdle { s.set() }
+                    s.act?.invoke(this)
                     waitForIdle()
                     val after = anchors()
                     val changed = before.keys.filter { it in after && !same(before[it]!!, after[it]!!) }
                     // a word set bold (a lit lamp, the selected tab) is a pixel or two wider in
                     // the same row: listed, not judged
                     val (jit, moving) = changed.partition { jitter(before[it]!!, after[it]!!) }
-                    val (ok, real) = moving.partition { k -> knownMovers.keys.any { k.startsWith(it) } }
+                    // a step of the user's: what stands under the element used may move
+                    val from = s.under?.let { u -> before.entries.firstOrNull { it.key.contains(u) }?.value?.top
+                        ?: error("$screen, ${s.name}: no '$u' on screen") }
+                    val (ok, real) = moving.partition { k ->
+                        knownMovers.keys.any { k.startsWith(it) } || from != null && before[k]!!.top > from + 0.5f }
                     val moved = real.map { k -> "'${k.substringBefore('#').take(40)}' ${delta(before[k]!!, after[k]!!)}" }
                     val came = after.keys.filter { it !in before }.map { it.substringBefore('#').take(30) }
                     val went = before.keys.filter { it !in after }.map { it.substringBefore('#').take(30) }
@@ -296,7 +500,10 @@ class LayoutStabilityTest {
         val t = TxModel; val m = RxModel
         return listOf(t::content, t::image, t::imageName, t::preview, t::info, t::editing, t::encoding, t::building,
             t::playing, t::mapRows, t::blocks, t::builtKey, t::failedKey, t::plan, t::playNote, t::airtime,
-            t::playingAirtime, t::position, t::quality, t::modem, t::family, t::encrypt,
+            t::playingAirtime, t::position, t::quality, t::modem, t::family, t::encrypt, t::grey,
+            t::text, t::file, t::fileName, t::voice, t::voiceName, t::voiceSeconds, t::recordingVoice, t::voiceNote,
+            t::incomingNote, TxQueue::running, TxQueue::note, UiHooks::pickFolder,
+            ChannelModel::state, ChannelModel::note, ChannelModel::seconds, ChannelModel::level, ChannelModel::report,
             m::listening, m::stopping, m::statusLine, m::levelDb, m::status, m::picture, m::caption, m::result,
             m::file, m::savedFile, m::voicePath)
     }
@@ -314,6 +521,8 @@ class LayoutStabilityTest {
         m.mapRows.clear(); m.mapRows.putAll(v[p.size + 2] as Map<Int, MapRowRx>)
         m.mapCells.clear(); m.mapCells.addAll(v[p.size + 3] as Set<Long>)
         m.mapVersion++
+        TxModel.airtimes.clear(); TxQueue.entries.clear(); ChannelModel.rates = emptyMap()
+        SettingsStore.update { Settings() }
     }
 }
 

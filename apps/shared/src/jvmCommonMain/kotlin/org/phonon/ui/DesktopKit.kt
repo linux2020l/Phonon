@@ -59,16 +59,17 @@ fun CompactUi(content: @Composable () -> Unit) =
 
 private val small = PaddingValues(horizontal = 14.dp, vertical = 0.dp)
 
-/** A button 32 dp high; primary = filled, else outlined. */
+/** A button 32 dp high; primary = filled, else outlined. [others]: the texts it shows in
+ *  other states (its width fits them all: StableText). */
 @Composable
 fun DeskButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
-               primary: Boolean = false, color: Color? = null) {
+               primary: Boolean = false, color: Color? = null, others: List<String> = emptyList()) {
     val shape = RoundedCornerShape(6.dp)
     if (primary || color != null) Button(onClick, modifier.height(32.dp), enabled, shape = shape, contentPadding = small,
         colors = if (color != null) ButtonDefaults.buttonColors(containerColor = color) else ButtonDefaults.buttonColors()) {
-        Text(text, fontSize = 13.sp, maxLines = 1)
+        StableText(text, others, 13.sp)
     } else OutlinedButton(onClick, modifier.height(32.dp), enabled, shape = shape, contentPadding = small) {
-        Text(text, fontSize = 13.sp, maxLines = 1)
+        StableText(text, others, 13.sp)
     }
 }
 

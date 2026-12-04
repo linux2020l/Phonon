@@ -70,19 +70,17 @@ private fun ChannelMeasure() {
             OutlinedButton(enabled = !busy, onClick = { c.record(self = true) }) { Text(tr("Self-test (this device)")) }
             OutlinedButton(enabled = !busy, onClick = { c.openRecording() }) { Text(tr("Open recording")) }
         }
-        when (c.state) {
-            "recording", "self" -> {
-                Text(String.format(Locale.US, "Recording %.0f s · input %s", c.seconds,
-                    c.level?.let { String.format(Locale.US, "%.0f dBFS", it) } ?: "–"), fontWeight = FontWeight.SemiBold)
-                if (c.state == "recording") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(enabled = c.seconds > ChannelModel.PROBE_S, onClick = { c.analyse() }) { Text(tr("Analyse now")) }
-                    OutlinedButton(onClick = { c.cancel() }) { Text(tr("Cancel")) }
-                }
-            }
-            "playing" -> OutlinedButton(onClick = { c.cancel() }) { Text(tr("Stop")) }
+        // always there, greyed out when not in use (RULES 5): these buttons and the notes used
+        // to come and go in the middle of the card; the notes now have their lines at its end
+        val recording = c.state == "recording"
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(enabled = recording && c.seconds > ChannelModel.PROBE_S, onClick = { c.analyse() }) { Text(tr("Analyse now")) }
+            OutlinedButton(enabled = recording || c.state == "playing", onClick = { c.cancel() }) { Text(tr("Stop")) }
         }
-        if (c.note.isNotEmpty()) Text(c.note, fontSize = 13.sp)
         Hint(tr("Self-test: this device's own speaker to its own microphone (a rough look). The speaker and level are Transmit's (Speaker) and Settings' (Audio)."))
+        Text(if (recording || c.state == "self") String.format(Locale.US, "Recording %.0f s · input %s", c.seconds,
+            c.level?.let { String.format(Locale.US, "%.0f dBFS", it) } ?: "–") else "", fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(c.note, fontSize = 13.sp, minLines = 2)
     }
 }
 
@@ -95,8 +93,7 @@ private fun ChannelVerdict() {
     val order = t.modems.map { it.id }
     val modems = r.modems.map { Triple(it.id, it.margin, it.eff) }
     // fastest = the highest net data rate (overhead aside: a small picture's airtime is all
-    // preamble and header); the core's table order fills in until the rates are known
-    androidx.compose.runtime.LaunchedEffect(r) { ChannelModel.computeRates(modems.map { it.first }) }
+    // preamble and header); the rates come with the report, so the list is never re-sorted
     fun speed(id: String) = ChannelModel.rates[id]?.let { -it } ?: (1e9 + order.indexOf(id).let { i -> if (i < 0) 999 else i })
     val safe = modems.filter { it.second >= 3.0 }.sortedBy { speed(it.first) }
     Section(tr("Verdict")) {
