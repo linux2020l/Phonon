@@ -1,10 +1,14 @@
 # Rules for changing Phonon
 
-All code in this project is written by Claude Code with the author. These rules come from
-the core's stability rework (2026-11-30 .. 12-03, [DECISIONS.md](DECISIONS.md) H). They
-are what went wrong once, what found it, and how to keep it from coming back. Read them
-before a change to the core, the apps or the tools. Section 6 holds the older rules from the
-protocol work (formerly DECISIONS.md G).
+**What**: what never to do, the checks a change needs (with times and what "pass" means), how
+work is done, and the UI rules. **Read** before a change to the core, the apps or the tools.
+**Not here**: why the protocol is as it is ([DECISIONS.md](DECISIONS.md)), every command
+([COMMANDS.md](COMMANDS.md)).
+
+All code in this project is written by Claude Code with the author. Sections 1-5 come from
+the core's stability rework (2026-11-30 .. 12-03, DECISIONS H) and the UI rework (12-04):
+what went wrong once, what found it, and how to keep it from coming back. Section 6 holds
+the older lessons from the protocol work.
 
 ## 1. Never
 
@@ -60,9 +64,12 @@ Run from `core/` unless noted. Say how long each run takes before starting it.
 | UI hunt (a UI change) | `.\gradlew.bat :shared:desktopTest --tests "org.phonon.ui.MonkeyTest" -Pmonkey=2000 -PmonkeySeed=N` (from `android/`; steps in `build/reports/monkey`) | ~3 min | OK in both windows |
 | Python | `& $py -m pytest tests/test_core.py` (from `python/`; rebuild `phonon_core` with maturin first) | ~4 min | all green |
 | transmitter audio | `cargo run --release -p phonon-core --example tx_check -- hash OUT` and compare with the reference hash file | a few min | identical unless the audio is meant to change (then TX_VERSION) |
+| Python, all (before a commit that changes behaviour) | `& $py -m pytest` (from `python/`) | ~12 min | all green (E33: two failures of an earlier commit went unseen because only parts were run) |
+| PC app (after an app change) | `.\gradlew.bat :desktop:createDistributable` then `& $py ../python/make_shortcut.py` (from `android/`) | ~2 min | the installed app is the new one |
 
 The current baselines are named in [VERSIONS.md](VERSIONS.md). If some cases get better and
-others get worse, show the numbers and let the author decide.
+others get worse, show the numbers and let the author decide. The APK is built only when
+the author asks (the phone must be at hand).
 
 ## 3. How work is done
 
