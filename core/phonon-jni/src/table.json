@@ -99,37 +99,37 @@
    "analog": false,
    "band": true,
    "description": "OFDM 1024QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms",
-   "info": "OFDM 1024QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc23, fast header, depth 48, repair 20%\nEXPERIMENTAL: live over the air, phone at the laptop: 4K photo at 53 kbit/s net (2026-11-26); cable ~70 with LDPC 7/8 (simulated)"
+   "info": "OFDM 1024QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc23, air header, depth 48, repair 20%\nEXPERIMENTAL: live over the air, phone at the laptop: 4K photo at 53 kbit/s net (2026-11-26); cable ~70 with LDPC 7/8 (simulated)"
   },
   "air-1024qam-lo64": {
    "analog": false,
    "band": false,
    "description": "OFDM 1024QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms",
-   "info": "OFDM 1024QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc23, fast header, depth 48, repair 20%\nEXPERIMENTAL: air-1024qam with the carriers below 2.7 kHz at 64QAM (a speaker's weak low end; E23): 5 % slower, should decode where air-1024qam just fails; not tested live yet"
+   "info": "OFDM 1024QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc23, air header, depth 48, repair 20%\nEXPERIMENTAL: air-1024qam with the carriers below 2.7 kHz at 64QAM (a speaker's weak low end; E23): 5 % slower, should decode where air-1024qam just fails; not tested live yet"
   },
   "air-16qam": {
    "analog": false,
    "band": true,
    "description": "OFDM 16QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms",
-   "info": "OFDM 16QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc23, fast header, depth 24, repair 20%\nfastest at close range (laptop <-> phone, < 1 m) and for the audio cable; a moving hand or phone costs blocks"
+   "info": "OFDM 16QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc23, air header, depth 24, repair 20%\nfastest at close range (laptop <-> phone, < 1 m) and for the audio cable; a moving hand or phone costs blocks"
   },
   "air-256qam": {
    "analog": false,
    "band": true,
    "description": "OFDM 256QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms",
-   "info": "OFDM 256QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc23, fast header, depth 48, repair 20%\nEXPERIMENTAL: close range or cable (simulated from ~33 dB SNR; ~42 kbit/s net, 58 with LDPC 7/8); not tested live yet"
+   "info": "OFDM 256QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc23, air header, depth 48, repair 20%\nEXPERIMENTAL: close range or cable (simulated from ~33 dB SNR; ~42 kbit/s net, 58 with LDPC 7/8); not tested live yet"
   },
   "air-4096qam": {
    "analog": false,
    "band": true,
    "description": "OFDM 4096QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms",
-   "info": "OFDM 4096QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc23, fast header, depth 64, repair 20%\nEXPERIMENTAL: 12 bits per carrier, ~61 kbit/s net; simulated from ~48 dB, with a raw BER of 1 % from the DAC limit alone: cable first"
+   "info": "OFDM 4096QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc23, air header, depth 64, repair 20%\nEXPERIMENTAL: 12 bits per carrier, ~61 kbit/s net; simulated from ~48 dB, with a raw BER of 1 % from the DAC limit alone: cable first"
   },
   "air-64qam": {
    "analog": false,
    "band": true,
    "description": "OFDM 64QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms",
-   "info": "OFDM 64QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc23, fast header, depth 32, repair 20%\nEXPERIMENTAL: needs a very clean path (phone right at the speaker); failed live at ~1 m (2026-11-25)"
+   "info": "OFDM 64QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc23, air header, depth 32, repair 20%\nEXPERIMENTAL: needs a very clean path (phone right at the speaker); failed live at ~1 m (2026-11-25)"
   },
   "air-analog": {
    "analog": true,
@@ -141,25 +141,25 @@
    "analog": false,
    "band": true,
    "description": "OFDM BPSK (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms",
-   "info": "OFDM BPSK (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc12, fast header, depth 6, repair 20%\nclose range, most robust of the air modes"
+   "info": "OFDM BPSK (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc12, air header, depth 6, repair 20%\nclose range, most robust of the air modes"
   },
   "air-jscc-c16-ml": {
    "analog": true,
    "band": false,
-   "description": "ANALOG picture (experimental), line scan over OFDM (air profile, 1564 carriers in 12 bands of rows): noise softens it, a lost band costs lines, never the whole picture",
-   "info": "ANALOG picture (experimental), line scan over OFDM (air profile, 1564 carriers in 12 bands of rows): noise softens it, a lost band costs lines, never the whole picture\nDeepJSCC (E27): the picture as analog values from a neural network, no FEC or packets: it degrades gradually with noise. NEURAL V1 (c16), older: more robust below 10 dB, a lower ceiling; up to 480p"
+   "description": "NEURAL picture (experimental), DeepJSCC model c16 over OFDM (air profile, 1564 carriers): a network sends the picture as analog values, noise blurs it gradually",
+   "info": "NEURAL picture (experimental), DeepJSCC model c16 over OFDM (air profile, 1564 carriers): a network sends the picture as analog values, noise blurs it gradually\nDeepJSCC (E27): the picture as analog values from a neural network, no FEC or packets: it degrades gradually with noise. NEURAL V1 (c16), older: more robust below 10 dB, a lower ceiling; up to 480p"
   },
   "air-jscc-h16-ml": {
    "analog": true,
    "band": false,
-   "description": "ANALOG picture (experimental), line scan over OFDM (air profile, 1564 carriers in 12 bands of rows): noise softens it, a lost band costs lines, never the whole picture",
-   "info": "ANALOG picture (experimental), line scan over OFDM (air profile, 1564 carriers in 12 bands of rows): noise softens it, a lost band costs lines, never the whole picture\nDeepJSCC (E27): the picture as analog values from a neural network, no FEC or packets: it degrades gradually with noise. NEURAL V2 (h16), newer: sharper from 15 dB, weaker below 10 dB; up to 480p"
+   "description": "NEURAL picture (experimental), DeepJSCC model h16 over OFDM (air profile, 1564 carriers): a network sends the picture as analog values, noise blurs it gradually",
+   "info": "NEURAL picture (experimental), DeepJSCC model h16 over OFDM (air profile, 1564 carriers): a network sends the picture as analog values, noise blurs it gradually\nDeepJSCC (E27): the picture as analog values from a neural network, no FEC or packets: it degrades gradually with noise. NEURAL V2 (h16), newer: sharper from 15 dB, weaker below 10 dB; up to 480p"
   },
   "air-qpsk": {
    "analog": false,
    "band": true,
    "description": "OFDM QPSK (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms",
-   "info": "OFDM QPSK (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc12, fast header, depth 12, repair 20%\nhalf the speed of air-16qam, close range; a moving hand did not hurt it in any test"
+   "info": "OFDM QPSK (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc12, air header, depth 12, repair 20%\nhalf the speed of air-16qam, close range; a moving hand did not hurt it in any test"
   },
   "fsk4": {
    "analog": false,
@@ -189,19 +189,19 @@
    "analog": false,
    "band": true,
    "description": "OFDM 16QAM (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms",
-   "info": "OFDM 16QAM (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms\nFEC by default: ldpc23, fast header, depth 4, repair 10%\nspeaker -> mic across a room (1-3 m), still air"
+   "info": "OFDM 16QAM (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms\nFEC by default: ldpc23, air header, depth 4, repair 10%\nspeaker -> mic across a room (1-3 m), still air"
   },
   "room-bpsk": {
    "analog": false,
    "band": true,
    "description": "OFDM BPSK (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms",
-   "info": "OFDM BPSK (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms\nFEC by default: ldpc12, fast header, depth 4, repair 10%\nthe most robust mode in a reverberant room: the only one that decoded at ~2 m"
+   "info": "OFDM BPSK (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms\nFEC by default: ldpc12, air header, depth 4, repair 10%\nthe most robust mode in a reverberant room: the only one that decoded at ~2 m"
   },
   "room-qpsk": {
    "analog": false,
    "band": true,
    "description": "OFDM QPSK (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms",
-   "info": "OFDM QPSK (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms\nFEC by default: ldpc12, fast header, depth 4, repair 10%\nacross a room (1-3 m), robust"
+   "info": "OFDM QPSK (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms\nFEC by default: ldpc12, air header, depth 4, repair 10%\nacross a room (1-3 m), robust"
   },
   "ultra-16qam": {
    "analog": false,

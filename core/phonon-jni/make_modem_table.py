@@ -1,7 +1,7 @@
 """Write core/phonon-jni/src/table.json: the texts and numbers the apps show about the
 modems (labels, descriptions, hints, TX / RX versions). The texts live here (the apps'
 words, not the protocol's); every number comes from the core (phonon_core.modem_facts:
-bit rate, default FEC, depth, repair, header kind, airtime), the versions from
+bit rate, default FEC, depth, repair, header kind (PROTOCOL 5.2), airtime), the versions from
 phonon/versions.py. The JNI layer embeds the file; tests/test_core_checks.py fails when
 it is out of date. Run from python/ after changing a modem, a text or a version:
 
@@ -47,8 +47,8 @@ DESCRIPTIONS = {
     'ultra-256qam': 'OFDM 256QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms',
     'air-1024qam-lo64': 'OFDM 1024QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms',
     'air-analog': 'ANALOG picture (experimental), line scan over OFDM (air profile, 1564 carriers in 12 bands of rows): noise softens it, a lost band costs lines, never the whole picture',
-    'air-jscc-h16-ml': 'ANALOG picture (experimental), line scan over OFDM (air profile, 1564 carriers in 12 bands of rows): noise softens it, a lost band costs lines, never the whole picture',
-    'air-jscc-c16-ml': 'ANALOG picture (experimental), line scan over OFDM (air profile, 1564 carriers in 12 bands of rows): noise softens it, a lost band costs lines, never the whole picture',
+    'air-jscc-h16-ml': 'NEURAL picture (experimental), DeepJSCC model h16 over OFDM (air profile, 1564 carriers): a network sends the picture as analog values, noise blurs it gradually',
+    'air-jscc-c16-ml': 'NEURAL picture (experimental), DeepJSCC model c16 over OFDM (air profile, 1564 carriers): a network sends the picture as analog values, noise blurs it gradually',
 }
 HINTS = {
     'air-256qam': 'EXPERIMENTAL: close range or cable (simulated from ~33 dB SNR; ~42 kbit/s net, 58 with LDPC 7/8); not tested live yet',
@@ -88,7 +88,7 @@ def info_text(modem: str, f: dict) -> str:
         return (f"{DESCRIPTIONS[modem]}\nNo FEC, no packets: the quality slider sets "
                 "the % of the picture's detail sent (airtime grows with it)")
     return (f"{DESCRIPTIONS[modem]}\nFEC by default: {f['fec']}, "
-            f"{'fast' if f['fast_header'] else 'robust'} header, depth {f['depth']}, "
+            f"{f['header']} header, depth {f['depth']}, "
             f"repair {f['repair']:.0%}"
             + (f"\n{HINTS[modem]}" if modem in HINTS else ""))
 

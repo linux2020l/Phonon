@@ -109,8 +109,8 @@ fn protocol_tables(py: Python<'_>) -> PyResult<Bound<'_, pyo3::types::PyDict>> {
 /// What the apps' modem table and the lab tools need to know of a modem, from the core:
 /// {"analog", "band"} for
 /// every modem; for a digital one also "bit_rate" (data bits per second, pilots and
-/// prefix excluded), "fec", "depth", "repair" (the defaults), "fast_header" (a fast or
-/// air header, not the robust one) and "airtime_s" (one object of `payload` bytes).
+/// prefix excluded), "fec", "depth", "repair" (the defaults), "header" (the header
+/// kind: "robust", "fast" or "air") and "airtime_s" (one object of `payload` bytes).
 #[pyfunction]
 #[pyo3(signature = (name, payload=4000))]
 fn modem_facts<'py>(py: Python<'py>, name: &str, payload: usize) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
@@ -138,7 +138,12 @@ fn modem_facts<'py>(py: Python<'py>, name: &str, payload: usize) -> PyResult<Bou
     d.set_item("fec", p.fec.clone())?;
     d.set_item("depth", p.depth)?;
     d.set_item("repair", p.repair_fraction)?;
-    d.set_item("fast_header", p.header_kind() != ic::header::Kind::Robust)?;
+    // the header kind its segments carry (PROTOCOL 5.2): "robust", "fast" or "air"
+    d.set_item("header", match p.header_kind() {
+        ic::header::Kind::Robust => "robust",
+        ic::header::Kind::Fast => "fast",
+        ic::header::Kind::Air => "air",
+    })?;
     d.set_item("airtime_s", airtime)?;
     Ok(d)
 }
