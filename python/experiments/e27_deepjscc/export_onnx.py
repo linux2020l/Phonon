@@ -59,6 +59,12 @@ def to_fp16_weights(path: Path) -> None:
     nodes = list(g.node)
     del g.node[:]
     g.node.extend(casts + nodes)
+    # the exporter writes Python stack traces into each node (doc_string, metadata_props):
+    # they hold this PC's source paths (the user name) and do nothing at run time
+    m.doc_string = g.doc_string = ""
+    for n in g.node:
+        n.doc_string = ""
+        del n.metadata_props[:]
     onnx.save(m, str(path))           # one file, no external data
 
 
