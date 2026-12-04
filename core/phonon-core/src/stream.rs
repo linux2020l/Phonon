@@ -459,6 +459,7 @@ impl BandReceiver {
         }
         self.second_poll(false, sh);
         self.post_poll(false, sh, results);
+        self.neural_poll();
         loop {
             if sh.wait {
                 // a file: no work beside a thread (the result then does not depend on how
@@ -676,6 +677,28 @@ impl BandReceiver {
         sess.seg_from = s.start;
     }
 
+    /// A neural picture's decoder thread that has ended: its picture is taken in, like the
+    /// polls of the second pass and the post-processing. Without it a file fed in pieces
+    /// (the apps' "open recording": feed, then feed(&[]) while has_jobs) never got past
+    /// `jobs()`, which counts the finished thread, to receive_analog, which takes it: the
+    /// app hung (RX-15).
+    fn neural_poll(&mut self) {
+        let Some(a) = self.analog.as_mut() else { return };
+        if a.neural.as_ref().is_some_and(|n| n.is_finished()) {
+            Self::take_neural(a);
+        }
+    }
+
+    /// Joins the neural decoder's thread and gives its picture to the analog receiver.
+    fn take_neural(a: &mut AnalogSession) {
+        // (a panic on the thread: the picture stays grey)
+        let rgb = a.neural.take().unwrap().join().ok()
+            .unwrap_or_else(|| vec![128; 3 * a.h.layout.width as usize * a.h.layout.height as usize]);
+        if let Some(rx) = a.rx.as_mut() {
+            rx.set_rgb(rgb);
+        }
+    }
+
     /// The open analog picture (stream._receive_analog). true = finished (state changed).
     /// A neural picture's decoder runs on its own thread: false until it is done, or with
     /// `wait` it is waited for.
@@ -693,12 +716,7 @@ impl BandReceiver {
             if !wait && !run.is_finished() {
                 return false;
             }
-            // (a panic on the thread: the picture stays grey)
-            let rgb = a.neural.take().unwrap().join().ok()
-                .unwrap_or_else(|| vec![128; 3 * a.h.layout.width as usize * a.h.layout.height as usize]);
-            if let Some(rx) = a.rx.as_mut() {
-                rx.set_rgb(rgb);
-            }
+            Self::take_neural(a);
         }
         let rx = a.rx.get_or_insert_with(|| {
             let mut rx = receiver::analog_receiver(&local, &a.h, a.timing);
@@ -1458,21 +1476,35 @@ mod tests {
             analog::transmit_as(modem, enc, w, h, 77).0
         };
         let tail = vec![0.0; 2 * SR as usize];
-        // live (no wait) and a file (wait): the picture is the decoder's, made on its thread
-        for wait in [false, true] {
+        // live (no wait), a file (wait) and a file the apps' way (wait, and after every
+        // piece feed(&[]) while has_jobs, as rxapp::catch_up: it hung, RX-15): the picture
+        // is the decoder's, made on its thread
+        for (wait, apps) in [(false, false), (true, false), (true, true)] {
             THREADS.lock().unwrap().clear();
             let mut rx = StreamReceiver::new(true, false, None);
             rx.set_wait(wait);
-            feed_all(&mut rx, &make(64, 48));
-            feed_all(&mut rx, &tail);
+            let sig = [make(64, 48), tail.clone()].concat();
+            let t0 = std::time::Instant::now();
+            for piece in sig.chunks(4800) {
+                rx.feed(piece);
+                while apps && rx.has_jobs() {
+                    assert!(t0.elapsed().as_secs() < 30, "file mode hangs on a finished neural thread");
+                    if rx.running() {
+                        std::thread::sleep(std::time::Duration::from_millis(2));
+                    } else {
+                        rx.feed(&[]);
+                    }
+                }
+            }
             rx.flush();
+            let wait = (wait, apps);
             let d = dones(rx.take_events());
-            assert_eq!(d.len(), 1, "wait {wait}: {:?}", d.iter().map(|d| &d.reason).collect::<Vec<_>>());
+            assert_eq!(d.len(), 1, "wait {wait:?}: {:?}", d.iter().map(|d| &d.reason).collect::<Vec<_>>());
             let r = d[0].result.as_ref().expect("a picture");
             // the decoder's 0.2 everywhere -> 51 (grey without a decoder would be 128)
             assert_eq!(r.objects[&0].as_deref(), Some(crate::image::png_rgb(&vec![51; 3 * 64 * 48], 64, 48).as_slice()),
-                       "wait {wait}: not the decoder's picture");
-            assert_eq!(*THREADS.lock().unwrap(), vec!["phonon-neural".to_string()], "wait {wait}");
+                       "wait {wait:?}: not the decoder's picture");
+            assert_eq!(*THREADS.lock().unwrap(), vec!["phonon-neural".to_string()], "wait {wait:?}");
         }
         // above 480p: refused by the transmitter, and a receiver never runs the network on it
         assert!(jscc::transmit(modem, &[], 864, 480).is_err());

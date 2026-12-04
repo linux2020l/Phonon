@@ -11,7 +11,7 @@ stream_regress, RULES.md 2).
 Names are given by the author (docs/VERSIONS.md); until then only the numbers.
 
 APP_VERSION is the program's own version (the apps: their features, UI, platform), shown
-with TX / RX on both apps ("Phonon v0.2 · TX-7 · RX-14 · Rust core"). Its one home is the
+with TX / RX on both apps ("Phonon v0.2 · TX-7 · RX-15 · Rust core"). Its one home is the
 file VERSION in the repository root: the Gradle builds read it (versionName, the PC
 installer's version) and so does this module (the modem table, make_modem_table.py).
 """
@@ -19,7 +19,7 @@ from pathlib import Path
 
 APP_VERSION = (Path(__file__).resolve().parents[2] / "VERSION").read_text(encoding="utf-8").strip()
 TX_VERSION = "TX-7"
-RX_VERSION = "RX-14"
+RX_VERSION = "RX-15"
 
 
 def label(engine: str = "") -> str:

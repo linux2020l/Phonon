@@ -142,6 +142,16 @@ def test_analog_line_scan(tmp_path, home):
     assert pictures.psnr(got, Image.open(CARD)) > 20
 
 
+def test_neural_picture(tmp_path, home):
+    # RX-15: a file of a neural transmission hung the apps' receiver (and so decode.py and
+    # the apps' "open recording"): the finished decoder thread was never taken in. The
+    # subprocess timeout catches a hang. (19.6 dB measured: the c16 network at 144p.)
+    run("encode.py", CARD, tmp_path / "n.wav", "--modem", "air-jscc-c16-ml", "--size", "144p", home=home)
+    run("decode.py", tmp_path / "n.wav", tmp_path / "n.png", home=home)
+    got = Image.open(tmp_path / "n.png")
+    assert got.size == (192, 144) and pictures.psnr(got, Image.open(CARD)) > 17
+
+
 def test_phone_recorder_m4a_44k1(tmp_path, home):
     """What a phone's voice recorder makes of a transmission: 44.1 kHz, AAC 128 kbit/s in
     an M4A (PyAV); air-qpsk comes through it whole."""
