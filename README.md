@@ -1,138 +1,99 @@
 # Phonon
 
-A digital protocol for sending images over an audio channel (radio, speaker->mic,
-USB-C audio cable). It is meant as a faster, more robust alternative to analog SSTV.
+Phonon sends pictures, files, text and voice messages through sound: from a speaker to a
+microphone, or over a radio through a cable. It works without internet, one way (the receiver
+never answers), and is meant as a faster, more robust alternative to analog SSTV.
 
-Status: **M7 prototype**. Image -> WebP -> fountain code -> packets with CRC ->
-LDPC (soft decisions) or Reed-Solomon FEC + interleaving -> modem -> WAV, and back.
+## Status
 
-- Modems: 4-FSK (500 bit/s, most robust) or OFDM BPSK / QPSK / 16QAM in three profiles:
-  `narrow` (FM/SSB radio, 400-2600 Hz), `acoustic` (speaker -> mic, 800-6000 Hz, long
-  cyclic prefix against echoes), `wide` (audio cable, 300-15000 Hz, up to 40 kbit/s),
-  `room` (speaker -> mic in a real room: 80 ms symbols, 45 ms prefix against ~40 ms of reflections).
-  A 320x240 image: ~104 s (4-FSK), ~20 s (narrow-qpsk), ~11 s (acoustic-qpsk), ~3 s (wide-16qam).
-- Every ~10 s the signal repeats a preamble and a protected header (slow frequency-hopping
-  4-FSK, robust against room echoes), so the receiver needs
-  **no settings**, can **join in the middle** of a transmission and survives lost preambles.
-- One-way link: the receiver needs any ~K of the transmitted packets and never answers.
-- Image modes (`encode.py --mode`): `whole` (default, shortest airtime), `tiles` (a lost
-  tile is a hole), `hybrid` (a preview sent with a more robust modem, then the picture:
-  with a weak signal you still get a blurry preview, at ~+50 % airtime). `experiments/degrade.py`
-  shows what arrives at each SNR.
-- Both modems track the clock drift between the two sound cards.
-- FEC: LDPC(2040,1784) with soft decisions (default) or Reed-Solomon (`encode.py --fec rs`,
-  2-4 dB worse on OFDM); the receiver reads which one from the headers.
-- Plus a channel simulator (FM, FM with fading/dropouts, SSB, acoustic, cable) and BER /
-  packet-loss / success-vs-SNR measurements.
-See [docs/DESIGN.md](docs/DESIGN.md) for the design and roadmap.
+A working prototype, **not released yet**. The protocol is specified but **not frozen**: the
+on-air format may still change. There are apps for Android and Windows; they share one
+core (Rust) and one UI (Compose Multiplatform). Tested live from a laptop speaker to a phone
+microphone; tests with real radios have not started.
+
+## What it does
+
+- **Three groups of modems** (own OFDM and FSK modems, LDPC with soft decisions):
+
+  | group | modems | raw rate | for |
+  |---|---|---|---|
+  | radio / distance | `fsk4`, `narrow-bpsk` / `qpsk` / `16qam` | 0.5 - 5.5 kbit/s | FM / SSB radios, noise, a phone far away |
+  | room | `room-bpsk` / `qpsk` / `16qam` | 2.5 - 10 kbit/s | speaker -> microphone across a room with echoes |
+  | air | `air-bpsk` ... `air-4096qam` | 12 - 141 kbit/s | the phone next to the speaker; ~53 kbit/s measured live (`air-1024qam`) |
+
+  Plus `ultra-*` (near ultrasound, 17.4-20.4 kHz, nearly inaudible), an analog picture mode
+  that degrades gracefully like SSTV, and experimental neural picture modes. All modems
+  with their ids: [PROTOCOL.md 6.5](docs/PROTOCOL.md).
+- **No settings on the receiver**: the signal repeats a preamble and a protected header
+  every 30 s, so the receiver finds the modem and the settings itself, can join in the
+  middle of a transmission and survives lost pieces.
+- **Fountain code**: any large enough share of the packets is enough. A second, later
+  transmission of the same picture completes a partly received one; "Send more" sends only
+  new repair packets.
+- **Content**: pictures (whole, tiles, or a robust preview first), any file, text, voice
+  messages (Opus 6 kbit/s), signatures with a callsign (Ed25519, allowed on amateur bands),
+  optional encryption (NOT allowed on amateur bands).
+- **Classic SSTV** too: 40 modes to send, and received automatically when no Phonon signal
+  is found.
 
 ## Names
 
-**Phonon** is the program (desktop and Android). Its layers, from the top:
+Phonon is the program. Under it, AFT (Acoustic Fountain Transport: objects, fountain code,
+packets, FEC) is shared by every digital mode, and each modem belongs to a PHY profile:
+
+| profile | stands for | modems |
+|---|---|---|
+| ADP-1 | Acoustic Dense Protocol | `air-*` |
+| AHP-1 | Acoustic Hardened Protocol | `fsk4`, `narrow-*`, `room-*` |
+| AQP-1 | Acoustic Quiet Protocol | `ultra-*` |
+| AAP-1 | Acoustic Analog Protocol | `air-analog`, neural (no AFT) |
+| AXP-1 | Acoustic eXtreme Protocol | reserved: cable / line-in |
+
+The profile is not sent on air; the modem id implies it ([PROTOCOL.md 2](docs/PROTOCOL.md)).
+Transmitter and receiver versions (TX-n / RX-n): [VERSIONS.md](docs/VERSIONS.md).
+
+## Try it
+
+There are no ready-made downloads yet; build from source (Windows).
+
+- **PC app**: install Rust (rustup) and JDK 17, then from `android/`:
+  `.\gradlew.bat :desktop:run` (builds the core and starts the app).
+- **Android app**: additionally the Android SDK + NDK, the Android Rust targets and
+  `cargo-ndk`; from `android/`: `.\gradlew.bat assembleDebug`, then install
+  `app/build/outputs/apk/debug/app-debug.apk` (Android 7.0 or newer).
+- **Command line (Python)**: a venv with `python/requirements.txt`, then from `python/`:
+
+  ```powershell
+  python encode.py ../samples/test_card.png ../out/test.wav   # picture -> WAV
+  python decode.py ../out/test.wav ../out/test_rx.png         # WAV -> picture (exit 0 = CRC OK)
+  ```
+
+Every other command (tests, channel simulator, hardware tests, experiments):
+[docs/COMMANDS.md](docs/COMMANDS.md).
+
+## Repository
 
 ```
-Phonon -> AFT (Acoustic Fountain Transport: objects, fountain code, packets, FEC;
-           shared by every digital mode) -> PHY profile -> modulation (air-4096qam, ...)
+core/      the Rust core: the whole protocol (reference implementation), C ABI, JNI, Python module
+android/   the apps: shared Compose UI, Android shell, PC (desktop) shell, neural models
+python/    the Python version of the protocol: experiments, simulator, test and lab tools
+docs/      specification, decisions, research log, roadmap, rules, commands
+samples/   synthetic test pictures
 ```
 
-| PHY profile | Stands for | Modulations | For |
-|---|---|---|---|
-| **ADP-1** | Acoustic Dense Protocol | air-bpsk ... air-4096qam, air-1024qam-lo64 | full band next to the speaker: up to 60 kbit/s live today (4096QAM), ~140 kbit/s the goal |
-| **AHP-1** | Acoustic Hardened Protocol | fsk4, narrow-\*, room-\* | noise, distance, radios (FM / SSB): slow, strong FEC |
-| **AQP-1** | Acoustic Quiet Protocol | ultra-\* | near ultrasound 17.4-20.4 kHz: nearly inaudible |
-| **AAP-1** | Acoustic Analog Protocol | air-analog (DeepJSCC experimental) | analog pictures, the idea of SSTV: degrades gracefully, no cliff; does not use AFT |
-| **AXP-1** | Acoustic eXtreme Protocol | none yet (reserved) | cable / line-in, a nearly ideal channel: denser QAM, wider band |
+## Documentation
 
-N in XXP-N is the revision of that profile's specification. A full name: **Phonon TX-5 /
-RX-10 · ADP-1 · air-4096qam**. The PHY profile is NOT sent on air: the modem id in the
-header implies it (docs/PROTOCOL.md 2). In the code, "profile" still means the band
-(narrow / room / air / ultra); the PHY profiles are groups across them.
-
-## Setup (Windows, once)
-
-The virtual environment lives outside the OneDrive folder, so OneDrive does not sync it:
-
-```powershell
-py -3.12 -m venv $env:USERPROFILE\.venvs\imgsound
-& $env:USERPROFILE\.venvs\imgsound\Scripts\python.exe -m pip install -r python\requirements.txt
-```
-
-Activate it in each new terminal (the prompt then starts with `(phonon)`):
-
-```powershell
-& $env:USERPROFILE\.venvs\imgsound\Scripts\Activate.ps1
-```
-
-If PowerShell refuses to run the script, allow local scripts once:
-`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
-
-## Usage
-
-All commands are run from the `python/` folder with the venv active:
-
-```powershell
-cd python
-python make_test_card.py                                     # creates ../samples/test_card.png
-python encode.py ../samples/test_card.png ../out/test.wav   # image -> WAV
-python decode.py ../out/test.wav ../out/test_rx.png         # WAV -> image
-python -m pytest                                             # run all tests
-
-# Channel simulator (M2): fm, ssb, acoustic, cable, ideal; SNR in dB in 3 kHz
-python simulate.py ../out/test.wav ../out/test_fm.wav --channel fm --snr 8
-python decode.py ../out/test_fm.wav ../out/test_fm_rx.png
-python sweep.py                                              # BER vs SNR -> ../out/sweeps/sweep.png
-python sweep.py --channels ideal fm_fading --configs 0/1 32/1 32/4   # compare FEC settings
-```
-
-`encode.py` accepts `--modem` (`fsk4`, `narrow-qpsk`, `acoustic-16qam`, `wide-bpsk`, ...),
-`--mode whole|tiles|hybrid`, `--fec ldpc|rs`, `--rs-parity N` (with `--fec rs`; 0 = no FEC),
-`--depth D` (interleaving), `--repair P` and `--fm-comp`.
-`decode.py` needs none of them: the segment headers announce the mode.
-
-`simulate.py` and `sweep.py` accept `--ppm` (sound-card clock error) and
-`--snr-ref peak` (SNR against the peak level, as a deviation-limited FM radio sees it;
-the default `average` is the modem-intrinsic view). In `sweep.py` a config may start with
-a modem: `--configs fsk4:32/4e+20 qpsk:32/4e+20`. `encode.py --repair P` sets the
-fountain repair symbols in % of K (default 20; more survives more loss, costs airtime).
-
-`decode.py` prints `CRC: OK` and exits with code 0 when the image was received intact.
-
-### Real audio paths (hardware tests)
-
-```powershell
-python hwtest.py make                               # one test file: probe + acoustic modems (2.1 min)
-python hwtest.py check ../out/hwtest/rec_1m.m4a            # record it, then: report + table per modem
-python hwtest.py watch FOLDER                               # same for every new recording in FOLDER
-python desktop.py                                          # desktop GUI (PySide6, sounddevice): transmit tab
-python probe.py make ../out/hwtest/probe.wav               # 12.8 s test signal: play it through the path
-python probe.py analyze ../out/hwtest/rec_probe.m4a        # SNR per profile, echoes, clock, AGC -> plot
-python decode.py ../out/hwtest/rec_qpsk.m4a ../out/hwtest/rx.png  # recordings may be M4A/MP3/WAV, any rate
-# probe.py / hwtest.py also write REC_ir.wav, the measured impulse response; replay the
-# real path in the simulator with it:
-python simulate.py ../out/test.wav ../out/test_ir.wav --channel ideal --ir ../out/hwtest/REC_ir.wav --snr 30
-python sweep.py --channels ideal --ir ../out/hwtest/REC_ir.wav --configs qpsk:32/4e+20
-```
-
-Procedure and results log: [docs/HARDWARE_TESTS.md](docs/HARDWARE_TESTS.md).
-
-## Layout
-
-```
-docs/            design document (and later the protocol spec)
-python/phonon/ the protocol library, one module per layer
-python/tests/    round-trip tests
-samples/         synthetic test images (no personal photos)
-out/             generated files (not in git):
-  hwtest/        hardware test file + schedule; put recordings here
-  sweeps/        sweep.py / experiments/degrade.py results (csv + png)
-  milestones/    example WAVs and decoded images from M1-M7
-                 (ad-hoc files from encode/simulate/decode go to out/ itself)
-```
+- [PROTOCOL.md](docs/PROTOCOL.md): the specification, bit by bit, with test vectors.
+- [DECISIONS.md](docs/DECISIONS.md): why it is built this way, and what was rejected.
+- [DESIGN.md](docs/DESIGN.md): the research log with every measurement.
+- [ROADMAP.md](docs/ROADMAP.md): what comes next.
+- [COMMANDS.md](docs/COMMANDS.md): how to build, run and test.
 
 ## Legal note
 
-Check the data-transmission rules for your band and radio type before any on-air test.
-See [docs/DESIGN.md](docs/DESIGN.md#8-legal-note).
+Before transmitting on air, check the data-transmission rules for your band, radio and
+country. Encryption is not allowed on amateur bands. Acoustic and cable tests do not
+transmit over the air.
 
 ## License
 
