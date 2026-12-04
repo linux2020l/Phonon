@@ -94,8 +94,9 @@ samples/   synthetic test pictures
 ## Legal note
 
 Before transmitting on air, check the data-transmission rules for your band, radio and
-country. Encryption is not allowed on amateur bands. Acoustic and cable tests do not
-transmit over the air.
+country (amateur, PMR446, LPD, ...). Encryption is not allowed on amateur bands: there the
+protocol stays open and documented, and no compression may hide the meaning of the data.
+Acoustic and cable tests do not transmit over the air.
 
 ## License
 

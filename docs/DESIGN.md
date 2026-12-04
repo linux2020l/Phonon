@@ -1,88 +1,648 @@
-# Phonon: Design
+# Phonon: research log
 
-Status: **draft**, protocol design phase. Author: Rey.N.
+**What**: every measurement and experiment behind the protocol, in the order they were
+made: milestones M1-M11, building blocks T1-T10, observations of the first hardware runs
+O1-O9, experiments E1-E33. **Read** when a decision's evidence or an old number is needed:
+the index, then the one entry. **Not here**: what is decided now
+([DECISIONS.md](DECISIONS.md)), the format ([PROTOCOL.md](PROTOCOL.md)), what is open
+([ROADMAP.md](ROADMAP.md)), commands ([COMMANDS.md](COMMANDS.md)).
 
-This document records the design decisions and why we made them. The exact bit-level frame
-format will be written in a separate protocol specification (`docs/SPEC.md`) once the
-prototype has stabilized.
+How to read:
+- Every number is as measured that day, with that day's code; a later entry may supersede
+  an earlier one (the index says which). Code named `python/phonon/...`, `pipeline.X`,
+  `modem_ofdm.X`, `experiments/eN_*.py`, `desktop.py`, `android_bridge` or a Python test is
+  the retired Python implementation: git tag `python-reference-last` (DECISIONS H1, I4).
+  Today's code is the Rust core ([ARCHITECTURE.md](ARCHITECTURE.md)). Commands, GUI and
+  app descriptions are of that day too; today's commands are in COMMANDS.md.
+- Ids are stable and cited from the code and the docs ("DESIGN E27", "DESIGN M5"). A new
+  experiment gets the next E number at the end. (Until 2026-12-04 this file was the design
+  document: sections 3.x became T1-T9, 4 became T10, 6 the milestones, 6.1 O1-O9 and E1-E33.)
+- SNR as in CLAUDE.md 6: in 3 kHz, against the average power unless "peak" is written.
+- Reference systems compared with (`compare.py`): codec2 / FreeDV data modes DATAC0 /
+  DATAC1 / DATAC3 (LGPL, used by FreeDATA: the main open-source baseline), SSTV Robot 36 and
+  Martin M1; known but not measured: EasyPal / HamDRM, VARA FM, ARDOP.
 
----
+## Index
 
-## 1. Goal
+| id | date (2026) | topic | outcome |
+|---|---|---|---|
+| M1 | <= 11-24 | Minimal end-to-end (4-FSK, WAV loopback) | done: `fsk4` (PROTOCOL 6.2) |
+| M2 | <= 11-24 | Channel simulator, BER vs SNR | done (`python/phonon/channel.py`) |
+| M3 | <= 11-24 | Packets, Reed-Solomon, interleaving, erasures | done; LDPC later (T2) |
+| M4 | <= 11-24 | Fountain code | adopted: DECISIONS D2 |
+| M5 | <= 11-24 | OFDM, clock drift, PAPR, peak SNR | adopted: DECISIONS B2, B7 |
+| M6 | <= 11-24 | Segments + header, profiles narrow / acoustic / wide | adopted (header now v8); acoustic, wide retired (T10) |
+| M7 | <= 11-24 | Picture modes whole / tiles / hybrid | adopted: DECISIONS E1 |
+| M8 | 11-24 | Hardware stage: probe, room profile, Costas preamble, codec2 / SSTV, header v3 / v4, fast header | adopted: DECISIONS B3, C1, C2, D1, D4 |
+| M9 | 11-24 | Streaming receiver | adopted; now the core's `stream.rs` (DECISIONS H2) |
+| M10 | 11-25 | Test apps (PySide GUI, Android on Chaquopy) | replaced: DECISIONS A9, H1 |
+| M10b | 11-25 | The air profile | adopted: DECISIONS B3 |
+| M11 | - | Native core | done: DECISIONS H1 (2026-11-30) |
+| T1 | 11-24 .. 25 | Fountain code, receiver memory, send more, beacon | DECISIONS D2, D4, D6 |
+| T2 | <= 11-24 | LDPC with soft decisions vs RS | DECISIONS D1 |
+| T3 | <= 11-24 | OFDM narrow profile, clock drift, PAPR | DECISIONS B2, B4, B7 |
+| T4 | 11-25 | Picture modes, sending order, partial picture | DECISIONS E1 |
+| T5 | 11-25 | Files and text messages | DECISIONS E2, E7 |
+| T6 | 11-26 | Voice messages | DECISIONS E2 |
+| T7 | 11-26 | Encryption | DECISIONS E3 |
+| T8 | 11-26 | Signatures | DECISIONS E4 |
+| T9 | 11-26 | Near ultrasound (ultra-*) and its Doppler pilot | experimental: DECISIONS B10, B9 |
+| T10 | 11-24 .. 26 | Channel types, profiles, modem set, scattered pilots, custom band, segments | DECISIONS B3, B4, B5, B8, C2 |
+| O1 | 11-24 | First codewords of a transmission lost | explained: clock unknown on the first blocks (E3); clock search, postamble clock (E20), first-pass prior (E22) |
+| O2 | 11-24 | Repair margin for large pictures | air / ultra 20 % (E1, DECISIONS D4); live need 5-8 % (E13) |
+| O3 | 11-24 | Streaming receiver improvements | done in the core (DECISIONS H2) |
+| O4 | 11-24 | Long-guard profile for rooms ("hall") | rejected: offset tracking (simulated) |
+| O5 | 11-25 | Channel tracking within a block; decision-directed tracking | rejected for now; still an idea (ROADMAP 4) |
+| O6 | 11-25 | Bands above 15 kHz | led to air (O7, M10b) |
+| O7 | 11-25 | Fast acoustic profile study | adopted: air (M10b) |
+| O8 | 11-25 | Reverse direction, phone -> PC | done live (T5, T6) |
+| O9 | 11-25 | codec2 comparison, corrected simulator | equal to codec2 on radio channels at equal airtime; DATAC3 more robust |
+| E1 | 11-25 | 20 % repair for the air modes | adopted: DECISIONS D4 |
+| E2 | 11-25 | A hint per modem in the UI | done (the apps' modem table) |
+| E3 | 11-25 | air-64qam; live error budget; first-block offset fix | experimental modem (DECISIONS B11) |
+| E4 | 11-25 | DCT pseudo-analog picture | replaced by E15 (DECISIONS F1) |
+| E5 | 11-25 | Greyscale and reduced-colour picture modes | greyscale adopted (DECISIONS E5) |
+| E6 | 11-25 | HF skywave (Watterson fading) | narrow-bpsk is the HF mode; smoothing per profile |
+| E7 | 11-26 | Soft-bit weights by per-carrier noise | adopted: DECISIONS B6 |
+| E8 | 11-26 | A faster constant-envelope FSK for FM | rejected (ROADMAP 7) |
+| E8a | 11-26 | Header v6: total_blocks | adopted, kept in v7 / v8 (DECISIONS C5) |
+| E9 | 11-26 | Does the header fail before the data? | soft-decoded header rejected (ROADMAP 7) |
+| E10 | 11-26 | Uneven modulation across the air band | rejected (ROADMAP 7) |
+| E11 | 11-26 | Analog picture under a receiver's AGC | 0-1.7 dB in its SNR range; no change |
+| E12 | 11-26 | 256QAM, 1024QAM, 4096QAM | experimental modems (DECISIONS B11) |
+| E13 | 11-26 | Overheads of 1024QAM | nothing changed; clean-* rejected (DECISIONS B11) |
+| E14 | 11-26 | Robust header in a reverberant room | adopted: DECISIONS C3 |
+| E15 | 11-26 | Analog line scan | adopted: DECISIONS F1, F2 |
+| E16 | 11-26 | Doppler pilot for the air modes | adopted: DECISIONS B9 |
+| E17 | 11-27 | Interleaving depth vs short dropouts | rejected alone (DECISIONS D3) |
+| E18 | 11-27 | Active Constellation Extension; lower clip targets | ACE rejected; lower targets open (DECISIONS B7, ROADMAP 4) |
+| E19 | 11-27 | Soft bits of a dropout | adopted: DECISIONS B6 |
+| E20 | 11-27 | Live dense QAM, pilot level, postamble clock | postamble clock adopted; pilot stays at 0.12 |
+| E21 | 11-27 | Receiver status display | done (`rx_status.rs`) |
+| E22 | 11-27 | First-pass channel prior | adopted: RX-7 (VERSIONS) |
+| E23 | 11-27 | Bit loading on the measured live channel | air-1024qam-lo64 (DECISIONS B13); more in ROADMAP 4 |
+| E24 | 11-27 | Receiver speed | adopted: RX-8 |
+| E25 | 11-27 | Receiver headroom (neural receiver: go / no-go) | led to E26 |
+| E26 | 11-27 | Late-echo canceller | adopted: RX-9 |
+| E27 | 11-27 .. 29 | DeepJSCC, a learned analog picture modem | experimental modems (DECISIONS F3, F4, F5) |
+| E28 | 11-27 | The header in a room's echo at 50 cm | air header, header v8 (DECISIONS C7) |
+| E29 | 11-29 | "Needs ~N dB" marks on live sound | marks from live data (`rx_status.rs`) |
+| E30 | 11-29 | Classic SSTV receiver | in the apps (`sstv.rs`) |
+| E31 | 12-02 | Short dropouts in the air modems | adopted (receiver) |
+| E32 | 12-03 | Simulated rooms | RX-13 (DECISIONS C8), TX-7 (DECISIONS C9) |
+| E33 | 12-03 | A modelled FM radio link | RX-14 (DECISIONS C10); fm-comp stays off |
 
-A digital protocol for sending images over an audio channel. It should be a more efficient
-alternative to SSTV.
+## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
-- **Use case:** sending pictures over walkie-talkies and radios when there is no internet.
-- **Final target:** an Android app that works as a transceiver:
-  - acoustically (phone speaker -> microphone of another phone or a radio), or
-  - through a USB-C audio DAC/ADC to a radio's audio in/out.
-- **Current phase:** design the **protocol only**. Radio hardware integration comes later.
+### M1 Minimal end-to-end (4-FSK, WAV loopback)
 
-## 2. Why it's feasible
+`encode.py image.jpg -> out.wav` and `decode.py out.wav -> image.webp`.
+Simplest modulation (e.g. 4-FSK), no FEC. WAV loopback must decode perfectly.
+**Done.** Implementation: continuous-phase 4-FSK, 250 baud (500 bit/s), Gray-mapped
+tones 1000/1250/1500/1750 Hz, non-coherent detection. Linear-chirp preamble
+800->2000 Hz (0.2 s) for timing. A 14-byte header (magic, version, codec, length,
+CRC-32 of the payload, CRC-16 of the header), see `python/phonon/framing.py`.
+A 320x240 test card at WebP q50 is ~3.9 KB, so ~63 s of airtime. That is slower than
+Robot36, as expected for a 500 bit/s FSK; speed comes from OFDM (M5).
 
-Analog SSTV is slow:
+### M2 Channel simulator, BER vs SNR
 
-| Mode       | Resolution | Time   |
-|------------|------------|--------|
-| Robot36    | 320x240    | ~36 s  |
-| Martin M1  | 320x240    | ~114 s |
+channel simulator, plus measurement of BER/success rate versus SNR.
+**Done.** `phonon/channel.py` models `ideal`, `cable`, `fm` (300-2800 Hz, 750 us
+emphasis, soft limiter after pre-emphasis), `ssb` (300-2700 Hz, 20 Hz offset) and
+`acoustic` (500-7000 Hz, echoes at 1.5/6/15 ms). SNR is defined in a 3 kHz bandwidth.
+The ideal-channel BER matches the textbook non-coherent 4-FSK curve (this is a unit
+test). Results for 4-FSK 500 bit/s, a 4000-byte frame with no FEC, 3 trials/point:
 
-Digital approach: compress the image first, then add FEC, then modulate it into the audio
-band.
+| Channel  | SNR for 100 % intact images | vs ideal |
+|----------|-----------------------------|----------|
+| ideal    | 4 dB                        | -        |
+| cable    | 4 dB                        | 0 dB     |
+| ssb      | 3 dB (offset corrected)     | ~0 dB    |
+| fm       | 4 dB                        | ~1 dB worse BER |
+| acoustic | 11 dB                       | ~7 dB worse     |
 
-- A modern codec (WebP/AVIF) compresses a 320x240 image to **~3-6 KB** (24-48 kbit).
-- A realistic FM-radio audio path carries **~2-9.6 kbps**.
-- Result: **~3-25 s per image** including FEC overhead. That is comparable to or faster than
-  Robot36, and it delivers better quality and error detection.
+Findings: (1) a single-chirp preamble broke under frequency offset; replaced by an
+up/down chirp pair (later by the Costas preamble, M8; DECISIONS C1). (2) The receiver needed an input band-pass for the
+preamble search. (3) Echoes longer than the 4 ms symbol (6 and 15 ms) cause
+inter-symbol interference: the acoustic channel costs ~7 dB. OFDM needs a cyclic
+prefix longer than the echo spread, or MFSK needs longer symbols / guard time.
+(4) Without FEC, "intact image" needs BER below ~3e-6, so success goes from 0 % to
+100 % within ~2 dB: this is the cliff effect that FEC (M3) must move left.
 
-### Reference systems (to benchmark against)
+The chirp pair (from the old "open questions", superseded by M8's Costas preamble): a
+single chirp couples frequency and time (a 20 Hz offset moved the timing by 3.3 ms, close
+to a whole 4 ms symbol). With an up + down pair, 800-2000 Hz, 0.2 s each, the average of
+the two correlation peaks gives timing independent of the offset and their difference
+the offset itself (verified for -80...+100 Hz, error < 1 Hz); the search uses a
+zero-phase input band-pass.
 
-- **EasyPal / HamDRM**: digital image transfer over HF, DRM-based OFDM.
-- **VARA FM**: a proprietary high-speed modem for FM.
-- **ARDOP**: an open-source ARQ modem.
-- **codec2 / FreeDV data modes** (datac0, datac1, datac3): LGPL, OFDM, used by FreeDATA.
-  This is the main open-source baseline.
-- **ggwave**, **libquiet**: data-over-sound libraries. Useful for experiments only, not as
-  a baseline.
+### M3 Packets, Reed-Solomon, interleaving, erasures
 
-## 3. Architecture
+packetization with CRC + inner FEC + interleaving.
+**Done.** Self-describing packets + RS(255,223) + block interleaving (D=4).
+The ideal-channel codeword failure rate matches binomial theory (unit test).
+SNR (3 kHz) for 100 % intact 4000-byte images, 3 trials/point:
 
-```
-TX:  image -> [1 codec] -> [2 packetizer] -> [3 fountain] -> [4 FEC + interleave] -> [5 modem] -> audio
-RX:  audio -> [5 demod] -> [4 deinterleave + FEC decode] -> [2 CRC check] -> [3 fountain decode] -> [1 codec] -> image
-```
+| Channel  | no FEC | RS(255,223), D=1 | RS(255,223), D=4 | FEC gain |
+|----------|--------|------------------|------------------|----------|
+| ideal    | 3 dB   | 0 dB             | 0 dB             | 3 dB     |
+| fm       | 5 dB   | 0 dB             | 0 dB             | 5 dB     |
+| acoustic | 10 dB  | 3 dB             | 3 dB             | 7 dB     |
 
-Progressive coding / UEP (section 3.6) spans several layers.
+Cost: +31 % airtime for the 320x240 test card (63 s -> 83 s): RS parity 12.5 %,
+packet headers 6 %, padding repeats, longer preamble.
+FEC gains the most where errors are not plain AWGN (FM limiter/emphasis, acoustic
+echoes). Interleaving makes no difference on these channels, as expected for
+random (non-bursty) errors.
 
-### 3.1 Image codec: off-the-shelf
+Bursty `fm_fading` channel (FM + 150 ms dropouts, 0.2/s on average; ~16 dropouts
+in one 83 s image), 5 trials/point, packet loss at SNR >= 5 dB:
 
-- **WebP first.** It is widely available (Pillow, Android) and gives good quality at small
-  sizes.
-- Later: AVIF and JPEG XL. Maybe a neural codec in the future.
-- The codec is a replaceable layer. The header identifies which codec is used.
+| Config            | packets lost | images intact |
+|-------------------|--------------|---------------|
+| no FEC            | 50-70 %      | 0 %           |
+| RS(255,223), D=1  | 13-28 %      | 0 %           |
+| RS(255,223), D=4  | 0-13 %       | 0-100 % (typically 40-80 %) |
 
-### 3.2 Packetization
+Findings: (1) Interleaving cuts packet loss by ~3-4x on bursty channels, but FEC +
+interleaving alone cannot guarantee a complete image: some packets are always lost,
+and without a return channel nobody can ask for them again. This is exactly the job
+of fountain codes (M4): send ~10-15 % extra packets, the receiver keeps any K of
+them. (2) A dropout over the single preamble lost the whole image (~11 % of
+transmissions). Fixed partly: each chirp is now searched independently and one
+surviving chirp is enough. The real fix is periodic sync marks inside the stream
+(M6), which also lets a receiver join mid-transmission. (3) Dropouts are silence,
+so the demodulator can detect them (low energy in every tone). Marking those bytes as
+RS *erasures* instead of errors doubles what RS can repair (32 erasures vs 16
+errors per codeword). Cheap; worth doing before or with M4.
+**Done (with M4):** the demodulator reports per-byte quality (weakest symbol level /
+median level); bytes below 0.4 are passed to RS as erasures (receiver-only change).
+On `fm_fading` at SNR >= 3 dB: packet loss 0-11 % -> **0 %**, images 25-100 % ->
+**100 %** (52/52). No change on `ideal` and `acoustic` (no false-erasure penalty).
 
-- The compressed byte stream is split into fixed-size packets.
-- Each packet carries a **CRC**, a **sequence number**, and an **image ID**.
-- A packet with a bad CRC is dropped (an erasure). It is never passed upward as corrupt
-  data.
-- **Decided (M3):** every packet is **self-describing**: version, codec, image ID, total
-  image length, sequence number, data, CRC-32 (14 bytes of overhead). Any single good
-  packet tells the receiver the image size and the packet count, so there is no separate
-  frame header that could be lost. One packet = one RS codeword's message (223 bytes,
-  209 of them image data). Format: `python/phonon/packets.py`.
+### M4 Fountain code
 
-### 3.3 Fountain codes
+fountain codes (LT first, then RaptorQ).
+**Done**, with a random linear fountain code instead of LT (T1) and RS
+erasure decoding (M3 finding 3). Results, 4000-byte images, 4 trials/point:
 
-- **Key constraint:** the link is **one-way / broadcast, with no return channel**. There is
-  no ARQ and no "please resend packet 17".
-- A fountain code turns K source packets into an unlimited stream of encoded packets. The
-  receiver can rebuild the image from **any ~K x 1.05** received packets, no matter which
-  ones were lost.
-- Options: **RaptorQ** (RFC 6330, production quality) or simple **LT codes** (as a
-  learning exercise first).
+- `fm_fading` (0.2/s x 150 ms dropouts): erasures alone already give 100 % from 3 dB;
+  repair symbols add nothing there.
+- `fm_mobile` (0.5/s x 300 ms dropouts = 15 % of the time muted) with RS(255,223):
+  50-80 % packet loss at any SNR, nothing gets through, repair symbols or not. Each
+  interleaved codeword collects ~38 erased bytes on average, RS(255,223) repairs 32.
+- `fm_mobile` with **RS(255,191)** (64 parity bytes): packet loss drops to 0-26 %,
+  the range where the fountain code works. Images intact, average over SNR 3-12 dB
+  (40 images per config):
+
+  | Config                      | images intact | airtime (320x240) |
+  |-----------------------------|---------------|-------------------|
+  | RS(255,191), D=4 +erasures  | 82 %          | ~98 s             |
+  | ... +20 % repair            | 92 %          | ~114 s            |
+  | ... +50 % repair            | 98 %          | ~147 s            |
+
+Lessons: (1) inner FEC strength and fountain overhead must be balanced to the channel:
+the fountain can only cover a moderate packet loss, the RS code must keep it there.
+This is a natural "profile" parameter for M6 (e.g. ROBUST = RS(255,191) +50 %). (2) The
+main value of the fountain code on a one-way link is structural, beyond what these
+single-transmission sweeps show: a receiver that joins late, a looping broadcast,
+several receivers losing different packets. Those need periodic sync (M6) to measure.
+
+### M5 OFDM, clock drift, PAPR, peak SNR
+
+OFDM modem with pilots and adaptive modulation; MFSK fallback.
+**Done** (details in T3): OFDM BPSK/QPSK/16QAM in 400-2600 Hz, common modem
+interface, clock-drift tracking for both modems, PAPR reduction, `--ppm` and
+`--snr-ref` in the simulator. 4000-byte image, RS(255,223) D=4 + erasures + 20 %
+repair, clock error 30 ppm, 3 trials/point. SNR from which every image arrives:
+
+| Channel / SNR reference | 4-FSK (99 s) | BPSK (37 s) | QPSK (19 s) | 16QAM (10 s) |
+|-------------------------|--------------|-------------|-------------|--------------|
+| ideal, average          | +1 dB        | +5 dB       | +9 dB       | +15 dB       |
+| fm, average             | +1 dB        | +7 dB       | +9 dB       | > 21 dB      |
+| ssb, average            | -1 dB        | +7 dB       | +9 dB       | +17 dB       |
+| acoustic, average       | +3 dB        | +15 dB      | +17 dB      | > 21 dB      |
+| fm_fading, average      | +3 dB        | +11 dB      | +21 dB      | > 21 dB      |
+| ideal, **peak**         | +1 dB        | +9 dB       | +13 dB      | +21 dB       |
+| fm, **peak**            | +3 dB        | +15 dB      | +19 dB      | > 27 dB      |
+| ssb, **peak**           | +1 dB        | +13 dB      | +15 dB      | +23 dB       |
+
+(The "average" runs had no PAPR reduction; the "peak" runs had it.)
+
+Conclusions: (1) Clear speed/robustness trade-off: each speed step (x2.7, x5, x11)
+costs 4-6 dB. On a good FM link (>= ~20 dB peak SNR; full quieting gives 30-40 dB)
+QPSK sends the image 5x faster than 4-FSK. (2) On a peak-limited radio there is a gap
+between ~3 dB (4-FSK) and ~15 dB (BPSK) where only the slow mode works: candidates to
+fill it are soft-decision LDPC and FM pre-emphasis compensation (the radio's
+pre-emphasis lifts the OFDM top carriers ~8 dB into the limiter; fm costs OFDM ~6 dB
+vs ideal at the peak reference). (3) OFDM with an 8 ms cyclic prefix fails on the
+acoustic channel (echoes up to 15 ms): the ACOUSTIC profile needs a longer prefix.
+(2) and (3) feed directly into the M6 profiles.
+
+### M6 Segments + header, profiles narrow / acoustic / wide
+
+preamble + header with automatic mode detection; bandwidth profiles.
+**Done.** Segments with preamble + RS-protected 4-FSK header every ~10 s; the receiver
+is settings-free, joins late, and survives lost preambles/headers (layout inferred
+from one good header). Profiles `narrow` / `acoustic` / `wide` with scattered pilots.
+Peak-referenced SNR, 30 ppm clock error, 4000-byte image, RS(255,223) D=4 + erasures
++ 20 % repair, SNR from which every image arrives:
+
+| Channel  | Mode            | Airtime | SNR (peak) |
+|----------|-----------------|---------|------------|
+| acoustic | fsk4            | 104 s   | +8 dB      |
+| acoustic | narrow-qpsk     | 20 s    | +23 dB     |
+| acoustic | acoustic-bpsk   | 21 s    | +20 dB     |
+| acoustic | acoustic-qpsk   | 11 s    | +26 dB     |
+| acoustic | acoustic-16qam  | 6.5 s   | +32 dB     |
+| cable    | narrow-16qam    | 10 s    | +22 dB     |
+| cable    | wide-bpsk       | 6.5 s   | +22 dB (4 dB grid; works partly at 18) |
+| cable    | wide-qpsk       | 4.1 s   | +22 dB     |
+| cable    | wide-16qam      | 2.8 s   | +34 dB     |
+
+(SNR is in 3 kHz; `wide` spreads its power over 15 kHz, so its full-band SNR is
+~7 dB lower than the number shown. A real cable gives 40+ dB.)
+
+Findings while building M6: (1) a 15 ms echo makes the channel ripple every ~67 Hz;
+a fixed pilot comb cannot follow it -> scattered pilots. (2) Unscrambled zero padding
+in the last OFDM symbol added up to a huge peak that was clipped -> scramble the
+padding too. (3) The sliding normalized correlation exploded in silence (energy ~0),
+producing false "preambles" with scores of 80-190 -> energy floor. (4) FM pre-emphasis
+compensation (`--fm-comp`, TX only): removes the limiter's error floor at high SNR
+(narrow-qpsk BER at 27 dB peak: 1e-3 -> 2e-5) but costs ~3 dB at the threshold, because
+after the radio's de-emphasis the top carriers arrive weaker against flat noise. Off by
+default; a half tilt (3 dB/octave) may be a better compromise (not tried).
+Limitation: the receiver assumes one transmission (one layout) per recording.
+
+### M7 Picture modes whole / tiles / hybrid
+
+progressive coding / UEP: image modes `whole`, `tiles`, `hybrid` (T4),
+selectable by the user, compared with `sweep.py`.
+**Done.** A transmission carries objects (packet v4 has `obj` + `obj_len`, each object
+its own fountain code, packets of all objects spread evenly over the transmission).
+The segment header (v2) carries the picture layout and the FEC type. `encode.py
+--mode whole|tiles|hybrid [--grid CxR]`; `decode.py` writes the best picture it can
+build (preview scaled up + every tile that arrived). `experiments/degrade.py` measures the result
+and writes a contact sheet of what the receiver shows.
+
+**Finding:** extra repair symbols alone did NOT make the preview survive on FM: below
+the threshold the channel loses nearly every packet (all-or-nothing). Real unequal
+protection needs a more robust modulation, so in hybrid mode the preview is sent in its
+own segments with the next more robust modem (`pipeline.MORE_ROBUST`, e.g. QPSK ->
+BPSK), interleaving depth 1, +100 % (min. 3) repair. The receiver handles each set of
+segments with equal settings ("part") with its own layout grid.
+
+fm, narrow-qpsk, peak SNR, 30 ppm, 320x240 test card, 4 trials:
+
+| Mode   | Airtime | 14 dB          | 16 dB          | 18 dB       |
+|--------|---------|----------------|----------------|-------------|
+| whole  | 20.4 s  | nothing        | nothing        | full image  |
+| tiles  | 27.4 s  | nothing        | nothing        | full image  |
+| hybrid | 30.3 s  | preview (PSNR 20 dB) | preview  | full image  |
+
+Hybrid buys ~4 dB of "still shows something" for +48 % airtime. Tiles do not help on
+this channel (the same all-or-nothing loss hits every tile), only on bursty channels
+and late joining. **Decided: `whole` is the default mode** (shortest airtime);
+`hybrid` is an option (`encode.py --mode hybrid`) for marginal links where a blurry
+picture is worth +48 % airtime.
+
+### M8 Hardware stage: probe, room profile, Costas preamble, codec2 / SSTV, header v3 / v4, fast header
+
+real audio paths, in the order acoustic ->
+cable -> radios. Procedure and log: [HARDWARE_TESTS.md](HARDWARE_TESTS.md).
+**H0 done:** `probe.py` (a 12.8 s probe: preamble pair, noise gap, exponential sweep,
+1 kHz level steps) measures the frequency response, peak-referenced SNR per profile,
+echo energy outside each profile's prefix window (cp - backoff), clock ppm, AGC /
+limiter and distortion. Checked against analytic channels (tests/test_probe.py:
+SNR within 1 dB, ppm within 3). Recordings in any format and rate are accepted
+(PyAV + polyphase resampling); a simulated phone recorder (44.1 kHz, AAC 128 kbit/s)
+still decodes acoustic-16qam.
+`hwtest.py`: the probe plus one transmission per modem in one file (2-4 min), so a
+test is one playback, one recording, one command; the recording is cut into
+sections from the probe's preamble and measured clock ratio.
+**Header v3 (echo-robust).** The real recordings showed that the 4-FSK header (4 ms
+symbols, fixed tones) is the weak link: without a header nothing is received, and a
+room's notches kill one header tone in every symbol that uses it (98 % errors on one
+tone). Header variants compared on the measured responses, random reverberant rooms
+(direct sound + exponential tail, 10-80 ms, DRR -5..10 dB), FM, SSB and AWGN
+(peak SNR, 30 ppm, header decoded out of 30-60):
+
+| Header                             | Length | Harsh random rooms | run1 / run2 | AWGN / SSB / FM works from |
+|------------------------------------|--------|--------------------|-------------|----------------------------|
+| v2: 4-FSK 250 Bd                   | 0.54 s | (fails in run1)    | 0 % / 7-87 %| -2 / 0 / +2 dB             |
+| 4-FSK 62.5 Bd                      | 2.18 s | ~90 %              | 87-100 %    | -8 / -8 / -4 dB            |
+| **4-FSK 62.5 Bd + hopping (v3)**   | 2.18 s | **95-97 %**        | **100 %**   | **-8 / -8 / -4 dB**        |
+| 4-FSK 83.3 Bd + hopping            | 1.63 s | 83-88 %            | 88-100 %    | -6 / -6 / -2 dB            |
+| 4-FSK 125 Bd + hopping             | 1.09 s | 62-70 %            | 0 % / 100 % | -4 / -4 / 0 dB             |
+| 16-FSK 62.5 Bd, rotated tones      | 1.09 s | 55-65 %            | 100 %       | worse than 4-FSK           |
+| 16-FSK 41.7 Bd, guard window, rot. | 1.63 s | 65 %               | 100 %       |                            |
+
+Findings: (1) frequency-selective fading (notches), not only echo length, breaks
+FSK; hopping (symbol k shifted by hop[k mod 4] = 0/62.5/125/187.5 Hz) spreads a
+notch over 1/16 of the symbols, which RS corrects. (2) A receive-side guard window
+(integrate only the end of each symbol) costs more energy than it saves. (3) 4-FSK
+with 250 Hz spacing beats 16-FSK in reverberant rooms. **Decided: v3 = 4-FSK, 62.5 Bd,
+hopping**, `modem_fsk.HEADER_PARAMS` (header version byte 3). Cost +1.6 s per segment
+(segment interval unchanged, ~10 s; can be raised later if the overhead matters).
+sweep (peak, 30 ppm, LDPC): fm / ssb narrow-qpsk unchanged (ssb 16 dB: 67 -> 100 %);
+on run2 with acoustic-bpsk the BER at 10-20 dB falls from 50/30/23 % to 33/20/10 %
+(headers now decode); at 25-30 dB both are data-limited (BER ~2 %): the OFDM data
+needs a guard interval for ~40 ms echoes next (a "room" profile).
+Note: the average-power SNR covers the whole transmission, so the longer constant-
+envelope header raises it ~0.7 dB for the same noise on the OFDM data.
+**Room profile.** Real rooms reflect for ~40 ms (walls, ceiling), beyond acoustic's
+17 ms guard: acoustic SIR 13-16 dB on the measured paths caps QPSK/16QAM. New OFDM
+profile `room`: 800-6000 Hz, FFT 3840 (80 ms symbols, 12.5 Hz spacing, 416
+carriers), prefix 45 ms, backoff 3 ms -> echoes up to 42 ms tolerated; the prefix
+share stays ~1/3, so the rate drops only 4 % (room-qpsk 4992 vs 5200 bit/s). Modem
+ids 10-12 (room-bpsk/qpsk/16qam). The probe now reports room SIR 19-22 dB on the
+same paths. Two receiver fixes came with it (no format change):
+- Clock drift inside a block: the timing was a +-12-symbol moving average, which
+  flattens the drift in blocks shorter than the window (room-16qam: 7 symbols of
+  80 ms; BER 3e-3 at 30 ppm on an ideal channel). Now the drift rate is measured
+  over the block (pilot-pair phase turn over a long lag, a multiple of the pilot
+  period so the channel phase cancels), removed, the rest smoothed as before, and
+  put back: BER 0 at 30 ppm; room-16qam 5e-4 at 60 ppm (was 5e-2).
+- Blocks shorter than the pilot period (e.g. room-16qam or wide-16qam with
+  interleaving depth 1 = 2 symbols) left half the carriers without any pilot look,
+  equalized with a zero estimate (BER ~0.3). Now interpolated from neighbours.
+sweep, peak SNR, 30 ppm, LDPC D=4 +20 %, image ok % at 30 / 35 / 40 dB:
+
+| Channel       | acoustic-qpsk | room-qpsk     | acoustic-16qam | room-16qam |
+|---------------|---------------|---------------|----------------|------------|
+| acoustic sim  | 100/100/100   | 100/100/100   | 100/100/100    | 33/33/100  |
+| run1 (meas.)  | 0/0/0         | 0/67/100      | 0/0/0          | 0/0/0      |
+| run2          | 0/0/0         | 0/33/67       | 0/0/0          | 0/0/0      |
+| run3          | 0/0/100       | 0/33/100      | 0/0/0          | 0/0/0      |
+| run4          | 0/0/0         | 33/33/100     | 0/0/0          | 0/0/0      |
+
+BER at 40 dB on the measured rooms: qpsk 2.2-2.6e-2 -> 0.5-1.1e-2; 16qam
+0.7-1.0e-1 -> 4-6e-2. Airtime (4000 B): room-qpsk 13.7 s vs 12.9 s. room-16qam is
+still short of working in these rooms: with 7 symbols per block every carrier sees
+only ~2 pilot looks, so the channel estimate is noisy (on the simple acoustic model
+it needs ~5-10 dB more than acoustic-16qam). The real recording of run 4 measured
+~42 dB, so room-qpsk should work there; room-16qam is to be seen. Narrow-qpsk on
+fm/ssb: image success unchanged at every point.
+**Preamble v2: Costas beeps + blip (no siren).** The up/down chirp (800 <-> 2000 Hz,
+0.4 s, repeated every segment) sounds like a siren - not acceptable from a loudspeaker
+in a country under air-raid alerts. Listening samples of 3 candidates (Costas beeps,
+short chirps, noise burst); the author chose Costas. New preamble (`sync.py`, 0.39 s):
+a 7x7 Costas array (FT8's 3 1 4 0 6 5 2), 50 ms tones, continuous phase, then 10 ms
+gap and a 30 ms "blip" chirp 800 -> 2000 Hz. Findings on the way:
+- Tones on a regular 200 Hz grid give timing side lobes every 5 ms at 0.90 of the
+  peak (5 ms errors in noise). Tones moved by up to 60 Hz (searched): 775 1010 1245
+  1425 1595 1745 1960 Hz, side lobes 0.54.
+- Coarse score per slot, not over the whole pattern: otherwise a hypothesis 6 slots
+  early (silence + 1 real tone) scored as high as the truth.
+- Offset and timing searched jointly (a separate offset estimate was 1-3 Hz off at
+  -6 dB, which flattens the coherent peak).
+- In recorded rooms the Costas tones alone give poor timing (7 frequencies only: a
+  forest of correlation peaks within +-12 ms; 6 ms late on run 1) and a biased offset
+  (3-4 Hz). Hence the blip for timing (0-0.7 ms from the direct sound on all four
+  rooms) and the offset from the phase turn within each tone (0.05-0.45 Hz).
+Detection: score 0.3 = ~-4.5 dB (fsk4 data needs -2 dB); timing within 10 samples
+down to -6 dB, within 2 samples for -300..+300 Hz offsets; noise, a steady tone, a
+slow sweep and all data modems score <= 0.2.
+**Receiver fixes found with it** (OFDM, no format change): (1) a residual offset of
+0.3 Hz turned the common phase a full cycle in long blocks and wiped out the
+per-carrier average (room-bpsk BER 0.49): the common-phase rate is now measured and
+removed (tolerates ~1 Hz on room, 1.5+ Hz on the others). (2) The in-block clock-drift
+estimate scattered -77..-5 ppm in rooms (true -12) and hurt more than it helped; the
+pipeline now measures the clock ratio from all preambles of a part (or from the
+blocks decoded so far) and passes it to the demodulator.
+sweep, peak SNR, 30 ppm, image ok % at 25/30/35/40 dB, chirp -> Costas+blip:
+room-qpsk run2 0/0/33/67 -> 0/100/100/100, run3 0/0/33/100 -> 0/0/100/100, run4
+0/33/33/100 -> 0/100/100/100, run1 unchanged 0/0/67/100; room-16qam on the acoustic
+model 0/33/33/100 -> 0/100/100/100, on the measured rooms still 0 up to 40 dB;
+narrow-qpsk ssb 12/14 dB 0/0 -> 67/100, fm unchanged. Open: the per-tone offset
+estimate keeps a 0.4 Hz bias on run 4; with the offset forced to 0 room-16qam decodes
+there (replay at 40 dB).
+**Comparison with existing systems (`compare.py`, 2026-11-24).** Same picture (test
+card, 320x240, WebP 4.4 kB, PSNR 29.3 dB), same simulated channels, peak SNR in 3 kHz,
+30 ppm, 2 trials per point. Lowest SNR at which the picture arrived complete in both
+trials, and the airtime:
+
+| System | Airtime | fm | ssb | acoustic | measured room (run 5 IR) |
+|---|---|---|---|---|---|
+| ours fsk4 | 114 s | 4 dB | **0 dB** | - | - |
+| ours narrow-bpsk | 44 s | 12 | 12 | - | - |
+| ours narrow-qpsk | **24 s** | 16 | 12 | - | - |
+| ours acoustic-qpsk / -bpsk | **13** / 25 s | - | - | 20 | none up to 30 |
+| ours room-qpsk | 14 s | - | - | 25 | 30 |
+| codec2 DATAC1 (FreeDATA) | 35 s | 12 | 8 | 12 | 20 |
+| codec2 DATAC3 | 104 s | 8 | 4 | 8 | 8 |
+| codec2 DATAC0 | 144 s | 8 | 4 | 8 | 20 |
+| SSTV Robot36, ideal receiver | 39 s | PSNR 16 dB at 12, 21 at 20 | 19 at 12 | 18 at 16 | 13 at 16 |
+| SSTV Martin M1, ideal receiver | 117 s | 18 at 12, 25 at 20 | 22 at 12 | 20 at 16 | 13 at 16 |
+
+codec2 sends the same WebP bytes in one burst (frame index + CRC-16 per frame, no code
+across frames, clipping + TX band-pass on); "complete" = every frame arrived. SSTV: the
+`sstv` package's decoder needs >= 20-25 dB, so the table gives an IDEAL receiver bound
+instead (genie timing, only the tone-frequency noise counts; no real receiver beats it).
+Findings: (1) we beat SSTV everywhere, even its ideal bound: at the same ~40 s,
+narrow-bpsk gives the clean picture from 12 dB, Robot36 a noisy one (PSNR 16). SSTV's
+remaining advantage is graceful degradation below our thresholds. (2) **codec2 is
+more robust than our OFDM**: DATAC1 is 4 dB better than narrow-bpsk on ssb and as good
+on fm while 20 % faster; DATAC3 works 4-8 dB below anything of ours except fsk4; in
+the measured room DATAC3 decodes from 8 dB where our best needs 30. Our modems win only
+on speed at high SNR (narrow-qpsk 24 s, acoustic-qpsk 13 s) and fsk4 at the lowest SNR
+on ssb. Likely reasons, to be checked: longer LDPC codewords, less per-segment overhead
+(our header-fsk4 is 2.2 s per segment), better channel estimation in echoes. (3) The
+measured-room column looked harsher than the real recording (acoustic-qpsk decoded in
+run 5); checked: it is not, see below.
+
+**Why codec2 was better, and the first fix (2026-11-25).** (The picture is 3884 bytes,
+not 4.4 kB as first written above.)
+1. *Code rate.* Our only LDPC code was rate 7/8; it corrects ~1.5 % raw bit errors.
+   At the SNRs where DATAC1 already worked our raw BER was 3-9 % (fm narrow-bpsk 8 dB:
+   6 %; ssb 8 dB: 2.7 %; acoustic-bpsk 12 dB: 8.8 %), and the measured room has an
+   error floor of ~1.7 % even at 40 dB (carriers in -30..-56 dB notches, echoes beyond
+   the prefix). codec2 uses rate 1/2. Added `ldpc23` (2040,1360) and `ldpc12`
+   (2040,1016): same construction and codeword size, new FEC ids. AWGN: every codeword
+   decodes from Eb/N0 4.0 / 2.5 / 2.0 dB (7/8, 2/3, 1/2). Lowest SNR with the picture
+   complete (compare.py, 2 trials; codec2 numbers from the table above):
+
+   | Mode | Airtime | fm | ssb | acoustic | room (run 5 IR) |
+   |---|---|---|---|---|---|
+   | narrow-bpsk (7/8, before) | 44 s | 12 | 12 | - | - |
+   | narrow-qpsk/ldpc12 | 44 s | 12 | **8** | 12 | **20** |
+   | narrow-qpsk/ldpc23 | 32 s | 12 | 12 | - | - |
+   | narrow-16qam/ldpc12 | 22 s | 16 | 16 | - | - |
+   | narrow-bpsk/ldpc12 | 82 s | **8** | **4** | - | - |
+   | acoustic-bpsk/ldpc12 | 46 s | - | - | **12** | 20 (1 of 2) |
+   | acoustic-qpsk/ldpc12 | 24 s | - | - | 16 | 25 |
+   | acoustic-16qam/ldpc12 | 12 s | - | - | 25 | 30 |
+   | room-qpsk/ldpc12 | 25 s | - | - | 16 | 25 |
+   | codec2 DATAC1 / DATAC3 | 35 / 104 s | 12 / 8 | 8 / 4 | 12 / 8 | 20 / 8 |
+
+   So the thresholds now match DATAC1 (and DATAC3 on ssb, at 82 s instead of 104 s),
+   except in the reverberant room. The measured-room simulation agrees with reality
+   to ~3 dB: at the real run-5 conditions (11 ppm) acoustic-qpsk (7/8) needs 36 dB in
+   simulation, the real recording decoded at 33 dB.
+2. *Overhead.* For narrow-qpsk/ldpc12 the 43.8 s are 32.7 s of data blocks and 10.4 s
+   of preamble + header (2.6 s per 10 s segment, 24 %); the data carry K = 35 packets
+   plus 20 % fountain repair rounded up to whole blocks (44 sent, +26 %); packet
+   headers take 11 % of each 127-byte packet. codec2 has ~0.2 s of preamble per burst.
+   Simulated with the segment length (`SYNC_INTERVAL_S`) and repair fraction changed
+   for TX and RX alike, 3 trials on a 2 dB grid, ssb and fm: the thresholds do NOT
+   change (4-14 dB, all variants), the airtime does:
+
+   | narrow-qpsk/ldpc12 | 10 s, 20 % | 20 s, 20 % | 30 s, 20 % | 10 s, 10 % | 30 s, 10 % |
+   |---|---|---|---|---|---|
+   | airtime | 43.8 s | 38.5 s | 38.5 s | 40.8 s | **33.0 s** |
+   | narrow-qpsk/ldpc23 | 32.2 s | 29.6 s | 27.0 s | 29.2 s | **24.0 s** |
+
+   With 30 s segments and 10 % repair, narrow-qpsk/ldpc12 (33 s; ssb 8 dB, fm 10 dB)
+   is faster than DATAC1 (35 s; 8 / 12 dB) at an equal or lower threshold. Not changed
+   yet: the segment length is a protocol constant (the receiver computes the segment
+   grid from it), so changing it needs a header version bump or a receiver that takes
+   the segment length from the headers. Decision pending.
+3. *Sync is not the limit.* Preamble found and header decoded (3 trials, every
+   segment) from 0 dB on ssb and fm, 2 dB acoustic, 4 dB in the measured room; the
+   header decodes whenever the preamble is found. fsk4 data works from 0 dB on ssb, so
+   neither may become shorter without costing fsk4.
+4. *Simulator bug: the peak SNR was referred to the RECEIVER.* `channel.simulate`
+   took the peak after the echoes / measured room. A frequency-selective path undoes
+   the TX peak reduction: in the run-5 room OFDM went from 5.5 to 13-14 dB peak-to-
+   average, fsk4 from 2.9 to 8.5 dB (echo model: OFDM ~9.5, fsk4 8.2). So every
+   system was charged for peaks the path creates, OFDM ~3 dB more than FSK, although a
+   real transmitter (FM deviation, PEP, a speaker at full scale) limits the peak at
+   ITS output and the receiver's noise does not care. Fixed: TX-output peak x the
+   path's power gain (mean |H|^2 over 300-6000 Hz, `channel.propagation_gain`). FM,
+   SSB, ideal and cable are unchanged (no echoes). The acoustic and room columns in
+   the tables above are therefore stale, also for codec2 and SSTV. Re-measured
+   (lowest SNR with the picture complete, 2 trials):
+
+   | Mode | Airtime | acoustic | room (run 5 IR) |
+   |---|---|---|---|
+   | acoustic-bpsk / -qpsk (7/8) | 25 / 13 s | 16 / 20 | 20 / 30 |
+   | room-qpsk (7/8) | 14 s | 20 | 25 |
+   | fsk4 | 114 s | **4** | 12 |
+   | acoustic-bpsk/ldpc12 | 46 s | 12 | 12 |
+   | acoustic-qpsk/ldpc12 | 24 s | 16 | 16 |
+   | room-qpsk/ldpc12 / room-bpsk/ldpc12 | 25 / 48 s | 16 / 12 | 16 / 12 |
+   | narrow-qpsk/ldpc12 | 44 s | 12 | 12 |
+   | narrow-bpsk/ldpc12 | 82 s | **8** | **8** |
+   | SSTV Robot36 / Martin M1, ideal receiver | 39 / 117 s | PSNR 17 / 20 at 12 dB | 13 / 13 at 12 dB |
+
+   codec2 must be re-run for these two columns (`compare.py --systems codec2 --channels
+   acoustic --ir ../out/hwtest/ir/run5_ir.wav`, needs libcodec2, see docs/COMMANDS.md).
+   The room-sim vs real check in 1. used the old reference; the real run-5 recording
+   remains consistent with the simulation (acoustic-qpsk decoded there at a probe SNR
+   of 33 dB, a receiver-side figure).
+
+**Proposal:** (a) for OFDM use rate 1/2 or 2/3 by default instead of
+7/8: at the same airtime QPSK + rate 1/2 beats BPSK + 7/8 by 4 dB (ssb) and the room
+error floor disappears; (b) 30 s segments (needs a header version bump or a receiver
+that reads the segment length from the headers); (c) 10 % fountain repair.
+Together: narrow-qpsk/ldpc12 33 s from 8 dB (ssb) vs DATAC1 35 s from 8 dB.
+**Decided (2026-11-24, after hardware runs 6-7), header v4:** (a) default code by
+modem (`pipeline.default_fec`): fsk4 7/8, BPSK/QPSK 1/2, 16QAM 2/3 (run 7: 16QAM at 7/8
+only at the code's limit); (b) `SYNC_INTERVAL_S` = 30 s, header VERSION 4, no receiver
+for older versions (the protocol is not in use yet; old recordings need the code from
+before this change); (c) repair 10 %. The test card (3884 bytes) then takes
+narrow-qpsk 33.0 s, narrow-bpsk 65.3 s, acoustic-qpsk 19.4 s, room-16qam 9.3 s.
+(b) does nothing for transmissions shorter than one segment: every fast acoustic mode
+is a single segment, and its 2.6 s of preamble + header are the next target (d).
+**(d) Fast header (decided and done, 2026-11-24, header v4).** The robust header is
+built to decode wherever fsk4 does (0 dB); 16QAM needs 16+ dB on a radio and 25+ dB
+in a room, so for it those 2.18 s per segment buy nothing (~25 % of a fast picture's
+airtime). 16QAM and wide modes (`pipeline.uses_fast_header`) now send the same 34-byte
+header in narrow-bpsk (400-2600 Hz: passes a radio and a speaker; 5 symbols, 0.24 s).
+The receiver tells the kind from the blip direction (up = robust, down = fast); if
+the blip is unclear or the indicated header fails, it tries the other kind; a header
+that decodes in the kind its modem does not use is discarded. Measured, 30 ppm, peak
+SNR (`out/compare/experiments/fast_header.log`): blip direction right in every case
+from 0 dB on ssb / fm / acoustic / three recorded rooms; fast header complete from
+8 dB (ssb), 12 dB (fm, acoustic), 16-20 dB in the recorded rooms (run 5-7 impulse
+responses), i.e. 5-10 dB below where 16QAM data works. A per-profile fast header
+(room-bpsk for room modes) would do better in rooms but needs more receiver tries;
+not needed for now. Test card airtime: room-16qam/ldpc23 10.2 -> 7.4 s, acoustic-16qam
+/ldpc23 9.9 -> 7.2 s, room-16qam/ldpc 8.5 -> 6.5 s, room-16qam/ldpc12 12.8 -> 10.0 s.
+**16QAM: second receiver pass (2026-11-24, receiver only, no format change).**
+Why room-16qam fails in rooms, checked one by one:
+- *Preamble offset bias* (0.28 / 0.49 Hz on the run-3 / run-4 impulse responses, a
+  path with no offset; run 5: <= 0.15 Hz): costs room-16qam (7/8) at 40 dB (0/2 ->
+  2/2 with the offset forced to 0, raw BER 2.0 -> 1.6 %); nothing on the real run-5
+  recording (offset forced to 0: same 7/24 codewords). With rate 1/2 both 16QAM
+  modes decode at 40 dB on all five measured rooms regardless.
+- *Noisy channel estimate*: a room-16qam block has 7 symbols, each carrier sees its
+  pilot 1-2 times. With the channel averaged over 12 blocks as a prior, AWGN 22 dB:
+  raw BER 1.8e-3 -> 1.7e-4 (`tests/test_ofdm.py`).
+Hence `pipeline._second_pass`: if a codeword of a segment failed, its block is
+demodulated again (1) with the segment's residual offset measured from the pilots
+(`DemodResult.freq_residual_hz`), (2) if still failing, also with the channel
+averaged over the segment's blocks (`channel_prior`). Only codewords that failed so
+far are added, so it can never lose one. Simulated, 30 ppm, 2 trials, picture
+complete before -> after (with try 2 only; try 1 came after this run):
+
+| Measured room | room-16qam/ldpc12 at 20 dB | room-16qam (7/8) at 40 dB | acoustic-16qam/ldpc12 at 20 dB |
+|---|---|---|---|
+| run 1 / 2 / 3 | 0->0, 0->2, 0->0 | 0->0, 1->2, 0->1 | 0->0, 0->0, 0->1 |
+| run 4 / 5     | 0->0, 0->2 | 0->1, 1->2 | 0->0, 0->1 |
+| acoustic model | 0->2 | (30 dB) 2->2 | 2->2 |
+
+So about 2 dB for 16QAM in simulation; room-qpsk/ldpc12 already passes at 20 dB.
+**Not on the real run-5 recording:** same codewords for every mode (acoustic-qpsk
+22 -> 24/24). There the channel prior RAISED the raw BER in every variant tried
+(all blocks, all but the block itself, a quarter weight, +-2 neighbours; e.g.
+room-qpsk block 1: 0.7 % -> 4-12 %): the real channel changes within ~0.5 s
+(coherence of the block estimates 0.87-0.98, i.e. -11..-14 dB of change, against a
+static simulator). Also seen: the first two room-16qam blocks of the segment are bad
+on every symbol (13 % vs 1.6-3 % later; not the header's echo tail, which would hit
+only the first symbol), and every block's first and last symbol is worse (fewer
+pilot looks at the edge of the time average). Open: per-symbol tracking that follows
+a moving channel (e.g. decision-directed from decoded codewords), and why the start
+of a segment is worse. Run 6 (room-16qam/ldpc12 and acoustic-16qam/ldpc12 are in the
+test file) will tell how much of this matters at rate 1/2.
+
+### M9 Streaming receiver
+
+(`phonon.stream.StreamReceiver`, done). Decodes while
+the audio arrives instead of after a whole recording; this is what a real transceiver
+needs. A state machine over a rolling buffer: idle (preamble search every 0.25 s) ->
+header -> decode each block as soon as its audio is complete (the same
+`pipeline._SegmentDecoder` as the batch receiver) -> look for the next segment's
+preamble +-0.3 s around its predicted place (a missing one = decode at the predicted
+place anyway) -> done. If something is still missing at the end, one batch pass
+(`pipeline.receive`) over the kept audio (up to 60 s while idle) recovers it. The
+protocol is unchanged: feeding a recording in pieces gives the same picture as the
+batch receiver (`tests/test_stream.py`). **Expected to need improvement**, see
+O3.
+
+### M10 Test apps (PySide GUI, Android on Chaquopy)
+
+Desktop GUI (`desktop.py`, PySide6): Transmit
+with a live packet map, Receive from a file or live (microphone / USB input).
+Android app (`apps/`, Kotlin + Compose): Transmit and Receive (live) screens; the
+protocol is the Python package run by Chaquopy (Python 3.10, numpy 1.23, scipy 1.8),
+WebP through Android's Bitmap API (Pillow on Android has none); microphone source
+`UNPROCESSED` where available. First app-to-app test: hardware run 10 (PC -> phone,
+wide-16qam / LDPC 2/3, ~98 kB in 37 s, ~21 kbit/s of picture data).
+
+### M10b The air profile
+
+(2026-11-25, from the profile study O7): fast acoustic
+laptop <-> phone. 300-20000 Hz, 1576 carriers x 12.5 Hz (80 ms), 20 ms prefix (18 ms of
+echo tolerated), modem ids appended (`air-bpsk/qpsk/16qam`), fast header, own
+fallback chain (16qam -> qpsk -> bpsk). Its blocks must hold >= 8 OFDM symbols, so
+the default interleaving depth is now chosen by modem (`pipeline.default_depth`:
+air-16qam/2/3 24, air-qpsk/1/2 12, air-bpsk/1/2 6, everything else 4 as before).
+Raw 47.3 kbit/s for air-16qam (wide-16qam 40.1); 100 kB with the default codes in
+35 s (wide-16qam 41 s). Small pictures gain less: a block is 1.1 s. Simulated through
+the run-11 "bad" placement (where wide-16qam decodes nothing), -20 ppm, 30 dB: hybrid
+test card with rate 1/2, no codeword lost, live (streaming) receiver.
+
+### M11 Native core
+
+protocol spec frozen -> port the core to C/C++ or Rust (all high-speed
+parts) -> the Android app and the PC use the native core instead of Python.
+
+## 2. Building blocks T1-T10 (the design document's measurements, 2026-11-24 .. 26)
+
+### T1 Fountain code, receiver memory, send more, beacon
+
 - **Decided (M4):** neither, for now: a **systematic random linear fountain code over
   GF(2)** with Gaussian-elimination decoding (`python/phonon/fountain.py`). Reason: our
   images have only tens to hundreds of symbols, where LT codes need 30-50 % extra symbols,
@@ -128,14 +688,8 @@ Progressive coding / UEP (section 3.6) spans several layers.
     a preamble with a decodable header after them; if there is one, the old transmission
     ends there. A fade alone has no new header, so it never ends a transmission.
 
-### 3.4 FEC + interleaving
+### T2 LDPC with soft decisions vs RS
 
-- Inner FEC inside each packet/frame: **LDPC** or **Reed-Solomon**, taken from existing
-  libraries.
-- **Interleaving** spreads burst errors (fades, clicks, squelch tails) across many
-  codewords.
-- Split of responsibilities: inner FEC fixes bit errors. The fountain code (outer) handles
-  whole lost packets.
 - **Decided (M3):** Reed-Solomon RS(255,223) over bytes (`reedsolo` library), with
   configurable parity (0 = off). Block interleaving of D = 4 codewords (configurable).
   RS was chosen first because it is simple, byte-oriented (one 4-FSK symbol error damages
@@ -169,16 +723,7 @@ Progressive coding / UEP (section 3.6) spans several layers.
   as RS(255,223) (223-byte packets in 255-byte codewords); the header's FEC parameter
   is 0 for LDPC.
 
-### 3.5 Modem: own implementation (the main novelty)
-
-Two families, chosen per channel:
-
-1. **OFDM with adaptive modulation** (BPSK / QPSK / 16QAM) for good channels.
-   - Pilot subcarriers for channel equalization and frequency-offset correction.
-   - A cyclic prefix sized for the channel's delay spread (acoustic echo is the worst case).
-2. **MFSK fallback with constant envelope** for bad channels and for radios with
-   aggressive limiters or compressors. It survives clipping because the envelope is
-   constant.
+### T3 OFDM narrow profile, clock drift, PAPR
 
 **Implemented (M5):** `python/phonon/modem_ofdm.py`, NARROW profile:
 
@@ -215,12 +760,7 @@ sees). At equal peak SNR 4-FSK is error-free at 6 dB where QPSK still has BER ~1
 FSK buys robustness with 5.5x less speed. Clip + filter PAPR reduction gains ~3.5 dB
 for QPSK at the peak reference; 16QAM is best around 8 dB target.
 
-### 3.6 Progressive coding / unequal error protection (UEP)
-
-- Send a **coarse preview with strong FEC first**, then the details with weaker FEC.
-- This softens the digital **"cliff effect"**. In marginal conditions the user still gets
-  a recognizable low-resolution image instead of nothing. Analog SSTV degrades gracefully,
-  and we want something similar.
+### T4 Picture modes, sending order, partial picture
 
 **Decided: the image layer has selectable modes** (signalled in the packet/header):
 
@@ -247,7 +787,7 @@ the whole transmission. Trade-off:
 | short fade, less than the repair | every tile survives | the tile on air may be lost |
 | cut-off / late join / lost end | no tile complete | the tiles already sent |
 
-With receiver memory and "send more" (3.3) a lost tile is cheap to complete later, while a
+With receiver memory and "send more" (T1) a lost tile is cheap to complete later, while a
 cut-off used to leave nothing at all. Test: a 3x3 transmission heard for its first 60 %
 gives the centre and more tiles; spread, none.
 
@@ -288,7 +828,7 @@ prediction, dimmed toward grey).
 - The packet map (GUI / app) also shows the packets kept from earlier transmissions (the
   "memory" event lists them); the app remembers the microphone source between runs.
 
-### 3.7 Files and text messages (since 2026-11-25)
+### T5 Files and text messages
 
 The layers below the image codec only move objects (byte strings) with fountain
 codes, so any file is sent the same way as a picture; nothing changes on air but
@@ -325,9 +865,9 @@ two new ids: packet codec `CODEC_FILE` = 2 and header layout mode `LAYOUT_FILE` 
   `files/received` folder (`adb pull /sdcard/Android/data/org.phonon.app/
   files/received`), the desktop GUI to `out/received/`.
 
-### 3.8 Voice messages (since 2026-11-26)
+### T6 Voice messages
 
-- A voice message is a file (3.7) with `FLAG_VOICE` (flags bit 2): an Ogg/Opus
+- A voice message is a file (T5) with `FLAG_VOICE` (flags bit 2): an Ogg/Opus
   recording, named `voice_<time>.opus`. The receiver offers "Play" and saves it like
   any file; any audio player opens it. Nothing new on air.
 - Opus at 6 kbit/s (its lowest rate), 16 kHz mono input (`phonon/voice.py`; PC:
@@ -348,14 +888,14 @@ two new ids: packet codec `CODEC_FILE` = 2 and header layout mode `LAYOUT_FILE` 
 - Commands: `encode.py SPEECH.wav OUT.wav --voice`; GUI "What to send: Voice message"
   (Record / Open audio file / Play); app: Record / Play, received: "Play voice message".
 
-### 3.9 Encryption (optional, since 2026-11-26)
+### T7 Encryption
 
-**Not allowed on amateur bands** (section 8): off by default, chosen per transmission,
+**Not allowed on amateur bands** (CLAUDE.md 7): off by default, chosen per transmission,
 with a warning. For acoustic links, cables and bands whose rules allow it. The author's
 choice: real end-to-end encryption with a passphrase only (no public keys: that is the
 level of military radios, not needed here). Format and code: `phonon/crypto.py`.
 
-- **Where:** the whole wrapped file (3.7) is sealed BEFORE it is cut into objects. So
+- **Where:** the whole wrapped file (T5) is sealed BEFORE it is cut into objects. So
   packets, fountain code, FEC, RxMemory and "Send more" are unchanged: they move
   opaque bytes. A picture is sent sealed as a file with `FLAG_IMAGE` (one WebP, no
   tiles or preview), so on air a sealed picture, text, voice or file look the same
@@ -385,7 +925,7 @@ level of military radios, not needed here). Format and code: `phonon/crypto.py`.
   passphrase + Open, kept for the next transmission). App self-test: PyNaCl version and
   the time of two key derivations.
 
-### 3.10 Signatures (optional, since 2026-11-26)
+### T8 Signatures
 
 **Legal on amateur bands** (the content stays readable): a signature proves that the
 owner of a key sent exactly these bytes. The callsign travels in the clear, as the rules
@@ -408,7 +948,7 @@ coordinates, an order in an emergency net). Code and format: `phonon/signing.py`
 - Commands: `keys.py new / show / trust / list`; `encode.py ... --sign`; `decode.py`
   prints who signed it and the status.
 
-### 3.11 Near ultrasound: the ultra-* modems (EXPERIMENTAL, since 2026-11-26)
+### T9 Near ultrasound (ultra-*) and its Doppler pilot
 
 Speaker -> mic without an audible sound (most adults hear nothing above ~17 kHz).
 Not for a radio (it passes ~3 kHz), not through Telegram / Bluetooth / lossy codecs
@@ -487,9 +1027,9 @@ of ultra-qpsk (the pilot's power and its residual jitter). The air modes (no pil
 break from 0.03 m/s (air-16qam) in the same simulation: a pilot for them is the next step
 if a moving phone matters there.
 
-## 4. Bandwidth: a configurable parameter, not a constant
+### T10 Channel types, profiles, modem set, scattered pilots, custom band, segments
 
-### 4.1 Channel types
+Channel types (the design's starting point, 2026-11-24):
 
 | Channel                | Usable band     | Impairments                                                                                     |
 |------------------------|-----------------|-------------------------------------------------------------------------------------------------|
@@ -498,22 +1038,6 @@ if a moving phone matters there.
 | Phone speaker -> mic   | ~500-7000 Hz    | Strong echo/reverb; poor bass; Android audio processing may cut above ~8 kHz                    |
 | USB-C cable            | ~100 Hz-16+ kHz | Near-ideal; AC-coupled (no DC)                                                                  |
 
-### 4.2 Design rules
-
-- **Bandwidth profiles**, for example:
-
-  | Profile    | Band          | Typical channel           |
-  |------------|---------------|---------------------------|
-  | `NARROW`   | 400-2600 Hz   | FM, SSB                   |
-  | `ACOUSTIC` | 800-6000 Hz   | speaker -> mic            |
-  | `WIDE`     | 300-15000 Hz  | USB-C cable               |
-
-- **Robust preamble in a narrow common band (~800-2000 Hz)** that every channel type
-  passes. It carries a **header** (profile, modulation, codec, image ID, ...), so the
-  receiver auto-detects the mode without any prior configuration.
-- Keep a **100-200 Hz guard margin** from the band edges (filter roll-off, group-delay
-  distortion).
-- **Pilot subcarriers** for equalization and frequency-offset correction.
 - **Implemented (M6):** OFDM profiles (`modem_ofdm.PROFILES`), all with 25 Hz carrier
   spacing and scattered pilots:
 
@@ -571,1801 +1095,1355 @@ if a moving phone matters there.
   header fixes the layout of the whole transmission: segments whose preamble is lost and
   the part before the first preamble heard (late joining) are located by interpolating
   between the preambles found (which also absorbs clock drift). Format: `header.py`. On a one-way link the transmitter cannot know the channel's SNR per subcarrier.
-- **OFDM PAPR is a concern.** Radio limiters and compressors clip the peaks, which causes
-  intermodulation and errors. Mitigations: keep level headroom, apply PAPR reduction
-  (e.g. clipping + filtering, tone reservation), and keep the MFSK fallback.
-
-## 5. Development plan
-
-1. **Python on PC** (numpy/scipy): WAV in and out, fast iteration.
-2. **Channel simulator**: band-pass per profile, pre/de-emphasis, soft clipping (limiter),
-   AWGN, frequency offset. Later: echo/multipath, fading, sample-rate mismatch.
-3. **Written protocol specification** (frame format), so that porting is mechanical.
-4. **Core library in C/C++ or Rust**, shared by Android (via NDK) and PC. **Decided: this
-   stays the target.** Everything performance-critical (modem, FEC, sync, streaming
-   receiver) will be native. The current Android app runs the Python prototype through
-   Chaquopy (M10) **for testing only**: it lets us test on real phones before the
-   protocol is frozen, without porting every change twice. It is not the product
-   architecture.
-5. **Android wrapper in Kotlin** (the Compose UI of M10 is kept; only the core under it
-   is replaced):
-   - Oboe/AAudio at 48 kHz.
-   - Record source `UNPROCESSED` or `VOICE_RECOGNITION`, to avoid AGC, noise suppression,
-     and AEC destroying the signal.
-   - A USB-C audio adapter is a standard USB Audio Class device and needs no special
-     driver.
-
-### Testing order
-
-WAV loopback -> channel simulator -> acoustic speaker -> mic -> two real radios.
-
-## 6. Milestones
-
-1. **M1: minimal end-to-end.**
-   `encode.py image.jpg -> out.wav` and `decode.py out.wav -> image.webp`.
-   Simplest modulation (e.g. 4-FSK), no FEC. WAV loopback must decode perfectly.
-   **Done.** Implementation: continuous-phase 4-FSK, 250 baud (500 bit/s), Gray-mapped
-   tones 1000/1250/1500/1750 Hz, non-coherent detection. Linear-chirp preamble
-   800->2000 Hz (0.2 s) for timing. A 14-byte header (magic, version, codec, length,
-   CRC-32 of the payload, CRC-16 of the header), see `python/phonon/framing.py`.
-   A 320x240 test card at WebP q50 is ~3.9 KB, so ~63 s of airtime. That is slower than
-   Robot36, as expected for a 500 bit/s FSK; speed comes from OFDM (M5).
-2. **M2:** channel simulator, plus measurement of BER/success rate versus SNR.
-   **Done.** `phonon/channel.py` models `ideal`, `cable`, `fm` (300-2800 Hz, 750 us
-   emphasis, soft limiter after pre-emphasis), `ssb` (300-2700 Hz, 20 Hz offset) and
-   `acoustic` (500-7000 Hz, echoes at 1.5/6/15 ms). SNR is defined in a 3 kHz bandwidth.
-   The ideal-channel BER matches the textbook non-coherent 4-FSK curve (this is a unit
-   test). Results for 4-FSK 500 bit/s, a 4000-byte frame with no FEC, 3 trials/point:
-
-   | Channel  | SNR for 100 % intact images | vs ideal |
-   |----------|-----------------------------|----------|
-   | ideal    | 4 dB                        | -        |
-   | cable    | 4 dB                        | 0 dB     |
-   | ssb      | 3 dB (offset corrected)     | ~0 dB    |
-   | fm       | 4 dB                        | ~1 dB worse BER |
-   | acoustic | 11 dB                       | ~7 dB worse     |
-
-   Findings: (1) a single-chirp preamble broke under frequency offset; replaced by an
-   up/down chirp pair (section 7). (2) The receiver needed an input band-pass for the
-   preamble search. (3) Echoes longer than the 4 ms symbol (6 and 15 ms) cause
-   inter-symbol interference: the acoustic channel costs ~7 dB. OFDM needs a cyclic
-   prefix longer than the echo spread, or MFSK needs longer symbols / guard time.
-   (4) Without FEC, "intact image" needs BER below ~3e-6, so success goes from 0 % to
-   100 % within ~2 dB: this is the cliff effect that FEC (M3) must move left.
-3. **M3:** packetization with CRC + inner FEC + interleaving.
-   **Done.** Self-describing packets + RS(255,223) + block interleaving (D=4).
-   The ideal-channel codeword failure rate matches binomial theory (unit test).
-   SNR (3 kHz) for 100 % intact 4000-byte images, 3 trials/point:
-
-   | Channel  | no FEC | RS(255,223), D=1 | RS(255,223), D=4 | FEC gain |
-   |----------|--------|------------------|------------------|----------|
-   | ideal    | 3 dB   | 0 dB             | 0 dB             | 3 dB     |
-   | fm       | 5 dB   | 0 dB             | 0 dB             | 5 dB     |
-   | acoustic | 10 dB  | 3 dB             | 3 dB             | 7 dB     |
-
-   Cost: +31 % airtime for the 320x240 test card (63 s -> 83 s): RS parity 12.5 %,
-   packet headers 6 %, padding repeats, longer preamble.
-   FEC gains the most where errors are not plain AWGN (FM limiter/emphasis, acoustic
-   echoes). Interleaving makes no difference on these channels, as expected for
-   random (non-bursty) errors.
-
-   Bursty `fm_fading` channel (FM + 150 ms dropouts, 0.2/s on average; ~16 dropouts
-   in one 83 s image), 5 trials/point, packet loss at SNR >= 5 dB:
-
-   | Config            | packets lost | images intact |
-   |-------------------|--------------|---------------|
-   | no FEC            | 50-70 %      | 0 %           |
-   | RS(255,223), D=1  | 13-28 %      | 0 %           |
-   | RS(255,223), D=4  | 0-13 %       | 0-100 % (typically 40-80 %) |
-
-   Findings: (1) Interleaving cuts packet loss by ~3-4x on bursty channels, but FEC +
-   interleaving alone cannot guarantee a complete image: some packets are always lost,
-   and without a return channel nobody can ask for them again. This is exactly the job
-   of fountain codes (M4): send ~10-15 % extra packets, the receiver keeps any K of
-   them. (2) A dropout over the single preamble lost the whole image (~11 % of
-   transmissions). Fixed partly: each chirp is now searched independently and one
-   surviving chirp is enough. The real fix is periodic sync marks inside the stream
-   (M6), which also lets a receiver join mid-transmission. (3) Dropouts are silence,
-   so the demodulator can detect them (low energy in every tone). Marking those bytes as
-   RS *erasures* instead of errors doubles what RS can repair (32 erasures vs 16
-   errors per codeword). Cheap; worth doing before or with M4.
-   **Done (with M4):** the demodulator reports per-byte quality (weakest symbol level /
-   median level); bytes below 0.4 are passed to RS as erasures (receiver-only change).
-   On `fm_fading` at SNR >= 3 dB: packet loss 0-11 % -> **0 %**, images 25-100 % ->
-   **100 %** (52/52). No change on `ideal` and `acoustic` (no false-erasure penalty).
-4. **M4:** fountain codes (LT first, then RaptorQ).
-   **Done**, with a random linear fountain code instead of LT (section 3.3) and RS
-   erasure decoding (M3 finding 3). Results, 4000-byte images, 4 trials/point:
-
-   - `fm_fading` (0.2/s x 150 ms dropouts): erasures alone already give 100 % from 3 dB;
-     repair symbols add nothing there.
-   - `fm_mobile` (0.5/s x 300 ms dropouts = 15 % of the time muted) with RS(255,223):
-     50-80 % packet loss at any SNR, nothing gets through, repair symbols or not. Each
-     interleaved codeword collects ~38 erased bytes on average, RS(255,223) repairs 32.
-   - `fm_mobile` with **RS(255,191)** (64 parity bytes): packet loss drops to 0-26 %,
-     the range where the fountain code works. Images intact, average over SNR 3-12 dB
-     (40 images per config):
-
-     | Config                      | images intact | airtime (320x240) |
-     |-----------------------------|---------------|-------------------|
-     | RS(255,191), D=4 +erasures  | 82 %          | ~98 s             |
-     | ... +20 % repair            | 92 %          | ~114 s            |
-     | ... +50 % repair            | 98 %          | ~147 s            |
-
-   Lessons: (1) inner FEC strength and fountain overhead must be balanced to the channel:
-   the fountain can only cover a moderate packet loss, the RS code must keep it there.
-   This is a natural "profile" parameter for M6 (e.g. ROBUST = RS(255,191) +50 %). (2) The
-   main value of the fountain code on a one-way link is structural, beyond what these
-   single-transmission sweeps show: a receiver that joins late, a looping broadcast,
-   several receivers losing different packets. Those need periodic sync (M6) to measure.
-5. **M5:** OFDM modem with pilots and adaptive modulation; MFSK fallback.
-   **Done** (details in section 3.5): OFDM BPSK/QPSK/16QAM in 400-2600 Hz, common modem
-   interface, clock-drift tracking for both modems, PAPR reduction, `--ppm` and
-   `--snr-ref` in the simulator. 4000-byte image, RS(255,223) D=4 + erasures + 20 %
-   repair, clock error 30 ppm, 3 trials/point. SNR from which every image arrives:
-
-   | Channel / SNR reference | 4-FSK (99 s) | BPSK (37 s) | QPSK (19 s) | 16QAM (10 s) |
-   |-------------------------|--------------|-------------|-------------|--------------|
-   | ideal, average          | +1 dB        | +5 dB       | +9 dB       | +15 dB       |
-   | fm, average             | +1 dB        | +7 dB       | +9 dB       | > 21 dB      |
-   | ssb, average            | -1 dB        | +7 dB       | +9 dB       | +17 dB       |
-   | acoustic, average       | +3 dB        | +15 dB      | +17 dB      | > 21 dB      |
-   | fm_fading, average      | +3 dB        | +11 dB      | +21 dB      | > 21 dB      |
-   | ideal, **peak**         | +1 dB        | +9 dB       | +13 dB      | +21 dB       |
-   | fm, **peak**            | +3 dB        | +15 dB      | +19 dB      | > 27 dB      |
-   | ssb, **peak**           | +1 dB        | +13 dB      | +15 dB      | +23 dB       |
-
-   (The "average" runs had no PAPR reduction; the "peak" runs had it.)
-
-   Conclusions: (1) Clear speed/robustness trade-off: each speed step (x2.7, x5, x11)
-   costs 4-6 dB. On a good FM link (>= ~20 dB peak SNR; full quieting gives 30-40 dB)
-   QPSK sends the image 5x faster than 4-FSK. (2) On a peak-limited radio there is a gap
-   between ~3 dB (4-FSK) and ~15 dB (BPSK) where only the slow mode works: candidates to
-   fill it are soft-decision LDPC and FM pre-emphasis compensation (the radio's
-   pre-emphasis lifts the OFDM top carriers ~8 dB into the limiter; fm costs OFDM ~6 dB
-   vs ideal at the peak reference). (3) OFDM with an 8 ms cyclic prefix fails on the
-   acoustic channel (echoes up to 15 ms): the ACOUSTIC profile needs a longer prefix.
-   (2) and (3) feed directly into the M6 profiles.
-6. **M6:** preamble + header with automatic mode detection; bandwidth profiles.
-   **Done.** Segments with preamble + RS-protected 4-FSK header every ~10 s; the receiver
-   is settings-free, joins late, and survives lost preambles/headers (layout inferred
-   from one good header). Profiles `narrow` / `acoustic` / `wide` with scattered pilots.
-   Peak-referenced SNR, 30 ppm clock error, 4000-byte image, RS(255,223) D=4 + erasures
-   + 20 % repair, SNR from which every image arrives:
-
-   | Channel  | Mode            | Airtime | SNR (peak) |
-   |----------|-----------------|---------|------------|
-   | acoustic | fsk4            | 104 s   | +8 dB      |
-   | acoustic | narrow-qpsk     | 20 s    | +23 dB     |
-   | acoustic | acoustic-bpsk   | 21 s    | +20 dB     |
-   | acoustic | acoustic-qpsk   | 11 s    | +26 dB     |
-   | acoustic | acoustic-16qam  | 6.5 s   | +32 dB     |
-   | cable    | narrow-16qam    | 10 s    | +22 dB     |
-   | cable    | wide-bpsk       | 6.5 s   | +22 dB (4 dB grid; works partly at 18) |
-   | cable    | wide-qpsk       | 4.1 s   | +22 dB     |
-   | cable    | wide-16qam      | 2.8 s   | +34 dB     |
-
-   (SNR is in 3 kHz; `wide` spreads its power over 15 kHz, so its full-band SNR is
-   ~7 dB lower than the number shown. A real cable gives 40+ dB.)
-
-   Findings while building M6: (1) a 15 ms echo makes the channel ripple every ~67 Hz;
-   a fixed pilot comb cannot follow it -> scattered pilots. (2) Unscrambled zero padding
-   in the last OFDM symbol added up to a huge peak that was clipped -> scramble the
-   padding too. (3) The sliding normalized correlation exploded in silence (energy ~0),
-   producing false "preambles" with scores of 80-190 -> energy floor. (4) FM pre-emphasis
-   compensation (`--fm-comp`, TX only): removes the limiter's error floor at high SNR
-   (narrow-qpsk BER at 27 dB peak: 1e-3 -> 2e-5) but costs ~3 dB at the threshold, because
-   after the radio's de-emphasis the top carriers arrive weaker against flat noise. Off by
-   default; a half tilt (3 dB/octave) may be a better compromise (not tried).
-   Limitation: the receiver assumes one transmission (one layout) per recording.
-7. **M7:** progressive coding / UEP: image modes `whole`, `tiles`, `hybrid` (section 3.6),
-   selectable by the user, compared with `sweep.py`.
-   **Done.** A transmission carries objects (packet v4 has `obj` + `obj_len`, each object
-   its own fountain code, packets of all objects spread evenly over the transmission).
-   The segment header (v2) carries the picture layout and the FEC type. `encode.py
-   --mode whole|tiles|hybrid [--grid CxR]`; `decode.py` writes the best picture it can
-   build (preview scaled up + every tile that arrived). `experiments/degrade.py` measures the result
-   and writes a contact sheet of what the receiver shows.
-
-   **Finding:** extra repair symbols alone did NOT make the preview survive on FM: below
-   the threshold the channel loses nearly every packet (all-or-nothing). Real unequal
-   protection needs a more robust modulation, so in hybrid mode the preview is sent in its
-   own segments with the next more robust modem (`pipeline.MORE_ROBUST`, e.g. QPSK ->
-   BPSK), interleaving depth 1, +100 % (min. 3) repair. The receiver handles each set of
-   segments with equal settings ("part") with its own layout grid.
-
-   fm, narrow-qpsk, peak SNR, 30 ppm, 320x240 test card, 4 trials:
-
-   | Mode   | Airtime | 14 dB          | 16 dB          | 18 dB       |
-   |--------|---------|----------------|----------------|-------------|
-   | whole  | 20.4 s  | nothing        | nothing        | full image  |
-   | tiles  | 27.4 s  | nothing        | nothing        | full image  |
-   | hybrid | 30.3 s  | preview (PSNR 20 dB) | preview  | full image  |
-
-   Hybrid buys ~4 dB of "still shows something" for +48 % airtime. Tiles do not help on
-   this channel (the same all-or-nothing loss hits every tile), only on bursty channels
-   and late joining. **Decided: `whole` is the default mode** (shortest airtime);
-   `hybrid` is an option (`encode.py --mode hybrid`) for marginal links where a blurry
-   picture is worth +48 % airtime.
-8. **H (hardware tests, in progress):** real audio paths, in the order acoustic ->
-   cable -> radios. Procedure and log: [HARDWARE_TESTS.md](HARDWARE_TESTS.md).
-   **H0 done:** `probe.py` (a 12.8 s probe: preamble pair, noise gap, exponential sweep,
-   1 kHz level steps) measures the frequency response, peak-referenced SNR per profile,
-   echo energy outside each profile's prefix window (cp - backoff), clock ppm, AGC /
-   limiter and distortion. Checked against analytic channels (tests/test_probe.py:
-   SNR within 1 dB, ppm within 3). Recordings in any format and rate are accepted
-   (PyAV + polyphase resampling); a simulated phone recorder (44.1 kHz, AAC 128 kbit/s)
-   still decodes acoustic-16qam.
-   `hwtest.py`: the probe plus one transmission per modem in one file (2-4 min), so a
-   test is one playback, one recording, one command; the recording is cut into
-   sections from the probe's preamble and measured clock ratio.
-   **Header v3 (echo-robust).** The real recordings showed that the 4-FSK header (4 ms
-   symbols, fixed tones) is the weak link: without a header nothing is received, and a
-   room's notches kill one header tone in every symbol that uses it (98 % errors on one
-   tone). Header variants compared on the measured responses, random reverberant rooms
-   (direct sound + exponential tail, 10-80 ms, DRR -5..10 dB), FM, SSB and AWGN
-   (peak SNR, 30 ppm, header decoded out of 30-60):
-
-   | Header                             | Length | Harsh random rooms | run1 / run2 | AWGN / SSB / FM works from |
-   |------------------------------------|--------|--------------------|-------------|----------------------------|
-   | v2: 4-FSK 250 Bd                   | 0.54 s | (fails in run1)    | 0 % / 7-87 %| -2 / 0 / +2 dB             |
-   | 4-FSK 62.5 Bd                      | 2.18 s | ~90 %              | 87-100 %    | -8 / -8 / -4 dB            |
-   | **4-FSK 62.5 Bd + hopping (v3)**   | 2.18 s | **95-97 %**        | **100 %**   | **-8 / -8 / -4 dB**        |
-   | 4-FSK 83.3 Bd + hopping            | 1.63 s | 83-88 %            | 88-100 %    | -6 / -6 / -2 dB            |
-   | 4-FSK 125 Bd + hopping             | 1.09 s | 62-70 %            | 0 % / 100 % | -4 / -4 / 0 dB             |
-   | 16-FSK 62.5 Bd, rotated tones      | 1.09 s | 55-65 %            | 100 %       | worse than 4-FSK           |
-   | 16-FSK 41.7 Bd, guard window, rot. | 1.63 s | 65 %               | 100 %       |                            |
-
-   Findings: (1) frequency-selective fading (notches), not only echo length, breaks
-   FSK; hopping (symbol k shifted by hop[k mod 4] = 0/62.5/125/187.5 Hz) spreads a
-   notch over 1/16 of the symbols, which RS corrects. (2) A receive-side guard window
-   (integrate only the end of each symbol) costs more energy than it saves. (3) 4-FSK
-   with 250 Hz spacing beats 16-FSK in reverberant rooms. **Decided: v3 = 4-FSK, 62.5 Bd,
-   hopping**, `modem_fsk.HEADER_PARAMS` (header version byte 3). Cost +1.6 s per segment
-   (segment interval unchanged, ~10 s; can be raised later if the overhead matters).
-   sweep (peak, 30 ppm, LDPC): fm / ssb narrow-qpsk unchanged (ssb 16 dB: 67 -> 100 %);
-   on run2 with acoustic-bpsk the BER at 10-20 dB falls from 50/30/23 % to 33/20/10 %
-   (headers now decode); at 25-30 dB both are data-limited (BER ~2 %): the OFDM data
-   needs a guard interval for ~40 ms echoes next (a "room" profile).
-   Note: the average-power SNR covers the whole transmission, so the longer constant-
-   envelope header raises it ~0.7 dB for the same noise on the OFDM data.
-   **Room profile.** Real rooms reflect for ~40 ms (walls, ceiling), beyond acoustic's
-   17 ms guard: acoustic SIR 13-16 dB on the measured paths caps QPSK/16QAM. New OFDM
-   profile `room`: 800-6000 Hz, FFT 3840 (80 ms symbols, 12.5 Hz spacing, 416
-   carriers), prefix 45 ms, backoff 3 ms -> echoes up to 42 ms tolerated; the prefix
-   share stays ~1/3, so the rate drops only 4 % (room-qpsk 4992 vs 5200 bit/s). Modem
-   ids 10-12 (room-bpsk/qpsk/16qam). The probe now reports room SIR 19-22 dB on the
-   same paths. Two receiver fixes came with it (no format change):
-   - Clock drift inside a block: the timing was a +-12-symbol moving average, which
-     flattens the drift in blocks shorter than the window (room-16qam: 7 symbols of
-     80 ms; BER 3e-3 at 30 ppm on an ideal channel). Now the drift rate is measured
-     over the block (pilot-pair phase turn over a long lag, a multiple of the pilot
-     period so the channel phase cancels), removed, the rest smoothed as before, and
-     put back: BER 0 at 30 ppm; room-16qam 5e-4 at 60 ppm (was 5e-2).
-   - Blocks shorter than the pilot period (e.g. room-16qam or wide-16qam with
-     interleaving depth 1 = 2 symbols) left half the carriers without any pilot look,
-     equalized with a zero estimate (BER ~0.3). Now interpolated from neighbours.
-   sweep, peak SNR, 30 ppm, LDPC D=4 +20 %, image ok % at 30 / 35 / 40 dB:
-
-   | Channel       | acoustic-qpsk | room-qpsk     | acoustic-16qam | room-16qam |
-   |---------------|---------------|---------------|----------------|------------|
-   | acoustic sim  | 100/100/100   | 100/100/100   | 100/100/100    | 33/33/100  |
-   | run1 (meas.)  | 0/0/0         | 0/67/100      | 0/0/0          | 0/0/0      |
-   | run2          | 0/0/0         | 0/33/67       | 0/0/0          | 0/0/0      |
-   | run3          | 0/0/100       | 0/33/100      | 0/0/0          | 0/0/0      |
-   | run4          | 0/0/0         | 33/33/100     | 0/0/0          | 0/0/0      |
-
-   BER at 40 dB on the measured rooms: qpsk 2.2-2.6e-2 -> 0.5-1.1e-2; 16qam
-   0.7-1.0e-1 -> 4-6e-2. Airtime (4000 B): room-qpsk 13.7 s vs 12.9 s. room-16qam is
-   still short of working in these rooms: with 7 symbols per block every carrier sees
-   only ~2 pilot looks, so the channel estimate is noisy (on the simple acoustic model
-   it needs ~5-10 dB more than acoustic-16qam). The real recording of run 4 measured
-   ~42 dB, so room-qpsk should work there; room-16qam is to be seen. Narrow-qpsk on
-   fm/ssb: image success unchanged at every point.
-   **Preamble v2: Costas beeps + blip (no siren).** The up/down chirp (800 <-> 2000 Hz,
-   0.4 s, repeated every segment) sounds like a siren - not acceptable from a loudspeaker
-   in a country under air-raid alerts. Listening samples of 3 candidates (Costas beeps,
-   short chirps, noise burst); the author chose Costas. New preamble (`sync.py`, 0.39 s):
-   a 7x7 Costas array (FT8's 3 1 4 0 6 5 2), 50 ms tones, continuous phase, then 10 ms
-   gap and a 30 ms "blip" chirp 800 -> 2000 Hz. Findings on the way:
-   - Tones on a regular 200 Hz grid give timing side lobes every 5 ms at 0.90 of the
-     peak (5 ms errors in noise). Tones moved by up to 60 Hz (searched): 775 1010 1245
-     1425 1595 1745 1960 Hz, side lobes 0.54.
-   - Coarse score per slot, not over the whole pattern: otherwise a hypothesis 6 slots
-     early (silence + 1 real tone) scored as high as the truth.
-   - Offset and timing searched jointly (a separate offset estimate was 1-3 Hz off at
-     -6 dB, which flattens the coherent peak).
-   - In recorded rooms the Costas tones alone give poor timing (7 frequencies only: a
-     forest of correlation peaks within +-12 ms; 6 ms late on run 1) and a biased offset
-     (3-4 Hz). Hence the blip for timing (0-0.7 ms from the direct sound on all four
-     rooms) and the offset from the phase turn within each tone (0.05-0.45 Hz).
-   Detection: score 0.3 = ~-4.5 dB (fsk4 data needs -2 dB); timing within 10 samples
-   down to -6 dB, within 2 samples for -300..+300 Hz offsets; noise, a steady tone, a
-   slow sweep and all data modems score <= 0.2.
-   **Receiver fixes found with it** (OFDM, no format change): (1) a residual offset of
-   0.3 Hz turned the common phase a full cycle in long blocks and wiped out the
-   per-carrier average (room-bpsk BER 0.49): the common-phase rate is now measured and
-   removed (tolerates ~1 Hz on room, 1.5+ Hz on the others). (2) The in-block clock-drift
-   estimate scattered -77..-5 ppm in rooms (true -12) and hurt more than it helped; the
-   pipeline now measures the clock ratio from all preambles of a part (or from the
-   blocks decoded so far) and passes it to the demodulator.
-   sweep, peak SNR, 30 ppm, image ok % at 25/30/35/40 dB, chirp -> Costas+blip:
-   room-qpsk run2 0/0/33/67 -> 0/100/100/100, run3 0/0/33/100 -> 0/0/100/100, run4
-   0/33/33/100 -> 0/100/100/100, run1 unchanged 0/0/67/100; room-16qam on the acoustic
-   model 0/33/33/100 -> 0/100/100/100, on the measured rooms still 0 up to 40 dB;
-   narrow-qpsk ssb 12/14 dB 0/0 -> 67/100, fm unchanged. Open: the per-tone offset
-   estimate keeps a 0.4 Hz bias on run 4; with the offset forced to 0 room-16qam decodes
-   there (replay at 40 dB).
-   **Comparison with existing systems (`compare.py`, 2026-11-24).** Same picture (test
-   card, 320x240, WebP 4.4 kB, PSNR 29.3 dB), same simulated channels, peak SNR in 3 kHz,
-   30 ppm, 2 trials per point. Lowest SNR at which the picture arrived complete in both
-   trials, and the airtime:
-
-   | System | Airtime | fm | ssb | acoustic | measured room (run 5 IR) |
-   |---|---|---|---|---|---|
-   | ours fsk4 | 114 s | 4 dB | **0 dB** | - | - |
-   | ours narrow-bpsk | 44 s | 12 | 12 | - | - |
-   | ours narrow-qpsk | **24 s** | 16 | 12 | - | - |
-   | ours acoustic-qpsk / -bpsk | **13** / 25 s | - | - | 20 | none up to 30 |
-   | ours room-qpsk | 14 s | - | - | 25 | 30 |
-   | codec2 DATAC1 (FreeDATA) | 35 s | 12 | 8 | 12 | 20 |
-   | codec2 DATAC3 | 104 s | 8 | 4 | 8 | 8 |
-   | codec2 DATAC0 | 144 s | 8 | 4 | 8 | 20 |
-   | SSTV Robot36, ideal receiver | 39 s | PSNR 16 dB at 12, 21 at 20 | 19 at 12 | 18 at 16 | 13 at 16 |
-   | SSTV Martin M1, ideal receiver | 117 s | 18 at 12, 25 at 20 | 22 at 12 | 20 at 16 | 13 at 16 |
-
-   codec2 sends the same WebP bytes in one burst (frame index + CRC-16 per frame, no code
-   across frames, clipping + TX band-pass on); "complete" = every frame arrived. SSTV: the
-   `sstv` package's decoder needs >= 20-25 dB, so the table gives an IDEAL receiver bound
-   instead (genie timing, only the tone-frequency noise counts; no real receiver beats it).
-   Findings: (1) we beat SSTV everywhere, even its ideal bound: at the same ~40 s,
-   narrow-bpsk gives the clean picture from 12 dB, Robot36 a noisy one (PSNR 16). SSTV's
-   remaining advantage is graceful degradation below our thresholds. (2) **codec2 is
-   more robust than our OFDM**: DATAC1 is 4 dB better than narrow-bpsk on ssb and as good
-   on fm while 20 % faster; DATAC3 works 4-8 dB below anything of ours except fsk4; in
-   the measured room DATAC3 decodes from 8 dB where our best needs 30. Our modems win only
-   on speed at high SNR (narrow-qpsk 24 s, acoustic-qpsk 13 s) and fsk4 at the lowest SNR
-   on ssb. Likely reasons, to be checked: longer LDPC codewords, less per-segment overhead
-   (our header-fsk4 is 2.2 s per segment), better channel estimation in echoes. (3) The
-   measured-room column looked harsher than the real recording (acoustic-qpsk decoded in
-   run 5); checked: it is not, see below.
-
-   **Why codec2 was better, and the first fix (2026-11-25).** (The picture is 3884 bytes,
-   not 4.4 kB as first written above.)
-   1. *Code rate.* Our only LDPC code was rate 7/8; it corrects ~1.5 % raw bit errors.
-      At the SNRs where DATAC1 already worked our raw BER was 3-9 % (fm narrow-bpsk 8 dB:
-      6 %; ssb 8 dB: 2.7 %; acoustic-bpsk 12 dB: 8.8 %), and the measured room has an
-      error floor of ~1.7 % even at 40 dB (carriers in -30..-56 dB notches, echoes beyond
-      the prefix). codec2 uses rate 1/2. Added `ldpc23` (2040,1360) and `ldpc12`
-      (2040,1016): same construction and codeword size, new FEC ids. AWGN: every codeword
-      decodes from Eb/N0 4.0 / 2.5 / 2.0 dB (7/8, 2/3, 1/2). Lowest SNR with the picture
-      complete (compare.py, 2 trials; codec2 numbers from the table above):
-
-      | Mode | Airtime | fm | ssb | acoustic | room (run 5 IR) |
-      |---|---|---|---|---|---|
-      | narrow-bpsk (7/8, before) | 44 s | 12 | 12 | - | - |
-      | narrow-qpsk/ldpc12 | 44 s | 12 | **8** | 12 | **20** |
-      | narrow-qpsk/ldpc23 | 32 s | 12 | 12 | - | - |
-      | narrow-16qam/ldpc12 | 22 s | 16 | 16 | - | - |
-      | narrow-bpsk/ldpc12 | 82 s | **8** | **4** | - | - |
-      | acoustic-bpsk/ldpc12 | 46 s | - | - | **12** | 20 (1 of 2) |
-      | acoustic-qpsk/ldpc12 | 24 s | - | - | 16 | 25 |
-      | acoustic-16qam/ldpc12 | 12 s | - | - | 25 | 30 |
-      | room-qpsk/ldpc12 | 25 s | - | - | 16 | 25 |
-      | codec2 DATAC1 / DATAC3 | 35 / 104 s | 12 / 8 | 8 / 4 | 12 / 8 | 20 / 8 |
-
-      So the thresholds now match DATAC1 (and DATAC3 on ssb, at 82 s instead of 104 s),
-      except in the reverberant room. The measured-room simulation agrees with reality
-      to ~3 dB: at the real run-5 conditions (11 ppm) acoustic-qpsk (7/8) needs 36 dB in
-      simulation, the real recording decoded at 33 dB.
-   2. *Overhead.* For narrow-qpsk/ldpc12 the 43.8 s are 32.7 s of data blocks and 10.4 s
-      of preamble + header (2.6 s per 10 s segment, 24 %); the data carry K = 35 packets
-      plus 20 % fountain repair rounded up to whole blocks (44 sent, +26 %); packet
-      headers take 11 % of each 127-byte packet. codec2 has ~0.2 s of preamble per burst.
-      Simulated with the segment length (`SYNC_INTERVAL_S`) and repair fraction changed
-      for TX and RX alike, 3 trials on a 2 dB grid, ssb and fm: the thresholds do NOT
-      change (4-14 dB, all variants), the airtime does:
-
-      | narrow-qpsk/ldpc12 | 10 s, 20 % | 20 s, 20 % | 30 s, 20 % | 10 s, 10 % | 30 s, 10 % |
-      |---|---|---|---|---|---|
-      | airtime | 43.8 s | 38.5 s | 38.5 s | 40.8 s | **33.0 s** |
-      | narrow-qpsk/ldpc23 | 32.2 s | 29.6 s | 27.0 s | 29.2 s | **24.0 s** |
-
-      With 30 s segments and 10 % repair, narrow-qpsk/ldpc12 (33 s; ssb 8 dB, fm 10 dB)
-      is faster than DATAC1 (35 s; 8 / 12 dB) at an equal or lower threshold. Not changed
-      yet: the segment length is a protocol constant (the receiver computes the segment
-      grid from it), so changing it needs a header version bump or a receiver that takes
-      the segment length from the headers. Decision pending.
-   3. *Sync is not the limit.* Preamble found and header decoded (3 trials, every
-      segment) from 0 dB on ssb and fm, 2 dB acoustic, 4 dB in the measured room; the
-      header decodes whenever the preamble is found. fsk4 data works from 0 dB on ssb, so
-      neither may become shorter without costing fsk4.
-   4. *Simulator bug: the peak SNR was referred to the RECEIVER.* `channel.simulate`
-      took the peak after the echoes / measured room. A frequency-selective path undoes
-      the TX peak reduction: in the run-5 room OFDM went from 5.5 to 13-14 dB peak-to-
-      average, fsk4 from 2.9 to 8.5 dB (echo model: OFDM ~9.5, fsk4 8.2). So every
-      system was charged for peaks the path creates, OFDM ~3 dB more than FSK, although a
-      real transmitter (FM deviation, PEP, a speaker at full scale) limits the peak at
-      ITS output and the receiver's noise does not care. Fixed: TX-output peak x the
-      path's power gain (mean |H|^2 over 300-6000 Hz, `channel.propagation_gain`). FM,
-      SSB, ideal and cable are unchanged (no echoes). The acoustic and room columns in
-      the tables above are therefore stale, also for codec2 and SSTV. Re-measured
-      (lowest SNR with the picture complete, 2 trials):
-
-      | Mode | Airtime | acoustic | room (run 5 IR) |
-      |---|---|---|---|
-      | acoustic-bpsk / -qpsk (7/8) | 25 / 13 s | 16 / 20 | 20 / 30 |
-      | room-qpsk (7/8) | 14 s | 20 | 25 |
-      | fsk4 | 114 s | **4** | 12 |
-      | acoustic-bpsk/ldpc12 | 46 s | 12 | 12 |
-      | acoustic-qpsk/ldpc12 | 24 s | 16 | 16 |
-      | room-qpsk/ldpc12 / room-bpsk/ldpc12 | 25 / 48 s | 16 / 12 | 16 / 12 |
-      | narrow-qpsk/ldpc12 | 44 s | 12 | 12 |
-      | narrow-bpsk/ldpc12 | 82 s | **8** | **8** |
-      | SSTV Robot36 / Martin M1, ideal receiver | 39 / 117 s | PSNR 17 / 20 at 12 dB | 13 / 13 at 12 dB |
-
-      codec2 must be re-run for these two columns (`compare.py --systems codec2 --channels
-      acoustic --ir ../out/hwtest/ir/run5_ir.wav`, needs libcodec2, see docs/COMMANDS.md).
-      The room-sim vs real check in 1. used the old reference; the real run-5 recording
-      remains consistent with the simulation (acoustic-qpsk decoded there at a probe SNR
-      of 33 dB, a receiver-side figure).
-
-   **Proposal:** (a) for OFDM use rate 1/2 or 2/3 by default instead of
-   7/8: at the same airtime QPSK + rate 1/2 beats BPSK + 7/8 by 4 dB (ssb) and the room
-   error floor disappears; (b) 30 s segments (needs a header version bump or a receiver
-   that reads the segment length from the headers); (c) 10 % fountain repair.
-   Together: narrow-qpsk/ldpc12 33 s from 8 dB (ssb) vs DATAC1 35 s from 8 dB.
-   **Decided (2026-11-24, after hardware runs 6-7), header v4:** (a) default code by
-   modem (`pipeline.default_fec`): fsk4 7/8, BPSK/QPSK 1/2, 16QAM 2/3 (run 7: 16QAM at 7/8
-   only at the code's limit); (b) `SYNC_INTERVAL_S` = 30 s, header VERSION 4, no receiver
-   for older versions (the protocol is not in use yet; old recordings need the code from
-   before this change); (c) repair 10 %. The test card (3884 bytes) then takes
-   narrow-qpsk 33.0 s, narrow-bpsk 65.3 s, acoustic-qpsk 19.4 s, room-16qam 9.3 s.
-   (b) does nothing for transmissions shorter than one segment: every fast acoustic mode
-   is a single segment, and its 2.6 s of preamble + header are the next target (d).
-   **(d) Fast header (decided and done, 2026-11-24, header v4).** The robust header is
-   built to decode wherever fsk4 does (0 dB); 16QAM needs 16+ dB on a radio and 25+ dB
-   in a room, so for it those 2.18 s per segment buy nothing (~25 % of a fast picture's
-   airtime). 16QAM and wide modes (`pipeline.uses_fast_header`) now send the same 34-byte
-   header in narrow-bpsk (400-2600 Hz: passes a radio and a speaker; 5 symbols, 0.24 s).
-   The receiver tells the kind from the blip direction (up = robust, down = fast); if
-   the blip is unclear or the indicated header fails, it tries the other kind; a header
-   that decodes in the kind its modem does not use is discarded. Measured, 30 ppm, peak
-   SNR (`out/compare/experiments/fast_header.log`): blip direction right in every case
-   from 0 dB on ssb / fm / acoustic / three recorded rooms; fast header complete from
-   8 dB (ssb), 12 dB (fm, acoustic), 16-20 dB in the recorded rooms (run 5-7 impulse
-   responses), i.e. 5-10 dB below where 16QAM data works. A per-profile fast header
-   (room-bpsk for room modes) would do better in rooms but needs more receiver tries;
-   not needed for now. Test card airtime: room-16qam/ldpc23 10.2 -> 7.4 s, acoustic-16qam
-   /ldpc23 9.9 -> 7.2 s, room-16qam/ldpc 8.5 -> 6.5 s, room-16qam/ldpc12 12.8 -> 10.0 s.
-   **16QAM: second receiver pass (2026-11-24, receiver only, no format change).**
-   Why room-16qam fails in rooms, checked one by one:
-   - *Preamble offset bias* (0.28 / 0.49 Hz on the run-3 / run-4 impulse responses, a
-     path with no offset; run 5: <= 0.15 Hz): costs room-16qam (7/8) at 40 dB (0/2 ->
-     2/2 with the offset forced to 0, raw BER 2.0 -> 1.6 %); nothing on the real run-5
-     recording (offset forced to 0: same 7/24 codewords). With rate 1/2 both 16QAM
-     modes decode at 40 dB on all five measured rooms regardless.
-   - *Noisy channel estimate*: a room-16qam block has 7 symbols, each carrier sees its
-     pilot 1-2 times. With the channel averaged over 12 blocks as a prior, AWGN 22 dB:
-     raw BER 1.8e-3 -> 1.7e-4 (`tests/test_ofdm.py`).
-   Hence `pipeline._second_pass`: if a codeword of a segment failed, its block is
-   demodulated again (1) with the segment's residual offset measured from the pilots
-   (`DemodResult.freq_residual_hz`), (2) if still failing, also with the channel
-   averaged over the segment's blocks (`channel_prior`). Only codewords that failed so
-   far are added, so it can never lose one. Simulated, 30 ppm, 2 trials, picture
-   complete before -> after (with try 2 only; try 1 came after this run):
-
-   | Measured room | room-16qam/ldpc12 at 20 dB | room-16qam (7/8) at 40 dB | acoustic-16qam/ldpc12 at 20 dB |
-   |---|---|---|---|
-   | run 1 / 2 / 3 | 0->0, 0->2, 0->0 | 0->0, 1->2, 0->1 | 0->0, 0->0, 0->1 |
-   | run 4 / 5     | 0->0, 0->2 | 0->1, 1->2 | 0->0, 0->1 |
-   | acoustic model | 0->2 | (30 dB) 2->2 | 2->2 |
-
-   So about 2 dB for 16QAM in simulation; room-qpsk/ldpc12 already passes at 20 dB.
-   **Not on the real run-5 recording:** same codewords for every mode (acoustic-qpsk
-   22 -> 24/24). There the channel prior RAISED the raw BER in every variant tried
-   (all blocks, all but the block itself, a quarter weight, +-2 neighbours; e.g.
-   room-qpsk block 1: 0.7 % -> 4-12 %): the real channel changes within ~0.5 s
-   (coherence of the block estimates 0.87-0.98, i.e. -11..-14 dB of change, against a
-   static simulator). Also seen: the first two room-16qam blocks of the segment are bad
-   on every symbol (13 % vs 1.6-3 % later; not the header's echo tail, which would hit
-   only the first symbol), and every block's first and last symbol is worse (fewer
-   pilot looks at the edge of the time average). Open: per-symbol tracking that follows
-   a moving channel (e.g. decision-directed from decoded codewords), and why the start
-   of a segment is worse. Run 6 (room-16qam/ldpc12 and acoustic-16qam/ldpc12 are in the
-   test file) will tell how much of this matters at rate 1/2.
-9. **M9: streaming receiver** (`phonon.stream.StreamReceiver`, done). Decodes while
-   the audio arrives instead of after a whole recording; this is what a real transceiver
-   needs. A state machine over a rolling buffer: idle (preamble search every 0.25 s) ->
-   header -> decode each block as soon as its audio is complete (the same
-   `pipeline._SegmentDecoder` as the batch receiver) -> look for the next segment's
-   preamble +-0.3 s around its predicted place (a missing one = decode at the predicted
-   place anyway) -> done. If something is still missing at the end, one batch pass
-   (`pipeline.receive`) over the kept audio (up to 60 s while idle) recovers it. The
-   protocol is unchanged: feeding a recording in pieces gives the same picture as the
-   batch receiver (`tests/test_stream.py`). **Expected to need improvement**, see
-   section 6.1.
-10. **M10: user-facing apps for testing.** Desktop GUI (`desktop.py`, PySide6): Transmit
-    with a live packet map, Receive from a file or live (microphone / USB input).
-    Android app (`apps/`, Kotlin + Compose): Transmit and Receive (live) screens; the
-    protocol is the Python package run by Chaquopy (Python 3.10, numpy 1.23, scipy 1.8),
-    WebP through Android's Bitmap API (Pillow on Android has none); microphone source
-    `UNPROCESSED` where available. First app-to-app test: hardware run 10 (PC -> phone,
-    wide-16qam / LDPC 2/3, ~98 kB in 37 s, ~21 kbit/s of picture data).
-11. **M10b: `air` profile** (2026-11-25, from the profile study in 6.1): fast acoustic
-    laptop <-> phone. 300-20000 Hz, 1576 carriers x 12.5 Hz (80 ms), 20 ms prefix (18 ms of
-    echo tolerated), modem ids appended (`air-bpsk/qpsk/16qam`), fast header, own
-    fallback chain (16qam -> qpsk -> bpsk). Its blocks must hold >= 8 OFDM symbols, so
-    the default interleaving depth is now chosen by modem (`pipeline.default_depth`:
-    air-16qam/2/3 24, air-qpsk/1/2 12, air-bpsk/1/2 6, everything else 4 as before).
-    Raw 47.3 kbit/s for air-16qam (wide-16qam 40.1); 100 kB with the default codes in
-    35 s (wide-16qam 41 s). Small pictures gain less: a block is 1.1 s. Simulated through
-    the run-11 "bad" placement (where wide-16qam decodes nothing), -20 ppm, 30 dB: hybrid
-    test card with rate 1/2, no codeword lost, live (streaming) receiver.
-12. **M11:** protocol spec frozen -> port the core to C/C++ or Rust (all high-speed
-    parts) -> the Android app and the PC use the native core instead of Python.
-
-We add each feature separately and keep a working encode/decode at every step.
-
-### 6.1 Next steps (status 2026-11-25)
-
-Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not ordered.
-
-- **First codewords of a transmission are lost** (runs 5-8 and 10). Also seen in M8: the
-  first two blocks of a segment are worse on every symbol. Cause not known yet.
-- **Repair margin for large pictures.** In run 10, 584 packets were sent for K = 580 and
-  the picture completed exactly at K. 10 % repair is not enough when a few codewords are
-  lost; consider a minimum number of repair packets, or more repair for large K.
-- **Streaming receiver improvements:** robustness to lost preambles/headers in the live
-  pass (now covered by the final batch pass), CPU load on the phone, the latency until a
-  picture is shown, behaviour on long continuous listening. To be measured on the phone
-  before changing anything.
-- **Long-guard OFDM profile for rooms** (run 9): ~90 ms guard (e.g. 160 ms FFT, 6.25 Hz
-  spacing) would raise the SIR limit at ~2 m from ~14 to ~29 dB. Risks: a moving channel
-  (250 ms symbols) and frequency offset (6.25 Hz spacing). **Simulated (2026-11-24,
-  profile "hall": 160 ms FFT, 90 ms guard, with `ir/run9_ir.wav`): failed, 25-50 % errors.**
-  A pilot every 4 symbols of 250 ms tracks a frequency offset unambiguously only within
-  +-0.5 Hz, and the preamble's estimate in a room is 0.2-0.7 Hz off. It would need pilots
-  denser in time and better frequency tracking. Acoustics at a distance put on hold by
-  the author; the 2026-11-25 study (below) stays at 80 ms symbols.
-- **Channel tracking within a block** (M8): per-symbol / decision-directed tracking for a
-  channel that changes within ~0.5 s. Seen live: waving a hand near the laptop or the phone
-  damages 16QAM packets. Simulated (2026-11-25, `channel.add_moving_echo`, `simulate.py
-  --hand`): one echo 0.5 ms late at -10 dB, the reflector moving +-5-10 cm at 1-2 Hz
-  (0.3-1.3 m/s), SNR 30 dB, 30 ppm, 17-24 s per mode, one trial. Codewords lost with
-  the current receiver (SMOOTH = 12): wide-16qam 0 / 1.8 / 2.5 %, room-16qam up to
-  1.4 %, acoustic-16qam 0 %, every QPSK mode 0 %. A SHORTER channel average is worse, not
-  better (SMOOTH 4 / 2: acoustic-16qam up to 47 / 92 %, wide-16qam 26 % at SMOOTH 2): the
-  noisier pilot estimate costs 16QAM more than the faster tracking gains. So the way
-  forward is decision-directed tracking (decoded data as extra pilots), not a shorter
-  window. How strong a real hand's echo is must come from recordings (live audio is now
-  saved); a -10 dB echo is probably mild.
-- **Decision-directed channel tracking: tried 2026-11-25, rejected.** Codewords of a block
-  that decoded were encoded again, used as pilots, and the channel was averaged over only
-  +-1 symbol / +-1 carrier; the failed codewords were demodulated again (patch in
-  `out/compare/experiments/2026-11-25_decision_directed.patch`). Real recordings: run 11
-  (wide-16qam, hand) 48 -> 42 and 151 -> 137 codewords lost, all air recordings of runs
-  12-13 unchanged; up to 1.8x the decode time with two iterations. Simulated hand: no
-  rescue where 16QAM fails. Why: a hand at 15 kHz turns the echo's phase a full cycle
-  every ~17 ms, i.e. several times WITHIN one 40-80 ms symbol (Doppler +-55 Hz > the
-  12.5-25 Hz carrier spacing): inter-carrier interference that no per-symbol tracking
-  removes, and with most of a block lost there is nothing decoded to track from. What
-  does help against a hand: QPSK (unaffected in every test), the lower band (Doppler
-  grows with frequency), and fountain repair for the blocks a movement destroys.
-- **Bands above 15 kHz** (acoustic, laptop <-> phone): the probe now sweeps to 22 kHz
-  (`probe.CANDIDATE_BANDS`: 15-18k, 18-20k, 20-21.3k, wide20 = 300-20000 Hz are reported;
-  old 16 kHz probes are still recognised). A `wide20` profile would give ~+34 % carriers
-  over `wide`. To be decided from measurements in both directions; note that the Doppler
-  of a moving hand grows with frequency, so the top of the band is the most fragile.
-- **Fast acoustic profile study** (2026-11-25; log and script in
-  `out/compare/experiments/2026-11-25_*`). Candidates registered in-process only, 300-20000
-  Hz, vs `wide` (300-15000 Hz, 2 ms of echo tolerated). Channel: the run-11 impulse
-  response (measured to 21 kHz) as is ("bad": a strong reflection 1 ms late), and with
-  everything after 0.5 ms 8 dB weaker ("good", like the decoded run-11 recordings);
-  SNR 30 dB, 30 ppm, 2 x ~20 s. Interleaving depth raised until a block has >= 8 OFDM
-  symbols (with ~1600 carriers depth 4 fills only 2, and half the carriers never see a
-  pilot: 99 % lost). Effective kbit/s (codewords lost):
-
-  | Mode | good | bad | 
-  |---|---|---|
-  | wide-16qam/ldpc23 (now) | 19.1 (0 %) | 0 (100 %) |
-  | wide-16qam/ldpc12 | 14.0 (0 %) | 8.0 (43 %) |
-  | w20 (25 Hz, 2 ms) 16qam/ldpc23 | **24.7** (5 %) | 0 (100 %) |
-  | w20g20 (25 Hz, 18 ms) 16qam/ldpc12 | 14.1 (0 %) | 13.9 (2 %) |
-  | w20l20 (12.5 Hz, 18 ms) 16qam/ldpc23 | 22.7 (0 %) | 0 (100 %) |
-  | w20l20 (12.5 Hz, 18 ms) 16qam/ldpc12 | 16.3 (0 %) | **16.3** (0 %) |
-  | w20l30 (12.5 Hz, 28 ms) 16qam/ldpc12 | 14.9 (0 %) | 14.9 (0 %) |
-  | w20l45 (12.5 Hz, 42 ms) 16qam/ldpc12 | 13.0 (0 %) | 13.0 (0 %) |
-  | QPSK/ldpc12, any profile | 6-9 (0 %) | 6-9 (0 %) |
-
-  A waved hand (moving echo, 10 cm at 1 Hz, in the good room) has a sharp threshold:
-  at -14 dB nothing is lost in any mode, at -10 dB every 16QAM mode loses 88-100 %,
-  QPSK nothing. At -12 dB (16QAM/ldpc12): wide 1.3 %, w20 48 %, w20g20 63 %,
-  w20l20 57 %, w20l30 50 %: the band above 15 kHz costs most (Doppler grows with
-  frequency), long symbols little extra. Found on the way: with long blocks reaching
-  20 kHz, 30 ppm decoded nothing until the receiver searched the clock error
-  (`pipeline.CLOCK_SEARCH_PPM`, commit e152268).
-  Reading: 12.5 Hz carriers with an 18 ms guard give +19 % in a good room (ldpc23) and
-  2x the rate of `wide` in the bad one (ldpc12); a hand hurts every 16QAM mode, which is
-  a receiver problem (channel tracking within a block), not one a profile solves.
-  **Re-run with the band-limited simulator (2026-11-25, `out/compare/experiments/
-  2026-11-25_profile_study_rerun.txt`):** the ranking holds; changes are in the bad room
-  only, where the old linear clock interpolation had added loss above 6 kHz: w20l20 (= air)
-  16qam/ldpc23 11.3 (50 %) instead of 0, w20l30 16qam/ldpc23 **20.2 (4 %)**, w20l45 18.3
-  (1 %), wide-16qam/ldpc12 10.5 (25 %). The good room and the hand are unchanged
-  (good+hand: every 16QAM mode still 92-100 %). So `air` stays; a 28 ms guard (w20l30,
-  -7 % rate) would make rate 2/3 work in the bad placement too: a candidate if live tests
-  in other rooms show echoes of 18-28 ms.
-- **Reverse direction**: phone transmits -> PC listens (GUI Receive -> Listen); not
-  tested yet.
-- **codec2 comparison** for the acoustic and room channels, re-run with the corrected
-  simulator (TX-side peak SNR); `compare.py --systems codec2`, run by the author.
-  **Done 2026-11-25** (`out/compare/codec2.csv`, ours re-run the same day with the current
-  receiver: `out/compare/ours_2026-11-25.csv`). Test card (WebP 29.3 dB), peak SNR in
-  3 kHz, 30 ppm, 2 trials; lowest SNR with the full picture in both trials:
-
-  | Channel | ours | codec2 |
-  |---|---|---|
-  | FM | fsk4 106 s: 4 dB; narrow-bpsk 65 s: 8; narrow-qpsk 33 s: 12 | DATAC3 104 s: 8 (4 in 1 of 2); DATAC1 35 s: 12 |
-  | SSB | fsk4: 0 dB; narrow-bpsk: 8 (4 in 1 of 2); narrow-qpsk: 8 | DATAC3: 4; DATAC1: 8 |
-  | acoustic (sim.) | acoustic-bpsk 38 s / room-bpsk 40 s: 12; acoustic-qpsk 19 s / room-qpsk 21 s: 16; room-16qam 7.4 s: 25 | DATAC1 35 s: 8; DATAC3: 4 |
-  | run-5 room (measured) | room-bpsk 40 s: 12; room-qpsk 21 s: 16; room-16qam 7.4 s: 25 | DATAC1: 20 (8-30 in 1 of 2); DATAC3 104 s: 4 |
-
-  Reading: on radio channels ours equals codec2 at the same airtime (narrow-qpsk = DATAC1,
-  fsk4 = DATAC3, fsk4 better on SSB). On the simulated acoustic channel DATAC1 needs ~4 dB
-  less than our BPSK modes at the same airtime; in the measured room it breaks up
-  (reverberation) where ours is clean from 12 dB, and ours has the fast modes codec2 lacks
-  (room-qpsk 21 s, room-16qam 7.4 s). DATAC3 is the most robust everywhere (4 dB) but 2.5x
-  slower than room-bpsk. Open: why DATAC1 is 4 dB better on the simulated acoustic path
-  (its narrower band concentrates the peak-limited power; our acoustic / room profiles
-  spread it over 5.2 kHz): to test narrow-* modes on the acoustic channels.
-- **Experiment queue (agreed 2026-11-25, in this order):**
-  - E1 (small, protocol default): more fountain repair by default for the air modes
-    (20 % instead of 10 %): an air block is 1.1 s, one notification sound or hand movement
-    costs 24 codewords (run 12). `pipeline.default_repair`, shown in GUI / app.
-  - E2 (small, UI text): a short hint per modem in GUI / app (air-16qam: fastest close
-    range, a moving hand costs blocks; air-qpsk: half the speed, unaffected by a hand in
-    every test; room: 1-3 m).
-  - E3 (experiment, not in the protocol until proven): `air-64qam` "turbo" (6 bits per
-    carrier, rate 7/8, ~45-50 kbit/s of picture expected); registered in-process only,
-    measured on the run-11/12 rooms, then live. Needs ~6 dB more than 16QAM: close,
-    still, no hand.
-    **Simulated (2026-11-25, `experiments/e3_air64qam.py`, 30 ppm, 2 x 20 s, default 20 %
-    repair), effective kbit/s:** air-16qam 2/3: 20.7 everywhere (bad room 20.4); air-16qam
-    7/8: 28.4 (good room 27.6, bad 0); **air-64qam 2/3: 31.2 from 25 dB up and in the good
-    room** (bad 0); **air-64qam 7/8: 40.9 from 30 dB up** (good room 0: echo-limited). On the
-    way: `channel.clock_offset` used linear interpolation, which distorted 15-20 kHz
-    (air-64qam 7/8 lost 254/256 at 15 ppm, 0 with exact resampling); it resamples band-
-    limited now (commit 4ba7f4e). Earlier results above 6 kHz with a clock error were
-    pessimistic: in the profile study, w20 / air-like modes with rate 7/8 in the good room.
-    Live test file: `out/hwtest/e3_air64qam_left.wav` (test card 1024 px, air-16qam 2/3,
-    air-64qam 2/3, air-64qam 7/8; record with the app's Save audio, analyse with
-    `e3_air64qam.py --check REC`).
-    **Live (2026-11-25 19:51, laptop left speaker -> S23+, app source "unprocessed"):**
-    air-16qam 2/3 complete (0/120 lost); air-64qam 2/3 lost 114/128; air-64qam 7/8
-    nothing. The SNR on the carriers, measured from the 16QAM constellation (decision-
-    directed EVM): 8.7 dB overall, 3 dB at 14-17 kHz; the author's own air-16qam
-    recordings at 18:29-18:30 ("voice recognition"): 13.0 and 15.3 dB. 64QAM needs
-    ~19-24 dB. **Not added to the protocol.** Lesson: the live limit is distortion
-    (reverberation, channel-estimate error), not noise: the probe measured 40 dB of SNR
-    against noise on the same path, the constellation sees 13-15 dB. More speed on air
-    needs a better receiver (channel estimation), not more level. Open: whether
-    "unprocessed" or the placement caused the 14-17 kHz hole (an A/B run decides).
-    **A/B and error budget (2026-11-25 ~20:00, same placement, test card, air-16qam,
-    all decoded):** source "unprocessed" 15.5 / 14.8 dB carrier SNR, "voice recognition"
-    14.1 / 13.0 dB: unprocessed is ~1.5 dB better (kept; the 3 dB hole was a one-off).
-    Where the ceiling comes from (the transmitted points are known, so the error of the
-    receiver's equalized points can be split up; scripts in the session scratchpad):
-    - transmitter alone (PAPR clipping to 8 dB): 24-25 dB; noise in the room: 40-68 dB
-      (probe, same placement); echo energy outside air's guard: SIR 28.7 dB (probe); THD
-      1.1 %; playback level 100 / 50 / 25 % gives the same 14.5 / 14.4 / 14.0 dB, so
-      speaker or microphone non-linearity is not it;
-    - a perfect per-block, per-carrier channel estimate gains only +1 dB: the estimate
-      is not the problem;
-    - the first two blocks of a segment are demodulated before the clock drift is known
-      (it is measured from decoded blocks; one preamble per segment): their edges fall to
-      11.6 dB vs 16.6 at the centre. With the drift known from the start (-12 ppm,
-      probe) all blocks are ~17 dB and the total rises 14.5 -> 15.9 dB. A fix in the
-      second pass (use the fitted drift for failed first blocks) changed no decoding
-      result (live or simulated: the clock search already rescues failing first blocks)
-      and was not kept;
-    - ~17 dB remain against ~22 dB expected (TX clipping + echoes); worst at 0-3 kHz
-      and 14-20 kHz; not explained yet.
-    Both candidates measured, neither kept:
-    - Clipping target of air-16qam: transmitter floor 24.2 / 28.8 / 34.7 / 42.7 / 52.1 dB
-      at PAPR 8 / 9 / 10 / 11 / 12 dB (RMS only 1.3 dB lower at 10); live (2 rounds
-      each, same placement) all give 14-15 dB carrier SNR: the clipping is not the live
-      limit. DEFAULT_PAPR_DB unchanged.
-    - Clock drift from the first block: in the simulator (air-16qam 7/8, 30 ppm, good room
-      and ideal 22 dB, 3 x 46 s) the lost codewords are spread over the whole segment;
-      blocks 0-1 hold 11-14 % of them (7 % if even): at most ~5 % fewer losses for 14
-      extra demodulations per segment. Not done.
-    - The probe's impulse response of this placement (`out/live/phone/probe_live_20261125_
-      200312_ir.wav`) in the simulator at 30 dB: air-16qam 7/8 decodes nothing (3 of 3),
-      as live: a channel to try receiver changes on, offline.
-    - Longer guard (simulator, that measured live IR, 30 ppm; `out/compare/experiments/
-      2026-11-25_guard_study_live_ir.txt`): 28 ms and 42 ms guards are no better than
-      air's 18 ms; 2/3 works with every guard, 7/8 fails with every guard. The guard is not
-      the live limit either. (The 25-30 dB columns of that run are suspect: the level of
-      the measured model.)
-    **In the protocol anyway (2026-11-25, test version, author's decision):** `air-64qam`
-    and `wide-64qam` got fixed modem ids (header.MODEM_IDS, never reused), LDPC 2/3 by
-    default, a hint "EXPERIMENTAL" in the GUI / app, and a "Send more"/robust fallback to
-    the same profile's 16QAM. Loopback passes at 35 dB. **Live again (21:41, louder
-    playback, unprocessed):** air-64qam 2/3 complete (96/96 codewords, photo 10.8 kB,
-    4.3 s); wide-64qam 2/3 lost 147/152 (wide's 7 ms guard against the room's echoes).
-    So air-64qam works on a good run and fails on a bad one; wide-64qam is for cables /
-    radios only.
-    **The author's 4K test (21:51, 2304x4096, 3808 codewords, 4 segments) decoded with
-    none lost**, but the live map showed holes that closed ~20 s later. Cause: the
-    preamble's frequency estimate was biased by the room (+0.27 Hz each segment; the
-    pilots of every block measured -0.27, i.e. no real offset); on 12.5 Hz carriers that
-    failed 15-23 % of the codewords of every block in the first pass, and the second
-    pass (segment's end, corrected offset) rescued them all. **Fix:** the first OFDM
-    block of a segment is demodulated again with its pilots' residual offset, kept if
-    it decodes at least as many codewords (`_SegmentDecoder._fix_offset`). First-pass
-    failures on that recording 652 -> 1; all 35 live recordings decode as before
-    (none worse); simulator air-64qam at 25 dB with a 0.6 Hz bias: nothing -> complete.
-    The same recording's error budget (picture re-encoded from what was decoded, so
-    every transmitted point is known; 119 blocks): per-carrier SNR median 23 dB
-    (10 / 90 % percentiles 14 / 26 dB), 4-14 kHz 20-26 dB (near the transmitter's
-    24 dB clipping floor at PAPR 8); the worst 10 % of carriers (response dips, mostly
-    at 0.3-4 and 14-20 kHz) carry 77 % of the error power: the "15 dB ceiling" is a
-    power mean dragged down by them, and LDPC sees those carriers as unreliable bits.
-    Neither a perfect channel estimate nor per-symbol timing improves the edges.
-  - E4 (experiment, separate code under `python/experiments/`): pseudo-analog image body
-    (SoftCast-like: DCT coefficients scaled and sent as OFDM carrier amplitudes, no
-    quantisation, no FEC) behind our preamble + digital fast header; graceful degradation
-    instead of the digital cliff. Two variants: `narrow` band for FM radios (400-2600 Hz)
-    and `air` band for fast acoustics. Metric: picture quality (PSNR / SSIM) vs SNR on the
-    same pictures, against our digital chain (WebP + OFDM) and SSTV (`compare.py`), through
-    the simulator (fm: emphasis + limiter; measured rooms). Risks to measure: limiter /
-    PAPR, channel-estimate error turning into picture noise. If analog wins at low SNR:
-    HDA next (DC / low coefficients in a digital layer).
-    **First prototype (2026-11-25, `experiments/e4_analog.py`, code at commit 7c6130b):** 320x240, full-plane DCT
-    per Y / Cb / Cr (4:2:0), log-spaced chunks (90 for Y, 72 per chroma plane), 6-bit
-    variance codes, greedy chunk selection for the body length, g ~ lambda^(-1/4), a fixed
-    random permutation over the body, our OFDM with scattered pilots (the data modem's own
-    channel estimate), one QPSK training symbol in 16 for the noise per carrier, LLSE
-    at the receiver. Metadata (77 B grey, 187 B colour) sent digitally before the body by
-    the normal pipeline (fsk4 for narrow: 11.4 s, mostly the header and one codeword;
-    air-bpsk for air: 1.7 s), decoded through the same channel. Test card, peak SNR,
-    30 ppm, 2 trials; PSNR dB (digital WebP q50 = 29.3 colour / 38.4 grey, or nothing):
-
-    | FM (narrow) | airtime | 4 dB | 8 dB | 12 dB | 20 dB | 30 dB |
-    |---|---|---|---|---|---|---|
-    | analog grey 8 s | 20.1 s | 21.2 | 23.6 | 25.6 | 27.2 | 28.0 |
-    | analog colour 8 s | 20.1 s | 17.0 | 19.2 | 21.3 | 23.4 | 24.0 |
-    | analog colour 16 s, no clip | 28.1 s | 15.7 | 20.2 | 21.4 | 24.4 | 25.2 |
-    | digital fsk4 | 106 s | 29.3 | 29.3 | 29.3 | 29.3 | 29.3 |
-    | digital narrow-bpsk | 65 s | - | 29.3 | 29.3 | 29.3 | 29.3 |
-    | digital narrow-qpsk | 33 s | - | - | 29.3 | 29.3 | 29.3 |
-    | digital narrow-qpsk grey | 24 s | - | - | 38.4 | 38.4 | 38.4 |
-    | SSTV Robot36, ideal receiver (compare.csv) | 38.7 s | 9.5 | 12.4 | 15.8 | 21.2 | 23.6 |
-
-    Air (fast acoustics, colour): analog 3 s body (5.6 s in all) 19.1 / 22.4 / 25.5 / 28.1
-    dB at 15 / 20 / 25 / 40 dB ideal (bad room: 14.6 / 17.3 / 22.8 / 26.7), nothing below
-    15 dB (the air-bpsk metadata is lost); digital air-qpsk (5.7 s) gives 29.3 from 15 dB
-    (bad room from 20 dB). **Reading:** (1) analog beats SSTV everywhere at half its
-    airtime (grey 8 s: 23.6 vs 12.4 dB at 8 dB SNR) and keeps a picture 4-8 dB below the
-    fast digital modes; (2) it never reaches the digital picture: its ceiling (~28 grey,
-    ~24-25 colour on FM; 28 on air) comes from the dropped chunks (blur), PAPR clipping
-    and the FM limiter; (3) on air it loses to air-qpsk at every SNR: no use there; (4) its
-    floor is the metadata modem, not the body (fsk4 metadata fails at 0 dB). Worth pursuing
-    only for radios at 4-10 dB SNR, where it would replace the slow fsk4 (106 s) with a
-    ~20 s noisy picture; next steps there: metadata in the segment header (cuts ~9 s),
-    HDA (DC and low chunks digital, the rest analog), real photos instead of the test card.
-    **In the protocol (2026-11-25, experimental, `phonon/analog.py`):** two modems with
-    fixed ids, `narrow-analog` (radio, robust header) and `air-analog` (acoustic, fast
-    header). The receiver needs no settings: the normal and the streaming receiver see
-    the header's modem and branch. Signal: preamble + header (image_id, layout) + two
-    meta frames (16 B each, RS-coded and modulated like the header: plane means, a
-    3-parameter variance model per plane (log2 variance falls linearly with log
-    frequency), 32 4-bit corrections for the strongest chunks, body length) + the OFDM
-    body (blocks of ~48 symbols; one training symbol in 16; PAPR target 12 dB because
-    analog values do not survive clipping like FEC-coded bits). The transmitter's
-    quality setting = % of the DCT coefficients sent (airtime grows with it); the GUI and
-    the app show the picture the receiver would see without noise. Receiver: per-carrier
-    noise from the training symbols; LLSE per chunk with the chunk's variance estimated
-    blind from the received values when it has >= 16 coefficients (the model alone
-    let noise through in the many weak chunks); a clock-drift search on the training
-    symbols (-120..120 ppm; an analog block has no CRC to tell a wrong drift). No packets:
-    no "Send more", no memory, no partial picture. Loopback (test card, 50 %):
-    narrow-analog 30 s, PSNR 25.3 clean, 23.9 / 21.2 / 17.7 / 15.2 dB at 30 / 20 / 10 /
-    5 dB; air-analog 4.6 s, 28.2 clean, ~25 at 40 dB with 30 ppm, 18.5 at 20 dB, 13 at
-    10 dB. **Live (laptop -> S23+, unprocessed):** air-analog complete twice, carrier
-    SNR 14.2 / 13.5 dB, PSNR 21.0 dB to the original (22.5 to the transmitter's preview;
-    lowest 1/8 of the carriers 6 dB, the rest 16-23 dB); louder playback changed nothing
-    (the same ~14 dB ceiling as the digital modes). narrow-analog complete, 9.1 dB,
-    steady over its 23 s body (no drift; a few noise bursts): a radio profile, not for
-    rooms. So in this room the digital air-16qam picture is better at the same airtime;
-    the analog modes are kept for the low-SNR radio case they were meant for.
-  - E5 (image modes, author's idea): a greyscale mode and a reduced-colour mode. First
-    numbers (synthetic test card, Pillow WebP): grey = 59-68 % of the colour bytes;
-    chroma at 1/4 resolution = 94-96 % (WebP already sends chroma at 4:2:0 and coarse:
-    "fewer colour bits" barely helps photos); a 16-colour palette, lossless WebP = 50-70 %
-    and exact pixels (maps, diagrams, screenshots, text). To be measured on the author's
-    real photos (`out/photos/`, not in git) before any protocol change. Grey also removes
-    a third of what the analog body (E4) must carry.
-    **Measured on 4 of the author's pictures** (sunset photo, city at night, flat-colour
-    illustration, desktop screenshot with wallpaper; 320-1024 px; WebP q50;
-    `experiments/e5_image_modes.py`): grey = 81-89 % of the colour bytes for photos and
-    the screenshot, 70-75 % for the illustration, luma PSNR unchanged; chroma at 1/4
-    resolution = 87-99 %; 16 / 64-colour palettes = 166-515 % (gradients do not fit a
-    palette). So colour costs only 11-30 % in WebP: a grey option is worth ~15 % of speed on
-    photos (transmitter side only, the WebP itself says it is grey); "fewer colour bits"
-    and palettes are not worth it for photos.
-    **Implemented (2026-11-25):** a "Greyscale" option on the transmit side only (GUI
-    checkbox, app switch, `encode.py --grey`, `image_codec.encode_layers(grey=True)`):
-    the WebP is encoded from luma; receivers need no change. One of the author's photos:
-    5818 -> 5078 bytes (-13 %).
-  - E6 HF skywave (100-1000+ km over SSB), simulated (2026-11-25). The channel model:
-    Watterson two-path fading (`channel.watterson`, `fading_gain`; ITU-R F.1487 /
-    CCIR 520): two equal paths delay_s apart, each with its own Rayleigh gain whose
-    Doppler spectrum is Gaussian with 2 sigma = the spread; on the analytic signal;
-    mean power kept; SNR = mean SNR (signal power taken before the fades). Presets
-    `hf_good` 0.5 ms / 0.1 Hz, `hf_moderate` 1 ms / 0.5 Hz, `hf_poor` 2 ms / 1 Hz,
-    `hf_disturbed` 4 ms / 2 Hz (codec2 ch --mpg / --mpp / --mpd), all 300-2700 Hz.
-    Tests check mean power, Rayleigh statistics and the spread.
-    **First finding, without noise:** narrow-qpsk BER 14 % on hf_poor, nothing
-    decoded. Cause: the OFDM receiver averaged each carrier's channel over +-12
-    symbols (1.2 s for narrow) and measured the timing slope per symbol; with two
-    paths 2 ms apart that slope jumps whenever the stronger path changes. Now
-    profile settings (`OfdmProfile.time_smooth`, `timing_per_symbol`); narrow uses
-    +-4 symbols and one slope per block (+ the clock drift term): BER 2.8 %, all
-    decoded; plain SSB at 4 dB unchanged (6 % raw BER both). Other profiles as
-    before (static paths: the long average is less noisy).
-    **Study** (`experiments/hf_study.py`, 4 kB payloads, defaults per modem, 30 ppm,
-    8 trials; SNR from which >= 90 % of the transmissions decode):
-
-    | channel | fsk4 (106 s) | narrow-bpsk (65 s) | narrow-qpsk (33 s) | narrow-16qam (13 s) |
-    |---|---|---|---|---|
-    | ssb, no fading | 0 dB | 0 | 3 | 9 |
-    | hf_good | 12 | 12 | 15 | 24 |
-    | hf_moderate | 9 | 6 | 9 | 18 |
-    | hf_poor | never | 6 | 12 | never |
-    | hf_disturbed | never | 12 | never (5/8 from 21 dB) | never |
-
-    Reading: (1) fsk4, the default and meant as the most robust mode, fails from
-    hf_poor on even without noise: 4 ms symbols and no guard against a 2 ms echo.
-    On HF the robust mode is narrow-bpsk (8 ms prefix). (2) hf_good is harder than
-    hf_moderate: at 0.1 Hz the channel holds one state for ~10 s, so a transmission
-    either passes whole or sits in a fade 10-15 dB below the mean; there is no time
-    diversity inside it. Remedies: Send more / beacon (a later attempt, another
-    fade), interleaving over longer spans. (3) narrow-qpsk has an error floor at
-    2 Hz spread. Not done yet: SNR against the peak (SSB is PEP-limited: OFDM's
-    ~8 dB PAPR vs fsk4's ~3 dB costs it ~5 dB there), codec2 DATAC on the same
-    channels (the author runs compare.py --systems codec2 with !), a real HF link.
-  - E7 soft-bit weights per carrier (2026-11-26, from an outside review). The OFDM
-    soft bits were weighted by |H|^2 alone: the noise was taken equal on every
-    carrier. A room's is not (fan, speaker clipping, echo beyond the prefix), so a
-    strong carrier could still be a noisy one and hand the LDPC confident garbage.
-    Now (`modem_ofdm.NOISE_WEIGHTING = "pilot"`) the weight is |H|^2 / sigma_k^2,
-    sigma_k^2 = the pilots' scatter around the channel estimate, averaged over +-8
-    carriers, floored at 0.1 x the median. `experiments/e7_noise_weights.py`
-    (paired: the same transmissions decoded both ways, 6 per point, 30 ppm):
-
-    | scenario | old (\|H\|^2) | per-carrier noise |
-    |---|---|---|
-    | white noise, FM (narrow-qpsk) | threshold 2 dB / all from 6 dB | the same |
-    | HF poor fading (narrow-qpsk) | 4/6 at 9 dB, 6/6 from 15 | the same |
-    | +15 dB noise on 2100-2600 Hz, narrow-qpsk 6-8 dB | 0/6 | **6/6** |
-    | +15 dB noise on 6-12 kHz, air-16qam 29 dB | 0/6 | **6/6** |
-    | measured room run11, air-16qam 31 / 34 / 37 dB | 33 / 4 / 2 codewords failed | **0 / 0 / 0** |
-    | measured room run9 (2 m), room-qpsk 15 dB | 4/6 | 5/6 |
-
-    **Live recordings** (49 files of runs 11-13 and the phone, replayed with the
-    header-v4 code of 88379fd plus this change): failed codewords **768 -> 431**, one
-    more picture complete (65 failures -> 0), none worse. A decision-directed estimate
-    (data points around the nearest constellation point) was tried as well: it lost
-    badly on HF fading (0/6 where the others had 6/6: wrong decisions look like low
-    noise) and in the 2 m room, and was dropped.
-  - E8 a faster constant-envelope mode for FM (2026-11-26, from the same review:
-    "4-FSK at 1200-2400 baud"). 4-FSK at 1200 baud does not fit an FM radio: orthogonal
-    tones need a spacing of one baud, 4 tones = 3.6 kHz. Tried what fits 300-2800 Hz,
-    registered in-process only (`experiments/e8_fast_fsk.py`, 4 kB, 8 trials, 30 ppm,
-    SNR against the TX PEAK, from which >= 90 % decode):
-
-    | config | 4 kB | fm | fm_fading | ssb |
-    |---|---|---|---|---|
-    | fsk4 (250 Bd, 1000-1750 Hz), LDPC 7/8 | 107 s | **3 dB** | 9 dB | **0 dB** |
-    | 4-FSK 500 Bd (750-2250 Hz), 7/8 / 1/2 | 55 / 90 s | 9 / 6 dB | never / 6 dB | 6 / 0 dB |
-    | 4-FSK 600 Bd (700-2500 Hz), 7/8 / 1/2 | 47 / 77 s | 15 / 6 dB | never / 9 dB | 9 / 3 dB |
-    | narrow-bpsk, LDPC 1/2 | **66 s** | 6 dB | 9 dB | 6 dB |
-    | narrow-qpsk, LDPC 1/2 | 33 s | 9 dB | 15 dB | 9 dB |
-
-    Not adopted: at the same code a faster FSK loses 6-12 dB; with rate 1/2 it is
-    16-28 % faster than fsk4 and 3 dB worse on FM, and narrow-bpsk is faster still at
-    the same thresholds. Against the peak, OFDM (narrow-bpsk) is 3 dB behind fsk4 on
-    FM, not the 5-7 dB feared. For the default modem: fsk4 for the weakest FM / SSB
-    signal without multipath, narrow-bpsk 1.6x faster and the one that works on HF.
-  - Header v6 (2026-11-26, same review): `total_blocks` (the whole transmission, all
-    parts) and 2 reserved bytes (sent 0, ignored) -> 24 bytes, 40 on air, robust header
-    2.56 s (+0.26 s per 30 s segment), fast header unchanged (0.24 s). The receiver
-    shows "blocks 12-23 of 96, ~41 s left" per segment (`pipeline.segment_label`).
-  - E9 does the header fail before the data? (2026-11-26, review: "polar codes for the
-    header"). `experiments/e9_header_margin.py`, 10 s segments, 6 x 4 kB per point;
-    SNR from which >= 90 % of preambles are found / headers read / transmissions decode:
-
-    | scenario | preamble | header | data | margin |
-    |---|---|---|---|---|
-    | AWGN fsk4 | -2 | -2 | 0 | +2 |
-    | FM fsk4 / narrow-bpsk (peak) | 1 / 2 | 1 / 2 | 3 / 6 | +2 / +4 |
-    | SSB narrow-qpsk / narrow-16qam (fast header) | -6 / -6 | -6 / 4 | 4 / 10 | +10 / +6 |
-    | HF moderate / poor, narrow-bpsk | 0 / 3 | 3 / 3 | 6 / 6 | +3 / +3 |
-    | room run11, air-16qam (fast header) | 5 | 14 | 32 | +18 |
-    | room run9 (2 m), room-bpsk | 0 | never (75 % at any SNR) | never | ? |
-    | room run9 (2 m), room-bpsk, after E14 | 0 | 0 | never (3 of 4 from 18 dB) | - |
-
-    Not adopted: the header never fails first, and where it fails the preamble fails at
-    the same SNR, so a soft-decoded header code would gain nothing. Found: in the 2 m
-    room (run9 response) the robust header reads only 18 of 24 segments at ANY SNR
-    (echo, not noise: a stronger code does not help; a longer symbol or guard would).
-    Open item -> solved in E14 (receiver only).
-  - E14 robust header in a reverberant room (2026-11-26). Diagnosis (run9 response,
-    no noise and 20 dB, 36 segments): the preamble's correlation peak lands 9-10 ms
-    AFTER the direct path (the room's energy arrives late), and the 16 ms header symbols
-    read at that timing with 5-13 of 40 bytes wrong (RS corrects 8). Read 4-10 ms
-    earlier, the same headers have 0-1 wrong bytes, and 31-34 of 37 shifts from -15 to
-    +3 ms decode: the found timing sits at the edge of a wide good window. Fix, on the
-    receiver only (format unchanged): if the robust header fails, retry at -4, -8, -6,
-    -2, -10, +2 ms (`pipeline.HEADER_RETRY_SHIFTS_MS`); CRC-16 + RS reject a wrong try.
-    Result (E9 rerun): room9 room-bpsk headers 24/24 from 0 dB (was 18/24 at any SNR),
-    hf_moderate from 0 dB (was 3), every other scenario unchanged. Passing the shift on
-    to the OFDM data changed nothing (its own pilots find the timing). Left over in that
-    room: the DATA (room-bpsk loses ~10 % of the codewords even at 30 dB: 3 of 4 runs
-    complete at 18-30 dB) and the fast header (air modes: no shift reads it, the 0.24 s
-    OFDM header and the air data both never decode at 2 m there).
-  - E15 analog line scan (2026-11-26). Live, both DCT analog modems (E4) turned into
-    "porridge": they spread every coefficient of the whole picture over the whole
-    band (a permutation), so a lost part of the band (headset mic above 15 kHz, a
-    room's notches, a speaker's roll-off) is noise over the WHOLE picture. Candidates
-    (`experiments/e15_line_scan.py`, code at commit 7c6130b): an FM line scan like SSTV
-    (12 FM channels at 1-15 kHz + a pilot tone that maps the time warp, row groups dealt
-    to the channels in turn) and the same line scan over the air profile's OFDM carriers
-    (12 bands of carriers; luma rows as sum / difference, a 32-pixel DCT along each row,
-    SoftCast power allocation + LLSE, all LOCAL to the row group). 320x240 colour, test
-    card + a photo, 2 seeds, 30 ppm, PSNR vs the original, dB:
-
-    | channel | DCT q100 (6.5 s) | **OFDM line scan (6.5 s)** | FM scan 1.5 ms (14.5 s) | FM scan 2.75 ms (25 s) |
-    |---|---|---|---|---|
-    | ideal 10 / 15 / 20 dB | 16.8 / 21.3 / 24.4 | 12.0 / 20.0 / 24.3 | 8.9 / 12.0 / 16.3 | 13.1 / 19.2 / 23.7 |
-    | ideal 30 / 40 dB | 29.9 / 32.9 | 29.6 / 31.1 | 24.7 / 30.2 | 30.6 / 33.4 |
-    | headset band 100-15000 Hz, 30 / 20 dB | 19.4 / 16.9 | **23.4 / 21.5** | 24.6 / 16.3 | 30.6 / 23.8 |
-    | "acoustic" (500-7000 Hz, echoes) 30 dB | 11.1 | **20.1** | 20.0 | 22.2 |
-    | room run5 / run11, 30 dB | 11.0 / 21.1 | **20.1 / 22.1** | 12.7 / 16.7 | 16.0 / 20.5 |
-    | waved hand 30 dB | 24.3 | 24.1 | 23.0 | 28.9 |
-    | fast AGC (2 ms / 0.1 s) 20 dB | 23.0 | 19.4 | 16.3 | 23.7 |
-    | room run9 (2 m) | - | - | - | - |
-
-    Result: the OFDM line scan replaced the DCT analog (ids 18-19 retired, new
-    `air-scan-analog`): same airtime, the same in plain noise from 15 dB up, 4-9 dB
-    better where the DCT analog broke. The FM scan needs 2-4x the airtime for the same
-    quality in noise (FM's bandwidth-for-noise trade with ~1 pixel per Hz and second)
-    and smears in rooms (1.5-2.75 ms pixels under 20-40 ms of reflections); FM has no
-    equalizer, OFDM's 20 ms prefix + pilots handle the echoes. narrow-analog (radio) was
-    not replaced: classic SSTV already covers the radio case. Weak spots: below ~12 dB
-    (no global compaction: 12 vs 16.8 at 10 dB), a fast AGC (no per-symbol gain
-    correction yet, as E11), PAPR 14 dB (12 left a clipping floor of ~23 dB PSNR).
-    Room run9 (2 m): the fast header never decodes there (E14), for every system.
-    Live display (same day): the picture is cut into FRONTS = 4 strips, 3 channels per
-    strip taking its row groups in turn, so while receiving it grows in 4 places at
-    once (`analog.Receiver` decodes the body block by block, the streaming receiver
-    emits "analog_progress" with the picture so far, not received = grey). A lost
-    band still costs every 3rd row group of one strip, filled from the neighbours.
-  - E16 Doppler pilot for the air modes (2026-11-26; after the ultra pilot, DESIGN 3.11).
-    A phone moving in a hand is a time warp (v / 343 m/s); air-16qam lost everything from
-    0.03 m/s in the simulation (`channel.moving_source`), air-qpsk from 0.13 m/s.
-    `phonon/doppler.py` (shared with ultra): a 7 kHz pilot (~-11 dB of the signal) in a
-    150 Hz notch of the air carriers (`OfdmProfile.notch_hz`: 1576 -> 1564 carriers, 0.8 %;
-    the timing estimate skips the pilot pair across the notch), PilotTracker (two-stage
-    filter, stage 2 passes +-25 Hz and stops from 70 Hz, consistency gate, track smoothed
-    +-40 ms), Dewarper (reads the audio at t = s + D(s), windowed sinc): the audible
-    receiver (batch and stream) always runs through it; without a pilot it passes the audio
-    unchanged. Every air-profile transmission carries the pilot (also air-scan-analog;
-    a custom band without 7 kHz: none). Results, 2 runs each, 30 ppm:
-
-    | modem | moving +-5 cm at 1 Hz (0.31 m/s), 40 dB, before / after | still 30 / 40 dB, rooms run5 / run11 at 35 dB |
-    |---|---|---|
-    | air-16qam | 0/2 / 2/2 | unchanged (2/2, 2/2, 0/2, 2/2) |
-    | air-64qam | 0/2 / 2/2 | unchanged (2/2, 2/2, 0/2, 0/2) |
-    | air-256qam | 0/2 / 2/2 | unchanged (0/2, 2/2, 0/2, 0/2) |
-    | air-1024qam | 0/2 / 2/2 | unchanged (0/2, 2/2, 0/2, 0/2) |
-
-    At 25 dB air-16qam and air-qpsk keep every codeword up to +-10 cm at 1 Hz (0.63 m/s).
-    The air carriers changed (the notch): air recordings made before this commit only
-    decode with the code before it.
-    The receiver's gate (when is there a pilot?) took three tries: phase-step consistency
-    alone opened on plain noise (a narrow filter makes noise a slowly turning phasor); a
-    power ratio against the neighbouring band failed for ultra (its carriers lie 200 Hz
-    from the pilot); now a steady envelope (a tone; noise "breathes") + consistent steps for
-    100 ms, the steps of those 100 ms added afterwards (the preamble 0.3 s after the pilot's
-    start must already be dewarped: a 200 ms wait without that left a 3 Hz offset in it).
-    At 6 kHz a room-* carrier (band up to 6000 Hz) looked like a pilot for one symbol:
-    the pilot went to 7 kHz, outside every fixed band but air's. Checked: no modem without
-    a pilot switches the dewarper on (all 19), noise passes bit-exact.
-    **Live check (2026-11-27, laptop -> phone app, the author asleep, tests run by adb):**
-    the author saw 1024QAM fail after this commit ("only 16QAM barely"). A/B in one
-    playback: 1024QAM / 256QAM with and without the pilot -> the same constellation SNR
-    per 2 kHz band (within 1-2 dB, noise of the measurement); then the code from before
-    the pilot (a2e8af3) and today's code sending the same 1024QAM, in turn -> the same
-    again (old 13 / 3 / 11 / 24 / 28 / 24 / 30 / 29 / 27 / 24 dB from 0 to 20 kHz, new 12 /
-    7 / 13 / 21 / 28 / 27 / 29 / 29 / 28 / 26), and neither decodes. The good 4K run of
-    the night before (same level, RMS 0.010 vs 0.011): 17 / 23 / 29 / 30 / 32 / 30 / 30
-    / 28 / 25 / 26 dB. So it is not the pilot and not the code. **Correction (morning):**
-    the phone lay where it had lain; these test files were played on BOTH laptop speakers
-    (the GUI plays the left one only): two copies of the signal comb the spectrum into
-    narrow notches at single carriers, which is enough to break 1024QAM. The author's own
-    failing runs (23:41, GUI) had a different playback response instead: 0.3-2 kHz +15
-    dB and 3-14 kHz 10-16 dB lower than the good run, silence before them clean (laptop
-    sound effects, another output device or mic source: open). Live tests: one speaker
-    only. Uneven modulation (E10) is what would degrade gracefully. The pilot stays; its
-    loudness (the author: "harsh") is a separate question. Also seen: the app's
-    receiver runs ~2x slower than real time on 1024QAM and saves the audio as it
-    processes it (the file grows for a minute after the sound ends; nothing is lost).
-  - E17 interleaving depth vs short dropouts, air modes (2026-11-27, review 2026-11-26 D3 (history),
-    `experiments/e17_air_depth.py`, 8 trials x 20 kB, AWGN 22 dB (16QAM) / 12 dB (QPSK),
-    30 ppm, Poisson dropouts of fixed length; 18 min on 16 cores). The idea: a deeper
-    block spreads each codeword over more time, so a 0.3 s dropout erases a smaller share
-    of it. **It made things worse**: air-16qam 0.3 s x 0.2/s lost 21 / 36 / 33 / 51 % of
-    the codewords at depth 24 / 48 / 72 / 96 (1.1-4.2 s blocks), 0.3 s x 0.5/s 51 / 60 /
-    59 / 67 %; air-qpsk the same trend. Why (found in E19): the receiver did not pass the
-    dropout on to the LDPC. A muted symbol keeps its soft bits at their usual weight, so a
-    dropout is ERRORS, not erasures, and a longer block only means that more codewords
-    share one dropout. Depth policy unchanged; see E19.
-  - E18 Active Constellation Extension (2026-11-27, from DVB-T2, `experiments/e18_ace.py`,
-    64 blocks x 4 codewords of LDPC 1/2 per point, AWGN, equal PEAK power, the SNR of a
-    full-scale sine in 3 kHz). ACE keeps the clipping noise that moves a BPSK / QPSK point
-    away from its decision boundaries and drops the rest. Peak SNR at codeword error rate
-    0.5, interpolated (curves are ~1 dB from 1.0 to 0.0), and the out-of-band power:
-
-    | variant | narrow-qpsk | narrow-bpsk | air-qpsk | out of band (narrow / air) |
-    |---|---|---|---|---|
-    | no PAPR reduction | > 5 | > 2 | > 17 | -27 / -39 dB |
-    | clip + filter 6 dB (today) | 4.5 | 1.4 | 16.3 | -27 / -39 |
-    | clip + filter 5 dB | 3.7 | 0.6 | 15.5 | -27 / -39 |
-    | clip + filter 4 dB | 3.5 | 0.5 | 15.3 | -27 / -39 |
-    | ACE 6 / 5 / 4 dB | 3.5 / 2.9 / 2.5 | 0.5 / -0.2 / -0.5 | 15.5 / 15.3 / 14.5 | -23..-19 / -31..-25 |
-    | ACE 4 dB + clip + filter | 3.4 | 0.4 | 14.8 | -27 / -39 |
-
-    Plain ACE's extra gain is out-of-band power (its final hard clip of the regrown
-    peaks, 4-14 dB more than today). With the same final filter (last row), ACE gains
-    0.1 / 0.1 / 0.5 dB over clipping harder: not worth 6 more FFT passes. **The cheap
-    lever is the clip target itself**: 4 dB instead of 6 gains ~1 dB at equal peak for
-    BPSK / QPSK, same out-of-band power, transmitter only (no format change). Not yet
-    checked for 16QAM and denser (more in-band clipping noise), nor through the FM / HF
-    channels: to do before changing `modem_ofdm` PAPR defaults.
-    **Checked (2026-11-27, scratch scripts, numbers here)**. AWGN, equal peak, LDPC 2/3,
-    32 blocks x 4 codewords, threshold (FER 0.5) by clip target:
-    narrow-16qam 9 / 8 (today) / 7 / 6 / 5 dB: 14.4 / 13.5 / 12.8 / 12.6 / 12.6;
-    air-16qam 8 (today) > 24, 7 / 6 / 5: 23.7 / 23.5 / 23.4; air-64qam 10 > 31, 9 (today)
-    30.5, 8 / 7 / 6: 29.8 / 29.7 / 30.8; air-256qam 12 / 11 (today) / 10 / 9 / 8: 37.7 /
-    36.7 / 35.9 / 35.3 / 35.4 (8: an error floor appears). So ~2 dB below today's targets
-    gains ~1 dB (1.4 for 256QAM) on a linear peak-limited path. Full chain, peak SNR,
-    30 ppm, 12 pictures per point: through **fm** BPSK / QPSK show no difference (6 / 5 /
-    4 dB: the same 1 dB cliff, the radio's deviation limiter clips anyway) and narrow-
-    16QAM LOSES ~1 dB (19 dB: 11 / 8 / 0 of 12 at 8 / 7 / 6 dB: more mean power drives
-    the limiter harder); through **hf_moderate** QPSK 4 dB: equal or slightly better.
-    Proposal (author to decide; transmitter policy, no format change): BPSK / QPSK 4 dB;
-    air 16QAM 6, 64QAM 7, 256QAM 9 (acoustic / cable paths, not through an FM radio);
-    narrow 16QAM stays 8 (FM). The acoustic speaker is peak-limited and slightly
-    nonlinear: a live A/B before adopting.
-  - E19 soft bits of a dropout (2026-11-27, after E17, `experiments/e19_dropout_llr.py`,
-    `modem_ofdm.DROPOUT_WEIGHTING`, receiver only). One air-16qam block of 72 codewords,
-    22 dB, a 0.3 s mute in it, exact start: 72/72 codewords lost today. Weight 0 for the
-    symbols that fail the existing level test (pilots < 0.4 x median): 0/72 when the mute
-    covers whole symbols, but 27-34/72 when it cuts a symbol: that symbol keeps 0.5-0.7
-    of its pilot level and passes the test, yet half of its FFT window is empty. Fixed by
-    weighting every symbol by 1 / its own pilot scatter (relative to the median symbol,
-    never above 1): 0/72 in every position. E17's grid (codewords lost):
-
-    | air-16qam, 22 dB | depth 24 | 48 | 72 |
-    |---|---|---|---|
-    | 0.3 s x 0.2/s, before / after | 21 / 20 % | 36 / 15 % | 33 / 9 % |
-    | 0.3 s x 0.5/s | 51 / 40 % | 60 / 41 % | 59 / 58 % |
-    | 1 s x 0.1/s | 11 / 11 % | 22 / 16 % | 25 / 25 % |
-    | none | 0 / 0 | 0 / 0 | 0 / 0 |
-
-    air-qpsk at 12 dB is not informative: at that SNR it loses 2-16 % without any dropout
-    (E17's SNR choice was too close to its threshold). HF (hf_study, 8 trials, 3 dB steps,
-    narrow-bpsk / qpsk / 16qam), before -> after: hf_poor 16QAM never -> 24 dB (8/8 vs 3/8
-    at 24), hf_disturbed BPSK 12 -> 9 dB, QPSK 1/8 -> 5/8 at 15-21 dB; the rest equal
-    (ssb 16QAM 7/8 -> 5/8 at 9 dB: one 3 dB step, trial noise). 63 live recordings (run11-
-    13, the night's 1024QAM, phone A/B runs): no picture changed state, failed codewords
-    1647 -> 1623. Tests pass. Default since this commit (DECISIONS B6). Depth stays (D3).
-  - E20 live dense QAM, morning 2026-11-27 (laptop LEFT speaker as the GUI -> phone app,
-    unprocessed mic, run by adb; recordings out/live/morning/). 256QAM with / without the
-    pilot: 240/240 both. 1024QAM, codewords lost of 240 (288 at depth 96):
-
-    | run | depth 48 | 48 no pilot | 24 | 24 no pilot | 96 | 96 no pilot | 48 +3 dB | 48, pilot -6 dB |
-    |---|---|---|---|---|---|---|---|---|
-    | 08:48 (2-4 kHz at 6-10 dB) | 179, 154 | 239 | | | | | | |
-    | 09:09 (2-4 kHz at 18-21 dB) | 14 | 12 | 4 | 240 | **0** | 26 | 1 | 20 |
-    | 09:09 replayed, postamble clock | 14 | **0** | 4 | 99 | 0 | 26 | 1 | 20 |
-
-    The same 1024QAM on both speakers: nothing (the second speaker combs the spectrum, 9-11
-    dB dips at 14-18 kHz). Constellation SNR is flat across the blocks of a transmission
-    (~29 dB at 4-16 kHz): the losses at the end that the author saw in the app are 1024QAM
-    sitting on its threshold, not a defect of the last blocks (the fountain repair packets
-    simply come last). Between the two runs only the 2-4 kHz band changed (the author had
-    handled the phone): 1024QAM is that sensitive to the placement. **The pilot helps
-    1024QAM**: the phone's clock is ~12 ppm off the laptop's; the dewarper removes it before
-    the demodulator, +1 dB of constellation SNR, which on the threshold decides (1 vs 61-86
-    packets at 08:48). Without it, short blocks (depth 24: 1.1 s) did not decode at all: no
-    block decoded -> no clock measured -> none decodes. Fixed in the receiver:
-    `pipeline._postamble_clock`, the distance from the preamble to the postamble (9-16 ppm
-    measured, true 12) as one more candidate of the clock search and as the second pass's
-    clock when the search found none (as the only clock it made depth 96 worse: a 3 s block
-    needs ~1 ppm, which the search + the blocks' own fit give). A pilot 6 dB quieter still
-    did its job there (20 vs 14 lost, one run at ~29 dB).
-    **Pilot level, simulated (2026-11-27; the author asked for a quieter pilot): rejected.**
-    Full chain, 30 ppm. Moving phone (+-5 / +-10 cm at 1 Hz): air-16qam 25-30 dB, 64QAM
-    40, 1024QAM 50: 0.12 and 0.06 both decode every run (none without a pilot). But at
-    the threshold of air-qpsk: moving, 13 dB: 0.12 3/4 pictures, 0.06 0/4 (= no pilot);
-    still, 13 dB: 0.12 4/4 clean, 0.09 4/4 with losses, 0.06 3/4, no pilot 4/4 clean. A
-    weak pilot makes the tracker follow noise and the dewarper adds it to the audio. The
-    level stays 0.12; a lower level only for the dense modes (high SNR) would be possible
-    (per-modem level, the receiver does not care), not proposed now.
-  - E21 receiver status display (2026-11-27, the author: "like EasyPAL's sync column").
-    `phonon/rx_status.py` (shared by the GUI, `phonon_gui/sync_status.py`, and the
-    app, `android_bridge.Receiver.status_json` + `SyncRow` in ReceiveScreen.kt): lamps
-    input / pilot / preamble / header / data / picture (grey / green / yellow / red) and an
-    SNR bar with a mark at what the modulation needs. New: `DemodResult.snr_db` (per
-    carrier Es/N0 of a block: the lower of the pilots' estimate less a per-profile bias
-    of 1.0-2.1 dB and the data's scatter around the nearest points; both as medians over
-    the carriers, so a few bad carriers, which the soft-bit weights discount, do not drag
-    it down), a "block" event per demodulated block, `StreamReceiver.pilot_locked`.
-    Calibrated on AWGN: displayed SNR at the codeword threshold (FER 0.5) BPSK 1/2 -1.5,
-    QPSK 1/2 1.7, 16QAM 2/3 9.2, 64QAM 2/3 17.9, 256QAM 2/3 24.0, 1024QAM 2/3 30.1 dB (the
-    receiver's own floor makes 1024QAM need more than theory). On the morning's live
-    recordings: the 1024QAM run that decoded shows a margin of +0.6 dB, the one that did
-    not -1.5 dB. Display only, nothing normative.
-  - E22 first-pass channel prior (2026-11-27, receiver only: RX-7, docs/VERSIONS.md). New tool `live_regress.py`:
-    every saved live recording cut into its transmissions and decoded (34 transmissions
-    with header v7; older recordings have no readable header). Diagnosis of the morning's
-    depth-24 air-1024qam (8 symbols per block, pilot on): EVERY block failed in the first
-    pass at a displayed 30 dB, and the second pass, with the same positions and clock but
-    the segment's averaged channel as a prior, decoded 236 / 240. Not the clock: too few
-    pilot looks per carrier in a short block. Without the pilot the same blocks also drift
-    ~0.3 samples per block (the phone's ~12 ppm) and the first pass never decodes one to
-    learn it from; the second pass then saves only 141 / 240 (the pilot's dewarper takes
-    out a non-linear clock that no straight line does, E16). Change: a block that does not
-    decode completely in the first pass is tried again with the channel of the segment's
-    EARLIER blocks (their pilots, decoded or not: `pipeline._channel_prior`, shared with
-    the second pass), kept only if it decodes more (`FIRST_PASS_PRIOR`). Live replay vs
-    6416152: 8 transmissions changed, all for the better, none worse: depth 24 + pilot
-    first-pass failures 240 -> 35 (lost 4 -> 3), depth 96 without pilot lost 26 -> 13,
-    the failed both-speaker 1024QAM runs 179 / 229 / 154 -> 172 / 209 / 151; in total
-    6148 -> 6102 codewords lost, first-pass failures 6736 -> 6402. Simulated room-16qam
-    at 14 dB: first-pass failures 36 -> 5 (test). The block's displayed SNR stays its own
-    estimate (rx_status' calibration; against the prior the pilots scatter 1-3 dB more).
-    Cost: one more demodulation + LDPC for a block that failed, which the second pass
-    would otherwise do later.
-  - E23 bit loading on the MEASURED live channel (2026-11-27; the author asked about
-    adaptive QAM as in 5G). 5G adapts with feedback (the receiver reports CQI, the
-    scheduler picks MCS and resource blocks); a broadcast picture has none, so what
-    counts is how much a FIXED per-band choice would give on real channels.
-    `experiments/e23_bit_loading.py`: the morning's 10 live air-1024qam transmissions,
-    every equalized data point against the point SENT (regenerated from the seed) ->
-    effective SNR per carrier with everything in it (noise, echo, clock, estimate error).
-    Median 25-27 dB; per 2 kHz band from 0 to 20 kHz: 13-16, 13-20, 24-27, 28-31, 30-31,
-    28-29, 29-31, 27-31, 21-24, 22-25 dB: the laptop speaker's low end is 12 dB worse
-    than the middle, every run. A code decodes when the carriers' BICM information
-    reaches (R + GAP) x the bits; GAP = 0.10 from the live outcome itself (1024QAM 2/3
-    complete at 0.785 information per bit, > 10 % lost at 0.729-0.744). Net bits per OFDM
-    symbol at rate 2/3 (1564 carriers):
-
-    | runs | uniform | 8 bands | per carrier | one QAM, rates 1/2..7/8 finer |
-    |---|---|---|---|---|
-    | 6 runs where 1024QAM decoded | 10427 | +0 % | +0 % | +0 % |
-    | 4 runs where it failed (08:4x, depth 96 no pilot) | 8341 (256QAM) | +19-22 % | +19-25 % | +12 % (1024QAM 3/5) |
-
-    The 8-band choice in the failed runs: the lowest band (0.3-2.7 kHz) at 64QAM (or
-    256QAM), all others 1024QAM. So per-band QAM gains nothing while the top modulation
-    fits (1024QAM is the ceiling: the best band at ~31 dB cannot carry 4096QAM), and
-    turns the CLIFF of a whole step (1024 -> 256QAM, -20 %) into ~-5 % when it does not.
-    A finer code-rate ladder gives two thirds of that without knowing the channel. A
-    fixed "1024QAM with the lowest band at 64QAM" would have cost 5 % in the 6 good runs
-    and saved the 4 failed ones; it needs no header field (a new modem id: the E10 carrier
-    classes already exist in the modem). Proposal, not adopted: an experimental modem
-    with a softer low band and a live A/B against air-1024qam (abtest.py plan).
-  - E24 receiver speed (2026-11-27, RX-8; the phone fell behind on 1024QAM). Profile of
-    the streaming receiver on a live air-1024qam transmission (10.4 s, pilot on): 28.1 s
-    on the PC, 20 s of it in the clock search (15 clock candidates, each through LDPC, on
-    audio the pilot's dewarper had already put on the sender's clock). Now every
-    candidate is only demodulated, ranked by its block SNR (the pilots fit best at the
-    right clock), and the CLOCK_SEARCH_DECODE = 2 best plus the postamble's guess go
-    through LDPC: 11.2 s. LDPC: the parity-check construction on numpy arrays (2.1 ->
-    0.17 s per code at the first reception; H identical bit for bit) and the decoder's
-    working arrays holding only the codewords still iterating (~1.4x, outputs identical
-    bit for bit): 7.2 s = 0.69 x real time. Live replay of all 34 transmissions: identical
-    results (6102 lost, 6402 first-pass failures), CPU for the corpus 3446 -> 1332 s.
-  - E25 receiver headroom (2026-11-27; the author asked about neural receivers, DeepRx:
-    one network instead of channel estimate + equalizer + demapper). Go / no-go before
-    training anything, `experiments/e25_receiver_headroom.py`, on E23's ten live
-    air-1024qam transmissions (payload known: every sent point known).
-    Grid part (the receiver's equalized points vs the sent ones):
-    | | median SNR per carrier | runs that would decode (1024QAM 2/3, E23 GAP) |
-    |---|---|---|
-    | today's receiver (RX-8) | 24.8-27.2 dB | 6 / 10 |
-    | genie channel (re-estimated from the SENT points, leave-one-out) | +0.3-0.7 dB | 7 / 10 |
-    | + linear canceller over the 4 neighbouring points | +0.0 dB | 7 / 10 |
-    | clean transmitter output through the receiver (TX floor) | 35.7-37.1 dB | 10 / 10 |
-    The residual is Gaussian (kurtosis 1.9-2.0, Gaussian = 2), there is no speaker
-    compression (outer points: gain 1.000, error equal to the inner ones), and the
-    error does NOT depend on the playback level (+3 dB: 27.2, -6 dB: 26.5 dB): the signal
-    makes it itself. A better channel estimate or a non-linear model (the part DeepRx
-    learns) has ~0.5 dB to win here.
-    Time part (`--echo`): the recording against the clean transmitter output; phone clock
-    followed (delay tracked against the predicted recording, iterated), one 333 ms
-    impulse response. Usable for the five pilot runs of 09:09 (their response decays
-    below -48 dB; the no-pilot and 08:4x runs are not followed well enough and smear).
-    Energy after the 18 ms usable prefix: -27 dB (prefix-50 ms -28, 50-100 ms -37).
-    Per 2 kHz band, median dB:
-    | band kHz | 0-2 | 2-4 | 4-6 | 6-8 | 8-10 | 10-12 | 12-14 | 14-16 | 16-18 | 18-20 |
-    |---|---|---|---|---|---|---|---|---|---|---|
-    | receiver on the recording | 14.6 | 19.6 | 27.0 | 30.7 | 30.2 | 28.0 | 30.4 | 29.9 | 23.3 | 23.5 |
-    | the echo ALONE (clean * h, no noise) | 15.1 | 20.0 | 27.4 | 30.9 | 30.5 | 28.3 | 31.2 | 30.8 | 24.8 | 25.6 |
-    | echo cut at the prefix | 30.2 | 35.3 | 36.8 | 36.7 | 36.0 | 34.9 | 34.2 | 33.3 | 32.0 | 31.1 |
-    | without the echo (linear residual + cut) | (7.5) | 18.6 | 31.7 | 31.9 | 31.3 | 30.3 | 29.4 | 28.2 | 25.1 | 24.3 |
-    **The receiver's error is the echo beyond the cyclic prefix**: the echo alone leaves
-    it the same SNR as the recording, in every band, the low band included (long
-    low-frequency reverb). It is linear and deterministic (the previous symbol through
-    the long impulse response), so it can be cancelled: up to +2-5 dB at 4-12 kHz, little
-    above 14 kHz (noise there). At E23's GAP that is 1024QAM 3/4 or 4096QAM 3/5 instead
-    of 1024QAM 2/3 in 4 of 5 runs (+8-12 %, with a finer rate ladder), or the same speed
-    with margin. (0-2 kHz: the linear residual is unreliable, 7.5 dB below what the
-    receiver gets: reverb longer than 333 ms or narrow-band noise.) A longer prefix does
-    not pay: 45 ms (energy after 50 ms -36 dB) costs 20 % of the airtime for those 2-5 dB.
-    Consequence: not a neural receiver first, but an echo (ISI) canceller in the
-    receiver: long impulse response from the decoded blocks, the previous symbol's tail
-    subtracted, the failed codewords decoded again (RX-9 candidate). A neural receiver
-    stays worth measuring on channels where E25's grid part finds non-Gaussian or
-    non-linear error (FM radio, a moving phone).
-  - E26 late-echo canceller (2026-11-27, RX-9; E25's finding; `phonon/echo.py`). In the
-    second pass, for the codewords still lost: the transmitted audio is rebuilt from the
-    receiver's own decisions (every OFDM block's demodulated bytes through
-    `modulate_block`: scrambler, pilots, prefix and PAPR clipping as sent; placed at the
-    block's measured timing and clock), the room's impulse response estimated from it
-    (H1, Welch cross-spectrum, 200 ms), its part later than the usable prefix minus 1 ms
-    convolved with the rebuilt audio and subtracted from a COPY of the recording; the
-    existing receiver then estimates the (now short) channel again from the pilots.
-    Twice (ECHO_ITERATIONS = 2): the first pass's decisions are poor exactly where the
-    echo hurts (256QAM, -17 dB at 40 ms: 7 % bit errors, rebuilt audio only 18 dB
-    clean; one round removed 8 dB of the echo), so every block is demodulated again on
-    the cleaned audio and the echo removed again from the original. Safety: a try of
-    the second pass, so only codewords still lost are added, each with LDPC converged
-    and a good packet CRC-32; the recording itself is never changed (tests/test_echo.py).
-    Simulated (air-256qam, 12 kB, echo + 38 dB SNR), codewords lost without -> with:
-    -17 dB at 40 ms 22/96 -> 0; -14 dB at 30 ms 52/96 -> 0; -14 dB at 40 ms nothing
-    received -> 0/96; -20 dB at 40 ms 0 -> 0. Live corpus (`live_regress.py`, 34
-    transmissions): 10 -> 12 complete, 6102 -> 5725 codewords lost, 7 better, 0 worse.
-    Morning air-1024qam: 14 -> 0, 1 -> 0, 18 -> 0, and the two 08:4x runs that FAILED
-    (172/240 and 151/240 lost) now complete. Not helped: the no-pilot runs (the phone's
-    non-linear clock, E16) and the both-speakers run. Cost: only when codewords are
-    still lost after the second pass; replay of the corpus 149 -> 227 s.
-  - E27 DeepJSCC, a learned analog picture modem (2026-11-27, started; ROADMAP 16;
-    `experiments/e27_deepjscc/`, ML venv with PyTorch + CUDA, RTX 5060). One network
-    maps the picture straight to OFDM carrier values and back, no packets or FEC: the
-    picture degrades gradually with the SNR instead of the digital cliff.
-    Channel in PyTorch (`channel_t.py`): our OFDM grid (pilots, PAPR clip + filter at
-    14 dB as air-scan-analog, prefix), rooms = run11 (the only full-band probe response:
-    runs 1-9 are dead above 16 kHz, the old probe's sweep) + the 5 morning responses E25
-    measured (`save_irs.py`) + synthetic rooms (RT60 0.1-0.6 s, tail -25..-8 dB, a random
-    +-8 dB speaker curve); FM = channel.MODELS["fm"]. The receiver measures channel and
-    noise from the pilots only; a transmission needs >= 8 symbols (as air's blocks), so
-    training packs 8 crops into one. Model (`model.py`, 8.2 M parameters): 4 stride-2
-    stages, C = 16 latent channels = 1/96 of the picture's values; the encoder does not
-    know the SNR, the decoder gets each value's reliability (|H|^2 / noise, like E7).
-    First model `air_c16`: DIV2K (800 photos, half resolution, random 256 crops), SNR
-    10-45 dB, 30000 steps x 0.21 s (107 min). Test card 640 x 480 = 0.9 s of air (data
-    only). Validation PSNR (one random room per value, scatters +-2 dB at 10 dB):
-    | SNR (3 kHz) | 10 | 28 | 45 |
-    |---|---|---|---|
-    | 24 DIV2K validation crops | 21.6 | 23.5 | 25.8 |
-    | test card | 15.7 (15-19) | 21.7 | 21.8 |
-    At 28-45 dB all colours, the circle, the grid and the big text are right, the small
-    text nearly readable; at 10 dB colours and layout, no detail. The colour axis green-
-    magenta was learned last (~step 5000: test card 13.8 -> 17.8 dB). Next: the fair
-    comparison at equal airtime over SNR (air-scan-analog, digital WebP, SSTV), then FM.
-    **Live, 2026-11-27** (`live.py`: framed like air-scan-analog, keep = 0 in the meta
-    frame; abtest plan `fast`): laptop LEFT speaker -> S23+ touching it, a 720p photo in
-    4.2 s of air: PSNR 31.1 dB 3 of 3 = the model's own ceiling (clean loopback 31.1), the
-    line scan 33.7-34.1 dB in 65 s. At 50 cm: no header (E28).
-    **Equal airtime** (2026-11-28, `equal_airtime.py`, out/e27/eq_640.log, eq_1280.log):
-    the test card + 4 DIV2K validation photos, 4:3; jscc's whole transmission (silence,
-    preamble, header, meta frame, body) sets the budget T; the digital air modems (default
-    FEC, 10 % repair, whole picture) get the best WebP quality fitting K*T, the line scan the
-    best quality fitting K*T; channels ideal / touching / 50 cm room (measured IRs, E28),
-    30 ppm, SNR average in 3 kHz BEFORE the room (the same for all systems; the absolute
-    room figures are pessimistic: live, air-16qam works touching). Mean PSNR, a failed
-    digital reception counted with what the receiver shows (partial WebP or grey):
-
-    | 640x480, T = 3.65 s (body 0.9 s) | 10 dB | 20 | 30 | 40 |
-    |---|---|---|---|---|
-    | jscc, ideal | 15.4 | 21.0 | 22.5 | 22.8 |
-    | line scan x1 / x2 / x4, ideal | 10.6 / 11.2 / 13.9 | 14.3 / 19.4 / 23.3 | 16.6 / 22.2 / 27.8 | 17.0 / 22.6 / 28.8 |
-    | digital x1 | does not fit (overhead > T) | | | |
-    | air-16qam x2 / x4, ideal | fail | 26.0 / 28.9 | 26.0 / 28.9 | 26.0 / 28.9 |
-    | jscc, 50 cm room | 13.7 | 17.9 | 20.4 | 21.7 |
-    | air-16qam x4, 50 cm room | fail | fail | fail | 22.7 (3/5) |
-    | air-qpsk x4, 50 cm room | fail | 25.6 from 25 dB | 25.6 | 25.6 |
-
-    1280x960 (T = 6.25 s): the same picture; jscc 16.7 / 22.9 / 24.1 / 24.3 dB ideal,
-    15.0 / 19.9 / 22.4 / 23.3 at 50 cm; digital fits x1 only for the test card (air-64qam,
-    33.2 dB from 30 dB); at x2 air-16qam 31.3 dB from 20 dB (ideal).
-    Conclusions: (1) at equal airtime jscc is alone (digital does not fit) and beats the
-    line scan by 5-7 dB; (2) with 2-4x the airtime digital wins by 4-8 dB ABOVE its cliff,
-    the line scan reaches jscc at 2x and passes it at 4x; (3) jscc's weakness is its
-    CEILING (22.8 dB at 640x480, 24.3 at 1280x960, the model's capacity, loopback 31 dB on
-    a 720p photo), not the channel: it degrades smoothly and works in the rooms where the
-    dense digital modems fail. A larger model (ROADMAP 19: SwinJSCC / NTSCC family) is
-    worth training to lift the ceiling; the old model loses only on it.
-    **Bigger model `air_h16`** (2026-11-29; `train.py --name air_h16 --arch hybrid --width
-    128 --steps 100000`: conv + attention blocks, 23.8 M parameters, the same C = 16 and
-    airtime, SNR 10-45 dB, 440 min on the RTX 5060). Validation, mean of the last 5 checks:
-    DIV2K 21.0 / 24.6 / 25.9 -> 21.8 / 26.2 / 27.4 dB at 10 / 28 / 45 dB, the test card
-    16.6 / 21.6 / 21.7 -> 19.9 / 22.7 / 24.1. Equal airtime (`equal_airtime.py --model
-    air_h16`, out/e27/eq_h16_640.log, the same pictures, seeds and budgets as above):
-
-    | 640x480, jscc old -> new | 5 dB | 10 | 15 | 20 | 30 | 40 |
-    |---|---|---|---|---|---|---|
-    | ideal | 11.5 -> 8.4 | 15.4 -> 15.2 | 19.0 -> 19.8 | 21.0 -> 21.7 | 22.5 -> 23.5 | 22.8 -> 23.9 |
-    | touching | fail | 11.6 -> 11.5 | 16.5 -> 17.8 | 18.0 -> 19.4 | 20.4 -> 21.5 | 21.9 -> 22.8 |
-    | 50 cm room | 12.1 -> 11.2 | 13.7 -> 14.4 | 16.0 -> 16.5 | 17.9 -> 19.1 | 20.4 -> 21.4 | 21.7 -> 22.6 |
-
-    +0.7 to +1.4 dB from 15 dB up (the ceiling 22.8 -> 23.9); equal at 10 dB; WORSE below
-    the training range (ideal 5 dB: 8.4 dB, under the grey picture's ~10: the bigger model
-    extrapolates worse). The conclusions above stand: the gap to digital x4 above its cliff
-    shrinks from 6 to 5 dB. Next model: train down to 0 dB (`--snr 0 45`) so that low SNR
-    degrades instead of breaking; a 1.x item (ROADMAP: neural codec), not 1.0.
-    **Observation (the author, 2026-11-29; not acted on yet):** in both models' test card
-    the GREEN bar at the top is less saturated / less clean than the other colours.
-    Candidate causes, to check before the next training: the green-magenta axis is the one
-    learned last (see above), so the models may be short of it; DIV2K (natural photos) has
-    few pure saturated greens; the MSE loss in RGB weights all channels equally while the
-    eye is most sensitive to green. Checks: per-channel error on the card's colour bars;
-    the share of saturated green pixels in DIV2K; a loss in a luma/chroma space or with
-    synthetic colour patches added to the training crops. The author's precision: it is
-    the green bar's EDGES that blur most, maybe because the card's background is greenish
-    too (low contrast to its neighbour, so little error for MSE to correct). Check: the
-    edge width per bar, and the bars on a neutral background.
-  - E28 the header in a room's echo at 50 cm (2026-11-27). Live (abtest `fast`, phone
-    50 cm from the laptop's left speaker, parallel to it): 2 of 23 transmissions; every
-    failure is the header, the data band's S/N is 27-44 dB. Impulse response from the
-    recording (E25's `_align`, `out/hwtest/ir/pos_50cm_ir.wav`; touching:
-    `pos_touch_ir.wav`), energy after the main path:
-
-    | | beyond 8 ms | 18 ms | 50 ms | 100 ms |
-    |---|---|---|---|---|
-    | touching | -26 dB | -28 | -36 | -41 |
-    | 50 cm | **-12 dB** | -13 | -18 | -22 |
-
-    Simulated with it (`channel.measured_model`): the fast header (narrow-bpsk, 8 ms
-    prefix, 400-2600 Hz) has 18-22 of 40 bytes wrong at 25-40 dB and any timing; IR cut
-    at 8 ms: it decodes, at 18 ms: not. Second defect: the preamble's frequency estimate
-    is -2.0 Hz (true 0): the echo builds up within each 50 ms Costas tone, the phase turn
-    `_tone_turn` measures is then not the offset. An air BPSK block of 8 symbols: 66 % of
-    its bits wrong with -2 Hz, 1 % with 0. Fix (header v8, DECISIONS C7): the air header
-    (8 symbols of air BPSK, 29 copies soft-combined, 0.8 s) and frequency offset 0 for the
-    air modems (their pilot's dewarping removed clock and Doppler already). Same
-    simulation: headers 2/2 for air-qpsk / 16QAM / 64QAM; air-qpsk complete at 25 and 40
-    dB, air-16qam at 40 dB; 64QAM not (the echo leaves ~13 dB).
-  - E29 the receiver's "needs ~N dB" marks on live sound (2026-11-29, ROADMAP 24.3,
-    `experiments/e29_snr_marks.py` -> out/e29/). The author saw transmissions decode with
-    the SNR bar below its mark. Every live recording in header v7+ (155 files, the Rust
-    core's receiver), cut into transmissions; every data block's displayed SNR against
-    the share of its codewords decoded in the FIRST pass (what the live receiver shows):
-
-    | modulation (default rate) | blocks good/bad | old mark (AWGN, E21) | live: half decode | lowest clean block | lowest median of a completed transmission |
-    |---|---|---|---|---|---|
-    | QPSK 1/2 | 304/3 | 1.7 | (no edge seen) | 5.5 | 10.4 |
-    | 16QAM 2/3 | 163/150 | 9.2 | **~11** (narrow 10.5: 30 %; ultra 13: 85 %) | 10.4 | 15.1 |
-    | 64QAM 2/3 | 1/120 | 17.9 | **~19** (17.9: 10 %) | - | **17.9** |
-    | 256QAM 2/3 | 119/304 | 24.0 | **~21** (16-20.5: 10-30 %; 21.7: 91 %) | 18.7 | 21.7 |
-    | 1024QAM 2/3 | 106/213 | 30.1 | **24-28.5** (no data between) | 26.1 | 31.1 |
-    | 4096QAM 2/3 | 129/173 | 36.0 | **~32.5** (31.3: 2 %; 32-33: 45-97 %) | 32.3 | 32.1 |
-
-    (BPSK: one ultra transmission, nothing heard. "good" = at least half the block's
-    codewords; the noise blocks after a transmission ends, displayed at -15 dB, are on the
-    bad side and change nothing.) Findings:
-    1. The marks are wrong in BOTH directions: 16QAM needs ~2 dB more than on AWGN (the
-       room's channel estimate, as E21 expected), the dense modulations 3-4 dB LESS. The
-       displayed SNR is the pilots' view (median over carriers of the pilots' scatter,
-       capped by the data's scatter); it is not the same number for every modem on one
-       channel (one recording, the same speaker and position: 16QAM shows 15.3 dB, the
-       dense modems 17.5-18.7), so a mark is per modulation, measured live, not derived.
-    2. The second pass and the fountain code complete far below the first-pass mark:
-       air-64qam completed three times at 17.9 dB with 8-13 % of its codewords decoded
-       in the first pass. This is the "max with Try harder" level of ROADMAP 24.
-    3. Too few points near the edges (1024QAM has none between 24 and 28.5 dB; BPSK /
-       QPSK no edge at all): the marks are set to the live half-decode points above
-       (rx_status.py and the core's rx_status.rs, same table), BPSK / QPSK stay on AWGN.
-       A proper curve needs a ladder recording: each modem at stepped levels (abtest),
-       when no GPU training runs (fan noise). That also gives the probe its thresholds.
-  - E30 classic SSTV receiver (2026-11-29, ROADMAP 25, `phonon/sstv.py`,
-    `tests/test_sstv.py`). 40 modes (Martin, Scottie incl. DX, Wraase SC2, Pasokon, Robot
-    36 / 72, B/W 8 / 12 / 24, PD 50-290, MMSSTV MP / MR / ML with the 16-bit VIS); every
-    mode's time = QSSTV's image time (20 ms or 100 ppm), the VIS codes and sizes = pySSTV
-    (its Martin M2 is 160 wide, MMSSTV / QSSTV / slowrx 320: ours). The receiver works on
-    the whole recording as a complex baseband (1900 Hz, 12 kHz, +-1700 Hz):
-    1. **VIS**: two 300 ms leaders found by frequency + coherence every 2 ms, then matched
-       tone energy (break, start bit, leaders); bits by 1100 vs 1300 Hz tone energy over
-       26 ms. Found down to 5 dB (3 kHz). A recording that starts with the VIS: the
-       edge refinement can land 0.2 ms before 0 s; fixed (the candidate was dropped).
-    2. **Timing**: every sync pulse by matched 1200 Hz energy; the line period from their
-       spacing (+-3 %), Theil-Sen + least squares: 2000 ppm read as 2000 +- 1, a 60 Hz
-       tuning error taken out to ~1.5 Hz (AFC on the leader).
-    3. **SNR from the sync pulses**: the share of power one 1200 Hz tone explains, median
-       over the lines (with or without a VIS): 10-40 dB read to +0.2..+0.5 dB.
-    4. **Pixel estimator** (the main finding). A pixel's frequency = the angle of the
-       products z[n] z*[n-1] summed over a parabolic window centred on the pixel. Width 1
-       pixel = Kay's estimator: best when clean (its taper keeps the neighbours'
-       transitions out), but noisy. Luma PSNR (dB) on the test card, AWGN, by width:
-
-       | martin-m1 | clean | 30 | 25 | 20 | 15 | 10 | 5 |
-       |---|---|---|---|---|---|---|---|
-       | 1 (Kay) | 49.9 | 37.1 | 32.3 | 27.4 | 22.7 | 18.0 | 13.8 |
-       | 2 | 34.6 | 34.2 | 33.4 | 31.5 | 28.1 | 23.1 | 17.0 |
-       | 4 | 29.1 | 29.0 | 29.0 | 28.8 | 28.0 | 25.2 | 19.4 |
-       | **adaptive** | **50.1** | **37.9** | **34.5** | **31.9** | **28.9** | **25.3** | **20.2** |
-
-       Noise in a pixel falls as 1 / (SNR x window), the blur grows as window^2, so the best
-       width grows as SNR^(-1/3) (x2 per 10 dB, seen on Martin); short pixels gain more:
-       `_pixel_width` = 2 x 10^((20 - SNR) / 30) x (0.457 ms / pixel)^0.8, 1..6, per scan
-       segment (Robot's 0.14 ms colour pixels get wider windows than its luma), from the
-       measured SNR. Two more fixes in the same step: the window placed with fractional
-       precision (a PD 120 pixel is 2.3 samples at 12 kHz: rounding its start lost a
-       third), and centred 0.25 sample early (the decimator's delay; measured, +4 dB clean
-       on Robot 36). Adaptive vs Kay at 15 dB: pd-120 17.5 -> 24.5, robot-36 18.0 ->
-       25.5, martin-m1 22.7 -> 28.9 dB; never worse in any cell. A fixed-filter receiver
-       (MMSSTV) picks one point of this trade-off for every signal; this one reads the
-       signal's SNR and takes the best point. Fitted on one picture (the test card): a
-       picture with finer detail would want narrower windows; Try harder can offer
-       sharper / smoother on the saved audio. Next candidates: a 2-D window (the noise is
-       independent between lines too, so averaging across lines blurs less than a wider
-       window along one); interoperability with real MMSSTV / QSSTV audio and ISS
-       recordings.
-    5. **Without VIS**: the mode whose line period and pulse width explain the most sync
-       pulses; the width is now counted around the pulse (a walk from the leading edge,
-       where the sync-ness is ~0.5, stopped at once and rejected Robot 36).
-    `encode.py IMAGE OUT.wav --sstv MODE [--no-vis]` sends one; `decode.py` tries SSTV
-    when no Phonon transmission is found (`--sstv`: SSTV only). Receive time in Python
-    ~3 s for a 36 s picture.
-    6. **Live** (2026-11-29, `LiveReceiver` = core `sstv::Live`, in the app's Receive next
-       to Phonon; laptop left speaker -> S23+ lying next to it, mic "voice recognition"):
-       Robot 36, Martin M1 complete, straight, clock +10..+14 ppm, tuning -1 Hz, SNR 12-13
-       dB; PD 120 without VIS (joined 30 s late) found by its sync pulses, 398 rows. The
-       same recording on the PC: luma PSNR 23.9 (Robot 36) / 25.6 dB (Martin M1), what AWGN
-       at that SNR gives. The SNR does NOT rise with the volume (50 % -> 75 %: input peak
-       -41 -> -29 dBFS, SNR 12 -> 12 dB, luma 23.9 -> 24.1): the "noise" is the room's echo
-       (it grows with the signal).
-       **Edge smear -> edge guard.** The first and last columns were off (Robot 36 from the
-       phone: mean error 55 / 84 / 91 in the last 3 columns vs ~30 inside: a green stripe =
-       the colour scan's end read into the next 1200 Hz sync, Cr = Cb = 0). Mostly OURS,
-       not the room: even a clean loopback had 59 in Robot 36's last column (16 inside):
-       the +-1700 Hz baseband filter smears the jump to the next tone over ~0.3 ms, 2
-       pixels of Robot 36's colour. Not timing (-0.5 ms fixes the right edge, spoils the
-       left). Fix: the pixel window stays EDGE_GUARD_S = 0.25 ms inside its scan segment
-       (an edge pixel takes its nearest clean samples). Last 3 columns, error: Robot 36
-       12 dB AWGN 19 / 37 / 73 -> ~21 / 25 / 31, PD 120 18 / 33 / 61 -> ~19 / 23 / 31,
-       phone Robot 36 55 / 84 / 91 -> 26 / 30 / 31, phone Martin M1 1 / 13 / 60 -> 1 / 4 /
-       10; clean pictures as good or better (Robot 36 36.7 -> 37.5 dB); guard 0.1-0.3 ms
-       tried (the phone wants more than AWGN: its microphone path smears too).
-       A decision-directed equaliser (the picture re-synthesised from the first pass,
-       one LS FIR of 63 taps at 12 kHz with a free phase per 5 ms block: a copy rebuilt
-       from decoded frequencies drifts in phase, a plain block LS made it 6 dB WORSE)
-       fixed the left edge of the phone's Robot 36 (40 -> 27 / 15 / 10) and +0.6 dB:
-       for SSTV's Try harder. A no-VIS picture's rows start at
-       the top (unknown first line): when the sender ends normally, the rows could be
-       placed so the last one is the picture's last.
-    7. **Live, part 2** (2026-11-29 evening, phone -> laptop, the new PC app). Two faults the
-       author saw ("SSTV works every other time"; a Robot 36 closed at row 181 of 240):
-       - *A silence ended the picture.* No sync pulse for 3 s (or 4 lines) was taken as the
-         sender's end; live, pulses drop out for seconds (phone speaker, noise, echo). Now
-         (the author: "switch auto-stop off for SSTV") a picture ends only at its time, at a
-         new VIS (real when none of its line pulses falls inside the VIS's 0.6 s, the VIS's
-         own 1200 Hz break excepted: the sender gave up or started again; the new picture's
-         pulses taken in so far are dropped from the old one) or at the audio's end / Stop
-         (then capped at its last pulse). Tests: 5 s of silence inside -> still 240 rows; a
-         picture cut at 15 s followed at once by a new one -> 2 pictures, the second whole.
-       - *A third-party phone encoder's VIS was not read.* Its "0" sits at 1380-1480 Hz
-         (not 1300) and it glides ~10 ms between tones, so the 1100-vs-1300 Hz energy test
-         read bit 4 (after a "1") as a "1": parity error, no picture (`out/live/pc/
-         encoder_robot36.wav`, strong: rms 0.1, all power in 1-2.5 kHz). Now, when the
-         standard reading gives no valid code: each bit's settled mean frequency (its last
-         18 of 30 ms) against 1200 Hz, at shifts 0, +-5, +-10 ms of the leader's time; the
-         valid code most shifts agree on (then the smallest shift). That recording: Robot 36,
-         240 rows, batch and live. Standard encoders keep the old path unchanged.
-       Our own phone Robot 36 to the laptop in the same session: 240 / 240 (SNR ~2 dB by
-       the sync estimate, the phone lying further away; moire from the room's echo).
-       The author's own runs (Robot 36, live): MMSSTV's picture is clearly WORSE than our
-       core's, but its detection is good, maybe better than ours: what to learn from it (the
-       SSTV corpus, ROADMAP 1.x).
-  - E31 short dropouts in the air modems (2026-12-02, the stability repair; the author:
-    "reception quality matters as much as stability"). Simulated "bursts" (20 ms muted
-    once a second on average, `stream_regress sim`) wrecked the air modems even at +10
-    dB: air-1024qam lost 1608 of 2467 symbols, air-256qam 754 of 1985, air-64qam at +2 dB
-    did not complete; long fades, ultra and narrow barely suffered. Not the clock (the
-    same with 0 ppm) and no pilot-tracker cycle slips. Two causes, found with one block
-    demodulated in isolation (a 20 ms hole in symbol 5 of 10, 30 dB):
-    1. **The demodulator.** The hole sits inside a ~100 ms symbol: its pilots keep ~0.8
-       of their level, above the 0.4 dropout test (E19), but the gap smears every carrier
-       over its neighbours, and those pilots spoil the whole block's timing, phase and
-       channel estimate: bit errors 6 % -> 8.5 % on EVERY symbol (1024QAM 5 -> 10 %).
-       Fix (`ofdm_rx.rs` / `modem_ofdm.py`, HOLE_*): the symbol's FFT window in 5 ms
-       stretches; one below 0.35 x the block's median level (a hole) or above 4 x (a
-       click) keeps the symbol out of the estimates. Its soft bits stay, weighted by its
-       own pilots' scatter around the channel of the others ("soft"; erasing the whole
-       100 ms symbol for 20 ms lost data near the threshold: air-16qam +0 dB worse, a
-       room-16qam +10 dB transmission no longer completed). Isolated block: the other
-       symbols back to their clean error rate. Full regression (240 simulated cases, 177
-       live transmissions): simulated 160 -> 165 complete, 36 better, none lost
-       (room-16qam bursts lose 4-8 symbols more, still complete); live: no change at all
-       (no short holes in them: the detector never fired).
-    2. **The pilot tracker** (the dewarper, E16). In the hole it keeps adding phase steps
-       of noise: the time axis wobbles (pilot at 15 dB, 30 ppm: up to 0.66 samples, ~0.26
-       on average around each hole; ~10 degrees on the top carriers of 1024QAM); with 1.
-       alone the neighbours of a hole stay ~2 dB worse. Fix (`doppler.rs` / `doppler.py`,
-       HOLE_*): while the pilot is followed, a drop below 0.7 x its level (out again above
-       0.85: hysteresis) is coasted on the mean step, then bridged by the phase turn
-       measured across the hole, taken nearest to the predicted one: the wobble 0.09
-       samples at most. A "hole" longer than 50 ms is a new level or a fade: that level is
-       taken (bridged if the pilot is above 0.3 x the old level). Detector history: a
-       fixed 0.7 without hysteresis also fired on live acoustic fades, 0.3 missed holes
-       at low SNR (air-qpsk +4 dB lost a completion), 0.5-0.6 flickered in and out of
-       holes; giving up after 50 ms by re-confirming the pilot made a recording whose
-       pilot level dropped for good loop through "holes" every 150 ms.
-    Both together, full regression: simulated 160 -> 176 of 240 complete (17 more, 33
-    better, none lost; the only worse are room-16qam bursts: 4-8 symbols more, still
-    complete); live 111 -> 112 of 177 transmissions complete, none worse. Examples:
-    air-1024qam +10 dB bursts 1608 -> 240 lost and complete, air-256qam +4 dB 1174 -> 81,
-    air-64qam +2 dB 496 -> 32, air-qpsk +4 dB 40 -> 0. Tests: `ofdm_rx`
-    a_short_hole_spares_the_other_symbols, `doppler` the_track_holds_through_short_holes
-    (both fail without their fix).
-  - E32 simulated rooms (2026-12-03, after the stability repair; `experiments/e32_rooms.py`,
-    pyroomacoustics 0.10.1 (MIT, in the imgsound venv only, never imported by the library)).
-    100 seeded shoebox rooms (floor 3-8 m, height 2.4-3.2 m, RT60 0.2-1.0 s Sabine with
-    uniform walls, speaker -> mic 0.3-3 m log-uniform, image source method), a 2000-byte
-    payload in room-bpsk / -qpsk / -16qam, air-16qam / -64qam, narrow-qpsk, AWGN 20 and 35
-    dB (average, 3 kHz), 30 ppm; received by the core's StreamReceiver, the late-echo
-    canceller off (new switch PHONON_NO_ECHO, `segment.rs` echo_cancel_on) and on. 1200
-    receptions, ~3 min on 16 cores. Complete of 100 (canceller off -> on):
-        room-bpsk 55 / 55 (20 and 35 dB), room-qpsk 56 / 60, room-16qam 16 / 21 -> 23,
-        air-16qam 0 / 26, air-64qam 0 / 10, narrow-qpsk 40 -> 42 / 42.
-    **The model is harsher than our real rooms**: direct-to-reverberant ratio 0-10 dB and
-    -6 .. -15 dB of energy later than 20 ms, against 9-24 dB and -15 .. -29 dB in the 13
-    measured responses (`out/hwtest/ir`); only run9 (~2 m, where only room-bpsk decoded
-    live) looks like a typical simulated room. Omnidirectional source, no furniture, no
-    speaker response: a stress test, not a forecast. Findings:
-    1. **The preamble's frequency estimate is biased by reverberation** (sync._tone_turn:
-       the phase turn within each ~50 ms Costas tone, which never reaches a steady state
-       in a room with RT60 0.5-1 s). No offset was simulated, yet |df| was 0.64 Hz median,
-       1.9 Hz at 90 %, 5.5 Hz at most. room-bpsk completes had |df| 0.26 Hz median, its
-       "no valid packet" failures (header read, every codeword lost) 1.21 Hz: beyond what
-       the room profile's own residual-offset tracking takes (+-1 Hz). Room 3 (RT60 0.58 s,
-       0.37 m, -10.5 dB after 45 ms): 1.1 Hz, block SNR -0.8 dB, nothing decoded; with the
-       offset forced to 0 block SNR 7.7 dB and complete. The same failure with the room's
-       response cut at 40 ms (inside the 45 ms prefix), so it is not the echo beyond the
-       prefix. The air modems are spared since E28 (their pilot; offset 0).
-    2. **room-16qam is lost at its header**: 73 of 100 "nothing found" at 35 dB, even in
-       mild rooms (room 2: RT60 0.22 s, -15.5 dB after 45 ms, where room-bpsk / -qpsk
-       complete). It uses the fast header (narrow-bpsk, 8 ms prefix; `uses_fast_header`:
-       16QAM "needs 16+ dB anyway"), which a room's echo breaks, as it broke air's (E28).
-       Not the offset: forcing it to 0 did not help.
-    3. The robust header (header-fsk4) fails in ~24 rooms, all very reverberant (-5 .. -8
-       dB after 45 ms, RT60 0.5-1 s, 1.3-3 m): worse than any measured room.
-    4. The echo canceller rarely helps here (+2 room-16qam, +2 narrow-qpsk): most failures
-       decode nothing, so it has no decisions to rebuild the echo from.
-    5. air at 20 dB: 0 of 100 is the noise (the band is ~6x wider than 3 kHz), at 35 dB
-       the echo beyond its 20 ms prefix: complete up to ~-9 dB of late energy (16QAM),
-       ~-14 dB (64QAM). Expected: air is the close-range profile.
-    Fix of 1 (RX-13, DECISIONS C8): the offset from the cyclic prefixes, tried on a
-    segment's first block (prototype on the 100 rooms, the true offset 0 or 3 Hz: error
-    0.016 Hz median, 0.11 Hz max for room-bpsk; narrow-qpsk 0.21 / 1.95 Hz, its 8 ms
-    prefix shorter than the rooms' echo). Kept only when that block decodes more
-    codewords. Complete at 20 / 35 dB: room-bpsk 55 / 55 -> 68 / 67, room-qpsk 56 / 60 -> 69
-    / 73, narrow-qpsk 42 / 42 unchanged; live and simulated regression identical. The run
-    computes each room once (`out/e32/irs/`): recomputing it per reception on 16 processes
-    ran the PC (32 GB) out of memory. Results `out/e32/rx12.json` (before), `tie_never.json`.
-    Fix of 2 and 3 (TX-7, DECISIONS C9): the room modems send the air header (hdr_*.json,
-    air_*.json, lo_robust.json): read in all 100 rooms (fast 27, robust 76); complete at
-    5 / 10 / 20 / 35 dB room-bpsk 15 / 56 / 68 / 67 -> 31 / 59 / 68 / 70, room-qpsk 0 / 37 /
-    69 / 73 -> 0 / 45 / 72 / 76, room-16qam 16 / 23 -> 21 / 33 (20 / 35 dB). room-16qam is
-    now limited by its data (60-70 rooms "no valid packet": 16QAM needs the late energy
-    below ~-13 dB).
-  - E33 a modelled FM radio link (2026-12-03, before the two-radio stage;
-    `experiments/e33_radio.py`, ~2 min on 16 cores). The "fm" model was audio only
-    (emphasis, limiter, band-pass, white audio noise). New RF models in `channel.py`
-    (`radio_link`): the same TX audio chain, then complex-baseband FM (unit carrier),
-    complex RF noise at a CNR in the IF bandwidth, a 6th-order IF filter, the
-    discriminator angle(z[n] conj z[n-1]), squelch, de-emphasis, 300-2800 Hz. `fm_rf`:
-    2.5 kHz deviation, 11 kHz IF (a 12.5 kHz channel); `fm_rf_wide`: 5 kHz, 16 kHz (25 kHz).
-    Optional VOX at the transmitting radio (`vox_mask`: attack, hang; 1 ms blocks, keys on
-    a peak above -34 dBFS) and a squelch tail (0.15 s of discriminator noise after each
-    carrier drop). `simulate.py --channel fm_rf --cnr DB [--vox ATTACK_MS,HANG_MS]
-    [--tail-ms MS]`. Checked against theory (`test_channel.py`): above threshold the
-    output noise in 300-3000 Hz is (1/3)(f2^3 - f1^3) N0 / deviation^2 within 0.3 dB (only
-    the quadrature half of the noise moves the phase); clicks: none at 20 dB CNR, 0.5/s at
-    12, 9/s at 10, 85/s at 8, 430/s at 6 dB (2.5 kHz, 11 kHz IF): the classic ~10 dB FM
-    threshold. Not modelled: a squelch closing at low CNR (assumed open, "monitor"), RF
-    fading, carrier offset (it becomes DC and is filtered out), the radio's own audio
-    response. Payload 1000 B, 30 ppm, the core's StreamReceiver, 5 seeds per point.
-    **Part A, CNR threshold** (all 5 complete from this CNR up; audio SNR there, 3 kHz):
-
-    | modem | fm_rf | + fm-comp | fm_rf_wide | + fm-comp |
-    |---|---|---|---|---|
-    | fsk4 | 3 dB (0.7) | 4 dB | 1 dB (0.8) | 3 dB |
-    | narrow-bpsk | 3 dB (-1.0) | 5 dB | 2 dB (0.7) | 3 dB |
-    | narrow-qpsk | 4 dB (1.6) | 6 dB | 3 dB (2.9) | 4 dB |
-    | narrow-16qam | 8 dB (11.6) | 10 dB | 7 dB (13.5) | 7 dB |
-
-    1. The robust modems work BELOW the FM threshold (3-4 dB CNR, hundreds of clicks per
-       second): the LDPC with interleaving takes the clicks as short bursts. Only
-       narrow-16qam needs the CNR near the threshold (8 dB).
-    2. The wide link gains 1-2 dB (more FM improvement from the larger deviation).
-    3. `--fm-comp` costs 1-2 dB at the threshold on the RF link too, as M6 found with the
-       audio model (after the de-emphasis the top carriers arrive weaker than flat noise).
-       Its gain (no limiter error floor at high SNR) depends on how hard the radio's input
-       is driven, which only a real radio shows. Off by default stays.
-    **Part B, VOX** (fm_rf, CNR 30 dB, hang 0.5 s, 2 seeds; attack 50-300 ms, lead-in
-    0-0.5 s): every case complete except narrow-16qam without a lead-in at a 300 ms
-    attack. Checked further: fsk4 / narrow-bpsk / narrow-qpsk come through even with a
-    1.2 s attack and no lead-in: the start is lost, the robust postamble at the end is
-    found and the buffered data decoded (late join). narrow-16qam was lost from ~0.4-0.6 s
-    of lost start, with or without the radio model (the start zeroed in an ideal channel:
-    no event at all), while the batch receiver and the Python reference decoded it: the
-    stream receiver's `flush` never searched the front end's delayed tail, where the
-    postamble of a file ending right after the transmission sat, and a fast blip waited
-    for the longest fast header (air, 0.8 s) before reading its 0.24 s header. Fixed in
-    RX-14 (DECISIONS C10): every case of part B complete (`out/e33/vox_rx14*`),
-    narrow-16qam without a lead-in up to a 0.9 s attack (1.2 s: the header read, too
-    little data left at 10 % repair). Live listening was never affected (audio goes on
-    after a transmission), only files ending right after one. The transmissions have no pause longer than 22 ms (GAP_S), so
-    a VOX hang of any usual length never unkeys inside one.
-    Results `out/e33/results.json`, `results_summary.txt`, `results_cnr.png`.
-  - E10 uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
-    clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
-    core_hz)` (carrier classes; experimental, no modem id), `experiments/
-    e10_uneven_qam.py`, 6 x 20 kB, net kbit/s @ SNR from which all 6 decode:
-
-    | modem | net | AWGN | room run11 | room run5 (nothing above 16 kHz) |
-    |---|---|---|---|---|
-    | air-16qam 2/3 | 17.8 | 21 | 33 | never |
-    | 16QAM 4-14 kHz, QPSK outside | 14.2 | 21 | 30 | **36** |
-    | 64QAM 4-14 kHz, 16QAM outside | 21.1 | 24 | 36 | never |
-    | 64QAM 2-16 kHz, 16QAM outside | 23.3 | 24 | 42 | never |
-    | air-64qam 2/3 | 25.5 | 27 | 42 | never |
-
-    Not adopted: the mixed modes are points on the same speed-for-SNR line as the
-    uniform ones (+19 % speed for +3 dB), no gain beyond it. The run5 column is the
-    real lesson: a speaker that does not reproduce 16-20 kHz kills every air mode
-    with dense edges; the cure is the custom band (`air-16qam@300-15000`), not a
-    sparser edge.
-  - E11 analog picture under a receiver's AGC (2026-11-26, review: "AGC distorts the
-    DCT amplitudes"). `channel.ChannelModel.agc = (attack s, release s)` (peak
-    envelope per ms, one-pole attack / release, gain to a constant level, on signal +
-    noise as in a radio); `experiments/e11_analog_agc.py` (code at commit 7c6130b), narrow-analog PSNR vs the
-    sender's preview on SSB (3 trials):
-
-    | AGC | 5 dB | 10 | 15 | 20 | 30 |
-    |---|---|---|---|---|---|
-    | none | 15.5 | 18.5 | 21.1 | 23.4 | 29.1 |
-    | fast (2 ms / 0.1 s) | 13.8 | 18.0 | 20.1 | 20.8 | **21.1** |
-    | slow (10 ms / 1 s) | 15.5 | 18.4 | 20.8 | 22.2 | **23.2** |
-
-    The review was half right: the AGC puts a ceiling of ~21-23 dB PSNR on the analog
-    picture (a fast AGC changes the gain inside a 48 ms symbol, which no per-symbol
-    estimate undoes), but in the low-SNR range the analog mode is for (5-15 dB) it costs
-    0-1.7 dB. On HF moderate fading the same picture (-1 to -2 dB). The digital
-    narrow-qpsk is unaffected (bit-exact wherever it decoded). Possible later: a
-    per-symbol gain from the training symbols / pilots of the analog body.
-  - E12 256QAM and 1024QAM (2026-11-26, the author's idea "by cable even 1024QAM";
-    review: 256QAM keeps I and Q independent, unlike cross-shaped 128QAM). 16- / 32-PAM
-    per axis, Gray (`modem_ofdm._gray_pam`, the rule of the 8-PAM), on the air profile:
-    94.6 / 118.2 kbit/s raw; experimental modem ids `air-256qam`, `air-1024qam`.
-    Simulated cable (ideal + 30 ppm, `experiments/e12_dense_qam.py --quick`): 256QAM 2/3
-    from <= 33 dB (3 kHz), LDPC 7/8 from 39 dB, no loss at a PAPR target of 11 dB;
-    1024QAM 2/3 from 39 dB unclipped, 45 dB at PAPR 13 (so 1024QAM is not clipped:
-    `DEFAULT_PAPR_DB = None`). Net for 200 kB: 256QAM 41.8 / 57.8 kbit/s (2/3, 7/8),
-    1024QAM 51.7 / 70.0. Clean 1024QAM still has a raw BER ~6e-5 from the rare peaks
-    the DAC limit cuts (LDPC removes it).
-    **Live, OVER THE AIR (laptop -> S23+, 03:53-03:57):** air-1024qam 2/3, 90 kB photo in
-    14.8 s = 48.9 kbit/s net, 2 of 3 complete (51-62 of 720 codewords failed, the
-    repair covered them); the author's 4K photo (2304x4096, 492 kB) in 73.7 s =
-    **53.4 kbit/s net**, complete, 99 / 3792 codewords failed, the laptop's fan running.
-    That is 2.2x air-16qam's ~24 kbit/s. **My earlier "ceiling" was wrong:** the E3 error
-    budget (median carrier SNR 23 dB) was measured on air-64qam clipped to PAPR 9 dB, and
-    the 4-14 kHz carriers sat at the transmitter's own clipping floor (~24 dB), which I
-    read as the room's. Unclipped 1024QAM has no such floor; E7's per-carrier weights do
-    the rest on the bad carriers. Next: the same for 256QAM (clipped to 11 dB) live, and
-    whether the denser modes should drop clipping altogether.
-    **4096QAM** (64-PAM per axis, as in Wi-Fi 7; 2048QAM would be cross-shaped like
-    128QAM): 141.8 kbit/s raw, 60.9 net (2/3), all decoded from ~48 dB, but a raw BER
-    of 1e-2 on a CLEAN signal. Cause, found by raising the DAC limit in-process: only the
-    hard limit at full scale (`modem_ofdm.CLIP`; RMS 0.3 = 10.5 dB of headroom), 0
-    errors without it (1024QAM: 6e-5 -> 0). So the next lever for the dense modes is
-    headroom (a lower average level, no cut peaks), to be weighed live against the
-    SNR it costs. Experimental id `air-4096qam`.
-    **Live over the air (04:10-04:23, the same placement as the 1024QAM runs):** 4096QAM
-    6 attempts (also with custom bands 1000-2000 and 1000-19200 Hz): every preamble and
-    header read, not one codeword; 1024QAM in the same session complete (3-27 % of the
-    codewords failed). The carrier SNR from the pilots (relative only: it includes the
-    channel-estimate error) was the same ~20 dB median in all runs. So over the air at
-    this distance 1024QAM (53 kbit/s net) is the ceiling; 4096QAM needs ~6 dB more
-    (and has its own 1e-2 floor): cable, or more level and headroom.
-    **Headroom checked (simulation, ideal channel + 30 ppm, a FIXED absolute noise as in
-    a room; S0 = SNR of the RMS 0.3 signal):** RMS 0.25 already removes the clean floor
-    (0.01 % of the samples clipped, BER 0 for both modes), but with noise RMS 0.3 is best
-    or equal: 1024QAM needs S0 44 dB at 0.3 / 0.25, 48 at 0.2, 52 at 0.1; 4096QAM 52 at
-    0.3-0.2, 56 at 0.16-0.13. The clipping floor only matters on a near-noiseless cable.
-    The live limit is the channel: pilot SNR of the 4K recording 14-16 dB below 3 kHz and
-    above 16 kHz, 33 dB at 8-10 kHz; Shannon over the carriers ~7.0 bit, 1024QAM / 2/3
-    uses 6.67 (4096QAM would need 8). Levers left are the overheads (repair 20 %, cyclic
-    prefix 20 %, pilots 25 %), the picture codec and the acoustic SNR itself.
-    **Receiver speed:** the phone fell behind after dense transmissions (the author:
-    "the app thinks for a long time"). Profile of the 4K reception on the PC: 66 of 70 s
-    in the LDPC decoder, because a batch (one block, 24-48 codewords) kept iterating
-    until its LAST codeword converged or gave up after 50 iterations. Now only the
-    codewords not yet decoded are iterated (same results, each codeword's iterations
-    are independent) and a codeword already satisfying every check skips the loop:
-    70 -> 37 s for 80 s of audio (0.46 x real time on the PC, ~1 x on the phone).
-    The rest is the decoder's own work; the real fix is the native core (M11).
-  - E13 overheads of 1024QAM (2026-11-26, the night's recordings + simulation; scripts in
-    the session scratchpad, numbers here). Where the 73.7 s of the 4K photo go: cyclic
-    prefix 20 % of the time, pilots 25 % of the carriers, LDPC 2/3, repair 20 %; 19.7 kHz
-    of band, 6.0 bit/s/Hz raw, 2.7 net. Measured 1024QAM uses ~95 % of the live channel's
-    Shannon limit per data carrier (see E12), so only the overheads were left:
-    **repair**: packets lost in the complete live runs 2.5 / 3.9 / 5.5 %, i.e. 4.6-7.9 %
-    of repair would have been enough; 10 % would save ~8 %, but the 20 % for air comes
-    from run 12 (a notification sound or a hand costs a whole block), so it stays; the
-    author decided against a separate preset for 8 %. **Cyclic prefix**: impulse
-    response from the carriers' channel estimate (80 ms window): signal/ISI 20 / 27 / 28
-    / 29 dB for a usable prefix of 5 / 10 / 15 / 20 ms (pessimistic: the estimate's own
-    noise counts as ISI). Shannon x time efficiency: 10 ms +4 % at best, with the
-    capacity (6.68 bit) then equal to what 1024QAM / 2/3 uses (6.67): no margin, kept.
-    **Pilots 1/8** (simulated through that measured room, +30 ppm): 16 % less time but
-    ~3-6 dB more SNR needed (1/4: complete from 52 dB; 1/8: from 55 dB, still 3.4 %
-    codewords lost at 58), longer blocks (16 / 24 symbols) no help. The 18 ms echo makes
-    the channel change every ~4 carriers (50 Hz), so carriers cannot share pilots.
-    Rejected: no clean-* profile. Also: a weak moving reflector (0.5 ms, gain 0.1, +-10
-    cm, 1 Hz) breaks 1024QAM completely even with today's pilots: still means still.
-- **Then:** freeze the protocol spec -> native core (M11) -> two real radios (after
-  checking the legal rules, section 8).
-
-## 7. Open questions
-
-These are not decided yet. Record the answers here when they are decided.
-
-- Packet size, and how many packets per OFDM/MFSK frame.
-- CRC width (CRC-16 or CRC-32) per packet.
-- Header format and its own FEC (it must be decodable at the lowest SNR of any mode).
-- Synchronization: **decided (hardware tests): Costas beeps + blip, see M-H above.** History:
-  **partly decided (M2).** Up-chirp + down-chirp pair, 800-2000 Hz,
-  0.2 s each. A single chirp couples frequency and time: a 20 Hz offset moved the
-  timing by 3.3 ms, close to a whole 4 ms symbol. With the pair, the average of the two
-  correlation peaks gives timing independent of the offset, and their difference gives
-  the offset itself (verified for -80...+100 Hz, error < 1 Hz). The preamble search uses
-  a zero-phase input band-pass, so wideband noise does not hide the preamble. Still open:
-  whether OFDM needs a finer sync (e.g. Schmidl-Cox) on top of this, and the header that
-  follows the preamble.
-- ~~Handling sample-rate mismatch between TX and RX devices (clock drift, ppm).~~
-  Done in M5 (timing tracking in both modems + pipeline).
-- ~~Soft-decision FEC~~: done (LDPC, ~2 dB gain). Possible further steps: an optimized
-  (e.g. DVB-S2 / 5G-style quasi-cyclic) code, layered decoding, lower code rates for a
-  ROBUST profile.
-- Choice of core language for the port (C/C++ vs Rust). Decided only that the
-  high-speed parts will be native, not Python (section 5).
-- Licensing (must be compatible with any libraries we link, e.g. LGPL codec2 if used).
-
-## 8. Legal note
-
-Before **any on-air test**, check the data-transmission rules for the specific band and
-radio type (amateur, PMR446, LPD, etc.).
-
-- **Ukraine:** martial-law restrictions on radio transmissions apply.
-- **Amateur bands:** encryption is not allowed. The protocol must stay open and
-  documented, and any compression must not hide the meaning of the data.
-  The optional encryption (3.9) must stay OFF there.
-- Acoustic tests and cable tests (USB-C to a dummy load or a closed setup) do not transmit
-  over the air.
+
+## 3. Observations of the first hardware runs O1-O9 (2026-11-24 .. 25)
+
+### O1 First codewords of a transmission lost
+
+**First codewords of a transmission are lost** (runs 5-8 and 10). Also seen in M8: the
+first two blocks of a segment are worse on every symbol. Cause not known yet.
+
+### O2 Repair margin for large pictures
+
+**Repair margin for large pictures.** In run 10, 584 packets were sent for K = 580 and
+the picture completed exactly at K. 10 % repair is not enough when a few codewords are
+lost; consider a minimum number of repair packets, or more repair for large K.
+
+### O3 Streaming receiver improvements
+
+**Streaming receiver improvements:** robustness to lost preambles/headers in the live
+pass (now covered by the final batch pass), CPU load on the phone, the latency until a
+picture is shown, behaviour on long continuous listening. To be measured on the phone
+before changing anything.
+
+### O4 Long-guard profile for rooms ("hall")
+
+**Long-guard OFDM profile for rooms** (run 9): ~90 ms guard (e.g. 160 ms FFT, 6.25 Hz
+spacing) would raise the SIR limit at ~2 m from ~14 to ~29 dB. Risks: a moving channel
+(250 ms symbols) and frequency offset (6.25 Hz spacing). **Simulated (2026-11-24,
+profile "hall": 160 ms FFT, 90 ms guard, with `ir/run9_ir.wav`): failed, 25-50 % errors.**
+A pilot every 4 symbols of 250 ms tracks a frequency offset unambiguously only within
++-0.5 Hz, and the preamble's estimate in a room is 0.2-0.7 Hz off. It would need pilots
+denser in time and better frequency tracking. Acoustics at a distance put on hold by
+the author; the 2026-11-25 study (below) stays at 80 ms symbols.
+
+### O5 Channel tracking within a block; decision-directed tracking
+
+**Channel tracking within a block** (M8): per-symbol / decision-directed tracking for a
+channel that changes within ~0.5 s. Seen live: waving a hand near the laptop or the phone
+damages 16QAM packets. Simulated (2026-11-25, `channel.add_moving_echo`, `simulate.py
+--hand`): one echo 0.5 ms late at -10 dB, the reflector moving +-5-10 cm at 1-2 Hz
+(0.3-1.3 m/s), SNR 30 dB, 30 ppm, 17-24 s per mode, one trial. Codewords lost with
+the current receiver (SMOOTH = 12): wide-16qam 0 / 1.8 / 2.5 %, room-16qam up to
+1.4 %, acoustic-16qam 0 %, every QPSK mode 0 %. A SHORTER channel average is worse, not
+better (SMOOTH 4 / 2: acoustic-16qam up to 47 / 92 %, wide-16qam 26 % at SMOOTH 2): the
+noisier pilot estimate costs 16QAM more than the faster tracking gains. So the way
+forward is decision-directed tracking (decoded data as extra pilots), not a shorter
+window. How strong a real hand's echo is must come from recordings (live audio is now
+saved); a -10 dB echo is probably mild.
+
+**Decision-directed channel tracking: tried 2026-11-25, rejected.** Codewords of a block
+that decoded were encoded again, used as pilots, and the channel was averaged over only
++-1 symbol / +-1 carrier; the failed codewords were demodulated again (patch in
+`out/compare/experiments/2026-11-25_decision_directed.patch`). Real recordings: run 11
+(wide-16qam, hand) 48 -> 42 and 151 -> 137 codewords lost, all air recordings of runs
+12-13 unchanged; up to 1.8x the decode time with two iterations. Simulated hand: no
+rescue where 16QAM fails. Why: a hand at 15 kHz turns the echo's phase a full cycle
+every ~17 ms, i.e. several times WITHIN one 40-80 ms symbol (Doppler +-55 Hz > the
+12.5-25 Hz carrier spacing): inter-carrier interference that no per-symbol tracking
+removes, and with most of a block lost there is nothing decoded to track from. What
+does help against a hand: QPSK (unaffected in every test), the lower band (Doppler
+grows with frequency), and fountain repair for the blocks a movement destroys.
+
+### O6 Bands above 15 kHz
+
+**Bands above 15 kHz** (acoustic, laptop <-> phone): the probe now sweeps to 22 kHz
+(`probe.CANDIDATE_BANDS`: 15-18k, 18-20k, 20-21.3k, wide20 = 300-20000 Hz are reported;
+old 16 kHz probes are still recognised). A `wide20` profile would give ~+34 % carriers
+over `wide`. To be decided from measurements in both directions; note that the Doppler
+of a moving hand grows with frequency, so the top of the band is the most fragile.
+
+### O7 Fast acoustic profile study
+
+**Fast acoustic profile study** (2026-11-25; log and script in
+`out/compare/experiments/2026-11-25_*`). Candidates registered in-process only, 300-20000
+Hz, vs `wide` (300-15000 Hz, 2 ms of echo tolerated). Channel: the run-11 impulse
+response (measured to 21 kHz) as is ("bad": a strong reflection 1 ms late), and with
+everything after 0.5 ms 8 dB weaker ("good", like the decoded run-11 recordings);
+SNR 30 dB, 30 ppm, 2 x ~20 s. Interleaving depth raised until a block has >= 8 OFDM
+symbols (with ~1600 carriers depth 4 fills only 2, and half the carriers never see a
+pilot: 99 % lost). Effective kbit/s (codewords lost):
+
+| Mode | good | bad | 
+|---|---|---|
+| wide-16qam/ldpc23 (now) | 19.1 (0 %) | 0 (100 %) |
+| wide-16qam/ldpc12 | 14.0 (0 %) | 8.0 (43 %) |
+| w20 (25 Hz, 2 ms) 16qam/ldpc23 | **24.7** (5 %) | 0 (100 %) |
+| w20g20 (25 Hz, 18 ms) 16qam/ldpc12 | 14.1 (0 %) | 13.9 (2 %) |
+| w20l20 (12.5 Hz, 18 ms) 16qam/ldpc23 | 22.7 (0 %) | 0 (100 %) |
+| w20l20 (12.5 Hz, 18 ms) 16qam/ldpc12 | 16.3 (0 %) | **16.3** (0 %) |
+| w20l30 (12.5 Hz, 28 ms) 16qam/ldpc12 | 14.9 (0 %) | 14.9 (0 %) |
+| w20l45 (12.5 Hz, 42 ms) 16qam/ldpc12 | 13.0 (0 %) | 13.0 (0 %) |
+| QPSK/ldpc12, any profile | 6-9 (0 %) | 6-9 (0 %) |
+
+A waved hand (moving echo, 10 cm at 1 Hz, in the good room) has a sharp threshold:
+at -14 dB nothing is lost in any mode, at -10 dB every 16QAM mode loses 88-100 %,
+QPSK nothing. At -12 dB (16QAM/ldpc12): wide 1.3 %, w20 48 %, w20g20 63 %,
+w20l20 57 %, w20l30 50 %: the band above 15 kHz costs most (Doppler grows with
+frequency), long symbols little extra. Found on the way: with long blocks reaching
+20 kHz, 30 ppm decoded nothing until the receiver searched the clock error
+(`pipeline.CLOCK_SEARCH_PPM`, commit e152268).
+Reading: 12.5 Hz carriers with an 18 ms guard give +19 % in a good room (ldpc23) and
+2x the rate of `wide` in the bad one (ldpc12); a hand hurts every 16QAM mode, which is
+a receiver problem (channel tracking within a block), not one a profile solves.
+**Re-run with the band-limited simulator (2026-11-25, `out/compare/experiments/
+2026-11-25_profile_study_rerun.txt`):** the ranking holds; changes are in the bad room
+only, where the old linear clock interpolation had added loss above 6 kHz: w20l20 (= air)
+16qam/ldpc23 11.3 (50 %) instead of 0, w20l30 16qam/ldpc23 **20.2 (4 %)**, w20l45 18.3
+(1 %), wide-16qam/ldpc12 10.5 (25 %). The good room and the hand are unchanged
+(good+hand: every 16QAM mode still 92-100 %). So `air` stays; a 28 ms guard (w20l30,
+-7 % rate) would make rate 2/3 work in the bad placement too: a candidate if live tests
+in other rooms show echoes of 18-28 ms.
+
+### O8 Reverse direction, phone -> PC
+
+**Reverse direction**: phone transmits -> PC listens (GUI Receive -> Listen); not
+tested yet.
+
+### O9 codec2 comparison, corrected simulator
+
+**codec2 comparison** for the acoustic and room channels, re-run with the corrected
+simulator (TX-side peak SNR); `compare.py --systems codec2`, run by the author.
+**Done 2026-11-25** (`out/compare/codec2.csv`, ours re-run the same day with the current
+receiver: `out/compare/ours_2026-11-25.csv`). Test card (WebP 29.3 dB), peak SNR in
+3 kHz, 30 ppm, 2 trials; lowest SNR with the full picture in both trials:
+
+| Channel | ours | codec2 |
+|---|---|---|
+| FM | fsk4 106 s: 4 dB; narrow-bpsk 65 s: 8; narrow-qpsk 33 s: 12 | DATAC3 104 s: 8 (4 in 1 of 2); DATAC1 35 s: 12 |
+| SSB | fsk4: 0 dB; narrow-bpsk: 8 (4 in 1 of 2); narrow-qpsk: 8 | DATAC3: 4; DATAC1: 8 |
+| acoustic (sim.) | acoustic-bpsk 38 s / room-bpsk 40 s: 12; acoustic-qpsk 19 s / room-qpsk 21 s: 16; room-16qam 7.4 s: 25 | DATAC1 35 s: 8; DATAC3: 4 |
+| run-5 room (measured) | room-bpsk 40 s: 12; room-qpsk 21 s: 16; room-16qam 7.4 s: 25 | DATAC1: 20 (8-30 in 1 of 2); DATAC3 104 s: 4 |
+
+Reading: on radio channels ours equals codec2 at the same airtime (narrow-qpsk = DATAC1,
+fsk4 = DATAC3, fsk4 better on SSB). On the simulated acoustic channel DATAC1 needs ~4 dB
+less than our BPSK modes at the same airtime; in the measured room it breaks up
+(reverberation) where ours is clean from 12 dB, and ours has the fast modes codec2 lacks
+(room-qpsk 21 s, room-16qam 7.4 s). DATAC3 is the most robust everywhere (4 dB) but 2.5x
+slower than room-bpsk. Open: why DATAC1 is 4 dB better on the simulated acoustic path
+(its narrower band concentrates the peak-limited power; our acoustic / room profiles
+spread it over 5.2 kHz): to test narrow-* modes on the acoustic channels.
+
+## 4. Experiments E1-E33 (from 2026-11-25; queue agreed that day)
+
+### E1 20 % repair for the air modes
+
+(small, protocol default): more fountain repair by default for the air modes
+(20 % instead of 10 %): an air block is 1.1 s, one notification sound or hand movement
+costs 24 codewords (run 12). `pipeline.default_repair`, shown in GUI / app.
+
+### E2 A hint per modem in the UI
+
+(small, UI text): a short hint per modem in GUI / app (air-16qam: fastest close
+range, a moving hand costs blocks; air-qpsk: half the speed, unaffected by a hand in
+every test; room: 1-3 m).
+
+### E3 air-64qam; live error budget; first-block offset fix
+
+(experiment, not in the protocol until proven): `air-64qam` "turbo" (6 bits per
+carrier, rate 7/8, ~45-50 kbit/s of picture expected); registered in-process only,
+measured on the run-11/12 rooms, then live. Needs ~6 dB more than 16QAM: close,
+still, no hand.
+**Simulated (2026-11-25, `experiments/e3_air64qam.py`, 30 ppm, 2 x 20 s, default 20 %
+repair), effective kbit/s:** air-16qam 2/3: 20.7 everywhere (bad room 20.4); air-16qam
+7/8: 28.4 (good room 27.6, bad 0); **air-64qam 2/3: 31.2 from 25 dB up and in the good
+room** (bad 0); **air-64qam 7/8: 40.9 from 30 dB up** (good room 0: echo-limited). On the
+way: `channel.clock_offset` used linear interpolation, which distorted 15-20 kHz
+(air-64qam 7/8 lost 254/256 at 15 ppm, 0 with exact resampling); it resamples band-
+limited now (commit 4ba7f4e). Earlier results above 6 kHz with a clock error were
+pessimistic: in the profile study, w20 / air-like modes with rate 7/8 in the good room.
+Live test file: `out/hwtest/e3_air64qam_left.wav` (test card 1024 px, air-16qam 2/3,
+air-64qam 2/3, air-64qam 7/8; record with the app's Save audio, analyse with
+`e3_air64qam.py --check REC`).
+**Live (2026-11-25 19:51, laptop left speaker -> S23+, app source "unprocessed"):**
+air-16qam 2/3 complete (0/120 lost); air-64qam 2/3 lost 114/128; air-64qam 7/8
+nothing. The SNR on the carriers, measured from the 16QAM constellation (decision-
+directed EVM): 8.7 dB overall, 3 dB at 14-17 kHz; the author's own air-16qam
+recordings at 18:29-18:30 ("voice recognition"): 13.0 and 15.3 dB. 64QAM needs
+~19-24 dB. **Not added to the protocol.** Lesson: the live limit is distortion
+(reverberation, channel-estimate error), not noise: the probe measured 40 dB of SNR
+against noise on the same path, the constellation sees 13-15 dB. More speed on air
+needs a better receiver (channel estimation), not more level. Open: whether
+"unprocessed" or the placement caused the 14-17 kHz hole (an A/B run decides).
+**A/B and error budget (2026-11-25 ~20:00, same placement, test card, air-16qam,
+all decoded):** source "unprocessed" 15.5 / 14.8 dB carrier SNR, "voice recognition"
+14.1 / 13.0 dB: unprocessed is ~1.5 dB better (kept; the 3 dB hole was a one-off).
+Where the ceiling comes from (the transmitted points are known, so the error of the
+receiver's equalized points can be split up; scripts in the session scratchpad):
+- transmitter alone (PAPR clipping to 8 dB): 24-25 dB; noise in the room: 40-68 dB
+  (probe, same placement); echo energy outside air's guard: SIR 28.7 dB (probe); THD
+  1.1 %; playback level 100 / 50 / 25 % gives the same 14.5 / 14.4 / 14.0 dB, so
+  speaker or microphone non-linearity is not it;
+- a perfect per-block, per-carrier channel estimate gains only +1 dB: the estimate
+  is not the problem;
+- the first two blocks of a segment are demodulated before the clock drift is known
+  (it is measured from decoded blocks; one preamble per segment): their edges fall to
+  11.6 dB vs 16.6 at the centre. With the drift known from the start (-12 ppm,
+  probe) all blocks are ~17 dB and the total rises 14.5 -> 15.9 dB. A fix in the
+  second pass (use the fitted drift for failed first blocks) changed no decoding
+  result (live or simulated: the clock search already rescues failing first blocks)
+  and was not kept;
+- ~17 dB remain against ~22 dB expected (TX clipping + echoes); worst at 0-3 kHz
+  and 14-20 kHz; not explained yet.
+Both candidates measured, neither kept:
+- Clipping target of air-16qam: transmitter floor 24.2 / 28.8 / 34.7 / 42.7 / 52.1 dB
+  at PAPR 8 / 9 / 10 / 11 / 12 dB (RMS only 1.3 dB lower at 10); live (2 rounds
+  each, same placement) all give 14-15 dB carrier SNR: the clipping is not the live
+  limit. DEFAULT_PAPR_DB unchanged.
+- Clock drift from the first block: in the simulator (air-16qam 7/8, 30 ppm, good room
+  and ideal 22 dB, 3 x 46 s) the lost codewords are spread over the whole segment;
+  blocks 0-1 hold 11-14 % of them (7 % if even): at most ~5 % fewer losses for 14
+  extra demodulations per segment. Not done.
+- The probe's impulse response of this placement (`out/live/phone/probe_live_20261125_
+  200312_ir.wav`) in the simulator at 30 dB: air-16qam 7/8 decodes nothing (3 of 3),
+  as live: a channel to try receiver changes on, offline.
+- Longer guard (simulator, that measured live IR, 30 ppm; `out/compare/experiments/
+  2026-11-25_guard_study_live_ir.txt`): 28 ms and 42 ms guards are no better than
+  air's 18 ms; 2/3 works with every guard, 7/8 fails with every guard. The guard is not
+  the live limit either. (The 25-30 dB columns of that run are suspect: the level of
+  the measured model.)
+**In the protocol anyway (2026-11-25, test version, author's decision):** `air-64qam`
+and `wide-64qam` got fixed modem ids (header.MODEM_IDS, never reused), LDPC 2/3 by
+default, a hint "EXPERIMENTAL" in the GUI / app, and a "Send more"/robust fallback to
+the same profile's 16QAM. Loopback passes at 35 dB. **Live again (21:41, louder
+playback, unprocessed):** air-64qam 2/3 complete (96/96 codewords, photo 10.8 kB,
+4.3 s); wide-64qam 2/3 lost 147/152 (wide's 7 ms guard against the room's echoes).
+So air-64qam works on a good run and fails on a bad one; wide-64qam is for cables /
+radios only.
+**The author's 4K test (21:51, 2304x4096, 3808 codewords, 4 segments) decoded with
+none lost**, but the live map showed holes that closed ~20 s later. Cause: the
+preamble's frequency estimate was biased by the room (+0.27 Hz each segment; the
+pilots of every block measured -0.27, i.e. no real offset); on 12.5 Hz carriers that
+failed 15-23 % of the codewords of every block in the first pass, and the second
+pass (segment's end, corrected offset) rescued them all. **Fix:** the first OFDM
+block of a segment is demodulated again with its pilots' residual offset, kept if
+it decodes at least as many codewords (`_SegmentDecoder._fix_offset`). First-pass
+failures on that recording 652 -> 1; all 35 live recordings decode as before
+(none worse); simulator air-64qam at 25 dB with a 0.6 Hz bias: nothing -> complete.
+The same recording's error budget (picture re-encoded from what was decoded, so
+every transmitted point is known; 119 blocks): per-carrier SNR median 23 dB
+(10 / 90 % percentiles 14 / 26 dB), 4-14 kHz 20-26 dB (near the transmitter's
+24 dB clipping floor at PAPR 8); the worst 10 % of carriers (response dips, mostly
+at 0.3-4 and 14-20 kHz) carry 77 % of the error power: the "15 dB ceiling" is a
+power mean dragged down by them, and LDPC sees those carriers as unreliable bits.
+Neither a perfect channel estimate nor per-symbol timing improves the edges.
+
+### E4 DCT pseudo-analog picture
+
+(experiment, separate code under `python/experiments/`): pseudo-analog image body
+(SoftCast-like: DCT coefficients scaled and sent as OFDM carrier amplitudes, no
+quantisation, no FEC) behind our preamble + digital fast header; graceful degradation
+instead of the digital cliff. Two variants: `narrow` band for FM radios (400-2600 Hz)
+and `air` band for fast acoustics. Metric: picture quality (PSNR / SSIM) vs SNR on the
+same pictures, against our digital chain (WebP + OFDM) and SSTV (`compare.py`), through
+the simulator (fm: emphasis + limiter; measured rooms). Risks to measure: limiter /
+PAPR, channel-estimate error turning into picture noise. If analog wins at low SNR:
+HDA next (DC / low coefficients in a digital layer).
+**First prototype (2026-11-25, `experiments/e4_analog.py`, code at commit 7c6130b):** 320x240, full-plane DCT
+per Y / Cb / Cr (4:2:0), log-spaced chunks (90 for Y, 72 per chroma plane), 6-bit
+variance codes, greedy chunk selection for the body length, g ~ lambda^(-1/4), a fixed
+random permutation over the body, our OFDM with scattered pilots (the data modem's own
+channel estimate), one QPSK training symbol in 16 for the noise per carrier, LLSE
+at the receiver. Metadata (77 B grey, 187 B colour) sent digitally before the body by
+the normal pipeline (fsk4 for narrow: 11.4 s, mostly the header and one codeword;
+air-bpsk for air: 1.7 s), decoded through the same channel. Test card, peak SNR,
+30 ppm, 2 trials; PSNR dB (digital WebP q50 = 29.3 colour / 38.4 grey, or nothing):
+
+| FM (narrow) | airtime | 4 dB | 8 dB | 12 dB | 20 dB | 30 dB |
+|---|---|---|---|---|---|---|
+| analog grey 8 s | 20.1 s | 21.2 | 23.6 | 25.6 | 27.2 | 28.0 |
+| analog colour 8 s | 20.1 s | 17.0 | 19.2 | 21.3 | 23.4 | 24.0 |
+| analog colour 16 s, no clip | 28.1 s | 15.7 | 20.2 | 21.4 | 24.4 | 25.2 |
+| digital fsk4 | 106 s | 29.3 | 29.3 | 29.3 | 29.3 | 29.3 |
+| digital narrow-bpsk | 65 s | - | 29.3 | 29.3 | 29.3 | 29.3 |
+| digital narrow-qpsk | 33 s | - | - | 29.3 | 29.3 | 29.3 |
+| digital narrow-qpsk grey | 24 s | - | - | 38.4 | 38.4 | 38.4 |
+| SSTV Robot36, ideal receiver (compare.csv) | 38.7 s | 9.5 | 12.4 | 15.8 | 21.2 | 23.6 |
+
+Air (fast acoustics, colour): analog 3 s body (5.6 s in all) 19.1 / 22.4 / 25.5 / 28.1
+dB at 15 / 20 / 25 / 40 dB ideal (bad room: 14.6 / 17.3 / 22.8 / 26.7), nothing below
+15 dB (the air-bpsk metadata is lost); digital air-qpsk (5.7 s) gives 29.3 from 15 dB
+(bad room from 20 dB). **Reading:** (1) analog beats SSTV everywhere at half its
+airtime (grey 8 s: 23.6 vs 12.4 dB at 8 dB SNR) and keeps a picture 4-8 dB below the
+fast digital modes; (2) it never reaches the digital picture: its ceiling (~28 grey,
+~24-25 colour on FM; 28 on air) comes from the dropped chunks (blur), PAPR clipping
+and the FM limiter; (3) on air it loses to air-qpsk at every SNR: no use there; (4) its
+floor is the metadata modem, not the body (fsk4 metadata fails at 0 dB). Worth pursuing
+only for radios at 4-10 dB SNR, where it would replace the slow fsk4 (106 s) with a
+~20 s noisy picture; next steps there: metadata in the segment header (cuts ~9 s),
+HDA (DC and low chunks digital, the rest analog), real photos instead of the test card.
+**In the protocol (2026-11-25, experimental, `phonon/analog.py`):** two modems with
+fixed ids, `narrow-analog` (radio, robust header) and `air-analog` (acoustic, fast
+header). The receiver needs no settings: the normal and the streaming receiver see
+the header's modem and branch. Signal: preamble + header (image_id, layout) + two
+meta frames (16 B each, RS-coded and modulated like the header: plane means, a
+3-parameter variance model per plane (log2 variance falls linearly with log
+frequency), 32 4-bit corrections for the strongest chunks, body length) + the OFDM
+body (blocks of ~48 symbols; one training symbol in 16; PAPR target 12 dB because
+analog values do not survive clipping like FEC-coded bits). The transmitter's
+quality setting = % of the DCT coefficients sent (airtime grows with it); the GUI and
+the app show the picture the receiver would see without noise. Receiver: per-carrier
+noise from the training symbols; LLSE per chunk with the chunk's variance estimated
+blind from the received values when it has >= 16 coefficients (the model alone
+let noise through in the many weak chunks); a clock-drift search on the training
+symbols (-120..120 ppm; an analog block has no CRC to tell a wrong drift). No packets:
+no "Send more", no memory, no partial picture. Loopback (test card, 50 %):
+narrow-analog 30 s, PSNR 25.3 clean, 23.9 / 21.2 / 17.7 / 15.2 dB at 30 / 20 / 10 /
+5 dB; air-analog 4.6 s, 28.2 clean, ~25 at 40 dB with 30 ppm, 18.5 at 20 dB, 13 at
+10 dB. **Live (laptop -> S23+, unprocessed):** air-analog complete twice, carrier
+SNR 14.2 / 13.5 dB, PSNR 21.0 dB to the original (22.5 to the transmitter's preview;
+lowest 1/8 of the carriers 6 dB, the rest 16-23 dB); louder playback changed nothing
+(the same ~14 dB ceiling as the digital modes). narrow-analog complete, 9.1 dB,
+steady over its 23 s body (no drift; a few noise bursts): a radio profile, not for
+rooms. So in this room the digital air-16qam picture is better at the same airtime;
+the analog modes are kept for the low-SNR radio case they were meant for.
+
+### E5 Greyscale and reduced-colour picture modes
+
+(image modes, author's idea): a greyscale mode and a reduced-colour mode. First
+numbers (synthetic test card, Pillow WebP): grey = 59-68 % of the colour bytes;
+chroma at 1/4 resolution = 94-96 % (WebP already sends chroma at 4:2:0 and coarse:
+"fewer colour bits" barely helps photos); a 16-colour palette, lossless WebP = 50-70 %
+and exact pixels (maps, diagrams, screenshots, text). To be measured on the author's
+real photos (`out/photos/`, not in git) before any protocol change. Grey also removes
+a third of what the analog body (E4) must carry.
+**Measured on 4 of the author's pictures** (sunset photo, city at night, flat-colour
+illustration, desktop screenshot with wallpaper; 320-1024 px; WebP q50;
+`experiments/e5_image_modes.py`): grey = 81-89 % of the colour bytes for photos and
+the screenshot, 70-75 % for the illustration, luma PSNR unchanged; chroma at 1/4
+resolution = 87-99 %; 16 / 64-colour palettes = 166-515 % (gradients do not fit a
+palette). So colour costs only 11-30 % in WebP: a grey option is worth ~15 % of speed on
+photos (transmitter side only, the WebP itself says it is grey); "fewer colour bits"
+and palettes are not worth it for photos.
+**Implemented (2026-11-25):** a "Greyscale" option on the transmit side only (GUI
+checkbox, app switch, `encode.py --grey`, `image_codec.encode_layers(grey=True)`):
+the WebP is encoded from luma; receivers need no change. One of the author's photos:
+5818 -> 5078 bytes (-13 %).
+
+### E6 HF skywave (Watterson fading)
+
+HF skywave (100-1000+ km over SSB), simulated (2026-11-25). The channel model:
+Watterson two-path fading (`channel.watterson`, `fading_gain`; ITU-R F.1487 /
+CCIR 520): two equal paths delay_s apart, each with its own Rayleigh gain whose
+Doppler spectrum is Gaussian with 2 sigma = the spread; on the analytic signal;
+mean power kept; SNR = mean SNR (signal power taken before the fades). Presets
+`hf_good` 0.5 ms / 0.1 Hz, `hf_moderate` 1 ms / 0.5 Hz, `hf_poor` 2 ms / 1 Hz,
+`hf_disturbed` 4 ms / 2 Hz (codec2 ch --mpg / --mpp / --mpd), all 300-2700 Hz.
+Tests check mean power, Rayleigh statistics and the spread.
+**First finding, without noise:** narrow-qpsk BER 14 % on hf_poor, nothing
+decoded. Cause: the OFDM receiver averaged each carrier's channel over +-12
+symbols (1.2 s for narrow) and measured the timing slope per symbol; with two
+paths 2 ms apart that slope jumps whenever the stronger path changes. Now
+profile settings (`OfdmProfile.time_smooth`, `timing_per_symbol`); narrow uses
++-4 symbols and one slope per block (+ the clock drift term): BER 2.8 %, all
+decoded; plain SSB at 4 dB unchanged (6 % raw BER both). Other profiles as
+before (static paths: the long average is less noisy).
+**Study** (`experiments/hf_study.py`, 4 kB payloads, defaults per modem, 30 ppm,
+8 trials; SNR from which >= 90 % of the transmissions decode):
+
+| channel | fsk4 (106 s) | narrow-bpsk (65 s) | narrow-qpsk (33 s) | narrow-16qam (13 s) |
+|---|---|---|---|---|
+| ssb, no fading | 0 dB | 0 | 3 | 9 |
+| hf_good | 12 | 12 | 15 | 24 |
+| hf_moderate | 9 | 6 | 9 | 18 |
+| hf_poor | never | 6 | 12 | never |
+| hf_disturbed | never | 12 | never (5/8 from 21 dB) | never |
+
+Reading: (1) fsk4, the default and meant as the most robust mode, fails from
+hf_poor on even without noise: 4 ms symbols and no guard against a 2 ms echo.
+On HF the robust mode is narrow-bpsk (8 ms prefix). (2) hf_good is harder than
+hf_moderate: at 0.1 Hz the channel holds one state for ~10 s, so a transmission
+either passes whole or sits in a fade 10-15 dB below the mean; there is no time
+diversity inside it. Remedies: Send more / beacon (a later attempt, another
+fade), interleaving over longer spans. (3) narrow-qpsk has an error floor at
+2 Hz spread. Not done yet: SNR against the peak (SSB is PEP-limited: OFDM's
+~8 dB PAPR vs fsk4's ~3 dB costs it ~5 dB there), codec2 DATAC on the same
+channels (the author runs compare.py --systems codec2 with !), a real HF link.
+
+### E7 Soft-bit weights by per-carrier noise
+
+soft-bit weights per carrier (2026-11-26, from an outside review). The OFDM
+soft bits were weighted by |H|^2 alone: the noise was taken equal on every
+carrier. A room's is not (fan, speaker clipping, echo beyond the prefix), so a
+strong carrier could still be a noisy one and hand the LDPC confident garbage.
+Now (`modem_ofdm.NOISE_WEIGHTING = "pilot"`) the weight is |H|^2 / sigma_k^2,
+sigma_k^2 = the pilots' scatter around the channel estimate, averaged over +-8
+carriers, floored at 0.1 x the median. `experiments/e7_noise_weights.py`
+(paired: the same transmissions decoded both ways, 6 per point, 30 ppm):
+
+| scenario | old (\|H\|^2) | per-carrier noise |
+|---|---|---|
+| white noise, FM (narrow-qpsk) | threshold 2 dB / all from 6 dB | the same |
+| HF poor fading (narrow-qpsk) | 4/6 at 9 dB, 6/6 from 15 | the same |
+| +15 dB noise on 2100-2600 Hz, narrow-qpsk 6-8 dB | 0/6 | **6/6** |
+| +15 dB noise on 6-12 kHz, air-16qam 29 dB | 0/6 | **6/6** |
+| measured room run11, air-16qam 31 / 34 / 37 dB | 33 / 4 / 2 codewords failed | **0 / 0 / 0** |
+| measured room run9 (2 m), room-qpsk 15 dB | 4/6 | 5/6 |
+
+**Live recordings** (49 files of runs 11-13 and the phone, replayed with the
+header-v4 code of 88379fd plus this change): failed codewords **768 -> 431**, one
+more picture complete (65 failures -> 0), none worse. A decision-directed estimate
+(data points around the nearest constellation point) was tried as well: it lost
+badly on HF fading (0/6 where the others had 6/6: wrong decisions look like low
+noise) and in the 2 m room, and was dropped.
+
+### E8 A faster constant-envelope FSK for FM
+
+a faster constant-envelope mode for FM (2026-11-26, from the same review:
+"4-FSK at 1200-2400 baud"). 4-FSK at 1200 baud does not fit an FM radio: orthogonal
+tones need a spacing of one baud, 4 tones = 3.6 kHz. Tried what fits 300-2800 Hz,
+registered in-process only (`experiments/e8_fast_fsk.py`, 4 kB, 8 trials, 30 ppm,
+SNR against the TX PEAK, from which >= 90 % decode):
+
+| config | 4 kB | fm | fm_fading | ssb |
+|---|---|---|---|---|
+| fsk4 (250 Bd, 1000-1750 Hz), LDPC 7/8 | 107 s | **3 dB** | 9 dB | **0 dB** |
+| 4-FSK 500 Bd (750-2250 Hz), 7/8 / 1/2 | 55 / 90 s | 9 / 6 dB | never / 6 dB | 6 / 0 dB |
+| 4-FSK 600 Bd (700-2500 Hz), 7/8 / 1/2 | 47 / 77 s | 15 / 6 dB | never / 9 dB | 9 / 3 dB |
+| narrow-bpsk, LDPC 1/2 | **66 s** | 6 dB | 9 dB | 6 dB |
+| narrow-qpsk, LDPC 1/2 | 33 s | 9 dB | 15 dB | 9 dB |
+
+Not adopted: at the same code a faster FSK loses 6-12 dB; with rate 1/2 it is
+16-28 % faster than fsk4 and 3 dB worse on FM, and narrow-bpsk is faster still at
+the same thresholds. Against the peak, OFDM (narrow-bpsk) is 3 dB behind fsk4 on
+FM, not the 5-7 dB feared. For the default modem: fsk4 for the weakest FM / SSB
+signal without multipath, narrow-bpsk 1.6x faster and the one that works on HF.
+
+### E8a Header v6: total_blocks
+
+Header v6 (2026-11-26, same review): `total_blocks` (the whole transmission, all
+parts) and 2 reserved bytes (sent 0, ignored) -> 24 bytes, 40 on air, robust header
+2.56 s (+0.26 s per 30 s segment), fast header unchanged (0.24 s). The receiver
+shows "blocks 12-23 of 96, ~41 s left" per segment (`pipeline.segment_label`).
+
+### E9 Does the header fail before the data?
+
+does the header fail before the data? (2026-11-26, review: "polar codes for the
+header"). `experiments/e9_header_margin.py`, 10 s segments, 6 x 4 kB per point;
+SNR from which >= 90 % of preambles are found / headers read / transmissions decode:
+
+| scenario | preamble | header | data | margin |
+|---|---|---|---|---|
+| AWGN fsk4 | -2 | -2 | 0 | +2 |
+| FM fsk4 / narrow-bpsk (peak) | 1 / 2 | 1 / 2 | 3 / 6 | +2 / +4 |
+| SSB narrow-qpsk / narrow-16qam (fast header) | -6 / -6 | -6 / 4 | 4 / 10 | +10 / +6 |
+| HF moderate / poor, narrow-bpsk | 0 / 3 | 3 / 3 | 6 / 6 | +3 / +3 |
+| room run11, air-16qam (fast header) | 5 | 14 | 32 | +18 |
+| room run9 (2 m), room-bpsk | 0 | never (75 % at any SNR) | never | ? |
+| room run9 (2 m), room-bpsk, after E14 | 0 | 0 | never (3 of 4 from 18 dB) | - |
+
+Not adopted: the header never fails first, and where it fails the preamble fails at
+the same SNR, so a soft-decoded header code would gain nothing. Found: in the 2 m
+room (run9 response) the robust header reads only 18 of 24 segments at ANY SNR
+(echo, not noise: a stronger code does not help; a longer symbol or guard would).
+Open item -> solved in E14 (receiver only).
+
+### E10 Uneven modulation across the air band
+
+uneven modulation (2026-11-26, review: Wi-Fi 8 "UEQM"): denser QAM in the
+clean middle of the air band, sparser at the edges. `OfdmModem(edge_modulation,
+core_hz)` (carrier classes; experimental, no modem id), `experiments/
+e10_uneven_qam.py`, 6 x 20 kB, net kbit/s @ SNR from which all 6 decode:
+
+| modem | net | AWGN | room run11 | room run5 (nothing above 16 kHz) |
+|---|---|---|---|---|
+| air-16qam 2/3 | 17.8 | 21 | 33 | never |
+| 16QAM 4-14 kHz, QPSK outside | 14.2 | 21 | 30 | **36** |
+| 64QAM 4-14 kHz, 16QAM outside | 21.1 | 24 | 36 | never |
+| 64QAM 2-16 kHz, 16QAM outside | 23.3 | 24 | 42 | never |
+| air-64qam 2/3 | 25.5 | 27 | 42 | never |
+
+Not adopted: the mixed modes are points on the same speed-for-SNR line as the
+uniform ones (+19 % speed for +3 dB), no gain beyond it. The run5 column is the
+real lesson: a speaker that does not reproduce 16-20 kHz kills every air mode
+with dense edges; the cure is the custom band (`air-16qam@300-15000`), not a
+sparser edge.
+
+### E11 Analog picture under a receiver's AGC
+
+analog picture under a receiver's AGC (2026-11-26, review: "AGC distorts the
+DCT amplitudes"). `channel.ChannelModel.agc = (attack s, release s)` (peak
+envelope per ms, one-pole attack / release, gain to a constant level, on signal +
+noise as in a radio); `experiments/e11_analog_agc.py` (code at commit 7c6130b), narrow-analog PSNR vs the
+sender's preview on SSB (3 trials):
+
+| AGC | 5 dB | 10 | 15 | 20 | 30 |
+|---|---|---|---|---|---|
+| none | 15.5 | 18.5 | 21.1 | 23.4 | 29.1 |
+| fast (2 ms / 0.1 s) | 13.8 | 18.0 | 20.1 | 20.8 | **21.1** |
+| slow (10 ms / 1 s) | 15.5 | 18.4 | 20.8 | 22.2 | **23.2** |
+
+The review was half right: the AGC puts a ceiling of ~21-23 dB PSNR on the analog
+picture (a fast AGC changes the gain inside a 48 ms symbol, which no per-symbol
+estimate undoes), but in the low-SNR range the analog mode is for (5-15 dB) it costs
+0-1.7 dB. On HF moderate fading the same picture (-1 to -2 dB). The digital
+narrow-qpsk is unaffected (bit-exact wherever it decoded). Possible later: a
+per-symbol gain from the training symbols / pilots of the analog body.
+
+### E12 256QAM, 1024QAM, 4096QAM
+
+256QAM and 1024QAM (2026-11-26, the author's idea "by cable even 1024QAM";
+review: 256QAM keeps I and Q independent, unlike cross-shaped 128QAM). 16- / 32-PAM
+per axis, Gray (`modem_ofdm._gray_pam`, the rule of the 8-PAM), on the air profile:
+94.6 / 118.2 kbit/s raw; experimental modem ids `air-256qam`, `air-1024qam`.
+Simulated cable (ideal + 30 ppm, `experiments/e12_dense_qam.py --quick`): 256QAM 2/3
+from <= 33 dB (3 kHz), LDPC 7/8 from 39 dB, no loss at a PAPR target of 11 dB;
+1024QAM 2/3 from 39 dB unclipped, 45 dB at PAPR 13 (so 1024QAM is not clipped:
+`DEFAULT_PAPR_DB = None`). Net for 200 kB: 256QAM 41.8 / 57.8 kbit/s (2/3, 7/8),
+1024QAM 51.7 / 70.0. Clean 1024QAM still has a raw BER ~6e-5 from the rare peaks
+the DAC limit cuts (LDPC removes it).
+**Live, OVER THE AIR (laptop -> S23+, 03:53-03:57):** air-1024qam 2/3, 90 kB photo in
+14.8 s = 48.9 kbit/s net, 2 of 3 complete (51-62 of 720 codewords failed, the
+repair covered them); the author's 4K photo (2304x4096, 492 kB) in 73.7 s =
+**53.4 kbit/s net**, complete, 99 / 3792 codewords failed, the laptop's fan running.
+That is 2.2x air-16qam's ~24 kbit/s. **My earlier "ceiling" was wrong:** the E3 error
+budget (median carrier SNR 23 dB) was measured on air-64qam clipped to PAPR 9 dB, and
+the 4-14 kHz carriers sat at the transmitter's own clipping floor (~24 dB), which I
+read as the room's. Unclipped 1024QAM has no such floor; E7's per-carrier weights do
+the rest on the bad carriers. Next: the same for 256QAM (clipped to 11 dB) live, and
+whether the denser modes should drop clipping altogether.
+**4096QAM** (64-PAM per axis, as in Wi-Fi 7; 2048QAM would be cross-shaped like
+128QAM): 141.8 kbit/s raw, 60.9 net (2/3), all decoded from ~48 dB, but a raw BER
+of 1e-2 on a CLEAN signal. Cause, found by raising the DAC limit in-process: only the
+hard limit at full scale (`modem_ofdm.CLIP`; RMS 0.3 = 10.5 dB of headroom), 0
+errors without it (1024QAM: 6e-5 -> 0). So the next lever for the dense modes is
+headroom (a lower average level, no cut peaks), to be weighed live against the
+SNR it costs. Experimental id `air-4096qam`.
+**Live over the air (04:10-04:23, the same placement as the 1024QAM runs):** 4096QAM
+6 attempts (also with custom bands 1000-2000 and 1000-19200 Hz): every preamble and
+header read, not one codeword; 1024QAM in the same session complete (3-27 % of the
+codewords failed). The carrier SNR from the pilots (relative only: it includes the
+channel-estimate error) was the same ~20 dB median in all runs. So over the air at
+this distance 1024QAM (53 kbit/s net) is the ceiling; 4096QAM needs ~6 dB more
+(and has its own 1e-2 floor): cable, or more level and headroom.
+**Headroom checked (simulation, ideal channel + 30 ppm, a FIXED absolute noise as in
+a room; S0 = SNR of the RMS 0.3 signal):** RMS 0.25 already removes the clean floor
+(0.01 % of the samples clipped, BER 0 for both modes), but with noise RMS 0.3 is best
+or equal: 1024QAM needs S0 44 dB at 0.3 / 0.25, 48 at 0.2, 52 at 0.1; 4096QAM 52 at
+0.3-0.2, 56 at 0.16-0.13. The clipping floor only matters on a near-noiseless cable.
+The live limit is the channel: pilot SNR of the 4K recording 14-16 dB below 3 kHz and
+above 16 kHz, 33 dB at 8-10 kHz; Shannon over the carriers ~7.0 bit, 1024QAM / 2/3
+uses 6.67 (4096QAM would need 8). Levers left are the overheads (repair 20 %, cyclic
+prefix 20 %, pilots 25 %), the picture codec and the acoustic SNR itself.
+**Receiver speed:** the phone fell behind after dense transmissions (the author:
+"the app thinks for a long time"). Profile of the 4K reception on the PC: 66 of 70 s
+in the LDPC decoder, because a batch (one block, 24-48 codewords) kept iterating
+until its LAST codeword converged or gave up after 50 iterations. Now only the
+codewords not yet decoded are iterated (same results, each codeword's iterations
+are independent) and a codeword already satisfying every check skips the loop:
+70 -> 37 s for 80 s of audio (0.46 x real time on the PC, ~1 x on the phone).
+The rest is the decoder's own work; the real fix is the native core (M11).
+
+### E13 Overheads of 1024QAM
+
+overheads of 1024QAM (2026-11-26, the night's recordings + simulation; scripts in
+the session scratchpad, numbers here). Where the 73.7 s of the 4K photo go: cyclic
+prefix 20 % of the time, pilots 25 % of the carriers, LDPC 2/3, repair 20 %; 19.7 kHz
+of band, 6.0 bit/s/Hz raw, 2.7 net. Measured 1024QAM uses ~95 % of the live channel's
+Shannon limit per data carrier (see E12), so only the overheads were left:
+**repair**: packets lost in the complete live runs 2.5 / 3.9 / 5.5 %, i.e. 4.6-7.9 %
+of repair would have been enough; 10 % would save ~8 %, but the 20 % for air comes
+from run 12 (a notification sound or a hand costs a whole block), so it stays; the
+author decided against a separate preset for 8 %. **Cyclic prefix**: impulse
+response from the carriers' channel estimate (80 ms window): signal/ISI 20 / 27 / 28
+/ 29 dB for a usable prefix of 5 / 10 / 15 / 20 ms (pessimistic: the estimate's own
+noise counts as ISI). Shannon x time efficiency: 10 ms +4 % at best, with the
+capacity (6.68 bit) then equal to what 1024QAM / 2/3 uses (6.67): no margin, kept.
+**Pilots 1/8** (simulated through that measured room, +30 ppm): 16 % less time but
+~3-6 dB more SNR needed (1/4: complete from 52 dB; 1/8: from 55 dB, still 3.4 %
+codewords lost at 58), longer blocks (16 / 24 symbols) no help. The 18 ms echo makes
+the channel change every ~4 carriers (50 Hz), so carriers cannot share pilots.
+Rejected: no clean-* profile. Also: a weak moving reflector (0.5 ms, gain 0.1, +-10
+cm, 1 Hz) breaks 1024QAM completely even with today's pilots: still means still.
+
+### E14 Robust header in a reverberant room
+
+robust header in a reverberant room (2026-11-26). Diagnosis (run9 response,
+no noise and 20 dB, 36 segments): the preamble's correlation peak lands 9-10 ms
+AFTER the direct path (the room's energy arrives late), and the 16 ms header symbols
+read at that timing with 5-13 of 40 bytes wrong (RS corrects 8). Read 4-10 ms
+earlier, the same headers have 0-1 wrong bytes, and 31-34 of 37 shifts from -15 to
++3 ms decode: the found timing sits at the edge of a wide good window. Fix, on the
+receiver only (format unchanged): if the robust header fails, retry at -4, -8, -6,
+-2, -10, +2 ms (`pipeline.HEADER_RETRY_SHIFTS_MS`); CRC-16 + RS reject a wrong try.
+Result (E9 rerun): room9 room-bpsk headers 24/24 from 0 dB (was 18/24 at any SNR),
+hf_moderate from 0 dB (was 3), every other scenario unchanged. Passing the shift on
+to the OFDM data changed nothing (its own pilots find the timing). Left over in that
+room: the DATA (room-bpsk loses ~10 % of the codewords even at 30 dB: 3 of 4 runs
+complete at 18-30 dB) and the fast header (air modes: no shift reads it, the 0.24 s
+OFDM header and the air data both never decode at 2 m there).
+
+### E15 Analog line scan
+
+analog line scan (2026-11-26). Live, both DCT analog modems (E4) turned into
+"porridge": they spread every coefficient of the whole picture over the whole
+band (a permutation), so a lost part of the band (headset mic above 15 kHz, a
+room's notches, a speaker's roll-off) is noise over the WHOLE picture. Candidates
+(`experiments/e15_line_scan.py`, code at commit 7c6130b): an FM line scan like SSTV
+(12 FM channels at 1-15 kHz + a pilot tone that maps the time warp, row groups dealt
+to the channels in turn) and the same line scan over the air profile's OFDM carriers
+(12 bands of carriers; luma rows as sum / difference, a 32-pixel DCT along each row,
+SoftCast power allocation + LLSE, all LOCAL to the row group). 320x240 colour, test
+card + a photo, 2 seeds, 30 ppm, PSNR vs the original, dB:
+
+| channel | DCT q100 (6.5 s) | **OFDM line scan (6.5 s)** | FM scan 1.5 ms (14.5 s) | FM scan 2.75 ms (25 s) |
+|---|---|---|---|---|
+| ideal 10 / 15 / 20 dB | 16.8 / 21.3 / 24.4 | 12.0 / 20.0 / 24.3 | 8.9 / 12.0 / 16.3 | 13.1 / 19.2 / 23.7 |
+| ideal 30 / 40 dB | 29.9 / 32.9 | 29.6 / 31.1 | 24.7 / 30.2 | 30.6 / 33.4 |
+| headset band 100-15000 Hz, 30 / 20 dB | 19.4 / 16.9 | **23.4 / 21.5** | 24.6 / 16.3 | 30.6 / 23.8 |
+| "acoustic" (500-7000 Hz, echoes) 30 dB | 11.1 | **20.1** | 20.0 | 22.2 |
+| room run5 / run11, 30 dB | 11.0 / 21.1 | **20.1 / 22.1** | 12.7 / 16.7 | 16.0 / 20.5 |
+| waved hand 30 dB | 24.3 | 24.1 | 23.0 | 28.9 |
+| fast AGC (2 ms / 0.1 s) 20 dB | 23.0 | 19.4 | 16.3 | 23.7 |
+| room run9 (2 m) | - | - | - | - |
+
+Result: the OFDM line scan replaced the DCT analog (ids 18-19 retired, new
+`air-scan-analog`): same airtime, the same in plain noise from 15 dB up, 4-9 dB
+better where the DCT analog broke. The FM scan needs 2-4x the airtime for the same
+quality in noise (FM's bandwidth-for-noise trade with ~1 pixel per Hz and second)
+and smears in rooms (1.5-2.75 ms pixels under 20-40 ms of reflections); FM has no
+equalizer, OFDM's 20 ms prefix + pilots handle the echoes. narrow-analog (radio) was
+not replaced: classic SSTV already covers the radio case. Weak spots: below ~12 dB
+(no global compaction: 12 vs 16.8 at 10 dB), a fast AGC (no per-symbol gain
+correction yet, as E11), PAPR 14 dB (12 left a clipping floor of ~23 dB PSNR).
+Room run9 (2 m): the fast header never decodes there (E14), for every system.
+Live display (same day): the picture is cut into FRONTS = 4 strips, 3 channels per
+strip taking its row groups in turn, so while receiving it grows in 4 places at
+once (`analog.Receiver` decodes the body block by block, the streaming receiver
+emits "analog_progress" with the picture so far, not received = grey). A lost
+band still costs every 3rd row group of one strip, filled from the neighbours.
+
+### E16 Doppler pilot for the air modes
+
+Doppler pilot for the air modes (2026-11-26; after the ultra pilot, T9).
+A phone moving in a hand is a time warp (v / 343 m/s); air-16qam lost everything from
+0.03 m/s in the simulation (`channel.moving_source`), air-qpsk from 0.13 m/s.
+`phonon/doppler.py` (shared with ultra): a 7 kHz pilot (~-11 dB of the signal) in a
+150 Hz notch of the air carriers (`OfdmProfile.notch_hz`: 1576 -> 1564 carriers, 0.8 %;
+the timing estimate skips the pilot pair across the notch), PilotTracker (two-stage
+filter, stage 2 passes +-25 Hz and stops from 70 Hz, consistency gate, track smoothed
++-40 ms), Dewarper (reads the audio at t = s + D(s), windowed sinc): the audible
+receiver (batch and stream) always runs through it; without a pilot it passes the audio
+unchanged. Every air-profile transmission carries the pilot (also air-scan-analog;
+a custom band without 7 kHz: none). Results, 2 runs each, 30 ppm:
+
+| modem | moving +-5 cm at 1 Hz (0.31 m/s), 40 dB, before / after | still 30 / 40 dB, rooms run5 / run11 at 35 dB |
+|---|---|---|
+| air-16qam | 0/2 / 2/2 | unchanged (2/2, 2/2, 0/2, 2/2) |
+| air-64qam | 0/2 / 2/2 | unchanged (2/2, 2/2, 0/2, 0/2) |
+| air-256qam | 0/2 / 2/2 | unchanged (0/2, 2/2, 0/2, 0/2) |
+| air-1024qam | 0/2 / 2/2 | unchanged (0/2, 2/2, 0/2, 0/2) |
+
+At 25 dB air-16qam and air-qpsk keep every codeword up to +-10 cm at 1 Hz (0.63 m/s).
+The air carriers changed (the notch): air recordings made before this commit only
+decode with the code before it.
+The receiver's gate (when is there a pilot?) took three tries: phase-step consistency
+alone opened on plain noise (a narrow filter makes noise a slowly turning phasor); a
+power ratio against the neighbouring band failed for ultra (its carriers lie 200 Hz
+from the pilot); now a steady envelope (a tone; noise "breathes") + consistent steps for
+100 ms, the steps of those 100 ms added afterwards (the preamble 0.3 s after the pilot's
+start must already be dewarped: a 200 ms wait without that left a 3 Hz offset in it).
+At 6 kHz a room-* carrier (band up to 6000 Hz) looked like a pilot for one symbol:
+the pilot went to 7 kHz, outside every fixed band but air's. Checked: no modem without
+a pilot switches the dewarper on (all 19), noise passes bit-exact.
+**Live check (2026-11-27, laptop -> phone app, the author asleep, tests run by adb):**
+the author saw 1024QAM fail after this commit ("only 16QAM barely"). A/B in one
+playback: 1024QAM / 256QAM with and without the pilot -> the same constellation SNR
+per 2 kHz band (within 1-2 dB, noise of the measurement); then the code from before
+the pilot (a2e8af3) and today's code sending the same 1024QAM, in turn -> the same
+again (old 13 / 3 / 11 / 24 / 28 / 24 / 30 / 29 / 27 / 24 dB from 0 to 20 kHz, new 12 /
+7 / 13 / 21 / 28 / 27 / 29 / 29 / 28 / 26), and neither decodes. The good 4K run of
+the night before (same level, RMS 0.010 vs 0.011): 17 / 23 / 29 / 30 / 32 / 30 / 30
+/ 28 / 25 / 26 dB. So it is not the pilot and not the code. **Correction (morning):**
+the phone lay where it had lain; these test files were played on BOTH laptop speakers
+(the GUI plays the left one only): two copies of the signal comb the spectrum into
+narrow notches at single carriers, which is enough to break 1024QAM. The author's own
+failing runs (23:41, GUI) had a different playback response instead: 0.3-2 kHz +15
+dB and 3-14 kHz 10-16 dB lower than the good run, silence before them clean (laptop
+sound effects, another output device or mic source: open). Live tests: one speaker
+only. Uneven modulation (E10) is what would degrade gracefully. The pilot stays; its
+loudness (the author: "harsh") is a separate question. Also seen: the app's
+receiver runs ~2x slower than real time on 1024QAM and saves the audio as it
+processes it (the file grows for a minute after the sound ends; nothing is lost).
+
+### E17 Interleaving depth vs short dropouts
+
+interleaving depth vs short dropouts, air modes (2026-11-27, review 2026-11-26 D3 (history),
+`experiments/e17_air_depth.py`, 8 trials x 20 kB, AWGN 22 dB (16QAM) / 12 dB (QPSK),
+30 ppm, Poisson dropouts of fixed length; 18 min on 16 cores). The idea: a deeper
+block spreads each codeword over more time, so a 0.3 s dropout erases a smaller share
+of it. **It made things worse**: air-16qam 0.3 s x 0.2/s lost 21 / 36 / 33 / 51 % of
+the codewords at depth 24 / 48 / 72 / 96 (1.1-4.2 s blocks), 0.3 s x 0.5/s 51 / 60 /
+59 / 67 %; air-qpsk the same trend. Why (found in E19): the receiver did not pass the
+dropout on to the LDPC. A muted symbol keeps its soft bits at their usual weight, so a
+dropout is ERRORS, not erasures, and a longer block only means that more codewords
+share one dropout. Depth policy unchanged; see E19.
+
+### E18 Active Constellation Extension; lower clip targets
+
+Active Constellation Extension (2026-11-27, from DVB-T2, `experiments/e18_ace.py`,
+64 blocks x 4 codewords of LDPC 1/2 per point, AWGN, equal PEAK power, the SNR of a
+full-scale sine in 3 kHz). ACE keeps the clipping noise that moves a BPSK / QPSK point
+away from its decision boundaries and drops the rest. Peak SNR at codeword error rate
+0.5, interpolated (curves are ~1 dB from 1.0 to 0.0), and the out-of-band power:
+
+| variant | narrow-qpsk | narrow-bpsk | air-qpsk | out of band (narrow / air) |
+|---|---|---|---|---|
+| no PAPR reduction | > 5 | > 2 | > 17 | -27 / -39 dB |
+| clip + filter 6 dB (today) | 4.5 | 1.4 | 16.3 | -27 / -39 |
+| clip + filter 5 dB | 3.7 | 0.6 | 15.5 | -27 / -39 |
+| clip + filter 4 dB | 3.5 | 0.5 | 15.3 | -27 / -39 |
+| ACE 6 / 5 / 4 dB | 3.5 / 2.9 / 2.5 | 0.5 / -0.2 / -0.5 | 15.5 / 15.3 / 14.5 | -23..-19 / -31..-25 |
+| ACE 4 dB + clip + filter | 3.4 | 0.4 | 14.8 | -27 / -39 |
+
+Plain ACE's extra gain is out-of-band power (its final hard clip of the regrown
+peaks, 4-14 dB more than today). With the same final filter (last row), ACE gains
+0.1 / 0.1 / 0.5 dB over clipping harder: not worth 6 more FFT passes. **The cheap
+lever is the clip target itself**: 4 dB instead of 6 gains ~1 dB at equal peak for
+BPSK / QPSK, same out-of-band power, transmitter only (no format change). Not yet
+checked for 16QAM and denser (more in-band clipping noise), nor through the FM / HF
+channels: to do before changing `modem_ofdm` PAPR defaults.
+**Checked (2026-11-27, scratch scripts, numbers here)**. AWGN, equal peak, LDPC 2/3,
+32 blocks x 4 codewords, threshold (FER 0.5) by clip target:
+narrow-16qam 9 / 8 (today) / 7 / 6 / 5 dB: 14.4 / 13.5 / 12.8 / 12.6 / 12.6;
+air-16qam 8 (today) > 24, 7 / 6 / 5: 23.7 / 23.5 / 23.4; air-64qam 10 > 31, 9 (today)
+30.5, 8 / 7 / 6: 29.8 / 29.7 / 30.8; air-256qam 12 / 11 (today) / 10 / 9 / 8: 37.7 /
+36.7 / 35.9 / 35.3 / 35.4 (8: an error floor appears). So ~2 dB below today's targets
+gains ~1 dB (1.4 for 256QAM) on a linear peak-limited path. Full chain, peak SNR,
+30 ppm, 12 pictures per point: through **fm** BPSK / QPSK show no difference (6 / 5 /
+4 dB: the same 1 dB cliff, the radio's deviation limiter clips anyway) and narrow-
+16QAM LOSES ~1 dB (19 dB: 11 / 8 / 0 of 12 at 8 / 7 / 6 dB: more mean power drives
+the limiter harder); through **hf_moderate** QPSK 4 dB: equal or slightly better.
+Proposal (author to decide; transmitter policy, no format change): BPSK / QPSK 4 dB;
+air 16QAM 6, 64QAM 7, 256QAM 9 (acoustic / cable paths, not through an FM radio);
+narrow 16QAM stays 8 (FM). The acoustic speaker is peak-limited and slightly
+nonlinear: a live A/B before adopting.
+
+### E19 Soft bits of a dropout
+
+soft bits of a dropout (2026-11-27, after E17, `experiments/e19_dropout_llr.py`,
+`modem_ofdm.DROPOUT_WEIGHTING`, receiver only). One air-16qam block of 72 codewords,
+22 dB, a 0.3 s mute in it, exact start: 72/72 codewords lost today. Weight 0 for the
+symbols that fail the existing level test (pilots < 0.4 x median): 0/72 when the mute
+covers whole symbols, but 27-34/72 when it cuts a symbol: that symbol keeps 0.5-0.7
+of its pilot level and passes the test, yet half of its FFT window is empty. Fixed by
+weighting every symbol by 1 / its own pilot scatter (relative to the median symbol,
+never above 1): 0/72 in every position. E17's grid (codewords lost):
+
+| air-16qam, 22 dB | depth 24 | 48 | 72 |
+|---|---|---|---|
+| 0.3 s x 0.2/s, before / after | 21 / 20 % | 36 / 15 % | 33 / 9 % |
+| 0.3 s x 0.5/s | 51 / 40 % | 60 / 41 % | 59 / 58 % |
+| 1 s x 0.1/s | 11 / 11 % | 22 / 16 % | 25 / 25 % |
+| none | 0 / 0 | 0 / 0 | 0 / 0 |
+
+air-qpsk at 12 dB is not informative: at that SNR it loses 2-16 % without any dropout
+(E17's SNR choice was too close to its threshold). HF (hf_study, 8 trials, 3 dB steps,
+narrow-bpsk / qpsk / 16qam), before -> after: hf_poor 16QAM never -> 24 dB (8/8 vs 3/8
+at 24), hf_disturbed BPSK 12 -> 9 dB, QPSK 1/8 -> 5/8 at 15-21 dB; the rest equal
+(ssb 16QAM 7/8 -> 5/8 at 9 dB: one 3 dB step, trial noise). 63 live recordings (run11-
+13, the night's 1024QAM, phone A/B runs): no picture changed state, failed codewords
+1647 -> 1623. Tests pass. Default since this commit (DECISIONS B6). Depth stays (D3).
+
+### E20 Live dense QAM, pilot level, postamble clock
+
+live dense QAM, morning 2026-11-27 (laptop LEFT speaker as the GUI -> phone app,
+unprocessed mic, run by adb; recordings out/live/morning/). 256QAM with / without the
+pilot: 240/240 both. 1024QAM, codewords lost of 240 (288 at depth 96):
+
+| run | depth 48 | 48 no pilot | 24 | 24 no pilot | 96 | 96 no pilot | 48 +3 dB | 48, pilot -6 dB |
+|---|---|---|---|---|---|---|---|---|
+| 08:48 (2-4 kHz at 6-10 dB) | 179, 154 | 239 | | | | | | |
+| 09:09 (2-4 kHz at 18-21 dB) | 14 | 12 | 4 | 240 | **0** | 26 | 1 | 20 |
+| 09:09 replayed, postamble clock | 14 | **0** | 4 | 99 | 0 | 26 | 1 | 20 |
+
+The same 1024QAM on both speakers: nothing (the second speaker combs the spectrum, 9-11
+dB dips at 14-18 kHz). Constellation SNR is flat across the blocks of a transmission
+(~29 dB at 4-16 kHz): the losses at the end that the author saw in the app are 1024QAM
+sitting on its threshold, not a defect of the last blocks (the fountain repair packets
+simply come last). Between the two runs only the 2-4 kHz band changed (the author had
+handled the phone): 1024QAM is that sensitive to the placement. **The pilot helps
+1024QAM**: the phone's clock is ~12 ppm off the laptop's; the dewarper removes it before
+the demodulator, +1 dB of constellation SNR, which on the threshold decides (1 vs 61-86
+packets at 08:48). Without it, short blocks (depth 24: 1.1 s) did not decode at all: no
+block decoded -> no clock measured -> none decodes. Fixed in the receiver:
+`pipeline._postamble_clock`, the distance from the preamble to the postamble (9-16 ppm
+measured, true 12) as one more candidate of the clock search and as the second pass's
+clock when the search found none (as the only clock it made depth 96 worse: a 3 s block
+needs ~1 ppm, which the search + the blocks' own fit give). A pilot 6 dB quieter still
+did its job there (20 vs 14 lost, one run at ~29 dB).
+**Pilot level, simulated (2026-11-27; the author asked for a quieter pilot): rejected.**
+Full chain, 30 ppm. Moving phone (+-5 / +-10 cm at 1 Hz): air-16qam 25-30 dB, 64QAM
+40, 1024QAM 50: 0.12 and 0.06 both decode every run (none without a pilot). But at
+the threshold of air-qpsk: moving, 13 dB: 0.12 3/4 pictures, 0.06 0/4 (= no pilot);
+still, 13 dB: 0.12 4/4 clean, 0.09 4/4 with losses, 0.06 3/4, no pilot 4/4 clean. A
+weak pilot makes the tracker follow noise and the dewarper adds it to the audio. The
+level stays 0.12; a lower level only for the dense modes (high SNR) would be possible
+(per-modem level, the receiver does not care), not proposed now.
+
+### E21 Receiver status display
+
+receiver status display (2026-11-27, the author: "like EasyPAL's sync column").
+`phonon/rx_status.py` (shared by the GUI, `phonon_gui/sync_status.py`, and the
+app, `android_bridge.Receiver.status_json` + `SyncRow` in ReceiveScreen.kt): lamps
+input / pilot / preamble / header / data / picture (grey / green / yellow / red) and an
+SNR bar with a mark at what the modulation needs. New: `DemodResult.snr_db` (per
+carrier Es/N0 of a block: the lower of the pilots' estimate less a per-profile bias
+of 1.0-2.1 dB and the data's scatter around the nearest points; both as medians over
+the carriers, so a few bad carriers, which the soft-bit weights discount, do not drag
+it down), a "block" event per demodulated block, `StreamReceiver.pilot_locked`.
+Calibrated on AWGN: displayed SNR at the codeword threshold (FER 0.5) BPSK 1/2 -1.5,
+QPSK 1/2 1.7, 16QAM 2/3 9.2, 64QAM 2/3 17.9, 256QAM 2/3 24.0, 1024QAM 2/3 30.1 dB (the
+receiver's own floor makes 1024QAM need more than theory). On the morning's live
+recordings: the 1024QAM run that decoded shows a margin of +0.6 dB, the one that did
+not -1.5 dB. Display only, nothing normative.
+
+### E22 First-pass channel prior
+
+first-pass channel prior (2026-11-27, receiver only: RX-7, docs/VERSIONS.md). New tool `live_regress.py`:
+every saved live recording cut into its transmissions and decoded (34 transmissions
+with header v7; older recordings have no readable header). Diagnosis of the morning's
+depth-24 air-1024qam (8 symbols per block, pilot on): EVERY block failed in the first
+pass at a displayed 30 dB, and the second pass, with the same positions and clock but
+the segment's averaged channel as a prior, decoded 236 / 240. Not the clock: too few
+pilot looks per carrier in a short block. Without the pilot the same blocks also drift
+~0.3 samples per block (the phone's ~12 ppm) and the first pass never decodes one to
+learn it from; the second pass then saves only 141 / 240 (the pilot's dewarper takes
+out a non-linear clock that no straight line does, E16). Change: a block that does not
+decode completely in the first pass is tried again with the channel of the segment's
+EARLIER blocks (their pilots, decoded or not: `pipeline._channel_prior`, shared with
+the second pass), kept only if it decodes more (`FIRST_PASS_PRIOR`). Live replay vs
+6416152: 8 transmissions changed, all for the better, none worse: depth 24 + pilot
+first-pass failures 240 -> 35 (lost 4 -> 3), depth 96 without pilot lost 26 -> 13,
+the failed both-speaker 1024QAM runs 179 / 229 / 154 -> 172 / 209 / 151; in total
+6148 -> 6102 codewords lost, first-pass failures 6736 -> 6402. Simulated room-16qam
+at 14 dB: first-pass failures 36 -> 5 (test). The block's displayed SNR stays its own
+estimate (rx_status' calibration; against the prior the pilots scatter 1-3 dB more).
+Cost: one more demodulation + LDPC for a block that failed, which the second pass
+would otherwise do later.
+
+### E23 Bit loading on the measured live channel
+
+bit loading on the MEASURED live channel (2026-11-27; the author asked about
+adaptive QAM as in 5G). 5G adapts with feedback (the receiver reports CQI, the
+scheduler picks MCS and resource blocks); a broadcast picture has none, so what
+counts is how much a FIXED per-band choice would give on real channels.
+`experiments/e23_bit_loading.py`: the morning's 10 live air-1024qam transmissions,
+every equalized data point against the point SENT (regenerated from the seed) ->
+effective SNR per carrier with everything in it (noise, echo, clock, estimate error).
+Median 25-27 dB; per 2 kHz band from 0 to 20 kHz: 13-16, 13-20, 24-27, 28-31, 30-31,
+28-29, 29-31, 27-31, 21-24, 22-25 dB: the laptop speaker's low end is 12 dB worse
+than the middle, every run. A code decodes when the carriers' BICM information
+reaches (R + GAP) x the bits; GAP = 0.10 from the live outcome itself (1024QAM 2/3
+complete at 0.785 information per bit, > 10 % lost at 0.729-0.744). Net bits per OFDM
+symbol at rate 2/3 (1564 carriers):
+
+| runs | uniform | 8 bands | per carrier | one QAM, rates 1/2..7/8 finer |
+|---|---|---|---|---|
+| 6 runs where 1024QAM decoded | 10427 | +0 % | +0 % | +0 % |
+| 4 runs where it failed (08:4x, depth 96 no pilot) | 8341 (256QAM) | +19-22 % | +19-25 % | +12 % (1024QAM 3/5) |
+
+The 8-band choice in the failed runs: the lowest band (0.3-2.7 kHz) at 64QAM (or
+256QAM), all others 1024QAM. So per-band QAM gains nothing while the top modulation
+fits (1024QAM is the ceiling: the best band at ~31 dB cannot carry 4096QAM), and
+turns the CLIFF of a whole step (1024 -> 256QAM, -20 %) into ~-5 % when it does not.
+A finer code-rate ladder gives two thirds of that without knowing the channel. A
+fixed "1024QAM with the lowest band at 64QAM" would have cost 5 % in the 6 good runs
+and saved the 4 failed ones; it needs no header field (a new modem id: the E10 carrier
+classes already exist in the modem). Proposal, not adopted: an experimental modem
+with a softer low band and a live A/B against air-1024qam (abtest.py plan).
+
+### E24 Receiver speed
+
+receiver speed (2026-11-27, RX-8; the phone fell behind on 1024QAM). Profile of
+the streaming receiver on a live air-1024qam transmission (10.4 s, pilot on): 28.1 s
+on the PC, 20 s of it in the clock search (15 clock candidates, each through LDPC, on
+audio the pilot's dewarper had already put on the sender's clock). Now every
+candidate is only demodulated, ranked by its block SNR (the pilots fit best at the
+right clock), and the CLOCK_SEARCH_DECODE = 2 best plus the postamble's guess go
+through LDPC: 11.2 s. LDPC: the parity-check construction on numpy arrays (2.1 ->
+0.17 s per code at the first reception; H identical bit for bit) and the decoder's
+working arrays holding only the codewords still iterating (~1.4x, outputs identical
+bit for bit): 7.2 s = 0.69 x real time. Live replay of all 34 transmissions: identical
+results (6102 lost, 6402 first-pass failures), CPU for the corpus 3446 -> 1332 s.
+
+### E25 Receiver headroom (neural receiver: go / no-go)
+
+receiver headroom (2026-11-27; the author asked about neural receivers, DeepRx:
+one network instead of channel estimate + equalizer + demapper). Go / no-go before
+training anything, `experiments/e25_receiver_headroom.py`, on E23's ten live
+air-1024qam transmissions (payload known: every sent point known).
+Grid part (the receiver's equalized points vs the sent ones):
+| | median SNR per carrier | runs that would decode (1024QAM 2/3, E23 GAP) |
+|---|---|---|
+| today's receiver (RX-8) | 24.8-27.2 dB | 6 / 10 |
+| genie channel (re-estimated from the SENT points, leave-one-out) | +0.3-0.7 dB | 7 / 10 |
+| + linear canceller over the 4 neighbouring points | +0.0 dB | 7 / 10 |
+| clean transmitter output through the receiver (TX floor) | 35.7-37.1 dB | 10 / 10 |
+The residual is Gaussian (kurtosis 1.9-2.0, Gaussian = 2), there is no speaker
+compression (outer points: gain 1.000, error equal to the inner ones), and the
+error does NOT depend on the playback level (+3 dB: 27.2, -6 dB: 26.5 dB): the signal
+makes it itself. A better channel estimate or a non-linear model (the part DeepRx
+learns) has ~0.5 dB to win here.
+Time part (`--echo`): the recording against the clean transmitter output; phone clock
+followed (delay tracked against the predicted recording, iterated), one 333 ms
+impulse response. Usable for the five pilot runs of 09:09 (their response decays
+below -48 dB; the no-pilot and 08:4x runs are not followed well enough and smear).
+Energy after the 18 ms usable prefix: -27 dB (prefix-50 ms -28, 50-100 ms -37).
+Per 2 kHz band, median dB:
+| band kHz | 0-2 | 2-4 | 4-6 | 6-8 | 8-10 | 10-12 | 12-14 | 14-16 | 16-18 | 18-20 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| receiver on the recording | 14.6 | 19.6 | 27.0 | 30.7 | 30.2 | 28.0 | 30.4 | 29.9 | 23.3 | 23.5 |
+| the echo ALONE (clean * h, no noise) | 15.1 | 20.0 | 27.4 | 30.9 | 30.5 | 28.3 | 31.2 | 30.8 | 24.8 | 25.6 |
+| echo cut at the prefix | 30.2 | 35.3 | 36.8 | 36.7 | 36.0 | 34.9 | 34.2 | 33.3 | 32.0 | 31.1 |
+| without the echo (linear residual + cut) | (7.5) | 18.6 | 31.7 | 31.9 | 31.3 | 30.3 | 29.4 | 28.2 | 25.1 | 24.3 |
+**The receiver's error is the echo beyond the cyclic prefix**: the echo alone leaves
+it the same SNR as the recording, in every band, the low band included (long
+low-frequency reverb). It is linear and deterministic (the previous symbol through
+the long impulse response), so it can be cancelled: up to +2-5 dB at 4-12 kHz, little
+above 14 kHz (noise there). At E23's GAP that is 1024QAM 3/4 or 4096QAM 3/5 instead
+of 1024QAM 2/3 in 4 of 5 runs (+8-12 %, with a finer rate ladder), or the same speed
+with margin. (0-2 kHz: the linear residual is unreliable, 7.5 dB below what the
+receiver gets: reverb longer than 333 ms or narrow-band noise.) A longer prefix does
+not pay: 45 ms (energy after 50 ms -36 dB) costs 20 % of the airtime for those 2-5 dB.
+Consequence: not a neural receiver first, but an echo (ISI) canceller in the
+receiver: long impulse response from the decoded blocks, the previous symbol's tail
+subtracted, the failed codewords decoded again (RX-9 candidate). A neural receiver
+stays worth measuring on channels where E25's grid part finds non-Gaussian or
+non-linear error (FM radio, a moving phone).
+
+### E26 Late-echo canceller
+
+late-echo canceller (2026-11-27, RX-9; E25's finding; `phonon/echo.py`). In the
+second pass, for the codewords still lost: the transmitted audio is rebuilt from the
+receiver's own decisions (every OFDM block's demodulated bytes through
+`modulate_block`: scrambler, pilots, prefix and PAPR clipping as sent; placed at the
+block's measured timing and clock), the room's impulse response estimated from it
+(H1, Welch cross-spectrum, 200 ms), its part later than the usable prefix minus 1 ms
+convolved with the rebuilt audio and subtracted from a COPY of the recording; the
+existing receiver then estimates the (now short) channel again from the pilots.
+Twice (ECHO_ITERATIONS = 2): the first pass's decisions are poor exactly where the
+echo hurts (256QAM, -17 dB at 40 ms: 7 % bit errors, rebuilt audio only 18 dB
+clean; one round removed 8 dB of the echo), so every block is demodulated again on
+the cleaned audio and the echo removed again from the original. Safety: a try of
+the second pass, so only codewords still lost are added, each with LDPC converged
+and a good packet CRC-32; the recording itself is never changed (tests/test_echo.py).
+Simulated (air-256qam, 12 kB, echo + 38 dB SNR), codewords lost without -> with:
+-17 dB at 40 ms 22/96 -> 0; -14 dB at 30 ms 52/96 -> 0; -14 dB at 40 ms nothing
+received -> 0/96; -20 dB at 40 ms 0 -> 0. Live corpus (`live_regress.py`, 34
+transmissions): 10 -> 12 complete, 6102 -> 5725 codewords lost, 7 better, 0 worse.
+Morning air-1024qam: 14 -> 0, 1 -> 0, 18 -> 0, and the two 08:4x runs that FAILED
+(172/240 and 151/240 lost) now complete. Not helped: the no-pilot runs (the phone's
+non-linear clock, E16) and the both-speakers run. Cost: only when codewords are
+still lost after the second pass; replay of the corpus 149 -> 227 s.
+
+### E27 DeepJSCC, a learned analog picture modem
+
+DeepJSCC, a learned analog picture modem (2026-11-27, started; ROADMAP 16;
+`experiments/e27_deepjscc/`, ML venv with PyTorch + CUDA, RTX 5060). One network
+maps the picture straight to OFDM carrier values and back, no packets or FEC: the
+picture degrades gradually with the SNR instead of the digital cliff.
+Channel in PyTorch (`channel_t.py`): our OFDM grid (pilots, PAPR clip + filter at
+14 dB as air-scan-analog, prefix), rooms = run11 (the only full-band probe response:
+runs 1-9 are dead above 16 kHz, the old probe's sweep) + the 5 morning responses E25
+measured (`save_irs.py`) + synthetic rooms (RT60 0.1-0.6 s, tail -25..-8 dB, a random
++-8 dB speaker curve); FM = channel.MODELS["fm"]. The receiver measures channel and
+noise from the pilots only; a transmission needs >= 8 symbols (as air's blocks), so
+training packs 8 crops into one. Model (`model.py`, 8.2 M parameters): 4 stride-2
+stages, C = 16 latent channels = 1/96 of the picture's values; the encoder does not
+know the SNR, the decoder gets each value's reliability (|H|^2 / noise, like E7).
+First model `air_c16`: DIV2K (800 photos, half resolution, random 256 crops), SNR
+10-45 dB, 30000 steps x 0.21 s (107 min). Test card 640 x 480 = 0.9 s of air (data
+only). Validation PSNR (one random room per value, scatters +-2 dB at 10 dB):
+| SNR (3 kHz) | 10 | 28 | 45 |
+|---|---|---|---|
+| 24 DIV2K validation crops | 21.6 | 23.5 | 25.8 |
+| test card | 15.7 (15-19) | 21.7 | 21.8 |
+At 28-45 dB all colours, the circle, the grid and the big text are right, the small
+text nearly readable; at 10 dB colours and layout, no detail. The colour axis green-
+magenta was learned last (~step 5000: test card 13.8 -> 17.8 dB). Next: the fair
+comparison at equal airtime over SNR (air-scan-analog, digital WebP, SSTV), then FM.
+**Live, 2026-11-27** (`live.py`: framed like air-scan-analog, keep = 0 in the meta
+frame; abtest plan `fast`): laptop LEFT speaker -> S23+ touching it, a 720p photo in
+4.2 s of air: PSNR 31.1 dB 3 of 3 = the model's own ceiling (clean loopback 31.1), the
+line scan 33.7-34.1 dB in 65 s. At 50 cm: no header (E28).
+**Equal airtime** (2026-11-28, `equal_airtime.py`, out/e27/eq_640.log, eq_1280.log):
+the test card + 4 DIV2K validation photos, 4:3; jscc's whole transmission (silence,
+preamble, header, meta frame, body) sets the budget T; the digital air modems (default
+FEC, 10 % repair, whole picture) get the best WebP quality fitting K*T, the line scan the
+best quality fitting K*T; channels ideal / touching / 50 cm room (measured IRs, E28),
+30 ppm, SNR average in 3 kHz BEFORE the room (the same for all systems; the absolute
+room figures are pessimistic: live, air-16qam works touching). Mean PSNR, a failed
+digital reception counted with what the receiver shows (partial WebP or grey):
+
+| 640x480, T = 3.65 s (body 0.9 s) | 10 dB | 20 | 30 | 40 |
+|---|---|---|---|---|
+| jscc, ideal | 15.4 | 21.0 | 22.5 | 22.8 |
+| line scan x1 / x2 / x4, ideal | 10.6 / 11.2 / 13.9 | 14.3 / 19.4 / 23.3 | 16.6 / 22.2 / 27.8 | 17.0 / 22.6 / 28.8 |
+| digital x1 | does not fit (overhead > T) | | | |
+| air-16qam x2 / x4, ideal | fail | 26.0 / 28.9 | 26.0 / 28.9 | 26.0 / 28.9 |
+| jscc, 50 cm room | 13.7 | 17.9 | 20.4 | 21.7 |
+| air-16qam x4, 50 cm room | fail | fail | fail | 22.7 (3/5) |
+| air-qpsk x4, 50 cm room | fail | 25.6 from 25 dB | 25.6 | 25.6 |
+
+1280x960 (T = 6.25 s): the same picture; jscc 16.7 / 22.9 / 24.1 / 24.3 dB ideal,
+15.0 / 19.9 / 22.4 / 23.3 at 50 cm; digital fits x1 only for the test card (air-64qam,
+33.2 dB from 30 dB); at x2 air-16qam 31.3 dB from 20 dB (ideal).
+Conclusions: (1) at equal airtime jscc is alone (digital does not fit) and beats the
+line scan by 5-7 dB; (2) with 2-4x the airtime digital wins by 4-8 dB ABOVE its cliff,
+the line scan reaches jscc at 2x and passes it at 4x; (3) jscc's weakness is its
+CEILING (22.8 dB at 640x480, 24.3 at 1280x960, the model's capacity, loopback 31 dB on
+a 720p photo), not the channel: it degrades smoothly and works in the rooms where the
+dense digital modems fail. A larger model (ROADMAP 19: SwinJSCC / NTSCC family) is
+worth training to lift the ceiling; the old model loses only on it.
+**Bigger model `air_h16`** (2026-11-29; `train.py --name air_h16 --arch hybrid --width
+128 --steps 100000`: conv + attention blocks, 23.8 M parameters, the same C = 16 and
+airtime, SNR 10-45 dB, 440 min on the RTX 5060). Validation, mean of the last 5 checks:
+DIV2K 21.0 / 24.6 / 25.9 -> 21.8 / 26.2 / 27.4 dB at 10 / 28 / 45 dB, the test card
+16.6 / 21.6 / 21.7 -> 19.9 / 22.7 / 24.1. Equal airtime (`equal_airtime.py --model
+air_h16`, out/e27/eq_h16_640.log, the same pictures, seeds and budgets as above):
+
+| 640x480, jscc old -> new | 5 dB | 10 | 15 | 20 | 30 | 40 |
+|---|---|---|---|---|---|---|
+| ideal | 11.5 -> 8.4 | 15.4 -> 15.2 | 19.0 -> 19.8 | 21.0 -> 21.7 | 22.5 -> 23.5 | 22.8 -> 23.9 |
+| touching | fail | 11.6 -> 11.5 | 16.5 -> 17.8 | 18.0 -> 19.4 | 20.4 -> 21.5 | 21.9 -> 22.8 |
+| 50 cm room | 12.1 -> 11.2 | 13.7 -> 14.4 | 16.0 -> 16.5 | 17.9 -> 19.1 | 20.4 -> 21.4 | 21.7 -> 22.6 |
+
++0.7 to +1.4 dB from 15 dB up (the ceiling 22.8 -> 23.9); equal at 10 dB; WORSE below
+the training range (ideal 5 dB: 8.4 dB, under the grey picture's ~10: the bigger model
+extrapolates worse). The conclusions above stand: the gap to digital x4 above its cliff
+shrinks from 6 to 5 dB. Next model: train down to 0 dB (`--snr 0 45`) so that low SNR
+degrades instead of breaking; a 1.x item (ROADMAP: neural codec), not 1.0.
+**Observation (the author, 2026-11-29; not acted on yet):** in both models' test card
+the GREEN bar at the top is less saturated / less clean than the other colours.
+Candidate causes, to check before the next training: the green-magenta axis is the one
+learned last (see above), so the models may be short of it; DIV2K (natural photos) has
+few pure saturated greens; the MSE loss in RGB weights all channels equally while the
+eye is most sensitive to green. Checks: per-channel error on the card's colour bars;
+the share of saturated green pixels in DIV2K; a loss in a luma/chroma space or with
+synthetic colour patches added to the training crops. The author's precision: it is
+the green bar's EDGES that blur most, maybe because the card's background is greenish
+too (low contrast to its neighbour, so little error for MSE to correct). Check: the
+edge width per bar, and the bars on a neutral background.
+
+### E28 The header in a room's echo at 50 cm
+
+the header in a room's echo at 50 cm (2026-11-27). Live (abtest `fast`, phone
+50 cm from the laptop's left speaker, parallel to it): 2 of 23 transmissions; every
+failure is the header, the data band's S/N is 27-44 dB. Impulse response from the
+recording (E25's `_align`, `out/hwtest/ir/pos_50cm_ir.wav`; touching:
+`pos_touch_ir.wav`), energy after the main path:
+
+| | beyond 8 ms | 18 ms | 50 ms | 100 ms |
+|---|---|---|---|---|
+| touching | -26 dB | -28 | -36 | -41 |
+| 50 cm | **-12 dB** | -13 | -18 | -22 |
+
+Simulated with it (`channel.measured_model`): the fast header (narrow-bpsk, 8 ms
+prefix, 400-2600 Hz) has 18-22 of 40 bytes wrong at 25-40 dB and any timing; IR cut
+at 8 ms: it decodes, at 18 ms: not. Second defect: the preamble's frequency estimate
+is -2.0 Hz (true 0): the echo builds up within each 50 ms Costas tone, the phase turn
+`_tone_turn` measures is then not the offset. An air BPSK block of 8 symbols: 66 % of
+its bits wrong with -2 Hz, 1 % with 0. Fix (header v8, DECISIONS C7): the air header
+(8 symbols of air BPSK, 29 copies soft-combined, 0.8 s) and frequency offset 0 for the
+air modems (their pilot's dewarping removed clock and Doppler already). Same
+simulation: headers 2/2 for air-qpsk / 16QAM / 64QAM; air-qpsk complete at 25 and 40
+dB, air-16qam at 40 dB; 64QAM not (the echo leaves ~13 dB).
+
+### E29 "Needs ~N dB" marks on live sound
+
+the receiver's "needs ~N dB" marks on live sound (2026-11-29, ROADMAP 24.3,
+`experiments/e29_snr_marks.py` -> out/e29/). The author saw transmissions decode with
+the SNR bar below its mark. Every live recording in header v7+ (155 files, the Rust
+core's receiver), cut into transmissions; every data block's displayed SNR against
+the share of its codewords decoded in the FIRST pass (what the live receiver shows):
+
+| modulation (default rate) | blocks good/bad | old mark (AWGN, E21) | live: half decode | lowest clean block | lowest median of a completed transmission |
+|---|---|---|---|---|---|
+| QPSK 1/2 | 304/3 | 1.7 | (no edge seen) | 5.5 | 10.4 |
+| 16QAM 2/3 | 163/150 | 9.2 | **~11** (narrow 10.5: 30 %; ultra 13: 85 %) | 10.4 | 15.1 |
+| 64QAM 2/3 | 1/120 | 17.9 | **~19** (17.9: 10 %) | - | **17.9** |
+| 256QAM 2/3 | 119/304 | 24.0 | **~21** (16-20.5: 10-30 %; 21.7: 91 %) | 18.7 | 21.7 |
+| 1024QAM 2/3 | 106/213 | 30.1 | **24-28.5** (no data between) | 26.1 | 31.1 |
+| 4096QAM 2/3 | 129/173 | 36.0 | **~32.5** (31.3: 2 %; 32-33: 45-97 %) | 32.3 | 32.1 |
+
+(BPSK: one ultra transmission, nothing heard. "good" = at least half the block's
+codewords; the noise blocks after a transmission ends, displayed at -15 dB, are on the
+bad side and change nothing.) Findings:
+1. The marks are wrong in BOTH directions: 16QAM needs ~2 dB more than on AWGN (the
+   room's channel estimate, as E21 expected), the dense modulations 3-4 dB LESS. The
+   displayed SNR is the pilots' view (median over carriers of the pilots' scatter,
+   capped by the data's scatter); it is not the same number for every modem on one
+   channel (one recording, the same speaker and position: 16QAM shows 15.3 dB, the
+   dense modems 17.5-18.7), so a mark is per modulation, measured live, not derived.
+2. The second pass and the fountain code complete far below the first-pass mark:
+   air-64qam completed three times at 17.9 dB with 8-13 % of its codewords decoded
+   in the first pass. This is the "max with Try harder" level of ROADMAP 24.
+3. Too few points near the edges (1024QAM has none between 24 and 28.5 dB; BPSK /
+   QPSK no edge at all): the marks are set to the live half-decode points above
+   (rx_status.py and the core's rx_status.rs, same table), BPSK / QPSK stay on AWGN.
+   A proper curve needs a ladder recording: each modem at stepped levels (abtest),
+   when no GPU training runs (fan noise). That also gives the probe its thresholds.
+
+### E30 Classic SSTV receiver
+
+classic SSTV receiver (2026-11-29, ROADMAP 25, `phonon/sstv.py`,
+`tests/test_sstv.py`). 40 modes (Martin, Scottie incl. DX, Wraase SC2, Pasokon, Robot
+36 / 72, B/W 8 / 12 / 24, PD 50-290, MMSSTV MP / MR / ML with the 16-bit VIS); every
+mode's time = QSSTV's image time (20 ms or 100 ppm), the VIS codes and sizes = pySSTV
+(its Martin M2 is 160 wide, MMSSTV / QSSTV / slowrx 320: ours). The receiver works on
+the whole recording as a complex baseband (1900 Hz, 12 kHz, +-1700 Hz):
+1. **VIS**: two 300 ms leaders found by frequency + coherence every 2 ms, then matched
+   tone energy (break, start bit, leaders); bits by 1100 vs 1300 Hz tone energy over
+   26 ms. Found down to 5 dB (3 kHz). A recording that starts with the VIS: the
+   edge refinement can land 0.2 ms before 0 s; fixed (the candidate was dropped).
+2. **Timing**: every sync pulse by matched 1200 Hz energy; the line period from their
+   spacing (+-3 %), Theil-Sen + least squares: 2000 ppm read as 2000 +- 1, a 60 Hz
+   tuning error taken out to ~1.5 Hz (AFC on the leader).
+3. **SNR from the sync pulses**: the share of power one 1200 Hz tone explains, median
+   over the lines (with or without a VIS): 10-40 dB read to +0.2..+0.5 dB.
+4. **Pixel estimator** (the main finding). A pixel's frequency = the angle of the
+   products z[n] z*[n-1] summed over a parabolic window centred on the pixel. Width 1
+   pixel = Kay's estimator: best when clean (its taper keeps the neighbours'
+   transitions out), but noisy. Luma PSNR (dB) on the test card, AWGN, by width:
+
+   | martin-m1 | clean | 30 | 25 | 20 | 15 | 10 | 5 |
+   |---|---|---|---|---|---|---|---|
+   | 1 (Kay) | 49.9 | 37.1 | 32.3 | 27.4 | 22.7 | 18.0 | 13.8 |
+   | 2 | 34.6 | 34.2 | 33.4 | 31.5 | 28.1 | 23.1 | 17.0 |
+   | 4 | 29.1 | 29.0 | 29.0 | 28.8 | 28.0 | 25.2 | 19.4 |
+   | **adaptive** | **50.1** | **37.9** | **34.5** | **31.9** | **28.9** | **25.3** | **20.2** |
+
+   Noise in a pixel falls as 1 / (SNR x window), the blur grows as window^2, so the best
+   width grows as SNR^(-1/3) (x2 per 10 dB, seen on Martin); short pixels gain more:
+   `_pixel_width` = 2 x 10^((20 - SNR) / 30) x (0.457 ms / pixel)^0.8, 1..6, per scan
+   segment (Robot's 0.14 ms colour pixels get wider windows than its luma), from the
+   measured SNR. Two more fixes in the same step: the window placed with fractional
+   precision (a PD 120 pixel is 2.3 samples at 12 kHz: rounding its start lost a
+   third), and centred 0.25 sample early (the decimator's delay; measured, +4 dB clean
+   on Robot 36). Adaptive vs Kay at 15 dB: pd-120 17.5 -> 24.5, robot-36 18.0 ->
+   25.5, martin-m1 22.7 -> 28.9 dB; never worse in any cell. A fixed-filter receiver
+   (MMSSTV) picks one point of this trade-off for every signal; this one reads the
+   signal's SNR and takes the best point. Fitted on one picture (the test card): a
+   picture with finer detail would want narrower windows; Try harder can offer
+   sharper / smoother on the saved audio. Next candidates: a 2-D window (the noise is
+   independent between lines too, so averaging across lines blurs less than a wider
+   window along one); interoperability with real MMSSTV / QSSTV audio and ISS
+   recordings.
+5. **Without VIS**: the mode whose line period and pulse width explain the most sync
+   pulses; the width is now counted around the pulse (a walk from the leading edge,
+   where the sync-ness is ~0.5, stopped at once and rejected Robot 36).
+`encode.py IMAGE OUT.wav --sstv MODE [--no-vis]` sends one; `decode.py` tries SSTV
+when no Phonon transmission is found (`--sstv`: SSTV only). Receive time in Python
+~3 s for a 36 s picture.
+6. **Live** (2026-11-29, `LiveReceiver` = core `sstv::Live`, in the app's Receive next
+   to Phonon; laptop left speaker -> S23+ lying next to it, mic "voice recognition"):
+   Robot 36, Martin M1 complete, straight, clock +10..+14 ppm, tuning -1 Hz, SNR 12-13
+   dB; PD 120 without VIS (joined 30 s late) found by its sync pulses, 398 rows. The
+   same recording on the PC: luma PSNR 23.9 (Robot 36) / 25.6 dB (Martin M1), what AWGN
+   at that SNR gives. The SNR does NOT rise with the volume (50 % -> 75 %: input peak
+   -41 -> -29 dBFS, SNR 12 -> 12 dB, luma 23.9 -> 24.1): the "noise" is the room's echo
+   (it grows with the signal).
+   **Edge smear -> edge guard.** The first and last columns were off (Robot 36 from the
+   phone: mean error 55 / 84 / 91 in the last 3 columns vs ~30 inside: a green stripe =
+   the colour scan's end read into the next 1200 Hz sync, Cr = Cb = 0). Mostly OURS,
+   not the room: even a clean loopback had 59 in Robot 36's last column (16 inside):
+   the +-1700 Hz baseband filter smears the jump to the next tone over ~0.3 ms, 2
+   pixels of Robot 36's colour. Not timing (-0.5 ms fixes the right edge, spoils the
+   left). Fix: the pixel window stays EDGE_GUARD_S = 0.25 ms inside its scan segment
+   (an edge pixel takes its nearest clean samples). Last 3 columns, error: Robot 36
+   12 dB AWGN 19 / 37 / 73 -> ~21 / 25 / 31, PD 120 18 / 33 / 61 -> ~19 / 23 / 31,
+   phone Robot 36 55 / 84 / 91 -> 26 / 30 / 31, phone Martin M1 1 / 13 / 60 -> 1 / 4 /
+   10; clean pictures as good or better (Robot 36 36.7 -> 37.5 dB); guard 0.1-0.3 ms
+   tried (the phone wants more than AWGN: its microphone path smears too).
+   A decision-directed equaliser (the picture re-synthesised from the first pass,
+   one LS FIR of 63 taps at 12 kHz with a free phase per 5 ms block: a copy rebuilt
+   from decoded frequencies drifts in phase, a plain block LS made it 6 dB WORSE)
+   fixed the left edge of the phone's Robot 36 (40 -> 27 / 15 / 10) and +0.6 dB:
+   for SSTV's Try harder. A no-VIS picture's rows start at
+   the top (unknown first line): when the sender ends normally, the rows could be
+   placed so the last one is the picture's last.
+7. **Live, part 2** (2026-11-29 evening, phone -> laptop, the new PC app). Two faults the
+   author saw ("SSTV works every other time"; a Robot 36 closed at row 181 of 240):
+   - *A silence ended the picture.* No sync pulse for 3 s (or 4 lines) was taken as the
+     sender's end; live, pulses drop out for seconds (phone speaker, noise, echo). Now
+     (the author: "switch auto-stop off for SSTV") a picture ends only at its time, at a
+     new VIS (real when none of its line pulses falls inside the VIS's 0.6 s, the VIS's
+     own 1200 Hz break excepted: the sender gave up or started again; the new picture's
+     pulses taken in so far are dropped from the old one) or at the audio's end / Stop
+     (then capped at its last pulse). Tests: 5 s of silence inside -> still 240 rows; a
+     picture cut at 15 s followed at once by a new one -> 2 pictures, the second whole.
+   - *A third-party phone encoder's VIS was not read.* Its "0" sits at 1380-1480 Hz
+     (not 1300) and it glides ~10 ms between tones, so the 1100-vs-1300 Hz energy test
+     read bit 4 (after a "1") as a "1": parity error, no picture (`out/live/pc/
+     encoder_robot36.wav`, strong: rms 0.1, all power in 1-2.5 kHz). Now, when the
+     standard reading gives no valid code: each bit's settled mean frequency (its last
+     18 of 30 ms) against 1200 Hz, at shifts 0, +-5, +-10 ms of the leader's time; the
+     valid code most shifts agree on (then the smallest shift). That recording: Robot 36,
+     240 rows, batch and live. Standard encoders keep the old path unchanged.
+   Our own phone Robot 36 to the laptop in the same session: 240 / 240 (SNR ~2 dB by
+   the sync estimate, the phone lying further away; moire from the room's echo).
+   The author's own runs (Robot 36, live): MMSSTV's picture is clearly WORSE than our
+   core's, but its detection is good, maybe better than ours: what to learn from it (the
+   SSTV corpus, ROADMAP 1.x).
+
+### E31 Short dropouts in the air modems
+
+short dropouts in the air modems (2026-12-02, the stability repair; the author:
+"reception quality matters as much as stability"). Simulated "bursts" (20 ms muted
+once a second on average, `stream_regress sim`) wrecked the air modems even at +10
+dB: air-1024qam lost 1608 of 2467 symbols, air-256qam 754 of 1985, air-64qam at +2 dB
+did not complete; long fades, ultra and narrow barely suffered. Not the clock (the
+same with 0 ppm) and no pilot-tracker cycle slips. Two causes, found with one block
+demodulated in isolation (a 20 ms hole in symbol 5 of 10, 30 dB):
+1. **The demodulator.** The hole sits inside a ~100 ms symbol: its pilots keep ~0.8
+   of their level, above the 0.4 dropout test (E19), but the gap smears every carrier
+   over its neighbours, and those pilots spoil the whole block's timing, phase and
+   channel estimate: bit errors 6 % -> 8.5 % on EVERY symbol (1024QAM 5 -> 10 %).
+   Fix (`ofdm_rx.rs` / `modem_ofdm.py`, HOLE_*): the symbol's FFT window in 5 ms
+   stretches; one below 0.35 x the block's median level (a hole) or above 4 x (a
+   click) keeps the symbol out of the estimates. Its soft bits stay, weighted by its
+   own pilots' scatter around the channel of the others ("soft"; erasing the whole
+   100 ms symbol for 20 ms lost data near the threshold: air-16qam +0 dB worse, a
+   room-16qam +10 dB transmission no longer completed). Isolated block: the other
+   symbols back to their clean error rate. Full regression (240 simulated cases, 177
+   live transmissions): simulated 160 -> 165 complete, 36 better, none lost
+   (room-16qam bursts lose 4-8 symbols more, still complete); live: no change at all
+   (no short holes in them: the detector never fired).
+2. **The pilot tracker** (the dewarper, E16). In the hole it keeps adding phase steps
+   of noise: the time axis wobbles (pilot at 15 dB, 30 ppm: up to 0.66 samples, ~0.26
+   on average around each hole; ~10 degrees on the top carriers of 1024QAM); with 1.
+   alone the neighbours of a hole stay ~2 dB worse. Fix (`doppler.rs` / `doppler.py`,
+   HOLE_*): while the pilot is followed, a drop below 0.7 x its level (out again above
+   0.85: hysteresis) is coasted on the mean step, then bridged by the phase turn
+   measured across the hole, taken nearest to the predicted one: the wobble 0.09
+   samples at most. A "hole" longer than 50 ms is a new level or a fade: that level is
+   taken (bridged if the pilot is above 0.3 x the old level). Detector history: a
+   fixed 0.7 without hysteresis also fired on live acoustic fades, 0.3 missed holes
+   at low SNR (air-qpsk +4 dB lost a completion), 0.5-0.6 flickered in and out of
+   holes; giving up after 50 ms by re-confirming the pilot made a recording whose
+   pilot level dropped for good loop through "holes" every 150 ms.
+Both together, full regression: simulated 160 -> 176 of 240 complete (17 more, 33
+better, none lost; the only worse are room-16qam bursts: 4-8 symbols more, still
+complete); live 111 -> 112 of 177 transmissions complete, none worse. Examples:
+air-1024qam +10 dB bursts 1608 -> 240 lost and complete, air-256qam +4 dB 1174 -> 81,
+air-64qam +2 dB 496 -> 32, air-qpsk +4 dB 40 -> 0. Tests: `ofdm_rx`
+a_short_hole_spares_the_other_symbols, `doppler` the_track_holds_through_short_holes
+(both fail without their fix).
+
+### E32 Simulated rooms
+
+simulated rooms (2026-12-03, after the stability repair; `experiments/e32_rooms.py`,
+pyroomacoustics 0.10.1 (MIT, in the imgsound venv only, never imported by the library)).
+100 seeded shoebox rooms (floor 3-8 m, height 2.4-3.2 m, RT60 0.2-1.0 s Sabine with
+uniform walls, speaker -> mic 0.3-3 m log-uniform, image source method), a 2000-byte
+payload in room-bpsk / -qpsk / -16qam, air-16qam / -64qam, narrow-qpsk, AWGN 20 and 35
+dB (average, 3 kHz), 30 ppm; received by the core's StreamReceiver, the late-echo
+canceller off (new switch PHONON_NO_ECHO, `segment.rs` echo_cancel_on) and on. 1200
+receptions, ~3 min on 16 cores. Complete of 100 (canceller off -> on):
+    room-bpsk 55 / 55 (20 and 35 dB), room-qpsk 56 / 60, room-16qam 16 / 21 -> 23,
+    air-16qam 0 / 26, air-64qam 0 / 10, narrow-qpsk 40 -> 42 / 42.
+**The model is harsher than our real rooms**: direct-to-reverberant ratio 0-10 dB and
+-6 .. -15 dB of energy later than 20 ms, against 9-24 dB and -15 .. -29 dB in the 13
+measured responses (`out/hwtest/ir`); only run9 (~2 m, where only room-bpsk decoded
+live) looks like a typical simulated room. Omnidirectional source, no furniture, no
+speaker response: a stress test, not a forecast. Findings:
+1. **The preamble's frequency estimate is biased by reverberation** (sync._tone_turn:
+   the phase turn within each ~50 ms Costas tone, which never reaches a steady state
+   in a room with RT60 0.5-1 s). No offset was simulated, yet |df| was 0.64 Hz median,
+   1.9 Hz at 90 %, 5.5 Hz at most. room-bpsk completes had |df| 0.26 Hz median, its
+   "no valid packet" failures (header read, every codeword lost) 1.21 Hz: beyond what
+   the room profile's own residual-offset tracking takes (+-1 Hz). Room 3 (RT60 0.58 s,
+   0.37 m, -10.5 dB after 45 ms): 1.1 Hz, block SNR -0.8 dB, nothing decoded; with the
+   offset forced to 0 block SNR 7.7 dB and complete. The same failure with the room's
+   response cut at 40 ms (inside the 45 ms prefix), so it is not the echo beyond the
+   prefix. The air modems are spared since E28 (their pilot; offset 0).
+2. **room-16qam is lost at its header**: 73 of 100 "nothing found" at 35 dB, even in
+   mild rooms (room 2: RT60 0.22 s, -15.5 dB after 45 ms, where room-bpsk / -qpsk
+   complete). It uses the fast header (narrow-bpsk, 8 ms prefix; `uses_fast_header`:
+   16QAM "needs 16+ dB anyway"), which a room's echo breaks, as it broke air's (E28).
+   Not the offset: forcing it to 0 did not help.
+3. The robust header (header-fsk4) fails in ~24 rooms, all very reverberant (-5 .. -8
+   dB after 45 ms, RT60 0.5-1 s, 1.3-3 m): worse than any measured room.
+4. The echo canceller rarely helps here (+2 room-16qam, +2 narrow-qpsk): most failures
+   decode nothing, so it has no decisions to rebuild the echo from.
+5. air at 20 dB: 0 of 100 is the noise (the band is ~6x wider than 3 kHz), at 35 dB
+   the echo beyond its 20 ms prefix: complete up to ~-9 dB of late energy (16QAM),
+   ~-14 dB (64QAM). Expected: air is the close-range profile.
+Fix of 1 (RX-13, DECISIONS C8): the offset from the cyclic prefixes, tried on a
+segment's first block (prototype on the 100 rooms, the true offset 0 or 3 Hz: error
+0.016 Hz median, 0.11 Hz max for room-bpsk; narrow-qpsk 0.21 / 1.95 Hz, its 8 ms
+prefix shorter than the rooms' echo). Kept only when that block decodes more
+codewords. Complete at 20 / 35 dB: room-bpsk 55 / 55 -> 68 / 67, room-qpsk 56 / 60 -> 69
+/ 73, narrow-qpsk 42 / 42 unchanged; live and simulated regression identical. The run
+computes each room once (`out/e32/irs/`): recomputing it per reception on 16 processes
+ran the PC (32 GB) out of memory. Results `out/e32/rx12.json` (before), `tie_never.json`.
+Fix of 2 and 3 (TX-7, DECISIONS C9): the room modems send the air header (hdr_*.json,
+air_*.json, lo_robust.json): read in all 100 rooms (fast 27, robust 76); complete at
+5 / 10 / 20 / 35 dB room-bpsk 15 / 56 / 68 / 67 -> 31 / 59 / 68 / 70, room-qpsk 0 / 37 /
+69 / 73 -> 0 / 45 / 72 / 76, room-16qam 16 / 23 -> 21 / 33 (20 / 35 dB). room-16qam is
+now limited by its data (60-70 rooms "no valid packet": 16QAM needs the late energy
+below ~-13 dB).
+
+### E33 A modelled FM radio link
+
+a modelled FM radio link (2026-12-03, before the two-radio stage;
+`experiments/e33_radio.py`, ~2 min on 16 cores). The "fm" model was audio only
+(emphasis, limiter, band-pass, white audio noise). New RF models in `channel.py`
+(`radio_link`): the same TX audio chain, then complex-baseband FM (unit carrier),
+complex RF noise at a CNR in the IF bandwidth, a 6th-order IF filter, the
+discriminator angle(z[n] conj z[n-1]), squelch, de-emphasis, 300-2800 Hz. `fm_rf`:
+2.5 kHz deviation, 11 kHz IF (a 12.5 kHz channel); `fm_rf_wide`: 5 kHz, 16 kHz (25 kHz).
+Optional VOX at the transmitting radio (`vox_mask`: attack, hang; 1 ms blocks, keys on
+a peak above -34 dBFS) and a squelch tail (0.15 s of discriminator noise after each
+carrier drop). `simulate.py --channel fm_rf --cnr DB [--vox ATTACK_MS,HANG_MS]
+[--tail-ms MS]`. Checked against theory (`test_channel.py`): above threshold the
+output noise in 300-3000 Hz is (1/3)(f2^3 - f1^3) N0 / deviation^2 within 0.3 dB (only
+the quadrature half of the noise moves the phase); clicks: none at 20 dB CNR, 0.5/s at
+12, 9/s at 10, 85/s at 8, 430/s at 6 dB (2.5 kHz, 11 kHz IF): the classic ~10 dB FM
+threshold. Not modelled: a squelch closing at low CNR (assumed open, "monitor"), RF
+fading, carrier offset (it becomes DC and is filtered out), the radio's own audio
+response. Payload 1000 B, 30 ppm, the core's StreamReceiver, 5 seeds per point.
+**Part A, CNR threshold** (all 5 complete from this CNR up; audio SNR there, 3 kHz):
+
+| modem | fm_rf | + fm-comp | fm_rf_wide | + fm-comp |
+|---|---|---|---|---|
+| fsk4 | 3 dB (0.7) | 4 dB | 1 dB (0.8) | 3 dB |
+| narrow-bpsk | 3 dB (-1.0) | 5 dB | 2 dB (0.7) | 3 dB |
+| narrow-qpsk | 4 dB (1.6) | 6 dB | 3 dB (2.9) | 4 dB |
+| narrow-16qam | 8 dB (11.6) | 10 dB | 7 dB (13.5) | 7 dB |
+
+1. The robust modems work BELOW the FM threshold (3-4 dB CNR, hundreds of clicks per
+   second): the LDPC with interleaving takes the clicks as short bursts. Only
+   narrow-16qam needs the CNR near the threshold (8 dB).
+2. The wide link gains 1-2 dB (more FM improvement from the larger deviation).
+3. `--fm-comp` costs 1-2 dB at the threshold on the RF link too, as M6 found with the
+   audio model (after the de-emphasis the top carriers arrive weaker than flat noise).
+   Its gain (no limiter error floor at high SNR) depends on how hard the radio's input
+   is driven, which only a real radio shows. Off by default stays.
+**Part B, VOX** (fm_rf, CNR 30 dB, hang 0.5 s, 2 seeds; attack 50-300 ms, lead-in
+0-0.5 s): every case complete except narrow-16qam without a lead-in at a 300 ms
+attack. Checked further: fsk4 / narrow-bpsk / narrow-qpsk come through even with a
+1.2 s attack and no lead-in: the start is lost, the robust postamble at the end is
+found and the buffered data decoded (late join). narrow-16qam was lost from ~0.4-0.6 s
+of lost start, with or without the radio model (the start zeroed in an ideal channel:
+no event at all), while the batch receiver and the Python reference decoded it: the
+stream receiver's `flush` never searched the front end's delayed tail, where the
+postamble of a file ending right after the transmission sat, and a fast blip waited
+for the longest fast header (air, 0.8 s) before reading its 0.24 s header. Fixed in
+RX-14 (DECISIONS C10): every case of part B complete (`out/e33/vox_rx14*`),
+narrow-16qam without a lead-in up to a 0.9 s attack (1.2 s: the header read, too
+little data left at 10 % repair). Live listening was never affected (audio goes on
+after a transmission), only files ending right after one. The transmissions have no pause longer than 22 ms (GAP_S), so
+a VOX hang of any usual length never unkeys inside one.
+Results `out/e33/results.json`, `results_summary.txt`, `results_cnr.png`.

@@ -201,7 +201,7 @@ experiment for radios (ROADMAP 13c).
 (near ultrasound); bandwidth is a parameter, never a constant.
 **Why**: a 2.2 kHz radio channel, a room with 40 ms of echo and a 20 kHz cable need
 different spacing / prefix.
-**Evidence**: DESIGN 4.2, profile study 2026-11-25: air replaced acoustic and wide (beat
+**Evidence**: DESIGN O7, M10b, T10, profile study 2026-11-25: air replaced acoustic and wide (beat
 both live), their ids retired.
 
 ### B4. Scattered pilots (1 in 4, shifting by one carrier per symbol)
@@ -268,7 +268,7 @@ carrier only; OFDM has no simple equivalent); denser pilots / per-symbol trackin
 OFDM (does not undo a warp that differs 60x across 300-20000 Hz).
 **Cost**: ~0.3 dB of power, ~1-2 dB at ultra-qpsk's lowest edge, 12 air carriers (0.8 %),
 ~0.1 s receiver latency, CPU.
-**Evidence**: DESIGN 3.11, E16: no codeword lost up to 0.63 m/s; unchanged standing still
+**Evidence**: DESIGN T9, E16: no codeword lost up to 0.63 m/s; unchanged standing still
 and in measured rooms. Pitfalls found: a gate on phase consistency alone opens on noise; a
 power-ratio gate fails for ultra (carriers 200 Hz away); a 200 ms confirmation left the
 preamble undewarped; a pilot at 6 kHz collided with room-\* carriers (moved to 7 kHz).

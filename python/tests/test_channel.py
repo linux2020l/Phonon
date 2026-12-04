@@ -207,7 +207,7 @@ def test_every_channel_passes_clean_signal(name):
     params = (measure.Config(modem="fsk4", fec="rs", rs_parity=64, repair=0.5)
               if name == "fm_mobile" else measure.Config(modem="fsk4"))
     # HF fading: fsk4 (4 ms symbols, no guard) fails from hf_poor on even without
-    # noise (2 ms echo; DESIGN 6, HF study); the narrow OFDM modes are the HF ones.
+    # noise (2 ms echo; DESIGN E6, HF study); the narrow OFDM modes are the HF ones.
     if model.hf_fading:
         params = measure.Config(modem="narrow-bpsk")
     if name == "ultrasonic":                             # nothing passes below 16.5 kHz

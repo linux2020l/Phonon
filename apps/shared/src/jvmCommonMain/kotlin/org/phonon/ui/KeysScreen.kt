@@ -35,7 +35,7 @@ import org.phonon.app.Core
 data class TrustedKey(val callsign: String, val fingerprint: String, val line: String)
 
 /**
- * Keys (ROADMAP 21, DESIGN 3.10): my signing key (callsign, fingerprint, the line to give
+ * Keys (ROADMAP 21, DESIGN T8): my signing key (callsign, fingerprint, the line to give
  * others) and the keys I trust (add a line someone gave me, remove one). Signing proves who
  * sent a transmission and is allowed on amateur bands; it does not hide anything (that is
  * encryption, which is not). The secret half never leaves this device.

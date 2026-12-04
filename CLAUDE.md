@@ -30,7 +30,7 @@ settings: everything it needs is in the segment headers.
 | [docs/VERSIONS.md](docs/VERSIONS.md) | a change of the sent audio (TX_VERSION) or of what the receiver decodes (RX_VERSION, with `stream_regress compare`); `checkpoint-*` tags of live successes; current baselines |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | where the code is, the layers, threads and who owns what, before crossing a layer |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | what is next, what was rejected |
-| [docs/DESIGN.md](docs/DESIGN.md) | the research log with every measurement (E1-E33) |
+| [docs/DESIGN.md](docs/DESIGN.md) | the research log with every measurement (index, then M / T / O / E entries) |
 | [docs/HARDWARE_TESTS.md](docs/HARDWARE_TESTS.md) | live tests: procedure and results |
 
 A change to anything normative updates PROTOCOL.md, its test vector and DECISIONS.md in

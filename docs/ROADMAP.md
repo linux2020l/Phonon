@@ -13,13 +13,7 @@ Updated 2026-12-04. A finding on the side of a step goes in here, not into the s
 
 ## 1. Now (in this order, agreed with the author 2026-12-04)
 
-1. **Docs rework**, doc by doc (read in full -> list of problems -> the author's yes ->
-   rewrite -> commit). Done: CLAUDE.md + COMMANDS.md, README, DECISIONS, VERSIONS, RULES +
-   HARDWARE_TESTS, ROADMAP, CORE.md -> ARCHITECTURE.md. Left: DESIGN.md -> research log, a
-   check of PROTOCOL.md (its 6.5 table's header column is stale: air and room use the air
-   header, DECISIONS C7 / C9). (The review of 2026-11-26 and the redesign brief moved to
-   `docs/history/`, the dead commit ids mapped to the rewritten history: done 2026-12-04.)
-2. **Architecture changes** agreed 2026-12-04 ([ARCHITECTURE.md](ARCHITECTURE.md) 7,
+1. **Architecture changes** agreed 2026-12-04 ([ARCHITECTURE.md](ARCHITECTURE.md) 7,
    DECISIONS I1-I8), in this order: I1 receivers without the global lock (done
    2026-12-04) -> I4 "Python only on the core" in 4 steps (1 vectors + `test_spec` on the
    core: done; 2 `sweep.py` on the core: done; 3a the GUI, the parity tests and the finished
@@ -29,18 +23,18 @@ Updated 2026-12-04. A finding on the side of a step goes in here, not into the s
    remove the old Android screens (parity list first): done -> I6 rename `android/` to `apps/`: done
    -> I2 the typed core API, step by step.
    I8 (one executor for one-shot Kotlin jobs) any time, UI level.
-3. **Claude Code skills**: research public skills (official first, each read before it is
-   recommended) and propose project skills (receiver regression check, APK build / install /
-   pull recordings, PC app rebuild, the full RULES 2 checklist).
-4. **Automated UI tests** (UI rework, RULES 5): a UI test with every new feature;
+   Found in the docs check (2026-12-04): the apps' modem table (`make_modem_table.py` ->
+   `table.json`) says "fast header" for the air and room modems (they send the air header,
+   DECISIONS C7 / C9), and gives the neural modems the line scan's description.
+2. **Automated UI tests** (UI rework, RULES 5): a UI test with every new feature;
    Settings, Keys, Channel and Transmit's text / voice / file / queue states into
    `LayoutStabilityTest`.
-5. **Live constellation view** on Receive (design first; snapshot "Queued for after the
+3. **Live constellation view** on Receive (design first; snapshot "Queued for after the
    rework"): a capped per-block event from the core while the UI asks for it, drawn on the
    waterfall's panel (FFT or constellation, a Settings option + a tap to switch).
-6. **Final UI polish**; UI v2 (the mockup's look, `org.phonon.ui2`) is paused until the
+4. **Final UI polish**; UI v2 (the mockup's look, `org.phonon.ui2`) is paused until the
    author decides; the loser of v1 / v2 is deleted then (snapshot "UI v2").
-7. **APK + live checks + checkpoint tag TX-7 / RX-15** (when the author is home with the
+5. **APK + live checks + checkpoint tag TX-7 / RX-15** (when the author is home with the
    phone): HARDWARE_TESTS.md section 4.
 
 ## 2. Release 1.0
@@ -51,7 +45,7 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 | item | status |
 |---|---|
 | new Compose screens, EN + UK | in use on both platforms; UI rework ongoing; UI v2 paused |
-| **final UI polish** (the author: in 1.0, 2026-12-04) | open: section 1 item 6; before it the author decides UI v1 or v2 (the other is deleted) and the UI tests of item 4 cover every screen |
+| **final UI polish** (the author: in 1.0, 2026-12-04) | open: section 1 item 4; before it the author decides UI v1 or v2 (the other is deleted) and the UI tests of item 2 cover every screen |
 | classic SSTV, main modes | done (40 modes, live) |
 | channel test with a verdict (snapshot 24) | Channel screen and verdict in the apps; verdict levels proven on live recordings (24.3): open; in 1.0 only levels 1 guaranteed, 2 reliable live and 4 at the edge (level 3 "maximum with Try harder" comes with Try harder, after 1.0) |
 | airtime estimate, crop, simple callsign on the picture | done |
@@ -61,7 +55,7 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 | **performance presets from a benchmark** (the author: in 1.0) | open: Weak / Normal / Powerful per device class, what runs live and after Stop, default from a short benchmark (snapshot 21) |
 | microphone source Unprocessed by default | to check: the app takes "the first offered" (snapshot 21) |
 | a Windows installer | `:desktop:packageMsi` exists (WiX 3); a signed release build: open |
-| **live constellation view** on Receive (the author: in 1.0, 2026-12-04) | open: design first (section 1 item 5) |
+| **live constellation view** on Receive (the author: in 1.0, 2026-12-04) | open: design first (section 1 item 3) |
 | **typed core API, I2** (the author: in 1.0, 2026-12-04, carefully) | open, after I4-I6: a tag before it starts; one group of calls per commit, the old call kept beside the new one until desktopTest, pytest and stream_regress (identical) pass on the new one, then the old one removed in its own commit; so any step is undone alone (`git revert`) or all of them by the tag |
 
 ## 3. After 1.0
