@@ -1,7 +1,7 @@
 """Pass a WAV file through a simulated channel (so you can listen to / decode it).
 
 Usage:
-    python simulate.py IN.wav OUT.wav --channel fm [--snr 6] [--offset 30] [--seed 1]
+    python lab/simulate.py IN.wav OUT.wav --channel fm [--snr 6] [--offset 30] [--seed 1]
 
 Channels: ideal, cable, fm, ssb, acoustic (see phonon/channel.py).
 --ir REC_ir.wav adds a MEASURED impulse response (written by probe.py / hwtest.py).
@@ -11,9 +11,9 @@ in the IF bandwidth; --vox ATTACK_MS[,HANG_MS] keys the transmitting radio by VO
 --tail-ms sets the receiver's squelch tail (0 = squelch tail elimination).
 
 Example:
-    python simulate.py ../out/test.wav ../out/test_fm.wav --channel fm --snr 8
-    python decode.py ../out/test_fm.wav ../out/test_fm_rx.png
-    python simulate.py ../out/test.wav ../out/test_rf.wav --channel fm_rf --cnr 12 --vox 150,500 --ppm 30
+    python lab/simulate.py ../out/test.wav ../out/test_fm.wav --channel fm --snr 8
+    python tools/decode.py ../out/test_fm.wav ../out/test_fm_rx.png
+    python lab/simulate.py ../out/test.wav ../out/test_rf.wav --channel fm_rf --cnr 12 --vox 150,500 --ppm 30
 """
 
 import argparse

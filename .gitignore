@@ -29,3 +29,6 @@ android/build.log
 core/target/
 *.pyd
 
+
+# pip install -e python (pyproject.toml) leaves its metadata here
+*.egg-info/

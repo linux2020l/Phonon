@@ -20,16 +20,12 @@ sees what clipping, the band, the echo beyond the prefix and the noise do to its
 """
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import numpy as np
 import torch
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
-import phonon_core                                # noqa: E402
-from phonon import channel as npchannel           # noqa: E402
+import phonon_core
+from phonon import ROOT
+from phonon import channel as npchannel
 
 FS = 48000
 
@@ -64,7 +60,7 @@ class _Grid:
         return 1.0 - 2.0 * (_fmix32(keys) & np.uint64(1)).astype(float)
 
 
-IR_DIR = ROOT.parent / "out" / "hwtest" / "ir"
+IR_DIR = ROOT / "out" / "hwtest" / "ir"
 
 
 def _freq_response(b_or_sos, n_fft, sos=False, a=None):
@@ -100,7 +96,7 @@ def synthetic_ir(rng: np.random.Generator, n: int = 14400) -> np.ndarray:
 # probe.py responses usable for the FULL air band (the older probe swept only to 16 kHz:
 # runs 1-9 are -35..-60 dB above it, a dead band that is the probe's, not the room's)
 FULL_BAND_IRS = ("run11_ir.wav",)
-E25_IR_DIR = ROOT.parent / "out" / "e27" / "irs"      # the morning room, measured (by save_irs.py, removed with I4)
+E25_IR_DIR = ROOT / "out" / "e27" / "irs"      # the morning room, measured (by save_irs.py, removed with I4)
 
 
 def load_irs():

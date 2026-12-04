@@ -61,11 +61,13 @@ There are no ready-made downloads yet; build from source (Windows).
 - **Android app**: additionally the Android SDK + NDK, the Android Rust targets and
   `cargo-ndk`; from `android/`: `.\gradlew.bat assembleDebug`, then install
   `app/build/outputs/apk/debug/app-debug.apk` (Android 7.0 or newer).
-- **Command line (Python)**: a venv with `python/requirements.txt`, then from `python/`:
+- **Command line (Python)**: a venv with `python/requirements.txt`, the core's module
+  (`maturin develop`, [docs/COMMANDS.md](docs/COMMANDS.md) 1) and `pip install -e .` from
+  `python/`; then, from `python/`:
 
   ```powershell
-  python encode.py ../samples/test_card.png ../out/test.wav   # picture -> WAV
-  python decode.py ../out/test.wav ../out/test_rx.png         # WAV -> picture (exit 0 = CRC OK)
+  python tools/encode.py ../samples/test_card.png ../out/test.wav   # picture -> WAV
+  python tools/decode.py ../out/test.wav ../out/test_rx.png         # WAV -> picture (exit 0 = CRC OK)
   ```
 
 Every other command (tests, channel simulator, hardware tests, experiments):

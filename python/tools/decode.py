@@ -1,7 +1,7 @@
 """Decode a recording back into the picture, file or text message it carries.
 
 Usage:
-    python decode.py IN.wav|IN.m4a OUT_IMAGE [--passphrase P] [--sstv]
+    python tools/decode.py IN.wav|IN.m4a OUT_IMAGE [--passphrase P] [--sstv]
 
 The recording goes through the apps' receiver on the Rust core (phonon/app.py: the same
 calls as the phone and PC apps), which listens for Phonon and classic SSTV at once.
@@ -28,7 +28,7 @@ Exit codes: 0 = everything complete, 1 = partly received or not opened (or nothi
 usable), 2 = nothing could be received.
 
 Example:
-    python decode.py ../out/test_card.wav ../out/test_card_rx.png
+    python tools/decode.py ../out/test_card.wav ../out/test_card_rx.png
 """
 
 import argparse

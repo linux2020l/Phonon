@@ -13,8 +13,8 @@ receiver shows). Per modulation + FEC rate it then finds:
     complete the lowest median SNR of a transmission that completed (after the second
              pass and the fountain code: what "Try harder" / repair can still pull out).
 
-    python experiments/e29_snr_marks.py            # ~5-10 min on all cores -> out/e29/
-    python experiments/e29_snr_marks.py --report   # only the tables, from out/e29/blocks.json
+    python lab/experiments/e29_snr_marks.py            # ~5-10 min on all cores -> out/e29/
+    python lab/experiments/e29_snr_marks.py --report   # only the tables, from out/e29/blocks.json
 
 Runs on the Rust core's receiver (what the apps run). Recordings in a header older than the
 receiver's cannot be read and give nothing. Not normative: display marks only.
@@ -25,18 +25,14 @@ import argparse
 import json
 import os
 import re
-import sys
 import time
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
+from phonon import ROOT, recordings
 
-from phonon import recordings  # noqa: E402
-
-OUT = recordings.ROOT / "out" / "e29"
+OUT = ROOT / "out" / "e29"
 # the lab's recordings plus everything pulled from the phone app (recordings/ holds the
 # full set; phone/*.wav are copies of some of them).
 GLOBS = recordings.DEFAULT_GLOBS + ["out/live/phone/recordings/live_*.wav"]
@@ -60,7 +56,7 @@ def one_file(path: str) -> list[tuple[str, dict]]:
     """Every transmission of a recording: ok, modem, fec and its blocks (first pass)."""
     from phonon import audio_io
     x, _ = audio_io.load_recording(path)
-    name = Path(path).relative_to(recordings.ROOT / "out" / "live").as_posix()
+    name = Path(path).relative_to(ROOT / "out" / "live").as_posix()
     out = []
     for i, t in enumerate(recordings.transmissions(x)):
         blocks = [dict(snr=b["snr_db"], ok=b["ok"], n=b["n"], modem=b["modem"], fec=b["fec"])

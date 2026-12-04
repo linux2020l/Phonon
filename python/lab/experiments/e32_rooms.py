@@ -16,10 +16,10 @@ equal). Per room it also records the response's shape: measured RT60, direct-to-
 ratio, and the energy later than each OFDM profile's cyclic prefix (8 / 20 / 45 ms), the
 part the receiver cannot absorb.
 
-    python experiments/e32_rooms.py                     # 100 rooms x 6 modems x 2 SNRs -> out/e32/results*
-    python experiments/e32_rooms.py --rooms 20 --snr 35 # quicker
-    python experiments/e32_rooms.py --modems room-bpsk narrow-qpsk --name NAME --workers 8
-    python experiments/e32_rooms.py --report --name NAME   # only the tables + plot, from NAME.json
+    python lab/experiments/e32_rooms.py                     # 100 rooms x 6 modems x 2 SNRs -> out/e32/results*
+    python lab/experiments/e32_rooms.py --rooms 20 --snr 35 # quicker
+    python lab/experiments/e32_rooms.py --modems room-bpsk narrow-qpsk --name NAME --workers 8
+    python lab/experiments/e32_rooms.py --report --name NAME   # only the tables + plot, from NAME.json
 
 Not modelled: the speaker's and microphone's own frequency response (only the room),
 movement, non-uniform walls, furniture. Not normative.
@@ -37,10 +37,8 @@ from pathlib import Path
 
 import numpy as np
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
+from phonon import ROOT
 
-ROOT = HERE.parent.parent
 OUT = ROOT / "out" / "e32"
 FS = 48000
 MODEMS = ["room-bpsk", "room-qpsk", "room-16qam", "air-16qam", "air-64qam", "narrow-qpsk"]

@@ -15,7 +15,8 @@ from pathlib import Path
 import numpy as np
 import phonon_core as _core
 
-ROOT = Path(__file__).resolve().parents[2]
+from . import ROOT
+
 SR = 48000
 CHUNK = SR // 10            # fed in 100 ms pieces, as a microphone gives them
 # Recordings only: ab.wav, old_new.wav, levels.wav and voice_tx.wav in out/live are the

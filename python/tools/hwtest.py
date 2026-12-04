@@ -1,9 +1,9 @@
 """Hardware test in one file: play it, record it, check the recording.
 
 Usage:
-    python hwtest.py make [--image IMG] [--out ../out/hwtest/hwtest.wav] [--modems M1 M2 ...]
-    python hwtest.py check RECORDING [--schedule ../out/hwtest/hwtest.json]
-    python hwtest.py watch FOLDER [--schedule ...] [--into ../out/hwtest]
+    python tools/hwtest.py make [--image IMG] [--out ../out/hwtest/hwtest.wav] [--modems M1 M2 ...]
+    python tools/hwtest.py check RECORDING [--schedule ../out/hwtest/hwtest.json]
+    python tools/hwtest.py watch FOLDER [--schedule ...] [--into ../out/hwtest]
 
 `make` writes the test WAV (probe + one transmission per modem) and,
 next to it, a schedule (.json) that says where each part is. Play the WAV
@@ -17,9 +17,9 @@ to out/hwtest/ir/runN_ir.wav. Files already in the folder are ignored.
 See phonon/hwtest.py and docs/HARDWARE_TESTS.md.
 
 Example:
-    python hwtest.py make
-    python hwtest.py check ../out/hwtest/rec_1m.m4a
-    python hwtest.py watch "C:/path/to/folder/with/recordings"
+    python tools/hwtest.py make
+    python tools/hwtest.py check ../out/hwtest/rec_1m.m4a
+    python tools/hwtest.py watch "C:/path/to/folder/with/recordings"
 """
 
 import argparse
@@ -78,7 +78,7 @@ def main() -> int:
         return 0
 
     if not args.schedule.exists():
-        print(f"ERROR: schedule {args.schedule} not found: run 'python hwtest.py make' first "
+        print(f"ERROR: schedule {args.schedule} not found: run 'python tools/hwtest.py make' first "
               "(the same one whose WAV you played)")
         return 2
     if args.cmd == "watch":

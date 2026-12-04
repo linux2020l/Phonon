@@ -12,7 +12,8 @@ $ml = "$env:USERPROFILE\.venvs\imgsound-ml\Scripts\python.exe"   # PyTorch + CUD
 ```
 
 Where to run: `python/` for `$py` scripts, `core/` for `cargo`, `android/` for `gradlew.bat`.
-Paths in the examples are relative to that folder.
+Paths in the examples are relative to that folder. Python: `tools/` = the CLI and the
+hardware tools, `lab/` = sweeps, simulator, comparisons, `lab/experiments/`.
 
 ## 1. Setup (once)
 
@@ -24,6 +25,7 @@ Paths in the examples are relative to that folder.
 | SSTV comparison | `& $py -m pip install sstv` (only `compare.py`) |
 | ML venv | new venv `imgsound-ml`, `pip install torch --index-url https://download.pytorch.org/whl/cu128`, then `requirements.txt`, then the core's module into it (its training channel takes the OFDM grid from the core: from `core/`, `$env:VIRTUAL_ENV = "$env:USERPROFILE\.venvs\imgsound-ml"; & "$env:USERPROFILE\.venvs\imgsound\Scripts\maturin.exe" develop --release -m phonon-py/Cargo.toml`); DIV2K photos in `%USERPROFILE%\datasets\div2k` |
 | core into the main venv | `& "$env:USERPROFILE\.venvs\imgsound\Scripts\maturin.exe" develop --release -m phonon-py/Cargo.toml` (from `core/`, `VIRTUAL_ENV` set) |
+| the `phonon` package into a venv (`tools/`, `lab/` import it) | from `python/`: `& $py -m pip install -e .` (editable: an edit needs no reinstall); the ML venv too: `& $ml -m pip install -e .` |
 | codec2 (comparison) | `libcodec2.dll` in `%USERPROFILE%\.venvs\codec2` (from the FreeDATA wheel, see `bench_codec2.py`); auto mode blocks loading it, the author runs it with `!` |
 
 `CARGO_TARGET_DIR` (user environment) is outside OneDrive.
@@ -67,7 +69,7 @@ The current baselines are named in [VERSIONS.md](VERSIONS.md).
 | what | command |
 |---|---|
 | PC app (Compose, no Python) | `.\gradlew.bat :desktop:run` |
-| PC app, installed copy | `.\gradlew.bat :desktop:createDistributable` then `& $py make_shortcut.py` (copies it to `%LOCALAPPDATA%\Programs\Phonon`, makes the "Phonon (new UI)" shortcut; rerun after every rebuild) |
+| PC app, installed copy | `.\gradlew.bat :desktop:createDistributable` then `& $py ../python/tools/make_shortcut.py` (copies it to `%LOCALAPPDATA%\Programs\Phonon`, makes the "Phonon (new UI)" shortcut; rerun after every rebuild) |
 | PC installer | `.\gradlew.bat :desktop:packageMsi` (needs WiX 3) |
 | Android APK | `.\gradlew.bat assembleDebug` (runs cargo-ndk) -> `app/build/outputs/apk/debug/app-debug.apk`; `adb install -r` it (only when the author asks) |
 | phone recordings | `adb pull /sdcard/Android/data/org.phonon.app/files/recordings ../out/live/phone` |
@@ -81,22 +83,22 @@ The tools make the apps' own calls on the core (`phonon/app.py`, DECISIONS I4): 
 do, the apps do. Check: `& $py -m pytest tests/test_cli.py` (~20 s).
 
 ```powershell
-& $py encode.py ../samples/test_card.png ../out/test.wav                    # picture -> WAV
-& $py decode.py ../out/test.wav ../out/test_rx.png                         # WAV -> picture, exit 0 = CRC OK
-& $py encode.py ../docs/DESIGN.md ../out/f.wav --file --modem air-16qam      # any file (or --text "msg")
-& $py decode.py ../out/f.wav ../out/received/                              # a file / message: saved under its name
-& $py encode.py SPEECH.wav ../out/v.wav --voice --modem air-16qam           # voice message (Opus 6 kbit/s)
-& $py encode.py ../samples/test_card.png ../out/e.wav --modem air-16qam --encrypt   # NOT on amateur bands
-& $py decode.py ../out/e.wav ../out/e_rx.png --passphrase PASS
-& $py keys.py new CALLSIGN                                                  # key pair, kept in %USERPROFILE%\.phonon
-& $py encode.py "CQ de CALL" ../out/s.wav --text --sign                     # signed (legal on amateur bands)
-& $py keys.py trust "CALL KEY"                                              # on the RX side (untrust, list [--lines])
-& $py encode.py ../samples/test_card.png ../out/b.wav --modem narrow-qpsk --band 1000-2000   # custom band
-& $py encode.py ../samples/test_card.png ../out/u.wav --modem ultra-16qam   # near ultrasound 17.4-20.4 kHz
-& $py encode.py ../samples/test_card.png ../out/s.wav --modem sstv-pd-120  # classic SSTV (40 modes: --help lists them)
-& $py decode.py ../out/s.wav ../out/s_rx.png                               # hears Phonon and SSTV at once (--sstv: only SSTV)
-& $py encode.py ../samples/test_card.png ../out/an.wav --modem air-analog   # the analog line scan
-& $py make_test_card.py                                                     # regenerate samples/test_card.png (--full: all cards)
+& $py tools/encode.py ../samples/test_card.png ../out/test.wav                    # picture -> WAV
+& $py tools/decode.py ../out/test.wav ../out/test_rx.png                         # WAV -> picture, exit 0 = CRC OK
+& $py tools/encode.py ../docs/DESIGN.md ../out/f.wav --file --modem air-16qam      # any file (or --text "msg")
+& $py tools/decode.py ../out/f.wav ../out/received/                              # a file / message: saved under its name
+& $py tools/encode.py SPEECH.wav ../out/v.wav --voice --modem air-16qam           # voice message (Opus 6 kbit/s)
+& $py tools/encode.py ../samples/test_card.png ../out/e.wav --modem air-16qam --encrypt   # NOT on amateur bands
+& $py tools/decode.py ../out/e.wav ../out/e_rx.png --passphrase PASS
+& $py tools/keys.py new CALLSIGN                                                  # key pair, kept in %USERPROFILE%\.phonon
+& $py tools/encode.py "CQ de CALL" ../out/s.wav --text --sign                     # signed (legal on amateur bands)
+& $py tools/keys.py trust "CALL KEY"                                              # on the RX side (untrust, list [--lines])
+& $py tools/encode.py ../samples/test_card.png ../out/b.wav --modem narrow-qpsk --band 1000-2000   # custom band
+& $py tools/encode.py ../samples/test_card.png ../out/u.wav --modem ultra-16qam   # near ultrasound 17.4-20.4 kHz
+& $py tools/encode.py ../samples/test_card.png ../out/s.wav --modem sstv-pd-120  # classic SSTV (40 modes: --help lists them)
+& $py tools/decode.py ../out/s.wav ../out/s_rx.png                               # hears Phonon and SSTV at once (--sstv: only SSTV)
+& $py tools/encode.py ../samples/test_card.png ../out/an.wav --modem air-analog   # the analog line scan
+& $py tools/make_test_card.py                                                     # regenerate samples/test_card.png (--full: all cards)
 ```
 
 `encode.py` settings (all optional; the receiver reads them from the headers): `--modem`
@@ -111,13 +113,13 @@ pieces), M4A, MP3, any rate. Keys: `%USERPROFILE%\.phonon`, the PC app's too.
 ## 6. Channel simulator and sweeps
 
 ```powershell
-& $py simulate.py IN.wav OUT.wav --channel fm --snr 8                       # profiles: --help
-& $py simulate.py IN.wav OUT.wav --channel hf_poor --snr 10                 # HF: hf_good/moderate/poor/disturbed
-& $py simulate.py IN.wav OUT.wav --channel fm_rf --cnr 8 --vox 150,500 --ppm 30   # FM radio link (fm_rf_wide: 25 kHz)
-& $py simulate.py IN.wav OUT.wav --channel ideal --ir ../out/hwtest/REC_ir.wav --snr 30   # measured path
-& $py simulate.py IN.wav OUT.wav --channel ideal --hand 0.5,0.32,10,1 --snr 30 --ppm 30  # waved hand
-& $py sweep.py --trials 3                                                   # BER / success vs SNR -> out/sweeps/sweep.png
-& $py sweep.py --channels ideal fm_fading --configs qpsk:32/4e+20 fsk4:32/4e+20   # compare settings
+& $py lab/simulate.py IN.wav OUT.wav --channel fm --snr 8                       # profiles: --help
+& $py lab/simulate.py IN.wav OUT.wav --channel hf_poor --snr 10                 # HF: hf_good/moderate/poor/disturbed
+& $py lab/simulate.py IN.wav OUT.wav --channel fm_rf --cnr 8 --vox 150,500 --ppm 30   # FM radio link (fm_rf_wide: 25 kHz)
+& $py lab/simulate.py IN.wav OUT.wav --channel ideal --ir ../out/hwtest/REC_ir.wav --snr 30   # measured path
+& $py lab/simulate.py IN.wav OUT.wav --channel ideal --hand 0.5,0.32,10,1 --snr 30 --ppm 30  # waved hand
+& $py lab/sweep.py --trials 3                                                   # BER / success vs SNR -> out/sweeps/sweep.png
+& $py lab/sweep.py --channels ideal fm_fading --configs qpsk:32/4e+20 fsk4:32/4e+20   # compare settings
 ```
 
 `--snr` is in 3 kHz; `--snr-ref average` (default, favours OFDM) or `peak` (what a
@@ -130,13 +132,13 @@ The 3-channel x 2-config x 15-SNR x 3-trial sweep takes ~10 min.
 
 | what | command | time |
 |---|---|---|
-| one-file hardware test | `& $py hwtest.py make` (left speaker), `check ../out/hwtest/REC.m4a`, `watch FOLDER` -> `out/hwtest/runN/` | 2.1 min file |
-| channel probe | `& $py probe.py make ../out/hwtest/probe.wav`, `analyze REC.m4a` (also writes `REC_ir.wav`) | 12.8 s file |
-| live A/B plans | `& $py abtest.py list`; `make PLAN`, `play PLAN`, `check PLAN REC.wav`; `loop` = PC records itself. `all` = every modem once, analog and neural included; `depth`, `lo64`, `fast` (`make fast --photo PHOTO`), `slow`, `lift` | as listed |
-| spectrogram | `& $py spectrum.py REC.wav [REC2.wav] --from 5 --to 55` -> `out/fft/` (`--format svg`) | seconds |
-| constellation | `cargo run --release -p phonon-core --example constellation -- out/live/phone/REC.wav` then `& $py constellation.py REC [REC2]` -> `out/constellation/` | seconds |
-| ours vs SSTV | `& $py compare.py --ir ../out/hwtest/ir/run5_ir.wav` -> `out/compare/` | ~20 min |
-| ours vs codec2 | `& $py compare.py --systems codec2 --ir ../out/hwtest/ir/run5_ir.wav --out ../out/compare/codec2` (the author, with `!`) | |
+| one-file hardware test | `& $py tools/hwtest.py make` (left speaker), `check ../out/hwtest/REC.m4a`, `watch FOLDER` -> `out/hwtest/runN/` | 2.1 min file |
+| channel probe | `& $py tools/probe.py make ../out/hwtest/probe.wav`, `analyze REC.m4a` (also writes `REC_ir.wav`) | 12.8 s file |
+| live A/B plans | `& $py tools/abtest.py list`; `make PLAN`, `play PLAN`, `check PLAN REC.wav`; `loop` = PC records itself. `all` = every modem once, analog and neural included; `depth`, `lo64`, `fast` (`make fast --photo PHOTO`), `slow`, `lift` | as listed |
+| spectrogram | `& $py tools/spectrum.py REC.wav [REC2.wav] --from 5 --to 55` -> `out/fft/` (`--format svg`) | seconds |
+| constellation | `cargo run --release -p phonon-core --example constellation -- out/live/phone/REC.wav` then `& $py tools/constellation.py REC [REC2]` -> `out/constellation/` | seconds |
+| ours vs SSTV | `& $py lab/compare.py --ir ../out/hwtest/ir/run5_ir.wav` -> `out/compare/` | ~20 min |
+| ours vs codec2 | `& $py lab/compare.py --systems codec2 --ir ../out/hwtest/ir/run5_ir.wav --out ../out/compare/codec2` (the author, with `!`) | |
 
 Live listening saves what it hears: the PC apps to `out/live/live_*.wav`, the phone to its
 files dir (pull above). A failure seen live is replayed on the PC (`decode.py` or "Open
@@ -146,15 +148,14 @@ recording") and becomes part of the regression corpus. Procedure and log:
 ## 8. Experiments (DESIGN.md E-numbers)
 
 All from `python/`, results under `out/eN/` unless noted. They may use all cores. The
-finished ones (E3, E5, E6 `hf_study`, E7-E10, E12, E17-E19, `stream_vs_batch`) were removed
-on 2026-12-04 (DECISIONS I4); their results are in DESIGN.md, their scripts at the tag
-`python-reference-last` (`git show python-reference-last:python/experiments/NAME.py`).
+finished ones (E3, E5, E6 `hf_study`, E7-E10, E12, E17-E19, E23, E25, `stream_vs_batch`, M7
+`degrade`, E27's `live` / `equal_airtime` / `save_irs`) were removed on 2026-12-04 (DECISIONS
+I4); their results are in DESIGN.md, their scripts in git history (most at the tag
+`python-reference-last`: `git show python-reference-last:python/experiments/NAME.py`).
 
 | E | command | time |
 |---|---|---|
-| E23 | `& $py experiments/e23_bit_loading.py` (kept: E27's `save_irs.py` uses it) | ~5 min |
-| E25 | `& $py experiments/e25_receiver_headroom.py` (`--echo`: part 2, ~1 min; kept for `save_irs.py`) | ~3 min |
-| E27 | `& $ml experiments/e27_deepjscc/train.py --name air_c16 --profile air --kind air --c 16` (GPU; never during an audio test: fan noise); export: `& $ml experiments/e27_deepjscc/export_onnx.py air_c16 ../android/models/jscc_c16` | ~1.8 h |
-| E29 | `& $py experiments/e29_snr_marks.py` | ~3 min |
-| E32 | `& $py experiments/e32_rooms.py` (`--modems`, `--name`; rooms on <= 4 processes) | ~3 min |
-| E33 | `& $py experiments/e33_radio.py` | ~2 min |
+| E27 | `& $ml lab/experiments/e27_deepjscc/train.py --name air_c16 --profile air --kind air --c 16` (GPU; never during an audio test: fan noise); export: `& $ml lab/experiments/e27_deepjscc/export_onnx.py air_c16 ../android/models/jscc_c16` | ~1.8 h |
+| E29 | `& $py lab/experiments/e29_snr_marks.py` | ~3 min |
+| E32 | `& $py lab/experiments/e32_rooms.py` (`--modems`, `--name`; rooms on <= 4 processes) | ~3 min |
+| E33 | `& $py lab/experiments/e33_radio.py` | ~2 min |

@@ -78,11 +78,11 @@ replaced (text kept at the end).
 | H5 | The apps: no core call or heavy work on the UI or microphone thread | active | 2026-12 |
 | I1 | Receivers without a shared global lock | active | 2026-12-04 |
 | I2 | A typed core API, the bindings thin wrappers over it | open | 2026-12-04 |
-| I3 | Python reaches the core through `phonon-py` only | open (with I4) | 2026-12-04 |
-| I4 | Python only on the core: no second implementation of the protocol | open; steps 1, 2, 3a done | 2026-12-04 |
+| I3 | Python reaches the core through `phonon-py` only | done (with I4) | 2026-12-04 |
+| I4 | Python only on the core: no second implementation of the protocol | open; steps 1-3 and I7 done | 2026-12-04 |
 | I5 | One Android UI: the old screens removed after parity | open | 2026-12-04 |
 | I6 | `android/` renamed `apps/` | open | 2026-12-04 |
-| I7 | `python/` split into CLI and lab | open (I4 step 4) | 2026-12-04 |
+| I7 | `python/` split into CLI and lab | done | 2026-12-04 |
 | I8 | One-shot app jobs on one bounded executor | open | 2026-12-04 |
 
 The process rules that were section G are in [RULES.md](RULES.md) section 6.
@@ -923,8 +923,8 @@ over the block's real length, not the modem's nominal rate). The older tests tha
 removed: pytest 506 tests in 6:17 -> 118 in 1:37, all green; the robust header's hopping
 check (was `test_segments.py`) moved to `test_spec.py`, now the whole signal from the
 text (equal to the core's to 1e-9, was: the strongest tone per symbol).
-**Status**: open; steps 1-3 done; left: the core's comments cite the spec (I7, the split
-of `python/`, follows).
+**Status**: open; steps 1-3 and the split of `python/` (I7) done; left: the core's
+comments cite the spec.
 
 ### I5. One Android UI: the old screens removed after parity
 **Decision**: `MainActivity`, the old `ReceiveScreen` / `TransmitScreen` and what only they
@@ -940,8 +940,15 @@ use in `android/app` go once a parity list shows the new UI does all they do.
 
 ### I7. `python/` split into CLI and lab
 **Decision**: the flat scripts in `python/` are split into the CLI (encode, decode, ...) and
-lab tools, in I4 step 4.
-**Status**: open.
+lab tools, in I4 step 4: `python/tools/` (encode, decode, keys, hwtest, probe, abtest,
+spectrum, constellation, make_test_card, make_shortcut: real sound, files, hardware) and
+`python/lab/` (sweep, simulate, compare, bench_codec2, `experiments/`: the simulator).
+The library `phonon` is installed into each venv in editable mode (`pyproject.toml`,
+`pip install -e .`), so every script imports it from its own folder without adding paths;
+the repository's folder is `phonon.ROOT`, not counted from each script's place.
+**Rejected**: each script adding `python/` to `sys.path` (one line per script, breaks on
+every move).
+**Status**: done 2026-12-04.
 
 ### I8. One-shot app jobs on one bounded executor
 **Decision**: save-as, trust, open-sealed, the probes and similar one-shot jobs in the

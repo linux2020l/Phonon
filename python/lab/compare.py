@@ -1,7 +1,7 @@
 """Compare our protocol with SSTV and codec2 data modes on the same simulated channels.
 
 Usage:
-    python compare.py [--image ../samples/test_card.png] [--channels fm ssb acoustic]
+    python lab/compare.py [--image ../samples/test_card.png] [--channels fm ssb acoustic]
                       [--ir ../out/hwtest/ir/run5_ir.wav] [--snrs 0 4 8 12 16 20 25 30]
                       [--trials 2] [--ppm 30] [--out ../out/compare/compare]
                       [--systems ours sstv codec2]

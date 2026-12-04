@@ -15,9 +15,9 @@ Part B, "vox": VOX attack 50-300 ms (hang 0.5 s, squelch tail 0.15 s), lead-in t
 (ProtocolParams.lead_in_s, PROTOCOL 3.1), at a high CNR: how much lead-in the VOX needs.
 It also lists each transmission's longest pause, which would unkey a VOX with a shorter hang.
 
-    python experiments/e33_radio.py                    # both parts -> out/e33/
-    python experiments/e33_radio.py --part cnr --seeds 2
-    python experiments/e33_radio.py --report           # tables + plot from out/e33/results.json
+    python lab/experiments/e33_radio.py                    # both parts -> out/e33/
+    python lab/experiments/e33_radio.py --part cnr --seeds 2
+    python lab/experiments/e33_radio.py --report           # tables + plot from out/e33/results.json
 
 All cases: payload 1000 random bytes, 30 ppm clock error. Not normative.
 """
@@ -34,10 +34,8 @@ from pathlib import Path
 
 import numpy as np
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
+from phonon import ROOT
 
-ROOT = HERE.parent.parent
 OUT = ROOT / "out" / "e33"
 FS = 48000
 MODEMS = ["fsk4", "narrow-bpsk", "narrow-qpsk", "narrow-16qam"]

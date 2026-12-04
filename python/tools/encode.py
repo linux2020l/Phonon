@@ -1,17 +1,17 @@
 """Encode an image, any file or a text message into a WAV file.
 
 Usage:
-    python encode.py IMAGE OUT.wav [--modem narrow-bpsk] [--mode whole|tiles|strips|hybrid]
+    python tools/encode.py IMAGE OUT.wav [--modem narrow-bpsk] [--mode whole|tiles|strips|hybrid]
                      [--fec ldpc|ldpc23|ldpc12|rs] [--quality 50] [--grey] [--size 720p]
                      [--width W --height H] [--rs-parity 32] [--depth N] [--repair 10]
                      [--fm-comp] [--band 1000-2000]
-    python encode.py ANY_FILE OUT.wav --file [--modem ...]        # the file as it is
-    python encode.py "message text" OUT.wav --text [--modem ...]  # a text message
-    python encode.py SPEECH.wav OUT.wav --voice [--modem ...]     # a voice message (Opus 6 kbit/s)
-    python encode.py IMAGE OUT.wav --modem sstv-pd-120            # classic SSTV (not Phonon)
-    python encode.py IMAGE OUT.wav --modem air-analog             # the analog line scan
+    python tools/encode.py ANY_FILE OUT.wav --file [--modem ...]        # the file as it is
+    python tools/encode.py "message text" OUT.wav --text [--modem ...]  # a text message
+    python tools/encode.py SPEECH.wav OUT.wav --voice [--modem ...]     # a voice message (Opus 6 kbit/s)
+    python tools/encode.py IMAGE OUT.wav --modem sstv-pd-120            # classic SSTV (not Phonon)
+    python tools/encode.py IMAGE OUT.wav --modem air-analog             # the analog line scan
 
-The modems are the apps' list (python encode.py --help shows it), fastest first:
+The modems are the apps' list (python tools/encode.py --help shows it), fastest first:
 air (speaker -> mic, close, up to 20 kHz), ultra (above most people's hearing), room
 (across a room), narrow (FM / SSB radio), fsk4 (the most robust), the analog and neural
 picture modems, and the classic SSTV modes (sstv-...). --band LO-HI moves an OFDM modem
@@ -23,12 +23,12 @@ The work is done by the same calls on the Rust core as in the phone and PC apps
 recording turned into Opus (PyAV).
 
 Examples:
-    python encode.py ../samples/test_card.png ../out/test_card.wav
-    python encode.py ../samples/test_card.png ../out/fast.wav --modem narrow-qpsk
-    python encode.py ../samples/test_card.png ../out/loop.wav --repair 100   # broadcast
-    python encode.py ../docs/DESIGN.md ../out/design.wav --file --modem air-16qam
-    python encode.py "Test, test" ../out/msg.wav --text --modem narrow-qpsk
-    python encode.py ../samples/test_card.png ../out/band.wav --modem narrow-qpsk --band 1000-2000
+    python tools/encode.py ../samples/test_card.png ../out/test_card.wav
+    python tools/encode.py ../samples/test_card.png ../out/fast.wav --modem narrow-qpsk
+    python tools/encode.py ../samples/test_card.png ../out/loop.wav --repair 100   # broadcast
+    python tools/encode.py ../docs/DESIGN.md ../out/design.wav --file --modem air-16qam
+    python tools/encode.py "Test, test" ../out/msg.wav --text --modem narrow-qpsk
+    python tools/encode.py ../samples/test_card.png ../out/band.wav --modem narrow-qpsk --band 1000-2000
 
 decode.py needs none of these settings: every segment header announces them.
 """
@@ -129,7 +129,7 @@ def main() -> int:
         key = app.use_keys()
         signer = app.call_json("key_info")
         if not signer:
-            print(f"ERROR: no signing key yet in {key}: python keys.py new CALLSIGN")
+            print(f"ERROR: no signing key yet in {key}: python tools/keys.py new CALLSIGN")
             return 2
         print(f"Signed:   by {signer['callsign']}, fingerprint {signer['fingerprint']}")
 

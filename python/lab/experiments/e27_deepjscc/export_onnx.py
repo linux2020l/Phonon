@@ -10,8 +10,8 @@ input = the values back in place, clipped at +-4, and log10 of their reliability
     decoder: lat (1, C + C/2, H/16, W/16) -> img (1, 3, H, W) in 0..1
 
     $ml = "$env:USERPROFILE\\.venvs\\imgsound-ml\\Scripts\\python.exe"
-    & $ml experiments/e27_deepjscc/export_onnx.py air_c16 ../android/models/jscc_c16
-    & $ml experiments/e27_deepjscc/export_onnx.py air_h16 ../android/models/jscc_h16
+    & $ml lab/experiments/e27_deepjscc/export_onnx.py air_c16 ../android/models/jscc_c16
+    & $ml lab/experiments/e27_deepjscc/export_onnx.py air_h16 ../android/models/jscc_h16
 Writes NAME_enc.onnx and NAME_dec.onnx and checks them against PyTorch (onnxruntime).
 """
 from __future__ import annotations
@@ -27,8 +27,8 @@ from onnx import helper, numpy_helper
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from model import load_model         # noqa: E402
+from phonon import ROOT              # noqa: E402
 
-ROOT = HERE.parents[2]
 
 
 def to_fp16_weights(path: Path) -> None:

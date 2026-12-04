@@ -2,11 +2,11 @@
 change of the room or the phone's placement hits both alike. LEFT speaker only (two
 speakers make an echo that breaks dense QAM, DESIGN E16).
 
-    python abtest.py list                       # the plans, their variants and length
-    python abtest.py make depth                 # -> ../out/abtest/depth/plan.wav + plan.json
-    python abtest.py play depth                 # play it (left speaker), a few minutes
-    python abtest.py check depth REC.wav        # the phone's recording of it: per variant
-    python abtest.py loop depth                 # play AND record with this PC's microphone
+    python tools/abtest.py list                       # the plans, their variants and length
+    python tools/abtest.py make depth                 # -> ../out/abtest/depth/plan.wav + plan.json
+    python tools/abtest.py play depth                 # play it (left speaker), a few minutes
+    python tools/abtest.py check depth REC.wav        # the phone's recording of it: per variant
+    python tools/abtest.py loop depth                 # play AND record with this PC's microphone
 
 The phone listens in the app's Receive tab with "Save audio" on; its recording (one file
 for the whole plan) is fetched with adb pull or Telegram. `check` matches it to the plan
@@ -47,16 +47,14 @@ from __future__ import annotations
 import argparse
 import base64
 import json
-import sys
 from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from phonon import app, audio_io, measure, pictures, recordings  # noqa: E402
+from phonon import ROOT, app, audio_io, measure, pictures, recordings
 
 SR = 48000
-OUT = Path(__file__).resolve().parent.parent / "out" / "abtest"
+OUT = ROOT / "out" / "abtest"
 GAP_S = 4.0            # silence between transmissions (the receiver resets in between)
 SEED = 42
 
@@ -85,7 +83,7 @@ def _lo64_plan():
 
 
 DATA_S = 8.0          # "all": seconds of data per modem (plus preamble, header, repair)
-TEST_CARD = Path(__file__).resolve().parent.parent / "samples" / "test_card.png"
+TEST_CARD = ROOT / "samples" / "test_card.png"
 
 
 def _data_bytes(name: str) -> int:

@@ -15,9 +15,9 @@ with TX / RX on both apps ("Phonon v0.2 · TX-7 · RX-15 · Rust core"). Its one
 file VERSION in the repository root: the Gradle builds read it (versionName, the PC
 installer's version) and so does this module (the modem table, make_modem_table.py).
 """
-from pathlib import Path
+from . import ROOT
 
-APP_VERSION = (Path(__file__).resolve().parents[2] / "VERSION").read_text(encoding="utf-8").strip()
+APP_VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
 TX_VERSION = "TX-7"
 RX_VERSION = "RX-15"
 

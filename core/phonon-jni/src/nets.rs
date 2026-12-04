@@ -1,5 +1,5 @@
 //! The neural modems' networks (DeepJSCC, DESIGN E27): ONNX files exported by
-//! python/experiments/e27_deepjscc/export_onnx.py, run on the CPU with tract (MIT /
+//! python/lab/experiments/e27_deepjscc/export_onnx.py, run on the CPU with tract (MIT /
 //! Apache-2.0, pure Rust: the same code on Android and the PC).
 //!
 //!   encoder: img (1, 3, H, W) in 0..1 -> lat (1, C, H/16, W/16)

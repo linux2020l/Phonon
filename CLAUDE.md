@@ -88,10 +88,10 @@ cargo test --release -p phonon-core                         # (core/) ~1 min
 cargo run --release -p phonon-core --example stream_regress -- run ../out/regress/NAME.json   # (core/) ~4 min
 cargo run --release -p phonon-core --example stream_regress -- compare A.json B.json
 .\gradlew.bat :shared:desktopTest                           # (android/) Kotlin + UI, ~1.5 min
-.\gradlew.bat :desktop:createDistributable; & $py ../python/make_shortcut.py   # (android/) rebuild + install the PC app
+.\gradlew.bat :desktop:createDistributable; & $py ../python/tools/make_shortcut.py   # (android/) rebuild + install the PC app
 & $py -m pytest                                             # (python/) ~2 min
-& $py encode.py ../samples/test_card.png ../out/test.wav    # (python/) picture -> WAV
-& $py decode.py ../out/test.wav ../out/test_rx.png          # WAV -> picture, exit 0 = CRC OK
+& $py tools/encode.py ../samples/test_card.png ../out/test.wav    # (python/) picture -> WAV
+& $py tools/decode.py ../out/test.wav ../out/test_rx.png          # WAV -> picture, exit 0 = CRC OK
 ```
 
 ## 6. Conventions that are easy to get wrong

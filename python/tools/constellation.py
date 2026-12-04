@@ -1,6 +1,6 @@
 """What the OFDM receiver saw, point by point: which carriers a room (or a radio) spoils.
 
-    python constellation.py NAME [NAME2 ...] [--tx N] [--dir DIR] [--format png|svg|pdf]
+    python tools/constellation.py NAME [NAME2 ...] [--tx N] [--dir DIR] [--format png|svg|pdf]
 
 NAME is a recording (out/live/phone/live_X.wav) or its stem (live_X). First write its
 dump with the Rust core (the receiver the apps run, first pass only):
@@ -31,7 +31,7 @@ import sys
 
 import numpy as np
 
-ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from phonon import ROOT
 FIELDS = 7  # z.re, z.im, ideal.re, ideal.im, weight, carrier index, dump index
 
 
@@ -173,7 +173,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("names", nargs="+", help="recordings or their stems")
     ap.add_argument("--tx", type=int, help="only this transmission (0 = the first)")
-    ap.add_argument("--dir", default=os.path.join(ROOT, "out", "constellation"))
+    ap.add_argument("--dir", default=str(ROOT / "out" / "constellation"))
     ap.add_argument("--format", default="png", choices=["png", "svg", "pdf"])
     a = ap.parse_args()
     curves = []

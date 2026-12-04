@@ -182,8 +182,10 @@ before a picture's state. No `unsafe` holds any of this together.
 **Python** (`python/`, no protocol of its own: everything on the core through `phonon-py`):
 `phonon/` = `app` + `pictures` (the apps' calls, as `Core.kt` / `Pictures.kt`), `measure`
 (sweeps), `recordings` (transmissions in a recording), `channel` (lab simulator),
-`hwtest`, `probe`, `voice`, `audio_io`, `versions`; top-level scripts and `experiments/`
-([COMMANDS.md](COMMANDS.md)), `tests/`.
+`hwtest`, `probe`, `voice`, `audio_io`, `versions`, `ROOT` (the repository's folder);
+`tools/` (the CLI and the hardware tools), `lab/` (sweeps, simulator, comparisons,
+`lab/experiments/`), `tests/` ([COMMANDS.md](COMMANDS.md)). `pyproject.toml` makes
+`phonon` importable from all of them (`pip install -e .`).
 
 ## 7. Agreed changes (2026-12-04)
 
@@ -198,7 +200,7 @@ the order in [ROADMAP.md](ROADMAP.md) 1.
 | I4 | Python only on the core: the CLI, the lab and `test_spec.py` stay; the Python protocol (TX and RX), the PySide GUI and the finished experiments go (4 steps) | steps 1-3 done 2026-12-04 (vectors and `test_spec.py` on the core; `sweep.py` on the core; GUI, parity tests, finished experiments removed; every tool on the core, the Python protocol removed); left: the core's comments cite the spec |
 | I5 | The old Android screens are removed after a parity list | open |
 | I6 | `android/` renamed `apps/` (it holds the PC app too) | open |
-| I7 | `python/` split into CLI and lab | open, in I4 step 4 |
+| I7 | `python/` split into CLI and lab (`tools/`, `lab/`) | done 2026-12-04 |
 | I8 | One-shot Kotlin jobs (save-as, trust, open-sealed, probes) on one bounded executor | open, UI level |
 
 ## 8. Known gaps

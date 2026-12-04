@@ -8,8 +8,8 @@ picture in out/e27/NAME/.
 
     # ML venv (PyTorch + CUDA), from python/:
     $ml = "$env:USERPROFILE\\.venvs\\imgsound-ml\\Scripts\\python.exe"
-    & $ml experiments/e27_deepjscc/train.py --name air_c16 --profile air --kind air --c 16
-    & $ml experiments/e27_deepjscc/train.py --name fm_c32 --profile narrow --kind fm --c 32 --snr 0 30
+    & $ml lab/experiments/e27_deepjscc/train.py --name air_c16 --profile air --kind air --c 16
+    & $ml lab/experiments/e27_deepjscc/train.py --name fm_c32 --profile narrow --kind fm --c 32 --snr 0 30
     # the plan line says how long (it measures the first 50 steps)
 """
 from __future__ import annotations
@@ -29,8 +29,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from channel_t import OfdmChannel        # noqa: E402
 from model import DeepJSCC               # noqa: E402
+from phonon import ROOT                  # noqa: E402
 
-ROOT = HERE.parents[2]
 DATA = Path(os.environ["USERPROFILE"]) / "datasets" / "div2k"
 TEST_CARD = ROOT / "samples" / "test_card.png"
 

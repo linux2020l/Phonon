@@ -1,6 +1,6 @@
 """Create the Phonon shortcuts (Desktop and Start menu) on Windows.
 
-    python make_shortcut.py
+    python tools/make_shortcut.py
 
 "Phonon (new UI)": the PC app on the shared Compose UI (android/desktop, no Python).
 Build it first, from android/:  .\\gradlew.bat :desktop:createDistributable
@@ -21,9 +21,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-BUILT = HERE.parent / "android" / "desktop" / "build" / "compose" / "binaries" / "main" / "app" / "Phonon"
-ICON = HERE.parent / "android" / "desktop" / "icon.ico"   # docs/design/icon/make_icons.py
+from phonon import ROOT
+
+BUILT = ROOT / "android" / "desktop" / "build" / "compose" / "binaries" / "main" / "app" / "Phonon"
+ICON = ROOT / "android" / "desktop" / "icon.ico"   # docs/design/icon/make_icons.py
 
 
 def shortcut(name: str, target: Path, args: str, workdir: Path, icon: Path) -> str:

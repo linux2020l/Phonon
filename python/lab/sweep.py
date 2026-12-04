@@ -1,7 +1,7 @@
 """Measure BER, packet loss and image success versus SNR.
 
 Usage:
-    python sweep.py [--channels ideal fm acoustic] [--configs fsk4:32/4e+20 qpsk:32/4e+20]
+    python lab/sweep.py [--channels ideal fm acoustic] [--configs fsk4:32/4e+20 qpsk:32/4e+20]
                     [--snr-min -2] [--snr-max 12] [--snr-step 1] [--ppm 0]
                     [--trials 3] [--bytes 4000] [--seed 1] [--out ../out/sweeps/sweep]
                     [--ir ../out/hwtest/REC_ir.wav ...]   (measured channels)

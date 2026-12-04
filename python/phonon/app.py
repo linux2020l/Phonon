@@ -23,9 +23,8 @@ from pathlib import Path
 
 import phonon_core as _core
 
-from . import pictures
+from . import ROOT, pictures
 
-ROOT = Path(__file__).resolve().parents[2]
 MODELS = ROOT / "android" / "models"       # the neural modems' networks (ONNX, in git: F5)
 CHUNK = 65536                              # bytes of a recording read at a time
 

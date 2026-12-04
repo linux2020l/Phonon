@@ -19,7 +19,7 @@ kotlin { jvmToolchain(17) }
 sourceSets["main"].resources.srcDir("../../samples")
 // Ferris and the GitHub mark for Settings -> About (../brand/README.md)
 sourceSets["main"].resources.srcDir("../brand")
-// the neural modems' networks (ONNX, python/experiments/e27_deepjscc/export_onnx.py)
+// the neural modems' networks (ONNX, python/lab/experiments/e27_deepjscc/export_onnx.py)
 sourceSets["main"].resources.srcDir("../models")
 // IBM Plex Sans + Mono for UI v2 (../fonts, SIL OFL 1.1: OFL-IBM-Plex.txt)
 sourceSets["main"].resources.srcDir("../fonts")

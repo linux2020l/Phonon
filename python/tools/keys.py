@@ -6,11 +6,11 @@ Keys are kept OUTSIDE the project, in %USERPROFILE%\\.phonon\\ (PHONON_HOME move
   trusted_keys.txt   'CALLSIGN KEY' lines of the stations you trust
 
 Usage:
-    python keys.py new CALLSIGN       make your key pair (once; refuses to overwrite)
-    python keys.py show               your public key line + fingerprint, to share
-    python keys.py trust "CALLSIGN KEY"   add another station's public key
-    python keys.py untrust "CALLSIGN KEY" remove one
-    python keys.py list               the trusted keys
+    python tools/keys.py new CALLSIGN       make your key pair (once; refuses to overwrite)
+    python tools/keys.py show               your public key line + fingerprint, to share
+    python tools/keys.py trust "CALLSIGN KEY"   add another station's public key
+    python tools/keys.py untrust "CALLSIGN KEY" remove one
+    python tools/keys.py list               the trusted keys
 
 Then: encode.py ... --sign   (decode.py says who signed it and whether it is valid)
 The work is done by the apps' calls on the Rust core (phonon/app.py).

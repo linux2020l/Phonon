@@ -1,8 +1,8 @@
 """Measure a real audio path (speaker -> mic, radio, cable) with a probe signal.
 
 Usage:
-    python probe.py make OUT.wav                 # write the probe (12.8 s)
-    python probe.py analyze REC.(wav|m4a|...)    # report + plot REC_probe.png
+    python tools/probe.py make OUT.wav                 # write the probe (12.8 s)
+    python tools/probe.py analyze REC.(wav|m4a|...)    # report + plot REC_probe.png
 
 Play OUT.wav through the path under test at the SAME volume you will use for
 real transmissions, record it (any format, any sample rate; start recording
@@ -11,8 +11,8 @@ core/phonon-core/src/probe.rs for what is measured and how (the same code as the
 apps' Channel screen).
 
 Example:
-    python probe.py make ../out/hwtest/probe.wav
-    python probe.py analyze ../out/hwtest/rec_probe_1m.m4a
+    python tools/probe.py make ../out/hwtest/probe.wav
+    python tools/probe.py analyze ../out/hwtest/rec_probe_1m.m4a
 """
 
 import argparse

@@ -1,7 +1,7 @@
 //! What the OFDM receiver saw, point by point: a recording through the streaming receiver
 //! (file mode, as stream_regress and the apps' "Open recording" read it), with every
 //! demodulated block's equalised data points written out (ofdm_rx::set_block_dump).
-//! python/constellation.py draws them: the constellation coloured by frequency, SNR / EVM
+//! python/tools/constellation.py draws them: the constellation coloured by frequency, SNR / EVM
 //! per carrier, SNR per block in time. Diagnostics only; the receiver is not changed.
 //!
 //! Run from core/ (paths relative to the project root, or absolute):

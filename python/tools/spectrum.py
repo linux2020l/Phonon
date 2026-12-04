@@ -1,6 +1,6 @@
 """High-resolution spectrum of a recording: what the room, the speaker and the mic did.
 
-    python spectrum.py REC.wav [REC2.wav ...] [--from S] [--to S] [--out DIR]
+    python tools/spectrum.py REC.wav [REC2.wav ...] [--from S] [--to S] [--out DIR]
 
 For each recording, writes DIR/NAME.png (default out/fft/) with two panels:
   1. a spectrogram (8192-point FFT = 5.9 Hz bins, 50 % overlap), time downwards like

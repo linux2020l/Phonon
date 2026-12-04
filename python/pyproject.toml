@@ -1,0 +1,20 @@
+# Makes the library `phonon` importable from every folder (tools/, lab/, tests/): install it
+# once per venv in "editable" mode, from python/:
+#     & $py -m pip install -e .
+# Editable = pip links this folder instead of copying it, so an edit needs no reinstall.
+# Only the package `phonon` is installed; the scripts in tools/ and lab/ are run by path.
+# The dependencies stay in requirements.txt (the core module `phonon_core` comes from
+# core/phonon-py through maturin, COMMANDS 1).
+[build-system]
+requires = ["setuptools>=77"]   # 77: the license as an SPDX string
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "phonon-tools"
+version = "0.1.0"
+description = "Phonon's Python tools (CLI, lab), all on the Rust core"
+requires-python = ">=3.10"
+license = "GPL-3.0-or-later"
+
+[tool.setuptools]
+packages = ["phonon"]

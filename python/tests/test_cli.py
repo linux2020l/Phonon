@@ -13,16 +13,16 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from phonon import app, pictures
+from phonon import ROOT, app, pictures
 
-HERE = Path(__file__).resolve().parent.parent          # python/
-CARD = HERE.parent / "samples" / "test_card.png"
+TOOLS = ROOT / "python" / "tools"                       # the scripts (they import phonon: pip install -e)
+CARD = ROOT / "samples" / "test_card.png"
 MODEM = "air-16qam"                                     # fast: a picture in ~5 s of sound
 
 
 def run(tool: str, *args, home: Path, check_code: int | None = 0) -> subprocess.CompletedProcess:
     env = {**os.environ, "PHONON_HOME": str(home), "PYTHONIOENCODING": "utf-8"}
-    p = subprocess.run([sys.executable, str(HERE / tool), *map(str, args)], cwd=HERE, env=env,
+    p = subprocess.run([sys.executable, str(TOOLS / tool), *map(str, args)], cwd=TOOLS, env=env,
                        capture_output=True, text=True, encoding="utf-8", timeout=300)
     if check_code is not None:
         assert p.returncode == check_code, p.stdout + p.stderr

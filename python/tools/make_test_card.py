@@ -8,8 +8,8 @@ It has smooth gradients, sharp edges and small text, which makes compression
 artifacts and transmission errors easy to see.
 
 Usage (from the python/ folder):
-    python make_test_card.py          # samples/test_card.png
-    python make_test_card.py --full   # samples/test_card_full.png
+    python tools/make_test_card.py          # samples/test_card.png
+    python tools/make_test_card.py --full   # samples/test_card_full.png
 """
 import sys
 
@@ -18,7 +18,9 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
-SAMPLES = Path(__file__).resolve().parent.parent / "samples"
+from phonon import ROOT
+
+SAMPLES = ROOT / "samples"
 
 
 def main(W: int = 640, H: int = 480, out: Path = SAMPLES / "test_card.png") -> None:
