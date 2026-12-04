@@ -284,3 +284,42 @@ data class KeyInfo(
     /** "CALLSIGN KEY": what another station pastes to trust it */
     val line: String = "",
 )
+
+// --- the channel test (phonon-api probe.rs) --------------------------------------------------
+
+/** One band of the path: its SNR, the echo's SIR, the two together (phonon-api probe.rs Band). */
+@Serializable
+data class ProbeBand(
+    val name: String = "",
+    val lo: Double = 0.0,
+    val hi: Double = 0.0,
+    val snr: Double = 0.0,
+    val sir: Double = 0.0,
+    val eff: Double = 0.0,
+)
+
+/** A modem's SNR in its band against what it needs (phonon-api probe.rs ModemMargin). */
+@Serializable
+data class ModemMargin(
+    val id: String = "",
+    val profile: String = "",
+    val need: Double = 0.0,
+    val eff: Double = 0.0,
+    val margin: Double = 0.0,
+)
+
+/** What a recording of the probe says (phonon-api probe.rs ProbeView). */
+@Serializable
+data class ProbeView(
+    @SerialName("clock_ppm") val clockPpm: Double = 0.0,
+    @SerialName("freq_offset_hz") val freqOffsetHz: Double = 0.0,
+    @SerialName("peak_dbfs") val peakDbfs: Double = 0.0,
+    val clipped: Int = 0,
+    @SerialName("noise_dbfs_3k") val noiseDbfs3k: Double = 0.0,
+    val bands: List<ProbeBand> = emptyList(),
+    @SerialName("extra_bands") val extraBands: List<ProbeBand> = emptyList(),
+    /** the response on ~240 log-spaced points: [Hz, dB] each */
+    val response: List<List<Double>> = emptyList(),
+    val warnings: List<String> = emptyList(),
+    val modems: List<ModemMargin> = emptyList(),
+)

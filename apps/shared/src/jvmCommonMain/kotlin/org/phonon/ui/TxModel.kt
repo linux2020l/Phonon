@@ -172,14 +172,12 @@ object TxModel {
 
     /** Our modems (by raw bit rate, fastest first) and the 40 SSTV modes, by family. */
     val modems: List<ModemChoice> by lazy {
-        fun pairs(name: String) = Json.parseToJsonElement(Core.str(name)).jsonArray.map {
-            it.jsonArray[0].jsonPrimitive.content to it.jsonArray[1].jsonPrimitive.content }
         // by raw bit rate, fastest first (the author: the core's order is by the time for a
         // small file, which put 4096QAM third)
         // tabs (the author, 2026-11-29): Phonon = digital + the analog line scan, Neural = "-ml"
-        pairs("modem_choices").map { (id, l) -> ModemChoice(id, l, if (id.endsWith("-ml")) "neural" else "digital") }
+        org.phonon.app.CoreModems.choices().map { (id, l) -> ModemChoice(id, l, if (id.endsWith("-ml")) "neural" else "digital") }
             .sortedByDescending { it.rawKbps ?: -1.0 } +
-            pairs("sstv_choices").map { (id, l) -> ModemChoice(id, l, "sstv") }
+            org.phonon.app.CoreModems.sstvChoices().map { (id, l) -> ModemChoice(id, l, "sstv") }
     }
 
     /** No packets / FEC / Send more / encryption: the analog line scan, SSTV, the neural modems. */
@@ -208,7 +206,7 @@ object TxModel {
     fun sendModem(): String {
         if (band == "own" || analogLike) return modem
         val (lo, hi) = band.split("-").map { it.toInt() }
-        return runCatching { if (Core.str("takes_band", modem) == "True") Core.str("modem_with_band", modem, lo, hi) else modem }
+        return runCatching { if (org.phonon.app.CoreModems.takesBand(modem)) org.phonon.app.CoreModems.withBand(modem, lo, hi) else modem }
             .getOrDefault(modem)
     }
 

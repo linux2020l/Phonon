@@ -125,6 +125,28 @@ class CoreContractTest {
     }
 
     @Test
+    fun modemAndProbeAnswersMatchTheKotlinClasses() {
+        // the lists: [id, label] pairs
+        for (call in listOf("modem_choices", "sstv_choices")) {
+            val list = strict.decodeFromString<List<List<String>>>(Core.str(call))
+            assertTrue(list.size > 10 && list.all { it.size == 2 }, "$call: $list")
+        }
+        // the probe played straight into the analysis (left channel, 0.5 s of quiet around it)
+        val st = Core.bytes("probe_pcm16", "both", 1.0)
+        val n = st.size / 4
+        val pad = 24000
+        val mono = ByteArray((n + 2 * pad) * 2)
+        for (i in 0 until n) { mono[2 * (pad + i)] = st[4 * i]; mono[2 * (pad + i) + 1] = st[4 * i + 1] }
+        val json = Core.strWith("probe_analyze", arrayOf(mono))
+        val view = txAnswer(ProbeView.serializer(), json, ProbeView())
+        assertTrue(view.modems.isNotEmpty() && view.bands.isNotEmpty() && view.response.all { it.size == 2 }, view.toString())
+        val o = Json.parseToJsonElement(json).jsonObject
+        allSent(ProbeBand.serializer(), ProbeBand(), (o["bands"] as kotlinx.serialization.json.JsonArray)[0].jsonObject.keys)
+        allSent(ModemMargin.serializer(), ModemMargin(), (o["modems"] as kotlinx.serialization.json.JsonArray)[0].jsonObject.keys)
+        view.bands.forEach { strict.encodeToString(ProbeBand.serializer(), it) }
+    }
+
+    @Test
     fun keyAnswersMatchTheKotlinClasses() {
         assertEquals("{}", Core.str("key_info"))                 // no key yet: CoreKeys.mine() = null
         val made = txAnswer(KeyInfo.serializer(), Core.str("make_key", "N0KEY"), KeyInfo())

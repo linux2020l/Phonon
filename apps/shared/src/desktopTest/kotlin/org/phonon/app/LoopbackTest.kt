@@ -73,7 +73,7 @@ class LoopbackTest {
         assumeTrue("run with -Pbig", System.getProperty("phonon.big") == "1")
         val src = photo(3840, 2160)
         val sizes = CoreTx.sizePresets().sizes.filter { it.name != "original" }.map { o -> o.name to (o.limit[0] to o.limit[1]) }
-        val modems = Json.parseToJsonElement(Core.str("modem_choices")).jsonArray.map { it.jsonArray[0].jsonPrimitive.content }
+        val modems = CoreModems.choices().map { it.first }
             .filter { !it.endsWith("-analog") && !it.endsWith("-ml") }   // neural modems: NeuralTest (needs the models)
         val failures = mutableListOf<String>()
         for (m in modems) {
@@ -105,7 +105,7 @@ class LoopbackTest {
     @Test
     fun autoTiled4kArrivesWhole() {
         assumeTrue("run with -Pbig", System.getProperty("phonon.big") == "1")
-        val modem = Json.parseToJsonElement(Core.str("modem_choices")).jsonArray.first().jsonArray[0].jsonPrimitive.content
+        val modem = CoreModems.choices().first().first
         val (enc, air) = build(photo(3840, 2160), 3840 to 2160, modem)
         val grid = enc.autoGrid
         println("LOOP 4K on $modem: airtime %.1f s, auto_grid %s".format(air, grid))

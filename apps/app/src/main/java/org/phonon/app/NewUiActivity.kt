@@ -164,7 +164,7 @@ class NewUiActivity : ComponentActivity() {
         UiHooks.clipboard = { clipboard() }
         UiHooks.asset = { n -> runCatching { assets.open(n).use { it.readBytes() } }.getOrNull() }
         enableEdgeToEdge()
-        val about = runCatching { Core.str("about") }.getOrElse { "Phonon (core not loaded: ${it.message})" }
+        val about = runCatching { CoreModems.about() }.getOrElse { "Phonon (core not loaded: ${it.message})" }
         setContent {
             Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) { PhononMain(about) }
         }

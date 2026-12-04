@@ -21,7 +21,7 @@ Updated 2026-12-04. A finding on the side of a step goes in here, not into the s
    `phonon-ffi` (I3) out: done; `python/` split into `tools/` + `lab/` (I7): done; the core's
    comments cite the spec: done) -> I5
    remove the old Android screens (parity list first): done -> I6 rename `android/` to `apps/`: done
-   -> I2 the typed core API, step by step (steps 1-2 done 2026-12-04; 3a receiver, 3b transmitter, 3c keys done; 3d-e, 4 next).
+   -> I2 the typed core API, step by step (steps 1-2 done 2026-12-04; 3a-3d done (receiver, transmitter, keys, modems + probe); 3e, 4 next).
    I8 (one executor for one-shot Kotlin jobs): done 2026-12-04.
 2. **Automated UI tests** (UI rework, RULES 5): a UI test with every new feature;
    Settings, Keys, Channel and Transmit's text / voice / file / queue states into

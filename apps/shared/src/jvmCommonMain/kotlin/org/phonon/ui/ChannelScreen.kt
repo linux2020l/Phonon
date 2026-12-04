@@ -93,8 +93,7 @@ private fun ChannelVerdict() {
     val sig = LocalSignal.current
     val t = TxModel
     val order = t.modems.map { it.id }
-    val modems = r["modems"]!!.jsonArray.map { it.jsonObject }
-        .map { Triple(it["id"]!!.jsonPrimitive.content, it["margin"]!!.jsonPrimitive.double, it["eff"]!!.jsonPrimitive.double) }
+    val modems = r.modems.map { Triple(it.id, it.margin, it.eff) }
     // fastest = the highest net data rate (overhead aside: a small picture's airtime is all
     // preamble and header); the core's table order fills in until the rates are known
     androidx.compose.runtime.LaunchedEffect(r) { ChannelModel.computeRates(modems.map { it.first }) }
@@ -134,25 +133,23 @@ private fun ChannelPath() {
     val sig = LocalSignal.current
     Section(tr("The path")) {
         ResponsePlot(r)
-        r["bands"]!!.jsonArray.map { it.jsonObject }.forEach { b ->
+        r.bands.forEach { b ->
             Text(String.format(Locale.US, "%-6s %5.0f-%5.0f Hz  SNR %4.0f  echo %4.0f  → %4.0f dB",
-                b["name"]!!.jsonPrimitive.content, b["lo"]!!.jsonPrimitive.double, b["hi"]!!.jsonPrimitive.double,
-                b["snr"]!!.jsonPrimitive.double, b["sir"]!!.jsonPrimitive.double, b["eff"]!!.jsonPrimitive.double),
+                b.name, b.lo, b.hi, b.snr, b.sir, b.eff),
                 fontSize = 12.sp, fontFamily = FontFamily.Monospace)
         }
         Text(String.format(Locale.US, "clock %+.0f ppm · tuning %+.1f Hz · input peak %.0f dBFS · noise %.0f dBFS (3 kHz)",
-            r["clock_ppm"]!!.jsonPrimitive.double, r["freq_offset_hz"]!!.jsonPrimitive.double,
-            r["peak_dbfs"]!!.jsonPrimitive.double, r["noise_dbfs_3k"]!!.jsonPrimitive.double), fontSize = 12.sp)
-        r["warnings"]!!.jsonArray.forEach { Text(tr("⚠ ") + it.jsonPrimitive.content, fontSize = 12.sp, color = sig.warn) }
+            r.clockPpm, r.freqOffsetHz, r.peakDbfs, r.noiseDbfs3k), fontSize = 12.sp)
+        r.warnings.forEach { Text(tr("⚠ ") + it, fontSize = 12.sp, color = sig.warn) }
         Hint(tr("SNR: the band's signal over the noise floor; echo: the useful sound over the echo that comes too late for the modem's guard time; → both together."))
     }
 }
 
 /** The frequency response: dB (0 = its best) over a log frequency axis, 100 Hz - 22 kHz. */
 @Composable
-private fun ResponsePlot(r: JsonObject) {
+private fun ResponsePlot(r: org.phonon.app.ProbeView) {
     val sig = LocalSignal.current
-    val pts = r["response"]!!.jsonArray.map { it.jsonArray.let { p -> p[0].jsonPrimitive.double to p[1].jsonPrimitive.double } }
+    val pts = r.response.map { it[0] to it[1] }
     if (pts.size < 2) return
     val top = pts.maxOf { it.second }
     Column {

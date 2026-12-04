@@ -61,8 +61,7 @@ class UiAuditBench {
             val r = (128 + 100 * Math.sin(x / 700.0) * Math.cos(y / 500.0) + rnd.nextInt(40) - 20).toInt().coerceIn(0, 255)
             (0xFF shl 24) or (r shl 16) or ((x * 255 / w) shl 8) or (y * 255 / h) }
         val src = PlatformImages.png(Pixels(w, h, px))
-        val modems = kotlinx.serialization.json.Json.parseToJsonElement(Core.str("modem_choices")).let { it as kotlinx.serialization.json.JsonArray }
-            .map { (it as kotlinx.serialization.json.JsonArray)[0].toString().trim('"') }
+        val modems = CoreModems.choices().map { it.first }
         for (crop in listOf(0f, 0.01f, 0.02f, 0.03f)) {
             val e = PicEdit(l = crop, t = crop, r = 1 - crop, b = 1 - crop)
             val te = ms { Pictures.encodePicture(src, "whole", 1, 1, 1280, 720, 70, false, "air-16qam", e) }

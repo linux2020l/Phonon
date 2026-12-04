@@ -11,22 +11,21 @@ import kotlin.test.assertTrue
 class CoreTest {
     @Test
     fun aboutNamesTheApp() {
-        val about = Core.str("about")
+        val about = CoreModems.about()
         assertTrue(about.startsWith("Phonon v") && about.endsWith("Rust core"), about)
     }
 
     @Test
     fun modemChoicesFastestFirst() {
-        val choices = Json.parseToJsonElement(Core.str("modem_choices")).jsonArray
+        val choices = CoreModems.choices()
         assertTrue(choices.size > 10, "only ${choices.size} modems")
     }
 
     /** The lists name the neural modems by version, as the core's labels describe them. */
     @Test
     fun neuralModemsListedByVersion() {
-        val names = Json.parseToJsonElement(Core.str("modem_choices")).jsonArray.map { p ->
-            val a = p.jsonArray
-            org.phonon.ui.ModemChoice(a[0].jsonPrimitive.content, a[1].jsonPrimitive.content, "").let { it.id to it.listName }
+        val names = CoreModems.choices().map { (id, label) ->
+            org.phonon.ui.ModemChoice(id, label, "").let { it.id to it.listName }
         }.toMap()
         assertTrue(names["air-jscc-h16-ml"] == "Neural V2 (h16)", names.toString())
         assertTrue(names["air-jscc-c16-ml"] == "Neural V1 (c16)", names.toString())
@@ -108,7 +107,7 @@ class CoreTest {
     fun channelTestOnALoopback() {
         // the probe played into the analysis directly (left channel of the stereo PCM, with
         // 0.5 s of quiet around it and a little noise): a clean path, every modem fits
-        val st = Core.bytes("probe_pcm16", "both", 1.0)
+        val st = CoreProbe.pcm16("both", 1.0)
         val n = st.size / 4
         val rnd = java.util.Random(1)
         val pad = 24000
@@ -120,13 +119,11 @@ class CoreTest {
             } else 0) + rnd.nextInt(7) - 3
             mono[2 * i] = v.toByte(); mono[2 * i + 1] = (v shr 8).toByte()
         }
-        val r = Json.parseToJsonElement(Core.strWith("probe_analyze", arrayOf(mono))).jsonObject
-        val ppm = r["clock_ppm"]!!.jsonPrimitive.content.toDouble()
-        assertTrue(kotlin.math.abs(ppm) < 1.0, "clock $ppm ppm")
-        val modems = r["modems"]!!.jsonArray
-        assertTrue(modems.size > 5, "${modems.size} modems")
-        val air16 = modems.map { it.jsonObject }.first { it["id"]!!.jsonPrimitive.content == "air-16qam" }
-        assertTrue(air16["margin"]!!.jsonPrimitive.content.toDouble() > 10, air16.toString())
-        assertTrue(r["response"]!!.jsonArray.size > 100)
+        val r = CoreProbe.analyze(mono)
+        assertTrue(kotlin.math.abs(r.clockPpm) < 1.0, "clock ${r.clockPpm} ppm")
+        assertTrue(r.modems.size > 5, "${r.modems.size} modems")
+        val air16 = r.modems.first { it.id == "air-16qam" }
+        assertTrue(air16.margin > 10, air16.toString())
+        assertTrue(r.response.size > 100)
     }
 }

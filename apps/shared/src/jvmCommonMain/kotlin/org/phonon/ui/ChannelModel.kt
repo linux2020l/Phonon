@@ -32,7 +32,7 @@ object ChannelModel {
     var note by mutableStateOf("")
     var seconds by mutableStateOf(0.0)          // recorded so far
     var level by mutableStateOf<Double?>(null)  // input peak dBFS while recording
-    var report by mutableStateOf<JsonObject?>(null)
+    var report by mutableStateOf<org.phonon.app.ProbeView?>(null)
     /** Net data rate (bit/s) per modem with its defaults (core net_rate): the verdict's speed order. */
     val rates = androidx.compose.runtime.mutableStateMapOf<String, Double>()
 
@@ -41,7 +41,7 @@ object ChannelModel {
         if (todo.isEmpty()) return
         job("net-rates") {
             for (id in todo) {
-                val v = runCatching { Core.str("net_rate", id).toDouble() }.getOrNull() ?: continue
+                val v = runCatching { org.phonon.app.CoreModems.netRate(id) }.getOrNull() ?: continue
                 post { rates[id] = v }
             }
         }
@@ -61,7 +61,7 @@ object ChannelModel {
     fun play(onEnd: () -> Unit = {}) {
         if (state == "playing") return
         val s = SettingsStore.current
-        val bytes = runCatching { Core.bytes("probe_pcm16", TxModel.speaker, s.level.toDouble()) }.getOrElse {
+        val bytes = runCatching { org.phonon.app.CoreProbe.pcm16(TxModel.speaker, s.level.toDouble()) }.getOrElse {
             note = trf("Cannot make the probe: %s", it.message); return
         }
         if (state == "idle") state = "playing"
@@ -127,7 +127,7 @@ object ChannelModel {
         state = "analysing"
         note = tr("Analysing…")
         job("probe-analyse") {
-            val r = runCatching { Json.parseToJsonElement(Core.strWith("probe_analyze", arrayOf(bytes))).jsonObject }
+            val r = runCatching { org.phonon.app.CoreProbe.analyze(bytes) }
             post { finish(r) }
         }
     }
@@ -138,7 +138,7 @@ object ChannelModel {
             if (bytes == null) return@openFile
             post { state = "analysing"; note = tr("Analysing the recording…"); report = null }
             job("probe-analyse") {
-                val r = runCatching { Json.parseToJsonElement(Core.strWith("probe_analyze_wav", arrayOf(bytes))).jsonObject }
+                val r = runCatching { org.phonon.app.CoreProbe.analyzeWav(bytes) }
                 post { finish(r) }
             }
         }
@@ -159,7 +159,7 @@ object ChannelModel {
         note = tr("Stopped.")
     }
 
-    private fun finish(r: Result<JsonObject>) {
+    private fun finish(r: Result<org.phonon.app.ProbeView>) {
         state = "idle"
         r.onSuccess { report = it; note = "" }
             .onFailure { note = trf("No probe found in the recording (%s). Was it playing, and loud enough?", it.message) }

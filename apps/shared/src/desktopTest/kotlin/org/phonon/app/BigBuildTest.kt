@@ -36,7 +36,7 @@ class BigBuildTest {
         val src = photo(7680, 4320)
         val sizes = CoreTx.sizePresets().sizes.map { o -> o.name to (o.limit[0] to o.limit[1]) }
             .filter { it.first in setOf("1080p", "2160p", "4320p") }
-        val modems = Json.parseToJsonElement(Core.str("modem_choices")).jsonArray.map { it.jsonArray[0].jsonPrimitive.content }
+        val modems = CoreModems.choices().map { it.first }
             .filter { !it.endsWith("-analog") }
         val failures = mutableListOf<String>()
         for ((label, wh) in sizes) for (m in modems) {

@@ -150,6 +150,42 @@ object CoreKeys {
     fun untrust(line: String): String = Core.str("untrust_key", line)
 }
 
+/** The modems, typed (DECISIONS I2 step 3d): what the lists offer and what a modem can do. */
+object CoreModems {
+    /** "Phonon vX ... Rust core": the app's and the core's version line. */
+    fun about(): String = Core.str("about")
+
+    /** Our modems: (id, label) in the core's table order. */
+    fun choices(): List<Pair<String, String>> = pairs(Core.str("modem_choices"))
+
+    /** The classic SSTV modes: (id "sstv-...", label). */
+    fun sstvChoices(): List<Pair<String, String>> = pairs(Core.str("sstv_choices"))
+
+    /** Takes a custom band ("name@LO-HI"). */
+    fun takesBand(modem: String): Boolean = Core.str("takes_band", modem) == "True"
+
+    /** The modem's name with a custom band [lo]..[hi] Hz (it goes into the header). */
+    fun withBand(modem: String, lo: Int, hi: Int): String = Core.str("modem_with_band", modem, lo, hi)
+
+    /** Net data rate, bit/s, with the modem's defaults. */
+    fun netRate(modem: String): Double = Core.str("net_rate", modem).toDouble()
+
+    private fun pairs(json: String): List<Pair<String, String>> =
+        CoreJson.decodeFromString<List<List<String>>>(json).map { it[0] to it[1] }
+}
+
+/** The channel test, typed (DECISIONS I2 step 3d): the probe signal and its analysis. */
+object CoreProbe {
+    /** The probe (12.8 s) as 16-bit stereo PCM for [speaker] ("left", "right", "both"). */
+    fun pcm16(speaker: String, level: Double): ByteArray = Core.bytes("probe_pcm16", speaker, level)
+
+    /** A recording of the probe: 16-bit mono PCM at 48 kHz. */
+    fun analyze(pcm16: ByteArray): ProbeView = CoreJson.decodeFromString(Core.strWith("probe_analyze", arrayOf(pcm16)))
+
+    /** A recording of the probe as a WAV file (any rate, mono or stereo). */
+    fun analyzeWav(wav: ByteArray): ProbeView = CoreJson.decodeFromString(Core.strWith("probe_analyze_wav", arrayOf(wav)))
+}
+
 /** Called by the receiver (on the thread that feeds it) for every event. */
 interface RxListener {
     fun onEvent(kind: String, json: String)

@@ -113,6 +113,12 @@ class RecomposeBudgetTest {
                     CompositionLocalProvider(LocalDensity provides Density(1f)) { PhononTheme(true) { content() } }
                 }
                 waitForIdle()
+                // the airtimes of the modem table are computed in the background after the
+                // first composition; their end (airtimesPending -> false) redraws the table.
+                // Measured inside a step it would be charged to that step (a race: the first
+                // step failed now and then), so the steps start once they are in.
+                waitUntil(timeoutMillis = 20_000) { !TxModel.airtimesPending }
+                waitForIdle()
                 for (s in steps) {
                     Composer.setTracer(tracer)
                     calls.clear()
