@@ -17,8 +17,8 @@ Updated 2026-12-04. A finding on the side of a step goes in here, not into the s
    rewrite -> commit). Done: CLAUDE.md + COMMANDS.md, README, DECISIONS, VERSIONS, RULES +
    HARDWARE_TESTS, ROADMAP, CORE.md -> ARCHITECTURE.md. Left: DESIGN.md -> research log, a
    check of PROTOCOL.md (its 6.5 table's header column is stale: air and room use the air
-   header, DECISIONS C7 / C9), REVIEW-2026-11-26 and REDESIGN_PROMPT into `docs/history/`,
-   the dead commit ids in every doc mapped to the rewritten history.
+   header, DECISIONS C7 / C9). (The review of 2026-11-26 and the redesign brief moved to
+   `docs/history/`, the dead commit ids mapped to the rewritten history: done 2026-12-04.)
 2. **Architecture changes** agreed 2026-12-04 ([ARCHITECTURE.md](ARCHITECTURE.md) 7,
    DECISIONS I1-I8), in this order: I1 receivers without the global lock (done
    2026-12-04) -> I4 "Python only on the core" in 4 steps (1 vectors + `test_spec` on the

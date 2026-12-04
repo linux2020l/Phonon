@@ -123,7 +123,7 @@ for pictures only).
 analog meta frame; receivers refuse values outside them, transmitters do not send them; a
 file that cannot be opened raises one error type (`filedata.BadFile`); a header of a NEWER
 version is reported as such.
-**Why**: REVIEW-2026-11-26: a valid header asked the picture composer for 12.9 GB, a 48 kB
+**Why**: the review of 2026-11-26 (`history/review-2026-11-26.md`): a valid header asked the picture composer for 12.9 GB, a 48 kB
 zlib bomb inflated to 50 MB (4 GiB possible), a newer wrapped file crashed the GUI / app
 (uncaught ValueError). CRCs do not help against a hostile or broken sender.
 **Cost**: a 4K photo fits (8.3 of 33.5 Mpx); objects over 8192 symbols (~0.9-1.8 MB) must
@@ -490,7 +490,7 @@ bit error rate of 10 % it fails with (1 - 0.8^9) / 2 = 43 %. With a x1.25 margin
 saves more than ~2 % of the rate 2/3 work; a cap on the iterations loses decodable
 codewords (30 iterations: 0.7 % of them live). The same LLRs are not decoded twice in
 practice (live: 4 blocks of ~14 600). Revisit if: a learned or trend-based predictor; the
-measuring code is in git history (commits 0e30fa1, b164ab1).
+measuring code is in git history (commits 1e1c9cd, b4a55e5).
 
 **Side by side in f32** (2026-12-02, stability B2, receiver only): the layered decoder is
 limited by memory latency (each check waits for the totals the previous one wrote), not by

@@ -1184,7 +1184,7 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
   w20l20 57 %, w20l30 50 %: the band above 15 kHz costs most (Doppler grows with
   frequency), long symbols little extra. Found on the way: with long blocks reaching
   20 kHz, 30 ppm decoded nothing until the receiver searched the clock error
-  (`pipeline.CLOCK_SEARCH_PPM`, commit 9c8ec14).
+  (`pipeline.CLOCK_SEARCH_PPM`, commit e152268).
   Reading: 12.5 Hz carriers with an 18 ms guard give +19 % in a good room (ldpc23) and
   2x the rate of `wide` in the bad one (ldpc12); a hand hurts every 16QAM mode, which is
   a receiver problem (channel tracking within a block), not one a profile solves.
@@ -1236,7 +1236,7 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     room** (bad 0); **air-64qam 7/8: 40.9 from 30 dB up** (good room 0: echo-limited). On the
     way: `channel.clock_offset` used linear interpolation, which distorted 15-20 kHz
     (air-64qam 7/8 lost 254/256 at 15 ppm, 0 with exact resampling); it resamples band-
-    limited now (commit ac95543). Earlier results above 6 kHz with a clock error were
+    limited now (commit 4ba7f4e). Earlier results above 6 kHz with a clock error were
     pessimistic: in the profile study, w20 / air-like modes with rate 7/8 in the good room.
     Live test file: `out/hwtest/e3_air64qam_left.wav` (test card 1024 px, air-16qam 2/3,
     air-64qam 2/3, air-64qam 7/8; record with the app's Save audio, analyse with
@@ -1322,7 +1322,7 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     the simulator (fm: emphasis + limiter; measured rooms). Risks to measure: limiter /
     PAPR, channel-estimate error turning into picture noise. If analog wins at low SNR:
     HDA next (DC / low coefficients in a digital layer).
-    **First prototype (2026-11-25, `experiments/e4_analog.py`, code at commit f7fa25b):** 320x240, full-plane DCT
+    **First prototype (2026-11-25, `experiments/e4_analog.py`, code at commit 7c6130b):** 320x240, full-plane DCT
     per Y / Cb / Cr (4:2:0), log-spaced chunks (90 for Y, 72 per chroma plane), 6-bit
     variance codes, greedy chunk selection for the body length, g ~ lambda^(-1/4), a fixed
     random permutation over the body, our OFDM with scattered pilots (the data modem's own
@@ -1455,7 +1455,7 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     | measured room run9 (2 m), room-qpsk 15 dB | 4/6 | 5/6 |
 
     **Live recordings** (49 files of runs 11-13 and the phone, replayed with the
-    header-v4 code of d0fe4b7 plus this change): failed codewords **768 -> 431**, one
+    header-v4 code of 88379fd plus this change): failed codewords **768 -> 431**, one
     more picture complete (65 failures -> 0), none worse. A decision-directed estimate
     (data points around the nearest constellation point) was tried as well: it lost
     badly on HF fading (0/6 where the others had 6/6: wrong decisions look like low
@@ -1520,7 +1520,7 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     "porridge": they spread every coefficient of the whole picture over the whole
     band (a permutation), so a lost part of the band (headset mic above 15 kHz, a
     room's notches, a speaker's roll-off) is noise over the WHOLE picture. Candidates
-    (`experiments/e15_line_scan.py`, code at commit f7fa25b): an FM line scan like SSTV
+    (`experiments/e15_line_scan.py`, code at commit 7c6130b): an FM line scan like SSTV
     (12 FM channels at 1-15 kHz + a pilot tone that maps the time warp, row groups dealt
     to the channels in turn) and the same line scan over the air profile's OFDM carriers
     (12 bands of carriers; luma rows as sum / difference, a 32-pixel DCT along each row,
@@ -1588,7 +1588,7 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     the author saw 1024QAM fail after this commit ("only 16QAM barely"). A/B in one
     playback: 1024QAM / 256QAM with and without the pilot -> the same constellation SNR
     per 2 kHz band (within 1-2 dB, noise of the measurement); then the code from before
-    the pilot (a558e2b) and today's code sending the same 1024QAM, in turn -> the same
+    the pilot (a2e8af3) and today's code sending the same 1024QAM, in turn -> the same
     again (old 13 / 3 / 11 / 24 / 28 / 24 / 30 / 29 / 27 / 24 dB from 0 to 20 kHz, new 12 /
     7 / 13 / 21 / 28 / 27 / 29 / 29 / 28 / 26), and neither decodes. The good 4K run of
     the night before (same level, RMS 0.010 vs 0.011): 17 / 23 / 29 / 30 / 32 / 30 / 30
@@ -1603,7 +1603,7 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     loudness (the author: "harsh") is a separate question. Also seen: the app's
     receiver runs ~2x slower than real time on 1024QAM and saves the audio as it
     processes it (the file grows for a minute after the sound ends; nothing is lost).
-  - E17 interleaving depth vs short dropouts, air modes (2026-11-27, REVIEW-2026-11-26 D3,
+  - E17 interleaving depth vs short dropouts, air modes (2026-11-27, review 2026-11-26 D3 (history),
     `experiments/e17_air_depth.py`, 8 trials x 20 kB, AWGN 22 dB (16QAM) / 12 dB (QPSK),
     30 ppm, Poisson dropouts of fixed length; 18 min on 16 cores). The idea: a deeper
     block spreads each codeword over more time, so a 0.3 s dropout erases a smaller share
@@ -1733,7 +1733,7 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
     decode completely in the first pass is tried again with the channel of the segment's
     EARLIER blocks (their pilots, decoded or not: `pipeline._channel_prior`, shared with
     the second pass), kept only if it decodes more (`FIRST_PASS_PRIOR`). Live replay vs
-    71d10bd: 8 transmissions changed, all for the better, none worse: depth 24 + pilot
+    6416152: 8 transmissions changed, all for the better, none worse: depth 24 + pilot
     first-pass failures 240 -> 35 (lost 4 -> 3), depth 96 without pilot lost 26 -> 13,
     the failed both-speaker 1024QAM runs 179 / 229 / 154 -> 172 / 209 / 151; in total
     6148 -> 6102 codewords lost, first-pass failures 6736 -> 6402. Simulated room-16qam
@@ -2245,7 +2245,7 @@ Collected from the hardware runs (details in `docs/HARDWARE_TESTS.md`). Not orde
   - E11 analog picture under a receiver's AGC (2026-11-26, review: "AGC distorts the
     DCT amplitudes"). `channel.ChannelModel.agc = (attack s, release s)` (peak
     envelope per ms, one-pole attack / release, gain to a constant level, on signal +
-    noise as in a radio); `experiments/e11_analog_agc.py` (code at commit f7fa25b), narrow-analog PSNR vs the
+    noise as in a radio); `experiments/e11_analog_agc.py` (code at commit 7c6130b), narrow-analog PSNR vs the
     sender's preview on SSB (3 trials):
 
     | AGC | 5 dB | 10 | 15 | 20 | 30 |

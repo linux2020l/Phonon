@@ -94,7 +94,7 @@ Python (`modem_ofdm` profiles, `header.MODEM_IDS`), so a new profile (e.g. a lon
 for distance) is a new row, not new code. New algorithms (SC-FDE, bit loading, learned
 codecs) are developed and proven in Python first, then ported. The freeze checklist below
 still decides when the format gets version 1.0:
-1. PROTOCOL.md section 18 resolved, and [REVIEW-2026-11-26.md](REVIEW-2026-11-26.md)
+1. PROTOCOL.md section 18 resolved, and [REVIEW-2026-11-26.md](review-2026-11-26.md)
    worked through.
 2. The pending experiments that may change the format decided: strips (13b), SC-FDE
    (13c), a per-block marker for late join (C4 in DECISIONS), a picture codec beyond

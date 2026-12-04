@@ -5,7 +5,7 @@ implementation, DECISIONS H1), reached through its Python module `phonon_core`.
 This is what RULES.md 6 asks for: a test vector checked by a second implementation.
 If one of these fails after a change, either the change broke the format or PROTOCOL.md
 no longer describes it: fix one of them, never this file to match the code blindly.
-(REVIEW-2026-11-26: the first run found PROTOCOL 7.2's construction order ambiguous and
+(the review of 2026-11-26, docs/history/review-2026-11-26.md: the first run found PROTOCOL 7.2's construction order ambiguous and
 the phase origin of the preamble undocumented.)
 
 Nothing below uses the core for the computation itself, only for the result to compare

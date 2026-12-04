@@ -197,7 +197,7 @@ pub struct PostStats {
 
 /// The post-processing runs only when it has a chance (plan 5.3b, variant B, the author
 /// 2026-11-30): every object of the picture heard and at most this share of their source
-/// symbols missing. Measured after the clock fix (5f24423): it completed 1 of 83
+/// symbols missing. Measured after the clock fix (9a0de65): it completed 1 of 83
 /// simulated transmissions (2 of 995 symbols missing) and 0 of 20 live ones (median
 /// 52 % / 86 % missing), for ~2700 s of CPU. A picture not completed stays in the
 /// memory of unfinished pictures: a repeat completes it.

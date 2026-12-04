@@ -169,7 +169,7 @@ rounds of the fast modems, `slow` = 2 rounds (the slowest once). TX-4 / RX-9 unl
 3. DeepJSCC degrades least with distance (31.1 -> 29.7 dB); the line scan 34 -> 25.5 dB.
 4. The phone decodes dense QAM ~3x slower than real time (Python on the phone): the 10 min
    test needed ~20 min before the app's recording file was complete. Fixed for the file in
-   415444c (the WAV is written on the recorder side); decoding speed: the apps run on the
+   8406bdc (the WAV is written on the recorder side); decoding speed: the apps run on the
    Rust core since 2026-11-28 (run 16).
 
 **Phone placement (lifted vs flat, `abtest.py lift`, 23:44, touching the speaker, TX-5 /
