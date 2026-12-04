@@ -321,6 +321,28 @@ pub fn receive(samples: &[f64], use_erasures: bool, listening: bool, memory: Opt
     }
 }
 
+/// The demodulated bytes of every block, by block number (before the FEC).
+pub type RawBlocks = BTreeMap<i64, Vec<u8>>;
+
+/// [`receive`] for measurements (sweep.py, I4): the same two bands, no memory, no events,
+/// and the demodulated bytes of every block returned beside the result, ALSO when nothing
+/// could be decoded (the raw BER of a failed attempt is still a real number). The result's
+/// own raw_blocks is left empty: the bytes are returned once, not twice.
+pub fn receive_measured(samples: &[f64], use_erasures: bool) -> (Result<ReceiveResult, ReceiveError>, RawBlocks) {
+    let band = |x: &[f64], ultra: bool| {
+        let mut raw = RawBlocks::new();
+        let r = receive_band_inner(x, use_erasures, false, Target::Measure(&mut raw), ultra, &mut Vec::new());
+        (r, raw)
+    };
+    let a = band(&doppler::dewarp(samples, signals::AIR_PILOT_HZ), false);
+    if a.0.is_ok() || a.0 == Err(ReceiveError::AnalogNeedMoreAudio) {
+        return a;
+    }
+    let u = band(&ultra::to_baseband(samples), true);
+    // the same choice as receive(): the audible attempt unless the ultra one found a preamble
+    if u.0 == Err(ReceiveError::NoPreamble) { a } else { u }
+}
+
 /// pipeline.receive_band.
 pub fn receive_band(samples: &[f64], use_erasures: bool, listening: bool, memory: Option<&mut RxMemory>,
                     ultra: bool) -> Outcome {
@@ -346,6 +368,8 @@ enum Target<'a> {
     Memory(Option<&'a mut RxMemory>),
     /// this state, for this picture only
     State { st: SharedState, image_id: u16 },
+    /// a fresh state that keeps the demodulated bytes, moved here at the end (measurements)
+    Measure(&'a mut RawBlocks),
 }
 
 fn receive_band_inner(samples: &[f64], use_erasures: bool, listening: bool, target: Target,
@@ -362,7 +386,7 @@ fn receive_band_inner(samples: &[f64], use_erasures: bool, listening: bool, targ
     let mut headers: Vec<(Option<Header>, f64)> = syncs.iter().zip(newer.iter_mut())
         .map(|(s, nv)| read_header(samples, s, ultra, nv)).collect();
     let headers_ok = headers.iter().filter(|h| h.0.is_some()).count();
-    let only = match &target { Target::State { image_id, .. } => Some(*image_id), Target::Memory(_) => None };
+    let only = match &target { Target::State { image_id, .. } => Some(*image_id), _ => None };
     let good: Vec<usize> = (0..headers.len())
         .filter(|&i| headers[i].0.as_ref().is_some_and(|h| only.is_none_or(|id| h.image_id == id)))
         .collect();
@@ -417,14 +441,16 @@ fn receive_band_inner(samples: &[f64], use_erasures: bool, listening: bool, targ
     let mut part_list: Vec<Vec<usize>> = parts.into_iter().map(|(_, v)| v).collect();
     part_list.sort_by_key(|idx| syncs[idx[0]].start); // stable, as Python's sorted
 
-    let (mut memory, given) = match target {
-        Target::Memory(m) => (m, None),
-        Target::State { st, .. } => (None, Some(st)),
+    let (mut memory, given, raw_out) = match target {
+        Target::Memory(m) => (m, None, None),
+        Target::State { st, .. } => (None, Some(st), None),
+        Target::Measure(out) => (None, None, Some(out)),
     };
+    let keep_raw = raw_out.is_some();
     let (st_rc, note) = match (given, memory.as_deref_mut()) {
         (Some(st), _) => (st, None),
         (None, Some(m)) => m.state(image_id, listening),
-        (None, None) => (Locked::new(RxState { listening, ..Default::default() }), None),
+        (None, None) => (Locked::new(RxState { listening, keep_raw, ..Default::default() }), None),
     };
     if let Some(note) = note {
         if listening {
@@ -451,7 +477,7 @@ fn receive_band_inner(samples: &[f64], use_erasures: bool, listening: bool, targ
         }
     }
     events.append(&mut st.events);
-    let result = if let Some(e) = failure {
+    let mut result = if let Some(e) = failure {
         Err(e)
     } else if st.objects.is_empty() && st.unknown_codec.is_some() {
         Err(ReceiveError::UnknownCodec(st.unknown_codec.unwrap()))
@@ -466,6 +492,13 @@ fn receive_band_inner(samples: &[f64], use_erasures: bool, listening: bool, targ
         if result.is_ok() && st.all_complete(n_objects(&layout)) {
             m.forget(image_id);
         }
+    }
+    if let Some(out) = raw_out {
+        // make_result moved the bytes into the result; a failure left them in the state
+        *out = match &mut result {
+            Ok(r) => std::mem::take(&mut r.raw_blocks),
+            Err(_) => std::mem::take(&mut st.raw_blocks),
+        };
     }
     result
 }
@@ -674,4 +707,56 @@ pub fn analog_result(samples: &[f64], s: &Sync, h: &Header, rx: &mut analog::Rec
         timing_drift: 0.0, raw_blocks: BTreeMap::new(), earlier_packets: 0, partial: BTreeMap::new(),
         analog_snr_db: Some(pic.snr_db),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::channel::Rng;
+    use crate::packet::CODEC_WEBP;
+    use crate::tx::{self, TxParams};
+    use crate::tx_stream::TxStream;
+
+    fn signal(modem: &str) -> (Vec<u8>, TxStream, Vec<f64>) {
+        let payload: Vec<u8> = (0..2000u32).map(|i| (i * 13 % 251) as u8).collect();
+        let raw = Layout { mode: 0, width: 0, height: 0, cols: 1, rows: 1 };
+        let p = TxParams::new(modem, None, 0, None, None).unwrap();
+        let s = TxStream::new(&[&payload], &raw, CODEC_WEBP, &p, 0, tx::MORE_FRACTION).unwrap();
+        let (sig, _) = TxStream::new(&[&payload], &raw, CODEC_WEBP, &p, 0, tx::MORE_FRACTION).unwrap().collect().unwrap();
+        (payload, s, sig)
+    }
+
+    /// receive_measured (sweep.py's BER): on a clean signal every block it demodulated
+    /// equals the transmitter's block_bytes, and the result still has the payload.
+    #[test]
+    fn measured_blocks_equal_sent_blocks() {
+        for modem in ["fsk4", "narrow-qpsk"] {
+            let (payload, s, sig) = signal(modem);
+            let (r, raw) = receive_measured(&sig, true);
+            let r = r.expect(modem);
+            assert_eq!(r.payload(), Some(&payload), "{modem}");
+            assert!(r.raw_blocks.is_empty(), "{modem}: the bytes are returned once");
+            assert!(!raw.is_empty(), "{modem}");
+            for (b, data) in &raw {
+                assert_eq!(Some(data), s.block_bytes(*b as usize).as_ref(), "{modem} block {b}");
+            }
+        }
+    }
+
+    /// A failed attempt still returns what it demodulated: the blocks are replaced by
+    /// noise (preambles and headers kept), so no packet survives, but every block was read.
+    #[test]
+    fn measured_blocks_returned_on_failure() {
+        let (_, s, mut sig) = signal("narrow-qpsk");
+        let mut rng = Rng::new(7);
+        for b in s.timeline() {
+            for x in &mut sig[b.start..b.end] {
+                *x = 0.1 * rng.normal();
+            }
+        }
+        let (r, raw) = receive_measured(&sig, true);
+        assert!(matches!(r, Err(ReceiveError::NoPacket { .. })), "{:?}", r.err());
+        assert_eq!(raw.len(), s.timeline().len(), "every block demodulated");
+        assert_ne!(raw[&0], s.block_bytes(0).unwrap());
+    }
 }

@@ -12,8 +12,12 @@ Usage:
     32/4      RS(255,223), 4 codewords interleaved
     32/4e     same + erasure decoding in the receiver
     32/4e+20  same + 20 % fountain repair symbols (default)
+    ldpc/4+20 LDPC (the core's FEC names: ldpc, ldpc23, ldpc12) instead of RS
 --ppm: sound-card clock error between TX and RX, applied to every channel.
 --snr-ref peak: SNR against the PEAK level (fair for peak-limited radios).
+
+The Rust core sends and receives (measure.py, DECISIONS I4: what the apps run);
+the channel models are channel.py's.
 
 Writes <out>.csv (the numbers) and <out>.png (the plot), and prints a table
 with the expected run time first and the remaining time on every line.
@@ -29,7 +33,7 @@ from pathlib import Path
 
 import numpy as np
 
-from phonon import channel, ldpc, measure, pipeline
+from phonon import channel, measure
 
 # Plot styling. Categorical colours in a FIXED order: a channel always keeps
 # its colour, no matter which channels are selected on the command line.
@@ -55,20 +59,19 @@ MODEM_ALIASES = {"fsk4": "fsk4", "bpsk": "narrow-bpsk", "qpsk": "narrow-qpsk", "
 SECONDS_PER_AIRTIME_SECOND = 0.028  # measured 0.018-0.031 depending on FEC and channel
 
 
-def parse_config(text: str) -> pipeline.ProtocolParams:
+def parse_config(text: str) -> measure.Config:
     """ "32/4" -> 4-FSK, RS parity 32, depth 4, no erasures, no repair symbols;
-        "qpsk:32/4e+20" -> OFDM QPSK, with erasures and 20 % fountain repair."""
+        "qpsk:32/4e+20" -> OFDM QPSK, with erasures and 20 % fountain repair;
+        "narrow-qpsk:ldpc/4+20" -> LDPC rate 7/8 instead of RS ("ldpc12" = rate 1/2)."""
     modem, _, text = text.rpartition(":")
     text, _, repair = text.partition("+")
     erasures = text.endswith("e")
     code, depth = text.rstrip("e").split("/")
-    # "ldpc/4+20" = LDPC rate 7/8 instead of RS; "ldpc12/4" = rate 1/2 (ldpc.CODES)
-    fec = code if code in ldpc.CODES else "rs"
-    parity, depth = (0 if fec in ldpc.CODES else int(code)), int(depth)
+    fec = code if code.startswith("ldpc") else "rs"   # the core refuses an unknown name
+    parity = 0 if fec != "rs" else int(code)
     modem = MODEM_ALIASES.get(modem or "fsk4", modem)  # short alias or full modem name
-    return pipeline.ProtocolParams(modem=modem, rs_parity=parity, fec=fec,
-                                   interleave_depth=depth, use_erasures=erasures,
-                                   repair_fraction=float(repair or 0) / 100)
+    return measure.Config(modem=modem, fec=fec, rs_parity=parity, depth=int(depth),
+                          use_erasures=erasures, repair=float(repair or 0) / 100)
 
 
 def fmt_duration(seconds: float) -> str:
@@ -79,15 +82,16 @@ def fmt_duration(seconds: float) -> str:
 def run_sweep(names, configs, snrs, trials, n_bytes, seed, ppm, snr_ref="average", models=None):
     models = models or channel.MODELS
     # Every point costs roughly (trials x airtime); used for the time estimates.
-    cost = {c: trials * p.airtime_s(n_bytes) for c, p in configs}
+    cost = {c: trials * p.info(n_bytes)["airtime_s"] for c, p in configs}
     total_cost = len(names) * len(snrs) * sum(cost.values())
     n_points = len(names) * len(snrs) * len(configs)
     print(f"Plan: {n_points} points x {trials} trials = {n_points * trials} transmissions, "
           f"{fmt_duration(total_cost)} of audio. Expected run time: "
           f"~{fmt_duration(total_cost * SECONDS_PER_AIRTIME_SECOND)}", flush=True)
     for c, p in configs:
-        print(f"  {c:16s} {p.label()}: {p.m.bit_rate:.0f} bit/s raw, "
-              f"{p.airtime_s(n_bytes):.1f} s per {n_bytes}-byte image", flush=True)
+        info = p.info(n_bytes)
+        print(f"  {c:16s} {info['label']}: {info['bit_rate']:.0f} bit/s raw, "
+              f"{info['airtime_s']:.1f} s per {n_bytes}-byte image", flush=True)
     t0 = time.time()
     done_cost = 0.0
 
@@ -105,8 +109,8 @@ def run_sweep(names, configs, snrs, trials, n_bytes, seed, ppm, snr_ref="average
                 cw_failed = sum(r.codewords_failed for r in res)
                 ok = sum(r.image_ok for r in res) / trials
                 rows.append({
-                    "channel": name, "config": cfg_text, "label": params.label(),
-                    "modem": params.modem, "airtime_s": round(params.airtime_s(n_bytes), 2),
+                    "channel": name, "config": cfg_text, "label": params.info(n_bytes)["label"],
+                    "modem": params.modem, "airtime_s": round(params.info(n_bytes)["airtime_s"], 2),
                     "snr_db": snr, "bit_errors": errors, "bits": bits, "ber": errors / bits,
                     "codewords_total": cw_total, "codewords_failed": cw_failed,
                     "cw_fail_rate": cw_failed / max(cw_total, 1), "image_ok_rate": ok,
@@ -142,7 +146,7 @@ def plot(rows, names, configs, n_bytes, trials, ppm, path: Path, snr_ref="averag
             x = np.array([r["snr_db"] for r in pts])
             color = CHANNEL_COLORS.get(name, INK_2)
             style = dict(color=color, lw=2, ls=ls, marker="o", ms=4)
-            label = f"{name}  {cfg_text}  ({params.airtime_s(n_bytes):.0f} s/image)"
+            label = f"{name}  {cfg_text}  ({params.info(n_bytes)['airtime_s']:.0f} s/image)"
             ber = np.array([r["ber"] for r in pts])
             cw = np.array([r["cw_fail_rate"] for r in pts])
             # Zero cannot be drawn on a log axis: leave a gap there.

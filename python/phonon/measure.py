@@ -1,24 +1,76 @@
-"""Measurements: bit error rate, packet loss and image success over a channel.
+"""Measurements: bit error rate, packet loss and image success over a channel,
+with the Rust core sending and receiving (DECISIONS I4: what the apps run).
 
 Per trial:
-* BER (raw, before FEC): the bytes the receiver demodulated, compared bit by
-  bit with what was sent. (The receiver stops early once the image is
-  recovered, so BER covers the blocks it actually demodulated.)
-* Codeword (packet) failure rate - codewords that Reed-Solomon could not fix
-  or whose CRC failed. This is what the fountain code has to cover.
-* image_ok - the real receiver recovered the image bit-exactly.
+* BER (raw, before FEC): the bytes the core's receiver demodulated, compared bit by
+  bit with the blocks the core's transmitter put into the modem. (The receiver stops
+  early once the image is recovered, so BER covers the blocks it actually demodulated.)
+* Codeword (packet) failure rate - codewords the FEC could not fix or whose CRC
+  failed. This is what the fountain code has to cover.
+* image_ok - the receiver recovered the payload bit-exactly.
 
-Theory functions give the expected values on the ideal (AWGN) channel. If the
-measurement disagrees with them, the measurement or the code is wrong.
+Only the channel is Python (channel.py: the radio and room models, a lab tool, not
+the protocol). Theory functions give the expected values on the ideal (AWGN) channel.
+If the measurement disagrees with them, the measurement or the code is wrong.
 """
 
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 from scipy.stats import binom
 
-from . import channel, fec, pipeline
-from .modem import get_modem
+import phonon_core as core
+
+from . import channel
+from .modem import get_modem   # theory formulas only (to move here with I4 step 4)
+
+SAMPLE_RATE = 48000
+CODEWORD_SIZE = 255   # bytes of one FEC codeword (RS(255, k); LDPC codewords are as long)
+
+
+@dataclass(frozen=True)
+class Config:
+    """The transmission settings a measurement compares (the core's TxParams).
+
+    fec None = the modem's default; depth None = the default depth; repair = the
+    fraction of fountain repair symbols (0.2 = +20 %); fm_emphasis_comp = the
+    transmitter's FM pre-emphasis compensation."""
+    modem: str = "fsk4"
+    fec: str | None = None
+    rs_parity: int = 32
+    depth: int | None = None
+    repair: float = 0.2
+    use_erasures: bool = True
+    fm_emphasis_comp: bool = False
+
+    @staticmethod
+    def of(params) -> "Config":
+        """A Config, or the same settings from anything with pipeline.ProtocolParams'
+        fields (the older tests and experiments pass those)."""
+        if isinstance(params, Config):
+            return params
+        return Config(modem=params.modem, fec=params.fec, rs_parity=params.rs_parity,
+                      depth=params.interleave_depth, repair=params.repair_fraction,
+                      use_erasures=params.use_erasures,
+                      fm_emphasis_comp=getattr(params, "fm_emphasis_comp", False))
+
+    def transmit(self, payload: bytes) -> tuple[np.ndarray, list[bytes], dict]:
+        """(signal, the blocks as they go into the modem, info) from the core;
+        info: label, airtime_s, bit_rate, fec, rs_parity, depth, repair."""
+        sig, blocks, info = core.transmit_measured(payload, self.modem, self.fec, self.rs_parity,
+                                                   self.depth, self.repair, self.fm_emphasis_comp)
+        return np.frombuffer(sig, dtype="<f8"), blocks, info
+
+    def info(self, n_bytes: int) -> dict:
+        """label, airtime_s for an n_bytes payload, bit_rate (data bits per second of
+        the modem), and the settings with the defaults filled in."""
+        return _info(self, n_bytes)
+
+
+@lru_cache(maxsize=64)
+def _info(cfg: Config, n_bytes: int) -> dict:
+    return cfg.transmit(bytes(n_bytes))[2]
 
 
 @dataclass
@@ -41,42 +93,39 @@ def run_trial(
     snr_db: float | None,
     payload_len: int,
     rng: np.random.Generator,
-    params: pipeline.ProtocolParams = pipeline.DEFAULT_PARAMS,
+    config=Config(),
     snr_reference: str = "average",
 ) -> TrialResult:
     """Send one random payload through the channel and measure the result.
 
+    config: a Config (or ProtocolParams-like settings, Config.of).
     snr_reference: "average" or "peak", see channel.simulate().
     """
+    cfg = Config.of(config)
     payload = rng.bytes(payload_len)  # random bytes behave like compressed data
-    blocks = pipeline.build_blocks(payload, params=params)
-    n_stream = sum(len(b) for b in blocks)
+    tx, blocks, info = cfg.transmit(payload)
+    rx = channel.simulate(tx, model, SAMPLE_RATE, snr_db, rng, snr_reference)
+    result, error, raw = core.receive_measured(np.ascontiguousarray(rx, dtype="<f8").tobytes(),
+                                               cfg.use_erasures)
 
-    tx = pipeline.transmit(payload, params=params)
-    rx = channel.simulate(tx, model, params.sample_rate, snr_db, rng, snr_reference)
+    # BER over the blocks the receiver demodulated (by block number)
+    errors = bits = 0
+    for i, data in raw.items():
+        if 0 <= i < len(blocks):
+            errors += count_bit_errors(blocks[i], data)
+            bits += len(data) * 8
 
-    def ber_of(raw_blocks: dict) -> tuple[int, int]:
-        """Bit errors / bits over the blocks the receiver demodulated (by index)."""
-        errors = bits = 0
-        for i, data in raw_blocks.items():
-            if i < len(blocks):
-                errors += count_bit_errors(blocks[i], data)
-                bits += len(data) * 8
-        return errors, bits
-
-    try:
-        r = pipeline.receive(rx, params)
-    except pipeline.ReceiveError as e:
-        n_codewords = n_stream // fec.CODEWORD_SIZE
-        errors, bits = ber_of(e.raw_blocks)
+    if result is None:
+        n_codewords = len(blocks) * info["depth"]
         if bits:  # demodulated, but no packet survived: the raw BER is still real
             return TrialResult(errors, bits, n_codewords, n_codewords, False)
         # Nothing demodulated (no preamble / header): as bad as guessing every bit.
+        n_stream = sum(len(b) for b in blocks)
         return TrialResult(n_stream * 4, n_stream * 8, n_codewords, n_codewords, False)
 
-    errors, bits = ber_of(r.raw_blocks)
-    return TrialResult(errors, max(bits, 1), r.codewords_total, r.codewords_failed,
-                       r.ok and r.payload == payload)
+    objects = dict(result["objects"])
+    ok = len(objects) == 1 and objects.get(0) == payload
+    return TrialResult(errors, max(bits, 1), result["codewords_total"], result["codewords_failed"], ok)
 
 
 # --- theory for the ideal AWGN channel --------------------------------------
@@ -93,4 +142,4 @@ def theory_codeword_failure(snr_db, rs_parity: int, modem: str = "fsk4"):
     bytes in a codeword is binomial(255, p_byte).
     """
     p_byte = get_modem(modem).theory_byte_error(snr_db)
-    return binom.sf(rs_parity // 2, fec.CODEWORD_SIZE, p_byte)  # P(errors > t)
+    return binom.sf(rs_parity // 2, CODEWORD_SIZE, p_byte)  # P(errors > t)

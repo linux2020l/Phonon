@@ -831,6 +831,63 @@ fn transmit_objects_bytes<'py>(py: Python<'py>, objects: Vec<Vec<u8>>, layout: (
     Ok((PyBytes::new(py, &bytes), tl))
 }
 
+/// For measurements (sweep.py, DECISIONS I4): one raw payload (a single object, raw
+/// layout, the WebP codec) sent with these settings. Returns (the signal as little-endian
+/// f64 bytes, the bytes of every block as they go into the modem, info) with info =
+/// {label, airtime_s, bit_rate (data bits per second inside the blocks: block bytes x 8 /
+/// block time, without preambles and headers), fec, rs_parity, depth, repair}, the
+/// defaults by modem filled in. fm_emphasis_comp: the transmitter's FM pre-emphasis
+/// compensation. ValueError on an unknown modem or a refusal.
+#[pyfunction]
+#[pyo3(signature = (payload, modem, fec=None, rs_parity=32, depth=None, repair=None, fm_emphasis_comp=false))]
+#[allow(clippy::type_complexity)]
+fn transmit_measured<'py>(py: Python<'py>, payload: &[u8], modem: &str, fec: Option<&str>, rs_parity: u8,
+                          depth: Option<usize>, repair: Option<f64>, fm_emphasis_comp: bool)
+                          -> PyResult<(Bound<'py, PyBytes>, Vec<Bound<'py, PyBytes>>, Bound<'py, pyo3::types::PyDict>)> {
+    let mut p = ic::tx::TxParams::new(modem, fec, rs_parity, depth, repair)
+        .ok_or_else(|| PyValueError::new_err(format!("unknown modem {modem:?}")))?;
+    p.fm_emphasis_comp = fm_emphasis_comp;
+    let raw = ic::header::Layout { mode: 0, width: 0, height: 0, cols: 1, rows: 1 };
+    let codec = ic::packet::CODEC_WEBP;
+    let objects: [&[u8]; 1] = [payload];
+    let (sig, blocks) = py.detach(|| -> Result<_, ic::tx::TxError> {
+        let s = ic::tx_stream::TxStream::new(&objects, &raw, codec, &p, 0, ic::tx::MORE_FRACTION)?;
+        let blocks: Vec<Vec<u8>> = (0..s.timeline().len()).map(|b| s.block_bytes(b).expect("in the timeline")).collect();
+        let (sig, _) = s.collect()?;
+        Ok((sig, blocks))
+    }).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let airtime = ic::tx::airtime_objects(&objects, &raw, &p, 0, ic::tx::MORE_FRACTION)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let info = pyo3::types::PyDict::new(py);
+    info.set_item("label", p.label())?;
+    info.set_item("airtime_s", airtime)?;
+    info.set_item("bit_rate", p.block_bytes() as f64 * 8.0 * 48000.0 / p.block_samples() as f64)?;
+    info.set_item("fec", &p.fec)?;
+    info.set_item("rs_parity", if p.fec == "rs" { p.rs_parity } else { 0 })?;
+    info.set_item("depth", p.depth)?;
+    info.set_item("repair", p.repair_fraction)?;
+    let bytes: Vec<u8> = sig.iter().flat_map(|v| v.to_le_bytes()).collect();
+    Ok((PyBytes::new(py, &bytes), blocks.iter().map(|b| PyBytes::new(py, b)).collect(), info))
+}
+
+/// For measurements: receive (both bands, no memory, no events) with the samples as
+/// little-endian f64 bytes. Returns (result dict or None, error text or None, {block
+/// number: demodulated bytes}); the blocks come ALSO when nothing was decoded, so a
+/// failed attempt still has a raw BER (receiver::receive_measured).
+#[pyfunction]
+#[pyo3(signature = (data, use_erasures=true))]
+#[allow(clippy::type_complexity)]
+fn receive_measured<'py>(py: Python<'py>, data: &[u8], use_erasures: bool)
+                         -> PyResult<(Option<Bound<'py, pyo3::types::PyDict>>, Option<String>, std::collections::BTreeMap<i64, Bound<'py, PyBytes>>)> {
+    let samples = f64s(data);
+    let (r, raw) = py.detach(|| ic::receiver::receive_measured(&samples, use_erasures));
+    let raw = raw.into_iter().map(|(b, d)| (b, PyBytes::new(py, &d))).collect();
+    match r {
+        Err(e) => Ok((None, Some(e.to_string()), raw)),
+        Ok(r) => Ok((Some(result_dict(py, &r)?), None, raw)),
+    }
+}
+
 /// pipeline.airtime_objects in Rust.
 #[pyfunction]
 #[pyo3(signature = (objects, layout, modem, fec=None, rs_parity=32, depth=None, repair=None, postamble=None,
@@ -1176,6 +1233,8 @@ fn phonon_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(file_unwrap, m)?)?;
     m.add_function(wrap_pyfunction!(file_split, m)?)?;
     m.add_function(wrap_pyfunction!(receive_bytes, m)?)?;
+    m.add_function(wrap_pyfunction!(transmit_measured, m)?)?;
+    m.add_function(wrap_pyfunction!(receive_measured, m)?)?;
     m.add_function(wrap_pyfunction!(transmit_objects_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(app_call, m)?)?;
     m.add_function(wrap_pyfunction!(rx_new, m)?)?;

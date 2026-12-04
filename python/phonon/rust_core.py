@@ -12,7 +12,8 @@ keeps everything in Python.
 Differences an app may notice:
 - pipeline.receive reports its events at the end, not while it decodes (the core
   returns them together); the live receiver (StreamReceiver) is unchanged.
-- a ReceiveError from the core carries no raw_blocks (measurements use the reference).
+- a ReceiveError from the core carries no raw_blocks (measurements: measure.py uses
+  phonon_core.receive_measured, which returns them).
 - pipeline.RxMemory: the core keeps its own copy of the unfinished pictures (in the
   memory object, attribute _core), used whenever that memory is passed to the core.
 """

@@ -208,6 +208,23 @@ impl TxStream {
         &self.timeline
     }
 
+    /// The bytes of block `block` (numbered over the whole transmission, as
+    /// BlockOnAir.block and the receiver's raw_blocks) as they go into the modem: coded
+    /// and interleaved. For measurements (sweep.py: the raw BER compares these with what
+    /// the receiver demodulated); None past the last block. Coded again on every call,
+    /// as the signal codes a block only when it reaches it.
+    pub fn block_bytes(&self, block: usize) -> Option<Vec<u8>> {
+        let mut first = 0;
+        for q in &self.parts {
+            let n = q.plan.n_blocks();
+            if block < first + n {
+                return Some(q.plan.block(block - first, self.codec, self.image_id));
+            }
+            first += n;
+        }
+        None
+    }
+
     /// Samples handed out so far.
     pub fn position(&self) -> usize {
         self.produced

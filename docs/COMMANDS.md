@@ -124,7 +124,9 @@ The current baselines are named in [VERSIONS.md](VERSIONS.md).
 
 `--snr` is in 3 kHz; `--snr-ref average` (default, favours OFDM) or `peak` (what a
 peak-limited radio sees); always add `--ppm 30`. `sweep.py` prints a plan with the expected
-run time and a remaining-time estimate on every line.
+run time and a remaining-time estimate on every line. It sends and receives with the core
+(`phonon_core`, built into the venv: section 1), the channel models are `channel.py`'s.
+The 3-channel x 2-config x 15-SNR x 3-trial sweep takes ~10 min.
 
 ## 7. Real audio paths (hardware, live)
 

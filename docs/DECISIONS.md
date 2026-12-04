@@ -79,7 +79,7 @@ replaced (text kept at the end).
 | I1 | Receivers without a shared global lock | active | 2026-12-04 |
 | I2 | A typed core API, the bindings thin wrappers over it | open | 2026-12-04 |
 | I3 | Python reaches the core through `phonon-py` only | open (with I4) | 2026-12-04 |
-| I4 | Python only on the core: no second implementation of the protocol | open; step 1 done | 2026-12-04 |
+| I4 | Python only on the core: no second implementation of the protocol | open; steps 1-2 done | 2026-12-04 |
 | I5 | One Android UI: the old screens removed after parity | open | 2026-12-04 |
 | I6 | `android/` renamed `apps/` | open | 2026-12-04 |
 | I7 | `python/` split into CLI and lab | open (I4 step 4) | 2026-12-04 |
@@ -857,7 +857,10 @@ experiments are removed (git history keeps them; DESIGN.md keeps their results).
 1. the format checks on the core: the vectors made by the core
    (`examples/make_vectors.rs`, `core/phonon-core/tests/vectors.json`), `test_spec.py`
    compared with the core (done 2026-12-04);
-2. `sweep.py` on the core (old and new numbers shown before the commit);
+2. `sweep.py` on the core: `measure.py` sends and receives through `phonon-py`
+   (`transmit_measured`, `receive_measured`: the core's blocks and the demodulated
+   bytes, also of a failed attempt, for the raw BER); only the channel models
+   (`channel.py`, a lab tool) and the theory curves stay Python (done 2026-12-04);
 3. `phonon-ffi` (I3), the Python receiver, the GUI and the finished experiments removed;
 4. the Python transmitter removed; the independent checks of `test_crypto`,
    `test_signing`, `test_segments` (libsodium) moved to the core; `python/` split (I7).
@@ -875,7 +878,13 @@ format change); quick numpy prototypes of the protocol (new receiver work is jud
 7 numbers are written differently: `1.96e-07` -> `1.96e-7`); `test_spec.py` 23 passed
 against the core (a new test of the tables); a changed vector fails the core's test
 naming the field.
-**Status**: open; step 1 done.
+(step 2): the same sweep (ideal, fm, acoustic x fsk4 RS 32/4e+20 and narrow-qpsk LDPC
+4+20, -2..12 dB, 3 trials, 30 ppm, seed 1) on the Python receiver and on the core: all
+90 points equal (BER, packets lost, image ok). The label and airtime are equal; the
+printed bit rate of narrow-qpsk is 2742 instead of 2750 bit/s (the core's: block bytes
+over the block's real length, not the modem's nominal rate). The older tests that call
+`measure.run_trial` with `ProtocolParams` now measure the core too (`Config.of`).
+**Status**: open; steps 1-2 done.
 
 ### I5. One Android UI: the old screens removed after parity
 **Decision**: `MainActivity`, the old `ReceiveScreen` / `TransmitScreen` and what only they
