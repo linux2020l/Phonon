@@ -198,19 +198,6 @@ def test_text_message_live_and_completed_by_send_more():
     assert filedata.peek(partial[0]["data"])[0] == filedata.TEXT_NAME
 
 
-def test_decode_py_saves_into_a_new_folder(tmp_path):
-    """decode.py REC ../out/received/ on a first run: the folder does not exist
-    yet; it is created (a path without an extension is a folder), not taken as
-    a file name with the file written next to it (found by the author)."""
-    import decode
-    lay, objs = filedata.encode(b"payload", "a.bin", P)
-    r = pipeline.receive(_send(objs, lay))
-    assert decode.save_file(r, tmp_path / "received") == 0
-    assert (tmp_path / "received" / "a.bin").read_bytes() == b"payload"
-    assert decode.save_file(r, tmp_path / "x.bin") == 0          # a file path: next to it
-    assert (tmp_path / "a.bin").exists()
-
-
 def _speechlike(seconds, fs=48000, seed=0):
     """A voiced buzz with formants, syllable-rate envelope and a little noise."""
     rng = np.random.default_rng(seed)

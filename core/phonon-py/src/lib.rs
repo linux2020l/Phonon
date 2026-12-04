@@ -1108,6 +1108,30 @@ fn rx_feed_wav(h: i64, wav: &[u8]) -> PyResult<Vec<(String, String)>> {
     Ok(out)
 }
 
+/// The next bytes of a WAV file (any size, from its first byte on), fed in file mode as the
+/// apps read a file (rxapp::wav_chunk): decode.py reads a recording 64 kB at a time, so it
+/// is never whole in memory. The events.
+#[pyfunction]
+fn rx_wav_chunk(h: i64, bytes: &[u8]) -> PyResult<Vec<(String, String)>> {
+    let mut out = vec![];
+    phonon_jni::rxapp::wav_chunk(h, bytes, &mut || {
+        out.extend(rx_events(h).map_err(|e| e.to_string())?);
+        Ok(())
+    }).map_err(PyValueError::new_err)?;
+    Ok(out)
+}
+
+/// The end of the WAV file given to rx_wav_chunk (then flush); the events.
+#[pyfunction]
+fn rx_wav_end(h: i64) -> PyResult<Vec<(String, String)>> {
+    let mut out = vec![];
+    phonon_jni::rxapp::wav_end(h, &mut || {
+        out.extend(rx_events(h).map_err(|e| e.to_string())?);
+        Ok(())
+    }).map_err(PyValueError::new_err)?;
+    Ok(out)
+}
+
 #[pyfunction]
 fn rx_flush(h: i64) -> PyResult<Vec<(String, String)>> {
     phonon_jni::rxapp::flush(h).map_err(PyValueError::new_err)?;
@@ -1241,6 +1265,8 @@ fn phonon_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(rx_free, m)?)?;
     m.add_function(wrap_pyfunction!(rx_feed, m)?)?;
     m.add_function(wrap_pyfunction!(rx_feed_wav, m)?)?;
+    m.add_function(wrap_pyfunction!(rx_wav_chunk, m)?)?;
+    m.add_function(wrap_pyfunction!(rx_wav_end, m)?)?;
     m.add_function(wrap_pyfunction!(rx_flush, m)?)?;
     m.add_function(wrap_pyfunction!(rx_call, m)?)?;
     m.add_function(wrap_pyfunction!(wav_read_resample, m)?)?;

@@ -878,7 +878,23 @@ experiments are removed (git history keeps them; DESIGN.md keeps their results).
        Python protocol and `phonon-ffi` (I3) removed; the independent checks of
        `test_crypto`, `test_signing`, `test_segments` (libsodium) moved to the core;
        `python/` split (I7); then the "pipeline.X / Python" comments in the core rewritten
-       to cite PROTOCOL / DECISIONS.
+       to cite PROTOCOL / DECISIONS. Agreed per tool (the author, 2026-12-04):
+       - `encode.py`, `decode.py`, `keys.py` are a third shell on **the apps' calls**
+         (`app_call`, `rx_*`: `phonon/app.py`, with the pixels in `phonon/pictures.py` as
+         Kotlin's `Pictures.kt`), so a CLI run runs exactly the apps' code (done
+         2026-12-04: `tests/test_cli.py`). The classic SSTV modes are modems there
+         (`--modem sstv-pd-120`, was `--sstv pd-120`); `decode.py` hears Phonon and SSTV at
+         once, as the apps;
+       - `channel.py` stays a Python lab tool: it only spoils sound (FM radio, Watterson,
+         AGC, VOX, measured rooms), it is not a second protocol; the core's `channel.rs`
+         keeps only what `stream_regress` needs;
+       - E23, E25 and E27's `live.py`, `equal_airtime.py`, `save_irs.py` go (finished;
+         `out/e27/irs/` is kept); E27's `model`, `train`, `channel_t` (its OFDM numbers from
+         `protocol_tables`) and `export_onnx` stay;
+       - `abtest.py` keeps the plans depth, all, lo64, fast, slow, lift on the core; `clip`
+         (PAPR, answered by B7) and `tx1024` (old revisions, answered 2026-12-02) go; its
+         neural row is received by the apps' receiver; `live_regress.py` goes, its helpers
+         move into the library.
 **Why**: since H1 the Python receiver is not kept in step with the core, so measurements on
 it drift from what the apps do, and a Python transmitter kept as a cross-check would make
 every format change twice while the format is still open (A8). The independent check of

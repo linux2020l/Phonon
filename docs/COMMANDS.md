@@ -81,6 +81,9 @@ The current baselines are named in [VERSIONS.md](VERSIONS.md).
 
 ## 5. Transmit and receive from the command line
 
+The tools make the apps' own calls on the core (`phonon/app.py`, DECISIONS I4): what they
+do, the apps do. Check: `& $py -m pytest tests/test_cli.py` (~20 s).
+
 ```powershell
 & $py encode.py ../samples/test_card.png ../out/test.wav                    # picture -> WAV
 & $py decode.py ../out/test.wav ../out/test_rx.png                         # WAV -> picture, exit 0 = CRC OK
@@ -91,19 +94,23 @@ The current baselines are named in [VERSIONS.md](VERSIONS.md).
 & $py decode.py ../out/e.wav ../out/e_rx.png --passphrase PASS
 & $py keys.py new CALLSIGN                                                  # key pair, kept in %USERPROFILE%\.phonon
 & $py encode.py "CQ de CALL" ../out/s.wav --text --sign                     # signed (legal on amateur bands)
-& $py keys.py trust "CALL KEY"                                              # on the RX side
+& $py keys.py trust "CALL KEY"                                              # on the RX side (untrust, list [--lines])
 & $py encode.py ../samples/test_card.png ../out/b.wav --modem narrow-qpsk --band 1000-2000   # custom band
 & $py encode.py ../samples/test_card.png ../out/u.wav --modem ultra-16qam   # near ultrasound 17.4-20.4 kHz
-& $py encode.py ../samples/test_card.png ../out/s.wav --sstv pd-120         # classic SSTV (40 modes)
-& $py decode.py ../out/s.wav ../out/s_rx.png                               # no Phonon found -> tried as SSTV (--sstv: only SSTV)
+& $py encode.py ../samples/test_card.png ../out/s.wav --modem sstv-pd-120  # classic SSTV (40 modes: --help lists them)
+& $py decode.py ../out/s.wav ../out/s_rx.png                               # hears Phonon and SSTV at once (--sstv: only SSTV)
+& $py encode.py ../samples/test_card.png ../out/an.wav --modem air-analog   # the analog line scan
 & $py make_test_card.py                                                     # regenerate samples/test_card.png (--full: all cards)
 ```
 
-`encode.py` settings (all optional; the receiver reads them from the headers): `--modem`,
-`--mode whole|tiles|hybrid`, `--grey`, `--quality`, `--size` / `--width --height`,
-`--fec ldpc|rs`, `--rs-parity N`, `--depth D` (0 = auto), `--repair P`, `--fm-comp`,
-`--speaker left|right` (one-speaker stereo file). `decode.py` has only `--no-erasures`,
-`--passphrase`, `--sstv`. Recordings may be WAV, M4A, MP3, any rate.
+`encode.py` settings (all optional; the receiver reads them from the headers): `--modem`
+(the apps' list, sstv-MODE included), `--band LO-HI`, `--mode whole|tiles|strips|hybrid`,
+`--grid CxR`, `--grey`, `--quality`, `--size` / `--width --height`, `--fec
+ldpc|ldpc23|ldpc12|rs`, `--rs-parity N`, `--depth D`, `--repair P`, `--fm-comp`, `--speaker
+left|right` (one-speaker stereo file), `--file` / `--text` / `--voice`, `--encrypt` /
+`--passphrase`, `--sign`. `decode.py` has only `--passphrase` and `--sstv`; several
+transmissions in one recording give OUT_1, OUT_2, ... Recordings may be WAV (read in
+pieces), M4A, MP3, any rate. Keys: `%USERPROFILE%\.phonon`, the PC app's too.
 
 ## 6. Channel simulator and sweeps
 

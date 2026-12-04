@@ -4,7 +4,8 @@ instead of in Python, with the same arguments, results and events.
 
 The library stays on the Python reference by default (tests, experiments, measurements:
 Python is where the protocol is changed and studied). The apps switch the core on at
-start with enable(): encode.py, decode.py; live_regress.py with --core. (The tests
+start with enable(): live_regress.py with --core, E29, E32, E33 (encode.py,
+decode.py and keys.py use the apps' calls instead: app.py). (The tests
 that compared the core with the reference went on 2026-12-04, tag
 python-reference-last; this module goes with DECISIONS I4.) PHONON_CORE=0 keeps
 everything in Python.

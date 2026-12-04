@@ -521,7 +521,8 @@ fn layout_json(l: &Layout) -> Value {
 }
 
 /// picture_plan(image_w, image_h, mode, cols, rows, max_w, max_h): the sent size and the
-/// layout encode_layers would make (Kotlin then scales, cuts and compresses).
+/// layout encode_layers would make (Kotlin then scales, cuts and compresses). cols = 0: the
+/// mode's own grid (tiles 2x2, hybrid 1x1, strips about STRIP_HEIGHT rows each; encode.py).
 /// size_presets(): the size limits to offer, smallest first, then "original": JSON
 /// {"default": "240p", "sizes": [{"name", "label" ("2160p (4K)"), "box": [w, h]}...]}.
 fn size_presets() -> String {
@@ -536,7 +537,7 @@ fn size_presets() -> String {
 fn picture_plan(a: &Args) -> Result<String, String> {
     let (iw, ih) = (a.i64(0)? as u32, a.i64(1)? as u32);
     let mode = a.str(2)?;
-    let grid = if mode == "whole" { None } else { Some((a.i64(3)? as u32, a.i64(4)? as u32)) };
+    let grid = if mode == "whole" || a.i64(3)? == 0 { None } else { Some((a.i64(3)? as u32, a.i64(4)? as u32)) };
     let (w, h) = ic::picture::thumbnail_size((iw, ih), (a.i64(5)? as u32, a.i64(6)? as u32));
     let l = ic::picture::plan(&mode, w, h, grid)?;
     Ok(json!({"sent": [w, h], "layout": layout_json(&l), "preview_quality": ic::picture::PREVIEW_QUALITY}).to_string())
