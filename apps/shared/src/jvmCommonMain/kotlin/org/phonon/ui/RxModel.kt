@@ -146,7 +146,6 @@ object RxModel : RxListener {
     private val ui = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     // what the current transmission is, for its saved name
     private var size = ""
-    private var modem = ""
 
     val receivedDir: File get() = SettingsStore.current.receivedFolder.takeIf { it.isNotBlank() }?.let(::File) ?: File(appDataDir(), "received")
     val recordDir: File get() = SettingsStore.current.wavFolder.takeIf { it.isNotBlank() }?.let(::File) ?: File(appDataDir(), "recordings")
@@ -467,7 +466,6 @@ object RxModel : RxListener {
         status = null
         log.clear()
         size = ""
-        modem = ""
     }
 
     @Volatile private var lastStatus = 0L
@@ -518,6 +516,9 @@ object RxModel : RxListener {
         var savedName: String? = null
         if (e is org.phonon.app.RxEvent.Done && SettingsStore.current.autoSave && file == null) {
             runCatching { r.savePicture() }.getOrNull()?.let { (bytes, ext) ->
+                // the modem THIS transmission came by: the end's text starts with it (the first
+                // preamble's used to name every later file of the same listening)
+                val modem = e.text.substringBefore(",").trim()
                 savedName = save("${stamp()}_${size}_$modem" + (if (e.ok) "_complete" else "_partial_${e.complete}of${e.n}") + ".$ext", bytes)
             }
         }
@@ -526,7 +527,6 @@ object RxModel : RxListener {
             when (e) {
                 is org.phonon.app.RxEvent.Preamble -> {
                     val h = e.header ?: "header not decoded"
-                    if (modem.isEmpty()) modem = h.substringBefore(",").trim()
                     log.add(0, String.format(Locale.US, "%s  score %.2f  %+.1f Hz  %s", clock(), e.score, e.df, humanFec(h)))
                     if (log.size > 40) log.removeAt(log.size - 1)
                 }
