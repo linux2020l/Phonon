@@ -27,7 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /** The project page (the author's GitHub repository). */
-const val PROJECT_URL = "https://github.com/linux2020l/Image-over-audio-transmitter"
+const val PROJECT_URL = "https://github.com/linux2020l/phonon"
 
 /** What Phonon is built with (the author: name the technologies). */
 private val BUILT_WITH = listOf(
