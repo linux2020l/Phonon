@@ -54,10 +54,10 @@ data class ModemChoice(val id: String, val label: String, val family: String) {
     val rawText: String get() = rawKbps?.let { if (it >= 10) "%.0f kbit/s".format(java.util.Locale.US, it) else "%.1f kbit/s".format(java.util.Locale.US, it) } ?: ""
 }
 
-/** How many recently used modems Settings keep (the row shows the first [RECENT_SHOWN] that
- *  can carry the content now, so a file still finds three when an ML modem was used). */
-const val RECENT_KEPT = 6
-const val RECENT_SHOWN = 3
+/** The recent row: 3 columns x 2 rows of fixed places (the author: at most two rows, and a
+ *  modem keeps its place when chosen). */
+const val RECENT_COLS = 3
+const val RECENT_SLOTS = 6
 
 /**
  * The transmit side of the new UI (the former Android TxState, now for both apps): what to
@@ -201,23 +201,36 @@ object TxModel {
     }
 
     /** The user chose [id] (a list, the recent row, the channel test): it becomes the modem
-     *  and goes to the front of the recent ones (Settings.recentModems, newest first). Not in
-     *  the [modem] setter: the app also sets the modem itself (a file falls back to the last
-     *  modem that carries one), and that is no choice of the user's. */
+     *  and is remembered for the recent row. Not in the [modem] setter: the app also sets
+     *  the modem itself (a file falls back to the last modem that carries one), and that is
+     *  no choice of the user's. */
     fun pick(id: String) {
         modem = id
-        if (SettingsStore.current.recentModems.firstOrNull() == id) return    // nothing to save
-        SettingsStore.update { it.copy(recentModems = (listOf(id) + (it.recentModems - id)).take(RECENT_KEPT)) }
+        val s = SettingsStore.current
+        if (s.recentUse.firstOrNull() == id && id in s.recentModems) return    // nothing to save
+        SettingsStore.update { it.copy(recentModems = placeRecent(it.recentModems, it.recentUse, id),
+            recentUse = (listOf(id) + (it.recentUse - id)).take(RECENT_SLOTS * 2)) }
     }
 
-    /** The recent row (Transmit, phone and tablet): the last modems used, newest first, that
-     *  still exist, are not hidden and can carry the content chosen now; empty when Settings
-     *  turn the row off. */
+    /** The row's places after choosing [id]: a modem already there keeps its place; a new
+     *  one takes the first free place, or, all [RECENT_SLOTS] taken, the place of the one
+     *  used longest ago ([use]: newest first; a place's modem missing from it counts as the
+     *  oldest). Places, not an order: the row never moves under the finger. */
+    internal fun placeRecent(slots: List<String>, use: List<String>, id: String): List<String> {
+        if (id in slots) return slots
+        if (slots.size < RECENT_SLOTS) return slots + id
+        val oldest = slots.maxBy { s -> use.indexOf(s).let { if (it < 0) Int.MAX_VALUE else it } }
+        return slots.map { if (it == oldest) id else it }
+    }
+
+    /** The recent row (Transmit, phone and tablet): the remembered modems in their places,
+     *  those that still exist and are not hidden; empty when Settings turn the row off. A
+     *  modem that cannot carry the content now stays in its place, greyed (canCarry). */
     fun recentChoices(): List<ModemChoice> {
         val s = SettingsStore.current
         if (!s.recentRow) return emptyList()
-        return s.recentModems.asSequence().filter { it !in s.hidden && canCarry(it) }
-            .mapNotNull { id -> modems.firstOrNull { it.id == id } }.take(RECENT_SHOWN).toList()
+        return s.recentModems.filter { it !in s.hidden }
+            .mapNotNull { id -> modems.firstOrNull { it.id == id } }.take(RECENT_SLOTS)
     }
 
     /** No packets / FEC / Send more / encryption: the analog line scan, SSTV, the neural modems. */

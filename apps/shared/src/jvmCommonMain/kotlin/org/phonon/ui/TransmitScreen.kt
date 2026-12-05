@@ -6,7 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.material3.FilterChip
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -98,26 +97,45 @@ internal fun TransmitPhone() =
     Panes(false, { TxRecent(); QueuePanel(false); TxContent(); TxModems(); TxActions(); TxAdvanced(); TxPacketMap() })
 
 /** The last modems used, one tap each (replaced the four "Where the sound goes" presets, the
- *  author 2026-12-05: they got in the way). Chips that wrap, not a segmented row: a modem's
- *  name ("ML V2 (h16)", "ultra-4096qam") did not fit a third of a phone. Nothing before the
- *  first choice, nothing when Settings turn it off. */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+ *  author 2026-12-05: they got in the way). A fixed grid of [RECENT_COLS] equal places, at
+ *  most two rows, small: a modem keeps its place when chosen (TxModel.placeRecent), a long
+ *  name is cut with "…". Nothing before the first choice, nothing when Settings turn it off. */
 @Composable
 private fun TxRecent() {
     val t = TxModel
     val recent = t.recentChoices()
     if (recent.isEmpty()) return
     Section(tr("Recent modems")) {
-        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            recent.forEach { m ->
-                FilterChip(selected = m.id == t.modem, onClick = {
-                    t.pick(m.id)
-                    // its tab in the list below, so the chosen one is seen there (the
-                    // favourites tab stays when it holds the modem)
-                    if (t.family != "fav" || m.id !in SettingsStore.current.favourites) t.family = m.family
-                }, label = { Text(m.shownName("fav"), maxLines = 1) })
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            recent.chunked(RECENT_COLS).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    row.forEach { m -> RecentCell(m, Modifier.weight(1f)) }
+                    // a short last row keeps the places' width
+                    repeat(RECENT_COLS - row.size) { Box(Modifier.weight(1f)) }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun RecentCell(m: ModemChoice, modifier: Modifier) {
+    val t = TxModel
+    val sel = m.id == t.modem
+    val ok = t.canCarry(m.id)
+    Box(modifier.height(32.dp).clip(RoundedCornerShape(6.dp))
+        .background(if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)
+        .clickable(enabled = ok) {
+            t.pick(m.id)
+            // its tab in the list below, so the chosen one is seen there (the favourites
+            // tab stays when it holds the modem)
+            if (t.family != "fav" || m.id !in SettingsStore.current.favourites) t.family = m.family
+        }.alpha(if (ok) 1f else 0.38f).padding(horizontal = 6.dp),
+        contentAlignment = Alignment.Center) {
+        Text(m.shownName("fav"), fontSize = 12.sp, maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (sel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
