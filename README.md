@@ -23,7 +23,7 @@ faster, more robust digital alternative to analog SSTV, for when there is no oth
   </tr>
 </table>
 
-> **Beta (v0.3.0): expect bugs.** This is a test version.
+> **Beta (v0.3.1): expect bugs.** This is a test version.
 > - The interface is **not optimised yet**: on a weaker phone or PC some screens can be slow
 >   or stutter.
 > - The protocol is specified but **not frozen**: the on-air format may still change, and a
