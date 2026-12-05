@@ -21,11 +21,35 @@ android {
         manifestPlaceholders["appLabel"] = "Phonon"
         minSdk = 24
         targetSdk = 36
-        // versionCode: an increasing integer Android compares (0.2 -> 2, 1.3 -> 13)
-        versionCode = appVersion.replace(".", "").toInt()
+        // versionCode: the increasing integer Android compares before it installs over an
+        // older app: MAJOR * 10000 + MINOR * 100 + PATCH (0.3.0 -> 300, 1.0.0 -> 10000).
+        // (Joining the digits, as before, gave 0.10 and 1.0 the same code.)
+        versionCode = appVersion.split(".").map { it.toInt() }.let { v ->
+            val (major, minor, patch) = v + List(3 - v.size) { 0 }
+            require(minor < 100 && patch < 100) { "VERSION $appVersion: MINOR and PATCH must be < 100" }
+            major * 10000 + minor * 100 + patch
+        }
         versionName = appVersion
         // arm64: real phones (the S23+); x86_64: the PC emulator.
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+    }
+
+    // The release key (the author's, never in git): a properties file outside the project,
+    // ~/.phonon-release/signing.properties with storeFile, storePassword, keyAlias,
+    // keyPassword (docs/COMMANDS.md "Release"). Without it `assembleRelease` still builds,
+    // unsigned, so anyone can build the app from the sources. The same key must sign every
+    // later release: Android installs an update only over an app signed with the same key.
+    val releaseKey = File(System.getProperty("user.home"), ".phonon-release/signing.properties")
+    if (releaseKey.exists()) {
+        val p = Properties().apply { releaseKey.inputStream().use { load(it) } }
+        signingConfigs.create("release") {
+            // a relative storeFile is next to signing.properties
+            storeFile = File(p.getProperty("storeFile")).let { if (it.isAbsolute) it else File(releaseKey.parentFile, it.path) }
+            storePassword = p.getProperty("storePassword")
+            keyAlias = p.getProperty("keyAlias")
+            keyPassword = p.getProperty("keyPassword")
+        }
+        buildTypes.getByName("release").signingConfig = signingConfigs.getByName("release")
     }
 
     buildFeatures { compose = true }

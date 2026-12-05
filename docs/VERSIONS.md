@@ -12,13 +12,13 @@ Commit ids below are those of the history rewritten on 2026-12-04 (the public re
 
 | what | value | where |
 |---|---|---|
-| program | **v0.2** (2026-11-28: both apps on the Rust core, Android without Python) | the file `VERSION` in the repository root (read by both Gradle builds and `versions.py`) |
+| program | **v0.3.0** (2026-12-05: the first public beta; v0.2 2026-11-28: both apps on the Rust core, Android without Python) | the file `VERSION` in the repository root (read by both Gradle builds and `versions.py`) |
 | protocol (on-air format) | header **v8** | `header.VERSION`, sent in every header |
 | transmitter | **TX-8** | `TX_VERSION` |
 | receiver | **RX-15** | `RX_VERSION` |
 | baselines | `out/regress/live_tx8.json` (171 live transmissions, 106 complete), `sim_tx8.json` (240 simulations, 176 complete) | `stream_regress` |
 
-Both apps show it as **Phonon v0.2 · TX-8 · RX-15 · Rust core**. Full name of a setup:
+Both apps show it as **Phonon v0.3.0 · TX-8 · RX-15 · Rust core**. Full name of a setup:
 **Phonon TX-8 / RX-15 · ADP-1 · air-4096qam** (program, transmitter / receiver, PHY
 profile with its spec revision, modulation; DECISIONS A6).
 

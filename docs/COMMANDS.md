@@ -70,12 +70,46 @@ The current baselines are named in [VERSIONS.md](VERSIONS.md).
 |---|---|
 | PC app (Compose, no Python) | `.\gradlew.bat :desktop:run` |
 | PC app, installed copy | `.\gradlew.bat :desktop:createDistributable` then `& $py ../python/tools/make_shortcut.py` (copies it to `%LOCALAPPDATA%\Programs\Phonon`, makes the "Phonon" shortcut (and deletes the older "Phonon (new UI)" one); rerun after every rebuild) |
-| PC installer | `.\gradlew.bat :desktop:packageMsi` (needs WiX 3) |
+| PC installer | `.\gradlew.bat :desktop:packageMsi` (needs WiX 3; ~1-2 min) -> `desktop/build/compose/binaries/main/msi/Phonon-<VERSION>.msi` |
 | Android APK | `.\gradlew.bat assembleDebug` (runs cargo-ndk) -> `app/build/outputs/apk/debug/app-debug.apk`; `adb install -r` it (only when the author asks) |
 | phone recordings | `adb pull /sdcard/Android/data/org.phonon.app/files/recordings ../out/live/phone` |
 | modem table for the apps | `& $py ../core/phonon-api/make_modem_table.py` (`tests/test_core_checks.py` fails when it is stale) |
 | filter tables of the core | `& $py ../core/make_filter_tables.py` |
 | icons | `& $py ../docs/design/icon/make_icons.py` -> Android res + `apps/desktop/icon.ico` + the PC window icons |
+
+### 4.1 Release (GitHub Releases)
+
+The version is the file `VERSION` (MAJOR.MINOR.PATCH, MINOR and PATCH < 100): both apps read
+it (Android versionCode = MAJOR * 10000 + MINOR * 100 + PATCH); after changing it run
+`make_modem_table.py` (the About line comes from the table).
+
+The Android release key, once (the author; keep a backup copy of the folder outside the PC:
+with a lost key no update installs over the app):
+
+```powershell
+mkdir $env:USERPROFILE\.phonon-release
+keytool -genkeypair -v -keystore $env:USERPROFILE\.phonon-release\phonon-release.jks -alias phonon -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Rey.N"
+```
+
+and `%USERPROFILE%\.phonon-release\signing.properties` (never in git):
+
+```
+storeFile=phonon-release.jks
+storePassword=...
+keyAlias=phonon
+keyPassword=...
+```
+
+| what | command |
+|---|---|
+| signed release APK | `.\gradlew.bat assembleRelease` -> `app/build/outputs/apk/release/app-release.apk` (unsigned `app-release-unsigned.apk` without the key) |
+| check the APK's signature | `& "$env:LOCALAPPDATA\Android\Sdkuild-tools\<ver>pksigner.bat" verify --print-certs app-release.apk` |
+| installer | `.\gradlew.bat :desktop:packageMsi` (unsigned: SmartScreen asks once, "More info -> Run anyway") |
+| sums for the release page | `Get-FileHash -Algorithm SHA256 <file>` |
+
+Checklist before a release: the RULES 2 checks green; install, update over the previous
+release and uninstall, on Windows (another user account is close to a clean PC) and on a
+phone; the release marked pre-release while the version is 0.x.
 
 ## 5. Transmit and receive from the command line
 

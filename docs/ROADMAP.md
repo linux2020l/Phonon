@@ -27,6 +27,10 @@ Updated 2026-12-05. A finding on the side of a step goes in here, not into the s
 
 ## 2. Release 1.0
 
+**Beta first** (the author 2026-12-05): v0.3.0-beta as a GitHub pre-release with the MSI and
+the signed APK, the repository renamed to `phonon` and made public; performance presets and
+the ML radio step 3 come after the beta.
+
 Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experimental
 (DECISIONS F3).
 
@@ -41,7 +45,6 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 | waterfall speed, spectrum plot, colour themes | done |
 | **packet map with the FEC-margin gradient** (the author: in 1.0) | done 2026-12-05: each packet coloured by the bytes its FEC corrected (green / yellow-green / yellow, `rx::margin_class`, DESIGN E34), one line of advice after a reception; not yet seen live |
 | **performance presets from a benchmark** (the author: in 1.0) | open: Weak / Normal / Powerful per device class, what runs live and after Stop, default from a short benchmark (snapshot 21) |
-| microphone source Unprocessed by default | to check: the app takes "the first offered" (snapshot 21) |
 | **installers in GitHub Releases** (the author 2026-12-05: no paid code signing; they must install normally from a release) | open: the Windows MSI (`:desktop:packageMsi`, WiX 3) unsigned, so SmartScreen asks once ("More info -> Run anyway"): said in the README and the release notes; the Android release APK signed with our own key (free; the keystore outside git and backed up: a lost key means no update can install over the app); a release checklist: install, update over the previous version, uninstall, on a clean Windows and on a phone |
 | PC app's slow first start after an update (the author noticed; later starts 1.7 s) | open: measure the cause (unpacking, JIT, the core DLL, Windows Defender's first scan) |
 | **live constellation view** on Receive (the author: in 1.0, 2026-12-04) | done (live check on the phone: next APK); FSK tone energies in its place: an idea |
