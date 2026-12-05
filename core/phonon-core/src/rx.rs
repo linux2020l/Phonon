@@ -191,11 +191,28 @@ impl ObjectState {
     }
 }
 
+/// How easily a codeword decoded, from the bytes its FEC corrected (receiver display,
+/// not normative): 0 = easily (large margin), 1 = with some margin, 2 = at the edge.
+/// LDPC: the corrected share of the packet's bytes, <= 2 % / <= 16 % / more. Measured on
+/// all live recordings (ldpc12, 2026-12-05): extra noise a codeword still decoded under,
+/// median 6.5 dB with 0 bytes corrected, 2.8 dB at 3-5 %, 1.5 dB at 9-16 %, 0.75-1 dB above
+/// (the iteration count told it worse: only 0 / 1-2 / more). RS (not measured): it corrects
+/// at most parity / 2 bytes; <= 1/8 of that / <= 1/2 / more.
+pub fn margin_class(n_fixed: i64, p: &BlockParams) -> u8 {
+    let n = n_fixed.max(0) as f64;
+    let (easy, some) = match p.fec {
+        Fec::Ldpc { k } => (0.02 * (k / 8) as f64, 0.16 * (k / 8) as f64),
+        Fec::Rs { parity } => (parity as f64 / 16.0, parity as f64 / 4.0),
+    };
+    if n <= easy { 0 } else if n <= some { 1 } else { 2 }
+}
+
 /// What the live display is told (pipeline's emit kinds "packet", "object", "partial",
 /// "block", "codeword_failed").
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    Packet { obj: u8, esi: u16, k: usize, block: i64 },
+    /// a packet decoded; `margin` = how easily its codeword decoded ([`margin_class`])
+    Packet { obj: u8, esi: u16, k: usize, block: i64, margin: u8 },
     Object { obj: u8, data: Vec<u8> },
     Partial { obj: u8, data: Vec<u8>, length: u32 },
     /// how a block went, for the receiver display (rx_status)
@@ -294,7 +311,7 @@ impl RxState {
         }
         let o = self.objects.get_mut(&obj).unwrap();
         let k = o.k();
-        self.events.push(Event::Packet { obj, esi: pkt.esi, k, block });
+        self.events.push(Event::Packet { obj, esi: pkt.esi, k, block, margin: margin_class(n_fixed, p) });
         if !self.reported.contains(&obj) && o.decoder.n_received() >= k && o.try_solve() {
             self.reported.insert(obj);
             let data = o.data().unwrap();
@@ -451,4 +468,21 @@ pub fn channel_prior(blocks: &[(Vec<Complex64>, Vec<f64>)]) -> (Vec<Complex64>, 
     }
     let ch = acc.iter().zip(&looks).map(|(a, &l)| if l > 0.0 { a / l.max(1e-12) } else { Complex64::new(0.0, 0.0) }).collect();
     (ch, looks)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn margin_classes() {
+        // ldpc12: 127-byte packets: <= 2.54 bytes easy, <= 20.32 some margin
+        let p = BlockParams { fec: Fec::Ldpc { k: 1016 }, depth: 24, use_erasures: false };
+        let c: Vec<u8> = [0, 2, 3, 20, 21, 127].iter().map(|&n| margin_class(n, &p)).collect();
+        assert_eq!(c, [0, 0, 1, 1, 2, 2]);
+        // RS(255, 223): corrects 16 bytes; <= 2 easy, <= 8 some margin
+        let r = BlockParams { fec: Fec::Rs { parity: 32 }, depth: 4, use_erasures: true };
+        let c: Vec<u8> = [0, 2, 3, 8, 9, 16].iter().map(|&n| margin_class(n, &r)).collect();
+        assert_eq!(c, [0, 0, 1, 1, 2, 2]);
+    }
 }

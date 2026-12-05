@@ -459,7 +459,7 @@ mod tests {
     }
 
     fn packet() -> Event {
-        Event::Packet { obj: 0, esi: 0, k: 4, block: 0 }
+        Event::Packet { obj: 0, esi: 0, k: 4, block: 0, margin: 0 }
     }
 
     /// (preamble, header, data, picture) and the pale ones at time t

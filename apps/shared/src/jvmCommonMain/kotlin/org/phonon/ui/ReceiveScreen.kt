@@ -280,7 +280,9 @@ private fun RxPicture(size: Modifier = Modifier.fillMaxWidth().aspectRatio(4f / 
 
 /**
  * The receive packet map: a row per object (picture part, file part), a cell per packet:
- * green received (lighter: repair packets beyond the first K), grey not (yet). K of the
+ * received (lighter: repair packets beyond the first K), grey not (yet). The colour of a
+ * received one: how easily its error correction decoded it (green easily, yellow-green with
+ * some margin, yellow at the edge; RxModel.margin). K of the
  * cells are enough to rebuild the part. [always]: shown empty too (the PC keeps its place).
  */
 @Composable
@@ -291,6 +293,9 @@ private fun RxPacketMap(always: Boolean = false) {
     if (rows.isEmpty() && !always) return
     val sig = LocalSignal.current
     val faint = MaterialTheme.colorScheme.surfaceVariant
+    // margin class -> colour (-1: kept from an earlier transmission, not known: green)
+    val some = shareColor(sig.ok, sig.warn, 0.5f)
+    fun col(c: Int) = when (c) { 2 -> sig.warn; 1 -> some; else -> sig.ok }
     Section(tr("Packets")) {
         if (rows.isEmpty()) Hint(tr("The packets of a transmission appear here as they arrive."))
         rows.forEach { r ->
@@ -299,15 +304,21 @@ private fun RxPacketMap(always: Boolean = false) {
                 Text(r.label, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(56.dp))
                 PacketCells(r.n, SettingsStore.current.packetGrid, { from, until ->
                     if (until - from == 1) {
-                        if (m.received(r.obj, from)) (if (from < r.k) sig.ok else sig.ok.copy(alpha = 0.55f)) else faint
-                    } else shareColor(faint, sig.ok, (from until until).count { m.received(r.obj, it) }.toFloat() / (until - from))
+                        val c = col(m.margin(r.obj, from))
+                        if (m.received(r.obj, from)) (if (from < r.k) c else c.copy(alpha = 0.55f)) else faint
+                    } else {
+                        // several packets per cell: the shade says how many arrived, the colour
+                        // the worst margin among them
+                        val got = (from until until).filter { m.received(r.obj, it) }
+                        shareColor(faint, col(got.maxOfOrNull { m.margin(r.obj, it) } ?: 0), got.size.toFloat() / (until - from))
+                    }
                 }, Modifier.weight(1f))
                 // received of the slots drawn, and K: any K rebuild the part
                 Text("$got/${r.n} · K ${r.k}", fontSize = 11.sp, fontFamily = FontFamily.Monospace,
                     color = if (got >= r.k) sig.ok else MaterialTheme.colorScheme.onSurface)
             }
         }
-        if (rows.isNotEmpty()) Hint(tr("Green: received (lighter: repair packets) · grey: not yet. Any K of a part rebuild it. Very many packets: a cell stands for several, its shade for how many arrived."))
+        if (rows.isNotEmpty()) Hint(tr("Received: green decoded easily, yellow-green with some margin, yellow at the edge (lighter: repair packets) · grey: not yet. Any K of a part rebuild it. Very many packets: a cell stands for several, its shade for how many arrived, its colour for the worst."))
     }
 }
 

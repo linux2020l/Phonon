@@ -299,7 +299,7 @@ fn events_py<'py>(py: Python<'py>, events: Vec<ic::rx::Event>) -> Vec<Bound<'py,
     use ic::rx::Event;
     events.into_iter().map(|e| {
         let t = match e {
-            Event::Packet { obj, esi, k, block } => ("packet", obj, esi, k, block).into_pyobject(py).unwrap().into_any(),
+            Event::Packet { obj, esi, k, block, .. } => ("packet", obj, esi, k, block).into_pyobject(py).unwrap().into_any(),
             Event::Object { obj, data } => ("object", obj, PyBytes::new(py, &data)).into_pyobject(py).unwrap().into_any(),
             Event::Partial { obj, data, length } => ("partial", obj, PyBytes::new(py, &data), length).into_pyobject(py).unwrap().into_any(),
             Event::Block { block, ok, n, snr_db, modem, fec, .. } => ("block", block, ok, n, snr_db, modem, fec).into_pyobject(py).unwrap().into_any(),

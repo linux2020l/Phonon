@@ -40,7 +40,7 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 | airtime estimate, crop, simple callsign on the picture | done |
 | About (author, licences), dated names, auto-save | done; **system requirements** (measured, README + About): open |
 | waterfall speed, spectrum plot, colour themes | done |
-| **packet map with the FEC-margin gradient** (the author: in 1.0) | open: a per-codeword "how hard the LDPC worked" event from the core, the advice to the sender; design first (snapshot 21, "FEC margin per packet") |
+| **packet map with the FEC-margin gradient** (the author: in 1.0) | done 2026-12-05: each packet coloured by the bytes its FEC corrected (green / yellow-green / yellow, `rx::margin_class`, DESIGN E34), one line of advice after a reception; not yet seen live |
 | **performance presets from a benchmark** (the author: in 1.0) | open: Weak / Normal / Powerful per device class, what runs live and after Stop, default from a short benchmark (snapshot 21) |
 | microphone source Unprocessed by default | to check: the app takes "the first offered" (snapshot 21) |
 | a Windows installer | `:desktop:packageMsi` exists (WiX 3); a signed release build: open |

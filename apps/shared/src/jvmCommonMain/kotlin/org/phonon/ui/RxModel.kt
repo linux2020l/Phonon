@@ -115,7 +115,12 @@ object RxModel : RxListener {
     var mapVersion by mutableStateOf(0)
     private fun cell(obj: Int, esi: Int) = (obj.toLong() shl 32) or esi.toLong()
     fun received(obj: Int, esi: Int) = cell(obj, esi) in mapCells
-    private fun clearMap() { mapRows.clear(); mapCells.clear(); mapVersion++ }
+    /** How easily each packet of this transmission decoded (RxEvent.Packet.margin); packets
+     *  kept from an earlier one have no entry. */
+    val mapMargin = HashMap<Long, Int>()
+    /** The packet's margin class (0 easily, 1 some margin, 2 at the edge), -1 = not known. */
+    fun margin(obj: Int, esi: Int) = mapMargin[cell(obj, esi)] ?: -1
+    private fun clearMap() { mapRows.clear(); mapCells.clear(); mapMargin.clear(); mapVersion++ }
     /** The voice message just received (its saved file), for the Play button. */
     var voicePath by mutableStateOf<String?>(null)
     /** Where the received file / message was saved (the received folder): "Save as…" copies it. */
@@ -546,6 +551,8 @@ object RxModel : RxListener {
                     val old = mapRows[e.obj]
                     mapRows[e.obj] = MapRowRx(e.obj, e.label.ifEmpty { "${e.obj}" }, e.k, maxOf(old?.n ?: e.k, e.esi + 1, e.k))
                     mapCells.add(cell(e.obj, e.esi))
+                    // a packet heard twice: its easier decoding counts
+                    if (e.margin >= 0) mapMargin.merge(cell(e.obj, e.esi), e.margin, ::minOf)
                     mapVersion++
                 }
                 is org.phonon.app.RxEvent.Memory -> {      // a picture kept from an earlier transmission
@@ -581,6 +588,7 @@ object RxModel : RxListener {
                     }
                     val title = if (ok) trf("%s complete", tr(what)) else if (n > 0) trf("%d of %d parts", e.complete, n) else tr("Nothing received")
                     val lines = mutableListOf(humanFec(e.text))
+                    marginAdvice(mapMargin.values)?.let { lines.add(it) }
                     // (a text message's words are on the file card, where they can be copied:
                     // not again here; the author, 2026-12-02: it was shown twice)
                     val saveName = file?.saved?.takeIf { it.isNotEmpty() }
@@ -596,6 +604,23 @@ object RxModel : RxListener {
                 }
                 else -> {}                          // the rest: shown through the status and the picture
             }
+        }
+    }
+
+    /**
+     * One line after a reception: how easily its packets decoded (the error correction's
+     * margin, rx::margin_class), and what that suggests. null: no packet told it.
+     */
+    fun marginAdvice(margins: Collection<Int>): String? {
+        if (margins.isEmpty()) return null
+        val n = margins.size.toDouble()
+        val easy = margins.count { it == 0 } / n
+        val edge = margins.count { it == 2 } / n
+        val shares = trf("Margin: %.0f %% of packets easily, %.0f %% at the edge", easy * 100, edge * 100)
+        return when {
+            edge >= 0.25 -> shares + tr(": a more robust modem would be safer")
+            easy >= 0.9 -> shares + tr(": a faster modem would do")
+            else -> shares
         }
     }
 

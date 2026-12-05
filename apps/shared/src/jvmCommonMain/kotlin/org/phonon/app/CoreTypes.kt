@@ -348,8 +348,10 @@ sealed interface RxEvent {
                                       /** the header repeated at the transmission's END */ val postamble: Boolean = false) : RxEvent
     /** a new picture or file: its number of objects, file or picture, its size [w, h] */
     @Serializable data class Layout(val n: Int = 0, val file: Boolean = false, val size: List<Int> = emptyList()) : RxEvent
+    /** a packet decoded; margin: how easily its codeword decoded, 0 easily, 1 with some
+     *  margin, 2 at the edge (the core's rx::margin_class; -1 = not told) */
     @Serializable data class Packet(val obj: Int = 0, val esi: Int = 0, val k: Int = 0, val block: Long = 0,
-                                    val label: String = "") : RxEvent
+                                    val label: String = "", val margin: Int = -1) : RxEvent
     @Serializable data class CodewordFailed(val block: Long = 0) : RxEvent
     /** this picture was heard before: [obj, esi] cells received, rows [obj, label, k] */
     @Serializable data class Memory(val packets: Int = 0, val cells: List<List<Int>> = emptyList(),

@@ -72,7 +72,9 @@ pub enum RxEvent {
     Preamble { t: f64, score: f64, df: f64, blip: &'static str, header: Option<String>, postamble: bool },
     /// a new picture or file: its number of objects, file or picture, its size
     Layout { n: usize, file: bool, size: [u16; 2] },
-    Packet { obj: u8, esi: u16, k: usize, block: i64, label: String },
+    /// a packet decoded; margin: 0 decoded easily, 1 with some margin, 2 at the edge
+    /// (phonon_core::rx::margin_class)
+    Packet { obj: u8, esi: u16, k: usize, block: i64, label: String, margin: u8 },
     CodewordFailed { block: i64 },
     /// this picture was heard before: what is known of it
     Memory { packets: usize, cells: Vec<[usize; 2]>, rows: Vec<(u8, String, usize)> },
@@ -583,8 +585,8 @@ impl RxApp {
                         RxEvent::Layout { n: ic::receiver::n_objects(&l), file: l.mode == ic::picture::LAYOUT_FILE,
                                           size: [l.width, l.height] }
                     }
-                    Event::Packet { obj, esi, k, block } =>
-                        RxEvent::Packet { obj, esi, k, block, label: self.label(obj as usize) },
+                    Event::Packet { obj, esi, k, block, margin } =>
+                        RxEvent::Packet { obj, esi, k, block, label: self.label(obj as usize), margin },
                     Event::CodewordFailed { block, .. } => RxEvent::CodewordFailed { block },
                     Event::Memory { note, .. } => RxEvent::Memory {
                         packets: note.packets,

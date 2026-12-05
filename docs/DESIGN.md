@@ -2,7 +2,7 @@
 
 **What**: every measurement and experiment behind the protocol, in the order they were
 made: milestones M1-M11, building blocks T1-T10, observations of the first hardware runs
-O1-O9, experiments E1-E33. **Read** when a decision's evidence or an old number is needed:
+O1-O9, experiments E1-E34. **Read** when a decision's evidence or an old number is needed:
 the index, then the one entry. **Not here**: what is decided now
 ([DECISIONS.md](DECISIONS.md)), the format ([PROTOCOL.md](PROTOCOL.md)), what is open
 ([ROADMAP.md](ROADMAP.md)), commands ([COMMANDS.md](COMMANDS.md)).
@@ -16,7 +16,7 @@ How to read:
   app descriptions are of that day too; today's commands are in COMMANDS.md.
 - Ids are stable and cited from the code and the docs ("DESIGN E27", "DESIGN M5"). A new
   experiment gets the next E number at the end. (Until 2026-12-04 this file was the design
-  document: sections 3.x became T1-T9, 4 became T10, 6 the milestones, 6.1 O1-O9 and E1-E33.)
+  document: sections 3.x became T1-T9, 4 became T10, 6 the milestones, 6.1 O1-O9 and E1-E34.)
 - SNR as in CLAUDE.md 6: in 3 kHz, against the average power unless "peak" is written.
 - Reference systems compared with (`compare.py`): codec2 / FreeDV data modes DATAC0 /
   DATAC1 / DATAC3 (LGPL, used by FreeDATA: the main open-source baseline), SSTV Robot 36 and
@@ -91,6 +91,7 @@ How to read:
 | E31 | 12-02 | Short dropouts in the air modems | adopted (receiver) |
 | E32 | 12-03 | Simulated rooms | RX-13 (DECISIONS C8), TX-7 (DECISIONS C9) |
 | E33 | 12-03 | A modelled FM radio link | RX-14 (DECISIONS C10); fm-comp stays off |
+| E34 | 12-05 | Which number shows a packet's FEC margin | corrected bytes (rx::margin_class), not iterations |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -2447,3 +2448,35 @@ little data left at 10 % repair). Live listening was never affected (audio goes 
 after a transmission), only files ending right after one. The transmissions have no pause longer than 22 ms (GAP_S), so
 a VOX hang of any usual length never unkeys inside one.
 Results `out/e33/results.json`, `results_summary.txt`, `results_cnr.png`.
+### E34 Which number shows a packet's FEC margin
+
+(2026-12-05, for the packet map's colours; a temporary dump in `rx::fec_decode_block`, not
+kept.) Every LDPC codeword the receiver decoded in all live recordings (`stream_regress
+run`, 83 350 codewords; repeats of the receiver's passes included), and for each its TRUE
+margin: the most extra noise, in 0.25 dB steps up to 15 dB, under which it still decodes to
+the same message. Extra noise by the consistent-Gaussian model of the signed LLRs (mean m,
+variance v): L -> g L + N(0, v g (1 - g)) lowers m^2 / v by the factor g; one noise draw
+per step. Candidates: the decoder's iterations, the corrected message bytes (hard decision
+vs the result), and m^2 / v itself.
+
+| ldpc12 (k = 1016, 3860 codewords) | error of the margin it predicts (sd) | AUC for "margin < 1 dB" |
+|---|---|---|
+| margin itself (spread) | 2.54 dB | |
+| iterations | 1.60 dB | 0.81 |
+| corrected bytes | 1.14 dB | 0.91 |
+| m^2 / v (calibrated per code) | 0.48 dB | 0.98 |
+
+Margin by corrected bytes (ldpc12, median): 0 -> 6.5 dB, 1-2 -> 5.3, 3-5 -> 2.8, 6-10 ->
+2.0, 11-20 -> 1.5, 21-30 -> 1.0, > 30 -> 0.75 dB. By iterations only three states: 0 ->
+7.0, 1-2 -> 1.25, >= 3 -> 0 dB.
+
+1. Corrected bytes tell the margin better than iterations, and in finer steps. Chosen
+   (the author): `rx::margin_class`, <= 2 % of the packet's bytes easily (margin ~4 dB and
+   more), <= 16 % with some margin (~1.5-3 dB), more at the edge (~1 dB or less).
+2. m^2 / v looks best, but the margin was measured with the same Gaussian model, so it is
+   favoured by construction, and it is not calibrated across modulations (the fitted
+   thresholds per code disagree with the code rates). Not used.
+3. The dense-QAM codes (ldpc23 / ldpc on 1024-4096QAM) were nearly all at the edge in
+   these recordings (ldpc23: 99.8 % under 1 dB, 177 665 codewords failed): they tell
+   nothing about the thresholds. RS is not measured (its thresholds are by its limit).
+
