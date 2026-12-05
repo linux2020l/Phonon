@@ -70,7 +70,7 @@ private fun Constellation(blocks: List<ConstellationView>, modifier: Modifier) {
     Box(modifier.background(sig.scope).padding(6.dp)) {
         val c = blocks.firstOrNull()
         if (c == null) {
-            Text(tr("Points come with each received block (not for FSK, analog, neural and SSTV)"),
+            Text(tr("Points come with each received block (not for FSK, analog, ML and SSTV)"),
                 Modifier.align(Alignment.Center), fontSize = 12.sp, color = sig.scopeFg, textAlign = TextAlign.Center)
             return@Box
         }

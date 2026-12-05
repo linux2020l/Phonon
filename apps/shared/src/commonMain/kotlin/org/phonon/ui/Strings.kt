@@ -129,10 +129,10 @@ val UK: Map<String, String> = mapOf(
     "for an FM radio: lowers the top of the signal that the radio's pre-emphasis lifts into its limiter" to "для FM-радіостанції: знижує верх сигналу, який її передспотворення піднімає в обмежувач",
     "Cannot build the signal" to "Не вдалося побудувати сигнал",
     "Clear" to "Очистити",
-    "Neural modem: the network sets the quality; the picture is cropped to multiples of 16. Larger pictures take longer to encode and decode." to "Нейромодем: якість задає мережа; картинка обрізається до кратного 16. Більші картинки довше кодуються й декодуються.",
-    "Neural" to "Нейро",
-    "Neural (ML)" to "Нейромодеми (ML)",
-    "Neural modems (DeepJSCC, names ending in -ml) are coming in the next version." to "Нейромодеми (DeepJSCC, назви закінчуються на -ml) з'являться в наступній версії.",
+    "ML modem: the network sets the quality; the picture is cropped to multiples of 16. Larger pictures take longer to encode and decode." to "ML-модем: якість задає мережа; картинка обрізається до кратного 16. Більші картинки довше кодуються й декодуються.",
+    "ML" to "ML",
+    "ML modems" to "ML-модеми",
+    "ML modems (DeepJSCC, names ending in -ml) are coming in the next version." to "ML-модеми (DeepJSCC, назви закінчуються на -ml) з'являться в наступній версії.",
     "Test card ▾" to "Тестова картинка ▾",
     "Test card by the size limit" to "Тестова картинка за розміром",
     "2K, 4K and 8K pictures" to "Картинки 2K, 4K і 8K",
@@ -366,8 +366,8 @@ val UK: Map<String, String> = mapOf(
     "for 10 s, then the waterfall again; it stays if listening has stopped" to
         "на 10 с, потім знову водоспад; якщо прослуховування зупинено, лишається",
     "Switch waterfall / constellation" to "Перемкнути водоспад / сузір'я",
-    "Points come with each received block (not for FSK, analog, neural and SSTV)" to
-        "Точки з'являються з кожним прийнятим блоком (крім FSK, аналогових, нейронних і SSTV)",
+    "Points come with each received block (not for FSK, analog, ML and SSTV)" to
+        "Точки з'являються з кожним прийнятим блоком (крім FSK, аналогових, ML і SSTV)",
     "Speed" to "Швидкість",
     "Frequency resolution" to "Роздільність за частотою",
     "Contrast" to "Контраст",

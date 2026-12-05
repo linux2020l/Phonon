@@ -36,14 +36,21 @@ data class ModemChoice(val id: String, val label: String, val family: String) {
     /** The modem's raw bit rate (kbit/s) from its label "name  (117.3 kbit/s, ...)"; null: analog / SSTV. */
     val rawKbps: Double? get() = Regex("""\(([\d.]+) kbit/s""").find(label)?.groupValues?.get(1)?.toDoubleOrNull()
     /** The name in the lists: the id ("air-16qam"), but a neural modem by its version,
-     *  as its description says ("Neural V2 (h16)", from the label "air-jscc-h16-ml  (NEURAL
-     *  V2 (h16), newer: ...)"): two ids that differ in one letter told the user nothing. */
+     *  as its description says ("ML V2 (h16)", from the label "air-jscc-h16-ml  (NEURAL
+     *  V2 (h16), newer: ...)"): two ids that differ in one letter told the user nothing.
+     *  An SSTV mode without its "SSTV " (the author, 2026-12-05: it is in the SSTV section
+     *  anyway; the receive side and the favourites keep it, see [shownName]). */
     val listName: String get() {
         val id = label.substringBefore("  (")
+        if (family == "sstv") return id.removePrefix("SSTV ")
         if ("-jscc-" !in id) return id
         val inner = label.substringAfter("  (", "").substringBefore(", ").trim()
-        return if (inner.startsWith("NEURAL ")) "Neural " + inner.removePrefix("NEURAL ") else id
+        // "ML", not "Neural" or "AI" (the author, 2026-12-05: AI reads as the large models)
+        return if (inner.startsWith("NEURAL ")) "ML " + inner.removePrefix("NEURAL ") else id
     }
+    /** The name in a list of [tab] ("digital", "sstv", "fav", ...): in the favourites, which
+     *  mix every kind, an SSTV mode says that it is one. */
+    fun shownName(tab: String): String = if (tab == "fav" && family == "sstv") "SSTV $listName" else listName
     val rawText: String get() = rawKbps?.let { if (it >= 10) "%.0f kbit/s".format(java.util.Locale.US, it) else "%.1f kbit/s".format(java.util.Locale.US, it) } ?: ""
 }
 

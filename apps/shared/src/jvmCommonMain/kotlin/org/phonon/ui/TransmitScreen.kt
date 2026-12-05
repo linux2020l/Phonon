@@ -156,7 +156,7 @@ private fun TxContent(wide: Boolean = false) {
                 }
                 if (t.modem.endsWith("-ml")) {
                     Dropdown(tr("Size limit"), t.sizeChoices(), t.sizeIdx.coerceAtLeast(0), { t.sizeIdx = it })
-                    Hint(tr("Neural modem: the network sets the quality; the picture is cropped to multiples of 16. Larger pictures take longer to encode and decode."))
+                    Hint(tr("ML modem: the network sets the quality; the picture is cropped to multiples of 16. Larger pictures take longer to encode and decode."))
                 } else if (!t.modem.startsWith("sstv-")) {
                     Dropdown(tr("Size limit"), t.sizeChoices(), t.sizeIdx.coerceAtLeast(0), { t.sizeIdx = it })
                     if (!t.analogLike) Dropdown(tr("Mode"), listOf("whole" to tr("whole picture"), "hybrid" to tr("hybrid (preview + 2×2 tiles)"),
@@ -211,7 +211,7 @@ private fun QualitySlider() {
 private fun TxModems() {
     val t = TxModel
     val s = SettingsStore.current
-    val fams = listOf("digital" to tr("Phonon"), "neural" to tr("Neural"), "sstv" to tr("SSTV"), "fav" to tr("★"))
+    val fams = listOf("digital" to tr("Phonon"), "neural" to tr("ML"), "sstv" to tr("SSTV"), "fav" to tr("★"))
     val list = t.modems.filter { m ->
         if (t.family == "fav") m.id in s.favourites else m.family == t.family && m.id !in s.hidden
     }
@@ -268,7 +268,7 @@ private fun PhoneModemRow(m: ModemChoice, pulse: () -> Float) {
         verticalAlignment = Alignment.CenterVertically) {
         RadioButton(selected = sel, onClick = { t.modem = m.id }, enabled = ok)
         Row(Modifier.weight(1f).alpha(if (ok) 1f else 0.38f), verticalAlignment = Alignment.CenterVertically) {
-            Text(m.listName, Modifier.weight(1f), fontSize = 14.sp)
+            Text(m.shownName(t.family), Modifier.weight(1f), fontSize = 14.sp)
             Text(m.rawText, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.End, modifier = Modifier.width(70.dp))
             AirtimeCell(if (ok) air else null, ok && (t.encoding || t.airtimesPending), pulse,

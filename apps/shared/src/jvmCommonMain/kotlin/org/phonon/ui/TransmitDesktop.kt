@@ -187,7 +187,7 @@ private fun TxMainArea(modifier: Modifier) {
 private fun TxModemTable(modifier: Modifier) {
     val t = TxModel
     val s = SettingsStore.current
-    val fams = listOf("digital" to tr("Phonon"), "neural" to tr("Neural"), "sstv" to tr("SSTV"), "fav" to tr("★"))
+    val fams = listOf("digital" to tr("Phonon"), "neural" to tr("ML"), "sstv" to tr("SSTV"), "fav" to tr("★"))
     val list = t.modems.filter { m ->
         if (t.family == "fav") m.id in s.favourites else m.family == t.family && m.id !in s.hidden
     }
@@ -229,7 +229,7 @@ private fun DeskModemRow(m: ModemChoice, pulse: () -> Float) {
         .clickable(enabled = ok) { t.modem = m.id }.padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).alpha(if (ok) 1f else 0.38f), verticalAlignment = Alignment.CenterVertically) {
-            Text(m.listName, Modifier.weight(1f), fontSize = 13.sp, maxLines = 1,
+            Text(m.shownName(t.family), Modifier.weight(1f), fontSize = 13.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (sel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
             Text(m.rawText, Modifier.width(80.dp), fontSize = 12.sp, textAlign = TextAlign.End,
@@ -257,7 +257,7 @@ private fun TxContentSettings() {
             FormRow(tr("Size limit")) {
                 DeskSelect(t.sizeChoices(), t.sizeIdx.coerceAtLeast(0), { t.sizeIdx = it }, Modifier.weight(1f))
             }
-            Hint(tr("Neural modem: the network sets the quality; the picture is cropped to multiples of 16. Larger pictures take longer to encode and decode."))
+            Hint(tr("ML modem: the network sets the quality; the picture is cropped to multiples of 16. Larger pictures take longer to encode and decode."))
             return@Panel
         }
         FormRow(tr("Size limit")) {

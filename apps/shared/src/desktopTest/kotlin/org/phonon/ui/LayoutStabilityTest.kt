@@ -267,7 +267,7 @@ class LayoutStabilityTest {
             Step("callsign on the picture", under = "Callsign on the picture") {
                 set { it.copy(callsignOnPicture = true, callsign = "TEST1") }
             },
-            Step("a mode family opened", under = "Neural (ML)", act = { press("Neural (ML)") }),
+            Step("a mode family opened", under = "ML modems", act = { press("ML modems") }),
             Step("its modes hidden") { set { s -> s.copy(hidden = TxModel.modems.filter { it.family == "neural" }.map { it.id }.toSet()) } },
             Step("a folder chosen", under = "Received pictures and files") { set { it.copy(receivedFolder = "C:/received") } },
             Step("light theme") { set { it.copy(theme = "Light") } },

@@ -28,9 +28,20 @@ class CoreTest {
         val names = CoreModems.choices().map { (id, label) ->
             org.phonon.ui.ModemChoice(id, label, "").let { it.id to it.listName }
         }.toMap()
-        assertTrue(names["air-jscc-h16-ml"] == "Neural V2 (h16)", names.toString())
-        assertTrue(names["air-jscc-c16-ml"] == "Neural V1 (c16)", names.toString())
+        assertTrue(names["air-jscc-h16-ml"] == "ML V2 (h16)", names.toString())
+        assertTrue(names["air-jscc-c16-ml"] == "ML V1 (c16)", names.toString())
         assertTrue(names["air-16qam"] == "air-16qam", names.toString())
+    }
+
+    /** In the SSTV section the modes are named without "SSTV " (the author, 2026-12-05); the
+     *  favourites, which mix every kind, keep it. */
+    @Test
+    fun sstvModesWithoutTheWordInTheirSection() {
+        val pd = CoreModems.sstvChoices().first { it.first == "sstv-pd-120" }
+            .let { (id, label) -> org.phonon.ui.ModemChoice(id, label, "sstv") }
+        assertTrue(!pd.listName.startsWith("SSTV") && "120" in pd.listName, pd.listName)
+        assertTrue(pd.shownName("fav") == "SSTV " + pd.listName, pd.shownName("fav"))
+        assertTrue(pd.shownName("sstv") == pd.listName)
     }
 
     /** The receive lamps through the JNI layer: a text message arrives (the last lamp is
