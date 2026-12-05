@@ -26,9 +26,12 @@ import java.io.File
 /** The last crash's report (CrashReport), shown once at the next start: Copy puts it on the
  *  clipboard to send to the developer, Close deletes it. Nothing is shown without one. */
 @Composable
-fun CrashDialog(file: File = remember { CrashReport.file() }) {
+fun CrashDialog(file: File = remember { CrashReport.file() }, about: String = "") {
     var report by remember { mutableStateOf(CrashReport.pending(file)) }
+    var reporting by remember { mutableStateOf(false) }
     val text = report ?: return
+    // Report: the GitHub form with this crash in the diagnostics (it stays until Close)
+    if (reporting) { ReportDialog(about) { reporting = false }; return }
     val clip = LocalClipboardManager.current
     var copied by remember { mutableStateOf("") }
     AlertDialog(
@@ -36,7 +39,7 @@ fun CrashDialog(file: File = remember { CrashReport.file() }) {
         title = { Text(tr("Error report")) },
         text = {
             androidx.compose.foundation.layout.Column {
-                Text(tr("The app stopped because of an error last time. Copy the report and send it to the developer."))
+                Text(tr("The app stopped because of an error last time. Report it on GitHub, or copy the report and send it to the developer."))
                 if (copied.isNotEmpty()) Text(copied, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp)
                 SelectionContainer(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
                     Text(text, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
@@ -45,10 +48,13 @@ fun CrashDialog(file: File = remember { CrashReport.file() }) {
         },
         confirmButton = {
             // the clipboard can be busy (Windows: another program holds it): said, not thrown
-            Button(onClick = {
-                copied = runCatching { clip.setText(AnnotatedString(text)) }
-                    .fold({ tr("Copied ✓") }, { trf("Cannot copy: %s", it.message ?: it.toString()) })
-            }) { Text(tr("Copy")) }
+            androidx.compose.foundation.layout.Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = {
+                    copied = runCatching { clip.setText(AnnotatedString(text)) }
+                        .fold({ tr("Copied ✓") }, { trf("Cannot copy: %s", it.message ?: it.toString()) })
+                }) { Text(tr("Copy")) }
+                Button(onClick = { reporting = true }) { Text(tr("Report…")) }
+            }
         },
         dismissButton = {
             OutlinedButton(onClick = { CrashReport.dismiss(file); report = null }) { Text(tr("Close")) }

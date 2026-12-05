@@ -202,6 +202,16 @@ class NewUiActivity : ComponentActivity() {
         UiHooks.testCard = { runCatching { assets.open("test_card.png").use { it.readBytes() } }.getOrNull() }
         UiHooks.clipboard = { clipboard() }
         UiHooks.asset = { n -> runCatching { assets.open(n).use { it.readBytes() } }.getOrNull() }
+        // a bug report's zip to the share sheet (Telegram, mail, Drive, ...); the receiving app
+        // may read only this one file, and only through the grant below
+        UiHooks.shareFile = { f, mime ->
+            val uri = androidx.core.content.FileProvider.getUriForFile(app, "$packageName.report", f)
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType(mime)
+                .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            runOnUiThread { startActivity(android.content.Intent.createChooser(send, f.name)) }
+            f.name
+        }
         enableEdgeToEdge()
         val about = runCatching { CoreModems.about() }.getOrElse { "Phonon (core not loaded: ${it.message})" }
         setContent {

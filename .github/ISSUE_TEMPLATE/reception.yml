@@ -1,0 +1,55 @@
+name: Reception problem
+description: A transmission was not received, came only in part, or took much longer than it should.
+labels: ["reception"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The most useful thing you can send is **the recording**: with it the receiver can be
+        replayed and fixed exactly where it failed.
+        In the app: Settings → turn on "Save the audio heard", receive again, then
+        **Settings → Report a problem → Share the last recording** (it makes a zip).
+        A recording is the room's sound: listen to it first if voices could be in it.
+  - type: input
+    id: version
+    attributes:
+      label: Version (both sides, if they differ)
+      placeholder: "TX: Phonon v0.3.0 (PC), RX: Phonon v0.3.0 (Android)"
+    validations:
+      required: true
+  - type: input
+    id: modem
+    attributes:
+      label: Modem
+      placeholder: ultra-16qam
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Sender and receiver
+      description: The devices, how the sound travels, distance, volume, noise around.
+      placeholder: |
+        Sender: laptop, built-in speaker, volume 80 %
+        Receiver: phone (model), 1 m away, quiet room
+        Through: air / cable / two radios (which)
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What the receiver showed
+      description: Nothing at all, the lamps, how many packets, an error, the result card.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: From Settings → Report a problem on the receiving device (it is already on your clipboard).
+      render: text
+  - type: textarea
+    id: files
+    attributes:
+      label: Recording, screenshots
+      description: Drag files here. Zip a WAV first (GitHub does not take .wav); up to 25 MB.

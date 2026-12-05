@@ -15,3 +15,11 @@ actual fun fontFromBytes(name: String, bytes: ByteArray, weight: androidx.compos
     if (f.length() != bytes.size.toLong()) { f.parentFile?.mkdirs(); f.writeBytes(bytes) }
     return androidx.compose.ui.text.font.Font(f, weight)
 }
+
+actual fun platformInfo(): String {
+    // Build.MODEL is the model ("Pixel 8"), not the name the owner gave the phone
+    val b = android.os.Build.VERSION.SDK_INT
+    return "Android ${android.os.Build.VERSION.RELEASE} (SDK $b) · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}" +
+        " · ${android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "?"} · ${Runtime.getRuntime().availableProcessors()} cores" +
+        " · app memory ${Runtime.getRuntime().maxMemory() shr 20} MB"
+}

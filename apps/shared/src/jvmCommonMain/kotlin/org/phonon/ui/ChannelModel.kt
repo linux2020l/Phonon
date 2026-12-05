@@ -62,7 +62,7 @@ object ChannelModel {
         if (state == "playing") return
         val s = SettingsStore.current
         val bytes = runCatching { org.phonon.app.CoreProbe.pcm16(TxModel.speaker, s.level.toDouble()) }.getOrElse {
-            note = trf("Cannot make the probe: %s", it.message); return
+            org.phonon.app.AppLog.error("probe", it); note = trf("Cannot make the probe: %s", it.message); return
         }
         if (state == "idle") state = "playing"
         note = tr("Playing the probe (12.8 s)…")
@@ -106,6 +106,7 @@ object ChannelModel {
             post {
                 if (state == "recording" || state == "self") {
                     analyse()
+                    org.phonon.app.AppLog.error("probe microphone", reason)
                     note = trf("Microphone lost: %s", reason)
                 }
             }

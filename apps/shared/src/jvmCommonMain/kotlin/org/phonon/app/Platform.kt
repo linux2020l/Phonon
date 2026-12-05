@@ -15,3 +15,7 @@ expect fun keysDir(): File
  *  needs it as a file (written once into the cache); the PC takes the bytes directly. */
 expect fun fontFromBytes(name: String, bytes: ByteArray, weight: androidx.compose.ui.text.font.FontWeight):
     androidx.compose.ui.text.font.Font
+
+/** The system, the device and the runtime in one line, for a bug report (BugReport):
+ *  nothing personal (no device name the user gave it, no account, no path). */
+expect fun platformInfo(): String

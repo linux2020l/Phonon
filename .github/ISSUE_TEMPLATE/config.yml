@@ -1,0 +1,6 @@
+# The "New issue" page: only the forms below (a blank issue misses what is needed to fix it).
+blank_issues_enabled: false
+contact_links:
+  - name: Question or idea to discuss
+    url: https://github.com/linux2020l/Phonon/discussions
+    about: How to use Phonon, which modem to pick, results you want to share.

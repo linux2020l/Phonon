@@ -1,0 +1,53 @@
+name: Bug report
+description: The app crashes, freezes, shows something wrong or does not do what it says.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting! The fastest way: in the app, **Settings → Report a problem**.
+        It copies the diagnostics and opens this form; paste them below.
+        A picture or a recording that did not come through? Use **Reception problem** instead.
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows (PC app)
+        - Android
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Settings, at the bottom (e.g. "Phonon v0.3.0 · TX-8 · RX-15").
+      placeholder: Phonon v0.3.0
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, step by step, and what you saw.
+      placeholder: |
+        1. Opened Transmit, picked ultra-16qam
+        2. Pressed Send
+        3. The app closed
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: From Settings → Report a problem (it is already on your clipboard). Holds no personal files or messages; read it before posting.
+      render: text
+  - type: textarea
+    id: files
+    attributes:
+      label: Screenshots, recordings
+      description: Drag files here. A WAV recording must be zipped first (GitHub does not take .wav); up to 25 MB.

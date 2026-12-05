@@ -45,6 +45,8 @@ class MonkeyTest {
         "Українська",
         // the system clipboard is the author's: never written by a test
         "Copy my key", "Copied ✓",
+        // its dialog writes the clipboard, opens the browser and the file manager
+        "Report a problem",
     )
 
     /** Another random sequence: -PmonkeySeed=N (added to the fixed seeds). */

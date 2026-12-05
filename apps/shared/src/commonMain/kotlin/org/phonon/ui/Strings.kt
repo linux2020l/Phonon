@@ -113,7 +113,39 @@ val UK: Map<String, String> = mapOf(
     "Pause between queued files" to "Пауза між файлами черги",
     "Radio" to "Радіостанція",
     "Error report" to "Звіт про помилку",
-    "The app stopped because of an error last time. Copy the report and send it to the developer." to "Минулого разу застосунок зупинився через помилку. Скопіюйте звіт і надішліть його розробнику.",
+    "The app stopped because of an error last time. Report it on GitHub, or copy the report and send it to the developer." to "Минулого разу застосунок зупинився через помилку. Повідомте про це на GitHub або скопіюйте звіт і надішліть його розробнику.",
+    "Report…" to "Повідомити…",
+
+    // Report a problem, the beta notice (ReportDialog, About)
+    "Report a problem" to "Повідомити про проблему",
+    "Thank you! Pick what went wrong: the details below are copied and the form opens on GitHub (an account is needed). They hold no pictures, messages, keys or folders; read them first." to
+        "Дякуємо! Виберіть, що пішло не так: дані нижче скопіюються, а на GitHub відкриється форма (потрібен акаунт). У них немає картинок, повідомлень, ключів чи тек; перегляньте їх спершу.",
+    "Something is wrong in the app" to "Щось не так у застосунку",
+    "A transmission did not come through" to "Передача не прийшла",
+    "Share the last recording…" to "Поділитися останнім записом…",
+    "A recording helps most with a reception problem: turn on Settings → \"Save the audio heard\", receive again, then come back here." to
+        "Із проблемою прийому найбільше допомагає запис: увімкніть Налаштування → «Зберігати почутий звук», прийміть ще раз і поверніться сюди.",
+    "A recording is what the microphone heard: voices in the room can be in it. Listen to it first if unsure." to
+        "Запис — це те, що чув мікрофон: у ньому можуть бути голоси з кімнати. Якщо не впевнені, спершу прослухайте його.",
+    "Share as zip" to "Поділитися (zip)",
+    "Back" to "Назад",
+    "Copied: paste it into the form's Diagnostics field." to "Скопійовано: вставте в поле Diagnostics у формі.",
+    "Cannot open the browser: %s" to "Не вдалося відкрити браузер: %s",
+    "Packing the recording…" to "Пакую запис…",
+    "The zip is %.0f MB, more than GitHub takes (25 MB): share it through a cloud drive and put the link in the issue." to
+        "Zip займає %.0f МБ, більше, ніж приймає GitHub (25 МБ): поділіться ним через хмарний диск і вставте посилання в issue.",
+    "Cannot share: %s" to "Не вдалося поділитися: %s",
+    "The zip is selected in Explorer: drag it into the GitHub form." to "Zip виділено в Провіднику: перетягніть його у форму на GitHub.",
+    "Phonon is a beta" to "Phonon — бета-версія",
+    "This is a test version (%s). It can have bugs, and the interface is not optimised yet: on a weaker device some screens can be slow or stutter." to
+        "Це тестова версія (%s). У ній можуть бути баги, а інтерфейс ще не оптимізований: на слабшому пристрої деякі екрани можуть працювати повільно або смикатися.",
+    "Before 1.0: the final interface with performance settings for weak and powerful devices, neural modems for radios, the channel test with a clear verdict, tests with real radios." to
+        "До 1.0: остаточний інтерфейс із налаштуваннями швидкодії для слабких і потужних пристроїв, нейромережеві модеми для радіостанцій, тест каналу з чітким висновком, випробування зі справжніми радіостанціями.",
+    "The on-air format can still change: use the same version on both sides." to "Формат сигналу ще може змінитися: використовуйте однакову версію з обох боків.",
+    "Found a bug? Settings → Report a problem. Every report helps." to "Знайшли баг? Налаштування → Повідомити про проблему. Кожен звіт допомагає.",
+    "OK" to "Гаразд",
+    "Beta: bugs are expected and the interface is not optimised yet. Please report what goes wrong." to
+        "Бета: баги можливі, а інтерфейс ще не оптимізований. Будь ласка, повідомляйте, що працює не так.",
     "Copy" to "Копіювати",
     "Close" to "Закрити",
     "Tone before transmitting (VOX)" to "Тон перед передачею (VOX)",

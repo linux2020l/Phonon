@@ -69,6 +69,7 @@ data class Settings(
     val cropAfterPick: Boolean = false,
     val callsignOnPicture: Boolean = false,    // draw the callsign into a corner of sent pictures
     val callsign: String = "",
+    val betaNoticeSeen: String = "",           // the version (About line) whose beta notice was closed: shown once per version
     val callsignCorner: String = "bottom-left",
     val callsignSize: Int = 8,                 // letter height, % of the picture's shorter side
 )
@@ -81,6 +82,10 @@ object SettingsStore {
     var current by mutableStateOf(Settings())
         private set
     private var loaded = false
+    /** The saved settings are in [current] (before: the defaults; a notice shown once per
+     *  version waits for this, or it would flash up at every start). */
+    var ready by mutableStateOf(false)
+        private set
 
     fun load() {
         if (loaded) return
@@ -88,8 +93,10 @@ object SettingsStore {
         current = try {
             if (file.exists()) json.decodeFromString(Settings.serializer(), file.readText()) else Settings()
         } catch (e: Exception) {
+            org.phonon.app.AppLog.error("settings load", e)
             Settings()                          // a broken file: start from the defaults
         }
+        ready = true
     }
 
     fun update(change: (Settings) -> Settings) {
@@ -97,7 +104,8 @@ object SettingsStore {
         try {
             file.parentFile?.mkdirs()
             file.writeText(json.encodeToString(Settings.serializer(), current))
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            org.phonon.app.AppLog.error("settings save", e)
             // not saved (storage full / read-only): the setting still applies until the app closes
         }
     }

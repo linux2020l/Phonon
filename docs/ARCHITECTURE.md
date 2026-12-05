@@ -134,12 +134,21 @@ pieces) -> "player" (platform). `TxQueue` sends queued files on
 "tx-queue" with a transmitter and player of its own (`QueueTransmitter`).
 
 **Other**: one-shot jobs (save-as, save-file-as, trust, open-sealed, save-wav,
-net-rates, probe-analyse, neural-load) run on `Jobs`, one pool of 2 threads with a queue of
+net-rates, probe-analyse, neural-load, report-zip) run on `Jobs`, one pool of 2 threads with a queue of
 16 that refuses when full (I8); the self-test's waits are timers on the UI scope. Threads
 of their own are only long-lived loops (player, recorder, decoder, file-decoder, ChunkPump,
 tx-position, tx-queue, incoming, the PC title bar) and `LatestWorker`s. In the core, the LDPC
 decoder splits a block across cores inside one call (`thread::scope`), `cancel.rs` serves
 the post-processing.
+
+**Bug reports**: `AppLog` keeps the last 200 events and errors in memory (any thread, one
+short lock; a repeat folds into a count) and goes into `crash.txt` (`CrashReport`) when the
+app dies. Settings -> Report a problem (`ReportDialog`) shows `BugReport.diagnostics`
+(version, system, audio settings, the log, the last crash; `scrub` removes the home folder,
+the account name and the callsign), copies it and opens a GitHub issue form
+(`.github/ISSUE_TEMPLATE`); the last `live_*.wav` goes out as a zip through
+`UiHooks.shareFile` (Android: FileProvider `report/` only; the PC: Explorer). A 0.x version
+shows `BetaNotice` once per version.
 
 **Who owns what**: a Kotlin model owns its core handle from `rxNew` to `rxFree` and the
 threads that use it; phonon-api owns the receiver's state behind the handle; a binding's

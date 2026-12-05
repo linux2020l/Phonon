@@ -84,6 +84,10 @@ object UiHooks {
     var testCard: () -> ByteArray? = { null }
     /** A bundled image by file name (apps/brand: ferris.png, github_mark.png); null: none. */
     var asset: (String) -> ByteArray? = { null }
+    /** Hand a finished file to the user (a bug report's recording zip): Android: the system
+     *  share sheet; the PC: Explorer with the file selected. Returns a line for the screen,
+     *  or throws. null: this platform cannot (the dialog then shows the file's path). */
+    var shareFile: ((file: java.io.File, mime: String) -> String)? = null
 }
 
 /** One thing received and saved (the "Received while you were away" list). */
@@ -256,6 +260,7 @@ object RxModel : RxListener {
         listening = true
         stopping = false
         statusLine = tr("Listening…")
+        org.phonon.app.AppLog.event("listen: start (save audio ${st.saveAudio}, SSTV ${st.detectSstv})")
         UiHooks.listeningChanged(true)
         thread(name = "decoder") {
             // the last session's receiver: its buffers and files go now; then the new one
@@ -265,6 +270,7 @@ object RxModel : RxListener {
                 receiver = CoreReceiver(this).also { it.detectSstv(st.detectSstv); it.spool(File(appDataDir(), "tmp"), "i16") }
             } catch (e: Exception) {
                 // (no receiver: the loop below still drains the queue, so Stop works)
+                org.phonon.app.AppLog.error("receiver start", e)
                 post { statusLine = trf("Receiver error: %s", e.message) }
             }
             var heard = 0.0
@@ -276,6 +282,7 @@ object RxModel : RxListener {
                     receiver?.feedPcm16(block)
                     pollStatus(levelDb ?: -120.0, force = false)
                 } catch (e: Exception) {
+                    org.phonon.app.AppLog.error("receiver", e)
                     post { statusLine = trf("Receiver error: %s", e.message) }
                 }
                 if (decoding) checkIdle(heard)
@@ -300,6 +307,7 @@ object RxModel : RxListener {
                 stopping = false
                 // (sound the app could not keep up with: said, never hidden; ChunkPump)
                 val lost = recorder.lostMs
+                org.phonon.app.AppLog.event("listen: stop after %.0f s, %.0f ms lost%s".format(java.util.Locale.US, heard, lost, stopNote))
                 statusLine = tr("Stopped after %.0f s").format(heard) +
                     (wav?.let { "; audio saved: ${it.file.name}" } ?: "") + stopNote +
                     (if (lost > 0) "; " + trf("%.0f ms of sound lost: the app fell behind", lost) else "")
@@ -317,6 +325,7 @@ object RxModel : RxListener {
         }) { reason ->
             // the input is gone (a call, another app, unplugged) or could not be opened:
             // listening ends as after Stop, what was heard is still decoded (C4a)
+            org.phonon.app.AppLog.error("microphone", reason)
             stopNote = "; " + trf("Microphone lost: %s", reason)
             post { if (listening && decoding) stop() }
         }
@@ -377,6 +386,7 @@ object RxModel : RxListener {
                         pollStatus(-130.0)
                         post { statusLine = tr("Recording decoded") }
                     } catch (e: Exception) {
+                        org.phonon.app.AppLog.error("decode file", e)
                         // (replaced by a new one: Listen or another file; that one speaks now)
                         if (receiver === r) post { statusLine = trf("Cannot decode: %s", e.message) }
                     }
@@ -606,6 +616,8 @@ object RxModel : RxListener {
                     if (saveName != null) { lines.add(trf("Saved: %s", saveName)); saved.add(0, SavedItem(saveName, ok)) }
                     voicePath = if (what == "Voice message" && saveName != null) File(receivedDir, saveName).path else null
                     savedFile = if (file != null && saveName != null) File(receivedDir, saveName).path else null
+                    // (no file name: a name can be personal; the modem line is technical)
+                    org.phonon.app.AppLog.event("received: $what, ${if (ok) "complete" else "${e.complete} of $n parts"}; ${e.text}")
                     result = RxResult(title, ok, lines)
                     if (ok || e.complete > 0) Notices.received(Notices.Got(what,
                         saveName ?: status?.progress?.substringBefore(" — ")?.takeIf { it.isNotEmpty() } ?: size, ok,
@@ -738,6 +750,7 @@ object RxModel : RxListener {
                     val lines = mutableListOf("SSTV $name" + (snr?.let { String.format(Locale.US, ", SNR %.0f dB", it) } ?: "") +
                         String.format(Locale.US, ", tuning %+.0f Hz, clock %+.0f ppm", d.offsetHz, d.clockPpm))
                     if (savedName != null) { lines.add(trf("Saved: %s", savedName)); saved.add(0, SavedItem(savedName!!, ok)) }
+                    org.phonon.app.AppLog.event("received: SSTV $name, $rows of $height rows; ${lines[0]}")
                     result = RxResult(if (ok) tr("SSTV picture complete") else trf("SSTV: %d of %d rows", rows, height), ok, lines)
                     if (rows > 0) Notices.received(Notices.Got("Picture", savedName ?: "SSTV $name", ok,
                         savedName?.let { File(receivedDir, it).path }))

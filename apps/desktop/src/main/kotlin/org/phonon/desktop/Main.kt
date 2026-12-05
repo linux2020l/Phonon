@@ -157,6 +157,14 @@ fun main() {
     UiHooks.testCard = { UiHooks::class.java.getResourceAsStream("/test_card.png")?.use { it.readBytes() } }
     UiHooks.clipboard = { fromTransferable(java.awt.Toolkit.getDefaultToolkit().systemClipboard.getContents(null)) }
     UiHooks.asset = { n -> UiHooks::class.java.getResourceAsStream("/$n")?.use { it.readBytes() } }
+    // a bug report's zip: Explorer opens with the file selected, ready to drag into the
+    // GitHub form ("/select," then the path: Explorer's own syntax). explorer.exe ends at
+    // once; its pipes are closed so that nothing stays open.
+    UiHooks.shareFile = { f, _ ->
+        ProcessBuilder("explorer.exe", "/select,", f.absolutePath).start()
+            .also { it.outputStream.close(); it.inputStream.close(); it.errorStream.close() }
+        org.phonon.ui.tr("The zip is selected in Explorer: drag it into the GitHub form.")
+    }
     application {
         val windowState = rememberWindowState(width = 1280.dp, height = 840.dp)
         var mainWindow by remember { mutableStateOf<java.awt.Window?>(null) }

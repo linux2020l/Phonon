@@ -175,8 +175,10 @@ class QueueTransmitter(private val settings: () -> QueueSettings = { TxModel.que
             r.airtime = r.tx.build(if (picture) r.s.pictureBuild else r.s.fileBuild).airtime
             null
         } catch (e: OutOfMemoryError) {
+            org.phonon.app.AppLog.error("queue encode", e)
             tr("Cannot encode: not enough memory. Choose a smaller size.")
         } catch (e: Exception) {
+            org.phonon.app.AppLog.error("queue encode", e)
             trf("Cannot encode: %s", e.message ?: e.toString())
         }
     }
@@ -186,7 +188,9 @@ class QueueTransmitter(private val settings: () -> QueueSettings = { TxModel.que
         val ended = CountDownLatch(1)
         var error: String? = null
         val device = AudioDevices.outputs().firstOrNull { it.label == r.s.outputDevice }
-        r.player.start(r.s.speaker, r.s.level, false, device, onEnd = { ended.countDown() }, onError = { error = it })
+        org.phonon.app.AppLog.event("queue send: %.1f s on air".format(java.util.Locale.US, r.airtime))
+        r.player.start(r.s.speaker, r.s.level, false, device, onEnd = { ended.countDown() },
+            onError = { error = it; org.phonon.app.AppLog.error("queue send", it) })
         if (r.stopped) r.player.stop()                 // (Stop came before the start)
         while (!ended.await(200, TimeUnit.MILLISECONDS)) onProgress(r.player.framesPlayed / 48000.0, r.airtime)
         return error

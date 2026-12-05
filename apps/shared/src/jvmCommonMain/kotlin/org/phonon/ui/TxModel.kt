@@ -331,8 +331,10 @@ object TxModel {
                 }
             } catch (e: OutOfMemoryError) {
                 // (an Error, not an Exception: on a thread it used to close the app)
+                org.phonon.app.AppLog.error("encode", e)
                 post { info = tr("Cannot encode: not enough memory. Choose a smaller size."); encodedKey = null }
             } catch (e: Exception) {
+                org.phonon.app.AppLog.error("encode", e)
                 post { info = trf("Cannot encode: %s", e.message); encodedKey = null }   // the next change tries again
             } finally {
                 finished()
@@ -509,11 +511,12 @@ object TxModel {
         Notices.changed()
         val s = SettingsStore.current
         val dev = AudioDevices.outputs().firstOrNull { it.label == s.outputDevice }
+        org.phonon.app.AppLog.event("send: $modem, %.1f s on air%s%s".format(java.util.Locale.US, playingAirtime, if (more) ", more" else "", if (beacon) ", beacon" else ""))
         player.start(speaker, s.level.toDouble(), more, dev, loop = beacon && !more,
             onProgress = { post { playNote = it } },
             onReady = { p -> post { if (p.onDisk) playNote = String.format(Locale.US, "built on disk first (%.1fx real time)", p.rate) } },
-            onEnd = { post { playing = false; Notices.changed() } },
-            onError = { post { playNote = trf("Error: %s", it) } })
+            onEnd = { org.phonon.app.AppLog.event("send: end"); post { playing = false; Notices.changed() } },
+            onError = { org.phonon.app.AppLog.error("send", it); post { playNote = trf("Error: %s", it) } })
         thread(name = "tx-position", isDaemon = true) {
             while (playing) {
                 val f = player.framesPlayed

@@ -12,6 +12,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.Image
@@ -48,6 +52,7 @@ private val BUILT_WITH = listOf(
 fun AboutFooter(about: String) {
     val uri = LocalUriHandler.current
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    var report by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         HorizontalDivider()
@@ -63,6 +68,11 @@ fun AboutFooter(about: String) {
             GitHubMark(MaterialTheme.colorScheme.onSurface, Modifier.size(20.dp))
             Text(PROJECT_URL.removePrefix("https://"), fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
         }
+        // a beta asks for reports (the author, 2026-12-05); the button opens ReportDialog
+        if (isBeta(about)) Text(tr("Beta: bugs are expected and the interface is not optimised yet. Please report what goes wrong."),
+            fontSize = 12.sp, color = muted, textAlign = TextAlign.Center)
+        OutlinedButton({ report = true }) { Text(tr("Report a problem")) }
+        if (report) ReportDialog(about) { report = false }
         Text(tr("BUILT WITH"), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = muted, letterSpacing = 0.8.sp)
         BUILT_WITH.forEach { (what, why) ->
             Column(horizontalAlignment = Alignment.CenterHorizontally) {

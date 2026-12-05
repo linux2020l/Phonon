@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the FileProvider may hand to another app: only the bug-report folder (the zip of
+     the last recording, BugReport.zipRecording), never the received files or the keys.
+     appDataDir() is the external files dir, or the internal one when there is none. -->
+<paths>
+    <external-files-path name="report" path="report/" />
+    <files-path name="report_internal" path="report/" />
+</paths>

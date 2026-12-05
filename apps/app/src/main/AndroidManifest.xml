@@ -43,5 +43,17 @@
             android:name=".TransmitService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+        <!-- Settings -> Report a problem -> Share the last recording: the zip goes to the
+             share sheet through a content:// address (a file path cannot be given to
+             another app). The authority follows the app id, so "Phonon dev" has its own. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.report"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/report_paths" />
+        </provider>
     </application>
 </manifest>

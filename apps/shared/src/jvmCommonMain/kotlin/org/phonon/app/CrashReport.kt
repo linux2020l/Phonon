@@ -29,7 +29,10 @@ object CrashReport {
     fun record(to: File, thread: Thread, e: Throwable) {
         try {
             to.parentFile?.mkdirs()
-            to.writeText("${java.util.Date()}\nthread ${thread.name}\n${e.stackTraceToString()}")
+            // with the last things the app did (AppLog): the memory log dies with the app,
+            // this file is what the next start can show
+            val log = AppLog.lines().joinToString("\n")
+            to.writeText("${java.util.Date()}\nthread ${thread.name}\n${e.stackTraceToString()}\n-- before it (AppLog) --\n$log")
         } catch (_: Throwable) {
             // the disk is full or read-only: the previous handler still reports it
         }

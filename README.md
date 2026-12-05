@@ -23,9 +23,20 @@ faster, more robust digital alternative to analog SSTV, for when there is no oth
   </tr>
 </table>
 
-> **Beta (v0.3.0).** The protocol is specified but **not frozen**: the on-air format may still
-> change, and a newer version may not receive an older one. Tested live from a laptop speaker
-> to a phone microphone; tests with real radios have not started.
+> **Beta (v0.3.0): expect bugs.** This is a test version.
+> - The interface is **not optimised yet**: on a weaker phone or PC some screens can be slow
+>   or stutter.
+> - The protocol is specified but **not frozen**: the on-air format may still change, and a
+>   newer version may not receive an older one. Use the same version on both sides.
+> - Tested live from a laptop speaker to a phone microphone; tests with real radios have not
+>   started.
+>
+> **Before 1.0:** the final interface with performance presets for weak and powerful
+> devices, neural picture modems for radios (narrow band), the channel test with a clear
+> verdict, tests with real radios, a faster first start of the PC app.
+>
+> **Please report what goes wrong**: in the app, **Settings -> Report a problem**, or
+> [open an issue](../../issues/new/choose). See [Reporting a problem](#reporting-a-problem).
 
 ## Highlights
 
@@ -85,6 +96,24 @@ Windows).
 
 A microphone and a speaker (or a radio connected through a cable). The neural picture modes
 are heavier than the others.
+
+## Reporting a problem
+
+Every report helps the beta. The easiest way is from the app:
+
+1. **Settings -> Report a problem** (at the bottom). The app shows the diagnostics it is about
+   to send: version, system, device model, audio settings and its last ~200 events. No
+   pictures, messages, keys, folder names or callsign.
+2. Pick **Something is wrong in the app** or **A transmission did not come through**: the
+   diagnostics are copied and the matching GitHub form opens (a GitHub account is needed).
+   Paste them into the form's *Diagnostics* field.
+3. For a reception problem, **a recording** helps most: turn on *Settings -> Save the audio
+   heard*, receive again, then **Share the last recording** (it makes a zip; GitHub takes
+   files up to 25 MB). A recording is what the microphone heard: listen to it first if
+   voices could be in it.
+
+If the app crashed, it offers the same report at its next start. Questions and results are
+welcome in [Discussions](../../discussions).
 
 ## How it works
 

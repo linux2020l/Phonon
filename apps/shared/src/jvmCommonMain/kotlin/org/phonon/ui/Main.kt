@@ -68,7 +68,8 @@ private fun Screens(about: String) {
     // v2's type (Settings stays reachable, so the switch back is always there)
     if (s.ui == "v2") {
         org.phonon.ui2.PhononApp2(about, theme, onDark = { UiHooks.darkWindow(it) }) { screen, wide ->
-            CrashDialog()                      // the last crash's report, once (inside the theme)
+            CrashDialog(about = about)         // the last crash's report, once (inside the theme)
+            BetaNotice(about)                  // a 0.x version: what a beta means, once per version
             when (screen) {
                 Screen.Receive -> org.phonon.ui2.ReceiveScreen2(wide)
                 Screen.Settings -> SettingsScreen(wide, about)
@@ -80,7 +81,8 @@ private fun Screens(about: String) {
         return
     }
     PhononApp(about, theme, onDark = { UiHooks.darkWindow(it) }) { screen, wide ->
-        CrashDialog()                          // the last crash's report, once (inside the theme)
+        CrashDialog(about = about)             // the last crash's report, once (inside the theme)
+        BetaNotice(about)                      // a 0.x version: what a beta means, once per version
         when (screen) {
             Screen.Settings -> SettingsScreen(wide, about)
             Screen.Receive -> ReceiveScreen(wide)
