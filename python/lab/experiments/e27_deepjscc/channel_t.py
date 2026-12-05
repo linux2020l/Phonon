@@ -253,9 +253,42 @@ class OfdmChannel:
 
     # --- receiver ----------------------------------------------------------------------
 
-    def receive(self, y: torch.Tensor, n: int, delay: int = 48):
+    def _track(self, Y: torch.Tensor, mask: torch.Tensor, pv: torch.Tensor) -> torch.Tensor:
+        """Undo a clock error's drift (E35). The block average of the pilots below assumes
+        one channel for the whole block: true for air's ~1 s, not for narrow's ~10 s, where
+        30 ppm moves the FFT window by ~14 samples, a phase slope across the carriers of up
+        to ~2.6 rad at the top one. Per symbol, the pilots against the channel of the first
+        symbols give the slope (the phase step between pilots 4 carriers apart, summed) and
+        a common phase; both are fitted by a straight line over the block (a clock error
+        drifts linearly) and removed. Not differentiated: a receiver's measurement."""
+        with torch.no_grad():
+            n_sym = Y.shape[1]
+            obs = torch.where(mask, Y / pv, torch.zeros_like(Y))
+            w = min(n_sym, 16)
+            H0 = obs[:, :w].sum(dim=1) / mask[:w].sum(dim=0).clamp(min=1)
+            r = obs * H0.conj()[:, None, :]                    # 0 where no pilot
+            sp = self.m.lay["pilot_spacing"]
+            step = (r[..., sp:] * r[..., :-sp].conj()).sum(dim=-1)          # (B, n_sym)
+            slope = torch.angle(step) / sp                     # rad per carrier
+            s_ax = torch.arange(n_sym, device=Y.device, dtype=torch.float32)
+            wt = step.abs()
+
+            def line(v):                                       # weighted straight line over s
+                sw, sx, sy = wt.sum(1), (wt * s_ax).sum(1), (wt * v).sum(1)
+                sxx, sxy = (wt * s_ax ** 2).sum(1), (wt * s_ax * v).sum(1)
+                b = (sw * sxy - sx * sy) / (sw * sxx - sx ** 2).clamp(min=1e-9)
+                return ((sy - b * sx) / sw.clamp(min=1e-9))[:, None] + b[:, None] * s_ax[None, :]
+            sl = line(slope)
+            j = (self.k - self.k[0]).to(torch.float32)          # carrier positions (narrow: no gaps)
+            rot = torch.exp(-1j * sl[..., None] * j[None, None, :]).to(torch.complex64)
+            common = torch.angle((r * rot).sum(dim=-1))
+            c = line(torch.atan2(torch.sin(common), torch.cos(common)))
+            return Y * rot * torch.exp(-1j * c[..., None]).to(torch.complex64)
+
+    def receive(self, y: torch.Tensor, n: int, delay: int = 48, track: bool = False):
         """Received audio -> (equalized values (B, n) complex, reliability (B, n) = |H|^2 /
-        noise per value, linear). The block starts `delay` samples into y."""
+        noise per value, linear). The block starts `delay` samples into y. track: follow
+        a sound-card clock error through the block first (E35, see _track)."""
         B = y.shape[0]
         n_sym = self.n_symbols(n)
         mask, pv = self.grid(n_sym)
@@ -263,6 +296,8 @@ class OfdmChannel:
                + self.cp - self.b + torch.arange(self.N, device=self.device)[None, :])
         Y = torch.fft.rfft(y[:, idx], dim=-1)[..., self.k]
         Y = Y * torch.exp(2j * np.pi * self.k * self.b / self.N).to(torch.complex64)
+        if track:
+            Y = self._track(Y, mask, pv)
         with torch.no_grad():
             obs = torch.where(mask, Y / pv, torch.zeros_like(Y))
             cnt = mask.sum(dim=0).float()                       # pilot looks per carrier

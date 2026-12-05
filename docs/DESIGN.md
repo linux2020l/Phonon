@@ -2,7 +2,7 @@
 
 **What**: every measurement and experiment behind the protocol, in the order they were
 made: milestones M1-M11, building blocks T1-T10, observations of the first hardware runs
-O1-O9, experiments E1-E34. **Read** when a decision's evidence or an old number is needed:
+O1-O9, experiments E1-E35. **Read** when a decision's evidence or an old number is needed:
 the index, then the one entry. **Not here**: what is decided now
 ([DECISIONS.md](DECISIONS.md)), the format ([PROTOCOL.md](PROTOCOL.md)), what is open
 ([ROADMAP.md](ROADMAP.md)), commands ([COMMANDS.md](COMMANDS.md)).
@@ -16,7 +16,7 @@ How to read:
   app descriptions are of that day too; today's commands are in COMMANDS.md.
 - Ids are stable and cited from the code and the docs ("DESIGN E27", "DESIGN M5"). A new
   experiment gets the next E number at the end. (Until 2026-12-04 this file was the design
-  document: sections 3.x became T1-T9, 4 became T10, 6 the milestones, 6.1 O1-O9 and E1-E34.)
+  document: sections 3.x became T1-T9, 4 became T10, 6 the milestones, 6.1 O1-O9 and E1-E35.)
 - SNR as in CLAUDE.md 6: in 3 kHz, against the average power unless "peak" is written.
 - Reference systems compared with (`compare.py`): codec2 / FreeDV data modes DATAC0 /
   DATAC1 / DATAC3 (LGPL, used by FreeDATA: the main open-source baseline), SSTV Robot 36 and
@@ -92,6 +92,7 @@ How to read:
 | E32 | 12-03 | Simulated rooms | RX-13 (DECISIONS C8), TX-7 (DECISIONS C9) |
 | E33 | 12-03 | A modelled FM radio link | RX-14 (DECISIONS C10); fm-comp stays off |
 | E34 | 12-05 | Which number shows a packet's FEC margin | corrected bytes (rx::margin_class), not iterations |
+| E35 | 12-05 | The neural modems on narrow through an FM radio, no training | they work: -0.4 dB vs air from 8 dB CNR, ~20.5 dB at 4 dB; clock tracking needed; digital / SSTV need 4-10x the time |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -2480,3 +2481,65 @@ Margin by corrected bytes (ldpc12, median): 0 -> 6.5 dB, 1-2 -> 5.3, 3-5 -> 2.8,
    these recordings (ldpc23: 99.8 % under 1 dB, 177 665 codewords failed): they tell
    nothing about the thresholds. RS is not measured (its thresholds are by its limit).
 
+### E35 The neural modems on narrow through a modelled FM radio, no training
+
+(2026-12-05, ROADMAP 2 step 1; `python/lab/experiments/e35_narrow_ml.py`, results
+`out/e35/`: report.txt, grid_fm_rf*.png; ~7 + 1 + 4 min on 16 cores.) The two networks
+trained for air (V1 = air_c16, V2 = air_h16, E27), unchanged, with their 9600 values per
+640x480 picture put on the narrow grid (88 carriers 400-2575 Hz, 66 values per 48 ms
+symbol: body 7.0 s, 8.5x air), PAPR clip 14 dB, 30 ppm, through `fm_rf` / `fm_rf_wide`
+(E33: the radio chain with RF noise at a CNR, clicks below ~10 dB). Start of the block
+by correlation with the sent audio (genie; the narrow preamble works from 3 dB CNR,
+E33). E27's five pictures, 3 seeds. A new option in `channel_t.receive(track=True)`:
+the phase slope across the carriers (timing) and a common phase per symbol from the
+pilots against the first 16 symbols' channel, fitted by a straight line over the block
+and removed (training unchanged: off by default).
+
+Mean PSNR (dB), tracked receiver:
+
+| fm_rf, CNR (dB) | 0 | 2 | 4 | 6 | 8 | 10 | 15 | 30 |
+|---|---|---|---|---|---|---|---|---|
+| audio SNR (3 kHz) | -6.9 | -4.3 | -0.5 | 4.9 | 10.6 | 13.8 | 19.0 | 34.1 |
+| V1 | 12.5 | 15.5 | 20.3 | 21.5 | 22.1 | 22.3 | 22.5 | 22.5 |
+| V2 | 9.0 | 13.1 | 21.1 | 22.4 | 23.0 | 23.2 | 23.4 | 23.5 |
+| V1 / V2 without tracking | 15.3 / 12.3 | 16.7 / 16.6 | 18.8 / 19.6 | 20.0 / 20.8 | 20.6 / 21.3 | 20.7 / 21.4 | 20.8 / 21.5 | 20.8 / 21.5 |
+
+The ceilings at 40 dB white noise: V1 22.8 on air, 22.7 on narrow; V2 23.9 / 23.7. On
+`fm_rf_wide` the same picture 1-2 dB of CNR earlier (V2: 20.7 at 2 dB, 22.1 at 4 dB).
+
+At the same airtime: the neural transmission with narrow framing (PROTOCOL 12 with the
+robust header and the meta frame in its kind: ~5.8 s) is T = 12.8 s. The digital narrow
+modems with the best whole 640x480 WebP that fits k x T (default FEC and repair; a
+failed transmission shows nothing):
+
+| at k x T | bytes | pictures that fit (of 5) | WebP PSNR | complete from CNR (fm_rf / wide) |
+|---|---|---|---|---|
+| narrow-bpsk 1x / 2x / 4x | 339 / 1130 / 2825 | 0 | | |
+| narrow-qpsk 1x / 2x | 791 / 2373 | 0 | | |
+| narrow-qpsk 4x (51 s) | 5650 | 1 (the card) | 27.6 | 6 dB / 4 dB |
+| narrow-16qam 1x / 2x | 3900 / 8424 | 1 / 3 | 25.8 / 25.7 | 8 dB |
+| narrow-16qam 4x (51 s) | 18096 | 5 | 27.0 | 8 dB |
+
+Classic SSTV through the same links (PSNR at the mode's own size; a missed picture
+counted as none): Robot 36 (38 s, 320x240) 21.0 dB from 10 dB CNR, 26.6 at 30 dB; PD 120
+(128 s, 640x496) 20.3 dB from 15 dB, 23.4 at 30 dB; on the wide link 2-5 dB of CNR
+earlier.
+
+Test card colour-bar edges (10-90 % width, px; the sent card 0-1): every edge 1-7 px
+except those of GREEN and MAGENTA: green|magenta 8-15, green's bottom edge 17-24,
+magenta's bottom 18-23 (or no clean edge at all), on air as on narrow, both networks.
+The author's observation (E27) measured: the green-magenta axis, learned last, is the
+weak one; the gradient under the bars is greenish / purplish there.
+
+1. The networks need NO retraining to work on narrow through an FM radio: from 8 dB CNR
+   they lose 0.2-0.4 dB against their air ceiling, at 4 dB (audio SNR -0.5 dB, many
+   clicks) they still give ~20.5 dB. Below 4 dB they break, V2 harder (as E27: the
+   bigger model extrapolates worse below its training range of 10-45 dB).
+2. A receiver that follows the clock is required (1.5-2 dB everywhere; the core's neural
+   receiver has to do what `_track` does before narrow neural modems ship).
+3. At the same 12.8 s no digital narrow modem carries a 640x480 photo; narrow-16qam needs
+   4x the time (51 s) and 8 dB CNR for 27 dB. SSTV needs 3x (Robot 36, a quarter of the
+   pixels) to 10x (PD 120) the time and 10-15 dB CNR for the same ~20-23 dB.
+4. Fine-tuning (step 2) can only gain below ~4 dB CNR and on the green / magenta edges;
+   the ceiling (~23-24 dB) stays the model's (E27). Not measured: a real radio, real
+   squelch at a low CNR, fading, the narrow preamble's detection jointly with the block.
