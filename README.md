@@ -6,10 +6,10 @@ never answers), and is meant as a faster, more robust alternative to analog SSTV
 
 ## Status
 
-A working prototype, **not released yet**. The protocol is specified but **not frozen**: the
-on-air format may still change. There are apps for Android and Windows; they share one
-core (Rust) and one UI (Compose Multiplatform). Tested live from a laptop speaker to a phone
-microphone; tests with real radios have not started.
+**Beta (v0.3.0).** The protocol is specified but **not frozen**: the on-air format may still
+change, and a newer version may not receive an older one. There are apps for Android and
+Windows; they share one core (Rust) and one UI (Compose Multiplatform). Tested live from a
+laptop speaker to a phone microphone; tests with real radios have not started.
 
 ## What it does
 
@@ -52,15 +52,40 @@ packets, FEC) is shared by every digital mode, and each modem belongs to a PHY p
 The profile is not sent on air; the modem id implies it ([PROTOCOL.md 2](docs/PROTOCOL.md)).
 Transmitter and receiver versions (TX-n / RX-n): [VERSIONS.md](docs/VERSIONS.md).
 
-## Try it
+## Install
 
-There are no ready-made downloads yet; build from source (Windows).
+Download from [Releases](../../releases):
+
+- **Windows**: `Phonon-<version>.msi`. It installs for the current user (no administrator
+  rights). The installer is not code-signed, so Windows SmartScreen may say "Windows protected
+  your PC": choose **More info -> Run anyway**. Uninstall from Settings -> Apps; your received
+  files and settings stay.
+- **Android**: `Phonon-<version>.apk`. Allow installing apps from your browser or file manager
+  when Android asks; Play Protect may warn about an unknown developer: **Install anyway**.
+  Updates install over the previous release.
+
+Each release lists the SHA-256 of its files (`Get-FileHash -Algorithm SHA256 <file>` on
+Windows).
+
+### System requirements
+
+| | needs | measured |
+|---|---|---|
+| Windows | 10 or 11, 64-bit (x64); tested on 11 | ~200 MB on disk; ~330 MB of memory at rest; the receiver used about 1/8 of one core (Ryzen 7 250) on a 9-minute live recording |
+| Android | 7.0 or newer, 64-bit ARM (arm64-v8a) | tested on a Galaxy S23+; weaker phones not measured yet |
+
+A microphone and a speaker (or a radio connected through a cable). The neural picture modes
+are heavier than the others.
+
+## Build from source
+
+Windows:
 
 - **PC app**: install Rust (rustup) and JDK 17, then from `apps/`:
   `.\gradlew.bat :desktop:run` (builds the core and starts the app).
 - **Android app**: additionally the Android SDK + NDK, the Android Rust targets and
   `cargo-ndk`; from `apps/`: `.\gradlew.bat assembleDebug`, then install
-  `app/build/outputs/apk/debug/app-debug.apk` (Android 7.0 or newer).
+  `app/build/outputs/apk/debug/app-debug.apk` (it installs as "Phonon dev", beside a release).
 - **Command line (Python)**: a venv with `python/requirements.txt`, the core's module
   (`maturin develop`, [docs/COMMANDS.md](docs/COMMANDS.md) 1) and `pip install -e .` from
   `python/`; then, from `python/`:

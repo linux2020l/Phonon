@@ -55,6 +55,9 @@ fun AboutFooter(about: String) {
         Text(tr("Pictures, files, text and voice as sound, without internet."), fontSize = 12.sp, color = muted,
             textAlign = TextAlign.Center)
         Text(trf("Author: %s", "Rey.N"), fontSize = 13.sp)
+        // system requirements (README "System requirements"; minSdk 24, arm64 / x64 builds)
+        Text(tr("Needs Windows 10 / 11 (64-bit) or Android 7.0+ (64-bit ARM), a microphone and a speaker."),
+            fontSize = 11.sp, color = muted, textAlign = TextAlign.Center)
         Row(Modifier.clickable { runCatching { uri.openUri(PROJECT_URL) } }.padding(6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GitHubMark(MaterialTheme.colorScheme.onSurface, Modifier.size(20.dp))

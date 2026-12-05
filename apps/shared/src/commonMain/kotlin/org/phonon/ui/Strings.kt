@@ -140,6 +140,8 @@ val UK: Map<String, String> = mapOf(
     "Free software: GPL-3.0-or-later. The components keep their own licences (MIT, Apache-2.0, BSD, zlib, OFL)." to "Вільне ПЗ: GPL-3.0-or-later. Компоненти мають власні ліцензії (MIT, Apache-2.0, BSD, zlib, OFL).",
     "How often the picture moves (applies on the next Listen); higher = smoother, a little more CPU." to "Як часто оновлюється картинка (діє з наступного Listen); більше = плавніше, трохи більше навантаження.",
     "Made with Rust" to "Зроблено на Rust",
+    "Needs Windows 10 / 11 (64-bit) or Android 7.0+ (64-bit ARM), a microphone and a speaker." to
+        "Потрібні Windows 10 / 11 (64-біт) або Android 7.0+ (64-біт ARM), мікрофон і динамік.",
     "Pictures, files, text and voice as sound, without internet." to "Картинки, файли, текст і голос звуком, без інтернету.",
     "Raw rate" to "Сира швидкість",
     "Refresh" to "Оновлення",
