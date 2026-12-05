@@ -135,7 +135,7 @@ val UK: Map<String, String> = mapOf(
     "Neural modems (DeepJSCC, names ending in -ml) are coming in the next version." to "Нейромодеми (DeepJSCC, назви закінчуються на -ml) з'являться в наступній версії.",
     "Test card ▾" to "Тестова картинка ▾",
     "Test card by the size limit" to "Тестова картинка за розміром",
-    "4K and 8K pictures" to "Картинки 4K і 8K",
+    "2K, 4K and 8K pictures" to "Картинки 2K, 4K і 8K",
     "in the list of size limits; they take very long on air" to "у списку розмірів; передаються дуже довго",
     "Test card 640×480" to "Тестова картинка 640×480",
     "Test card Full HD 1920×1080" to "Тестова картинка Full HD 1920×1080",

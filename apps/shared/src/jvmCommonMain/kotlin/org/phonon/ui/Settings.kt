@@ -50,7 +50,7 @@ data class Settings(
     val pictureRight: Boolean = false,         // PC receive: the picture on the right (default left, as in ham programs)
     val modemRows: Int = 6,                    // how many modems the transmit list shows at once (3-10)
     val longAirtimeMin: Int = 10,
-    val bigSizes: Boolean = false,             // 4K and 8K among the size limits (hours on air; the author: off)
+    val bigSizes: Boolean = false,             // 2K, 4K and 8K among the size limits (long on air; the author: off, 2K since 2026-12-05)
     val queueGapS: Int = 2,                    // the queue: seconds of silence between two transmissions
     // the radio (old screens' options, kept by DECISIONS I5): a tone before each
     // transmission keys a VOX and opens a slow squelch (0 = none; ultra never takes one),

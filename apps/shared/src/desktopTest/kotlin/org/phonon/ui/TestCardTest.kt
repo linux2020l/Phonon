@@ -55,14 +55,14 @@ class TestCardTest {
 
     @Test
     fun bigSizesOnlyWhenAskedFor() {
-        fun shown() = t.sizeChoices().map { it.second }.filter { "4K" in it || "8K" in it }.size
+        fun shown() = t.sizeChoices().map { it.second }.filter { "2K" in it || "4K" in it || "8K" in it }.size
         t.sizeIdx = t.defaultSize
         assertEquals(0, shown())
         SettingsStore.update { it.copy(bigSizes = true) }
-        assertEquals(2, shown())
+        assertEquals(3, shown())
         size("2160p")
         SettingsStore.update { it.copy(bigSizes = false) }
         assertEquals(1, shown(), "the chosen one stays in its list")
-        assertEquals(t.sizes.size - 1, t.sizeChoices().size)
+        assertEquals(t.sizes.size - 2, t.sizeChoices().size, "2K and 8K hidden, the chosen 4K kept")
     }
 }

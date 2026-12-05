@@ -170,9 +170,9 @@ object TxModel {
             (o.label + if (o.name == p.default) " (default)" else "") to (o.limit[0] to o.limit[1])
         }
     }
-    /** The limits to choose from: 4K and 8K only when Settings ask for them (or one is chosen). */
+    /** The limits to choose from: 2K, 4K and 8K only when Settings ask for them (or one is chosen). */
     fun sizeChoices(): List<Pair<Int, String>> = sizes.indices
-        .filter { SettingsStore.current.bigSizes || it == sizeIdx || sizes[it].second.let { (w, _) -> w !in 3840..7680 } }
+        .filter { SettingsStore.current.bigSizes || it == sizeIdx || sizes[it].second.let { (w, _) -> w !in 2560..7680 } }
         .map { it to sizes[it].first }
     val defaultSize: Int by lazy { sizes.indexOfFirst { it.first.endsWith("(default)") }.coerceAtLeast(0) }
 

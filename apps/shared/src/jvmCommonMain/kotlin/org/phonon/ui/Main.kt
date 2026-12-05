@@ -195,7 +195,7 @@ fun SettingsScreen(wide: Boolean, about: String) {
             // (E1: no size limit by modem any more, only this warning under the modem list)
             Dropdown(tr("Warn of a long airtime"), listOf(0 to tr("Never")) + listOf(5, 10, 15, 30, 60, 120).map { it to trf("over %d min", it) },
                 s.longAirtimeMin, { v -> set { it.copy(longAirtimeMin = v) } })
-            SwitchRow(tr("4K and 8K pictures"), tr("in the list of size limits; they take very long on air"), s.bigSizes) { v ->
+            SwitchRow(tr("2K, 4K and 8K pictures"), tr("in the list of size limits; they take very long on air"), s.bigSizes) { v ->
                 set { it.copy(bigSizes = v) } }
             // the queue (several files, each its own transmission): silence between two of them
             // (a VOX lets go, the receiver closes the last one; 0 = right after)
