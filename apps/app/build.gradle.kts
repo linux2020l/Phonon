@@ -52,6 +52,14 @@ android {
         buildTypes.getByName("release").signingConfig = signingConfigs.getByName("release")
     }
 
+    // The test builds ("Phonon dev", org.phonon.app.dev) live beside a release from GitHub:
+    // the two are signed with different keys, so one could never install over the other.
+    // (The code's package, namespace, stays org.phonon.app.)
+    buildTypes.getByName("debug") {
+        applicationIdSuffix = ".dev"
+        manifestPlaceholders["appLabel"] = "Phonon dev"
+    }
+
     buildFeatures { compose = true }
     // The native core (Rust, ../../core/phonon-jni), built by buildRustLibs below.
     sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("rustJniLibs"))

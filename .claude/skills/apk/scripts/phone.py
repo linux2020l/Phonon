@@ -18,8 +18,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[4]
 ADB = Path(os.environ["LOCALAPPDATA"]) / "Android" / "Sdk" / "platform-tools" / "adb.exe"
 APK = ROOT / "apps" / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk"
-PACKAGE = "org.phonon.app"
-ACTIVITY = f"{PACKAGE}/.NewUiActivity"
+PACKAGE = "org.phonon.app.dev"   # the debug build ("Phonon dev"); a release is org.phonon.app
+ACTIVITY = f"{PACKAGE}/org.phonon.app.NewUiActivity"   # the class keeps the code's package
 RECORDINGS = f"/sdcard/Android/data/{PACKAGE}/files/recordings"
 
 

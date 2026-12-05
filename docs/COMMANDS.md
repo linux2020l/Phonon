@@ -71,8 +71,8 @@ The current baselines are named in [VERSIONS.md](VERSIONS.md).
 | PC app (Compose, no Python) | `.\gradlew.bat :desktop:run` |
 | PC app, installed copy | `.\gradlew.bat :desktop:createDistributable` then `& $py ../python/tools/make_shortcut.py` (copies it to `%LOCALAPPDATA%\Programs\Phonon`, makes the "Phonon" shortcut (and deletes the older "Phonon (new UI)" one); rerun after every rebuild) |
 | PC installer | `.\gradlew.bat :desktop:packageMsi` (needs WiX 3; ~1-2 min) -> `desktop/build/compose/binaries/main/msi/Phonon-<VERSION>.msi` |
-| Android APK | `.\gradlew.bat assembleDebug` (runs cargo-ndk) -> `app/build/outputs/apk/debug/app-debug.apk`; `adb install -r` it (only when the author asks) |
-| phone recordings | `adb pull /sdcard/Android/data/org.phonon.app/files/recordings ../out/live/phone` |
+| Android APK | `.\gradlew.bat assembleDebug` (runs cargo-ndk) -> `app/build/outputs/apk/debug/app-debug.apk` = "Phonon dev", `org.phonon.app.dev` (beside a release, `org.phonon.app`); `adb install -r` it (only when the author asks) |
+| phone recordings | `adb pull /sdcard/Android/data/org.phonon.app.dev/files/recordings ../out/live/phone` (a release: `org.phonon.app`) |
 | modem table for the apps | `& $py ../core/phonon-api/make_modem_table.py` (`tests/test_core_checks.py` fails when it is stale) |
 | filter tables of the core | `& $py ../core/make_filter_tables.py` |
 | icons | `& $py ../docs/design/icon/make_icons.py` -> Android res + `apps/desktop/icon.ico` + the PC window icons |

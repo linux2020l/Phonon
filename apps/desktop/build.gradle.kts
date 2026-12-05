@@ -58,6 +58,11 @@ compose.desktop {
                 menu = true
                 shortcut = true
                 menuGroup = "Phonon"
+                // for the current user only: no administrator rights, no UAC prompt (an
+                // unsigned installer already gets SmartScreen's question); the folder can be
+                // changed in the installer
+                perUserInstall = true
+                dirChooser = true
                 // fixed: lets a newer installer replace an older one
                 upgradeUuid = "6f1c2a8e-3d4b-4b7a-9c55-0e2f8a1d7b31"
             }
