@@ -45,14 +45,13 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 | a Windows installer | `:desktop:packageMsi` exists (WiX 3); a signed release build: open |
 | **live constellation view** on Receive (the author: in 1.0, 2026-12-04) | done (live check on the phone: next APK); FSK tone energies in its place: an idea |
 | typed core API (DECISIONS I2) | done |
+| **ML modems for the radios, narrow band** (the author: in 1.0, 2026-12-05) | open, a design first. Steps: (1) the existing networks over the narrow grid (~400-2600 Hz, ~9x the air airtime: 640x480 in ~10 s) through the FM model (E33), at equal airtime against SSTV PD120 and narrow digital, no training; (2) if needed, fine-tuning from the trained weights on narrow + FM (~1-2 h GPU), down to 0 dB, and against the green bar's blurred edges (E27's observation: a loss in luma/chroma or synthetic colour patches); (3) the modem ids, the narrow header: PROTOCOL + vector + DECISIONS |
 
 ## 3. After 1.0
 
 - Asked by the author 2026-12-05, each a design first: switching to a connected audio device
   (USB-C, headset, Bluetooth) with a "use this device?" question, on the phone and the PC
-  (covers the USB-C item in 4); a custom sound for the received notification; ML modems for
-  the radios (narrow band: first the existing networks over the narrow grid + the FM model,
-  then fine-tuning if needed).
+  (covers the USB-C item in 4); a custom sound for the received notification.
 
 - **SSTV**: receiver mode Auto / Phonon / SSTV and an SSTV view (snapshot 1.0 table); the
   missing modes (Robot 12 / 24 colour, B/W 36, FAX480, AVT, MN / MC); MMSSTV's preamble
