@@ -94,10 +94,10 @@ pub fn vectors() -> Value {
 
     put("fsk4_block", signal(&signals::fsk_modulate(&m[..64], &signals::FskParams::data())));
     put("header_fsk4", signal(&header::modulate(&h, Kind::Robust).unwrap()));
-    // the air header: its block (copies + zeros), and that block as air BPSK
+    // the air header: its block (copies + zeros), and that block as air BPSK (unturned)
     let air_block = header::air_block(&coded);
     put("header_air_block", bytes(&air_block));
-    put("header_air", signal(&bare_ofdm("air", "bpsk").modulate_block(&air_block)));
+    put("header_air", signal(&bare_ofdm("air", "bpsk").unturned().modulate_block(&air_block)));
     put("preamble_robust", signal(&signals::preamble(false)));
     put("preamble_fast", signal(&signals::preamble(true)));
     put("wrapped_file", bytes(&filedata::wrap(&b"hello, world\n".repeat(20), "hello.txt", true, false, false)));

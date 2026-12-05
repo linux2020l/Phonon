@@ -279,6 +279,10 @@ def ofdm_block(profile, mod, data, low=None):
                 X[b] = complex(1 - 2 * cell[0], 1 - 2 * cell[1]) / math.sqrt(2)
             else:
                 X[b] = complex(_pam(cell[: bpc // 2]), _pam(cell[bpc // 2:])) / math.sqrt(SCALE[md])
+        if not low and mod == "bpsk":
+            # the carrier turn of a BPSK data modem (6.3): pilots and data alike
+            for j, b in enumerate(car):
+                X[b] *= np.exp(1j * math.pi * j * j / n)
         # x[n] = (2/N) Re sum X_k exp(+j 2 pi k n / N) (numpy irfft), nominal RMS 0.3
         body = np.fft.irfft(X, fft) * 0.3 * fft / math.sqrt(2 * n)
         out.append(np.concatenate([body[-cp:], body]))

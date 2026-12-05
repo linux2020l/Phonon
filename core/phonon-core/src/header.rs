@@ -228,7 +228,7 @@ pub enum Kind {
 pub const AIR_HEADER_SYMBOLS: usize = 8;
 
 fn air_modem() -> OfdmModem {
-    OfdmModem::by_name("air-bpsk").expect("air-bpsk")
+    OfdmModem::by_name("air-bpsk").expect("air-bpsk").unturned()
 }
 
 /// (modem, block bytes, copies) of the air kind.
@@ -242,7 +242,7 @@ fn air() -> (OfdmModem, usize, usize) {
 pub fn modulate_coded(coded: &[u8], kind: Kind) -> Vec<f64> {
     match kind {
         Kind::Robust => fsk_modulate(coded, &FskParams::header()),
-        Kind::Fast => OfdmModem::by_name("narrow-bpsk").expect("narrow-bpsk").modulate_block(coded),
+        Kind::Fast => OfdmModem::by_name("narrow-bpsk").expect("narrow-bpsk").unturned().modulate_block(coded),
         Kind::Air => {
             let (m, n_bytes, copies) = air();
             let mut block: Vec<u8> = coded.repeat(copies);
@@ -263,7 +263,7 @@ pub fn air_block(coded: &[u8]) -> Vec<u8> {
 pub fn n_samples(kind: Kind) -> usize {
     match kind {
         Kind::Robust => FskParams::header().samples_for_bytes(CODED_SIZE),
-        Kind::Fast => OfdmModem::by_name("narrow-bpsk").unwrap().samples_for_bytes(CODED_SIZE),
+        Kind::Fast => OfdmModem::by_name("narrow-bpsk").unwrap().unturned().samples_for_bytes(CODED_SIZE),
         Kind::Air => {
             let (m, n_bytes, _) = air();
             m.samples_for_bytes(n_bytes)
@@ -343,7 +343,7 @@ pub fn demodulate_coded(samples: &[f64], start: usize, freq_offset_hz: f64, kind
             Some(Coded { data, quality, timing_offset: t, llr })
         }
         Kind::Fast => {
-            let m = OfdmModem::by_name("narrow-bpsk").unwrap();
+            let m = OfdmModem::by_name("narrow-bpsk").unwrap().unturned();
             let d = m.demodulate_block(samples, start, CODED_SIZE, freq_offset_hz, None, None).ok()?;
             Some(Coded { data: d.data, quality: d.quality, timing_offset: d.timing_offset, llr: d.llr })
         }

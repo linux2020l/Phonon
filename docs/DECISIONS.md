@@ -43,6 +43,7 @@ replaced (text kept at the end).
 | B11 | Dense QAM (64-4096QAM) kept experimental | active | |
 | B12 | The 7 kHz notch belongs to every profile | active | 2026-11-26 |
 | B13 | Uneven 1024QAM for a weak low end (`air-1024qam-lo64`) | active, experimental | 2026-11-27 |
+| B14 | BPSK data modems turn their carriers (quadratic phases) | active | 2026-12-05 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active | |
 | C3 | Robust-header retries at earlier timings | active | |
@@ -311,6 +312,31 @@ instead of 6.
 a return channel, A1); a finer code-rate ladder (+12 % in E23) stays an option.
 **Cost**: 4.9 % of the speed; chosen on the same recordings it is judged by (a live A/B
 decides); other speakers have other low ends.
+
+### B14. BPSK data modems turn their carriers (2026-12-05)
+**Decision** (the author): in a BPSK data modem carrier j's pilots and data are multiplied
+by `exp(i pi j^2 / n)` (Newman's quadratic phases, n = carriers); the receiver turns them
+back right after its FFT. The fast and air headers (and analog's meta frame) stay real.
+Format: PROTOCOL 6.3, vector `ofdm_narrow_bpsk`; header version unchanged (A8), TX-8.
+**Why**: with every cell real each symbol is an even function of time, so is its clipping
+error, and an even error's spectrum is real: all the clipping noise fell on the data axis
+(the flat clouds of the live constellation, HARDWARE_TESTS run 19). Turned, it splits evenly
+over both axes and only half of it reaches the decision. Simulation of the transmitter
+(PAPR 6 dB, clip + filter, prefix, hard clip): clipping noise along / across the data axis
+narrow 0.0159 / 0.0000 -> 0.0083 / 0.0084 (MER on the data axis 18.0 -> 20.8 dB), ultra
+17.8 -> 20.8 dB, air 19.1 -> 22.1 dB; the same output RMS (0.463) and peak, so the same
+power on air.
+**Rejected**: alternating phases 1, i, 1, i (no effect on narrow / ultra: still 0.0165 /
+0.0000); any linear phase (only a time shift, the symbol stays symmetric); turning every
+modulation (QPSK / QAM are not symmetric anyway, and all live recordings would change);
+turning the headers (the audio of every transmission would change, for no gain).
+**Cost**: almost none for old recordings: the receiver estimates the channel per carrier
+(every carrier is a pilot once in 4 symbols), so an unturned TX-7 BPSK recording is still
+read; live 169 of 171 identical, 106 = 106 complete, only one old ultra-bpsk recording
+(`live_20261128_175006`) loses a little (its complete transmission 0 -> 5 lost codewords:
+the smoothing across carriers sees turned phases there). The gain in decoding is small: BPSK works at a channel
+SNR far below its clipping noise (< 0.1 dB there); the point is a round constellation and a
+data-axis SNR that is honest.
 
 ## C. Framing and sync
 

@@ -221,9 +221,9 @@ total_blocks` when total_blocks > 0, a band (if any) is allowed for that modem (
   tones `1000 + 250 * GRAY[v] + hop[k mod 4]` Hz, `GRAY = (0, 1, 3, 2)`, hop =
   (0, 62.5, 125, 187.5) Hz for symbol k, 2 bits per symbol MSB first, continuous phase
   (inclusive running sum, 4), 1 ms (48-sample) fades at the start and end of the header. 40 bytes = 160 symbols = **2.56 s**. Band 1000-1937.5 Hz.
-- **Fast header**: the 40 bytes as one block of the OFDM modem `narrow-bpsk` (6.3),
-  scrambler included: 5 symbols = **0.24 s**, band 400-2600 Hz.
-- **Air header** (v8): `air-bpsk` (6.3), one block of 8 symbols (= the air profile's
+- **Fast header**: the 40 bytes as one block of the OFDM modem `narrow-bpsk` (6.3, without
+  the carrier turn), scrambler included: 5 symbols = **0.24 s**, band 400-2600 Hz.
+- **Air header** (v8): `air-bpsk` (6.3, without the carrier turn), one block of 8 symbols (= the air profile's
   min_block_symbols) = 1173 bytes: the 40 bytes repeated 29 times (copy k = bytes
   40k..40k+39 of the block), then 13 zero bytes; scrambler, pilots and prefix (20 ms) as
   any air block. **0.80 s**, band 300 Hz - 20 kHz. The receiver adds the 29 copies' soft
@@ -290,13 +290,20 @@ multiple of 4. The carrier INDEX j = 0..n-1 counts these bins in ascending order
 pilot if `(j + s) mod 4 == 0`. Its value is real `1 - 2 * (fmix32((s << 12) | j) & 1)`.
 So every symbol has n/4 pilots, and every carrier is a pilot once in 4 symbols.
 
+**Carrier turn** (BPSK data modems only, DECISIONS B14): before the inverse FFT, carrier j's
+value (pilot or data) is multiplied by `exp(i * pi * j^2 / n)`, n = the modem's carrier count
+(a custom band: its own n). The receiver multiplies by the conjugate right after its FFT.
+Not turned: every QPSK / QAM modem, the uneven modems, the fast and air headers and analog's
+meta frame (real BPSK as before). Why: with every cell real a symbol is even in time, and so
+is its clipping error, whose noise would then lie wholly on the data axis.
+
 **Data**: the block bytes are zero-padded to fill whole symbols, then XORed with the
 scrambler `S[i] = fmix32(i + 0xA5A5) & 0xFF` (i = byte index in the block, restarted
 every block), then turned into bits MSB first, and mapped onto the data cells (= not
 pilot) **symbol by symbol, carriers ascending**, `bits_per_carrier` bits per cell.
 
 **Constellations** (`ofdm::modulation`):
-- BPSK: bit b -> `1 - 2b` (real).
+- BPSK: bit b -> `1 - 2b` (real; then the carrier turn above).
 - Square QAM with 2m bits: the first m bits select the I level, the last m bits the Q
   level, each through Gray-coded 2^m-PAM: level index i carries the bits of `i ^ (i >> 1)`
   MSB first; levels `-(L-1), ..., -1, 1, ..., L-1` (step 2, L = 2^m). Scale to unit mean
@@ -765,9 +772,9 @@ All computed by running the reference code (the Rust core), never typed in:
   --example make_vectors`, computed in `core/phonon-core/tests/common/make_vectors.rs`,
   checked by `cargo test -p phonon-core --test vectors`):
   packet, header (with postamble flag and round), RS codeword, the three LDPC codewords,
-  interleaved block, a fountain repair symbol, OFDM blocks (narrow BPSK / QPSK / 16QAM,
+  interleaved block, a fountain repair symbol, OFDM blocks (narrow BPSK with the carrier turn / QPSK / 16QAM,
   room QPSK, air 16QAM / 1024QAM, ultra QPSK; no PAPR reduction), fsk4 block, robust header
-  signal, the air header's block bytes and signal (no PAPR reduction), both preambles, wrapped file, analog meta frame, analog training values, analog
+  signal, the air header's block bytes and signal (no PAPR reduction, unturned), both preambles, wrapped file, analog meta frame, analog training values, analog
   block split, ultra shift-up of a known baseband, air pilot tone, the header kind of every
   modem (5 "Which", plus custom bands; TX-7). Bytes as SHA-256 + the
   first bytes; signals as SHA-256 of round(x * 2^24) (int32) + the first samples.

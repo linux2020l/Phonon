@@ -356,8 +356,17 @@ impl OfdmModem {
         let fft = planner.plan_fft_forward(n);
         let mut y = vec![Complex64::new(0.0, 0.0); n_sym * nc];
         let mut buf = vec![Complex64::new(0.0, 0.0); n];
-        let unrot: Vec<Complex64> = self.carriers.iter()
-            .map(|&k| cis(2.0 * std::f64::consts::PI * k as f64 * b as f64 / n as f64)).collect();
+        // (and undo the carrier turn of BPSK data modems, PROTOCOL 6.3: from here on every
+        // cell is as if it had been sent unturned)
+        let unrot: Vec<Complex64> = self.carriers.iter().enumerate()
+            .map(|(j, &k)| {
+                let r = cis(2.0 * std::f64::consts::PI * k as f64 * b as f64 / n as f64);
+                match &self.turn {
+                    Some(t) => r * t[j].conj(),
+                    None => r,
+                }
+            })
+            .collect();
         for s in 0..n_sym {
             let o = s * sym + p.cp - b;
             for (c, &v) in buf.iter_mut().zip(&seg[o..o + n]) {

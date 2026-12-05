@@ -195,6 +195,10 @@ pub struct OfdmModem {
     pub papr_db: Option<f64>,
     /// Data bits per symbol for each row of the pilot pattern.
     pub row_bits: Vec<usize>,
+    /// The carrier turn of PROTOCOL 6.3 (BPSK data modems): carrier j's pilots and data
+    /// multiplied by exp(i pi j^2 / n). None = not turned (every other modem, and the
+    /// headers, see `unturned`).
+    pub turn: Option<Vec<Complex64>>,
     fft: Arc<dyn Fft<f64>>,
     ifft: Arc<dyn Fft<f64>>,
 }
@@ -234,7 +238,28 @@ impl OfdmModem {
         let mut planner = FftPlanner::new();
         let fft = planner.plan_fft_forward(profile.fft_size);
         let ifft = planner.plan_fft_inverse(profile.fft_size);
-        OfdmModem { profile, carriers, classes, carrier_class, papr_db, row_bits, fft, ifft }
+        // Why turn BPSK: with every cell real (data AND pilots) each symbol is an even
+        // function of time, so is its clipping error, and an even error's spectrum is real:
+        // ALL the clipping noise would land on the data axis (DECISIONS B14). Quadratic
+        // phases (Newman's) break that symmetry; a linear phase would not (it is only a
+        // time shift, still symmetric about another sample).
+        let turn = (classes.len() == 1 && classes[0].pam.is_none()).then(|| {
+            let n = carriers.len() as f64;
+            (0..carriers.len())
+                .map(|j| {
+                    let phi = std::f64::consts::PI * (j * j) as f64 / n;
+                    Complex64::new(phi.cos(), phi.sin())
+                })
+                .collect()
+        });
+        OfdmModem { profile, carriers, classes, carrier_class, papr_db, row_bits, turn, fft, ifft }
+    }
+
+    /// The same modem without the carrier turn: the fast and air headers (and analog's
+    /// meta frame) stay real BPSK (PROTOCOL 6.3).
+    pub fn unturned(mut self) -> OfdmModem {
+        self.turn = None;
+        self
     }
 
     /// By name: "air-16qam", "narrow-qpsk@1000-2000", "air-1024qam-lo64".
@@ -362,7 +387,10 @@ impl OfdmModem {
         for s in 0..n_sym {
             spec.iter_mut().for_each(|c| *c = Complex64::new(0.0, 0.0));
             for (j, &k) in self.carriers.iter().enumerate() {
-                spec[k] = grid[s * nc + j];
+                spec[k] = match &self.turn {
+                    Some(t) => grid[s * nc + j] * t[j],
+                    None => grid[s * nc + j],
+                };
             }
             self.irfft_into(&mut spec, &mut body[s * n..(s + 1) * n]);
             body[s * n..(s + 1) * n].iter_mut().for_each(|v| *v *= gain);
@@ -435,6 +463,64 @@ mod tests {
         // PROTOCOL 6.3: narrow 88, room 416, air 1564, ultra 120
         for (name, n) in [("narrow", 88), ("room", 416), ("air", 1564), ("ultra", 120)] {
             assert_eq!(profile(name).unwrap().carriers().len(), n, "{name}");
+        }
+    }
+
+    /// The carrier turn (PROTOCOL 6.3, DECISIONS B14): a BPSK data modem's clipping noise
+    /// lies on both axes alike; without the turn it all lies on the data axis.
+    #[test]
+    fn bpsk_turn_splits_the_clipping_noise() {
+        // (along, across): the mean squared error of the sent cells on the data axis and
+        // across it, after the mean gain the clipping gives (the receiver's channel estimate
+        // takes that gain out too)
+        fn noise(m: &OfdmModem) -> (f64, f64) {
+            let p = &m.profile;
+            let (n, nc, sym) = (p.fft_size, m.carriers.len(), p.symbol());
+            let data: Vec<u8> = (0..4000u32).map(|i| (fmix32(i) & 0xFF) as u8).collect();
+            let x = m.modulate_block(&data);
+            let gain = 10f64.powf(-m.papr_db.unwrap() / 20.0) * n as f64 / (2.0 * nc as f64).sqrt();
+            let n_bits = m.bits_in(x.len() / sym);
+            let scr = OfdmModem::scrambler(n_bits.div_ceil(8));
+            let mut padded = data.clone();
+            padded.resize(n_bits.div_ceil(8), 0);
+            let bits: Vec<f64> = padded.iter().zip(&scr)
+                .flat_map(|(&d, &s)| (0..8).rev().map(move |b| 1.0 - 2.0 * (((d ^ s) >> b) & 1) as f64))
+                .collect();
+            let (mut sent, mut got) = (Vec::new(), Vec::new());
+            let (mut pos, mut spec) = (0, vec![Complex64::new(0.0, 0.0); n]);
+            for s in 0..x.len() / sym {
+                for (c, &v) in spec.iter_mut().zip(&x[s * sym + p.cp..(s + 1) * sym]) {
+                    *c = Complex64::new(v, 0.0);
+                }
+                m.fft.process(&mut spec);
+                for (j, &k) in m.carriers.iter().enumerate() {
+                    let t = m.turn.as_ref().map_or(Complex64::new(1.0, 0.0), |t| t[j]);
+                    let v = if m.is_pilot(s, j) {
+                        OfdmModem::pilot_value(s, j)
+                    } else {
+                        pos += 1;
+                        bits[pos - 1]
+                    };
+                    sent.push(v);
+                    got.push(spec[k] / t / gain);
+                }
+            }
+            let a = sent.iter().zip(&got).map(|(s, g)| s * g.re).sum::<f64>() / sent.len() as f64;
+            let along = sent.iter().zip(&got).map(|(s, g)| (g.re / a - s).powi(2)).sum::<f64>();
+            let across = got.iter().map(|g| (g.im / a).powi(2)).sum::<f64>();
+            (along / sent.len() as f64, across / sent.len() as f64)
+        }
+        for name in ["narrow-bpsk", "ultra-bpsk", "air-bpsk"] {
+            let m = OfdmModem::by_name(name).unwrap();
+            assert!(m.turn.is_some(), "{name}");
+            let (along, across) = noise(&m);
+            assert!(along > 0.003 && (0.7..1.4).contains(&(along / across)), "{name}: {along} {across}");
+            // without the turn (the headers): all on the data axis
+            let (along0, across0) = noise(&OfdmModem::by_name(name).unwrap().unturned());
+            assert!(across0 < 1e-6 && along0 > 1.5 * along, "{name} unturned: {along0} {across0}");
+        }
+        for name in ["narrow-qpsk", "air-16qam", "air-1024qam-lo64"] {
+            assert!(OfdmModem::by_name(name).unwrap().turn.is_none(), "{name}");
         }
     }
 

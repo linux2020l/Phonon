@@ -23,7 +23,7 @@ Updated 2026-12-04. A finding on the side of a step goes in here, not into the s
    with it: Android has no foreground service for transmitting
    (`ListenService` is for the microphone only), so a long transmission with the screen off
    may be stopped by the system.
-3. **APK + live checks + checkpoint tag TX-7 / RX-15** (when the author is home with the
+3. **APK + live checks + checkpoint tag TX-8 / RX-15** (when the author is home with the
    phone): HARDWARE_TESTS.md section 4.
 
 ## 2. Release 1.0
@@ -102,11 +102,6 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 - Lower PAPR targets (DECISIONS B7): a PAPR-target option in the core's transmitter (design
   first), then an `abtest.py` plan for the live A/B (the old `clip` plan went with the
   Python twin, DECISIONS I4).
-- BPSK's clipping noise lies wholly on the data axis (seen on the live constellation
-  2026-12-05; the clean signal: 0.13 along, 0.00 across, without clipping 0.01): every carrier
-  is real, so the symbol and its clipping error are symmetric in time. Turning the carriers
-  (pi/2-BPSK, as in 5G) should split it over both axes. Likely no gain: BPSK works far below
-  that noise. Measure only together with the lower PAPR targets.
 - room-\* against heavy reverberation (E32: room-16qam limited by late echo above ~-13 dB):
   longer prefix, other carrier spacing (TX changes allowed for room-\*).
 - Bit loading / skipping notched carriers (E23, HARDWARE_TESTS run 17).
