@@ -1,7 +1,8 @@
 """E35: the neural picture modems (DeepJSCC, E27) on the narrow grid through a modelled FM
 radio (E33), with the weights trained for air, no training (ROADMAP 2, step 1).
 
-The question: do the existing networks (V1 = air_c16, V2 = air_h16) give a usable
+The question: do the existing networks (V1 = air_c16, V2 = air_h16; step 2 adds V2rf =
+rf_h16, V2 fine-tuned for the radios) give a usable
 picture over a radio, and how do they compare at the same airtime with what a radio
 user has today (the narrow digital modems with WebP, classic SSTV)? Then decide: fine-tune
 for narrow + FM (step 2) or go straight to the modem ids (step 3).
@@ -26,7 +27,7 @@ Parts (each writes out/e35/<part>.json; `report` reads them all):
 
     $ml = "$env:USERPROFILE\\.venvs\\imgsound-ml\\Scripts\\python.exe"
     $py = "$env:USERPROFILE\\.venvs\\imgsound\\Scripts\\python.exe"
-    & $ml lab/experiments/e35_narrow_ml.py --part jscc       # ~5-10 min, all cores
+    & $ml lab/experiments/e35_narrow_ml.py --part jscc       # ~17 min, 8 processes
     & $py lab/experiments/e35_narrow_ml.py --part digital    # ~5 min
     & $py lab/experiments/e35_narrow_ml.py --part sstv       # ~5 min
     & $py lab/experiments/e35_narrow_ml.py --part report
@@ -57,7 +58,9 @@ OUT = ROOT / "out" / "e35"
 PICS = ROOT / "out" / "e27" / "equal_airtime" / "640x480"   # E27's five 640x480 pictures
 PIC_NAMES = ["test_card", "0801", "0826", "0851", "0876"]
 MODELS = {"V1": ROOT / "out" / "e27" / "air_c16" / "model.pt",
-          "V2": ROOT / "out" / "e27" / "air_h16" / "model.pt"}
+          "V2": ROOT / "out" / "e27" / "air_h16" / "model.pt",
+          # step 2: V2 fine-tuned on narrow + fm_rf / fm_rf_wide, CNR 0-30, colour patches
+          "V2rf": ROOT / "out" / "e27" / "rf_h16" / "model.pt"}
 LINKS = ["fm_rf", "fm_rf_wide"]
 CNRS = [0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 15.0, 20.0, 30.0]
 SEEDS = [0, 1, 2]
@@ -463,14 +466,16 @@ def part_report() -> None:
                     tiles.append(np.load(f) if f.exists() else np.zeros_like(tiles[0]))
                 rows.append(np.concatenate([t[::2, ::2] for t in tiles], axis=1))
         Image.fromarray(np.concatenate(rows, axis=0)).save(OUT / f"grid_{link}.png")
-    print(f"\npictures: {OUT}\\grid_fm_rf.png, grid_fm_rf_wide.png (rows: card V1, card V2, photo V1, photo V2; "
+    print(f"\npictures: {OUT}\\grid_fm_rf.png, grid_fm_rf_wide.png (rows: the card, then the photo, one per network; "
           "columns: air ceiling, CNR 4, 8, 15, 30 dB)")
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--part", required=True, choices=["jscc", "digital", "sstv", "report"])
-    ap.add_argument("--workers", type=int, default=os.cpu_count())
+    # at most 8: each process holds every network (~0.7 GB with three), 16 ran out of
+    # memory on the author's 32 GB PC
+    ap.add_argument("--workers", type=int, default=min(os.cpu_count() or 1, 8))
     a = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     {"jscc": lambda: part_jscc(a.workers), "digital": lambda: part_digital(a.workers),

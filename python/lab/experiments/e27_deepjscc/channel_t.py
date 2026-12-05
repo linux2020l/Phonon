@@ -10,6 +10,12 @@ The same OFDM as our modems (the core's grid: phonon_core.ofdm_layout), in the t
              channel.add_noise); "fm": NBFM radio as channel.MODELS["fm"]: 750 us
              pre-emphasis, soft limiter, 300-2800 Hz band-pass (causal Butterworth),
              noise, de-emphasis, band-pass;
+             "fm_rf" / "fm_rf_wide" (E35, ROADMAP 2 step 2): the RF radio link of
+             channel.radio_link: the same TX audio chain, FM modulation, complex RF
+             noise at a CNR (the "snr" argument is then the CNR in the IF bandwidth),
+             the IF filter, the discriminator (its clicks below the ~10 dB threshold
+             included), de-emphasis, band-pass, and a random sound-card clock error
+             (+-ppm_max): use receive(track=True);
   receive    FFT windows `backoff` samples before each prefix ends (as demodulate_block),
              channel per carrier from the PILOTS only (their block average; no genie),
              noise per carrier from the pilots' scatter; equalized values + reliability
@@ -122,7 +128,8 @@ class OfdmChannel:
     """One profile, one channel kind, on one device."""
 
     def __init__(self, profile: str = "air", kind: str = "air", papr_db: float = 14.0,
-                 device: str = "cuda", synthetic_share: float = 0.5, seed: int = 0):
+                 device: str = "cuda", synthetic_share: float = 0.5, seed: int = 0,
+                 ppm_max: float = 50.0):
         m = _Grid(f"{profile}-qpsk")
         lay = m.lay
         self.profile, self.kind, self.device = profile, kind, device
@@ -138,6 +145,7 @@ class OfdmChannel:
         self.band_mask[self.k] = True
         self.rng = np.random.default_rng(seed)
         self.synthetic_share = synthetic_share
+        self.ppm_max = ppm_max
         self.measured = load_irs() if kind == "air" else []
         self._grids = {}
 
@@ -223,6 +231,8 @@ class OfdmChannel:
             y = self._filter(y, _freq_response(sos, n_fft, sos=True), n_fft)
             power = (y ** 2).mean(dim=1, keepdim=True)
             y = y[:, : T + 4096]
+        elif self.kind in ("fm_rf", "fm_rf_wide"):
+            return self._radio_link(x, snr_db)
         else:
             raise ValueError(self.kind)
         # white noise, SNR in 3 kHz (channel.add_noise)
@@ -239,6 +249,63 @@ class OfdmChannel:
             d = self._fm_delay()
             y = torch.nn.functional.pad(y, (0, max(0, d + T - y.shape[1])))[:, d - 48: d + T]
         return y
+
+    def _radio_link(self, x: torch.Tensor, cnr_db: torch.Tensor) -> torch.Tensor:
+        """channel.radio_link + its radios, in torch (differentiable but the noise).
+        Audio (B, T) -> (B, T + 48), the main path at sample 48 as the other kinds."""
+        import scipy.signal as sps
+        rf = npchannel.MODELS[self.kind]
+        dev, if_bw = rf.rf
+        B, T = x.shape
+        pad = 4096
+        n_fft = 1 << int(np.ceil(np.log2(T + 2 * pad)))
+        b, a = npchannel._emphasis_ba(rf.emphasis_tau_s, FS, inverse=False)
+        sos = sps.butter(rf.filter_order, rf.band_hz, btype="bandpass", fs=FS, output="sos")
+        y = self._filter(x, _freq_response(b, n_fft, a=a), n_fft)[:, : T + pad]
+        y = rf.limiter_level * torch.tanh(y / rf.limiter_level)
+        y = self._filter(y, _freq_response(sos, n_fft, sos=True), n_fft)[:, : T + pad]
+        # FM: the phase is the running sum of the audio (+-limiter level = +-deviation)
+        phase = 2 * np.pi * (dev / rf.limiter_level) * torch.cumsum(y, dim=1) / FS
+        z = torch.polar(torch.ones_like(phase), phase)
+        n0 = 1.0 / (10 ** (cnr_db[:, None] / 10) * if_bw)          # carrier power 1
+        sigma = torch.sqrt(n0 * FS / 2)
+        z = z + sigma * torch.complex(torch.randn_like(y), torch.randn_like(y))
+        # IF filter: a low-pass with real coefficients on I and Q (full FFT grid)
+        if_sos = sps.butter(npchannel._IF_FILTER_ORDER, if_bw / 2, fs=FS, output="sos")
+        _, h_if = sps.sosfreqz(if_sos, worN=np.fft.fftfreq(n_fft, 1 / FS), fs=FS)
+        z = torch.fft.ifft(torch.fft.fft(z, n=n_fft) * torch.as_tensor(h_if, dtype=torch.complex64,
+                                                                       device=self.device))[:, : T + pad]
+        # discriminator: the phase step between samples (a click when the noise turns the
+        # phasor round the origin)
+        d = torch.angle(z[:, 1:] * z[:, :-1].conj()) * FS / (2 * np.pi) * (rf.limiter_level / dev)
+        d = torch.nn.functional.pad(d, (1, 0))
+        n_fft2 = 1 << int(np.ceil(np.log2(d.shape[1] + pad)))
+        a_, b_ = npchannel._emphasis_ba(rf.emphasis_tau_s, FS, inverse=False)
+        d = self._filter(d, _freq_response(a_, n_fft2, a=b_), n_fft2)          # de-emphasis
+        d = self._filter(d, _freq_response(sos, n_fft2, sos=True), n_fft2)[:, : T + pad]
+        # a random clock error: the receiver samples at (1 + ppm) times the rate
+        ppm = (torch.rand(B, 1, device=self.device) * 2 - 1) * self.ppm_max
+        t = torch.arange(T + pad, device=self.device, dtype=torch.float32)[None, :] * (1 + ppm * 1e-6)
+        i0 = t.floor().long().clamp(max=T + pad - 2)
+        f = t - i0
+        d = torch.gather(d, 1, i0) * (1 - f) + torch.gather(d, 1, i0 + 1) * f
+        dl = self._rf_delay()
+        return d[:, dl - 48: dl - 48 + T + 48]
+
+    def _rf_delay(self) -> int:
+        """Where a pulse comes out of the RF link's linear filters (TX band-pass, IF, RX
+        band-pass): their combined impulse response's peak (the FM path between them is
+        linear for a small signal)."""
+        import scipy.signal as sps
+        if not hasattr(self, "_rf_d"):
+            rf = npchannel.MODELS[self.kind]
+            sos = sps.butter(rf.filter_order, rf.band_hz, btype="bandpass", fs=FS, output="sos")
+            if_sos = sps.butter(npchannel._IF_FILTER_ORDER, rf.rf[1] / 2, fs=FS, output="sos")
+            imp = np.zeros(8192)
+            imp[0] = 1.0
+            r = sps.sosfilt(sos, sps.sosfilt(if_sos, sps.sosfilt(sos, imp)))
+            self._rf_d = max(int(np.argmax(np.abs(r))), 48)
+        return self._rf_d
 
     def _fm_delay(self) -> int:
         import scipy.signal as sps

@@ -92,7 +92,7 @@ How to read:
 | E32 | 12-03 | Simulated rooms | RX-13 (DECISIONS C8), TX-7 (DECISIONS C9) |
 | E33 | 12-03 | A modelled FM radio link | RX-14 (DECISIONS C10); fm-comp stays off |
 | E34 | 12-05 | Which number shows a packet's FEC margin | corrected bytes (rx::margin_class), not iterations |
-| E35 | 12-05 | The neural modems on narrow through an FM radio, no training | they work: -0.4 dB vs air from 8 dB CNR, ~20.5 dB at 4 dB; clock tracking needed; digital / SSTV need 4-10x the time |
+| E35 | 12-05 | The neural modems on narrow through an FM radio; then V2 fine-tuned (V2rf) | they work: -0.4 dB vs air from 8 dB CNR, ~20.5 dB at 4 dB; clock tracking needed; digital / SSTV need 4-10x the time; V2rf: +3-5 dB at 0-2 dB, green / magenta edges sharp, own id |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -2543,3 +2543,35 @@ weak one; the gradient under the bars is greenish / purplish there.
 4. Fine-tuning (step 2) can only gain below ~4 dB CNR and on the green / magenta edges;
    the ceiling (~23-24 dB) stays the model's (E27). Not measured: a real radio, real
    squelch at a low CNR, fading, the narrow preamble's detection jointly with the block.
+
+**Step 2: V2 fine-tuned for the radios (V2rf = rf_h16)** (2026-12-05; ROADMAP 2 step 2).
+`channel_t` kind `fm_rf` / `fm_rf_wide` (the RF link of `channel.radio_link` in torch:
+TX chain, FM, complex RF noise at a CNR, IF filter, discriminator with its clicks,
+de-emphasis, band-pass, a random clock error +-50 ppm; the receiver with `track=True`);
+`train.py --init` (start from trained weights), `--patches` (share of crops with 2-6
+rectangles of the test card's eight bar colours), kind `fm_rf_mix` (either link per
+batch). From air_h16: narrow, CNR 0-30 dB, patches 0.3, 8000 steps, lr 5e-5, 46 min on
+the RTX 5060. The same E35 run (5 pictures, 3 seeds, 30 ppm, tracked receiver), mean
+PSNR dB:
+
+| fm_rf, CNR (dB) | 0 | 2 | 4 | 6 | 8 | 15 | 30 |
+|---|---|---|---|---|---|---|---|
+| V2 | 9.0 | 13.1 | 21.1 | 22.4 | 23.0 | 23.4 | 23.5 |
+| V2rf | 13.6 | 16.3 | 21.3 | 22.5 | 23.2 | 23.6 | 23.7 |
+| V2 / V2rf, test card | 7.5 / 12.5 | 8.5 / 15.0 | 21.5 / 22.2 | 22.8 / 23.4 | 23.4 / 24.3 | 23.8 / 24.7 | 23.9 / 24.9 |
+| fm_rf_wide V2 / V2rf | 13.5 / 16.3 | 20.7 / 20.9 | 22.1 / 22.2 | 22.9 / 23.1 | 23.4 / 23.5 | 23.5 / 23.7 | 23.5 / 23.7 |
+
+Ceilings at 40 dB white noise: V2rf 23.7 on air (V2 23.9), but 22.1 on narrow without a
+radio (V2 23.7): it learned the radio chain. Colour-bar edges (px, air / fm_rf 15 dB):
+green|magenta 1 / 0 (V2 8 / 7), magenta's bottom 1 / 1 (V2 23 / no clean edge), green's
+bottom 14 / 12 (V2 21 / 21); every other edge 0-2. (One odd value: white|yellow 19 px on
+narrow without a radio, the case it was not trained for.) Pictures:
+`out/e35/cmp_<link>_<pic>[_bars].png` (rows V1 / V2 / V2rf; air ceiling, CNR 0-15 dB).
+
+5. Fine-tuning gave what step 1 said it could: +3-5 dB at 0-2 dB CNR (a recognisable
+   picture instead of colour mush, still not a usable one on `fm_rf` below 4 dB), +1 dB
+   on the test card everywhere, the green / magenta edges sharp except green's bottom
+   against the gradient. Nothing lost from 4 dB up; three seeds at 0 dB agree (the
+   training log's 9.6 dB card at the last step was one noise draw).
+6. V2rf is a radio modem, not a better V2: worse on a clean narrow channel. It gets its
+   own modem id (step 3), V2 stays the air network.

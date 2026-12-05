@@ -10,6 +10,8 @@ picture in out/e27/NAME/.
     $ml = "$env:USERPROFILE\\.venvs\\imgsound-ml\\Scripts\\python.exe"
     & $ml lab/experiments/e27_deepjscc/train.py --name air_c16 --profile air --kind air --c 16
     & $ml lab/experiments/e27_deepjscc/train.py --name fm_c32 --profile narrow --kind fm --c 32 --snr 0 30
+    # E35 step 2: fine-tune V2 for the radios (narrow + RF link, CNR 0-30 dB, colour patches)
+    & $ml lab/experiments/e27_deepjscc/train.py --name rf_h16 --init ../out/e27/air_h16/model.pt --profile narrow --kind fm_rf_mix --snr 0 30 --patches 0.3 --steps 8000 --lr 5e-5
     # the plan line says how long (it measures the first 50 steps)
 """
 from __future__ import annotations
@@ -65,7 +67,7 @@ def test_card():
     return a[:h, :w]
 
 
-def batch(images, n, crop, rng, device):
+def batch(images, n, crop, rng, device, patches: float = 0.0):
     out = np.empty((n, crop, crop, 3), dtype=np.uint8)
     for i in range(n):
         im = images[rng.integers(len(images))]
@@ -77,8 +79,27 @@ def batch(images, n, crop, rng, device):
         if rng.random() < 0.5:
             c = c[::-1]
         out[i] = c
+        if rng.random() < patches:
+            out[i] = colour_patches(out[i], rng)
     t = torch.from_numpy(out).to(device)
     return t.permute(0, 3, 1, 2).float() / 255
+
+
+# saturated colours with sharp edges (E27's observation, E35: the green / magenta edges
+# blur by 8-24 px; DIV2K has few of them, so the networks learned them least)
+PATCH_COLOURS = np.array([[255, 255, 255], [255, 255, 0], [0, 255, 255], [0, 255, 0], [255, 0, 255],
+                          [255, 0, 0], [0, 0, 255], [0, 0, 0]], dtype=np.uint8)
+
+
+def colour_patches(c: np.ndarray, rng) -> np.ndarray:
+    """2-6 axis-aligned rectangles of the test card's bar colours on a crop."""
+    c = c.copy()
+    h, w = c.shape[:2]
+    for _ in range(rng.integers(2, 7)):
+        y0, x0 = rng.integers(0, h - 16), rng.integers(0, w - 16)
+        y1, x1 = y0 + rng.integers(16, h // 2), x0 + rng.integers(16, w // 2)
+        c[y0:y1, x0:x1] = PATCH_COLOURS[rng.integers(len(PATCH_COLOURS))]
+    return c
 
 
 def psnr(a, b):
@@ -100,6 +121,8 @@ def group_size(ch, n: int, batch: int) -> int:
 
 
 def through(model, ch, img, snr):
+    if isinstance(ch, list):                     # several links: one per call, at random
+        ch = ch[int(torch.randint(len(ch), (1,)))]
     """Pictures -> encoder -> (grouped) OFDM audio -> channel -> receiver -> decoder."""
     from model import permutation
     with torch.autocast("cuda", dtype=torch.bfloat16, enabled=img.is_cuda):
@@ -109,7 +132,7 @@ def through(model, ch, img, snr):
     perm = permutation(g * n, z.device)          # spread each picture over the whole group
     zz = z.reshape(B // g, g * n)[:, perm]
     y = ch.channel(ch.transmit(zz), snr.reshape(B // g, g)[:, 0])
-    zr, rel = ch.receive(y, g * n)
+    zr, rel = ch.receive(y, g * n, track=ch.kind.startswith("fm_rf"))
     inv = torch.argsort(perm)
     zr, rel = zr[:, inv].reshape(B, n), rel[:, inv].reshape(B, n)
     with torch.autocast("cuda", dtype=torch.bfloat16, enabled=img.is_cuda):
@@ -136,7 +159,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--name", required=True)
     ap.add_argument("--profile", default="air")
-    ap.add_argument("--kind", default="air", choices=["air", "fm"])
+    ap.add_argument("--kind", default="air", choices=["air", "fm", "fm_rf", "fm_rf_wide", "fm_rf_mix"],
+                    help="fm_rf*: the RF radio link (E35), --snr is then the CNR; fm_rf_mix: both links")
+    ap.add_argument("--init", default=None, help="start from these weights (a model.pt; its c / width / arch)")
+    ap.add_argument("--patches", type=float, default=0.0, help="share of crops with saturated colour patches")
     ap.add_argument("--c", type=int, default=16, help="latent channels: C/2 complex values per 16x16 patch")
     ap.add_argument("--width", type=int, default=160)
     ap.add_argument("--arch", default="conv", choices=["conv", "hybrid"],
@@ -171,8 +197,18 @@ def main():
     val = batch(valid, 24, args.crop, rv, device)
     card = torch.from_numpy(test_card().copy()).to(device).permute(2, 0, 1)[None].float() / 255
 
-    ch = OfdmChannel(args.profile, args.kind, args.papr, device=device, seed=args.seed)
+    kinds = ["fm_rf", "fm_rf_wide"] if args.kind == "fm_rf_mix" else [args.kind]
+    chs = [OfdmChannel(args.profile, k, args.papr, device=device, seed=args.seed + i) for i, k in enumerate(kinds)]
+    ch = chs[0] if len(chs) == 1 else chs
+    if args.init:                                # fine-tuning: the network of those weights
+        init = torch.load(ROOT / "python" / args.init if not Path(args.init).is_absolute() else args.init,
+                          map_location=device)
+        a0 = init["args"]
+        args.c, args.width, args.arch, args.blocks = a0["c"], a0["width"], a0.get("arch", "conv"), a0.get("blocks", 4)
     model = DeepJSCC(args.c, args.width, args.arch, args.blocks).to(device)
+    if args.init and not args.resume:
+        model.load_state_dict(init["model"])
+    (out / "args.json").write_text(json.dumps(vars(args), indent=1))   # with the network's own shape
     opt = torch.optim.Adam(model.parameters(), lr=args.lr)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, args.steps, eta_min=args.lr / 20)
     first, log, run = 1, [], 0.0
@@ -203,12 +239,12 @@ def main():
     n_crop = (args.crop // 16) ** 2 * args.c // 2
     print(f"{args.name}: {args.profile}/{args.kind}, C={args.c} (ratio 1/{1536 / args.c:.0f}), "
           f"{sum(p.numel() for p in model.parameters()) / 1e6:.2f} M parameters; "
-          f"airtime: test card {card.shape[3]}x{card.shape[2]} {ch.airtime_s(n_card):.2f} s, "
-          f"{args.crop}x{args.crop} {ch.airtime_s(n_crop):.2f} s", flush=True)
+          f"airtime: test card {card.shape[3]}x{card.shape[2]} {chs[0].airtime_s(n_card):.2f} s, "
+          f"{args.crop}x{args.crop} {chs[0].airtime_s(n_crop):.2f} s", flush=True)
     snrs = [args.snr[0], (args.snr[0] + args.snr[1]) / 2, args.snr[1]]
     def train_step(step):
         nonlocal run
-        img = batch(train, args.batch, args.crop, rng, device)
+        img = batch(train, args.batch, args.crop, rng, device, args.patches)
         snr = torch.empty(args.batch, device=device).uniform_(*args.snr)
         loss = ((through(model, ch, img, snr) - img) ** 2).mean()
         opt.zero_grad(set_to_none=True)
