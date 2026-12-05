@@ -79,7 +79,7 @@ fn receivers_by_handle() {
     assert_eq!(st["input"], "off", "{st}");
     assert!(st.get("labels").is_none(), "Phonon's lamps: no labels of their own");
     let parts = s.rx_call(b, "parts", &Args(&[])).ok().map(|o| text(o)).unwrap();
-    assert_eq!(parts, r#"{"layout":null,"objects":{},"partial":{},"file":false,"file_image":false}"#);
+    assert_eq!(parts, r#"{"layout":null,"objects":{},"partial":{},"damaged":{},"file":false,"file_image":false}"#);
     assert_eq!(text(s.rx_call(b, "file_info", &Args(&[])).unwrap()), "{}");
     s.rx_free(a);
     assert_eq!(s.rx_call(a, "receiving", &Args(&[])).err().unwrap(), "this receiver was closed");

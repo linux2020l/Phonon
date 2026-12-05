@@ -536,6 +536,9 @@ object RxModel : RxListener {
         val file = if (e is org.phonon.app.RxEvent.ObjectDone || e is org.phonon.app.RxEvent.Done) runCatching {
             r.fileInfo(receivedDir.path, "").takeIf { !it.isEmpty() }
         }.getOrNull() else null
+        // EXPERIMENT (exp/damaged-preview): how many packets the parts with holes miss
+        val damaged = if (e is org.phonon.app.RxEvent.Done && !e.ok && org.phonon.app.Pictures.showDamaged)
+            runCatching { r.parts().damagedParts().values }.getOrNull()?.takeIf { it.isNotEmpty() } else null
         var savedName: String? = null
         if (e is org.phonon.app.RxEvent.Done && SettingsStore.current.autoSave && file == null) {
             runCatching { r.savePicture() }.getOrNull()?.let { (bytes, ext) ->
@@ -612,7 +615,10 @@ object RxModel : RxListener {
                         saveName?.let { File(receivedDir, it).path }))
                     val name = status?.progress?.substringBefore(" — ")
                         ?.takeIf { it.isNotEmpty() } ?: size
-                    caption = if (ok) name else "$name · partial, kept for the next transmission"
+                    caption = if (ok) name
+                        else if (damaged != null) "$name · " + trf("damaged: %d of %d packets missing",
+                            damaged.sumOf { it.missingSymbols }, damaged.sumOf { it.k })
+                        else "$name · partial, kept for the next transmission"
                     if (SettingsStore.current.autoStop && ok && listening) stop()
                 }
                 else -> {}                          // the rest: shown through the status and the picture

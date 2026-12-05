@@ -59,6 +59,23 @@ actual object PlatformImages {
      *  decode of Pictures.decodePartial is the normal path anyway). */
     actual fun decodeTruncated(prefix: ByteArray, sample: Int): Pixels? = null
 
+    /** EXPERIMENT: Skia stops at the error ("Invalid input") with the rows before it drawn. */
+    actual fun decodeLenient(data: ByteArray, sample: Int): Pixels? {
+        val c = codec(data) ?: return null
+        return try {
+            val info = ImageInfo(c.width, c.height, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL)
+            val bmp = Bitmap().apply { allocPixels(info); erase(0) }
+            runCatching { c.readPixels(bmp) }               // an error: what it drew stays
+            val p = fromBitmap(bmp)
+            if (sample == 1) return p
+            // shrink makes every pixel opaque: the undrawn rows made transparent again after it
+            val n = (0 until p.height).firstOrNull { y -> (0 until p.width).all { x -> (p.argb[y * p.width + x] ushr 24) == 0 } } ?: p.height
+            shrink(p, sample).also { q -> for (y in n / sample until q.height) for (x in 0 until q.width) q.argb[y * q.width + x] = 0 }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     actual fun imageBitmap(p: Pixels): androidx.compose.ui.graphics.ImageBitmap =
         raster(p).toComposeImageBitmap()
 

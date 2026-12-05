@@ -31,6 +31,7 @@ data class Settings(
     val autoStop: Boolean = false,             // stop listening when a transmission ends (complete)
     val idleStopH: Int = 2,                    // stop listening after so many hours with nothing received (0 = never; IdleStop)
     val detectSstv: Boolean = true,            // classic SSTV next to Phonon
+    val showDamaged: Boolean = false,          // EXPERIMENT: draw parts with holes (Pictures.showDamaged)
     // waterfall (ROADMAP 21): off is allowed but not recommended
     val waterfall: Boolean = true,
     val constellation: Boolean = false,        // its panel shows the constellation instead (a tap switches)
@@ -90,10 +91,12 @@ object SettingsStore {
         } catch (e: Exception) {
             Settings()                          // a broken file: start from the defaults
         }
+        org.phonon.app.Pictures.showDamaged = current.showDamaged
     }
 
     fun update(change: (Settings) -> Settings) {
         current = change(current)
+        org.phonon.app.Pictures.showDamaged = current.showDamaged
         try {
             file.parentFile?.mkdirs()
             file.writeText(json.encodeToString(Settings.serializer(), current))

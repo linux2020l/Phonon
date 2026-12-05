@@ -131,11 +131,26 @@ data class Parts(
     val objects: Map<Int, String> = emptyMap(),
     /** object number -> [the first bytes as base64, the full length] (a part cut off) */
     val partial: Map<Int, List<kotlinx.serialization.json.JsonPrimitive>> = emptyMap(),
+    /** EXPERIMENT: object number -> [bytes with zeros in the holes as base64, [[start, end], ...],
+     *  missing symbols, K] (a part with holes, after an incomplete transmission) */
+    val damaged: Map<Int, List<kotlinx.serialization.json.JsonElement>> = emptyMap(),
     /** the content is a file */
     val file: Boolean = false,
     /** that file is a picture (sent sealed or signed) */
     @SerialName("file_image") val fileImage: Boolean = false,
 ) {
+    /** EXPERIMENT: object number -> its part with holes */
+    @OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
+    fun damagedParts(): Map<Int, DamagedPart> = damaged.mapValues { (_, d) ->
+        val p = { i: Int -> (d[i] as kotlinx.serialization.json.JsonPrimitive).content }
+        val ranges = (d[1] as kotlinx.serialization.json.JsonArray).map { r ->
+            val a = r as kotlinx.serialization.json.JsonArray
+            (a[0] as kotlinx.serialization.json.JsonPrimitive).content.toInt() until
+                (a[1] as kotlinx.serialization.json.JsonPrimitive).content.toInt()
+        }
+        DamagedPart(kotlin.io.encoding.Base64.decode(p(0)), ranges, p(2).toInt(), p(3).toInt())
+    }
+
     @OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
     fun objectBytes(): Map<Int, ByteArray> = objects.mapValues { kotlin.io.encoding.Base64.decode(it.value) }
 
@@ -145,6 +160,10 @@ data class Parts(
         kotlin.io.encoding.Base64.decode(p[0].content) to p[1].content.toInt()
     }
 }
+
+/** EXPERIMENT: a received part with holes: its bytes (zeros where symbols are missing),
+ *  the missing byte ranges, how many of its [k] symbols are missing. */
+class DamagedPart(val data: ByteArray, val missing: List<IntRange>, val missingSymbols: Int, val k: Int)
 
 // --- the transmitter (phonon-api transmitter.rs, pictures.rs) --------------------------------
 

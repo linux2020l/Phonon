@@ -54,6 +54,24 @@ class PicturesTest {
         assertTrue(rows in 4 until 192, "exact rows $rows")
     }
 
+    /** EXPERIMENT (exp/damaged-preview): a hole in the middle leaves the rows above it exact
+     *  (as the original), a hole near the start none; the header lost: nothing at all. */
+    @Test
+    fun damagedWebpShowsTheRowsBeforeItsFirstHole() {
+        val pic = Pictures.scale(PlatformImages.decode(card)!!, 320, 240)
+        val webp = PlatformImages.webp(pic, 60)
+        val orig = PlatformImages.decode(webp)!!
+        fun holed(r: IntRange) = DamagedPart(webp.copyOf().also { b -> for (i in r) b[i] = 0 }, listOf(r), 1, 10)
+        val mid = webp.size / 2
+        val (img, rows) = assertNotNull(Pictures.decodeDamaged(holed(mid until mid + 100)))
+        assertEquals(320 to 240, img.width to img.height)
+        assertTrue(rows in 8 until 240, "exact rows $rows")
+        for (y in 0 until rows) for (x in 0 until 320) assertEquals(orig[x, y], img[x, y], "pixel $x,$y")
+        val (_, early) = assertNotNull(Pictures.decodeDamaged(holed(60 until 160)))
+        assertTrue(early < rows, "a hole near the start: $early exact rows")
+        assertEquals(null, Pictures.decodeDamaged(holed(0 until 30)))   // RIFF / VP8 header gone
+    }
+
     @Test
     fun uprightTurnsLikeExif() {
         val p = Pixels(3, 2, IntArray(6) { it })     // 0 1 2 / 3 4 5

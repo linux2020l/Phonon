@@ -28,3 +28,13 @@ pub fn b64_partial<S: Serializer>(m: &BTreeMap<u8, (Vec<u8>, u32)>, s: S) -> Res
     }
     out.end()
 }
+
+/// EXPERIMENT: {obj: [base64 of the bytes with zeros in the holes, [[start, end], ...],
+/// missing symbols, K]}
+pub fn b64_damaged<S: Serializer>(m: &BTreeMap<u8, phonon_core::rx::Damaged>, s: S) -> Result<S::Ok, S::Error> {
+    let mut out = s.serialize_map(Some(m.len()))?;
+    for (o, d) in m {
+        out.serialize_entry(&o.to_string(), &(B64.encode(&d.data), &d.missing, d.missing_symbols, d.k))?;
+    }
+    out.end()
+}

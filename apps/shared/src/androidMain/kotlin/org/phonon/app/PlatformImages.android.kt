@@ -41,6 +41,9 @@ actual object PlatformImages {
 
     /** ImageDecoder (Android 9+) decodes what it can of an incomplete file and leaves the rest
      *  empty (transparent, or black on some phones: seen on the S23+). */
+    /** EXPERIMENT: as a cut-off file (ImageDecoder keeps what it drew before an error). */
+    actual fun decodeLenient(data: ByteArray, sample: Int): Pixels? = decodeTruncated(data, sample)
+
     actual fun decodeTruncated(prefix: ByteArray, sample: Int): Pixels? {
         if (Build.VERSION.SDK_INT < 28) return null
         return try {

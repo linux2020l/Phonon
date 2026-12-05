@@ -80,6 +80,11 @@ expect object PlatformImages {
      *  or null if the platform cannot (the fallback of [Pictures.decodePartial]). */
     fun decodeTruncated(prefix: ByteArray, sample: Int = 1): Pixels?
 
+    /** EXPERIMENT: a damaged file decoded as far as the decoder gets before it gives up
+     *  (rows below: alpha 0), or null. The PC's Skia refuses such a file outright in
+     *  [decode] but has drawn the rows up to the error. */
+    fun decodeLenient(data: ByteArray, sample: Int = 1): Pixels?
+
     /** The pixels as a Compose picture, to show on screen. */
     fun imageBitmap(p: Pixels): androidx.compose.ui.graphics.ImageBitmap
 
@@ -335,11 +340,16 @@ object Pictures {
      *  subsampled by [sample] (1 = full size; [displaySample] for the screen). */
     fun composeParts(parts: Parts, sample: Int = 1): Pixels? {
         val layout = parts.layout ?: return null
-        if (parts.objects.isEmpty() && parts.partial.isEmpty()) return null
+        val damaged = if (showDamaged) parts.damagedParts() else emptyMap()
+        if (parts.objects.isEmpty() && parts.partial.isEmpty() && damaged.isEmpty()) return null
         val objects = parts.objectBytes()
         val partial = parts.partialBytes()
-        return compose(layout, objects, partial, sample)
+        return compose(layout, objects, partial, sample, damaged)
     }
+
+    /** EXPERIMENT (branch exp/damaged-preview): parts with holes are drawn too (Settings
+     *  "Damaged pictures"; the UI sets this). */
+    @Volatile var showDamaged = false
 
     /**
      * The best picture from the parts that arrived (image_codec.compose): background the
@@ -350,7 +360,7 @@ object Pictures {
      * 1/sample.
      */
     fun compose(layout: LayoutInfo, objects: Map<Int, ByteArray>, partial: Map<Int, Pair<ByteArray, Int>>,
-                sample: Int = 1): Pixels? {
+                sample: Int = 1, damaged: Map<Int, DamagedPart> = emptyMap()): Pixels? {
         val mode = layout.mode
         if (mode == LAYOUT_RAW || mode == LAYOUT_FILE) return null
         val (fw, fh) = layout.width to layout.height
@@ -375,8 +385,10 @@ object Pictures {
                 covered += (r - l).toLong() * (b - top)
                 return@forEachIndexed
             }
-            val p = partial[obj] ?: return@forEachIndexed
-            val (img, rows) = decodePartial(p.first, p.second, sample) ?: return@forEachIndexed
+            // a part with holes (EXPERIMENT) says at least as much as its prefix alone
+            val got = damaged[obj]?.let { decodeDamaged(it, sample) }
+                ?: partial[obj]?.let { decodePartial(it.first, it.second, sample) } ?: return@forEachIndexed
+            val (img, rows) = got
             if (!hasPreview && rows < img.height) canvas.paste(img, x, y, alpha = 0.4)   // the guess, 40 % over grey
             canvas.paste(img, x, y, rows)
             covered += (r - l).toLong() * rows
@@ -424,6 +436,58 @@ object Pictures {
         }
         if (rows < h) rows = maxOf(0, rows - (PARTIAL_MARGIN_ROWS + sample - 1) / sample)
         return if (rows > 0) base to rows else null
+    }
+
+    /**
+     * EXPERIMENT: a part with holes anywhere (decodePartial's idea for a cut-off end): the
+     * holes are zeros, so the decoder draws the whole frame; the rows that stay the same
+     * when the holes are filled otherwise (a random byte every 4th, then 16th byte) are
+     * exact, from the first that differs on the holes decide (minus one macroblock row of
+     * margin). A hole in the first bytes (the frame header, the prediction modes) leaves
+     * no exact row: the picture is then only the decoder's guess. Returns (picture, exact
+     * rows), or null if it does not decode at all (the file's header was lost).
+     */
+    fun decodeDamaged(d: DamagedPart, sample: Int = 1): Pair<Pixels, Int>? {
+        val base = PlatformImages.decode(d.data, sample) ?: lenient(d.data, sample) ?: return null
+        val rnd = Random(0xDA3)
+        val others = mutableListOf<Pixels>()
+        for (step in PARTIAL_STEPS) {
+            for (attempt in 0 until 4) {
+                if (others.size == 2) break
+                val b = d.data.copyOf()
+                for (r in d.missing) for (i in r step step) b[i] = (1 + rnd.nextInt(255)).toByte()
+                val o = PlatformImages.decode(b, sample) ?: continue
+                if (o.width == base.width && o.height == base.height) others.add(o)
+            }
+        }
+        val (w, h) = base.width to base.height
+        var rows = if (others.isEmpty()) 0 else h
+        for (b in others) {
+            for (y in 0 until rows) {
+                var same = true
+                for (x in 0 until w) if (base.argb[y * w + x] != b.argb[y * w + x]) { same = false; break }
+                if (!same) { rows = y; break }
+            }
+        }
+        if (rows < h) rows = maxOf(0, rows - (PARTIAL_MARGIN_ROWS + sample - 1) / sample)
+        return base to minOf(rows, drawn(base))
+    }
+
+    /** The rows a decoder that gave up drew before it did (the rest stays alpha 0). */
+    private fun drawn(p: Pixels): Int {
+        for (y in 0 until p.height) if ((0 until p.width).all { x -> (p[x, y] ushr 24) == 0 }) return y
+        return p.height
+    }
+
+    /** [PlatformImages.decodeLenient], the rows it could not draw grey (never "exact": all
+     *  the variants would leave them alike); null if it drew nothing. */
+    private fun lenient(data: ByteArray, sample: Int): Pixels? {
+        val p = PlatformImages.decodeLenient(data, sample) ?: return null
+        val n = drawn(p)
+        if (n == 0) return null
+        val out = Pixels.filled(p.width, p.height, GREY)
+        out.paste(p, 0, 0, n)
+        return out
     }
 
     /** Fallback: the platform's own decode of the cut-off file; exact rows end where the

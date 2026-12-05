@@ -283,6 +283,8 @@ pub struct ReceiveResult {
     pub raw_blocks: BTreeMap<i64, Vec<u8>>,
     pub earlier_packets: usize,
     pub partial: BTreeMap<usize, (Vec<u8>, u32)>,
+    /// EXPERIMENT: incomplete objects with symbols known beyond their first gap
+    pub damaged: BTreeMap<usize, crate::rx::Damaged>,
     /// analog pictures: the carrier SNR from the training symbols
     pub analog_snr_db: Option<f64>,
 }
@@ -609,9 +611,13 @@ pub fn make_result(st: &mut RxState, layout: &Layout, image_id: u16, n_syncs: us
         o.solved.as_ref().unwrap().1.iter().enumerate().filter(|(_, &k)| !k).map(|(i, _)| i).collect()
     });
     let mut partial = BTreeMap::new();
+    let mut damaged = BTreeMap::new();
     for (&o, s) in st.objects.iter_mut() {
         if objects.get(&(o as usize)).is_some_and(|v| v.is_some()) {
             continue;
+        }
+        if let Some(d) = s.damaged() {
+            damaged.insert(o as usize, d);
         }
         if let Some(p) = s.prefix() {
             partial.insert(o as usize, (p, s.first.obj_len));
@@ -642,6 +648,7 @@ pub fn make_result(st: &mut RxState, layout: &Layout, image_id: u16, n_syncs: us
         raw_blocks: std::mem::take(&mut st.raw_blocks),
         earlier_packets: st.n_before,
         partial,
+        damaged,
         objects,
         analog_snr_db: None,
     }
@@ -707,7 +714,7 @@ pub fn analog_result(samples: &[f64], s: &Sync, h: &Header, rx: &mut analog::Rec
         source_missing: vec![], codewords_total: 0, codewords_failed: 0, bytes_corrected: 0, syncs_found: 1,
         headers_ok: 1, preamble_start_s: s.start as f64 / SR, preamble_score: s.score, freq_offset_hz: s.freq_offset_hz,
         timing_drift: 0.0, raw_blocks: BTreeMap::new(), earlier_packets: 0, partial: BTreeMap::new(),
-        analog_snr_db: Some(pic.snr_db),
+        damaged: BTreeMap::new(), analog_snr_db: Some(pic.snr_db),
     }))
 }
 

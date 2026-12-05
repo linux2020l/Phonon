@@ -22,7 +22,7 @@ use ic::stream::StreamEvent;
 use serde::Serialize;
 
 use crate::pictures::LayoutInfo;
-use crate::serde_bytes::{b64_map, b64_partial};
+use crate::serde_bytes::{b64_damaged, b64_map, b64_partial};
 use crate::station::SignatureInfo;
 use crate::{invalid, Error, Result, Station, FS};
 
@@ -33,6 +33,8 @@ struct RxApp {
     objects: BTreeMap<u8, Vec<u8>>,
     /// obj -> (first bytes, length): parts received only partly
     partial: BTreeMap<u8, (Vec<u8>, u32)>,
+    /// EXPERIMENT: parts with holes, after a transmission ended incomplete
+    damaged: BTreeMap<u8, ic::rx::Damaged>,
     file: Option<FileData>,
     saved: String,
     /// the received content's number: +1 with every new layout (an open that ran without
@@ -183,6 +185,10 @@ pub struct Parts {
     /// obj -> (first bytes, full length)
     #[serde(serialize_with = "b64_partial")]
     pub partial: BTreeMap<u8, (Vec<u8>, u32)>,
+    /// EXPERIMENT: obj -> its bytes with zeros in the holes, the missing byte ranges, how
+    /// many of its K symbols are missing (the shell shows it marked as damaged)
+    #[serde(serialize_with = "b64_damaged")]
+    pub damaged: BTreeMap<u8, ic::rx::Damaged>,
     /// the content is a file
     pub file: bool,
     /// the file is a picture (sent sealed or signed)
@@ -245,7 +251,7 @@ impl Receiver {
     pub(crate) fn new(station: Station, memory: Locked<ic::rx::RxMemory>) -> Receiver {
         let rx = ic::stream::StreamReceiver::new(true, true, Some(memory));
         Receiver { station, state: Locked::new(RxApp {
-            rx, status: Default::default(), layout: None, objects: BTreeMap::new(), partial: BTreeMap::new(), file: None,
+            rx, status: Default::default(), layout: None, objects: BTreeMap::new(), partial: BTreeMap::new(), damaged: BTreeMap::new(), file: None,
             saved: String::new(), content: 0, failed: vec![], pending: VecDeque::new(), sstv: ic::sstv::Live::new(true),
             sstv_pic: None, sstv_shown: false, sstv_done: false, sstv_ended: None, sstv_on: true, wav: None,
                                                      constellation: Default::default() }) }
@@ -406,7 +412,7 @@ impl Receiver {
     /// What arrived so far.
     pub fn parts(&self) -> Parts {
         self.with(|r| Parts { layout: r.layout.as_ref().map(LayoutInfo::of), objects: r.objects.clone(),
-                              partial: r.partial.clone(), file: r.is_file(),
+                              partial: r.partial.clone(), damaged: r.damaged.clone(), file: r.is_file(),
                               file_image: r.file.as_ref().is_some_and(|f| f.image) })
     }
 
@@ -540,6 +546,8 @@ impl RxApp {
                         }
                         self.partial = r.partial.iter().filter(|(o, _)| !self.objects.contains_key(&(**o as u8)))
                             .map(|(&o, p)| (o as u8, p.clone())).collect();
+                        self.damaged = r.damaged.iter().filter(|(o, _)| !self.objects.contains_key(&(**o as u8)))
+                            .map(|(&o, d)| (o as u8, d.clone())).collect();
                         let total = r.codewords_total;
                         let mut text = format!("{}, {}, depth {}; {} preambles, {} headers, codewords {}/{total}, offset {:+.2} Hz",
                                                r.modem, r.fec, r.interleave_depth, r.syncs_found, r.headers_ok,
@@ -581,6 +589,7 @@ impl RxApp {
                         self.layout = Some(l);
                         self.objects.clear();
                         self.partial.clear();
+                        self.damaged.clear();
                         self.file = None;
                         self.saved.clear();
                         self.content += 1;

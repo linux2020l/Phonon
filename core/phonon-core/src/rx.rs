@@ -174,6 +174,45 @@ impl ObjectState {
         (n, Some(out))
     }
 
+    /// EXPERIMENT (branch exp/damaged-preview): every source symbol known so far, zeros in
+    /// the holes, cut to the object's length, with the missing byte ranges [start, end).
+    /// None if nothing is known beyond the first gap (then [`prefix`] says all there is) or
+    /// the object is complete. A WebP decoder draws garbage after a hole (its arithmetic
+    /// coder loses step); the shell decides which rows are exact (decoded twice with other
+    /// fillers) and marks the picture damaged.
+    pub fn damaged(&mut self) -> Option<Damaged> {
+        if self.complete() {
+            return None;
+        }
+        if self.solved.is_none() {
+            self.solved = Some(self.decoder.solve());
+        }
+        let (src, known) = self.solved.as_ref().unwrap();
+        let first_gap = known.iter().position(|&k| !k)?;
+        if !known[first_gap..].iter().any(|&k| k) {
+            return None;                        // only a prefix: nothing new to show
+        }
+        let len = self.first.obj_len as usize;
+        let n = self.symbol_size;
+        let mut data = Vec::with_capacity(known.len() * n);
+        let mut missing: Vec<(u32, u32)> = Vec::new();
+        for (i, (s, &k)) in src.iter().zip(known).enumerate() {
+            if k {
+                data.extend_from_slice(s);
+            } else {
+                data.extend(std::iter::repeat_n(0u8, n));
+                let (a, b) = ((i * n).min(len) as u32, ((i + 1) * n).min(len) as u32);
+                match missing.last_mut() {
+                    Some(last) if last.1 == a => last.1 = b,
+                    _ if a < b => missing.push((a, b)),
+                    _ => {}
+                }
+            }
+        }
+        data.truncate(len);
+        Some(Damaged { data, missing, missing_symbols: known.iter().filter(|&&k| !k).count(), k: known.len() })
+    }
+
     /// The first bytes known without a gap (for an incomplete object); None if the
     /// first symbol is missing.
     pub fn prefix(&mut self) -> Option<Vec<u8>> {
@@ -189,6 +228,17 @@ impl ObjectState {
         out.truncate(self.first.obj_len as usize);
         Some(out)
     }
+}
+
+/// An incomplete object with holes (EXPERIMENT, [`ObjectState::damaged`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Damaged {
+    /// the object's length, zeros where symbols are missing
+    pub data: Vec<u8>,
+    /// missing byte ranges [start, end), ascending
+    pub missing: Vec<(u32, u32)>,
+    pub missing_symbols: usize,
+    pub k: usize,
 }
 
 /// How easily a codeword decoded, from the bytes its FEC corrected (receiver display,
@@ -487,5 +537,40 @@ mod tests {
         let r = BlockParams { fec: Fec::Rs { parity: 32 }, depth: 4, use_erasures: true };
         let c: Vec<u8> = [0, 2, 3, 8, 9, 16].iter().map(|&n| margin_class(n, &r)).collect();
         assert_eq!(c, [0, 0, 1, 1, 2, 2]);
+    }
+
+    /// EXPERIMENT damaged(): the known symbols in place, zeros and the byte ranges where
+    /// symbols are missing; nothing when only a prefix is known or the object is complete.
+    #[test]
+    fn damaged_keeps_what_is_known_in_place() {
+        let p = BlockParams { fec: Fec::Ldpc { k: 1016 }, depth: 24, use_erasures: false };
+        let n = p.symbol_size();
+        let obj: Vec<u8> = (0..(5 * n - 7)).map(|i| (i % 251 + 1) as u8).collect();
+        let first = Packet { codec: 0, image_id: 7, obj: 0, obj_len: obj.len() as u32, esi: 0, data: vec![] };
+        let mut o = ObjectState::new(first, &p).unwrap();
+        assert_eq!(o.k(), 5);
+        let sym = |i: usize| { let mut s = obj[i * n..((i + 1) * n).min(obj.len())].to_vec(); s.resize(n, 0); s };
+        // symbols 0 and 1 only: a prefix, nothing more to show
+        o.decoder.add(0, &sym(0));
+        o.decoder.add(1, &sym(1));
+        assert_eq!(o.damaged(), None);
+        // + symbol 3 and the last one (4): holes at symbol 2
+        o.solved = None;
+        o.decoder.add(3, &sym(3));
+        o.decoder.add(4, &sym(4));
+        let d = o.damaged().unwrap();
+        assert_eq!(d.data.len(), obj.len());
+        assert_eq!(d.missing, vec![((2 * n) as u32, (3 * n) as u32)]);
+        assert_eq!((d.missing_symbols, d.k), (1, 5));
+        assert_eq!(&d.data[..2 * n], &obj[..2 * n]);
+        assert!(d.data[2 * n..3 * n].iter().all(|&b| b == 0));
+        assert_eq!(&d.data[3 * n..], &obj[3 * n..]);
+        // the first symbol missing: still shown (prefix() has nothing then)
+        let first = Packet { codec: 0, image_id: 8, obj: 0, obj_len: obj.len() as u32, esi: 0, data: vec![] };
+        let mut o = ObjectState::new(first, &p).unwrap();
+        o.decoder.add(2, &sym(2));
+        assert_eq!(o.prefix(), None);
+        o.solved = None;
+        assert_eq!(o.damaged().unwrap().missing, vec![(0, (2 * n) as u32), ((3 * n) as u32, obj.len() as u32)]);
     }
 }

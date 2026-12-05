@@ -132,6 +132,10 @@ fun SettingsScreen(wide: Boolean, about: String) {
                 s.idleStopH, { v -> set { it.copy(idleStopH = v) } })
             SwitchRow(tr("Classic SSTV too"), tr("Martin, Scottie, PD, Robot, MMSSTV... next to Phonon (off: weak devices, false starts)"),
                 s.detectSstv) { v -> set { it.copy(detectSstv = v) } }
+            // EXPERIMENT (branch exp/damaged-preview)
+            SwitchRow(tr("Damaged pictures (experiment)"),
+                tr("an incomplete picture with packets missing anywhere is drawn too: exact rows, the rest the decoder's guess"),
+                s.showDamaged) { v -> set { it.copy(showDamaged = v) } }
             SwitchRow(tr("Save the audio heard"), tr("for analysis on the PC; large (about 5 MB a minute)"), s.saveAudio) { v -> set { it.copy(saveAudio = v) } }
             Segmented(tr("Packet map"), listOf(false to tr("Strip"), true to tr("Squares")), s.packetGrid) { v -> set { it.copy(packetGrid = v) } }
             // the PC: where things go (two folders; Default = the app's own)
