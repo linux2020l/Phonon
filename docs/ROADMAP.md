@@ -28,7 +28,7 @@ Updated 2026-12-05. A finding on the side of a step goes in here, not into the s
 ## 2. Release 1.0
 
 **Beta first** (the author 2026-12-05): v0.3.0-beta as a GitHub pre-release with the MSI and
-the signed APK, the repository renamed to `phonon` and made public; performance presets and
+the signed APK, the repository renamed to `Phonon` and made public; performance presets and
 the ML radio step 3 come after the beta.
 
 Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experimental
