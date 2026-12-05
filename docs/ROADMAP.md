@@ -48,6 +48,12 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 
 ## 3. After 1.0
 
+- Asked by the author 2026-12-05, each a design first: switching to a connected audio device
+  (USB-C, headset, Bluetooth) with a "use this device?" question, on the phone and the PC
+  (covers the USB-C item in 4); a custom sound for the received notification; ML modems for
+  the radios (narrow band: first the existing networks over the narrow grid + the FM model,
+  then fine-tuning if needed).
+
 - **SSTV**: receiver mode Auto / Phonon / SSTV and an SSTV view (snapshot 1.0 table); the
   missing modes (Robot 12 / 24 colour, B/W 36, FAX480, AVT, MN / MC); MMSSTV's preamble
   before the VIS and its FSK ID with the callsign; a no-VIS picture placed by its end; an

@@ -4,6 +4,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** The test card follows the size limit; 4K and 8K are in the list only when asked for. */
 class TestCardTest {
@@ -64,5 +65,21 @@ class TestCardTest {
         SettingsStore.update { it.copy(bigSizes = false) }
         assertEquals(1, shown(), "the chosen one stays in its list")
         assertEquals(t.sizes.size - 2, t.sizeChoices().size, "2K and 8K hidden, the chosen 4K kept")
+    }
+
+    /** An ML modem takes at most 480p: the list offers no more, and a bigger choice shows as
+     *  480p while it is the modem (kept for the others; the author, 2026-12-05). */
+    @Test
+    fun mlModemsOfferUpTo480p() {
+        val modem = t.modem
+        try {
+            size("1080p")
+            t.modem = "air-jscc-h16-ml"
+            val shorts = t.sizeChoices().map { (i, _) -> t.sizes[i].second.let { (w, h) -> minOf(w, h) } }
+            assertTrue(shorts.isNotEmpty() && shorts.all { it <= 480 }, shorts.toString())
+            assertEquals(480, t.sizes[t.shownSizeIdx()].second.let { (w, h) -> minOf(w, h) })
+            t.modem = "air-16qam"
+            assertTrue(t.sizes[t.shownSizeIdx()].first.startsWith("1080p"), "the choice is kept for the other modems")
+        } finally { t.modem = modem }
     }
 }

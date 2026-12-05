@@ -525,7 +525,8 @@ object RxModel : RxListener {
         if (e is org.phonon.app.RxEvent.Block) { pollStatus(levelDb ?: -120.0, force = false); return }
         if (e is org.phonon.app.RxEvent.Sstv) return sstv(e.phase, e.info, r)
         when (e) {
-            is org.phonon.app.RxEvent.Packet, is org.phonon.app.RxEvent.AnalogProgress -> receivedSomething(whole = false)
+            is org.phonon.app.RxEvent.Packet, is org.phonon.app.RxEvent.AnalogProgress,
+            is org.phonon.app.RxEvent.Repeat -> receivedSomething(whole = false)
             is org.phonon.app.RxEvent.Done -> if (e.ok || e.complete > 0) receivedSomething(whole = true)
             else -> {}
         }
@@ -547,6 +548,10 @@ object RxModel : RxListener {
         post {
             if (file != null) this.file = file
             when (e) {
+                // the core skips a picture it has (a beacon, "send again"): said, or nothing
+                // at all showed (live 2026-12-05); every segment says it, the card stays the same
+                is org.phonon.app.RxEvent.Repeat -> result = RxResult(tr("Already received"), true,
+                    listOf(tr("The same picture again: it was received complete before, nothing new in it")))
                 is org.phonon.app.RxEvent.Preamble -> {
                     val h = e.header ?: "header not decoded"
                     log.add(0, String.format(Locale.US, "%s  score %.2f  %+.1f Hz  %s", clock(), e.score, e.df, humanFec(h)))

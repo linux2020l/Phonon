@@ -34,6 +34,10 @@ object Jobs {
         ThreadPoolExecutor.AbortPolicy(),
     ).apply { allowCoreThreadTimeOut(true) }      // idle: no threads kept
 
+    /** Jobs running or waiting now (a test waits for 0: the pool is shared by the whole app,
+     *  e.g. an earlier test's recording loads the neural decoders here). */
+    internal fun busy(): Int = pool.activeCount + pool.queue.size
+
     /** Run [job] on the pool; false when the queue is full (the job is not run). [name]
      *  is the thread's name while the job runs (for stack dumps and crash reports). */
     fun submit(name: String, job: () -> Unit): Boolean = try {

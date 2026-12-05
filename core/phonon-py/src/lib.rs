@@ -310,6 +310,7 @@ fn events_py<'py>(py: Python<'py>, events: Vec<ic::rx::Event>) -> Vec<Bound<'py,
             }
             Event::Layout(l) => ("layout", (l.mode, l.width, l.height, l.cols, l.rows)).into_pyobject(py).unwrap().into_any(),
             Event::AnalogProgress { obj, data } => ("analog_progress", obj, PyBytes::new(py, &data)).into_pyobject(py).unwrap().into_any(),
+            Event::Repeat { image_id } => ("repeat", image_id).into_pyobject(py).unwrap().into_any(),
             Event::Memory { image_id, note } => {
                 let (packets, known, k) = ic::receiver::note_parts(&note);
                 ("memory", image_id, packets, known, k).into_pyobject(py).unwrap().into_any()

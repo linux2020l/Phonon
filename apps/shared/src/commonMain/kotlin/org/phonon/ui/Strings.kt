@@ -340,6 +340,8 @@ val UK: Map<String, String> = mapOf(
     "Files: %d" to "Файли: %d",
     "partial" to "частково",
     "Received: %d" to "Прийнято: %d",
+    "Already received" to "Вже прийнято",
+    "The same picture again: it was received complete before, nothing new in it" to "Та сама картинка ще раз: її вже прийнято повністю, нового в ній нічого",
     "Open Phonon" to "Відкрити Phonon",
     "Stop sending" to "Зупинити передачу",
     "Quit" to "Вийти",

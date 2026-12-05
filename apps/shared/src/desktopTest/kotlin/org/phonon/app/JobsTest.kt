@@ -23,6 +23,10 @@ class JobsTest {
             running.decrementAndGet()
             done.countDown()
         }
+        // the pool is the app's: an earlier test's jobs (a recording opened -> the neural
+        // decoders loading) must be over first, or job 17 is refused (seen 2026-12-05)
+        val until = System.currentTimeMillis() + 60_000
+        while (Jobs.busy() > 0 && System.currentTimeMillis() < until) Thread.sleep(20)
         // 2 run (blocked on the gate), 16 wait: all accepted; the next one is refused
         repeat(2 + Jobs.QUEUE) { assertTrue(Jobs.submit("fill-$it", job), "job $it refused") }
         assertFalse(Jobs.submit("one-too-many") {}, "the queue must stay bounded")

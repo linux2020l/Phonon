@@ -356,6 +356,8 @@ sealed interface RxEvent {
     /** this picture was heard before: [obj, esi] cells received, rows [obj, label, k] */
     @Serializable data class Memory(val packets: Int = 0, val cells: List<List<Int>> = emptyList(),
                                     val rows: List<List<kotlinx.serialization.json.JsonPrimitive>> = emptyList()) : RxEvent
+    /** a picture received complete before is heard again: skipped, nothing new in it */
+    @Serializable data class Repeat(@kotlinx.serialization.SerialName("image_id") val imageId: Int = 0) : RxEvent
     /** a part received partly */
     @Serializable data class Partial(val obj: Int = 0) : RxEvent
     /** a part complete */
@@ -381,6 +383,7 @@ sealed interface RxEvent {
             "packet" -> CoreJson.decodeFromString<Packet>(json)
             "codeword_failed" -> CoreJson.decodeFromString<CodewordFailed>(json)
             "memory" -> CoreJson.decodeFromString<Memory>(json)
+            "repeat" -> CoreJson.decodeFromString<Repeat>(json)
             "partial" -> CoreJson.decodeFromString<Partial>(json)
             "object" -> CoreJson.decodeFromString<ObjectDone>(json)
             "analog_progress" -> CoreJson.decodeFromString<AnalogProgress>(json)

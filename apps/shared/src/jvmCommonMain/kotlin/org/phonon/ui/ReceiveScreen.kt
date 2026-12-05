@@ -170,6 +170,27 @@ internal fun LampStrip(st: RxStatusView?, vertical: Boolean, modifier: Modifier)
     LampStripOf(Lamps(names.map { st?.lamp(it) ?: "off" }, labels, pale, merged), vertical, modifier)
 }
 
+/**
+ * Says "no height of my own" when a parent asks for intrinsic heights (a Row with
+ * IntrinsicSize.Min): the upright lamp strip's words and spacing asked for more than a small
+ * waterfall (154 dp vs 140), and while the pilot segment shrinks its weight goes to 0, and a
+ * Column's intrinsic height divides a child's height by its weight: the strip stood the whole
+ * screen high for a frame (live on the phone 2026-12-05, LampStripLayoutTest). Measuring is
+ * unchanged: it still fills the height it is given.
+ */
+private object NoIntrinsicHeight : androidx.compose.ui.layout.LayoutModifier {
+    override fun androidx.compose.ui.layout.MeasureScope.measure(
+        measurable: androidx.compose.ui.layout.Measurable, constraints: androidx.compose.ui.unit.Constraints,
+    ): androidx.compose.ui.layout.MeasureResult {
+        val p = measurable.measure(constraints)
+        return layout(p.width, p.height) { p.place(0, 0) }
+    }
+    override fun androidx.compose.ui.layout.IntrinsicMeasureScope.minIntrinsicHeight(
+        measurable: androidx.compose.ui.layout.IntrinsicMeasurable, width: Int) = 0
+    override fun androidx.compose.ui.layout.IntrinsicMeasureScope.maxIntrinsicHeight(
+        measurable: androidx.compose.ui.layout.IntrinsicMeasurable, width: Int) = 0
+}
+
 private val LAMP_NAMES = listOf("input", "pilot", "preamble", "header", "data", "picture")
 
 /** What the lamp strip shows; equal values = nothing to draw again. */
@@ -177,7 +198,7 @@ private val LAMP_NAMES = listOf("input", "pilot", "preamble", "header", "data", 
 internal data class Lamps(val states: List<String>, val labels: List<String>, val pale: Set<String>, val merged: Boolean)
 
 @Composable
-private fun LampStripOf(lamps: Lamps, vertical: Boolean, modifier: Modifier) {
+internal fun LampStripOf(lamps: Lamps, vertical: Boolean, modifier: Modifier) {
     val names = LAMP_NAMES
     val (states, labels, pale, merged) = lamps
     // 1 = the pilot segment shown, 0 = merged into input (input takes its share)
@@ -207,7 +228,8 @@ private fun LampStripOf(lamps: Lamps, vertical: Boolean, modifier: Modifier) {
     // the weight of each segment: input grows by what the pilot gives up
     fun share(i: Int) = when (i) { 0 -> 2f - pilotShare; 1 -> pilotShare; else -> 1f }
     val shape = RoundedCornerShape(8.dp)
-    if (vertical) Column(modifier.clip(shape), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    // upright, it takes the height of what stands beside it (the waterfall) and never sets it
+    if (vertical) Column(modifier.then(NoIntrinsicHeight).clip(shape), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         order.forEach { i -> key(i) { if (share(i) > 0.01f) segment(i, Modifier.weight(share(i)).fillMaxWidth()) } }
     } else Row(modifier.clip(shape), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         order.forEach { i -> key(i) { if (share(i) > 0.01f) segment(i, Modifier.weight(share(i)).fillMaxHeight()) } }

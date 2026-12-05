@@ -230,6 +230,9 @@ pub enum Event {
     Memory { image_id: u16, note: MemoryNote },
     /// an analog picture growing while its body arrives (PNG; rows not received: grey)
     AnalogProgress { obj: u8, data: Vec<u8> },
+    /// a picture this band received complete is heard again (a beacon, "send again", the
+    /// same picture once more): skipped, nothing new in it; once per segment header heard
+    Repeat { image_id: u16 },
 }
 
 /// What the receiver has collected so far, over all parts and segments (_RxState).

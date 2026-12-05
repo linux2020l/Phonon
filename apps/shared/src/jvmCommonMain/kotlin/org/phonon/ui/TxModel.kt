@@ -177,10 +177,20 @@ object TxModel {
             (o.label + if (o.name == p.default) " (default)" else "") to (o.limit[0] to o.limit[1])
         }
     }
-    /** The limits to choose from: 2K, 4K and 8K only when Settings ask for them (or one is chosen). */
+    /** The limits to choose from: 2K, 4K and 8K only when Settings ask for them (or one is chosen);
+     *  an ML modem only up to 480p, what its networks take (Pictures.encodePicture caps it there;
+     *  the author, 2026-12-05: the list offered more). */
     fun sizeChoices(): List<Pair<Int, String>> = sizes.indices
-        .filter { SettingsStore.current.bigSizes || it == sizeIdx || sizes[it].second.let { (w, _) -> w !in 2560..7680 } }
+        .filter { if (mlModem()) fitsMl(it) else SettingsStore.current.bigSizes || it == sizeIdx || sizes[it].second.let { (w, _) -> w !in 2560..7680 } }
         .map { it to sizes[it].first }
+    private fun mlModem() = org.phonon.app.Neural.isNeural(modem)
+    private fun fitsMl(i: Int) = sizes[i].second.let { (w, h) -> minOf(w, h) } <= 480
+    /** The limit the size list shows: the chosen one, but with an ML modem at most 480p (the
+     *  choice itself is kept for the other modems). */
+    fun shownSizeIdx(): Int {
+        val i = if (sizeIdx < 0) defaultSize else sizeIdx
+        return if (mlModem() && !fitsMl(i)) sizes.indices.filter(::fitsMl).maxByOrNull { sizes[it].second.first } ?: i else i
+    }
     val defaultSize: Int by lazy { sizes.indexOfFirst { it.first.endsWith("(default)") }.coerceAtLeast(0) }
 
     /** Our modems (by raw bit rate, fastest first) and the 40 SSTV modes, by family. */

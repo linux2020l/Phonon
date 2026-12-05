@@ -78,6 +78,8 @@ pub enum RxEvent {
     CodewordFailed { block: i64 },
     /// this picture was heard before: what is known of it
     Memory { packets: usize, cells: Vec<[usize; 2]>, rows: Vec<(u8, String, usize)> },
+    /// a picture received complete before is heard again: skipped (nothing new)
+    Repeat { image_id: u16 },
     /// a part received partly
     Partial { obj: u8 },
     /// a part complete
@@ -103,6 +105,7 @@ impl RxEvent {
             RxEvent::Packet { .. } => "packet",
             RxEvent::CodewordFailed { .. } => "codeword_failed",
             RxEvent::Memory { .. } => "memory",
+            RxEvent::Repeat { .. } => "repeat",
             RxEvent::Partial { .. } => "partial",
             RxEvent::Object { .. } => "object",
             RxEvent::AnalogProgress { .. } => "analog_progress",
@@ -592,6 +595,7 @@ impl RxApp {
                         packets: note.packets,
                         cells: note.known.iter().map(|&(o, e)| [o as usize, e as usize]).collect(),
                         rows: note.k.iter().map(|&(o, k)| (o, self.label(o as usize), k)).collect() },
+                    Event::Repeat { image_id } => RxEvent::Repeat { image_id },
                     Event::Partial { obj, data, length } => {
                         if !self.objects.contains_key(&obj) {
                             self.partial.insert(obj, (data, length));

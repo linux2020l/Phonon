@@ -568,7 +568,10 @@ impl BandReceiver {
             Self::emit(sh, self.preamble_event(&s, &h));
             let Some(h) = h else { continue };
             if Some(h.image_id) == self.done_image {
-                continue; // a picture we have
+                // a picture we have: skipped, but said, or the app shows nothing at all
+                // (live 2026-12-05: the same test card again looked like a failed reception)
+                Self::emit(sh, Event::Repeat { image_id: h.image_id });
+                continue;
             }
             if h.postamble {
                 self.late_join(&s, h, sh, results);
@@ -1169,7 +1172,7 @@ impl BandReceiver {
                     Event::Packet { obj, esi, .. } => job.seen.insert((*obj, *esi)),
                     Event::Object { obj, .. } => job.reported.insert(*obj),
                     Event::Preamble { .. } | Event::Layout(_) | Event::CodewordFailed { .. }
-                    | Event::Memory { .. } | Event::Block { .. } => false,
+                    | Event::Memory { .. } | Event::Block { .. } | Event::Repeat { .. } => false,
                     _ => true,
                 };
                 if keep {
@@ -1542,6 +1545,30 @@ mod tests {
             assert!(r.raw_blocks.is_empty(), "raw blocks kept");
             assert!(rx.take_results().is_empty(), "taken twice");
         }
+    }
+
+    /// The same picture twice (a beacon, "send again", the live test card of 2026-12-05): the
+    /// second is skipped as a picture the band has, and said (Event::Repeat), not silent;
+    /// it gives no second "done".
+    #[test]
+    fn a_repeat_of_a_complete_picture_is_said() {
+        let p = TxParams::new("air-16qam", None, 0, None, None).unwrap();
+        let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+        let payload: Vec<u8> = (0..4_000u32).map(|i| (i * 13 % 251) as u8).collect();
+        let (sig, _) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap();
+        let gap = vec![0.0; 2 * SR as usize];
+        let mut rx = StreamReceiver::new(true, false, None);
+        for _ in 0..2 {
+            feed_all(&mut rx, &sig);
+            feed_all(&mut rx, &gap);
+        }
+        rx.flush();
+        let ev = rx.take_events();
+        let repeats = ev.iter().filter(|e| matches!(e, StreamEvent::Rx(Event::Repeat { .. }))).count();
+        let d = dones(ev);
+        assert_eq!(d.len(), 1, "one done");
+        assert!(d[0].result.as_ref().is_some_and(|r| r.ok()));
+        assert!(repeats >= 1, "the repeat was not said");
     }
 
     /// RX-14 (DESIGN E33): a single-segment narrow-16qam whose start is lost (a VOX that
