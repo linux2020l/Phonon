@@ -7,6 +7,8 @@
          service, its notification, and a partial wake lock. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- Sending with the screen off (TransmitService): a media-playback foreground service. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
@@ -37,5 +39,9 @@
             android:name=".ListenService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+        <service
+            android:name=".TransmitService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
     </application>
 </manifest>

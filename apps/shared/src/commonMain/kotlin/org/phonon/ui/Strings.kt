@@ -328,6 +328,21 @@ val UK: Map<String, String> = mapOf(
     "Listening stopped: nothing received for %d h" to "Прослуховування зупинено: нічого не прийнято за %d год",
     "nothing received for %d h" to "нічого не прийнято за %d год",
     "Keep listening" to "Слухати далі",
+
+    // notifications (Notices): sending, received; the PC's tray menu
+    "Sending the queue" to "Надсилаю чергу",
+    "Sending %d of %d" to "Надсилаю %d з %d",
+    "preparing" to "готую",
+    "repeating until stopped" to "повторюю до зупинки",
+    "Pictures: %d" to "Картинки: %d",
+    "Messages: %d" to "Повідомлення: %d",
+    "Voice messages: %d" to "Голосові: %d",
+    "Files: %d" to "Файли: %d",
+    "partial" to "частково",
+    "Received: %d" to "Прийнято: %d",
+    "Open Phonon" to "Відкрити Phonon",
+    "Stop sending" to "Зупинити передачу",
+    "Quit" to "Вийти",
     "Classic SSTV too" to "Також класичне SSTV",
     "Martin, Scottie, PD, Robot, MMSSTV... next to Phonon (off: weak devices, false starts)" to
         "Martin, Scottie, PD, Robot, MMSSTV… поряд із Phonon (вимкніть: слабкі пристрої, хибні старти)",

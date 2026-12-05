@@ -17,12 +17,11 @@ Updated 2026-12-04. A finding on the side of a step goes in here, not into the s
    author decides; the loser of v1 / v2 is deleted then (snapshot "UI v2").
    At its very end: details and icons to redraw, which look better in the mockup artifact
    (the author will list them, 2026-12-04).
-2. **Notifications, done properly** (the author, 2026-12-04; design first): one while
-   transmitting too, with the files of the queue, a progress bar and Stop, next to the
-   listening one; one for everything received (pictures, files, messages, voice). To check
-   with it: Android has no foreground service for transmitting
-   (`ListenService` is for the microphone only), so a long transmission with the screen off
-   may be stopped by the system.
+2. **Notifications**: done 2026-12-05 (`Notices` in apps/shared; Android `TransmitService`,
+   a media-playback foreground service with file n of m, a bar and Stop, and
+   `ReceivedNotice`, one sounding notification for what came in while the app was away; the
+   PC: a tray icon, a Windows notification per reception, the share on the taskbar button).
+   Left: the phone check (HARDWARE_TESTS 4).
 3. **APK + live checks + checkpoint tag TX-8 / RX-15** (when the author is home with the
    phone): HARDWARE_TESTS.md section 4.
 

@@ -68,6 +68,32 @@ class QueueTest {
         assertEquals(2, TxQueue.waiting())
     }
 
+    /** While a file is on air, the sending notification names it, n of m; the platform is
+     *  told when the queue starts and when it ends (Notices). */
+    @Test
+    fun theSendingNoticeFollowsTheQueue() {
+        val seen = Collections.synchronizedList(mutableListOf<String>())
+        val onAir = Collections.synchronizedList(mutableListOf<Boolean>())
+        val hook = org.phonon.ui.UiHooks.sendingChanged
+        org.phonon.ui.UiHooks.sendingChanged = { onAir += it }
+        try {
+            TxQueue.sender = object : QueueSender {
+                override fun prepare(item: Incoming.Item): String? = null
+                override fun send(onProgress: (Double, Double) -> Unit): String? {
+                    onProgress(5.0, 20.0)
+                    org.phonon.ui.Notices.sending()?.let { seen += it.title + " | " + it.text }
+                    return null
+                }
+                override fun stop() {}
+            }
+            TxQueue.add(listOf(item("a.png"), item("b.zip")))
+            TxQueue.start(gapS = 0.0)
+            waitIdle()
+        } finally { org.phonon.ui.UiHooks.sendingChanged = hook }
+        assertEquals(listOf("Sending 1 of 2 | a.png · 0:05 / 0:20", "Sending 2 of 2 | b.zip · 0:05 / 0:20"), seen.toList())
+        assertEquals(listOf(true, false), onAir.toList())
+    }
+
     @Test
     fun holdsAtMostFifty() {
         TxQueue.add((1..60).map { item("f$it") })

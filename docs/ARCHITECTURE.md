@@ -14,7 +14,7 @@ Updated 2026-12-04 (agreed with the author in the architecture discussion of tha
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
-│ shells      apps/app      Activity, ListenService, the system pickers │
+│ shells      apps/app      Activity, Listen/TransmitService, pickers   │
 │             apps/desktop  the PC window (Main.kt)                      │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ UI          shared/ui        Compose screens, one set for both platforms │

@@ -31,11 +31,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import androidx.compose.ui.window.Notification
+import androidx.compose.ui.window.Tray
+import androidx.compose.ui.window.rememberTrayState
 import org.phonon.app.CorePc
 import java.io.File
 import org.phonon.ui.AppNav
 import org.phonon.ui.Incoming
 import org.phonon.ui.IncomingContent
+import org.phonon.ui.Notices
+import org.phonon.ui.TxModel
+import org.phonon.ui.TxQueue
 import org.phonon.ui.PhononMain
 import org.phonon.ui.RxModel
 import org.phonon.ui.Screen
@@ -152,9 +158,37 @@ fun main() {
     UiHooks.clipboard = { fromTransferable(java.awt.Toolkit.getDefaultToolkit().systemClipboard.getContents(null)) }
     UiHooks.asset = { n -> UiHooks::class.java.getResourceAsStream("/$n")?.use { it.readBytes() } }
     application {
-        // (the taskbar shows the title: a minimised app that listens says so)
-        Window(onCloseRequest = ::exitApplication, title = if (RxModel.listening) "● " + tr("Listening") + " · " + about else about, icon = painterResource("phonon.png"),
-            state = rememberWindowState(width = 1280.dp, height = 840.dp),
+        val windowState = rememberWindowState(width = 1280.dp, height = 840.dp)
+        var mainWindow by remember { mutableStateOf<java.awt.Window?>(null) }
+        // the tray icon, there while the app runs (the author, 2026-12-05): Windows shows a
+        // program's notifications only through one; its menu opens the window or stops sending
+        val tray = rememberTrayState()
+        fun toFront() { windowState.isMinimized = false; mainWindow?.apply { isVisible = true; toFront(); requestFocus() } }
+        Tray(icon = painterResource("phonon.png"), state = tray, tooltip = "Phonon", onAction = ::toFront,
+            menu = {
+                Item(tr("Open Phonon"), onClick = ::toFront)
+                Item(tr("Stop sending"), enabled = TxModel.playing || TxQueue.running, onClick = Notices::stopSending)
+                Item(tr("Quit"), onClick = ::exitApplication)
+            })
+        // one Windows notification per reception while the window has no focus (Notices)
+        androidx.compose.runtime.DisposableEffect(tray) {
+            UiHooks.receivedChanged = {
+                Notices.unseen.firstOrNull()?.let { g ->
+                    tray.sendNotification(Notification(tr(g.kind) + (if (g.ok) "" else " (" + tr("partial") + ")"), g.name, Notification.Type.Info))
+                }
+            }
+            onDispose { UiHooks.receivedChanged = {} }
+        }
+        // (the taskbar shows the title: a minimised app that listens or sends says so)
+        // derived: the window title changes with the file, not with every tenth of a second played
+        val sending by remember { androidx.compose.runtime.derivedStateOf { Notices.sending()?.title } }
+        val title = when {
+            sending != null -> "▶ $sending · $about"
+            RxModel.listening -> "● " + tr("Listening") + " · " + about
+            else -> about
+        }
+        Window(onCloseRequest = ::exitApplication, title = title, icon = painterResource("phonon.png"),
+            state = windowState,
             // Ctrl+V on Transmit: content from the clipboard. onKeyEvent (not the preview) comes
             // after the focused element, so a text field keeps its own paste
             onKeyEvent = { e ->
@@ -171,8 +205,43 @@ fun main() {
                 }
                 if (set.isNotEmpty()) window.iconImages = set
             }
+            androidx.compose.runtime.DisposableEffect(Unit) {
+                val w = this@Window.window
+                mainWindow = w
+                // in front = the window has the focus: what comes in then shows on the result
+                // card, not as a notification
+                val focus = object : java.awt.event.WindowFocusListener {
+                    override fun windowGainedFocus(e: java.awt.event.WindowEvent?) = Notices.frontChanged(true)
+                    override fun windowLostFocus(e: java.awt.event.WindowEvent?) = Notices.frontChanged(false)
+                }
+                w.addWindowFocusListener(focus)
+                onDispose { w.removeWindowFocusListener(focus) }
+            }
+            TaskbarProgress(this@Window.window)
             DropArea { PhononMain(about) }
         }
+    }
+}
+
+/** While something is on air, its share on the window's taskbar button (green, like a
+ *  download's; moving stripes while it is prepared or repeats as a beacon). Read once a second
+ *  (Notices.sending); nothing where the system has no such taskbar. */
+@androidx.compose.runtime.Composable
+private fun TaskbarProgress(window: java.awt.Window) {
+    val bar = remember {
+        runCatching { java.awt.Taskbar.getTaskbar() }.getOrNull()
+            ?.takeIf { it.isSupported(java.awt.Taskbar.Feature.PROGRESS_STATE_WINDOW) && it.isSupported(java.awt.Taskbar.Feature.PROGRESS_VALUE_WINDOW) }
+    } ?: return
+    val onAir = TxModel.playing || TxQueue.running
+    androidx.compose.runtime.LaunchedEffect(onAir) {
+        try {
+            while (onAir) {
+                val f = Notices.sending()?.fraction ?: -1.0
+                if (f < 0) bar.setWindowProgressState(window, java.awt.Taskbar.State.INDETERMINATE)
+                else { bar.setWindowProgressState(window, java.awt.Taskbar.State.NORMAL); bar.setWindowProgressValue(window, (f * 100).toInt()) }
+                kotlinx.coroutines.delay(1000)
+            }
+        } finally { runCatching { bar.setWindowProgressState(window, java.awt.Taskbar.State.OFF) } }
     }
 }
 

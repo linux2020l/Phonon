@@ -15,7 +15,10 @@ import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import kotlin.concurrent.thread
 import org.phonon.ui.Incoming
+import org.phonon.ui.AppNav
 import org.phonon.ui.IncomingContent
+import org.phonon.ui.Notices
+import org.phonon.ui.Screen
 import org.phonon.ui.PhononMain
 import org.phonon.ui.UiHooks
 
@@ -139,8 +142,26 @@ class NewUiActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
+        openScreen(intent)
         shared(intent)
     }
+
+    /** The received notification's tap opens Receive. */
+    private fun openScreen(intent: android.content.Intent?) {
+        if (intent?.getStringExtra(ReceivedNotice.EXTRA_SCREEN) == "receive") AppNav.screen = Screen.Receive
+    }
+
+    /** Android 13+: without this permission the notifications stay hidden. Whatever the answer,
+     *  listening and sending go on (Android asks at most twice). */
+    private fun askNotifications() {
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    // in front: what comes in shows on the result card, not as a notification (Notices)
+    override fun onStart() { super.onStart(); Notices.frontChanged(true) }
+    override fun onStop() { Notices.frontChanged(false); super.onStop() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -155,12 +176,16 @@ class NewUiActivity : ComponentActivity() {
         UiHooks.listeningChanged = { on ->
             if (on) {
                 ListenService.start(app)
-                // (listening starts whatever the answer is; Android asks at most twice)
-                if (android.os.Build.VERSION.SDK_INT >= 33 &&
-                    ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
-                    askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+                askNotifications()
             } else ListenService.stop(app)
         }
+        UiHooks.sendingChanged = { on ->
+            if (on) {
+                TransmitService.start(app)
+                askNotifications()
+            } else TransmitService.stop(app)
+        }
+        UiHooks.receivedChanged = { ReceivedNotice.post(app, Notices.unseen.toList()) }
         UiHooks.listenNoteChanged = { ListenService.refresh(app) }
         UiHooks.idleStopped = { why -> ListenService.sayStopped(app, why) }
         UiHooks.openFile = { mime, cb -> picked = cb; pickFile.launch(mime) }
@@ -183,6 +208,7 @@ class NewUiActivity : ComponentActivity() {
             Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) { PhononMain(about) }
         }
         // opened by a share (not when the system recreates the Activity: the content is in already)
+        openScreen(intent)
         if (savedInstanceState == null) shared(intent)
     }
 }

@@ -92,6 +92,11 @@ Not yet live: room-\* with the air header (TX-7) at 2-3 m; anything through a ra
   on 2026-12-04 (add4078): the permission is asked on the first Listen; the notification's Stop
   ends it; a swiped notification comes back; the app swiped from the recent apps stops
   listening, the Home button and the screen off (20 s) do not.
+- Notifications (2026-12-05): on the phone, a 10-min transmission with the screen off, first
+  with the old APK (does Android stop it?), then with TransmitService; Stop from the shade; a
+  queue's "Sending n of m" and its bar; the received notification (sound, one picture shown,
+  several listed, gone when the app opens, the lock screen shows only the count). On the PC:
+  the tray menu, a Windows notification when the window has no focus, the taskbar bar.
 - Lower PAPR targets (DECISIONS B7): needs a PAPR-target option in the core's transmitter
   first (the old `abtest.py clip` plan went with the Python twin, DECISIONS I4).
 - The two radios: a cable test first (`probe.py` through the radio's jack, then the narrow

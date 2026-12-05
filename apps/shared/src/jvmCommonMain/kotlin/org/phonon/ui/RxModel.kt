@@ -45,6 +45,11 @@ object UiHooks {
     var listenNoteChanged: () -> Unit = {}
     /** Listening ended by itself (IdleStop): why, for a notification (Android). */
     var idleStopped: (String) -> Unit = {}
+    /** Something went on air / nothing is on air any more (Notices.sending says what; Android:
+     *  the foreground service that keeps a transmission going; the PC: the taskbar progress). */
+    var sendingChanged: (Boolean) -> Unit = {}
+    /** Notices.unseen changed: show, update or clear the received notification. */
+    var receivedChanged: () -> Unit = {}
     /** Let the user pick a file of this MIME type (image, audio, or any): its bytes
      *  and name, or (null, null) when cancelled. */
     var openFile: (mime: String, onPicked: (ByteArray?, String?) -> Unit) -> Unit = { _, cb -> cb(null, null) }
@@ -597,6 +602,9 @@ object RxModel : RxListener {
                     voicePath = if (what == "Voice message" && saveName != null) File(receivedDir, saveName).path else null
                     savedFile = if (file != null && saveName != null) File(receivedDir, saveName).path else null
                     result = RxResult(title, ok, lines)
+                    if (ok || e.complete > 0) Notices.received(Notices.Got(what,
+                        saveName ?: status?.progress?.substringBefore(" — ")?.takeIf { it.isNotEmpty() } ?: size, ok,
+                        saveName?.let { File(receivedDir, it).path }))
                     val name = status?.progress?.substringBefore(" — ")
                         ?.takeIf { it.isNotEmpty() } ?: size
                     caption = if (ok) name else "$name · partial, kept for the next transmission"
@@ -726,6 +734,8 @@ object RxModel : RxListener {
                         String.format(Locale.US, ", tuning %+.0f Hz, clock %+.0f ppm", d.offsetHz, d.clockPpm))
                     if (savedName != null) { lines.add(trf("Saved: %s", savedName)); saved.add(0, SavedItem(savedName!!, ok)) }
                     result = RxResult(if (ok) tr("SSTV picture complete") else trf("SSTV: %d of %d rows", rows, height), ok, lines)
+                    if (rows > 0) Notices.received(Notices.Got("Picture", savedName ?: "SSTV $name", ok,
+                        savedName?.let { File(receivedDir, it).path }))
                     caption = "SSTV $name"
                 }
             }

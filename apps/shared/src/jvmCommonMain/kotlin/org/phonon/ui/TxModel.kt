@@ -459,12 +459,13 @@ object TxModel {
         }
         position = 0.0
         playing = true
+        Notices.changed()
         val s = SettingsStore.current
         val dev = AudioDevices.outputs().firstOrNull { it.label == s.outputDevice }
         player.start(speaker, s.level.toDouble(), more, dev, loop = beacon && !more,
             onProgress = { post { playNote = it } },
             onReady = { p -> post { if (p.onDisk) playNote = String.format(Locale.US, "built on disk first (%.1fx real time)", p.rate) } },
-            onEnd = { post { playing = false } },
+            onEnd = { post { playing = false; Notices.changed() } },
             onError = { post { playNote = trf("Error: %s", it) } })
         thread(name = "tx-position", isDaemon = true) {
             while (playing) {

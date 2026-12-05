@@ -90,6 +90,7 @@ object TxQueue {
         note = ""
         try { sender.begin() } catch (e: Exception) { note = trf("Queue stopped: %s", e.message ?: e.toString()); return }
         running = true
+        Notices.changed()
         thread(name = "tx-queue", isDaemon = true) { run(gapS) }
     }
 
@@ -124,7 +125,7 @@ object TxQueue {
             ui { note = trf("Queue stopped: %s", x.message ?: x.toString()) }
         } finally {
             runCatching { sender.end() }.onFailure { x -> ui { note = trf("Queue stopped: %s", x.message ?: x.toString()) } }
-            ui { running = false }
+            ui { running = false; Notices.changed() }
         }
     }
 }
