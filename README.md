@@ -1,56 +1,65 @@
 # Phonon
 
-Phonon sends pictures, files, text and voice messages through sound: from a speaker to a
-microphone, or over a radio through a cable. It works without internet, one way (the receiver
-never answers), and is meant as a faster, more robust alternative to analog SSTV.
+**Pictures, files, text and voice messages through sound.** From a speaker to a microphone,
+or over a radio through a cable: no internet, no pairing, no settings on the receiver. A
+faster, more robust digital alternative to analog SSTV, for when there is no other link.
 
-## Status
+[![Release](https://img.shields.io/github/v/release/linux2020l/Phonon?include_prereleases&label=release)](../../releases)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
+![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20Windows-green)
 
-**Beta (v0.3.0).** The protocol is specified but **not frozen**: the on-air format may still
-change, and a newer version may not receive an older one. There are apps for Android and
-Windows; they share one core (Rust) and one UI (Compose Multiplatform). Tested live from a
-laptop speaker to a phone microphone; tests with real radios have not started.
+![The PC app after receiving a picture: the picture, the packet map, the receiver's lamps and the 64QAM constellation](docs/screenshots/pc_receive.png)
 
-## What it does
+<table>
+  <tr>
+    <td><img src="docs/screenshots/phone_receiving.png" width="260" alt="Receiving: the waterfall shows the near-ultrasound signal, the picture builds up"></td>
+    <td><img src="docs/screenshots/phone_received.png" width="260" alt="Received: complete, with the 16QAM constellation and the SNR margin"></td>
+    <td><img src="docs/screenshots/phone_transmit.png" width="260" alt="Transmit: recent modems, picture, file, text or voice"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Receiving a picture sent at 17-20 kHz (nearly inaudible)</sub></td>
+    <td align="center"><sub>Complete: constellation, SNR and margin</sub></td>
+    <td align="center"><sub>Transmit: picture, file, text or voice</sub></td>
+  </tr>
+</table>
 
-- **Three groups of modems** (own OFDM and FSK modems, LDPC with soft decisions):
+> **Beta (v0.3.0).** The protocol is specified but **not frozen**: the on-air format may still
+> change, and a newer version may not receive an older one. Tested live from a laptop speaker
+> to a phone microphone; tests with real radios have not started.
 
-  | group | modems | raw rate | for |
-  |---|---|---|---|
-  | radio / distance | `fsk4`, `narrow-bpsk` / `qpsk` / `16qam` | 0.5 - 5.5 kbit/s | FM / SSB radios, noise, a phone far away |
-  | room | `room-bpsk` / `qpsk` / `16qam` | 2.5 - 10 kbit/s | speaker -> microphone across a room with echoes |
-  | air | `air-bpsk` ... `air-4096qam` | 12 - 141 kbit/s | the phone next to the speaker; ~53 kbit/s measured live (`air-1024qam`) |
+## Highlights
 
-  Plus `ultra-*` (near ultrasound, 17.4-20.4 kHz, nearly inaudible), an analog picture mode
-  that degrades gracefully like SSTV, and experimental neural picture modes. All modems
-  with their ids: [PROTOCOL.md 6.5](docs/PROTOCOL.md).
-- **No settings on the receiver**: the signal repeats a preamble and a protected header
-  every 30 s, so the receiver finds the modem and the settings itself, can join in the
-  middle of a transmission and survives lost pieces.
-- **Fountain code**: any large enough share of the packets is enough. A second, later
-  transmission of the same picture completes a partly received one; "Send more" sends only
-  new repair packets.
-- **Content**: pictures (whole, tiles, or a robust preview first), any file, text, voice
-  messages (Opus 6 kbit/s), signatures with a callsign (Ed25519, allowed on amateur bands),
-  optional encryption (NOT allowed on amateur bands).
-- **Classic SSTV** too: 40 modes to send, and received automatically when no Phonon signal
+- **Fast.** Up to 141 kbit/s raw (`air-4096qam`); ~53 kbit/s measured live from a laptop
+  speaker to a phone. A 640x480 picture takes about 7 s on `air-64qam`.
+- **Robust.** Own OFDM and FSK modems, LDPC with soft decisions, interleaving and a fountain
+  code: any large enough share of the packets rebuilds the picture, lost pieces do not
+  matter, and a second transmission completes a partly received one.
+- **Nothing to set on the receiver.** The signal repeats a preamble and a protected header,
+  so the receiver finds the modem itself and can join in the middle of a transmission.
+- **For every distance.** Radio modems for FM / SSB, room modems that survive echoes, dense
+  modems for close range, and near-ultrasound modems that are almost silent.
+- **More than pictures.** Any file, text, voice messages (Opus), signatures with a callsign
+  (Ed25519, allowed on amateur bands) and optional encryption (not for amateur bands).
+- **Classic SSTV built in.** 40 modes to send; received automatically when no Phonon signal
   is found.
+- **See the channel.** Live waterfall, constellation, SNR with the margin the modem needs,
+  a packet map coloured by how hard the error correction had to work, and a channel test
+  that tells you which modems your path can carry.
+- **One app on the phone and the PC**, English and Ukrainian, free software (GPL-3.0).
 
-## Names
+![Transmit on the PC: the picture as the receiver will see it, the modem list with rates and airtimes, picture options](docs/screenshots/pc_transmit.png)
 
-Phonon is the program. Under it, AFT (Acoustic Fountain Transport: objects, fountain code,
-packets, FEC) is shared by every digital mode, and each modem belongs to a PHY profile:
+## Modems
 
-| profile | stands for | modems |
-|---|---|---|
-| ADP-1 | Acoustic Dense Protocol | `air-*` |
-| AHP-1 | Acoustic Hardened Protocol | `fsk4`, `narrow-*`, `room-*` |
-| AQP-1 | Acoustic Quiet Protocol | `ultra-*` |
-| AAP-1 | Acoustic Analog Protocol | `air-analog`, neural (no AFT) |
-| AXP-1 | Acoustic eXtreme Protocol | reserved: cable / line-in |
+| group | modems | raw rate | for |
+|---|---|---|---|
+| radio / distance | `fsk4`, `narrow-bpsk` / `qpsk` / `16qam` | 0.5 - 5.5 kbit/s | FM / SSB radios, noise, a phone far away |
+| room | `room-bpsk` / `qpsk` / `16qam` | 2.5 - 10 kbit/s | speaker -> microphone across a room with echoes |
+| air | `air-bpsk` ... `air-4096qam` | 12 - 141 kbit/s | the phone next to the speaker |
+| ultra | `ultra-bpsk` ... `ultra-256qam` | 1.6 - 13 kbit/s | 17.4 - 20.4 kHz, nearly inaudible, short range |
 
-The profile is not sent on air; the modem id implies it ([PROTOCOL.md 2](docs/PROTOCOL.md)).
-Transmitter and receiver versions (TX-n / RX-n): [VERSIONS.md](docs/VERSIONS.md).
+Plus an analog picture mode that degrades gracefully like SSTV, and experimental neural
+picture modes. All modems with their ids: [PROTOCOL.md 6.5](docs/PROTOCOL.md).
 
 ## Install
 
@@ -77,6 +86,24 @@ Windows).
 A microphone and a speaker (or a radio connected through a cable). The neural picture modes
 are heavier than the others.
 
+## How it works
+
+```
+TX: content -> codec (WebP / file / Opus) -> packets (CRC, ids) -> fountain code
+    -> LDPC + interleaving -> modem (own OFDM / FSK) -> audio
+RX: the same in reverse, with no settings: everything it needs is in the segment headers
+```
+
+The Rust core is the reference implementation of the whole protocol; both apps run on it
+with one shared Compose Multiplatform UI. Python is the lab: channel simulator, sweeps,
+experiments and comparison tests.
+
+Phonon is the program. Under it, AFT (Acoustic Fountain Transport: objects, fountain code,
+packets, FEC) is shared by every digital mode, and each modem belongs to a PHY profile:
+ADP-1 (dense, `air-*`), AHP-1 (hardened, `fsk4`, `narrow-*`, `room-*`), AQP-1 (quiet,
+`ultra-*`), AAP-1 (analog and neural), AXP-1 (reserved: cable / line-in). The profile is
+not sent on air; the modem id implies it ([PROTOCOL.md 2](docs/PROTOCOL.md)).
+
 ## Build from source
 
 Windows:
@@ -102,8 +129,8 @@ Every other command (tests, channel simulator, hardware tests, experiments):
 
 ```
 core/      the Rust core: the whole protocol (reference implementation), C ABI, JNI, Python module
-apps/   the apps: shared Compose UI, Android shell, PC (desktop) shell, neural models
-python/    the Python version of the protocol: experiments, simulator, test and lab tools
+apps/      the apps: shared Compose UI, Android shell, PC (desktop) shell, neural models
+python/    experiments, channel simulator, test and lab tools
 docs/      specification, decisions, research log, roadmap, rules, commands
 samples/   synthetic test pictures
 ```
@@ -114,6 +141,7 @@ samples/   synthetic test pictures
 - [DECISIONS.md](docs/DECISIONS.md): why it is built this way, and what was rejected.
 - [DESIGN.md](docs/DESIGN.md): the research log with every measurement.
 - [ROADMAP.md](docs/ROADMAP.md): what comes next.
+- [VERSIONS.md](docs/VERSIONS.md): transmitter and receiver versions (TX-n / RX-n).
 - [COMMANDS.md](docs/COMMANDS.md): how to build, run and test.
 
 ## Legal note
