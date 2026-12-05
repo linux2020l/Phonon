@@ -8,7 +8,7 @@ the snapshot [history/roadmap-2026-12-04.md](history/roadmap-2026-12-04.md), cit
 "snapshot N". A numbered reference "ROADMAP N" (e.g. "ROADMAP 21", "ROADMAP 24.3") in the code
 or in other docs means item N of that snapshot.
 
-Updated 2026-12-04. A finding on the side of a step goes in here, not into the step
+Updated 2026-12-05. A finding on the side of a step goes in here, not into the step
 (RULES 3). An item is removed when done; its record lives in DECISIONS / VERSIONS / git.
 
 ## 1. Now (in this order, agreed with the author 2026-12-04)
@@ -35,14 +35,15 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 | new Compose screens, EN + UK | in use on both platforms; UI rework ongoing; UI v2 paused |
 | **final UI polish** (the author: in 1.0, 2026-12-04) | open: section 1 item 1; before it the author decides UI v1 or v2 (the other is deleted); the UI tests cover every screen |
 | classic SSTV, main modes | done (40 modes, live) |
-| channel test with a verdict (snapshot 24) | Channel screen and verdict in the apps; verdict levels proven on live recordings (24.3): open; in 1.0 only levels 1 guaranteed, 2 reliable live and 4 at the edge (level 3 "maximum with Try harder" comes with Try harder, after 1.0) |
+| channel test with a verdict (snapshot 24) | Channel screen and verdict in the apps; verdict levels proven on live recordings (24.3): open, needs the ladder recording (every modem at stepped levels: real SNR curves instead of E29's single marks); in 1.0 only levels 1 guaranteed, 2 reliable live and 4 at the edge (level 3 "maximum with Try harder" comes with Try harder, after 1.0) |
 | airtime estimate, crop, simple callsign on the picture | done |
 | About (author, licences), dated names, auto-save | done; **system requirements** (measured, README + About): open |
 | waterfall speed, spectrum plot, colour themes | done |
 | **packet map with the FEC-margin gradient** (the author: in 1.0) | done 2026-12-05: each packet coloured by the bytes its FEC corrected (green / yellow-green / yellow, `rx::margin_class`, DESIGN E34), one line of advice after a reception; not yet seen live |
 | **performance presets from a benchmark** (the author: in 1.0) | open: Weak / Normal / Powerful per device class, what runs live and after Stop, default from a short benchmark (snapshot 21) |
 | microphone source Unprocessed by default | to check: the app takes "the first offered" (snapshot 21) |
-| a Windows installer | `:desktop:packageMsi` exists (WiX 3); a signed release build: open |
+| **installers in GitHub Releases** (the author 2026-12-05: no paid code signing; they must install normally from a release) | open: the Windows MSI (`:desktop:packageMsi`, WiX 3) unsigned, so SmartScreen asks once ("More info -> Run anyway"): said in the README and the release notes; the Android release APK signed with our own key (free; the keystore outside git and backed up: a lost key means no update can install over the app); a release checklist: install, update over the previous version, uninstall, on a clean Windows and on a phone |
+| PC app's slow first start after an update (the author noticed; later starts 1.7 s) | open: measure the cause (unpacking, JIT, the core DLL, Windows Defender's first scan) |
 | **live constellation view** on Receive (the author: in 1.0, 2026-12-04) | done (live check on the phone: next APK); FSK tone energies in its place: an idea |
 | typed core API (DECISIONS I2) | done |
 | **ML modems for the radios, narrow band** (the author: in 1.0, 2026-12-05) | steps 1 and 2 DONE (E35: the air networks work on narrow + FM unchanged, -0.4 dB from 8 dB CNR, ~20.5 dB at 4 dB; the receiver must follow the clock; V2rf = V2 fine-tuned: +3-5 dB at 0-2 dB CNR, the green / magenta edges sharp, worse on a clean channel, so its own id); next: step 3. Steps: (1) the existing networks over the narrow grid (~400-2600 Hz, ~9x the air airtime: 640x480 in ~10 s) through the FM model (E33), at equal airtime against SSTV PD120 and narrow digital, no training; (2) if needed, fine-tuning from the trained weights on narrow + FM (~1-2 h GPU), down to 0 dB, and against the green bar's blurred edges (E27's observation: a loss in luma/chroma or synthetic colour patches); (3) the modem ids, the narrow header: PROTOCOL + vector + DECISIONS |
@@ -53,7 +54,10 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   (USB-C, headset, Bluetooth) with a "use this device?" question, on the phone and the PC
   (covers the USB-C item in 4); a custom sound for the received notification.
 
-- **SSTV**: receiver mode Auto / Phonon / SSTV and an SSTV view (snapshot 1.0 table); the
+- **Voice messages on the PC**: recording needs an Opus encoder there (today "cannot",
+  `apps/desktop` Main.kt); playing works.
+- **SSTV**: the smear at the right edge in a room (Robot 36's green stripe: an echo
+  equaliser from the sync pulses, DESIGN E30 6); receiver mode Auto / Phonon / SSTV and an SSTV view (snapshot 1.0 table); the
   missing modes (Robot 12 / 24 colour, B/W 36, FAX480, AVT, MN / MC); MMSSTV's preamble
   before the VIS and its FSK ID with the callsign; a no-VIS picture placed by its end; an
   SSTV test corpus of several encoders, MMSSTV's engine as a PC-only test reference, never
@@ -125,6 +129,16 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   vs WebP for photos: measure, then give them numbers (DECISIONS E6).
 - Codec2 voice (1.2-3.2 kbit/s; NDK on Android, FreeDATA's DLL on the PC): worth the work?
 - Bilevel documents (JBIG2 / G4) for text, maps, schemes.
+- **E37, picture codecs against packet loss** (approved by the author 2026-12-05, postponed
+  by him the same day): python/lab, 5 pictures 640x480, PSNR vs bytes and vs packet loss
+  0/1/2/5/10/20 % and "first 3 lost", the real symbol size; whole WebP (today), strips 4 / 8,
+  JPEG with RST markers, our own packet-aligned codec (8x8 DCT, the entropy coder restarted
+  per packet, blocks scattered over packets, concealment from neighbours; app-internal,
+  saved as PNG / JPEG). A codec id in PROTOCOL 8.1 only if it wins.
+- **Damaged-picture preview**: branch `exp/damaged-preview` (pushed, checks green, kept
+  apart by the author): an incomplete whole WebP shown with its missing symbols
+  zero-filled and a "damaged" mark (garbage after the hole: VP8's arithmetic coder,
+  out/e36). Decide together with E37.
 
 **Core and apps**
 - USB-C audio on Android: reopen the stream when the device is unplugged / plugged.

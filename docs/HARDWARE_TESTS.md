@@ -81,12 +81,18 @@ Not yet live: room-\* with the air header (TX-7) at 2-3 m; anything through a ra
 ## 4. Waiting for a live test
 
 - room-\* with the air header (TX-7, DECISIONS C9) at 2-3 m; new room recordings for the
-  corpus; then a checkpoint tag for TX-7 / RX-15.
+  corpus; then a checkpoint tag for TX-8 / RX-15 (TX-8: the BPSK carrier turn, DECISIONS B14).
 - The apps' robustness (DECISIONS H5): a phone call while listening, unplugging a USB audio
   adapter, an 8K picture.
 - New app features: drop, paste and the transmit queue on the PC; share, paste and the queue
   on the phone.
-- The constellation on the receive panel, live on the PC (the phone: run 19).
+- The constellation on the receive panel, live on the PC (the phone: run 19); the round
+  cloud of a BPSK modem since TX-8 (ultra-bpsk).
+- The packet map's FEC-margin colours and the advice line (DESIGN E34), on both apps.
+- Transmit's recent-modem grid (3 x 2, a modem keeps its place) on the phone.
+- The neural modems live on the phone: reception and decode time.
+- The PC's loopback input ("Loopback: <output>" in Settings -> Input): receive a WebSDR
+  or another program playing on the PC.
 - Listening that ends by itself: the end after "Stop when nothing is received for" (Settings ->
   Receiving; at least 1 h) and the notification that says why. The rest was checked on the phone
   on 2026-12-04 (add4078): the permission is asked on the first Listen; the notification's Stop
