@@ -226,7 +226,7 @@ private fun DeskModemRow(m: ModemChoice, pulse: () -> Float) {
     val air by androidx.compose.runtime.remember(m.id) { androidx.compose.runtime.derivedStateOf { t.airtimes[m.id] } }
     Row(Modifier.fillMaxWidth().height(30.dp).clip(RoundedCornerShape(5.dp))
         .background(if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)
-        .clickable(enabled = ok) { t.modem = m.id }.padding(horizontal = 8.dp),
+        .clickable(enabled = ok) { t.pick(m.id) }.padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).alpha(if (ok) 1f else 0.38f), verticalAlignment = Alignment.CenterVertically) {
             Text(m.shownName(t.family), Modifier.weight(1f), fontSize = 13.sp, maxLines = 1,

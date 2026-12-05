@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material3.FilterChip
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -85,7 +86,7 @@ fun TransmitScreen(wide: Boolean) {
         t.autoBuild()
     }
     if (wide && isDesktop) TransmitDesktop()
-    else if (wide) Panes(true, { TxPresets(); QueuePanel(false); TxContent(true) }, { TxModems() }, { TxActions(); TxPacketMap(); TxAdvanced() })
+    else if (wide) Panes(true, { TxRecent(); QueuePanel(false); TxContent(true) }, { TxModems() }, { TxActions(); TxPacketMap(); TxAdvanced() })
     else TransmitPhone()
 }
 
@@ -94,23 +95,29 @@ fun TransmitScreen(wide: Boolean) {
 internal fun TransmitPhone() =
     // the packet map last: it comes with the first build and its height follows the content,
     // so nothing may stand under it (layout check L2: Advanced jumped by its height)
-    Panes(false, { TxPresets(); QueuePanel(false); TxContent(); TxModems(); TxActions(); TxAdvanced(); TxPacketMap() })
+    Panes(false, { TxRecent(); QueuePanel(false); TxContent(); TxModems(); TxActions(); TxAdvanced(); TxPacketMap() })
 
+/** The last modems used, one tap each (replaced the four "Where the sound goes" presets, the
+ *  author 2026-12-05: they got in the way). Chips that wrap, not a segmented row: a modem's
+ *  name ("ML V2 (h16)", "ultra-4096qam") did not fit a third of a phone. Nothing before the
+ *  first choice, nothing when Settings turn it off. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun TxPresets() {
+private fun TxRecent() {
     val t = TxModel
-    Section(tr("Where the sound goes")) {
-        Segmented(null, PRESETS.map { it.third to tr(it.second) }, t.modem) { m ->
-            t.modem = m
-            t.family = "digital"
+    val recent = t.recentChoices()
+    if (recent.isEmpty()) return
+    Section(tr("Recent modems")) {
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            recent.forEach { m ->
+                FilterChip(selected = m.id == t.modem, onClick = {
+                    t.pick(m.id)
+                    // its tab in the list below, so the chosen one is seen there (the
+                    // favourites tab stays when it holds the modem)
+                    if (t.family != "fav" || m.id !in SettingsStore.current.favourites) t.family = m.family
+                }, label = { Text(m.shownName("fav"), maxLines = 1) })
+            }
         }
-        Hint(when (t.modem) {
-            "narrow-bpsk" -> tr("Radio: a walkie-talkie or SSB, the most robust.")
-            "room-16qam" -> tr("Room: speaker to microphone across a room.")
-            "air-16qam" -> tr("Close: phone next to the speaker, fast.")
-            "ultra-16qam" -> tr("Ultrasound: 17-20 kHz, nearly silent to people (experimental).")
-            else -> tr("Modem chosen below.")
-        })
     }
 }
 
@@ -264,9 +271,9 @@ private fun PhoneModemRow(m: ModemChoice, pulse: () -> Float) {
     val air by androidx.compose.runtime.remember(m.id) { androidx.compose.runtime.derivedStateOf { t.airtimes[m.id] } }
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
         .background(if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)
-        .clickable(enabled = ok) { t.modem = m.id }.padding(horizontal = 4.dp, vertical = 2.dp),
+        .clickable(enabled = ok) { t.pick(m.id) }.padding(horizontal = 4.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        RadioButton(selected = sel, onClick = { t.modem = m.id }, enabled = ok)
+        RadioButton(selected = sel, onClick = { t.pick(m.id) }, enabled = ok)
         Row(Modifier.weight(1f).alpha(if (ok) 1f else 0.38f), verticalAlignment = Alignment.CenterVertically) {
             Text(m.shownName(t.family), Modifier.weight(1f), fontSize = 14.sp)
             Text(m.rawText, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,

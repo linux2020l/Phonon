@@ -54,13 +54,10 @@ data class ModemChoice(val id: String, val label: String, val family: String) {
     val rawText: String get() = rawKbps?.let { if (it >= 10) "%.0f kbit/s".format(java.util.Locale.US, it) else "%.1f kbit/s".format(java.util.Locale.US, it) } ?: ""
 }
 
-/** "Where the sound goes": a preset names a modem (the mockup's PRESETS). */
-val PRESETS = listOf(
-    Triple("radio", "Radio", "narrow-bpsk"),
-    Triple("room", "Room", "room-16qam"),
-    Triple("close", "Close", "air-16qam"),
-    Triple("ultra", "Ultra", "ultra-16qam"),
-)
+/** How many recently used modems Settings keep (the row shows the first [RECENT_SHOWN] that
+ *  can carry the content now, so a file still finds three when an ML modem was used). */
+const val RECENT_KEPT = 6
+const val RECENT_SHOWN = 3
 
 /**
  * The transmit side of the new UI (the former Android TxState, now for both apps): what to
@@ -201,6 +198,26 @@ object TxModel {
         org.phonon.app.CoreModems.choices().map { (id, l) -> ModemChoice(id, l, if (id.endsWith("-ml")) "neural" else "digital") }
             .sortedByDescending { it.rawKbps ?: -1.0 } +
             org.phonon.app.CoreModems.sstvChoices().map { (id, l) -> ModemChoice(id, l, "sstv") }
+    }
+
+    /** The user chose [id] (a list, the recent row, the channel test): it becomes the modem
+     *  and goes to the front of the recent ones (Settings.recentModems, newest first). Not in
+     *  the [modem] setter: the app also sets the modem itself (a file falls back to the last
+     *  modem that carries one), and that is no choice of the user's. */
+    fun pick(id: String) {
+        modem = id
+        if (SettingsStore.current.recentModems.firstOrNull() == id) return    // nothing to save
+        SettingsStore.update { it.copy(recentModems = (listOf(id) + (it.recentModems - id)).take(RECENT_KEPT)) }
+    }
+
+    /** The recent row (Transmit, phone and tablet): the last modems used, newest first, that
+     *  still exist, are not hidden and can carry the content chosen now; empty when Settings
+     *  turn the row off. */
+    fun recentChoices(): List<ModemChoice> {
+        val s = SettingsStore.current
+        if (!s.recentRow) return emptyList()
+        return s.recentModems.asSequence().filter { it !in s.hidden && canCarry(it) }
+            .mapNotNull { id -> modems.firstOrNull { it.id == id } }.take(RECENT_SHOWN).toList()
     }
 
     /** No packets / FEC / Send more / encryption: the analog line scan, SSTV, the neural modems. */

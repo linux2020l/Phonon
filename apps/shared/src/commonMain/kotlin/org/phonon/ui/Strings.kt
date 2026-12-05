@@ -89,12 +89,6 @@ val UK: Map<String, String> = mapOf(
     "Trust this key" to "Довіряти цьому ключу",
 
     // Transmit
-    "Where the sound goes" to "Куди йде звук",
-    "Radio: a walkie-talkie or SSB, the most robust." to "Радіо: рація або SSB, найнадійніше.",
-    "Room: speaker to microphone across a room." to "Кімната: з динаміка в мікрофон через кімнату.",
-    "Close: phone next to the speaker, fast." to "Близько: телефон біля динаміка, швидко.",
-    "Ultrasound: 17-20 kHz, nearly silent to people (experimental)." to "Ультразвук: 17–20 кГц, людям майже не чутно (експериментально).",
-    "Modem chosen below." to "Модем вибрано нижче.",
     "What to send" to "Що надіслати",
     "Text" to "Текст",
     "Voice" to "Голос",
@@ -136,6 +130,8 @@ val UK: Map<String, String> = mapOf(
     "Test card ▾" to "Тестова картинка ▾",
     "Test card by the size limit" to "Тестова картинка за розміром",
     "2K, 4K and 8K pictures" to "Картинки 2K, 4K і 8K",
+    "Recent modems" to "Останні модеми",
+    "the last modems used, one tap each, above what to send" to "останні вибрані модеми, по одному дотику, над вибором вмісту",
     "in the list of size limits; they take very long on air" to "у списку розмірів; передаються дуже довго",
     "Test card 640×480" to "Тестова картинка 640×480",
     "Test card Full HD 1920×1080" to "Тестова картинка Full HD 1920×1080",

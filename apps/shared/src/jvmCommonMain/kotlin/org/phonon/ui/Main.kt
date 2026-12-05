@@ -197,6 +197,10 @@ fun SettingsScreen(wide: Boolean, about: String) {
                 s.longAirtimeMin, { v -> set { it.copy(longAirtimeMin = v) } })
             SwitchRow(tr("2K, 4K and 8K pictures"), tr("in the list of size limits; they take very long on air"), s.bigSizes) { v ->
                 set { it.copy(bigSizes = v) } }
+            // the row of recent modems stands on the phone's and tablet's Transmit only (the
+            // PC's modem list is always in view)
+            if (!isDesktop) SwitchRow(tr("Recent modems"), tr("the last modems used, one tap each, above what to send"), s.recentRow) { v ->
+                set { it.copy(recentRow = v) } }
             // the queue (several files, each its own transmission): silence between two of them
             // (a VOX lets go, the receiver closes the last one; 0 = right after)
             Dropdown(tr("Pause between queued files"), listOf(0, 1, 2, 3, 5, 10, 20, 30).map { it to trf("%d s", it) },

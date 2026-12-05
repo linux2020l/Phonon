@@ -101,7 +101,7 @@ private fun ChannelVerdict() {
         if (best != null) {
             Text(trf("This path carries %s", best.first), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = sig.ok)
             Text(String.format(Locale.US, "margin %+.1f dB · %d modem(s) with a safe margin (≥ 3 dB)", best.second, safe.size), fontSize = 13.sp)
-            Button(onClick = { TxModel.modem = best.first; TxModel.family = "digital" }) { Text(trf("Use %s on Transmit", best.first)) }
+            Button(onClick = { TxModel.pick(best.first); TxModel.family = "digital" }) { Text(trf("Use %s on Transmit", best.first)) }
         } else {
             Text(tr("No modem has a safe margin on this path"), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = sig.bad)
             Hint(tr("Move the devices closer, turn the volume up (below clipping), use a cable or another band."))
