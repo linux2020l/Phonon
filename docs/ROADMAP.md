@@ -166,6 +166,9 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
     `pip install phonon` (G3), short-text airtime (G4), receiving ggwave (G5).
   - "send more": continue the fountain on request, BSR-like (P3); an unattended station:
     schedule, headless Linux / Pi, on-receive hook (P4).
+  - from LOMP: modes in plain words + "start safe, step up / back" tips (L1); a simulated
+    self-test with no sound (L2); README Privacy section (L3) and versions table (L5);
+    a single-file web app supports G1 (L4).
 
 ## 5. Hardware
 
