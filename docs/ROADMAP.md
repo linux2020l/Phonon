@@ -161,6 +161,7 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   - compare the radio modems with ProjectUltra's HF table (U6); measure ggwave against
     `fsk4` / `narrow-bpsk`: is 16-FSK better per bit (G6); try sonance against Phonon in
     the simulator and live (S6);
+  - ProjectUltra as the worked example for the future two-way protocol (U7), after U6.
   - per-carrier erasures, impulse blanker (U4); CSS profile, chirp-code preambles (S5);
   - for spreading, later: browser demo in WASM (G1), README video with sound (G2),
     `pip install phonon` (G3), short-text airtime (G4), receiving ggwave (G5).
