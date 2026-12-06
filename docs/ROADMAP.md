@@ -153,73 +153,28 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 - Simulation: measured room impulse response sets; a port of the radio model to
   `channel.rs` only with the author's yes.
 
-- **Compare the radio modems with an outside reference** (approved 2026-12-06):
-  ProjectUltra's published HF table (peak SNR in 3 kHz; AWGN 20 dB -> 5.1 kbit/s, ITU Good
-  20 dB -> 2.1 kbit/s, 16-FSK to -12 dB) against `fsk4` / `narrow-*` in `sweep.py` on the
-  same channels (AWGN, ITU Good / Moderate, peak SNR, `--ppm 30`).
-- **Receiver ideas for radio noise** (approved 2026-12-06, from ProjectUltra): per-carrier
-  erasures for notches and in-band interference (check against our per-carrier weights,
-  E7 / DECISIONS D3 first) and an impulse blanker for static crashes on SSB / AM.
-- **Ideas from ggwave, to analyse later** (the author 2026-12-06: all of them, one at a
-  time): a browser demo (the core in WASM + Web Audio, receive-only first: try Phonon with
-  no install); a video / GIF with sound at the top of the README (best from the radio test);
-  `pip install phonon` for makers (phonon-py wheels in CI); measure the airtime of a short
-  text (20 bytes on `fsk4` / `room-bpsk`) against ggwave's ~1-2 s, then maybe a short-message
-  path; receiving ggwave messages.
-- **Measure ggwave against our FSK** (the author 2026-12-06: important, later): ggwave in a
-  scratch venv (not a dependency) through our simulator (AWGN, room, SSB, FM, `--ppm 30`)
-  beside `fsk4` / `narrow-bpsk`, same text, SNR sweep. Paper estimate: Normal ~-9 dB,
-  Fastest ~-4 dB (3 kHz average) at 90-270 bit/s; the question is whether a 16-FSK modem
-  beats 4-FSK per bit for Phonon (FT8-style ideas).
-- **From sonance** (the closest analogue: OFDM + LDPC + fountain in Rust; approved by the
-  author 2026-12-06, the first two singled out):
-  - **Fuzzing the receiver** (`cargo fuzz`): targets for the header parser, the segment /
-    packet parser and the streaming receiver: random audio and frames until something
-    crashes or allocates without a cap (SECURITY.md, RULES 1 "a size from the air").
-    Runs on demand, not in the normal test.
-  - **A sync % / ok % split in live and radio test results** (preamble found but data
-    failed vs nothing found), and the rule that a simulated result is labelled and never
-    goes into a real-air table (HARDWARE_TESTS).
-  - `cargo-deny`: dependency licences (GPL-compatible), advisories, duplicates checked
-    automatically; one file + a row in `verify`.
-  - A warning when the OS voice processing (AEC, noise suppression, AGC) is on: the PC
-    side and a visible note in the app and in the bug report's diagnostics (Android
-    already picks UNPROCESSED).
-  - Ideas: CSS (chirp spread spectrum, LoRa-like) as a robust radio profile; chirp-code
-    preambles so several senders can overlap.
-  - **Try sonance against Phonon**, in the simulator and live (the author: the most direct
-    analogue): same payload, same channels and devices, threshold and goodput.
+- **From the related-projects study** (approved by the author 2026-12-06; details by code
+  in `notes/related-projects.md`, the author's local notes, not in the repository):
+  - receiver fuzzing with `cargo fuzz` (S1, singled out); sync % / ok % split in live
+    results, simulated results never in real-air tables (S4, singled out);
+  - `cargo-deny` for licences (S2); a warning when OS voice processing is on (S3);
+  - compare the radio modems with ProjectUltra's HF table (U6); measure ggwave against
+    `fsk4` / `narrow-bpsk`: is 16-FSK better per bit (G6); try sonance against Phonon in
+    the simulator and live (S6);
+  - per-carrier erasures, impulse blanker (U4); CSS profile, chirp-code preambles (S5);
+  - for spreading, later: browser demo in WASM (G1), README video with sound (G2),
+    `pip install phonon` (G3), short-text airtime (G4), receiving ggwave (G5).
 
 ## 5. Hardware
 
-- **Radio test plan** (the author 2026-12-06: the next big step, also for the community: a
-  short video "a picture through a radio" is the strongest thing to show). Each step a plan
-  for the author first:
-  1. Legality first: the Cobra MicroTalk FRS-100 work on FRS 462/467 MHz, not a band allowed
-     for such radios in Ukraine (and martial law applies). So first **a cable test with no
-     transmission**: audio out of the PC / phone -> the radio's mic input, the other radio's
-     speaker out -> mic input, or a line-level loop through the radios' audio stages only.
-  2. On air only with radios and a band that are allowed (PMR446 / LPD), after checking the
-     rules.
-  3. What to measure: every modem group through the radio's audio path, the channel test's
-     verdict, the airtime of a 640x480 picture; then two-way modems on branches
-     (half-duplex first). Results to HARDWARE_TESTS.md section 4.
-- **PTT control** (the author 2026-12-06: a cable to the radio that keys PTT makes reception
-  and the experience much better; today VOX or by hand). A design first: the options (a
-  USB-serial RTS / DTR line, a CM108 USB sound card GPIO, a VOX tone ahead of the
-  preamble, on the phone a headset-button / audio-tone interface), what each costs on the
-  PC and on Android, the lead time before the preamble and the tail after the postamble.
-  Approved takes from ProjectUltra (the author 2026-12-06): one PTT interface with
-  kinds None (VOX) / serial RTS-DTR (with "inverted") / CAT through Hamlib's `rigctld` (TCP,
-  hundreds of radios without own code), and a "test" button that keys the radio briefly;
-  the lead and tail measured on the real radios (a radio is deaf 0.1-2 s after it stops
-  sending: matters for two-way modems).
-- **Radio passband measurement** (approved 2026-12-06, from ProjectUltra's bench
-  checklist): radios in data mode, speech processing / EQ off, ALC not moving; 60 s of the
-  receiver's own noise gives its RX shape, 60 s of white noise through the other radio
-  divided by it gives the TX shape; the curve becomes a filter for the radio model (E33)
-  and shows which `narrow-*` carriers survive. Part of the cable test; later the channel
-  test could show it.
+- **Radio tests** (the author 2026-12-06: the next big step; a video of a picture through
+  a radio is the strongest thing to show): first a **cable test with no transmission**
+  (the Cobra FRS-100 band is not allowed in Ukraine), on air only with an allowed radio /
+  band (PMR446, LPD) after checking the rules; measure every modem group, the channel
+  test's verdict, the radios' passband (U3). Results: HARDWARE_TESTS.md 4.
+- **PTT control** (the author: a cable that keys PTT makes reception and use much better;
+  today VOX or by hand): a design first. PTT kinds (U1), lead / tail and the deaf window
+  after sending (U2).
 - An SDR receiver to measure the radios.
 - Later, SDR as its own RF protocols (complex baseband, 100 kHz - MHz wide), receive-only
   first (snapshot "Later: SDR").
@@ -255,20 +210,6 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 
 ## 8. Related projects (checked 2026-12-06, GitHub)
 
-Similar open projects, to learn from and to point people to; none has the whole of Phonon
-(pictures + files + voice, radios and rooms, phone + PC, no receiver settings, SSTV).
-
-| project | what | close to Phonon in | different |
-|---|---|---|---|
-| ggerganov/ggwave (~8k stars), wave-share | data-over-sound library (MFSK) | the idea, popular | ~100 bit/s, small messages, no radio focus |
-| quiet/quiet (~1.7k) | data-over-sound library (liquid-dsp, OFDM / GMSK) | modem profiles, C library | no app, no pictures, quiet since years |
-| secup/ProjectUltra (MIT, pre-alpha) | adaptive HF data modem over SSB, 16-FSK to ~5 kbit/s OFDM, TNC + desktop GUI | radio files, OFDM, constellation + waterfall, testers wanted | HF SSB only, PC only, needs a TNC client |
-| sjqtentacles/sonance (MIT) | Rust acoustic modem: adaptive OFDM, LDPC, RaptorQ, WASM | the same building blocks | a library, rooms only, bit-loading needs a return channel |
-| vladislav-n228/LOMP (GPL-3.0) | browser acoustic modem, files and photos, OFDM up to 64QAM, ultrasound mode | the closest app idea for rooms | one HTML file, rooms only, Russian UI |
-| Thong66-arch/OpenPal (GPL-3.0) | EasyPal-like digital pictures over radio, 16-carrier OFDM + RS, GPIO PTT | pictures over radio | Raspberry Pi scripts, fixed modem |
-| matveyb9/AudioModem (Apache-2.0) | Rust core + Flutter app, text and files | the architecture | early: WAV only, no live audio yet |
-| ThomasHabets/hamtransfer | file transfer protocol over AX.25 | fountain-style transfer on radio | not a modem, needs a TNC |
-
-Not on GitHub but the field: EasyPal / KG-STV (digital SSTV over DRM OFDM, closed),
-VARA (closed), ARDOP, FreeDV / Codec2 data, fldigi + flamp, JS8Call. A look at what they do
-for PTT and for radio audio levels belongs to the PTT design above.
+ggwave, quiet, ProjectUltra, sonance, LOMP, OpenPal, AudioModem, hamtransfer; outside
+GitHub EasyPal / KG-STV, VARA, ARDOP, FreeDV, fldigi, JS8Call. None has the whole of Phonon.
+Study notes and takes (codes U / G / S / P): `notes/related-projects.md` (local).
