@@ -169,6 +169,9 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   - from LOMP: modes in plain words + "start safe, step up / back" tips (L1); a simulated
     self-test with no sound (L2); README Privacy section (L3) and versions table (L5);
     a single-file web app supports G1 (L4).
+  - from quiet: a cable profile for the reserved AXP-1, measure `air-*` over a cable first
+    (Q1); two links in separate bands for full duplex in a room (Q2); browser audio
+    processing off for G1 (Q3); modem parameters as data for a local lab mode (Q4).
 
 ## 5. Hardware
 
