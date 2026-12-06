@@ -166,6 +166,11 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   `pip install phonon` for makers (phonon-py wheels in CI); measure the airtime of a short
   text (20 bytes on `fsk4` / `room-bpsk`) against ggwave's ~1-2 s, then maybe a short-message
   path; receiving ggwave messages.
+- **Measure ggwave against our FSK** (the author 2026-12-06: important, later): ggwave in a
+  scratch venv (not a dependency) through our simulator (AWGN, room, SSB, FM, `--ppm 30`)
+  beside `fsk4` / `narrow-bpsk`, same text, SNR sweep. Paper estimate: Normal ~-9 dB,
+  Fastest ~-4 dB (3 kHz average) at 90-270 bit/s; the question is whether a 16-FSK modem
+  beats 4-FSK per bit for Phonon (FT8-style ideas).
 
 ## 5. Hardware
 
