@@ -153,6 +153,14 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 - Simulation: measured room impulse response sets; a port of the radio model to
   `channel.rs` only with the author's yes.
 
+- **Compare the radio modems with an outside reference** (approved 2026-12-06):
+  ProjectUltra's published HF table (peak SNR in 3 kHz; AWGN 20 dB -> 5.1 kbit/s, ITU Good
+  20 dB -> 2.1 kbit/s, 16-FSK to -12 dB) against `fsk4` / `narrow-*` in `sweep.py` on the
+  same channels (AWGN, ITU Good / Moderate, peak SNR, `--ppm 30`).
+- **Receiver ideas for radio noise** (approved 2026-12-06, from ProjectUltra): per-carrier
+  erasures for notches and in-band interference (check against our per-carrier weights,
+  E7 / DECISIONS D3 first) and an impulse blanker for static crashes on SSB / AM.
+
 ## 5. Hardware
 
 - **Radio test plan** (the author 2026-12-06: the next big step, also for the community: a
@@ -172,6 +180,17 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   USB-serial RTS / DTR line, a CM108 USB sound card GPIO, a VOX tone ahead of the
   preamble, on the phone a headset-button / audio-tone interface), what each costs on the
   PC and on Android, the lead time before the preamble and the tail after the postamble.
+  Approved takes from ProjectUltra (the author 2026-12-06): one PTT interface with
+  kinds None (VOX) / serial RTS-DTR (with "inverted") / CAT through Hamlib's `rigctld` (TCP,
+  hundreds of radios without own code), and a "test" button that keys the radio briefly;
+  the lead and tail measured on the real radios (a radio is deaf 0.1-2 s after it stops
+  sending: matters for two-way modems).
+- **Radio passband measurement** (approved 2026-12-06, from ProjectUltra's bench
+  checklist): radios in data mode, speech processing / EQ off, ALC not moving; 60 s of the
+  receiver's own noise gives its RX shape, 60 s of white noise through the other radio
+  divided by it gives the TX shape; the curve becomes a filter for the radio model (E33)
+  and shows which `narrow-*` carriers survive. Part of the cable test; later the channel
+  test could show it.
 - An SDR receiver to measure the radios.
 - Later, SDR as its own RF protocols (complex baseband, 100 kHz - MHz wide), receive-only
   first (snapshot "Later: SDR").

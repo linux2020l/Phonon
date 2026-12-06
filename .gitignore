@@ -38,3 +38,6 @@ core/target/
 
 # Personal Claude Code notes (CLAUDE.local.example.md is the template)
 CLAUDE.local.md
+
+# Local research notes (not published)
+notes/
