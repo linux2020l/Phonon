@@ -4,6 +4,11 @@
 or over a radio through a cable: no internet, no pairing, no settings on the receiver. A
 faster, more robust digital alternative to analog SSTV, for when there is no other link.
 
+**Made for radios** (walkie-talkies, FM / SSB, PMR, amateur bands) where there is no
+internet or mobile network. **No extra hardware needed**: hold the phone to the radio's
+speaker and microphone, and the sound carries the data. An audio cable between the device
+and the radio makes reception much more reliable and the whole thing easier to use.
+
 [![Release](https://img.shields.io/github/v/release/linux2020l/Phonon?include_prereleases&label=release)](../../releases)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 ![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20Windows-green)
