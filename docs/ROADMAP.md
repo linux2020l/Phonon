@@ -160,6 +160,12 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 - **Receiver ideas for radio noise** (approved 2026-12-06, from ProjectUltra): per-carrier
   erasures for notches and in-band interference (check against our per-carrier weights,
   E7 / DECISIONS D3 first) and an impulse blanker for static crashes on SSB / AM.
+- **Ideas from ggwave, to analyse later** (the author 2026-12-06: all of them, one at a
+  time): a browser demo (the core in WASM + Web Audio, receive-only first: try Phonon with
+  no install); a video / GIF with sound at the top of the README (best from the radio test);
+  `pip install phonon` for makers (phonon-py wheels in CI); measure the airtime of a short
+  text (20 bytes on `fsk4` / `room-bpsk`) against ggwave's ~1-2 s, then maybe a short-message
+  path; receiving ggwave messages.
 
 ## 5. Hardware
 
