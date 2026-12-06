@@ -164,6 +164,8 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   - per-carrier erasures, impulse blanker (U4); CSS profile, chirp-code preambles (S5);
   - for spreading, later: browser demo in WASM (G1), README video with sound (G2),
     `pip install phonon` (G3), short-text airtime (G4), receiving ggwave (G5).
+  - "send more": continue the fountain on request, BSR-like (P3); an unattended station:
+    schedule, headless Linux / Pi, on-receive hook (P4).
 
 ## 5. Hardware
 
@@ -174,7 +176,8 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   test's verdict, the radios' passband (U3). Results: HARDWARE_TESTS.md 4.
 - **PTT control** (the author: a cable that keys PTT makes reception and use much better;
   today VOX or by hand): a design first. PTT kinds (U1), lead / tail and the deaf window
-  after sending (U2).
+  after sending (U2), always released + a transmit time limit (P1), a lead tone for VOX (P2).
+- From OpenPal: a cheap-kit guide (Baofeng + K1 cable + USB sound card) after the tests (P5).
 - An SDR receiver to measure the radios.
 - Later, SDR as its own RF protocols (complex baseband, 100 kHz - MHz wide), receive-only
   first (snapshot "Later: SDR").
