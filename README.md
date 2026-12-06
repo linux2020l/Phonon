@@ -79,7 +79,10 @@ picture modes. All modems with their ids: [PROTOCOL.md 6.5](docs/PROTOCOL.md).
 
 ## Install
 
-Download from [Releases](../../releases):
+Download from [Releases](../../releases), or on Android get updates automatically with
+Obtainium (it installs straight from this repository's releases):
+
+[<img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" alt="Get it on Obtainium" height="54">](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/linux2020l/Phonon)
 
 - **Windows**: `Phonon-<version>.msi`. It installs for the current user (no administrator
   rights). The installer is not code-signed, so Windows SmartScreen may say "Windows protected
@@ -177,6 +180,20 @@ samples/   synthetic test pictures
 - [ROADMAP.md](docs/ROADMAP.md): what comes next.
 - [VERSIONS.md](docs/VERSIONS.md): transmitter and receiver versions (TX-n / RX-n).
 - [COMMANDS.md](docs/COMMANDS.md): how to build, run and test.
+
+## Help wanted
+
+Phonon is built for people who need a link when nothing else works, and it gets better with
+every person who tries it on their own gear. Most wanted now:
+
+- **Tests with radios**: walkie-talkies, FM, SSB, PMR446: which modem got through, at what
+  distance, through the air or a cable.
+- **Other phones and PCs**: especially weaker ones (speed, stutter, crashes).
+- **Ideas** from radio amateurs and people who work off-grid: what would you send, and how?
+- **Code**: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Share results and ideas in [Discussions](../../discussions); problems go to
+[issues](../../issues/new/choose).
 
 ## Legal note
 
