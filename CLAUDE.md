@@ -36,23 +36,22 @@ settings: everything it needs is in the segment headers.
 A change to anything normative updates PROTOCOL.md, its test vector and DECISIONS.md in
 the same commit.
 
-## 3. The author and how to work
+## 3. How to work
 
-- Author name in the project: **"Rey.N"** (git commits: `Reyni` + GitHub noreply email).
-  **Never** put personal data (real name, email, callsign, location) into the project.
-- Strong in electronics, embedded, DSP-adjacent hardware (STM32, CAN, RTOS, power):
-  **no introductory explanations of electronics or signals.**
-- **Beginner in programming**: explain code and design decisions, especially software
-  idioms; comment the *why* of non-obvious code; simplest working approach first, then one
-  step at a time.
-- **Always say how to run and verify** what you wrote: exact commands, expected result.
-- **Before a long command**, say how long it takes (COMMANDS.md and RULES 2 list times;
-  `sweep.py` prints its own plan).
-- **Language**: chat in **Ukrainian**; code, comments, docs, commit messages in **English**.
-- **Design first**: problem with numbers, concrete change, cost, how it is checked; code
-  only after the author's "yes", also for planned steps. No silent scope growth.
-- **Git**: at the end of each self-contained step, commit and push to `origin main` without
-  asking. Never commit `out/` or anything personal.
+**Personal setup** (who you are, chat language, git habits, your machine) goes in
+`CLAUDE.local.md`: ignored by git, loaded beside this file. Template:
+`CLAUDE.local.example.md`. The maintainer's name in the project is **"Rey.N"**.
+
+- **Never** put personal data (real name, email, callsign, location, a user path) into the
+  project.
+- Code, comments, docs, commit messages and issues in **English**; the UI in English and
+  Ukrainian.
+- **Design first** for anything beyond a small fix: problem with numbers, concrete change,
+  cost, how it is checked; code after it is agreed. No silent scope growth.
+- **Say how to run and verify** what you wrote (exact commands, expected result), and how
+  long a long command takes (COMMANDS.md and RULES 2 list times).
+- Comment the *why* of non-obvious code; simplest working approach first.
+- **Git**: never commit `out/`, recordings or anything personal.
 - **License** GPL-3.0-or-later: a new dependency must be compatible (MIT, Apache-2.0, BSD,
   zlib, OFL, LGPL: yes; GPL-2.0-only, proprietary: no) and goes into the app's open-source list.
 
@@ -66,23 +65,22 @@ the same commit.
 - swallow an error;
 - change the on-air format without PROTOCOL.md + vector + DECISIONS;
 - fix a test to match the code;
-- let a test touch the author's files, clipboard, speaker or microphone.
+- let a test touch the user's files, clipboard, speaker or microphone.
 
 ## 5. Environment
 
-- Windows, PowerShell. Python venv **outside OneDrive**: `$py =
-  "$env:USERPROFILE\.venvs\imgsound\Scripts\python.exe"` (never a `.venv` in the
-  project); ML venv `imgsound-ml` (PyTorch + CUDA 12.8, RTX 5060); the protocol library
-  must not depend on torch. GPU training makes fan noise: never during an audio test.
-- `CARGO_TARGET_DIR` is set outside OneDrive. JDK 17, Android SDK in
-  `%LOCALAPPDATA%\Android\Sdk`.
+- Windows, PowerShell (the commands assume it). Python venv **outside the repository**
+  (`$py`, setup in COMMANDS.md 1; never a `.venv` in the project); a separate ML venv with
+  PyTorch for the neural experiments: the protocol library must not depend on torch. GPU
+  training makes fan noise: never during an audio test.
+- Keep `CARGO_TARGET_DIR` and venvs out of a synced folder (OneDrive, Dropbox). JDK 17,
+  Android SDK + NDK for the phone app.
 - **Pinned versions** (on purpose): AGP 8.13.2, Kotlin 2.2.21, Compose BOM 2025.10.01,
   Compose Multiplatform 1.9.3. BOM 2026.x needs AGP 9.1 + compileSdk 37: no upgrade
   without moving to AGP 9.
-- Build the APK only when the author asks.
 - Project skills (`.claude/skills/`): `verify` (the RULES 2 checks a change needs, one
   table), `ship-step` (commit + push the project's way), `pc-app` (rebuild + install the PC
-  app), `apk` (the author starts it: build, install on the phone, pull recordings). A hook
+  app), `apk` (started by hand, needs a phone: build, install, pull recordings). A hook
   (`.claude/hooks/precommit_check.py`) blocks a `git commit` with CRLF files or `out/`.
 
 Most used (full list: [docs/COMMANDS.md](docs/COMMANDS.md)):

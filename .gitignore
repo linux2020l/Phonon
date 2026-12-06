@@ -35,3 +35,6 @@ core/target/
 
 # Claude Code: personal settings of this machine (the shared ones are .claude/settings.json)
 .claude/settings.local.json
+
+# Personal Claude Code notes (CLAUDE.local.example.md is the template)
+CLAUDE.local.md

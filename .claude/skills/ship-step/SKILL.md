@@ -1,12 +1,13 @@
 ---
 name: ship-step
-description: Finish a self-contained step of Phonon work the project's way - check line endings and out/, review what is staged, commit with the project's message style and attribution lines, push to origin main, and save the state to memory. Use it at the end of every step the author approved (CLAUDE.md 3: commit and push without asking), whenever you are about to run git commit in this repository, or when the author says "commit", "push", "закоміть", "запуш".
+description: Finish a self-contained step of Phonon work the project's way - check line endings and out/, review what is staged, commit with the project's message style and attribution lines, push to origin main, and save the state to memory. Use it at the end of every step the author approved (CLAUDE.local.md: the maintainer commits and pushes without asking), whenever you are about to run git commit in this repository, or when the author says "commit", "push", "закоміть", "запуш".
 ---
 
 # ship-step
 
-The author's rule (CLAUDE.md 3): at the end of each self-contained step, commit and push to
-`origin main` without asking. This is the order that keeps that safe.
+The maintainer's rule (their CLAUDE.local.md): at the end of each self-contained step, commit
+and push to `origin main` without asking. Anyone else follows the git habit in their own
+CLAUDE.local.md (for example, push to a branch of a fork). This is the order that keeps it safe.
 
 ## 1. Checks were run
 
@@ -49,7 +50,7 @@ gives (Co-Authored-By, Claude-Session), exactly as given there.
 git push origin main
 ```
 
-Then tell the author in Ukrainian: the commit id, what it holds, the check numbers.
+Then tell the user, in their chat language (CLAUDE.local.md): the commit id, what it holds, the check numbers.
 
 ## 6. Memory
 

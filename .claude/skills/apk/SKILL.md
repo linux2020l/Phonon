@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # apk
 
-The author's rule (CLAUDE.md 5): build the APK only when they ask; they must have the phone
+The author's rule (CLAUDE.local.md): build the APK only when they ask; they must have the phone
 with them. That is why only the author starts this skill.
 
 ## 1. Build (~5 min: cargo-ndk builds the core for two ABIs; say so first)
