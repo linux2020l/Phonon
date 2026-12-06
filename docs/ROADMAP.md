@@ -171,6 +171,24 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   beside `fsk4` / `narrow-bpsk`, same text, SNR sweep. Paper estimate: Normal ~-9 dB,
   Fastest ~-4 dB (3 kHz average) at 90-270 bit/s; the question is whether a 16-FSK modem
   beats 4-FSK per bit for Phonon (FT8-style ideas).
+- **From sonance** (the closest analogue: OFDM + LDPC + fountain in Rust; approved by the
+  author 2026-12-06, the first two singled out):
+  - **Fuzzing the receiver** (`cargo fuzz`): targets for the header parser, the segment /
+    packet parser and the streaming receiver: random audio and frames until something
+    crashes or allocates without a cap (SECURITY.md, RULES 1 "a size from the air").
+    Runs on demand, not in the normal test.
+  - **A sync % / ok % split in live and radio test results** (preamble found but data
+    failed vs nothing found), and the rule that a simulated result is labelled and never
+    goes into a real-air table (HARDWARE_TESTS).
+  - `cargo-deny`: dependency licences (GPL-compatible), advisories, duplicates checked
+    automatically; one file + a row in `verify`.
+  - A warning when the OS voice processing (AEC, noise suppression, AGC) is on: the PC
+    side and a visible note in the app and in the bug report's diagnostics (Android
+    already picks UNPROCESSED).
+  - Ideas: CSS (chirp spread spectrum, LoRa-like) as a robust radio profile; chirp-code
+    preambles so several senders can overlap.
+  - **Try sonance against Phonon**, in the simulator and live (the author: the most direct
+    analogue): same payload, same channels and devices, threshold and goodput.
 
 ## 5. Hardware
 
