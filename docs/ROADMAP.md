@@ -8,7 +8,7 @@ the snapshot [history/roadmap-2026-12-04.md](history/roadmap-2026-12-04.md), cit
 "snapshot N". A numbered reference "ROADMAP N" (e.g. "ROADMAP 21", "ROADMAP 24.3") in the code
 or in other docs means item N of that snapshot.
 
-Updated 2026-12-05. A finding on the side of a step goes in here, not into the step
+Updated 2026-12-06. A finding on the side of a step goes in here, not into the step
 (RULES 3). An item is removed when done; its record lives in DECISIONS / VERSIONS / git.
 
 ## 1. Now (in this order, agreed with the author 2026-12-04)
@@ -155,8 +155,23 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 
 ## 5. Hardware
 
-- The two radios (Cobra MicroTalk FRS-100): a cable test first, then two-way modems on
-  branches (half-duplex first). HARDWARE_TESTS.md section 4.
+- **Radio test plan** (the author 2026-12-06: the next big step, also for the community: a
+  short video "a picture through a radio" is the strongest thing to show). Each step a plan
+  for the author first:
+  1. Legality first: the Cobra MicroTalk FRS-100 work on FRS 462/467 MHz, not a band allowed
+     for such radios in Ukraine (and martial law applies). So first **a cable test with no
+     transmission**: audio out of the PC / phone -> the radio's mic input, the other radio's
+     speaker out -> mic input, or a line-level loop through the radios' audio stages only.
+  2. On air only with radios and a band that are allowed (PMR446 / LPD), after checking the
+     rules.
+  3. What to measure: every modem group through the radio's audio path, the channel test's
+     verdict, the airtime of a 640x480 picture; then two-way modems on branches
+     (half-duplex first). Results to HARDWARE_TESTS.md section 4.
+- **PTT control** (the author 2026-12-06: a cable to the radio that keys PTT makes reception
+  and the experience much better; today VOX or by hand). A design first: the options (a
+  USB-serial RTS / DTR line, a CM108 USB sound card GPIO, a VOX tone ahead of the
+  preamble, on the phone a headset-button / audio-tone interface), what each costs on the
+  PC and on Android, the lead time before the preamble and the tail after the postamble.
 - An SDR receiver to measure the radios.
 - Later, SDR as its own RF protocols (complex baseband, 100 kHz - MHz wide), receive-only
   first (snapshot "Later: SDR").
@@ -189,3 +204,23 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 | Public-key encryption, size padding | "military radio level, not needed" | DECISIONS E3 |
 | An early stop for hopeless LDPC codewords | nothing separates them safely from late decoders | DECISIONS D1 |
 | Tiling the neural networks over a big picture | borders, untested quality | DECISIONS F4 |
+
+## 8. Related projects (checked 2026-12-06, GitHub)
+
+Similar open projects, to learn from and to point people to; none has the whole of Phonon
+(pictures + files + voice, radios and rooms, phone + PC, no receiver settings, SSTV).
+
+| project | what | close to Phonon in | different |
+|---|---|---|---|
+| ggerganov/ggwave (~8k stars), wave-share | data-over-sound library (MFSK) | the idea, popular | ~100 bit/s, small messages, no radio focus |
+| quiet/quiet (~1.7k) | data-over-sound library (liquid-dsp, OFDM / GMSK) | modem profiles, C library | no app, no pictures, quiet since years |
+| secup/ProjectUltra (MIT, pre-alpha) | adaptive HF data modem over SSB, 16-FSK to ~5 kbit/s OFDM, TNC + desktop GUI | radio files, OFDM, constellation + waterfall, testers wanted | HF SSB only, PC only, needs a TNC client |
+| sjqtentacles/sonance (MIT) | Rust acoustic modem: adaptive OFDM, LDPC, RaptorQ, WASM | the same building blocks | a library, rooms only, bit-loading needs a return channel |
+| vladislav-n228/LOMP (GPL-3.0) | browser acoustic modem, files and photos, OFDM up to 64QAM, ultrasound mode | the closest app idea for rooms | one HTML file, rooms only, Russian UI |
+| Thong66-arch/OpenPal (GPL-3.0) | EasyPal-like digital pictures over radio, 16-carrier OFDM + RS, GPIO PTT | pictures over radio | Raspberry Pi scripts, fixed modem |
+| matveyb9/AudioModem (Apache-2.0) | Rust core + Flutter app, text and files | the architecture | early: WAV only, no live audio yet |
+| ThomasHabets/hamtransfer | file transfer protocol over AX.25 | fountain-style transfer on radio | not a modem, needs a TNC |
+
+Not on GitHub but the field: EasyPal / KG-STV (digital SSTV over DRM OFDM, closed),
+VARA (closed), ARDOP, FreeDV / Codec2 data, fldigi + flamp, JS8Call. A look at what they do
+for PTT and for radio audio levels belongs to the PTT design above.
