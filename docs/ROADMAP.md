@@ -24,15 +24,14 @@ under "Lower priority" wait. Each step: a design, the author's yes, then code (R
    an error), then the phone's input routing on the S23+.
 2. **SSTV recordings** (the author, ~30 min, after 1): WebSDR pictures and the author's own
    Martin M2 with real HF noise, with Save audio and auto-save on, beside MMSSTV.
-3. **SSTV `finish()`** re-renders with one straight timing fit (Receiver: SSTV from a
-   WebSDR, a). Design agreed 2026-12-09: each line timed by its own sync pulse, walked in
-   order with a prediction (last good pulse + local period; a pulse accepted within ±2 ms
-   of it, a missed one or an outlier bridged by the prediction), then smoothed by a local
-   line over ±8 lines; a steady clock gives today's result. The simulator gets a wandering
-   clock (channel.rs: ppm(t) = base + a slow sine or a random walk; simulation only); a test
-   with Martin M2 and Robot 36 through ±1500 ppm of wander: the final picture's PSNR to
-   the source not below the live one's (fails today, passes after). RX_VERSION +1,
-   `stream_regress run` + `compare` for the author.
+3. **SSTV `finish()`**: done 2026-12-09 (RX-16): each line timed by its own sync pulse when
+   the clock wandered; a robust local line over +-8 lines (the first line's pulse, merged with
+   the VIS, reads ~1.2 ms early and must not pull its neighbours); a steady clock keeps the
+   old straight fit. Simulator `clock_wander`; +-1500 ppm: Martin M2 10.1 -> 23.4 dB, Robot 36
+   8.7 -> 23.8 dB. Left: (a) the live picture still uses one straight fit (7-15 dB under such
+   wander, the final one fixes it); (b) a clean wandering picture stays ~10 dB below a steady
+   one (one pixel rate per picture, not per line); (c) check on the author's WebSDR
+   recordings (bug 2): the regression corpus has no SSTV.
 4. **SSTV picture not detected in HF noise** (same item, b): needs the recordings of 2.
 5. **PC app's slow first start after an update**: measured 2026-12-09: 4.5 s to the window
    the first time after an install, 1.6 s after; 1.8 s when the files were read once
@@ -66,7 +65,7 @@ phone; `NewUiActivity` -> `MainActivity` (all in section 4).
 - **Final UI polish**; UI v2 (the mockup's look, `org.phonon.ui2`) is paused until the
   author decides; the loser of v1 / v2 is deleted then (snapshot "UI v2"). At its very end:
   details and icons to redraw, which look better in the mockup artifact (the author lists them).
-- **APK + live checks + checkpoint tag TX-8 / RX-15** (with the phone): HARDWARE_TESTS 4,
+- **APK + live checks + checkpoint tag TX-8 / RX-16** (with the phone): HARDWARE_TESTS 4,
   including the notifications' phone check (notifications done 2026-12-05: `Notices`,
   Android `TransmitService` + `ReceivedNotice`, the PC tray, toasts and taskbar bar).
 - Radio cable test (section 5); the related-projects experiments (section 4); the 1.0

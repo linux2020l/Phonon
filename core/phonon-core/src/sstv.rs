@@ -83,6 +83,12 @@ impl Mode {
         self.line.iter().map(|s| s.ms()).sum()
     }
 
+    /// The shortest pixel of the line's scans, in seconds (as mode_products).
+    fn pixel_s(&self) -> f64 {
+        self.line.iter().filter_map(|s| if let Seg::Scan(_, ms) = s { Some(*ms) } else { None })
+            .fold(f64::INFINITY, f64::min) / self.width as f64 / 1000.0
+    }
+
     fn header_ms(&self) -> f64 {
         self.header.iter().map(|s| s.ms()).sum()
     }
@@ -944,6 +950,109 @@ fn fit_lines(p: &[f64], t_first: f64, t_line: f64, n_lines: usize) -> (f64, f64,
     (a, b, inl.len())
 }
 
+/// Each line's sync time from its own pulse, for a clock that wanders (bug 3: a WebSDR's
+/// drifts by up to ~1500 ppm, so one straight fit is off by several ms over a picture;
+/// a pixel of Martin M2 is 0.23 ms). None: the straight fit (a, b) holds (every smoothed
+/// line within a pixel, `pixel_s`, of it): keep today's timing. (fit_lines'
+/// 1.5 ms inlier tolerance is no test: +-300 ppm over 30 s stays inside it and shifts a
+/// Martin M2 line by ~6 pixels.)
+///
+/// 1. An anchor: the pulse with the most others on the grid q + j b, |j| <= 4 (+-2 ms).
+/// 2. A walk from it, forward then back: the next line is predicted from the last
+///    accepted pulse and the local period (over the last 8 accepted lines); the pulse
+///    nearest the prediction is taken within +-2 ms, otherwise the prediction stands
+///    (a missed pulse, an outlier, a dropout are bridged).
+/// 3. Smoothing: each line from a least-squares line over the accepted pulses within +-8
+///    lines (3 at least; otherwise the walk's value), so one pulse's jitter moves no line.
+fn line_times(pulses: &[f64], a: f64, b: f64, n_lines: usize, pixel_s: f64) -> Option<Vec<f64>> {
+    const TOL: f64 = 0.002;
+    const SPAN: usize = 8;
+    if pulses.len() < 3 || n_lines == 0 {
+        return None;
+    }
+    // the pulse nearest t (pulses are in time order)
+    let nearest = |t: f64| -> f64 {
+        let i = pulses.partition_point(|&q| q < t);
+        let mut best = f64::INFINITY;
+        for &q in pulses[i.saturating_sub(1)..(i + 1).min(pulses.len())].iter() {
+            if (q - t).abs() < (best - t).abs() {
+                best = q;
+            }
+        }
+        best
+    };
+    let (mut anchor, mut votes) = (pulses[0], 0);
+    for &q in pulses {
+        let n = (-4i32..=4).filter(|&j| j != 0 && (nearest(q + j as f64 * b) - (q + j as f64 * b)).abs() <= TOL).count();
+        if n > votes {
+            (anchor, votes) = (q, n);
+        }
+    }
+    if votes < 3 {
+        return None;
+    }
+    let k_anchor = rint((anchor - a) / b);
+    if k_anchor < 0.0 || k_anchor >= n_lines as f64 {
+        return None;
+    }
+    let k_anchor = k_anchor as usize;
+    let mut walk = vec![0.0; n_lines];
+    let mut got: Vec<Option<f64>> = vec![None; n_lines];
+    walk[k_anchor] = anchor;
+    got[k_anchor] = Some(anchor);
+    for dir in [1i64, -1] {
+        // the accepted pulses of this direction, newest last: (line, time)
+        let mut acc: Vec<(i64, f64)> = vec![(k_anchor as i64, anchor)];
+        let mut k = k_anchor as i64 + dir;
+        while k >= 0 && (k as usize) < n_lines {
+            let (k_last, t_last) = *acc.last().unwrap();
+            let (k_old, t_old) = acc[acc.len().saturating_sub(SPAN + 1)];
+            let period = if k_last != k_old { (t_last - t_old) / (k_last - k_old) as f64 } else { b };
+            let pred = t_last + (k - k_last) as f64 * period;
+            let q = nearest(pred);
+            if (q - pred).abs() <= TOL {
+                walk[k as usize] = q;
+                got[k as usize] = Some(q);
+                acc.push((k, q));
+            } else {
+                walk[k as usize] = pred;
+            }
+            k += dir;
+        }
+    }
+    let mut out = walk.clone();
+    for (k, v) in out.iter_mut().enumerate() {
+        let lo = k.saturating_sub(SPAN);
+        let hi = (k + SPAN).min(n_lines - 1);
+        let pts: Vec<(f64, f64)> = (lo..=hi).filter_map(|j| got[j].map(|q| (j as f64 - k as f64, q))).collect();
+        let Some((c0, c1)) = line_fit(&pts, b) else { continue };
+        // once more without the outliers (the first line's pulse, merged with the VIS's
+        // end, reads ~1.2 ms early: it alone pulled its 8 neighbours by up to 2 pixels)
+        let res: Vec<f64> = pts.iter().map(|p| (p.1 - (c0 + c1 * p.0)).abs()).collect();
+        let lim = (3.0 * median(&res)).max(0.5 * pixel_s);
+        let kept: Vec<(f64, f64)> = pts.iter().zip(&res).filter(|(_, r)| **r <= lim).map(|(p, _)| *p).collect();
+        *v = line_fit(&kept, b).unwrap_or((c0, c1)).0; // the line's value at x = 0, line k
+    }
+    let worst = out.iter().enumerate().map(|(k, t)| (t - (a + b * k as f64)).abs()).fold(0.0, f64::max);
+    if worst < pixel_s {
+        return None;
+    }
+    Some(out)
+}
+
+/// Least squares t = c0 + c1 x over (x, t); None below 3 points; c1 = `slope` if x is constant.
+fn line_fit(pts: &[(f64, f64)], slope: f64) -> Option<(f64, f64)> {
+    if pts.len() < 3 {
+        return None;
+    }
+    let n = pts.len() as f64;
+    let (xm, ym) = (pts.iter().map(|p| p.0).sum::<f64>() / n, pts.iter().map(|p| p.1).sum::<f64>() / n);
+    let sxx: f64 = pts.iter().map(|p| (p.0 - xm).powi(2)).sum();
+    let sxy: f64 = pts.iter().map(|p| (p.0 - xm) * (p.1 - ym)).sum();
+    let c1 = if sxx > 0.0 { sxy / sxx } else { slope };
+    Some((ym - c1 * xm, c1))
+}
+
 /// rho of sync pulses starting at t (sstv._sync_rho): the share of the power one
 /// 1200 Hz tone explains over the pulse's middle 80 %.
 fn sync_rho(bb: &Baseband, t: &[f64], m: &Mode, off: f64) -> Vec<f64> {
@@ -1580,8 +1689,10 @@ impl Live {
         let m = p.m;
         let t_line = m.line_ms() / 1000.0;
         let r = p.b / t_line;
-        let line_start: Vec<f64> = (0..m.lines())
-            .map(|k| p.a + p.b * k as f64 - m.sync_offset_ms() / 1000.0 * r).collect();
+        // each line by its own sync pulse when the clock wandered, else today's straight fit
+        let sync_t = line_times(&p.pulses, p.a, p.b, m.lines(), m.pixel_s())
+            .unwrap_or_else(|| (0..m.lines()).map(|k| p.a + p.b * k as f64).collect());
+        let line_start: Vec<f64> = sync_t.iter().map(|s| s - m.sync_offset_ms() / 1000.0 * r).collect();
         let now = self.now();
         let mut n_in = line_start.iter().filter(|ls| *ls + t_line * r <= now + 0.01).count();
         if let (true, Some(&last)) = (stopped, p.pulses.last()) {
@@ -1733,6 +1844,51 @@ mod tests {
         let mse: f64 = a.iter().zip(b).map(|(x, y)| (*x as f64 - *y as f64).powi(2)).sum::<f64>()
             / a.len() as f64;
         10.0 * (255.0f64.powi(2) / mse.max(1e-9)).log10()
+    }
+
+    /// A transmission through the channel into Live in 0.1 s pieces: (the last live
+    /// picture's PSNR, the final picture's PSNR) to the source, over the rows both have.
+    fn live_vs_final(key: &str, wander: Option<(f64, f64)>, clock_ppm: f64) -> (f64, f64) {
+        use crate::channel::{Channel, ChannelParams};
+        let m = get_mode(key).unwrap();
+        let img = card(m);
+        let mut x = vec![0.0; 48000];
+        x.extend(transmit(&img, m, SR, true).iter().map(|v| *v as f64 * 0.5));
+        x.extend(vec![0.0; 48000]);
+        let y = Channel::run(ChannelParams { clock_ppm, clock_wander: wander, ..Default::default() }, &x);
+        let mut live = Live::new(false);
+        let (mut last, mut done) = (None, None);
+        for piece in y.chunks(4800) {
+            live.feed(piece);
+            for e in live.take_events() {
+                match e {
+                    LiveEvent::Progress(p) => last = Some(p),
+                    LiveEvent::Done(p) => done = Some(p),
+                    _ => {}
+                }
+            }
+        }
+        live.flush();
+        for e in live.take_events() {
+            if let LiveEvent::Done(p) = e {
+                done = Some(p);
+            }
+        }
+        let (last, done) = (last.expect("no live picture"), done.expect("no final picture"));
+        let n = last.rows.min(done.rows) * m.width * 3;
+        (psnr(&last.image[..n], &img[..n]), psnr(&done.image[..n], &img[..n]))
+    }
+
+    /// Bug 3 (ROADMAP 1): a receiver clock that wanders (a WebSDR's, +-1500 ppm over 20 s)
+    /// must not make the final picture worse than the live one: finish() re-renders every
+    /// line, so it must time each line by its own sync pulse, not by one straight fit.
+    #[test]
+    fn final_picture_survives_a_wandering_clock() {
+        for key in ["martin-m2", "robot-36"] {
+            let (l, f) = live_vs_final(key, Some((1500.0, 20.0)), 0.0);
+            println!("{key}: live {l:.1} dB, final {f:.1} dB");
+            assert!(f >= l, "{key}: final {f:.1} dB below the live {l:.1} dB");
+        }
     }
 
     #[test]

@@ -462,7 +462,7 @@ fn sim_one(c: &Case) -> Value {
     }
     let power = e_last / (last + 1 - first.unwrap_or(0)) as f64;
     let mut ch = Channel::new(ChannelParams { snr_db: Some(c.snr_db), signal_power: power, dropouts: c.drops,
-                                              clock_ppm: CLOCK_PPM, seed: c.seed });
+                                              clock_ppm: CLOCK_PPM, clock_wander: None, seed: c.seed });
     // the receiver hears 2 s of noise before and after (it must find the start itself)
     let lead = vec![0.0; 2 * SR as usize];
     let mut s = stream();

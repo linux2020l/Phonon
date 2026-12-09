@@ -17,6 +17,10 @@
 //!   evaluated at the exact fractional position, weights summed to 1 (the first version used an FFT
 //!   resample; linear interpolation had made the high profiles look far worse than they
 //!   are). The position is taken from the absolute index, so pieces do not matter.
+//! - clock wander (simulation only; a WebSDR's or a cheap card's clock drifts): ppm(t) =
+//!   clock_ppm + A sin(2 pi t / T), `clock_wander` = (A ppm, T s). The position is the
+//!   integral of the rate, in closed form: j r + A 1e-6 (1 - cos(w j)) / w, w = 2 pi / (T fs),
+//!   so it too depends on the absolute index only. None: exactly the steady clock above.
 
 /// Taps on each side of the reading position.
 const HALF: i64 = 32;
@@ -125,12 +129,14 @@ pub struct ChannelParams {
     /// (events per second on average, seconds each)
     pub dropouts: Option<(f64, f64)>,
     pub clock_ppm: f64,
+    /// (amplitude ppm, period s) of a sine wander around clock_ppm; None: steady
+    pub clock_wander: Option<(f64, f64)>,
     pub seed: u64,
 }
 
 impl Default for ChannelParams {
     fn default() -> Self {
-        ChannelParams { snr_db: None, signal_power: 0.0, dropouts: None, clock_ppm: 0.0, seed: 1 }
+        ChannelParams { snr_db: None, signal_power: 0.0, dropouts: None, clock_ppm: 0.0, clock_wander: None, seed: 1 }
     }
 }
 
@@ -183,6 +189,18 @@ impl Channel {
         1.0 + self.p.clock_ppm * 1e-6
     }
 
+    /// The input position output sample j is read at.
+    fn position(&self, j: u64) -> f64 {
+        let steady = j as f64 * self.ratio();
+        match self.p.clock_wander {
+            None => steady,
+            Some((a_ppm, period_s)) => {
+                let w = 2.0 * std::f64::consts::PI / (period_s * FS);
+                steady + a_ppm * 1e-6 * (1.0 - (w * j as f64).cos()) / w
+            }
+        }
+    }
+
     /// The next piece of the channel's output for this piece of input.
     pub fn process(&mut self, x: &[f64]) -> Vec<f64> {
         for &v in x {
@@ -214,12 +232,13 @@ impl Channel {
     fn resample(&mut self, last: bool) -> Vec<f64> {
         let ratio = self.ratio();
         // as channel.clock_offset: int(len / ratio) samples in all
-        let total = if last { (self.n_in as f64 / ratio) as u64 } else { u64::MAX };
+        // (with a wander: until the taps run out, i.e. the input's end)
+        let total = if last && self.p.clock_wander.is_none() { (self.n_in as f64 / ratio) as u64 } else { u64::MAX };
         let buf_end = self.buf_base + self.buf.len() as i64;
         let mut out = Vec::new();
         let mut j = self.n_out;
         while j < total {
-            let p = j as f64 * ratio;
+            let p = self.position(j);
             let i0 = p.floor() as i64;
             if i0 + HALF >= buf_end {
                 break;
@@ -232,7 +251,7 @@ impl Channel {
         }
         self.n_out = j;
         // keep HALF samples before the next output's position
-        let keep_from = (j as f64 * ratio).floor() as i64 - HALF;
+        let keep_from = self.position(j).floor() as i64 - HALF;
         let drop = (keep_from - self.buf_base).clamp(0, self.buf.len() as i64) as usize;
         if drop > 0 {
             self.buf.drain(..drop);
@@ -275,7 +294,7 @@ mod tests {
     #[test]
     fn pieces_do_not_matter() {
         let x = sine(200_000, 1500.0);
-        let p = ChannelParams { snr_db: Some(5.0), signal_power: 0.125, dropouts: Some((2.0, 0.05)), clock_ppm: 75.0, seed: 7 };
+        let p = ChannelParams { snr_db: Some(5.0), signal_power: 0.125, dropouts: Some((2.0, 0.05)), clock_ppm: 75.0, clock_wander: None, seed: 7 };
         let whole = Channel::run(p.clone(), &x);
         let mut ch = Channel::new(p);
         let mut parts = Vec::new();
@@ -311,6 +330,31 @@ mod tests {
         // no clock error: the input itself
         let same = Channel::run(ChannelParams::default(), &x);
         assert_eq!(same, x);
+    }
+
+    #[test]
+    fn a_wandering_clock_follows_its_sine_in_any_pieces() {
+        // 1 kHz through 0 +- 1500 ppm over a 4 s period: sample j reads the input at
+        // position(j) (the closed form); the same in pieces
+        let x = sine(48000 * 6, 1000.0);
+        let (a, t) = (1500.0, 4.0);
+        let p = ChannelParams { clock_wander: Some((a, t)), ..Default::default() };
+        let y = Channel::run(p.clone(), &x);
+        let w = 2.0 * std::f64::consts::PI / (t * FS);
+        let worst = (100..y.len() - 100).map(|j| {
+            let pos = j as f64 + a * 1e-6 * (1.0 - (w * j as f64).cos()) / w;
+            (y[j] - 0.5 * (2.0 * std::f64::consts::PI * 1000.0 * pos / FS).sin()).abs()
+        }).fold(0.0f64, f64::max);
+        assert!(worst < 2e-5, "worst error {worst}");
+        // the largest shift is 2 A 1e-6 / w samples (here 1.9 ms): the clock really moved
+        assert!(2.0 * a * 1e-6 / w / FS > 0.0019);
+        let mut ch = Channel::new(p);
+        let mut parts = Vec::new();
+        for piece in x.chunks(7777) {
+            parts.extend(ch.process(piece));
+        }
+        parts.extend(ch.flush());
+        assert_eq!(y, parts);
     }
 
     #[test]
