@@ -83,6 +83,15 @@ its last mode, a click on a folder picking it; SSTV folders = families; Phonon f
 channel Radio (narrow, fsk4 first) / Room / Close (air, + lo64, analog) / Ultrasound with the
 modulations inside; a setting may group Phonon by modulation instead).
 
+**Agreed 2026-12-10, a design before code: update check through GitHub releases.** Once a day
+at start, in the background (never on the UI thread, a short timeout, no network = skipped,
+an error logged), `api.github.com/repos/linux2020l/Phonon/releases/latest`: a newer tag than
+the file `VERSION` shows a notice with a button opening the release page; nothing is
+downloaded or installed. A setting "Notify about new versions", **on by default**; at the
+first start the app asks once whether to receive such notices and says this needs network
+access (each check shows GitHub the user's IP address). Android gets the INTERNET permission.
+Useful once releases are tagged `vX.Y.Z` (part of the 1.0 preparation).
+
 **Next small feature (agreed 2026-12-09, after item 4c): a faster digital picture preview.**
 A WebP picture's preview updates each time its received start grows by 10 % of K
 (`rx.rs` `PARTIAL_STEP`): ~10 updates a picture whatever its length (a 60 s picture: one every
