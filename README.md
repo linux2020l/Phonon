@@ -10,7 +10,7 @@ speaker and microphone, and the sound carries the data. An audio cable between t
 and the radio makes reception much more reliable and the whole thing easier to use.
 
 [![Release](https://img.shields.io/github/v/release/linux2020l/Phonon?include_prereleases&label=release)](../../releases)
-[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 ![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20Windows-green)
 
 ![The PC app after receiving a picture: the picture, the packet map, the receiver's lamps and the 64QAM constellation](docs/screenshots/pc_receive.png)
@@ -61,7 +61,7 @@ and the radio makes reception much more reliable and the whole thing easier to u
 - **See the channel.** Live waterfall, constellation, SNR with the margin the modem needs,
   a packet map coloured by how hard the error correction had to work, and a channel test
   that tells you which modems your path can carry.
-- **One app on the phone and the PC**, English and Ukrainian, free software (GPL-3.0).
+- **One app on the phone and the PC**, English and Ukrainian, free software (Apache-2.0).
 
 ![Transmit on the PC: the picture as the receiver will see it, the modem list with rates and airtimes, picture options](docs/screenshots/pc_transmit.png)
 
@@ -204,12 +204,13 @@ Acoustic and cable tests do not transmit over the air.
 
 ## License
 
-Phonon is free software: you can redistribute it and/or modify it under the terms of the
-GNU General Public License as published by the Free Software Foundation, either version 3
-of the License, or (at your option) any later version. See [LICENSE](LICENSE).
+Phonon is free software under the Apache License 2.0. See
+[LICENSE](LICENSE). Versions up to v0.3.1-beta were released under GPL-3.0-or-later.
 
 Copyright (C) 2026 Rey.N.
 
-Anyone who distributes a modified Phonon must publish its source under the same license.
-The components Phonon is built with keep their own (permissive) licenses: MIT, Apache-2.0,
-BSD, zlib and SIL OFL; all are compatible with the GPL-3.0.
+In short: use, change and share Phonon anywhere, also inside a closed or commercial
+program; keep the license and the copyright notice, and mark the files you changed.
+Improvements sent back as pull requests are very welcome. The protocol itself ([docs/PROTOCOL.md](docs/PROTOCOL.md)) may be implemented by anyone. The
+components Phonon is built with keep their own (permissive) licenses: MIT, Apache-2.0, BSD,
+zlib and SIL OFL.

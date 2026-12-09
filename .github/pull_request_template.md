@@ -20,5 +20,5 @@
 
 ## Licence
 
-By sending this PR you agree to publish it under GPL-3.0-or-later. A new dependency has a
-compatible licence and is in the app's open-source list.
+By sending this PR you agree to publish it under Apache-2.0. A new dependency has a
+permissive licence (MIT, Apache-2.0, BSD, zlib, OFL) and is in the app's open-source list.

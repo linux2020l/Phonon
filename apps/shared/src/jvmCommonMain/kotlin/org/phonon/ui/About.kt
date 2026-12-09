@@ -82,7 +82,7 @@ fun AboutFooter(about: String) {
         }
         Ferris(Modifier.size(width = 120.dp, height = 80.dp))
         Text(tr("Made with Rust"), fontSize = 12.sp, color = muted)
-        Text(tr("Free software: GPL-3.0-or-later. The components keep their own licences (MIT, Apache-2.0, BSD, zlib, OFL)."),
+        Text(tr("Free software: Apache-2.0. The components keep their own licences (MIT, Apache-2.0, BSD, zlib, OFL)."),
             fontSize = 11.sp, color = muted, textAlign = TextAlign.Center)
     }
 }

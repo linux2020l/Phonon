@@ -14,7 +14,7 @@ name = "phonon-tools"
 version = "0.1.0"
 description = "Phonon's Python tools (CLI, lab), all on the Rust core"
 requires-python = ">=3.10"
-license = "GPL-3.0-or-later"
+license = "Apache-2.0"
 
 [tool.setuptools]
 packages = ["phonon"]

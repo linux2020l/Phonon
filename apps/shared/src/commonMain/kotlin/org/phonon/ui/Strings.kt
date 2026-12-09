@@ -169,7 +169,7 @@ val UK: Map<String, String> = mapOf(
     "Test card Full HD 1920×1080" to "Тестова картинка Full HD 1920×1080",
     "Author: %s" to "Автор: %s",
     "BUILT WITH" to "ЗРОБЛЕНО НА",
-    "Free software: GPL-3.0-or-later. The components keep their own licences (MIT, Apache-2.0, BSD, zlib, OFL)." to "Вільне ПЗ: GPL-3.0-or-later. Компоненти мають власні ліцензії (MIT, Apache-2.0, BSD, zlib, OFL).",
+    "Free software: Apache-2.0. The components keep their own licences (MIT, Apache-2.0, BSD, zlib, OFL)." to "Вільне ПЗ: Apache-2.0. Компоненти мають власні ліцензії (MIT, Apache-2.0, BSD, zlib, OFL).",
     "How often the picture moves (applies on the next Listen); higher = smoother, a little more CPU." to "Як часто оновлюється картинка (діє з наступного Listen); більше = плавніше, трохи більше навантаження.",
     "Made with Rust" to "Зроблено на Rust",
     "Needs Windows 10 / 11 (64-bit) or Android 7.0+ (64-bit ARM), a microphone and a speaker." to

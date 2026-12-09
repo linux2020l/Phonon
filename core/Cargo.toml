@@ -12,7 +12,7 @@ members = ["phonon-core", "phonon-api", "phonon-py", "phonon-jni"]
 [workspace.package]
 version = "0.3.1"
 edition = "2021"
-license = "GPL-3.0-or-later"
+license = "Apache-2.0"
 
 [profile.release]
 # Optimise for speed; keep debug line info so a crash on the phone has a usable trace.

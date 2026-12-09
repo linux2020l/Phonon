@@ -11,7 +11,7 @@ When a decision changes: edit its record, move the old reasoning to
 Numbers are simulated unless marked **live**. Record fields: **Decision**, **Why**,
 **Rejected**, **Cost**, **Evidence**, **Revisit if**, **Status** (only those that apply).
 
-Updated 2026-12-04.
+Updated 2026-12-09.
 
 ## Index
 
@@ -29,7 +29,8 @@ replaced (text kept at the end).
 | A7 | The Rust core ported to equal the Python reference | superseded by H1 | 2026-11-28 |
 | A8 | The protocol is not frozen: no backward compatibility yet | active | 2026-11-27 / 12-02 |
 | A9 | Apps: one Compose Multiplatform UI on the Rust core, no Python | active | 2026-11-28 |
-| A10 | License GPL-3.0-or-later | active | 2026-11-29 |
+| A10 | License GPL-3.0-or-later | superseded by A11 | 2026-11-29 |
+| A11 | License Apache-2.0 | active | 2026-12-09 |
 | B1 | Own modem, standard everything else | active | |
 | B2 | OFDM for data, 4-FSK only as fallback | active | |
 | B3 | Profiles instead of one modem | active | 2026-11-25 |
@@ -173,13 +174,23 @@ platform parts (audio, pictures, files, threads) are still written twice
 The old Android screens stay until the new UI reaches parity (I5); the old PySide GUI was
 removed on 2026-12-04 (I4).
 
-### A10. License GPL-3.0-or-later (2026-11-29)
-**Decision** (the author): GPL-3.0-or-later for everything (`LICENSE`, README, the Rust
-crates).
-**Why**: no closed copies: anyone who distributes a modified Phonon must publish its source.
-**Cost**: every dependency must be compatible (MIT, Apache-2.0, BSD, zlib, OFL, LGPL: yes;
-GPL-2.0-only or proprietary: no) and is listed in the app's open-source list. MMSSTV's
-engine may only be a test reference on the PC, never shipped (ROADMAP).
+### A11. License Apache-2.0 (2026-12-09)
+**Decision** (the author): the Apache License 2.0 for everything (`LICENSE`, README, the Rust
+crates, the Python tools). Replaces A10 from the commit after v0.3.1-beta; the released
+v0.3.0 / v0.3.1 stay GPL-3.0-or-later for those copies.
+**Why**: the author wants Phonon to spread freely, as a protocol others adopt: anyone may use,
+change and embed it, also in closed or commercial programs and radio firmware. Apache-2.0
+adds an explicit patent grant over MIT and is the license of most of Phonon's own stack
+(Kotlin, Compose, Android, Rust crates). A reimplementation from the spec was always possible.
+**Rejected**: GPL-3.0-or-later (A10: blocks closed programs and devices); MPL-2.0 (changed
+files must come back; the author preferred the simplest terms for the widest adoption);
+LGPL (relinking rules awkward for a Rust static library and an Android app).
+**Cost**: improvements need not come back (only welcomed); a new dependency must be
+permissive (MIT, Apache-2.0, BSD, zlib, OFL); GPL / AGPL code cannot ship in the apps, LGPL /
+MPL only as a separate library (e.g. Codec2, ROADMAP 4). MMSSTV's engine stays a PC-only test reference, never shipped. Possible only
+because the author wrote every commit (no outside contributions before the change).
+**Open**: the neural models were trained on DIV2K, whose terms may limit its use to
+academic research: check them before the weights are used commercially.
 
 ## B. Modem
 
@@ -1045,6 +1056,13 @@ Checked by `JobsTest` (bounded, two at most, errors reported).
 **Status**: done.
 
 ## Superseded
+
+### A10. License GPL-3.0-or-later (2026-11-29; superseded by A11, 2026-12-09)
+**Was**: GPL-3.0-or-later for everything. Why then: no closed copies: anyone who distributes a
+modified Phonon must publish its source. Cost then: every dependency GPL-compatible (LGPL
+allowed). v0.3.0-beta and v0.3.1-beta were released under it.
+**Why superseded**: it kept Phonon out of closed programs and devices; the author wants wider
+use with improvements still coming back (A11).
 
 ### A4. Python reference first, a native core later (superseded by A7, then H1)
 **Was**: the protocol is developed in Python (numpy / scipy); Android runs the same Python

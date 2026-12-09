@@ -46,7 +46,7 @@ for text in ["No internet. No extra hardware.", "Walkie-talkies, FM / SSB, speak
     d.text((70, y), text, font=font("segoeui.ttf", 30), fill=DIM)
     y += 42
 
-d.text((70, 560), "Android  \u00b7  Windows  \u00b7  free software (GPL-3.0)",
+d.text((70, 560), "Android  \u00b7  Windows  \u00b7  free software (Apache-2.0)",
        font=font("segoeui.ttf", 26), fill=ACCENT)
 
 # Right: a phone screenshot of a received picture, with a thin frame.

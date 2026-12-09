@@ -41,9 +41,9 @@ agree on the design before the code.
 
 ## License
 
-Phonon is GPL-3.0-or-later. By sending a pull request you agree that your contribution is
-published under the same license. A new dependency must have a compatible license (MIT,
-Apache-2.0, BSD, zlib, OFL, LGPL) and is added to the app's open-source list.
+Phonon is Apache-2.0. By sending a pull request you agree that your contribution is
+published under the same license. A new dependency must have a permissive license (MIT,
+Apache-2.0, BSD, zlib, OFL) and is added to the app's open-source list.
 
 ## Conduct
 

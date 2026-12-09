@@ -56,8 +56,9 @@ the same commit.
   long a long command takes (COMMANDS.md and RULES 2 list times).
 - Comment the *why* of non-obvious code; simplest working approach first.
 - **Git**: never commit `out/`, recordings or anything personal.
-- **License** GPL-3.0-or-later: a new dependency must be compatible (MIT, Apache-2.0, BSD,
-  zlib, OFL, LGPL: yes; GPL-2.0-only, proprietary: no) and goes into the app's open-source list.
+- **License** Apache-2.0 (DECISIONS A11): a new dependency must be permissive (MIT, Apache-2.0,
+  BSD, zlib, OFL: yes; GPL, AGPL, proprietary: no; LGPL / MPL only as a separate library)
+  and goes into the app's open-source list.
 
 ## 4. Never (RULES.md 1)
 
