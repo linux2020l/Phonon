@@ -57,7 +57,10 @@ and the radio makes reception much more reliable and the whole thing easier to u
 - **More than pictures.** Any file, text, voice messages (Opus), signatures with a callsign
   (Ed25519, allowed on amateur bands) and optional encryption (not for amateur bands).
 - **Classic SSTV built in.** 40 modes to send; received automatically when no Phonon signal
-  is found.
+  is found, the mode read from the VIS code or, when that was missed, from the line sync
+  pulses. Beside MMSSTV on a WebSDR (HARDWARE_TESTS run 21) it never picked a wrong mode
+  where MMSSTV did several times, and it held sync on a clean path where MMSSTV and Black Cat
+  SSTV slanted; weak HF pictures are still MMSSTV's strength (work in progress).
 - **See the channel.** Live waterfall, constellation, SNR with the margin the modem needs,
   a packet map coloured by how hard the error correction had to work, and a channel test
   that tells you which modems your path can carry.

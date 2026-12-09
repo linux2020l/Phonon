@@ -25,9 +25,30 @@ under "Lower priority" wait. Each step: a design, the author's yes, then code (R
 2. **SSTV recordings** (the author, ~30 min, after 1): WebSDR pictures and the author's own
    Martin M2 with real HF noise, with Save audio and auto-save on, beside MMSSTV.
 3. **SSTV `finish()`** re-renders with one straight timing fit (Receiver: SSTV from a
-   WebSDR, a): a wandering clock in the simulator first, then the recordings.
+   WebSDR, a). Design agreed 2026-12-09: each line timed by its own sync pulse, walked in
+   order with a prediction (last good pulse + local period; a pulse accepted within ±2 ms
+   of it, a missed one or an outlier bridged by the prediction), then smoothed by a local
+   line over ±8 lines; a steady clock gives today's result. The simulator gets a wandering
+   clock (channel.rs: ppm(t) = base + a slow sine or a random walk; simulation only); a test
+   with Martin M2 and Robot 36 through ±1500 ppm of wander: the final picture's PSNR to
+   the source not below the live one's (fails today, passes after). RX_VERSION +1,
+   `stream_regress run` + `compare` for the author.
 4. **SSTV picture not detected in HF noise** (same item, b): needs the recordings of 2.
-5. **PC app's slow first start after an update**: measure the cause first (section 2 table).
+5. **PC app's slow first start after an update**: measured 2026-12-09: 4.5 s to the window
+   the first time after an install, 1.6 s after; 1.8 s when the files were read once
+   before. So ~2.8 s is the first open of 192 freshly copied files (most likely Windows
+   Defender's scan; the second read of the same 196 MB takes 0.08 s), spread over all
+   of them (the core DLL 0.37 s, small jars 0.1-0.2 s each; the 56 MB of neural models
+   hardly count). Agreed: no code now; fewer files (a ProGuard release build merging the
+   jars) is a release item (section 2).
+
+**Small feature agreed 2026-12-09: live SSTV every 0.4 s, rows only.** `PROGRESS_S` 2.0 ->
+0.4, and a progress event no longer makes the UI fetch the whole picture: today each one
+is a full PNG encoded in the core (`sstv_png`), decoded in Kotlin (1.5 MB of RGB for
+PD290); instead the core hands only the new rows (raw RGB, rows [from, to)) and the UI
+writes them into the picture it keeps; the start and the final picture stay whole (the
+final one re-rendered by `finish()`). Measure `progress()` and the UI's cost on the PC
+first (the phone when at hand). The regression must stay identical.
 
 **Stage 2, new modems** (in this order)
 1. ML modems for the radios, step 3 (section 2 table: ids, narrow framing, the core's neural
@@ -72,7 +93,7 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 | **packet map with the FEC-margin gradient** (the author: in 1.0) | done 2026-12-05: each packet coloured by the bytes its FEC corrected (green / yellow-green / yellow, `rx::margin_class`, DESIGN E34), one line of advice after a reception; not yet seen live |
 | **performance presets from a benchmark** (the author: in 1.0) | open: Weak / Normal / Powerful per device class, what runs live and after Stop, default from a short benchmark (snapshot 21) |
 | **installers in GitHub Releases** (the author 2026-12-05: no paid code signing; they must install normally from a release) | open: the Windows MSI (`:desktop:packageMsi`, WiX 3) unsigned, so SmartScreen asks once ("More info -> Run anyway"): said in the README and the release notes; the Android release APK signed with our own key (free; the keystore outside git and backed up: a lost key means no update can install over the app); a release checklist: install, update over the previous version, uninstall, on a clean Windows and on a phone |
-| PC app's slow first start after an update (the author noticed; later starts 1.7 s) | open: measure the cause (unpacking, JIT, the core DLL, Windows Defender's first scan) |
+| PC app's slow first start after an update (the author noticed; later starts 1.7 s) | measured 2026-12-09 (section 1, bug 5): ~2.8 s is the first open of 192 new files (most likely Defender); open: a ProGuard release build with fewer jars |
 | **live constellation view** on Receive (the author: in 1.0, 2026-12-04) | done (live check on the phone: next APK); FSK tone energies in its place: an idea |
 | typed core API (DECISIONS I2) | done |
 | **ML modems for the radios, narrow band** (the author: in 1.0, 2026-12-05) | steps 1 and 2 DONE (E35: the air networks work on narrow + FM unchanged, -0.4 dB from 8 dB CNR, ~20.5 dB at 4 dB; the receiver must follow the clock; V2rf = V2 fine-tuned: +3-5 dB at 0-2 dB CNR, the green / magenta edges sharp, worse on a clean channel, so its own id); next: step 3. Steps: (1) the existing networks over the narrow grid (~400-2600 Hz, ~9x the air airtime: 640x480 in ~10 s) through the FM model (E33), at equal airtime against SSTV PD120 and narrow digital, no training; (2) if needed, fine-tuning from the trained weights on narrow + FM (~1-2 h GPU), down to 0 dB, and against the green bar's blurred edges (E27's observation: a loss in luma/chroma or synthetic colour patches); (3) the modem ids, the narrow header: PROTOCOL + vector + DECISIONS |

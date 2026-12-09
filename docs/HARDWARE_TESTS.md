@@ -302,4 +302,7 @@ screenshots in `out/hwtest/run21/screens/`; no audio saved (Settings: Save audio
 | 5 | own Martin M2, no noise | the only one that held sync | MMSSTV, Black Cat slanted |
 | 6 | own Martin M2, real HF noise | not detected at all; the previous picture stayed | both received it |
 
+Mode detection (the author, over the whole session): MMSSTV picked the wrong mode several
+times; Phonon never did (every picture it caught was decoded in the mode sent).
+
 Findings in ROADMAP 4 (Receiver: SSTV from a WebSDR; Apps: loopback input, live refresh).
