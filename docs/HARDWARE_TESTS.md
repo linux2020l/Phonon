@@ -76,7 +76,9 @@ Laptop left speaker -> Galaxy S23+ (app), unless noted. Complete = picture byte-
 | ultra-\* | complete | | | up to 64qam complete |
 | air-analog, neural (DeepJSCC) | PSNR 34 / 31 dB at 720p | PSNR 25.5 / 29.7 dB | | analog PSNR 24 dB |
 
-Not yet live: room-\* with the air header (TX-7) at 2-3 m; anything through a radio.
+Through a radio (run 23, two FRS handhelds, acoustic at both ends): narrow-16qam complete
+4 of 4 (1080x1050 and 1920x1080). Not yet live: room-\* with the air header (TX-7) at 2-3 m;
+a radio through a cable; SSB.
 
 ## 4. Waiting for a live test
 
@@ -285,6 +287,25 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
 3. Found live only: the postamble (a header after "done") looked like a new transmission and
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
+
+### Run 23 (2026-12-07 17:52-18:06): narrow-16qam through two FRS handhelds
+
+The author's test, written down 2026-12-10 from the author's account and the phone's
+`received` folder. Laptop (the PC app) -> close to one Cobra FRS-100's microphone, low
+volume -> over the air, indoors -> the second handheld's speaker -> close to the S23+ (app).
+No cable at either end; how the transmitter was keyed (VOX or PTT by hand) was not noted.
+Save audio was off: no recordings, so no SNR.
+
+| picture | modem | result |
+|---|---|---|
+| 1920x1080 (WebP 96 kB) | narrow-16qam | complete |
+| 1080x1050 (WebP 37 kB), three times | narrow-16qam | complete (the third saved as `picture.webp`) |
+
+1. The author: pictures of 10 s to 5 min on air, narrow-16qam passed every time.
+2. The author remembers a "64qam" passing unsteadily; no narrow 64QAM modem exists (narrow
+   is bpsk / qpsk / 16qam) and no such picture was saved: not counted.
+3. Next time: Save audio on, to measure the margin (ROADMAP: profile and modulation chosen
+   apart, narrow up to 4096QAM).
 
 ### Run 22 (2026-12-09 evening): SSTV on 80 m through a WebSDR, beside MMSSTV and Black Cat
 

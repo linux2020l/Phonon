@@ -69,6 +69,15 @@ progress: at 0.4 s it would take 14-18 % of a core (Martin M2, Robot 36). It now
 identical. "Rows only" (the core hands only the new rows, not a PNG) is postponed: ~6 ms a
 event on the PC; measure on the phone when at hand, do it only if it shows there.
 
+**Next, design first (the author 2026-12-10): profile and modulation chosen apart.** Today a
+modem is a fixed pair (`narrow-16qam`, `air-64qam`, ...): narrow stops at 16QAM, though
+narrow-16qam passed every time through two FRS handhelds (HARDWARE_TESTS run 23). The author:
+every profile with every modulation (narrow up to 4096QAM: a good transceiver may carry it);
+for now the missing pairs as new modem ids appended to MODEM_IDS (no header change: the header
+is tidied, dead bits removed, before the release); the custom band (`@LO-HI`) removed from
+every modem, the UI keeping the modulation and the options under it (a UI proposal for the
+author). Each new pair checked with `sweep.py` against theory.
+
 **Next small feature (agreed 2026-12-09, after item 4c): a faster digital picture preview.**
 A WebP picture's preview updates each time its received start grows by 10 % of K
 (`rx.rs` `PARTIAL_STEP`): ~10 updates a picture whatever its length (a 60 s picture: one every
