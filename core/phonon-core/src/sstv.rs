@@ -1142,23 +1142,49 @@ fn sync_snr(bb: &Baseband, a: f64, b: f64, m: &Mode, off: f64) -> f64 {
 }
 
 /// d[n] = z[n] z*[n-1] after a low-pass as narrow as the mode allows (sstv._mode_products).
-fn mode_products(bb: &Baseband, m: &Mode) -> Vec<C> {
+/// The pixel band's half-width (Hz) for a picture's SNR (bug 4a, HARDWARE_TESTS run 22): the
+/// mode's own (`wide`: what its pixel rate needs) from 30 dB up, PIXEL_BAND_LOW_HZ from 10 dB
+/// down, geometric between. A pixel is the power-weighted frequency in this band, and the
+/// noise in it pulls the pixel toward the noise's middle: through a WebSDR's SSB filter
+/// (noise up to ~2300 Hz, its middle ~1300) a picture at 0 dB lost half its brightness
+/// (mean 126 -> ~60) with the wide band. +-500 Hz still holds the video band (1500-2300
+/// Hz) and keeps the mean within ~5; it costs ~1 dB of sharpness on a clean picture, so
+/// clean pictures keep the wide band. A non-finite SNR (not measured): the wide band.
+fn pixel_band(wide: f64, snr_db: f64) -> f64 {
+    if !snr_db.is_finite() || wide <= PIXEL_BAND_LOW_HZ {
+        return wide;
+    }
+    let x = ((snr_db - 10.0) / 20.0).clamp(0.0, 1.0);
+    PIXEL_BAND_LOW_HZ * (wide / PIXEL_BAND_LOW_HZ).powf(x)
+}
+
+const PIXEL_BAND_LOW_HZ: f64 = 500.0;
+
+/// The products the pixels are read from: the baseband, low-passed to the pixel band
+/// (centred on the picture's tuning, 1900 + off Hz, so a narrow band keeps both ends of
+/// the video band), times its own conjugate one sample earlier.
+fn mode_products(bb: &Baseband, m: &Mode, snr_db: f64, off: f64) -> Vec<C> {
     let min_scan = m.line.iter()
         .filter_map(|s| if let Seg::Scan(_, ms) = s { Some(*ms) } else { None })
         .fold(f64::INFINITY, f64::min);
     let pixel_s = min_scan / m.width as f64 / 1000.0;
-    let band = HALF_BAND.min(1.25 * (400.0 + 0.5 / pixel_s));
+    let wide = HALF_BAND.min(1.25 * (400.0 + 0.5 / pixel_s));
+    let band = pixel_band(wide, snr_db);
     let filtered;
     let z: &[C] = if band < HALF_BAND * 0.9 {
         let g = firwin(63, band, RX_SR);
+        // the low-pass moved to +off: h[k] = g[k] e^(j w (k - 31)) (g is symmetric about 31,
+        // so the delay stays 31 samples); off = 0 gives g itself
+        let w = 2.0 * PI * off / RX_SR;
+        let h: Vec<C> = g.iter().enumerate().map(|(k, gk)| C::from_polar(*gk, w * (k as f64 - 31.0))).collect();
         let len = bb.z.len() as i64;
         filtered = (0..len)
             .map(|i| {
                 let mut acc = C::new(0.0, 0.0);
-                for (k, gk) in g.iter().enumerate() {
+                for (k, hk) in h.iter().enumerate() {
                     let j = i + 31 - k as i64;
                     if j >= 0 && j < len {
-                        acc += bb.z[j as usize] * gk;
+                        acc += bb.z[j as usize] * hk;
                     }
                 }
                 acc
@@ -1256,7 +1282,7 @@ fn empty_planes(m: &Mode) -> Planes {
 /// width values 0..255) (sstv._render_lines).
 fn render_lines(bb: &Baseband, m: &Mode, line_start: &[f64], r: f64, snr_db: f64,
                 off: f64) -> Planes {
-    let d_mode = mode_products(bb, m);
+    let d_mode = mode_products(bb, m, snr_db, off);
     let w = m.width;
     let mut planes: Planes = vec![];
     let mut acc = 0.0;
@@ -1946,8 +1972,9 @@ mod tests {
     /// An SSB receiver's audio (bug 4): the transmission shifted by `shift_hz` (a mistuned
     /// SSB), white noise at `snr_db` (3 kHz, average), then the receiver's filter, 300-2300 Hz
     /// (a WebSDR's, as in HARDWARE_TESTS run 22: the noise sits unevenly around the tones).
-    /// Into Live in 0.1 s pieces: the final picture (vis, offset Hz, rows, PSNR to the source).
-    fn ssb_link(key: &str, shift_hz: f64, snr_db: f64, seed: u64) -> Option<(bool, f64, usize, f64)> {
+    /// Into Live in 0.1 s pieces: the final picture (vis, offset Hz, rows, PSNR to the source,
+    /// its mean brightness minus the source's).
+    fn ssb_link(key: &str, shift_hz: f64, snr_db: f64, seed: u64) -> Option<(bool, f64, usize, f64, f64)> {
         use crate::channel::{active_power, Channel, ChannelParams};
         use rustfft::FftPlanner;
         let m = get_mode(key).unwrap();
@@ -1995,7 +2022,8 @@ mod tests {
         let p = done?;
         let rows = p.rows.min(m.height);
         let q = if p.mode.key == key { psnr(&p.image, &img) } else { 0.0 };
-        Some((p.vis, p.offset_hz, rows, q))
+        let mean = |v: &[u8]| v.iter().map(|&b| b as f64).sum::<f64>() / v.len() as f64;
+        Some((p.vis, p.offset_hz, rows, q, mean(&p.image) - mean(&img)))
     }
 
     /// Bug 4 (HARDWARE_TESTS run 22): through a WebSDR-like SSB filter the VIS was not read
@@ -2004,12 +2032,34 @@ mod tests {
     #[test]
     fn vis_and_tuning_through_an_ssb_filter() {
         for (key, shift, snr) in [("scottie-s2", 20.0, 0.0), ("martin-m2", -200.0, 4.0), ("scottie-s2", -50.0, -3.0)] {
-            let (vis, off, rows, q) = ssb_link(key, shift, snr, 3).expect("no picture");
+            let (vis, off, rows, q, _) = ssb_link(key, shift, snr, 3).expect("no picture");
             println!("{key} {shift:+} Hz {snr:+} dB: vis {vis} offset {off:+.1} rows {rows} PSNR {q:.1}");
             assert!(vis && q > 0.0, "{key} {shift:+} Hz {snr:+} dB: VIS not read (or another mode)");
             assert!((off - shift).abs() < 3.0, "{key}: offset {off:+.1} for {shift:+}");
             assert_eq!(rows, 256, "{key}");
         }
+    }
+
+    /// Bug 4a (HARDWARE_TESTS run 22): through an SSB filter the noise pulled every pixel toward
+    /// black (Martin M2 at 0 dB: mean -60 of 255, PSNR 9.2 dB); the pixel band narrows with
+    /// the SNR (pixel_band). Each case failed before.
+    #[test]
+    fn pixels_keep_their_brightness_in_ssb_noise() {
+        for (key, shift, snr) in [("martin-m2", -50.0, 0.0), ("scottie-s2", -50.0, 4.0)] {
+            let (_, _, _, q, dm) = ssb_link(key, shift, snr, 3).expect("no picture");
+            println!("{key} {shift:+} Hz {snr:+} dB: PSNR {q:.1}, mean {dm:+.1}");
+            assert!(dm.abs() < 10.0, "{key}: mean off by {dm:+.1}");
+            assert!(q > 15.0, "{key}: PSNR {q:.1}");
+        }
+    }
+
+    #[test]
+    fn pixel_band_wide_when_clean_narrow_in_noise() {
+        assert_eq!(pixel_band(1700.0, f64::INFINITY), 1700.0);
+        assert_eq!(pixel_band(1700.0, 35.0), 1700.0);
+        assert_eq!(pixel_band(1700.0, 5.0), PIXEL_BAND_LOW_HZ);
+        let mid = pixel_band(1700.0, 20.0);
+        assert!((mid - (500.0f64 * 1700.0).sqrt()).abs() < 1e-9, "{mid}");
     }
 
     /// The table behind the test above (by hand: `cargo test --release -p phonon-core
@@ -2022,7 +2072,7 @@ mod tests {
                 for snr in [10.0, 4.0, 0.0, -3.0, -6.0] {
                     let r = ssb_link(key, shift, snr, 3);
                     println!("SSB {key} shift {shift:+} snr {snr:+}: {}", match r {
-                        Some((v, o, rows, q)) => format!("vis {v} off {o:+.0} (err {:+.0}) rows {rows} psnr {q:.1}", o - shift),
+                        Some((v, o, rows, q, dm)) => format!("vis {v} off {o:+.0} (err {:+.0}) rows {rows} psnr {q:.1} mean {dm:+.0}", o - shift),
                         None => "nothing".into() });
                 }
             }

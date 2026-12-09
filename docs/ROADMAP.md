@@ -35,10 +35,14 @@ under "Lower priority" wait. Each step: a design, the author's yes, then code (R
 4. **SSTV picture not detected in HF noise**: done 2026-12-09 (RX-17): the tuning from the
    strongest tone (`tone_peak`) instead of freq(), which a WebSDR's SSB filter pulled by
    15-200 Hz: VIS read through that filter from +10 dB down to -3 dB (before: not even at
-   +10 dB), tuning within 1 Hz; run 22's weak picture: VIS read, +19.9 Hz, 256 rows. Next
-   (each a design first): (a) the pixel brightness in noise: our picture darker and noisier
-   than MMSSTV's / Black Cat's from the same audio (likely the same pull in pixel_freq);
-   (b) a picture joined mid-way (no VIS) starts at row 0: find the line index from the
+   +10 dB), tuning within 1 Hz; run 22's weak picture: VIS read, +19.9 Hz, 256 rows.
+   (a) done 2026-12-09 (RX-18): the pixel band narrows with the picture's SNR (the mode's
+   own from 30 dB, +-500 Hz from 10 dB down, centred on the tuning): through an SSB filter
+   the mean brightness no longer falls (Martin M2 at 0 dB: -60 -> -1 of 255), PSNR at
+   0-4 dB +6-8 dB; clean pictures unchanged (no noise identical, 40 dB within -0.3 dB);
+   run 22's weak picture as bright as Black Cat's through a virtual cable. Next (each a
+   design first): (d) Scottie S2 at 0 dB with +20 Hz stays at ~8 dB PSNR where Martin M2
+   reaches 16 (something Scottie-specific); (b) a picture joined mid-way (no VIS) starts at row 0: find the line index from the
    buffer (a targeted VIS search at the ~256 possible places, the rhythm's first pulse, or
    the end); (c) no-VIS detection waits for a 20 s window.
 5. **PC app's slow first start after an update**: measured 2026-12-09: 4.5 s to the window
@@ -73,7 +77,7 @@ phone; `NewUiActivity` -> `MainActivity` (all in section 4).
 - **Final UI polish**; UI v2 (the mockup's look, `org.phonon.ui2`) is paused until the
   author decides; the loser of v1 / v2 is deleted then (snapshot "UI v2"). At its very end:
   details and icons to redraw, which look better in the mockup artifact (the author lists them).
-- **APK + live checks + checkpoint tag TX-8 / RX-17** (with the phone): HARDWARE_TESTS 4,
+- **APK + live checks + checkpoint tag TX-8 / RX-18** (with the phone): HARDWARE_TESTS 4,
   including the notifications' phone check (notifications done 2026-12-05: `Notices`,
   Android `TransmitService` + `ReceivedNotice`, the PC tray, toasts and taskbar bar).
 - Radio cable test (section 5); the related-projects experiments (section 4); the 1.0

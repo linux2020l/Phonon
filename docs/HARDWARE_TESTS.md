@@ -297,14 +297,21 @@ laptop's microphone (a worse input than Phonon's). Audio and clips in `out/hwtes
 | picture | signal | Phonon RX-16 | RX-17 (bug 4) | others |
 |---|---|---|---|---|
 | 20:13, Scottie S2, joined mid-picture (no VIS), a dark picture | strong; FSK-ID at 2117/2144 Hz | found by its sync pulses after 20 s, tuning **+217 Hz** (true +11..+44) | tuning +62 Hz | - |
-| 20:36, Scottie S2 with VIS, weak (~-3 dB) | VIS leader at 1919 Hz (+19), FSK-ID +17 | VIS **not read** (leader read -45 Hz); found by its pulses, tuning 0, 188 of 256 rows, noise | VIS read, tuning +19.9, 256 rows, the scene's shape in place (darker and noisier than the others) | MMSSTV and Black Cat: the whole scene (sky, horizon, dark ground) from the worse input |
+| 20:36, Scottie S2 with VIS, weak (~-3 dB) | VIS leader at 1919 Hz (+19), FSK-ID +17 | VIS **not read** (leader read -45 Hz); found by its pulses, tuning 0, 188 of 256 rows, noise | VIS read, tuning +19.9, 256 rows, the scene's shape in place (darker and noisier than the others; RX-18: as bright as Black Cat's) | MMSSTV and Black Cat: the whole scene (sky, horizon, dark ground) from the worse input |
 
 Cause (bug 4): freq() (the power-weighted frequency) is pulled toward the middle of the
 noise the receiver's SSB filter lets through (here up to ~2300 Hz), so the leader and the
 sync pulses read tens to ~200 Hz off and the VIS's tone checks looked at the wrong
-frequencies. Fixed in RX-17 (tone_peak). Left: the pixel brightness in noise (our picture
-darker than MMSSTV's, likely the same pull) and a picture joined mid-way starts at row 0
-(ROADMAP 4).
+frequencies. Fixed in RX-17 (tone_peak).
+
+Later the same evening the author installed VB-CABLE, so MMSSTV and Black Cat heard the weak
+clip digitally: both showed a brighter scene than RX-17 (Black Cat a little the best; what
+the picture shows is unclear: blurred letters, something green top right). The cause was
+the same pull in the pixels (the noise's middle ~1300 Hz, below black): RX-18 narrows the
+pixel band with the SNR; the clip's mean brightness 22 -> 70 of 255, the scene now as
+bright as Black Cat's. Control: a clean Robot 36 (BBC test card F, from the Signal
+Identification Wiki, 19 dB, `control_robot36_wiki_2057.wav`) decodes the same. Left: a
+picture joined mid-way starts at row 0 (ROADMAP 1 item 4b).
 
 ### Run 21 (2026-12-09): SSTV beside MMSSTV and Black Cat SSTV, a WebSDR and the author's own
 
