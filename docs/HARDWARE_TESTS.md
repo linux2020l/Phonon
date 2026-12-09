@@ -286,6 +286,26 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
 
+### Run 22 (2026-12-09 evening): SSTV on 80 m through a WebSDR, beside MMSSTV and Black Cat
+
+The PC app (TX-8 / RX-16), input "Loopback: default output", Save audio on; the WebSDR on
+80 m (LSB, ~3.73 MHz) in a browser. MMSSTV could not take the loopback (its "Stereo Mix" gave
+silence), so MMSSTV and Black Cat SSTV heard the saved audio played from the phone into the
+laptop's microphone (a worse input than Phonon's). Audio and clips in `out/hwtest/run22/`
+(`clip_scottie2_weak_vis_2036.wav` 80 s, `clip_scottie2_dark_novis_2013.wav` 42 s).
+
+| picture | signal | Phonon RX-16 | RX-17 (bug 4) | others |
+|---|---|---|---|---|
+| 20:13, Scottie S2, joined mid-picture (no VIS), a dark picture | strong; FSK-ID at 2117/2144 Hz | found by its sync pulses after 20 s, tuning **+217 Hz** (true +11..+44) | tuning +62 Hz | - |
+| 20:36, Scottie S2 with VIS, weak (~-3 dB) | VIS leader at 1919 Hz (+19), FSK-ID +17 | VIS **not read** (leader read -45 Hz); found by its pulses, tuning 0, 188 of 256 rows, noise | VIS read, tuning +19.9, 256 rows, the scene's shape in place (darker and noisier than the others) | MMSSTV and Black Cat: the whole scene (sky, horizon, dark ground) from the worse input |
+
+Cause (bug 4): freq() (the power-weighted frequency) is pulled toward the middle of the
+noise the receiver's SSB filter lets through (here up to ~2300 Hz), so the leader and the
+sync pulses read tens to ~200 Hz off and the VIS's tone checks looked at the wrong
+frequencies. Fixed in RX-17 (tone_peak). Left: the pixel brightness in noise (our picture
+darker than MMSSTV's, likely the same pull) and a picture joined mid-way starts at row 0
+(ROADMAP 4).
+
 ### Run 21 (2026-12-09): SSTV beside MMSSTV and Black Cat SSTV, a WebSDR and the author's own
 
 The PC app (v0.3.1, TX-8 / RX-15), MMSSTV 1.13A and Black Cat SSTV side by side. Pictures from

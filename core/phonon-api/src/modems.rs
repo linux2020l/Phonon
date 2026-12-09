@@ -68,7 +68,7 @@ pub(crate) fn text(modem: &str, field: &str) -> &'static str {
     row(modem).and_then(|r| r[field].as_str()).unwrap_or("")
 }
 
-/// "Phonon v0.3.1 · TX-8 · RX-16 · Rust core"
+/// "Phonon v0.3.1 · TX-8 · RX-17 · Rust core"
 pub fn about() -> String {
     let t = table();
     format!("Phonon v{} · {} · {} · Rust core", t["app_version"].as_str().unwrap_or("?"),

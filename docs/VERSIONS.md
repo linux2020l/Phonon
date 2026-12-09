@@ -15,11 +15,11 @@ Commit ids below are those of the history rewritten on 2026-12-04 (the public re
 | program | **v0.3.1** (2026-12-05: bug reports from the app, beta notice; v0.3.0 2026-12-05: the first public beta; v0.2 2026-11-28: both apps on the Rust core, Android without Python) | the file `VERSION` in the repository root (read by both Gradle builds and `versions.py`) |
 | protocol (on-air format) | header **v8** | `header.VERSION`, sent in every header |
 | transmitter | **TX-8** | `TX_VERSION` |
-| receiver | **RX-16** | `RX_VERSION` |
+| receiver | **RX-17** | `RX_VERSION` |
 | baselines | `out/regress/live_tx8.json` (171 live transmissions, 106 complete), `sim_tx8.json` (240 simulations, 176 complete) | `stream_regress` |
 
-Both apps show it as **Phonon v0.3.1 · TX-8 · RX-16 · Rust core**. Full name of a setup:
-**Phonon TX-8 / RX-16 · ADP-1 · air-4096qam** (program, transmitter / receiver, PHY
+Both apps show it as **Phonon v0.3.1 · TX-8 · RX-17 · Rust core**. Full name of a setup:
+**Phonon TX-8 / RX-17 · ADP-1 · air-4096qam** (program, transmitter / receiver, PHY
 profile with its spec revision, modulation; DECISIONS A6).
 
 ## Rules
@@ -52,7 +52,7 @@ profile with its spec revision, modulation; DECISIONS A6).
 | `checkpoint-android-core-live` | 192876d (2026-11-28) | the Android app on the Rust core: laptop <-> phone live tests passed (picture, text, file, sealed, analog) (TX-5, RX-10). |
 | `ui-v1` | 6544378 (2026-12-03) | the UI before UI v2 (with the transmit queue); a UI state, not a live checkpoint (TX-7, RX-14). |
 
-Waiting: a checkpoint for TX-8 / RX-16 after the live room tests with the next APK.
+Waiting: a checkpoint for TX-8 / RX-17 after the live room tests with the next APK.
 
 ## Transmitter
 
@@ -89,4 +89,5 @@ Results of RX-1 .. RX-10 are `live_regress.py` runs of the Python receiver; from
 | RX-13 | 418ea5b | frequency offset from the cyclic prefixes on a segment's first OFDM block, kept when it decodes strictly more (DECISIONS C8, DESIGN E32: the preamble's is reverberation-biased) | live 177/177 and sim 240/240 identical to RX-12; E32 rooms room-bpsk 55/55 -> 68/67, room-qpsk 56/60 -> 69/73 (20/35 dB) |
 | RX-14 | 5eb0706 | the end of the input is searched: `flush` searches the front end's delayed tail and reads a header with the audio there is (DECISIONS C10, DESIGN E33: a single-segment narrow-16qam whose start a VOX ate, ending at the end of a file, was not found at all) | live 171/171 and sim 240/240 identical to TX-7 (`live_rx14.json`, `sim_rx14.json` = the current baselines); E33 VOX narrow-16qam without lead-in: 300 ms attack 0 -> 2 of 2, complete up to 0.9 s |
 | RX-15 | 9878e8f | a file fed in pieces (the apps' "open recording", decode.py) takes a finished neural decoder's thread in: such a file hung the receiver since 12-02 (live listening was not hit) | live 171/171 and sim 240/240 identical to RX-14 (`live_rx15.json`, `sim_rx15.json` = the current baselines; the regress settles every thread, so it never met the hang); a neural picture from a file: hung -> decoded (stream test, `test_cli`, abtest `all`) |
-| RX-16 | (this commit) | classic SSTV: the final picture (`finish()`) times each line by its own sync pulse when the clock wandered (walked with a prediction, +-2 ms; smoothed by a robust local line over +-8 lines); a steady clock (every line within a pixel of one straight fit) keeps the RX-15 timing. Simulator: `clock_wander` (channel.rs) | live 171/171 and sim 240/240 identical (no SSTV in either corpus); SSTV through +-1500 ppm / 20 s wander: Martin M2 final 10.1 -> 23.4 dB, Robot 36 8.7 -> 23.8 dB PSNR (`final_picture_survives_a_wandering_clock`); steady clocks 0 / 300 ppm, 4-15 dB SNR: unchanged |
+| RX-16 | e8331c0 | classic SSTV: the final picture (`finish()`) times each line by its own sync pulse when the clock wandered (walked with a prediction, +-2 ms; smoothed by a robust local line over +-8 lines); a steady clock (every line within a pixel of one straight fit) keeps the RX-15 timing. Simulator: `clock_wander` (channel.rs) | live 171/171 and sim 240/240 identical (no SSTV in either corpus); SSTV through +-1500 ppm / 20 s wander: Martin M2 final 10.1 -> 23.4 dB, Robot 36 8.7 -> 23.8 dB PSNR (`final_picture_survives_a_wandering_clock`); steady clocks 0 / 300 ppm, 4-15 dB SNR: unchanged |
+| RX-17 | (this commit) | classic SSTV: the tuning from the strongest tone (`tone_peak`: energy over +-250 Hz, a 5 Hz grid + a parabola) for the VIS leader (after a looser cheap gate; the best alignment searched over 0.35 s) and for a picture found by its sync pulses, instead of the power-weighted frequency a receiver's SSB filter pulls (HARDWARE_TESTS run 22) | live and sim identical (no SSTV in either corpus); simulated SSB link (300-2300 Hz, offsets -200..+150): VIS read from +10 down to -3 dB, before not at +10 dB; tuning error 15-200 -> <1 Hz; run 22's weak Scottie S2: VIS read, 256 rows (before 188, no VIS); idle CPU on real noise 2.8 % both |

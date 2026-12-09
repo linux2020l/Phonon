@@ -607,6 +607,50 @@ impl Baseband {
         c[i] + (c[i + 1] - c[i]) * frac
     }
 
+    /// The tuning offset (Hz, within +-`span`) at which a tone near `centre` is strongest,
+    /// its energy summed over the windows [a, b) s (each window coherent, the windows not:
+    /// a sync pulse's phase depends on the picture before it). Bug 4: the power-weighted
+    /// frequency (freq()) is pulled toward the middle of whatever noise the receiver's filter
+    /// lets through (a WebSDR's SSB filter ends at ~2300 Hz, so the leader read ~1850 for
+    /// 1919 Hz and the VIS was dropped); a peak is not. A 5 Hz grid, then a parabola
+    /// through the best point and its neighbours.
+    fn tone_peak(&self, centre: f64, wins: &[(f64, f64)], span: f64) -> f64 {
+        let energy = |off: f64| -> f64 {
+            let w = -2.0 * PI * (centre + off - F_LEADER) / RX_SR;
+            let step = C::from_polar(1.0, w);
+            let mut total = 0.0;
+            for &(a, b) in wins {
+                let (ia, ib) = (self.idx(a), self.idx(b));
+                if ib <= ia {
+                    continue;
+                }
+                // the rotation advanced by multiplication (one complex product a sample)
+                let mut rot = C::from_polar(1.0, w * ia as f64);
+                let mut s = C::new(0.0, 0.0);
+                for n in ia..ib {
+                    s += self.z[n] * rot;
+                    rot *= step;
+                }
+                total += s.norm_sqr() / (ib - ia) as f64;
+            }
+            total
+        };
+        const STEP: f64 = 5.0;
+        let n = (span / STEP).round() as i64;
+        let e: Vec<f64> = (-n..=n).map(|k| energy(k as f64 * STEP)).collect();
+        let i = argmax(&e);
+        let best = (i as i64 - n) as f64 * STEP;
+        if i == 0 || i == e.len() - 1 {
+            return best;
+        }
+        let (l, c, r) = (e[i - 1], e[i], e[i + 1]);
+        let d = l - 2.0 * c + r;
+        if d >= 0.0 {
+            return best;
+        }
+        best + STEP * 0.5 * (l - r) / d
+    }
+
     /// Power-weighted frequency (Hz) over [a, b) seconds.
     pub fn freq(&self, a: f64, b: f64) -> f64 {
         let s = Self::at(&self.s, self.n, b) - Self::at(&self.s, self.n, a);
@@ -647,14 +691,29 @@ pub fn find_vis(bb: &Baseband, start_s: f64) -> Vec<(f64, f64)> {
     }
     let mut off = vec![0.0; t.len()];
     let mut score = vec![0.0; t.len()];
+    // (time, offset) of the last tone_peak: a leader's offset holds for its whole length
+    let mut peak: Option<(f64, f64)> = None;
     for (i, &ti) in t.iter().enumerate() {
         let f1 = bb.freq(ti + 0.02, ti + 0.28);
         let f2 = bb.freq(ti + 0.33, ti + 0.59);
         let c1 = bb.coherence(ti + 0.02, ti + 0.28);
         let c2 = bb.coherence(ti + 0.33, ti + 0.59);
-        let o = (f1 + f2) / 2.0 - F_LEADER;
+        let rough = (f1 + f2) / 2.0 - F_LEADER;
+        // a cheap gate only (noise pulls freq() by up to ~150 Hz, both halves alike)
+        if !((f1 - f2).abs() < 60.0 && rough.abs() < 400.0 && c1 > 0.2 && c2 > 0.2) {
+            off[i] = rough;
+            continue;
+        }
+        let o = match peak {
+            Some((tp, op)) if ti - tp < 0.1 => op,
+            _ => {
+                let op = bb.tone_peak(F_LEADER, &[(ti + 0.02, ti + 0.28), (ti + 0.33, ti + 0.59)], 250.0);
+                peak = Some((ti, op));
+                op
+            }
+        };
         off[i] = o;
-        if !((f1 - f2).abs() < 30.0 && o.abs() < 250.0 && c1 > 0.2 && c2 > 0.2) {
+        if o.abs() >= 250.0 {
             continue;
         }
         let e = bb.tone_exact(F_SYNC + o, ti + 0.301, ti + 0.309)
@@ -671,8 +730,11 @@ pub fn find_vis(bb: &Baseband, start_s: f64) -> Vec<(f64, f64)> {
             i += 1;
             continue;
         }
+        // the best alignment within a leader's half from the first that scores (the wider
+        // gate of bug 4 lets the score start up to ~0.3 s early: the break and start-bit
+        // checks fail there, so the true alignment still scores highest)
         let mut j = i;
-        while j < t.len() && t[j] - t[i] < 0.06 {
+        while j < t.len() && t[j] - t[i] < 0.35 {
             j += 1;
         }
         let k = i + argmax(&score[i..j]);
@@ -1338,13 +1400,15 @@ fn detect_without_vis(bb: &Baseband, min_score: f64) -> Option<(&'static Mode, f
     if score < min_score {
         return None;
     }
-    let fs: Vec<f64> = (0..40)
+    // the tuning: the strongest tone over up to 40 sync pulses' middles (bug 4: the median
+    // of freq() read +217 Hz for +11 on a dark picture, HARDWARE_TESTS run 22)
+    let wins: Vec<(f64, f64)> = (0..40)
         .map(|i| p0 + i as f64 * m.line_ms() / 1000.0)
-        .filter(|q| q + m.sync_ms / 1000.0 < bb.seconds)
-        .map(|q| bb.freq(q + 0.0015, q + m.sync_ms / 1000.0 - 0.0015))
+        .filter(|q| *q >= 0.0 && q + m.sync_ms / 1000.0 < bb.seconds)
+        .map(|q| (q + 0.0015, q + m.sync_ms / 1000.0 - 0.0015))
         .collect();
-    let mut off = median(&fs) - F_SYNC;
-    if off.abs() > 250.0 || !off.is_finite() {
+    let mut off = if wins.is_empty() { 0.0 } else { bb.tone_peak(F_SYNC, &wins, 250.0) };
+    if off.abs() >= 250.0 || !off.is_finite() {
         off = 0.0;
     }
     Some((m, off, p0))
@@ -1877,6 +1941,92 @@ mod tests {
         let (last, done) = (last.expect("no live picture"), done.expect("no final picture"));
         let n = last.rows.min(done.rows) * m.width * 3;
         (psnr(&last.image[..n], &img[..n]), psnr(&done.image[..n], &img[..n]))
+    }
+
+    /// An SSB receiver's audio (bug 4): the transmission shifted by `shift_hz` (a mistuned
+    /// SSB), white noise at `snr_db` (3 kHz, average), then the receiver's filter, 300-2300 Hz
+    /// (a WebSDR's, as in HARDWARE_TESTS run 22: the noise sits unevenly around the tones).
+    /// Into Live in 0.1 s pieces: the final picture (vis, offset Hz, rows, PSNR to the source).
+    fn ssb_link(key: &str, shift_hz: f64, snr_db: f64, seed: u64) -> Option<(bool, f64, usize, f64)> {
+        use crate::channel::{active_power, Channel, ChannelParams};
+        use rustfft::FftPlanner;
+        let m = get_mode(key).unwrap();
+        let img = card(m);
+        let mut x = vec![0.0; 3 * 48000];
+        x.extend(transmit(&img, m, SR, true).iter().map(|v| *v as f64 * 0.5));
+        x.extend(vec![0.0; 48000]);
+        let power = active_power(&x);
+        let y = Channel::run(ChannelParams { snr_db: Some(snr_db), signal_power: power, seed, ..Default::default() }, &x);
+        // shift + filter in one FFT: keep the positive band, move it by shift_hz, mirror
+        let n = y.len();
+        let mut v: Vec<C> = y.iter().map(|&s| C::new(s, 0.0)).collect();
+        let mut planner = FftPlanner::new();
+        planner.plan_fft_forward(n).process(&mut v);
+        let df = 48000.0 / n as f64;
+        let k_shift = (shift_hz / df).round() as i64;
+        let mut w = vec![C::new(0.0, 0.0); n];
+        for k in 1..n / 2 {
+            let f_src = k as f64 * df;
+            let kd = k as i64 + k_shift;
+            let f_dst = kd as f64 * df;
+            // the signal's tones are shifted; the receiver's filter acts on the shifted audio
+            if kd > 0 && (kd as usize) < n / 2 && (300.0..2300.0).contains(&f_dst) && f_src > 0.0 {
+                w[kd as usize] = v[k] * 2.0;
+            }
+        }
+        planner.plan_fft_inverse(n).process(&mut w);
+        let z: Vec<f64> = w.iter().map(|c| c.re / n as f64).collect();
+        let mut live = Live::new(true);
+        let mut done = None;
+        for piece in z.chunks(4800) {
+            live.feed(piece);
+            for e in live.take_events() {
+                if let LiveEvent::Done(p) = e {
+                    done.get_or_insert(p);
+                }
+            }
+        }
+        live.flush();
+        for e in live.take_events() {
+            if let LiveEvent::Done(p) = e {
+                done.get_or_insert(p);
+            }
+        }
+        let p = done?;
+        let rows = p.rows.min(m.height);
+        let q = if p.mode.key == key { psnr(&p.image, &img) } else { 0.0 };
+        Some((p.vis, p.offset_hz, rows, q))
+    }
+
+    /// Bug 4 (HARDWARE_TESTS run 22): through a WebSDR-like SSB filter the VIS was not read
+    /// even at +10 dB (the leader's offset read by freq() was pulled by the noise) and a
+    /// picture's tuning was off by 15-200 Hz; tone_peak reads both. Each case failed before.
+    #[test]
+    fn vis_and_tuning_through_an_ssb_filter() {
+        for (key, shift, snr) in [("scottie-s2", 20.0, 0.0), ("martin-m2", -200.0, 4.0), ("scottie-s2", -50.0, -3.0)] {
+            let (vis, off, rows, q) = ssb_link(key, shift, snr, 3).expect("no picture");
+            println!("{key} {shift:+} Hz {snr:+} dB: vis {vis} offset {off:+.1} rows {rows} PSNR {q:.1}");
+            assert!(vis && q > 0.0, "{key} {shift:+} Hz {snr:+} dB: VIS not read (or another mode)");
+            assert!((off - shift).abs() < 3.0, "{key}: offset {off:+.1} for {shift:+}");
+            assert_eq!(rows, 256, "{key}");
+        }
+    }
+
+    /// The table behind the test above (by hand: `cargo test --release -p phonon-core
+    /// explore_ssb -- --ignored --nocapture`, ~2 min).
+    #[test]
+    #[ignore]
+    fn explore_ssb() {
+        for key in ["scottie-s2", "martin-m2"] {
+            for shift in [-200.0, -50.0, 20.0, 150.0] {
+                for snr in [10.0, 4.0, 0.0, -3.0, -6.0] {
+                    let r = ssb_link(key, shift, snr, 3);
+                    println!("SSB {key} shift {shift:+} snr {snr:+}: {}", match r {
+                        Some((v, o, rows, q)) => format!("vis {v} off {o:+.0} (err {:+.0}) rows {rows} psnr {q:.1}", o - shift),
+                        None => "nothing".into() });
+                }
+            }
+        }
     }
 
     /// Bug 3 (ROADMAP 1): a receiver clock that wanders (a WebSDR's, +-1500 ppm over 20 s)

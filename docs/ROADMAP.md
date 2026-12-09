@@ -22,8 +22,8 @@ under "Lower priority" wait. Each step: a design, the author's yes, then code (R
    really used in the listening status; the list's error logged). Left: the author's live
    check (switch Windows' output while listening; a named output unplugged must stop with
    an error), then the phone's input routing on the S23+.
-2. **SSTV recordings** (the author, ~30 min, after 1): WebSDR pictures and the author's own
-   Martin M2 with real HF noise, with Save audio and auto-save on, beside MMSSTV.
+2. **SSTV recordings**: first ones 2026-12-09 (HARDWARE_TESTS run 22: two Scottie S2 on 80 m).
+   More wanted, especially a picture with its VIS on 20 m and the author's own Martin M2.
 3. **SSTV `finish()`**: done 2026-12-09 (RX-16): each line timed by its own sync pulse when
    the clock wandered; a robust local line over +-8 lines (the first line's pulse, merged with
    the VIS, reads ~1.2 ms early and must not pull its neighbours); a steady clock keeps the
@@ -32,7 +32,15 @@ under "Lower priority" wait. Each step: a design, the author's yes, then code (R
    wander, the final one fixes it); (b) a clean wandering picture stays ~10 dB below a steady
    one (one pixel rate per picture, not per line); (c) check on the author's WebSDR
    recordings (bug 2): the regression corpus has no SSTV.
-4. **SSTV picture not detected in HF noise** (same item, b): needs the recordings of 2.
+4. **SSTV picture not detected in HF noise**: done 2026-12-09 (RX-17): the tuning from the
+   strongest tone (`tone_peak`) instead of freq(), which a WebSDR's SSB filter pulled by
+   15-200 Hz: VIS read through that filter from +10 dB down to -3 dB (before: not even at
+   +10 dB), tuning within 1 Hz; run 22's weak picture: VIS read, +19.9 Hz, 256 rows. Next
+   (each a design first): (a) the pixel brightness in noise: our picture darker and noisier
+   than MMSSTV's / Black Cat's from the same audio (likely the same pull in pixel_freq);
+   (b) a picture joined mid-way (no VIS) starts at row 0: find the line index from the
+   buffer (a targeted VIS search at the ~256 possible places, the rhythm's first pulse, or
+   the end); (c) no-VIS detection waits for a 20 s window.
 5. **PC app's slow first start after an update**: measured 2026-12-09: 4.5 s to the window
    the first time after an install, 1.6 s after; 1.8 s when the files were read once
    before. So ~2.8 s is the first open of 192 freshly copied files (most likely Windows
@@ -65,7 +73,7 @@ phone; `NewUiActivity` -> `MainActivity` (all in section 4).
 - **Final UI polish**; UI v2 (the mockup's look, `org.phonon.ui2`) is paused until the
   author decides; the loser of v1 / v2 is deleted then (snapshot "UI v2"). At its very end:
   details and icons to redraw, which look better in the mockup artifact (the author lists them).
-- **APK + live checks + checkpoint tag TX-8 / RX-16** (with the phone): HARDWARE_TESTS 4,
+- **APK + live checks + checkpoint tag TX-8 / RX-17** (with the phone): HARDWARE_TESTS 4,
   including the notifications' phone check (notifications done 2026-12-05: `Notices`,
   Android `TransmitService` + `ReceivedNotice`, the PC tray, toasts and taskbar bar).
 - Radio cable test (section 5); the related-projects experiments (section 4); the 1.0
