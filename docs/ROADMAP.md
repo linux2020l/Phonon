@@ -42,13 +42,13 @@ under "Lower priority" wait. Each step: a design, the author's yes, then code (R
    hardly count). Agreed: no code now; fewer files (a ProGuard release build merging the
    jars) is a release item (section 2).
 
-**Small feature agreed 2026-12-09: live SSTV every 0.4 s, rows only.** `PROGRESS_S` 2.0 ->
-0.4, and a progress event no longer makes the UI fetch the whole picture: today each one
-is a full PNG encoded in the core (`sstv_png`), decoded in Kotlin (1.5 MB of RGB for
-PD290); instead the core hands only the new rows (raw RGB, rows [from, to)) and the UI
-writes them into the picture it keeps; the start and the final picture stay whole (the
-final one re-rendered by `finish()`). Measure `progress()` and the UI's cost on the PC
-first (the phone when at hand). The regression must stay identical.
+**Small feature done 2026-12-09: live SSTV every 0.4 s.** `PROGRESS_S` 2.0 -> 0.4. Measured
+first (PC): a progress event costs 3-7 ms, the PNG ~1 ms in the core and ~5 ms to decode in
+Kotlin; the cost was the new picture's VIS look (`vis_candidate`, 20-70 ms) tied to every
+progress: at 0.4 s it would take 14-18 % of a core (Martin M2, Robot 36). It now has its own
+2 s timer (`VIS_DURING_S`, as before): 2-4.5 % of a core (2 s refresh: ~3 %). Regression
+identical. "Rows only" (the core hands only the new rows, not a PNG) is postponed: ~6 ms a
+event on the PC; measure on the phone when at hand, do it only if it shows there.
 
 **Stage 2, new modems** (in this order)
 1. ML modems for the radios, step 3 (section 2 table: ids, narrow framing, the core's neural
@@ -58,7 +58,7 @@ first (the phone when at hand). The regression must stay identical.
 3. CW receiver, later a transmitter and a CW callsign ID.
 4. The rest of "Modems and format" (section 4) after their measurements.
 
-**Small features, any time**: live SSTV refresh ~0.3-0.5 s; the scan line over the preview
+**Small features, any time**: the scan line over the preview
 while sending (all modes); the compact packet map; "Send without a pause" measured on the
 phone; `NewUiActivity` -> `MainActivity` (all in section 4).
 
@@ -222,9 +222,13 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   warning rather than refuse). The cause is not confirmed: on 12-09 Windows listed
   "Headphones (Realtek)" as present, so either the list lacked it then or the loopback list
   failed; both now show in the status line and the log.
-- The live SSTV picture refreshes every 2 s (`PROGRESS_S`, sstv.rs); MMSSTV / Black Cat draw
-  every line: refresh every ~0.3-0.5 s (cheap: new lines are drawn incrementally; the final
-  picture comes from `finish()`, so the regression should stay identical; measure the phone).
+- The live SSTV picture: done 2026-12-09 (every 0.4 s, section 1).
+- **SSTV listening costs ~7 % of a core with no picture** (measured 2026-12-09, PC): while
+  waiting, `look_for_vis` runs every 1 s (~50 ms: the 2.5 s window's baseband, a 255-tap
+  complex FIR per output sample, + `find_vis`) and `look_without_vis` every 5 s (~97 ms, a
+  20 s window); the phone likely 3-5 times more. Ideas: keep the baseband of the window
+  between looks (only the new 1 s is filtered), a cheap 1900 Hz leader gate before
+  `find_vis`. Measure, then a design for the author.
 - A scan line moving over the picture preview while transmitting, for every mode (SSTV: the
   current line; digital: by the share of the airtime sent) (the author 2026-12-09).
 - **Receiver lab** (the author 2026-12-09; goal: the most robust demodulator with no or

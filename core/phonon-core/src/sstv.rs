@@ -1317,6 +1317,8 @@ struct LivePic {
     end: f64,
     start: f64,
     next: usize,
+    /// when to look again for a new picture's VIS (its own timer: see VIS_DURING_S)
+    next_vis: usize,
 }
 
 /// SSTV while the audio arrives: the port of sstv.LiveReceiver (its docstring explains
@@ -1351,7 +1353,13 @@ const VIS_WINDOW_S: f64 = 2.5;
 const NOVIS_S: f64 = 5.0;
 const NOVIS_WINDOW_S: f64 = 20.0;
 const NOVIS_SCORE: f64 = 0.6;
-const PROGRESS_S: f64 = 2.0;
+/// The live picture's new rows every 0.4 s (was 2 s; MMSSTV draws line by line). Cheap:
+/// 3-7 ms a time on the PC (measured 2026-12-09).
+const PROGRESS_S: f64 = 0.4;
+/// During a picture, a new picture's VIS is looked for every 2 s, on its own timer: one
+/// look costs 20-70 ms (the 2.5 s window's baseband + find_vis), so tied to the 0.4 s
+/// progress it took 14-18 % of a core (Martin M2, Robot 36) instead of ~3 %.
+const VIS_DURING_S: f64 = 2.0;
 const CHUNK_S: f64 = 20.0;
 const FS: f64 = SR as f64;
 
@@ -1413,10 +1421,15 @@ impl Live {
         if self.n >= p.next {
             p.next = self.n + (PROGRESS_S * FS) as usize;
             self.progress();
-            let end = self.pic.as_ref().unwrap().end;
+            let p = self.pic.as_mut().unwrap();
+            let end = p.end;
+            let look = self.n >= p.next_vis;
+            if look {
+                p.next_vis = self.n + (VIS_DURING_S * FS) as usize;
+            }
             if self.now() >= end + 0.2 {
                 self.finish(false);
-            } else if let Some(new) = self.vis_candidate() {
+            } else if let Some(new) = if look { self.vis_candidate() } else { None } {
                 // a new picture's VIS: the sender moved on. Real when no pulse of this
                 // picture falls in the VIS's own 0.6 s (inside a picture a pulse comes every
                 // line); the new picture's pulses, already taken in, are dropped first.
@@ -1496,7 +1509,7 @@ impl Live {
         self.pic = Some(LivePic { m, off, vis, first, pulses: vec![], rho: Default::default(),
                                   done_lines: 0, planes: None, region_to: first - 0.5 * t_line,
                                   a: first, b: t_line, used: 0, end: start + m.seconds(), start,
-                                  next: self.n });
+                                  next: self.n, next_vis: self.n });
         self.trim(((first - 0.5 * t_line - 0.1) * FS).trunc() as i64);
         let pic = self.picture(0);
         self.events.push(LiveEvent::Start(pic));
