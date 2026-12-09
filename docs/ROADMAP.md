@@ -11,19 +11,45 @@ or in other docs means item N of that snapshot.
 Updated 2026-12-09. A finding on the side of a step goes in here, not into the step
 (RULES 3). An item is removed when done; its record lives in DECISIONS / VERSIONS / git.
 
-## 1. Now (in this order, agreed with the author 2026-12-04)
+## 1. Now (agreed with the author 2026-12-09)
 
-1. **Final UI polish**; UI v2 (the mockup's look, `org.phonon.ui2`) is paused until the
-   author decides; the loser of v1 / v2 is deleted then (snapshot "UI v2").
-   At its very end: details and icons to redraw, which look better in the mockup artifact
-   (the author will list them, 2026-12-04).
-2. **Notifications**: done 2026-12-05 (`Notices` in apps/shared; Android `TransmitService`,
-   a media-playback foreground service with file n of m, a bar and Stop, and
-   `ReceivedNotice`, one sounding notification for what came in while the app was away; the
-   PC: a tray icon, a Windows notification per reception, the share on the taskbar button).
-   Left: the phone check (HARDWARE_TESTS 4).
-3. **APK + live checks + checkpoint tag TX-8 / RX-15** (when the author is home with the
-   phone): HARDWARE_TESTS.md section 4.
+Bugs first, then new modems; small features in any order between the big steps; the items
+under "Lower priority" wait. Each step: a design, the author's yes, then code (RULES 3).
+
+**Stage 1, bugs** (in this order; details in section 4)
+1. **Loopback input** (Core and apps): the author chose variant (a): record what Windows
+   plays on its default output and follow it when it changes (headphones plugged in, another
+   device chosen); a saved input that is missing is never replaced silently by the
+   microphone (say so, show the input really used in the listening status); log the device
+   list's error; check the phone's input choice the same way.
+2. **SSTV recordings** (the author, ~30 min, after 1): WebSDR pictures and the author's own
+   Martin M2 with real HF noise, with Save audio and auto-save on, beside MMSSTV.
+3. **SSTV `finish()`** re-renders with one straight timing fit (Receiver: SSTV from a
+   WebSDR, a): a wandering clock in the simulator first, then the recordings.
+4. **SSTV picture not detected in HF noise** (same item, b): needs the recordings of 2.
+5. **PC app's slow first start after an update**: measure the cause first (section 2 table).
+
+**Stage 2, new modems** (in this order)
+1. ML modems for the radios, step 3 (section 2 table: ids, narrow framing, the core's neural
+   receiver follows the clock).
+2. FT8 / FT4 ideas: a-priori header decoding first (helps today's modems too), then a slow
+   FT8-style FSK.
+3. CW receiver, later a transmitter and a CW callsign ID.
+4. The rest of "Modems and format" (section 4) after their measurements.
+
+**Small features, any time**: live SSTV refresh ~0.3-0.5 s; the scan line over the preview
+while sending (all modes); the compact packet map; "Send without a pause" measured on the
+phone; `NewUiActivity` -> `MainActivity` (all in section 4).
+
+**Lower priority** (the author 2026-12-09)
+- **Final UI polish**; UI v2 (the mockup's look, `org.phonon.ui2`) is paused until the
+  author decides; the loser of v1 / v2 is deleted then (snapshot "UI v2"). At its very end:
+  details and icons to redraw, which look better in the mockup artifact (the author lists them).
+- **APK + live checks + checkpoint tag TX-8 / RX-15** (with the phone): HARDWARE_TESTS 4,
+  including the notifications' phone check (notifications done 2026-12-05: `Notices`,
+  Android `TransmitService` + `ReceivedNotice`, the PC tray, toasts and taskbar bar).
+- Radio cable test (section 5); the related-projects experiments (section 4); the 1.0
+  release items (section 2).
 
 ## 2. Release 1.0
 
@@ -37,7 +63,7 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 | item | status |
 |---|---|
 | new Compose screens, EN + UK | in use on both platforms; UI rework ongoing; UI v2 paused |
-| **final UI polish** (the author: in 1.0, 2026-12-04) | open: section 1 item 1; before it the author decides UI v1 or v2 (the other is deleted); the UI tests cover every screen |
+| **final UI polish** (the author: in 1.0, 2026-12-04) | open: section 1 (lower priority); before it the author decides UI v1 or v2 (the other is deleted); the UI tests cover every screen |
 | classic SSTV, main modes | done (40 modes, live) |
 | channel test with a verdict (snapshot 24) | Channel screen and verdict in the apps; verdict levels proven on live recordings (24.3): open, needs the ladder recording (every modem at stepped levels: real SNR curves instead of E29's single marks); in 1.0 only levels 1 guaranteed, 2 reliable live and 4 at the edge (level 3 "maximum with Try harder" comes with Try harder, after 1.0) |
 | airtime estimate, crop, simple callsign on the picture | done |
@@ -173,6 +199,8 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   list. The saved input was "Loopback: Headphones", while the WebSDR played on the Speakers.
   Fix: never fall back silently (say which input is really used, or refuse), show the input
   in the listening status, log the loopback list's error; check the same on the phone.
+  The author: the loopback must not depend on the output device (today it records one named
+  output, so a sound playing elsewhere is missed).
 - The live SSTV picture refreshes every 2 s (`PROGRESS_S`, sstv.rs); MMSSTV / Black Cat draw
   every line: refresh every ~0.3-0.5 s (cheap: new lines are drawn incrementally; the final
   picture comes from `finish()`, so the regression should stay identical; measure the phone).
