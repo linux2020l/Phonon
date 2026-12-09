@@ -285,3 +285,21 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
 3. Found live only: the postamble (a header after "done") looked like a new transmission and
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
+
+### Run 21 (2026-12-09): SSTV beside MMSSTV and Black Cat SSTV, a WebSDR and the author's own
+
+The PC app (v0.3.1, TX-8 / RX-15), MMSSTV 1.13A and Black Cat SSTV side by side. Pictures from
+the 20 m SSTV calling frequency (14.230 MHz) through the Twente WebSDR in a browser, and the
+author's own Martin M2 test picture with and without real HF noise. The input was meant to be
+the loopback, but the app heard the laptop's speaker through its microphone (ROADMAP 4). Six
+screenshots in `out/hwtest/run21/screens/`; no audio saved (Settings: Save audio off).
+
+| screen | signal | Phonon | others |
+|---|---|---|---|
+| 1 | Robot 36, WebSDR | 240 / 240 rows, 8.5 dB, -4231 ppm; the bottom turned into mush | MMSSTV also poor |
+| 2-3 | Martin M2, WebSDR | readable at row 224, mush after the end's re-render (-3736 -> -3280 ppm) | MMSSTV better |
+| 4 | Martin M2, WebSDR | better than MMSSTV | - |
+| 5 | own Martin M2, no noise | the only one that held sync | MMSSTV, Black Cat slanted |
+| 6 | own Martin M2, real HF noise | not detected at all; the previous picture stayed | both received it |
+
+Findings in ROADMAP 4 (Receiver: SSTV from a WebSDR; Apps: loopback input, live refresh).

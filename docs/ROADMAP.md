@@ -103,6 +103,16 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 - Use the echo beyond the prefix instead of only removing it (RAKE-like; snapshot 20).
 - Header kind as a parameter (the read kind carried through the segment layout).
 - B3: a faster preamble search, waits for measurements on the phone.
+- **SSTV from a WebSDR** (the author's comparison with MMSSTV and Black Cat SSTV, 2026-12-09,
+  HARDWARE_TESTS run 21, screens in out/hwtest/run21; no audio was saved: record again with
+  Save audio on). Ours held sync best on a clean acoustic path and once beat MMSSTV, but:
+  (a) at the end a readable Martin M2 / Robot 36 picture turned into slanted mush: `finish()`
+  (sstv.rs) renders every line again with ONE straight timing fit, while the WebSDR's clock
+  wanders (-4231 ... -1741 ppm between and within pictures; -93 ppm from our own sound): time
+  each line by its own sync pulse (outliers bridged), and the final picture never worse than
+  the live one; (b) a Martin M2 picture with real HF noise was not detected at all (no VIS
+  read, no sync-pulse find) while MMSSTV and Black Cat received it; the screen kept the
+  previous picture and its status. Recordings first, then a measurement and a design.
 - Very large files: completed objects on disk (~335 MB held at the largest file, DECISIONS
   H2); measure the transmitter's share too.
 - Dropouts in the dense QAMs.
@@ -118,6 +128,8 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 - room-\* against heavy reverberation (E32: room-16qam limited by late echo above ~-13 dB):
   longer prefix, other carrier spacing (TX changes allowed for room-\*).
 - Bit loading / skipping notched carriers (E23, HARDWARE_TESTS run 17).
+- A Morse (CW) receiver, later a transmitter; a CW callsign ID at the end of a transmission
+  (the author 2026-12-09).
 - FT8 / FT4 ideas on a branch: a-priori header decoding, WSJT-X-compatible FT8 / FT4 for
   short text, a slow FT8-style FSK for pictures; SC-FDMA vs ACE (radio stage).
 - A two-way automatic channel test that picks the modem (a "link report" format; per-band
@@ -153,6 +165,25 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   the receiver's peak memory over an hour on the phone, with `--ppm 30` (BigBuildTest and
   LoopbackTest exist; these runs: to check).
 - A compact packet map in the waterfall's place when the waterfall is off.
+- **The PC's loopback input was not used** (2026-12-09, the WebSDR session): with the input
+  set to loopback the app still heard the microphone (the laptop's speaker into its mic).
+  Likely ours (read in the code, not reproduced yet): RxModel looks the saved input up by its
+  label and, when it is not in today's list, passes no device, so Recorder opens the default
+  microphone with no word to the user; `loopbacks()` also swallows its error into an empty
+  list. The saved input was "Loopback: Headphones", while the WebSDR played on the Speakers.
+  Fix: never fall back silently (say which input is really used, or refuse), show the input
+  in the listening status, log the loopback list's error; check the same on the phone.
+- The live SSTV picture refreshes every 2 s (`PROGRESS_S`, sstv.rs); MMSSTV / Black Cat draw
+  every line: refresh every ~0.3-0.5 s (cheap: new lines are drawn incrementally; the final
+  picture comes from `finish()`, so the regression should stay identical; measure the phone).
+- A scan line moving over the picture preview while transmitting, for every mode (SSTV: the
+  current line; digital: by the share of the airtime sent) (the author 2026-12-09).
+- **Receiver lab** (the author 2026-12-09; goal: the most robust demodulator with no or
+  minimal speed loss): one window, one input (mic, loopback or WAV), several experimental
+  receivers side by side with switches inside them (echo canceller, noise reduction, ...);
+  each interesting case saved into the stream_regress corpus. The author runs several at
+  once on the desktop. A design first. (Noise reduction: little gain expected for LDPC with
+  soft weights, maybe some for SSTV: measure.)
 - Archiving several files into one transmission (to discuss).
 - Send without a pause: sound should start within ~0.5 s of Send on the device; where the
   preparation is slower (the neural encoder on a phone, Argon2id, very big files) Build
