@@ -27,6 +27,25 @@ expect object AudioDevices {
     fun sources(): List<Pair<Int, String>>
 }
 
+/** The input to record: [device] (null = the system's default input), and [missing] = the
+ *  saved input was not in today's list, so the default microphone is used instead. */
+class InputChoice(val device: AudioDevice?, val missing: Boolean)
+
+/**
+ * The saved input [label] in today's [list]. A saved input that is not there now (a USB
+ * device unplugged, headphones whose output Windows hides) gives the system's default input
+ * with [InputChoice.missing] set: the caller must say so, never switch to the microphone
+ * silently (ROADMAP 1, bug 1: the author's WebSDR session of 2026-12-09 recorded the laptop's
+ * microphone while the input said loopback). Recording on anyway was the author's choice.
+ */
+fun findInput(label: String, list: List<AudioDevice>): InputChoice {
+    val d = list.firstOrNull { it.label == label }
+    return InputChoice(d, d == null)
+}
+
+/** The label of the system's default input (and output), first in every list. */
+const val SYSTEM_DEFAULT = "System default"
+
 /**
  * Plays 16-bit stereo PCM, 48 kHz, taken piece by piece from [PcmFeed] (SignalPlayback feeds
  * it from the core while it builds the signal), and tells how far it got ([framesPlayed])
@@ -78,6 +97,10 @@ expect class Recorder() {
     val levelDb: Double
     /** Sound dropped this session because the work on the blocks fell 2 s behind (ChunkPump). */
     val lostMs: Double
+    /** The input really recorded now, as the user reads it ("" before start). It can change
+     *  while recording: the PC's followed loopback moves with Windows' default output, and
+     *  Android may route to another input than the one asked for. */
+    val inUse: String
     fun start(source: Int, device: AudioDevice?, onChunk: (ByteArray) -> Unit, onError: (String) -> Unit = {})
     fun stop()
 }

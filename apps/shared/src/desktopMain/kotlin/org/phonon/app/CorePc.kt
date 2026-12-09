@@ -21,8 +21,12 @@ object CorePc {
     /** The outputs whose sound can be recorded (WASAPI loopback). */
     fun loopbackDevices(): List<String> = CoreJson.decodeFromString(Core.str("loopback_devices"))
 
-    /** Start collecting what [output] plays. */
-    fun loopbackStart(output: String) { Core.str("loopback_start", output) }
+    /** Start collecting what [output] plays ("" = Windows' default output, followed when it
+     *  changes); returns the output's name. */
+    fun loopbackStart(output: String): String = Core.str("loopback_start", output)
+
+    /** The output recorded now ("" = none at the moment). */
+    fun loopbackCurrent(): String = Core.str("loopback_current")
 
     /** What was collected since the last read: 16-bit mono PCM at 48 kHz. */
     fun loopbackRead(): ByteArray = Core.bytes("loopback_read")

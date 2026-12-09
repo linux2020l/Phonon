@@ -14,18 +14,27 @@ private val MONO = AudioFormat(SAMPLE_RATE.toFloat(), 16, 1, true, false)
 
 actual object AudioDevices {
     private fun mixers(line: DataLine.Info): List<AudioDevice> =
-        listOf(AudioDevice(null, "System default")) + AudioSystem.getMixerInfo()
+        listOf(AudioDevice(null, SYSTEM_DEFAULT)) + AudioSystem.getMixerInfo()
             .filter { runCatching { AudioSystem.getMixer(it).isLineSupported(line) }.getOrDefault(false) }
             .map { AudioDevice(it, it.name) }
 
     actual fun outputs() = mixers(DataLine.Info(SourceDataLine::class.java, STEREO))
-    /** The microphones / line inputs, then "Loopback: <output>" = what that output plays
-     *  (WASAPI loopback in the core, loopback.rs: a WebSDR in the browser, an SDR program). */
+    /** The microphones / line inputs, then the loopbacks = what an output plays (WASAPI
+     *  loopback in the core, loopback.rs: a WebSDR in the browser, an SDR program): first
+     *  Windows' default output, followed when it changes, then each output by name. */
     actual fun inputs() = mixers(DataLine.Info(TargetDataLine::class.java, MONO)) + loopbacks()
 
-    private fun loopbacks(): List<AudioDevice> = runCatching {
-        CorePc.loopbackDevices().map { AudioDevice(Loopback(it), "Loopback: $it") }
-    }.getOrDefault(emptyList())
+    /** The label of the followed loopback (saved in the settings: do not change it lightly). */
+    const val LOOPBACK_DEFAULT = "Loopback: default output (follows Windows)"
+
+    private fun loopbacks(): List<AudioDevice> = try {
+        val named = CorePc.loopbackDevices().map { AudioDevice(Loopback(it), "Loopback: $it") }
+        listOf(AudioDevice(Loopback(""), LOOPBACK_DEFAULT)) + named
+    } catch (e: Throwable) {
+        // no loopback in the list: said in the log (it used to vanish with no trace)
+        AppLog.error("loopback list", e)
+        emptyList()
+    }
     actual fun sources(): List<Pair<Int, String>> = listOf(0 to "default")
 }
 
@@ -75,7 +84,7 @@ actual class Player actual constructor() : PcmSink {
     }
 }
 
-/** An input that records an output (the core's WASAPI loopback). */
+/** An input that records an output (the core's WASAPI loopback); "" = Windows' default output, followed. */
 class Loopback(val output: String)
 
 actual class Recorder actual constructor() {
@@ -87,6 +96,8 @@ actual class Recorder actual constructor() {
     // the blocks go to a thread of their own (UI rework C1): this thread only reads
     @Volatile private var pump: ChunkPump? = null
     actual val lostMs: Double get() = pump?.lostMs ?: 0.0
+    @Volatile private var input = ""
+    actual val inUse: String get() = input
 
     /** The session [me] ends with [reason], once (the reader and the pump may both fail). */
     private fun fail(me: Any, reason: String, onError: (String) -> Unit) {
@@ -102,6 +113,8 @@ actual class Recorder actual constructor() {
         session = me
         val pump = newPump(me, onChunk, onError)
         (device?.ref as? Loopback)?.let { startLoopback(it, me, pump, onError); return }
+        // Java Sound opens exactly the mixer asked for (or the system's default input)
+        input = device?.label ?: SYSTEM_DEFAULT
         // the line is opened on the thread: a busy or vanished device throws there, not
         // into the button's click
         thread(name = "recorder", isDaemon = true) {
@@ -151,10 +164,17 @@ actual class Recorder actual constructor() {
         thread(name = "loopback-reader", isDaemon = true) {
             val block = recorderBlockBytes()
             var pending = ByteArray(0)
+            val name = { out: String -> "Loopback: " + out.ifEmpty { "(no output now)" } }
             try {
-                CorePc.loopbackStart(lb.output)       // (a core call: not on the UI thread)
+                input = name(CorePc.loopbackStart(lb.output))    // (a core call: not on the UI thread)
+                var asked = System.nanoTime()
                 while (session === me) {
                     Thread.sleep(maxOf(5L, recorderBlockMs / 2L))
+                    // the followed output may have changed: asked about once a second (cheap)
+                    if (lb.output.isEmpty() && System.nanoTime() - asked > 1_000_000_000L) {
+                        asked = System.nanoTime()
+                        input = name(CorePc.loopbackCurrent())
+                    }
                     pending += CorePc.loopbackRead()
                     while (pending.size >= block) {
                         val b = pending.copyOf(block)

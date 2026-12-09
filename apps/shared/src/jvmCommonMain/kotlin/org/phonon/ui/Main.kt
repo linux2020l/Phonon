@@ -119,7 +119,9 @@ fun SettingsScreen(wide: Boolean, about: String) {
     // left: sound devices, receiving, waterfall; right: sending, modes, look; About below
     val left: @Composable () -> Unit = {
         Section(tr("Audio")) {
-            Dropdown(tr("Input"), inputs.map { it to it }, s.inputDevice, { v -> set { it.copy(inputDevice = v) } })
+            // a saved input missing today stays chosen, marked (listening then uses the microphone and says so)
+            val missing = if (s.inputDevice in inputs) emptyList() else listOf(s.inputDevice to "${s.inputDevice} " + tr("(not connected)"))
+            Dropdown(tr("Input"), missing + inputs.map { it to it }, s.inputDevice, { v -> set { it.copy(inputDevice = v) } })
             Dropdown(tr("Output"), outputs.map { it to it }, s.outputDevice, { v -> set { it.copy(outputDevice = v) } })
             if (sources.size > 1) Dropdown(tr("Microphone mode"), sources,
                 if (sources.any { it.first == s.micSource }) s.micSource else sources.first().first,

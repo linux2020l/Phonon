@@ -95,7 +95,13 @@ object ChannelModel {
         note = if (self) "Self-test: playing and recording on this device…"
                else "Recording: start the probe on the other device now (Channel → Play probe)."
         val src = AudioDevices.sources().let { l -> l.firstOrNull { it.first == s.micSource } ?: l.first() }.first
-        val dev = AudioDevices.inputs().firstOrNull { it.label == s.inputDevice }
+        // a saved input missing today: recorded on the default microphone, and said (never silently)
+        val choice = org.phonon.app.findInput(s.inputDevice, AudioDevices.inputs())
+        if (choice.missing) {
+            note += " " + trf("input \"%s\" not found: the default microphone is used", s.inputDevice)
+            org.phonon.app.AppLog.event("probe: input \"${s.inputDevice}\" not found, the default microphone used")
+        }
+        val dev = choice.device
         recorder.start(src, dev, { block ->
             synchronized(pcm) { pcm.write(block) }
             val sec = pcm.size() / 2.0 / SAMPLE_RATE

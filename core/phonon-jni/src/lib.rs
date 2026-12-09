@@ -44,6 +44,7 @@ pub fn call(name: &str, a: &Args, blobs: &[Vec<u8>]) -> Res {
         "loopback_devices" => loopback::devices().map(Out::Str),
         "loopback_start" => loopback::start(&a.str(0)?).map(Out::Str),
         "loopback_read" => loopback::read().map(Out::Bytes),
+        "loopback_current" => Ok(Out::Str(loopback::current())),
         "loopback_stop" => {
             loopback::stop();
             Ok("ok".into())

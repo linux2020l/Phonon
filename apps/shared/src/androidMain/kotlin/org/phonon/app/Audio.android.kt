@@ -32,8 +32,10 @@ private fun typeName(t: Int): String = when (t) {
 actual object AudioDevices {
     private val am get() = AppContext.context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
-    private fun list(flag: Int) = listOf(AudioDevice(null, "System default")) +
-        am.getDevices(flag).map { AudioDevice(it, "${typeName(it.type)}: ${it.productName}") }
+    private fun list(flag: Int) = listOf(AudioDevice(null, SYSTEM_DEFAULT)) +
+        am.getDevices(flag).map { AudioDevice(it, label(it)) }
+
+    fun label(d: AudioDeviceInfo) = "${typeName(d.type)}: ${d.productName}"
 
     actual fun outputs() = list(AudioManager.GET_DEVICES_OUTPUTS)
     actual fun inputs() = list(AudioManager.GET_DEVICES_INPUTS)
@@ -127,6 +129,8 @@ actual class Recorder actual constructor() {
     // the blocks go to a thread of their own (UI rework C1): this thread only reads
     @Volatile private var pump: ChunkPump? = null
     actual val lostMs: Double get() = pump?.lostMs ?: 0.0
+    @Volatile private var input = ""
+    actual val inUse: String get() = input
 
     /** The session [me] ends with [reason], once (the reader and the pump may both fail). */
     private fun fail(me: Any, reason: String, onError: (String) -> Unit) {
@@ -156,7 +160,13 @@ actual class Recorder actual constructor() {
                 if (r.recordingState != AudioRecord.RECORDSTATE_RECORDING) error("the microphone did not start (another app uses it?)")
                 val block = ByteArray(recorderBlockBytes())               // mono 16-bit, recorderBlockMs long
                 var empty = 0
+                // preferredDevice is only a wish: the input Android really routes to is shown
+                // (it may be known only after the first reads, so asked again once a second)
+                val routed = { input = r.routedDevice?.let { AudioDevices.label(it) } ?: device?.label ?: SYSTEM_DEFAULT }
+                routed()
+                var asked = System.nanoTime()
                 while (session === me) {
+                    if (System.nanoTime() - asked > 1_000_000_000L) { asked = System.nanoTime(); routed() }
                     var got = 0
                     while (got < block.size && session === me) {
                         val n = r.read(block, got, block.size - got)

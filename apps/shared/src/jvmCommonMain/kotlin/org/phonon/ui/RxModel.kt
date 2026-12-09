@@ -155,6 +155,10 @@ object RxModel : RxListener {
     @Volatile private var wav: WavFileWriter? = null
     // why listening ended early or the audio was not saved (added to the last status line)
     @Volatile private var stopNote = ""
+    // the input named in the "Listening…" line: the one really recorded, or why the saved one
+    // was not (ROADMAP 1 bug 1: never a silent switch to the microphone)
+    @Volatile private var inputNote = ""
+    private fun listeningLine(base: String = tr("Listening…")) = if (inputNote.isEmpty()) base else "$base · $inputNote"
     @Volatile private var idle = IdleStop()
     /** The listening notification's text: what was received last, or that listening ends soon. */
     @Volatile var listenNote = ""
@@ -228,7 +232,7 @@ object RxModel : RxListener {
             }
             IdleStop.Step.Resume -> {
                 note(lastReceived, soon = false)
-                post { if (listening && !stopping) statusLine = tr("Listening…") }
+                post { if (listening && !stopping) statusLine = listeningLine() }
             }
             IdleStop.Step.Stop -> {
                 val text = trf("Listening stopped: nothing received for %d h", hours)
@@ -252,6 +256,10 @@ object RxModel : RxListener {
         wav = if (st.saveAudio) runCatching { recordDir.mkdirs(); WavFileWriter(File(recordDir, "live_$stamp.wav")) }.getOrNull() else null
         queue.clear()
         stopNote = ""
+        // the input: looked up here (not on the decoder thread) so the first line already says it
+        val choice = org.phonon.app.findInput(st.inputDevice, AudioDevices.inputs())
+        inputNote = if (choice.missing) trf("input \"%s\" not found: the default microphone is used", st.inputDevice) else ""
+        if (choice.missing) org.phonon.app.AppLog.event("listen: input \"${st.inputDevice}\" not found, the default microphone used")
         idle = IdleStop()
         lastReceived = tr("Nothing received yet")
         listenNote = lastReceived
@@ -259,7 +267,7 @@ object RxModel : RxListener {
         decoding = true
         listening = true
         stopping = false
-        statusLine = tr("Listening…")
+        statusLine = listeningLine()
         org.phonon.app.AppLog.event("listen: start (save audio ${st.saveAudio}, SSTV ${st.detectSstv})")
         UiHooks.listeningChanged(true)
         thread(name = "decoder") {
@@ -275,9 +283,20 @@ object RxModel : RxListener {
             }
             var heard = 0.0
             var lagShown = 0            // whole seconds shown in the status line, 0 = none
+            var inputSeen = ""          // the recorder's input last put in the status line
             while (decoding || queue.isNotEmpty()) {
                 val block = queue.takePiece() ?: continue   // >= 100 ms, not the waterfall's block
                 heard += block.size / 2.0 / SAMPLE_RATE
+                // the input really recorded (it can change: the followed loopback, Android's routing)
+                val used = recorder.inUse
+                if (decoding && !choice.missing && used.isNotEmpty() && used != inputSeen) {
+                    org.phonon.app.AppLog.event("listen: input $used")
+                    val before = listeningLine()
+                    inputSeen = used
+                    inputNote = used
+                    // only a plain "Listening…" line is refreshed: a message shown there stays
+                    post { if (listening && !stopping && (statusLine == before || statusLine == tr("Listening…"))) statusLine = listeningLine() }
+                }
                 try {
                     receiver?.feedPcm16(block)
                     pollStatus(levelDb ?: -120.0, force = false)
@@ -293,7 +312,7 @@ object RxModel : RxListener {
                     val disk = queue.usedDisk
                     post {
                         statusLine = when {
-                            lagShown == 0 -> tr("Listening…")
+                            lagShown == 0 -> listeningLine()
                             disk -> trf("Listening… the receiver is %d s behind (the waiting audio is on disk)", lagShown)
                             else -> trf("Listening… the receiver is %d s behind", lagShown)
                         }
@@ -315,7 +334,7 @@ object RxModel : RxListener {
             }
         }
         val src = AudioDevices.sources().let { s -> s.firstOrNull { it.first == st.micSource } ?: s.first() }.first
-        val dev = AudioDevices.inputs().firstOrNull { it.label == st.inputDevice }
+        val dev = choice.device
         org.phonon.app.recorderBlockMs = 1000 / st.waterfallFps.coerceIn(5, 100)
         recorder.start(src, dev, { block ->
             writeWav(block)                 // first: saved even if decoding fails or lags

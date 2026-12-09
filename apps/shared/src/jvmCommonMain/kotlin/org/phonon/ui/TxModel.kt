@@ -115,7 +115,9 @@ object TxModel {
     var passphrase by mutableStateOf("")
     var sign by mutableStateOf(false)
     var beacon by mutableStateOf(false)
-    var speaker by mutableStateOf("both")
+    // left only by default (the author, 2026-12-09): two speakers cancel each other at some
+    // frequencies (16QAM and denser fail), and a cable to a radio takes the left channel
+    var speaker by mutableStateOf("left")
     // the protocol's own settings (Advanced): auto = by modem
     var fec by mutableStateOf("auto")              // auto | ldpc12 | ldpc23 | ldpc | rs
     var depth by mutableStateOf(0)                 // interleaving depth, 0 = auto

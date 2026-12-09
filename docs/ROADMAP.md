@@ -17,11 +17,11 @@ Bugs first, then new modems; small features in any order between the big steps; 
 under "Lower priority" wait. Each step: a design, the author's yes, then code (RULES 3).
 
 **Stage 1, bugs** (in this order; details in section 4)
-1. **Loopback input** (Core and apps): the author chose variant (a): record what Windows
-   plays on its default output and follow it when it changes (headphones plugged in, another
-   device chosen); a saved input that is missing is never replaced silently by the
-   microphone (say so, show the input really used in the listening status); log the device
-   list's error; check the phone's input choice the same way.
+1. **Loopback input**: code done 2026-12-09 (input "Loopback: default output (follows
+   Windows)"; a missing saved input records the default microphone and says so; the input
+   really used in the listening status; the list's error logged). Left: the author's live
+   check (switch Windows' output while listening; a named output unplugged must stop with
+   an error), then the phone's input routing on the S23+.
 2. **SSTV recordings** (the author, ~30 min, after 1): WebSDR pictures and the author's own
    Martin M2 with real HF noise, with Save audio and auto-save on, beside MMSSTV.
 3. **SSTV `finish()`** re-renders with one straight timing fit (Receiver: SSTV from a
@@ -197,10 +197,10 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   label and, when it is not in today's list, passes no device, so Recorder opens the default
   microphone with no word to the user; `loopbacks()` also swallows its error into an empty
   list. The saved input was "Loopback: Headphones", while the WebSDR played on the Speakers.
-  Fix: never fall back silently (say which input is really used, or refuse), show the input
-  in the listening status, log the loopback list's error; check the same on the phone.
-  The author: the loopback must not depend on the output device (today it records one named
-  output, so a sound playing elsewhere is missed).
+  Fixed 2026-12-09 (section 1, bug 1; the author chose: record on the microphone with a
+  warning rather than refuse). The cause is not confirmed: on 12-09 Windows listed
+  "Headphones (Realtek)" as present, so either the list lacked it then or the loopback list
+  failed; both now show in the status line and the log.
 - The live SSTV picture refreshes every 2 s (`PROGRESS_S`, sstv.rs); MMSSTV / Black Cat draw
   every line: refresh every ~0.3-0.5 s (cheap: new lines are drawn incrementally; the final
   picture comes from `finish()`, so the regression should stay identical; measure the phone).
@@ -255,6 +255,17 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 - **PTT control** (the author: a cable that keys PTT makes reception and use much better;
   today VOX or by hand): a design first. PTT kinds (U1), lead / tail and the deaf window
   after sending (U2), always released + a transmit time limit (P1), a lead tone for VOX (P2).
+  **PTT tone on the other channel** (design agreed with the author 2026-12-09; code when the
+  cable exists, to check it live): Settings -> Radio -> "PTT tone (cable)": off / right /
+  left, off by default; when on, the data goes on the other channel (the cable standard:
+  data left, tone right) and the Speaker choice is locked. A ~1 kHz sine at ~0.9 full scale
+  (the interface is not known yet: tune it then), from 300 ms before the data (choice
+  300 / 500 / 1000 ms; the author: not less than 300) to 100 ms after it. In the core
+  (phonon-api's stereo conversion and the signal reader) so the PC, the phone, WAV saving,
+  the channel test and the queue all follow it; the core reports the lead in frames so the
+  packet map stays aligned. Not on air (the radio gets the data channel only): no PROTOCOL
+  change, a DECISIONS entry. Checks: a core test of both channels and the frame count; the
+  plain signal byte-identical (tx_check hash). Persisting the Speaker choice: with the cable.
 - From OpenPal: a cheap-kit guide (Baofeng + K1 cable + USB sound card) after the tests (P5).
 - An SDR receiver to measure the radios (RTL-SDR Blog V4 to receive: deviation, emphasis,
   VOX timing, IQ recordings; ADALM-Pluto only if transmitting). Technical notes for LPD433
