@@ -77,7 +77,8 @@ for now the missing pairs as new modem ids appended to MODEM_IDS (no header chan
 is tidied, dead bits removed, before the release); the custom band (`@LO-HI`) removed from
 every modem, the UI keeping the modulation and the options under it (a UI proposal for the
 author). Each new pair checked with `sweep.py` against theory. Step A done 2026-12-10 (TX-9,
-DECISIONS B15: ids 32-41); next B (the custom band removed), then C+D (the choice as a tree:
+DECISIONS B15: ids 32-41); step B done 2026-12-10 (RX-20: the custom band removed, DECISIONS
+B8 superseded); next C+D (the choice as a tree:
 the tabs Phonon / ML / SSTV / ★ stay; inside, folders, one open at a time, each remembering
 its last mode, a click on a folder picking it; SSTV folders = families; Phonon folders = the
 channel Radio (narrow, fsk4 first) / Room / Close (air, + lo64, analog) / Ultrasound with the
@@ -381,7 +382,7 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 | Soft-decoded header (polar) (review) | the header never fails first; where it fails, the preamble fails too | E9 |
 | Uneven QAM across the air band (Wi-Fi 8 UEQM) | same speed-for-SNR line as the uniform modes | E10 |
 | DCM (Wi-Fi 6) | a repetition code; LDPC 1/4 would be stronger; codewords already span all carriers | - |
-| Subband puncturing with a mask (Wi-Fi 7) | one-way: the sender cannot know the receiver's noise; custom band + E7 cover it | DECISIONS B8 |
+| Subband puncturing with a mask (Wi-Fi 7) | one-way: the sender cannot know the receiver's noise; the profiles + E7 cover it | DECISIONS B8 (superseded) |
 | Zadoff-Chu preamble (LTE) | chirp: frequency offset becomes timing error; sounded like a siren | DECISIONS C1 |
 | Decision-directed noise estimate (E7 variant) | lost badly on HF fading | E7 |
 | A frequent sync word (LRPT) | replaced by the postamble | DECISIONS C4 |

@@ -309,10 +309,6 @@ private fun TxAdvancedPanel() {
             DeskSelect(listOf(0 to tr("auto (by modem)"), 1 to "1", 4 to "4", 8 to "8", 16 to "16", 24 to "24", 48 to "48"),
                 t.depth, { t.depth = it }, Modifier.weight(1f))
         }
-        FormRow(tr("Band")) {
-            DeskSelect(listOf("own" to tr("the modem's own band"), "1000-2000" to tr("1000-2000 Hz (narrow radio filter)"),
-                "300-2700" to tr("300-2700 Hz (SSB / voice channel)")), t.band, { t.band = it }, Modifier.weight(1f))
-        }
         DeskCheck(tr("Encrypt"), t.encrypt, { t.encrypt = it }, tr("NOT allowed on amateur bands"))
         if (t.encrypt) OutlinedTextField(t.passphrase, { t.passphrase = it }, Modifier.fillMaxWidth(),
             label = { Text(tr("Passphrase")) }, singleLine = true, visualTransformation = PasswordVisualTransformation(),

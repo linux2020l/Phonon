@@ -122,7 +122,6 @@ object TxModel {
     var fec by mutableStateOf("auto")              // auto | ldpc12 | ldpc23 | ldpc | rs
     var depth by mutableStateOf(0)                 // interleaving depth, 0 = auto
     var repair by mutableStateOf(-1f)              // repair packets %, -1 = auto
-    var band by mutableStateOf("own")              // own | 1000-2000 | 300-2700
 
     // what the encoded content looks like / is
     var preview by mutableStateOf<ImageBitmap?>(null)
@@ -247,12 +246,12 @@ object TxModel {
 
     /** Everything the built signal depends on: while it differs, the button reads Build. */
     fun key(): List<Any?> = listOf(content, image, file, text, voice, edit, stamp(), sizeIdx, mode, quality.toInt(), grey, modem,
-        encrypt, if (encrypt) passphrase else "", sign, fec, depth, repair.toInt(), band,
+        encrypt, if (encrypt) passphrase else "", sign, fec, depth, repair.toInt(),
         SettingsStore.current.leadInMs, SettingsStore.current.fmEmphasisComp)
 
     /** The core's build arguments: build(modem, fec, rs_parity, depth, repair_pct, fm_comp,
      *  passphrase, sign, lead_in_s), with the radio options from Settings. */
-    fun buildOptions(s: Settings = SettingsStore.current, m: String = modem) = org.phonon.app.BuildOptions(sendModem(m), fec, 32, depth,
+    fun buildOptions(s: Settings = SettingsStore.current, m: String = modem) = org.phonon.app.BuildOptions(m, fec, 32, depth,
         repair.toDouble(), s.fmEmphasisComp, if (encrypt && !picturesOnly(m)) passphrase else "", sign && !picturesOnly(m),
         s.leadInMs / 1000.0)
 
@@ -266,15 +265,6 @@ object TxModel {
         val fileModem = if (picturesOnly(modem)) lastDataModem else modem      // (files need a modem that carries them)
         return QueueSettings(pictureSettings(), modem, buildOptions(s, modem), fileModem, buildOptions(s, fileModem),
             speaker, s.level.toDouble(), s.outputDevice, encrypt && passphrase.isEmpty())
-    }
-
-    /** The modem name sent with: with the custom band when chosen and the modem takes one
-     *  ("narrow-qpsk@1000-2000": the band goes into the header). */
-    fun sendModem(m: String = modem): String {
-        if (band == "own" || picturesOnly(m)) return m
-        val (lo, hi) = band.split("-").map { it.toInt() }
-        return runCatching { if (org.phonon.app.CoreModems.takesBand(m)) org.phonon.app.CoreModems.withBand(m, lo, hi) else m }
-            .getOrDefault(m)
     }
 
     /** Encode the content with the current settings (the core keeps it for the build and

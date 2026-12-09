@@ -127,12 +127,9 @@ pub fn vectors() -> Value {
     put("pilot_air", signal(&signals::pilot(4800, signals::AIR_PILOT_HZ, signals::PILOT_AMPLITUDE)));
 
     // PROTOCOL 5 "Which": the header kind of every digital modem (the analog and neural
-    // ones send the air header by their own rule), plus custom bands on both sides of the
-    // fast header's band
-    let mut names: Vec<String> = header::MODEM_IDS.iter().flatten()
+    // ones send the air header by their own rule)
+    let names: Vec<String> = header::MODEM_IDS.iter().flatten()
         .filter(|n| !analog::is_analog(n)).map(|n| n.to_string()).collect();
-    names.extend(["narrow-16qam@1000-2000", "narrow-16qam@400-2600", "air-qpsk@300-20000",
-                  "room-qpsk@800-6000", "room-16qam@300-3000"].map(String::from));
     let kinds: Map<String, Value> = names.into_iter().map(|n| {
         let k = match receiver::header_kind(&n) {
             Kind::Air => "air",

@@ -122,7 +122,7 @@ def table() -> dict:
     choices = [[m, f"{m}  ({facts[m]['bit_rate'] / 1000:.1f} kbit/s, ~{t:.0f} s/4 kB)"] for t, m in ranked]
     choices += [[m, f"{m}  (ANALOG, experimental; quality = % of detail)"] for m in ANALOG]
     choices += [[m, f"{m}  ({label})"] for m, label in NEURAL.items()]
-    modems = {m: {"info": info_text(m, f), "description": DESCRIPTIONS[m], "band": f["band"],
+    modems = {m: {"info": info_text(m, f), "description": DESCRIPTIONS[m],
                   "analog": f["analog"]} for m, f in facts.items()}
     return {"app_version": versions.APP_VERSION, "tx_version": versions.TX_VERSION,
             "rx_version": versions.RX_VERSION,
@@ -131,5 +131,6 @@ def table() -> dict:
 
 if __name__ == "__main__":
     OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps(table(), indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    # newline="\n": on Windows the default would write CRLF, which the commit hook refuses
+    OUT.write_text(json.dumps(table(), indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
     print(f"wrote {OUT}")

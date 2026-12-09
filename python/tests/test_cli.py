@@ -183,8 +183,7 @@ def test_nothing_received(tmp_path, home):
 
 
 def test_refusals_are_messages_not_tracebacks(tmp_path, home):
-    p = run("encode.py", CARD, tmp_path / "x.wav", "--modem", "fsk4", "--band", "1000-2000", home=home,
-            check_code=2)
+    p = run("encode.py", tmp_path / "no_such.png", tmp_path / "x.wav", home=home, check_code=2)
     assert "ERROR" in p.stdout and "Traceback" not in p.stderr
     p = run("encode.py", "hi", tmp_path / "x.wav", "--text", "--sign", home=home, check_code=2)
     assert "no signing key" in p.stdout

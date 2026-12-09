@@ -481,9 +481,8 @@ mod tests {
             ("hybrid", hybrid, Layout { mode: 2, width: 640, height: 480, cols: 2, rows: 2 }),
             ("tiles", tiles, Layout { mode: 1, width: 640, height: 480, cols: 2, rows: 2 }),
         ];
-        let mut modems: Vec<String> = header::MODEM_IDS.iter().flatten()
+        let modems: Vec<String> = header::MODEM_IDS.iter().flatten()
             .filter(|m| !crate::analog::is_analog(m) && !crate::jscc::is_neural(m)).map(|m| m.to_string()).collect();
-        modems.push("narrow-qpsk@1000-2000".into());
         for modem in &modems {
             for (what, objs, l) in &contents {
                 let refs: Vec<&[u8]> = objs.iter().map(|o| o.as_slice()).collect();

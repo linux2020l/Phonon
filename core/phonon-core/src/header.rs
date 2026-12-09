@@ -1,7 +1,7 @@
 //! Segment header (PROTOCOL 5): 24 bytes, CRC-16, shortened
 //! RS(40, 24), sent in one of three kinds (robust 4-FSK with hopping, fast narrow BPSK,
 //! air: air BPSK with 29 copies). This file: the fields, encode / decode with the receiver
-//! limits, the modem and FEC id tables, custom bands, and the TRANSMITTER of the kinds.
+//! limits, the modem and FEC id tables, and the TRANSMITTER of the kinds.
 
 use crate::crc::crc16_ccitt;
 use crate::ofdm::OfdmModem;
@@ -40,11 +40,6 @@ pub const MODEM_IDS: [Option<&str>; 42] = [
 ];
 pub const FEC_IDS: [&str; 4] = ["rs", "ldpc", "ldpc23", "ldpc12"];
 
-pub const BAND_STEP_HZ: u32 = 100;
-pub const MIN_BAND_WIDTH_HZ: u32 = 500;
-pub const MAX_BAND_HZ: u32 = 20000;
-pub const SYNC_BAND_HZ: (u32, u32) = (1000, 2000);
-
 /// How the objects form the picture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Layout {
@@ -57,7 +52,6 @@ pub struct Layout {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Header {
-    /// with a custom band: "narrow-qpsk@1000-2000"
     pub modem: String,
     pub fec: String,
     pub rs_parity: u8,
@@ -69,41 +63,6 @@ pub struct Header {
     pub total_blocks: u16,
     pub postamble: bool,
     pub round: u8,
-}
-
-/// "narrow-qpsk@1000-2000" -> ("narrow-qpsk", Some((1000, 2000))).
-pub fn split_band(name: &str) -> Result<(&str, Option<(u32, u32)>), String> {
-    match name.split_once('@') {
-        None => Ok((name, None)),
-        Some((base, band)) => {
-            let (lo, hi) = band.split_once('-').ok_or_else(|| format!("bad band in {name:?}"))?;
-            let p = |s: &str| s.parse::<u32>().map_err(|_| format!("bad band in {name:?}"));
-            Ok((base, Some((p(lo)?, p(hi)?))))
-        }
-    }
-}
-
-/// Why a custom band cannot be used ("" = it can).
-pub fn band_problem(lo: u32, hi: u32) -> String {
-    if lo % BAND_STEP_HZ != 0 || hi % BAND_STEP_HZ != 0 {
-        return format!("band edges must be multiples of {BAND_STEP_HZ} Hz");
-    }
-    if !(0 < lo && lo < hi && hi <= MAX_BAND_HZ) {
-        return format!("band must lie within 0-{MAX_BAND_HZ} Hz, low edge below the high one");
-    }
-    if hi - lo < MIN_BAND_WIDTH_HZ {
-        return format!("band must be at least {MIN_BAND_WIDTH_HZ} Hz wide");
-    }
-    if lo > SYNC_BAND_HZ.0 || hi < SYNC_BAND_HZ.1 {
-        return format!("band must contain {}-{} Hz (preamble and segment header)", SYNC_BAND_HZ.0, SYNC_BAND_HZ.1);
-    }
-    String::new()
-}
-
-/// Only the digital OFDM modems of narrow / room / air take a custom band.
-pub fn supports_band(base: &str) -> bool {
-    let Some((p, m)) = base.split_once('-') else { return false };
-    matches!(p, "narrow" | "room" | "air") && crate::ofdm::modulation(m).is_some()
 }
 
 /// Why a layout from a header is refused ("" = fine).
@@ -124,10 +83,9 @@ pub fn layout_problem(mode: u8, width: u32, height: u32) -> String {
 
 /// 40 coded bytes. Err if the modem or FEC name is not in the tables.
 pub fn encode(h: &Header) -> Result<Vec<u8>, String> {
-    let (base, band) = split_band(&h.modem)?;
+    let base = h.modem.as_str();
     let modem_id = MODEM_IDS.iter().position(|m| *m == Some(base)).ok_or(format!("unknown modem {base:?}"))?;
     let fec_id = FEC_IDS.iter().position(|f| *f == h.fec).ok_or(format!("unknown FEC {:?}", h.fec))?;
-    let (lo, hi) = band.map_or((0, 0), |(a, b)| (a / BAND_STEP_HZ, b / BAND_STEP_HZ));
     let l = &h.layout;
     // 4 bits each on air: 15 x 17 tiles went out as 15 x 1 without a word (picture.rs
     // checks the apps' layouts before; this keeps every other caller honest)
@@ -142,7 +100,8 @@ pub fn encode(h: &Header) -> Result<Vec<u8>, String> {
     f.extend_from_slice(&l.width.to_be_bytes());
     f.extend_from_slice(&l.height.to_be_bytes());
     f.push((l.cols << 4) | l.rows);
-    f.extend_from_slice(&[lo as u8, hi as u8]);
+    // bytes 16, 17: the custom band until 2026-12-10 (DECISIONS B8, superseded), now 0
+    f.extend_from_slice(&[0, 0]);
     f.extend_from_slice(&h.total_blocks.to_be_bytes());
     f.extend_from_slice(&[h.postamble as u8, h.round]);
     let crc = crc16_ccitt(&f, 0xFFFF);
@@ -179,20 +138,15 @@ fn decode_with(coded: &[u8], erasures: Option<&[usize]>, newer: &mut Vec<Newer>)
     }
     if version != VERSION || modem_id as usize >= MODEM_IDS.len() || fec_id as usize >= FEC_IDS.len()
         || depth == 0 || rs_parity > 128 || mode > 3
-        || !layout_problem(mode, width as u32, height as u32).is_empty() {
+        || !layout_problem(mode, width as u32, height as u32).is_empty()
+        // the old custom-band bytes must be 0: anything else is garbage (PROTOCOL 5.2)
+        || lo != 0 || hi != 0 {
         return None;
     }
     if total != 0 && first_block as u32 + n_blocks as u32 > total as u32 {
         return None;
     }
-    let mut modem = MODEM_IDS[modem_id as usize]?.to_string();
-    if lo != 0 || hi != 0 {
-        let (a, b) = (lo as u32 * BAND_STEP_HZ, hi as u32 * BAND_STEP_HZ);
-        if !supports_band(&modem) || !band_problem(a, b).is_empty() {
-            return None;
-        }
-        modem = format!("{modem}@{a}-{b}");
-    }
+    let modem = MODEM_IDS[modem_id as usize]?.to_string();
     let layout = Layout { mode, width, height, cols: (grid >> 4).max(1), rows: (grid & 0xF).max(1) };
     Some(Header { modem, fec: FEC_IDS[fec_id as usize].to_string(), rs_parity, depth, n_blocks,
                   first_block, image_id, layout, total_blocks: total, postamble: flags & 1 == 1,
@@ -285,7 +239,7 @@ mod tests {
     use super::*;
 
     fn sample() -> Header {
-        Header { modem: "narrow-qpsk@1000-2000".into(), fec: "ldpc23".into(), rs_parity: 0, depth: 24,
+        Header { modem: "narrow-qpsk".into(), fec: "ldpc23".into(), rs_parity: 0, depth: 24,
                  n_blocks: 7, first_block: 14, image_id: 0xBEEF,
                  layout: Layout { mode: 2, width: 320, height: 240, cols: 2, rows: 3 },
                  total_blocks: 30, postamble: true, round: 2 }
@@ -317,6 +271,20 @@ mod tests {
         }
         let mut newer = vec![];
         assert_eq!(decode(&c, None, &mut newer), Some(h));
+    }
+
+    /// Bytes 16, 17 (the custom band until 2026-12-10) other than 0: garbage, refused.
+    #[test]
+    fn old_band_bytes_refused() {
+        let (payload, _) = rs::decode(&encode(&sample()).unwrap(), HEADER_PARITY, None).unwrap();
+        for (i, v) in [(16, 10u8), (17, 20u8)] {
+            let mut f = payload[..PAYLOAD_SIZE - 2].to_vec();
+            f[i] = v;
+            let crc = crc16_ccitt(&f, 0xFFFF);
+            f.extend_from_slice(&crc.to_be_bytes());
+            let c = rs::encode(&f, HEADER_PARITY).unwrap();
+            assert_eq!(decode(&c, None, &mut vec![]), None, "byte {i}");
+        }
     }
 
     #[test]

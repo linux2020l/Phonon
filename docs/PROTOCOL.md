@@ -22,7 +22,7 @@ Contents:
 3. The signal on air: transmission, segments, blocks
 4. Preamble
 5. Segment header
-6. Modems (4-FSK, OFDM profiles, custom band)
+6. Modems (4-FSK, OFDM profiles)
 7. FEC and interleaving
 8. Packets
 9. Fountain code
@@ -149,7 +149,7 @@ the clock search on the first blocks, and the clock of the second pass if none w
 Transmitter policy (`TxParams.postamble`, None = auto), not for analog:
 - the last part has ONE segment: a postamble in the part's own header kind (fast 0.65 s,
   robust 2.97 s): without it such a transmission cannot be joined late at all;
-- longer: a fast-header postamble (0.65 s) when the band contains 400-2600 Hz: an end
+- longer: a fast-header postamble (0.65 s): an end
   marker that also carries the last segment's header when the channel lets the fast
   header through (a robust one would cost 3 s where a preamble comes every 30 s anyway).
 
@@ -202,8 +202,8 @@ gives its direction). Details in `sync.rs`'s module comment.
 | 11 | 2 | width | pixels; file: number of objects |
 | 13 | 2 | height | pixels; file: 0 |
 | 15 | 1 | grid | (cols << 4) \| rows |
-| 16 | 1 | band_lo | custom band low edge / 100 Hz; 0 = the profile's band (6.4) |
-| 17 | 1 | band_hi | custom band high edge / 100 Hz; 0 with band_lo = 0 |
+| 16 | 1 | reserved | 0 (the custom band's low edge until 2026-12-10, DECISIONS B8) |
+| 17 | 1 | reserved | 0 (its high edge) |
 | 18 | 2 | total_blocks | blocks in the whole transmission (all parts); 0 = unknown |
 | 20 | 1 | flags | bit 0: postamble (3.5); other bits 0 when sent, ignored when received |
 | 21 | 1 | round | 0 = the transmission itself, r = "send more" round r (9); identical repeats (beacon, "send again") keep the same round |
@@ -213,7 +213,7 @@ Protection: the 24 bytes + 16 Reed-Solomon parity bytes (shortened RS, 1) = **40
 on air**. Receiver validation (a header failing any rule is garbage): RS decodes, CRC
 matches, version = 8, modem_id names a modem (not a retired id), fec_id < 4,
 depth >= 1, fec_param <= 128, layout_mode <= 3, `first_block + n_blocks <=
-total_blocks` when total_blocks > 0, a band (if any) is allowed for that modem (6.4).
+total_blocks` when total_blocks > 0, bytes 16 and 17 = 0.
 
 ### 5.2 Modulation of the header
 
@@ -234,11 +234,10 @@ total_blocks` when total_blocks > 0, a band (if any) is allowed for that modem (
   too, the receiver's first-block check (15.3: the cyclic prefixes' offset, RX-13) taking
   out what is left; they are acoustic modems, a radio's real offset is not expected.
 - **Which**: `receiver::header_kind(modem)` (normative, the receiver checks it): the
-  air header for every `air-*` and `room-*` modem in its own band (no custom band; room
+  air header for every `air-*` and `room-*` modem (room
   since TX-7, DESIGN E32, DECISIONS C9); the fast header for the other modems whose
-  modulation is 16QAM or denser and for `air-*` with a custom band; the robust one
-  otherwise. A custom band that does not contain 400-2600 Hz
-  forces the robust header. The blip (4) says robust (up) or fast (down: the fast or
+  modulation is 16QAM or denser; the robust one
+  otherwise. The blip (4) says robust (up) or fast (down: the fast or
   the air header, the receiver tries both). A header received in the other kind than its modem
   requires is garbage.
 
@@ -275,7 +274,7 @@ modulated as ONE continuous-phase signal (no phase jumps between blocks) with 1 
 are receiver behaviour; band, fft, prefix and the notch are normative.
 
 **Notch**: every profile has the Doppler pilot's notch 6925-7075 Hz; it removes carriers
-only where the band contains it (air; a custom band of narrow / room reaching 7 kHz).
+only where the band contains it (air).
 Such a modem also sends the 7 kHz pilot (14). ultra's baseband never reaches it.
 
 **Carriers**: bins `ceil(lo / spacing) .. floor(hi / spacing)`, minus bins whose
@@ -292,7 +291,7 @@ So every symbol has n/4 pilots, and every carrier is a pilot once in 4 symbols.
 
 **Carrier turn** (BPSK data modems only, DECISIONS B14): before the inverse FFT, carrier j's
 value (pilot or data) is multiplied by `exp(i * pi * j^2 / n)`, n = the modem's carrier count
-(a custom band: its own n). The receiver multiplies by the conjugate right after its FFT.
+The receiver multiplies by the conjugate right after its FFT.
 Not turned: every QPSK / QAM modem, the uneven modems, the fast and air headers and analog's
 meta frame (real BPSK as before). Why: with every cell real a symbol is even in time, and so
 is its clipping error, whose noise would then lie wholly on the data axis.
@@ -326,14 +325,6 @@ symbols whose data cells hold all its bits, the bytes are zero-padded to those c
 (rounded up to whole bytes) before scrambling. Rules by modulation (default FEC, header
 kind, display) take the main modulation. `air-1024qam-lo64`: air, 1024QAM, below 2700 Hz
 64QAM (192 of 1564 carriers), 111540 bit/s raw.
-
-### 6.4 Custom band
-
-An OFDM data modem name may end in `@LO-HI` (Hz, multiples of 100, 0 < LO < HI <=
-20000, width >= 500, must contain 1000-2000 Hz: the preamble and the robust header live
-there). The modem keeps its profile (spacing, prefix) on the carriers inside LO..HI
-(and outside a notch). The band travels in the header (band_lo / band_hi). Not for
-fsk4, analog, ultra.
 
 ### 6.5 Modem list (ids are on air)
 
@@ -645,8 +636,8 @@ A plain tone through the whole signal (lead and tail included): `0.12 cos(2 pi P
 48000)`, n counted from the first sample of the transmission, before `AMPLITUDE` (~-11 dB of
 the OFDM power), with fades (4) of r = min(960, n_total // 2) samples at both ends:
 
-- every OFDM modem whose band contains 7000 Hz (every air-* modem, air-analog, a
-  custom band of narrow / room reaching it): **7000 Hz**, in the notch 6925-7075 Hz (6.3);
+- every OFDM modem whose band contains 7000 Hz (every air-* modem, air-analog):
+  **7000 Hz**, in the notch 6925-7075 Hz (6.3);
 - ultra: **17 200 Hz** (on air, below the band).
 
 Receiver behaviour: follows the pilot's phase -> path delay D(t) (two-stage filter,
@@ -781,7 +772,7 @@ All computed by running the reference code (the Rust core), never typed in:
   room QPSK, air 16QAM / 1024QAM, ultra QPSK; no PAPR reduction), fsk4 block, robust header
   signal, the air header's block bytes and signal (no PAPR reduction, unturned), both preambles, wrapped file, analog meta frame, analog training values, analog
   block split, ultra shift-up of a known baseband, air pilot tone, the header kind of every
-  modem (5 "Which", plus custom bands; TX-7). Bytes as SHA-256 + the
+  modem (5 "Which"; TX-7). Bytes as SHA-256 + the
   first bytes; signals as SHA-256 of round(x * 2^24) (int32) + the first samples.
 - An independent implementation from this document's text: `python/tests/test_spec.py`
   (LDPC H and encoder, fountain, packet, header with own CRC-16 and RS, the robust header's

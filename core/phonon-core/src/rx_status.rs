@@ -37,14 +37,9 @@ pub const INPUT_SILENT_DB: f64 = -55.0;
 pub const INPUT_CLIP_DB: f64 = -1.0;
 pub const INPUT_HOT_DB: f64 = -3.0;
 
-/// The modem name without its custom band.
-fn base_name(modem: &str) -> &str {
-    modem.split('@').next().unwrap_or(modem)
-}
-
 /// modem.base_modulation: "air-16qam" -> "16qam", an uneven modem -> its main one.
 pub fn base_modulation(modem: &str) -> &str {
-    let base = base_name(modem);
+    let base = modem;
     if let Some((_, m, _, _)) = crate::ofdm::uneven(base) {
         return m;
     }
@@ -88,7 +83,7 @@ pub fn faded_after(state: &'static str, age: Option<f64>, hold: f64) -> (&'stati
 /// the ultra modems always (tx_stream). Without one the display joins the pilot lamp to
 /// the input lamp while such a transmission is received (the author, 2026-12-02).
 pub fn has_pilot(modem: &str) -> bool {
-    let b = base_name(modem);
+    let b = modem;
     b.starts_with("air-") || b.starts_with("ultra-")
 }
 
@@ -429,7 +424,7 @@ impl RxStatus {
         let Some(snr) = self.snr_db else { return self.block_text.clone() };
         let mut s = format!("SNR {snr:.1} dB");
         if let Some(need) = self.need {
-            s += &format!(" (needs ~{need:.0} for {}: margin {:+.1})", base_name(&self.modem), snr - need);
+            s += &format!(" (needs ~{need:.0} for {}: margin {:+.1})", self.modem, snr - need);
         }
         if !self.block_text.is_empty() {
             s += &format!("; {}", self.block_text);

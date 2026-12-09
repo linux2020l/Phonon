@@ -46,7 +46,7 @@ class ConstellationTest {
             assertEquals(-1f, onPlot(-32768f, levels))
         }
         assertEquals(listOf("16QAM", "1024QAM", "QPSK"),
-            listOf("ultra-16qam", "air-1024qam-lo64", "narrow-qpsk@1000-2000").map(::modulationOf))
+            listOf("ultra-16qam", "air-1024qam-lo64", "narrow-qpsk").map(::modulationOf))
     }
 
     @Test

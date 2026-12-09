@@ -194,12 +194,6 @@ object CoreModems {
     /** The classic SSTV modes: (id "sstv-...", label). */
     fun sstvChoices(): List<Pair<String, String>> = pairs(Core.str("sstv_choices"))
 
-    /** Takes a custom band ("name@LO-HI"). */
-    fun takesBand(modem: String): Boolean = Core.str("takes_band", modem) == "True"
-
-    /** The modem's name with a custom band [lo]..[hi] Hz (it goes into the header). */
-    fun withBand(modem: String, lo: Int, hi: Int): String = Core.str("modem_with_band", modem, lo, hi)
-
     /** Net data rate, bit/s, with the modem's defaults. */
     fun netRate(modem: String): Double = Core.str("net_rate", modem).toDouble()
 

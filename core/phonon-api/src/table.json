@@ -137,203 +137,170 @@
  "modems": {
   "air-1024qam": {
    "analog": false,
-   "band": true,
    "description": "OFDM 1024QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms",
    "info": "OFDM 1024QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc23, air header, depth 48, repair 20%\nEXPERIMENTAL: live over the air, phone at the laptop: 4K photo at 53 kbit/s net (2026-11-26); cable ~70 with LDPC 7/8 (simulated)"
   },
   "air-1024qam-lo64": {
    "analog": false,
-   "band": false,
    "description": "OFDM 1024QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms",
    "info": "OFDM 1024QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc23, air header, depth 48, repair 20%\nEXPERIMENTAL: air-1024qam with the carriers below 2.7 kHz at 64QAM (a speaker's weak low end; E23): 5 % slower, should decode where air-1024qam just fails; not tested live yet"
   },
   "air-16qam": {
    "analog": false,
-   "band": true,
    "description": "OFDM 16QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms",
    "info": "OFDM 16QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc23, air header, depth 24, repair 20%\nfastest at close range (laptop <-> phone, < 1 m) and for the audio cable; a moving hand or phone costs blocks"
   },
   "air-256qam": {
    "analog": false,
-   "band": true,
    "description": "OFDM 256QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms",
    "info": "OFDM 256QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc23, air header, depth 48, repair 20%\nEXPERIMENTAL: close range or cable (simulated from ~33 dB SNR; ~42 kbit/s net, 58 with LDPC 7/8); not tested live yet"
   },
   "air-4096qam": {
    "analog": false,
-   "band": true,
    "description": "OFDM 4096QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms",
    "info": "OFDM 4096QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc23, air header, depth 64, repair 20%\nEXPERIMENTAL: 12 bits per carrier, ~61 kbit/s net; simulated from ~48 dB, with a raw BER of 1 % from the DAC limit alone: cable first"
   },
   "air-64qam": {
    "analog": false,
-   "band": true,
    "description": "OFDM 64QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms",
    "info": "OFDM 64QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc23, air header, depth 32, repair 20%\nEXPERIMENTAL: needs a very clean path (phone right at the speaker); failed live at ~1 m (2026-11-25)"
   },
   "air-analog": {
    "analog": true,
-   "band": false,
    "description": "ANALOG picture (experimental), line scan over OFDM (air profile, 1564 carriers in 12 bands of rows): noise softens it, a lost band costs lines, never the whole picture",
    "info": "ANALOG picture (experimental), line scan over OFDM (air profile, 1564 carriers in 12 bands of rows): noise softens it, a lost band costs lines, never the whole picture\nNo FEC, no packets: the quality slider sets the % of the picture's detail sent (airtime grows with it)"
   },
   "air-bpsk": {
    "analog": false,
-   "band": true,
    "description": "OFDM BPSK (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms",
    "info": "OFDM BPSK (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc12, air header, depth 6, repair 20%\nclose range, most robust of the air modes"
   },
   "air-jscc-c16-ml": {
    "analog": true,
-   "band": false,
    "description": "NEURAL picture (experimental), DeepJSCC model c16 over OFDM (air profile, 1564 carriers): a network sends the picture as analog values, noise blurs it gradually",
    "info": "NEURAL picture (experimental), DeepJSCC model c16 over OFDM (air profile, 1564 carriers): a network sends the picture as analog values, noise blurs it gradually\nDeepJSCC (E27): the picture as analog values from a neural network, no FEC or packets: it degrades gradually with noise. NEURAL V1 (c16), older: more robust below 10 dB, a lower ceiling; up to 480p"
   },
   "air-jscc-h16-ml": {
    "analog": true,
-   "band": false,
    "description": "NEURAL picture (experimental), DeepJSCC model h16 over OFDM (air profile, 1564 carriers): a network sends the picture as analog values, noise blurs it gradually",
    "info": "NEURAL picture (experimental), DeepJSCC model h16 over OFDM (air profile, 1564 carriers): a network sends the picture as analog values, noise blurs it gradually\nDeepJSCC (E27): the picture as analog values from a neural network, no FEC or packets: it degrades gradually with noise. NEURAL V2 (h16), newer: sharper from 15 dB, weaker below 10 dB; up to 480p"
   },
   "air-qpsk": {
    "analog": false,
-   "band": true,
    "description": "OFDM QPSK (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms",
    "info": "OFDM QPSK (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc12, air header, depth 12, repair 20%\nhalf the speed of air-16qam, close range; a moving hand did not hurt it in any test"
   },
   "fsk4": {
    "analog": false,
-   "band": false,
    "description": "4-FSK, 250 baud, tones 1000-1750 Hz, constant envelope",
    "info": "4-FSK, 250 baud, tones 1000-1750 Hz, constant envelope\nFEC by default: ldpc, robust header, depth 4, repair 10%\nFM / SSB radio without fading: works down to ~0 dB SNR, slow; NOT for HF skywave (fails on 2 ms multipath: use narrow-bpsk, DESIGN E6)"
   },
   "narrow-1024qam": {
    "analog": false,
-   "band": true,
    "description": "OFDM 1024QAM (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms",
    "info": "OFDM 1024QAM (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms\nFEC by default: ldpc23, fast header, depth 4, repair 10%\nEXPERIMENTAL: a good transceiver through a cable; needs ~27 dB"
   },
   "narrow-16qam": {
    "analog": false,
-   "band": true,
    "description": "OFDM 16QAM (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms",
    "info": "OFDM 16QAM (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms\nFEC by default: ldpc23, fast header, depth 4, repair 10%"
   },
   "narrow-256qam": {
    "analog": false,
-   "band": true,
    "description": "OFDM 256QAM (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms",
    "info": "OFDM 256QAM (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms\nFEC by default: ldpc23, fast header, depth 4, repair 10%\nEXPERIMENTAL: a very clean radio link or a cable; needs ~21 dB"
   },
   "narrow-4096qam": {
    "analog": false,
-   "band": true,
    "description": "OFDM 4096QAM (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms",
    "info": "OFDM 4096QAM (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms\nFEC by default: ldpc23, fast header, depth 4, repair 10%\nEXPERIMENTAL: a good transceiver through a cable; needs ~33 dB (not tested live)"
   },
   "narrow-64qam": {
    "analog": false,
-   "band": true,
    "description": "OFDM 64QAM (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms",
    "info": "OFDM 64QAM (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms\nFEC by default: ldpc23, fast header, depth 4, repair 10%\nEXPERIMENTAL: a clean radio link (narrow-16qam passed every time through two FRS handhelds, 2026-12-07); needs ~19 dB"
   },
   "narrow-bpsk": {
    "analog": false,
-   "band": true,
    "description": "OFDM BPSK (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms",
    "info": "OFDM BPSK (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms\nFEC by default: ldpc12, robust header, depth 4, repair 10%\nHF skywave (SSB, 100-1000+ km): the most robust there, ~6 dB on moderate / poor fading (simulated, DESIGN E6)"
   },
   "narrow-qpsk": {
    "analog": false,
-   "band": true,
    "description": "OFDM QPSK (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms",
    "info": "OFDM QPSK (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms\nFEC by default: ldpc12, robust header, depth 4, repair 10%\nHF / radio, twice narrow-bpsk's speed; ~9-12 dB on HF fading"
   },
   "room-1024qam": {
    "analog": false,
-   "band": true,
    "description": "OFDM 1024QAM (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms",
    "info": "OFDM 1024QAM (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms\nFEC by default: ldpc23, air header, depth 4, repair 10%\nEXPERIMENTAL: needs ~27 dB and a room with little late echo (not tested live)"
   },
   "room-16qam": {
    "analog": false,
-   "band": true,
    "description": "OFDM 16QAM (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms",
    "info": "OFDM 16QAM (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms\nFEC by default: ldpc23, air header, depth 4, repair 10%\nspeaker -> mic across a room (1-3 m), still air"
   },
   "room-256qam": {
    "analog": false,
-   "band": true,
    "description": "OFDM 256QAM (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms",
    "info": "OFDM 256QAM (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms\nFEC by default: ldpc23, air header, depth 4, repair 10%\nEXPERIMENTAL: a clean, quiet room; needs ~21 dB (not tested live)"
   },
   "room-4096qam": {
    "analog": false,
-   "band": true,
    "description": "OFDM 4096QAM (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms",
    "info": "OFDM 4096QAM (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms\nFEC by default: ldpc23, air header, depth 4, repair 10%\nEXPERIMENTAL: needs ~33 dB and a room with little late echo (not tested live)"
   },
   "room-64qam": {
    "analog": false,
-   "band": true,
    "description": "OFDM 64QAM (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms",
    "info": "OFDM 64QAM (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms\nFEC by default: ldpc23, air header, depth 4, repair 10%\nEXPERIMENTAL: across a quiet room, still air; needs ~19 dB (not tested live)"
   },
   "room-bpsk": {
    "analog": false,
-   "band": true,
    "description": "OFDM BPSK (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms",
    "info": "OFDM BPSK (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms\nFEC by default: ldpc12, air header, depth 4, repair 10%\nthe most robust mode in a reverberant room: the only one that decoded at ~2 m"
   },
   "room-qpsk": {
    "analog": false,
-   "band": true,
    "description": "OFDM QPSK (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms",
    "info": "OFDM QPSK (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms\nFEC by default: ldpc12, air header, depth 4, repair 10%\nacross a room (1-3 m), robust"
   },
   "ultra-1024qam": {
    "analog": false,
-   "band": false,
    "description": "OFDM 1024QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms",
    "info": "OFDM 1024QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc23, fast header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound, needs ~27 dB at 19 kHz (not tested live)"
   },
   "ultra-16qam": {
    "analog": false,
-   "band": false,
    "description": "OFDM 16QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms",
    "info": "OFDM 16QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc23, fast header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound, close range, hold the phone still"
   },
   "ultra-256qam": {
    "analog": false,
-   "band": false,
    "description": "OFDM 256QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms",
    "info": "OFDM 256QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc23, fast header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound, needs ~30 dB at 19 kHz (not tested live)"
   },
   "ultra-4096qam": {
    "analog": false,
-   "band": false,
    "description": "OFDM 4096QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms",
    "info": "OFDM 4096QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc23, fast header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound, needs ~33 dB at 19 kHz (not tested live)"
   },
   "ultra-64qam": {
    "analog": false,
-   "band": false,
    "description": "OFDM 64QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms",
    "info": "OFDM 64QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc23, fast header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound, very close range (not tested live)"
   },
   "ultra-bpsk": {
    "analog": false,
-   "band": false,
    "description": "OFDM BPSK (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms",
    "info": "OFDM BPSK (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc12, robust header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound 17.4-20.4 kHz (inaudible to most adults); most robust of them; speaker -> mic directly, no radio, no Telegram"
   },
   "ultra-qpsk": {
    "analog": false,
-   "band": false,
    "description": "OFDM QPSK (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms",
    "info": "OFDM QPSK (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc12, robust header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound, twice ultra-bpsk's speed"
   }
  },
- "rx_version": "RX-19",
+ "rx_version": "RX-20",
  "tx_version": "TX-9"
 }

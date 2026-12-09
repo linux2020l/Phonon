@@ -107,7 +107,7 @@ fn protocol_tables(py: Python<'_>) -> PyResult<Bound<'_, pyo3::types::PyDict>> {
 }
 
 /// What the apps' modem table and the lab tools need to know of a modem, from the core:
-/// {"analog", "band"} for
+/// {"analog"} for
 /// every modem; for a digital one also "bit_rate" (data bits per second, pilots and
 /// prefix excluded), "fec", "depth", "repair" (the defaults), "header" (the header
 /// kind: "robust", "fast" or "air") and "airtime_s" (one object of `payload` bytes).
@@ -115,9 +115,7 @@ fn protocol_tables(py: Python<'_>) -> PyResult<Bound<'_, pyo3::types::PyDict>> {
 #[pyo3(signature = (name, payload=4000))]
 fn modem_facts<'py>(py: Python<'py>, name: &str, payload: usize) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
     let d = pyo3::types::PyDict::new(py);
-    let base = ic::header::split_band(name).map(|(b, _)| b.to_string()).unwrap_or_else(|_| name.to_string());
     d.set_item("analog", ic::analog::is_analog(name) || ic::jscc::is_neural(name))?;
-    d.set_item("band", ic::header::supports_band(&base))?;
     if ic::analog::is_analog(name) || ic::jscc::is_neural(name) {
         return Ok(d);
     }

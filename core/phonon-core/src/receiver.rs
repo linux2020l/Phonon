@@ -18,7 +18,6 @@ pub const SYNC_INTERVAL_S: f64 = 30.0;
 pub const MAX_CLOCK_PPM: f64 = 300.0;
 /// Robust header retries at these timing shifts (ms) when it fails at the preamble's.
 pub const HEADER_RETRY_SHIFTS_MS: [f64; 6] = [-4.0, -8.0, -6.0, -2.0, -10.0, 2.0];
-pub const FAST_HEADER_BAND_HZ: (u32, u32) = (400, 2600);
 const SR: f64 = 48000.0;
 const LAYOUT_RAW: u8 = 0;
 const LAYOUT_PREVIEW: u8 = 2;
@@ -46,15 +45,10 @@ fn base_modulation(base: &str) -> &str {
 
 /// The header kind a modem's segments carry (PROTOCOL 5.2, 6.5).
 pub fn header_kind(modem: &str) -> Kind {
-    let Ok((base, band)) = header::split_band(modem) else { return Kind::Robust };
-    if let Some((lo, hi)) = band {
-        if !(lo <= FAST_HEADER_BAND_HZ.0 && hi >= FAST_HEADER_BAND_HZ.1) {
-            return Kind::Robust;
-        }
-    }
+    let base = modem;
     // the air header: air (E28) and, since TX-7, room (E32: a room's echo broke the fast
     // header in 73 of 100 rooms and the robust one in 24, the air header in none)
-    if band.is_none() && (base.starts_with("air") || base.starts_with("room")) {
+    if base.starts_with("air") || base.starts_with("room") {
         return Kind::Air;
     }
     if matches!(base_modulation(base), "16qam" | "64qam" | "256qam" | "1024qam" | "4096qam") || base.starts_with("air") {

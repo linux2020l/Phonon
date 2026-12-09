@@ -50,10 +50,6 @@ pub fn more_robust(base: &str) -> &str {
     }
 }
 
-fn base_of(modem: &str) -> &str {
-    modem.split_once('@').map_or(modem, |(b, _)| b)
-}
-
 fn base_modulation(base: &str) -> &str {
     if let Some((_, m, _, _)) = ofdm::uneven(base) {
         return m;
@@ -66,7 +62,7 @@ fn dense(base: &str) -> bool {
 }
 
 pub fn default_fec(modem: &str) -> &'static str {
-    let base = base_of(modem);
+    let base = modem;
     if base == "fsk4" {
         "ldpc"
     } else if dense(base) {
@@ -77,16 +73,8 @@ pub fn default_fec(modem: &str) -> &'static str {
 }
 
 pub fn default_repair(modem: &str) -> f64 {
-    let base = base_of(modem);
+    let base = modem;
     if base.starts_with("air") || base.starts_with("ultra") { 0.2 } else { 0.1 }
-}
-
-/// modem.supports_band: a digital OFDM modem other than ultra.
-fn supports_band(base: &str) -> bool {
-    match base.split_once('-') {
-        Some((p, m)) => ofdm::profile(p).is_some() && p != "ultra" && ofdm::modulation(m).is_some(),
-        None => false,
-    }
 }
 
 /// The transmission settings.
@@ -182,11 +170,6 @@ impl TxParams {
         }
         if n_segments <= 1 {
             return Some(self.header_kind());
-        }
-        if let Ok((_, Some((lo, hi)))) = header::split_band(&self.modem) {
-            if !(lo <= crate::receiver::FAST_HEADER_BAND_HZ.0 && hi >= crate::receiver::FAST_HEADER_BAND_HZ.1) {
-                return if self.postamble.is_none() { None } else { Some(Kind::Robust) };
-            }
         }
         Some(if self.header_kind() == Kind::Air { Kind::Air } else { Kind::Fast })
     }
@@ -335,13 +318,7 @@ pub struct TxPart {
 pub fn parts(objects: &[&[u8]], l: &Layout, p: &TxParams) -> Vec<TxPart> {
     let sizes: Vec<usize> = objects.iter().map(|o| o.len()).collect();
     let repairs = object_repairs(l, &sizes, p);
-    let (base, band) = header::split_band(&p.modem).unwrap_or((&p.modem, None));
-    let mut robust = more_robust(base).to_string();
-    if let Some((lo, hi)) = band {
-        if supports_band(&robust) {
-            robust = format!("{robust}@{lo}-{hi}");
-        }
-    }
+    let robust = more_robust(&p.modem).to_string();
     if l.mode == LAYOUT_PREVIEW && p.robust_preview && robust != p.modem {
         let needs_long = match RxModem::by_name(&robust) {
             Some(RxModem::Ofdm(m)) => m.profile.min_block_symbols > 0,

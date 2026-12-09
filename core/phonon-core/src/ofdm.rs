@@ -63,10 +63,6 @@ impl Profile {
         bins
     }
 
-    /// The same profile on a custom band ("narrow-qpsk@1000-2000", header v5).
-    pub fn with_band(&self, lo: f64, hi: f64) -> Profile {
-        Profile { band_hz: (lo, hi), ..self.clone() }
-    }
 }
 
 /// The profiles of PROTOCOL 6.3.
@@ -262,28 +258,15 @@ impl OfdmModem {
         self
     }
 
-    /// By name: "air-16qam", "narrow-qpsk@1000-2000", "air-1024qam-lo64".
+    /// By name: "air-16qam", "air-1024qam-lo64".
     pub fn by_name(name: &str) -> Option<OfdmModem> {
-        let (base, band) = match name.split_once('@') {
-            Some((b, band)) => {
-                let (lo, hi) = band.split_once('-')?;
-                (b, Some((lo.parse::<f64>().ok()?, hi.parse::<f64>().ok()?)))
-            }
-            None => (name, None),
-        };
+        let base = name;
         if let Some((p, m, low, low_hz)) = uneven(base) {
-            if band.is_some() {
-                return None;
-            }
             return Some(OfdmModem::new(profile(p)?, modulation(m)?, default_papr_db(p, m),
                                        Some((modulation(low)?, low_hz))));
         }
         let (p, m) = base.split_once('-')?;
-        let mut prof = profile(p)?;
-        if let Some((lo, hi)) = band {
-            prof = prof.with_band(lo, hi);
-        }
-        Some(OfdmModem::new(prof, modulation(m)?, default_papr_db(p, m), None))
+        Some(OfdmModem::new(profile(p)?, modulation(m)?, default_papr_db(p, m), None))
     }
 
     pub fn uniform(&self) -> bool {

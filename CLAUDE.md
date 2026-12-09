@@ -108,8 +108,7 @@ cargo run --release -p phonon-core --example stream_regress -- compare A.json B.
   sees). Simulations include a clock error (`--ppm 30`); real devices always have one.
 - Bandwidth is a configurable **profile**, never a hard-coded constant.
 - Modem ids are on air: **append only** to `header.MODEM_IDS`; a retired modem leaves
-  `None` in its place. Use `modem.split_band(name)[0]` for rules by modem (a name may end
-  in `@LO-HI`).
+  `None` in its place.
 - Anything a port must reproduce bit-exactly is specified in the module docstring and
   locked by a test vector. **Vectors are computed by running code**, never typed by hand.
 - A new modem or FEC is compared with `sweep.py` against the previous one. The ideal-channel

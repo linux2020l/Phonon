@@ -62,7 +62,6 @@ fn tables_by_name() {
     assert_eq!(keys(&plan), ["layout", "preview_quality", "sent"]);
     assert_eq!(keys(plan["layout"].as_object().unwrap()),
                ["boxes", "cols", "first_tile", "height", "labels", "mode", "n_objects", "preview", "rows", "width"]);
-    assert_eq!(text(call(&s, "takes_band", serde_json::json!(["narrow-qpsk"]), &[])), "True");
     assert_eq!(text(call(&s, "key_info", serde_json::json!([]), &[])), "{}", "no home: no key");
 }
 

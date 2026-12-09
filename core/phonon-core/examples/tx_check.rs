@@ -65,9 +65,8 @@ fn hash(out: &str) {
         ("tiles", vec![obj(2500, 9), obj(2600, 10), obj(2400, 11), obj(2700, 12)],
          Layout { mode: 1, width: 640, height: 480, cols: 2, rows: 2 }),
     ];
-    let mut modems: Vec<String> = header::MODEM_IDS.iter().flatten()
+    let modems: Vec<String> = header::MODEM_IDS.iter().flatten()
         .filter(|m| !phonon_core::analog::is_analog(m) && !phonon_core::jscc::is_neural(m)).map(|m| m.to_string()).collect();
-    modems.push("narrow-qpsk@1000-2000".into());
     let mut lines = Vec::new();
     for modem in &modems {
         let ultra = modem.starts_with("ultra-");

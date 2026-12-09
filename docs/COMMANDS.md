@@ -127,7 +127,6 @@ do, the apps do. Check: `& $py -m pytest tests/test_cli.py` (~20 s).
 & $py tools/keys.py new CALLSIGN                                                  # key pair, kept in %USERPROFILE%\.phonon
 & $py tools/encode.py "CQ de CALL" ../out/s.wav --text --sign                     # signed (legal on amateur bands)
 & $py tools/keys.py trust "CALL KEY"                                              # on the RX side (untrust, list [--lines])
-& $py tools/encode.py ../samples/test_card.png ../out/b.wav --modem narrow-qpsk --band 1000-2000   # custom band
 & $py tools/encode.py ../samples/test_card.png ../out/u.wav --modem ultra-16qam   # near ultrasound 17.4-20.4 kHz
 & $py tools/encode.py ../samples/test_card.png ../out/s.wav --modem sstv-pd-120  # classic SSTV (40 modes: --help lists them)
 & $py tools/decode.py ../out/s.wav ../out/s_rx.png                               # hears Phonon and SSTV at once (--sstv: only SSTV)
@@ -136,7 +135,7 @@ do, the apps do. Check: `& $py -m pytest tests/test_cli.py` (~20 s).
 ```
 
 `encode.py` settings (all optional; the receiver reads them from the headers): `--modem`
-(the apps' list, sstv-MODE included), `--band LO-HI`, `--mode whole|tiles|strips|hybrid`,
+(the apps' list, sstv-MODE included), `--mode whole|tiles|strips|hybrid`,
 `--grid CxR`, `--grey`, `--quality`, `--size` / `--width --height`, `--fec
 ldpc|ldpc23|ldpc12|rs`, `--rs-parity N`, `--depth D`, `--repair P`, `--fm-comp`, `--speaker
 left|right` (one-speaker stereo file), `--file` / `--text` / `--voice`, `--encrypt` /

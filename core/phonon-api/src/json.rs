@@ -195,8 +195,6 @@ impl Session {
             "about" => modems::about().into(),
             "self_test" => modems::self_test().into(),
             "modem_choices" => js(&modems::choices()),
-            "takes_band" => yes_no(modems::takes_band(&a.str(0)?)),
-            "modem_with_band" => modems::with_band(&a.str(0)?, a.i64(1)?, a.i64(2)?)?.into(),
             "sstv_choices" => js(&modems::sstv_choices()),
             "sstv_size" => js(&modems::sstv_size(&a.str(0)?)?),
             "modem_info" => modems::info(&a.str(0)?)?.into(),

@@ -430,8 +430,6 @@ private fun TxAdvanced() {
                 if (t.repair >= 0) OutlinedButton(onClick = { t.repair = -1f }) { Text(tr("Repair: back to auto")) }
                 Dropdown(tr("Interleaving depth"), listOf(0 to tr("auto (by modem)"), 1 to tr("1"), 4 to tr("4"), 8 to tr("8"), 16 to tr("16"),
                     24 to tr("24"), 48 to tr("48")), t.depth, { t.depth = it })
-                Dropdown(tr("Band"), listOf("own" to tr("the modem's own band"), "1000-2000" to tr("1000-2000 Hz (narrow radio filter)"),
-                    "300-2700" to tr("300-2700 Hz (SSB / voice channel)")), t.band, { t.band = it })
                 SwitchRow(tr("Encrypt"), tr("with a passphrase: NOT allowed on amateur bands"), t.encrypt) { t.encrypt = it }
                 if (t.encrypt) OutlinedTextField(t.passphrase, { t.passphrase = it }, fieldHeight.fillMaxWidth(),
                     label = { Text(tr("Passphrase")) }, singleLine = true, visualTransformation = PasswordVisualTransformation())

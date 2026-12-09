@@ -4,7 +4,7 @@ Usage:
     python tools/encode.py IMAGE OUT.wav [--modem narrow-bpsk] [--mode whole|tiles|strips|hybrid]
                      [--fec ldpc|ldpc23|ldpc12|rs] [--quality 50] [--grey] [--size 720p]
                      [--width W --height H] [--rs-parity 32] [--depth N] [--repair 10]
-                     [--fm-comp] [--band 1000-2000]
+                     [--fm-comp]
     python tools/encode.py ANY_FILE OUT.wav --file [--modem ...]        # the file as it is
     python tools/encode.py "message text" OUT.wav --text [--modem ...]  # a text message
     python tools/encode.py SPEECH.wav OUT.wav --voice [--modem ...]     # a voice message (Opus 6 kbit/s)
@@ -14,9 +14,7 @@ Usage:
 The modems are the apps' list (python tools/encode.py --help shows it), fastest first:
 air (speaker -> mic, close, up to 20 kHz), ultra (above most people's hearing), room
 (across a room), narrow (FM / SSB radio), fsk4 (the most robust), the analog and neural
-picture modems, and the classic SSTV modes (sstv-...). --band LO-HI moves an OFDM modem
-to a custom band (Hz, 100 Hz steps, must contain 1000-2000 Hz), e.g. a radio whose
-filter passes only 1000-2000 Hz.
+picture modems, and the classic SSTV modes (sstv-...).
 
 The work is done by the same calls on the Rust core as in the phone and PC apps
 (phonon/app.py); here only the picture is scaled and compressed (Pillow) and a voice
@@ -28,7 +26,6 @@ Examples:
     python tools/encode.py ../samples/test_card.png ../out/loop.wav --repair 100   # broadcast
     python tools/encode.py ../docs/DESIGN.md ../out/design.wav --file --modem air-16qam
     python tools/encode.py "Test, test" ../out/msg.wav --text --modem narrow-qpsk
-    python tools/encode.py ../samples/test_card.png ../out/band.wav --modem narrow-qpsk --band 1000-2000
 
 decode.py needs none of these settings: every segment header announces them.
 """
@@ -44,15 +41,6 @@ DEFAULT_MODEM = "narrow-bpsk"
 SPEAKERS = ("both", "left", "right")
 
 
-def _band(text: str) -> tuple[int, int]:
-    """argparse type for --band: "1000-2000" -> (1000, 2000)."""
-    try:
-        lo, hi = (int(v) for v in text.split("-"))
-    except ValueError:
-        raise argparse.ArgumentTypeError("expected LO-HI in Hz, e.g. 1000-2000") from None
-    return lo, hi
-
-
 def main() -> int:
     presets = app.size_presets()
     ap = argparse.ArgumentParser(description="Image / file / text -> WAV (Phonon)")
@@ -63,9 +51,6 @@ def main() -> int:
                     choices=app.modems() + app.sstv_modes(),
                     help="default %(default)s; one of: " + ", ".join(app.modems()) + ", sstv-MODE ("
                          + ", ".join(m.removeprefix("sstv-") for m in app.sstv_modes()) + ")")
-    ap.add_argument("--band", type=_band, default=None, metavar="LO-HI",
-                    help="custom band in Hz for an OFDM modem, e.g. 1000-2000 (100 Hz steps, "
-                         "must contain 1000-2000; default: the modem's own band)")
     ap.add_argument("--fec", choices=app.fec_names(), default=None,
                     help="ldpc: LDPC(2040,1784) rate 7/8 with soft decisions; ldpc23 / ldpc12: "
                          "rate 2/3 / 1/2, slower but several dB more robust; rs: Reed-Solomon "
@@ -117,11 +102,7 @@ def main() -> int:
                          "bands, the receiver sees who sent it and that nothing was changed")
     args = ap.parse_args()
 
-    try:
-        modem = app.with_band(args.modem, args.band)
-    except ValueError as e:
-        print(f"ERROR: --band: {e}")
-        return 2
+    modem = args.modem
     max_size = ((args.width or args.height, args.height or args.width) if args.width or args.height
                 else presets["sizes"][args.size])
     passphrase = ask_passphrase(args) if args.encrypt or args.passphrase else ""

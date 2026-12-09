@@ -38,7 +38,7 @@ replaced (text kept at the end).
 | B5 | Cyclic prefix per profile | active | |
 | B6 | Soft decisions with per-carrier and per-symbol weights | active | 2026-11-27 |
 | B7 | PAPR: clip + filter to a target per modulation | active; lower targets open | 2026-11-27 |
-| B8 | Custom band `@LO-HI` | active | |
+| B8 | Custom band `@LO-HI` | superseded by B15 | 2026-12-10 |
 | B9 | Doppler pilot tone | active | |
 | B10 | Near ultrasound as a transverter | active | |
 | B11 | Dense QAM (64-4096QAM) kept experimental | active | |
@@ -263,13 +263,6 @@ check`): the proposal decodes at the level where today's target fails for QPSK (
 27/48 lost vs 0) and 64QAM (-14 dB: 66/96 vs 3), with fewer first-pass failures for 16 /
 256QAM (14 vs 0) one level above their limit.
 **Revisit if**: SC-FDE (ROADMAP 13c) would lower PAPR at the source.
-
-### B8. Custom band (`@LO-HI`)
-**Decision**: an OFDM modem name may end in `@LO-HI`; the band travels in the header.
-**Why**: a radio with a narrow filter, a noisy part of the spectrum.
-**Cost**: the band must contain 1000-2000 Hz (preamble, robust header).
-**Rejected**: subband puncturing with a mask (Wi-Fi 7): one-way, the sender cannot know the
-receiver's noise.
 
 ### B9. Doppler pilot tone (ultra 17.2 kHz, air 7 kHz in a notch)
 **Decision**: a tone (~-11 dB of the signal) through the whole transmission; the receiver
@@ -1086,6 +1079,19 @@ Checked by `JobsTest` (bounded, two at most, errors reported).
 **Status**: done.
 
 ## Superseded
+
+### B8. Custom band `@LO-HI` (superseded by B15, 2026-12-10)
+**Was**: an OFDM data modem name could end in `@LO-HI` (Hz, 100 Hz steps, width >= 500,
+containing 1000-2000 Hz); the modem kept its profile on the carriers inside the band, and
+the band travelled in header bytes 16 / 17. Why then: a radio with a narrow filter, a noisy
+part of the spectrum. Rejected then: subband puncturing with a mask (Wi-Fi 7): one-way, the
+sender cannot know the receiver's noise.
+**Why superseded**: B15 gave every profile every modulation, and the apps will offer the
+channel and the density as two choices (ROADMAP 1); a third free choice made that harder and
+the code branchier (header, header kind, postamble kind, robust preview, apps, CLI) for a
+case no recording used (0 of 171 live, 0 of 240 simulated transmissions). Bytes 16 / 17 are
+now reserved, 0 when sent; a header with anything else there is refused as garbage (RX-20).
+The header is tidied before the release (B15), the bytes may then go.
 
 ### A10. License GPL-3.0-or-later (2026-11-29; superseded by A11, 2026-12-09)
 **Was**: GPL-3.0-or-later for everything. Why then: no closed copies: anyone who distributes a

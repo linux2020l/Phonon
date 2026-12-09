@@ -16,10 +16,9 @@ pub(crate) fn table() -> &'static Value {
     T.get_or_init(|| serde_json::from_str(include_str!("table.json")).expect("table.json is valid JSON"))
 }
 
-/// The table's row of a modem (a custom band: its base modem's row).
+/// The table's row of a modem.
 pub(crate) fn row(modem: &str) -> Option<&'static Value> {
-    let base = modem.split('@').next().unwrap_or(modem);
-    table()["modems"].get(base)
+    table()["modems"].get(modem)
 }
 
 pub fn is_analog(modem: &str) -> bool {
@@ -29,26 +28,6 @@ pub fn is_analog(modem: &str) -> bool {
 /// The modems to offer, fastest first: (id, label).
 pub fn choices() -> Vec<(String, String)> {
     serde_json::from_value(table()["choices"].clone()).unwrap_or_default()
-}
-
-/// The modem may be moved to a custom band (the OFDM modems).
-pub fn takes_band(modem: &str) -> bool {
-    row(modem).is_some_and(|r| r["band"] == true)
-}
-
-/// The modem moved to the band lo..hi Hz ("narrow-qpsk@1000-2000"); 0, 0 or a modem that
-/// takes no band: the modem itself.
-pub fn with_band(modem: &str, lo: i64, hi: i64) -> Result<String> {
-    if (lo == 0 && hi == 0) || !takes_band(modem) {
-        return Ok(modem.to_string());
-    }
-    let problem = ic::header::band_problem(lo as u32, hi as u32);
-    if !problem.is_empty() {
-        return Err(invalid(problem));
-    }
-    let name = format!("{modem}@{lo}-{hi}");
-    ic::segment::RxModem::by_name(&name).ok_or_else(|| invalid(format!("{name}: this band cannot carry the modem")))?;
-    Ok(name)
 }
 
 /// One line about the modem (SSTV modes included).

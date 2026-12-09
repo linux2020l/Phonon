@@ -68,15 +68,6 @@ def is_neural(modem: str) -> bool:
     return modem.startswith("air-jscc-")
 
 
-def with_band(modem: str, band: tuple[int, int] | None) -> str:
-    """The modem moved to a custom band ("narrow-qpsk@1000-2000"); ValueError if it cannot."""
-    if band is None:
-        return modem
-    if call("takes_band", modem) != "True":
-        raise ValueError(f"{modem} takes no custom band (only the OFDM modems)")
-    return call("modem_with_band", modem, band[0], band[1])
-
-
 def split_spec(spec: str) -> tuple[str, str | None]:
     """"MODEM/FEC" or "MODEM" -> (modem, fec or None); ValueError if unknown."""
     modem, _, fec = spec.partition("/")
