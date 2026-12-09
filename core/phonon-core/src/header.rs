@@ -16,7 +16,7 @@ pub const MAX_SIDE: u32 = 8192;
 pub const MAX_PIXELS: u64 = 1 << 25;
 
 /// Modem ids (on air: append only; None = retired, PROTOCOL 5.1 / 16).
-pub const MODEM_IDS: [Option<&str>; 32] = [
+pub const MODEM_IDS: [Option<&str>; 42] = [
     Some("fsk4"),
     Some("narrow-bpsk"), Some("narrow-qpsk"), Some("narrow-16qam"),
     None, None, None, // acoustic-* (retired)
@@ -32,6 +32,11 @@ pub const MODEM_IDS: [Option<&str>; 32] = [
     Some("air-analog"),
     Some("air-1024qam-lo64"),
     Some("air-jscc-c16-ml"), Some("air-jscc-h16-ml"), // neural pictures (jscc.rs, E27, 2026-11-29)
+    // every profile with every modulation (the author 2026-12-10, DECISIONS B15): narrow-16qam
+    // passed every time through two FRS handhelds (HARDWARE_TESTS run 23)
+    Some("narrow-64qam"), Some("narrow-256qam"), Some("narrow-1024qam"), Some("narrow-4096qam"),
+    Some("room-64qam"), Some("room-256qam"), Some("room-1024qam"), Some("room-4096qam"),
+    Some("ultra-1024qam"), Some("ultra-4096qam"),
 ];
 pub const FEC_IDS: [&str; 4] = ["rs", "ldpc", "ldpc23", "ldpc12"];
 

@@ -23,7 +23,10 @@ OUT = Path(__file__).with_name("src") / "table.json"
 RANK_BYTES = 4000          # the modems are ranked by their airtime for 4 kB
 
 # (digital modems, then the analog ones)
-DIGITAL = ['fsk4', 'narrow-bpsk', 'narrow-qpsk', 'narrow-16qam', 'room-bpsk', 'room-qpsk', 'room-16qam', 'air-bpsk', 'air-qpsk', 'air-16qam', 'air-64qam', 'air-256qam', 'air-1024qam', 'air-4096qam', 'ultra-bpsk', 'ultra-qpsk', 'ultra-16qam', 'ultra-64qam', 'ultra-256qam', 'air-1024qam-lo64']
+DIGITAL = ['fsk4', 'narrow-bpsk', 'narrow-qpsk', 'narrow-16qam', 'room-bpsk', 'room-qpsk', 'room-16qam', 'air-bpsk', 'air-qpsk', 'air-16qam', 'air-64qam', 'air-256qam', 'air-1024qam', 'air-4096qam', 'ultra-bpsk', 'ultra-qpsk', 'ultra-16qam', 'ultra-64qam', 'ultra-256qam', 'air-1024qam-lo64',
+           'narrow-64qam', 'narrow-256qam', 'narrow-1024qam', 'narrow-4096qam',
+           'room-64qam', 'room-256qam', 'room-1024qam', 'room-4096qam',
+           'ultra-1024qam', 'ultra-4096qam']
 ANALOG = ['air-analog']
 DESCRIPTIONS = {
     'fsk4': '4-FSK, 250 baud, tones 1000-1750 Hz, constant envelope',
@@ -45,6 +48,16 @@ DESCRIPTIONS = {
     'ultra-16qam': 'OFDM 16QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms',
     'ultra-64qam': 'OFDM 64QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms',
     'ultra-256qam': 'OFDM 256QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms',
+    'narrow-64qam': 'OFDM 64QAM (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms',
+    'narrow-256qam': 'OFDM 256QAM (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms',
+    'narrow-1024qam': 'OFDM 1024QAM (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms',
+    'narrow-4096qam': 'OFDM 4096QAM (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms',
+    'room-64qam': 'OFDM 64QAM (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms',
+    'room-256qam': 'OFDM 256QAM (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms',
+    'room-1024qam': 'OFDM 1024QAM (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms',
+    'room-4096qam': 'OFDM 4096QAM (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms',
+    'ultra-1024qam': 'OFDM 1024QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms',
+    'ultra-4096qam': 'OFDM 4096QAM (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms',
     'air-1024qam-lo64': 'OFDM 1024QAM (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms',
     'air-analog': 'ANALOG picture (experimental), line scan over OFDM (air profile, 1564 carriers in 12 bands of rows): noise softens it, a lost band costs lines, never the whole picture',
     'air-jscc-h16-ml': 'NEURAL picture (experimental), DeepJSCC model h16 over OFDM (air profile, 1564 carriers): a network sends the picture as analog values, noise blurs it gradually',
@@ -70,6 +83,16 @@ HINTS = {
     'ultra-16qam': 'EXPERIMENTAL: near ultrasound, close range, hold the phone still',
     'ultra-64qam': 'EXPERIMENTAL: near ultrasound, very close range (not tested live)',
     'ultra-256qam': 'EXPERIMENTAL: near ultrasound, needs ~30 dB at 19 kHz (not tested live)',
+    'narrow-64qam': 'EXPERIMENTAL: a clean radio link (narrow-16qam passed every time through two FRS handhelds, 2026-12-07); needs ~19 dB',
+    'narrow-256qam': 'EXPERIMENTAL: a very clean radio link or a cable; needs ~21 dB',
+    'narrow-1024qam': 'EXPERIMENTAL: a good transceiver through a cable; needs ~27 dB',
+    'narrow-4096qam': 'EXPERIMENTAL: a good transceiver through a cable; needs ~33 dB (not tested live)',
+    'room-64qam': 'EXPERIMENTAL: across a quiet room, still air; needs ~19 dB (not tested live)',
+    'room-256qam': 'EXPERIMENTAL: a clean, quiet room; needs ~21 dB (not tested live)',
+    'room-1024qam': 'EXPERIMENTAL: needs ~27 dB and a room with little late echo (not tested live)',
+    'room-4096qam': 'EXPERIMENTAL: needs ~33 dB and a room with little late echo (not tested live)',
+    'ultra-1024qam': 'EXPERIMENTAL: near ultrasound, needs ~27 dB at 19 kHz (not tested live)',
+    'ultra-4096qam': 'EXPERIMENTAL: near ultrasound, needs ~33 dB at 19 kHz (not tested live)',
 }
 
 # the neural modems' labels (DECISIONS F3): what tells them apart (DESIGN E27, equal airtime)

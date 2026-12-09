@@ -357,6 +357,9 @@ fsk4, analog, ultra.
 | 28 | air-analog (exp., 12) | - | none | - | - | air |
 | 29 | air-1024qam-lo64 (exp., uneven: < 2.7 kHz 64QAM) | 111540 | ldpc23 | 48 | 20 % | air |
 | 30, 31 | air-jscc-c16-ml, air-jscc-h16-ml (exp., neural, 12.2) | - | none | - | - | air |
+| 32-35 | narrow-64qam / 256qam / 1024qam / 4096qam (exp.) | 8250 / 11000 / 13750 / 16500 | ldpc23 | 4 | 10 % | fast |
+| 36-39 | room-64qam / 256qam / 1024qam / 4096qam (exp.) | 14976 / 19968 / 24960 / 29952 | ldpc23 | 4 | 10 % | air |
+| 40, 41 | ultra-1024qam / 4096qam (exp.) | 16071 / 19286 | ldpc23 | 4 | 20 % | fast |
 | 4-9, 16, 18, 19 | retired (acoustic-*, wide-*, wide-64qam, narrow-analog, the DCT air-analog; the name is the line scan's since 2026-11-29) | | | | | |
 
 Defaults are transmitter policy (the header carries the actual choice). Default
@@ -702,7 +705,9 @@ Not normative, but what the reference receiver relies on:
 18-19 retired (narrow-analog, the DCT air-analog), 20 air-256qam, 21 air-1024qam,
 22 air-4096qam, 23 ultra-bpsk, 24 ultra-qpsk, 25 ultra-16qam, 26 ultra-64qam,
 27 ultra-256qam, 28 air-analog, 29 air-1024qam-lo64, 30 air-jscc-c16-ml,
-31 air-jscc-h16-ml
+31 air-jscc-h16-ml, 32 narrow-64qam, 33 narrow-256qam, 34 narrow-1024qam,
+35 narrow-4096qam, 36 room-64qam, 37 room-256qam, 38 room-1024qam, 39 room-4096qam,
+40 ultra-1024qam, 41 ultra-4096qam
 ```
 
 FEC_IDS: 0 rs, 1 ldpc, 2 ldpc23, 3 ldpc12 (append only).

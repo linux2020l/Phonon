@@ -14,12 +14,12 @@ Commit ids below are those of the history rewritten on 2026-12-04 (the public re
 |---|---|---|
 | program | **v0.3.1** (2026-12-05: bug reports from the app, beta notice; v0.3.0 2026-12-05: the first public beta; v0.2 2026-11-28: both apps on the Rust core, Android without Python) | the file `VERSION` in the repository root (read by both Gradle builds and `versions.py`) |
 | protocol (on-air format) | header **v8** | `header.VERSION`, sent in every header |
-| transmitter | **TX-8** | `TX_VERSION` |
+| transmitter | **TX-9** | `TX_VERSION` |
 | receiver | **RX-19** | `RX_VERSION` |
 | baselines | `out/regress/live_tx8.json` (171 live transmissions, 106 complete), `sim_tx8.json` (240 simulations, 176 complete) | `stream_regress` |
 
-Both apps show it as **Phonon v0.3.1 · TX-8 · RX-19 · Rust core**. Full name of a setup:
-**Phonon TX-8 / RX-19 · ADP-1 · air-4096qam** (program, transmitter / receiver, PHY
+Both apps show it as **Phonon v0.3.1 · TX-9 · RX-19 · Rust core**. Full name of a setup:
+**Phonon TX-9 / RX-19 · ADP-1 · air-4096qam** (program, transmitter / receiver, PHY
 profile with its spec revision, modulation; DECISIONS A6).
 
 ## Rules
@@ -52,7 +52,7 @@ profile with its spec revision, modulation; DECISIONS A6).
 | `checkpoint-android-core-live` | 192876d (2026-11-28) | the Android app on the Rust core: laptop <-> phone live tests passed (picture, text, file, sealed, analog) (TX-5, RX-10). |
 | `ui-v1` | 6544378 (2026-12-03) | the UI before UI v2 (with the transmit queue); a UI state, not a live checkpoint (TX-7, RX-14). |
 
-Waiting: a checkpoint for TX-8 / RX-19 after the live room tests with the next APK.
+Waiting: a checkpoint for TX-9 / RX-19 after the live room tests with the next APK.
 
 ## Transmitter
 
@@ -66,6 +66,7 @@ Waiting: a checkpoint for TX-8 / RX-19 after the live room tests with the next A
 | TX-6 | 3097c8a | v8 | files: wrapped format v2 (a compression-method byte, DECISIONS E6); pictures unchanged. Kept through the stability rework: every change of plan E kept the audio sample for sample (DECISIONS H3, `tx_check hash`) |
 | TX-7 | 075f885 | v8 | the room modems' header / meta frame / postamble in the air kind, their data read with offset 0 (E32, DECISIONS C9); header version unchanged on purpose: room-bpsk / -qpsk recordings of TX-6 and older are no longer read (6 live transmissions; `--rev`; the 3 room-16qam ones still are). `stream_regress`: live otherwise identical by content (112 -> 106 complete = those 6), sim 176 = 176 complete, only the 29 room-16qam cases changed (new audio): lost codewords +0 dB 174 -> 137, +2 55 -> 45, +4 16 -> 19, +10 9 -> 12; E32 complete room-bpsk 68 / 67 -> 68 / 70, room-qpsk 69 / 73 -> 72 / 76, room-16qam 16 / 23 -> 21 / 33 (20 / 35 dB). Baselines then `live_tx7.json`, `sim_tx7.json` |
 | TX-8 | 7c45ef3 | v8 | BPSK data modems turn their carriers by exp(i pi j^2 / n) (DECISIONS B14, PROTOCOL 6.3; headers unturned): the clipping noise splits over both axes instead of lying on the data axis (MER on it from the clipping alone narrow 18.0 -> 20.8 dB, ultra 17.8 -> 20.8, air 19.1 -> 22.1; same RMS and peak). Old recordings are still read (per-carrier channel estimate): live 169 / 171 identical, 106 = 106 complete, only `live_20261128_175006` (ultra-bpsk, TX-7) loses a little (lost 40 -> 48 in its failed transmission, 0 -> 5 in its complete one); sim 240 / 240 identical (no BPSK in the simulations). AWGN A/B raw BER, 6 x 1 block: narrow-bpsk 4 dB 0.00716 -> 0.00624, 8 dB 0.00013 -> 0.00007; ultra-bpsk 4 dB 0.01691 -> 0.01562, 8 dB 0.00067 -> 0.00041; air-bpsk (30 blocks) 10 dB 0.0607 -> 0.0583, 12 dB 0.0200 -> 0.0188, 8 dB 0.148 -> 0.154 (beyond any FEC). Baselines then `live_tx8.json`, `sim_tx8.json` |
+| TX-9 | (this commit) | v8 | every profile with every modulation (DECISIONS B15, PROTOCOL 6.5, 16.1): new modem ids 32-41, narrow-64qam ... narrow-4096qam, room-64qam ... room-4096qam, ultra-1024qam, ultra-4096qam; the existing modems' audio unchanged (tx_check hashes); ideal channel, default FEC (ldpc23), 4 kB: every picture decoded from narrow 16 / 20 / 26 / 32 dB (64 ... 4096QAM; narrow-16qam 10), room 20 / 26 / 32 / 38 (16qam 14), ultra-1024qam 28, -4096qam 32 dB (3 kHz SNR); per carrier the same thresholds as the air modems within 1-3 dB |
 
 ## Receiver
 

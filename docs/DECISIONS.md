@@ -349,6 +349,36 @@ the smoothing across carriers sees turned phases there). The gain in decoding is
 SNR far below its clipping noise (< 0.1 dB there); the point is a round constellation and a
 data-axis SNR that is honest.
 
+### B15. Every profile with every modulation (2026-12-10)
+**Decision** (the author): any profile (narrow, room, air, ultra) may carry any modulation
+up to 4096QAM; the missing pairs get new modem ids appended to MODEM_IDS (32-41:
+narrow-64qam ... narrow-4096qam, room-64qam ... room-4096qam, ultra-1024qam, ultra-4096qam),
+experimental like B11. Their defaults follow the rules every modem already has (LDPC 2/3 for
+dense QAM; narrow and ultra the fast header, room the air header; repair 10 % / 20 % for
+ultra; the PAPR target of the modulation, none above 256QAM). TX-9; header version unchanged.
+**Why**: narrow stopped at 16QAM, yet narrow-16qam passed every time through two FRS
+handhelds (HARDWARE_TESTS run 23): a good transceiver, or a cable, may carry more; the apps
+will offer the channel and the density as two choices (ROADMAP 1).
+**Rejected for now**: separate profile and modulation fields in the header (the header is
+tidied before the release; until then ids are cheap: 42 of 256 used).
+**Evidence**: `sweep.py`, ideal channel, default FEC, 4000 bytes, 2 trials, 2 dB steps
+(`out/sweeps/b15/fec.csv`): the 3 kHz SNR from which every picture decoded, and that SNR per
+carrier (3000 T_symbol / n_carriers: narrow +2.1 dB, room -0.5, air -7.2, ultra +1.5):
+
+| | 16QAM | 64QAM | 256QAM | 1024QAM | 4096QAM |
+|---|---|---|---|---|---|
+| narrow | 10 (12.1) | **16 (18.1)** | **20 (22.1)** | **26 (28.1)** | **32 (34.1)** |
+| room | 14 (13.5) | **20 (19.5)** | **26 (25.5)** | **32 (31.5)** | **38 (37.5)** |
+| air | | 28 (20.8) | 34 (26.8) | 40 (32.8) | 44 (36.8) |
+| ultra | | | 24 (25.5) | **28 (29.5)** | **32 (33.5)** |
+
+Per carrier every new modem needs what the old ones of its modulation need (within 1-3 dB;
+air needs the most), and each step of 2 bits ~6 dB more, as theory says. The transmitter's
+audio of every old modem is unchanged (`tx_check hash`: 253 of 253 lines identical, 122 new).
+The raw BER without FEC (`0/1`) does not follow theory even for the old modems (a lost header
+counts as BER 0.5; clipping and the channel estimate set a floor): not used here, a measuring
+item of its own (ROADMAP 4).
+
 ## C. Framing and sync
 
 ### C1. Costas-array preamble + blip

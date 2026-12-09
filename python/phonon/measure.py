@@ -161,15 +161,20 @@ def _ofdm_ebn0(snr_db, layout: dict):
 def theory_ber(snr_db, modem: str = "fsk4"):
     """Raw BER of the modem in AWGN at this SNR (in 3 kHz). fsk4: all 3 wrong symbols
     equally likely, BER = Ps * 2/3. OFDM (coherent, perfect channel knowledge): BPSK and
-    Gray QPSK Q(sqrt(2 Eb/N0)); denser: the Gray 16QAM nearest-neighbour approximation."""
+    Gray QPSK Q(sqrt(2 Eb/N0)); denser: square Gray M-QAM, nearest neighbours,
+    BER = 4/k (1 - 1/sqrt(M)) Q(sqrt(3 k Eb/N0 / (M - 1))), k = bits per carrier, M = 2^k
+    (16QAM: 3/8 erfc(sqrt(0.4 Eb/N0)), the formula used here before 64QAM+ narrow / room)."""
     from scipy.special import erfc
     if modem == "fsk4":
         return _fsk_ser(snr_db, core.modem_facts(modem)["bit_rate"] / 2) * 2 / 3
     lay = core.ofdm_layout(modem)
     e = _ofdm_ebn0(snr_db, lay)
-    if lay["bpc"] <= 2:
+    k = lay["bpc"]
+    if k <= 2:
         return 0.5 * erfc(np.sqrt(e))
-    return 3 / 8 * erfc(np.sqrt(0.4 * e))
+    m = 2 ** k
+    q = 0.5 * erfc(np.sqrt(3 * k * e / (m - 1) / 2))      # Q(x) = erfc(x / sqrt 2) / 2
+    return 4 / k * (1 - 1 / np.sqrt(m)) * q
 
 
 def theory_byte_error(snr_db, modem: str = "fsk4"):

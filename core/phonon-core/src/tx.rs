@@ -33,12 +33,17 @@ const LAYOUT_FILE: u8 = 3;
 /// more robust part).
 pub fn more_robust(base: &str) -> &str {
     match base {
+        "narrow-4096qam" => "narrow-1024qam", "narrow-1024qam" => "narrow-256qam",
+        "narrow-256qam" => "narrow-64qam", "narrow-64qam" => "narrow-16qam",
         "narrow-16qam" => "narrow-qpsk", "narrow-qpsk" => "narrow-bpsk", "narrow-bpsk" => "fsk4",
+        "room-4096qam" => "room-1024qam", "room-1024qam" => "room-256qam",
+        "room-256qam" => "room-64qam", "room-64qam" => "room-16qam",
         "fsk4" => "fsk4",
         "room-16qam" => "room-qpsk", "room-qpsk" => "room-bpsk", "room-bpsk" => "room-bpsk",
         "air-16qam" => "air-qpsk", "air-qpsk" => "air-bpsk", "air-bpsk" => "air-bpsk",
         "air-64qam" => "air-16qam", "air-256qam" => "air-64qam", "air-1024qam" => "air-256qam",
         "air-4096qam" => "air-1024qam", "air-1024qam-lo64" => "air-256qam",
+        "ultra-4096qam" => "ultra-1024qam", "ultra-1024qam" => "ultra-256qam",
         "ultra-256qam" => "ultra-64qam", "ultra-64qam" => "ultra-16qam", "ultra-16qam" => "ultra-qpsk",
         "ultra-qpsk" => "ultra-bpsk", "ultra-bpsk" => "ultra-bpsk",
         other => other,

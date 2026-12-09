@@ -76,7 +76,12 @@ every profile with every modulation (narrow up to 4096QAM: a good transceiver ma
 for now the missing pairs as new modem ids appended to MODEM_IDS (no header change: the header
 is tidied, dead bits removed, before the release); the custom band (`@LO-HI`) removed from
 every modem, the UI keeping the modulation and the options under it (a UI proposal for the
-author). Each new pair checked with `sweep.py` against theory.
+author). Each new pair checked with `sweep.py` against theory. Step A done 2026-12-10 (TX-9,
+DECISIONS B15: ids 32-41); next B (the custom band removed), then C+D (the choice as a tree:
+the tabs Phonon / ML / SSTV / ★ stay; inside, folders, one open at a time, each remembering
+its last mode, a click on a folder picking it; SSTV folders = families; Phonon folders = the
+channel Radio (narrow, fsk4 first) / Room / Close (air, + lo64, analog) / Ultrasound with the
+modulations inside; a setting may group Phonon by modulation instead).
 
 **Next small feature (agreed 2026-12-09, after item 4c): a faster digital picture preview.**
 A WebP picture's preview updates each time its received start grows by 10 % of K
@@ -206,6 +211,10 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 - Irregular LDPC codes (open since the review of 2026-11-26): measure against today's codes.
 
 **Modems and format**
+- **The raw BER (`sweep.py` config `0/1`) does not follow theory**, not even for old modems
+  (narrow-16qam at 18 dB 7e-4 against 2e-6; air-64qam 0.34 up to 34 dB): a lost header counts
+  as BER 0.5 and clipping / the channel estimate set floors (DECISIONS B15). Measure the
+  per-carrier BER of decoded blocks only, against theory with the PAPR target's clipping noise.
 - **Digital radio modems under a mistuned SSB** (the author 2026-12-09): fsk4 and narrow-\*
   through a 300-2300 Hz SSB filter with offsets -200 / -50 / +20 / +150 Hz (the WebSDR
   case of HARDWARE_TESTS run 22): does the SNR threshold move from the no-offset one?
