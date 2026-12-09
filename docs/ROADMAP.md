@@ -44,7 +44,15 @@ under "Lower priority" wait. Each step: a design, the author's yes, then code (R
    design first): (d) Scottie S2 at 0 dB with +20 Hz stays at ~8 dB PSNR where Martin M2
    reaches 16 (something Scottie-specific); (b) a picture joined mid-way (no VIS) starts at row 0: find the line index from the
    buffer (a targeted VIS search at the ~256 possible places, the rhythm's first pulse, or
-   the end); (c) no-VIS detection waits for a 20 s window.
+   the end). (c) done 2026-12-09 (RX-19): a picture without a VIS starts 2-7 s after it
+   began (was 15-17 s at 10-20 dB): the first look 5 s after listening begins (was 20 s),
+   the last 5 / 10 / 20 s of the window scored shortest first, rows from where the pulses'
+   rhythm begins; pure noise still 0 starts. Next: (c2) such a picture is not found at all
+   at +6 dB and below (with a VIS: down to -3 dB): `diag_novis` shows the pulse search by
+   freq() fails, at +6 dB the noise narrows the pulses under the width check (0.63-0.65 of
+   the sync length, 0.7 passes), at +3 dB only 2-15 of 100 pulses are found. Design first:
+   a rough tuning from the strongest tone near 1200 Hz in the window, then the pulses by
+   that tone's energy (`pulses(.., Some(off))`, as RX-17 did for the VIS).
 5. **PC app's slow first start after an update**: measured 2026-12-09: 4.5 s to the window
    the first time after an install, 1.6 s after; 1.8 s when the files were read once
    before. So ~2.8 s is the first open of 192 freshly copied files (most likely Windows
@@ -60,6 +68,16 @@ progress: at 0.4 s it would take 14-18 % of a core (Martin M2, Robot 36). It now
 2 s timer (`VIS_DURING_S`, as before): 2-4.5 % of a core (2 s refresh: ~3 %). Regression
 identical. "Rows only" (the core hands only the new rows, not a PNG) is postponed: ~6 ms a
 event on the PC; measure on the phone when at hand, do it only if it shows there.
+
+**Next small feature (agreed 2026-12-09, after item 4c): a faster digital picture preview.**
+A WebP picture's preview updates each time its received start grows by 10 % of K
+(`rx.rs` `PARTIAL_STEP`): ~10 updates a picture whatever its length (a 60 s picture: one every
+~6 s); the analog one updates every 8 symbols (~0.75 s, at most `MAX_SHOWN` = 40). Each update
+hands the whole prefix (base64 JSON) and the app decodes the partial WebP again: total work
+grows with the square of the picture. Idea: the later of 3 % of K or ~1 s of audio (the author
+wants it faster still if cheap). Measure first: one update's cost (core + Kotlin WebP decode)
+for a large picture, PC and phone. If it hurts, the step becomes a setting; "only the new
+bytes" is the bigger alternative.
 
 **Stage 2, new modems** (in this order)
 1. ML modems for the radios, step 3 (section 2 table: ids, narrow framing, the core's neural
@@ -179,6 +197,15 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 - Irregular LDPC codes (open since the review of 2026-11-26): measure against today's codes.
 
 **Modems and format**
+- **Digital radio modems under a mistuned SSB** (the author 2026-12-09): fsk4 and narrow-\*
+  through a 300-2300 Hz SSB filter with offsets -200 / -50 / +20 / +150 Hz (the WebSDR
+  case of HARDWARE_TESTS run 22): does the SNR threshold move from the no-offset one?
+  The preamble search covers +-300 Hz, but only +20 Hz (the `ssb` channel preset) has been
+  simulated. A `sweep.py` plan first.
+- **Phonon analog (air-analog) needs much work** (the author 2026-12-09): poor picture even
+  with a good signal; the smallest frequency offset covers the picture with artefacts at
+  once. Large; analysis later. A first lead: its values carry no FEC, so a residual offset
+  turns the carriers' phase straight into the picture (digital blocks hide it in LDPC).
 - SC-FDE / DFT-s-OFDM for radios (3-5 dB lower PAPR): a plan first (snapshot 3, 13c).
 - Lower PAPR targets (DECISIONS B7): a PAPR-target option in the core's transmitter (design
   first), then an `abtest.py` plan for the live A/B (the old `clip` plan went with the

@@ -1380,52 +1380,93 @@ fn modes_by_line() -> Vec<&'static Mode> {
     out
 }
 
-/// A picture whose VIS was not heard: the mode whose line period and sync length
-/// explain the most sync pulses (sstv._find_without_vis).
-fn detect_without_vis(bb: &Baseband, min_score: f64) -> Option<(&'static Mode, f64, f64)> {
-    let (i0, u) = sync_track(bb, 0.0, 0.0, bb.seconds);
-    let t0_all = i0 as f64 / RX_SR;
-    let mut best: Option<(f64, &'static Mode, f64)> = None;
-    for m in modes_by_line() {
-        let t_line = m.line_ms() / 1000.0;
-        let p = pulses(bb, i0, &u, m.sync_ms / 1000.0, 0.5 * t_line, None);
-        if p.len() < 8 {
-            continue;
+/// Why a mode does or does not explain the pulses `p` (all inside the window `u` covers):
+/// (pulses, pulses in the line rhythm, median pulse width / the mode's sync length, score,
+/// the rhythm's first line time). The score is the share of the lines between the first and
+/// the last pulse that have a pulse in the rhythm.
+struct NoVisStats {
+    pulses: usize,
+    fits: usize,
+    width: f64,
+    score: f64,
+    p0: f64,
+}
+
+fn no_vis_stats(u: &[f64], t0_all: f64, m: &Mode, p: &[f64]) -> NoVisStats {
+    let t_line = m.line_ms() / 1000.0;
+    let mut fit_p = vec![];        // (p[i + 1], n) of the pulses in the line rhythm
+    for w in p.windows(2) {
+        let d = w[1] - w[0];
+        let n = rint(d / t_line);
+        if n >= 1.0 && (d / n.max(1.0) - t_line).abs() < 0.01 * t_line {
+            fit_p.push((w[1], n));
         }
-        let mut fit_p = vec![];        // (p[i + 1], n) of the pulses in the line rhythm
-        for w in p.windows(2) {
-            let d = w[1] - w[0];
-            let n = rint(d / t_line);
-            if n >= 1.0 && (d / n.max(1.0) - t_line).abs() < 0.01 * t_line {
-                fit_p.push((w[1], n));
+    }
+    let l = (m.sync_ms / 1000.0 * RX_SR) as usize;
+    let widths: Vec<f64> = fit_p.iter().take(40)
+        .map(|&(q, _)| {
+            let i = ((q - t0_all) * RX_SR) as usize;
+            let lo = i.saturating_sub(l / 2).min(u.len());
+            let hi = (i + 2 * l).min(u.len());
+            u[lo..hi].iter().filter(|v| **v > 0.5).count() as f64
+        })
+        .collect();
+    let width = if widths.is_empty() { 0.0 } else { median(&widths) / l as f64 };
+    let span = if p.len() > 1 { p[p.len() - 1] - p[0] } else { 0.0 };
+    let score = fit_p.len() as f64 / (span / t_line).max(1.0);
+    let p0 = fit_p.first().map_or(0.0, |&(q, n)| q - n * t_line);
+    NoVisStats { pulses: p.len(), fits: fit_p.len(), width, score, p0 }
+}
+
+/// The window's sync track and, per mode (one per line period), its pulses: found once,
+/// then scored on each tail (detect_without_vis).
+fn no_vis_pulses(bb: &Baseband) -> (Vec<f64>, f64, Vec<(&'static Mode, Vec<f64>)>) {
+    let (i0, u) = sync_track(bb, 0.0, 0.0, bb.seconds);
+    let per_mode = modes_by_line().into_iter()
+        .map(|m| {
+            let t_line = m.line_ms() / 1000.0;
+            (m, pulses(bb, i0, &u, m.sync_ms / 1000.0, 0.5 * t_line, None))
+        })
+        .collect();
+    (u, i0 as f64 / RX_SR, per_mode)
+}
+
+/// A picture whose VIS was not heard: the mode whose line period and sync length
+/// explain the most sync pulses (sstv._find_without_vis). `tails`: the last this many
+/// seconds of the window are scored, shortest first, the first that passes wins (item 4c:
+/// a picture that began 5 s ago fills a 5 s tail, while noise before it in the whole 20 s
+/// window held the score under the threshold until the picture had run ~15 s).
+///
+/// Returns (mode, tuning Hz, the rhythm's first line in the scored tail, the earliest pulse
+/// of the whole window that keeps that rhythm, walking back from it: where the picture's
+/// pulses begin, so the noise before a picture is not taken for its first lines).
+fn detect_without_vis(bb: &Baseband, min_score: f64, tails: &[f64])
+                      -> Option<(&'static Mode, f64, f64, f64)> {
+    let (u, t0_all, per_mode) = no_vis_pulses(bb);
+    let mut found = None;
+    for &tail in tails {
+        let from = bb.seconds - tail;
+        let mut best: Option<(f64, &'static Mode, f64)> = None;
+        for (m, p) in &per_mode {
+            let p: Vec<f64> = p.iter().copied().filter(|q| *q >= from).collect();
+            let s = no_vis_stats(&u, t0_all, m, &p);
+            if s.pulses < 8 || s.fits < 6 || !(0.7..=1.35).contains(&s.width) {
+                continue;
+            }
+            if best.map_or(true, |b| s.score > b.0) {
+                best = Some((s.score, m, s.p0));
             }
         }
-        if fit_p.len() < 6 {
-            continue;
-        }
-        let l = (m.sync_ms / 1000.0 * RX_SR) as usize;
-        let widths: Vec<f64> = fit_p.iter().take(40)
-            .map(|&(q, _)| {
-                let i = ((q - t0_all) * RX_SR) as usize;
-                let lo = i.saturating_sub(l / 2).min(u.len());
-                let hi = (i + 2 * l).min(u.len());
-                u[lo..hi].iter().filter(|v| **v > 0.5).count() as f64
-            })
-            .collect();
-        let wmed = median(&widths);
-        if !(0.7 * l as f64 <= wmed && wmed <= 1.35 * l as f64) {
-            continue;
-        }
-        let span = p[p.len() - 1] - p[0];
-        let score = fit_p.len() as f64 / (span / t_line).max(1.0);
-        if best.map_or(true, |b| score > b.0) {
-            best = Some((score, m, fit_p[0].0 - fit_p[0].1 * t_line));
+        if let Some((score, m, p0)) = best {
+            if score >= min_score {
+                found = Some((m, p0));
+                break;
+            }
         }
     }
-    let (score, m, p0) = best?;
-    if score < min_score {
-        return None;
-    }
+    let (m, p0) = found?;
+    let all = &per_mode.iter().find(|(pm, _)| std::ptr::eq(*pm, m)).unwrap().1;
+    let rhythm_from = rhythm_start(all, p0, m.line_ms() / 1000.0);
     // the tuning: the strongest tone over up to 40 sync pulses' middles (bug 4: the median
     // of freq() read +217 Hz for +11 on a dark picture, HARDWARE_TESTS run 22)
     let wins: Vec<(f64, f64)> = (0..40)
@@ -1437,12 +1478,28 @@ fn detect_without_vis(bb: &Baseband, min_score: f64) -> Option<(&'static Mode, f
     if off.abs() >= 250.0 || !off.is_finite() {
         off = 0.0;
     }
-    Some((m, off, p0))
+    Some((m, off, p0, rhythm_from))
+}
+
+/// The earliest pulse of `p` (sorted) reached from `p0` going back in steps of whole lines
+/// (1% tolerance), at most 4 lines missing in a row: where this rhythm begins.
+fn rhythm_start(p: &[f64], p0: f64, t_line: f64) -> f64 {
+    let mut cur = p0;
+    for &q in p.iter().rev().filter(|q| **q < p0 - 0.5 * t_line) {
+        let n = rint((cur - q) / t_line);
+        if n > 4.0 {
+            break;
+        }
+        if n >= 1.0 && ((cur - q) / n - t_line).abs() < 0.01 * t_line {
+            cur = q;
+        }
+    }
+    cur
 }
 
 /// A picture whose VIS was not heard, decoded from its first sync pulse on.
 fn find_without_vis(bb: &Baseband) -> Option<Picture> {
-    let (m, off, p0) = detect_without_vis(bb, 0.3)?;
+    let (m, off, p0, _) = detect_without_vis(bb, 0.3, &[f64::INFINITY])?;
     let t_img = p0 - m.sync_offset_ms() / 1000.0 - m.header_ms() / 1000.0;
     let mut pic = decode_picture(bb, m, t_img, off, false, Some(p0));
     pic.notes.push("mode found from the sync pulses (no VIS heard): rows start where the \
@@ -1552,6 +1609,11 @@ const VIS_WINDOW_S: f64 = 2.5;
 const NOVIS_S: f64 = 5.0;
 const NOVIS_WINDOW_S: f64 = 20.0;
 const NOVIS_SCORE: f64 = 0.6;
+/// The tails of the no-VIS window scored, shortest first (detect_without_vis).
+const NOVIS_TAILS_S: [f64; 3] = [5.0, 10.0, NOVIS_WINDOW_S];
+/// The first no-VIS look this long after listening began (was NOVIS_WINDOW_S: a picture
+/// joined at once waited 20 s; item 4c). Whatever audio is kept by then is scored.
+const NOVIS_FIRST_S: f64 = 5.0;
 /// The live picture's new rows every 0.4 s (was 2 s; MMSSTV draws line by line). Cheap:
 /// 3-7 ms a time on the PC (measured 2026-12-09).
 const PROGRESS_S: f64 = 0.4;
@@ -1571,7 +1633,7 @@ impl Default for Live {
 impl Live {
     pub fn new(detect_without_vis: bool) -> Self {
         Live { detect_without_vis, buf: vec![], base: 0, n: 0, pic: None, events: vec![],
-               next_vis: (VIS_WINDOW_S * FS) as usize, next_novis: (NOVIS_WINDOW_S * FS) as usize,
+               next_vis: (VIS_WINDOW_S * FS) as usize, next_novis: (NOVIS_FIRST_S * FS) as usize,
                ignore_before: 0.0 }
     }
 
@@ -1693,13 +1755,17 @@ impl Live {
 
     fn look_without_vis(&mut self) {
         let (bb, t0) = self.region(self.now() - NOVIS_WINDOW_S, self.now());
-        let Some((m, off, p0)) = detect_without_vis(&bb, NOVIS_SCORE) else { return };
+        let Some((m, off, p0, from)) = detect_without_vis(&bb, NOVIS_SCORE, &NOVIS_TAILS_S) else { return };
         if t0 + p0 < self.ignore_before {
             return;
         }
-        // rows start at the earliest line still kept
-        let back = ((p0 - 0.05).max(0.0) / (m.line_ms() / 1000.0)).floor();
-        self.begin(m, off, false, t0 + p0 - back * m.line_ms() / 1000.0);
+        // rows start where the pulses' rhythm begins; when that is the window's own start
+        // (a picture joined mid-way) at the earliest line still kept. Before item 4c the
+        // rows always went back to the window's start: after noise, the picture's first row
+        // sat in the noise and its end came that much early (a second Start, Robot 36).
+        let t_line = m.line_ms() / 1000.0;
+        let back = if from < 1.5 * t_line { ((from - 0.05).max(0.0) / t_line).floor() } else { 0.0 };
+        self.begin(m, off, false, t0 + from - back * t_line);
     }
 
     fn begin(&mut self, m: &'static Mode, off: f64, vis: bool, first: f64) {
@@ -2075,6 +2141,106 @@ mod tests {
                         Some((v, o, rows, q, dm)) => format!("vis {v} off {o:+.0} (err {:+.0}) rows {rows} psnr {q:.1} mean {dm:+.0}", o - shift),
                         None => "nothing".into() });
                 }
+            }
+        }
+    }
+
+    /// ROADMAP 1 item 4c: how long Live takes to start a picture sent without a VIS, after
+    /// `lead_s` of noise (white, 3 kHz SNR): seconds from the picture's start to the Start
+    /// event (None: not within `listen_s`), the mode found, the number of Start events, the
+    /// first Start's picture start minus the true one (s).
+    fn novis_delay(key: &str, lead_s: f64, snr_db: f64, seed: u64, listen_s: f64)
+                   -> (Option<f64>, Option<&'static str>, usize, f64) {
+        use crate::channel::{active_power, Channel, ChannelParams};
+        let m = get_mode(key).unwrap();
+        let img = card(m);
+        let pic: Vec<f64> = transmit(&img, m, SR, false).iter().map(|v| *v as f64 * 0.5).collect();
+        let power = active_power(&pic);
+        let mut x = vec![0.0; (lead_s * FS) as usize];
+        x.extend(pic);
+        x.truncate(((lead_s + listen_s) * FS) as usize);
+        let y = Channel::run(ChannelParams { snr_db: Some(snr_db), signal_power: power, seed,
+                                             ..Default::default() }, &x);
+        let mut live = Live::new(true);
+        let (mut at, mut mode, mut starts, mut fed, mut err) = (None, None, 0, 0usize, f64::NAN);
+        for piece in y.chunks(4800) {
+            live.feed(piece);
+            fed += piece.len();
+            for e in live.take_events() {
+                if let LiveEvent::Start(p) = e {
+                    starts += 1;
+                    if at.is_none() {
+                        at = Some(fed as f64 / FS - lead_s);
+                        mode = Some(p.mode.key);
+                        err = p.start_s - lead_s;
+                    }
+                }
+            }
+        }
+        (at, mode, starts, err)
+    }
+
+    /// Item 4c: a picture sent without a VIS after 30 s of noise starts within 8 s, once,
+    /// its rows from its own first line, give or take one (before: 15 s, and the rows began in the noise).
+    #[test]
+    fn picture_without_vis_found_soon_after_noise() {
+        for key in ["robot-36", "martin-m2"] {
+            let (at, mode, n, err) = novis_delay(key, 30.0, 10.0, 3, 12.0);
+            println!("{key}: start after {at:?}, {mode:?}, {n} starts, start error {err:+.3} s");
+            assert_eq!(mode, Some(key));
+            assert!(at.unwrap() <= 8.0, "{key}: {at:?}");
+            assert_eq!(n, 1, "{key}");
+            // (a lost first pulse costs one line: Robot 36 +0.150 s)
+            assert!(err.abs() <= 1.05 * get_mode(key).unwrap().line_ms() / 1000.0, "{key}: {err:+.3} s");
+        }
+    }
+
+    /// The table for item 4c (by hand: `cargo test --release -p phonon-core explore_novis
+    /// -- --ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn explore_novis() {
+        for key in ["robot-36", "martin-m2", "scottie-s2"] {
+            for lead in [3.0, 30.0] {
+                for snr in [20.0, 10.0, 3.0, 0.0] {
+                    let (at, mode, n, err) = novis_delay(key, lead, snr, 3, 40.0);
+                    println!("NOVIS {key} lead {lead:>4} snr {snr:+}: start after {} as {} ({n} starts), start error {err:+.2} s",
+                             at.map_or("-".into(), |t| format!("{t:.1} s")), mode.unwrap_or("-"));
+                }
+            }
+        }
+        // false starts: noise alone (signal_power from a picture), 120 s
+        for seed in 1..=5 {
+            let (at, mode, n, _) = novis_delay("martin-m2", 120.0, 0.0, seed, 0.0);
+            println!("NOISE seed {seed}: {n} starts, first at {:?} as {:?}", at.map(|t| t + 120.0), mode);
+        }
+    }
+
+    /// Item 4c: why a weak picture without a VIS is not found. 15 s of a picture after 3 s
+    /// of noise; per SNR, the true mode's pulses, those in the rhythm, the median width /
+    /// sync length (0.7..1.35 passes), the score (0.6 passes in Live). By hand: `cargo
+    /// test --release -p phonon-core diag_novis -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn diag_novis() {
+        use crate::channel::{active_power, Channel, ChannelParams};
+        for key in ["robot-36", "martin-m2", "scottie-s2"] {
+            let m = get_mode(key).unwrap();
+            let pic: Vec<f64> = transmit(&card(m), m, SR, false).iter().map(|v| *v as f64 * 0.5).collect();
+            let power = active_power(&pic);
+            let mut x = vec![0.0; 3 * 48000];
+            x.extend(&pic[..15 * 48000]);
+            for snr in [20.0, 10.0, 6.0, 3.0, 0.0] {
+                let y = Channel::run(ChannelParams { snr_db: Some(snr), signal_power: power, seed: 3,
+                                                     ..Default::default() }, &x);
+                let bb = Baseband::new(&y, SR);
+                let (u, t0, per_mode) = no_vis_pulses(&bb);
+                let t_line = m.line_ms() / 1000.0;
+                let p = &per_mode.iter().find(|(pm, _)| (pm.line_ms() - m.line_ms()).abs() < 0.05).unwrap().1;
+                let s = no_vis_stats(&u, t0, m, p);
+                let inside = p.iter().filter(|q| **q >= 3.0).count();
+                println!("DIAG {key} {snr:+}: lines {:.0}, pulses {} ({inside} in the picture), rhythm {}, width {:.2}, score {:.2}",
+                         15.0 / t_line, s.pulses, s.fits, s.width, s.score);
             }
         }
     }
