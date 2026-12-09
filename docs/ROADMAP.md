@@ -8,7 +8,7 @@ the snapshot [history/roadmap-2026-12-04.md](history/roadmap-2026-12-04.md), cit
 "snapshot N". A numbered reference "ROADMAP N" (e.g. "ROADMAP 21", "ROADMAP 24.3") in the code
 or in other docs means item N of that snapshot.
 
-Updated 2026-12-06. A finding on the side of a step goes in here, not into the step
+Updated 2026-12-09. A finding on the side of a step goes in here, not into the step
 (RULES 3). An item is removed when done; its record lives in DECISIONS / VERSIONS / git.
 
 ## 1. Now (in this order, agreed with the author 2026-12-04)
@@ -106,7 +106,9 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 - Very large files: completed objects on disk (~335 MB held at the largest file, DECISIONS
   H2); measure the transmitter's share too.
 - Dropouts in the dense QAMs.
-- LDPC normalisation 0.8 vs 0.75 on new live dense-QAM recordings (so far 2 : 1 for 0.8).
+- LDPC normalisation 0.8 vs 0.75 on new live dense-QAM recordings (so far 2 : 1 for 0.8:
+  0.75 better on live_20261130_191037 #1, worse on live_20261202_162716 and _182940).
+- Irregular LDPC codes (open since the review of 2026-11-26): measure against today's codes.
 
 **Modems and format**
 - SC-FDE / DFT-s-OFDM for radios (3-5 dB lower PAPR): a plan first (snapshot 3, 13c).
@@ -131,6 +133,8 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   for short messages) and lossless pictures (WebP-lossless / PNG / JPEG XL); AVIF / JPEG XL
   vs WebP for photos: measure, then give them numbers (DECISIONS E6).
 - Codec2 voice (1.2-3.2 kbit/s; NDK on Android, FreeDATA's DLL on the PC): worth the work?
+- Lossy audio links in the channel (Bluetooth SBC / AAC, Opus voice notes, AMR / EVS calls):
+  simulate them only if the author wants that scenario (asked 2026-12-03, open).
 - Bilevel documents (JBIG2 / G4) for text, maps, schemes.
 - **E37, picture codecs against packet loss** (approved by the author 2026-12-05, postponed
   by him the same day): python/lab, 5 pictures 640x480, PSNR vs bytes and vs packet loss
@@ -150,6 +154,11 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   LoopbackTest exist; these runs: to check).
 - A compact packet map in the waterfall's place when the waterfall is off.
 - Archiving several files into one transmission (to discuss).
+- Send without a pause: sound should start within ~0.5 s of Send on the device; where the
+  preparation is slower (the neural encoder on a phone, Argon2id, very big files) Build
+  stays as its own step so Send can start at an exact moment (a radio). Measure on the phone.
+- Rename `NewUiActivity` to `MainActivity` (optional; a pinned launcher shortcut on the
+  phone would need pinning again).
 - Simulation: measured room impulse response sets; a port of the radio model to
   `channel.rs` only with the author's yes.
 
@@ -188,7 +197,11 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   today VOX or by hand): a design first. PTT kinds (U1), lead / tail and the deaf window
   after sending (U2), always released + a transmit time limit (P1), a lead tone for VOX (P2).
 - From OpenPal: a cheap-kit guide (Baofeng + K1 cable + USB sound card) after the tests (P5).
-- An SDR receiver to measure the radios.
+- An SDR receiver to measure the radios (RTL-SDR Blog V4 to receive: deviation, emphasis,
+  VOX timing, IQ recordings; ADALM-Pluto only if transmitting). Technical notes for LPD433
+  (ERC 70-03): a 10 % duty cycle in part of 433.05-434.79 MHz matters for minutes-long
+  transmissions, 434.04-434.79 MHz has none at 10 mW / 25 kHz; an SDR transmitter needs a
+  433 MHz band-pass filter. A cable with attenuators stays the better measurement.
 - Later, SDR as its own RF protocols (complex baseband, 100 kHz - MHz wide), receive-only
   first (snapshot "Later: SDR").
 

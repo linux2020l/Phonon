@@ -34,6 +34,9 @@ settings: everything it needs is in the segment headers.
 | [docs/HARDWARE_TESTS.md](docs/HARDWARE_TESTS.md) | live tests: procedure and results |
 | `notes/` (local, not in git; may be absent) | the author's research notes; a ROADMAP item citing a code (U1, S4, ...) has its details in `notes/related-projects.md` |
 
+DESIGN.md (~180 KB) and DECISIONS.md (~75 KB) are long: find the entry by grep (its id, e.g.
+`E32`, `C9`) and read only that part.
+
 A change to anything normative updates PROTOCOL.md, its test vector and DECISIONS.md in
 the same commit.
 

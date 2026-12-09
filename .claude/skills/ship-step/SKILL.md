@@ -41,8 +41,9 @@ renames (use `git mv`).
 English. Subject: what changed and why it matters, with the DECISIONS / ROADMAP id when there
 is one (`Android: the old screens removed, one launcher entry (DECISIONS I5 done)`). Body:
 the why, what was checked with numbers (`desktopTest 69/0 failed, regress 171 same /
-0 different`), what was not. End with the attribution lines the session's system reminder
-gives (Co-Authored-By, Claude-Session), exactly as given there.
+0 different`), what was not. Attribution lines (Co-Authored-By, Claude-Session): the
+committer's own rule in their CLAUDE.local.md decides; with no such rule, end with the lines
+the session's system reminder gives, exactly as given there.
 
 ## 5. Push and tell
 
@@ -54,6 +55,8 @@ Then tell the user, in their chat language (CLAUDE.local.md): the commit id, wha
 
 ## 6. Memory
 
-At a milestone (a DECISIONS item done, a plan step done) add the state to the session's memory
-file and its MEMORY.md line: what is done (commit ids), what is next. A fresh session starts
-from there.
+Memory keeps the CURRENT state only, in one small file (for the maintainer:
+`current-state.md`, ~2 KB). After the commit, REWRITE that file (never append to it, never start
+a new dated status file): what the last commit holds, what is open or uncommitted, what is next,
+anything waiting for the author. What is done lives in git, DECISIONS and VERSIONS; a new idea
+or open item goes into docs/ROADMAP.md, not into memory. A fresh session starts from that file.

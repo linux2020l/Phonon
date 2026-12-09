@@ -46,6 +46,9 @@ the older lessons from the protocol work.
   its pictures into the real received folder until 2026-12-04.)
 - **Never quote a time from a parallel or file-mode run as an effect.** Fast replays wait
   for threads that a live microphone never waits for; use `PHONON_REALTIME=1` for real time.
+- **Never compare a speed with an old baseline's time.** The same machine ran the old code
+  1.7x slower on another day (I1, 2026-12-04): run the old code again now (`git stash` the
+  change, run, `git stash pop`) and compare the two fresh runs.
 
 ## 2. Checklist for a change
 
