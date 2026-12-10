@@ -368,15 +368,13 @@ internal fun AirtimeCell(seconds: Double?, pending: Boolean, pulse: () -> Float,
  * Settings -> "Warn of a long airtime" (10 min by default, 0 = off).
  */
 @Composable
-internal fun LongAirtimeNote(reserve: Boolean = true) {
+internal fun LongAirtimeNote() {
     val t = TxModel
     val over = SettingsStore.current.longAirtimeMin
     if (over <= 0) return
     // its line is there from the start (RULES 5): the airtime comes after each change, and the
-    // Transmit button below used to jump as the warning came and went ([reserve] = false: the
-    // PC's modem list, whose panel keeps its height, so nothing below can jump)
+    // Transmit button below used to jump as the warning came and went
     val s = t.airtimes[t.modem] ?: 0.0
-    if (!reserve && s <= over * 60.0) return
     Text(if (s > over * 60.0) trf("Long airtime with this modem: %s (over %d min)", durationText(s), over) else "",
         fontSize = 12.sp, color = LocalSignal.current.warn)
 }

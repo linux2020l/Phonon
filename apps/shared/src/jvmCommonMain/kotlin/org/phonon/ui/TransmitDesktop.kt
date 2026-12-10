@@ -218,8 +218,9 @@ private fun TxModemTable(modifier: Modifier) {
                 if (f.key == open) f.modems.forEach { m -> androidx.compose.runtime.key(m.id) { DeskModemRow(m, pulse, 16.dp) } }
             }
         }
-        // only when it says something: here the list takes the room, nothing below moves
-        LongAirtimeNote(reserve = false)
+        // its line kept from the start (RULES 5): the panel is as tall as its rows, so the
+        // warning coming would push the settings below down
+        LongAirtimeNote()
     }
 }
 
