@@ -559,7 +559,24 @@ fn papr_fer(name: &str, papr: Option<f64>, snr_peak: f64, n_blocks: usize, seed:
 /// The level / PAPR trade-off of dense modems on a peak-limited channel: the threshold in
 /// peak-referenced 3 kHz SNR for each PAPR target (lower target = louder data, more
 /// clipping noise). MODEM...
-fn papr_sweep(modems: &[String]) {
+/// Share of a modem's samples the final hard clip (modulate_grid's clamp) cuts: the
+/// out-of-band "stripes" on a waterfall (DESIGN E37 item 8).
+fn clipped_share(name: &str, papr: Option<f64>) -> f64 {
+    let (pn, mn) = name.split_once('-').unwrap();
+    let m = OfdmModem::new(profile(pn).unwrap(), modulation(mn).unwrap(), papr, None);
+    let tp = TxParams::new(name, None, 0, None, None).unwrap();
+    let mut rng = Rng::new(5);
+    let (mut hit, mut all) = (0usize, 0usize);
+    for _ in 0..8 {
+        let (block, _) = random_block(ldpc::k_of(&tp.fec).unwrap(), tp.depth, &mut rng);
+        let x = m.modulate_block(&block);
+        hit += x.iter().filter(|v| v.abs() >= phonon_core::ofdm::CLIP).count();
+        all += x.len();
+    }
+    hit as f64 / all as f64
+}
+
+fn papr_sweep(modems: &[String], only: Option<Vec<Option<f64>>>) {
     let out_dir = root().join("out/e37");
     std::fs::create_dir_all(&out_dir).unwrap();
     let mut csv = std::fs::File::create(out_dir.join("papr.csv")).unwrap();
@@ -577,6 +594,7 @@ fn papr_sweep(modems: &[String]) {
         } else {
             vec![None, Some(14.0), Some(13.0), Some(12.0), Some(11.0), Some(10.0), Some(9.0), Some(8.0), Some(7.0)]
         };
+        let targets = only.clone().unwrap_or(targets);
         for t in targets {
             let grid: Vec<f64> = (0..140).map(|i| 0.5 * i as f64 - 6.0).collect();
             // only the part of the grid near the threshold: coarse first, then 0.5 dB
@@ -586,8 +604,9 @@ fn papr_sweep(modems: &[String]) {
             let fers = par_map(g.len(), |i| papr_fer(name, t, g[i], nb, 100 + i as u64));
             let pts: Vec<(f64, f64)> = g.iter().cloned().zip(fers).collect();
             for (s, f) in &pts { writeln!(csv, "{name},{},{s:.2},{f:.4}", t.map_or("none".into(), |v| format!("{v}"))).unwrap(); }
-            line += &format!(" {}:{}", t.map_or("none".into(), |v| format!("{v}")),
-                             crossing(&pts).map_or("-".into(), |v| format!("{v:.1}")));
+            line += &format!(" {}:{} ({:.2}%)", t.map_or("none".into(), |v| format!("{v}")),
+                             crossing(&pts).map_or("-".into(), |v| format!("{v:.1}")),
+                             100.0 * clipped_share(name, t));
         }
         println!("{line}");
     }
@@ -625,7 +644,12 @@ fn main() {
         Some("a") => part_a(&rest, sign),
         Some("check") => check(),
         Some("file") => file_block(&rest),
-        Some("papr") => papr_sweep(&rest),
+        Some("papr") => {
+            // --t=none,6,4: only these PAPR targets
+            let only = args.iter().find_map(|a| a.strip_prefix("--t=")).map(|s| s.split(',')
+                .map(|v| if v == "none" { None } else { Some(v.parse::<f64>().unwrap()) }).collect());
+            papr_sweep(&rest, only)
+        }
         _ => eprintln!("usage: loss_budget b | b2 | a MODEM... [--ratio-plus] | check"),
     }
 }

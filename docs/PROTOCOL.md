@@ -311,7 +311,9 @@ pilot) **symbol by symbol, carriers ascending**, `bits_per_carrier` bits per cel
 
 **Level** (transmitter policy): body RMS 0.3 before `AMPLITUDE`, or the PAPR target's
 RMS `10^(-papr/20)` with iterative clipping + out-of-band filtering
-(`ofdm::default_papr_db`, by profile and modulation), then hard clip to +-1. Different PAPR
+(`ofdm::default_papr_db`, by profile and modulation; 8 rounds, each clipping at 0.95 of
+full scale so that what the filter grows back stays under the final clip), then hard clip
+to +-1. Different PAPR
 handling is compatible; it only changes the clipping noise.
 
 **Samples per block** = `ceil(bits / bits_per_symbol) * (fft + cp)`,

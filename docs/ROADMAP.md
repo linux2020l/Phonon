@@ -190,14 +190,21 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 
 **Modulations (DESIGN E36, 2026-12-10), in order of value; nothing agreed yet**
 - Loss budget done (DESIGN E37, 2026-12-10); next, each a design first: (a) lower PAPR
-  targets (BPSK / QPSK 6 -> 4, 16QAM 8 -> 7, 64QAM 9 -> 8, 256QAM 11 -> 9 dB: 0.4-1.8 dB on
-  peak-limited channels; transmitter only; check out-of-band emission and the FM model);
-  (a2) sweeps of short transmissions count the louder preamble / headers in the SNR
+  targets: done (TX-10, DECISIONS B7; the live A/B through a radio waits, HARDWARE_TESTS
+  4); (a1) the Doppler pilot inside the peak budget (air output peak 0.56 vs 0.5, ~1 dB of
+  data on peak-limited channels; needs joint clipping of data + pilot); (a2) sweeps of short transmissions count the louder preamble / headers in the SNR
   (air's "system" 2.4-5.2 dB): measure with long ones or a data-only reference; (b) air's
   channel estimate 1.3-1.6 dB (receiver only); (c) room: resample by the clock ratio
   before the FFT (~3 dB at room-1024qam, 30 ppm); (d) the code 1.3-2.5 dB: only a stronger
   code helps (format, before the freeze; exact LLRs and a bit interleaver: no gain).
-- narrow on FM: a lower PAPR target (B7) and narrow-64qam's floor through the FM model with
+- Reed-Solomon (DECISIONS D1: 2-3 dB behind LDPC on noise): measure RS with erasures vs
+  LDPC on burst channels (sweep.py: fm_fading, hf_disturbed, dropouts; ~10 min); if LDPC
+  is never worse, remove RS before the freeze (less code, fewer receiver paths, one header
+  field less). The author's question, 2026-12-10.
+- room-64qam: an isolated short block (5 symbols) never decodes without a channel prior
+  (genie: 15.2 dB per cell; old and new modulator alike); the whole system decodes it (B15:
+  prior from earlier blocks). Find why only 64QAM (DESIGN E37).
+- narrow on FM: narrow-64qam's floor through the FM model with
   --fm-comp; a constant-envelope (CPM) modem only if radios still need it (at most 3-5 dB).
 - A chirp (LoRa-like) text mode for SSB / HF: ~27 bit/s from ~-20 dB (3 kHz), 15 dB below
   fsk4; needs its own preamble and header working there. A design of its own.
@@ -254,8 +261,8 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   once. Large; analysis later. A first lead: its values carry no FEC, so a residual offset
   turns the carriers' phase straight into the picture (digital blocks hide it in LDPC).
 - SC-FDE / DFT-s-OFDM for radios (3-5 dB lower PAPR): a plan first (snapshot 3, 13c).
-- Lower PAPR targets (DECISIONS B7): a PAPR-target option in the core's transmitter (design
-  first), then an `abtest.py` plan for the live A/B (the old `clip` plan went with the
+- The live A/B of the PAPR targets (DECISIONS B7, HARDWARE_TESTS 4): a PAPR-target option
+  in the core's transmitter tools (design first), then an `abtest.py` plan for it (the old `clip` plan went with the
   Python twin, DECISIONS I4).
 - room-\* against heavy reverberation (E32: room-16qam limited by late echo above ~-13 dB):
   longer prefix, other carrier spacing (TX changes allowed for room-\*).

@@ -14,12 +14,12 @@ Commit ids below are those of the history rewritten on 2026-12-04 (the public re
 |---|---|---|
 | program | **v0.3.1** (2026-12-05: bug reports from the app, beta notice; v0.3.0 2026-12-05: the first public beta; v0.2 2026-11-28: both apps on the Rust core, Android without Python) | the file `VERSION` in the repository root (read by both Gradle builds and `versions.py`) |
 | protocol (on-air format) | header **v8** | `header.VERSION`, sent in every header |
-| transmitter | **TX-9** | `TX_VERSION` |
-| receiver | **RX-19** | `RX_VERSION` |
+| transmitter | **TX-10** | `TX_VERSION` |
+| receiver | **RX-20** | `RX_VERSION` |
 | baselines | `out/regress/live_tx8.json` (171 live transmissions, 106 complete), `sim_tx8.json` (240 simulations, 176 complete) | `stream_regress` |
 
-Both apps show it as **Phonon v0.3.1 · TX-9 · RX-19 · Rust core**. Full name of a setup:
-**Phonon TX-9 / RX-19 · ADP-1 · air-4096qam** (program, transmitter / receiver, PHY
+Both apps show it as **Phonon v0.3.1 · TX-10 · RX-20 · Rust core**. Full name of a setup:
+**Phonon TX-10 / RX-20 · ADP-1 · air-4096qam** (program, transmitter / receiver, PHY
 profile with its spec revision, modulation; DECISIONS A6).
 
 ## Rules
@@ -52,7 +52,7 @@ profile with its spec revision, modulation; DECISIONS A6).
 | `checkpoint-android-core-live` | 192876d (2026-11-28) | the Android app on the Rust core: laptop <-> phone live tests passed (picture, text, file, sealed, analog) (TX-5, RX-10). |
 | `ui-v1` | 6544378 (2026-12-03) | the UI before UI v2 (with the transmit queue); a UI state, not a live checkpoint (TX-7, RX-14). |
 
-Waiting: a checkpoint for TX-9 / RX-19 after the live room tests with the next APK.
+Waiting: a checkpoint for TX-10 / RX-20 after the live room tests with the next APK.
 
 ## Transmitter
 
@@ -67,6 +67,7 @@ Waiting: a checkpoint for TX-9 / RX-19 after the live room tests with the next A
 | TX-7 | 075f885 | v8 | the room modems' header / meta frame / postamble in the air kind, their data read with offset 0 (E32, DECISIONS C9); header version unchanged on purpose: room-bpsk / -qpsk recordings of TX-6 and older are no longer read (6 live transmissions; `--rev`; the 3 room-16qam ones still are). `stream_regress`: live otherwise identical by content (112 -> 106 complete = those 6), sim 176 = 176 complete, only the 29 room-16qam cases changed (new audio): lost codewords +0 dB 174 -> 137, +2 55 -> 45, +4 16 -> 19, +10 9 -> 12; E32 complete room-bpsk 68 / 67 -> 68 / 70, room-qpsk 69 / 73 -> 72 / 76, room-16qam 16 / 23 -> 21 / 33 (20 / 35 dB). Baselines then `live_tx7.json`, `sim_tx7.json` |
 | TX-8 | 7c45ef3 | v8 | BPSK data modems turn their carriers by exp(i pi j^2 / n) (DECISIONS B14, PROTOCOL 6.3; headers unturned): the clipping noise splits over both axes instead of lying on the data axis (MER on it from the clipping alone narrow 18.0 -> 20.8 dB, ultra 17.8 -> 20.8, air 19.1 -> 22.1; same RMS and peak). Old recordings are still read (per-carrier channel estimate): live 169 / 171 identical, 106 = 106 complete, only `live_20261128_175006` (ultra-bpsk, TX-7) loses a little (lost 40 -> 48 in its failed transmission, 0 -> 5 in its complete one); sim 240 / 240 identical (no BPSK in the simulations). AWGN A/B raw BER, 6 x 1 block: narrow-bpsk 4 dB 0.00716 -> 0.00624, 8 dB 0.00013 -> 0.00007; ultra-bpsk 4 dB 0.01691 -> 0.01562, 8 dB 0.00067 -> 0.00041; air-bpsk (30 blocks) 10 dB 0.0607 -> 0.0583, 12 dB 0.0200 -> 0.0188, 8 dB 0.148 -> 0.154 (beyond any FEC). Baselines then `live_tx8.json`, `sim_tx8.json` |
 | TX-9 | ba4467e | v8 | every profile with every modulation (DECISIONS B15, PROTOCOL 6.5, 16.1): new modem ids 32-41, narrow-64qam ... narrow-4096qam, room-64qam ... room-4096qam, ultra-1024qam, ultra-4096qam; the existing modems' audio unchanged (tx_check hashes); ideal channel, default FEC (ldpc23), 4 kB: every picture decoded from narrow 16 / 20 / 26 / 32 dB (64 ... 4096QAM; narrow-16qam 10), room 20 / 26 / 32 / 38 (16qam 14), ultra-1024qam 28, -4096qam 32 dB (3 kHz SNR); per carrier the same thresholds as the air modems within 1-3 dB |
+| TX-10 | (this commit) | v8 | lower PAPR targets and a cleaner clip (DECISIONS B7, DESIGN E37 item 8, PROTOCOL 6.3 Level): 8 clip-and-filter rounds at 0.95 of full scale (were 4 at full scale), so the final hard clip cuts <= 0.03 % of the samples instead of 2-4 % (the broadband "stripes" on a narrow waterfall); targets BPSK / QPSK 6 -> 4 dB, 16QAM 8 -> 7 (narrow stays 8), 64QAM 9 -> 8 (room stays 9), 256QAM 11 -> 9 (room stays 11), ultra 64QAM 10 -> 8, 256QAM 12 -> 10; 1024 / 4096QAM unchanged (none). The fast and air headers (and meta frames) are narrow-bpsk / air-bpsk blocks with the BPSK target, so they change too: `tx_check hash` differs in 361 of 362 cases, every digital modem including fsk4 (only fsk4's raw `more` round, which sends no such header, is unchanged); the robust FSK header itself is unchanged. The receiver's code is unchanged, but its echo canceller (`echo.rs`) re-modulates decoded blocks with the transmitter's modem, so old recordings (sent with the old targets) decode a little differently: live 169 / 171 identical, `live_20261128_175006` lost 5 -> 4 symbols, `phone/live_20261201_004727` 7 -> 8 (both incomplete or complete as before), 106 = 106 complete; new transmissions match again. Clean-channel tests: an OFDM modem's clipping noise may now flip a rare raw bit without any noise (narrow-qpsk 1 of 40 800, ultra-qpsk 2 of 48 960; LDPC fixes them), so those tests bound the raw BER (< 1e-4) instead of 0, and the loopback test checks exactness without PAPR reduction. narrow modems, ideal / FM model (`sweep.py`, 4 kB, 30 ppm, peak SNR, 1 dB steps, 2 trials; every picture from, dB): bpsk 2 / 6 -> 1 / 5, qpsk 5 / 9 -> 5 / 9, 64qam 20 / never -> 20 / never, 256qam 27 / never -> 26 / never; 16qam measured at 7 dB: 14 / 19 -> 14 / 19 but 11 % codewords lost at 19 dB through FM (was 0), so narrow keeps 8 until a live A/B (HARDWARE_TESTS 4) |
 
 ## Receiver
 

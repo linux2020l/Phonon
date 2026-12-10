@@ -745,13 +745,21 @@ mod tests {
     fn clean_loopback_every_modulation() {
         for name in ["narrow-bpsk", "narrow-qpsk", "room-16qam", "air-64qam", "air-1024qam",
                      "air-1024qam-lo64", "ultra-qpsk"] {
-            let m = OfdmModem::by_name(name).unwrap();
             let data: Vec<u8> = (0..2040u32).map(|i| (i * 7 + 3) as u8).collect();
-            let mut x = vec![0.0; 1000];
-            x.extend(m.modulate_block(&data));
-            x.extend(vec![0.0; 1000]);
-            let r = m.demodulate_block(&x, 1000, data.len(), 0.0, None, None).unwrap();
-            assert_eq!(r.data, data, "{name}");
+            let loopback = |m: &OfdmModem| {
+                let mut x = vec![0.0; 1000];
+                x.extend(m.modulate_block(&data));
+                x.extend(vec![0.0; 1000]);
+                m.demodulate_block(&x, 1000, data.len(), 0.0, None, None).unwrap()
+            };
+            // Without PAPR reduction the modulator and the demodulator are exact inverses.
+            let mut exact = OfdmModem::by_name(name).unwrap();
+            exact.papr_db = None;
+            assert_eq!(loopback(&exact).data, data, "{name}");
+            // With the default targets (TX-10, DECISIONS B7) the clipping noise may flip a
+            // rare raw bit even on a clean channel (the LDPC code fixes it); only its level
+            // is checked here.
+            let r = loopback(&OfdmModem::by_name(name).unwrap());
             assert!(r.snr_db.unwrap() > 12.0, "{name}: snr {:?}", r.snr_db); // PAPR clipping noise
         }
     }

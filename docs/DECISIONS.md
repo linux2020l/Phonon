@@ -37,7 +37,7 @@ replaced (text kept at the end).
 | B4 | Scattered pilots 1 in 4 | active | |
 | B5 | Cyclic prefix per profile | active | |
 | B6 | Soft decisions with per-carrier and per-symbol weights | active | 2026-11-27 |
-| B7 | PAPR: clip + filter to a target per modulation | active; lower targets open | 2026-11-27 |
+| B7 | PAPR: clip + filter to a target per modulation | active (TX-10); narrow 16QAM waits for a live A/B | 2026-12-10 |
 | B8 | Custom band `@LO-HI` | superseded by B15 | 2026-12-10 |
 | B9 | Doppler pilot tone | active | |
 | B10 | Near ultrasound as a transverter | active | |
@@ -246,22 +246,25 @@ HF hf_poor narrow-16qam 3/8 -> 8/8 at 24 dB, hf_disturbed narrow-bpsk from 12 ->
 live recordings unchanged (1647 -> 1623 failed codewords).
 
 ### B7. PAPR: clip + filter to a target per modulation
-**Decision**: 6 dB (BPSK / QPSK), 8 (16QAM), 9 (64QAM), 11 (256QAM), none for 1024 /
-4096QAM; ultra 10 / 12 dB for 64 / 256QAM (fewer carriers clip harder).
+**Decision** (TX-10, 2026-12-10): 4 dB (BPSK / QPSK), 7 (16QAM), 8 (64QAM), 9 (256QAM),
+none for 1024 / 4096QAM; exceptions: narrow 16QAM 8 (the radio profile: through the FM
+model 7 loses ~0.5 dB), room 64 / 256QAM 9 / 11 (room-256qam loses 2 dB at 9), ultra
+256QAM 10 (ultra 64QAM now takes the general 8). The fast and air headers are BPSK blocks
+and take the BPSK target too. Clipping: 8 clip-and-filter rounds at 0.95 of full scale (were 4 at full scale),
+then the hard clip to +-1 cuts <= 0.03 % of the samples (was 2-4 %: broadband clicks, the
+"stripes" on a narrow waterfall). Before TX-10: 6 / 8 / 9 / 11 dB, ultra 10 / 12 dB for
+64 / 256QAM.
 **Why**: equal PEAK power is what a radio or a speaker limits; QPSK gains ~3.5 dB at 6 dB
 PAPR.
 **Rejected**: ACE (E18: 0.1-0.5 dB more than clipping harder, at equal out-of-band power).
 **Cost**: clipping noise floor (dense QAM: E12).
-**Evidence**: M5, E12, ultra.
-**Status (open)**: E18 (2026-11-27) proposes lower targets: BPSK / QPSK 4, air 16QAM 6,
-64QAM 7, 256QAM 9 dB (+~1 dB on linear paths; 4 instead of 6 for BPSK / QPSK gains ~1 dB at
-equal peak with the same out-of-band power); narrow 16QAM stays 8 (through an FM radio 6 dB
-loses ~1 dB). Waits for the author and a live A/B, each pair at 4 levels around its
-threshold (the `abtest.py clip` plan did it on the Python twin; on the core it needs a
-PAPR-target option in the transmitter first, ROADMAP). Simulated (white noise at a fixed level + 12 ppm, `abtest.py
-check`): the proposal decodes at the level where today's target fails for QPSK (-28 dB:
-27/48 lost vs 0) and 64QAM (-14 dB: 66/96 vs 3), with fewer first-pass failures for 16 /
-256QAM (14 vs 0) one level above their limit.
+**Evidence**: M5, E12, ultra; E18 (lower targets gain ~1 dB at equal peak; ACE not
+worth it); E37 item 7 (the targets were 0.4-1.8 dB too cautious on a peak-limited channel)
+and item 8 (the clip stripes, the chosen table, the FM model: no modem worse except narrow
+16QAM at 7).
+**Status (open)**: narrow 16QAM 7 vs 8 dB and the 4 dB BPSK / QPSK targets live through a
+radio (HARDWARE_TESTS 4; needs two WAVs of the same content with different targets, i.e. a
+PAPR-target option in the transmitter's tools).
 **Revisit if**: SC-FDE (ROADMAP 13c) would lower PAPR at the source.
 
 ### B9. Doppler pilot tone (ultra 17.2 kHz, air 7 kHz in a notch)

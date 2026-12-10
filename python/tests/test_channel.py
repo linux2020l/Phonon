@@ -215,7 +215,10 @@ def test_every_channel_passes_clean_signal(name):
     r = measure.run_trial(model, None, 2000, np.random.default_rng(7), params)
     assert r.image_ok
     if not model.dropouts and not model.hf_fading:      # fading: FEC fixes the deep fades
-        assert r.bit_errors == 0
+        if params.modem == "fsk4":
+            assert r.bit_errors == 0
+        else:   # OFDM: PAPR clipping noise may flip a rare raw bit (TX-10, DECISIONS B7)
+            assert r.bit_errors / r.n_bits < 1e-4, (r.bit_errors, r.n_bits)
 
 
 def test_peak_reference_is_taken_at_the_transmitter():

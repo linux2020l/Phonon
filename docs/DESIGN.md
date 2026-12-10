@@ -94,7 +94,7 @@ How to read:
 | E34 | 12-05 | Which number shows a packet's FEC margin | corrected bytes (rx::margin_class), not iterations |
 | E35 | 12-05 | The neural modems on narrow through an FM radio; then V2 fine-tuned (V2rf) | they work: -0.4 dB vs air from 8 dB CNR, ~20.5 dB at 4 dB; clock tracking needed; digital / SSTV need 4-10x the time; V2rf: +3-5 dB at 0-2 dB, green / magenta edges sharp, own id |
 | E36 | 12-10 | Other modulations: hierarchical, constant envelope, shaping, chirps | hierarchical: no gain for a small preview; constant envelope: at most 3-5 dB (crest), cheaper PAPR work first; shaping 0.4-1.9 dB, but the dense modems sit 4-8 dB above the BICM bound (find that first); CSS: 27 bit/s from ~-20 dB, an HF text mode of its own |
-| E37 | 12-10 | Loss budget of the OFDM modems against the BICM bound | code 1.3-2.5 dB (the code itself: exact LLRs, bit interleaver no gain); narrow PHY 0.4-1.0; air channel estimate 1.3-1.6; air "system" +2.4-5.2 dB = mostly the SNR reference of a short transmission (louder preamble / headers), pilot 0.3; lower PAPR targets win 0.4-1.8 dB on peak-limited channels (BPSK-256QAM); room pays ~3 dB for 30 ppm (no pilot); sparse modems lose 2-3 dB, no surprise; 2-3 dB of E36's gap was accounting |
+| E37 | 12-10 | Loss budget of the OFDM modems against the BICM bound | code 1.3-2.5 dB (the code itself: exact LLRs, bit interleaver no gain); narrow PHY 0.4-1.0; air channel estimate 1.3-1.6; air "system" +2.4-5.2 dB = mostly the SNR reference of a short transmission (louder preamble / headers), pilot 0.3; lower PAPR targets win 0.4-1.8 dB on peak-limited channels (BPSK-256QAM), taken in TX-10 with a cleaner clip (0.03 % of samples clipped instead of 2-4 %); room pays ~3 dB for 30 ppm (no pilot); sparse modems lose 2-3 dB, no surprise; 2-3 dB of E36's gap was accounting |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -2749,8 +2749,25 @@ Findings:
    lower target clips harder: its out-of-band emission and the FM radio model (pre-emphasis,
    limiter: E36 part 2) must be checked before any change.
 
-Order of value (designs to follow, nothing agreed): (a) lower PAPR targets (0.4-1.8 dB on
-peak-limited channels, transmitter only, cheap; check the spectrum and the FM model); (a2)
+8. **The chosen targets and a cleaner clip (TX-10, 2026-12-10).** A narrow waterfall
+   showed broadband vertical "stripes" in transmissions: every out-of-band burst sat on a
+   sample cut by the final hard clip. The 4 clip-and-filter rounds clipped at full scale,
+   and the filter grew the peaks back over it, so the final clip cut 2-4 % of the samples
+   at the lower targets (`loss_budget papr ... --t=`, which prints the clipped share).
+   8 rounds clipping at 0.95 of full scale leave <= 0.03 %. The targets (each the best
+   within 0.2 dB of item 7's optimum): BPSK / QPSK 4, 16QAM 7, 64QAM 8, 256QAM 9; room
+   keeps 9 / 11 for 64 / 256QAM, ultra 256QAM 10, 1024 / 4096QAM none. Through the FM
+   model (`sweep.py`, narrow modems, 4 kB, 30 ppm, peak SNR, 1 dB steps, 2 trials,
+   out/e37/fm_old.csv vs fm_new.csv; every picture from, ideal / fm, dB): bpsk 2 / 6 ->
+   1 / 5, qpsk 5 / 9 -> 5 / 9, 16qam (at 7) 14 / 19 -> 14 / 19, 64qam 20 / never -> 20 /
+   never, 256qam 27 / never -> 26 / never (the FM floor, E36). Only narrow-16qam at 7 looks
+   worse through FM: codewords lost at 18 / 19 dB 38 / 0 % -> 77 / 11 %, the same direction
+   as E18 (the louder mean drives the limiter harder), so narrow 16QAM keeps 8 until a live
+   A/B through a radio (HARDWARE_TESTS 4). The gains are small on these coarse steps
+   (<= 1 dB); the clean spectrum is the main win. DECISIONS B7.
+
+Order of value (designs to follow, nothing agreed): (a) lower PAPR targets (done: item 8,
+TX-10); (a2)
 measure with long transmissions or a data-only reference, so the sweeps stop counting the
 louder preamble and headers against the data; (b) air's channel estimate (1.3-1.6 dB, receiver
 only); (c) room's clock: resample by the estimated ratio before the FFT (receiver only,

@@ -18,7 +18,7 @@ installer's version) and so does this module (the modem table, make_modem_table.
 from . import ROOT
 
 APP_VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-TX_VERSION = "TX-9"
+TX_VERSION = "TX-10"
 RX_VERSION = "RX-20"
 
 

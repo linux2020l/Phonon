@@ -16,7 +16,14 @@ use crate::hash::fmix32;
 pub const SAMPLE_RATE: f64 = 48000.0;
 pub const OUTPUT_RMS: f64 = 0.3;
 pub const CLIP: f64 = 1.0;
-pub const PAPR_ITERATIONS: usize = 4;
+/// Clip-and-filter rounds of the PAPR reduction (DESIGN E37 item 8: 4 rounds clipping at
+/// full scale left peaks that grew back over it after the filter, and the final hard clip
+/// cut 2-4 % of the samples at the low targets: broadband clicks, the "stripes" seen on a
+/// waterfall; 8 rounds clipping at PAPR_CLIP_LEVEL leave <= 0.03 %).
+pub const PAPR_ITERATIONS: usize = 8;
+/// The level the PAPR rounds clip at, as a share of CLIP: a little under full scale, so that
+/// what the out-of-band filter grows back stays under the final hard clip.
+pub const PAPR_CLIP_LEVEL: f64 = 0.95;
 /// The Doppler pilot's notch, in every profile (PROTOCOL 6.3).
 pub const PILOT_NOTCH_HZ: (f64, f64) = (6925.0, 7075.0);
 
@@ -162,20 +169,27 @@ impl Modulation {
     }
 }
 
-/// PAPR target by profile and modulation; None = not clipped.
+/// PAPR target by profile and modulation; None = not clipped (transmitter policy,
+/// DECISIONS B7). Chosen in DESIGN E37 item 8 on a peak-limited channel (the noise fixed
+/// against full scale), each the best within 0.2 dB of its measured optimum: BPSK / QPSK
+/// 4 dB, 16QAM 7, 64QAM 8, 256QAM 9; room keeps 9 / 11 for 64 / 256QAM (its 256QAM loses
+/// 2 dB at 9) and ultra takes 10 for 256QAM; 1024 / 4096QAM stay unclipped (any target
+/// costs them >= 1 dB). narrow 16QAM keeps 8: narrow is the radio profile, and through the
+/// FM model 7 lost ~0.5 dB (DESIGN E18, E37 item 8: the louder mean drives the radio's
+/// limiter harder); a live A/B through a radio decides (HARDWARE_TESTS 4).
 pub fn default_papr_db(profile: &str, modulation: &str) -> Option<f64> {
-    if profile == "ultra" {
-        match modulation {
-            "64qam" => return Some(10.0),
-            "256qam" => return Some(12.0),
-            _ => {}
-        }
+    match (profile, modulation) {
+        ("narrow", "16qam") => return Some(8.0),
+        ("room", "64qam") => return Some(9.0),
+        ("room", "256qam") => return Some(11.0),
+        ("ultra", "256qam") => return Some(10.0),
+        _ => {}
     }
     match modulation {
-        "bpsk" | "qpsk" => Some(6.0),
-        "16qam" => Some(8.0),
-        "64qam" => Some(9.0),
-        "256qam" => Some(11.0),
+        "bpsk" | "qpsk" => Some(4.0),
+        "16qam" => Some(7.0),
+        "64qam" => Some(8.0),
+        "256qam" => Some(9.0),
         _ => None,
     }
 }
@@ -413,7 +427,8 @@ impl OfdmModem {
     }
 
     /// Iterative clipping and filtering of the symbol bodies:
-    /// clip at full scale, then remove what the clipping put outside our carriers.
+    /// clip at PAPR_CLIP_LEVEL of full scale, then remove what the clipping put outside our
+    /// carriers.
     fn reduce_papr(&self, body: &mut [f64], n_sym: usize) {
         let n = self.profile.fft_size;
         let mut keep = vec![false; n / 2 + 1];
@@ -423,7 +438,7 @@ impl OfdmModem {
             for s in 0..n_sym {
                 let b = &mut body[s * n..(s + 1) * n];
                 for (c, &v) in spec.iter_mut().zip(b.iter()) {
-                    *c = Complex64::new(v.clamp(-CLIP, CLIP), 0.0);
+                    *c = Complex64::new(v.clamp(-CLIP * PAPR_CLIP_LEVEL, CLIP * PAPR_CLIP_LEVEL), 0.0);
                 }
                 self.fft.process(&mut spec);
                 for (k, &kp) in keep.iter().enumerate() {

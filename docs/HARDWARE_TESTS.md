@@ -105,8 +105,13 @@ a radio through a cable; SSB.
   queue's "Sending n of m" and its bar; the received notification (sound, one picture shown,
   several listed, gone when the app opens, the lock screen shows only the count). On the PC:
   the tray menu, a Windows notification when the window has no focus, the taskbar bar.
-- Lower PAPR targets (DECISIONS B7): needs a PAPR-target option in the core's transmitter
-  first (the old `abtest.py clip` plan went with the Python twin, DECISIONS I4).
+- Lower PAPR targets (TX-10, DECISIONS B7, DESIGN E37 item 8) through a radio, acoustic
+  coupling (speaker -> the radio's microphone, the other radio -> a microphone; no cable
+  yet): narrow-16qam at 7 vs 8 dB around its threshold (18-20 dB in the FM model; 8 is the
+  default until this test), and narrow-bpsk / -qpsk at 4 dB (TX-10) vs 6 (TX-9). Needs two
+  WAVs of the same content with different targets: a PAPR-target option in the
+  transmitter's tools first (the old `abtest.py clip` plan went with the Python twin,
+  DECISIONS I4).
 - The two radios: a cable test first (`probe.py` through the radio's jack, then the narrow
   modems and fsk4 with `--fm-comp` and a lead-in tone; E33's VOX findings).
 

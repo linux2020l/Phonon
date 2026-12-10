@@ -13,10 +13,15 @@ from phonon import channel, measure  # noqa: E402
     measure.Config("narrow-qpsk", "ldpc", 0, 4, 0.2, False),
 ])
 def test_clean_channel_no_errors(cfg):
-    """No noise: every demodulated bit is right and the payload arrives."""
+    """No noise: the payload arrives with every codeword decoded. An OFDM modem's PAPR
+    clipping noise may flip a rare raw bit even here (TX-10, DECISIONS B7), so its raw BER is
+    only bounded; FSK has no clipping and stays exact."""
     r = measure.run_trial(channel.MODELS["ideal"], None, 3000, np.random.default_rng(1), cfg)
-    assert r.image_ok
-    assert r.bit_errors == 0 and r.n_bits > 0
+    assert r.image_ok and r.n_bits > 0
+    if cfg.modem == "fsk4":
+        assert r.bit_errors == 0
+    else:
+        assert r.bit_errors / r.n_bits < 1e-4, (r.bit_errors, r.n_bits)
     assert r.codewords_failed == 0 and r.codewords_total > 0
 
 
