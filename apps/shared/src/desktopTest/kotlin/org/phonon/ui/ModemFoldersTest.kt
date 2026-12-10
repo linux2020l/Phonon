@@ -36,7 +36,7 @@ class ModemFoldersTest {
         assertEquals("fsk4", radio.last())
         assertTrue("air-analog" in fs[2].modems.map { it.id } && "air-1024qam-lo64" in fs[2].modems.map { it.id })
         val byMod = t.folders("digital", Settings(groupByModulation = true))!!
-        assertEquals("mod:FSK", byMod.first().key)
+        assertEquals("mod:4096QAM", byMod.first().key)      // densest first, as the modes inside
         assertEquals("mod:Analog", byMod.last().key)
         assertTrue("air-1024qam-lo64" in byMod.first { it.key == "mod:1024QAM" }.modems.map { it.id })
         assertTrue(t.folders("sstv", Settings())!!.size >= 8)  // Martin, Scottie, PD, ...

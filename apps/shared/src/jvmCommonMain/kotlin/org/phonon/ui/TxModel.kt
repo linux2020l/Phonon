@@ -51,6 +51,7 @@ data class ModemChoice(val id: String, val label: String, val family: String, va
     /** The name in a list of [tab] ("digital", "sstv", "fav", ...): in the favourites, which
      *  mix every kind, an SSTV mode says that it is one. */
     fun shownName(tab: String): String = if (tab == "fav" && family == "sstv") "SSTV $listName" else listName
+    val rawText: String get() = rawKbps?.let { if (it >= 10) "%.0f kbit/s".format(java.util.Locale.US, it) else "%.1f kbit/s".format(java.util.Locale.US, it) } ?: ""
 }
 
 /** The recent row: 3 columns x 2 rows of fixed places (the author: at most two rows, and a
@@ -210,8 +211,9 @@ object TxModel {
     private val channelFolders = listOf("radio" to "Radio", "room" to "Room", "close" to "Close range", "ultra" to "Ultrasound")
     private val channelDefaults = mapOf("ch:radio" to "narrow-bpsk", "ch:room" to "room-qpsk",
         "ch:close" to "air-16qam", "ch:ultra" to "ultra-bpsk")
-    // by modulation: from the most robust to the densest, the analog line scan last
-    private val modulationFolders = listOf("FSK", "BPSK", "QPSK", "16QAM", "64QAM", "256QAM", "1024QAM", "4096QAM", "Analog")
+    // by modulation: the densest (fastest) first, as the modes inside (the author,
+    // 2026-12-10), the analog line scan last
+    private val modulationFolders = listOf("4096QAM", "1024QAM", "256QAM", "64QAM", "16QAM", "QPSK", "BPSK", "FSK", "Analog")
 
     /** The channel folder of a Phonon modem: fsk4 and narrow = Radio, air (with lo64 and the
      *  analog line scan) = Close range. */

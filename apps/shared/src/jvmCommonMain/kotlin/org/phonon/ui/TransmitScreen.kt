@@ -306,7 +306,7 @@ private fun PhoneFolderRow(f: TxModel.ModemFolder, open: Boolean, pulse: () -> F
     }
 }
 
-/** One modem in the phone's list: radio button, name, time on air, ★. */
+/** One modem in the phone's list: radio button, name, raw rate, time on air, ★. */
 @Composable
 private fun PhoneModemRow(m: ModemChoice, pulse: () -> Float) {
     val t = TxModel
@@ -323,6 +323,8 @@ private fun PhoneModemRow(m: ModemChoice, pulse: () -> Float) {
         RadioButton(selected = sel, onClick = { t.pick(m.id) }, enabled = ok)
         Row(Modifier.weight(1f).alpha(if (ok) 1f else 0.38f), verticalAlignment = Alignment.CenterVertically) {
             Text(m.shownName(t.family), Modifier.weight(1f), fontSize = 14.sp)
+            Text(m.rawText, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.End, modifier = Modifier.width(70.dp))
             AirtimeCell(if (ok) air else null, ok && (t.encoding || t.airtimesPending), pulse,
                 Modifier.width(64.dp), 12.sp)
         }

@@ -201,6 +201,8 @@ private fun TxModemTable(modifier: Modifier) {
         DeskTabs(fams, t.family, { t.family = it })
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
             Text(tr("Name"), Modifier.weight(1f), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // the raw rate's column has no title (the author: "Raw rate" wrapped onto two lines)
+            Spacer(Modifier.width(80.dp))
             Text(tr("Time on air"), Modifier.width(80.dp), fontSize = 11.sp, textAlign = TextAlign.End,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(30.dp))
@@ -239,13 +241,15 @@ private fun DeskFolderRow(f: TxModel.ModemFolder, open: Boolean, pulse: () -> Fl
         if (open) { Spacer(Modifier.weight(1f)); Spacer(Modifier.width(30.dp)); return@Row }
         Text(f.chosen.listName, Modifier.weight(1f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             color = if (holds) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(f.chosen.rawText, Modifier.width(80.dp), fontSize = 12.sp, textAlign = TextAlign.End,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
         val can = t.canCarry(f.chosen.id)
         AirtimeCell(if (can) air else null, can && (t.encoding || t.airtimesPending), pulse, Modifier.width(80.dp), 12.sp)
         Spacer(Modifier.width(30.dp))
     }
 }
 
-/** One modem in the PC's table: name, time on air, ★ ([indent]: inside a folder). */
+/** One modem in the PC's table: name, raw rate, time on air, ★ ([indent]: inside a folder). */
 @Composable
 private fun DeskModemRow(m: ModemChoice, pulse: () -> Float, indent: androidx.compose.ui.unit.Dp = 0.dp) {
     val t = TxModel
@@ -263,6 +267,8 @@ private fun DeskModemRow(m: ModemChoice, pulse: () -> Float, indent: androidx.co
             Text(m.shownName(t.family), Modifier.weight(1f), fontSize = 13.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (sel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+            Text(m.rawText, Modifier.width(80.dp), fontSize = 12.sp, textAlign = TextAlign.End,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
             AirtimeCell(if (ok) air else null, ok && (t.encoding || t.airtimesPending), pulse,
                 Modifier.width(80.dp), 12.sp)
         }
