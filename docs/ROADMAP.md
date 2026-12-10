@@ -248,6 +248,10 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   code rate >= 1 - 2 / m.
 
 **Apps**
+- **Receive lamps wrong after a successful reception** (the author, run 25, 2026-12-11, the
+  phone; an old bug): after an air-4096qam picture arrived complete, the "picture" lamp was
+  red and "data" grey. Expected: both show success. Reproduce on the PC too (RULES 3); the
+  lamp logic is in the core's status_json and Strings.kt.
 - SSTV picture fitting (the author's idea 2026-12-04, still to think over, not agreed): a
   choice **Fill** (cover the mode's native frame, edges cut, today's only way) or **Fit**
   (the whole picture scaled down, black bars). It must work together with the crop editor

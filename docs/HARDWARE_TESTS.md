@@ -302,6 +302,26 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
 
+### Run 25 (2026-12-11 01:00-01:02): the 5G NR codes live, air-4096qam 8K picture (TX-11 / RX-22)
+
+The first live reception with the 5G NR codes (b7affd0), both apps freshly installed
+(PC app and S23+ APK, TX-11 / RX-22). Acoustic, the laptop's speaker -> the S23+, a
+7680x4320 picture in air-4096qam (default code `ldpc23`, rate 2/3 as before: only the code
+changed, not the rate). Recordings: out/hwtest/run25/.
+
+| try | result |
+|---|---|
+| 1 (01:00, 11 s) | stopped by the author: too far; the header was read (an 8K picture found), no packet |
+| 2 (01:01, 87 s) | complete on the phone; on the PC (`decode.py`): 2 preambles, 2 headers, codewords 3840 / 3840, offset -0.02 Hz |
+
+1. The author: the SNR margin looked larger than before. Not attributable to the code yet
+   (the expected gain at 2/3 is ~0.3-0.4 dB; distance and level were not controlled): the
+   A/B `ldpc23-reg` vs `ldpc23` in the same place is in section 4.
+2. The picture refreshed at the same rate as before (expected: the code does not set it).
+3. After the successful reception the "picture" lamp was red and "data" grey: an old visual
+   bug of the lamps, not of the codes (ROADMAP 4, Apps).
+4. No SSTV lamp lit during the Phonon transmission (the false Martin M2 fixed in b7affd0).
+
 ### Run 24 (2026-12-10 14:48-15:50): the PAPR targets through two FRS handhelds (TX-10)
 
 `abtest.py` plan "papr" (DECISIONS B7): each pair of variants sent one after the other, the
