@@ -197,15 +197,13 @@ private fun TxModemTable(modifier: Modifier) {
     val open = folders?.let(t::openFolder)
     LaunchedEffect(t.family, t.encodeVersion, open, s.groupByModulation) { t.computeAirtimes(t.airtimeList(t.family, s)) }
     val pulse = airtimePulse(t.encoding || t.airtimesPending)
-    Panel(tr("Modem"), modifier) {
-        DeskTabs(fams, t.family, { t.family = it })
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-            Text(tr("Name"), Modifier.weight(1f), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            // the raw rate's column has no title (the author: "Raw rate" wrapped onto two lines)
-            Spacer(Modifier.width(80.dp))
-            Text(tr("Time on air"), Modifier.width(80.dp), fontSize = 11.sp, textAlign = TextAlign.End,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.width(30.dp))
+    // the title beside the tabs and no column titles (the author, 2026-12-10: the columns
+    // explain themselves, the lines took room from the list)
+    Panel(null, modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            DeskTabs(fams, t.family, { t.family = it })
+            Spacer(Modifier.weight(1f))
+            Text(tr("Modem"), Modifier.padding(end = 8.dp), fontSize = 14.sp, fontWeight = FontWeight.Bold)
         }
         if (list.isEmpty()) Hint(if (t.family == "fav") tr("Star a modem (☆) to keep it here.") else tr("All modes of this family are hidden (Settings)."))
         if (list.any { !t.canCarry(it.id) }) Hint(tr("Greyed out: these modes carry a picture only."))
@@ -218,7 +216,8 @@ private fun TxModemTable(modifier: Modifier) {
                 if (f.key == open) f.modems.forEach { m -> androidx.compose.runtime.key(m.id) { DeskModemRow(m, pulse, 16.dp) } }
             }
         }
-        LongAirtimeNote()
+        // only when it says something: here the list takes the room, nothing below moves
+        LongAirtimeNote(reserve = false)
     }
 }
 
