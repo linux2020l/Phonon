@@ -197,12 +197,12 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   channel estimate 1.3-1.6 dB (receiver only); (c) room: resample by the clock ratio
   before the FFT (~3 dB at room-1024qam, 30 ppm); (d) the code 1.3-2.5 dB: only a stronger
   code helps (format, before the freeze; exact LLRs and a bit interleaver: no gain).
-- **TX-10 lost 9 simulated completions** (found 2026-12-10 by the RX-21 checks, `stream_regress
-  compare sim_rx20.json sim_rx21.json`: 176 -> 167 complete, 88 of 240 differ; no simulation
-  had been run at TX-10): air-qpsk snr+2 (4 cases), air-16qam snr+0 (2), room-16qam snr+0,
-  air-256qam snr+2 bursts, ultra-64qam snr-2 bursts. Likely the lower targets' clipping
-  noise where the SNR is the average's (no peak gain there); E37 measured the gain against
-  the peak. Check which reference the sim uses and whether the live A/B (run 24) outweighs it.
+- **The simulation regression's SNR reference** (found 2026-12-10, out/papr_sim): `stream_regress
+  sim` sets the noise against the AVERAGE power, so a lower PAPR target shows only its clip
+  noise: TX-10 looked like 176 -> 167 complete. At the same PEAK (what a DAC or a radio
+  limits) TX-10 wins: 5 modems x edge SNRs, 90 cases, complete 52 (TX-10) vs 48 (old targets)
+  vs 40 (TX-10, average reference); air-qpsk snr+2 6/6 vs 4/6. Idea: a peak reference option
+  for `sim` (design first: the baselines' comparability).
 - Compare with the other picture / data modes (looked up 2026-12-10, sigidwiki and the
   authors' pages; HamDRM / EasyPal / FreeDV+Video publish no numbers): **COFDMTV**
   (aicodix, Android: OFDM, differential QPSK / 8PSK, 6.25 Hz carriers, polar code 2/3,

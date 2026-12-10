@@ -500,7 +500,11 @@ fn sim(out: &str, seconds: f64, seeds: u64, only: &[String], grid: Option<(u32, 
     let mut cases = if only.is_empty() {
         sim_cases(seconds, seeds, &MODEMS)
     } else {
-        let modems: Vec<&str> = only.iter().filter_map(|n| n.split(' ').next()).collect();
+        // one entry per modem: sim_cases makes every case of each listed modem, so a modem
+        // named by several --only gave each of its cases that many times (18x for 18 names)
+        let mut modems: Vec<&str> = only.iter().filter_map(|n| n.split(' ').next()).collect();
+        modems.sort();
+        modems.dedup();
         sim_cases(seconds, seeds, &modems).into_iter().filter(|c| only.contains(&c.name)).collect()
     };
     if only.len() > cases.len() {
