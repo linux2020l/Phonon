@@ -31,11 +31,13 @@
 //!     cargo run --release -- quick            (~2 min: fewer frames, AWGN only)
 //!     cargo run --release -- full             (~25-30 min on 16 threads: 3 channels)
 //!     cargo run --release -- factors          (min-sum factor sweep, AWGN + Rayleigh)
+//!     cargo run --release -- long             (5G NR at 8160 bits, DVB-S2 short 16200)
 //!     cargo run --release -- full wifi        (only the codes whose name has "wifi")
 //!     cargo run --release -- check            (H dimensions; Wi-Fi H vs its encoder)
 
 use std::time::Instant;
 
+use ldpc_toolbox::codes::dvbs2;
 use ldpc_toolbox::codes::ccsds::{AR4JACode, AR4JAInfoSize, AR4JARate};
 use ldpc_toolbox::codes::nr5g::{BaseGraph, LiftingSize};
 use ldpc_toolbox::decoder::factory::{DecoderFactory, DecoderImplementation};
@@ -211,6 +213,24 @@ fn ar4ja(rate: AR4JARate) -> LabCode {
     LabCode::new(&format!("ar4ja-1024-{tag}"), 1024, checks_of(&h), bits, None)
 }
 
+/// DVB-S2 short FECFRAME (EN 302 307, N = 16200), the LDPC alone (no BCH), all sent.
+/// Its H is full rank (the parity part is an accumulator), so K = N - checks.
+fn dvbs2_short(code: dvbs2::Code, tag: &str) -> LabCode {
+    let h = code.h();
+    let n = h.num_cols();
+    LabCode::new(&format!("dvbs2-16200-{tag}"), n - h.num_rows(), checks_of(&h), vec![Bit::Tx; n], None)
+}
+
+/// Long codes (`long` mode): is a longer codeword worth carrying several packets in one?
+/// 5G NR at 4 of our codewords (4 packets per codeword, 8160 bits) and DVB-S2 short.
+fn long_candidates() -> Vec<LabCode> {
+    vec![
+        nr5g(4 * 1016, 4 * ldpc::N), dvbs2_short(dvbs2::Code::R1_2short, "4/9"),
+        nr5g(4 * 1360, 4 * ldpc::N), dvbs2_short(dvbs2::Code::R2_3short, "2/3"),
+        nr5g(4 * 1784, 4 * ldpc::N), dvbs2_short(dvbs2::Code::R8_9short, "8/9"),
+    ]
+}
+
 fn candidates() -> Vec<LabCode> {
     vec![
         ours(1016), wifi(1, 2), nr5g(1016, ldpc::N), ar4ja(AR4JARate::R1_2),
@@ -250,7 +270,7 @@ fn gf2_rank(code: &LabCode) -> usize {
 fn check() {
     println!("{:<26} {:>5} {:>5} {:>6} {:>6} {:>6} {:>7}  dimension = n - rank(H) must equal K + fillers",
              "code", "K", "n_tx", "n", "checks", "rank", "edges");
-    for c in candidates() {
+    for c in candidates().into_iter().chain(long_candidates()) {
         let rank = gf2_rank(&c);
         let known = c.bits.iter().filter(|&&b| b == Bit::Known).count();
         let ok = c.n() - rank == c.k + known;
@@ -625,8 +645,10 @@ fn main() {
     let quick = mode == "quick";
     // "factors": the min-sum normalization factor sweep (0.8 was tuned on our code)
     let factors = mode == "factors";
+    // "long": the long codes, nms50 + bp50, AWGN + Rayleigh (DESIGN E39, part 2)
+    let long = mode == "long";
     let (errors, max_frames) = if quick { (40, 4000) } else { (100, 40000) };
-    let channels: &[Channel] = if factors {
+    let channels: &[Channel] = if factors || long {
         &[Channel::Awgn, Channel::Rayleigh]
     } else if quick { &[Channel::Awgn] } else { &[Channel::Awgn, Channel::Rayleigh, Channel::Erased10] };
     println!("fec-lab {mode}: Es/N0 (dB, BPSK) at FER {TARGET_FER}; gap = to the BPSK capacity limit for the code's rate; \
@@ -635,11 +657,14 @@ fn main() {
              "code", "rate", "n_tx", "edges", "channel", "decoder", "Es/N0", "Eb/N0", "gap", "iters", "us/cw");
     let t_all = Instant::now();
     for ch in channels {
-        for code in candidates().into_iter().filter(|c| c.name.contains(&filter)) {
+        let codes = if long { long_candidates() } else { candidates() };
+        for code in codes.into_iter().filter(|c| c.name.contains(&filter)) {
             let rate = code.rate();
             let limit = limit_esn0(*ch, rate);
             let mut decs = if factors {
                 [0.6f32, 0.65, 0.7, 0.75, 0.8, 0.85].iter().map(|&f| Dec::Nms(50, f)).collect()
+            } else if long {
+                vec![Dec::Nms(50, ldpc::NORMALIZATION), Dec::Bp(50)]
             } else {
                 vec![Dec::Nms(50, ldpc::NORMALIZATION), Dec::Bp(50), Dec::Bp(200)]
             };
@@ -650,7 +675,8 @@ fn main() {
                 // start a little above the limit: codes of this length sit 1-3 dB away
                 let start = (limit * 4.0 + 2.0).round() / 4.0;
                 let (x, near) = threshold(&code, *ch, dec, start, errors, max_frames);
-                let us = if x.is_nan() { f64::NAN } else { time_us(&code, *ch, dec, x, if quick { 200 } else { 1000 }) };
+                let frames = if quick { 200 } else if long { 100 } else { 1000 };
+                let us = if x.is_nan() { f64::NAN } else { time_us(&code, *ch, dec, x, frames) };
                 let ebn0 = x - 10.0 * rate.log10();
                 println!("{:<26} {:>6.3} {:>5} {:>6} {:<9} {:<7} {:>7.2} {:>6.2} {:>6.2} {:>6.1} {:>8.0}",
                          code.name, rate, code.n_tx, code.edges(), ch.name(), dec.name(), x, ebn0, x - limit,

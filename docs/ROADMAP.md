@@ -197,6 +197,16 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   channel estimate 1.3-1.6 dB (receiver only); (c) room: resample by the clock ratio
   before the FFT (~3 dB at room-1024qam, 30 ppm); (d) the code 1.3-2.5 dB: only a stronger
   code helps (format, before the freeze; exact LLRs and a bit interleaver: no gain).
+  Measured (DESIGN E39, 2026-12-10): 5G NR rate-matched to our 2040 bits gains 0.3-0.5 dB
+  with our min-sum, 0.4-0.7 dB with exact BP at 1/2 and 2/3; a design to adopt it (stage A
+  the code, B exact BP for failed codewords, C a retry after Stop on weak phones) waits for
+  the author's yes.
+- **Long codes, postponed, no date** (DESIGN E39 part 2, 2026-12-10): 5G NR at 8160 bits (4
+  packets per codeword) or DVB-S2 short (16200) gain only 0.1-0.8 dB over 5G NR at 2040
+  (most at 7/8 on fading), below the agreed > 1 dB for several packets per codeword (a big
+  format change, coarse fountain steps for small pictures, 4-8x memory and time per
+  codeword). Revisit if: the format gets multi-packet codewords for another reason, or
+  large files dominate.
 - **The simulation regression's SNR reference** (found 2026-12-10, out/papr_sim): `stream_regress
   sim` sets the noise against the AVERAGE power, so a lower PAPR target shows only its clip
   noise: TX-10 looked like 176 -> 167 complete. At the same PEAK (what a DAC or a radio
@@ -257,7 +267,8 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 - Dropouts in the dense QAMs.
 - LDPC normalisation 0.8 vs 0.75 on new live dense-QAM recordings (so far 2 : 1 for 0.8:
   0.75 better on live_20261130_191037 #1, worse on live_20261202_162716 and _182940).
-- Irregular LDPC codes (open since the review of 2026-11-26): measure against today's codes.
+- Irregular LDPC codes (open since the review of 2026-11-26): measured in DESIGN E39 (5G NR
+  is one, already tuned; our own construction not built: 5G NR is that, ready).
 
 **Modems and format**
 - **The raw BER (`sweep.py`, measured before FEC) does not follow theory**, not even for old modems

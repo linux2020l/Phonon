@@ -96,7 +96,7 @@ How to read:
 | E36 | 12-10 | Other modulations: hierarchical, constant envelope, shaping, chirps | hierarchical: no gain for a small preview; constant envelope: at most 3-5 dB (crest), cheaper PAPR work first; shaping 0.4-1.9 dB, but the dense modems sit 4-8 dB above the BICM bound (find that first); CSS: 27 bit/s from ~-20 dB, an HF text mode of its own |
 | E37 | 12-10 | Loss budget of the OFDM modems against the BICM bound | code 1.3-2.5 dB (the code itself: exact LLRs, bit interleaver no gain); narrow PHY 0.4-1.0; air channel estimate 1.3-1.6; air "system" +2.4-5.2 dB = mostly the SNR reference of a short transmission (louder preamble / headers), pilot 0.3; lower PAPR targets win 0.4-1.8 dB on peak-limited channels (BPSK-256QAM), taken in TX-10 with a cleaner clip (0.03 % of samples clipped instead of 2-4 %); room pays ~3 dB for 30 ppm (no pilot); sparse modems lose 2-3 dB, no surprise; 2-3 dB of E36's gap was accounting |
 | E38 | 12-10 | Reed-Solomon vs LDPC on burst channels | LDPC never worse at equal rate: 2-6 dB ahead on ideal, fm_fading, hf_disturbed, equal on fm_mobile; remove RS (DECISIONS D1) |
-| E39 | 12-10 | Stronger LDPC codes at our length: standard codes and decoders | 5G NR (TS 38.212, rate-matched to 2040 bits) beats ours by 0.30-0.39 dB with our min-sum (0.40-0.49 at rate 1/2 with factor 0.75), 0.55-0.69 dB with exact BP at rates 1/2 and 2/3, only 0.1-0.3 at 7/8; Wi-Fi 1944 0.2-0.45; CCSDS AR4JA no better than ours with min-sum; BP on OUR code only 0.02-0.07 dB; 10 % erasures at 7/8: no code reaches FER 1e-2 |
+| E39 | 12-10 | Stronger LDPC codes at our length: standard codes and decoders | 5G NR (TS 38.212, rate-matched to 2040 bits) beats ours by 0.30-0.39 dB with our min-sum (0.40-0.49 at rate 1/2 with factor 0.75), 0.55-0.69 dB with exact BP at rates 1/2 and 2/3, only 0.1-0.3 at 7/8; Wi-Fi 1944 0.2-0.45; CCSDS AR4JA no better than ours with min-sum; BP on OUR code only 0.02-0.07 dB; 10 % erasures at 7/8: no code reaches FER 1e-2. Long codes (5G NR 8160, DVB-S2 short 16200) only 0.1-0.8 dB more: postponed |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -2860,5 +2860,29 @@ more to min-sum than regular ones, so BP matters for them: the cheap way is min-
 and BP only for the codewords min-sum fails (a few % near the threshold), at the latest
 after Stop on a weak phone. AR4JA (designed for deep space at K 1024) is no better than
 ours with min-sum. The author (2026-12-10): 0.5-0.7 dB is worth taking (small gains
-stack). Not measured yet: longer codes (8k, DVB-S2 16200), short vs long content,
-the phone's decode time. Next: a design for adopting 5G NR (DECISIONS D1).
+stack). Not measured yet: short vs long content, the phone's decode time. Next: a design
+for adopting 5G NR (DECISIONS D1).
+
+**Part 2: long codes** (`fec-lab long`, 28 min; out/fec_lab/long.txt). Is a longer codeword
+worth carrying several packets in one? 5G NR at 4 of our codewords (K 4 x ours, 8160 sent
+bits, BG1 Z 192 / 256 / 352) and DVB-S2 short FECFRAME (N 16200, LDPC only, no BCH; rates
+4/9, 2/3, 8/9). nms50 and bp50, AWGN and Rayleigh; 100 frames for the timing. Gain in the
+gap to capacity over 5G NR at 2040 with the same decoder, dB (the rates differ slightly,
+so the gap is the fair number):
+
+| rate | channel | 5G 8160 nms50 / bp50 | DVB-S2 16200 nms50 / bp50 |
+|---|---|---|---|
+| 1/2 (DVB 4/9) | AWGN | +0.21 / +0.37 | -0.49 / +0.13 |
+| 1/2 (DVB 4/9) | Rayleigh | +0.34 / +0.58 | -0.05 / +0.41 |
+| 2/3 | AWGN | +0.14 / +0.23 | +0.20 / +0.16 |
+| 2/3 | Rayleigh | +0.25 / +0.41 | +0.52 / +0.48 |
+| 7/8 (DVB 8/9) | AWGN | +0.33 / +0.33 | +0.25 / +0.22 |
+| 7/8 (DVB 8/9) | Rayleigh | +0.64 / +0.72 | +0.77 / +0.71 |
+
+Time per codeword, one core: 5G 8160 nms50 2.7-9.0 ms, bp50 18-44 ms; DVB-S2 nms50 4.2-14 ms,
+bp50 24-73 ms (per bit 1-2x the 2040-bit codes with min-sum, the memory 4-8x per codeword).
+DVB-S2 short with min-sum is poor at low rate (many degree-2 bits; designed for BP and
+much longer frames). Reading: length buys 0.1-0.8 dB, the most at high rate on fading; no
+case reaches the agreed > 1 dB that several packets per codeword would need (a big format
+change, coarse fountain steps for small pictures: a 4 kB picture is 2 DVB-S2 codewords).
+Postponed, no date (ROADMAP 4); 5G NR at our length stays the plan.
