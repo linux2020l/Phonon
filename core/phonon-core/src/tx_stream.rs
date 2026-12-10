@@ -448,6 +448,28 @@ mod tests {
         }
     }
 
+    /// TxParams.papr_db (live A/B only): its default value gives the default audio bit for
+    /// bit; another target changes the data blocks only, never what comes before the first
+    /// block (preamble, header), nor the length.
+    #[test]
+    fn papr_override_changes_only_the_data() {
+        let data: Vec<u8> = (0..3000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let raw = Layout { mode: 0, width: 0, height: 0, cols: 1, rows: 1 };
+        let run = |p: &TxParams| TxStream::new(&[&data], &raw, 0, p, 0, tx::MORE_FRACTION).unwrap().collect().unwrap();
+        let same = |a: &[f64], b: &[f64]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits());
+        let base = TxParams::new("narrow-16qam", None, 0, None, None).unwrap();
+        let (x0, tl) = run(&base);
+        let mut p = base.clone();
+        p.papr_db = crate::ofdm::default_papr_db("narrow", "16qam");
+        assert!(same(&run(&p).0, &x0), "the default target given explicitly");
+        p.papr_db = Some(7.0);
+        let (x1, _) = run(&p);
+        let first = tl[0].start;
+        assert_eq!(x1.len(), x0.len());
+        assert!(same(&x1[..first], &x0[..first]), "preamble and header unchanged");
+        assert!(!same(&x1[first..tl[0].end], &x0[first..tl[0].end]), "the first block changed");
+    }
+
     /// A stream made with the FM rescaling of an earlier one (E2c) == one that computes it.
     #[test]
     fn known_fm_scale_gives_the_same_signal() {

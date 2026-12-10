@@ -33,10 +33,11 @@ Plans (PLANS):
   "slow"  the other modems with the test card, 640x480 twice; the slowest (fsk4 ...
           ultra-qpsk) 320x240 once.
   "lift"  the phone lifted vs flat on the desk, 6 rounds with a pause to move it.
-(The PAPR plan "clip" and the old-transmitter plan "tx1024" needed the Python twin of the
-protocol; they went with it, DECISIONS I4. tx1024's answer is in HARDWARE_TESTS run 15
-(the phone's placement, not the transmitter); clip was never played live: B7's A/B waits
-for a PAPR-target option in the core's transmitter, ROADMAP.)
+  "papr"  the PAPR targets through a radio (DECISIONS B7): narrow-16qam 8 vs 7 dB,
+          narrow-qpsk and narrow-bpsk 4 vs 6 dB, at 0 / -6 / -12 dB, twice (~13 min).
+(The old-transmitter plan "tx1024" needed the Python twin of the protocol and went with it,
+DECISIONS I4; its answer is in HARDWARE_TESTS run 15: the phone's placement, not the
+transmitter.)
 `check` cuts the recording by the plan's own timing (found by correlating the sound
 envelopes once), so a transmission whose preamble was lost, an ultrasonic one or an
 analog one is still found and judged on its own.
@@ -61,7 +62,8 @@ SEED = 42
 # One transmission of a plan: (row, variant, modem, settings). Settings: "bytes" (a random
 # payload of that size), "depth" (interleaving depth, None = default), "gain_db",
 # "picture" + "size" (a picture, whole, at most that size), "analog" / "neural" (a
-# picture sent as analog values), "silence_s" (a pause).
+# picture sent as analog values), "silence_s" (a pause), "papr_db" (the data blocks' PAPR
+# target instead of the modem's default; headers unchanged).
 
 
 def _depth_plan():
@@ -169,8 +171,29 @@ def _lift_plan():
     return plan
 
 
+# "papr": (modem, today's target, the other one): TX-10's choices against their alternative.
+PAPR_PAIRS = (("narrow-16qam", 8.0, 7.0), ("narrow-qpsk", 4.0, 6.0), ("narrow-bpsk", 4.0, 6.0))
+
+
+def _papr_plan():
+    """The PAPR targets through a radio (DECISIONS B7, HARDWARE_TESTS 4): each modem with
+    TX-10's target and its alternative, A B at 0 / -6 / -12 dB (one level should land
+    near the threshold), twice; ~8 s of data each, the same payload in both variants.
+    The receiver's echo canceller re-modulates with the default target, so the other
+    variant's echo estimate is slightly off: negligible through a radio (no room echo)."""
+    plan = []
+    for _ in range(2):
+        for g in (0, -6, -12):
+            for name, today, other in PAPR_PAIRS:
+                n = _data_bytes(name)
+                for t in (today, other):
+                    plan.append((f"{name} {g:+d} dB", f"papr {t:g}", name,
+                                 {"bytes": n, "gain_db": g, "papr_db": t}))
+    return plan
+
+
 PLANS = {"depth": _depth_plan, "all": _all_plan, "lo64": _lo64_plan,
-         "fast": _fast_plan, "slow": _slow_plan, "lift": _lift_plan}
+         "fast": _fast_plan, "slow": _slow_plan, "lift": _lift_plan, "papr": _papr_plan}
 
 
 def make_pictures(photo: Path) -> None:
@@ -210,7 +233,8 @@ def _transmit(name: str, settings: dict, folder: Path):
             yield np.frombuffer(pcm, "<i2") / 32767 * gain
         return
     payload = np.random.default_rng(SEED).bytes(settings["bytes"])
-    yield measure.transmit_payload(payload, name, depth=settings.get("depth")) * gain
+    yield measure.transmit_payload(payload, name, depth=settings.get("depth"),
+                                   papr_db=settings.get("papr_db")) * gain
 
 
 def make(plan_name: str) -> Path:

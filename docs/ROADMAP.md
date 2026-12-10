@@ -261,8 +261,8 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   once. Large; analysis later. A first lead: its values carry no FEC, so a residual offset
   turns the carriers' phase straight into the picture (digital blocks hide it in LDPC).
 - SC-FDE / DFT-s-OFDM for radios (3-5 dB lower PAPR): a plan first (snapshot 3, 13c).
-- The live A/B of the PAPR targets (DECISIONS B7, HARDWARE_TESTS 4): a PAPR-target option
-  in the core's transmitter tools (design first), then an `abtest.py` plan for it (the old `clip` plan went with the
+- The live A/B of the PAPR targets through a radio (DECISIONS B7, HARDWARE_TESTS 4):
+  ready (`abtest.py` plan "papr"), waits for the radios (the old `clip` plan went with the
   Python twin, DECISIONS I4).
 - room-\* against heavy reverberation (E32: room-16qam limited by late echo above ~-13 dB):
   longer prefix, other carrier spacing (TX changes allowed for room-\*).

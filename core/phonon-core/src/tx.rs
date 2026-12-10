@@ -91,6 +91,12 @@ pub struct TxParams {
     /// None = auto (postamble_kind), Some(true) = always, Some(false) = never
     pub postamble: Option<bool>,
     pub lead_in_s: f64,
+    /// A PAPR target for the data blocks instead of the modem's default (ofdm::
+    /// default_papr_db); None = the default. For live A/B tests of the targets only
+    /// (abtest.py plan "papr", DECISIONS B7): the apps never set it. The headers keep their
+    /// default, so two variants differ only in their data. Not on air: the receiver needs
+    /// nothing (PROTOCOL 6.3 Level is transmitter policy).
+    pub papr_db: Option<f64>,
 }
 
 impl TxParams {
@@ -101,6 +107,7 @@ impl TxParams {
         let mut p = TxParams {
             modem: modem.to_string(), fec, rs_parity, depth: 4, repair_fraction: repair.unwrap_or_else(|| default_repair(modem)),
             fm_emphasis_comp: false, robust_preview: true, sequential: true, postamble: None, lead_in_s: 0.0,
+            papr_db: None,
         };
         p.depth = match depth {
             Some(d) if d > 0 => d,
@@ -110,7 +117,11 @@ impl TxParams {
     }
 
     pub fn modem_obj(&self) -> RxModem {
-        RxModem::by_name(&self.modem).expect("checked in new()")
+        let mut m = RxModem::by_name(&self.modem).expect("checked in new()");
+        if let (RxModem::Ofdm(o), Some(db)) = (&mut m, self.papr_db) {
+            o.papr_db = Some(db);
+        }
+        m
     }
 
     pub fn ldpc_k(&self) -> Option<usize> {
@@ -324,7 +335,8 @@ pub fn parts(objects: &[&[u8]], l: &Layout, p: &TxParams) -> Vec<TxPart> {
             Some(RxModem::Ofdm(m)) => m.profile.min_block_symbols > 0,
             _ => false,
         };
-        let mut pp = TxParams { modem: robust.clone(), ..p.clone() };
+        // the preview's more robust modem keeps its own default target
+        let mut pp = TxParams { modem: robust.clone(), papr_db: None, ..p.clone() };
         pp.depth = if needs_long { pp.default_depth() } else { 1 };
         let rest: Vec<usize> = (1..objects.len()).collect();
         let rest_repairs = rest.iter().map(|&o| repairs[o]).collect();

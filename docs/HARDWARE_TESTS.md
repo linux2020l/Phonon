@@ -108,10 +108,12 @@ a radio through a cable; SSB.
 - Lower PAPR targets (TX-10, DECISIONS B7, DESIGN E37 item 8) through a radio, acoustic
   coupling (speaker -> the radio's microphone, the other radio -> a microphone; no cable
   yet): narrow-16qam at 7 vs 8 dB around its threshold (18-20 dB in the FM model; 8 is the
-  default until this test), and narrow-bpsk / -qpsk at 4 dB (TX-10) vs 6 (TX-9). Needs two
-  WAVs of the same content with different targets: a PAPR-target option in the
-  transmitter's tools first (the old `abtest.py clip` plan went with the Python twin,
-  DECISIONS I4).
+  default until this test), and narrow-bpsk / -qpsk at 4 dB (TX-10) vs 6 (TX-9).
+  `abtest.py make papr`, `play papr` into the radio, the other radio recorded (Save audio),
+  `check papr REC.wav` (12 min, 36 transmissions, A B at 0 / -6 / -12 dB, twice). Compare
+  complete / codewords lost, not the SNR column: it includes the variant's own clipping
+  noise (the plan's own WAV: 16qam 21.3 / 18.2 dB at 8 / 7, bpsk / qpsk 12.3 / 15.7 at
+  4 / 6; all 36 complete).
 - The two radios: a cable test first (`probe.py` through the radio's jack, then the narrow
   modems and fsk4 with `--fm-comp` and a lead-in tone; E33's VOX findings).
 

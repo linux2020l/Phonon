@@ -508,12 +508,12 @@ fn receive<'py>(py: Python<'py>, samples: Vec<f64>, use_erasures: bool, listenin
 #[pyfunction]
 #[pyo3(signature = (objects, layout, codec, modem, fec=None, rs_parity=32, depth=None, repair=None,
                     robust_preview=true, sequential=true, postamble=None, lead_in_s=0.0,
-                    fm_emphasis_comp=false, more=0, more_fraction=0.3))]
+                    fm_emphasis_comp=false, more=0, more_fraction=0.3, papr_db=None))]
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn transmit_objects(py: Python<'_>, objects: Vec<Vec<u8>>, layout: (u8, u16, u16, u8, u8), codec: u8, modem: &str,
                     fec: Option<&str>, rs_parity: u8, depth: Option<usize>, repair: Option<f64>, robust_preview: bool,
                     sequential: bool, postamble: Option<bool>, lead_in_s: f64, fm_emphasis_comp: bool, more: usize,
-                    more_fraction: f64)
+                    more_fraction: f64, papr_db: Option<f64>)
                     -> PyResult<(Vec<f64>, Vec<(usize, usize, usize, usize, String, Vec<(usize, usize)>, Vec<(usize, usize)>)>)> {
     let mut p = ic::tx::TxParams::new(modem, fec, rs_parity, depth, repair)
         .ok_or_else(|| PyValueError::new_err(format!("unknown modem {modem:?}")))?;
@@ -522,6 +522,7 @@ fn transmit_objects(py: Python<'_>, objects: Vec<Vec<u8>>, layout: (u8, u16, u16
     p.postamble = postamble;
     p.lead_in_s = lead_in_s;
     p.fm_emphasis_comp = fm_emphasis_comp;
+    p.papr_db = papr_db;   // live A/B of the PAPR targets only (TxParams.papr_db)
     let l = ic::header::Layout { mode: layout.0, width: layout.1, height: layout.2, cols: layout.3, rows: layout.4 };
     let refs: Vec<&[u8]> = objects.iter().map(|o| o.as_slice()).collect();
     let (sig, tl) = py.detach(|| ic::tx::transmit_objects(&refs, &l, codec, &p, more, more_fraction))
@@ -533,15 +534,15 @@ fn transmit_objects(py: Python<'_>, objects: Vec<Vec<u8>>, layout: (u8, u16, u16
 #[pyfunction]
 #[pyo3(signature = (objects, layout, codec, modem, fec=None, rs_parity=32, depth=None, repair=None,
                     robust_preview=true, sequential=true, postamble=None, lead_in_s=0.0,
-                    fm_emphasis_comp=false, more=0, more_fraction=0.3))]
+                    fm_emphasis_comp=false, more=0, more_fraction=0.3, papr_db=None))]
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn transmit_objects_bytes<'py>(py: Python<'py>, objects: Vec<Vec<u8>>, layout: (u8, u16, u16, u8, u8), codec: u8,
                                modem: &str, fec: Option<&str>, rs_parity: u8, depth: Option<usize>, repair: Option<f64>,
                                robust_preview: bool, sequential: bool, postamble: Option<bool>, lead_in_s: f64,
-                               fm_emphasis_comp: bool, more: usize, more_fraction: f64)
+                               fm_emphasis_comp: bool, more: usize, more_fraction: f64, papr_db: Option<f64>)
                                -> PyResult<(Bound<'py, PyBytes>, Vec<(usize, usize, usize, usize, String, Vec<(usize, usize)>, Vec<(usize, usize)>)>)> {
     let (sig, tl) = transmit_objects(py, objects, layout, codec, modem, fec, rs_parity, depth, repair, robust_preview,
-                                     sequential, postamble, lead_in_s, fm_emphasis_comp, more, more_fraction)?;
+                                     sequential, postamble, lead_in_s, fm_emphasis_comp, more, more_fraction, papr_db)?;
     let bytes: Vec<u8> = sig.iter().flat_map(|v| v.to_le_bytes()).collect();
     Ok((PyBytes::new(py, &bytes), tl))
 }

@@ -263,8 +263,8 @@ worth it); E37 item 7 (the targets were 0.4-1.8 dB too cautious on a peak-limite
 and item 8 (the clip stripes, the chosen table, the FM model: no modem worse except narrow
 16QAM at 7).
 **Status (open)**: narrow 16QAM 7 vs 8 dB and the 4 dB BPSK / QPSK targets live through a
-radio (HARDWARE_TESTS 4; needs two WAVs of the same content with different targets, i.e. a
-PAPR-target option in the transmitter's tools).
+radio (HARDWARE_TESTS 4: `abtest.py` plan "papr", through TxParams.papr_db, a
+test-only override of the data blocks' target; the apps never set it).
 **Revisit if**: SC-FDE (ROADMAP 13c) would lower PAPR at the source.
 
 ### B9. Doppler pilot tone (ultra 17.2 kHz, air 7 kHz in a notch)
