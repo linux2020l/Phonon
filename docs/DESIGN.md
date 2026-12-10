@@ -2,7 +2,7 @@
 
 **What**: every measurement and experiment behind the protocol, in the order they were
 made: milestones M1-M11, building blocks T1-T10, observations of the first hardware runs
-O1-O9, experiments E1-E35. **Read** when a decision's evidence or an old number is needed:
+O1-O9, experiments E1-E36. **Read** when a decision's evidence or an old number is needed:
 the index, then the one entry. **Not here**: what is decided now
 ([DECISIONS.md](DECISIONS.md)), the format ([PROTOCOL.md](PROTOCOL.md)), what is open
 ([ROADMAP.md](ROADMAP.md)), commands ([COMMANDS.md](COMMANDS.md)).
@@ -93,6 +93,7 @@ How to read:
 | E33 | 12-03 | A modelled FM radio link | RX-14 (DECISIONS C10); fm-comp stays off |
 | E34 | 12-05 | Which number shows a packet's FEC margin | corrected bytes (rx::margin_class), not iterations |
 | E35 | 12-05 | The neural modems on narrow through an FM radio; then V2 fine-tuned (V2rf) | they work: -0.4 dB vs air from 8 dB CNR, ~20.5 dB at 4 dB; clock tracking needed; digital / SSTV need 4-10x the time; V2rf: +3-5 dB at 0-2 dB, green / magenta edges sharp, own id |
+| E36 | 12-10 | Other modulations: hierarchical, constant envelope, shaping, chirps | hierarchical: no gain for a small preview; constant envelope: at most 3-5 dB (crest), cheaper PAPR work first; shaping 0.4-1.9 dB, but the dense modems sit 4-8 dB above the BICM bound (find that first); CSS: 27 bit/s from ~-20 dB, an HF text mode of its own |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -2575,3 +2576,65 @@ narrow without a radio, the case it was not trained for.) Pictures:
    training log's 9.6 dB card at the last step was one noise draw).
 6. V2rf is a radio modem, not a better V2: worse on a clean narrow channel. It gets its
    own modem id (step 3), V2 stays the air network.
+
+### E36 Other modulations: hierarchical, constant envelope, shaping, chirps
+
+(2026-12-10, after the author's question "which other modulations could be useful";
+`python/lab/experiments/e36_modulations.py`, results `out/e36/`: report.md, peak.csv /
+peak.png; ~2 min for parts 1, 2, 4, ~25 min for part 3 on one core, the sweep ~10 min.)
+Numbers before any new modem. Rates are achievable rates of bit-metric decoding (BICM,
+Gray labels: our receiver's structure), from Monte Carlo with fixed seeds; a real LDPC
+sits a fixed gap above them on both sides of each comparison. Self-check first: BPSK by
+Monte Carlo against an independent integral within 0.002 bit at -5 / 0 / +5 dB, QPSK = 2 x
+BPSK at half the energy, every QAM below Shannon.
+
+1. **Hierarchical modulation** (a robust base and a dense enhancement in every cell)
+   against time sharing (today: the robust preview, then the tiles). SNR per carrier; the
+   enhancement 4- to 1024-QAM inside the base's quadrant, the power split swept; bits per
+   cell for the strong receiver at the same base rate:
+
+   | weak / strong | base 0.5: time sharing / hierarchical | base 1.0 |
+   |---|---|---|
+   | 3 / 15 dB | 3.09 / 3.22 (+4 %) | 1.49 / 2.69 (+80 %) |
+   | 5 / 20 dB | 4.63 / 4.55 (-2 %) | 3.01 / 4.55 (+51 %) |
+   | 8 / 25 dB | 6.37 / 5.86 (-8 %) | 4.91 / 5.86 (+19 %) |
+   | 10 / 30 dB | 7.95 / 7.43 (-7 %) | 6.46 / 7.43 (+15 %) |
+
+   It wins only where the base takes most of what the weak receiver can carry; a
+   preview is a small share of a picture (base ~0.5 bit / cell or less), and there time
+   sharing is as good or better. Not adopted (cost: a two-layer demodulator and layered
+   fountain coding, for no gain in Phonon's case).
+2. **Constant envelope (GMSK / CPM / MFSK) for FM radios.** `sweep.py --snr-ref peak`
+   (4000 bytes, 2 trials, 30 ppm, 2 dB steps): every picture decoded from (peak-referenced
+   3 kHz SNR) ideal / FM model: fsk4 -2 / +2, narrow-bpsk +2 / +6, -qpsk +6 / +10, -16qam
+   +14 / +20, -64qam +20 / not reached by +24 dB. The FM model costs fsk4 4 dB as well, so
+   most of it is not the envelope (emphasis noise shaping); only 16QAM pays 2 dB more and
+   64QAM hits a floor (the limiter's distortion: not tried with --fm-comp). What a
+   constant envelope can win is the crest of the transmitted audio (peak 99.99 % over the
+   mean) minus a sine's 3 dB: bpsk 6.2 -> 3.2 dB, qpsk 5.8 -> 2.8, 16qam 7.7 -> 4.6, 64qam
+   8.0 -> 5.0 dB, at most; above ~1 bit/s/Hz real CPM gives part of it back. Cheaper
+   first: a lower PAPR target for narrow (DECISIONS B7 "lower targets open") and the
+   64QAM floor with --fm-comp; a CPM modem only if live radio tests then still need it.
+3. **Probabilistic shaping** (Maxwell-Boltzmann QAM, the best shaping per point), SNR per
+   cell for the same net rate, uniform -> shaped: at LDPC 2/3: 16QAM 7.95 -> 7.52 (0.4 dB),
+   64QAM 0.85, 256QAM 1.25, 1024QAM 1.64, 4096QAM 1.94 dB; at 7/8: 0.3 / 0.6 / 0.9 / 1.1 /
+   1.2 dB (shaped within 0.3-0.5 dB of Shannon). Standard PAS (Boecherer) needs a code rate
+   >= 1 - 2 / m: 2/3 fits up to 64QAM only. **A larger gap was found on the way**: the
+   measured thresholds (B15, per carrier) sit 4-8 dB above the uniform BICM bound at 2/3
+   (narrow 16QAM 12.1 vs 7.95, 64QAM 18.1 vs 12.7, 256QAM 22.1 vs 17.3, 1024QAM 28.1 vs
+   21.7, 4096QAM 34.1 vs 26.1; air 64QAM-4096QAM 8-11 dB). Part of it is the 2 dB sweep
+   steps, the finite LDPC (2040 bits, ~1-1.5 dB), the prefix and pilots in the per-carrier
+   conversion; the rest (channel estimation, clipping noise, timing) is unexplained and
+   worth more than shaping.
+4. **Chirp spread spectrum (LoRa-like)** = M-ary orthogonal signalling with energy
+   detection, as MFSK; an ideal rate-1/2 code, 3 kHz SNR: fsk4 (ours) -3.1 dB bound
+   (measured -2), CSS SF7 in 1000 Hz: 27 bit/s from -19.6 dB, SF8: 16 bit/s from -22.2,
+   in 500 Hz: SF7 14 bit/s from -22.6; a 100-character text in 29 / 51 / 59 s. A new
+   niche (15+ dB below fsk4, the class of FT8 / JS8 on HF), but its preamble and header
+   must work there too (ours detect from ~-4.5 dB): a modem of its own, for SSB / HF
+   (an FM link does not deliver such SNRs: below ~10 dB CNR it clicks, E33).
+
+Conclusion: none of the four is a quick win. Order of value for Phonon: (a) find the 4-8
+dB between the dense modems' thresholds and the BICM bound (an implementation-loss
+budget, no format change); (b) narrow's PAPR target and the 64QAM floor through FM; (c)
+CSS text mode for HF, a separate design; (d) shaping after (a); hierarchical: no.

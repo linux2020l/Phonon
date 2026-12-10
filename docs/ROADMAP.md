@@ -187,6 +187,18 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 
 ## 4. Research and ideas (each: measure first, then a design for the author)
 
+**Modulations (DESIGN E36, 2026-12-10), in order of value; nothing agreed yet**
+- Where the dense modems lose 4-8 dB: their thresholds (B15) sit that far above the BICM
+  bound at LDPC 2/3 (narrow 4096QAM: 34.1 dB per carrier vs 26.1). An implementation-loss
+  budget: 0.5 dB sweep steps, genie channel estimate, no clipping, no clock error, each
+  switched on alone. No format change; worth more than any new modulation.
+- narrow on FM: a lower PAPR target (B7) and narrow-64qam's floor through the FM model with
+  --fm-comp; a constant-envelope (CPM) modem only if radios still need it (at most 3-5 dB).
+- A chirp (LoRa-like) text mode for SSB / HF: ~27 bit/s from ~-20 dB (3 kHz), 15 dB below
+  fsk4; needs its own preamble and header working there. A design of its own.
+- Probabilistic shaping for 256-4096QAM (0.9-1.9 dB) after the loss budget; PAS needs a
+  code rate >= 1 - 2 / m.
+
 **Apps**
 - SSTV picture fitting (the author's idea 2026-12-04, still to think over, not agreed): a
   choice **Fill** (cover the mode's native frame, edges cut, today's only way) or **Fit**
@@ -383,6 +395,7 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 | Faster 4-FSK for FM, 500-600 baud (review) | narrow-bpsk is faster at the same thresholds; same code loses 6-12 dB | E8 |
 | Soft-decoded header (polar) (review) | the header never fails first; where it fails, the preamble fails too | E9 |
 | Uneven QAM across the air band (Wi-Fi 8 UEQM) | same speed-for-SNR line as the uniform modes | E10 |
+| Hierarchical modulation (DVB-T) for preview + detail | gains only where the base takes most of the weak receiver's capacity; a preview is a small share, time sharing as good or better | E36 |
 | DCM (Wi-Fi 6) | a repetition code; LDPC 1/4 would be stronger; codewords already span all carriers | - |
 | Subband puncturing with a mask (Wi-Fi 7) | one-way: the sender cannot know the receiver's noise; the profiles + E7 cover it | DECISIONS B8 (superseded) |
 | Zadoff-Chu preamble (LTE) | chirp: frequency offset becomes timing error; sounded like a siren | DECISIONS C1 |
