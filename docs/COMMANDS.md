@@ -192,3 +192,4 @@ I4); their results are in DESIGN.md, their scripts in git history (most at the t
 | E29 | `& $py lab/experiments/e29_snr_marks.py` | ~3 min |
 | E32 | `& $py lab/experiments/e32_rooms.py` (`--modems`, `--name`; rooms on <= 4 processes) | ~3 min |
 | E33 | `& $py lab/experiments/e33_radio.py` | ~2 min |
+| E39 | from `core/fec-lab` (its own Cargo workspace): `cargo run --release -- check` (tables), `-- quick` (AWGN), `-- full` (3 channels), `-- factors` (min-sum factor); results `out/fec_lab/` by redirect | seconds / 2 / 25 / 8 min |

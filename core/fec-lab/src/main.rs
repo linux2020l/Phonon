@@ -1,0 +1,662 @@
+//! fec-lab: how far is each candidate LDPC code from the limit, with which decoder, at
+//! what CPU cost (DESIGN E39, step 1 of "a stronger error-correcting code").
+//!
+//! Every code is reduced to the same thing: a parity-check matrix H (a list of checks,
+//! each a list of codeword bits) plus, per codeword bit, what the receiver gets for it:
+//!   Tx        sent over the channel;
+//!   Punctured part of the code but never sent (5G NR's first 2Z bits, AR4JA's last M,
+//!             5G parity beyond the transmitted length): the decoder starts it at LLR 0;
+//!   Known     a filler bit (5G NR shortening): known to be 0, LLR +BIG.
+//! The rate is the message bits K over the SENT bits, as on air.
+//!
+//! Why the all-zero codeword: the codes are linear and the channels (BPSK + AWGN,
+//! Rayleigh fading with known gain, erasures) and the decoders are symmetric, so the
+//! error rate does not depend on which codeword is sent. Sending zeros needs no encoder
+//! for the standard codes. Our own code is ALSO run through phonon-core's real encoder
+//! and SIMD decoder with random messages ("core"): it must agree with "nms" on our code,
+//! which checks this shortcut and the generic decoder at once.
+//!
+//! Decoders (all stop as soon as every check holds):
+//!   nms    layered normalized min-sum, factor 0.8, f32: phonon-core's algorithm,
+//!          written again here for any H (one codeword at a time, no SIMD);
+//!   bp     layered sum-product (exact belief propagation, f64): ldpc-toolbox HLPhif64;
+//!   core   phonon-core's own decoder (our code only), random messages.
+//! The iteration cap is part of the decoder name: nms50, bp50, bp200, core50.
+//!
+//! The result per (code, channel, decoder): the Es/N0 where the codeword error rate
+//! (FER) crosses 1e-2, found on a 0.25 dB grid and interpolated on log FER, and its gap
+//! to the channel's capacity limit for that rate (BPSK input). The gap is the fair
+//! number across codes of slightly different rates.
+//!
+//!     cargo run --release -- quick            (~2 min: fewer frames, AWGN only)
+//!     cargo run --release -- full             (~25-30 min on 16 threads: 3 channels)
+//!     cargo run --release -- factors          (min-sum factor sweep, AWGN + Rayleigh)
+//!     cargo run --release -- full wifi        (only the codes whose name has "wifi")
+//!     cargo run --release -- check            (H dimensions; Wi-Fi H vs its encoder)
+
+use std::time::Instant;
+
+use ldpc_toolbox::codes::ccsds::{AR4JACode, AR4JAInfoSize, AR4JARate};
+use ldpc_toolbox::codes::nr5g::{BaseGraph, LiftingSize};
+use ldpc_toolbox::decoder::factory::{DecoderFactory, DecoderImplementation};
+use ldpc_toolbox::decoder::LdpcDecoder;
+use ldpc_toolbox::sparse::SparseMatrix;
+use phonon_core::channel::Rng;
+use phonon_core::ldpc;
+
+/// The LLR of a known (filler) bit: large, but finite so that no decoder meets inf - inf.
+const BIG: f64 = 50.0;
+/// The LLR of a bit the receiver knows nothing about (punctured, erased). Not 0: with
+/// the all-zero codeword a decoder that reads 0 as "bit 0" would guess every such bit
+/// right for free. A tiny value of random sign is an honest coin flip that changes no
+/// message of any size.
+const UNKNOWN: f64 = 1e-6;
+/// The FER the threshold is read at.
+const TARGET_FER: f64 = 1e-2;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Bit {
+    Tx,
+    Punctured,
+    Known,
+}
+
+struct LabCode {
+    name: String,
+    /// message bits
+    k: usize,
+    /// checks: the codeword bits of each one
+    checks: Vec<Vec<u32>>,
+    bits: Vec<Bit>,
+    /// sent bits (the Tx ones)
+    n_tx: usize,
+    /// phonon-core's code, for the "core" decoder
+    ours: Option<usize>,
+}
+
+impl LabCode {
+    fn new(name: &str, k: usize, checks: Vec<Vec<u32>>, bits: Vec<Bit>, ours: Option<usize>) -> LabCode {
+        let n_tx = bits.iter().filter(|&&b| b == Bit::Tx).count();
+        LabCode { name: name.into(), k, checks, bits, n_tx, ours }
+    }
+    fn n(&self) -> usize {
+        self.bits.len()
+    }
+    fn rate(&self) -> f64 {
+        self.k as f64 / self.n_tx as f64
+    }
+    fn edges(&self) -> usize {
+        self.checks.iter().map(Vec::len).sum()
+    }
+    fn sparse(&self) -> SparseMatrix {
+        let mut h = SparseMatrix::new(self.checks.len(), self.n());
+        for (c, vars) in self.checks.iter().enumerate() {
+            for &v in vars {
+                h.insert(c, v as usize);
+            }
+        }
+        h
+    }
+}
+
+fn checks_of(h: &SparseMatrix) -> Vec<Vec<u32>> {
+    (0..h.num_rows()).map(|r| h.iter_row(r).map(|&c| c as u32).collect()).collect()
+}
+
+// ---------------------------------------------------------------- the candidates
+
+/// Ours: N = 2040, all bits sent.
+fn ours(k: usize) -> LabCode {
+    let code = ldpc::code(k).expect("one of our K");
+    let m = ldpc::N - k;
+    let mut checks = vec![Vec::new(); m];
+    for (&c, &v) in code.chk.iter().zip(&code.var) {
+        checks[c as usize].push(v);
+    }
+    LabCode::new(&format!("ours-{k}"), k, checks, vec![Bit::Tx; ldpc::N], Some(k))
+}
+
+/// IEEE 802.11n, N = 1944 (Z = 81), all bits sent. Tables from the `syndrome` crate.
+fn wifi(num: usize, den: usize) -> LabCode {
+    let m = syndrome::wifi_ldpc_tables::wifi_ldpc_matrix(81, num, den).expect("an 802.11n table");
+    let z = m.z;
+    let mut checks = vec![Vec::new(); m.row_blocks * z];
+    for &(row, col, shift) in m.entries {
+        // a circulant block: check row*z + r holds bit col*z + (r + shift) % z
+        for r in 0..z {
+            checks[row as usize * z + r].push((col as usize * z + (r + shift as usize) % z) as u32);
+        }
+    }
+    let n = m.col_blocks * z;
+    LabCode::new(&format!("wifi1944-{num}/{den}"), n * num / den, checks, vec![Bit::Tx; n], None)
+}
+
+/// 5G NR (TS 38.212) with its own rate matching, sending exactly `n_tx` bits for K
+/// message bits: base graph by the standard's rule, the smallest lifting size Z with
+/// Kb * Z >= K, fillers (Known) after the message, the first 2Z columns punctured,
+/// then n_tx bits in column order from 2Z on (redundancy version 0), skipping the
+/// fillers. Parity columns past the last sent bit are dropped with their checks (each
+/// extension check owns exactly one degree-1 parity column), the rest are Punctured.
+fn nr5g(k: usize, n_tx: usize) -> LabCode {
+    let rate = k as f64 / n_tx as f64;
+    // 38.212 7.2.2 (no CRC here: our packets carry their own); K > 640 so Kb = 10 on BG2
+    let bg2 = k <= 292 || (k <= 3824 && rate <= 0.67) || rate <= 0.25;
+    let (bg, kb, name) = if bg2 { (BaseGraph::BG2, 10, "BG2") } else { (BaseGraph::BG1, 22, "BG1") };
+    let sizes = [
+        (2, LiftingSize::Z2), (3, LiftingSize::Z3), (4, LiftingSize::Z4), (5, LiftingSize::Z5),
+        (6, LiftingSize::Z6), (7, LiftingSize::Z7), (8, LiftingSize::Z8), (9, LiftingSize::Z9),
+        (10, LiftingSize::Z10), (11, LiftingSize::Z11), (12, LiftingSize::Z12), (13, LiftingSize::Z13),
+        (14, LiftingSize::Z14), (15, LiftingSize::Z15), (16, LiftingSize::Z16), (18, LiftingSize::Z18),
+        (20, LiftingSize::Z20), (22, LiftingSize::Z22), (24, LiftingSize::Z24), (26, LiftingSize::Z26),
+        (28, LiftingSize::Z28), (30, LiftingSize::Z30), (32, LiftingSize::Z32), (36, LiftingSize::Z36),
+        (40, LiftingSize::Z40), (44, LiftingSize::Z44), (48, LiftingSize::Z48), (52, LiftingSize::Z52),
+        (56, LiftingSize::Z56), (60, LiftingSize::Z60), (64, LiftingSize::Z64), (72, LiftingSize::Z72),
+        (80, LiftingSize::Z80), (88, LiftingSize::Z88), (96, LiftingSize::Z96), (104, LiftingSize::Z104),
+        (112, LiftingSize::Z112), (120, LiftingSize::Z120), (128, LiftingSize::Z128), (144, LiftingSize::Z144),
+        (160, LiftingSize::Z160), (176, LiftingSize::Z176), (192, LiftingSize::Z192), (208, LiftingSize::Z208),
+        (224, LiftingSize::Z224), (240, LiftingSize::Z240), (256, LiftingSize::Z256), (288, LiftingSize::Z288),
+        (320, LiftingSize::Z320), (352, LiftingSize::Z352), (384, LiftingSize::Z384),
+    ];
+    let &(z, ls) = sizes.iter().find(|(z, _)| kb * z >= k).expect("K fits one 5G NR block");
+    let h = bg.h(ls);
+    let full: Vec<Vec<u32>> = checks_of(&h);
+    let info = kb * z;
+    let mut bits = vec![Bit::Punctured; h.num_cols()];
+    for b in bits.iter_mut().take(info).skip(k) {
+        *b = Bit::Known;
+    }
+    let mut sent = 0;
+    let mut last = 0;
+    for (col, b) in bits.iter_mut().enumerate().skip(2 * z) {
+        if sent == n_tx {
+            break;
+        }
+        if *b == Bit::Punctured {
+            *b = Bit::Tx;
+            sent += 1;
+            last = col;
+        }
+    }
+    assert_eq!(sent, n_tx, "the 5G NR mother code is long enough");
+    // keep whole column blocks up to the last sent bit, at least the core (Kb + 4 blocks)
+    let col_blocks = (last / z + 1).max(kb + 4);
+    let n = col_blocks * z;
+    let row_blocks = col_blocks - kb;
+    bits.truncate(n);
+    let checks: Vec<Vec<u32>> = full.into_iter().take(row_blocks * z)
+        .map(|vars| { assert!(vars.iter().all(|&v| (v as usize) < n)); vars })
+        .collect();
+    LabCode::new(&format!("nr5g-{name}-Z{z}-{k}"), k, checks, bits, None)
+}
+
+/// CCSDS AR4JA (131.0-B), K = 1024: the last M columns are punctured.
+fn ar4ja(rate: AR4JARate) -> LabCode {
+    let code = AR4JACode::new(rate, AR4JAInfoSize::K1024);
+    let h = code.h();
+    let m = match rate {
+        AR4JARate::R1_2 => 512,
+        AR4JARate::R2_3 => 256,
+        AR4JARate::R4_5 => 128,
+    };
+    let n = h.num_cols();
+    let mut bits = vec![Bit::Tx; n];
+    for b in bits.iter_mut().skip(n - m) {
+        *b = Bit::Punctured;
+    }
+    let tag = match rate {
+        AR4JARate::R1_2 => "1/2",
+        AR4JARate::R2_3 => "2/3",
+        AR4JARate::R4_5 => "4/5",
+    };
+    LabCode::new(&format!("ar4ja-1024-{tag}"), 1024, checks_of(&h), bits, None)
+}
+
+fn candidates() -> Vec<LabCode> {
+    vec![
+        ours(1016), wifi(1, 2), nr5g(1016, ldpc::N), ar4ja(AR4JARate::R1_2),
+        ours(1360), wifi(2, 3), nr5g(1360, ldpc::N), ar4ja(AR4JARate::R2_3),
+        ours(1784), wifi(5, 6), nr5g(1784, ldpc::N), ar4ja(AR4JARate::R4_5),
+    ]
+}
+
+// ---------------------------------------------------------------- checks of the tables
+
+/// Rank of H over GF(2) (Gaussian elimination on bit-packed rows).
+fn gf2_rank(code: &LabCode) -> usize {
+    let words = code.n().div_ceil(64);
+    let mut rows: Vec<Vec<u64>> = code.checks.iter().map(|vars| {
+        let mut r = vec![0u64; words];
+        for &v in vars {
+            r[v as usize / 64] ^= 1 << (v % 64);
+        }
+        r
+    }).collect();
+    let mut rank = 0;
+    for col in 0..code.n() {
+        let (w, bit) = (col / 64, 1u64 << (col % 64));
+        let Some(p) = (rank..rows.len()).find(|&i| rows[i][w] & bit != 0) else { continue };
+        rows.swap(rank, p);
+        let pivot = rows[rank].clone();
+        for (i, row) in rows.iter_mut().enumerate() {
+            if i != rank && row[w] & bit != 0 {
+                row.iter_mut().zip(&pivot).for_each(|(a, b)| *a ^= b);
+            }
+        }
+        rank += 1;
+    }
+    rank
+}
+
+fn check() {
+    println!("{:<26} {:>5} {:>5} {:>6} {:>6} {:>6} {:>7}  dimension = n - rank(H) must equal K + fillers",
+             "code", "K", "n_tx", "n", "checks", "rank", "edges");
+    for c in candidates() {
+        let rank = gf2_rank(&c);
+        let known = c.bits.iter().filter(|&&b| b == Bit::Known).count();
+        let ok = c.n() - rank == c.k + known;
+        println!("{:<26} {:>5} {:>5} {:>6} {:>6} {:>6} {:>7}  {}",
+                 c.name, c.k, c.n_tx, c.n(), c.checks.len(), rank, c.edges(),
+                 if ok { "ok" } else { "MISMATCH" });
+    }
+    // Wi-Fi: our expansion of the table must accept the crate's own encoder's codewords
+    for (num, den) in [(1, 2), (2, 3), (5, 6)] {
+        let c = wifi(num, den);
+        let enc = syndrome::wifi_ldpc_tables::wifi_ldpc_encoder(81, num, den).unwrap();
+        let mut rng = Rng::new(7);
+        let mut bad = 0;
+        for _ in 0..20 {
+            let msg: Vec<u8> = (0..c.k).map(|_| (rng.next_u64() & 1) as u8).collect();
+            let mut cw = vec![0u8; c.n()];
+            enc.encode(&msg, &mut cw).unwrap();
+            bad += c.checks.iter().filter(|vars| vars.iter().fold(0, |p, &v| p ^ cw[v as usize]) != 0).count();
+        }
+        println!("{}: unsatisfied checks over 20 random codewords of the crate's encoder: {bad}", c.name);
+    }
+}
+
+// ---------------------------------------------------------------- channels and capacity
+
+#[derive(Clone, Copy)]
+enum Channel {
+    /// BPSK + white noise
+    Awgn,
+    /// every bit faded by its own Rayleigh gain (mean power 1), known to the receiver:
+    /// what an ideal bit interleaver over a fading channel leaves
+    Rayleigh,
+    /// white noise, and 10 % of the sent bits erased (LLR 0): dropouts spread by the
+    /// interleaver
+    Erased10,
+}
+
+impl Channel {
+    fn name(self) -> &'static str {
+        match self {
+            Channel::Awgn => "awgn",
+            Channel::Rayleigh => "rayleigh",
+            Channel::Erased10 => "erased10",
+        }
+    }
+}
+
+/// The LLRs of the all-zero codeword (BPSK +1) at `esn0_db`, positive = bit 0.
+fn llrs(code: &LabCode, ch: Channel, esn0_db: f64, rng: &mut Rng, out: &mut [f64]) {
+    let sigma2 = 1.0 / (2.0 * 10f64.powf(esn0_db / 10.0));
+    let sigma = sigma2.sqrt();
+    for (l, &b) in out.iter_mut().zip(&code.bits) {
+        *l = match b {
+            Bit::Known => BIG,
+            Bit::Punctured => coin(rng),
+            Bit::Tx => match ch {
+                Channel::Awgn => 2.0 * (1.0 + sigma * rng.normal()) / sigma2,
+                Channel::Rayleigh => {
+                    // |h| of a unit-power complex Gaussian gain
+                    let (a, b) = (rng.normal(), rng.normal());
+                    let g = ((a * a + b * b) / 2.0).sqrt();
+                    2.0 * g * (g + sigma * rng.normal()) / sigma2
+                }
+                Channel::Erased10 => {
+                    if rng.uniform() < 0.1 { coin(rng) } else { 2.0 * (1.0 + sigma * rng.normal()) / sigma2 }
+                }
+            },
+        };
+    }
+}
+
+fn coin(rng: &mut Rng) -> f64 {
+    if rng.next_u64() & 1 == 0 { UNKNOWN } else { -UNKNOWN }
+}
+
+/// E[log2(1 + e^-L)] for L ~ N(mean, 2 mean) (a consistent BPSK LLR), on a grid.
+fn bpsk_loss(mean: f64) -> f64 {
+    if mean <= 0.0 {
+        return 1.0;
+    }
+    let sd = (2.0 * mean).sqrt();
+    let steps = 4000;
+    let (lo, hi) = (mean - 12.0 * sd, mean + 12.0 * sd);
+    let dx = (hi - lo) / steps as f64;
+    let mut s = 0.0;
+    for i in 0..=steps {
+        let x = lo + i as f64 * dx;
+        let pdf = (-(x - mean) * (x - mean) / (2.0 * sd * sd)).exp() / (sd * (2.0 * std::f64::consts::PI).sqrt());
+        // log2(1 + e^-x), without overflow for very negative x
+        let f = if x < -30.0 { -x / std::f64::consts::LN_2 } else { (1.0 + (-x).exp()).log2() };
+        s += pdf * f * if i == 0 || i == steps { 0.5 } else { 1.0 };
+    }
+    s * dx
+}
+
+/// Capacity (bits per sent bit) of the channel with BPSK input at `esn0_db`.
+fn capacity(ch: Channel, esn0_db: f64) -> f64 {
+    let snr = 10f64.powf(esn0_db / 10.0);
+    // LLR mean for unit gain: 2 / sigma^2 = 4 Es/N0
+    match ch {
+        Channel::Awgn => 1.0 - bpsk_loss(4.0 * snr),
+        Channel::Erased10 => 0.9 * (1.0 - bpsk_loss(4.0 * snr)),
+        Channel::Rayleigh => {
+            // average over the gain power p = g^2 ~ Exp(1)
+            let steps = 400;
+            let mut s = 0.0;
+            for i in 0..steps {
+                let u = (i as f64 + 0.5) / steps as f64;
+                let p = -(1.0 - u).ln(); // the u-quantile of Exp(1)
+                s += 1.0 - bpsk_loss(4.0 * snr * p);
+            }
+            s / steps as f64
+        }
+    }
+}
+
+/// The Es/N0 where the capacity equals `rate` (bisection).
+fn limit_esn0(ch: Channel, rate: f64) -> f64 {
+    let (mut lo, mut hi) = (-20.0, 30.0);
+    for _ in 0..60 {
+        let mid = 0.5 * (lo + hi);
+        if capacity(ch, mid) < rate { lo = mid } else { hi = mid }
+    }
+    0.5 * (lo + hi)
+}
+
+// ---------------------------------------------------------------- decoders
+
+#[derive(Clone, Copy)]
+enum Dec {
+    /// iterations, normalization factor
+    Nms(usize, f32),
+    Bp(usize),
+    Core,
+}
+
+impl Dec {
+    fn name(self) -> String {
+        match self {
+            Dec::Nms(i, f) if f == ldpc::NORMALIZATION => format!("nms{i}"),
+            Dec::Nms(i, f) => format!("nms{i}x{f:.2}"),
+            Dec::Bp(i) => format!("bp{i}"),
+            Dec::Core => format!("core{}", ldpc::MAX_ITERATIONS),
+        }
+    }
+}
+
+/// Layered normalized min-sum on any H: the same update as phonon-core's decoder
+/// (src/ldpc.rs `iterate`), one codeword at a time.
+struct Nms {
+    starts: Vec<usize>,
+    var: Vec<u32>,
+    factor: f32,
+    r: Vec<f32>,
+    total: Vec<f32>,
+}
+
+impl Nms {
+    fn new(code: &LabCode, factor: f32) -> Nms {
+        let mut starts = vec![0];
+        let mut var = Vec::new();
+        for vars in &code.checks {
+            var.extend_from_slice(vars);
+            starts.push(var.len());
+        }
+        let edges = var.len();
+        Nms { starts, var, factor, r: vec![0.0; edges], total: vec![0.0; code.n()] }
+    }
+
+    fn satisfied(&self) -> bool {
+        self.starts.windows(2).all(|w| !self.var[w[0]..w[1]].iter().fold(false, |p, &v| p ^ (self.total[v as usize] < 0.0)))
+    }
+
+    /// (all bits decided 0, iterations)
+    fn decode(&mut self, llr: &[f64], max_iter: usize) -> (bool, usize) {
+        for (t, &x) in self.total.iter_mut().zip(llr) {
+            *t = x as f32;
+        }
+        self.r.iter_mut().for_each(|r| *r = 0.0);
+        let mut it = 0;
+        let mut q = Vec::new();
+        while !self.satisfied() {
+            if it == max_iter {
+                return (false, it);
+            }
+            it += 1;
+            for w in self.starts.windows(2) {
+                let (vars, rs) = (&self.var[w[0]..w[1]], &mut self.r[w[0]..w[1]]);
+                q.clear();
+                let (mut neg, mut min1, mut min2, mut at) = (false, f32::INFINITY, f32::INFINITY, 0);
+                for (i, (&v, &re)) in vars.iter().zip(rs.iter()).enumerate() {
+                    let m = self.total[v as usize] - re;
+                    q.push(m);
+                    neg ^= m.is_sign_negative();
+                    let mag = m.abs();
+                    if mag < min1 {
+                        min2 = min1;
+                        min1 = mag;
+                        at = i;
+                    } else if mag < min2 {
+                        min2 = mag;
+                    }
+                }
+                for (i, (&v, re)) in vars.iter().zip(rs.iter_mut()).enumerate() {
+                    let m = q[i];
+                    let mag = self.factor * if i == at { min2 } else { min1 };
+                    let msg = if neg ^ m.is_sign_negative() { -mag } else { mag };
+                    *re = msg;
+                    self.total[v as usize] = m + msg;
+                }
+            }
+        }
+        (self.total.iter().all(|&t| t >= 0.0), it)
+    }
+}
+
+/// One thread's decoder for one (code, Dec).
+enum Worker {
+    Nms(Nms, usize),
+    Bp(Box<dyn LdpcDecoder>, usize),
+    Core(&'static ldpc::Code),
+}
+
+impl Worker {
+    fn new(code: &LabCode, dec: Dec) -> Worker {
+        match dec {
+            Dec::Nms(i, f) => Worker::Nms(Nms::new(code, f), i),
+            Dec::Bp(i) => Worker::Bp(DecoderImplementation::HLPhif64.build_decoder(code.sparse()), i),
+            Dec::Core => Worker::Core(ldpc::code(code.ours.expect("core runs on our codes only")).unwrap()),
+        }
+    }
+
+    /// One frame at `esn0`: (decoded correctly, iterations)
+    fn frame(&mut self, code: &LabCode, ch: Channel, esn0: f64, rng: &mut Rng, buf: &mut [f64]) -> (bool, usize) {
+        match self {
+            Worker::Nms(d, i) => {
+                llrs(code, ch, esn0, rng, buf);
+                d.decode(buf, *i)
+            }
+            Worker::Bp(d, i) => {
+                llrs(code, ch, esn0, rng, buf);
+                match d.decode(buf, *i) {
+                    Ok(o) => (o.codeword.iter().all(|&b| b == 0), o.iterations),
+                    Err(o) => (false, o.iterations),
+                }
+            }
+            Worker::Core(c) => {
+                // a random message through the real encoder; the LLRs of the zero
+                // codeword are flipped where the codeword has a 1 (same noise statistics)
+                llrs(code, ch, esn0, rng, buf);
+                let msg: Vec<u8> = (0..c.k / 8).map(|_| rng.next_u64() as u8).collect();
+                let cw = c.encode(&msg).unwrap();
+                for (b, l) in buf.iter_mut().enumerate() {
+                    if (cw[b / 8] >> (7 - b % 8)) & 1 == 1 {
+                        *l = -*l;
+                    }
+                }
+                let (out, it) = c.decode(buf);
+                (out.as_deref() == Some(&msg[..]), it as usize)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- measurement
+
+struct Point {
+    esn0: f64,
+    fer: f64,
+    iters: f64,
+}
+
+/// FER at one point on all threads: until `errors` codeword errors or `max_frames`.
+fn measure(code: &LabCode, ch: Channel, dec: Dec, esn0: f64, errors: usize, max_frames: usize, seed: u64) -> Point {
+    let threads = std::thread::available_parallelism().map_or(1, |t| t.get());
+    let batch = 32; // frames per thread between looks at the shared count
+    let done = std::sync::atomic::AtomicUsize::new(0);
+    let bad = std::sync::atomic::AtomicUsize::new(0);
+    use std::sync::atomic::Ordering::Relaxed;
+    let results: Vec<(usize, usize, usize)> = std::thread::scope(|s| {
+        let hs: Vec<_> = (0..threads).map(|t| {
+            let (done, bad) = (&done, &bad);
+            s.spawn(move || {
+                let mut w = Worker::new(code, dec);
+                let mut rng = Rng::new(seed.wrapping_mul(1_000_003).wrapping_add(t as u64));
+                let mut buf = vec![0.0; code.n()];
+                let (mut n, mut e, mut its) = (0, 0, 0);
+                while bad.load(Relaxed) < errors && done.load(Relaxed) < max_frames {
+                    for _ in 0..batch {
+                        let (ok, it) = w.frame(code, ch, esn0, &mut rng, &mut buf);
+                        n += 1;
+                        its += it;
+                        if !ok {
+                            e += 1;
+                            bad.fetch_add(1, Relaxed);
+                        }
+                    }
+                    done.fetch_add(batch, Relaxed);
+                }
+                (n, e, its)
+            })
+        }).collect();
+        hs.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let n: usize = results.iter().map(|r| r.0).sum();
+    let e: usize = results.iter().map(|r| r.1).sum();
+    let its: usize = results.iter().map(|r| r.2).sum();
+    Point { esn0, fer: e as f64 / n as f64, iters: its as f64 / n as f64 }
+}
+
+/// Es/N0 at FER = TARGET_FER: walk a 0.25 dB grid from `start` until the FER crosses
+/// the target, then interpolate log10(FER) between the two points around it.
+fn threshold(code: &LabCode, ch: Channel, dec: Dec, start: f64, errors: usize, max_frames: usize) -> (f64, Point) {
+    // no code of this length is 8 dB from the limit: past that the FER has a floor
+    // (e.g. rate 7/8 with 10 % of the bits erased leaves almost no redundancy)
+    let give_up = start + 8.0;
+    let step = 0.25;
+    let seed = |x: f64| (x * 100.0).round() as i64 as u64 ^ 0x5eed;
+    let mut a = measure(code, ch, dec, start, errors, max_frames, seed(start));
+    let dir = if a.fer > TARGET_FER { 1.0 } else { -1.0 };
+    for _ in 0..80 {
+        let x = a.esn0 + dir * step;
+        if x > give_up {
+            break;
+        }
+        let b = measure(code, ch, dec, x, errors, max_frames, seed(x));
+        let crossed = if dir > 0.0 { b.fer <= TARGET_FER } else { b.fer > TARGET_FER };
+        if crossed {
+            let (hi, lo) = if dir > 0.0 { (&a, &b) } else { (&b, &a) }; // hi = above target
+            // FER 0 (no errors seen) is read as half an error, to keep the log finite
+            let floor = |p: &Point| p.fer.max(0.5 / max_frames as f64).log10();
+            let (fh, fl) = (floor(hi), floor(lo));
+            let t = (fh - TARGET_FER.log10()) / (fh - fl);
+            let x = hi.esn0 + t * (lo.esn0 - hi.esn0);
+            // the iterations reported are those of the grid point nearer the threshold
+            let near = if t < 0.5 { hi } else { lo };
+            return (x, Point { esn0: near.esn0, fer: near.fer, iters: near.iters });
+        }
+        a = b;
+    }
+    (f64::NAN, a)
+}
+
+/// Single-thread decode time per codeword at `esn0`, microseconds.
+fn time_us(code: &LabCode, ch: Channel, dec: Dec, esn0: f64, frames: usize) -> f64 {
+    let mut w = Worker::new(code, dec);
+    let mut rng = Rng::new(99);
+    let mut buf = vec![0.0; code.n()];
+    // the channel's LLRs are drawn outside the timed part
+    let mut frames_llr = Vec::with_capacity(frames);
+    for _ in 0..frames {
+        llrs(code, ch, esn0, &mut rng, &mut buf);
+        frames_llr.push(buf.clone());
+    }
+    let t0 = Instant::now();
+    match &mut w {
+        Worker::Nms(d, i) => frames_llr.iter().for_each(|l| { d.decode(l, *i); }),
+        Worker::Bp(d, i) => frames_llr.iter().for_each(|l| { let _ = d.decode(l, *i); }),
+        Worker::Core(c) => frames_llr.iter().for_each(|l| { c.decode(l); }),
+    }
+    t0.elapsed().as_secs_f64() * 1e6 / frames as f64
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mode = args.first().map_or("quick", String::as_str);
+    if mode == "check" {
+        check();
+        return;
+    }
+    let filter = args.get(1).cloned().unwrap_or_default();
+    let quick = mode == "quick";
+    // "factors": the min-sum normalization factor sweep (0.8 was tuned on our code)
+    let factors = mode == "factors";
+    let (errors, max_frames) = if quick { (40, 4000) } else { (100, 40000) };
+    let channels: &[Channel] = if factors {
+        &[Channel::Awgn, Channel::Rayleigh]
+    } else if quick { &[Channel::Awgn] } else { &[Channel::Awgn, Channel::Rayleigh, Channel::Erased10] };
+    println!("fec-lab {mode}: Es/N0 (dB, BPSK) at FER {TARGET_FER}; gap = to the BPSK capacity limit for the code's rate; \
+              {errors} errors or {max_frames} frames per point; time = one core, at the threshold");
+    println!("{:<26} {:>6} {:>5} {:>6} {:<9} {:<7} {:>7} {:>6} {:>6} {:>6} {:>8}",
+             "code", "rate", "n_tx", "edges", "channel", "decoder", "Es/N0", "Eb/N0", "gap", "iters", "us/cw");
+    let t_all = Instant::now();
+    for ch in channels {
+        for code in candidates().into_iter().filter(|c| c.name.contains(&filter)) {
+            let rate = code.rate();
+            let limit = limit_esn0(*ch, rate);
+            let mut decs = if factors {
+                [0.6f32, 0.65, 0.7, 0.75, 0.8, 0.85].iter().map(|&f| Dec::Nms(50, f)).collect()
+            } else {
+                vec![Dec::Nms(50, ldpc::NORMALIZATION), Dec::Bp(50), Dec::Bp(200)]
+            };
+            if code.ours.is_some() && !factors {
+                decs.insert(0, Dec::Core);
+            }
+            for dec in decs {
+                // start a little above the limit: codes of this length sit 1-3 dB away
+                let start = (limit * 4.0 + 2.0).round() / 4.0;
+                let (x, near) = threshold(&code, *ch, dec, start, errors, max_frames);
+                let us = if x.is_nan() { f64::NAN } else { time_us(&code, *ch, dec, x, if quick { 200 } else { 1000 }) };
+                let ebn0 = x - 10.0 * rate.log10();
+                println!("{:<26} {:>6.3} {:>5} {:>6} {:<9} {:<7} {:>7.2} {:>6.2} {:>6.2} {:>6.1} {:>8.0}",
+                         code.name, rate, code.n_tx, code.edges(), ch.name(), dec.name(), x, ebn0, x - limit,
+                         near.iters, us);
+            }
+        }
+    }
+    println!("total {:.0} s", t_all.elapsed().as_secs_f64());
+}

@@ -1,0 +1,25 @@
+# fec-lab: a measuring tool, not part of the protocol (DESIGN E39).
+# It compares Phonon's LDPC codes with standard ones (Wi-Fi 802.11n, 5G NR, CCSDS AR4JA)
+# under the same decoders and channels. The standard parity-check tables come from
+# published, permissively licensed crates instead of being typed by hand:
+#   ldpc-toolbox (MIT OR Apache-2.0): 5G NR base graphs, CCSDS AR4JA, DVB-S2, decoders
+#   syndrome     (MIT): the IEEE 802.11n tables, cross-checked by its author against
+#                the standard and two other sources
+# It is its own workspace (the empty [workspace] below), so the core's Cargo.lock, its
+# tests and the apps never build or ship these dependencies.
+[package]
+name = "fec-lab"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+phonon-core = { path = "../phonon-core" }
+ldpc-toolbox = "0.12"
+syndrome = { version = "0.6", default-features = false }
+
+[profile.release]
+opt-level = 3

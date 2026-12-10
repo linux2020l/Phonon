@@ -2,7 +2,7 @@
 
 **What**: every measurement and experiment behind the protocol, in the order they were
 made: milestones M1-M11, building blocks T1-T10, observations of the first hardware runs
-O1-O9, experiments E1-E37. **Read** when a decision's evidence or an old number is needed:
+O1-O9, experiments E1-E39. **Read** when a decision's evidence or an old number is needed:
 the index, then the one entry. **Not here**: what is decided now
 ([DECISIONS.md](DECISIONS.md)), the format ([PROTOCOL.md](PROTOCOL.md)), what is open
 ([ROADMAP.md](ROADMAP.md)), commands ([COMMANDS.md](COMMANDS.md)).
@@ -96,6 +96,7 @@ How to read:
 | E36 | 12-10 | Other modulations: hierarchical, constant envelope, shaping, chirps | hierarchical: no gain for a small preview; constant envelope: at most 3-5 dB (crest), cheaper PAPR work first; shaping 0.4-1.9 dB, but the dense modems sit 4-8 dB above the BICM bound (find that first); CSS: 27 bit/s from ~-20 dB, an HF text mode of its own |
 | E37 | 12-10 | Loss budget of the OFDM modems against the BICM bound | code 1.3-2.5 dB (the code itself: exact LLRs, bit interleaver no gain); narrow PHY 0.4-1.0; air channel estimate 1.3-1.6; air "system" +2.4-5.2 dB = mostly the SNR reference of a short transmission (louder preamble / headers), pilot 0.3; lower PAPR targets win 0.4-1.8 dB on peak-limited channels (BPSK-256QAM), taken in TX-10 with a cleaner clip (0.03 % of samples clipped instead of 2-4 %); room pays ~3 dB for 30 ppm (no pilot); sparse modems lose 2-3 dB, no surprise; 2-3 dB of E36's gap was accounting |
 | E38 | 12-10 | Reed-Solomon vs LDPC on burst channels | LDPC never worse at equal rate: 2-6 dB ahead on ideal, fm_fading, hf_disturbed, equal on fm_mobile; remove RS (DECISIONS D1) |
+| E39 | 12-10 | Stronger LDPC codes at our length: standard codes and decoders | 5G NR (TS 38.212, rate-matched to 2040 bits) beats ours by 0.30-0.39 dB with our min-sum (0.40-0.49 at rate 1/2 with factor 0.75), 0.55-0.69 dB with exact BP at rates 1/2 and 2/3, only 0.1-0.3 at 7/8; Wi-Fi 1944 0.2-0.45; CCSDS AR4JA no better than ours with min-sum; BP on OUR code only 0.02-0.07 dB; 10 % erasures at 7/8: no code reaches FER 1e-2 |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -2799,3 +2800,65 @@ fm_mobile fsk4 (0.77 / 0.83). LDPC is 2-6 dB ahead on noise and fading and never
 on dropouts: erasure-aware RS gains nothing the soft LDPC (with its dropout weighting, E19)
 does not. Remove RS before the freeze (DECISIONS D1): a format change, design first.
 
+### E39 Stronger LDPC codes at our length: standard codes and decoders
+
+E37 found the code itself 1.3-2.5 dB from the BICM bound. Step 1 (measurement only, no core
+change): candidates of about our length, the same decoders and channels for all.
+Tool: `core/fec-lab` (its own Cargo workspace; the standard tables come from crates, not
+typed by hand: ldpc-toolbox, MIT OR Apache-2.0, for 5G NR and CCSDS AR4JA; syndrome, MIT,
+for IEEE 802.11n, cross-checked by its author against the standard and two other sources).
+`fec-lab check`: n - rank(H) = K (+ fillers) for all 12 codes, and the Wi-Fi H accepts 20
+random codewords of syndrome's own encoder.
+
+Candidates: ours (N 2040, K 1016 / 1360 / 1784); Wi-Fi 802.11n N 1944 (rates 1/2, 2/3,
+5/6: no 7/8); 5G NR with its own rate matching to exactly our K and 2040 sent bits (BG2
+Z 104 and Z 144, BG1 Z 88; fillers known, first 2Z punctured, redundancy version 0);
+CCSDS AR4JA K 1024 (rates 1/2, 2/3, 4/5; N 2048 / 1536 / 1280). Decoders, all stopping when
+the checks hold: core50 = phonon-core's SIMD decoder (random messages through our encoder);
+nms50 = the same layered normalized min-sum (0.8) for any H; bp50 / bp200 = layered exact
+sum-product (ldpc-toolbox HLPhif64). The others send the all-zero codeword (linear codes,
+symmetric channels and decoders); a bit the receiver knows nothing about gets an LLR of
++-1e-6 of random sign, not 0 (0 read as "bit 0" guesses it right for free: the first run
+had that bias, it moved the results <= 0.03 dB). Check of the shortcut: core50 and nms50
+agree on our code within 0.03 dB on every channel. Channels on BPSK: AWGN; Rayleigh per
+bit with the gain known (an ideal interleaver over fading); AWGN with 10 % of the bits
+erased. Result: Es/N0 at FER 1e-2 (0.25 dB grid, log-FER interpolation, 100 errors or
+40 000 frames a point); gap to the BPSK capacity of that channel at the code's rate.
+(out/fec_lab/full.txt, factors.txt; `fec-lab full` 25 min, `factors` 7.5 min, 16 threads.)
+
+Gain over ours with core50, dB (Es/N0 at FER 1e-2; + = better):
+
+| rate | channel | 5G NR nms50 | 5G NR bp50 | 5G NR bp200 | Wi-Fi nms50 | ours bp50 / bp200 |
+|---|---|---|---|---|---|---|
+| 1/2 | AWGN | +0.30 | +0.60 | +0.63 | +0.30 | +0.05 / +0.08 |
+| 1/2 | Rayleigh | +0.34 | +0.69 | +0.76 | +0.44 | +0.07 / +0.10 |
+| 1/2 | erased 10 % | +0.27 | +0.57 | +0.61 | +0.32 | +0.03 / +0.07 |
+| 2/3 | AWGN | +0.33 | +0.43 | +0.46 | +0.18 | +0.02 / +0.05 |
+| 2/3 | Rayleigh | +0.39 | +0.55 | +0.60 | +0.22 | +0.06 / +0.12 |
+| 2/3 | erased 10 % | +0.31 | +0.42 | +0.45 | +0.17 | +0.00 / +0.05 |
+| 7/8 | AWGN | +0.22 | +0.26 | +0.29 | (5/6) | +0.02 / +0.05 |
+| 7/8 | Rayleigh | +0.11 | +0.22 | +0.30 | (5/6) | +0.01 / +0.09 |
+| 7/8 | erased 10 % | no code reaches FER 1e-2 (0.875 of 0.9 left: no redundancy) | | | | |
+
+Gap to capacity, AWGN, dB (nms50 / bp50): ours 1.61 / 1.57 (1/2), 1.32 / 1.31 (2/3),
+1.16 / 1.14 (7/8); 5G NR 1.32 / 1.02, 1.00 / 0.90, 0.94 / 0.89; Wi-Fi 1.29 / 1.17,
+1.15 / 1.08, 1.11 / 1.09 (5/6); AR4JA 1.51 / 1.22, 1.36 / 1.17, 1.26 / 1.18 (4/5).
+
+Min-sum factor (`fec-lab factors`, 0.6-0.85, AWGN + Rayleigh): 0.8 stays the best for ours
+(+-0.01); 5G NR rate 1/2 gains 0.10 dB (AWGN, 0.75) and 0.15 dB (Rayleigh, 0.70) with a
+smaller factor, so 5G NR with min-sum is +0.40 / +0.49 dB at 1/2; elsewhere <= 0.04 dB.
+
+Decode time, one core, at the threshold, us per codeword: core50 160-500 (SIMD, 8 lanes);
+nms50 (plain, one codeword) ours 190-670, 5G NR 390-1200; bp50 ours 1000-2900, 5G NR
+2500-5200 (bp200 +20-40 %). Exact BP costs ~10-20x our decoder.
+
+Reading: our regular code is already decoded near its best (BP adds 0.02-0.07 dB): the
+loss is the code, not the decoder. An irregular standard code gains: 5G NR is the best of
+the candidates at every rate; at rates 1/2 and 2/3 with exact BP it passes the agreed bar
+(>= 0.5 dB at the same length), with our min-sum it gives 0.3-0.5 dB. Irregular codes lose
+more to min-sum than regular ones, so BP matters for them: the cheap way is min-sum live
+and BP only for the codewords min-sum fails (a few % near the threshold), at the latest
+after Stop on a weak phone. AR4JA (designed for deep space at K 1024) is no better than
+ours with min-sum. The author (2026-12-10): 0.5-0.7 dB is worth taking (small gains
+stack). Not measured yet: longer codes (8k, DVB-S2 16200), short vs long content,
+the phone's decode time. Next: a design for adopting 5G NR (DECISIONS D1).
