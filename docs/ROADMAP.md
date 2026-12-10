@@ -197,10 +197,21 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   channel estimate 1.3-1.6 dB (receiver only); (c) room: resample by the clock ratio
   before the FFT (~3 dB at room-1024qam, 30 ppm); (d) the code 1.3-2.5 dB: only a stronger
   code helps (format, before the freeze; exact LLRs and a bit interleaver: no gain).
-- Reed-Solomon (DECISIONS D1: 2-3 dB behind LDPC on noise): measure RS with erasures vs
-  LDPC on burst channels (sweep.py: fm_fading, hf_disturbed, dropouts; ~10 min); if LDPC
-  is never worse, remove RS before the freeze (less code, fewer receiver paths, one header
-  field less). The author's question, 2026-12-10.
+- Remove Reed-Solomon before the freeze (DESIGN E38: LDPC never worse at equal rate, 2-6 dB
+  ahead on noise and fading, equal or better on dropouts; DECISIONS D1): less code, fewer
+  receiver paths, one header field less. A format change: design first (header FEC field,
+  PROTOCOL, vectors, the apps' FEC choice, sweep / measure).
+- Compare with the other picture / data modes (looked up 2026-12-10, sigidwiki and the
+  authors' pages; HamDRM / EasyPal / FreeDV+Video publish no numbers): **COFDMTV**
+  (aicodix, Android: OFDM, differential QPSK / 8PSK, 6.25 Hz carriers, polar code 2/3,
+  up to 5380 B in 9-24 s in 1.6-3.2 kHz, used on PMR446 / FRS / UHF CB: the closest rival,
+  no SNR threshold published; its modem is open source, so run it through our simulator
+  beside narrow-*, or live with its app through the same handhelds); **codec2 DATAC**
+  (FreeDV data modes: DATAC1 0.98 kbit/s at 5 dB, DATAC0 / 3 ~0.3 kbit/s at 0 dB on
+  multipath HF; `lab/compare.py --systems codec2` exists); KG-STV (MSK / 4FSK 1200 Bd,
+  K=7 code, block resend). Yaesu C4FM (System Fusion) is not comparable: it is the radio's
+  own 4FSK RF modulation (12.5 kHz, data up to 9600 bit/s, pictures from a camera mic),
+  needing C4FM radios; Phonon goes through any radio's audio.
 - room-64qam: an isolated short block (5 symbols) never decodes without a channel prior
   (genie: 15.2 dB per cell; old and new modulator alike); the whole system decodes it (B15:
   prior from earlier blocks). Find why only 64QAM (DESIGN E37).

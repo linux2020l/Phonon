@@ -95,6 +95,7 @@ How to read:
 | E35 | 12-05 | The neural modems on narrow through an FM radio; then V2 fine-tuned (V2rf) | they work: -0.4 dB vs air from 8 dB CNR, ~20.5 dB at 4 dB; clock tracking needed; digital / SSTV need 4-10x the time; V2rf: +3-5 dB at 0-2 dB, green / magenta edges sharp, own id |
 | E36 | 12-10 | Other modulations: hierarchical, constant envelope, shaping, chirps | hierarchical: no gain for a small preview; constant envelope: at most 3-5 dB (crest), cheaper PAPR work first; shaping 0.4-1.9 dB, but the dense modems sit 4-8 dB above the BICM bound (find that first); CSS: 27 bit/s from ~-20 dB, an HF text mode of its own |
 | E37 | 12-10 | Loss budget of the OFDM modems against the BICM bound | code 1.3-2.5 dB (the code itself: exact LLRs, bit interleaver no gain); narrow PHY 0.4-1.0; air channel estimate 1.3-1.6; air "system" +2.4-5.2 dB = mostly the SNR reference of a short transmission (louder preamble / headers), pilot 0.3; lower PAPR targets win 0.4-1.8 dB on peak-limited channels (BPSK-256QAM), taken in TX-10 with a cleaner clip (0.03 % of samples clipped instead of 2-4 %); room pays ~3 dB for 30 ppm (no pilot); sparse modems lose 2-3 dB, no surprise; 2-3 dB of E36's gap was accounting |
+| E38 | 12-10 | Reed-Solomon vs LDPC on burst channels | LDPC never worse at equal rate: 2-6 dB ahead on ideal, fm_fading, hf_disturbed, equal on fm_mobile; remove RS (DECISIONS D1) |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -2773,3 +2774,28 @@ louder preamble and headers against the data; (b) air's channel estimate (1.3-1.
 only); (c) room's clock: resample by the estimated ratio before the FFT (receiver only,
 ~3 dB at room-1024qam with 30 ppm); (d) the code: a stronger code (format, before the freeze;
 better LLRs and a bit interleaver measured: no gain); then shaping (E36).
+
+### E38 Reed-Solomon vs LDPC on burst channels
+
+The author's question (2026-12-10): is RS ever better than LDPC, or can it go before the
+freeze? `lab/sweep.py`, equal code rates (RS(255,127) vs LDPC 1/2 for narrow-qpsk,
+RS(255,169) vs 2/3 for narrow-16qam, RS(255,223) vs 7/8 for fsk4; the same airtime),
+RS with erasures, depth 4, +10 % repair, 4 kB, 30 ppm, peak-referenced 3 kHz SNR -4 ... 30
+dB in 2 dB steps, 2 trials (out/e38/e38_rs.csv, .png, .log; 32 min).
+
+Every picture from, dB (RS / LDPC; "never" = not by 30 dB):
+
+| channel | narrow-qpsk | narrow-16qam | fsk4 |
+|---|---|---|---|
+| ideal | 10 / 4 | 18 / 14 | 0 / -2 |
+| fm_fading | 16 / 10 | never / 22 | 4 / 4 |
+| fm_mobile (15 % muted) | 28 / 28 | never / never | never / never |
+| hf_disturbed | never / 28 | never / never | never / never |
+
+Where neither reaches every picture, pictures decoded summed over the 18 SNR points (RS /
+LDPC): fm_mobile qpsk 6.0 / 8.5, 16qam 0 / 1.5, fsk4 0.5 / 0 (one trial at one point);
+hf_disturbed qpsk 0 / 6.5; mean codewords failed lower with LDPC on every channel but
+fm_mobile fsk4 (0.77 / 0.83). LDPC is 2-6 dB ahead on noise and fading and never behind
+on dropouts: erasure-aware RS gains nothing the soft LDPC (with its dropout weighting, E19)
+does not. Remove RS before the freeze (DECISIONS D1): a format change, design first.
+

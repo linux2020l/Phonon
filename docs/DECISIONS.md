@@ -55,7 +55,7 @@ replaced (text kept at the end).
 | C8 | Frequency offset from the cyclic prefixes (RX-13) | active | 2026-12-03 |
 | C9 | The air header for the room modems too (TX-7) | active | 2026-12-03 |
 | C10 | The end of the input is searched too (RX-14) | active | 2026-12-03 |
-| D1 | LDPC with soft decisions; RS kept; layered f32 decoder | active | 2026-12-02 |
+| D1 | LDPC with soft decisions; RS kept; layered f32 decoder | active; RS to be removed (E38) | 2026-12-10 |
 | D2 | Fountain code (random linear over GF(2)) | active | |
 | D3 | Interleaving depth by modem | active | 2026-11-27 |
 | D4 | Repair 10 %, 20 % for air and ultra | active | |
@@ -532,6 +532,9 @@ denser 2/3.
 **Why**: 2-3 dB over hard RS at the same rate.
 **Cost**: LDPC decoding CPU (dense modes on a phone).
 **Evidence**: M-H, hardware runs 6-7.
+**RS (2026-12-10)**: E38 measured RS with erasures against LDPC at equal rate on burst
+channels: LDPC never worse (2-6 dB ahead on ideal, fm_fading, hf_disturbed; equal or
+better on fm_mobile's dropouts). Decided to remove RS before the freeze; design first.
 
 **Decoder: layered normalized min-sum, factor 0.8** (2026-12-02, stability B1b, receiver
 only), replaced the reference's flooding min-sum (0.75). BPSK + AWGN, 2000 codewords per
