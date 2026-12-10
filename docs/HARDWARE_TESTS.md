@@ -113,7 +113,9 @@ a radio through a cable; SSB.
   `check papr REC.wav` (12 min, 36 transmissions, A B at 0 / -6 / -12 dB, twice). Compare
   complete / codewords lost, not the SNR column: it includes the variant's own clipping
   noise (the plan's own WAV: 16qam 21.3 / 18.2 dB at 8 / 7, bpsk / qpsk 12.3 / 15.7 at
-  4 / 6; all 36 complete).
+  4 / 6; all 36 complete). Run 24 did it at 0 ... -30 dB: no variant failed alone; still
+  to do, near the thresholds: 16qam 8 vs 7 at -19 ... -23 dB in 1 dB steps, qpsk / bpsk
+  4 vs 6 at -34 / -38 dB (the same setup, ~11 min).
 - The two radios: a cable test first (`probe.py` through the radio's jack, then the narrow
   modems and fsk4 with `--fm-comp` and a lead-in tone; E33's VOX findings).
 
@@ -294,6 +296,46 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
 3. Found live only: the postamble (a header after "done") looked like a new transmission and
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
+
+### Run 24 (2026-12-10 14:48-15:50): the PAPR targets through two FRS handhelds (TX-10)
+
+`abtest.py` plan "papr" (DECISIONS B7): each pair of variants sent one after the other, the
+same payload (random bytes: no picture is shown, only the constellation). The laptop's left
+speaker -> one Cobra FRS-100's microphone, laptop volume 25 %, PTT taped down for the whole
+plan (a constant carrier) -> over the air, indoors -> the second handheld in another room ->
+the S23+ ("Phonon dev", TX-10 / RX-20, Save audio on). Decoded on the PC by `abtest check`
+(each transmission cut out by the plan's timing). Recordings: out/hwtest/run24/.
+
+| modem, level | TX-10 (8 / 4 dB) | other (7 / 6 dB) |
+|---|---|---|
+| 16qam 0, -6, -12 dB | 2/2 each, 0 lost, SNR 19.6 / 19.4 / 17.7 | 2/2 each, 0 lost, SNR 16.8 / 16.9 / 16.1 |
+| 16qam -18 dB | 2/2, 0 lost, SNR 13.4 | 2/2, 0 lost, SNR 13.1 |
+| 16qam -24, -30 dB | 0/2, 0/2 | 0/2, 0/2 |
+| qpsk 0 ... -12 dB | 2/2 each, 0 lost, SNR ~11.8 | 2/2 each, 0 lost, SNR ~14.8 |
+| qpsk -18 / -24 / -30 dB | 2/2 each, SNR 10.6 / 8.0 / 3.8 | 2/2 each, SNR 12.2 / 8.1 / 3.0 |
+| bpsk 0 ... -12 dB | 2/2 each, 0 lost, SNR ~11.8 | 2/2 each, 0 lost, SNR ~14.8 |
+| bpsk -18 / -24 / -30 dB | 2/2 each, SNR 10.6 / 7.7 / 2.5 | 2/2 each, SNR 12.2 / 8.0 / 2.0 |
+
+(-18 ... -30 dB: the plan played 18 dB quieter, the receiving handheld moved to a quieter
+room between the two runs, so their SNR are not comparable with each other's.)
+
+1. Every transmission of both variants complete down to -18 dB; 16QAM fails at -24 dB in
+   both variants, QPSK / BPSK still pass at -30 dB. The handheld has no microphone AGC:
+   -12 dB in the file gave -11.6 dB in the recording.
+2. BPSK / QPSK at 4 dB: on a strong signal the SNR is lower (the variant's own clipping
+   noise, the plan's clean WAV shows the same: 12.3 vs 15.7), on a weak one higher: +0.8
+   (qpsk) and +0.5 dB (bpsk) at -30 dB, as simulated. No failure yet to compare.
+3. narrow-16qam 8 vs 7: not told apart (both pass at -18, both fail at -24; SNR within
+   +-0.5 dB). A finer run waits (section 4).
+4. Tones on the channel with the carrier on and no sound: a pair wandering over 520-770 Hz
+   (inside narrow's 400-2600 Hz, ~+29 dB over the noise floor, the main in-band noise of a
+   pause), 2165 Hz steady (in band, weak), 4049 Hz steady (out of band; present without
+   the carrier too: the receiving side). Source of the wandering pair not found (the
+   transmitting handheld's room or its oscillator).
+5. The whole recording through one stream receiver reports only the first of each pair
+   (18 of 36): the second carries the same payload, so the same image id, and is skipped
+   as a repeat of a complete picture (Event::Repeat, by design since 2026-12-05). Not a
+   loss: `abtest check` judges each cut on its own.
 
 ### Run 23 (2026-12-07 17:52-18:06): narrow-16qam through two FRS handhelds
 
