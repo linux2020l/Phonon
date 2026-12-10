@@ -2,7 +2,7 @@
 
 **What**: every measurement and experiment behind the protocol, in the order they were
 made: milestones M1-M11, building blocks T1-T10, observations of the first hardware runs
-O1-O9, experiments E1-E36. **Read** when a decision's evidence or an old number is needed:
+O1-O9, experiments E1-E37. **Read** when a decision's evidence or an old number is needed:
 the index, then the one entry. **Not here**: what is decided now
 ([DECISIONS.md](DECISIONS.md)), the format ([PROTOCOL.md](PROTOCOL.md)), what is open
 ([ROADMAP.md](ROADMAP.md)), commands ([COMMANDS.md](COMMANDS.md)).
@@ -94,6 +94,7 @@ How to read:
 | E34 | 12-05 | Which number shows a packet's FEC margin | corrected bytes (rx::margin_class), not iterations |
 | E35 | 12-05 | The neural modems on narrow through an FM radio; then V2 fine-tuned (V2rf) | they work: -0.4 dB vs air from 8 dB CNR, ~20.5 dB at 4 dB; clock tracking needed; digital / SSTV need 4-10x the time; V2rf: +3-5 dB at 0-2 dB, green / magenta edges sharp, own id |
 | E36 | 12-10 | Other modulations: hierarchical, constant envelope, shaping, chirps | hierarchical: no gain for a small preview; constant envelope: at most 3-5 dB (crest), cheaper PAPR work first; shaping 0.4-1.9 dB, but the dense modems sit 4-8 dB above the BICM bound (find that first); CSS: 27 bit/s from ~-20 dB, an HF text mode of its own |
+| E37 | 12-10 | Loss budget of the OFDM modems against the BICM bound | code 1.3-2.5 dB; narrow PHY 0.4-1.0; air channel estimate 1.3-1.6; air whole system +2.4-5.2 at 0 ppm (unexplained, next); room pays ~3 dB for 30 ppm (no pilot); sparse modems lose 2-3 dB, no surprise; 2-3 dB of E36's gap was accounting |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -2638,3 +2639,81 @@ Conclusion: none of the four is a quick win. Order of value for Phonon: (a) find
 dB between the dense modems' thresholds and the BICM bound (an implementation-loss
 budget, no format change); (b) narrow's PAPR target and the 64QAM floor through FM; (c)
 CSS text mode for HF, a separate design; (d) shaping after (a); hierarchical: no.
+
+### E37 Where the OFDM modems lose against the BICM bound (a loss budget)
+
+(2026-12-10, after E36 found the dense modems' thresholds 4-8 dB, air up to 11, above the
+BICM bound; the author also asked whether the sparse modems hide the same. Tool:
+`core/phonon-core/examples/loss_budget.rs` (diagnostics only, the library unchanged);
+table: `python/lab/experiments/e37_budget.py`; results `out/e37/`: part_b.csv, part_a.csv,
+budget.md, sweep_ppm0/30.csv. Part B ~30 s, part A ~6 min for 14 modems on all cores.)
+AWGN, FER threshold 5 % of codewords (about what the 10 % repair covers), SNR per data
+cell Es/N0 over the FFT body; 3 kHz SNR = Es/N0 - 10 log10(3000 n / (48000 nc)) (narrow
++1.35 dB, air -8.14). Self-checks: the BICM bound by Monte Carlo with exact LLRs gives
+BPSK at rate 1/2 -2.78 dB (theory -2.82) and 16QAM at 2/3 7.93 (E36 7.95); uncoded BPSK BER
+at 4 dB 0.0125 (theory 0.0125); the parts add up to E36's per-carrier thresholds exactly
+(last column).
+
+Steps, one source at a time: **code** = ideal points + noise -> the core's max-log demapper
+-> the core's LDPC through `rx::fec_decode_block` (its byte layout across the block's
+codewords), minus the bound; **phy** = the whole OFDM block (modulate_block, core channel,
+demodulate_block, the same FEC) without clock error, minus the code's threshold; of it
+**est** = the channel estimate's noise (the per-carrier channel from a noiseless run given
+as `channel_prior`); **clock 30 ppm** = the same block with 30 ppm (the exact ratio given;
+air in the real receiver: see below); **system** = B15's whole-system 5 % point (sync,
+header, clock and frequency estimates, the Doppler pilot and dewarper, second pass) minus
+the block's; **criterion** = B15's "every picture decoded" (2 dB steps, 2 trials) minus its
+5 % point; **cp** = the cyclic prefix's energy, which B15's conversion counted as signal.
+dB:
+
+| modem | bound | code | phy (est) | clock 30 ppm | system | criterion | cp | total | B15 per carrier |
+|---|---|---|---|---|---|---|---|---|---|
+| air-bpsk | -2.8 | 1.3 | 1.3 (-1.0) | +0.3 | - | - | 1.0 | - | - |
+| air-qpsk | 0.2 | 1.4 | 1.7 (-2.1) | +0.0 | - | - | 1.0 | - | - |
+| air-16qam | 7.9 | 1.5 | 1.3 (0.7) | +0.2 | - | - | 1.0 | - | - |
+| air-64qam | 12.7 | 1.7 | 1.7 (1.4) | +0.4 | 2.4 | 1.3 | 1.0 | 8.1 | 20.8 |
+| air-256qam | 17.2 | 2.0 | 1.5 (1.3) | +1.2 | 4.5 | 0.6 | 1.0 | 9.6 | 26.8 |
+| air-1024qam | 21.7 | 2.3 | 1.9 (1.6) | +5.1 | 4.4 | 1.6 | 1.0 | 11.1 | 32.8 |
+| air-4096qam | 26.1 | 2.5 | 2.2 (1.6) | fails | 5.2 | -0.1 | 1.0 | 10.8 | 36.8 |
+| narrow-bpsk | -2.8 | 1.3 | 0.7 (0.5) | +0.0 | - | - | 0.8 | - | - |
+| narrow-qpsk | 0.2 | 1.4 | 0.7 (0.2) | -0.0 | - | - | 0.8 | - | - |
+| narrow-16qam | 7.9 | 1.5 | 0.5 (0.1) | +0.0 | 0.0 | 1.3 | 0.8 | 4.2 | 12.1 |
+| narrow-64qam | 12.7 | 1.7 | 0.4 (0.1) | +0.0 | 1.1 | 1.4 | 0.8 | 5.4 | 18.1 |
+| narrow-256qam | 17.2 | 2.0 | 0.5 (0.5) | +0.0 | 1.9 | -0.3 | 0.8 | 4.9 | 22.1 |
+| narrow-1024qam | 21.7 | 2.3 | 0.8 (0.5) | +0.0 | 1.2 | 1.4 | 0.8 | 6.5 | 28.1 |
+| narrow-4096qam | 26.1 | 2.5 | 1.0 (0.2) | +0.2 | 1.9 | 1.9 | 0.8 | 8.1 | 34.1 |
+
+(air-bpsk / -qpsk "est" is negative: at their SNR the block's timing slope is noisy and a
+noiseless run's channel no longer matches it; not a real gain. The PAPR reduction ("nopapr"
+in part_a.csv) changes no threshold by more than 0.4 dB: its floor, noiseless MER 17 dB for
+BPSK / QPSK, 24 dB 16QAM, 28 dB 64QAM, sits far above what each needs.)
+
+Findings:
+1. **The sparse modems lose too**: narrow BPSK / QPSK 2.0-2.1 dB from the bound to the
+   block's threshold (code 1.3-1.4, phy 0.7), air 2.6-3.1. Not a dense-only problem, but
+   small there: no surprise hidden in them.
+2. **The code costs 1.3 dB (BPSK) to 2.5 dB (4096QAM)**: a regular column-weight-3 LDPC
+   of 2040 bits with min-sum gives ~1.3 dB on its own; the growth with density is max-log
+   and Gray labels with a byte's bits kept together (8 bits of one codeword in 1-2 cells).
+   Known remedies: an irregular / longer code (format change), exact or corrected LLRs
+   (receiver only, part of the max-log share), a bit interleaver within the block (format).
+3. **The narrow PHY is good** (0.4-1.0 dB); air's channel estimate costs 1.3-1.6 dB
+   (freq_smooth 0, ~6 pilot looks per carrier against narrow's ~11): a receiver-only fix.
+4. **The system adds 1-2 dB on narrow dense and 2.4-5.2 dB on air dense**, at 0 ppm. Air's
+   whole system is the same at 0 and 30 ppm (sweep_ppm0/30: air-1024qam fails at 38 dB in
+   both): the dewarper takes the clock out completely, so part A's "clock" column does not
+   apply to air, but something on air's path costs ~4 dB at 1024QAM even without any clock
+   error. Suspects, to measure next: the Doppler pilot's tracking jitter (a delay error is
+   a phase error growing with frequency, up to 20 kHz), the pilot's share of the power,
+   the start and frequency estimates.
+5. **room has no Doppler pilot and pays for the clock**: room-1024qam whole system 32 ->
+   ~35 dB from 0 to 30 ppm (sampling-frequency ICI grows with the carrier index: about
+   (pi e k)^2 / 3, -32 dB at room's top carrier, -21 dB at air's; narrow -45 dB).
+6. **criterion and cp (2-3 dB together) are accounting**, not losses: E36's 4-8 dB were
+   partly the measuring.
+
+Order of value (designs to follow, nothing agreed): (a) air's system loss (~4 dB at
+1024QAM): find which part, then fix; (b) air's channel estimate (1.3-1.6 dB, receiver
+only); (c) room's clock: resample by the estimated ratio before the FFT (receiver only,
+~3 dB at room-1024qam with 30 ppm); (d) the code: better LLRs first (receiver), a stronger
+code later (format, before the freeze); then shaping (E36).
