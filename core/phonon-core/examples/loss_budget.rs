@@ -530,6 +530,89 @@ fn check() {
     let _ = OUTPUT_RMS;
 }
 
+/// FER of `name` with PAPR target `papr` (None: the plain level OUTPUT_RMS) at a PEAK-
+/// referenced 3 kHz SNR: the noise is fixed against full scale (a sine of peak CLIP = 1,
+/// power 0.5), as a peak-limited radio or sound card sees it; no clock error.
+fn papr_fer(name: &str, papr: Option<f64>, snr_peak: f64, n_blocks: usize, seed: u64) -> f64 {
+    let (pn, mn) = name.split_once('-').unwrap();
+    let m = OfdmModem::new(profile(pn).unwrap(), modulation(mn).unwrap(), papr, None);
+    let tp = TxParams::new(name, None, 0, None, None).unwrap();
+    let k = ldpc::k_of(&tp.fec).unwrap();
+    let depth = tp.depth;
+    let n_bytes = depth * ldpc::CODEWORD_BYTES;
+    let mut rng = Rng::new(seed);
+    let (mut ok, mut all) = (0, 0);
+    for b in 0..n_blocks {
+        let (block, msgs) = random_block(k, depth, &mut rng);
+        let mut x = vec![0.0; PAD];
+        x.extend_from_slice(&m.modulate_block(&block));
+        x.extend(std::iter::repeat_n(0.0, PAD));
+        let y = Channel::run(ChannelParams { snr_db: Some(snr_peak), signal_power: 0.5,
+            seed: seed * 1000 + b as u64, ..Default::default() }, &x);
+        let r = m.demodulate_block(&y, PAD, n_bytes, 0.0, None, None).unwrap();
+        ok += count_ok(&r.llr, &msgs, k, depth);
+        all += depth;
+    }
+    1.0 - ok as f64 / all as f64
+}
+
+/// The level / PAPR trade-off of dense modems on a peak-limited channel: the threshold in
+/// peak-referenced 3 kHz SNR for each PAPR target (lower target = louder data, more
+/// clipping noise). MODEM...
+fn papr_sweep(modems: &[String]) {
+    let out_dir = root().join("out/e37");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let mut csv = std::fs::File::create(out_dir.join("papr.csv")).unwrap();
+    writeln!(csv, "modem,papr_db,snr_peak_db,fer").unwrap();
+    // dense modems: 14 .. 7 dB; BPSK / QPSK (today 6): 9 .. 3 dB
+    let low = |n: &str| n.ends_with("bpsk") || n.ends_with("qpsk");
+    println!("threshold (FER {FER_TARGET}) in peak-referenced 3 kHz SNR, dB, by PAPR target ('none' = rms {OUTPUT_RMS}):");
+    for name in modems {
+        let (_, mn) = name.split_once('-').unwrap();
+        let today = phonon_core::ofdm::default_papr_db(name.split_once('-').unwrap().0, mn);
+        let nb = blocks_for(name);
+        let mut line = format!("{name:<15} (today {:>4})", today.map_or("none".into(), |v| format!("{v}")));
+        let targets: Vec<Option<f64>> = if low(name) {
+            vec![None, Some(9.0), Some(8.0), Some(7.0), Some(6.0), Some(5.0), Some(4.0), Some(3.0)]
+        } else {
+            vec![None, Some(14.0), Some(13.0), Some(12.0), Some(11.0), Some(10.0), Some(9.0), Some(8.0), Some(7.0)]
+        };
+        for t in targets {
+            let grid: Vec<f64> = (0..140).map(|i| 0.5 * i as f64 - 6.0).collect();
+            // only the part of the grid near the threshold: coarse first, then 0.5 dB
+            let coarse = par_map(16, |i| papr_fer(name, t, 4.0 * i as f64 - 4.0, 2, 7 + i as u64));
+            let lo = (0..16).rev().find(|&i| coarse[i] > 0.5).map_or(-4.0, |i| 4.0 * i as f64 - 4.0);
+            let g: Vec<f64> = grid.iter().cloned().filter(|&s| s >= lo - 1.0 && s <= lo + 8.0).collect();
+            let fers = par_map(g.len(), |i| papr_fer(name, t, g[i], nb, 100 + i as u64));
+            let pts: Vec<(f64, f64)> = g.iter().cloned().zip(fers).collect();
+            for (s, f) in &pts { writeln!(csv, "{name},{},{s:.2},{f:.4}", t.map_or("none".into(), |v| format!("{v}"))).unwrap(); }
+            line += &format!(" {}:{}", t.map_or("none".into(), |v| format!("{v}")),
+                             crossing(&pts).map_or("-".into(), |v| format!("{v:.1}")));
+        }
+        println!("{line}");
+    }
+}
+
+/// One block of a recording demodulated directly (no stream receiver): WAV MODEM START
+/// DEPTH [FEC]; codewords that decode (any valid codeword: the messages are not known),
+/// at the start given and a few samples around it.
+fn file_block(args: &[String]) {
+    let path = root().join(&args[0]);
+    let bytes = std::fs::read(&path).unwrap();
+    let (x, rate) = phonon_core::wav::read(&bytes).expect("a WAV"); assert_eq!(rate, 48000);
+    let m = OfdmModem::by_name(&args[1]).unwrap();
+    let start: i64 = args[2].parse().unwrap();
+    let depth: usize = args[3].parse().unwrap();
+    let k = ldpc::k_of(args.get(4).map_or("ldpc23", |s| s.as_str())).unwrap();
+    let n_bytes = depth * ldpc::CODEWORD_BYTES;
+    let p = BlockParams { fec: Fec::Ldpc { k }, depth, use_erasures: false };
+    for d in [-48i64, -24, -12, -6, -3, 0, 3, 6, 12, 24, 48] {
+        let r = m.demodulate_block(&x, (start + d) as usize, n_bytes, 0.0, None, None).unwrap();
+        let ok = fec_decode_block(&r.data, &r.quality, &r.llr, &p, 1).iter().filter(|(m, _)| m.is_some()).count();
+        println!("start {:+4}: {ok}/{depth} codewords, snr {:.2} dB, timing {:.2}", d, r.snr_db.unwrap_or(f64::NAN), r.timing_offset);
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // the clock ratio's sign the receiver wants: `check` prints both; the receiver takes
@@ -541,6 +624,8 @@ fn main() {
         Some("b2") => part_b_variants(),
         Some("a") => part_a(&rest, sign),
         Some("check") => check(),
+        Some("file") => file_block(&rest),
+        Some("papr") => papr_sweep(&rest),
         _ => eprintln!("usage: loss_budget b | b2 | a MODEM... [--ratio-plus] | check"),
     }
 }

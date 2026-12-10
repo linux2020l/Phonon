@@ -189,9 +189,11 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 ## 4. Research and ideas (each: measure first, then a design for the author)
 
 **Modulations (DESIGN E36, 2026-12-10), in order of value; nothing agreed yet**
-- Loss budget done (DESIGN E37, 2026-12-10); next, each a design first: (a) air's whole
-  system loses 2.4-5.2 dB more than its OFDM block even at 0 ppm (suspects: the Doppler
-  pilot's jitter, its power share, start / frequency estimates): find which; (b) air's
+- Loss budget done (DESIGN E37, 2026-12-10); next, each a design first: (a) lower PAPR
+  targets (BPSK / QPSK 6 -> 4, 16QAM 8 -> 7, 64QAM 9 -> 8, 256QAM 11 -> 9 dB: 0.4-1.8 dB on
+  peak-limited channels; transmitter only; check out-of-band emission and the FM model);
+  (a2) sweeps of short transmissions count the louder preamble / headers in the SNR
+  (air's "system" 2.4-5.2 dB): measure with long ones or a data-only reference; (b) air's
   channel estimate 1.3-1.6 dB (receiver only); (c) room: resample by the clock ratio
   before the FFT (~3 dB at room-1024qam, 30 ppm); (d) the code 1.3-2.5 dB: only a stronger
   code helps (format, before the freeze; exact LLRs and a bit interleaver: no gain).

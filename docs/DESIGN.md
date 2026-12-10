@@ -94,7 +94,7 @@ How to read:
 | E34 | 12-05 | Which number shows a packet's FEC margin | corrected bytes (rx::margin_class), not iterations |
 | E35 | 12-05 | The neural modems on narrow through an FM radio; then V2 fine-tuned (V2rf) | they work: -0.4 dB vs air from 8 dB CNR, ~20.5 dB at 4 dB; clock tracking needed; digital / SSTV need 4-10x the time; V2rf: +3-5 dB at 0-2 dB, green / magenta edges sharp, own id |
 | E36 | 12-10 | Other modulations: hierarchical, constant envelope, shaping, chirps | hierarchical: no gain for a small preview; constant envelope: at most 3-5 dB (crest), cheaper PAPR work first; shaping 0.4-1.9 dB, but the dense modems sit 4-8 dB above the BICM bound (find that first); CSS: 27 bit/s from ~-20 dB, an HF text mode of its own |
-| E37 | 12-10 | Loss budget of the OFDM modems against the BICM bound | code 1.3-2.5 dB (the code itself: exact LLRs, bit interleaver no gain); narrow PHY 0.4-1.0; air channel estimate 1.3-1.6; air whole system +2.4-5.2 at 0 ppm (unexplained, next); room pays ~3 dB for 30 ppm (no pilot); sparse modems lose 2-3 dB, no surprise; 2-3 dB of E36's gap was accounting |
+| E37 | 12-10 | Loss budget of the OFDM modems against the BICM bound | code 1.3-2.5 dB (the code itself: exact LLRs, bit interleaver no gain); narrow PHY 0.4-1.0; air channel estimate 1.3-1.6; air "system" +2.4-5.2 dB = mostly the SNR reference of a short transmission (louder preamble / headers), pilot 0.3; lower PAPR targets win 0.4-1.8 dB on peak-limited channels (BPSK-256QAM); room pays ~3 dB for 30 ppm (no pilot); sparse modems lose 2-3 dB, no surprise; 2-3 dB of E36's gap was accounting |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -2705,21 +2705,54 @@ Findings:
    bound, so ~0.5 dB (BPSK) to ~1.5 dB (4096QAM) is within reach.
 3. **The narrow PHY is good** (0.4-1.0 dB); air's channel estimate costs 1.3-1.6 dB
    (freq_smooth 0, ~6 pilot looks per carrier against narrow's ~11): a receiver-only fix.
-4. **The system adds 1-2 dB on narrow dense and 2.4-5.2 dB on air dense**, at 0 ppm. Air's
-   whole system is the same at 0 and 30 ppm (sweep_ppm0/30: air-1024qam fails at 38 dB in
-   both): the dewarper takes the clock out completely, so part A's "clock" column does not
-   apply to air, but something on air's path costs ~4 dB at 1024QAM even without any clock
-   error. Suspects, to measure next: the Doppler pilot's tracking jitter (a delay error is
-   a phase error growing with frequency, up to 20 kHz), the pilot's share of the power,
-   the start and frequency estimates.
+4. **The system adds 1-2 dB on narrow dense and 2.4-5.2 dB on air dense**, at 0 ppm, and
+   it is mostly the SNR's reference, not the receiver. Air's whole system is the same at 0
+   and 30 ppm (sweep_ppm0/30): the dewarper takes the clock out completely, so part A's
+   "clock" column does not apply to air. A 4 s air-1024qam picture (`out/e37/sys/`, the
+   constellation example on simulate.py's ideal channel): the data block's true MER
+   (against the points of a 60 dB reception) is Es/N0 - 5.7 dB at 34, 36, 38 and 40 dB,
+   the same on every 4 kHz band (no jitter: a delay error would grow with frequency; at 60
+   dB a floor of 41 -> 35 dB from 0-4 to 16-20 kHz, harmless), against part A's 1.8 dB. The
+   difference is power: the data block is 3.4 dB below the transmission's mean (the
+   preamble, the BPSK headers at PAPR 6 dB and the postamble are louder: rms 0.5 against
+   the unclipped 1024QAM's 0.3), and the Doppler pilot takes 0.3 dB of the block. The same
+   block demodulated directly (`loss_budget file`) fails at 36 dB at any start +-48
+   samples: not the stream receiver. In a long transmission the data set the mean, so most
+   of this is the short sweep's measuring; what is real is in 7.
 5. **room has no Doppler pilot and pays for the clock**: room-1024qam whole system 32 ->
    ~35 dB from 0 to 30 ppm (sampling-frequency ICI grows with the carrier index: about
    (pi e k)^2 / 3, -32 dB at room's top carrier, -21 dB at air's; narrow -45 dB).
 6. **criterion and cp (2-3 dB together) are accounting**, not losses: E36's 4-8 dB were
    partly the measuring.
 
-Order of value (designs to follow, nothing agreed): (a) air's system loss (~4 dB at
-1024QAM): find which part, then fix; (b) air's channel estimate (1.3-1.6 dB, receiver
+7. **The PAPR targets on a peak-limited channel** (`loss_budget papr`, out/e37/
+   papr_dense.csv, papr_sparse.csv; every radio and sound card is limited by its peak, so
+   the noise fixed against full scale: SNR referenced to a sine of the clip level, no
+   clock error). Threshold by PAPR target, dB (today's in brackets):
+
+   | modem | today | best | gain |
+   |---|---|---|---|
+   | narrow-bpsk | (6) 1.6 | 4: 0.6, 3: 0.5 | 1.0-1.1 |
+   | narrow-qpsk | (6) 4.6 | 4: 3.6, 3: 3.5 | 1.0-1.1 |
+   | air-bpsk | (6) 11.9 | 4: 10.6, 3: 10.1 | 1.3-1.8 |
+   | air-qpsk | (6) 14.8 | 4: 13.6, 3: 13.5 | 1.2-1.3 |
+   | narrow-16qam | (8) 13.9 | 7: 13.5 | 0.4 |
+   | narrow-64qam | (9) 19.6 | 8: 19.1 | 0.5 |
+   | air-64qam | (9) 30.3 | 7-8: 29.5 | 0.8 |
+   | narrow-256qam | (11) 26.5 | 9: 25.1 | 1.4 |
+   | air-256qam | (11) 37.0 | 9: 35.4 | 1.6 |
+   | 1024QAM, 4096QAM | (none) | none or 10 | <= 0.2 |
+
+   The dense modems' quieter data (rms 0.3, 10.5 dB to the clip) is their right level, not
+   a waste; the targets of BPSK to 256QAM are 0.4-1.8 dB too cautious. A transmitter
+   policy (the receiver needs nothing), but the sent audio changes (TX_VERSION), and a
+   lower target clips harder: its out-of-band emission and the FM radio model (pre-emphasis,
+   limiter: E36 part 2) must be checked before any change.
+
+Order of value (designs to follow, nothing agreed): (a) lower PAPR targets (0.4-1.8 dB on
+peak-limited channels, transmitter only, cheap; check the spectrum and the FM model); (a2)
+measure with long transmissions or a data-only reference, so the sweeps stop counting the
+louder preamble and headers against the data; (b) air's channel estimate (1.3-1.6 dB, receiver
 only); (c) room's clock: resample by the estimated ratio before the FFT (receiver only,
 ~3 dB at room-1024qam with 30 ppm); (d) the code: a stronger code (format, before the freeze;
 better LLRs and a bit interleaver measured: no gain); then shaping (E36).
