@@ -52,6 +52,11 @@ data class Settings(
     val recentRow: Boolean = true,             // the recent modems as a row above the content (phone, tablet; the author: on)
     val pictureRight: Boolean = false,         // PC receive: the picture on the right (default left, as in ham programs)
     val modemRows: Int = 6,                    // how many modems the transmit list shows at once (3-10)
+    // the transmit list's folders (ROADMAP 1 C+D): each folder's last chosen modem, by
+    // TxModel.folderKeys ("ch:radio", "mod:16QAM", "sstv:PD"), and Phonon grouped by
+    // modulation instead of by channel
+    val folderModems: Map<String, String> = emptyMap(),
+    val groupByModulation: Boolean = false,
     val longAirtimeMin: Int = 10,
     val bigSizes: Boolean = false,             // 2K, 4K and 8K among the size limits (long on air; the author: off, 2K since 2026-12-05)
     val queueGapS: Int = 2,                    // the queue: seconds of silence between two transmissions

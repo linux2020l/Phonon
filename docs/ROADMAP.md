@@ -78,11 +78,13 @@ is tidied, dead bits removed, before the release); the custom band (`@LO-HI`) re
 every modem, the UI keeping the modulation and the options under it (a UI proposal for the
 author). Each new pair checked with `sweep.py` against theory. Step A done 2026-12-10 (TX-9,
 DECISIONS B15: ids 32-41); step B done 2026-12-10 (RX-20: the custom band removed, DECISIONS
-B8 superseded); next C+D (the choice as a tree:
+B8 superseded); C+D done 2026-12-10 (the choice as a tree:
 the tabs Phonon / ML / SSTV / ★ stay; inside, folders, one open at a time, each remembering
 its last mode, a click on a folder picking it; SSTV folders = families; Phonon folders = the
 channel Radio (narrow, fsk4 first) / Room / Close (air, + lo64, analog) / Ultrasound with the
-modulations inside; a setting may group Phonon by modulation instead).
+modulations inside; a setting may group Phonon by modulation instead; defaults Radio
+narrow-bpsk, Room room-qpsk, Close range air-16qam, Ultrasound ultra-bpsk; times on air only for
+the open folder and each closed one's mode). Waits for the author's live look (PC, phone).
 
 **Agreed 2026-12-10, a design before code: update check through GitHub releases.** Once a day
 at start, in the background (never on the UI thread, a short timeout, no network = skipped,

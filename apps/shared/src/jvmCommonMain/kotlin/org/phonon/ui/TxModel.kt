@@ -32,7 +32,7 @@ import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
 /** A modem of the transmit list: its id, its label (with kbit/s), and its family tab. */
-data class ModemChoice(val id: String, val label: String, val family: String) {
+data class ModemChoice(val id: String, val label: String, val family: String, val group: String = "") {
     /** The modem's raw bit rate (kbit/s) from its label "name  (117.3 kbit/s, ...)"; null: analog / SSTV. */
     val rawKbps: Double? get() = Regex("""\(([\d.]+) kbit/s""").find(label)?.groupValues?.get(1)?.toDoubleOrNull()
     /** The name in the lists: the id ("air-16qam"), but a neural modem by its version,
@@ -198,7 +198,78 @@ object TxModel {
         // tabs (the author, 2026-11-29): Phonon = digital + the analog line scan, Neural = "-ml"
         org.phonon.app.CoreModems.choices().map { (id, l) -> ModemChoice(id, l, if (id.endsWith("-ml")) "neural" else "digital") }
             .sortedByDescending { it.rawKbps ?: -1.0 } +
-            org.phonon.app.CoreModems.sstvChoices().map { (id, l) -> ModemChoice(id, l, "sstv") }
+            org.phonon.app.CoreModems.sstvChoices().map { (id, l, fam) -> ModemChoice(id, l, "sstv", fam) }
+    }
+
+    /** A folder of the transmit list (ROADMAP 1 C+D): [key] as remembered in Settings
+     *  ("ch:radio"), its [title] key (passed through tr()), its visible modems fastest first,
+     *  and [chosen]: the modem a click on the folder picks (its last chosen one). */
+    data class ModemFolder(val key: String, val title: String, val modems: List<ModemChoice>, val chosen: ModemChoice)
+
+    // the channel folders in their order, and the modem each one starts with before the user
+    // chose one in it (the author, 2026-12-10)
+    private val channelFolders = listOf("radio" to "Radio", "room" to "Room", "close" to "Close range", "ultra" to "Ultrasound")
+    private val channelDefaults = mapOf("ch:radio" to "narrow-bpsk", "ch:room" to "room-qpsk",
+        "ch:close" to "air-16qam", "ch:ultra" to "ultra-bpsk")
+    // by modulation: from the most robust to the densest, the analog line scan last
+    private val modulationFolders = listOf("FSK", "BPSK", "QPSK", "16QAM", "64QAM", "256QAM", "1024QAM", "4096QAM", "Analog")
+
+    /** The channel folder of a Phonon modem: fsk4 and narrow = Radio, air (with lo64 and the
+     *  analog line scan) = Close range. */
+    private fun channelOf(id: String): String = when {
+        id == "fsk4" || id.startsWith("narrow-") -> "radio"
+        id.startsWith("room-") -> "room"
+        id.startsWith("ultra-") -> "ultra"
+        else -> "close"
+    }
+
+    /** The modulation folder of a Phonon modem ("air-1024qam-lo64" -> 1024QAM, by its main one). */
+    private fun modulationFolderOf(id: String): String = when {
+        id == "fsk4" -> "FSK"
+        id.endsWith("-analog") -> "Analog"
+        else -> modulationOf(id)
+    }
+
+    /** The Settings keys of the folders a modem is in: both Phonon groupings (so switching
+     *  the grouping finds the last choice too), or its SSTV family; none for ML. */
+    internal fun folderKeys(m: ModemChoice): List<String> = when (m.family) {
+        "digital" -> listOf("ch:" + channelOf(m.id), "mod:" + modulationFolderOf(m.id))
+        "sstv" -> listOf("sstv:" + m.group)
+        else -> emptyList()
+    }
+
+    /** The folders of a tab, or null for a flat list (ML, ★). Hidden modems leave them; a
+     *  folder with nothing left is not shown. */
+    fun folders(tab: String, s: Settings = SettingsStore.current): List<ModemFolder>? {
+        val visible = modems.filter { it.family == tab && it.id !in s.hidden }
+        val groups: List<Pair<String, String>> = when (tab) {
+            "digital" -> if (s.groupByModulation) modulationFolders.map { "mod:$it" to it }
+                         else channelFolders.map { (k, t) -> "ch:$k" to t }
+            "sstv" -> visible.map { it.group }.distinct().map { "sstv:$it" to it }
+            else -> return null
+        }
+        return groups.mapNotNull { (key, title) ->
+            val inIt = visible.filter { key in folderKeys(it) }
+            if (inIt.isEmpty()) return@mapNotNull null
+            val want = s.folderModems[key] ?: channelDefaults[key]
+            ModemFolder(key, title, inIt, inIt.firstOrNull { it.id == want } ?: inIt.first())
+        }
+    }
+
+    /** A click on a folder: its last chosen modem, or, when that one cannot carry the
+     *  content (the analog line scan and a file), the fastest one in it that can. */
+    fun pickFolder(f: ModemFolder) {
+        val m = f.chosen.takeIf { canCarry(it.id) } ?: f.modems.firstOrNull { canCarry(it.id) } ?: return
+        pick(m.id)
+    }
+
+    /** The modems whose time on air a tab shows: a flat list's all, of folders the open
+     *  one's (the one holding the modem) and each closed one's chosen. */
+    fun airtimeList(tab: String, s: Settings = SettingsStore.current): List<ModemChoice> {
+        val fs = folders(tab, s) ?: return modems.filter {
+            if (tab == "fav") it.id in s.favourites else it.family == tab && it.id !in s.hidden
+        }
+        return fs.flatMap { f -> if (f.modems.any { it.id == modem }) f.modems else listOf(f.chosen) }
     }
 
     /** The user chose [id] (a list, the recent row, the channel test): it becomes the modem
@@ -208,9 +279,12 @@ object TxModel {
     fun pick(id: String) {
         modem = id
         val s = SettingsStore.current
-        if (s.recentUse.firstOrNull() == id && id in s.recentModems) return    // nothing to save
+        // its folders remember it (a click on the folder picks it again)
+        val keys = modems.firstOrNull { it.id == id }?.let(::folderKeys).orEmpty().filter { s.folderModems[it] != id }
+        if (keys.isEmpty() && s.recentUse.firstOrNull() == id && id in s.recentModems) return    // nothing to save
         SettingsStore.update { it.copy(recentModems = placeRecent(it.recentModems, it.recentUse, id),
-            recentUse = (listOf(id) + (it.recentUse - id)).take(RECENT_SLOTS * 2)) }
+            recentUse = (listOf(id) + (it.recentUse - id)).take(RECENT_SLOTS * 2),
+            folderModems = it.folderModems + keys.associateWith { id }) }
     }
 
     /** The row's places after choosing [id]: a modem already there keeps its place; a new

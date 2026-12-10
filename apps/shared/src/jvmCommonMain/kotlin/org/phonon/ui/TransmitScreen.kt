@@ -237,10 +237,13 @@ private fun TxModems() {
     val t = TxModel
     val s = SettingsStore.current
     val fams = listOf("digital" to tr("Phonon"), "neural" to tr("ML"), "sstv" to tr("SSTV"), "fav" to tr("★"))
-    val list = t.modems.filter { m ->
+    // Phonon and SSTV in folders (ROADMAP 1 C+D), as on the PC (TransmitDesktop TxModemTable)
+    val folders = t.folders(t.family, s)
+    val list = if (folders != null) folders.flatMap { it.modems } else t.modems.filter { m ->
         if (t.family == "fav") m.id in s.favourites else m.family == t.family && m.id !in s.hidden
     }
-    LaunchedEffect(t.family, t.encodeVersion) { t.computeAirtimes(list) }
+    val open = folders?.firstOrNull { f -> f.modems.any { it.id == t.modem } }?.key
+    LaunchedEffect(t.family, t.encodeVersion, open, s.groupByModulation) { t.computeAirtimes(t.airtimeList(t.family, s)) }
     val pulse = airtimePulse(t.encoding || t.airtimesPending)
     Section(tr("Modem")) {
         Segmented(null, fams, t.family) { t.family = it }
@@ -270,10 +273,33 @@ private fun TxModems() {
         if (list.any { !t.canCarry(it.id) }) Hint(tr("Greyed out: these modes carry a picture only."))
         Column(Modifier.heightIn(max = (52 * s.modemRows).dp).nestedScroll(edge).verticalScroll(rememberScrollState())) {
             // a row of its own: an airtime that arrives composes its row, not the list
-            list.forEach { m -> key(m.id) { PhoneModemRow(m, pulse) } }
+            if (folders == null) list.forEach { m -> key(m.id) { PhoneModemRow(m, pulse) } }
+            else folders.forEach { f ->
+                key(f.key) { PhoneFolderRow(f, f.key == open, pulse) }
+                if (f.key == open) f.modems.forEach { m -> key(m.id) { PhoneModemRow(m, pulse) } }
+            }
         }
         LongAirtimeNote()
         Hint(tr("Time on air for this content with each modem's defaults."))
+    }
+}
+
+/** A folder's row in the phone's list (52 dp, as a modem's): ▶ / ▼, its title, and when
+ *  closed its last chosen modem with its time on air; a tap picks that modem. */
+@Composable
+private fun PhoneFolderRow(f: TxModel.ModemFolder, open: Boolean, pulse: () -> Float) {
+    val t = TxModel
+    val ok = f.modems.any { t.canCarry(it.id) }
+    val air by androidx.compose.runtime.remember(f.chosen.id) { androidx.compose.runtime.derivedStateOf { t.airtimes[f.chosen.id] } }
+    Row(Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(8.dp))
+        .clickable(enabled = ok && !open) { t.pickFolder(f) }.padding(horizontal = 12.dp).alpha(if (ok) 1f else 0.38f),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(if (open) "▼" else "▶", Modifier.width(24.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(tr(f.title), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        if (open) return@Row
+        Text(f.chosen.listName, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        val can = t.canCarry(f.chosen.id)
+        AirtimeCell(if (can) air else null, can && (t.encoding || t.airtimesPending), pulse, Modifier.width(64.dp), 12.sp)
     }
 }
 

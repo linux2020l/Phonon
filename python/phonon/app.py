@@ -47,7 +47,7 @@ def modems() -> list[str]:
 
 def sstv_modes() -> list[str]:
     """Classic SSTV modes as the apps name them: "sstv-pd-120", ..."""
-    return [m for m, _ in call_json("sstv_choices")]
+    return [m[0] for m in call_json("sstv_choices")]
 
 
 def fec_names() -> list[str]:

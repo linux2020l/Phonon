@@ -191,8 +191,9 @@ object CoreModems {
     /** Our modems: (id, label) in the core's table order. */
     fun choices(): List<Pair<String, String>> = pairs(Core.str("modem_choices"))
 
-    /** The classic SSTV modes: (id "sstv-...", label). */
-    fun sstvChoices(): List<Pair<String, String>> = pairs(Core.str("sstv_choices"))
+    /** The classic SSTV modes: (id "sstv-...", label, family "Martin", "PD", ...). */
+    fun sstvChoices(): List<Triple<String, String, String>> =
+        CoreJson.decodeFromString<List<List<String>>>(Core.str("sstv_choices")).map { Triple(it[0], it[1], it[2]) }
 
     /** Net data rate, bit/s, with the modem's defaults. */
     fun netRate(modem: String): Double = Core.str("net_rate", modem).toDouble()

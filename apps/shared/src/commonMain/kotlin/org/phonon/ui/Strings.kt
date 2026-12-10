@@ -432,6 +432,12 @@ val UK: Map<String, String> = mapOf(
     "Phonon analog" to "Phonon аналогові",
     "Classic SSTV" to "Класичне SSTV",
     "%d of %d shown · tap to choose" to "показано %d з %d · торкніться, щоб вибрати",
+    "Room" to "Кімната",
+    "Close range" to "Поруч",
+    "Ultrasound" to "Ультразвук",
+    "Group Phonon by modulation" to "Групувати Phonon за модуляцією",
+    "folders BPSK, QPSK, 16QAM, ... instead of Radio / Room / Close range / Ultrasound" to
+        "теки BPSK, QPSK, 16QAM, ... замість Радіостанція / Кімната / Поруч / Ультразвук",
     "Hidden modes leave the transmit list only: everything is still received." to
         "Приховані режими зникають лише зі списку передачі: приймається все, як і раніше.",
     "List height" to "Висота списку",

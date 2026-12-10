@@ -61,9 +61,11 @@ pub fn sstv_mode(modem: &str) -> Result<&'static ic::sstv::Mode> {
 
 /// The SSTV modes for the modem list: ("sstv-robot-36", "SSTV Robot 36  (37 s, 320x240)"),
 /// by family as the table lists them.
-pub fn sstv_choices() -> Vec<(String, String)> {
+pub fn sstv_choices() -> Vec<(String, String, String)> {
+    // the family third: the apps' SSTV folders (Martin, Scottie, PD, ...)
     ic::sstv::modes().iter()
-        .map(|m| (format!("sstv-{}", m.key), format!("SSTV {}  ({:.0} s, {}x{})", m.name, m.seconds() + 0.9, m.width, m.height)))
+        .map(|m| (format!("sstv-{}", m.key), format!("SSTV {}  ({:.0} s, {}x{})", m.name, m.seconds() + 0.9, m.width, m.height),
+                  m.family.to_string()))
         .collect()
 }
 

@@ -272,6 +272,8 @@ private fun ModesSection() {
             }
         }
         Hint(tr("Hidden modes leave the transmit list only: everything is still received."))
+        SwitchRow(tr("Group Phonon by modulation"), tr("folders BPSK, QPSK, 16QAM, ... instead of Radio / Room / Close range / Ultrasound"),
+            s.groupByModulation) { on -> SettingsStore.update { it.copy(groupByModulation = on) } }
         LabeledSlider(tr("List height"), s.modemRows.toFloat(), 3f..10f, 6, { "${(it + 0.5f).toInt()} modems" }) { v ->
             SettingsStore.update { it.copy(modemRows = (v + 0.5f).toInt()) }
         }

@@ -130,10 +130,10 @@ class CoreContractTest {
 
     @Test
     fun modemAndProbeAnswersMatchTheKotlinClasses() {
-        // the lists: [id, label] pairs
-        for (call in listOf("modem_choices", "sstv_choices")) {
+        // the lists: [id, label] pairs; SSTV [id, label, family]
+        for ((call, n) in listOf("modem_choices" to 2, "sstv_choices" to 3)) {
             val list = strict.decodeFromString<List<List<String>>>(Core.str(call))
-            assertTrue(list.size > 10 && list.all { it.size == 2 }, "$call: $list")
+            assertTrue(list.size > 10 && list.all { it.size == n }, "$call: $list")
         }
         // the probe played straight into the analysis (left channel, 0.5 s of quiet around it)
         val st = Core.bytes("probe_pcm16", "both", 1.0)
