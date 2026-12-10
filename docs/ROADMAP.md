@@ -193,8 +193,8 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   system loses 2.4-5.2 dB more than its OFDM block even at 0 ppm (suspects: the Doppler
   pilot's jitter, its power share, start / frequency estimates): find which; (b) air's
   channel estimate 1.3-1.6 dB (receiver only); (c) room: resample by the clock ratio
-  before the FFT (~3 dB at room-1024qam, 30 ppm); (d) the code 1.3-2.5 dB: better LLRs
-  first, a stronger code before the freeze.
+  before the FFT (~3 dB at room-1024qam, 30 ppm); (d) the code 1.3-2.5 dB: only a stronger
+  code helps (format, before the freeze; exact LLRs and a bit interleaver: no gain).
 - narrow on FM: a lower PAPR target (B7) and narrow-64qam's floor through the FM model with
   --fm-comp; a constant-envelope (CPM) modem only if radios still need it (at most 3-5 dB).
 - A chirp (LoRa-like) text mode for SSB / HF: ~27 bit/s from ~-20 dB (3 kHz), 15 dB below

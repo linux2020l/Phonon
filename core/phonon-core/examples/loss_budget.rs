@@ -223,21 +223,63 @@ fn crossing(points: &[(f64, f64)]) -> Option<f64> {
 
 /// FER of `n_blocks` blocks of ideal points of modulation `m` with code `k` at Es/N0 `snr`.
 fn part_b_fer(m: &Modulation, k: usize, depth: usize, snr_db: f64, n_blocks: usize, seed: u64) -> f64 {
+    part_b_var(m, k, depth, snr_db, n_blocks, seed, false, false)
+}
+
+/// Exact per-bit LLRs (log-sum-exp over the axis's levels, the true noise) instead of
+/// max-log: what a receiver-only demapper change could win.
+fn exact_llr(a: &Axis, z: &[Complex64], sigma: f64) -> Vec<f64> {
+    let s = if a.axes == 1 { sigma } else { sigma / a.scale };   // noise in level units
+    let mut out = Vec::with_capacity(z.len() * a.nbits * a.axes);
+    for c in z {
+        let xs = if a.axes == 1 { vec![c.re] } else { vec![c.re / a.scale, c.im / a.scale] };
+        for x in xs {
+            let lp: Vec<f64> = a.levels.iter().map(|&l| -(x - l) * (x - l) / (2.0 * s * s)).collect();
+            for j in 0..a.nbits {
+                let lse = |bit: u8| {
+                    let v: Vec<f64> = lp.iter().enumerate().filter(|(k, _)| a.gray[k * a.nbits + j] == bit).map(|(_, &v)| v).collect();
+                    let m = v.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+                    m + v.iter().map(|x| (x - m).exp()).sum::<f64>().ln()
+                };
+                out.push(lse(0) - lse(1));
+            }
+        }
+    }
+    out
+}
+
+/// Part B with the two variants: `exact` LLRs (receiver only), `shuffle` = an ideal bit
+/// interleaver over the whole block (a transmitter change: today a byte's 8 bits of one
+/// codeword stay together in 1-2 cells, PROTOCOL's byte interleaving).
+#[allow(clippy::too_many_arguments)]
+fn part_b_var(m: &Modulation, k: usize, depth: usize, snr_db: f64, n_blocks: usize, seed: u64,
+              exact: bool, shuffle: bool) -> f64 {
     let a = axis_of(m);
     let sigma = (1.0 / lin(snr_db) / 2.0).sqrt();   // per real axis, unit-energy points
     let mut rng = Rng::new(seed);
     let (mut ok, mut all) = (0, 0);
     for _ in 0..n_blocks {
         let (block, msgs) = random_block(k, depth, &mut rng);
-        let mut bits = bits_of(&block);
-        bits.resize(bits.len().div_ceil(m.bpc) * m.bpc, 0);
+        let plain = bits_of(&block);
+        let nb = plain.len();
+        // a fixed random permutation of the block's bits (Fisher-Yates, seeded)
+        let perm: Vec<usize> = if shuffle {
+            let mut p: Vec<usize> = (0..nb).collect();
+            let mut r = Rng::new(0xB17);
+            for i in (1..nb).rev() { p.swap(i, (r.next_u64() % (i as u64 + 1)) as usize); }
+            p
+        } else { (0..nb).collect() };
+        let mut bits = vec![0u8; nb];
+        for i in 0..nb { bits[perm[i]] = plain[i]; }
+        bits.resize(nb.div_ceil(m.bpc) * m.bpc, 0);
         let z: Vec<Complex64> = bits.chunks(m.bpc).map(|b| {
             let p = a.point(b);
             let n = if a.axes == 1 { Complex64::new(sigma * rng.normal(), 0.0) }
                     else { Complex64::new(sigma * rng.normal(), sigma * rng.normal()) };
             p + n
         }).collect();
-        let llr = a.llr(&z, &vec![1.0; z.len()]);
+        let raw = if exact { exact_llr(&a, &z, sigma) } else { a.llr(&z, &vec![1.0; z.len()]) };
+        let llr: Vec<f64> = (0..nb).map(|i| raw[perm[i]]).collect();
         ok += count_ok(&llr, &msgs, k, depth);
         all += depth;
     }
@@ -271,6 +313,32 @@ fn part_b() {
         rows.push((name, bound, thr));
     }
     let _ = rows;
+}
+
+/// Part B's split of the code's loss: max-log vs exact LLRs, byte layout vs an ideal bit
+/// interleaver (thresholds at FER_TARGET, Es/N0 per cell, minus the bound).
+fn part_b_variants() {
+    let out_dir = root().join("out/e37");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let mut csv = std::fs::File::create(out_dir.join("part_b_variants.csv")).unwrap();
+    writeln!(csv, "modulation,variant,snr_db,fer").unwrap();
+    println!("part B variants: dB above the BICM bound");
+    println!("{:<9} {:>8} {:>8} {:>8} {:>8} {:>8}", "mod", "bound", "maxlog", "exact", "shuffle", "both");
+    for name in MODULATIONS {
+        let m = modulation(name).unwrap();
+        let fec = if matches!(name, "bpsk" | "qpsk") { "ldpc12" } else { "ldpc23" };
+        let k = ldpc::k_of(fec).unwrap();
+        let bound = bicm_bound(&m, k as f64 / ldpc::N as f64);
+        let grid: Vec<f64> = (0..25).map(|i| ((bound + 0.25 * i as f64) * 100.0).round() / 100.0).collect();
+        let mut cells = vec![];
+        for (vn, ex, sh) in [("maxlog", false, false), ("exact", true, false), ("shuffle", false, true), ("both", true, true)] {
+            let fers = par_map(grid.len(), |i| part_b_var(&m, k, 4, grid[i], 60, 1000 + i as u64, ex, sh));
+            let pts: Vec<(f64, f64)> = grid.iter().cloned().zip(fers).collect();
+            for (s, f) in &pts { writeln!(csv, "{name},{vn},{s:.2},{f:.4}").unwrap(); }
+            cells.push(crossing(&pts).map_or("-".into(), |t| format!("{:.2}", t - bound)));
+        }
+        println!("{:<9} {:>8.2} {:>8} {:>8} {:>8} {:>8}", name, bound, cells[0], cells[1], cells[2], cells[3]);
+    }
 }
 
 // ---------- part A: the whole OFDM block ----------
@@ -470,8 +538,9 @@ fn main() {
     let rest: Vec<String> = args.iter().skip(1).filter(|a| !a.starts_with("--")).cloned().collect();
     match args.first().map(|s| s.as_str()) {
         Some("b") => part_b(),
+        Some("b2") => part_b_variants(),
         Some("a") => part_a(&rest, sign),
         Some("check") => check(),
-        _ => eprintln!("usage: loss_budget b | a MODEM... [--ratio-plus] | check"),
+        _ => eprintln!("usage: loss_budget b | b2 | a MODEM... [--ratio-plus] | check"),
     }
 }

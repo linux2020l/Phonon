@@ -94,7 +94,7 @@ How to read:
 | E34 | 12-05 | Which number shows a packet's FEC margin | corrected bytes (rx::margin_class), not iterations |
 | E35 | 12-05 | The neural modems on narrow through an FM radio; then V2 fine-tuned (V2rf) | they work: -0.4 dB vs air from 8 dB CNR, ~20.5 dB at 4 dB; clock tracking needed; digital / SSTV need 4-10x the time; V2rf: +3-5 dB at 0-2 dB, green / magenta edges sharp, own id |
 | E36 | 12-10 | Other modulations: hierarchical, constant envelope, shaping, chirps | hierarchical: no gain for a small preview; constant envelope: at most 3-5 dB (crest), cheaper PAPR work first; shaping 0.4-1.9 dB, but the dense modems sit 4-8 dB above the BICM bound (find that first); CSS: 27 bit/s from ~-20 dB, an HF text mode of its own |
-| E37 | 12-10 | Loss budget of the OFDM modems against the BICM bound | code 1.3-2.5 dB; narrow PHY 0.4-1.0; air channel estimate 1.3-1.6; air whole system +2.4-5.2 at 0 ppm (unexplained, next); room pays ~3 dB for 30 ppm (no pilot); sparse modems lose 2-3 dB, no surprise; 2-3 dB of E36's gap was accounting |
+| E37 | 12-10 | Loss budget of the OFDM modems against the BICM bound | code 1.3-2.5 dB (the code itself: exact LLRs, bit interleaver no gain); narrow PHY 0.4-1.0; air channel estimate 1.3-1.6; air whole system +2.4-5.2 at 0 ppm (unexplained, next); room pays ~3 dB for 30 ppm (no pilot); sparse modems lose 2-3 dB, no surprise; 2-3 dB of E36's gap was accounting |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -2692,11 +2692,17 @@ Findings:
 1. **The sparse modems lose too**: narrow BPSK / QPSK 2.0-2.1 dB from the bound to the
    block's threshold (code 1.3-1.4, phy 0.7), air 2.6-3.1. Not a dense-only problem, but
    small there: no surprise hidden in them.
-2. **The code costs 1.3 dB (BPSK) to 2.5 dB (4096QAM)**: a regular column-weight-3 LDPC
-   of 2040 bits with min-sum gives ~1.3 dB on its own; the growth with density is max-log
-   and Gray labels with a byte's bits kept together (8 bits of one codeword in 1-2 cells).
-   Known remedies: an irregular / longer code (format change), exact or corrected LLRs
-   (receiver only, part of the max-log share), a bit interleaver within the block (format).
+2. **The code costs 1.3 dB (BPSK) to 2.5 dB (4096QAM)**, and it is the code itself:
+   `loss_budget b2` (out/e37/part_b_variants.csv) gives the same thresholds with exact
+   LLRs (log-sum-exp, the true noise) instead of max-log, and with an ideal bit
+   interleaver over the block instead of today's byte layout, within +-0.2 dB (the
+   measurement's noise, 240 codewords a point), e.g. 4096QAM 2.50 / 2.49 / 2.72 / 2.69.
+   So neither a demapper change nor a bit interleaver is worth doing. What is left: the
+   regular column-weight-3 LDPC of 2040 bits with normalized min-sum (~1.3 dB on BPSK) and
+   its mismatch with the unequal bit reliabilities of dense Gray QAM (the growth to 2.5
+   dB). Remedies are format changes: an irregular code (degree profile for the modulation),
+   a longer code, or multilevel coding; a good code of this length sits ~0.8-1 dB from the
+   bound, so ~0.5 dB (BPSK) to ~1.5 dB (4096QAM) is within reach.
 3. **The narrow PHY is good** (0.4-1.0 dB); air's channel estimate costs 1.3-1.6 dB
    (freq_smooth 0, ~6 pilot looks per carrier against narrow's ~11): a receiver-only fix.
 4. **The system adds 1-2 dB on narrow dense and 2.4-5.2 dB on air dense**, at 0 ppm. Air's
@@ -2715,5 +2721,5 @@ Findings:
 Order of value (designs to follow, nothing agreed): (a) air's system loss (~4 dB at
 1024QAM): find which part, then fix; (b) air's channel estimate (1.3-1.6 dB, receiver
 only); (c) room's clock: resample by the estimated ratio before the FFT (receiver only,
-~3 dB at room-1024qam with 30 ppm); (d) the code: better LLRs first (receiver), a stronger
-code later (format, before the freeze); then shaping (E36).
+~3 dB at room-1024qam with 30 ppm); (d) the code: a stronger code (format, before the freeze;
+better LLRs and a bit interleaver measured: no gain); then shaping (E36).
