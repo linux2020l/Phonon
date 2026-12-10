@@ -83,10 +83,10 @@ pub struct PartParams {
 
 impl PartParams {
     pub fn from_header(h: &Header) -> Option<PartParams> {
-        let ldpc_k = ldpc::k_of(&h.fec)?;
+        let fec = ldpc::name_of(&h.fec)?;
         // (a header's depth is never 0: the transmitter writes the depth it used)
         Some(PartParams { modem: h.modem.clone(), fec: h.fec.clone(),
-                          block: BlockParams { ldpc_k, depth: (h.depth as usize).max(1) } })
+                          block: BlockParams { fec, depth: (h.depth as usize).max(1) } })
     }
 
     pub fn block_samples(&self, m: &RxModem) -> i64 {

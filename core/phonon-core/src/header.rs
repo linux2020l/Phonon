@@ -39,8 +39,11 @@ pub const MODEM_IDS: [Option<&str>; 42] = [
     Some("ultra-1024qam"), Some("ultra-4096qam"),
 ];
 /// FEC ids (on air: append only; None = retired). 0 was packet Reed-Solomon, removed
-/// 2026-12-10 (DECISIONS D1, DESIGN E38: LDPC never worse at the same rate).
-pub const FEC_IDS: [Option<&str>; 4] = [None, Some("ldpc"), Some("ldpc23"), Some("ldpc12")];
+/// 2026-12-10 (DECISIONS D1, DESIGN E38: LDPC never worse at the same rate). 1-3: the
+/// first, regular LDPC codes (received only since 2026-12-10, until the format freeze);
+/// 4-6: the 5G NR codes (DECISIONS D1, DESIGN E39), what the transmitter sends.
+pub const FEC_IDS: [Option<&str>; 7] = [None, Some("ldpc-reg"), Some("ldpc23-reg"), Some("ldpc12-reg"),
+                                        Some("ldpc"), Some("ldpc23"), Some("ldpc12")];
 
 /// How the objects form the picture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

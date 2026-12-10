@@ -26,6 +26,8 @@ pub const F_BIT0: f64 = 1300.0;
 const VIS_LEADER_MS: f64 = 300.0;
 const VIS_BREAK_MS: f64 = 10.0;
 const VIS_BIT_MS: f64 = 30.0;
+/// The least share of a leader half's energy in the leader tone (find_vis).
+const LEADER_MIN_TONE: f64 = 0.10;
 pub const EXT_VIS: u32 = 0x23;
 
 pub const RX_SR: f64 = 12000.0;
@@ -716,11 +718,18 @@ pub fn find_vis(bb: &Baseband, start_s: f64) -> Vec<(f64, f64)> {
         if o.abs() >= 250.0 {
             continue;
         }
+        // each part's share of the band's energy in that one tone (1 = a pure tone)
+        let lead1 = bb.tone_exact(F_LEADER + o, ti + 0.02, ti + 0.28);
+        let lead2 = bb.tone_exact(F_LEADER + o, ti + 0.33, ti + 0.59);
         let e = bb.tone_exact(F_SYNC + o, ti + 0.301, ti + 0.309)
             + bb.tone_exact(F_SYNC + o, ti + 0.612, ti + 0.638)
-            + bb.tone_exact(F_LEADER + o, ti + 0.02, ti + 0.28)
-            + bb.tone_exact(F_LEADER + o, ti + 0.33, ti + 0.59);
-        score[i] = if e > 1.2 { e } else { 0.0 };
+            + lead1 + lead2;
+        // Both leader halves must be a tone, not only the sum: the two short windows
+        // (break, start bit) alone reached 1.24 on Phonon's own hopping 4-FSK header
+        // (leader 0.02 / 0.00) and started a false Martin M2 (2026-12-11). A real leader
+        // still has 0.26-0.38 where the detector gives up (-2 ... -4 dB in 3 kHz), 0.5 at
+        // 0 dB, 0.9 at 10 dB.
+        score[i] = if e > 1.2 && lead1 >= LEADER_MIN_TONE && lead2 >= LEADER_MIN_TONE { e } else { 0.0 };
     }
     let mut out = vec![];
     let mut i = 0;

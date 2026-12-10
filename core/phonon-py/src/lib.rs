@@ -29,21 +29,22 @@ fn fountain_coefficients(image_id: u16, esi: u16, k: usize) -> Vec<bool> {
 
 /// LDPC: the edges (check, variable) of H, for comparing with ldpc.parity_check_edges.
 #[pyfunction]
-fn ldpc_edges(k: usize) -> PyResult<(Vec<u32>, Vec<u32>)> {
-    let c = ldpc_code(k)?;
+fn ldpc_edges(fec: &str) -> PyResult<(Vec<u32>, Vec<u32>)> {
+    let c = ldpc_code(fec)?;
     Ok((c.chk.clone(), c.var.clone()))
 }
 
-fn ldpc_code(k: usize) -> PyResult<&'static ic::ldpc::Code> {
-    ic::ldpc::code(k).ok_or_else(|| PyValueError::new_err(format!("no LDPC code with k = {k}")))
+/// A code by FEC name (ldpc::NAMES: the 5G NR codes, and the regular ones as "-reg").
+fn ldpc_code(fec: &str) -> PyResult<&'static ic::ldpc::Code> {
+    ic::ldpc::code_of(fec).ok_or_else(|| PyValueError::new_err(format!("no LDPC code {fec:?}")))
 }
 
 #[pyfunction]
-fn ldpc_encode<'py>(py: Python<'py>, message: &[u8], k: usize) -> PyResult<Bound<'py, PyBytes>> {
-    let c = ldpc_code(k)?;
+fn ldpc_encode<'py>(py: Python<'py>, message: &[u8], fec: &str) -> PyResult<Bound<'py, PyBytes>> {
+    let c = ldpc_code(fec)?;
     c.encode(message)
         .map(|cw| PyBytes::new(py, &cw))
-        .ok_or_else(|| PyValueError::new_err(format!("message must be {} bytes", k / 8)))
+        .ok_or_else(|| PyValueError::new_err(format!("message must be {} bytes", c.k / 8)))
 }
 
 /// OFDM transmitter by modem name: samples of one block. papr_reduction=False: without

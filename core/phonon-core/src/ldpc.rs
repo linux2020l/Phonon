@@ -1,9 +1,15 @@
 //! LDPC codes with soft-decision decoding (PROTOCOL 7.2).
 //!
-//! Every codeword is N = 2040 bits (255 bytes); the rate is set by the message bits K:
-//! "ldpc" 1784 (7/8), "ldpc23" 1360 (2/3), "ldpc12" 1016 (1/2). The parity-check matrix
-//! H is BUILT by a normative procedure (column weight 3, no 4-cycles where avoidable,
-//! lowest degree, fmix32 tie-break), so it is not stored anywhere: [`Code::new`] builds it.
+//! Every codeword is N = 2040 bits (255 bytes) on air; the rate is set by the message
+//! bits K: 1784 (7/8), 1360 (2/3), 1016 (1/2). Two families, by FEC name (on air:
+//! header.FEC_IDS):
+//! - "ldpc", "ldpc23", "ldpc12": the 5G NR codes (3GPP TS 38.212), rate-matched to 2040
+//!   bits (`ldpc_nr.rs`; DECISIONS D1, DESIGN E39: 0.3-0.7 dB stronger). The transmitter
+//!   sends these. Their H has more columns than bits sent (punctured and filler bits).
+//! - "ldpc-reg", "ldpc23-reg", "ldpc12-reg": the first, regular codes (column weight 3),
+//!   received only (until the format freeze), so older transmissions still decode. Their
+//!   H is BUILT by a normative procedure (no 4-cycles where avoidable, lowest degree,
+//!   fmix32 tie-break): [`Code::regular`].
 //!
 //! The decoder is a LAYERED normalized min-sum (factor 0.8, up to 50 iterations, early
 //! stop when all checks hold). It replaced the first flooding schedule
@@ -17,9 +23,12 @@
 use std::sync::OnceLock;
 
 use crate::hash::fmix32;
+use crate::ldpc_nr::NrCode;
 
+/// Bits of a codeword on air.
 pub const N: usize = 2040;
 pub const COL_WEIGHT: usize = 3;
+/// The min-sum normalization of the regular codes (each 5G NR code has its own, NrCode).
 pub const NORMALIZATION: f32 = 0.8;
 /// Codewords decoded side by side, one SIMD lane each (B2).
 const LANES: usize = 8;
@@ -27,14 +36,23 @@ pub const MAX_ITERATIONS: u32 = 50;
 /// The most edges of one check in the three codes (24 in the rate 7/8 one).
 const MAX_CHECK_DEGREE: usize = 32;
 pub const CODEWORD_BYTES: usize = N / 8;
-const WORDS: usize = N.div_ceil(64); // 32 u64 per bit-packed row of H
+/// The LLR of a filler bit (known 0): large, finite (f32, no inf - inf in the decoder).
+const KNOWN_LLR: f32 = 1000.0;
+
+/// The FEC names, the 5G NR codes first; index i and i + 3 have the same K.
+pub const NAMES: [&str; 6] = ["ldpc", "ldpc23", "ldpc12", "ldpc-reg", "ldpc23-reg", "ldpc12-reg"];
+
+/// The static name of `fec` (one of NAMES), e.g. for a name read from a header.
+pub fn name_of(fec: &str) -> Option<&'static str> {
+    NAMES.iter().copied().find(|&n| n == fec)
+}
 
 /// Message bits of the codes, by FEC name (the names are on air: header.FEC_IDS).
 pub fn k_of(fec: &str) -> Option<usize> {
     match fec {
-        "ldpc" => Some(1784),
-        "ldpc23" => Some(1360),
-        "ldpc12" => Some(1016),
+        "ldpc" | "ldpc-reg" => Some(1784),
+        "ldpc23" | "ldpc23-reg" => Some(1360),
+        "ldpc12" | "ldpc12-reg" => Some(1016),
         _ => None,
     }
 }
@@ -42,19 +60,31 @@ pub fn k_of(fec: &str) -> Option<usize> {
 /// One LDPC code: H as edges, the systematic encoder and the decoder's tables.
 pub struct Code {
     pub k: usize,
+    /// Columns of H (bits of the whole codeword): N for a regular code, more for 5G NR.
+    pub n: usize,
     /// Edges (check, variable) of H, sorted by check, then variable.
     pub chk: Vec<u32>,
     pub var: Vec<u32>,
     /// First edge of every check (checks are contiguous in `chk`), plus the end.
     starts: Vec<usize>,
-    /// Where the message bits sit in the codeword (the non-pivot columns, ascending).
+    /// Where the message bits sit in the codeword (regular: the non-pivot columns,
+    /// ascending; 5G NR: columns 0 .. K-1).
     pub info: Vec<u32>,
     pivots: Vec<u32>,
     /// Rows of H in reduced row echelon form (bit-packed), one per pivot.
-    reduced: Vec<[u64; WORDS]>,
+    reduced: Vec<Vec<u64>>,
+    /// The column of each of the N bits on air, in air order (regular: 0 .. N-1).
+    pub sent: Vec<u32>,
+    /// Filler columns, always 0 (5G NR shortening; regular: none).
+    known: Vec<u32>,
+    /// The min-sum normalization factor of this code.
+    pub factor: f32,
+    /// Per message bit: its position on air, or None if it is punctured (5G NR: the
+    /// first 2Z columns).
+    pub info_air: Vec<Option<u32>>,
 }
 
-fn get(row: &[u64; WORDS], col: usize) -> bool {
+fn get(row: &[u64], col: usize) -> bool {
     (row[col / 64] >> (col % 64)) & 1 == 1
 }
 
@@ -113,59 +143,122 @@ fn build_edges(k: usize) -> (Vec<u32>, Vec<u32>) {
     edges.into_iter().unzip()
 }
 
+/// Gauss-Jordan elimination of H (m checks over n columns, edges `chk`/`var`) over GF(2),
+/// trying the columns in `order`: (the pivot columns in that order, the reduced rows).
+fn eliminate(m: usize, n: usize, chk: &[u32], var: &[u32], order: impl Iterator<Item = usize>) -> (Vec<u32>, Vec<Vec<u64>>) {
+    let words = n.div_ceil(64);
+    let mut h = vec![vec![0u64; words]; m];
+    for (&c, &v) in chk.iter().zip(var) {
+        h[c as usize][v as usize / 64] |= 1 << (v % 64);
+    }
+    let mut pivots = Vec::with_capacity(m);
+    let mut row = 0;
+    for col in order {
+        let Some(p) = (row..m).find(|&r| get(&h[r], col)) else { continue };
+        h.swap(row, p);
+        let pivot = h[row].clone();
+        for (r, hr) in h.iter_mut().enumerate() {
+            if r != row && get(hr, col) {
+                hr.iter_mut().zip(&pivot).for_each(|(a, b)| *a ^= b);
+            }
+        }
+        pivots.push(col as u32);
+        row += 1;
+        if row == m {
+            break;
+        }
+    }
+    h.truncate(pivots.len());
+    (pivots, h)
+}
+
+/// The first edge of every check in edges sorted by check, plus the end.
+fn check_starts(chk: &[u32]) -> Vec<usize> {
+    let mut starts: Vec<usize> = (0..chk.len()).filter(|&i| i == 0 || chk[i] != chk[i - 1]).collect();
+    starts.push(chk.len());
+    assert!(starts.windows(2).all(|w| w[1] - w[0] <= MAX_CHECK_DEGREE), "a check with too many edges");
+    starts
+}
+
 impl Code {
-    /// Build a code with `k` message bits (a few ms). Use [`code`] for a cached one.
-    pub fn new(k: usize) -> Code {
+    /// The regular code with `k` message bits (received only; a few ms). Use [`code_of`]
+    /// for a cached one.
+    pub fn regular(k: usize) -> Code {
         let m = N - k;
         let (chk, var) = build_edges(k);
-        let mut starts: Vec<usize> = (0..chk.len()).filter(|&i| i == 0 || chk[i] != chk[i - 1]).collect();
-        starts.push(chk.len());
-
-        // Gauss-Jordan elimination of H over GF(2): the pivots and the reduced rows.
-        let mut h = vec![[0u64; WORDS]; m];
-        for (&c, &v) in chk.iter().zip(&var) {
-            h[c as usize][v as usize / 64] |= 1 << (v % 64);
-        }
-        let mut pivots = Vec::with_capacity(m);
-        let mut row = 0;
-        for col in 0..N {
-            let Some(p) = (row..m).find(|&r| get(&h[r], col)) else { continue };
-            h.swap(row, p);
-            let pivot = h[row];
-            for r in 0..m {
-                if r != row && get(&h[r], col) {
-                    for w in 0..WORDS {
-                        h[r][w] ^= pivot[w];
-                    }
-                }
-            }
-            pivots.push(col as u32);
-            row += 1;
-            if row == m {
-                break;
-            }
-        }
+        let starts = check_starts(&chk);
+        // pivots: the columns that are not a sum of the columns before them
+        let (pivots, reduced) = eliminate(m, N, &chk, &var, 0..N);
         let is_pivot = {
             let mut p = vec![false; N];
             pivots.iter().for_each(|&c| p[c as usize] = true);
             p
         };
         let info: Vec<u32> = (0..N as u32).filter(|&c| !is_pivot[c as usize]).take(k).collect();
-        h.truncate(pivots.len());
-        assert!(starts.windows(2).all(|w| w[1] - w[0] <= MAX_CHECK_DEGREE), "a check with too many edges");
-        Code { k, chk, var, starts, info, pivots, reduced: h }
+        Code { k, n: N, chk, var, starts, info, pivots, reduced, sent: (0..N as u32).collect(), known: Vec::new(),
+               factor: NORMALIZATION, info_air: Vec::new() }.with_info_air()
+    }
+
+    fn with_info_air(mut self) -> Code {
+        let mut air = vec![None; self.n];
+        for (b, &col) in self.sent.iter().enumerate() {
+            air[col as usize] = Some(b as u32);
+        }
+        self.info_air = self.info.iter().map(|&col| air[col as usize]).collect();
+        self
+    }
+
+    /// A 5G NR code from its table (`ldpc_nr.rs`; the module docs give the bit layout).
+    pub fn nr(t: &NrCode) -> Code {
+        let z = t.z;
+        let n = t.col_blocks * z;
+        let m = t.row_blocks * z;
+        let info_cols = t.kb * z;
+        // circulant (rb, cb, P): check rb * Z + r holds bit cb * Z + (r + P) mod Z
+        let mut edges: Vec<(u32, u32)> = Vec::with_capacity(t.circulants.len() * z);
+        for &(rb, cb, p) in t.circulants {
+            for r in 0..z {
+                edges.push(((rb as usize * z + r) as u32, (cb as usize * z + (r + p as usize) % z) as u32));
+            }
+        }
+        edges.sort_unstable();
+        let (chk, var): (Vec<u32>, Vec<u32>) = edges.into_iter().unzip();
+        let starts = check_starts(&chk);
+        // the parity part (columns kb * Z ..) is square and invertible: eliminating it
+        // first makes every parity column a pivot, so the message stays in columns 0 .. K-1
+        let (pivots, reduced) = eliminate(m, n, &chk, &var, info_cols..n);
+        assert_eq!(pivots.len(), m, "the 5G NR parity part is invertible");
+        let sent: Vec<u32> = (2 * z..n).filter(|&c| c < t.k || c >= info_cols).take(N).map(|c| c as u32).collect();
+        assert_eq!(sent.len(), N, "the 5G NR code is long enough for one codeword");
+        Code { k: t.k, n, chk, var, starts, info: (0..t.k as u32).collect(), pivots, reduced, sent,
+               known: (t.k..info_cols).map(|c| c as u32).collect(), factor: t.factor, info_air: Vec::new() }
+            .with_info_air()
     }
 
     pub fn message_bytes(&self) -> usize {
         self.k / 8
     }
 
-    /// k/8 message bytes -> 255 codeword bytes (bits MSB first). None if the length is wrong.
+    /// k/8 message bytes -> the 255 codeword bytes sent (bits MSB first, in air order).
+    /// None if the length is wrong.
     pub fn encode(&self, message: &[u8]) -> Option<Vec<u8>> {
+        let x = self.encode_full(message)?;
+        let mut out = vec![0u8; CODEWORD_BYTES];
+        for (b, &col) in self.sent.iter().enumerate() {
+            if x[col as usize] == 1 {
+                out[b / 8] |= 0x80 >> (b % 8);
+            }
+        }
+        Some(out)
+    }
+
+    /// k/8 message bytes -> every bit of the codeword, one per H column (0 or 1), the
+    /// punctured and filler ones too (for checks against an independent H).
+    pub fn encode_full(&self, message: &[u8]) -> Option<Vec<u8>> {
         if message.len() * 8 != self.k {
             return None;
         }
-        let mut x = [0u64; WORDS];
+        let mut x = vec![0u64; self.n.div_ceil(64)];
         for (i, &pos) in self.info.iter().enumerate() {
             if (message[i / 8] >> (7 - i % 8)) & 1 == 1 {
                 x[pos as usize / 64] |= 1 << (pos % 64);
@@ -183,13 +276,7 @@ impl Code {
                 x[p as usize / 64] |= 1 << (p % 64);
             }
         }
-        let mut out = vec![0u8; CODEWORD_BYTES];
-        for b in 0..N {
-            if (x[b / 64] >> (b % 64)) & 1 == 1 {
-                out[b / 8] |= 0x80 >> (b % 8);
-            }
-        }
-        Some(out)
+        Some((0..self.n).map(|b| ((x[b / 64] >> (b % 64)) & 1) as u8).collect())
     }
 
     /// Soft decode one codeword: N LLRs (positive = bit 0) -> (message or None,
@@ -252,9 +339,9 @@ impl Code {
         use crate::profile;
         let n = llr.len() / N;
         let mut out: Vec<(Option<Vec<u8>>, u32)> = vec![(None, 0); n];
-        let mut total = vec![[0.0f32; L]; N]; // channel LLR + all incoming messages, per bit
+        let mut total = vec![[0.0f32; L]; self.n]; // channel LLR + all incoming messages, per bit
         let mut r = vec![[0.0f32; L]; self.chk.len()]; // check -> bit messages, per edge
-        let mut hard = vec![0u32; N]; // per bit: bit l set = lane l decides 1 (total < 0)
+        let mut hard = vec![0u32; self.n]; // per bit: bit l set = lane l decides 1 (total < 0)
         let mut slot: [Option<usize>; L] = [None; L]; // the codeword in each lane
         let mut iters = [0u32; L];
         let mut next = 0; // the next codeword to load
@@ -268,8 +355,16 @@ impl Code {
                     let c = next;
                     next += 1;
                     let src = &llr[c * N..(c + 1) * N];
-                    for (t, &x) in total.iter_mut().zip(src) {
-                        t[l] = x as f32;
+                    // punctured bits start at 0 (no information), fillers at "surely 0",
+                    // the sent ones at their channel LLR
+                    if self.n != N {
+                        total.iter_mut().for_each(|t| t[l] = 0.0);
+                    }
+                    for &col in &self.known {
+                        total[col as usize][l] = KNOWN_LLR;
+                    }
+                    for (&col, &x) in self.sent.iter().zip(src) {
+                        total[col as usize][l] = x as f32;
                     }
                     let unsat = self.lane_unsatisfied(&total, l);
                     if unsat == 0 {
@@ -372,8 +467,8 @@ impl Code {
             let mut small = [0.0f32; L];
             let mut other_small = [0.0f32; L];
             for l in 0..L {
-                small[l] = NORMALIZATION * min1[l];
-                other_small[l] = NORMALIZATION * min2[l];
+                small[l] = self.factor * min1[l];
+                other_small[l] = self.factor * min2[l];
             }
             for (i, (&v, re)) in vars.iter().zip(rs.iter_mut()).enumerate() {
                 let t = &mut total[v as usize];
@@ -409,17 +504,15 @@ impl Code {
     }
 }
 
-static CODES: [OnceLock<Code>; 3] = [OnceLock::new(), OnceLock::new(), OnceLock::new()];
+static CODES: [OnceLock<Code>; 6] = [const { OnceLock::new() }; 6];
 
-/// The code for `k` (1784, 1360 or 1016), built once and kept (thread-safe).
-pub fn code(k: usize) -> Option<&'static Code> {
-    let i = match k {
-        1784 => 0,
-        1360 => 1,
-        1016 => 2,
-        _ => return None,
-    };
-    Some(CODES[i].get_or_init(|| Code::new(k)))
+/// The code named `fec` (NAMES), built once and kept (thread-safe).
+pub fn code_of(fec: &str) -> Option<&'static Code> {
+    let i = NAMES.iter().position(|&f| f == fec)?;
+    Some(CODES[i].get_or_init(|| match crate::ldpc_nr::CODES.get(i) {
+        Some(t) => Code::nr(t),
+        None => Code::regular(k_of(fec).expect("every name has a K")),
+    }))
 }
 
 #[cfg(test)]
@@ -428,9 +521,12 @@ mod tests {
 
     #[test]
     fn encode_then_decode_with_noise() {
-        for k in [1784, 1360, 1016] {
-            let c = code(k).unwrap();
-            assert_eq!(c.chk.len(), N * COL_WEIGHT);
+        for name in NAMES {
+            let c = code_of(name).unwrap();
+            let k = c.k;
+            if name.ends_with("-reg") {
+                assert_eq!(c.chk.len(), N * COL_WEIGHT);
+            }
             let msg: Vec<u8> = (0..k / 8).map(|i| (i * 37 % 256) as u8).collect();
             let cw = c.encode(&msg).unwrap();
             // BPSK LLRs, a few bits flipped with low confidence
@@ -441,7 +537,7 @@ mod tests {
                 llr[b] = -0.5 * llr[b].signum();
             }
             let (got, it) = c.decode(&llr);
-            assert_eq!(got.as_deref(), Some(&msg[..]), "k = {k}");
+            assert_eq!(got.as_deref(), Some(&msg[..]), "{name}");
             assert!(it >= 1);
         }
     }
@@ -451,8 +547,9 @@ mod tests {
     #[test]
     fn lanes_equal_one_lane() {
         let mut rng = crate::channel::Rng::new(7);
-        for k in [1784, 1360, 1016] {
-            let c = code(k).unwrap();
+        for name in NAMES {
+            let c = code_of(name).unwrap();
+            let k = c.k;
             // 21 codewords (not a multiple of 8) from clean to hopeless, mixed in order
             let mut llr = Vec::new();
             for i in 0..21 {
@@ -465,9 +562,33 @@ mod tests {
                 }
             }
             let alone: Vec<_> = llr.chunks(N).map(|cw| c.decode(cw)).collect();
-            assert!(alone.iter().any(|r| r.0.is_some()) && alone.iter().any(|r| r.0.is_none()), "k = {k}: a mix");
-            assert_eq!(c.decode_lanes::<LANES>(&llr), alone, "k = {k}");
-            assert_eq!(c.decode_many(&llr, 3), alone, "k = {k}, threads");
+            assert!(alone.iter().any(|r| r.0.is_some()) && alone.iter().any(|r| r.0.is_none()), "{name}: a mix");
+            assert_eq!(c.decode_lanes::<LANES>(&llr), alone, "{name}");
+            assert_eq!(c.decode_many(&llr, 3), alone, "{name}, threads");
+        }
+    }
+
+    /// A 5G NR codeword satisfies every check of its H, carries the message in columns
+    /// 0 .. K-1, zeros in the fillers, and is sent from column 2Z on without the fillers.
+    #[test]
+    fn nr_layout() {
+        for t in crate::ldpc_nr::CODES {
+            let c = code_of(t.fec).unwrap();
+            let msg: Vec<u8> = (0..c.k / 8).map(|i| (i * 91 % 256) as u8).collect();
+            let x = c.encode_full(&msg).unwrap();
+            for w in c.starts.windows(2) {
+                assert_eq!(c.var[w[0]..w[1]].iter().fold(0, |p, &v| p ^ x[v as usize]), 0, "{}", t.fec);
+            }
+            for i in 0..c.k {
+                assert_eq!(x[i], (msg[i / 8] >> (7 - i % 8)) & 1, "{}: message bit {i}", t.fec);
+            }
+            assert!(x[c.k..t.kb * t.z].iter().all(|&b| b == 0), "{}: fillers", t.fec);
+            assert_eq!(c.sent[0] as usize, 2 * t.z);
+            assert!(c.sent.windows(2).all(|w| w[0] < w[1]) && !c.sent.iter().any(|&s| c.known.contains(&s)));
+            let cw = c.encode(&msg).unwrap();
+            for (b, &col) in c.sent.iter().enumerate() {
+                assert_eq!((cw[b / 8] >> (7 - b % 8)) & 1, x[col as usize]);
+            }
         }
     }
 }

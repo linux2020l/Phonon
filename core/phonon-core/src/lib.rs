@@ -29,6 +29,7 @@ pub mod image;
 pub mod interleave;
 pub mod jscc;
 pub mod ldpc;
+pub mod ldpc_nr;
 pub mod ogg;
 pub mod ofdm;
 pub mod ofdm_rx;

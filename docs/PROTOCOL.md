@@ -193,7 +193,7 @@ gives its direction). Details in `sync.rs`'s module comment.
 |---|---|---|---|
 | 0 | 1 | version | 8 |
 | 1 | 1 | modem_id | index into MODEM_IDS (16.1) |
-| 2 | 1 | fec_id | 1 ldpc (7/8), 2 ldpc23, 3 ldpc12; 0 retired (packet RS until 2026-12-10, DECISIONS D1) |
+| 2 | 1 | fec_id | 4 ldpc (7/8), 5 ldpc23, 6 ldpc12 (5G NR, 7.2); 1-3 the regular codes, received only (7.2a); 0 retired (packet RS until 2026-12-10, DECISIONS D1) |
 | 3 | 1 | reserved | 0 (fec_param, the RS parity, until 2026-12-10) |
 | 4 | 1 | depth | D, codewords per block, >= 1 |
 | 5 | 1 | n_blocks | blocks in this segment |
@@ -212,7 +212,7 @@ gives its direction). Details in `sync.rs`'s module comment.
 
 Protection: the 24 bytes + 16 Reed-Solomon parity bytes (shortened RS, 1) = **40 bytes
 on air**. Receiver validation (a header failing any rule is garbage): RS decodes, CRC
-matches, version = 8, modem_id names a modem (not a retired id), fec_id names a FEC (1-3),
+matches, version = 8, modem_id names a modem (not a retired id), fec_id names a FEC (1-6),
 depth >= 1, layout_mode <= 3, `first_block + n_blocks <=
 total_blocks` when total_blocks > 0, bytes 3, 16 and 17 = 0.
 
@@ -367,13 +367,57 @@ depth for a profile with `min_block_symbols` (air: 8): the smallest of 4, 6, 8, 
 Every packet becomes ONE 255-byte (2040-bit) codeword. The packet size is therefore
 fixed by the FEC:
 
-| fec | code | packet bytes | packet data bytes (8) |
+| fec (id) | code | packet bytes | packet data bytes (8) |
 |---|---|---|---|
-| ldpc | LDPC(2040, 1784), rate 7/8 | 223 | 209 |
-| ldpc23 | LDPC(2040, 1360), rate 2/3 | 170 | 156 |
-| ldpc12 | LDPC(2040, 1016), rate 1/2 | 127 | 113 |
+| ldpc (4) | 5G NR LDPC, K 1784, 2040 bits sent, rate 7/8 | 223 | 209 |
+| ldpc23 (5) | 5G NR LDPC, K 1360, 2040 bits sent, rate 2/3 | 170 | 156 |
+| ldpc12 (6) | 5G NR LDPC, K 1016, 2040 bits sent, rate 1/2 | 127 | 113 |
+| ldpc-reg / ldpc23-reg / ldpc12-reg (1 / 2 / 3) | the regular LDPC(2040, K) of 7.2a, same K | as above | as above |
 
-### 7.2 LDPC (`ldpc.rs`)
+A transmitter sends ids 4-6 (since 2026-12-10, DECISIONS D1: 0.2-0.4 dB stronger with the
+same decoder, DESIGN E39). Ids 1-3 are received until the format freeze, so older
+transmissions still decode; a transmitter may send them only for comparisons (tools).
+
+### 7.2 LDPC: the 5G NR codes (`ldpc.rs`, `ldpc_nr.rs`; ids 4-6)
+
+The quasi-cyclic LDPC codes of 3GPP TS 38.212 5.3.2, with that document's base graphs and
+shift tables (V_ij of Table 5.3.2-2 / -3), rate-matched here to one 255-byte codeword.
+
+| fec | base graph | Z (set iLS) | kb | blocks kept (rows x columns) | columns n | checks |
+|---|---|---|---|---|---|---|
+| ldpc | BG1 | 88 (5) | 22 | 5 x 27 | 2376 | 440 |
+| ldpc23 | BG2 | 144 (4) | 10 | 7 x 17 | 2448 | 1008 |
+| ldpc12 | BG2 | 104 (6) | 10 | 12 x 22 | 2288 | 1248 |
+
+(38.212's choices for K message bits with no CRC: BG2 if K <= 3824 and K / 2040 <= 0.67,
+else BG1; kb = 10 on BG2 for K > 640, 22 on BG1; Z the smallest lifting size with
+kb * Z >= K.)
+
+H: the first `rows` row blocks and `columns` column blocks of the base graph; an entry V_ij
+becomes the Z x Z identity cyclically shifted by P = V_ij mod Z (row r of the block has its
+1 in column (r + P) mod Z), an empty entry a zero block. (The extension rows dropped each
+own one parity column that is never sent: they carry nothing.)
+
+Codeword x (n bits, one per column of H):
+- columns 0 .. K-1: the message bits, MSB first from the packet bytes;
+- columns K .. kb Z - 1: filler bits = 0;
+- columns kb Z .. n-1: parity, the unique x with H x = 0 (the parity part of H is square
+  and invertible; any solver gives the same x).
+
+Sent: the 2040 bits x_c for c = 2Z, 2Z+1, ... in this order, skipping the fillers
+(redundancy version 0 of 38.212 5.4.2.1), packed MSB first into 255 bytes. The first 2Z
+columns and the parity past the 2040th sent bit are punctured (never sent).
+
+Receiver behaviour (not normative): the decoder of 7.2a on this H; punctured bits start
+with LLR 0, fillers as known zeros; normalization factor 0.75 for ldpc12, 0.8 for ldpc23 and
+ldpc (DESIGN E39).
+
+Locked by the three codeword vectors (17); the circulant table (`ldpc_nr.rs`, generated
+from ldpc-toolbox's 38.212 tables) is checked against a second source (syndrome's 38.212
+tables) by `core/fec-lab check`, and `python/tests/test_spec.py` rebuilds the bit layout
+and the rate matching from this text.
+
+### 7.2a LDPC: the regular codes (`ldpc.rs`; ids 1-3, received only)
 
 Normative construction of the parity-check matrix H (M = 2040 - K checks c = 0..M-1,
 column weight 3). Variables v = 0, 1, ..., 2039 in this order each get 3 distinct checks,
@@ -555,7 +599,7 @@ No packets, no FEC: the picture's values ride on the air profile's OFDM carriers
 | lead | preamble (fast) | gap | header | gap | meta frame | gap | body | tail |
 ```
 
-- Header: as 5, modem `air-analog`, fec field "ldpc"/0, depth 1, n_blocks 1,
+- Header: as 5, modem `air-analog`, fec field "ldpc" (id 4; 1 before 2026-12-10), depth 1, n_blocks 1,
   layout 1 (width, height, 1x1).
 - **Meta frame**: 22 bytes padded, + CRC-16 (as the header), RS 16 parity, modulated as
   the header's kind (5.2; the air header since v8): `flags (bit 0 grey) | n_sym (2) | keep (1..32)
@@ -702,8 +746,9 @@ Not normative, but what the reference receiver relies on:
 40 ultra-1024qam, 41 ultra-4096qam
 ```
 
-FEC_IDS: 0 retired (packet RS until 2026-12-10, DECISIONS D1), 1 ldpc, 2 ldpc23, 3 ldpc12
-(append only).
+FEC_IDS: 0 retired (packet RS until 2026-12-10, DECISIONS D1), 1 ldpc-reg, 2 ldpc23-reg,
+3 ldpc12-reg (the regular codes, received only), 4 ldpc, 5 ldpc23, 6 ldpc12 (5G NR, since
+2026-12-10) (append only; the names are internal, the ids are on air).
 
 ### 16.2 Rules
 
@@ -770,15 +815,15 @@ All computed by running the reference code (the Rust core), never typed in:
 - `core/phonon-core/tests/vectors.json` (written by `cargo run --release -p phonon-core
   --example make_vectors`, computed in `core/phonon-core/tests/common/make_vectors.rs`,
   checked by `cargo test -p phonon-core --test vectors`):
-  packet, header (with postamble flag and round), the three LDPC codewords,
-  interleaved block (4 ldpc codewords), a fountain repair symbol, OFDM blocks (narrow BPSK with the carrier turn / QPSK / 16QAM,
+  packet, header (with postamble flag and round), the six LDPC codewords (5G NR and
+  regular), interleaved block (4 ldpc codewords, 5G NR), a fountain repair symbol, OFDM blocks (narrow BPSK with the carrier turn / QPSK / 16QAM,
   room QPSK, air 16QAM / 1024QAM, ultra QPSK; no PAPR reduction), fsk4 block, robust header
   signal, the air header's block bytes and signal (no PAPR reduction, unturned), both preambles, wrapped file, analog meta frame, analog training values, analog
   block split, ultra shift-up of a known baseband, air pilot tone, the header kind of every
   modem (5 "Which"; TX-7). Bytes as SHA-256 + the
   first bytes; signals as SHA-256 of round(x * 2^24) (int32) + the first samples.
 - An independent implementation from this document's text: `python/tests/test_spec.py`
-  (LDPC H and encoder, fountain, packet, header with own CRC-16 and RS, the robust header's
+  (regular LDPC H and encoder, the 5G NR bit layout and rate matching, fountain, packet, header with own CRC-16 and RS, the robust header's
   hopping 4-FSK and `fsk4`, OFDM blocks, preambles), compared with the core.
 - sealed blob and signed v2 blob: the core's libsodium vectors (`crypto.rs`, `signing.rs`)
   and `python/tests/test_core_checks.py` (both ways with PyNaCl, an independent libsodium

@@ -209,7 +209,7 @@ impl TxParams {
     }
 
     fn fec_encode(&self, packet: &[u8]) -> Vec<u8> {
-        ldpc::code(self.ldpc_k()).unwrap().encode(packet).expect("a packet of the code's size")
+        ldpc::code_of(&self.fec).unwrap().encode(packet).expect("a packet of the code's size")
     }
 }
 

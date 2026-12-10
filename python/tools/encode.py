@@ -2,7 +2,7 @@
 
 Usage:
     python tools/encode.py IMAGE OUT.wav [--modem narrow-bpsk] [--mode whole|tiles|strips|hybrid]
-                     [--fec ldpc|ldpc23|ldpc12|rs] [--quality 50] [--grey] [--size 720p]
+                     [--fec ldpc|ldpc23|ldpc12|ldpc-reg|...] [--quality 50] [--grey] [--size 720p]
                      [--width W --height H] [--rs-parity 32] [--depth N] [--repair 10]
                      [--fm-comp]
     python tools/encode.py ANY_FILE OUT.wav --file [--modem ...]        # the file as it is
@@ -51,9 +51,10 @@ def main() -> int:
                     choices=app.modems() + app.sstv_modes(),
                     help="default %(default)s; one of: " + ", ".join(app.modems()) + ", sstv-MODE ("
                          + ", ".join(m.removeprefix("sstv-") for m in app.sstv_modes()) + ")")
-    ap.add_argument("--fec", choices=app.fec_names(), default=None,
-                    help="ldpc: LDPC(2040,1784) rate 7/8 with soft decisions; ldpc23 / ldpc12: "
-                         "rate 2/3 / 1/2, slower but several dB more robust (default: by modem)")
+    ap.add_argument("--fec", choices=app.fec_names(with_old=True), default=None,
+                    help="ldpc: 5G NR LDPC, rate 7/8, soft decisions; ldpc23 / ldpc12: "
+                         "rate 2/3 / 1/2, slower but several dB more robust (default: by modem); "
+                         "*-reg: the older regular codes, for A/B comparisons only")
     ap.add_argument("--depth", type=int, default=None,
                     help="interleaving depth in codewords, 1 = none (default: by modem)")
     ap.add_argument("--repair", type=float, default=None,

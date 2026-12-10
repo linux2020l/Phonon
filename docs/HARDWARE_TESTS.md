@@ -82,6 +82,11 @@ a radio through a cable; SSB.
 
 ## 4. Waiting for a live test
 
+- The 5G NR codes (TX-11 / RX-22, DECISIONS D1): an A/B of old (`--fec ldpc12-reg` etc., a
+  tool's choice only) against new codes through the two FRS handhelds and acoustically at
+  the edge SNR; the decode speed on the S23+ (`ldpc_bench`) before stage B's default. Both
+  apps must be updated together (an older receiver refuses fec ids 4-6).
+
 - room-\* with the air header (TX-7, DECISIONS C9) at 2-3 m; new room recordings for the
   corpus; then a checkpoint tag for TX-8 / RX-15 (TX-8: the BPSK carrier turn, DECISIONS B14).
 - The apps' robustness (DECISIONS H5): a phone call while listening, unplugging a USB audio

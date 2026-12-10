@@ -108,17 +108,19 @@ def build_h(k, n=2040):
 def test_tables_from_spec():
     """The tables of PROTOCOL 5.1 and 7.2 the tests below take their names from."""
     assert TABLES["header_version"] == 8
-    assert TABLES["fec_ids"] == [None, "ldpc", "ldpc23", "ldpc12"]   # 0: packet RS, retired
+    # 0: packet RS, retired; 1-3 the regular codes (received only); 4-6 5G NR (DECISIONS D1)
+    assert TABLES["fec_ids"] == [None, "ldpc-reg", "ldpc23-reg", "ldpc12-reg", "ldpc", "ldpc23", "ldpc12"]
     assert TABLES["ldpc_n"] == 2040
-    assert TABLES["ldpc_codes"] == {"ldpc": 1784, "ldpc23": 1360, "ldpc12": 1016}
+    assert TABLES["ldpc_codes"] == {"ldpc-reg": 1784, "ldpc23-reg": 1360, "ldpc12-reg": 1016,
+                                    "ldpc": 1784, "ldpc23": 1360, "ldpc12": 1016}
 
 
-@pytest.mark.parametrize("name", list(TABLES["ldpc_codes"]))
+@pytest.mark.parametrize("name", [n for n in TABLES["ldpc_codes"] if n.endswith("-reg")])
 def test_ldpc_from_spec(name):
     k = TABLES["ldpc_codes"][name]
     n = TABLES["ldpc_n"]
     edges = build_h(k)
-    chk, var = core.ldpc_edges(k)
+    chk, var = core.ldpc_edges(name)
     assert edges == set(zip(chk, var))
     # Encoder: pivot = a column not in the span of the columns before it.
     cols = [0] * n
@@ -155,7 +157,56 @@ def test_ldpc_from_spec(name):
         for c in pivots:
             x[c] = (combo >> c) & 1
         mine = bytes(sum(x[8 * i + j] << (7 - j) for j in range(8)) for i in range(n // 8))
-        assert mine == core.ldpc_encode(msg, k)
+        assert mine == core.ldpc_encode(msg, name)
+
+
+# PROTOCOL 7.2: the 5G NR codes' lifting size Z and information column blocks kb
+NR = {"ldpc": (88, 22), "ldpc23": (144, 10), "ldpc12": (104, 10)}
+
+
+@pytest.mark.parametrize("name", list(NR))
+def test_ldpc_nr_layout_from_spec(name):
+    """The 5G NR bit layout and rate matching of PROTOCOL 7.2, rebuilt here from the
+    core's H (its circulant table is checked against two 38.212 sources by fec-lab):
+    message in columns 0..K-1, fillers 0, parity solving H x = 0 (elimination over the
+    parity columns), 2040 bits sent from column 2Z on with the fillers skipped."""
+    k = TABLES["ldpc_codes"][name]
+    z, kb = NR[name]
+    chk, var = core.ldpc_edges(name)
+    n = max(var) + 1
+    m = max(chk) + 1
+    assert n % z == 0 and m == n - kb * z
+    rows = [0] * m
+    for c, v in zip(chk, var):
+        rows[c] |= 1 << v
+    # Gauss-Jordan on the parity columns kb*z .. n-1: each becomes a pivot
+    piv_of_row = []
+    r = 0
+    for col in range(kb * z, n):
+        p = next(i for i in range(r, m) if rows[i] >> col & 1)
+        rows[r], rows[p] = rows[p], rows[r]
+        for i in range(m):
+            if i != r and rows[i] >> col & 1:
+                rows[i] ^= rows[r]
+        piv_of_row.append(col)
+        r += 1
+    assert r == m
+    info_mask = (1 << (kb * z)) - 1
+    sent_cols = [c for c in range(2 * z, n) if c < k or c >= kb * z][:2040]
+    assert len(sent_cols) == 2040
+    rng = random.Random(3)
+    for _ in range(3):
+        msg = bytes(rng.randrange(256) for _ in range(k // 8))
+        x = 0
+        for i in range(k):
+            x |= ((msg[i // 8] >> (7 - i % 8)) & 1) << i
+        for row, col in zip(rows, piv_of_row):
+            if bin(row & info_mask & x).count("1") & 1:
+                x |= 1 << col
+        assert all(bin(rw & x).count("1") % 2 == 0 for rw in rows)
+        bits = [x >> c & 1 for c in sent_cols]
+        mine = bytes(sum(bits[8 * i + j] << (7 - j) for j in range(8)) for i in range(255))
+        assert mine == core.ldpc_encode(msg, name)
 
 
 # --- 9 fountain, 8 packet, 5.1 header -----------------------------------------------------

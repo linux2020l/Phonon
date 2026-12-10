@@ -182,10 +182,15 @@ fn bicm_bound(m: &Modulation, rate: f64) -> f64 {
 
 // ---------- blocks: codewords, the receiver's layout ----------
 
+/// The transmitted (5G NR) code with `k` message bits.
+fn fec_of_k(k: usize) -> &'static str {
+    ldpc::NAMES[..3].iter().copied().find(|&f| ldpc::k_of(f) == Some(k)).expect("one of our K")
+}
+
 /// A block of `depth` random codewords, laid out as the transmitter does (codeword c's byte
 /// i at block byte i * depth + c): (the block's bytes, each codeword's message).
 fn random_block(k: usize, depth: usize, rng: &mut Rng) -> (Vec<u8>, Vec<Vec<u8>>) {
-    let code = ldpc::code(k).unwrap();
+    let code = ldpc::code_of(fec_of_k(k)).unwrap();
     let msgs: Vec<Vec<u8>> = (0..depth)
         .map(|_| (0..k / 8).map(|_| (rng.next_u64() & 0xFF) as u8).collect()).collect();
     let cws: Vec<Vec<u8>> = msgs.iter().map(|m| code.encode(m).unwrap()).collect();
@@ -200,7 +205,7 @@ fn random_block(k: usize, depth: usize, rng: &mut Rng) -> (Vec<u8>, Vec<Vec<u8>>
 
 /// Codewords of a block that decoded to the message sent.
 fn count_ok(llr: &[f64], msgs: &[Vec<u8>], k: usize, depth: usize) -> usize {
-    let p = BlockParams { ldpc_k: k, depth };
+    let p = BlockParams { fec: fec_of_k(k), depth };
     let n = depth * ldpc::CODEWORD_BYTES;
     // (data and quality are used by RS only)
     let r = fec_decode_block(&llr[..n * 8], &p, 1);
@@ -624,7 +629,7 @@ fn file_block(args: &[String]) {
     let depth: usize = args[3].parse().unwrap();
     let k = ldpc::k_of(args.get(4).map_or("ldpc23", |s| s.as_str())).unwrap();
     let n_bytes = depth * ldpc::CODEWORD_BYTES;
-    let p = BlockParams { ldpc_k: k, depth };
+    let p = BlockParams { fec: fec_of_k(k), depth };
     for d in [-48i64, -24, -12, -6, -3, 0, 3, 6, 12, 24, 48] {
         let r = m.demodulate_block(&x, (start + d) as usize, n_bytes, 0.0, None, None).unwrap();
         let ok = fec_decode_block(&r.llr, &p, 1).iter().filter(|(m, _)| m.is_some()).count();

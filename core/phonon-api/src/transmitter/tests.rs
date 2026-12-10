@@ -193,3 +193,19 @@ fn two_transmitters_are_independent() {
     assert_eq!(fa, (ra.airtime * FS).round() as usize);
     assert_eq!(fb, (rb.airtime * FS).round() as usize);
 }
+
+/// Phonon's own transmission is never taken for an SSTV picture: this text message in
+/// narrow-bpsk (the Kotlin lamp test's) once started a false Martin M2: the SSTV detector
+/// passed two short windows of the robust 4-FSK header while the "leader" held no
+/// 1900 Hz tone (sstv::find_vis, LEADER_MIN_TONE, 2026-12-11).
+#[test]
+fn own_text_transmission_is_not_sstv() {
+    let t = Transmitter::new();
+    t.encode_file(b"CQ de N0CALL", "message.txt", true, "narrow-bpsk", false).unwrap();
+    build(&t, plain("narrow-bpsk"));
+    let pcm = t.signal_pcm16("both", 0.8, false).unwrap();
+    // the left channel of the 16-bit stereo frames
+    let x: Vec<f64> = pcm.chunks_exact(4).map(|f| i16::from_le_bytes([f[0], f[1]]) as f64 / 32768.0).collect();
+    let bb = phonon_core::sstv::Baseband::new(&x, 48000);
+    assert_eq!(phonon_core::sstv::find_vis(&bb, 0.0), vec![], "an SSTV leader in Phonon's own signal");
+}

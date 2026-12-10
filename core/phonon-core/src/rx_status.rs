@@ -24,8 +24,8 @@ fn need_default(m: &str) -> Option<f64> {
 /// Other code rates relative to rate 2/3 (an unknown name: 0).
 fn rate_db(fec: &str) -> f64 {
     match fec {
-        "ldpc12" => -2.5,
-        "ldpc" => 3.5,
+        "ldpc12" | "ldpc12-reg" => -2.5,
+        "ldpc" | "ldpc-reg" => 3.5,
         _ => 0.0,
     }
 }

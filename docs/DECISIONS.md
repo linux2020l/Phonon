@@ -526,7 +526,8 @@ transmissions).
 
 ### D1. LDPC (rate 1/2, 2/3, 7/8) with soft decisions, the only packet FEC
 **Decision**: LDPC with soft decisions, the only packet FEC (RS removed 2026-12-10, below); all codes are 2040 bits so
-blocks and interleaving are FEC-independent. Defaults: fsk4 7/8 (already at 0 dB), BPSK /
+blocks and interleaving are FEC-independent. The codes are 3GPP 5G NR's, rate-matched to
+2040 bits (2026-12-10, below; the first, regular codes are received only until the freeze). Defaults: fsk4 7/8 (already at 0 dB), BPSK /
 QPSK 1/2 (QPSK + 1/2 is 4 dB more robust than BPSK + 7/8 at the same airtime), 16QAM and
 denser 2/3.
 **Why**: 2-3 dB over hard RS at the same rate.
@@ -548,6 +549,31 @@ one version bump for all. The shortened RS of the headers and analog meta frames
 test (RS codeword failure is binomial; LDPC has no closed form); the raw BER against
 theory stays (fsk4, OFDM). Vectors: `rs_codeword` dropped, `interleaved_block` now of 4
 LDPC 7/8 codewords.
+
+**5G NR codes (2026-12-10, DESIGN E39, the author's yes the same day)**: our regular codes
+(column weight 3) sat 1.0-1.6 dB (AWGN) / 2.0-2.4 dB (Rayleigh) from the BPSK capacity at
+FER 1e-2, and exact BP gained them only 0.02-0.07 dB: the loss was the code. Measured
+(`core/fec-lab`) against Wi-Fi 802.11n 1944, 5G NR rate-matched to our K and 2040 bits,
+CCSDS AR4JA K 1024, all with the same decoders and channels: 5G NR the best at every rate.
+Taken: fec ids 4-6 (`ldpc_nr.rs`: BG2 Z 104 for 1/2, BG2 Z 144 for 2/3, BG1 Z 88 for 7/8;
+PROTOCOL 7.2), the same packets, blocks, interleaving and header. The tables are the
+standard's numbers, not typed by hand: generated from ldpc-toolbox (MIT OR Apache-2.0) and
+checked against syndrome (MIT), both used only by the measuring tool, not by the core or
+the apps (the author 2026-12-10: a ready, time-tested solution unless ours is better).
+Gain over the regular codes with the core's own decoder (`fec-lab core`, Es/N0 at FER 1e-2):
+1/2 +0.38 dB AWGN / +0.44 Rayleigh (factor 0.75: 5G NR's punctured, irregular graph
+prefers it, `fec-lab factors`), 2/3 +0.31 / +0.38, 7/8 +0.19 / +0.09. With exact BP the 5G
+codes gain 0.4-0.7 dB at 1/2 and 2/3 (stage B: BP for the codewords min-sum fails;
+stage C: a retry after Stop on weak phones; each its own design). Cost: decoding at the
+threshold 1.8-2.7x the time per codeword (more edges, more iterations; on hopeless
+codewords ~1.15-1.3x, the edges); the phone's speed to be measured. Kept: the regular codes
+as ids 1-3 for reception (the live corpus stays decodable for `stream_regress`), names
+`ldpc-reg` etc. (the names stay internal; "ldpc", "ldpc23", "ldpc12" now mean the 5G NR
+codes, so the apps' and tools' choices are unchanged). Rejected: longer codes (5G NR 8160,
+DVB-S2 short 16200; 0.1-0.8 dB more, below the agreed > 1 dB for several packets per
+codeword: ROADMAP 4, postponed); our own irregular construction (5G NR is that, tuned);
+AR4JA (no better with min-sum); Wi-Fi (0.2-0.45, below 5G NR). Revisit: the live A/B
+through the radios; the header / preamble margin over data (E9) with the stronger code.
 
 **Decoder: layered normalized min-sum, factor 0.8** (2026-12-02, stability B1b, receiver
 only), replaced the reference's flooding min-sum (0.75). BPSK + AWGN, 2000 codewords per

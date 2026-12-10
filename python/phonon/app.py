@@ -50,8 +50,10 @@ def sstv_modes() -> list[str]:
     return [m[0] for m in call_json("sstv_choices")]
 
 
-def fec_names() -> list[str]:
-    return list(_core.protocol_tables()["ldpc_codes"])
+def fec_names(with_old: bool = False) -> list[str]:
+    # the codes a transmitter offers; the regular ones ("-reg", received only since the 5G
+    # NR codes, DECISIONS D1) only on request, for A/B comparisons
+    return [n for n in _core.protocol_tables()["ldpc_codes"] if with_old or not n.endswith("-reg")]
 
 
 def size_presets() -> dict:

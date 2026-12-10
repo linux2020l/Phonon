@@ -19,23 +19,28 @@ pub const PARTIAL_STEP: f64 = 0.1;
 /// Pictures RxMemory keeps (the oldest is dropped).
 pub const MAX_IMAGES: usize = 8;
 
-/// What the receiver needs of ProtocolParams for one block: the LDPC code (its message
-/// bits, ldpc::k_of) and the interleaving depth. (Packet Reed-Solomon, with its per-byte
+/// What the receiver needs of ProtocolParams for one block: the LDPC code (its name, one
+/// of ldpc::NAMES) and the interleaving depth. (Packet Reed-Solomon, with its per-byte
 /// erasures, was removed 2026-12-10, DECISIONS D1.)
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BlockParams {
-    pub ldpc_k: usize,
+    pub fec: &'static str,
     pub depth: usize,
 }
 
 impl BlockParams {
+    /// Message bits of the code (ldpc::k_of).
+    pub fn ldpc_k(&self) -> usize {
+        ldpc::k_of(self.fec).expect("BlockParams holds an LDPC name")
+    }
+
     pub fn block_bytes(&self) -> usize {
         self.depth * ldpc::CODEWORD_BYTES
     }
 
     /// Bytes of one packet (one codeword's message).
     pub fn packet_size(&self) -> usize {
-        self.ldpc_k / 8
+        self.ldpc_k() / 8
     }
 
     pub fn symbol_size(&self) -> usize {
@@ -47,7 +52,7 @@ impl BlockParams {
 /// byte, in block order). Returns (message or None, corrected bytes) per codeword, in
 /// codeword order; corrected = -1 for a failure.
 pub fn fec_decode_block(llr: &[f64], p: &BlockParams, threads: usize) -> Vec<(Option<Vec<u8>>, i64)> {
-    let (depth, k) = (p.depth, p.ldpc_k);
+    let depth = p.depth;
     // the same reordering as the bytes: byte i of codeword c is block byte i * depth + c,
     // and its 8 soft bits travel with it
     let n_bytes = p.block_bytes() / depth;
@@ -59,17 +64,20 @@ pub fn fec_decode_block(llr: &[f64], p: &BlockParams, threads: usize) -> Vec<(Op
             cw_llr[dst..dst + 8].copy_from_slice(&llr[src..src + 8]);
         }
     }
-    let code = ldpc::code(k).expect("a known LDPC code");
+    let code = ldpc::code_of(p.fec).expect("a known LDPC code");
     let results = code.decode_many(&cw_llr, threads);
     results.into_iter().enumerate().map(|(c, (msg, _))| {
         let fixed = match &msg {
-            // bytes that differ from the plain hard decision at the message positions
+            // bytes that differ from the plain hard decision at the message positions sent
+            // (a punctured message bit, 5G NR's first 2Z, has no hard decision: it
+            // counts as agreeing)
             Some(m) => {
                 let cw = &cw_llr[c * ldpc::N..(c + 1) * ldpc::N];
-                let mut hard = vec![0u8; k / 8];
-                for (j, &pos) in code.info.iter().enumerate() {
-                    if cw[pos as usize] < 0.0 {
-                        hard[j / 8] |= 0x80 >> (j % 8);
+                let mut hard = m.clone();
+                for (j, air) in code.info_air.iter().enumerate() {
+                    if let Some(pos) = air {
+                        let bit = 0x80 >> (j % 8);
+                        if cw[*pos as usize] < 0.0 { hard[j / 8] |= bit } else { hard[j / 8] &= !bit }
                     }
                 }
                 hard.iter().zip(m).filter(|(a, b)| a != b).count() as i64
@@ -446,7 +454,7 @@ mod tests {
     #[test]
     fn margin_classes() {
         // ldpc12: 127-byte packets: <= 2.54 bytes easy, <= 20.32 some margin
-        let p = BlockParams { ldpc_k: 1016, depth: 24 };
+        let p = BlockParams { fec: "ldpc12", depth: 24 };
         let c: Vec<u8> = [0, 2, 3, 20, 21, 127].iter().map(|&n| margin_class(n, &p)).collect();
         assert_eq!(c, [0, 0, 1, 1, 2, 2]);
     }

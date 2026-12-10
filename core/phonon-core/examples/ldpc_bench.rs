@@ -16,16 +16,21 @@ use phonon_core::ldpc;
 fn main() {
     let n: usize = std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(512);
     // Es/N0 points per code: clean / around the waterfall / hopeless
-    let plan: [(usize, [f64; 4]); 3] = [
-        (1016, [2.0, -1.5, -2.0, -4.0]),
-        (1360, [4.0, 1.0, 0.5, -1.0]),
-        (1784, [7.0, 4.0, 3.5, 2.0]),
+    // both families (5G NR, sent; regular, received only) at the same points
+    let plan: [(&str, [f64; 4]); 6] = [
+        ("ldpc12", [2.0, -1.5, -2.0, -4.0]),
+        ("ldpc23", [4.0, 1.0, 0.5, -1.0]),
+        ("ldpc", [7.0, 4.0, 3.5, 2.0]),
+        ("ldpc12-reg", [2.0, -1.5, -2.0, -4.0]),
+        ("ldpc23-reg", [4.0, 1.0, 0.5, -1.0]),
+        ("ldpc-reg", [7.0, 4.0, 3.5, 2.0]),
     ];
-    println!("{:>5} {:>6} {:>6} {:>6} {:>12} {:>12} {:>10}",
-             "k", "Es/N0", "FER", "iters", "cw/s 1 core", "all cores s", "checksum");
+    println!("{:>10} {:>6} {:>6} {:>6} {:>12} {:>12} {:>10}",
+             "fec", "Es/N0", "FER", "iters", "cw/s 1 core", "all cores s", "checksum");
     let mut total_one = 0.0;
-    for (k, points) in plan {
-        let code = ldpc::code(k).unwrap();
+    for (fec, points) in plan {
+        let code = ldpc::code_of(fec).unwrap();
+        let k = code.k;
         for snr in points {
             let mut rng = Rng::new(1000 + k as u64 + (snr * 10.0) as i64 as u64);
             let sigma = (10f64.powf(-snr / 10.0) / 2.0).sqrt();
@@ -55,7 +60,7 @@ fn main() {
                 h.wrapping_mul(1_000_003).wrapping_add((i as u64) << 8 ^ (*it as u64) ^ (m.is_some() as u64) << 7)
             });
             total_one += t_one;
-            println!("{k:>5} {snr:>6.1} {:>6.3} {:>6.1} {:>12.0} {:>12.3} {:>10x}",
+            println!("{fec:>10} {snr:>6.1} {:>6.3} {:>6.1} {:>12.0} {:>12.3} {:>10x}",
                      errors as f64 / n as f64, iters as f64 / n as f64, n as f64 / t_one, t_all, sum & 0xffff_ffff);
         }
     }

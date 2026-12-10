@@ -31,6 +31,7 @@
 //!     cargo run --release -- quick            (~2 min: fewer frames, AWGN only)
 //!     cargo run --release -- full             (~25-30 min on 16 threads: 3 channels)
 //!     cargo run --release -- factors          (min-sum factor sweep, AWGN + Rayleigh)
+//!     cargo run --release -- core             (phonon-core's 5G NR codes: = E39's nr5g?)
 //!     cargo run --release -- long             (5G NR at 8160 bits, DVB-S2 short 16200)
 //!     cargo run --release -- full wifi        (only the codes whose name has "wifi")
 //!     cargo run --release -- check            (H dimensions; Wi-Fi H vs its encoder)
@@ -72,14 +73,16 @@ struct LabCode {
     bits: Vec<Bit>,
     /// sent bits (the Tx ones)
     n_tx: usize,
-    /// phonon-core's code, for the "core" decoder
-    ours: Option<usize>,
+    /// phonon-core's code (its FEC name), for the "core" decoder
+    ours: Option<&'static str>,
+    /// column blocks of a quasi-cyclic code (5G NR), else 0
+    col_blocks: usize,
 }
 
 impl LabCode {
-    fn new(name: &str, k: usize, checks: Vec<Vec<u32>>, bits: Vec<Bit>, ours: Option<usize>) -> LabCode {
+    fn new(name: &str, k: usize, checks: Vec<Vec<u32>>, bits: Vec<Bit>, ours: Option<&'static str>) -> LabCode {
         let n_tx = bits.iter().filter(|&&b| b == Bit::Tx).count();
-        LabCode { name: name.into(), k, checks, bits, n_tx, ours }
+        LabCode { name: name.into(), k, checks, bits, n_tx, ours, col_blocks: 0 }
     }
     fn n(&self) -> usize {
         self.bits.len()
@@ -107,15 +110,38 @@ fn checks_of(h: &SparseMatrix) -> Vec<Vec<u32>> {
 
 // ---------------------------------------------------------------- the candidates
 
-/// Ours: N = 2040, all bits sent.
+/// Ours: the regular codes (received only since DECISIONS D1 took 5G NR), N = 2040,
+/// all bits sent.
 fn ours(k: usize) -> LabCode {
-    let code = ldpc::code(k).expect("one of our K");
+    let fec = ldpc::NAMES[3..].iter().copied().find(|&f| ldpc::k_of(f) == Some(k)).expect("one of our K");
+    let code = ldpc::code_of(fec).unwrap();
     let m = ldpc::N - k;
     let mut checks = vec![Vec::new(); m];
     for (&c, &v) in code.chk.iter().zip(&code.var) {
         checks[c as usize].push(v);
     }
-    LabCode::new(&format!("ours-{k}"), k, checks, vec![Bit::Tx; ldpc::N], Some(k))
+    LabCode::new(&format!("ours-{k}"), k, checks, vec![Bit::Tx; ldpc::N], Some(fec))
+}
+
+/// phonon-core's 5G NR code `fec` (ldpc_nr.rs) as the core builds it: its H, its sent
+/// columns; fillers known, the rest punctured.
+fn core_nr(fec: &'static str) -> LabCode {
+    let c = ldpc::code_of(fec).unwrap();
+    let t = phonon_core::ldpc_nr::CODES.iter().find(|t| t.fec == fec).unwrap();
+    let mut checks = vec![Vec::new(); *c.chk.iter().max().unwrap() as usize + 1];
+    for (&ch, &v) in c.chk.iter().zip(&c.var) {
+        checks[ch as usize].push(v);
+    }
+    let mut bits = vec![Bit::Punctured; c.n];
+    for b in bits.iter_mut().take(t.kb * t.z).skip(c.k) {
+        *b = Bit::Known;
+    }
+    for &col in &c.sent {
+        bits[col as usize] = Bit::Tx;
+    }
+    let mut lc = LabCode::new(&format!("core-{fec}"), c.k, checks, bits, Some(fec));
+    lc.col_blocks = t.col_blocks;
+    lc
 }
 
 /// IEEE 802.11n, N = 1944 (Z = 81), all bits sent. Tables from the `syndrome` crate.
@@ -188,7 +214,9 @@ fn nr5g(k: usize, n_tx: usize) -> LabCode {
     let checks: Vec<Vec<u32>> = full.into_iter().take(row_blocks * z)
         .map(|vars| { assert!(vars.iter().all(|&v| (v as usize) < n)); vars })
         .collect();
-    LabCode::new(&format!("nr5g-{name}-Z{z}-{k}"), k, checks, bits, None)
+    let mut c = LabCode::new(&format!("nr5g-{name}-Z{z}-{k}"), k, checks, bits, None);
+    c.col_blocks = col_blocks;
+    c
 }
 
 /// CCSDS AR4JA (131.0-B), K = 1024: the last M columns are punctured.
@@ -229,6 +257,29 @@ fn long_candidates() -> Vec<LabCode> {
         nr5g(4 * 1360, 4 * ldpc::N), dvbs2_short(dvbs2::Code::R2_3short, "2/3"),
         nr5g(4 * 1784, 4 * ldpc::N), dvbs2_short(dvbs2::Code::R8_9short, "8/9"),
     ]
+}
+
+/// Prints the 5G NR tables of phonon-core's src/ldpc_nr.rs (the codes of DECISIONS D1):
+/// per code the circulant blocks (row block, column block, shift = V mod Z) of the
+/// trimmed H, read back from ldpc-toolbox's expanded H (row r * Z holds the shift).
+fn gen_table() {
+    for (fec, k) in [("ldpc", 1784), ("ldpc23", 1360), ("ldpc12", 1016)] {
+        let c = nr5g(k, ldpc::N);
+        let z = c.n() / c.col_blocks;
+        let mut entries = Vec::new();
+        for rb in 0..c.checks.len() / z {
+            let mut cols: Vec<u32> = c.checks[rb * z].clone();
+            cols.sort_unstable();
+            for col in cols {
+                entries.push((rb, col as usize / z, col as usize % z));
+            }
+        }
+        println!("// {fec}: {}, Z {z}, K {k}, {} x {} blocks, {} circulants", c.name, c.checks.len() / z, c.col_blocks, entries.len());
+        let body: Vec<String> = entries.iter().map(|(r, cb, s)| format!("({r}, {cb}, {s})")).collect();
+        for line in body.chunks(10) {
+            println!("    {},", line.join(", "));
+        }
+    }
 }
 
 fn candidates() -> Vec<LabCode> {
@@ -277,6 +328,43 @@ fn check() {
         println!("{:<26} {:>5} {:>5} {:>6} {:>6} {:>6} {:>7}  {}",
                  c.name, c.k, c.n_tx, c.n(), c.checks.len(), rank, c.edges(),
                  if ok { "ok" } else { "MISMATCH" });
+    }
+    // phonon-core's 5G NR codes (ldpc_nr.rs) against two independent 38.212 sources
+    for t in phonon_core::ldpc_nr::CODES {
+        let core = core_nr(t.fec);
+        // 1. the H the core builds = ldpc-toolbox's H, rate-matched by nr5g() here
+        let lab = nr5g(t.k, ldpc::N);
+        let sorted = |c: &LabCode| { let mut v = c.checks.clone(); v.iter_mut().for_each(|r| r.sort_unstable()); v };
+        let same_h = sorted(&core) == sorted(&lab);
+        let same_bits = core.bits.iter().zip(&lab.bits).all(|(a, b)| a == b) && core.n() == lab.n();
+        // 2. every circulant = syndrome's 38.212 table: V of the set of Z, mod Z
+        let set = [[2, 4, 8, 16, 32, 64, 128, 256], [3, 6, 12, 24, 48, 96, 192, 384], [5, 10, 20, 40, 80, 160, 320, 0],
+                   [7, 14, 28, 56, 112, 224, 0, 0], [9, 18, 36, 72, 144, 288, 0, 0], [11, 22, 44, 88, 176, 352, 0, 0],
+                   [13, 26, 52, 104, 208, 0, 0, 0], [15, 30, 60, 120, 240, 0, 0, 0]]
+            .iter().position(|zs| zs.contains(&t.z)).unwrap();
+        let table: Vec<(u8, u8, [i16; 8])> = if t.base_graph == 1 {
+            syndrome::bg_tables::BG1_ENTRIES.to_vec()
+        } else {
+            syndrome::bg_tables::BG2_ENTRIES.to_vec()
+        };
+        let mut theirs: Vec<(u8, u8, u16)> = table.iter()
+            .filter(|(r, c, _)| (*r as usize) < t.row_blocks && (*c as usize) < t.col_blocks)
+            .map(|&(r, c, v)| (r, c, (v[set] as usize % t.z) as u16)).collect();
+        theirs.sort_unstable();
+        let mut ours: Vec<(u8, u8, u16)> = t.circulants.to_vec();
+        ours.sort_unstable();
+        // 3. the core's full codewords satisfy ldpc-toolbox's H
+        let c = ldpc::code_of(t.fec).unwrap();
+        let mut rng = Rng::new(11);
+        let mut bad = 0;
+        for _ in 0..20 {
+            let msg: Vec<u8> = (0..c.k / 8).map(|_| rng.next_u64() as u8).collect();
+            let x = c.encode_full(&msg).unwrap();
+            bad += lab.checks.iter().filter(|vars| vars.iter().fold(0, |p, &v| p ^ x[v as usize]) != 0).count();
+        }
+        println!("core {}: H = ldpc-toolbox {same_h}, sent/punctured/fillers = fec-lab {same_bits}, \
+                  circulants = syndrome {} ({} of {}), unsatisfied ldpc-toolbox checks over 20 codewords: {bad}",
+                 t.fec, ours == theirs, ours.len(), theirs.len());
     }
     // Wi-Fi: our expansion of the table must accept the crate's own encoder's codewords
     for (num, den) in [(1, 2), (2, 3), (5, 6)] {
@@ -499,7 +587,7 @@ impl Worker {
         match dec {
             Dec::Nms(i, f) => Worker::Nms(Nms::new(code, f), i),
             Dec::Bp(i) => Worker::Bp(DecoderImplementation::HLPhif64.build_decoder(code.sparse()), i),
-            Dec::Core => Worker::Core(ldpc::code(code.ours.expect("core runs on our codes only")).unwrap()),
+            Dec::Core => Worker::Core(ldpc::code_of(code.ours.expect("core runs on our codes only")).unwrap()),
         }
     }
 
@@ -520,15 +608,17 @@ impl Worker {
             Worker::Core(c) => {
                 // a random message through the real encoder; the LLRs of the zero
                 // codeword are flipped where the codeword has a 1 (same noise statistics)
+                // (the core takes the N LLRs on air, in air order)
                 llrs(code, ch, esn0, rng, buf);
+                let mut air: Vec<f64> = c.sent.iter().map(|&col| buf[col as usize]).collect();
                 let msg: Vec<u8> = (0..c.k / 8).map(|_| rng.next_u64() as u8).collect();
                 let cw = c.encode(&msg).unwrap();
-                for (b, l) in buf.iter_mut().enumerate() {
+                for (b, l) in air.iter_mut().enumerate() {
                     if (cw[b / 8] >> (7 - b % 8)) & 1 == 1 {
                         *l = -*l;
                     }
                 }
-                let (out, it) = c.decode(buf);
+                let (out, it) = c.decode(&air);
                 (out.as_deref() == Some(&msg[..]), it as usize)
             }
         }
@@ -629,7 +719,10 @@ fn time_us(code: &LabCode, ch: Channel, dec: Dec, esn0: f64, frames: usize) -> f
     match &mut w {
         Worker::Nms(d, i) => frames_llr.iter().for_each(|l| { d.decode(l, *i); }),
         Worker::Bp(d, i) => frames_llr.iter().for_each(|l| { let _ = d.decode(l, *i); }),
-        Worker::Core(c) => frames_llr.iter().for_each(|l| { c.decode(l); }),
+        Worker::Core(c) => frames_llr.iter().for_each(|l| {
+            let air: Vec<f64> = c.sent.iter().map(|&col| l[col as usize]).collect();
+            c.decode(&air);
+        }),
     }
     t0.elapsed().as_secs_f64() * 1e6 / frames as f64
 }
@@ -637,6 +730,10 @@ fn time_us(code: &LabCode, ch: Channel, dec: Dec, esn0: f64, frames: usize) -> f
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mode = args.first().map_or("quick", String::as_str);
+    if mode == "gen-table" {
+        gen_table();
+        return;
+    }
     if mode == "check" {
         check();
         return;
@@ -645,10 +742,12 @@ fn main() {
     let quick = mode == "quick";
     // "factors": the min-sum normalization factor sweep (0.8 was tuned on our code)
     let factors = mode == "factors";
+    // "core": phonon-core's 5G NR codes, its own decoder and nms50 (= E39's nr5g rows)
+    let core_mode = mode == "core";
     // "long": the long codes, nms50 + bp50, AWGN + Rayleigh (DESIGN E39, part 2)
     let long = mode == "long";
     let (errors, max_frames) = if quick { (40, 4000) } else { (100, 40000) };
-    let channels: &[Channel] = if factors || long {
+    let channels: &[Channel] = if factors || long || core_mode {
         &[Channel::Awgn, Channel::Rayleigh]
     } else if quick { &[Channel::Awgn] } else { &[Channel::Awgn, Channel::Rayleigh, Channel::Erased10] };
     println!("fec-lab {mode}: Es/N0 (dB, BPSK) at FER {TARGET_FER}; gap = to the BPSK capacity limit for the code's rate; \
@@ -657,7 +756,13 @@ fn main() {
              "code", "rate", "n_tx", "edges", "channel", "decoder", "Es/N0", "Eb/N0", "gap", "iters", "us/cw");
     let t_all = Instant::now();
     for ch in channels {
-        let codes = if long { long_candidates() } else { candidates() };
+        let codes = if long {
+            long_candidates()
+        } else if core_mode {
+            vec![core_nr("ldpc12"), core_nr("ldpc23"), core_nr("ldpc")]
+        } else {
+            candidates()
+        };
         for code in codes.into_iter().filter(|c| c.name.contains(&filter)) {
             let rate = code.rate();
             let limit = limit_esn0(*ch, rate);
@@ -665,10 +770,13 @@ fn main() {
                 [0.6f32, 0.65, 0.7, 0.75, 0.8, 0.85].iter().map(|&f| Dec::Nms(50, f)).collect()
             } else if long {
                 vec![Dec::Nms(50, ldpc::NORMALIZATION), Dec::Bp(50)]
+            } else if core_mode {
+                let f = ldpc::code_of(code.ours.unwrap()).unwrap().factor;
+                vec![Dec::Core, Dec::Nms(50, f)]
             } else {
                 vec![Dec::Nms(50, ldpc::NORMALIZATION), Dec::Bp(50), Dec::Bp(200)]
             };
-            if code.ours.is_some() && !factors {
+            if code.ours.is_some() && !factors && !core_mode {
                 decs.insert(0, Dec::Core);
             }
             for dec in decs {

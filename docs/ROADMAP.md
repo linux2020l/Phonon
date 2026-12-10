@@ -168,6 +168,13 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   before the VIS and its FSK ID with the callsign; a no-VIS picture placed by its end; an
   SSTV test corpus of several encoders, MMSSTV's engine as a PC-only test reference, never
   shipped (snapshot 25).
+- **Receiving other digital picture modes** (the author 2026-12-11, agreed: after 1.0):
+  HamDRM / EasyPal (the most used on HF), then maybe COFDMTV, KG-STV. Receive first, so
+  their users' pictures show in Phonon. Before any code: (1) licenses (QSSTV / HamDRM are
+  GPL: never linked into the core, at most a separate program; EasyPal and KG-STV are
+  closed: only from a published signal description; COFDMTV's to check); (2) the
+  comparison in our simulator (ROADMAP 4, "Compare with the other picture / data modes"),
+  to know what the interop is worth. No dB gain for our own modem: a reach feature.
 - **Neural**: models on an NPU (snapshot "Later: NPU"); a neural image codec with an
   integer entropy model (snapshot 19); bigger DeepJSCC trained for days with pause / resume
   and better data (snapshot 23); a model trained down to 0 dB; neural modems' live test and
@@ -213,6 +220,12 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   limits) TX-10 wins: 5 modems x edge SNRs, 90 cases, complete 52 (TX-10) vs 48 (old targets)
   vs 40 (TX-10, average reference); air-qpsk snr+2 6/6 vs 4/6. Idea: a peak reference option
   for `sim` (design first: the baselines' comparability).
+- **Next after the 5G NR codes (agreed with the author 2026-12-11), in this order:**
+  (1) the mistuned-SSB measurement below (fsk4 and narrow-\* through 300-2300 Hz at -200 /
+  -50 / +20 / +150 Hz); (2) COFDMTV and HamDRM (QSSTV, GPL: run as a separate program for
+  the test only) in our simulator, the same picture, channels and SNR reference as
+  `compare.py`; a DESIGN entry with speed / threshold / quality against our modes.
+  EasyPal, KG-STV and VARA later, with the author (closed programs: recorded by hand).
 - Compare with the other picture / data modes (looked up 2026-12-10, sigidwiki and the
   authors' pages; HamDRM / EasyPal / FreeDV+Video publish no numbers): **COFDMTV**
   (aicodix, Android: OFDM, differential QPSK / 8PSK, 6.25 Hz carriers, polar code 2/3,

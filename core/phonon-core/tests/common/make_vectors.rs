@@ -71,12 +71,13 @@ pub fn vectors() -> Value {
     let h = vector_header();
     let coded = header::encode(&h).unwrap();
     put("header", bytes(&coded));
-    for name in ["ldpc", "ldpc23", "ldpc12"] {
+    // the 5G NR codes (sent) and the regular ones (received only), DECISIONS D1
+    for name in ldpc::NAMES {
         let k = ldpc::k_of(name).unwrap();
-        put(&format!("ldpc_{name}"), bytes(&ldpc::code(k).unwrap().encode(&m[..k / 8]).unwrap()));
+        put(&format!("ldpc_{name}"), bytes(&ldpc::code_of(name).unwrap().encode(&m[..k / 8]).unwrap()));
     }
     // 4 LDPC 7/8 codewords (223 message bytes each); RS(255,223) until 2026-12-10 (DECISIONS D1)
-    let ldpc78 = ldpc::code(ldpc::k_of("ldpc").unwrap()).unwrap();
+    let ldpc78 = ldpc::code_of("ldpc").unwrap();
     let cws: Vec<Vec<u8>> = (0..4).map(|i| ldpc78.encode(&m[i * 223..(i + 1) * 223]).unwrap()).collect();
     let refs: Vec<&[u8]> = cws.iter().map(|c| c.as_slice()).collect();
     put("interleaved_block", bytes(&interleave::interleave(&refs)));
