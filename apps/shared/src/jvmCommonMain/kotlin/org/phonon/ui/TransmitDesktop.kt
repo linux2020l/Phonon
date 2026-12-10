@@ -236,16 +236,17 @@ private fun DeskFolderRow(f: TxModel.ModemFolder, open: Boolean, pulse: () -> Fl
         .clickable(enabled = ok) { t.clickFolder(f, open) }.padding(horizontal = 8.dp).alpha(if (ok) 1f else 0.38f),
         verticalAlignment = Alignment.CenterVertically) {
         Text(if (open) "▼" else "▶", Modifier.width(16.dp), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(tr(f.title), Modifier.width(110.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+        Text(tr(f.title), Modifier.width(100.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
             overflow = TextOverflow.Ellipsis)
         if (open) { Spacer(Modifier.weight(1f)); Spacer(Modifier.width(30.dp)); return@Row }
-        Text(t.nameInFolder(f, f.chosen), Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        // the mode's name as wide as it needs ("1024QAM lo64" was cut to "1024..."), the raw
+        // rate takes what is left
+        Text(t.nameInFolder(f, f.chosen), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false,
             color = if (holds) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
-        Text(f.chosen.rawText, Modifier.width(80.dp), fontSize = 12.sp, textAlign = TextAlign.End,
+        Text(f.chosen.rawText, Modifier.weight(1f), fontSize = 12.sp, textAlign = TextAlign.End, maxLines = 1,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         val can = t.canCarry(f.chosen.id)
-        AirtimeCell(if (can) air else null, can && (t.encoding || t.airtimesPending), pulse, Modifier.width(80.dp), 12.sp)
+        AirtimeCell(if (can) air else null, can && (t.encoding || t.airtimesPending), pulse, Modifier.width(64.dp), 12.sp)
         Spacer(Modifier.width(30.dp))
     }
 }
@@ -271,7 +272,7 @@ private fun DeskModemRow(m: ModemChoice, pulse: () -> Float, indent: androidx.co
             Text(m.rawText, Modifier.width(80.dp), fontSize = 12.sp, textAlign = TextAlign.End,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             AirtimeCell(if (ok) air else null, ok && (t.encoding || t.airtimesPending), pulse,
-                Modifier.width(80.dp), 12.sp)
+                Modifier.width(64.dp), 12.sp)
         }
         val fav = m.id in s.favourites
         Text(if (fav) "★" else "☆", fontSize = 15.sp, textAlign = TextAlign.Center,
