@@ -172,7 +172,18 @@ fun main() {
         // program's notifications only through one; its menu opens the window or stops sending
         val tray = rememberTrayState()
         fun toFront() { windowState.isMinimized = false; mainWindow?.apply { isVisible = true; toFront(); requestFocus() } }
-        Tray(icon = painterResource("phonon.png"), state = tray, tooltip = "Phonon", onAction = ::toFront,
+        // Windows reports a click on the tray's notification as the icon's action (the same
+        // as a double click on the icon): while the last notification is the update's, that
+        // click opens the release page (once), else the window comes to the front
+        var updateUrl by remember { mutableStateOf<String?>(null) }
+        fun trayAction() {
+            val url = updateUrl
+            updateUrl = null
+            if (url != null) runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(url)) }
+                .onFailure { org.phonon.app.AppLog.error("open the release page", it) }
+            else toFront()
+        }
+        Tray(icon = painterResource("phonon.png"), state = tray, tooltip = "Phonon", onAction = ::trayAction,
             menu = {
                 Item(tr("Open Phonon"), onClick = ::toFront)
                 Item(tr("Stop sending"), enabled = TxModel.playing || TxQueue.running, onClick = Notices::stopSending)
@@ -182,10 +193,17 @@ fun main() {
         androidx.compose.runtime.DisposableEffect(tray) {
             UiHooks.receivedChanged = {
                 Notices.unseen.firstOrNull()?.let { g ->
+                    updateUrl = null           // the newest notification is this one now
                     tray.sendNotification(Notification(tr(g.kind) + (if (g.ok) "" else " (" + tr("partial") + ")"), g.name, Notification.Type.Info))
                 }
             }
-            onDispose { UiHooks.receivedChanged = {} }
+            // a newer version (UpdateCheck): its notification, the click opens its page
+            UiHooks.updateFound = { title, text, url ->
+                updateUrl = url
+                tray.sendNotification(Notification(title, text, Notification.Type.Info))
+                true
+            }
+            onDispose { UiHooks.receivedChanged = {}; UiHooks.updateFound = { _, _, _ -> false } }
         }
         // (the taskbar shows the title: a minimised app that listens or sends says so)
         // derived: the window title changes with the file, not with every tenth of a second played

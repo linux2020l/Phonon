@@ -78,6 +78,12 @@ data class Settings(
     val betaNoticeSeen: String = "",           // the version (About line) whose beta notice was closed: shown once per version
     val callsignCorner: String = "bottom-left",
     val callsignSize: Int = 8,                 // letter height, % of the picture's shorter side
+    // the update check (UpdateCheck, DECISIONS I9): on by default, but nothing goes to the
+    // network before the user answered the first-start question (updateAsked)
+    val updateCheck: Boolean = true,
+    val updateAsked: Boolean = false,
+    val updateCheckedAt: Long = 0,             // when GitHub last answered (ms since 1970)
+    val updateNotified: String = "",           // the version already notified (once per version)
 )
 
 object SettingsStore {

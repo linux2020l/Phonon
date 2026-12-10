@@ -1078,6 +1078,32 @@ work stays on `LatestWorker`. The self-test's sleeping threads became UI-scope t
 Checked by `JobsTest` (bounded, two at most, errors reported).
 **Status**: done.
 
+### I9. An update check through GitHub releases, asked first (2026-12-10, the author)
+**Decision**: once a day at the start, on a `Jobs` thread, the apps ask
+`api.github.com/repos/linux2020l/Phonon/releases/latest` (`HttpURLConnection`, 5 s
+timeouts, the answer capped at 64 KB). A plain `vX.Y.Z` tag newer than `VERSION` (from the
+core's About line; compared as numbers) becomes a **system notification** (the PC: a
+Windows notification through the tray icon, whose click opens the page; Android: a quiet
+notification, channel "Updates"), once per version; its click opens the release page in
+the browser. Nothing is downloaded or installed. Only after the user answered the
+first-start question (after the beta notice) with yes; Settings -> Updates has the switch
+(on by default) and "Check now". No answer (no network, timeout, an error page) is logged
+and retried at the next start; a draft, a pre-release, a tag that is not a plain version or
+a link outside `github.com/linux2020l/Phonon/releases/` is never offered.
+Android gets the INTERNET permission, used for nothing else.
+**Why**: there is no store; a user of a 0.x beta needs to know when the on-air format
+changed (A8: both sides on one version). The author chose a system notification over an
+in-app banner (a banner is seen only when the app is open).
+**Cost**: each check shows GitHub the user's IP address (said in the question and in
+Settings); the first network use of an app built for no internet.
+**Rejected**: downloading or installing the update (a signed-installer chain is a project of
+its own); asking at every start; a check without asking.
+**How**: `UpdateCheck.kt` (logic + the UI-thread side), `UpdateUi.kt` (question, Settings
+section), `UiHooks.updateFound` (each shell's notification), `UpdateNotice.kt` (Android).
+Checked by `UpdateCheckTest` (the network faked: versions, answers, links, the cap, once a
+day only after a yes).
+**Status**: done 2026-12-10; useful once releases are tagged (1.0 preparation).
+
 ## Superseded
 
 ### B8. Custom band `@LO-HI` (superseded by B15, 2026-12-10)

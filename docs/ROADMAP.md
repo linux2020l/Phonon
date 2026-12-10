@@ -86,7 +86,8 @@ modulations inside; a setting may group Phonon by modulation instead; defaults R
 narrow-bpsk, Room room-qpsk, Close range air-16qam, Ultrasound ultra-bpsk; times on air only for
 the open folder and each closed one's mode). Waits for the author's live look (PC, phone).
 
-**Agreed 2026-12-10, a design before code: update check through GitHub releases.** Once a day
+**Done 2026-12-10 (DECISIONS I9): update check through GitHub releases**, as a system
+notification (the author's choice; live look on the PC and the phone pending). Once a day
 at start, in the background (never on the UI thread, a short timeout, no network = skipped,
 an error logged), `api.github.com/repos/linux2020l/Phonon/releases/latest`: a newer tag than
 the file `VERSION` shows a notice with a button opening the release page; nothing is

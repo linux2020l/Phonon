@@ -70,6 +70,7 @@ private fun Screens(about: String) {
         org.phonon.ui2.PhononApp2(about, theme, onDark = { UiHooks.darkWindow(it) }) { screen, wide ->
             CrashDialog(about = about)         // the last crash's report, once (inside the theme)
             BetaNotice(about)                  // a 0.x version: what a beta means, once per version
+            UpdateAsk(about)                   // the update check: asked once, then once a day
             when (screen) {
                 Screen.Receive -> org.phonon.ui2.ReceiveScreen2(wide)
                 Screen.Settings -> SettingsScreen(wide, about)
@@ -83,6 +84,7 @@ private fun Screens(about: String) {
     PhononApp(about, theme, onDark = { UiHooks.darkWindow(it) }) { screen, wide ->
         CrashDialog(about = about)             // the last crash's report, once (inside the theme)
         BetaNotice(about)                      // a 0.x version: what a beta means, once per version
+        UpdateAsk(about)                       // the update check: asked once, then once a day
         when (screen) {
             Screen.Settings -> SettingsScreen(wide, about)
             Screen.Receive -> ReceiveScreen(wide)
@@ -221,6 +223,7 @@ fun SettingsScreen(wide: Boolean, about: String) {
         }
         PicturesSection()
         ModesSection()
+        UpdatesSection(about)
     }
     // the PC (the author): two columns that scroll TOGETHER (one scroll for the page), the
     // About footer across the bottom; a phone: one column

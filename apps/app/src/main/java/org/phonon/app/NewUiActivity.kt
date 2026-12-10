@@ -186,6 +186,16 @@ class NewUiActivity : ComponentActivity() {
             } else TransmitService.stop(app)
         }
         UiHooks.receivedChanged = { ReceivedNotice.post(app, Notices.unseen.toList()) }
+        // a newer version (UpdateCheck): without the notification permission (Android 13+)
+        // it is asked for and the check says "not shown", so the next day's check tries again
+        UiHooks.updateFound = { title, text, url ->
+            if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                askNotifications()
+                false
+            } else runCatching { UpdateNotice.post(app, title, text, url) }
+                .onFailure { android.util.Log.w("phonon", "update notification", it) }.isSuccess
+        }
         UiHooks.listenNoteChanged = { ListenService.refresh(app) }
         UiHooks.idleStopped = { why -> ListenService.sayStopped(app, why) }
         UiHooks.openFile = { mime, cb -> picked = cb; pickFile.launch(mime) }

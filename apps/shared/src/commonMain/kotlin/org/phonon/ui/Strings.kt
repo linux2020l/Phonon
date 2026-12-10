@@ -146,6 +146,29 @@ val UK: Map<String, String> = mapOf(
     "The on-air format can still change: use the same version on both sides." to "Формат сигналу ще може змінитися: використовуйте однакову версію з обох боків.",
     "Found a bug? Settings → Report a problem. Every report helps." to "Знайшли баг? Налаштування → Повідомити про проблему. Кожен звіт допомагає.",
     "OK" to "Гаразд",
+
+    // the update check (UpdateCheck, UpdateUi)
+    "Notify about new versions?" to "Повідомляти про нові версії?",
+    "Once a day, at the start, Phonon can ask GitHub whether a newer version is out and show a notification. Nothing is downloaded or installed." to
+        "Раз на день, під час запуску, Phonon може запитати GitHub, чи вийшла новіша версія, і показати сповіщення. Нічого не завантажується й не встановлюється.",
+    "This needs internet access, and each check shows GitHub your IP address. Without internet nothing happens." to
+        "Для цього потрібен інтернет, і кожна перевірка показує GitHub вашу IP-адресу. Без інтернету нічого не відбувається.",
+    "You can change it any time in Settings → Updates." to "Це можна змінити будь-коли в Налаштування → Оновлення.",
+    "Yes, notify me" to "Так, повідомляти",
+    "No" to "Ні",
+    "Updates" to "Оновлення",
+    "Notify about new versions" to "Повідомляти про нові версії",
+    "once a day at the start, asks GitHub (needs internet; GitHub sees your IP address); nothing is downloaded" to
+        "раз на день під час запуску питає GitHub (потрібен інтернет; GitHub бачить вашу IP-адресу); нічого не завантажується",
+    "Check now" to "Перевірити зараз",
+    "Checking…" to "Перевіряю…",
+    "The version of this app is not known." to "Версія цього застосунку невідома.",
+    "No answer from GitHub (no internet?)." to "GitHub не відповів (немає інтернету?).",
+    "This is the newest version." to "Це найновіша версія.",
+    "Phonon %s is available." to "Доступний Phonon %s.",
+    "Phonon %s is available" to "Доступний Phonon %s",
+    "Open the release page on GitHub" to "Відкрити сторінку випуску на GitHub",
+    "Open Phonon %s on GitHub" to "Відкрити Phonon %s на GitHub",
     "Beta: bugs are expected and the interface is not optimised yet. Please report what goes wrong." to
         "Бета: баги можливі, а інтерфейс ще не оптимізований. Будь ласка, повідомляйте, що працює не так.",
     "Copy" to "Копіювати",

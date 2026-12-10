@@ -88,6 +88,10 @@ object UiHooks {
      *  share sheet; the PC: Explorer with the file selected. Returns a line for the screen,
      *  or throws. null: this platform cannot (the dialog then shows the file's path). */
     var shareFile: ((file: java.io.File, mime: String) -> String)? = null
+    /** A newer version is out (UpdateCheck): a system notification whose click opens [url]
+     *  (always under UpdateCheck.RELEASES). Returns whether it could be shown (Android
+     *  without the notification permission: false, so it is tried again another day). */
+    var updateFound: (title: String, text: String, url: String) -> Boolean = { _, _, _ -> false }
 }
 
 /** One thing received and saved (the "Received while you were away" list). */
