@@ -60,7 +60,7 @@ private fun KeepListeningWhenOpened() {
 private fun Screens(about: String) {
     // the core's key folder, before any screen asks for the key (signing, Keys)
     remember { runCatching { org.phonon.app.CoreStation.setHome(org.phonon.app.keysDir().path) } }
-    LaunchedEffect(Unit) { SettingsStore.load(); RxModel.loadSaved() }
+    LaunchedEffect(Unit) { SettingsStore.load(); TxModel.restoreModem(); RxModel.loadSaved() }
     val s = SettingsStore.current
     Lang.code = s.language                     // every tr() follows (Compose state)
     val theme = when (s.theme) { "Dark" -> ThemeMode.Dark; "Light" -> ThemeMode.Light; else -> ThemeMode.System }

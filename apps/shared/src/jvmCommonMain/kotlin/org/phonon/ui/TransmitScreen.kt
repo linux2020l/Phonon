@@ -285,8 +285,8 @@ private fun TxModems() {
 }
 
 /** A folder's row in the phone's list (52 dp, as a modem's): ▶ / ▼, its title, and when
- *  closed its last chosen modem with its time on air (filled when it holds the modem); a
- *  tap opens it with that modem picked, or closes it. */
+ *  closed its last chosen modem (bold, without what the title says) with its time on air;
+ *  filled when it holds the modem. A tap: TxModel.clickFolder. */
 @Composable
 private fun PhoneFolderRow(f: TxModel.ModemFolder, open: Boolean, pulse: () -> Float) {
     val t = TxModel
@@ -300,7 +300,8 @@ private fun PhoneFolderRow(f: TxModel.ModemFolder, open: Boolean, pulse: () -> F
         Text(if (open) "▼" else "▶", Modifier.width(24.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(tr(f.title), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         if (open) return@Row
-        Text(f.chosen.listName, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        Text(t.nameInFolder(f, f.chosen), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+            modifier = Modifier.padding(end = 8.dp))
         val can = t.canCarry(f.chosen.id)
         AirtimeCell(if (can) air else null, can && (t.encoding || t.airtimesPending), pulse, Modifier.width(64.dp), 12.sp)
     }

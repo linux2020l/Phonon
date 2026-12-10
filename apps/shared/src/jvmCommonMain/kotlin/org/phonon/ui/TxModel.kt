@@ -257,17 +257,49 @@ object TxModel {
         }
     }
 
-    /** The folder the user closed although it holds the modem (a click on an open folder's
-     *  row); null = the folder holding the modem is open. Any pick opens it again. */
-    var collapsedFolder by mutableStateOf<String?>(null)
+    /** The folder the user opened (its modes listed to choose from); null = all closed, as
+     *  after a start. */
+    var openedFolder by mutableStateOf<String?>(null)
 
-    /** The open folder of [folders]: the one holding the modem, unless the user closed it. */
-    fun openFolder(folders: List<ModemFolder>): String? =
-        folders.firstOrNull { f -> f.modems.any { it.id == modem } }?.key?.takeIf { it != collapsedFolder }
+    /** The open folder of [folders], if it is one of them. */
+    fun openFolder(folders: List<ModemFolder>): String? = openedFolder?.takeIf { k -> folders.any { it.key == k } }
 
-    /** A click on a folder's row: an open one closes, a closed one opens with its mode picked. */
+    /** A tap on a folder's row (the author, 2026-12-10): a folder that does not hold the
+     *  modem picks its last chosen one; the folder holding it (filled) opens; an open one
+     *  closes. One open at a time. */
     fun clickFolder(f: ModemFolder, open: Boolean) {
-        if (open) collapsedFolder = f.key else pickFolder(f)
+        when {
+            open -> openedFolder = null
+            f.modems.any { it.id == modem } -> openedFolder = f.key
+            else -> { openedFolder = null; pickFolder(f) }
+        }
+    }
+
+    /** A modem's name in its folder's row, without what the folder's title already says
+     *  (the author: "4096QAM  Room", "Radio  16QAM"): by channel the modulation, by
+     *  modulation the profile, in an SSTV family the mode ("PD" -> "120"). */
+    fun nameInFolder(f: ModemFolder, m: ModemChoice): String {
+        val id = m.id
+        return when {
+            f.key.startsWith("ch:") -> when {
+                id == "fsk4" -> "FSK4"
+                id.endsWith("-analog") -> tr("Analog")
+                else -> id.substringAfter('-').split('-').let { p -> (listOf(p[0].uppercase()) + p.drop(1)).joinToString(" ") }
+            }
+            f.key.startsWith("mod:") -> if (id == "fsk4") "FSK4" else id.split('-').let { p ->
+                (listOf(p[0].replaceFirstChar { it.uppercase() }) + p.drop(2).filter { it != "analog" }).joinToString(" ")
+            }
+            else -> m.listName.removePrefix(m.group).trim().trimStart('-').ifEmpty { m.listName }
+        }
+    }
+
+    /** The modem chosen last time (Settings.lastModem) and its tab, at the app's start; all
+     *  folders closed. A modem that is gone or hidden leaves the default. */
+    fun restoreModem(s: Settings = SettingsStore.current) {
+        val m = modems.firstOrNull { it.id == s.lastModem && it.id !in s.hidden } ?: return
+        modem = m.id
+        family = m.family
+        openedFolder = null
     }
 
     /** A click on a folder: its last chosen modem, or, when that one cannot carry the
@@ -276,6 +308,8 @@ object TxModel {
         val m = f.chosen.takeIf { canCarry(it.id) } ?: f.modems.firstOrNull { canCarry(it.id) } ?: return
         pick(m.id)
     }
+
+    private fun keys(id: String): List<String> = modems.firstOrNull { it.id == id }?.let(::folderKeys).orEmpty()
 
     /** The modems whose time on air a tab shows: a flat list's all, of folders the open
      *  one's (the one holding the modem) and each closed one's chosen. */
@@ -293,14 +327,16 @@ object TxModel {
      *  no choice of the user's. */
     fun pick(id: String) {
         modem = id
-        collapsedFolder = null
+        // a modem chosen elsewhere (the recent row, another folder): the open folder closes
+        // unless it holds it
+        if (openedFolder != null && keys(id).none { it == openedFolder }) openedFolder = null
         val s = SettingsStore.current
-        // its folders remember it (a click on the folder picks it again)
-        val keys = modems.firstOrNull { it.id == id }?.let(::folderKeys).orEmpty().filter { s.folderModems[it] != id }
-        if (keys.isEmpty() && s.recentUse.firstOrNull() == id && id in s.recentModems) return    // nothing to save
+        // its folders remember it (a click on the folder picks it again), the app the modem
+        val fresh = keys(id).filter { s.folderModems[it] != id }
+        if (fresh.isEmpty() && s.lastModem == id && s.recentUse.firstOrNull() == id && id in s.recentModems) return    // nothing to save
         SettingsStore.update { it.copy(recentModems = placeRecent(it.recentModems, it.recentUse, id),
             recentUse = (listOf(id) + (it.recentUse - id)).take(RECENT_SLOTS * 2),
-            folderModems = it.folderModems + keys.associateWith { id }) }
+            folderModems = it.folderModems + fresh.associateWith { id }, lastModem = id) }
     }
 
     /** The row's places after choosing [id]: a modem already there keeps its place; a new

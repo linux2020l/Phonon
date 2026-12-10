@@ -43,7 +43,7 @@ class ModemFoldersTest {
     }
 
     @Test
-    fun aFolderRemembersItsLastModeAndAClickPicksIt() {
+    fun tapsPickThenOpenThenClose() {
         val (modem, content) = t.modem to t.content
         try {
             t.content = "picture"
@@ -52,31 +52,56 @@ class ModemFoldersTest {
             val s = SettingsStore.current
             assertEquals("room-64qam", s.folderModems["ch:room"])
             assertEquals("narrow-16qam", s.folderModems["mod:16QAM"])   // both groupings remember
-            val room = t.folders("digital")!!.first { it.key == "ch:room" }
-            assertEquals("room-64qam", room.chosen.id)
-            t.pickFolder(room)
-            assertEquals("room-64qam", t.modem)
-            // the open folder's modes and each closed one's chosen get a time on air
-            val air = t.airtimeList("digital").map { it.id }
-            assertTrue(air.containsAll(room.modems.map { it.id }) && "narrow-16qam" in air && "air-16qam" in air, "$air")
-            assertTrue("narrow-64qam" !in air)
-            // a click on the open folder closes it (the modem stays); a pick opens it again
+            assertEquals("narrow-16qam", s.lastModem)                   // taken again at the start
             val folders = t.folders("digital")!!
+            val room = folders.first { it.key == "ch:room" }
+            assertEquals("room-64qam", room.chosen.id)
+            t.openedFolder = null
+            // 1st tap on a folder without the modem: its last mode picked, nothing opens
+            t.clickFolder(room, open = false)
+            assertEquals("room-64qam", t.modem)
+            assertNull(t.openFolder(folders))
+            // closed folders: only each one's chosen gets a time on air
+            assertTrue(t.airtimeList("digital").none { it.id == "room-qpsk" })
+            // 2nd tap (it holds the modem now): it opens, the modem stays
+            t.clickFolder(room, open = false)
+            assertEquals("ch:room", t.openFolder(folders))
+            assertEquals("room-64qam", t.modem)
+            assertTrue(t.airtimeList("digital").map { it.id }.containsAll(room.modems.map { it.id }))
+            // a mode chosen inside keeps it open; a tap on its row closes it
+            t.pick("room-qpsk")
             assertEquals("ch:room", t.openFolder(folders))
             t.clickFolder(room, open = true)
             assertNull(t.openFolder(folders))
-            assertEquals("room-64qam", t.modem)
-            assertTrue(t.airtimeList("digital").none { it.id == "room-qpsk" }, "closed: only its chosen")
-            t.clickFolder(room, open = false)
-            assertEquals("ch:room", t.openFolder(folders))
-            // a file: the analog line scan cannot carry it, the click takes the fastest that can
+            // the start takes the last modem again, its tab, all closed
+            t.family = "sstv"
+            t.modem = "air-16qam"
+            t.restoreModem()
+            assertEquals("room-qpsk" to "digital", t.modem to t.family)
+            // a file: the analog line scan cannot carry it, the tap takes the fastest that can
             t.pick("air-analog")
             t.content = "file"
-            t.pickFolder(t.folders("digital")!!.first { it.key == "ch:close" })
+            t.clickFolder(t.folders("digital")!!.first { it.key == "ch:close" }, open = false)
             assertEquals("air-4096qam", t.modem)
         } finally {
             t.content = content
             t.modem = modem
         }
+    }
+
+    @Test
+    fun aFolderRowSaysOnlyWhatItsTitleDoesNot() {
+        val ch = t.folders("digital", Settings())!!
+        val mod = t.folders("digital", Settings(groupByModulation = true))!!
+        fun name(fs: List<TxModel.ModemFolder>, key: String, id: String) =
+            fs.first { it.key == key }.let { f -> t.nameInFolder(f, f.modems.first { it.id == id }) }
+        assertEquals("16QAM", name(ch, "ch:radio", "narrow-16qam"))
+        assertEquals("FSK4", name(ch, "ch:radio", "fsk4"))
+        assertEquals("1024QAM lo64", name(ch, "ch:close", "air-1024qam-lo64"))
+        assertEquals("Room", name(mod, "mod:4096QAM", "room-4096qam"))
+        assertEquals("Air lo64", name(mod, "mod:1024QAM", "air-1024qam-lo64"))
+        assertEquals("Air", name(mod, "mod:Analog", "air-analog"))
+        val pd = t.folders("sstv", Settings())!!.first { it.key == "sstv:PD" }
+        assertEquals("120", t.nameInFolder(pd, pd.modems.first { it.id == "sstv-pd-120" }))
     }
 }

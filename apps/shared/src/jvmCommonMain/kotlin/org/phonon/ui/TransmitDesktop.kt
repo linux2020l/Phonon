@@ -223,8 +223,9 @@ private fun TxModemTable(modifier: Modifier) {
 }
 
 /** A folder's row in the PC's table: ▶ / ▼, its title, and when closed its last chosen
- *  modem with that one's time on air (filled when it holds the modem). A click opens it
- *  (picking that modem) or closes it. Greyed when nothing in it can carry the content. */
+ *  modem (bold, only what the title does not say: "4096QAM  Room") with its raw rate and
+ *  time on air; filled when it holds the modem. A tap: TxModel.clickFolder. Greyed when
+ *  nothing in it can carry the content. */
 @Composable
 private fun DeskFolderRow(f: TxModel.ModemFolder, open: Boolean, pulse: () -> Float) {
     val t = TxModel
@@ -239,8 +240,9 @@ private fun DeskFolderRow(f: TxModel.ModemFolder, open: Boolean, pulse: () -> Fl
         Text(tr(f.title), Modifier.width(110.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
             overflow = TextOverflow.Ellipsis)
         if (open) { Spacer(Modifier.weight(1f)); Spacer(Modifier.width(30.dp)); return@Row }
-        Text(f.chosen.listName, Modifier.weight(1f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            color = if (holds) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(t.nameInFolder(f, f.chosen), Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = if (holds) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
         Text(f.chosen.rawText, Modifier.width(80.dp), fontSize = 12.sp, textAlign = TextAlign.End,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         val can = t.canCarry(f.chosen.id)
