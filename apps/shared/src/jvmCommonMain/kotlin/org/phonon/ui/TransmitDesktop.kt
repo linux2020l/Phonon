@@ -339,7 +339,7 @@ private fun TxAdvancedPanel() {
         if (t.analogLike) return@Panel
         FormRow(tr("Error correction")) {
             DeskSelect(listOf("auto" to tr("auto (by modem)"), "ldpc12" to tr("LDPC 1/2 (robust)"), "ldpc23" to tr("LDPC 2/3"),
-                "ldpc" to tr("LDPC 7/8 (fast)"), "rs" to tr("Reed-Solomon (old)")), t.fec, { t.fec = it }, Modifier.weight(1f))
+                "ldpc" to tr("LDPC 7/8 (fast)")), t.fec, { t.fec = it }, Modifier.weight(1f))
         }
         FormRow(tr("Repair packets")) {
             DeskSlider(if (t.repair < 0) 10f else t.repair, 0f..100f, if (t.repair < 0) tr("auto") else "${t.repair.toInt()} %", 19) { t.repair = it }

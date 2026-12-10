@@ -35,7 +35,7 @@ fn file_build_and_signal_by_name() {
     assert_eq!(keys(&set), ["bytes", "orig", "parts", "preview", "sent", "size_text"]);
     assert_eq!(set["preview"], "");
     let airtime: f64 = text(call(&s, "airtime", serde_json::json!(["air-16qam"]), &[])).parse().unwrap();
-    let b = obj(call(&s, "build", serde_json::json!(["air-16qam", "auto", 32, 0, -1.0, false, "", false, 0.0]), &[]));
+    let b = obj(call(&s, "build", serde_json::json!(["air-16qam", "auto", 0, -1.0, false, "", false, 0.0]), &[]));
     assert_eq!(keys(&b), ["airtime", "blocks", "rows", "text"]);
     assert!((b["airtime"].as_f64().unwrap() - airtime).abs() < 1e-3);
     // rows: [obj, label, k, n]; blocks: [start, end, [[obj, esi], ...]]

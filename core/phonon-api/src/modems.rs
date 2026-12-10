@@ -77,7 +77,7 @@ pub fn sstv_size(modem: &str) -> Result<(usize, usize)> {
 
 /// The modem's transmit parameters with its defaults.
 pub fn params(modem: &str) -> Result<ic::tx::TxParams> {
-    ic::tx::TxParams::new(modem, None, 32, None, None).ok_or_else(|| invalid(format!("unknown modem {modem:?}")))
+    ic::tx::TxParams::new(modem, None, None, None).ok_or_else(|| invalid(format!("unknown modem {modem:?}")))
 }
 
 /// The largest one object (picture part) may be with this modem: MAX_K source symbols.
@@ -114,7 +114,7 @@ pub fn self_test() -> String {
     let p = params("room-16qam").expect("a known modem");
     let raw = Layout { mode: ic::picture::LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
     let (sig, _) = ic::tx::transmit_objects(&[&payload], &raw, 0, &p, 0, MORE_FRACTION).expect("transmit");
-    let r = ic::receiver::receive(&sig, true, false, None).result;
+    let r = ic::receiver::receive(&sig, false, None).result;
     let ok = r.as_ref().is_ok_and(|r| r.payload() == Some(&payload));
     let t1 = Instant::now();
     let sealed = ic::crypto::seal(b"test", "pw").map(|b| ic::crypto::open(&b, "pw"));

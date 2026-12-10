@@ -77,11 +77,8 @@ fn hash(out: &str) {
             if !ultra {
                 variants.push((0, 1.5, true, None));
             }
-            if *what == "raw" {
-                variants.push((0, 0.0, false, Some("rs")));
-            }
             for (more, lead, fm, fec) in variants {
-                let mut p = TxParams::new(modem, fec, 32, None, None).unwrap();
+                let mut p = TxParams::new(modem, fec, None, None).unwrap();
                 p.lead_in_s = lead;
                 p.fm_emphasis_comp = fm;
                 let s = TxStream::new(&refs, l, 2, &p, more, tx::MORE_FRACTION).unwrap();
@@ -111,7 +108,7 @@ fn bench() {
                  ("narrow-bpsk", 1_000_000, false, 120.0), ("narrow-bpsk", 1_000_000, true, 120.0),
                  ("ultra-qpsk", 1_000_000, false, 60.0), ("fsk4", 100_000, false, 120.0)];
     for (modem, size, fm, read_s) in cases {
-        let p0 = TxParams::new(modem, None, 32, None, None).unwrap();
+        let p0 = TxParams::new(modem, None, None, None).unwrap();
         // a file of `size` bytes, cut as filedata cuts it (255 objects at most)
         let per = phonon_core::filedata::MAX_OBJECT_SYMBOLS * p0.symbol_size();
         let n = size.div_ceil(per);

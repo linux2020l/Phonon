@@ -51,7 +51,7 @@ def sstv_modes() -> list[str]:
 
 
 def fec_names() -> list[str]:
-    return ["rs", *_core.protocol_tables()["ldpc_codes"]]
+    return list(_core.protocol_tables()["ldpc_codes"])
 
 
 def size_presets() -> dict:
@@ -148,13 +148,13 @@ def set_file(data: bytes, name: str, modem: str, text: bool = False, voice: bool
     return call_json("encode_file", name, text, modem, voice, blobs=[data])
 
 
-def build(modem: str, fec: str | None = None, rs_parity: int = 32, depth: int | None = None,
+def build(modem: str, fec: str | None = None, depth: int | None = None,
           repair_pct: float | None = None, fm_comp: bool = False, passphrase: str = "",
           sign: bool = False) -> dict:
     """The transmission of what was set, with these settings (None: the modem's default):
     {"airtime", "text", "rows" (per part: obj, label, K, packets), "blocks"}. The sound
     itself is made while it is saved (save_signal). sign: with the key in use_keys()."""
-    return call_json("build", modem, fec or "auto", rs_parity, depth or 0,
+    return call_json("build", modem, fec or "auto", depth or 0,
                      -1.0 if repair_pct is None else repair_pct, fm_comp, passphrase or "", sign, 0.0)
 
 

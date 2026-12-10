@@ -18,14 +18,12 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 import numpy as np
-from scipy.stats import binom
 
 import phonon_core as core
 
 from . import channel
 
 SAMPLE_RATE = 48000
-CODEWORD_SIZE = 255   # bytes of one FEC codeword (RS(255, k); LDPC codewords are as long)
 
 
 @dataclass(frozen=True)
@@ -37,10 +35,8 @@ class Config:
     transmitter's FM pre-emphasis compensation."""
     modem: str = "fsk4"
     fec: str | None = None
-    rs_parity: int = 32
     depth: int | None = None
     repair: float = 0.2
-    use_erasures: bool = True
     fm_emphasis_comp: bool = False
 
     @staticmethod
@@ -49,15 +45,14 @@ class Config:
         fields (the older tests and experiments pass those)."""
         if isinstance(params, Config):
             return params
-        return Config(modem=params.modem, fec=params.fec, rs_parity=params.rs_parity,
+        return Config(modem=params.modem, fec=params.fec,
                       depth=params.interleave_depth, repair=params.repair_fraction,
-                      use_erasures=params.use_erasures,
                       fm_emphasis_comp=getattr(params, "fm_emphasis_comp", False))
 
     def transmit(self, payload: bytes) -> tuple[np.ndarray, list[bytes], dict]:
         """(signal, the blocks as they go into the modem, info) from the core;
-        info: label, airtime_s, bit_rate, fec, rs_parity, depth, repair."""
-        sig, blocks, info = core.transmit_measured(payload, self.modem, self.fec, self.rs_parity,
+        info: label, airtime_s, bit_rate, fec, depth, repair."""
+        sig, blocks, info = core.transmit_measured(payload, self.modem, self.fec,
                                                    self.depth, self.repair, self.fm_emphasis_comp)
         return np.frombuffer(sig, dtype="<f8"), blocks, info
 
@@ -117,8 +112,7 @@ def run_trial(
     payload = rng.bytes(payload_len)  # random bytes behave like compressed data
     tx, blocks, info = cfg.transmit(payload)
     rx = channel.simulate(tx, model, SAMPLE_RATE, snr_db, rng, snr_reference)
-    result, error, raw = core.receive_measured(np.ascontiguousarray(rx, dtype="<f8").tobytes(),
-                                               cfg.use_erasures)
+    result, error, raw = core.receive_measured(np.ascontiguousarray(rx, dtype="<f8").tobytes())
 
     # BER over the blocks the receiver demodulated (by block number)
     errors = bits = 0
@@ -177,21 +171,3 @@ def theory_ber(snr_db, modem: str = "fsk4"):
     m = 2 ** k
     q = 0.5 * erfc(np.sqrt(3 * k * e / (m - 1) / 2))      # Q(x) = erfc(x / sqrt 2) / 2
     return 4 / k * (1 - 1 / np.sqrt(m)) * q
-
-
-def theory_byte_error(snr_db, modem: str = "fsk4"):
-    """Probability that a byte is wrong: fsk4 = 4 symbols, any of them wrong; OFDM = at
-    least one of 8 independent bits wrong."""
-    if modem == "fsk4":
-        return 1 - (1 - _fsk_ser(snr_db, core.modem_facts(modem)["bit_rate"] / 2)) ** 4
-    return 1 - (1 - theory_ber(snr_db, modem)) ** 8
-
-
-def theory_codeword_failure(snr_db, rs_parity: int, modem: str = "fsk4"):
-    """Probability that a 255-byte RS codeword has more than parity/2 bad bytes.
-
-    Byte errors are taken as independent (true for AWGN), so the number of bad
-    bytes in a codeword is binomial(255, p_byte).
-    """
-    p_byte = theory_byte_error(snr_db, modem)
-    return binom.sf(rs_parity // 2, CODEWORD_SIZE, p_byte)  # P(errors > t)

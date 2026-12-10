@@ -119,7 +119,7 @@ object TxModel {
     // frequencies (16QAM and denser fail), and a cable to a radio takes the left channel
     var speaker by mutableStateOf("left")
     // the protocol's own settings (Advanced): auto = by modem
-    var fec by mutableStateOf("auto")              // auto | ldpc12 | ldpc23 | ldpc | rs
+    var fec by mutableStateOf("auto")              // auto | ldpc12 | ldpc23 | ldpc
     var depth by mutableStateOf(0)                 // interleaving depth, 0 = auto
     var repair by mutableStateOf(-1f)              // repair packets %, -1 = auto
 
@@ -375,9 +375,9 @@ object TxModel {
         encrypt, if (encrypt) passphrase else "", sign, fec, depth, repair.toInt(),
         SettingsStore.current.leadInMs, SettingsStore.current.fmEmphasisComp)
 
-    /** The core's build arguments: build(modem, fec, rs_parity, depth, repair_pct, fm_comp,
+    /** The core's build arguments: build(modem, fec, depth, repair_pct, fm_comp,
      *  passphrase, sign, lead_in_s), with the radio options from Settings. */
-    fun buildOptions(s: Settings = SettingsStore.current, m: String = modem) = org.phonon.app.BuildOptions(m, fec, 32, depth,
+    fun buildOptions(s: Settings = SettingsStore.current, m: String = modem) = org.phonon.app.BuildOptions(m, fec, depth,
         repair.toDouble(), s.fmEmphasisComp, if (encrypt && !picturesOnly(m)) passphrase else "", sign && !picturesOnly(m),
         s.leadInMs / 1000.0)
 

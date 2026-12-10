@@ -26,7 +26,6 @@ fn rate_db(fec: &str) -> f64 {
     match fec {
         "ldpc12" => -2.5,
         "ldpc" => 3.5,
-        "rs" => 1.0,
         _ => 0.0,
     }
 }
@@ -439,7 +438,7 @@ mod tests {
     use crate::header::{Header, Layout};
 
     fn header(modem: &str, image_id: u16, mode: u8, postamble: bool) -> Header {
-        Header { modem: modem.into(), fec: "ldpc23".into(), rs_parity: 0, depth: 1, n_blocks: 1, first_block: 0,
+        Header { modem: modem.into(), fec: "ldpc23".into(), depth: 1, n_blocks: 1, first_block: 0,
                  image_id, layout: Layout { mode, width: 960, height: 720, cols: 1, rows: 1 },
                  total_blocks: 1, postamble, round: 0 }
     }

@@ -91,7 +91,7 @@ def ours_tx(image: Path, spec: str) -> np.ndarray:
 def ours_rx(rx: np.ndarray, ref: Image.Image) -> float | None:
     """PSNR of the received picture, or None if no complete picture arrived (the core's
     receiver)."""
-    d, _, _ = phonon_core.receive_bytes(np.ascontiguousarray(rx, dtype="<f8").tobytes(), True, False, None)
+    d, _, _ = phonon_core.receive_bytes(np.ascontiguousarray(rx, dtype="<f8").tobytes(), False, None)
     if d is None or not all(v is not None for v in d["objects"].values()):
         return None
     return pictures.psnr(ref, pictures.decode_image(d["objects"][0]))

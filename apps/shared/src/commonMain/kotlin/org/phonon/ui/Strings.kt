@@ -273,7 +273,6 @@ val UK: Map<String, String> = mapOf(
     "auto (by modem)" to "авто (за модемом)",
     "LDPC 1/2 (robust)" to "LDPC 1/2 (надійно)",
     "LDPC 7/8 (fast)" to "LDPC 7/8 (швидко)",
-    "Reed-Solomon (old)" to "Ріда–Соломона (старий)",
     "Repair packets" to "Пакети відновлення",
     "Repair: back to auto" to "Відновлення: знову авто",
     "Interleaving depth" to "Глибина перемежування",

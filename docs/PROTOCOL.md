@@ -54,7 +54,8 @@ Contents:
 - Reed-Solomon: GF(2^8) with primitive polynomial 0x11D, generator alpha = 2, first
   consecutive root 0 (fcr = 0), systematic: message bytes then parity bytes. This is
   `reedsolo.RSCodec(nsym, nsize=255)` with its defaults. Shortened codes (header, meta
-  frames) are the same code with fewer message bytes.
+  frames) are the same code with fewer message bytes. Only headers and meta frames use
+  it: packets are LDPC (7; packet RS was removed 2026-12-10, DECISIONS D1).
 - SNR, when quoted, is in a 3 kHz noise bandwidth against the signal's mean power.
 
 ## 2. Layers and data flow
@@ -65,7 +66,7 @@ TX: picture / file / text / voice
       -> objects (one or more byte strings, 10 / 11)
       -> per object: K source + R repair fountain symbols (9)
       -> packets: header + symbol + CRC-32 (8)
-      -> FEC: one packet = one 255-byte codeword (RS or LDPC, 7)
+      -> FEC: one packet = one 255-byte LDPC codeword (7)
       -> blocks of D codewords, interleaved (7)
       -> modem: a block -> a fixed number of samples (6)
       -> segments: preamble + segment header + blocks (3, 4, 5)
@@ -120,7 +121,7 @@ profile; the preamble and the segment header are shared by all of them.
 
 ### 3.3 Parts
 
-All segments with the same (modem, fec, fec_param, depth) form a part. Normally one
+All segments with the same (modem, fec, depth) form a part. Normally one
 part. Hybrid picture mode (10) sends the preview in its own part first, with the next
 more robust modem (`tx::more_robust`: e.g. air-16qam -> air-qpsk, ultra-* stay
 ultra-*), interleaving depth 1 unless the profile has `min_block_symbols`. Block
@@ -192,8 +193,8 @@ gives its direction). Details in `sync.rs`'s module comment.
 |---|---|---|---|
 | 0 | 1 | version | 8 |
 | 1 | 1 | modem_id | index into MODEM_IDS (16.1) |
-| 2 | 1 | fec_id | 0 rs, 1 ldpc (7/8), 2 ldpc23, 3 ldpc12 |
-| 3 | 1 | fec_param | RS: parity bytes per codeword; LDPC: 0 |
+| 2 | 1 | fec_id | 1 ldpc (7/8), 2 ldpc23, 3 ldpc12; 0 retired (packet RS until 2026-12-10, DECISIONS D1) |
+| 3 | 1 | reserved | 0 (fec_param, the RS parity, until 2026-12-10) |
 | 4 | 1 | depth | D, codewords per block, >= 1 |
 | 5 | 1 | n_blocks | blocks in this segment |
 | 6 | 2 | first_block | index of this segment's first block in the transmission |
@@ -211,9 +212,9 @@ gives its direction). Details in `sync.rs`'s module comment.
 
 Protection: the 24 bytes + 16 Reed-Solomon parity bytes (shortened RS, 1) = **40 bytes
 on air**. Receiver validation (a header failing any rule is garbage): RS decodes, CRC
-matches, version = 8, modem_id names a modem (not a retired id), fec_id < 4,
-depth >= 1, fec_param <= 128, layout_mode <= 3, `first_block + n_blocks <=
-total_blocks` when total_blocks > 0, bytes 16 and 17 = 0.
+matches, version = 8, modem_id names a modem (not a retired id), fec_id names a FEC (1-3),
+depth >= 1, layout_mode <= 3, `first_block + n_blocks <=
+total_blocks` when total_blocks > 0, bytes 3, 16 and 17 = 0.
 
 ### 5.2 Modulation of the header
 
@@ -247,7 +248,7 @@ total_blocks` when total_blocks > 0, bytes 16 and 17 = 0.
 
 A modem maps a block of `n` bytes to exactly `samples_for_bytes(n)` samples (so the
 receiver knows where every block starts) and back; the reference demodulator also
-returns per-byte quality (RS erasures), per-bit LLRs (LDPC) and the block's timing
+returns per-byte quality (the header's RS erasures), per-bit LLRs (LDPC) and the block's timing
 offset (clock drift tracking). Receiver behaviour (reference, DECISIONS B6): an LLR is
 weighted by its carrier's |H|^2 / noise and by its symbol's trust (0 inside a dropout,
 else 1 / the symbol's pilot scatter relative to the median symbol, at most 1).
@@ -368,7 +369,6 @@ fixed by the FEC:
 
 | fec | code | packet bytes | packet data bytes (8) |
 |---|---|---|---|
-| rs, parity p | RS(255, 255-p) | 255 - p (default p = 32: 223) | 255 - p - 14 |
 | ldpc | LDPC(2040, 1784), rate 7/8 | 223 | 209 |
 | ldpc23 | LDPC(2040, 1360), rate 2/3 | 170 | 156 |
 | ldpc12 | LDPC(2040, 1016), rate 1/2 | 127 | 113 |
@@ -426,8 +426,8 @@ together (the LLRs are de-interleaved per byte).
   the value; it must be the same in all packets and headers of a transmission and the
   same for the same content, so a later transmission of the same picture adds to what
   a receiver kept).
-- A packet with a bad CRC or another version is dropped (the CRC catches the LDPC /
-  RS "corrections" to a wrong codeword).
+- A packet with a bad CRC or another version is dropped (the CRC catches the LDPC
+  "corrections" to a wrong codeword).
 - K of an object = `ceil(obj_len / n)` (at least 1); every packet tells it.
 
 ### 8.1 Content codec registry (since 2026-11-29, DECISIONS E6)
@@ -663,8 +663,7 @@ Not normative, but what the reference receiver relies on:
    interpolated (this also absorbs the clock drift and recovers blocks before the first
    preamble heard).
 3. Per block: OFDM channel estimate from pilots, timing slope, common phase; LLRs
-   weighted by |H|^2 / per-carrier noise; LDPC or RS (with erasures from per-byte
-   quality < 0.4). Clock drift from the preambles' spacing or a search
+   weighted by |H|^2 / per-carrier noise; LDPC. Clock drift from the preambles' spacing or a search
    (+-15..105 ppm) when the first blocks fail; frequency residual checked on the first
    OFDM block of a segment: the preamble's offset, that + the pilots' residual, and (RX-13,
    when the block is not all decoded) that + the cyclic prefixes' turn (each prefix's second
@@ -703,7 +702,8 @@ Not normative, but what the reference receiver relies on:
 40 ultra-1024qam, 41 ultra-4096qam
 ```
 
-FEC_IDS: 0 rs, 1 ldpc, 2 ldpc23, 3 ldpc12 (append only).
+FEC_IDS: 0 retired (packet RS until 2026-12-10, DECISIONS D1), 1 ldpc, 2 ldpc23, 3 ldpc12
+(append only).
 
 ### 16.2 Rules
 
@@ -711,8 +711,9 @@ FEC_IDS: 0 rs, 1 ldpc, 2 ldpc23, 3 ldpc12 (append only).
   wrapped, sealed, signed) or, for a modem, needs a NEW modem id.
 - Exception while not frozen (author's decision, 2026-11-26): changes may break old
   recordings (the air notch did); the reference receiver reads header v8 only.
-- The header has no reserved bytes left (v7 used them for flags and round; v8 kept the
-  layout): bits 1-7 of
+- The header's reserved bytes 3, 16, 17 (freed 2026-12-10: the RS parity, the custom
+  band) must be 0 and are refused otherwise, so they cannot carry a new field for old
+  receivers; they go when the header is tidied before the freeze (ROADMAP 6). Bits 1-7 of
   `flags` (sent 0, ignored on receive) are for features old receivers may ignore; a
   field they must understand needs a new header version.
 - Every change to a normative part must update this document, its test vector, and
@@ -769,8 +770,8 @@ All computed by running the reference code (the Rust core), never typed in:
 - `core/phonon-core/tests/vectors.json` (written by `cargo run --release -p phonon-core
   --example make_vectors`, computed in `core/phonon-core/tests/common/make_vectors.rs`,
   checked by `cargo test -p phonon-core --test vectors`):
-  packet, header (with postamble flag and round), RS codeword, the three LDPC codewords,
-  interleaved block, a fountain repair symbol, OFDM blocks (narrow BPSK with the carrier turn / QPSK / 16QAM,
+  packet, header (with postamble flag and round), the three LDPC codewords,
+  interleaved block (4 ldpc codewords), a fountain repair symbol, OFDM blocks (narrow BPSK with the carrier turn / QPSK / 16QAM,
   room QPSK, air 16QAM / 1024QAM, ultra QPSK; no PAPR reduction), fsk4 block, robust header
   signal, the air header's block bytes and signal (no PAPR reduction, unturned), both preambles, wrapped file, analog meta frame, analog training values, analog
   block split, ultra shift-up of a known baseband, air pilot tone, the header kind of every

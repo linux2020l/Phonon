@@ -46,7 +46,7 @@ hardware tools, `lab/` = sweeps, simulator, comparisons, `lab/experiments/`.
 | neural models' hashes | `.\gradlew.bat checkModels` (both builds run it) | seconds |
 
 Notes for writing tests:
-- A test of a specific layout pins `fec`, `rs_parity`, `depth` and `repair` in its
+- A test of a specific layout pins `fec`, `depth` and `repair` in its
   `measure.Config`.
 - Kotlin tests run with their own home (`build/test-home`), never the author's.
 
@@ -152,7 +152,7 @@ pieces), M4A, MP3, any rate. Keys: `%USERPROFILE%\.phonon`, the PC app's too.
 & $py lab/simulate.py IN.wav OUT.wav --channel ideal --ir ../out/hwtest/REC_ir.wav --snr 30   # measured path
 & $py lab/simulate.py IN.wav OUT.wav --channel ideal --hand 0.5,0.32,10,1 --snr 30 --ppm 30  # waved hand
 & $py lab/sweep.py --trials 3                                                   # BER / success vs SNR -> out/sweeps/sweep.png
-& $py lab/sweep.py --channels ideal fm_fading --configs qpsk:32/4e+20 fsk4:32/4e+20   # compare settings
+& $py lab/sweep.py --channels ideal fm_fading --configs qpsk:ldpc12/4+20 fsk4:ldpc/4+20   # compare settings
 ```
 
 `--snr` is in 3 kHz; `--snr-ref average` (default, favours OFDM) or `peak` (what a

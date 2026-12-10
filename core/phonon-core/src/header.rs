@@ -38,7 +38,9 @@ pub const MODEM_IDS: [Option<&str>; 42] = [
     Some("room-64qam"), Some("room-256qam"), Some("room-1024qam"), Some("room-4096qam"),
     Some("ultra-1024qam"), Some("ultra-4096qam"),
 ];
-pub const FEC_IDS: [&str; 4] = ["rs", "ldpc", "ldpc23", "ldpc12"];
+/// FEC ids (on air: append only; None = retired). 0 was packet Reed-Solomon, removed
+/// 2026-12-10 (DECISIONS D1, DESIGN E38: LDPC never worse at the same rate).
+pub const FEC_IDS: [Option<&str>; 4] = [None, Some("ldpc"), Some("ldpc23"), Some("ldpc12")];
 
 /// How the objects form the picture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -54,7 +56,6 @@ pub struct Layout {
 pub struct Header {
     pub modem: String,
     pub fec: String,
-    pub rs_parity: u8,
     pub depth: u8,
     pub n_blocks: u8,
     pub first_block: u16,
@@ -85,7 +86,7 @@ pub fn layout_problem(mode: u8, width: u32, height: u32) -> String {
 pub fn encode(h: &Header) -> Result<Vec<u8>, String> {
     let base = h.modem.as_str();
     let modem_id = MODEM_IDS.iter().position(|m| *m == Some(base)).ok_or(format!("unknown modem {base:?}"))?;
-    let fec_id = FEC_IDS.iter().position(|f| *f == h.fec).ok_or(format!("unknown FEC {:?}", h.fec))?;
+    let fec_id = FEC_IDS.iter().position(|f| *f == Some(h.fec.as_str())).ok_or(format!("unknown FEC {:?}", h.fec))?;
     let l = &h.layout;
     // 4 bits each on air: 15 x 17 tiles went out as 15 x 1 without a word (picture.rs
     // checks the apps' layouts before; this keeps every other caller honest)
@@ -93,7 +94,8 @@ pub fn encode(h: &Header) -> Result<Vec<u8>, String> {
         return Err(format!("{} x {} tiles (at most 15 x 15)", l.cols, l.rows));
     }
     let mut f = Vec::with_capacity(PAYLOAD_SIZE);
-    f.extend_from_slice(&[VERSION, modem_id as u8, fec_id as u8, h.rs_parity, h.depth, h.n_blocks]);
+    // byte 3: the RS parity until 2026-12-10 (DECISIONS D1), now reserved and 0
+    f.extend_from_slice(&[VERSION, modem_id as u8, fec_id as u8, 0, h.depth, h.n_blocks]);
     f.extend_from_slice(&h.first_block.to_be_bytes());
     f.extend_from_slice(&h.image_id.to_be_bytes());
     f.push(l.mode);
@@ -124,7 +126,7 @@ fn decode_with(coded: &[u8], erasures: Option<&[usize]>, newer: &mut Vec<Newer>)
         return None;
     }
     let u16_at = |i: usize| u16::from_be_bytes([fields[i], fields[i + 1]]);
-    let (version, modem_id, fec_id, rs_parity, depth, n_blocks) =
+    let (version, modem_id, fec_id, reserved, depth, n_blocks) =
         (fields[0], fields[1], fields[2], fields[3], fields[4], fields[5]);
     let (first_block, image_id) = (u16_at(6), u16_at(8));
     let (mode, width, height, grid) = (fields[10], u16_at(11), u16_at(13), fields[15]);
@@ -132,12 +134,14 @@ fn decode_with(coded: &[u8], erasures: Option<&[usize]>, newer: &mut Vec<Newer>)
     if version > VERSION {
         newer.push(Newer::Version(version));
     }
-    if version == VERSION && modem_id as usize >= MODEM_IDS.len() && (fec_id as usize) < FEC_IDS.len()
-        && depth != 0 && rs_parity <= 128 && mode <= 3 {
+    let fec = FEC_IDS.get(fec_id as usize).copied().flatten();
+    if version == VERSION && modem_id as usize >= MODEM_IDS.len() && fec.is_some()
+        && depth != 0 && reserved == 0 && mode <= 3 {
         newer.push(Newer::ModemId(modem_id));
     }
-    if version != VERSION || modem_id as usize >= MODEM_IDS.len() || fec_id as usize >= FEC_IDS.len()
-        || depth == 0 || rs_parity > 128 || mode > 3
+    // a retired FEC id (0, packet RS) or a reserved byte other than 0: garbage (PROTOCOL 5.2)
+    if version != VERSION || modem_id as usize >= MODEM_IDS.len() || fec.is_none()
+        || depth == 0 || reserved != 0 || mode > 3
         || !layout_problem(mode, width as u32, height as u32).is_empty()
         // the old custom-band bytes must be 0: anything else is garbage (PROTOCOL 5.2)
         || lo != 0 || hi != 0 {
@@ -148,7 +152,7 @@ fn decode_with(coded: &[u8], erasures: Option<&[usize]>, newer: &mut Vec<Newer>)
     }
     let modem = MODEM_IDS[modem_id as usize]?.to_string();
     let layout = Layout { mode, width, height, cols: (grid >> 4).max(1), rows: (grid & 0xF).max(1) };
-    Some(Header { modem, fec: FEC_IDS[fec_id as usize].to_string(), rs_parity, depth, n_blocks,
+    Some(Header { modem, fec: fec?.to_string(), depth, n_blocks,
                   first_block, image_id, layout, total_blocks: total, postamble: flags & 1 == 1,
                   round: rnd })
 }
@@ -239,7 +243,7 @@ mod tests {
     use super::*;
 
     fn sample() -> Header {
-        Header { modem: "narrow-qpsk".into(), fec: "ldpc23".into(), rs_parity: 0, depth: 24,
+        Header { modem: "narrow-qpsk".into(), fec: "ldpc23".into(), depth: 24,
                  n_blocks: 7, first_block: 14, image_id: 0xBEEF,
                  layout: Layout { mode: 2, width: 320, height: 240, cols: 2, rows: 3 },
                  total_blocks: 30, postamble: true, round: 2 }
@@ -273,11 +277,12 @@ mod tests {
         assert_eq!(decode(&c, None, &mut newer), Some(h));
     }
 
-    /// Bytes 16, 17 (the custom band until 2026-12-10) other than 0: garbage, refused.
+    /// Bytes 16, 17 (the custom band until 2026-12-10) and byte 3 (the RS parity until
+    /// 2026-12-10) other than 0, or fec_id 0 (packet RS, retired): garbage, refused.
     #[test]
-    fn old_band_bytes_refused() {
+    fn retired_fields_refused() {
         let (payload, _) = rs::decode(&encode(&sample()).unwrap(), HEADER_PARITY, None).unwrap();
-        for (i, v) in [(16, 10u8), (17, 20u8)] {
+        for (i, v) in [(16, 10u8), (17, 20u8), (3, 32u8), (2, 0u8)] {
             let mut f = payload[..PAYLOAD_SIZE - 2].to_vec();
             f[i] = v;
             let crc = crc16_ccitt(&f, 0xFFFF);
@@ -359,7 +364,7 @@ mod rx_tests {
 
     #[test]
     fn every_kind_round_trip() {
-        let h = Header { modem: "air-1024qam".into(), fec: "ldpc23".into(), rs_parity: 0, depth: 24,
+        let h = Header { modem: "air-1024qam".into(), fec: "ldpc23".into(), depth: 24,
                          n_blocks: 3, first_block: 0, image_id: 77,
                          layout: Layout { mode: 1, width: 1920, height: 1080, cols: 1, rows: 1 },
                          total_blocks: 3, postamble: false, round: 0 };

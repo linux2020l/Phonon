@@ -190,7 +190,7 @@ impl SegmentDecoder {
     }
 
     fn decode(&self, d: &DemodResult) -> Vec<(Option<Vec<u8>>, i64)> {
-        fec_decode_block(&d.data, &d.quality, &d.llr, &self.p, 0)
+        fec_decode_block(&d.llr, &self.p, 0)
     }
 
     /// Decode every block whose audio is complete (samples = the recording so far,
@@ -498,7 +498,7 @@ fn retry(audio: &[f64], offset: i64, done: &mut [DoneBlock], which: &[usize],
         let ratio = x.ratio.or(clock_guess);
         for prior in tries {
             let Ok(d) = modem.demodulate(audio, x.start - offset, p.block_bytes(), df, ratio, *prior) else { break };
-            let results = fec_decode_block(&d.data, &d.quality, &d.llr, p, 0);
+            let results = fec_decode_block(&d.llr, p, 0);
             let b = first_block + x.blk as i64;
             if n_ok(&results) > x.oks.iter().filter(|&&o| o).count() {
                 rescue.raw.push((b, d.data.clone()));

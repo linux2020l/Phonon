@@ -1,18 +1,18 @@
 """Measure BER, packet loss and image success versus SNR.
 
 Usage:
-    python lab/sweep.py [--channels ideal fm acoustic] [--configs fsk4:32/4e+20 qpsk:32/4e+20]
+    python lab/sweep.py [--channels ideal fm acoustic] [--configs fsk4:ldpc/4+20 qpsk:ldpc12/4+20]
                     [--snr-min -2] [--snr-max 12] [--snr-step 1] [--ppm 0]
                     [--trials 3] [--bytes 4000] [--seed 1] [--out ../out/sweeps/sweep]
                     [--ir ../out/hwtest/REC_ir.wav ...]   (measured channels)
 
---configs: protocol settings to compare, each "[MODEM:]RS_PARITY/DEPTH[e][+REPAIR%]":
+--configs: protocol settings to compare, each "[MODEM:]FEC/DEPTH[+REPAIR%]":
     MODEM     fsk4 (default), bpsk, qpsk, 16qam (the OFDM variants)
-    0/1       no FEC, no interleaving, no fountain repair
-    32/4      RS(255,223), 4 codewords interleaved
-    32/4e     same + erasure decoding in the receiver
-    32/4e+20  same + 20 % fountain repair symbols (default)
-    ldpc/4+20 LDPC (the core's FEC names: ldpc, ldpc23, ldpc12) instead of RS
+    FEC       the core's LDPC codes: ldpc (rate 7/8), ldpc23, ldpc12
+    ldpc/4    LDPC 7/8, 4 codewords interleaved, no fountain repair
+    ldpc/4+20 same + 20 % fountain repair symbols (default)
+    The raw BER (before FEC) is measured whatever the code: it compares the coded
+    bytes sent with those demodulated.
 --ppm: sound-card clock error between TX and RX, applied to every channel.
 --snr-ref peak: SNR against the PEAK level (fair for peak-limited radios).
 
@@ -60,18 +60,13 @@ SECONDS_PER_AIRTIME_SECOND = 0.028  # measured 0.018-0.031 depending on FEC and 
 
 
 def parse_config(text: str) -> measure.Config:
-    """ "32/4" -> 4-FSK, RS parity 32, depth 4, no erasures, no repair symbols;
-        "qpsk:32/4e+20" -> OFDM QPSK, with erasures and 20 % fountain repair;
-        "narrow-qpsk:ldpc/4+20" -> LDPC rate 7/8 instead of RS ("ldpc12" = rate 1/2)."""
+    """ "ldpc/4" -> 4-FSK, LDPC rate 7/8, depth 4, no repair symbols;
+        "qpsk:ldpc12/4+20" -> OFDM QPSK, LDPC rate 1/2, 20 % fountain repair."""
     modem, _, text = text.rpartition(":")
     text, _, repair = text.partition("+")
-    erasures = text.endswith("e")
-    code, depth = text.rstrip("e").split("/")
-    fec = code if code.startswith("ldpc") else "rs"   # the core refuses an unknown name
-    parity = 0 if fec != "rs" else int(code)
+    fec, depth = text.split("/")
     modem = MODEM_ALIASES.get(modem or "fsk4", modem)  # short alias or full modem name
-    return measure.Config(modem=modem, fec=fec, rs_parity=parity, depth=int(depth),
-                          use_erasures=erasures, repair=float(repair or 0) / 100)
+    return measure.Config(modem=modem, fec=fec, depth=int(depth), repair=float(repair or 0) / 100)
 
 
 def fmt_duration(seconds: float) -> str:
@@ -153,14 +148,11 @@ def plot(rows, names, configs, n_bytes, trials, ppm, path: Path, snr_ref="averag
             ax_ber.plot(x, np.where(ber > 0, ber, np.nan), **style)
             ax_cw.plot(x, np.where(cw > 0, cw, np.nan), **style)
             ax_ok.plot(x, [r["image_ok_rate"] * 100 for r in pts], label=label, **style)
-        # Theory (ideal AWGN channel) for this config's modem and RS code. The
+        # Theory (ideal AWGN channel) for this config's modem's raw BER. The
         # formulas use the AVERAGE power; with the peak reference they only hold
         # for constant-envelope FSK (peak reference = average for a sine).
         if snr_ref == "average" or params.modem == "fsk4":
             ax_ber.plot(xs, measure.theory_ber(xs, params.modem), color=MUTED, lw=1.2, ls=ls)
-            if params.fec == "rs":  # the binomial formula is for hard-decision RS only
-                ax_cw.plot(xs, measure.theory_codeword_failure(xs, params.rs_parity, params.modem),
-                           color=MUTED, lw=1.2, ls=ls)
 
     ax_ber.set_yscale("log")
     ax_ber.set_ylim(1e-6, 0.6)
@@ -202,8 +194,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="BER / packet loss / image success vs SNR")
     ap.add_argument("--channels", nargs="+", choices=channel.SNR_MODELS,
                     default=list(channel.SNR_MODELS))   # RF models (CNR): experiments/e33_radio.py
-    ap.add_argument("--configs", nargs="+", default=["fsk4:32/4e+20"],
-                    help='"[MODEM:]RS_PARITY/DEPTH[e][+REPAIR%%]", e.g. 32/4e+20 qpsk:32/4e+20')
+    ap.add_argument("--configs", nargs="+", default=["fsk4:ldpc/4+20"],
+                    help='"[MODEM:]FEC/DEPTH[+REPAIR%%]", e.g. ldpc/4+20 qpsk:ldpc12/4+20')
     ap.add_argument("--snr-min", type=float, default=-2)
     ap.add_argument("--snr-max", type=float, default=12)
     ap.add_argument("--snr-step", type=float, default=1)

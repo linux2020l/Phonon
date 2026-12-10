@@ -55,7 +55,7 @@ replaced (text kept at the end).
 | C8 | Frequency offset from the cyclic prefixes (RX-13) | active | 2026-12-03 |
 | C9 | The air header for the room modems too (TX-7) | active | 2026-12-03 |
 | C10 | The end of the input is searched too (RX-14) | active | 2026-12-03 |
-| D1 | LDPC with soft decisions; RS kept; layered f32 decoder | active; RS to be removed (E38) | 2026-12-10 |
+| D1 | LDPC with soft decisions, the only packet FEC (RS removed); layered f32 decoder | active | 2026-12-10 |
 | D2 | Fountain code (random linear over GF(2)) | active | |
 | D3 | Interleaving depth by modem | active | 2026-11-27 |
 | D4 | Repair 10 %, 20 % for air and ultra | active | |
@@ -524,8 +524,8 @@ transmissions).
 
 ## D. Error protection
 
-### D1. LDPC (rate 1/2, 2/3, 7/8) with soft decisions; RS kept
-**Decision**: LDPC with soft decisions by default, RS selectable; all codes are 2040 bits so
+### D1. LDPC (rate 1/2, 2/3, 7/8) with soft decisions, the only packet FEC
+**Decision**: LDPC with soft decisions, the only packet FEC (RS removed 2026-12-10, below); all codes are 2040 bits so
 blocks and interleaving are FEC-independent. Defaults: fsk4 7/8 (already at 0 dB), BPSK /
 QPSK 1/2 (QPSK + 1/2 is 4 dB more robust than BPSK + 7/8 at the same airtime), 16QAM and
 denser 2/3.
@@ -534,7 +534,20 @@ denser 2/3.
 **Evidence**: M-H, hardware runs 6-7.
 **RS (2026-12-10)**: E38 measured RS with erasures against LDPC at equal rate on burst
 channels: LDPC never worse (2-6 dB ahead on ideal, fm_fading, hf_disturbed; equal or
-better on fm_mobile's dropouts). Decided to remove RS before the freeze; design first.
+better on fm_mobile's dropouts). Decided to remove RS before the freeze.
+**RS removed (2026-12-10, RX-21)**: packet RS is gone from the transmitter, the receiver,
+the apps' choice ("Reed-Solomon (old)"), phonon-py, measure.py / sweep.py (configs are now
+`FEC/DEPTH[+REPAIR]`, e.g. `ldpc12/4+20`) and the per-byte erasures it alone used
+(`use_erasures`). On air: fec_id 0 is retired (FEC_IDS keeps `None` there, append only,
+as MODEM_IDS) and header byte 3 (fec_param, the RS parity) is reserved = 0; a header with
+fec_id 0 or byte 3 != 0 is refused. The layout and VERSION 8 stay: every LDPC header
+already had 0 there, so all recordings read as before (the corpus had no RS transmission:
+regress identical); the byte goes with the header tidy before the freeze (ROADMAP 6), with
+one version bump for all. The shortened RS of the headers and analog meta frames stays
+(E9: a soft header code was not worth it). Lost: the one end-to-end "FEC matches theory"
+test (RS codeword failure is binomial; LDPC has no closed form); the raw BER against
+theory stays (fsk4, OFDM). Vectors: `rs_codeword` dropped, `interleaved_block` now of 4
+LDPC 7/8 codewords.
 
 **Decoder: layered normalized min-sum, factor 0.8** (2026-12-02, stability B1b, receiver
 only), replaced the reference's flooding min-sum (0.75). BPSK + AWGN, 2000 codewords per

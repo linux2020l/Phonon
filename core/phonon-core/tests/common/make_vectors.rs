@@ -14,7 +14,7 @@
 #![allow(dead_code)]
 
 use phonon_core::header::{self, Header, Kind, Layout};
-use phonon_core::{analog, filedata, fountain, interleave, ldpc, ofdm, packet, receiver, rs, signals};
+use phonon_core::{analog, filedata, fountain, interleave, ldpc, ofdm, packet, receiver, signals};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -48,7 +48,7 @@ fn signal(x: &[f64]) -> Value {
 /// The header of the vectors: air-16qam, ldpc23, depth 24, 7 blocks from block 14,
 /// image 0xBEEF, a 320x240 picture in 2 x 3 tiles, 30 blocks in all, postamble, round 2.
 pub fn vector_header() -> Header {
-    Header { modem: "air-16qam".into(), fec: "ldpc23".into(), rs_parity: 0, depth: 24, n_blocks: 7,
+    Header { modem: "air-16qam".into(), fec: "ldpc23".into(), depth: 24, n_blocks: 7,
              first_block: 14, image_id: 0xBEEF,
              layout: Layout { mode: 2, width: 320, height: 240, cols: 2, rows: 3 },
              total_blocks: 30, postamble: true, round: 2 }
@@ -71,12 +71,13 @@ pub fn vectors() -> Value {
     let h = vector_header();
     let coded = header::encode(&h).unwrap();
     put("header", bytes(&coded));
-    put("rs_codeword", bytes(&rs::encode(&m[..223], 32).unwrap()));
     for name in ["ldpc", "ldpc23", "ldpc12"] {
         let k = ldpc::k_of(name).unwrap();
         put(&format!("ldpc_{name}"), bytes(&ldpc::code(k).unwrap().encode(&m[..k / 8]).unwrap()));
     }
-    let cws: Vec<Vec<u8>> = (0..4).map(|i| rs::encode(&m[i * 223..(i + 1) * 223], 32).unwrap()).collect();
+    // 4 LDPC 7/8 codewords (223 message bytes each); RS(255,223) until 2026-12-10 (DECISIONS D1)
+    let ldpc78 = ldpc::code(ldpc::k_of("ldpc").unwrap()).unwrap();
+    let cws: Vec<Vec<u8>> = (0..4).map(|i| ldpc78.encode(&m[i * 223..(i + 1) * 223]).unwrap()).collect();
     let refs: Vec<&[u8]> = cws.iter().map(|c| c.as_slice()).collect();
     put("interleaved_block", bytes(&interleave::interleave(&refs)));
     put("fountain_repair_symbol",

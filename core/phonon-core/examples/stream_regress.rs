@@ -431,7 +431,7 @@ fn payload_for(p: &TxParams, seconds: f64, seed: u64, grid: Option<(u32, u32)>) 
 /// One simulated transmission: built in pieces, through the channel, into the receiver.
 fn sim_one(c: &Case) -> Value {
     let t0 = Instant::now();
-    let p = TxParams::new(&c.modem, None, 0, None, None).unwrap();
+    let p = TxParams::new(&c.modem, None, None, None).unwrap();
     let (layout, objects) = payload_for(&p, c.seconds, c.seed, c.grid);
     let refs: Vec<&[u8]> = objects.iter().map(|o| o.as_slice()).collect();
     // codec WebP: what a picture is sent as (the receiver does not decode it, it hands the bytes on)

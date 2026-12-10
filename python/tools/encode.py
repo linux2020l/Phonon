@@ -53,11 +53,7 @@ def main() -> int:
                          + ", ".join(m.removeprefix("sstv-") for m in app.sstv_modes()) + ")")
     ap.add_argument("--fec", choices=app.fec_names(), default=None,
                     help="ldpc: LDPC(2040,1784) rate 7/8 with soft decisions; ldpc23 / ldpc12: "
-                         "rate 2/3 / 1/2, slower but several dB more robust; rs: Reed-Solomon "
-                         "(default: by modem)")
-    ap.add_argument("--rs-parity", type=int, default=32,
-                    help="with --fec rs only: Reed-Solomon parity bytes per 255-byte "
-                         "codeword, 0 = no FEC (default %(default)s)")
+                         "rate 2/3 / 1/2, slower but several dB more robust (default: by modem)")
     ap.add_argument("--depth", type=int, default=None,
                     help="interleaving depth in codewords, 1 = none (default: by modem)")
     ap.add_argument("--repair", type=float, default=None,
@@ -122,7 +118,7 @@ def main() -> int:
             grid = tuple(int(v) for v in args.grid.lower().split("x")) if args.grid else None
             info = app.set_picture(img, modem, args.mode, grid, max_size, args.quality, args.grey)
             describe_picture(info, img, args)
-        built = app.build(modem, args.fec, args.rs_parity, args.depth, args.repair,
+        built = app.build(modem, args.fec, args.depth, args.repair,
                           args.fm_comp, passphrase, args.sign)
         saved = app.save_signal(args.out_wav, args.speaker)
     except (ValueError, OSError) as e:

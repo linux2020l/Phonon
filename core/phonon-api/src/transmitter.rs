@@ -250,10 +250,8 @@ pub struct NeuralPreview {
 #[derive(Debug, Clone, PartialEq)]
 pub struct BuildOptions {
     pub modem: String,
-    /// "" / "auto": the modem's default
+    /// "" / "auto": the modem's default; else an LDPC code (ldpc, ldpc23, ldpc12)
     pub fec: String,
-    /// Reed-Solomon parity bytes (fec "rs" only)
-    pub rs_parity: u8,
     pub depth: usize,
     /// repair packets, % of K; negative: the modem's default
     pub repair_pct: f64,
@@ -270,7 +268,7 @@ pub struct BuildOptions {
 impl BuildOptions {
     /// The modem's defaults: not encrypted, not signed.
     pub fn new(modem: &str) -> BuildOptions {
-        BuildOptions { modem: modem.to_string(), fec: "auto".into(), rs_parity: 32, depth: 0, repair_pct: -1.0,
+        BuildOptions { modem: modem.to_string(), fec: "auto".into(), depth: 0, repair_pct: -1.0,
                        fm_comp: false, passphrase: String::new(), sign: false, lead_in_s: 0.0 }
     }
 }
@@ -508,7 +506,6 @@ impl Transmitter {
     /// saved). `station`: its key signs (o.sign).
     pub fn build(&self, o: &BuildOptions, station: &Station) -> Result<BuildReport> {
         let modem = o.modem.as_str();
-        let rs_parity = if o.fec == "rs" { o.rs_parity } else { 0 };
         let lead_in = o.lead_in_s;
         // The content, copied: the work below (coding every packet, sealing, an analog or SSTV
         // signal) runs without the lock; `store` keeps the result only if the content is still
@@ -581,7 +578,7 @@ impl Transmitter {
         }
         let fec = o.fec.as_str();
         let mut p = ic::tx::TxParams::new(modem, if fec.is_empty() || fec == "auto" { None } else { Some(fec) },
-                                          rs_parity, Some(o.depth), if o.repair_pct < 0.0 { None } else { Some(o.repair_pct / 100.0) })
+                                          Some(o.depth), if o.repair_pct < 0.0 { None } else { Some(o.repair_pct / 100.0) })
             .ok_or_else(|| invalid(format!("unknown modem or FEC: {modem}, {fec}")))?;
         p.fm_emphasis_comp = o.fm_comp;
         p.lead_in_s = if modem.starts_with("ultra-") { 0.0 } else { lead_in };

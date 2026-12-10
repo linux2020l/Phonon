@@ -92,7 +92,7 @@ the core may need to tell it what is coming.
 content (picture WebP / file / text / Opus voice; wrap, seal, sign: filedata, crypto, signing)
  -> objects + layout (picture.rs: tiles, preview)          app: pixels, WebP, Opus
  -> packets (packet.rs, CRC, ids) -> fountain (fountain.rs)
- -> FEC (ldpc.rs / rs.rs) + interleaving -> modem (ofdm.rs, signals.rs fsk4, analog.rs,
+ -> FEC (ldpc.rs) + interleaving -> modem (ofdm.rs, signals.rs fsk4, analog.rs,
     jscc.rs, ultra.rs, sstv.rs) -> preamble + headers (sync.rs, header.rs) -> PCM pieces
 ```
 

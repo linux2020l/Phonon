@@ -259,8 +259,6 @@ data class BuildOptions(
     val modem: String,
     /** "auto": the modem's default */
     val fec: String = "auto",
-    /** Reed-Solomon parity bytes (fec "rs" only) */
-    val rsParity: Int = 32,
     val depth: Int = 0,
     /** repair packets, % of K; negative: the modem's default */
     val repairPct: Double = -1.0,

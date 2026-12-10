@@ -197,10 +197,12 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   channel estimate 1.3-1.6 dB (receiver only); (c) room: resample by the clock ratio
   before the FFT (~3 dB at room-1024qam, 30 ppm); (d) the code 1.3-2.5 dB: only a stronger
   code helps (format, before the freeze; exact LLRs and a bit interleaver: no gain).
-- Remove Reed-Solomon before the freeze (DESIGN E38: LDPC never worse at equal rate, 2-6 dB
-  ahead on noise and fading, equal or better on dropouts; DECISIONS D1): less code, fewer
-  receiver paths, one header field less. A format change: design first (header FEC field,
-  PROTOCOL, vectors, the apps' FEC choice, sweep / measure).
+- **TX-10 lost 9 simulated completions** (found 2026-12-10 by the RX-21 checks, `stream_regress
+  compare sim_rx20.json sim_rx21.json`: 176 -> 167 complete, 88 of 240 differ; no simulation
+  had been run at TX-10): air-qpsk snr+2 (4 cases), air-16qam snr+0 (2), room-16qam snr+0,
+  air-256qam snr+2 bursts, ultra-64qam snr-2 bursts. Likely the lower targets' clipping
+  noise where the SNR is the average's (no peak gain there); E37 measured the gain against
+  the peak. Check which reference the sim uses and whether the live A/B (run 24) outweighs it.
 - Compare with the other picture / data modes (looked up 2026-12-10, sigidwiki and the
   authors' pages; HamDRM / EasyPal / FreeDV+Video publish no numbers): **COFDMTV**
   (aicodix, Android: OFDM, differential QPSK / 8PSK, 6.25 Hz carriers, polar code 2/3,
@@ -258,7 +260,7 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 - Irregular LDPC codes (open since the review of 2026-11-26): measure against today's codes.
 
 **Modems and format**
-- **The raw BER (`sweep.py` config `0/1`) does not follow theory**, not even for old modems
+- **The raw BER (`sweep.py`, measured before FEC) does not follow theory**, not even for old modems
   (narrow-16qam at 18 dB 7e-4 against 2e-6; air-64qam 0.34 up to 34 dB): a lost header counts
   as BER 0.5 and clipping / the channel estimate set floors (DECISIONS B15). Measure the
   per-carrier BER of decoded blocks only, against theory with the PAPR target's clipping noise.
@@ -405,7 +407,9 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 
 ## 6. Before the format freeze
 
-- Review the packet / header / segment layout once more.
+- Review the packet / header / segment layout once more; remove the reserved header bytes
+  3 (the RS parity until 2026-12-10, DECISIONS D1), 16 and 17 (the custom band) with one
+  version bump.
 - Modem ids (DECISIONS C6): remove the retired ids, renumber in a fixed order, experimental
   modems to 200-254.
 - Reading older header versions: optional (today a receiver reads its own version only).

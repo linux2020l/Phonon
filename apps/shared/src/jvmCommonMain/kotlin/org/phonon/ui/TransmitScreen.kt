@@ -454,7 +454,7 @@ private fun TxAdvanced() {
                 SettingsStore.update { it.copy(level = v) } }
             if (!t.analogLike) {
                 Dropdown(tr("Error correction"), listOf("auto" to tr("auto (by modem)"), "ldpc12" to tr("LDPC 1/2 (robust)"),
-                    "ldpc23" to tr("LDPC 2/3"), "ldpc" to tr("LDPC 7/8 (fast)"), "rs" to tr("Reed-Solomon (old)")), t.fec, { t.fec = it })
+                    "ldpc23" to tr("LDPC 2/3"), "ldpc" to tr("LDPC 7/8 (fast)")), t.fec, { t.fec = it })
                 LabeledSlider(tr("Repair packets"), if (t.repair < 0) 10f else t.repair, 0f..100f, 19,
                     shown = { if (t.repair < 0) "auto" else "${it.toInt()} %" }) { t.repair = it }
                 if (t.repair >= 0) OutlinedButton(onClick = { t.repair = -1f }) { Text(tr("Repair: back to auto")) }

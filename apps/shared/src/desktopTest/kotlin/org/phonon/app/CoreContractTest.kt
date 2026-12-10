@@ -106,7 +106,7 @@ class CoreContractTest {
         val pic = Pictures.encodePicture(tx, card, "tiles", 2, 2, 640, 480, 60, false, "air-16qam")
         assertTrue(pic.partSizes().size == 4 && pic.partSizes().all { it > 0 }, pic.toString())
         val built = txAnswer(BuildReport.serializer(),
-            tx.str("build", "air-16qam", "auto", 32, 0, -1.0, false, "", false, 0.0), BuildReport())
+            tx.str("build", "air-16qam", "auto", 0, -1.0, false, "", false, 0.0), BuildReport())
         assertTrue(built.airtime > 0 && built.rowList().isNotEmpty() && built.blockList().isNotEmpty(), built.toString())
         val more = txAnswer(MoreReport.serializer(), tx.str("build_more", 1), MoreReport())
         assertTrue(more.airtime > 0, more.toString())

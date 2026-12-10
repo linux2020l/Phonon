@@ -125,7 +125,7 @@ impl TxStream {
             for first in (0..n_blocks).step_by(per_seg) {
                 let n = per_seg.min(n_blocks - first);
                 let h = Header {
-                    modem: pp.modem.clone(), fec: pp.fec.clone(), rs_parity: if pp.fec == "rs" { pp.rs_parity } else { 0 },
+                    modem: pp.modem.clone(), fec: pp.fec.clone(),
                     depth: pp.depth as u8, n_blocks: n as u8, first_block: (block_index + first) as u16,
                     image_id, layout: *l, total_blocks: total_blocks as u16, postamble: false, round: more.min(255) as u8,
                 };
@@ -430,7 +430,7 @@ mod tests {
         let raw = Layout { mode: 0, width: 0, height: 0, cols: 1, rows: 1 };
         for (modem, lead, fm) in [("air-16qam", 0.0, false), ("ultra-qpsk", 0.0, false), ("narrow-bpsk", 1.5, true),
                                   ("fsk4", 0.0, false)] {
-            let mut p = TxParams::new(modem, None, 0, None, None).unwrap();
+            let mut p = TxParams::new(modem, None, None, None).unwrap();
             p.lead_in_s = lead;
             p.fm_emphasis_comp = fm;
             let (whole, _) = TxStream::new(&[&data], &raw, 0, &p, 0, tx::MORE_FRACTION).unwrap().collect().unwrap();
@@ -457,7 +457,7 @@ mod tests {
         let raw = Layout { mode: 0, width: 0, height: 0, cols: 1, rows: 1 };
         let run = |p: &TxParams| TxStream::new(&[&data], &raw, 0, p, 0, tx::MORE_FRACTION).unwrap().collect().unwrap();
         let same = |a: &[f64], b: &[f64]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits());
-        let base = TxParams::new("narrow-16qam", None, 0, None, None).unwrap();
+        let base = TxParams::new("narrow-16qam", None, None, None).unwrap();
         let (x0, tl) = run(&base);
         let mut p = base.clone();
         p.papr_db = crate::ofdm::default_papr_db("narrow", "16qam");
@@ -475,7 +475,7 @@ mod tests {
     fn known_fm_scale_gives_the_same_signal() {
         let data: Vec<u8> = (0..3000u32).map(|i| (i * 7 % 251) as u8).collect();
         let raw = Layout { mode: 0, width: 0, height: 0, cols: 1, rows: 1 };
-        let mut p = TxParams::new("narrow-bpsk", None, 0, None, None).unwrap();
+        let mut p = TxParams::new("narrow-bpsk", None, None, None).unwrap();
         p.fm_emphasis_comp = true;
         let first = TxStream::new(&[&data], &raw, 0, &p, 0, tx::MORE_FRACTION).unwrap();
         let k = first.fm_scale().expect("FM on");
@@ -509,7 +509,7 @@ mod tests {
             for (what, objs, l) in &contents {
                 let refs: Vec<&[u8]> = objs.iter().map(|o| o.as_slice()).collect();
                 for (more, lead) in [(0usize, 0.0), (1, 0.0), (0, 1.5)] {
-                    let mut p = TxParams::new(modem, None, 32, None, None).unwrap();
+                    let mut p = TxParams::new(modem, None, None, None).unwrap();
                     if lead > 0.0 && is_ultra(modem) {
                         continue; // (no lead-in tone on the ultra modems)
                     }

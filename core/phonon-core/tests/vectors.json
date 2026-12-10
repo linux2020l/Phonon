@@ -128,9 +128,9 @@
   "ultra-qpsk": "robust"
  },
  "interleaved_block": {
-  "head": "00dfbe9d01e0bf9e02e1c09f03e2c1a0",
+  "head": "678582f255eb0f3a271e5e055b4c84d9",
   "len": 1020,
-  "sha256": "362c8603f71ea6a30598617e48bb88ce38430c23911cd5f255b7a901d4392049"
+  "sha256": "5e137fa53c486647e9c05bc59599e980b7a2707e60e9217f674065f18b2b860a"
  },
  "ldpc_ldpc": {
   "head": "6755275bda2ddbb38bc3328b5c1d6102",
@@ -261,11 +261,6 @@
   ],
   "len": 18720,
   "sha256": "b7fde111b48251c5e4a59f8813f0502d20a6e07661f8cc52835e0d5d90277c1e"
- },
- "rs_codeword": {
-  "head": "000102030405060708090a0b0c0d0e0f",
-  "len": 255,
-  "sha256": "5d02d5a3dedac3f511edc750eb9d44aef912dc607d9e532587220cdb805593d3"
  },
  "ultra_shift_up": {
   "head": [

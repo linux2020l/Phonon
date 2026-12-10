@@ -46,7 +46,7 @@ use phonon_core::demap::{soft_demap, Pam};
 use phonon_core::ldpc;
 use phonon_core::ofdm::{modulation, profile, Modulation, OfdmModem, OUTPUT_RMS};
 use phonon_core::ofdm_rx::{set_block_dump, BlockDump};
-use phonon_core::rx::{fec_decode_block, BlockParams, Fec};
+use phonon_core::rx::{fec_decode_block, BlockParams};
 use phonon_core::tx::TxParams;
 use rustfft::num_complex::Complex64;
 
@@ -200,10 +200,10 @@ fn random_block(k: usize, depth: usize, rng: &mut Rng) -> (Vec<u8>, Vec<Vec<u8>>
 
 /// Codewords of a block that decoded to the message sent.
 fn count_ok(llr: &[f64], msgs: &[Vec<u8>], k: usize, depth: usize) -> usize {
-    let p = BlockParams { fec: Fec::Ldpc { k }, depth, use_erasures: false };
+    let p = BlockParams { ldpc_k: k, depth };
     let n = depth * ldpc::CODEWORD_BYTES;
     // (data and quality are used by RS only)
-    let r = fec_decode_block(&vec![0u8; n], &vec![1.0; n], &llr[..n * 8], &p, 1);
+    let r = fec_decode_block(&llr[..n * 8], &p, 1);
     r.iter().zip(msgs).filter(|((m, _), sent)| m.as_deref() == Some(sent.as_slice())).count()
 }
 
@@ -388,7 +388,7 @@ struct Shot { fer: f64, mer_db: f64 }
 
 fn part_a_shot(name: &str, c: Config, snr_cell: Option<f64>, n_blocks: usize, seed: u64, ratio_sign: f64) -> Shot {
     let m = modem_for(name, c);
-    let tp = TxParams::new(name, None, 0, None, None).unwrap();
+    let tp = TxParams::new(name, None, None, None).unwrap();
     let k = ldpc::k_of(&tp.fec).expect("an LDPC modem");
     let depth = tp.depth;
     let n_bytes = depth * ldpc::CODEWORD_BYTES;
@@ -445,7 +445,7 @@ fn install_dump() {
 
 /// Blocks per point: about 40 codewords (8 for the long air blocks' sake at least).
 fn blocks_for(name: &str) -> usize {
-    let tp = TxParams::new(name, None, 0, None, None).unwrap();
+    let tp = TxParams::new(name, None, None, None).unwrap();
     (40 / tp.depth).clamp(4, 20)
 }
 
@@ -466,7 +466,7 @@ fn part_a(modems: &[String], ratio_sign: f64) {
         let p = &m0.profile;
         let offset = db(3000.0 * p.fft_size as f64 / (48000.0 * m0.carriers.len() as f64));
         let md = modulation(name.split_once('-').unwrap().1).unwrap();
-        let fec = TxParams::new(name, None, 0, None, None).unwrap().fec;
+        let fec = TxParams::new(name, None, None, None).unwrap().fec;
         let rate = ldpc::k_of(&fec).unwrap() as f64 / ldpc::N as f64;
         let bound = bicm_bound(&md, rate);
         let nb = blocks_for(name);
@@ -536,7 +536,7 @@ fn check() {
 fn papr_fer(name: &str, papr: Option<f64>, snr_peak: f64, n_blocks: usize, seed: u64) -> f64 {
     let (pn, mn) = name.split_once('-').unwrap();
     let m = OfdmModem::new(profile(pn).unwrap(), modulation(mn).unwrap(), papr, None);
-    let tp = TxParams::new(name, None, 0, None, None).unwrap();
+    let tp = TxParams::new(name, None, None, None).unwrap();
     let k = ldpc::k_of(&tp.fec).unwrap();
     let depth = tp.depth;
     let n_bytes = depth * ldpc::CODEWORD_BYTES;
@@ -564,7 +564,7 @@ fn papr_fer(name: &str, papr: Option<f64>, snr_peak: f64, n_blocks: usize, seed:
 fn clipped_share(name: &str, papr: Option<f64>) -> f64 {
     let (pn, mn) = name.split_once('-').unwrap();
     let m = OfdmModem::new(profile(pn).unwrap(), modulation(mn).unwrap(), papr, None);
-    let tp = TxParams::new(name, None, 0, None, None).unwrap();
+    let tp = TxParams::new(name, None, None, None).unwrap();
     let mut rng = Rng::new(5);
     let (mut hit, mut all) = (0usize, 0usize);
     for _ in 0..8 {
@@ -624,10 +624,10 @@ fn file_block(args: &[String]) {
     let depth: usize = args[3].parse().unwrap();
     let k = ldpc::k_of(args.get(4).map_or("ldpc23", |s| s.as_str())).unwrap();
     let n_bytes = depth * ldpc::CODEWORD_BYTES;
-    let p = BlockParams { fec: Fec::Ldpc { k }, depth, use_erasures: false };
+    let p = BlockParams { ldpc_k: k, depth };
     for d in [-48i64, -24, -12, -6, -3, 0, 3, 6, 12, 24, 48] {
         let r = m.demodulate_block(&x, (start + d) as usize, n_bytes, 0.0, None, None).unwrap();
-        let ok = fec_decode_block(&r.data, &r.quality, &r.llr, &p, 1).iter().filter(|(m, _)| m.is_some()).count();
+        let ok = fec_decode_block(&r.llr, &p, 1).iter().filter(|(m, _)| m.is_some()).count();
         println!("start {:+4}: {ok}/{depth} codewords, snr {:.2} dB, timing {:.2}", d, r.snr_db.unwrap_or(f64::NAN), r.timing_offset);
     }
 }

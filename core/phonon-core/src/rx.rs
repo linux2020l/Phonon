@@ -9,12 +9,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use rustfft::num_complex::Complex64;
 
 use crate::fountain::Decoder;
-use crate::interleave::deinterleave;
 use crate::packet::{self, Packet, CODEC_FILE, CODEC_WEBP, MAX_K};
-use crate::{ldpc, rs};
+use crate::ldpc;
 
-/// A byte with quality below this is an RS erasure.
-pub const ERASURE_THRESHOLD: f64 = 0.4;
 /// A file's object 0: "partial" events for its first this many source symbols (the name).
 pub const FILE_PARTIALS: usize = 3;
 /// A "partial" event each time a picture's received start grows by 10 % of K.
@@ -22,19 +19,13 @@ pub const PARTIAL_STEP: f64 = 0.1;
 /// Pictures RxMemory keeps (the oldest is dropped).
 pub const MAX_IMAGES: usize = 8;
 
-/// The FEC of a transmission (ProtocolParams.fec / rs_parity).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Fec {
-    Rs { parity: usize },
-    Ldpc { k: usize },
-}
-
-/// What the receiver needs of ProtocolParams for one block.
+/// What the receiver needs of ProtocolParams for one block: the LDPC code (its message
+/// bits, ldpc::k_of) and the interleaving depth. (Packet Reed-Solomon, with its per-byte
+/// erasures, was removed 2026-12-10, DECISIONS D1.)
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BlockParams {
-    pub fec: Fec,
+    pub ldpc_k: usize,
     pub depth: usize,
-    pub use_erasures: bool,
 }
 
 impl BlockParams {
@@ -44,10 +35,7 @@ impl BlockParams {
 
     /// Bytes of one packet (one codeword's message).
     pub fn packet_size(&self) -> usize {
-        match self.fec {
-            Fec::Ldpc { k } => k / 8,
-            Fec::Rs { parity } => ldpc::CODEWORD_BYTES - parity,
-        }
+        self.ldpc_k / 8
     }
 
     pub fn symbol_size(&self) -> usize {
@@ -55,60 +43,41 @@ impl BlockParams {
     }
 }
 
-/// Decode the `depth` codewords of one demodulated block (data and quality per byte,
-/// 8 LLRs per byte). Returns (message or None, corrected bytes) per codeword, in
+/// Decode the `depth` codewords of one demodulated block from its soft bits (8 LLRs per
+/// byte, in block order). Returns (message or None, corrected bytes) per codeword, in
 /// codeword order; corrected = -1 for a failure.
-pub fn fec_decode_block(data: &[u8], quality: &[f64], llr: &[f64], p: &BlockParams,
-                        threads: usize) -> Vec<(Option<Vec<u8>>, i64)> {
-    let depth = p.depth;
-    match p.fec {
-        Fec::Ldpc { k } => {
-            // the same reordering as the bytes: byte i of codeword c is block byte i * depth + c,
-            // and its 8 soft bits travel with it
-            let n_bytes = p.block_bytes() / depth;
-            let mut cw_llr = vec![0.0; depth * n_bytes * 8];
-            for c in 0..depth {
-                for i in 0..n_bytes {
-                    let src = (i * depth + c) * 8;
-                    let dst = (c * n_bytes + i) * 8;
-                    cw_llr[dst..dst + 8].copy_from_slice(&llr[src..src + 8]);
-                }
-            }
-            let code = ldpc::code(k).expect("a known LDPC code");
-            let results = code.decode_many(&cw_llr, threads);
-            results.into_iter().enumerate().map(|(c, (msg, _))| {
-                let fixed = match &msg {
-                    // bytes that differ from the plain hard decision at the message positions
-                    Some(m) => {
-                        let cw = &cw_llr[c * ldpc::N..(c + 1) * ldpc::N];
-                        let mut hard = vec![0u8; k / 8];
-                        for (j, &pos) in code.info.iter().enumerate() {
-                            if cw[pos as usize] < 0.0 {
-                                hard[j / 8] |= 0x80 >> (j % 8);
-                            }
-                        }
-                        hard.iter().zip(m).filter(|(a, b)| a != b).count() as i64
-                    }
-                    None => 0,
-                };
-                (msg, fixed)
-            }).collect()
-        }
-        Fec::Rs { parity } => {
-            let codewords = deinterleave(data, depth);
-            codewords.iter().enumerate().map(|(c, cw)| {
-                let erasures: Option<Vec<usize>> = if p.use_erasures {
-                    Some((0..cw.len()).filter(|&i| quality[i * depth + c] < ERASURE_THRESHOLD).collect())
-                } else {
-                    None
-                };
-                match rs::decode(cw, parity, erasures.as_deref()) {
-                    Some((m, n)) => (Some(m), n as i64),
-                    None => (None, -1),
-                }
-            }).collect()
+pub fn fec_decode_block(llr: &[f64], p: &BlockParams, threads: usize) -> Vec<(Option<Vec<u8>>, i64)> {
+    let (depth, k) = (p.depth, p.ldpc_k);
+    // the same reordering as the bytes: byte i of codeword c is block byte i * depth + c,
+    // and its 8 soft bits travel with it
+    let n_bytes = p.block_bytes() / depth;
+    let mut cw_llr = vec![0.0; depth * n_bytes * 8];
+    for c in 0..depth {
+        for i in 0..n_bytes {
+            let src = (i * depth + c) * 8;
+            let dst = (c * n_bytes + i) * 8;
+            cw_llr[dst..dst + 8].copy_from_slice(&llr[src..src + 8]);
         }
     }
+    let code = ldpc::code(k).expect("a known LDPC code");
+    let results = code.decode_many(&cw_llr, threads);
+    results.into_iter().enumerate().map(|(c, (msg, _))| {
+        let fixed = match &msg {
+            // bytes that differ from the plain hard decision at the message positions
+            Some(m) => {
+                let cw = &cw_llr[c * ldpc::N..(c + 1) * ldpc::N];
+                let mut hard = vec![0u8; k / 8];
+                for (j, &pos) in code.info.iter().enumerate() {
+                    if cw[pos as usize] < 0.0 {
+                        hard[j / 8] |= 0x80 >> (j % 8);
+                    }
+                }
+                hard.iter().zip(m).filter(|(a, b)| a != b).count() as i64
+            }
+            None => 0,
+        };
+        (msg, fixed)
+    }).collect()
 }
 
 /// Everything collected for one object.
@@ -196,14 +165,11 @@ impl ObjectState {
 /// LDPC: the corrected share of the packet's bytes, <= 2 % / <= 16 % / more. Measured on
 /// all live recordings (ldpc12, 2026-12-05): extra noise a codeword still decoded under,
 /// median 6.5 dB with 0 bytes corrected, 2.8 dB at 3-5 %, 1.5 dB at 9-16 %, 0.75-1 dB above
-/// (the iteration count told it worse: only 0 / 1-2 / more). RS (not measured): it corrects
-/// at most parity / 2 bytes; <= 1/8 of that / <= 1/2 / more.
+/// (the iteration count told it worse: only 0 / 1-2 / more).
 pub fn margin_class(n_fixed: i64, p: &BlockParams) -> u8 {
     let n = n_fixed.max(0) as f64;
-    let (easy, some) = match p.fec {
-        Fec::Ldpc { k } => (0.02 * (k / 8) as f64, 0.16 * (k / 8) as f64),
-        Fec::Rs { parity } => (parity as f64 / 16.0, parity as f64 / 4.0),
-    };
+    let bytes = p.packet_size() as f64;
+    let (easy, some) = (0.02 * bytes, 0.16 * bytes);
     if n <= easy { 0 } else if n <= some { 1 } else { 2 }
 }
 
@@ -480,12 +446,8 @@ mod tests {
     #[test]
     fn margin_classes() {
         // ldpc12: 127-byte packets: <= 2.54 bytes easy, <= 20.32 some margin
-        let p = BlockParams { fec: Fec::Ldpc { k: 1016 }, depth: 24, use_erasures: false };
+        let p = BlockParams { ldpc_k: 1016, depth: 24 };
         let c: Vec<u8> = [0, 2, 3, 20, 21, 127].iter().map(|&n| margin_class(n, &p)).collect();
-        assert_eq!(c, [0, 0, 1, 1, 2, 2]);
-        // RS(255, 223): corrects 16 bytes; <= 2 easy, <= 8 some margin
-        let r = BlockParams { fec: Fec::Rs { parity: 32 }, depth: 4, use_erasures: true };
-        let c: Vec<u8> = [0, 2, 3, 8, 9, 16].iter().map(|&n| margin_class(n, &r)).collect();
         assert_eq!(c, [0, 0, 1, 1, 2, 2]);
     }
 }

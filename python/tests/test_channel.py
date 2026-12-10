@@ -92,21 +92,6 @@ def test_limiter_caps_peaks():
     assert np.max(np.abs(channel.soft_limit(tone(1000, amp=2.0), 0.4))) <= 0.4
 
 
-def test_rs_codeword_failure_matches_theory():
-    """RS(255,223) on the ideal channel at -1.4 dB: measured codeword failure rate
-    must agree with the binomial theory (validates the FEC layer end to end)."""
-    cfg = measure.Config(modem="fsk4", fec="rs", rs_parity=32, depth=1, use_erasures=False)
-    rng = np.random.default_rng(11)
-    total = failed = 0
-    for _ in range(4):
-        r = measure.run_trial(channel.MODELS["ideal"], -1.4, 8000, rng, cfg)
-        total += r.codewords_total
-        failed += r.codewords_failed
-    theory = float(measure.theory_codeword_failure(-1.4, 32))
-    assert 0.1 < theory < 0.9                       # a point where both can be measured
-    assert failed / total == pytest.approx(theory, abs=0.12)
-
-
 def test_fsk_ber_matches_theory():
     """At 0 dB SNR theory gives BER ~2.3e-3; measured must be within +-25 %."""
     rng = np.random.default_rng(5)
@@ -146,7 +131,7 @@ def test_preamble_survives_three_destroyed_tones(which):
     first = LEAD if which == "first" else LEAD + 4 * SLOT
     tx[first: first + 3 * SLOT] = 0.0
     rx = channel.add_noise(tx, 10.0, FS, np.random.default_rng(6))
-    d, _, _ = core.receive_bytes(np.ascontiguousarray(rx, dtype="<f8").tobytes(), True, False, None)
+    d, _, _ = core.receive_bytes(np.ascontiguousarray(rx, dtype="<f8").tobytes(), False, None)
     assert d is not None and d["objects"][0] == payload
 
 
@@ -201,10 +186,10 @@ def test_every_channel_passes_clean_signal(name):
     """Without noise, the image must get through every channel model intact.
     Raw bit errors are allowed only where the channel has dropouts (FEC fixes them)."""
     model = channel.MODELS[name]
-    # fm_mobile (15 % of the time muted) is too harsh for the default RS(255,223):
-    # it needs the robust setting measured in M4 (RS(255,191) + 50 % repair).
+    # fm_mobile (15 % of the time muted) needs the robust setting (M4 measured it with
+    # RS(255,191) + 50 % repair; RS is gone, DECISIONS D1): LDPC 1/2 + 50 % repair.
     # fsk4 pinned (the default before 2026-11-26): a clean signal through every channel, 0 bit errors.
-    params = (measure.Config(modem="fsk4", fec="rs", rs_parity=64, repair=0.5)
+    params = (measure.Config(modem="fsk4", fec="ldpc12", repair=0.5)
               if name == "fm_mobile" else measure.Config(modem="fsk4"))
     # HF fading: fsk4 (4 ms symbols, no guard) fails from hf_poor on even without
     # noise (2 ms echo; DESIGN E6, HF study); the narrow OFDM modes are the HF ones.

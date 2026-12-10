@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use crate::header::{self, Header, Kind, Layout, Newer};
 use crate::ldpc;
-use crate::rx::{SharedState, BlockParams, Event, Fec, Locked, MemoryNote, RxMemory, RxState};
+use crate::rx::{SharedState, BlockParams, Event, Locked, MemoryNote, RxMemory, RxState};
 use crate::segment::{RxModem, SegmentDecoder, MAX_TIMING_STEP};
 use crate::{analog, doppler, image, ofdm, signals, sync, ultra};
 
@@ -78,20 +78,15 @@ pub fn sync_samples(kind: Kind) -> i64 {
 pub struct PartParams {
     pub modem: String,
     pub fec: String,
-    pub rs_parity: u8,
     pub block: BlockParams,
 }
 
 impl PartParams {
-    pub fn from_header(h: &Header, use_erasures: bool) -> Option<PartParams> {
-        let fec = match ldpc::k_of(&h.fec) {
-            Some(k) => Fec::Ldpc { k },
-            None if h.fec == "rs" => Fec::Rs { parity: h.rs_parity as usize },
-            None => return None,
-        };
+    pub fn from_header(h: &Header) -> Option<PartParams> {
+        let ldpc_k = ldpc::k_of(&h.fec)?;
         // (a header's depth is never 0: the transmitter writes the depth it used)
-        Some(PartParams { modem: h.modem.clone(), fec: h.fec.clone(), rs_parity: h.rs_parity,
-                          block: BlockParams { fec, depth: (h.depth as usize).max(1), use_erasures } })
+        Some(PartParams { modem: h.modem.clone(), fec: h.fec.clone(),
+                          block: BlockParams { ldpc_k, depth: (h.depth as usize).max(1) } })
     }
 
     pub fn block_samples(&self, m: &RxModem) -> i64 {
@@ -180,7 +175,7 @@ fn place_postambles(syncs: &mut [Sync], headers: &mut [(Option<Header>, f64)]) {
         if !h.postamble {
             continue;
         }
-        let (Some(pp), Some(m)) = (PartParams::from_header(&h, true), RxModem::by_name(&h.modem)) else { continue };
+        let (Some(pp), Some(m)) = (PartParams::from_header(&h), RxModem::by_name(&h.modem)) else { continue };
         let span = h.n_blocks as i64 * pp.block_samples(&m) + sync_samples(header_kind(&h.modem));
         syncs[i].start -= span;
         syncs[i].score -= 1.0;
@@ -211,8 +206,8 @@ fn line(x: &[f64], y: &[f64]) -> (f64, f64) {
     (b, my - b * mx)
 }
 
-fn key_of(h: &Header) -> (String, String, u8, u8, u8) {
-    (h.modem.clone(), h.fec.clone(), h.rs_parity, h.depth, h.round)
+fn key_of(h: &Header) -> (String, String, u8, u8) {
+    (h.modem.clone(), h.fec.clone(), h.depth, h.round)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -260,7 +255,6 @@ pub struct ReceiveResult {
     pub payload_len: u32,
     pub modem: String,
     pub fec: String,
-    pub rs_parity: u8,
     pub interleave_depth: usize,
     pub k: usize,
     pub symbols_received: usize,
@@ -300,14 +294,14 @@ pub struct Outcome {
 
 /// The whole receiver: the air pilot's warp undone, receive_band; if nothing, the
 /// ultrasonic band shifted down. The audible error wins unless a preamble was found there.
-pub fn receive(samples: &[f64], use_erasures: bool, listening: bool, memory: Option<&mut RxMemory>) -> Outcome {
+pub fn receive(samples: &[f64], listening: bool, memory: Option<&mut RxMemory>) -> Outcome {
     let mut memory = memory;
-    let a = receive_band(&doppler::dewarp(samples, signals::AIR_PILOT_HZ), use_erasures, listening,
+    let a = receive_band(&doppler::dewarp(samples, signals::AIR_PILOT_HZ), listening,
                          memory.as_deref_mut(), false);
     if a.result.is_ok() || a.result == Err(ReceiveError::AnalogNeedMoreAudio) {
         return a;
     }
-    let u = receive_band(&ultra::to_baseband(samples), use_erasures, listening, memory, true);
+    let u = receive_band(&ultra::to_baseband(samples), listening, memory, true);
     match &u.result {
         Err(ReceiveError::NoPreamble) => {
             // the audible attempt's events and error; the ultra attempt saw nothing
@@ -324,10 +318,10 @@ pub type RawBlocks = BTreeMap<i64, Vec<u8>>;
 /// and the demodulated bytes of every block returned beside the result, ALSO when nothing
 /// could be decoded (the raw BER of a failed attempt is still a real number). The result's
 /// own raw_blocks is left empty: the bytes are returned once, not twice.
-pub fn receive_measured(samples: &[f64], use_erasures: bool) -> (Result<ReceiveResult, ReceiveError>, RawBlocks) {
+pub fn receive_measured(samples: &[f64]) -> (Result<ReceiveResult, ReceiveError>, RawBlocks) {
     let band = |x: &[f64], ultra: bool| {
         let mut raw = RawBlocks::new();
-        let r = receive_band_inner(x, use_erasures, false, Target::Measure(&mut raw), ultra, &mut Vec::new());
+        let r = receive_band_inner(x, false, Target::Measure(&mut raw), ultra, &mut Vec::new());
         (r, raw)
     };
     let a = band(&doppler::dewarp(samples, signals::AIR_PILOT_HZ), false);
@@ -340,10 +334,10 @@ pub fn receive_measured(samples: &[f64], use_erasures: bool) -> (Result<ReceiveR
 }
 
 /// One band's receiver: preambles, headers, parts, segments, the result.
-pub fn receive_band(samples: &[f64], use_erasures: bool, listening: bool, memory: Option<&mut RxMemory>,
+pub fn receive_band(samples: &[f64], listening: bool, memory: Option<&mut RxMemory>,
                     ultra: bool) -> Outcome {
     let mut events = Vec::new();
-    let result = receive_band_inner(samples, use_erasures, listening, Target::Memory(memory), ultra, &mut events);
+    let result = receive_band_inner(samples, listening, Target::Memory(memory), ultra, &mut events);
     Outcome { result, events }
 }
 
@@ -351,10 +345,10 @@ pub fn receive_band(samples: &[f64], use_erasures: bool, listening: bool, memory
 /// stream's post-processing, stability plan P5): only picture `image_id`'s segments are
 /// decoded, straight into `st` (its fountain decoders), without RxMemory, which would
 /// reset the state's counters at every window.
-pub fn receive_band_into(samples: &[f64], use_erasures: bool, listening: bool, st: SharedState, image_id: u16,
+pub fn receive_band_into(samples: &[f64], listening: bool, st: SharedState, image_id: u16,
                          ultra: bool) -> Outcome {
     let mut events = Vec::new();
-    let result = receive_band_inner(samples, use_erasures, listening, Target::State { st, image_id }, ultra, &mut events);
+    let result = receive_band_inner(samples, listening, Target::State { st, image_id }, ultra, &mut events);
     Outcome { result, events }
 }
 
@@ -368,7 +362,7 @@ enum Target<'a> {
     Measure(&'a mut RawBlocks),
 }
 
-fn receive_band_inner(samples: &[f64], use_erasures: bool, listening: bool, target: Target,
+fn receive_band_inner(samples: &[f64], listening: bool, target: Target,
                       ultra: bool, events: &mut Vec<Event>) -> Result<ReceiveResult, ReceiveError> {
     let mut syncs: Vec<Sync> = sync::find_all_preambles(samples, sync::DETECT_THRESHOLD).into_iter()
         .filter(|s| s.score >= MIN_PREAMBLE_SCORE)
@@ -422,7 +416,7 @@ fn receive_band_inner(samples: &[f64], use_erasures: bool, listening: bool, targ
         events.push(Event::Layout(layout));
     }
     // parts: the segments with the same settings, in time order of their first preamble
-    let mut parts: Vec<((String, String, u8, u8, u8), Vec<usize>)> = Vec::new();
+    let mut parts: Vec<((String, String, u8, u8), Vec<usize>)> = Vec::new();
     for &i in &good {
         let h = headers[i].0.as_ref().unwrap();
         if h.image_id != image_id {
@@ -460,7 +454,7 @@ fn receive_band_inner(samples: &[f64], use_erasures: bool, listening: bool, targ
     for p_i in 0..part_list.len() {
         let t_from = if p_i > 0 { (syncs[*part_list[p_i - 1].last().unwrap()].start + 1) as f64 } else { f64::NEG_INFINITY };
         let t_to = if p_i + 1 < part_list.len() { syncs[part_list[p_i + 1][0]].start as f64 } else { samples.len() as f64 };
-        match receive_part(samples, &syncs, &headers, &part_list[p_i], t_from, t_to, use_erasures, &layout, &mut st) {
+        match receive_part(samples, &syncs, &headers, &part_list[p_i], t_from, t_to, &layout, &mut st) {
             Ok(pp) => part_params.push(pp),
             Err(e) => {
                 failure = Some(e);
@@ -502,11 +496,11 @@ fn receive_band_inner(samples: &[f64], use_erasures: bool, listening: bool, targ
 /// Every segment of one part (PROTOCOL 3.3).
 #[allow(clippy::too_many_arguments)]
 fn receive_part(samples: &[f64], syncs: &[Sync], headers: &[(Option<Header>, f64)], idx: &[usize], t_from: f64,
-                t_to: f64, use_erasures: bool, layout: &Layout, st: &mut RxState) -> Result<PartParams, ReceiveError> {
+                t_to: f64, layout: &Layout, st: &mut RxState) -> Result<PartParams, ReceiveError> {
     let anchor_i = idx[0];
     let anchor_sync = &syncs[anchor_i];
     let anchor_h = headers[anchor_i].0.as_ref().unwrap();
-    let pp = PartParams::from_header(anchor_h, use_erasures)
+    let pp = PartParams::from_header(anchor_h)
         .ok_or_else(|| ReceiveError::NotYet(format!("FEC {}", anchor_h.fec)))?;
     let modem = std::sync::Arc::new(RxModem::by_name(&anchor_h.modem)
         .ok_or_else(|| ReceiveError::NotYet(format!("modem {}", anchor_h.modem)))?);
@@ -618,7 +612,6 @@ pub fn make_result(st: &mut RxState, layout: &Layout, image_id: u16, n_syncs: us
         payload_len,
         modem: main.modem.clone(),
         fec: main.fec.clone(),
-        rs_parity: main.rs_parity,
         interleave_depth: main.block.depth,
         k: st.objects.values().map(|o| o.k()).sum(),
         symbols_received: st.objects.values().map(|o| o.decoder.n_received()).sum(),
@@ -697,7 +690,7 @@ pub fn analog_result(samples: &[f64], s: &Sync, h: &Header, rx: &mut analog::Rec
     objects.insert(0, Some(png));
     AnalogStep::Done(Box::new(ReceiveResult {
         objects, layout: h.layout, codec: crate::packet::CODEC_WEBP, image_id: h.image_id, payload_len,
-        modem: h.modem.clone(), fec: "analog".into(), rs_parity: 0, interleave_depth: 1, k: 0, symbols_received: 0,
+        modem: h.modem.clone(), fec: "analog".into(), interleave_depth: 1, k: 0, symbols_received: 0,
         source_missing: vec![], codewords_total: 0, codewords_failed: 0, bytes_corrected: 0, syncs_found: 1,
         headers_ok: 1, preamble_start_s: s.start as f64 / SR, preamble_score: s.score, freq_offset_hz: s.freq_offset_hz,
         timing_drift: 0.0, raw_blocks: BTreeMap::new(), earlier_packets: 0, partial: BTreeMap::new(),
@@ -716,7 +709,7 @@ mod tests {
     fn signal(modem: &str) -> (Vec<u8>, TxStream, Vec<f64>) {
         let payload: Vec<u8> = (0..2000u32).map(|i| (i * 13 % 251) as u8).collect();
         let raw = Layout { mode: 0, width: 0, height: 0, cols: 1, rows: 1 };
-        let p = TxParams::new(modem, None, 0, None, None).unwrap();
+        let p = TxParams::new(modem, None, None, None).unwrap();
         let s = TxStream::new(&[&payload], &raw, CODEC_WEBP, &p, 0, tx::MORE_FRACTION).unwrap();
         let (sig, _) = TxStream::new(&[&payload], &raw, CODEC_WEBP, &p, 0, tx::MORE_FRACTION).unwrap().collect().unwrap();
         (payload, s, sig)
@@ -728,7 +721,7 @@ mod tests {
     fn measured_blocks_equal_sent_blocks() {
         for modem in ["fsk4", "narrow-qpsk"] {
             let (payload, s, sig) = signal(modem);
-            let (r, raw) = receive_measured(&sig, true);
+            let (r, raw) = receive_measured(&sig);
             let r = r.expect(modem);
             assert_eq!(r.payload(), Some(&payload), "{modem}");
             assert!(r.raw_blocks.is_empty(), "{modem}: the bytes are returned once");
@@ -750,7 +743,7 @@ mod tests {
                 *x = 0.1 * rng.normal();
             }
         }
-        let (r, raw) = receive_measured(&sig, true);
+        let (r, raw) = receive_measured(&sig);
         assert!(matches!(r, Err(ReceiveError::NoPacket { .. })), "{:?}", r.err());
         assert_eq!(raw.len(), s.timeline().len(), "every block demodulated");
         assert_ne!(raw[&0], s.block_bytes(0).unwrap());

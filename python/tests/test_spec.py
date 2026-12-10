@@ -108,7 +108,7 @@ def build_h(k, n=2040):
 def test_tables_from_spec():
     """The tables of PROTOCOL 5.1 and 7.2 the tests below take their names from."""
     assert TABLES["header_version"] == 8
-    assert TABLES["fec_ids"] == ["rs", "ldpc", "ldpc23", "ldpc12"]
+    assert TABLES["fec_ids"] == [None, "ldpc", "ldpc23", "ldpc12"]   # 0: packet RS, retired
     assert TABLES["ldpc_n"] == 2040
     assert TABLES["ldpc_codes"] == {"ldpc": 1784, "ldpc23": 1360, "ldpc12": 1016}
 
@@ -196,13 +196,13 @@ def test_header_from_spec():
     for _ in range(30):
         modem = rng.choice(names)
         lay = (1, rng.randrange(1, 4097), rng.randrange(1, 4097), rng.randrange(1, 16), rng.randrange(1, 16))
-        fec, parity, depth = rng.choice(fecs), rng.randrange(129), rng.randrange(1, 256)
+        fec, depth = rng.choice([f for f in fecs if f]), rng.randrange(1, 256)
         n_blocks, first, image_id, total = (rng.randrange(256), rng.randrange(65536),
                                             rng.randrange(65536), rng.randrange(65536))
-        coded = core.header_encode(modem, fec, parity, depth, n_blocks, first, image_id, lay, total)
+        coded = core.header_encode(modem, fec, depth, n_blocks, first, image_id, lay, total)
         mode, width, height, cols, rows = lay
         fields = struct.pack(">BBBBBBHHBHHBBBHH", TABLES["header_version"], ids.index(modem),
-                             fecs.index(fec), parity, depth, n_blocks, first, image_id,
+                             fecs.index(fec), 0, depth, n_blocks, first, image_id,
                              mode, width, height, (cols << 4) | rows, 0, 0, total,
                              coded[20] << 8 | coded[21])
         payload = fields + struct.pack(">H", crc16(fields))

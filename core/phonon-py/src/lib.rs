@@ -66,21 +66,21 @@ fn ofdm_modulate_block(name: &str, data: &[u8], papr_reduction: bool) -> PyResul
 /// The segment header's 40 bytes on air (header.encode), from its fields; layout =
 /// (mode, width, height, cols, rows).
 #[pyfunction]
-#[pyo3(signature = (modem, fec, rs_parity, depth, n_blocks, first_block, image_id, layout, total_blocks,
+#[pyo3(signature = (modem, fec, depth, n_blocks, first_block, image_id, layout, total_blocks,
                     postamble=false, round=0))]
 #[allow(clippy::too_many_arguments)]
-fn header_encode<'py>(py: Python<'py>, modem: &str, fec: &str, rs_parity: u8, depth: u8, n_blocks: u8,
+fn header_encode<'py>(py: Python<'py>, modem: &str, fec: &str, depth: u8, n_blocks: u8,
                       first_block: u16, image_id: u16, layout: (u8, u16, u16, u8, u8), total_blocks: u16,
                       postamble: bool, round: u8) -> PyResult<Bound<'py, PyBytes>> {
     let (mode, width, height, cols, rows) = layout;
-    let h = ic::header::Header { modem: modem.into(), fec: fec.into(), rs_parity, depth, n_blocks, first_block,
+    let h = ic::header::Header { modem: modem.into(), fec: fec.into(), depth, n_blocks, first_block,
                                  image_id, layout: ic::header::Layout { mode, width, height, cols, rows },
                                  total_blocks, postamble, round };
     ic::header::encode(&h).map(|b| PyBytes::new(py, &b)).map_err(PyValueError::new_err)
 }
 
 /// The on-air tables a second implementation checks against (tests/test_spec.py):
-/// modem_ids (None = retired), fec_ids, header_version, ldpc_n, ldpc_codes {name: k},
+/// modem_ids (None = retired), fec_ids (None = retired), header_version, ldpc_n, ldpc_codes {name: k},
 /// uneven {name: (profile, modulation, low modulation, below Hz)}.
 #[pyfunction]
 fn protocol_tables(py: Python<'_>) -> PyResult<Bound<'_, pyo3::types::PyDict>> {
@@ -90,7 +90,7 @@ fn protocol_tables(py: Python<'_>) -> PyResult<Bound<'_, pyo3::types::PyDict>> {
     d.set_item("header_version", ic::header::VERSION)?;
     d.set_item("ldpc_n", ic::ldpc::N)?;
     let codes = pyo3::types::PyDict::new(py);
-    for name in ic::header::FEC_IDS {
+    for name in ic::header::FEC_IDS.iter().flatten() {
         if let Some(k) = ic::ldpc::k_of(name) {
             codes.set_item(name, k)?;
         }
@@ -119,7 +119,7 @@ fn modem_facts<'py>(py: Python<'py>, name: &str, payload: usize) -> PyResult<Bou
     if ic::analog::is_analog(name) || ic::jscc::is_neural(name) {
         return Ok(d);
     }
-    let p = ic::tx::TxParams::new(name, None, 0, None, None)
+    let p = ic::tx::TxParams::new(name, None, None, None)
         .ok_or_else(|| PyValueError::new_err(format!("unknown modem {name:?}")))?;
     let bit_rate = match ic::segment::RxModem::by_name(name) {
         Some(ic::segment::RxModem::Ofdm(m)) => {
@@ -361,7 +361,6 @@ fn result_dict<'py>(py: Python<'py>, r: &ic::receiver::ReceiveResult) -> PyResul
     d.set_item("payload_len", r.payload_len)?;
     d.set_item("modem", &r.modem)?;
     d.set_item("fec", &r.fec)?;
-    d.set_item("rs_parity", r.rs_parity)?;
     d.set_item("interleave_depth", r.interleave_depth)?;
     d.set_item("k", r.k)?;
     d.set_item("symbols_received", r.symbols_received)?;
@@ -468,19 +467,19 @@ fn f64s(data: &[u8]) -> Vec<f64> {
 
 /// receive with the samples as little-endian f64 bytes (a numpy buffer, no Python list).
 #[pyfunction]
-#[pyo3(signature = (data, use_erasures=true, listening=true, memory=None, band=None))]
+#[pyo3(signature = (data, listening=true, memory=None, band=None))]
 #[allow(clippy::type_complexity)]
-fn receive_bytes<'py>(py: Python<'py>, data: &[u8], use_erasures: bool, listening: bool,
+fn receive_bytes<'py>(py: Python<'py>, data: &[u8], listening: bool,
                       memory: Option<PyRef<'py, RxMemory>>, band: Option<&str>)
                       -> PyResult<(Option<Bound<'py, pyo3::types::PyDict>>, Option<String>, Vec<Bound<'py, pyo3::types::PyTuple>>)> {
-    receive(py, f64s(data), use_erasures, listening, memory, band)
+    receive(py, f64s(data), listening, memory, band)
 }
 
 /// The batch receiver: (result dict or None, error text or None, events).
 #[pyfunction]
-#[pyo3(signature = (samples, use_erasures=true, listening=true, memory=None, band=None))]
+#[pyo3(signature = (samples, listening=true, memory=None, band=None))]
 #[allow(clippy::type_complexity)]
-fn receive<'py>(py: Python<'py>, samples: Vec<f64>, use_erasures: bool, listening: bool,
+fn receive<'py>(py: Python<'py>, samples: Vec<f64>, listening: bool,
                 memory: Option<PyRef<'py, RxMemory>>, band: Option<&str>)
                 -> PyResult<(Option<Bound<'py, pyo3::types::PyDict>>, Option<String>, Vec<Bound<'py, pyo3::types::PyTuple>>)> {
     let mem = memory.as_ref().map(|m| &m.inner);
@@ -490,9 +489,9 @@ fn receive<'py>(py: Python<'py>, samples: Vec<f64>, use_erasures: bool, listenin
         let mut guard = mem.map(|m| m.lock());
         let mem = guard.as_deref_mut();
         let out = match band.as_deref() {
-            None => ic::receiver::receive(&samples, use_erasures, listening, mem),
-            Some("audible") => ic::receiver::receive_band(&samples, use_erasures, listening, mem, false),
-            Some(_) => ic::receiver::receive_band(&samples, use_erasures, listening, mem, true),
+            None => ic::receiver::receive(&samples, listening, mem),
+            Some("audible") => ic::receiver::receive_band(&samples, listening, mem, false),
+            Some(_) => ic::receiver::receive_band(&samples, listening, mem, true),
         };
         out
     });
@@ -506,17 +505,17 @@ fn receive<'py>(py: Python<'py>, samples: Vec<f64>, use_erasures: bool, listenin
 /// The transmitter: (signal, timeline [(start, end, block, segment, modem, packets,
 /// n_source)]). ValueError with the core's message on a refusal.
 #[pyfunction]
-#[pyo3(signature = (objects, layout, codec, modem, fec=None, rs_parity=32, depth=None, repair=None,
+#[pyo3(signature = (objects, layout, codec, modem, fec=None, depth=None, repair=None,
                     robust_preview=true, sequential=true, postamble=None, lead_in_s=0.0,
                     fm_emphasis_comp=false, more=0, more_fraction=0.3, papr_db=None))]
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn transmit_objects(py: Python<'_>, objects: Vec<Vec<u8>>, layout: (u8, u16, u16, u8, u8), codec: u8, modem: &str,
-                    fec: Option<&str>, rs_parity: u8, depth: Option<usize>, repair: Option<f64>, robust_preview: bool,
+                    fec: Option<&str>, depth: Option<usize>, repair: Option<f64>, robust_preview: bool,
                     sequential: bool, postamble: Option<bool>, lead_in_s: f64, fm_emphasis_comp: bool, more: usize,
                     more_fraction: f64, papr_db: Option<f64>)
                     -> PyResult<(Vec<f64>, Vec<(usize, usize, usize, usize, String, Vec<(usize, usize)>, Vec<(usize, usize)>)>)> {
-    let mut p = ic::tx::TxParams::new(modem, fec, rs_parity, depth, repair)
-        .ok_or_else(|| PyValueError::new_err(format!("unknown modem {modem:?}")))?;
+    let mut p = ic::tx::TxParams::new(modem, fec, depth, repair)
+        .ok_or_else(|| PyValueError::new_err(format!("unknown modem or FEC: {modem:?}, {fec:?}")))?;
     p.robust_preview = robust_preview;
     p.sequential = sequential;
     p.postamble = postamble;
@@ -532,16 +531,16 @@ fn transmit_objects(py: Python<'_>, objects: Vec<Vec<u8>>, layout: (u8, u16, u16
 
 /// transmit_objects with the signal as little-endian f64 bytes (a numpy buffer, no Python list).
 #[pyfunction]
-#[pyo3(signature = (objects, layout, codec, modem, fec=None, rs_parity=32, depth=None, repair=None,
+#[pyo3(signature = (objects, layout, codec, modem, fec=None, depth=None, repair=None,
                     robust_preview=true, sequential=true, postamble=None, lead_in_s=0.0,
                     fm_emphasis_comp=false, more=0, more_fraction=0.3, papr_db=None))]
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn transmit_objects_bytes<'py>(py: Python<'py>, objects: Vec<Vec<u8>>, layout: (u8, u16, u16, u8, u8), codec: u8,
-                               modem: &str, fec: Option<&str>, rs_parity: u8, depth: Option<usize>, repair: Option<f64>,
+                               modem: &str, fec: Option<&str>, depth: Option<usize>, repair: Option<f64>,
                                robust_preview: bool, sequential: bool, postamble: Option<bool>, lead_in_s: f64,
                                fm_emphasis_comp: bool, more: usize, more_fraction: f64, papr_db: Option<f64>)
                                -> PyResult<(Bound<'py, PyBytes>, Vec<(usize, usize, usize, usize, String, Vec<(usize, usize)>, Vec<(usize, usize)>)>)> {
-    let (sig, tl) = transmit_objects(py, objects, layout, codec, modem, fec, rs_parity, depth, repair, robust_preview,
+    let (sig, tl) = transmit_objects(py, objects, layout, codec, modem, fec, depth, repair, robust_preview,
                                      sequential, postamble, lead_in_s, fm_emphasis_comp, more, more_fraction, papr_db)?;
     let bytes: Vec<u8> = sig.iter().flat_map(|v| v.to_le_bytes()).collect();
     Ok((PyBytes::new(py, &bytes), tl))
@@ -551,17 +550,17 @@ fn transmit_objects_bytes<'py>(py: Python<'py>, objects: Vec<Vec<u8>>, layout: (
 /// layout, the WebP codec) sent with these settings. Returns (the signal as little-endian
 /// f64 bytes, the bytes of every block as they go into the modem, info) with info =
 /// {label, airtime_s, bit_rate (data bits per second inside the blocks: block bytes x 8 /
-/// block time, without preambles and headers), fec, rs_parity, depth, repair}, the
+/// block time, without preambles and headers), fec, depth, repair}, the
 /// defaults by modem filled in. fm_emphasis_comp: the transmitter's FM pre-emphasis
 /// compensation. ValueError on an unknown modem or a refusal.
 #[pyfunction]
-#[pyo3(signature = (payload, modem, fec=None, rs_parity=32, depth=None, repair=None, fm_emphasis_comp=false))]
+#[pyo3(signature = (payload, modem, fec=None, depth=None, repair=None, fm_emphasis_comp=false))]
 #[allow(clippy::type_complexity)]
-fn transmit_measured<'py>(py: Python<'py>, payload: &[u8], modem: &str, fec: Option<&str>, rs_parity: u8,
+fn transmit_measured<'py>(py: Python<'py>, payload: &[u8], modem: &str, fec: Option<&str>,
                           depth: Option<usize>, repair: Option<f64>, fm_emphasis_comp: bool)
                           -> PyResult<(Bound<'py, PyBytes>, Vec<Bound<'py, PyBytes>>, Bound<'py, pyo3::types::PyDict>)> {
-    let mut p = ic::tx::TxParams::new(modem, fec, rs_parity, depth, repair)
-        .ok_or_else(|| PyValueError::new_err(format!("unknown modem {modem:?}")))?;
+    let mut p = ic::tx::TxParams::new(modem, fec, depth, repair)
+        .ok_or_else(|| PyValueError::new_err(format!("unknown modem or FEC: {modem:?}, {fec:?}")))?;
     p.fm_emphasis_comp = fm_emphasis_comp;
     let raw = ic::header::Layout { mode: 0, width: 0, height: 0, cols: 1, rows: 1 };
     let codec = ic::packet::CODEC_WEBP;
@@ -579,7 +578,6 @@ fn transmit_measured<'py>(py: Python<'py>, payload: &[u8], modem: &str, fec: Opt
     info.set_item("airtime_s", airtime)?;
     info.set_item("bit_rate", p.block_bytes() as f64 * 8.0 * 48000.0 / p.block_samples() as f64)?;
     info.set_item("fec", &p.fec)?;
-    info.set_item("rs_parity", if p.fec == "rs" { p.rs_parity } else { 0 })?;
     info.set_item("depth", p.depth)?;
     info.set_item("repair", p.repair_fraction)?;
     let bytes: Vec<u8> = sig.iter().flat_map(|v| v.to_le_bytes()).collect();
@@ -591,12 +589,12 @@ fn transmit_measured<'py>(py: Python<'py>, payload: &[u8], modem: &str, fec: Opt
 /// number: demodulated bytes}); the blocks come ALSO when nothing was decoded, so a
 /// failed attempt still has a raw BER (receiver::receive_measured).
 #[pyfunction]
-#[pyo3(signature = (data, use_erasures=true))]
+#[pyo3(signature = (data))]
 #[allow(clippy::type_complexity)]
-fn receive_measured<'py>(py: Python<'py>, data: &[u8], use_erasures: bool)
+fn receive_measured<'py>(py: Python<'py>, data: &[u8])
                          -> PyResult<(Option<Bound<'py, pyo3::types::PyDict>>, Option<String>, std::collections::BTreeMap<i64, Bound<'py, PyBytes>>)> {
     let samples = f64s(data);
-    let (r, raw) = py.detach(|| ic::receiver::receive_measured(&samples, use_erasures));
+    let (r, raw) = py.detach(|| ic::receiver::receive_measured(&samples));
     let raw = raw.into_iter().map(|(b, d)| (b, PyBytes::new(py, &d))).collect();
     match r {
         Err(e) => Ok((None, Some(e.to_string()), raw)),

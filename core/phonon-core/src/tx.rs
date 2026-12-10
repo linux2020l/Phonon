@@ -11,7 +11,7 @@ use crate::packet::{self, MAX_ESI, MAX_K};
 use crate::receiver::{header_kind, n_objects, sync_samples};
 use crate::segment::RxModem;
 use crate::signals::fsk_modulate;
-use crate::{fountain, ldpc, ofdm, rs};
+use crate::{fountain, ldpc, ofdm};
 
 pub const LEAD_SILENCE_S: f64 = 0.3;
 pub const TAIL_SILENCE_S: f64 = 0.3;
@@ -81,8 +81,8 @@ pub fn default_repair(modem: &str) -> f64 {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TxParams {
     pub modem: String,
+    /// An LDPC code's name (ldpc::k_of; checked in new())
     pub fec: String,
-    pub rs_parity: u8,
     pub depth: usize,
     pub repair_fraction: f64,
     pub fm_emphasis_comp: bool,
@@ -101,11 +101,14 @@ pub struct TxParams {
 
 impl TxParams {
     /// With the defaults by modem for what is None / 0 (ProtocolParams.__post_init__).
-    pub fn new(modem: &str, fec: Option<&str>, rs_parity: u8, depth: Option<usize>, repair: Option<f64>) -> Option<TxParams> {
+    /// None for an unknown modem or a FEC that is not an LDPC code (packet RS was removed
+    /// 2026-12-10, DECISIONS D1).
+    pub fn new(modem: &str, fec: Option<&str>, depth: Option<usize>, repair: Option<f64>) -> Option<TxParams> {
         RxModem::by_name(modem)?;
         let fec = fec.unwrap_or_else(|| default_fec(modem)).to_string();
+        ldpc::k_of(&fec)?;
         let mut p = TxParams {
-            modem: modem.to_string(), fec, rs_parity, depth: 4, repair_fraction: repair.unwrap_or_else(|| default_repair(modem)),
+            modem: modem.to_string(), fec, depth: 4, repair_fraction: repair.unwrap_or_else(|| default_repair(modem)),
             fm_emphasis_comp: false, robust_preview: true, sequential: true, postamble: None, lead_in_s: 0.0,
             papr_db: None,
         };
@@ -124,15 +127,12 @@ impl TxParams {
         m
     }
 
-    pub fn ldpc_k(&self) -> Option<usize> {
-        ldpc::k_of(&self.fec)
+    pub fn ldpc_k(&self) -> usize {
+        ldpc::k_of(&self.fec).expect("an LDPC code, checked in new()")
     }
 
     pub fn packet_size(&self) -> usize {
-        match self.ldpc_k() {
-            Some(k) => k / 8,
-            None => ldpc::CODEWORD_BYTES - self.rs_parity as usize,
-        }
+        self.ldpc_k() / 8
     }
 
     pub fn symbol_size(&self) -> usize {
@@ -199,13 +199,9 @@ impl TxParams {
 
     /// ProtocolParams.label: "air-16qam, LDPC(1024,684), D=24, +10% repair".
     pub fn label(&self) -> String {
-        let (fec, erasures) = match self.ldpc_k() {
-            Some(k) => (format!("LDPC({},{k})", ldpc::N), ""),
-            None if self.rs_parity > 0 => (format!("RS(255,{})", self.packet_size()), " +erasures"),
-            None => ("no FEC".to_string(), ""),
-        };
+        let fec = format!("LDPC({},{})", ldpc::N, self.ldpc_k());
         let repair = if self.repair_fraction != 0.0 { format!(", +{:.0}% repair", self.repair_fraction * 100.0) } else { String::new() };
-        format!("{}, {fec}, D={}{erasures}{repair}", self.modem, self.depth)
+        format!("{}, {fec}, D={}{repair}", self.modem, self.depth)
     }
 
     pub fn lead_in_samples(&self) -> usize {
@@ -213,10 +209,7 @@ impl TxParams {
     }
 
     fn fec_encode(&self, packet: &[u8]) -> Vec<u8> {
-        match self.ldpc_k() {
-            Some(k) => ldpc::code(k).unwrap().encode(packet).expect("a packet of the code's size"),
-            None => rs::encode(packet, self.rs_parity as usize).expect("a packet of the code's size"),
-        }
+        ldpc::code(self.ldpc_k()).unwrap().encode(packet).expect("a packet of the code's size")
     }
 }
 
@@ -382,7 +375,7 @@ pub fn segment_label(h: &header::Header) -> String {
     if h.total_blocks == 0 {
         return text;
     }
-    let Some(p) = TxParams::new(&h.modem, Some(&h.fec), h.rs_parity, Some(h.depth as usize), None) else { return text };
+    let Some(p) = TxParams::new(&h.modem, Some(&h.fec), Some(h.depth as usize), None) else { return text };
     let n = (h.total_blocks as i64 - h.first_block as i64).max(0) as usize;
     let left = p.airtime_for_blocks(n, true) - LEAD_SILENCE_S - TAIL_SILENCE_S;
     format!("{text} of {}, ~{left:.0} s left", h.total_blocks)

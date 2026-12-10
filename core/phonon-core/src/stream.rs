@@ -112,7 +112,7 @@ impl FrontEnd {
 struct Part {
     params: PartParams,
     modem: std::sync::Arc<RxModem>,
-    key: (String, String, u8, u8, u8),
+    key: (String, String, u8, u8),
     /// (segment number in the part, preamble start) of the preambles heard
     syncs: Vec<(i64, i64)>,
     j: i64,
@@ -153,8 +153,8 @@ struct Session {
     clean: Vec<(i64, i64)>,
 }
 
-fn key_of(h: &Header) -> (String, String, u8, u8, u8) {
-    (h.modem.clone(), h.fec.clone(), h.rs_parity, h.depth, h.round)
+fn key_of(h: &Header) -> (String, String, u8, u8) {
+    (h.modem.clone(), h.fec.clone(), h.depth, h.round)
 }
 
 /// The kind whose header is the longest a preamble's blip allows (blip unclear: robust).
@@ -636,7 +636,7 @@ impl BandReceiver {
     }
 
     fn start_part(&mut self, s: &Sync, h: &Header, timing: f64) -> bool {
-        let (Some(params), Some(modem)) = (PartParams::from_header(h, true), RxModem::by_name(&h.modem)) else {
+        let (Some(params), Some(modem)) = (PartParams::from_header(h), RxModem::by_name(&h.modem)) else {
             return false;
         };
         let bps = params.blocks_per_segment(&modem);
@@ -1137,7 +1137,7 @@ impl BandReceiver {
                 crate::cancel::install(cancel);
                 let audio = if ultra { crate::ultra::to_baseband(&raw) } else { crate::doppler::dewarp(&raw, AIR_PILOT_HZ) };
                 let st = Locked::new(state);
-                let out = receiver::receive_band_into(&audio, true, listening, st.clone(), image_id, ultra);
+                let out = receiver::receive_band_into(&audio, listening, st.clone(), image_id, ultra);
                 let state = st.into_value();
                 (state, out.events)
             });
@@ -1440,7 +1440,7 @@ mod tests {
     /// window) decodes no block; the same signal decodes on a thread without one.
     #[test]
     fn a_cancelled_window_decodes_nothing() {
-        let p = TxParams::new("air-16qam", None, 0, None, None).unwrap();
+        let p = TxParams::new("air-16qam", None, None, None).unwrap();
         let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
         let payload: Vec<u8> = (0..20_000u32).map(|i| (i * 7 % 251) as u8).collect();
         let (sig, _) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap();
@@ -1449,7 +1449,7 @@ mod tests {
             let sig = sig.clone();
             std::thread::spawn(move || {
                 crate::cancel::install(Arc::new(AtomicBool::new(raised)));
-                let r = receiver::receive(&sig, true, false, None);
+                let r = receiver::receive(&sig, false, None);
                 r.result.as_ref().map(|r| r.codewords_total).unwrap_or(0)
             }).join().unwrap()
         };
@@ -1527,7 +1527,7 @@ mod tests {
     /// results), the results when not (taken once); the demodulated blocks are not kept.
     #[test]
     fn a_done_is_reported_once_and_not_kept() {
-        let p = TxParams::new("air-16qam", None, 0, None, None).unwrap();
+        let p = TxParams::new("air-16qam", None, None, None).unwrap();
         let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
         let payload: Vec<u8> = (0..8_000u32).map(|i| (i * 7 % 251) as u8).collect();
         let (sig, _) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap();
@@ -1552,7 +1552,7 @@ mod tests {
     /// it gives no second "done".
     #[test]
     fn a_repeat_of_a_complete_picture_is_said() {
-        let p = TxParams::new("air-16qam", None, 0, None, None).unwrap();
+        let p = TxParams::new("air-16qam", None, None, None).unwrap();
         let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
         let payload: Vec<u8> = (0..4_000u32).map(|i| (i * 13 % 251) as u8).collect();
         let (sig, _) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap();
@@ -1578,7 +1578,7 @@ mod tests {
     /// tail, or waited for audio of the longest (air) header kind, and nothing was found.
     #[test]
     fn a_postamble_at_the_end_of_a_file_is_found() {
-        let p = TxParams::new("narrow-16qam", None, 0, None, None).unwrap();
+        let p = TxParams::new("narrow-16qam", None, None, None).unwrap();
         let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
         let payload: Vec<u8> = (0..1_000u32).map(|i| (i * 11 % 251) as u8).collect();
         let (mut sig, _) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap();
@@ -1605,7 +1605,7 @@ mod tests {
         let kept = (rx.store().end() - rx.store().start()) as f64 / SR;
         assert!(kept >= STORE_KEEP_S && kept <= STORE_KEEP_S + crate::store::CHUNK_S as f64, "{kept} s kept");
         // a transmission: while it is open, nothing of it is forgotten
-        let p = TxParams::new("air-16qam", None, 0, None, None).unwrap();
+        let p = TxParams::new("air-16qam", None, None, None).unwrap();
         let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
         let payload: Vec<u8> = (0..60_000u32).map(|i| (i * 7 % 251) as u8).collect();
         let (sig, _) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap();
@@ -1630,7 +1630,7 @@ mod tests {
     /// still arrives whole.
     #[test]
     fn a_long_transmission_keeps_a_bounded_band_buffer() {
-        let p = TxParams::new("air-16qam", None, 0, None, None).unwrap();
+        let p = TxParams::new("air-16qam", None, None, None).unwrap();
         let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
         let payload: Vec<u8> = (0..600_000u32).map(|i| (i * 11 % 251) as u8).collect();
         let (sig, _) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap();
@@ -1652,7 +1652,7 @@ mod tests {
     /// A transmission heard only from 1 s after its last data preamble: the receiver joins
     /// at the postamble and post-processes (the setup of the late-join tests).
     fn late_join_setup() -> (Vec<f64>, usize) {
-        let p = TxParams::new("air-16qam", None, 0, None, None).unwrap();
+        let p = TxParams::new("air-16qam", None, None, None).unwrap();
         let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
         let payload: Vec<u8> = (0..150_000u32).map(|i| (i * 13 % 251) as u8).collect();
         let (sig, _) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap();
@@ -1744,7 +1744,7 @@ mod tests {
     /// the post-processing is the whole reception and runs whatever is missing.
     #[test]
     fn a_late_join_is_post_processed() {
-        let p = TxParams::new("air-16qam", None, 0, None, None).unwrap();
+        let p = TxParams::new("air-16qam", None, None, None).unwrap();
         let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
         let payload: Vec<u8> = (0..150_000u32).map(|i| (i * 13 % 251) as u8).collect();
         let (sig, _) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap();
@@ -1776,7 +1776,7 @@ mod tests {
     #[test]
     #[ignore]
     fn ghost_segment_feed_does_not_wait() {
-        let p = TxParams::new("air-16qam", None, 0, None, None).unwrap();
+        let p = TxParams::new("air-16qam", None, None, None).unwrap();
         let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
         let payload: Vec<u8> = (0..400_000u32).map(|i| (i * 11 % 251) as u8).collect();
         let (mut sig, _) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap();
