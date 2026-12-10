@@ -82,7 +82,9 @@ fun TransmitDesktop() = CompactUi {
                 else if (!t.editing) Spacer(Modifier.weight(1f))
             }
             Column(Modifier.width(400.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                TxModemTable(Modifier.weight(1f))
+                // as tall as its rows (the author: 4 folder rows left half the column empty),
+                // at most what the weights give it; the settings below move up
+                TxModemTable(Modifier.weight(1f, fill = false))
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     TxContentSettings()
@@ -207,7 +209,7 @@ private fun TxModemTable(modifier: Modifier) {
         }
         if (list.isEmpty()) Hint(if (t.family == "fav") tr("Star a modem (☆) to keep it here.") else tr("All modes of this family are hidden (Settings)."))
         if (list.any { !t.canCarry(it.id) }) Hint(tr("Greyed out: these modes carry a picture only."))
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
             // a row of its own: an airtime that arrives composes its row, not the list
             // (budget check: the whole list of 23 ran again for every value)
             if (folders == null) list.forEach { m -> androidx.compose.runtime.key(m.id) { DeskModemRow(m, pulse) } }
