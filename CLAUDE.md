@@ -84,7 +84,7 @@ the same commit.
   Compose Multiplatform 1.9.3. BOM 2026.x needs AGP 9.1 + compileSdk 37: no upgrade
   without moving to AGP 9.
 - Project skills (`.claude/skills/`): `verify` (the RULES 2 checks a change needs, one
-  table), `ship-step` (commit + push the project's way), `pc-app` (rebuild + install the PC
+  table), `ship-step` (commit the project's way; push only when asked), `pc-app` (rebuild + install the PC
   app), `apk` (started by hand, needs a phone: build, install, pull recordings). A hook
   (`.claude/hooks/precommit_check.py`) blocks a `git commit` with CRLF files or `out/`.
 

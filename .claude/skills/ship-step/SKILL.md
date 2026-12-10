@@ -1,17 +1,19 @@
 ---
 name: ship-step
-description: Finish a self-contained step of Phonon work the project's way - check line endings and out/, review what is staged, commit with the project's message style and attribution lines, push to origin main, and save the state to memory. Use it at the end of every step the author approved (CLAUDE.local.md: the maintainer commits and pushes without asking), whenever you are about to run git commit in this repository, or when the author says "commit", "push", "закоміть", "запуш".
+description: Finish a self-contained step of Phonon work the project's way - check line endings and out/, review what is staged, commit with the project's message style and attribution lines, and save the state to memory; push only when the person asks for it at that moment. Use it at the end of every step the author approved, whenever you are about to run git commit in this repository, or when the author says "commit", "push", "закоміть", "запуш".
 ---
 
 # ship-step
 
-The maintainer's rule (their CLAUDE.local.md): at the end of each self-contained step, commit
-and push to `origin main` without asking. Anyone else follows the git habit in their own
-CLAUDE.local.md (for example, push to a branch of a fork). This is the order that keeps it safe.
+At the end of each self-contained step: commit. Push only when the person says so at that
+moment (the maintainer, 2026-12-10: never push without them; a pushed mistake is public, a
+local commit can still be fixed). Anyone else follows the git habit in their own
+CLAUDE.local.md. This is the order that keeps it safe.
 
 ## 1. Checks were run
 
-The step's checks are green (the `verify` skill, or the RULES 2 rows the change needs). If
+The step's checks are green: their result READ before the commit, never assumed (2026-12-10:
+a commit said "0 failed" with 3 failing). The `verify` skill, or the RULES 2 rows the change needs. If
 something was skipped, the commit message says so: a commit never claims a check it did not run.
 
 ## 2. Clean working copy
@@ -45,13 +47,15 @@ the why, what was checked with numbers (`desktopTest 69/0 failed, regress 171 sa
 committer's own rule in their CLAUDE.local.md decides; with no such rule, end with the lines
 the session's system reminder gives, exactly as given there.
 
-## 5. Push and tell
+## 5. Tell, push only when asked
+
+Tell the user, in their chat language (CLAUDE.local.md): the commit id, what it holds, the
+check numbers, and "committed, not pushed" (how many commits wait: `git status -sb`). Only
+when they say "push" / "запуш" at that moment:
 
 ```powershell
 git push origin main
 ```
-
-Then tell the user, in their chat language (CLAUDE.local.md): the commit id, what it holds, the check numbers.
 
 ## 6. Memory
 
