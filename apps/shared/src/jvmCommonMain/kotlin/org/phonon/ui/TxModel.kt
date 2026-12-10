@@ -51,7 +51,6 @@ data class ModemChoice(val id: String, val label: String, val family: String, va
     /** The name in a list of [tab] ("digital", "sstv", "fav", ...): in the favourites, which
      *  mix every kind, an SSTV mode says that it is one. */
     fun shownName(tab: String): String = if (tab == "fav" && family == "sstv") "SSTV $listName" else listName
-    val rawText: String get() = rawKbps?.let { if (it >= 10) "%.0f kbit/s".format(java.util.Locale.US, it) else "%.1f kbit/s".format(java.util.Locale.US, it) } ?: ""
 }
 
 /** The recent row: 3 columns x 2 rows of fixed places (the author: at most two rows, and a
@@ -256,6 +255,19 @@ object TxModel {
         }
     }
 
+    /** The folder the user closed although it holds the modem (a click on an open folder's
+     *  row); null = the folder holding the modem is open. Any pick opens it again. */
+    var collapsedFolder by mutableStateOf<String?>(null)
+
+    /** The open folder of [folders]: the one holding the modem, unless the user closed it. */
+    fun openFolder(folders: List<ModemFolder>): String? =
+        folders.firstOrNull { f -> f.modems.any { it.id == modem } }?.key?.takeIf { it != collapsedFolder }
+
+    /** A click on a folder's row: an open one closes, a closed one opens with its mode picked. */
+    fun clickFolder(f: ModemFolder, open: Boolean) {
+        if (open) collapsedFolder = f.key else pickFolder(f)
+    }
+
     /** A click on a folder: its last chosen modem, or, when that one cannot carry the
      *  content (the analog line scan and a file), the fastest one in it that can. */
     fun pickFolder(f: ModemFolder) {
@@ -269,7 +281,8 @@ object TxModel {
         val fs = folders(tab, s) ?: return modems.filter {
             if (tab == "fav") it.id in s.favourites else it.family == tab && it.id !in s.hidden
         }
-        return fs.flatMap { f -> if (f.modems.any { it.id == modem }) f.modems else listOf(f.chosen) }
+        val open = openFolder(fs)
+        return fs.flatMap { f -> if (f.key == open) f.modems else listOf(f.chosen) }
     }
 
     /** The user chose [id] (a list, the recent row, the channel test): it becomes the modem
@@ -278,6 +291,7 @@ object TxModel {
      *  no choice of the user's. */
     fun pick(id: String) {
         modem = id
+        collapsedFolder = null
         val s = SettingsStore.current
         // its folders remember it (a click on the folder picks it again)
         val keys = modems.firstOrNull { it.id == id }?.let(::folderKeys).orEmpty().filter { s.folderModems[it] != id }

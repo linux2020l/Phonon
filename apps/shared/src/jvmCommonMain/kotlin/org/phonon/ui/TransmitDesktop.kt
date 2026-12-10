@@ -194,15 +194,13 @@ private fun TxModemTable(modifier: Modifier) {
     val list = if (folders != null) folders.flatMap { it.modems } else t.modems.filter { m ->
         if (t.family == "fav") m.id in s.favourites else m.family == t.family && m.id !in s.hidden
     }
-    val open = folders?.firstOrNull { f -> f.modems.any { it.id == t.modem } }?.key
+    val open = folders?.let(t::openFolder)
     LaunchedEffect(t.family, t.encodeVersion, open, s.groupByModulation) { t.computeAirtimes(t.airtimeList(t.family, s)) }
     val pulse = airtimePulse(t.encoding || t.airtimesPending)
     Panel(tr("Modem"), modifier) {
         DeskTabs(fams, t.family, { t.family = it })
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
             Text(tr("Name"), Modifier.weight(1f), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(tr("Raw rate"), Modifier.width(80.dp), fontSize = 11.sp, textAlign = TextAlign.End,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(tr("Time on air"), Modifier.width(80.dp), fontSize = 11.sp, textAlign = TextAlign.End,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(30.dp))
@@ -223,31 +221,31 @@ private fun TxModemTable(modifier: Modifier) {
 }
 
 /** A folder's row in the PC's table: ▶ / ▼, its title, and when closed its last chosen
- *  modem with that one's raw rate and time on air. Greyed when nothing in it can carry the
- *  content. */
+ *  modem with that one's time on air (filled when it holds the modem). A click opens it
+ *  (picking that modem) or closes it. Greyed when nothing in it can carry the content. */
 @Composable
 private fun DeskFolderRow(f: TxModel.ModemFolder, open: Boolean, pulse: () -> Float) {
     val t = TxModel
     val ok = f.modems.any { t.canCarry(it.id) }
     val air by androidx.compose.runtime.remember(f.chosen.id) { androidx.compose.runtime.derivedStateOf { t.airtimes[f.chosen.id] } }
+    val holds = !open && f.modems.any { it.id == t.modem }
     Row(Modifier.fillMaxWidth().height(30.dp).clip(RoundedCornerShape(5.dp))
-        .clickable(enabled = ok && !open) { t.pickFolder(f) }.padding(horizontal = 8.dp).alpha(if (ok) 1f else 0.38f),
+        .background(if (holds) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)
+        .clickable(enabled = ok) { t.clickFolder(f, open) }.padding(horizontal = 8.dp).alpha(if (ok) 1f else 0.38f),
         verticalAlignment = Alignment.CenterVertically) {
         Text(if (open) "▼" else "▶", Modifier.width(16.dp), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(tr(f.title), Modifier.width(110.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
             overflow = TextOverflow.Ellipsis)
         if (open) { Spacer(Modifier.weight(1f)); Spacer(Modifier.width(30.dp)); return@Row }
         Text(f.chosen.listName, Modifier.weight(1f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(f.chosen.rawText, Modifier.width(80.dp), fontSize = 12.sp, textAlign = TextAlign.End,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
+            color = if (holds) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
         val can = t.canCarry(f.chosen.id)
         AirtimeCell(if (can) air else null, can && (t.encoding || t.airtimesPending), pulse, Modifier.width(80.dp), 12.sp)
         Spacer(Modifier.width(30.dp))
     }
 }
 
-/** One modem in the PC's table: name, raw rate, time on air, ★ ([indent]: inside a folder). */
+/** One modem in the PC's table: name, time on air, ★ ([indent]: inside a folder). */
 @Composable
 private fun DeskModemRow(m: ModemChoice, pulse: () -> Float, indent: androidx.compose.ui.unit.Dp = 0.dp) {
     val t = TxModel
@@ -265,8 +263,6 @@ private fun DeskModemRow(m: ModemChoice, pulse: () -> Float, indent: androidx.co
             Text(m.shownName(t.family), Modifier.weight(1f), fontSize = 13.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (sel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
-            Text(m.rawText, Modifier.width(80.dp), fontSize = 12.sp, textAlign = TextAlign.End,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
             AirtimeCell(if (ok) air else null, ok && (t.encoding || t.airtimesPending), pulse,
                 Modifier.width(80.dp), 12.sp)
         }

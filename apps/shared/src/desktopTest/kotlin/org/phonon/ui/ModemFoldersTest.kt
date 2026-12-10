@@ -60,6 +60,15 @@ class ModemFoldersTest {
             val air = t.airtimeList("digital").map { it.id }
             assertTrue(air.containsAll(room.modems.map { it.id }) && "narrow-16qam" in air && "air-16qam" in air, "$air")
             assertTrue("narrow-64qam" !in air)
+            // a click on the open folder closes it (the modem stays); a pick opens it again
+            val folders = t.folders("digital")!!
+            assertEquals("ch:room", t.openFolder(folders))
+            t.clickFolder(room, open = true)
+            assertNull(t.openFolder(folders))
+            assertEquals("room-64qam", t.modem)
+            assertTrue(t.airtimeList("digital").none { it.id == "room-qpsk" }, "closed: only its chosen")
+            t.clickFolder(room, open = false)
+            assertEquals("ch:room", t.openFolder(folders))
             // a file: the analog line scan cannot carry it, the click takes the fastest that can
             t.pick("air-analog")
             t.content = "file"

@@ -177,7 +177,6 @@ val UK: Map<String, String> = mapOf(
     "Needs Windows 10 / 11 (64-bit) or Android 7.0+ (64-bit ARM), a microphone and a speaker." to
         "Потрібні Windows 10 / 11 (64-біт) або Android 7.0+ (64-біт ARM), мікрофон і динамік.",
     "Pictures, files, text and voice as sound, without internet." to "Картинки, файли, текст і голос звуком, без інтернету.",
-    "Raw rate" to "Сира швидкість",
     "Refresh" to "Оновлення",
     "the whole protocol: own OFDM / MFSK modems, LDPC, fountain codes, SSTV (rustfft)" to "увесь протокол: власні модеми OFDM / MFSK, LDPC, фонтанні коди, SSTV (rustfft)",
     "one UI for Android and the PC" to "один інтерфейс для Android і ПК",
