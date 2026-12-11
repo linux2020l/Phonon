@@ -207,7 +207,10 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   Measured (DESIGN E39, 2026-12-10): 5G NR rate-matched to our 2040 bits gains 0.3-0.5 dB
   with our min-sum, 0.4-0.7 dB with exact BP at 1/2 and 2/3; a design to adopt it (stage A
   the code, B exact BP for failed codewords, C a retry after Stop on weak phones) waits for
-  the author's yes.
+  the author's yes. Stage A done (TX-11 / RX-22). Stage C (the author 2026-12-11): streamed
+  only (blocks read back from the raw store window by window, never the whole recording)
+  and only for the last transmission: retrying older ones would mix segments of
+  different transmissions and compete with the live receiver.
 - **Long codes, postponed, no date** (DESIGN E39 part 2, 2026-12-10): 5G NR at 8160 bits (4
   packets per codeword) or DVB-S2 short (16200) gain only 0.1-0.8 dB over 5G NR at 2040
   (most at 7/8 on fading), below the agreed > 1 dB for several packets per codeword (a big
@@ -221,11 +224,21 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   vs 40 (TX-10, average reference); air-qpsk snr+2 6/6 vs 4/6. Idea: a peak reference option
   for `sim` (design first: the baselines' comparability).
 - **Next after the 5G NR codes (agreed with the author 2026-12-11), in this order:**
-  (1) the mistuned-SSB measurement below (fsk4 and narrow-\* through 300-2300 Hz at -200 /
-  -50 / +20 / +150 Hz); (2) COFDMTV and HamDRM (QSSTV, GPL: run as a separate program for
+  (1) the mistuned-SSB measurement: done (DESIGN E40, 2026-12-11: no shift >= 1 dB from
+  -200 to +150 Hz; only -200 Hz costs narrow-qpsk / 64qam 0.5 / 0.5-1 dB; no change);
+  (2) COFDMTV and HamDRM (QSSTV, GPL: run as a separate program for
   the test only) in our simulator, the same picture, channels and SNR reference as
   `compare.py`; a DESIGN entry with speed / threshold / quality against our modes.
   EasyPal, KG-STV and VARA later, with the author (closed programs: recorded by hand).
+- **Then, decoder / transmitter gains (agreed with the author 2026-12-11), in this order**
+  (dB per hour of work; each: a measurement, then a design, code after the author's yes):
+  (1) room: resample by the clock ratio before the FFT (~3 dB at room-1024qam, 30 ppm;
+  receiver only, item (c) above); (2) Chase combining of repeats (Receiver below; the
+  header's `round` is ready); (3) SC-FDE / DFT-s-OFDM for radios (3-5 dB lower PAPR;
+  Modems below); then (4) BICM-ID: iterative demapping, the LDPC's soft output fed back
+  to the demapper for 16QAM and up (0.5-1 dB in the literature, not measured here; Gray
+  mapping gains little from it, another bit labelling would be a format change; 2-4x the
+  decode time); measure first with fec-lab.
 - Compare with the other picture / data modes (looked up 2026-12-10, sigidwiki and the
   authors' pages; HamDRM / EasyPal / FreeDV+Video publish no numbers): **COFDMTV**
   (aicodix, Android: OFDM, differential QPSK / 8PSK, 6.25 Hz carriers, polar code 2/3,
@@ -296,7 +309,8 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   through a 300-2300 Hz SSB filter with offsets -200 / -50 / +20 / +150 Hz (the WebSDR
   case of HARDWARE_TESTS run 22): does the SNR threshold move from the no-offset one?
   The preamble search covers +-300 Hz, but only +20 Hz (the `ssb` channel preset) has been
-  simulated. A `sweep.py` plan first.
+  simulated. Done (DESIGN E40, 2026-12-11): no shift >= 1 dB; -200 Hz costs the dense
+  modes 0.5-1 dB (cause not measured). Open: 300-2300 against 300-2700 at 0 Hz.
 - **Phonon analog (air-analog) needs much work** (the author 2026-12-09): poor picture even
   with a good signal; the smallest frequency offset covers the picture with artefacts at
   once. Large; analysis later. A first lead: its values carry no FEC, so a residual offset
@@ -340,6 +354,12 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   out/e36). Decide together with E37.
 
 **Core and apps**
+- **The live band buffer as f32** (the author 2026-12-11): `stream.rs` `Buffer` keeps f64,
+  60 s while idle = ~23 MB per band (~46 MB with the ultrasonic band); f32 halves it.
+  Storage only: blocks are read out as f64 and the DSP stays f64. Lossless for 16- and
+  24-bit sources (24-bit mantissa); the raw store already keeps the source format. A
+  larger buffer would not decode more (a block needs only its own audio + ~1 s margin).
+  Check: `stream_regress` identical or within noise, cargo tests. Design first.
 - USB-C audio on Android: reopen the stream when the device is unplugged / plugged.
 - Long tests by hand (`-Plong`): an 8K picture on air-1024qam (~33 min), a 10-20 MB file,
   the receiver's peak memory over an hour on the phone, with `--ppm 30` (BigBuildTest and

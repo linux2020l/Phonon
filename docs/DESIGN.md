@@ -97,6 +97,7 @@ How to read:
 | E37 | 12-10 | Loss budget of the OFDM modems against the BICM bound | code 1.3-2.5 dB (the code itself: exact LLRs, bit interleaver no gain); narrow PHY 0.4-1.0; air channel estimate 1.3-1.6; air "system" +2.4-5.2 dB = mostly the SNR reference of a short transmission (louder preamble / headers), pilot 0.3; lower PAPR targets win 0.4-1.8 dB on peak-limited channels (BPSK-256QAM), taken in TX-10 with a cleaner clip (0.03 % of samples clipped instead of 2-4 %); room pays ~3 dB for 30 ppm (no pilot); sparse modems lose 2-3 dB, no surprise; 2-3 dB of E36's gap was accounting |
 | E38 | 12-10 | Reed-Solomon vs LDPC on burst channels | LDPC never worse at equal rate: 2-6 dB ahead on ideal, fm_fading, hf_disturbed, equal on fm_mobile; remove RS (DECISIONS D1) |
 | E39 | 12-10 | Stronger LDPC codes at our length: standard codes and decoders | 5G NR (TS 38.212, rate-matched to 2040 bits) beats ours by 0.30-0.39 dB with our min-sum (0.40-0.49 at rate 1/2 with factor 0.75), 0.55-0.69 dB with exact BP at rates 1/2 and 2/3, only 0.1-0.3 at 7/8; Wi-Fi 1944 0.2-0.45; CCSDS AR4JA no better than ours with min-sum; BP on OUR code only 0.02-0.07 dB; 10 % erasures at 7/8: no code reaches FER 1e-2. Long codes (5G NR 8160, DVB-S2 short 16200) only 0.1-0.8 dB more: postponed |
+| E40 | 12-11 | Digital modems under a mistuned SSB receiver | fsk4, narrow-bpsk, narrow-16qam: no shift from -200 to +150 Hz through 300-2300 Hz; qpsk / 64qam: only -200 Hz costs 0.5 / 0.5-1 dB; no change |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -2886,3 +2887,37 @@ much longer frames). Reading: length buys 0.1-0.8 dB, the most at high rate on f
 case reaches the agreed > 1 dB that several packets per codeword would need (a big format
 change, coarse fountain steps for small pictures: a 4 kB picture is 2 DVB-S2 codewords).
 Postponed, no date (ROADMAP 4); 5G NR at our length stays the plan.
+
+### E40 Digital modems under a mistuned SSB receiver
+
+Question (the author 2026-12-09, after the WebSDR session of HARDWARE_TESTS run 22): does
+the SNR threshold of fsk4 and narrow-\* move when an SSB receiver is tuned off? The preamble
+search covers +-300 Hz; only +20 Hz (the `ssb` preset, 300-2700 Hz) had been simulated.
+Channel: `sweep.py --ssb-offsets` = a 300-2300 Hz Butterworth band-pass of order 8 (SSB
+crystal / DSP filters are steep) at TX and RX, the tuning offset between them. The 0 Hz
+channel goes through the same filter, so the shift shows the offset alone (the filter
+already cuts narrow's 2300-2600 Hz at 0 Hz). The transmitter's default codes, 10 % repair,
+`--ppm 30`, SNR in 3 kHz against the average power, 4000-byte payload. Threshold = the
+lowest SNR from which every point is 100 % pictures received. Commands (out/sweeps/ssb_offset/,
+19 min in all): `& $py lab/sweep.py --ssb-offsets -200 -50 0 20 150 --configs
+fsk4:ldpc/4+10 --snr-min -4 --snr-max 6 --trials 3 --ppm 30 --out
+../out/sweeps/ssb_offset/fsk4` and the same for bpsk:ldpc12, qpsk:ldpc12, 16qam:ldpc23,
+narrow-64qam:ldpc23; qpsk and 64qam again at 0.5 dB steps, 5 trials, with -100 Hz added.
+
+| modem (code) | 0 Hz | -200 | -100 | -50 | +20 | +150 |
+|---|---|---|---|---|---|---|
+| fsk4 (7/8) | -2.0 | -2.0 | | -2.0 | -2.0 | -2.0 |
+| narrow-bpsk (1/2) | -1.0 | -1.0 | | -1.0 | -1.0 | -1.0 |
+| narrow-qpsk (1/2), fine | 2.0 | 2.5 | 2.0 | 2.0 | 2.5 | 2.0 |
+| narrow-16qam (2/3) | 10 | 10 | | 10 | 10 | 10 |
+| narrow-64qam (2/3), fine | 16.5 | 17.0 | 16.5 | 16.0 | 16.5 | 16.0 |
+
+Reading: every offset of the list is received; no shift reaches 1 dB. Only -200 Hz costs
+the dense modes 0.5 dB (qpsk) to 0.5-1 dB (64qam: 0/5 pictures at 16 dB against 4/5 at 0
+Hz); qpsk's 2.5 at +20 Hz is one failed trial of 5 (noise). The 3-trial pass first showed
+64qam at -200 Hz as +2 dB: 3 trials at 1 dB steps are too coarse for a 1 dB question.
+Asymmetry not explained (hypothesis, not measured: at -200 Hz narrow's lowest carriers sit
+on the filter's lower skirt, where an order-8 filter's group delay is largest; +150 Hz
+only erases top carriers, which LDPC covers). Not measured: the threshold through 300-2300
+against 300-2700 at 0 Hz. Run 22's failure was the SSTV receiver, not the digital modems.
+No change needed.

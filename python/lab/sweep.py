@@ -46,6 +46,9 @@ CHANNEL_COLORS = {
     "fm_fading": "#008300",  # green
     "fm_mobile": "#6250d6",  # violet
 }
+# Channels made on the command line (--ssb-offsets, --ir) have no fixed colour:
+# they take these in the order they are listed.
+EXTRA_COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6"]
 # Second encoding: the protocol config is shown by line style.
 CONFIG_STYLES = ["-", "--", ":", "-."]
 INK, INK_2, MUTED = "#0b0b0b", "#52514e", "#898781"
@@ -139,7 +142,7 @@ def plot(rows, names, configs, n_bytes, trials, ppm, path: Path, snr_ref="averag
         for name in names:
             pts = [r for r in rows if r["channel"] == name and r["config"] == cfg_text]
             x = np.array([r["snr_db"] for r in pts])
-            color = CHANNEL_COLORS.get(name, INK_2)
+            color = CHANNEL_COLORS.get(name) or EXTRA_COLORS[names.index(name) % len(EXTRA_COLORS)]
             style = dict(color=color, lw=2, ls=ls, marker="o", ms=4)
             label = f"{name}  {cfg_text}  ({params.info(n_bytes)['airtime_s']:.0f} s/image)"
             ber = np.array([r["ber"] for r in pts])
@@ -206,6 +209,9 @@ def main() -> int:
     ap.add_argument("--ir", type=Path, nargs="+", default=[],
                     help="measured impulse responses (REC_ir.wav): each adds a channel "
                          "'ir:NAME' = ideal + that response")
+    ap.add_argument("--ssb-offsets", type=float, nargs="+", default=[],
+                    help="mistuned SSB: each offset (Hz) adds a channel 'ssb2300:+OFFSET' = "
+                         "a 300-2300 Hz filter + that tuning offset; replaces --channels")
     ap.add_argument("--trials", type=int, default=3)
     ap.add_argument("--bytes", type=int, default=4000)
     ap.add_argument("--seed", type=int, default=1)
@@ -216,6 +222,19 @@ def main() -> int:
     snrs = list(np.arange(args.snr_min, args.snr_max + 1e-9, args.snr_step).round(2))
     t0 = time.time()
     models = dict(channel.MODELS)
+    if args.ssb_offsets:
+        # A narrow SSB receiver filter (the WebSDR of HARDWARE_TESTS run 22), tuned off by
+        # each offset. Order 8: crystal / DSP SSB filters are much steeper than order 4.
+        # The 0 Hz channel through the SAME filter is the reference, so the threshold
+        # shift shows the offset alone, not the narrower band.
+        args.channels = []
+        for off in args.ssb_offsets:
+            m = channel.ChannelModel(f"ssb2300:{off:+.0f}",
+                                     f"SSB 300-2300 Hz filter, {off:+.0f} Hz tuning offset",
+                                     band_hz=(300.0, 2300.0), filter_order=8,
+                                     freq_offset_hz=off)
+            models[m.name] = m
+            args.channels.append(m.name)
     for path in args.ir:
         m = channel.measured_model(path)
         models[m.name] = m
