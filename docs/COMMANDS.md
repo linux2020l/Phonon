@@ -172,6 +172,8 @@ The 3-channel x 2-config x 15-SNR x 3-trial sweep takes ~10 min.
 | constellation | `cargo run --release -p phonon-core --example constellation -- out/live/phone/REC.wav` then `& $py tools/constellation.py REC [REC2]` -> `out/constellation/` | seconds |
 | ours vs SSTV | `& $py lab/compare.py --ir ../out/hwtest/ir/run5_ir.wav` -> `out/compare/` | ~20 min |
 | ours vs codec2 | `& $py lab/compare.py --systems codec2 --ir ../out/hwtest/ir/run5_ir.wav --out ../out/compare/codec2` (the author, with `!`) | |
+| ours vs COFDMTV | once: `& $py lab/bench_cofdmtv.py build` (clones aicodix's apps into the ignored `lab/cofdmtv/`, needs MSVC Build Tools + the NDK); then `& $py lab/compare.py --systems ours cofdmtv --radio fsk4 narrow-qpsk narrow-16qam` (DESIGN E41) | ~30 min |
+| another program through our channels | VB-Cable; `& $py lab/loopback_bench.py record NAME` (the program sends once), `play NAME --channels fm ssb --snrs ... --trials 3`, `check NAME RX_FOLDER [--ref PICTURE]` | real time |
 
 Live listening saves what it hears: the PC apps to `out/live/live_*.wav`, the phone to its
 files dir (pull above). A failure seen live is replayed on the PC (`decode.py` or "Open

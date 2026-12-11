@@ -10,6 +10,8 @@ For every channel and SNR the same picture is sent by
   * our protocol, with the modems that fit that channel (MODEMS_FOR), and
   * SSTV Robot36 (320x240, 36 s) and Martin M1 (320x256, 114 s), the common
     analog modes at the same resolution as our default 320x240, and
+  * (with --systems ... cofdmtv) COFDMTV modes 6-13 (aicodix, bench_cofdmtv.py;
+    build its tools once) carrying the SAME WebP bytes in one 5380-byte frame, and
   * (with --systems ... codec2) the codec2 / FreeDATA data modes DATAC0/1/3
     carrying the SAME WebP bytes as ours (bench_codec2.py; needs libcodec2).
     "codec2" = one pass delivered every frame; "c2arq" = the airtime an ideal
@@ -54,6 +56,7 @@ import phonon_core
 from phonon import app, channel, pictures
 
 import bench_codec2
+import bench_cofdmtv
 
 FS = 48000
 REF_SIZE = (320, 240)    # what every system must deliver: SSTV's picture size
@@ -181,6 +184,8 @@ def systems_for(name: str, systems=("ours", "sstv"), ours_override=None):
         out += [("sstv", m) for m in SSTV_MODES]
     if "codec2" in systems:
         out += [("codec2", m) for m in bench_codec2.MODES]
+    if "cofdmtv" in systems:
+        out += [("cofdmtv", m) for m in bench_cofdmtv.MODES]
     return out
 
 
@@ -196,7 +201,7 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--out", type=Path, default=Path("../out/compare/compare"))
     ap.add_argument("--systems", nargs="*", default=["ours", "sstv"],
-                    choices=["ours", "sstv", "codec2"])
+                    choices=["ours", "sstv", "codec2", "cofdmtv"])
     ap.add_argument("--radio", nargs="*", help="our modes for radio channels, "
                     "MODEM or MODEM/FEC (e.g. narrow-qpsk/ldpc12); default: RADIO")
     ap.add_argument("--acoustic", nargs="*", help="our modes for acoustic channels "
@@ -236,6 +241,11 @@ def main() -> int:
         for m in bench_codec2.MODES:
             x, _ = bench_codec2.transmit(webp, m)
             tx["codec2", m] = x * peak / np.max(np.abs(x))
+    # COFDMTV carries the same WebP bytes too, in one 5380-byte frame (zero padded).
+    if "cofdmtv" in a.systems:
+        for m in bench_cofdmtv.MODES:
+            x = bench_cofdmtv.transmit(webp, m)
+            tx["cofdmtv", m] = x * peak / np.max(np.abs(x))
     airtime = {k: len(v) / FS for k, v in tx.items()}
 
     total_audio = sum(airtime[s] for n in models for s in systems(n)) * len(a.snrs) * a.trials
@@ -263,6 +273,9 @@ def main() -> int:
                         n_ok, n = bench_codec2.receive(rx, webp, sysname)
                         results.setdefault("codec2", []).append(webp_psnr if n_ok == n else None)
                         results.setdefault("c2arq", []).append(n_ok / n)
+                    elif kind == "cofdmtv":
+                        ok = bench_cofdmtv.receive(rx, webp, sysname)
+                        results.setdefault("cofdmtv", []).append(webp_psnr if ok else None)
                     else:
                         results.setdefault("sstv", []).append(sstv_rx(rx, ref))
                         results.setdefault("ideal", []).append(

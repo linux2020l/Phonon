@@ -98,6 +98,7 @@ How to read:
 | E38 | 12-10 | Reed-Solomon vs LDPC on burst channels | LDPC never worse at equal rate: 2-6 dB ahead on ideal, fm_fading, hf_disturbed, equal on fm_mobile; remove RS (DECISIONS D1) |
 | E39 | 12-10 | Stronger LDPC codes at our length: standard codes and decoders | 5G NR (TS 38.212, rate-matched to 2040 bits) beats ours by 0.30-0.39 dB with our min-sum (0.40-0.49 at rate 1/2 with factor 0.75), 0.55-0.69 dB with exact BP at rates 1/2 and 2/3, only 0.1-0.3 at 7/8; Wi-Fi 1944 0.2-0.45; CCSDS AR4JA no better than ours with min-sum; BP on OUR code only 0.02-0.07 dB; 10 % erasures at 7/8: no code reaches FER 1e-2. Long codes (5G NR 8160, DVB-S2 short 16200) only 0.1-0.8 dB more: postponed |
 | E40 | 12-11 | Digital modems under a mistuned SSB receiver | fsk4, narrow-bpsk, narrow-16qam: no shift from -200 to +150 Hz through 300-2300 Hz; qpsk / 64qam: only -200 Hz costs 0.5 / 0.5-1 dB; no change |
+| E41 | 12-11 | COFDMTV (aicodix) against our radio modes | no COFDMTV mode below 12 dB (ours to 0-8); in 10-16 s COFDMTV 2-4 dB ahead of narrow-16qam on fm / ssb (our dense-QAM gap); lost on fading / dropouts (one frame, no cross-frame code); 2700-3200 Hz modes do not fit a radio |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -2921,3 +2922,51 @@ on the filter's lower skirt, where an order-8 filter's group delay is largest; +
 only erases top carriers, which LDPC covers). Not measured: the threshold through 300-2300
 against 300-2700 at 0 Hz. Run 22's failure was the SSTV receiver, not the digital modems.
 No change needed.
+
+### E41 COFDMTV (aicodix) against our radio modes
+
+The closest rival (ROADMAP 4): COFDMTV, the picture mode of aicodix's Android apps shredpix /
+assempix (0BSD): OFDM with 6.25 Hz carriers, differential QPSK / 8PSK, a systematic polar
+code ~2/3, one 5380-byte frame (padded), modes 6-13 at 1600-3200 Hz, 8-24 s. Their modem is
+plain C++ headers; `python/lab/cofdmtv/cofdmtv_tx.cpp` / `_rx.cpp` replace the apps' JNI
+file by a main() on raw 8 kHz int16 (the app's default rate; its TX runs 4 PAPR passes
+there, 1 at 48 kHz: PAPR 11.7 dB). `python/lab/bench_cofdmtv.py build` fetches the apps into
+the ignored `lab/cofdmtv/` and compiles with the NDK's clang-cl (MSVC's cl rejects their
+GCC vector casts) and MSVC's STL / linker; `check`: all 8 modes decode 5380 random bytes
+through no channel, airtime as the README (8.3-23.4 s). The receiver gets the audio one
+OFDM symbol at a time, as the app's callback does; the carrier is the app's 1500 Hz,
+raised to bandwidth / 2 + 50 (mode 10: 1650) as the app does.
+
+Run: `& $py lab/compare.py --channels fm fm_fading ssb hf_moderate acoustic --snrs -2 0 2
+... 30 --trials 3 --systems ours cofdmtv --radio fsk4 narrow-bpsk narrow-qpsk narrow-16qam
+narrow-64qam --acoustic air-bpsk air-qpsk room-qpsk room-16qam --out
+../out/compare/cofdmtv/compare` (~30 min). The same 4000-byte WebP for all, the PEAK SNR
+reference in 3 kHz, `--ppm 30`. Threshold = SNR from which 3/3 pictures arrive ("-": not
+3/3 up to 30 dB):
+
+| mode | airtime s | fm | fm_fading | ssb | hf_moderate | acoustic |
+|---|---|---|---|---|---|---|
+| fsk4 | 91.8 | 2 | 26 (first 4) | 0 | 10 | |
+| narrow-bpsk | 60.8 | 6 | 8 | 4 | 10 | |
+| narrow-qpsk | 33.4 | 8 | 10 | 8 | 16 | |
+| narrow-16qam | 12.4 | 20 | 24 | 16 | 24 | |
+| narrow-64qam | 9.0 | - | - | 22 | 30 | |
+| COFDMTV 13 (QPSK 1600 Hz) | 23.4 | 14 | 26 | 12 | 28 | 16 |
+| COFDMTV 9 (QPSK 2250) | 16.9 | 16 | 22 | 14 | 20 | 16 |
+| COFDMTV 8 / 12 (QPSK 2500 / 2400) | 15.3 / 15.8 | 16 / 16 | - / 22 | 14 / 14 | 28 / 26 | 20 / - |
+| COFDMTV 7 / 11 (8PSK 2500 / 2400) | 10.4 / 10.8 | 20 / 20 | 26 / - | 18 / 18 | - / - | 20 / 24 |
+| COFDMTV 6 (8PSK 2700) | 9.7 | 22 | - | 20 | - | - |
+| COFDMTV 10 (8PSK 3200) | 8.3 | - | - | - | - | - |
+| room-qpsk / room-16qam | 18.8 / 9.2 | | | | | 14 / 22 |
+
+Reading: (1) robustness: no COFDMTV mode works below 12 dB; narrow-qpsk is 4-6 dB below
+its most robust mode (13) at 1.4x the time, narrow-bpsk / fsk4 reach 0-6 dB. (2) The fast
+class (10-16 s): COFDMTV is ahead. Modes 8 / 12 (15.5 s, but only ~11.5 s for 4000 bytes:
+the frame is always 5380) take fm / ssb at 16 / 14 dB, narrow-16qam (12.4 s) at 20 / 16:
+~2-4 dB at equal bytes. That is our known gap (dense QAM 4-8 dB from the BICM bound, E37);
+COFDMTV is now the reference for narrow-16qam. (3) Fading and dropouts: one frame without a
+code across frames: lost on fm_fading, 26-28 dB on hf_moderate; ours hold (fountain).
+(4) Modes 6, 7, 10 (2700-3200 Hz) do not fit a 300-2800 Hz radio; narrow (400-2600) does.
+Caveat: the peak reference charges COFDMTV's 11.7 dB PAPR (fair for a peak-limited radio;
+with the average reference it would look several dB better). 8 kHz vs 48 kHz TX: the
+thresholds barely moved (a first run at 48 kHz).

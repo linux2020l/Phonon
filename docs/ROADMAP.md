@@ -226,10 +226,12 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 - **Next after the 5G NR codes (agreed with the author 2026-12-11), in this order:**
   (1) the mistuned-SSB measurement: done (DESIGN E40, 2026-12-11: no shift >= 1 dB from
   -200 to +150 Hz; only -200 Hz costs narrow-qpsk / 64qam 0.5 / 0.5-1 dB; no change);
-  (2) COFDMTV and HamDRM (QSSTV, GPL: run as a separate program for
-  the test only) in our simulator, the same picture, channels and SNR reference as
-  `compare.py`; a DESIGN entry with speed / threshold / quality against our modes.
-  EasyPal, KG-STV and VARA later, with the author (closed programs: recorded by hand).
+  (2) COFDMTV: done (DESIGN E41, 2026-12-11: no mode below 12 dB; 2-4 dB ahead of
+  narrow-16qam at 10-16 s on fm / ssb; lost on fading). HamDRM / EasyPal, MMSSTV and
+  Black Cat SSTV next, through our channels by the virtual cable (`python/lab/
+  loopback_bench.py`: record the program's TX once, play every channel x SNR into it,
+  count / PSNR the pictures it saves; VB-Cable is installed, EasyPal to install). KG-STV
+  and VARA later the same way.
 - **Then, decoder / transmitter gains (agreed with the author 2026-12-11), in this order**
   (dB per hour of work; each: a measurement, then a design, code after the author's yes):
   (1) room: resample by the clock ratio before the FFT (~3 dB at room-1024qam, 30 ppm;
