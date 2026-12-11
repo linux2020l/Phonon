@@ -2,15 +2,16 @@
 our simulated channels, by a virtual audio cable. A test tool only, not part of Phonon.
 
 Closed programs cannot be built into compare.py, but each has a sound card input and
-output. With a virtual cable (VB-Audio "CABLE Input" = a playback device, "CABLE Output"
-= the recording device that hears it), the program's own modem goes through channel.py:
+output. With a virtual cable (VB-Audio "CABLE Input" and "CABLE In 16ch" = playback
+devices, "CABLE Output" = the recording device that hears both), the program's own modem
+goes through channel.py:
 
   1. record NAME      the program transmits into CABLE Input (its output device); this
                       records CABLE Output to out/loopback/NAME/tx.wav, from the first
                       sound until 3 s of silence. Once per program mode, by hand.
   2. play NAME ...    every channel x SNR x trial: tx.wav through channel.simulate (the
                       models and the PEAK SNR reference of compare.py, --ppm), played
-                      into CABLE Input with a gap; the program listens to CABLE Output
+                      into CABLE In 16ch with a gap; the program listens to CABLE Output
                       (its input device) and saves what it receives. A journal
                       (out/loopback/NAME/journal.jsonl) keeps each point's wall-clock start.
   3. check NAME DIR   files the program saved in DIR are matched to the points by their
@@ -46,7 +47,10 @@ from phonon import audio_io, channel  # noqa: E402
 
 FS = 48000
 OUT = Path(__file__).resolve().parents[2] / "out" / "loopback"
-PLAY_DEVICE = "CABLE Input"     # what the program hears comes out of CABLE Output
+# VB-Cable has two playback ends, both heard at CABLE Output. The program transmits into
+# "CABLE Input"; EasyPal keeps that end open and nobody else can open it (MME: "device
+# unavailable", 2026-12-11), so the channel's audio goes into the other end.
+PLAY_DEVICE = "CABLE In 16ch"
 REC_DEVICE = "CABLE Output"     # what the program sends into CABLE Input
 HOSTAPI = "Windows WASAPI"      # 48 kHz on this cable (MME / DirectSound show 44.1)
 LEVEL_RMS = 0.1                 # -20 dBFS: a sound card input level with headroom
@@ -83,7 +87,7 @@ def record(name: str, max_s: float, silence_s: float, threshold_dbfs: float) -> 
     q: queue.Queue = queue.Queue(maxsize=200)   # bounded: ~20 s of 0.1 s pieces
     thr = 10 ** (threshold_dbfs / 20)
     started, quiet, written = False, 0.0, 0.0
-    print(f"waiting for the program to transmit into {PLAY_DEVICE} ...", flush=True)
+    print("waiting for the program to transmit into CABLE Input ...", flush=True)
     with audio_io.WavWriter(path, FS) as w, sd.InputStream(
             device=dev, samplerate=FS, channels=2, blocksize=FS // 10,
             callback=lambda data, *_: q.put_nowait(data[:, 0].copy())):
@@ -104,16 +108,23 @@ def record(name: str, max_s: float, silence_s: float, threshold_dbfs: float) -> 
 
 
 def play(name: str, channels: list[str], snrs: list[float], trials: int, ppm: float,
-         gap_s: float, seed: int) -> None:
+         gap_s: float, seed: int, also: list[str] = ()) -> None:
+    """also: more recordings (other files, the same mode) taken in turn with name's, so
+    two neighbouring points never send the same file. EasyPal can complete a file from
+    the segments of several transmissions of it (its BSR / fix): the same file again and
+    again would let it add up segments across points, which no other system here gets."""
     import sounddevice as sd
-    x, rate = audio_io.read_wav(OUT / name / "tx.wav")
-    if rate != FS:
-        x = audio_io.resample(x, rate, FS)
-    dev = find_device(PLAY_DEVICE, output=True)
+    sources = [name, *also]
     pad = np.zeros(int(2 * FS))   # 2 s of channel noise before and after: the receiver
-    sig = np.concatenate([pad, x, pad])  # hears noise, not digital silence, around it
+    sigs = []                     # hears noise, not digital silence, around it
+    for src in sources:
+        x, rate = audio_io.read_wav(OUT / src / "tx.wav")
+        if rate != FS:
+            x = audio_io.resample(x, rate, FS)
+        sigs.append(np.concatenate([pad, x, pad]))
+    find_device(PLAY_DEVICE, output=True)   # fail early if the cable is missing
     points = [(c, s, t) for c in channels for s in snrs for t in range(trials)]
-    point_s = len(sig) / FS + gap_s
+    point_s = max(len(x) for x in sigs) / FS + gap_s
     print(f"{len(points)} points x {point_s:.0f} s = {len(points) * point_s / 60:.0f} min", flush=True)
     rng = np.random.default_rng(seed)
     journal = OUT / name / "journal.jsonl"
@@ -122,14 +133,23 @@ def play(name: str, channels: list[str], snrs: list[float], trials: int, ppm: fl
             model = channel.MODELS[cname]
             if ppm:
                 model = dataclasses.replace(model, clock_ppm=ppm)
-            rx = channel.simulate(sig, model, FS, snr, rng, "peak")
+            src = k % len(sources)
+            rx = channel.simulate(sigs[src], model, FS, snr, rng, "peak")
             rx = np.clip(rx * (LEVEL_RMS / (np.sqrt(np.mean(rx ** 2)) + 1e-12)), -1, 1)
             t0 = time.time()
             jf.write(json.dumps({"start": t0, "channel": cname, "snr_db": snr, "trial": trial,
-                                 "seconds": len(rx) / FS, "ppm": ppm}) + "\n")
+                                 "seconds": len(rx) / FS, "ppm": ppm,
+                                 "source": sources[src]}) + "\n")
             jf.flush()
-            print(f"[{k + 1}/{len(points)}] {cname} SNR {snr:g} dB trial {trial + 1}  "
+            print(f"[{k + 1}/{len(points)}] {cname} SNR {snr:g} dB trial {trial + 1} "
+                  f"{sources[src]}  "
                   f"(~{(len(points) - k) * point_s / 60:.0f} min left)", flush=True)
+            # Windows renumbers devices when one appears (a remote session's monitor did,
+            # 2026-12-11): PortAudio's list is reread and the cable found by NAME for
+            # every point, so a stale number can never point at the speakers.
+            sd._terminate()
+            sd._initialize()
+            dev = find_device(PLAY_DEVICE, output=True)
             sd.play(np.stack([rx, rx], axis=1).astype(np.float32), FS, device=dev)
             sd.wait()
             time.sleep(gap_s)
@@ -193,6 +213,8 @@ def main() -> int:
     p.add_argument("--ppm", type=float, default=30)
     p.add_argument("--gap-s", type=float, default=8)
     p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--also", nargs="*", default=[], help="more recordings of other files, "
+                   "taken in turn (see play)")
     c = sub.add_parser("check")
     c.add_argument("name")
     c.add_argument("folder", type=Path)
@@ -204,7 +226,7 @@ def main() -> int:
     elif a.cmd == "record":
         record(a.name, a.max_s, a.silence_s, a.threshold_dbfs)
     elif a.cmd == "play":
-        play(a.name, a.channels, a.snrs, a.trials, a.ppm, a.gap_s, a.seed)
+        play(a.name, a.channels, a.snrs, a.trials, a.ppm, a.gap_s, a.seed, a.also)
     else:
         check(a.name, a.folder, a.ref)
     return 0

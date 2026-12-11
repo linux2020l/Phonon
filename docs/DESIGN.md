@@ -2940,7 +2940,7 @@ raised to bandwidth / 2 + 50 (mode 10: 1650) as the app does.
 Run: `& $py lab/compare.py --channels fm fm_fading ssb hf_moderate acoustic --snrs -2 0 2
 ... 30 --trials 3 --systems ours cofdmtv --radio fsk4 narrow-bpsk narrow-qpsk narrow-16qam
 narrow-64qam --acoustic air-bpsk air-qpsk room-qpsk room-16qam --out
-../out/compare/cofdmtv/compare` (~30 min). The same 4000-byte WebP for all, the PEAK SNR
+../out/compare/cofdmtv/compare` (~30 min). The same 3432-byte WebP for all, the PEAK SNR
 reference in 3 kHz, `--ppm 30`. Threshold = SNR from which 3/3 pictures arrive ("-": not
 3/3 up to 30 dB):
 
@@ -2961,7 +2961,7 @@ reference in 3 kHz, `--ppm 30`. Threshold = SNR from which 3/3 pictures arrive (
 
 Reading: (1) robustness: no COFDMTV mode works below 12 dB; narrow-qpsk is 4-6 dB below
 its most robust mode (13) at 1.4x the time, narrow-bpsk / fsk4 reach 0-6 dB. (2) The fast
-class (10-16 s): COFDMTV is ahead. Modes 8 / 12 (15.5 s, but only ~11.5 s for 4000 bytes:
+class (10-16 s): COFDMTV is ahead. Modes 8 / 12 (15.5 s, but only ~9.9 s for our 3432 bytes:
 the frame is always 5380) take fm / ssb at 16 / 14 dB, narrow-16qam (12.4 s) at 20 / 16:
 ~2-4 dB at equal bytes. That is our known gap (dense QAM 4-8 dB from the BICM bound, E37);
 COFDMTV is now the reference for narrow-16qam. (3) Fading and dropouts: one frame without a

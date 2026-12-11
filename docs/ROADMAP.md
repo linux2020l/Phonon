@@ -230,8 +230,11 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   narrow-16qam at 10-16 s on fm / ssb; lost on fading). HamDRM / EasyPal, MMSSTV and
   Black Cat SSTV next, through our channels by the virtual cable (`python/lab/
   loopback_bench.py`: record the program's TX once, play every channel x SNR into it,
-  count / PSNR the pictures it saves; VB-Cable is installed, EasyPal to install). KG-STV
-  and VARA later the same way.
+  count / PSNR the pictures it saves; VB-Cable and EasyPal installed 2026-12-11). Also
+  QSSTV (the author 2026-12-11: open HamDRM, compatible with EasyPal: a second receiver
+  of the same mode, if a Windows build runs; else Linux) and RX-SSTV (ON6MU, installed):
+  more SSTV receivers. Tests through the cable only: nothing from the speakers (the
+  author). KG-STV and VARA later the same way.
 - **Then, decoder / transmitter gains (agreed with the author 2026-12-11), in this order**
   (dB per hour of work; each: a measurement, then a design, code after the author's yes):
   (1) room: resample by the clock ratio before the FFT (~3 dB at room-1024qam, 30 ppm;
