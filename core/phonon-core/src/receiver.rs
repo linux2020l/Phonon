@@ -570,6 +570,7 @@ fn receive_part(samples: &[f64], syncs: &[Sync], headers: &[(Option<Header>, f64
         let mut dec = SegmentDecoder::new(modem.clone(), pp.block, anchor_h.image_id, start, n_blocks, first_block, df,
                                           clock_ratio, clock_guess);
         dec.names = (pp.modem.clone(), pp.fec.clone());
+        dec.round = anchor_h.round;
         dec.step(samples, st);
         dec.finish(samples, st);
         if st.all_complete(n_objects(layout)) {
@@ -747,5 +748,32 @@ mod tests {
         assert!(matches!(r, Err(ReceiveError::NoPacket { .. })), "{:?}", r.err());
         assert_eq!(raw.len(), s.timeline().len(), "every block demodulated");
         assert_ne!(raw[&0], s.block_bytes(0).unwrap());
+    }
+
+    /// Chase combining (crate::chase): at an SNR where two receptions of the same
+    /// transmission each give no packet at all (so taking the codewords either decoded,
+    /// as before, gives nothing either), the second one, received with the first in
+    /// memory, decodes the picture.
+    #[test]
+    fn a_repeat_combines_with_the_lost_codewords_of_the_first() {
+        use crate::channel::{active_power, Channel, ChannelParams};
+        let (payload, _, sig) = signal("narrow-qpsk");
+        let mut x = vec![0.0; 48000];
+        x.extend(&sig);
+        x.extend(vec![0.0; 48000]);
+        let power = active_power(&x);
+        let noisy = |snr: f64, seed: u64| Channel::run(ChannelParams { snr_db: Some(snr), signal_power: power,
+                                                                       seed, ..Default::default() }, &x);
+        let nothing = |y: &[f64]| matches!(receive(y, false, None).result, Err(ReceiveError::NoPacket { .. }));
+        // the highest SNR (0.5 dB steps) where both receptions alone give nothing
+        let snr = (0..20).map(|i| 6.0 - 0.5 * i as f64)
+            .find(|&snr| nothing(&noisy(snr, 1)) && nothing(&noisy(snr, 2)))
+            .expect("an SNR where one reception gives nothing");
+        let mut memory = RxMemory::default();
+        let first = receive(&noisy(snr, 1), false, Some(&mut memory));
+        assert!(first.result.is_err(), "{snr} dB");
+        let second = receive(&noisy(snr, 2), false, Some(&mut memory)).result;
+        let r = second.unwrap_or_else(|e| panic!("{snr} dB: the repeat did not decode: {e:?}"));
+        assert_eq!(r.payload(), Some(&payload), "{snr} dB");
     }
 }

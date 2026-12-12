@@ -52,6 +52,11 @@ impl BlockParams {
 /// byte, in block order). Returns (message or None, corrected bytes) per codeword, in
 /// codeword order; corrected = -1 for a failure.
 pub fn fec_decode_block(llr: &[f64], p: &BlockParams, threads: usize) -> Vec<(Option<Vec<u8>>, i64)> {
+    fec_decode_codewords(&codeword_llrs(llr, p), p, threads)
+}
+
+/// A block's soft bits in codeword order: codeword c = [c * ldpc::N, (c + 1) * ldpc::N).
+pub fn codeword_llrs(llr: &[f64], p: &BlockParams) -> Vec<f64> {
     let depth = p.depth;
     // the same reordering as the bytes: byte i of codeword c is block byte i * depth + c,
     // and its 8 soft bits travel with it
@@ -64,8 +69,14 @@ pub fn fec_decode_block(llr: &[f64], p: &BlockParams, threads: usize) -> Vec<(Op
             cw_llr[dst..dst + 8].copy_from_slice(&llr[src..src + 8]);
         }
     }
+    cw_llr
+}
+
+/// Decode codewords given in codeword order (any number: ldpc::N soft bits each), as
+/// fec_decode_block returns them.
+pub fn fec_decode_codewords(cw_llr: &[f64], p: &BlockParams, threads: usize) -> Vec<(Option<Vec<u8>>, i64)> {
     let code = ldpc::code_of(p.fec).expect("a known LDPC code");
-    let results = code.decode_many(&cw_llr, threads);
+    let results = code.decode_many(cw_llr, threads);
     results.into_iter().enumerate().map(|(c, (msg, _))| {
         let fixed = match &msg {
             // bytes that differ from the plain hard decision at the message positions sent
@@ -236,6 +247,9 @@ pub struct RxState {
     pub n_before: usize,
     /// a packet in a codec this receiver lacks (packet::is_known_codec)
     pub unknown_codec: Option<u8>,
+    /// soft bits of lost codewords, for a repeat of this picture (crate::chase); kept
+    /// across transmissions by RxMemory with the objects
+    pub chase: crate::chase::ChaseStore,
 }
 
 impl RxState {
@@ -389,7 +403,10 @@ impl RxMemory {
                 {
                     let mut s = st.lock();
                     let objects = std::mem::take(&mut s.objects);
-                    *s = RxState { objects, ..Default::default() }; // counters reset in place
+                    // the last transmission's lost codewords become "earlier" (crate::chase)
+                    let mut chase = std::mem::take(&mut s.chase);
+                    chase.next_transmission();
+                    *s = RxState { objects, chase, ..Default::default() }; // counters reset in place
                     s.n_before = s.packets();
                     if s.n_before > 0 {
                         note = Some(MemoryNote {
@@ -408,6 +425,17 @@ impl RxMemory {
         self.states.push((image_id, st.clone()));
         while self.states.len() > MAX_IMAGES {
             self.states.remove(0);
+        }
+        // kept soft bits, all pictures together, within chase::MAX_CODEWORDS: the oldest
+        // pictures' go first (the newest, this one, last)
+        let mut kept: usize = self.states.iter().map(|(_, s)| s.lock().chase.len()).sum();
+        for (_, s) in self.states.iter() {
+            if kept <= crate::chase::MAX_CODEWORDS {
+                break;
+            }
+            let mut s = s.lock();
+            kept -= s.chase.len();
+            s.chase.clear();
         }
         (st, note)
     }

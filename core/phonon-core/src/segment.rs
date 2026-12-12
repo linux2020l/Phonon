@@ -12,7 +12,8 @@ use rustfft::num_complex::Complex64;
 use crate::echo::{self, EchoBlock};
 use crate::ofdm::OfdmModem;
 use crate::ofdm_rx::DemodResult;
-use crate::rx::{channel_prior, fec_decode_block, BlockParams, Event, RxState};
+use crate::chase;
+use crate::rx::{channel_prior, codeword_llrs, fec_decode_block, fec_decode_codewords, BlockParams, Event, RxState};
 use crate::signals::{fsk_demodulate_block, FskParams};
 
 pub const MAX_TIMING_STEP: f64 = 48.0;
@@ -134,6 +135,8 @@ pub struct SegmentDecoder {
     block_samples: usize,
     /// (modem, FEC) names for the "block" events (the part's header)
     pub names: (String, String),
+    /// the part's round (header): with names, the key of a kept codeword (crate::chase)
+    pub round: u8,
     /// the front end's Doppler pilot was locked when the segment began (set by the
     /// stream receiver): the clock is corrected already, only a small residual is believed
     pub pilot_locked: bool,
@@ -150,7 +153,7 @@ impl SegmentDecoder {
         SegmentDecoder {
             modem, p, image_id, start, n_blocks, first_block, df, clock_ratio, ratio_guess: None,
             post_guess: clock_guess, df_checked: false, searches: 0, blk: 0, drift: 0.0, seen: vec![],
-            done: vec![], block_samples, names: Default::default(), pilot_locked: false, retried: false,
+            done: vec![], block_samples, names: Default::default(), round: 0, pilot_locked: false, retried: false,
         }
     }
 
@@ -191,6 +194,68 @@ impl SegmentDecoder {
 
     fn decode(&self, d: &DemodResult) -> Vec<(Option<Vec<u8>>, i64)> {
         fec_decode_block(&d.llr, &self.p, 0)
+    }
+
+    fn chase_key(&self, block: i64, codeword: usize) -> chase::Key {
+        chase::Key { modem: self.names.0.clone(), fec: self.p.fec, depth: self.p.depth, round: self.round,
+                     block, codeword }
+    }
+
+    /// Codewords of block `b` still lost, with soft bits kept from earlier transmissions
+    /// of this picture: decoded again with those added (crate::chase). A result replaces
+    /// the lost one only when usable (CRC, image id).
+    fn chase_try(&self, d: &DemodResult, results: &mut [(Option<Vec<u8>>, i64)], b: i64, st: &RxState) {
+        if !st.chase.has_earlier() {
+            return; // the usual case: no repeat (no cost)
+        }
+        // PHONON_NO_CHASE (not "0"): off, for experiments that measure what it adds (as
+        // PHONON_NO_ECHO; read only when there is something to combine)
+        if std::env::var("PHONON_NO_CHASE").is_ok_and(|v| v != "0" && !v.is_empty()) {
+            return;
+        }
+        let Some(w) = chase::weight(d.snr_db) else { return };
+        let lost: Vec<usize> = (0..results.len())
+            .filter(|&j| !RxState::codeword_usable(results[j].0.as_deref(), &self.p, self.image_id)
+                && st.chase.knows_earlier(&self.chase_key(b, j)))
+            .collect();
+        if lost.is_empty() {
+            return;
+        }
+        let cw = codeword_llrs(&d.llr, &self.p);
+        let n = crate::ldpc::N;
+        let mut sum = Vec::with_capacity(lost.len() * n);
+        for &j in &lost {
+            let start = sum.len();
+            sum.extend(cw[j * n..(j + 1) * n].iter().map(|v| v * w));
+            st.chase.add_earlier(&self.chase_key(b, j), &mut sum[start..]);
+        }
+        for (&j, r) in lost.iter().zip(fec_decode_codewords(&sum, &self.p, 0)) {
+            if RxState::codeword_usable(r.0.as_deref(), &self.p, self.image_id) {
+                results[j] = r;
+            }
+        }
+    }
+
+    /// The segment's codewords at its end: the lost ones' soft bits are kept for a repeat
+    /// (weighted: crate::chase), the decoded ones forgotten. Only `now`: the next
+    /// transmission uses them, never this one (the same audio may be read again).
+    fn chase_keep(&self, st: &mut RxState) {
+        let n = crate::ldpc::N;
+        for x in &self.done {
+            let b = self.first_block + x.blk as i64;
+            let w = chase::weight(x.demod.snr_db);
+            let mut cw: Option<Vec<f64>> = None;
+            for (j, &ok) in x.oks.iter().enumerate() {
+                let k = self.chase_key(b, j);
+                if ok {
+                    st.chase.decoded(&k);
+                } else if let Some(w) = w {
+                    let cw = cw.get_or_insert_with(|| codeword_llrs(&x.demod.llr, &self.p));
+                    let v: Vec<f64> = cw[j * n..(j + 1) * n].iter().map(|v| v * w).collect();
+                    st.chase.record(k, &v);
+                }
+            }
+        }
     }
 
     /// Decode every block whose audio is complete (samples = the recording so far,
@@ -251,6 +316,7 @@ impl SegmentDecoder {
                 (d, results) = self.with_prior(samples, ratio, d, results);
             }
             let b = self.first_block + self.blk as i64;
+            self.chase_try(&d, &mut results, b, st);
             if st.keep_raw {
                 st.raw_blocks.insert(b, d.data.clone());
             }
@@ -421,6 +487,7 @@ impl SegmentDecoder {
         self.done = done;
         st.max_drift = st.max_drift.max(self.drift.abs());
         rescue.apply(&self.done, self.first_block, &self.p, self.image_id, st);
+        self.chase_keep(st);
         if st.listening {
             for x in &self.done {
                 for (i, &ok) in x.oks.iter().enumerate() {

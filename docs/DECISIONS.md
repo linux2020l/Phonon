@@ -59,7 +59,7 @@ replaced (text kept at the end).
 | D2 | Fountain code (random linear over GF(2)) | active | |
 | D3 | Interleaving depth by modem | active | 2026-12-12 |
 | D4 | Repair 10 %, 20 % for air and ultra | active | |
-| D5 | Chase combining of repeats | open (not built) | 2026-11-26 |
+| D5 | Chase combining of repeats | built (RX-23) | 2026-12-12 |
 | D6 | Beacon rounds alternate repeats and new symbols | open | 2026-11-26 |
 | E1 | WebP, whole / tiles / hybrid preview | active | |
 | E2 | Files, text, voice as wrapped objects | active | |
@@ -657,9 +657,30 @@ settings, block, codeword); when the identical codeword fails again (beacon, "se
 again"), the sum is decoded: noise adds up incoherently, the signal coherently: two
 receptions ~ one at +3 dB. From LTE / 5G HARQ.
 **Why**: a beacon at the edge of range lost the same weak codewords every round.
-**Cost**: memory (2040 float32 = 8 kB per failed codeword, capped).
-**Status (open)**: not built yet (ROADMAP); the header's `round` field (C5) is already
-there, so the format does not change then.
+**Cost**: memory: 2040 int8 + one scale = ~2 kB per failed codeword, 16 MB for all pictures
+(~8000 codewords; the oldest picture's go first); no airtime, no format change (the
+header's `round` field, C5, was already there).
+**Built (2026-12-12, RX-23, `core/phonon-core/src/chase.rs`)**, with three rules the
+measurements gave:
+- *Weighted by the block's SNR.* The demodulator scales each block's soft bits to its own
+  channel, so unweighted copies weigh the same: a repeat 6 dB weaker made two copies
+  1.3 dB WORSE than one (loss_budget chase, narrow-qpsk); weighted by the demodulator's
+  SNR estimate +0.67 dB (the true SNR: +0.75).
+- *Only earlier transmissions are added.* The second pass, the retries and the stream
+  receiver's post-processing read the same audio (the same noise) again; a transmission's
+  soft bits are used from the next transmission of the picture on (RxMemory).
+- *int8 storage* costs <= 0.04 dB (loss_budget, 2 and 3 copies, bpsk / qpsk / 16qam).
+Rejected: float storage (8 kB per codeword for no measurable gain).
+**Evidence**: loss_budget chase (AWGN, equal copies, gain at the picture threshold for 2 /
+3 transmissions): bpsk +2.54 / +3.92 dB, qpsk +2.81 / +4.29, 16qam +2.76 / +4.29; taking
+only the codewords decoded in some copy (the receiver before): +0.2..0.35. The real
+receiver (narrow-qpsk, 3432 B, 30 ppm, peak SNR, 10 trials, 2 dB steps; every picture
+from): ssb 1 tx 8 dB, 2 tx without / with chase 8 / 4, 3 tx 6 / 4; hf_moderate 12, 12 / 10
+(9/10 at 8), 10 / 8; fm_fading 10, 10 / 8 (9/10 at 6), 10 / 6. Live corpus: 6 phone
+recordings with repeats decoded more packets (one repeat 0 -> 7), none fewer.
+**Open**: IR-HARQ (a repeat sends other parity bits of the 5G NR circular buffer: a
+redundancy version in a reserved header byte) to be measured in loss_budget first; the
+second pass does not combine yet (the first pass does).
 
 ### D6. Beacon rounds alternate repeats and new symbols (2026-11-26)
 **Decision**: round sequence 0, 1, 0, 2, 0, 3, ...: the transmission itself (a late joiner

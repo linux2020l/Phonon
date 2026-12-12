@@ -671,6 +671,7 @@ impl BandReceiver {
         let mut dec = SegmentDecoder::new(part.modem.clone(), part.params.block, sess.image_id, data, n_blocks,
                                           first_block, df, ratio, None);
         dec.names = (part.params.modem.clone(), part.params.fec.clone());
+        dec.round = part.key.3;
         dec.pilot_locked = self.front.locked();
         sess.dec = Some(dec);
         sess.n_blocks = n_blocks;

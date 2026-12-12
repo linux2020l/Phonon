@@ -662,17 +662,42 @@ fn chase_shot(name: &str, c: Config, snr_cell: f64, n_blocks: usize, seed: u64, 
             let r = m.demodulate_block(&clean, PAD, n_bytes, 0.0, None, None).unwrap();
             (r.channel.clone(), r.channel_looks.iter().map(|l| l * 1e6).collect::<Vec<f64>>())
         });
-        // REPEATS receptions: the same audio, a different noise seed each
+        // REPEATS receptions: the same audio, a different noise seed each.
+        // PHONON_CHASE_DELTA=d: receptions after the first are d dB stronger (d < 0: weaker),
+        // as repeats through a fading channel are. PHONON_CHASE_W: how each reception's
+        // LLRs are weighted before the sum: "none" (as demodulated: the demodulator scales
+        // its LLRs per block to the channel's median, so every copy weighs the same),
+        // "est" (times the block's SNR estimate, linear: snr_db of the demodulator),
+        // "true" (times the true SNR, linear: the bound for "est").
+        let delta: f64 = std::env::var("PHONON_CHASE_DELTA").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+        let wmode = std::env::var("PHONON_CHASE_W").unwrap_or_else(|_| "none".into());
         let llrs: Vec<Vec<f64>> = (0..REPEATS).map(|r| {
+            let snr = snr_cell - offset + if r > 0 { delta } else { 0.0 };
             let y = Channel::run(ChannelParams {
-                snr_db: Some(snr_cell - offset), signal_power: power, clock_ppm: ppm,
+                snr_db: Some(snr), signal_power: power, clock_ppm: ppm,
                 seed: (seed * 1000 + b as u64) * 16 + r as u64, ..Default::default() }, &x);
-            m.demodulate_block(&y, PAD, n_bytes, 0.0, ratio,
-                prior.as_ref().map(|(h, w)| (h.as_slice(), w.as_slice()))).unwrap().llr
+            let d = m.demodulate_block(&y, PAD, n_bytes, 0.0, ratio,
+                prior.as_ref().map(|(h, w)| (h.as_slice(), w.as_slice()))).unwrap();
+            let w = match wmode.as_str() {
+                "est" => 10f64.powf(d.snr_db.unwrap_or(0.0) / 10.0),
+                "true" => 10f64.powf(snr / 10.0),
+                _ => 1.0,
+            };
+            d.llr.iter().map(|v| v * w).collect()
         }).collect();
         let alone: Vec<Vec<bool>> = llrs.iter().map(|l| ok_flags(l, &msgs, k, depth)).collect();
+        // PHONON_CHASE_Q=1: what the receiver would keep between transmissions is int8 (D5's
+        // memory): the earlier receptions' sum is quantized (clip at 8 rms, 255 levels)
+        // before the new reception is added, as a stored sum would be
+        let quant = std::env::var("PHONON_CHASE_Q").is_ok_and(|v| v == "1");
+        let q8 = |x: &[f64]| -> Vec<f64> {
+            let rms = (x.iter().map(|v| v * v).sum::<f64>() / x.len() as f64).sqrt().max(1e-12);
+            let step = 8.0 * rms / 127.0;
+            x.iter().map(|v| (v / step).round().clamp(-127.0, 127.0) * step).collect()
+        };
         let mut sum = vec![0.0; llrs[0].len()];
         for (kk, l) in llrs.iter().enumerate() {
+            if quant && kk > 0 { sum = q8(&sum); }
             for (s, v) in sum.iter_mut().zip(l) { *s += v; }
             let union = (0..depth).filter(|&i| alone[..=kk].iter().any(|a| a[i])).count();
             let chase = if kk == 0 { alone[0].iter().filter(|&&o| o).count() }

@@ -16,6 +16,7 @@
 pub mod analog;
 pub mod cancel;
 pub mod channel;
+pub mod chase;
 pub mod crc;
 pub mod crypto;
 pub mod demap;
