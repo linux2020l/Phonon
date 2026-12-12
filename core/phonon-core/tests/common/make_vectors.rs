@@ -46,12 +46,13 @@ fn signal(x: &[f64]) -> Value {
 }
 
 /// The header of the vectors: air-16qam, ldpc23, depth 24, 7 blocks from block 14,
-/// image 0xBEEF, a 320x240 picture in 2 x 3 tiles, 30 blocks in all, postamble, round 2.
+/// image 0xBEEF, a 320x240 picture in 2 x 3 tiles, 30 blocks in all, postamble, round 2,
+/// redundancy version 2.
 pub fn vector_header() -> Header {
     Header { modem: "air-16qam".into(), fec: "ldpc23".into(), depth: 24, n_blocks: 7,
              first_block: 14, image_id: 0xBEEF,
              layout: Layout { mode: 2, width: 320, height: 240, cols: 2, rows: 3 },
-             total_blocks: 30, postamble: true, round: 2 }
+             total_blocks: 30, postamble: true, round: 2, rv: 2 }
 }
 
 /// An OFDM modem WITHOUT PAPR reduction (as every OFDM vector but the uneven one).
@@ -75,6 +76,12 @@ pub fn vectors() -> Value {
     for name in ldpc::NAMES {
         let k = ldpc::k_of(name).unwrap();
         put(&format!("ldpc_{name}"), bytes(&ldpc::code_of(name).unwrap().encode(&m[..k / 8]).unwrap()));
+        // the redundancy versions of repeats (PROTOCOL 7.2, DECISIONS D5); rv 0 is the above
+        if let Some(full) = ldpc::full_of(name) {
+            for rv in 1..4 {
+                put(&format!("ldpc_{name}_rv{rv}"), bytes(&full.encode_rv(&m[..k / 8], rv).unwrap()));
+            }
+        }
     }
     // 4 LDPC 7/8 codewords (223 message bytes each); RS(255,223) until 2026-12-10 (DECISIONS D1)
     let ldpc78 = ldpc::code_of("ldpc").unwrap();

@@ -97,6 +97,10 @@ pub struct TxParams {
     /// default, so two variants differ only in their data. Not on air: the receiver needs
     /// nothing (PROTOCOL 6.3 Level is transmitter policy).
     pub papr_db: Option<f64>,
+    /// The redundancy version of every codeword (header byte 3, PROTOCOL 7.2, DECISIONS
+    /// D5): 0 = the transmission itself (the default); 1..3 = a repeat that sends other
+    /// bits of the same 5G NR codes (incremental redundancy). The regular codes: 0 only.
+    pub rv: u8,
 }
 
 impl TxParams {
@@ -110,13 +114,23 @@ impl TxParams {
         let mut p = TxParams {
             modem: modem.to_string(), fec, depth: 4, repair_fraction: repair.unwrap_or_else(|| default_repair(modem)),
             fm_emphasis_comp: false, robust_preview: true, sequential: true, postamble: None, lead_in_s: 0.0,
-            papr_db: None,
+            papr_db: None, rv: 0,
         };
         p.depth = match depth {
             Some(d) if d > 0 => d,
             _ => p.default_depth(),
         };
         Some(p)
+    }
+
+    /// Sets the redundancy version; Err when the code has no such version (rv > 3, or
+    /// rv != 0 with a regular code), so encoding can never meet one.
+    pub fn set_rv(&mut self, rv: u8) -> Result<(), String> {
+        if rv > 3 || (rv != 0 && ldpc::full_of(&self.fec).is_none()) {
+            return Err(format!("redundancy version {rv} with {} (0..3, 5G NR codes only)", self.fec));
+        }
+        self.rv = rv;
+        Ok(())
     }
 
     pub fn modem_obj(&self) -> RxModem {
@@ -209,8 +223,13 @@ impl TxParams {
         if self.lead_in_s != 0.0 { (self.lead_in_s * 1000.0).round_ties_even() as usize * SR as usize / 1000 } else { 0 }
     }
 
+    /// rv 0: the base code's encoder (exactly the audio before redundancy versions); else
+    /// the whole graph's (header::encode refuses an rv the code does not have).
     fn fec_encode(&self, packet: &[u8]) -> Vec<u8> {
-        ldpc::code_of(&self.fec).unwrap().encode(packet).expect("a packet of the code's size")
+        match (self.rv, ldpc::full_of(&self.fec)) {
+            (0, _) | (_, None) => ldpc::code_of(&self.fec).unwrap().encode(packet),
+            (rv, Some(full)) => full.encode_rv(packet, rv as usize),
+        }.expect("a packet of the code's size")
     }
 }
 

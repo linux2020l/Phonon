@@ -252,11 +252,12 @@ impl Session {
             // encode_file(name, is_text, modem, is_voice; blobs = [data])
             "encode_file" => js(&tx.encode_file(blob("the file's bytes are missing")?, &a.str(0)?, a.bool(1), &a.str(2)?,
                                                 a.bool(3))?),
-            // build(modem, fec, depth, repair_pct, fm_comp, passphrase, sign, lead_in_s)
+            // build(modem, fec, depth, repair_pct, fm_comp, passphrase, sign, lead_in_s, rv)
             "build" => {
                 let o = BuildOptions { modem: a.str(0)?, fec: a.str(1)?,
                                        depth: a.i64(2)?.max(0) as usize, repair_pct: a.f64(3)?, fm_comp: a.bool(4),
-                                       passphrase: a.str(5)?, sign: a.bool(6), lead_in_s: a.f64(7).unwrap_or(0.0) };
+                                       passphrase: a.str(5)?, sign: a.bool(6), lead_in_s: a.f64(7).unwrap_or(0.0),
+                                       rv: a.i64(8).unwrap_or(0).clamp(0, 255) as u8 };
                 js(&tx.build(&o, &self.station)?)
             }
             "build_more" => js(&tx.build_more(a.i64(0)? as usize)?),

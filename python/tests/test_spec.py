@@ -209,6 +209,55 @@ def test_ldpc_nr_layout_from_spec(name):
         assert mine == core.ldpc_encode(msg, name)
 
 
+@pytest.mark.parametrize("name", list(NR))
+def test_ldpc_nr_redundancy_versions_from_spec(name):
+    """The redundancy versions of PROTOCOL 7.2 rebuilt from the text on the core's whole
+    base graph (BG1 46 x 68 blocks, BG2 42 x 52): the codeword solves every check (the
+    columns past RV0's code are the extension parities), the circular buffer is every
+    column from 2Z on, and rv sends 2040 bits from k0 on, fillers skipped, wrapping."""
+    k = TABLES["ldpc_codes"][name]
+    z, kb = NR[name]
+    bg1 = kb == 22
+    chk, var = core.ldpc_edges(name, full=True)
+    n, m = max(var) + 1, max(chk) + 1
+    assert (n, m) == ((68 if bg1 else 52) * z, (46 if bg1 else 42) * z)
+    rows = [0] * m
+    for c, v in zip(chk, var):
+        rows[c] |= 1 << v
+    # Gauss-Jordan on the parity columns kb*z .. n-1 (H's parity part is square, invertible)
+    piv_of_row, r = [], 0
+    for col in range(kb * z, n):
+        p = next(i for i in range(r, m) if rows[i] >> col & 1)
+        rows[r], rows[p] = rows[p], rows[r]
+        for i in range(m):
+            if i != r and rows[i] >> col & 1:
+                rows[i] ^= rows[r]
+        piv_of_row.append(col)
+        r += 1
+    assert r == m
+    info_mask = (1 << (kb * z)) - 1
+    ncb = n - 2 * z
+    k0s = (0, 17, 33, 56) if bg1 else (0, 13, 25, 43)
+    rng = random.Random(6)
+    msg = bytes(rng.randrange(256) for _ in range(k // 8))
+    x = 0
+    for i in range(k):
+        x |= ((msg[i // 8] >> (7 - i % 8)) & 1) << i
+    for row, col in zip(rows, piv_of_row):
+        if bin(row & info_mask & x).count("1") & 1:
+            x |= 1 << col
+    for rv in range(4):
+        cols, j = [], 0
+        while len(cols) < 2040:
+            col = 2 * z + (k0s[rv] * z + j) % ncb
+            if not (k <= col < kb * z):
+                cols.append(col)
+            j += 1
+        bits = [x >> c & 1 for c in cols]
+        mine = bytes(sum(bits[8 * i + b] << (7 - b) for b in range(8)) for i in range(255))
+        assert mine == core.ldpc_encode(msg, name, rv), f"rv {rv}"
+
+
 # --- 9 fountain, 8 packet, 5.1 header -----------------------------------------------------
 
 def test_fountain_from_spec():
@@ -248,12 +297,13 @@ def test_header_from_spec():
         modem = rng.choice(names)
         lay = (1, rng.randrange(1, 4097), rng.randrange(1, 4097), rng.randrange(1, 16), rng.randrange(1, 16))
         fec, depth = rng.choice([f for f in fecs if f]), rng.randrange(1, 256)
+        rv = 0 if fec.endswith("-reg") else rng.randrange(4)  # 5G NR codes only (7.2)
         n_blocks, first, image_id, total = (rng.randrange(256), rng.randrange(65536),
                                             rng.randrange(65536), rng.randrange(65536))
-        coded = core.header_encode(modem, fec, depth, n_blocks, first, image_id, lay, total)
+        coded = core.header_encode(modem, fec, depth, n_blocks, first, image_id, lay, total, rv=rv)
         mode, width, height, cols, rows = lay
         fields = struct.pack(">BBBBBBHHBHHBBBHH", TABLES["header_version"], ids.index(modem),
-                             fecs.index(fec), 0, depth, n_blocks, first, image_id,
+                             fecs.index(fec), rv, depth, n_blocks, first, image_id,
                              mode, width, height, (cols << 4) | rows, 0, 0, total,
                              coded[20] << 8 | coded[21])
         payload = fields + struct.pack(">H", crc16(fields))

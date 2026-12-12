@@ -67,6 +67,9 @@ pub struct Header {
     pub total_blocks: u16,
     pub postamble: bool,
     pub round: u8,
+    /// redundancy version 0..3 of the codewords (PROTOCOL 7.2, DECISIONS D5): 0 = the
+    /// transmission itself; a repeat may send 1..3 (other bits of the same code)
+    pub rv: u8,
 }
 
 /// Why a layout from a header is refused ("" = fine).
@@ -96,9 +99,13 @@ pub fn encode(h: &Header) -> Result<Vec<u8>, String> {
     if l.cols > 15 || l.rows > 15 {
         return Err(format!("{} x {} tiles (at most 15 x 15)", l.cols, l.rows));
     }
+    // only the 5G NR codes have redundancy versions (the regular ones send rv 0)
+    if h.rv > 3 || (h.rv != 0 && crate::ldpc::full_of(&h.fec).is_none()) {
+        return Err(format!("redundancy version {} with {}", h.rv, h.fec));
+    }
     let mut f = Vec::with_capacity(PAYLOAD_SIZE);
-    // byte 3: the RS parity until 2026-12-10 (DECISIONS D1), now reserved and 0
-    f.extend_from_slice(&[VERSION, modem_id as u8, fec_id as u8, 0, h.depth, h.n_blocks]);
+    // byte 3: the redundancy version (since 2026-12-12; the RS parity until 2026-12-10)
+    f.extend_from_slice(&[VERSION, modem_id as u8, fec_id as u8, h.rv, h.depth, h.n_blocks]);
     f.extend_from_slice(&h.first_block.to_be_bytes());
     f.extend_from_slice(&h.image_id.to_be_bytes());
     f.push(l.mode);
@@ -129,7 +136,7 @@ fn decode_with(coded: &[u8], erasures: Option<&[usize]>, newer: &mut Vec<Newer>)
         return None;
     }
     let u16_at = |i: usize| u16::from_be_bytes([fields[i], fields[i + 1]]);
-    let (version, modem_id, fec_id, reserved, depth, n_blocks) =
+    let (version, modem_id, fec_id, rv, depth, n_blocks) =
         (fields[0], fields[1], fields[2], fields[3], fields[4], fields[5]);
     let (first_block, image_id) = (u16_at(6), u16_at(8));
     let (mode, width, height, grid) = (fields[10], u16_at(11), u16_at(13), fields[15]);
@@ -139,12 +146,14 @@ fn decode_with(coded: &[u8], erasures: Option<&[usize]>, newer: &mut Vec<Newer>)
     }
     let fec = FEC_IDS.get(fec_id as usize).copied().flatten();
     if version == VERSION && modem_id as usize >= MODEM_IDS.len() && fec.is_some()
-        && depth != 0 && reserved == 0 && mode <= 3 {
+        && depth != 0 && rv <= 3 && mode <= 3 {
         newer.push(Newer::ModemId(modem_id));
     }
-    // a retired FEC id (0, packet RS) or a reserved byte other than 0: garbage (PROTOCOL 5.2)
+    // a retired FEC id (0, packet RS), rv > 3 or rv != 0 with a code that has no
+    // redundancy versions (the regular ones), a reserved byte other than 0: garbage (PROTOCOL 5.1)
+    let has_rv = fec.is_some_and(|f| crate::ldpc::full_of(f).is_some());
     if version != VERSION || modem_id as usize >= MODEM_IDS.len() || fec.is_none()
-        || depth == 0 || reserved != 0 || mode > 3
+        || depth == 0 || rv > 3 || (rv != 0 && !has_rv) || mode > 3
         || !layout_problem(mode, width as u32, height as u32).is_empty()
         // the old custom-band bytes must be 0: anything else is garbage (PROTOCOL 5.2)
         || lo != 0 || hi != 0 {
@@ -157,7 +166,7 @@ fn decode_with(coded: &[u8], erasures: Option<&[usize]>, newer: &mut Vec<Newer>)
     let layout = Layout { mode, width, height, cols: (grid >> 4).max(1), rows: (grid & 0xF).max(1) };
     Some(Header { modem, fec: fec?.to_string(), depth, n_blocks,
                   first_block, image_id, layout, total_blocks: total, postamble: flags & 1 == 1,
-                  round: rnd })
+                  round: rnd, rv })
 }
 
 /// RS decode, CRC and field checks. Weak bytes (quality < 0.4) are tried as erasures
@@ -249,7 +258,7 @@ mod tests {
         Header { modem: "narrow-qpsk".into(), fec: "ldpc23".into(), depth: 24,
                  n_blocks: 7, first_block: 14, image_id: 0xBEEF,
                  layout: Layout { mode: 2, width: 320, height: 240, cols: 2, rows: 3 },
-                 total_blocks: 30, postamble: true, round: 2 }
+                 total_blocks: 30, postamble: true, round: 2, rv: 3 }
     }
 
     /// More than 15 tiles either way does not fit the 4 bits: refused, not cut.
@@ -280,12 +289,12 @@ mod tests {
         assert_eq!(decode(&c, None, &mut newer), Some(h));
     }
 
-    /// Bytes 16, 17 (the custom band until 2026-12-10) and byte 3 (the RS parity until
-    /// 2026-12-10) other than 0, or fec_id 0 (packet RS, retired): garbage, refused.
+    /// Bytes 16, 17 (the custom band until 2026-12-10) other than 0, byte 3 (rv) above 3,
+    /// or fec_id 0 (packet RS, retired): garbage, refused.
     #[test]
     fn retired_fields_refused() {
         let (payload, _) = rs::decode(&encode(&sample()).unwrap(), HEADER_PARITY, None).unwrap();
-        for (i, v) in [(16, 10u8), (17, 20u8), (3, 32u8), (2, 0u8)] {
+        for (i, v) in [(16, 10u8), (17, 20u8), (3, 4u8), (3, 32u8), (2, 0u8)] {
             let mut f = payload[..PAYLOAD_SIZE - 2].to_vec();
             f[i] = v;
             let crc = crc16_ccitt(&f, 0xFFFF);
@@ -293,6 +302,29 @@ mod tests {
             let c = rs::encode(&f, HEADER_PARITY).unwrap();
             assert_eq!(decode(&c, None, &mut vec![]), None, "byte {i}");
         }
+    }
+
+    /// rv 0..3 travels with the 5G NR codes; the regular codes have no redundancy
+    /// versions: rv != 0 with them is refused by the transmitter and by the receiver.
+    #[test]
+    fn redundancy_version_field() {
+        let mut h = sample();
+        for rv in 0..4 {
+            h.rv = rv;
+            assert_eq!(decode(&encode(&h).unwrap(), None, &mut vec![]), Some(h.clone()), "rv {rv}");
+        }
+        h.rv = 4;
+        assert!(encode(&h).is_err());
+        h.fec = "ldpc23-reg".into();
+        h.rv = 1;
+        assert!(encode(&h).is_err());
+        h.rv = 0;
+        let (payload, _) = rs::decode(&encode(&h).unwrap(), HEADER_PARITY, None).unwrap();
+        let mut f = payload[..PAYLOAD_SIZE - 2].to_vec();
+        f[3] = 1;
+        let crc = crc16_ccitt(&f, 0xFFFF);
+        f.extend_from_slice(&crc.to_be_bytes());
+        assert_eq!(decode(&rs::encode(&f, HEADER_PARITY).unwrap(), None, &mut vec![]), None);
     }
 
     #[test]
@@ -370,7 +402,7 @@ mod rx_tests {
         let h = Header { modem: "air-1024qam".into(), fec: "ldpc23".into(), depth: 24,
                          n_blocks: 3, first_block: 0, image_id: 77,
                          layout: Layout { mode: 1, width: 1920, height: 1080, cols: 1, rows: 1 },
-                         total_blocks: 3, postamble: false, round: 0 };
+                         total_blocks: 3, postamble: false, round: 0, rv: 0 };
         for kind in [Kind::Robust, Kind::Fast, Kind::Air] {
             let mut x = vec![0.0; 500];
             x.extend(modulate(&h, kind).unwrap());

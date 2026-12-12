@@ -1,13 +1,21 @@
-//! Chase combining (DECISIONS D5): the soft bits of a codeword that failed are kept, and
-//! when the same picture is sent again its copy of the codeword is decoded with the kept
-//! soft bits added. Receiver behaviour only: nothing on air changes.
+//! Chase combining and incremental redundancy (DECISIONS D5): the soft bits of a codeword
+//! that failed are kept, and when the same picture is sent again its copy of the codeword
+//! is decoded with the kept soft bits added.
 //!
 //! Why it works: the transmitter is deterministic, so one (picture, round, modem, FEC,
-//! depth, block, codeword) is the same 2040 bits in every transmission. Two noisy copies
-//! summed are one copy with twice the signal energy: +3 dB at the threshold in theory,
-//! +2.5..2.9 dB measured for two copies and +3.9..4.4 dB for three (loss_budget chase,
-//! AWGN, narrow bpsk..64qam). Taking only the codewords that decoded in some copy (what
+//! depth, block, codeword) is the same message in every transmission: the same 2040 bits
+//! when the redundancy version (header rv, PROTOCOL 7.2) is the same, other bits of the
+//! same 5G NR codeword when it differs. Two noisy copies of the same bits summed are one
+//! copy with twice the signal energy: +3 dB at the threshold in theory, +2.5..2.9 dB
+//! measured for two copies and +3.9..4.4 dB for three (loss_budget chase, AWGN, narrow
+//! bpsk..64qam); another version adds new parity as well (fec-lab harq: +0.8..2.7 dB more
+//! than the same bits twice). Taking only the codewords that decoded in some copy (what
 //! the receiver did before) gained 0.2..0.3 dB.
+//!
+//! Kept per codeword: one slot of N soft bits per redundancy version received (the same
+//! version's copies summed in its slot), in that version's air order; decoding puts every
+//! slot at its positions of the circular buffer (rx::add_air). An RV0-only codeword keeps
+//! 2 kB, as before IR; the key has no rv, so every version of a codeword meets.
 //!
 //! Three rules, each from a measurement or a trap:
 //! - Weight by SNR. The demodulator scales each block's soft bits to its own channel
@@ -20,8 +28,8 @@
 //!   like signal. A transmission's soft bits go into `now` and are used only from the
 //!   next transmission on (`next_transmission`, called by RxMemory when the same picture
 //!   starts again).
-//! - Bounded memory (RULES 1). A kept codeword is 2040 int8 values and one scale (int8
-//!   cost <= 0.04 dB in loss_budget); at most MAX_CODEWORDS in all pictures together
+//! - Bounded memory (RULES 1). A slot is 2040 int8 values and one scale (int8 cost
+//!   <= 0.04 dB in loss_budget); at most MAX_CODEWORDS slots in all pictures together
 //!   (RxMemory drops the oldest picture's first) and per picture.
 //!
 //! A wrong key cannot make wrong data: a sum of two different codewords fails to decode
@@ -34,8 +42,10 @@ use crate::ldpc;
 
 /// The memory for kept soft bits, all pictures together: 16 MB.
 pub const MAX_BYTES: usize = 16 << 20;
-/// ... in codewords (one = ldpc::N int8 values).
+/// ... in slots (one = ldpc::N int8 values: one redundancy version of one codeword).
 pub const MAX_CODEWORDS: usize = MAX_BYTES / ldpc::N;
+/// Redundancy versions (PROTOCOL 7.2).
+const RVS: usize = 4;
 
 /// One codeword of one transmission's part (the image id is the RxState's own).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -70,20 +80,30 @@ impl Soft {
     }
 }
 
+/// One codeword's soft bits, a slot per redundancy version.
+type Slots = [Option<Soft>; RVS];
+
+fn n_slots(s: &Slots) -> usize {
+    s.iter().flatten().count()
+}
+
 /// The kept soft bits of one picture. Clone is cheap (the maps are shared until one copy
 /// changes: the stream receiver's post-processing works on a copy of the state).
 #[derive(Debug, Clone, Default)]
 pub struct ChaseStore {
     /// summed over the earlier transmissions: what decoding may add
-    earlier: Arc<BTreeMap<Key, Soft>>,
+    earlier: Arc<BTreeMap<Key, Slots>>,
     /// this transmission's codewords still lost, weighted: never added in this one
-    now: Arc<BTreeMap<Key, Soft>>,
+    now: Arc<BTreeMap<Key, Slots>>,
+    /// slots in each map (kept up to date: `record` checks the bound per codeword)
+    earlier_slots: usize,
+    now_slots: usize,
 }
 
 impl ChaseStore {
-    /// Codewords kept (both maps).
+    /// Slots kept (both maps): each ldpc::N int8 values.
     pub fn len(&self) -> usize {
-        self.earlier.len() + self.now.len()
+        self.earlier_slots + self.now_slots
     }
 
     pub fn is_empty(&self) -> bool {
@@ -95,64 +115,86 @@ impl ChaseStore {
         !self.earlier.is_empty()
     }
 
-    /// Adds the earlier transmissions' sum for `k` to `out` (one codeword, weighted);
-    /// false = nothing kept for it.
-    pub fn add_earlier(&self, k: &Key, out: &mut [f64]) -> bool {
-        match self.earlier.get(k) {
-            Some(s) => {
-                s.add_to(out);
-                true
+    /// The earlier transmissions' sums for `k`, one call of `add(rv, soft bits)` per
+    /// redundancy version kept (N values in its air order, weighted); returns those
+    /// versions as a mask (bit rv), 0 = nothing kept.
+    pub fn add_earlier(&self, k: &Key, mut add: impl FnMut(u8, &[f64])) -> u8 {
+        let Some(slots) = self.earlier.get(k) else { return 0 };
+        let mut mask = 0;
+        let mut x = vec![0.0; ldpc::N];
+        for (rv, s) in slots.iter().enumerate() {
+            if let Some(s) = s {
+                x.iter_mut().for_each(|v| *v = 0.0);
+                s.add_to(&mut x);
+                add(rv as u8, &x);
+                mask |= 1 << rv;
             }
-            None => false,
         }
+        mask
     }
 
     pub fn knows_earlier(&self, k: &Key) -> bool {
         self.earlier.contains_key(k)
     }
 
-    /// This transmission's soft bits of a codeword still lost, already weighted (replaces
-    /// an earlier record of this transmission: a second pass over the same audio is not a
-    /// new copy). Not kept when the picture's store is full, unless the codeword is
-    /// already kept from an earlier transmission (its sum improves in place).
-    pub fn record(&mut self, k: Key, weighted: &[f64]) {
-        let full = self.earlier.len() + self.now.len() >= MAX_CODEWORDS;
+    /// This transmission's soft bits of a codeword still lost (N values of redundancy
+    /// version `rv`, in its air order), already weighted. Replaces an earlier record of
+    /// this transmission and version: a second pass over the same audio is not a new
+    /// copy. Not kept when the picture's store is full, unless the codeword is already
+    /// kept (its sum improves in place).
+    pub fn record(&mut self, k: Key, rv: u8, weighted: &[f64]) {
+        let rv = rv as usize;
+        if rv >= RVS {
+            return; // (the header refuses rv > 3: never here)
+        }
+        let full = self.len() >= MAX_CODEWORDS;
         if full && !self.now.contains_key(&k) && !self.earlier.contains_key(&k) {
             return;
         }
-        Arc::make_mut(&mut self.now).insert(k, Soft::of(weighted));
+        let slots = Arc::make_mut(&mut self.now).entry(k).or_default();
+        if slots[rv].is_none() {
+            self.now_slots += 1;
+        }
+        slots[rv] = Some(Soft::of(weighted));
     }
 
     /// The codeword decoded: nothing more to keep for it.
     pub fn decoded(&mut self, k: &Key) {
         if self.earlier.contains_key(k) {
-            Arc::make_mut(&mut self.earlier).remove(k);
+            let s = Arc::make_mut(&mut self.earlier).remove(k).expect("there");
+            self.earlier_slots -= n_slots(&s);
         }
         if self.now.contains_key(k) {
-            Arc::make_mut(&mut self.now).remove(k);
+            let s = Arc::make_mut(&mut self.now).remove(k).expect("there");
+            self.now_slots -= n_slots(&s);
         }
     }
 
     /// The same picture starts again: this transmission's soft bits join the earlier
-    /// ones (summed per codeword, kept as int8 again).
+    /// ones (summed per codeword and version, kept as int8 again).
     pub fn next_transmission(&mut self) {
         let now = std::mem::take(&mut self.now);
+        self.now_slots = 0;
         if now.is_empty() {
             return;
         }
         let earlier = Arc::make_mut(&mut self.earlier);
-        for (k, s) in now.iter() {
-            match earlier.get(k) {
-                Some(e) => {
-                    let mut sum = vec![0.0; s.q.len()];
-                    s.add_to(&mut sum);
-                    e.add_to(&mut sum);
-                    earlier.insert(k.clone(), Soft::of(&sum));
-                }
-                None if earlier.len() >= MAX_CODEWORDS => {}
-                // (moved as it is: quantizing it again would only add error)
-                None => {
-                    earlier.insert(k.clone(), s.clone());
+        for (k, slots) in now.iter() {
+            for (rv, s) in slots.iter().enumerate() {
+                let Some(s) = s else { continue };
+                match earlier.get_mut(k).and_then(|e| e[rv].as_mut()) {
+                    Some(e) => {
+                        let mut sum = vec![0.0; s.q.len()];
+                        s.add_to(&mut sum);
+                        e.add_to(&mut sum);
+                        *e = Soft::of(&sum);
+                    }
+                    None if self.earlier_slots >= MAX_CODEWORDS => {}
+                    // (moved as it is: quantizing it again would only add error)
+                    None => {
+                        earlier.entry(k.clone()).or_default()[rv] = Some(s.clone());
+                        self.earlier_slots += 1;
+                    }
                 }
             }
         }
@@ -189,24 +231,50 @@ mod tests {
         }
     }
 
+    /// key(1)'s earlier soft bits, every version added up: (mask, values)
+    fn summed(c: &ChaseStore) -> (u8, Vec<f64>) {
+        let mut out = vec![0.0; ldpc::N];
+        let mask = c.add_earlier(&key(1), |_, v| out.iter_mut().zip(v).for_each(|(o, v)| *o += v));
+        (mask, out)
+    }
+
     #[test]
     fn only_earlier_transmissions_are_added() {
         let mut c = ChaseStore::default();
         let x = vec![1.0; ldpc::N];
-        c.record(key(1), &x);
-        let mut out = vec![0.0; ldpc::N];
-        assert!(!c.add_earlier(&key(1), &mut out), "this transmission's own copy must not be added");
-        c.record(key(1), &x); // the second pass over the same audio replaces, not adds
+        c.record(key(1), 0, &x);
+        assert_eq!(summed(&c).0, 0, "this transmission's own copy must not be added");
+        c.record(key(1), 0, &x); // the second pass over the same audio replaces, not adds
+        assert_eq!(c.len(), 1);
         c.next_transmission();
-        assert!(c.add_earlier(&key(1), &mut out));
+        let (mask, out) = summed(&c);
+        assert_eq!(mask, 1);
         assert!((out[0] - 1.0).abs() < 0.01, "{}", out[0]);
         // a second transmission sums with the first
-        c.record(key(1), &x);
+        c.record(key(1), 0, &x);
         c.next_transmission();
-        let mut out = vec![0.0; ldpc::N];
-        c.add_earlier(&key(1), &mut out);
+        let (_, out) = summed(&c);
         // (the sum is quantized once: within half a step, 4 / 127 of its rms)
         assert!((out[0] - 2.0).abs() < 2.0 * 4.0 / 127.0 + 0.02, "{}", out[0]);
+        c.decoded(&key(1));
+        assert!(c.is_empty());
+    }
+
+    /// Another redundancy version of the same codeword gets its own slot: both come back,
+    /// each once, with its version.
+    #[test]
+    fn versions_kept_apart() {
+        let mut c = ChaseStore::default();
+        c.record(key(1), 0, &vec![1.0; ldpc::N]);
+        c.next_transmission();
+        c.record(key(1), 2, &vec![-2.0; ldpc::N]);
+        c.next_transmission();
+        assert_eq!(c.len(), 2);
+        let mut got = vec![];
+        let mask = c.add_earlier(&key(1), |rv, v| got.push((rv, v[0])));
+        assert_eq!(mask, 0b101);
+        assert_eq!(got.len(), 2);
+        assert!(got[0].0 == 0 && (got[0].1 - 1.0).abs() < 0.01 && got[1].0 == 2 && (got[1].1 + 2.0).abs() < 0.02, "{got:?}");
         c.decoded(&key(1));
         assert!(c.is_empty());
     }
@@ -216,7 +284,7 @@ mod tests {
         let mut c = ChaseStore::default();
         let x = vec![1.0; ldpc::N];
         for b in 0..MAX_CODEWORDS as i64 + 10 {
-            c.record(key(b), &x);
+            c.record(key(b), 0, &x);
         }
         assert_eq!(c.len(), MAX_CODEWORDS);
         c.next_transmission();

@@ -86,7 +86,7 @@ impl PartParams {
         let fec = ldpc::name_of(&h.fec)?;
         // (a header's depth is never 0: the transmitter writes the depth it used)
         Some(PartParams { modem: h.modem.clone(), fec: h.fec.clone(),
-                          block: BlockParams { fec, depth: (h.depth as usize).max(1) } })
+                          block: BlockParams { fec, depth: (h.depth as usize).max(1), rv: h.rv } })
     }
 
     pub fn block_samples(&self, m: &RxModem) -> i64 {
@@ -708,9 +708,15 @@ mod tests {
     use crate::tx_stream::TxStream;
 
     fn signal(modem: &str) -> (Vec<u8>, TxStream, Vec<f64>) {
+        signal_rv(modem, 0)
+    }
+
+    /// The test payload sent with redundancy version `rv` (PROTOCOL 7.2).
+    fn signal_rv(modem: &str, rv: u8) -> (Vec<u8>, TxStream, Vec<f64>) {
         let payload: Vec<u8> = (0..2000u32).map(|i| (i * 13 % 251) as u8).collect();
         let raw = Layout { mode: 0, width: 0, height: 0, cols: 1, rows: 1 };
-        let p = TxParams::new(modem, None, None, None).unwrap();
+        let mut p = TxParams::new(modem, None, None, None).unwrap();
+        p.set_rv(rv).unwrap();
         let s = TxStream::new(&[&payload], &raw, CODEC_WEBP, &p, 0, tx::MORE_FRACTION).unwrap();
         let (sig, _) = TxStream::new(&[&payload], &raw, CODEC_WEBP, &p, 0, tx::MORE_FRACTION).unwrap().collect().unwrap();
         (payload, s, sig)
@@ -775,5 +781,36 @@ mod tests {
         let second = receive(&noisy(snr, 2), false, Some(&mut memory)).result;
         let r = second.unwrap_or_else(|e| panic!("{snr} dB: the repeat did not decode: {e:?}"));
         assert_eq!(r.payload(), Some(&payload), "{snr} dB");
+    }
+
+    /// Incremental redundancy (DECISIONS D5): at the highest SNR where a repeat of the
+    /// same version (rv 0 twice: chase) still loses the picture, a repeat with rv 2 (new
+    /// parity) decodes it. And a listener who hears only a repeat: rv 3 alone decodes on a
+    /// clean channel (it holds the message bits), rv 2 alone gives nothing (parity).
+    #[test]
+    fn a_repeat_with_another_version_decodes_where_chase_does_not() {
+        use crate::channel::{active_power, Channel, ChannelParams};
+        let (payload, _, sig0) = signal_rv("narrow-qpsk", 0);
+        let (_, _, sig2) = signal_rv("narrow-qpsk", 2);
+        let pad = |s: &[f64]| [vec![0.0; 48000], s.to_vec(), vec![0.0; 48000]].concat();
+        let (x0, x2) = (pad(&sig0), pad(&sig2));
+        let power = active_power(&x0);
+        let noisy = |x: &[f64], snr: f64, seed: u64| Channel::run(ChannelParams { snr_db: Some(snr), signal_power: power,
+                                                                                  seed, ..Default::default() }, x);
+        let pair = |first: &[f64], second: &[f64], snr: f64| {
+            let mut memory = RxMemory::default();
+            let _ = receive(&noisy(first, snr, 1), false, Some(&mut memory));
+            receive(&noisy(second, snr, 2), false, Some(&mut memory)).result
+        };
+        let snr = (0..20).map(|i| 4.0 - 0.5 * i as f64)
+            .find(|&snr| pair(&x0, &x0, snr).is_err())
+            .expect("an SNR where chase loses the picture");
+        let r = pair(&x0, &x2, snr).unwrap_or_else(|e| panic!("{snr} dB: rv 0 + rv 2 did not decode: {e:?}"));
+        assert_eq!(r.payload(), Some(&payload), "{snr} dB");
+        // a late listener
+        let (_, _, sig3) = signal_rv("narrow-qpsk", 3);
+        let r = receive(&pad(&sig3), false, None).result.expect("rv 3 alone, clean");
+        assert_eq!(r.payload(), Some(&payload));
+        assert!(matches!(receive(&x2, false, None).result, Err(ReceiveError::NoPacket { .. })), "rv 2 alone");
     }
 }

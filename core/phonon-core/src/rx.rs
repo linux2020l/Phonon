@@ -20,12 +20,14 @@ pub const PARTIAL_STEP: f64 = 0.1;
 pub const MAX_IMAGES: usize = 8;
 
 /// What the receiver needs of ProtocolParams for one block: the LDPC code (its name, one
-/// of ldpc::NAMES) and the interleaving depth. (Packet Reed-Solomon, with its per-byte
-/// erasures, was removed 2026-12-10, DECISIONS D1.)
+/// of ldpc::NAMES), the interleaving depth and the codewords' redundancy version (the
+/// header's rv, PROTOCOL 7.2; 0 with the regular codes). (Packet Reed-Solomon, with its
+/// per-byte erasures, was removed 2026-12-10, DECISIONS D1.)
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BlockParams {
     pub fec: &'static str,
     pub depth: usize,
+    pub rv: u8,
 }
 
 impl BlockParams {
@@ -72,18 +74,59 @@ pub fn codeword_llrs(llr: &[f64], p: &BlockParams) -> Vec<f64> {
     cw_llr
 }
 
-/// Decode codewords given in codeword order (any number: ldpc::N soft bits each), as
-/// fec_decode_block returns them.
+/// Decode codewords given in codeword order (any number: ldpc::N soft bits each, of
+/// redundancy version p.rv), as fec_decode_block returns them.
 pub fn fec_decode_codewords(cw_llr: &[f64], p: &BlockParams, threads: usize) -> Vec<(Option<Vec<u8>>, i64)> {
-    let code = ldpc::code_of(p.fec).expect("a known LDPC code");
-    let results = code.decode_many(cw_llr, threads);
+    if p.rv != 0 {
+        // another redundancy version: its bits go to their places in the circular buffer
+        let len = buffer_len(p);
+        let mut buf = vec![0.0; cw_llr.len() / ldpc::N * len];
+        for (air, b) in cw_llr.chunks(ldpc::N).zip(buf.chunks_mut(len)) {
+            add_air(p, p.rv, air, b);
+        }
+        return fec_decode_buffers(&buf, 1 << p.rv, p, threads);
+    }
+    // RV0 alone: the code's own graph on the N bits as sent (the receiver before IR)
+    decode_with(ldpc::code_of(p.fec).expect("a known LDPC code"), cw_llr, threads)
+}
+
+/// Soft bits of one codeword in the decoder's layout: a 5G NR code's circular buffer
+/// (ldpc::FullCode, PROTOCOL 7.2: every redundancy version's bits at their positions),
+/// the N bits as sent for a regular code (rv 0 only).
+pub fn buffer_len(p: &BlockParams) -> usize {
+    ldpc::full_of(p.fec).map_or(ldpc::N, |f| f.code.sent.len())
+}
+
+/// Adds N soft bits received with redundancy version `rv` to their positions in `buffer`
+/// (buffer_len values).
+pub fn add_air(p: &BlockParams, rv: u8, air: &[f64], buffer: &mut [f64]) {
+    match ldpc::full_of(p.fec) {
+        Some(f) => f.add_rv(rv as usize, air, buffer),
+        None => buffer.iter_mut().zip(air).for_each(|(b, a)| *b += a),
+    }
+}
+
+/// Decode buffers (buffer_len values each, codeword after codeword) that hold the bits
+/// of the redundancy versions in `mask` (bit rv): the whole graph's checks those bits
+/// reach (FullCode::code_for). A regular code: its own graph.
+pub fn fec_decode_buffers(buf: &[f64], mask: u8, p: &BlockParams, threads: usize) -> Vec<(Option<Vec<u8>>, i64)> {
+    match ldpc::full_of(p.fec) {
+        Some(f) => decode_with(f.code_for(mask), buf, threads),
+        None => decode_with(ldpc::code_of(p.fec).expect("a known LDPC code"), buf, threads),
+    }
+}
+
+/// (message or None, corrected bytes) per codeword of `llr` (code.sent.len() each).
+fn decode_with(code: &ldpc::Code, llr: &[f64], threads: usize) -> Vec<(Option<Vec<u8>>, i64)> {
+    let w = code.sent.len();
+    let results = code.decode_many(llr, threads);
     results.into_iter().enumerate().map(|(c, (msg, _))| {
         let fixed = match &msg {
             // bytes that differ from the plain hard decision at the message positions sent
             // (a punctured message bit, 5G NR's first 2Z, has no hard decision: it
             // counts as agreeing)
             Some(m) => {
-                let cw = &cw_llr[c * ldpc::N..(c + 1) * ldpc::N];
+                let cw = &llr[c * w..(c + 1) * w];
                 let mut hard = m.clone();
                 for (j, air) in code.info_air.iter().enumerate() {
                     if let Some(pos) = air {
@@ -482,7 +525,7 @@ mod tests {
     #[test]
     fn margin_classes() {
         // ldpc12: 127-byte packets: <= 2.54 bytes easy, <= 20.32 some margin
-        let p = BlockParams { fec: "ldpc12", depth: 24 };
+        let p = BlockParams { fec: "ldpc12", depth: 24, rv: 0 };
         let c: Vec<u8> = [0, 2, 3, 20, 21, 127].iter().map(|&n| margin_class(n, &p)).collect();
         assert_eq!(c, [0, 0, 1, 1, 2, 2]);
     }

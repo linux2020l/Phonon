@@ -530,6 +530,11 @@ pub struct FullCode {
     /// columns); each such column appears in no check before its own (38.212's
     /// extension rows: the identity on a new parity block)
     ext: Vec<(u32, Vec<u32>)>,
+    /// RV0's checks (the extension checks follow them in `code`)
+    base_checks: usize,
+    /// per set of redundancy versions received (bit rv of the index): `code` without the
+    /// extension checks whose own column none of them sent (code_for), built when first used
+    trimmed: [OnceLock<Code>; 16],
 }
 
 impl FullCode {
@@ -569,7 +574,43 @@ impl FullCode {
         let code = Code { k: t.k, n, chk, var, starts, info: (0..t.k as u32).collect(), pivots: Vec::new(),
                           reduced: Vec::new(), sent, known: (t.k..info_cols).map(|c| c as u32).collect(),
                           factor: t.factor, info_air: Vec::new() }.with_info_air();
-        FullCode { code, rv_pos, base, ext }
+        FullCode { code, rv_pos, base, ext, base_checks: t.row_blocks * z, trimmed: [const { OnceLock::new() }; 16] }
+    }
+
+    /// The decoder's graph for a buffer that holds the bits of the redundancy versions in
+    /// `mask` (bit rv) and zeros elsewhere: the whole graph without the extension checks
+    /// whose own parity column is not among them. Same input layout as `code` (one LLR
+    /// per buffer position) and the same result: such a check's own bit has LLR 0 and is
+    /// in no other check, so every message it sends to its other bits is exactly 0 (the
+    /// min-sum minimum includes that 0); it only costs time (the whole graph is 2.5-4.4 x
+    /// slower per iteration than RV0's: rv0's mask gives RV0's checks alone).
+    pub fn code_for(&self, mask: u8) -> &Code {
+        self.trimmed[(mask & 15) as usize].get_or_init(|| {
+            let mut sent_col = vec![false; self.code.n];
+            for rv in (0..4).filter(|rv| mask >> rv & 1 == 1) {
+                for &p in &self.rv_pos[rv] {
+                    sent_col[self.code.sent[p as usize] as usize] = true;
+                }
+            }
+            let keep: Vec<bool> = (0..self.code.starts.len() - 1)
+                .map(|c| c < self.base_checks || sent_col[self.ext[c - self.base_checks].0 as usize])
+                .collect();
+            // the kept checks renumbered 0, 1, ... in their order
+            let mut new_id = vec![0u32; keep.len()];
+            let mut next = 0;
+            for (c, &k) in keep.iter().enumerate() {
+                new_id[c] = next;
+                next += k as u32;
+            }
+            let (chk, var): (Vec<u32>, Vec<u32>) = self.code.chk.iter().zip(&self.code.var)
+                .filter(|(c, _)| keep[**c as usize])
+                .map(|(c, v)| (new_id[*c as usize], *v))
+                .unzip();
+            let starts = check_starts(&chk);
+            Code { k: self.code.k, n: self.code.n, chk, var, starts, info: self.code.info.clone(), pivots: Vec::new(),
+                   reduced: Vec::new(), sent: self.code.sent.clone(), known: self.code.known.clone(),
+                   factor: self.code.factor, info_air: Vec::new() }.with_info_air()
+        })
     }
 
     /// Every column of the whole code (0 or 1): RV0's code's columns, then each
@@ -759,6 +800,19 @@ mod tests {
             chase += (f.code.decode(&buf).0.as_deref() == Some(&msg[..])) as usize;
         }
         assert!(ir >= 16 && chase <= 8, "IR {ir} / 20, chase {chase} / 20");
+        // the trimmed graph (code_for) decodes exactly as the whole one, faster
+        for (mask, rvs) in [(1u8, &[0usize][..]), (5, &[0, 2]), (8, &[3]), (15, &[0, 1, 2, 3])] {
+            let msg: Vec<u8> = (0..c.k / 8).map(|_| rng.next_u64() as u8).collect();
+            let mut buf = vec![0.0; f.code.sent.len()];
+            for &rv in rvs {
+                f.add_rv(rv, &rx(&f.encode_rv(&msg, rv).unwrap(), &mut rng), &mut buf);
+            }
+            assert_eq!(f.code_for(mask).decode(&buf), f.code.decode(&buf), "mask {mask}");
+        }
+        assert_eq!(f.code_for(1).starts.len(), c.starts.len(), "rv0 alone: RV0's checks");
+        // (the four versions together do not cover the whole buffer of 2/3: 4 x 2040 bits
+        // overlap; the checks of the columns none sends stay out)
+        assert!(f.code_for(15).starts.len() <= f.code.starts.len());
         // RV3 alone, clean
         let msg: Vec<u8> = (0..c.k / 8).map(|i| (i * 7) as u8).collect();
         let cw = f.encode_rv(&msg, 3).unwrap();

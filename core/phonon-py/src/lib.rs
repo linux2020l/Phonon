@@ -29,9 +29,15 @@ fn fountain_coefficients(image_id: u16, esi: u16, k: usize) -> Vec<bool> {
 
 /// LDPC: the edges (check, variable) of H, for comparing with ldpc.parity_check_edges.
 #[pyfunction]
-fn ldpc_edges(fec: &str) -> PyResult<(Vec<u32>, Vec<u32>)> {
-    let c = ldpc_code(fec)?;
+#[pyo3(signature = (fec, full=false))]
+fn ldpc_edges(fec: &str, full: bool) -> PyResult<(Vec<u32>, Vec<u32>)> {
+    let c = if full { &ldpc_full(fec)?.code } else { ldpc_code(fec)? };
     Ok((c.chk.clone(), c.var.clone()))
+}
+
+/// A 5G NR code with its whole base graph (redundancy versions, PROTOCOL 7.2).
+fn ldpc_full(fec: &str) -> PyResult<&'static ic::ldpc::FullCode> {
+    ic::ldpc::full_of(fec).ok_or_else(|| PyValueError::new_err(format!("{fec:?} has no redundancy versions")))
 }
 
 /// A code by FEC name (ldpc::NAMES: the 5G NR codes, and the regular ones as "-reg").
@@ -39,11 +45,16 @@ fn ldpc_code(fec: &str) -> PyResult<&'static ic::ldpc::Code> {
     ic::ldpc::code_of(fec).ok_or_else(|| PyValueError::new_err(format!("no LDPC code {fec:?}")))
 }
 
+/// The 255 bytes a codeword sends; rv 1..3: that redundancy version (5G NR codes only).
 #[pyfunction]
-fn ldpc_encode<'py>(py: Python<'py>, message: &[u8], fec: &str) -> PyResult<Bound<'py, PyBytes>> {
+#[pyo3(signature = (message, fec, rv=0))]
+fn ldpc_encode<'py>(py: Python<'py>, message: &[u8], fec: &str, rv: usize) -> PyResult<Bound<'py, PyBytes>> {
     let c = ldpc_code(fec)?;
-    c.encode(message)
-        .map(|cw| PyBytes::new(py, &cw))
+    if rv > 3 {
+        return Err(PyValueError::new_err(format!("redundancy version {rv} (0..3)")));
+    }
+    let cw = if rv == 0 { c.encode(message) } else { ldpc_full(fec)?.encode_rv(message, rv) };
+    cw.map(|cw| PyBytes::new(py, &cw))
         .ok_or_else(|| PyValueError::new_err(format!("message must be {} bytes", c.k / 8)))
 }
 
@@ -68,15 +79,15 @@ fn ofdm_modulate_block(name: &str, data: &[u8], papr_reduction: bool) -> PyResul
 /// (mode, width, height, cols, rows).
 #[pyfunction]
 #[pyo3(signature = (modem, fec, depth, n_blocks, first_block, image_id, layout, total_blocks,
-                    postamble=false, round=0))]
+                    postamble=false, round=0, rv=0))]
 #[allow(clippy::too_many_arguments)]
 fn header_encode<'py>(py: Python<'py>, modem: &str, fec: &str, depth: u8, n_blocks: u8,
                       first_block: u16, image_id: u16, layout: (u8, u16, u16, u8, u8), total_blocks: u16,
-                      postamble: bool, round: u8) -> PyResult<Bound<'py, PyBytes>> {
+                      postamble: bool, round: u8, rv: u8) -> PyResult<Bound<'py, PyBytes>> {
     let (mode, width, height, cols, rows) = layout;
     let h = ic::header::Header { modem: modem.into(), fec: fec.into(), depth, n_blocks, first_block,
                                  image_id, layout: ic::header::Layout { mode, width, height, cols, rows },
-                                 total_blocks, postamble, round };
+                                 total_blocks, postamble, round, rv };
     ic::header::encode(&h).map(|b| PyBytes::new(py, &b)).map_err(PyValueError::new_err)
 }
 
@@ -508,12 +519,12 @@ fn receive<'py>(py: Python<'py>, samples: Vec<f64>, listening: bool,
 #[pyfunction]
 #[pyo3(signature = (objects, layout, codec, modem, fec=None, depth=None, repair=None,
                     robust_preview=true, sequential=true, postamble=None, lead_in_s=0.0,
-                    fm_emphasis_comp=false, more=0, more_fraction=0.3, papr_db=None))]
+                    fm_emphasis_comp=false, more=0, more_fraction=0.3, papr_db=None, rv=0))]
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn transmit_objects(py: Python<'_>, objects: Vec<Vec<u8>>, layout: (u8, u16, u16, u8, u8), codec: u8, modem: &str,
                     fec: Option<&str>, depth: Option<usize>, repair: Option<f64>, robust_preview: bool,
                     sequential: bool, postamble: Option<bool>, lead_in_s: f64, fm_emphasis_comp: bool, more: usize,
-                    more_fraction: f64, papr_db: Option<f64>)
+                    more_fraction: f64, papr_db: Option<f64>, rv: u8)
                     -> PyResult<(Vec<f64>, Vec<(usize, usize, usize, usize, String, Vec<(usize, usize)>, Vec<(usize, usize)>)>)> {
     let mut p = ic::tx::TxParams::new(modem, fec, depth, repair)
         .ok_or_else(|| PyValueError::new_err(format!("unknown modem or FEC: {modem:?}, {fec:?}")))?;
@@ -523,6 +534,7 @@ fn transmit_objects(py: Python<'_>, objects: Vec<Vec<u8>>, layout: (u8, u16, u16
     p.lead_in_s = lead_in_s;
     p.fm_emphasis_comp = fm_emphasis_comp;
     p.papr_db = papr_db;   // live A/B of the PAPR targets only (TxParams.papr_db)
+    p.set_rv(rv).map_err(PyValueError::new_err)?;   // a repeat's redundancy version (PROTOCOL 7.2)
     let l = ic::header::Layout { mode: layout.0, width: layout.1, height: layout.2, cols: layout.3, rows: layout.4 };
     let refs: Vec<&[u8]> = objects.iter().map(|o| o.as_slice()).collect();
     let (sig, tl) = py.detach(|| ic::tx::transmit_objects(&refs, &l, codec, &p, more, more_fraction))
@@ -534,15 +546,15 @@ fn transmit_objects(py: Python<'_>, objects: Vec<Vec<u8>>, layout: (u8, u16, u16
 #[pyfunction]
 #[pyo3(signature = (objects, layout, codec, modem, fec=None, depth=None, repair=None,
                     robust_preview=true, sequential=true, postamble=None, lead_in_s=0.0,
-                    fm_emphasis_comp=false, more=0, more_fraction=0.3, papr_db=None))]
+                    fm_emphasis_comp=false, more=0, more_fraction=0.3, papr_db=None, rv=0))]
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn transmit_objects_bytes<'py>(py: Python<'py>, objects: Vec<Vec<u8>>, layout: (u8, u16, u16, u8, u8), codec: u8,
                                modem: &str, fec: Option<&str>, depth: Option<usize>, repair: Option<f64>,
                                robust_preview: bool, sequential: bool, postamble: Option<bool>, lead_in_s: f64,
-                               fm_emphasis_comp: bool, more: usize, more_fraction: f64, papr_db: Option<f64>)
+                               fm_emphasis_comp: bool, more: usize, more_fraction: f64, papr_db: Option<f64>, rv: u8)
                                -> PyResult<(Bound<'py, PyBytes>, Vec<(usize, usize, usize, usize, String, Vec<(usize, usize)>, Vec<(usize, usize)>)>)> {
     let (sig, tl) = transmit_objects(py, objects, layout, codec, modem, fec, depth, repair, robust_preview,
-                                     sequential, postamble, lead_in_s, fm_emphasis_comp, more, more_fraction, papr_db)?;
+                                     sequential, postamble, lead_in_s, fm_emphasis_comp, more, more_fraction, papr_db, rv)?;
     let bytes: Vec<u8> = sig.iter().flat_map(|v| v.to_le_bytes()).collect();
     Ok((PyBytes::new(py, &bytes), tl))
 }

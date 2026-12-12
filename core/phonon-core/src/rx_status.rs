@@ -440,7 +440,7 @@ mod tests {
     fn header(modem: &str, image_id: u16, mode: u8, postamble: bool) -> Header {
         Header { modem: modem.into(), fec: "ldpc23".into(), depth: 1, n_blocks: 1, first_block: 0,
                  image_id, layout: Layout { mode, width: 960, height: 720, cols: 1, rows: 1 },
-                 total_blocks: 1, postamble, round: 0 }
+                 total_blocks: 1, postamble, round: 0, rv: 0 }
     }
 
     fn preamble(h: Option<Header>) -> Event {

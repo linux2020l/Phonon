@@ -209,7 +209,7 @@ fn random_block(k: usize, depth: usize, rng: &mut Rng) -> (Vec<u8>, Vec<Vec<u8>>
 
 /// Codewords of a block that decoded to the message sent.
 fn count_ok(llr: &[f64], msgs: &[Vec<u8>], k: usize, depth: usize) -> usize {
-    let p = BlockParams { fec: fec_of_k(k), depth };
+    let p = BlockParams { fec: fec_of_k(k), depth, rv: 0 };
     let n = depth * ldpc::CODEWORD_BYTES;
     // (data and quality are used by RS only)
     let r = fec_decode_block(&llr[..n * 8], &p, 1);
@@ -625,7 +625,7 @@ fn papr_sweep(modems: &[String], only: Option<Vec<Option<f64>>>) {
 
 /// Which codewords of a block decoded to the message sent.
 fn ok_flags(llr: &[f64], msgs: &[Vec<u8>], k: usize, depth: usize) -> Vec<bool> {
-    let p = BlockParams { fec: fec_of_k(k), depth };
+    let p = BlockParams { fec: fec_of_k(k), depth, rv: 0 };
     let n = depth * ldpc::CODEWORD_BYTES;
     fec_decode_block(&llr[..n * 8], &p, 1).iter().zip(msgs)
         .map(|((m, _), sent)| m.as_deref() == Some(sent.as_slice())).collect()
@@ -794,7 +794,7 @@ fn file_block(args: &[String]) {
     let depth: usize = args[3].parse().unwrap();
     let k = ldpc::k_of(args.get(4).map_or("ldpc23", |s| s.as_str())).unwrap();
     let n_bytes = depth * ldpc::CODEWORD_BYTES;
-    let p = BlockParams { fec: fec_of_k(k), depth };
+    let p = BlockParams { fec: fec_of_k(k), depth, rv: 0 };
     for d in [-48i64, -24, -12, -6, -3, 0, 3, 6, 12, 24, 48] {
         let r = m.demodulate_block(&x, (start + d) as usize, n_bytes, 0.0, None, None).unwrap();
         let ok = fec_decode_block(&r.llr, &p, 1).iter().filter(|(m, _)| m.is_some()).count();

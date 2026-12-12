@@ -545,8 +545,8 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 ## 6. Before the format freeze
 
 - Review the packet / header / segment layout once more; remove the reserved header bytes
-  3 (the RS parity until 2026-12-10, DECISIONS D1), 16 and 17 (the custom band) with one
-  version bump.
+  16 and 17 (the custom band) with one version bump (byte 3, the RS parity until
+  2026-12-10, carries the redundancy version `rv` since 2026-12-12, DECISIONS D5).
 - Modem ids (DECISIONS C6): remove the retired ids, renumber in a fixed order, experimental
   modems to 200-254.
 - Reading older header versions: optional (today a receiver reads its own version only).

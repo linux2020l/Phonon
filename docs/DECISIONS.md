@@ -693,9 +693,31 @@ explicit action (stage 2, to be decided with the apps' design). Stage 1 part A (
 change): the core keeps the whole base graphs (`ldpc_nr.rs`; RV0's code is their first
 blocks, bit-exact: tx_check 332 / 332 identical, live regress 171 / 171) and has
 `ldpc::FullCode` (RV encoding, the whole graph's decoder); `fec-lab check`: the whole H =
-ldpc-toolbox's, every circulant = syndrome's, the RV positions = fec-lab's model. Part B
-(the header's `rv` in byte 3, transmitter, receiver and chase store on buffer positions,
-PROTOCOL 7.2 + vectors) is next.
+ldpc-toolbox's, every circulant = syndrome's, the RV positions = fec-lab's model.
+Part B (2026-12-12, RX-24; on air): the header's byte 3 is `rv` (PROTOCOL 5.1, 7.2: 0..3,
+0 with the regular codes; an older receiver refuses rv != 0 as garbage, so it loses such a
+repeat but never misreads it). The transmitter sends rv 0 unless asked (`TxParams.rv`,
+the API's `BuildOptions.rv`, Python `transmit_objects(rv=)`; no app UI: stage 2); rv 0
+is the base code's encoder, the audio unchanged. The receiver: rv 0 with nothing kept
+decodes exactly as before; another rv, or a sum with kept soft bits, goes on the circular
+buffer and is decoded by the whole graph **trimmed** to the checks the received versions
+reach (`FullCode::code_for`: an extension check whose own column was not sent passes
+exactly 0 to its other bits, so dropping it changes nothing; the whole graph costs
+2.5-4.4 x per iteration, the trimmed rv0 graph = RV0's code). The chase store keeps one
+2 kB slot per (codeword, rv) received, the same rv's copies summed in it (rv0 only: the
+memory of RX-23); the key has no rv, so all versions of a codeword meet. Rejected: a whole
+buffer per kept codeword (5-7 kB: 3.5 x fewer codewords in the same 16 MB for nothing on
+an rv0-only receiver). Checks: vectors `ldpc_*_rv1..3` and the header with rv 2;
+`test_spec.py` rebuilds every rv's rate matching from the text on the whole graph;
+receiver test: at the highest SNR where rv 0 + rv 0 loses the picture, rv 0 + rv 2
+decodes it; rv 3 alone (clean) decodes, rv 2 alone gives nothing.
+Measured in the real receiver (narrow-qpsk, 3432 B, 30 ppm, peak SNR, 1 dB steps, 20
+trials; two transmissions, every picture from): ssb chase (0+0) 4 dB, 0+2 3 (19/20),
+0+3 4; hf_moderate 8 (19/20), 7, 7-8 (6 dB: 6 / 16 / 13 of 20); fm_fading 6 (18/20),
+5, 6. One reception (2 dB steps, 10 trials): rv 3 alone = rv 0 alone (ssb 8, hf_moderate
+12, fm_fading 10 dB), rv 2 alone never. So a first IR repeat sends rv 2 (~1 dB over
+chase); rv 3 gains little after rv 0 (half of it is the message rv 0 carried) and is
+the late listener's version.
 
 ### D6. Beacon rounds alternate repeats and new symbols (2026-11-26)
 **Decision**: round sequence 0, 1, 0, 2, 0, 3, ...: the transmission itself (a late joiner

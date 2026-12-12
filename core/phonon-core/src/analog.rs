@@ -617,7 +617,7 @@ impl AnalogStream {
         let m = modem();
         let layout = Layout { mode: LAYOUT_IMAGE, width: w as u16, height: h as u16, cols: 1, rows: 1 };
         let hd = Header { modem: modem_name.into(), fec: "ldpc".into(), depth: 1, n_blocks: 1, first_block: 0,
-                          image_id, layout, total_blocks: 0, postamble: false, round: 0 };
+                          image_id, layout, total_blocks: 0, postamble: false, round: 0, rv: 0 };
         let kind = crate::receiver::header_kind(modem_name);
         let gap = (crate::tx::GAP_S * FS) as usize;
         let mut sig = vec![0.0; (crate::tx::LEAD_SILENCE_S * FS) as usize];
@@ -1124,7 +1124,7 @@ mod stream_tests {
         let nd = n_data(&m);
         let layout = Layout { mode: LAYOUT_IMAGE, width: w as u16, height: h as u16, cols: 1, rows: 1 };
         let hd = Header { modem: modem_name.into(), fec: "ldpc".into(), depth: 1, n_blocks: 1, first_block: 0,
-                          image_id, layout, total_blocks: 0, postamble: false, round: 0 };
+                          image_id, layout, total_blocks: 0, postamble: false, round: 0, rv: 0 };
         let kind = crate::receiver::header_kind(modem_name);
         let gap = (crate::tx::GAP_S * FS) as usize;
         let mut sig = vec![0.0; (crate::tx::LEAD_SILENCE_S * FS) as usize];

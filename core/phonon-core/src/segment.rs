@@ -5,6 +5,7 @@
 //! thresholds: DECISIONS B and DESIGN (the first Python receiver's docstrings, tag
 //! python-reference-last, python/phonon/pipeline.py, have the longer story).
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use rustfft::num_complex::Complex64;
@@ -13,7 +14,8 @@ use crate::echo::{self, EchoBlock};
 use crate::ofdm::OfdmModem;
 use crate::ofdm_rx::DemodResult;
 use crate::chase;
-use crate::rx::{channel_prior, codeword_llrs, fec_decode_block, fec_decode_codewords, BlockParams, Event, RxState};
+use crate::rx::{add_air, buffer_len, channel_prior, codeword_llrs, fec_decode_block, fec_decode_buffers, BlockParams, Event,
+                RxState};
 use crate::signals::{fsk_demodulate_block, FskParams};
 
 pub const MAX_TIMING_STEP: f64 = 48.0;
@@ -223,15 +225,26 @@ impl SegmentDecoder {
         }
         let cw = codeword_llrs(&d.llr, &self.p);
         let n = crate::ldpc::N;
-        let mut sum = Vec::with_capacity(lost.len() * n);
+        let len = buffer_len(&self.p);
+        // each lost codeword's sum on its circular buffer: this copy (version p.rv) and the
+        // kept versions at their positions; grouped by the set of versions (one decoder
+        // graph per set: FullCode::code_for)
+        let mut groups: BTreeMap<u8, (Vec<usize>, Vec<f64>)> = BTreeMap::new();
+        let mut this: Vec<f64> = vec![0.0; n];
         for &j in &lost {
-            let start = sum.len();
-            sum.extend(cw[j * n..(j + 1) * n].iter().map(|v| v * w));
-            st.chase.add_earlier(&self.chase_key(b, j), &mut sum[start..]);
+            let mut buf = vec![0.0; len];
+            this.iter_mut().zip(&cw[j * n..(j + 1) * n]).for_each(|(t, v)| *t = v * w);
+            add_air(&self.p, self.p.rv, &this, &mut buf);
+            let mask = (1 << self.p.rv) | st.chase.add_earlier(&self.chase_key(b, j), |rv, v| add_air(&self.p, rv, v, &mut buf));
+            let g = groups.entry(mask).or_default();
+            g.0.push(j);
+            g.1.extend_from_slice(&buf);
         }
-        for (&j, r) in lost.iter().zip(fec_decode_codewords(&sum, &self.p, 0)) {
-            if RxState::codeword_usable(r.0.as_deref(), &self.p, self.image_id) {
-                results[j] = r;
+        for (mask, (js, bufs)) in groups {
+            for (j, r) in js.into_iter().zip(fec_decode_buffers(&bufs, mask, &self.p, 0)) {
+                if RxState::codeword_usable(r.0.as_deref(), &self.p, self.image_id) {
+                    results[j] = r;
+                }
             }
         }
     }
@@ -252,7 +265,7 @@ impl SegmentDecoder {
                 } else if let Some(w) = w {
                     let cw = cw.get_or_insert_with(|| codeword_llrs(&x.demod.llr, &self.p));
                     let v: Vec<f64> = cw[j * n..(j + 1) * n].iter().map(|v| v * w).collect();
-                    st.chase.record(k, &v);
+                    st.chase.record(k, self.p.rv, &v);
                 }
             }
         }

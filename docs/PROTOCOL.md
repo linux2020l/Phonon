@@ -194,7 +194,7 @@ gives its direction). Details in `sync.rs`'s module comment.
 | 0 | 1 | version | 8 |
 | 1 | 1 | modem_id | index into MODEM_IDS (16.1) |
 | 2 | 1 | fec_id | 4 ldpc (7/8), 5 ldpc23, 6 ldpc12 (5G NR, 7.2); 1-3 the regular codes, received only (7.2a); 0 retired (packet RS until 2026-12-10, DECISIONS D1) |
-| 3 | 1 | reserved | 0 (fec_param, the RS parity, until 2026-12-10) |
+| 3 | 1 | rv | redundancy version 0..3 of the segment's codewords (7.2); 0 with the regular codes (ids 1-3). Since 2026-12-12 (DECISIONS D5); the RS parity until 2026-12-10 |
 | 4 | 1 | depth | D, codewords per block, >= 1 |
 | 5 | 1 | n_blocks | blocks in this segment |
 | 6 | 2 | first_block | index of this segment's first block in the transmission |
@@ -207,14 +207,14 @@ gives its direction). Details in `sync.rs`'s module comment.
 | 17 | 1 | reserved | 0 (its high edge) |
 | 18 | 2 | total_blocks | blocks in the whole transmission (all parts); 0 = unknown |
 | 20 | 1 | flags | bit 0: postamble (3.5); other bits 0 when sent, ignored when received |
-| 21 | 1 | round | 0 = the transmission itself, r = "send more" round r (9); identical repeats (beacon, "send again") keep the same round |
+| 21 | 1 | round | 0 = the transmission itself, r = "send more" round r (9); repeats of a transmission (beacon, "send again") keep the same round (and may change rv) |
 | 22 | 2 | crc16 | CRC-16/CCITT-FALSE of bytes 0..21 |
 
 Protection: the 24 bytes + 16 Reed-Solomon parity bytes (shortened RS, 1) = **40 bytes
 on air**. Receiver validation (a header failing any rule is garbage): RS decodes, CRC
 matches, version = 8, modem_id names a modem (not a retired id), fec_id names a FEC (1-6),
 depth >= 1, layout_mode <= 3, `first_block + n_blocks <=
-total_blocks` when total_blocks > 0, bytes 3, 16 and 17 = 0.
+total_blocks` when total_blocks > 0, rv <= 3 (and 0 with fec ids 1-3), bytes 16 and 17 = 0.
 
 ### 5.2 Modulation of the header
 
@@ -409,11 +409,27 @@ Sent: the 2040 bits x_c for c = 2Z, 2Z+1, ... in this order, skipping the filler
 (redundancy version 0 of 38.212 5.4.2.1), packed MSB first into 255 bytes. The first 2Z
 columns and the parity past the 2040th sent bit are punctured (never sent).
 
+**Redundancy versions** (header field `rv`, 5.1; 38.212 5.4.2.1 with N_cb = the whole
+buffer, no limited buffer). The same code extended to the WHOLE base graph (BG1 46 x 68
+blocks, BG2 42 x 52; n = 68 Z or 52 Z columns, the shifts of the same table): x is the
+unique codeword of that H with the same message and fillers. Its first `columns` columns
+are exactly the x above (the extension rows each add one new parity column, the XOR of
+the bits of its row, 38.212's identity part). The circular buffer is columns 2Z .. n-1
+(N_cb = 66 Z on BG1, 50 Z on BG2); rv sends 2040 bits from buffer position
+k0 = (0, 17, 33, 56)[rv] Z (BG1) or (0, 13, 25, 43)[rv] Z (BG2) on: x_c for
+c = 2Z + (k0 + j) mod N_cb, j = 0, 1, ..., skipping the fillers, until 2040 bits are taken
+(wrapping past the end of the buffer), packed MSB first into 255 bytes. rv 0 is the
+codeword above. Every codeword of a segment uses its header's rv; the receiver may add the
+soft bits of the same codeword's receptions with any rv at their buffer positions and
+decode the whole graph (receiver behaviour: weighted as in 15). rv 3 alone decodes on a
+good channel (it holds the message bits); rv 1 and rv 2 alone mostly not (parity).
+Which rv a repeat sends is transmitter policy (DECISIONS D5): a transmission sends rv 0.
+
 Receiver behaviour (not normative): the decoder of 7.2a on this H; punctured bits start
 with LLR 0, fillers as known zeros; normalization factor 0.75 for ldpc12, 0.8 for ldpc23 and
 ldpc (DESIGN E39).
 
-Locked by the three codeword vectors (17); the circulant table (`ldpc_nr.rs`, generated
+Locked by the three codeword vectors and the three codes' rv 1-3 vectors (17); the circulant table (`ldpc_nr.rs`, generated
 from ldpc-toolbox's 38.212 tables) is checked against a second source (syndrome's 38.212
 tables) by `core/fec-lab check`, and `python/tests/test_spec.py` rebuilds the bit layout
 and the rate matching from this text.
@@ -725,8 +741,10 @@ Not normative, but what the reference receiver relies on:
    of the segment it describes (a real preamble of that segment wins).
 4. Packets with a good CRC go to the object's fountain decoder; `RxMemory` keeps
    unfinished pictures by image_id across transmissions, and the soft bits of failed LDPC
-   codewords may be kept by (image_id, round, settings, block, codeword) so an identical
-   repeat that fails again is decoded from the sum (Chase combining: planned, DECISIONS D5).
+   codewords are kept by (image_id, round, settings, block, codeword; not rv), on the
+   positions of the redundancy versions' buffer (7.2), so a repeat of the same codeword
+   (the same rv: Chase combining; another rv: incremental redundancy) that fails again is
+   decoded from the weighted sum of the receptions (DECISIONS D5).
 5. Streaming (`stream.rs`): the same, block by block as the audio arrives, two bands
    (audible, ultra) in parallel; a final batch pass over the kept audio when a
    transmission ends incomplete.
@@ -757,9 +775,11 @@ FEC_IDS: 0 retired (packet RS until 2026-12-10, DECISIONS D1), 1 ldpc-reg, 2 ldp
   wrapped, sealed, signed) or, for a modem, needs a NEW modem id.
 - Exception while not frozen (author's decision, 2026-11-26): changes may break old
   recordings (the air notch did); the reference receiver reads header v8 only.
-- The header's reserved bytes 3, 16, 17 (freed 2026-12-10: the RS parity, the custom
-  band) must be 0 and are refused otherwise, so they cannot carry a new field for old
-  receivers; they go when the header is tidied before the freeze (ROADMAP 6). Bits 1-7 of
+- The header's reserved bytes 16, 17 (freed 2026-12-10: the custom band) must be 0 and
+  are refused otherwise, so they cannot carry a new field for old receivers; they go when
+  the header is tidied before the freeze (ROADMAP 6). Byte 3 (freed the same day: the RS
+  parity) carries rv since 2026-12-12: a receiver of RX-23 or older refuses rv != 0 as
+  garbage, so a repeat with another rv is lost to it, never misread. Bits 1-7 of
   `flags` (sent 0, ignored on receive) are for features old receivers may ignore; a
   field they must understand needs a new header version.
 - Every change to a normative part must update this document, its test vector, and
@@ -816,15 +836,15 @@ All computed by running the reference code (the Rust core), never typed in:
 - `core/phonon-core/tests/vectors.json` (written by `cargo run --release -p phonon-core
   --example make_vectors`, computed in `core/phonon-core/tests/common/make_vectors.rs`,
   checked by `cargo test -p phonon-core --test vectors`):
-  packet, header (with postamble flag and round), the six LDPC codewords (5G NR and
-  regular), interleaved block (4 ldpc codewords, 5G NR), a fountain repair symbol, OFDM blocks (narrow BPSK with the carrier turn / QPSK / 16QAM,
+  packet, header (with postamble flag, round and rv 2), the six LDPC codewords (5G NR and
+  regular), the 5G NR codes' redundancy versions 1-3 (`ldpc_*_rv1..3`), interleaved block (4 ldpc codewords, 5G NR), a fountain repair symbol, OFDM blocks (narrow BPSK with the carrier turn / QPSK / 16QAM,
   room QPSK, air 16QAM / 1024QAM, ultra QPSK; no PAPR reduction), fsk4 block, robust header
   signal, the air header's block bytes and signal (no PAPR reduction, unturned), both preambles, wrapped file, analog meta frame, analog training values, analog
   block split, ultra shift-up of a known baseband, air pilot tone, the header kind of every
   modem (5 "Which"; TX-7). Bytes as SHA-256 + the
   first bytes; signals as SHA-256 of round(x * 2^24) (int32) + the first samples.
 - An independent implementation from this document's text: `python/tests/test_spec.py`
-  (regular LDPC H and encoder, the 5G NR bit layout and rate matching, fountain, packet, header with own CRC-16 and RS, the robust header's
+  (regular LDPC H and encoder, the 5G NR bit layout and rate matching with every redundancy version, fountain, packet, header with own CRC-16 and RS, the robust header's
   hopping 4-FSK and `fsk4`, OFDM blocks, preambles), compared with the core.
 - sealed blob and signed v2 blob: the core's libsodium vectors (`crypto.rs`, `signing.rs`)
   and `python/tests/test_core_checks.py` (both ways with PyNaCl, an independent libsodium
