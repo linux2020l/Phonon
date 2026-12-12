@@ -17,26 +17,57 @@ goes through channel.py:
   3. check NAME DIR   files the program saved in DIR are matched to the points by their
                       modification time (a file belongs to the point playing, or in the
                       gap after it, when it was written): pictures received per SNR.
+                      Right for programs that save every reception under a new name
+                      (MMSSTV); see --watch for those that overwrite (EasyPal).
+
+play --record-rx: OUR modems through the same path. Phonon's receiver keeps unfinished
+pictures across transmissions, so a listening app would let a weak trial grow from the
+earlier ones (EasyPal cannot: an unfair advantage). Instead, while each point plays, CABLE
+Output is recorded to out/loopback/NAME/rx_wav/KKKK.wav (piece by piece), and decode NAME
+then runs tools/decode.py on each WAV separately (no memory between trials): received =
+exit code 0 (every CRC right). Same channel, same cable, same real time as EasyPal.
+
+play --watch DIR ... (the program's "received" folder first, then any "partial" folders):
+one background thread looks at the folders once a second and logs every new or rewritten
+file to out/loopback/NAME/events.csv (unix_time = the file's modification time, folder,
+name, size); each new file in the first folder is also copied to out/loopback/NAME/rx/.
+EasyPal needs it: it overwrites a file of the same name, so its folders keep only the
+last reception of each file. check NAME --events counts from that log: received (a write
+in the received folder), partial (only writes elsewhere: EasyPal's Corrupt holds the file
+being assembled, rewritten every second, and a "BSR" request when it stays incomplete),
+nothing. check ... --sent FILE ... compares the copies in rx/ with the files sent, byte
+for byte.
 
 Real time: each point lasts as long as the transmission plus the gap. Only the virtual
 cable is used: no speaker, no microphone. One cable is enough: record and play never run
-at the same time. Usage (python/):
+at the same time. Nothing heavy on the computer meanwhile: a simulation on 8 of 16
+threads during an EasyPal grid (2026-12-11) broke receptions that pass unloaded.
+Usage (python/):
 
     & $py lab/loopback_bench.py devices
     & $py lab/loopback_bench.py record easypal_mode1
     & $py lab/loopback_bench.py play easypal_mode1 --channels fm ssb --snrs 0 4 8 --trials 3
     & $py lab/loopback_bench.py check easypal_mode1 "C:/.../EasyPal/Rx Pictures"
     & $py lab/loopback_bench.py check mmsstv_robot36 "C:/.../MMSSTV/History" --ref ../samples/test_card.png
+    & $py lab/loopback_bench.py play easypal_B_16 --also easypal_B_16_b easypal_B_16_c --gap-s 44 `
+        --watch "$env:APPDATA/EasyPal/Autosave" "$env:APPDATA/EasyPal/Corrupt" ...
+    & $py lab/loopback_bench.py check easypal_B_16 --events --sent ../out/loopback/test_card.bin ...
+    & $py lab/loopback_bench.py play ours_qpsk --channels fm ssb --snrs 6 8 10 --trials 3 `
+        --gap-s 2 --record-rx
+    & $py lab/loopback_bench.py decode ours_qpsk
 
 A first play with --snrs 40 must give every picture: if not, the cable, the levels or the
 program's settings are wrong, not the modem.
 """
 
 import argparse
+import csv
 import dataclasses
 import json
 import queue
+import shutil
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -54,6 +85,11 @@ PLAY_DEVICE = "CABLE In 16ch"
 REC_DEVICE = "CABLE Output"     # what the program sends into CABLE Input
 HOSTAPI = "Windows WASAPI"      # 48 kHz on this cable (MME / DirectSound show 44.1)
 LEVEL_RMS = 0.1                 # -20 dBFS: a sound card input level with headroom
+# PortAudio's "high" latency (larger buffers) for every stream: with the default ("low")
+# the cable lost ~10 ms of audio about once per 38 s recording (exact zeros, 2026-12-12:
+# 12 of 84 of our points failed only through the cable, each with a gap inside the
+# transmission), and EasyPal's grids had the same drops. Latency costs nothing here.
+LATENCY = "high"
 
 
 def find_device(name: str, output: bool) -> int:
@@ -89,7 +125,7 @@ def record(name: str, max_s: float, silence_s: float, threshold_dbfs: float) -> 
     started, quiet, written = False, 0.0, 0.0
     print("waiting for the program to transmit into CABLE Input ...", flush=True)
     with audio_io.WavWriter(path, FS) as w, sd.InputStream(
-            device=dev, samplerate=FS, channels=2, blocksize=FS // 10,
+            device=dev, samplerate=FS, channels=2, blocksize=FS // 10, latency=LATENCY,
             callback=lambda data, *_: q.put_nowait(data[:, 0].copy())):
         while written < max_s:
             piece = q.get(timeout=5)
@@ -107,12 +143,118 @@ def record(name: str, max_s: float, silence_s: float, threshold_dbfs: float) -> 
     print(f"{path}: {written:.1f} s")
 
 
+EVENT_FIELDS = ["unix_time", "folder", "name", "size"]
+
+
+class Watcher:
+    """Logs every new or rewritten file in dirs to events (CSV, EVENT_FIELDS) and copies
+    each new or rewritten file of dirs[0] (the program's "received" folder) to rx_dir.
+
+    One thread for the whole run, polling once a second: only a directory listing and
+    each file's size and time, so it takes no CPU from the program decoding in real time.
+    Files already there at the start are not events. Use as a context manager: the thread
+    stops and the log is closed at the end, also on an error or Ctrl+C."""
+
+    def __init__(self, dirs: list[Path], events: Path, rx_dir: Path, period_s: float = 1.0):
+        self.dirs, self.events, self.rx_dir, self.period_s = dirs, events, rx_dir, period_s
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def _scan(self) -> dict[tuple[int, str], tuple[int, int]]:
+        """(folder index, file name) -> (modification time in ns, size)."""
+        seen = {}
+        for i, d in enumerate(self.dirs):
+            try:
+                paths = list(d.iterdir())
+            except OSError:   # a folder briefly locked: the next poll sees it
+                continue
+            for p in paths:
+                try:
+                    if p.is_file():
+                        st = p.stat()
+                        seen[(i, p.name)] = (st.st_mtime_ns, st.st_size)
+                except OSError:   # deleted between the listing and the look
+                    pass
+        return seen
+
+    def poll(self) -> None:
+        """One look at the folders: log (and copy) what changed since the last one. A
+        file that cannot be copied yet (the program still writing it) is not marked seen,
+        so the next poll tries again; its event is logged only with a good copy."""
+        for key, (mtime_ns, size) in self._scan().items():
+            if self._seen.get(key) == (mtime_ns, size):
+                continue
+            i, fname = key
+            t = mtime_ns / 1e9
+            if i == 0:
+                try:
+                    shutil.copyfile(self.dirs[0] / fname, self.rx_dir / f"{t:.3f}_{fname}")
+                except OSError:
+                    continue
+            self._writer.writerow([f"{t:.3f}", self.dirs[i].name, fname, size])
+            self._log.flush()
+            self._seen[key] = (mtime_ns, size)
+
+    def _run(self) -> None:
+        while not self._stop.wait(self.period_s):
+            self.poll()
+
+    def __enter__(self) -> "Watcher":
+        self.rx_dir.mkdir(parents=True, exist_ok=True)
+        new = not self.events.exists()
+        self._log = self.events.open("a", newline="", encoding="utf-8")
+        self._writer = csv.writer(self._log)
+        if new:
+            self._writer.writerow(EVENT_FIELDS)
+        self._seen = self._scan()
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self._stop.set()
+        self._thread.join()
+        self.poll()   # what the program wrote during the last second
+        self._log.close()
+
+
+def play_and_record(sig: np.ndarray, play_dev: int, rec_dev: int, path: Path) -> None:
+    """Play sig into play_dev and record rec_dev meanwhile into the WAV at path, piece by
+    piece (never whole in memory), until 1 s after the playback ends."""
+    import sounddevice as sd
+    q: queue.Queue = queue.Queue(maxsize=400)   # bounded: ~40 s of 0.1 s pieces
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # put_nowait raises queue.Full in the callback if the writer ever stalls: the error
+    # shows (sounddevice prints it) instead of pieces silently missing from the WAV
+    with audio_io.WavWriter(path, FS) as w, sd.InputStream(
+            device=rec_dev, samplerate=FS, channels=2, blocksize=FS // 10, latency=LATENCY,
+            callback=lambda data, *_: q.put_nowait(data[:, 0].copy())):
+        sd.play(np.stack([sig, sig], axis=1).astype(np.float32), FS, device=play_dev,
+                latency=LATENCY)
+        end = time.time() + len(sig) / FS + 1.0
+        while time.time() < end:
+            try:
+                w.write(q.get(timeout=0.5))
+            except queue.Empty:   # no piece in 0.5 s: look at the clock again
+                pass
+        sd.wait()
+        while not q.empty():      # what arrived after the last look
+            w.write(q.get_nowait())
+
+
 def play(name: str, channels: list[str], snrs: list[float], trials: int, ppm: float,
-         gap_s: float, seed: int, also: list[str] = ()) -> None:
-    """also: more recordings (other files, the same mode) taken in turn with name's, so
-    two neighbouring points never send the same file. EasyPal can complete a file from
-    the segments of several transmissions of it (its BSR / fix): the same file again and
-    again would let it add up segments across points, which no other system here gets."""
+         gap_s: float, seed: int, also: list[str] = (), watch: list[Path] = (),
+         record_rx: bool = False) -> None:
+    """also: more recordings (other files, the same mode) taken in turn with name's.
+    EasyPal silently drops a file it received less than ~3.5 min before (no write at all,
+    2026-12-11: sent at 30 dB 2 min after a reception, nothing; 3.3 min after, received),
+    so the same file must not come back sooner than ~4 min: with 3 recordings, a point
+    (transmission + ~4 s of padding + gap) of >= 80 s. It does not add up segments
+    across transmissions (20 dB: the same file 4 times 1/4, three files in turn 3/4).
+    watch: folders to log during the run (see the module docstring and Watcher)."""
+    if watch:
+        with Watcher(list(watch), OUT / name / "events.csv", OUT / name / "rx"):
+            play(name, channels, snrs, trials, ppm, gap_s, seed, also, record_rx=record_rx)
+        return
     import sounddevice as sd
     sources = [name, *also]
     pad = np.zeros(int(2 * FS))   # 2 s of channel noise before and after: the receiver
@@ -137,9 +279,12 @@ def play(name: str, channels: list[str], snrs: list[float], trials: int, ppm: fl
             rx = channel.simulate(sigs[src], model, FS, snr, rng, "peak")
             rx = np.clip(rx * (LEVEL_RMS / (np.sqrt(np.mean(rx ** 2)) + 1e-12)), -1, 1)
             t0 = time.time()
-            jf.write(json.dumps({"start": t0, "channel": cname, "snr_db": snr, "trial": trial,
-                                 "seconds": len(rx) / FS, "ppm": ppm,
-                                 "source": sources[src]}) + "\n")
+            row = {"start": t0, "channel": cname, "snr_db": snr, "trial": trial,
+                   "seconds": len(rx) / FS, "ppm": ppm, "source": sources[src]}
+            if record_rx:
+                # the start time in the name: a second run never overwrites the first's
+                row["wav"] = f"{t0:.0f}_{k:04d}.wav"
+            jf.write(json.dumps(row) + "\n")
             jf.flush()
             print(f"[{k + 1}/{len(points)}] {cname} SNR {snr:g} dB trial {trial + 1} "
                   f"{sources[src]}  "
@@ -150,8 +295,13 @@ def play(name: str, channels: list[str], snrs: list[float], trials: int, ppm: fl
             sd._terminate()
             sd._initialize()
             dev = find_device(PLAY_DEVICE, output=True)
-            sd.play(np.stack([rx, rx], axis=1).astype(np.float32), FS, device=dev)
-            sd.wait()
+            if record_rx:
+                play_and_record(rx, dev, find_device(REC_DEVICE, output=False),
+                                OUT / name / "rx_wav" / row["wav"])
+            else:
+                sd.play(np.stack([rx, rx], axis=1).astype(np.float32), FS, device=dev,
+                        latency=LATENCY)
+                sd.wait()
             time.sleep(gap_s)
 
 
@@ -169,31 +319,109 @@ def psnr(path: Path, ref: Path) -> float | None:
     return 99.0 if mse == 0 else 10 * np.log10(255 ** 2 / mse)
 
 
-def check(name: str, folder: Path, ref: Path | None = None) -> None:
-    rows = [json.loads(line) for line in (OUT / name / "journal.jsonl").open()]
-    rows.sort(key=lambda r: r["start"])
-    files = sorted((p.stat().st_mtime, p) for p in folder.iterdir() if p.is_file())
-    got, quality = {}, {}
-    for i, r in enumerate(rows):
-        end = rows[i + 1]["start"] if i + 1 < len(rows) else r["start"] + r["seconds"] + 60
-        hit = [p for t, p in files if r["start"] <= t < end]
-        key = (r["channel"], r["snr_db"])
-        got.setdefault(key, []).append(bool(hit))
-        if ref is not None and hit:
-            q = psnr(hit[-1], ref)   # the last file written for this point
-            if q is not None:
-                quality.setdefault(key, []).append(q)
-    snrs = sorted({s for _, s in got})
-    print(f"pictures received (of trials), {name}, peak SNR in 3 kHz")
+def point_windows(rows: list[dict]) -> list[tuple[dict, float, float]]:
+    """Each journal point with its time window: from its start to the next point's
+    (a file written during the transmission or in the gap after it belongs to it)."""
+    rows = sorted(rows, key=lambda r: r["start"])
+    return [(r, r["start"], rows[i + 1]["start"] if i + 1 < len(rows)
+             else r["start"] + r["seconds"] + 60) for i, r in enumerate(rows)]
+
+
+def read_events(path: Path) -> list[tuple[float, str, str]]:
+    """events.csv -> (time, folder, file name). utf-8-sig: an older log written by
+    PowerShell starts with a byte-order mark."""
+    with path.open(encoding="utf-8-sig", newline="") as f:
+        return [(float(e["unix_time"]), e["folder"], e["name"]) for e in csv.DictReader(f)]
+
+
+def event_outcomes(rows: list[dict], events: list[tuple[float, str, str]],
+                   received: str) -> list[tuple[dict, str]]:
+    """Each point -> "received" (a write in the received folder in its window),
+    "partial" (writes only in other folders) or "nothing"."""
+    out = []
+    for r, t0, t1 in point_windows(rows):
+        folders = {f for t, f, _ in events if t0 <= t < t1}
+        out.append((r, "received" if received in folders else "partial" if folders else "nothing"))
+    return out
+
+
+def print_table(title: str, cells: dict[tuple[str, float], list], fmt) -> None:
+    snrs = sorted({s for _, s in cells})
+    print(title)
     print(f"  {'channel':14s} " + " ".join(f"{s:>5g}" for s in snrs))
-    for c in dict.fromkeys(c for c, _ in got):
-        cells = [got.get((c, s)) for s in snrs]
-        print(f"  {c:14s} " + " ".join(f"{sum(v)}/{len(v)}".rjust(5) if v else "    -" for v in cells))
-    if ref is not None:
-        print(f"mean PSNR (dB) of the pictures received, against {ref.name}")
-        for c in dict.fromkeys(c for c, _ in got):
-            cells = [quality.get((c, s)) for s in snrs]
-            print(f"  {c:14s} " + " ".join(f"{np.mean(v):5.1f}" if v else "    -" for v in cells))
+    for c in dict.fromkeys(c for c, _ in cells):
+        print(f"  {c:14s} " + " ".join(fmt(cells[(c, s)]).rjust(5) if (c, s) in cells
+                                       else "    -" for s in snrs))
+
+
+def check(name: str, folder: Path | None, ref: Path | None = None,
+          events: Path | None = None, received: str = "Autosave",
+          sent: list[Path] = ()) -> None:
+    rows = [json.loads(line) for line in (OUT / name / "journal.jsonl").open()]
+    got, partial, quality = {}, {}, {}
+    if events is not None:
+        for r, outcome in event_outcomes(rows, read_events(events), received):
+            key = (r["channel"], r["snr_db"])
+            got.setdefault(key, []).append(outcome == "received")
+            partial.setdefault(key, []).append(outcome == "partial")
+    else:
+        files = sorted((p.stat().st_mtime, p) for p in folder.iterdir() if p.is_file())
+        for r, t0, t1 in point_windows(rows):
+            hit = [p for t, p in files if t0 <= t < t1]
+            key = (r["channel"], r["snr_db"])
+            got.setdefault(key, []).append(bool(hit))
+            if ref is not None and hit:
+                q = psnr(hit[-1], ref)   # the last file written for this point
+                if q is not None:
+                    quality.setdefault(key, []).append(q)
+    count = lambda v: f"{sum(v)}/{len(v)}"
+    print_table(f"pictures received (of trials), {name}, peak SNR in 3 kHz", got, count)
+    if events is not None:
+        print_table("partial: the program started to assemble the file but did not finish",
+                    partial, count)
+    if quality:
+        print_table(f"mean PSNR (dB) of the pictures received, against {ref.name}", quality,
+                    lambda v: f"{np.mean(v):.1f}")
+    if sent:
+        # Received copies (play --watch) against the files sent: a program that saves a
+        # wrong file would otherwise count as a reception.
+        want = {p.read_bytes() for p in sent}
+        copies = sorted((OUT / name / "rx").glob("*")) if (OUT / name / "rx").exists() else []
+        bad = [p.name for p in copies if p.read_bytes() not in want]
+        print(f"received copies in rx/: {len(copies)}, identical to a file sent: "
+              f"{len(copies) - len(bad)}" + (f"; differ: {', '.join(bad)}" if bad else ""))
+
+
+def decode_outcomes(rows: list[dict], wav_dir: Path, run) -> dict[tuple[str, float], list[bool]]:
+    """(channel, SNR) -> received per trial, for the journal rows recorded with
+    --record-rx; run(wav_path) -> True when that recording decodes alone."""
+    got: dict[tuple[str, float], list[bool]] = {}
+    for r in rows:
+        if "wav" in r:
+            got.setdefault((r["channel"], r["snr_db"]), []).append(run(wav_dir / r["wav"]))
+    return got
+
+
+def decode(name: str) -> None:
+    """Each recording of play --record-rx through tools/decode.py on its own (a new
+    process: nothing kept between trials); received = exit code 0."""
+    import subprocess
+    import tempfile
+    rows = [json.loads(line) for line in (OUT / name / "journal.jsonl").open()]
+    tool = Path(__file__).resolve().parents[1] / "tools" / "decode.py"
+
+    def run(wav: Path) -> bool:
+        with tempfile.TemporaryDirectory() as tmp:
+            # a file name, not the folder: decode.py reads a dot in a folder name as an
+            # extension (our modems send a picture: .png)
+            done = subprocess.run([sys.executable, str(tool), str(wav), str(Path(tmp) / "rx.png")],
+                                  capture_output=True, text=True)
+        print(f"  {wav.name}: {'ok' if done.returncode == 0 else 'not received'}", flush=True)
+        return done.returncode == 0
+
+    got = decode_outcomes(rows, OUT / name / "rx_wav", run)
+    print_table(f"pictures received (of trials), {name}, peak SNR in 3 kHz", got,
+                lambda v: f"{sum(v)}/{len(v)}")
 
 
 def main() -> int:
@@ -215,20 +443,38 @@ def main() -> int:
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--also", nargs="*", default=[], help="more recordings of other files, "
                    "taken in turn (see play)")
+    p.add_argument("--watch", nargs="+", type=Path, default=[], help="folders to log during "
+                   "the run, the program's received folder first (events.csv, rx/)")
+    p.add_argument("--record-rx", action="store_true", help="record CABLE Output during "
+                   "each point to rx_wav/ (our modems; then: decode NAME)")
+    d = sub.add_parser("decode")
+    d.add_argument("name")
     c = sub.add_parser("check")
     c.add_argument("name")
-    c.add_argument("folder", type=Path)
+    c.add_argument("folder", type=Path, nargs="?", help="the program's received folder "
+                   "(matched by modification time; not with --events)")
     c.add_argument("--ref", type=Path, help="the picture sent: PSNR of each received one "
                    "(for SSTV programs, which always give a picture)")
+    c.add_argument("--events", type=Path, nargs="?", const=True, help="count from an event "
+                   "log instead: out/loopback/NAME/events.csv, or the file given")
+    c.add_argument("--received", default="Autosave", help="the event log's received folder")
+    c.add_argument("--sent", type=Path, nargs="+", default=[], help="the files sent: the "
+                   "copies in rx/ are compared with them byte for byte")
     a = ap.parse_args()
     if a.cmd == "devices":
         devices()
     elif a.cmd == "record":
         record(a.name, a.max_s, a.silence_s, a.threshold_dbfs)
     elif a.cmd == "play":
-        play(a.name, a.channels, a.snrs, a.trials, a.ppm, a.gap_s, a.seed, a.also)
+        play(a.name, a.channels, a.snrs, a.trials, a.ppm, a.gap_s, a.seed, a.also, a.watch,
+             a.record_rx)
+    elif a.cmd == "decode":
+        decode(a.name)
     else:
-        check(a.name, a.folder, a.ref)
+        events = OUT / a.name / "events.csv" if a.events is True else a.events
+        if (events is None) == (a.folder is None):
+            ap.error("check needs either a folder or --events")
+        check(a.name, a.folder, a.ref, events, a.received, a.sent)
     return 0
 
 

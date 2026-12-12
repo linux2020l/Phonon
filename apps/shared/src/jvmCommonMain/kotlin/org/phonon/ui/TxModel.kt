@@ -151,6 +151,8 @@ object TxModel {
     fun upToDate(): Boolean = !encoding && builtKey == key()
     var builtKey by mutableStateOf<List<Any?>?>(null)
     var airtime by mutableStateOf(0.0)
+    /** The interleaving depth of the last build ("Auto" resolved by the core); 0 = none yet. */
+    var builtDepth by mutableStateOf(0)
     var playing by mutableStateOf(false)
     var position by mutableStateOf(0.0)
     var playingAirtime by mutableStateOf(0.0)
@@ -592,6 +594,7 @@ object TxModel {
                 post {
                     plan = humanFec(o.text)
                     airtime = o.airtime
+                    builtDepth = o.depth
                     mapRows = rows
                     blocks = blks
                     moreRound = 0

@@ -458,8 +458,9 @@ private fun TxAdvanced() {
                 LabeledSlider(tr("Repair packets"), if (t.repair < 0) 10f else t.repair, 0f..100f, 19,
                     shown = { if (t.repair < 0) "auto" else "${it.toInt()} %" }) { t.repair = it }
                 if (t.repair >= 0) OutlinedButton(onClick = { t.repair = -1f }) { Text(tr("Repair: back to auto")) }
-                Dropdown(tr("Interleaving depth"), listOf(0 to tr("auto (by modem)"), 1 to tr("1"), 4 to tr("4"), 8 to tr("8"), 16 to tr("16"),
-                    24 to tr("24"), 48 to tr("48")), t.depth, { t.depth = it })
+                Dropdown(tr("Block length (against fading)"), depthChoices(t.builtDepth), t.depth, { t.depth = it })
+                Hint(depthHint(t.depth))
+                Hint(blockLine(t))
                 SwitchRow(tr("Encrypt"), tr("with a passphrase: NOT allowed on amateur bands"), t.encrypt) { t.encrypt = it }
                 if (t.encrypt) OutlinedTextField(t.passphrase, { t.passphrase = it }, fieldHeight.fillMaxWidth(),
                     label = { Text(tr("Passphrase")) }, singleLine = true, visualTransformation = PasswordVisualTransformation())
@@ -526,4 +527,38 @@ internal fun TestCardButton(button: @Composable (String, () -> Unit) -> Unit) {
                 open = false; UiHooks.asset("test_card_full.png")?.let { t.setImage(it, "test card Full HD", crop = false) } })
         }
     }
+}
+
+/** The interleaving depth (codewords per block), offered under the name of its trade-off
+ *  (DECISIONS D3): a longer block survives a longer fade but takes longer to send and shows
+ *  the first part of a picture later. 0 = auto, the core's default by modem (narrow 8,
+ *  room / ultra / FSK 4, air by its symbol count). 24 / 48 were dropped from the list
+ *  (2026-12-12): no use outside experiments, which set the depth in the tools. */
+fun depthChoices(builtDepth: Int = 0): List<Pair<Int, String>> = listOf(
+    // "Auto" names the number the core chose in the last build (builtDepth follows the
+    // chosen option, so with "Auto" selected it is the automatic value)
+    0 to (if (builtDepth > 0) trf("Auto (recommended): %d", builtDepth) else tr("Auto (recommended)")), 4 to tr("Short (4)"), 8 to tr("Long (8)"),
+    16 to tr("Very long (16)"), 1 to tr("1 (no interleaving)"))
+
+/** One line under the setting: what the user gains and pays with this choice (measured
+ *  2026-12-12, DECISIONS D3; airtime against the short block). */
+fun depthHint(depth: Int): String = when (depth) {
+    0 -> tr("The modem chooses: long for the radio modes, short for the others.")
+    1 -> tr("No protection against fading: for tests only.")
+    4 -> tr("The picture starts to appear sooner, but a fade of about a second can lose a part of it.")
+    8 -> tr("Survives fades of about a second (HF, FM on the move); about 10 % longer to send.")
+    16 -> tr("For deep, long fades on HF; about 25 % longer to send, the picture appears later.")
+    else -> tr("A custom value from an earlier version.")
+}
+
+
+/** The block of the transmission as built: codewords, packets and seconds of one block of
+ *  the main part (the block with the most packets: a robust preview's blocks are smaller),
+ *  and the whole airtime. Always one line, empty text before the first build, so the panel
+ *  keeps its height (RULES 5). */
+fun blockLine(t: TxModel): String {
+    val b = t.blocks.maxByOrNull { it.packets.size }
+    if (b == null || t.builtDepth == 0) return " "
+    return trf("Block: %d codewords = %d packets, ~%.0f s; transmission %.0f s",
+        t.builtDepth, b.packets.size, b.end - b.start, t.airtime)
 }

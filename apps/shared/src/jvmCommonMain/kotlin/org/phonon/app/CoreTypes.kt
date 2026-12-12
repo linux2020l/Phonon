@@ -199,6 +199,8 @@ data class BuildReport(
     val rows: List<List<kotlinx.serialization.json.JsonPrimitive>> = emptyList(),
     /** per block: [start s, end s, its packets [[obj, esi], ...]] */
     val blocks: List<List<kotlinx.serialization.json.JsonElement>> = emptyList(),
+    /** the interleaving depth used ("auto" resolved); 0 = nothing planned */
+    val depth: Int = 0,
 ) {
     /** One object of the plan: K source packets, N sent. */
     data class Row(val obj: Int, val label: String, val k: Int, val n: Int)

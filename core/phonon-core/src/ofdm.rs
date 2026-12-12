@@ -38,6 +38,9 @@ pub struct Profile {
     pub fft_size: usize,
     pub pilot_spacing: usize,
     pub min_block_symbols: usize,
+    /// Transmitter policy: the interleaving depth (codewords per block) when the caller
+    /// gives none and min_block_symbols does not set it (PROTOCOL 6.5, DECISIONS D3).
+    pub default_depth: usize,
     pub time_smooth: usize,
     pub timing_per_symbol: bool,
     pub notch_hz: Option<(f64, f64)>,
@@ -83,13 +86,16 @@ pub fn profile(name: &str) -> Option<Profile> {
         fft_size: 1920,
         pilot_spacing: 4,
         min_block_symbols: 0,
+        default_depth: 4,
         time_smooth: 12,
         timing_per_symbol: true,
         notch_hz: Some(PILOT_NOTCH_HZ),
     };
     Some(match name {
         "narrow" => Profile { name: "narrow", band_hz: (400.0, 2600.0), cp: 384, backoff: 192,
-                              time_smooth: 4, timing_per_symbol: false, ..base },
+                              time_smooth: 4, timing_per_symbol: false,
+                              // 8: a ~1 s fade on HF / FM costs a block of 4 (DECISIONS D3, 2026-12-12)
+                              default_depth: 8, ..base },
         "room" => Profile { name: "room", band_hz: (800.0, 6000.0), cp: 2160, backoff: 144,
                             freq_smooth: 0, fft_size: 3840, ..base },
         "air" => Profile { name: "air", band_hz: (300.0, 20000.0), cp: 960, backoff: 96,

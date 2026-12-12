@@ -334,9 +334,9 @@ kind, display) take the main modulation. `air-1024qam-lo64`: air, 1024QAM, below
 | id | modem | raw bit/s | default FEC | default depth | default repair | header (5.2) |
 |---|---|---|---|---|---|---|
 | 0 | fsk4 | 500 | ldpc (7/8) | 4 | 10 % | robust |
-| 1 | narrow-bpsk (**default**) | 1375 | ldpc12 | 4 | 10 % | robust |
-| 2 | narrow-qpsk | 2750 | ldpc12 | 4 | 10 % | robust |
-| 3 | narrow-16qam | 5500 | ldpc23 | 4 | 10 % | fast |
+| 1 | narrow-bpsk (**default**) | 1375 | ldpc12 | 8 | 10 % | robust |
+| 2 | narrow-qpsk | 2750 | ldpc12 | 8 | 10 % | robust |
+| 3 | narrow-16qam | 5500 | ldpc23 | 8 | 10 % | fast |
 | 10 | room-bpsk | 2496 | ldpc12 | 4 | 10 % | air |
 | 11 | room-qpsk | 4992 | ldpc12 | 4 | 10 % | air |
 | 12 | room-16qam | 9984 | ldpc23 | 4 | 10 % | air |
@@ -351,13 +351,14 @@ kind, display) take the main modulation. `air-1024qam-lo64`: air, 1024QAM, below
 | 28 | air-analog (exp., 12) | - | none | - | - | air |
 | 29 | air-1024qam-lo64 (exp., uneven: < 2.7 kHz 64QAM) | 111540 | ldpc23 | 48 | 20 % | air |
 | 30, 31 | air-jscc-c16-ml, air-jscc-h16-ml (exp., neural, 12.2) | - | none | - | - | air |
-| 32-35 | narrow-64qam / 256qam / 1024qam / 4096qam (exp.) | 8250 / 11000 / 13750 / 16500 | ldpc23 | 4 | 10 % | fast |
+| 32-35 | narrow-64qam / 256qam / 1024qam / 4096qam (exp.) | 8250 / 11000 / 13750 / 16500 | ldpc23 | 8 | 10 % | fast |
 | 36-39 | room-64qam / 256qam / 1024qam / 4096qam (exp.) | 14976 / 19968 / 24960 / 29952 | ldpc23 | 4 | 10 % | air |
 | 40, 41 | ultra-1024qam / 4096qam (exp.) | 16071 / 19286 | ldpc23 | 4 | 20 % | fast |
 | 4-9, 16, 18, 19 | retired (acoustic-*, wide-*, wide-64qam, narrow-analog, the DCT air-analog; the name is the line scan's since 2026-11-29) | | | | | |
 
 Defaults are transmitter policy (the header carries the actual choice). Default
-depth for a profile with `min_block_symbols` (air: 8): the smallest of 4, 6, 8, 12,
+depth: the profile's `default_depth` (narrow 8 since TX-12, DECISIONS D3; the others 4),
+or for a profile with `min_block_symbols` (air: 8): the smallest of 4, 6, 8, 12,
 16, 24, 32, 48, 64 whose block has at least that many OFDM symbols.
 
 ## 7. FEC and interleaving

@@ -32,6 +32,10 @@
 //!   cargo run --release -p phonon-core --example loss_budget -- b
 //!   cargo run --release -p phonon-core --example loss_budget -- a narrow-16qam air-1024qam ...
 //!   cargo run --release -p phonon-core --example loss_budget -- check
+//!   cargo run --release -p phonon-core --example loss_budget -- chase narrow-qpsk ... [--genie]
+//!
+//! `chase` (DECISIONS D5, 2026-12-11): identical repeats of a block, combined (Chase) or
+//! not, against new repair symbols at the same airtime; see fn chase.
 //!
 //! Results: out/e37/part_b.csv, out/e37/part_a.csv (appended per modem), and a table on
 //! stdout. Seeds are fixed: the same run gives the same numbers.
@@ -617,6 +621,142 @@ fn papr_sweep(modems: &[String], only: Option<Vec<Option<f64>>>) {
     }
 }
 
+// ---------- chase: identical repeats, combined or not (DECISIONS D5) ----------
+
+/// Which codewords of a block decoded to the message sent.
+fn ok_flags(llr: &[f64], msgs: &[Vec<u8>], k: usize, depth: usize) -> Vec<bool> {
+    let p = BlockParams { fec: fec_of_k(k), depth };
+    let n = depth * ldpc::CODEWORD_BYTES;
+    fec_decode_block(&llr[..n * 8], &p, 1).iter().zip(msgs)
+        .map(|((m, _), sent)| m.as_deref() == Some(sent.as_slice())).collect()
+}
+
+/// Up to this many receptions of the same block.
+const REPEATS: usize = 3;
+
+/// Failed codewords at one Es/N0 per cell over `n_blocks` blocks, each received REPEATS
+/// times through independent noise (the same transmitted audio, 30 ppm, the exact ratio
+/// given): [k-1] = (union of k receptions, chase of k receptions), and the codewords sent.
+/// Union: a codeword counts if any one reception decodes it alone (today's receiver keeps
+/// every packet it got). Chase: the k receptions' LLRs summed, then decoded once.
+fn chase_shot(name: &str, c: Config, snr_cell: f64, n_blocks: usize, seed: u64, ratio_sign: f64)
+    -> ([(usize, usize); REPEATS], usize) {
+    let m = modem_for(name, c);
+    let tp = TxParams::new(name, None, None, None).unwrap();
+    let k = ldpc::k_of(&tp.fec).expect("an LDPC modem");
+    let depth = tp.depth;
+    let n_bytes = depth * ldpc::CODEWORD_BYTES;
+    let offset = db(3000.0 * m.profile.fft_size as f64 / (48000.0 * m.carriers.len() as f64));
+    let ppm = if c == Config::Real { 30.0 } else { 0.0 };
+    let ratio = (ppm != 0.0).then(|| 1.0 + ratio_sign * ppm * 1e-6);
+    let mut rng = Rng::new(seed);
+    let mut failed = [(0usize, 0usize); REPEATS];
+    for b in 0..n_blocks {
+        let (block, msgs) = random_block(k, depth, &mut rng);
+        let mut x = vec![0.0; PAD];
+        x.extend_from_slice(&m.modulate_block(&block));
+        x.extend(std::iter::repeat_n(0.0, PAD));
+        let power = active_power(&x);
+        let prior = (c == Config::Genie).then(|| {
+            let clean = Channel::run(ChannelParams { snr_db: None, signal_power: power, ..Default::default() }, &x);
+            let r = m.demodulate_block(&clean, PAD, n_bytes, 0.0, None, None).unwrap();
+            (r.channel.clone(), r.channel_looks.iter().map(|l| l * 1e6).collect::<Vec<f64>>())
+        });
+        // REPEATS receptions: the same audio, a different noise seed each
+        let llrs: Vec<Vec<f64>> = (0..REPEATS).map(|r| {
+            let y = Channel::run(ChannelParams {
+                snr_db: Some(snr_cell - offset), signal_power: power, clock_ppm: ppm,
+                seed: (seed * 1000 + b as u64) * 16 + r as u64, ..Default::default() }, &x);
+            m.demodulate_block(&y, PAD, n_bytes, 0.0, ratio,
+                prior.as_ref().map(|(h, w)| (h.as_slice(), w.as_slice()))).unwrap().llr
+        }).collect();
+        let alone: Vec<Vec<bool>> = llrs.iter().map(|l| ok_flags(l, &msgs, k, depth)).collect();
+        let mut sum = vec![0.0; llrs[0].len()];
+        for (kk, l) in llrs.iter().enumerate() {
+            for (s, v) in sum.iter_mut().zip(l) { *s += v; }
+            let union = (0..depth).filter(|&i| alone[..=kk].iter().any(|a| a[i])).count();
+            let chase = if kk == 0 { alone[0].iter().filter(|&&o| o).count() }
+                        else { ok_flags(&sum, &msgs, k, depth).iter().filter(|&&o| o).count() };
+            failed[kk].0 += depth - union;
+            failed[kk].1 += depth - chase;
+        }
+    }
+    (failed, n_blocks * depth)
+}
+
+/// The SNR where FER crosses `target`, as crossing() does for FER_TARGET.
+fn crossing_at(points: &[(f64, f64)], target: f64) -> Option<f64> {
+    for w in points.windows(2) {
+        let ((s0, f0), (s1, f1)) = (w[0], w[1]);
+        if f0 >= target && f1 < target {
+            let (l0, l1, lt) = (f0.max(1e-4).ln(), f1.max(1e-4).ln(), target.ln());
+            return Some(s0 + (s1 - s0) * (l0 - lt) / (l0 - l1));
+        }
+    }
+    None
+}
+
+/// DECISIONS D5 measured: what k identical receptions of a block give, three ways, at the
+/// same airtime (k transmissions):
+///   union  - today: the codewords any single reception decodes (k = 1: one transmission);
+///   chase  - the k receptions' LLRs summed (D5);
+///   new    - k transmissions of NEW repair symbols instead (the fountain, D6's "send
+///            more"): no combining, only more distinct codewords, from the k = 1 curve.
+/// A picture of N codewords is sent as 1.1 N (10 % repair): it completes when the
+/// codewords received reach N, so union / chase need FER <= 1 - 1/1.1 = 9.1 %, "new" with
+/// k transmissions FER <= 1 - 1/(1.1 k) (54.5 % at 2, 69.7 % at 3; an ideal fountain, the
+/// real one needs a few per cent more). Thresholds in Es/N0 per cell and 3 kHz SNR
+/// (average reference), gains in dB against one transmission. Self-check: on AWGN with
+/// the channel estimate's noise removed (--genie), chase of 2 / 3 must gain 3.0 / 4.8 dB.
+/// Results: out/chase/chase.csv (appended) and a table.
+fn chase(modems: &[String], c: Config, ratio_sign: f64) {
+    let out_dir = root().join("out/chase");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let path = out_dir.join("chase.csv");
+    let new = !path.exists();
+    let mut csv = std::fs::OpenOptions::new().create(true).append(true).open(&path).unwrap();
+    if new {
+        writeln!(csv, "modem,config,snr_cell_db,snr_3k_db,codewords,k,fer_union,fer_chase").unwrap();
+    }
+    let pic = 1.0 - 1.0 / 1.1;
+    println!("chase ({}): picture threshold, Es/N0 per cell [3 kHz]; gain vs one transmission", c.name());
+    println!("{:<14} {:>15} {:>11} {:>11} {:>11} {:>11} {:>11} {:>11}", "modem", "1 tx",
+             "union 2", "chase 2", "new 2", "union 3", "chase 3", "new 3");
+    for name in modems {
+        let m0 = OfdmModem::by_name(name).unwrap();
+        let offset = db(3000.0 * m0.profile.fft_size as f64 / (48000.0 * m0.carriers.len() as f64));
+        let md = modulation(name.split_once('-').unwrap().1).unwrap();
+        let fec = TxParams::new(name, None, None, None).unwrap().fec;
+        let bound = bicm_bound(&md, ldpc::k_of(&fec).unwrap() as f64 / ldpc::N as f64);
+        let depth = TxParams::new(name, None, None, None).unwrap().depth;
+        let nb = (200 / depth).max(10);   // ~200 codewords per point
+        // chase of 3 reaches ~5 dB below one transmission, which sits ~1-3 dB above the bound
+        let grid: Vec<f64> = (0..45).map(|i| ((bound - 5.0 + 0.25 * i as f64) * 100.0).round() / 100.0).collect();
+        let shots = par_map(grid.len(), |i| chase_shot(name, c, grid[i], nb, 300 + i as u64, ratio_sign));
+        let mut curves = vec![(vec![], vec![]); REPEATS];
+        for (s, (failed, total)) in grid.iter().zip(&shots) {
+            for kk in 0..REPEATS {
+                let (fu, fc) = (failed[kk].0 as f64 / *total as f64, failed[kk].1 as f64 / *total as f64);
+                writeln!(csv, "{name},{},{s:.2},{:.2},{total},{},{fu:.4},{fc:.4}", c.name(), s - offset, kk + 1).unwrap();
+                curves[kk].0.push((*s, fu));
+                curves[kk].1.push((*s, fc));
+            }
+        }
+        let one = crossing_at(&curves[0].0, pic);
+        let gain = |t: Option<f64>| match (one, t) {
+            (Some(o), Some(t)) => format!("{:+.2}", o - t), _ => "-".into() };
+        let mut cells = vec![];
+        for kk in 1..REPEATS {
+            cells.push(gain(crossing_at(&curves[kk].0, pic)));
+            cells.push(gain(crossing_at(&curves[kk].1, pic)));
+            cells.push(gain(crossing_at(&curves[0].0, 1.0 - 1.0 / (1.1 * (kk + 1) as f64))));
+        }
+        println!("{:<14} {:>15} {:>11} {:>11} {:>11} {:>11} {:>11} {:>11}", name,
+                 one.map_or("-".into(), |t| format!("{t:.2} [{:.2}]", t - offset)),
+                 cells[0], cells[1], cells[2], cells[3], cells[4], cells[5]);
+    }
+}
+
 /// One block of a recording demodulated directly (no stream receiver): WAV MODEM START
 /// DEPTH [FEC]; codewords that decode (any valid codeword: the messages are not known),
 /// at the start given and a few samples around it.
@@ -649,12 +789,16 @@ fn main() {
         Some("a") => part_a(&rest, sign),
         Some("check") => check(),
         Some("file") => file_block(&rest),
+        Some("chase") => {
+            let c = if args.iter().any(|a| a == "--genie") { Config::Genie } else { Config::Real };
+            chase(&rest, c, sign)
+        }
         Some("papr") => {
             // --t=none,6,4: only these PAPR targets
             let only = args.iter().find_map(|a| a.strip_prefix("--t=")).map(|s| s.split(',')
                 .map(|v| if v == "none" { None } else { Some(v.parse::<f64>().unwrap()) }).collect());
             papr_sweep(&rest, only)
         }
-        _ => eprintln!("usage: loss_budget b | b2 | a MODEM... [--ratio-plus] | check"),
+        _ => eprintln!("usage: loss_budget b | b2 | a MODEM... [--ratio-plus] | chase MODEM... [--genie] | check"),
     }
 }

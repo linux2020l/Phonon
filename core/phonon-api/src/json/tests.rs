@@ -36,7 +36,9 @@ fn file_build_and_signal_by_name() {
     assert_eq!(set["preview"], "");
     let airtime: f64 = text(call(&s, "airtime", serde_json::json!(["air-16qam"]), &[])).parse().unwrap();
     let b = obj(call(&s, "build", serde_json::json!(["air-16qam", "auto", 0, -1.0, false, "", false, 0.0]), &[]));
-    assert_eq!(keys(&b), ["airtime", "blocks", "rows", "text"]);
+    assert_eq!(keys(&b), ["airtime", "blocks", "depth", "rows", "text"]);
+    // "auto" resolved: air-16qam's block needs >= 8 OFDM symbols (PROTOCOL 6.5)
+    assert_eq!(b["depth"], 24);
     assert!((b["airtime"].as_f64().unwrap() - airtime).abs() < 1e-3);
     // rows: [obj, label, k, n]; blocks: [start, end, [[obj, esi], ...]]
     assert_eq!(b["rows"][0].as_array().unwrap().len(), 4);

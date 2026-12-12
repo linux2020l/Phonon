@@ -231,10 +231,21 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   Black Cat SSTV next, through our channels by the virtual cable (`python/lab/
   loopback_bench.py`: record the program's TX once, play every channel x SNR into it,
   count / PSNR the pictures it saves; VB-Cable and EasyPal installed 2026-12-11). Also
-  QSSTV (the author 2026-12-11: open HamDRM, compatible with EasyPal: a second receiver
-  of the same mode, if a Windows build runs; else Linux) and RX-SSTV (ON6MU, installed):
-  more SSTV receivers. Tests through the cable only: nothing from the speakers (the
-  author). KG-STV and VARA later the same way.
+  RX-SSTV (ON6MU, installed): one more SSTV receiver. Tests through the cable only:
+  nothing from the speakers (the author). KG-STV and VARA later the same way.
+- **QSSTV's HamDRM receiver, postponed, no date** (the author 2026-12-11): open HamDRM,
+  compatible with EasyPal, so only a second receiver of the same signal: it would show
+  whether EasyPal's receiver is weak, moving our 6-12 dB lead (E42) by maybe 1-2 dB.
+  Mostly Linux (a Windows build uncertain), and a grid of hours. Revisit if: EasyPal's
+  results look suspicious against what DRM should reach.
+- **Reception under CPU load (the author 2026-12-11: after the EasyPal runs, short
+  tests)**: during the EasyPal grid a simulation on 8 of 16 threads (below-normal
+  priority) went with failed receptions at 22-24 dB on fm that pass unloaded; either
+  EasyPal or our real-time player (`loopback_bench.py play`) lost audio. Never measured
+  for our own receiver (H5 keeps heavy work off the microphone thread, but driver
+  overruns are not excluded). Short checks through the virtual cable, a full-core load
+  (e.g. `sweep.py`) on and off: (1) our player into our PC app's receiver; (2) the same
+  recording played twice, so a player gap shows in the received audio; later the phone.
 - **Then, decoder / transmitter gains (agreed with the author 2026-12-11), in this order**
   (dB per hour of work; each: a measurement, then a design, code after the author's yes):
   (1) room: resample by the clock ratio before the FFT (~3 dB at room-1024qam, 30 ppm;
@@ -261,7 +272,28 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 - narrow on FM: narrow-64qam's floor through the FM model with
   --fm-comp; a constant-envelope (CPM) modem only if radios still need it (at most 3-5 dB).
 - A chirp (LoRa-like) text mode for SSB / HF: ~27 bit/s from ~-20 dB (3 kHz), 15 dB below
-  fsk4; needs its own preamble and header working there. A design of its own.
+  fsk4; needs its own preamble and header working there. A design of its own. Its sound
+  (slow chirps can sound like a siren, the reason against chirp preambles in DECISIONS
+  C1) does not rule it out: the author 2026-12-11, "who minds picks another modem".
+  Also an **ultrasonic** variant (ultra band, 16.5-21 kHz; none of our ultra-* modems is
+  slower or more robust than ultra-bpsk): short messages between phones nearby, where the
+  channel is weak (phone speakers and mics roll off) and motion's Doppler is 2.5x that at
+  7 kHz; chirps / M-FSK need no phase and take a frequency shift.
+  **A family, not one mode** (the author 2026-12-11): the spreading factor trades rate for
+  robustness (each SF step: half the rate, ~2.5 dB). **First a reference LoRa exactly as
+  specified** (whitening, Hamming 4/5-4/8, diagonal interleaver, Gray-coded chirp symbols,
+  low-data-rate optimization), then any change measured against it on the same channels;
+  if ours does not win, LoRa's choices stay (the author 2026-12-11, who has worked with
+  LoRa: its designers had their reasons: Gray symbols make a +-1 bin slip cost 1 bit, the
+  interleaver spreads a symbol over codewords, LDRO drops 2 bits per symbol at SF11-12 to
+  survive clock drift, hard-decision Hamming fits a tiny MCU). A soft LDPC instead of
+  Hamming is a hypothesis to measure (short packets shrink a long code's lead). Rough
+  rates and thresholds for 2.4 kHz (LoRa's own thresholds moved to 3 kHz, the rate with a
+  code ~1/2): SF6 ~110 bit/s from ~-6 dB, SF7 ~65 / ~-8.5, SF8 ~37 / ~-11, SF9 ~21 /
+  ~-13.5, SF10 ~12 / ~-16, SF12 ~3.5 / ~-21 (130 bytes: 9 s ... 5 min); ultrasonic
+  (~4.5 kHz wide) ~1.9x faster at the same SF, but not free: the wider band takes in
+  ~2.7 dB more noise for the same signal power (to be checked as the rest). Text encryption as everywhere (DECISIONS
+  E3: passphrase, off by default, the amateur-band warning).
 - Probabilistic shaping for 256-4096QAM (0.9-1.9 dB) after the loss budget; PAS needs a
   code rate >= 1 - 2 / m.
 
@@ -330,7 +362,30 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 - A Morse (CW) receiver, later a transmitter; a CW callsign ID at the end of a transmission
   (the author 2026-12-09).
 - FT8 / FT4 ideas on a branch: a-priori header decoding, WSJT-X-compatible FT8 / FT4 for
-  short text, a slow FT8-style FSK for pictures; SC-FDMA vs ACE (radio stage).
+  short text, a slow FT8-style FSK for pictures; SC-FDMA vs ACE (radio stage). Our own
+  FT-style text modes need not be WSJT-X-compatible (the author 2026-12-11: compatibility
+  is separate work, maybe later) and come as a family of rates, as WSJT-X's own: FT4 (4.5 s,
+  ~-17.5 dB) -> FT8 (12.6 s, -21) -> Q65 / JT65 (to ~-24...-30 on long periods) -> WSPR (50
+  bits in 110 s, ~-29).
+- **A compact frame for short text** (the author 2026-12-11, chose this over policy-only
+  tweaks): today a ~50-byte text in narrow-qpsk takes ~9-10 s (estimate from PROTOCOL 3:
+  lead / tail 0.6 s, preamble 0.43 s, robust header 2.56 s, one depth-4 block ~3 s that is
+  ~95 % padding, robust postamble ~3 s), the data a fraction of a second. Plan: (1) measure
+  the airtime and threshold of 20 / 100 / 500-byte texts as they are; (2) a design: the
+  preamble + ONE short codeword carrying the header's fields and the text together (no
+  separate header, no postamble; repeat the whole frame instead), a code made for short
+  blocks (5G polar, as 5G's control channel, or our 5G NR LDPC at small sizes; compare
+  them), target ~1-1.5 s for 50-100 bytes at the robust header's threshold or better. A
+  format change: PROTOCOL + vector + DECISIONS. Relation to FT8 / FT4 (above): those are a
+  fixed 77-bit message for very weak signals (FT8 ~-20 dB in 2.5 kHz, 12.6 s); this frame
+  is for free text at our modems' SNR; the FT8-compatible mode stays its own item.
+  With it: (a) text compression by a built-in language model (Ukrainian + English) with
+  arithmetic coding: the author's 443-character message is 788 bytes as UTF-8, 411 with
+  today's zlib, 308 as cp1251 + zlib, ~130 with a static model (~2.3 bit/char, an
+  estimate), ~80 with a neural one: as much as a modem step; (b) the most robust text
+  modes compared at equal rate: narrow-bpsk with a low-rate code (5G NR LDPC to ~1/5,
+  no new modem; sync at very low SNR is the hard part) against M-FSK / chirps with LDPC
+  (the chirp item above), on fm, ssb, hf_moderate.
 - A two-way automatic channel test that picks the modem (a "link report" format; per-band
   bit loading can ride on it).
 - ultra-\* receive much worse live than their audible twins: measure (probe over 17-20.4
@@ -435,6 +490,35 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   (the Cobra FRS-100 band is not allowed in Ukraine), on air only with an allowed radio /
   band (PMR446, LPD) after checking the rules; measure every modem group, the channel
   test's verdict, the radios' passband (U3). Results: HARDWARE_TESTS.md 4.
+- **HF on air through a licensed amateur, received by WebSDR** (the author's idea,
+  2026-12-11): a licensed operator transmits our narrow modems (and EasyPal / SSTV for the
+  same path) on an HF band where data / pictures are allowed in their country; we receive
+  through public WebSDRs at several distances, recording the WebSDR's audio (the PC's
+  loopback input, see "The PC's loopback input" below). The first real HF channel for our
+  modems (E42 asks this: DRM's home channel hf_moderate gives our smallest lead). Before
+  it: the operator's band plan and rules (CLAUDE.md 7; no encryption), test files
+  without anything personal, a schedule. A WebSDR adds its own path (SSB filter, AGC,
+  lossy audio stream, clock): measured before with SSTV (2026-12-09), so a known part.
+- **Acoustic range test** (the author 2026-12-11, after the robust text modes exist): two
+  phones outdoors, distance in steps, the audible band and ultrasound apart, from air-bpsk
+  to the most robust modes. Rough budget (to be measured): ultrasound ~35-40 dB SNR at 1 m
+  from a phone speaker, air absorption ~0.3-0.5 dB/m at 16-20 kHz (the limit), so ~40-60 m
+  in quiet open air for a ~-20 dB mode, ~15-25 m for ~-8 dB, walls stop it; audible 1-3
+  kHz: little absorption, ambient noise the limit, hundreds of metres in a quiet open place
+  for a ~-20 dB mode, tens in a street. Keep ultrasound levels sane (dogs, some children
+  hear it).
+- **Waterfall and sound of our modems through the simulator's channels** (the author
+  2026-12-11, after EasyPal's waterfall in the cable test): for each narrow / air modem and
+  channel, the clean and the channel-distorted audio as WAV plus a waterfall picture, the
+  way EasyPal shows its own; to look at and listen to (pilots, fading, clipping). Light:
+  channel.simulate + a spectrogram, no receiver run.
+- **A continuous pilot for radios, postponed, think first** (the author 2026-12-11: "it
+  works well without it"): DRM / EasyPal sends a few boosted continuous carriers (frequency
+  reference) besides scattered pilots; ours: scattered pilots + the preamble's frequency
+  estimate, no loss from -200 to +150 Hz mistuning (E40). A continuous tone costs power
+  and some PAPR; it could help only where the channel changes fast within a segment
+  (fm_mobile). Only after a measurement on fm_mobile shows a loss that the scattered
+  pilots cannot follow.
 - **PTT control** (the author: a cable that keys PTT makes reception and use much better;
   today VOX or by hand): a design first. PTT kinds (U1), lead / tail and the deaf window
   after sending (U2), always released + a transmit time limit (P1), a lead tone for VOX (P2).

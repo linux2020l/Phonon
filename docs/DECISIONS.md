@@ -57,7 +57,7 @@ replaced (text kept at the end).
 | C10 | The end of the input is searched too (RX-14) | active | 2026-12-03 |
 | D1 | LDPC with soft decisions, the only packet FEC (RS removed); layered f32 decoder | active | 2026-12-10 |
 | D2 | Fountain code (random linear over GF(2)) | active | |
-| D3 | Interleaving depth by modem | active | 2026-11-27 |
+| D3 | Interleaving depth by modem | active | 2026-12-12 |
 | D4 | Repair 10 %, 20 % for air and ultra | active | |
 | D5 | Chase combining of repeats | open (not built) | 2026-11-26 |
 | D6 | Beacon rounds alternate repeats and new symbols | open | 2026-11-26 |
@@ -622,7 +622,8 @@ object, from any transmission (RxMemory, "send more", beacons).
 rank-deficient.
 
 ### D3. Interleaving depth by modem
-**Decision**: 4 codewords, or enough for >= 8 OFDM symbols in the air profile (otherwise
+**Decision**: by profile (`Profile::default_depth`): narrow 8 codewords (since TX-12,
+2026-12-12), room / ultra / FSK 4; the air profile enough for >= 8 OFDM symbols (otherwise
 half of air's carriers never see a pilot inside a block: 99 % loss).
 **Cost**: a block of air-16qam is 1.1 s: a 0.3 s dropout destroys it (quick test
 2026-11-26).
@@ -631,6 +632,18 @@ to the LDPC as errors); with E19's per-symbol weights depth 72 (3.2 s) cuts the 
 0.3 s x 0.2/s from 21 to 9 %, but a 1 s dropout then costs more (11 -> 25 %), the airtime
 grows (+20 %) and the first picture comes later. Kept as it is; the fountain repair and
 "Send more" cover the rest.
+**Narrow 4 -> 8 (2026-12-12, TX-12)**: E42's comparison with EasyPal showed ssb -> hf_moderate
+costing narrow-qpsk 8 dB against EasyPal's 4. A narrow-qpsk block of 4 is ~3 s: a ~1 s fade
+damages a third of every codeword's bits and the whole block is lost, more than 10 % repair
+covers. `sweep.py` (out/hfdepth, 3432 bytes, 30 ppm, peak SNR, 10 trials, every picture from,
+depth 4 -> 8): hf_moderate qpsk 16 -> 12 (and 4 lost 1 of 10 at 20 dB), 16qam 26 -> 22 (4: 8/10
+at 30), bpsk 10 -> 10 (cleaner); fm_fading the same thresholds, the high-SNR losses gone. The
+long-dropout cost found above did not come back: fm_mobile (0.5/s x 300 ms) qpsk 60-100 % ->
+100 % from 14 dB, bpsk 90-100 % -> 100 % from 10 dB, 16qam 10 % -> 60 % at 26-30 dB (E19's
+weights mark the dropout). Depth 16 or repair 30 % reach the same 12 dB on hf_moderate at +27 %
+or +20 % airtime; 8 costs +9-11 %. ssb unchanged. Cost: airtime +9-11 %, the first part of a
+picture ~3 s later (qpsk). The apps' setting is named after the trade-off ("Block length
+(against fading)").
 
 ### D4. Repair 10 %, 20 % for air and ultra (E1)
 **Decision**: fountain repair symbols 10 % of K, 20 % for air and ultra.

@@ -345,10 +345,11 @@ private fun TxAdvancedPanel() {
             DeskSlider(if (t.repair < 0) 10f else t.repair, 0f..100f, if (t.repair < 0) tr("auto") else "${t.repair.toInt()} %", 19) { t.repair = it }
         }
         if (t.repair >= 0) FormRow("") { DeskButton(tr("Repair: back to auto"), { t.repair = -1f }) }
-        FormRow(tr("Interleaving")) {
-            DeskSelect(listOf(0 to tr("auto (by modem)"), 1 to "1", 4 to "4", 8 to "8", 16 to "16", 24 to "24", 48 to "48"),
-                t.depth, { t.depth = it }, Modifier.weight(1f))
+        FormRow(tr("Block length")) {
+            DeskSelect(depthChoices(t.builtDepth), t.depth, { t.depth = it }, Modifier.weight(1f))
         }
+        FormRow("") { Hint(depthHint(t.depth)) }
+        FormRow("") { Hint(blockLine(t)) }
         DeskCheck(tr("Encrypt"), t.encrypt, { t.encrypt = it }, tr("NOT allowed on amateur bands"))
         if (t.encrypt) OutlinedTextField(t.passphrase, { t.passphrase = it }, Modifier.fillMaxWidth(),
             label = { Text(tr("Passphrase")) }, singleLine = true, visualTransformation = PasswordVisualTransformation(),

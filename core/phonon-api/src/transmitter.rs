@@ -284,6 +284,9 @@ pub struct BuildReport {
     pub rows: Vec<(usize, String, usize, usize)>,
     /// per block: (start s, end s, its packets [obj, esi])
     pub blocks: Vec<(f64, f64, Vec<[usize; 2]>)>,
+    /// the interleaving depth used (codewords per block of the main part; "auto" resolved),
+    /// 0 when nothing was planned: the transmit screen shows what "Auto" chose
+    pub depth: usize,
 }
 
 /// A "Send more" round planned.
@@ -528,7 +531,7 @@ impl Transmitter {
             // opens the new build)
             Ok(())
         };
-        let empty = |airtime: f64, text: String| BuildReport { airtime, text, rows: vec![], blocks: vec![] };
+        let empty = |airtime: f64, text: String| BuildReport { airtime, text, rows: vec![], blocks: vec![], depth: 0 };
         if modem.starts_with("sstv-") {
             let m = sstv_mode(modem)?;
             let (key, rgb) = sstv.filter(|(k, _)| k == m.key).ok_or_else(|| state("choose the picture again for this SSTV mode"))?;
@@ -641,6 +644,7 @@ impl Transmitter {
         let blocks = timeline.iter().map(|b| (b.start as f64 / FS, b.end as f64 / FS,
                                               b.packets.iter().map(|&(o, e)| [o, e]).collect())).collect();
         let fm_scale = stream.fm_scale();
+        let depth = p.depth;
         drop(stream);
         let mut kept = Some((layout, objects, codec, p, sealed_now));
         store(&mut |t: &mut Tx| {
@@ -655,7 +659,7 @@ impl Transmitter {
             t.params = Some(p);
             t.fm_scale = fm_scale;
         })?;
-        Ok(BuildReport { airtime, text, rows, blocks })
+        Ok(BuildReport { airtime, text, rows, blocks, depth })
     }
 
     /// A "Send more" round: its airtime from the plan (no packet coded: quick; the signal

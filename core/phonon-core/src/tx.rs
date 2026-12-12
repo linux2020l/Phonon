@@ -157,13 +157,14 @@ impl TxParams {
         header_kind(&self.modem)
     }
 
-    /// The interleaving depth when the caller gives none (PROTOCOL 3.3 / 6.5: 1 unless the
-    /// profile has min_block_symbols).
+    /// The interleaving depth when the caller gives none (PROTOCOL 6.5, DECISIONS D3): the
+    /// profile's default_depth (narrow 8, others 4; FSK 4), or the smallest DEPTH_STEPS
+    /// value whose block lasts min_block_symbols symbols when the profile has one (air).
     fn default_depth(&self) -> usize {
         let RxModem::Ofdm(m) = self.modem_obj() else { return 4 };
         let need = m.profile.min_block_symbols;
         if need == 0 {
-            return 4;
+            return m.profile.default_depth;
         }
         for d in DEPTH_STEPS {
             let p = TxParams { depth: d, ..self.clone() };
@@ -489,4 +490,25 @@ pub fn airtime_objects(objects: &[&[u8]], l: &Layout, p: &TxParams, more: usize,
         total += n_segments * sync(pp.header_kind()) + kind.map_or(0, sync) + n_blocks * pp.block_samples();
     }
     Ok(total as f64 / SR)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TxParams;
+
+    /// Transmitter policy, PROTOCOL 6.5 / DECISIONS D3: the default depth by profile
+    /// (narrow 8 since TX-12; room / ultra / FSK 4; air by its symbol count), and a depth
+    /// the caller gives always wins.
+    #[test]
+    fn default_depth_by_profile() {
+        let d = |m: &str| TxParams::new(m, None, None, None).unwrap().depth;
+        for m in ["narrow-bpsk", "narrow-qpsk", "narrow-16qam", "narrow-4096qam"] {
+            assert_eq!(d(m), 8, "{m}");
+        }
+        for m in ["room-qpsk", "ultra-16qam", "fsk4"] {
+            assert_eq!(d(m), 4, "{m}");
+        }
+        assert_eq!(d("air-16qam"), 24);
+        assert_eq!(TxParams::new("narrow-qpsk", None, Some(4), None).unwrap().depth, 4);
+    }
 }
