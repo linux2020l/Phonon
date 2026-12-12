@@ -678,9 +678,24 @@ receiver (narrow-qpsk, 3432 B, 30 ppm, peak SNR, 10 trials, 2 dB steps; every pi
 from): ssb 1 tx 8 dB, 2 tx without / with chase 8 / 4, 3 tx 6 / 4; hf_moderate 12, 12 / 10
 (9/10 at 8), 10 / 8; fm_fading 10, 10 / 8 (9/10 at 6), 10 / 6. Live corpus: 6 phone
 recordings with repeats decoded more packets (one repeat 0 -> 7), none fewer.
-**Open**: IR-HARQ (a repeat sends other parity bits of the 5G NR circular buffer: a
-redundancy version in a reserved header byte) to be measured in loss_budget first; the
-second pass does not combine yet (the first pass does).
+**Open**: the second pass does not combine yet (the first pass does).
+**IR-HARQ (2026-12-12, in progress)**: a repeat sends another redundancy version (RV) of
+the 5G NR circular buffer (38.212 5.4.2.1): new parity instead of the same bits, so the
+receiver ends with a lower-rate code, not only more energy. Measured with `fec-lab harq`
+(the whole base graph, BPSK, codeword FER 1e-2, gain per transmission over one):
+2 transmissions chase (0+0) / IR (0+2): rate 1/2 AWGN +3.0 / +3.8, Rayleigh +4.1 / +5.1;
+2/3 AWGN +3.0 / +4.3, Rayleigh +4.7 / +6.4; 7/8 AWGN +3.0 / +5.7, Rayleigh +6.5 / +10.5;
+3 transmissions (0+2+3) keep the same margin over chase, a 4th (RV1) ~1.3 dB more. A
+listener who hears only a repeat: RV2 or RV1 alone never decodes (mostly parity); RV3
+alone costs 0.4 / 1.3 / 1.35 dB (AWGN; Rayleigh 0.5 / 2.6 / fails on 7/8). So which RV
+a repeat carries is transmitter policy with a trap: Send stays RV0, an IR repeat is an
+explicit action (stage 2, to be decided with the apps' design). Stage 1 part A (no format
+change): the core keeps the whole base graphs (`ldpc_nr.rs`; RV0's code is their first
+blocks, bit-exact: tx_check 332 / 332 identical, live regress 171 / 171) and has
+`ldpc::FullCode` (RV encoding, the whole graph's decoder); `fec-lab check`: the whole H =
+ldpc-toolbox's, every circulant = syndrome's, the RV positions = fec-lab's model. Part B
+(the header's `rv` in byte 3, transmitter, receiver and chase store on buffer positions,
+PROTOCOL 7.2 + vectors) is next.
 
 ### D6. Beacon rounds alternate repeats and new symbols (2026-11-26)
 **Decision**: round sequence 0, 1, 0, 2, 0, 3, ...: the transmission itself (a late joiner

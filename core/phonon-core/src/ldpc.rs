@@ -214,15 +214,7 @@ impl Code {
         let n = t.col_blocks * z;
         let m = t.row_blocks * z;
         let info_cols = t.kb * z;
-        // circulant (rb, cb, P): check rb * Z + r holds bit cb * Z + (r + P) mod Z
-        let mut edges: Vec<(u32, u32)> = Vec::with_capacity(t.circulants.len() * z);
-        for &(rb, cb, p) in t.circulants {
-            for r in 0..z {
-                edges.push(((rb as usize * z + r) as u32, (cb as usize * z + (r + p as usize) % z) as u32));
-            }
-        }
-        edges.sort_unstable();
-        let (chk, var): (Vec<u32>, Vec<u32>) = edges.into_iter().unzip();
+        let (chk, var) = nr_edges(t, t.row_blocks, t.col_blocks);
         let starts = check_starts(&chk);
         // the parity part (columns kb * Z ..) is square and invertible: eliminating it
         // first makes every parity column a pivot, so the message stays in columns 0 .. K-1
@@ -283,7 +275,7 @@ impl Code {
     /// iterations); None after MAX_ITERATIONS. The same decoder as
     /// [`decode_many`](Self::decode_many), with one lane.
     pub fn decode(&self, llr: &[f64]) -> (Option<Vec<u8>>, u32) {
-        assert_eq!(llr.len(), N, "an LDPC codeword has {N} LLRs");
+        assert_eq!(llr.len(), self.sent.len(), "one LLR per sent bit");
         self.decode_lanes::<1>(llr).pop().expect("one codeword in, one result out")
     }
 
@@ -292,8 +284,10 @@ impl Code {
     /// the results equal decoding them one by one, in the same order, whatever the split.
     pub fn decode_many(&self, llr: &[f64], threads: usize) -> Vec<(Option<Vec<u8>>, u32)> {
         let _p = crate::profile::span(crate::profile::Stage::Ldpc);
-        assert_eq!(llr.len() % N, 0, "llr length is not a multiple of {N}");
-        let n = llr.len() / N;
+        // (N per codeword; a whole circular buffer for FullCode's graph)
+        let w = self.sent.len();
+        assert_eq!(llr.len() % w, 0, "llr length is not a multiple of {w}");
+        let n = llr.len() / w;
         let threads = if threads == 0 {
             std::thread::available_parallelism().map_or(1, |t| t.get())
         } else {
@@ -309,7 +303,7 @@ impl Code {
         let per = n.div_ceil(threads);
         std::thread::scope(|s| {
             let handles: Vec<_> = llr
-                .chunks(per * N)
+                .chunks(per * w)
                 .map(|part| s.spawn(move || self.decode_lanes::<LANES>(part)))
                 .collect();
             handles.into_iter().flat_map(|h| h.join().expect("LDPC thread panicked")).collect()
@@ -337,7 +331,8 @@ impl Code {
     /// stay zeros (no growth, no NaN) and are ignored.
     fn decode_lanes<const L: usize>(&self, llr: &[f64]) -> Vec<(Option<Vec<u8>>, u32)> {
         use crate::profile;
-        let n = llr.len() / N;
+        let w = self.sent.len();
+        let n = llr.len() / w;
         let mut out: Vec<(Option<Vec<u8>>, u32)> = vec![(None, 0); n];
         let mut total = vec![[0.0f32; L]; self.n]; // channel LLR + all incoming messages, per bit
         let mut r = vec![[0.0f32; L]; self.chk.len()]; // check -> bit messages, per edge
@@ -354,10 +349,10 @@ impl Code {
                 while slot[l].is_none() && next < n {
                     let c = next;
                     next += 1;
-                    let src = &llr[c * N..(c + 1) * N];
+                    let src = &llr[c * w..(c + 1) * w];
                     // punctured bits start at 0 (no information), fillers at "surely 0",
                     // the sent ones at their channel LLR
-                    if self.n != N {
+                    if self.n != w {
                         total.iter_mut().for_each(|t| t[l] = 0.0);
                     }
                     for &col in &self.known {
@@ -504,7 +499,125 @@ impl Code {
     }
 }
 
+/// The edges (check, bit) of a 5G NR code's first `rows` x `cols` blocks, sorted.
+fn nr_edges(t: &NrCode, rows: usize, cols: usize) -> (Vec<u32>, Vec<u32>) {
+    let z = t.z;
+    // circulant (rb, cb, P): check rb * Z + r holds bit cb * Z + (r + P) mod Z
+    let mut edges: Vec<(u32, u32)> = Vec::with_capacity(t.circulants.len() * z);
+    for &(rb, cb, p) in t.circulants.iter().filter(|c| (c.0 as usize) < rows && (c.1 as usize) < cols) {
+        for r in 0..z {
+            edges.push(((rb as usize * z + r) as u32, (cb as usize * z + (r + p as usize) % z) as u32));
+        }
+    }
+    edges.sort_unstable();
+    edges.into_iter().unzip()
+}
+
+/// A 5G NR code with its whole base graph, for the redundancy versions of repeats
+/// (38.212 5.4.2.1; DECISIONS D5, IR-HARQ). The circular buffer is every column from 2Z
+/// on (N_cb = 66 Z on BG1, 50 Z on BG2), the fillers in it never sent; redundancy
+/// version rv sends N bits from k0 = (0, 17, 33, 56)[rv] Z (BG1) or (0, 13, 25, 43)[rv] Z
+/// (BG2) on, fillers skipped, wrapping around. RV0 is exactly what Code::nr sends.
+pub struct FullCode {
+    /// the decoder's graph: its `sent` is the buffer without the fillers, in column order
+    /// (the LLRs of a combined reception, one per buffer position)
+    pub code: Code,
+    /// per redundancy version: the N buffer positions (indices into code.sent) it sends
+    pub rv_pos: [Vec<u32>; 4],
+    /// RV0's code (its encoder gives the columns of its blocks)
+    base: &'static Code,
+    /// the extension checks past RV0's rows, in order: (its own parity column, the other
+    /// columns); each such column appears in no check before its own (38.212's
+    /// extension rows: the identity on a new parity block)
+    ext: Vec<(u32, Vec<u32>)>,
+}
+
+impl FullCode {
+    fn new(t: &NrCode, base: &'static Code) -> FullCode {
+        let z = t.z;
+        let (rows, cols) = if t.base_graph == 1 { (46, 68) } else { (42, 52) };
+        let n = cols * z;
+        let (chk, var) = nr_edges(t, rows, cols);
+        let starts = check_starts(&chk);
+        let info_cols = t.kb * z;
+        let is_filler = |c: usize| c >= t.k && c < info_cols;
+        let sent: Vec<u32> = (2 * z..n).filter(|&c| !is_filler(c)).map(|c| c as u32).collect();
+        // extension checks: rows past RV0's; the parity column of each is its highest
+        let mut ext = Vec::new();
+        for w in starts.windows(2).skip(t.row_blocks * z) {
+            let vars = &var[w[0]..w[1]];
+            let own = *vars.iter().max().expect("a check has bits");
+            assert!(own as usize >= t.col_blocks * z || vars.iter().all(|&v| (v as usize) < t.col_blocks * z),
+                    "an extension check");
+            ext.push((own, vars.iter().copied().filter(|&v| v != own).collect()));
+        }
+        let ncb = n - 2 * z;
+        let starts_k0: [usize; 4] = if t.base_graph == 1 { [0, 17, 33, 56] } else { [0, 13, 25, 43] };
+        let rv_pos = starts_k0.map(|m| {
+            let k0 = m * z;
+            let mut pos = Vec::with_capacity(N);
+            let mut j = 0;
+            while pos.len() < N {
+                let col = 2 * z + (k0 + j) % ncb;
+                if !is_filler(col) {
+                    pos.push(sent.binary_search(&(col as u32)).expect("a buffer column") as u32);
+                }
+                j += 1;
+            }
+            pos
+        });
+        let code = Code { k: t.k, n, chk, var, starts, info: (0..t.k as u32).collect(), pivots: Vec::new(),
+                          reduced: Vec::new(), sent, known: (t.k..info_cols).map(|c| c as u32).collect(),
+                          factor: t.factor, info_air: Vec::new() }.with_info_air();
+        FullCode { code, rv_pos, base, ext }
+    }
+
+    /// Every column of the whole code (0 or 1): RV0's code's columns, then each
+    /// extension check's parity column, the XOR of its other bits. None: wrong length.
+    pub fn encode_full(&self, message: &[u8]) -> Option<Vec<u8>> {
+        let mut x = self.base.encode_full(message)?;
+        x.resize(self.code.n, 0);
+        let mut done = vec![false; self.code.n];
+        done[..self.base.n].iter_mut().for_each(|d| *d = true);
+        for (own, others) in &self.ext {
+            debug_assert!(others.iter().all(|&v| done[v as usize]), "an extension check in order");
+            x[*own as usize] = others.iter().fold(0, |p, &v| p ^ x[v as usize]);
+            done[*own as usize] = true;
+        }
+        Some(x)
+    }
+
+    /// The 255 bytes redundancy version `rv` sends (bits MSB first, in air order).
+    pub fn encode_rv(&self, message: &[u8], rv: usize) -> Option<Vec<u8>> {
+        let x = self.encode_full(message)?;
+        let mut out = vec![0u8; CODEWORD_BYTES];
+        for (b, &p) in self.rv_pos[rv].iter().enumerate() {
+            if x[self.code.sent[p as usize] as usize] == 1 {
+                out[b / 8] |= 0x80 >> (b % 8);
+            }
+        }
+        Some(out)
+    }
+
+    /// N soft bits received with redundancy version `rv` added to their buffer positions
+    /// of `buffer` (one codeword's, code.sent.len() long).
+    pub fn add_rv(&self, rv: usize, air: &[f64], buffer: &mut [f64]) {
+        for (&p, &x) in self.rv_pos[rv].iter().zip(air) {
+            buffer[p as usize] += x;
+        }
+    }
+}
+
 static CODES: [OnceLock<Code>; 6] = [const { OnceLock::new() }; 6];
+static FULL: [OnceLock<FullCode>; 3] = [const { OnceLock::new() }; 3];
+
+/// The whole-graph code of the 5G NR code named `fec` (None for the regular codes),
+/// built once and kept.
+pub fn full_of(fec: &str) -> Option<&'static FullCode> {
+    let i = crate::ldpc_nr::CODES.iter().position(|t| t.fec == fec)?;
+    let base = code_of(fec)?;
+    Some(FULL[i].get_or_init(|| FullCode::new(crate::ldpc_nr::CODES[i], base)))
+}
 
 /// The code named `fec` (NAMES), built once and kept (thread-safe).
 pub fn code_of(fec: &str) -> Option<&'static Code> {
@@ -590,5 +703,68 @@ mod tests {
                 assert_eq!((cw[b / 8] >> (7 - b % 8)) & 1, x[col as usize]);
             }
         }
+    }
+
+    /// The whole graph (FullCode): its codewords satisfy every check, agree with RV0's
+    /// code on its columns, and RV0 sends exactly what Code::encode sends.
+    #[test]
+    fn full_code_extends_rv0() {
+        for t in crate::ldpc_nr::CODES {
+            let f = full_of(t.fec).unwrap();
+            let c = code_of(t.fec).unwrap();
+            let buffer = if t.base_graph == 1 { 66 } else { 50 } * t.z - (t.kb * t.z - t.k);
+            assert_eq!(f.code.sent.len(), buffer, "{}", t.fec);
+            for seed in 0..3u32 {
+                let msg: Vec<u8> = (0..c.k / 8).map(|i| (i as u32 * 73 + seed * 41) as u8).collect();
+                let x = f.encode_full(&msg).unwrap();
+                for w in f.code.starts.windows(2) {
+                    assert_eq!(f.code.var[w[0]..w[1]].iter().fold(0, |p, &v| p ^ x[v as usize]), 0, "{}", t.fec);
+                }
+                assert_eq!(&x[..c.n], &c.encode_full(&msg).unwrap()[..], "{}", t.fec);
+                assert_eq!(f.encode_rv(&msg, 0), c.encode(&msg), "{}: RV0", t.fec);
+                for rv in 1..4 {
+                    assert_ne!(f.encode_rv(&msg, rv), c.encode(&msg), "{}: RV{rv} sends other bits", t.fec);
+                }
+            }
+        }
+    }
+
+    /// Noisy receptions summed on the buffer: two redundancy versions (0 + 2) decode where
+    /// the same version twice (chase) mostly does not (fec-lab harq: +1.3 dB on 2/3), and
+    /// RV3 alone decodes on a clean channel (a listener who heard only the repeat).
+    #[test]
+    fn redundancy_versions_combine() {
+        let mut rng = crate::channel::Rng::new(5);
+        let f = full_of("ldpc23").unwrap();
+        let c = code_of("ldpc23").unwrap();
+        // Es/N0 -3.3 dB per reception: between IR 0+2 (-4.0) and chase 0+0 (-2.7)
+        let sigma = (1.0 / (2.0 * 10f64.powf(-3.3 / 10.0))).sqrt();
+        let (mut ir, mut chase) = (0, 0);
+        let rx = |cw: &[u8], rng: &mut crate::channel::Rng| -> Vec<f64> {
+            (0..N).map(|b| {
+                let x = if (cw[b / 8] >> (7 - b % 8)) & 1 == 1 { -1.0 } else { 1.0 };
+                2.0 * (x + sigma * rng.normal()) / (sigma * sigma)
+            }).collect()
+        };
+        for _ in 0..20 {
+            let msg: Vec<u8> = (0..c.k / 8).map(|_| rng.next_u64() as u8).collect();
+            let (a, b) = (f.encode_rv(&msg, 0).unwrap(), f.encode_rv(&msg, 2).unwrap());
+            let mut buf = vec![0.0; f.code.sent.len()];
+            f.add_rv(0, &rx(&a, &mut rng), &mut buf);
+            f.add_rv(2, &rx(&b, &mut rng), &mut buf);
+            ir += (f.code.decode(&buf).0.as_deref() == Some(&msg[..])) as usize;
+            let mut buf = vec![0.0; f.code.sent.len()];
+            f.add_rv(0, &rx(&a, &mut rng), &mut buf);
+            f.add_rv(0, &rx(&a, &mut rng), &mut buf);
+            chase += (f.code.decode(&buf).0.as_deref() == Some(&msg[..])) as usize;
+        }
+        assert!(ir >= 16 && chase <= 8, "IR {ir} / 20, chase {chase} / 20");
+        // RV3 alone, clean
+        let msg: Vec<u8> = (0..c.k / 8).map(|i| (i * 7) as u8).collect();
+        let cw = f.encode_rv(&msg, 3).unwrap();
+        let mut buf = vec![0.0; f.code.sent.len()];
+        let llr: Vec<f64> = (0..N).map(|b| if (cw[b / 8] >> (7 - b % 8)) & 1 == 1 { -8.0 } else { 8.0 }).collect();
+        f.add_rv(3, &llr, &mut buf);
+        assert_eq!(f.code.decode(&buf).0.as_deref(), Some(&msg[..]), "RV3 alone");
     }
 }

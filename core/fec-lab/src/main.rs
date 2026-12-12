@@ -35,6 +35,7 @@
 //!     cargo run --release -- long             (5G NR at 8160 bits, DVB-S2 short 16200)
 //!     cargo run --release -- full wifi        (only the codes whose name has "wifi")
 //!     cargo run --release -- check            (H dimensions; Wi-Fi H vs its encoder)
+//!     cargo run --release -- harq             (repeats: chase vs IR-HARQ redundancy versions)
 
 use std::time::Instant;
 
@@ -166,26 +167,7 @@ fn wifi(num: usize, den: usize) -> LabCode {
 /// fillers. Parity columns past the last sent bit are dropped with their checks (each
 /// extension check owns exactly one degree-1 parity column), the rest are Punctured.
 fn nr5g(k: usize, n_tx: usize) -> LabCode {
-    let rate = k as f64 / n_tx as f64;
-    // 38.212 7.2.2 (no CRC here: our packets carry their own); K > 640 so Kb = 10 on BG2
-    let bg2 = k <= 292 || (k <= 3824 && rate <= 0.67) || rate <= 0.25;
-    let (bg, kb, name) = if bg2 { (BaseGraph::BG2, 10, "BG2") } else { (BaseGraph::BG1, 22, "BG1") };
-    let sizes = [
-        (2, LiftingSize::Z2), (3, LiftingSize::Z3), (4, LiftingSize::Z4), (5, LiftingSize::Z5),
-        (6, LiftingSize::Z6), (7, LiftingSize::Z7), (8, LiftingSize::Z8), (9, LiftingSize::Z9),
-        (10, LiftingSize::Z10), (11, LiftingSize::Z11), (12, LiftingSize::Z12), (13, LiftingSize::Z13),
-        (14, LiftingSize::Z14), (15, LiftingSize::Z15), (16, LiftingSize::Z16), (18, LiftingSize::Z18),
-        (20, LiftingSize::Z20), (22, LiftingSize::Z22), (24, LiftingSize::Z24), (26, LiftingSize::Z26),
-        (28, LiftingSize::Z28), (30, LiftingSize::Z30), (32, LiftingSize::Z32), (36, LiftingSize::Z36),
-        (40, LiftingSize::Z40), (44, LiftingSize::Z44), (48, LiftingSize::Z48), (52, LiftingSize::Z52),
-        (56, LiftingSize::Z56), (60, LiftingSize::Z60), (64, LiftingSize::Z64), (72, LiftingSize::Z72),
-        (80, LiftingSize::Z80), (88, LiftingSize::Z88), (96, LiftingSize::Z96), (104, LiftingSize::Z104),
-        (112, LiftingSize::Z112), (120, LiftingSize::Z120), (128, LiftingSize::Z128), (144, LiftingSize::Z144),
-        (160, LiftingSize::Z160), (176, LiftingSize::Z176), (192, LiftingSize::Z192), (208, LiftingSize::Z208),
-        (224, LiftingSize::Z224), (240, LiftingSize::Z240), (256, LiftingSize::Z256), (288, LiftingSize::Z288),
-        (320, LiftingSize::Z320), (352, LiftingSize::Z352), (384, LiftingSize::Z384),
-    ];
-    let &(z, ls) = sizes.iter().find(|(z, _)| kb * z >= k).expect("K fits one 5G NR block");
+    let (bg, kb, name, z, ls) = nr5g_lifting(k, n_tx);
     let h = bg.h(ls);
     let full: Vec<Vec<u32>> = checks_of(&h);
     let info = kb * z;
@@ -217,6 +199,32 @@ fn nr5g(k: usize, n_tx: usize) -> LabCode {
     let mut c = LabCode::new(&format!("nr5g-{name}-Z{z}-{k}"), k, checks, bits, None);
     c.col_blocks = col_blocks;
     c
+}
+
+/// 38.212 7.2.2 base graph and the smallest lifting size Z with Kb * Z >= K, for K
+/// message bits sent as n_tx bits (no CRC here: our packets carry their own; K > 640, so
+/// Kb = 10 on BG2).
+fn nr5g_lifting(k: usize, n_tx: usize) -> (BaseGraph, usize, &'static str, usize, LiftingSize) {
+    let rate = k as f64 / n_tx as f64;
+    let bg2 = k <= 292 || (k <= 3824 && rate <= 0.67) || rate <= 0.25;
+    let (bg, kb, name) = if bg2 { (BaseGraph::BG2, 10, "BG2") } else { (BaseGraph::BG1, 22, "BG1") };
+    let sizes = [
+        (2, LiftingSize::Z2), (3, LiftingSize::Z3), (4, LiftingSize::Z4), (5, LiftingSize::Z5),
+        (6, LiftingSize::Z6), (7, LiftingSize::Z7), (8, LiftingSize::Z8), (9, LiftingSize::Z9),
+        (10, LiftingSize::Z10), (11, LiftingSize::Z11), (12, LiftingSize::Z12), (13, LiftingSize::Z13),
+        (14, LiftingSize::Z14), (15, LiftingSize::Z15), (16, LiftingSize::Z16), (18, LiftingSize::Z18),
+        (20, LiftingSize::Z20), (22, LiftingSize::Z22), (24, LiftingSize::Z24), (26, LiftingSize::Z26),
+        (28, LiftingSize::Z28), (30, LiftingSize::Z30), (32, LiftingSize::Z32), (36, LiftingSize::Z36),
+        (40, LiftingSize::Z40), (44, LiftingSize::Z44), (48, LiftingSize::Z48), (52, LiftingSize::Z52),
+        (56, LiftingSize::Z56), (60, LiftingSize::Z60), (64, LiftingSize::Z64), (72, LiftingSize::Z72),
+        (80, LiftingSize::Z80), (88, LiftingSize::Z88), (96, LiftingSize::Z96), (104, LiftingSize::Z104),
+        (112, LiftingSize::Z112), (120, LiftingSize::Z120), (128, LiftingSize::Z128), (144, LiftingSize::Z144),
+        (160, LiftingSize::Z160), (176, LiftingSize::Z176), (192, LiftingSize::Z192), (208, LiftingSize::Z208),
+        (224, LiftingSize::Z224), (240, LiftingSize::Z240), (256, LiftingSize::Z256), (288, LiftingSize::Z288),
+        (320, LiftingSize::Z320), (352, LiftingSize::Z352), (384, LiftingSize::Z384),
+    ];
+    let &(z, ls) = sizes.iter().find(|(z, _)| kb * z >= k).expect("K fits one 5G NR block");
+    (bg, kb, name, z, ls)
 }
 
 /// CCSDS AR4JA (131.0-B), K = 1024: the last M columns are punctured.
@@ -263,21 +271,25 @@ fn long_candidates() -> Vec<LabCode> {
 /// per code the circulant blocks (row block, column block, shift = V mod Z) of the
 /// trimmed H, read back from ldpc-toolbox's expanded H (row r * Z holds the shift).
 fn gen_table() {
+    // the WHOLE base graph (every row and column block): the core keeps it for the
+    // redundancy versions (DECISIONS D5, IR-HARQ) and takes the RV0 decoder's part from it
     for (fec, k) in [("ldpc", 1784), ("ldpc23", 1360), ("ldpc12", 1016)] {
-        let c = nr5g(k, ldpc::N);
-        let z = c.n() / c.col_blocks;
+        let (bg, _, name, z, ls) = nr5g_lifting(k, ldpc::N);
+        let h = bg.h(ls);
+        let checks = checks_of(&h);
         let mut entries = Vec::new();
-        for rb in 0..c.checks.len() / z {
-            let mut cols: Vec<u32> = c.checks[rb * z].clone();
+        for rb in 0..checks.len() / z {
+            let mut cols: Vec<u32> = checks[rb * z].clone();
             cols.sort_unstable();
             for col in cols {
                 entries.push((rb, col as usize / z, col as usize % z));
             }
         }
-        println!("// {fec}: {}, Z {z}, K {k}, {} x {} blocks, {} circulants", c.name, c.checks.len() / z, c.col_blocks, entries.len());
+        println!("// {fec}: nr5g-{name}-Z{z}-{k}, Z {z}, K {k}, {} x {} blocks, {} circulants",
+                 checks.len() / z, h.num_cols() / z, entries.len());
         let body: Vec<String> = entries.iter().map(|(r, cb, s)| format!("({r}, {cb}, {s})")).collect();
         for line in body.chunks(10) {
-            println!("    {},", line.join(", "));
+            println!("        {},", line.join(", "));
         }
     }
 }
@@ -347,8 +359,8 @@ fn check() {
         } else {
             syndrome::bg_tables::BG2_ENTRIES.to_vec()
         };
+        // (the core keeps the whole base graph: the redundancy versions, DECISIONS D5)
         let mut theirs: Vec<(u8, u8, u16)> = table.iter()
-            .filter(|(r, c, _)| (*r as usize) < t.row_blocks && (*c as usize) < t.col_blocks)
             .map(|&(r, c, v)| (r, c, (v[set] as usize % t.z) as u16)).collect();
         theirs.sort_unstable();
         let mut ours: Vec<(u8, u8, u16)> = t.circulants.to_vec();
@@ -362,8 +374,30 @@ fn check() {
             let x = c.encode_full(&msg).unwrap();
             bad += lab.checks.iter().filter(|vars| vars.iter().fold(0, |p, &v| p ^ x[v as usize]) != 0).count();
         }
+        // 4. the whole graph (FullCode): H = ldpc-toolbox's whole H, its codewords satisfy
+        //    it, its redundancy versions = fec-lab's Harq (38.212 5.4.2.1)
+        let f = ldpc::full_of(t.fec).unwrap();
+        let hq = Harq::new(t.k, ldpc::N, f.code.factor);
+        let mut fc = vec![Vec::new(); *f.code.chk.iter().max().unwrap() as usize + 1];
+        for (&ch, &v) in f.code.chk.iter().zip(&f.code.var) {
+            fc[ch as usize].push(v);
+        }
+        fc.iter_mut().for_each(|r| r.sort_unstable());
+        let mut lc = hq.code.checks.clone();
+        lc.iter_mut().for_each(|r| r.sort_unstable());
+        let same_full = fc == lc;
+        let mut bad_full = 0;
+        for _ in 0..20 {
+            let msg: Vec<u8> = (0..c.k / 8).map(|_| rng.next_u64() as u8).collect();
+            let x = f.encode_full(&msg).unwrap();
+            bad_full += hq.code.checks.iter().filter(|vars| vars.iter().fold(0, |p, &v| p ^ x[v as usize]) != 0).count();
+        }
+        let same_rv = (0..4).all(|rv| {
+            f.rv_pos[rv].iter().map(|&p| f.code.sent[p as usize]).collect::<Vec<u32>>() == hq.rv_cols[rv]
+        });
         println!("core {}: H = ldpc-toolbox {same_h}, sent/punctured/fillers = fec-lab {same_bits}, \
-                  circulants = syndrome {} ({} of {}), unsatisfied ldpc-toolbox checks over 20 codewords: {bad}",
+                  circulants = syndrome {} ({} of {}), unsatisfied ldpc-toolbox checks over 20 codewords: {bad}; \
+                  whole H = ldpc-toolbox {same_full}, unsatisfied {bad_full}, RV0-3 = fec-lab {same_rv}",
                  t.fec, ours == theirs, ours.len(), theirs.len());
     }
     // Wi-Fi: our expansion of the table must accept the crate's own encoder's codewords
@@ -625,6 +659,145 @@ impl Worker {
     }
 }
 
+// ---------------------------------------------------------------- HARQ (DECISIONS D5)
+
+/// Repeats of one codeword (DECISIONS D5 "Open": IR-HARQ). The 5G NR mother code whole
+/// (every row and column of the base graph: rate ~1/5 on BG2, ~1/3 on BG1); a
+/// transmission sends n_tx bits of the circular buffer (the columns from 2Z on, fillers
+/// skipped) from the start of its redundancy version (38.212 5.4.2.1, N_cb = the whole
+/// buffer), wrapping around. Repeats add their LLRs bit by bit, as the receiver's chase
+/// store does; a bit no transmission sent is unknown.
+struct Harq {
+    code: LabCode,
+    /// per redundancy version 0..3: the columns it sends, in order
+    rv_cols: Vec<Vec<u32>>,
+    factor: f32,
+}
+
+impl Harq {
+    fn new(k: usize, n_tx: usize, factor: f32) -> Harq {
+        let (bg, kb, name, z, ls) = nr5g_lifting(k, n_tx);
+        let h = bg.h(ls);
+        let bg1 = kb == 22;
+        let mut bits = vec![Bit::Punctured; h.num_cols()];
+        for b in bits.iter_mut().take(kb * z).skip(k) {
+            *b = Bit::Known;
+        }
+        // the circular buffer: columns 2Z .. end, N_cb = 66Z (BG1) / 50Z (BG2)
+        let ncb = h.num_cols() - 2 * z;
+        assert_eq!(ncb, if bg1 { 66 * z } else { 50 * z }, "the whole base graph");
+        let num = if bg1 { [0, 17, 33, 56] } else { [0, 13, 25, 43] };
+        let rv_cols = num.iter().map(|&nm| {
+            let k0 = nm * z; // floor(nm * N_cb / (66 or 50) Z) * Z with N_cb the whole buffer
+            let mut cols = Vec::with_capacity(n_tx);
+            let mut j = 0;
+            while cols.len() < n_tx {
+                let col = 2 * z + (k0 + j) % ncb;
+                if bits[col] != Bit::Known {
+                    cols.push(col as u32);
+                }
+                j += 1;
+            }
+            cols
+        }).collect();
+        let code = LabCode::new(&format!("nr5g-{name}-Z{z}-{k}-full"), k, checks_of(&h), bits, None);
+        Harq { code, rv_cols, factor }
+    }
+
+    /// One codeword received once per entry of `rvs` (fresh noise and fading each), the
+    /// LLRs summed per bit: decoded right?
+    fn frame(&self, rvs: &[usize], ch: Channel, esn0: f64, rng: &mut Rng, buf: &mut [f64], d: &mut Nms) -> bool {
+        let sigma2 = 1.0 / (2.0 * 10f64.powf(esn0 / 10.0));
+        let sigma = sigma2.sqrt();
+        for (l, &b) in buf.iter_mut().zip(&self.code.bits) {
+            *l = if b == Bit::Known { BIG } else { 0.0 };
+        }
+        for &rv in rvs {
+            for &c in &self.rv_cols[rv] {
+                buf[c as usize] += match ch {
+                    Channel::Rayleigh => {
+                        let (a, b) = (rng.normal(), rng.normal());
+                        let g = ((a * a + b * b) / 2.0).sqrt();
+                        2.0 * g * (g + sigma * rng.normal()) / sigma2
+                    }
+                    _ => 2.0 * (1.0 + sigma * rng.normal()) / sigma2,
+                };
+            }
+        }
+        for (l, &b) in buf.iter_mut().zip(&self.code.bits) {
+            if b != Bit::Known && *l == 0.0 {
+                *l = coin(rng); // never sent
+            }
+        }
+        d.decode(buf, 50).0
+    }
+
+    fn measure(&self, rvs: &[usize], ch: Channel, esn0: f64, errors: usize, max_frames: usize, seed: u64) -> Point {
+        let threads = std::thread::available_parallelism().map_or(1, |t| t.get());
+        let batch = 16;
+        let done = std::sync::atomic::AtomicUsize::new(0);
+        let bad = std::sync::atomic::AtomicUsize::new(0);
+        use std::sync::atomic::Ordering::Relaxed;
+        let results: Vec<(usize, usize)> = std::thread::scope(|s| {
+            let hs: Vec<_> = (0..threads).map(|t| {
+                let (done, bad) = (&done, &bad);
+                s.spawn(move || {
+                    let mut d = Nms::new(&self.code, self.factor);
+                    let mut rng = Rng::new(seed.wrapping_mul(1_000_003).wrapping_add(t as u64));
+                    let mut buf = vec![0.0; self.code.n()];
+                    let (mut n, mut e) = (0, 0);
+                    while bad.load(Relaxed) < errors && done.load(Relaxed) < max_frames {
+                        for _ in 0..batch {
+                            n += 1;
+                            if !self.frame(rvs, ch, esn0, &mut rng, &mut buf, &mut d) {
+                                e += 1;
+                                bad.fetch_add(1, Relaxed);
+                            }
+                        }
+                        done.fetch_add(batch, Relaxed);
+                    }
+                    (n, e)
+                })
+            }).collect();
+            hs.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        let n: usize = results.iter().map(|r| r.0).sum();
+        let e: usize = results.iter().map(|r| r.1).sum();
+        Point { esn0, fer: e as f64 / n as f64, iters: 0.0 }
+    }
+}
+
+/// `harq`: Es/N0 per transmission at FER 1e-2 for each repeat scheme, our three codes,
+/// AWGN and Rayleigh; the truncated code's RV0 (what the core decodes today) as the check
+/// that the whole graph changes nothing for a single transmission.
+fn harq(errors: usize, max_frames: usize) {
+    let schemes: [(&str, &[usize]); 10] = [
+        ("1 tx rv0", &[0]), ("2 chase 0+0", &[0, 0]), ("2 IR 0+2", &[0, 2]), ("2 IR 0+3", &[0, 3]),
+        ("3 chase 0+0+0", &[0, 0, 0]), ("3 IR 0+2+3", &[0, 2, 3]), ("4 IR 0+2+3+1", &[0, 2, 3, 1]),
+        ("late rv2 alone", &[2]), ("late rv3 alone", &[3]), ("late rv1 alone", &[1]),
+    ];
+    println!("fec-lab harq: Es/N0 per transmission (dB, BPSK) at FER {TARGET_FER}; {errors} errors or {max_frames} frames");
+    for ch in [Channel::Awgn, Channel::Rayleigh] {
+        for (fec, k) in [("ldpc12", 1016), ("ldpc23", 1360), ("ldpc", 1784)] {
+            let f = ldpc::code_of(fec).unwrap().factor;
+            let hq = Harq::new(k, ldpc::N, f);
+            let trunc = nr5g(k, ldpc::N);
+            let seed = |x: f64| (x * 100.0).round() as i64 as u64 ^ 0x5eed;
+            let (t0, _) = threshold_with(3.0, max_frames, &|x| measure(&trunc, ch, Dec::Nms(50, f), x, errors, max_frames, seed(x)));
+            println!("{:<7} {:<9} {:<16} {:>7.2}", fec, ch.name(), "truncated rv0", t0);
+            let mut base = f64::NAN;
+            for (name, rvs) in schemes {
+                let (x, _) = threshold_with(if rvs.len() > 1 { 0.0 } else { 3.0 }, max_frames,
+                                            &|x| hq.measure(rvs, ch, x, errors, max_frames, seed(x)));
+                if rvs == [0] {
+                    base = x;
+                }
+                println!("{:<7} {:<9} {:<16} {:>7.2}   gain {:>+6.2}", fec, ch.name(), name, x, base - x);
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------- measurement
 
 struct Point {
@@ -674,19 +847,24 @@ fn measure(code: &LabCode, ch: Channel, dec: Dec, esn0: f64, errors: usize, max_
 /// Es/N0 at FER = TARGET_FER: walk a 0.25 dB grid from `start` until the FER crosses
 /// the target, then interpolate log10(FER) between the two points around it.
 fn threshold(code: &LabCode, ch: Channel, dec: Dec, start: f64, errors: usize, max_frames: usize) -> (f64, Point) {
+    let seed = |x: f64| (x * 100.0).round() as i64 as u64 ^ 0x5eed;
+    threshold_with(start, max_frames, &|x| measure(code, ch, dec, x, errors, max_frames, seed(x)))
+}
+
+/// threshold() with any measurement: `meas(esn0)` = the FER there.
+fn threshold_with(start: f64, max_frames: usize, meas: &dyn Fn(f64) -> Point) -> (f64, Point) {
     // no code of this length is 8 dB from the limit: past that the FER has a floor
     // (e.g. rate 7/8 with 10 % of the bits erased leaves almost no redundancy)
     let give_up = start + 8.0;
     let step = 0.25;
-    let seed = |x: f64| (x * 100.0).round() as i64 as u64 ^ 0x5eed;
-    let mut a = measure(code, ch, dec, start, errors, max_frames, seed(start));
+    let mut a = meas(start);
     let dir = if a.fer > TARGET_FER { 1.0 } else { -1.0 };
     for _ in 0..80 {
         let x = a.esn0 + dir * step;
         if x > give_up {
             break;
         }
-        let b = measure(code, ch, dec, x, errors, max_frames, seed(x));
+        let b = meas(x);
         let crossed = if dir > 0.0 { b.fer <= TARGET_FER } else { b.fer > TARGET_FER };
         if crossed {
             let (hi, lo) = if dir > 0.0 { (&a, &b) } else { (&b, &a) }; // hi = above target
@@ -736,6 +914,10 @@ fn main() {
     }
     if mode == "check" {
         check();
+        return;
+    }
+    if mode == "harq" {
+        harq(100, 20000);
         return;
     }
     let filter = args.get(1).cloned().unwrap_or_default();
