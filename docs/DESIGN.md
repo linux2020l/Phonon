@@ -99,6 +99,7 @@ How to read:
 | E39 | 12-10 | Stronger LDPC codes at our length: standard codes and decoders | 5G NR (TS 38.212, rate-matched to 2040 bits) beats ours by 0.30-0.39 dB with our min-sum (0.40-0.49 at rate 1/2 with factor 0.75), 0.55-0.69 dB with exact BP at rates 1/2 and 2/3, only 0.1-0.3 at 7/8; Wi-Fi 1944 0.2-0.45; CCSDS AR4JA no better than ours with min-sum; BP on OUR code only 0.02-0.07 dB; 10 % erasures at 7/8: no code reaches FER 1e-2. Long codes (5G NR 8160, DVB-S2 short 16200) only 0.1-0.8 dB more: postponed |
 | E40 | 12-11 | Digital modems under a mistuned SSB receiver | fsk4, narrow-bpsk, narrow-16qam: no shift from -200 to +150 Hz through 300-2300 Hz; qpsk / 64qam: only -200 Hz costs 0.5 / 0.5-1 dB; no change |
 | E41 | 12-11 | COFDMTV (aicodix) against our radio modes | no COFDMTV mode below 12 dB (ours to 0-8); in 10-16 s COFDMTV 2-4 dB ahead of narrow-16qam on fm / ssb (our dense-QAM gap); lost on fading / dropouts (one frame, no cross-frame code); 2700-3200 Hz modes do not fit a radio |
+| E42 | 12-12 | EasyPal (HamDRM) against our radio modes | four modes (E / B, 4 / 16 / 64QAM): ours 6-12 dB lower at equal airtime (narrow-qpsk vs B / 16QAM), 10 at the robust end (narrow-bpsk vs E / 4QAM), 6-12 at the fast end with 1.8x the speed (narrow-16qam vs B / LO / 64QAM); EasyPal has a ~14 dB peak floor in every mode (E / 4QAM no better than B / 4QAM); holds fading; PAPR 11.5-11.8 vs ours 5.2-7.6: on ssb at equal average power ours ~4 dB ahead; the cable drops ~10 ms of audio (both suffered); an inserted gap >= 5 ms loses our whole picture |
 | E43 | 12-13 | Classic SSTV: our receiver against MMSSTV, Black Cat, RX-SSTV (loopback night) | ours best SSIM up to 12 dB in every mode (ssb S1 6 dB 0.45 vs 0.24 / 0.13), passed at 20-30 dB (more grain: smoothing; PD / Robot colour 12 % pale vs MMSSTV's signal = 224/255); finish()'s straight-fit redraw made 45 of 159 pictures worse than live: RX-25 keeps the live lines unless the timing really bends (1 of 159 worse); TX-13 / RX-26: PD / Robot in BT.601 studio range as MMSSTV (saturation 0.84 -> 0.97); RX-SSTV saves stale pictures with the screen off |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
@@ -2971,6 +2972,166 @@ code across frames: lost on fm_fading, 26-28 dB on hf_moderate; ours hold (fount
 Caveat: the peak reference charges COFDMTV's 11.7 dB PAPR (fair for a peak-limited radio;
 with the average reference it would look several dB better). 8 kHz vs 48 kHz TX: the
 thresholds barely moved (a first run at 48 kHz).
+
+### E42 EasyPal (HamDRM) against our radio modes
+
+The most used digital picture mode on HF (ROADMAP 4): EasyPal (closed, Windows; HamDRM:
+DRM's OFDM with its robustness modes A / B / E, 4 / 16 / 64QAM, an MLC code with two
+protection levels HI / LO, RS2 over the segments, a BSR repeat request), through
+`python/lab/loopback_bench.py` (2026-12-11 / 12): EasyPal transmits once into VB-Cable
+"CABLE Input", `record` keeps it as tx.wav; `play` sends it through channel.simulate (the
+channels and PEAK SNR reference of E41, `--ppm 30`) into "CABLE In 16ch" in real time,
+EasyPal listening to "CABLE Output"; its saved files are counted. Payload: 3432 bytes
+(our test_card WebP as a .bin, `out/loopback/test_card.bin`, and two random files of the
+same size, card_b / card_c), RS2 on, LeadIn 24, width 2.4 kHz. Threshold = the lowest SNR
+with every file received. Airtime = the signal's length in its recording.
+
+Lessons on the bench (they shape every number below):
+1. **EasyPal silently drops a file it received less than ~3.5 min before**: sent at 30
+   dB 2.0 min after a reception, no write at all (not even its partial file); 3.3 min
+   after, received. So the same file must not come back sooner than ~4 min: three files
+   in turn, a point (transmission + 4 s padding + gap) of ~80 s.
+2. **No accumulation across transmissions**: at 20 dB on fm the same file 4 times gave
+   1/4 (dropped as above), three files in turn 3/4, two of them on their first send.
+3. **Its folders keep only the last copy of each file name**: `Autosave` (complete) and
+   `Corrupt` (the file being assembled, rewritten every second; a "BSR" request file when
+   it stays incomplete). Counting by modification time missed every earlier reception
+   of the same file; `play --watch` now logs every write (events.csv) and copies each
+   received file (rx/); `check --events` counts received / partial / nothing.
+4. **CPU load breaks it**: a simulation on 8 of 16 threads at below-normal priority
+   during the grid went with failures at 22-24 dB on fm (files assembled but
+   incomplete) that pass unloaded; whether EasyPal or our real-time player lost audio is
+   not known (ROADMAP: reception under CPU load). fm was rerun unloaded. (E43 saw the same
+   with SSTV: every receiver broke alike while the CPU was loaded.)
+5. **Check each recording's start**: card_c of B / 4QAM was recorded 0.4 s late (signal
+   from the first sample, 0.44 s shorter than the other two): it arrived partial at every
+   SNR up to 20 dB, so that mode counts two files.
+
+Results, 3 trials per point (one per file), 2 dB steps; "p" = partial (assembled but not
+finished); out/loopback/easypal_*/, events.csv, out/auto_2026-12-12/check_*.txt.
+
+**B / 2.4 kHz / HI / 16QAM**, 30.0 s (EasyPal shows 33 s):
+
+| channel | 16 | 18 | 20 | 22 | 24 | threshold |
+|---|---|---|---|---|---|---|
+| fm | | 0/3 (2 p) | 3/3 | 3/3 | 3/3 | 20 |
+| fm_fading | 0/3 | 0/3 (2 p) | 2/3 | 3/3 | 3/3 | 22 |
+| ssb | 0/3 (2 p) | 3/3 | 3/3 | 3/3 | 2/3 (1 p) | 18 |
+| hf_moderate | 0/3 (2 p) | 0/3 (2 p) | 1/3 | 3/3 | 2/3 (1 p) | 22 |
+
+**E / 2.4 kHz / HI / 4QAM** (the most robust), 53.6 s (EasyPal shows 61 s), 0-20 dB (nothing
+below 10 on any channel):
+
+| channel | 10 | 12 | 14 | 16 | 18 | 20 | threshold |
+|---|---|---|---|---|---|---|---|
+| fm | | | 0/3 (3 p) | 3/3 | 3/3 | 3/3 | 16 |
+| fm_fading | | 0/3 (2 p) | 0/3 (2 p) | 1/3 (2 p) | 3/3 | 2/3 (1 p) | 18 |
+| ssb | 0/3 (1 p) | 0/3 (2 p) | 3/3 | 3/3 | 3/3 | 2/3 (1 p) | 14 |
+| hf_moderate | 0/3 (1 p) | 0/3 (2 p) | 0/3 (2 p) | 1/3 (2 p) | 1/3 (1 p) | 1/3 (2 p) | > 20 |
+
+**B / 2.4 kHz / HI / 4QAM**, 38.4 s (EasyPal shows 45 s), two files (lesson 5), 0-20 dB
+(nothing below 10):
+
+| channel | 10 | 12 | 14 | 16 | 18 | 20 | threshold |
+|---|---|---|---|---|---|---|---|
+| fm | | | 0/2 (2 p) | 2/2 | 2/2 | 2/2 | 16 |
+| fm_fading | | | 0/2 (1 p) | 1/2 (1 p) | 2/2 | 1/2 (1 p) | 18 |
+| ssb | | 1/2 (1 p) | 2/2 | 2/2 | 2/2 | 2/2 | 14 |
+| hf_moderate | 0/2 (1 p) | 0/2 (1 p) | 0/2 (1 p) | 0/2 (1 p) | 1/2 (1 p) | 2/2 | 20 |
+
+**B / 2.4 kHz / LO / 64QAM** (the fastest), 22.4 s (EasyPal shows 26 s), 14-34 dB:
+
+| channel | 22 | 24 | 26 | 28 | 30 | 32 | 34 | threshold |
+|---|---|---|---|---|---|---|---|---|
+| fm | | | | 0/3 (1 p) | 0/3 (3 p) | 3/3 | 3/3 | 32 |
+| fm_fading | | | | 0/3 (1 p) | 0/3 (2 p) | 2/3 (1 p) | 3/3 | 34 |
+| ssb | | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | <= 24 (lowest point) |
+| hf_moderate | 0/3 (1 p) | 0/3 (1 p) | 1/3 (2 p) | 2/3 (1 p) | 3/3 | 2/3 (1 p) | 3/3 | 30 |
+
+(A single miss above a full point, e.g. 2/3 at 20 dB after 3/3 at 18, is taken as chance:
+3 trials per point.)
+
+Against ours and COFDMTV (E41; the same 3432 bytes, channels, reference; threshold dB,
+bit/s = 3432 x 8 / airtime). Ours are TX-11, measured before TX-12 (narrow interleaving
+4 -> 8 blocks, DECISIONS D3, prompted by this comparison): in the simulator TX-12 took
+hf_moderate 4 dB lower for narrow-qpsk and narrow-16qam at +9-11 % airtime.
+
+| system | airtime s | bit/s | fm | fm_fading | ssb | hf_moderate |
+|---|---|---|---|---|---|---|
+| fsk4 | 91.8 | 299 | 2 | 26 (first 4) | 0 | 10 |
+| narrow-bpsk | 60.8 | 452 | 6 | 8 | 4 | 10 |
+| EasyPal E / HI / 4QAM | 53.6 | 512 | 16 | 18 | 14 | > 20 |
+| EasyPal B / HI / 4QAM | 38.4 | 715 | 16 | 18 | 14 | 20 |
+| narrow-qpsk | 33.4 | 822 | 8 | 10 | 8 | 16 |
+| EasyPal B / HI / 16QAM | 30.0 | 915 | 20 | 22 | 18 | 22 |
+| COFDMTV 13 (QPSK 1600 Hz) | 23.4 | 1173 | 14 | 26 | 12 | 28 |
+| EasyPal B / LO / 64QAM | 22.4 | 1226 | 32 | 34 | <= 24 | 30 |
+| narrow-16qam | 12.4 | 2214 | 20 | 24 | 16 | 24 |
+
+Reading:
+1. **Equal airtime**: narrow-qpsk (33.4 s) against B / HI / 16QAM (30.0 s) needs 6-12 dB
+   less: 12 on fm and fm_fading, 10 on ssb, 6 on hf_moderate (DRM's home channel), and
+   against the slower B / HI / 4QAM (38.4 s) still 6-8 dB less, 4 on hf_moderate.
+2. **Robust end**: narrow-bpsk (60.8 s) against E / HI / 4QAM (53.6 s): 10 dB less on fm,
+   fm_fading and ssb, more than 10 on hf_moderate.
+3. **Fast end**: narrow-16qam carries the file 1.8x faster than B / LO / 64QAM and needs
+   6-12 dB less (12 fm, 10 fm_fading, 6 hf_moderate; ssb not resolved: EasyPal was already
+   3/3 at the lowest point, 24 dB). At about B / HI / 16QAM's threshold, narrow-16qam is
+   2.4x faster: equal on fm, 2 dB better on ssb, 2 dB worse on fm_fading / hf_moderate.
+4. **EasyPal has a floor at ~14 dB peak**: no mode received anything complete below 14 dB
+   on any channel; the most robust E / 4QAM is no better than B / 4QAM (both 16 / 18 / 14),
+   and both are only 2-4 dB below B / 16QAM, though their code rate and constellation should
+   give far more. A floor that does not move with the code points outside it: acquisition
+   (time / frequency lock) or its peak (no PAPR control, charged by the peak reference as
+   COFDMTV's was). Which one is not measured; QSSTV's open HamDRM receiver would tell
+   whether it is EasyPal's receiver (ROADMAP 4, postponed). E / 4QAM never got 3/3 on
+   hf_moderate up to 20 dB (1/3 at 16-20): not explained.
+5. **Fading**: unlike COFDMTV, EasyPal holds it (fm_fading and hf_moderate within 2-4 dB of
+   fm / ssb at 16QAM): its segments and RS2 repair across the transmission, as our
+   fountain does.
+6. **Partial receptions** (Corrupt + BSR) start ~2 dB below each threshold: with a repeat
+   (its BSR) it would come down; ours repeats too (Chase / IR-HARQ, DECISIONS D5).
+
+Caveats: one recording per file (EasyPal's own TX, 48 kHz, no PAPR control: its peak counts
+against it as COFDMTV's did); the real-time bench and EasyPal's receiver share the computer
+(lesson 4); 3 trials per point (two for B / 4QAM).
+
+**The cable drops audio.** Ours through the same bench (narrow-qpsk, TX-11, 4 channels x 6-18
+dB x 3, `out/loopback/ours_qpsk`): 12 of the 84 points that decode offline with the same
+noise (the bench's seed replayed without the cable) failed through the cable, and every one
+of them has ~10 ms of digital silence inside the transmission; a gap before the signal does
+no harm. About one gap per recording; not reproduced outside the bench (0 in 5 min recorded
+to a temporary folder), cause not found. EasyPal's runs did not record the cable, so its
+gaps cannot be told apart: its misses above a full point (2/3 at 20 dB on E / 4QAM, the 18-20
+and 32 dB partials) look like them. So the bench is equal for both, but its absolute
+thresholds are pessimistic; the table above takes ours offline (E41's sweeps), EasyPal's
+through the cable. Next bench run: record the cable in every point and mark a point with a
+gap inside the transmission "invalid, repeat" (ROADMAP 4). The same-noise replay also shows
+the spread of 3 trials: narrow-qpsk offline with the bench's noise 10 / 10 / 8 / 12 dB
+against E41's 8 / 10 / 8 / 16: +-2-4 dB per point at 3/3.
+
+**Our weakness found by it**: a gap that DELAYS the rest of the signal (inserted silence)
+of 5 ms or more in mid-transmission loses the whole narrow-qpsk picture even at 40 dB (5 ms:
+about half the points; 10-30 ms: almost all; 1 ms, or any length at the start or the end:
+received; silence inserted into the bench's recordings offline, 2026-12-12). A dropout that
+replaces signal with silence of the same length costs nothing up to 100 ms (repair and the
+fountain cover it). The stream receiver apparently does not find the block timing again
+after a jump in time: ROADMAP 4, "timing-slip robustness".
+
+**PAPR and the reference** (measured on the played WAVs with the simulator's peak
+definition, 99.99 %): EasyPal 11.5-11.8 dB in all four modes; ours narrow-bpsk 5.5,
+narrow-qpsk 5.2, narrow-16qam 7.6 (TX-10's clipping). After the fm channel's limiter:
+EasyPal 8.7-8.9 dB with ~13 % of samples clipped, ours 5.9 / 5.8 / 6.9 with 48 / 48 / 31 %
+clipped (each program at its own natural level; ours is louder after pre-emphasis). On
+fm / fm_fading only the peak reference has a meaning (the radio's limit is the deviation),
+and our lead there holds although our signal is clipped harder: a lower drive into an FM
+radio may gain more (ROADMAP 4). On ssb and hf_moderate (a linear amplifier) the average
+reference is fair; lead peak -> average: narrow-bpsk vs E / 4QAM ssb +10 -> +3.9, hf_moderate
+> +10 -> > +3.9; narrow-qpsk vs B / 16QAM ssb +10 -> +3.7, hf_moderate +6 -> -0.3;
+narrow-16qam vs B / LO / 64QAM ssb >= +8 -> >= +3.9, hf_moderate +6 -> +1.9 (and 1.8x
+faster). So on SSB at the same average power ours is ~4 dB ahead in every pair; most of the
+peak lead is TX-10's low PAPR, which is what a peak-limited radio rewards. With TX-12's
+depth 8, hf_moderate's -0.3 should move ~4 dB our way (not measured on the cable).
 
 ### E43 Classic SSTV: our receiver against MMSSTV, Black Cat, RX-SSTV (loopback night)
 

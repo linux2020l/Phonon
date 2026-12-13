@@ -145,6 +145,8 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 | channel test with a verdict (snapshot 24) | Channel screen and verdict in the apps; verdict levels proven on live recordings (24.3): open, needs the ladder recording (every modem at stepped levels: real SNR curves instead of E29's single marks); in 1.0 only levels 1 guaranteed, 2 reliable live and 4 at the edge (level 3 "maximum with Try harder" comes with Try harder, after 1.0) |
 | airtime estimate, crop, simple callsign on the picture | done |
 | Easter eggs among the test pictures (the author has several, 2026-12-12) | open |
+| **architecture review** (the author 2026-12-11: much was added lately, it must not start to fall apart) | open, before the optimisation stage: read ARCHITECTURE.md and the largest files (`stream.rs` first: two bands, second passes, SSTV, analog grew into it), list what to split or simplify, a design for the author |
+| **optimisation stage** (the author 2026-12-11: without harming quality; the core, the UI and the apps) | open, after the review: measured hot spots only (the LDPC decoder is plain min-sum without SIMD; the dense air modes are heavy on the phone); every change with `stream_regress compare` identical |
 | About (author, licences), dated names, auto-save | done; **system requirements** (measured, README + About): open |
 | waterfall speed, spectrum plot, colour themes | done |
 | **packet map with the FEC-margin gradient** (the author: in 1.0) | done 2026-12-05: each packet coloured by the bytes its FEC corrected (green / yellow-green / yellow, `rx::margin_class`, DESIGN E34), one line of advice after a reception; not yet seen live |
@@ -190,6 +192,22 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   combining (snapshot 22, 20). With it: the channel test's verdict level 3 (snapshot 24.2)
   and Try harder for SSTV.
 - **Phonon Lite**: both apps without the neural parts (snapshot 19).
+- **FT8-compatible reception** (the author 2026-12-11: compatibility is separate work, after
+  1.0): WSJT-X's FT8 / FT4 decoded in Phonon; our own FT-style text modes (section 4) need not
+  be compatible.
+- **A bridge to Meshtastic and a gateway to the internet** (the author 2026-12-11, "months of
+  work"): Phonon as the long link through any radio, Meshtastic (LoRa mesh) as the local
+  net, a gateway joining them.
+- **Streaming modes, experimental and separate** (the author 2026-12-12; the file modems
+  keep their design and format): first voice through a radio (Codec2 700-1200 over
+  narrow-qpsk ~1.2 kbit/s, Codec2 3200 / Opus over narrow-16qam ~3.3 kbit/s, as FreeDV);
+  then voice over ultrasound (Codec2 1600-3200 over ultra-16qam, ~0.5-0.8 s one way: a
+  2040-bit LDPC word ~0.32 s, sync ~0.1 s, device buffers 0.05-0.2 s; a 512-bit word for
+  ~0.25-0.4 s at ~1-1.5 dB less code gain); a very low-quality video over air / cable only.
+  No depth-8 interleaving there (seconds of delay); the phone needs a faster dense-QAM
+  decoder (optimisation stage).
+- **A PR review bot (CodeRabbit or similar)** (the author 2026-12-11: "not now, later"):
+  when outside contributors send pull requests.
 - App icon choice in Settings (snapshot 21); callsign style (outline, shadow, fonts).
 - README showcase with the real app: screenshots, measured numbers, a demo page.
 - Android loopback (AudioPlaybackCapture): maybe never (snapshot 1.0 table).
@@ -228,17 +246,19 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   (1) the mistuned-SSB measurement: done (DESIGN E40, 2026-12-11: no shift >= 1 dB from
   -200 to +150 Hz; only -200 Hz costs narrow-qpsk / 64qam 0.5 / 0.5-1 dB; no change);
   (2) COFDMTV: done (DESIGN E41, 2026-12-11: no mode below 12 dB; 2-4 dB ahead of
-  narrow-16qam at 10-16 s on fm / ssb; lost on fading). HamDRM / EasyPal, MMSSTV and
-  Black Cat SSTV next, through our channels by the virtual cable (`python/lab/
+  narrow-16qam at 10-16 s on fm / ssb; lost on fading). HamDRM / EasyPal: done (DESIGN
+  E42, 2026-12-12: four modes; ours 6-12 dB lower at equal airtime, 10 at the robust end;
+  EasyPal floors at ~14 dB peak in every mode). MMSSTV, Black Cat SSTV and RX-SSTV: done
+  (DESIGN E43, 2026-12-13). All through our channels by the virtual cable (`python/lab/
   loopback_bench.py`: record the program's TX once, play every channel x SNR into it,
-  count / PSNR the pictures it saves; VB-Cable and EasyPal installed 2026-12-11). Also
-  RX-SSTV (ON6MU, installed): one more SSTV receiver. Tests through the cable only:
-  nothing from the speakers (the author). KG-STV and VARA later the same way.
+  count / PSNR the pictures it saves). Tests through the cable only: nothing from the
+  speakers (the author). KG-STV and VARA later the same way.
 - **QSSTV's HamDRM receiver, postponed, no date** (the author 2026-12-11): open HamDRM,
   compatible with EasyPal, so only a second receiver of the same signal: it would show
   whether EasyPal's receiver is weak, moving our 6-12 dB lead (E42) by maybe 1-2 dB.
   Mostly Linux (a Windows build uncertain), and a grid of hours. Revisit if: EasyPal's
-  results look suspicious against what DRM should reach.
+  results look suspicious against what DRM should reach (E42's ~14 dB floor in every mode,
+  E / 4QAM no better than B / 4QAM, may be such a sign).
 - **Reception under CPU load (the author 2026-12-11: after the EasyPal runs, short
   tests)**: during the EasyPal grid a simulation on 8 of 16 threads (below-normal
   priority) went with failed receptions at 22-24 dB on fm that pass unloaded; either
@@ -247,12 +267,48 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   overruns are not excluded). Short checks through the virtual cable, a full-core load
   (e.g. `sweep.py`) on and off: (1) our player into our PC app's receiver; (2) the same
   recording played twice, so a player gap shows in the received audio; later the phone.
+  2026-12-13: a play into the cable while 200 decodes loaded the CPU broke the bottom of an
+  SSTV picture in MMSSTV and Black Cat alike (E43): most likely the player.
+- **Cable bench method** (E42's lessons, 2026-12-12): (1) cable transparency first: play a
+  known signal, record, align, the difference must be below ~-90 dB (16-bit); (2) then one
+  point at 40 dB; (3) then the grid. Record the cable in EVERY point (ours and the other
+  programs': `--record-rx`) and mark a point with a gap inside the transmission "invalid,
+  repeat" (the cable drops ~10 ms about once per recording, cause unknown). Check each
+  recorded TX's start and length (E42 lesson 5: re-record `easypal_B_4_HI_c`, then its
+  column alone, ~45 min). More than 3 trials at the key points (3/3 at 3 trials is +-2-4 dB).
+- **Timing-slip robustness** (E42, 2026-12-12): inserted silence of >= 5 ms in mid-transmission
+  (the rest of the signal arrives later) loses the whole narrow-qpsk picture even at 40 dB;
+  a dropout of the same length costs nothing. Real sources: a sound card that cannot keep
+  up (USB, Bluetooth, a loaded phone), our own capture losing samples (the same jump the
+  other way). First, no code: look for time jumps in the live recordings that failed, and
+  read how `stream.rs` keeps the block timing; then a design for the author. Risks: a false
+  re-sync on a weak signal (search again only when a block fails AND the pilots show lost
+  timing), `stream.rs`'s size, CPU. Conditions: `stream_regress compare` identical or better,
+  `sweep.py` at low SNR not worse by 0.1 dB, a new test with an inserted jump passes.
+  SSTV's live sync slips (below) go with it.
+- **A lower drive into an FM radio** (E42's PAPR): in the fm channel's limiter our signal
+  has 48 % of its samples clipped (EasyPal 13 %) at the programs' natural levels. Measure
+  `sweep.py` on fm / fm_fading at several drive levels; then maybe a transmitter policy.
+- **Interleaving across blocks** (2026-12-12, after TX-12's depth 8): a convolutional
+  interleaver spreading each codeword over K blocks. Depth 16 gained nothing over 8 on
+  hf_moderate (~1 s fades), so measure the optimal K on hf_poor and hf_disturbed, where 8-16
+  may hit a ceiling; latency (a word ends K blocks later) and memory (~0.13 MB per narrow-qpsk
+  block of 8 in f64) for each K. No file-size limit (it is a stream). The cost is the code:
+  segment edges, the second pass, retries, Chase.
+- **Chase, the rest** (DECISIONS D5): for the FSK modems (they have no SNR estimate yet, so
+  Chase is off there; 7/8 is fsk4's default) and in the second pass (only the first pass
+  combines today).
+- **narrow-wide, 300-3000 Hz** (the author 2026-12-12: "not sure there is a point now"):
+  ~+20-25 % rate as one fixed profile the user picks (a one-way link cannot adapt to the
+  far radio; the per-modem band `@LO-HI` was removed, B8 -> B15). Costs SSB's mistuning
+  margin (E40: -200..+150 Hz held because of the edges) and the radios' weak band edges.
+  First measure the radios' response with a swept tone in the cable test (HARDWARE_TESTS 4).
 - **Then, decoder / transmitter gains (agreed with the author 2026-12-11), in this order**
   (dB per hour of work; each: a measurement, then a design, code after the author's yes):
   (1) room: resample by the clock ratio before the FFT (~3 dB at room-1024qam, 30 ppm;
   receiver only, item (c) above); (2) Chase combining of repeats (Receiver below; the
-  header's `round` is ready); (3) SC-FDE / DFT-s-OFDM for radios (3-5 dB lower PAPR;
-  Modems below); then (4) BICM-ID: iterative demapping, the LDPC's soft output fed back
+  header's `round` is ready): built (D5, RX-23 / RX-24); (3) SC-FDE / DFT-s-OFDM: lowered
+  (Modems below, measured 2026-12-12: TX-10 already beats it); then (4) BICM-ID: iterative demapping, the LDPC's soft output fed back
   to the demapper for 16QAM and up (0.5-1 dB in the literature, not measured here; Gray
   mapping gains little from it, another bit labelling would be a format change; 2-4x the
   decode time); measure first with fec-lab.
@@ -267,6 +323,10 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   K=7 code, block resend). Yaesu C4FM (System Fusion) is not comparable: it is the radio's
   own 4FSK RF modulation (12.5 kHz, data up to 9600 bit/s, pictures from a camera mic),
   needing C4FM radios; Phonon goes through any radio's audio.
+  Also on the cable bench (the author 2026-12-11): **APRS** (AX.25, AFSK 1200 Bd, packet
+  9600): our direct rival on an FM radio's audio (positions, short messages, digipeaters,
+  internet gateways); **JS8Call** (FT8's modem with free text and relaying): the reference
+  for our text mode on HF; **VARA** (HF / FM, closed) later, as KG-STV.
 - room-64qam: an isolated short block (5 symbols) never decodes without a channel prior
   (genie: 15.2 dB per cell; old and new modulator alike); the whole system decodes it (B15:
   prior from earlier blocks). Find why only 64QAM (DESIGN E37).
@@ -315,7 +375,8 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   native size too (today one 320x240 reference, Martin M1 padded to 320x256).
 
 **Receiver**
-- Chase combining of repeats (DECISIONS D5; the header's `round` is ready).
+- Chase combining of repeats: built (DECISIONS D5, RX-23; IR-HARQ RX-24); the rest in
+  section 4 ("Chase, the rest").
 - Decision-directed channel tracking: decoded codewords as extra pilots (dense QAM, motion).
 - Use the echo beyond the prefix instead of only removing it (RAKE-like; snapshot 20).
 - Header kind as a parameter (the read kind carried through the segment layout).
@@ -373,7 +434,12 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   with a good signal; the smallest frequency offset covers the picture with artefacts at
   once. Large; analysis later. A first lead: its values carry no FEC, so a residual offset
   turns the carriers' phase straight into the picture (digital blocks hide it in LDPC).
-- SC-FDE / DFT-s-OFDM for radios (3-5 dB lower PAPR): a plan first (snapshot 3, 13c).
+- SC-FDE / DFT-s-OFDM for radios: **lowered** (2026-12-12, PAPR on the narrow grid, no
+  clipping: plain OFDM 11.7 / 11.8 dB QPSK / 16QAM, DFT-s-OFDM 9.0 / 9.8, with spectrum shaping
+  beta 0.3 (-23 % rate) 7.0 / 8.4; our OFDM after TX-10's clipping 5.2 / 7.6). At most ~1-2 dB
+  from less clipping at the same peak, and on frequency-selective HF its equaliser lifts
+  noise where OFDM's per-carrier LLRs do better. If revisited: SC-FDE clipped to the same
+  peak against OFDM + TX-10.
 - The live A/B of the PAPR targets through a radio (DECISIONS B7, HARDWARE_TESTS 4):
   ready (`abtest.py` plan "papr"), waits for the radios (the old `clip` plan went with the
   Python twin, DECISIONS I4).
