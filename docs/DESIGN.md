@@ -102,6 +102,7 @@ How to read:
 | E42 | 12-12 | EasyPal (HamDRM) against our radio modes | four modes (E / B, 4 / 16 / 64QAM): ours 6-12 dB lower at equal airtime (narrow-qpsk vs B / 16QAM), 10 at the robust end (narrow-bpsk vs E / 4QAM), 6-12 at the fast end with 1.8x the speed (narrow-16qam vs B / LO / 64QAM); EasyPal has a ~14 dB peak floor in every mode (E / 4QAM no better than B / 4QAM); holds fading; PAPR 11.5-11.8 vs ours 5.2-7.6: on ssb at equal average power ours ~4 dB ahead; the cable drops ~10 ms of audio (both suffered); an inserted gap >= 5 ms loses our whole picture |
 | E43 | 12-13 | Classic SSTV: our receiver against MMSSTV, Black Cat, RX-SSTV (loopback night) | ours best SSIM up to 12 dB in every mode (ssb S1 6 dB 0.45 vs 0.24 / 0.13), passed at 20-30 dB (more grain: smoothing; PD / Robot colour 12 % pale vs MMSSTV's signal = 224/255); finish()'s straight-fit redraw made 45 of 159 pictures worse than live: RX-25 keeps the live lines unless the timing really bends (1 of 159 worse); TX-13 / RX-26: PD / Robot in BT.601 studio range as MMSSTV (saturation 0.84 -> 0.97); RX-SSTV saves stale pictures with the screen off |
 | E44 | 12-13 | A jump of the audio in time: one block lost, or the rest of the transmission | >= 5 ms inserted / lost in mid-transmission loses the block and every one after it (pilot timing range +-5 ms, FFT window +-4 ms, timing follows only good blocks, narrow depth 8 is one segment); none in the live corpus (3031 blocks); a re-search within +-20 ms fixes it with every check identical, but postponed on a branch (the author: unlikely, the receiver complex enough) |
+| E45 | 12-13 | The receiver's rescue layers, each switched off in turn (architecture review) | whole pictures on live recordings: echo +6, second pass +4, late join +3, retry +1, cut-off keeps 3 transmissions apart; prior and ghost matter in the simulations; search, offset, post silent on the corpus, kept (cheap); the clock estimate with a locked pilot LOSES data on some phone recordings (one air-4096qam: 170 -> 627 symbols without it); the complexity is in stream.rs's threads and the second (batch) segment placement, not in the layers |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -3274,3 +3275,65 @@ was ever recorded, and the receiver already has many rescue layers whose interpl
 to foresee (the second-pass change above). ROADMAP 4: postponed; revisit if radio or phone
 recordings show a jump. Next: the architecture review (ROADMAP 2) before new receiver
 features.
+
+### E45 The receiver's rescue layers, each switched off in turn
+
+(2026-12-13, ROADMAP 2 architecture review; local branch `rx-review`: counters and a
+switch per layer, `PHONON_OFF=name` (core/phonon-core/src/layers.rs), not merged; results
+`out/rx_review/`.) The question: which of the receiver's extra tries earn their keep on
+LIVE recordings. With every layer on, the branch is identical to main (live 171 / 171).
+Each layer then switched off alone; `stream_regress` live (171 transmissions, 106
+complete) and sim (240, 175 complete, 60 s x 2 seeds). Counters with everything on: how
+often a layer ran / gained / codewords gained (post and late: packets).
+
+| layer (what it does) | live ran / won / gain | sim ran / won / gain |
+|---|---|---|
+| clock: the clock estimate (preamble line, block timing slope) applied | 2590 blocks | 10098 |
+| retry: a failed block again without the clock estimate | 98 / 12 / 489 | 1465 / 19 / 140 |
+| search: clock errors +-15..105 ppm tried (pilot not locked) | 19 / 0 / 0 | 82 / 5 / 5 |
+| offset: the first block at the pilots' / prefixes' frequency offset | 258 / 1 / 1 | 500 / 1 / 1 |
+| prior: a block again with the earlier blocks' channel | 1674 / 125 / 504 | 4595 / 2171 / 31111 |
+| chase: combined with an earlier transmission | 123 / 9 / 33 | 0 |
+| second: the segment's lost blocks again (residual offset + prior) | 111 / 37 / 493 | 258 / 166 / 4957 |
+| echo: the late echo subtracted, blocks again | 101 / 40 / 3430 | 251 / 101 / 368 |
+| ghost: a segment decoded where its preamble was lost | 8 blocks / 0 | 132 / 131 / 3040 |
+| cut: a new header ends a cut-off transmission | 7 / 7 | 0 |
+| post: the post-processing (batch receiver per window) | 0 | 10 / 8 / 40 |
+| late: the post-processing of a late join (postamble only) | 8 / 4 / 230 | 0 |
+
+Each layer off (complete; lost codewords against everything on; receiver CPU):
+
+| off | live complete | live lost | sim complete | sim notes | CPU live / sim |
+|---|---|---|---|---|---|
+| (none) | 106 / 171 | 15564 | 175 / 240 | first-pass fails 56146 | 1182 / 1819 s |
+| echo | **100** | (one failed transmission gives no result at all) | 175 | | 969 / 995 s |
+| second | **102** / 172 | +105 | **174** | +615 lost | 1142 / 1745 |
+| late | **103** | = | - | | 1104 / - |
+| retry | **105** | +1234 | 175 | +170 lost | 1179 / 1782 |
+| cut | 106 / **168** (3 merged with a neighbour) | +342 | - | | 1151 / - |
+| prior | 106 | +21 | 175 | first-pass fails 56146 -> 84905, +763 lost | 1141 / 1742 |
+| chase | 106 | -133 | - | | 1172 / - |
+| ghost | 106, identical | | 175 / **247** (7 split in pieces) | | 1175 / 1848 |
+| offset | 106 | -10 | 175 | | 1170 / 1822 |
+| search | 106, identical | | 175, 1 differs | | 1165 / 1800 |
+| post | - | | 175, 8 differ, none in result | | - / 1725 |
+| clock | 106 | **-520** | 175 | **-347** | 1184 / 1795 |
+
+Results. (1) Whole pictures on live recordings come from echo, second, late, retry and
+cut; prior and ghost carry the simulated fades and lost preambles; search, offset and
+post are silent on this corpus but cost little and cover cases it has few of (rooms, an
+unlocked pilot, a nearly complete picture): all kept (the author: no removal of cheap
+layers). (2) echo is the costliest layer: 18 % of the receiver's CPU live, 45 % in the
+simulations. (3) The clock estimate HURTS in part: without it live loses 520 codewords
+fewer, most on one air-4096qam phone recording (`phone/live_20261129_174451`: 170 -> 627
+symbols, 854 -> 397 lost, still incomplete) and four more phone recordings, in the
+simulations narrow-qpsk at threshold (-67..-71 each); it helps room-16qam (+2..+16 lost
+without it). Likely cause: with the pilot locked the dewarper already took the clock
+out, and an estimate within LOCKED_MAX_PPM (10 ppm) from block timing is still applied;
+1-2 ppm already break 4096QAM blocks; retry undoes it only once until a block decodes.
+ROADMAP: a design (a narrower limit or none with a locked pilot, or both tries kept by
+the better) with a full regression and a new RX. (4) The complexity of `stream.rs` is
+not in the layers (each 10-30 lines in segment.rs, independent) but in its threads and
+states (second pass, closing, post-processing, analog) and in the segment placement
+existing twice (live in stream.rs, batch in receiver.rs for the post-processing and the
+late join). Splitting into files (post / tests) postponed by the author.

@@ -145,7 +145,8 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 | channel test with a verdict (snapshot 24) | Channel screen and verdict in the apps; verdict levels proven on live recordings (24.3): open, needs the ladder recording (every modem at stepped levels: real SNR curves instead of E29's single marks); in 1.0 only levels 1 guaranteed, 2 reliable live and 4 at the edge (level 3 "maximum with Try harder" comes with Try harder, after 1.0) |
 | airtime estimate, crop, simple callsign on the picture | done |
 | Easter eggs among the test pictures (the author has several, 2026-12-12) | open |
-| **architecture review** (the author 2026-12-11: much was added lately, it must not start to fall apart) | open, before the optimisation stage: read ARCHITECTURE.md and the largest files (`stream.rs` first: two bands, second passes, SSTV, analog grew into it), list what to split or simplify, a design for the author |
+| **architecture review** (the author 2026-12-11: much was added lately, it must not start to fall apart) | done 2026-12-13 (DESIGN E45): every rescue layer kept; the complexity is in stream.rs's threads and the twice-existing segment placement; splitting stream.rs into files (post-processing, tests) postponed by the author |
+| **the clock estimate with a locked pilot loses data** (E45) | open: on some phone recordings (air-4096qam 170 -> 627 symbols without it) and narrow-qpsk at threshold; helps room-16qam. Design: a narrower limit than LOCKED_MAX_PPM or none with a locked pilot, or both tries kept by the better; full regression, new RX |
 | **optimisation stage** (the author 2026-12-11: without harming quality; the core, the UI and the apps) | open, after the review: measured hot spots only (the LDPC decoder is plain min-sum without SIMD; the dense air modes are heavy on the phone); every change with `stream_regress compare` identical |
 | About (author, licences), dated names, auto-save | done; **system requirements** (measured, README + About): open |
 | waterfall speed, spectrum plot, colour themes | done |
@@ -432,6 +433,56 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   with a good signal; the smallest frequency offset covers the picture with artefacts at
   once. Large; analysis later. A first lead: its values carry no FEC, so a residual offset
   turns the carriers' phase straight into the picture (digital blocks hide it in LDPC).
+  First agreed order (the author 2026-12-13; superseded the same day by "HDA first" in the
+  analog ideas below, its measurements now serve HDA's analog part): (1) air-analog fixed first, measured on the
+  simulator (PSNR against residual offset 0 / 0.5 / 1 / 2 / 5 Hz and against SNR; where the
+  clean ceiling comes from: PAPR clip, channel estimate, phase tracking); (2) then a narrow
+  line scan for radios (the same scan on the narrow profile: it inherits the fixes);
+  (3) compared at equal airtime through `fm_rf` with classic SSTV (Robot 36, PD 120), the
+  neural modems on narrow (E35) and narrow-16qam; DECISIONS F1 ("SSTV covers radio")
+  stands unless it wins.
+  **Analog ideas** (the author 2026-12-13: all liked; each first gets a study of HOW IT IS
+  ALREADY DONE: existing systems, products, open-source code, papers with working
+  implementations, what they chose and why; then a small simulator test; then work). Today's analog is part digital (header,
+  RS-coded meta frame with keep and the SoftCast variances, QPSK training), part analog
+  (the DCT coefficients). Improving it: (1) per-symbol phase / timing tracking from the
+  pilots (receiver only); (2) a classical post-filter using the known noise variance of
+  each coefficient across neighbouring rows / blocks (receiver only); (3) unequal
+  protection: low frequencies with more power or twice (format). New modes: (4) true
+  hybrid digital-analog (HDA): the digital part carries a small LDPC-protected WebP base,
+  the analog part only the residual (a clean floor on a weak signal, detail without a
+  cliff on a strong one; literature: SoftCast, HDA-JSCC; check whether digital-analog FPV
+  video links work this way); (5) nonlinear Shannon-Kotelnikov mappings (2:1 bandwidth
+  compression, closer to the bound than linear analog: most useful on narrow); (6)
+  repetition with combining, also with an earlier transmission (as chase); (7) global
+  compaction of the low frequencies for below ~12 dB (E15's weak spot); (8) analog voice
+  (SoftCast-like speech over OFDM). Order (the author 2026-12-13, after E27's equal-airtime
+  numbers: the line scan alone is 5-7 dB below jscc at equal airtime, ~17 dB PSNR even at
+  30-40 dB, and digital x4 is 4-8 dB above it): **4 (HDA) is the main direction** (the
+  digital part takes the picture's structure; the residual is noise-like, where linear
+  analog is near optimal); 1-2 only as far as HDA's analog part needs them; the plain
+  line scan stays as the no-ML mode; then narrow; then the equal-airtime comparison;
+  3 / 5-8 when chosen.
+- **Digital with graceful degradation** (the author 2026-12-13, part of the same study as
+  the analog ideas, prior art first): a digital picture without the one cliff, as a
+  staircase of layers. Today the hybrid picture mode (PROTOCOL 3.3, layout 2) is two
+  steps (preview on a more robust modem with 100 % repair, then the tiles). Study and
+  test: a progressive codec instead of WebP (JPEG XL / libjxl BSD, JPEG 2000: any prefix
+  is a picture; check what EasyPal / DRM sends), 3-5 layers with unequal protection on the
+  fountain code (Priority Encoding Transmission), hierarchical modulation revisited for
+  more than two layers (E36 rejected it for a small preview); then compared at equal
+  airtime with HDA (analog idea 4): digital steps below, analog detail on top.
+- **The neural modems' picture is poor and nothing in the app improves it** (the author
+  2026-12-13): a 480p picture is ~3 s on air whatever is chosen. By design (E27): the
+  networks have a fixed ratio (C = 16 latent channels per 16x16 patch, 1/96 of the
+  picture's values), so the airtime follows the area only; sizes above 480p are hidden and
+  capped (decoder memory, F4); the quality slider is not passed to `set_neural` at all. The
+  model's own ceiling is ~31 dB PSNR on a 720p photo live (E27) and ~22-24 dB on E35's
+  pictures, so a longer transmission of the same model gains only on a weak signal.
+  Options, cheapest first: (a) the UI says that size / quality are fixed for an ML modem;
+  (b) the body repeated N times and combined, as a "robustness" choice (weak signal only);
+  (c) models with C = 32 / 64 trained as a "quality" choice (hours to days of GPU; joins
+  "bigger DeepJSCC" in the later list). Not started; after the receiver review.
 - SC-FDE / DFT-s-OFDM for radios: **lowered** (2026-12-12, PAPR on the narrow grid, no
   clipping: plain OFDM 11.7 / 11.8 dB QPSK / 16QAM, DFT-s-OFDM 9.0 / 9.8, with spectrum shaping
   beta 0.3 (-23 % rate) 7.0 / 8.4; our OFDM after TX-10's clipping 5.2 / 7.6). At most ~1-2 dB
