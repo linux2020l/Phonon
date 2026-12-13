@@ -101,6 +101,7 @@ How to read:
 | E41 | 12-11 | COFDMTV (aicodix) against our radio modes | no COFDMTV mode below 12 dB (ours to 0-8); in 10-16 s COFDMTV 2-4 dB ahead of narrow-16qam on fm / ssb (our dense-QAM gap); lost on fading / dropouts (one frame, no cross-frame code); 2700-3200 Hz modes do not fit a radio |
 | E42 | 12-12 | EasyPal (HamDRM) against our radio modes | four modes (E / B, 4 / 16 / 64QAM): ours 6-12 dB lower at equal airtime (narrow-qpsk vs B / 16QAM), 10 at the robust end (narrow-bpsk vs E / 4QAM), 6-12 at the fast end with 1.8x the speed (narrow-16qam vs B / LO / 64QAM); EasyPal has a ~14 dB peak floor in every mode (E / 4QAM no better than B / 4QAM); holds fading; PAPR 11.5-11.8 vs ours 5.2-7.6: on ssb at equal average power ours ~4 dB ahead; the cable drops ~10 ms of audio (both suffered); an inserted gap >= 5 ms loses our whole picture |
 | E43 | 12-13 | Classic SSTV: our receiver against MMSSTV, Black Cat, RX-SSTV (loopback night) | ours best SSIM up to 12 dB in every mode (ssb S1 6 dB 0.45 vs 0.24 / 0.13), passed at 20-30 dB (more grain: smoothing; PD / Robot colour 12 % pale vs MMSSTV's signal = 224/255); finish()'s straight-fit redraw made 45 of 159 pictures worse than live: RX-25 keeps the live lines unless the timing really bends (1 of 159 worse); TX-13 / RX-26: PD / Robot in BT.601 studio range as MMSSTV (saturation 0.84 -> 0.97); RX-SSTV saves stale pictures with the screen off |
+| E44 | 12-13 | A jump of the audio in time: one block lost, or the rest of the transmission | >= 5 ms inserted / lost in mid-transmission loses the block and every one after it (pilot timing range +-5 ms, FFT window +-4 ms, timing follows only good blocks, narrow depth 8 is one segment); none in the live corpus (3031 blocks); a re-search within +-20 ms fixes it with every check identical, but postponed on a branch (the author: unlikely, the receiver complex enough) |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -3219,3 +3220,57 @@ Reading:
    PD 120 .40 -> .46, Robot 36 .41 -> .46, fm Robot 36 .31 -> .38; S1 / M1 (RGB, finish()
    only) ssb 30 dB .61 -> .71, .63 -> .68; weak PD 120 -0.01 (the stretch scales the noise
    too).
+
+### E44 A jump of the audio in time: one block lost, or the rest of the transmission
+
+Found on the cable bench (E42): a stretch of silence INSERTED into the audio (the rest
+arrives later), as a sound card, a virtual cable or a player does when it cannot keep up,
+lost the whole narrow-qpsk picture even at 40 dB, while a dropout (silence in place of the
+signal) of 100 ms cost nothing. Measured 2026-12-13 (`out/timing_slip/`; narrow-qpsk test
+card, current TX: depth 8, one segment of 5 blocks, 4 needed; 40 dB, the jump at 15 s):
+
+| the audio | result |
+|---|---|
+| 2 or 5 ms inserted | received |
+| 10 ms inserted | the block of the jump and all after it lost |
+| 10 ms of samples lost (the rest earlier) | the same |
+| 100 ms of silence in place of the signal | received |
+| 10 ms inserted at 3 s (before the first data block) | received |
+
+Why (reading the code): (1) the demodulator measures the timing from the phase slope
+between pilots 4 carriers apart, unambiguous only within +-240 samples (+-5 ms at FFT 1920),
+and the FFT window (backoff 192 into the 384-sample prefix) tolerates +-4 ms: hence the
+~5 ms edge; (2) `segment.rs` moves the next block's start only by a block that decoded (half
+its codewords), at most `MAX_TIMING_STEP` = 48 samples per block, so after a larger jump no
+block decodes again; (3) the stream receiver re-syncs at the next segment's preamble (searched
+within +-0.3 s), but at depth 8 a narrow-qpsk picture is one segment: there is no later
+preamble. The whole block of the jump is lost (not a few packets) because its codewords are
+interleaved over all its symbols: every codeword gets the shifted part's garbage.
+
+Evidence from live recordings: `stream_regress trace` over the whole live corpus (76
+recordings, 471 segments, 3031 blocks), looking for a segment whose blocks decode and then
+all fail to its end with the SNR estimate falling >= 6 dB: one case, and there the signal
+ends (the recording's level falls to -54 dB at 46.5 s). No jump in time was ever seen live
+(mostly phone acoustic recordings; none through radios yet).
+
+The fix, built on the local branch `timing-slip` (5b7ddc0, +105 lines in `segment.rs`): a
+block that fails right after a good one (at most 2 failed since) with its SNR estimate 10 dB
+below the good one's is demodulated again at 10 starts within +-20 ms (4 ms apart, below the
+window's width; the window stays below one symbol, 48 ms); the best by SNR is decoded and
+taken only if half its codewords pass their CRC, so noise never moves the timing; the
+clock's points before the jump are dropped. The stream receiver waits for the 20 ms after
+the block only in that case: a first version that always waited moved when the second pass
+started and lost one codeword more in one simulation (room-16qam +4 dB bursts, 15 -> 16,
+still complete). Checks (search on vs `PHONON_NO_SLIP=1`): a new test (10 / 15 ms inserted,
+10 ms lost, 20 dB: received; fails with the search off); cargo 142, kotlin 145 / 0, pytest
+127; live regress 171 / 171 identical; sim 120 / 120 identical, the same time (180 / 184 s);
+`sweep.py` narrow bpsk / qpsk / 16qam (depth 8) on hf_moderate, fm_fading, fm_mobile, ssb,
+10 trials, 30 ppm, peak SNR: identical at every point, the search ran once in 1040
+transmissions (16qam) and changed nothing.
+
+Decision (the author 2026-12-13): not merged. It costs nothing measurable and would save a
+picture from a jump, but jumps are very unlikely with the receive / transmit buffers, none
+was ever recorded, and the receiver already has many rescue layers whose interplay is hard
+to foresee (the second-pass change above). ROADMAP 4: postponed; revisit if radio or phone
+recordings show a jump. Next: the architecture review (ROADMAP 2) before new receiver
+features.

@@ -276,16 +276,14 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   repeat" (the cable drops ~10 ms about once per recording, cause unknown). Check each
   recorded TX's start and length (E42 lesson 5: re-record `easypal_B_4_HI_c`, then its
   column alone, ~45 min). More than 3 trials at the key points (3/3 at 3 trials is +-2-4 dB).
-- **Timing-slip robustness** (E42, 2026-12-12): inserted silence of >= 5 ms in mid-transmission
-  (the rest of the signal arrives later) loses the whole narrow-qpsk picture even at 40 dB;
-  a dropout of the same length costs nothing. Real sources: a sound card that cannot keep
-  up (USB, Bluetooth, a loaded phone), our own capture losing samples (the same jump the
-  other way). First, no code: look for time jumps in the live recordings that failed, and
-  read how `stream.rs` keeps the block timing; then a design for the author. Risks: a false
-  re-sync on a weak signal (search again only when a block fails AND the pilots show lost
-  timing), `stream.rs`'s size, CPU. Conditions: `stream_regress compare` identical or better,
-  `sweep.py` at low SNR not worse by 0.1 dB, a new test with an inserted jump passes.
-  SSTV's live sync slips (below) go with it.
+- **Timing-slip robustness: built and measured, postponed, no date** (DESIGN E44; the author
+  2026-12-13: very unlikely with the buffers on both sides, and the receiver is complex
+  enough). A jump of the audio in time (>= 5 ms inserted or lost) in mid-transmission loses
+  the block of the jump and every block after it (one segment, no later preamble). Never seen
+  in the live corpus (76 recordings, 3031 blocks). The fix is on the local branch
+  `timing-slip` (5b7ddc0: a search within +-20 ms after a block that fails with a 10 dB SNR
+  drop, taken only on CRC-passing codewords; every check identical, test passes). Revisit if:
+  radio or phone recordings show such a jump. SSTV's live sync slips (below) are separate.
 - **A lower drive into an FM radio** (E42's PAPR): in the fm channel's limiter our signal
   has 48 % of its samples clipped (EasyPal 13 %) at the programs' natural levels. Measure
   `sweep.py` on fm / fm_fading at several drive levels; then maybe a transmitter policy.
