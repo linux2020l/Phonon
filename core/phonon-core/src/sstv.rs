@@ -283,10 +283,30 @@ pub fn ycc(rgb: &[u8]) -> Vec<f64> {
     out
 }
 
-/// YCbCr (any float) -> RGB bytes, rounded to 8 bits first (sstv._rgb_from_ycc).
+/// The YCbCr modes (PD, Robot) are sent in BT.601's studio range: Y 16-235, Cb / Cr 16-240.
+/// MMSSTV sends so (DESIGN E43: our full-range reading of its PD 120 gave Y = 0.853 x +
+/// 15.7, Cb / Cr = 0.871 x + 15.5 on the colour bars, i.e. 219/255 and 224/255) and reads
+/// so; we sent and read full range (JPEG), so its pictures came out 12 % pale here and ours
+/// over-saturated there. The grey modes stay full range (not measured).
+const STUDIO_Y: (f64, f64) = (16.0, 219.0);
+const STUDIO_C: f64 = 224.0;
+
+/// Full-range YCbCr triples (ycc()) -> studio range, rounded to 8 bits as ycc() is.
+fn studio(full: Vec<f64>) -> Vec<f64> {
+    full.chunks_exact(3)
+        .flat_map(|p| [STUDIO_Y.0 + p[0] * STUDIO_Y.1 / 255.0,
+                       128.0 + (p[1] - 128.0) * STUDIO_C / 255.0,
+                       128.0 + (p[2] - 128.0) * STUDIO_C / 255.0])
+        .map(rint)
+        .collect()
+}
+
+/// Studio-range YCbCr (any float, as received) -> RGB bytes, rounded to 8 bits first
+/// (sstv._rgb_from_ycc), then stretched to full range.
 fn rgb_from_ycc(y: f64, cb: f64, cr: f64) -> [u8; 3] {
     let q = |v: f64| rint(v).clamp(0.0, 255.0);
-    let (y, cb, cr) = (q(y), q(cb) - 128.0, q(cr) - 128.0);
+    let (y, cb, cr) = ((q(y) - STUDIO_Y.0) * 255.0 / STUDIO_Y.1,
+                       (q(cb) - 128.0) * 255.0 / STUDIO_C, (q(cr) - 128.0) * 255.0 / STUDIO_C);
     let px = [y + 1.402 * cr, y - 0.344136 * cb - 0.714136 * cr, y + 1.772 * cb];
     px.map(|v| rint(v).clamp(0.0, 255.0) as u8)
 }
@@ -383,7 +403,11 @@ impl SstvStream {
         assert_eq!(rgb.len(), m.width * m.height * 3, "picture size != mode size");
         // (a Mode is one of modes(): 'static)
         let mode = get_mode(m.key).expect("a known mode");
-        let ycc = if m.colour != Colour::Rgb { ycc(&rgb) } else { vec![] };
+        let ycc = match m.colour {
+            Colour::Ycc => studio(ycc(&rgb)),
+            Colour::Grey => ycc(&rgb),
+            Colour::Rgb => vec![],
+        };
         let mut prefix = vec![];
         if vis {
             prefix.extend(vis_segments(m.vis));
@@ -1958,7 +1982,11 @@ mod tests {
     /// Phase-continuous; every edge at its exact time, rounded per edge (sstv.transmit).
     fn transmit_whole(rgb: &[u8], m: &Mode, sr: u32, vis: bool) -> Vec<f32> {
         assert_eq!(rgb.len(), m.width * m.height * 3, "picture size != mode size");
-        let ycc_v = if m.colour != Colour::Rgb { ycc(rgb) } else { vec![] };
+        let ycc_v = match m.colour {
+            Colour::Ycc => studio(ycc(rgb)),
+            Colour::Grey => ycc(rgb),
+            Colour::Rgb => vec![],
+        };
         let mut times = vec![0.0f64];
         let mut freqs: Vec<f64> = vec![];
         let mut push = |hz: f64, ms: f64, times: &mut Vec<f64>| {
@@ -2316,6 +2344,23 @@ mod tests {
             let (l, f) = live_vs_final(key, None, 30.0, Some(snr), seed);
             println!("{key} {snr} dB: live {l:.2} dB, final {f:.2} dB");
             assert!((f - l).abs() < 0.01, "{key} {snr} dB: final {f:.2} dB, live {l:.2} dB");
+        }
+    }
+
+    /// The YCbCr modes' studio range (DESIGN E43): white is sent as Y 235, black as 16, the
+    /// most saturated blue / red as Cb / Cr 240 (MMSSTV's levels), and every colour comes
+    /// back within the 8-bit rounding.
+    #[test]
+    fn ycc_modes_use_the_studio_range() {
+        let s = studio(ycc(&[255, 255, 255, 0, 0, 0, 0, 0, 255, 255, 0, 0]));
+        assert_eq!(s, vec![235.0, 128.0, 128.0, 16.0, 128.0, 128.0, 41.0, 240.0, 110.0,
+                           81.0, 90.0, 240.0]);
+        for rgb in [[255u8, 255, 255], [0, 0, 0], [0, 0, 255], [255, 0, 0], [30, 200, 90], [128, 128, 128]] {
+            let v = studio(ycc(&rgb));
+            let back = rgb_from_ycc(v[0], v[1], v[2]);
+            for c in 0..3 {
+                assert!((back[c] as i32 - rgb[c] as i32).abs() <= 3, "{rgb:?} -> {v:?} -> {back:?}");
+            }
         }
     }
 

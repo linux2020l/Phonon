@@ -333,9 +333,9 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   previous picture and its status. Recordings first, then a measurement and a design.
 - **SSTV after the loopback night** (DESIGN E43, the author 2026-12-13), each measured on the
   night's recordings (`out/loopback/sstv_s1/rx_wav`, ~10 s each) before a design:
-  (a) **colour scale of the YCbCr modes** (PD, Robot): against MMSSTV's signal our colour is
-  exactly 224/255 as saturated (Black Cat too); read MMSSTV's colour matrix, then decode
-  (and transmit, to stay compatible with ourselves) in the scale most senders use;
+  (a) **colour scale of the YCbCr modes**: DONE 2026-12-13 (TX-13 / RX-26, E43 5: BT.601
+  studio range as MMSSTV); open: the grey modes (still full range, not measured) and a
+  second sender's scale (Black Cat's PD 120 by `loopback_bench record`);
   (b) **grain vs sharpness at high SNR**: `pixel_band()` / `pixel_width()` keep the widest
   band from 30 dB up (grain 4.7 vs Black Cat 1.6); sweep that curve, judged by SSIM and by
   the author's eye;

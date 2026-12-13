@@ -99,7 +99,7 @@ How to read:
 | E39 | 12-10 | Stronger LDPC codes at our length: standard codes and decoders | 5G NR (TS 38.212, rate-matched to 2040 bits) beats ours by 0.30-0.39 dB with our min-sum (0.40-0.49 at rate 1/2 with factor 0.75), 0.55-0.69 dB with exact BP at rates 1/2 and 2/3, only 0.1-0.3 at 7/8; Wi-Fi 1944 0.2-0.45; CCSDS AR4JA no better than ours with min-sum; BP on OUR code only 0.02-0.07 dB; 10 % erasures at 7/8: no code reaches FER 1e-2. Long codes (5G NR 8160, DVB-S2 short 16200) only 0.1-0.8 dB more: postponed |
 | E40 | 12-11 | Digital modems under a mistuned SSB receiver | fsk4, narrow-bpsk, narrow-16qam: no shift from -200 to +150 Hz through 300-2300 Hz; qpsk / 64qam: only -200 Hz costs 0.5 / 0.5-1 dB; no change |
 | E41 | 12-11 | COFDMTV (aicodix) against our radio modes | no COFDMTV mode below 12 dB (ours to 0-8); in 10-16 s COFDMTV 2-4 dB ahead of narrow-16qam on fm / ssb (our dense-QAM gap); lost on fading / dropouts (one frame, no cross-frame code); 2700-3200 Hz modes do not fit a radio |
-| E43 | 12-13 | Classic SSTV: our receiver against MMSSTV, Black Cat, RX-SSTV (loopback night) | ours best SSIM up to 12 dB in every mode (ssb S1 6 dB 0.45 vs 0.24 / 0.13), passed at 20-30 dB (more grain: smoothing; PD / Robot colour 12 % pale vs MMSSTV's signal = 224/255); finish()'s straight-fit redraw made 45 of 159 pictures worse than live: RX-25 keeps the live lines unless the timing really bends (1 of 159 worse); RX-SSTV saves stale pictures with the screen off |
+| E43 | 12-13 | Classic SSTV: our receiver against MMSSTV, Black Cat, RX-SSTV (loopback night) | ours best SSIM up to 12 dB in every mode (ssb S1 6 dB 0.45 vs 0.24 / 0.13), passed at 20-30 dB (more grain: smoothing; PD / Robot colour 12 % pale vs MMSSTV's signal = 224/255); finish()'s straight-fit redraw made 45 of 159 pictures worse than live: RX-25 keeps the live lines unless the timing really bends (1 of 159 worse); TX-13 / RX-26: PD / Robot in BT.601 studio range as MMSSTV (saturation 0.84 -> 0.97); RX-SSTV saves stale pictures with the screen off |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -3046,3 +3046,15 @@ Reading:
    final - live -0.016 -> +0.003 SSIM.
 4. Live sync slips remain (Robot 36: 14 of 20 pictures at >= 12 dB with > 5 % rows off;
    the same order as the others): ROADMAP 4, "timing-slip robustness".
+5. **Colour scale, TX-13 / RX-26**: the YCbCr modes (PD, Robot) now send and read BT.601's
+   studio range (Y 16-235, Cb / Cr 16-240), as MMSSTV does; the grey modes stay full range
+   (not measured). MMSSTV's clean PD 120 / Robot 36, read by us: saturation 0.82 / 0.87 ->
+   1.00 / 1.00 of the original, colour bars Y = 0.993 x + 0.1, Cb / Cr = 0.99 x + 0.7. Our
+   new PD 120 through the cable into MMSSTV: Y 0.994 x - 0.1, Cb / Cr 0.99 x + 0.6-0.9 (white
+   253, black 0), Black Cat by eye the same. (A first play broke the bottom 60 rows in
+   MMSSTV and Black Cat alike while 200 decodes loaded the CPU; again with no load: clean.)
+   The night again with RX-26 (`sstv_rx24.csv` -> `sstv.csv`, finish() and colour both):
+   PD 120 / Robot 36 saturation at >= 20 dB 0.84 / 0.87 -> 0.97 / 1.01; SSIM at 30 dB ssb
+   PD 120 .40 -> .46, Robot 36 .41 -> .46, fm Robot 36 .31 -> .38; S1 / M1 (RGB, finish()
+   only) ssb 30 dB .61 -> .71, .63 -> .68; weak PD 120 -0.01 (the stretch scales the noise
+   too).
