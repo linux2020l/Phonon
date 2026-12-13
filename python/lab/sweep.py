@@ -3,7 +3,7 @@
 Usage:
     python lab/sweep.py [--channels ideal fm acoustic] [--configs fsk4:ldpc/4+20 qpsk:ldpc12/4+20]
                     [--snr-min -2] [--snr-max 12] [--snr-step 1] [--ppm 0]
-                    [--trials 3] [--bytes 4000] [--seed 1] [--out ../out/sweeps/sweep]
+                    [--trials 3] [--bytes 4000] [--seed 1] [--jobs 0] [--out ../out/sweeps/sweep]
                     [--ir ../out/hwtest/REC_ir.wav ...]   (measured channels)
 
 --configs: protocol settings to compare, each "[MODEM:]FEC/DEPTH[+REPAIR%]":
@@ -27,8 +27,10 @@ with the expected run time first and the remaining time on every line.
 import argparse
 import csv
 import dataclasses
+import os
 import sys
 import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
 import numpy as np
@@ -59,7 +61,7 @@ MODEM_ALIASES = {"fsk4": "fsk4", "bpsk": "narrow-bpsk", "qpsk": "narrow-qpsk", "
 # Processing time per second of simulated audio, measured on the development PC.
 # Only used for the estimate printed BEFORE the sweep starts; after that the
 # remaining time is extrapolated from the actual progress.
-SECONDS_PER_AIRTIME_SECOND = 0.028  # measured 0.018-0.031 depending on FEC and channel
+SECONDS_PER_AIRTIME_SECOND = 0.1  # one process; measured 0.09-0.13 (2026-12-14, narrow, LDPC, fading channels)
 
 
 def parse_config(text: str) -> measure.Config:
@@ -77,15 +79,40 @@ def fmt_duration(seconds: float) -> str:
     return f"{seconds // 60} min {seconds % 60:02d} s" if seconds >= 60 else f"{seconds} s"
 
 
-def run_sweep(names, configs, snrs, trials, n_bytes, seed, ppm, snr_ref="average", models=None):
+def _point(model, cfg_text, params, snr, trials, n_bytes, seed, i_snr, snr_ref):
+    """One (channel, config, SNR) point: its trials and its CSV row. Runs in a worker
+    process. Its noise comes from its own generator seeded by (seed, SNR index): every
+    config and channel sees the same noise at the same SNR step (a fair comparison), and
+    the result does not depend on which worker runs it or in what order."""
+    rng = np.random.default_rng([seed, i_snr])
+    res = [measure.run_trial(model, snr, n_bytes, rng, params, snr_ref) for _ in range(trials)]
+    bits = sum(r.n_bits for r in res)
+    errors = sum(r.bit_errors for r in res)
+    cw_total = sum(r.codewords_total for r in res)
+    cw_failed = sum(r.codewords_failed for r in res)
+    ok = sum(r.image_ok for r in res) / trials
+    return {
+        "channel": model.name, "config": cfg_text, "label": params.info(n_bytes)["label"],
+        "modem": params.modem, "airtime_s": round(params.info(n_bytes)["airtime_s"], 2),
+        "snr_db": snr, "bit_errors": errors, "bits": bits, "ber": errors / bits,
+        "codewords_total": cw_total, "codewords_failed": cw_failed,
+        "cw_fail_rate": cw_failed / max(cw_total, 1), "image_ok_rate": ok,
+    }
+
+
+def run_sweep(names, configs, snrs, trials, n_bytes, seed, ppm, snr_ref="average", models=None,
+              jobs=0):
+    """jobs: worker processes (0 = one per CPU core). The points are independent, so they
+    run in parallel; the rows come back in the plan's order whatever order they finish in."""
     models = models or channel.MODELS
+    jobs = jobs or os.cpu_count() or 1
     # Every point costs roughly (trials x airtime); used for the time estimates.
     cost = {c: trials * p.info(n_bytes)["airtime_s"] for c, p in configs}
     total_cost = len(names) * len(snrs) * sum(cost.values())
     n_points = len(names) * len(snrs) * len(configs)
     print(f"Plan: {n_points} points x {trials} trials = {n_points * trials} transmissions, "
-          f"{fmt_duration(total_cost)} of audio. Expected run time: "
-          f"~{fmt_duration(total_cost * SECONDS_PER_AIRTIME_SECOND)}", flush=True)
+          f"{fmt_duration(total_cost)} of audio on {jobs} processes. Expected run time: "
+          f"~{fmt_duration(total_cost * SECONDS_PER_AIRTIME_SECOND / jobs)}", flush=True)
     for c, p in configs:
         info = p.info(n_bytes)
         print(f"  {c:16s} {info['label']}: {info['bit_rate']:.0f} bit/s raw, "
@@ -93,31 +120,26 @@ def run_sweep(names, configs, snrs, trials, n_bytes, seed, ppm, snr_ref="average
     t0 = time.time()
     done_cost = 0.0
 
-    rows = []
+    plan = []
     for name in names:
         model = dataclasses.replace(models[name], clock_ppm=ppm) if ppm else models[name]
         for cfg_text, params in configs:
-            rng = np.random.default_rng(seed)  # same noise for every config: fair comparison
-            for snr in snrs:
-                res = [measure.run_trial(model, snr, n_bytes, rng, params, snr_ref)
-                       for _ in range(trials)]
-                bits = sum(r.n_bits for r in res)
-                errors = sum(r.bit_errors for r in res)
-                cw_total = sum(r.codewords_total for r in res)
-                cw_failed = sum(r.codewords_failed for r in res)
-                ok = sum(r.image_ok for r in res) / trials
-                rows.append({
-                    "channel": name, "config": cfg_text, "label": params.info(n_bytes)["label"],
-                    "modem": params.modem, "airtime_s": round(params.info(n_bytes)["airtime_s"], 2),
-                    "snr_db": snr, "bit_errors": errors, "bits": bits, "ber": errors / bits,
-                    "codewords_total": cw_total, "codewords_failed": cw_failed,
-                    "cw_fail_rate": cw_failed / max(cw_total, 1), "image_ok_rate": ok,
-                })
-                done_cost += cost[cfg_text]
-                left = (time.time() - t0) / done_cost * (total_cost - done_cost)
-                print(f"  {name:9s} {cfg_text:14s} SNR {snr:5.1f} dB   BER {errors / bits:8.2e}   "
-                      f"packets lost {cw_failed / max(cw_total, 1) * 100:5.1f} %   "
-                      f"image ok {ok * 100:5.1f} %   [left ~{fmt_duration(left)}]", flush=True)
+            for i_snr, snr in enumerate(snrs):
+                plan.append((model, cfg_text, params, snr, trials, n_bytes, seed, i_snr, snr_ref))
+    rows = [None] * len(plan)
+    # Processes, not threads: most of a trial is Python (the channel model), which one
+    # process runs on one core only.
+    with ProcessPoolExecutor(max_workers=jobs) as pool:
+        futures = {pool.submit(_point, *args): i for i, args in enumerate(plan)}
+        for fut in as_completed(futures):
+            i = futures[fut]
+            row = rows[i] = fut.result()
+            done_cost += cost[row["config"]]
+            left = (time.time() - t0) / done_cost * (total_cost - done_cost)
+            print(f"  {row['channel']:9s} {row['config']:14s} SNR {row['snr_db']:5.1f} dB   "
+                  f"BER {row['ber']:8.2e}   packets lost {row['cw_fail_rate'] * 100:5.1f} %   "
+                  f"image ok {row['image_ok_rate'] * 100:5.1f} %   [left ~{fmt_duration(left)}]",
+                  flush=True)
     return rows
 
 
@@ -215,6 +237,8 @@ def main() -> int:
     ap.add_argument("--trials", type=int, default=3)
     ap.add_argument("--bytes", type=int, default=4000)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--jobs", type=int, default=0,
+                    help="worker processes, one point each (default 0 = one per CPU core)")
     ap.add_argument("--out", type=Path, default=Path("../out/sweeps/sweep"))
     args = ap.parse_args()
 
@@ -240,7 +264,7 @@ def main() -> int:
         models[m.name] = m
         args.channels.append(m.name)
     rows = run_sweep(args.channels, configs, snrs, args.trials, args.bytes, args.seed, args.ppm,
-                     args.snr_ref, models)
+                     args.snr_ref, models, args.jobs)
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     csv_path, png_path = args.out.with_suffix(".csv"), args.out.with_suffix(".png")

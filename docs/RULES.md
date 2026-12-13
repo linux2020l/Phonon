@@ -85,6 +85,16 @@ the author asks (the phone must be at hand).
 - **Measure before and after**: the first Rust ports were slower than numpy, and a guess
   about where memory goes was wrong twice (S5: the one-time list, not the previews).
   `PHONON_HEAP`, `stream_regress` (`run`, `sim`, `trace`), the `profile` spans in the core and `tx_check` exist for this.
+- **Heavy runs use every core** (the author, 2026-12-14): a test, sweep, regression or
+  simulation that is run often or computes for more than ~30 s spreads its independent
+  pieces (points, cases, recordings, test classes) over all CPU cores by default, not one
+  after the other; the OS keeps what the system needs. Processes for Python work (the GIL
+  lets threads use one core), threads in Rust. The result must not depend on the number of
+  workers: each piece has its own seed, rows come back in the plan's order (checked once:
+  1 worker and all workers give identical output). A `--jobs N` / `PHONON_JOBS=N` option
+  sets fewer (1 = the old sequential run). `sweep.py` 8 min 53 s -> 1 min 11 s on 16 cores;
+  `stream_regress` and `cargo test` already do this; pytest and the Kotlin tests next
+  (ROADMAP).
 - **Results stay the same unless a change is meant**: a picture hash, every live
   transmission, the transmitter's audio hash. "Probably the same" is not checked.
 - **A problem found on one platform is checked on the other** (the author, 2026-12-04): a bug
