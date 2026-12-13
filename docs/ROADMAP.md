@@ -419,6 +419,27 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   is one, already tuned; our own construction not built: 5G NR is that, ready).
 
 **Modems and format**
+- **Clicks at every OFDM symbol boundary** (the author 2026-12-13: "the clicks outside the
+  band did not go away" after TX-10). Measured in the transmitter's own audio (encode.py,
+  narrow-16qam, no clipping at all): 251 broadband clicks in 13.8 s, exactly every 48 ms
+  (the symbol), peaking -9 dB re the in-band RMS above 4 kHz against a -45 dB floor. The
+  symbols are joined edge to edge: the step at each joint splatters. Fix to design: WOLA
+  (raised-cosine edges over 1-2 ms with overlap, taken from the cyclic prefix, as Wi-Fi /
+  LTE): transmitter only (TX-14, `tx_check`; DECISIONS), the receiver unchanged; check every
+  profile, measure out-of-band power and the receiver's thresholds before / after. Matters
+  for a radio (splatter into neighbouring channels). Next session.
+- **narrow and room live ~8-10 dB below air at the same raw SNR** (the author 2026-12-13,
+  HARDWARE_TESTS run 26, `out/hwtest/run26/`: laptop speaker -> S23+, one position):
+  receiver SNR air-4096qam 31.4, -1024qam 31.1, -256qam 25.6 (all complete); narrow-16qam
+  18.7, -256qam 20.5, -1024qam 22.7 (complete only by using all of the fountain repair,
+  other tries failed), -4096qam nothing. Signal over silence in 600-2500 Hz ~46-50 dB for
+  both: not the room noise; the echo canceller off changes nothing (not the echo either).
+  Lead: narrow's ~25 Hz carrier spacing / 48 ms symbols (room 80 ms) make it ~10x more
+  sensitive than air to a residual offset, phase drift or air movement (ICI: 0.5 Hz ->
+  ~29 dB, 1 Hz -> ~23 dB); that would also explain room's missing gain, and may share a
+  root with air-analog's offset artefacts. Next session: measure the error growth inside a
+  block (drift vs flat), simulate narrow with a residual offset 0 / 0.5 / 1 Hz, then a
+  design (per-symbol phase tracking from the pilots, as E35's `track`).
 - **The raw BER (`sweep.py`, measured before FEC) does not follow theory**, not even for old modems
   (narrow-16qam at 18 dB 7e-4 against 2e-6; air-64qam 0.34 up to 34 dB): a lost header counts
   as BER 0.5 and clipping / the channel estimate set floors (DECISIONS B15). Measure the
