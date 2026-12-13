@@ -327,7 +327,8 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   (sstv.rs) renders every line again with ONE straight timing fit, while the WebSDR's clock
   wanders (-4231 ... -1741 ppm between and within pictures; -93 ppm from our own sound): time
   each line by its own sync pulse (outliers bridged), and the final picture never worse than
-  the live one; (b) a Martin M2 picture with real HF noise was not detected at all (no VIS
+  the live one (RX-16; its "wandered" test fixed in RX-25, DESIGN E43: the live lines are kept
+  unless the timing really bends); (b) a Martin M2 picture with real HF noise was not detected at all (no VIS
   read, no sync-pulse find) while MMSSTV and Black Cat received it; the screen kept the
   previous picture and its status. Recordings first, then a measurement and a design.
 - **SSTV after the loopback night** (DESIGN E43, the author 2026-12-13), each measured on the

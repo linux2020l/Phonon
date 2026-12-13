@@ -1111,6 +1111,30 @@ fn line_times(pulses: &[f64], a: f64, b: f64, n_lines: usize, pixel_s: f64) -> O
     Some(out)
 }
 
+/// A pulse within this of a line's time counts as that line's (wandered()).
+const HIT_TOL_S: f64 = 0.5e-3;
+/// The per-line times must hit this many times as many lines as the straight fit. The SSTV
+/// night (DESIGN E43): a steady clock in noise 1.0-1.6 (the per-line walk's false pulses),
+/// a timing that really bends 2.3-7.9 (there the redraw gained up to +0.18 SSIM), the
+/// wandering test clock ~14.
+const WANDER_GAIN: f64 = 2.0;
+
+/// The lines whose nearest pulse lies within HIT_TOL_S of times[k] (pulses in time order).
+fn hits(pulses: &[f64], times: &[f64]) -> usize {
+    times.iter().filter(|&&t| {
+        let i = pulses.partition_point(|&q| q < t);
+        pulses[i.saturating_sub(1)..(i + 1).min(pulses.len())].iter().any(|q| (q - t).abs() <= HIT_TOL_S)
+    }).count()
+}
+
+/// Did the clock wander, so that finish() must time each line by its own pulse? Yes when
+/// the per-line times hit clearly more pulses than the straight fit: a wandering clock
+/// leaves most pulses off any straight line, while a steady clock's pulses sit on it and
+/// the per-line walk only adds the false pulses it followed in noise.
+fn wandered(pulses: &[f64], per_line: &[f64], straight: &[f64]) -> bool {
+    hits(pulses, per_line) as f64 > WANDER_GAIN * hits(pulses, straight) as f64
+}
+
 /// Least squares t = c0 + c1 x over (x, t); None below 3 points; c1 = `slope` if x is constant.
 fn line_fit(pts: &[(f64, f64)], slope: f64) -> Option<(f64, f64)> {
     if pts.len() < 3 {
@@ -1847,16 +1871,24 @@ impl Live {
         self.events.push(LiveEvent::Progress(pic));
     }
 
-    /// Every line again with the final fit, in pieces; the picture done. stopped: it
-    /// ended before its time (the sender stopped, or the audio did).
+    /// The picture done: the lines not drawn live yet, or every line again when the clock
+    /// wandered; in pieces. stopped: it ended before its time (the sender stopped, or the
+    /// audio did).
     fn finish(&mut self, stopped: bool) {
         let p = self.pic.as_ref().unwrap();
         let m = p.m;
         let t_line = m.line_ms() / 1000.0;
         let r = p.b / t_line;
-        // each line by its own sync pulse when the clock wandered, else today's straight fit
-        let sync_t = line_times(&p.pulses, p.a, p.b, m.lines(), m.pixel_s())
-            .unwrap_or_else(|| (0..m.lines()).map(|k| p.a + p.b * k as f64).collect());
+        let straight: Vec<f64> = (0..m.lines()).map(|k| p.a + p.b * k as f64).collect();
+        // Every line by its own sync pulse only when the clock really wandered (a WebSDR's,
+        // bug 3): then the straight fit misses many pulses the per-line times hit. With a
+        // steady clock in noise the per-line walk follows false pulses instead and shifts
+        // whole bands of lines (SSTV night 2026-12-13, DESIGN E43: rows off the slant about
+        // twice as many as live), so the lines drawn live are kept and only the rest drawn.
+        let per_line = line_times(&p.pulses, p.a, p.b, m.lines(), m.pixel_s())
+            .filter(|t| wandered(&p.pulses, t, &straight));
+        let redraw = per_line.is_some();
+        let sync_t = per_line.unwrap_or(straight);
         let line_start: Vec<f64> = sync_t.iter().map(|s| s - m.sync_offset_ms() / 1000.0 * r).collect();
         let now = self.now();
         let mut n_in = line_start.iter().filter(|ls| *ls + t_line * r <= now + 0.01).count();
@@ -1867,8 +1899,10 @@ impl Live {
         let snr = snr_from_rho(&p.rho.values().copied().collect::<Vec<_>>());
         let per = ((CHUNK_S / t_line).floor() as usize).max(1);
         let (off, w, end) = (p.off, m.width, p.end);
-        let mut planes = empty_planes(m);
-        let mut k0 = 0;
+        let (mut planes, mut k0) = match (&p.planes, redraw) {
+            (Some(live), false) => (live.clone(), p.done_lines.min(n_in)),
+            _ => (empty_planes(m), 0),
+        };
         while k0 < n_in {
             let k1 = (k0 + per).min(n_in);
             let (bb, t0) = self.region(line_start[k0] - 0.05, line_start[k1 - 1] + t_line * r + 0.05);
@@ -2011,16 +2045,19 @@ mod tests {
         10.0 * (255.0f64.powi(2) / mse.max(1e-9)).log10()
     }
 
-    /// A transmission through the channel into Live in 0.1 s pieces: (the last live
-    /// picture's PSNR, the final picture's PSNR) to the source, over the rows both have.
-    fn live_vs_final(key: &str, wander: Option<(f64, f64)>, clock_ppm: f64) -> (f64, f64) {
-        use crate::channel::{Channel, ChannelParams};
+    /// A transmission through the channel (white noise at snr_db, 3 kHz average, if any)
+    /// into Live in 0.1 s pieces: (the last live picture's PSNR, the final picture's PSNR)
+    /// to the source, over the rows both have.
+    fn live_vs_final(key: &str, wander: Option<(f64, f64)>, clock_ppm: f64, snr_db: Option<f64>,
+                     seed: u64) -> (f64, f64) {
+        use crate::channel::{active_power, Channel, ChannelParams};
         let m = get_mode(key).unwrap();
         let img = card(m);
         let mut x = vec![0.0; 48000];
         x.extend(transmit(&img, m, SR, true).iter().map(|v| *v as f64 * 0.5));
         x.extend(vec![0.0; 48000]);
-        let y = Channel::run(ChannelParams { clock_ppm, clock_wander: wander, ..Default::default() }, &x);
+        let y = Channel::run(ChannelParams { clock_ppm, clock_wander: wander, snr_db,
+                                             signal_power: active_power(&x), seed, ..Default::default() }, &x);
         let mut live = Live::new(false);
         let (mut last, mut done) = (None, None);
         for piece in y.chunks(4800) {
@@ -2260,9 +2297,25 @@ mod tests {
     #[test]
     fn final_picture_survives_a_wandering_clock() {
         for key in ["martin-m2", "robot-36"] {
-            let (l, f) = live_vs_final(key, Some((1500.0, 20.0)), 0.0);
+            let (l, f) = live_vs_final(key, Some((1500.0, 20.0)), 0.0, None, 1);
             println!("{key}: live {l:.1} dB, final {f:.1} dB");
-            assert!(f >= l, "{key}: final {f:.1} dB below the live {l:.1} dB");
+            // the redraw must really happen (wandered() said yes): ~+12 dB in 2026-12
+            assert!(f >= l + 6.0, "{key}: final {f:.1} dB, live {l:.1} dB: not redrawn?");
+        }
+    }
+
+    /// A steady clock (30 ppm, as the SSTV night's) in noise: finish() must keep the lines
+    /// drawn live, not re-time them by a per-line walk that followed false pulses (DESIGN
+    /// E43): the final picture equals the live one over the rows both have.
+    #[test]
+    fn steady_clock_keeps_the_live_lines() {
+        // robot-36 (36 s) at three levels, martin-m1 (114 s) at one: PD 120 (127 s) at
+        // three made this test alone 2.5 min
+        for (key, snr, seed) in [("robot-36", 0.0, 1), ("robot-36", 6.0, 2), ("robot-36", 15.0, 3),
+                                 ("martin-m1", 6.0, 4)] {
+            let (l, f) = live_vs_final(key, None, 30.0, Some(snr), seed);
+            println!("{key} {snr} dB: live {l:.2} dB, final {f:.2} dB");
+            assert!((f - l).abs() < 0.01, "{key} {snr} dB: final {f:.2} dB, live {l:.2} dB");
         }
     }
 
