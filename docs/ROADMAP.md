@@ -418,16 +418,28 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 - Irregular LDPC codes (open since the review of 2026-11-26): measured in DESIGN E39 (5G NR
   is one, already tuned; our own construction not built: 5G NR is that, ready).
 
+**Tools**
+- **Every heavy test on every core** (RULES 3, the author 2026-12-14): `sweep.py` done
+  (8 min 53 s -> 1 min 11 s); next pytest through `pytest-xdist` (`-n auto`, MIT; ~2 min ->
+  ~40 s) and the Kotlin tests (`maxParallelForks`, each fork its own test home: they share
+  `build/test-home` now; ~1.5 min -> ~40 s). Agreed with the author, after B16.
+
 **Modems and format**
-- **Clicks at every OFDM symbol boundary** (the author 2026-12-13: "the clicks outside the
-  band did not go away" after TX-10). Measured in the transmitter's own audio (encode.py,
-  narrow-16qam, no clipping at all): 251 broadband clicks in 13.8 s, exactly every 48 ms
-  (the symbol), peaking -9 dB re the in-band RMS above 4 kHz against a -45 dB floor. The
-  symbols are joined edge to edge: the step at each joint splatters. Fix to design: WOLA
-  (raised-cosine edges over 1-2 ms with overlap, taken from the cyclic prefix, as Wi-Fi /
-  LTE): transmitter only (TX-14, `tx_check`; DECISIONS), the receiver unchanged; check every
-  profile, measure out-of-band power and the receiver's thresholds before / after. Matters
-  for a radio (splatter into neighbouring channels). Next session.
+- **Done 2026-12-14 (DECISIONS B16, DESIGN E46, TX-14): clicks at the OFDM symbol joints**:
+  a 1 ms raised-cosine cross-fade (WOLA) between symbols; out-of-band power on narrow -31 ->
+  -66 dB (peak -8 -> -45), every profile 23-35 dB lower; receiver thresholds identical.
+  Open: a live look (waterfall, ear) on the PC and the phone, and a live FM test (a real
+  pre-emphasis + limiter may gain, the simulator's FM does not).
+- **Echo canceller for mixed transmitter versions** (postponed, no date; DECISIONS B16):
+  it models the current transmitter's joining (TX-14 cross-fade), so TX-13 audio loses
+  -2.7 % symbols on the affected live recordings (17 of 171 worse, one complete lost).
+  Option: try both models on a transmission's first block, keep the smaller residual. Worth
+  it only if old transmitters stay in use; needs TX-14 live recordings to test.
+- **1024 / 4096QAM still click from the hard clip** (DESIGN E46): without PAPR reduction
+  the final clip at full scale leaves a -16 dB out-of-band peak on narrow-1024qam (the
+  others ~-45 after B16). Options to measure: a mild PAPR target for the dense QAMs (costs
+  their in-band clipping noise, which they cannot afford: why they have none), or a soft
+  limiter / backoff of the level. Measure first.
 - **narrow and room live ~8-10 dB below air at the same raw SNR** (the author 2026-12-13,
   HARDWARE_TESTS run 26, `out/hwtest/run26/`: laptop speaker -> S23+, one position):
   receiver SNR air-4096qam 31.4, -1024qam 31.1, -256qam 25.6 (all complete); narrow-16qam

@@ -34,6 +34,10 @@ pub struct Profile {
     pub band_hz: (f64, f64),
     pub cp: usize,
     pub backoff: usize,
+    /// Transmitter policy: the WOLA cross-fade between symbols, in samples (even; 0 =
+    /// symbols joined edge to edge). At most cp - backoff and at most backoff, so it
+    /// stays outside the receiver's FFT window (join_symbols).
+    pub wola: usize,
     pub freq_smooth: usize,
     pub fft_size: usize,
     pub pilot_spacing: usize,
@@ -82,6 +86,8 @@ pub fn profile(name: &str) -> Option<Profile> {
         band_hz: (0.0, 0.0),
         cp: 0,
         backoff: 0,
+        // 1 ms (DECISIONS B16): the clicks at the joints fall from ~-8 to ~-45 dB
+        wola: 48,
         freq_smooth: 2,
         fft_size: 1920,
         pilot_spacing: 4,
@@ -401,15 +407,66 @@ impl OfdmModem {
         if self.papr_db.is_some() {
             self.reduce_papr(&mut body, n_sym);
         }
-        let sym = p.symbol();
+        let mut out = self.join_symbols(&body, n_sym);
+        out.iter_mut().for_each(|v| *v = v.clamp(-CLIP, CLIP));
+        out
+    }
+
+    /// Symbol bodies -> the block: cyclic prefix and WOLA edges (transmitter policy,
+    /// PROTOCOL 6.3, DECISIONS B16). Joined edge to edge, every joint is a step that
+    /// splatters a click over the whole audio band (measured -8 dB re the in-band power
+    /// above 4 kHz on narrow). Instead each symbol is extended cyclically by h = wola / 2
+    /// samples on both sides and the two neighbours cross-fade over those wola samples
+    /// with raised-cosine weights that sum to 1. The cross-fade sits in the last h samples
+    /// of a symbol and the first h of the next one's prefix: outside the receiver's FFT
+    /// window, which starts cp - backoff into the symbol and ends backoff before its end,
+    /// so the receiver is unchanged (it loses h samples of echo margin at each side).
+    /// The block keeps its length: its first symbol fades in over its first wola samples,
+    /// its last fades out over its last wola (again outside the FFT window), so a block
+    /// meets the next block or a header without a step.
+    fn join_symbols(&self, body: &[f64], n_sym: usize) -> Vec<f64> {
+        let p = &self.profile;
+        let (n, cp, sym, w) = (p.fft_size, p.cp, p.symbol(), p.wola);
+        let h = w / 2;
+        // rise[k], k = 0..w: the raised-cosine weight, 0 -> 1; the falling edge is 1 - rise,
+        // so where one symbol rises and its neighbour falls the weights sum to exactly 1.
+        let rise: Vec<f64> = (0..w)
+            .map(|k| 0.5 - 0.5 * (std::f64::consts::PI * (k as f64 + 0.5) / w as f64).cos())
+            .collect();
         let mut out = vec![0.0f64; n_sym * sym];
+        let len = out.len() as i64;
         for s in 0..n_sym {
             let b = &body[s * n..(s + 1) * n];
-            let o = &mut out[s * sym..(s + 1) * sym];
-            o[..p.cp].copy_from_slice(&b[n - p.cp..]); // cyclic prefix
-            o[p.cp..].copy_from_slice(b);
+            let t0 = (s * sym) as i64;
+            // This symbol's span on the block's time axis, u relative to its start. Inside
+            // the block, edges are centred on the joints; at the block's two ends they lie
+            // inside the block.
+            let first = s == 0;
+            let last = s + 1 == n_sym;
+            let (u_lo, rise_at) = if first { (0i64, 0i64) } else { (-(h as i64), -(h as i64)) };
+            let (u_hi, fall_at) = if last {
+                (sym as i64, sym as i64 - w as i64)
+            } else {
+                (sym as i64 + h as i64, sym as i64 - h as i64)
+            };
+            for u in u_lo..u_hi {
+                let t = t0 + u;
+                if t < 0 || t >= len {
+                    continue;
+                }
+                // The periodic signal: the prefix is the body's tail, so sample u of the
+                // symbol is body[(u - cp) mod n] (also for the extensions beyond both ends).
+                let v = b[(u - cp as i64).rem_euclid(n as i64) as usize];
+                let g = if u < rise_at + w as i64 {
+                    rise[(u - rise_at) as usize]
+                } else if u >= fall_at {
+                    1.0 - rise[(u - fall_at) as usize]
+                } else {
+                    1.0
+                };
+                out[t as usize] += g * v;
+            }
         }
-        out.iter_mut().for_each(|v| *v = v.clamp(-CLIP, CLIP));
         out
     }
 
@@ -492,12 +549,19 @@ mod tests {
                 .collect();
             let (mut sent, mut got) = (Vec::new(), Vec::new());
             let (mut pos, mut spec) = (0, vec![Complex64::new(0.0, 0.0); n]);
+            // The receiver's FFT window: backoff samples before the end of the prefix (the
+            // last samples of a symbol hold the WOLA cross-fade); the shift of the window by
+            // backoff turns carrier k by -2 pi k backoff / n, undone below.
+            let b = p.backoff;
             for s in 0..x.len() / sym {
-                for (c, &v) in spec.iter_mut().zip(&x[s * sym + p.cp..(s + 1) * sym]) {
+                let at = s * sym + p.cp - b;
+                for (c, &v) in spec.iter_mut().zip(&x[at..at + n]) {
                     *c = Complex64::new(v, 0.0);
                 }
                 m.fft.process(&mut spec);
                 for (j, &k) in m.carriers.iter().enumerate() {
+                    let shift = Complex64::from_polar(1.0, 2.0 * std::f64::consts::PI * (k * b) as f64 / n as f64);
+                    spec[k] *= shift;
                     let t = m.turn.as_ref().map_or(Complex64::new(1.0, 0.0), |t| t[j]);
                     let v = if m.is_pilot(s, j) {
                         OfdmModem::pilot_value(s, j)

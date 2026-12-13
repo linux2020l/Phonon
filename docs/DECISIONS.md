@@ -375,6 +375,44 @@ The raw BER without FEC (`0/1`) does not follow theory even for the old modems (
 counts as BER 0.5; clipping and the channel estimate set a floor): not used here, a measuring
 item of its own (ROADMAP 4).
 
+### B16. OFDM symbols cross-faded at their joints (WOLA, 2026-12-14)
+**Decision** (the author): every OFDM modem (all profiles and modulations, the fast and air
+headers, analog's OFDM) joins its symbols with a 1 ms raised-cosine cross-fade (48
+samples, PROTOCOL 6.3 Joining): each symbol extended cyclically by 0.5 ms on both sides,
+the neighbours overlapped and added; the block keeps its length and fades in / out over 1
+ms at its two ends. Transmitter policy, TX-14; the receiver unchanged; vectors rewritten.
+**Why**: butted symbols leave a step at every joint, heard as a click every symbol (the
+author 2026-12-13, after TX-10 removed the clipping stripes) and splattered over the whole
+audio band: on a radio that is power in the neighbouring channels and, behind FM
+pre-emphasis, peaks for the deviation limiter.
+**Evidence** (DESIGN E46): the modulator alone, 12 blocks back to back, power above the
+band re the in-band power: narrow-16qam mean -31.3 -> -66.2 dB, 1 ms peak -7.9 -> -44.5;
+ultra -33.3 -> -68.8 / -10.1 -> -48.8; room -40.7 -> -63.7 / -13.2 -> -53.3; air (21.5-23.5
+kHz) -45.9 -> -79.8 / -21.7 -> -56.7. The receiver's thresholds unchanged (`sweep.py`, same
+noise, w 0 vs 48: narrow-16qam / -bpsk on ideal, hf_moderate, fm_fading, room-64qam /
+ultra-16qam / air-256qam on ideal and acoustic: every "picture from" SNR identical, codeword
+loss within +-0.3 %).
+**Rejected**: 0.5 ms (peak only -30 dB, 15 dB worse than 1 ms); a cross-fade taken wholly
+from the prefix (the prefix's echo margin would pay all of it; centred on the joint it
+uses the unused `backoff` tail too); carrying the last symbol's tail into the next block
+(couples blocks and headers in the stream; a fade at the block's ends costs nothing).
+**Cost**: 0.5 ms of echo margin at each side of the FFT window (narrow 4 -> 3.5 ms beyond
+the window's backoff): not seen in any simulated channel. And mixed versions: the echo
+canceller (`echo.rs`) re-modulates decoded blocks with this transmitter and subtracts them,
+so its model of TX-13 audio is wrong at every joint. Live corpus (171 recordings, all
+TX-13 or older) against the receiver before B16: 19 differ, 17 worse and 2 better, their
+decoded symbols 7557 -> 7350 (-2.7 %), complete 106 -> 105 (`live_20261129_143110#2`); with
+the echo model butted again (a probe) identical to before, 171 / 171: the whole cost is the
+echo model. The same holds the other way: a TX-13 receiver (app 0.4.0) loses a little on
+TX-14 audio. Accepted (the author, 2026-12-14): the echo canceller always models the
+current transmitter (simple, nothing to guess wrong); the old transmitters leave the field
+as the beta updates (the apps announce new versions, I9).
+**Rejected for now**: the echo canceller choosing butted or cross-faded per transmission
+(both models on its first block, the smaller residual wins): covers both directions'
+new-receiver half, but adds a decision that a bad first block can get wrong and needs
+TX-14 recordings to test (ROADMAP, postponed); a transmitter version in the header (a
+format change for this alone).
+
 ## C. Framing and sync
 
 ### C1. Costas-array preamble + blip

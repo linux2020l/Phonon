@@ -386,8 +386,29 @@ def ofdm_block(profile, mod, data, low=None):
                 X[b] *= np.exp(1j * math.pi * j * j / n)
         # x[n] = (2/N) Re sum X_k exp(+j 2 pi k n / N) (numpy irfft), nominal RMS 0.3
         body = np.fft.irfft(X, fft) * 0.3 * fft / math.sqrt(2 * n)
-        out.append(np.concatenate([body[-cp:], body]))
-    return np.clip(np.concatenate(out), -1, 1)
+        out.append(body)
+    return np.clip(_join(out, cp), -1, 1)
+
+
+WOLA = 48   # 6.3 Joining: the cross-fade, samples
+
+
+def _join(bodies, cp):
+    """6.3 Joining: each symbol's periodic signal body[(u - cp) mod fft] over its span,
+    times the rising / falling raised cosine, summed on the block's time axis."""
+    fft, nsym, w, h = len(bodies[0]), len(bodies), WOLA, WOLA // 2
+    sym = fft + cp
+    y = np.zeros(nsym * sym)
+    for s, body in enumerate(bodies):
+        u0 = 0 if s == 0 else -h
+        u1 = sym if s == nsym - 1 else sym + h
+        u = np.arange(u0, u1)
+        g = np.ones(len(u))
+        k = np.arange(w)
+        g[:w] = np.sin(math.pi * (k + 0.5) / (2 * w)) ** 2          # rises over the first w
+        g[-w:] = 1 - np.sin(math.pi * (k + 0.5) / (2 * w)) ** 2     # falls over the last w
+        y[s * sym + u] += g * body[(u - cp) % fft]
+    return y
 
 
 @pytest.mark.parametrize("profile,mod", [

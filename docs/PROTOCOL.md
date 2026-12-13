@@ -317,6 +317,23 @@ full scale so that what the filter grows back stays under the final clip), then 
 to +-1. Different PAPR
 handling is compatible; it only changes the clipping noise.
 
+**Joining** (transmitter policy, TX-14, DECISIONS B16): the symbols are cross-faded, not
+butted (a step at every joint splatters a click over the whole audio band). With
+`w = 48` samples (1 ms, every profile) and `h = w / 2`: symbol s's periodic signal
+`x_s(u) = body_s[(u - cp) mod fft]` (u counted from the start of its prefix, so
+`0 <= u < cp` is the prefix itself) is taken for `u = -h .. sym + h - 1` (sym = fft + cp),
+except from `u = 0` for the block's first symbol and up to `u = sym - 1` for its last,
+multiplied by `g(u)` and added into the block at sample `s * sym + u`. `g` rises over the
+first w samples of that span as `r(k) = sin^2(pi (k + 0.5) / (2 w))`, k = 0..w-1, falls
+over its last w as `1 - r(k)`, and is 1 in between; a rise and the neighbour's fall
+overlap sample for sample and sum to 1. The block keeps `n_sym * sym` samples. Level
+(PAPR reduction on the bodies) comes before, the hard clip after. The cross-fades lie
+outside the receiver's FFT window (it starts `cp - backoff` into a symbol and ends `backoff`
+before its end, with `h <= backoff` and `w <= cp - backoff`), so demodulation needs nothing:
+butted symbols (TX-13 and before) are read the same way. A receiver that re-modulates decoded
+blocks (the echo canceller, 15) should join them as the transmitter does; ours always uses
+TX-14's joining, which costs a little on TX-13 audio (DECISIONS B16).
+
 **Samples per block** = `ceil(bits / bits_per_symbol) * (fft + cp)`,
 bits_per_symbol = data cells per symbol (3n/4) x bits_per_carrier.
 
@@ -838,7 +855,7 @@ All computed by running the reference code (the Rust core), never typed in:
   checked by `cargo test -p phonon-core --test vectors`):
   packet, header (with postamble flag, round and rv 2), the six LDPC codewords (5G NR and
   regular), the 5G NR codes' redundancy versions 1-3 (`ldpc_*_rv1..3`), interleaved block (4 ldpc codewords, 5G NR), a fountain repair symbol, OFDM blocks (narrow BPSK with the carrier turn / QPSK / 16QAM,
-  room QPSK, air 16QAM / 1024QAM, ultra QPSK; no PAPR reduction), fsk4 block, robust header
+  room QPSK, air 16QAM / 1024QAM, ultra QPSK; no PAPR reduction; joined with the 1 ms cross-fade, TX-14), fsk4 block, robust header
   signal, the air header's block bytes and signal (no PAPR reduction, unturned), both preambles, wrapped file, analog meta frame, analog training values, analog
   block split, ultra shift-up of a known baseband, air pilot tone, the header kind of every
   modem (5 "Which"; TX-7). Bytes as SHA-256 + the

@@ -103,6 +103,7 @@ How to read:
 | E43 | 12-13 | Classic SSTV: our receiver against MMSSTV, Black Cat, RX-SSTV (loopback night) | ours best SSIM up to 12 dB in every mode (ssb S1 6 dB 0.45 vs 0.24 / 0.13), passed at 20-30 dB (more grain: smoothing; PD / Robot colour 12 % pale vs MMSSTV's signal = 224/255); finish()'s straight-fit redraw made 45 of 159 pictures worse than live: RX-25 keeps the live lines unless the timing really bends (1 of 159 worse); TX-13 / RX-26: PD / Robot in BT.601 studio range as MMSSTV (saturation 0.84 -> 0.97); RX-SSTV saves stale pictures with the screen off |
 | E44 | 12-13 | A jump of the audio in time: one block lost, or the rest of the transmission | >= 5 ms inserted / lost in mid-transmission loses the block and every one after it (pilot timing range +-5 ms, FFT window +-4 ms, timing follows only good blocks, narrow depth 8 is one segment); none in the live corpus (3031 blocks); a re-search within +-20 ms fixes it with every check identical, but postponed on a branch (the author: unlikely, the receiver complex enough) |
 | E45 | 12-13 | The receiver's rescue layers, each switched off in turn (architecture review) | whole pictures on live recordings: echo +6, second pass +4, late join +3, retry +1, cut-off keeps 3 transmissions apart; prior and ghost matter in the simulations; search, offset, post silent on the corpus, kept (cheap); the clock estimate with a locked pilot LOSES data on some phone recordings (one air-4096qam: 170 -> 627 symbols without it); the complexity is in stream.rs's threads and the second (batch) segment placement, not in the layers |
+| E46 | 12-14 | Clicks at the OFDM symbol joints; the 1 ms WOLA cross-fade (TX-14) | out-of-band power -31 -> -66 dB on narrow (peak -8 -> -45), all profiles 23-35 dB lower; receiver thresholds identical on every simulated channel; 1024 / 4096QAM still click from their hard clip |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -3337,3 +3338,40 @@ not in the layers (each 10-30 lines in segment.rs, independent) but in its threa
 states (second pass, closing, post-processing, analog) and in the segment placement
 existing twice (live in stream.rs, batch in receiver.rs for the post-processing and the
 late join). Splitting into files (post / tests) postponed by the author.
+
+### E46 Clicks at the OFDM symbol joints, and the WOLA cross-fade (TX-14)
+
+(2026-12-14, ROADMAP item of 2026-12-13; DECISIONS B16; `out/wola/`.) The author heard
+clicks outside the band after TX-10. Measured on the modulator alone
+(`phonon_core.ofdm_modulate_block`, random data, 12 blocks back to back as TxStream lays
+them, ultra in baseband): band-pass in band and out of band (narrow 4-23 kHz, ultra 5-23,
+room 8-23, air 21.5-23.5), power in 1 ms frames, dB re the in-band power:
+
+| modem | out of band, mean: butted / 0.5 ms / 1 ms | 1 ms peak: butted / 0.5 ms / 1 ms | floor (median frame) |
+|---|---|---|---|
+| narrow-bpsk | -32.0 / -51.9 / -66.1 | -9.7 / -30.0 / -45.3 | -79 |
+| narrow-16qam | -31.3 / -51.8 / -66.2 | -7.9 / -30.4 / -44.5 | -79 |
+| narrow-1024qam | -31.7 / -44.3 / -45.2 | -9.1 / -16.3 / -16.2 | -79 |
+| ultra-16qam | -33.3 / -56.4 / -68.8 | -10.1 / -34.6 / -48.8 | -74 |
+| room-64qam | -40.7 / -61.8 / -63.7 | -13.2 / -41.7 / -53.3 | -65 |
+| air-256qam | -45.9 / -64.6 / -79.8 | -21.7 / -40.2 / -56.7 | -109 |
+
+Butted, the out-of-band power is ~45 dB over the floor and all of it at the joints. 1 ms
+takes it to within ~13 dB of the floor. narrow-1024qam keeps a -16 dB peak: 1024 / 4096QAM
+have no PAPR reduction, so the final hard clip at full scale clicks (not a joint; ROADMAP).
+The receiver (`sweep.py`, 3432 bytes, no repair, 30 ppm, peak SNR, 6 trials, the same noise
+for both): w = 0 vs 48 give identical "every picture from" SNRs on every pair measured
+(narrow-16qam ideal 18 / 18; narrow-bpsk ideal 6 / 6, hf_moderate 20 / 20, fm_fading 13 / 13;
+room-64qam ideal 30 / 30, acoustic 34 / 34; ultra-16qam ideal 22 / 22, acoustic 48 / 48),
+mean codeword loss over each scale within +-0.3 %. The FM model gains nothing either: its
+limiter does not see the clicks as a real transmitter's pre-emphasis would; a live FM test
+is the only check of that.
+
+The live regression (171 recordings, all TX-13 or older) against the receiver before
+(verify of 2fc47ce): 19 differ, 17 worse, 2 better, decoded symbols in them 7557 -> 7350
+(-2.7 %), complete 106 -> 105 (`phone/live_20261129_143110.wav#2`, 240 -> 214 of 214+).
+Cause: the echo canceller re-modulates decoded blocks with the current transmitter, which
+now cross-fades, while the recordings were butted. Probe with the receiver's re-modulation
+butted (an environment switch, removed): 171 / 171 identical to before. So demodulation
+itself is untouched; only the echo model depends on the transmitter's exact waveform
+(`out/wola/regress_wola_vs_head.txt`, `regress_echo_butted.json`).
