@@ -144,6 +144,7 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 | classic SSTV, main modes | done (40 modes, live) |
 | channel test with a verdict (snapshot 24) | Channel screen and verdict in the apps; verdict levels proven on live recordings (24.3): open, needs the ladder recording (every modem at stepped levels: real SNR curves instead of E29's single marks); in 1.0 only levels 1 guaranteed, 2 reliable live and 4 at the edge (level 3 "maximum with Try harder" comes with Try harder, after 1.0) |
 | airtime estimate, crop, simple callsign on the picture | done |
+| Easter eggs among the test pictures (the author has several, 2026-12-12) | open |
 | About (author, licences), dated names, auto-save | done; **system requirements** (measured, README + About): open |
 | waterfall speed, spectrum plot, colour themes | done |
 | **packet map with the FEC-margin gradient** (the author: in 1.0) | done 2026-12-05: each packet coloured by the bytes its FEC corrected (green / yellow-green / yellow, `rx::margin_class`, DESIGN E34), one line of advice after a reception; not yet seen live |
@@ -329,6 +330,25 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   the live one; (b) a Martin M2 picture with real HF noise was not detected at all (no VIS
   read, no sync-pulse find) while MMSSTV and Black Cat received it; the screen kept the
   previous picture and its status. Recordings first, then a measurement and a design.
+- **SSTV after the loopback night** (DESIGN E43, the author 2026-12-13), each measured on the
+  night's recordings (`out/loopback/sstv_s1/rx_wav`, ~10 s each) before a design:
+  (a) **colour scale of the YCbCr modes** (PD, Robot): against MMSSTV's signal our colour is
+  exactly 224/255 as saturated (Black Cat too); read MMSSTV's colour matrix, then decode
+  (and transmit, to stay compatible with ourselves) in the scale most senders use;
+  (b) **grain vs sharpness at high SNR**: `pixel_band()` / `pixel_width()` keep the widest
+  band from 30 dB up (grain 4.7 vs Black Cat 1.6); sweep that curve, judged by SSIM and by
+  the author's eye;
+  (c) **live sync slips** (Robot 36: 14 of 20 pictures at >= 12 dB with bands of rows off),
+  with the timing-slip robustness work; then a robust slant fit in mid-picture held to the
+  end, as RX-SSTV does;
+  (d) MMSSTV's LMS filter tested on its own (borrow if it helps);
+  (e) levels below -9 dB only if something still decodes there (nothing of ours at -6).
+- **Waterfall band zoom** (the author 2026-12-13, agreed: a setting): Full 0-24 kHz / Auto
+  (zoom to the band of the signal being received: its profile's `band_hz`, SSTV 1100-2300 Hz,
+  plus a margin; back to full after) / Manual from-to; the FFT size grows with the zoom (50
+  -> ~6 Hz per column at 0-3 kHz). Only the UI's `WaterfallModel`; the receiver keeps
+  decoding the full band (no settings on RX). Needs: does `RxModel` know the band from the
+  events?
 - Very large files: completed objects on disk (~335 MB held at the largest file, DECISIONS
   H2); measure the transmitter's share too.
 - Dropouts in the dense QAMs.

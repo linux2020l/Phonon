@@ -99,6 +99,7 @@ How to read:
 | E39 | 12-10 | Stronger LDPC codes at our length: standard codes and decoders | 5G NR (TS 38.212, rate-matched to 2040 bits) beats ours by 0.30-0.39 dB with our min-sum (0.40-0.49 at rate 1/2 with factor 0.75), 0.55-0.69 dB with exact BP at rates 1/2 and 2/3, only 0.1-0.3 at 7/8; Wi-Fi 1944 0.2-0.45; CCSDS AR4JA no better than ours with min-sum; BP on OUR code only 0.02-0.07 dB; 10 % erasures at 7/8: no code reaches FER 1e-2. Long codes (5G NR 8160, DVB-S2 short 16200) only 0.1-0.8 dB more: postponed |
 | E40 | 12-11 | Digital modems under a mistuned SSB receiver | fsk4, narrow-bpsk, narrow-16qam: no shift from -200 to +150 Hz through 300-2300 Hz; qpsk / 64qam: only -200 Hz costs 0.5 / 0.5-1 dB; no change |
 | E41 | 12-11 | COFDMTV (aicodix) against our radio modes | no COFDMTV mode below 12 dB (ours to 0-8); in 10-16 s COFDMTV 2-4 dB ahead of narrow-16qam on fm / ssb (our dense-QAM gap); lost on fading / dropouts (one frame, no cross-frame code); 2700-3200 Hz modes do not fit a radio |
+| E43 | 12-13 | Classic SSTV: our receiver against MMSSTV, Black Cat, RX-SSTV (loopback night) | ours best SSIM up to 12 dB in every mode (ssb S1 6 dB 0.45 vs 0.24 / 0.13), passed at 20-30 dB (more grain: smoothing; PD / Robot colour 12 % pale vs MMSSTV's signal = 224/255); finish()'s straight-fit redraw made 45 of 159 pictures worse than live: RX-25 keeps the live lines unless the timing really bends (1 of 159 worse); RX-SSTV saves stale pictures with the screen off |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -2970,3 +2971,78 @@ code across frames: lost on fm_fading, 26-28 dB on hf_moderate; ours hold (fount
 Caveat: the peak reference charges COFDMTV's 11.7 dB PAPR (fair for a peak-limited radio;
 with the average reference it would look several dB better). 8 kHz vs 48 kHz TX: the
 thresholds barely moved (a first run at 48 kHz).
+
+### E43 Classic SSTV: our receiver against MMSSTV, Black Cat, RX-SSTV (loopback night)
+
+The author's question after the WebSDR session (ROADMAP 4 "SSTV from a WebSDR"): how does
+our SSTV receiver stand against the programs people use? `python/lab/loopback_bench.py`
+(E41's cable bench): MMSSTV transmitted the 640x480 test card once in each of Scottie S1,
+Martin M1, PD 120 and Robot 36 (`record`); `play` sent each recording through channel.py
+(`--ppm 30`, the PEAK SNR reference in 3 kHz) into the virtual cable, where MMSSTV, RX-SSTV
+and Black Cat SSTV listened (their saved pictures copied by `--watch`) and our receiver
+heard the same audio from `rx_wav/` afterwards (tools/decode.py, a new receiver per point).
+Night 2026-12-12/13: fm and ssb, 0-30 dB (9 levels) and -9 / -6 / -3 dB, 2 trials, 4 modes
+= 192 points (~6 h), weakest first. Score (`loopback_bench.py sstv`): SSIM and PSNR against
+the picture MMSSTV really sent (Robot 36: its own crop, `ref_r36_as_sent.png`), at the best
+shift within +-16 px, the bottom 16 rows out (RX-SSTV stamps text there); a slant is NOT
+aligned, so a slanted picture pays for it.
+
+Incidents, kept out of the tables: unlocking the laptop at 23:17:50 broke one point for
+every receiver (Windows reopened the audio: our recording stopped at 59.7 of 136 s, MMSSTV
+"lost some sound", pictures noise from row ~220; re-measured, 8 points at ssb 6 dB, seed
+4); Black Cat lost its input until restarted (5 points). RX-SSTV saves a STALE picture
+(identical to an earlier one) while the screen is off or locked: 131 of its 177 files, all
+but 0-9 dB; it is left out (the author: an outsider anyway).
+
+SSIM (aligned), 2 trials, "-" = no picture; ours = the final picture before RX-25:
+
+| ssb | -3 | 0 | 3 | 6 | 9 | 12 | 20 | 30 |
+|---|---|---|---|---|---|---|---|---|
+| S1 ours live / final | .13/.12 | .22/.14 | .33/.29 | .45/.42 | .51/.47 | .59/.59 | .64/.59 | .69/.61 |
+| S1 Black Cat / MMSSTV | .07/.04 | .12/.05 | .19/.08 | .24/.13 | .30/.20 | .47/.30 | .61/.52 | .64/.67 |
+| PD 120 ours live / final | .05/.02 | .08/.08 | .11/.11 | .17/.17 | .22/.20 | .28/.28 | .29/.29 | .44/.40 |
+| PD 120 Black Cat / MMSSTV | .03/.01 | .05/.02 | .07/.04 | .12/.06 | .16/.08 | .22/.12 | .47/.32 | .65/.65 |
+| R36 ours live / final | .05/.03 | .08/.07 | .14/.14 | .20/.19 | .27/.27 | .28/.26 | .36/.36 | .46/.41 |
+| R36 Black Cat / MMSSTV | .03/.01 | .06/.02 | .11/.03 | .15/.04 | .24/.07 | .27/.10 | .40/.27 | .59/.38 |
+
+fm is the same picture 3-6 dB later (M1 follows S1). Our receiver gives no picture at fm -3
+and at -6 / -9 dB; Black Cat and MMSSTV save something there (SSIM .00-.02: noise). Every
+point: `out/loopback/sstv_s1/sstv.csv`, `live_vs_final.csv`, `summary_clean.txt`.
+
+Reading:
+
+1. **Up to 12 dB ours is the best receiver in every mode**, often by 2x in SSIM (ssb S1 6 dB
+   .45 vs Black Cat .24, MMSSTV .13). The author by eye at 0 dB had put Black Cat first;
+   the numbers put ours ahead of it on structure.
+2. **At 20-30 dB Black Cat and MMSSTV pass us** (PD 120 .44 vs .65). Not the sync: rows
+   off their own straight slant by > 3 px (top 60 % of the picture, >= 12 dB) are fewest in
+   ours (.16-.21 of rows vs .21-.35 Black Cat, .21-.50 MMSSTV); by eye ours is the only one
+   without a slant and the sharpest. Two causes:
+   (a) **grain**: in a flat area at 30 dB the luma's high-pass std is 4.7 (ours) vs 1.6
+   (Black Cat) / 2.1 (MMSSTV): they smooth more (Black Cat visibly softer). A clean
+   transmission gives 0.5 in ours, a simulated ssb 30 dB 4.7 with or without 30 ppm: it is
+   the deliberate pixel band of `pixel_band()` / `pixel_width()` (widest from 30 dB up),
+   and SSIM punishes grain on a gradient; a sweep of that curve on these recordings, judged
+   by SSIM and by eye, is a ROADMAP item;
+   (b) **colour**: in the YCbCr modes our (and Black Cat's) colour is pale against MMSSTV's
+   signal: saturation vs the original PD 120 .82 (MMSSTV .92), Robot 36 .87 (.98); the RGB
+   modes .94-.97 for all. On a clean transmission ours is exactly 0.878 = 224/255: MMSSTV
+   scales the colour-difference signals differently from our full-range (JPEG) YCbCr. The
+   author saw it too ("MMSSTV's colours the brightest, as the original").
+3. **finish() made the picture worse**: it drew every line again, each by its own sync pulse
+   (`line_times`, RX-16, for the WebSDR's wandering clock). Its "only when the clock
+   wandered" test was `worst deviation >= 1 pixel`, which one false pulse in noise passes;
+   the per-line walk then follows the false pulses and shifts whole bands (PD 120 ssb 30 dB
+   trial 2: live rows ~95-185 off by ~60 px then back, final: most of the frame off). Rows
+   off the slant, final vs live: about 2x at every SNR; final SSIM worse than live by > 0.01
+   on 45 of 159 pictures (worst -0.19), better on a few.
+   RX-25: finish() keeps the lines drawn live and draws only the rest, unless the per-line
+   times hit at least `WANDER_GAIN` = 2 times as many pulses (within 0.5 ms) as the
+   straight fit. Night: steady clock in noise 1.0-1.6; a timing that really bends 2.3-7.9
+   (at 15-30 dB the straight fit hit only 14-42 of ~250 pulses: the cable path's timing is
+   not straight; the redraw gained up to +0.18 SSIM there); the unit test's wandering clock
+   (+-1500 ppm, 20 s) ~14. Result on all 159 pictures (`lab/sstv_live_vs_final.py --tag
+   v2`): worse than live by > 0.01 on 45 -> 1 (worst -0.19 -> -0.03), equal on 144, mean
+   final - live -0.016 -> +0.003 SSIM.
+4. Live sync slips remain (Robot 36: 14 of 20 pictures at >= 12 dB with > 5 % rows off;
+   the same order as the others): ROADMAP 4, "timing-slip robustness".

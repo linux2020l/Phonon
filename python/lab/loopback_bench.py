@@ -55,6 +55,12 @@ Usage (python/):
     & $py lab/loopback_bench.py play ours_qpsk --channels fm ssb --snrs 6 8 10 --trials 3 `
         --gap-s 2 --record-rx
     & $py lab/loopback_bench.py decode ours_qpsk
+    # the SSTV night (four modes recorded from MMSSTV, every receiver at once, weak first):
+    & $py lab/loopback_bench.py play sstv_s1 --also sstv_m1 sstv_pd120 sstv_r36 --each `
+        --snr-first --channels fm ssb --snrs 0 3 6 9 12 15 20 25 30 --trials 2 --gap-s 10 --record-rx
+    #   with --watch FOLDERS of every program: each new picture is copied to rx/w{i}_{folder}
+    & $py lab/loopback_bench.py sstv sstv_s1 --ref ../samples/test_card.png --ours `
+        --programs mmsstv=../out/loopback/sstv_s1/rx/w0_History ...
 
 A first play with --snrs 40 must give every picture: if not, the cable, the levels or the
 program's settings are wrong, not the modem.
@@ -148,15 +154,19 @@ EVENT_FIELDS = ["unix_time", "folder", "name", "size"]
 
 class Watcher:
     """Logs every new or rewritten file in dirs to events (CSV, EVENT_FIELDS) and copies
-    each new or rewritten file of dirs[0] (the program's "received" folder) to rx_dir.
+    each new or rewritten file of dirs[0] (the program's "received" folder) to rx_dir;
+    copy_all: of every folder, folder i's to rx_dir/w{i}_{its name} (several programs at
+    once: MMSSTV rewrites its Hist*.bmp in a ring, a night would keep only the last).
 
     One thread for the whole run, polling once a second: only a directory listing and
     each file's size and time, so it takes no CPU from the program decoding in real time.
     Files already there at the start are not events. Use as a context manager: the thread
     stops and the log is closed at the end, also on an error or Ctrl+C."""
 
-    def __init__(self, dirs: list[Path], events: Path, rx_dir: Path, period_s: float = 1.0):
+    def __init__(self, dirs: list[Path], events: Path, rx_dir: Path, period_s: float = 1.0,
+                 copy_all: bool = False):
         self.dirs, self.events, self.rx_dir, self.period_s = dirs, events, rx_dir, period_s
+        self.copy_all = copy_all
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
 
@@ -186,9 +196,11 @@ class Watcher:
                 continue
             i, fname = key
             t = mtime_ns / 1e9
-            if i == 0:
+            if i == 0 or self.copy_all:
+                # (the time in the name: the file's own time, whatever the copy's)
+                dest = self.rx_dir / f"w{i}_{self.dirs[i].name}" if self.copy_all else self.rx_dir
                 try:
-                    shutil.copyfile(self.dirs[0] / fname, self.rx_dir / f"{t:.3f}_{fname}")
+                    shutil.copyfile(self.dirs[i] / fname, dest / f"{t:.3f}_{fname}")
                 except OSError:
                     continue
             self._writer.writerow([f"{t:.3f}", self.dirs[i].name, fname, size])
@@ -201,6 +213,9 @@ class Watcher:
 
     def __enter__(self) -> "Watcher":
         self.rx_dir.mkdir(parents=True, exist_ok=True)
+        if self.copy_all:
+            for i, d in enumerate(self.dirs):
+                (self.rx_dir / f"w{i}_{d.name}").mkdir(exist_ok=True)
         new = not self.events.exists()
         self._log = self.events.open("a", newline="", encoding="utf-8")
         self._writer = csv.writer(self._log)
@@ -243,8 +258,13 @@ def play_and_record(sig: np.ndarray, play_dev: int, rec_dev: int, path: Path) ->
 
 def play(name: str, channels: list[str], snrs: list[float], trials: int, ppm: float,
          gap_s: float, seed: int, also: list[str] = (), watch: list[Path] = (),
-         record_rx: bool = False) -> None:
+         record_rx: bool = False, each: bool = False, snr_first: bool = False) -> None:
     """also: more recordings (other files, the same mode) taken in turn with name's.
+    each: every recording (name's and also's) is played at every channel x SNR x trial,
+    each point as long as its own recording (the SSTV night: four modes of different
+    lengths; without it a point lasts as long as the longest). snr_first: the points
+    ordered by SNR first (weakest first, then channel, trial, recording), so a run that
+    stops early has every channel at the weak levels; else by channel first.
     EasyPal silently drops a file it received less than ~3.5 min before (no write at all,
     2026-12-11: sent at 30 dB 2 min after a reception, nothing; 3.3 min after, received),
     so the same file must not come back sooner than ~4 min: with 3 recordings, a point
@@ -252,8 +272,9 @@ def play(name: str, channels: list[str], snrs: list[float], trials: int, ppm: fl
     across transmissions (20 dB: the same file 4 times 1/4, three files in turn 3/4).
     watch: folders to log during the run (see the module docstring and Watcher)."""
     if watch:
-        with Watcher(list(watch), OUT / name / "events.csv", OUT / name / "rx"):
-            play(name, channels, snrs, trials, ppm, gap_s, seed, also, record_rx=record_rx)
+        with Watcher(list(watch), OUT / name / "events.csv", OUT / name / "rx", copy_all=each):
+            play(name, channels, snrs, trials, ppm, gap_s, seed, also, record_rx=record_rx,
+                 each=each, snr_first=snr_first)
         return
     import sounddevice as sd
     sources = [name, *also]
@@ -265,17 +286,25 @@ def play(name: str, channels: list[str], snrs: list[float], trials: int, ppm: fl
             x = audio_io.resample(x, rate, FS)
         sigs.append(np.concatenate([pad, x, pad]))
     find_device(PLAY_DEVICE, output=True)   # fail early if the cable is missing
-    points = [(c, s, t) for c in channels for s in snrs for t in range(trials)]
-    point_s = max(len(x) for x in sigs) / FS + gap_s
-    print(f"{len(points)} points x {point_s:.0f} s = {len(points) * point_s / 60:.0f} min", flush=True)
+    if snr_first:
+        cells = [(c, s, t) for s in snrs for c in channels for t in range(trials)]
+    else:
+        cells = [(c, s, t) for c in channels for s in snrs for t in range(trials)]
+    if each:
+        points = [(c, s, t, src) for c, s, t in cells for src in range(len(sources))]
+        seconds = [len(sigs[src]) / FS + gap_s for *_, src in points]
+    else:
+        # taken in turn; a point lasts as long as the longest recording
+        points = [(c, s, t, k % len(sources)) for k, (c, s, t) in enumerate(cells)]
+        seconds = [max(len(x) for x in sigs) / FS + gap_s] * len(points)
+    print(f"{len(points)} points, {sum(seconds) / 60:.0f} min", flush=True)
     rng = np.random.default_rng(seed)
     journal = OUT / name / "journal.jsonl"
     with journal.open("a") as jf:
-        for k, (cname, snr, trial) in enumerate(points):
+        for k, (cname, snr, trial, src) in enumerate(points):
             model = channel.MODELS[cname]
             if ppm:
                 model = dataclasses.replace(model, clock_ppm=ppm)
-            src = k % len(sources)
             rx = channel.simulate(sigs[src], model, FS, snr, rng, "peak")
             rx = np.clip(rx * (LEVEL_RMS / (np.sqrt(np.mean(rx ** 2)) + 1e-12)), -1, 1)
             t0 = time.time()
@@ -288,7 +317,7 @@ def play(name: str, channels: list[str], snrs: list[float], trials: int, ppm: fl
             jf.flush()
             print(f"[{k + 1}/{len(points)}] {cname} SNR {snr:g} dB trial {trial + 1} "
                   f"{sources[src]}  "
-                  f"(~{(len(points) - k) * point_s / 60:.0f} min left)", flush=True)
+                  f"(~{sum(seconds[k:]) / 60:.0f} min left)", flush=True)
             # Windows renumbers devices when one appears (a remote session's monitor did,
             # 2026-12-11): PortAudio's list is reread and the cable found by NAME for
             # every point, so a stale number can never point at the speakers.
@@ -424,6 +453,133 @@ def decode(name: str) -> None:
                 lambda v: f"{sum(v)}/{len(v)}")
 
 
+def ssim(path: Path, ref: Path) -> float | None:
+    """SSIM (scikit-image, RGB, the reference scaled to the picture's size) of a saved
+    picture; None if the file is not a picture. With PSNR: PSNR punishes every pixel's
+    error alike, SSIM follows what the eye sees (structure, contrast)."""
+    from PIL import Image
+    from skimage.metrics import structural_similarity
+    try:
+        a = np.asarray(Image.open(path).convert("RGB"))
+    except Exception:   # not a picture
+        return None
+    b = np.asarray(Image.open(ref).convert("RGB").resize(a.shape[1::-1], Image.LANCZOS))
+    return float(structural_similarity(a, b, channel_axis=2, data_range=255))
+
+
+# The aligned SSTV quality: programs place the picture a few pixels apart (MMSSTV and
+# RX-SSTV sit 2-4 px off at 40 dB, RX-SSTV stamps its name into the bottom rows), and a
+# plain per-pixel PSNR punishes a 3 px shift like heavy noise. So the best shift within
+# ALIGN_PX is found first and both measures are taken on the overlap without the
+# bottom STAMP_ROWS, the same for every receiver.
+ALIGN_PX = 16
+STAMP_ROWS = 16
+
+
+def aligned_quality(path: Path, ref: Path) -> tuple[float, float, int, int] | None:
+    """(PSNR, SSIM, dx, dy) of a saved picture against the reference scaled to its size,
+    at the shift (dx, dy) that fits best; None if the file is not a picture."""
+    from PIL import Image
+    from skimage.metrics import structural_similarity
+    try:
+        a = np.asarray(Image.open(path).convert("RGB"), float)
+    except Exception:   # not a picture
+        return None
+    b = np.asarray(Image.open(ref).convert("RGB").resize(a.shape[1::-1], Image.LANCZOS), float)
+    h, w = a.shape[0] - STAMP_ROWS, a.shape[1]
+    a, b = a[:h], b[:h]
+    m = ALIGN_PX
+
+    def overlap(dx: int, dy: int):
+        # the received picture's pixel (y, x) against the reference's (y - dy, x - dx)
+        return (a[max(dy, 0):h + min(dy, 0), max(dx, 0):w + min(dx, 0)],
+                b[max(-dy, 0):h + min(-dy, 0), max(-dx, 0):w + min(-dx, 0)])
+    ga, gb = a.mean(axis=2), b.mean(axis=2)
+    best = min(((np.mean((ga[max(dy, 0):h + min(dy, 0), max(dx, 0):w + min(dx, 0)]
+                          - gb[max(-dy, 0):h + min(-dy, 0), max(-dx, 0):w + min(-dx, 0)]) ** 2), dx, dy)
+                for dx in range(-m, m + 1) for dy in range(-m, m + 1)))
+    _, dx, dy = best
+    x, y = overlap(dx, dy)
+    mse = float(np.mean((x - y) ** 2))
+    q = 99.0 if mse == 0 else 10 * np.log10(255 ** 2 / mse)
+    s = float(structural_similarity(x.astype(np.uint8), y.astype(np.uint8), channel_axis=2, data_range=255))
+    return q, s, dx, dy
+
+
+def decode_sstv(name: str) -> Path:
+    """Our receiver on each recording of play --record-rx (tools/decode.py --sstv, a new
+    process each: nothing kept between points): the picture goes to ours/WAVNAME.png,
+    partial pictures too (as the other programs save theirs). Already decoded: skipped."""
+    import subprocess
+    tool = Path(__file__).resolve().parents[1] / "tools" / "decode.py"
+    out = OUT / name / "ours"
+    out.mkdir(parents=True, exist_ok=True)
+    for wav in sorted((OUT / name / "rx_wav").glob("*.wav")):
+        png = out / (wav.stem + ".png")
+        if not png.exists():
+            done = subprocess.run([sys.executable, str(tool), str(wav), str(png), "--sstv"],
+                                  capture_output=True, text=True)
+            print(f"  {wav.name}: exit {done.returncode}, {'picture' if png.exists() else 'none'}", flush=True)
+    return out
+
+
+def sstv_report(name: str, programs: list[str], ref: Path, ours: bool, ref_for: list[str] = ()) -> None:
+    """The SSTV night: per receiver (LABEL=FOLDER of a program; "ours" from the WAVs),
+    recording (mode) and channel x SNR: pictures received (a picture file in the point's
+    window), mean PSNR and SSIM of those. Every point's numbers also go to
+    out/loopback/NAME/sstv.csv. ref_for: MODE=FILE, the picture a mode really sent when the
+    transmitter changed it (MMSSTV crops a 320 x 240 picture for Robot 36 to its own frame)."""
+    rows = [json.loads(line) for line in (OUT / name / "journal.jsonl").open()]
+    refs = {m: Path(f) for m, f in (x.split("=", 1) for x in ref_for)}
+    folders = [(lab, Path(f)) for lab, f in (x.split("=", 1) for x in programs)]
+    if ours:
+        folders.append(("ours", decode_sstv(name)))
+    pictures = (".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp")
+    out_rows = []
+    for label, folder in folders:
+        def when(p: Path) -> float:
+            # a Watcher copy carries the program's write time in its name
+            head = p.name.split("_", 1)[0]
+            try:
+                return float(head)
+            except ValueError:
+                return p.stat().st_mtime
+        files = sorted((when(p), p) for p in folder.iterdir()
+                       if p.is_file() and p.suffix.lower() in pictures)
+        by_wav = {p.stem: p for _, p in files} if label == "ours" else {}
+        for r, t0, t1 in point_windows(rows):
+            if label == "ours":
+                hit = by_wav.get(Path(r.get("wav", "")).stem)
+            else:
+                hits = [p for t, p in files if t0 <= t < t1]
+                hit = hits[-1] if hits else None   # the last picture written for this point
+            mref = refs.get(r.get("source", name), ref)
+            q = (psnr(hit, mref), ssim(hit, mref)) if hit else (None, None)
+            al = aligned_quality(hit, mref) if hit else None
+            out_rows.append({"receiver": label, "mode": r.get("source", name), "channel": r["channel"],
+                             "snr_db": r["snr_db"], "trial": r["trial"], "file": hit.name if hit else "",
+                             "psnr": al[0] if al else None, "ssim": al[1] if al else None,
+                             "dx": al[2] if al else None, "dy": al[3] if al else None,
+                             "psnr_raw": q[0], "ssim_raw": q[1]})
+    with (OUT / name / "sstv.csv").open("w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(out_rows[0]))
+        w.writeheader()
+        w.writerows(out_rows)
+    for mode in dict.fromkeys(x["mode"] for x in out_rows):
+        for label, _ in folders:
+            sel = [x for x in out_rows if x["mode"] == mode and x["receiver"] == label]
+            got: dict = {}
+            for x in sel:
+                got.setdefault((x["channel"], x["snr_db"]), []).append(x)
+            print(f"\n=== {mode} / {label} ===")
+            print_table("pictures (of trials)", got, lambda v: f"{sum(bool(x['file']) for x in v)}/{len(v)}")
+            mean = lambda key: lambda v: (f"{np.mean(q):.{1 if key == 'psnr' else 2}f}"
+                                          if (q := [x[key] for x in v if x[key] is not None]) else "-")
+            print_table("mean PSNR (dB) of the pictures, aligned", got, mean("psnr"))
+            print_table("mean SSIM of the pictures, aligned", got, mean("ssim"))
+    print(f"\nevery point: {OUT / name / 'sstv.csv'}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -447,6 +603,19 @@ def main() -> int:
                    "the run, the program's received folder first (events.csv, rx/)")
     p.add_argument("--record-rx", action="store_true", help="record CABLE Output during "
                    "each point to rx_wav/ (our modems; then: decode NAME)")
+    p.add_argument("--each", action="store_true", help="every recording at every point, "
+                   "each as long as its own (see play)")
+    p.add_argument("--snr-first", action="store_true", help="points ordered by SNR first, "
+                   "weakest first (see play)")
+    s = sub.add_parser("sstv")
+    s.add_argument("name")
+    s.add_argument("--programs", nargs="*", default=[], help="LABEL=FOLDER of each program's "
+                   "saved pictures (matched by modification time)")
+    s.add_argument("--ref", type=Path, required=True, help="the picture sent")
+    s.add_argument("--ref-for", nargs="*", default=[], help="MODE=FILE: another reference "
+                   "for one recording (see sstv_report)")
+    s.add_argument("--ours", action="store_true", help="also our receiver, from rx_wav/ "
+                   "(play --record-rx)")
     d = sub.add_parser("decode")
     d.add_argument("name")
     c = sub.add_parser("check")
@@ -467,9 +636,11 @@ def main() -> int:
         record(a.name, a.max_s, a.silence_s, a.threshold_dbfs)
     elif a.cmd == "play":
         play(a.name, a.channels, a.snrs, a.trials, a.ppm, a.gap_s, a.seed, a.also, a.watch,
-             a.record_rx)
+             a.record_rx, a.each, a.snr_first)
     elif a.cmd == "decode":
         decode(a.name)
+    elif a.cmd == "sstv":
+        sstv_report(a.name, a.programs, a.ref, a.ours, a.ref_for)
     else:
         events = OUT / a.name / "events.csv" if a.events is True else a.events
         if (events is None) == (a.folder is None):
