@@ -87,6 +87,12 @@ class CoreTransmitter : AutoCloseable {
     fun setPicture(objects: List<ByteArray>, whole: ByteArray, layout: LayoutInfo, width: Int, height: Int): ContentSet =
         typed(strWith("set_picture", (objects + whole).toTypedArray(), layout.mode, width, height, layout.cols, layout.rows))
 
+    /** An AV1 picture (codec 3, DECISIONS E9): [rgb] = width x height x 3 bytes, [quality]
+     *  1..100, [strips] 1..15 (1 = whole). The core encodes it (all cores) and returns its
+     *  preview: the stream decoded, what a receiver sees. */
+    fun setPictureAv1(rgb: ByteArray, width: Int, height: Int, quality: Int, strips: Int): ContentSet =
+        typed(strWith("set_picture_av1", arrayOf(rgb), width, height, quality, strips))
+
     /** A picture for an analog modem: [rgb] = width x height x 3 bytes. */
     fun setAnalog(rgb: ByteArray, width: Int, height: Int, grey: Boolean, quality: Int): ContentSet =
         typed(strWith("set_analog", arrayOf(rgb), width, height, grey, quality))
@@ -283,6 +289,14 @@ class CoreReceiver(private val listener: RxListener) {
     /** The classic SSTV picture being received (or the last one) as PNG; empty: none. */
     fun sstvPng(): ByteArray = Core.rxCallBytes(handle, "sstv_png", "[]")
 
+    /** An AV1 picture (layout 4) as received so far, PNG: rows not exact mid-grey (empty:
+     *  none). Decoded by the core, only the strips that got bytes since the last call. */
+    fun av1Png(): ByteArray = Core.rxCallBytes(handle, "av1_png", "[]")
+
+    /** A received picture file that is an .avif (sealed / signed AV1) as PNG, decoded by the
+     *  core (empty: not an .avif: the platform decodes the file itself). */
+    fun fileAvifPng(): ByteArray = Core.rxCallBytes(handle, "file_avif_png", "[]")
+
     /** Classic SSTV next to Phonon on / off (Settings). */
     fun detectSstv(on: Boolean) { Core.rxCallStr(handle, "detect_sstv", Core.json(arrayOf(on))) }
 
@@ -306,11 +320,21 @@ class CoreReceiver(private val listener: RxListener) {
         val parts = parts()
         if (parts.file) {
             if (!parts.fileImage) return null
+            // a sealed / signed AV1 picture: an .avif, which only the core decodes everywhere
+            fileAvifPng().takeIf { it.isNotEmpty() }?.let { png ->
+                val (w, h) = PlatformImages.bounds(png) ?: return null
+                return PlatformImages.decode(png, if (full) 1 else Pictures.displaySample(w, h))
+            }
             val data = fileBytes()                          // an encrypted / signed picture
             val (w, h) = PlatformImages.bounds(data) ?: return null
             return PlatformImages.decode(data, if (full) 1 else Pictures.displaySample(w, h))
         }
         val layout = parts.layout ?: return null
+        if (layout.mode == Pictures.LAYOUT_STREAM) {
+            // an AV1 picture (codec 3): the core assembles and decodes it (rows not exact grey)
+            val png = av1Png().takeIf { it.isNotEmpty() } ?: return null
+            return PlatformImages.decode(png, if (full) 1 else Pictures.displaySample(layout.width, layout.height))
+        }
         return Pictures.composeParts(parts, if (full) 1 else Pictures.displaySample(layout.width, layout.height), fronts)
     }
 

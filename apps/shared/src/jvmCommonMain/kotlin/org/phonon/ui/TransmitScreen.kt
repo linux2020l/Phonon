@@ -184,8 +184,7 @@ private fun TxContent(wide: Boolean = false) {
                     Hint(tr("ML modem: the network sets the quality; the picture is cropped to multiples of 16. Larger pictures take longer to encode and decode."))
                 } else if (!t.modem.startsWith("sstv-")) {
                     Dropdown(tr("Size limit"), t.sizeChoices(), t.shownSizeIdx(), { t.sizeIdx = it })
-                    if (!t.analogLike) Dropdown(tr("Mode"), listOf("whole" to tr("whole picture"), "hybrid" to tr("hybrid (preview + 2×2 tiles)"),
-                        "tiles" to tr("2×2 tiles"), "strips" to tr("4 strips (top down)")), t.mode, { t.mode = it })
+                    if (!t.analogLike) Dropdown(tr("Mode"), PICTURE_MODES.map { it.first to tr(it.second) }, t.mode, { t.mode = it })
                     QualitySlider()
                     SwitchRow(tr("Greyscale"), tr("about a third smaller"), t.grey) { t.grey = it }
                 } else Hint(tr("SSTV: the mode fixes size and quality; the picture is cropped to fit."))

@@ -173,6 +173,7 @@ impl Session {
             "receiving" => Ok(yes_no(r.receiving())),
             "sstv_png" => Ok(Out::Bytes(r.sstv_png())),
             "av1_png" => Ok(Out::Bytes(r.av1_png())),
+            "file_avif_png" => Ok(Out::Bytes(r.file_avif_png())),
             "status_json" => Ok(js(&r.status(a.0.first().and_then(|v| v.as_f64()).unwrap_or(-120.0)))),
             "file_bytes" => Ok(Out::Bytes(r.file_bytes())),
             "parts" => Ok(js(&r.parts())),

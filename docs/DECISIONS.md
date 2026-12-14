@@ -71,7 +71,7 @@ replaced (text kept at the end).
 | E6 | Codec registry and a compression-method byte | active | 2026-11-29 |
 | E7 | No size limit by modem speed; a long-airtime warning | active | 2026-12-02 |
 | E8 | AV1 pictures decoded by dav1d with Phonon's keep-partial patch | active | 2026-12-14 |
-| E9 | Codec 3: an AV1 picture in strips, one stream, one fountain code (layout 4) | active (core; apps: stage 1 item 3) | 2026-12-14 |
+| E9 | Codec 3: an AV1 picture in strips, one stream, one fountain code (layout 4); the apps' default | active (TX-15) | 2026-12-14 |
 | F1 | Line scan over OFDM replaced the DCT analog | active | |
 | F2 | Analog shown while it arrives, 4 fronts | active | |
 | F3 | `air-analog` name; neural modems as their own family | active | 2026-11-29 |
@@ -927,8 +927,8 @@ targets). Libraries 0.6-0.8 MB per target.
 
 ### E9. Codec 3: an AV1 picture in strips, one stream, one fountain code (RX-29, 2026-12-14)
 **Decision** (the author): a new content codec 3 with layout_mode 4 "picture stream"
-(PROTOCOL 10.1). The picture is cut into N strips of equal height (N = 1..15, the apps
-offer whole / 4 / 8); each strip is its own AV1 still (4:4:4, ravif = rav1e, quality chosen
+(PROTOCOL 10.1). The picture is cut into N strips of equal height (N = 1..15; the apps
+offer whole / 4 / 8, and "AV1, 4 strips" is their default picture mode: DESIGN E49); each strip is its own AV1 still (4:4:4, ravif = rav1e, quality chosen
 by the sender, no size search), raw OBUs, a 2-byte padding OBU `[i, N]` after its temporal
 delimiter. The strips follow each other in ONE byte stream, cut into objects only as a file
 is (past 2048 symbols, <= 15 objects): one fountain code over the whole picture, so any K
@@ -946,12 +946,12 @@ the start and the index of a strip after a hole without any container.
 failed tile, E8); 4:2:0 (-0.2..-0.6 dB on photos, -16 dB on the test card's colour edges);
 "agree minus 8 rows" (wrong 38 times of 3551 holes, by up to 56 rows, E49); "agree minus
 64" (gives up 9.7 rows per hole where the superblock rule gives up 5.8, both never wrong);
-an AVIF container on air (bytes for nothing; a sealed or signed AV1 picture becomes an .avif
-file later, stage 1 item 3); a size search (the quality slider says what the sender gets).
+an AVIF container on air for the strips (bytes for nothing; a sealed or signed AV1 picture,
+whole or nothing anyway, IS sent as one .avif file: PROTOCOL 11, decoded by the core's
+dav1d, since the PC's Skia and older Androids have none); a size search (the quality slider says what the sender gets).
 **Cost**: the AV1 encoder in the core (ravif / rav1e, BSD-2); encoding time on a phone not
 measured yet (stage 1 item 3; strips encode in parallel); the receiver decodes only
 the strips that got bytes since the last look (5-6 ms per 640x480 12 kB photo on a PC).
-Sealing / signing an AV1 picture is refused until item 3.
 **Evidence**: DESIGN E49; `cargo test -p phonon-core --test av1_picture` (an exact row equals
 the whole picture's row over random holes), phonon-api `av1_picture_through_the_api` and
 `av1_picture_cut_short` (end to end through the signal), test vector `av1_*_64x48_2`.

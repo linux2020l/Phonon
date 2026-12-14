@@ -65,6 +65,12 @@ const val RECENT_SLOTS = 6
  * One object for the app's life, so tabs and turns keep everything.
  */
 @OptIn(ExperimentalEncodingApi::class)
+/** The picture modes the transmit screens offer: (value, label). AV1 (codec 3) first,
+ *  then the WebP forms (Pictures.encodePicture). */
+val PICTURE_MODES = listOf("av1-4" to "AV1, 4 strips", "av1-8" to "AV1, 8 strips", "av1" to "AV1, whole picture",
+    "whole" to "WebP, whole picture", "hybrid" to "WebP, hybrid (preview + 2×2 tiles)", "tiles" to "WebP, 2×2 tiles",
+    "strips" to "WebP, 4 strips (top down)")
+
 object TxModel {
     private var contentState by mutableStateOf("picture")
     /** picture | file | text | voice. A file, text or voice cannot go with a modem that
@@ -98,7 +104,9 @@ object TxModel {
     var edit by mutableStateOf(org.phonon.app.PicEdit())   // turn, mirror, crop (CropEditor)
     var editing by mutableStateOf(false)
     var sizeIdx by mutableStateOf(-1)               // -1 = the core's default size
-    var mode by mutableStateOf("whole")             // whole | hybrid | tiles | strips
+    // AV1 in 4 strips by default (DECISIONS E9, DESIGN E49: better than WebP at equal bytes;
+    // strips show more of a picture that arrives incomplete)
+    var mode by mutableStateOf("av1-4")             // PICTURE_MODES
     var quality by mutableStateOf(50f)
     var grey by mutableStateOf(false)
     private var modemState by mutableStateOf("air-16qam")

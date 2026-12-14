@@ -106,7 +106,7 @@ How to read:
 | E46 | 12-14 | Clicks at the OFDM symbol joints; the 1 ms WOLA cross-fade (TX-14) | out-of-band power -31 -> -66 dB on narrow (peak -8 -> -45), all profiles 23-35 dB lower; receiver thresholds identical on every simulated channel; 1024 / 4096QAM still click from their hard clip |
 | E47 | 12-14 | Echo in a room: narrow vs air live, the canceller's flaw on narrow, adaptive frequency smoothing | narrow 1-3 dB below air at the same QAM (not 8-10); the late-echo canceller injects as much as it removes on narrow (ringing of a band-masked response; RISIC fixes it in simulation, not adopted yet); smoothing across carriers costs up to 5.6 dB with echo inside the guard: RX-27 picks 0-2 per block by measured bias + noise, AWGN thresholds identical |
 | E48 | 12-14 | Hybrid digital-analog picture (HDA): prior art | SoftCast, Layered SoftCast / Hybridcast, SparseCast, SK-Cast, Mittal-Phamdo: a digital base + an analog residual is the known form; its weak point for us is the strong bandwidth compression; a small simulator test first (open) |
-| E49 | 12-14 | Codec 3 (AV1 strips): which rows are exact after a hole; what strips and 4:4:4 cost | "agree minus 8" wrong 38 of 3551 holes (up to 56 rows: dav1d stops before filtering the superblock row), "floor64(agree) minus 8" never wrong, gives up 5.8 rows per hole ("agree minus 64" 9.7); at equal bytes 4 strips -0.06 dB, 8 strips -0.24..-0.5, 16 -0.7, 2x2 blocks -0.13; 4:2:0 -0.2..-0.6 on photos, -16 on the test card; decode 5-6 ms per 640x480 12 kB photo; simulator, equal bytes: mean PSNR shown 24.16 / 24.08 / 24.04 dB for 1 / 4 / 8 strips (equal within noise), rows shown 58 / 61 / 64 % (narrow fades near threshold 42 -> 73 %) |
+| E49 | 12-14 | Codec 3 (AV1 strips): which rows are exact after a hole; what strips and 4:4:4 cost | "agree minus 8" wrong 38 of 3551 holes (up to 56 rows: dav1d stops before filtering the superblock row), "floor64(agree) minus 8" never wrong, gives up 5.8 rows per hole ("agree minus 64" 9.7); at equal bytes 4 strips -0.06 dB, 8 strips -0.24..-0.5, 16 -0.7, 2x2 blocks -0.13; 4:2:0 -0.2..-0.6 on photos, -16 on the test card; decode 5-6 ms per 640x480 12 kB photo; simulator, equal bytes: mean PSNR shown 24.16 / 24.08 / 24.04 dB for 1 / 4 / 8 strips (equal within noise), rows shown 58 / 61 / 64 % (narrow fades near threshold 42 -> 73 %); AV1 4 strips vs WebP (libwebp) at equal PSNR: 0.67 of the bytes (median, 5 photos) |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -3530,6 +3530,24 @@ Strips are taken as 8 x ceil(h / 8N) rows (PROTOCOL 10.1); 8 strips of a 480-row
 are then 64 rows, the aligned case.
 
 **Decode time** (PC, one thread): 5-6 ms for a 640x480 photo of 12 kB, 21 ms for 30 kB.
+
+**Against WebP** (`core/phonon-core/examples/av1_curve.rs`: AV1 at qualities 10..95, whole
+and 4 strips; WebP by python's Pillow = libwebp, default method, qualities 5..100, as the
+apps send it). For every AV1 point with PSNR 28..42 dB, the WebP bytes at the same PSNR
+(interpolated on WebP's curve in log bytes); ratio AV1 / WebP:
+
+| picture | whole | 4 strips |
+|---|---|---|
+| 0 | 0.67 (0.58..0.69) | 0.69 |
+| 1 | 0.62 (0.41..0.64) | 0.63 |
+| 2 | 0.56 (0.35..0.61) | 0.58 |
+| 3 | 0.84 (0.70..0.87) | 0.87 |
+| 4 (one point in range) | 0.23 | 0.24 |
+| all, median | **0.65** | **0.67** |
+
+So the same picture at the same PSNR takes about 2/3 of WebP's bytes, i.e. ~1.5x faster on
+any modem (the modems themselves unchanged). Part of it is the colour: WebP is 4:2:0, ours
+4:4:4, and PSNR is measured on RGB.
 
 **Strip count in the simulator** (`core/phonon-core/examples/av1_strips.rs`, ~15 min on
 16 threads; output kept in `out/av1/strips.txt`, not in git). The 5 photos as 1 / 4 / 8

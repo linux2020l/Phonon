@@ -107,6 +107,35 @@ fn encode_strip(rgb: &[u8], width: usize, height: usize, s: usize, i: usize, n: 
     Ok(out)
 }
 
+/// A whole picture as an AVIF file (ravif, 4:4:4, speed 6, all cores): how a sealed or
+/// signed AV1 picture is sent (inside a wrapped file, PROTOCOL 11: whole or nothing, so no
+/// strips), and a file any AVIF viewer opens.
+pub fn encode_avif(rgb: &[u8], width: usize, height: usize, quality: f32) -> Result<Vec<u8>, String> {
+    if rgb.len() != width * height * 3 || width == 0 {
+        return Err("RGB size does not match".into());
+    }
+    let px: Vec<rgb::RGB8> = rgb.chunks(3).map(|c| rgb::RGB8::new(c[0], c[1], c[2])).collect();
+    let enc = ravif::Encoder::new().with_quality(quality.clamp(1.0, 100.0)).with_speed(6)
+        .with_bit_depth(ravif::BitDepth::Eight);
+    Ok(enc.encode_rgb(imgref::Img::new(&px[..], width, height)).map_err(|e| e.to_string())?.avif_file)
+}
+
+/// Whether these bytes are an AVIF file (its `ftyp` box names the brand avif).
+pub fn is_avif(file: &[u8]) -> bool {
+    file.len() >= 12 && &file[4..8] == b"ftyp" && &file[8..12] == b"avif"
+}
+
+/// An AVIF file's picture: (width, height, RGB). The AV1 data of its top-level `mdat` box
+/// decoded by dav1d, at most header::MAX_PIXELS (a file from the air: any size claimed is
+/// capped before decoding). Made for the files [`encode_avif`] writes (one still, no alpha).
+pub fn decode_avif(file: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
+    if !is_avif(file) {
+        return None;
+    }
+    let p = av1::decode(mdat(file)?, false, crate::header::MAX_PIXELS as usize)?;
+    Some((p.width, p.height, p.to_rgb()))
+}
+
 /// The payload of the top-level `mdat` box of an AVIF (ISO BMFF) file: the AV1 OBUs.
 fn mdat(file: &[u8]) -> Option<&[u8]> {
     let mut i = 0usize;

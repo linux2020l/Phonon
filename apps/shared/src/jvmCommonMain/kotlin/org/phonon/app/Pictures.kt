@@ -104,6 +104,8 @@ data class PictureFront(val obj: Int, val box: List<Int>, val y: Int, val w: Int
 
 object Pictures {
     const val LAYOUT_IMAGE = 1
+    /** codec 3's picture stream (AV1 strips, PROTOCOL 10.1): shown by the core's av1_png */
+    const val LAYOUT_STREAM = 4
     const val LAYOUT_PREVIEW = 2
     private const val LAYOUT_RAW = 0
     private const val LAYOUT_FILE = 3
@@ -264,6 +266,10 @@ object Pictures {
         // picture at a high quality is larger than that in one piece (the author: 8K did not
         // build on some modems). Then the picture goes as tiles, the grid grown until every part
         // fits (at most 15 x 15); [ContentSet.autoGrid] says so.
+        if (isAv1(mode)) {
+            // (the core cuts an AV1 stream into parts itself: no grid to grow)
+            return encodePictureOnce(tx, bytes, mode, cols, rows, maxW, maxH, quality, grey, modem, edit, stamp, deferNeuralPreview)
+        }
         val limit = runCatching { CorePictures.objectLimit(modem) }.getOrDefault(Long.MAX_VALUE)
         var (m, c, r) = Triple(mode, cols, rows)
         repeat(6) {
@@ -305,7 +311,7 @@ object Pictures {
         // neural: at most 480p whatever size is chosen (the networks' memory grows with the
         // area: the core refuses more; stability plan C2a)
         val (bw2, bh2) = if (neural) minOf(maxW, 854) to minOf(maxH, 480) else maxW to maxH
-        val plan = CorePictures.picturePlan(ow, oh, if (analog) "whole" else mode, cols, rows, bw2, bh2)
+        val plan = CorePictures.picturePlan(ow, oh, if (analog || isAv1(mode)) "whole" else mode, cols, rows, bw2, bh2)
         val (w, h) = plan.sent[0] to plan.sent[1]
         val scaled = stamped(scale(source(bytes, o, uw, uh, edit, w, h), w, h), stamp)
         if (neural) {
@@ -319,6 +325,10 @@ object Pictures {
         }
         if (analog) return tx.setAnalog(rgbBytes(scaled), w, h, grey, quality).copy(orig = orig)
         val pic = if (grey) grey(scaled) else scaled
+        if (isAv1(mode)) {
+            // AV1 (codec 3): the core encodes the strips and gives the preview (the stream decoded)
+            return tx.setPictureAv1(rgbBytes(pic), w, h, quality, av1Strips(mode, h)).copy(orig = orig, sent = plan.sent)
+        }
         val layout = plan.layout
         val tiles = layout.boxes.map { b ->
             PlatformImages.webp(pic.crop(b[0], b[1], b[2] - b[0], b[3] - b[1]), quality)
@@ -335,6 +345,18 @@ object Pictures {
                                displaySample(w, h))
         return info.copy(orig = orig, sent = plan.sent,
             preview = composed?.let { Base64.encode(PlatformImages.png(it)) } ?: "")
+    }
+
+    /** The AV1 picture modes (codec 3): "av1" whole, "av1-4" / "av1-8" in strips. */
+    fun isAv1(mode: String) = mode == "av1" || mode.startsWith("av1-")
+
+    /** The strips of an AV1 mode for a picture [h] rows high: fewer when the picture is too
+     *  low for that many (PROTOCOL 10.1: no strip of filling only). */
+    fun av1Strips(mode: String, h: Int): Int {
+        var n = mode.substringAfter("av1-", "1").toIntOrNull()?.coerceIn(1, 15) ?: 1
+        fun valid(n: Int): Boolean { val s = 8 * ((h + 8 * n - 1) / (8 * n)); return (n - 1) * s < h }
+        while (n > 1 && !valid(n)) n--
+        return n
     }
 
     /** The receiver's parts (layout, objects, partly received parts) -> picture,

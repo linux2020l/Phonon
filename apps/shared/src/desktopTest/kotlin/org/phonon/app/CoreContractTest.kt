@@ -229,4 +229,49 @@ class CoreContractTest {
         allSent(LayoutInfo.serializer(), LayoutInfo(), layoutKeys)
         assertTrue(parts.objectBytes().values.all { it.isNotEmpty() })
     }
+
+    /** The last build's signal through a fresh receiver (100 ms pieces, 2 s of quiet after);
+     *  [use] looks at the receiver before it is closed. */
+    private fun <T> heard(use: (CoreReceiver) -> T): T {
+        val stereo = tx.signalPcm16("both", 0.8, false)
+        val mono = ByteArray(stereo.size / 2)
+        for (i in 0 until stereo.size / 4) { mono[2 * i] = stereo[4 * i]; mono[2 * i + 1] = stereo[4 * i + 1] }
+        val rx = CoreReceiver(object : RxListener { override fun onEvent(kind: String, json: String) {} })
+        try {
+            val step = 9600
+            var i = 0
+            while (i < mono.size) { rx.feedPcm16(mono.copyOfRange(i, minOf(mono.size, i + step))); i += step }
+            repeat(20) { rx.feedPcm16(ByteArray(step)) }
+            rx.flush()
+            return use(rx)
+        } finally {
+            rx.close()
+        }
+    }
+
+    /** AV1 (codec 3, DECISIONS E9) through the app's own path: the picture mode "av1-4"
+     *  encoded by the core, sent, received and shown (layout 4 by av1_png); sealed, it goes
+     *  as an .avif file that the core decodes for the screen. */
+    @Test
+    fun av1PictureSentAndShown() {
+        val card = java.io.File("../../samples/test_card.png").readBytes()
+        val set = Pictures.encodePicture(tx, card, "av1-4", 1, 1, 320, 240, 50, false, "air-16qam")
+        assertEquals(listOf(320, 240), set.sent)
+        assertTrue(!set.preview.isNullOrEmpty() && set.partSizes().size == 1, set.toString())
+        tx.build(BuildOptions("air-16qam"))
+        val shown = heard { rx ->
+            assertEquals(Pictures.LAYOUT_STREAM, rx.parts().layout?.mode)
+            rx.picturePixels(full = true)
+        }
+        assertNotNull(shown)
+        assertEquals(320 to 240, shown.width to shown.height)
+        // sealed: one .avif file, opened with the passphrase, shown through the core
+        tx.build(BuildOptions("air-16qam", passphrase = "pw"))
+        val sealed = heard { rx ->
+            Core.rxCallStr(rx.handle, "file_info", Core.json(arrayOf(java.io.File(home, "received").path, "pw")))
+            rx.picturePixels(full = true)
+        }
+        assertNotNull(sealed)
+        assertEquals(320 to 240, sealed.width to sealed.height)
+    }
 }

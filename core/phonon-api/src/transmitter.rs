@@ -47,6 +47,9 @@ struct Tx {
     /// an AV1 picture (codec 3): its stream of strips and its layout (cols = 1 here: the
     /// objects are cut at build, for the modem's symbol size, [`av1_objects`])
     av1: Option<(Arc<Vec<u8>>, Layout)>,
+    /// the AV1 picture's RGB and quality: sealed or signed, it is sent whole as an .avif
+    /// file, encoded at build (only then)
+    av1_rgb: Option<(Arc<Vec<u8>>, f32)>,
     /// a file: (data, name, text, voice)
     file_src: Option<(Vec<u8>, String, bool, bool)>,
     /// an analog picture, encoded once when chosen (E5)
@@ -381,7 +384,8 @@ impl Transmitter {
         let pic = ic::av1_picture::decode(&stream, w, h, strips).map_err(invalid)?;
         let l = Layout { mode: ic::picture::LAYOUT_STREAM, width: w as u16, height: h as u16, cols: 1, rows: strips as u8 };
         let bytes = stream.len();
-        self.tx().replace(Tx { layout: l, codec: ic::packet::CODEC_AV1, av1: Some((Arc::new(stream), l)), ..Tx::default() });
+        self.tx().replace(Tx { layout: l, codec: ic::packet::CODEC_AV1, av1: Some((Arc::new(stream), l)),
+                               av1_rgb: Some((Arc::new(rgb.to_vec()), quality)), ..Tx::default() });
         Ok(ContentSet { sent: Some([w, h]), bytes, parts: vec![("picture".into(), bytes)],
                         size_text: Some(format!("AV1 picture {w}x{h}, {strips} strip(s), quality {quality:.0}: {}",
                                                 ic::filedata::describe_size(bytes))),
@@ -562,10 +566,10 @@ impl Transmitter {
         // The content, copied: the work below (coding every packet, sealing, an analog or SSTV
         // signal) runs without the lock; `store` keeps the result only if the content is still
         // the same (stability plan C5a).
-        let (generation, sstv, neural, analog_src, plain, whole_webp, file_src, sealed_before, av1) = {
+        let (generation, sstv, neural, analog_src, plain, whole_webp, file_src, sealed_before, av1, av1_rgb) = {
             let t = self.tx();
             (t.generation, t.sstv.clone(), t.neural.clone(), t.analog.clone(), t.plain.clone(), t.whole_webp.clone(),
-             t.file_src.clone(), t.sealed.clone(), t.av1.clone())
+             t.file_src.clone(), t.sealed.clone(), t.av1.clone(), t.av1_rgb.clone())
         };
         let store = |f: &mut dyn FnMut(&mut Tx)| -> Result<()> {
             let mut t = self.tx();
@@ -638,10 +642,6 @@ impl Transmitter {
         let s = if o.sign { Some(station.signer()?) } else { None };
         let plain = match av1 {
             Some((stream, l)) => {
-                if !o.passphrase.is_empty() || o.sign {
-                    // (a sealed or signed AV1 picture goes as an .avif file: not yet, stage 1 item 3)
-                    return Err(invalid("an AV1 picture cannot be encrypted or signed yet: send it plain or as WebP"));
-                }
                 let (l, objects) = av1_objects(&stream, l, p.symbol_size())?;
                 Some((l, objects, ic::packet::CODEC_AV1))
             }
@@ -663,6 +663,13 @@ impl Transmitter {
                     Arc::new(if codec == ic::packet::CODEC_WEBP {
                         let webp = whole_webp.ok_or_else(|| state("the whole picture is missing"))?;
                         ic::filedata::seal_wrapped(&webp, "picture.webp", false, false, true, &seal)
+                    } else if codec == ic::packet::CODEC_AV1 {
+                        // whole (a sealed file arrives whole or not at all: strips would buy
+                        // nothing), as a real .avif any viewer opens (DECISIONS E9)
+                        let (rgb, q) = av1_rgb.ok_or_else(|| state("the AV1 picture is missing"))?;
+                        let avif = ic::av1_picture::encode_avif(&rgb, layout.width as usize, layout.height as usize, q)
+                            .map_err(invalid)?;
+                        ic::filedata::seal_wrapped(&avif, "picture.avif", false, false, true, &seal)
                     } else {
                         let (data, name, text, voice) = file_src.ok_or_else(|| state("the file is missing"))?;
                         ic::filedata::seal_wrapped(&data, &name, text, voice, false, &seal)

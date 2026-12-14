@@ -429,6 +429,15 @@ impl Receiver {
         self.with(|r| r.file.as_ref().map_or(vec![], |f| f.data.clone()))
     }
 
+    /// A received picture file that is an .avif (a sealed or signed AV1 picture, DECISIONS
+    /// E9) as PNG, decoded by the core's dav1d (the PC's Skia and older Androids have no AVIF
+    /// decoder). Empty: no complete file, or not an .avif (the shell decodes it itself).
+    pub fn file_avif_png(&self) -> Vec<u8> {
+        // (the bytes copied under the lock, decoded without it)
+        let data = self.with(|r| r.file.as_ref().filter(|f| f.image && ic::av1_picture::is_avif(&f.data)).map(|f| f.data.clone()));
+        data.and_then(|d| ic::av1_picture::decode_avif(&d)).map_or(vec![], |(w, h, rgb)| ic::image::png_rgb(&rgb, w, h))
+    }
+
     /// The last block's points (asked for only while a view shows them).
     pub fn constellation(&self) -> ConstellationView {
         self.with(|r| r.constellation.clone())

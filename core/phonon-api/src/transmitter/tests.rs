@@ -224,8 +224,6 @@ fn av1_picture_through_the_api() {
     let set = t.set_picture_av1(&rgb, w, h, 60.0, 2).unwrap();
     assert!(set.bytes > 0 && set.preview.as_ref().is_some_and(|p| !p.is_empty()), "{set:?}");
     assert!(t.airtime("air-16qam").unwrap() > 0.0);
-    assert!(t.build(&BuildOptions { passphrase: "x".into(), ..plain("air-16qam") }, &Station::new()).is_err(),
-            "sealing an AV1 picture is refused (not yet)");
     build(&t, plain("air-16qam"));
     {
         let tx = t.tx(); // (one guard: a second t.tx() in the same statement would wait for ever)
@@ -276,4 +274,34 @@ fn av1_picture_cut_short() {
     for y in (0..h).filter(|&y| pic.exact[y]) {
         assert_eq!(pic.rgb[y * w3..(y + 1) * w3], sent.rgb[y * w3..(y + 1) * w3], "row {y} marked exact");
     }
+}
+
+/// A sealed AV1 picture goes whole as a real .avif inside the sealed file; the receiver
+/// opens it with the passphrase and the core decodes the .avif (DECISIONS E9).
+#[test]
+fn av1_picture_sealed_as_avif() {
+    let (w, h) = (96usize, 64usize);
+    let rgb: Vec<u8> = (0..w * h).flat_map(|i| [(i % w * 2) as u8, (i / w * 3) as u8, 90]).collect();
+    let t = Transmitter::new();
+    t.set_picture_av1(&rgb, w, h, 70.0, 4).unwrap();
+    build(&t, BuildOptions { passphrase: "pw".into(), ..plain("air-16qam") });
+    assert_eq!(t.tx().codec, phonon_core::packet::CODEC_FILE);
+    let pcm = t.signal_pcm16("both", 0.8, false).unwrap();
+    let x: Vec<f64> = pcm.chunks_exact(4).map(|f| i16::from_le_bytes([f[0], f[1]]) as f64 / 32768.0).collect();
+    let r = Station::new().receiver();
+    r.feed(&x);
+    r.feed(&vec![0.0; 48000]);
+    r.flush();
+    while r.next_event().is_some() {}
+    let dir = std::env::temp_dir().join(format!("phonon_av1_sealed_{}", std::process::id()));
+    let info = r.file_info(&dir, "pw");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!((info.complete, info.image, info.name.as_deref()), (Some(true), Some(true), Some("picture.avif")), "{info:?}");
+    assert!(phonon_core::av1_picture::is_avif(&r.file_bytes()));
+    let png = r.file_avif_png();
+    assert!(!png.is_empty(), "the core decodes the received .avif");
+    let (dw, dh, back) = phonon_core::av1_picture::decode_avif(&r.file_bytes()).unwrap();
+    assert_eq!((dw, dh), (w, h));
+    let err = back.iter().zip(&rgb).map(|(a, b)| (*a as i32 - *b as i32).abs()).max().unwrap();
+    assert!(err < 40, "a decoded pixel {err} away from the original");
 }

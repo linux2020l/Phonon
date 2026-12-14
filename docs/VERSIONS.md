@@ -14,12 +14,12 @@ Commit ids below are those of the history rewritten on 2026-12-04 (the public re
 |---|---|---|
 | program | **v0.4.1** (2026-12-14: TX-14 cross-faded OFDM joints, receive screen lines, update link to the installer, Phonon dev builds; v0.4.0 2026-12-13: pre-release, TX-13 / RX-26; v0.3.1 2026-12-05: bug reports from the app, beta notice; v0.3.0 2026-12-05: the first public beta; v0.2 2026-11-28: both apps on the Rust core, Android without Python) | the file `VERSION` in the repository root (read by both Gradle builds and `versions.py`) |
 | protocol (on-air format) | header **v8** | `header.VERSION`, sent in every header |
-| transmitter | **TX-14** | `TX_VERSION` |
+| transmitter | **TX-15** | `TX_VERSION` |
 | receiver | **RX-29** | `RX_VERSION` |
 | baselines | `out/regress/live_rx28.json` (172 live transmissions, 106 complete), `sim_rx28.json` (240 simulations, 176 complete; `sim ... 60 2`) | `stream_regress` |
 
-Both apps show it as **Phonon v0.4.1 · TX-14 · RX-29 · Rust core**. Full name of a setup:
-**Phonon TX-14 / RX-29 · ADP-1 · air-4096qam** (program, transmitter / receiver, PHY
+Both apps show it as **Phonon v0.4.1 · TX-15 · RX-29 · Rust core**. Full name of a setup:
+**Phonon TX-15 / RX-29 · ADP-1 · air-4096qam** (program, transmitter / receiver, PHY
 profile with its spec revision, modulation; DECISIONS A6).
 
 ## Rules
@@ -72,6 +72,7 @@ Waiting: a checkpoint for TX-10 / RX-20 after the live room tests with the next 
 | TX-12 | 79b042c | v8 | narrow modems interleave 8 codewords per block by default (were 4; DECISIONS D3, PROTOCOL 6.5, profile field `default_depth`): a ~1 s fade on HF / FM no longer destroys a whole block. `sweep.py` (3432 bytes, 30 ppm, peak SNR, 10 trials; every picture from, dB, depth 4 -> 8): hf_moderate qpsk 16 (and 9/10 again at 20) -> 12, 16qam 26 (8/10 at 30) -> 22, bpsk 10 (9/10) -> 10 (10/10); fm_fading same thresholds, the losses at high SNR gone; fm_mobile (0.5/s x 300 ms dropouts) qpsk 60-100 % -> 100 % from 14 dB, bpsk -> 100 % from 10 dB, 16qam 10 % -> 60 % at 26-30 dB; ssb unchanged. Airtime +9-11 % (qpsk 33.4 -> 36.3 s). Only narrow transmissions change; the receiver already reads any depth |
 | TX-13 | c06dc00 | v8 | classic SSTV, the YCbCr modes (PD, Robot): Y / Cb / Cr sent in BT.601's studio range (16-235 / 16-240) as MMSSTV sends and reads them (were full range: MMSSTV showed ours over-saturated); the Phonon modems untouched (`tx_check` does not cover SSTV) | our PD 120 through the cable into MMSSTV: colour bars Y 0.994 x - 0.1, Cb / Cr 0.99 x + 0.6-0.9 (DESIGN E43 5) |
 | TX-14 | fea09d0 | v8 | OFDM symbols cross-faded at their joints (WOLA, DECISIONS B16, PROTOCOL 6.3 Joining, DESIGN E46): 1 ms raised cosine, each symbol extended 0.5 ms cyclically on both sides, the block's ends faded in / out; block lengths unchanged. Every OFDM transmission changes (data blocks, fast and air headers, analog); fsk4's blocks, the robust header and SSTV do not. Out-of-band power on narrow -31 -> -66 dB (1 ms peak -8 -> -45), every profile 23-35 dB lower; the receiver unchanged and its thresholds identical (`sweep.py`, w 0 vs 48, narrow / room / ultra / air on ideal, hf_moderate, fm_fading, acoustic). The echo canceller re-modulates with the TX-14 joining, so the live corpus (TX-13 and older) against the receiver before: 152 the same, 19 different (17 worse), complete 106 -> 105; demodulation untouched (with the echo model butted: 171 / 171 identical) | the author heard the clicks gone (PC TX-14 -> phone, 2026-12-14); a little out-of-band power left below ~4 kHz |
+| TX-15 | (this commit) | v8 | the apps send AV1 pictures (codec 3, layout 4, PROTOCOL 10.1, DECISIONS E9), "AV1, 4 strips" the default picture mode; a sealed or signed AV1 picture goes whole as a real .avif file (PROTOCOL 11). Everything sent before is unchanged (the WebP modes, files, analog, SSTV) | Kotlin `av1PictureSentAndShown` (plain and sealed, app path end to end), phonon-api `av1_picture_*`; live 2026-12-14 (PC Phonon dev <-> phone, acoustic): AV1 survives dropouts, the picture is built live after a dropout and the fountain completes it later; the author: far above WebP |
 
 ## Receiver
 

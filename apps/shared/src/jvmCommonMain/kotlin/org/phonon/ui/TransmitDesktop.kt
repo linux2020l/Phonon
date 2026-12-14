@@ -304,8 +304,7 @@ private fun TxContentSettings() {
             DeskSelect(t.sizeChoices(), t.shownSizeIdx(), { t.sizeIdx = it }, Modifier.weight(1f))
         }
         if (!t.analogLike) FormRow(tr("Mode")) {
-            DeskSelect(listOf("whole" to tr("whole picture"), "hybrid" to tr("hybrid (preview + 2×2 tiles)"),
-                "tiles" to tr("2×2 tiles"), "strips" to tr("4 strips (top down)")), t.mode, { t.mode = it }, Modifier.weight(1f))
+            DeskSelect(PICTURE_MODES.map { it.first to tr(it.second) }, t.mode, { t.mode = it }, Modifier.weight(1f))
         }
         val analog = t.modem.endsWith("-analog")
         FormRow(if (analog) tr("Detail sent") else tr("Quality")) {

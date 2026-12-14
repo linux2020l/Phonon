@@ -84,6 +84,8 @@ fun AboutFooter(about: String) {
         Text(tr("Made with Rust"), fontSize = 12.sp, color = muted)
         Text(tr("Free software: Apache-2.0. The components keep their own licences (MIT, Apache-2.0, BSD, zlib, OFL)."),
             fontSize = 11.sp, color = muted, textAlign = TextAlign.Center)
+        Text(tr("AV1 pictures: rav1e (encoder) and dav1d (decoder, VideoLAN), BSD-2."),
+            fontSize = 11.sp, color = muted, textAlign = TextAlign.Center)
     }
 }
 

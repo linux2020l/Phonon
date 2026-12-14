@@ -617,7 +617,7 @@ Version 2 (since 2026-11-29, DECISIONS E6):
 | offset | size | field |
 |---|---|---|
 | 0 | 1 | version = 2 |
-| 1 | 1 | flags: bit 1 text (UTF-8), bit 2 voice (Ogg/Opus), bit 3 picture (a format the receiver knows by its signature: WebP today); bits 0, 4-7 = 0 |
+| 1 | 1 | flags: bit 1 text (UTF-8), bit 2 voice (Ogg/Opus), bit 3 picture (a format the receiver knows by its signature: WebP, AVIF); bits 0, 4-7 = 0 |
 | 2 | 1 | compression method: 0 stored, 1 zlib (RFC 1950); 2 .. 255 reserved |
 | 3 | 4 | size of the content before compression |
 | 7 | 4 | CRC-32 of the content before compression |
@@ -660,8 +660,11 @@ mem_log2 outside 13..26 (64 MiB: no more than a transmitter uses; 1..16 / 13..28
 
 Plain: wrapped. Signed: sign(wrapped). Encrypted: seal(wrapped). Both: seal(sign(wrapped)).
 The first byte of the reassembled objects tells: 0x01 wrapped, 0x81 sealed, 0x83 signed.
-A signed or sealed picture is sent as ONE WebP in a wrapped file with bit 3 (layout 3),
-never as tiles (so a sealed picture looks like any file).
+A signed or sealed picture is sent as ONE picture file in a wrapped file with bit 3
+(layout 3), never as tiles or strips (so a sealed picture looks like any file): a WebP
+(`picture.webp`), or for an AV1 picture (codec 3) an AVIF file (`picture.avif`, the whole
+picture as one still, ISO/IEC 23000-22; since 2026-12-14, DECISIONS E9). Receiver
+behaviour: an AVIF is decoded from the AV1 data of its top-level `mdat` box.
 
 ## 12. Analog and neural pictures (`analog.rs`, `air-analog`, id 28, experimental)
 
