@@ -119,7 +119,16 @@ class MonkeyTest {
             onAllNodes(SemanticsMatcher("node ${n.id}") { it.id == n.id })[0].performTextInput(text)
             return
         }
-        val clickable = nodes.filter { it.config.contains(SemanticsActions.OnClick) && enabled(it) && allowed(label(it)) }
+        // a click lands at the node's centre: one under the phone's pinned bottom bar (2026-12-15)
+        // would press the bar's button instead (Transmit), and a user would scroll it up first
+        val bar = nodes.firstOrNull { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.TestTag) == BOTTOM_BAR_TAG }
+        fun hidden(n: androidx.compose.ui.semantics.SemanticsNode): Boolean {
+            if (bar == null) return false
+            var p: androidx.compose.ui.semantics.SemanticsNode? = n
+            while (p != null) { if (p.id == bar.id) return false; p = p.parent }
+            return bar.boundsInRoot.contains(n.boundsInRoot.center)
+        }
+        val clickable = nodes.filter { it.config.contains(SemanticsActions.OnClick) && enabled(it) && allowed(label(it)) && !hidden(it) }
         if (clickable.isEmpty()) { log += "$i: nothing to click"; return }
         val n = clickable[rnd.nextInt(clickable.size)]
         log += "$i: click ${label(n)}"
@@ -128,7 +137,8 @@ class MonkeyTest {
 
     /** Not on the deny list, not a web link (it would open the browser), not a screen's tab
      *  (the screens change every 25 steps; clicking tabs took a quarter of the clicks). */
-    private fun allowed(label: String) = label !in deny && "github.com" !in label && "://" !in label &&
+    // (a button may carry a time after two spaces since 2026-12-15: "Transmit  ~42 s")
+    private fun allowed(label: String) = label.substringBefore("  ") !in deny && "github.com" !in label && "://" !in label &&
         Screen.entries.none { it.title == label }
 
     private fun enabled(n: SemanticsNode) = !n.config.contains(SemanticsProperties.Disabled)

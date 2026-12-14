@@ -415,7 +415,6 @@ val UK: Map<String, String> = mapOf(
         "Martin, Scottie, PD, Robot, MMSSTV… поряд із Phonon (вимкніть: слабкі пристрої, хибні старти)",
     "Save the audio heard" to "Зберігати почутий звук",
     "for analysis on the PC; large (about 5 MB a minute)" to "для аналізу на ПК; займає багато (близько 5 МБ на хвилину)",
-    "from the next Listen; about 5 MB a minute" to "з наступного «Слухати»; близько 5 МБ на хвилину",
     "Packet map" to "Мапа пакетів",
     "Strip" to "Смуга",
     "Squares" to "Квадрати",

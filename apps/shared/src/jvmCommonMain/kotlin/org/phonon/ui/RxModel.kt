@@ -174,8 +174,21 @@ object RxModel : RxListener {
     val mapMargin = HashMap<Long, Int>()
     /** The packet's margin class (0 easily, 1 some margin, 2 at the edge), -1 = not known. */
     fun margin(obj: Int, esi: Int) = mapMargin[cell(obj, esi)] ?: -1
+    /** Packets per part so far, and the ones that came after their part had K of them: not
+     *  needed any more, drawn pale (the author, 2026-12-15: the needed ones stay bright). */
+    private val partCount = HashMap<Int, Int>()
+    private val lateCells = HashSet<Long>()
+    fun late(obj: Int, esi: Int) = cell(obj, esi) in lateCells
+    /** A packet [esi] of part [obj] (K = [k]) is new: counted; late if the part had K already. */
+    private fun countPacket(obj: Int, esi: Int, k: Int, fromMemory: Boolean = false) {
+        if (cell(obj, esi) in mapCells) return
+        val c = partCount[obj] ?: 0
+        if (c >= k && !fromMemory) lateCells.add(cell(obj, esi))
+        partCount[obj] = c + 1
+    }
     private fun clearMap() {
         mapRows.clear(); mapCells.clear(); mapMargin.clear(); sourceTops.clear(); arriving = -1
+        partCount.clear(); lateCells.clear()
         packetRate = 0f; burst = 0; aheadCap = 1
         mapVersion++
     }
@@ -640,6 +653,7 @@ object RxModel : RxListener {
                 is org.phonon.app.RxEvent.Packet -> {
                     val old = mapRows[e.obj]
                     mapRows[e.obj] = MapRowRx(e.obj, e.label.ifEmpty { "${e.obj}" }, e.k, maxOf(old?.n ?: e.k, e.esi + 1, e.k))
+                    countPacket(e.obj, e.esi, e.k)
                     mapCells.add(cell(e.obj, e.esi))
                     if (arriving != e.obj) arriving = e.obj
                     if (e.esi < e.k) sourceTops.merge(e.obj, e.esi + 1, ::maxOf)
@@ -655,6 +669,7 @@ object RxModel : RxListener {
                         mapRows[obj] = MapRowRx(obj, a[1].content, k, maxOf(mapRows[obj]?.n ?: k, k))
                     }
                     e.cells.forEach { (obj, esi) ->
+                        countPacket(obj, esi, mapRows[obj]?.k ?: Int.MAX_VALUE, fromMemory = true)
                         mapCells.add(cell(obj, esi))
                         mapRows[obj]?.let { r -> if (esi + 1 > r.n) mapRows[obj] = r.copy(n = esi + 1) }
                     }

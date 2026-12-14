@@ -81,9 +81,10 @@ fun ReceiveScreen(wide: Boolean) {
         RxPicture(Modifier.weight(1f).fillMaxHeight())
         if (!s.pictureRight) side()
     }
-    else Panes(false, {
-        RxButtons(); RxStatus(m.status, m.levelDb, s); RxPicture(); RxFileCard(); RxResultCard(); RxSaved(); RxLog()
-    })
+    // the phone: Listen / Stop pinned at the bottom (the author, 2026-12-15)
+    else PhonePanes({ RxButtons() }) {
+        RxStatus(m.status, m.levelDb, s); RxPicture(); RxFileCard(); RxResultCard(); RxSaved(); RxLog()
+    }
 }
 
 @Composable
@@ -106,11 +107,6 @@ private fun RxButtons() {
                 Text(tr("Open WAV…"), maxLines = 1)
             }
         }
-        // also here, not only in Settings (the author, 2026-12-15); read at Listen
-        // (RxModel.listen), so a change while listening counts from the next one
-        val save = SettingsStore.current.saveAudio
-        SwitchRow(tr("Save the audio heard"), if (m.listening) tr("from the next Listen; about 5 MB a minute")
-            else tr("for analysis on the PC; large (about 5 MB a minute)"), save) { v -> SettingsStore.update { it.copy(saveAudio = v) } }
         Hint(tr(m.statusLine))      // tr: the first line was made before the language loaded
     }
 }
@@ -388,8 +384,10 @@ private fun androidx.compose.foundation.layout.BoxScope.FrontLine(modifier: Modi
 }
 
 /** A receive map cell's colour for packets from..until of row [r]: received in its FEC-margin
- *  colour (lighter from K on: repair packets), grey not (yet); several packets per cell: the
- *  shade says how many arrived, the colour the worst margin among them. */
+ *  colour, pale when it came after its part had K packets already (not needed: RxModel.late;
+ *  a repair packet that was needed stays bright, the author 2026-12-15), grey not (yet);
+ *  several packets per cell: the shade says how many arrived (a late one counts a third),
+ *  the colour the worst margin among them. */
 private fun rxCellColor(sig: Signal, faint: Color): (MapRowRx, Int, Int) -> Color {
     val m = RxModel
     // margin class -> colour (-1: kept from an earlier transmission, not known: green)
@@ -398,10 +396,11 @@ private fun rxCellColor(sig: Signal, faint: Color): (MapRowRx, Int, Int) -> Colo
     return { r, from, until ->
         if (until - from == 1) {
             val c = col(m.margin(r.obj, from))
-            if (m.received(r.obj, from)) (if (from < r.k) c else c.copy(alpha = 0.55f)) else faint
+            if (m.received(r.obj, from)) (if (m.late(r.obj, from)) c.copy(alpha = 0.3f) else c) else faint
         } else {
             val got = (from until until).filter { m.received(r.obj, it) }
-            shareColor(faint, col(got.maxOfOrNull { m.margin(r.obj, it) } ?: 0), got.size.toFloat() / (until - from))
+            val weight = got.sumOf { if (m.late(r.obj, it)) 0.3 else 1.0 }
+            shareColor(faint, col(got.maxOfOrNull { m.margin(r.obj, it) } ?: 0), (weight / (until - from)).toFloat())
         }
     }
 }

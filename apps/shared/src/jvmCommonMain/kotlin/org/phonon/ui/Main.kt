@@ -2,6 +2,10 @@ package org.phonon.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.background
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -107,6 +111,33 @@ fun Panes(wide: Boolean, vararg panes: @Composable () -> Unit) {
     } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         panes.forEach { p -> Column(Modifier.widthIn(max = 720.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { p() } }
+    }
+}
+
+/**
+ * The phone's one column with [bottom] in a bar pinned at the bottom (Transmit, Listen: the
+ * author, 2026-12-15), over the column on a see-through background. The column ends with
+ * empty room as high as the bar, so its last part can still scroll above it. The system's
+ * navigation bar is already outside (NewUiActivity pads the whole app by safeDrawing).
+ */
+/** The bottom bar's test tag (MonkeyTest does not press what the bar covers). */
+const val BOTTOM_BAR_TAG = "bottom-bar"
+
+@Composable
+fun PhonePanes(bottom: @Composable ColumnScope.() -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    var barPx by remember { mutableStateOf(0) }
+    val barDp = with(androidx.compose.ui.platform.LocalDensity.current) { barPx.toDp() }
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp).padding(bottom = barDp),
+            verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.widthIn(max = 720.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+        }
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.88f))
+            .onSizeChanged { barPx = it.height }.testTag(BOTTOM_BAR_TAG).padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.widthIn(max = 720.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp), content = bottom)
+        }
     }
 }
 

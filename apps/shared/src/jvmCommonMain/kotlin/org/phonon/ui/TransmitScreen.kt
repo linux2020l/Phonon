@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.ui.text.drawText
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -117,12 +118,104 @@ private fun TxOutput() {
         { v -> SettingsStore.update { it.copy(outputDevice = v) } })
 }
 
-/** The phone's one column, without the effects above (LayoutStabilityTest draws it alone). */
+/** The phone's one column, without the effects above (LayoutStabilityTest draws it alone).
+ *  Transmit, Send more / Stop and the packet strip are in a bar pinned at the bottom (the
+ *  author, 2026-12-15), so the packet map is no longer in the column. */
 @Composable
 internal fun TransmitPhone() =
-    // the packet map last: it comes with the first build and its height follows the content,
-    // so nothing may stand under it (layout check L2: Advanced jumped by its height)
-    Panes(false, { TxRecent(); QueuePanel(false); TxContent(); TxModems(); TxActions(); TxAdvanced(); TxPacketMap() })
+    PhonePanes({ TxBar() }) { TxRecent(); QueuePanel(false); TxContent(); TxModems(); TxActions(bar = true); TxAdvanced() }
+
+/** Transmit, with its airtime beside the word ("~42 s", the chosen modem's, known before
+ *  the build); Build / Preparing while those are what the button does. */
+@Composable
+private fun TransmitButton(modifier: Modifier) {
+    val t = TxModel
+    val (label, usable) = t.mainButton()
+    val air = (t.airtimes[t.modem] ?: t.airtime).takeIf { it > 0 }
+    Button(onClick = { t.mainAction() }, enabled = usable, modifier = modifier.height(56.dp)) {
+        Text(label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        if (air != null) Text("  ~" + airtimeText(air), fontSize = 14.sp, maxLines = 1)
+    }
+}
+
+/** Stop, with how far the transmission got (text only: no fill in the button, the author). */
+@Composable
+private fun StopButton(modifier: Modifier) {
+    val t = TxModel
+    val total = if (t.playingAirtime > 0) t.playingAirtime else t.airtime
+    Button(onClick = { t.stop() }, modifier = modifier.height(56.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = LocalSignal.current.bad)) {
+        Text(tr("Stop"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        if (total > 0) Text("  " + airtimeText(minOf(t.position, total)) + " / " + airtimeText(total), fontSize = 14.sp, maxLines = 1)
+    }
+}
+
+/** The phone's bottom bar: the packet strip ("K/N" marks, as on the receiver), then
+ *  Transmit and Send more side by side; while sending they are one Stop, after it two again. */
+@Composable
+private fun TxBar() {
+    val t = TxModel
+    TxPacketStrip()
+    if (t.playing) StopButton(Modifier.fillMaxWidth())
+    else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TransmitButton(Modifier.weight(1f))
+        OutlinedButton(onClick = { t.play(more = true) }, enabled = t.upToDate() && t.speakerFree && !t.analogLike,
+            modifier = Modifier.height(56.dp)) { Text(tr("Send more"), maxLines = 1) }
+    }
+}
+
+/** The built signal's packets in one strip, as the receive status card draws them: grey not
+ *  sent, green sent, amber on air now, repair packets lighter; "K/N" under each part's gap.
+ *  Read while drawing only (the position moves 10 times a second: it redraws, composes
+ *  nothing). Empty before a build, so the bar keeps its height. */
+@Composable
+private fun TxPacketStrip() {
+    val t = TxModel
+    val sig = LocalSignal.current
+    val faint = MaterialTheme.colorScheme.surfaceVariant
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val kColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val labels = remember(measurer, kColor) { HashMap<Pair<Int, Int>, androidx.compose.ui.text.TextLayoutResult>() }
+    fun label(k: Int, n: Int) = labels.also { if (it.size > 64) it.clear() }.getOrPut(k to n) {
+        measurer.measure("$k/$n", androidx.compose.ui.text.TextStyle(fontSize = 9.sp, color = kColor))
+    }
+    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(24.dp)) {
+        val strip = 12.dp.toPx()
+        val rows = t.mapRows
+        if (rows.isEmpty() || t.editing) { drawRect(faint, size = androidx.compose.ui.geometry.Size(size.width, strip)); return@Canvas }
+        val stale = t.builtKey != t.key()
+        val pos = if (t.playing && t.moreRound == 0 && !stale) t.position else -1.0
+        val state = HashMap<Pair<Int, Int>, Int>()            // 1 sent, 2 on air
+        if (pos >= 0) for (b in t.blocks) {
+            val c = when { b.end <= pos -> 1; b.start <= pos -> 2; else -> break }
+            b.packets.forEach { state[it] = c }
+        }
+        val dim = if (stale) 0.4f else 1f
+        val between = 4.dp.toPx()
+        val room = size.width - between * (rows.size - 1)
+        val total = rows.sumOf { it.n.coerceAtLeast(1) }.toFloat()
+        val least = minOf(12.dp.toPx(), room / rows.size)
+        val spread = room - least * rows.size
+        var lastLabelEnd = Float.NEGATIVE_INFINITY
+        var x = 0f
+        rows.forEach { r ->
+            val w = least + spread * r.n.coerceAtLeast(1) / total
+            val gapX = drawPacketStrip(x, w, r.n, r.k, strip) { from, until ->
+                val st = (from until until).map { state[r.obj to it] ?: 0 }
+                val c = if (st.any { it == 2 }) sig.air else shareColor(faint, sig.ok, st.count { it == 1 }.toFloat() / st.size)
+                (if (from >= r.k && st.any { it != 0 }) c.copy(alpha = 0.55f) else c).let { it.copy(alpha = it.alpha * dim) }
+            }
+            val l = label(r.k, r.n)
+            val lw = l.size.width.toFloat()
+            val left = maxOf(gapX - lw / 2, x).coerceAtMost(size.width - lw)
+            if (!gapX.isNaN() && left > lastLabelEnd + 2.dp.toPx() && left >= 0f) {
+                drawText(l, topLeft = androidx.compose.ui.geometry.Offset(left, strip + 1.dp.toPx()))
+                lastLabelEnd = left + lw
+            }
+            x += w + between
+        }
+    }
+}
 
 /** The last modems used, one tap each (replaced the four "Where the sound goes" presets, the
  *  author 2026-12-05: they got in the way). A fixed grid of [RECENT_COLS] equal places, at
@@ -444,24 +537,21 @@ internal fun airtimeText(s: Double): String = when {
     else -> String.format(Locale.US, "%.1f h", s / 3600)
 }
 
+/** The transmit actions. [bar]: the phone, whose Transmit, Send more and Stop are in the
+ *  bottom bar (TxBar); here then the output, Save WAV, the self-test and the plan line. */
 @Composable
-private fun TxActions() {
+private fun TxActions(bar: Boolean = false) {
     val t = TxModel
     val upToDate = t.upToDate()
     val keyMissing = t.keyMissing()
     Section(null) {
         TxOutput()      // (the PC's wide window has its own actions and the output in its toolbar)
-        if (t.playing) Button(onClick = { t.stop() }, modifier = Modifier.fillMaxWidth().height(56.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = LocalSignal.current.bad)) {
-            Text(tr("Stop"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-        } else {
-            val (label, usable) = t.mainButton()
-            Button(onClick = { t.mainAction() }, enabled = usable, modifier = Modifier.fillMaxWidth().height(56.dp)) {
-                Text(label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            }
+        if (!bar) {
+            if (t.playing) StopButton(Modifier.fillMaxWidth())
+            else TransmitButton(Modifier.fillMaxWidth())
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { t.play(more = true) }, enabled = upToDate && t.speakerFree && !t.analogLike,
+            if (!bar) OutlinedButton(onClick = { t.play(more = true) }, enabled = upToDate && t.speakerFree && !t.analogLike,
                 modifier = Modifier.weight(1f)) { Text(tr("Send more")) }
             OutlinedButton(onClick = { t.saveWav() }, enabled = upToDate && !t.playing, modifier = Modifier.weight(1f)) {
                 Text(tr("Save WAV"))
