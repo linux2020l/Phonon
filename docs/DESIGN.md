@@ -102,7 +102,7 @@ How to read:
 | E42 | 12-12 | EasyPal (HamDRM) against our radio modes | four modes (E / B, 4 / 16 / 64QAM): ours 6-12 dB lower at equal airtime (narrow-qpsk vs B / 16QAM), 10 at the robust end (narrow-bpsk vs E / 4QAM), 6-12 at the fast end with 1.8x the speed (narrow-16qam vs B / LO / 64QAM); EasyPal has a ~14 dB peak floor in every mode (E / 4QAM no better than B / 4QAM); holds fading; PAPR 11.5-11.8 vs ours 5.2-7.6: on ssb at equal average power ours ~4 dB ahead; the cable drops ~10 ms of audio (both suffered); an inserted gap >= 5 ms loses our whole picture |
 | E43 | 12-13 | Classic SSTV: our receiver against MMSSTV, Black Cat, RX-SSTV (loopback night) | ours best SSIM up to 12 dB in every mode (ssb S1 6 dB 0.45 vs 0.24 / 0.13), passed at 20-30 dB (more grain: smoothing; PD / Robot colour 12 % pale vs MMSSTV's signal = 224/255); finish()'s straight-fit redraw made 45 of 159 pictures worse than live: RX-25 keeps the live lines unless the timing really bends (1 of 159 worse); TX-13 / RX-26: PD / Robot in BT.601 studio range as MMSSTV (saturation 0.84 -> 0.97); RX-SSTV saves stale pictures with the screen off |
 | E44 | 12-13 | A jump of the audio in time: one block lost, or the rest of the transmission | >= 5 ms inserted / lost in mid-transmission loses the block and every one after it (pilot timing range +-5 ms, FFT window +-4 ms, timing follows only good blocks, narrow depth 8 is one segment); none in the live corpus (3031 blocks); a re-search within +-20 ms fixes it with every check identical, but postponed on a branch (the author: unlikely, the receiver complex enough) |
-| E45 | 12-13 | The receiver's rescue layers, each switched off in turn (architecture review) | whole pictures on live recordings: echo +6, second pass +4, late join +3, retry +1, cut-off keeps 3 transmissions apart; prior and ghost matter in the simulations; search, offset, post silent on the corpus, kept (cheap); the clock estimate with a locked pilot LOSES data on some phone recordings (one air-4096qam: 170 -> 627 symbols without it); the complexity is in stream.rs's threads and the second (batch) segment placement, not in the layers |
+| E45 | 12-13 | The receiver's rescue layers, each switched off in turn (architecture review) | whole pictures on live recordings: echo +6, second pass +4, late join +3, retry +1, cut-off keeps 3 transmissions apart; prior and ghost matter in the simulations; search, offset, post silent on the corpus, kept (cheap); the clock estimate with a locked pilot LOSES data on some phone recordings (one air-4096qam: 170 -> 627 symbols without it; fixed by RX-28: a failing block retried without it every time); the complexity is in stream.rs's threads and the second (batch) segment placement, not in the layers |
 | E46 | 12-14 | Clicks at the OFDM symbol joints; the 1 ms WOLA cross-fade (TX-14) | out-of-band power -31 -> -66 dB on narrow (peak -8 -> -45), all profiles 23-35 dB lower; receiver thresholds identical on every simulated channel; 1024 / 4096QAM still click from their hard clip |
 | E47 | 12-14 | Echo in a room: narrow vs air live, the canceller's flaw on narrow, adaptive frequency smoothing | narrow 1-3 dB below air at the same QAM (not 8-10); the late-echo canceller injects as much as it removes on narrow (ringing of a band-masked response; RISIC fixes it in simulation, not adopted yet); smoothing across carriers costs up to 5.6 dB with echo inside the guard: RX-27 picks 0-2 per block by measured bias + noise, AWGN thresholds identical |
 | E48 | 12-14 | Hybrid digital-analog picture (HDA): prior art | SoftCast, Layered SoftCast / Hybridcast, SparseCast, SK-Cast, Mittal-Phamdo: a digital base + an analog residual is the known form; its weak point for us is the strong bandwidth compression; a small simulator test first (open) |
@@ -3334,12 +3334,31 @@ simulations narrow-qpsk at threshold (-67..-71 each); it helps room-16qam (+2..+
 without it). Likely cause: with the pilot locked the dewarper already took the clock
 out, and an estimate within LOCKED_MAX_PPM (10 ppm) from block timing is still applied;
 1-2 ppm already break 4096QAM blocks; retry undoes it only once until a block decodes.
-ROADMAP: a design (a narrower limit or none with a locked pilot, or both tries kept by
-the better) with a full regression and a new RX. (4) The complexity of `stream.rs` is
+Resolved 2026-12-14 by RX-28 (below). (4) The complexity of `stream.rs` is
 not in the layers (each 10-30 lines in segment.rs, independent) but in its threads and
 states (second pass, closing, post-processing, analog) and in the segment placement
 existing twice (live in stream.rs, batch in receiver.rs for the post-processing and the
 late join). Splitting into files (post / tests) postponed by the author.
+
+**The clock bug (2026-12-14, RX-28, DECISIONS B18).** Trace of `phone/live_20261129_174451`
+(air-4096qam): pilot locked; a slope from the first 3 good blocks = -4.87 ppm (noise),
+inside LOCKED_MAX_PPM, applied; every later block 0 / 64; the single retry adopted "no
+estimate" only at half the codewords (it got 24 / 64) and was not tried again. Four
+variants, each on both corpora against RX-27 (`live_rx27` / `sim_rx27`; lost codewords,
+cases better / worse):
+
+| variant | live lost | live + / - | sim lost | sim + / - | sim complete |
+|---|---|---|---|---|---|
+| RX-27 | 15578 | | 44428 | | 175 |
+| A: limit 0 ppm with a locked pilot | 15054 | 8 / 1 | 43801 | 24 / 18 | 175 |
+| B: limit 3 ppm | 15119 | 5 / 1 | 43873 | 5 / 4 | 176 |
+| C: slope only above 3 standard errors | 15071 | 7 / 2 | 43875 | 21 / 17 | 175 |
+| D: retry every failing block, adopt also at +max(4, n/8) | 15121 | 1 / 0 | 43834 | 2 / 0 | 176 |
+| C + D | 15071 | 7 / 2 | | | |
+
+D chosen: the only one with no case worse; A-C move a threshold, D removes being stuck.
+Receiver time within noise (live 3604 / 3598 s summed, B / D). RX-28 = D, measured again
+in main: the same numbers.
 
 ### E46 Clicks at the OFDM symbol joints, and the WOLA cross-fade (TX-14)
 

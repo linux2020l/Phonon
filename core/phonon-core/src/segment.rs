@@ -142,9 +142,6 @@ pub struct SegmentDecoder {
     /// the front end's Doppler pilot was locked when the segment began (set by the
     /// stream receiver): the clock is corrected already, only a small residual is believed
     pub pilot_locked: bool,
-    /// a failed block was already tried again without the clock estimate; not again
-    /// until a block decodes (bounds the extra work on a hopeless signal)
-    retried: bool,
 }
 
 impl SegmentDecoder {
@@ -155,7 +152,7 @@ impl SegmentDecoder {
         SegmentDecoder {
             modem, p, image_id, start, n_blocks, first_block, df, clock_ratio, ratio_guess: None,
             post_guess: clock_guess, df_checked: false, searches: 0, blk: 0, drift: 0.0, seen: vec![],
-            done: vec![], block_samples, names: Default::default(), round: 0, pilot_locked: false, retried: false,
+            done: vec![], block_samples, names: Default::default(), round: 0, pilot_locked: false,
         }
     }
 
@@ -299,16 +296,21 @@ impl SegmentDecoder {
             if !self.df_checked && has_channel(&d) {
                 (d, results) = self.fix_offset(samples, ratio, d, results);
             }
-            // a wrong clock estimate must not hold for the rest of the segment: a block
-            // that fails with it is tried without it; if that makes the block good (half
-            // its codewords or more), the estimate is dropped and built again from the
-            // blocks that follow. ("More codewords" is not enough: a dropout fails the
-            // block either way, and one lucky codeword would throw a good estimate away.)
-            if ratio.is_some() && !self.retried && 2 * n_ok(&results) < results.len() {
-                self.retried = true;
+            // a wrong clock estimate must not hold for the rest of the segment: EVERY block
+            // that fails with it (less than half its codewords) is tried without it; if
+            // that makes the block good (half or more) or clearly better (at least
+            // max(4, n/8) codewords more), the estimate is dropped and built again from
+            // the blocks that follow. ("One more codeword" is not enough: one lucky
+            // codeword would throw a good estimate away.) Once per segment was not enough
+            // (DECISIONS B18, DESIGN E45): a slope from 3 noisy blocks (-4.9 ppm with a
+            // locked pilot) failed every later block, and the single retry had been spent
+            // on a block that got only 24 of 64 without it. The extra demod runs only on
+            // failing blocks; on the regression corpora it cost no measurable time.
+            if ratio.is_some() && 2 * n_ok(&results) < results.len() {
                 if let Ok(d2) = self.demod(samples, self.df, None, None) {
                     let results2 = self.decode(&d2);
-                    if 2 * n_ok(&results2) >= results2.len() {
+                    let clearly_better = n_ok(&results2) >= n_ok(&results) + (results.len() / 8).max(4);
+                    if clearly_better || 2 * n_ok(&results2) >= results2.len() {
                         (ratio, d, results) = (None, d2, results2);
                         self.clock_ratio = None;
                         self.ratio_guess = None;
@@ -348,7 +350,6 @@ impl SegmentDecoder {
             // clock tracking: only from blocks where at least half the codewords decoded
             let mut step = 0i64;
             if 2 * oks.iter().filter(|&&o| o).count() >= oks.len() {
-                self.retried = false;
                 self.seen.push((self.blk, self.start as f64 + d.timing_offset));
                 step = d.timing_offset.clamp(-MAX_TIMING_STEP, MAX_TIMING_STEP).round_ties_even() as i64;
             }

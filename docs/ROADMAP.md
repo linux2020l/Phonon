@@ -149,7 +149,7 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 | airtime estimate, crop, simple callsign on the picture | done |
 | Easter eggs among the test pictures (the author has several, 2026-12-12) | open |
 | **architecture review** (the author 2026-12-11: much was added lately, it must not start to fall apart) | done 2026-12-13 (DESIGN E45): every rescue layer kept; the complexity is in stream.rs's threads and the twice-existing segment placement; splitting stream.rs into files (post-processing, tests) postponed by the author |
-| **the clock estimate with a locked pilot loses data** (E45) | open: on some phone recordings (air-4096qam 170 -> 627 symbols without it) and narrow-qpsk at threshold; helps room-16qam. Design: a narrower limit than LOCKED_MAX_PPM or none with a locked pilot, or both tries kept by the better; full regression, new RX |
+| **the clock estimate with a locked pilot loses data** (E45) | done 2026-12-14 (RX-28, DECISIONS B18): a failing block is retried without the estimate every time; live 854 -> 397 lost on the phone air-4096qam, sim +1 complete, none worse; narrower limits made some cases worse |
 | **optimisation stage** (the author 2026-12-11: without harming quality; the core, the UI and the apps) | open, after the review: measured hot spots only (the LDPC decoder is plain min-sum without SIMD; the dense air modes are heavy on the phone); every change with `stream_regress compare` identical |
 | About (author, licences), dated names, auto-save | done; **system requirements** (measured, README + About): open |
 | waterfall speed, spectrum plot, colour themes | done |

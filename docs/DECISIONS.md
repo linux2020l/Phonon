@@ -46,6 +46,7 @@ replaced (text kept at the end).
 | B13 | Uneven 1024QAM for a weak low end (`air-1024qam-lo64`) | active, experimental | 2026-11-27 |
 | B14 | BPSK data modems turn their carriers (quadratic phases) | active | 2026-12-05 |
 | B17 | Frequency smoothing of the channel estimate chosen per block | active (RX-27) | 2026-12-14 |
+| B18 | A block failing with the clock estimate is retried without it, every time | active (RX-28) | 2026-12-14 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active | |
 | C3 | Robust-header retries at earlier timings | active | |
@@ -433,6 +434,23 @@ narrow lows +0.5..+2.3 dB, narrow-1024qam 1 -> 0 lost.
 main use); a threshold on the delay spread (a constant to tune; the error estimate needs
 none).
 **Cost**: ~3 x carriers operations and three box sums per block.
+
+### B18. A block failing with the clock estimate is retried without it, every time (RX-28, 2026-12-14)
+**Decision** (the author): every block that decodes less than half its codewords with the
+clock estimate (preamble line or block-timing slope) is demodulated again without it; the
+try without is adopted, and the estimate dropped and built again from the following blocks,
+when it decodes half or more, or at least max(4, n/8) codewords more. Receiver behaviour.
+**Why** (DESIGN E45): with a locked pilot a slope from 3 noisy blocks (-4.9 ppm, inside
+LOCKED_MAX_PPM 10) failed every later block of an air-4096qam phone recording; the one
+retry per segment (RX-12) had been spent on a block that got 24 / 64 without it, below
+the half needed, and the receiver stayed stuck.
+**Evidence**: live 854 -> 397 lost on that recording, the other 171 identical; sim
+238 / 240 identical, 175 -> 176 complete (air-256qam fades 898 -> 309 lost); none worse.
+**Rejected** (each measured on both corpora): a limit of 0 or 3 ppm with a locked pilot,
+a slope only above 3 standard errors (each made some recordings worse: 1-18 cases); C + D
+together (2 live worse). They move a threshold; the retry removes the cause (being stuck).
+**Cost**: one extra demodulation + decode per failing block that had an estimate; receiver
+time on the regression corpora within noise.
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,
