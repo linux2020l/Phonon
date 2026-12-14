@@ -212,6 +212,61 @@ fn weighted_average(x: &[Complex64], w: &[f64], rows: usize, cols: usize, f: usi
     (avg, den)
 }
 
+/// The frequency smoothing (0 ..= max_f carriers each side) with the smallest expected
+/// error of the channel estimate in this block (receiver behaviour, DESIGN E47).
+///
+/// Smoothing across carriers trades noise for bias: averaging 2f + 1 carriers cuts the
+/// estimate's noise, but where the channel changes from carrier to carrier (an echo, even
+/// one inside the guard, or a steep response edge) the average is no longer the carrier's
+/// own value. Both parts are measured on the block's pilots, nothing is assumed:
+/// - sigma2: the pilots' scatter around their carrier's block mean m_j (looks L_j);
+/// - bias of f: |m_j - M_j|^2, M_j = the looks-weighted mean of m over +-f carriers
+///   (S_j looks). That difference also holds noise, sigma2 (1/L_j - 1/S_j) on average,
+///   which is taken off so a flat channel shows no bias;
+/// - noise of f: sigma2 / (looks in the estimate's +-t symbols x +-f carriers box), the
+///   same box weighted_average sums.
+/// The smallest bias + noise wins; a tie keeps the wider smoothing (the profile's own).
+fn choose_freq_smooth(x: &[Complex64], w: &[f64], rows: usize, cols: usize, max_f: usize,
+                      t: usize) -> usize {
+    if max_f == 0 || cols == 0 {
+        return max_f;
+    }
+    let looks: Vec<f64> = (0..cols).map(|j| (0..rows).map(|s| w[s * cols + j]).sum()).collect();
+    let mean: Vec<Complex64> = (0..cols).map(|j| {
+        if looks[j] > 0.0 {
+            (0..rows).map(|s| x[s * cols + j] * w[s * cols + j]).sum::<Complex64>() / looks[j]
+        } else {
+            Complex64::new(0.0, 0.0)
+        }
+    }).collect();
+    let scatter: f64 = (0..rows * cols).map(|i| (x[i] - mean[i % cols]).norm_sqr() * w[i]).sum();
+    let dof: f64 = looks.iter().map(|&l| (l - 1.0).max(0.0)).sum();
+    if dof < 1.0 {
+        return max_f; // too few pilots to judge: the profile's smoothing
+    }
+    let sigma2 = scatter / dof;
+    let seen: Vec<usize> = (0..cols).filter(|&j| looks[j] > 0.0).collect();
+    let mut best = (f64::INFINITY, max_f);
+    // from the widest down: a later f must be strictly better to replace it
+    for f in (0..=max_f).rev() {
+        let mut bias = 0.0;
+        for &j in &seen {
+            let (lo, hi) = (j.saturating_sub(f), (j + f).min(cols - 1));
+            let s: f64 = looks[lo..=hi].iter().sum();
+            let m: Complex64 = (lo..=hi).map(|k| mean[k] * looks[k]).sum::<Complex64>() / s;
+            bias += (mean[j] - m).norm_sqr() - sigma2 * (1.0 / looks[j] - 1.0 / s);
+        }
+        let den = box_sum(w, rows, cols, t, f);
+        let cells: Vec<f64> = den.iter().filter(|&&d| d > 0.0).map(|&d| sigma2 / d).collect();
+        let noise = cells.iter().sum::<f64>() / (cells.len() as f64).max(1.0);
+        let err = bias / seen.len() as f64 + noise;
+        if err < best.0 {
+            best = (err, f);
+        }
+    }
+    best.1
+}
+
 /// Per-carrier mean of total / count over +-half carriers,
 /// floored at NOISE_FLOOR x its median.
 fn smooth_carriers(total: &[f64], count: &[f64], half: usize) -> Vec<f64> {
@@ -499,8 +554,10 @@ impl OfdmModem {
             .collect();
         let aligned: Vec<Complex64> = (0..n_sym * nc).map(|i| obs_flat[i] * cis(-cpe[i / nc])).collect();
 
-        // 3) Per-carrier channel over +-time_smooth symbols (+-freq_smooth carriers).
-        let (mut h, mut weight) = weighted_average(&aligned, &w, n_sym, nc, p.freq_smooth, p.time_smooth);
+        // 3) Per-carrier channel over +-time_smooth symbols and +-f carriers, f at most the
+        //    profile's freq_smooth: less where the channel changes from carrier to carrier.
+        let f = choose_freq_smooth(&aligned, &w, n_sym, nc, p.freq_smooth, p.time_smooth);
+        let (mut h, mut weight) = weighted_average(&aligned, &w, n_sym, nc, f, p.time_smooth);
         if let Some((ph, pl)) = &prior {
             for i in 0..n_sym * nc {
                 let j = i % nc;
@@ -740,6 +797,35 @@ fn dd_snr_db(m: &Modulation, z: &[Complex64], carrier: &[usize], nc: usize) -> f
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// DESIGN E47: the smoothing stays the profile's on a flat channel (radio, cable) and
+    /// narrows where an echo turns the phase from carrier to carrier.
+    #[test]
+    fn freq_smoothing_follows_the_channel() {
+        // narrow's grid: 25 Hz carriers, pilots 1 in 4 shifting by one per symbol
+        let (rows, cols, spacing) = (24usize, 88usize, 25.0);
+        let w: Vec<f64> = (0..rows * cols).map(|i| ((i % cols + i / cols) % 4 == 0) as u8 as f64).collect();
+        let pick = |echo: f64, delay_s: f64, noise: f64, seed: u64| {
+            let mut r = crate::channel::Rng::new(seed);
+            let x: Vec<Complex64> = (0..rows * cols).map(|i| {
+                let j = (i % cols) as f64;
+                let h = Complex64::new(1.0, 0.0) + cis(-2.0 * std::f64::consts::PI * spacing * j * delay_s) * echo;
+                h + Complex64::new(r.normal(), r.normal()) * noise
+            }).collect();
+            choose_freq_smooth(&x, &w, rows, cols, 2, 4)
+        };
+        for seed in 1..=5 {
+            // flat, from a weak signal to a strong one: the profile's 2 kept
+            for noise in [0.3, 0.1, 0.01] {
+                assert_eq!(pick(0.0, 0.0, noise, seed), 2, "flat, noise {noise}, seed {seed}");
+            }
+            // run 26's arrival at 2.5 ms, -20 dB (phase turn 0.39 rad per carrier), strong
+            // signal: less smoothing
+            assert!(pick(0.1, 2.5e-3, 0.01, seed) < 2, "echo, seed {seed}");
+            // the same echo under a weak signal: the noise outweighs the bias, smoothing kept
+            assert_eq!(pick(0.1, 2.5e-3, 0.3, seed), 2, "echo in noise, seed {seed}");
+        }
+    }
 
     #[test]
     fn clean_loopback_every_modulation() {

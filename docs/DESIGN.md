@@ -104,6 +104,7 @@ How to read:
 | E44 | 12-13 | A jump of the audio in time: one block lost, or the rest of the transmission | >= 5 ms inserted / lost in mid-transmission loses the block and every one after it (pilot timing range +-5 ms, FFT window +-4 ms, timing follows only good blocks, narrow depth 8 is one segment); none in the live corpus (3031 blocks); a re-search within +-20 ms fixes it with every check identical, but postponed on a branch (the author: unlikely, the receiver complex enough) |
 | E45 | 12-13 | The receiver's rescue layers, each switched off in turn (architecture review) | whole pictures on live recordings: echo +6, second pass +4, late join +3, retry +1, cut-off keeps 3 transmissions apart; prior and ghost matter in the simulations; search, offset, post silent on the corpus, kept (cheap); the clock estimate with a locked pilot LOSES data on some phone recordings (one air-4096qam: 170 -> 627 symbols without it); the complexity is in stream.rs's threads and the second (batch) segment placement, not in the layers |
 | E46 | 12-14 | Clicks at the OFDM symbol joints; the 1 ms WOLA cross-fade (TX-14) | out-of-band power -31 -> -66 dB on narrow (peak -8 -> -45), all profiles 23-35 dB lower; receiver thresholds identical on every simulated channel; 1024 / 4096QAM still click from their hard clip |
+| E47 | 12-14 | Echo in a room: narrow vs air live, the canceller's flaw on narrow, adaptive frequency smoothing | narrow 1-3 dB below air at the same QAM (not 8-10); the late-echo canceller injects as much as it removes on narrow (ringing of a band-masked response; RISIC fixes it in simulation, not adopted yet); smoothing across carriers costs up to 5.6 dB with echo inside the guard: RX-27 picks 0-2 per block by measured bias + noise, AWGN thresholds identical |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -3375,3 +3376,51 @@ now cross-fades, while the recordings were butted. Probe with the receiver's re-
 butted (an environment switch, removed): 171 / 171 identical to before. So demodulation
 itself is untouched; only the echo model depends on the transmitter's exact waveform
 (`out/wola/regress_wola_vs_head.txt`, `regress_echo_butted.json`).
+
+### E47 Echo in a room: narrow vs air live, the canceller's flaw, adaptive frequency smoothing (RX-27)
+
+2026-12-14, from HARDWARE_TESTS run 26 (laptop speaker -> S23+, `out/hwtest/run26/`) and
+simulations; the probes were small programs outside the repository on the receiver's block
+dumps (`ofdm_rx::set_block_dump`). ROADMAP "narrow live below air in a room" has the
+whole list; here what led to the change.
+
+**The gap.** Same QAM, decision-directed MER of the data points: narrow 1-3 dB below air
+(4096: 32-35 vs 34-36 dB), not the 8-10 dB first read from the shown SNR across different
+QAMs. Not the Doppler pilot (narrow's audio is untouched; air without dewarping the same),
+not drift inside a block, not the clock.
+
+**The room.** The response from air's channel estimate (12.5 Hz carriers, 80 ms span):
+arrivals at 1-3 ms (-18..-20 dB), 4-5 ms (-26), ~10 ms (-25..-30). A simulation with them
+(narrow-4096qam, 45 dB, 5 ppm) loses 70 / 88 codewords, first-look MER 42.4 -> 32.3 dB:
+the live result.
+
+**The late-echo canceller (E26) does nothing on narrow.** With a perfect reference (the
+transmitter's own block bytes and places) and no late echo at all it injects -28.3 dB; with
+the echo it takes -21.5 only to -28.5 dB. Its H1 response is cut to a hard 350-2625 Hz mask,
+so the main tap rings (sinc tail -21 dB past the 3 ms cut) and the cut subtracts the ringing
+as echo. Air is spared (wide band, cut at 17 ms). A RISIC-style correction (every symbol
+made cyclic with the full response, so the ringing cancels; Kim & Stueber 1998): carrier
+error -25.4 -> -45.5 dB with the true response, -30.5 with the H1 estimate. Not in the
+receiver yet (ROADMAP).
+
+**Frequency smoothing.** Even with clean windows the receiver stayed at ~31 dB: narrow and
+ultra average the channel estimate over +-2 carriers, and an echo turns the phase from
+carrier to carrier (2.5 ms: 0.39 rad on 25 Hz carriers). Early arrivals alone (inside the
+guard) cost 5.6 dB. First-look MER, narrow-4096qam:
+
+| channel | smoothing 2 (RX-26) | 0 | adaptive (RX-27) |
+|---|---|---|---|
+| no echo, 45 dB | 42.4 | 41.0 | 42.4 |
+| arrivals 1.5 / 2.5 ms only | 36.8 | 41.0 | 40.7 |
+| run 26-like | 32.3 (70 / 88 lost) | 35.0 (42) | 35.0 (42) |
+| 1.5 ms -18, 5 / 10 ms -20 dB | 29.3 (nothing) | 34.2 | 34.2 |
+
+RX-27 picks the smoothing per block (`ofdm_rx::choose_freq_smooth`): 0, 1 or 2 carriers,
+whichever gives the smallest expected error = bias + noise, both measured on the block's
+pilots (bias: each carrier's block mean against the mean of its +-f neighbours, less the
+noise that difference holds; noise: the pilots' scatter over the looks in the estimate's
+box). A flat channel keeps 2. AWGN, 30 ppm, 6 seeds, 1 dB steps: narrow-bpsk / -qpsk /
+-16qam / -256qam and ultra-qpsk, every point identical to RX-26 (complete pictures and lost
+codewords). Live run 26: 400-600 Hz +0.5..+2.3 dB MER, the middle unchanged (smoothing 0
+cost it 0.5-1 dB), narrow-1024qam 1 -> 0 lost; narrow-4096qam still fails (another limit,
+lead: speaker distortion at the lows, a volume test pending).

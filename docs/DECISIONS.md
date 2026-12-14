@@ -45,6 +45,7 @@ replaced (text kept at the end).
 | B12 | The 7 kHz notch belongs to every profile | active | 2026-11-26 |
 | B13 | Uneven 1024QAM for a weak low end (`air-1024qam-lo64`) | active, experimental | 2026-11-27 |
 | B14 | BPSK data modems turn their carriers (quadratic phases) | active | 2026-12-05 |
+| B17 | Frequency smoothing of the channel estimate chosen per block | active (RX-27) | 2026-12-14 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active | |
 | C3 | Robust-header retries at earlier timings | active | |
@@ -414,6 +415,24 @@ TX-14 recordings to test (ROADMAP, postponed); a transmitter version in the head
 format change for this alone).
 
 ## C. Framing and sync
+
+### B17. Frequency smoothing of the channel estimate chosen per block (RX-27, 2026-12-14)
+**Decision** (the author): the receiver averages each block's channel estimate over +-f
+carriers with f = 0, 1 or 2 (at most the profile's `freq_smooth`: narrow and ultra 2, room
+and air 0), the one with the smallest expected error = bias + noise, both measured on the
+block's own pilots. A flat channel keeps the profile's smoothing. Receiver behaviour.
+**Why**: smoothing lowers the estimate's noise on a flat channel (radio, cable), but an
+echo, even inside the guard, or a steep response edge turns the channel from carrier to
+carrier and the average is biased: early arrivals alone cost narrow-4096qam 5.6 dB of MER,
+a room like HARDWARE_TESTS run 26 70 / 88 codewords.
+**Evidence** (DESIGN E47): narrow-4096qam first-look MER no echo 42.4 = 42.4, early
+arrivals 36.8 -> 40.7, run 26-like 32.3 -> 35.0 (70 -> 42 / 88 lost); AWGN thresholds of
+narrow-bpsk / -qpsk / -16qam / -256qam and ultra-qpsk identical at every point; live run 26
+narrow lows +0.5..+2.3 dB, narrow-1024qam 1 -> 0 lost.
+**Rejected**: smoothing 0 for narrow (-1.4 dB MER without echo, and the radio is narrow's
+main use); a threshold on the delay spread (a constant to tune; the error estimate needs
+none).
+**Cost**: ~3 x carriers operations and three box sums per block.
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,

@@ -271,8 +271,9 @@ modulated as ONE continuous-phase signal (no phase jumps between blocks) with 1 
 | air | 300-20000, notch 6925-7075 | 3840 | 12.5 Hz | 960 (20 ms) | 100 ms | 96 | 1564 (24..1600 minus the notch) | close acoustics, cable |
 | ultra | 400-3400 (baseband, 13) | 1920 | 25 Hz | 768 (16 ms) | 56 ms | 192 | 120 (16..135) | near ultrasound |
 
-\* backoff and the receiver settings (time / frequency smoothing, per-symbol timing)
-are receiver behaviour; band, fft, prefix and the notch are normative.
+\* backoff and the receiver settings (time / frequency smoothing, the frequency one
+chosen per block: DECISIONS B17; per-symbol timing) are receiver behaviour; band,
+fft, prefix and the notch are normative.
 
 **Notch**: every profile has the Doppler pilot's notch 6925-7075 Hz; it removes carriers
 only where the band contains it (air).
