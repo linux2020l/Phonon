@@ -117,7 +117,8 @@ pub struct Sync {
 }
 
 /// What was too new to read, for the message "update the app" (PROTOCOL 16.2): the
-/// highest header version seen, else the first unknown modem id; None if a header was read.
+/// highest header version seen, else the first unknown modem id or layout; None if a header
+/// was read.
 pub fn newer_version(h: Option<&Header>, newer: &[Newer]) -> Option<String> {
     if h.is_some() || newer.is_empty() {
         return None;
@@ -127,6 +128,7 @@ pub fn newer_version(h: Option<&Header>, newer: &[Newer]) -> Option<String> {
         Some(v) => format!("header v{v}"),
         None => match newer[0] {
             Newer::ModemId(m) => format!("modem id {m}"),
+            Newer::Layout(m) => format!("picture layout {m}"),
             Newer::Version(v) => format!("header v{v}"),
         },
     })

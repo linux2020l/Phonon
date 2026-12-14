@@ -1004,6 +1004,11 @@ refuse the header (layout_mode > 4: not frozen, no compatibility kept).
 `av1_picture_with_preview_cut_short` (through the signal, cut at 2/5: the rows not exact
 show the preview), desktopTest `av1PictureWithPreviewSentAndShown`, vectors
 `header_stream_preview`, `av1_preview_16x12`, `av1_preview_planes_16x12`.
+**Follow-up** (2026-12-15, the author): RX-29 is silent on layout 5, so the next layout
+must not be: since RX-30 a header right in every field but its layout mode (> 5, bytes 16,
+17 = 0) is reported as "picture layout N": update the program, as an unknown modem id is
+(PROTOCOL 16.2). Receiver behaviour only, nothing on air changes. Evidence: header.rs
+`unknown_layout_says_newer`.
 
 ## F. Analog and neural pictures
 

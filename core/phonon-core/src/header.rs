@@ -125,12 +125,17 @@ pub fn encode(h: &Header) -> Result<Vec<u8>, String> {
 }
 
 /// What decoding found besides the header: a sound header of a NEWER version, or one
-/// with an unknown modem id ("update the program" instead of "not decoded").
+/// with an unknown modem id or picture layout ("update the program" instead of "not
+/// decoded", PROTOCOL 16.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Newer {
     Version(u8),
     ModemId(u8),
+    Layout(u8),
 }
+
+/// The highest layout mode this receiver knows (0..=5, PROTOCOL 10).
+const MAX_LAYOUT: u8 = 5;
 
 fn decode_with(coded: &[u8], erasures: Option<&[usize]>, newer: &mut Vec<Newer>) -> Option<Header> {
     let (payload, _) = rs::decode(coded, HEADER_PARITY, erasures)?;
@@ -149,14 +154,21 @@ fn decode_with(coded: &[u8], erasures: Option<&[usize]>, newer: &mut Vec<Newer>)
     }
     let fec = FEC_IDS.get(fec_id as usize).copied().flatten();
     if version == VERSION && modem_id as usize >= MODEM_IDS.len() && fec.is_some()
-        && depth != 0 && rv <= 3 && mode <= 5 {
+        && depth != 0 && rv <= 3 && mode <= MAX_LAYOUT {
         newer.push(Newer::ModemId(modem_id));
+    }
+    // the same for a layout added after this receiver (RX-29 was silent on layout 5): all
+    // else in the header is right, only the mode is unknown. (The reserved bytes must be 0
+    // too, so random bytes that passed RS and CRC are not taken for a newer sender.)
+    if version == VERSION && (modem_id as usize) < MODEM_IDS.len() && fec.is_some()
+        && depth != 0 && rv <= 3 && lo == 0 && hi == 0 && mode > MAX_LAYOUT {
+        newer.push(Newer::Layout(mode));
     }
     // a retired FEC id (0, packet RS), rv > 3 or rv != 0 with a code that has no
     // redundancy versions (the regular ones), a reserved byte other than 0: garbage (PROTOCOL 5.1)
     let has_rv = fec.is_some_and(|f| crate::ldpc::full_of(f).is_some());
     if version != VERSION || modem_id as usize >= MODEM_IDS.len() || fec.is_none()
-        || depth == 0 || rv > 3 || (rv != 0 && !has_rv) || mode > 5
+        || depth == 0 || rv > 3 || (rv != 0 && !has_rv) || mode > MAX_LAYOUT
         || !layout_problem(mode, width as u32, height as u32).is_empty()
         // the old custom-band bytes must be 0: anything else is garbage (PROTOCOL 5.2)
         || lo != 0 || hi != 0 {
@@ -309,6 +321,31 @@ mod tests {
             let c = rs::encode(&f, HEADER_PARITY).unwrap();
             assert_eq!(decode(&c, None, &mut vec![]), None, "byte {i}");
         }
+    }
+
+    /// A header right in all but an unknown layout mode (6, 255): not decoded, reported as
+    /// newer; a known mode reports nothing; garbage in a reserved byte is not "newer".
+    #[test]
+    fn unknown_layout_says_newer() {
+        let (payload, _) = rs::decode(&encode(&sample()).unwrap(), HEADER_PARITY, None).unwrap();
+        let coded = |edits: &[(usize, u8)]| {
+            let mut f = payload[..PAYLOAD_SIZE - 2].to_vec();
+            for &(i, v) in edits { f[i] = v; }
+            let crc = crc16_ccitt(&f, 0xFFFF);
+            f.extend_from_slice(&crc.to_be_bytes());
+            rs::encode(&f, HEADER_PARITY).unwrap()
+        };
+        for mode in [6u8, 255] {
+            let mut newer = vec![];
+            assert_eq!(decode(&coded(&[(10, mode)]), None, &mut newer), None);
+            assert!(newer.contains(&Newer::Layout(mode)), "{mode}: {newer:?}");
+        }
+        let mut newer = vec![];
+        assert!(decode(&coded(&[]), None, &mut newer).is_some());
+        assert!(newer.is_empty(), "{newer:?}");
+        let mut newer = vec![];
+        decode(&coded(&[(10, 6), (16, 1)]), None, &mut newer);
+        assert!(newer.is_empty(), "a reserved byte set: garbage, {newer:?}");
     }
 
     /// rv 0..3 travels with the 5G NR codes; the regular codes have no redundancy

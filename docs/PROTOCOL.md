@@ -875,7 +875,9 @@ FEC_IDS: 0 retired (packet RS until 2026-12-10, DECISIONS D1), 1 ldpc-reg, 2 ldp
 - A header whose RS and CRC are fine but whose version is HIGHER than the receiver's is
   reported as "sent with a newer protocol version: update the program" (not as garbage).
   The same for a wrapped file of a higher version, and for a header of the receiver's own
-  version whose modem id it does not know (reported as "modem id N").
+  version whose modem id it does not know (reported as "modem id N"), or whose layout
+  mode it does not know while every other field is valid and bytes 16, 17 are 0
+  (reported as "picture layout N"; since RX-30, 2026-12-15: RX-29 was silent on layout 5).
 
 ### 16.2a Adding modems (agreed with the author 2026-11-27)
 
