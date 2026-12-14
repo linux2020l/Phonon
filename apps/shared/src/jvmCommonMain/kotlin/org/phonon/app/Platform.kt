@@ -11,6 +11,15 @@ expect fun appDataDir(): File
  *  ~/.phonon, shared with keys.py. */
 expect fun keysDir(): File
 
+/** A test build beside a release (the phone: org.phonon.app.dev; the PC: "Phonon dev",
+ *  built with -Pdev): its own data and keys, and no automatic update check (it is always
+ *  newer than the release, and the release must find the update itself). */
+expect fun isDevBuild(): Boolean
+
+/** The installer this platform takes from a release (UpdateCheck): "apk" on Android, "msi"
+ *  on the PC (Windows). */
+expect fun updateFileExt(): String
+
 /** A bundled font file (apps/fonts, read with UiHooks.asset) as a Compose font. Android
  *  needs it as a file (written once into the cache); the PC takes the bytes directly. */
 expect fun fontFromBytes(name: String, bytes: ByteArray, weight: androidx.compose.ui.text.font.FontWeight):

@@ -1245,6 +1245,16 @@ first-start question (after the beta notice) with yes; Settings -> Updates has t
 and retried at the next start; a draft, a pre-release, a tag that is not a plain version or
 a link outside `github.com/linux2020l/Phonon/releases/` is never offered.
 Android gets the INTERNET permission, used for nothing else.
+**Addition (2026-12-14, the author: "one tap, no risk")**: the notification and Settings
+open this platform's installer from the release (`Phonon-X.Y.Z.apk` on Android,
+`Phonon-X.Y.Z.msi` on the PC) in the browser, the release page beside it in Settings. The
+link is taken from the answer's `assets` only when it equals, character for character,
+`https://github.com/linux2020l/Phonon/releases/download/<tag>/Phonon-<version>.<ext>`
+(another host, repository, tag, version, file name or `..` is ignored, and the page is
+offered as before; `UpdateCheckTest`). The browser downloads, the user installs: the app
+still downloads and installs nothing. Test builds ("Phonon dev", both platforms) do not
+check at the start ("Check now" still works): always newer than the release, and the
+release must find its update itself.
 **Why**: there is no store; a user of a 0.x beta needs to know when the on-air format
 changed (A8: both sides on one version). The author chose a system notification over an
 in-app banner (a banner is seen only when the app is open).

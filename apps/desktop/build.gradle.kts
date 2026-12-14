@@ -45,6 +45,10 @@ val copyRustDll by tasks.registering(Sync::class) {   // Sync: an old DLL name d
 compose.desktop {
     application {
         mainClass = "org.phonon.desktop.MainKt"
+        // "Phonon dev" (-Pdev, the pc-app skill): a test build installed beside a release, as
+        // on the phone; its own data and keys, no update check (Platform.desktop.kt). The
+        // release (packageMsi, no -Pdev) never has it.
+        if (project.hasProperty("dev")) jvmArgs += "-Dphonon.dev=true"
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "Phonon"

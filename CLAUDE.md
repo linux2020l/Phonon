@@ -95,7 +95,7 @@ cargo test --release -p phonon-core                         # (core/) ~1 min
 cargo run --release -p phonon-core --example stream_regress -- run ../out/regress/NAME.json   # (core/) ~4 min
 cargo run --release -p phonon-core --example stream_regress -- compare A.json B.json
 .\gradlew.bat :shared:desktopTest                           # (apps/) Kotlin + UI, ~1.5 min
-.\gradlew.bat :desktop:createDistributable; & $py ../python/tools/make_shortcut.py   # (apps/) rebuild + install the PC app
+.\gradlew.bat :desktop:createDistributable -Pdev; & $py ../python/tools/make_shortcut.py --dev   # (apps/) rebuild + install "Phonon dev"
 & $py -m pytest                                             # (python/) ~2 min
 & $py tools/encode.py ../samples/test_card.png ../out/test.wav    # (python/) picture -> WAV
 & $py tools/decode.py ../out/test.wav ../out/test_rx.png          # WAV -> picture, exit 0 = CRC OK

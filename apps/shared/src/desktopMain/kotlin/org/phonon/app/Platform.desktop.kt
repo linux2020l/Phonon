@@ -2,9 +2,15 @@ package org.phonon.app
 
 import java.io.File
 
-actual fun appDataDir(): File = File(System.getProperty("user.home"), "Phonon").apply { mkdirs() }
+actual fun isDevBuild(): Boolean = System.getProperty("phonon.dev") == "true"
 
-actual fun keysDir(): File = File(System.getProperty("user.home"), ".phonon")
+actual fun updateFileExt(): String = "msi"
+
+// "Phonon dev" keeps apart from the release: ~/Phonon dev and ~/.phonon-dev
+actual fun appDataDir(): File =
+    File(System.getProperty("user.home"), if (isDevBuild()) "Phonon dev" else "Phonon").apply { mkdirs() }
+
+actual fun keysDir(): File = File(System.getProperty("user.home"), if (isDevBuild()) ".phonon-dev" else ".phonon")
 
 actual fun fontFromBytes(name: String, bytes: ByteArray, weight: androidx.compose.ui.text.font.FontWeight):
         androidx.compose.ui.text.font.Font = androidx.compose.ui.text.platform.Font(name, bytes, weight)

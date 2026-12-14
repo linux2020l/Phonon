@@ -7,6 +7,12 @@ actual fun appDataDir(): File =
 
 actual fun keysDir(): File = File(AppContext.context.filesDir, "keys")
 
+// the debug build's package (apps/app/build.gradle.kts: applicationIdSuffix ".dev"); its
+// data is apart already, being another app
+actual fun isDevBuild(): Boolean = AppContext.context.packageName.endsWith(".dev")
+
+actual fun updateFileExt(): String = "apk"
+
 actual fun fontFromBytes(name: String, bytes: ByteArray, weight: androidx.compose.ui.text.font.FontWeight):
         androidx.compose.ui.text.font.Font {
     // Compose on Android reads a font from a file: copy it into the cache once (again only

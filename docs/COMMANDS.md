@@ -69,7 +69,7 @@ The current baselines are named in [VERSIONS.md](VERSIONS.md).
 | what | command |
 |---|---|
 | PC app (Compose, no Python) | `.\gradlew.bat :desktop:run` |
-| PC app, installed copy | `.\gradlew.bat :desktop:createDistributable` then `& $py ../python/tools/make_shortcut.py` (copies it to `%LOCALAPPDATA%\Programs\Phonon`, makes the "Phonon" shortcut (and deletes the older "Phonon (new UI)" one); rerun after every rebuild) |
+| PC app, installed copy | test build: `.\gradlew.bat :desktop:createDistributable -Pdev` then `& $py ../python/tools/make_shortcut.py --dev` (copies it to `%LOCALAPPDATA%\Programs\Phonon dev`, the "Phonon dev" shortcut; its own data `~/Phonon dev`, keys `~/.phonon-dev`, no automatic update check; beside a release from GitHub, as on the phone). A release build (no `-Pdev`) by hand: `make_shortcut.py` without `--dev` -> "Phonon". Rerun after every rebuild |
 | PC installer | `.\gradlew.bat :desktop:packageMsi` (needs WiX 3; ~1-2 min) -> `desktop/build/compose/binaries/main/msi/Phonon-<VERSION>.msi` |
 | Android APK | `.\gradlew.bat assembleDebug` (runs cargo-ndk) -> `app/build/outputs/apk/debug/app-debug.apk` = "Phonon dev", `org.phonon.app.dev` (beside a release, `org.phonon.app`); `adb install -r` it (only when the author asks) |
 | phone recordings | `adb pull /sdcard/Android/data/org.phonon.app.dev/files/recordings ../out/live/phone` (a release: `org.phonon.app`) |

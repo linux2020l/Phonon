@@ -20,8 +20,9 @@ class UpdateCheckTest {
     fun tearDown() { UpdateCheck.fetch = realFetch }
 
     private fun answer(tag: String, url: String = "https://github.com/linux2020l/Phonon/releases/tag/$tag",
-                       draft: Boolean = false, pre: Boolean = false) =
-        """{"tag_name":"$tag","html_url":"$url","draft":$draft,"prerelease":$pre,"name":"x","assets":[]}"""
+                       draft: Boolean = false, pre: Boolean = false, assets: List<String> = emptyList()) =
+        """{"tag_name":"$tag","html_url":"$url","draft":$draft,"prerelease":$pre,"name":"x","assets":[""" +
+            assets.joinToString(",") { """{"name":"${it.substringAfterLast('/')}","browser_download_url":"$it"}""" } + "]}"
 
     @Test
     fun versionsCompareAsNumbers() {
@@ -53,6 +54,31 @@ class UpdateCheckTest {
         assertNull(UpdateCheck.parse("[]"))
         assertNull(UpdateCheck.parse("""{"message":"API rate limit exceeded"}"""))
         assertNull(UpdateCheck.parse("""{"tag_name":4,"html_url":"https://github.com/linux2020l/Phonon/releases/x"}"""))
+    }
+
+    /** The installer link (the author, 2026-12-14): only this project's download of exactly
+     *  Phonon-VERSION.EXT for this tag; anything else leaves the release page only. */
+    @Test
+    fun onlyTheExpectedInstallerIsOffered() {
+        val dl = "https://github.com/linux2020l/Phonon/releases/download/v0.4.1/"
+        val all = listOf(dl + "Phonon-0.4.1.apk", dl + "Phonon-0.4.1.msi", dl + "SHA256SUMS.txt")
+        assertEquals(dl + "Phonon-0.4.1.apk", UpdateCheck.parse(answer("v0.4.1", assets = all), "apk")?.download)
+        assertEquals(dl + "Phonon-0.4.1.msi", UpdateCheck.parse(answer("v0.4.1", assets = all), "msi")?.download)
+        // not attached: the page only
+        val pageOnly = UpdateCheck.parse(answer("v0.4.1", assets = listOf(dl + "Phonon-0.4.1.msi")), "apk")!!
+        assertNull(pageOnly.download)
+        assertEquals("https://github.com/linux2020l/Phonon/releases/tag/v0.4.1", pageOnly.url)
+        // anything but the exact address is ignored
+        for (bad in listOf(
+            "https://evil.example/linux2020l/Phonon/releases/download/v0.4.1/Phonon-0.4.1.apk",
+            "https://github.com/linux2020l/Phonon.evil/releases/download/v0.4.1/Phonon-0.4.1.apk",
+            "https://github.com/other/Phonon/releases/download/v0.4.1/Phonon-0.4.1.apk",
+            dl + "Phonon-0.4.0.apk",                    // another version's file
+            dl.replace("v0.4.1", "v0.4.0") + "Phonon-0.4.1.apk",   // another tag
+            dl + "Phonon-0.4.1.apk.exe",
+            dl + "../v0.4.1/Phonon-0.4.1.apk",
+            "http://github.com/linux2020l/Phonon/releases/download/v0.4.1/Phonon-0.4.1.apk",
+        )) assertNull(UpdateCheck.parse(answer("v0.4.1", assets = listOf(bad)), "apk")?.download, bad)
     }
 
     @Test

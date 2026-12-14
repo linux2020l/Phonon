@@ -64,9 +64,15 @@ fun UpdatesSection(about: String) {
             OutlinedButton({ UpdateCheck.now(about) }, enabled = !UpdateCheck.checking) { Text(tr("Check now")) }
             if (UpdateCheck.status.isNotEmpty()) Text(UpdateCheck.status, fontSize = 13.sp)
         }
-        // the link comes only from UpdateCheck.parse, which keeps it under the project's releases
+        // the links come only from UpdateCheck.parse: the page under the project's releases,
+        // the installer only at its one expected address; the browser downloads it
         UpdateCheck.found?.let { r ->
-            Button({ runCatching { uri.openUri(r.url) } }) { Text(trf("Open Phonon %s on GitHub", r.version)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (r.download != null) {
+                    Button({ runCatching { uri.openUri(r.download) } }) { Text(trf("Download %s", r.download.substringAfterLast('/'))) }
+                    OutlinedButton({ runCatching { uri.openUri(r.url) } }) { Text(tr("Release page")) }
+                } else Button({ runCatching { uri.openUri(r.url) } }) { Text(trf("Open Phonon %s on GitHub", r.version)) }
+            }
         }
     }
 }

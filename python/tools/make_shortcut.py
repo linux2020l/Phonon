@@ -1,6 +1,12 @@
 """Create the Phonon shortcuts (Desktop and Start menu) on Windows.
 
-    python tools/make_shortcut.py
+    python tools/make_shortcut.py          # a release build -> "Phonon"
+    python tools/make_shortcut.py --dev    # a test build (gradle -Pdev) -> "Phonon dev"
+
+"Phonon dev" lives beside "Phonon", as on the phone: %LOCALAPPDATA%\\Programs\\Phonon dev,
+its own shortcut, data (~/Phonon dev) and keys (~/.phonon-dev), no automatic update check.
+The script reads the built app's launcher settings and refuses to put a dev build in the
+release's place or the other way round.
 
 "Phonon": the PC app on the shared Compose UI (apps/desktop, no Python).
 Build it first, from apps/:  .\\gradlew.bat :desktop:createDistributable
@@ -16,6 +22,7 @@ The paths are taken from where this script and the running Python are, so nothin
 personal is stored in the project.
 """
 
+import argparse
 import os
 import shutil
 import subprocess
@@ -52,32 +59,50 @@ foreach ($dir in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFo
     return "\n  ".join(l for l in out.stdout.splitlines() if l.strip())
 
 
+def is_dev_build(app: Path) -> bool:
+    """Whether the built app is a test build: its launcher settings (app/Phonon.cfg, written
+    by Compose's createDistributable) carry -Dphonon.dev=true (gradle -Pdev)."""
+    cfg = app / "app" / "Phonon.cfg"
+    return cfg.exists() and "-Dphonon.dev=true" in cfg.read_text(encoding="utf-8", errors="replace")
+
+
 def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--dev", action="store_true", help='install a test build (gradle -Pdev) as "Phonon dev"')
+    args = ap.parse_args()
     if sys.platform != "win32":
         print("Windows only")
         return 1
+    name = "Phonon dev" if args.dev else "Phonon"
     made = []
     # the new PC app: copy the built app image where installed programs live
     if (BUILT / "Phonon.exe").exists():
-        dest = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "Phonon"
+        if is_dev_build(BUILT) != args.dev:
+            what = "a test build (-Pdev)" if is_dev_build(BUILT) else "a release build (no -Pdev)"
+            print(f"ERROR: the built app is {what}; it is not installed as \"{name}\". "
+                  f"Build with{'' if args.dev else 'out'} -Pdev, or run this {'without' if args.dev else 'with'} --dev.")
+            return 2
+        dest = Path(os.environ["LOCALAPPDATA"]) / "Programs" / name
         # the old copy is renamed aside first: a rename fails whole (nothing touched) while
         # the app runs, where deleting file by file would leave a half-removed app
-        for old in dest.parent.glob("Phonon.old*"):     # leftovers of earlier updates
+        for old in dest.parent.glob(f"{name}.old*"):    # leftovers of earlier updates
             shutil.rmtree(old, ignore_errors=True)
         n = 0
-        while (old := dest.with_name(f"Phonon.old{n or ''}")).exists():
+        while (old := dest.with_name(f"{name}.old{n or ''}")).exists():
             n += 1                                      # a leftover still locked: another name
         try:
             if dest.exists():
                 dest.rename(old)
         except OSError:
-            print(f"ERROR: cannot replace {dest}: close Phonon and run this again")
+            print(f"ERROR: cannot replace {dest}: close {name} and run this again")
             return 3
         shutil.copytree(BUILT, dest)
         shutil.rmtree(old, ignore_errors=True)
-        made.append(shortcut("Phonon", dest / "Phonon.exe", "", dest, ICON, replaces="Phonon (new UI)"))
+        made.append(shortcut(name, dest / "Phonon.exe", "", dest, ICON,
+                             replaces="" if args.dev else "Phonon (new UI)"))
     else:
-        print("Phonon not built yet: from apps/ run  .\\gradlew.bat :desktop:createDistributable")
+        print("Phonon not built yet: from apps/ run  .\\gradlew.bat :desktop:createDistributable"
+              + (" -Pdev" if args.dev else ""))
     if made:
         print("Created / updated:\n  " + "\n  ".join(made))
     return 0 if made else 2

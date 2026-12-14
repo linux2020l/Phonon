@@ -168,6 +168,9 @@ val UK: Map<String, String> = mapOf(
     "Phonon %s is available." to "Доступний Phonon %s.",
     "Phonon %s is available" to "Доступний Phonon %s",
     "Open the release page on GitHub" to "Відкрити сторінку випуску на GitHub",
+    "Download %s from GitHub" to "Завантажити %s з GitHub",
+    "Download %s" to "Завантажити %s",
+    "Release page" to "Сторінка випуску",
     "Open Phonon %s on GitHub" to "Відкрити Phonon %s на GitHub",
     "Beta: bugs are expected and the interface is not optimised yet. Please report what goes wrong." to
         "Бета: баги можливі, а інтерфейс ще не оптимізований. Будь ласка, повідомляйте, що працює не так.",

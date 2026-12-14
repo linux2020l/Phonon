@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -22,7 +23,10 @@ import java.net.URL
  * The update check (DECISIONS I9): once a day at the start, in the background, ask GitHub
  * for the newest release; a newer version than this one becomes a system notification (the
  * PC: a Windows notification through the tray icon; Android: a notification) whose click
- * opens the release page. Nothing is downloaded or installed.
+ * opens this platform's installer from the release (Phonon-X.apk / Phonon-X.msi) in the
+ * browser, or the release page when the release has none (the author, 2026-12-14: one tap,
+ * no risk). The app itself downloads and installs nothing: the browser downloads, the user
+ * installs.
  *
  * Only after the user said yes once ([Settings.updateAsked], the first-start question
  * [UpdateAsk]), and only while the switch [Settings.updateCheck] is on: each check shows
@@ -40,8 +44,15 @@ object UpdateCheck {
     const val MAX_BYTES = 64 * 1024
     const val DAY_MS = 24L * 3600 * 1000
 
-    /** A release newer than this app: its version ("0.4.0", digits only) and its page. */
-    data class Release(val version: String, val url: String)
+    /** A release newer than this app: its version ("0.4.0", digits only), its page and this
+     *  platform's installer in it (null: none attached). */
+    data class Release(val version: String, val url: String, val download: String? = null)
+
+    /** The one address an installer may have: this project's release download of exactly
+     *  the file this version and platform should be. A link from the answer is taken only
+     *  when it equals this, character for character. */
+    fun expectedDownload(tag: String, version: String, ext: String) =
+        "${RELEASES}download/$tag/Phonon-$version.$ext"
 
     /** What one check found. */
     sealed class Outcome {
@@ -80,7 +91,7 @@ object UpdateCheck {
     /** GitHub's answer for the latest release -> its version and page; null when the answer
      *  is broken, a draft or pre-release, its tag is not a plain version, or its link points
      *  outside this project's releases. */
-    fun parse(body: String): Release? = runCatching {
+    fun parse(body: String, ext: String = org.phonon.app.updateFileExt()): Release? = runCatching {
         val o = json.parseToJsonElement(body) as? JsonObject ?: return null
         fun str(k: String) = (o[k] as? JsonPrimitive)?.takeIf { it.isString }?.content
         fun flag(k: String) = (o[k] as? JsonPrimitive)?.booleanOrNull ?: false
@@ -89,7 +100,15 @@ object UpdateCheck {
         val v = parseVersion(tag) ?: return null
         val url = str("html_url") ?: return null
         if (!url.startsWith(RELEASES) || ".." in url || url.any { it.isWhitespace() }) return null
-        Release(v.joinToString("."), url)
+        val version = v.joinToString(".")
+        // this platform's installer: only the exact expected address (any other is ignored,
+        // and then the release page is offered)
+        val want = expectedDownload(tag, version, ext)
+        val download = (o["assets"] as? JsonArray)?.firstNotNullOfOrNull { a ->
+            ((a as? JsonObject)?.get("browser_download_url") as? JsonPrimitive)?.takeIf { it.isString }?.content
+                ?.takeIf { it == want }
+        }
+        Release(version, url, download)
     }.getOrNull()
 
     /** One check against [current] (this app's version). Blocking: on a worker thread. */
@@ -154,6 +173,7 @@ object UpdateCheck {
     /** At the start (Screens, once the settings are loaded): check if [due]. A newer version
      *  is notified once per version ([Settings.updateNotified]). */
     fun atStart(about: String) {
+        if (org.phonon.app.isDevBuild()) return      // a test build: "Check now" still works
         val current = currentVersion(about) ?: return
         if (checking || !due(SettingsStore.current, System.currentTimeMillis())) return
         start(current, manual = false)
@@ -202,7 +222,9 @@ object UpdateCheck {
                 // next day's check tries again
                 else if (SettingsStore.current.updateNotified != r.release.version &&
                     UiHooks.updateFound(trf("Phonon %s is available", r.release.version),
-                        tr("Open the release page on GitHub"), r.release.url))
+                        r.release.download?.let { trf("Download %s from GitHub", it.substringAfterLast('/')) }
+                            ?: tr("Open the release page on GitHub"),
+                        r.release.download ?: r.release.url))
                     SettingsStore.update { it.copy(updateNotified = r.release.version) }
             }
         }
