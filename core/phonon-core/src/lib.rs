@@ -14,6 +14,7 @@
 //!   `Result<T, E>` is "a T or an error E": an error the caller must look at.
 
 pub mod analog;
+pub mod av1;
 pub mod cancel;
 pub mod channel;
 pub mod chase;

@@ -1,0 +1,78 @@
+diff --git a/include/dav1d/dav1d.h b/include/dav1d/dav1d.h
+index e8f0705..d248995 100644
+--- a/include/dav1d/dav1d.h
++++ b/include/dav1d/dav1d.h
+@@ -95,7 +95,12 @@ typedef struct Dav1dSettings {
+                                                ///< DAV1D_INLOOPFILTER_ALL)
+     enum Dav1dDecodeFrameType decode_frame_type; ///< frame types to decode (default
+                                                  ///< DAV1D_DECODEFRAMETYPE_ALL)
+-    uint8_t reserved[16]; ///< reserved for future use
++    /* Phonon patch: keep_partial takes one reserved byte (the struct's size is unchanged).
++     * Nonzero: a frame whose decoding fails (damaged data) is still output with the rows
++     * decoded before the error; the rest of the picture is undefined and must be masked
++     * by the caller. Only with n_threads = 1 and max_frame_delay = 1. Default 0. */
++    uint8_t keep_partial;
++    uint8_t reserved[15]; ///< reserved for future use
+ } Dav1dSettings;
+ 
+ /**
+diff --git a/src/decode.c b/src/decode.c
+index a3b1b9c..79c6f45 100644
+--- a/src/decode.c
++++ b/src/decode.c
+@@ -3698,7 +3698,8 @@ int dav1d_submit_frame(Dav1dContext *const c) {
+ 
+     if (c->n_fc == 1) {
+         if ((res = dav1d_decode_frame(f)) < 0) {
+-            dav1d_thread_picture_unref(&c->out);
++            if (!c->keep_partial) /* Phonon patch: keep the rows decoded before the error */
++                dav1d_thread_picture_unref(&c->out);
+             for (int i = 0; i < 8; i++) {
+                 if (refresh_frame_flags & (1 << i)) {
+                     if (c->refs[i].p.p.frame_hdr)
+@@ -3726,9 +3727,10 @@ error:
+             dav1d_thread_picture_unref(&f->refp[i]);
+         dav1d_ref_dec(&f->ref_mvs_ref[i]);
+     }
+-    if (c->n_fc == 1)
+-        dav1d_thread_picture_unref(&c->out);
+-    else
++    if (c->n_fc == 1) {
++        if (!c->keep_partial) /* Phonon patch: keep the rows decoded before the error */
++            dav1d_thread_picture_unref(&c->out);
++    } else
+         dav1d_thread_picture_unref(out_delayed);
+     dav1d_picture_unref_internal(&f->cur);
+     dav1d_thread_picture_unref(&f->sr_cur);
+diff --git a/src/internal.h b/src/internal.h
+index 96bf409..d554419 100644
+--- a/src/internal.h
++++ b/src/internal.h
+@@ -186,6 +186,7 @@ struct Dav1dContext {
+     int max_spatial_id;
+     unsigned frame_size_limit;
+     int strict_std_compliance;
++    int keep_partial; /* Phonon patch: see Dav1dSettings.keep_partial */
+     int output_invisible_frames;
+     enum Dav1dInloopFilterType inloop_filters;
+     enum Dav1dDecodeFrameType decode_frame_type;
+diff --git a/src/lib.c b/src/lib.c
+index 8ced796..caeef6c 100644
+--- a/src/lib.c
++++ b/src/lib.c
+@@ -84,6 +84,7 @@ COLD void dav1d_default_settings(Dav1dSettings *const s) {
+     s->output_invisible_frames = 0;
+     s->inloop_filters = DAV1D_INLOOPFILTER_ALL;
+     s->decode_frame_type = DAV1D_DECODEFRAMETYPE_ALL;
++    s->keep_partial = 0; /* Phonon patch */
+ }
+ 
+ static void close_internal(Dav1dContext **const c_out, int flush);
+@@ -171,6 +172,7 @@ COLD int dav1d_open(Dav1dContext **const c_out, const Dav1dSettings *const s) {
+     c->all_layers = s->all_layers;
+     c->frame_size_limit = s->frame_size_limit;
+     c->strict_std_compliance = s->strict_std_compliance;
++    c->keep_partial = s->keep_partial; /* Phonon patch */
+     c->output_invisible_frames = s->output_invisible_frames;
+     c->inloop_filters = s->inloop_filters;
+     c->decode_frame_type = s->decode_frame_type;

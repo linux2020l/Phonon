@@ -26,6 +26,7 @@ hardware tools, `lab/` = sweeps, simulator, comparisons, `lab/experiments/`.
 | ML venv | new venv `imgsound-ml`, `pip install torch --index-url https://download.pytorch.org/whl/cu128`, then `requirements.txt`, then the core's module into it (its training channel takes the OFDM grid from the core: from `core/`, `$env:VIRTUAL_ENV = "$env:USERPROFILE\.venvs\imgsound-ml"; & "$env:USERPROFILE\.venvs\imgsound\Scripts\maturin.exe" develop --release -m phonon-py/Cargo.toml`); DIV2K photos in `%USERPROFILE%\datasets\div2k` |
 | core into the main venv | `& "$env:USERPROFILE\.venvs\imgsound\Scripts\maturin.exe" develop --release -m phonon-py/Cargo.toml` (from `core/`, `VIRTUAL_ENV` set) |
 | the `phonon` package into a venv (`tools/`, `lab/` import it) | from `python/`: `& $py -m pip install -e .` (editable: an edit needs no reinstall); the ML venv too: `& $ml -m pip install -e .` |
+| dav1d for the core (AV1 pictures, DECISIONS E8; needs git, the MSVC Build Tools, the NDK) | `& $py core/third_party/dav1d/build.py` (PC + both Android ABIs into `%CARGO_TARGET_DIR%\dav1d`, ~1 min; the core's build stops with this command when they are missing) |
 | codec2 (comparison) | `libcodec2.dll` in `%USERPROFILE%\.venvs\codec2` (from the FreeDATA wheel, see `bench_codec2.py`); auto mode blocks loading it, the author runs it with `!` |
 
 `CARGO_TARGET_DIR` (user environment) is outside OneDrive.

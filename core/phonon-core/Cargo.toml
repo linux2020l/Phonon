@@ -27,7 +27,13 @@ base64 = "0.22"
 getrandom = "0.2"
 
 
+[build-dependencies]
+# compiles the thin C layer over dav1d (core/third_party/dav1d/phonon_dav1d.c, build.rs)
+cc = "1"
+
 [dev-dependencies]
+# AV1 streams for the av1 tests (the encoder joins the dependencies with codec 3)
+rav1e = { version = "0.8", default-features = false }
 # only for the tests and examples/make_vectors.rs: the test vectors (tests/vectors.json)
 # as JSON, written as Python's json module did (serde), outputs hashed with SHA-256
 serde = "1"

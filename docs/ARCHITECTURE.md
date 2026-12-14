@@ -188,7 +188,8 @@ before a picture's state. No `unsafe` holds any of this together.
   `echo.rs` (late-echo canceller, E26), `rx.rs` (FEC -> fountain objects), `rx_status.rs`
   (lamps, SNR bar, E21); `sync`, `header`, `ofdm`, `ofdm_rx`, `demap`, `signals` (fsk4,
   preamble, pilot), `doppler`, `ultra`, `resample`, `ldpc`, `rs`, `interleave`, `fountain`,
-  `packet`, `crc`, `hash`, `filedata`, `crypto`, `signing`, `ogg`, `picture`, `image` +
+  `packet`, `crc`, `hash`, `filedata`, `crypto`, `signing`, `ogg`, `picture`, `image`,
+  `av1` (AV1 pictures by dav1d, patched: `core/third_party/dav1d`, DECISIONS E8) +
   `analog` (analog modem), `jscc` (neural framing), `sstv` (classic SSTV, E30), `probe`
   (channel probe), `store` + `wav` (audio store, WAV bytes), `cancel`, `profile` (stage
   timers), `tables` (filter taps from `core/make_filter_tables.py`), `channel` (simulator).

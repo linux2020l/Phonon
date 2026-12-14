@@ -68,6 +68,7 @@ Run from `core/` unless noted. Say how long each run takes before starting it.
 | Python on the core | `& $py -m pytest tests/test_core_checks.py tests/test_spec.py tests/test_measure.py` (from `python/`; rebuild `phonon_core` with maturin first) | ~30 s | all green |
 | transmitter audio | `cargo run --release -p phonon-core --example tx_check -- hash OUT` and compare with the reference hash file | a few min | identical unless the audio is meant to change (then TX_VERSION) |
 | Python, all (before a commit that changes behaviour) | `& $py -m pytest` (from `python/`) | ~2 min | all green (E33: two failures of an earlier commit went unseen because only parts were run) |
+| dav1d updated (DECISIONS E8) | port `keep-partial.patch`, `& $py core/third_party/dav1d/build.py`, then `cargo test --release -p phonon-core --test av1` (README there) | ~3 min | the guard `keep_partial_patch_is_in` green: never ship dav1d without the patch |
 | PC app (after an app change) | `.\gradlew.bat :desktop:createDistributable -Pdev` then `& $py ../python/tools/make_shortcut.py --dev` (from `apps/`; "Phonon dev") | ~2 min | the installed app is the new one |
 
 The `verify` skill (`.claude/skills/verify`) picks and runs the rows a change needs (cargo,

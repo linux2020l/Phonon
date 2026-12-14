@@ -70,6 +70,7 @@ replaced (text kept at the end).
 | E5 | Greyscale; no dithering | active | 2026-11-26 |
 | E6 | Codec registry and a compression-method byte | active | 2026-11-29 |
 | E7 | No size limit by modem speed; a long-airtime warning | active | 2026-12-02 |
+| E8 | AV1 pictures decoded by dav1d with Phonon's keep-partial patch | active (decoder only, codec 3 not yet on air) | 2026-12-14 |
 | F1 | Line scan over OFDM replaced the DCT analog | active | |
 | F2 | Analog shown while it arrives, 4 fronts | active | |
 | F3 | `air-analog` name; neural modems as their own family | active | 2026-11-29 |
@@ -895,6 +896,33 @@ warning in the core's text (a UI choice, so it lives in the UI with its setting)
 **Cost**: a receiver of a big file holds it while it arrives (fountain decoders: about 1 kB
 per symbol with K = 2048, ~250 MB for the largest file; the protocol allowed a sender that
 much before too).
+
+### E8. AV1 pictures decoded by dav1d with Phonon's keep-partial patch (2026-12-14)
+**Decision** (the author): AV1 pictures (stage 1 of the new picture codecs; codec 3 comes
+with its own record) are decoded in the core by dav1d 1.5.1 (VideoLAN, C, BSD-2), built
+without assembly and 8-bit only by `core/third_party/dav1d/build.py` and called through a
+thin C layer (`phonon_dav1d.c`, `av1.rs`), one thread, `frame_size_limit` = the size the
+header promises. dav1d is **patched** (`keep-partial.patch`, 15 lines): a frame whose
+decoding fails is still output with the rows decoded before the error. The rows below the
+damage are never taken from the decoder's word: two decodes with different fillers, the
+rows that agree minus 8 (loop filters).
+**Why**: Android (minSdk 24) has no AV1 decoder, so the core carries one. dav1d noticed
+damage in 10-45 % of random holes (1-3 lost packets of 50, photos at 12 kB, one thread) and
+then dropped the whole frame; with the patch those holes show the picture above them. 1000
+randomly damaged streams through the patched decoder: no crash.
+**Rejected**: rav1d (dav1d's Rust port: aborts the whole process on some damaged streams, a
+panic inside an `extern "C"` function cannot be caught; a remote crash by one bad
+transmission); unpatched dav1d (whole or nothing on those holes); a deeper patch that goes on
+after a failed tile (AV1 tiles inside one frame): strips as separate pictures in one fountain
+object give the same for no second patch (stage 1 design); dav1d's frame-threaded mode
+(handles errors on a path the patch does not touch; one strip decodes in milliseconds).
+**Guard against losing the patch**: `cargo test -p phonon-core --test av1`
+(`keep_partial_patch_is_in`) fails with a dav1d built without it (checked against an
+unpatched build); `build.py` stops when the patch does not apply. Updating dav1d:
+`core/third_party/dav1d/README.md`.
+**Cost**: C code in the core's build: MSVC Build Tools on the PC, the NDK for Android,
+meson + ninja (pip, in a venv beside the libraries); build.py once (~1 min for three
+targets). Libraries 0.6-0.8 MB per target.
 
 ## F. Analog and neural pictures
 
