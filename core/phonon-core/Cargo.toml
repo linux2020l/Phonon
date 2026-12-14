@@ -24,8 +24,11 @@ ed25519-dalek = "2"
 blake2 = "0.10"
 base64 = "0.22"
 # AV1 pictures (codec 3, av1_picture.rs): ravif = rav1e (the AV1 encoder, BSD-2) + its
-# colour conversion and tuning (BSD-3); no assembly, no threads of its own (determinism)
-ravif = { version = "0.13", default-features = false }
+# colour conversion and tuning (BSD-3). "asm": rav1e's own SIMD kernels, 2.5x faster, the
+# same bits (needs nasm on the PC, COMMANDS 1); "threading": rayon, speeds up encode_avif
+# 4.5x with the same bits; strips stay one thread each (rav1e's threads would cut tiles:
+# +9-10 % bytes). DECISIONS E10, DESIGN E50.
+ravif = { version = "0.13", default-features = false, features = ["asm", "threading"] }
 imgref = "1"
 rgb = "0.8"
 # random salts, nonces and keys from the system (works on Android)

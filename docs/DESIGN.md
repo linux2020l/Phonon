@@ -107,6 +107,7 @@ How to read:
 | E47 | 12-14 | Echo in a room: narrow vs air live, the canceller's flaw on narrow, adaptive frequency smoothing | narrow 1-3 dB below air at the same QAM (not 8-10); the late-echo canceller injects as much as it removes on narrow (ringing of a band-masked response; RISIC fixes it in simulation, not adopted yet); smoothing across carriers costs up to 5.6 dB with echo inside the guard: RX-27 picks 0-2 per block by measured bias + noise, AWGN thresholds identical |
 | E48 | 12-14 | Hybrid digital-analog picture (HDA): prior art | SoftCast, Layered SoftCast / Hybridcast, SparseCast, SK-Cast, Mittal-Phamdo: a digital base + an analog residual is the known form; its weak point for us is the strong bandwidth compression; a small simulator test first (open) |
 | E49 | 12-14 | Codec 3 (AV1 strips): which rows are exact after a hole; what strips and 4:4:4 cost | "agree minus 8" wrong 38 of 3551 holes (up to 56 rows: dav1d stops before filtering the superblock row), "floor64(agree) minus 8" never wrong, gives up 5.8 rows per hole ("agree minus 64" 9.7); at equal bytes 4 strips -0.06 dB, 8 strips -0.24..-0.5, 16 -0.7, 2x2 blocks -0.13; 4:2:0 -0.2..-0.6 on photos, -16 on the test card; decode 5-6 ms per 640x480 12 kB photo; simulator, equal bytes: mean PSNR shown 24.16 / 24.08 / 24.04 dB for 1 / 4 / 8 strips (equal within noise), rows shown 58 / 61 / 64 % (narrow fades near threshold 42 -> 73 %); AV1 4 strips vs WebP (libwebp) at equal PSNR: 0.67 of the bytes (median, 5 photos) |
+| E50 | 12-14 | AV1 encoder speed: rav1e's assembly and threads | Full HD on the PC, bit-identical streams: asm 2.5x (4 strips 1226 -> 479 ms, whole 3104 -> 1241), threading + asm makes the AVIF 3058 -> 271 ms; rav1e's threads inside strips cut tiles: +9-10 % bytes, rejected |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -3576,3 +3577,28 @@ overall, up to +31 % under narrow fades near the threshold, where a whole pictur
 nothing after its first hole) and cost 0.1-0.5 dB when it arrives whole (much more on very
 small pictures). Default for the apps: the author's choice in stage 1 item 3 (strips stay a
 setting: whole / 4 / 8).
+
+### E50 AV1 encoder speed: rav1e's assembly and threads
+
+2026-12-14, for DECISIONS E10. `core/phonon-core/examples/av1_speed.rs`: ravif quality 60,
+speed 6, median of 3 runs, PC (Ryzen 7 250, 16 threads); strips on all cores as the apps
+call it (one rav1e thread per strip). The stream hash shows whether the bits changed.
+
+| Full HD 1920x1080 | no asm | asm | asm + threading | bytes |
+|---|---|---|---|---|
+| 1 strip (whole) | 3104 ms | 1241 ms | 1232 ms | 29658, same bits |
+| 4 strips | 1226 ms | 479 ms | 465 ms | 30810, same bits |
+| 8 strips | 667 ms | 263 ms | 266 ms | 32160, same bits |
+| AVIF (encode_avif) | 3058 ms | 1230 ms | 271 ms | 32594, same bits |
+
+640x480 test card, the same order: whole 635 / 332 / 332 ms, 4 strips 448 / 136 / 141 ms,
+8 strips 169 / 60 / 61 ms, AVIF 639 / 237 / 104 ms; the bits unchanged throughout.
+
+So `asm` is 2.5x on everything; `threading` helps only what lets rav1e use threads
+(encode_avif, 4.5x, still the same bits: no tiles made there). Letting the strips use rav1e's
+threads too (`with_num_threads(None)`, tried and reverted): whole Full HD 284 ms, 4 strips
+185 ms, but 32356 / 33897 bytes, +9 / +10 % and a different stream (tiles); 4 strips
+already get 465 ms for nothing, so this is rejected.
+
+The phone (S23+, aarch64 asm) is not measured yet: the libraries build with cargo-ndk for
+both ABIs; the time comes with the next APK.

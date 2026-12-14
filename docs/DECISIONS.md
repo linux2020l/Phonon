@@ -72,6 +72,7 @@ replaced (text kept at the end).
 | E7 | No size limit by modem speed; a long-airtime warning | active | 2026-12-02 |
 | E8 | AV1 pictures decoded by dav1d with Phonon's keep-partial patch | active | 2026-12-14 |
 | E9 | Codec 3: an AV1 picture in strips, one stream, one fountain code (layout 4); the apps' default | active (TX-15) | 2026-12-14 |
+| E10 | The AV1 encoder with its assembly and threads (same bits, 2.5-4.5x); strips stay one thread | active | 2026-12-14 |
 | F1 | Line scan over OFDM replaced the DCT analog | active | |
 | F2 | Analog shown while it arrives, 4 fronts | active | |
 | F3 | `air-analog` name; neural modems as their own family | active | 2026-11-29 |
@@ -955,6 +956,24 @@ the strips that got bytes since the last look (5-6 ms per 640x480 12 kB photo on
 **Evidence**: DESIGN E49; `cargo test -p phonon-core --test av1_picture` (an exact row equals
 the whole picture's row over random holes), phonon-api `av1_picture_through_the_api` and
 `av1_picture_cut_short` (end to end through the signal), test vector `av1_*_64x48_2`.
+
+### E10. The AV1 encoder with its assembly and threads; strips stay one thread (2026-12-14)
+**Decision** (the author): ravif is built with its features `asm` (rav1e's own SIMD
+kernels: nasm for x86_64, the NDK's clang for aarch64) and `threading` (rayon). A strip is
+still encoded with one rav1e thread (`with_num_threads(Some(1))`), the strips side by side
+on our own threads; `encode_avif` (sealed / signed pictures) uses all cores.
+**Why**: the encoder was the slowest step of sending a picture. Full HD on the PC (DESIGN
+E50): 4 strips 1226 -> 465 ms, whole 3104 -> 1232 ms, AVIF 3058 -> 271 ms; every stream
+**bit-identical** to the build without them (the hashes compared), so nothing on air and no
+test vector changes, and the same input still gives the same bytes on every machine.
+**Rejected**: rav1e's threads inside a strip (whole Full HD 284 ms, but ravif then cuts the
+frame into tiles: +9-10 % bytes, a different stream, and the exact-row rule of E9 measured
+with one tile only); no assembly to match dav1d (E8 built it without, for a simpler build;
+the encoder's 2.5x is worth nasm on the PC).
+**Cost**: nasm on the developer's PC (COMMANDS 1; a build tool only, nothing of it ships);
+`nasm-rs` as a build dependency (MIT / Apache-2.0); rayon was already in the tree.
+**Evidence**: DESIGN E50; `cargo run --release -p phonon-core --example av1_speed --
+../samples/test_card_full.png` prints times and stream hashes.
 
 ## F. Analog and neural pictures
 

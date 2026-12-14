@@ -27,6 +27,7 @@ hardware tools, `lab/` = sweeps, simulator, comparisons, `lab/experiments/`.
 | core into the main venv | `& "$env:USERPROFILE\.venvs\imgsound\Scripts\maturin.exe" develop --release -m phonon-py/Cargo.toml` (from `core/`, `VIRTUAL_ENV` set) |
 | the `phonon` package into a venv (`tools/`, `lab/` import it) | from `python/`: `& $py -m pip install -e .` (editable: an edit needs no reinstall); the ML venv too: `& $ml -m pip install -e .` |
 | dav1d for the core (AV1 pictures, DECISIONS E8; needs git, the MSVC Build Tools, the NDK) | `& $py core/third_party/dav1d/build.py` (PC + both Android ABIs into `%CARGO_TARGET_DIR%\dav1d`, ~1 min; the core's build stops with this command when they are missing) |
+| nasm for the core (rav1e's x86_64 assembly, DECISIONS E10; the PC and the Android x86_64 ABI) | `winget install --id NASM.NASM -e`, then add `%LOCALAPPDATA%\bin\NASM` to the user PATH (the installer does not); without it the core's build stops in `rav1e` |
 | codec2 (comparison) | `libcodec2.dll` in `%USERPROFILE%\.venvs\codec2` (from the FreeDATA wheel, see `bench_codec2.py`); auto mode blocks loading it, the author runs it with `!` |
 
 `CARGO_TARGET_DIR` (user environment) is outside OneDrive.
