@@ -199,7 +199,7 @@ gives its direction). Details in `sync.rs`'s module comment.
 | 5 | 1 | n_blocks | blocks in this segment |
 | 6 | 2 | first_block | index of this segment's first block in the transmission |
 | 8 | 2 | image_id | as in every packet (8) |
-| 10 | 1 | layout_mode | 0 raw, 1 image, 2 preview + image, 3 file, 4 picture stream (10, 10.1, 11) |
+| 10 | 1 | layout_mode | 0 raw, 1 image, 2 preview + image, 3 file, 4 picture stream, 5 preview + picture stream (10, 10.1, 10.2, 11) |
 | 11 | 2 | width | pixels; file: number of objects |
 | 13 | 2 | height | pixels; file: 0 |
 | 15 | 1 | grid | (cols << 4) \| rows; layout 4: (objects << 4) \| strips (10.1) |
@@ -213,8 +213,8 @@ gives its direction). Details in `sync.rs`'s module comment.
 Protection: the 24 bytes + 16 Reed-Solomon parity bytes (shortened RS, 1) = **40 bytes
 on air**. Receiver validation (a header failing any rule is garbage): RS decodes, CRC
 matches, version = 8, modem_id names a modem (not a retired id), fec_id names a FEC (1-6),
-depth >= 1, layout_mode <= 4 (layout 4: 1..15 objects and strips valid for the height,
-10.1), `first_block + n_blocks <=
+depth >= 1, layout_mode <= 5 (layouts 4 and 5: 1..15 objects and strips valid for the
+height, 10.1), `first_block + n_blocks <=
 total_blocks` when total_blocks > 0, rv <= 3 (and 0 with fec ids 1-3), bytes 16 and 17 = 0.
 
 ### 5.2 Modulation of the header
@@ -517,7 +517,7 @@ together (the LLRs are de-interleaved per byte).
 | 0 | never used |
 | 1 | WebP picture objects (10) |
 | 2 | a wrapped file (11) |
-| 3 | an AV1 picture in strips, one byte stream (layout 4, 10.1; since 2026-12-14, DECISIONS E9) |
+| 3 | an AV1 picture in strips, one byte stream (layout 4, 10.1; since 2026-12-14, DECISIONS E9), or the same after a preview (layout 5, 10.2; DECISIONS E11) |
 | 4 .. 254 | reserved for later codecs (picture codecs such as JPEG XL, neural image codecs) |
 | 255 | never used |
 
@@ -541,7 +541,7 @@ Systematic random linear code over GF(2), one per object.
 - Any K linearly independent received symbols determine the object; K + m random ones
   fail with probability < 2^-m. Decoding by Gaussian elimination (receiver's choice).
 - Transmitter policy: K source symbols then `ceil(K * repair)` repair symbols per object
-  (repair default 10 %, air and ultra 20 %; the hybrid preview 100 %, at least 3), the
+  (repair default 10 %, air and ultra 20 %; the preview of layouts 2 and 5 100 %, at least 3), the
   total rounded up to whole blocks with more repair symbols of the largest object.
   "Send more" round r sends `ceil(0.3 K)` NEW repair symbols per object (esi values no
   earlier round used), same image_id, so a receiver adds them to what it kept.
@@ -559,6 +559,7 @@ The header's layout fields say how objects form the picture:
 | 2 preview | object 0 = a preview (ceil(w/4) x ceil(h/4)), objects 1 .. cols*rows = tiles |
 | 3 file | objects 0 .. width-1 = pieces of a wrapped file (11); height 0 |
 | 4 stream | objects 0 .. cols-1 = pieces of ONE picture stream (codec 3: 10.1); rows = its strips |
+| 5 stream + preview | object 0 = the preview (10.2), objects 1 .. cols = pieces of the picture stream as in layout 4; rows = its strips |
 
 Tile borders (normative, integer arithmetic): x edge i = `(2 i width + cols) // (2 cols)`,
 y edge j = `(2 j height + rows) // (2 rows)` (i * width / cols rounded half up).
@@ -607,6 +608,32 @@ FF; the patched dav1d keeps the rows before an error, E8). The rows where the tw
 agree, cut down to a multiple of 64 (AV1's superblock row) and then 8 rows less (the loop
 filters), are shown as exact; the rest of the strip is not shown. A strip below a hole is
 not touched by it. A complete strip is decoded once, as an ordinary AV1 picture.
+
+### 10.2 AV1 picture stream with a preview (codec 3, layout 5)
+
+Header: layout_mode 5; width, height and grid as in layout 4 (10.1), where `objects`
+counts the picture stream's objects only. The transmission has `objects + 1` objects:
+
+- **object 0, the preview** (normative): the same picture at `ceil(width / 4)` x
+  `ceil(height / 4)`, as a picture stream of ONE strip in the form of 10.1 (strip height
+  `8 * ceil(ph / 8)`, rows past the preview filled by repeating its last row; the padding
+  OBU says `00 01`). One object, whatever its size.
+- **objects 1 .. objects**: the picture stream of 10.1, cut as there; concatenated in object
+  order they are the stream of layout 4.
+
+Transmitter policy (`av1_picture::encode_preview`, `tx::object_repairs`, DESIGN E51): the
+preview is the picture shrunk (mean of each 4 x 4 block), at the highest quality whose
+bytes stay within `PREVIEW_SHARE` = 2.5 % of the picture stream's (quality 1 when even that
+is over: a small busy picture, e.g. the 640x480 test card at quality 60, gets ~4.6 %); its
+repair fraction is that of the hybrid preview (9: 100 %, at least 3 symbols); it is sent
+first (objects in order, sequentially), with the same modem (no separate part, unlike
+layout 2's preview).
+
+Receiver behaviour (not normative; the reference, `phonon-api` `Receiver::av1_picture`):
+the picture stream is assembled as in 10.1 from objects 1 ..; once object 0 is complete it
+is decoded (once) and every row of the picture that is not exact shows the preview scaled
+up (bilinear, preview pixel i centred on picture pixel 4 i + 1.5); exact rows are the
+picture's own. Without a complete preview the rows not exact are mid-grey, as in layout 4.
 
 ## 11. Files, text, voice, encryption, signatures
 
@@ -903,7 +930,8 @@ All computed by running the reference code (the Rust core), never typed in:
   room QPSK, air 16QAM / 1024QAM, ultra QPSK; no PAPR reduction; joined with the 1 ms cross-fade, TX-14), fsk4 block, robust header
   signal, the air header's block bytes and signal (no PAPR reduction, unturned), both preambles, wrapped file, an AV1 picture
   stream (codec 3, 64x48 in 2 strips: the reference encoder's bytes, the strips' places, the
-  decoded Y / U / V planes of each strip), analog meta frame, analog training values, analog
+  decoded Y / U / V planes of each strip), the header of the same picture with a preview
+  (layout 5) and that preview (16x12: its bytes and decoded planes, 10.2), analog meta frame, analog training values, analog
   block split, ultra shift-up of a known baseband, air pilot tone, the header kind of every
   modem (5 "Which"; TX-7). Bytes as SHA-256 + the
   first bytes; signals as SHA-256 of round(x * 2^24) (int32) + the first samples.

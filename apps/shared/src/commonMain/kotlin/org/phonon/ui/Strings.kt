@@ -232,6 +232,7 @@ val UK: Map<String, String> = mapOf(
     "Size limit" to "Обмеження розміру",
     "Sent as %d×%d tiles: in one piece it is too large for this modem." to "Надсилається плитками %d×%d: цілою вона завелика для цього модема.",
     "Mode" to "Режим",
+    "AV1, preview + 4 strips" to "AV1, прев'ю + 4 смуги",
     "AV1, 4 strips" to "AV1, 4 смуги",
     "AV1, 8 strips" to "AV1, 8 смуг",
     "AV1, whole picture" to "AV1, уся картинка",

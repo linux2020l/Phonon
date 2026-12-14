@@ -129,6 +129,17 @@ pub fn vectors() -> Value {
         json!({"y": bytes(&p.y), "u": bytes(&p.u), "v": bytes(&p.v)})
     }).collect();
     put("av1_planes_64x48_2", json!(planes));
+    // layout 5 (PROTOCOL 10.2): the same picture with a preview. The header of it (layout
+    // byte 5, grid = 1 object << 4 | 2 strips), and the preview (object 0): a stream of one
+    // strip at ceil(64/4) x ceil(48/4) = 16 x 12 (its strip is 16 x 16: 10.1 pads to 8 rows;
+    // the reference encoder's bytes, as above), with its decoded planes.
+    let hp = Header { layout: Layout { mode: 5, width: 64, height: 48, cols: 1, rows: 2 }, ..vector_header() };
+    put("header_stream_preview", bytes(&header::encode(&hp).unwrap()));
+    let pre = phonon_core::av1_picture::encode_preview(&rgb, 64, 48, 400).unwrap();
+    put("av1_preview_16x12", bytes(&pre));
+    let p = phonon_core::av1::decode(&pre, false, 16 * 16).unwrap();
+    assert_eq!((p.width, p.height, p.layout), (16, 16, phonon_core::av1::Layout::I444));
+    put("av1_preview_planes_16x12", json!({"y": bytes(&p.y), "u": bytes(&p.u), "v": bytes(&p.v)}));
 
     let mut lam = [0u8; 18];
     for (i, b) in lam.iter_mut().enumerate() {

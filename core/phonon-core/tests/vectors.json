@@ -86,6 +86,28 @@
    }
   }
  ],
+ "av1_preview_16x12": {
+  "head": "12007a0200010a083fccffc8404341b4",
+  "len": 368,
+  "sha256": "62fef75482341926aa1008ba58e12f95c8cbdc4bc5524f287e65ee616b110e7e"
+ },
+ "av1_preview_planes_16x12": {
+  "u": {
+   "head": "80858a8f959a9fa4aaaeb5b9bfc4cacd",
+   "len": 256,
+   "sha256": "a99aaf14702084d377bc4cbe71a1b38fbd955aebd124b238a069f1815f70b078"
+  },
+  "v": {
+   "head": "7f858c939aa1a8aeb4bbc2c8d0d7dde5",
+   "len": 256,
+   "sha256": "1f83d459099f536baf6a05d9761a20be22bf89a746e05572d502ca5ac0fc9aaf"
+  },
+  "y": {
+   "head": "080e151a22282f353c434950565d636a",
+   "len": 256,
+   "sha256": "50cc49526f7887b7d4493c449e4a24544836a7243a8f455479e2cc2ac549053b"
+  }
+ },
  "av1_stream_64x48_2": {
   "head": "12007a0200020a093fd53fb908086836",
   "len": 361,
@@ -177,6 +199,11 @@
   "ultra-64qam": "fast",
   "ultra-bpsk": "robust",
   "ultra-qpsk": "robust"
+ },
+ "header_stream_preview": {
+  "head": "080f05021807000ebeef050040003012",
+  "len": 40,
+  "sha256": "baed11a7d0c060333740c8bb087b849ed772f7d996b5e8de2f678d132ebdb235"
  },
  "interleaved_block": {
   "head": "16f5d4b317f6d5b418f7d6b519f8d7b6",

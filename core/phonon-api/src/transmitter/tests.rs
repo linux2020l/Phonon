@@ -221,7 +221,7 @@ fn av1_picture_through_the_api() {
         [(x * 2) as u8, (y * 2) as u8, if x == y { 255 } else { 40 }]
     }).collect();
     let t = Transmitter::new();
-    let set = t.set_picture_av1(&rgb, w, h, 60.0, 2).unwrap();
+    let set = t.set_picture_av1(&rgb, w, h, 60.0, 2, false).unwrap();
     assert!(set.bytes > 0 && set.preview.as_ref().is_some_and(|p| !p.is_empty()), "{set:?}");
     assert!(t.airtime("air-16qam").unwrap() > 0.0);
     build(&t, plain("air-16qam"));
@@ -253,7 +253,7 @@ fn av1_picture_cut_short() {
         [(x * 2) as u8, y as u8, ((x ^ y) & 0xFF) as u8]
     }).collect();
     let t = Transmitter::new();
-    t.set_picture_av1(&rgb, w, h, 80.0, 3).unwrap();
+    t.set_picture_av1(&rgb, w, h, 80.0, 3, false).unwrap();
     // depth 1: a block is one codeword, so half the signal is half the packets
     build(&t, BuildOptions { depth: 1, ..plain("air-16qam") });
     let pcm = t.signal_pcm16("both", 0.8, false).unwrap();
@@ -276,6 +276,83 @@ fn av1_picture_cut_short() {
     }
 }
 
+/// Layout 5 end to end: the preview is object 0 (a quarter-size stream of one strip, small,
+/// with its own repair), the picture follows; received whole, the picture is the sender's.
+#[test]
+fn av1_picture_with_preview_through_the_api() {
+    let (w, h) = (128usize, 96usize);
+    let rgb: Vec<u8> = (0..w * h).flat_map(|i| {
+        let (x, y) = (i % w, i / w);
+        [(x * 2) as u8, (y * 2) as u8, if x == y { 255 } else { 40 }]
+    }).collect();
+    let t = Transmitter::new();
+    let set = t.set_picture_av1(&rgb, w, h, 60.0, 2, true).unwrap();
+    assert_eq!(set.parts.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["preview", "picture"], "{set:?}");
+    build(&t, plain("air-16qam"));
+    let objects = {
+        let tx = t.tx();
+        assert_eq!((tx.codec, tx.layout.mode, tx.layout.rows, tx.layout.cols), (phonon_core::packet::CODEC_AV1, 5, 2, 1));
+        tx.objects.clone()
+    };
+    assert_eq!(objects.len(), 2);
+    // the preview: a valid stream of one strip at a quarter size, a few % of the picture
+    let (pw, ph) = phonon_core::av1_picture::preview_size(w, h);
+    assert!(phonon_core::av1_picture::decode(&objects[0], pw, ph, 1).unwrap().complete());
+    assert!(objects[0].len() < objects[1].len() / 4, "preview {} B, picture {} B", objects[0].len(), objects[1].len());
+    let pcm = t.signal_pcm16("both", 0.8, false).unwrap();
+    let x: Vec<f64> = pcm.chunks_exact(4).map(|f| i16::from_le_bytes([f[0], f[1]]) as f64 / 32768.0).collect();
+    let r = Station::new().receiver();
+    r.feed(&x);
+    r.feed(&vec![0.0; 48000]);
+    r.flush();
+    while r.next_event().is_some() {}
+    let pic = r.av1_picture().expect("an AV1 picture");
+    assert!(pic.complete());
+    assert_eq!(pic.rgb, phonon_core::av1_picture::decode(&objects[1], w, h, 2).unwrap().rgb);
+}
+
+/// Layout 5 cut short: the preview (sent first, with repair) arrived, the picture did not
+/// all: the rows that are not exact show the preview scaled up (near the picture, not
+/// grey) and the exact rows stay the picture's own.
+#[test]
+fn av1_picture_with_preview_cut_short() {
+    let (w, h) = (128usize, 192usize);
+    // smooth (a preview can only show what a quarter size keeps)
+    let rgb: Vec<u8> = (0..w * h).flat_map(|i| {
+        let (x, y) = (i % w, i / w);
+        [(x * 2) as u8, y as u8, ((x + y) / 2) as u8]
+    }).collect();
+    let t = Transmitter::new();
+    t.set_picture_av1(&rgb, w, h, 80.0, 3, true).unwrap();
+    build(&t, BuildOptions { depth: 1, ..plain("air-16qam") });
+    let objects = t.tx().objects.clone();
+    let pcm = t.signal_pcm16("both", 0.8, false).unwrap();
+    let x: Vec<f64> = pcm.chunks_exact(4).map(|f| i16::from_le_bytes([f[0], f[1]]) as f64 / 32768.0).collect();
+    let r = Station::new().receiver();
+    r.feed(&x[..x.len() * 2 / 5]);
+    r.feed(&vec![0.0; 3 * 48000]);
+    r.flush();
+    while r.next_event().is_some() {}
+    let pic = r.av1_picture().expect("an AV1 picture");
+    let sent = phonon_core::av1_picture::decode(&objects[1], w, h, 3).unwrap();
+    assert!(!pic.complete(), "the cut lost nothing: {} B preview, {} B picture", objects[0].len(), objects[1].len());
+    let w3 = w * 3;
+    let mut far = 0u64;
+    let mut n = 0u64;
+    for y in 0..h {
+        let row = &pic.rgb[y * w3..(y + 1) * w3];
+        if pic.exact[y] {
+            assert_eq!(row, &sent.rgb[y * w3..(y + 1) * w3], "row {y} marked exact");
+        } else {
+            far += row.iter().zip(&rgb[y * w3..(y + 1) * w3]).map(|(a, b)| (*a as i64 - *b as i64).unsigned_abs()).sum::<u64>();
+            n += w3 as u64;
+        }
+    }
+    assert!(n > 0);
+    // mid-grey would be ~50 away on average here; the preview scaled up a few
+    assert!(far / n < 12, "rows not exact: {} away from the picture on average", far / n);
+}
+
 /// A sealed AV1 picture goes whole as a real .avif inside the sealed file; the receiver
 /// opens it with the passphrase and the core decodes the .avif (DECISIONS E9).
 #[test]
@@ -283,7 +360,7 @@ fn av1_picture_sealed_as_avif() {
     let (w, h) = (96usize, 64usize);
     let rgb: Vec<u8> = (0..w * h).flat_map(|i| [(i % w * 2) as u8, (i / w * 3) as u8, 90]).collect();
     let t = Transmitter::new();
-    t.set_picture_av1(&rgb, w, h, 70.0, 4).unwrap();
+    t.set_picture_av1(&rgb, w, h, 70.0, 4, true).unwrap();
     build(&t, BuildOptions { passphrase: "pw".into(), ..plain("air-16qam") });
     assert_eq!(t.tx().codec, phonon_core::packet::CODEC_FILE);
     let pcm = t.signal_pcm16("both", 0.8, false).unwrap();

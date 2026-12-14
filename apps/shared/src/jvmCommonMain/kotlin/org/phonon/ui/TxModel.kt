@@ -67,7 +67,7 @@ const val RECENT_SLOTS = 6
 @OptIn(ExperimentalEncodingApi::class)
 /** The picture modes the transmit screens offer: (value, label). AV1 (codec 3) first,
  *  then the WebP forms (Pictures.encodePicture). */
-val PICTURE_MODES = listOf("av1-4" to "AV1, 4 strips", "av1-8" to "AV1, 8 strips", "av1" to "AV1, whole picture",
+val PICTURE_MODES = listOf("av1-4p" to "AV1, preview + 4 strips", "av1-4" to "AV1, 4 strips", "av1-8" to "AV1, 8 strips", "av1" to "AV1, whole picture",
     "whole" to "WebP, whole picture", "hybrid" to "WebP, hybrid (preview + 2×2 tiles)", "tiles" to "WebP, 2×2 tiles",
     "strips" to "WebP, 4 strips (top down)")
 

@@ -293,9 +293,11 @@ def test_header_from_spec():
     rng = random.Random(4)
     ids, fecs = TABLES["modem_ids"], TABLES["fec_ids"]
     names = [n for n in ids if n]
-    for _ in range(30):
+    for i in range(30):
         modem = rng.choice(names)
         lay = (1, rng.randrange(1, 4097), rng.randrange(1, 4097), rng.randrange(1, 16), rng.randrange(1, 16))
+        if i < 2:  # an AV1 stream (10.1) and the same with a preview (10.2): 1 object, 2 strips
+            lay = (4 + i, 64, 48, 1, 2)
         fec, depth = rng.choice([f for f in fecs if f]), rng.randrange(1, 256)
         rv = 0 if fec.endswith("-reg") else rng.randrange(4)  # 5G NR codes only (7.2)
         n_blocks, first, image_id, total = (rng.randrange(256), rng.randrange(65536),

@@ -74,7 +74,7 @@ pub struct Header {
 
 /// Why a layout from a header is refused ("" = fine).
 pub fn layout_problem(mode: u8, width: u32, height: u32) -> String {
-    if mode == 1 || mode == 2 || mode == 4 {
+    if mode == 1 || mode == 2 || mode == 4 || mode == 5 {
         if !(1..=MAX_SIDE).contains(&width) || !(1..=MAX_SIDE).contains(&height) {
             return format!("picture size {width} x {height} outside 1..{MAX_SIDE}");
         }
@@ -99,7 +99,7 @@ pub fn encode(h: &Header) -> Result<Vec<u8>, String> {
     if l.cols > 15 || l.rows > 15 {
         return Err(format!("{} x {} tiles (at most 15 x 15)", l.cols, l.rows));
     }
-    if l.mode == crate::picture::LAYOUT_STREAM && (l.cols == 0 || !crate::av1_picture::strips_valid(l.height as usize, l.rows as usize)) {
+    if crate::picture::is_stream(l.mode) && (l.cols == 0 || !crate::av1_picture::strips_valid(l.height as usize, l.rows as usize)) {
         return Err(format!("{} strips in {} objects do not fit {} rows", l.rows, l.cols, l.height));
     }
     // only the 5G NR codes have redundancy versions (the regular ones send rv 0)
@@ -149,14 +149,14 @@ fn decode_with(coded: &[u8], erasures: Option<&[usize]>, newer: &mut Vec<Newer>)
     }
     let fec = FEC_IDS.get(fec_id as usize).copied().flatten();
     if version == VERSION && modem_id as usize >= MODEM_IDS.len() && fec.is_some()
-        && depth != 0 && rv <= 3 && mode <= 4 {
+        && depth != 0 && rv <= 3 && mode <= 5 {
         newer.push(Newer::ModemId(modem_id));
     }
     // a retired FEC id (0, packet RS), rv > 3 or rv != 0 with a code that has no
     // redundancy versions (the regular ones), a reserved byte other than 0: garbage (PROTOCOL 5.1)
     let has_rv = fec.is_some_and(|f| crate::ldpc::full_of(f).is_some());
     if version != VERSION || modem_id as usize >= MODEM_IDS.len() || fec.is_none()
-        || depth == 0 || rv > 3 || (rv != 0 && !has_rv) || mode > 4
+        || depth == 0 || rv > 3 || (rv != 0 && !has_rv) || mode > 5
         || !layout_problem(mode, width as u32, height as u32).is_empty()
         // the old custom-band bytes must be 0: anything else is garbage (PROTOCOL 5.2)
         || lo != 0 || hi != 0 {
@@ -168,7 +168,7 @@ fn decode_with(coded: &[u8], erasures: Option<&[usize]>, newer: &mut Vec<Newer>)
     let modem = MODEM_IDS[modem_id as usize]?.to_string();
     let layout = Layout { mode, width, height, cols: (grid >> 4).max(1), rows: (grid & 0xF).max(1) };
     // a stream of strips (codec 3): 1..15 objects, strips that fit the height (PROTOCOL 10.1)
-    if mode == crate::picture::LAYOUT_STREAM && (grid >> 4 == 0 || !crate::av1_picture::strips_valid(height as usize, layout.rows as usize)) {
+    if crate::picture::is_stream(mode) && (grid >> 4 == 0 || !crate::av1_picture::strips_valid(height as usize, layout.rows as usize)) {
         return None;
     }
     Some(Header { modem, fec: fec?.to_string(), depth, n_blocks,

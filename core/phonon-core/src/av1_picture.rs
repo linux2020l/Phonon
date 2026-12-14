@@ -25,6 +25,12 @@
 //! two decodes part (measured, DESIGN E49: 0 wrong of 3551 holes; "8 rows less" was wrong
 //! 38 times, by up to 56 rows). The rows below are not shown (masked). The strips below a
 //! hole are not touched by it.
+//!
+//! Layout 5 (PROTOCOL 10.2, DECISIONS E11) adds a preview in its own object before the
+//! stream: the picture at a quarter of each side, a stream of one strip in the same format.
+//! It is small (PREVIEW_SHARE of the bytes) and gets as much again in repair, so it
+//! usually arrives when the picture does not; the receiver shows it scaled up wherever the
+//! picture's rows are not exact (DESIGN E51).
 
 use crate::av1;
 
@@ -347,6 +353,92 @@ impl Assembler {
             }
         }
         Picture { width: self.width, height: self.height, rgb, exact }
+    }
+}
+
+/// Transmitter policy (DESIGN E51): the preview of layout 5 gets about this share of the
+/// picture's bytes (and as much again in repair symbols, tx::object_repairs).
+pub const PREVIEW_SHARE: f64 = 0.025;
+
+/// The preview's size for a picture (PROTOCOL 10.2): a quarter on each side, rounded up.
+pub fn preview_size(width: usize, height: usize) -> (usize, usize) {
+    (width.div_ceil(4), height.div_ceil(4))
+}
+
+/// The picture shrunk to its preview size: each preview pixel the mean of the (up to) 4 x 4
+/// pixels it covers. Transmitter policy (any preview of the right size is valid).
+pub fn downscale(rgb: &[u8], width: usize, height: usize) -> Vec<u8> {
+    let (pw, ph) = preview_size(width, height);
+    let mut out = Vec::with_capacity(pw * ph * 3);
+    for py in 0..ph {
+        let ys = 4 * py..(4 * py + 4).min(height);
+        for px in 0..pw {
+            let xs = 4 * px..(4 * px + 4).min(width);
+            let n = (ys.len() * xs.len()) as u32;
+            for c in 0..3 {
+                let sum: u32 = ys.clone().flat_map(|y| xs.clone().map(move |x| rgb[(y * width + x) * 3 + c] as u32)).sum();
+                out.push(((sum + n / 2) / n) as u8);
+            }
+        }
+    }
+    out
+}
+
+/// The preview of layout 5 (PROTOCOL 10.2): the picture shrunk to its preview size, as a
+/// stream of one strip, at the highest quality whose bytes stay within `target` (8 halvings
+/// of 1..100: a preview is small, each try takes milliseconds); quality 1 if even that is
+/// over.
+pub fn encode_preview(rgb: &[u8], width: usize, height: usize, target: usize) -> Result<Vec<u8>, String> {
+    if rgb.len() != width * height * 3 || width == 0 {
+        return Err("RGB size does not match".into());
+    }
+    let (pw, ph) = preview_size(width, height);
+    let small = downscale(rgb, width, height);
+    let (mut lo, mut hi) = (1.0f32, 100.0f32);
+    let mut best = encode(&small, pw, ph, lo, 1, 1)?;
+    if best.len() > target {
+        return Ok(best);
+    }
+    for _ in 0..7 {
+        let q = (lo + hi) / 2.0;
+        let s = encode(&small, pw, ph, q, 1, 1)?;
+        if s.len() <= target {
+            best = s;
+            lo = q;
+        } else {
+            hi = q;
+        }
+    }
+    Ok(best)
+}
+
+impl Picture {
+    /// The rows that are not exact, filled from the decoded preview (a quarter-size picture
+    /// of the same scene, layout 5) scaled up bilinearly; the exact rows stay as they are
+    /// and `exact` is not changed. Receiver behaviour.
+    pub fn fill_from_preview(&mut self, preview: &Picture) {
+        let (pw, ph) = (preview.width, preview.height);
+        if pw == 0 || ph == 0 || preview.rgb.len() != pw * ph * 3 {
+            return;
+        }
+        // preview pixel i covers picture pixels 4i .. 4i+3: its centre is at 4i + 1.5
+        let axis = |x: usize, n: usize| -> (usize, usize, f32) {
+            let f = ((x as f32 - 1.5) / 4.0).clamp(0.0, (n - 1) as f32);
+            let i = f.floor() as usize;
+            (i, (i + 1).min(n - 1), f - i as f32)
+        };
+        let xs: Vec<(usize, usize, f32)> = (0..self.width).map(|x| axis(x, pw)).collect();
+        for y in (0..self.height).filter(|&y| !self.exact[y]) {
+            let (y0, y1, fy) = axis(y, ph);
+            for (x, &(x0, x1, fx)) in xs.iter().enumerate() {
+                for c in 0..3 {
+                    let p = |yy: usize, xx: usize| preview.rgb[(yy * pw + xx) * 3 + c] as f32;
+                    let top = p(y0, x0) * (1.0 - fx) + p(y0, x1) * fx;
+                    let bottom = p(y1, x0) * (1.0 - fx) + p(y1, x1) * fx;
+                    self.rgb[(y * self.width + x) * 3 + c] = (top * (1.0 - fy) + bottom * fy).round() as u8;
+                }
+            }
+        }
     }
 }
 

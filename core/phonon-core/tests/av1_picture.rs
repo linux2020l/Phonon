@@ -130,3 +130,43 @@ fn updates_only_grow() {
     assert_eq!(before, H, "every byte known: the whole picture");
     assert!(Assembler::new(W, H, 16).is_none() && Assembler::new(0, H, 4).is_none());
 }
+
+/// Layout 5's preview (PROTOCOL 10.2): a quarter on each side (rounded up), a stream of one
+/// strip within the byte target, and when shown it fills only the rows not exact, close to
+/// the picture (scaled up from a quarter size).
+#[test]
+fn preview_of_layout_5() {
+    use phonon_core::av1_picture::{downscale, encode_preview, preview_size};
+    assert_eq!(preview_size(640, 480), (160, 120));
+    assert_eq!(preview_size(641, 3), (161, 1));
+    let rgb = test_card();
+    let small = downscale(&rgb, W, H);
+    assert_eq!(small.len(), 160 * 120 * 3);
+    // a 4 x 4 block of one colour stays that colour
+    let flat = vec![200u8; 8 * 8 * 3];
+    assert!(downscale(&flat, 8, 8).iter().all(|&v| v == 200));
+    let stream = encode(&rgb, W, H, 60.0, 4, 4).unwrap();
+    let target = stream.len() * 25 / 1000;
+    let pre = encode_preview(&rgb, W, H, target).unwrap();
+    // within the target, or quality 1 when even that is over (this busy card: ~4.6 %)
+    let least = encode_preview(&rgb, W, H, 0).unwrap();
+    assert!(pre.len() <= target || pre == least, "{} B over the target {target} B", pre.len());
+    let roomy = encode_preview(&rgb, W, H, 2000).unwrap();
+    assert!(roomy.len() <= 2000 && roomy.len() > least.len());
+    let p = decode(&pre, 160, 120, 1).unwrap();
+    // the picture with only its first strip: the rest filled from the preview
+    let s = strip_height(H, 4);
+    let first = split(&stream, 4).unwrap()[1].0;
+    let mut known = vec![false; stream.len()];
+    known[..first].iter_mut().for_each(|k| *k = true);
+    let mut pic = Assembler::new(W, H, 4).unwrap().update(&stream, &known);
+    let before = pic.clone();
+    pic.fill_from_preview(&p);
+    assert_eq!(pic.exact, before.exact);
+    let w3 = W * 3;
+    assert!(pic.exact[..s].iter().all(|&e| e) && !pic.exact[s]);
+    assert_eq!(pic.rgb[..s * w3], before.rgb[..s * w3], "exact rows changed");
+    let grey = psnr(&before.rgb[s * w3..], &rgb[s * w3..]);
+    let filled = psnr(&pic.rgb[s * w3..], &rgb[s * w3..]);
+    assert!(filled > grey + 5.0, "rows below the strip: grey {grey:.1} dB, from the preview {filled:.1} dB");
+}

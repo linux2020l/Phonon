@@ -73,6 +73,7 @@ replaced (text kept at the end).
 | E8 | AV1 pictures decoded by dav1d with Phonon's keep-partial patch | active | 2026-12-14 |
 | E9 | Codec 3: an AV1 picture in strips, one stream, one fountain code (layout 4); the apps' default | active (TX-15) | 2026-12-14 |
 | E10 | The AV1 encoder with its assembly and threads (same bits, 2.5-4.5x); strips stay one thread | active | 2026-12-14 |
+| E11 | Layout 5: an AV1 picture with a quarter-size preview first, its own object with 100 % repair | active (TX-16, RX-30) | 2026-12-14 |
 | F1 | Line scan over OFDM replaced the DCT analog | active | |
 | F2 | Analog shown while it arrives, 4 fronts | active | |
 | F3 | `air-analog` name; neural modems as their own family | active | 2026-11-29 |
@@ -974,6 +975,34 @@ the encoder's 2.5x is worth nasm on the PC).
 `nasm-rs` as a build dependency (MIT / Apache-2.0); rayon was already in the tree.
 **Evidence**: DESIGN E50; `cargo run --release -p phonon-core --example av1_speed --
 ../samples/test_card_full.png` prints times and stream hashes.
+
+### E11. Layout 5: an AV1 picture with a preview first (TX-16, RX-30, 2026-12-14)
+**Decision** (the author): a new layout_mode 5 (PROTOCOL 10.2) for codec 3: object 0 = the
+picture at a quarter of each side as a one-strip AV1 stream, objects 1.. = the picture's
+stream of layout 4 unchanged. Transmitter policy: the preview ~2.5 % of the picture's bytes
+with 100 % repair (as the hybrid preview), sent first, same modem. The receiver shows the
+preview scaled up wherever the picture's rows are not exact. The apps offer "AV1, preview
++ 4 strips" beside the other AV1 modes.
+**Why**: codec stage 2 asked for "a robust codec"; measured instead of assumed (DESIGN
+E51): when the fountain code does not complete, today's AV1 shows nearly nothing (~10 dB,
+a strip stops at its first hole), JPEG 2000 shows the whole picture coarser (23 dB from 10
+% of the bytes) but is 5 dB worse whole; AV1 with a small preview first is as good as
+JPEG 2000 under losses and 4.6 dB better whole. As its own object with repair the preview
+survives random losses (20 % lost: 12.6 -> 22 dB) for 0.8 dB in all against plain AV1 whole.
+Structure instead of another codec: no new library, the same decoder.
+**Rejected**: the preview inside the stream as one more strip (no repair of its own: falls
+with the first lost symbol, E51 table); JPEG 2000 as the robust codec (postponed, ROADMAP);
+JPEG with restart markers, JPEG XL (E51); the hybrid's more robust modem for the preview
+(a second part: not measured yet, later if a weak-signal case asks for it); a preview size
+chosen by the sender (fixed quarter: nothing to signal, one rule for any picture).
+**Cost**: ~5 % of the bytes (0.8 dB whole at equal airtime); a small busy picture's preview
+can be over its share (quality 1: the 640x480 test card ~4.6 %); old receivers (RX-29)
+refuse the header (layout_mode > 4: not frozen, no compatibility kept).
+**Evidence**: DESIGN E51; `cargo test -p phonon-core --test av1_picture`
+(`preview_of_layout_5`), phonon-api `av1_picture_with_preview_through_the_api` and
+`av1_picture_with_preview_cut_short` (through the signal, cut at 2/5: the rows not exact
+show the preview), desktopTest `av1PictureWithPreviewSentAndShown`, vectors
+`header_stream_preview`, `av1_preview_16x12`, `av1_preview_planes_16x12`.
 
 ## F. Analog and neural pictures
 

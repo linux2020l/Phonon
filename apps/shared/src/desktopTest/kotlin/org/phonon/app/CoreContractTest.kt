@@ -274,4 +274,22 @@ class CoreContractTest {
         assertNotNull(sealed)
         assertEquals(320 to 240, sealed.width to sealed.height)
     }
+
+    /** "AV1, preview + 4 strips" (layout 5, DESIGN E51): two parts (preview, picture),
+     *  received and shown by the same path as layout 4. */
+    @Test
+    fun av1PictureWithPreviewSentAndShown() {
+        val card = java.io.File("../../samples/test_card.png").readBytes()
+        val set = Pictures.encodePicture(tx, card, "av1-4p", 1, 1, 320, 240, 50, false, "air-16qam")
+        assertEquals(2, set.partSizes().size, set.toString())
+        tx.build(BuildOptions("air-16qam"))
+        val shown = heard { rx ->
+            assertEquals(Pictures.LAYOUT_STREAM_PREVIEW, rx.parts().layout?.mode)
+            rx.picturePixels(full = true)
+        }
+        assertNotNull(shown)
+        assertEquals(320 to 240, shown.width to shown.height)
+        assertEquals(4, Pictures.av1Strips("av1-4p", 240))
+        assertTrue(Pictures.av1Preview("av1-4p") && !Pictures.av1Preview("av1-4"))
+    }
 }

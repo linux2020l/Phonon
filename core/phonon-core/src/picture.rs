@@ -14,6 +14,14 @@ pub const LAYOUT_PREVIEW: u8 = 2;
 pub const LAYOUT_FILE: u8 = 3;
 /// A picture as one stream of strips (codec 3, PROTOCOL 10.1): grid = (objects << 4) | strips.
 pub const LAYOUT_STREAM: u8 = 4;
+/// The same with a preview (PROTOCOL 10.2): object 0 = the preview's stream, objects
+/// 1 ..= cols = the picture's stream; grid as layout 4.
+pub const LAYOUT_STREAM_PREVIEW: u8 = 5;
+
+/// Layout 4 or 5: an AV1 picture stream (codec 3).
+pub fn is_stream(mode: u8) -> bool {
+    mode == LAYOUT_STREAM || mode == LAYOUT_STREAM_PREVIEW
+}
 pub const PREVIEW_SCALE: u32 = 4;
 pub const PREVIEW_QUALITY: u32 = 20;
 pub const STRIP_HEIGHT: u32 = 64;
@@ -133,8 +141,12 @@ pub fn object_label(l: Option<&Layout>, obj: usize) -> String {
     if l.mode == LAYOUT_FILE {
         return if crate::receiver::n_objects(l) == 1 { "file".into() } else { format!("part {}", obj + 1) };
     }
-    if l.mode == LAYOUT_STREAM {
-        return if l.cols == 1 { "picture".into() } else { format!("part {}", obj + 1) };
+    if is_stream(l.mode) {
+        let first = usize::from(l.mode == LAYOUT_STREAM_PREVIEW);
+        if obj < first {
+            return "preview".into();
+        }
+        return if l.cols == 1 { "picture".into() } else { format!("part {}", obj - first + 1) };
     }
     let mut obj = obj;
     if l.mode == LAYOUT_PREVIEW {

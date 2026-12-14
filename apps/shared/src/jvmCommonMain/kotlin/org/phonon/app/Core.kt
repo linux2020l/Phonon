@@ -89,9 +89,10 @@ class CoreTransmitter : AutoCloseable {
 
     /** An AV1 picture (codec 3, DECISIONS E9): [rgb] = width x height x 3 bytes, [quality]
      *  1..100, [strips] 1..15 (1 = whole). The core encodes it (all cores) and returns its
-     *  preview: the stream decoded, what a receiver sees. */
-    fun setPictureAv1(rgb: ByteArray, width: Int, height: Int, quality: Int, strips: Int): ContentSet =
-        typed(strWith("set_picture_av1", arrayOf(rgb), width, height, quality, strips))
+     *  preview: the stream decoded, what a receiver sees. [preview]: a quarter-size picture
+     *  sent first with its own repair (layout 5, DESIGN E51). */
+    fun setPictureAv1(rgb: ByteArray, width: Int, height: Int, quality: Int, strips: Int, preview: Boolean): ContentSet =
+        typed(strWith("set_picture_av1", arrayOf(rgb), width, height, quality, strips, preview))
 
     /** A picture for an analog modem: [rgb] = width x height x 3 bytes. */
     fun setAnalog(rgb: ByteArray, width: Int, height: Int, grey: Boolean, quality: Int): ContentSet =
@@ -330,8 +331,9 @@ class CoreReceiver(private val listener: RxListener) {
             return PlatformImages.decode(data, if (full) 1 else Pictures.displaySample(w, h))
         }
         val layout = parts.layout ?: return null
-        if (layout.mode == Pictures.LAYOUT_STREAM) {
-            // an AV1 picture (codec 3): the core assembles and decodes it (rows not exact grey)
+        if (Pictures.isStream(layout.mode)) {
+            // an AV1 picture (codec 3): the core assembles and decodes it (rows not exact grey,
+            // or the preview scaled up: layout 5)
             val png = av1Png().takeIf { it.isNotEmpty() } ?: return null
             return PlatformImages.decode(png, if (full) 1 else Pictures.displaySample(layout.width, layout.height))
         }

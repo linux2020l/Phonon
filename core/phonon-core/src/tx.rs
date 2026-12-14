@@ -293,7 +293,7 @@ pub fn schedule(sizes: &[usize], repairs: &[f64], p: &TxParams, first_esi: Optio
 /// down, a file and a stream of strips in order).
 pub fn send_order(l: &Layout) -> Vec<usize> {
     let n = n_objects(l);
-    if l.mode == LAYOUT_FILE || l.mode == crate::picture::LAYOUT_STREAM {
+    if l.mode == LAYOUT_FILE || crate::picture::is_stream(l.mode) {
         return (0..n).collect();
     }
     let first = usize::from(l.mode == LAYOUT_PREVIEW);
@@ -317,11 +317,11 @@ pub fn send_order(l: &Layout) -> Vec<usize> {
     (0..first).chain(tiles.into_iter().map(|i| first + i)).collect()
 }
 
-/// Repair fraction per object (PROTOCOL 9): the preview of a hybrid picture gets extra
-/// protection.
+/// Repair fraction per object (PROTOCOL 9): the preview of a hybrid picture (layout 2) or
+/// of an AV1 picture (layout 5) gets extra protection.
 pub fn object_repairs(l: &Layout, sizes: &[usize], p: &TxParams) -> Vec<f64> {
     let mut r = vec![p.repair_fraction; sizes.len()];
-    if l.mode == LAYOUT_PREVIEW {
+    if (l.mode == LAYOUT_PREVIEW || l.mode == crate::picture::LAYOUT_STREAM_PREVIEW) && !sizes.is_empty() {
         let k = packet::n_source(sizes[0], p.packet_size()) as f64;
         r[0] = PREVIEW_REPAIR_FRACTION.max(PREVIEW_MIN_REPAIR / k).max(p.repair_fraction);
     }

@@ -106,6 +106,11 @@ object Pictures {
     const val LAYOUT_IMAGE = 1
     /** codec 3's picture stream (AV1 strips, PROTOCOL 10.1): shown by the core's av1_png */
     const val LAYOUT_STREAM = 4
+    /** the same with a preview first (object 0, PROTOCOL 10.2) */
+    const val LAYOUT_STREAM_PREVIEW = 5
+
+    /** Layout 4 or 5: an AV1 picture stream, assembled by the core. */
+    fun isStream(mode: Int) = mode == LAYOUT_STREAM || mode == LAYOUT_STREAM_PREVIEW
     const val LAYOUT_PREVIEW = 2
     private const val LAYOUT_RAW = 0
     private const val LAYOUT_FILE = 3
@@ -327,7 +332,8 @@ object Pictures {
         val pic = if (grey) grey(scaled) else scaled
         if (isAv1(mode)) {
             // AV1 (codec 3): the core encodes the strips and gives the preview (the stream decoded)
-            return tx.setPictureAv1(rgbBytes(pic), w, h, quality, av1Strips(mode, h)).copy(orig = orig, sent = plan.sent)
+            return tx.setPictureAv1(rgbBytes(pic), w, h, quality, av1Strips(mode, h), av1Preview(mode))
+                .copy(orig = orig, sent = plan.sent)
         }
         val layout = plan.layout
         val tiles = layout.boxes.map { b ->
@@ -347,13 +353,17 @@ object Pictures {
             preview = composed?.let { Base64.encode(PlatformImages.png(it)) } ?: "")
     }
 
-    /** The AV1 picture modes (codec 3): "av1" whole, "av1-4" / "av1-8" in strips. */
+    /** The AV1 picture modes (codec 3): "av1" whole, "av1-4" / "av1-8" in strips,
+     *  "av1-4p" 4 strips after a preview (layout 5, PROTOCOL 10.2). */
     fun isAv1(mode: String) = mode == "av1" || mode.startsWith("av1-")
+
+    /** Whether an AV1 mode sends a preview first (its name ends in "p"). */
+    fun av1Preview(mode: String) = isAv1(mode) && mode.endsWith("p")
 
     /** The strips of an AV1 mode for a picture [h] rows high: fewer when the picture is too
      *  low for that many (PROTOCOL 10.1: no strip of filling only). */
     fun av1Strips(mode: String, h: Int): Int {
-        var n = mode.substringAfter("av1-", "1").toIntOrNull()?.coerceIn(1, 15) ?: 1
+        var n = mode.substringAfter("av1-", "1").removeSuffix("p").toIntOrNull()?.coerceIn(1, 15) ?: 1
         fun valid(n: Int): Boolean { val s = 8 * ((h + 8 * n - 1) / (8 * n)); return (n - 1) * s < h }
         while (n > 1 && !valid(n)) n--
         return n

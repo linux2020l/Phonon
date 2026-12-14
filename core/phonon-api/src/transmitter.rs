@@ -44,9 +44,10 @@ struct Tx {
     plain: Option<(Layout, Vec<Vec<u8>>, u8)>,
     /// the whole picture as one WebP (sent as a file when sealed or signed)
     whole_webp: Option<Vec<u8>>,
-    /// an AV1 picture (codec 3): its stream of strips and its layout (cols = 1 here: the
-    /// objects are cut at build, for the modem's symbol size, [`av1_objects`])
-    av1: Option<(Arc<Vec<u8>>, Layout)>,
+    /// an AV1 picture (codec 3): its stream of strips, its layout (cols = 1 here: the
+    /// objects are cut at build, for the modem's symbol size, [`av1_objects`]) and, for
+    /// layout 5, its preview's stream
+    av1: Option<(Arc<Vec<u8>>, Layout, Option<Arc<Vec<u8>>>)>,
     /// the AV1 picture's RGB and quality: sealed or signed, it is sent whole as an .avif
     /// file, encoded at build (only then)
     av1_rgb: Option<(Arc<Vec<u8>>, f32)>,
@@ -328,12 +329,14 @@ pub struct Transmitter {
 
 /// An AV1 picture's stream cut into objects for `symbol_size` (as a file's bytes,
 /// filedata::split: at most 2048 symbols each, nearly equal) and its layout (cols = their
-/// number; the header has 4 bits for it, PROTOCOL 10.1).
-fn av1_objects(stream: &[u8], l: Layout, symbol_size: usize) -> Result<(Layout, Vec<Vec<u8>>)> {
+/// number; the header has 4 bits for it, PROTOCOL 10.1); layout 5: the preview as object 0
+/// before them (PROTOCOL 10.2).
+fn av1_objects(stream: &[u8], l: Layout, preview: Option<&[u8]>, symbol_size: usize) -> Result<(Layout, Vec<Vec<u8>>)> {
     let objects = ic::filedata::split(stream, symbol_size).filter(|o| o.len() <= 15)
         .ok_or_else(|| invalid(format!("the AV1 picture ({} bytes) is too big for this modem: lower its quality",
                                        stream.len())))?;
-    Ok((Layout { cols: objects.len() as u8, ..l }, objects))
+    let l = Layout { cols: objects.len() as u8, ..l };
+    Ok((l, preview.map(|p| p.to_vec()).into_iter().chain(objects).collect()))
 }
 
 impl Transmitter {
@@ -370,25 +373,43 @@ impl Transmitter {
     /// An AV1 picture to send (codec 3, av1_picture): RGB at w x h, quality 1..100 (the
     /// encoder's scale; no size search), `strips` strips (1..15: more = a lost piece costs
     /// fewer rows, the bytes grow a little). Encoded once, here (all cores, a strip each);
-    /// the preview is the stream decoded.
-    pub fn set_picture_av1(&self, rgb: &[u8], w: usize, h: usize, quality: f32, strips: usize) -> Result<ContentSet> {
+    /// the preview is the stream decoded. `preview`: layout 5, a quarter-size picture of
+    /// ~2.5 % of the bytes sent first with as much again in repair (PROTOCOL 10.2, DESIGN
+    /// E51: something to show when the transmission does not complete).
+    pub fn set_picture_av1(&self, rgb: &[u8], w: usize, h: usize, quality: f32, strips: usize, preview: bool)
+                           -> Result<ContentSet> {
         if rgb.len() != w * h * 3 {
             return Err(invalid("RGB size does not match"));
         }
-        let problem = ic::header::layout_problem(ic::picture::LAYOUT_STREAM, w as u32, h as u32);
+        let mode = if preview { ic::picture::LAYOUT_STREAM_PREVIEW } else { ic::picture::LAYOUT_STREAM };
+        let problem = ic::header::layout_problem(mode, w as u32, h as u32);
         if !problem.is_empty() || !ic::av1_picture::strips_valid(h, strips) || !(1.0..=100.0).contains(&quality) {
             return Err(invalid(format!("an AV1 picture {w}x{h} in {strips} strips at quality {quality}: {problem}")));
         }
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
         let stream = ic::av1_picture::encode(rgb, w, h, quality, strips, threads).map_err(invalid)?;
         let pic = ic::av1_picture::decode(&stream, w, h, strips).map_err(invalid)?;
-        let l = Layout { mode: ic::picture::LAYOUT_STREAM, width: w as u16, height: h as u16, cols: 1, rows: strips as u8 };
-        let bytes = stream.len();
-        self.tx().replace(Tx { layout: l, codec: ic::packet::CODEC_AV1, av1: Some((Arc::new(stream), l)),
+        let pre = if preview {
+            let target = (stream.len() as f64 * ic::av1_picture::PREVIEW_SHARE).ceil() as usize;
+            Some(ic::av1_picture::encode_preview(rgb, w, h, target).map_err(invalid)?)
+        } else {
+            None
+        };
+        let l = Layout { mode, width: w as u16, height: h as u16, cols: 1, rows: strips as u8 };
+        let stream_len = stream.len();
+        let bytes = stream_len + pre.as_ref().map_or(0, |p| p.len());
+        let mut parts = Vec::new();
+        if let Some(p) = &pre {
+            parts.push(("preview".to_string(), p.len()));
+        }
+        parts.push(("picture".to_string(), stream.len()));
+        let with = pre.as_ref().map_or(String::new(), |p| format!(" + preview {}", ic::filedata::describe_size(p.len())));
+        self.tx().replace(Tx { layout: l, codec: ic::packet::CODEC_AV1,
+                               av1: Some((Arc::new(stream), l, pre.map(Arc::new))),
                                av1_rgb: Some((Arc::new(rgb.to_vec()), quality)), ..Tx::default() });
-        Ok(ContentSet { sent: Some([w, h]), bytes, parts: vec![("picture".into(), bytes)],
-                        size_text: Some(format!("AV1 picture {w}x{h}, {strips} strip(s), quality {quality:.0}: {}",
-                                                ic::filedata::describe_size(bytes))),
+        Ok(ContentSet { sent: Some([w, h]), bytes, parts,
+                        size_text: Some(format!("AV1 picture {w}x{h}, {strips} strip(s), quality {quality:.0}: {}{with}",
+                                                ic::filedata::describe_size(stream_len))),
                         preview: Some(ic::image::png_rgb(&pic.rgb, w, h)), ..ContentSet::default() })
     }
 
@@ -541,7 +562,7 @@ impl Transmitter {
         let p = params(modem)?;
         // an AV1 picture: its objects for this modem's symbol size
         let av1 = match &t.av1 {
-            Some((stream, l)) => Some(av1_objects(stream, *l, p.symbol_size())?),
+            Some((stream, l, pre)) => Some(av1_objects(stream, *l, pre.as_deref().map(|v| v.as_slice()), p.symbol_size())?),
             None => None,
         };
         let (layout, objects) = match &av1 {
@@ -641,8 +662,8 @@ impl Transmitter {
         p.set_rv(o.rv).map_err(invalid)?;
         let s = if o.sign { Some(station.signer()?) } else { None };
         let plain = match av1 {
-            Some((stream, l)) => {
-                let (l, objects) = av1_objects(&stream, l, p.symbol_size())?;
+            Some((stream, l, pre)) => {
+                let (l, objects) = av1_objects(&stream, l, pre.as_deref().map(|v| v.as_slice()), p.symbol_size())?;
                 Some((l, objects, ic::packet::CODEC_AV1))
             }
             None => plain,

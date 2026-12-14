@@ -39,6 +39,8 @@ struct RxApp {
     /// an AV1 picture's assembler (keeps what each strip decoded to, so a new look decodes
     /// only the strips that got bytes); None: not made yet, or lent to a decode
     av1: Option<ic::av1_picture::Assembler>,
+    /// layout 5: the decoded preview (decoded once, when its object is complete)
+    av1_preview: Option<ic::av1_picture::Picture>,
     file: Option<FileData>,
     saved: String,
     /// the received content's number: +1 with every new layout (an open that ran without
@@ -253,7 +255,7 @@ impl Receiver {
     pub(crate) fn new(station: Station, memory: Locked<ic::rx::RxMemory>) -> Receiver {
         let rx = ic::stream::StreamReceiver::new(true, true, Some(memory));
         Receiver { station, state: Locked::new(RxApp {
-            rx, status: Default::default(), layout: None, objects: BTreeMap::new(), partial: BTreeMap::new(), partial_known: BTreeMap::new(), av1: None, file: None,
+            rx, status: Default::default(), layout: None, objects: BTreeMap::new(), partial: BTreeMap::new(), partial_known: BTreeMap::new(), av1: None, av1_preview: None, file: None,
             saved: String::new(), content: 0, failed: vec![], pending: VecDeque::new(), sstv: ic::sstv::Live::new(true),
             sstv_pic: None, sstv_shown: false, sstv_done: false, sstv_ended: None, sstv_on: true, wav: None,
                                                      constellation: Default::default() }) }
@@ -405,16 +407,34 @@ impl Receiver {
     /// not known mid-grey; None: not an AV1 picture, or nothing yet. Decoded without the
     /// receiver's lock (a strip is milliseconds, the whole picture tens: the decoder thread
     /// must not wait for it), only the strips that got bytes since the last look.
+    /// Layout 5: the preview (object 0) is decoded once it is complete and fills the rows
+    /// that are not exact yet (scaled up); `exact` still says which rows are the picture's.
     pub fn av1_picture(&self) -> Option<ic::av1_picture::Picture> {
-        let (mut asm, stream, known, content) = self.with(|r| {
-            let l = r.layout.filter(|l| l.mode == ic::picture::LAYOUT_STREAM)?;
+        let (mut asm, stream, known, content, preview, preview_bytes) = self.with(|r| {
+            let l = r.layout.filter(|l| ic::picture::is_stream(l.mode))?;
             let (stream, known) = r.av1_stream(&l)?;
             // (a second look while one runs makes its own: correct, only slower)
             let asm = r.av1.take().or_else(|| ic::av1_picture::Assembler::new(l.width as usize, l.height as usize,
                                                                                l.rows as usize))?;
-            Some((asm, stream, known, r.content))
+            // the preview's bytes only while it is not decoded yet (decoded below, once)
+            let preview_bytes = (l.mode == ic::picture::LAYOUT_STREAM_PREVIEW && r.av1_preview.is_none())
+                .then(|| r.objects.get(&0).cloned()).flatten().map(|b| (b, l));
+            Some((asm, stream, known, r.content, r.av1_preview.clone(), preview_bytes))
         })?;
-        let pic = asm.update(&stream, &known);
+        let mut pic = asm.update(&stream, &known);
+        let preview = preview.or_else(|| {
+            let (b, l) = preview_bytes?;
+            let (pw, ph) = ic::av1_picture::preview_size(l.width as usize, l.height as usize);
+            // a preview that does not decode is shown as none (the picture's rows still are)
+            let p = ic::av1_picture::decode(&b, pw, ph, 1).ok()?;
+            self.with(|r| if r.content == content { r.av1_preview = Some(p.clone()) });
+            Some(p)
+        });
+        if let Some(p) = &preview {
+            if !pic.complete() {
+                pic.fill_from_preview(p);
+            }
+        }
         self.with(|r| if r.content == content && r.av1.is_none() { r.av1 = Some(asm) });
         Some(pic)
     }
@@ -566,12 +586,17 @@ impl RxApp {
 
     /// An AV1 picture's stream as far as known: its objects in order, (bytes, known). An
     /// object not heard at all is a gap as long as the longest one heard (the strips' start
-    /// marks find their places again: av1_picture). None: nothing heard.
+    /// marks find their places again: av1_picture). Layout 5: the stream is objects 1..
+    /// (object 0 is the preview). None: nothing of the stream heard.
     fn av1_stream(&self, l: &Layout) -> Option<(Vec<u8>, Vec<bool>)> {
         let n = ic::receiver::n_objects(l);
-        let gap = self.objects.values().map(|o| o.len()).chain(self.partial.values().map(|p| p.1 as usize)).max()?;
+        let first = u8::from(l.mode == ic::picture::LAYOUT_STREAM_PREVIEW);
+        let gap = self.objects.iter().filter(|(&o, _)| o >= first).map(|(_, d)| d.len())
+            .chain(self.partial.iter().filter(|(&o, _)| o >= first).map(|(_, p)| p.1 as usize)).max();
+        // a complete preview alone is already a picture to show (no rows exact)
+        let gap = gap.or_else(|| (first == 1 && self.objects.contains_key(&0)).then_some(0))?;
         let (mut stream, mut known) = (Vec::new(), Vec::new());
-        for o in 0..n as u8 {
+        for o in first..n as u8 {
             if let Some(d) = self.objects.get(&o) {
                 stream.extend_from_slice(d);
                 known.resize(stream.len(), true);
@@ -651,6 +676,7 @@ impl RxApp {
                         self.partial.clear();
                         self.partial_known.clear();
                         self.av1 = None;
+                        self.av1_preview = None;
                         self.file = None;
                         self.saved.clear();
                         self.content += 1;
