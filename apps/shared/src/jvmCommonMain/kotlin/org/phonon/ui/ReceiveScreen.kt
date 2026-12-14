@@ -405,10 +405,10 @@ private fun rxCellColor(sig: Signal, faint: Color): (MapRowRx, Int, Int) -> Colo
 
 /**
  * The packets in one strip of fixed height under the SNR meter (the author, 2026-12-14): the
- * parts side by side, each as wide as its packets, a gap at each part's K with a small "K"
- * under it where it fits (repair packets after it, lighter). Always there, empty before a
- * transmission, so the status card never changes its height (layout check L5); the line
- * under it says "packets x of K needed". The packets are read while DRAWING only: a new
+ * parts side by side, each as wide as its packets, a gap at each part's K with a small
+ * "K 412" under it where it fits (the packets that part needs; repair packets after it,
+ * lighter). Always there, empty before a transmission, so the status card never changes its
+ * height (layout check L5). The packets are read while DRAWING only: a new
  * packet redraws this canvas and composes nothing (RULES 5 budget, RecomposeBudgetTest).
  */
 @Composable
@@ -417,11 +417,15 @@ private fun RxPacketStrip() {
     val sig = LocalSignal.current
     val faint = MaterialTheme.colorScheme.surfaceVariant
     val cellColor = rxCellColor(sig, faint)
-    // "K" measured once (a text layout per draw would cost on every packet)
+    // "K 412" measured once per value (a text layout per draw would cost on every packet;
+    // a transmission has a few parts, so the cache stays tiny)
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val kColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val kLabel = androidx.compose.runtime.remember(measurer, kColor) {
-        measurer.measure("K", androidx.compose.ui.text.TextStyle(fontSize = 9.sp, color = kColor))
+    val kLabels = androidx.compose.runtime.remember(measurer, kColor) {
+        HashMap<Int, androidx.compose.ui.text.TextLayoutResult>()
+    }
+    fun kLabel(k: Int) = kLabels.getOrPut(k) {
+        measurer.measure("K $k", androidx.compose.ui.text.TextStyle(fontSize = 9.sp, color = kColor))
     }
     androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(24.dp)) {
         @Suppress("UNUSED_VARIABLE") val v = m.mapVersion       // redraw on new packets
@@ -435,17 +439,18 @@ private fun RxPacketStrip() {
         // hundreds was a few pixels, narrower than its K gap: no cells, no "K")
         val least = minOf(12.dp.toPx(), room / rows.size)
         val spread = room - least * rows.size
-        val labelW = kLabel.size.width.toFloat()
         var lastLabelEnd = Float.NEGATIVE_INFINITY
         var x = 0f
         rows.forEach { r ->
             val w = least + spread * r.n.coerceAtLeast(1) / total
             val gapX = drawPacketStrip(x, w, r.n, r.k, strip) { from, until -> cellColor(r, from, until) }
-            // "K" under the gap (kept inside its part at the left edge), unless it would
-            // touch the one before (many narrow parts)
-            val left = maxOf(gapX - labelW / 2, x)
-            if (!gapX.isNaN() && left > lastLabelEnd + 2.dp.toPx() && left + labelW <= size.width) {
-                drawText(kLabel, topLeft = Offset(left, strip + 1.dp.toPx()))
+            // "K 412" under the gap (kept inside the strip), unless it would touch the one
+            // before (many narrow parts)
+            val label = kLabel(r.k)
+            val labelW = label.size.width.toFloat()
+            val left = maxOf(gapX - labelW / 2, x).coerceAtMost(size.width - labelW)
+            if (!gapX.isNaN() && left > lastLabelEnd + 2.dp.toPx() && left >= 0f) {
+                drawText(label, topLeft = Offset(left, strip + 1.dp.toPx()))
                 lastLabelEnd = left + labelW
             }
             x += w + between
