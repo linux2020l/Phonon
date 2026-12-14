@@ -14,7 +14,7 @@ class RecentModemsTest {
     @BeforeTest
     fun setUp() {
         modem = t.modem; content = t.content
-        SettingsStore.update { Settings() }
+        SettingsStore.update { Settings(recentRow = true) }      // (off by default since 2026-12-15: the row is what is tested)
     }
 
     @AfterTest

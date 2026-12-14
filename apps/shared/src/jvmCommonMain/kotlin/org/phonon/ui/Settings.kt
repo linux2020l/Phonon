@@ -49,7 +49,7 @@ data class Settings(
     val hidden: Set<String> = emptySet(),      // modems hidden from the transmit list
     val recentModems: List<String> = emptyList(), // the recent row's places, in order (TxModel.pick, RECENT_SLOTS)
     val recentUse: List<String> = emptyList(), // the modems the user chose, newest first: which place a new one takes
-    val recentRow: Boolean = true,             // the recent modems as a row above the content (phone, tablet; the author: on)
+    val recentRow: Boolean = false,            // the recent modems as a row above the content (phone, tablet; off by default since 2026-12-15, the author)
     val pictureRight: Boolean = false,         // PC receive: the picture on the right (default left, as in ham programs)
     val modemRows: Int = 6,                    // how many modems the transmit list shows at once (3-10)
     // the transmit list's folders (ROADMAP 1 C+D): each folder's last chosen modem, by

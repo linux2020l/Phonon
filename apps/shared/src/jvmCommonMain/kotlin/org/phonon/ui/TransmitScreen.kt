@@ -191,6 +191,12 @@ private fun TxPacketStrip() {
             b.packets.forEach { state[it] = c }
         }
         val dim = if (stale) 0.4f else 1f
+        // Send more: the core says only the round's airtime, not which packets go when, so
+        // each part's repair zone fills as the round plays (new repair packets, spread over
+        // the parts), amber at the front (the author, 2026-12-15: nothing showed). A packet
+        // map of the round from the core: ROADMAP.
+        val more = if (t.playing && t.moreRound > 0 && !stale && t.playingAirtime > 0)
+            (t.position / t.playingAirtime).coerceIn(0.0, 1.0) else -1.0
         val between = 4.dp.toPx()
         val room = size.width - between * (rows.size - 1)
         val total = rows.sumOf { it.n.coerceAtLeast(1) }.toFloat()
@@ -201,6 +207,15 @@ private fun TxPacketStrip() {
         rows.forEach { r ->
             val w = least + spread * r.n.coerceAtLeast(1) / total
             val gapX = drawPacketStrip(x, w, r.n, r.k, strip) { from, until ->
+                if (more >= 0 && from < r.k) return@drawPacketStrip sig.ok      // (sent in the first round)
+                if (more >= 0 && from >= r.k) {
+                    val front = r.k + more * (r.n - r.k)
+                    return@drawPacketStrip when {
+                        until <= front -> sig.ok.copy(alpha = 0.55f)
+                        from <= front -> sig.air
+                        else -> faint
+                    }
+                }
                 val st = (from until until).map { state[r.obj to it] ?: 0 }
                 val c = if (st.any { it == 2 }) sig.air else shareColor(faint, sig.ok, st.count { it == 1 }.toFloat() / st.size)
                 (if (from >= r.k && st.any { it != 0 }) c.copy(alpha = 0.55f) else c).let { it.copy(alpha = it.alpha * dim) }
@@ -365,6 +380,76 @@ private fun PictureForm() {
     }
 }
 
+/** One line of the modem tree: a family, a folder in it, or a modem. */
+private class TreeLine(val depth: Int, val text: String, val key: String, val modem: ModemChoice? = null)
+
+/**
+ * The modem as a button at the top of the modem section, opening a tree of every modem
+ * (family > folder > modem) with the current one's family and folder open and the menu
+ * scrolled to it (the author, 2026-12-15: a hybrid of the tabs below and a drop-down tree).
+ * A tap on a family or folder opens / closes it, on a modem picks it (its tab follows).
+ */
+@Composable
+private fun ModemTree(fams: List<Pair<String, String>>) {
+    val t = TxModel
+    val s = SettingsStore.current
+    var open by remember { mutableStateOf(false) }
+    val current = t.modems.firstOrNull { it.id == t.modem }
+    // what is open: the current modem's family and folder, set again each time it opens
+    val opened = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+    fun lines(): List<TreeLine> = buildList {
+        fams.forEach { (fam, title) ->
+            add(TreeLine(0, title, "f:$fam"))
+            if ("f:$fam" !in opened) return@forEach
+            val folders = t.folders(fam, s)
+            if (folders == null) t.modems.filter { it.family == fam && it.id !in s.hidden }
+                .forEach { add(TreeLine(1, it.shownName(fam), it.id, it)) }
+            else folders.forEach { f ->
+                if (f.modems.size == 1) { add(TreeLine(1, t.nameInFolder(f, f.modems[0]), f.modems[0].id, f.modems[0])); return@forEach }
+                add(TreeLine(1, f.title, "d:$fam:${f.key}"))
+                if ("d:$fam:${f.key}" in opened) f.modems.forEach { add(TreeLine(2, t.nameInFolder(f, it), it.id, it)) }
+            }
+        }
+    }
+    val scroll = rememberScrollState()
+    Box {
+        OutlinedButton(onClick = {
+            opened.clear()
+            current?.let { m ->
+                opened += "f:${m.family}"
+                t.folders(m.family, s)?.firstOrNull { f -> f.modems.any { it.id == m.id } }?.let { opened += "d:${m.family}:${it.key}" }
+            }
+            open = true
+        }, modifier = Modifier.fillMaxWidth()) {
+            Text((current?.shownName("fav") ?: t.modem) + "  ▾", maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+        androidx.compose.material3.DropdownMenu(open, { open = false }, scrollState = scroll,
+            modifier = Modifier.heightIn(max = 420.dp)) {
+            val ls = lines()
+            ls.forEach { l ->
+                val m = l.modem
+                val sel = m?.id == t.modem
+                androidx.compose.material3.DropdownMenuItem(
+                    text = {
+                        Text((if (m == null) (if (l.key in opened) "▼ " else "▶ ") else if (sel) "● " else "   ") + l.text,
+                            fontWeight = if (m == null || sel) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+                    },
+                    onClick = {
+                        if (m == null) { if (l.key in opened) opened.remove(l.key) else opened.add(l.key) }
+                        else { t.pick(m.id); t.family = m.family; open = false }
+                    },
+                    enabled = m == null || t.canCarry(m.id),
+                    modifier = Modifier.padding(start = (16 * l.depth).dp))
+            }
+            // opened on the current modem: scrolled so it is in view (a menu line is 48 dp)
+            val at = ls.indexOfFirst { it.modem?.id == t.modem }
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            LaunchedEffect(open) { if (at > 2) scroll.scrollTo(with(density) { (48 * (at - 2)).dp.roundToPx() }) }
+        }
+    }
+}
+
 /** The quality slider on its own: a drag step composes the slider, not the whole content
  *  section (budget check: 273 composable calls per step before). */
 @Composable
@@ -388,6 +473,7 @@ private fun TxModems() {
     LaunchedEffect(t.family, t.encodeVersion, open, s.groupByModulation) { t.computeAirtimes(t.airtimeList(t.family, s)) }
     val pulse = airtimePulse(t.encoding || t.airtimesPending)
     Section(tr("Modem")) {
+        ModemTree(fams.filter { it.first != "fav" })
         Segmented(null, fams, t.family) { t.family = it }
         if (list.isEmpty()) Hint(if (t.family == "fav") tr("Star a modem (☆) to keep it here.") else tr("All modes of this family are hidden (Settings)."))
         // the list scrolls on its own (the author): a FINGER dragging past its end moves on to
