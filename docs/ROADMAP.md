@@ -611,13 +611,17 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 - Codec2 voice (1.2-3.2 kbit/s; NDK on Android, FreeDATA's DLL on the PC): worth the work?
 - Lossy audio links in the channel (Bluetooth SBC / AAC, Opus voice notes, AMR / EVS calls):
   simulate them only if the author wants that scenario (asked 2026-12-03, open).
-- Bilevel documents (JBIG2 / G4) for text, maps, schemes.
-- **E37, picture codecs against packet loss** (approved by the author 2026-12-05, postponed
-  by him the same day): python/lab, 5 pictures 640x480, PSNR vs bytes and vs packet loss
-  0/1/2/5/10/20 % and "first 3 lost", the real symbol size; whole WebP (today), strips 4 / 8,
-  JPEG with RST markers, our own packet-aligned codec (8x8 DCT, the entropy coder restarted
-  per packet, blocks scattered over packets, concealment from neighbours; app-internal,
-  saved as PNG / JPEG). A codec id in PROTOCOL 8.1 only if it wins.
+- Bilevel documents (JBIG2 / G4) for text, maps, schemes (the author 2026-12-14: different
+  codecs for different content; the next new codec after the AV1 preview).
+- **E37, picture codecs against packet loss**: done 2026-12-14 as DESIGN E51 (AV1 strips,
+  AV1 + preview, JPEG with RST, JPEG 2000, JPEG XL at equal bytes, symbols lost, no
+  repair). Next: the AV1 preview mode (design first); JPEG 2000 postponed, no date (a
+  "very weak signal" mode: +1-2 dB only when cut to 30-90 %, -5 dB whole, OpenJPEG in the
+  core); JPEG with RST and JPEG XL rejected.
+- **SVT-AV1 against rav1e, postponed, no date** (the author 2026-12-14: "later, but
+  interesting"): SVT-AV1 (BSD + the AOM patent licence) is usually faster than rav1e and a
+  little smaller at equal speed. Measure against rav1e with asm (DECISIONS E10): bytes at
+  equal PSNR and time on the PC and the phone; a C library with its own Android build.
 - **Damaged-picture preview**: branch `exp/damaged-preview` (pushed, checks green, kept
   apart by the author): an incomplete whole WebP shown with its missing symbols
   zero-filled and a "damaged" mark (garbage after the hole: VP8's arithmetic coder,

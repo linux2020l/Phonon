@@ -22,6 +22,7 @@ hardware tools, `lab/` = sweeps, simulator, comparisons, `lab/experiments/`.
 | main venv | `py -3.12 -m venv $env:USERPROFILE\.venvs\imgsound` then `& $py -m pip install -r requirements.txt` |
 | audio devices (only `abtest.py`) | `& $py -m pip install sounddevice` |
 | encryption | `& $py -m pip install pynacl==1.5.0` |
+| picture codecs lab (only `lab/codec_loss.py`: JPEG 2000, JPEG XL) | `& $py -m pip install imagecodecs` |
 | SSTV comparison | `& $py -m pip install sstv` (only `compare.py`) |
 | ML venv | new venv `imgsound-ml`, `pip install torch --index-url https://download.pytorch.org/whl/cu128`, then `requirements.txt`, then the core's module into it (its training channel takes the OFDM grid from the core: from `core/`, `$env:VIRTUAL_ENV = "$env:USERPROFILE\.venvs\imgsound-ml"; & "$env:USERPROFILE\.venvs\imgsound\Scripts\maturin.exe" develop --release -m phonon-py/Cargo.toml`); DIV2K photos in `%USERPROFILE%\datasets\div2k` |
 | core into the main venv | `& "$env:USERPROFILE\.venvs\imgsound\Scripts\maturin.exe" develop --release -m phonon-py/Cargo.toml` (from `core/`, `VIRTUAL_ENV` set) |
@@ -155,7 +156,12 @@ pieces), M4A, MP3, any rate. Keys: `%USERPROFILE%\.phonon`, the PC app's too.
 & $py lab/simulate.py IN.wav OUT.wav --channel ideal --hand 0.5,0.32,10,1 --snr 30 --ppm 30  # waved hand
 & $py lab/sweep.py --trials 3                                                   # BER / success vs SNR -> out/sweeps/sweep.png
 & $py lab/sweep.py --channels ideal fm_fading --configs qpsk:ldpc12/4+20 fsk4:ldpc/4+20   # compare settings
+& $py lab/codec_loss.py PIC.png [PIC.png ...]   # picture codecs under lost symbols, equal bytes (DESIGN E51), ~40 s / 5 photos
 ```
+
+`codec_loss.py` needs imagecodecs (section 1) and the core example built first
+(`cargo build --release -p phonon-core --example av1_lab` in `core/`); `PRE_SHARE=0.1`
+in the environment changes the AV1 thumbnail's share.
 
 `--snr` is in 3 kHz; `--snr-ref average` (default, favours OFDM) or `peak` (what a
 peak-limited radio sees); always add `--ppm 30`. `sweep.py` prints a plan with the expected

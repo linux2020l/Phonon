@@ -108,6 +108,7 @@ How to read:
 | E48 | 12-14 | Hybrid digital-analog picture (HDA): prior art | SoftCast, Layered SoftCast / Hybridcast, SparseCast, SK-Cast, Mittal-Phamdo: a digital base + an analog residual is the known form; its weak point for us is the strong bandwidth compression; a small simulator test first (open) |
 | E49 | 12-14 | Codec 3 (AV1 strips): which rows are exact after a hole; what strips and 4:4:4 cost | "agree minus 8" wrong 38 of 3551 holes (up to 56 rows: dav1d stops before filtering the superblock row), "floor64(agree) minus 8" never wrong, gives up 5.8 rows per hole ("agree minus 64" 9.7); at equal bytes 4 strips -0.06 dB, 8 strips -0.24..-0.5, 16 -0.7, 2x2 blocks -0.13; 4:2:0 -0.2..-0.6 on photos, -16 on the test card; decode 5-6 ms per 640x480 12 kB photo; simulator, equal bytes: mean PSNR shown 24.16 / 24.08 / 24.04 dB for 1 / 4 / 8 strips (equal within noise), rows shown 58 / 61 / 64 % (narrow fades near threshold 42 -> 73 %); AV1 4 strips vs WebP (libwebp) at equal PSNR: 0.67 of the bytes (median, 5 photos) |
 | E50 | 12-14 | AV1 encoder speed: rav1e's assembly and threads | Full HD on the PC, bit-identical streams: asm 2.5x (4 strips 1226 -> 479 ms, whole 3104 -> 1241), threading + asm makes the AVIF 3058 -> 271 ms; rav1e's threads inside strips cut tiles: +9-10 % bytes, rejected |
+| E51 | 12-14 | Picture codecs under lost symbols at equal bytes (ROADMAP E37) | no repair, 156 B symbols, 640x480: whole AV1 35.3 / AV1 + 5 % thumbnail 34.9 / JPEG 2000 30.3 / JPEG+RST 28.4 / JPEG XL 30.2 dB; cut to 10 %: 9.9 / 23.4 / 23.0 / 10.3; loss 5 %: 11.2 / 19.8 / 19.9 / 17.5; bursts: 15.0 / 23.1 / 22.5 / 19.2; the same share works at 320x240 and 160x120 |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -3602,3 +3603,76 @@ already get 465 ms for nothing, so this is rejected.
 
 The phone (S23+, aarch64 asm) is not measured yet: the libraries build with cargo-ndk for
 both ABIs; the time comes with the next APK.
+
+### E51 Picture codecs under lost symbols at equal bytes (ROADMAP E37)
+
+2026-12-14, codec stage 2 ("a robust codec"). `python/lab/codec_loss.py` (with the core
+example `av1_lab` for AV1, so AV1 is shown by the core's own Assembler; imagecodecs in the
+lab venv only). The question: what does each codec show when the fountain code does NOT
+complete (cut short, or symbols lost and no repair heard)? Every codec gets the bytes of AV1
+in 4 strips at quality 60 (the apps' default), is cut into symbols of 156 B (narrow-16qam /
+air-16qam), and loses the same symbols; PSNR of the picture shown (unknown = mid-grey, as
+the apps show it) against the original, mean over 5 photos and 10 seeds.
+
+Codecs and what their receiver keeps:
+- av1-4 / av1-1: codec 3 today, each strip up to its first hole (E49).
+- av1-pre: a quarter-size AV1 thumbnail (PRE_SHARE of the bytes) first, then the picture
+  in 4 strips with the rest; exact rows of the picture, the thumbnail scaled up elsewhere
+  once complete.
+- jpeg-rst: baseline JPEG 4:2:0, a restart marker every 4 MCUs (SSDV's idea): intervals
+  whose bytes all arrived decode, damaged ones are grey (optimistic: assumes the interval's
+  index is known; the header must arrive).
+- j2k: JPEG 2000 (OpenJPEG), 5 quality layers, LRCP; the packets before the first hole
+  (lengths from PLT) decoded as a prefix: the whole picture, coarser. OpenJPEG refuses a
+  prefix cut inside a packet, so the cut is at a packet boundary (a receiver knows where
+  its hole is).
+- jxl: JPEG XL (libjxl), whole or nothing (the decoder used cannot show a prefix).
+
+640x480, preview 5 % (dB):
+
+| scenario | av1-4 | av1-1 | av1-pre | jpeg-rst | j2k | jxl |
+|---|---|---|---|---|---|---|
+| whole | 35.29 | 35.50 | 34.90 | 28.40 | 30.25 | 30.20 |
+| cut to 10 % | 9.90 | 9.74 | 23.39 | 10.29 | 23.02 | 9.71 |
+| cut to 30 % | 10.92 | 10.65 | 23.93 | 11.28 | 25.70 | 9.71 |
+| cut to 50 % | 11.88 | 11.19 | 24.83 | 12.43 | 27.23 | 9.71 |
+| cut to 70 % | 12.85 | 12.48 | 25.95 | 14.30 | 28.10 | 9.71 |
+| cut to 90 % | 14.57 | 13.82 | 28.23 | 17.70 | 29.22 | 9.71 |
+| loss 1 % | 21.96 | 19.73 | 29.78 | 24.41 | 26.47 | 15.82 |
+| loss 5 % | 11.23 | 10.12 | 19.81 | 17.54 | 19.90 | 9.71 |
+| loss 10 % | 10.33 | 9.93 | 16.67 | 13.86 | 16.83 | 9.71 |
+| loss 20 % | 9.84 | 9.74 | 12.64 | 11.34 | 13.39 | 9.71 |
+| bursts 10 % (mean 4 symbols) | 14.97 | 13.78 | 23.08 | 19.20 | 22.51 | 11.92 |
+
+The preview's share (av1-pre, 640x480): 10 % costs 1.1 dB whole and is worse when cut to
+10 % (16.5 dB: the thumbnail is not complete yet); 15 % costs 1.4 dB and shows nothing at
+10 %; 5 % is the best of the three everywhere but at cut 30-90 %, where 10 / 15 % gain
+~1 dB.
+
+Smaller pictures (the same photos scaled down, preview 5 %): 320x240 (3.8-8.9 kB, an 80x60
+thumbnail of 190-440 B): whole 33.68 -> 33.31, cut to 10 % 9.86 -> 22.21, loss 5 % 15.02 ->
+23.35; 160x120 (1.9-2.7 kB, 40x30 thumbnail of 110-140 B): whole 32.14 -> 31.65, cut to
+10 % 9.92 -> 20.21, loss 5 % 21.88 -> 26.57. The same share works down to 160x120.
+
+Reading: without completion today's AV1 shows nearly nothing (a strip stops at its first
+hole; ~10 dB is a grey frame). JPEG 2000 is the most graceful (any prefix is the whole
+picture) but 5 dB worse when the picture arrives whole and another C library in the core.
+AV1 with a 5 % thumbnail first is as good as JPEG 2000 under losses (within 1 dB; 1-3 dB
+behind only when cut to 30-90 %) and 4.6 dB better whole, for 0.4 dB against plain AV1:
+structure (a small picture first) instead of another codec. JPEG with restart markers is
+behind both everywhere; JPEG XL is no better than JPEG 2000 whole and shows no prefix here.
+
+**The thumbnail as its own object with repair** (av1-pre-r: the thumbnail padded to Kt
+symbols, then ceil(Kt * repair) repair symbols, then the picture; the thumbnail counts as
+received when any Kt of its symbols arrived; still equal bytes in all), 640x480:
+
+| thumbnail, repair | whole | cut 10 % | cut 50 % | loss 5 % | loss 10 % | loss 20 % | bursts |
+|---|---|---|---|---|---|---|---|
+| 5 %, none (av1-pre, in the stream) | 34.90 | 23.39 | 24.83 | 19.81 | 16.67 | 12.64 | 23.08 |
+| 2.5 %, 100 % | 34.52 | 22.19 | 23.78 | 23.59 | 22.75 | 22.06 | 24.77 |
+| 5 %, 50 % | 34.27 | 23.35 | 24.60 | 24.82 | 24.00 | 21.02 | 24.84 |
+| 5 %, 100 % | 34.12 | 23.35 | 24.59 | 24.86 | 23.90 | 22.85 | 25.62 |
+
+Its own repair keeps the thumbnail through random losses (loss 20 %: 12.6 -> 22-23 dB) for
+0.4-0.8 dB more when whole; the smaller thumbnail with 100 % repair (5 % of the bytes in
+all) costs 0.77 dB against plain AV1 whole and is within ~1 dB of the best everywhere.
