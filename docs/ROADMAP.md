@@ -446,18 +446,34 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   others ~-45 after B16). Options to measure: a mild PAPR target for the dense QAMs (costs
   their in-band clipping noise, which they cannot afford: why they have none), or a soft
   limiter / backoff of the level. Measure first.
-- **narrow and room live ~8-10 dB below air at the same raw SNR** (the author 2026-12-13,
-  HARDWARE_TESTS run 26, `out/hwtest/run26/`: laptop speaker -> S23+, one position):
-  receiver SNR air-4096qam 31.4, -1024qam 31.1, -256qam 25.6 (all complete); narrow-16qam
-  18.7, -256qam 20.5, -1024qam 22.7 (complete only by using all of the fountain repair,
-  other tries failed), -4096qam nothing. Signal over silence in 600-2500 Hz ~46-50 dB for
-  both: not the room noise; the echo canceller off changes nothing (not the echo either).
-  Lead: narrow's ~25 Hz carrier spacing / 48 ms symbols (room 80 ms) make it ~10x more
-  sensitive than air to a residual offset, phase drift or air movement (ICI: 0.5 Hz ->
-  ~29 dB, 1 Hz -> ~23 dB); that would also explain room's missing gain, and may share a
-  root with air-analog's offset artefacts. Next session: measure the error growth inside a
-  block (drift vs flat), simulate narrow with a residual offset 0 / 0.5 / 1 Hz, then a
-  design (per-symbol phase tracking from the pilots, as E35's `track`).
+- **narrow live below air in a room: ~3-4 dB, not 8-10** (the author 2026-12-13,
+  HARDWARE_TESTS run 26, `out/hwtest/run26/`: laptop speaker -> S23+, one position;
+  analysed 2026-12-14 from the receiver's block dumps). The first reading (receiver SNR
+  air-4096qam 31.4 against narrow-1024qam 22.7) compared different QAMs (each has its own
+  transmitter ceiling: air-256 / -1024 / -4096 give MER 25 / 30 / 35 on the same channel)
+  and the pilot-based SNR shown, which is 1-5 dB off the data's MER either way. Same QAM,
+  MER of the data points: 4096 air 34-36 / narrow 32-35 dB, 1024 air 29-31 / narrow
+  28.6-30 dB, 256 air 24-26 / narrow 23-25 dB. Ruled out: the Doppler pilot (narrow's audio
+  is untouched, air without dewarping has the same SNR), drift inside a block (MER flat
+  over the symbols of a block), the clock (5 ppm costs nothing; residual offset 0.05-0.1
+  Hz). What remains, two parts:
+  1. echo past narrow's guard (cp 8 ms - backoff 4 ms): the room's response from air's
+     channel estimate (12.5 Hz carriers, 80 ms span) has arrivals at 1-3 ms (-18..-20 dB),
+     4-5 ms (-26 dB, at narrow's edge) and ~10 ms (-25..-30 dB). ISI + ICI limit: narrow
+     ~33-34 dB, air ~37-38, room ~41-47. narrow-4096qam (MER ~31) failed on it. Through a
+     cable to a radio there is no echo: it matters only for narrow used acoustically.
+     Receiver-only remedies (they act only where an echo is measured, so for every
+     modem): the FFT window placed from the measured response (model: guard 4 -> 7 ms,
+     +1-2 dB), the late-echo canceller (E26) improved (next: why it gave nothing on run
+     26). Rejected (the author 2026-12-14): a longer narrow prefix (guard 12 ms: +4-6 dB,
+     but -14 % rate always, also on a cable where there is no echo; room exists for rooms).
+  2. the low carriers: 400-600 Hz lose 5-7 dB of MER on narrow, ~2 dB on air; the echo has
+     the same shape below and above 2.6 kHz, so not the echo. Lead: the laptop speaker's
+     non-linearity (narrow puts all its power into 2.2 kHz: ~10 dB more per Hz than air)
+     together with the response (-7 dB at 400 Hz). Test: narrow-1024qam / -4096qam at full
+     volume, -6 and -12 dB; MER at the lows rising with less volume = distortion.
+  Also to check: room-1024qam is clock-sensitive in simulation (clean 44.6 dB at 0 ppm,
+  31.7 at 30 ppm; narrow and air lose <= 2 dB): may be room's missing gain live.
 - **The raw BER (`sweep.py`, measured before FEC) does not follow theory**, not even for old modems
   (narrow-16qam at 18 dB 7e-4 against 2e-6; air-64qam 0.34 up to 34 dB): a lost header counts
   as BER 0.5 and clipping / the channel estimate set floors (DECISIONS B15). Measure the
