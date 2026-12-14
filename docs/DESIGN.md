@@ -3424,3 +3424,9 @@ box). A flat channel keeps 2. AWGN, 30 ppm, 6 seeds, 1 dB steps: narrow-bpsk / -
 codewords). Live run 26: 400-600 Hz +0.5..+2.3 dB MER, the middle unchanged (smoothing 0
 cost it 0.5-1 dB), narrow-1024qam 1 -> 0 lost; narrow-4096qam still fails (another limit,
 lead: speaker distortion at the lows, a volume test pending).
+
+**The volume test (HARDWARE_TESTS run 27): not distortion, the room.** narrow-1024 / -4096qam
+at 0 / -6 / -12 dB: MER the same within 1 dB in the middle and at 400 Hz. The phone ~10 cm
+from the speaker: narrow-1024qam ~29.5 -> 37-40 dB in the middle, 24-26 -> 30 at 400 Hz.
+The remaining gap is linear (echo), the lows included: (b)-(d) of the ROADMAP item have a
+live target of ~7 dB.

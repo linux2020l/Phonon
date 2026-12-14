@@ -8,7 +8,7 @@ the snapshot [history/roadmap-2026-12-04.md](history/roadmap-2026-12-04.md), cit
 "snapshot N". A numbered reference "ROADMAP N" (e.g. "ROADMAP 21", "ROADMAP 24.3") in the code
 or in other docs means item N of that snapshot.
 
-Updated 2026-12-09. A finding on the side of a step goes in here, not into the step
+Updated 2026-12-14. A finding on the side of a step goes in here, not into the step
 (RULES 3). An item is removed when done; its record lives in DECISIONS / VERSIONS / git.
 
 ## 1. Now (agreed with the author 2026-12-09)
@@ -122,9 +122,6 @@ phone; `NewUiActivity` -> `MainActivity` (all in section 4).
 - **A full picture viewer** (the author's idea, 2026-12-14): open the received picture
   whole inside the app (full screen, zoom and pan, on the phone and the PC), not only the
   fitted preview on the receive screen. A UI change: design first.
-- **The picture lamp fills as the packets arrive** (the author's idea, 2026-12-14):
-  **done 2026-12-14**: the lamp fills with packets received / needed in 1/50 steps
-  (`RxStatus::picture_share`, `LampStripOf`) instead of a flat "warn" until done.
 - **Final UI polish**; UI v2 (the mockup's look, `org.phonon.ui2`) is paused until the
   author decides; the loser of v1 / v2 is deleted then (snapshot "UI v2"). At its very end:
   details and icons to redraw, which look better in the mockup artifact (the author lists them).
@@ -468,15 +465,8 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
      (guard 12 ms: +4-6 dB, but -14 % rate always, also on a cable where there is no echo;
      room exists for rooms). Receiver-only remedies, in this order (each acts only where
      the channel calls for it; air and room have freq_smooth 0 already):
-     a. **adaptive frequency smoothing** of the channel estimate (narrow and ultra smooth
-        over +-2 carriers): an echo even INSIDE the guard turns the phase from carrier to
-        carrier, and the smoothing biases the estimate. Early arrivals alone cost
-        narrow-4096qam 5.6 dB (42.4 -> 36.8; 1.5 ms -18 dB alone 3 dB). freq_smooth 0:
-        +2.7..+4.9 dB with echo (run26-like 70 -> 42/88 lost); without echo -1.4 dB MER at
-        45 dB, AWGN thresholds of narrow-bpsk / -qpsk / -16qam / -256qam and ultra-qpsk
-        unchanged at 1 dB steps (<= 0.5 dB). Live run 26: lows +1.4..+3 dB, mid -0.5..-1,
-        narrow-1024qam 1 -> 0 lost, -4096qam still fails. Design next: smooth only when
-        the measured delay spread is small.
+     a. adaptive frequency smoothing of the channel estimate: **done 2026-12-14 (RX-27,
+        DECISIONS B17, DESIGN E47)**.
      b. **the late-echo canceller (E26) is broken on narrow / ultra**: its impulse response
         (H1 in a hard 350-2625 Hz mask) rings (sinc tail -21 dB past the 3 ms cut), and
         the cut subtracts the ringing as echo: with a perfect reference and NO late echo
@@ -489,13 +479,15 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
      c. a better impulse-response estimate (e.g. from the receiver's per-carrier channel
         prior), to bring (b) to its true-response result.
      d. the FFT window placed from the measured response (model: guard 4 -> 7 ms, +1-2 dB).
-  2. the low carriers: 400-600 Hz lose 5-7 dB of MER on narrow, ~2 dB on air; the echo has
-     the same shape below and above 2.6 kHz, so not the echo. Part of it is the frequency
-     smoothing across the steep response edge (-7 dB at 400 Hz; smoothing 0: +1.4..+3 dB
-     there); the rest, lead: the laptop speaker's non-linearity (narrow puts all its power
-     into 2.2 kHz: ~10 dB more per Hz than air). Test: narrow-1024qam / -4096qam at full
-     volume, -6 and -12 dB; MER at the lows rising with less volume = distortion. This
-     limit is why (1a) and (1b) gain little on run 26 itself.
+  2. the low carriers: 400-600 Hz lose 5-7 dB of MER on narrow, ~2 dB on air. Part of it
+     was the frequency smoothing across the steep response edge (-7 dB at 400 Hz; RX-27
+     gives +0.5..+2.3 dB there). The speaker's non-linearity is **ruled out** (HARDWARE_TESTS
+     run 27): at 0 / -6 / -12 dB the MER stays the same within 1 dB, at the lows and in the
+     middle; with the phone ~10 cm from the speaker (more direct sound against the room)
+     narrow-1024qam gains ~+8 dB in the middle (~29.5 -> 37-40) and +5-6 dB at 400 Hz. So
+     the lows are the room too (likely its longer reverberation at low frequencies), and
+     the whole remaining gap is linear: (1b)-(1d) have a live target of ~7 dB (far ~30-35,
+     near ~38, simulated without echo 42).
   The SNR the receiver shows depends on the smoothing (narrow-1024qam 22.7 -> 27.0 dB with
   freq_smooth 0, data MER unchanged): its noise estimate is biased by the same smoothing.
   Also to check: room-1024qam is clock-sensitive in simulation (clean 44.6 dB at 0 ppm,

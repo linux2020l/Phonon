@@ -302,6 +302,51 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
 
+### Run 27 (2026-12-14 10:47-10:54): narrow in a room, volume and distance (TX-14, analysed with RX-27)
+
+The question from run 26: is narrow's remaining loss in a room the room's echo or the
+laptop speaker's distortion? Acoustic, the laptop's "Speakers (Realtek)" (left only) ->
+the S23+ (release app, used only to record). WAVs from `encode.py` (test card, 360p, a
+different quality each), played by a script that sets the level in the samples; the
+recordings cut by their energy and analysed on the PC (decision-directed MER of the data
+points per 200 Hz, from the receiver's block dumps). Recordings: out/hwtest/run27/.
+
+Volume (phone where it was in run 26, Windows volume 50 %, level set in the samples; the
+recorded level fell exactly 6 / 12 dB):
+
+| modem | level | MER 800-2400 Hz | MER 400 Hz | codewords |
+|---|---|---|---|---|
+| narrow-1024qam | 0 dB | ~29.6 | 23.8 | 56 / 56 |
+| narrow-1024qam | -6 dB | ~29.4 | 26.1 | 56 / 56 |
+| narrow-1024qam | -12 dB | ~29.3 | 24.5 | 56 / 56 |
+| narrow-4096qam | 0 dB | ~35.0 | 30.2 | 56 / 56 |
+| narrow-4096qam | -6 dB | ~35.1 | 29.2 | 54 / 56 |
+| narrow-4096qam | -12 dB | ~34.6 | 28.4 | 54 / 56 |
+
+Distance (phone ~10 cm from the speaker, Windows volume 20 % against clipping, recorded
+level 7.5 dB above the volume test's 0 dB): narrow-1024qam MER 37-40 in the middle, 30.3 at
+400 Hz, 48 / 48. The narrow-4096qam transmission after it was spoiled near its end by a
+phone notification sound (53 / 56; its MER, averaged over all blocks, only a lower bound:
+36-37.7 in the middle, 20-23 at the lows): not used for the conclusions.
+
+1. 12 dB less signal changes the MER by less than 1 dB: neither noise nor the speaker's
+   distortion limits narrow here (distortion would fall with the level, the lows rising).
+2. Closer to the speaker (more direct sound against the room) the MER rises ~8 dB in the
+   middle and 5-6 dB at the lows: the limit is linear, the room's echo, also at the lows.
+   The receiver-side echo work (ROADMAP "narrow live below air in a room", 1b-1d) has a
+   live target: ~30-35 dB now, ~38 close, 42 simulated without echo.
+3. narrow-4096qam complete at 0 dB, failed in run 26: not attributed (RX-27, position and
+   Windows volume all differ).
+
+### Run 26 (2026-12-13 23:43-23:49): air against narrow in a room (TX-13)
+
+Acoustic, the laptop's speaker -> the S23+ (release app), one position, the same picture in
+air-4096qam / -1024qam / -256qam and narrow-16qam / -256qam / -1024qam / -4096qam.
+Recordings: out/hwtest/run26/. All complete except narrow-4096qam (nothing); narrow-1024qam
+complete with 7 lost codewords (RX-26). The receiver's SNR looked 8-10 dB lower on narrow;
+at the same QAM the data's MER is only 1-3 dB lower (DESIGN E47): the room's echo past
+narrow's shorter guard, and the channel estimate's frequency smoothing (fixed by RX-27).
+
 ### Run 25 (2026-12-11 01:00-01:02): the 5G NR codes live, air-4096qam 8K picture (TX-11 / RX-22)
 
 The first live reception with the 5G NR codes (b7affd0), both apps freshly installed
