@@ -462,16 +462,42 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
      4-5 ms (-26 dB, at narrow's edge) and ~10 ms (-25..-30 dB). ISI + ICI limit: narrow
      ~33-34 dB, air ~37-38, room ~41-47. narrow-4096qam (MER ~31) failed on it. Through a
      cable to a radio there is no echo: it matters only for narrow used acoustically.
-     Receiver-only remedies (they act only where an echo is measured, so for every
-     modem): the FFT window placed from the measured response (model: guard 4 -> 7 ms,
-     +1-2 dB), the late-echo canceller (E26) improved (next: why it gave nothing on run
-     26). Rejected (the author 2026-12-14): a longer narrow prefix (guard 12 ms: +4-6 dB,
-     but -14 % rate always, also on a cable where there is no echo; room exists for rooms).
+     Simulation (narrow-4096qam, 45 dB, arrivals as measured: 1.5 / 2.5 ms -18 / -20 dB,
+     5 / 10 ms -26 dB, 12 / 14 ms -30 / -31 dB): first-look MER 42.4 -> 32.3 dB, 70/88
+     codewords lost, as live. Rejected (the author 2026-12-14): a longer narrow prefix
+     (guard 12 ms: +4-6 dB, but -14 % rate always, also on a cable where there is no echo;
+     room exists for rooms). Receiver-only remedies, in this order (each acts only where
+     the channel calls for it; air and room have freq_smooth 0 already):
+     a. **adaptive frequency smoothing** of the channel estimate (narrow and ultra smooth
+        over +-2 carriers): an echo even INSIDE the guard turns the phase from carrier to
+        carrier, and the smoothing biases the estimate. Early arrivals alone cost
+        narrow-4096qam 5.6 dB (42.4 -> 36.8; 1.5 ms -18 dB alone 3 dB). freq_smooth 0:
+        +2.7..+4.9 dB with echo (run26-like 70 -> 42/88 lost); without echo -1.4 dB MER at
+        45 dB, AWGN thresholds of narrow-bpsk / -qpsk / -16qam / -256qam and ultra-qpsk
+        unchanged at 1 dB steps (<= 0.5 dB). Live run 26: lows +1.4..+3 dB, mid -0.5..-1,
+        narrow-1024qam 1 -> 0 lost, -4096qam still fails. Design next: smooth only when
+        the measured delay spread is small.
+     b. **the late-echo canceller (E26) is broken on narrow / ultra**: its impulse response
+        (H1 in a hard 350-2625 Hz mask) rings (sinc tail -21 dB past the 3 ms cut), and
+        the cut subtracts the ringing as echo: with a perfect reference and NO late echo
+        it injects -28.3 dB, with echo it takes -21.5 only to -28.5 dB. Fine on air (wide
+        band, cut at 17 ms). Replacement: RISIC (Kim & Stueber 1998), every symbol made
+        cyclic with the FULL response (the ringing cancels): carrier error -25.4 ->
+        -45.5 dB with the true response, -30.5 with the H1 estimate (its in-band error
+        -31 dB); end to end 70 -> 36/88 lost (estimate) and 15/88 (true response) before
+        (a). Prototype outside the repository, genie reference only so far.
+     c. a better impulse-response estimate (e.g. from the receiver's per-carrier channel
+        prior), to bring (b) to its true-response result.
+     d. the FFT window placed from the measured response (model: guard 4 -> 7 ms, +1-2 dB).
   2. the low carriers: 400-600 Hz lose 5-7 dB of MER on narrow, ~2 dB on air; the echo has
-     the same shape below and above 2.6 kHz, so not the echo. Lead: the laptop speaker's
-     non-linearity (narrow puts all its power into 2.2 kHz: ~10 dB more per Hz than air)
-     together with the response (-7 dB at 400 Hz). Test: narrow-1024qam / -4096qam at full
-     volume, -6 and -12 dB; MER at the lows rising with less volume = distortion.
+     the same shape below and above 2.6 kHz, so not the echo. Part of it is the frequency
+     smoothing across the steep response edge (-7 dB at 400 Hz; smoothing 0: +1.4..+3 dB
+     there); the rest, lead: the laptop speaker's non-linearity (narrow puts all its power
+     into 2.2 kHz: ~10 dB more per Hz than air). Test: narrow-1024qam / -4096qam at full
+     volume, -6 and -12 dB; MER at the lows rising with less volume = distortion. This
+     limit is why (1a) and (1b) gain little on run 26 itself.
+  The SNR the receiver shows depends on the smoothing (narrow-1024qam 22.7 -> 27.0 dB with
+  freq_smooth 0, data MER unchanged): its noise estimate is biased by the same smoothing.
   Also to check: room-1024qam is clock-sensitive in simulation (clean 44.6 dB at 0 ppm,
   31.7 at 30 ppm; narrow and air lose <= 2 dB): may be room's missing gain live.
 - **The raw BER (`sweep.py`, measured before FEC) does not follow theory**, not even for old modems
