@@ -452,7 +452,12 @@ object TxModel {
         val seq = ++encodeSeq
         encoding = true
         previewPending = false
-        airtimes.clear()                // they belong to the content being replaced
+        // the airtimes belong to the encoded content: cleared at once when the content or its
+        // settings changed; a change of modem alone keeps them until the new encoding shows
+        // whether the content differs (keepOrClearAirtimes; the author, 2026-12-15: every
+        // modem change recomputed the whole list)
+        val what = contentKey()
+        if (what != airtimesFor) { airtimes.clear(); airtimesFor = what; airtimesPrint = null }
         // done: Build / Send again (only the newest request counts: LatestWorker skips the
         // ones replaced before they ran); the core's content is new, so is any build
         fun finished() = post { if (seq == encodeSeq) encoding = false }
@@ -481,6 +486,7 @@ object TxModel {
                             (o.autoGrid?.let { (gc, gr) -> "\n" + trf("Sent as %d×%d tiles: in one piece it is too large for this modem.", gc, gr) } ?: "")
                         post {
                             if (key() == snapshot) {
+                                keepOrClearAirtimes(o)
                                 preview = pic; info = text; picLabel = label; encodeVersion++
                                 if (neural) neuralPreview(snapshot)
                             }
@@ -493,7 +499,7 @@ object TxModel {
                         if (data.isEmpty()) return@submit
                         val o = tx.encodeFile(data,
                             when { isText -> "message.txt"; isVoice -> voiceName; else -> fileName }, isText, modem, isVoice)
-                        post { if (key() == snapshot) { preview = null; info = o.sizeText ?: ""; encodeVersion++ } }
+                        post { if (key() == snapshot) { keepOrClearAirtimes(o); preview = null; info = o.sizeText ?: ""; encodeVersion++ } }
                     }
                 }
             } catch (e: OutOfMemoryError) {
@@ -535,12 +541,16 @@ object TxModel {
      *  a time, the newest next: each change used to start one more thread). The core reads
      *  them from the plan without coding anything (C5a). */
     fun computeAirtimes(list: List<ModemChoice>) {
-        val version = encodeVersion
+        // only the modems not known yet for this content (the others stay valid until
+        // keepOrClearAirtimes / encode clear them)
+        val todo = list.filter { it.id !in airtimes }
         val seq = ++airtimeSeq
+        if (todo.isEmpty()) { airtimesPending = false; return }
+        val version = encodeVersion
         airtimesPending = true
         airtimeWorker.submit {
             try {
-                for (m in list) {
+                for (m in todo) {
                     if (encodeVersion != version) return@submit
                     val s = runCatching { tx.airtime(m.id) }.getOrNull() ?: continue
                     post { if (encodeVersion == version) airtimes[m.id] = s }
@@ -553,6 +563,22 @@ object TxModel {
     }
 
     private val airtimeWorker = org.phonon.app.LatestWorker("airtimes")
+
+    /** What the content is made from, without the modem: the airtimes go when it changes. */
+    private fun contentKey(): List<Any?> = listOf(content, image, file, text, voice, edit, stamp(), sizeIdx, mode,
+        quality.toInt(), grey)
+    private var airtimesFor: List<Any?>? = null
+    /** The encoded content's shape: an airtime is read from the plan, which depends only on
+     *  the parts' sizes and form, not on the bytes in them. */
+    private var airtimesPrint: List<Any?>? = null
+
+    /** After an encoding (on the UI thread): the airtimes stay when the encoded content has
+     *  the same shape as the one they were computed for (a modem change that did not change
+     *  the content), else they go. */
+    internal fun keepOrClearAirtimes(o: org.phonon.app.ContentSet) {
+        val print = listOf(content, o.sent, o.bytes, o.parts, o.sizeText, o.autoGrid)
+        if (print != airtimesPrint) { airtimes.clear(); airtimesPrint = print }
+    }
 
     /** A Build step stays (stability plan E3) only for encrypted
      *  content while Settings asks for it (the passphrase's key derivation takes seconds on
