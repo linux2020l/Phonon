@@ -96,6 +96,12 @@ expect object PlatformImages {
  * compressed is the sender's business (the format is standard WebP).
  */
 @OptIn(ExperimentalEncodingApi::class)
+/** Where a part not complete yet has its exact rows up to (the receive screen's creeping
+ *  line, like MMSSTV's): part [obj], its box [l, t, r, b] and [y], the first row not exact
+ *  yet (its top while nothing of it decodes), in the full-size pixels of the [w] x [h]
+ *  picture. */
+data class PictureFront(val obj: Int, val box: List<Int>, val y: Int, val w: Int, val h: Int)
+
 object Pictures {
     const val LAYOUT_IMAGE = 1
     const val LAYOUT_PREVIEW = 2
@@ -333,12 +339,18 @@ object Pictures {
 
     /** The receiver's parts (layout, objects, partly received parts) -> picture,
      *  subsampled by [sample] (1 = full size; [displaySample] for the screen). */
-    fun composeParts(parts: Parts, sample: Int = 1): Pixels? {
+    fun composeParts(parts: Parts, sample: Int = 1, fronts: MutableMap<Int, PictureFront>? = null): Pixels? {
         val layout = parts.layout ?: return null
-        if (parts.objects.isEmpty() && parts.partial.isEmpty()) return null
+        if (parts.objects.isEmpty() && parts.partial.isEmpty()) {
+            // nothing to draw yet, but the parts are known: every one's front at its top (the
+            // receive screen's line shows where the picture will come before any of it does)
+            fronts?.let { f -> layout.boxes.forEachIndexed { t, bx ->
+                f[layout.firstTile + t] = PictureFront(layout.firstTile + t, bx, bx[1], layout.width, layout.height) } }
+            return null
+        }
         val objects = parts.objectBytes()
         val partial = parts.partialBytes()
-        return compose(layout, objects, partial, sample)
+        return compose(layout, objects, partial, sample, fronts)
     }
 
     /**
@@ -347,10 +359,11 @@ object Pictures {
      * arrived only partly shows its exact top rows (below them the preview, or the decoder's
      * guess dimmed toward grey). null = nothing to show. [sample] > 1: everything decoded
      * subsampled (the decoders do it, so the full size is never in memory) and placed at
-     * 1/sample.
+     * 1/sample. [fronts], when given, gets each tile not complete yet as a [PictureFront]
+     * (the receive screen's creeping line; known here at no extra cost).
      */
     fun compose(layout: LayoutInfo, objects: Map<Int, ByteArray>, partial: Map<Int, Pair<ByteArray, Int>>,
-                sample: Int = 1): Pixels? {
+                sample: Int = 1, fronts: MutableMap<Int, PictureFront>? = null): Pixels? {
         val mode = layout.mode
         if (mode == LAYOUT_RAW || mode == LAYOUT_FILE) return null
         val (fw, fh) = layout.width to layout.height
@@ -375,10 +388,13 @@ object Pictures {
                 covered += (r - l).toLong() * (b - top)
                 return@forEachIndexed
             }
+            // not complete: its front at its top until rows of it decode
+            fronts?.put(obj, PictureFront(obj, bx, top, fw, fh))
             val p = partial[obj] ?: return@forEachIndexed
             val (img, rows) = decodePartial(p.first, p.second, sample) ?: return@forEachIndexed
             if (!hasPreview && rows < img.height) canvas.paste(img, x, y, alpha = 0.4)   // the guess, 40 % over grey
             canvas.paste(img, x, y, rows)
+            fronts?.put(obj, PictureFront(obj, bx, minOf(b, top + rows * sample), fw, fh))
             covered += (r - l).toLong() * rows
         }
         return if (covered == 0L && !hasPreview) null else canvas

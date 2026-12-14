@@ -117,6 +117,47 @@ object RxModel : RxListener {
     var levelDb by mutableStateOf<Double?>(null)
     var status by mutableStateOf<org.phonon.app.RxStatusView?>(null)
     var picture by mutableStateOf<ImageBitmap?>(null)
+    /** The partly shown parts of [picture], drawn with it: where their exact rows end (the
+     *  creeping line over the picture). */
+    var fronts by mutableStateOf<Map<Int, org.phonon.app.PictureFront>>(emptyMap())
+    /** The part the newest packet belongs to: the one the creeping line follows. State
+     *  (the line must appear with the first packet, before anything is drawn: as a plain
+     *  value it waited for the next drawing), set only when the part changes, so packets
+     *  do not recompose the picture. */
+    var arriving by mutableStateOf(-1)
+        private set
+    /** Per part: the highest source packet received + 1 (where in the part's bytes the data
+     *  is landing now; packets beyond K are repair and land nowhere). */
+    private val sourceTops = HashMap<Int, Int>()
+    fun sourceTop(obj: Int) = sourceTops[obj] ?: 0
+    /** The pace of packets, for the creeping line to move between them: packets per ms (an
+     *  average over bursts: a block brings several at once), when the last one came, and
+     *  how far ahead it may go (the last burst's size: never past the next block). Plain
+     *  values, UI thread; read while drawing. */
+    var packetRate = 0f
+        private set
+    var lastPacketAt = 0L
+        private set
+    var aheadCap = 1
+        private set
+    private var burst = 0
+    private var burstStart = 0L
+
+    /** One packet arrived now (UI thread): the burst it belongs to, the pace of bursts. */
+    private fun paced(now: Long) {
+        if (now - lastPacketAt > 30) {                   // a new burst (a new block)
+            val gap = now - burstStart
+            if (burst > 0 && gap in 1..5000) {
+                val r = burst.toFloat() / gap
+                packetRate = if (packetRate == 0f) r else packetRate * 0.7f + r * 0.3f
+                aheadCap = burst
+            }
+            burstStart = now
+            burst = 0
+        }
+        burst++
+        lastPacketAt = now
+    }
     var caption by mutableStateOf("")
     var result by mutableStateOf<RxResult?>(null)
     val log = mutableStateListOf<String>()
@@ -133,7 +174,11 @@ object RxModel : RxListener {
     val mapMargin = HashMap<Long, Int>()
     /** The packet's margin class (0 easily, 1 some margin, 2 at the edge), -1 = not known. */
     fun margin(obj: Int, esi: Int) = mapMargin[cell(obj, esi)] ?: -1
-    private fun clearMap() { mapRows.clear(); mapCells.clear(); mapMargin.clear(); mapVersion++ }
+    private fun clearMap() {
+        mapRows.clear(); mapCells.clear(); mapMargin.clear(); sourceTops.clear(); arriving = -1
+        packetRate = 0f; burst = 0; aheadCap = 1
+        mapVersion++
+    }
     /** The voice message just received (its saved file), for the Play button. */
     var voicePath by mutableStateOf<String?>(null)
     /** Where the received file / message was saved (the received folder): "Save as…" copies it. */
@@ -510,6 +555,7 @@ object RxModel : RxListener {
         file = null
         savedFile = null
         picture = null
+        fronts = emptyMap()
         caption = ""
         result = null
         status = null
@@ -564,7 +610,8 @@ object RxModel : RxListener {
             else -> {}
         }
         if (e is org.phonon.app.RxEvent.ObjectDone || e is org.phonon.app.RxEvent.Partial ||
-            e is org.phonon.app.RxEvent.AnalogProgress || e is org.phonon.app.RxEvent.Done) showPicture(r)
+            e is org.phonon.app.RxEvent.AnalogProgress || e is org.phonon.app.RxEvent.Done ||
+            e is org.phonon.app.RxEvent.Layout) showPicture(r)     // Layout: the parts' places for the line
         // a file / message: complete ones are opened and saved by the core into receivedDir
         val file = if (e is org.phonon.app.RxEvent.ObjectDone || e is org.phonon.app.RxEvent.Done) runCatching {
             r.fileInfo(receivedDir.path, "").takeIf { !it.isEmpty() }
@@ -594,6 +641,9 @@ object RxModel : RxListener {
                     val old = mapRows[e.obj]
                     mapRows[e.obj] = MapRowRx(e.obj, e.label.ifEmpty { "${e.obj}" }, e.k, maxOf(old?.n ?: e.k, e.esi + 1, e.k))
                     mapCells.add(cell(e.obj, e.esi))
+                    if (arriving != e.obj) arriving = e.obj
+                    if (e.esi < e.k) sourceTops.merge(e.obj, e.esi + 1, ::maxOf)
+                    paced(System.currentTimeMillis())
                     // a packet heard twice: its easier decoding counts
                     if (e.margin >= 0) mapMargin.merge(cell(e.obj, e.esi), e.margin, ::minOf)
                     mapVersion++
@@ -612,6 +662,8 @@ object RxModel : RxListener {
                 }
                 is org.phonon.app.RxEvent.Layout -> {
                     clearMap()                      // a new picture; "memory" refills what was kept
+                    // (fronts not cleared here: the painter, asked at this Layout, may have set the
+                    // new picture's already; clearMap's arriving = -1 hides the old ones meanwhile)
                     // what is not this content's goes: a file used to come in under the last picture
                     // (a picture after a picture: the old one stays until the new one is drawn)
                     if (e.file) picture = null else this.file = null
@@ -681,14 +733,16 @@ object RxModel : RxListener {
      * are skipped, the last one never), from the receiver's state at that moment.
      */
     private fun showPicture(r: CoreReceiver) = painter.submit {
+        val f = HashMap<Int, org.phonon.app.PictureFront>()
         val pic = try {
-            r.picturePixels()?.let { PlatformImages.imageBitmap(it) }
+            r.picturePixels(fronts = f)?.let { PlatformImages.imageBitmap(it) }
         } catch (e: OutOfMemoryError) {
             null
         } catch (e: Exception) {
             null
         }
-        if (pic != null) post { if (receiver === r) picture = pic }
+        // the fronts also without a picture yet (the parts are known before any is drawn)
+        post { if (receiver === r) { if (pic != null) picture = pic; fronts = f } }
     }
 
     private val painter = org.phonon.app.LatestWorker("picture")
@@ -761,6 +815,7 @@ object RxModel : RxListener {
             when (phase) {
                 "start" -> {
                     picture = null
+                    fronts = emptyMap()
                     file = null
                     result = null
                     caption = trf("SSTV %s · RECEIVING", name)

@@ -74,6 +74,38 @@ class PicturesTest {
         assertTrue(mean(img, 0, rows + 16, 320, 240 - rows - 16) > 5.0, "the guess below is not empty")
     }
 
+    @Test
+    fun frontMarksWhereTheExactRowsOfAPartEnd() {
+        // two strips (1 x 2); the lower one cut off: its front = its top + its exact rows, in
+        // full-size pixels at any display sample; a whole part has none
+        val pic = Pictures.scale(PlatformImages.decode(card)!!, 320, 240)
+        val top = PlatformImages.webp(pic.crop(0, 0, 320, 120), 60)
+        val low = PlatformImages.webp(pic.crop(0, 120, 320, 120), 60)
+        val layout = LayoutInfo(mode = 1, width = 320, height = 240, cols = 1, rows = 2, firstTile = 0,
+            boxes = listOf(listOf(0, 0, 320, 120), listOf(0, 120, 320, 240)))
+        val cut = low.copyOf(low.size / 2)
+        val (_, rows) = assertNotNull(Pictures.decodePartial(cut, low.size))
+        for (sample in listOf(1, 2)) {
+            val fronts = HashMap<Int, PictureFront>()
+            assertNotNull(Pictures.compose(layout, mapOf(0 to top), mapOf(1 to (cut to low.size)), sample, fronts))
+            assertEquals(setOf(1), fronts.keys)
+            val f = fronts.getValue(1)
+            assertEquals(listOf(0, 120, 320, 240), f.box)
+            assertEquals(320 to 240, f.w to f.h)
+            assertTrue(f.y in 121 until 240, "front ${f.y}")
+            if (sample == 1) assertEquals(120 + rows, f.y)
+            else assertTrue(kotlin.math.abs(f.y - (120 + rows)) <= 2 * 16, "front ${f.y} vs ${120 + rows}")
+        }
+        // nothing of the lower one yet: its front stands at its top (the line can go there)
+        val none = HashMap<Int, PictureFront>()
+        Pictures.compose(layout, mapOf(0 to top), emptyMap(), 1, none)
+        assertEquals(120, none.getValue(1).y)
+        // nothing of the picture at all (just its header): no picture, every part at its top
+        val empty = HashMap<Int, PictureFront>()
+        assertEquals(null, Pictures.composeParts(Parts(layout = layout), 1, empty))
+        assertEquals(mapOf(0 to 0, 1 to 120), empty.mapValues { it.value.y })
+    }
+
     /** Red on the left half, blue on the right, as a PNG file. */
     private fun halves(w: Int, h: Int): ByteArray =
         PlatformImages.png(Pixels(w, h, IntArray(w * h) { i -> if (i % w < w / 2) 0xFFFF0000.toInt() else 0xFF0000FF.toInt() }))

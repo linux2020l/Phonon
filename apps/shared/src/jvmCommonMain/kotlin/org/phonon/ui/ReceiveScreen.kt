@@ -45,6 +45,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -64,8 +65,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 fun ReceiveScreen(wide: Boolean) {
     val m = RxModel
     val s = SettingsStore.current
-    // a wide window (the author): the picture as tall as the window allows (the receive packet
-    // map goes under it when it exists); beside it a column with the controls, the lamp strip,
+    // a wide window (the author): the picture as tall as the window allows; beside it a column with the controls, the lamp strip,
     // the meters, the waterfall, then results and logs. The picture on the left by default, as
     // in ham radio programs (the author); Settings can put it on the right.
     if (wide) Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -76,15 +76,13 @@ fun ReceiveScreen(wide: Boolean) {
             RxFileCard(); RxResultCard(); RxSaved(); RxLog()
         }
         if (s.pictureRight) side()
-        // the picture about 60 % of the height, the packet map under it (the author)
-        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            RxPicture(Modifier.fillMaxWidth().weight(1.5f))
-            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) { RxPacketMap(always = true) }
-        }
+        // the whole height: the packets are on the strip in the status card (the author,
+        // 2026-12-14: the map under the picture showed them twice)
+        RxPicture(Modifier.weight(1f).fillMaxHeight())
         if (!s.pictureRight) side()
     }
     else Panes(false, {
-        RxButtons(); RxStatus(m.status, m.levelDb, s); RxPicture(); RxPacketMap(); RxFileCard(); RxResultCard(); RxSaved(); RxLog()
+        RxButtons(); RxStatus(m.status, m.levelDb, s); RxPicture(); RxFileCard(); RxResultCard(); RxSaved(); RxLog()
     })
 }
 
@@ -136,15 +134,18 @@ fun RxStatus(st: RxStatusView?, level: Double?, s: Settings, waterfall: Boolean 
             ScopePanel(s, Modifier.weight(1f), compact = true)
         } else LampStrip(st, vertical = false, modifier = Modifier.fillMaxWidth().height(30.dp))
         Meters(st, level)
-        RxPacketStrip()
+        // the packets, and right under them how far: "packets 68 of 134 needed, parts 2 of 5"
+        // (the core counts it; the picture's name and size are on its caption)
+        Column {
+            RxPacketStrip()
+            Text(st?.progress?.substringAfter(" — ") ?: "", fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
         // the SNR text (2 lines) and what is arriving (1 line) keep their lines when empty:
         // layout check L5, they came with the header and pushed the waterfall / picture down
         Text(st?.text ?: "", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant, minLines = 2, maxLines = 2,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        // what is arriving and how far; its name and size are on the picture's caption
-        Text(st?.progress?.substringAfter(" — ") ?: "", fontWeight = FontWeight.SemiBold,
-            fontSize = 14.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }
 
@@ -226,7 +227,13 @@ internal fun LampStripOf(lamps: Lamps, vertical: Boolean, modifier: Modifier) {
         // from the bottom like a level meter, across from the left), the rest unlit; the
         // word stays on top (the author, 2026-12-14). Its fill moves like the colours, ~0.2 s.
         val filling = i == names.lastIndex && state == "warn" && !faint
-        val fill by animateFloatAsState(if (filling) share.coerceIn(0f, 1f) else 1f, tween(220), label = "fill")
+        // when filling begins the fill jumps to the share at once: animated from the full lamp
+        // it ran down from full for 0.2 s at every start (the author, 2026-12-14); from then
+        // on it moves like the colours
+        val fillA = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(1f) }
+        androidx.compose.runtime.LaunchedEffect(filling) { fillA.snapTo(if (filling) share.coerceIn(0f, 1f) else 1f) }
+        androidx.compose.runtime.LaunchedEffect(share) { if (filling) fillA.animateTo(share.coerceIn(0f, 1f), tween(220)) }
+        val fill = fillA.value
         val bg by animateColorAsState(target, tween(220), label = "lamp")
         // a filling lamp is partly unlit: the theme's text colour reads on both parts
         val text = MaterialTheme.colorScheme.onSurface
@@ -308,11 +315,67 @@ private fun RxPicture(size: Modifier = Modifier.fillMaxWidth().aspectRatio(4f / 
             m.listening -> tr("Listening… nothing received yet.")
             else -> tr("Press Listen and put the device next to the radio's speaker.")
         }, color = sig.scopeFg, textAlign = TextAlign.Center, modifier = Modifier.padding(24.dp))
+        FrontLine(Modifier.matchParentSize())      // also before any of the picture is drawn
         if (m.caption.isNotEmpty()) Text(m.caption.uppercase(), fontSize = 10.sp, color = sig.scopeFg,
             modifier = Modifier.align(Alignment.BottomStart).background(sig.scope.copy(alpha = 0.7f)).padding(6.dp))
         // save it where you choose, right on the picture (the result card's button is often out of sight)
         if (pic != null) androidx.compose.material3.FilledTonalButton(onClick = { m.savePictureAs() },
             modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) { Text(tr("Save…"), fontSize = 13.sp) }
+    }
+}
+
+/**
+ * Two lines over the part now arriving (the author, 2026-12-14), across its width (a tile:
+ * with a thin frame around it): amber where its exact rows end (above it: received; below:
+ * the preview or the decoder's guess), and a thin white one creeping ahead of it as in
+ * MMSSTV, where its data is landing now. Led by the packets, not by the drawing (that came a macroblock row and
+ * a drawing late): the part's top + (highest source packet + 1) / K of its height, and
+ * between packets it moves on at their measured pace, at most one burst (a block) ahead.
+ * WebP bytes are not spread evenly over the rows, so it never stands above the rows already
+ * shown exact (RxModel.fronts). A new part: it jumps there. Only drawn: a frame clock
+ * redraws the canvas while packets come, nothing is composed again.
+ */
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.FrontLine(modifier: Modifier) {
+    val m = RxModel
+    val front = m.fronts[m.arriving] ?: return
+    // the clock the line moves by: every frame while packets come (up to 2 s after the
+    // last), then it stands still and the loop only looks four times a second
+    val clock = androidx.compose.runtime.produceState(System.currentTimeMillis(), front.obj) {
+        while (true) {
+            if (System.currentTimeMillis() - m.lastPacketAt < 2000)
+                androidx.compose.runtime.withFrameMillis { value = System.currentTimeMillis() }
+            else kotlinx.coroutines.delay(250)
+        }
+    }
+    val line = LocalSignal.current.warn          // amber: arriving now, as the lamp
+    Canvas(modifier) {
+        val now = clock.value
+        val (l, top, r, b) = front.box
+        val k = m.mapRows[front.obj]?.k ?: 0
+        val src = m.sourceTop(front.obj)
+        val landing = if (k <= 0) 0f else {
+            val ahead = if (src >= k) 0f else (m.packetRate * (now - m.lastPacketAt)).coerceIn(0f, m.aheadCap.toFloat())
+            ((src + ahead) / k).coerceIn(0f, 1f)
+        }
+        val exact = front.y.toFloat()
+        val yPic = maxOf(exact, top + (b - top) * landing)
+        // the picture's place in the box (ContentScale.Fit: scaled to fit, centred)
+        val s = minOf(size.width / front.w, size.height / front.h)
+        val ox = (size.width - front.w * s) / 2
+        val oy = (size.height - front.h * s) / 2
+        if (r - l < front.w || b - top < front.h) drawRect(line.copy(alpha = 0.6f), Offset(ox + l * s, oy + top * s),
+            Size((r - l) * s, (b - top) * s), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+        fun y(v: Float) = oy + v.coerceIn(top.toFloat(), b.toFloat()) * s
+        // each with a dark edge under it: it reads on a bright picture too
+        if (exact > top) {                       // (nothing of the part exact yet: only the white one)
+            val ye = y(exact)
+            drawLine(Color.Black.copy(alpha = 0.5f), Offset(ox + l * s, ye), Offset(ox + r * s, ye), 4.dp.toPx())
+            drawLine(line, Offset(ox + l * s, ye), Offset(ox + r * s, ye), 2.dp.toPx())
+        }
+        val yr = y(yPic)
+        drawLine(Color.Black.copy(alpha = 0.6f), Offset(ox + l * s, yr), Offset(ox + r * s, yr), 3.dp.toPx())
+        drawLine(Color.White, Offset(ox + l * s, yr), Offset(ox + r * s, yr), 1.dp.toPx())
     }
 }
 
@@ -337,11 +400,11 @@ private fun rxCellColor(sig: Signal, faint: Color): (MapRowRx, Int, Int) -> Colo
 
 /**
  * The packets in one strip of fixed height under the SNR meter (the author, 2026-12-14): the
- * parts side by side, each as wide as its packets, a gap at each part's K. Always there,
- * empty before a transmission, so the status card never changes its height (layout check
- * L5); the full map with its rows and counts stays below the picture, and the progress line
- * says "packets x of K needed". The packets are read while DRAWING only: a new packet
- * redraws this canvas and composes nothing (RULES 5 budget, RecomposeBudgetTest).
+ * parts side by side, each as wide as its packets, a gap at each part's K with a small "K"
+ * under it where it fits (repair packets after it, lighter). Always there, empty before a
+ * transmission, so the status card never changes its height (layout check L5); the line
+ * under it says "packets x of K needed". The packets are read while DRAWING only: a new
+ * packet redraws this canvas and composes nothing (RULES 5 budget, RecomposeBudgetTest).
  */
 @Composable
 private fun RxPacketStrip() {
@@ -349,51 +412,34 @@ private fun RxPacketStrip() {
     val sig = LocalSignal.current
     val faint = MaterialTheme.colorScheme.surfaceVariant
     val cellColor = rxCellColor(sig, faint)
-    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(12.dp)) {
+    // "K" measured once (a text layout per draw would cost on every packet)
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val kColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val kLabel = androidx.compose.runtime.remember(measurer, kColor) {
+        measurer.measure("K", androidx.compose.ui.text.TextStyle(fontSize = 9.sp, color = kColor))
+    }
+    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(24.dp)) {
         @Suppress("UNUSED_VARIABLE") val v = m.mapVersion       // redraw on new packets
+        val strip = 12.dp.toPx()
         val rows = m.mapRows.values.sortedBy { it.obj }
-        if (rows.isEmpty()) { drawRect(faint); return@Canvas }
+        if (rows.isEmpty()) { drawRect(faint, size = Size(size.width, strip)); return@Canvas }
         val between = 4.dp.toPx()
         val room = size.width - between * (rows.size - 1)
         val total = rows.sumOf { it.n.coerceAtLeast(1) }.toFloat()
+        val labelW = kLabel.size.width.toFloat()
+        var lastLabelEnd = -1f
         var x = 0f
         rows.forEach { r ->
             val w = room * r.n.coerceAtLeast(1) / total
-            drawPacketStrip(x, w, r.n, r.k) { from, until -> cellColor(r, from, until) }
+            val gapX = drawPacketStrip(x, w, r.n, r.k, strip) { from, until -> cellColor(r, from, until) }
+            // "K" under the gap, unless it would touch the one before (many narrow parts)
+            val left = gapX - labelW / 2
+            if (!gapX.isNaN() && left > lastLabelEnd + 2.dp.toPx() && left + labelW <= size.width) {
+                drawText(kLabel, topLeft = Offset(left, strip + 1.dp.toPx()))
+                lastLabelEnd = left + labelW
+            }
             x += w + between
         }
-    }
-}
-
-/**
- * The receive packet map: a row per object (picture part, file part), a cell per packet:
- * received (lighter: repair packets beyond the first K, after a gap), grey not (yet). The colour of a
- * received one: how easily its error correction decoded it (green easily, yellow-green with
- * some margin, yellow at the edge; RxModel.margin). K of the
- * cells are enough to rebuild the part. [always]: shown empty too (the PC keeps its place).
- */
-@Composable
-private fun RxPacketMap(always: Boolean = false) {
-    val m = RxModel
-    @Suppress("UNUSED_VARIABLE") val v = m.mapVersion       // redraw on new packets
-    val rows = m.mapRows.values.sortedBy { it.obj }
-    if (rows.isEmpty() && !always) return
-    val sig = LocalSignal.current
-    val cellColor = rxCellColor(sig, MaterialTheme.colorScheme.surfaceVariant)
-    Section(tr("Packets")) {
-        if (rows.isEmpty()) Hint(tr("The packets of a transmission appear here as they arrive."))
-        rows.forEach { r ->
-            val got = (0 until r.n).count { m.received(r.obj, it) }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(r.label, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(56.dp))
-                PacketCells(r.n, SettingsStore.current.packetGrid, { from, until -> cellColor(r, from, until) },
-                    Modifier.weight(1f), split = r.k)
-                // received of the slots drawn, and K: any K rebuild the part
-                Text("$got/${r.n} · K ${r.k}", fontSize = 11.sp, fontFamily = FontFamily.Monospace,
-                    color = if (got >= r.k) sig.ok else MaterialTheme.colorScheme.onSurface)
-            }
-        }
-        if (rows.isNotEmpty()) Hint(tr("Received: green decoded easily, yellow-green with some margin, yellow at the edge (lighter, after the gap: repair packets) · grey: not yet. Any K of a part rebuild it. Very many packets: a cell stands for several, its shade for how many arrived, its colour for the worst."))
     }
 }
 

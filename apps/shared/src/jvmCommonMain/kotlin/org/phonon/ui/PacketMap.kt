@@ -36,7 +36,7 @@ fun PacketCells(n: Int, grid: Boolean, color: (from: Int, until: Int) -> Color, 
     // the cell (after grouping) the gap stands before, or -1
     fun splitCell(group: Int) = if (split in 1 until count) split / group else -1
     if (!grid) {
-        Canvas(modifier.fillMaxWidth().height(12.dp)) { drawPacketStrip(0f, size.width, count, split, color) }
+        Canvas(modifier.fillMaxWidth().height(12.dp)) { drawPacketStrip(0f, size.width, count, split, color = color) }
         return
     }
     BoxWithConstraints(modifier.fillMaxWidth()) {
@@ -64,18 +64,19 @@ fun PacketCells(n: Int, grid: Boolean, color: (from: Int, until: Int) -> Color, 
     }
 }
 
-/** One part's packets as a strip from [x0], [width] wide, the full height (PacketCells'
- *  strip; the receive status card draws all parts in one canvas with it). A gap before
- *  packet [split] (K, 0 = none). */
+/** One part's packets as a strip from [x0], [width] wide, [height] high from the top
+ *  (PacketCells' strip; the receive status card draws all parts in one canvas with it). A
+ *  gap before packet [split] (K, 0 = none); returns the gap's centre x (NaN: no gap). */
 fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPacketStrip(
-    x0: Float, width: Float, n: Int, split: Int, color: (from: Int, until: Int) -> Color) {
+    x0: Float, width: Float, n: Int, split: Int, height: Float = size.height,
+    color: (from: Int, until: Int) -> Color): Float {
     val count = n.coerceAtLeast(1)
     val gap = if (split in 1 until count) 3.dp.toPx() else 0f
     val w = (width - gap) / count
     fun x(i: Int) = x0 + i * w + if (split in 1..i) gap else 0f
     if (w >= SOLID_BELOW_PX) {
         // room for each packet: a cell each, a 1 px line between them
-        for (i in 0 until count) drawRect(color(i, i + 1), Offset(x(i), 0f), Size(w - 1f, size.height))
+        for (i in 0 until count) drawRect(color(i, i + 1), Offset(x(i), 0f), Size(w - 1f, height))
     } else {
         // too many to tell apart (the author, 2026-12-14: the strip split into a fine comb):
         // each packet at its exact place, no lines between, neighbours of the same colour drawn
@@ -86,10 +87,11 @@ fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPacketStrip(
             val c = color(i, i + 1)
             var j = i + 1
             while (j < count && j != split && color(j, j + 1) == c) j++
-            drawRect(c, Offset(x(i), 0f), Size(x(j - 1) + w - x(i), size.height))
+            drawRect(c, Offset(x(i), 0f), Size(x(j - 1) + w - x(i), height))
             i = j
         }
     }
+    return if (gap > 0f) x0 + split * w + gap / 2 else Float.NaN
 }
 
 /** Below this many pixels per packet the strip is drawn solid (PacketCells). */

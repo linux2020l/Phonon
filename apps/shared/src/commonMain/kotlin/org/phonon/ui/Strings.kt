@@ -42,8 +42,6 @@ val UK: Map<String, String> = mapOf(
     "SPECTRUM · 0–24 kHz · newest on top" to "СПЕКТР · 0–24 кГц · нове зверху",
     "Packets" to "Пакети",
     "The packets of a transmission appear here as they arrive." to "Пакети передачі з'являються тут, щойно надходять.",
-    "Received: green decoded easily, yellow-green with some margin, yellow at the edge (lighter, after the gap: repair packets) · grey: not yet. Any K of a part rebuild it. Very many packets: a cell stands for several, its shade for how many arrived, its colour for the worst." to
-        "Прийнято: зелений — декодовано легко, жовто-зелений — із запасом, жовтий — на межі (світліші, після проміжку: запасні пакети) · сірий: ще ні. Будь-які K пакетів частини відновлюють її. Дуже багато пакетів: клітинка позначає кілька, відтінок — скільки прийшло, колір — найгірший.",
     "Margin: %.0f %% of packets easily, %.0f %% at the edge" to "Запас: %.0f %% пакетів легко, %.0f %% на межі",
     ": a more robust modem would be safer" to ": надійніший модем був би безпечніший",
     ": a faster modem would do" to ": вистачило б швидшого модему",

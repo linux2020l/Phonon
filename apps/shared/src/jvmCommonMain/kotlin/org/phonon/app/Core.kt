@@ -302,7 +302,7 @@ class CoreReceiver(private val listener: RxListener) {
 
     /** The same picture as pixels (null: nothing to show), for the screen: no PNG made
      *  and read back (stability plan C4c). */
-    fun picturePixels(full: Boolean = false): Pixels? {
+    fun picturePixels(full: Boolean = false, fronts: MutableMap<Int, PictureFront>? = null): Pixels? {
         val parts = parts()
         if (parts.file) {
             if (!parts.fileImage) return null
@@ -311,7 +311,7 @@ class CoreReceiver(private val listener: RxListener) {
             return PlatformImages.decode(data, if (full) 1 else Pictures.displaySample(w, h))
         }
         val layout = parts.layout ?: return null
-        return Pictures.composeParts(parts, if (full) 1 else Pictures.displaySample(layout.width, layout.height))
+        return Pictures.composeParts(parts, if (full) 1 else Pictures.displaySample(layout.width, layout.height), fronts)
     }
 
     /**

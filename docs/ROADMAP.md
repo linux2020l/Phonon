@@ -119,6 +119,9 @@ while sending (all modes); the compact packet map; "Send without a pause" measur
 phone; `NewUiActivity` -> `MainActivity` (all in section 4).
 
 **Lower priority** (the author 2026-12-09)
+- **A full picture viewer** (the author's idea, 2026-12-14): open the received picture
+  whole inside the app (full screen, zoom and pan, on the phone and the PC), not only the
+  fitted preview on the receive screen. A UI change: design first.
 - **The picture lamp fills as the packets arrive** (the author's idea, 2026-12-14):
   **done 2026-12-14**: the lamp fills with packets received / needed in 1/50 steps
   (`RxStatus::picture_share`, `LampStripOf`) instead of a flat "warn" until done.
@@ -616,6 +619,10 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   `find_vis`. Measure, then a design for the author.
 - A scan line moving over the picture preview while transmitting, for every mode (SSTV: the
   current line; digital: by the share of the airtime sent) (the author 2026-12-09).
+  2026-12-14: the receive screen has it now (a white line led by the packets, an amber one
+  where the exact rows end, `FrontLine`); the transmit side the same way, with the transmit
+  tab's rework. One line or two is open (the author): the sender has the whole picture, so
+  probably one, exact to the audio played; maybe the part already sent dimmed during repair.
 - **Receiver lab** (the author 2026-12-09; goal: the most robust demodulator with no or
   minimal speed loss): one window, one input (mic, loopback or WAV), several experimental
   receivers side by side with switches inside them (echo canceller, noise reduction, ...);
