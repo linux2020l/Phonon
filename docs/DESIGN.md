@@ -105,6 +105,7 @@ How to read:
 | E45 | 12-13 | The receiver's rescue layers, each switched off in turn (architecture review) | whole pictures on live recordings: echo +6, second pass +4, late join +3, retry +1, cut-off keeps 3 transmissions apart; prior and ghost matter in the simulations; search, offset, post silent on the corpus, kept (cheap); the clock estimate with a locked pilot LOSES data on some phone recordings (one air-4096qam: 170 -> 627 symbols without it); the complexity is in stream.rs's threads and the second (batch) segment placement, not in the layers |
 | E46 | 12-14 | Clicks at the OFDM symbol joints; the 1 ms WOLA cross-fade (TX-14) | out-of-band power -31 -> -66 dB on narrow (peak -8 -> -45), all profiles 23-35 dB lower; receiver thresholds identical on every simulated channel; 1024 / 4096QAM still click from their hard clip |
 | E47 | 12-14 | Echo in a room: narrow vs air live, the canceller's flaw on narrow, adaptive frequency smoothing | narrow 1-3 dB below air at the same QAM (not 8-10); the late-echo canceller injects as much as it removes on narrow (ringing of a band-masked response; RISIC fixes it in simulation, not adopted yet); smoothing across carriers costs up to 5.6 dB with echo inside the guard: RX-27 picks 0-2 per block by measured bias + noise, AWGN thresholds identical |
+| E48 | 12-14 | Hybrid digital-analog picture (HDA): prior art | SoftCast, Layered SoftCast / Hybridcast, SparseCast, SK-Cast, Mittal-Phamdo: a digital base + an analog residual is the known form; its weak point for us is the strong bandwidth compression; a small simulator test first (open) |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -3430,3 +3431,39 @@ at 0 / -6 / -12 dB: MER the same within 1 dB in the middle and at 400 Hz. The ph
 from the speaker: narrow-1024qam ~29.5 -> 37-40 dB in the middle, 24-26 -> 30 at 400 Hz.
 The remaining gap is linear (echo), the lows included: (b)-(d) of the ROADMAP item have a
 live target of ~7 dB.
+
+### E48 Hybrid digital-analog picture (HDA): how it is already done
+
+2026-12-14, a study of prior art before any work (the author's rule for the analog ideas,
+ROADMAP "Analog ideas" 4: HDA is the main analog direction). Sources: the papers' own
+text where it could be read (SoftCast MobiCom 2011, Layered SoftCast ICIP 2014,
+SparseCast 2018), abstracts otherwise (SK-Cast, Mittal-Phamdo).
+
+| system | digital part | analog part | sharing | result |
+|---|---|---|---|---|
+| SoftCast (MIT) | metadata only: chunk means, variances, bitmap; BPSK + conv. 1/2 + RS, 0.014 bit/pixel | DCT coefficients, g ~ lambda^(-1/4), Hadamard across packets, pairs -> I/Q of OFDM carriers, LLSE | 802.11's own preamble, pilots, phase tracking untouched | +5.5 dB PSNR average over receivers at 5-25 dB; ~10x the packet loss tolerated |
+| Layered SoftCast / Hybridcast (Song et al.) | base: picture downscaled by 2^s, H.264, BPSK + 1/2 | residual (original - upscaled base), DCT, SoftCast scaling | bandwidth split: the base's bits displace residual coefficients (4 per bit); base rate chosen by the sender from the expected distortion at a design SNR | clearly above SoftCast at 4-20 dB; the base assumed always received |
+| SparseCast (Tung, Gunduz) | metadata (~17 kbit) | sparse DCT coefficients by compressed sensing, AMP receiver | separate | +3.5 dB over SoftCast; Lena at 5 dB: 31.05 vs SoftCast 27.98 vs JPEG + BPSK 1/2 25.0; on USRP hardware the PSNR / SNR slope ~1/2 instead of 1 (phase noise, free oscillators) |
+| SK-Cast (Liang et al.) | HEVC base, strongly protected | residual through Shannon-Kotelnikov mappings | allocation optimised between branches | above other HDA schemes (abstract only, no numbers read) |
+| Mittal-Phamdo (theory) | quantised source | quantisation error | | optimal distortion at the design SNR, milder threshold than digital |
+
+FPV links (OpenHD, wifibroadcast, HDZero) are not hybrid: digital with FEC, their
+softness comes from one-way broadcast without acknowledgement and showing what arrived.
+
+**For Phonon.** (1) The agreed HDA (an LDPC-protected WebP base + a SoftCast residual) is
+the known Layered SoftCast form; ours is the audio channel and the modem. (2) The weak
+point: SoftCast works near one channel value per pixel; we have far fewer (narrow, 10 s,
+640x480: ~0.05), where SoftCast alone only drops coefficients. HDA fits because the base
+compresses the structure; the analog part gets only what is left. (3) The known risks are
+ours already (E4, air-analog): the PAPR clip sets a ceiling, a residual phase / offset goes
+straight into the picture, the metadata must arrive whole. (4) FM with a limiter is bad
+for analog (E4): air / room first, narrow later. (5) E4's DCT prototype (lambda^(-1/4),
+LLSE) is the analog part to start from.
+
+**Test plan (open).** Step 1, ideal: base = WebP of a downscaled picture at low quality,
+counted as received above its modem's threshold (as Layered SoftCast); residual = DCT with
+SoftCast scaling, AWGN on the coefficients; sweep base size / quality x SNR 0-40 dB; at
+EQUAL AIRTIME against the digital ladder (the best WebP that fits on each modem) and the
+current air-analog. Step 2 only if step 1 wins: the residual through the real air OFDM and
+channel (PAPR clip, 30 ppm, residual offset, room), plus jscc (E27). Success: >= 2-3 dB
+over the best digital rung across >= 10 dB of SNR above the base's threshold, no worse below.
