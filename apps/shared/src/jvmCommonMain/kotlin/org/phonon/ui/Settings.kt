@@ -58,6 +58,11 @@ data class Settings(
     val folderModems: Map<String, String> = emptyMap(),
     val groupByModulation: Boolean = false,
     val lastModem: String = "",                // the modem chosen last (TxModel.pick), taken again at the start
+    // the picture settings used last, taken again at the start (the author, 2026-12-15;
+    // TxModel.rememberPicture / restorePicture): the mode string, quality, size limit box
+    val lastPictureMode: String = "",
+    val lastQuality: Float = -1f,
+    val lastSizeBox: List<Int> = emptyList(),
     val longAirtimeMin: Int = 10,
     val bigSizes: Boolean = false,             // 2K, 4K and 8K among the size limits (long on air; the author: off, 2K since 2026-12-05)
     val queueGapS: Int = 2,                    // the queue: seconds of silence between two transmissions

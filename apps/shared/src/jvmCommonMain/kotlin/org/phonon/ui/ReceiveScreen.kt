@@ -106,6 +106,11 @@ private fun RxButtons() {
                 Text(tr("Open WAV…"), maxLines = 1)
             }
         }
+        // also here, not only in Settings (the author, 2026-12-15); read at Listen
+        // (RxModel.listen), so a change while listening counts from the next one
+        val save = SettingsStore.current.saveAudio
+        SwitchRow(tr("Save the audio heard"), if (m.listening) tr("from the next Listen; about 5 MB a minute")
+            else tr("for analysis on the PC; large (about 5 MB a minute)"), save) { v -> SettingsStore.update { it.copy(saveAudio = v) } }
         Hint(tr(m.statusLine))      // tr: the first line was made before the language loaded
     }
 }
@@ -308,11 +313,9 @@ private fun RxPicture(size: Modifier = Modifier.fillMaxWidth().aspectRatio(4f / 
             else -> tr("Press Listen and put the device next to the radio's speaker.")
         }, color = sig.scopeFg, textAlign = TextAlign.Center, modifier = Modifier.padding(24.dp))
         FrontLine(Modifier.matchParentSize())      // also before any of the picture is drawn
-        if (m.caption.isNotEmpty()) Text(m.caption.uppercase(), fontSize = 10.sp, color = sig.scopeFg,
-            modifier = Modifier.align(Alignment.BottomStart).background(sig.scope.copy(alpha = 0.7f)).padding(6.dp))
+        if (m.caption.isNotEmpty()) PicTag(m.caption.uppercase(), Modifier.align(Alignment.BottomStart))
         // save it where you choose, right on the picture (the result card's button is often out of sight)
-        if (pic != null) androidx.compose.material3.FilledTonalButton(onClick = { m.savePictureAs() },
-            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) { Text(tr("Save…"), fontSize = 13.sp) }
+        if (pic != null) PicTag(tr("Save…"), Modifier.align(Alignment.TopEnd), onClick = { m.savePictureAs() })
     }
 }
 
@@ -406,7 +409,7 @@ private fun rxCellColor(sig: Signal, faint: Color): (MapRowRx, Int, Int) -> Colo
 /**
  * The packets in one strip of fixed height under the SNR meter (the author, 2026-12-14): the
  * parts side by side, each as wide as its packets, a gap at each part's K with a small
- * "K 412" under it where it fits (the packets that part needs; repair packets after it,
+ * "412/495" under it where it fits (K of N: the packets that part needs of all sent, as on the transmit screen; repair packets after it,
  * lighter). Always there, empty before a transmission, so the status card never changes its
  * height (layout check L5). The packets are read while DRAWING only: a new
  * packet redraws this canvas and composes nothing (RULES 5 budget, RecomposeBudgetTest).
@@ -417,15 +420,15 @@ private fun RxPacketStrip() {
     val sig = LocalSignal.current
     val faint = MaterialTheme.colorScheme.surfaceVariant
     val cellColor = rxCellColor(sig, faint)
-    // "K 412" measured once per value (a text layout per draw would cost on every packet;
-    // a transmission has a few parts, so the cache stays tiny)
+    // "412/495" measured once per value (a text layout per draw would cost on every packet;
+    // a transmission has a few parts, so the cache stays tiny; cleared if N keeps changing)
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val kColor = MaterialTheme.colorScheme.onSurfaceVariant
     val kLabels = androidx.compose.runtime.remember(measurer, kColor) {
-        HashMap<Int, androidx.compose.ui.text.TextLayoutResult>()
+        HashMap<Pair<Int, Int>, androidx.compose.ui.text.TextLayoutResult>()
     }
-    fun kLabel(k: Int) = kLabels.getOrPut(k) {
-        measurer.measure("K $k", androidx.compose.ui.text.TextStyle(fontSize = 9.sp, color = kColor))
+    fun kLabel(k: Int, n: Int) = kLabels.also { if (it.size > 64) it.clear() }.getOrPut(k to n) {
+        measurer.measure("$k/$n", androidx.compose.ui.text.TextStyle(fontSize = 9.sp, color = kColor))
     }
     androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(24.dp)) {
         @Suppress("UNUSED_VARIABLE") val v = m.mapVersion       // redraw on new packets
@@ -444,9 +447,9 @@ private fun RxPacketStrip() {
         rows.forEach { r ->
             val w = least + spread * r.n.coerceAtLeast(1) / total
             val gapX = drawPacketStrip(x, w, r.n, r.k, strip) { from, until -> cellColor(r, from, until) }
-            // "K 412" under the gap (kept inside the strip), unless it would touch the one
+            // "412/495" under the gap (kept inside the strip), unless it would touch the one
             // before (many narrow parts)
-            val label = kLabel(r.k)
+            val label = kLabel(r.k, r.n)
             val labelW = label.size.width.toFloat()
             val left = maxOf(gapX - labelW / 2, x).coerceAtMost(size.width - labelW)
             if (!gapX.isNaN() && left > lastLabelEnd + 2.dp.toPx() && left >= 0f) {

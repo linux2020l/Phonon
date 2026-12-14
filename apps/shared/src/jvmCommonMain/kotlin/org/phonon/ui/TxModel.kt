@@ -65,11 +65,8 @@ const val RECENT_SLOTS = 6
  * One object for the app's life, so tabs and turns keep everything.
  */
 @OptIn(ExperimentalEncodingApi::class)
-/** The picture modes the transmit screens offer: (value, label). AV1 (codec 3) first,
- *  then the WebP forms (Pictures.encodePicture). */
-val PICTURE_MODES = listOf("av1-4p" to "AV1, preview + 4 strips", "av1-4" to "AV1, 4 strips", "av1-8" to "AV1, 8 strips", "av1" to "AV1, whole picture",
-    "whole" to "WebP, whole picture", "hybrid" to "WebP, hybrid (preview + 2×2 tiles)", "tiles" to "WebP, 2×2 tiles",
-    "strips" to "WebP, 4 strips (top down)")
+/** The strip counts the transmit screens offer for AV1 (1 = the whole picture in one). */
+val STRIP_CHOICES = listOf(1, 2, 4, 8)
 
 object TxModel {
     private var contentState by mutableStateOf("picture")
@@ -106,7 +103,22 @@ object TxModel {
     var sizeIdx by mutableStateOf(-1)               // -1 = the core's default size
     // AV1 in 4 strips by default (DECISIONS E9, DESIGN E49: better than WebP at equal bytes;
     // strips show more of a picture that arrives incomplete)
-    var mode by mutableStateOf("av1-4p")            // PICTURE_MODES (the author, 2026-12-14: the preview by default)
+    var mode by mutableStateOf("av1-4p")            // Pictures.encodePicture's mode (the author, 2026-12-14: the preview by default)
+    /** The picture's form as three separate choices (the author, 2026-12-15, instead of one
+     *  list of modes): codec AV1 / WebP, a preview first, the strips. They are kept in [mode],
+     *  the string Pictures.encodePicture reads: "av1" whole, "av1-N" N strips, a "p" after
+     *  it for the preview; WebP is "whole" only (the tiles / strips / hybrid WebP forms are
+     *  no longer offered; the receiver still reads them). */
+    val av1 get() = org.phonon.app.Pictures.isAv1(mode)
+    val preview1st get() = org.phonon.app.Pictures.av1Preview(mode)
+    val strips get() = if (av1) strips(mode).coerceAtLeast(1) else 1
+    fun setPictureForm(av1: Boolean = this.av1, preview: Boolean = preview1st, strips: Int = this.strips) {
+        // WebP and back: AV1 comes back with its preview and strips as they were
+        if (!av1) { if (this.av1) av1Mode = mode; mode = "whole"; return }
+        if (!this.av1) { mode = av1Mode; return }
+        mode = if (strips <= 1 && !preview) "av1" else "av1-$strips" + if (preview) "p" else ""
+    }
+    private var av1Mode = "av1-4p"
     var quality by mutableStateOf(50f)
     var grey by mutableStateOf(false)
     private var modemState by mutableStateOf("air-16qam")
@@ -307,6 +319,27 @@ object TxModel {
 
     /** The modem chosen last time (Settings.lastModem) and its tab, at the app's start; all
      *  folders closed. A modem that is gone or hidden leaves the default. */
+    /** The picture settings of last time (Settings.lastPictureMode, lastQuality,
+     *  lastSizeBox), at the app's start. A mode no longer offered (the WebP tiles, strips,
+     *  hybrid) or a size no longer in the list leaves the default. */
+    fun restorePicture(s: Settings = SettingsStore.current) {
+        val m = s.lastPictureMode
+        if (m == "whole" || (org.phonon.app.Pictures.isAv1(m) && strips(m) in STRIP_CHOICES)) mode = m
+        if (s.lastQuality in 5f..100f) quality = s.lastQuality
+        val i = sizes.indexOfFirst { it.second.toList() == s.lastSizeBox }
+        if (i >= 0) sizeIdx = i
+    }
+
+    /** Keeps the picture settings for the next start; writes only when one changed (it runs
+     *  after each encode, TransmitScreen). */
+    fun rememberPicture() {
+        val box = sizes[if (sizeIdx < 0) defaultSize else sizeIdx].second.toList()
+        val s = SettingsStore.current
+        if (s.lastPictureMode == mode && s.lastQuality == quality && s.lastSizeBox == box) return
+        SettingsStore.update { it.copy(lastPictureMode = mode, lastQuality = quality, lastSizeBox = box) }
+    }
+    private fun strips(m: String) = m.substringAfter("av1-", "1").removeSuffix("p").toIntOrNull() ?: 0
+
     fun restoreModem(s: Settings = SettingsStore.current) {
         val m = modems.firstOrNull { it.id == s.lastModem && it.id !in s.hidden } ?: return
         modem = m.id
@@ -679,11 +712,18 @@ object TxModel {
     }
 
     /** An easter egg (the author, 2026-12-15): the small test card is, one time in ten, one of
-     *  two cat pictures (samples/egg_*.jpg) instead. A missing egg falls back to the card. */
+     *  two cat pictures (samples/egg_*.jpg) instead, 5 % each. They take turns (the first one
+     *  random): picked at random, the author saw the same one four times in a row. A missing
+     *  egg falls back to the card. */
     var eggChance = 0.1
     private val eggs = listOf("egg_password_cat.jpg", "egg_two_cats.jpg")
-    fun smallCard(): ByteArray? =
-        (if (kotlin.random.Random.nextDouble() < eggChance) UiHooks.asset(eggs.random()) else null) ?: UiHooks.testCard()
+    private var nextEgg = kotlin.random.Random.nextInt(2)
+    fun smallCard(): ByteArray? {
+        if (kotlin.random.Random.nextDouble() >= eggChance) return UiHooks.testCard()
+        val egg = eggs[nextEgg]
+        nextEgg = 1 - nextEgg
+        return UiHooks.asset(egg) ?: UiHooks.testCard()
+    }
 
     /** A new picture to send: no edit yet; the crop editor opens if Settings ask for it. */
     fun setImage(bytes: ByteArray, name: String, crop: Boolean = SettingsStore.current.cropAfterPick) {

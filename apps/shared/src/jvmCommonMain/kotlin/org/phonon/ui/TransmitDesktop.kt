@@ -303,8 +303,20 @@ private fun TxContentSettings() {
         FormRow(tr("Size limit")) {
             DeskSelect(t.sizeChoices(), t.shownSizeIdx(), { t.sizeIdx = it }, Modifier.weight(1f))
         }
-        if (!t.analogLike) FormRow(tr("Mode")) {
-            DeskSelect(PICTURE_MODES.map { it.first to tr(it.second) }, t.mode, { t.mode = it }, Modifier.weight(1f))
+        // the picture's form as three choices (TxModel.setPictureForm); with WebP the preview
+        // and strips stay in place, dimmed and inert (RULES 5)
+        if (!t.analogLike) {
+            FormRow(tr("Codec")) {
+                DeskTabs(listOf(true to "AV1", false to tr("WebP (whole)")), t.av1, { t.setPictureForm(av1 = it) }, Modifier.weight(1f))
+            }
+            Column(Modifier.alpha(if (t.av1) 1f else 0.38f)) {
+                FormRow(tr("Strips")) {
+                    DeskTabs(STRIP_CHOICES.map { it to (if (it == 1) tr("whole") else "$it") }, t.strips,
+                        { if (t.av1) t.setPictureForm(strips = it) }, Modifier.weight(1f))
+                }
+                DeskCheck(tr("Preview first"), t.preview1st, { if (t.av1) t.setPictureForm(preview = it) },
+                    tr("a small copy arrives first, then the picture"))
+            }
         }
         val analog = t.modem.endsWith("-analog")
         FormRow(if (analog) tr("Detail sent") else tr("Quality")) {

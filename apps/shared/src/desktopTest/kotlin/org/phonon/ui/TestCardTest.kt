@@ -57,6 +57,10 @@ class TestCardTest {
         assertEquals(egg, t.image)
         size("1080p")
         assertEquals(full, t.image)
+        // the two take turns: two cards in a row are both cats
+        UiHooks.asset = { n -> if (n.startsWith("egg_")) n.encodeToByteArray() else null }
+        val two = List(2) { t.smallCard()!!.decodeToString() }.toSet()
+        assertEquals(setOf("egg_password_cat.jpg", "egg_two_cats.jpg"), two)
         UiHooks.asset = { null }                            // an egg missing: the card itself
         t.image = null; t.imageName = ""
         size("480p")

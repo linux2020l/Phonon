@@ -31,6 +31,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -131,4 +134,18 @@ val fieldHeight = Modifier.heightIn(min = 68.dp)
 @Composable
 fun Hint(text: String) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** A small tag on a picture (the transmit preview's "RX PREVIEW" and size, the receive
+ *  picture's caption and Save): white on a dark see-through box, the same on any picture
+ *  and in any theme (the author, 2026-12-15: the theme-coloured boxes were too big and the
+ *  text sometimes merged with the picture). [onClick]: a button, a little larger to tap. */
+@Composable
+fun PicTag(text: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp)
+    var m = modifier.padding(4.dp).clip(shape).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.6f))
+    if (onClick != null) m = m.clickable(onClick = onClick)
+    Text(text, fontSize = if (onClick != null) 12.sp else 9.sp, lineHeight = if (onClick != null) 14.sp else 11.sp,
+        color = androidx.compose.ui.graphics.Color.White,
+        modifier = m.padding(horizontal = if (onClick != null) 10.dp else 5.dp, vertical = if (onClick != null) 6.dp else 2.dp))
 }

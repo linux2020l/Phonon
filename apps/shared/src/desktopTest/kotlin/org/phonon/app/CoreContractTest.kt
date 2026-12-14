@@ -292,4 +292,22 @@ class CoreContractTest {
         assertEquals(4, Pictures.av1Strips("av1-4p", 240))
         assertTrue(Pictures.av1Preview("av1-4p") && !Pictures.av1Preview("av1-4"))
     }
+
+    /** The transmit screen's separate choices (2026-12-15) make any strips count with a
+     *  preview: "av1-1p" (preview + the whole picture) and "av1-8p" go through too. */
+    @Test
+    fun av1PreviewWithOtherStripCounts() {
+        val card = java.io.File("../../samples/test_card.png").readBytes()
+        for (mode in listOf("av1-1p", "av1-8p")) {
+            val set = Pictures.encodePicture(tx, card, mode, 1, 1, 320, 240, 50, false, "air-16qam")
+            assertEquals(2, set.partSizes().size, "$mode: $set")
+            tx.build(BuildOptions("air-16qam"))
+            val shown = heard { rx ->
+                assertEquals(Pictures.LAYOUT_STREAM_PREVIEW, rx.parts().layout?.mode, mode)
+                rx.picturePixels(full = true)
+            }
+            assertNotNull(shown, mode)
+            assertEquals(320 to 240, shown.width to shown.height, mode)
+        }
+    }
 }

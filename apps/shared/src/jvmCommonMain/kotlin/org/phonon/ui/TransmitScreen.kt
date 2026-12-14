@@ -76,6 +76,7 @@ fun TransmitScreen(wide: Boolean) {
     LaunchedEffect(t.content, t.image, t.file, t.text, t.voice, t.edit, t.stamp(), t.sizeIdx, t.mode, t.quality.toInt(), t.grey, t.modem, t.playing, t.editing) {
         if (t.editing) return@LaunchedEffect
         delay(300)
+        t.rememberPicture()     // (after the pause: a slider drag writes Settings once)
         t.encode()
     }
     // the signal follows too (stability plan E3), once the content is encoded: its plan
@@ -159,10 +160,8 @@ private fun TxContent(wide: Boolean = false) {
                     if (p != null) Image(p, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
                         filterQuality = FilterQuality.Medium)
                     else Text(tr("Pick a picture"), color = sig.scopeFg)
-                    Text(tr("RX PREVIEW"), fontSize = 10.sp, color = sig.scopeFg,
-                        modifier = Modifier.align(Alignment.BottomStart).background(sig.scope.copy(alpha = 0.7f)).padding(6.dp))
-                    if (t.previewPending) Text(tr("network preview…"), fontSize = 10.sp, color = sig.scopeFg,
-                        modifier = Modifier.align(Alignment.TopEnd).background(sig.scope.copy(alpha = 0.7f)).padding(6.dp))
+                    PicTag(tr("RX PREVIEW"), Modifier.align(Alignment.BottomStart))
+                    if (t.previewPending) PicTag(tr("network preview…"), Modifier.align(Alignment.TopEnd))
                     PicLabel(Modifier.align(Alignment.BottomEnd))
                 }
                 // (the crop editor is a mode of its own: the buttons that would replace the
@@ -185,7 +184,7 @@ private fun TxContent(wide: Boolean = false) {
                     Hint(tr("ML modem: the network sets the quality; the picture is cropped to multiples of 16. Larger pictures take longer to encode and decode."))
                 } else if (!t.modem.startsWith("sstv-")) {
                     Dropdown(tr("Size limit"), t.sizeChoices(), t.shownSizeIdx(), { t.sizeIdx = it })
-                    if (!t.analogLike) Dropdown(tr("Mode"), PICTURE_MODES.map { it.first to tr(it.second) }, t.mode, { t.mode = it })
+                    if (!t.analogLike) PictureForm()
                     QualitySlider()
                     SwitchRow(tr("Greyscale"), tr("about a third smaller"), t.grey) { t.grey = it }
                 } else Hint(tr("SSTV: the mode fixes size and quality; the picture is cropped to fit."))
@@ -229,11 +228,22 @@ private fun TxContent(wide: Boolean = false) {
 @Composable
 internal fun PicLabel(modifier: Modifier) {
     val t = TxModel
-    val sig = LocalSignal.current
     if (t.image == null || t.picLabel.isEmpty()) return
-    Text(t.picLabel, fontSize = 10.sp, color = sig.scopeFg, fontFamily = FontFamily.Monospace,
-        modifier = modifier.fillMaxWidth(0.6f).wrapContentWidth(Alignment.End)
-            .background(sig.scope.copy(alpha = 0.7f)).padding(6.dp))
+    PicTag(t.picLabel, modifier.fillMaxWidth(0.6f).wrapContentWidth(Alignment.End))
+}
+
+/** The picture's form as three choices (TxModel.setPictureForm). With WebP the preview and
+ *  strips stay in place, dimmed and inert, so nothing below them moves (RULES 5). */
+@Composable
+private fun PictureForm() {
+    val t = TxModel
+    Segmented(tr("Codec"), listOf(true to "AV1", false to tr("WebP (whole)")), t.av1) { t.setPictureForm(av1 = it) }
+    Column(Modifier.alpha(if (t.av1) 1f else 0.38f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SwitchRow(tr("Preview first"), tr("a small copy arrives first, then the picture"), t.preview1st) {
+            if (t.av1) t.setPictureForm(preview = it) }
+        Segmented(tr("Strips"), STRIP_CHOICES.map { it to (if (it == 1) tr("whole") else "$it") }, t.strips) {
+            if (t.av1) t.setPictureForm(strips = it) }
+    }
 }
 
 /** The quality slider on its own: a drag step composes the slider, not the whole content
@@ -241,7 +251,7 @@ internal fun PicLabel(modifier: Modifier) {
 @Composable
 private fun QualitySlider() {
     val t = TxModel
-    LabeledSlider(if (t.modem.endsWith("-analog")) tr("Detail sent") else tr("WebP quality"), t.quality, 5f..100f,
+    LabeledSlider(if (t.modem.endsWith("-analog")) tr("Detail sent") else tr("Quality"), t.quality, 5f..100f,
         shown = { "${it.toInt()}" }) { t.quality = it }
 }
 
