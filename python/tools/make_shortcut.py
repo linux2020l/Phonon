@@ -25,6 +25,7 @@ personal is stored in the project.
 import argparse
 import os
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -66,6 +67,22 @@ def is_dev_build(app: Path) -> bool:
     return cfg.exists() and "-Dphonon.dev=true" in cfg.read_text(encoding="utf-8", errors="replace")
 
 
+def remove_tree(path: Path) -> bool:
+    """Delete a folder; True when it is gone. Windows refuses to delete a read-only file
+    (the jpackage launcher Phonon.exe is one), so such a file is made writable and retried;
+    anything still failing (a running app holds the file) is reported, not hidden."""
+    def writable_retry(func, p, _exc):
+        os.chmod(p, stat.S_IWRITE)
+        func(p)
+    try:
+        shutil.rmtree(path, onexc=writable_retry) if sys.version_info >= (3, 12) \
+            else shutil.rmtree(path, onerror=writable_retry)
+        return True
+    except OSError as e:
+        print(f"WARNING: cannot delete {path}: {e}")
+        return False
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--dev", action="store_true", help='install a test build (gradle -Pdev) as "Phonon dev"')
@@ -86,7 +103,7 @@ def main() -> int:
         # the old copy is renamed aside first: a rename fails whole (nothing touched) while
         # the app runs, where deleting file by file would leave a half-removed app
         for old in dest.parent.glob(f"{name}.old*"):    # leftovers of earlier updates
-            shutil.rmtree(old, ignore_errors=True)
+            remove_tree(old)
         n = 0
         while (old := dest.with_name(f"{name}.old{n or ''}")).exists():
             n += 1                                      # a leftover still locked: another name
@@ -97,7 +114,8 @@ def main() -> int:
             print(f"ERROR: cannot replace {dest}: close {name} and run this again")
             return 3
         shutil.copytree(BUILT, dest)
-        shutil.rmtree(old, ignore_errors=True)
+        if old.exists():
+            remove_tree(old)
         made.append(shortcut(name, dest / "Phonon.exe", "", dest, ICON,
                              replaces="" if args.dev else "Phonon (new UI)"))
     else:
