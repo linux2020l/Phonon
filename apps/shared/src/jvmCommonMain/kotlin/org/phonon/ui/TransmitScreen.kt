@@ -474,7 +474,8 @@ private fun TxAdvanced() {
 
 
 /** The packets of the built signal: grey not sent, green sent, amber on air now (follows
- *  the playback position). One row per object (picture part / file part). While a change
+ *  the playback position); after a gap at K the fountain repair packets, lighter (as on
+ *  the receive map). One row per object (picture part / file part). While a change
  *  is being built the last map stays, dimmed (RULES 5: a panel does not come and go with
  *  background work; it used to vanish on every change and push the screen around). */
 @Composable
@@ -496,13 +497,15 @@ internal fun TxPacketMap(desk: Boolean = false) {
                 Text(r.label, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(56.dp))
                 PacketCells(r.n, SettingsStore.current.packetGrid, { from, until ->
                     val st = (from until until).map { state[r.obj to it] ?: 0 }
-                    if (st.any { it == 2 }) sig.air                     // on air now wins
-                    else shareColor(faint, sig.ok, st.count { it == 1 }.toFloat() / st.size)
-                }, Modifier.weight(1f))
+                    val c = if (st.any { it == 2 }) sig.air                     // on air now wins
+                        else shareColor(faint, sig.ok, st.count { it == 1 }.toFloat() / st.size)
+                    // repair packets (from K on) lighter; not sent stays plain grey
+                    if (from >= r.k && st.any { it != 0 }) c.copy(alpha = 0.55f) else c
+                }, Modifier.weight(1f), split = r.k)
                 Text("${r.k}/${r.n}", fontSize = 11.sp, fontFamily = FontFamily.Monospace)
             }
         }
-        Hint(tr("Grey: not sent yet · green: sent · amber: on air. K of N are needed per part."))
+        Hint(tr("Grey: not sent yet · green: sent · amber: on air. After the gap, lighter: repair packets. K of N are needed per part."))
     }
     // dimmed on the panel itself: wrapping the rows in one more Column lost the panel's
     // spacing between them, and the map shrank by 8-20 px whenever it dimmed (layout check L1)

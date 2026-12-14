@@ -248,7 +248,7 @@ private fun PacketMap(always: Boolean = false) {
                     if (until - from == 1) {
                         if (m.received(r.obj, from)) (if (from < r.k) t.accent else t.accent.copy(alpha = 0.5f)) else t.raised
                     } else shareColor(t.raised, t.accent, (from until until).count { m.received(r.obj, it) }.toFloat() / (until - from))
-                }, Modifier.weight(1f))
+                }, Modifier.weight(1f), split = r.k)
             }
         }
         if (rows.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {

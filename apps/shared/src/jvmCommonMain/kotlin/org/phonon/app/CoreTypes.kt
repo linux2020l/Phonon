@@ -46,6 +46,8 @@ data class RxStatusView(
     val modem: String = "",
     val text: String = "",
     val progress: String = "",
+    /** how much of the last lamp's content arrived, 0..1 (its lamp fills while "warn") */
+    @SerialName("picture_share") val pictureShare: Double = 0.0,
 ) {
     /** A lamp's state by its name (input ... picture). */
     fun lamp(name: String): String = when (name) {

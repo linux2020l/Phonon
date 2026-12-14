@@ -21,25 +21,22 @@ import kotlin.math.min
  *  - "bars": one thin strip, a slice per packet;
  *  - "grid": classic squares that wrap, sized to fit: as big as 14 dp while the part fits in
  *    4 lines, smaller down to 5 dp for more packets.
- * Too many packets for the room (thousands): neighbours share a cell, coloured by the share
- * that is done (the author: a compressed map, for the strip and the squares alike).
+ * The strip with too many packets for a cell each (under 4 px): solid, each packet at its
+ * place, runs of one colour joined. The squares with too many for 4 lines: neighbours share
+ * a cell, coloured by the share that is done (the author: a compressed map).
  * [color] gives a cell's colour for the packets from..until (one, or a group).
+ * [split] (K, 0 = none): a gap before packet K, so the source packets and the fountain
+ * repair packets after them read as two runs (the author, 2026-12-14); grouped, the gap
+ * stands before the cell holding packet K.
  */
 @Composable
-fun PacketCells(n: Int, grid: Boolean, color: (from: Int, until: Int) -> Color, modifier: Modifier = Modifier) {
+fun PacketCells(n: Int, grid: Boolean, color: (from: Int, until: Int) -> Color, modifier: Modifier = Modifier,
+                split: Int = 0) {
     val count = n.coerceAtLeast(1)
+    // the cell (after grouping) the gap stands before, or -1
+    fun splitCell(group: Int) = if (split in 1 until count) split / group else -1
     if (!grid) {
-        Canvas(modifier.fillMaxWidth().height(12.dp)) {
-            // at least 3 px per cell; more packets than that: grouped
-            val group = max(1, ceil(count / (size.width / 3f)).toInt())
-            val cells = (count + group - 1) / group
-            val w = size.width / cells
-            for (c in 0 until cells) {
-                val from = c * group
-                drawRect(color(from, min(count, from + group)), Offset(c * w, 0f),
-                    Size((w - (if (w > 4f) 1f else 0f)).coerceAtLeast(1f), size.height))
-            }
-        }
+        Canvas(modifier.fillMaxWidth().height(12.dp)) { drawPacketStrip(0f, size.width, count, split, color) }
         return
     }
     BoxWithConstraints(modifier.fillMaxWidth()) {
@@ -52,16 +49,51 @@ fun PacketCells(n: Int, grid: Boolean, color: (from: Int, until: Int) -> Color, 
         val perLine = max(1, (width / (cell + gap)).toInt())
         val group = max(1, ceil(count / (perLine * 4f)).toInt())       // still too many: grouped
         val cells = (count + group - 1) / group
-        val lines = (cells + perLine - 1) / perLine
+        // the gap before packet K: one empty slot in the flow of squares
+        val sc = splitCell(group)
+        val slots = cells + if (sc > 0) 1 else 0
+        val lines = (slots + perLine - 1) / perLine
         Canvas(Modifier.fillMaxWidth().height(with(density) { (lines * (cell + gap)).toDp() })) {
             for (c in 0 until cells) {
                 val from = c * group
+                val slot = c + if (sc in 1..c) 1 else 0
                 drawRect(color(from, min(count, from + group)),
-                    Offset((c % perLine) * (cell + gap), (c / perLine) * (cell + gap)), Size(cell, cell))
+                    Offset((slot % perLine) * (cell + gap), (slot / perLine) * (cell + gap)), Size(cell, cell))
             }
         }
     }
 }
+
+/** One part's packets as a strip from [x0], [width] wide, the full height (PacketCells'
+ *  strip; the receive status card draws all parts in one canvas with it). A gap before
+ *  packet [split] (K, 0 = none). */
+fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPacketStrip(
+    x0: Float, width: Float, n: Int, split: Int, color: (from: Int, until: Int) -> Color) {
+    val count = n.coerceAtLeast(1)
+    val gap = if (split in 1 until count) 3.dp.toPx() else 0f
+    val w = (width - gap) / count
+    fun x(i: Int) = x0 + i * w + if (split in 1..i) gap else 0f
+    if (w >= SOLID_BELOW_PX) {
+        // room for each packet: a cell each, a 1 px line between them
+        for (i in 0 until count) drawRect(color(i, i + 1), Offset(x(i), 0f), Size(w - 1f, size.height))
+    } else {
+        // too many to tell apart (the author, 2026-12-14: the strip split into a fine comb):
+        // each packet at its exact place, no lines between, neighbours of the same colour drawn
+        // as one run, so what arrived reads as a solid bar and a missing packet as a thin
+        // grey gap
+        var i = 0
+        while (i < count) {
+            val c = color(i, i + 1)
+            var j = i + 1
+            while (j < count && j != split && color(j, j + 1) == c) j++
+            drawRect(c, Offset(x(i), 0f), Size(x(j - 1) + w - x(i), size.height))
+            i = j
+        }
+    }
+}
+
+/** Below this many pixels per packet the strip is drawn solid (PacketCells). */
+private const val SOLID_BELOW_PX = 4f
 
 /** The colour of a share [done] (0..1) of a group: empty .. full, in between a mix. */
 fun shareColor(empty: Color, full: Color, done: Float): Color =

@@ -39,6 +39,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -135,6 +136,7 @@ fun RxStatus(st: RxStatusView?, level: Double?, s: Settings, waterfall: Boolean 
             ScopePanel(s, Modifier.weight(1f), compact = true)
         } else LampStrip(st, vertical = false, modifier = Modifier.fillMaxWidth().height(30.dp))
         Meters(st, level)
+        RxPacketStrip()
         // the SNR text (2 lines) and what is arriving (1 line) keep their lines when empty:
         // layout check L5, they came with the header and pushed the waterfall / picture down
         Text(st?.text ?: "", style = MaterialTheme.typography.bodySmall,
@@ -167,7 +169,8 @@ internal fun LampStrip(st: RxStatusView?, vertical: Boolean, modifier: Modifier)
     val merged = st?.pilotMerged == true
     // the strip itself is skipped while no lamp changes: a status comes up to 10 times a
     // second, mostly with a new SNR only (budget check: 6 segments composed again each time)
-    LampStripOf(Lamps(names.map { st?.lamp(it) ?: "off" }, labels, pale, merged), vertical, modifier)
+    LampStripOf(Lamps(names.map { st?.lamp(it) ?: "off" }, labels, pale, merged, st?.pictureShare?.toFloat() ?: 0f),
+        vertical, modifier)
 }
 
 /**
@@ -195,12 +198,14 @@ private val LAMP_NAMES = listOf("input", "pilot", "preamble", "header", "data", 
 
 /** What the lamp strip shows; equal values = nothing to draw again. */
 @androidx.compose.runtime.Immutable
-internal data class Lamps(val states: List<String>, val labels: List<String>, val pale: Set<String>, val merged: Boolean)
+internal data class Lamps(val states: List<String>, val labels: List<String>, val pale: Set<String>, val merged: Boolean,
+                           /** the last lamp's fill while it is "warn" (content arriving), 0..1 */
+                           val share: Float = 0f)
 
 @Composable
 internal fun LampStripOf(lamps: Lamps, vertical: Boolean, modifier: Modifier) {
     val names = LAMP_NAMES
-    val (states, labels, pale, merged) = lamps
+    val (states, labels, pale, merged, share) = lamps
     // 1 = the pilot segment shown, 0 = merged into input (input takes its share)
     val pilotShare by animateFloatAsState(if (merged) 0f else 1f, tween(250), label = "pilot")
     val sig = LocalSignal.current
@@ -217,10 +222,21 @@ internal fun LampStripOf(lamps: Lamps, vertical: Boolean, modifier: Modifier) {
             else -> lampColor(state)
         }
         val ink = Color(0xFF06110B)
+        // the last lamp while its content arrives: lit only up to the share received (upright
+        // from the bottom like a level meter, across from the left), the rest unlit; the
+        // word stays on top (the author, 2026-12-14). Its fill moves like the colours, ~0.2 s.
+        val filling = i == names.lastIndex && state == "warn" && !faint
+        val fill by animateFloatAsState(if (filling) share.coerceIn(0f, 1f) else 1f, tween(220), label = "fill")
         val bg by animateColorAsState(target, tween(220), label = "lamp")
-        val fg by animateColorAsState(when { !lit -> sig.faint; faint -> ink.copy(alpha = 0.55f); else -> ink },
+        // a filling lamp is partly unlit: the theme's text colour reads on both parts
+        val text = MaterialTheme.colorScheme.onSurface
+        val fg by animateColorAsState(when { !lit -> sig.faint; faint -> ink.copy(alpha = 0.55f); filling -> text; else -> ink },
             tween(220), label = "word")
-        Box(m.background(bg), contentAlignment = Alignment.Center) {
+        val lampBox = if (fill >= 1f) m.background(bg) else m.background(idle).drawBehind {
+            if (vertical) drawRect(bg, Offset(0f, size.height * (1f - fill)), Size(size.width, size.height * fill))
+            else drawRect(bg, Offset.Zero, Size(size.width * fill, size.height))
+        }
+        Box(lampBox, contentAlignment = Alignment.Center) {
             Text(lampWord(labels.getOrElse(i) { names[i] }), fontSize = 11.sp, maxLines = 1, softWrap = false,
                 fontWeight = if (lit && !faint) FontWeight.SemiBold else FontWeight.Normal, color = fg)
         }
@@ -300,9 +316,58 @@ private fun RxPicture(size: Modifier = Modifier.fillMaxWidth().aspectRatio(4f / 
     }
 }
 
+/** A receive map cell's colour for packets from..until of row [r]: received in its FEC-margin
+ *  colour (lighter from K on: repair packets), grey not (yet); several packets per cell: the
+ *  shade says how many arrived, the colour the worst margin among them. */
+private fun rxCellColor(sig: Signal, faint: Color): (MapRowRx, Int, Int) -> Color {
+    val m = RxModel
+    // margin class -> colour (-1: kept from an earlier transmission, not known: green)
+    val some = shareColor(sig.ok, sig.warn, 0.5f)
+    fun col(c: Int) = when (c) { 2 -> sig.warn; 1 -> some; else -> sig.ok }
+    return { r, from, until ->
+        if (until - from == 1) {
+            val c = col(m.margin(r.obj, from))
+            if (m.received(r.obj, from)) (if (from < r.k) c else c.copy(alpha = 0.55f)) else faint
+        } else {
+            val got = (from until until).filter { m.received(r.obj, it) }
+            shareColor(faint, col(got.maxOfOrNull { m.margin(r.obj, it) } ?: 0), got.size.toFloat() / (until - from))
+        }
+    }
+}
+
+/**
+ * The packets in one strip of fixed height under the SNR meter (the author, 2026-12-14): the
+ * parts side by side, each as wide as its packets, a gap at each part's K. Always there,
+ * empty before a transmission, so the status card never changes its height (layout check
+ * L5); the full map with its rows and counts stays below the picture, and the progress line
+ * says "packets x of K needed". The packets are read while DRAWING only: a new packet
+ * redraws this canvas and composes nothing (RULES 5 budget, RecomposeBudgetTest).
+ */
+@Composable
+private fun RxPacketStrip() {
+    val m = RxModel
+    val sig = LocalSignal.current
+    val faint = MaterialTheme.colorScheme.surfaceVariant
+    val cellColor = rxCellColor(sig, faint)
+    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(12.dp)) {
+        @Suppress("UNUSED_VARIABLE") val v = m.mapVersion       // redraw on new packets
+        val rows = m.mapRows.values.sortedBy { it.obj }
+        if (rows.isEmpty()) { drawRect(faint); return@Canvas }
+        val between = 4.dp.toPx()
+        val room = size.width - between * (rows.size - 1)
+        val total = rows.sumOf { it.n.coerceAtLeast(1) }.toFloat()
+        var x = 0f
+        rows.forEach { r ->
+            val w = room * r.n.coerceAtLeast(1) / total
+            drawPacketStrip(x, w, r.n, r.k) { from, until -> cellColor(r, from, until) }
+            x += w + between
+        }
+    }
+}
+
 /**
  * The receive packet map: a row per object (picture part, file part), a cell per packet:
- * received (lighter: repair packets beyond the first K), grey not (yet). The colour of a
+ * received (lighter: repair packets beyond the first K, after a gap), grey not (yet). The colour of a
  * received one: how easily its error correction decoded it (green easily, yellow-green with
  * some margin, yellow at the edge; RxModel.margin). K of the
  * cells are enough to rebuild the part. [always]: shown empty too (the PC keeps its place).
@@ -314,33 +379,21 @@ private fun RxPacketMap(always: Boolean = false) {
     val rows = m.mapRows.values.sortedBy { it.obj }
     if (rows.isEmpty() && !always) return
     val sig = LocalSignal.current
-    val faint = MaterialTheme.colorScheme.surfaceVariant
-    // margin class -> colour (-1: kept from an earlier transmission, not known: green)
-    val some = shareColor(sig.ok, sig.warn, 0.5f)
-    fun col(c: Int) = when (c) { 2 -> sig.warn; 1 -> some; else -> sig.ok }
+    val cellColor = rxCellColor(sig, MaterialTheme.colorScheme.surfaceVariant)
     Section(tr("Packets")) {
         if (rows.isEmpty()) Hint(tr("The packets of a transmission appear here as they arrive."))
         rows.forEach { r ->
             val got = (0 until r.n).count { m.received(r.obj, it) }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(r.label, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(56.dp))
-                PacketCells(r.n, SettingsStore.current.packetGrid, { from, until ->
-                    if (until - from == 1) {
-                        val c = col(m.margin(r.obj, from))
-                        if (m.received(r.obj, from)) (if (from < r.k) c else c.copy(alpha = 0.55f)) else faint
-                    } else {
-                        // several packets per cell: the shade says how many arrived, the colour
-                        // the worst margin among them
-                        val got = (from until until).filter { m.received(r.obj, it) }
-                        shareColor(faint, col(got.maxOfOrNull { m.margin(r.obj, it) } ?: 0), got.size.toFloat() / (until - from))
-                    }
-                }, Modifier.weight(1f))
+                PacketCells(r.n, SettingsStore.current.packetGrid, { from, until -> cellColor(r, from, until) },
+                    Modifier.weight(1f), split = r.k)
                 // received of the slots drawn, and K: any K rebuild the part
                 Text("$got/${r.n} · K ${r.k}", fontSize = 11.sp, fontFamily = FontFamily.Monospace,
                     color = if (got >= r.k) sig.ok else MaterialTheme.colorScheme.onSurface)
             }
         }
-        if (rows.isNotEmpty()) Hint(tr("Received: green decoded easily, yellow-green with some margin, yellow at the edge (lighter: repair packets) · grey: not yet. Any K of a part rebuild it. Very many packets: a cell stands for several, its shade for how many arrived, its colour for the worst."))
+        if (rows.isNotEmpty()) Hint(tr("Received: green decoded easily, yellow-green with some margin, yellow at the edge (lighter, after the gap: repair packets) · grey: not yet. Any K of a part rebuild it. Very many packets: a cell stands for several, its shade for how many arrived, its colour for the worst."))
     }
 }
 

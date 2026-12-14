@@ -119,6 +119,9 @@ while sending (all modes); the compact packet map; "Send without a pause" measur
 phone; `NewUiActivity` -> `MainActivity` (all in section 4).
 
 **Lower priority** (the author 2026-12-09)
+- **The picture lamp fills as the packets arrive** (the author's idea, 2026-12-14):
+  **done 2026-12-14**: the lamp fills with packets received / needed in 1/50 steps
+  (`RxStatus::picture_share`, `LampStripOf`) instead of a flat "warn" until done.
 - **Final UI polish**; UI v2 (the mockup's look, `org.phonon.ui2`) is paused until the
   author decides; the loser of v1 / v2 is deleted then (snapshot "UI v2"). At its very end:
   details and icons to redraw, which look better in the mockup artifact (the author lists them).

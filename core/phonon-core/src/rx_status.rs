@@ -113,6 +113,9 @@ pub struct Lamps {
     pub text: String,
     /// what is arriving and how far: "720p · 960×720 — packets 68 of 134 needed"
     pub progress: String,
+    /// how much of the last lamp's content has arrived, 0..1 in steps of 1/50 (its lamp
+    /// fills as packets come; the author, 2026-12-14); 1 when complete
+    pub picture_share: f64,
 }
 
 /// A file being received: what its first bytes told (filedata::peek_flags).
@@ -208,8 +211,14 @@ impl RxStatus {
         match e {
             Event::Preamble { header, .. } => match header {
                 Some(h) => {
-                    if self.finished && h.postamble {
-                        return; // the END of the transmission just shown (its postamble)
+                    // the END of the transmission just shown (its postamble), or the rest of
+                    // it: a long one's later segments (fountain repair) after its picture
+                    // completed early. The receiver skips them (Event::Repeat); starting the
+                    // row again here showed data off and, with nothing received, a red
+                    // picture for a complete one (the author live 2026-12-14, 1080p
+                    // narrow-16qam: complete after 3 of 4 segments)
+                    if self.finished && (h.postamble || self.image_id == Some(h.image_id)) {
+                        return;
                     }
                     // the next transmission: start the row again. Also when ANOTHER picture
                     // starts before the last one ended (cut off, or its end not heard): its
@@ -377,7 +386,29 @@ impl RxStatus {
                 pilot_merged: !self.tx_modem.is_empty() && !has_pilot(&self.tx_modem)
                     && (self.active || self.tx_ended.is_some_and(|t| self.now - t < FADE_S)),
                 snr_db: self.snr_db, need_db: self.need, modem: self.modem.clone(), text: self.text(),
-                progress: self.progress() }
+                progress: self.progress(), picture_share: self.share() }
+    }
+
+    /// The share of the content received (Lamps.picture_share): packets of the parts seen
+    /// (each counted up to its K) over the K of all parts, a part not seen yet counted with
+    /// the seen parts' mean K. Rounded down to 1/50, so the lamp strip is drawn again at
+    /// most 50 times per picture (it is skipped while nothing it shows changes).
+    fn share(&self) -> f64 {
+        if self.picture.state == "ok" {
+            return 1.0;
+        }
+        let Some(l) = self.layout else { return 0.0 };
+        if self.objects.is_empty() {
+            return 0.0;
+        }
+        let got: usize = self.objects.values().map(|o| if o.done { o.k } else { o.esis.len().min(o.k) }).sum();
+        let need: usize = self.objects.values().map(|o| o.k).sum();
+        let unseen = crate::receiver::n_objects(&l).saturating_sub(self.objects.len());
+        let need = need as f64 + unseen as f64 * need as f64 / self.objects.len() as f64;
+        if need <= 0.0 {
+            return 0.0;
+        }
+        ((got as f64 / need).min(1.0) * 50.0).floor() / 50.0
     }
 
     /// What is arriving and how far (RxStatus.progress): the picture's size as a preset
@@ -549,6 +580,44 @@ mod tests {
         assert_eq!(at(&mut s, 15.5).1, vec!["data", "picture"]);
         assert_eq!(at(&mut s, 30.5).0, vec!["warn", "bad", "off", "off"]);
         assert_eq!(at(&mut s, 31.5).0, vec!["off", "off", "off", "off"]);
+    }
+
+    /// A long transmission whose picture completes before its last segment: that segment's
+    /// header (same picture, not a postamble) keeps the result; a cut-off check after it
+    /// (the receiver skips the segment, so nothing is being received) changes nothing.
+    #[test]
+    fn the_rest_of_a_complete_picture_keeps_its_result() {
+        let mut s = RxStatus::default();
+        s.event(&preamble(Some(header("narrow-16qam", 9, 1, false))));
+        s.event(&block(0, 8, 8));
+        s.event(&packet());
+        s.set_time(10.0);
+        s.done(Some(true), Some(1.0));
+        s.set_time(11.0);
+        s.event(&preamble(Some(header("narrow-16qam", 9, 1, false)))); // segment 4 of 4
+        s.stopped();
+        assert_eq!(at(&mut s, 11.0).0, vec!["ok", "ok", "ok", "ok"]);
+        assert!(!s.active());
+        // another picture starts the row again, as before
+        s.event(&preamble(Some(header("narrow-16qam", 10, 1, false))));
+        assert_eq!(at(&mut s, 12.0).0, vec!["ok", "ok", "off", "off"]);
+    }
+
+    /// The last lamp's fill: packets (each part counted up to its K) over K, in 1/50 steps;
+    /// a repeated packet counts once; complete = 1.
+    #[test]
+    fn the_picture_lamp_fills_with_the_packets() {
+        let mut s = RxStatus::default();
+        s.event(&preamble(Some(header("narrow-16qam", 3, 1, false))));
+        assert_eq!(s.lamps(None, false).picture_share, 0.0);
+        for esi in [0u16, 1, 2, 2] {
+            s.event(&Event::Packet { obj: 0, esi, k: 10, block: 0, margin: 0 });
+        }
+        assert_eq!(s.lamps(None, false).picture_share, 0.3);
+        s.event(&Event::Packet { obj: 0, esi: 3, k: 7, block: 0, margin: 0 }); // (k as the core says)
+        assert!((s.lamps(None, false).picture_share - 0.56).abs() < 1e-9); // 4 / 7 = 0.571 -> 0.56
+        s.done(Some(true), Some(1.0));
+        assert_eq!(s.lamps(None, false).picture_share, 1.0);
     }
 
     #[test]

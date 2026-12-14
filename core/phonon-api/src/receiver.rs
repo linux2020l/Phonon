@@ -162,6 +162,8 @@ pub struct RxStatusView {
     pub modem: String,
     pub text: String,
     pub progress: String,
+    /// the last lamp's fill while its content arrives, 0..1 (rx_status::Lamps); SSTV: 0
+    pub picture_share: f64,
 }
 
 /// The last block's points, for the live constellation view (ofdm_rx::Constellation: the
@@ -487,11 +489,13 @@ impl RxApp {
                 text: format!("SSTV {}{}, tuning {:+.0} Hz, clock {:+.0} ppm", m.name,
                               if p.vis { "" } else { " (no VIS: found by its sync pulses)" }, p.offset_hz, p.clock_ppm),
                 progress: format!("{} · {}×{} — rows {} of {}", m.name, m.width, m.height, p.rows, m.height),
+                picture_share: 0.0,
             };
         }
         RxStatusView { labels: None, input: l.input, pilot: l.pilot, preamble: l.preamble, header: l.header, data: l.data,
                        picture: l.picture, content: l.content, pale: l.pale, pilot_merged: l.pilot_merged,
-                       snr_db: l.snr_db, need_db: l.need_db, modem: l.modem, text: l.text, progress: l.progress }
+                       snr_db: l.snr_db, need_db: l.need_db, modem: l.modem, text: l.text, progress: l.progress,
+                       picture_share: l.picture_share }
     }
 
     /// An SSTV event; the picture itself through sstv_png.
