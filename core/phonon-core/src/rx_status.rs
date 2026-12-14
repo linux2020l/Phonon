@@ -693,7 +693,7 @@ mod tests {
             s.event(&preamble(Some(header("air-16qam", 1, LAYOUT_FILE, false))));
             assert_eq!(s.content(), "file"); // known as a file before its first bytes
             let mut whole = s.clone();
-            s.event(&Event::Partial { obj: 0, data: data.clone(), length: 0 });
+            s.event(&Event::Partial { obj: 0, data: data.clone(), length: 0, known: None });
             assert_eq!(s.content(), want);
             whole.event(&Event::Object { obj: 0, data });
             assert_eq!(whole.content(), want);

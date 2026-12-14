@@ -106,6 +106,7 @@ How to read:
 | E46 | 12-14 | Clicks at the OFDM symbol joints; the 1 ms WOLA cross-fade (TX-14) | out-of-band power -31 -> -66 dB on narrow (peak -8 -> -45), all profiles 23-35 dB lower; receiver thresholds identical on every simulated channel; 1024 / 4096QAM still click from their hard clip |
 | E47 | 12-14 | Echo in a room: narrow vs air live, the canceller's flaw on narrow, adaptive frequency smoothing | narrow 1-3 dB below air at the same QAM (not 8-10); the late-echo canceller injects as much as it removes on narrow (ringing of a band-masked response; RISIC fixes it in simulation, not adopted yet); smoothing across carriers costs up to 5.6 dB with echo inside the guard: RX-27 picks 0-2 per block by measured bias + noise, AWGN thresholds identical |
 | E48 | 12-14 | Hybrid digital-analog picture (HDA): prior art | SoftCast, Layered SoftCast / Hybridcast, SparseCast, SK-Cast, Mittal-Phamdo: a digital base + an analog residual is the known form; its weak point for us is the strong bandwidth compression; a small simulator test first (open) |
+| E49 | 12-14 | Codec 3 (AV1 strips): which rows are exact after a hole; what strips and 4:4:4 cost | "agree minus 8" wrong 38 of 3551 holes (up to 56 rows: dav1d stops before filtering the superblock row), "floor64(agree) minus 8" never wrong, gives up 5.8 rows per hole ("agree minus 64" 9.7); at equal bytes 4 strips -0.06 dB, 8 strips -0.24..-0.5, 16 -0.7, 2x2 blocks -0.13; 4:2:0 -0.2..-0.6 on photos, -16 on the test card; decode 5-6 ms per 640x480 12 kB photo; simulator, equal bytes: mean PSNR shown 24.16 / 24.08 / 24.04 dB for 1 / 4 / 8 strips (equal within noise), rows shown 58 / 61 / 64 % (narrow fades near threshold 42 -> 73 %) |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -3486,3 +3487,74 @@ EQUAL AIRTIME against the digital ladder (the best WebP that fits on each modem)
 current air-analog. Step 2 only if step 1 wins: the residual through the real air OFDM and
 channel (PAPR clip, 30 ppm, residual offset, room), plus jscc (E27). Success: >= 2-3 dB
 over the best digital rung across >= 10 dB of SNR above the base's threshold, no worse below.
+
+### E49 Codec 3 (AV1 strips): which rows are exact after a hole; what strips and 4:4:4 cost
+
+2026-12-14, for DECISIONS E9 (codec 3, PROTOCOL 10.1). Five photos 640x480 (the same set
+for every measurement), ravif quality 60, speed 6, one tile per strip, PC.
+
+**Exact rows after a hole** (`core/phonon-core/examples/av1_margin.rs`). A strip with a
+random hole (start anywhere past its first 8 bytes, 1..120 bytes long) decoded twice by the
+patched dav1d (E8: rows before an error kept), the hole filled with 00 and with FF; compared
+with the whole strip decoded. 3551 holes (5 pictures x 4 / 8 strips x 60 holes per strip,
+those where the two decodes differ at all):
+
+| rule for the exact rows | wrong (a row claimed that is not exact) | exact rows given up per hole |
+|---|---|---|
+| agree - 8 | 38 (by up to 56 rows) | (not counted: rejected) |
+| agree - 64 | 0 | 9.7 |
+| floor64(agree) - 8 (**adopted**) | 0 | 5.8 |
+
+Why "agree - 8" fails: dav1d stops at the error before it filters (deblocking, CDEF, loop
+restoration) the superblock row it was decoding, so the whole 64-row superblock row can
+agree between the two fillers (the damage is past it) and still differ from the final
+picture; the filters then also reach 8 rows into the row above. A first filler of 0x5A in
+every 4th byte (to make the two decodes part sooner) changed nothing: the gap is the
+filtering, not the fillers.
+
+dav1d single-threaded does NOT notice most damage (it decodes garbage rows on without an
+error); the keep-partial patch matters for the 10-45 % of holes it does notice (E8). The
+two-filler comparison is what finds the damage in both cases.
+
+**Byte cost** (PSNR of each form against the whole picture as one still, at equal bytes):
+
+| form | PSNR change |
+|---|---|
+| 4 strips (120 rows) | -0.06 dB |
+| 8 strips of 60 rows / of 64 rows (superblock aligned) | -0.5 / -0.24 dB |
+| 16 strips | -0.7 dB |
+| 2 x 2 blocks | -0.13 dB |
+| 4:2:0 instead of 4:4:4 | -0.2..-0.6 dB on photos, -16 dB on the test card (colour edges) |
+
+Strips are taken as 8 x ceil(h / 8N) rows (PROTOCOL 10.1); 8 strips of a 480-row picture
+are then 64 rows, the aligned case.
+
+**Decode time** (PC, one thread): 5-6 ms for a 640x480 photo of 12 kB, 21 ms for 30 kB.
+
+**Strip count in the simulator** (`core/phonon-core/examples/av1_strips.rs`, ~15 min on
+16 threads; output kept in `out/av1/strips.txt`, not in git). The 5 photos as 1 / 4 / 8
+strips at EQUAL bytes (4 and 8 strips: quality searched to at most the bytes of 1 strip at
+quality 60), each through the same channel (paired seeds): narrow-16qam and air-16qam, SNR
+at the modem's need -1 / 0 / +1 dB, clean / bursts / fades, 30 ppm, 3 seeds; the batch
+receiver; PSNR of the picture shown (rows not exact mid-grey) against the original. 270
+channels per strip count.
+
+Without loss (PSNR at equal bytes): 4 strips -0.05..-0.34 dB, 8 strips -0.28..-0.46 dB on
+the four photos of 13-30 kB; the small one (7.6 kB) -1.8 / -2.9 dB (in part the quality
+search, 3 % under the bytes; in part the per-strip cost weighs more in few bytes).
+
+| | 1 strip | 4 strips | 8 strips |
+|---|---|---|---|
+| mean PSNR shown, all 270 | 24.16 dB | 24.08 dB | 24.04 dB |
+| complete | 152 | 152 | 151 |
+| rows shown | 58 % | 61 % | 64 % |
+| narrow fades -1 / 0 / +1: rows shown | 42 / 58 / 63 % | 62 / 76 / 72 % | 73 / 82 / 83 % |
+| narrow fades -1 / 0 / +1: PSNR | 19.9 / 22.0 / 25.5 | 22.6 / 23.2 / 25.7 | 24.2 / 22.4 / 27.6 |
+| air clean 0 / bursts +1: PSNR | 25.8 / 23.9 | 28.2 / 25.3 | 26.0 / 24.0 |
+
+Reading: the mean PSNR is the same within noise (15 transmissions per cell; a complete
+picture or nothing dominates it); strips show more of an incomplete picture (rows +3 / +6 %
+overall, up to +31 % under narrow fades near the threshold, where a whole picture shows
+nothing after its first hole) and cost 0.1-0.5 dB when it arrives whole (much more on very
+small pictures). Default for the apps: the author's choice in stage 1 item 3 (strips stay a
+setting: whole / 4 / 8).

@@ -290,10 +290,10 @@ pub fn schedule(sizes: &[usize], repairs: &[f64], p: &TxParams, first_esi: Optio
 }
 
 /// Layout.send_order: preview first, then tiles by distance from the centre (strips top
-/// down, a file in order).
+/// down, a file and a stream of strips in order).
 pub fn send_order(l: &Layout) -> Vec<usize> {
     let n = n_objects(l);
-    if l.mode == LAYOUT_FILE {
+    if l.mode == LAYOUT_FILE || l.mode == crate::picture::LAYOUT_STREAM {
         return (0..n).collect();
     }
     let first = usize::from(l.mode == LAYOUT_PREVIEW);

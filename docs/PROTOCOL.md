@@ -199,10 +199,10 @@ gives its direction). Details in `sync.rs`'s module comment.
 | 5 | 1 | n_blocks | blocks in this segment |
 | 6 | 2 | first_block | index of this segment's first block in the transmission |
 | 8 | 2 | image_id | as in every packet (8) |
-| 10 | 1 | layout_mode | 0 raw, 1 image, 2 preview + image, 3 file (10, 11) |
+| 10 | 1 | layout_mode | 0 raw, 1 image, 2 preview + image, 3 file, 4 picture stream (10, 10.1, 11) |
 | 11 | 2 | width | pixels; file: number of objects |
 | 13 | 2 | height | pixels; file: 0 |
-| 15 | 1 | grid | (cols << 4) \| rows |
+| 15 | 1 | grid | (cols << 4) \| rows; layout 4: (objects << 4) \| strips (10.1) |
 | 16 | 1 | reserved | 0 (the custom band's low edge until 2026-12-10, DECISIONS B8) |
 | 17 | 1 | reserved | 0 (its high edge) |
 | 18 | 2 | total_blocks | blocks in the whole transmission (all parts); 0 = unknown |
@@ -213,7 +213,8 @@ gives its direction). Details in `sync.rs`'s module comment.
 Protection: the 24 bytes + 16 Reed-Solomon parity bytes (shortened RS, 1) = **40 bytes
 on air**. Receiver validation (a header failing any rule is garbage): RS decodes, CRC
 matches, version = 8, modem_id names a modem (not a retired id), fec_id names a FEC (1-6),
-depth >= 1, layout_mode <= 3, `first_block + n_blocks <=
+depth >= 1, layout_mode <= 4 (layout 4: 1..15 objects and strips valid for the height,
+10.1), `first_block + n_blocks <=
 total_blocks` when total_blocks > 0, rv <= 3 (and 0 with fec ids 1-3), bytes 16 and 17 = 0.
 
 ### 5.2 Modulation of the header
@@ -516,7 +517,8 @@ together (the LLRs are de-interleaved per byte).
 | 0 | never used |
 | 1 | WebP picture objects (10) |
 | 2 | a wrapped file (11) |
-| 3 .. 254 | reserved for later codecs (picture codecs such as JPEG XL, neural image codecs) |
+| 3 | an AV1 picture in strips, one byte stream (layout 4, 10.1; since 2026-12-14, DECISIONS E9) |
+| 4 .. 254 | reserved for later codecs (picture codecs such as JPEG XL, neural image codecs) |
 | 255 | never used |
 
 All packets of a transmission carry the same codec. Receiver behaviour (normative):
@@ -556,6 +558,7 @@ The header's layout fields say how objects form the picture:
 | 1 image | objects 0 .. cols*rows-1 = tiles, row-major (1x1 = the whole picture) |
 | 2 preview | object 0 = a preview (ceil(w/4) x ceil(h/4)), objects 1 .. cols*rows = tiles |
 | 3 file | objects 0 .. width-1 = pieces of a wrapped file (11); height 0 |
+| 4 stream | objects 0 .. cols-1 = pieces of ONE picture stream (codec 3: 10.1); rows = its strips |
 
 Tile borders (normative, integer arithmetic): x edge i = `(2 i width + cols) // (2 cols)`,
 y edge j = `(2 j height + rows) // (2 rows)` (i * width / cols rounded half up).
@@ -568,6 +571,42 @@ together (`TxParams.sequential`).
 Receiver behaviour: shows the preview scaled up, every complete tile on top, and for
 an incomplete object the top rows its received source symbols give (a WebP prefix
 decodes top-down: the apps' `Pictures.decodePartial`).
+
+### 10.1 AV1 picture stream (`av1_picture.rs`, codec 3, layout 4)
+
+Header: layout_mode 4, width x height = the picture, grid = `(objects << 4) | N`: the
+stream is cut into 1..15 objects (as a file: `filedata::split`, at most 2048 symbols each,
+nearly equal; objects in order, concatenated = the stream), N = 1..15 strips.
+
+Strips (normative): strip height `S = 8 * ceil(height / (8 N))`; strip i holds rows
+`i S .. (i + 1) S - 1`, the last strip filled down to S by repeating the picture's last
+row. N is valid for the height only if `(N - 1) S < height` (no strip of filling only);
+a header with an invalid N is garbage. Each strip is its own AV1 still picture (AV1 spec;
+a key frame, shown; size width x S; 8-bit), sent as raw OBUs with size fields, in this
+order:
+
+```text
+12 00                temporal delimiter OBU
+7A 02 i N            padding OBU with 2 bytes: the strip's index i (0-based) and N
+0A ..                sequence header OBU (the same in every strip)
+32 ..                frame OBU
+```
+
+The stream = strip 0, strip 1, ..., strip N-1, nothing between or after. The padding
+OBU (which AV1 decoders skip, AV1 spec 5.3.1) lets a receiver find the start of a strip
+after a hole: the 6 bytes `12 00 7A 02 i N`. Transmitter policy: 4:4:4, quality (the
+encoder's scale) chosen by the sender; N = 1, 4 or 8 by the apps' setting;
+objects sent in order, sequentially.
+
+Receiver behaviour (not normative; the reference, DECISIONS E8 / E9, DESIGN E49): the
+picture is shown as it arrives and after an incomplete transmission. Every source symbol
+known (received or solved) is placed at its offset in the stream (an object not heard at
+all: a gap as long as the longest one heard); strips are found by their 6 start bytes; each
+strip is decoded from its start up to its first unknown byte, twice (unknown bytes 00, then
+FF; the patched dav1d keeps the rows before an error, E8). The rows where the two decodes
+agree, cut down to a multiple of 64 (AV1's superblock row) and then 8 rows less (the loop
+filters), are shown as exact; the rest of the strip is not shown. A strip below a hole is
+not touched by it. A complete strip is decoded once, as an ordinary AV1 picture.
 
 ## 11. Files, text, voice, encryption, signatures
 
@@ -766,6 +805,7 @@ Not normative, but what the reference receiver relies on:
 5. Streaming (`stream.rs`): the same, block by block as the audio arrives, two bands
    (audible, ultra) in parallel; a final batch pass over the kept audio when a
    transmission ends incomplete.
+6. A picture stream (codec 3, 10.1) is decoded around its holes as 10.1 describes.
 
 ## 16. Identifiers and versioning rules
 
@@ -839,6 +879,7 @@ cannot open; a transmitter refuses to send it.
 |---|---|---|
 | picture (layout 1, 2; analog) width, height | 1 .. 8192 each, width x height <= 2^25 | header |
 | file (layout 3) | 1 .. 255 objects, height 0 | header |
+| picture stream (layout 4) | width, height as pictures; 1 .. 15 objects; 1 .. 15 strips with (N - 1) S < height (10.1) | header |
 | source symbols K of one object | <= 8192 (files: objects of <= 2048) | packet (obj_len) |
 | file content after decompression | <= 100 000 000 bytes | wrapped file |
 | analog n_sym | exactly the value 12 computes from (width, height, grey, keep), <= 65535 | meta frame |
@@ -857,7 +898,9 @@ All computed by running the reference code (the Rust core), never typed in:
   packet, header (with postamble flag, round and rv 2), the six LDPC codewords (5G NR and
   regular), the 5G NR codes' redundancy versions 1-3 (`ldpc_*_rv1..3`), interleaved block (4 ldpc codewords, 5G NR), a fountain repair symbol, OFDM blocks (narrow BPSK with the carrier turn / QPSK / 16QAM,
   room QPSK, air 16QAM / 1024QAM, ultra QPSK; no PAPR reduction; joined with the 1 ms cross-fade, TX-14), fsk4 block, robust header
-  signal, the air header's block bytes and signal (no PAPR reduction, unturned), both preambles, wrapped file, analog meta frame, analog training values, analog
+  signal, the air header's block bytes and signal (no PAPR reduction, unturned), both preambles, wrapped file, an AV1 picture
+  stream (codec 3, 64x48 in 2 strips: the reference encoder's bytes, the strips' places, the
+  decoded Y / U / V planes of each strip), analog meta frame, analog training values, analog
   block split, ultra shift-up of a known baseband, air pilot tone, the header kind of every
   modem (5 "Which"; TX-7). Bytes as SHA-256 + the
   first bytes; signals as SHA-256 of round(x * 2^24) (int32) + the first samples.

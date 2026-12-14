@@ -15,6 +15,7 @@
 
 pub mod analog;
 pub mod av1;
+pub mod av1_picture;
 pub mod cancel;
 pub mod channel;
 pub mod chase;

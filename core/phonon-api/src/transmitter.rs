@@ -44,6 +44,9 @@ struct Tx {
     plain: Option<(Layout, Vec<Vec<u8>>, u8)>,
     /// the whole picture as one WebP (sent as a file when sealed or signed)
     whole_webp: Option<Vec<u8>>,
+    /// an AV1 picture (codec 3): its stream of strips and its layout (cols = 1 here: the
+    /// objects are cut at build, for the modem's symbol size, [`av1_objects`])
+    av1: Option<(Arc<Vec<u8>>, Layout)>,
     /// a file: (data, name, text, voice)
     file_src: Option<(Vec<u8>, String, bool, bool)>,
     /// an analog picture, encoded once when chosen (E5)
@@ -320,6 +323,16 @@ pub struct Transmitter {
     state: Mutex<Tx>,
 }
 
+/// An AV1 picture's stream cut into objects for `symbol_size` (as a file's bytes,
+/// filedata::split: at most 2048 symbols each, nearly equal) and its layout (cols = their
+/// number; the header has 4 bits for it, PROTOCOL 10.1).
+fn av1_objects(stream: &[u8], l: Layout, symbol_size: usize) -> Result<(Layout, Vec<Vec<u8>>)> {
+    let objects = ic::filedata::split(stream, symbol_size).filter(|o| o.len() <= 15)
+        .ok_or_else(|| invalid(format!("the AV1 picture ({} bytes) is too big for this modem: lower its quality",
+                                       stream.len())))?;
+    Ok((Layout { cols: objects.len() as u8, ..l }, objects))
+}
+
 impl Transmitter {
     pub fn new() -> Transmitter {
         Transmitter::default()
@@ -349,6 +362,30 @@ impl Transmitter {
                                plain: Some((l, objects, ic::packet::CODEC_WEBP)), whole_webp: Some(whole_webp),
                                ..Tx::default() });
         Ok(ContentSet { bytes, parts, ..ContentSet::default() })
+    }
+
+    /// An AV1 picture to send (codec 3, av1_picture): RGB at w x h, quality 1..100 (the
+    /// encoder's scale; no size search), `strips` strips (1..15: more = a lost piece costs
+    /// fewer rows, the bytes grow a little). Encoded once, here (all cores, a strip each);
+    /// the preview is the stream decoded.
+    pub fn set_picture_av1(&self, rgb: &[u8], w: usize, h: usize, quality: f32, strips: usize) -> Result<ContentSet> {
+        if rgb.len() != w * h * 3 {
+            return Err(invalid("RGB size does not match"));
+        }
+        let problem = ic::header::layout_problem(ic::picture::LAYOUT_STREAM, w as u32, h as u32);
+        if !problem.is_empty() || !ic::av1_picture::strips_valid(h, strips) || !(1.0..=100.0).contains(&quality) {
+            return Err(invalid(format!("an AV1 picture {w}x{h} in {strips} strips at quality {quality}: {problem}")));
+        }
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let stream = ic::av1_picture::encode(rgb, w, h, quality, strips, threads).map_err(invalid)?;
+        let pic = ic::av1_picture::decode(&stream, w, h, strips).map_err(invalid)?;
+        let l = Layout { mode: ic::picture::LAYOUT_STREAM, width: w as u16, height: h as u16, cols: 1, rows: strips as u8 };
+        let bytes = stream.len();
+        self.tx().replace(Tx { layout: l, codec: ic::packet::CODEC_AV1, av1: Some((Arc::new(stream), l)), ..Tx::default() });
+        Ok(ContentSet { sent: Some([w, h]), bytes, parts: vec![("picture".into(), bytes)],
+                        size_text: Some(format!("AV1 picture {w}x{h}, {strips} strip(s), quality {quality:.0}: {}",
+                                                ic::filedata::describe_size(bytes))),
+                        preview: Some(ic::image::png_rgb(&pic.rgb, w, h)), ..ContentSet::default() })
     }
 
     /// An analog picture to send: RGB bytes at w x h; grey; quality = the detail kept, %.
@@ -497,15 +534,24 @@ impl Transmitter {
             let (w, h) = (t.layout.width as usize, t.layout.height as usize);
             return ic::analog::airtime(w, h, false, 50).ok_or_else(|| state("no picture"));
         }
-        if t.objects.is_empty() {
+        let p = params(modem)?;
+        // an AV1 picture: its objects for this modem's symbol size
+        let av1 = match &t.av1 {
+            Some((stream, l)) => Some(av1_objects(stream, *l, p.symbol_size())?),
+            None => None,
+        };
+        let (layout, objects) = match &av1 {
+            Some((l, o)) => (*l, o),
+            None => (t.layout, &t.objects),
+        };
+        if objects.is_empty() {
             return Err(state("nothing to send yet"));
         }
-        let p = params(modem)?;
-        let refs: Vec<&[u8]> = t.objects.iter().map(|o| o.as_slice()).collect();
+        let refs: Vec<&[u8]> = objects.iter().map(|o| o.as_slice()).collect();
         // from the plan only (the packet order), nothing coded: milliseconds, where the whole
         // signal's plan took seconds for a big picture, for every modem of the list, under the
         // lock (stability plan C5a; equal to the signal's length: tx_stream's test)
-        Ok(ic::tx::airtime_objects(&refs, &t.layout, &p, 0, MORE_FRACTION).map_err(|e| e.to_string())?)
+        Ok(ic::tx::airtime_objects(&refs, &layout, &p, 0, MORE_FRACTION).map_err(|e| e.to_string())?)
     }
 
     /// Plan the transmission of the content set last (the audio is streamed when played or
@@ -516,10 +562,10 @@ impl Transmitter {
         // The content, copied: the work below (coding every packet, sealing, an analog or SSTV
         // signal) runs without the lock; `store` keeps the result only if the content is still
         // the same (stability plan C5a).
-        let (generation, sstv, neural, analog_src, plain, whole_webp, file_src, sealed_before) = {
+        let (generation, sstv, neural, analog_src, plain, whole_webp, file_src, sealed_before, av1) = {
             let t = self.tx();
             (t.generation, t.sstv.clone(), t.neural.clone(), t.analog.clone(), t.plain.clone(), t.whole_webp.clone(),
-             t.file_src.clone(), t.sealed.clone())
+             t.file_src.clone(), t.sealed.clone(), t.av1.clone())
         };
         let store = |f: &mut dyn FnMut(&mut Tx)| -> Result<()> {
             let mut t = self.tx();
@@ -590,6 +636,17 @@ impl Transmitter {
         p.lead_in_s = if modem.starts_with("ultra-") { 0.0 } else { lead_in };
         p.set_rv(o.rv).map_err(invalid)?;
         let s = if o.sign { Some(station.signer()?) } else { None };
+        let plain = match av1 {
+            Some((stream, l)) => {
+                if !o.passphrase.is_empty() || o.sign {
+                    // (a sealed or signed AV1 picture goes as an .avif file: not yet, stage 1 item 3)
+                    return Err(invalid("an AV1 picture cannot be encrypted or signed yet: send it plain or as WebP"));
+                }
+                let (l, objects) = av1_objects(&stream, l, p.symbol_size())?;
+                Some((l, objects, ic::packet::CODEC_AV1))
+            }
+            None => plain,
+        };
         let (mut layout, mut objects, mut codec) = plain.ok_or_else(|| state("nothing to send: choose a picture or a file"))?;
         let mut sealed_now = None;
         let passphrase = o.passphrase.as_str();

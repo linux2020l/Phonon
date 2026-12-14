@@ -12,6 +12,8 @@ pub const LAYOUT_RAW: u8 = 0;
 pub const LAYOUT_IMAGE: u8 = 1;
 pub const LAYOUT_PREVIEW: u8 = 2;
 pub const LAYOUT_FILE: u8 = 3;
+/// A picture as one stream of strips (codec 3, PROTOCOL 10.1): grid = (objects << 4) | strips.
+pub const LAYOUT_STREAM: u8 = 4;
 pub const PREVIEW_SCALE: u32 = 4;
 pub const PREVIEW_QUALITY: u32 = 20;
 pub const STRIP_HEIGHT: u32 = 64;
@@ -130,6 +132,9 @@ pub fn object_label(l: Option<&Layout>, obj: usize) -> String {
     let Some(l) = l else { return format!("object {obj}") };
     if l.mode == LAYOUT_FILE {
         return if crate::receiver::n_objects(l) == 1 { "file".into() } else { format!("part {}", obj + 1) };
+    }
+    if l.mode == LAYOUT_STREAM {
+        return if l.cols == 1 { "picture".into() } else { format!("part {}", obj + 1) };
     }
     let mut obj = obj;
     if l.mode == LAYOUT_PREVIEW {

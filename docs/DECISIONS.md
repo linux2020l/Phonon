@@ -70,7 +70,8 @@ replaced (text kept at the end).
 | E5 | Greyscale; no dithering | active | 2026-11-26 |
 | E6 | Codec registry and a compression-method byte | active | 2026-11-29 |
 | E7 | No size limit by modem speed; a long-airtime warning | active | 2026-12-02 |
-| E8 | AV1 pictures decoded by dav1d with Phonon's keep-partial patch | active (decoder only, codec 3 not yet on air) | 2026-12-14 |
+| E8 | AV1 pictures decoded by dav1d with Phonon's keep-partial patch | active | 2026-12-14 |
+| E9 | Codec 3: an AV1 picture in strips, one stream, one fountain code (layout 4) | active (core; apps: stage 1 item 3) | 2026-12-14 |
 | F1 | Line scan over OFDM replaced the DCT analog | active | |
 | F2 | Analog shown while it arrives, 4 fronts | active | |
 | F3 | `air-analog` name; neural modems as their own family | active | 2026-11-29 |
@@ -905,7 +906,7 @@ thin C layer (`phonon_dav1d.c`, `av1.rs`), one thread, `frame_size_limit` = the 
 header promises. dav1d is **patched** (`keep-partial.patch`, 15 lines): a frame whose
 decoding fails is still output with the rows decoded before the error. The rows below the
 damage are never taken from the decoder's word: two decodes with different fillers, the
-rows that agree minus 8 (loop filters).
+rows that agree cut to their superblock row and 8 more (loop filters; E9, DESIGN E49).
 **Why**: Android (minSdk 24) has no AV1 decoder, so the core carries one. dav1d noticed
 damage in 10-45 % of random holes (1-3 lost packets of 50, photos at 12 kB, one thread) and
 then dropped the whole frame; with the patch those holes show the picture above them. 1000
@@ -923,6 +924,37 @@ unpatched build); `build.py` stops when the patch does not apply. Updating dav1d
 **Cost**: C code in the core's build: MSVC Build Tools on the PC, the NDK for Android,
 meson + ninja (pip, in a venv beside the libraries); build.py once (~1 min for three
 targets). Libraries 0.6-0.8 MB per target.
+
+### E9. Codec 3: an AV1 picture in strips, one stream, one fountain code (RX-29, 2026-12-14)
+**Decision** (the author): a new content codec 3 with layout_mode 4 "picture stream"
+(PROTOCOL 10.1). The picture is cut into N strips of equal height (N = 1..15, the apps
+offer whole / 4 / 8); each strip is its own AV1 still (4:4:4, ravif = rav1e, quality chosen
+by the sender, no size search), raw OBUs, a 2-byte padding OBU `[i, N]` after its temporal
+delimiter. The strips follow each other in ONE byte stream, cut into objects only as a file
+is (past 2048 symbols, <= 15 objects): one fountain code over the whole picture, so any K
+packets complete it whatever was lost. grid = (objects << 4) | strips. A receiver with holes
+decodes each strip up to its first hole (E8's patched dav1d, two fillers) and shows only the
+rows it is sure of: where the two decodes agree, cut down to a multiple of 64 rows (the
+superblock row dav1d stopped in is not filtered yet) and 8 rows less (the loop filters).
+**Why**: AV1 at equal bytes beats the WebP we send (stage 1 of the codec plan); strips keep
+a lost piece to the rows of one strip while costing few bytes (photos at equal bytes: 4
+strips -0.06 dB, 8 strips -0.24 to -0.5 dB, DESIGN E49); one stream keeps the fountain's
+"any K packets" for the whole picture, where tiles in separate objects each need their own
+K. The padding OBU is skipped by every AV1 decoder (AV1 spec 5.3.1) and gives a receiver
+the start and the index of a strip after a hole without any container.
+**Rejected**: AV1 tiles inside one frame (needs a second dav1d patch to go on after a
+failed tile, E8); 4:2:0 (-0.2..-0.6 dB on photos, -16 dB on the test card's colour edges);
+"agree minus 8 rows" (wrong 38 times of 3551 holes, by up to 56 rows, E49); "agree minus
+64" (gives up 9.7 rows per hole where the superblock rule gives up 5.8, both never wrong);
+an AVIF container on air (bytes for nothing; a sealed or signed AV1 picture becomes an .avif
+file later, stage 1 item 3); a size search (the quality slider says what the sender gets).
+**Cost**: the AV1 encoder in the core (ravif / rav1e, BSD-2); encoding time on a phone not
+measured yet (stage 1 item 3; strips encode in parallel); the receiver decodes only
+the strips that got bytes since the last look (5-6 ms per 640x480 12 kB photo on a PC).
+Sealing / signing an AV1 picture is refused until item 3.
+**Evidence**: DESIGN E49; `cargo test -p phonon-core --test av1_picture` (an exact row equals
+the whole picture's row over random holes), phonon-api `av1_picture_through_the_api` and
+`av1_picture_cut_short` (end to end through the signal), test vector `av1_*_64x48_2`.
 
 ## F. Analog and neural pictures
 

@@ -111,6 +111,25 @@ pub fn vectors() -> Value {
     put("preamble_fast", signal(&signals::preamble(true)));
     put("wrapped_file", bytes(&filedata::wrap(&b"hello, world\n".repeat(20), "hello.txt", true, false, false)));
 
+    // codec 3 (PROTOCOL 10.1): a 64x48 picture in 2 strips of 24 rows at quality 60. The
+    // stream is the reference encoder's (rav1e through ravif: another encoder version may
+    // give other bytes, which is not a format change); the strips' places and the decoded
+    // 4:4:4 planes are what a port must reproduce from those bytes.
+    let rgb: Vec<u8> = (0..64 * 48).flat_map(|i| {
+        let (x, y) = (i % 64, i / 64);
+        [(x * 4) as u8, (y * 5) as u8, ((x ^ y) * 4) as u8]
+    }).collect();
+    let stream = phonon_core::av1_picture::encode(&rgb, 64, 48, 60.0, 2, 1).unwrap();
+    put("av1_stream_64x48_2", bytes(&stream));
+    let strips = phonon_core::av1_picture::split(&stream, 2).unwrap();
+    put("av1_strips_64x48_2", json!(strips.iter().map(|&(a, n)| [a, n]).collect::<Vec<_>>()));
+    let planes: Vec<Value> = strips.iter().map(|&(a, n)| {
+        let p = phonon_core::av1::decode(&stream[a..a + n], false, 64 * 24).unwrap();
+        assert_eq!((p.width, p.height, p.layout), (64, 24, phonon_core::av1::Layout::I444));
+        json!({"y": bytes(&p.y), "u": bytes(&p.u), "v": bytes(&p.v)})
+    }).collect();
+    put("av1_planes_64x48_2", json!(planes));
+
     let mut lam = [0u8; 18];
     for (i, b) in lam.iter_mut().enumerate() {
         *b = 40 + i as u8;

@@ -31,6 +31,8 @@ pub fn n_objects(l: &Layout) -> usize {
     match l.mode {
         LAYOUT_RAW => 1,
         LAYOUT_FILE => (l.width as usize).max(1),
+        // codec 3's stream of strips: the grid's high half counts the objects
+        crate::picture::LAYOUT_STREAM => l.cols as usize,
         m => l.cols as usize * l.rows as usize + usize::from(m == LAYOUT_PREVIEW),
     }
 }
@@ -271,6 +273,9 @@ pub struct ReceiveResult {
     pub raw_blocks: BTreeMap<i64, Vec<u8>>,
     pub earlier_packets: usize,
     pub partial: BTreeMap<usize, (Vec<u8>, u32)>,
+    /// codec 3 (av1_picture): for an object in `partial`, which of its bytes are known
+    /// (its bytes there are then the whole object, unknown ones 0, not a prefix)
+    pub partial_known: BTreeMap<usize, Vec<bool>>,
     /// analog pictures: the carrier SNR from the training symbols
     pub analog_snr_db: Option<f64>,
 }
@@ -598,11 +603,17 @@ pub fn make_result(st: &mut RxState, layout: &Layout, image_id: u16, n_syncs: us
         o.solved.as_ref().unwrap().1.iter().enumerate().filter(|(_, &k)| !k).map(|(i, _)| i).collect()
     });
     let mut partial = BTreeMap::new();
+    let mut partial_known = BTreeMap::new();
     for (&o, s) in st.objects.iter_mut() {
         if objects.get(&(o as usize)).is_some_and(|v| v.is_some()) {
             continue;
         }
-        if let Some(p) = s.prefix() {
+        if s.first.codec == crate::packet::CODEC_AV1 {
+            // (solved above) every known byte, holes included: av1_picture decodes around them
+            let (data, known) = s.masked(true);
+            partial.insert(o as usize, (data, s.first.obj_len));
+            partial_known.insert(o as usize, known);
+        } else if let Some(p) = s.prefix() {
             partial.insert(o as usize, (p, s.first.obj_len));
         }
     }
@@ -630,6 +641,7 @@ pub fn make_result(st: &mut RxState, layout: &Layout, image_id: u16, n_syncs: us
         raw_blocks: std::mem::take(&mut st.raw_blocks),
         earlier_packets: st.n_before,
         partial,
+        partial_known,
         objects,
         analog_snr_db: None,
     }
@@ -694,7 +706,7 @@ pub fn analog_result(samples: &[f64], s: &Sync, h: &Header, rx: &mut analog::Rec
         modem: h.modem.clone(), fec: "analog".into(), interleave_depth: 1, k: 0, symbols_received: 0,
         source_missing: vec![], codewords_total: 0, codewords_failed: 0, bytes_corrected: 0, syncs_found: 1,
         headers_ok: 1, preamble_start_s: s.start as f64 / SR, preamble_score: s.score, freq_offset_hz: s.freq_offset_hz,
-        timing_drift: 0.0, raw_blocks: BTreeMap::new(), earlier_packets: 0, partial: BTreeMap::new(),
+        timing_drift: 0.0, raw_blocks: BTreeMap::new(), earlier_packets: 0, partial: BTreeMap::new(), partial_known: BTreeMap::new(),
         analog_snr_db: Some(pic.snr_db),
     }))
 }

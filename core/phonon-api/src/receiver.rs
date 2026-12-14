@@ -33,6 +33,12 @@ struct RxApp {
     objects: BTreeMap<u8, Vec<u8>>,
     /// obj -> (first bytes, length): parts received only partly
     partial: BTreeMap<u8, (Vec<u8>, u32)>,
+    /// an AV1 picture (codec 3): obj -> which bytes of its `partial` entry are known (the
+    /// entry then holds the whole object, unknown bytes 0)
+    partial_known: BTreeMap<u8, Vec<bool>>,
+    /// an AV1 picture's assembler (keeps what each strip decoded to, so a new look decodes
+    /// only the strips that got bytes); None: not made yet, or lent to a decode
+    av1: Option<ic::av1_picture::Assembler>,
     file: Option<FileData>,
     saved: String,
     /// the received content's number: +1 with every new layout (an open that ran without
@@ -247,7 +253,7 @@ impl Receiver {
     pub(crate) fn new(station: Station, memory: Locked<ic::rx::RxMemory>) -> Receiver {
         let rx = ic::stream::StreamReceiver::new(true, true, Some(memory));
         Receiver { station, state: Locked::new(RxApp {
-            rx, status: Default::default(), layout: None, objects: BTreeMap::new(), partial: BTreeMap::new(), file: None,
+            rx, status: Default::default(), layout: None, objects: BTreeMap::new(), partial: BTreeMap::new(), partial_known: BTreeMap::new(), av1: None, file: None,
             saved: String::new(), content: 0, failed: vec![], pending: VecDeque::new(), sstv: ic::sstv::Live::new(true),
             sstv_pic: None, sstv_shown: false, sstv_done: false, sstv_ended: None, sstv_on: true, wav: None,
                                                      constellation: Default::default() }) }
@@ -395,6 +401,29 @@ impl Receiver {
         self.with(|r| r.sstv_pic.as_ref().map_or(vec![], |p| ic::image::png_rgb(&p.image, p.mode.width, p.mode.height)))
     }
 
+    /// The AV1 picture (codec 3) from what arrived so far: RGB with the exact rows, rows
+    /// not known mid-grey; None: not an AV1 picture, or nothing yet. Decoded without the
+    /// receiver's lock (a strip is milliseconds, the whole picture tens: the decoder thread
+    /// must not wait for it), only the strips that got bytes since the last look.
+    pub fn av1_picture(&self) -> Option<ic::av1_picture::Picture> {
+        let (mut asm, stream, known, content) = self.with(|r| {
+            let l = r.layout.filter(|l| l.mode == ic::picture::LAYOUT_STREAM)?;
+            let (stream, known) = r.av1_stream(&l)?;
+            // (a second look while one runs makes its own: correct, only slower)
+            let asm = r.av1.take().or_else(|| ic::av1_picture::Assembler::new(l.width as usize, l.height as usize,
+                                                                               l.rows as usize))?;
+            Some((asm, stream, known, r.content))
+        })?;
+        let pic = asm.update(&stream, &known);
+        self.with(|r| if r.content == content && r.av1.is_none() { r.av1 = Some(asm) });
+        Some(pic)
+    }
+
+    /// The AV1 picture as PNG (empty: none), [`Self::av1_picture`].
+    pub fn av1_png(&self) -> Vec<u8> {
+        self.av1_picture().map_or(vec![], |p| ic::image::png_rgb(&p.rgb, p.width, p.height))
+    }
+
     /// A received file's bytes (empty: none complete).
     pub fn file_bytes(&self) -> Vec<u8> {
         self.with(|r| r.file.as_ref().map_or(vec![], |f| f.data.clone()))
@@ -526,6 +555,30 @@ impl RxApp {
         }
     }
 
+    /// An AV1 picture's stream as far as known: its objects in order, (bytes, known). An
+    /// object not heard at all is a gap as long as the longest one heard (the strips' start
+    /// marks find their places again: av1_picture). None: nothing heard.
+    fn av1_stream(&self, l: &Layout) -> Option<(Vec<u8>, Vec<bool>)> {
+        let n = ic::receiver::n_objects(l);
+        let gap = self.objects.values().map(|o| o.len()).chain(self.partial.values().map(|p| p.1 as usize)).max()?;
+        let (mut stream, mut known) = (Vec::new(), Vec::new());
+        for o in 0..n as u8 {
+            if let Some(d) = self.objects.get(&o) {
+                stream.extend_from_slice(d);
+                known.resize(stream.len(), true);
+            } else if let (Some((d, _)), Some(k)) = (self.partial.get(&o), self.partial_known.get(&o)) {
+                stream.extend_from_slice(d);
+                known.extend_from_slice(k);
+            } else {
+                // (a prefix without a mask, or nothing: treated as nothing)
+                let len = self.partial.get(&o).map_or(gap, |p| p.1 as usize);
+                stream.resize(stream.len() + len, 0);
+                known.resize(stream.len(), false);
+            }
+        }
+        Some((stream, known))
+    }
+
     fn apply(&mut self, e: StreamEvent) -> RxEvent {
         match e {
             StreamEvent::Post { done, total } => RxEvent::Post { done, total },
@@ -544,6 +597,8 @@ impl RxApp {
                         }
                         self.partial = r.partial.iter().filter(|(o, _)| !self.objects.contains_key(&(**o as u8)))
                             .map(|(&o, p)| (o as u8, p.clone())).collect();
+                        self.partial_known = r.partial_known.iter().filter(|(o, _)| self.partial.contains_key(&(**o as u8)))
+                            .map(|(&o, k)| (o as u8, k.clone())).collect();
                         let total = r.codewords_total;
                         let mut text = format!("{}, {}, depth {}; {} preambles, {} headers, codewords {}/{total}, offset {:+.2} Hz",
                                                r.modem, r.fec, r.interleave_depth, r.syncs_found, r.headers_ok,
@@ -585,6 +640,8 @@ impl RxApp {
                         self.layout = Some(l);
                         self.objects.clear();
                         self.partial.clear();
+                        self.partial_known.clear();
+                        self.av1 = None;
                         self.file = None;
                         self.saved.clear();
                         self.content += 1;
@@ -600,9 +657,13 @@ impl RxApp {
                         cells: note.known.iter().map(|&(o, e)| [o as usize, e as usize]).collect(),
                         rows: note.k.iter().map(|&(o, k)| (o, self.label(o as usize), k)).collect() },
                     Event::Repeat { image_id } => RxEvent::Repeat { image_id },
-                    Event::Partial { obj, data, length } => {
+                    Event::Partial { obj, data, length, known } => {
                         if !self.objects.contains_key(&obj) {
                             self.partial.insert(obj, (data, length));
+                            match known {
+                                Some(k) => self.partial_known.insert(obj, k),
+                                None => self.partial_known.remove(&obj),
+                            };
                         }
                         RxEvent::Partial { obj }
                     }

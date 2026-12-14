@@ -311,7 +311,7 @@ fn events_py<'py>(py: Python<'py>, events: Vec<ic::rx::Event>) -> Vec<Bound<'py,
         let t = match e {
             Event::Packet { obj, esi, k, block, .. } => ("packet", obj, esi, k, block).into_pyobject(py).unwrap().into_any(),
             Event::Object { obj, data } => ("object", obj, PyBytes::new(py, &data)).into_pyobject(py).unwrap().into_any(),
-            Event::Partial { obj, data, length } => ("partial", obj, PyBytes::new(py, &data), length).into_pyobject(py).unwrap().into_any(),
+            Event::Partial { obj, data, length, .. } => ("partial", obj, PyBytes::new(py, &data), length).into_pyobject(py).unwrap().into_any(),
             Event::Block { block, ok, n, snr_db, modem, fec, .. } => ("block", block, ok, n, snr_db, modem, fec).into_pyobject(py).unwrap().into_any(),
             Event::CodewordFailed { block, index } => ("codeword_failed", block, index).into_pyobject(py).unwrap().into_any(),
             Event::Preamble { start, score, freq_offset_hz, header, newer, fast_header } => {
@@ -397,6 +397,12 @@ fn result_dict<'py>(py: Python<'py>, r: &ic::receiver::ReceiveResult) -> PyResul
         part.set_item(o, (PyBytes::new(py, b), n))?;
     }
     d.set_item("partial", part)?;
+    // codec 3: which bytes of a partial object are known (its bytes are then the whole object)
+    let known = pyo3::types::PyDict::new(py);
+    for (o, k) in &r.partial_known {
+        known.set_item(o, k.clone())?;
+    }
+    d.set_item("partial_known", known)?;
     d.set_item("analog_snr_db", r.analog_snr_db)?;
     Ok(d)
 }

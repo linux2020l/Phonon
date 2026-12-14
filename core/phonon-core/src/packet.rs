@@ -17,14 +17,16 @@ use crate::crc::{crc32, crc32_update};
 
 pub const VERSION: u8 = 4;
 /// Content codec registry (PROTOCOL 8.1): 1 WebP picture objects, 2 a
-/// wrapped file; 3-254 reserved for later codecs (JPEG XL, neural image codecs), 0 and
-/// 255 never used. A receiver decodes only the ids it knows (is_known_codec): others
-/// are dropped and reported as "a newer format: update" (unknown_codec_text).
+/// wrapped file, 3 an AV1 picture in strips (layout 4, av1_picture.rs); 4-254 reserved
+/// for later codecs, 0 and 255 never used. A receiver decodes only the ids it knows
+/// (is_known_codec): others are dropped and reported as "a newer format: update"
+/// (unknown_codec_text).
 pub const CODEC_WEBP: u8 = 1;
 pub const CODEC_FILE: u8 = 2;
+pub const CODEC_AV1: u8 = 3;
 
 pub fn is_known_codec(codec: u8) -> bool {
-    codec == CODEC_WEBP || codec == CODEC_FILE
+    codec == CODEC_WEBP || codec == CODEC_FILE || codec == CODEC_AV1
 }
 
 /// What a receiver says about content in a codec it does not know.

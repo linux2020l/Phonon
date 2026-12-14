@@ -209,3 +209,71 @@ fn own_text_transmission_is_not_sstv() {
     let bb = phonon_core::sstv::Baseband::new(&x, 48000);
     assert_eq!(phonon_core::sstv::find_vis(&bb, 0.0), vec![], "an SSTV leader in Phonon's own signal");
 }
+
+/// Codec 3 end to end through the API: set_picture_av1 -> build -> the signal -> a
+/// receiver -> its AV1 picture, exact and equal to the stream decoded at the sender.
+#[test]
+fn av1_picture_through_the_api() {
+    let (w, h) = (128usize, 96usize);
+    // (a gradient with a diagonal: something for the encoder to code)
+    let rgb: Vec<u8> = (0..w * h).flat_map(|i| {
+        let (x, y) = (i % w, i / w);
+        [(x * 2) as u8, (y * 2) as u8, if x == y { 255 } else { 40 }]
+    }).collect();
+    let t = Transmitter::new();
+    let set = t.set_picture_av1(&rgb, w, h, 60.0, 2).unwrap();
+    assert!(set.bytes > 0 && set.preview.as_ref().is_some_and(|p| !p.is_empty()), "{set:?}");
+    assert!(t.airtime("air-16qam").unwrap() > 0.0);
+    assert!(t.build(&BuildOptions { passphrase: "x".into(), ..plain("air-16qam") }, &Station::new()).is_err(),
+            "sealing an AV1 picture is refused (not yet)");
+    build(&t, plain("air-16qam"));
+    {
+        let tx = t.tx(); // (one guard: a second t.tx() in the same statement would wait for ever)
+        assert_eq!((tx.codec, tx.layout.mode, tx.layout.rows), (phonon_core::packet::CODEC_AV1, 4, 2));
+    }
+    let pcm = t.signal_pcm16("both", 0.8, false).unwrap();
+    let x: Vec<f64> = pcm.chunks_exact(4).map(|f| i16::from_le_bytes([f[0], f[1]]) as f64 / 32768.0).collect();
+    let r = Station::new().receiver();
+    r.feed(&x);
+    r.feed(&vec![0.0; 48000]);
+    r.flush();
+    while r.next_event().is_some() {}
+    let pic = r.av1_picture().expect("an AV1 picture");
+    assert!(pic.complete(), "rows exact: {}", pic.exact.iter().filter(|&&e| e).count());
+    let sent = phonon_core::av1_picture::decode(&t.tx().objects.concat(), w, h, 2).unwrap();
+    assert_eq!(pic.rgb, sent.rgb);
+    assert!(!r.av1_png().is_empty());
+}
+
+/// Codec 3 cut short: a receiver that heard only the first half of the signal shows the
+/// rows it is sure of, each equal to the sent picture's row, and no others.
+#[test]
+fn av1_picture_cut_short() {
+    let (w, h) = (128usize, 192usize);
+    let rgb: Vec<u8> = (0..w * h).flat_map(|i| {
+        let (x, y) = (i % w, i / w);
+        [(x * 2) as u8, y as u8, ((x ^ y) & 0xFF) as u8]
+    }).collect();
+    let t = Transmitter::new();
+    t.set_picture_av1(&rgb, w, h, 80.0, 3).unwrap();
+    // depth 1: a block is one codeword, so half the signal is half the packets
+    build(&t, BuildOptions { depth: 1, ..plain("air-16qam") });
+    let pcm = t.signal_pcm16("both", 0.8, false).unwrap();
+    let x: Vec<f64> = pcm.chunks_exact(4).map(|f| i16::from_le_bytes([f[0], f[1]]) as f64 / 32768.0).collect();
+    let r = Station::new().receiver();
+    r.feed(&x[..x.len() / 2]);
+    r.feed(&vec![0.0; 3 * 48000]);
+    r.flush();
+    let mut partials = 0;
+    while let Some(e) = r.next_event() {
+        partials += usize::from(e.kind() == "partial");
+    }
+    let pic = r.av1_picture().expect("an AV1 picture");
+    let sent = phonon_core::av1_picture::decode(&t.tx().objects.concat(), w, h, 3).unwrap();
+    let exact = pic.exact.iter().filter(|&&e| e).count();
+    assert!(partials > 0 && exact > 0 && !pic.complete(), "partial events {partials}, exact rows {exact}");
+    let w3 = w * 3;
+    for y in (0..h).filter(|&y| pic.exact[y]) {
+        assert_eq!(pic.rgb[y * w3..(y + 1) * w3], sent.rgb[y * w3..(y + 1) * w3], "row {y} marked exact");
+    }
+}

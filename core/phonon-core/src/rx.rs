@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use rustfft::num_complex::Complex64;
 
 use crate::fountain::Decoder;
-use crate::packet::{self, Packet, CODEC_FILE, CODEC_WEBP, MAX_K};
+use crate::packet::{self, Packet, CODEC_AV1, CODEC_FILE, CODEC_WEBP, MAX_K};
 use crate::ldpc;
 
 /// A file's object 0: "partial" events for its first this many source symbols (the name).
@@ -205,6 +205,27 @@ impl ObjectState {
         (n, Some(out))
     }
 
+    /// (bytes, known): the whole object (obj_len bytes), unknown bytes 0, and which bytes
+    /// are known. solved = from the last solve (source symbols the repair symbols gave
+    /// too), else the source symbols received directly.
+    pub fn masked(&self, solved: bool) -> (Vec<u8>, Vec<bool>) {
+        let (k, size, len) = (self.k(), self.symbol_size, self.first.obj_len as usize);
+        let mut data = vec![0u8; k * size];
+        let mut known = vec![false; k * size];
+        let mut put = |i: usize, sym: &[u8]| {
+            data[i * size..(i + 1) * size].copy_from_slice(sym);
+            known[i * size..(i + 1) * size].fill(true);
+        };
+        match (&self.solved, solved) {
+            (Some((src, ok)), true) => src.iter().zip(ok).enumerate().filter(|(_, (_, &ok))| ok)
+                .for_each(|(i, (sym, _))| put(i, sym)),
+            _ => self.decoder.symbols().range(..k as u16).for_each(|(&e, sym)| put(e as usize, sym)),
+        }
+        data.truncate(len);
+        known.truncate(len);
+        (data, known)
+    }
+
     /// The first bytes known without a gap (for an incomplete object); None if the
     /// first symbol is missing.
     pub fn prefix(&mut self) -> Option<Vec<u8>> {
@@ -242,7 +263,10 @@ pub enum Event {
     /// a packet decoded; `margin` = how easily its codeword decoded ([`margin_class`])
     Packet { obj: u8, esi: u16, k: usize, block: i64, margin: u8 },
     Object { obj: u8, data: Vec<u8> },
-    Partial { obj: u8, data: Vec<u8>, length: u32 },
+    /// part of an object. known None: `data` = its first bytes without a gap (WebP, a
+    /// file's name); Some: `data` = the whole object (`length` bytes, unknown ones 0) and
+    /// which bytes are known (codec 3, decoded around its holes: av1_picture)
+    Partial { obj: u8, data: Vec<u8>, length: u32, known: Option<Vec<bool>> },
     /// how a block went, for the receiver display (rx_status)
     Block { block: i64, ok: usize, n: usize, snr_db: Option<f64>, modem: String, fec: String,
             /// its points, for the live constellation view
@@ -350,6 +374,15 @@ impl RxState {
             self.reported.insert(obj);
             let data = o.data().unwrap();
             self.events.push(Event::Object { obj, data });
+        } else if !self.reported.contains(&obj) && (pkt.esi as usize) < k && pkt.codec == CODEC_AV1 {
+            // every PARTIAL_STEP of K source symbols received, wherever they are (a
+            // repair symbol adds none: no solving here, it costs O(K^2) per call)
+            let n = o.decoder.symbols().range(..k as u16).count();
+            if n >= o.partial_reported + ((PARTIAL_STEP * k as f64) as usize).max(2) {
+                o.partial_reported = n;
+                let (data, known) = o.masked(false);
+                self.events.push(Event::Partial { obj, data, length: o.first.obj_len, known: Some(known) });
+            }
         } else if !self.reported.contains(&obj) && (pkt.esi as usize) < k
             && (pkt.codec == CODEC_WEBP || (pkt.codec == CODEC_FILE && obj == 0)) {
             let (n, data) = o.quick_prefix();
@@ -363,7 +396,7 @@ impl RxState {
             if due {
                 o.partial_reported = n;
                 let length = o.first.obj_len;
-                self.events.push(Event::Partial { obj, data: data.unwrap(), length });
+                self.events.push(Event::Partial { obj, data: data.unwrap(), length, known: None });
             }
         }
         true

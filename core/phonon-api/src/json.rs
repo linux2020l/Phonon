@@ -172,6 +172,7 @@ impl Session {
             }
             "receiving" => Ok(yes_no(r.receiving())),
             "sstv_png" => Ok(Out::Bytes(r.sstv_png())),
+            "av1_png" => Ok(Out::Bytes(r.av1_png())),
             "status_json" => Ok(js(&r.status(a.0.first().and_then(|v| v.as_f64()).unwrap_or(-120.0)))),
             "file_bytes" => Ok(Out::Bytes(r.file_bytes())),
             "parts" => Ok(js(&r.parts())),
@@ -246,6 +247,9 @@ impl Session {
                 }
                 js(&tx.set_picture(l, blobs[..n].to_vec(), blobs[n].clone())?)
             }
+            // set_picture_av1(width, height, quality, strips; blobs = [RGB at that size])
+            "set_picture_av1" => js(&tx.set_picture_av1(blob("the picture's RGB bytes are missing")?, a.i64(0)? as usize,
+                                                        a.i64(1)? as usize, a.f64(2)? as f32, a.i64(3)?.max(0) as usize)?),
             // set_analog(width, height, grey, quality; blobs = [RGB at that size])
             "set_analog" => js(&tx.set_analog(blob("the picture's RGB bytes are missing")?.clone(), a.i64(0)? as usize,
                                               a.i64(1)? as usize, a.bool(2), a.i64(3)? as u32)?),
