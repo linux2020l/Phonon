@@ -134,18 +134,10 @@ fun RxStatus(st: RxStatusView?, level: Double?, s: Settings, waterfall: Boolean 
             ScopePanel(s, Modifier.weight(1f), compact = true)
         } else LampStrip(st, vertical = false, modifier = Modifier.fillMaxWidth().height(30.dp))
         Meters(st, level)
-        // the packets, and right under them how far: "packets 68 of 134 needed, parts 2 of 5"
-        // (the core counts it; the picture's name and size are on its caption)
-        Column {
-            RxPacketStrip()
-            Text(st?.progress?.substringAfter(" — ") ?: "", fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        }
-        // the SNR text (2 lines) and what is arriving (1 line) keep their lines when empty:
-        // layout check L5, they came with the header and pushed the waterfall / picture down
-        Text(st?.text ?: "", style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, minLines = 2, maxLines = 2,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        // the packets last: no text under them (the author, 2026-12-14: "packets x of K",
+        // "complete" and the SNR lines repeated what the strip, the lamps and the meters
+        // show, and took three lines of the screen)
+        RxPacketStrip()
     }
 }
 
@@ -338,6 +330,19 @@ private fun RxPicture(size: Modifier = Modifier.fillMaxWidth().aspectRatio(4f / 
 @Composable
 private fun androidx.compose.foundation.layout.BoxScope.FrontLine(modifier: Modifier) {
     val m = RxModel
+    // an AV1 picture with a preview (layout 5; the author, 2026-12-14): ONE still white line
+    // where the exact rows end, the preview below it; it moves only when more rows are exact
+    m.fronts.values.firstOrNull { it.fixed }?.let { f ->
+        Canvas(modifier) {
+            val s = minOf(size.width / f.w, size.height / f.h)
+            val ox = (size.width - f.w * s) / 2
+            val oy = (size.height - f.h * s) / 2
+            val y = oy + f.y * s
+            drawLine(Color.Black.copy(alpha = 0.6f), Offset(ox, y), Offset(ox + f.w * s, y), 3.dp.toPx())
+            drawLine(Color.White, Offset(ox, y), Offset(ox + f.w * s, y), 1.dp.toPx())
+        }
+        return
+    }
     val front = m.fronts[m.arriving] ?: return
     // the clock the line moves by: every frame while packets come (up to 2 s after the
     // last), then it stands still and the loop only looks four times a second
@@ -426,14 +431,19 @@ private fun RxPacketStrip() {
         val between = 4.dp.toPx()
         val room = size.width - between * (rows.size - 1)
         val total = rows.sumOf { it.n.coerceAtLeast(1) }.toFloat()
+        // every part at least this wide (a preview of 2-6 packets beside a picture of
+        // hundreds was a few pixels, narrower than its K gap: no cells, no "K")
+        val least = minOf(12.dp.toPx(), room / rows.size)
+        val spread = room - least * rows.size
         val labelW = kLabel.size.width.toFloat()
-        var lastLabelEnd = -1f
+        var lastLabelEnd = Float.NEGATIVE_INFINITY
         var x = 0f
         rows.forEach { r ->
-            val w = room * r.n.coerceAtLeast(1) / total
+            val w = least + spread * r.n.coerceAtLeast(1) / total
             val gapX = drawPacketStrip(x, w, r.n, r.k, strip) { from, until -> cellColor(r, from, until) }
-            // "K" under the gap, unless it would touch the one before (many narrow parts)
-            val left = gapX - labelW / 2
+            // "K" under the gap (kept inside its part at the left edge), unless it would
+            // touch the one before (many narrow parts)
+            val left = maxOf(gapX - labelW / 2, x)
             if (!gapX.isNaN() && left > lastLabelEnd + 2.dp.toPx() && left + labelW <= size.width) {
                 drawText(kLabel, topLeft = Offset(left, strip + 1.dp.toPx()))
                 lastLabelEnd = left + labelW

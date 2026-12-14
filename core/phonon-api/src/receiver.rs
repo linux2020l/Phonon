@@ -41,6 +41,9 @@ struct RxApp {
     av1: Option<ic::av1_picture::Assembler>,
     /// layout 5: the decoded preview (decoded once, when its object is complete)
     av1_preview: Option<ic::av1_picture::Picture>,
+    /// layout 5, as of the last av1_picture: the first row not exact while the preview
+    /// fills the rows below it (the line between them on screen); None: nothing to mark
+    av1_front: Option<usize>,
     file: Option<FileData>,
     saved: String,
     /// the received content's number: +1 with every new layout (an open that ran without
@@ -255,7 +258,7 @@ impl Receiver {
     pub(crate) fn new(station: Station, memory: Locked<ic::rx::RxMemory>) -> Receiver {
         let rx = ic::stream::StreamReceiver::new(true, true, Some(memory));
         Receiver { station, state: Locked::new(RxApp {
-            rx, status: Default::default(), layout: None, objects: BTreeMap::new(), partial: BTreeMap::new(), partial_known: BTreeMap::new(), av1: None, av1_preview: None, file: None,
+            rx, status: Default::default(), layout: None, objects: BTreeMap::new(), partial: BTreeMap::new(), partial_known: BTreeMap::new(), av1: None, av1_preview: None, av1_front: None, file: None,
             saved: String::new(), content: 0, failed: vec![], pending: VecDeque::new(), sstv: ic::sstv::Live::new(true),
             sstv_pic: None, sstv_shown: false, sstv_done: false, sstv_ended: None, sstv_on: true, wav: None,
                                                      constellation: Default::default() }) }
@@ -430,13 +433,26 @@ impl Receiver {
             self.with(|r| if r.content == content { r.av1_preview = Some(p.clone()) });
             Some(p)
         });
+        let mut front = None;
         if let Some(p) = &preview {
             if !pic.complete() {
                 pic.fill_from_preview(p);
+                front = pic.exact.iter().position(|&e| !e);
             }
         }
-        self.with(|r| if r.content == content && r.av1.is_none() { r.av1 = Some(asm) });
+        self.with(|r| if r.content == content {
+            r.av1_front = front;
+            if r.av1.is_none() {
+                r.av1 = Some(asm);
+            }
+        });
         Some(pic)
+    }
+
+    /// Layout 5: the row where the picture's exact rows end and the preview shows below
+    /// (as of the last [`Self::av1_picture`]); None: complete, no preview yet, or not layout 5.
+    pub fn av1_front(&self) -> Option<usize> {
+        self.with(|r| r.av1_front)
     }
 
     /// The AV1 picture as PNG (empty: none), [`Self::av1_picture`].
@@ -677,6 +693,7 @@ impl RxApp {
                         self.partial_known.clear();
                         self.av1 = None;
                         self.av1_preview = None;
+                        self.av1_front = None;
                         self.file = None;
                         self.saved.clear();
                         self.content += 1;

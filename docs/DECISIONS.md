@@ -930,7 +930,7 @@ targets). Libraries 0.6-0.8 MB per target.
 ### E9. Codec 3: an AV1 picture in strips, one stream, one fountain code (RX-29, 2026-12-14)
 **Decision** (the author): a new content codec 3 with layout_mode 4 "picture stream"
 (PROTOCOL 10.1). The picture is cut into N strips of equal height (N = 1..15; the apps
-offer whole / 4 / 8, and "AV1, 4 strips" is their default picture mode: DESIGN E49); each strip is its own AV1 still (4:4:4, ravif = rav1e, quality chosen
+offer whole / 4 / 8, and "AV1, 4 strips" was their default picture mode: DESIGN E49; since E11 "AV1, preview + 4 strips"); each strip is its own AV1 still (4:4:4, ravif = rav1e, quality chosen
 by the sender, no size search), raw OBUs, a 2-byte padding OBU `[i, N]` after its temporal
 delimiter. The strips follow each other in ONE byte stream, cut into objects only as a file
 is (past 2048 symbols, <= 15 objects): one fountain code over the whole picture, so any K
@@ -982,7 +982,8 @@ picture at a quarter of each side as a one-strip AV1 stream, objects 1.. = the p
 stream of layout 4 unchanged. Transmitter policy: the preview ~2.5 % of the picture's bytes
 with 100 % repair (as the hybrid preview), sent first, same modem. The receiver shows the
 preview scaled up wherever the picture's rows are not exact. The apps offer "AV1, preview
-+ 4 strips" beside the other AV1 modes.
++ 4 strips" beside the other AV1 modes, as their default picture mode (the author, after
+E51); the receive screen marks where the exact rows end with one still white line.
 **Why**: codec stage 2 asked for "a robust codec"; measured instead of assumed (DESIGN
 E51): when the fountain code does not complete, today's AV1 shows nearly nothing (~10 dB,
 a strip stops at its first hole), JPEG 2000 shows the whole picture coarser (23 dB from 10

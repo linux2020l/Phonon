@@ -336,6 +336,8 @@ fn av1_picture_with_preview_cut_short() {
     let pic = r.av1_picture().expect("an AV1 picture");
     let sent = phonon_core::av1_picture::decode(&objects[1], w, h, 3).unwrap();
     assert!(!pic.complete(), "the cut lost nothing: {} B preview, {} B picture", objects[0].len(), objects[1].len());
+    // the line on screen: where the exact rows end (the preview below)
+    assert_eq!(r.av1_front(), pic.exact.iter().position(|&e| !e));
     let w3 = w * 3;
     let mut far = 0u64;
     let mut n = 0u64;

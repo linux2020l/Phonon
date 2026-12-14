@@ -106,7 +106,7 @@ object TxModel {
     var sizeIdx by mutableStateOf(-1)               // -1 = the core's default size
     // AV1 in 4 strips by default (DECISIONS E9, DESIGN E49: better than WebP at equal bytes;
     // strips show more of a picture that arrives incomplete)
-    var mode by mutableStateOf("av1-4")             // PICTURE_MODES
+    var mode by mutableStateOf("av1-4p")            // PICTURE_MODES (the author, 2026-12-14: the preview by default)
     var quality by mutableStateOf(50f)
     var grey by mutableStateOf(false)
     private var modemState by mutableStateOf("air-16qam")

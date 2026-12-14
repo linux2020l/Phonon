@@ -294,6 +294,10 @@ class CoreReceiver(private val listener: RxListener) {
      *  none). Decoded by the core, only the strips that got bytes since the last call. */
     fun av1Png(): ByteArray = Core.rxCallBytes(handle, "av1_png", "[]")
 
+    /** Layout 5, after [av1Png]: the row where the exact rows end and the preview shows
+     *  below; -1: none (complete, no preview yet, or no preview in this picture). */
+    fun av1Front(): Int = Core.rxCallStr(handle, "av1_front", "[]").trim().toIntOrNull() ?: -1
+
     /** A received picture file that is an .avif (sealed / signed AV1) as PNG, decoded by the
      *  core (empty: not an .avif: the platform decodes the file itself). */
     fun fileAvifPng(): ByteArray = Core.rxCallBytes(handle, "file_avif_png", "[]")
@@ -335,6 +339,9 @@ class CoreReceiver(private val listener: RxListener) {
             // an AV1 picture (codec 3): the core assembles and decodes it (rows not exact grey,
             // or the preview scaled up: layout 5)
             val png = av1Png().takeIf { it.isNotEmpty() } ?: return null
+            val y = av1Front()
+            if (fronts != null && y >= 0) fronts[-1] = PictureFront(-1, listOf(0, 0, layout.width, layout.height), y,
+                layout.width, layout.height, fixed = true)
             return PlatformImages.decode(png, if (full) 1 else Pictures.displaySample(layout.width, layout.height))
         }
         return Pictures.composeParts(parts, if (full) 1 else Pictures.displaySample(layout.width, layout.height), fronts)

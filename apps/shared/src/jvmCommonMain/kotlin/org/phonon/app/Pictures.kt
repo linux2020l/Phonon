@@ -100,7 +100,10 @@ expect object PlatformImages {
  *  line, like MMSSTV's): part [obj], its box [l, t, r, b] and [y], the first row not exact
  *  yet (its top while nothing of it decodes), in the full-size pixels of the [w] x [h]
  *  picture. */
-data class PictureFront(val obj: Int, val box: List<Int>, val y: Int, val w: Int, val h: Int)
+data class PictureFront(val obj: Int, val box: List<Int>, val y: Int, val w: Int, val h: Int,
+                        /** an AV1 picture with a preview (layout 5): one still white line at [y],
+                         *  where the exact rows end and the preview shows below (no moving line) */
+                        val fixed: Boolean = false)
 
 object Pictures {
     const val LAYOUT_IMAGE = 1
