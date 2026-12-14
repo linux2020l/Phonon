@@ -21,12 +21,13 @@ class TestCardTest {
         t.edit = org.phonon.app.PicEdit(); t.editing = false
         t.image = null
         t.autoCard = true
+        t.eggChance = 0.0
     }
 
     @AfterTest
     fun restore() {
         UiHooks.testCard = card; UiHooks.asset = asset
-        t.image = null; t.imageName = ""; t.autoCard = false; t.sizeIdx = -1
+        t.image = null; t.imageName = ""; t.autoCard = false; t.sizeIdx = -1; t.eggChance = 0.1
         SettingsStore.update { Settings() }
     }
 
@@ -44,6 +45,22 @@ class TestCardTest {
         t.sizeIdx = t.sizes.lastIndex                       // "original"
         t.followCard()
         assertEquals(full, t.image)
+    }
+
+    /** The easter egg: with its chance at 1 the small card is a cat picture; Full HD never. */
+    @Test
+    fun eggReplacesOnlyTheSmallCard() {
+        val egg = byteArrayOf(9)
+        UiHooks.asset = { n -> when { n.startsWith("egg_") -> egg; n == "test_card_full.png" -> full; else -> null } }
+        t.eggChance = 1.0
+        size("480p")
+        assertEquals(egg, t.image)
+        size("1080p")
+        assertEquals(full, t.image)
+        UiHooks.asset = { null }                            // an egg missing: the card itself
+        t.image = null; t.imageName = ""
+        size("480p")
+        assertEquals(small, t.image)
     }
 
     @Test

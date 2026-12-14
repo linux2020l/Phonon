@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /** The size of a file for the queue list ("2.4 MB", "830 kB"; "" unknown). */
-private fun sizeText(n: Long): String = when {
+internal fun sizeText(n: Long): String = when {
     n < 0 -> ""
     n >= 1_000_000 -> String.format(java.util.Locale.US, "%.1f MB", n / 1e6)
     n >= 1_000 -> "${n / 1000} kB"

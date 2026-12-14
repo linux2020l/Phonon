@@ -64,7 +64,8 @@ pub const SIZE_PRESETS: [(&str, &str, (u32, u32)); 9] = [
     ("480p", "", (854, 480)), ("720p", "", (1280, 720)), ("1080p", "", (1920, 1080)),
     ("1440p", "2K", (2560, 1440)), ("2160p", "4K", (3840, 2160)), ("4320p", "8K", (7680, 4320)),
 ];
-pub const DEFAULT_SIZE: &str = "240p";
+/// 480p: the 640 x 480 test card goes at its own size (the author, 2026-12-15; was 240p).
+pub const DEFAULT_SIZE: &str = "480p";
 /// "original size": only the header's limits apply (limit_box).
 pub const ORIGINAL_SIZE: (u32, u32) = (crate::header::MAX_SIDE, crate::header::MAX_SIDE);
 

@@ -57,7 +57,7 @@ def fec_names(with_old: bool = False) -> list[str]:
 
 
 def size_presets() -> dict:
-    """{"default": "240p", "sizes": {name: (w, h)}} ("original" included)."""
+    """{"default": "480p", "sizes": {name: (w, h)}} ("original" included)."""
     p = call_json("size_presets")
     return {"default": p["default"], "sizes": {s["name"]: tuple(s["box"]) for s in p["sizes"]}}
 
@@ -111,11 +111,15 @@ def load_nets(part: str = "dec") -> list[str]:
 # --- transmit --------------------------------------------------------------------------------
 
 def set_picture(img, modem: str, mode: str = "whole", grid: tuple[int, int] | None = None,
-                max_size: tuple[int, int] = (426, 240), quality: int = pictures.DEFAULT_QUALITY,
+                max_size: tuple[int, int] | None = None, quality: int = pictures.DEFAULT_QUALITY,
                 grey: bool = False) -> dict:
     """The picture to send (Pictures.encodePictureOnce in the apps). img: a PIL picture,
     upright. The core plans the size and the parts; here they are scaled and compressed.
-    Returns the core's JSON plus "sent" (w, h), "objects" (the WebP parts) and "layout"."""
+    max_size None: the core's default size limit (as encode.py). Returns the core's JSON plus
+    "sent" (w, h), "objects" (the WebP parts) and "layout"."""
+    if max_size is None:
+        p = size_presets()
+        max_size = p["sizes"][p["default"]]
     if modem.startswith("sstv-"):
         size = tuple(call_json("sstv_size", modem))
         info = call_json("set_sstv", modem, blobs=[pictures.rgb_bytes(pictures.cover_crop(img, size))])

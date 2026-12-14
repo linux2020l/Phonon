@@ -271,8 +271,6 @@ val UK: Map<String, String> = mapOf(
     "Stop" to "Стоп",
     "Error: %s" to "Помилка: %s",
     "Cannot encode: %s" to "Не вдалося закодувати: %s",
-    "Grey: not sent yet · green: sent · amber: on air. After the gap, lighter: repair packets. K of N are needed per part." to
-        "Сірі: ще не надіслані · зелені: надіслані · бурштинові: в ефірі зараз. Після проміжку, світліші: запасні пакети. Для кожної частини потрібні K з N.",
     "Advanced" to "Додатково",
     "Error correction" to "Виправлення помилок",
     "auto (by modem)" to "авто (за модемом)",

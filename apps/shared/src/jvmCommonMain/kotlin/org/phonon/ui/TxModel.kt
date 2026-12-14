@@ -137,6 +137,8 @@ object TxModel {
      *  cropped until the network's arrives. */
     var previewPending by mutableStateOf(false)
     var info by mutableStateOf("")
+    /** A picture's sent size and bytes (or why it cannot be encoded), drawn on its preview. */
+    var picLabel by mutableStateOf("")
     var encodeVersion by mutableStateOf(0)          // bumps when the core holds new content
     val airtimes = mutableStateMapOf<String, Double>()
     /** The airtimes are being worked out (new content or another list): a missing one is
@@ -440,9 +442,13 @@ object TxModel {
                             (o.sizeText ?: "${o.bytes} bytes") +
                             (o.autoGrid?.let { (gc, gr) ->
                                 "\n" + trf("Sent as %d×%d tiles: in one piece it is too large for this modem.", gc, gr) } ?: "")
+                        // the short line drawn on the picture (the author, 2026-12-15: the
+                        // long one under it was in the way); the tiles note stays in it
+                        val label = "${sent[0]}×${sent[1]} · ${sizeText(o.bytes)}" +
+                            (o.autoGrid?.let { (gc, gr) -> "\n" + trf("Sent as %d×%d tiles: in one piece it is too large for this modem.", gc, gr) } ?: "")
                         post {
                             if (key() == snapshot) {
-                                preview = pic; info = text; encodeVersion++
+                                preview = pic; info = text; picLabel = label; encodeVersion++
                                 if (neural) neuralPreview(snapshot)
                             }
                         }
@@ -460,10 +466,10 @@ object TxModel {
             } catch (e: OutOfMemoryError) {
                 // (an Error, not an Exception: on a thread it used to close the app)
                 org.phonon.app.AppLog.error("encode", e)
-                post { info = tr("Cannot encode: not enough memory. Choose a smaller size."); encodedKey = null }
+                post { info = tr("Cannot encode: not enough memory. Choose a smaller size."); picLabel = info; encodedKey = null }
             } catch (e: Exception) {
                 org.phonon.app.AppLog.error("encode", e)
-                post { info = trf("Cannot encode: %s", e.message); encodedKey = null }   // the next change tries again
+                post { info = trf("Cannot encode: %s", e.message); picLabel = info; encodedKey = null }   // the next change tries again
             } finally {
                 finished()
             }
@@ -668,9 +674,16 @@ object TxModel {
         val full = sizes[if (sizeIdx < 0) defaultSize else sizeIdx].second.let { (w, h) -> minOf(w, h) } > 480
         val name = if (full) "test card Full HD" else "test card"
         if (image != null && imageName == name) return
-        image = (if (full) UiHooks.asset("test_card_full.png") else UiHooks.testCard()) ?: return
+        image = (if (full) UiHooks.asset("test_card_full.png") else smallCard()) ?: return
         imageName = name
     }
+
+    /** An easter egg (the author, 2026-12-15): the small test card is, one time in ten, one of
+     *  two cat pictures (samples/egg_*.jpg) instead. A missing egg falls back to the card. */
+    var eggChance = 0.1
+    private val eggs = listOf("egg_password_cat.jpg", "egg_two_cats.jpg")
+    fun smallCard(): ByteArray? =
+        (if (kotlin.random.Random.nextDouble() < eggChance) UiHooks.asset(eggs.random()) else null) ?: UiHooks.testCard()
 
     /** A new picture to send: no edit yet; the crop editor opens if Settings ask for it. */
     fun setImage(bytes: ByteArray, name: String, crop: Boolean = SettingsStore.current.cropAfterPick) {

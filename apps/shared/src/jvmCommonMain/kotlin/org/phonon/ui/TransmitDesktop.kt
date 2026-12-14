@@ -158,8 +158,8 @@ private fun TxMainArea(modifier: Modifier) {
                         modifier = Modifier.align(Alignment.TopStart).background(sig.scope.copy(alpha = 0.7f)).padding(6.dp))
                     if (t.previewPending) Text(tr("network preview…"), fontSize = 10.sp, color = sig.scopeFg,
                         modifier = Modifier.align(Alignment.TopEnd).background(sig.scope.copy(alpha = 0.7f)).padding(6.dp))
+                    PicLabel(Modifier.align(Alignment.BottomEnd))
                 }
-                if (!t.editing) Text(t.info, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
             }
             "file" -> Panel(null, Modifier.weight(1f)) {
                 Text(if (t.file == null) tr("No file chosen") else t.fileName, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -162,10 +163,10 @@ private fun TxContent(wide: Boolean = false) {
                         modifier = Modifier.align(Alignment.BottomStart).background(sig.scope.copy(alpha = 0.7f)).padding(6.dp))
                     if (t.previewPending) Text(tr("network preview…"), fontSize = 10.sp, color = sig.scopeFg,
                         modifier = Modifier.align(Alignment.TopEnd).background(sig.scope.copy(alpha = 0.7f)).padding(6.dp))
+                    PicLabel(Modifier.align(Alignment.BottomEnd))
                 }
-                // (the crop editor is a mode of its own: the size line and the buttons that
-                // would replace the picture wait until Done / Cancel)
-                if (!t.editing) Text(t.info, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                // (the crop editor is a mode of its own: the buttons that would replace the
+                // picture wait until Done / Cancel)
                 // the buttons wrap onto a second row on a narrow phone, and Crop is always
                 // there (greyed out without a picture): layout check L3, four buttons in one
                 // row squeezed Paste into a column of letters and pushed the screen down
@@ -220,6 +221,19 @@ private fun TxContent(wide: Boolean = false) {
             }
         }
     }
+}
+
+/** The sent size and bytes on the preview, in the style of "RX PREVIEW" (the author,
+ *  2026-12-15: the long line under the picture was in the way). Also why a picture cannot
+ *  be encoded, so no line under the picture comes and goes (RULES 5). */
+@Composable
+internal fun PicLabel(modifier: Modifier) {
+    val t = TxModel
+    val sig = LocalSignal.current
+    if (t.image == null || t.picLabel.isEmpty()) return
+    Text(t.picLabel, fontSize = 10.sp, color = sig.scopeFg, fontFamily = FontFamily.Monospace,
+        modifier = modifier.fillMaxWidth(0.6f).wrapContentWidth(Alignment.End)
+            .background(sig.scope.copy(alpha = 0.7f)).padding(6.dp))
 }
 
 /** The quality slider on its own: a drag step composes the slider, not the whole content
@@ -504,7 +518,7 @@ internal fun TxPacketMap(desk: Boolean = false) {
                 Text("${r.k}/${r.n}", fontSize = 11.sp, fontFamily = FontFamily.Monospace)
             }
         }
-        Hint(tr("Grey: not sent yet · green: sent · amber: on air. After the gap, lighter: repair packets. K of N are needed per part."))
+        // (no legend under the rows: the author, 2026-12-15, the colours are obvious)
     }
     // dimmed on the panel itself: wrapping the rows in one more Column lost the panel's
     // spacing between them, and the map shrank by 8-20 px whenever it dimmed (layout check L1)
@@ -524,7 +538,7 @@ internal fun TestCardButton(button: @Composable (String, () -> Unit) -> Unit) {
             androidx.compose.material3.DropdownMenuItem({ Text(tr("Test card by the size limit")) }, {
                 open = false; t.edit = org.phonon.app.PicEdit(); t.editing = false; t.autoCard = true; t.followCard() })
             androidx.compose.material3.DropdownMenuItem({ Text(tr("Test card 640×480")) }, {
-                open = false; UiHooks.testCard()?.let { t.setImage(it, "test card", crop = false) } })
+                open = false; t.smallCard()?.let { t.setImage(it, "test card", crop = false) } })
             androidx.compose.material3.DropdownMenuItem({ Text(tr("Test card Full HD 1920×1080")) }, {
                 open = false; UiHooks.asset("test_card_full.png")?.let { t.setImage(it, "test card Full HD", crop = false) } })
         }
