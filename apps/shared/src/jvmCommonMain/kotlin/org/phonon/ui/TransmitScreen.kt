@@ -86,9 +86,35 @@ fun TransmitScreen(wide: Boolean) {
         delay(if (t.encrypt) 1000 else 300)
         t.autoBuild()
     }
+    TxWarning()
     if (wide && isDesktop) TransmitDesktop()
     else if (wide) Panes(true, { TxRecent(); QueuePanel(false); TxContent(true) }, { TxModems() }, { TxActions(); TxPacketMap(); TxAdvanced() })
     else TransmitPhone()
+}
+
+/** Before a transmission that would not be heard (TxModel.soundWarning): say why, then
+ *  send anyway or not. */
+@Composable
+private fun TxWarning() {
+    val t = TxModel
+    val (text, go) = t.pendingWarning ?: return
+    androidx.compose.material3.AlertDialog(onDismissRequest = { t.pendingWarning = null },
+        title = { Text(tr("Transmit?")) }, text = { Text(text) },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { t.pendingWarning = null; go() }) { Text(tr("Send anyway")) } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = { t.pendingWarning = null }) { Text(tr("Cancel")) } })
+}
+
+/** The output on the phone's transmit tab (the PC has it in its toolbar). The list is read
+ *  again after each transmission and each time the tab opens (a headset or a USB cable
+ *  comes and goes); a saved output that is not there now stays shown, marked. */
+@Composable
+private fun TxOutput() {
+    val t = TxModel
+    val s = SettingsStore.current
+    val outputs = remember(t.playing) { org.phonon.app.AudioDevices.outputs().map { it.label } }
+    val shown = if (s.outputDevice in outputs) outputs else outputs + s.outputDevice
+    Dropdown(tr("Output"), shown.map { it to (if (it in outputs) it else trf("%s (not connected)", it)) }, s.outputDevice,
+        { v -> SettingsStore.update { it.copy(outputDevice = v) } })
 }
 
 /** The phone's one column, without the effects above (LayoutStabilityTest draws it alone). */
@@ -424,6 +450,7 @@ private fun TxActions() {
     val upToDate = t.upToDate()
     val keyMissing = t.keyMissing()
     Section(null) {
+        TxOutput()      // (the PC's wide window has its own actions and the output in its toolbar)
         if (t.playing) Button(onClick = { t.stop() }, modifier = Modifier.fillMaxWidth().height(56.dp),
             colors = ButtonDefaults.buttonColors(containerColor = LocalSignal.current.bad)) {
             Text(tr("Stop"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)

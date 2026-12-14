@@ -25,6 +25,10 @@ expect object AudioDevices {
 
     /** Microphone modes as (id, text), best first; the PC has one ("default"). */
     fun sources(): List<Pair<Int, String>>
+
+    /** The system's playback volume is at 0 (nothing would be heard): true / false, null
+     *  when the platform cannot tell (the PC: Java does not see Windows' volume). */
+    fun outputSilent(): Boolean?
 }
 
 /** The input to record: [device] (null = the system's default input), and [missing] = the

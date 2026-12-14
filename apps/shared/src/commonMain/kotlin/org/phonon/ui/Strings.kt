@@ -317,6 +317,11 @@ val UK: Map<String, String> = mapOf(
     "Open recording" to "Відкрити запис",
     "Analyse now" to "Аналізувати зараз",
     "Cancel" to "Скасувати",
+    "Transmit?" to "Передавати?",
+    "Send anyway" to "Все одно передати",
+    "%s (not connected)" to "%s (не підключено)",
+    "The output \"%s\" is not connected: the sound would go to the system's default output." to "Вихід «%s» не підключено: звук піде на системний вихід за замовчуванням.",
+    "The media volume is 0: nothing would be heard." to "Гучність медіа на 0: нічого не буде чути.",
     "%.0f ms of sound lost: the app fell behind" to "%.0f мс звуку втрачено: застосунок не встигав",
     "Self-test: this device's own speaker to its own microphone (a rough look). The speaker and level are Transmit's (Speaker) and Settings' (Audio)." to
         "Самоперевірка: власний динамік пристрою до його ж мікрофона (груба оцінка). Динамік і рівень беруться з Передачі (Динамік) і Налаштувань (Аудіо).",

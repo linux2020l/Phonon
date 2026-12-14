@@ -689,8 +689,24 @@ object TxModel {
     /** Nothing plays: neither this screen's signal nor the queue's. */
     val speakerFree: Boolean get() = !playing && !TxQueue.running
 
-    fun play(more: Boolean = false) {
+    /** Why a transmission now would not be heard, or null: the chosen output is not there
+     *  (unplugged: the sound would go to the system's default) or the volume is 0 (the
+     *  author, 2026-12-15, ROADMAP UI item 12). */
+    fun soundWarning(s: Settings = SettingsStore.current,
+                     outputs: List<String> = AudioDevices.outputs().map { it.label },
+                     silent: Boolean? = AudioDevices.outputSilent()): String? = when {
+        s.outputDevice != org.phonon.app.SYSTEM_DEFAULT && s.outputDevice !in outputs ->
+            trf("The output \"%s\" is not connected: the sound would go to the system's default output.", s.outputDevice)
+        silent == true -> tr("The media volume is 0: nothing would be heard.")
+        else -> null
+    }
+
+    /** A warning waiting for an answer (TxWarning): its text and what "Send anyway" does. */
+    var pendingWarning by mutableStateOf<Pair<String, () -> Unit>?>(null)
+
+    fun play(more: Boolean = false, checked: Boolean = false) {
         if (TxQueue.running) return
+        if (!checked) soundWarning()?.let { w -> pendingWarning = w to { play(more, checked = true) }; return }
         if (more) {
             val o = runCatching { tx.buildMore(moreRound + 1) }.getOrNull() ?: return
             moreRound++

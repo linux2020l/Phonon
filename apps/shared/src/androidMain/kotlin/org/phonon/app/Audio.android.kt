@@ -38,6 +38,8 @@ actual object AudioDevices {
     fun label(d: AudioDeviceInfo) = "${typeName(d.type)}: ${d.productName}"
 
     actual fun outputs() = list(AudioManager.GET_DEVICES_OUTPUTS)
+    /** The media volume (the stream the transmissions play on, Player) at 0. */
+    actual fun outputSilent(): Boolean? = runCatching { am.getStreamVolume(AudioManager.STREAM_MUSIC) == 0 }.getOrNull()
     actual fun inputs() = list(AudioManager.GET_DEVICES_INPUTS)
 
     /** UNPROCESSED is what the hardware tests used (no noise suppression, no automatic gain)

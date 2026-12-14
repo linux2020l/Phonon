@@ -19,6 +19,8 @@ actual object AudioDevices {
             .map { AudioDevice(it, it.name) }
 
     actual fun outputs() = mixers(DataLine.Info(SourceDataLine::class.java, STEREO))
+    /** Unknown: javax.sound does not see Windows' master volume or mute reliably. */
+    actual fun outputSilent(): Boolean? = null
     /** The microphones / line inputs, then the loopbacks = what an output plays (WASAPI
      *  loopback in the core, loopback.rs: a WebSDR in the browser, an SDR program): first
      *  Windows' default output, followed when it changes, then each output by name. */
