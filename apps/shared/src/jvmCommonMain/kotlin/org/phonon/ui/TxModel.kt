@@ -184,6 +184,8 @@ object TxModel {
      *  on air (start s, end s, [(object, packet)]). */
     var mapRows by mutableStateOf(listOf<MapRowTx>())
     var blocks by mutableStateOf(listOf<TxBlockUi>())
+    /** The blocks of the Send more round playing (its own timeline, from 0 s); empty when none. */
+    var moreBlocks by mutableStateOf(listOf<TxBlockUi>())
 
     /** This screen's transmitter (the queue has its own); for the app's life. */
     val tx by lazy { org.phonon.app.CoreTransmitter() }
@@ -443,7 +445,10 @@ object TxModel {
     fun encode() {
         // not while the crop editor is open (C3): its frame is a draft until Done
         if (editing) return
-        val snapshot = key()
+        // encodeKey, not key(): a modem change that does not change what the core holds
+        // skips the encoding (the author, 2026-12-15: Full HD AV1 on the phone re-encoded
+        // for seconds after each modem tap); the build still follows key()
+        val snapshot = encodeKey()
         // the core holds the content AND the signal built from it: encoding again while it
         // plays swaps what the player reads (a turn of the phone re-ran this and the sound
         // stopped; the author). Nothing new: nothing to do; playing: after it ends.
@@ -485,7 +490,7 @@ object TxModel {
                         val label = "${sent[0]}×${sent[1]} · ${sizeText(o.bytes)}" +
                             (o.autoGrid?.let { (gc, gr) -> "\n" + trf("Sent as %d×%d tiles: in one piece it is too large for this modem.", gc, gr) } ?: "")
                         post {
-                            if (key() == snapshot) {
+                            if (encodeKey() == snapshot) {
                                 keepOrClearAirtimes(o)
                                 preview = pic; info = text; picLabel = label; encodeVersion++
                                 if (neural) neuralPreview(snapshot)
@@ -499,7 +504,7 @@ object TxModel {
                         if (data.isEmpty()) return@submit
                         val o = tx.encodeFile(data,
                             when { isText -> "message.txt"; isVoice -> voiceName; else -> fileName }, isText, modem, isVoice)
-                        post { if (key() == snapshot) { keepOrClearAirtimes(o); preview = null; info = o.sizeText ?: ""; encodeVersion++ } }
+                        post { if (encodeKey() == snapshot) { keepOrClearAirtimes(o); preview = null; info = o.sizeText ?: ""; encodeVersion++ } }
                     }
                 }
             } catch (e: OutOfMemoryError) {
@@ -527,7 +532,7 @@ object TxModel {
                 PlatformImages.decode(tx.neuralPreview().png())?.let { PlatformImages.imageBitmap(it) }
             }.getOrNull()
             post {
-                if (encodeVersion == version && key() == snapshot) {
+                if (encodeVersion == version && encodeKey() == snapshot) {
                     if (pic != null) preview = pic
                     previewPending = false
                 }
@@ -567,6 +572,25 @@ object TxModel {
     /** What the content is made from, without the modem: the airtimes go when it changes. */
     private fun contentKey(): List<Any?> = listOf(content, image, file, text, voice, edit, stamp(), sizeIdx, mode,
         quality.toInt(), grey)
+
+    /** Everything the encoded content depends on: the content and its settings, and of the
+     *  modem only [encodeShape]. */
+    internal fun encodeKey(): List<Any?> = contentKey() + listOf(encodeShape(modem))
+
+    /** What of modem [id] the encoding uses (Pictures.encodePicture, core encode_file):
+     *  an SSTV mode its own picture size, a neural modem its own network (both: the id);
+     *  the analog line scan nothing but being analog; an AV1 picture nothing (the core cuts
+     *  it into parts at build, for the modem then); a WebP picture or a file the modem's
+     *  symbol size (the part limit that grows the tile grid; the file's cut), read as
+     *  [org.phonon.app.CorePictures.objectLimit]. Same shape: no new encoding. */
+    internal fun encodeShape(id: String): Any = when {
+        id.startsWith("sstv-") || org.phonon.app.Neural.isNeural(id) -> id
+        id.endsWith("-analog") -> "analog"
+        content == "picture" && org.phonon.app.Pictures.isAv1(mode) -> "digital"
+        else -> objectLimits.getOrPut(id) { runCatching { org.phonon.app.CorePictures.objectLimit(id) }.getOrDefault(-1L) }
+            .let { if (it < 0) id else it }
+    }
+    private val objectLimits = HashMap<String, Long>()     // (a table lookup in the core; asked once per modem)
     private var airtimesFor: List<Any?>? = null
     /** The encoded content's shape: an airtime is read from the plan, which depends only on
      *  the parts' sizes and form, not on the bytes in them. */
@@ -671,6 +695,7 @@ object TxModel {
                     mapRows = rows
                     blocks = blks
                     moreRound = 0
+                    moreBlocks = emptyList()
                     if (current()) { builtKey = snapshot; failedKey = null }
                     done()
                 }
@@ -712,7 +737,9 @@ object TxModel {
             moreRound++
             playingAirtime = o.airtime
             playNote = o.text
+            moreBlocks = o.blockList().map { TxBlockUi(it.start, it.end, it.packets) }
         } else {
+            moreBlocks = emptyList()
             playingAirtime = airtime
             playNote = ""
         }

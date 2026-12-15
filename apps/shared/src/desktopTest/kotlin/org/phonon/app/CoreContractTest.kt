@@ -109,7 +109,7 @@ class CoreContractTest {
             tx.str("build", "air-16qam", "auto", 0, -1.0, false, "", false, 0.0), BuildReport())
         assertTrue(built.airtime > 0 && built.rowList().isNotEmpty() && built.blockList().isNotEmpty(), built.toString())
         val more = txAnswer(MoreReport.serializer(), tx.str("build_more", 1), MoreReport())
-        assertTrue(more.airtime > 0, more.toString())
+        assertTrue(more.airtime > 0 && more.blockList().isNotEmpty(), more.toString())
         val open = txAnswer(SignalInfo.serializer(), tx.str("signal_open", "both", 0.8, false), SignalInfo())
         assertTrue(open.frames > 0, open.toString())
         val wav = java.io.File(home, "signal.wav")

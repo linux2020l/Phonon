@@ -212,20 +212,29 @@ data class BuildReport(
 
     fun rowList(): List<Row> = rows.map { Row(it[0].content.toInt(), it[1].content, it[2].content.toInt(), it[3].content.toInt()) }
 
-    fun blockList(): List<Block> = blocks.map { b ->
-        fun num(i: Int) = (b[i] as kotlinx.serialization.json.JsonPrimitive).content.toDouble()
-        val packets = (b[2] as kotlinx.serialization.json.JsonArray).map { p ->
-            val a = p as kotlinx.serialization.json.JsonArray
-            (a[0] as kotlinx.serialization.json.JsonPrimitive).content.toInt() to
-                (a[1] as kotlinx.serialization.json.JsonPrimitive).content.toInt()
+    fun blockList(): List<Block> = blockList(blocks)
+
+    companion object {
+        /** [start s, end s, [[obj, esi], ...]] per block -> [Block]s (BuildReport, MoreReport). */
+        fun blockList(blocks: List<List<kotlinx.serialization.json.JsonElement>>): List<Block> = blocks.map { b ->
+            fun num(i: Int) = (b[i] as kotlinx.serialization.json.JsonPrimitive).content.toDouble()
+            val packets = (b[2] as kotlinx.serialization.json.JsonArray).map { p ->
+                val a = p as kotlinx.serialization.json.JsonArray
+                (a[0] as kotlinx.serialization.json.JsonPrimitive).content.toInt() to
+                    (a[1] as kotlinx.serialization.json.JsonPrimitive).content.toInt()
+            }
+            Block(num(0), num(1), packets)
         }
-        Block(num(0), num(1), packets)
     }
 }
 
-/** A "Send more" round planned (phonon-api transmitter.rs MoreReport). */
+/** A "Send more" round planned (phonon-api transmitter.rs MoreReport): its airtime, its
+ *  line, its blocks as [BuildReport.blocks]. */
 @Serializable
-data class MoreReport(val airtime: Double = 0.0, val text: String = "")
+data class MoreReport(val airtime: Double = 0.0, val text: String = "",
+                      val blocks: List<List<kotlinx.serialization.json.JsonElement>> = emptyList()) {
+    fun blockList(): List<BuildReport.Block> = BuildReport.blockList(blocks)
+}
 
 /** A signal opened for reading in pieces (phonon-api transmitter.rs SignalInfo). */
 @Serializable

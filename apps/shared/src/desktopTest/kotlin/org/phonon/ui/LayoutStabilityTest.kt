@@ -499,7 +499,7 @@ class LayoutStabilityTest {
     private fun props(): List<KMutableProperty0<*>> {
         val t = TxModel; val m = RxModel
         return listOf(t::content, t::image, t::imageName, t::preview, t::info, t::editing, t::encoding, t::building,
-            t::playing, t::mapRows, t::blocks, t::builtKey, t::failedKey, t::plan, t::playNote, t::airtime,
+            t::playing, t::mapRows, t::blocks, t::moreBlocks, t::builtKey, t::failedKey, t::plan, t::playNote, t::airtime,
             t::playingAirtime, t::position, t::quality, t::modem, t::family, t::encrypt, t::grey,
             t::text, t::file, t::fileName, t::voice, t::voiceName, t::voiceSeconds, t::recordingVoice, t::voiceNote,
             t::incomingNote, TxQueue::running, TxQueue::note, UiHooks::pickFolder,

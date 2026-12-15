@@ -304,6 +304,9 @@ pub struct BuildReport {
 pub struct MoreReport {
     pub airtime: f64,
     pub text: String,
+    /// per block of the round: (start s, end s, its packets [obj, esi]), as BuildReport's
+    /// (the transmit screen's packet strip follows the round with them)
+    pub blocks: Vec<(f64, f64, Vec<[usize; 2]>)>,
 }
 
 /// A signal opened for reading.
@@ -751,16 +754,30 @@ impl Transmitter {
         Ok(BuildReport { airtime, text, rows, blocks, depth })
     }
 
-    /// A "Send more" round: its airtime from the plan (no packet coded: quick; the signal
-    /// is made when played).
+    /// A "Send more" round: its airtime and its blocks from the plan (no packet coded:
+    /// quick; the signal is made when played).
     pub fn build_more(&self, round: usize) -> Result<MoreReport> {
+        // the content copied, the plan made without the lock (RULES 1; as open_reader)
+        let (generation, layout, objects, codec, p) = {
+            let t = self.tx();
+            (t.generation, t.layout, t.objects.clone(), t.codec, t.params.clone().ok_or_else(|| state("build first"))?)
+        };
+        let refs: Vec<&[u8]> = objects.iter().map(|o| o.as_slice()).collect();
+        // the plan only (the packets of each block and where it is on air). A known FM
+        // rescaling skips its pass over the whole signal: it scales the samples, not where
+        // the blocks are (the played round makes its own, Tx::stream)
+        let stream = ic::tx_stream::TxStream::new_with_fm_scale(&refs, &layout, codec, &p, round, MORE_FRACTION, Some(1.0))
+            .map_err(|e| e.to_string())?;
+        let secs = stream.total_samples() as f64 / FS;
+        let blocks = stream.timeline().iter().map(|b| (b.start as f64 / FS, b.end as f64 / FS,
+                                                       b.packets.iter().map(|&(o, e)| [o, e]).collect())).collect();
         let mut t = self.tx();
-        let p = t.params.clone().ok_or_else(|| state("build first"))?;
-        let refs: Vec<&[u8]> = t.objects.iter().map(|o| o.as_slice()).collect();
-        let secs = ic::tx::airtime_objects(&refs, &t.layout, &p, round, MORE_FRACTION).map_err(|e| e.to_string())?;
+        if t.generation != generation {
+            return Err(state("the picture or file changed: build again"));
+        }
         t.more_round = round;
         Ok(MoreReport { airtime: secs, text: format!("Send more round {round}: {secs:.1} s of new packets ({:.0}% of K)",
-                                                     MORE_FRACTION * 100.0) })
+                                                     MORE_FRACTION * 100.0), blocks })
     }
 
     /// Open the built signal for playing (more: the "Send more" round) on `speaker`

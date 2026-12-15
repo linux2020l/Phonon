@@ -205,6 +205,7 @@ val UK: Map<String, String> = mapOf(
     "Refresh" to "Оновлення",
     "the whole protocol: own OFDM / MFSK modems, LDPC, fountain codes, SSTV (rustfft)" to "увесь протокол: власні модеми OFDM / MFSK, LDPC, фонтанні коди, SSTV (rustfft)",
     "one UI for Android and the PC" to "один інтерфейс для Android і ПК",
+    "the blur behind the phone's bottom bar (Apache-2.0)" to "розмиття під нижньою панеллю телефона (Apache-2.0)",
     "numpy / scipy: the protocol's specification in code, tests, experiments" to "numpy / scipy: специфікація протоколу в коді, тести, експерименти",
     "pictures and voice messages" to "картинки й голосові повідомлення",
     "signatures (legal on amateur bands); optional encryption" to "підписи (дозволені на аматорських діапазонах); необов'язкове шифрування",

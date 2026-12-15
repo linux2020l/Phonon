@@ -91,19 +91,19 @@ fun ReceiveScreen(wide: Boolean) {
 private fun RxButtons() {
     val m = RxModel
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Listen / Stop and Open recording side by side, Open greyed out while listening
-        // (layout check L7: Open recording used to vanish while listening, to give the
-        // status its space, and the whole screen jumped 48-56 px at Listen and at Stop;
-        // one row keeps that space and nothing moves)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (m.listening) Button(onClick = { m.stop() }, enabled = !m.stopping, modifier = Modifier.weight(1f).height(56.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = LocalSignal.current.bad)) {
-                Text(if (m.stopping) tr("Stopping…") else tr("Stop listening"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1)
-            } else Button(onClick = { m.listen() }, modifier = Modifier.weight(1f).height(56.dp)) {
+        // Listen and Open WAV side by side; while listening they are one Stop, after it two
+        // again, as Transmit and Send more on the transmit bar (the author, 2026-12-15). One
+        // row of the same height either way (layout check L7: nothing jumps at Listen / Stop)
+        if (m.listening) Button(onClick = { m.stop() }, enabled = !m.stopping, modifier = Modifier.fillMaxWidth().height(56.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = LocalSignal.current.bad)) {
+            Text(if (m.stopping) tr("Stopping…") else tr("Stop listening"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 1)
+        }
+        else Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Button(onClick = { m.listen() }, modifier = Modifier.weight(1f).height(56.dp)) {
                 Text(tr("Listen"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
-            OutlinedButton(onClick = { m.openRecording() }, enabled = !m.listening, modifier = Modifier.height(56.dp)) {
+            OutlinedButton(onClick = { m.openRecording() }, modifier = Modifier.height(56.dp), colors = barOutlinedColors()) {
                 Text(tr("Open WAV…"), maxLines = 1)
             }
         }

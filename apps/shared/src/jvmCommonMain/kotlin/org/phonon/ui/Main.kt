@@ -34,6 +34,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.unit.dp
 import org.phonon.app.AudioDevices
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
 
 /**
  * The UI of both apps (the redesign, step c): the shell (PhononApp, commonMain) with the
@@ -123,17 +125,29 @@ fun Panes(wide: Boolean, vararg panes: @Composable () -> Unit) {
 /** The bottom bar's test tag (MonkeyTest does not press what the bar covers). */
 const val BOTTOM_BAR_TAG = "bottom-bar"
 
+/** An outlined button's colours on the see-through bottom bar: a solid fill, enabled or
+ *  not (the author, 2026-12-15: the page showed through "Send more" / "Open WAV…"). */
+@Composable
+fun barOutlinedColors(): androidx.compose.material3.ButtonColors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+    containerColor = MaterialTheme.colorScheme.surface, disabledContainerColor = MaterialTheme.colorScheme.surface)
+
 @Composable
 fun PhonePanes(bottom: @Composable ColumnScope.() -> Unit, content: @Composable ColumnScope.() -> Unit) {
     var barPx by remember { mutableStateOf(0) }
     val barDp = with(androidx.compose.ui.platform.LocalDensity.current) { barPx.toDp() }
+    // the bar shows the page under it blurred (the author, 2026-12-15): the column is Haze's
+    // source, the bar draws it blurred and tinted (Android 11 and older: the tint alone)
+    val haze = dev.chrisbanes.haze.rememberHazeState()
+    val surface = MaterialTheme.colorScheme.surface
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp).padding(bottom = barDp),
+        Column(Modifier.fillMaxSize().hazeSource(haze).verticalScroll(rememberScrollState()).padding(12.dp).padding(bottom = barDp),
             verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Column(Modifier.widthIn(max = 720.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
         }
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.88f))
+            .hazeEffect(haze, dev.chrisbanes.haze.HazeStyle(backgroundColor = surface,
+                tint = dev.chrisbanes.haze.HazeTint(surface.copy(alpha = 0.6f)), blurRadius = 16.dp,
+                fallbackTint = dev.chrisbanes.haze.HazeTint(surface.copy(alpha = 0.88f))))
             .onSizeChanged { barPx = it.height }.testTag(BOTTOM_BAR_TAG).padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Column(Modifier.widthIn(max = 720.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp), content = bottom)

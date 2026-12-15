@@ -32,6 +32,10 @@ kotlin {
             implementation(compose.material3)
             implementation(compose.ui)
             implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+            // the blur behind the phone's bottom bar (Apache-2.0, chrisbanes/haze; Compose has
+            // no backdrop blur). 1.7.0 is built on our pinned Compose Multiplatform 1.9.3 /
+            // Kotlin 2.2.21 / AGP 8.13; 1.7.2+ need CMP 1.10. Android 11 and older: a tint only
+            implementation("dev.chrisbanes.haze:haze:1.7.0")
         }
         val desktopMain by getting {
             dependencies { implementation(compose.desktop.common) }

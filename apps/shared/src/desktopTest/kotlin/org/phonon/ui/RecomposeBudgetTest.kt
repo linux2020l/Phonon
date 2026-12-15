@@ -151,7 +151,7 @@ class RecomposeBudgetTest {
     private fun props(): List<KMutableProperty0<*>> {
         val t = TxModel; val m = RxModel
         return listOf(t::content, t::image, t::preview, t::info, t::editing, t::encoding, t::building, t::playing,
-            t::mapRows, t::blocks, t::builtKey, t::plan, t::playNote, t::airtime, t::playingAirtime, t::position,
+            t::mapRows, t::blocks, t::moreBlocks, t::builtKey, t::plan, t::playNote, t::airtime, t::playingAirtime, t::position,
             t::quality, t::modem, t::family,
             m::listening, m::stopping, m::statusLine, m::levelDb, m::status, m::picture, m::caption, m::result, m::file)
     }

@@ -37,6 +37,7 @@ const val PROJECT_URL = "https://github.com/linux2020l/Phonon"
 private val BUILT_WITH = listOf(
     "Rust core" to "the whole protocol: own OFDM / MFSK modems, LDPC, fountain codes, SSTV (rustfft)",
     "Kotlin + Compose Multiplatform" to "one UI for Android and the PC",
+    "Haze" to "the blur behind the phone's bottom bar (Apache-2.0)",
     "Python" to "the lab: channel simulator, sweeps, experiments, the format check (numpy / scipy)",
     "WebP · Opus" to "pictures and voice messages",
     "Ed25519 · Argon2id + XChaCha20-Poly1305" to "signatures (legal on amateur bands); optional encryption",

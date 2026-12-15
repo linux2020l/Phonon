@@ -43,6 +43,15 @@ fn file_build_and_signal_by_name() {
     // rows: [obj, label, k, n]; blocks: [start, end, [[obj, esi], ...]]
     assert_eq!(b["rows"][0].as_array().unwrap().len(), 4);
     assert!(b["blocks"][0][2][0].is_array());
+    // Send more: its blocks too, new packets only (each esi past the first round's N),
+    // the last block inside its airtime
+    let m = obj(call(&s, "build_more", serde_json::json!([1]), &[]));
+    assert_eq!(keys(&m), ["airtime", "blocks", "text"]);
+    let n0 = b["rows"][0][3].as_u64().unwrap();
+    let mb = m["blocks"].as_array().unwrap();
+    assert!(!mb.is_empty());
+    assert!(mb.iter().flat_map(|x| x[2].as_array().unwrap()).all(|p| p[1].as_u64().unwrap() >= n0));
+    assert!(mb.last().unwrap()[1].as_f64().unwrap() < m["airtime"].as_f64().unwrap());
     let o = obj(call(&s, "signal_open", serde_json::json!(["both", 0.5, false]), &[]));
     assert_eq!(keys(&o), ["frames", "seconds"]);
     match call(&s, "signal_read", serde_json::json!([480]), &[]) {

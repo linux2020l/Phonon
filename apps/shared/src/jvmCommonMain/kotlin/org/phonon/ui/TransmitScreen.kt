@@ -160,7 +160,7 @@ private fun TxBar() {
     else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TransmitButton(Modifier.weight(1f))
         OutlinedButton(onClick = { t.play(more = true) }, enabled = t.upToDate() && t.speakerFree && !t.analogLike,
-            modifier = Modifier.height(56.dp)) { Text(tr("Send more"), maxLines = 1) }
+            modifier = Modifier.height(56.dp), colors = barOutlinedColors()) { Text(tr("Send more"), maxLines = 1) }
     }
 }
 
@@ -191,12 +191,21 @@ private fun TxPacketStrip() {
             b.packets.forEach { state[it] = c }
         }
         val dim = if (stale) 0.4f else 1f
-        // Send more: the core says only the round's airtime, not which packets go when, so
-        // each part's repair zone fills as the round plays (new repair packets, spread over
-        // the parts), amber at the front (the author, 2026-12-15: nothing showed). A packet
-        // map of the round from the core: ROADMAP.
-        val more = if (t.playing && t.moreRound > 0 && !stale && t.playingAirtime > 0)
-            (t.position / t.playingAirtime).coerceIn(0.0, 1.0) else -1.0
+        // Send more: each part's repair zone fills by the share of ITS packets of the round
+        // already sent (the round's blocks from the core: build_more), amber while one of them
+        // is on air. A part the round sends nothing new for stays as the first round left it.
+        // obj -> [sent, in the round, on air now]
+        val more = HashMap<Int, IntArray>()
+        val round = t.playing && t.moreRound > 0 && !stale
+        if (round) for (b in t.moreBlocks) {
+            val c = when { b.end <= t.position -> 1; b.start <= t.position -> 2; else -> 0 }
+            b.packets.forEach { (o, _) ->
+                val a = more.getOrPut(o) { IntArray(3) }
+                a[1]++
+                if (c == 1) a[0]++
+                if (c == 2) a[2] = 1
+            }
+        }
         val between = 4.dp.toPx()
         val room = size.width - between * (rows.size - 1)
         val total = rows.sumOf { it.n.coerceAtLeast(1) }.toFloat()
@@ -207,12 +216,13 @@ private fun TxPacketStrip() {
         rows.forEach { r ->
             val w = least + spread * r.n.coerceAtLeast(1) / total
             val gapX = drawPacketStrip(x, w, r.n, r.k, strip) { from, until ->
-                if (more >= 0 && from < r.k) return@drawPacketStrip sig.ok      // (sent in the first round)
-                if (more >= 0 && from >= r.k) {
-                    val front = r.k + more * (r.n - r.k)
+                if (round && from < r.k) return@drawPacketStrip sig.ok      // (sent in the first round)
+                if (round) {
+                    val a = more[r.obj] ?: return@drawPacketStrip sig.ok.copy(alpha = 0.55f)
+                    val front = r.k + a[0].toDouble() / a[1] * (r.n - r.k)
                     return@drawPacketStrip when {
                         until <= front -> sig.ok.copy(alpha = 0.55f)
-                        from <= front -> sig.air
+                        from <= front && a[2] == 1 -> sig.air
                         else -> faint
                     }
                 }
