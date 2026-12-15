@@ -39,13 +39,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.Card
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
@@ -89,7 +93,7 @@ fun TransmitScreen(wide: Boolean) {
     }
     TxWarning()
     if (wide && isDesktop) TransmitDesktop()
-    else if (wide) Panes(true, { TxRecent(); QueuePanel(false); TxContent(true) }, { TxModems() }, { TxActions(); TxPacketMap(); TxAdvanced() })
+    else if (wide) Panes(true, { TxModemPicker(); TxRecent(); QueuePanel(false) }, { TxContent(true) }, { TxActions(); TxPacketMap(); TxAdvanced() })
     else TransmitPhone()
 }
 
@@ -123,7 +127,7 @@ private fun TxOutput() {
  *  author, 2026-12-15), so the packet map is no longer in the column. */
 @Composable
 internal fun TransmitPhone() =
-    PhonePanes({ TxBar() }) { TxRecent(); QueuePanel(false); TxContent(); TxModems(); TxActions(bar = true); TxAdvanced() }
+    PhonePanes({ TxBar() }) { TxModemPicker(); TxRecent(); QueuePanel(false); TxContent(); TxActions(bar = true); TxAdvanced() }
 
 /** Transmit, with its airtime beside the word ("~42 s", the chosen modem's, known before
  *  the build); Build / Preparing while those are what the button does. */
@@ -317,7 +321,6 @@ private fun TxContent(wide: Boolean = false) {
                     Button(onClick = { IncomingContent.pick("image/*") }) {
                         Text(tr("Pick picture"))
                     }
-                    TestCardButton { label, action -> OutlinedButton(onClick = action) { Text(label) } }
                     OutlinedButton(onClick = { t.editing = true }, enabled = img != null) {
                         Text(if (t.edit.identity) tr("Crop") else tr("Crop ✓"))
                     }
@@ -390,72 +393,91 @@ private fun PictureForm() {
     }
 }
 
-/** One line of the modem tree: a family, a folder in it, or a modem. */
-private class TreeLine(val depth: Int, val text: String, val key: String, val modem: ModemChoice? = null)
-
 /**
- * The modem as a button at the top of the modem section, opening a tree of every modem
- * (family > folder > modem) with the current one's family and folder open and the menu
- * scrolled to it (the author, 2026-12-15: a hybrid of the tabs below and a drop-down tree).
- * A tap on a family or folder opens / closes it, on a modem picks it (its tab follows).
+ * The modem section, at the top of the transmit screen where the recent-modems row was (the
+ * author, 2026-12-15): the modem now with its airtime, then the four family tabs (Phonon,
+ * ML, SSTV, ★) joined in one row; a tap chooses the family AND opens its list as a drop-down
+ * under the row: the old list's rows and folder logic (TxModel.clickFolder; airtimes, ☆).
+ * Only choosing a modem in it closes it (a folder's tap does not: the author). The list that
+ * stood below in the section is gone; the airtimes are worked out here.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ModemTree(fams: List<Pair<String, String>>) {
+private fun TxModemPicker() {
     val t = TxModel
     val s = SettingsStore.current
+    val fams = listOf("digital" to tr("Phonon"), "neural" to tr("ML"), "sstv" to tr("SSTV"), "fav" to tr("★"))
     var open by remember { mutableStateOf(false) }
-    val current = t.modems.firstOrNull { it.id == t.modem }
-    // what is open: the current modem's family and folder, set again each time it opens
-    val opened = remember { androidx.compose.runtime.mutableStateListOf<String>() }
-    fun lines(): List<TreeLine> = buildList {
-        fams.forEach { (fam, title) ->
-            add(TreeLine(0, title, "f:$fam"))
-            if ("f:$fam" !in opened) return@forEach
-            val folders = t.folders(fam, s)
-            if (folders == null) t.modems.filter { it.family == fam && it.id !in s.hidden }
-                .forEach { add(TreeLine(1, it.shownName(fam), it.id, it)) }
-            else folders.forEach { f ->
-                if (f.modems.size == 1) { add(TreeLine(1, t.nameInFolder(f, f.modems[0]), f.modems[0].id, f.modems[0])); return@forEach }
-                add(TreeLine(1, f.title, "d:$fam:${f.key}"))
-                if ("d:$fam:${f.key}" in opened) f.modems.forEach { add(TreeLine(2, t.nameInFolder(f, it), it.id, it)) }
+    var widthPx by remember { mutableStateOf(0) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val folders = t.folders(t.family, s)
+    val openFolder = folders?.let(t::openFolder)
+    LaunchedEffect(t.family, t.encodeVersion, openFolder, s.groupByModulation) { t.computeAirtimes(t.airtimeList(t.family, s)) }
+    val pulse = airtimePulse(t.encoding || t.airtimesPending)
+    // compact (the author: the screen's room is precious): one line "MODEM  name  airtime",
+    // the tabs right under it; a long airtime shows in that line (no line kept for it)
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val current = t.modems.firstOrNull { it.id == t.modem }
+            // as the list names it: "Radio · 4096QAM" (the folder and the modem in it), not the id
+            val name = current?.let { m ->
+                t.folders(m.family, s)?.firstOrNull { f -> f.modems.any { it.id == m.id } }
+                    ?.let { f -> tr(f.title) + " · " + t.nameInFolder(f, m) } ?: m.shownName("fav")
+            } ?: t.modem
+            val air by androidx.compose.runtime.remember(t.modem) { androidx.compose.runtime.derivedStateOf { t.airtimes[t.modem] } }
+            val long = s.longAirtimeMin > 0 && (air ?: 0.0) > s.longAirtimeMin * 60.0
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).clickable { current?.let { t.family = it.family }; open = true },
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(tr("Modem").uppercase(), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(name, Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                if (long) Text("⚠", fontSize = 13.sp, color = LocalSignal.current.warn)
+                androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.material3.LocalContentColor provides
+                        if (long) LocalSignal.current.warn else MaterialTheme.colorScheme.onSurface) {
+                    AirtimeCell(air, t.encoding || t.airtimesPending, pulse, Modifier, 13.sp)
+                }
+            }
+            Box(Modifier.fillMaxWidth().onSizeChanged { widthPx = it.width }) {
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().height(36.dp)) {
+                    fams.forEachIndexed { i, (fam, title) ->
+                        SegmentedButton(selected = fam == t.family, onClick = { t.family = fam; open = true },
+                            shape = SegmentedButtonDefaults.itemShape(i, fams.size),
+                            icon = {}) { Text("$title ▾", maxLines = 1, fontSize = 14.sp) }
+                    }
+                }
+                androidx.compose.material3.DropdownMenu(open, { open = false },
+                    modifier = Modifier.width(with(density) { widthPx.toDp() }).heightIn(max = 460.dp)) {
+                    FamilyList(t.family, s, pulse) { open = false }
+                }
             }
         }
     }
-    val scroll = rememberScrollState()
-    Box {
-        OutlinedButton(onClick = {
-            opened.clear()
-            current?.let { m ->
-                opened += "f:${m.family}"
-                t.folders(m.family, s)?.firstOrNull { f -> f.modems.any { it.id == m.id } }?.let { opened += "d:${m.family}:${it.key}" }
-            }
-            open = true
-        }, modifier = Modifier.fillMaxWidth()) {
-            Text((current?.shownName("fav") ?: t.modem) + "  ▾", maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        }
-        androidx.compose.material3.DropdownMenu(open, { open = false }, scrollState = scroll,
-            modifier = Modifier.heightIn(max = 420.dp)) {
-            val ls = lines()
-            ls.forEach { l ->
-                val m = l.modem
-                val sel = m?.id == t.modem
-                androidx.compose.material3.DropdownMenuItem(
-                    text = {
-                        Text((if (m == null) (if (l.key in opened) "▼ " else "▶ ") else if (sel) "● " else "   ") + l.text,
-                            fontWeight = if (m == null || sel) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
-                    },
-                    onClick = {
-                        if (m == null) { if (l.key in opened) opened.remove(l.key) else opened.add(l.key) }
-                        else { t.pick(m.id); t.family = m.family; open = false }
-                    },
-                    enabled = m == null || t.canCarry(m.id),
-                    modifier = Modifier.padding(start = (16 * l.depth).dp))
-            }
-            // opened on the current modem: scrolled so it is in view (a menu line is 48 dp)
-            val at = ls.indexOfFirst { it.modem?.id == t.modem }
-            val density = androidx.compose.ui.platform.LocalDensity.current
-            LaunchedEffect(open) { if (at > 2) scroll.scrollTo(with(density) { (48 * (at - 2)).dp.roundToPx() }) }
+}
+
+/** A family's list, as the modem section had it: its folders (TxModel.clickFolder: one open
+ *  at a time) or its modems flat (ML, ★); [picked] after a modem's tap. */
+@Composable
+private fun FamilyList(fam: String, s: Settings, pulse: () -> Float, picked: () -> Unit) {
+    val t = TxModel
+    val folders = t.folders(fam, s)
+    val list = if (folders != null) folders.flatMap { it.modems } else t.modems.filter { m ->
+        if (fam == "fav") m.id in s.favourites else m.family == fam && m.id !in s.hidden
+    }
+    if (list.isEmpty()) {
+        Text(if (fam == "fav") tr("Star a modem (☆) to keep it here.") else tr("All modes of this family are hidden (Settings)."),
+            Modifier.padding(12.dp), fontSize = 13.sp)
+        return
+    }
+    if (list.any { !t.canCarry(it.id) }) Text(tr("Greyed out: these modes carry a picture only."), Modifier.padding(horizontal = 12.dp),
+        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val open = folders?.let(t::openFolder)
+    Column(Modifier.padding(horizontal = 4.dp)) {
+        if (folders == null) list.forEach { m -> key(m.id) { PhoneModemRow(m, pulse, picked) } }
+        else folders.forEach { f ->
+            key(f.key) { PhoneFolderRow(f, f.key == open, pulse) }
+            if (f.key == open) f.modems.forEach { m -> key(m.id) { PhoneModemRow(m, pulse, picked) } }
         }
     }
 }
@@ -469,59 +491,6 @@ private fun QualitySlider() {
         shown = { "${it.toInt()}" }) { t.quality = it }
 }
 
-@Composable
-private fun TxModems() {
-    val t = TxModel
-    val s = SettingsStore.current
-    val fams = listOf("digital" to tr("Phonon"), "neural" to tr("ML"), "sstv" to tr("SSTV"), "fav" to tr("★"))
-    // Phonon and SSTV in folders (ROADMAP 1 C+D), as on the PC (TransmitDesktop TxModemTable)
-    val folders = t.folders(t.family, s)
-    val list = if (folders != null) folders.flatMap { it.modems } else t.modems.filter { m ->
-        if (t.family == "fav") m.id in s.favourites else m.family == t.family && m.id !in s.hidden
-    }
-    val open = folders?.let(t::openFolder)
-    LaunchedEffect(t.family, t.encodeVersion, open, s.groupByModulation) { t.computeAirtimes(t.airtimeList(t.family, s)) }
-    val pulse = airtimePulse(t.encoding || t.airtimesPending)
-    Section(tr("Modem")) {
-        ModemTree(fams.filter { it.first != "fav" })
-        Segmented(null, fams, t.family) { t.family = it }
-        if (list.isEmpty()) Hint(if (t.family == "fav") tr("Star a modem (☆) to keep it here.") else tr("All modes of this family are hidden (Settings)."))
-        // the list scrolls on its own (the author): a FINGER dragging past its end moves on to
-        // the page, but the inertia of a fling that started inside the list stops at its end.
-        // `page` remembers whether the finger's last move went to the page: then the fling
-        // after it belongs to the page too and keeps its inertia; otherwise the fling's
-        // leftover scroll and velocity are kept here.
-        val edge = remember { object : NestedScrollConnection {
-            var page = false
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput) {
-                    if (available.y != 0f) page = true else if (consumed.y != 0f) page = false
-                    return Offset.Zero
-                }
-                return if (page) Offset.Zero else available
-            }
-            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                val toPage = page
-                page = false
-                return if (toPage) Velocity.Zero else available
-            }
-        } }
-        // as tall as the number of modems Settings asks for (a row is 52 dp: the radio
-        // button's 48 dp touch target + 2 x 2 dp padding)
-        if (list.any { !t.canCarry(it.id) }) Hint(tr("Greyed out: these modes carry a picture only."))
-        Column(Modifier.heightIn(max = (52 * s.modemRows).dp).nestedScroll(edge).verticalScroll(rememberScrollState())) {
-            // a row of its own: an airtime that arrives composes its row, not the list
-            if (folders == null) list.forEach { m -> key(m.id) { PhoneModemRow(m, pulse) } }
-            else folders.forEach { f ->
-                key(f.key) { PhoneFolderRow(f, f.key == open, pulse) }
-                if (f.key == open) f.modems.forEach { m -> key(m.id) { PhoneModemRow(m, pulse) } }
-            }
-        }
-        LongAirtimeNote()
-        Hint(tr("Time on air for this content with each modem's defaults."))
-    }
-}
-
 /** A folder's row in the phone's list (52 dp, as a modem's): ▶ / ▼, its title, and when
  *  closed its last chosen modem (bold, without what the title says) with its time on air;
  *  filled when it holds the modem. A tap: TxModel.clickFolder. */
@@ -531,7 +500,7 @@ private fun PhoneFolderRow(f: TxModel.ModemFolder, open: Boolean, pulse: () -> F
     val ok = f.modems.any { t.canCarry(it.id) }
     val air by androidx.compose.runtime.remember(f.chosen.id) { androidx.compose.runtime.derivedStateOf { t.airtimes[f.chosen.id] } }
     val holds = !open && f.modems.any { it.id == t.modem }
-    Row(Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(8.dp))
+    Row(Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(8.dp))
         .background(if (holds) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)
         .clickable(enabled = ok) { t.clickFolder(f, open) }.padding(horizontal = 12.dp).alpha(if (ok) 1f else 0.38f),
         verticalAlignment = Alignment.CenterVertically) {
@@ -547,7 +516,7 @@ private fun PhoneFolderRow(f: TxModel.ModemFolder, open: Boolean, pulse: () -> F
 
 /** One modem in the phone's list: radio button, name, raw rate, time on air, ★. */
 @Composable
-private fun PhoneModemRow(m: ModemChoice, pulse: () -> Float) {
+private fun PhoneModemRow(m: ModemChoice, pulse: () -> Float, picked: () -> Unit = {}) {
     val t = TxModel
     val s = SettingsStore.current
     val sel = m.id == t.modem
@@ -555,11 +524,16 @@ private fun PhoneModemRow(m: ModemChoice, pulse: () -> Float) {
     val ok = t.canCarry(m.id)
     // its own value only: reading the map itself would wake every row for each value
     val air by androidx.compose.runtime.remember(m.id) { androidx.compose.runtime.derivedStateOf { t.airtimes[m.id] } }
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+    // 40 dp, as a folder's row (the author: compact); the whole row is the touch target, so
+    // the radio button may be smaller than its usual 48 dp
+    Row(Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(8.dp))
         .background(if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)
-        .clickable(enabled = ok) { t.pick(m.id) }.padding(horizontal = 4.dp, vertical = 2.dp),
+        .clickable(enabled = ok) { t.pick(m.id); picked() }.padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        RadioButton(selected = sel, onClick = { t.pick(m.id) }, enabled = ok)
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.material3.LocalMinimumInteractiveComponentSize provides 0.dp) {
+            RadioButton(selected = sel, onClick = { t.pick(m.id); picked() }, enabled = ok, modifier = Modifier.size(32.dp))
+        }
         Row(Modifier.weight(1f).alpha(if (ok) 1f else 0.38f), verticalAlignment = Alignment.CenterVertically) {
             Text(m.shownName(t.family), Modifier.weight(1f), fontSize = 14.sp)
             Text(m.rawText, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -747,25 +721,6 @@ internal fun TxPacketMap(desk: Boolean = false) {
     // spacing between them, and the map shrank by 8-20 px whenever it dimmed (layout check L1)
     val dim = Modifier.alpha(if (stale) 0.4f else 1f)
     if (desk) Panel(tr("Packets"), dim, content = body) else Section(tr("Packets"), dim, content = body)
-}
-
-/** "Test card" with a choice: the small one (640 x 480) or Full HD (1920 x 1080, with a row
- *  scale: how far a partly received picture is exact). [button] draws the button. */
-@Composable
-internal fun TestCardButton(button: @Composable (String, () -> Unit) -> Unit) {
-    val t = TxModel
-    var open by remember { mutableStateOf(false) }
-    Box {
-        button(tr("Test card ▾")) { open = true }
-        androidx.compose.material3.DropdownMenu(open, { open = false }) {
-            androidx.compose.material3.DropdownMenuItem({ Text(tr("Test card by the size limit")) }, {
-                open = false; t.edit = org.phonon.app.PicEdit(); t.editing = false; t.autoCard = true; t.followCard() })
-            androidx.compose.material3.DropdownMenuItem({ Text(tr("Test card 640×480")) }, {
-                open = false; t.smallCard()?.let { t.setImage(it, "test card", crop = false) } })
-            androidx.compose.material3.DropdownMenuItem({ Text(tr("Test card Full HD 1920×1080")) }, {
-                open = false; UiHooks.asset("test_card_full.png")?.let { t.setImage(it, "test card Full HD", crop = false) } })
-        }
-    }
 }
 
 /** The interleaving depth (codewords per block), offered under the name of its trade-off

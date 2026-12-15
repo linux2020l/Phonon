@@ -111,7 +111,6 @@ private fun TxToolbar() {
             "picture" -> {
                 DeskButton(tr("Pick picture…"), { IncomingContent.pick("image/*") },
                     primary = true)
-                TestCardButton { label, action -> DeskButton(label, action) }
                 // always there, greyed out without a picture or while cropping (layout check
                 // L4: it came and went, and Paste beside it jumped)
                 DeskButton(if (t.edit.identity) tr("Crop") else tr("Crop ✓"), { t.editing = true },
