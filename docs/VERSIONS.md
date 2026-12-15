@@ -12,13 +12,13 @@ Commit ids below are those of the history rewritten on 2026-12-04 (the public re
 
 | what | value | where |
 |---|---|---|
-| program | **v0.4.1** (2026-12-14: TX-14 cross-faded OFDM joints, receive screen lines, update link to the installer, Phonon dev builds; v0.4.0 2026-12-13: pre-release, TX-13 / RX-26; v0.3.1 2026-12-05: bug reports from the app, beta notice; v0.3.0 2026-12-05: the first public beta; v0.2 2026-11-28: both apps on the Rust core, Android without Python) | the file `VERSION` in the repository root (read by both Gradle builds and `versions.py`) |
+| program | **v0.5.0** (2026-12-15: AV1 pictures with a preview first by default (TX-16 / RX-30), the modem section and Transmit / Listen redone on the phone, Send more on the packet strip; v0.4.1 2026-12-14: TX-14 cross-faded OFDM joints, receive screen lines, update link to the installer, Phonon dev builds; v0.4.0 2026-12-13: pre-release, TX-13 / RX-26; v0.3.1 2026-12-05: bug reports from the app, beta notice; v0.3.0 2026-12-05: the first public beta; v0.2 2026-11-28: both apps on the Rust core, Android without Python) | the file `VERSION` in the repository root (read by both Gradle builds and `versions.py`) |
 | protocol (on-air format) | header **v8** | `header.VERSION`, sent in every header |
 | transmitter | **TX-16** | `TX_VERSION` |
 | receiver | **RX-30** | `RX_VERSION` |
 | baselines | `out/regress/live_rx28.json` (172 live transmissions, 106 complete), `sim_rx28.json` (240 simulations, 176 complete; `sim ... 60 2`) | `stream_regress` |
 
-Both apps show it as **Phonon v0.4.1 · TX-16 · RX-30 · Rust core**. Full name of a setup:
+Both apps show it as **Phonon v0.5.0 · TX-16 · RX-30 · Rust core**. Full name of a setup:
 **Phonon TX-16 / RX-30 · ADP-1 · air-4096qam** (program, transmitter / receiver, PHY
 profile with its spec revision, modulation; DECISIONS A6).
 
