@@ -72,6 +72,51 @@ pub fn threshold(rgb: &[u8], w: usize, h: usize, t: Threshold) -> Bitmap {
     b
 }
 
+/// Whether a picture is probably a document (print, writing, a scheme on paper), so that the
+/// apps can offer codec 4. Transmitter policy; only a suggestion, so it is strict: 2 of
+/// 899 ordinary photos pass, and a page with much around it does not (DESIGN E53).
+///
+/// The picture is cut into square cells (24 pixels at 1280). A cell's paper is its 80th
+/// percentile of brightness. Two shares decide: `flat`, the pixels within 6 % of their
+/// cell's paper, and `print`, the cells with some ink on mostly flat paper. A clear sky is
+/// flat too but has no print; leaves have dark spots but no flat paper between them. A
+/// colourful picture (the test card) would lose its colours: never offered.
+pub fn looks_like_document(rgb: &[u8], w: usize, h: usize) -> bool {
+    assert_eq!(rgb.len(), w * h * 3);
+    let n = (24 * w.max(h) / 1280).max(8);
+    if w < n || h < n {
+        return false;
+    }
+    let (mut flat, mut print, mut pixels, mut cells) = (0usize, 0usize, 0usize, 0usize);
+    let mut colour = [0usize; 256]; // how many pixels have this max - min of R, G, B
+    let mut cell: Vec<u32> = Vec::with_capacity(n * n);
+    for y in (0..=h - n).step_by(n) {
+        for x in (0..=w - n).step_by(n) {
+            cell.clear();
+            for row in y..y + n {
+                for c in rgb[(row * w + x) * 3..(row * w + x + n) * 3].chunks_exact(3) {
+                    cell.push((77 * c[0] as u32 + 150 * c[1] as u32 + 29 * c[2] as u32) >> 8);
+                    colour[(c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2])) as usize] += 1;
+                }
+            }
+            let at = cell.len() * 4 / 5;
+            let paper = (*cell.select_nth_unstable(at).1).max(1);
+            // |pixel / paper - 1| < percent
+            let near = |percent: u32| cell.iter().filter(|&&g| g.abs_diff(paper) * 100 < paper * percent).count();
+            let ink = cell.iter().filter(|&&g| g * 100 < paper * 75).count();
+            flat += near(6);
+            let some_ink = ink * 100 > cell.len() * 2 && ink * 100 < cell.len() * 45;
+            print += (some_ink && near(8) * 100 > cell.len() * 45) as usize;
+            pixels += cell.len();
+            cells += 1;
+        }
+    }
+    let mut below = 0;
+    let median_colour = colour.iter().position(|&k| { below += k; below * 2 >= pixels }).unwrap_or(0);
+    let (flat, print) = (flat as f64 / pixels as f64, print as f64 / cells as f64);
+    median_colour <= 40 && flat + print >= 1.05
+}
+
 /// The median of each pixel's 3 x 3 neighbourhood (the edge pixels repeated outside).
 fn median3(a: &[u8], w: usize, h: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(a.len());

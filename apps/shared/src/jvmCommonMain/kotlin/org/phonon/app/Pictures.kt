@@ -269,14 +269,14 @@ object Pictures {
      */
     fun encodePicture(tx: CoreTransmitter, bytes: ByteArray, mode: String, cols: Int, rows: Int, maxW: Int, maxH: Int,
                       quality: Int, grey: Boolean, modem: String, edit: PicEdit = PicEdit(), stamp: Stamp? = null,
-                      deferNeuralPreview: Boolean = false): ContentSet {
+                      deferNeuralPreview: Boolean = false, dark: Int = 15, clean: Boolean = false): ContentSet {
         // One part (object) carries at most MAX_K fountain symbols (packet.MAX_K = 8192): a 4K / 8K
         // picture at a high quality is larger than that in one piece (the author: 8K did not
         // build on some modems). Then the picture goes as tiles, the grid grown until every part
         // fits (at most 15 x 15); [ContentSet.autoGrid] says so.
-        if (isAv1(mode)) {
-            // (the core cuts an AV1 stream into parts itself: no grid to grow)
-            return encodePictureOnce(tx, bytes, mode, cols, rows, maxW, maxH, quality, grey, modem, edit, stamp, deferNeuralPreview)
+        if (inStrips(mode)) {
+            // (the core cuts the stream into parts itself: no grid to grow)
+            return encodePictureOnce(tx, bytes, mode, cols, rows, maxW, maxH, quality, grey, modem, edit, stamp, deferNeuralPreview, dark, clean)
         }
         val limit = runCatching { CorePictures.objectLimit(modem) }.getOrDefault(Long.MAX_VALUE)
         var (m, c, r) = Triple(mode, cols, rows)
@@ -298,7 +298,7 @@ object Pictures {
 
     private fun encodePictureOnce(tx: CoreTransmitter, bytes: ByteArray, mode: String, cols: Int, rows: Int, maxW: Int, maxH: Int,
                                   quality: Int, grey: Boolean, modem: String, edit: PicEdit, stamp: Stamp?,
-                                  deferNeuralPreview: Boolean): ContentSet {
+                                  deferNeuralPreview: Boolean, dark: Int = 15, clean: Boolean = false): ContentSet {
         val (bw, bh) = PlatformImages.bounds(bytes) ?: throw IllegalArgumentException("cannot decode this image")
         val o = PlatformImages.orientation(bytes)
         val (uw, uh) = if (o in 5..8) bh to bw else bw to bh
@@ -319,7 +319,7 @@ object Pictures {
         // neural: at most 480p whatever size is chosen (the networks' memory grows with the
         // area: the core refuses more; stability plan C2a)
         val (bw2, bh2) = if (neural) minOf(maxW, 854) to minOf(maxH, 480) else maxW to maxH
-        val plan = CorePictures.picturePlan(ow, oh, if (analog || isAv1(mode)) "whole" else mode, cols, rows, bw2, bh2)
+        val plan = CorePictures.picturePlan(ow, oh, if (analog || inStrips(mode)) "whole" else mode, cols, rows, bw2, bh2)
         val (w, h) = plan.sent[0] to plan.sent[1]
         val scaled = stamped(scale(source(bytes, o, uw, uh, edit, w, h), w, h), stamp)
         if (neural) {
@@ -332,10 +332,14 @@ object Pictures {
             return tx.setNeural(rgbBytes(scaled), modem, w, h, deferNeuralPreview).copy(orig = orig)
         }
         if (analog) return tx.setAnalog(rgbBytes(scaled), w, h, grey, quality).copy(orig = orig)
+        if (isBilevel(mode)) {
+            return tx.setPictureBilevel(rgbBytes(scaled), w, h, dark, clean, streamStrips(mode, h))
+                .copy(orig = orig, sent = plan.sent)
+        }
         val pic = if (grey) grey(scaled) else scaled
         if (isAv1(mode)) {
             // AV1 (codec 3): the core encodes the strips and gives the preview (the stream decoded)
-            return tx.setPictureAv1(rgbBytes(pic), w, h, quality, av1Strips(mode, h), av1Preview(mode))
+            return tx.setPictureAv1(rgbBytes(pic), w, h, quality, streamStrips(mode, h), av1Preview(mode))
                 .copy(orig = orig, sent = plan.sent)
         }
         val layout = plan.layout
@@ -360,13 +364,19 @@ object Pictures {
      *  "av1-4p" 4 strips after a preview (layout 5, PROTOCOL 10.2). */
     fun isAv1(mode: String) = mode == "av1" || mode.startsWith("av1-")
 
+    /** The black-and-white modes (codec 4, PROTOCOL 10.3): "bw-N" in N strips. */
+    fun isBilevel(mode: String) = mode.startsWith("bw-")
+
+    /** The modes whose picture is one stream in strips, made by the core (codecs 3 and 4). */
+    fun inStrips(mode: String) = isAv1(mode) || isBilevel(mode)
+
     /** Whether an AV1 mode sends a preview first (its name ends in "p"). */
     fun av1Preview(mode: String) = isAv1(mode) && mode.endsWith("p")
 
-    /** The strips of an AV1 mode for a picture [h] rows high: fewer when the picture is too
+    /** The strips of an AV1 or black-and-white mode for a picture [h] rows high: fewer when the picture is too
      *  low for that many (PROTOCOL 10.1: no strip of filling only). */
-    fun av1Strips(mode: String, h: Int): Int {
-        var n = mode.substringAfter("av1-", "1").removeSuffix("p").toIntOrNull()?.coerceIn(1, 15) ?: 1
+    fun streamStrips(mode: String, h: Int): Int {
+        var n = mode.substringAfter("-", "1").removeSuffix("p").toIntOrNull()?.coerceIn(1, 15) ?: 1
         fun valid(n: Int): Boolean { val s = 8 * ((h + 8 * n - 1) / (8 * n)); return (n - 1) * s < h }
         while (n > 1 && !valid(n)) n--
         return n

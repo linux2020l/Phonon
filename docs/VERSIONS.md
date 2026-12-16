@@ -14,12 +14,12 @@ Commit ids below are those of the history rewritten on 2026-12-04 (the public re
 |---|---|---|
 | program | **v0.5.0** (2026-12-15: AV1 pictures with a preview first by default (TX-16 / RX-30), the modem section and Transmit / Listen redone on the phone, Send more on the packet strip; v0.4.1 2026-12-14: TX-14 cross-faded OFDM joints, receive screen lines, update link to the installer, Phonon dev builds; v0.4.0 2026-12-13: pre-release, TX-13 / RX-26; v0.3.1 2026-12-05: bug reports from the app, beta notice; v0.3.0 2026-12-05: the first public beta; v0.2 2026-11-28: both apps on the Rust core, Android without Python) | the file `VERSION` in the repository root (read by both Gradle builds and `versions.py`) |
 | protocol (on-air format) | header **v8** | `header.VERSION`, sent in every header |
-| transmitter | **TX-16** | `TX_VERSION` |
+| transmitter | **TX-17** | `TX_VERSION` |
 | receiver | **RX-31** | `RX_VERSION` |
 | baselines | `out/regress/live_rx28.json` (172 live transmissions, 106 complete), `sim_rx28.json` (240 simulations, 176 complete; `sim ... 60 2`) | `stream_regress` |
 
-Both apps show it as **Phonon v0.5.0 · TX-16 · RX-31 · Rust core**. Full name of a setup:
-**Phonon TX-16 / RX-31 · ADP-1 · air-4096qam** (program, transmitter / receiver, PHY
+Both apps show it as **Phonon v0.5.0 · TX-17 · RX-31 · Rust core**. Full name of a setup:
+**Phonon TX-17 / RX-31 · ADP-1 · air-4096qam** (program, transmitter / receiver, PHY
 profile with its spec revision, modulation; DECISIONS A6).
 
 ## Rules
@@ -74,6 +74,7 @@ Waiting: a checkpoint for TX-10 / RX-20 after the live room tests with the next 
 | TX-14 | fea09d0 | v8 | OFDM symbols cross-faded at their joints (WOLA, DECISIONS B16, PROTOCOL 6.3 Joining, DESIGN E46): 1 ms raised cosine, each symbol extended 0.5 ms cyclically on both sides, the block's ends faded in / out; block lengths unchanged. Every OFDM transmission changes (data blocks, fast and air headers, analog); fsk4's blocks, the robust header and SSTV do not. Out-of-band power on narrow -31 -> -66 dB (1 ms peak -8 -> -45), every profile 23-35 dB lower; the receiver unchanged and its thresholds identical (`sweep.py`, w 0 vs 48, narrow / room / ultra / air on ideal, hf_moderate, fm_fading, acoustic). The echo canceller re-modulates with the TX-14 joining, so the live corpus (TX-13 and older) against the receiver before: 152 the same, 19 different (17 worse), complete 106 -> 105; demodulation untouched (with the echo model butted: 171 / 171 identical) | the author heard the clicks gone (PC TX-14 -> phone, 2026-12-14); a little out-of-band power left below ~4 kHz |
 | TX-15 | 5f5861e | v8 | the apps send AV1 pictures (codec 3, layout 4, PROTOCOL 10.1, DECISIONS E9), "AV1, 4 strips" the default picture mode; a sealed or signed AV1 picture goes whole as a real .avif file (PROTOCOL 11). Everything sent before is unchanged (the WebP modes, files, analog, SSTV) | Kotlin `av1PictureSentAndShown` (plain and sealed, app path end to end), phonon-api `av1_picture_*`; live 2026-12-14 (PC Phonon dev <-> phone, acoustic): AV1 survives dropouts, the picture is built live after a dropout and the fountain completes it later; the author: far above WebP |
 | TX-16 | 8436873 | v8 | layout 5 (PROTOCOL 10.2, DECISIONS E11): an AV1 picture with a quarter-size preview first, its own object with 100 % repair; the apps offer "AV1, preview + 4 strips", their default picture mode (the author); the apps' default size limit 480p (was 240p, 2026-12-15); the audio of every other mode unchanged (tx.rs differs only for layout 5; `tx_check hash` not run: no baseline after TX-14) |
+| TX-17 | (this commit) | v8 | the apps send black-and-white pictures (codec 4, PROTOCOL 10.3, DECISIONS E12), chosen by hand, offered when the picture looks like a document (DESIGN E53); sealed or signed: a .jb2 file. The audio of everything sent before is unchanged | Kotlin `blackAndWhiteSentAndShown` (plain and sealed, app path end to end, the received picture equal to the preview); not tested live |
 
 ## Receiver
 

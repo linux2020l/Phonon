@@ -240,6 +240,11 @@ pub struct ContentSet {
     /// PNG of what a receiver sees with no noise (JSON: base64; a file: "")
     #[serde(skip_serializing_if = "Option::is_none", serialize_with = "opt_b64")]
     pub preview: Option<Vec<u8>>,
+    /// set_picture_av1 only: the bytes of the same picture in black and white (codec 4, its
+    /// defaults), when it looks like a document and they are at least 1.5 times fewer: the
+    /// app offers that codec
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bilevel_bytes: Option<usize>,
 }
 
 fn opt_b64<S: serde::Serializer>(b: &Option<Vec<u8>>, s: S) -> std::result::Result<S::Ok, S::Error> {
@@ -403,6 +408,14 @@ impl Transmitter {
         let l = Layout { mode, width: w as u16, height: h as u16, cols: 1, rows: strips as u8 };
         let stream_len = stream.len();
         let bytes = stream_len + pre.as_ref().map_or(0, |p| p.len());
+        // (one look over the pixels; the second encoding, milliseconds, only for a document)
+        let bilevel_bytes = if ic::bilevel_picture::looks_like_document(rgb, w, h) {
+            let n = if ic::av1_picture::strips_valid(h, 8) { 8 } else { 1 };
+            let b = ic::bilevel_picture::threshold(rgb, w, h, ic::bilevel_picture::Threshold::default());
+            Some(ic::bilevel_picture::encode(&b, n).map_err(invalid)?.len()).filter(|bw| bw * 3 <= bytes * 2)
+        } else {
+            None
+        };
         let mut parts = Vec::new();
         if let Some(p) = &pre {
             parts.push(("preview".to_string(), p.len()));
@@ -415,7 +428,7 @@ impl Transmitter {
         Ok(ContentSet { sent: Some([w, h]), bytes, parts,
                         size_text: Some(format!("AV1 picture {w}x{h}, {strips} strip(s), quality {quality:.0}: {}{with}",
                                                 ic::filedata::describe_size(stream_len))),
-                        preview: Some(ic::image::png_rgb(&pic.rgb, w, h)), ..ContentSet::default() })
+                        preview: Some(ic::image::png_rgb(&pic.rgb, w, h)), bilevel_bytes, ..ContentSet::default() })
     }
 
     /// A black-and-white picture to send (codec 4, bilevel_picture): RGB at w x h made black

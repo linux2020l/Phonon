@@ -99,7 +99,8 @@ class CoreContractTest {
     fun transmitterAnswersMatchTheKotlinClasses() {
         // a file: every field of ContentSet ([autoGrid] is the app's own, not serialized)
         val file = txAnswer(ContentSet.serializer(),
-            tx.strWith("encode_file", arrayOf("CQ de N0CALL".toByteArray()), "message.txt", true, "air-16qam"), ContentSet())
+            tx.strWith("encode_file", arrayOf("CQ de N0CALL".toByteArray()), "message.txt", true, "air-16qam"), ContentSet(),
+            never = setOf("bilevel_bytes"))      // (an AV1 picture of a document: blackAndWhiteSentAndShown)
         assertTrue(file.bytes > 0, file.toString())
         // a picture's parts: [label, bytes] pairs (a file has none)
         val card = java.io.File("../../samples/test_card.png").readBytes()     // (the tests run in apps/shared)
@@ -275,6 +276,36 @@ class CoreContractTest {
         assertEquals(320 to 240, sealed.width to sealed.height)
     }
 
+    /** Black and white (codec 4, DECISIONS E12) through the app's own path: "bw-8" encoded,
+     *  sent, received and shown exactly as its preview; sealed, as a .jb2 file. And the
+     *  AV1 encoding of a page of print says how small black and white would be; the
+     *  colourful test card's does not. */
+    @Test
+    fun blackAndWhiteSentAndShown() {
+        val page = java.awt.image.BufferedImage(640, 480, java.awt.image.BufferedImage.TYPE_INT_RGB)
+        page.createGraphics().run {
+            color = java.awt.Color(225, 222, 214); fillRect(0, 0, 640, 480)
+            color = java.awt.Color(40, 40, 45)
+            for (y in 30 until 460 step 22) for (x in 30 until 600 step 11) if ((x * 7 + y * 3) % 5 != 0) { drawLine(x, y, x + 5, y + 9); drawLine(x + 5, y, x + 1, y + 9); fillRect(x, y + 4, 7, 2) }
+            dispose()
+        }
+        val png = java.io.ByteArrayOutputStream().also { javax.imageio.ImageIO.write(page, "png", it) }.toByteArray()
+        val av1 = Pictures.encodePicture(tx, png, "av1-4", 1, 1, 640, 480, 50, false, "air-16qam")
+        val set = Pictures.encodePicture(tx, png, "bw-8", 1, 1, 640, 480, 50, false, "air-16qam")
+        assertEquals(set.bytes, av1.bilevelBytes)
+        val want = assertNotNull(PlatformImages.decode(set.previewPng(), 1))
+        fun check(p: Pixels?) { assertNotNull(p); assertEquals(640 to 480, p.width to p.height); assertTrue(Pictures.rgbBytes(want).contentEquals(Pictures.rgbBytes(p))) }
+        tx.build(BuildOptions("air-16qam"))
+        check(heard { rx -> assertEquals(Pictures.LAYOUT_STREAM, rx.parts().layout?.mode); rx.picturePixels(full = true) })
+        tx.build(BuildOptions("air-16qam", passphrase = "pw"))
+        check(heard { rx ->
+            Core.rxCallStr(rx.handle, "file_info", Core.json(arrayOf(java.io.File(home, "received").path, "pw")))
+            rx.picturePixels(full = true)
+        })
+        val card = java.io.File("../../samples/test_card.png").readBytes()
+        assertEquals(null, Pictures.encodePicture(tx, card, "av1-4", 1, 1, 320, 240, 50, false, "air-16qam").bilevelBytes)
+    }
+
     /** "AV1, preview + 4 strips" (layout 5, DESIGN E51): two parts (preview, picture),
      *  received and shown by the same path as layout 4. */
     @Test
@@ -289,7 +320,7 @@ class CoreContractTest {
         }
         assertNotNull(shown)
         assertEquals(320 to 240, shown.width to shown.height)
-        assertEquals(4, Pictures.av1Strips("av1-4p", 240))
+        assertEquals(4, Pictures.streamStrips("av1-4p", 240))
         assertTrue(Pictures.av1Preview("av1-4p") && !Pictures.av1Preview("av1-4"))
     }
 

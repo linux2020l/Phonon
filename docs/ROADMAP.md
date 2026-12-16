@@ -611,10 +611,8 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 - Codec2 voice (1.2-3.2 kbit/s; NDK on Android, FreeDATA's DLL on the PC): worth the work?
 - Lossy audio links in the channel (Bluetooth SBC / AAC, Opus voice notes, AMR / EVS calls):
   simulate them only if the author wants that scenario (asked 2026-12-03, open).
-- **Black-and-white documents in the apps** (codec 4, in the core since 2026-12-16, DECISIONS
-  E12): a picture mode chosen by hand with a threshold slider, a "clean" switch and a hint to
-  crop to the sheet; a hint "looks like a document" (measure the rule on documents and photos;
-  the author asked for automatic choice: a suggestion, never a silent switch). Then TX-17.
+- **Black-and-white documents** (codec 4, DECISIONS E12; in the apps since TX-17): a live test
+  PC <-> phone, and the encoding time on the phone.
 - **E37, picture codecs against packet loss**: done 2026-12-14 as DESIGN E51 (AV1 strips,
   AV1 + preview, JPEG with RST, JPEG 2000, JPEG XL at equal bytes, symbols lost, no
   repair). Next: the AV1 preview mode (design first); JPEG 2000 postponed, no date (a

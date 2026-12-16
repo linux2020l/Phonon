@@ -142,6 +142,11 @@ class LayoutStabilityTest {
             Step("playing") { t.playing = true; t.playingAirtime = 14.0; t.position = 5.0 },
             Step("played") { t.playing = false; t.position = 0.0; t.playNote = "Sent: 14.0 s." },
             Step("changed (rebuilding)") { t.quality = 80f; t.building = true },
+            // codec 4: the suggestion on the preview, its settings in the places of AV1's
+            Step("looks like a document") { t.bwHint = 2.9 },
+            Step("black and white") { t.bwHint = null; t.setPictureForm(codec = "bw") },
+            Step("larger than AV1") { t.cropHint = true },
+            Step("AV1 again") { t.cropHint = false; t.setPictureForm(codec = "av1") },
             Step("build failed") {
                 t.building = false; t.builtKey = null; t.failedKey = t.key(); t.plan = "Error: test failure"
             },
@@ -500,7 +505,7 @@ class LayoutStabilityTest {
         val t = TxModel; val m = RxModel
         return listOf(t::content, t::image, t::imageName, t::preview, t::info, t::editing, t::encoding, t::building,
             t::playing, t::mapRows, t::blocks, t::moreBlocks, t::builtKey, t::failedKey, t::plan, t::playNote, t::airtime,
-            t::playingAirtime, t::position, t::quality, t::modem, t::family, t::encrypt, t::grey,
+            t::playingAirtime, t::position, t::quality, t::modem, t::family, t::encrypt, t::grey, t::mode, t::bwHint, t::cropHint,
             t::text, t::file, t::fileName, t::voice, t::voiceName, t::voiceSeconds, t::recordingVoice, t::voiceNote,
             t::incomingNote, TxQueue::running, TxQueue::note, UiHooks::pickFolder,
             ChannelModel::state, ChannelModel::note, ChannelModel::seconds, ChannelModel::level, ChannelModel::report,

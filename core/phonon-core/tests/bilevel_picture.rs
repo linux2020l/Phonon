@@ -211,3 +211,25 @@ fn threshold_follows_the_light_and_cleans_dust() {
     let clean = threshold(&rgb, w, h, Threshold { clean: true, ..Threshold::default() });
     assert!((0..w * h).all(|i| clean.px[i] == line(i / w)));
 }
+
+/// The document rule: a page of print in uneven light passes; an empty page, a smooth sky,
+/// noise and the same page on coloured paper do not, nor does a picture smaller than a cell.
+#[test]
+fn looks_like_a_document() {
+    use phonon_core::bilevel_picture::looks_like_document;
+    let (w, h) = (640, 480);
+    let grey = |f: &dyn Fn(usize, usize) -> f64| -> Vec<u8> {
+        (0..w * h).flat_map(|i| [f(i % w, i / w) as u8; 3]).collect()
+    };
+    let light = |x: usize, y: usize| 230.0 - x as f64 * 0.1 - y as f64 * 0.05;
+    let ink = |x: usize, y: usize| y % 18 < 8 && x % 9 < 6 && (x + y) % 4 == 0;
+    let page = grey(&|x, y| if ink(x, y) { 40.0 } else { light(x, y) });
+    assert!(looks_like_document(&page, w, h));
+    assert!(!looks_like_document(&grey(&light), w, h), "an empty page or a sky");
+    let mut rng = Rng(5);
+    let noise: Vec<u8> = (0..w * h).flat_map(|_| [rng.below(256) as u8; 3]).collect();
+    assert!(!looks_like_document(&noise, w, h));
+    let yellow: Vec<u8> = page.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2] / 2]).collect();
+    assert!(!looks_like_document(&yellow, w, h), "its colour would be lost");
+    assert!(!looks_like_document(&[0; 75], 5, 5));
+}

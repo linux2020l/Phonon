@@ -110,6 +110,7 @@ How to read:
 | E50 | 12-14 | AV1 encoder speed: rav1e's assembly and threads | Full HD on the PC, bit-identical streams: asm 2.5x (4 strips 1226 -> 479 ms, whole 3104 -> 1241), threading + asm makes the AVIF 3058 -> 271 ms; rav1e's threads inside strips cut tiles: +9-10 % bytes, rejected |
 | E51 | 12-14 | Picture codecs under lost symbols at equal bytes (ROADMAP E37) | no repair, 156 B symbols, 640x480: whole AV1 35.3 / AV1 + 5 % thumbnail 34.9 / JPEG 2000 30.3 / JPEG+RST 28.4 / JPEG XL 30.2 dB; cut to 10 %: 9.9 / 23.4 / 23.0 / 10.3; loss 5 %: 11.2 / 19.8 / 19.9 / 17.5; bursts: 15.0 / 23.1 / 22.5 / 19.2; the same share works at 320x240 and 160x120 |
 | E52 | 12-16 | Black-and-white documents: JBIG2 generic regions against AV1, WebP, G4; rows left after losses | clean 3.3-4.9x smaller than AV1 grey q30, photos cropped to the sheet 1.3-2.0x (with a 3 x 3 median 1.9-2.9x), with their background up to 1.7x BIGGER; exact rows 0 wrong of 320 holes; text, 5 % of packets lost: 13 % of the rows in 1 strip, 49 % in 8, 62 % in 15 |
+| E53 | 12-16 | "Looks like a document": a rule for offering codec 4 | flat paper + print cells >= 1.05, little colour: 2 of 899 ordinary photos offered wrongly (720p), full-page documents yes, pages with much around them no |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -3736,3 +3737,24 @@ also never wrong here and shows 0-2 rows more: one decode is enough.
 PC: encode + decode of an A4 page under 20 ms.
 
 Not measured: real channels; our rav1e at the same legibility; the phone's speed.
+
+### E53 "Looks like a document": when the apps offer codec 4 (DECISIONS E12)
+
+2026-12-16. `bilevel_picture::looks_like_document`: square cells (24 pixels at 1280); a cell's
+paper = its 80th percentile of brightness. `flat` = the share of pixels within 6 % of their
+cell's paper; `print` = the share of cells with 2-45 % of ink (darker than 75 % of the paper) on
+paper that fills 45 % of the cell. Offered when flat + print >= 1.05, the median colour
+(max - min of R, G, B) <= 40, and black and white is at least 1.5x smaller than the AV1 picture.
+
+The threshold was chosen on 400 DIV2K photos (the photos nearest to documents reached 0.94) and
+checked on all 900, AV1 quality 50 with the preview:
+
+| size limit | ordinary photos offered | documents offered, with the ratio |
+|---|---|---|
+| 1280x720 | 3 of 900: stairs, a bridge's cables, and one real document (a papyrus plate) | handwriting 3.7, hand-drawn poster 3.7, map 2.7, synthetic map / scheme / text 2.1 / 2.6 / 2.5 |
+| 640x480 | 2: the stairs, the papyrus | 3.1, 3.1, 2.5; 2.1 / 2.9 / 2.2 |
+| 320x240 | 0 | 2.4, 2.7, 2.2; 1.7 / 2.5 / none (text too small to read) |
+
+Not offered: the notice, the receipt, the note on a door and the photographed map, all with a
+table or a street around the page. Cropped to the page they were not measured here. A missed
+offer costs one tap by hand, a wrong one is only a line on the preview.

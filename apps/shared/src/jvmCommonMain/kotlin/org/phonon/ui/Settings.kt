@@ -63,6 +63,8 @@ data class Settings(
     val lastPictureMode: String = "",
     val lastQuality: Float = -1f,
     val lastSizeBox: List<Int> = emptyList(),
+    val lastDark: Float = 15f,                 // black and white: the threshold, %, and the median
+    val lastClean: Boolean = false,
     val longAirtimeMin: Int = 10,
     val bigSizes: Boolean = false,             // 2K, 4K and 8K among the size limits (long on air; the author: off, 2K since 2026-12-05)
     val queueGapS: Int = 2,                    // the queue: seconds of silence between two transmissions

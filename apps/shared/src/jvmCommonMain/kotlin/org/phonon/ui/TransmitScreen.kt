@@ -78,7 +78,7 @@ fun TransmitScreen(wide: Boolean) {
     // the content follows its settings at once (encoding one picture is quick); the pause
     // makes a burst of changes cost one encode. Not while the crop editor is open (UI rework
     // C3): the picture is encoded once, after Done, with the frame chosen there
-    LaunchedEffect(t.content, t.image, t.file, t.text, t.voice, t.edit, t.stamp(), t.sizeIdx, t.mode, t.quality.toInt(), t.grey, t.modem, t.playing, t.editing) {
+    LaunchedEffect(t.content, t.image, t.file, t.text, t.voice, t.edit, t.stamp(), t.sizeIdx, t.mode, t.quality.toInt(), t.grey, t.dark.toInt(), t.clean, t.modem, t.playing, t.editing) {
         if (t.editing) return@LaunchedEffect
         delay(300)
         t.rememberPicture()     // (after the pause: a slider drag writes Settings once)
@@ -311,6 +311,7 @@ private fun TxContent(wide: Boolean = false) {
                     PicTag(tr("RX PREVIEW"), Modifier.align(Alignment.BottomStart))
                     if (t.previewPending) PicTag(tr("network preview…"), Modifier.align(Alignment.TopEnd))
                     PicLabel(Modifier.align(Alignment.BottomEnd))
+                    CodecHint(Modifier.align(Alignment.TopEnd))
                 }
                 // (the crop editor is a mode of its own: the buttons that would replace the
                 // picture wait until Done / Cancel)
@@ -332,8 +333,14 @@ private fun TxContent(wide: Boolean = false) {
                 } else if (!t.modem.startsWith("sstv-")) {
                     Dropdown(tr("Size limit"), t.sizeChoices(), t.shownSizeIdx(), { t.sizeIdx = it })
                     if (!t.analogLike) PictureForm()
-                    QualitySlider()
-                    SwitchRow(tr("Greyscale"), tr("about a third smaller"), t.grey) { t.grey = it }
+                    if (t.bw && !t.analogLike) {
+                        // in the places of Quality and Greyscale, which black and white has no use for
+                        DarkSlider()
+                        SwitchRow(tr("Clean"), tr(CLEAN_NOTE), t.clean) { t.clean = it }
+                    } else {
+                        QualitySlider()
+                        SwitchRow(tr("Greyscale"), tr("about a third smaller"), t.grey) { t.grey = it }
+                    }
                 } else Hint(tr("SSTV: the mode fixes size and quality; the picture is cropped to fit."))
             }
             "file" -> {
@@ -379,17 +386,35 @@ internal fun PicLabel(modifier: Modifier) {
     PicTag(t.picLabel, modifier.fillMaxWidth(0.6f).wrapContentWidth(Alignment.End))
 }
 
-/** The picture's form as three choices (TxModel.setPictureForm). With WebP the preview and
- *  strips stay in place, dimmed and inert, so nothing below them moves (RULES 5). */
+/** A suggestion about the codec, drawn on the preview so that nothing moves when it comes
+ *  (RULES 5): the picture looks like a document (a tap switches to black and white), or
+ *  black and white came out larger than AV1 (a tap opens the crop editor). */
+@Composable
+internal fun CodecHint(modifier: Modifier) {
+    val t = TxModel
+    val times = t.bwHint
+    if (times != null) PicTag(trf("Looks like a document: black and white is %.1f× shorter. Tap to switch", times),
+        modifier) { t.setPictureForm(codec = "bw") }
+    else if (t.cropHint) PicTag(tr("Larger than AV1. Tap to crop to the page"), modifier) { t.editing = true }
+}
+
+internal val CODECS = listOf("av1" to "AV1", "bw" to "B/W", "webp" to "WebP (whole)")
+internal const val CLEAN_NOTE = "removes grain, and one-pixel lines too"
+
+/** The picture's form as three choices (TxModel.setPictureForm). What a codec does not have
+ *  (WebP: preview and strips; black and white: the preview) stays in place, dimmed and
+ *  inert, so nothing below it moves (RULES 5). */
 @Composable
 private fun PictureForm() {
     val t = TxModel
-    Segmented(tr("Codec"), listOf(true to "AV1", false to tr("WebP (whole)")), t.av1) { t.setPictureForm(av1 = it) }
-    Column(Modifier.alpha(if (t.av1) 1f else 0.38f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Segmented(tr("Codec"), CODECS.map { it.first to tr(it.second) }, t.codec) { t.setPictureForm(codec = it) }
+    Column(Modifier.alpha(if (t.av1) 1f else 0.38f)) {
         SwitchRow(tr("Preview first"), tr("a small copy arrives first, then the picture"), t.preview1st) {
             if (t.av1) t.setPictureForm(preview = it) }
+    }
+    Column(Modifier.alpha(if (t.codec != "webp") 1f else 0.38f)) {
         Segmented(tr("Strips"), STRIP_CHOICES.map { it to (if (it == 1) tr("whole") else "$it") }, t.strips) {
-            if (t.av1) t.setPictureForm(strips = it) }
+            if (t.codec != "webp") t.setPictureForm(strips = it) }
     }
 }
 
@@ -489,6 +514,13 @@ private fun QualitySlider() {
     val t = TxModel
     LabeledSlider(if (t.modem.endsWith("-analog")) tr("Detail sent") else tr("Quality"), t.quality, 5f..100f,
         shown = { "${it.toInt()}" }) { t.quality = it }
+}
+
+/** Black and white: from which darkness a pixel is black (on its own, as [QualitySlider]). */
+@Composable
+private fun DarkSlider() {
+    val t = TxModel
+    LabeledSlider(tr("Threshold (less = more black)"), t.dark, DARK, shown = { "${it.toInt()} %" }) { t.dark = it }
 }
 
 /** A folder's row in the phone's list (52 dp, as a modem's): ▶ / ▼, its title, and when

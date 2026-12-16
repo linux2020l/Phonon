@@ -67,6 +67,8 @@ const val RECENT_SLOTS = 6
 @OptIn(ExperimentalEncodingApi::class)
 /** The strip counts the transmit screens offer for AV1 (1 = the whole picture in one). */
 val STRIP_CHOICES = listOf(1, 2, 4, 8)
+/** The black-and-white threshold's range on the slider, %. */
+val DARK = 5f..40f
 
 object TxModel {
     private var contentState by mutableStateOf("picture")
@@ -105,20 +107,53 @@ object TxModel {
     // strips show more of a picture that arrives incomplete)
     var mode by mutableStateOf("av1-4p")            // Pictures.encodePicture's mode (the author, 2026-12-14: the preview by default)
     /** The picture's form as three separate choices (the author, 2026-12-15, instead of one
-     *  list of modes): codec AV1 / WebP, a preview first, the strips. They are kept in [mode],
-     *  the string Pictures.encodePicture reads: "av1" whole, "av1-N" N strips, a "p" after
-     *  it for the preview; WebP is "whole" only (the tiles / strips / hybrid WebP forms are
+     *  list of modes): codec AV1 / black and white / WebP, a preview first, the strips. They
+     *  are kept in [mode], the string Pictures.encodePicture reads: "av1" whole, "av1-N" N
+     *  strips, a "p" after it for the preview; "bw-N" black and white in N strips; WebP is "whole" only (the tiles / strips / hybrid WebP forms are
      *  no longer offered; the receiver still reads them). */
     val av1 get() = org.phonon.app.Pictures.isAv1(mode)
+    val bw get() = org.phonon.app.Pictures.isBilevel(mode)
+    /** "av1", "bw" or "webp": the codec choice of the picture's form. */
+    val codec get() = if (av1) "av1" else if (bw) "bw" else "webp"
     val preview1st get() = org.phonon.app.Pictures.av1Preview(mode)
-    val strips get() = if (av1) strips(mode).coerceAtLeast(1) else 1
-    fun setPictureForm(av1: Boolean = this.av1, preview: Boolean = preview1st, strips: Int = this.strips) {
-        // WebP and back: AV1 comes back with its preview and strips as they were
-        if (!av1) { if (this.av1) av1Mode = mode; mode = "whole"; return }
-        if (!this.av1) { mode = av1Mode; return }
-        mode = if (strips <= 1 && !preview) "av1" else "av1-$strips" + if (preview) "p" else ""
+    val strips get() = if (av1 || bw) strips(mode).coerceAtLeast(1) else 1
+    fun setPictureForm(codec: String = this.codec, preview: Boolean = preview1st, strips: Int = this.strips) {
+        if (codec != this.codec) {
+            // another codec and back: it comes back with its preview and strips as they were
+            if (av1) av1Mode = mode else if (bw) bwMode = mode
+            mode = when (codec) { "av1" -> av1Mode; "bw" -> bwMode; else -> "whole" }
+            return
+        }
+        mode = when {
+            bw -> "bw-$strips"
+            !av1 -> "whole"
+            strips <= 1 && !preview -> "av1"
+            else -> "av1-$strips" + if (preview) "p" else ""
+        }
     }
     private var av1Mode = "av1-4p"
+    private var bwMode = "bw-8"     // (8 strips: half of the rows left at 5 % packet loss, DESIGN E52)
+    /** Black and white: a pixel this many % darker than the mean around it is black; the
+     *  median before it. */
+    var dark by mutableStateOf(15f)
+    var clean by mutableStateOf(false)
+    /** The picture sent as AV1 looks like a document: how many times shorter it is in black
+     *  and white (the author, 2026-12-16: a suggestion, never a switch by itself). */
+    var bwHint by mutableStateOf<Double?>(null)
+        internal set
+    /** Black and white came out larger than AV1 did: the page should be cropped. */
+    var cropHint by mutableStateOf(false)
+        internal set
+    private var av1Size: Pair<List<Any?>, Long>? = null     // (UI thread) the last AV1 encoding: of what, bytes
+
+    /** After an encoding (on the UI thread): which suggestion the picture gets. */
+    internal fun suggestCodec(o: org.phonon.app.ContentSet) {
+        val what = listOf(image, edit, stamp(), sizeIdx)
+        val usable = content == "picture" && !analogLike && !modem.startsWith("sstv-")
+        bwHint = if (usable && av1) o.bilevelBytes?.takeIf { it > 0 }?.let { o.bytes.toDouble() / it } else null
+        cropHint = usable && bw && av1Size?.let { (k, n) -> k == what && o.bytes >= n } == true
+        if (usable && av1) av1Size = what to o.bytes
+    }
     var quality by mutableStateOf(50f)
     var grey by mutableStateOf(false)
     private var modemState by mutableStateOf("air-16qam")
@@ -326,8 +361,10 @@ object TxModel {
      *  hybrid) or a size no longer in the list leaves the default. */
     fun restorePicture(s: Settings = SettingsStore.current) {
         val m = s.lastPictureMode
-        if (m == "whole" || (org.phonon.app.Pictures.isAv1(m) && strips(m) in STRIP_CHOICES)) mode = m
+        if (m == "whole" || (org.phonon.app.Pictures.inStrips(m) && strips(m) in STRIP_CHOICES)) mode = m
         if (s.lastQuality in 5f..100f) quality = s.lastQuality
+        if (s.lastDark in DARK) dark = s.lastDark
+        clean = s.lastClean
         val i = sizes.indexOfFirst { it.second.toList() == s.lastSizeBox }
         if (i >= 0) sizeIdx = i
     }
@@ -337,10 +374,10 @@ object TxModel {
     fun rememberPicture() {
         val box = sizes[if (sizeIdx < 0) defaultSize else sizeIdx].second.toList()
         val s = SettingsStore.current
-        if (s.lastPictureMode == mode && s.lastQuality == quality && s.lastSizeBox == box) return
-        SettingsStore.update { it.copy(lastPictureMode = mode, lastQuality = quality, lastSizeBox = box) }
+        if (s.lastPictureMode == mode && s.lastQuality == quality && s.lastSizeBox == box && s.lastDark == dark && s.lastClean == clean) return
+        SettingsStore.update { it.copy(lastPictureMode = mode, lastQuality = quality, lastSizeBox = box, lastDark = dark, lastClean = clean) }
     }
-    private fun strips(m: String) = m.substringAfter("av1-", "1").removeSuffix("p").toIntOrNull() ?: 0
+    private fun strips(m: String) = m.substringAfter("-", "1").removeSuffix("p").toIntOrNull() ?: 0
 
     fun restoreModem(s: Settings = SettingsStore.current) {
         val m = modems.firstOrNull { it.id == s.lastModem && it.id !in s.hidden } ?: return
@@ -418,7 +455,7 @@ object TxModel {
     fun canCarry(id: String): Boolean = content == "picture" || !picturesOnly(id)
 
     /** Everything the built signal depends on: while it differs, the button reads Build. */
-    fun key(): List<Any?> = listOf(content, image, file, text, voice, edit, stamp(), sizeIdx, mode, quality.toInt(), grey, modem,
+    fun key(): List<Any?> = listOf(content, image, file, text, voice, edit, stamp(), sizeIdx, mode, quality.toInt(), grey, dark.toInt(), clean, modem,
         encrypt, if (encrypt) passphrase else "", sign, fec, depth, repair.toInt(),
         SettingsStore.current.leadInMs, SettingsStore.current.fmEmphasisComp)
 
@@ -430,7 +467,7 @@ object TxModel {
 
     /** How a picture is sent, as the settings are now. */
     private fun pictureSettings() = PictureSettings(mode, sizes[if (sizeIdx < 0) defaultSize else sizeIdx].second,
-        quality.toInt(), grey, stamp())
+        quality.toInt(), grey, stamp(), dark.toInt(), clean)
 
     /** What the queue sends with: the settings as they are when Send queue is pressed. */
     fun queueSettings(): QueueSettings {
@@ -462,7 +499,7 @@ object TxModel {
         // whether the content differs (keepOrClearAirtimes; the author, 2026-12-15: every
         // modem change recomputed the whole list)
         val what = contentKey()
-        if (what != airtimesFor) { airtimes.clear(); airtimesFor = what; airtimesPrint = null }
+        if (what != airtimesFor) { bwHint = null; cropHint = false; airtimes.clear(); airtimesFor = what; airtimesPrint = null }
         // done: Build / Send again (only the newest request counts: LatestWorker skips the
         // ones replaced before they ran); the core's content is new, so is any build
         fun finished() = post { if (seq == encodeSeq) encoding = false }
@@ -493,6 +530,7 @@ object TxModel {
                             if (encodeKey() == snapshot) {
                                 keepOrClearAirtimes(o)
                                 preview = pic; info = text; picLabel = label; encodeVersion++
+                                suggestCodec(o)
                                 if (neural) neuralPreview(snapshot)
                             }
                         }
@@ -571,7 +609,7 @@ object TxModel {
 
     /** What the content is made from, without the modem: the airtimes go when it changes. */
     private fun contentKey(): List<Any?> = listOf(content, image, file, text, voice, edit, stamp(), sizeIdx, mode,
-        quality.toInt(), grey)
+        quality.toInt(), grey, dark.toInt(), clean)
 
     /** Everything the encoded content depends on: the content and its settings, and of the
      *  modem only [encodeShape]. */
@@ -579,14 +617,14 @@ object TxModel {
 
     /** What of modem [id] the encoding uses (Pictures.encodePicture, core encode_file):
      *  an SSTV mode its own picture size, a neural modem its own network (both: the id);
-     *  the analog line scan nothing but being analog; an AV1 picture nothing (the core cuts
+     *  the analog line scan nothing but being analog; an AV1 or black-and-white picture nothing (the core cuts
      *  it into parts at build, for the modem then); a WebP picture or a file the modem's
      *  symbol size (the part limit that grows the tile grid; the file's cut), read as
      *  [org.phonon.app.CorePictures.objectLimit]. Same shape: no new encoding. */
     internal fun encodeShape(id: String): Any = when {
         id.startsWith("sstv-") || org.phonon.app.Neural.isNeural(id) -> id
         id.endsWith("-analog") -> "analog"
-        content == "picture" && org.phonon.app.Pictures.isAv1(mode) -> "digital"
+        content == "picture" && org.phonon.app.Pictures.inStrips(mode) -> "digital"
         else -> objectLimits.getOrPut(id) { runCatching { org.phonon.app.CorePictures.objectLimit(id) }.getOrDefault(-1L) }
             .let { if (it < 0) id else it }
     }

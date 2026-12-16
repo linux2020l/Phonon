@@ -164,6 +164,7 @@ private fun TxMainArea(modifier: Modifier) {
                     if (t.previewPending) Text(tr("network preview…"), fontSize = 10.sp, color = sig.scopeFg,
                         modifier = Modifier.align(Alignment.TopEnd).background(sig.scope.copy(alpha = 0.7f)).padding(6.dp))
                     PicLabel(Modifier.align(Alignment.BottomEnd))
+                    CodecHint(Modifier.align(Alignment.TopEnd))
                 }
             }
             "file" -> Panel(null, Modifier.weight(1f)) {
@@ -308,20 +309,31 @@ private fun TxContentSettings() {
         FormRow(tr("Size limit")) {
             DeskSelect(t.sizeChoices(), t.shownSizeIdx(), { t.sizeIdx = it }, Modifier.weight(1f))
         }
-        // the picture's form as three choices (TxModel.setPictureForm); with WebP the preview
-        // and strips stay in place, dimmed and inert (RULES 5)
+        // the picture's form as three choices (TxModel.setPictureForm); what a codec does not
+        // have stays in place, dimmed and inert (RULES 5)
         if (!t.analogLike) {
             FormRow(tr("Codec")) {
-                DeskTabs(listOf(true to "AV1", false to tr("WebP (whole)")), t.av1, { t.setPictureForm(av1 = it) }, Modifier.weight(1f))
+                DeskTabs(CODECS.map { it.first to tr(it.second) }, t.codec, { t.setPictureForm(codec = it) }, Modifier.weight(1f))
             }
-            Column(Modifier.alpha(if (t.av1) 1f else 0.38f)) {
+            Column(Modifier.alpha(if (t.codec != "webp") 1f else 0.38f)) {
                 FormRow(tr("Strips")) {
                     DeskTabs(STRIP_CHOICES.map { it to (if (it == 1) tr("whole") else "$it") }, t.strips,
-                        { if (t.av1) t.setPictureForm(strips = it) }, Modifier.weight(1f))
+                        { if (t.codec != "webp") t.setPictureForm(strips = it) }, Modifier.weight(1f))
                 }
+            }
+            Column(Modifier.alpha(if (t.av1) 1f else 0.38f)) {
                 DeskCheck(tr("Preview first"), t.preview1st, { if (t.av1) t.setPictureForm(preview = it) },
                     tr("a small copy arrives first, then the picture"))
             }
+        }
+        if (t.bw && !t.analogLike) {
+            // as many rows as Quality and Greyscale below, which black and white has no use for
+            FormRow(tr("Threshold")) {
+                DeskTabs(listOf(8f to tr("Darker"), 15f to tr("Medium"), 25f to tr("Lighter")), t.dark.toInt().toFloat(), { t.dark = it })
+            }
+            FormRow("") { DeskSlider(t.dark, DARK, "${t.dark.toInt()} %") { t.dark = it.toInt().toFloat() } }
+            DeskCheck(tr("Clean"), t.clean, { t.clean = it }, tr(CLEAN_NOTE))
+            return@Panel
         }
         val analog = t.modem.endsWith("-analog")
         FormRow(if (analog) tr("Detail sent") else tr("Quality")) {

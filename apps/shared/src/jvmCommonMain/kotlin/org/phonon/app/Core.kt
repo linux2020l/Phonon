@@ -94,6 +94,12 @@ class CoreTransmitter : AutoCloseable {
     fun setPictureAv1(rgb: ByteArray, width: Int, height: Int, quality: Int, strips: Int, preview: Boolean): ContentSet =
         typed(strWith("set_picture_av1", arrayOf(rgb), width, height, quality, strips, preview))
 
+    /** A black-and-white picture (codec 4, DECISIONS E12): [rgb] as [setPictureAv1]; a pixel
+     *  is black when it is [dark] % (1..50) darker than the mean around it; [clean]: a median
+     *  first (no grain, but no one-pixel lines either). The preview: the stream decoded. */
+    fun setPictureBilevel(rgb: ByteArray, width: Int, height: Int, dark: Int, clean: Boolean, strips: Int): ContentSet =
+        typed(strWith("set_picture_bilevel", arrayOf(rgb), width, height, dark, clean, strips))
+
     /** A picture for an analog modem: [rgb] = width x height x 3 bytes. */
     fun setAnalog(rgb: ByteArray, width: Int, height: Int, grey: Boolean, quality: Int): ContentSet =
         typed(strWith("set_analog", arrayOf(rgb), width, height, grey, quality))

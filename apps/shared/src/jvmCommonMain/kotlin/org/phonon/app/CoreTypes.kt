@@ -170,6 +170,9 @@ data class ContentSet(
     @SerialName("size_text") val sizeText: String? = null,
     /** PNG of what a receiver sees with no noise, base64 ("" for a file) */
     val preview: String? = null,
+    /** an AV1 picture that looks like a document: its bytes in black and white (codec 4), at
+     *  least 1.5 times fewer; else null */
+    @SerialName("bilevel_bytes") val bilevelBytes: Long? = null,
     @kotlinx.serialization.Transient val autoGrid: Pair<Int, Int>? = null,
 ) {
     /** The parts' sizes in bytes. */

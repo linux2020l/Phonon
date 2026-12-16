@@ -1020,6 +1020,10 @@ JBIG2 headers. Our own coder and decoder (`jbig2.rs`, ~300 lines), checked pixel
 against the independent `hayro-jbig2` (a test dependency only). Sealed or signed: whole, as a
 .jb2 file. Chosen by hand: the program may say "this looks like a document", it never switches
 a picture to black and white by itself (a photograph would be lost for good).
+In the apps (TX-17): the codec choice AV1 / B/W / WebP; B/W has its threshold and the median
+("Clean") in the places of Quality and Greyscale, 8 strips. After an AV1 encoding of a picture
+that passes `looks_like_document` the preview offers B/W with the real ratio of the two sizes
+(from 1.5x); after a B/W encoding larger than the AV1 one before it, the crop.
 **Why**: at equal legibility a document is 3.3-4.9x smaller than as AV1 when it is clean (a
 screenshot, a drawing) and 1.3-2.0x as a photo cropped to the sheet, 1.9-2.9x with the 3 x 3
 median (DESIGN E52); AV1 at the same bytes smears small text. The payload's own end mark
@@ -1036,7 +1040,8 @@ one threshold for the whole picture (the dark side of a photo turns black); an a
 switch.
 **Cost**: 8 strips cost 3-19 % of the bytes (a nearly empty scheme 50 %, of 1.5 kB); grey tones are lost; a photo with its background (a table, a street) is BIGGER than
 AV1: crop to the sheet; RX-30 and older say "content in a newer format (codec 4): update".
-**Evidence**: DESIGN E52; `cargo test -p phonon-core --test bilevel_picture`, phonon-api
+**Evidence**: DESIGN E52, E53 (the document rule: 2 of 899 ordinary photos offered wrongly);
+`cargo test -p phonon-core --test bilevel_picture`, Kotlin `blackAndWhiteSentAndShown`, phonon-api
 `bilevel_picture_through_the_api` (whole and cut), `bilevel_picture_sealed_as_jb2`, vectors
 `bilevel_*_61x45*`, `test_spec.py::test_bilevel_stream_from_spec`.
 
