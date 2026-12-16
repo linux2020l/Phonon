@@ -12,13 +12,13 @@ pub const LAYOUT_RAW: u8 = 0;
 pub const LAYOUT_IMAGE: u8 = 1;
 pub const LAYOUT_PREVIEW: u8 = 2;
 pub const LAYOUT_FILE: u8 = 3;
-/// A picture as one stream of strips (codec 3, PROTOCOL 10.1): grid = (objects << 4) | strips.
+/// A picture as one stream of strips (codec 3 or 4, PROTOCOL 10.1, 10.3): grid = (objects << 4) | strips.
 pub const LAYOUT_STREAM: u8 = 4;
 /// The same with a preview (PROTOCOL 10.2): object 0 = the preview's stream, objects
 /// 1 ..= cols = the picture's stream; grid as layout 4.
 pub const LAYOUT_STREAM_PREVIEW: u8 = 5;
 
-/// Layout 4 or 5: an AV1 picture stream (codec 3).
+/// Layout 4 or 5: a picture stream of strips (codec 3; layout 4 also codec 4).
 pub fn is_stream(mode: u8) -> bool {
     mode == LAYOUT_STREAM || mode == LAYOUT_STREAM_PREVIEW
 }

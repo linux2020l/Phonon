@@ -189,6 +189,7 @@ before a picture's state. No `unsafe` holds any of this together.
   (lamps, SNR bar, E21); `sync`, `header`, `ofdm`, `ofdm_rx`, `demap`, `signals` (fsk4,
   preamble, pilot), `doppler`, `ultra`, `resample`, `ldpc`, `rs`, `interleave`, `fountain`,
   `packet`, `crc`, `hash`, `filedata`, `crypto`, `signing`, `ogg`, `picture`, `image`,
+  `jbig2` + `bilevel_picture` (black-and-white documents, DECISIONS E12),
   `av1` (AV1 pictures by dav1d, patched: `core/third_party/dav1d`, DECISIONS E8) +
   `analog` (analog modem), `jscc` (neural framing), `sstv` (classic SSTV, E30), `probe`
   (channel probe), `store` + `wav` (audio store, WAV bytes), `cancel`, `profile` (stage

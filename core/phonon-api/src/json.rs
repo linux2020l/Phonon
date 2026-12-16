@@ -254,6 +254,12 @@ impl Session {
             "set_picture_av1" => js(&tx.set_picture_av1(blob("the picture's RGB bytes are missing")?, a.i64(0)? as usize,
                                                         a.i64(1)? as usize, a.f64(2)? as f32, a.i64(3)?.max(0) as usize,
                                                         a.bool(4))?),
+            // set_picture_bilevel(width, height, dark %, clean, strips; blobs = [RGB at that size])
+            "set_picture_bilevel" => {
+                let t = ic::bilevel_picture::Threshold { dark: a.i64(2)?.clamp(0, 100) as u32, clean: a.bool(3) };
+                js(&tx.set_picture_bilevel(blob("the picture's RGB bytes are missing")?, a.i64(0)? as usize,
+                                           a.i64(1)? as usize, t, a.i64(4)?.max(0) as usize)?)
+            }
             // set_analog(width, height, grey, quality; blobs = [RGB at that size])
             "set_analog" => js(&tx.set_analog(blob("the picture's RGB bytes are missing")?.clone(), a.i64(0)? as usize,
                                               a.i64(1)? as usize, a.bool(2), a.i64(3)? as u32)?),

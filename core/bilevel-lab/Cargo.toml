@@ -1,0 +1,15 @@
+[package]
+name = "bilevel-lab"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# its own workspace, as fec-lab: the protocol library does not get the lab's dependencies
+[workspace]
+
+[dependencies]
+phonon-core = { path = "../phonon-core" }
+
+[profile.release]
+opt-level = 3

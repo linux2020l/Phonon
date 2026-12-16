@@ -16,6 +16,7 @@
 pub mod analog;
 pub mod av1;
 pub mod av1_picture;
+pub mod bilevel_picture;
 pub mod cancel;
 pub mod channel;
 pub mod chase;
@@ -30,6 +31,7 @@ pub mod hash;
 pub mod header;
 pub mod image;
 pub mod interleave;
+pub mod jbig2;
 pub mod jscc;
 pub mod ldpc;
 pub mod ldpc_nr;

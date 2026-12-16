@@ -44,13 +44,15 @@ struct Tx {
     plain: Option<(Layout, Vec<Vec<u8>>, u8)>,
     /// the whole picture as one WebP (sent as a file when sealed or signed)
     whole_webp: Option<Vec<u8>>,
-    /// an AV1 picture (codec 3): its stream of strips, its layout (cols = 1 here: the
-    /// objects are cut at build, for the modem's symbol size, [`av1_objects`]) and, for
+    /// a picture in strips (codec 3 or 4, `codec`): its stream, its layout (cols = 1 here: the
+    /// objects are cut at build, for the modem's symbol size, [`strip_objects`]) and, for
     /// layout 5, its preview's stream
-    av1: Option<(Arc<Vec<u8>>, Layout, Option<Arc<Vec<u8>>>)>,
+    strips: Option<(Arc<Vec<u8>>, Layout, Option<Arc<Vec<u8>>>, u8)>,
     /// the AV1 picture's RGB and quality: sealed or signed, it is sent whole as an .avif
     /// file, encoded at build (only then)
     av1_rgb: Option<(Arc<Vec<u8>>, f32)>,
+    /// the black-and-white picture as a whole .jb2 file: sealed or signed, it is sent so
+    jb2: Option<Arc<Vec<u8>>>,
     /// a file: (data, name, text, voice)
     file_src: Option<(Vec<u8>, String, bool, bool)>,
     /// an analog picture, encoded once when chosen (E5)
@@ -330,13 +332,13 @@ pub struct Transmitter {
     state: Mutex<Tx>,
 }
 
-/// An AV1 picture's stream cut into objects for `symbol_size` (as a file's bytes,
+/// A picture's stream of strips cut into objects for `symbol_size` (as a file's bytes,
 /// filedata::split: at most 2048 symbols each, nearly equal) and its layout (cols = their
 /// number; the header has 4 bits for it, PROTOCOL 10.1); layout 5: the preview as object 0
 /// before them (PROTOCOL 10.2).
-fn av1_objects(stream: &[u8], l: Layout, preview: Option<&[u8]>, symbol_size: usize) -> Result<(Layout, Vec<Vec<u8>>)> {
+fn strip_objects(stream: &[u8], l: Layout, preview: Option<&[u8]>, symbol_size: usize) -> Result<(Layout, Vec<Vec<u8>>)> {
     let objects = ic::filedata::split(stream, symbol_size).filter(|o| o.len() <= 15)
-        .ok_or_else(|| invalid(format!("the AV1 picture ({} bytes) is too big for this modem: lower its quality",
+        .ok_or_else(|| invalid(format!("the picture ({} bytes) is too big for this modem: lower its quality or size",
                                        stream.len())))?;
     let l = Layout { cols: objects.len() as u8, ..l };
     Ok((l, preview.map(|p| p.to_vec()).into_iter().chain(objects).collect()))
@@ -408,11 +410,38 @@ impl Transmitter {
         parts.push(("picture".to_string(), stream.len()));
         let with = pre.as_ref().map_or(String::new(), |p| format!(" + preview {}", ic::filedata::describe_size(p.len())));
         self.tx().replace(Tx { layout: l, codec: ic::packet::CODEC_AV1,
-                               av1: Some((Arc::new(stream), l, pre.map(Arc::new))),
+                               strips: Some((Arc::new(stream), l, pre.map(Arc::new), ic::packet::CODEC_AV1)),
                                av1_rgb: Some((Arc::new(rgb.to_vec()), quality)), ..Tx::default() });
         Ok(ContentSet { sent: Some([w, h]), bytes, parts,
                         size_text: Some(format!("AV1 picture {w}x{h}, {strips} strip(s), quality {quality:.0}: {}{with}",
                                                 ic::filedata::describe_size(stream_len))),
+                        preview: Some(ic::image::png_rgb(&pic.rgb, w, h)), ..ContentSet::default() })
+    }
+
+    /// A black-and-white picture to send (codec 4, bilevel_picture): RGB at w x h made black
+    /// and white by `t`, lossless from there; `strips` as [`Self::set_picture_av1`]. The
+    /// preview is the stream decoded.
+    pub fn set_picture_bilevel(&self, rgb: &[u8], w: usize, h: usize, t: ic::bilevel_picture::Threshold, strips: usize)
+                               -> Result<ContentSet> {
+        if rgb.len() != w * h * 3 {
+            return Err(invalid("RGB size does not match"));
+        }
+        let mode = ic::picture::LAYOUT_STREAM;
+        let problem = ic::header::layout_problem(mode, w as u32, h as u32);
+        if !problem.is_empty() || !ic::av1_picture::strips_valid(h, strips) || !(1..=50).contains(&t.dark) {
+            return Err(invalid(format!("a black-and-white picture {w}x{h} in {strips} strips at {} %: {problem}", t.dark)));
+        }
+        let b = ic::bilevel_picture::threshold(rgb, w, h, t);
+        let stream = ic::bilevel_picture::encode(&b, strips).map_err(invalid)?;
+        let pic = ic::bilevel_picture::decode(&stream, w, h, strips).map_err(invalid)?;
+        let l = Layout { mode, width: w as u16, height: h as u16, cols: 1, rows: strips as u8 };
+        let bytes = stream.len();
+        self.tx().replace(Tx { layout: l, codec: ic::packet::CODEC_BILEVEL,
+                               strips: Some((Arc::new(stream), l, None, ic::packet::CODEC_BILEVEL)),
+                               jb2: Some(Arc::new(ic::jbig2::to_file(&b))), ..Tx::default() });
+        Ok(ContentSet { sent: Some([w, h]), bytes, parts: vec![("picture".to_string(), bytes)],
+                        size_text: Some(format!("Black-and-white picture {w}x{h}, {strips} strip(s): {}",
+                                                ic::filedata::describe_size(bytes))),
                         preview: Some(ic::image::png_rgb(&pic.rgb, w, h)), ..ContentSet::default() })
     }
 
@@ -563,12 +592,12 @@ impl Transmitter {
             return ic::analog::airtime(w, h, false, 50).ok_or_else(|| state("no picture"));
         }
         let p = params(modem)?;
-        // an AV1 picture: its objects for this modem's symbol size
-        let av1 = match &t.av1 {
-            Some((stream, l, pre)) => Some(av1_objects(stream, *l, pre.as_deref().map(|v| v.as_slice()), p.symbol_size())?),
+        // a picture in strips: its objects for this modem's symbol size
+        let strips = match &t.strips {
+            Some((stream, l, pre, _)) => Some(strip_objects(stream, *l, pre.as_deref().map(|v| v.as_slice()), p.symbol_size())?),
             None => None,
         };
-        let (layout, objects) = match &av1 {
+        let (layout, objects) = match &strips {
             Some((l, o)) => (*l, o),
             None => (t.layout, &t.objects),
         };
@@ -590,10 +619,10 @@ impl Transmitter {
         // The content, copied: the work below (coding every packet, sealing, an analog or SSTV
         // signal) runs without the lock; `store` keeps the result only if the content is still
         // the same (stability plan C5a).
-        let (generation, sstv, neural, analog_src, plain, whole_webp, file_src, sealed_before, av1, av1_rgb) = {
+        let (generation, sstv, neural, analog_src, plain, whole_webp, file_src, sealed_before, strips, av1_rgb, jb2) = {
             let t = self.tx();
             (t.generation, t.sstv.clone(), t.neural.clone(), t.analog.clone(), t.plain.clone(), t.whole_webp.clone(),
-             t.file_src.clone(), t.sealed.clone(), t.av1.clone(), t.av1_rgb.clone())
+             t.file_src.clone(), t.sealed.clone(), t.strips.clone(), t.av1_rgb.clone(), t.jb2.clone())
         };
         let store = |f: &mut dyn FnMut(&mut Tx)| -> Result<()> {
             let mut t = self.tx();
@@ -664,10 +693,10 @@ impl Transmitter {
         p.lead_in_s = if modem.starts_with("ultra-") { 0.0 } else { lead_in };
         p.set_rv(o.rv).map_err(invalid)?;
         let s = if o.sign { Some(station.signer()?) } else { None };
-        let plain = match av1 {
-            Some((stream, l, pre)) => {
-                let (l, objects) = av1_objects(&stream, l, pre.as_deref().map(|v| v.as_slice()), p.symbol_size())?;
-                Some((l, objects, ic::packet::CODEC_AV1))
+        let plain = match strips {
+            Some((stream, l, pre, codec)) => {
+                let (l, objects) = strip_objects(&stream, l, pre.as_deref().map(|v| v.as_slice()), p.symbol_size())?;
+                Some((l, objects, codec))
             }
             None => plain,
         };
@@ -694,6 +723,10 @@ impl Transmitter {
                         let avif = ic::av1_picture::encode_avif(&rgb, layout.width as usize, layout.height as usize, q)
                             .map_err(invalid)?;
                         ic::filedata::seal_wrapped(&avif, "picture.avif", false, false, true, &seal)
+                    } else if codec == ic::packet::CODEC_BILEVEL {
+                        // whole too, as a .jb2 (DECISIONS E12)
+                        let jb2 = jb2.ok_or_else(|| state("the black-and-white picture is missing"))?;
+                        ic::filedata::seal_wrapped(&jb2, "picture.jb2", false, false, true, &seal)
                     } else {
                         let (data, name, text, voice) = file_src.ok_or_else(|| state("the file is missing"))?;
                         ic::filedata::seal_wrapped(&data, &name, text, voice, false, &seal)

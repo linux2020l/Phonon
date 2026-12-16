@@ -277,7 +277,7 @@ pub struct ReceiveResult {
     pub raw_blocks: BTreeMap<i64, Vec<u8>>,
     pub earlier_packets: usize,
     pub partial: BTreeMap<usize, (Vec<u8>, u32)>,
-    /// codec 3 (av1_picture): for an object in `partial`, which of its bytes are known
+    /// codecs 3 and 4 (strips): for an object in `partial`, which of its bytes are known
     /// (its bytes there are then the whole object, unknown ones 0, not a prefix)
     pub partial_known: BTreeMap<usize, Vec<bool>>,
     /// analog pictures: the carrier SNR from the training symbols
@@ -612,8 +612,8 @@ pub fn make_result(st: &mut RxState, layout: &Layout, image_id: u16, n_syncs: us
         if objects.get(&(o as usize)).is_some_and(|v| v.is_some()) {
             continue;
         }
-        if s.first.codec == crate::packet::CODEC_AV1 {
-            // (solved above) every known byte, holes included: av1_picture decodes around them
+        if crate::packet::is_strip_codec(s.first.codec) {
+            // (solved above) every known byte, holes included: the strips are decoded around them
             let (data, known) = s.masked(true);
             partial.insert(o as usize, (data, s.first.obj_len));
             partial_known.insert(o as usize, known);

@@ -74,6 +74,7 @@ replaced (text kept at the end).
 | E9 | Codec 3: an AV1 picture in strips, one stream, one fountain code (layout 4); the apps' default | active (TX-15) | 2026-12-14 |
 | E10 | The AV1 encoder with its assembly and threads (same bits, 2.5-4.5x); strips stay one thread | active | 2026-12-14 |
 | E11 | Layout 5: an AV1 picture with a quarter-size preview first, its own object with 100 % repair | active (TX-16, RX-30) | 2026-12-14 |
+| E12 | Codec 4: black-and-white documents, lossless JBIG2 generic regions in strips; chosen by hand | active (RX-31; the apps: next step) | 2026-12-16 |
 | F1 | Line scan over OFDM replaced the DCT analog | active | |
 | F2 | Analog shown while it arrives, 4 fronts | active | |
 | F3 | `air-analog` name; neural modems as their own family | active | 2026-11-29 |
@@ -856,7 +857,8 @@ later) shows its real age instead of looking new.
 ~25-30 % shorter).
 **Rejected**: dithering / 1-bit pictures (no saving over grey; only a display matter for a
 1-bit screen).
-**Revisit if**: bilevel documents (JBIG2 / G4) for text, maps, schemes: an idea.
+**Revisit if**: done for documents (text, maps, schemes) as E12, 2026-12-16: there 1 bit IS
+smaller than grey. For photographs this decision stands.
 
 ### E6. Codec registry and a compression-method byte, before the freeze (2026-11-29)
 **Decision**: two places carry the codec:
@@ -1009,6 +1011,34 @@ must not be: since RX-30 a header right in every field but its layout mode (> 5,
 17 = 0) is reported as "picture layout N": update the program, as an unknown modem id is
 (PROTOCOL 16.2). Receiver behaviour only, nothing on air changes. Evidence: header.rs
 `unknown_layout_says_newer`.
+
+### E12. Codec 4: black-and-white documents as JBIG2 generic regions in strips (RX-31, 2026-12-16)
+**Decision** (the author): a new content codec 4 in layout 4 (PROTOCOL 10.3) for text, schemes
+and maps: 1 bit per pixel, lossless, the strips and the one fountain code of codec 3 (E9). A
+strip = `[i, N]` + one JBIG2 generic region payload (template 0, no typical prediction), no
+JBIG2 headers. Our own coder and decoder (`jbig2.rs`, ~300 lines), checked pixel by pixel
+against the independent `hayro-jbig2` (a test dependency only). Sealed or signed: whole, as a
+.jb2 file. Chosen by hand: the program may say "this looks like a document", it never switches
+a picture to black and white by itself (a photograph would be lost for good).
+**Why**: at equal legibility a document is 3.3-4.9x smaller than as AV1 when it is clean (a
+screenshot, a drawing) and 1.3-2.0x as a photo cropped to the sheet, 1.9-2.9x with the 3 x 3
+median (DESIGN E52); AV1 at the same bytes smears small text. The payload's own end mark
+FF AC cannot occur inside it, so a receiver finds the next strip after a hole for 2 bytes per
+strip, and its own decoder knows which rows the hole cannot have touched: one decode, no
+margin, 0 wrong of 320 holes (AV1 needs two decodes and gives up a superblock row, E9).
+**Rejected**: symbol dictionaries (the smallest files, but a similar character may replace the
+right one: the Xerox copiers of 2013 changed digits); G4 (simpler, but 2.1-3.1x bigger than
+JBIG2 on the clean pictures); lossless WebP (no new code, but 1.6-3.4x bigger on them,
+1.0-1.7x on photographs); the crate
+jbig2enc-rust as the encoder (thousands of lines and a command line tool's dependencies for one
+function); hayro-jbig2 as the decoder in the apps (young, does not say which rows are exact);
+one threshold for the whole picture (the dark side of a photo turns black); an automatic
+switch.
+**Cost**: 8 strips cost 3-19 % of the bytes (a nearly empty scheme 50 %, of 1.5 kB); grey tones are lost; a photo with its background (a table, a street) is BIGGER than
+AV1: crop to the sheet; RX-30 and older say "content in a newer format (codec 4): update".
+**Evidence**: DESIGN E52; `cargo test -p phonon-core --test bilevel_picture`, phonon-api
+`bilevel_picture_through_the_api` (whole and cut), `bilevel_picture_sealed_as_jb2`, vectors
+`bilevel_*_61x45*`, `test_spec.py::test_bilevel_stream_from_spec`.
 
 ## F. Analog and neural pictures
 

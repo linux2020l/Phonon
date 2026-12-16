@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use rustfft::num_complex::Complex64;
 
 use crate::fountain::Decoder;
-use crate::packet::{self, Packet, CODEC_AV1, CODEC_FILE, CODEC_WEBP, MAX_K};
+use crate::packet::{self, Packet, CODEC_FILE, CODEC_WEBP, MAX_K};
 use crate::ldpc;
 
 /// A file's object 0: "partial" events for its first this many source symbols (the name).
@@ -260,12 +260,14 @@ pub fn margin_class(n_fixed: i64, p: &BlockParams) -> u8 {
 /// "block", "codeword_failed").
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    /// a packet decoded; `margin` = how easily its codeword decoded ([`margin_class`])
-    Packet { obj: u8, esi: u16, k: usize, block: i64, margin: u8 },
+    /// a packet decoded; `codec` = its content codec (PROTOCOL 8.1), `margin` = how easily
+    /// its codeword decoded ([`margin_class`])
+    Packet { obj: u8, esi: u16, k: usize, block: i64, codec: u8, margin: u8 },
     Object { obj: u8, data: Vec<u8> },
     /// part of an object. known None: `data` = its first bytes without a gap (WebP, a
     /// file's name); Some: `data` = the whole object (`length` bytes, unknown ones 0) and
-    /// which bytes are known (codec 3, decoded around its holes: av1_picture)
+    /// which bytes are known (codecs 3 and 4, decoded around the holes: av1_picture,
+    /// bilevel_picture)
     Partial { obj: u8, data: Vec<u8>, length: u32, known: Option<Vec<bool>> },
     /// how a block went, for the receiver display (rx_status)
     Block { block: i64, ok: usize, n: usize, snr_db: Option<f64>, modem: String, fec: String,
@@ -369,12 +371,12 @@ impl RxState {
         }
         let o = self.objects.get_mut(&obj).unwrap();
         let k = o.k();
-        self.events.push(Event::Packet { obj, esi: pkt.esi, k, block, margin: margin_class(n_fixed, p) });
+        self.events.push(Event::Packet { obj, esi: pkt.esi, k, block, codec: pkt.codec, margin: margin_class(n_fixed, p) });
         if !self.reported.contains(&obj) && o.decoder.n_received() >= k && o.try_solve() {
             self.reported.insert(obj);
             let data = o.data().unwrap();
             self.events.push(Event::Object { obj, data });
-        } else if !self.reported.contains(&obj) && (pkt.esi as usize) < k && pkt.codec == CODEC_AV1 {
+        } else if !self.reported.contains(&obj) && (pkt.esi as usize) < k && packet::is_strip_codec(pkt.codec) {
             // every PARTIAL_STEP of K source symbols received, wherever they are (a
             // repair symbol adds none: no solving here, it costs O(K^2) per call)
             let n = o.decoder.symbols().range(..k as u16).count();

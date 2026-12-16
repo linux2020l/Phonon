@@ -26,6 +26,30 @@ use crate::serde_bytes::{b64_map, b64_partial};
 use crate::station::SignatureInfo;
 use crate::{invalid, Error, Result, Station, FS};
 
+/// The picture of a stream of strips, by its codec: 3 AV1, 4 black and white.
+enum Strips {
+    Av1(ic::av1_picture::Assembler),
+    Bilevel(ic::bilevel_picture::Assembler),
+}
+
+impl Strips {
+    fn new(codec: u8, l: &Layout) -> Option<Strips> {
+        let (w, h, n) = (l.width as usize, l.height as usize, l.rows as usize);
+        if codec == ic::packet::CODEC_BILEVEL {
+            ic::bilevel_picture::Assembler::new(w, h, n).map(Strips::Bilevel)
+        } else {
+            ic::av1_picture::Assembler::new(w, h, n).map(Strips::Av1)
+        }
+    }
+
+    fn update(&mut self, stream: &[u8], known: &[bool]) -> ic::av1_picture::Picture {
+        match self {
+            Strips::Av1(a) => a.update(stream, known),
+            Strips::Bilevel(a) => a.update(stream, known),
+        }
+    }
+}
+
 struct RxApp {
     rx: ic::stream::StreamReceiver,
     status: ic::rx_status::RxStatus,
@@ -33,12 +57,14 @@ struct RxApp {
     objects: BTreeMap<u8, Vec<u8>>,
     /// obj -> (first bytes, length): parts received only partly
     partial: BTreeMap<u8, (Vec<u8>, u32)>,
-    /// an AV1 picture (codec 3): obj -> which bytes of its `partial` entry are known (the
+    /// the content codec of the packets heard (PROTOCOL 8.1); 0: none yet
+    codec: u8,
+    /// a picture in strips (codecs 3, 4): obj -> which bytes of its `partial` entry are known (the
     /// entry then holds the whole object, unknown bytes 0)
     partial_known: BTreeMap<u8, Vec<bool>>,
-    /// an AV1 picture's assembler (keeps what each strip decoded to, so a new look decodes
+    /// the assembler of a picture in strips (keeps what each strip decoded to, so a new look decodes
     /// only the strips that got bytes); None: not made yet, or lent to a decode
-    av1: Option<ic::av1_picture::Assembler>,
+    strips: Option<Strips>,
     /// layout 5: the decoded preview (decoded once, when its object is complete)
     av1_preview: Option<ic::av1_picture::Picture>,
     /// layout 5, as of the last av1_picture: the first row not exact while the preview
@@ -258,7 +284,7 @@ impl Receiver {
     pub(crate) fn new(station: Station, memory: Locked<ic::rx::RxMemory>) -> Receiver {
         let rx = ic::stream::StreamReceiver::new(true, true, Some(memory));
         Receiver { station, state: Locked::new(RxApp {
-            rx, status: Default::default(), layout: None, objects: BTreeMap::new(), partial: BTreeMap::new(), partial_known: BTreeMap::new(), av1: None, av1_preview: None, av1_front: None, file: None,
+            rx, status: Default::default(), layout: None, objects: BTreeMap::new(), partial: BTreeMap::new(), codec: 0, partial_known: BTreeMap::new(), strips: None, av1_preview: None, av1_front: None, file: None,
             saved: String::new(), content: 0, failed: vec![], pending: VecDeque::new(), sstv: ic::sstv::Live::new(true),
             sstv_pic: None, sstv_shown: false, sstv_done: false, sstv_ended: None, sstv_on: true, wav: None,
                                                      constellation: Default::default() }) }
@@ -406,8 +432,8 @@ impl Receiver {
         self.with(|r| r.sstv_pic.as_ref().map_or(vec![], |p| ic::image::png_rgb(&p.image, p.mode.width, p.mode.height)))
     }
 
-    /// The AV1 picture (codec 3) from what arrived so far: RGB with the exact rows, rows
-    /// not known mid-grey; None: not an AV1 picture, or nothing yet. Decoded without the
+    /// The picture in strips (codec 3 AV1, codec 4 black and white) from what arrived so far: RGB with the exact rows, rows
+    /// not known mid-grey; None: not such a picture, or nothing yet. Decoded without the
     /// receiver's lock (a strip is milliseconds, the whole picture tens: the decoder thread
     /// must not wait for it), only the strips that got bytes since the last look.
     /// Layout 5: the preview (object 0) is decoded once it is complete and fills the rows
@@ -417,8 +443,7 @@ impl Receiver {
             let l = r.layout.filter(|l| ic::picture::is_stream(l.mode))?;
             let (stream, known) = r.av1_stream(&l)?;
             // (a second look while one runs makes its own: correct, only slower)
-            let asm = r.av1.take().or_else(|| ic::av1_picture::Assembler::new(l.width as usize, l.height as usize,
-                                                                               l.rows as usize))?;
+            let asm = r.strips.take().or_else(|| Strips::new(r.codec, &l))?;
             // the preview's bytes only while it is not decoded yet (decoded below, once)
             let preview_bytes = (l.mode == ic::picture::LAYOUT_STREAM_PREVIEW && r.av1_preview.is_none())
                 .then(|| r.objects.get(&0).cloned()).flatten().map(|b| (b, l));
@@ -442,8 +467,8 @@ impl Receiver {
         }
         self.with(|r| if r.content == content {
             r.av1_front = front;
-            if r.av1.is_none() {
-                r.av1 = Some(asm);
+            if r.strips.is_none() {
+                r.strips = Some(asm);
             }
         });
         Some(pic)
@@ -455,7 +480,7 @@ impl Receiver {
         self.with(|r| r.av1_front)
     }
 
-    /// The AV1 picture as PNG (empty: none), [`Self::av1_picture`].
+    /// That picture as PNG (empty: none), [`Self::av1_picture`].
     pub fn av1_png(&self) -> Vec<u8> {
         self.av1_picture().map_or(vec![], |p| ic::image::png_rgb(&p.rgb, p.width, p.height))
     }
@@ -465,13 +490,19 @@ impl Receiver {
         self.with(|r| r.file.as_ref().map_or(vec![], |f| f.data.clone()))
     }
 
-    /// A received picture file that is an .avif (a sealed or signed AV1 picture, DECISIONS
-    /// E9) as PNG, decoded by the core's dav1d (the PC's Skia and older Androids have no AVIF
-    /// decoder). Empty: no complete file, or not an .avif (the shell decodes it itself).
+    /// A received picture file that is an .avif or a .jb2 (a sealed or signed AV1 or
+    /// black-and-white picture, DECISIONS E9, E12) as PNG, decoded by the core (the PC's Skia
+    /// and older Androids have no AVIF decoder, none reads JBIG2). Empty: no complete file, or
+    /// neither of them (the shell decodes it itself).
     pub fn file_avif_png(&self) -> Vec<u8> {
         // (the bytes copied under the lock, decoded without it)
-        let data = self.with(|r| r.file.as_ref().filter(|f| f.image && ic::av1_picture::is_avif(&f.data)).map(|f| f.data.clone()));
-        data.and_then(|d| ic::av1_picture::decode_avif(&d)).map_or(vec![], |(w, h, rgb)| ic::image::png_rgb(&rgb, w, h))
+        let data = self.with(|r| r.file.as_ref().filter(|f| f.image && (ic::av1_picture::is_avif(&f.data) || ic::jbig2::is_file(&f.data))).map(|f| f.data.clone()));
+        data.and_then(|d| if ic::jbig2::is_file(&d) {
+            let b = ic::jbig2::from_file(&d, ic::header::MAX_PIXELS as usize)?;
+            Some((b.w, b.h, ic::bilevel_picture::to_rgb(&b)))
+        } else {
+            ic::av1_picture::decode_avif(&d)
+        }).map_or(vec![], |(w, h, rgb)| ic::image::png_rgb(&rgb, w, h))
     }
 
     /// The last block's points (asked for only while a view shows them).
@@ -600,7 +631,7 @@ impl RxApp {
         }
     }
 
-    /// An AV1 picture's stream as far as known: its objects in order, (bytes, known). An
+    /// The stream of a picture in strips as far as known: its objects in order, (bytes, known). An
     /// object not heard at all is a gap as long as the longest one heard (the strips' start
     /// marks find their places again: av1_picture). Layout 5: the stream is objects 1..
     /// (object 0 is the preview). None: nothing of the stream heard.
@@ -640,6 +671,7 @@ impl RxApp {
                 self.status.done(d.result.as_ref().map(|r| r.ok()), share);
                 match d.result {
                     Some(r) => {
+                        self.codec = r.codec;
                         for (&o, v) in &r.objects {
                             if let Some(v) = v {
                                 self.objects.insert(o as u8, v.clone());
@@ -691,7 +723,8 @@ impl RxApp {
                         self.objects.clear();
                         self.partial.clear();
                         self.partial_known.clear();
-                        self.av1 = None;
+                        self.codec = 0;
+                        self.strips = None;
                         self.av1_preview = None;
                         self.av1_front = None;
                         self.file = None;
@@ -701,8 +734,10 @@ impl RxApp {
                         RxEvent::Layout { n: ic::receiver::n_objects(&l), file: l.mode == ic::picture::LAYOUT_FILE,
                                           size: [l.width, l.height] }
                     }
-                    Event::Packet { obj, esi, k, block, margin } =>
-                        RxEvent::Packet { obj, esi, k, block, label: self.label(obj as usize), margin },
+                    Event::Packet { obj, esi, k, block, codec, margin } => {
+                        self.codec = codec;
+                        RxEvent::Packet { obj, esi, k, block, label: self.label(obj as usize), margin }
+                    }
                     Event::CodewordFailed { block, .. } => RxEvent::CodewordFailed { block },
                     Event::Memory { note, .. } => RxEvent::Memory {
                         packets: note.packets,

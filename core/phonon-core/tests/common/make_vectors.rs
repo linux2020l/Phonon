@@ -141,6 +141,19 @@ pub fn vectors() -> Value {
     assert_eq!((p.width, p.height, p.layout), (16, 16, phonon_core::av1::Layout::I444));
     put("av1_preview_planes_16x12", json!({"y": bytes(&p.y), "u": bytes(&p.u), "v": bytes(&p.v)}));
 
+    // codec 4 (PROTOCOL 10.3): a 61x45 black-and-white picture (x ^ y, every 8 x 8 block of it
+    // inverted in turn) in 2 strips of 24 and 21 rows: its pixels row after row (1 = black),
+    // its stream, and the same picture as the .jb2 file a sealed one is sent as. The coder
+    // has no freedom: an encoder that follows T.88 Annex E gives these bytes.
+    let mut bw = phonon_core::jbig2::Bitmap::new(61, 45);
+    for (i, p) in bw.px.iter_mut().enumerate() {
+        let (x, y) = (i % 61, i / 61);
+        *p = (((x ^ y) % 7 == 0) ^ ((x / 8 + y / 8) % 3 == 0)) as u8;
+    }
+    put("bilevel_pixels_61x45", bytes(&bw.px));
+    put("bilevel_stream_61x45_2", bytes(&phonon_core::bilevel_picture::encode(&bw, 2).unwrap()));
+    put("bilevel_file_61x45", bytes(&phonon_core::jbig2::to_file(&bw)));
+
     let mut lam = [0u8; 18];
     for (i, b) in lam.iter_mut().enumerate() {
         *b = 40 + i as u8;

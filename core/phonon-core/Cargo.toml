@@ -40,6 +40,8 @@ getrandom = "0.2"
 cc = "1"
 
 [dev-dependencies]
+# an independent JBIG2 decoder (MIT / Apache-2.0): the tests check jbig2.rs with it
+hayro-jbig2 = { version = "0.3", default-features = false }
 # AV1 streams for the av1 tests made with rav1e's own settings
 rav1e = { version = "0.8", default-features = false }
 # only for the tests and examples/make_vectors.rs: the test vectors (tests/vectors.json)

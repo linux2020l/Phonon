@@ -484,7 +484,7 @@ mod tests {
     }
 
     fn packet() -> Event {
-        Event::Packet { obj: 0, esi: 0, k: 4, block: 0, margin: 0 }
+        Event::Packet { obj: 0, esi: 0, k: 4, block: 0, codec: 1, margin: 0 }
     }
 
     /// (preamble, header, data, picture) and the pale ones at time t
@@ -611,10 +611,10 @@ mod tests {
         s.event(&preamble(Some(header("narrow-16qam", 3, 1, false))));
         assert_eq!(s.lamps(None, false).picture_share, 0.0);
         for esi in [0u16, 1, 2, 2] {
-            s.event(&Event::Packet { obj: 0, esi, k: 10, block: 0, margin: 0 });
+            s.event(&Event::Packet { obj: 0, esi, k: 10, block: 0, codec: 1, margin: 0 });
         }
         assert_eq!(s.lamps(None, false).picture_share, 0.3);
-        s.event(&Event::Packet { obj: 0, esi: 3, k: 7, block: 0, margin: 0 }); // (k as the core says)
+        s.event(&Event::Packet { obj: 0, esi: 3, k: 7, block: 0, codec: 1, margin: 0 }); // (k as the core says)
         assert!((s.lamps(None, false).picture_share - 0.56).abs() < 1e-9); // 4 / 7 = 0.571 -> 0.56
         s.done(Some(true), Some(1.0));
         assert_eq!(s.lamps(None, false).picture_share, 1.0);

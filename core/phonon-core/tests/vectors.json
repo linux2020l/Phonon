@@ -123,6 +123,21 @@
    186
   ]
  ],
+ "bilevel_file_61x45": {
+  "head": "974a42320d0a1a0a0100000001000000",
+  "len": 351,
+  "sha256": "0d97f1d54a167218fbab61e8842d0b96651baa9e471a017e3d13b15d37542151"
+ },
+ "bilevel_pixels_61x45": {
+  "head": "00010101010101000000000000000100",
+  "len": 2745,
+  "sha256": "015d29578c3209446461d579c1bb44ff50d978ed7cb66a0d33cdeefa56aecb69"
+ },
+ "bilevel_stream_61x45_2": {
+  "head": "000200f97911218b1d355e2cb1452c83",
+  "len": 293,
+  "sha256": "51800d74a45a9e73d85114610a70b74b29233a5f388e11d105227db01298cab4"
+ },
  "fountain_repair_symbol": {
   "head": "9f90919293949566665a5a5e5e5a5aa6",
   "len": 113,

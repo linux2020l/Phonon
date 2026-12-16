@@ -384,3 +384,73 @@ fn av1_picture_sealed_as_avif() {
     let err = back.iter().zip(&rgb).map(|(a, b)| (*a as i32 - *b as i32).abs()).max().unwrap();
     assert!(err < 40, "a decoded pixel {err} away from the original");
 }
+
+/// Black specks and boxes on paper that gets darker to the right, as RGB (specks: without
+/// them the picture is a few packets, and a cut signal still has them all).
+fn document(w: usize, h: usize) -> Vec<u8> {
+    (0..w * h).flat_map(|i| {
+        let (x, y) = (i % w, i / w);
+        let paper = 230 - 100 * x / w;
+        [(if (x / 3 + y / 5) % 8 == 0 || (x * 7919 ^ y * 10473) % 13 == 0 { paper / 3 } else { paper }) as u8; 3]
+    }).collect()
+}
+
+/// Codec 4 end to end through the API, received whole, and cut short: only exact rows shown.
+#[test]
+fn bilevel_picture_through_the_api() {
+    use phonon_core::bilevel_picture::{decode, Threshold};
+    let (w, h) = (160usize, 200usize);
+    let t = Transmitter::new();
+    let set = t.set_picture_bilevel(&document(w, h), w, h, Threshold::default(), 4).unwrap();
+    assert!(set.bytes > 0 && set.preview.as_ref().is_some_and(|p| !p.is_empty()), "{set:?}");
+    assert!(t.airtime("air-16qam").unwrap() > 0.0);
+    build(&t, BuildOptions { depth: 1, ..plain("air-16qam") });
+    let sent = {
+        let tx = t.tx();
+        assert_eq!((tx.codec, tx.layout.mode, tx.layout.rows), (phonon_core::packet::CODEC_BILEVEL, 4, 4));
+        decode(&tx.objects.concat(), w, h, 4).unwrap()
+    };
+    assert!(sent.rgb.contains(&0) && sent.rgb.contains(&255));
+    let pcm = t.signal_pcm16("both", 0.8, false).unwrap();
+    let x: Vec<f64> = pcm.chunks_exact(4).map(|f| i16::from_le_bytes([f[0], f[1]]) as f64 / 32768.0).collect();
+    for part in [x.len(), x.len() * 6 / 10] {
+        let r = Station::new().receiver();
+        r.feed(&x[..part]);
+        r.feed(&vec![0.0; 3 * 48000]);
+        r.flush();
+        while r.next_event().is_some() {}
+        let pic = r.av1_picture().expect("a black-and-white picture");
+        assert_eq!(pic.complete(), part == x.len());
+        let exact = pic.exact.iter().filter(|&&e| e).count();
+        assert!(exact > 0, "no rows from {part} of {} samples", x.len());
+        for y in (0..h).filter(|&y| pic.exact[y]) {
+            assert_eq!(pic.rgb[y * w * 3..(y + 1) * w * 3], sent.rgb[y * w * 3..(y + 1) * w * 3], "row {y}");
+        }
+        assert!(!r.av1_png().is_empty());
+    }
+}
+
+/// A sealed black-and-white picture goes whole as a .jb2 inside the sealed file (DECISIONS E12).
+#[test]
+fn bilevel_picture_sealed_as_jb2() {
+    use phonon_core::bilevel_picture::{threshold, Threshold};
+    let (w, h) = (96usize, 64usize);
+    let rgb = document(w, h);
+    let t = Transmitter::new();
+    t.set_picture_bilevel(&rgb, w, h, Threshold::default(), 4).unwrap();
+    build(&t, BuildOptions { passphrase: "pw".into(), ..plain("air-16qam") });
+    assert_eq!(t.tx().codec, phonon_core::packet::CODEC_FILE);
+    let pcm = t.signal_pcm16("both", 0.8, false).unwrap();
+    let x: Vec<f64> = pcm.chunks_exact(4).map(|f| i16::from_le_bytes([f[0], f[1]]) as f64 / 32768.0).collect();
+    let r = Station::new().receiver();
+    r.feed(&x);
+    r.feed(&vec![0.0; 48000]);
+    r.flush();
+    while r.next_event().is_some() {}
+    let dir = std::env::temp_dir().join(format!("phonon_jb2_sealed_{}", std::process::id()));
+    let info = r.file_info(&dir, "pw");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!((info.complete, info.image, info.name.as_deref()), (Some(true), Some(true), Some("picture.jb2")), "{info:?}");
+    assert_eq!(phonon_core::jbig2::from_file(&r.file_bytes(), w * h), Some(threshold(&rgb, w, h, Threshold::default())));
+    assert!(!r.file_avif_png().is_empty(), "the core shows the received .jb2");
+}

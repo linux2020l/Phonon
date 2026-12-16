@@ -109,6 +109,7 @@ How to read:
 | E49 | 12-14 | Codec 3 (AV1 strips): which rows are exact after a hole; what strips and 4:4:4 cost | "agree minus 8" wrong 38 of 3551 holes (up to 56 rows: dav1d stops before filtering the superblock row), "floor64(agree) minus 8" never wrong, gives up 5.8 rows per hole ("agree minus 64" 9.7); at equal bytes 4 strips -0.06 dB, 8 strips -0.24..-0.5, 16 -0.7, 2x2 blocks -0.13; 4:2:0 -0.2..-0.6 on photos, -16 on the test card; decode 5-6 ms per 640x480 12 kB photo; simulator, equal bytes: mean PSNR shown 24.16 / 24.08 / 24.04 dB for 1 / 4 / 8 strips (equal within noise), rows shown 58 / 61 / 64 % (narrow fades near threshold 42 -> 73 %); AV1 4 strips vs WebP (libwebp) at equal PSNR: 0.67 of the bytes (median, 5 photos) |
 | E50 | 12-14 | AV1 encoder speed: rav1e's assembly and threads | Full HD on the PC, bit-identical streams: asm 2.5x (4 strips 1226 -> 479 ms, whole 3104 -> 1241), threading + asm makes the AVIF 3058 -> 271 ms; rav1e's threads inside strips cut tiles: +9-10 % bytes, rejected |
 | E51 | 12-14 | Picture codecs under lost symbols at equal bytes (ROADMAP E37) | no repair, 156 B symbols, 640x480: whole AV1 35.3 / AV1 + 5 % thumbnail 34.9 / JPEG 2000 30.3 / JPEG+RST 28.4 / JPEG XL 30.2 dB; cut to 10 %: 9.9 / 23.4 / 23.0 / 10.3; loss 5 %: 11.2 / 19.8 / 19.9 / 17.5; bursts: 15.0 / 23.1 / 22.5 / 19.2; the same share works at 320x240 and 160x120 |
+| E52 | 12-16 | Black-and-white documents: JBIG2 generic regions against AV1, WebP, G4; rows left after losses | clean 3.3-4.9x smaller than AV1 grey q30, photos cropped to the sheet 1.3-2.0x (with a 3 x 3 median 1.9-2.9x), with their background up to 1.7x BIGGER; exact rows 0 wrong of 320 holes; text, 5 % of packets lost: 13 % of the rows in 1 strip, 49 % in 8, 62 % in 15 |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -3676,3 +3677,62 @@ received when any Kt of its symbols arrived; still equal bytes in all), 640x480:
 Its own repair keeps the thumbnail through random losses (loss 20 %: 12.6 -> 22-23 dB) for
 0.4-0.8 dB more when whole; the smaller thumbnail with 100 % repair (5 % of the bytes in
 all) costs 0.77 dB against plain AV1 whole and is within ~1 dB of the best everywhere.
+
+### E52 Black-and-white documents as JBIG2 (DECISIONS E12)
+
+2026-12-16. Question: how much shorter is a document (text, scheme, map) as 1 bit per pixel,
+and what does a receiver still see when packets are lost? Tools: `python/lab/bilevel_pictures.py`
+(pictures and thresholds), `core/bilevel-lab` (`size`, `loss`, `rule`); results in
+`out/bilevel/`. Coder: `jbig2.rs` (generic region, template 0). AV1 = libaom through Pillow,
+grey 4:0:0, one picture without strips, speed 8: NOT our rav1e, so the ratios are a guide.
+
+Synthetic pictures, bytes:
+
+| picture | G4 | WebP lossless | AV1 q30 | JBIG2, 1 strip | 8 strips |
+|---|---|---|---|---|---|
+| text A4, 1240x1754 | 48646 | 39282 | 130948 | 23066 | 26767 |
+| scheme 1024x768 | 4798 | 2516 | 8976 | 1533 | 2304 |
+| map 1024x768 | 18680 | 22390 | 26310 | 6663 | 7852 |
+
+(Typical prediction, TPGDON, changed the size by -5 to +1 %: not used. The tables from here on
+were measured with it, so a scheme's sizes are a little low.)
+
+Seven photographs from Wikimedia Commons (titles and licences: `out/bilevel/photos/sources.txt`),
+at most 1600 pixels a side, the local threshold (Bradley: 15 % darker than the mean around),
+8 strips; "median" = 3 x 3 before the threshold:
+
+| photo | whole frame: AV1 q30 | JBIG2 | cropped to the sheet: AV1 q30 | JBIG2 | JBIG2, median |
+|---|---|---|---|---|---|
+| handwriting | 30345 | 14892 | (fills the frame) | 14892 | 10588 |
+| poster | 61186 | 32035 | (fills the frame) | 32035 | 22427 |
+| drawn map, 1944 | 47163 | 32091 | (fills the frame) | 32091 | 18000 |
+| printed notice | 39542 | 35234 | 31745 | 24168 | 14755 |
+| receipt on a table | 21514 | 37271 | 17028 | 11458 | 8738 |
+| note on a door | 86847 | 139745 | 5860 | 4461 | 2230 |
+| map with grey areas | 12311 | 18595 | | | |
+
+- The background decides: the grain of a table or a door costs more than the text. Crop first.
+- The median saves 24-50 % more, but breaks lines one pixel wide (a dotted line, a grid): a switch.
+- Areas of grey do not survive 1 bit (the last row): such a picture stays AV1.
+- One threshold for the whole picture (Otsu) turns the dark side of an unevenly lit page black.
+- AV1 at JBIG2's bytes (q10) smears small text that JBIG2 keeps (`out/bilevel/legible.png`).
+
+**Which rows are exact after a hole**: the decoder counts the bytes it has looked at; a row that
+ended before the hole is exact. 320 cuts of 16 pictures: 0 wrong. The two-filler rule of E49 was
+also never wrong here and shows 0-2 rows more: one decode is enough.
+
+**Rows shown with lost packets** (120-byte symbols, no repair, 400 runs):
+
+| picture | strips | 1 % lost | 2 % | 5 % | 10 % | 20 % |
+|---|---|---|---|---|---|---|
+| text A4, 1.9-2.4 hundred packets | 1 | 44 % | 26 % | 13 % | 8 % | 5 % |
+| | 4 | 76 % | 60 % | 33 % | 18 % | 9 % |
+| | 8 | 85 % | 73 % | 49 % | 28 % | 13 % |
+| | 15 | 90 % | 82 % | 62 % | 42 % | 23 % |
+| map | 1 | 71 % | 55 % | 30 % | 16 % | 6 % |
+| | 8 | 95 % | 90 % | 77 % | 59 % | 35 % |
+
+8 strips cost 3-19 % against one on the photographs, 15 strips up to 8 % more: 8 is the default. Time on the
+PC: encode + decode of an A4 page under 20 ms.
+
+Not measured: real channels; our rav1e at the same legibility; the phone's speed.

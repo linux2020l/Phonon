@@ -518,7 +518,8 @@ together (the LLRs are de-interleaved per byte).
 | 1 | WebP picture objects (10) |
 | 2 | a wrapped file (11) |
 | 3 | an AV1 picture in strips, one byte stream (layout 4, 10.1; since 2026-12-14, DECISIONS E9), or the same after a preview (layout 5, 10.2; DECISIONS E11) |
-| 4 .. 254 | reserved for later codecs (picture codecs such as JPEG XL, neural image codecs) |
+| 4 | a black-and-white picture in strips, one byte stream, lossless (layout 4, 10.3; since 2026-12-16, DECISIONS E12) |
+| 5 .. 254 | reserved for later codecs (picture codecs such as JPEG XL, neural image codecs) |
 | 255 | never used |
 
 All packets of a transmission carry the same codec. Receiver behaviour (normative):
@@ -558,7 +559,7 @@ The header's layout fields say how objects form the picture:
 | 1 image | objects 0 .. cols*rows-1 = tiles, row-major (1x1 = the whole picture) |
 | 2 preview | object 0 = a preview (ceil(w/4) x ceil(h/4)), objects 1 .. cols*rows = tiles |
 | 3 file | objects 0 .. width-1 = pieces of a wrapped file (11); height 0 |
-| 4 stream | objects 0 .. cols-1 = pieces of ONE picture stream (codec 3: 10.1); rows = its strips |
+| 4 stream | objects 0 .. cols-1 = pieces of ONE picture stream (codec 3: 10.1, codec 4: 10.3); rows = its strips |
 | 5 stream + preview | object 0 = the preview (10.2), objects 1 .. cols = pieces of the picture stream as in layout 4; rows = its strips |
 
 Tile borders (normative, integer arithmetic): x edge i = `(2 i width + cols) // (2 cols)`,
@@ -635,6 +636,39 @@ is decoded (once) and every row of the picture that is not exact shows the previ
 up (bilinear, preview pixel i centred on picture pixel 4 i + 1.5); exact rows are the
 picture's own. Without a complete preview the rows not exact are mid-grey, as in layout 4.
 
+### 10.3 Black-and-white picture stream (`bilevel_picture.rs`, `jbig2.rs`, codec 4, layout 4)
+
+For documents, schemes and maps: 1 bit per pixel (1 = black), lossless. Header, objects, N
+and the strip height S as in 10.1 (layout_mode 4 only); strip i holds rows `i S ..
+min((i + 1) S, height) - 1`: the last strip is NOT filled down. The stream = strip 0, ...,
+strip N-1, nothing between or after; a strip is
+
+```text
+i N                  its index (0-based) and the number of strips, 1 byte each
+..  FF AC            the payload: its rows as one JBIG2 generic region
+```
+
+Payload (normative): the arithmetic-coded data of the generic region decoding procedure of
+ITU-T T.88 (ISO/IEC 14492) 6.2.5 with MMR = 0, GBW x GBH = the strip, GBTEMPLATE = 0,
+TPGDON = 0, USESKIP = 0 and the adaptive pixels at their nominal places ((3, -1), (-3, -1),
+(2, -2), (-2, -2)); coder and probability table: T.88 Annex E, every strip with fresh
+statistics, ended by its FLUSH (E.2.9), so by the marker FF AC. No JBIG2 header of any kind is
+sent. In words: pixel (x, y)'s context is the 16 pixels (x-2 .. x+2, y-2), (x-3 .. x+3, y-1),
+(x-4 .. x-1, y), white outside the strip; each context has its own adaptive state.
+
+Inside a payload FF is never followed by a byte above 8F (T.88 E.2.8), so FF AC occurs only at
+its end: after a hole a receiver finds the next strip by FF AC and the two bytes behind it.
+
+Transmitter policy: black and white by `threshold` (a pixel is black when it is at least 15 %
+(adjustable) darker than the mean of the square of 1/8 of the width around it, optionally
+after a 3 x 3 median); N = 8 (DESIGN E52); objects sent in order, sequentially. Symbol
+dictionaries are not used: a similar character could replace the right one (DECISIONS E12).
+
+Receiver behaviour (not normative): known bytes are placed as in 10.1; each strip is decoded
+once, from its start to its first unknown byte. The decoder counts how far into the bytes
+each row has read: the rows that needed nothing past the hole are exact, the others are
+mid-grey.
+
 ## 11. Files, text, voice, encryption, signatures
 
 ### 11.1 Wrapped file (`filedata.rs`, codec 2, layout 3)
@@ -690,8 +724,11 @@ The first byte of the reassembled objects tells: 0x01 wrapped, 0x81 sealed, 0x83
 A signed or sealed picture is sent as ONE picture file in a wrapped file with bit 3
 (layout 3), never as tiles or strips (so a sealed picture looks like any file): a WebP
 (`picture.webp`), or for an AV1 picture (codec 3) an AVIF file (`picture.avif`, the whole
-picture as one still, ISO/IEC 23000-22; since 2026-12-14, DECISIONS E9). Receiver
-behaviour: an AVIF is decoded from the AV1 data of its top-level `mdat` box.
+picture as one still, ISO/IEC 23000-22; since 2026-12-14, DECISIONS E9), or for a
+black-and-white picture (codec 4) a JBIG2 file (`picture.jb2`, T.88 Annex D.1 sequential
+organisation, one page with one immediate lossless generic region coded as in 10.3, the whole
+picture; since 2026-12-16, DECISIONS E12). Receiver behaviour: an AVIF is decoded from the AV1
+data of its top-level `mdat` box; a .jb2 of any other form is kept as a file.
 
 ## 12. Analog and neural pictures (`analog.rs`, `air-analog`, id 28, experimental)
 
@@ -835,7 +872,7 @@ Not normative, but what the reference receiver relies on:
 5. Streaming (`stream.rs`): the same, block by block as the audio arrives, two bands
    (audible, ultra) in parallel; a final batch pass over the kept audio when a
    transmission ends incomplete.
-6. A picture stream (codec 3, 10.1) is decoded around its holes as 10.1 describes.
+6. A picture stream (codec 3 or 4) is decoded around its holes as 10.1 and 10.3 describe.
 
 ## 16. Identifiers and versioning rules
 
@@ -933,12 +970,13 @@ All computed by running the reference code (the Rust core), never typed in:
   signal, the air header's block bytes and signal (no PAPR reduction, unturned), both preambles, wrapped file, an AV1 picture
   stream (codec 3, 64x48 in 2 strips: the reference encoder's bytes, the strips' places, the
   decoded Y / U / V planes of each strip), the header of the same picture with a preview
-  (layout 5) and that preview (16x12: its bytes and decoded planes, 10.2), analog meta frame, analog training values, analog
+  (layout 5) and that preview (16x12: its bytes and decoded planes, 10.2), a black-and-white
+  picture (codec 4, 61x45 in 2 strips: its pixels, its stream, the same as a .jb2 file), analog meta frame, analog training values, analog
   block split, ultra shift-up of a known baseband, air pilot tone, the header kind of every
   modem (5 "Which"; TX-7). Bytes as SHA-256 + the
   first bytes; signals as SHA-256 of round(x * 2^24) (int32) + the first samples.
 - An independent implementation from this document's text: `python/tests/test_spec.py`
-  (regular LDPC H and encoder, the 5G NR bit layout and rate matching with every redundancy version, fountain, packet, header with own CRC-16 and RS, the robust header's
+  (a black-and-white stream encoded from 10.3's text, regular LDPC H and encoder, the 5G NR bit layout and rate matching with every redundancy version, fountain, packet, header with own CRC-16 and RS, the robust header's
   hopping 4-FSK and `fsk4`, OFDM blocks, preambles), compared with the core.
 - sealed blob and signed v2 blob: the core's libsodium vectors (`crypto.rs`, `signing.rs`)
   and `python/tests/test_core_checks.py` (both ways with PyNaCl, an independent libsodium

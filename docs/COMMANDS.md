@@ -157,6 +157,7 @@ pieces), M4A, MP3, any rate. Keys: `%USERPROFILE%\.phonon`, the PC app's too.
 & $py lab/sweep.py --trials 3                                                   # BER / success vs SNR -> out/sweeps/sweep.png
 & $py lab/sweep.py --channels ideal fm_fading --configs qpsk:ldpc12/4+20 fsk4:ldpc/4+20   # compare settings
 & $py lab/codec_loss.py PIC.png [PIC.png ...]   # picture codecs under lost symbols, equal bytes (DESIGN E51), ~40 s / 5 photos
+& $py lab/bilevel_pictures.py ../out/bilevel [PHOTO.jpg ...]   # black-and-white test documents as .pbm (DESIGN E52), ~5 s; then from core/bilevel-lab: cargo run --release -- size | loss | rule ../../out/bilevel/text.pbm ...
 ```
 
 `codec_loss.py` needs imagecodecs (section 1) and the core example built first

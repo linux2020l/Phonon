@@ -179,7 +179,7 @@ fn decode_with(coded: &[u8], erasures: Option<&[usize]>, newer: &mut Vec<Newer>)
     }
     let modem = MODEM_IDS[modem_id as usize]?.to_string();
     let layout = Layout { mode, width, height, cols: (grid >> 4).max(1), rows: (grid & 0xF).max(1) };
-    // a stream of strips (codec 3): 1..15 objects, strips that fit the height (PROTOCOL 10.1)
+    // a stream of strips (codecs 3, 4): 1..15 objects, strips that fit the height (PROTOCOL 10.1)
     if crate::picture::is_stream(mode) && (grid >> 4 == 0 || !crate::av1_picture::strips_valid(height as usize, layout.rows as usize)) {
         return None;
     }

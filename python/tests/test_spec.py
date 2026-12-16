@@ -466,3 +466,77 @@ def test_preamble_from_spec(fast):
     mine = np.concatenate([costas, np.zeros(480), blip])
     ref = np.array(core.preamble(fast))
     assert len(mine) == len(ref) and np.max(np.abs(mine - ref)) < 1e-9
+
+
+# --- 10.3 black-and-white picture stream (codec 4) ------------------------------------------
+
+# T.88 Table E.1: Qe, next state after the more / the less probable symbol, switch
+_QE = [
+    (0x5601, 1, 1, 1), (0x3401, 2, 6, 0), (0x1801, 3, 9, 0), (0x0AC1, 4, 12, 0), (0x0521, 5, 29, 0),
+    (0x0221, 38, 33, 0), (0x5601, 7, 6, 1), (0x5401, 8, 14, 0), (0x4801, 9, 14, 0), (0x3801, 10, 14, 0),
+    (0x3001, 11, 17, 0), (0x2401, 12, 18, 0), (0x1C01, 13, 20, 0), (0x1601, 29, 21, 0), (0x5601, 15, 14, 1),
+    (0x5401, 16, 14, 0), (0x5101, 17, 15, 0), (0x4801, 18, 16, 0), (0x3801, 19, 17, 0), (0x3401, 20, 18, 0),
+    (0x3001, 21, 19, 0), (0x2801, 22, 19, 0), (0x2401, 23, 20, 0), (0x2201, 24, 21, 0), (0x1C01, 25, 22, 0),
+    (0x1801, 26, 23, 0), (0x1601, 27, 24, 0), (0x1401, 28, 25, 0), (0x1201, 29, 26, 0), (0x1101, 30, 27, 0),
+    (0x0AC1, 31, 28, 0), (0x09C1, 32, 29, 0), (0x08A1, 33, 30, 0), (0x0521, 34, 31, 0), (0x0441, 35, 32, 0),
+    (0x02A1, 36, 33, 0), (0x0221, 37, 34, 0), (0x0141, 38, 35, 0), (0x0111, 39, 36, 0), (0x0085, 40, 37, 0),
+    (0x0049, 41, 38, 0), (0x0025, 42, 39, 0), (0x0015, 43, 40, 0), (0x0009, 44, 41, 0), (0x0005, 45, 42, 0),
+    (0x0001, 45, 43, 0), (0x5601, 46, 46, 0)]
+
+
+def _generic_region(rows):
+    """T.88 6.2.5 (template 0) with the encoder of Annex E.2, written as arithmetic on one big
+    integer: `low` is the whole code string so far, so a carry needs no special case."""
+    w, states = len(rows[0]), {}
+    low, shifts, a = 0, 0, 0x8000
+
+    def px(x, y):
+        return rows[y][x] if 0 <= x < w and y >= 0 else 0
+
+    for y in range(len(rows)):
+        for x in range(w):
+            cx = tuple([px(x + d, y - 2) for d in range(-2, 3)] + [px(x + d, y - 1) for d in range(-3, 4)]
+                       + [px(x + d, y) for d in range(-4, 0)])
+            state, mps = states.get(cx, (0, 0))
+            qe, nmps, nlps, switch = _QE[state]
+            a -= qe
+            if rows[y][x] == mps:
+                if a & 0x8000:
+                    low += qe
+                    continue
+                a, low = (qe, low) if a < qe else (a, low + qe)
+                states[cx] = (nmps, mps)
+            else:
+                a, low = (a, low + qe) if a < qe else (qe, low)
+                states[cx] = (nlps, mps ^ switch)
+            while not a & 0x8000:
+                a, low, shifts = a << 1, low << 1, shifts + 1
+    # FLUSH (E.2.9): as many one bits as fit below the top of the interval
+    top = low + a
+    low |= 0xFFFF
+    if low >= top:
+        low -= 0x8000
+    # The code string: the interval starts as [0, 0x8000), so its first bit has weight 2^14
+    # before any shift. 8 bits per byte, but 7 after an FF (a zero bit in front, E.2.8). The
+    # register holds a byte back for 12 shifts (CT = 12), 4 more than its 8 bits; FLUSH ends
+    # the byte being filled and sends one more.
+    bits, out, at, flushed = [(low >> k) & 1 for k in range(14 + shifts, -1, -1)], [], 0, 0
+    while flushed < 2:
+        n = 7 if out and out[-1] == 0xFF else 8
+        out.append(int("".join(map(str, bits[at:at + n])), 2))
+        at += n
+        flushed += at + 4 > shifts
+    return bytes(out if out[-1] == 0xFF else out + [0xFF]) + b"\xAC"
+
+
+def test_bilevel_stream_from_spec():
+    import hashlib
+    import json
+    from pathlib import Path
+    stored = json.loads((Path(__file__).resolve().parents[2] / "core/phonon-core/tests/vectors.json").read_text())
+    w, h, n = 61, 45, 2
+    rows = [[int((((x ^ y) % 7 == 0)) != ((x // 8 + y // 8) % 3 == 0)) for x in range(w)] for y in range(h)]
+    assert hashlib.sha256(bytes(sum(rows, []))).hexdigest() == stored["bilevel_pixels_61x45"]["sha256"]
+    s = 8 * math.ceil(h / (8 * n))
+    mine = b"".join(bytes([i, n]) + _generic_region(rows[i * s:(i + 1) * s]) for i in range(n))
+    assert hashlib.sha256(mine).hexdigest() == stored["bilevel_stream_61x45_2"]["sha256"]
