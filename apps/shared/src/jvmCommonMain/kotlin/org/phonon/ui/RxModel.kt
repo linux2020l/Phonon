@@ -113,7 +113,9 @@ data class RxResult(val title: String, val ok: Boolean, val lines: List<String>)
 object RxModel : RxListener {
     var listening by mutableStateOf(false)
     var stopping by mutableStateOf(false)
-    var statusLine by mutableStateOf(tr("Press Listen and put the device next to the radio's speaker."))
+    /** Empty until the first Listen: the picture area already says what to do. An empty line
+     *  keeps its height, so the buttons above it do not move when "Listening…" comes. */
+    var statusLine by mutableStateOf("")
     var levelDb by mutableStateOf<Double?>(null)
     var status by mutableStateOf<org.phonon.app.RxStatusView?>(null)
     var picture by mutableStateOf<ImageBitmap?>(null)

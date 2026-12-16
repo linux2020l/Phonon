@@ -444,7 +444,7 @@ private fun TxModemPicker() {
                     fams.forEachIndexed { i, (fam, title) ->
                         SegmentedButton(selected = fam == t.family, onClick = { t.family = fam; open = true },
                             shape = SegmentedButtonDefaults.itemShape(i, fams.size),
-                            icon = {}) { Text("$title ▾", maxLines = 1, fontSize = 14.sp) }
+                            icon = {}) { Text(title, maxLines = 1, fontSize = 14.sp) }
                     }
                 }
                 androidx.compose.material3.DropdownMenu(open, { open = false },

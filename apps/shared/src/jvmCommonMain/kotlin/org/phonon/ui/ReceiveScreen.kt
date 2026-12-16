@@ -107,7 +107,7 @@ private fun RxButtons() {
                 Text(tr("Open WAV…"), maxLines = 1)
             }
         }
-        Hint(tr(m.statusLine))      // tr: the first line was made before the language loaded
+        Hint(m.statusLine)
     }
 }
 

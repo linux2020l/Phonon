@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -81,14 +82,19 @@ fun TransmitDesktop() = CompactUi {
                 // to shrink by half at the first automatic build, in the middle of typing
                 else if (!t.editing) Spacer(Modifier.weight(1f))
             }
-            Column(Modifier.width(400.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                // as tall as its rows (the author: 4 folder rows left half the column empty),
-                // at most what the weights give it; the settings below move up
-                TxModemTable(Modifier.weight(1f, fill = false))
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TxContentSettings()
-                    TxAdvancedPanel()
+            BoxWithConstraints(Modifier.width(400.dp).fillMaxHeight()) {
+                // the table as tall as its rows (the author: 4 folder rows left half the column
+                // empty), at most half the column; the settings get all the rest. Not a weight
+                // for both: a weight's unused part is not given to the other one, it stayed
+                // empty at the bottom while the settings were cut off (the author, 2026-12-15)
+                val half = (maxHeight - 10.dp) / 2
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TxModemTable(Modifier.heightIn(max = half))
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TxContentSettings()
+                        TxAdvancedPanel()
+                    }
                 }
             }
         }

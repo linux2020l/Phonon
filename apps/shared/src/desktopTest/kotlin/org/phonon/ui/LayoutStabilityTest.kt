@@ -324,7 +324,7 @@ class LayoutStabilityTest {
 
     private fun rxReset() {
         val m = RxModel
-        m.listening = false; m.stopping = false; m.statusLine = "Press Listen and put the device next to the radio's speaker."
+        m.listening = false; m.stopping = false; m.statusLine = ""
         m.levelDb = null; m.status = null; m.picture = null; m.caption = ""; m.result = null
         m.file = null; m.savedFile = null; m.voicePath = null
         m.log.clear(); m.saved.clear(); m.mapRows.clear(); m.mapCells.clear(); m.mapVersion++
