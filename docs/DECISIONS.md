@@ -74,7 +74,7 @@ replaced (text kept at the end).
 | E9 | Codec 3: an AV1 picture in strips, one stream, one fountain code (layout 4); the apps' default | active (TX-15) | 2026-12-14 |
 | E10 | The AV1 encoder with its assembly and threads (same bits, 2.5-4.5x); strips stay one thread | active | 2026-12-14 |
 | E11 | Layout 5: an AV1 picture with a quarter-size preview first, its own object with 100 % repair | active (TX-16, RX-30) | 2026-12-14 |
-| E12 | Codec 4: black-and-white documents, lossless JBIG2 generic regions in strips; chosen by hand | active (RX-31; the apps: next step) | 2026-12-16 |
+| E12 | Codec 4: black-and-white documents, lossless JBIG2 generic regions in strips; chosen by hand | active (RX-31, the apps TX-17) | 2026-12-16 |
 | F1 | Line scan over OFDM replaced the DCT analog | active | |
 | F2 | Analog shown while it arrives, 4 fronts | active | |
 | F3 | `air-analog` name; neural modems as their own family | active | 2026-11-29 |
@@ -489,7 +489,7 @@ fails before the data, except the 2 m room (E14).
 the last block, flagged; the receiver finds the transmission at its end and decodes the
 audio it kept. Long robust transmissions get a fast-header postamble as an end marker
 (the author: "for long ones just mark the end"); a robust postamble only when the last part
-has one segment. Since 2026-11-27 preamble + postamble also measure the clock of a
+has one segment (until TX-18, below). Since 2026-11-27 preamble + postamble also measure the clock of a
 one-segment transmission (receiver only).
 **Why**: solves the short transmission that could not be joined late, a first preamble cut
 by VOX / squelch, and marks the end. A frequent sync word was tested 2026-11-26: audio
@@ -498,6 +498,11 @@ would only be a faster live start when joining late, at 1-3 % always.
 **Rejected**: a second preamble in the middle of a short transmission (same cost, no end
 marker); a marker per block (1-3 % always).
 **Cost**: 0.65 s with the fast header; a robust postamble 2.97 s.
+**Changed (TX-18, 2026-12-16, the author): always the fast kind (air modems: air).** A robust
+postamble was a fifth of a short message's airtime ("Привіт" on narrow-bpsk: 2.3 of 9.6 s).
+Cost, measured (DESIGN E54): a message whose start was cut off (VOX, joined late) needs a
+stronger signal: fsk4 on ssb from 9 dB peak SNR (was 0), narrow-bpsk 9 (3), narrow-qpsk 9 (6);
+heard from its start it arrives nearly as before.
 **Evidence**: live 1024QAM without the Doppler pilot, phone 12 ppm off: depth 24 0 -> 141
 of 240 codewords, depth 48 12 -> 0 lost (DESIGN E20).
 
@@ -724,6 +729,12 @@ weights mark the dropout). Depth 16 or repair 30 % reach the same 12 dB on hf_mo
 or +20 % airtime; 8 costs +9-11 %. ssb unchanged. Cost: airtime +9-11 %, the first part of a
 picture ~3 s later (qpsk). The apps' setting is named after the trade-off ("Block length
 (against fading)").
+**Short content (TX-18, 2026-12-16, the author)**: a block is filled with repair packets, so a
+message of one packet went out 4 times (fsk4) or 8 times (narrow). Now `fit_depth`: on fsk4 and
+narrow the block is only as deep as its packets need, at least 2 packets and 8 OFDM symbols.
+"Привіт": fsk4 22.9 -> 12.4 s, narrow-bpsk 18.5 -> 7.2, narrow-qpsk 12.5 -> 5.7 (with the
+fast postamble, C4). Cost: fewer copies in a fade (DESIGN E54); a message that did not arrive is
+sent again. A block length chosen by hand stays; room / ultra / air unchanged.
 
 ### D4. Repair 10 %, 20 % for air and ultra (E1)
 **Decision**: fountain repair symbols 10 % of K, 20 % for air and ultra.

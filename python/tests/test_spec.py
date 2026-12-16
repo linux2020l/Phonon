@@ -320,7 +320,9 @@ def test_fsk_from_spec(header):
     sum, as the preamble), 1 ms raised-cosine fades. Only the header hops."""
     sym, hop = (768, (0.0, 62.5, 125.0, 187.5)) if header else (192, (0.0,))
     data = bytes(random.Random(5).randrange(256) for _ in range(40))
-    bits = "".join(f"{b:08b}" for b in data)                      # 2 bits per symbol, MSB first
+    # a data block is scrambled as an OFDM one (6.3), the header is not
+    sent = data if header else bytes(d ^ (fmix32(i + 0xA5A5) & 0xFF) for i, d in enumerate(data))
+    bits = "".join(f"{b:08b}" for b in sent)                      # 2 bits per symbol, MSB first
     tones = [1000 + 250 * (0, 1, 3, 2)[int(bits[2 * k: 2 * k + 2], 2)] + hop[k % len(hop)]
              for k in range(len(bits) // 2)]
     mine = _fade(np.sin(2 * np.pi * np.cumsum(np.repeat(tones, sym)) / 48000), 48)

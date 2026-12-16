@@ -155,8 +155,7 @@ impl TxStream {
             s.parts.push(Part { modem: m, block_samples: bs, plan });
         }
         let lp = &part_list.last().unwrap().params;
-        let last_n = s.parts.last().unwrap().plan.n_blocks();
-        if let (Some(kind), Some(h)) = (lp.postamble_kind(last_n.div_ceil(lp.blocks_per_segment())), last_h) {
+        if let (Some(kind), Some(h)) = (lp.postamble_kind(), last_h) {
             pieces.push(Piece::Sync(Header { postamble: true, ..h }, kind));
         }
         pieces.push(Piece::Zeros((TAIL_SILENCE_S * SR) as usize));

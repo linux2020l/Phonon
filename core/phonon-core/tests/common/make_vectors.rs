@@ -101,7 +101,7 @@ pub fn vectors() -> Value {
     let lo64 = ofdm::OfdmModem::by_name("air-1024qam-lo64").unwrap();
     put("ofdm_air_1024qam_lo64", signal(&lo64.modulate_block(&m[..510])));
 
-    put("fsk4_block", signal(&signals::fsk_modulate(&m[..64], &signals::FskParams::data())));
+    put("fsk4_block", signal(&signals::fsk_modulate_blocks(&[m[..64].to_vec()], &signals::FskParams::data())));
     put("header_fsk4", signal(&header::modulate(&h, Kind::Robust).unwrap()));
     // the air header: its block (copies + zeros), and that block as air BPSK (unturned)
     let air_block = header::air_block(&coded);

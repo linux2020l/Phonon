@@ -756,6 +756,7 @@ impl Transmitter {
         // the plan only: the audio is streamed when played or saved (open_signal / save_signal)
         let stream = ic::tx_stream::TxStream::new(&refs, &layout, codec, &p, 0, MORE_FRACTION).map_err(|e| e.to_string())?;
         let airtime = stream.total_samples() as f64 / FS;
+        let sent = ic::tx::sent_params(&refs, &layout, &p); // (a short content: a shallower block)
         let timeline = stream.timeline();
         let (mut k_of, mut n_of) = (std::collections::BTreeMap::new(), std::collections::BTreeMap::<usize, usize>::new());
         for b in timeline {
@@ -777,12 +778,12 @@ impl Transmitter {
         let text = format!("Airtime {airtime:.1} s ({:.0} bit/s of {})\n{}{}\n{segments} segment(s), {} blocks, {} packets ({} source)",
                            payload as f64 * 8.0 / airtime, if codec == ic::packet::CODEC_FILE { "content" } else { "picture" },
                            if modems.len() > 1 { format!("parts: {}\n", modems.join(" then ")) } else { String::new() },
-                           p.label(), timeline.len(), n_of.values().sum::<usize>(), k_of.values().sum::<usize>());
+                           sent.label(), timeline.len(), n_of.values().sum::<usize>(), k_of.values().sum::<usize>());
         let rows = k_of.iter().map(|(&o, &k)| (o, ic::picture::object_label(Some(&layout), o), k, n_of[&o])).collect();
         let blocks = timeline.iter().map(|b| (b.start as f64 / FS, b.end as f64 / FS,
                                               b.packets.iter().map(|&(o, e)| [o, e]).collect())).collect();
         let fm_scale = stream.fm_scale();
-        let depth = p.depth;
+        let depth = sent.depth;
         drop(stream);
         let mut kept = Some((layout, objects, codec, p, sealed_now));
         store(&mut |t: &mut Tx| {

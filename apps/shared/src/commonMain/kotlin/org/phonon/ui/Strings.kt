@@ -239,7 +239,6 @@ val UK: Map<String, String> = mapOf(
     "removes grain, and one-pixel lines too" to "прибирає зерно, але й лінії в один піксель",
     "Looks like a document: black and white is %.1f× shorter. Tap to switch" to "Схоже на документ: чорно-біле коротше в %.1f раза. Натисніть, щоб перемкнути",
     "Larger than AV1. Tap to crop to the page" to "Більше за AV1. Натисніть, щоб обрізати до аркуша",
-    "WebP (whole)" to "WebP (ціла)",
     "Preview first" to "Спершу прев'ю",
     "a small copy arrives first, then the picture" to "спершу приходить маленька копія, потім картинка",
     "Strips" to "Смуги",

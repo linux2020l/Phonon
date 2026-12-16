@@ -76,6 +76,21 @@ pub fn fsk_modulate(data: &[u8], p: &FskParams) -> Vec<f64> {
     out
 }
 
+/// The on-air order of 4-FSK data blocks (fsk4, PROTOCOL 6.2): every block XORed with the
+/// OFDM modems' scrambler from its first byte, then all as one continuous-phase signal.
+/// Without it the zeros that fill a short content's last packet were a steady 1000 Hz tone
+/// (11 of the 23 s of a six-letter message). The robust header is not scrambled.
+pub fn fsk_modulate_blocks(blocks: &[Vec<u8>], p: &FskParams) -> Vec<f64> {
+    let data: Vec<u8> = blocks.iter()
+        .flat_map(|b| b.iter().zip(scrambler(b.len())).map(|(d, s)| d ^ s)).collect();
+    fsk_modulate(&data, p)
+}
+
+/// Scrambler byte i = fmix32(i + 0xA5A5) & 0xFF, restarted every block.
+pub fn scrambler(n: usize) -> Vec<u8> {
+    (0..n).map(|i| (crate::hash::fmix32(i as u32 + 0xA5A5) & 0xFF) as u8).collect()
+}
+
 /// The preamble's Costas tones by slot, and the blip (PROTOCOL 4).
 pub const COSTAS_TONES: [f64; 7] = [1425.0, 1010.0, 1595.0, 775.0, 1960.0, 1745.0, 1245.0];
 pub const SLOT_SECONDS: f64 = 0.05;
@@ -291,9 +306,51 @@ pub fn fsk_demodulate_block(samples: &[f64], start: usize, n_bytes: usize, p: &F
     Some((data, quality, off.unwrap_or(0) as f64, llr))
 }
 
+/// [`fsk_demodulate_block`] of a data block, the scrambler taken off the bytes and the LLRs
+/// (a flipped bit's LLR changes its sign).
+pub fn fsk_demodulate_data(samples: &[f64], start: usize, n_bytes: usize, p: &FskParams,
+                           freq_offset_hz: f64) -> Option<(Vec<u8>, Vec<f64>, f64, Vec<f64>)> {
+    let (mut data, quality, off, mut llr) = fsk_demodulate_block(samples, start, n_bytes, p, freq_offset_hz)?;
+    for (i, s) in scrambler(n_bytes).into_iter().enumerate() {
+        data[i] ^= s;
+        for (bit, l) in llr[i * 8..i * 8 + 8].iter_mut().enumerate() {
+            if s >> (7 - bit) & 1 == 1 {
+                *l = -*l;
+            }
+        }
+    }
+    Some((data, quality, off, llr))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A block of zeros is no steady tone, and the LLRs' signs agree with the bytes.
+    #[test]
+    fn fsk_data_is_scrambled() {
+        let p = FskParams::data();
+        let zeros = vec![0u8; 255];
+        let x = fsk_modulate_blocks(&[zeros.clone(), zeros.clone()], &p);
+        assert_eq!(x.len(), p.samples_for_bytes(510));
+        for start in [0, p.samples_for_bytes(255)] {
+            let raw = fsk_demodulate_block(&x, start, 255, &p, 0.0).unwrap().0;
+            let mut symbols = raw.iter().flat_map(|b| [b >> 6, b >> 4 & 3, b >> 2 & 3, b & 3]);
+            let (mut longest, mut run, mut last) = (0, 0, 9);
+            for v in &mut symbols {
+                run = if v == last { run + 1 } else { 1 };
+                last = v;
+                longest = longest.max(run);
+            }
+            assert!(longest <= 10, "{longest} equal symbols in a row");
+            let (d, _, _, llr) = fsk_demodulate_data(&x, start, 255, &p, 0.0).unwrap();
+            assert_eq!(d, zeros);
+            let sign = fsk_demodulate_block(&x, start, 255, &p, 0.0).unwrap().3;
+            let of_zero = sign.iter().zip(raw.iter().flat_map(|b| (0..8).rev().map(move |i| b >> i & 1)))
+                .find(|(_, b)| *b == 0).unwrap().0.signum();
+            assert!(llr.iter().all(|l| l.signum() == of_zero), "every bit is a zero again");
+        }
+    }
 
     #[test]
     fn fsk_loopback_with_delay() {

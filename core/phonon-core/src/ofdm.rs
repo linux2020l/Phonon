@@ -343,7 +343,7 @@ impl OfdmModem {
 
     /// Scrambler byte i = fmix32(i + 0xA5A5) & 0xFF, restarted every block.
     pub fn scrambler(n: usize) -> Vec<u8> {
-        (0..n).map(|i| (fmix32(i as u32 + 0xA5A5) & 0xFF) as u8).collect()
+        crate::signals::scrambler(n)
     }
 
     /// One block of data -> samples.

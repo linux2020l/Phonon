@@ -10,7 +10,7 @@ use crate::interleave::interleave;
 use crate::packet::{self, MAX_ESI, MAX_K};
 use crate::receiver::{header_kind, n_objects, sync_samples};
 use crate::segment::RxModem;
-use crate::signals::fsk_modulate;
+use crate::signals::fsk_modulate_blocks;
 use crate::{fountain, ldpc, ofdm};
 
 pub const LEAD_SILENCE_S: f64 = 0.3;
@@ -84,6 +84,8 @@ pub struct TxParams {
     /// An LDPC code's name (ldpc::k_of; checked in new())
     pub fec: String,
     pub depth: usize,
+    /// the caller gave no depth: a short content may take a smaller one ([`fit_depth`])
+    pub auto_depth: bool,
     pub repair_fraction: f64,
     pub fm_emphasis_comp: bool,
     pub robust_preview: bool,
@@ -112,7 +114,7 @@ impl TxParams {
         let fec = fec.unwrap_or_else(|| default_fec(modem)).to_string();
         ldpc::k_of(&fec)?;
         let mut p = TxParams {
-            modem: modem.to_string(), fec, depth: 4, repair_fraction: repair.unwrap_or_else(|| default_repair(modem)),
+            modem: modem.to_string(), fec, depth: 4, auto_depth: !matches!(depth, Some(d) if d > 0), repair_fraction: repair.unwrap_or_else(|| default_repair(modem)),
             fm_emphasis_comp: false, robust_preview: true, sequential: true, postamble: None, lead_in_s: 0.0,
             papr_db: None, rv: 0,
         };
@@ -190,13 +192,12 @@ impl TxParams {
     }
 
     /// ProtocolParams.postamble_kind: the postamble's header kind, or None.
-    pub fn postamble_kind(&self, n_segments: usize) -> Option<Kind> {
+    pub fn postamble_kind(&self) -> Option<Kind> {
         if self.postamble == Some(false) {
             return None;
         }
-        if n_segments <= 1 {
-            return Some(self.header_kind());
-        }
+        // (a one-segment transmission had its own header kind here until TX-18: the robust
+        // one is 2.97 s, a quarter of a short message's airtime; DECISIONS C4)
         Some(if self.header_kind() == Kind::Air { Kind::Air } else { Kind::Fast })
     }
 
@@ -204,7 +205,7 @@ impl TxParams {
     /// a part that is not the last one, no postamble) of n_blocks blocks.
     pub fn airtime_for_blocks(&self, n_blocks: usize, last: bool) -> f64 {
         let n_segments = n_blocks.div_ceil(self.blocks_per_segment());
-        let kind = if last { self.postamble_kind(n_segments) } else { None };
+        let kind = if last { self.postamble_kind() } else { None };
         let lead = self.lead_in_samples() + if self.lead_in_s != 0.0 { (GAP_S * SR) as usize } else { 0 };
         LEAD_SILENCE_S + TAIL_SILENCE_S + lead as f64 / SR
             + n_segments as f64 * sync_samples(self.header_kind()) as f64 / SR
@@ -338,6 +339,44 @@ pub struct TxPart {
     pub n_packets: Option<Vec<usize>>,
 }
 
+/// The least packets of a short transmission: the content once more than needed.
+const MIN_PACKETS: usize = 2;
+/// A shallower block keeps at least this many OFDM symbols (air's min_block_symbols).
+const MIN_FIT_SYMBOLS: usize = 8;
+
+/// Transmitter policy (PROTOCOL 6.5, DECISIONS D3): a block is filled with repair packets up
+/// to its depth, so a message of one packet went out 4 (fsk4) or 8 times (narrow). When all
+/// the part's packets fit into a shallower block, the block takes that depth (at least
+/// [`MIN_PACKETS`]). fsk4 and the narrow modems only: on the others a block is short anyway
+/// and the length of air's is what its pilots need. A depth the user chose stays.
+fn fit_depth(p: &TxParams, sizes: &[usize], repairs: &[f64], n_packets: Option<&[usize]>) -> TxParams {
+    let mut p = p.clone();
+    if !p.auto_depth || !(p.modem == "fsk4" || p.modem.starts_with("narrow-")) {
+        return p;
+    }
+    let need: usize = match n_packets {
+        Some(n) => n.iter().sum(),
+        None => sizes.iter().zip(repairs).map(|(&s, &r)| {
+            let k = packet::n_source(s, p.packet_size());
+            k + (k as f64 * r).ceil() as usize
+        }).sum(),
+    };
+    let long_enough = |d: usize| match p.modem_obj() {
+        RxModem::Ofdm(m) => m.samples_for_bytes(d * ldpc::CODEWORD_BYTES) >= MIN_FIT_SYMBOLS * m.profile.symbol(),
+        RxModem::Fsk(_) => true,
+    };
+    if let Some(d) = (need.max(MIN_PACKETS)..p.depth).find(|&d| long_enough(d)) {
+        p.depth = d;
+    }
+    p
+}
+
+/// The settings the last (for a picture without a separate preview: the only) part is sent
+/// with: p, its depth fitted to a short content.
+pub fn sent_params(objects: &[&[u8]], l: &Layout, p: &TxParams) -> TxParams {
+    parts(objects, l, p).pop().expect("at least one part").params
+}
+
 /// One part, or two for a hybrid picture with a robust preview (PROTOCOL 3.3).
 pub fn parts(objects: &[&[u8]], l: &Layout, p: &TxParams) -> Vec<TxPart> {
     let sizes: Vec<usize> = objects.iter().map(|o| o.len()).collect();
@@ -351,6 +390,7 @@ pub fn parts(objects: &[&[u8]], l: &Layout, p: &TxParams) -> Vec<TxPart> {
         // the preview's more robust modem keeps its own default target
         let mut pp = TxParams { modem: robust.clone(), papr_db: None, ..p.clone() };
         pp.depth = if needs_long { pp.default_depth() } else { 1 };
+        pp.auto_depth = false;
         let rest: Vec<usize> = (1..objects.len()).collect();
         let rest_repairs = rest.iter().map(|&o| repairs[o]).collect();
         return vec![
@@ -358,7 +398,8 @@ pub fn parts(objects: &[&[u8]], l: &Layout, p: &TxParams) -> Vec<TxPart> {
             TxPart { params: p.clone(), objs: rest, repairs: rest_repairs, first_esi: None, n_packets: None },
         ];
     }
-    vec![TxPart { params: p.clone(), objs: (0..objects.len()).collect(), repairs, first_esi: None, n_packets: None }]
+    let params = fit_depth(p, &sizes, &repairs, None);
+    vec![TxPart { params, objs: (0..objects.len()).collect(), repairs, first_esi: None, n_packets: None }]
 }
 
 /// "Send more" round `more` (>= 1): new repair symbols only (PROTOCOL 9).
@@ -373,7 +414,8 @@ pub fn more_part(objects: &[&[u8]], l: &Layout, p: &TxParams, more: usize, fract
     }
     let n: Vec<usize> = objects.iter().map(|o| (packet::n_source(o.len(), p.packet_size()) as f64 * fraction).ceil() as usize).collect();
     let first: Vec<usize> = (0..objects.len()).map(|o| used[o] + (more - 1) * (n[o] + p.depth)).collect();
-    Ok(vec![TxPart { params: p.clone(), objs: (0..objects.len()).collect(), repairs: vec![fraction; objects.len()],
+    let params = fit_depth(p, &[], &[], Some(&n));
+    Ok(vec![TxPart { params, objs: (0..objects.len()).collect(), repairs: vec![fraction; objects.len()],
                      first_esi: Some(first), n_packets: Some(n) }])
 }
 
@@ -481,7 +523,7 @@ impl PartPlan {
 pub(crate) fn modulate_blocks(m: &RxModem, blocks: &[Vec<u8>]) -> Vec<f64> {
     match m {
         RxModem::Ofdm(o) => blocks.iter().flat_map(|b| o.modulate_block(b)).collect(),
-        RxModem::Fsk(p) => fsk_modulate(&blocks.concat(), p),
+        RxModem::Fsk(p) => fsk_modulate_blocks(blocks, p),
     }
 }
 
@@ -504,7 +546,7 @@ pub fn airtime_objects(objects: &[&[u8]], l: &Layout, p: &TxParams, more: usize,
         let pp = &part.params;
         let n_blocks = schedule(&sizes, &part.repairs, pp, part.first_esi.as_deref(), part.n_packets.as_deref(), None)?.len() / pp.depth;
         let n_segments = n_blocks.div_ceil(pp.blocks_per_segment());
-        let kind = if i + 1 == part_list.len() { pp.postamble_kind(n_segments) } else { None };
+        let kind = if i + 1 == part_list.len() { pp.postamble_kind() } else { None };
         let sync = |k| sync_samples(k) as usize; // a sync signal's length (never negative)
         total += n_segments * sync(pp.header_kind()) + kind.map_or(0, sync) + n_blocks * pp.block_samples();
     }
@@ -529,5 +571,29 @@ mod tests {
         }
         assert_eq!(d("air-16qam"), 24);
         assert_eq!(TxParams::new("narrow-qpsk", None, Some(4), None).unwrap().depth, 4);
+    }
+
+    /// Short content, shallower block (DECISIONS D3): never under 2 packets or 8 symbols, all
+    /// the packets still in one block; a long content, a depth given and the other profiles
+    /// stay as they were. The plan's airtime is the signal's.
+    #[test]
+    fn short_content_takes_a_shallow_block() {
+        let l = crate::header::Layout { mode: crate::picture::LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+        let sent = |m: &str, depth: Option<usize>, bytes: usize| {
+            let data: Vec<u8> = (0..bytes).map(|i| (i * 7) as u8).collect();
+            let p = TxParams::new(m, None, depth, None).unwrap();
+            let stream = crate::tx_stream::TxStream::new(&[&data], &l, crate::packet::CODEC_FILE, &p, 0, 0.3).unwrap();
+            let plan = super::airtime_objects(&[&data], &l, &p, 0, 0.3).unwrap();
+            assert_eq!(plan, stream.total_samples() as f64 / super::SR, "{m} {bytes}");
+            (super::sent_params(&[&data], &l, &p).depth, stream.timeline().len())
+        };
+        for m in ["fsk4", "narrow-bpsk", "narrow-qpsk", "narrow-16qam"] {
+            assert_eq!(sent(m, None, 35), (2, 1), "{m}");
+        }
+        assert_eq!(sent("narrow-bpsk", None, 250), (4, 1)); // 3 source packets + 1
+        assert_eq!(sent("narrow-4096qam", None, 35), (3, 1)); // (2 would be 6 symbols)
+        assert_eq!(sent("narrow-bpsk", None, 2000).0, 8);
+        assert_eq!(sent("narrow-bpsk", Some(8), 35), (8, 1));
+        assert_eq!((sent("room-qpsk", None, 35).0, sent("air-16qam", None, 35).0), (4, 24));
     }
 }

@@ -111,6 +111,7 @@ How to read:
 | E51 | 12-14 | Picture codecs under lost symbols at equal bytes (ROADMAP E37) | no repair, 156 B symbols, 640x480: whole AV1 35.3 / AV1 + 5 % thumbnail 34.9 / JPEG 2000 30.3 / JPEG+RST 28.4 / JPEG XL 30.2 dB; cut to 10 %: 9.9 / 23.4 / 23.0 / 10.3; loss 5 %: 11.2 / 19.8 / 19.9 / 17.5; bursts: 15.0 / 23.1 / 22.5 / 19.2; the same share works at 320x240 and 160x120 |
 | E52 | 12-16 | Black-and-white documents: JBIG2 generic regions against AV1, WebP, G4; rows left after losses | clean 3.3-4.9x smaller than AV1 grey q30, photos cropped to the sheet 1.3-2.0x (with a 3 x 3 median 1.9-2.9x), with their background up to 1.7x BIGGER; exact rows 0 wrong of 320 holes; text, 5 % of packets lost: 13 % of the rows in 1 strip, 49 % in 8, 62 % in 15 |
 | E53 | 12-16 | "Looks like a document": a rule for offering codec 4 | flat paper + print cells >= 1.05, little colour: 2 of 899 ordinary photos offered wrongly (720p), full-page documents yes, pages with much around them no |
+| E54 | 12-16 | Short messages: 4-FSK's steady tone, a shallow block, the fast postamble | the tone was zero padding without a scrambler (11.1 of 22.9 s); "Привіт" fsk4 22.9 -> 12.4 s, narrow-bpsk 18.5 -> 7.2, narrow-qpsk 12.5 -> 5.7; with the start cut off fsk4 needs 9 dB on ssb instead of 0 |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -3758,3 +3759,43 @@ checked on all 900, AV1 quality 50 with the preview:
 Not offered: the notice, the receipt, the note on a door and the photographed map, all with a
 table or a street around the page. Cropped to the page they were not measured here. A missed
 offer costs one tap by hand, a wrong one is only a line on the preview.
+
+### E54 Short messages: the steady tone and the airtime (DECISIONS C4, D3, PROTOCOL 6.2)
+
+2026-12-16. The author: fsk4 sends a long carrier between the header and a picture's data, and
+short texts take too long. Simulated; 35 bytes ("Привіт" as a text message), one source packet.
+
+**The tone** was the zeros that fill a packet: fsk4 had no scrambler, 00 = 1000 Hz. 2.8 s in the
+preview of a 320x240 AV1 picture, 11.1 of the 22.9 s of the message. With the OFDM scrambler the
+longest steady tone in the first 40 s is 0.1 s (a segment's preamble).
+
+**The airtime**, s: default depth -> a block as deep as its packets (2) -> and the fast postamble:
+fsk4 22.9 -> 14.7 -> 12.4, narrow-bpsk 18.5 -> 9.6 -> 7.2, narrow-qpsk 12.5 -> 8.1 -> 5.7.
+
+**The price.** Messages received, % of 24, 30 ppm, peak SNR, heard from the start:
+
+| modem, channel | version | 0 dB | 3 | 6 | 9 | 12 |
+|---|---|---|---|---|---|---|
+| fsk4, ssb | all | 100 | 100 | 100 | 100 | 100 |
+| fsk4, fm_fading | 4 copies / 2 / 2 + fast postamble | 4 / 12 / 0 | 100 / 92 / 75 | 100 | 100 | 100 |
+| fsk4, hf_moderate | the same | 0 | 12 / 21 / 8 | 75 / 58 / 38 | 100 / 88 / 96 | 100 |
+| narrow-bpsk, fm_fading | 8 / 2 / 2 + fast | 0 | 0 | 100 / 96 / 96 | 100 | 100 |
+| narrow-bpsk, hf_moderate | the same | 0 | 0 / 8 / 4 | 58 / 58 / 54 | 100 / 96 / 92 | 100 |
+| narrow-qpsk, fm_fading | the same | 0 | 0 | 0 | 100 / 79 / 88 | 100 |
+| narrow-qpsk, hf_moderate | the same | 0 | 0 / 4 / 4 | 4 / 25 / 25 | 62 / 50 / 46 | 100 / 92 / 92 |
+
+With the first 1.2 s cut off (only the postamble is left), robust -> fast postamble, 2 copies:
+
+| modem | channel | 0 dB | 3 | 6 | 9 | 12 | 15 |
+|---|---|---|---|---|---|---|---|
+| fsk4 | ssb | 100 -> 0 | 100 -> 0 | 100 -> 4 | 100 -> 96 | 100 | 100 |
+| fsk4 | fm_fading | 12 -> 0 | 92 -> 0 | 96 -> 0 | 100 -> 4 | 100 -> 88 | 100 -> 96 |
+| fsk4 | hf_moderate | 0 | 17 -> 0 | 58 -> 0 | 92 -> 42 | 100 -> 71 | 100 -> 83 |
+| narrow-bpsk | ssb | 0 | 96 -> 0 | 100 -> 0 | 100 | 100 | 100 |
+| narrow-bpsk | fm_fading | 0 | 0 | 92 -> 0 | 96 -> 21 | 96 | 96 |
+| narrow-qpsk | ssb | 0 | 0 | 96 -> 0 | 100 | 100 | 100 |
+| narrow-qpsk | fm_fading | 0 | 0 | 0 | 79 -> 17 | 100 -> 83 | 100 |
+
+So the fast postamble costs a message heard from its start little (24 trials: +-10 % is chance),
+but it no longer saves one whose start was lost near the threshold, most of all on fsk4.
+Not tested live.

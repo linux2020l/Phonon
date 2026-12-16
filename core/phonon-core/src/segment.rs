@@ -16,7 +16,7 @@ use crate::ofdm_rx::DemodResult;
 use crate::chase;
 use crate::rx::{add_air, buffer_len, channel_prior, codeword_llrs, fec_decode_block, fec_decode_buffers, BlockParams, Event,
                 RxState};
-use crate::signals::{fsk_demodulate_block, FskParams};
+use crate::signals::{fsk_demodulate_data, FskParams};
 
 pub const MAX_TIMING_STEP: f64 = 48.0;
 pub const MIN_RESIDUAL_HZ: f64 = 0.05;
@@ -77,7 +77,7 @@ impl RxModem {
             RxModem::Ofdm(m) => m.demodulate_block(samples, start as usize, n_bytes, df, ratio,
                                                    prior.map(|(h, l)| (h.as_slice(), l.as_slice())))
                 .map_err(|_| ()),
-            RxModem::Fsk(p) => fsk_demodulate_block(samples, start as usize, n_bytes, p, df)
+            RxModem::Fsk(p) => fsk_demodulate_data(samples, start as usize, n_bytes, p, df)
                 .map(|(data, quality, timing_offset, llr)| DemodResult {
                     data, quality, timing_offset, llr, residual_hz: 0.0, channel: vec![],
                     channel_looks: vec![], snr_db: None,

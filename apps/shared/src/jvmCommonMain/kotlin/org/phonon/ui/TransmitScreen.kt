@@ -398,7 +398,7 @@ internal fun CodecHint(modifier: Modifier) {
     else if (t.cropHint) PicTag(tr("Larger than AV1. Tap to crop to the page"), modifier) { t.editing = true }
 }
 
-internal val CODECS = listOf("av1" to "AV1", "bw" to "B/W", "webp" to "WebP (whole)")
+internal val CODECS = listOf("av1" to "AV1", "bw" to "B/W", "webp" to "WebP")
 internal const val CLEAN_NOTE = "removes grain, and one-pixel lines too"
 
 /** The picture's form as three choices (TxModel.setPictureForm). What a codec does not have

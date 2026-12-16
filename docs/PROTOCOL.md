@@ -147,12 +147,10 @@ Receiver behaviour (reference): when a one-segment part's preamble AND postamble
 heard, their distance over the sent one is the clock ratio (error ~3 ppm): a candidate of
 the clock search on the first blocks, and the clock of the second pass if none was found.
 
-Transmitter policy (`TxParams.postamble`, None = auto), not for analog:
-- the last part has ONE segment: a postamble in the part's own header kind (fast 0.65 s,
-  robust 2.97 s): without it such a transmission cannot be joined late at all;
-- longer: a fast-header postamble (0.65 s): an end
-  marker that also carries the last segment's header when the channel lets the fast
-  header through (a robust one would cost 3 s where a preamble comes every 30 s anyway).
+Transmitter policy (`TxParams.postamble`, None = auto), not for analog: one postamble, in the
+air kind for the air-header modems (air-\*, room-\*), else in the fast kind (0.65 s), whatever
+the length. Until TX-18 a transmission of one segment had it in its own header kind, 2.97 s
+for the robust modems (DECISIONS C4).
 
 ## 4. Preamble (`sync.rs`, `signals.rs`)
 
@@ -256,8 +254,10 @@ else 1 / the symbol's pilot scatter relative to the median symbol, at most 1).
 
 ### 6.2 4-FSK (`fsk4`, id 0)
 
-250 baud (192 samples), 2 bits per symbol MSB first, tones `1000 + 250 * GRAY[v]` Hz,
-continuous phase sine (inclusive running sum, 4), no hopping. All blocks of a segment are
+Each block's bytes are XORed with the scrambler of 6.3 (`S[i]`, i = byte index in the block,
+restarted every block; since TX-18 / RX-32: the zeros that fill a packet were a steady 1000 Hz
+tone for up to 11 s). Then 250 baud (192 samples), 2 bits per symbol MSB first, tones
+`1000 + 250 * GRAY[v]` Hz, continuous phase sine (inclusive running sum, 4), no hopping. All blocks of a segment are
 modulated as ONE continuous-phase signal (no phase jumps between blocks) with 1 ms
 (48-sample) fades at its start and end. 500 bit/s raw.
 
@@ -379,6 +379,9 @@ Defaults are transmitter policy (the header carries the actual choice). Default
 depth: the profile's `default_depth` (narrow 8 since TX-12, DECISIONS D3; the others 4),
 or for a profile with `min_block_symbols` (air: 8): the smallest of 4, 6, 8, 12,
 16, 24, 32, 48, 64 whose block has at least that many OFDM symbols.
+Short content on fsk4 and narrow-\* (since TX-18): when all its packets (source + repair, at
+least 2) fit into a shallower block than the default, D = that number, but a block of at least
+8 OFDM symbols; before, the rest of the block was more repair packets.
 
 ## 7. FEC and interleaving
 

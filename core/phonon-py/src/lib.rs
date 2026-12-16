@@ -198,7 +198,11 @@ fn fsk_params(header: bool) -> ic::signals::FskParams {
 
 #[pyfunction]
 fn fsk_modulate(data: &[u8], header: bool) -> Vec<f64> {
-    ic::signals::fsk_modulate(data, &fsk_params(header))
+    if header {
+        return ic::signals::fsk_modulate(data, &fsk_params(true));
+    }
+    // a data block as on air: scrambled
+    ic::signals::fsk_modulate_blocks(&[data.to_vec()], &fsk_params(false))
 }
 
 /// (data, quality, timing offset, llr) or None (audio too short), as FskModem.demodulate_block.
@@ -206,7 +210,8 @@ fn fsk_modulate(data: &[u8], header: bool) -> Vec<f64> {
 fn fsk_demodulate_block<'py>(py: Python<'py>, samples: Vec<f64>, start: usize, n_bytes: usize,
                              header: bool, freq_offset_hz: f64)
                              -> Option<(Bound<'py, PyBytes>, Vec<f64>, f64, Vec<f64>)> {
-    ic::signals::fsk_demodulate_block(&samples, start, n_bytes, &fsk_params(header), freq_offset_hz)
+    let demodulate = if header { ic::signals::fsk_demodulate_block } else { ic::signals::fsk_demodulate_data };
+    demodulate(&samples, start, n_bytes, &fsk_params(header), freq_offset_hz)
         .map(|(d, q, t, l)| (PyBytes::new(py, &d), q, t, l))
 }
 
