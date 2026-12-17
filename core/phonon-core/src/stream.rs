@@ -27,7 +27,7 @@ use std::time::Instant;
 use crate::doppler::Dewarper;
 use crate::header::{Header, Kind, Layout};
 use crate::receiver::{self, data_freq_offset, header_kind, make_result, n_objects, sync_samples, PartParams,
-                      ReceiveResult, Sync, MIN_PREAMBLE_SCORE};
+                      ReceiveResult, Sync, WEAK_PREAMBLE_SCORE};
 use crate::analog;
 use crate::rx::{Event, Locked, RxMemory, RxState, SharedState};
 use crate::segment::{DoneBlock, Rescue, RxModem, SegmentDecoder, MAX_TIMING_STEP};
@@ -535,10 +535,12 @@ impl BandReceiver {
         if hi - lo < self.pre_len {
             return vec![];
         }
-        syncmod::find_all_preambles(&b.data[lo as usize..hi as usize], syncmod::DETECT_THRESHOLD).into_iter()
+        // weak preambles too (receiver::search_keeps): each caller drops one whose header does
+        // not decode (weak_unconfirmed), as the batch receiver does
+        syncmod::find_all_preambles(&b.data[lo as usize..hi as usize], WEAK_PREAMBLE_SCORE).into_iter()
             .map(|s| Sync { start: s.start as i64 + lo + b.base, score: s.score, freq_offset_hz: s.freq_offset_hz,
                             fast_header: s.fast_header, span: None })
-            .filter(|s| s.score >= MIN_PREAMBLE_SCORE && lo_abs <= s.start && s.start < hi_abs
+            .filter(|s| receiver::search_keeps(s.score, s.fast_header) && lo_abs <= s.start && s.start < hi_abs
                     && s.start + self.pre_len <= b.end())
             .collect()
     }
@@ -556,6 +558,11 @@ impl BandReceiver {
         let (h, timing) = receiver::read_header(&self.buf.data, &local, self.ultra, &mut nv);
         self.newer = receiver::newer_version(h.as_ref(), &nv);
         (h, timing)
+    }
+
+    /// A weak preamble whose header (nor a newer one) did not decode: as if never found.
+    fn unconfirmed(&self, s: &Sync, h: &Option<Header>) -> bool {
+        receiver::weak_unconfirmed(s.score, h) && self.newer.is_none()
     }
 
     fn preamble_event(&self, s: &Sync, h: &Option<Header>) -> Event {
@@ -576,6 +583,9 @@ impl BandReceiver {
             }
             let (h, timing) = self.read_header(&s);
             self.searched_to = s.start + self.pre_len;
+            if self.unconfirmed(&s, &h) {
+                continue;
+            }
             Self::emit(sh, self.preamble_event(&s, &h));
             let Some(h) = h else { continue };
             if Some(h.image_id) == self.done_image {
@@ -1028,18 +1038,21 @@ impl BandReceiver {
             return false; // wait for the audio
         }
         let cands = self.search(at - tol, at + tol);
-        if !cands.is_empty() {
-            // max by score, the first one on a tie
-            let mut s = cands[0].clone();
-            for c in &cands[1..] {
-                if c.score > s.score {
-                    s = c.clone();
-                }
+        // max by score, the first one on a tie
+        let mut best: Option<Sync> = None;
+        for c in cands {
+            if best.as_ref().is_none_or(|b| c.score > b.score) {
+                best = Some(c);
             }
+        }
+        if let Some(s) = best {
             if !self.header_ready(&s) {
                 return false;
             }
             let (h, timing) = self.read_header(&s);
+            if self.unconfirmed(&s, &h) {
+                return self.no_next_preamble(at, sh, results);
+            }
             self.session.as_mut().unwrap().syncs += 1;
             Self::emit(sh, self.preamble_event(&s, &h));
             if let Some(h) = h {
@@ -1080,7 +1093,12 @@ impl BandReceiver {
             self.finalize(None, sh, results);
             return true;
         }
-        // no preamble where the next segment would start
+        self.no_next_preamble(at, sh, results)
+    }
+
+    /// No preamble where the next segment would start (at): a full segment is followed by
+    /// a guessed one at that place, once; otherwise the transmission ends.
+    fn no_next_preamble(&mut self, at: i64, sh: &mut Shared, results: &mut Vec<Done>) -> bool {
         let sess = self.session.as_ref().unwrap();
         if sess.n_blocks == sess.part.as_ref().unwrap().bps && !sess.inferred {
             let ghost = Sync { start: at, score: 0.0, freq_offset_hz: sess.df, fast_header: None, span: None };
@@ -1943,5 +1961,53 @@ mod tests {
         assert!(need(&clean, 90_000, 310_000), "a lost segment between clean ones");
         assert!(need(&clean, 350_000, 450_000), "the end after the last clean segment");
         assert!(need(&[], 0, 100_000), "no clean segment");
+    }
+
+    /// RX-34 (DESIGN E57): a weak preamble (score below MIN_PREAMBLE_SCORE) counts when its
+    /// header decodes: an fsk4 transmission whose every preamble is weak decodes in both
+    /// receivers; a weak preamble with no header after it is not a preamble at all.
+    #[test]
+    fn a_weak_preamble_counts_only_with_its_header() {
+        use crate::channel::{active_power, Channel, ChannelParams};
+        use crate::receiver::{search_keeps, ReceiveError, MIN_PREAMBLE_SCORE};
+        let p = TxParams::new("fsk4", None, None, None).unwrap();
+        let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+        let payload: Vec<u8> = (0..600u32).map(|i| (i * 7 % 251) as u8).collect();
+        let (sig, _) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap();
+        let pad = vec![0.0; SR as usize];
+        let x = [pad.clone(), sig.clone(), pad.clone()].concat();
+        let power = active_power(&x);
+        let noisy = |x: &[f64], snr: f64, seed: u64| Channel::run(ChannelParams { snr_db: Some(snr), signal_power: power,
+                                                                                  seed, ..Default::default() }, x);
+        let weak = |y: &[f64]| {
+            let f = syncmod::find_all_preambles(y, WEAK_PREAMBLE_SCORE);
+            !f.is_empty() && f.iter().all(|s| s.score < MIN_PREAMBLE_SCORE)
+        };
+        // the highest SNR (0.5 dB steps) where every preamble is weak
+        let (snr, y) = (0..16).map(|i| -3.0 - 0.5 * i as f64).map(|snr| (snr, noisy(&x, snr, 3)))
+            .find(|(_, y)| weak(y)).expect("an SNR with only weak preambles");
+        let r = receiver::receive(&y, false, None).result
+            .unwrap_or_else(|e| panic!("{snr} dB, batch: {e:?}"));
+        assert_eq!(r.payload(), Some(&payload), "{snr} dB, batch");
+        let mut rx = StreamReceiver::new(true, false, None);
+        feed_all(&mut rx, &y);
+        rx.flush();
+        assert!(dones(rx.take_events()).iter().any(|d| d.result.as_ref().is_some_and(|r| r.payload() == Some(&payload))),
+                "{snr} dB, stream");
+        // only the first preamble, nothing after it: found by the search, kept by neither receiver
+        let pre = crate::signals::preamble(false).len();
+        let start = SR as usize + (0.3 * SR) as usize;
+        let mut lone = x.clone();
+        lone[start + pre..].iter_mut().for_each(|v| *v = 0.0);
+        let y = (1..40).map(|seed| noisy(&lone, snr, seed))
+            .find(|y| syncmod::find_all_preambles(y, WEAK_PREAMBLE_SCORE).iter()
+                .any(|s| s.score < MIN_PREAMBLE_SCORE && search_keeps(s.score, s.fast_header)))
+            .expect("a weak preamble with a clear blip");
+        assert!(matches!(receiver::receive(&y, true, None).result, Err(ReceiveError::NoPreamble)));
+        let mut rx = StreamReceiver::new(true, false, None);
+        feed_all(&mut rx, &y);
+        rx.flush();
+        assert!(!rx.take_events().iter().any(|e| matches!(e, StreamEvent::Rx(Event::Preamble { .. }))),
+                "the stream receiver reported a header-less weak preamble");
     }
 }

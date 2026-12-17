@@ -179,9 +179,11 @@ Test vectors: `preamble_robust`, `preamble_fast` (17); from this text:
 
 Receiver behaviour: coarse search on a 6 kHz decimated copy (share of band energy on
 the 7 expected tones, per slot, 5 ms hop, +-300 Hz offset in 5 Hz steps, threshold
-0.3), refinement on 48 kHz (joint timing / offset correlation, then offset from the
+0.15), refinement on 48 kHz (joint timing / offset correlation, then offset from the
 phase turn within the tones, then timing from the blip's matched filter, which also
-gives its direction). Details in `sync.rs`'s module comment.
+gives its direction). Details in `sync.rs`'s module comment. A preamble scoring 0.3 or
+more is trusted on its own; one from 0.15 to 0.3 only with a clear blip and a header that
+decodes (RX-34, DESIGN E57: ~4 dB lower, and speech or noise found that weak is dropped).
 
 ## 5. Segment header (`header.rs`)
 
@@ -841,7 +843,8 @@ contain a steady tone near 7 kHz for 100 ms (no carrier can sit there: 6.3).
 
 Not normative, but what the reference receiver relies on:
 
-1. Audible path: dewarp (14), find all preambles (score >= 0.3), read the header after
+1. Audible path: dewarp (14), find all preambles (score >= 0.3, or >= 0.15 with a clear
+   blip and a header that decodes, 4), read the header after
    each (kind from the blip, fast = the fast or the air header; if unclear or failing,
    the other kinds; robust header
    retried at -4, -8, -6, -2, -10, +2 ms in reverberant rooms). If nothing: the ultra

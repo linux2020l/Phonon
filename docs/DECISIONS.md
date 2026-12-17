@@ -629,6 +629,21 @@ transmission; one extra demodulation of a first block, only when the two offsets
 live 185: 8 different, none worse; sim 240 identical; stream.rs test
 the_segments_before_the_first_header_heard_are_decoded fails without (1).
 
+### C12. Weak preambles count with their header (receiver only, 2026-12-17, RX-34, E57)
+**Decision**: the preamble search reports preambles down to score 0.15 (was 0.3). One from
+0.15 to 0.3 is kept only with a clear blip and a header that decodes (or one naming a newer
+version); otherwise it is as if not found, in both receivers. From 0.3 up nothing changes.
+**Why**: E57: after TX-19 the preamble (score 0.3) was fsk4's limit, 2 dB above its data;
+the search finds accurate preambles ~4 dB lower, and the robust header reads there.
+**Rejected**: (a) only a lower threshold: 87 false findings an hour on the live corpus,
+each a header-less "segment start" for RX-33's rules; (b) a frequency-offset gate (real
+SSB offsets are large); (c) 0.12 or lower: false findings in fsk4's own data.
+**Cost**: one header read per weak finding with a clear blip (~5 / h on the corpus); a
+weak preamble whose header fails is lost (as before, when it was not found at all).
+**Evidence**: E57: headers 3-6 dB lower (fsk4 awgn -2 -> -6, fm 1 -> -3), fsk4 data on fm
+1 -> -1; `stream_regress` live 185 and sim 240 the same; stream.rs test
+a_weak_preamble_counts_only_with_its_header (fails without: every preamble there is weak).
+
 ## D. Error protection
 
 ### D1. LDPC (rate 1/2, 2/3, 7/8) with soft decisions, the only packet FEC

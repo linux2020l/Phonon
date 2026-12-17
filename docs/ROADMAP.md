@@ -785,6 +785,14 @@ against a 4-FSK in the same band at equal airtime; a modem only if it wins.
   first packet, no header at all (each has a cost: search CPU and false alarms, a later
   layout, guessing); they return with the slow (chirp) modes, whose header must be
   rethought anyway (a 40-byte header is ~27 s at SF10).
+  Measured (DESIGN E57, header only): CA-polar L=8 beats hard RS(40,24) by 2-6 dB at
+  2.24 s and equals it at 1.60 s (200 bits); the header has a 2 dB margin over fsk4's data
+  after RX-34, more on the other modems: the candidate is 19 bytes + 5G's CA-polar,
+  ~200-240 bits (1.6-1.9 s).
+- **The postamble in the robust kind** for the robust-header modems (E57: its fast header
+  reads 8-15 dB above the segment headers, never on fm fsk4 / hf_poor; RX-33's late join
+  and "guessing" lean on it): +2.3 s per transmission today, ~+1.3 s with the short header;
+  with the short header, one version bump.
 - Review the packet / header / segment layout once more; remove the reserved header bytes
   16 and 17 (the custom band) with one version bump (byte 3, the RS parity until
   2026-12-10, carries the redundancy version `rv` since 2026-12-12, DECISIONS D5).

@@ -12,7 +12,25 @@ use crate::rx::{SharedState, BlockParams, Event, Locked, MemoryNote, RxMemory, R
 use crate::segment::{RxModem, SegmentDecoder, MAX_TIMING_STEP};
 use crate::{analog, doppler, image, ofdm, signals, sync, ultra};
 
+/// A preamble at least this strong is trusted on its own, also without a header (the
+/// segment then keeps the last header's settings, RX-33).
 pub const MIN_PREAMBLE_SCORE: f64 = 0.3;
+/// A weaker one, down to this score, counts only with a clear blip AND a header that
+/// decodes (RX-34, DESIGN E57). Found this weak, a preamble's timing (+-1.3 ms) and offset
+/// (+-2 Hz) are still right, and the robust header reads ~4 dB below the score 0.3 (fsk4,
+/// simulated); but on the live corpus 87 such findings an hour are speech or noise, 95 %
+/// of them with an unclear blip, the rest stopped by the header's RS + CRC.
+pub const WEAK_PREAMBLE_SCORE: f64 = 0.15;
+
+/// The search's filter: a strong preamble, or a weak one whose blip is clear.
+pub fn search_keeps(score: f64, fast_header: Option<bool>) -> bool {
+    score >= MIN_PREAMBLE_SCORE || (score >= WEAK_PREAMBLE_SCORE && fast_header.is_some())
+}
+
+/// A weak preamble whose header did not decode: not a preamble at all.
+pub fn weak_unconfirmed(score: f64, header: &Option<Header>) -> bool {
+    score < MIN_PREAMBLE_SCORE && header.is_none()
+}
 pub const GAP_S: f64 = 0.02;
 pub const SYNC_INTERVAL_S: f64 = 30.0;
 pub const MAX_CLOCK_PPM: f64 = 300.0;
@@ -373,17 +391,24 @@ enum Target<'a> {
 
 fn receive_band_inner(samples: &[f64], listening: bool, target: Target,
                       ultra: bool, events: &mut Vec<Event>) -> Result<ReceiveResult, ReceiveError> {
-    let mut syncs: Vec<Sync> = sync::find_all_preambles(samples, sync::DETECT_THRESHOLD).into_iter()
-        .filter(|s| s.score >= MIN_PREAMBLE_SCORE)
+    let found = sync::find_all_preambles(samples, WEAK_PREAMBLE_SCORE).into_iter()
+        .filter(|s| search_keeps(s.score, s.fast_header))
         .map(|s| Sync { start: s.start as i64, score: s.score, freq_offset_hz: s.freq_offset_hz,
-                        fast_header: s.fast_header, span: None })
-        .collect();
+                        fast_header: s.fast_header, span: None });
+    let (mut syncs, mut headers, mut newer) = (vec![], vec![], vec![]);
+    for s in found {
+        let mut nv: Vec<Newer> = vec![];
+        let h = read_header(samples, &s, ultra, &mut nv);
+        if weak_unconfirmed(s.score, &h.0) && nv.is_empty() {
+            continue; // a weak preamble without a header (nor a newer one): as if never found
+        }
+        syncs.push(s);
+        headers.push(h);
+        newer.push(nv);
+    }
     if syncs.is_empty() {
         return Err(ReceiveError::NoPreamble);
     }
-    let mut newer: Vec<Vec<Newer>> = vec![vec![]; syncs.len()];
-    let mut headers: Vec<(Option<Header>, f64)> = syncs.iter().zip(newer.iter_mut())
-        .map(|(s, nv)| read_header(samples, s, ultra, nv)).collect();
     let headers_ok = headers.iter().filter(|h| h.0.is_some()).count();
     let only = match &target { Target::State { image_id, .. } => Some(*image_id), _ => None };
     let good: Vec<usize> = (0..headers.len())

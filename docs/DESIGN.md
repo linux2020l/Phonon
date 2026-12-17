@@ -114,6 +114,7 @@ How to read:
 | E54 | 12-16 | Short messages: 4-FSK's steady tone, a shallow block, the fast postamble | the tone was zero padding without a scrambler (11.1 of 22.9 s); "Привіт" fsk4 22.9 -> 12.4 s, narrow-bpsk 18.5 -> 7.2, narrow-qpsk 12.5 -> 5.7; with the start cut off fsk4 needs 9 dB on ssb instead of 0 |
 | E55 | 12-17 | The audio before the first header heard; a header-less preamble's frequency | live ultra-bpsk through rooms: the audio before a late first header was never read (post-processing declined at > 10 % missing) and a weak preamble's -20.8 Hz (headers +0.4) turned a +3.5 dB segment into noise; look back + "both offsets, the better wins": first receptions 40 -> 63, 44 -> 52, 56 -> 60 of 71; live 8 different, none worse; sim identical |
 | E56 | 12-17 | fsk4 with LDPC 1/2 instead of 7/8 | with 7/8 no better than narrow-bpsk on fading / HF; with 1/2 0 dB fm and fm_fading, -3 ssb, 1-4 HF (narrow-bpsk 4-12), 2.7x its airtime; works on hf_poor now, not on hf_disturbed; short texts unchanged (12.4 s) |
+| E57 | 12-17 | Header vs data again after TX-19; weak preambles; header codes | fsk4's data now 2 dB below its header, and the preamble (score 0.3) the limit; the search finds accurate preambles to score 0.15 (~4 dB lower), 87 / h false on the live corpus, 95 % with an unclear blip; RX-34 takes a weak one only with a clear blip and a decoded header: headers 3-6 dB lower, live / sim identical. Postamble (fast kind) 8-15 dB worse than the segment headers. CA-polar beats hard RS(40,24) by 2-6 dB at 2.24 s, equals it at 1.60 s |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -3889,3 +3890,77 @@ Short messages are unchanged: a 35-byte text is 12.4 s either way (the block is 
 as its packets, D3); a 4 kB picture 108 -> 179 s. `tx_check hash`: 320 / 332 identical, the
 12 fsk4 cases changed. The apps' modem text no longer says "NOT for HF": works on FM, SSB and
 HF from ~0-4 dB, not on disturbed HF.
+
+### E57 Header vs data after TX-19; weak preambles (RX-34, DECISIONS C12); header codes
+
+2026-12-17. After TX-19 (fsk4 LDPC 1/2) is the header still not the bottleneck (E9)? And
+how much shorter could a soft-decoded header be (ROADMAP 6)? Scripts and results in
+`out/e9/` (not in git): `e9_rerun.py` (E9 with the core: preambles found / headers read /
+transmissions decoded, ~80 s transmissions, 6 per point, 30 ppm), `pre_threshold.py`,
+`corpus_low_score.py` + `corpus_gates.py`, `header_codes.py`.
+
+**1. E9 again (RX-33)**, SNR (dB) from which >= 90 % succeed:
+
+| scenario | preamble | header | data | postamble header |
+|---|---|---|---|---|
+| awgn fsk4 | -2 | -2 | **-4** | 6 |
+| fm fsk4 (peak) | 1 | 1 | 1 | never |
+| fm_fading fsk4 (peak) | 1 | 1 | **-1** | 13 |
+| fm narrow-bpsk (peak) | 2 | 2 | 6 | 12 |
+| ssb narrow-qpsk | -6 | -6 | 2 | 6 |
+| ssb narrow-16qam (fast header) | -6 | 2 | 10 | 4 |
+| hf_moderate / hf_poor narrow-bpsk | 0 / 0 | 0 / 0 | 6 / 6 | 9 / never |
+| room9 room-bpsk / room11 air-16qam (air header) | 0 / 5 | 0 / 5 | 18 / 32 | 0 / 5 |
+
+fsk4's data now decodes below its header, and in every point a found preamble's header was
+read: the preamble (receiver: score >= 0.3) was the limit, not the header. The postamble's
+header is always the fast kind (PROTOCOL 3.5): 8-15 dB worse than the segment headers on
+the robust-header modems, never read on fm fsk4 and hf_poor (RX-33's late join and a future
+"guessing" lean on it).
+
+**2. Weak preambles.** `sync::find_all_preambles` at a lower coarse threshold, fsk4, 4
+transmissions x 3 preambles per point: found from awgn -8 (0.15) instead of -4 (0.3), fm
+-4/-5 instead of 0, fm_fading -4 instead of 0. Found that weak they are accurate: start
++-60 samples (1.3 ms; a robust header symbol is 16 ms), offset +-2 Hz, blip clear in 27 of
+29. No false finding in 1 h of white noise nor in the fsk4 data down to 0.15 (0.12: 1-2 per
+transmission at high SNR, 0.1: tens). **But the live corpus** (166 recordings, 7.45 h):
+646 findings from 0.15 to 0.3 apart from any real preamble (87 / h; one 814 s recording 387:
+speech / music), 95 % with an unclear blip and offsets spread over +-300 Hz; 34 with a clear
+blip (4.6 / h).
+**Change (RX-34)**: the search goes down to 0.15; a preamble below 0.3 counts only with a
+clear blip AND a header that decodes (RS + CRC; or one naming a newer version), in both
+receivers; else it is as if not found (no event, no header-less segment start, no RX-33
+offset). A strong one (>= 0.3) behaves as before. Cost: one header read per weak finding
+(~5 / h on the corpus). E9 with RX-34:
+
+| scenario | header RX-33 -> RX-34 | data RX-33 -> RX-34 |
+|---|---|---|
+| awgn fsk4 | -2 -> -6 | -4 -> -4 |
+| fm fsk4 (peak) | 1 -> -3 | 1 -> **-1** |
+| fm_fading fsk4 (peak) | 1 -> -3 | -1 -> -1 |
+| fm narrow-bpsk (peak) | 2 -> -4 | 6 -> 6 |
+| fm_fading narrow-bpsk (peak) | 6 -> 0 | 6 -> 6 |
+| ssb narrow-qpsk | -6 -> -10 | 2 -> 2 |
+| hf_moderate / hf_poor narrow-bpsk | 0 / 0 -> -3 / 0 | 6 / 6 -> 6 / 6 |
+
+The header is again stronger than the data everywhere (fsk4 +2 dB). `stream_regress`: live
+185 / 185 and sim 240 / 240 the same.
+
+**3. Header codes** (`header_codes.py`): the robust header's 4-FSK exactly as PROTOCOL 5.2,
+known timing and offset, 300 headers per point, SNR where the frame error rate is <= 10 %:
+
+| code (K = 152 bits incl. CRC-16 for the soft codes) | air | ideal | fm | fm_fading | ssb | hf_moderate |
+|---|---|---|---|---|---|---|
+| RS(40,24) hard (today) | 2.56 s | -8.4 | -7.6 | -4.1 | -6.7 | 0.8 |
+| RS(40,24), ideal erasures | 2.56 s | -8.8 | -7.9 | -4.9 | -7.0 | -0.6 |
+| RS(35,19) hard / erasures (repacked 19 bytes) | 2.24 s | -8.7 / -9.0 | -7.8 / -8.2 | -4.6 / -5.1 | -6.9 / -7.3 | 0.7 / -1.5 |
+| LTE tail-biting conv. K=7, 280 bits | 2.24 s | -9.4 | -8.6 | -4.8 | -7.7 | -2.3 |
+| CA-polar L=8, 280 bits (N 256 + repetition) | 2.24 s | -10.9 | -10.6 | -7.2 | -9.6 | -5.3 |
+| CA-polar, 240 bits (shortened) | 1.92 s | -10.5 | -9.9 | -6.4 | -8.9 | -4.3 |
+| CA-polar, 200 bits (shortened) | 1.60 s | -9.6 | -8.9 | -4.9 | -8.0 | -2.0 |
+
+The polar code wins everywhere (the convolutional code was punctured naively, so its
+shorter lengths are not shown); at 200 bits it is 37 % shorter than today's header and
+still as strong (fm_fading's 1 % point worse: a 150 ms dropout is a larger share of a
+shorter header). Bhattacharyya construction, not 5G's table (a real change would use
+5G's sequence and rate matching). Postponed to the format change (ROADMAP 6).
