@@ -119,7 +119,19 @@
   ],
   [
    "fsk4",
-   "fsk4  (0.5 kbit/s, ~179 s/4 kB)"
+   "fsk4  (0.500 kbit/s, ~179 s/4 kB)"
+  ],
+  [
+   "fsk16",
+   "fsk16  (0.500 kbit/s, ~181 s/4 kB)"
+  ],
+  [
+   "fsk64",
+   "fsk64  (0.188 kbit/s, ~495 s/4 kB)"
+  ],
+  [
+   "fsk256",
+   "fsk256  (0.062 kbit/s, ~1522 s/4 kB)"
   ],
   [
    "air-analog",
@@ -190,10 +202,25 @@
    "description": "OFDM QPSK (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms",
    "info": "OFDM QPSK (air), 1564 carriers x 12.5 Hz, 300-20000 Hz, prefix 20 ms\nFEC by default: ldpc12, air header, depth 12, repair 20%\nhalf the speed of air-16qam, close range; a moving hand did not hurt it in any test"
   },
+  "fsk16": {
+   "analog": false,
+   "description": "16-FSK, 125 baud, tones 500-2500 Hz, constant envelope; one LDPC codeword a block, Costas sync",
+   "info": "16-FSK, 125 baud, tones 500-2500 Hz, constant envelope; one LDPC codeword a block, Costas sync\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL: weak radio signals: from ~-6 dB on SSB, -3 on FM, ~0 on HF fading (simulated, DESIGN E60); not tested live yet"
+  },
+  "fsk256": {
+   "analog": false,
+   "description": "256-FSK, 7.8 baud, tones 500-2500 Hz, constant envelope; one LDPC codeword a block, Costas sync",
+   "info": "256-FSK, 7.8 baud, tones 500-2500 Hz, constant envelope; one LDPC codeword a block, Costas sync\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL: the weakest signals: from ~-16 dB on SSB, -12 on FM, -13 on HF fading (simulated, DESIGN E60); a block lasts 36 s, short texts only; not tested live yet"
+  },
   "fsk4": {
    "analog": false,
    "description": "4-FSK, 250 baud, tones 1000-1750 Hz, constant envelope",
-   "info": "4-FSK, 250 baud, tones 1000-1750 Hz, constant envelope\nFEC by default: ldpc12, robust header, depth 4, repair 10%\nthe most robust and the slowest: FM, SSB and HF down to ~0-4 dB SNR (peak); NOT for disturbed HF (4 ms multipath: use narrow-bpsk; DESIGN E56)"
+   "info": "4-FSK, 250 baud, tones 1000-1750 Hz, constant envelope\nFEC by default: ldpc12, robust header, depth 4, repair 10%\nthe most robust of the live-tested modes: FM, SSB and HF down to ~0-4 dB SNR (peak); NOT for disturbed HF (4 ms multipath: use narrow-bpsk; DESIGN E56)"
+  },
+  "fsk64": {
+   "analog": false,
+   "description": "64-FSK, 31.25 baud, tones 500-2500 Hz, constant envelope; one LDPC codeword a block, Costas sync",
+   "info": "64-FSK, 31.25 baud, tones 500-2500 Hz, constant envelope; one LDPC codeword a block, Costas sync\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL: very weak signals: from ~-11 dB on SSB, -8 on FM and HF fading (simulated, DESIGN E60); a block lasts 12 s; not tested live yet"
   },
   "narrow-1024qam": {
    "analog": false,

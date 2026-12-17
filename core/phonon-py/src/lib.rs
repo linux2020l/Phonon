@@ -145,7 +145,10 @@ fn modem_facts<'py>(py: Python<'py>, name: &str, payload: usize) -> PyResult<Bou
     }
     let p = ic::tx::TxParams::new(name, None, None, None)
         .ok_or_else(|| PyValueError::new_err(format!("unknown modem {name:?}")))?;
+    // an M-FSK modem (mfsk.rs) is no RxModem: SF bits per symbol of M / 2000 Hz seconds
+    let mfsk_rate = ic::mfsk::sf_of(name).map(|sf| sf as f64 * ic::mfsk::BAND_HZ / ic::mfsk::tones(sf) as f64);
     let bit_rate = match ic::segment::RxModem::by_name(name) {
+        _ if mfsk_rate.is_some() => mfsk_rate.unwrap_or_default(),
         Some(ic::segment::RxModem::Ofdm(m)) => {
             let rows = &m.row_bits;
             rows.iter().sum::<usize>() as f64 / rows.len() as f64 * ic::ofdm::SAMPLE_RATE / m.profile.symbol() as f64
@@ -160,8 +163,10 @@ fn modem_facts<'py>(py: Python<'py>, name: &str, payload: usize) -> PyResult<Bou
     d.set_item("fec", p.fec.clone())?;
     d.set_item("depth", p.depth)?;
     d.set_item("repair", p.repair_fraction)?;
-    // the header kind its segments carry (PROTOCOL 5.2): "robust", "fast" or "air"
+    // the header kind its segments carry (PROTOCOL 5.2): "robust", "fast" or "air"; an
+    // M-FSK block carries header C (PROTOCOL 19.3) instead
     d.set_item("header", match p.header_kind() {
+        _ if mfsk_rate.is_some() => "C",
         ic::header::Kind::Robust => "robust",
         ic::header::Kind::Fast => "fast",
         ic::header::Kind::Air => "air",

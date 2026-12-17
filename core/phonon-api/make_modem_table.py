@@ -26,10 +26,14 @@ RANK_BYTES = 4000          # the modems are ranked by their airtime for 4 kB
 DIGITAL = ['fsk4', 'narrow-bpsk', 'narrow-qpsk', 'narrow-16qam', 'room-bpsk', 'room-qpsk', 'room-16qam', 'air-bpsk', 'air-qpsk', 'air-16qam', 'air-64qam', 'air-256qam', 'air-1024qam', 'air-4096qam', 'ultra-bpsk', 'ultra-qpsk', 'ultra-16qam', 'ultra-64qam', 'ultra-256qam', 'air-1024qam-lo64',
            'narrow-64qam', 'narrow-256qam', 'narrow-1024qam', 'narrow-4096qam',
            'room-64qam', 'room-256qam', 'room-1024qam', 'room-4096qam',
-           'ultra-1024qam', 'ultra-4096qam']
+           'ultra-1024qam', 'ultra-4096qam',
+           'fsk16', 'fsk64', 'fsk256']
 ANALOG = ['air-analog']
 DESCRIPTIONS = {
     'fsk4': '4-FSK, 250 baud, tones 1000-1750 Hz, constant envelope',
+    'fsk16': '16-FSK, 125 baud, tones 500-2500 Hz, constant envelope; one LDPC codeword a block, Costas sync',
+    'fsk64': '64-FSK, 31.25 baud, tones 500-2500 Hz, constant envelope; one LDPC codeword a block, Costas sync',
+    'fsk256': '256-FSK, 7.8 baud, tones 500-2500 Hz, constant envelope; one LDPC codeword a block, Costas sync',
     'narrow-bpsk': 'OFDM BPSK (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms',
     'narrow-qpsk': 'OFDM QPSK (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms',
     'narrow-16qam': 'OFDM 16QAM (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms',
@@ -75,7 +79,10 @@ HINTS = {
     'room-16qam': 'speaker -> mic across a room (1-3 m), still air',
     'room-qpsk': 'across a room (1-3 m), robust',
     'room-bpsk': 'the most robust mode in a reverberant room: the only one that decoded at ~2 m',
-    'fsk4': 'the most robust and the slowest: FM, SSB and HF down to ~0-4 dB SNR (peak); NOT for disturbed HF (4 ms multipath: use narrow-bpsk; DESIGN E56)',
+    'fsk4': 'the most robust of the live-tested modes: FM, SSB and HF down to ~0-4 dB SNR (peak); NOT for disturbed HF (4 ms multipath: use narrow-bpsk; DESIGN E56)',
+    'fsk16': 'EXPERIMENTAL: weak radio signals: from ~-6 dB on SSB, -3 on FM, ~0 on HF fading (simulated, DESIGN E60); not tested live yet',
+    'fsk64': 'EXPERIMENTAL: very weak signals: from ~-11 dB on SSB, -8 on FM and HF fading (simulated, DESIGN E60); a block lasts 12 s; not tested live yet',
+    'fsk256': 'EXPERIMENTAL: the weakest signals: from ~-16 dB on SSB, -12 on FM, -13 on HF fading (simulated, DESIGN E60); a block lasts 36 s, short texts only; not tested live yet',
     'narrow-bpsk': 'HF skywave (SSB, 100-1000+ km): the most robust there, ~6 dB on moderate / poor fading (simulated, DESIGN E6)',
     'narrow-qpsk': "HF / radio, twice narrow-bpsk's speed; ~9-12 dB on HF fading",
     'ultra-bpsk': 'EXPERIMENTAL: near ultrasound 17.4-20.4 kHz (inaudible to most adults); most robust of them; speaker -> mic directly, no radio, no Telegram',
@@ -119,7 +126,9 @@ def info_text(modem: str, f: dict) -> str:
 def table() -> dict:
     facts = {m: phonon_core.modem_facts(m, RANK_BYTES) for m in DIGITAL + ANALOG + list(NEURAL)}
     ranked = sorted((facts[m]["airtime_s"], m) for m in DIGITAL)
-    choices = [[m, f"{m}  ({facts[m]['bit_rate'] / 1000:.1f} kbit/s, ~{t:.0f} s/4 kB)"] for t, m in ranked]
+    # below 1 kbit/s three decimals: fsk256's 62.5 bit/s would read "0.1" (the apps show it in bit/s)
+    kbps = lambda r: f"{r / 1000:.3f}" if r < 1000 else f"{r / 1000:.1f}"
+    choices = [[m, f"{m}  ({kbps(facts[m]['bit_rate'])} kbit/s, ~{t:.0f} s/4 kB)"] for t, m in ranked]
     choices += [[m, f"{m}  (ANALOG, experimental; quality = % of detail)"] for m in ANALOG]
     choices += [[m, f"{m}  ({label})"] for m, label in NEURAL.items()]
     modems = {m: {"info": info_text(m, f), "description": DESCRIPTIONS[m],

@@ -502,8 +502,22 @@ private fun FamilyList(fam: String, s: Settings, pulse: () -> Float, picked: () 
         if (folders == null) list.forEach { m -> key(m.id) { PhoneModemRow(m, pulse, picked) } }
         else folders.forEach { f ->
             key(f.key) { PhoneFolderRow(f, f.key == open, pulse) }
-            if (f.key == open) f.modems.forEach { m -> key(m.id) { PhoneModemRow(m, pulse, picked) } }
+            if (f.key == open) {
+                val line = t.fskLineBefore(f)
+                f.modems.forEach { m -> key(m.id) { if (m.id == line) FskLine(12.dp); PhoneModemRow(m, pulse, picked) } }
+            }
         }
+    }
+}
+
+/** The line "FSK ———" above the FSK modes in an open folder (TxModel.fskLineBefore; the
+ *  author, 2026-12-17): 16 dp, so it sets them apart without an empty row. Phone and PC. */
+@Composable
+internal fun FskLine(start: androidx.compose.ui.unit.Dp) {
+    Row(Modifier.fillMaxWidth().height(16.dp).padding(start = start, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("FSK", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(end = 6.dp))
+        androidx.compose.material3.HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 

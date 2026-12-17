@@ -33,11 +33,20 @@ class ModemFoldersTest {
         assertEquals(listOf("narrow-bpsk", "room-qpsk", "air-16qam", "ultra-bpsk"), fs.map { it.chosen.id })
         val radio = fs[0].modems.map { it.id }
         assertEquals("narrow-4096qam", radio.first())          // fastest first
-        assertEquals("fsk4", radio.last())
+        // every FSK in Radio (the author, 2026-12-17), slower than its OFDM: one block at the end,
+        // the line "FSK" above its first
+        val fsk = listOf("fsk4", "fsk16", "fsk64", "fsk256")
+        assertEquals(fsk.sorted(), radio.takeLast(4).sorted())
+        assertEquals("fsk256", radio.last())
+        assertEquals(radio[radio.size - 4], t.fskLineBefore(fs[0]))
+        assertNull(t.fskLineBefore(fs[1]))                  // no FSK in Room: no line
         assertTrue("air-analog" in fs[2].modems.map { it.id } && "air-1024qam-lo64" in fs[2].modems.map { it.id })
         val byMod = t.folders("digital", Settings(groupByModulation = true))!!
         assertEquals("mod:4096QAM", byMod.first().key)      // densest first, as the modes inside
         assertEquals("mod:Analog", byMod.last().key)
+        val fskFolder = byMod.first { it.key == "mod:FSK" }
+        assertEquals(fsk.sorted(), fskFolder.modems.map { it.id }.sorted())
+        assertNull(t.fskLineBefore(fskFolder))              // all FSK: no line
         assertTrue("air-1024qam-lo64" in byMod.first { it.key == "mod:1024QAM" }.modems.map { it.id })
         assertTrue(t.folders("sstv", Settings())!!.size >= 8)  // Martin, Scottie, PD, ...
     }
@@ -97,10 +106,15 @@ class ModemFoldersTest {
             fs.first { it.key == key }.let { f -> t.nameInFolder(f, f.modems.first { it.id == id }) }
         assertEquals("16QAM", name(ch, "ch:radio", "narrow-16qam"))
         assertEquals("FSK4", name(ch, "ch:radio", "fsk4"))
+        assertEquals("FSK16", name(ch, "ch:radio", "fsk16"))
+        assertEquals("FSK256", name(mod, "mod:FSK", "fsk256"))
         assertEquals("1024QAM lo64", name(ch, "ch:close", "air-1024qam-lo64"))
         assertEquals("Room", name(mod, "mod:4096QAM", "room-4096qam"))
         assertEquals("Air lo64", name(mod, "mod:1024QAM", "air-1024qam-lo64"))
         assertEquals("Air", name(mod, "mod:Analog", "air-analog"))
+        // the slow FSK's raw rate in bit/s (the label's "0.062 kbit/s" would read "0.1")
+        assertEquals("62 bit/s", t.modems.first { it.id == "fsk256" }.rawText)
+        assertEquals("500 bit/s", t.modems.first { it.id == "fsk4" }.rawText)
         val pd = t.folders("sstv", Settings())!!.first { it.key == "sstv:PD" }
         assertEquals("120", t.nameInFolder(pd, pd.modems.first { it.id == "sstv-pd-120" }))
     }

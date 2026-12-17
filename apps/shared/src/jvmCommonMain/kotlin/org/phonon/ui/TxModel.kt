@@ -51,7 +51,13 @@ data class ModemChoice(val id: String, val label: String, val family: String, va
     /** The name in a list of [tab] ("digital", "sstv", "fav", ...): in the favourites, which
      *  mix every kind, an SSTV mode says that it is one. */
     fun shownName(tab: String): String = if (tab == "fav" && family == "sstv") "SSTV $listName" else listName
-    val rawText: String get() = rawKbps?.let { if (it >= 10) "%.0f kbit/s".format(java.util.Locale.US, it) else "%.1f kbit/s".format(java.util.Locale.US, it) } ?: ""
+    val rawText: String get() = rawKbps?.let {
+        when {
+            it >= 10 -> "%.0f kbit/s".format(java.util.Locale.US, it)
+            it >= 1 -> "%.1f kbit/s".format(java.util.Locale.US, it)
+            else -> "%.0f bit/s".format(java.util.Locale.US, it * 1000)   // the slow FSK: 500, 188, 63
+        }
+    } ?: ""
 }
 
 /** The recent row: 3 columns x 2 rows of fixed places (the author: at most two rows, and a
@@ -276,10 +282,14 @@ object TxModel {
     // 2026-12-10), the analog line scan last
     private val modulationFolders = listOf("4096QAM", "1024QAM", "256QAM", "64QAM", "16QAM", "QPSK", "BPSK", "FSK", "Analog")
 
-    /** The channel folder of a Phonon modem: fsk4 and narrow = Radio, air (with lo64 and the
-     *  analog line scan) = Close range. */
+    /** An FSK modem: fsk4 and the M-FSK family fsk16 / fsk64 / fsk256 (mfsk.rs). */
+    internal fun isFsk(id: String): Boolean = FSK_ID.matches(id)
+    private val FSK_ID = Regex("fsk\\d+")
+
+    /** The channel folder of a Phonon modem: every FSK and narrow = Radio, air (with lo64 and
+     *  the analog line scan) = Close range. */
     private fun channelOf(id: String): String = when {
-        id == "fsk4" || id.startsWith("narrow-") -> "radio"
+        isFsk(id) || id.startsWith("narrow-") -> "radio"
         id.startsWith("room-") -> "room"
         id.startsWith("ultra-") -> "ultra"
         else -> "close"
@@ -287,7 +297,7 @@ object TxModel {
 
     /** The modulation folder of a Phonon modem ("air-1024qam-lo64" -> 1024QAM, by its main one). */
     private fun modulationFolderOf(id: String): String = when {
-        id == "fsk4" -> "FSK"
+        isFsk(id) -> "FSK"
         id.endsWith("-analog") -> "Analog"
         else -> modulationOf(id)
     }
@@ -318,6 +328,15 @@ object TxModel {
         }
     }
 
+    /** In an open folder, the modem the line "FSK" goes above (the author, 2026-12-17: the
+     *  FSK modes set apart in Radio): the first FSK one after another kind; null when the
+     *  folder holds one kind only (by modulation, all FSK are in "FSK" anyway). The list is
+     *  fastest first and every FSK is slower than the OFDM in it, so they come as one block. */
+    fun fskLineBefore(f: ModemFolder): String? {
+        val i = f.modems.indexOfFirst { isFsk(it.id) }
+        return if (i > 0) f.modems[i].id else null
+    }
+
     /** The folder the user opened (its modes listed to choose from); null = all closed, as
      *  after a start. */
     var openedFolder by mutableStateOf<String?>(null)
@@ -343,11 +362,11 @@ object TxModel {
         val id = m.id
         return when {
             f.key.startsWith("ch:") -> when {
-                id == "fsk4" -> "FSK4"
+                isFsk(id) -> id.uppercase()
                 id.endsWith("-analog") -> tr("Analog")
                 else -> id.substringAfter('-').split('-').let { p -> (listOf(p[0].uppercase()) + p.drop(1)).joinToString(" ") }
             }
-            f.key.startsWith("mod:") -> if (id == "fsk4") "FSK4" else id.split('-').let { p ->
+            f.key.startsWith("mod:") -> if (isFsk(id)) id.uppercase() else id.split('-').let { p ->
                 (listOf(p[0].replaceFirstChar { it.uppercase() }) + p.drop(2).filter { it != "analog" }).joinToString(" ")
             }
             else -> m.listName.removePrefix(m.group).trim().trimStart('-').ifEmpty { m.listName }

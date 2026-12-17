@@ -454,3 +454,36 @@ fn bilevel_picture_sealed_as_jb2() {
     assert_eq!(phonon_core::jbig2::from_file(&r.file_bytes(), w * h), Some(threshold(&rgb, w, h, Threshold::default())));
     assert!(!r.file_avif_png().is_empty(), "the core shows the received .jb2");
 }
+
+/// The M-FSK family through the API (step 2b-2): a text with fsk16 -> its airtime -> the
+/// signal -> a receiver -> the same bytes, its preamble's band 500-2500 Hz for the waterfall.
+/// fsk16 only: fsk64 / fsk256 blocks last 12 / 36 s, and the core's tests cover them.
+#[test]
+fn mfsk_text_through_the_api() {
+    let data = b"CQ de N0CALL via fsk16".to_vec();
+    let t = Transmitter::new();
+    t.encode_file(&data, "message.txt", true, "fsk16", false).unwrap();
+    let air = t.airtime("fsk16").unwrap();
+    build(&t, plain("fsk16"));
+    let pcm = t.signal_pcm16("both", 0.8, false).unwrap();
+    let x: Vec<f64> = pcm.chunks_exact(4).map(|f| i16::from_le_bytes([f[0], f[1]]) as f64 / 32768.0).collect();
+    // the airtime the list shows is the signal's length (within the lead-in and fades)
+    assert!((x.len() as f64 / 48000.0 - air).abs() < 0.5, "airtime {air} s, signal {} s", x.len() as f64 / 48000.0);
+    let r = Station::new().receiver();
+    r.feed(&x);
+    r.feed(&vec![0.0; 48000]);
+    r.flush();
+    let mut bands = vec![];
+    while let Some(e) = r.next_event() {
+        if let crate::receiver::RxEvent::Preamble { band: Some(b), .. } = e {
+            bands.push(b);
+        }
+    }
+    assert!(!bands.is_empty() && bands.iter().all(|b| *b == [500.0, 2500.0]), "{bands:?}");
+    // the file unpacked as the apps do it (file_info), then its bytes
+    let dir = std::env::temp_dir().join(format!("phonon_mfsk_text_{}", std::process::id()));
+    let info = r.file_info(&dir, "");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!((info.complete, info.text), (Some(true), Some(true)), "{info:?}");
+    assert_eq!(r.file_bytes(), data);
+}

@@ -221,7 +221,10 @@ private fun TxModemTable(modifier: Modifier) {
             if (folders == null) list.forEach { m -> androidx.compose.runtime.key(m.id) { DeskModemRow(m, pulse) } }
             else folders.forEach { f ->
                 androidx.compose.runtime.key(f.key) { DeskFolderRow(f, f.key == open, pulse) }
-                if (f.key == open) f.modems.forEach { m -> androidx.compose.runtime.key(m.id) { DeskModemRow(m, pulse, 16.dp) } }
+                if (f.key == open) {
+                    val line = t.fskLineBefore(f)
+                    f.modems.forEach { m -> androidx.compose.runtime.key(m.id) { if (m.id == line) FskLine(24.dp); DeskModemRow(m, pulse, 16.dp) } }
+                }
             }
         }
         // its line kept from the start (RULES 5): the panel is as tall as its rows, so the
