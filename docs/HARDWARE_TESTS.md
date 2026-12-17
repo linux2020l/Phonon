@@ -302,6 +302,40 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
 
+### Run 29 (2026-12-17 18:44-19:04): every modem, then the densest at three levels (TX-19 / RX-35)
+
+Laptop's left speaker ("Speakers (Realtek)", MME) -> S23+ app (315dee9, source unprocessed),
+the usual place on the desk. `abtest.py` plans `all` (PC volume 50 %) and the new `dense`
+(35 %, each modem at 0 / -6 / -12 dB in turn). Recordings in `out/hwtest/run29/`
+(`live_20261217_184400.wav` = all, `..._185850.wav` = dense; the two short ones are a start
+the author stopped).
+
+**all** (50 %): 29 of 33 complete with 0 codewords lost, fsk4 (TX-18 scrambler, TX-19 LDPC 1/2)
+included; the analog and neural pictures PSNR 22-38 dB; every air-* complete up to
+air-4096qam (48.1 kbit/s, SNR 31.7 dB, 62 of 576 codewords repaired after the first pass).
+Lost: narrow-1024qam (0 / 56, SNR 25.7), narrow-4096qam and room-4096qam (no packet),
+ultra-4096qam (51 / 80 lost, SNR 31.4).
+
+**dense** (35 %; SNR in dB, + complete, - not):
+
+| modem | 0 dB | -6 dB | -12 dB |
+|---|---|---|---|
+| narrow-1024qam | - 25.5 | - 25.2 | - 24.8 |
+| narrow-4096qam | - 24.8 | - 24.7 | - 21.7 |
+| room-4096qam | - 23.6 | - 23.4 | - 23.1 |
+| room-1024qam | + 24.6 | + 24.2 | - 23.7 (17 / 88 lost) |
+| ultra-1024qam | + 29.6 | - 23.0 | - 19.8 |
+| ultra-4096qam | - 29.2 | - 23.2 | - 19.5 |
+| air-4096qam | + 30.6 (552 / 576 repaired) | - 29.0 | - 25.8 |
+
+1. narrow and room stop at ~24-25 dB whatever the level: an impairment proportional to the
+   signal (not noise, which would fall with the level; not the speaker's distortion, which
+   would ease), most likely the room's late echo beyond the prefix (as run 20's ~18 dB at
+   50 cm and run 27). Not yet split by carrier / position in the block.
+2. ultra and air are noise-limited (~6 dB SNR per 6 dB of level): louder is better for them;
+   50 % beat 35 % (air-4096qam nearly clean at 50 %, barely at 35 %).
+3. The volume is not the lever for 4096QAM in narrow / room here.
+
 ### Run 27 (2026-12-14 10:47-10:54): narrow in a room, volume and distance (TX-14, analysed with RX-27)
 
 The question from run 26: is narrow's remaining loss in a room the room's echo or the

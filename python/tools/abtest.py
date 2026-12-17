@@ -35,6 +35,7 @@ Plans (PLANS):
   "lift"  the phone lifted vs flat on the desk, 6 rounds with a pause to move it.
   "papr"  the PAPR targets through a radio (DECISIONS B7): narrow-16qam 8 vs 7 dB,
           narrow-qpsk and narrow-bpsk 4 vs 6 dB, at 0 / -6 / -12 dB, twice (~13 min).
+  "dense" the densest modems + 1024QAM / air controls at 0 / -6 / -12 dB (~6 min).
 (The old-transmitter plan "tx1024" needed the Python twin of the protocol and went with it,
 DECISIONS I4; its answer is in HARDWARE_TESTS run 15: the phone's placement, not the
 transmitter.)
@@ -81,6 +82,19 @@ def _lo64_plan():
     for g in (0, 0, -3, -3):
         for name in ("air-1024qam", "air-1024qam-lo64"):
             plan.append((f"{g:+d} dB", name, name, {"bytes": 30000, "gain_db": g}))
+    return plan
+
+
+def _dense_plan():
+    """The densest modems (and 1024QAM / air controls) at 0, -6 and -12 dB, the levels taken
+    in turn: are they limited by the speaker's distortion (better when quieter) or by the
+    noise (worse)? Run 29 lost narrow-1024qam / *-4096qam at the usual volume."""
+    names = ("narrow-1024qam", "narrow-4096qam", "room-4096qam", "ultra-4096qam",
+             "room-1024qam", "ultra-1024qam", "air-4096qam")
+    plan = []
+    for name in names:
+        for g in (0, -6, -12):
+            plan.append((name, f"{g:+d} dB", name, {"bytes": _data_bytes(name), "gain_db": g}))
     return plan
 
 
@@ -193,7 +207,8 @@ def _papr_plan():
 
 
 PLANS = {"depth": _depth_plan, "all": _all_plan, "lo64": _lo64_plan,
-         "fast": _fast_plan, "slow": _slow_plan, "lift": _lift_plan, "papr": _papr_plan}
+         "fast": _fast_plan, "slow": _slow_plan, "lift": _lift_plan, "papr": _papr_plan,
+         "dense": _dense_plan}
 
 
 def make_pictures(photo: Path) -> None:
