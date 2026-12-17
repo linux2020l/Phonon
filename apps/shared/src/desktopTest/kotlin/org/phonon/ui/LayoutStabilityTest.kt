@@ -392,6 +392,14 @@ class LayoutStabilityTest {
                 m.file = info(3, true); m.savedFile = "x"
                 m.result = RxResult("File received", true, listOf("notes.txt · 4.2 kB · CRC OK"))
             },
+            // a text message: its text in the picture's panel (the author, 2026-12-18), the
+            // panel keeps its size
+            Step("a text message") {
+                m.file = FileInfo(name = "message.txt", size = 241, parts = 1, n = 1, complete = true, crcOk = true,
+                    text = true, message = "The cause is the channel: at the far end of the room the tones fade one by one. " +
+                        "A second line to see how it wraps, and a third one to fill the panel.")
+                m.result = RxResult("Message received", true, listOf("message.txt · 241 B"))
+            },
         )
     }
 

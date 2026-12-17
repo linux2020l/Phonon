@@ -301,8 +301,17 @@ private fun RxPicture(size: Modifier = Modifier.fillMaxWidth().aspectRatio(4f / 
     Box(size.clip(RoundedCornerShape(10.dp)).background(sig.scope),
         contentAlignment = Alignment.Center) {
         val pic = m.picture
+        // a text message received complete: the text itself here, not only its file's name
+        // (the author, 2026-12-18: the panel said "message.txt", the text was in a card
+        // below it); it scrolls in the panel, the tag at the bottom leaves its last line free
+        val message = f?.message?.takeIf { f.text == true && f.complete == true && pic == null }
         if (pic != null) Image(pic, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
             filterQuality = FilterQuality.Medium)
+        else if (message != null) SelectionContainer(Modifier.fillMaxSize()) {   // long press: copy it
+            Text(message, Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 32.dp),
+                fontSize = 17.sp, color = Color.White)
+        }
         else Text(when {
             f != null -> f.name?.takeIf { it.isNotEmpty() } ?: tr("a file")
             m.listening -> tr("Listening… nothing received yet.")
@@ -511,6 +520,9 @@ private fun RxLog() {
 private fun RxFileCard() {
     val m = RxModel
     val f = m.file ?: return
+    // a text message shown in the panel with nothing to go with it: no empty card
+    if (f.text == true && f.complete == true && f.locked != true && f.bad.isNullOrEmpty()
+        && m.savedFile == null && f.signature == null) return
     val sig = LocalSignal.current
     val size = f.size ?: 0
     val sizeText = when {
@@ -537,9 +549,9 @@ private fun RxFileCard() {
                 if (size > 0) ", $sizeText" else "",
                 f.parts ?: 0, f.n ?: 0),
                 fontWeight = FontWeight.SemiBold)
-            f.text == true -> SelectionContainer {          // long press: copy the message
-                Text(f.message ?: "", fontSize = 17.sp)
-            }
+            // a text message: its text is in the picture's panel (RxPicture); here only what
+            // goes with it (save it elsewhere, who signed it)
+            f.text == true -> {}
             else -> {
                 Text(f.name ?: "", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 Text(sizeText + (if (f.crcOk == true) "" else "  ·  CRC MISMATCH: damaged"),
