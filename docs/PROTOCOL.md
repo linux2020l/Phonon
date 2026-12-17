@@ -352,7 +352,7 @@ kind, display) take the main modulation. `air-1024qam-lo64`: air, 1024QAM, below
 
 | id | modem | raw bit/s | default FEC | default depth | default repair | header (5.2) |
 |---|---|---|---|---|---|---|
-| 0 | fsk4 | 500 | ldpc (7/8) | 4 | 10 % | robust |
+| 0 | fsk4 | 500 | ldpc12 (7/8 until TX-19) | 4 | 10 % | robust |
 | 1 | narrow-bpsk (**default**) | 1375 | ldpc12 | 8 | 10 % | robust |
 | 2 | narrow-qpsk | 2750 | ldpc12 | 8 | 10 % | robust |
 | 3 | narrow-16qam | 5500 | ldpc23 | 8 | 10 % | fast |

@@ -113,6 +113,7 @@ How to read:
 | E53 | 12-16 | "Looks like a document": a rule for offering codec 4 | flat paper + print cells >= 1.05, little colour: 2 of 899 ordinary photos offered wrongly (720p), full-page documents yes, pages with much around them no |
 | E54 | 12-16 | Short messages: 4-FSK's steady tone, a shallow block, the fast postamble | the tone was zero padding without a scrambler (11.1 of 22.9 s); "Привіт" fsk4 22.9 -> 12.4 s, narrow-bpsk 18.5 -> 7.2, narrow-qpsk 12.5 -> 5.7; with the start cut off fsk4 needs 9 dB on ssb instead of 0 |
 | E55 | 12-17 | The audio before the first header heard; a header-less preamble's frequency | live ultra-bpsk through rooms: the audio before a late first header was never read (post-processing declined at > 10 % missing) and a weak preamble's -20.8 Hz (headers +0.4) turned a +3.5 dB segment into noise; look back + "both offsets, the better wins": first receptions 40 -> 63, 44 -> 52, 56 -> 60 of 71; live 8 different, none worse; sim identical |
+| E56 | 12-17 | fsk4 with LDPC 1/2 instead of 7/8 | with 7/8 no better than narrow-bpsk on fading / HF; with 1/2 0 dB fm and fm_fading, -3 ssb, 1-4 HF (narrow-bpsk 4-12), 2.7x its airtime; works on hf_poor now, not on hf_disturbed; short texts unchanged (12.4 s) |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -3854,3 +3855,37 @@ post-processing at 8 of 71); the three old `181206` transmissions +1 symbol each
 header alone, so neither change is reached there. stream.rs test
 `the_segments_before_the_first_header_heard_are_decoded` (air-16qam, the first preamble
 zeroed): complete with the look back, 528 of 984 symbols without it.
+
+### E56 fsk4 with LDPC 1/2 instead of 7/8 (TX-19, DECISIONS D1)
+
+2026-12-17. The author asked what fsk4 is for, if (as E54 found for its fast postamble) it
+is not more robust than the rest. E42's comparison (fsk4 91.8 s: fm_fading 26 dB) was from
+before TX-12 / TX-18. `sweep.py`, a 4000-byte payload, peak SNR, 30 ppm, defaults otherwise;
+the SNR from which 9-10 of 10 transmissions decode (step 1 dB; the HF rows 5 trials, step
+2 dB; out/sweeps/fsk4_*_2026-12-17.*):
+
+| channel | fsk4 7/8 (108 s) | fsk4 1/2 (179 s) | narrow-bpsk 1/2 (67 s) |
+|---|---|---|---|
+| fm | 2 | 0 | 5 |
+| fm_fading | ~4-6 | 0 | 6 |
+| ssb | -1 | -3 | 4 |
+| hf_good (0.5 ms) | | 4 | 12 |
+| hf_moderate (1 ms) | 10 | 1 | ~9-10 |
+| hf_poor (2 ms) | | 4 | 10 |
+| hf_disturbed (4 ms) | | never (raw BER 25 %) | 12 |
+
+Reading: with 7/8 fsk4 was no better than narrow-bpsk on fading and HF and 1.6x slower; the
+code, not the modulation, held it back. With 1/2 it needs 5-9 dB less than narrow-bpsk at
+2.7x the airtime, of which the airtime alone explains ~4.3 dB: 1-5 dB more per unit of
+energy, the most on HF. It now works on hf_poor too (E6: never, with 7/8): the strong code
+takes the ~4 % raw errors of its 4 ms symbols under a 2 ms echo; on hf_disturbed it still
+fails (narrow-bpsk's 8 ms prefix wins). E42's fm_fading 26 dB is gone (6 dB with 7/8): most
+likely the unscrambled steady tone TX-18 removed (E54).
+**fm_fading's floor**: fsk4 1/2 at 14-24 dB, 20 trials each: raw BER stays 1.5-2 %, and 1 of
+20 fails at 16 and at 18 dB (all pass at 14, 20, 22, 24): deep fades beyond the 10 % repair,
+not a fault of the modem (fsk4 7/8 shows the same); a repeat or more repair covers it.
+**Change**: fsk4's default FEC 7/8 -> 1/2 (transmitter policy; the header carries the FEC).
+Short messages are unchanged: a 35-byte text is 12.4 s either way (the block is only as deep
+as its packets, D3); a 4 kB picture 108 -> 179 s. `tx_check hash`: 320 / 332 identical, the
+12 fsk4 cases changed. The apps' modem text no longer says "NOT for HF": works on FM, SSB and
+HF from ~0-4 dB, not on disturbed HF.

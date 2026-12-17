@@ -151,7 +151,7 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 | **architecture review** (the author 2026-12-11: much was added lately, it must not start to fall apart) | done 2026-12-13 (DESIGN E45): every rescue layer kept; the complexity is in stream.rs's threads and the twice-existing segment placement; splitting stream.rs into files (post-processing, tests) postponed by the author |
 | **the clock estimate with a locked pilot loses data** (E45) | done 2026-12-14 (RX-28, DECISIONS B18): a failing block is retried without the estimate every time; live 854 -> 397 lost on the phone air-4096qam, sim +1 complete, none worse; narrower limits made some cases worse |
 | **optimisation stage** (the author 2026-12-11: without harming quality; the core, the UI and the apps) | open, after the review: measured hot spots only (the LDPC decoder is plain min-sum without SIMD; the dense air modes are heavy on the phone); every change with `stream_regress compare` identical. The author 2026-12-17: after the receiver's improvements, the extra demodulations (frequency and clock retries, the look back, the second pass, the post-processing) must not overload the CPU: measure what each costs per audio second (`PHONON_PROFILE=1`), on the phone too |
-| **bug hunt before the release** (the author 2026-12-17: "much work"; found so far by chance: fsk4's unscrambled steady tone, E54; a header-less preamble's frequency trusted and the audio before a late first header never read, E55) | open: a plan by layer (transmitter, air format, receiver, protocol) and by class of error: signal blind spots (steady tones, unscrambled stretches), estimates from a weak signal trusted (frequency, clock, timing), thresholds that throw away what is useful (POST_MAX_MISSING was one), rare state transitions (start missed, two parts, a repeat, a new transmission during the post-processing); for each class how to search and what proves it (a test, `stream_regress`, a simulation) |
+| **bug hunt before the release** (the author 2026-12-17: "much work"; found so far by chance: fsk4's unscrambled steady tone, E54; a header-less preamble's frequency trusted and the audio before a late first header never read, E55) | open: a plan by layer (transmitter, air format, receiver, protocol) and by class of error: signal blind spots (steady tones, unscrambled stretches), estimates from a weak signal trusted (frequency, clock, timing), thresholds that throw away what is useful (POST_MAX_MISSING was one), rare state transitions (start missed, two parts, a repeat, a new transmission during the post-processing); for each class how to search and what proves it (a test, `stream_regress`, a simulation). Found so far: (1) RX-33's look back places the segments before the first header heard with that header's part settings, so a WebP hybrid's preview (layout 2, its own part on a more robust modem) missed at the start is not recovered (the main picture is); (2) the AV1 picture's preview (layout 5, the apps' default) goes on the picture's own modem with only 100 % repair, while the WebP hybrid's goes on the next more robust modem: at the main modem's edge the AV1 preview may not arrive where the WebP one would (by design in E51, not measured against each other) |
 | **the lamps show nothing at a weak signal** (the author 2026-12-17, ultra-bpsk through rooms, decoding near the noise) | open: what the lamps measure and why they stay dark when blocks still decode |
 | About (author, licences), dated names, auto-save | done; **system requirements** (measured, README + About): open |
 | waterfall speed, spectrum plot, colour themes | done |
@@ -772,6 +772,19 @@ against a 4-FSK in the same band at equal airtime; a modem only if it wins.
 
 ## 6. Before the format freeze
 
+- **A shorter header** (the author 2026-12-17: the gain goes into a SHORTER header, not a
+  stronger one; it must not be the bottleneck, and there is no point in it being stronger
+  than the data). Step 1: repack the 24 bytes to ~19 (version + flags, fec + rv, layout +
+  round in one byte each, the two reserved bytes gone): 40 -> 35 on air, robust 2.56 -> 2.24 s.
+  Step 2: a soft-decoded short code instead of hard RS(40,24) (D1 found LDPC 2-3 dB over
+  hard RS for packets; FT8's LDPC(174,91), 5G's CRC-aided polar code for short messages):
+  measure first, a header-only simulation (RS hard / RS soft / 1-2 candidates, fm,
+  fm_fading, ssb, hf_moderate); if it gains < ~1.5 dB, no format change. Estimated: robust
+  header ~1.2-1.4 s at today's robustness. One version bump or two: decided after the
+  measurement. Postponed: the modem in the preamble's pattern, layout / size moved into the
+  first packet, no header at all (each has a cost: search CPU and false alarms, a later
+  layout, guessing); they return with the slow (chirp) modes, whose header must be
+  rethought anyway (a 40-byte header is ~27 s at SF10).
 - Review the packet / header / segment layout once more; remove the reserved header bytes
   16 and 17 (the custom band) with one version bump (byte 3, the RS parity until
   2026-12-10, carries the redundancy version `rv` since 2026-12-12, DECISIONS D5).

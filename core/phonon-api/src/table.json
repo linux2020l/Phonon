@@ -119,7 +119,7 @@
   ],
   [
    "fsk4",
-   "fsk4  (0.5 kbit/s, ~108 s/4 kB)"
+   "fsk4  (0.5 kbit/s, ~179 s/4 kB)"
   ],
   [
    "air-analog",
@@ -193,7 +193,7 @@
   "fsk4": {
    "analog": false,
    "description": "4-FSK, 250 baud, tones 1000-1750 Hz, constant envelope",
-   "info": "4-FSK, 250 baud, tones 1000-1750 Hz, constant envelope\nFEC by default: ldpc, robust header, depth 4, repair 10%\nFM / SSB radio without fading: works down to ~0 dB SNR, slow; NOT for HF skywave (fails on 2 ms multipath: use narrow-bpsk, DESIGN E6)"
+   "info": "4-FSK, 250 baud, tones 1000-1750 Hz, constant envelope\nFEC by default: ldpc12, robust header, depth 4, repair 10%\nthe most robust and the slowest: FM, SSB and HF down to ~0-4 dB SNR (peak); NOT for disturbed HF (4 ms multipath: use narrow-bpsk; DESIGN E56)"
   },
   "narrow-1024qam": {
    "analog": false,
@@ -302,5 +302,5 @@
   }
  },
  "rx_version": "RX-33",
- "tx_version": "TX-18"
+ "tx_version": "TX-19"
 }

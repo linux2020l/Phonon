@@ -61,11 +61,12 @@ fn dense(base: &str) -> bool {
     matches!(base_modulation(base), "16qam" | "64qam" | "256qam" | "1024qam" | "4096qam")
 }
 
+/// TX-19 (DESIGN E56): fsk4 with LDPC 1/2 like the other BPSK / QPSK-class modems (until
+/// then 7/8: on fading and HF it was no better than narrow-bpsk, 1.6x slower; with 1/2 it
+/// needs 5-9 dB less than narrow-bpsk, 2.7x slower).
 pub fn default_fec(modem: &str) -> &'static str {
     let base = modem;
-    if base == "fsk4" {
-        "ldpc"
-    } else if dense(base) {
+    if dense(base) {
         "ldpc23"
     } else {
         "ldpc12"

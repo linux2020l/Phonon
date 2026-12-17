@@ -634,7 +634,9 @@ the_segments_before_the_first_header_heard_are_decoded fails without (1).
 ### D1. LDPC (rate 1/2, 2/3, 7/8) with soft decisions, the only packet FEC
 **Decision**: LDPC with soft decisions, the only packet FEC (RS removed 2026-12-10, below); all codes are 2040 bits so
 blocks and interleaving are FEC-independent. The codes are 3GPP 5G NR's, rate-matched to
-2040 bits (2026-12-10, below; the first, regular codes are received only until the freeze). Defaults: fsk4 7/8 (already at 0 dB), BPSK /
+2040 bits (2026-12-10, below; the first, regular codes are received only until the freeze). Defaults: fsk4 1/2 since TX-19 (7/8 until then, "already at 0 dB"; E56: on
+fading and HF that left it no better than narrow-bpsk at 1.6x the airtime, with 1/2 it needs
+5-9 dB less than narrow-bpsk), BPSK /
 QPSK 1/2 (QPSK + 1/2 is 4 dB more robust than BPSK + 7/8 at the same airtime), 16QAM and
 denser 2/3.
 **Why**: 2-3 dB over hard RS at the same rate.
