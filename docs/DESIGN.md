@@ -117,6 +117,7 @@ How to read:
 | E57 | 12-17 | Header vs data again after TX-19; weak preambles; header codes | fsk4's data now 2 dB below its header, and the preamble (score 0.3) the limit; the search finds accurate preambles to score 0.15 (~4 dB lower), 87 / h false on the live corpus, 95 % with an unclear blip; RX-34 takes a weak one only with a clear blip and a decoded header: headers 3-6 dB lower, live / sim identical. Postamble (fast kind) 8-15 dB worse than the segment headers. CA-polar beats hard RS(40,24) by 2-6 dB at 2.24 s, equals it at 1.60 s |
 | E58 | 12-17 | How far is each modem's data from theory? | fsk4 1.1 dB from its BICM limit (the code alone); OFDM 4-7 dB. measure.theory_ber counted the cyclic prefix as useful (optimistic by the CP share, 0.8-1.9 dB); with that fixed narrow / ultra's block receiver loses only 0.1-0.4 dB, room / air 3-8 dB at their threshold in the per-symbol timing estimate and no frequency smoothing; PAPR clipping ~0.5 dB; narrow keeps ~1.5-2 dB unexplained in the soft bits. theory_ber fixed, the test at 0.5 dB, rules in RULES 6. Follow-up: on the stream's short blocks per-symbol timing changes nothing; the loss was the fixed freq_smooth 0, now chosen per block (RX-35): room / air 0.13-0.32 dB, sim 176 -> 181 complete |
 | E59 | 12-17 | A LoRa-like chirp text mode? (stage 1, genie sync) | chirps equal M-FSK on AWGN (theory) but fail on every HF model (0.5 ms chips against 0.5-4 ms paths); a reference LoRa (hard Hamming 4/8) is 2-4 dB behind soft LDPC. M-FSK + LDPC 1/2 works everywhere: SF4..10 = 250..10 bit/s from -6..-21 dB (AWGN), -2..-18 (hf_moderate), works on hf_disturbed; at fsk4's rate (16-FSK, 250 bit/s) +2 dB AWGN, +4 HF good / moderate, +9 HF poor, -1 FM. Sync / header at the threshold: stage 2 |
+| E60 | 12-17 | M-FSK family, stage 2a: real sync at the data's threshold | Costas arrays in the mode's own symbols (4 per block, 7 symbols each, 5-10 % of the airtime) + 8 candidates confirmed by the codeword: 0 dB loss against genie sync on all 7 channels, SF4..10, with 30 ppm, +-200 Hz offset, 1 Hz/min drift (2 arrays lose 2-4 dB on HF: fades). Header inside the codeword (H2). Detector threshold 3.5: white noise 0 / h, live corpus 3-111 false starts / h (one LDPC decode each). GFSK only for SF4 (large-M jumps smear) |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -4128,3 +4129,75 @@ At fsk4's rate (M-FSK SF4 = 16-FSK, 250 bit/s; SF5 156 bit/s):
    ultrasonic variant, and the sound. Caveat: fsk4 was measured with its own real
    demodulator, the M-FSK with ideal timing and noise level: a part of the 2 dB on AWGN may
    be that.
+
+### E60 M-FSK family, stage 2a: real sync at the data's threshold
+
+2026-12-17, after E59 (genie sync). Design agreed with the author the same day: the
+preamble made of the mode's own symbols, the header inside the codeword (H2: the segment's
+first codeword carries the header fields; the preamble's pattern and symbol length name the
+mode, ldpc12 and depth 1 are fixed, so the block length is known without a header), Costas
+arrays also inside the block, GFSK checked. `python/lab/experiments/e60_mfsk_sync.py`
+(modes theory / run / noise / corpus / scores / spectrum; results in `out/e60/`, not in git).
+
+**Frame** (one block = one ldpc12 codeword, N = ceil(2040 / SF) symbols): `A | data | B |
+data | A | data | B | data`, A = FT8's Costas array (3,1,4,0,6,5,2) of 7 symbols, B its
+time reverse, each in the mode's tones spread over the band (tone (c + 0.5) M / 7).
+Overhead 28 symbols a block: SF4 5 %, SF8 10 %. The arrays' energy grows with SF like the
+data's: at the data threshold a symbol has Es/N0 ~ 8-11 dB for every SF.
+
+**Receiver.** Coarse: |STFT|^2 at T/4 hops and half-bin steps, every cell divided by a
+noise reference (below), score = mean of the 28 Costas cells (noise alone: 1), offsets
++-300 Hz, the 8 best frames at least a symbol apart. Fine: every array refined alone (time
+T/32, frequency 1/32 bin), time and frequency as energy-weighted lines over the frame,
+slopes clamped to 200 ppm and 3 Hz/min. The candidates are demodulated best first until
+one decodes (the codeword's check confirms; a wrong one costs one LDPC decode). LLRs as
+E59, with the signal and noise levels either per block or local (noise: median of the
+symbol's M bins over ~2 s; signal: strongest bin over ~0.25 s): equal within 1 dB.
+
+**Impairments**: clock 30 ppm on all channels; SSB / HF a uniform +-200 Hz offset and a
+1 Hz/min drift of random sign. 20 blocks a point, 1 dB steps; genie = E59's receiver on the
+same signal.
+
+**Theory check**: rectangular tones' SER on AWGN on theory (SF4 -4 dB 0.035 / 0.038, SF6
+-9 0.029 / 0.033, SF8 -14 0.017 / 0.022). Sync at the ideal threshold on ssb: found 20 / 20
+for every SF, timing error median 0.01-0.04 symbol, offset 0.01-0.04 bin.
+
+**Thresholds** (dB; genie -> real sync, 4 arrays):
+
+| SF (bit/s) | ideal / ssb / fm | hf good / moderate / poor / disturbed |
+|---|---|---|
+| 4 (250) | -6 / -6 / -3 -> same | 0 / -1 / -1 / 1 -> 0 / -2 / -1 / 0 |
+| 6 (94) | -11 / -11 / -8 -> same | -5 / -8 / -8 / -7 -> -5 / -8 / -8 / -8 |
+| 8 (31) | -16 / -15 / -13 -> -16 / -16 / -12 | -12 / -13 / -11 / -13 -> -12 / -13 / -13 / -13 |
+| 10 (10) | -21 / -21 / -18 -> same | -17 / -18 / -17 / -17 -> -18 / -18 / -18 / -16 |
+
+**Reading.**
+1. **Real sync costs nothing** (within the 1 dB grid) with 4 arrays a block. With 2
+   arrays (A at the start, B in the middle) HF lost 2-4 dB (SF4 hf_poor -1 -> 3, hf_disturbed
+   0 -> 5; SF6 hf_moderate -8 -> -6): both arrays of a 4 s block can sit in fades.
+2. **The data mimics the sync** on fading channels: a few strong data symbols in the
+   Costas places outscore a faded preamble (SF6 hf_moderate: 3-4 blocks in 10 with one
+   candidate). 8 candidates fixed it; the true frame was always among them.
+3. **Detector threshold 3.5** (score: mean cell over noise). Noise alone (1 h white noise
+   per SF): maximum 1.9-2.1, 0 crossings / h from 2.5. The true frame at the data
+   threshold (`scores`, 40 blocks a point): minimum 3.6 (SF4 ideal), 3.8-5.6 elsewhere;
+   threshold 5 would lose 60 % of SF4's blocks. Live corpus (166 recordings, 7.45 h of
+   speech, music, our own transmissions) at 3.5: SF4 111, SF6 69, SF8 22, SF10 3 false starts
+   per hour (one LDPC decode each, no false data; today's preamble has 87 weak findings / h
+   on the same corpus, RX-34).
+4. **The noise reference matters on real audio.** Dividing each frame by its own median
+   was perfect on white noise and useless live: every block of the corpus fired (scores up
+   to 2e5: digital silence and steady tones make the median ~0). The reference is now the
+   largest of the frame's median, each bin's median over ~2 s (a steady tone lifts its own
+   bin; an M-FSK tone sits in a bin one symbol in M) and a floor 30 dB under the recording's
+   typical frame; each cell is capped at 20 (13 dB). The thresholds above did not move.
+5. **GFSK (FT8's BT = 2) does not carry over to large M**: smoothing a jump of ~M / 3 bins
+   sweeps through the other tones. SER on AWGN at the same SNR: SF8 0.02 -> 0.20, SF10 0.01
+   -> 0.28 (BT = 1 worse). Rectangular tones already have -39 dB outside +-100 Hz at SF8;
+   only SF4 (8 ms symbols: -25 dB at +-100 Hz, -34 at +-400) gains (BT = 2: -29 / -49 dB) at
+   ~0.3 dB.
+6. **Not measured here**: the live corpus of M-FSK itself (no recording yet), the
+   ultrasonic variant, the receiver's CPU cost in Rust, a mode's sound, FM's 1 dB against
+   fsk4 (emphasis tilt per tone?). Next (stage 2b): the family as experimental modems
+   (ids 200-254) in the core, fsk4 kept (the author 2026-12-17), compared live through the
+   FM radios before any decision on fsk4.

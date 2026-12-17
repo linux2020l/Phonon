@@ -346,9 +346,14 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   Hamming is 2-4 dB behind soft LDPC. M-FSK + ldpc12 works everywhere: 250..10 bit/s from
   -6..-21 dB, hf_disturbed too; at fsk4's rate (16-FSK) +2 dB AWGN, +4..+9 HF, -1 FM. Chirps are
   **postponed, not rejected** (the author 2026-12-17: "maybe we look again later"; their one
-  win is FM, +1-3 dB; a RAKE receiver for the HF paths is untried). Next: stage 2 = an
-  M-FSK family's sync, preamble and header at its threshold (design first; the author
-  2026-12-17 agreed). Candidate family: **16-FSK** (SF4, 250 bit/s, -6 dB; fsk4's rate, a
+  win is FM, +1-3 dB; a RAKE receiver for the HF paths is untried). **Stage 2a done (DESIGN
+  E60)**: Costas arrays in the mode's own symbols (4 a block, 5-10 % of the airtime) and the
+  header inside the codeword: real sync costs 0 dB against genie on every channel, with
+  clock, offset and drift; detector threshold 3.5 (corpus 3-111 false starts / h, one LDPC
+  decode each). Next: stage 2b = the family as **experimental modems** (ids 200-254) in the
+  core, fsk4 kept; compared live (FM cable with the Cobras) before deciding fsk4's fate (the
+  author 2026-12-17). A design of its own first (modem, sync search beside today's
+  preamble, the H2 header's fields, the receiver's CPU, the apps). Candidate family: **16-FSK** (SF4, 250 bit/s, -6 dB; fsk4's rate, a
   possible successor), **64-FSK** (SF6, 94 bit/s, -11), **256-FSK** (SF8, 31 bit/s, -16,
   7.8 Hz spacing ~ FT8's 6.25); SF10 (2 Hz spacing) only for stable radios. Per bit 256-FSK
   is about even with FT8 (-30.9 vs ~-29.6 dB; FT8's figure has its real sync, 27 % of the
