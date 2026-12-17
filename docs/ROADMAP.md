@@ -340,7 +340,12 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 - narrow on FM: narrow-64qam's floor through the FM model with
   --fm-comp; a constant-envelope (CPM) modem only if radios still need it (at most 3-5 dB).
 - A chirp (LoRa-like) text mode for SSB / HF: ~27 bit/s from ~-20 dB (3 kHz), 15 dB below
-  fsk4; needs its own preamble and header working there. A design of its own. Its sound
+  fsk4; needs its own preamble and header working there. **Stage 1 done (DESIGN E59, 2026-12-17,
+  genie sync)**: chirps fail on every HF model at audio chip rates (0.5 ms chips vs 0.5-4 ms
+  paths) and equal M-FSK elsewhere (1-3 dB better only through FM); the reference LoRa's hard
+  Hamming is 2-4 dB behind soft LDPC. M-FSK + ldpc12 works everywhere: 250..10 bit/s from
+  -6..-21 dB, hf_disturbed too; at fsk4's rate (16-FSK) +2 dB AWGN, +4..+9 HF, -1 FM. Next, if
+  the author agrees: stage 2 = an M-FSK family's sync, preamble and header at its threshold. A design of its own. Its sound
   (slow chirps can sound like a siren, the reason against chirp preambles in DECISIONS
   C1) does not rule it out: the author 2026-12-11, "who minds picks another modem".
   Also an **ultrasonic** variant (ultra band, 16.5-21 kHz; none of our ultra-* modems is

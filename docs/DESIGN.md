@@ -116,6 +116,7 @@ How to read:
 | E56 | 12-17 | fsk4 with LDPC 1/2 instead of 7/8 | with 7/8 no better than narrow-bpsk on fading / HF; with 1/2 0 dB fm and fm_fading, -3 ssb, 1-4 HF (narrow-bpsk 4-12), 2.7x its airtime; works on hf_poor now, not on hf_disturbed; short texts unchanged (12.4 s) |
 | E57 | 12-17 | Header vs data again after TX-19; weak preambles; header codes | fsk4's data now 2 dB below its header, and the preamble (score 0.3) the limit; the search finds accurate preambles to score 0.15 (~4 dB lower), 87 / h false on the live corpus, 95 % with an unclear blip; RX-34 takes a weak one only with a clear blip and a decoded header: headers 3-6 dB lower, live / sim identical. Postamble (fast kind) 8-15 dB worse than the segment headers. CA-polar beats hard RS(40,24) by 2-6 dB at 2.24 s, equals it at 1.60 s |
 | E58 | 12-17 | How far is each modem's data from theory? | fsk4 1.1 dB from its BICM limit (the code alone); OFDM 4-7 dB. measure.theory_ber counted the cyclic prefix as useful (optimistic by the CP share, 0.8-1.9 dB); with that fixed narrow / ultra's block receiver loses only 0.1-0.4 dB, room / air 3-8 dB at their threshold in the per-symbol timing estimate and no frequency smoothing; PAPR clipping ~0.5 dB; narrow keeps ~1.5-2 dB unexplained in the soft bits. theory_ber fixed, the test at 0.5 dB, rules in RULES 6. Follow-up: on the stream's short blocks per-symbol timing changes nothing; the loss was the fixed freq_smooth 0, now chosen per block (RX-35): room / air 0.13-0.32 dB, sim 176 -> 181 complete |
+| E59 | 12-17 | A LoRa-like chirp text mode? (stage 1, genie sync) | chirps equal M-FSK on AWGN (theory) but fail on every HF model (0.5 ms chips against 0.5-4 ms paths); a reference LoRa (hard Hamming 4/8) is 2-4 dB behind soft LDPC. M-FSK + LDPC 1/2 works everywhere: SF4..10 = 250..10 bit/s from -6..-21 dB (AWGN), -2..-18 (hf_moderate), works on hf_disturbed; at fsk4's rate (16-FSK, 250 bit/s) +2 dB AWGN, +4 HF good / moderate, +9 HF poor, -1 FM. Sync / header at the threshold: stage 2 |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -4058,3 +4059,72 @@ with motion exists: the simulation campaign (ROADMAP) judges it with motion thro
 stream. `test_ofdm_ber_within_0_5_db_of_theory` now uses the stream's block sizes at the
 threshold (raw BER ~3-10 %), room / air included, no known gaps; ultra (~0.45 dB) is not in
 it. The lab knob PHONON_LAB_OFDM is removed.
+
+### E59 A LoRa-like chirp text mode? (stage 1: the modulation and the code, genie sync)
+
+2026-12-17, ROADMAP 4 ("a chirp (LoRa-like) text mode for SSB / HF"), the author: a reference
+LoRa first, then changes measured against it. `python/lab/experiments/e59_chirp.py` (results
+in `out/e59/`, not in git), `e59_fsk4_ref.py`; the core's ldpc12 through a new binding
+`phonon_core.ldpc_decode` (experiments only).
+
+**Setup.** One packet = 127 bytes (one ldpc12 codeword's message). Band B = 2000 Hz at
+500-2500 Hz, M = 2^SF symbols of T = M / B. Three variants with the same alphabet: **lora**
+= a reference LoRa PHY (whitening, Hamming 4/8 = rate 1/2, the diagonal interleaver, Gray
+symbols, hard argmax and a hard Hamming decoder, as a LoRa chip; implicit header, no LDRO);
+**css** = the same chirps with soft LLRs into ldpc12; **mfsk** = M tones on the FFT bins with
+the same LDPC. Every receiver gets the channel's delay (cross-correlation with what was
+sent) and frequency offset (genie sync): the modulation and the code alone. 20 packets a
+point, the SNR (3 kHz, average = peak for these constant-envelope signals) from which >= 90 %
+arrive, 1 dB steps. fsk4 measured the same way (the core's data block and decoder, one
+codeword, 249 bit/s).
+
+**Theory check** (CLAUDE.md 6): symbol error rate on AWGN against noncoherent orthogonal
+M-ary signalling: tones on theory (SF6 -8 dB 0.0067 / 0.0089, SF8 -13 0.0033 / 0.0043);
+chirps ~0.2 dB behind (0.0123 / 0.0089: the low-pass cuts some of the wrap's transient; a
+LoRa receiver has the same). Two measurement errors were found by it on the way: decimating
+straight to the chip rate cut the band edges by up to 6 dB (now 2x the chip rate), and a
+running-sum phase put the chirps a quarter bin off (now closed form).
+
+**Thresholds** (dB; "never" = not up to +25 dB above the AWGN value):
+
+| SF | bit/s | airtime | channel | lora | css | mfsk |
+|---|---|---|---|---|---|---|
+| 6 | 94 | 11 s | ideal / fm / ssb | -8 / -5 / -7 | -11 / -10 / -11 | -11 / -8 / -11 |
+| 6 | | | hf good / moderate / poor / disturbed | never x4 | -2 / never / never / never | -5 / -8 / -7 / -7 |
+| 7 | 55 | 19 s | ideal / fm / ssb | -10.5 / -8.5 / -9.5 | -13.5 / -12.5 / -13.5 | -13.5 / -10.5 / -13.5 |
+| 7 | | | hf g / m / p / d | never x4 | -1.5 / never x3 | -10.5 / -9.5 / -10.5 / -9.5 |
+| 8 | 31 | 33 s | ideal / fm / ssb | -13 / -12 / -13 | -16 / -15 / -16 | -16 / -13 / -16 |
+| 8 | | | hf g / m / p / d | never x4 | -10 / never x3 | -13 / -13 / -13 / -12 |
+| 9 | 18 | 58 s | ideal / fm / ssb | -15.5 / -14.5 / -15.5 | -18.5 / -17.5 / -18.5 | -18.5 / -15.5 / -18.5 |
+| 9 | | | hf g / m / p / d | never x4 | -11.5 / never x3 | -15.5 / -15.5 / -14.5 / -14.5 |
+| 10 | 10 | 104 s | ideal / fm / ssb | -19 / -17 / -18 | -21 / -20 / -21 | -21 / -17 / -22 |
+| 10 | | | hf g / m / p / d | never x4 | -15 / never x3 | -18 / -18 / -18 / -17 |
+
+At fsk4's rate (M-FSK SF4 = 16-FSK, 250 bit/s; SF5 156 bit/s):
+
+| channel | fsk4 (249 bit/s) | 16-FSK (250) | 32-FSK (156) |
+|---|---|---|---|
+| ideal / fm / ssb | -4 / -4 / -4 | -6 / -3 / -6 | -8.5 / -5.5 / -8.5 |
+| hf good / moderate / poor / disturbed | 4 / 2 / 8 / never | 0 / -2 / -1 / 2 | -2.5 / -4.5 / -4.5 / -4.5 |
+
+**Reading.**
+1. **Chirps lose on HF, whatever the code.** At audio rates a chip is 0.5 ms, as long as HF's
+   path differences (0.5-4 ms): the second path lands 1-8 bins away as a second symbol of
+   equal strength. A LoRa radio's chips are 8 us at 125 kHz, far shorter than its paths:
+   the design does not carry over to a 2 kHz audio band. A RAKE-like receiver (adding the
+   paths' bins) could at best reach M-FSK, which needs none. On AWGN / SSB chirps and tones
+   are equal (theory); through the FM model chirps are 1-3 dB better (the emphasis tilts the
+   band: a tone at the top sits in the tilt, a chirp averages it), the one place they win.
+2. **The reference LoRa's hard decisions cost 2-4 dB** against soft LDPC on the same chirps
+   (each SF step ~2.5 dB as expected). LoRa's choices fit a tiny MCU, not a phone.
+3. **M-FSK + LDPC is the candidate**: a family from 250 to 10 bit/s, -6 to -21 dB on AWGN,
+   working on every HF model including hf_disturbed (fsk4: never); the wide band's tones
+   fade independently, the interleaved LDPC sees diversity. At fsk4's own rate 16-FSK is
+   2 dB better on AWGN, 4-9 dB on HF, 1 dB worse through FM.
+4. **Not measured here** (stage 2): sync, a preamble and a header working at -10 ... -21 dB
+   (today's robust header ~-6 dB: it would be the limit), the clock (30 ppm drifts a tone
+   symbol by 0.6 % over 100 s: harmless for tones, ~3 chips for SF10 chirps), real noise
+   estimates under fading (here per packet), the tones' spectral splatter (no shaping), the
+   ultrasonic variant, and the sound. Caveat: fsk4 was measured with its own real
+   demodulator, the M-FSK with ideal timing and noise level: a part of the 2 dB on AWGN may
+   be that.

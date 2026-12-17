@@ -58,6 +58,18 @@ fn ldpc_encode<'py>(py: Python<'py>, message: &[u8], fec: &str, rv: usize) -> Py
         .ok_or_else(|| PyValueError::new_err(format!("message must be {} bytes", c.k / 8)))
 }
 
+/// LDPC soft decoding for experiments (the core's decoder): n x 2040 LLRs (positive = bit
+/// 0), codeword after codeword -> per codeword its message, or None if it did not decode.
+/// One thread: the callers run their own processes.
+#[pyfunction]
+fn ldpc_decode<'py>(py: Python<'py>, llr: Vec<f64>, fec: &str) -> PyResult<Vec<Option<Bound<'py, PyBytes>>>> {
+    let c = ldpc_code(fec)?;
+    if llr.len() % ic::ldpc::N != 0 {
+        return Err(PyValueError::new_err(format!("{} LLRs: not a multiple of {}", llr.len(), ic::ldpc::N)));
+    }
+    Ok(c.decode_many(&llr, 1).into_iter().map(|(m, _)| m.map(|m| PyBytes::new(py, &m))).collect())
+}
+
 /// OFDM transmitter by modem name: samples of one block. papr_reduction=False: without
 /// PAPR reduction (as the test vectors; a "profile-modulation" name only), else the
 /// modem's default.
@@ -807,6 +819,7 @@ fn phonon_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fountain_coefficients, m)?)?;
     m.add_function(wrap_pyfunction!(ldpc_edges, m)?)?;
     m.add_function(wrap_pyfunction!(ldpc_encode, m)?)?;
+    m.add_function(wrap_pyfunction!(ldpc_decode, m)?)?;
     m.add_function(wrap_pyfunction!(ofdm_modulate_block, m)?)?;
     m.add_function(wrap_pyfunction!(header_encode, m)?)?;
     m.add_function(wrap_pyfunction!(protocol_tables, m)?)?;
