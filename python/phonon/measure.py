@@ -148,10 +148,12 @@ def _fsk_ser(snr_db, baud: float):
 
 def _ofdm_ebn0(snr_db, layout: dict):
     """SNR in 3 kHz -> Eb/N0 of the data bits. Power is shared equally by all carriers
-    (pilots included) and the cyclic prefix carries no new information:
-        Eb/N0 = SNR * 3000 * T_symbol / (n_carriers * bits_per_carrier)."""
+    (pilots included); the receiver discards the cyclic prefix, so only the FFT part's
+    energy reaches the decision (DESIGN E58: T_symbol here was optimistic by the CP share,
+    0.8-1.9 dB):
+        Eb/N0 = SNR * 3000 * T_fft / (n_carriers * bits_per_carrier)."""
     snr = 10 ** (np.asarray(snr_db, dtype=float) / 10)
-    return snr * 3000.0 * (layout["symbol"] / SAMPLE_RATE) / (len(layout["carriers"]) * layout["bpc"])
+    return snr * 3000.0 * (layout["fft_size"] / SAMPLE_RATE) / (len(layout["carriers"]) * layout["bpc"])
 
 
 def theory_ber(snr_db, modem: str = "fsk4"):

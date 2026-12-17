@@ -39,7 +39,11 @@ the older lessons from the protocol work.
   without a word, until the header encoder refused it.
 - **Never fix a test to match the code.** Find out which one is wrong. A test may be changed
   when it checked something that is no longer meant, and the commit says why. Example:
-  test_sstv_live now feeds 16-bit audio, as the apps do.
+  test_sstv_live now feeds 16-bit audio, as the apps do. Also allowed: the test's own
+  reference (a formula, a theory curve) shown wrong by independent evidence, the commit
+  citing it (E58: theory_ber counted the cyclic prefix). A tolerance is never widened to
+  pass (the 1.5 dB one hid that error); a real gap the code does not meet yet is marked as
+  known with its DESIGN entry (`xfail(strict=True)`), not loosened.
 - **Never let a test touch the author's things**: the Kotlin tests run with a home of their
   own (`build/test-home`, emptied each run; the monkey has its own), and no test writes the
   system clipboard, opens a link, plays sound or opens the microphone. (RxBudgetTest saved
@@ -115,7 +119,8 @@ the author asks (the phone must be at hand).
 ## 4. Adding things without extra work
 
 - **A modem**: DECISIONS C6 (id appended to `header.MODEM_IDS`, never reordered; PROTOCOL.md
-  and a vector; `sweep.py` against the previous one; `table.json` regenerated).
+  and a vector; `sweep.py` against the previous one; `table.json` regenerated; its
+  distance to theory at the threshold, RULES 6).
 - **A content kind**: the codec registry (DECISIONS E6, PROTOCOL 8.1), not a new layout.
 - **A setting**: `Settings` in the shared UI (the `detectSstv` pattern), with its
   translation in `Strings.kt`.
@@ -172,6 +177,12 @@ measured before and after, on both platforms (section 3). The rules found so far
 - **No `round()` on an on-air value** (Python rounds half to even, C / Rust do not):
   integer formulas only (REVIEW 2.4).
 - **Ideal-channel BER must match theory**; if not, the measurement is wrong.
+- **A modem's distance to theory is measured at its threshold, not only high** (E58: room /
+  air lost 3-8 dB for months, unseen at high SNR where their estimates are accurate):
+  (1) the block's raw BER on the ideal channel within 0.5 dB of the (correct) theory at the
+  modem's threshold SNR; (2) every receiver estimate (timing, frequency, channel, noise)
+  checked at the threshold SNR and on the motion / echo models; (3) a "distance to the
+  limit" table per modem (theory -> raw BER -> codeword) kept current in DESIGN.
 - **Compare modems with the same SNR reference** (average favours OFDM by its PAPR; peak is
   what a peak-limited radio sees) and always with a clock error (`--ppm 30`).
 - **Simulate the real defect before fixing it** (moving phone, lost band, room IR): every

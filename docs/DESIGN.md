@@ -115,6 +115,7 @@ How to read:
 | E55 | 12-17 | The audio before the first header heard; a header-less preamble's frequency | live ultra-bpsk through rooms: the audio before a late first header was never read (post-processing declined at > 10 % missing) and a weak preamble's -20.8 Hz (headers +0.4) turned a +3.5 dB segment into noise; look back + "both offsets, the better wins": first receptions 40 -> 63, 44 -> 52, 56 -> 60 of 71; live 8 different, none worse; sim identical |
 | E56 | 12-17 | fsk4 with LDPC 1/2 instead of 7/8 | with 7/8 no better than narrow-bpsk on fading / HF; with 1/2 0 dB fm and fm_fading, -3 ssb, 1-4 HF (narrow-bpsk 4-12), 2.7x its airtime; works on hf_poor now, not on hf_disturbed; short texts unchanged (12.4 s) |
 | E57 | 12-17 | Header vs data again after TX-19; weak preambles; header codes | fsk4's data now 2 dB below its header, and the preamble (score 0.3) the limit; the search finds accurate preambles to score 0.15 (~4 dB lower), 87 / h false on the live corpus, 95 % with an unclear blip; RX-34 takes a weak one only with a clear blip and a decoded header: headers 3-6 dB lower, live / sim identical. Postamble (fast kind) 8-15 dB worse than the segment headers. CA-polar beats hard RS(40,24) by 2-6 dB at 2.24 s, equals it at 1.60 s |
+| E58 | 12-17 | How far is each modem's data from theory? | fsk4 1.1 dB from its BICM limit (the code alone); OFDM 4-7 dB. measure.theory_ber counted the cyclic prefix as useful (optimistic by the CP share, 0.8-1.9 dB); with that fixed narrow / ultra's block receiver loses only 0.1-0.4 dB, room / air 3-8 dB at their threshold in the per-symbol timing estimate and no frequency smoothing; PAPR clipping ~0.5 dB; narrow keeps ~1.5-2 dB unexplained in the soft bits. theory_ber fixed, the test at 0.5 dB, rules in RULES 6; the receiver open |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -3964,3 +3965,64 @@ shorter lengths are not shown); at 200 bits it is 37 % shorter than today's head
 still as strong (fm_fading's 1 % point worse: a 150 ms dropout is a larger share of a
 shorter header). Bhattacharyya construction, not 5G's table (a real change would use
 5G's sequence and rate matching). Postponed to the format change (ROADMAP 6).
+
+### E58 How far is each modem's data from theory? (theory fixed; the receiver open)
+
+2026-12-17, after RX-34. Scripts and results in `out/e9/` (not in git): `data_gap.py` (+
+`data_gap_30ppm_radio.txt`, `_other.txt`), `raw_ber_check.py`, `ofdm_block_loss.py`,
+`ofdm_knobs.py`. The knob `PHONON_LAB_OFDM` (ofdm_rx.rs, laboratory only, uncommitted at the
+time of writing) overrides the receiver's timing_per_symbol / time_smooth / freq_smooth.
+
+**1. Whole chain** (ideal channel, 30 ppm, default FEC): the SNR where <= 10 % of the LDPC
+codewords fail against the BICM capacity of the modulation at the code rate, at the
+modem's own energy per coded bit (CP and pilots charged):
+
+| modems | gap (dB) |
+|---|---|
+| fsk4 | 1.1 (the 2040-bit code itself) |
+| narrow-bpsk / qpsk / 16qam / 64qam | 4.2 / 4.7 / 4.4 / 5.1 |
+| ultra-bpsk / qpsk / 16qam | 5.0 / 5.0 / 5.2 |
+| room-bpsk / qpsk / 16qam | 6.1 / 6.1 / 6.3 |
+| air-bpsk / qpsk / 16qam / 64qam | 5.9 / 5.9 / 5.6 / 6.8 |
+
+**2. Where it goes.** Raw (hard) BER against `measure.theory_ber`: fsk4 equal (+-0.05 dB);
+narrow OFDM 1.7-2.4 dB worse, the same at 0 and 30 ppm. The SNR reference (the whole
+transmission's mean power, louder FSK headers) explains 0.3 dB (air 0.8, with the Doppler
+pilot). One block (`ofdm_block_loss.py`, `ofdm_knobs.py`), PAPR off, raw-BER loss in dB:
+
+| modem, SNR | profile | no per-symbol timing | + t +-24, f +-2 | whole-block averaging |
+|---|---|---|---|---|
+| narrow-bpsk -2 | 1.12 | 1.12 | 0.93 | 0.91 |
+| ultra-bpsk -2 | 1.83 | 1.83 | 1.56 | 1.51 |
+| room-bpsk 0 / 3 | 4.87 / 2.56 | 2.81 / 2.31 | 1.95 / 1.94 | 1.88 / 1.90 |
+| room-qpsk 3 | 3.16 | 2.79 | 2.05 | 1.95 |
+| air-bpsk 5 / 8 | 9.40 / 3.12 | 2.55 / 1.69 | 1.14 / 1.04 | 1.00 / 0.98 |
+| air-qpsk 8 / 11 | 2.93 / 2.22 | 2.43 / 2.01 | 1.21 / 1.15 | 1.02 / 0.94 |
+
+The floor left with whole-block averaging, 0.8 / 1.0 / 1.5 / 1.9 dB for narrow / air /
+ultra / room, is exactly the cyclic prefix's share (17 / 20 / 29 / 36 %): **theory_ber's
+Eb/N0 uses the whole symbol (FFT + CP) although the CP's energy is thrown away**, so the
+theory was optimistic by the CP share, and `test_ofdm_ber_within_1_5_db_of_theory`'s 1.5 dB
+tolerance hid it. Corrected: narrow and ultra's block receiver loses 0.1-0.4 dB (near
+ideal); room and air lose ~3 dB (room) and up to ~8 dB (air) at their threshold, mostly in
+`timing_per_symbol` (its slope noise times the carrier index: air has ~1600 carriers) and
+in freq_smooth = 0; with both changed ~0.1-0.2 dB. Those settings were chosen for motion
+and room echoes, so the cure is adaptive (as choose_freq_smooth already is), checked on the
+motion models, room IRs and the live corpus. PAPR clipping costs ~0.5 dB on average-power
+channels (a deliberate trade for peak-limited radios).
+**Unexplained**: narrow-bpsk's 4.2 dB = ~1.1 code (as fsk4) + ~1.0 raw (receiver 0.3, PAPR
+0.5, ...) + 0.3 SNR reference + **~1.5-2 dB** left, apparently in the soft bits (the LLR
+weights: per-carrier noise, per-symbol noise); the LDPC decoder is normalized min-sum, so
+the LLRs' overall scale does not matter, their relative weights do.
+**Proposed rules for new modems** (to agree): (1) the block's raw BER on the ideal channel
+within 0.5 dB of the (correct) theory at the modem's threshold SNR, not only high; (2) every
+receiver estimate (timing, frequency, channel, noise) checked at the threshold SNR and on
+the motion / echo models; (3) a "distance to the limit" table per modem (theory -> raw BER
+-> codeword) kept current.
+
+**After the fix** (theory_ber on the FFT part, PAPR off, one block, seeds 1-3, raw-BER loss
+in dB against theory): narrow-bpsk 0 / -2 dB: 0.08-0.17 / 0.29-0.39; narrow-qpsk 4:
+0.25-0.39; narrow-16qam 12: 0.28-0.49; ultra-bpsk -2: 0.39-0.49; ultra-qpsk 2: 0.22-0.49;
+room-bpsk 3 / 0: 0.62-0.82 / 2.27-3.08; air-bpsk 8 / 5: 1.27-3.69 / 5.59-9.95; air-qpsk 11:
+0.95-1.05. `test_ofdm_ber_within_0_5_db_of_theory` checks narrow at its threshold, room /
+air as known gaps (`xfail(strict=True)`); ultra sits at the 0.5 dB edge and is not in it.
