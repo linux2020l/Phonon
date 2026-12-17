@@ -102,10 +102,12 @@ pub fn profile(name: &str) -> Option<Profile> {
                               time_smooth: 4, timing_per_symbol: false,
                               // 8: a ~1 s fade on HF / FM costs a block of 4 (DECISIONS D3, 2026-12-12)
                               default_depth: 8, ..base },
+        // room / air: freq_smooth 2 is the upper limit, choose_freq_smooth picks 0..2 per
+        // block (RX-35, DECISIONS B17, DESIGN E58): a fixed 0 cost 0.5-1.2 dB at threshold
         "room" => Profile { name: "room", band_hz: (800.0, 6000.0), cp: 2160, backoff: 144,
-                            freq_smooth: 0, fft_size: 3840, ..base },
+                            fft_size: 3840, ..base },
         "air" => Profile { name: "air", band_hz: (300.0, 20000.0), cp: 960, backoff: 96,
-                           freq_smooth: 0, fft_size: 3840, min_block_symbols: 8, ..base },
+                           fft_size: 3840, min_block_symbols: 8, ..base },
         "ultra" => Profile { name: "ultra", band_hz: (400.0, 3400.0), cp: 768, backoff: 192,
                              time_smooth: 4, timing_per_symbol: false, notch_hz: None, ..base },
         _ => return None,

@@ -425,9 +425,10 @@ format change for this alone).
 
 ### B17. Frequency smoothing of the channel estimate chosen per block (RX-27, 2026-12-14)
 **Decision** (the author): the receiver averages each block's channel estimate over +-f
-carriers with f = 0, 1 or 2 (at most the profile's `freq_smooth`: narrow and ultra 2, room
-and air 0), the one with the smallest expected error = bias + noise, both measured on the
-block's own pilots. A flat channel keeps the profile's smoothing. Receiver behaviour.
+carriers with f = 0, 1 or 2 (at most the profile's `freq_smooth`: 2 for every profile;
+room and air had a fixed 0 until RX-35), the one with the smallest expected error = bias +
+noise, both measured on the block's own pilots. A flat channel keeps the profile's
+smoothing. Receiver behaviour.
 **Why**: smoothing lowers the estimate's noise on a flat channel (radio, cable), but an
 echo, even inside the guard, or a steep response edge turns the channel from carrier to
 carrier and the average is biased: early arrivals alone cost narrow-4096qam 5.6 dB of MER,
@@ -435,7 +436,13 @@ a room like HARDWARE_TESTS run 26 70 / 88 codewords.
 **Evidence** (DESIGN E47): narrow-4096qam first-look MER no echo 42.4 = 42.4, early
 arrivals 36.8 -> 40.7, run 26-like 32.3 -> 35.0 (70 -> 42 / 88 lost); AWGN thresholds of
 narrow-bpsk / -qpsk / -16qam / -256qam and ultra-qpsk identical at every point; live run 26
-narrow lows +0.5..+2.3 dB, narrow-1024qam 1 -> 0 lost.
+narrow lows +0.5..+2.3 dB, narrow-1024qam 1 -> 0 lost. Room and air (RX-35, 2026-12-17,
+DESIGN E58): their fixed 0 predated the choice; with it, raw-BER loss against theory at
+the threshold on the stream's blocks 0.74-1.76 -> 0.13-0.32 dB (room-bpsk / -qpsk, air-bpsk
+/ -qpsk / -16qam), 0 on the measured rooms (the choice keeps 0 there); simulations 176 ->
+181 complete, 70 cases fewer codewords lost, none worse; live 112 = 112 complete (99 air
+transmissions from the phone), 7 better, 2 a little worse (12 -> 31, 79 -> 81 lost, both
+still complete).
 **Rejected**: smoothing 0 for narrow (-1.4 dB MER without echo, and the radio is narrow's
 main use); a threshold on the delay spread (a constant to tune; the error estimate needs
 none).

@@ -56,27 +56,28 @@ def test_info_and_params_like():
     assert measure.Config.of(Params()) == measure.Config("fsk4", "ldpc", 4, 0.2)
 
 
-# Known gaps (DESIGN E58): room / air lose 2-10 dB at their threshold in the per-symbol
-# timing estimate and the missing frequency smoothing. strict: the test fails once the
-# receiver is fixed, so the mark is removed then, never left behind.
-_E58_GAP = pytest.mark.xfail(strict=True, reason="DESIGN E58: room / air receiver loss at threshold")
-
-
 @pytest.mark.parametrize("name, snr_db", [
     ("narrow-bpsk", 0), ("narrow-bpsk", -2), ("narrow-qpsk", 4), ("narrow-16qam", 12),
-    pytest.param("room-bpsk", 0, marks=_E58_GAP), pytest.param("air-bpsk", 5, marks=_E58_GAP)])
+    ("room-bpsk", 3), ("room-qpsk", 3), ("air-bpsk", 8), ("air-qpsk", 11), ("air-16qam", 19)])
 def test_ofdm_ber_within_0_5_db_of_theory(name, snr_db):
-    """The core's OFDM block on the ideal channel, near the modem's threshold (RULES 6):
+    """The core's OFDM block on the ideal channel, near the modem's threshold (raw BER
+    ~3-10 %, where its LDPC starts to work; RULES 6) and of the size the stream sends
+    (depth x 255 bytes: the block length changes what the estimates see, DESIGN E58):
     implementation loss (pilot-based channel estimation, timing) must stay small, the
     measured BER no worse than theory at 0.5 dB lower SNR (CLAUDE.md: if not, the
     measurement is wrong, not the theory). Until E58 the theory counted the cyclic prefix
-    and a 1.5 dB tolerance hid it. PAPR reduction off: its clipping noise is a separate,
-    deliberate cost."""
+    and a 1.5 dB tolerance hid it; room / air lost 0.7-1.4 dB here until RX-35 (frequency
+    smoothing). Ultra (~0.45 dB) sits at the edge and is not in it. PAPR reduction off:
+    its clipping noise is a separate, deliberate cost."""
     import phonon_core as core
     rng = np.random.default_rng(1)
-    data = rng.bytes(4080)
+    data = rng.bytes(255 * core.modem_facts(name)["depth"])
     x = np.concatenate([np.zeros(5000), 0.5 * np.asarray(core.ofdm_modulate_block(name, data, False)), np.zeros(5000)])
     y = channel.add_noise(x, snr_db, measure.SAMPLE_RATE, rng)
     got = core.ofdm_demodulate_block(name, y.tolist(), 5000, len(data))
-    ber = measure.count_bit_errors(data, got) / (len(data) * 8)
-    assert measure.theory_ber(snr_db, name) < ber < measure.theory_ber(snr_db - 0.5, name)
+    n = len(data) * 8
+    ber = measure.count_bit_errors(data, got) / n
+    # Below theory only by chance: a block of n bits scatters by sqrt(p (1 - p) / n), and a
+    # receiver losing ~0.1 dB (air-bpsk at 8 dB, 12 240 bits) can land 0.5 % under theory.
+    t = float(measure.theory_ber(snr_db, name))
+    assert t - 3 * np.sqrt(t * (1 - t) / n) < ber < measure.theory_ber(snr_db - 0.5, name)

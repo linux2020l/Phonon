@@ -178,7 +178,8 @@ measured before and after, on both platforms (section 3). The rules found so far
   integer formulas only (REVIEW 2.4).
 - **Ideal-channel BER must match theory**; if not, the measurement is wrong.
 - **A modem's distance to theory is measured at its threshold, not only high** (E58: room /
-  air lost 3-8 dB for months, unseen at high SNR where their estimates are accurate):
+  air lost 0.7-1.8 dB for months, unseen at high SNR where their estimates are accurate; and
+  on the blocks the stream sends: a longer test block showed a loss the apps never have):
   (1) the block's raw BER on the ideal channel within 0.5 dB of the (correct) theory at the
   modem's threshold SNR; (2) every receiver estimate (timing, frequency, channel, noise)
   checked at the threshold SNR and on the motion / echo models; (3) a "distance to the

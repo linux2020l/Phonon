@@ -115,7 +115,7 @@ How to read:
 | E55 | 12-17 | The audio before the first header heard; a header-less preamble's frequency | live ultra-bpsk through rooms: the audio before a late first header was never read (post-processing declined at > 10 % missing) and a weak preamble's -20.8 Hz (headers +0.4) turned a +3.5 dB segment into noise; look back + "both offsets, the better wins": first receptions 40 -> 63, 44 -> 52, 56 -> 60 of 71; live 8 different, none worse; sim identical |
 | E56 | 12-17 | fsk4 with LDPC 1/2 instead of 7/8 | with 7/8 no better than narrow-bpsk on fading / HF; with 1/2 0 dB fm and fm_fading, -3 ssb, 1-4 HF (narrow-bpsk 4-12), 2.7x its airtime; works on hf_poor now, not on hf_disturbed; short texts unchanged (12.4 s) |
 | E57 | 12-17 | Header vs data again after TX-19; weak preambles; header codes | fsk4's data now 2 dB below its header, and the preamble (score 0.3) the limit; the search finds accurate preambles to score 0.15 (~4 dB lower), 87 / h false on the live corpus, 95 % with an unclear blip; RX-34 takes a weak one only with a clear blip and a decoded header: headers 3-6 dB lower, live / sim identical. Postamble (fast kind) 8-15 dB worse than the segment headers. CA-polar beats hard RS(40,24) by 2-6 dB at 2.24 s, equals it at 1.60 s |
-| E58 | 12-17 | How far is each modem's data from theory? | fsk4 1.1 dB from its BICM limit (the code alone); OFDM 4-7 dB. measure.theory_ber counted the cyclic prefix as useful (optimistic by the CP share, 0.8-1.9 dB); with that fixed narrow / ultra's block receiver loses only 0.1-0.4 dB, room / air 3-8 dB at their threshold in the per-symbol timing estimate and no frequency smoothing; PAPR clipping ~0.5 dB; narrow keeps ~1.5-2 dB unexplained in the soft bits. theory_ber fixed, the test at 0.5 dB, rules in RULES 6; the receiver open |
+| E58 | 12-17 | How far is each modem's data from theory? | fsk4 1.1 dB from its BICM limit (the code alone); OFDM 4-7 dB. measure.theory_ber counted the cyclic prefix as useful (optimistic by the CP share, 0.8-1.9 dB); with that fixed narrow / ultra's block receiver loses only 0.1-0.4 dB, room / air 3-8 dB at their threshold in the per-symbol timing estimate and no frequency smoothing; PAPR clipping ~0.5 dB; narrow keeps ~1.5-2 dB unexplained in the soft bits. theory_ber fixed, the test at 0.5 dB, rules in RULES 6. Follow-up: on the stream's short blocks per-symbol timing changes nothing; the loss was the fixed freq_smooth 0, now chosen per block (RX-35): room / air 0.13-0.32 dB, sim 176 -> 181 complete |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -3966,7 +3966,7 @@ still as strong (fm_fading's 1 % point worse: a 150 ms dropout is a larger share
 shorter header). Bhattacharyya construction, not 5G's table (a real change would use
 5G's sequence and rate matching). Postponed to the format change (ROADMAP 6).
 
-### E58 How far is each modem's data from theory? (theory fixed; the receiver open)
+### E58 How far is each modem's data from theory? (theory fixed; room / air: RX-35)
 
 2026-12-17, after RX-34. Scripts and results in `out/e9/` (not in git): `data_gap.py` (+
 `data_gap_30ppm_radio.txt`, `_other.txt`), `raw_ber_check.py`, `ofdm_block_loss.py`,
@@ -4026,3 +4026,35 @@ in dB against theory): narrow-bpsk 0 / -2 dB: 0.08-0.17 / 0.29-0.39; narrow-qpsk
 room-bpsk 3 / 0: 0.62-0.82 / 2.27-3.08; air-bpsk 8 / 5: 1.27-3.69 / 5.59-9.95; air-qpsk 11:
 0.95-1.05. `test_ofdm_ber_within_0_5_db_of_theory` checks narrow at its threshold, room /
 air as known gaps (`xfail(strict=True)`); ultra sits at the 0.5 dB edge and is not in it.
+
+**Follow-up: the stream's blocks (RX-35).** The blocks above were 4080 bytes (room ~105,
+air ~28 symbols); the stream sends depth x 255 bytes: narrow 2040 (248 symbols), ultra /
+room 1020 (room 27), air 6-24 codewords (11 symbols at min_block_symbols 8). On air's 11
+symbols the per-symbol timing (+-12 symbols) is the block's own slope: `stream_regress`
+with `tps=0` live 185 / 185 the same by decoding (6 analog pictures differ in a hash),
+sim 240 / 240 the same. So E58's "3-8 dB in the per-symbol timing" was the long test block;
+the real loss was the fixed `freq_smooth` 0 (from before B17's choice). Raw-BER loss vs
+theory on the stream's blocks, ideal channel, PAPR off, 40 seeds (`out/e9/
+short_block_loss.py`, `stream_block_loss.txt`):
+
+| modem, SNR | freq_smooth 0 | chosen (<= 2) | + one slope per block |
+|---|---|---|---|
+| room-bpsk 0 / 3 | 2.30 / 0.74 | 0.88 / 0.19 | 0.15 / 0.05 |
+| room-qpsk 3 | 1.33 | 0.26 | 0.22 |
+| air-bpsk 5 / 8 | 2.62 / 1.35 | 0.32 / 0.13 | the same |
+| air-qpsk 8 / 11 | 1.76 / 1.28 | 0.31 / 0.24 | the same |
+| air-16qam 16 / 19 | 1.24 / 1.15 | 0.26 / 0.24 | the same |
+
+Echoes and motion, one long block (`room_air_adapt.py`, SNR at raw BER 10 % / 3 %): the
+choice gains 0.2-1.6 dB on static echoes and a waving reflector, 0 on the measured rooms
+run1 / run6 / 50 cm (it picks 0 there), never worse. A phone in a hand cannot be judged on
+one block (no frequency tracking there: BER ~45 % with every setting): the stream's runs
+decide, live 99 air transmissions from the phone 112 = 112 complete, 7 better, 2 a little
+worse (12 -> 31 and 79 -> 81 lost codewords, both complete), one recording's two copies
+split differently (the picture received both ways); sim 176 -> 181 complete, 70 fewer
+codewords lost, none worse. Room's per-symbol timing (27 symbols) gains 0.14 dB at its
+threshold, 0.7 dB below it; kept, as it was chosen for motion and no live room-bpsk / -qpsk
+with motion exists: the simulation campaign (ROADMAP) judges it with motion through the
+stream. `test_ofdm_ber_within_0_5_db_of_theory` now uses the stream's block sizes at the
+threshold (raw BER ~3-10 %), room / air included, no known gaps; ultra (~0.45 dB) is not in
+it. The lab knob PHONON_LAB_OFDM is removed.
