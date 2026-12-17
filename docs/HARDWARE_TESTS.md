@@ -302,6 +302,39 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
 
+### Run 30 (2026-12-17 20:09-20:14): the probe at five distances (why run 29's dense modems fail)
+
+`tools/probe.py`'s probe from the laptop's left speaker (PC volume 50 %) to the S23+ app
+recording (unprocessed), the phone at 5 / 15 / 30 / 50 / 100 cm, one probe each (the 5 cm one
+from a 4-probe file whose pauses were too short to move the phone). Windows' audio
+enhancements were off. `out/hwtest/run30/`: the recording, the cuts `probe_*cm.wav` and their
+reports / IRs.
+
+| distance | SNR (peak, 3 kHz) narrow / room / air | echo SIR narrow / room / air | THD |
+|---|---|---|---|
+| 5 cm | 54 / 64 / 72 dB | 17 / 27 / 34 dB | 0.3 % |
+| 15 cm | 47 / 56 / 64 | 11 / 24 / 25 | 0.2 % |
+| 30 cm | 43 / 51 / 59 | 8 / 19 / 21 | 0.4 % |
+| 50 cm | 40 / 49 / 54 | 3 / 17 / 14 | 0.4 % |
+| 1 m | 37 / 41 / 31 | 1 / 11 / 5 | 0.3 % |
+
+1. Noise (30-70 dB of margin), the speaker's / microphone's distortion (THD ~0.3 %) and the
+   level (linear within 0.1 dB, no AGC) are not the limit; the echo outside the prefix is,
+   and it grows fast with distance: dense reflections at 10-40 ms, -20 ... -35 dB at 50 cm,
+   decaying by ~80 ms. Touching, the direct sound wins by 30+ dB (the author: dense modes
+   pass there, even beyond 4096QAM).
+2. The probe's SIR is a raw energy ratio, more pessimistic than what OFDM loses (a path past
+   the prefix leaks only part of its power; run 29's narrow measured ~25 dB where the probe
+   says 3): its trend carries over, not its value.
+3. Correction of a first look the same evening: a coherence analysis of run 29 (played vs
+   recorded) seemed to say "not a fixed echo"; that analysis was unreliable (OFDM's
+   periodic structure made the alignment jitter by 2-3 samples), the probe settles it.
+4. Remedy: the receiver's late-echo canceller (ROADMAP 4, narrow item b / c) for the long
+   tail: postponed, no date (the author); closer, or air, meanwhile.
+5. Seen by the author, not explained yet: "mirror" signals on an FFT at short distance
+   (where, during what: to be described). The recording's silent gaps show steady lines of
+   other sources (21.0-21.9 kHz next to the ultra band, 6.4-9.6 kHz, 577 / 2426 Hz).
+
 ### Run 29 (2026-12-17 18:44-19:04): every modem, then the densest at three levels (TX-19 / RX-35)
 
 Laptop's left speaker ("Speakers (Realtek)", MME) -> S23+ app (315dee9, source unprocessed),

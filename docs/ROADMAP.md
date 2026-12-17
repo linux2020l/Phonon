@@ -503,6 +503,13 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
         (a). Prototype outside the repository, genie reference only so far.
      c. a better impulse-response estimate (e.g. from the receiver's per-carrier channel
         prior), to bring (b) to its true-response result.
+     Live evidence (HARDWARE_TESTS runs 29-30, 2026-12-17): on the desk at ~50 cm the dense
+     modems (narrow-1024qam, narrow / room / ultra-4096qam) fail at ~24-25 dB whatever the
+     level; the probe at 5 / 15 / 30 / 50 / 100 cm finds noise 37-72 dB and THD ~0.3 %, but
+     the echo outside the prefix growing with distance (raw SIR narrow 17 -> 1 dB, room
+     27 -> 11, air 34 -> 5). (b) / (c) extended to the long tail and to room would be the
+     receiver-side lever: **postponed, no date** (the author 2026-12-17: interesting, later;
+     until then 1024QAM is the room's ceiling at a distance, 4096QAM close or by air).
      d. the FFT window placed from the measured response (model: guard 4 -> 7 ms, +1-2 dB).
   2. the low carriers: 400-600 Hz lose 5-7 dB of MER on narrow, ~2 dB on air. Part of it
      was the frequency smoothing across the steep response edge (-7 dB at 400 Hz; RX-27
