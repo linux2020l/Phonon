@@ -1095,6 +1095,8 @@ received from any one of its blocks.
   other modems: Preamble (with a header made from header C), Block, Packet, Object /
   Partial; Layout once known, the object events held until then. "Done": every object
   complete, the round's last block, another transmission, or no block for 2 block
-  lengths. Packets of an incomplete transmission stay in the memory of pictures (15).
+  lengths. After a complete transmission, its blocks that follow without such a gap (its
+  repair blocks) are skipped without an event; the same picture after the gap: Repeat.
+  Packets of an incomplete transmission stay in the memory of pictures (15).
 - Transmitter policy as 9 (repair 10 %; at least 2 packets: a one-packet text goes out in
   2 blocks, either one enough).

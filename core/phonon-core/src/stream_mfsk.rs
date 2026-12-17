@@ -11,6 +11,9 @@
 //!                     that began in the middle holds the object events until then
 //!   done              every object complete, the round's last block, another
 //!                     transmission, or no block for END_BLOCKS block lengths
+//!   after done        the blocks that follow a complete transmission without a gap (its
+//!                     repair blocks: a one-packet text goes out in 2) are skipped without a
+//!                     word; the same picture after a gap of END_BLOCKS lengths: Repeat
 //!
 //! Costs nothing measurable when nothing is sent (3.3 ms of CPU per second of audio for
 //! the three detectors, E60 / mfsk.rs) and gives no event for a false start (a codeword
@@ -77,6 +80,10 @@ pub(crate) struct MfskListener {
     session: Option<Session>,
     /// the last picture received complete: a repeat of it is skipped (stream.rs done_image)
     done_image: Option<u16>,
+    /// that transmission's tail: (image_id, sf, where its last block ends). Its blocks after
+    /// "done" are not a repeat: before RX-37 each one said "Already received" in the apps
+    /// over the success just shown.
+    tail: Option<(u16, u32, i64)>,
 }
 
 impl Default for MfskListener {
@@ -93,7 +100,7 @@ fn params(sf: u32) -> PartParams {
 
 impl MfskListener {
     pub fn new() -> MfskListener {
-        MfskListener { live: mfsk::Live::new(), fed: 0, session: None, done_image: None }
+        MfskListener { live: mfsk::Live::new(), fed: 0, session: None, done_image: None, tail: None }
     }
 
     /// A transmission is open.
@@ -144,6 +151,14 @@ impl MfskListener {
             self.finish(out);
         }
         if self.session.is_none() {
+            // a block of the transmission just completed, no gap before it (the same gap
+            // that would have ended it): its tail, nothing new and nothing to say
+            if let Some((id, sf, end)) = self.tail.as_mut() {
+                if *id == pkt.image_id && *sf == f.sf && f.start <= *end + END_BLOCKS * mfsk::block_samples(f.sf) as i64 {
+                    *end = (*end).max(f.start + mfsk::block_samples(f.sf) as i64);
+                    return;
+                }
+            }
             if self.done_image == Some(pkt.image_id) {
                 out.emit(Event::Repeat { image_id: pkt.image_id });
                 return;
@@ -248,7 +263,10 @@ impl MfskListener {
         }
         if result.as_ref().is_some_and(|r| r.ok()) {
             self.done_image = Some(sess.image_id);
+            self.tail = Some((sess.image_id, sess.sf, sess.end));
             out.memory.lock().forget(sess.image_id);
+        } else {
+            self.tail = None;
         }
         out.done(Done { result, reason, batch: false, post: PostStats::default() });
     }
@@ -300,6 +318,26 @@ mod tests {
         let li = ev.iter().position(|e| matches!(e, StreamEvent::Rx(Event::Layout(_)))).unwrap();
         let oi = ev.iter().position(|e| matches!(e, StreamEvent::Rx(Event::Object { .. }))).unwrap();
         assert!(li < oi);
+        // its second block (the repair one) after "done": skipped without a word (RX-37;
+        // before, a Repeat the apps showed as "Already received" over the success)
+        assert!(!ev.iter().any(|e| matches!(e, StreamEvent::Rx(Event::Repeat { .. }))), "a repeat in its own tail");
+        assert_eq!(ev.iter().filter(|e| matches!(e, StreamEvent::Rx(Event::Preamble { .. }))).count(), 1);
+    }
+
+    /// The same text sent again after a gap of END_BLOCKS block lengths: no new "done",
+    /// its blocks say Repeat (the apps: "Already received"), as the other modems do.
+    #[test]
+    fn the_same_text_again_after_a_gap_is_a_repeat() {
+        let text = crate::filedata::wrap(b"CQ CQ", "message.txt", true, false, false);
+        let l = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+        let one = signal(&[&text], &l, CODEC_FILE, "fsk16");
+        let gap = vec![0.0; (END_BLOCKS as usize + 1) * mfsk::block_samples(4)];
+        let x: Vec<f64> = one.iter().chain(&gap).chain(&one).copied().collect();
+        let (ev, done) = receive(&x);
+        assert_eq!(done.len(), 1, "{done:?}");
+        assert!(done[0].result.as_ref().unwrap().ok());
+        let repeats = ev.iter().filter(|e| matches!(e, StreamEvent::Rx(Event::Repeat { .. }))).count();
+        assert_eq!(repeats, 2, "both blocks of the second sending");
     }
 
     /// A receiver that begins in the middle (50 ms before block 3 of a 2-tile picture):

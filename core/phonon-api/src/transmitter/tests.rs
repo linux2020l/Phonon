@@ -456,7 +456,8 @@ fn bilevel_picture_sealed_as_jb2() {
 }
 
 /// The M-FSK family through the API (step 2b-2): a text with fsk16 -> its airtime -> the
-/// signal -> a receiver -> the same bytes, its preamble's band 500-2500 Hz for the waterfall.
+/// signal -> a receiver -> the same bytes, its preamble's band 500-2500 Hz for the waterfall,
+/// no "repeat" after it.
 /// fsk16 only: fsk64 / fsk256 blocks last 12 / 36 s, and the core's tests cover them.
 #[test]
 fn mfsk_text_through_the_api() {
@@ -475,6 +476,8 @@ fn mfsk_text_through_the_api() {
     r.flush();
     let mut bands = vec![];
     while let Some(e) = r.next_event() {
+        // its repair block after "done" is no repeat (RX-37: the apps said "Already received")
+        assert_ne!(e.kind(), "repeat");
         if let crate::receiver::RxEvent::Preamble { band: Some(b), .. } = e {
             bands.push(b);
         }

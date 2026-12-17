@@ -19,7 +19,7 @@ from . import ROOT
 
 APP_VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
 TX_VERSION = "TX-20"
-RX_VERSION = "RX-36"
+RX_VERSION = "RX-37"
 
 
 def label(engine: str = "") -> str:
