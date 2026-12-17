@@ -332,16 +332,18 @@ reports / IRs.
 4. Remedy: the receiver's late-echo canceller (ROADMAP 4, narrow item b / c) for the long
    tail: postponed, no date (the author); closer, or air, meanwhile.
 5. The author's "mirror" on the phone's spectrum at 5 cm (a weaker copy shifted in frequency
-   during the probe's long sweep): the room's echo. A path tau late carries the sweep's
-   frequency of tau ago, a parallel copy below the main line (10-40 ms, -20 ... -35 dB: ~50-200
-   Hz lower at 4 kHz, ~200-800 Hz at 16 kHz); harmonics (THD ~0.3 %) are far weaker. A
+   during the probe's long sweep): the sweep's HARMONICS (2f, 3f, ... above the main line,
+   ~-45 ... -50 dB, as the probe's THD ~0.3 %: the speaker's / microphone's distortion), seen
+   on a spectrogram (`fft_sweep_5cm.png`, FFT 2048). A first reading the same evening called
+   them echoes; the picture shows them ABOVE the sweep, so not (an echo trails BELOW, hidden in
+   the line's blurred lower edge). Harmless for the modems: 20+ dB under the echo. A
    follow-up file (`mirror_test_left.wav`: silence, a 1 kHz tone, narrow-qpsk, ultra-qpsk,
-   air-16qam at 5 cm; recording `live_20261217_202816.wav`, phone screenshots in `screens/`):
-   the tone's strongest product its 3rd harmonic at -66 dB, no mixing products; narrow-qpsk
-   leaks -31 dB into 2.6-6 kHz; ultra-qpsk shows a demodulated copy in 0.4-2.6 kHz at ~-50 dB
-   (negligible); nothing of air-16qam above 20.5 kHz (the 20-23 kHz band on the screenshot
-   is the display). Steady lines in the silent gaps (21.0-21.9 kHz, next to the ultra band)
-   are power supplies (checked by the author); absent in the follow-up recording.
+   air-16qam at 5 cm; recording `live_20261217_202816.wav`, `fft_mirror_test.png`, phone
+   screenshots in `screens/`): the tone's strongest product its 3rd harmonic at -66 dB, no
+   mixing products; narrow-qpsk leaks -31 dB into 2.6-6 kHz; ultra-qpsk shows a demodulated
+   copy in 0.4-2.6 kHz at ~-50 dB (negligible); nothing of air-16qam above 20.5 kHz (the
+   20-23 kHz band on the screenshot is the display). Steady lines in the silent gaps
+   (21.0-21.9 kHz, next to the ultra band) are power supplies (checked by the author); absent in the follow-up recording.
 
 ### Run 29 (2026-12-17 18:44-19:04): every modem, then the densest at three levels (TX-19 / RX-35)
 
