@@ -39,10 +39,13 @@ data class ModemChoice(val id: String, val label: String, val family: String, va
      *  as its description says ("ML V2 (h16)", from the label "air-jscc-h16-ml  (NEURAL
      *  V2 (h16), newer: ...)"): two ids that differ in one letter told the user nothing.
      *  An SSTV mode without its "SSTV " (the author, 2026-12-05: it is in the SSTV section
-     *  anyway; the receive side and the favourites keep it, see [shownName]). */
+     *  anyway; the receive side and the favourites keep it, see [shownName]). An FSK modem
+     *  in capitals, "FSK16" (the author, 2026-12-18); its id stays lowercase in files,
+     *  logs and the core's texts. */
     val listName: String get() {
         val id = label.substringBefore("  (")
         if (family == "sstv") return id.removePrefix("SSTV ")
+        if (TxModel.isFsk(id)) return id.uppercase()
         if ("-jscc-" !in id) return id
         val inner = label.substringAfter("  (", "").substringBefore(", ").trim()
         // "ML", not "Neural" or "AI" (the author, 2026-12-05: AI reads as the large models)

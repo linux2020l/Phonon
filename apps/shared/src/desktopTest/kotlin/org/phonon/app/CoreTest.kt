@@ -33,6 +33,17 @@ class CoreTest {
         assertTrue(names["air-16qam"] == "air-16qam", names.toString())
     }
 
+    /** The FSK modems are listed in capitals (the author, 2026-12-18), their ids unchanged. */
+    @Test
+    fun fskModemsListedInCapitals() {
+        val names = CoreModems.choices().map { (id, label) ->
+            org.phonon.ui.ModemChoice(id, label, "").let { it.id to it.listName }
+        }.toMap()
+        for (id in listOf("fsk4", "fsk16", "fsk64", "fsk256"))
+            assertTrue(names[id] == id.uppercase(), names.toString())
+        assertTrue(names["narrow-bpsk"] == "narrow-bpsk", names.toString())
+    }
+
     /** In the SSTV section the modes are named without "SSTV " (the author, 2026-12-05); the
      *  favourites, which mix every kind, keep it. */
     @Test

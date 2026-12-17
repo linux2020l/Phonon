@@ -449,6 +449,13 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   A narrower band takes a longer FFT by itself (narrow: 8192, 5.9 Hz a bin, the long window
   the author liked, run 30). Only the UI's `WaterfallModel`; the receiver decodes the full
   band. Open: a live look on the PC and the phone.
+- **Waterfall auto-zoom for the slow FSK** (agreed with the author 2026-12-18, not yet
+  designed): (c) today the zoom comes only after the first decoded block (fsk16 / 64 / 256:
+  ~6 / 18 / 54 s); idea: an earlier event from the Costas sync with a stricter condition.
+  (d) The zoomed FFT length is chosen by the column width only, not by the modem's symbol:
+  8192 samples = 171 ms smears ~5 fsk64 symbols (32 ms) into one row, and 20 rows/s cannot
+  show 32 ms symbols. Choose the FFT by the symbol too (window <= ~1 symbol, rows >= 1 per
+  symbol where the CPU allows).
 - Very large files: completed objects on disk (~335 MB held at the largest file, DECISIONS
   H2); measure the transmitter's share too.
 - Dropouts in the dense QAMs.
