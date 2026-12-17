@@ -1,8 +1,13 @@
 //! The M-FSK family (EXPERIMENTAL, stage 2b of ROADMAP 4; DESIGN E59, E60): 16-, 64- and
 //! 256-FSK tones in 500-2500 Hz, one ldpc12 codeword per block, Costas arrays in the
-//! mode's own symbols for sync. This file, step 1: the frame, the modulator, the bit
-//! interleaver, the receiver's baseband and the soft bits with the timing and frequency
-//! given (the sync search is step 2).
+//! mode's own symbols for sync. This file: the frame, the modulator, the bit interleaver,
+//! the receiver's baseband and soft bits (step 1), the sync search as a streaming detector
+//! per mode, [`Live`] for all three (step 2). The block's header (variant C) and the
+//! transmitter / receiver wiring come in step 3.
+//!
+//! Measured (tests `measure`, by hand): with the real sync, ideal channel, clock 30 ppm,
+//! offset +-200 Hz, 10 of 10 blocks at -6 / -11 / -16 dB (E60's thresholds), 2-4 of 10 one
+//! dB lower; listening to all three modes costs 3.3 ms of CPU per second of audio (PC).
 //!
 //! Normative (a port reproduces it bit-exactly, locked by the tests' vectors):
 //! - SF in {4, 6, 8}, M = 2^SF tones, spacing B / M with B = 2000 Hz, symbol T = M / B
@@ -347,7 +352,7 @@ pub fn soft_bits(power: &[Vec<f64>], sf: u32) -> Vec<f64> {
     let m = tones(sf);
     let t = m as f64 / BAND_HZ;
     let med: Vec<f64> = power.iter().map(|p| median(&mut p.clone()) / std::f64::consts::LN_2).collect();
-    let s2 = rolling(&med, (2.0 / t).round() as usize | 9, |w| median(w));
+    let s2 = rolling(&med, (2.0 / t).round() as usize | 9, median);
     let sig: Vec<f64> = power.iter().zip(&s2)
         .map(|(p, &n)| (p.iter().cloned().fold(0.0, f64::max) - n).max(0.01 * n)).collect();
     let a2 = rolling(&sig, (0.25 / t).round() as usize, |w| w.iter().sum::<f64>() / w.len() as f64);
@@ -400,6 +405,380 @@ pub fn block_powers(z4: &[Complex64], sf: u32, t: impl Fn(f64) -> f64, f: impl F
     }).collect()
 }
 
+// ------------------------------------------------------------------ sync (step 2)
+
+/// The detector's threshold: the mean Costas cell over the noise (noise alone ~1). E60: 1 h
+/// of white noise never above 2.1; the true frame at the data's threshold >= 3.6; on the
+/// live corpus 3-111 false starts an hour (one LDPC decode each).
+pub const THRESHOLD: f64 = 3.5;
+/// Candidates tried per block, best first (E60: the data can mimic the arrays on a fading
+/// channel; the true frame was always among 8).
+pub const N_CANDIDATES: usize = 8;
+/// The offsets searched, Hz (as today's preamble).
+pub const SEARCH_HZ: f64 = 300.0;
+/// A cell counts at most this many times the noise (13 dB): a few very strong cells (speech
+/// harmonics, a click) cannot make a score alone (E60, live corpus).
+const CELL_CAP: f32 = 20.0;
+/// What radios do; a fit beyond is a noisy anchor, clamped (E60).
+const MAX_PPM: f64 = 200.0;
+const MAX_DRIFT_HZ_PER_S: f64 = 3.0 / 60.0;
+
+/// A block found and decoded.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Found {
+    pub sf: u32,
+    /// where its first symbol starts, in samples of the 48 kHz audio fed (absolute)
+    pub start: i64,
+    pub offset_hz: f64,
+    pub score: f64,
+    /// the 127 message bytes
+    pub message: Vec<u8>,
+    pub iterations: u32,
+}
+
+/// One mode's detector, fed the baseband as it comes (E60's receiver made streaming):
+/// 1. |FFT|^2 of one-symbol windows (2 M samples) every quarter symbol, at half-bin steps
+///    (FFT 4 M), the bins of the band +- the search kept;
+/// 2. each cell divided by its noise reference, the largest of: the frame's median over the
+///    band, the bin's median over ~2 s (a steady tone lifts its own bin), and a floor 30 dB
+///    under the typical frame (digital silence); then capped (CELL_CAP);
+/// 3. the score of frame t, offset o = the mean of the 28 Costas cells (A at t, B, A, B at
+///    their places in the block), times ln 2 (a median-normalised exponential has mean
+///    1 / ln 2): noise alone ~1. Frames above THRESHOLD are candidates;
+/// 4. half a block after the best pending candidate, the candidates within half a block of
+///    it, best first, at least a symbol apart, up to N_CANDIDATES: each array refined alone
+///    (time T/32, frequency 1/32 bin), time and frequency as lines over the block, the block
+///    demodulated and decoded; the first that decodes is the block. A decoded block's span
+///    makes no new candidates (the next block starts where it ends).
+pub struct Detector {
+    sf: u32,
+    m: usize,
+    /// window = one symbol at 4 kHz (2 M), hop = l / 4
+    l: usize,
+    hop: usize,
+    /// offsets searched, half bins either side
+    nu: usize,
+    /// bins kept: d = -(M + nu) ..= M + nu half bins around FC
+    span: usize,
+    fft: Arc<dyn Fft<f64>>,
+    work: Vec<Complex64>,
+    /// the baseband from absolute sample z_base on
+    z: Vec<Complex64>,
+    z_base: usize,
+    /// the next frame to compute (absolute frame index; frame i starts at sample i hop)
+    next_frame: usize,
+    /// frames waiting for their ~2 s block's bin medians: power per kept bin
+    raw: Vec<Vec<f32>>,
+    /// frames per normalisation block (~2 s, at least 16)
+    blk: usize,
+    /// the recent blocks' median frame level (the floor's reference)
+    typical: std::collections::VecDeque<f64>,
+    /// normalised frames from absolute frame pn_base on
+    pn: std::collections::VecDeque<Vec<f32>>,
+    pn_base: usize,
+    /// the next frame to score
+    next_score: usize,
+    /// (frame, score, offset in half bins) above the threshold, not tried yet
+    pending: Vec<(usize, f64, i64)>,
+    /// no candidates before this frame (inside a decoded block)
+    quiet_until: usize,
+}
+
+impl Detector {
+    pub fn new(sf: u32) -> Detector {
+        let m = tones(sf);
+        let l = 2 * m;
+        let nu = (SEARCH_HZ / (BAND_HZ / m as f64 / 2.0)).ceil() as usize;
+        let t = m as f64 / BAND_HZ;
+        Detector {
+            sf, m, l, hop: l / 4, nu, span: 2 * (m + nu) + 1,
+            fft: FftPlanner::new().plan_fft_forward(2 * l),
+            work: vec![Complex64::new(0.0, 0.0); 2 * l],
+            z: Vec::new(), z_base: 0, next_frame: 0, raw: Vec::new(),
+            blk: ((2.0 / t * 4.0).round() as usize).max(16),
+            typical: Default::default(), pn: Default::default(), pn_base: 0, next_score: 0,
+            pending: Vec::new(), quiet_until: 0,
+        }
+    }
+
+    /// Frames from the first Costas cell to the last of a block.
+    fn reach(&self) -> usize {
+        let (arrays, _) = layout(self.sf);
+        4 * (arrays.last().expect("4 arrays").1 + K - 1)
+    }
+
+    /// New baseband in; the blocks decoded because of it.
+    pub fn push(&mut self, z: &[Complex64]) -> Vec<Found> {
+        self.z.extend_from_slice(z);
+        self.frames();
+        self.normalise(false);
+        let mut out = self.score_and_try(false);
+        self.trim();
+        out.retain(|f| !f.message.is_empty());
+        out
+    }
+
+    /// The end of the audio: the last frames normalised and every candidate tried.
+    pub fn flush(&mut self) -> Vec<Found> {
+        self.normalise(true);
+        self.score_and_try(true)
+    }
+
+    /// |FFT|^2 of every complete window.
+    fn frames(&mut self) {
+        let (l, m) = (self.l, self.m);
+        let half = (m + self.nu) as i64;
+        while (self.next_frame * self.hop + l) <= self.z_base + self.z.len() {
+            let s0 = self.next_frame * self.hop - self.z_base;
+            for (n, w) in self.work.iter_mut().enumerate() {
+                *w = if n < l { self.z[s0 + n] } else { Complex64::new(0.0, 0.0) };
+            }
+            self.fft.process(&mut self.work);
+            let row: Vec<f32> = (-half..=half)
+                .map(|d| self.work[d.rem_euclid(2 * l as i64) as usize].norm_sqr() as f32).collect();
+            self.raw.push(row);
+            self.next_frame += 1;
+        }
+    }
+
+    /// Divide the waiting frames by their noise reference once their ~2 s block is complete
+    /// (or at the end).
+    fn normalise(&mut self, end: bool) {
+        while self.raw.len() >= self.blk || (end && !self.raw.is_empty()) {
+            let n = self.raw.len().min(self.blk);
+            let block: Vec<Vec<f32>> = self.raw.drain(..n).collect();
+            // each frame's median over the band (+-1.1 M half bins around FC)
+            let c = (self.m + self.nu) as i64;
+            let w = (1.1 * self.m as f64) as i64;
+            let lo = (c - w) as usize;
+            let hi = (c + w) as usize;
+            let frame_med: Vec<f64> = block.iter().map(|r| {
+                let mut v: Vec<f64> = r[lo..hi].iter().map(|&x| x as f64).collect();
+                median(&mut v)
+            }).collect();
+            // each bin's median over the block
+            let col: Vec<f64> = (0..self.span).map(|b| {
+                let mut v: Vec<f64> = block.iter().map(|r| r[b] as f64).collect();
+                median(&mut v)
+            }).collect();
+            let mut fm = frame_med.clone();
+            self.typical.push_back(median(&mut fm));
+            if self.typical.len() > 32 {
+                self.typical.pop_front();
+            }
+            let mut t: Vec<f64> = self.typical.iter().copied().collect();
+            let floor = 1e-3 * median(&mut t).max(1e-30);
+            for (r, &f) in block.iter().zip(&frame_med) {
+                let row: Vec<f32> = r.iter().zip(&col)
+                    .map(|(&p, &cb)| (p as f64 / f.max(cb).max(floor)).min(CELL_CAP as f64) as f32).collect();
+                self.pn.push_back(row);
+            }
+        }
+    }
+
+    /// Score every frame whose block is normalised; try the candidates that are ripe.
+    fn score_and_try(&mut self, end: bool) -> Vec<Found> {
+        let (arrays, _) = layout(self.sf);
+        let reach = self.reach();
+        let m = self.m as i64;
+        let nu = self.nu as i64;
+        let cells: Vec<(usize, i64)> = arrays.iter().flat_map(|&(pat, p0)| {
+            pat.iter().enumerate().map(move |(k, &c)| (4 * (p0 + k), 2 * (costas_tone(c, m as usize) as i64 - m / 2)))
+        }).collect();
+        let norm = std::f64::consts::LN_2 / cells.len() as f64;
+        let mut out = Vec::new();
+        while self.next_score + reach < self.pn_base + self.pn.len() {
+            let t = self.next_score;
+            if t >= self.quiet_until {
+                let (mut best, mut best_o) = (0.0, 0);
+                for o in -nu..=nu {
+                    let mut s = 0.0f64;
+                    for &(df, d) in &cells {
+                        s += self.pn[t + df - self.pn_base][(d + o + m + nu) as usize] as f64;
+                    }
+                    if s > best {
+                        (best, best_o) = (s, o);
+                    }
+                }
+                let score = best * norm;
+                if score >= THRESHOLD {
+                    self.pending.push((t, score, best_o));
+                }
+            }
+            self.next_score += 1;
+            out.extend(self.try_ripe(false));
+        }
+        if end {
+            while !self.pending.is_empty() {
+                out.extend(self.try_ripe(true));
+            }
+        }
+        out
+    }
+
+    /// Half a block after the best pending candidate: its group, tried. Returns a Found
+    /// with an empty message when nothing in the group decoded (dropped by push).
+    fn try_ripe(&mut self, end: bool) -> Vec<Found> {
+        let half = 2 * n_symbols(self.sf);                  // frames in half a block
+        let Some(&(best_t, _, _)) = self.pending.iter().max_by(|a, b| a.1.total_cmp(&b.1)) else { return vec![] };
+        // ripe: every frame of the group scored, and the audio of its last block here
+        let need = (best_t + half + 4 * n_symbols(self.sf) + 8) * self.hop;
+        if !end && (self.next_score < best_t + half || self.z_base + self.z.len() < need) {
+            return vec![];
+        }
+        let mut group: Vec<(usize, f64, i64)> = self.pending.iter().copied()
+            .filter(|c| c.0.abs_diff(best_t) <= half).collect();
+        self.pending.retain(|c| c.0.abs_diff(best_t) > half);
+        group.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let mut picked: Vec<(usize, f64, i64)> = Vec::new();
+        for c in group {
+            if picked.iter().all(|p| p.0.abs_diff(c.0) >= 4) {
+                picked.push(c);
+                if picked.len() == N_CANDIDATES {
+                    break;
+                }
+            }
+        }
+        for (t, score, o) in picked {
+            if let Some(f) = self.try_frame(t, score, o) {
+                // the block's own frames make no more candidates
+                let end_frame = t + 4 * n_symbols(self.sf) - 4;
+                self.quiet_until = self.quiet_until.max(end_frame);
+                self.pending.retain(|c| c.0 >= end_frame);
+                return vec![f];
+            }
+        }
+        vec![Found { sf: self.sf, start: 0, offset_hz: 0.0, score: 0.0, message: vec![], iterations: 0 }]
+    }
+
+    /// Refine, fit and decode the block whose first array starts at frame t, offset o.
+    fn try_frame(&self, t: usize, score: f64, o: i64) -> Option<Found> {
+        let (arrays, _) = layout(self.sf);
+        let bin = BAND_HZ / self.m as f64;
+        let t0 = (t * self.hop) as f64;
+        let f0 = o as f64 * bin / 2.0;
+        let est: Vec<(f64, f64, f64)> = arrays.iter()
+            .map(|&(pat, p0)| self.refine(t0 + (p0 * self.l) as f64, f0, pat)).collect();
+        let (ta, tb, fa, fb) = fit_anchors(&est, &arrays, self.sf);
+        let base = self.z_base as f64;
+        let power = block_powers(&self.z, self.sf, |p| ta + tb * p - base, |p| fa + fb * p);
+        let (msg, it) = decode_powers(&power, self.sf);
+        msg.map(|message| Found { sf: self.sf, start: (ta * DECIM as f64).round() as i64, offset_hz: fa,
+                                  score, message, iterations: it })
+    }
+
+    /// Best (start sample, offset Hz, energy) of one Costas array near (t0, f0): time in
+    /// L / 32 steps over +-L / 4, frequency in 1/32-bin steps over +-1 bin.
+    fn refine(&self, t0: f64, f0: f64, pattern: &[u8; 7]) -> (f64, f64, f64) {
+        let (m, l) = (self.m, self.l);
+        let bin = BAND_HZ / m as f64;
+        let tones: Vec<f64> = pattern.iter().map(|&c| (costas_tone(c, m) as f64 - m as f64 / 2.0) * bin).collect();
+        let step = (l / 32).max(1) as i64;
+        let mut best = (-1.0, t0, f0);
+        let t0i = t0.round() as i64;
+        let mut t = t0i - (l / 4) as i64;
+        while t <= t0i + (l / 4) as i64 {
+            let s = t - self.z_base as i64;
+            if s >= 0 && (s as usize) + K * l <= self.z.len() {
+                for g in 0..65 {
+                    let fg = f0 + bin * (g as f64 - 32.0) / 32.0;
+                    let mut e = 0.0;
+                    for (k, &ft) in tones.iter().enumerate() {
+                        let w = -2.0 * PI * (ft + fg) / FS4;
+                        let rot = Complex64::from_polar(1.0, w);
+                        let mut ph = Complex64::new(1.0, 0.0);
+                        let mut acc = Complex64::new(0.0, 0.0);
+                        for v in &self.z[s as usize + k * l..s as usize + (k + 1) * l] {
+                            acc += v * ph;
+                            ph *= rot;
+                        }
+                        e += acc.norm_sqr();
+                    }
+                    if e > best.0 {
+                        best = (e, t as f64, fg);
+                    }
+                }
+            }
+            t += step;
+        }
+        (best.1, best.2, best.0.max(0.0))
+    }
+
+    /// Drop what nothing can read any more: frames before the next score, baseband before
+    /// the earliest frame a candidate (or a refinement) may start at.
+    fn trim(&mut self) {
+        while self.pn_base < self.next_score && !self.pn.is_empty() {
+            self.pn.pop_front();
+            self.pn_base += 1;
+        }
+        let first = self.pending.iter().map(|c| c.0).min().unwrap_or(self.next_score).min(self.next_score);
+        let keep = (first * self.hop).saturating_sub(self.l).max(self.z_base);
+        // (the frames not computed yet need their audio too)
+        let keep = keep.min(self.next_frame * self.hop);
+        if keep > self.z_base + 4 * self.l {
+            self.z.drain(..keep - self.z_base);
+            self.z_base = keep;
+        }
+    }
+}
+
+/// Time and offset of the frame as lines over the frame position p, from every array's
+/// (start, offset, energy): weighted by energy (an array in a fade says little), slopes
+/// clamped to what radios do (E60: a lone noisy anchor cannot tilt the line).
+/// t(p) = ta + tb p (baseband samples), f(p) = fa + fb p (Hz).
+fn fit_anchors(est: &[(f64, f64, f64)], arrays: &[(&[u8; 7], usize)], sf: u32) -> (f64, f64, f64, f64) {
+    let l = 2.0 * tones(sf) as f64;
+    let total: f64 = est.iter().map(|e| e.2).sum::<f64>().max(1e-300);
+    let w: Vec<f64> = est.iter().map(|e| e.2 / total).collect();
+    let line = |x: &[f64], y: &[f64], lo: f64, hi: f64| -> (f64, f64) {
+        let xm: f64 = w.iter().zip(x).map(|(a, b)| a * b).sum();
+        let ym: f64 = w.iter().zip(y).map(|(a, b)| a * b).sum();
+        let sxy: f64 = (0..x.len()).map(|i| w[i] * (x[i] - xm) * (y[i] - ym)).sum();
+        let sxx: f64 = (0..x.len()).map(|i| w[i] * (x[i] - xm).powi(2)).sum();
+        let b = (sxy / sxx.max(1e-12)).clamp(lo, hi);
+        (ym - b * xm, b)
+    };
+    let p: Vec<f64> = arrays.iter().map(|a| a.1 as f64).collect();
+    let pc: Vec<f64> = p.iter().map(|v| v + (K as f64 - 1.0) / 2.0).collect();
+    let t: Vec<f64> = est.iter().map(|e| e.0).collect();
+    let f: Vec<f64> = est.iter().map(|e| e.1).collect();
+    let (ta, tb) = line(&p, &t, l * (1.0 - MAX_PPM * 1e-6), l * (1.0 + MAX_PPM * 1e-6));
+    let ts = tones(sf) as f64 / BAND_HZ;
+    let (fa, fb) = line(&pc, &f, -MAX_DRIFT_HZ_PER_S * ts, MAX_DRIFT_HZ_PER_S * ts);
+    (ta, tb, fa, fb)
+}
+
+/// Every mode's detector on one audio stream (48 kHz in pieces).
+pub struct Live {
+    baseband: Baseband,
+    detectors: Vec<Detector>,
+}
+
+impl Default for Live {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Live {
+    pub fn new() -> Live {
+        Live { baseband: Baseband::new(), detectors: SFS.iter().map(|&sf| Detector::new(sf)).collect() }
+    }
+
+    pub fn feed(&mut self, x: &[f64]) -> Vec<Found> {
+        let z = self.baseband.process(x);
+        self.detectors.iter_mut().flat_map(|d| d.push(&z)).collect()
+    }
+
+    pub fn flush(&mut self) -> Vec<Found> {
+        let z = self.baseband.process(&[0.0; TAPS]);
+        let mut out: Vec<Found> = self.detectors.iter_mut().flat_map(|d| d.push(&z)).collect();
+        out.extend(self.detectors.iter_mut().flat_map(|d| d.flush()));
+        out.retain(|f| !f.message.is_empty());
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -415,6 +794,108 @@ mod tests {
         let mut r = Rng::new(seed);
         let sigma = (0.5 / 10f64.powf(snr_db / 10.0) * (SR / 2.0) / 3000.0).sqrt();
         x.iter().map(|v| v + sigma * r.normal()).collect()
+    }
+
+    /// Symbols as audio shifted by df Hz (a radio's tuning offset), phase running.
+    fn modulate_shifted(symbols: &[u16], sf: u32, df: f64) -> Vec<f64> {
+        let m = tones(sf);
+        let ns = samples_per_symbol(sf);
+        let mut ph = 0.0f64;
+        let mut out = Vec::with_capacity(symbols.len() * ns);
+        for &s in symbols {
+            let f = FC + df + (s as f64 - m as f64 / 2.0) * BAND_HZ / m as f64;
+            for _ in 0..ns {
+                out.push(ph.cos());
+                ph = (ph + 2.0 * PI * f / SR) % (2.0 * PI);
+            }
+        }
+        out
+    }
+
+    /// The audio heard: `lead` s of silence, the blocks, 2 s of silence, then the channel
+    /// (noise for snr_db relative to the blocks' power, the receiver's clock 30 ppm off).
+    fn heard(msgs: &[Vec<u8>], sf: u32, df: f64, lead: f64, snr_db: f64, seed: u64) -> Vec<f64> {
+        let mut x = vec![0.0; (lead * SR) as usize];
+        for msg in msgs {
+            x.extend(modulate_shifted(&frame_symbols(&data_symbols(msg, sf).unwrap(), sf), sf, df));
+        }
+        let power = crate::channel::active_power(&x);
+        x.extend(vec![0.0; (2.0 * SR) as usize]);
+        crate::channel::Channel::run(crate::channel::ChannelParams {
+            snr_db: Some(snr_db), signal_power: power, clock_ppm: 30.0, seed, ..Default::default() }, &x)
+    }
+
+    fn listen(x: &[f64]) -> Vec<Found> {
+        let mut live = Live::new();
+        let mut out = Vec::new();
+        for piece in x.chunks(4800) {                   // 100 ms at a time, as the apps feed
+            out.extend(live.feed(piece));
+        }
+        out.extend(live.flush());
+        out
+    }
+
+    /// The real sync (E60): a block at an unknown time, offset +137 Hz, clock 30 ppm, 1 dB
+    /// above E60's threshold, fed in 100 ms pieces: found once, by its own mode, decoded.
+    #[test]
+    fn finds_and_decodes_a_block() {
+        for (sf, thr) in [(4u32, -6.0), (6, -11.0), (8, -16.0)] {
+            let msg = message(40 + sf as u64);
+            let x = heard(&[msg.clone()], sf, 137.0, 3.3, thr + 1.0, sf as u64);
+            let found = listen(&x);
+            println!("SF{sf}: {:?}", found.iter().map(|f| (f.sf, f.start, f.offset_hz, f.score)).collect::<Vec<_>>());
+            assert_eq!(found.len(), 1, "SF{sf}: {} blocks", found.len());
+            let f = &found[0];
+            assert_eq!((f.sf, &f.message), (sf, &msg));
+            // the refinement's step is 1/32 of the tone spacing: within 1/16 of it
+            let bin = BAND_HZ / tones(sf) as f64;
+            assert!((f.offset_hz - 137.0).abs() < bin / 16.0, "offset {} (bin {bin} Hz)", f.offset_hz);
+            let t = 3.3 * SR;
+            assert!((f.start as f64 - t).abs() < samples_per_symbol(sf) as f64 / 4.0, "start {} vs {t}", f.start);
+        }
+    }
+
+    /// Blocks back to back are each found (the first one's span makes no candidates that
+    /// hide the second).
+    #[test]
+    fn blocks_back_to_back() {
+        let msgs: Vec<Vec<u8>> = (0..3).map(|i| message(70 + i)).collect();
+        let found = listen(&heard(&msgs, 4, -80.0, 1.0, -4.0, 3));
+        assert_eq!(found.iter().map(|f| f.message.clone()).collect::<Vec<_>>(), msgs);
+    }
+
+    /// Measurement, by hand (cargo test --release -p phonon-core --lib mfsk::tests::measure
+    /// -- --ignored --nocapture, ~3 min): blocks decoded with the real sync at E60's
+    /// thresholds (ideal channel, clock 30 ppm, offset +-200 Hz), and the CPU time of
+    /// listening (all three modes) per second of audio.
+    #[test]
+    #[ignore]
+    fn measure() {
+        for (sf, thr) in [(4u32, -6.0), (6, -11.0), (8, -16.0)] {
+            for d in [-1.0, 0.0, 1.0] {
+                let mut ok = 0;
+                for seed in 0..10u64 {
+                    let msg = message(500 + seed);
+                    let df = (seed as f64 * 0.37).fract() * 400.0 - 200.0;
+                    let found = listen(&heard(&[msg.clone()], sf, df, 1.7, thr + d, 900 + seed));
+                    ok += found.iter().any(|f| f.message == msg) as usize;
+                }
+                println!("SF{sf} at {:+.0} dB: {ok} of 10", thr + d);
+            }
+        }
+        let mut r = Rng::new(5);
+        let x: Vec<f64> = (0..(120.0 * SR) as usize).map(|_| 0.1 * r.normal()).collect();
+        let t = std::time::Instant::now();
+        listen(&x);
+        println!("listening: {:.1} ms of CPU per second of audio", t.elapsed().as_secs_f64() * 1000.0 / 120.0);
+    }
+
+    /// Noise alone (60 s, white): nothing decoded.
+    #[test]
+    fn noise_alone_decodes_nothing() {
+        let mut r = Rng::new(11);
+        let x: Vec<f64> = (0..(60.0 * SR) as usize).map(|_| 0.1 * r.normal()).collect();
+        assert!(listen(&x).is_empty());
     }
 
     #[test]
