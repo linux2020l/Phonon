@@ -576,8 +576,22 @@ fn receive_part(samples: &[f64], syncs: &[Sync], headers: &[(Option<Header>, f64
             continue;
         }
         let start = seg_start + sync_len + round_i(h_timing.clamp(-MAX_TIMING_STEP, MAX_TIMING_STEP));
+        // RX-33 (DESIGN E55): a preamble whose header did not decode is weak, and so may be
+        // its frequency estimate (live 2026-12-17, ultra-bpsk: -20.8 Hz where the headers
+        // said +0.4; the segment decoded as noise, -16 dB, and at +3.5 dB with theirs). Its
+        // segment starts with the offset of the nearest preamble of the part whose header
+        // decoded; its own is tried on the first block too (the offset may have moved).
+        let (df, alt_df) = match found.get(&j) {
+            Some(&i) if headers[i].0.is_none() => {
+                let near = idx.iter().map(|&k| &syncs[k]).min_by_key(|t| (t.start - seg_start).abs())
+                    .map_or(anchor_sync.freq_offset_hz, |t| t.freq_offset_hz);
+                (data_freq_offset(&anchor_h.modem, near), Some(df))
+            }
+            _ => (df, None),
+        };
         let mut dec = SegmentDecoder::new(modem.clone(), pp.block, anchor_h.image_id, start, n_blocks, first_block, df,
                                           clock_ratio, clock_guess);
+        dec.alt_df = alt_df;
         dec.names = (pp.modem.clone(), pp.fec.clone());
         dec.round = anchor_h.round;
         dec.step(samples, st);

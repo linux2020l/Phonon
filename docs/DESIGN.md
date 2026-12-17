@@ -112,6 +112,7 @@ How to read:
 | E52 | 12-16 | Black-and-white documents: JBIG2 generic regions against AV1, WebP, G4; rows left after losses | clean 3.3-4.9x smaller than AV1 grey q30, photos cropped to the sheet 1.3-2.0x (with a 3 x 3 median 1.9-2.9x), with their background up to 1.7x BIGGER; exact rows 0 wrong of 320 holes; text, 5 % of packets lost: 13 % of the rows in 1 strip, 49 % in 8, 62 % in 15 |
 | E53 | 12-16 | "Looks like a document": a rule for offering codec 4 | flat paper + print cells >= 1.05, little colour: 2 of 899 ordinary photos offered wrongly (720p), full-page documents yes, pages with much around them no |
 | E54 | 12-16 | Short messages: 4-FSK's steady tone, a shallow block, the fast postamble | the tone was zero padding without a scrambler (11.1 of 22.9 s); "Привіт" fsk4 22.9 -> 12.4 s, narrow-bpsk 18.5 -> 7.2, narrow-qpsk 12.5 -> 5.7; with the start cut off fsk4 needs 9 dB on ssb instead of 0 |
+| E55 | 12-17 | The audio before the first header heard; a header-less preamble's frequency | live ultra-bpsk through rooms: the audio before a late first header was never read (post-processing declined at > 10 % missing) and a weak preamble's -20.8 Hz (headers +0.4) turned a +3.5 dB segment into noise; look back + "both offsets, the better wins": first receptions 40 -> 63, 44 -> 52, 56 -> 60 of 71; live 8 different, none worse; sim identical |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -3799,3 +3800,57 @@ With the first 1.2 s cut off (only the postamble is left), robust -> fast postam
 So the fast postamble costs a message heard from its start little (24 trials: +-10 % is chance),
 but it no longer saves one whose start was lost near the threshold, most of all on fsk4.
 Not tested live.
+
+### E55 The audio before the first header heard, and a header-less preamble's frequency (RX-33, DECISIONS C11)
+
+2026-12-17. The author, after a live ultrasonic test (laptop -> phone through several rooms,
+ultra-bpsk, the disturbances made on purpose by the author: moving, covering; ten
+recordings, out/hwtest/run28, in the corpus as `out/live/phone/ultra_rooms_*`): the receiver
+often catches the data while it missed the preamble and the header, but once a later
+preamble and header are heard it does not take that data from its buffer.
+
+**Cause 1: nothing read the audio before the first header heard.** A transmission joined
+at a segment header with first_block > 0 was decoded from there on; the audio before it
+(the band keeps ~60 s) was read only by the post-processing at the end, and that runs only
+when <= 10 % of the symbols are missing (POST_MAX_MISSING): a missed segment is 20-70 %, so
+it was declined exactly when it was needed. Three recordings: 27, 15 and 31 of 71 packets
+missing at "done", post-processing declined each time, the picture completed only by the
+repeat (the memory of unfinished pictures).
+**Change**: the look back. When the first header heard has first_block > 0, the audio from
+as many segments back as the header says (at most what the band kept) to the end of that
+header is decoded at once by the batch receiver (it places a segment whose preamble or
+header was lost by its neighbours) on the `phonon-post` thread, into a fresh state; its
+packets join the transmission's (RxState::merge_from) when it ends, at the latest when the
+transmission ends. ~1 s of CPU on the PC per 70 s of ultra-bpsk, once per transmission.
+
+**Cause 2: a header-less preamble's own frequency estimate.** Read with the look back,
+the segment of 00:23:58 at 121.6 s decoded as noise (block SNR -16 dB, its neighbours -4
+and +3): its preamble (score 0.45, header not decoded) gave -20.8 Hz, the headers +0.4 Hz.
+With the headers' offset five of its six blocks decoded at +3.5 dB. The live receiver had
+the same rule (a segment after a header-less preamble used that preamble's estimate).
+**Change**: such a segment starts with the offset of the nearest preamble of the part whose
+header decoded (live: the last one); the preamble's own estimate is tried on the first
+block too when it is >= 1 Hz away and the first try did not decode the block whole; the
+offset decoding more codewords is kept (the header's on a tie). Taking the header's offset
+alone would lose when the offset really moved (Doppler of a moving phone: ~28 Hz at
+0.5 m/s at 19 kHz; a radio drifting; an SSB operator retuning) or when the header failed
+for another reason (a burst on the header only): the author chose both, the better wins.
+
+**Results** (packets of 71 at "done" of the first reception, the later ones = the repeat):
+
+| recording | before | look back | + frequency |
+|---|---|---|---|
+| 00:16:54 (second "done") | 44 | 52 | 52 |
+| 00:20:21 | 56 | 60 | 60 |
+| 00:23:58 | 40 | 40 | 63 |
+| 00:23:58 repeat | complete by the post-processing (88) | | complete live (87) |
+
+The segments still lost are weak indeed (block SNR -4 ... -18 dB; ultra-bpsk decoded from
+about -3 dB in these recordings). `stream_regress` live, corpus + the ten new recordings:
+185 transmissions, 177 the same, 8 different, none worse, complete 112 = 112 (the first
+receptions above stay incomplete: 8, 11 and 19 missing; the 10 % rule still declines the
+post-processing at 8 of 71); the three old `181206` transmissions +1 symbol each. sim 240 /
+240 identical, 176 = 176 complete: the simulations lose whole preambles (fades), never a
+header alone, so neither change is reached there. stream.rs test
+`the_segments_before_the_first_header_heard_are_decoded` (air-16qam, the first preamble
+zeroed): complete with the look back, 528 of 984 symbols without it.

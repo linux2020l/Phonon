@@ -57,6 +57,7 @@ replaced (text kept at the end).
 | C8 | Frequency offset from the cyclic prefixes (RX-13) | active | 2026-12-03 |
 | C9 | The air header for the room modems too (TX-7) | active | 2026-12-03 |
 | C10 | The end of the input is searched too (RX-14) | active | 2026-12-03 |
+| C11 | The look back; a header-less preamble's frequency second (RX-33) | active | 2026-12-17 |
 | D1 | LDPC with soft decisions, the only packet FEC (RS removed); layered f32 decoder | active | 2026-12-10 |
 | D2 | Fountain code (random linear over GF(2)) | active | |
 | D3 | Interleaving depth by modem | active | 2026-12-12 |
@@ -606,6 +607,27 @@ complete, complete now up to a 0.9 s attack (1.2 s: header read, too little data
 `stream.rs` test a_postamble_at_the_end_of_a_file_is_found fails without either half;
 `stream_regress` live 171 and sim 240 identical (every corpus file has audio after its
 transmissions).
+
+### C11. The look back; a header-less preamble's frequency second (receiver only, 2026-12-17, RX-33, E55)
+**Decision**: (1) when the first header the streaming receiver hears has first_block > 0,
+the kept audio before it is decoded at once (batch receiver, `phonon-post` thread, a fresh
+state merged packet by packet), not only by the post-processing at the end. (2) A segment
+whose preamble's header did not decode starts with the frequency offset of the nearest (live:
+the last) preamble whose header did; the preamble's own estimate is tried on the first block
+when >= 1 Hz away and that block is not whole; the offset decoding more codewords is kept.
+**Why**: E55, live ultra-bpsk: the post-processing, the only reader of that audio, is
+declined above 10 % missing, i.e. always after a missed segment; a weak preamble's estimate
+was 21 Hz off and turned a +3.5 dB segment into noise.
+**Rejected**: (a) lowering POST_MAX_MISSING's bar for this: it runs only at the end, after the
+transmission, and a new transmission cancels it; (b) the header's offset alone (simpler):
+loses when the offset really moved (Doppler, drift, retuning) or the header failed for
+another reason; the author chose both, the better wins.
+**Cost**: the look back ~1 s of CPU on the PC per 70 s of ultra-bpsk, once per late-joined
+transmission; one extra demodulation of a first block, only when the two offsets differ by
+>= 1 Hz and the block failed. `finalize` waits for a look back still running.
+**Evidence**: E55: first receptions 40 -> 63, 44 -> 52, 56 -> 60 of 71; `stream_regress`
+live 185: 8 different, none worse; sim 240 identical; stream.rs test
+the_segments_before_the_first_header_heard_are_decoded fails without (1).
 
 ## D. Error protection
 

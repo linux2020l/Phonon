@@ -151,6 +151,13 @@ struct Session {
     /// [start, end) of the segments the live pass decoded whole, every codeword good: the
     /// post-processing has nothing to win there and skips windows made only of them
     clean: Vec<(i64, i64)>,
+    /// the look back (RX-33): the audio before the first header heard, when that header
+    /// is not the transmission's first, decoded on its own thread into a fresh state; its
+    /// packets join this transmission's when it ends (back_apply)
+    back: Option<JoinHandle<RxState>>,
+    /// the frequency offset of the last preamble whose header decoded (RX-33: a segment
+    /// after a preamble without a header uses it, not that preamble's own estimate)
+    header_fo: f64,
 }
 
 fn key_of(h: &Header) -> (String, String, u8, u8) {
@@ -458,6 +465,7 @@ impl BandReceiver {
             return; // (the audio waits in the buffer)
         }
         self.second_poll(false, sh);
+        self.back_poll(false, sh);
         self.post_poll(false, sh, results);
         self.neural_poll();
         loop {
@@ -488,7 +496,8 @@ impl BandReceiver {
 
     /// Work waiting for a thread: a second pass, a closing transmission, a post-processing.
     fn jobs(&self) -> bool {
-        self.closing.is_some() || self.post.is_some() || self.session.as_ref().is_some_and(|s| s.second.is_some())
+        self.closing.is_some() || self.post.is_some()
+            || self.session.as_ref().is_some_and(|s| s.second.is_some() || s.back.is_some())
             || self.analog.as_ref().is_some_and(|a| a.neural.is_some())
     }
 
@@ -497,6 +506,7 @@ impl BandReceiver {
         let second = |s: &Session| s.second.as_ref().is_some_and(|r| !r.run.is_finished());
         self.closing.as_ref().is_some_and(|c| second(&c.0))
             || self.session.as_ref().is_some_and(second)
+            || self.session.as_ref().is_some_and(|s| s.back.as_ref().is_some_and(|r| !r.is_finished()))
             || self.post.as_ref().is_some_and(|p| p.running.as_ref().is_some_and(|r| !r.0.is_finished()))
             || self.analog.as_ref().is_some_and(|a| a.neural.as_ref().is_some_and(|n| !n.is_finished()))
     }
@@ -508,6 +518,7 @@ impl BandReceiver {
     fn settle(&mut self, sh: &mut Shared, results: &mut Vec<Done>) {
         self.closing_poll(true, sh, results);
         self.second_poll(true, sh);
+        self.back_poll(true, sh);
         while self.post.is_some() {
             self.post_poll(true, sh, results);
         }
@@ -578,6 +589,7 @@ impl BandReceiver {
                 return true;
             }
             self.start_session(&s, &h, timing, sh, results);
+            self.look_back(&s, &h, sh);
             return true;
         }
         self.searched_to = self.searched_to.max(end - self.pre_len);
@@ -604,6 +616,67 @@ impl BandReceiver {
         }
     }
 
+    /// RX-33 (DESIGN E55): the first header heard is not the transmission's first (its
+    /// first_block > 0): the segments before it were missed live (no preamble, or a
+    /// header that did not decode), but their audio is still kept. Live 2026-12-17 (ultra-
+    /// bpsk through rooms, out/hwtest/run28): 15 to 31 of 71 packets lay there unused, as
+    /// the only other reader of that audio, the post-processing, runs only when <= 10 %
+    /// is missing (POST_MAX_MISSING). So it is decoded now, on its own thread, by the
+    /// batch receiver (it places a segment whose preamble or header was lost by its
+    /// neighbours, the header just heard among them), from as many segments back as the
+    /// header says there were (at most what the band kept, `floor`) to the end of this
+    /// header. Once, at the start of the transmission: ~1 s of CPU on a PC per 70 s of
+    /// ultra-bpsk audio.
+    fn look_back(&mut self, s: &Sync, h: &Header, sh: &mut Shared) {
+        let (floor, pre_len, ultra) = (self.floor, self.pre_len, self.ultra);
+        let Some(sess) = self.session.as_mut() else { return }; // (a modem the core lacks)
+        let Some(part) = sess.part.as_ref() else { return };
+        if h.first_block == 0 || sess.late {
+            return;
+        }
+        let segments = (h.first_block as u64).div_ceil(part.bps as u64) as i64;
+        let a = (s.start - segments * part.seg_len - pre_len).max(floor);
+        let b = s.start + sync_samples(blip_kind(s));
+        if b - a <= part.seg_len / 2 {
+            return; // (the band kept less than half a segment before it: nothing whole)
+        }
+        let raw = Self::raw_window(sh, a, b);
+        if (raw.len() as i64) < pre_len {
+            return; // (the store no longer has this stretch)
+        }
+        let image_id = sess.image_id;
+        // a fresh state, not a copy of the picture's: the live pass adds to that one
+        // meanwhile; the two are joined packet by packet when this ends (merge_from)
+        let run = std::thread::Builder::new().name("phonon-post".into()).spawn(move || {
+            let _p = crate::profile::span(crate::profile::Stage::Post);
+            let audio = if ultra { crate::ultra::to_baseband(&raw) } else { crate::doppler::dewarp(&raw, AIR_PILOT_HZ) };
+            let st = Locked::new(RxState { listening: false, ..Default::default() });
+            receiver::receive_band_into(&audio, false, st.clone(), image_id, ultra);
+            st.into_value()
+        });
+        sess.back = run.ok(); // (no thread to be had: no look back)
+    }
+
+    fn back_poll(&mut self, wait: bool, sh: &mut Shared) {
+        let Some(sess) = self.session.as_mut() else { return };
+        Self::back_apply(sess, wait, sh);
+    }
+
+    /// The look back ended (or, with `wait`, once it ends): its packets into the
+    /// picture's state, with their events (only the new ones).
+    fn back_apply(sess: &mut Session, wait: bool, sh: &mut Shared) {
+        let Some(run) = sess.back.as_ref() else { return };
+        if !wait && !run.is_finished() {
+            return;
+        }
+        // (a panic on the thread: nothing to add)
+        if let Ok(other) = sess.back.take().unwrap().join() {
+            let st = sess.st.clone();
+            st.lock().merge_from(&other, sess.image_id);
+            Self::drain(sh, &st);
+        }
+    }
+
     fn start_session(&mut self, s: &Sync, h: &Header, timing: f64, sh: &mut Shared, results: &mut Vec<Done>) {
         // a new transmission wins over the last one's post-processing (the author,
         // 2026-11-30): that one's "done" goes out now with what it has
@@ -624,6 +697,7 @@ impl BandReceiver {
             image_id: h.image_id, layout: h.layout, anchor: s.clone(), st, syncs: 1, headers: 1, dec: None, part: None,
             n_before, lookback_from: 0, next_at: 0, n_blocks: 0, first_block: 0, df: 0.0, inferred: false,
             rescan_from: None, cut_searched: 0, seg_from: s.start, clean: vec![], late: false, second: None, rescan_fixed: false,
+            back: None, header_fo: s.freq_offset_hz,
         });
         if !self.start_part(s, h, timing) {
             // a modem or FEC the core lacks: report the transmission as not received
@@ -971,6 +1045,7 @@ impl BandReceiver {
             if let Some(h) = h {
                 let sess = self.session.as_mut().unwrap();
                 sess.headers += 1;
+                sess.header_fo = s.freq_offset_hz;
                 if h.image_id != sess.image_id {
                     self.finalize(Some(s.start), sh, results);
                     return true;
@@ -992,7 +1067,14 @@ impl BandReceiver {
             let sess = self.session.as_ref().unwrap();
             if sess.n_blocks == sess.part.as_ref().unwrap().bps {
                 let (fb, nb) = (sess.first_block + sess.n_blocks as i64, sess.n_blocks);
+                // RX-33 (receiver::receive_part): the last header's frequency offset first,
+                // the preamble's own tried on the first block
+                let own = data_freq_offset(&sess.part.as_ref().unwrap().params.modem, s.freq_offset_hz);
+                let s = Sync { freq_offset_hz: sess.header_fo, ..s };
                 self.start_segment(&s, fb, nb, 0.0);
+                if let Some(dec) = self.session.as_mut().and_then(|x| x.dec.as_mut()) {
+                    dec.alt_df = Some(own);
+                }
                 return true;
             }
             self.finalize(None, sh, results);
@@ -1039,6 +1121,9 @@ impl BandReceiver {
     /// post-processing ends.
     fn finalize(&mut self, resume_at: Option<i64>, sh: &mut Shared, results: &mut Vec<Done>) {
         let mut sess = self.session.take().unwrap();
+        // the look back's packets belong to this transmission's result: it is waited for
+        // (it began with the transmission, so it has nearly always ended by now)
+        Self::back_apply(&mut sess, true, sh);
         // (where the band ended when the transmission did: the end is decided as of then)
         let end = self.buf.end();
         if !Self::second_apply(&mut sess, false, sh) {
@@ -1767,6 +1852,38 @@ mod tests {
         let d = dones(rx.take_events()).into_iter().find(|d| d.result.is_some()).expect("a result");
         assert!(!d.post.declined && d.post.windows > 0, "{:?}", d.post);
         assert!(d.result.as_ref().unwrap().symbols_received > 0);
+    }
+
+    /// RX-33 (DESIGN E55): the first segment's preamble lost (zeroed), its data still
+    /// there: the receiver joins at the second segment's header, and the look back decodes
+    /// the first segment from the kept audio while the transmission goes on (its packets
+    /// come with block -1, merge_from), so the result is the same as hearing it all.
+    #[test]
+    fn the_segments_before_the_first_header_heard_are_decoded() {
+        let p = TxParams::new("air-16qam", None, None, None).unwrap();
+        let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+        let payload: Vec<u8> = (0..150_000u32).map(|i| (i * 13 % 251) as u8).collect();
+        let (mut sig, _) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap();
+        let mut all = StreamReceiver::new(true, false, None);
+        feed_all(&mut all, &sig);
+        all.flush();
+        let events = all.take_events();
+        let starts: Vec<i64> = events.iter().filter_map(|e| match e {
+            StreamEvent::Rx(Event::Preamble { start, header: Some(h), .. }) if !h.postamble => Some(*start),
+            _ => None,
+        }).collect();
+        assert!(starts.len() >= 2, "{} data preambles", starts.len());
+        let whole = dones(events).into_iter().find_map(|d| d.result).expect("a result").symbols_received;
+        let a = starts[0] as usize;
+        sig[a..a + (syncmod::preamble_seconds() * SR) as usize].fill(0.0);
+        let mut rx = StreamReceiver::new(true, false, None);
+        feed_all(&mut rx, &sig);
+        rx.flush();
+        let events = rx.take_events();
+        let back = events.iter().filter(|e| matches!(e, StreamEvent::Rx(Event::Packet { block: -1, .. }))).count();
+        assert!(back > 0, "no packet from the look back");
+        let r = dones(events).into_iter().find_map(|d| d.result).expect("a result");
+        assert!(r.ok(), "{} symbols, {whole} heard whole", r.symbols_received);
     }
 
     /// C3a (a timing check, run in release: cargo test --release -p phonon-core --lib

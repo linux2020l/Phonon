@@ -20,6 +20,9 @@ use crate::signals::{fsk_demodulate_data, FskParams};
 
 pub const MAX_TIMING_STEP: f64 = 48.0;
 pub const MIN_RESIDUAL_HZ: f64 = 0.05;
+/// RX-33: a second frequency offset (`alt_df`) is tried on the first block only when it
+/// is at least this far from the first: closer, the pilots' residual (fix_offset) covers it.
+pub const ALT_DF_MIN_HZ: f64 = 1.0;
 pub const CLOCK_SEARCH_BLOCKS: usize = 3;
 pub const CLOCK_SEARCH_DECODE: usize = 2;
 pub const FIRST_PASS_PRIOR: bool = true;
@@ -142,6 +145,12 @@ pub struct SegmentDecoder {
     /// the front end's Doppler pilot was locked when the segment began (set by the
     /// stream receiver): the clock is corrected already, only a small residual is believed
     pub pilot_locked: bool,
+    /// RX-33 (DESIGN E55): another frequency offset for the first block, tried when that
+    /// block does not decode whole with `df`; the one decoding more codewords is kept for
+    /// the segment (`df` on a tie). Set for a segment whose preamble's header did not
+    /// decode: `df` = the last header's offset, this = the preamble's own estimate (which
+    /// is right when the offset really moved, wrong when the preamble was weak).
+    pub alt_df: Option<f64>,
 }
 
 impl SegmentDecoder {
@@ -152,7 +161,7 @@ impl SegmentDecoder {
         SegmentDecoder {
             modem, p, image_id, start, n_blocks, first_block, df, clock_ratio, ratio_guess: None,
             post_guess: clock_guess, df_checked: false, searches: 0, blk: 0, drift: 0.0, seen: vec![],
-            done: vec![], block_samples, names: Default::default(), round: 0, pilot_locked: false,
+            done: vec![], block_samples, names: Default::default(), round: 0, pilot_locked: false, alt_df: None,
         }
     }
 
@@ -293,6 +302,19 @@ impl SegmentDecoder {
             }
             let Ok(mut d) = self.demod(samples, self.df, ratio, None) else { return };
             let mut results = self.decode(&d);
+            if let Some(alt) = self.alt_df.take() {
+                // (before fix_offset: its pilots' and prefixes' corrections then start from
+                // the better of the two)
+                if n_ok(&results) < results.len() && (alt - self.df).abs() >= ALT_DF_MIN_HZ {
+                    if let Ok(d2) = self.demod(samples, alt, ratio, None) {
+                        let results2 = self.decode(&d2);
+                        if n_ok(&results2) > n_ok(&results) {
+                            self.df = alt;
+                            (d, results) = (d2, results2);
+                        }
+                    }
+                }
+            }
             if !self.df_checked && has_channel(&d) {
                 (d, results) = self.fix_offset(samples, ratio, d, results);
             }

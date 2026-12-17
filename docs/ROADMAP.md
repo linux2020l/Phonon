@@ -150,7 +150,9 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 | Easter eggs among the test pictures (the author has several, 2026-12-12) | open |
 | **architecture review** (the author 2026-12-11: much was added lately, it must not start to fall apart) | done 2026-12-13 (DESIGN E45): every rescue layer kept; the complexity is in stream.rs's threads and the twice-existing segment placement; splitting stream.rs into files (post-processing, tests) postponed by the author |
 | **the clock estimate with a locked pilot loses data** (E45) | done 2026-12-14 (RX-28, DECISIONS B18): a failing block is retried without the estimate every time; live 854 -> 397 lost on the phone air-4096qam, sim +1 complete, none worse; narrower limits made some cases worse |
-| **optimisation stage** (the author 2026-12-11: without harming quality; the core, the UI and the apps) | open, after the review: measured hot spots only (the LDPC decoder is plain min-sum without SIMD; the dense air modes are heavy on the phone); every change with `stream_regress compare` identical |
+| **optimisation stage** (the author 2026-12-11: without harming quality; the core, the UI and the apps) | open, after the review: measured hot spots only (the LDPC decoder is plain min-sum without SIMD; the dense air modes are heavy on the phone); every change with `stream_regress compare` identical. The author 2026-12-17: after the receiver's improvements, the extra demodulations (frequency and clock retries, the look back, the second pass, the post-processing) must not overload the CPU: measure what each costs per audio second (`PHONON_PROFILE=1`), on the phone too |
+| **bug hunt before the release** (the author 2026-12-17: "much work"; found so far by chance: fsk4's unscrambled steady tone, E54; a header-less preamble's frequency trusted and the audio before a late first header never read, E55) | open: a plan by layer (transmitter, air format, receiver, protocol) and by class of error: signal blind spots (steady tones, unscrambled stretches), estimates from a weak signal trusted (frequency, clock, timing), thresholds that throw away what is useful (POST_MAX_MISSING was one), rare state transitions (start missed, two parts, a repeat, a new transmission during the post-processing); for each class how to search and what proves it (a test, `stream_regress`, a simulation) |
+| **the lamps show nothing at a weak signal** (the author 2026-12-17, ultra-bpsk through rooms, decoding near the noise) | open: what the lamps measure and why they stay dark when blocks still decode |
 | About (author, licences), dated names, auto-save | done; **system requirements** (measured, README + About): open |
 | waterfall speed, spectrum plot, colour themes | done |
 | **third-party licence texts in the apps** (the author 2026-12-14, found with dav1d) | open: MIT / BSD / Apache require their notice with every binary; the apps name the technologies only (About). A generated list of every Rust crate (`cargo about` or `cargo-deny`'s data, S2), the Kotlin / Compose libraries, dav1d (`core/third_party/dav1d/COPYING`), the fonts (OFL), shown under About and shipped beside the MSI / APK |
@@ -700,6 +702,14 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
     its robust profiles beside ggwave, the author found the demo fairly robust (Q5).
   - preamble kept (Costas + blip, C1); ideas: a Zadoff-Chu training symbol for channel
     estimation (X1); a longer preamble if a ~-9 dB modem comes from G6 (X2).
+
+### ultra-fsk4 (the author 2026-12-17)
+
+The ultrasonic band has OFDM modems only (ultra-bpsk / -qpsk). A 4-FSK there would not care
+about a wrong frequency estimate or a moving phone's Doppler as BPSK does, but ultra-bpsk
+already decoded near the noise (~-3 dB block SNR) in the 2026-12-17 rooms test (E55), and
+fsk4 is slower. Measure first: `sweep.py` on an ultrasonic channel with motion, ultra-bpsk
+against a 4-FSK in the same band at equal airtime; a modem only if it wins.
 
 ## 5. Hardware
 

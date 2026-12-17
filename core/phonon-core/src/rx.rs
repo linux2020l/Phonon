@@ -155,10 +155,12 @@ pub struct ObjectState {
 }
 
 impl ObjectState {
-    fn new(first: Packet, p: &BlockParams) -> Option<ObjectState> {
-        let k = packet::n_source(first.obj_len as usize, p.packet_size());
-        let decoder = Decoder::new(k, p.symbol_size(), first.image_id).ok()?;
-        Some(ObjectState { first, decoder, symbol_size: p.symbol_size(), solved: None, partial_reported: 0 })
+    /// `symbol_size` = the packets' data bytes (BlockParams::symbol_size); K follows from
+    /// it (packet::n_source counts the same: obj_len / data size, at least 1).
+    fn new(first: Packet, symbol_size: usize) -> Option<ObjectState> {
+        let k = (first.obj_len as usize).div_ceil(symbol_size).max(1);
+        let decoder = Decoder::new(k, symbol_size, first.image_id).ok()?;
+        Some(ObjectState { first, decoder, symbol_size, solved: None, partial_reported: 0 })
     }
 
     pub fn k(&self) -> usize {
@@ -350,15 +352,52 @@ impl RxState {
             return true;
         }
         self.corrected += n_fixed;
+        self.add_packet(pkt, p.symbol_size(), margin_class(n_fixed, p), block)
+    }
+
+    /// Packets another decoding of the same picture found (stream.rs: the look back over
+    /// the audio before the first header heard, decoded on its own thread into a fresh
+    /// state) added here as if decoded here, with the same events. An object this state
+    /// has with another size (another FEC) keeps its own packets: the other's are skipped.
+    /// Returns how many packets were new.
+    pub fn merge_from(&mut self, other: &RxState, image_id: u16) -> usize {
+        let mut new = 0;
+        for (&obj, o) in &other.objects {
+            let fits = self.objects.get(&obj)
+                .is_none_or(|m| m.first.obj_len == o.first.obj_len && m.symbol_size == o.symbol_size);
+            if !fits {
+                continue;
+            }
+            for (&esi, data) in o.decoder.symbols() {
+                if self.objects.get(&obj).is_some_and(|m| m.decoder.symbols().contains_key(&esi)) {
+                    continue;
+                }
+                let pkt = Packet { codec: o.first.codec, image_id, obj, obj_len: o.first.obj_len, esi,
+                                   data: data.clone() };
+                // (margin 0: how easily it decoded is not known here; block -1: no live block)
+                if self.add_packet(pkt, o.symbol_size, 0, -1) {
+                    new += 1;
+                }
+            }
+        }
+        if self.unknown_codec.is_none() {
+            self.unknown_codec = other.unknown_codec;
+        }
+        new
+    }
+
+    /// One packet (already checked: this picture, a known codec, K within the limit) into
+    /// its object's fountain decoder, with its events.
+    fn add_packet(&mut self, pkt: Packet, symbol_size: usize, margin: u8, block: i64) -> bool {
         let obj = pkt.obj;
         let stale = matches!(self.objects.get(&obj),
-                             Some(o) if o.first.obj_len != pkt.obj_len || o.symbol_size != p.symbol_size());
+                             Some(o) if o.first.obj_len != pkt.obj_len || o.symbol_size != symbol_size);
         if stale {
             // remembered packets of another size (sent with another FEC): start over
             self.objects.remove(&obj);
         }
         if !self.objects.contains_key(&obj) {
-            let Some(o) = ObjectState::new(pkt.clone(), p) else { return false };
+            let Some(o) = ObjectState::new(pkt.clone(), symbol_size) else { return false };
             self.objects.insert(obj, o);
         }
         let o = self.objects.get_mut(&obj).unwrap();
@@ -371,7 +410,7 @@ impl RxState {
         }
         let o = self.objects.get_mut(&obj).unwrap();
         let k = o.k();
-        self.events.push(Event::Packet { obj, esi: pkt.esi, k, block, codec: pkt.codec, margin: margin_class(n_fixed, p) });
+        self.events.push(Event::Packet { obj, esi: pkt.esi, k, block, codec: pkt.codec, margin });
         if !self.reported.contains(&obj) && o.decoder.n_received() >= k && o.try_solve() {
             self.reported.insert(obj);
             let data = o.data().unwrap();

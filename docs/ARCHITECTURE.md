@@ -119,7 +119,9 @@ Events go up as they happen; pictures and files are decoded to pixels above the 
   -> ChunkPump  bounded (2 s), a dropped block is counted, never silent
   -> "decoder"  RxQueue joins blocks to >= 100 ms -> Core.rxFeed -> core stream.rs
                    core threads: phonon-second (segment second pass)
-                                 phonon-post   (post-processing after Stop, cancellable)
+                                 phonon-post   (post-processing after Stop, cancellable;
+                                                and the look back: the audio before a
+                                                transmission's first header heard, RX-33)
                                  phonon-neural (neural picture decoder)
                  events -> RxListener on "decoder" -> RxModel -> UI thread (Main)
   "picture"     LatestWorker: draws the picture being received, newest request only

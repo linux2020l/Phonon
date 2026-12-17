@@ -849,7 +849,10 @@ Not normative, but what the reference receiver relies on:
 2. Group segments into parts (same settings, same image_id). Segment j of a part starts
    at anchor + j x segment length; found preambles give exact positions, lost ones are
    interpolated (this also absorbs the clock drift and recovers blocks before the first
-   preamble heard).
+   preamble heard). A segment whose preamble was found but whose header did not decode
+   starts with the frequency offset of the part's nearest preamble whose header did; the
+   preamble's own estimate (weak, may be far off: DESIGN E55) is tried on the first block
+   too, and the offset decoding more codewords is kept (RX-33, DECISIONS C11).
 3. Per block: OFDM channel estimate from pilots, timing slope, common phase; LLRs
    weighted by |H|^2 / per-carrier noise; LDPC. Clock drift from the preambles' spacing or a search
    (+-15..105 ppm) when the first blocks fail; frequency residual checked on the first
@@ -874,7 +877,10 @@ Not normative, but what the reference receiver relies on:
    decoded from the weighted sum of the receptions (DECISIONS D5).
 5. Streaming (`stream.rs`): the same, block by block as the audio arrives, two bands
    (audible, ultra) in parallel; a final batch pass over the kept audio when a
-   transmission ends incomplete.
+   transmission ends incomplete. When the first header heard is not the transmission's
+   first (first_block > 0), the kept audio before it (up to ~60 s) is decoded at once by
+   the batch receiver on a thread of its own and its packets join the transmission's
+   (RX-33, DECISIONS C11).
 6. A picture stream (codec 3 or 4) is decoded around its holes as 10.1 and 10.3 describe.
 
 ## 16. Identifiers and versioning rules

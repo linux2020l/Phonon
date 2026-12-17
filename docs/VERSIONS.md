@@ -15,11 +15,11 @@ Commit ids below are those of the history rewritten on 2026-12-04 (the public re
 | program | **v0.5.0** (2026-12-15: AV1 pictures with a preview first by default (TX-16 / RX-30), the modem section and Transmit / Listen redone on the phone, Send more on the packet strip; v0.4.1 2026-12-14: TX-14 cross-faded OFDM joints, receive screen lines, update link to the installer, Phonon dev builds; v0.4.0 2026-12-13: pre-release, TX-13 / RX-26; v0.3.1 2026-12-05: bug reports from the app, beta notice; v0.3.0 2026-12-05: the first public beta; v0.2 2026-11-28: both apps on the Rust core, Android without Python) | the file `VERSION` in the repository root (read by both Gradle builds and `versions.py`) |
 | protocol (on-air format) | header **v8** | `header.VERSION`, sent in every header |
 | transmitter | **TX-18** | `TX_VERSION` |
-| receiver | **RX-32** | `RX_VERSION` |
-| baselines | `out/regress/live_rx32.json` (172 live transmissions, 103 complete: the 3 fsk4 ones are TX-17 and older), `sim_rx28.json` (240 simulations, 176 complete; `sim ... 60 2`) | `stream_regress` |
+| receiver | **RX-33** | `RX_VERSION` |
+| baselines | `out/regress/live_rx33.json` (185 live transmissions, 112 complete: the corpus + the ten `phone/ultra_rooms_*` of 2026-12-17; the 3 fsk4 ones are TX-17 and older), `sim_rx33.json` (240 simulations, 176 complete; `sim ... 60 2`, TX-18 audio) | `stream_regress` |
 
-Both apps show it as **Phonon v0.5.0 · TX-18 · RX-32 · Rust core**. Full name of a setup:
-**Phonon TX-18 / RX-32 · ADP-1 · air-4096qam** (program, transmitter / receiver, PHY
+Both apps show it as **Phonon v0.5.0 · TX-18 · RX-33 · Rust core**. Full name of a setup:
+**Phonon TX-18 / RX-33 · ADP-1 · air-4096qam** (program, transmitter / receiver, PHY
 profile with its spec revision, modulation; DECISIONS A6).
 
 ## Rules
@@ -116,3 +116,4 @@ Results of RX-1 .. RX-10 are `live_regress.py` runs of the Python receiver; from
 | RX-30 | 8436873 | layout 5 received (PROTOCOL 10.2): the preview decoded once complete, shown scaled up where the picture's rows are not exact; a header right in all but an unknown layout mode (> 5) is reported as "picture layout N": update (2026-12-15, PROTOCOL 16.2; RX-29 was silent on layout 5) | vs live_rx28.json: 172 the same, 0 different; complete 106 / 106 (no layout-5 recordings yet) |
 | RX-31 | 909e999 | codec 4 received (PROTOCOL 10.3, DECISIONS E12): a black-and-white picture in strips, shown as it arrives and after an incomplete transmission with its exact rows; a sealed / signed one opened from its .jb2; nothing else changes. No app sends it yet | vs live_rx28.json: 172 the same, 0 different; complete 106 / 106 (no codec-4 recordings yet); codec 4 end to end: phonon-api `bilevel_picture_*` |
 | RX-32 | (this commit) | fsk4's scrambler taken off (PROTOCOL 6.2); a recording of fsk4 from TX-17 and before needs RX-31 | vs live_rx28.json 169 the same, 3 different: the three fsk4 recordings of 2026-12-02 no longer decode (the format changed); new baseline live_rx32.json |
+| RX-33 | (this commit) | the look back: the audio before the first header heard (first_block > 0) decoded at once, not only by the post-processing (declined above 10 % missing); a header-less preamble's segment starts with the last header's frequency offset, its own tried on the first block, the better kept (DECISIONS C11, DESIGN E55) | corpus + 10 new ultra recordings, HEAD -> RX-33 (`live_head_fd0bf54.json` -> `live_rx33.json`): 185, 177 the same, 8 different, none worse, complete 112 = 112 (first receptions 40 -> 63, 44 -> 52, 56 -> 60 of 71; repeats complete sooner; three old ones +1 symbol); sim 240 / 240 identical (`sim_head_fd0bf54.json` -> `sim_rx33.json`) |
