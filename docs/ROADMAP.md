@@ -122,6 +122,9 @@ phone; `NewUiActivity` -> `MainActivity` (all in section 4).
 - **A full picture viewer** (the author's idea, 2026-12-14): open the received picture
   whole inside the app (full screen, zoom and pan, on the phone and the PC), not only the
   fitted preview on the receive screen. A UI change: design first.
+- **PC receive screen layout** (the author, 2026-12-18): the packets' panel sits where the
+  phone has it, while the PC window has much more room below it; place it for the PC.
+  Not urgent. A UI change: design first (look at it with the author on a screenshot).
 - **Final UI polish**; UI v2 (the mockup's look, `org.phonon.ui2`) is paused until the
   author decides; the loser of v1 / v2 is deleted then (snapshot "UI v2"). At its very end:
   details and icons to redraw, which look better in the mockup artifact (the author lists them).
