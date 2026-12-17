@@ -90,13 +90,22 @@ pub fn make_image_id(objects: &[&[u8]]) -> u16 {
 
 pub fn build_packet(codec: u8, image_id: u16, obj: u8, obj_len: u32, esi: u32,
                     data: &[u8]) -> Result<Vec<u8>, BuildError> {
+    build_packet_after(&[], codec, image_id, obj, obj_len, esi, data)
+}
+
+/// A packet behind `prefix` bytes in the same codeword (the M-FSK block header, mfsk.rs):
+/// its CRC-32 runs over the prefix too, so it vouches for the whole message. Returned:
+/// prefix + packet. An empty prefix = build_packet.
+pub fn build_packet_after(prefix: &[u8], codec: u8, image_id: u16, obj: u8, obj_len: u32, esi: u32,
+                          data: &[u8]) -> Result<Vec<u8>, BuildError> {
     if esi > MAX_ESI {
         return Err(BuildError::EsiOutOfRange(esi));
     }
     if obj_len > MAX_OBJ_LEN {
         return Err(BuildError::ObjectTooLarge(obj_len));
     }
-    let mut p = Vec::with_capacity(OVERHEAD + data.len());
+    let mut p = Vec::with_capacity(prefix.len() + OVERHEAD + data.len());
+    p.extend_from_slice(prefix);
     p.push(VERSION);
     p.push(codec);
     p.extend_from_slice(&image_id.to_be_bytes());
@@ -113,14 +122,21 @@ pub fn build_packet(codec: u8, image_id: u16, obj: u8, obj_len: u32, esi: u32,
 /// (Input shorter than the header is simply invalid, not an error: the receiver parses
 /// bytes from the air.)
 pub fn parse_packet(raw: &[u8]) -> Option<Packet> {
-    if raw.len() < OVERHEAD {
+    parse_packet_after(raw, 0)
+}
+
+/// The packet that starts at byte `prefix` of `raw`, its CRC-32 over the whole of `raw`
+/// before it (build_packet_after). None as parse_packet.
+pub fn parse_packet_after(raw: &[u8], prefix: usize) -> Option<Packet> {
+    if raw.len() < prefix + OVERHEAD {
         return None;
     }
-    let (body, crc) = raw.split_at(raw.len() - CRC_SIZE);
+    let (all, crc) = raw.split_at(raw.len() - CRC_SIZE);
     // `?` on an Option: return None from this function if the conversion fails.
-    if u32::from_be_bytes(crc.try_into().ok()?) != crc32(body) {
+    if u32::from_be_bytes(crc.try_into().ok()?) != crc32(all) {
         return None;
     }
+    let body = &all[prefix..];
     if body[0] != VERSION {
         return None;
     }

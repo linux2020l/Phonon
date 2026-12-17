@@ -14,7 +14,7 @@
 #![allow(dead_code)]
 
 use phonon_core::header::{self, Header, Kind, Layout};
-use phonon_core::{analog, filedata, fountain, interleave, ldpc, ofdm, packet, receiver, signals};
+use phonon_core::{analog, filedata, fountain, interleave, ldpc, mfsk, ofdm, packet, receiver, signals};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -177,6 +177,22 @@ pub fn vectors() -> Value {
     }).collect();
     put("ultra_shift_up", signal(&signals::ultra_shift_up(&base)));
     put("pilot_air", signal(&signals::pilot(4800, signals::AIR_PILOT_HZ, signals::PILOT_AMPLITUDE)));
+
+    // the M-FSK modems (PROTOCOL 19, experimental): one block's 127 message bytes (header C
+    // of block 14 of a round of the vector header's transmission: last, round 2, part 2 of
+    // its description = the width), their frame's tone numbers per SF (u16 big-endian) and
+    // the fsk16 block's audio
+    let vh = vector_header();
+    let desc = mfsk::description(&vh.layout, vh.total_blocks);
+    let bh = mfsk::BlockHeader { block_no: 14, last: true, round: 2, part: [desc[4], desc[5]] };
+    put("mfsk_description", bytes(&desc));
+    let msg = mfsk::build_message(&bh, 1, 0xBEEF, 2, 5000, 300, &m[..mfsk::SYMBOL_BYTES]).unwrap();
+    put("mfsk_message", bytes(&msg));
+    for &(name, sf, _) in &mfsk::MODEMS {
+        let syms = mfsk::frame_symbols(&mfsk::data_symbols(&msg, sf).unwrap(), sf);
+        put(&format!("{name}_symbols"), bytes(&syms.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<u8>>()));
+    }
+    put("fsk16_block", signal(&mfsk::modulate_block(&msg, 4).unwrap()));
 
     // PROTOCOL 5 "Which": the header kind of every digital modem (the analog and neural
     // ones send the air header by their own rule)

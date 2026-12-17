@@ -90,6 +90,9 @@ pub fn is_ultra(modem: &str) -> bool {
 /// analog and the neural pictures): its profile's band; ultra: shifted up by
 /// ULTRA_SHIFT_HZ, as it is sent (PROTOCOL 13). None: a name this core does not know.
 pub fn on_air_band_hz(modem: &str) -> Option<(f64, f64)> {
+    if crate::mfsk::is_mfsk(modem) {
+        return Some(crate::mfsk::band_hz());
+    }
     if modem == "fsk4" {
         let p = signals::FskParams::data();
         return Some((p.base_freq - p.spacing / 2.0, p.base_freq + 3.5 * p.spacing));

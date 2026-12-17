@@ -47,6 +47,7 @@ replaced (text kept at the end).
 | B14 | BPSK data modems turn their carriers (quadratic phases) | active | 2026-12-05 |
 | B17 | Frequency smoothing of the channel estimate chosen per block | active (RX-27) | 2026-12-14 |
 | B18 | A block failing with the clock estimate is retried without it, every time | active (RX-28) | 2026-12-14 |
+| B19 | The M-FSK modems: blocks with their own sync and header C, no segments | experimental | 2026-12-17 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active | |
 | C3 | Robust-header retries at earlier timings | active | |
@@ -464,6 +465,41 @@ a slope only above 3 standard errors (each made some recordings worse: 1-18 case
 together (2 live worse). They move a threshold; the retry removes the cause (being stuck).
 **Cost**: one extra demodulation + decode per failing block that had an estimate; receiver
 time on the regression corpora within noise.
+
+### B19. The M-FSK modems: blocks with their own sync and header C, no segments (2026-12-17, experimental)
+**Decision** (the author, stage 2b-1 of ROADMAP 4; PROTOCOL 19): fsk16 / fsk64 / fsk256
+(SF 4 / 6 / 8, 500-2500 Hz, ldpc12, one codeword a block) as experimental modems beside
+fsk4, compared live before any decision on fsk4. No preamble, segment header or postamble:
+each block has 4 Costas arrays (E60) and **header C** in its codeword's first 5 bytes:
+block_no (2), flags (last, round mod 8, format 0), and 2 bytes of an 8-byte description
+(mode, grid, width, height, total_blocks) chosen by block_no mod 4; then a packet of 122
+bytes (108 data) whose CRC-32 covers the whole message. The ids 200-202 only name the
+modems to the apps (not on air: header::MODEM_IDS unchanged). A file object 0 of at most
+110 592 bytes is the whole file (normative rule of 11.1's cut), so a text needs no
+description. The receiver (`stream_mfsk.rs`) listens beside the bands on the raw audio
+and holds a picture's object events until its layout is known.
+**Why**: a separate header in a 4-36 s block mode costs a whole block, and its loss loses
+the segment (E60: H2, the header inside the codeword, real sync then costs 0 dB). The
+packet is self-describing (image id, object, esi, length), so the fountain collects from
+the first block heard; only the picture's layout needs the description, 3 to 4 blocks.
+**Names** (the author): fsk16 / fsk64 / fsk256, as fsk4 and the other modems (the number =
+the states); not "mfsk16": MFSK16 / MFSK32 are fldigi's narrow HF modes (15.6 Hz spacing),
+a ham would take ours for them. fsk4 keeps its name (another frame: preamble, segment header).
+**Rejected**: the whole description in every block (10 bytes, 8.8 % instead of 4.4 %); the
+mode byte in every block (6 bytes: a text does not need it, a picture needs width and
+height anyway); a CRC-16 of its own for header C (the packet's CRC-32 covers it).
+**Cost**: 5 of 113 symbol bytes (4.4 %): net 200.7 / 73.4 / 23.9 bit/s; a picture's
+layout at most 4 blocks late (17 s / 47 s / 2 min 25 s) for a receiver that began in the
+middle; 3.1 ms of CPU per second of audio for listening to all three modes (PC).
+**Evidence**: `stream_mfsk` tests (a text from one block; a receiver begun in the middle
+completes a 2-tile picture, layout after 4 blocks); `mfsk::tests::measure` unchanged (10 /
+10 at -6 / -11 / -16 dB, 2-4 / 10 one dB lower). Found on the way: the detector of step 2
+lost blocks back to back above ~10 dB (every Costas cell capped, also a quarter symbol off;
+a later block's decode erased the earlier one's candidates): fixed (ties by the uncapped
+energy, the earliest block first, earlier candidates kept): 5 / 5 from -4 dB to a clean
+signal (test `strong_blocks_back_to_back`). Not yet: live through radios (stage 2b-3).
+Known: a recording that starts exactly at a block's first sample loses that block (the
+low-pass's warm-up); 50 ms earlier it is found.
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,

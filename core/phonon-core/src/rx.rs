@@ -355,6 +355,21 @@ impl RxState {
         self.add_packet(pkt, p.symbol_size(), margin_class(n_fixed, p), block)
     }
 
+    /// A packet of an M-FSK block (mfsk.rs: 108-byte symbols behind the block header; the
+    /// codeword's own check and the CRC-32 already passed). false as add_codeword.
+    pub fn add_mfsk_packet(&mut self, pkt: Packet, block: i64) -> bool {
+        let _p = crate::profile::span(crate::profile::Stage::Fountain);
+        let size = crate::mfsk::SYMBOL_BYTES;
+        if (pkt.obj_len as usize).div_ceil(size).max(1) > MAX_K {
+            return false;
+        }
+        if !packet::is_known_codec(pkt.codec) {
+            self.unknown_codec = Some(pkt.codec);
+            return true;
+        }
+        self.add_packet(pkt, size, 0, block)
+    }
+
     /// Packets another decoding of the same picture found (stream.rs: the look back over
     /// the audio before the first header heard, decoded on its own thread into a fresh
     /// state) added here as if decoded here, with the same events. An object this state

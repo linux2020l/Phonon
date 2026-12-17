@@ -53,6 +53,7 @@ pub mod signals;
 pub mod signing;
 pub mod store;
 pub mod stream;
+pub mod stream_mfsk;
 pub mod sstv;
 pub mod sync;
 pub mod tables;

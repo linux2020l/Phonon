@@ -35,6 +35,7 @@ Contents:
 16. Identifiers and versioning rules
 17. Test vectors
 18. Known issues of the specification (fix before freezing)
+19. The M-FSK modems (fsk16 / 64 / 256, experimental)
 
 ---
 
@@ -985,11 +986,13 @@ All computed by running the reference code (the Rust core), never typed in:
   (layout 5) and that preview (16x12: its bytes and decoded planes, 10.2), a black-and-white
   picture (codec 4, 61x45 in 2 strips: its pixels, its stream, the same as a .jb2 file), analog meta frame, analog training values, analog
   block split, ultra shift-up of a known baseband, air pilot tone, the header kind of every
-  modem (5 "Which"; TX-7). Bytes as SHA-256 + the
+  modem (5 "Which"; TX-7), the M-FSK modems (19: a description, one block's 127 message
+  bytes with header C, its frame's tone numbers for each SF, the fsk16 block's audio). Bytes as SHA-256 + the
   first bytes; signals as SHA-256 of round(x * 2^24) (int32) + the first samples.
 - An independent implementation from this document's text: `python/tests/test_spec.py`
   (a black-and-white stream encoded from 10.3's text, regular LDPC H and encoder, the 5G NR bit layout and rate matching with every redundancy version, fountain, packet, header with own CRC-16 and RS, the robust header's
-  hopping 4-FSK and `fsk4`, OFDM blocks, preambles), compared with the core.
+  hopping 4-FSK and `fsk4`, OFDM blocks, preambles, the M-FSK message, frames and fsk16
+  audio of 19), compared with the core.
 - sealed blob and signed v2 blob: the core's libsodium vectors (`crypto.rs`, `signing.rs`)
   and `python/tests/test_core_checks.py` (both ways with PyNaCl, an independent libsodium
   binding: layout and signature).
@@ -1012,3 +1015,86 @@ All computed by running the reference code (the Rust core), never typed in:
 7. ~~Late join of a short transmission~~ resolved 2026-11-26: the postamble (3.5).
 8. **Round-half-even** in the reference: on-air values use integer formulas since
    2026-11-26 (3.2, 10, 12); a new `round()` on an on-air value is a bug.
+
+## 19. The M-FSK modems (`mfsk.rs`, `stream_mfsk.rs`; fsk16 / 64 / 256, experimental)
+
+A family of slow, robust modems for radios and HF (ROADMAP 4, DESIGN E59, E60, DECISIONS
+B19). **Experimental**: the definition may still change (16.2a). It has **no preamble,
+segment header or postamble**: every block carries its own sync (Costas arrays) and its own
+header inside its codeword (header C), so a receiver can begin at any block.
+
+### 19.1 Modems
+
+| name | SF | M = 2^SF tones | spacing | symbol T | block | net data rate | threshold (E60, 3 kHz) |
+|---|---|---|---|---|---|---|---|
+| fsk16 | 4 | 16 | 125 Hz | 8 ms | 538 symbols = 4.304 s | 200.7 bit/s | -6 dB |
+| fsk64 | 6 | 64 | 31.25 Hz | 32 ms | 368 symbols = 11.776 s | 73.4 bit/s | -11 dB |
+| fsk256 | 8 | 256 | 7.8125 Hz | 128 ms | 283 symbols = 36.224 s | 23.9 bit/s | -16 dB |
+
+The ids 200, 201, 202 (16.2a) name the modems to the apps only: **no id is on air** (the
+symbol length and the Costas arrays name the mode). Band 500-2500 Hz for every SF. Not
+fldigi's MFSK16 / MFSK32 (narrow, other spacing): no compatibility.
+
+### 19.2 Block (normative)
+
+- Tone s (0 .. M) at FC + (s - M / 2) B / M, FC = 1500 Hz, B = 2000 Hz; T = M / B (24 M
+  samples at 48 kHz). Each symbol a cosine starting at phase 0 (a whole number of cycles
+  per symbol: 0.25 M + s), so the phase is continuous. Peak 1.0 before `AMPLITUDE`; a 1 ms
+  raised-cosine fade (4) at both ends of every block.
+- One block = one ldpc12 codeword (7.2, rv 0): 127 message bytes (19.3), 2040 coded bits in
+  the code's air order. Air bit i = codeword bit perm[i]: perm = Fisher-Yates over
+  0..2040 (`for i in 2039 down to 1: swap(i, x mod (i + 1))`, x the next xorshift32 output
+  `x ^= x << 13; x ^= x >> 17; x ^= x << 5`), seeded with (0xE60 * 2654435761 + 2040) mod
+  2^32. The N = ceil(2040 / SF) data symbols take SF air bits each, MSB first (padded with
+  0), as a Gray label g; the tone is the s with s ^ (s >> 1) = g.
+- Frame: 4 Costas arrays of 7 symbols, A B A B, each followed by a quarter of the data
+  symbols (data symbols [N i / 4, N (i + 1) / 4) after array i). A = (3, 1, 4, 0, 6, 5, 2)
+  (FT8's), B = A reversed; pattern value c is tone floor((2 c + 1) M / 14).
+- Blocks follow each other without a gap (transmitter policy: lead-in tone, silence before
+  and after, FM pre-emphasis compensation as 3.1, 6; no Doppler pilot).
+
+### 19.3 Header C and the packet (normative)
+
+The 127 message bytes, integers big-endian:
+
+| offset | size | field | notes |
+|---|---|---|---|
+| 0 | 2 | block_no | the block's number in its round, from 0 |
+| 2 | 1 | flags | bit 7 `last` (the round's last block); bits 6-4 `round` mod 8 (0 = the transmission itself, r = "send more" round r, 9); bits 3-2 reserved (sent 0, ignored on receive); bits 1-0 `format` = 0 |
+| 3 | 2 | part | bytes 2k, 2k + 1 of the description, k = block_no mod 4 |
+| 5 | 122 | packet | 8 with 108 data bytes (one fountain symbol, 9, of 108 bytes); its CRC-32 runs over bytes 0..122 of the message, header C included |
+
+**Description** (8 bytes, sent 2 a block): `mode (1) | grid (1) | width (2) | height (2) |
+total_blocks (2)`, the fields of 5.1 (grid = (cols << 4) | rows; a file: grid 0x11, width =
+objects, height 0; total_blocks = the blocks of this round, 0 = unknown).
+
+Overhead: 5 of 113 symbol bytes (4.4 %) against a segment's packet of the same code; no
+preamble or segment header. A receiver that **begins in the middle** has the picture's
+layout after the blocks with parts 0, 1, 2 (at most 4 blocks without losses).
+
+**Receiver validation**: the codeword decodes, the CRC-32 matches (else the block is
+dropped), format = 0 (else "a newer format: update", 16.2); the layout as 5.1 / 16.3.
+
+**A file without its description** (normative for the transmitter as 11.1 already is): a
+file object 0 of at most 1024 x 108 = 110 592 bytes is the whole file (one object): a file
+cut into n >= 2 objects has more than 1024 symbols in each. So a short text or file is
+received from any one of its blocks.
+
+### 19.4 Receiver behaviour (reference)
+
+- The audio mixed down by FC and low-passed to complex 4 kHz; per mode a detector: |STFT|^2
+  at T / 4 hops and half-bin steps over +-300 Hz, each cell divided by a noise reference
+  (the frame's median, the bin's median over ~2 s, a floor 30 dB under the typical frame),
+  score = the mean of the 28 Costas cells capped at 20 each, times ln 2; frames above 3.5
+  are candidates. Half a block after the best candidate within half a block of the
+  earliest one, up to 8 of its neighbours (a symbol apart, best first; equal scores ranked
+  by the cells' uncapped sum) are refined (each array alone, time T / 32, frequency 1/32
+  bin; time and frequency as lines over the block) and decoded until one decodes.
+  Noncoherent soft bits with local signal and noise levels (E60).
+- A block's packet joins its transmission (its image_id, mode and round); events as the
+  other modems: Preamble (with a header made from header C), Block, Packet, Object /
+  Partial; Layout once known, the object events held until then. "Done": every object
+  complete, the round's last block, another transmission, or no block for 2 block
+  lengths. Packets of an incomplete transmission stay in the memory of pictures (15).
+- Transmitter policy as 9 (repair 10 %; at least 2 packets: a one-packet text goes out in
+  2 blocks, either one enough).

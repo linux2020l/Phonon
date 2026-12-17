@@ -11,7 +11,7 @@ use crate::packet::{self, MAX_ESI, MAX_K};
 use crate::receiver::{header_kind, n_objects, sync_samples};
 use crate::segment::RxModem;
 use crate::signals::fsk_modulate_blocks;
-use crate::{fountain, ldpc, ofdm};
+use crate::{fountain, ldpc, mfsk, ofdm};
 
 pub const LEAD_SILENCE_S: f64 = 0.3;
 pub const TAIL_SILENCE_S: f64 = 0.3;
@@ -110,30 +110,48 @@ impl TxParams {
     /// With the defaults by modem for what is None / 0 (ProtocolParams.__post_init__).
     /// None for an unknown modem or a FEC that is not an LDPC code (packet RS was removed
     /// 2026-12-10, DECISIONS D1).
+    /// An M-FSK modem (mfsk.rs, experimental): ldpc12 and one codeword a block only (its
+    /// receiver knows the block without a header: E60).
     pub fn new(modem: &str, fec: Option<&str>, depth: Option<usize>, repair: Option<f64>) -> Option<TxParams> {
-        RxModem::by_name(modem)?;
+        let mfsk = mfsk::is_mfsk(modem);
+        if !mfsk {
+            RxModem::by_name(modem)?;
+        }
         let fec = fec.unwrap_or_else(|| default_fec(modem)).to_string();
         ldpc::k_of(&fec)?;
+        if mfsk && (fec != mfsk::FEC || depth.is_some_and(|d| d > 1)) {
+            return None;
+        }
         let mut p = TxParams {
             modem: modem.to_string(), fec, depth: 4, auto_depth: !matches!(depth, Some(d) if d > 0), repair_fraction: repair.unwrap_or_else(|| default_repair(modem)),
             fm_emphasis_comp: false, robust_preview: true, sequential: true, postamble: None, lead_in_s: 0.0,
             papr_db: None, rv: 0,
         };
         p.depth = match depth {
+            _ if mfsk => 1,
             Some(d) if d > 0 => d,
             _ => p.default_depth(),
         };
+        if mfsk {
+            p.auto_depth = false;
+        }
         Some(p)
     }
 
     /// Sets the redundancy version; Err when the code has no such version (rv > 3, or
     /// rv != 0 with a regular code), so encoding can never meet one.
     pub fn set_rv(&mut self, rv: u8) -> Result<(), String> {
-        if rv > 3 || (rv != 0 && ldpc::full_of(&self.fec).is_none()) {
+        if rv > 3 || (rv != 0 && (ldpc::full_of(&self.fec).is_none() || self.mfsk_sf().is_some())) {
             return Err(format!("redundancy version {rv} with {} (0..3, 5G NR codes only)", self.fec));
         }
         self.rv = rv;
         Ok(())
+    }
+
+    /// The SF of an M-FSK modem (mfsk.rs), None for the others. An M-FSK modem has no
+    /// RxModem: [`TxParams::modem_obj`] is never called for one.
+    pub fn mfsk_sf(&self) -> Option<u32> {
+        mfsk::sf_of(&self.modem)
     }
 
     pub fn modem_obj(&self) -> RxModem {
@@ -148,7 +166,11 @@ impl TxParams {
         ldpc::k_of(&self.fec).expect("an LDPC code, checked in new()")
     }
 
+    /// Bytes of one packet: the codeword's message (M-FSK: behind its 5-byte block header).
     pub fn packet_size(&self) -> usize {
+        if self.mfsk_sf().is_some() {
+            return mfsk::PACKET_BYTES;
+        }
         self.ldpc_k() / 8
     }
 
@@ -161,6 +183,9 @@ impl TxParams {
     }
 
     pub fn block_samples(&self) -> usize {
+        if let Some(sf) = self.mfsk_sf() {
+            return mfsk::block_samples(sf);
+        }
         self.modem_obj().samples_for_bytes(self.block_bytes())
     }
 
@@ -205,9 +230,13 @@ impl TxParams {
     /// ProtocolParams.airtime_for_blocks: seconds on air for a transmission (last = false:
     /// a part that is not the last one, no postamble) of n_blocks blocks.
     pub fn airtime_for_blocks(&self, n_blocks: usize, last: bool) -> f64 {
+        let lead = self.lead_in_samples() + if self.lead_in_s != 0.0 { (GAP_S * SR) as usize } else { 0 };
+        if self.mfsk_sf().is_some() {
+            // no preambles, headers or postamble: the blocks back to back (E60)
+            return LEAD_SILENCE_S + TAIL_SILENCE_S + lead as f64 / SR + (n_blocks * self.block_samples()) as f64 / SR;
+        }
         let n_segments = n_blocks.div_ceil(self.blocks_per_segment());
         let kind = if last { self.postamble_kind() } else { None };
-        let lead = self.lead_in_samples() + if self.lead_in_s != 0.0 { (GAP_S * SR) as usize } else { 0 };
         LEAD_SILENCE_S + TAIL_SILENCE_S + lead as f64 / SR
             + n_segments as f64 * sync_samples(self.header_kind()) as f64 / SR
             + kind.map_or(0.0, |k| sync_samples(k) as f64 / SR)
@@ -239,6 +268,8 @@ impl TxParams {
 pub enum TxError {
     TooManySymbols { obj: usize, size: usize, k: usize },
     EsiOverflow,
+    /// an M-FSK round of more blocks than its 16-bit block number counts
+    TooManyBlocks(usize),
     NotForUltra(&'static str),
     BadModem(String),
 }
@@ -250,6 +281,7 @@ impl std::fmt::Display for TxError {
                 f, "object {obj} of {size} bytes needs {k} fountain symbols (at most {MAX_K}): send it as tiles, \
                     at a lower quality, or as a file"),
             TxError::EsiOverflow => write!(f, "Object too large for 16-bit symbol IDs"),
+            TxError::TooManyBlocks(n) => write!(f, "{n} blocks (at most 65535 a round on an M-FSK modem): send less"),
             TxError::NotForUltra(w) => write!(f, "{w}"),
             TxError::BadModem(m) => write!(f, "unknown modem {m:?}"),
         }
@@ -507,6 +539,15 @@ impl PartPlan {
         self.order[b * d..(b + 1) * d].iter().map(|&(i, e)| (self.objs[i], e)).collect()
     }
 
+    /// Block b of an M-FSK part: its 127 message bytes (block header, then the packet;
+    /// mfsk::build_message). The modulator codes them (mfsk::modulate_block).
+    pub fn mfsk_message(&self, b: usize, codec: u8, image_id: u16, h: &mfsk::BlockHeader) -> Vec<u8> {
+        let (i, esi) = self.order[b];
+        let sym = fountain::encode_symbol(&self.sources[i], image_id, esi as u16);
+        mfsk::build_message(h, codec, image_id, self.objs[i] as u8, self.sizes[i] as u32, esi as u32, &sym)
+            .expect("checked sizes")
+    }
+
     /// Block b coded and interleaved: its depth codewords (fountain symbol, packet, FEC).
     pub fn block(&self, b: usize, codec: u8, image_id: u16) -> Vec<u8> {
         let (p, d) = (&self.params, self.params.depth);
@@ -546,6 +587,10 @@ pub fn airtime_objects(objects: &[&[u8]], l: &Layout, p: &TxParams, more: usize,
         let sizes: Vec<usize> = part.objs.iter().map(|&o| objects[o].len()).collect();
         let pp = &part.params;
         let n_blocks = schedule(&sizes, &part.repairs, pp, part.first_esi.as_deref(), part.n_packets.as_deref(), None)?.len() / pp.depth;
+        if pp.mfsk_sf().is_some() {
+            total += n_blocks * pp.block_samples();
+            continue;
+        }
         let n_segments = n_blocks.div_ceil(pp.blocks_per_segment());
         let kind = if i + 1 == part_list.len() { pp.postamble_kind() } else { None };
         let sync = |k| sync_samples(k) as usize; // a sync signal's length (never negative)

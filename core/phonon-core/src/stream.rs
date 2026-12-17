@@ -1372,6 +1372,8 @@ pub struct StreamReceiver {
     journal: Vec<Vec<(u64, i64)>>,
     /// a file, not a microphone (set_wait)
     wait: bool,
+    /// the M-FSK modems (experimental, stream_mfsk.rs): on the raw audio, beside the bands
+    mfsk: crate::stream_mfsk::MfskListener,
 }
 
 impl StreamReceiver {
@@ -1384,7 +1386,7 @@ impl StreamReceiver {
         // in memory, as f32: lossless for 16 / 24-bit and float audio
         let store = AudioStore::in_memory(SampleFormat::F32);
         StreamReceiver { memory: memory.unwrap_or_default(), listening, bands, results: vec![], events: vec![], store,
-                         journal, wait: false }
+                         journal, wait: false, mfsk: Default::default() }
     }
 
     /// Keep the raw audio in this store (the app's files, in the microphone's format)
@@ -1445,6 +1447,9 @@ impl StreamReceiver {
             }
             j.push((self.store.end(), b.buf.end()));
         }
+        let mut out = crate::stream_mfsk::Out { memory: &mem, listening: self.listening, events: &mut self.events,
+                                                results: &mut self.results };
+        self.mfsk.feed(x, &mut out);
         self.forget_old_audio();
     }
 
@@ -1458,13 +1463,17 @@ impl StreamReceiver {
             }
             j.push((self.store.end(), b.buf.end()));
         }
+        let mut out = crate::stream_mfsk::Out { memory: &mem, listening: self.listening, events: &mut self.events,
+                                                results: &mut self.results };
+        self.mfsk.flush(&mut out);
         self.forget_old_audio();
     }
 
     /// While nothing is being received, the raw audio before the last STORE_KEEP_S (and
     /// the journal entries before it) are not needed any more.
     fn forget_old_audio(&mut self) {
-        if self.receiving() {
+        // (the bands' transmissions only: the M-FSK listener reads no stored audio)
+        if self.bands_receiving() {
             return;
         }
         self.store.discard_before(self.store.end().saturating_sub((STORE_KEEP_S * SR) as u64));
@@ -1478,6 +1487,10 @@ impl StreamReceiver {
 
     /// A transmission is being received, or post-processed (its raw audio is kept).
     pub fn receiving(&self) -> bool {
+        self.bands_receiving() || self.mfsk.receiving()
+    }
+
+    fn bands_receiving(&self) -> bool {
         self.bands.iter().any(|b| b.session.is_some() || b.analog.is_some() || b.post.is_some() || b.closing.is_some())
     }
 

@@ -2,8 +2,9 @@
 //! 256-FSK tones in 500-2500 Hz, one ldpc12 codeword per block, Costas arrays in the
 //! mode's own symbols for sync. This file: the frame, the modulator, the bit interleaver,
 //! the receiver's baseband and soft bits (step 1), the sync search as a streaming detector
-//! per mode, [`Live`] for all three (step 2). The block's header (variant C) and the
-//! transmitter / receiver wiring come in step 3.
+//! per mode, [`Live`] for all three (step 2), the modems by name and the block header C
+//! (step 3, PROTOCOL 19.3). The transmitter is tx_stream.rs, the stream's listener
+//! stream_mfsk.rs.
 //!
 //! Measured (tests `measure`, by hand): with the real sync, ideal channel, clock 30 ppm,
 //! offset +-200 Hz, 10 of 10 blocks at -6 / -11 / -16 dB (E60's thresholds), 2-4 of 10 one
@@ -185,6 +186,171 @@ pub fn modulate(symbols: &[u16], sf: u32) -> Vec<f64> {
 /// One block's audio: 127 message bytes in.
 pub fn modulate_block(message: &[u8], sf: u32) -> Option<Vec<f64>> {
     Some(modulate(&frame_symbols(&data_symbols(message, sf)?, sf), sf))
+}
+
+// ------------------------------------------------------------------ the modems by name
+
+/// The experimental modems (PROTOCOL 19): name, SF, id. The id is NOT on air (the
+/// preamble's symbols name the mode, E60): it only names the modem to the apps, from the
+/// experimental range 200-254 (header::MODEM_IDS stays as it is).
+pub const MODEMS: [(&str, u32, u8); 3] = [("fsk16", 4, 200), ("fsk64", 6, 201), ("fsk256", 8, 202)];
+
+/// The SF of an M-FSK modem name; None for every other modem.
+pub fn sf_of(modem: &str) -> Option<u32> {
+    MODEMS.iter().find(|m| m.0 == modem).map(|m| m.1)
+}
+
+pub fn name_of(sf: u32) -> &'static str {
+    MODEMS.iter().find(|m| m.1 == sf).expect("an SF of SFS").0
+}
+
+pub fn is_mfsk(modem: &str) -> bool {
+    sf_of(modem).is_some()
+}
+
+/// The band on air: the tones' centres +- half a spacing (500-2500 Hz for every SF).
+pub fn band_hz() -> (f64, f64) {
+    (FC - BAND_HZ / 2.0, FC + BAND_HZ / 2.0)
+}
+
+// ------------------------------------------------------------------ the block header (C)
+
+/// The block header: bytes 0..5 of every block's 127 message bytes, a packet behind it.
+pub const HEADER_BYTES: usize = 5;
+/// The packet behind it (packet.rs, its CRC-32 over the whole message): 122 bytes.
+pub const PACKET_BYTES: usize = MESSAGE_BYTES - HEADER_BYTES;
+/// Fountain symbol bytes per block: 108.
+pub const SYMBOL_BYTES: usize = PACKET_BYTES - crate::packet::OVERHEAD;
+/// The only format of the header this receiver reads (flags bits 1-0).
+pub const FORMAT: u8 = 0;
+/// Rounds 0..7 on air (flags bits 6-4): the transmitter writes round mod 8.
+pub const ROUND_MOD: usize = 8;
+/// A file object of at most this many bytes is the whole file: a file cut into n >= 2
+/// objects (PROTOCOL 11.1, 2048-symbol objects) has more than 1024 symbols in each.
+pub const ONE_OBJECT_MAX_LEN: u32 = 1024 * SYMBOL_BYTES as u32;
+
+/// The 2-byte part of the description a block carries: block_no mod 4.
+pub const N_PARTS: usize = 4;
+
+/// The block header's fields.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlockHeader {
+    /// the block's number in its round, from 0
+    pub block_no: u16,
+    /// the round's last block
+    pub last: bool,
+    /// the "send more" round mod 8 (0 = the transmission itself)
+    pub round: u8,
+    /// bytes 2 (block_no mod 4) .. +2 of the description ([`description`])
+    pub part: [u8; 2],
+}
+
+impl BlockHeader {
+    pub fn to_bytes(&self) -> [u8; HEADER_BYTES] {
+        let b = self.block_no.to_be_bytes();
+        let flags = ((self.last as u8) << 7) | ((self.round & 7) << 4) | FORMAT;
+        [b[0], b[1], flags, self.part[0], self.part[1]]
+    }
+}
+
+/// The transmission's 8-byte description, sent 2 bytes a block: mode, grid, width (2),
+/// height (2), total_blocks (2), big-endian. For a file: grid 0x11, width = objects,
+/// height 0 (as the segment header, PROTOCOL 5.1 / 10).
+pub fn description(l: &crate::header::Layout, total_blocks: u16) -> [u8; 8] {
+    let (w, h, t) = (l.width.to_be_bytes(), l.height.to_be_bytes(), total_blocks.to_be_bytes());
+    [l.mode, (l.cols << 4) | l.rows, w[0], w[1], h[0], h[1], t[0], t[1]]
+}
+
+/// The 127 message bytes of one block.
+pub fn build_message(h: &BlockHeader, codec: u8, image_id: u16, obj: u8, obj_len: u32, esi: u32, data: &[u8])
+                     -> Result<Vec<u8>, crate::packet::BuildError> {
+    debug_assert_eq!(data.len(), SYMBOL_BYTES);
+    crate::packet::build_packet_after(&h.to_bytes(), codec, image_id, obj, obj_len, esi, data)
+}
+
+/// What a decoded block's message holds.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Message {
+    Block(BlockHeader, crate::packet::Packet),
+    /// a sound message (CRC good) in a header format this receiver does not know:
+    /// "a newer format: update"
+    Newer(u8),
+}
+
+/// The message read back. None: not 127 bytes, the CRC-32 is wrong, or the packet's
+/// version is unknown.
+pub fn parse_message(msg: &[u8]) -> Option<Message> {
+    if msg.len() != MESSAGE_BYTES {
+        return None;
+    }
+    // the CRC first: the format bits of a damaged message mean nothing
+    let pkt = crate::packet::parse_packet_after(msg, HEADER_BYTES);
+    let crc_ok = pkt.is_some() || {
+        let (all, crc) = msg.split_at(MESSAGE_BYTES - crate::packet::CRC_SIZE);
+        u32::from_be_bytes(crc.try_into().unwrap()) == crate::crc::crc32(all)
+    };
+    if !crc_ok {
+        return None;
+    }
+    let format = msg[2] & 3;
+    if format != FORMAT {
+        return Some(Message::Newer(format));
+    }
+    let h = BlockHeader { block_no: u16::from_be_bytes([msg[0], msg[1]]), last: msg[2] & 0x80 != 0,
+                          round: (msg[2] >> 4) & 7, part: [msg[3], msg[4]] };
+    Some(Message::Block(h, pkt?))
+}
+
+/// The description collected from the blocks of one transmission (a receiver that began
+/// in the middle has it after at most 4 blocks).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Description {
+    parts: [Option<[u8; 2]>; N_PARTS],
+}
+
+impl Description {
+    /// A block's part. false: it differs from the one already heard (not the same
+    /// transmission's: the caller decides).
+    pub fn add(&mut self, block_no: u16, part: [u8; 2]) -> bool {
+        let slot = &mut self.parts[block_no as usize % N_PARTS];
+        match slot {
+            Some(p) => *p == part,
+            None => {
+                *slot = Some(part);
+                true
+            }
+        }
+    }
+
+    /// The layout once parts 0..2 are heard; a file's (codec 2) as soon as its first object
+    /// tells it ([`file_layout`]).
+    pub fn layout(&self) -> Option<crate::header::Layout> {
+        let (a, w, h) = (self.parts[0]?, self.parts[1]?, self.parts[2]?);
+        Some(crate::header::Layout { mode: a[0], cols: a[1] >> 4, rows: a[1] & 15,
+                                     width: u16::from_be_bytes(w), height: u16::from_be_bytes(h) })
+    }
+
+    /// total_blocks (0 = unknown on the sender's side too).
+    pub fn total_blocks(&self) -> Option<u16> {
+        self.parts[3].map(u16::from_be_bytes)
+    }
+
+    /// The number of objects of a file as part 1 (width) tells it.
+    pub fn file_objects(&self) -> Option<u16> {
+        self.parts[1].map(u16::from_be_bytes)
+    }
+}
+
+/// A file's layout (layout 3) without the description: from the objects' count when part 1
+/// was heard, else 1 object when object 0 is short enough to be the whole file
+/// ([`ONE_OBJECT_MAX_LEN`]). None: not known yet.
+pub fn file_layout(d: &Description, obj0_len: Option<u32>) -> Option<crate::header::Layout> {
+    let n = match (d.file_objects(), obj0_len) {
+        (Some(n), _) => n,
+        (None, Some(len)) if len <= ONE_OBJECT_MAX_LEN => 1,
+        _ => return None,
+    };
+    Some(crate::header::Layout { mode: crate::picture::LAYOUT_FILE, width: n, height: 0, cols: 1, rows: 1 })
 }
 
 // ------------------------------------------------------------------ receiver
@@ -436,6 +602,23 @@ pub struct Found {
     pub iterations: u32,
 }
 
+/// A frame above the threshold, not tried yet: its frame, score (capped cells), energy
+/// (the same cells uncapped: only a tie-break) and offset in half bins.
+#[derive(Debug, Clone, Copy)]
+struct Candidate {
+    t: usize,
+    score: f64,
+    energy: f64,
+    o: i64,
+}
+
+impl Candidate {
+    /// The score first, the energy on a tie.
+    fn rank(&self, other: &Candidate) -> std::cmp::Ordering {
+        self.score.total_cmp(&other.score).then(self.energy.total_cmp(&other.energy))
+    }
+}
+
 /// One mode's detector, fed the baseband as it comes (E60's receiver made streaming):
 /// 1. |FFT|^2 of one-symbol windows (2 M samples) every quarter symbol, at half-bin steps
 ///    (FFT 4 M), the bins of the band +- the search kept;
@@ -445,8 +628,8 @@ pub struct Found {
 /// 3. the score of frame t, offset o = the mean of the 28 Costas cells (A at t, B, A, B at
 ///    their places in the block), times ln 2 (a median-normalised exponential has mean
 ///    1 / ln 2): noise alone ~1. Frames above THRESHOLD are candidates;
-/// 4. half a block after the best pending candidate, the candidates within half a block of
-///    it, best first, at least a symbol apart, up to N_CANDIDATES: each array refined alone
+/// 4. half a block after the best pending candidate near the earliest one (within half a
+///    block of it), the candidates within half a block of it, best first, at least a symbol apart, up to N_CANDIDATES: each array refined alone
 ///    (time T/32, frequency 1/32 bin), time and frequency as lines over the block, the block
 ///    demodulated and decoded; the first that decodes is the block. A decoded block's span
 ///    makes no new candidates (the next block starts where it ends).
@@ -479,7 +662,7 @@ pub struct Detector {
     /// the next frame to score
     next_score: usize,
     /// (frame, score, offset in half bins) above the threshold, not tried yet
-    pending: Vec<(usize, f64, i64)>,
+    pending: Vec<Candidate>,
     /// no candidates before this frame (inside a decoded block)
     quiet_until: usize,
 }
@@ -570,7 +753,7 @@ impl Detector {
             let floor = 1e-3 * median(&mut t).max(1e-30);
             for (r, &f) in block.iter().zip(&frame_med) {
                 let row: Vec<f32> = r.iter().zip(&col)
-                    .map(|(&p, &cb)| (p as f64 / f.max(cb).max(floor)).min(CELL_CAP as f64) as f32).collect();
+                    .map(|(&p, &cb)| (p as f64 / f.max(cb).max(floor)) as f32).collect();
                 self.pn.push_back(row);
             }
         }
@@ -590,19 +773,24 @@ impl Detector {
         while self.next_score + reach < self.pn_base + self.pn.len() {
             let t = self.next_score;
             if t >= self.quiet_until {
-                let (mut best, mut best_o) = (0.0, 0);
+                // (capped sum, uncapped sum): the capped one decides (E60's threshold); the
+                // uncapped one only breaks ties, where a strong signal fills every cell to
+                // the cap also a quarter symbol off (step 3: blocks back to back were lost)
+                let (mut best, mut best_o) = ((0.0, 0.0), 0);
                 for o in -nu..=nu {
-                    let mut s = 0.0f64;
+                    let (mut s, mut u) = (0.0f64, 0.0f64);
                     for &(df, d) in &cells {
-                        s += self.pn[t + df - self.pn_base][(d + o + m + nu) as usize] as f64;
+                        let v = self.pn[t + df - self.pn_base][(d + o + m + nu) as usize];
+                        s += v.min(CELL_CAP) as f64;
+                        u += v as f64;
                     }
-                    if s > best {
-                        (best, best_o) = (s, o);
+                    if (s, u) > best {
+                        (best, best_o) = ((s, u), o);
                     }
                 }
-                let score = best * norm;
+                let score = best.0 * norm;
                 if score >= THRESHOLD {
-                    self.pending.push((t, score, best_o));
+                    self.pending.push(Candidate { t, score, energy: best.1 * norm, o: best_o });
                 }
             }
             self.next_score += 1;
@@ -620,31 +808,37 @@ impl Detector {
     /// with an empty message when nothing in the group decoded (dropped by push).
     fn try_ripe(&mut self, end: bool) -> Vec<Found> {
         let half = 2 * n_symbols(self.sf);                  // frames in half a block
-        let Some(&(best_t, _, _)) = self.pending.iter().max_by(|a, b| a.1.total_cmp(&b.1)) else { return vec![] };
+        // the best candidate within half a block of the EARLIEST one: blocks back to back
+        // are tried in their order, each about half a block after its start (the best of
+        // all waited for the strongest block and held the ones before it)
+        let Some(first) = self.pending.iter().map(|c| c.t).min() else { return vec![] };
+        let best_t = self.pending.iter().filter(|c| c.t <= first + half).max_by(|a, b| a.rank(b)).map(|c| c.t)
+            .expect("the earliest at least");
         // ripe: every frame of the group scored, and the audio of its last block here
         let need = (best_t + half + 4 * n_symbols(self.sf) + 8) * self.hop;
         if !end && (self.next_score < best_t + half || self.z_base + self.z.len() < need) {
             return vec![];
         }
-        let mut group: Vec<(usize, f64, i64)> = self.pending.iter().copied()
-            .filter(|c| c.0.abs_diff(best_t) <= half).collect();
-        self.pending.retain(|c| c.0.abs_diff(best_t) > half);
-        group.sort_by(|a, b| b.1.total_cmp(&a.1));
-        let mut picked: Vec<(usize, f64, i64)> = Vec::new();
+        let mut group: Vec<Candidate> = self.pending.iter().copied().filter(|c| c.t.abs_diff(best_t) <= half).collect();
+        self.pending.retain(|c| c.t.abs_diff(best_t) > half);
+        group.sort_by(|a, b| b.rank(a));
+        let mut picked: Vec<Candidate> = Vec::new();
         for c in group {
-            if picked.iter().all(|p| p.0.abs_diff(c.0) >= 4) {
+            if picked.iter().all(|p| p.t.abs_diff(c.t) >= 4) {
                 picked.push(c);
                 if picked.len() == N_CANDIDATES {
                     break;
                 }
             }
         }
-        for (t, score, o) in picked {
-            if let Some(f) = self.try_frame(t, score, o) {
-                // the block's own frames make no more candidates
-                let end_frame = t + 4 * n_symbols(self.sf) - 4;
+        for c in picked {
+            if let Some(f) = self.try_frame(c.t, c.score, c.o) {
+                // the block's own frames make no more candidates; an earlier block's stay
+                // (a block before it ends where this one starts, a symbol of slack)
+                let frames = 4 * n_symbols(self.sf);
+                let end_frame = c.t + frames - 4;
                 self.quiet_until = self.quiet_until.max(end_frame);
-                self.pending.retain(|c| c.0 >= end_frame);
+                self.pending.retain(|p| p.t >= end_frame || p.t + frames <= c.t + 4);
                 return vec![f];
             }
         }
@@ -711,7 +905,7 @@ impl Detector {
             self.pn.pop_front();
             self.pn_base += 1;
         }
-        let first = self.pending.iter().map(|c| c.0).min().unwrap_or(self.next_score).min(self.next_score);
+        let first = self.pending.iter().map(|c| c.t).min().unwrap_or(self.next_score).min(self.next_score);
         let keep = (first * self.hop).saturating_sub(self.l).max(self.z_base);
         // (the frames not computed yet need their audio too)
         let keep = keep.min(self.next_frame * self.hop);
@@ -862,6 +1056,19 @@ mod tests {
         let msgs: Vec<Vec<u8>> = (0..3).map(|i| message(70 + i)).collect();
         let found = listen(&heard(&msgs, 4, -80.0, 1.0, -4.0, 3));
         assert_eq!(found.iter().map(|f| f.message.clone()).collect::<Vec<_>>(), msgs);
+    }
+
+    /// Blocks back to back on a strong or clean signal: every cell of the true frame and
+    /// of its neighbours a quarter symbol off reaches the cap, and the tie went to the
+    /// wrong one (step 3 found only the last of 5 blocks above ~10 dB); the uncapped
+    /// energy breaks the tie, and a block decoded later keeps an earlier one's candidates.
+    #[test]
+    fn strong_blocks_back_to_back() {
+        let msgs: Vec<Vec<u8>> = (0..4).map(|i| message(70 + i)).collect();
+        for snr in [10.0, 40.0, 200.0] {
+            let found = listen(&heard(&msgs, 4, 0.0, 1.0, snr, 3));
+            assert_eq!(found.iter().map(|f| f.message.clone()).collect::<Vec<_>>(), msgs, "{snr} dB");
+        }
     }
 
     /// Measurement, by hand (cargo test --release -p phonon-core --lib mfsk::tests::measure

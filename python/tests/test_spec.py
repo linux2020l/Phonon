@@ -542,3 +542,55 @@ def test_bilevel_stream_from_spec():
     s = 8 * math.ceil(h / (8 * n))
     mine = b"".join(bytes([i, n]) + _generic_region(rows[i * s:(i + 1) * s]) for i in range(n))
     assert hashlib.sha256(mine).hexdigest() == stored["bilevel_stream_61x45_2"]["sha256"]
+
+
+# --- 19 M-FSK -----------------------------------------------------------------------------------
+
+def test_mfsk_from_spec():
+    """PROTOCOL 19 from its text: the description and header C of the vectors' block (block
+    14 of the vector header's transmission: last, round 2), the packet behind it with its
+    CRC-32 over the whole message, the bit interleaver, Gray labels and Costas frame for
+    each SF, and the fsk16 block's audio; compared with the core's stored vectors (the
+    LDPC codeword itself is checked by test_ldpc_nr_*)."""
+    import hashlib
+    import json
+    from pathlib import Path
+    stored = json.loads((Path(__file__).resolve().parents[2] / "core/phonon-core/tests/vectors.json").read_text())
+    sha = lambda b: hashlib.sha256(b).hexdigest()
+    # the vector header: layout 2, 320 x 240 in 2 x 3 tiles, 30 blocks
+    desc = bytes([2, (2 << 4) | 3]) + (320).to_bytes(2, "big") + (240).to_bytes(2, "big") + (30).to_bytes(2, "big")
+    assert sha(desc) == stored["mfsk_description"]["sha256"]
+    k = 14 % 4
+    head = (14).to_bytes(2, "big") + bytes([0x80 | (2 << 4) | 0]) + desc[2 * k:2 * k + 2]
+    data = (bytes(range(256)) * 4)[:108]
+    body = (head + bytes([4, 1]) + (0xBEEF).to_bytes(2, "big") + bytes([2]) + (5000).to_bytes(3, "big")
+            + (300).to_bytes(2, "big") + data)
+    msg = body + zlib.crc32(body).to_bytes(4, "big")
+    assert len(msg) == 127 and sha(msg) == stored["mfsk_message"]["sha256"]
+    cw = core.ldpc_encode(msg, "ldpc12")
+    bit = lambda b: (cw[b // 8] >> (7 - b % 8)) & 1
+    perm, x = list(range(2040)), (0xE60 * 2654435761 + 2040) % 2 ** 32
+    for i in range(2039, 0, -1):
+        x ^= (x << 13) & M32
+        x ^= x >> 17
+        x ^= (x << 5) & M32
+        perm[i], perm[x % (i + 1)] = perm[x % (i + 1)], perm[i]
+    costas = (3, 1, 4, 0, 6, 5, 2)
+    for name, sf in (("fsk16", 4), ("fsk64", 6), ("fsk256", 8)):
+        m, n = 2 ** sf, -(-2040 // sf)
+        tone_of = {s ^ (s >> 1): s for s in range(m)}
+        air = [bit(perm[i]) if i < 2040 else 0 for i in range(n * sf)]
+        data_syms = [tone_of[int("".join(map(str, air[j * sf:(j + 1) * sf])), 2)] for j in range(n)]
+        frame = []
+        for a in range(4):
+            pat = costas if a % 2 == 0 else costas[::-1]
+            frame += [(2 * c + 1) * m // 14 for c in pat] + data_syms[n * a // 4:n * (a + 1) // 4]
+        assert sha(b"".join(s.to_bytes(2, "big") for s in frame)) == stored[f"{name}_symbols"]["sha256"], name
+        if sf == 4:
+            ns = 24 * m
+            t = np.arange(ns)
+            x16 = np.concatenate([np.cos(2 * np.pi * (1500 + (s - m / 2) * 2000 / m) / 48000 * t) for s in frame])
+            x16 = _fade(x16, 48)
+            q = np.rint(x16 * 2 ** 24).astype("<i4").tobytes()
+            assert len(x16) == stored["fsk16_block"]["len"]
+            assert sha(q) == stored["fsk16_block"]["sha256"]

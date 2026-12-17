@@ -352,7 +352,12 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   clock, offset and drift; detector threshold 3.5 (corpus 3-111 false starts / h, one LDPC
   decode each). Next: stage 2b = the family as **experimental modems** (ids 200-254) in the
   core, fsk4 kept; compared live (FM cable with the Cobras) before deciding fsk4's fate (the
-  author 2026-12-17). A design of its own first (modem, sync search beside today's
+  author 2026-12-17). **Stage 2b-1 done (2026-12-17, TX-20 / RX-36, PROTOCOL 19, DECISIONS
+  B19)**: fsk16 / fsk64 / fsk256 (ids 200-202) sent and received by the core (header C in
+  each block, a receiver may begin at any block; net 200.7 / 73.4 / 23.9 bit/s). Next: 2b-2
+  the apps (transmit list "Experimental", airtime, strings), the APK; 2b-3 the live FM cable
+  test with the Cobras. Then **compare our slow modes with ggwave** (the author 2026-12-17:
+  ggwave only in the lab venv, the same channels, the 90 % threshold, bit/s against dB). A design of its own first (modem, sync search beside today's
   preamble, the H2 header's fields, the receiver's CPU, the apps). Candidate family: **16-FSK** (SF4, 250 bit/s, -6 dB; fsk4's rate, a
   possible successor), **64-FSK** (SF6, 94 bit/s, -11), **256-FSK** (SF8, 31 bit/s, -16,
   7.8 Hz spacing ~ FT8's 6.25); SF10 (2 Hz spacing) only for stable radios. Per bit 256-FSK

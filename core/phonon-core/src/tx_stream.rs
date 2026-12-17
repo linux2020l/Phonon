@@ -37,11 +37,15 @@ enum Piece {
     Sync(Header, Kind),
     /// blocks [first, first + n) of part `part`
     Blocks { part: usize, first: usize, n: usize },
+    /// an M-FSK part's blocks [first, first + n), back to back, one at a time (no
+    /// preamble or header: each block has its own sync and header C, mfsk.rs)
+    Mfsk { part: usize, first: usize, n: usize },
 }
 
 /// One part of the transmission: its modem, samples per block (OFDM), and plan.
 struct Part {
-    modem: RxModem,
+    /// None: an M-FSK part (plan.params.mfsk_sf())
+    modem: Option<RxModem>,
     block_samples: usize,
     plan: tx::PartPlan,
 }
@@ -61,6 +65,9 @@ pub struct TxStream {
     /// tap made ultra 13x real time on a PC); the same expression, so the same numbers
     ultra_mix: [f64; 48],
     pilot_hz: Option<f64>,
+    /// M-FSK: the description its blocks carry 2 bytes at a time, and the round (mfsk.rs)
+    mfsk_desc: [u8; 8],
+    round: usize,
     // reading state
     next_piece: usize,
     next_unit: usize, // within a Blocks piece of an OFDM modem: the next block
@@ -107,7 +114,8 @@ impl TxStream {
         let total_blocks: usize = plans.iter().map(|b| b.n_blocks()).sum();
         let mut s = TxStream {
             pieces: Vec::new(), parts: Vec::new(), codec, image_id, lengths: Vec::new(), total: 0, timeline: Vec::new(),
-            fm_scale: None, ultra, ultra_mix: ultra_mix(), pilot_hz: None, next_piece: 0, next_unit: 0, stage: VecDeque::new(), stage_base: 0,
+            fm_scale: None, ultra, ultra_mix: ultra_mix(), pilot_hz: None,
+            mfsk_desc: crate::mfsk::description(l, total_blocks.min(u16::MAX as usize) as u16), round: more, next_piece: 0, next_unit: 0, stage: VecDeque::new(), stage_base: 0,
             produced: 0, fm_state: (0.0, 0.0),
         };
         // sync lengths per kind (preamble + gaps + header; the header's length is fixed per kind)
@@ -117,6 +125,24 @@ impl TxStream {
         let mut last_h: Option<Header> = None;
         for (pi, plan) in plans.into_iter().enumerate() {
             let pp = &plan.params;
+            if pp.mfsk_sf().is_some() {
+                // M-FSK (experimental): one codeword a block, numbered within the round
+                let (bs, n) = (pp.block_samples(), plan.n_blocks());
+                if n > u16::MAX as usize {
+                    return Err(TxError::TooManyBlocks(n));
+                }
+                for b in 0..n {
+                    let pk = plan.packets(b);
+                    let ks = vec![(pk[0].0, crate::packet::n_source(objects[pk[0].0].len(), pp.packet_size()))];
+                    s.timeline.push(BlockOnAir { start: at + b * bs, end: at + (b + 1) * bs, block: block_index + b,
+                                                 segment, modem: pp.modem.clone(), packets: pk, n_source: ks });
+                }
+                pieces.push(Piece::Mfsk { part: pi, first: 0, n });
+                at += n * bs;
+                block_index += n;
+                s.parts.push(Part { modem: None, block_samples: bs, plan });
+                continue;
+            }
             let m = pp.modem_obj();
             let per_seg = pp.blocks_per_segment();
             let bs = pp.block_samples();
@@ -152,10 +178,11 @@ impl TxStream {
                 segment += 1;
             }
             block_index += n_blocks;
-            s.parts.push(Part { modem: m, block_samples: bs, plan });
+            s.parts.push(Part { modem: Some(m), block_samples: bs, plan });
         }
         let lp = &part_list.last().unwrap().params;
-        if let (Some(kind), Some(h)) = (lp.postamble_kind(), last_h) {
+        let postamble = if lp.mfsk_sf().is_some() { None } else { lp.postamble_kind() };
+        if let (Some(kind), Some(h)) = (postamble, last_h) {
             pieces.push(Piece::Sync(Header { postamble: true, ..h }, kind));
         }
         pieces.push(Piece::Zeros((TAIL_SILENCE_S * SR) as usize));
@@ -166,8 +193,9 @@ impl TxStream {
                 Piece::Sync(h, k) => sync_piece_len(&mut sync_len, h, *k, gap)?,
                 Piece::Blocks { part, n, .. } => {
                     let q = &s.parts[*part];
-                    blocks_len(&q.modem, &q.plan.params, *n)
+                    blocks_len(q.modem.as_ref().expect("not M-FSK"), &q.plan.params, *n)
                 }
+                Piece::Mfsk { part, n, .. } => n * s.parts[*part].block_samples,
                 q => s.piece_len_simple(q, gap),
             };
             s.lengths.push(len);
@@ -179,7 +207,7 @@ impl TxStream {
                 None => s.fm_peak_scale()?,
             });
         }
-        if !ultra {
+        if !ultra && p.mfsk_sf().is_none() {
             s.pilot_hz = air_pilot_hz(&p.modem_obj());
         }
         Ok(s)
@@ -218,11 +246,24 @@ impl TxStream {
         for q in &self.parts {
             let n = q.plan.n_blocks();
             if block < first + n {
+                if q.modem.is_none() {
+                    return Some(self.mfsk_message(q, block - first));
+                }
                 return Some(q.plan.block(block - first, self.codec, self.image_id));
             }
             first += n;
         }
         None
+    }
+
+    /// An M-FSK part's block b: its 127 message bytes (header C + packet).
+    fn mfsk_message(&self, q: &Part, b: usize) -> Vec<u8> {
+        let n = q.plan.n_blocks();
+        let k = 2 * (b % crate::mfsk::N_PARTS);
+        let h = crate::mfsk::BlockHeader { block_no: b as u16, last: b + 1 == n,
+                                           round: (self.round % crate::mfsk::ROUND_MOD) as u8,
+                                           part: [self.mfsk_desc[k], self.mfsk_desc[k + 1]] };
+        q.plan.mfsk_message(b, self.codec, self.image_id, &h)
     }
 
     /// Samples handed out so far.
@@ -235,9 +276,16 @@ impl TxStream {
     /// coded here; every other piece whole. true: the piece is done.
     fn unit(&self, i: usize, j: usize) -> Result<(Vec<f64>, bool), TxError> {
         let gap = (GAP_S * SR) as usize;
+        if let Piece::Mfsk { part, first, n } = &self.pieces[i] {
+            let q = &self.parts[*part];
+            let sf = q.plan.params.mfsk_sf().expect("an M-FSK part");
+            let x = crate::mfsk::modulate_block(&self.mfsk_message(q, first + j), sf).expect("127 bytes");
+            debug_assert_eq!(x.len(), q.block_samples);
+            return Ok((x, j + 1 == *n));
+        }
         if let Piece::Blocks { part, first, n } = &self.pieces[i] {
             let q = &self.parts[*part];
-            return Ok(match &q.modem {
+            return Ok(match q.modem.as_ref().expect("not M-FSK") {
                 RxModem::Ofdm(o) => {
                     let x = o.modulate_block(&q.plan.block(first + j, self.codec, self.image_id));
                     debug_assert_eq!(x.len(), q.block_samples);
@@ -245,7 +293,7 @@ impl TxStream {
                 }
                 RxModem::Fsk(_) => {
                     let blocks: Vec<Vec<u8>> = (*first..first + n).map(|b| q.plan.block(b, self.codec, self.image_id)).collect();
-                    (tx::modulate_blocks(&q.modem, &blocks), true)
+                    (tx::modulate_blocks(q.modem.as_ref().unwrap(), &blocks), true)
                 }
             });
         }
@@ -259,7 +307,7 @@ impl TxStream {
                 v.extend(vec![0.0; gap]);
                 v
             }
-            Piece::Blocks { .. } => unreachable!("above"),
+            Piece::Blocks { .. } | Piece::Mfsk { .. } => unreachable!("above"),
         }, true))
     }
 

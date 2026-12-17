@@ -108,6 +108,10 @@ PCM >= 100 ms per feed -> front end: preamble search (sync.rs), Doppler / ultra
  -> after Stop: post-processing in windows over the stored audio (store.rs)
 ```
 
+The M-FSK modems (experimental, PROTOCOL 19) have no preamble or segments: `stream_mfsk.rs`
+listens beside the bands on the raw audio (`mfsk.rs` detectors, one per mode) and feeds the
+same rx.rs objects, memory and events.
+
 Events go up as they happen; pictures and files are decoded to pixels above the core.
 
 ## 4. Threads and ownership
@@ -189,7 +193,7 @@ before a picture's state. No `unsafe` holds any of this together.
   `stream.rs`, batch receiver `receiver.rs`; below them `segment.rs` (segment decoder),
   `echo.rs` (late-echo canceller, E26), `rx.rs` (FEC -> fountain objects), `rx_status.rs`
   (lamps, SNR bar, E21); `sync`, `header`, `ofdm`, `ofdm_rx`, `demap`, `signals` (fsk4,
-  preamble, pilot), `doppler`, `ultra`, `resample`, `ldpc`, `rs`, `interleave`, `fountain`,
+  preamble, pilot), `mfsk` + `stream_mfsk` (the experimental M-FSK modems, PROTOCOL 19), `doppler`, `ultra`, `resample`, `ldpc`, `rs`, `interleave`, `fountain`,
   `packet`, `crc`, `hash`, `filedata`, `crypto`, `signing`, `ogg`, `picture`, `image`,
   `jbig2` + `bilevel_picture` (black-and-white documents, DECISIONS E12),
   `av1` (AV1 pictures by dav1d, patched: `core/third_party/dav1d`, DECISIONS E8) +
