@@ -41,6 +41,11 @@ data class Settings(
     val waterfallRange: Int = 60,              // contrast: dB from dark to full colour (10-80; less = more contrast)
     val waterfallBrightness: Int = 6,          // dB the noise floor is lifted (-10..20)                   // frequency resolution: 48000 / fftSize Hz per bin
     val spectrumPlot: Boolean = false,         // an SDR-style spectrum line above the waterfall
+    // the waterfall's band (ROADMAP "Waterfall band zoom"): full 0-24 kHz | auto (the band of
+    // the transmission being received, full between them) | manual (zoomFromHz-zoomToHz)
+    val waterfallBand: String = "auto",
+    val zoomFromHz: Int = 300,
+    val zoomToHz: Int = 3000,
     val colours: String = "phosphor",          // phosphor | classic | grey
     // sending
     val outputDevice: String = "System default",

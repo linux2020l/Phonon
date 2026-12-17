@@ -359,7 +359,9 @@ sealed interface RxEvent {
     /** a preamble: where (s), how sure, the tuning offset (Hz), the header's summary (null: not decoded) */
     @Serializable data class Preamble(val t: Double = 0.0, val score: Double = 0.0, val df: Double = 0.0,
                                       val blip: String = "", val header: String? = null,
-                                      /** the header repeated at the transmission's END */ val postamble: Boolean = false) : RxEvent
+                                      /** the header repeated at the transmission's END */ val postamble: Boolean = false,
+                                      /** the Hz its modem occupies [lo, hi] (the waterfall's Auto zoom); null: no header */
+                                      val band: List<Double>? = null) : RxEvent
     /** a new picture or file: its number of objects, file or picture, its size [w, h] */
     @Serializable data class Layout(val n: Int = 0, val file: Boolean = false, val size: List<Int> = emptyList()) : RxEvent
     /** a packet decoded; margin: how easily its codeword decoded, 0 easily, 1 with some

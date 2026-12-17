@@ -432,15 +432,14 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   end, as RX-SSTV does;
   (d) MMSSTV's LMS filter tested on its own (borrow if it helps);
   (e) levels below -9 dB only if something still decodes there (nothing of ours at -6).
-- **Waterfall band zoom** (the author 2026-12-13, agreed: a setting): Full 0-24 kHz / Auto
-  (zoom to the band of the signal being received: its profile's `band_hz`, SSTV 1100-2300 Hz,
-  plus a margin; back to full after) / Manual from-to; the FFT size grows with the zoom (50
-  -> ~6 Hz per column at 0-3 kHz). Only the UI's `WaterfallModel`; the receiver keeps
-  decoding the full band (no settings on RX). Needs: does `RxModel` know the band from the
-  events?
-  The author 2026-12-17 again: Auto first of all for the narrow and ultra modems (their 2-3 kHz
-  band is a thin strip on a 0-24 kHz waterfall), and the finer look of a long FFT window
-  preferred (HARDWARE_TESTS run 30: `fft_sweep_5cm_windows.png`, 43 ms liked over 11 ms).
+- **Done 2026-12-17: Waterfall band zoom** (the author 2026-12-13 and 12-17): Settings ->
+  Waterfall -> Band: Full 0-24 kHz / Auto (default) / Manual from-to. Auto zooms to the band
+  of the transmission being received (the core's preamble event carries `band`, from
+  `receiver::on_air_band_hz`: the profile's band, ultra shifted up 17 kHz, fsk4 875-1875 Hz;
+  SSTV 1100-2300 Hz after a VIS) plus 15 % on each side, and goes back to full at its end.
+  A narrower band takes a longer FFT by itself (narrow: 8192, 5.9 Hz a bin, the long window
+  the author liked, run 30). Only the UI's `WaterfallModel`; the receiver decodes the full
+  band. Open: a live look on the PC and the phone.
 - Very large files: completed objects on disk (~335 MB held at the largest file, DECISIONS
   H2); measure the transmitter's share too.
 - Dropouts in the dense QAMs.

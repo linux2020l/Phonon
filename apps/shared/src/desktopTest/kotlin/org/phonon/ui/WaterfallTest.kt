@@ -42,6 +42,50 @@ class WaterfallTest {
         }
     }
 
+    private fun tone(hz: Double, n: Int): ByteArray {
+        val b = ByteArray(n * 2)
+        for (i in 0 until n) {
+            val v = (8000 * Math.sin(2 * Math.PI * hz * i / 48000)).toInt()
+            b[2 * i] = v.toByte(); b[2 * i + 1] = (v shr 8).toByte()
+        }
+        return b
+    }
+
+    /** Auto zoom: narrow's band (400-2600 Hz) fills the width with a margin, a finer FFT,
+     *  and a 1500 Hz tone lands in its column; the band's end = full 0-24 kHz again. */
+    @Test
+    fun autoZoomToTheBand() {
+        val s = Settings(fftSize = 2048, waterfallBand = "auto")
+        val m = WaterfallModel()
+        m.autoBand = doubleArrayOf(400.0, 2600.0)
+        m.push(tone(1500.0, 48000), s)
+        val v = m.view
+        assertEquals(70.0, v.lo, 1e-9); assertEquals(2930.0, v.hi, 1e-9)   // 15 % of 2200 Hz each side
+        assertEquals(8192, v.n)                                           // 5.9 Hz a bin, 6.0 a column
+        assertTrue(v.auto)
+        val peak = m.spectrum.indices.maxBy { m.spectrum[it] }
+        val expect = ((1500 - 70) / (2930.0 - 70) * m.cols).toInt()
+        assertTrue(kotlin.math.abs(peak - expect) <= 1, "tone in column $peak, expected $expect")
+        m.autoBand = null
+        m.push(tone(1500.0, 4800), s)
+        assertTrue(m.view.full); assertEquals(2048, m.view.n)
+        // Full ignores the band; Manual takes the user's from-to
+        m.autoBand = doubleArrayOf(400.0, 2600.0)
+        assertTrue(WaterfallModel.View.of(s.copy(waterfallBand = "full"), m.autoBand, 480).full)
+        val man = WaterfallModel.View.of(s.copy(waterfallBand = "manual", zoomFromHz = 1000, zoomToHz = 2000), null, 480)
+        assertEquals(1000.0, man.lo); assertEquals(2000.0, man.hi); assertEquals(8192, man.n)
+    }
+
+    /** The axis: the full band keeps its old labels; a zoomed one gets a finer step. */
+    @Test
+    fun axisLabels() {
+        assertEquals(listOf("0", "4", "8", "12", "16", "20", "24 kHz"), Axis.of(0.0, 24000.0).labels)
+        assertEquals(listOf("0.5", "1", "1.5", "2", "2.5", "2.93 kHz"), Axis.of(70.0, 2930.0).labels)
+        assertEquals(listOf("17", "18", "19", "20", "20.85 kHz"), Axis.of(16950.0, 20850.0).labels)
+        val a = Axis.of(70.0, 2930.0)
+        assertEquals((500 - 70) / 2860.0, a.ticks[0], 1e-9)
+    }
+
     @Test
     fun cheaper() {
         val s = Settings(fftSize = 8192, waterfallRowsPerS = 20)

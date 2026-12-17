@@ -84,6 +84,21 @@ pub fn is_ultra(modem: &str) -> bool {
     modem.starts_with("ultra-")
 }
 
+/// The band a modem occupies in the received audio, Hz (lo, hi): what the apps' waterfall
+/// zooms to (ROADMAP "Waterfall band zoom"). Not on air and not used for decoding.
+/// fsk4: its four tones plus half a tone spacing on each side; an OFDM modem (also
+/// analog and the neural pictures): its profile's band; ultra: shifted up by
+/// ULTRA_SHIFT_HZ, as it is sent (PROTOCOL 13). None: a name this core does not know.
+pub fn on_air_band_hz(modem: &str) -> Option<(f64, f64)> {
+    if modem == "fsk4" {
+        let p = signals::FskParams::data();
+        return Some((p.base_freq - p.spacing / 2.0, p.base_freq + 3.5 * p.spacing));
+    }
+    let (lo, hi) = ofdm::profile(modem.split('-').next()?)?.band_hz;
+    let shift = if is_ultra(modem) { signals::ULTRA_SHIFT_HZ } else { 0.0 };
+    Some((lo + shift, hi + shift))
+}
+
 /// The frequency offset the data blocks are read with: the preamble's, or 0 after an air
 /// header (PROTOCOL 5.2: air and room read with offset 0).
 pub fn data_freq_offset(modem: &str, preamble_hz: f64) -> f64 {
@@ -764,6 +779,20 @@ mod tests {
 
     fn signal(modem: &str) -> (Vec<u8>, TxStream, Vec<f64>) {
         signal_rv(modem, 0)
+    }
+
+    /// Every modem on air has a band for the waterfall, inside 0-24 kHz; ultra up near
+    /// ultrasound, fsk4 around its tones.
+    #[test]
+    fn every_modem_has_its_band() {
+        for m in header::MODEM_IDS.iter().flatten() {
+            let (lo, hi) = on_air_band_hz(m).unwrap_or_else(|| panic!("{m}: no band"));
+            assert!(0.0 < lo && lo < hi && hi < 24000.0, "{m}: {lo}..{hi}");
+        }
+        assert_eq!(on_air_band_hz("fsk4"), Some((875.0, 1875.0)));
+        assert_eq!(on_air_band_hz("narrow-qpsk"), Some((400.0, 2600.0)));
+        assert_eq!(on_air_band_hz("ultra-bpsk"), Some((17400.0, 20400.0)));
+        assert_eq!(on_air_band_hz("nothing"), None);
     }
 
     /// The test payload sent with redundancy version `rv` (PROTOCOL 7.2).

@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
@@ -47,8 +48,55 @@ import kotlin.math.sin
  * sample: n copies per sample, 8192 at the largest FFT); the window and the FFT's cos / sin
  * are tables made once per FFT size, and a row allocates nothing. Same rows as before
  * (WaterfallTest against the old code).
+ *
+ * Band zoom (ROADMAP "Waterfall band zoom", Settings.waterfallBand): Full = 0-24 kHz as
+ * before; Auto = the band of the transmission being received ([autoBand], set by RxModel
+ * from the core's preamble event or an SSTV start, cleared at its end) plus a margin;
+ * Manual = the user's from-to. A narrower band takes a longer FFT ([View.of]), so each
+ * column still gets at least one bin of its own. Only the picture zooms: the receiver
+ * always decodes the whole band (no settings on RX).
  */
 class WaterfallModel(val cols: Int = 480, val rows: Int = 160) {
+    /** What the picture shows: [lo]..[hi] Hz with an FFT of [n]; [auto] = zoomed by Auto. */
+    data class View(val lo: Double, val hi: Double, val n: Int, val auto: Boolean = false) {
+        val full get() = lo <= 0.0 && hi >= 24000.0
+
+        companion object {
+            const val MAX_N = 8192
+
+            /** The view for these settings and the received band (null: none now). */
+            fun of(s: Settings, band: DoubleArray?, cols: Int): View {
+                val (lo, hi, auto) = when (s.waterfallBand) {
+                    "auto" -> band?.let {
+                        // the margin: 15 % of the band on each side (at least 100 Hz), so its
+                        // edges and the tuning offset are seen
+                        val m = maxOf(0.15 * (it[1] - it[0]), 100.0)
+                        Triple(maxOf(0.0, it[0] - m), minOf(24000.0, it[1] + m), true)
+                    } ?: Triple(0.0, 24000.0, false)
+                    "manual" -> {
+                        val a = s.zoomFromHz.coerceIn(0, 24000).toDouble()
+                        val b = s.zoomToHz.coerceIn(0, 24000).toDouble()
+                        if (b - a >= 200) Triple(a, b, false) else Triple(0.0, 24000.0, false)
+                    }
+                    else -> Triple(0.0, 24000.0, false)
+                }
+                // the FFT: the user's size, longer while the bins are wider than a column
+                // (narrow + margin, 2.9 kHz on 480 columns: 8192, 5.9 Hz a bin, 171 ms window)
+                var n = s.fftSize
+                while (n < MAX_N && 48000.0 / n > (hi - lo) / cols) n *= 2
+                return View(lo, hi, n, auto)
+            }
+        }
+    }
+
+    /** The band Auto zooms to, Hz [lo, hi]; null = none (full). Written by RxModel. */
+    @Volatile var autoBand: DoubleArray? = null
+
+    /** The view of the rows shown; read by the axis (a change redraws it). */
+    var view by androidx.compose.runtime.mutableStateOf(View(0.0, 24000.0, 2048))
+        private set
+    private var newView = false                 // the next row sets the noise floor at once (a new band)
+
     private val img = IntArray(cols * rows) { 0xFF020805.toInt() }
     private var top = 0                         // ring of rows: the index of the newest row
     private var ring = DoubleArray(0)           // ring of samples: the last n heard
@@ -79,7 +127,13 @@ class WaterfallModel(val cols: Int = 480, val rows: Int = 160) {
     /** 16-bit mono little-endian PCM at 48 kHz. */
     @Synchronized
     fun push(pcm: ByteArray, s: Settings) {
-        val n = s.fftSize
+        val v = View.of(s, autoBand, cols)
+        if (v != view) {
+            // another scale: the old rows would be read at the wrong frequencies, so they go
+            if (v.lo != view.lo || v.hi != view.hi) { img.fill(0xFF020805.toInt()); newView = true }
+            view = v
+        }
+        val n = v.n
         if (ring.size != n) setup(n)
         val hop = 48000 / s.waterfallRowsPerS.coerceIn(1, 100)
         var changed = false
@@ -99,18 +153,22 @@ class WaterfallModel(val cols: Int = 480, val rows: Int = 160) {
         // oldest sample first (it sits at pos), windowed
         for (k in 0 until n) { val j = pos + k; re[k] = ring[if (j >= n) j - n else j] * win[k]; im[k] = 0.0 }
         fft(re, im, cosT, sinT)
-        // dB per column: the strongest bin in each column's slice of 0..24 kHz
-        val half = n / 2
+        // dB per column: the strongest bin in each column's slice of the view's band (full:
+        // 0..n/2, the same slices as before the zoom)
         val full = n.toDouble() * n / 4
+        val k0 = (view.lo * n / 48000).toInt()
+        val span = minOf((view.hi * n / 48000).toInt(), n / 2) - k0
         for (c in 0 until cols) {
-            val a = c * half / cols
-            val b = max(a + 1, (c + 1) * half / cols)
+            val a = k0 + c * span / cols
+            val b = max(a + 1, k0 + (c + 1) * span / cols)
             var m = 1e-20
             for (k in a until b) m = max(m, re[k] * re[k] + im[k] * im[k])
             db[c] = 10 * log10(m / full)
         }
         db.copyInto(sorted); sorted.sort()
-        floor += 0.05 * (sorted[cols / 5] - floor)   // the noise floor, slowly
+        // the noise floor, slowly; at once in a new view (a longer FFT puts less noise in a bin)
+        floor = if (newView) sorted[cols / 5] else floor + 0.05 * (sorted[cols / 5] - floor)
+        newView = false
         top = (top - 1 + rows) % rows
         val pal = palette(s.colours)
         for (c in 0 until cols) {
@@ -210,7 +268,10 @@ fun Waterfall(m: WaterfallModel, s: Settings, modifier: Modifier = Modifier, com
     // redraws them and nothing else; C2)
     androidx.compose.runtime.SideEffect { UiCounters.waterfall++ }
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(sig.scope).padding(if (compact) 6.dp else 8.dp)) {
-        if (!compact) Text(tr("SPECTRUM · 0–24 kHz · newest on top"), fontSize = 10.sp, color = sig.scopeFg)
+        val view = m.view                         // (a change of band: the title and the axis again)
+        val ax = remember(view.lo, view.hi) { Axis.of(view.lo, view.hi) }
+        if (!compact) Text(trf("SPECTRUM · %s–%s kHz · newest on top", Axis.khz(view.lo), Axis.khz(view.hi)) +
+            (if (view.auto) " · " + tr("auto zoom") else ""), fontSize = 10.sp, color = sig.scopeFg)
         if (s.spectrumPlot) Canvas(Modifier.fillMaxWidth().height(if (compact) 36.dp else 48.dp)) {
             @Suppress("UNUSED_VARIABLE") val v = m.version   // redraw on a new row
             val p = Path()
@@ -227,27 +288,59 @@ fun Waterfall(m: WaterfallModel, s: Settings, modifier: Modifier = Modifier, com
             val bmp = m.bitmap()                          // reads m.version: redraw on a new row
             drawImage(bmp, IntOffset.Zero, IntSize(bmp.width, bmp.height), IntOffset.Zero,
                 IntSize(size.width.toInt(), size.height.toInt()))
-            for (k in 1 until 6) {                    // a grid line every 4 kHz
-                val x = size.width * k / 6
+            for (f in ax.ticks) if (f > 0.0 && f < 1.0) {     // a grid line at each inner label
+                val x = size.width * f.toFloat()
                 drawLine(sig.scopeLine, Offset(x, 0f), Offset(x, size.height))
             }
         }
-        // each label under its grid line (0, 4 ... 20 kHz), "24 kHz" ending at the right edge.
+        // each label under its grid line (full: 0, 4 ... 20), "24 kHz" ending at the right edge.
         // A plain Layout, not BoxWithConstraints: the lamp strip beside the waterfall asks for
         // intrinsic sizes, which BoxWithConstraints cannot give (it crashed the phone app)
         androidx.compose.ui.layout.Layout({
-            listOf("0", "4", "8", "12", "16", "20", "24 kHz").forEach { Text(it, fontSize = 10.sp, color = sig.scopeFg) }
+            ax.labels.forEach { Text(it, fontSize = 10.sp, color = sig.scopeFg) }
         }, Modifier.fillMaxWidth()) { measurables, c ->
             val ps = measurables.map { it.measure(c.copy(minWidth = 0)) }
             val w = c.maxWidth
+            val last = ps.size - 1                     // the right edge's label ("24 kHz")
             layout(w, ps.maxOf { it.height }) {
-                val end = w - ps[6].width              // where "24 kHz" starts
+                val end = w - ps[last].width           // where it starts
                 ps.forEachIndexed { i, p ->
-                    val x = when (i) { 0 -> 0; 6 -> end; else -> w * i / 6 - p.width / 2 }
-                    // a narrow screen: a label that would run into "24 kHz" is left out
-                    if (i == 6 || x + p.width + 6 < end) p.place(x, 0)
+                    val f = ax.ticks.getOrElse(i) { 1.0 }
+                    val x = when { i == last -> end; f <= 0.0 -> 0; else -> (w * f).toInt() - p.width / 2 }
+                    // a narrow screen: a label that would run into the right one is left out
+                    if (i == last || (x >= 0 && x + p.width + 6 < end)) p.place(x, 0)
                 }
             }
+        }
+    }
+}
+
+/**
+ * The waterfall's frequency axis for [lo]..[hi] Hz: [labels] in kHz at [ticks] (0..1 across
+ * the width), the last one the right edge with "kHz". The step is the smallest of 100 Hz ..
+ * 4 kHz that gives at most 6 parts, so the full band keeps its 0, 4 ... 20, "24 kHz".
+ */
+data class Axis(val ticks: List<Double>, val labels: List<String>) {
+    companion object {
+        private val STEPS = listOf(100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0)
+
+        fun of(lo: Double, hi: Double): Axis {
+            val span = hi - lo
+            val step = STEPS.firstOrNull { span / it <= 6 } ?: 4000.0
+            val ticks = ArrayList<Double>()
+            val labels = ArrayList<String>()
+            var k = kotlin.math.ceil(lo / step - 1e-9) + 0.0   // (+ 0.0: no "-0" label)
+            while (k * step < hi - 0.5 * step) {     // none too near the right edge's label
+                ticks.add((k * step - lo) / span); labels.add(khz(k * step)); k++
+            }
+            ticks.add(1.0); labels.add(khz(hi) + " kHz")
+            return Axis(ticks, labels)
+        }
+
+        /** Hz as kHz: "4", "1.5", "0.25", "2.93" (at most two decimals, no trailing zeros). */
+        fun khz(hz: Double): String {
+            val s = String.format(java.util.Locale.US, "%.2f", hz / 1000)
+            return s.trimEnd('0').trimEnd('.')
         }
     }
 }

@@ -428,6 +428,7 @@ object RxModel : RxListener {
 
     fun stop() {
         recorder.stop()
+        waterfall.autoBand = null
         wav?.close()
         decoding = false
         if (queue.isNotEmpty()) {
@@ -616,6 +617,7 @@ object RxModel : RxListener {
         if (e is org.phonon.app.RxEvent.Block || e is org.phonon.app.RxEvent.Preamble ||
             (e is org.phonon.app.RxEvent.Sstv && e.phase == "start")) showConstellation(r)
         peekAfter(e, r)
+        zoomTo(e)
         if (e is org.phonon.app.RxEvent.Block) { pollStatus(levelDb ?: -120.0, force = false); return }
         if (e is org.phonon.app.RxEvent.Sstv) return sstv(e.phase, e.info, r)
         when (e) {
@@ -763,6 +765,23 @@ object RxModel : RxListener {
     }
 
     private val painter = org.phonon.app.LatestWorker("picture")
+
+    /** On the decoder thread: the waterfall's Auto band (Settings.waterfallBand) follows the
+     *  transmission: its modem's band from the header, SSTV's 1100-2300 Hz from a VIS (a
+     *  start found by sync pulses only may be noise), full again at its end. */
+    private fun zoomTo(e: org.phonon.app.RxEvent) {
+        when (e) {
+            is org.phonon.app.RxEvent.Preamble -> if (!e.postamble) e.band?.takeIf { it.size == 2 }?.let {
+                waterfall.autoBand = doubleArrayOf(it[0], it[1])
+            }
+            is org.phonon.app.RxEvent.Sstv -> when {
+                e.phase == "start" && e.info.vis -> waterfall.autoBand = doubleArrayOf(1100.0, 2300.0)
+                e.phase == "done" -> waterfall.autoBand = null
+            }
+            is org.phonon.app.RxEvent.Done -> waterfall.autoBand = null
+            else -> {}
+        }
+    }
 
     /** On the decoder thread: the constellation by itself after a reception, gone when the
      *  next one begins. Noise that looked like a start (no header, no VIS) ends nothing. */

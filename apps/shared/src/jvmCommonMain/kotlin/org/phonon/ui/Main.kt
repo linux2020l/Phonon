@@ -209,8 +209,18 @@ fun SettingsScreen(wide: Boolean, about: String) {
                 Hint(tr("How often the picture moves (applies on the next Listen); higher = smoother, a little more CPU."))
                 LabeledSlider(tr("Speed"), s.waterfallRowsPerS.toFloat(), 5f..100f, 18, { "${it.toInt()} rows/s" }) { v ->
                     set { it.copy(waterfallRowsPerS = v.toInt()) } }
+                Segmented(tr("Band"), listOf("full" to tr("Full"), "auto" to tr("Auto"), "manual" to tr("Manual")),
+                    s.waterfallBand) { v -> set { it.copy(waterfallBand = v) } }
+                Hint(tr("Auto: zooms to the band of the transmission being received, full 0–24 kHz between transmissions."))
+                if (s.waterfallBand == "manual") {
+                    LabeledSlider(tr("From"), s.zoomFromHz.toFloat(), 0f..23800f, 237, { "${it.toInt()} Hz" }) { v ->
+                        set { it.copy(zoomFromHz = v.toInt(), zoomToHz = maxOf(it.zoomToHz, v.toInt() + 200)) } }
+                    LabeledSlider(tr("To"), s.zoomToHz.toFloat(), 200f..24000f, 237, { "${it.toInt()} Hz" }) { v ->
+                        set { it.copy(zoomToHz = v.toInt(), zoomFromHz = minOf(it.zoomFromHz, v.toInt() - 200)) } }
+                }
                 Dropdown(tr("Frequency resolution"), listOf(1024 to tr("1024 (47 Hz)"), 2048 to tr("2048 (23 Hz)"),
                     4096 to tr("4096 (12 Hz)"), 8192 to tr("8192 (6 Hz)")), s.fftSize, { v -> set { it.copy(fftSize = v) } })
+                Hint(tr("A zoomed band takes a finer one by itself, up to 8192."))
                 // right = more contrast = fewer dB from dark to full colour (it ran the other way
                 // round: the author had it at its "maximum", 80 dB, and saw the least)
                 LabeledSlider(tr("Contrast"), 90f - s.waterfallRange, 10f..80f, 13, { "${(90.5f - it).toInt()} dB range" }) { v ->
