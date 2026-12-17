@@ -438,6 +438,9 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   -> ~6 Hz per column at 0-3 kHz). Only the UI's `WaterfallModel`; the receiver keeps
   decoding the full band (no settings on RX). Needs: does `RxModel` know the band from the
   events?
+  The author 2026-12-17 again: Auto first of all for the narrow and ultra modems (their 2-3 kHz
+  band is a thin strip on a 0-24 kHz waterfall), and the finer look of a long FFT window
+  preferred (HARDWARE_TESTS run 30: `fft_sweep_5cm_windows.png`, 43 ms liked over 11 ms).
 - Very large files: completed objects on disk (~335 MB held at the largest file, DECISIONS
   H2); measure the transmitter's share too.
 - Dropouts in the dense QAMs.
