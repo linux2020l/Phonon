@@ -344,8 +344,18 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   genie sync)**: chirps fail on every HF model at audio chip rates (0.5 ms chips vs 0.5-4 ms
   paths) and equal M-FSK elsewhere (1-3 dB better only through FM); the reference LoRa's hard
   Hamming is 2-4 dB behind soft LDPC. M-FSK + ldpc12 works everywhere: 250..10 bit/s from
-  -6..-21 dB, hf_disturbed too; at fsk4's rate (16-FSK) +2 dB AWGN, +4..+9 HF, -1 FM. Next, if
-  the author agrees: stage 2 = an M-FSK family's sync, preamble and header at its threshold. A design of its own. Its sound
+  -6..-21 dB, hf_disturbed too; at fsk4's rate (16-FSK) +2 dB AWGN, +4..+9 HF, -1 FM. Chirps are
+  **postponed, not rejected** (the author 2026-12-17: "maybe we look again later"; their one
+  win is FM, +1-3 dB; a RAKE receiver for the HF paths is untried). Next: stage 2 = an
+  M-FSK family's sync, preamble and header at its threshold (design first; the author
+  2026-12-17 agreed). Candidate family: **16-FSK** (SF4, 250 bit/s, -6 dB; fsk4's rate, a
+  possible successor), **64-FSK** (SF6, 94 bit/s, -11), **256-FSK** (SF8, 31 bit/s, -16,
+  7.8 Hz spacing ~ FT8's 6.25); SF10 (2 Hz spacing) only for stable radios. Per bit 256-FSK
+  is about even with FT8 (-30.9 vs ~-29.6 dB; FT8's figure has its real sync, 27 % of the
+  time, and a 50 % decode point), 3x faster, but 2 kHz wide against FT8's 50 Hz. To take
+  from FT8: Costas-array sync, GFSK tone shaping (spectral splatter), a-priori decoding; a
+  narrow member (8-16 tones at ~6 Hz) only if crowded bands need it. Open: radio drift and
+  tuning offsets at 8 Hz spacing, the clock, noise estimates under fading, the sound. A design of its own. Its sound
   (slow chirps can sound like a siren, the reason against chirp preambles in DECISIONS
   C1) does not rule it out: the author 2026-12-11, "who minds picks another modem".
   Also an **ultrasonic** variant (ultra band, 16.5-21 kHz; none of our ultra-* modems is
