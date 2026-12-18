@@ -401,6 +401,12 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   resolution, K 256 loses ~1 dB on fm / HF at SF 6 (E63). Postponed, no date: two short codes
   (K 128 + K 192: saves 1-3 s on texts up to 13 bytes, costs a third pattern pair or a decode
   per code, a second table and vectors) and the middle step (K ~400).
+  **The short code on the OFDM modems** (the author 2026-12-18; after the short block and
+  ultrasonic FSK): short192 on narrow / room / ultra-bpsk. Measure the WHOLE path (preamble
+  + segment header + one short codeword) against TX-21's two 2040-bit codewords: a 10 B text
+  on narrow-bpsk is 7.2 s, its codewords only ~2.2 s (short: ~0.3 s), so ~2 s shorter; the
+  short block's gain on M-FSK came mostly from rate 1/3, and on OFDM the header may then set
+  the threshold instead of the data (E9): measure which one does.
   **The receiver's CPU** (the author 2026-12-18): measure what the M-FSK search costs now
   (profile stage, live corpus, an hour of noise); if it is expensive, first optimise it
   without loss (no recomputation of old frames, one baseband for all SF, f32); only if it
