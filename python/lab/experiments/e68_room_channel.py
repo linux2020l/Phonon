@@ -33,6 +33,8 @@ Run 31 (HARDWARE_TESTS; 2026-12-18 / 19: three rooms away, touching, one room at
                the share of them that are an echo of the last 3 symbols, own tone over the
                previous one and over the noise.
   run31        all of run 31's recordings, both analyses (~3 min).
+  guard        per place and band, what a guard interval of 8 .. 150 ms leaves outside
+               (the IRs of run31; after it).
   rescue       the failed three-room ultra-fsk16 and the passed ultra-fsk64 decoded offline
                per block: the core's metric, echo subtraction with the sent tones known, an
                ideal echo canceller (bound), and collecting the echo's energy (rake) (~4 min).
@@ -567,6 +569,29 @@ def rescue(tx, rec, m, kmax=16):
     print(f"   {tx.stem}: blocks decoded " + ", ".join(f"{k} {v}/{len(sent)}" for k, v in res.items()))
 
 
+def guard(cps_ms=(8, 16, 20, 45, 90, 150)):
+    """What a guard interval of c ms keeps, from the sweeps' IRs (run31 saves them): per place
+    and band, the share of the IR's energy outside the best c-ms window (where a receiver's
+    timing would put it): the interference an OFDM symbol with that prefix sees, as SIR."""
+    print("   share of the IR's energy outside the best window of CP ms, and the SIR it leaves")
+    print(f"   {'place, band':32s} | " + " | ".join(f"CP {c:3d} ms" for c in cps_ms))
+    for place in ("touching", "one_room_2-3_m", "three_rooms"):
+        for probe, lo, hi in (("7_low_probe", 500, 2500), ("7_low_probe", 800, 6000),
+                              ("6_ultra_sweeps", 17200, 19300)):
+            f = R31 / f"ir_{place}_{probe}.npy"
+            if not f.exists():
+                continue
+            h = np.load(f)
+            e = sps.sosfiltfilt(sps.butter(4, [lo, hi], "bandpass", fs=FS, output="sos"), h) ** 2
+            e = (e - np.median(e[-int(0.1 * FS):])).clip(0)       # less the noise floor
+            tot = e.sum()
+            cells = []
+            for c in cps_ms:
+                win = np.convolve(e, np.ones(int(c * FS / 1000)), "valid").max() / tot
+                cells.append(f"{1 - win:4.0%} {10 * np.log10(win / max(1 - win, 1e-4)):5.1f}")
+            print(f"   {place + f', {lo}-{hi} Hz':32s} | " + " | ".join(f"{c:>10s}" for c in cells))
+
+
 def run31():
     for place, recs in REC31.items():
         print(f"\n== run 31, {place} ==")
@@ -598,6 +623,8 @@ if __name__ == "__main__":
         genie(Path(sys.argv[2]), Path(sys.argv[3]), int(sys.argv[4]), seg_s=8.0 if int(sys.argv[4]) >= 256 else 4.0)
     elif what == "run31":
         run31()
+    elif what == "guard":
+        guard()
     elif what == "rescue":
         rescue(R31 / "1_ultra-fsk16.wav", R31 / "live_20261218_214205.wav", 16)
         rescue(R31 / "2_ultra-fsk64.wav", R31 / "live_20261218_214656.wav", 64)

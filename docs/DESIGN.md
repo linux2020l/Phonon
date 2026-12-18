@@ -4755,6 +4755,37 @@ ms) -6.5 dB at 1, -13 at 2, -16 at 3-4.
    (decision feedback, or IFK as DominoEX / Thor: the next tone offset from the previous
    so its echo lands on a known bin).
 
+**4. What a guard interval keeps** (part `guard`, from the sweeps' IRs): the IR's energy
+outside the best window of CP ms, as the SIR it leaves (pessimistic for OFDM: a path past
+the prefix leaks only part of its power, run 30 note 2). Today's prefixes: narrow 8 ms,
+ultra 16, air 20, room 45.
+
+| place, band | CP 8 ms | 16 | 20 | 45 | 90 | 150 |
+|---|---|---|---|---|---|---|
+| one room 2-3 m, 0.5-2.5 kHz | -1.1 dB | 0.9 | 1.1 | 10.5 | 18.9 | 30.0 |
+| one room 2-3 m, 0.8-6 kHz (room's band) | -1.9 | 1.8 | 2.1 | 9.6 | 18.8 | 29.5 |
+| one room 2-3 m, 17.2-19.3 kHz (ultra) | 10.7 | 13.8 | 14.4 | 24.7 | 40 | 40 |
+| three rooms, 0.5-2.5 kHz | -5.7 | -3.3 | -2.4 | 2.5 | 10.2 | 18.3 |
+| three rooms, 0.8-6 kHz | -4.4 | -2.1 | -1.0 | 3.9 | 9.8 | 18.4 |
+| three rooms, 17.2-19.3 kHz | -3.4 | -0.3 | 1.0 | 7.9 | 14.2 | 15.3 |
+
+Touching: nothing outside even 8 ms (SIR >= 32 dB).
+
+8. **ultra-bpsk three rooms away met an SIR of ~0 dB** (16 ms prefix): its failure was the
+   echo outside the prefix with a low SNR. At 2-3 m the ultra band keeps 14 dB.
+9. **room's 45 ms leaves ~10 dB one room away and ~4 dB three rooms away** in its band: that
+   is why it helps little (the author: "room in its present form is of almost no use");
+   narrow's 8 ms is at -1..-2 dB already at 2-3 m. **A prefix of 90-150 ms** keeps 10-18 dB
+   three rooms away (19-30 dB in one room): enough for BPSK / QPSK with a strong code, the
+   reflections then adding to the signal instead of fighting it. Its cost: long symbols
+   (prefix <= 25 % -> ~0.4-0.6 s, carriers ~2 Hz apart), fine in the audible band for a still
+   phone, not in ultrasound (a hand's Doppler +-17 Hz at 19 kHz, E66); the speaker's peak
+   limit costs OFDM ~5 dB against FSK; the room changing within a block needs pilots in time.
+   Prior art: underwater acoustics (ZP-OFDM, long guards; JANUS FH-BFSK).
+10. A cross-spectrum estimate from the modem signal itself (OFDM is wideband) did not work at
+   19 kHz: half a sample of misalignment turns the phase by ~1 rad and the path changes over
+   76 s, so pieces do not add up; the swept sines are the measurement.
+
 **Not measured**: other rooms, speakers and phones (one laptop, one S23+); the audible modems
 three rooms away (postponed by the author until the simulator predicts them, for a blind
 check); a simulator room channel and its calibration against these live results.
