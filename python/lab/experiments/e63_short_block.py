@@ -14,7 +14,8 @@ as "wrong", which a CRC would reject).
 
 Codes (fec-lab export K N OUT, into ../out/e63/): nr_128_256 (rate 1/2), nr_128_384 (1/3),
 nr_400_800 (1/2) and nr_1016_2040 = our ldpc12 (the reference, through the SAME Python
-decoder, so the comparison is fair).
+decoder, so the comparison is fair); nr_192_576 and nr_256_768 (rate 1/3): the short block's
+capacity question (ROADMAP "Short texts" (b)).
 
 Decoder: layered normalized min-sum, factor 0.8, up to 50 iterations, stopping when every
 check holds: phonon-core's algorithm (ldpc.rs), vectorised over the Z checks of a row block
@@ -23,7 +24,9 @@ on BPSK (`bpsk` mode): the FER-1 % Es/N0 must match fec-lab's nms50 within ~0.2 
 
 Run from python/ (results in ../out/e63/):
   & $py lab/experiments/e63_short_block.py bpsk          # the Python codec vs fec-lab (~2 min)
-  & $py lab/experiments/e63_short_block.py run [--quick] # thresholds (SF 4 / 6 / 8, 3 channels)
+  & $py lab/experiments/e63_short_block.py run [--quick] [--codes a,b] [--n N] [--step DB]  # thresholds (SF 4 / 6 / 8, 3 channels)
+      (--codes: only these codes, log run_<codes>.txt; the seeds depend only on the point, so
+      a code's results do not change with which other codes run)
   & $py lab/experiments/e63_short_block.py false [N]     # false codewords from noise / the live corpus
 
 "false": how often does the decoder return a VALID codeword (every check holds) from a block
@@ -49,7 +52,7 @@ import e59_chirp as e59     # noqa: E402
 import e60_mfsk_sync as e60  # noqa: E402
 
 OUT = Path("../out/e63")
-CODES = ("nr_128_256", "nr_128_384", "nr_400_800", "nr_1016_2040")
+CODES = ("nr_128_256", "nr_128_384", "nr_400_800", "nr_1016_2040", "nr_192_576", "nr_256_768")
 BIG = 50.0
 FACTOR = 0.8
 MAX_ITER = 50
@@ -253,21 +256,24 @@ def airtime(name: str, sf: int) -> float:
     return n_sym * (1 << sf) / e60.B
 
 
-def run(quick: bool):
+def run(quick: bool, codes=CODES, n_blocks=None, step=1.0):
     sfs = [4, 6] if quick else [4, 6, 8]
     chs = ["ideal", "fm"] if quick else ["ideal", "fm", "hf_moderate"]
-    n = 10 if quick else 30
+    n = n_blocks or (10 if quick else 30)
     OUT.mkdir(parents=True, exist_ok=True)
-    log = open(OUT / f"run{'_quick' if quick else ''}.txt", "w")
+    tag = "" if codes == CODES else "_" + "_".join(codes)
+    if n_blocks or step != 1.0:
+        tag += f"_n{n}_step{step:g}"
+    log = open(OUT / f"run{'_quick' if quick else ''}{tag}.txt", "w")
 
     def say(s):
         print(s, flush=True)
         log.write(s + "\n")
         log.flush()
-    say(f"E63 run: {n} blocks a point, clock {e60.PPM} ppm, 4 Costas arrays, local levels, real sync")
+    say(f"E63 run: {n} blocks a point, step {step:g} dB, clock {e60.PPM} ppm, 4 Costas arrays, local levels, real sync")
     t0 = time.time()
     state = {(nm, sf, ch): {"next": START[sf][ch] - 3.0, "res": {}, "done": False}
-             for nm in CODES for sf in sfs for ch in chs}
+             for nm in codes for sf in sfs for ch in chs}
     with Pool(15) as pool:
         while not all(s["done"] for s in state.values()):
             jobs = [(nm, sf, ch, s["next"], n) for (nm, sf, ch), s in state.items() if not s["done"]]
@@ -279,11 +285,11 @@ def run(quick: bool):
                 passed = [sum(r["real"] for r in s["res"][x]) >= 0.9 * n for x in sorted(s["res"])]
                 if (len(passed) >= 2 and passed[-1] and passed[-2]) or snr >= START[sf][ch] + 12:
                     s["done"] = True
-                s["next"] = snr + 1.0
+                s["next"] = snr + step
     say(f"\n{time.time() - t0:.0f} s. SNR (dB, 3 kHz, average) from which >= 90 % of {n} blocks decode "
         f"(and every higher point); airtime of one block")
     say(f"{'code':13s} {'SF':>3} {'airtime':>8} " + " ".join(f"{c:>12}" for c in chs) + "  wrong")
-    for nm in CODES:
+    for nm in codes:
         for sf in sfs:
             cells, wrong = [], 0
             for ch in chs:
@@ -398,7 +404,11 @@ def main():
     if mode == "bpsk":
         bpsk()
     elif mode == "run":
-        run("--quick" in sys.argv)
+        codes = CODES
+        if "--codes" in sys.argv:
+            codes = tuple(sys.argv[sys.argv.index("--codes") + 1].split(","))
+        arg = lambda k, d: type(d)(sys.argv[sys.argv.index(k) + 1]) if k in sys.argv else d
+        run("--quick" in sys.argv, codes, arg("--n", 0) or None, arg("--step", 1.0))
     elif mode == "false":
         false_codewords(int(sys.argv[2]) if len(sys.argv) > 2 else 3000)
 

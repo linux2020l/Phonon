@@ -390,14 +390,19 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   Costas patterns C / D (the detector scores both lengths from one spectrogram; measure
   C / D against A / B first); 5G NR BG2 rate 1/3 from the standard's tables (fec-lab
   gen-table, checked against two sources); a compact record: byte 0 = format (2 bits),
-  charset (1 bit: UTF-8 / KOI8-U, RFC 2319, so a Cyrillic letter is one byte), reserved,
-  length (4 bits); the text; CRC-16/CCITT-FALSE (start 0xFFFF); no file name or id (repeats
+  charset (1 bit: UTF-8 / KOI8-U, RFC 2319, so a Cyrillic letter is one byte), length
+  (5 bits, bytes of text, at most 21); the text; CRC-16/CCITT-FALSE (start 0xFFFF); no file name or id (repeats
   known by content). The transmitter sends it for an unsigned, unsealed text that fits, else
   today's path; the apps get an ordinary text. PROTOCOL 19.5 + vectors (code table, block
   symbols, both charsets) + DECISIONS, TX-22 / RX-38, a short M-FSK case in tx_check. The
-  middle step (K ~400) later. **Open: the capacity** (K 128 = 13 characters, 0.99 / 2.94 /
-  9.7 s; K 192 ~21, 1.4 / 4.0 / 12.8 s; K 256 ~29, 1.8 / 5.0 / 15.9 s): measure K 192 / 256 at
-  rate 1/3 with e63 first (~15 min), then the author picks.
+  **Capacity decided (the author, 2026-12-18): ONE short code, K 192 at rate 1/3** (21 bytes
+  of text, fsk16 1.4 s, fsk64 4.0 s, fsk256 12.8 s): the same thresholds as K 128 at 0.5 dB
+  resolution, K 256 loses ~1 dB on fm / HF at SF 6 (E63). Postponed, no date: two short codes
+  (K 128 + K 192: saves 1-3 s on texts up to 13 bytes, costs a third pattern pair or a decode
+  per code, a second table and vectors) and the middle step (K ~400). Not planned, an answer
+  only (the author 2026-12-18): a microcontroller receiver; transmitting the short block is
+  light (table XORs, a sine table), receiving one SF looks feasible on a Cortex-M4F / M7,
+  OFDM narrow on an M7 (a 1920-point mixed-radix FFT), air never; estimated, not measured.
   **The receiver's CPU** (the author 2026-12-18): measure what the M-FSK search costs now
   (profile stage, live corpus, an hour of noise); if it is expensive, first optimise it
   without loss (no recomputation of old frames, one baseband for all SF, f32); only if it

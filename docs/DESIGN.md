@@ -4389,6 +4389,23 @@ compact record must keep a CRC with a non-zero start value (or a scrambler). Ope
 design: the compact text record that fits K 128; the receiver's CPU for one more pattern
 (E64: the search is cheap).
 
+**Capacity** (the author asked for K 192 / 256 before choosing, 2026-12-18; `run --codes`):
+rate 1/3, same receiver. 30 blocks, 1 dB grid: K 192 = K 128 in every cell; K 256 too except
+fsk64 fm / HF -9 / -8 (K 128 -10 / -9). Then K 128 against K 192 finer (`--n 100 --step 0.5`,
+470 s, 100 blocks a point):
+
+| code | fsk16: block / ideal / fm / hf_moderate | fsk64 | fsk256 |
+|---|---|---|---|
+| K 128, rate 1/3 | 0.99 s / -7.5 / -5.0 / -2.0 | 2.94 s / -12 / -10 / -9 | 9.73 s / -17 / -14.5 / -14.5 |
+| K 192, rate 1/3 | 1.38 s / -7.5 / -5.5 / -2.5 | 3.97 s / -12 / -10 / -9 | 12.8 s / -17 / -14.5 / -14.5 |
+
+K 192 holds K 128's thresholds (its 0.5 dB better cells are within the noise of 100 blocks)
+for 21 instead of 13 bytes of text (K minus 1 record byte and the CRC-16), and less airtime
+a bit of text. Two wrong decodes (a valid codeword not the sent one), both below the
+threshold (K 192 fsk16 ideal -8.5 dB at 26 % decoded, K 128 fsk64 fm -11 dB at 44 %): the
+CRC inside K is needed, as planned. **Decided: one short code, K 192 at rate 1/3**; the
+record's length field becomes 5 bits (ROADMAP "Short texts" (b)).
+
 ### E64 What the M-FSK search costs the receiver
 
 2026-12-18 (the author: a switch only if the search is expensive). A profile stage
