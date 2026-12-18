@@ -76,6 +76,35 @@ class WaterfallTest {
         assertEquals(1000.0, man.lo); assertEquals(2000.0, man.hi); assertEquals(8192, man.n)
     }
 
+    /** A transmission that ended without being received whole keeps its band 20 s more
+     *  (a weak M-FSK signal "ends" after two lost blocks while it still goes on); a whole
+     *  one frees it at once; a new band replaces a held one and is not held itself. */
+    @Test
+    fun aFailedTransmissionKeepsItsBandAWhile() {
+        val m = WaterfallModel()
+        val band = doubleArrayOf(400.0, 2600.0)
+        m.zoomAuto(band)
+        m.zoomEnd(ok = false, now = 0L)
+        assertTrue(m.autoBandAt(19_000_000_000L) === band)
+        assertEquals(null, m.autoBandAt(FAILED_HOLD_NS))
+        val next = doubleArrayOf(17500.0, 19500.0)
+        m.zoomAuto(next)
+        assertTrue(m.autoBandAt(Long.MAX_VALUE - 1) === next)
+        m.zoomEnd(ok = true)
+        assertEquals(null, m.autoBandAt(0L))
+    }
+
+    /** A postamble sets the band only for M-FSK (its last block comes before the end; a
+     *  short text is one such block), never for OFDM (the header repeated after the end). */
+    @Test
+    fun onlyAnMfskLastBlockZooms() {
+        assertTrue(postambleZooms("fsk256, short192, depth 1, blocks 0-0"))
+        assertTrue(postambleZooms("ultra-fsk16, ldpc12, depth 1, blocks 3-3"))
+        assertTrue(!postambleZooms("narrow-bpsk, ldpc12, depth 4, blocks 0-3"))
+        assertTrue(!postambleZooms("fsk4, ldpc12, depth 1, blocks 0-0"))
+        assertTrue(!postambleZooms(null))
+    }
+
     /** The axis: the full band keeps its old labels; a zoomed one gets a finer step. */
     @Test
     fun axisLabels() {

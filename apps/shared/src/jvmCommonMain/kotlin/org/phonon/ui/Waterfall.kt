@@ -34,6 +34,19 @@ import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.sin
 
+/** How long a band stays after a transmission that was not received whole (20 s, the
+ *  author 2026-12-18): long enough for the next block of a weak M-FSK signal, short enough
+ *  that a signal that is really gone frees the view soon. */
+const val FAILED_HOLD_NS = 20_000_000_000L
+
+/** Whether a preamble event marked "postamble" may set the Auto band: an M-FSK modem's
+ *  last block (its header says "last") comes BEFORE the transmission's end, and a short
+ *  text is a single such block, so its band counts; OFDM's postamble is the header repeated
+ *  AFTER the end and must not zoom again. M-FSK = the header's modem (its summary starts
+ *  with the name) is fsk16 / fsk64 / fsk256, or their ultra-* variants. */
+fun postambleZooms(header: String?): Boolean =
+    header?.substringBefore(',')?.trim()?.matches(Regex("(ultra-)?fsk(16|64|256)")) == true
+
 /**
  * The waterfall (ROADMAP 21): the spectrum of what the input hears, newest row on top,
  * 0-24 kHz. Settings: on / off, rows per second (speed), FFT size (frequency resolution),
@@ -51,7 +64,9 @@ import kotlin.math.sin
  *
  * Band zoom (ROADMAP "Waterfall band zoom", Settings.waterfallBand): Full = 0-24 kHz as
  * before; Auto = the band of the transmission being received ([autoBand], set by RxModel
- * from the core's preamble event or an SSTV start, cleared at its end) plus a margin;
+ * from the core's preamble event or an SSTV start, cleared at its end; a transmission that
+ * ended without being received whole keeps it [FAILED_HOLD_NS] more, since a weak signal
+ * that lost two M-FSK blocks in a row "ends" while it still goes on) plus a margin;
  * Manual = the user's from-to. A narrower band takes a longer FFT ([View.of]), so each
  * column still gets at least one bin of its own. Only the picture zooms: the receiver
  * always decodes the whole band (no settings on RX).
@@ -92,6 +107,24 @@ class WaterfallModel(val cols: Int = 480, val rows: Int = 160) {
     /** The band Auto zooms to, Hz [lo, hi]; null = none (full). Written by RxModel. */
     @Volatile var autoBand: DoubleArray? = null
 
+    /** System.nanoTime() after which [autoBand] no longer shows (a held band, [zoomEnd]). */
+    @Volatile private var autoBandUntil: Long = Long.MAX_VALUE
+
+    /** A transmission's band: shown until it ends (no earlier hold applies to it). */
+    fun zoomAuto(band: DoubleArray) {
+        autoBandUntil = Long.MAX_VALUE
+        autoBand = band
+    }
+
+    /** The transmission ended: received whole, the full band at once; else its band stays
+     *  [holdNs] more (a new transmission's band replaces it before). */
+    fun zoomEnd(ok: Boolean, now: Long = System.nanoTime(), holdNs: Long = FAILED_HOLD_NS) {
+        if (ok) autoBand = null else autoBandUntil = now + holdNs
+    }
+
+    /** The band shown at [now] (null: full). */
+    fun autoBandAt(now: Long): DoubleArray? = autoBand?.takeIf { now < autoBandUntil }
+
     /** The view of the rows shown; read by the axis (a change redraws it). */
     var view by androidx.compose.runtime.mutableStateOf(View(0.0, 24000.0, 2048))
         private set
@@ -127,7 +160,7 @@ class WaterfallModel(val cols: Int = 480, val rows: Int = 160) {
     /** 16-bit mono little-endian PCM at 48 kHz. */
     @Synchronized
     fun push(pcm: ByteArray, s: Settings) {
-        val v = View.of(s, autoBand, cols)
+        val v = View.of(s, autoBandAt(System.nanoTime()), cols)
         if (v != view) {
             // another scale: the old rows would be read at the wrong frequencies, so they go
             if (v.lo != view.lo || v.hi != view.hi) { img.fill(0xFF020805.toInt()); newView = true }

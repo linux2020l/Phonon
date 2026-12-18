@@ -768,17 +768,18 @@ object RxModel : RxListener {
 
     /** On the decoder thread: the waterfall's Auto band (Settings.waterfallBand) follows the
      *  transmission: its modem's band from the header, SSTV's 1100-2300 Hz from a VIS (a
-     *  start found by sync pulses only may be noise), full again at its end. */
+     *  start found by sync pulses only may be noise), full again at its end (FAILED_HOLD_NS
+     *  later if it was not received whole). */
     private fun zoomTo(e: org.phonon.app.RxEvent) {
         when (e) {
-            is org.phonon.app.RxEvent.Preamble -> if (!e.postamble) e.band?.takeIf { it.size == 2 }?.let {
-                waterfall.autoBand = doubleArrayOf(it[0], it[1])
-            }
+            is org.phonon.app.RxEvent.Preamble -> if (!e.postamble || postambleZooms(e.header))
+                e.band?.takeIf { it.size == 2 }?.let { waterfall.zoomAuto(doubleArrayOf(it[0], it[1])) }
             is org.phonon.app.RxEvent.Sstv -> when {
-                e.phase == "start" && e.info.vis -> waterfall.autoBand = doubleArrayOf(1100.0, 2300.0)
+                e.phase == "start" && e.info.vis -> waterfall.zoomAuto(doubleArrayOf(1100.0, 2300.0))
                 e.phase == "done" -> waterfall.autoBand = null
             }
-            is org.phonon.app.RxEvent.Done -> waterfall.autoBand = null
+            // not received whole: the band stays a while (a weak signal's next block may come)
+            is org.phonon.app.RxEvent.Done -> waterfall.zoomEnd(e.ok)
             else -> {}
         }
     }
