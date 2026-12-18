@@ -1115,7 +1115,12 @@ received from any one of its blocks.
   its own block's audio is heard and 2 symbols more are scored after it; if it decodes,
   that is the block (no wait of half a block more: fsk256's short block came 7.9 s after
   its end, now 1.9 s), else the group is tried as above without it.
-  Noncoherent soft bits with local signal and noise levels (E60).
+  Noncoherent soft bits with local signal and noise levels (E60). A candidate whose block
+  does not decode with the offset line is decoded once more (since RX-42) with a
+  per-symbol offset within +-40 Hz of the line, chosen by dynamic programming over the
+  block (each symbol scored by its known or strongest tone at quarter-bin steps, over the
+  local noise; penalty 0.005 per (Hz change)^2 between symbols; DESIGN E67): a moving
+  phone's Doppler (ultra-fsk64 on +-5 cm at 1 Hz: -8.0 -> -11.1 dB).
 - Two templates on the same spectrogram (since RX-39): the long block's arrays and the
   short block's (19.5), each scoring a frame once its own block's frames are heard (a short
   block followed by silence is not kept waiting for a long block's length), each with its

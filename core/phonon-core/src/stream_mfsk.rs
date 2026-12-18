@@ -619,6 +619,25 @@ mod tests {
     /// The ultrasonic variant (PROTOCOL 19.6, TX-24 / RX-40): ultra-fsk* is the same block
     /// moved to 17.5-19.5 kHz, without a pilot; heard by the ultra band's listener and named
     /// ultra-fsk*, not by the audible one; a receiver without the ultra band hears nothing.
+    /// The Doppler tracker (mfsk::block_powers_tracked, E67): ultra-fsk64 on a moving phone
+    /// (+-5 cm at 1 Hz) at -10.5 dB in 3 kHz: the sync's offset line alone decodes 1 of
+    /// these 5 trials (RX-41: 90 % only from -8 dB), with the tracker 5 of 5.
+    #[test]
+    fn the_tracker_receives_a_moving_phone() {
+        let l = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+        let text = crate::filedata::wrap("CQ de Phonon".as_bytes(), "message.txt", true, false, false);
+        let x = moving(&signal(&[&text], &l, CODEC_FILE, "ultra-fsk64"), 0.05, 1.0);
+        let sigma = crate::channel::noise_sigma(crate::channel::active_power(&x), -10.5);
+        let mut ok = 0;
+        for seed in 0..5 {
+            let mut rng = crate::channel::Rng::new(670 + seed);
+            let y: Vec<f64> = x.iter().map(|v| v + sigma * rng.normal()).collect();
+            let (_, done) = receive_bands(&y, true);
+            ok += done.iter().filter(|d| d.result.as_ref().is_some_and(|r| r.objects.get(&0).and_then(|o| o.as_deref()) == Some(text.as_slice()))).count();
+        }
+        assert!(ok >= 4, "{ok} of 5 at -10.5 dB moving");
+    }
+
     /// A short text on each mode, a long one (too long for a record) on ultra-fsk16, and a
     /// short one while the phone moves +-5 cm at 1 Hz (0.31 m/s: Doppler up to +-17 Hz).
     #[test]

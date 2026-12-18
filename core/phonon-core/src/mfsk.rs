@@ -744,6 +744,97 @@ pub fn decode_powers(power: &[Vec<f64>], sf: u32, b: Block) -> (Option<Vec<u8>>,
     b.code().decode(&cw)
 }
 
+/// The Doppler tracker's reach either side of the sync's offset line, Hz: a moving phone
+/// shifts 19 kHz by up to +-17 Hz (+-5 cm at 1 Hz), and the sync's line may sit on a peak.
+const TRACK_HZ: f64 = 40.0;
+/// The tracker's penalty on a change of the offset between symbols, per (Hz / symbol)^2
+/// (E67 "dp": a 14 Hz jump, the most a 128 ms symbol sees moving, costs ~1 noise level).
+const TRACK_COST: f64 = 0.005;
+
+/// The data symbols' powers with a per-symbol Doppler offset (E67): every symbol's
+/// spectrum 4x zero-padded (quarter-bin steps) over +-TRACK_HZ around f(p); the offset path
+/// chosen by dynamic programming over all symbols of the block, each scored by its known
+/// tone (Costas symbols) or its strongest tone (data), divided by the local noise, less
+/// TRACK_COST (change in Hz)^2 between neighbours. Then each data symbol's tones at its
+/// symbol's offset. For a block that did not decode with the sync's line alone (a moving
+/// phone: the offset swings faster than the line follows): fsk64 on a moving phone
+/// -7.5 -> -10.2 dB in E67's prototype. A still signal decodes without it (the tracker
+/// follows some noise: 1-2 dB worse there).
+pub fn block_powers_tracked(z4: &[Complex64], sf: u32, b: Block, t: impl Fn(f64) -> f64, f: impl Fn(f64) -> f64)
+                            -> Vec<Vec<f64>> {
+    let m = tones(sf);
+    let l = 2 * m;                                   // one symbol at 4 kHz, bins of 1 / T
+    let pad = 4;
+    let lp = pad * l;
+    let fft = FftPlanner::new().plan_fft_forward(lp);
+    let (arrays, data) = layout(sf, b);
+    let n = n_symbols(sf, b);
+    let mut known = vec![usize::MAX; n];            // the Costas symbols' tones
+    for &(pat, p0) in &arrays {
+        for (k, &c) in pat.iter().enumerate() {
+            known[p0 + k] = costas_tone(c, m);
+        }
+    }
+    let df = FS4 / lp as f64;                        // Hz per quarter bin
+    let dmax = (TRACK_HZ / df).ceil() as i64;
+    let nd = (2 * dmax + 1) as usize;
+    // index of tone s at offset d in a spectrum (negative frequencies wrap)
+    let idx = |s: usize, d: i64| ((s as i64 - m as i64 / 2) * pad as i64 + d).rem_euclid(lp as i64) as usize;
+    let mut buf = vec![Complex64::new(0.0, 0.0); lp];
+    let mut spec: Vec<Vec<f64>> = Vec::with_capacity(n);
+    let mut med = Vec::with_capacity(n);
+    for p in 0..n {
+        let s0 = t(p as f64).round() as i64;
+        let w = -2.0 * PI * f(p as f64) / FS4;
+        for (k, v) in buf.iter_mut().enumerate() {
+            let i = s0 + k as i64;
+            *v = if k < l && i >= 0 && (i as usize) < z4.len() {
+                z4[i as usize] * Complex64::from_polar(1.0, w * k as f64)
+            } else {
+                Complex64::new(0.0, 0.0)
+            };
+        }
+        fft.process(&mut buf);
+        let row: Vec<f64> = buf.iter().map(|c| c.norm_sqr()).collect();
+        // the noise: the median of the band's independent bins (every pad-th) / ln 2
+        let mut v: Vec<f64> = (0..m).map(|s| row[idx(s, 0)]).collect();
+        med.push(median(&mut v) / std::f64::consts::LN_2);
+        spec.push(row);
+    }
+    let t_sym = m as f64 / BAND_HZ;
+    let noise = rolling(&med, (2.0 / t_sym).round() as usize | 9, median);
+    // dynamic programming over (symbol, offset)
+    let score = |p: usize, d: i64| -> f64 {
+        let r = &spec[p];
+        let v = if known[p] != usize::MAX { r[idx(known[p], d)] } else { (0..m).map(|s| r[idx(s, d)]).fold(0.0, f64::max) };
+        v / noise[p].max(1e-30)
+    };
+    let cost: Vec<f64> = (0..nd).map(|k| TRACK_COST * (k as f64 * df).powi(2)).collect();
+    let mut acc: Vec<f64> = (0..nd).map(|j| score(0, j as i64 - dmax)).collect();
+    let mut back = vec![vec![0u16; nd]; n];
+    for p in 1..n {
+        let mut next = vec![0.0; nd];
+        for j in 0..nd {
+            let (mut best, mut arg) = (f64::NEG_INFINITY, 0);
+            for (i, &a) in acc.iter().enumerate() {
+                let v = a - cost[j.abs_diff(i)];
+                if v > best {
+                    (best, arg) = (v, i);
+                }
+            }
+            back[p][j] = arg as u16;
+            next[j] = best + score(p, j as i64 - dmax);
+        }
+        acc = next;
+    }
+    let mut path = vec![0usize; n];
+    path[n - 1] = (0..nd).max_by(|&a, &b| acc[a].total_cmp(&acc[b])).unwrap_or(0);
+    for p in (1..n).rev() {
+        path[p - 1] = back[p][path[p]] as usize;
+    }
+    data.iter().map(|&p| (0..m).map(|s| spec[p][idx(s, path[p] as i64 - dmax)]).collect()).collect()
+}
+
 /// The data symbols' powers of a block whose symbol p starts at baseband sample t(p) with
 /// offset f(p) Hz.
 pub fn block_powers(z4: &[Complex64], sf: u32, b: Block, t: impl Fn(f64) -> f64, f: impl Fn(f64) -> f64)
@@ -1113,7 +1204,12 @@ impl Detector {
         let (ta, tb, fa, fb) = fit_anchors(&est, &arrays, self.sf);
         let base = self.z_base as f64;
         let power = block_powers(&self.z, self.sf, b, |p| ta + tb * p - base, |p| fa + fb * p);
-        let (msg, it) = decode_powers(&power, self.sf, b);
+        let (mut msg, mut it) = decode_powers(&power, self.sf, b);
+        if msg.is_none() {
+            // a moving phone: the offset per symbol (E67), only when the line alone failed
+            let power = block_powers_tracked(&self.z, self.sf, b, |p| ta + tb * p - base, |p| fa + fb * p);
+            (msg, it) = decode_powers(&power, self.sf, b);
+        }
         msg.map(|message| Found { sf: self.sf, block: b, start: (ta * DECIM as f64).round() as i64, offset_hz: fa,
                                   score, message, iterations: it })
     }
