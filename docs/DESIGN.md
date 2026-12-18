@@ -119,6 +119,7 @@ How to read:
 | E59 | 12-17 | A LoRa-like chirp text mode? (stage 1, genie sync) | chirps equal M-FSK on AWGN (theory) but fail on every HF model (0.5 ms chips against 0.5-4 ms paths); a reference LoRa (hard Hamming 4/8) is 2-4 dB behind soft LDPC. M-FSK + LDPC 1/2 works everywhere: SF4..10 = 250..10 bit/s from -6..-21 dB (AWGN), -2..-18 (hf_moderate), works on hf_disturbed; at fsk4's rate (16-FSK, 250 bit/s) +2 dB AWGN, +4 HF good / moderate, +9 HF poor, -1 FM. Sync / header at the threshold: stage 2 |
 | E60 | 12-17 | M-FSK family, stage 2a: real sync at the data's threshold | Costas arrays in the mode's own symbols (4 per block, 7 symbols each, 5-10 % of the airtime) + 8 candidates confirmed by the codeword: 0 dB loss against genie sync on all 7 channels, SF4..10, with 30 ppm, +-200 Hz offset, 1 Hz/min drift (2 arrays lose 2-4 dB on HF: fades). Header inside the codeword (H2). Detector threshold 3.5: white noise 0 / h, live corpus 3-111 false starts / h (one LDPC decode each). GFSK only for SF4 (large-M jumps smear) |
 | E61 | 12-18 | ggwave against our modems: short and long texts, same channels | per bit ours is ahead: at ~83 bit/s fsk16 -6.3 dB vs ggwave Normal +1.4 (average SNR), -6.3 vs +9.8 (peak); ggwave's 6-tone modes lose ~2 dB to their start marker and the rest in the modem; its 1-tone MT modes (fixed length, no marker) are even with our FSK curve at 45 bit/s, 3 dB behind at 15-23. Short texts are ggwave's: 10 B in 1.1-1.8 s (MT 1.8 s at -9 dB) against our 6.4-12.4 s minimum. ggwave gives wrong texts silently (10 B: up to 8 %), ours 0 of 14 416. Live ultrasound: ultra-bpsk ~10 dB more robust than ggwave's ultrasound |
+| E62 | 12-18 | Short texts: one codeword instead of two; short 5G NR codewords | one codeword halves a 10 B text's airtime (fsk16 9.2 -> 4.9 s, fsk64 24 -> 12.4, fsk4 12.4 -> 8.3) at 0 dB cost for fsk4 / 64 / 256 on ideal, acoustic and fm, +0.7..0.8 for fsk16, +0.8..1.1 for the BPSK modems; 10 B is 2 % of the data airtime (33 B wrapped file + 14 B packet in a 255 B codeword x 2); 5G NR short codes vs ldpc12 (BPSK AWGN): K 128 rate 1/2 +1.0 dB, rate 1/3 +0.35; estimate K 128 in fsk16 0.74 s at ~-5 dB, fsk64 2.3 s at ~-10 |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -4279,3 +4280,66 @@ then at high SNR (1 in 4 at 27 dB). Ultrasound (`ultrasonic_wide`): ultra-bpsk +
 7. **Not measured**: HF channels, the receivers' CPU, a short-codeword mode (only estimated),
    ggwave through a real radio.
 
+
+### E62 Short texts: one codeword instead of two; short 5G NR codewords
+
+2026-12-18 (after E61, the author's plan of the same day). Where a 10 B text's airtime goes,
+what the transmitter's second codeword buys, and what a short codeword would lose.
+
+**Where the time goes** (10 B random text, `app.build` defaults): the text becomes a 33 B
+wrapped file (11.1: 12 B fields + the 11 B name `message.txt` + 10 B), in a 14 B packet
+(8) (+5 B header C in M-FSK), ~50 B in a 255 B codeword sent twice (transmitter policy 9:
+at least 2 packets; room / ultra 4 codewords in one block): 2 % of the data airtime is the
+text. fsk4 12.4 s = 3.3 lead + preamble + robust header, 2 x 4.08 blocks, 1.0 postamble +
+tail; narrow-bpsk 7.2 = 3.3 + 2 x 1.49 + 1.0; fsk16 / 64 / 256 9.2 / 24.2 / 73.0 = 0.3 +
+2 blocks + 0.3. In fsk4, narrow and ultra ~4.3 s are fixed (preamble, the 2.56 s robust
+header, postamble).
+
+**One codeword** (`bench_ggwave.py`, `<modem>@1cw` = `build(depth=1, repair_pct=0)`, same
+noise as the default; 10 B, average SNR, 212 trials per system, SNR at 90 %):
+
+| modem | default | one codeword | cost: ideal / acoustic / fm |
+|---|---|---|---|
+| fsk4 | 12.4 s | 8.3 s | 0 / 0 / 0 dB |
+| fsk16 | 9.2 s | 4.9 s | +0.8 / 0 / +0.7 |
+| fsk64 | 24.2 s | 12.4 s | 0 / 0 / 0 |
+| fsk256 | 73.0 s | 36.8 s | +0.1 / 0 / 0 |
+| narrow-bpsk | 7.2 s | 5.7 s | +0.8 / - / +0.8 |
+| room-bpsk | 6.4 s | 3.9 s | +1.1 / -0.6 / - |
+| ultra-bpsk (ultrasonic_wide) | 9.4 s | 5.5 s | +1.0 |
+
+0 wrong texts everywhere. The acoustic model's curves are cliffs (fsk16: 0 % at -5 dB, 100 %
+at -4), so its 1 dB grid reads "less than ~0.5 dB". The cost lives in one 1 dB step: fsk16
+ideal at -7 dB 18 / 20 with two codewords, 10 / 20 with one; both 20 / 20 at -6. Why fsk16
+and the BPSK modems gain from the second chance and fsk4 / 64 / 256 do not is not known (the
+OFDM modems' first blocks are weaker, an open item of its own; room / ultra also lose
+interleaving depth 4 -> 1). Not modelled: a dropout in the middle of a transmission, the
+case the second codeword covers best.
+
+**Short codewords** (`fec-lab short`: 5G NR BG2 rate-matched as PROTOCOL 7.2, Z chosen
+with 38.212's Kb for short K; BPSK, AWGN, FER 1 %, Eb/N0 per message bit, decoder nms50 =
+the core's algorithm):
+
+| K (bits) | rate | Eb/N0 | vs ldpc12 (K 1016) |
+|---|---|---|---|
+| 1016 | 1/2 | 1.49 dB | - |
+| 400 | 1/2 | 1.80 | +0.3 |
+| 256 | 1/2 | 2.03 | +0.5 |
+| 200 | 1/2 | 2.19 | +0.7 |
+| 128 | 1/2 | 2.48 | +1.0 |
+| 96 | 1/2 | 2.71 | +1.2 |
+| 64 | 1/2 | 3.02 | +1.5 |
+| 128 | 1/3 | 1.84 | +0.35 |
+| 96 | 1/3 | 2.06 | +0.6 |
+
+bp50 is 0.1-0.15 dB better on each. The short-code loss is smaller than E61's guess (2-3 dB).
+A short codeword must also carry the packet: with today's wrapping (~52 B) it is not short;
+a compact text record (type + text + CRC, ~15 B) fits K 128.
+
+Estimate, not measured (the BPSK losses above applied to the measured one-codeword
+thresholds; 28 Costas symbols kept; M-FSK's noncoherent soft bits may differ): K 128 at
+rate 1/2 fsk16 0.74 s at ~-5 dB, fsk64 2.3 s at ~-10, fsk256 7.7 s at ~-15; at rate 1/3
+1.0 s at ~-7.5, 2.9 s at ~-12.5, 9.7 s at ~-17.5. Against ggwave (E61): Normal 1.1-1.8 s
+at +0.8 dB, MT Fastest 1.8 s at -9.1. Open: whether the Costas detector still finds a
+block at rate 1/3's lower symbol SNR (~1.4 dB under today's fsk64 threshold). Next: a
+simulation of the short M-FSK block (ROADMAP "Short texts").

@@ -43,6 +43,8 @@ ggwave's own limits, found here and in its source (ggwave.cpp):
 Our receiver needs no settings. Our text is compressed before it is sent; the test text is
 random letters and digits (which compress only a little, as ggwave sends them as they are).
 10 and 40 B take the minimum airtime (2 blocks / packets); 100 and 140 B one block more.
+"<modem>@1cw" sends the text in one codeword (depth 1, no repair) instead of the
+transmitter's minimum of two packets: what a short text costs with the second chance dropped.
 
 Levels: every ggwave signal is scaled to the peak of our fsk4 signal (as compare.py does for
 SSTV), so the "fm" channel's limiter treats both alike. SNR is in 3 kHz against the average
@@ -182,9 +184,15 @@ def gg_receive(system: str, y: np.ndarray, n: int) -> list[bytes]:
 
 # --- ours ------------------------------------------------------------------------------
 
-def ours_transmit(modem: str, data: bytes) -> tuple[np.ndarray, float]:
+def ours_transmit(system: str, data: bytes) -> tuple[np.ndarray, float]:
+    modem, _, variant = system.partition("@")
     app.set_file(data, "message.txt", modem, text=True)
-    airtime = app.build(modem)["airtime"]
+    if variant == "1cw":     # one codeword: depth 1, no repair packet
+        airtime = app.build(modem, depth=1, repair_pct=0.0)["airtime"]
+    elif variant:
+        raise ValueError(f"unknown variant {system}")
+    else:
+        airtime = app.build(modem)["airtime"]
     x = np.concatenate([np.frombuffer(p, "<i2") for p in app.signal_pieces()])
     return x.astype(np.float64) / 32768, airtime
 
@@ -335,7 +343,7 @@ def main_run(a) -> int:
         systems = a.systems or DEFAULT_SYSTEMS.get(chan, [])
         for ref in a.refs:
             for s in systems:
-                for n in lengths_for(s):
+                for n in (a.lengths or lengths_for(s)):
                     combos.append((chan, ref, s, n))
     coarse = np.arange(a.snr_min, a.snr_max + 0.01, 3.0)
     t0 = time.time()
@@ -451,6 +459,8 @@ def main() -> int:
     ap.add_argument("--channels", nargs="+", default=["ideal"], choices=list(MODELS))
     ap.add_argument("--refs", nargs="+", default=["average"], choices=["average", "peak"])
     ap.add_argument("--systems", nargs="+", default=None)
+    ap.add_argument("--lengths", nargs="+", type=int, default=None,
+                    help="text lengths in bytes (default: each system's own, lengths_for)")
     ap.add_argument("--snr-min", type=float, default=-24)
     ap.add_argument("--snr-max", type=float, default=27)
     ap.add_argument("--coarse-trials", type=int, default=4)

@@ -374,12 +374,16 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   tuning offsets at 8 Hz spacing, the clock, noise estimates under fading, the sound. A design of its own. Its sound
   (slow chirps can sound like a siren, the reason against chirp preambles in DECISIONS
   C1) does not rule it out: the author 2026-12-11, "who minds picks another modem".
-  **Short texts** (open, needs a design and the author's yes; E61): a 10 B text costs 2
-  blocks of a 2040-bit codeword (fsk16 9.2 s, fsk64 24 s, fsk256 73 s) where ggwave's MT
-  Fastest needs 1.8 s at -9 dB. Estimate, not measured: a short codeword (~200 coded bits:
-  10 B + CRC at rate 1/2) in fsk64 with its Costas arrays ~2 s at -8..-9 dB, no agreed
-  length needed (an on-air format change: PROTOCOL + vector + DECISIONS). Also from E61:
-  ggwave has no CRC and gives wrong 10 B texts (up to 8 %): never drop ours.
+  **Short texts** (open; E61, E62): a 10 B text costs 2 codewords of 2040 bits (fsk16
+  9.2 s, fsk64 24 s, fsk256 73 s) where ggwave's MT Fastest needs 1.8 s at -9 dB. (a) One
+  codeword (transmitter policy, no format change; measured E62): half the airtime at 0 dB
+  cost for fsk4 / 64 / 256, +0.7..0.8 for fsk16, ~+1 for the BPSK modems; which modems get it
+  by default: the author decides. (b) A short codeword plus a compact text record (on-air
+  format change: PROTOCOL + vector + DECISIONS): 5G NR K 128 loses 1.0 dB at rate 1/2,
+  0.35 at 1/3 (E62); estimate fsk16 0.74 s at ~-5 dB, fsk64 2.3 s at ~-10. Next: simulate
+  the short M-FSK block with its Costas sync (does the detector hold at rate 1/3?), then
+  a design. Also from E61: ggwave has no CRC and gives wrong 10 B texts (up to 8 %): never
+  drop ours.
   Also an **ultrasonic** variant (ultra band, 16.5-21 kHz; none of our ultra-* modems is
   slower or more robust than ultra-bpsk): short messages between phones nearby, where the
   channel is weak (phone speakers and mics roll off) and motion's Doppler is 2.5x that at

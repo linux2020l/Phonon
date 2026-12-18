@@ -36,6 +36,7 @@
 //!     cargo run --release -- full wifi        (only the codes whose name has "wifi")
 //!     cargo run --release -- check            (H dimensions; Wi-Fi H vs its encoder)
 //!     cargo run --release -- harq             (repeats: chase vs IR-HARQ redundancy versions)
+//!     cargo run --release -- short            (short 5G NR codewords for short texts, ROADMAP)
 
 use std::time::Instant;
 
@@ -202,8 +203,10 @@ fn nr5g(k: usize, n_tx: usize) -> LabCode {
 }
 
 /// 38.212 7.2.2 base graph and the smallest lifting size Z with Kb * Z >= K, for K
-/// message bits sent as n_tx bits (no CRC here: our packets carry their own; K > 640, so
-/// Kb = 10 on BG2).
+/// message bits sent as n_tx bits (no CRC here: our packets carry their own). On BG2 the
+/// code always has 10 information column blocks, but 38.212 5.3.2 picks Z with a smaller
+/// Kb for short K (6 for K <= 192, 8 up to 560, 9 up to 640): the rest are fillers. Our
+/// packet codes (K >= 1016) are not affected.
 fn nr5g_lifting(k: usize, n_tx: usize) -> (BaseGraph, usize, &'static str, usize, LiftingSize) {
     let rate = k as f64 / n_tx as f64;
     let bg2 = k <= 292 || (k <= 3824 && rate <= 0.67) || rate <= 0.25;
@@ -223,7 +226,13 @@ fn nr5g_lifting(k: usize, n_tx: usize) -> (BaseGraph, usize, &'static str, usize
         (224, LiftingSize::Z224), (240, LiftingSize::Z240), (256, LiftingSize::Z256), (288, LiftingSize::Z288),
         (320, LiftingSize::Z320), (352, LiftingSize::Z352), (384, LiftingSize::Z384),
     ];
-    let &(z, ls) = sizes.iter().find(|(z, _)| kb * z >= k).expect("K fits one 5G NR block");
+    let kb_z = match (bg2, k) {
+        (true, k) if k <= 192 => 6,
+        (true, k) if k <= 560 => 8,
+        (true, k) if k <= 640 => 9,
+        _ => kb,
+    };
+    let &(z, ls) = sizes.iter().find(|(z, _)| kb_z * z >= k).expect("K fits one 5G NR block");
     (bg, kb, name, z, ls)
 }
 
@@ -265,6 +274,19 @@ fn long_candidates() -> Vec<LabCode> {
         nr5g(4 * 1360, 4 * ldpc::N), dvbs2_short(dvbs2::Code::R2_3short, "2/3"),
         nr5g(4 * 1784, 4 * ldpc::N), dvbs2_short(dvbs2::Code::R8_9short, "8/9"),
     ]
+}
+
+/// Short codes (`short` mode): what a short text would lose by a codeword shorter than our
+/// 2040 bits (ROADMAP "Short texts"). Our ldpc12 first as the reference, then rate 1/2 down
+/// to 64 message bits, and two at rate 1/3 (a short code may want a lower rate).
+fn short_candidates() -> Vec<LabCode> {
+    let mut v = vec![nr5g(1016, ldpc::N)];
+    for k in [400, 256, 200, 160, 128, 96, 64] {
+        v.push(nr5g(k, 2 * k));
+    }
+    v.push(nr5g(128, 384));
+    v.push(nr5g(96, 288));
+    v
 }
 
 /// Prints the 5G NR tables of phonon-core's src/ldpc_nr.rs (the codes of DECISIONS D1):
@@ -928,8 +950,12 @@ fn main() {
     let core_mode = mode == "core";
     // "long": the long codes, nms50 + bp50, AWGN + Rayleigh (DESIGN E39, part 2)
     let long = mode == "long";
+    // "short": short codewords for short texts, nms50 + bp50, AWGN
+    let short = mode == "short";
     let (errors, max_frames) = if quick { (40, 4000) } else { (100, 40000) };
-    let channels: &[Channel] = if factors || long || core_mode {
+    let channels: &[Channel] = if short {
+        &[Channel::Awgn]
+    } else if factors || long || core_mode {
         &[Channel::Awgn, Channel::Rayleigh]
     } else if quick { &[Channel::Awgn] } else { &[Channel::Awgn, Channel::Rayleigh, Channel::Erased10] };
     println!("fec-lab {mode}: Es/N0 (dB, BPSK) at FER {TARGET_FER}; gap = to the BPSK capacity limit for the code's rate; \
@@ -940,6 +966,8 @@ fn main() {
     for ch in channels {
         let codes = if long {
             long_candidates()
+        } else if short {
+            short_candidates()
         } else if core_mode {
             vec![core_nr("ldpc12"), core_nr("ldpc23"), core_nr("ldpc")]
         } else {
@@ -950,7 +978,7 @@ fn main() {
             let limit = limit_esn0(*ch, rate);
             let mut decs = if factors {
                 [0.6f32, 0.65, 0.7, 0.75, 0.8, 0.85].iter().map(|&f| Dec::Nms(50, f)).collect()
-            } else if long {
+            } else if long || short {
                 vec![Dec::Nms(50, ldpc::NORMALIZATION), Dec::Bp(50)]
             } else if core_mode {
                 let f = ldpc::code_of(code.ours.unwrap()).unwrap().factor;
