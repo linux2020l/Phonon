@@ -3,9 +3,9 @@
 //! 3GPP TS 38.212 5.3.2 defines two base graphs (BG1 46 x 68, BG2 42 x 52 blocks); a
 //! code is a base graph "lifted" by Z: every entry of the base graph becomes a Z x Z
 //! circulant (the identity shifted by P = V mod Z, V the table value of the lifting set of
-//! Z), every empty one a Z x Z zero block. Phonon uses exactly three codes, each rate-
+//! Z), every empty one a Z x Z zero block. Phonon's packets use three codes, each rate-
 //! matched to its packet: K message bits, 2040 bits sent (one 255-byte codeword, like the
-//! retired regular codes). The whole base graph is kept (the redundancy versions of a
+//! retired regular codes); the short M-FSK block a fourth, K 192 with 576 bits sent. The whole base graph is kept (the redundancy versions of a
 //! repeat send parity from all of it: DECISIONS D5, IR-HARQ); redundancy version 0
 //! needs only the first `row_blocks` rows and `col_blocks` columns (the extension rows
 //! past them each own one parity column past RV0's last sent bit, so for RV0 they carry
@@ -20,9 +20,9 @@
 //! - columns 0 .. K-1: the message bits, MSB first from the packet bytes;
 //! - columns K .. kb * Z - 1: filler bits, always 0, never sent;
 //! - columns kb * Z ..: parity, the unique x with H x = 0;
-//! - sent (2040 bits, in this order): the columns from 2Z on, fillers skipped
+//! - sent (n_tx bits, 2040 or 576, in this order): the columns from 2Z on, fillers skipped
 //!   (redundancy version 0 of 38.212); the first 2Z columns and the parity past the
-//!   2040th sent bit are punctured.
+//!   last sent bit are punctured.
 
 pub struct NrCode {
     /// the FEC name (header.FEC_IDS)
@@ -37,6 +37,9 @@ pub struct NrCode {
     pub col_blocks: usize,
     /// message bits
     pub k: usize,
+    /// bits sent (redundancy version 0): 2040 for the packet codes (one 255-byte codeword),
+    /// 576 for the short M-FSK block's code
+    pub n_tx: usize,
     /// the receiver's min-sum normalization (receiver behaviour, not normative; E39)
     pub factor: f32,
     /// circulants (row block, column block, P = V mod Z), by row block then column, of
@@ -49,7 +52,7 @@ pub struct NrCode {
 /// ldpc: nr5g-BG1-Z88-1784, Z 88, K 1784, 46 x 68 blocks, 316 circulants
 /// (the whole base graph; the RV0 decoder takes its first row_blocks x col_blocks)
 pub const LDPC: NrCode = NrCode {
-    fec: "ldpc", base_graph: 1, z: 88, kb: 22, row_blocks: 5, col_blocks: 27, k: 1784, factor: 0.8,
+    fec: "ldpc", base_graph: 1, z: 88, kb: 22, row_blocks: 5, col_blocks: 27, k: 1784, n_tx: 2040, factor: 0.8,
     circulants: &[
         (0, 0, 30), (0, 1, 30), (0, 2, 79), (0, 3, 66), (0, 5, 31), (0, 6, 77), (0, 9, 67), (0, 10, 74), (0, 11, 1), (0, 12, 75),
         (0, 13, 25), (0, 15, 53), (0, 16, 83), (0, 18, 40), (0, 19, 79), (0, 20, 47), (0, 21, 12), (0, 22, 1), (0, 23, 0), (1, 0, 77),
@@ -89,7 +92,7 @@ pub const LDPC: NrCode = NrCode {
 /// ldpc23: nr5g-BG2-Z144-1360, Z 144, K 1360, 42 x 52 blocks, 197 circulants
 /// (the whole base graph; the RV0 decoder takes its first row_blocks x col_blocks)
 pub const LDPC23: NrCode = NrCode {
-    fec: "ldpc23", base_graph: 2, z: 144, kb: 10, row_blocks: 7, col_blocks: 17, k: 1360, factor: 0.8,
+    fec: "ldpc23", base_graph: 2, z: 144, kb: 10, row_blocks: 7, col_blocks: 17, k: 1360, n_tx: 2040, factor: 0.8,
     circulants: &[
         (0, 0, 3), (0, 1, 26), (0, 2, 53), (0, 3, 35), (0, 6, 115), (0, 9, 127), (0, 10, 0), (0, 11, 0), (1, 0, 19), (1, 3, 94),
         (1, 4, 104), (1, 5, 66), (1, 6, 84), (1, 7, 98), (1, 8, 69), (1, 9, 50), (1, 11, 0), (1, 12, 0), (2, 0, 95), (2, 1, 106),
@@ -117,7 +120,7 @@ pub const LDPC23: NrCode = NrCode {
 /// ldpc12: nr5g-BG2-Z104-1016, Z 104, K 1016, 42 x 52 blocks, 197 circulants
 /// (the whole base graph; the RV0 decoder takes its first row_blocks x col_blocks)
 pub const LDPC12: NrCode = NrCode {
-    fec: "ldpc12", base_graph: 2, z: 104, kb: 10, row_blocks: 12, col_blocks: 22, k: 1016, factor: 0.75,
+    fec: "ldpc12", base_graph: 2, z: 104, kb: 10, row_blocks: 12, col_blocks: 22, k: 1016, n_tx: 2040, factor: 0.75,
     circulants: &[
         (0, 0, 39), (0, 1, 19), (0, 2, 72), (0, 3, 61), (0, 6, 92), (0, 9, 13), (0, 10, 0), (0, 11, 0), (1, 0, 18), (1, 3, 27),
         (1, 4, 3), (1, 5, 102), (1, 6, 81), (1, 7, 17), (1, 8, 14), (1, 9, 76), (1, 11, 0), (1, 12, 0), (2, 0, 22), (2, 1, 59),
@@ -142,5 +145,37 @@ pub const LDPC12: NrCode = NrCode {
     ],
 };
 
-/// The three codes, by FEC name.
+/// short192: nr5g-BG2-Z32-192, Z 32, K 192, n_tx 576, 42 x 52 blocks, 197 circulants
+/// (RV0 14 x 24 blocks). The short M-FSK block's code (ROADMAP "Short texts" (b), DESIGN
+/// E63: K 192 at rate 1/3 keeps K 128's thresholds): not a packet code, so no FEC id in the
+/// header (the block names its code by its Costas arrays). 38.212 picks Z with Kb = 6 for
+/// K <= 192, but BG2 keeps its 10 information column blocks: columns 192 .. 319 are fillers.
+/// The min-sum factor 0.8 is E63's (receiver behaviour).
+pub const SHORT192: NrCode = NrCode {
+    fec: "short192", base_graph: 2, z: 32, kb: 10, row_blocks: 14, col_blocks: 24, k: 192, n_tx: 576, factor: 0.8,
+    circulants: &[
+        (0, 0, 9), (0, 1, 21), (0, 2, 12), (0, 3, 26), (0, 6, 29), (0, 9, 13), (0, 10, 0), (0, 11, 0), (1, 0, 7), (1, 3, 6),
+        (1, 4, 29), (1, 5, 29), (1, 6, 2), (1, 7, 28), (1, 8, 0), (1, 9, 28), (1, 11, 0), (1, 12, 0), (2, 0, 17), (2, 1, 18),
+        (2, 3, 12), (2, 4, 20), (2, 8, 16), (2, 10, 1), (2, 12, 0), (2, 13, 0), (3, 1, 8), (3, 2, 26), (3, 4, 30), (3, 5, 8),
+        (3, 6, 17), (3, 7, 22), (3, 8, 18), (3, 9, 0), (3, 10, 0), (3, 13, 0), (4, 0, 19), (4, 1, 22), (4, 11, 7), (4, 14, 0),
+        (5, 0, 7), (5, 1, 9), (5, 5, 2), (5, 7, 31), (5, 11, 7), (5, 15, 0), (6, 0, 27), (6, 5, 4), (6, 7, 13), (6, 9, 28),
+        (6, 11, 30), (6, 16, 0), (7, 1, 1), (7, 5, 19), (7, 7, 12), (7, 11, 3), (7, 13, 20), (7, 17, 0), (8, 0, 14), (8, 1, 30),
+        (8, 12, 6), (8, 18, 0), (9, 1, 11), (9, 8, 13), (9, 10, 29), (9, 11, 23), (9, 19, 0), (10, 0, 11), (10, 1, 25), (10, 6, 0),
+        (10, 7, 21), (10, 20, 0), (11, 0, 11), (11, 7, 12), (11, 9, 18), (11, 13, 24), (11, 21, 0), (12, 1, 31), (12, 3, 15), (12, 11, 14),
+        (12, 22, 0), (13, 0, 19), (13, 1, 2), (13, 8, 6), (13, 13, 30), (13, 23, 0), (14, 1, 19), (14, 6, 17), (14, 11, 3), (14, 13, 8),
+        (14, 24, 0), (15, 0, 19), (15, 10, 15), (15, 11, 21), (15, 25, 0), (16, 1, 11), (16, 9, 14), (16, 11, 8), (16, 12, 18), (16, 26, 0),
+        (17, 1, 30), (17, 5, 28), (17, 11, 18), (17, 12, 0), (17, 27, 0), (18, 0, 28), (18, 6, 2), (18, 7, 18), (18, 28, 0), (19, 0, 23),
+        (19, 1, 20), (19, 10, 25), (19, 29, 0), (20, 1, 26), (20, 4, 9), (20, 11, 29), (20, 30, 0), (21, 0, 12), (21, 8, 10), (21, 13, 18),
+        (21, 31, 0), (22, 1, 30), (22, 2, 31), (22, 32, 0), (23, 0, 23), (23, 3, 11), (23, 5, 14), (23, 33, 0), (24, 1, 14), (24, 2, 11),
+        (24, 9, 8), (24, 34, 0), (25, 0, 4), (25, 5, 28), (25, 35, 0), (26, 2, 29), (26, 7, 15), (26, 12, 0), (26, 13, 26), (26, 36, 0),
+        (27, 0, 8), (27, 6, 23), (27, 37, 0), (28, 1, 2), (28, 2, 5), (28, 5, 7), (28, 38, 0), (29, 0, 18), (29, 4, 28), (29, 39, 0),
+        (30, 2, 7), (30, 5, 16), (30, 7, 9), (30, 9, 20), (30, 40, 0), (31, 1, 10), (31, 13, 1), (31, 41, 0), (32, 0, 18), (32, 5, 12),
+        (32, 12, 6), (32, 42, 0), (33, 2, 4), (33, 7, 4), (33, 10, 11), (33, 43, 0), (34, 0, 19), (34, 12, 21), (34, 13, 4), (34, 44, 0),
+        (35, 1, 25), (35, 5, 8), (35, 11, 31), (35, 45, 0), (36, 0, 12), (36, 2, 6), (36, 7, 26), (36, 46, 0), (37, 10, 27), (37, 13, 23),
+        (37, 47, 0), (38, 1, 31), (38, 5, 2), (38, 11, 6), (38, 48, 0), (39, 0, 15), (39, 7, 12), (39, 12, 2), (39, 49, 0), (40, 2, 0),
+        (40, 10, 11), (40, 13, 24), (40, 50, 0), (41, 1, 1), (41, 5, 5), (41, 11, 22), (41, 51, 0),
+    ],
+};
+
+/// The three packet codes, by FEC name (the short block's code is apart: SHORT192).
 pub const CODES: [&NrCode; 3] = [&LDPC, &LDPC23, &LDPC12];

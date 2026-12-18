@@ -128,9 +128,18 @@ fn ours(k: usize) -> LabCode {
 
 /// phonon-core's 5G NR code `fec` (ldpc_nr.rs) as the core builds it: its H, its sent
 /// columns; fillers known, the rest punctured.
+/// The core's 5G NR codes: the packet codes and the short block's.
+fn core_tables() -> Vec<&'static phonon_core::ldpc_nr::NrCode> {
+    phonon_core::ldpc_nr::CODES.into_iter().chain([&phonon_core::ldpc_nr::SHORT192]).collect()
+}
+
+fn core_code(fec: &str) -> &'static ldpc::Code {
+    ldpc::code_of(fec).unwrap_or_else(ldpc::short_code)
+}
+
 fn core_nr(fec: &'static str) -> LabCode {
-    let c = ldpc::code_of(fec).unwrap();
-    let t = phonon_core::ldpc_nr::CODES.iter().find(|t| t.fec == fec).unwrap();
+    let c = core_code(fec);
+    let t = core_tables().into_iter().find(|t| t.fec == fec).unwrap();
     let mut checks = vec![Vec::new(); *c.chk.iter().max().unwrap() as usize + 1];
     for (&ch, &v) in c.chk.iter().zip(&c.var) {
         checks[ch as usize].push(v);
@@ -310,8 +319,11 @@ fn export(k: usize, n_tx: usize, out: &str) {
 fn gen_table() {
     // the WHOLE base graph (every row and column block): the core keeps it for the
     // redundancy versions (DECISIONS D5, IR-HARQ) and takes the RV0 decoder's part from it
-    for (fec, k) in [("ldpc", 1784), ("ldpc23", 1360), ("ldpc12", 1016)] {
-        let (bg, _, name, z, ls) = nr5g_lifting(k, ldpc::N);
+    // (fec, K, bits sent): the packet codes, and the short M-FSK block's code (K 192 at
+    // rate 1/3, ROADMAP "Short texts" (b), DESIGN E63)
+    for (fec, k, n_tx) in [("ldpc", 1784, ldpc::N), ("ldpc23", 1360, ldpc::N), ("ldpc12", 1016, ldpc::N),
+                           ("short192", 192, 576)] {
+        let (bg, kb, name, z, ls) = nr5g_lifting(k, n_tx);
         let h = bg.h(ls);
         let checks = checks_of(&h);
         let mut entries = Vec::new();
@@ -322,8 +334,10 @@ fn gen_table() {
                 entries.push((rb, col as usize / z, col as usize % z));
             }
         }
-        println!("// {fec}: nr5g-{name}-Z{z}-{k}, Z {z}, K {k}, {} x {} blocks, {} circulants",
-                 checks.len() / z, h.num_cols() / z, entries.len());
+        let rv0 = nr5g(k, n_tx);
+        println!("// {fec}: nr5g-{name}-Z{z}-{k}, Z {z}, K {k}, n_tx {n_tx}, {} x {} blocks, {} circulants; \
+                  RV0 {} x {} blocks",
+                 checks.len() / z, h.num_cols() / z, entries.len(), rv0.col_blocks - kb, rv0.col_blocks);
         let body: Vec<String> = entries.iter().map(|(r, cb, s)| format!("({r}, {cb}, {s})")).collect();
         for line in body.chunks(10) {
             println!("        {},", line.join(", "));
@@ -379,10 +393,10 @@ fn check() {
                  if ok { "ok" } else { "MISMATCH" });
     }
     // phonon-core's 5G NR codes (ldpc_nr.rs) against two independent 38.212 sources
-    for t in phonon_core::ldpc_nr::CODES {
+    for t in core_tables() {
         let core = core_nr(t.fec);
         // 1. the H the core builds = ldpc-toolbox's H, rate-matched by nr5g() here
-        let lab = nr5g(t.k, ldpc::N);
+        let lab = nr5g(t.k, t.n_tx);
         let sorted = |c: &LabCode| { let mut v = c.checks.clone(); v.iter_mut().for_each(|r| r.sort_unstable()); v };
         let same_h = sorted(&core) == sorted(&lab);
         let same_bits = core.bits.iter().zip(&lab.bits).all(|(a, b)| a == b) && core.n() == lab.n();
@@ -403,7 +417,7 @@ fn check() {
         let mut ours: Vec<(u8, u8, u16)> = t.circulants.to_vec();
         ours.sort_unstable();
         // 3. the core's full codewords satisfy ldpc-toolbox's H
-        let c = ldpc::code_of(t.fec).unwrap();
+        let c = core_code(t.fec);
         let mut rng = Rng::new(11);
         let mut bad = 0;
         for _ in 0..20 {
@@ -413,7 +427,13 @@ fn check() {
         }
         // 4. the whole graph (FullCode): H = ldpc-toolbox's whole H, its codewords satisfy
         //    it, its redundancy versions = fec-lab's Harq (38.212 5.4.2.1)
-        let f = ldpc::full_of(t.fec).unwrap();
+        // (the short block's code has no redundancy versions: parts 1-3 only)
+        let Some(f) = ldpc::full_of(t.fec) else {
+            println!("core {}: H = ldpc-toolbox {same_h}, sent/punctured/fillers = fec-lab {same_bits}, \
+                      circulants = syndrome {} ({} of {}), unsatisfied ldpc-toolbox checks over 20 codewords: {bad}",
+                     t.fec, ours == theirs, ours.len(), theirs.len());
+            continue;
+        };
         let hq = Harq::new(t.k, ldpc::N, f.code.factor);
         let mut fc = vec![Vec::new(); *f.code.chk.iter().max().unwrap() as usize + 1];
         for (&ch, &v) in f.code.chk.iter().zip(&f.code.var) {

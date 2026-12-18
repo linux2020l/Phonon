@@ -220,8 +220,8 @@ impl Code {
         // first makes every parity column a pivot, so the message stays in columns 0 .. K-1
         let (pivots, reduced) = eliminate(m, n, &chk, &var, info_cols..n);
         assert_eq!(pivots.len(), m, "the 5G NR parity part is invertible");
-        let sent: Vec<u32> = (2 * z..n).filter(|&c| c < t.k || c >= info_cols).take(N).map(|c| c as u32).collect();
-        assert_eq!(sent.len(), N, "the 5G NR code is long enough for one codeword");
+        let sent: Vec<u32> = (2 * z..n).filter(|&c| c < t.k || c >= info_cols).take(t.n_tx).map(|c| c as u32).collect();
+        assert_eq!(sent.len(), t.n_tx, "the 5G NR code is long enough for one codeword");
         Code { k: t.k, n, chk, var, starts, info: (0..t.k as u32).collect(), pivots, reduced, sent,
                known: (t.k..info_cols).map(|c| c as u32).collect(), factor: t.factor, info_air: Vec::new() }
             .with_info_air()
@@ -231,11 +231,11 @@ impl Code {
         self.k / 8
     }
 
-    /// k/8 message bytes -> the 255 codeword bytes sent (bits MSB first, in air order).
-    /// None if the length is wrong.
+    /// k/8 message bytes -> the codeword bytes sent (255 for the packet codes, 72 for the
+    /// short block's; bits MSB first, in air order). None if the length is wrong.
     pub fn encode(&self, message: &[u8]) -> Option<Vec<u8>> {
         let x = self.encode_full(message)?;
-        let mut out = vec![0u8; CODEWORD_BYTES];
+        let mut out = vec![0u8; self.sent.len().div_ceil(8)];
         for (b, &col) in self.sent.iter().enumerate() {
             if x[col as usize] == 1 {
                 out[b / 8] |= 0x80 >> (b % 8);
@@ -660,6 +660,13 @@ pub fn full_of(fec: &str) -> Option<&'static FullCode> {
     Some(FULL[i].get_or_init(|| FullCode::new(crate::ldpc_nr::CODES[i], base)))
 }
 
+static SHORT: OnceLock<Code> = OnceLock::new();
+
+/// The short M-FSK block's code (ldpc_nr::SHORT192: K 192, 576 bits sent), built once and kept.
+pub fn short_code() -> &'static Code {
+    SHORT.get_or_init(|| Code::nr(&crate::ldpc_nr::SHORT192))
+}
+
 /// The code named `fec` (NAMES), built once and kept (thread-safe).
 pub fn code_of(fec: &str) -> Option<&'static Code> {
     let i = NAMES.iter().position(|&f| f == fec)?;
@@ -726,8 +733,9 @@ mod tests {
     /// 0 .. K-1, zeros in the fillers, and is sent from column 2Z on without the fillers.
     #[test]
     fn nr_layout() {
-        for t in crate::ldpc_nr::CODES {
-            let c = code_of(t.fec).unwrap();
+        for t in crate::ldpc_nr::CODES.into_iter().chain([&crate::ldpc_nr::SHORT192]) {
+            let c = code_of(t.fec).unwrap_or_else(super::short_code);
+            assert_eq!(c.sent.len(), t.n_tx, "{}", t.fec);
             let msg: Vec<u8> = (0..c.k / 8).map(|i| (i * 91 % 256) as u8).collect();
             let x = c.encode_full(&msg).unwrap();
             for w in c.starts.windows(2) {
@@ -744,6 +752,42 @@ mod tests {
                 assert_eq!((cw[b / 8] >> (7 - b % 8)) & 1, x[col as usize]);
             }
         }
+    }
+
+    /// The short block's code (K 192, 576 bits): 24 bytes in, 72 out; the side-by-side
+    /// decoder equals one lane; on BPSK + AWGN it decodes at Es/N0 -1.5 dB (fec-lab and E63's
+    /// Python decoder: FER 1 % near -2.9 dB for K 128 at rate 1/3, K 192 no worse) and not at
+    /// -6 dB, so the measurement can fail.
+    #[test]
+    fn short_code() {
+        let c = super::short_code();
+        assert_eq!((c.k, c.sent.len(), c.message_bytes()), (192, 576, 24));
+        assert_eq!(c.encode(&[0u8; 24]).unwrap(), vec![0u8; 72]);
+        assert!(c.encode(&[0u8; 23]).is_none());
+        let mut rng = crate::channel::Rng::new(19);
+        let run = |esn0_db: f64, n: usize, rng: &mut crate::channel::Rng| -> (usize, Vec<f64>) {
+            let sigma = (0.5 / 10f64.powf(esn0_db / 10.0)).sqrt();
+            let mut llr = Vec::new();
+            let mut msgs = Vec::new();
+            for _ in 0..n {
+                let msg: Vec<u8> = (0..24).map(|_| rng.next_u64() as u8).collect();
+                let cw = c.encode(&msg).unwrap();
+                for b in 0..576 {
+                    let x = if (cw[b / 8] >> (7 - b % 8)) & 1 == 1 { -1.0 } else { 1.0 };
+                    llr.push(2.0 * (x + sigma * rng.normal()) / (sigma * sigma));
+                }
+                msgs.push(msg);
+            }
+            let got = c.decode_many(&llr, 0);
+            let ok = got.iter().zip(&msgs).filter(|(g, m)| g.0.as_deref() == Some(m.as_slice())).count();
+            (ok, llr)
+        };
+        let (ok, llr) = run(-1.5, 200, &mut rng);
+        assert!(ok >= 198, "Es/N0 -1.5 dB: {ok} / 200 decoded");
+        let alone: Vec<_> = llr.chunks(576).map(|cw| c.decode(cw)).collect();
+        assert_eq!(c.decode_lanes::<LANES>(&llr), alone);
+        let (bad, _) = run(-6.0, 50, &mut rng);
+        assert!(bad <= 5, "Es/N0 -6 dB: {bad} / 50 decoded (should be hopeless)");
     }
 
     /// The whole graph (FullCode): its codewords satisfy every check, agree with RV0's

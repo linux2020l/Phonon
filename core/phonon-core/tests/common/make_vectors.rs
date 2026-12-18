@@ -83,6 +83,9 @@ pub fn vectors() -> Value {
             }
         }
     }
+    // the short M-FSK block's code (ldpc_nr::SHORT192, K 192, 576 bits sent: 72 bytes), not a
+    // packet code (no FEC id): 24 message bytes
+    put("ldpc_short192", bytes(&ldpc::short_code().encode(&m[..24]).unwrap()));
     // 4 LDPC 7/8 codewords (223 message bytes each); RS(255,223) until 2026-12-10 (DECISIONS D1)
     let ldpc78 = ldpc::code_of("ldpc").unwrap();
     let cws: Vec<Vec<u8>> = (0..4).map(|i| ldpc78.encode(&m[i * 223..(i + 1) * 223]).unwrap()).collect();

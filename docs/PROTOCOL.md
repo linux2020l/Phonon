@@ -415,10 +415,18 @@ shift tables (V_ij of Table 5.3.2-2 / -3), rate-matched here to one 255-byte cod
 | ldpc | BG1 | 88 (5) | 22 | 5 x 27 | 2376 | 440 |
 | ldpc23 | BG2 | 144 (4) | 10 | 7 x 17 | 2448 | 1008 |
 | ldpc12 | BG2 | 104 (6) | 10 | 12 x 22 | 2288 | 1248 |
+| short192 | BG2 | 32 (0) | 10 | 14 x 24 | 768 | 448 |
 
 (38.212's choices for K message bits with no CRC: BG2 if K <= 3824 and K / 2040 <= 0.67,
 else BG1; kb = 10 on BG2 for K > 640, 22 on BG1; Z the smallest lifting size with
 kb * Z >= K.)
+
+**short192**: K = 192, **576 bits sent** (72 bytes) instead of 2040, everything else as
+below. Not a packet code and no FEC id: the short M-FSK block (19.5, coming) uses it and
+names it by its own Costas arrays. 38.212 picks its Z with kb = 6 (K <= 192): Z = 32;
+the code keeps BG2's 10 information column blocks, so columns 192 .. 319 are fillers. No
+redundancy versions. Test vector `ldpc_short192` (24 message bytes, the vectors' message);
+the table checked against two sources (`fec-lab check`, DECISIONS D1).
 
 H: the first `rows` row blocks and `columns` column blocks of the base graph; an entry V_ij
 becomes the Z x Z identity cyclically shifted by P = V_ij mod Z (row r of the block has its
@@ -431,9 +439,9 @@ Codeword x (n bits, one per column of H):
 - columns kb Z .. n-1: parity, the unique x with H x = 0 (the parity part of H is square
   and invertible; any solver gives the same x).
 
-Sent: the 2040 bits x_c for c = 2Z, 2Z+1, ... in this order, skipping the fillers
-(redundancy version 0 of 38.212 5.4.2.1), packed MSB first into 255 bytes. The first 2Z
-columns and the parity past the 2040th sent bit are punctured (never sent).
+Sent: the 2040 bits (short192: 576) x_c for c = 2Z, 2Z+1, ... in this order, skipping the
+fillers (redundancy version 0 of 38.212 5.4.2.1), packed MSB first into 255 bytes (72).
+The first 2Z columns and the parity past the last sent bit are punctured (never sent).
 
 **Redundancy versions** (header field `rv`, 5.1; 38.212 5.4.2.1 with N_cb = the whole
 buffer, no limited buffer). The same code extended to the WHOLE base graph (BG1 46 x 68
@@ -452,8 +460,8 @@ good channel (it holds the message bits); rv 1 and rv 2 alone mostly not (parity
 Which rv a repeat sends is transmitter policy (DECISIONS D5): a transmission sends rv 0.
 
 Receiver behaviour (not normative): the decoder of 7.2a on this H; punctured bits start
-with LLR 0, fillers as known zeros; normalization factor 0.75 for ldpc12, 0.8 for ldpc23 and
-ldpc (DESIGN E39).
+with LLR 0, fillers as known zeros; normalization factor 0.75 for ldpc12, 0.8 for ldpc23,
+ldpc (DESIGN E39) and short192 (E63).
 
 Locked by the three codeword vectors and the three codes' rv 1-3 vectors (17); the circulant table (`ldpc_nr.rs`, generated
 from ldpc-toolbox's 38.212 tables) is checked against a second source (syndrome's 38.212

@@ -791,6 +791,18 @@ all the same; sim 238 of 240 the same, complete 160 = 160, two cases differ by o
 complete in both): f32 rounding, reproducible; accepted by the author. Rejected: f64 lanes
 (half the lanes per register for no measured gain), `std::simd` (nightly only).
 
+**The short M-FSK block's code, short192** (2026-12-18, the author; PROTOCOL 7.2; ROADMAP
+"Short texts" (b)): 5G NR BG2, K 192, 576 bits sent (rate 1/3), Z 32, from the standard's
+tables like the packet codes (`fec-lab gen-table`; `fec-lab check`: H = ldpc-toolbox's,
+197 / 197 circulants = syndrome's, 0 unsatisfied checks). **Why**: one codeword holds a
+short text (21 bytes after a 1-byte record header and a CRC-16), at rate 1/3 the short
+block beats today's 2040-bit block by 1-3 dB in a third of the time; K 192 keeps K 128's
+thresholds at 0.5 dB resolution (DESIGN E62, E63). **Rejected**: rate 1/2 (1-3 dB lost on
+fading channels: a short block is covered by a fade more easily); K 128 (13 bytes) and
+K 256 (~1 dB lost on fm / HF at SF 6); two short codes (postponed: a third pattern set or
+a decode per code for 1-3 s on texts up to 13 bytes). Not a packet code: no FEC id, no
+redundancy versions; the core's code accepts any rate-matched length (`NrCode.n_tx`).
+
 ### D2. Fountain code (random linear over GF(2)) on top
 **Decision**: a random linear fountain code over GF(2) per object.
 **Why**: a one-way link always loses some packets; any K (+ a few) packets rebuild an
