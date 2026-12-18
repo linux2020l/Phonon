@@ -368,6 +368,34 @@ pub fn one_codeword(sizes: &[usize], p: &TxParams) -> bool {
         && sizes.iter().map(|&s| packet::n_source(s, p.packet_size())).sum::<usize>() == 1
 }
 
+/// The short M-FSK block's record for this content, or None (transmitter policy, PROTOCOL
+/// 19.5, TX-23): an M-FSK modem and a one-object file that is exactly what the apps send
+/// for a text (filedata::wrap(text, "message.txt", text flag): so neither signed, sealed,
+/// voice nor a named file) whose text fits a record (mfsk::build_record: UTF-8 if it fits
+/// in 21 bytes, else KOI8-U). The receiver rebuilds that same object from the record
+/// (stream_mfsk), so the apps on both sides see an ordinary text. Every block of the part
+/// (1, or more with a repair fraction or a "send more" round) is then that one record.
+pub fn short_record(objects: &[&[u8]], l: &Layout, p: &TxParams) -> Option<[u8; mfsk::RECORD_BYTES]> {
+    if !mfsk::is_mfsk(&p.modem) || l.mode != LAYOUT_FILE || objects.len() != 1 {
+        return None;
+    }
+    let f = crate::filedata::unwrap(objects[0], None).ok()?;
+    let text = std::str::from_utf8(&f.data).ok()?;
+    // the same bytes the receiver will make: nothing of the original is lost
+    if crate::filedata::wrap(text.as_bytes(), "message.txt", true, false, false) != objects[0] {
+        return None;
+    }
+    mfsk::build_record(text)
+}
+
+/// Samples of one block of an M-FSK part of this content: a short block when
+/// [`short_record`] gives a record.
+pub fn mfsk_block_samples(objects: &[&[u8]], l: &Layout, p: &TxParams) -> usize {
+    let sf = p.mfsk_sf().expect("an M-FSK modem");
+    let b = if short_record(objects, l, p).is_some() { mfsk::Block::Short } else { mfsk::Block::Long };
+    mfsk::block_samples(sf, b)
+}
+
 /// Repair fraction per object (PROTOCOL 9): the preview of a hybrid picture (layout 2) or
 /// of an AV1 picture (layout 5) gets extra protection; none for a one-packet content on
 /// an FSK modem ([`one_codeword`]).
@@ -611,7 +639,7 @@ pub fn airtime_objects(objects: &[&[u8]], l: &Layout, p: &TxParams, more: usize,
         let pp = &part.params;
         let n_blocks = schedule(&sizes, &part.repairs, pp, part.first_esi.as_deref(), part.n_packets.as_deref(), None)?.len() / pp.depth;
         if pp.mfsk_sf().is_some() {
-            total += n_blocks * pp.block_samples();
+            total += n_blocks * mfsk_block_samples(objects, l, pp);
             continue;
         }
         let n_segments = n_blocks.div_ceil(pp.blocks_per_segment());
@@ -687,5 +715,33 @@ mod tests {
         assert_eq!(packets("fsk16", None, 150), 3); // 2 source packets + 1 repair
         assert_eq!(packets("narrow-bpsk", None, 35), 2);
         assert_eq!(packets("room-bpsk", None, 35), 4);
+    }
+
+    /// Which content goes out as a short M-FSK block (PROTOCOL 19.5, TX-23): only what the
+    /// apps send for a text, on an M-FSK modem, when it fits a record; and its airtime.
+    #[test]
+    fn short_record_policy() {
+        use crate::filedata::wrap;
+        let l = crate::header::Layout { mode: crate::picture::LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+        let p = |m: &str| TxParams::new(m, None, None, None).unwrap();
+        let rec = |o: &[u8], m: &str| super::short_record(&[o], &l, &p(m));
+        let text = wrap("Привіт, світ".as_bytes(), "message.txt", true, false, false);
+        for m in ["fsk16", "fsk64", "fsk256"] {
+            let r = rec(&text, m).unwrap();
+            assert_eq!(r[0] & 0x3F, 0x20 | 12, "KOI8-U, 12 letters");
+        }
+        assert_eq!(rec(&text, "fsk4"), None);
+        assert_eq!(rec(&text, "narrow-bpsk"), None);
+        assert_eq!(rec(&wrap(b"1234567890123456789012", "message.txt", true, false, false), "fsk16"), None);
+        assert_eq!(rec(&wrap("Привіт, світ".as_bytes(), "notes.txt", true, false, false), "fsk16"), None);
+        assert_eq!(rec(&wrap("Привіт, світ".as_bytes(), "message.txt", false, false, false), "fsk16"), None);
+        assert_eq!(rec(&wrap(b"hi", "message.txt", true, true, false), "fsk16"), None);
+        assert_eq!(rec(&[0xFF, 0x00, 0x12], "fsk16"), None);
+        // a picture's layout is not a file
+        let pic = crate::header::Layout { mode: 1, width: 64, height: 32, cols: 1, rows: 1 };
+        assert_eq!(super::short_record(&[&text], &pic, &p("fsk16")), None);
+        // the airtime counts the short block: 0.6 s of silence + 1.376 s
+        let t = super::airtime_objects(&[&text], &l, &p("fsk16"), 0, super::MORE_FRACTION).unwrap();
+        assert!((t - (0.6 + 1.376)).abs() < 1e-9, "{t}");
     }
 }

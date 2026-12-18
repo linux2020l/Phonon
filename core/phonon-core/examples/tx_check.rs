@@ -71,6 +71,27 @@ fn hash(out: &str) {
     let modems: Vec<String> = header::MODEM_IDS.iter().flatten()
         .filter(|m| !phonon_core::analog::is_analog(m) && !phonon_core::jscc::is_neural(m)).map(|m| m.to_string()).collect();
     let mut lines = Vec::new();
+    let mut case = |modem: &str, what: &str, refs: &[&[u8]], l: &Layout, variants: &[(usize, f64, bool, Option<&str>)]| {
+        for &(more, lead, fm, fec) in variants {
+            let mut p = TxParams::new(modem, fec, None, None).unwrap();
+            p.lead_in_s = lead;
+            p.fm_emphasis_comp = fm;
+            let s = TxStream::new(refs, l, 2, &p, more, tx::MORE_FRACTION).unwrap();
+            let (sig, timeline) = s.collect().unwrap();
+            let (mut hs, mut ht) = (0xCBF2_9CE4_8422_2325u64, 0xCBF2_9CE4_8422_2325u64);
+            sig.iter().for_each(|x| fnv(&mut hs, x.to_bits()));
+            for b in &timeline {
+                for v in [b.start, b.end, b.block, b.segment] {
+                    fnv(&mut ht, v as u64);
+                }
+                b.packets.iter().chain(&b.n_source).for_each(|&(o, e)| { fnv(&mut ht, o as u64); fnv(&mut ht, e as u64) });
+            }
+            let line = format!("{modem:22} {what:6} more {more} lead {lead} fm {fm:5} fec {:4} samples {:9} signal {hs:016x} timeline {ht:016x}",
+                               fec.unwrap_or("auto"), sig.len());
+            println!("{line}");
+            lines.push(line);
+        }
+    };
     for modem in &modems {
         let ultra = modem.starts_with("ultra-");
         for (what, objs, l) in &contents {
@@ -80,25 +101,17 @@ fn hash(out: &str) {
             if !ultra {
                 variants.push((0, 1.5, true, None));
             }
-            for (more, lead, fm, fec) in variants {
-                let mut p = TxParams::new(modem, fec, None, None).unwrap();
-                p.lead_in_s = lead;
-                p.fm_emphasis_comp = fm;
-                let s = TxStream::new(&refs, l, 2, &p, more, tx::MORE_FRACTION).unwrap();
-                let (sig, timeline) = s.collect().unwrap();
-                let (mut hs, mut ht) = (0xCBF2_9CE4_8422_2325u64, 0xCBF2_9CE4_8422_2325u64);
-                sig.iter().for_each(|x| fnv(&mut hs, x.to_bits()));
-                for b in &timeline {
-                    for v in [b.start, b.end, b.block, b.segment] {
-                        fnv(&mut ht, v as u64);
-                    }
-                    b.packets.iter().chain(&b.n_source).for_each(|&(o, e)| { fnv(&mut ht, o as u64); fnv(&mut ht, e as u64) });
-                }
-                let line = format!("{modem:22} {what:6} more {more} lead {lead} fm {fm:5} fec {:4} samples {:9} signal {hs:016x} timeline {ht:016x}",
-                                   fec.unwrap_or("auto"), sig.len());
-                println!("{line}");
-                lines.push(line);
-            }
+            case(modem, what, &refs, l, &variants);
+        }
+    }
+    // the M-FSK modems (not in MODEM_IDS; since TX-23, after the older lines): a one-packet
+    // content (long block) and a text the apps send that fits a short record (short block,
+    // PROTOCOL 19.5); the big contents would be hours of audio on fsk256
+    let text = phonon_core::filedata::wrap("Привіт, світ".as_bytes(), "message.txt", true, false, false);
+    let file1 = Layout { mode: 3, width: 1, height: 0, cols: 1, rows: 1 };
+    for (modem, _, _) in phonon_core::mfsk::MODEMS {
+        for (what, o) in [("short", obj(35, 13)), ("text", text.clone())] {
+            case(modem, what, &[&o], &file1, &[(0, 0.0, false, None), (1, 0.0, false, None), (0, 1.5, true, None)]);
         }
     }
     std::fs::write(out, lines.join("\n") + "\n").unwrap();

@@ -383,11 +383,12 @@ mod tests {
         (ev, done)
     }
 
-    /// A short text on fsk16: one packet, sent in ONE block (tx::one_codeword, DESIGN E62),
-    /// the file's layout from object 0 alone; received whole.
+    /// A one-packet text too long for a short record (30 letters) on fsk16: sent in ONE
+    /// long block (tx::one_codeword, DESIGN E62), the file's layout from object 0 alone;
+    /// received whole.
     #[test]
     fn a_short_text_in_one_block() {
-        let text = crate::filedata::wrap("Привіт, світ".as_bytes(), "message.txt", true, false, false);
+        let text = crate::filedata::wrap("Привіт, світ! Як справи у вас?".as_bytes(), "message.txt", true, false, false);
         let l = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
         let x = signal(&[&text], &l, CODEC_FILE, "fsk16");
         let p = TxParams::new("fsk16", None, None, None).unwrap();
@@ -400,11 +401,11 @@ mod tests {
         assert_eq!(r.objects[&0].as_deref(), Some(text.as_slice()));
     }
 
-    /// The same short text with a repair fraction the user chose (10 %): 2 blocks, "done"
+    /// The same text with a repair fraction the user chose (10 %): 2 long blocks, "done"
     /// after the first, the second (repair) block skipped without a word (RX-37).
     #[test]
     fn a_short_text_with_its_repair_block() {
-        let text = crate::filedata::wrap("Привіт, світ".as_bytes(), "message.txt", true, false, false);
+        let text = crate::filedata::wrap("Привіт, світ! Як справи у вас?".as_bytes(), "message.txt", true, false, false);
         let l = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
         let x = signal_with(&[&text], &l, CODEC_FILE, "fsk16", Some(0.1));
         let p = TxParams::new("fsk16", None, None, None).unwrap();
@@ -430,7 +431,8 @@ mod tests {
     /// its blocks say Repeat (the apps: "Already received"), as the other modems do.
     #[test]
     fn the_same_text_again_after_a_gap_is_a_repeat() {
-        let text = crate::filedata::wrap(b"CQ CQ", "message.txt", true, false, false);
+        // (too long for a short record: the long blocks' repeat; the short one's below)
+        let text = crate::filedata::wrap(b"CQ CQ CQ de Phonon, the long way", "message.txt", true, false, false);
         let l = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
         let one = signal(&[&text], &l, CODEC_FILE, "fsk16");
         let gap = vec![0.0; (END_BLOCKS as usize + 1) * mfsk::block_samples(4, mfsk::Block::Long)];
@@ -534,5 +536,32 @@ mod tests {
         let mut texts: Vec<String> = done.iter().map(text_of).collect();
         texts.sort();
         assert_eq!(texts, vec!["a longer text sent the old way", "first", "second"]);
+    }
+
+    /// The transmitter's short block (TX-23, PROTOCOL 19.5): a text that fits a record goes
+    /// out as ONE short block on every mode (fsk16 1.376 s instead of 4.304), received as
+    /// the same object the app sent; with a repair fraction 2 identical short blocks, the
+    /// second skipped without a word.
+    #[test]
+    fn a_short_text_through_the_transmitter() {
+        let l = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+        for (sf, modem, t) in [(4, "fsk16", "Привіт, світ"), (6, "fsk64", "CQ de Phonon"), (8, "fsk256", "73!")] {
+            let text = crate::filedata::wrap(t.as_bytes(), "message.txt", true, false, false);
+            let x = signal(&[&text], &l, CODEC_FILE, modem);
+            assert_eq!(x.len(), (0.6 * 48000.0) as usize + mfsk::block_samples(sf, Block::Short), "{modem}");
+            let (_, done) = receive(&x);
+            assert_eq!(done.len(), 1, "{modem}: {done:?}");
+            let r = done[0].result.as_ref().unwrap();
+            assert!(r.ok() && r.fec == SHORT_FEC);
+            assert_eq!(r.objects[&0].as_deref(), Some(text.as_slice()), "{modem}");
+        }
+        let text = crate::filedata::wrap("Привіт, світ".as_bytes(), "message.txt", true, false, false);
+        let x = signal_with(&[&text], &l, CODEC_FILE, "fsk16", Some(0.1));
+        assert_eq!(x.len(), (0.6 * 48000.0) as usize + 2 * mfsk::block_samples(4, Block::Short));
+        let (ev, done) = receive(&x);
+        assert_eq!(done.len(), 1, "{done:?}");
+        assert_eq!(done[0].result.as_ref().unwrap().objects[&0].as_deref(), Some(text.as_slice()));
+        assert!(!ev.iter().any(|e| matches!(e, StreamEvent::Rx(Event::Repeat { .. }))));
+        assert_eq!(ev.iter().filter(|e| matches!(e, StreamEvent::Rx(Event::Preamble { .. }))).count(), 1);
     }
 }

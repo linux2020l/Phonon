@@ -1124,7 +1124,8 @@ received from any one of its blocks.
   repair blocks) are skipped without an event; the same picture after the gap: Repeat.
   Packets of an incomplete transmission stay in the memory of pictures (15).
 - Transmitter policy as 9 (repair 10 %; a one-packet text goes out in ONE block since
-  TX-21, two before, either one enough).
+  TX-21, two before, either one enough; since TX-23 a text that fits a record in short
+  blocks, 19.5).
 
 ### 19.5 The short block: a compact text record (normative)
 
@@ -1172,10 +1173,14 @@ the record's CRC field stands in for the image id, and its state is not kept in 
 pictures (15). A repeat is the same record bytes: right after (within 2 short block lengths
 of the last one) skipped without an event, after a gap Repeat.
 
-**Transmitter policy**: a text that is neither signed nor sealed (11.2, 11.3) goes out as
-short blocks when it fits: UTF-8 if it is at most 21 bytes, else KOI8-U if every character
-has a byte there and it is at most 21 bytes; anything else in long blocks (19.3). (The
-core's transmitter sends short blocks from TX-23, coming: step 4.)
+**Transmitter policy** (since TX-23): a text that is neither signed nor sealed (11.2, 11.3)
+goes out as short blocks when it fits: UTF-8 if it is at most 21 bytes, else KOI8-U if every
+character has a byte there and it is at most 21 bytes; anything else in long blocks (19.3).
+The core decides by the object itself: one file object that is exactly 11.1's wrapped text
+named `message.txt` (what the apps send for a text, and what the receiver rebuilds), so a
+signed, sealed, voice or named file never qualifies. As many short blocks as the long path
+would send (1; 2 with a repair fraction the user chose; a "send more" round's count), each
+the same record.
 
 Locked by the vectors `koi8u_upper` (bytes 0x80..0xFF as UTF-8 text), `mfsk_record_utf8`
 ("Привіт, 73!"), `mfsk_record_koi8u` ("Їжак Ґава є: Phonon", 28 bytes in UTF-8, 19 in

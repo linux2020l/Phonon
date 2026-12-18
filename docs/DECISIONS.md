@@ -554,6 +554,14 @@ delivering the text as a new event kind (every app would need it). **Evidence**:
 `finds_a_short_block`, `short_and_long_back_to_back` (-3, 10, 40 dB), `stream_mfsk`
 `a_short_block_text` (each SF, both charsets), `short_repeats_known_by_content`,
 `short_and_long_mixed`.
+**Its transmitter** (TX-23, 2026-12-18): `tx::short_record` decides from the object itself:
+an M-FSK modem and one file object equal to `filedata::wrap(text, "message.txt", text)`
+(the object the receiver rebuilds: re-wrapping and comparing rules out signed, sealed,
+voice and named files without listing them) whose text fits a record. The part's block
+count stays the long path's (1; 2 with a user repair fraction, the second skipped by the
+receiver as the tail), each block the same record. **Evidence**: `tx::tests::short_record_policy`,
+`stream_mfsk` `a_short_text_through_the_transmitter` (each SF; fsk16 1.376 s on air instead
+of 4.304); `tx_check hash` vs TX-22: 415 / 415 identical, 18 new M-FSK lines.
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,

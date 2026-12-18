@@ -396,7 +396,8 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   known by content). The transmitter sends it for an unsigned, unsealed text that fits, else
   today's path; the apps get an ordinary text. PROTOCOL 19.5 + vectors (code table, block
   symbols, both charsets) + DECISIONS, a short M-FSK case in tx_check (**done 2026-12-18**: the
-  code, PROTOCOL 19.5 and vectors, the receiver RX-39; **left**: the transmitter, TX-23). The
+  code, PROTOCOL 19.5 and vectors, the receiver RX-39, the transmitter TX-23; left: live
+  tests with the rebuilt apps, after ultrasonic FSK). The
   **Capacity decided (the author, 2026-12-18): ONE short code, K 192 at rate 1/3** (21 bytes
   of text, fsk16 1.4 s, fsk64 4.0 s, fsk256 12.8 s): the same thresholds as K 128 at 0.5 dB
   resolution, K 256 loses ~1 dB on fm / HF at SF 6 (E63). Postponed, no date: two short codes

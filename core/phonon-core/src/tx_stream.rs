@@ -46,6 +46,8 @@ enum Piece {
 struct Part {
     /// None: an M-FSK part (plan.params.mfsk_sf())
     modem: Option<RxModem>,
+    /// an M-FSK part sent as short blocks: their one record (tx::short_record)
+    short: Option<[u8; crate::mfsk::RECORD_BYTES]>,
     block_samples: usize,
     plan: tx::PartPlan,
 }
@@ -126,8 +128,10 @@ impl TxStream {
         for (pi, plan) in plans.into_iter().enumerate() {
             let pp = &plan.params;
             if pp.mfsk_sf().is_some() {
-                // M-FSK (experimental): one codeword a block, numbered within the round
-                let (bs, n) = (pp.block_samples(), plan.n_blocks());
+                // M-FSK (experimental): one codeword a block, numbered within the round; a
+                // short text: short blocks, each its record (PROTOCOL 19.5)
+                let short = tx::short_record(objects, l, pp);
+                let (bs, n) = (tx::mfsk_block_samples(objects, l, pp), plan.n_blocks());
                 if n > u16::MAX as usize {
                     return Err(TxError::TooManyBlocks(n));
                 }
@@ -140,7 +144,7 @@ impl TxStream {
                 pieces.push(Piece::Mfsk { part: pi, first: 0, n });
                 at += n * bs;
                 block_index += n;
-                s.parts.push(Part { modem: None, block_samples: bs, plan });
+                s.parts.push(Part { modem: None, short, block_samples: bs, plan });
                 continue;
             }
             let m = pp.modem_obj();
@@ -178,7 +182,7 @@ impl TxStream {
                 segment += 1;
             }
             block_index += n_blocks;
-            s.parts.push(Part { modem: Some(m), block_samples: bs, plan });
+            s.parts.push(Part { modem: Some(m), short: None, block_samples: bs, plan });
         }
         let lp = &part_list.last().unwrap().params;
         let postamble = if lp.mfsk_sf().is_some() { None } else { lp.postamble_kind() };
@@ -247,7 +251,10 @@ impl TxStream {
             let n = q.plan.n_blocks();
             if block < first + n {
                 if q.modem.is_none() {
-                    return Some(self.mfsk_message(q, block - first));
+                    return Some(match q.short {
+                        Some(r) => r.to_vec(),
+                        None => self.mfsk_message(q, block - first),
+                    });
                 }
                 return Some(q.plan.block(block - first, self.codec, self.image_id));
             }
@@ -279,7 +286,10 @@ impl TxStream {
         if let Piece::Mfsk { part, first, n } = &self.pieces[i] {
             let q = &self.parts[*part];
             let sf = q.plan.params.mfsk_sf().expect("an M-FSK part");
-            let x = crate::mfsk::modulate_block(&self.mfsk_message(q, first + j), sf, crate::mfsk::Block::Long).expect("127 bytes");
+            let x = match q.short {
+                Some(r) => crate::mfsk::modulate_block(&r, sf, crate::mfsk::Block::Short),
+                None => crate::mfsk::modulate_block(&self.mfsk_message(q, first + j), sf, crate::mfsk::Block::Long),
+            }.expect("the block's message length");
             debug_assert_eq!(x.len(), q.block_samples);
             return Ok((x, j + 1 == *n));
         }
