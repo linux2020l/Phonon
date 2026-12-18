@@ -153,10 +153,30 @@
   "len": 206592,
   "sha256": "119f3c7a630c747608b1b4a6036ba2a7ccfd9b62dd945842d2e2cf35b8218ef3"
  },
+ "fsk16_short_block": {
+  "head": [
+   0.0,
+   0.001066958,
+   0.004220435,
+   0.009319439
+  ],
+  "len": 66048,
+  "sha256": "9d755f8ee53a4ee4c068df5464e16caad3b11b81f328daa173c41bf35d0544b8"
+ },
+ "fsk16_short_symbols": {
+  "head": "0001000e000a000c0005000300080002",
+  "len": 344,
+  "sha256": "720d26e70afe3fd16cf22483cb8dcf154b2d267b82fb83d68af02c1619edb729"
+ },
  "fsk16_symbols": {
   "head": "00080003000a0001000e000c00050001",
   "len": 1076,
   "sha256": "c678e4b7c6a8db611774554de50ca13b620f798ba059192b082f850b6a43e289"
+ },
+ "fsk256_short_symbols": {
+  "head": "001200ed00a400c9005b003600800022",
+  "len": 200,
+  "sha256": "bfdaee17e1f3ce37e0bc4de3fc3082a6741a0c33c8808b1edf6aa1d7aaa27dc7"
  },
  "fsk256_symbols": {
   "head": "0080003600a4001200ed00c9005b0018",
@@ -172,6 +192,11 @@
   ],
   "len": 49152,
   "sha256": "62a8b81be32f1ea74a1a1cc8ac9a559e89243342f6ed7121a83e976d49c7149f"
+ },
+ "fsk64_short_symbols": {
+  "head": "0004003b002900320016000d00200008",
+  "len": 248,
+  "sha256": "8ec4c3c68ac5292f75e1565493788e76a058ea3e2f24a16a69b1f26a4dc7b01a"
  },
  "fsk64_symbols": {
   "head": "0020000d00290004003b003200160006",
@@ -249,6 +274,11 @@
   "head": "16f5d4b317f6d5b418f7d6b519f8d7b6",
   "len": 1020,
   "sha256": "f75c5425d588d7a7c9e795e004dead8f0f959ae7aa5aeab4c36faaf876500c24"
+ },
+ "koi8u_upper": {
+  "head": "e29480e29482e2948ce29490e29494e2",
+  "len": 304,
+  "sha256": "543936a11ff3c9efbbeb11f85ba47640d3127893ac645ab7ba76991bf15ea7a9"
  },
  "ldpc_ldpc": {
   "head": "161718191a1b1c1d1e1f202122232425",
@@ -339,6 +369,16 @@
   "head": "000ea000f00401beef02001388012c00",
   "len": 127,
   "sha256": "dd512f98c29e9eaa7d8f8ea2805f76459972434ee8e23be22f60bf7c1450a4bf"
+ },
+ "mfsk_record_koi8u": {
+  "head": "33b7d6c1cb20bdc1d7c120a43a205068",
+  "len": 24,
+  "sha256": "54aff548b6c997118b0097cf7ef6514315ccadbf5b3a88d3f6fc2f56590f2911"
+ },
+ "mfsk_record_utf8": {
+  "head": "11d09fd180d0b8d0b2d196d1822c2037",
+  "len": 24,
+  "sha256": "ed268d708b4da98cd89a240dab80cc53991cd3c57dfb6fe07213d403ea4e5ce6"
  },
  "ofdm_air_1024qam": {
   "head": [

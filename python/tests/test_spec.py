@@ -594,3 +594,56 @@ def test_mfsk_from_spec():
             q = np.rint(x16 * 2 ** 24).astype("<i4").tobytes()
             assert len(x16) == stored["fsk16_block"]["len"]
             assert sha(q) == stored["fsk16_block"]["sha256"]
+
+
+def test_short_mfsk_from_spec():
+    """PROTOCOL 19.5 from its text: KOI8-U (Python's own codec, RFC 2319), the compact text
+    record in both charsets with the transmitter's choice (UTF-8 if it fits in 21 bytes,
+    else KOI8-U), its CRC-16 over bytes 0..22, the short192 codeword's interleaver over
+    576 bits, the short block's arrays and frame for each SF, and the fsk16 short block's
+    audio; compared with the core's stored vectors."""
+    import hashlib
+    import json
+    from pathlib import Path
+    stored = json.loads((Path(__file__).resolve().parents[2] / "core/phonon-core/tests/vectors.json").read_text())
+    sha = lambda b: hashlib.sha256(b).hexdigest()
+    assert sha(bytes(range(0x80, 0x100)).decode("koi8_u").encode()) == stored["koi8u_upper"]["sha256"]
+
+    def record(text):
+        raw, charset = text.encode("utf-8"), 0
+        if len(raw) > 21:
+            raw, charset = text.encode("koi8_u"), 1
+        assert len(raw) <= 21
+        body = bytes([(0 << 6) | (charset << 5) | len(raw)]) + raw + bytes(21 - len(raw))
+        return body + crc16(body).to_bytes(2, "big"), charset
+
+    rec, cs = record("Привіт, 73!")
+    assert cs == 0 and sha(rec) == stored["mfsk_record_utf8"]["sha256"]
+    rec, cs = record("Їжак Ґава є: Phonon")
+    assert cs == 1 and len(rec) == 24 and sha(rec) == stored["mfsk_record_koi8u"]["sha256"]
+    cw = core.ldpc_encode(rec, "short192")
+    assert len(cw) == 72
+    bit = lambda b: (cw[b // 8] >> (7 - b % 8)) & 1
+    perm, x = list(range(576)), (0xE60 * 2654435761 + 576) % 2 ** 32
+    for i in range(575, 0, -1):
+        x ^= (x << 13) & M32
+        x ^= x >> 17
+        x ^= (x << 5) & M32
+        perm[i], perm[x % (i + 1)] = perm[x % (i + 1)], perm[i]
+    costas = ((0, 6, 4, 5, 2, 1, 3), (6, 3, 1, 2, 4, 0, 5), (4, 6, 3, 2, 0, 5, 1), (1, 5, 0, 2, 3, 6, 4))
+    for name, sf in (("fsk16", 4), ("fsk64", 6), ("fsk256", 8)):
+        m, n = 2 ** sf, -(-576 // sf)
+        tone_of = {s ^ (s >> 1): s for s in range(m)}
+        air = [bit(perm[i]) if i < 576 else 0 for i in range(n * sf)]
+        data_syms = [tone_of[int("".join(map(str, air[j * sf:(j + 1) * sf])), 2)] for j in range(n)]
+        frame = []
+        for a in range(4):
+            frame += [(2 * c + 1) * m // 14 for c in costas[a]] + data_syms[n * a // 4:n * (a + 1) // 4]
+        assert sha(b"".join(s.to_bytes(2, "big") for s in frame)) == stored[f"{name}_short_symbols"]["sha256"], name
+        if sf == 4:
+            t = np.arange(24 * m)
+            x16 = np.concatenate([np.cos(2 * np.pi * (1500 + (s - m / 2) * 2000 / m) / 48000 * t) for s in frame])
+            x16 = _fade(x16, 48)
+            q = np.rint(x16 * 2 ** 24).astype("<i4").tobytes()
+            assert len(x16) == stored["fsk16_short_block"]["len"] == 172 * 384
+            assert sha(q) == stored["fsk16_short_block"]["sha256"]

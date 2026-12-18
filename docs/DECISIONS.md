@@ -512,6 +512,29 @@ A B B A (a quarter-block shift still lines up two arrays: 16 cells, 212 / 240); 
 only the short block changed (keeps the long block's repeat). **Cost**: none on air
 (the same 28 symbols); M-FSK recordings made before TX-22 no longer decode (no backward
 compatibility before the freeze).
+**The short block and its record** (2026-12-18, the author's design; PROTOCOL 19.5; ROADMAP
+"Short texts" (b)): one short192 codeword (24 bytes, 576 bits) with 19.2's interleaver rule
+over 576 bits and its own four Costas arrays (E65), which name the block to the receiver.
+The 24 bytes: byte 0 = format (2 bits) | charset (1 bit: UTF-8 / KOI8-U) | length (5 bits,
+at most 21); the text; zeros to byte 21; CRC-16/CCITT-FALSE (start 0xFFFF) of bytes 0..22
+at a fixed place, bytes 22-23. **Why**: a 10-byte text took a 2040-bit block (fsk16 4.3 s,
+fsk256 36 s); the short block takes 1.4 / 4.0 / 12.8 s and is 1-1.5 dB more sensitive (E63:
+rate 1/3). KOI8-U makes a Cyrillic letter one byte (21 Ukrainian letters instead of 10);
+RFC 2319's table (as Python's `koi8_u`), not WHATWG's, which puts Belarusian ў / Ў at 0xAE /
+0xBE: so the core holds the 128 upper code points itself (generated from Python's codec,
+checked by test_spec) instead of encoding_rs. The CRC's non-zero start rejects the all-zero
+message that silence decodes to (E63); its fixed place makes the padding part of the
+checked bytes. Transmitter policy: UTF-8 if it fits, else KOI8-U, else long blocks; only
+for a text neither signed nor sealed (no room for a signature). **Rejected**: a file name,
+transmission id or block number (repeats known by content; 21 bytes are the whole point);
+a per-length pattern or length hypotheses (too many decodes, E63); the CRC right after the
+text (moves with the length, the padding unchecked). **Cost**: a second code,
+interleaver and pattern set in the core; the receiver's second template (step 3, RX-39);
+3 bytes of 24 for the record's header and CRC. **Evidence**: `mfsk::tests::short_record`,
+`short_block_threshold` (genie timing, ideal channel: 6 / 6 one dB over E63's thresholds,
+0 / 6 four under), `round_trip_clean` for both blocks; vectors `mfsk_record_*`,
+`koi8u_upper`, `fsk*_short_symbols`, `fsk16_short_block`, rebuilt from PROTOCOL's text by
+test_spec.
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,

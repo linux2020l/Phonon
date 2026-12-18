@@ -188,7 +188,7 @@ impl TxParams {
 
     pub fn block_samples(&self) -> usize {
         if let Some(sf) = self.mfsk_sf() {
-            return mfsk::block_samples(sf);
+            return mfsk::block_samples(sf, mfsk::Block::Long);
         }
         self.modem_obj().samples_for_bytes(self.block_bytes())
     }

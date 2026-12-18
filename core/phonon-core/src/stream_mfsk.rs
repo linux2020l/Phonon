@@ -116,7 +116,7 @@ impl MfskListener {
             self.block(f, out);
         }
         let ended = self.session.as_ref()
-            .is_some_and(|s| self.fed > s.end + END_BLOCKS * mfsk::block_samples(s.sf) as i64);
+            .is_some_and(|s| self.fed > s.end + END_BLOCKS * mfsk::block_samples(s.sf, mfsk::Block::Long) as i64);
         if ended {
             self.finish(out);
         }
@@ -154,8 +154,8 @@ impl MfskListener {
             // a block of the transmission just completed, no gap before it (the same gap
             // that would have ended it): its tail, nothing new and nothing to say
             if let Some((id, sf, end)) = self.tail.as_mut() {
-                if *id == pkt.image_id && *sf == f.sf && f.start <= *end + END_BLOCKS * mfsk::block_samples(f.sf) as i64 {
-                    *end = (*end).max(f.start + mfsk::block_samples(f.sf) as i64);
+                if *id == pkt.image_id && *sf == f.sf && f.start <= *end + END_BLOCKS * mfsk::block_samples(f.sf, mfsk::Block::Long) as i64 {
+                    *end = (*end).max(f.start + mfsk::block_samples(f.sf, mfsk::Block::Long) as i64);
                     return;
                 }
             }
@@ -174,7 +174,7 @@ impl MfskListener {
         }
         let sess = self.session.as_mut().unwrap();
         sess.blocks += 1;
-        sess.end = sess.end.max(f.start + mfsk::block_samples(f.sf) as i64);
+        sess.end = sess.end.max(f.start + mfsk::block_samples(f.sf, mfsk::Block::Long) as i64);
         let modem = mfsk::name_of(f.sf).to_string();
         let header = Header {
             modem: modem.clone(), fec: mfsk::FEC.into(), depth: 1, n_blocks: 1, first_block: h.block_no,
@@ -352,7 +352,7 @@ mod tests {
         let text = crate::filedata::wrap(b"CQ CQ", "message.txt", true, false, false);
         let l = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
         let one = signal(&[&text], &l, CODEC_FILE, "fsk16");
-        let gap = vec![0.0; (END_BLOCKS as usize + 1) * mfsk::block_samples(4)];
+        let gap = vec![0.0; (END_BLOCKS as usize + 1) * mfsk::block_samples(4, mfsk::Block::Long)];
         let x: Vec<f64> = one.iter().chain(&gap).chain(&one).copied().collect();
         let (ev, done) = receive(&x);
         assert_eq!(done.len(), 1, "{done:?}");

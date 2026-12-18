@@ -191,11 +191,27 @@ pub fn vectors() -> Value {
     put("mfsk_description", bytes(&desc));
     let msg = mfsk::build_message(&bh, 1, 0xBEEF, 2, 5000, 300, &m[..mfsk::SYMBOL_BYTES]).unwrap();
     put("mfsk_message", bytes(&msg));
+    let long = mfsk::Block::Long;
     for &(name, sf, _) in &mfsk::MODEMS {
-        let syms = mfsk::frame_symbols(&mfsk::data_symbols(&msg, sf).unwrap(), sf);
+        let syms = mfsk::frame_symbols(&mfsk::data_symbols(&msg, sf, long).unwrap(), sf, long);
         put(&format!("{name}_symbols"), bytes(&syms.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<u8>>()));
     }
-    put("fsk16_block", signal(&mfsk::modulate_block(&msg, 4).unwrap()));
+    put("fsk16_block", signal(&mfsk::modulate_block(&msg, 4, long).unwrap()));
+
+    // the short M-FSK block (PROTOCOL 19.5): KOI8-U's upper half as UTF-8 text, a record in
+    // each charset (the transmitter's choice: UTF-8 if it fits, else KOI8-U), the KOI8-U
+    // record's frame per SF and its fsk16 audio
+    let upper: Vec<u8> = (0x80..=0xFFu8).collect();
+    put("koi8u_upper", bytes(mfsk::koi8u_decode(&upper).as_bytes()));
+    put("mfsk_record_utf8", bytes(&mfsk::build_record("Привіт, 73!").unwrap()));
+    let rec = mfsk::build_record("Їжак Ґава є: Phonon").unwrap();
+    put("mfsk_record_koi8u", bytes(&rec));
+    let short = mfsk::Block::Short;
+    for &(name, sf, _) in &mfsk::MODEMS {
+        let syms = mfsk::frame_symbols(&mfsk::data_symbols(&rec, sf, short).unwrap(), sf, short);
+        put(&format!("{name}_short_symbols"), bytes(&syms.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<u8>>()));
+    }
+    put("fsk16_short_block", signal(&mfsk::modulate_block(&rec, 4, short).unwrap()));
 
     // PROTOCOL 5 "Which": the header kind of every digital modem (the analog and neural
     // ones send the air header by their own rule)

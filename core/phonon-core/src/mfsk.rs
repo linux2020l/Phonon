@@ -27,6 +27,13 @@
 //!   half a block off matched 14 cells of one block and all 28 over two blocks back to back,
 //!   false candidates over the threshold near it in 234 of 240 trials; with four different
 //!   ones 1 of 240 (DESIGN E65; FT4 has four different arrays too).
+//! - The short block ([`Block::Short`], PROTOCOL 19.5): the same tones, Gray labels and
+//!   frame rule, but one short192 codeword (ldpc::short_code: 24 message bytes, 576 bits
+//!   sent), its own interleaver (the same rule over 0..576) and its own 4 arrays
+//!   ([`COSTAS_SHORT`]), which name it to the receiver. Its 24 bytes are a compact text
+//!   record ([`build_record`]): byte 0 = format (bits 7-6) | charset (bit 5, 0 UTF-8,
+//!   1 KOI8-U as RFC 2319) | length (bits 4-0, text bytes, at most 21); the text; zeros to
+//!   byte 21; CRC-16/CCITT-FALSE (start 0xFFFF) of bytes 0..22 big-endian in 22..24.
 //!
 //! Receiver behaviour (equivalent, not bit-exact): the audio mixed down by FC and low-passed
 //! to complex 4 kHz ([`Baseband`]); each symbol's M tone powers from one FFT of its 2 M
@@ -48,19 +55,71 @@ pub const SR: f64 = 48000.0;
 pub const FS4: f64 = 4000.0;
 pub const DECIM: usize = 12;
 pub const FEC: &str = "ldpc12";
+/// The long block's message bytes (one ldpc12 codeword).
 pub const MESSAGE_BYTES: usize = 127;
-pub const CODED_BITS: usize = ldpc::N;
-/// The block's 4 Costas arrays in frame order (A, B = A reversed, E, F: DESIGN E65, chosen
-/// among the 200 arrays of order 7 for the fewest coinciding cells at any shift).
+/// The long block's 4 Costas arrays in frame order (A, B = A reversed, E, F: DESIGN E65,
+/// chosen among the 200 arrays of order 7 for the fewest coinciding cells at any shift).
 pub const COSTAS: [[u8; 7]; N_ARRAYS] = [
     [3, 1, 4, 0, 6, 5, 2],
     [2, 5, 6, 0, 4, 1, 3],
     [6, 4, 0, 1, 3, 2, 5],
     [1, 4, 5, 0, 2, 6, 3],
 ];
+/// The short block's 4 arrays (DESIGN E65, coordinate descent over the 200 arrays: at most 5
+/// of 28 cells coincide at any shift with two short blocks back to back or with a long
+/// block, so neither block's template fits the other's frame).
+pub const COSTAS_SHORT: [[u8; 7]; N_ARRAYS] = [
+    [0, 6, 4, 5, 2, 1, 3],
+    [6, 3, 1, 2, 4, 0, 5],
+    [4, 6, 3, 2, 0, 5, 1],
+    [1, 5, 0, 2, 3, 6, 4],
+];
 pub const K: usize = 7;
 pub const N_ARRAYS: usize = 4;
 pub const SFS: [u32; 3] = [4, 6, 8];
+
+/// The two blocks of PROTOCOL 19: the long one (any content, 19.2 / 19.3) and the short one
+/// (a compact text record, 19.5). The receiver tells them by their Costas arrays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Block {
+    Long,
+    Short,
+}
+
+impl Block {
+    /// The codeword's bits on air: 2040 (ldpc12) or 576 (short192).
+    pub fn coded_bits(self) -> usize {
+        match self {
+            Block::Long => ldpc::N,
+            Block::Short => crate::ldpc_nr::SHORT192.n_tx,
+        }
+    }
+
+    /// Message bytes in: 127 or 24.
+    pub fn message_bytes(self) -> usize {
+        self.code().message_bytes()
+    }
+
+    pub fn costas(self) -> &'static [[u8; 7]; N_ARRAYS] {
+        match self {
+            Block::Long => &COSTAS,
+            Block::Short => &COSTAS_SHORT,
+        }
+    }
+
+    pub fn code(self) -> &'static ldpc::Code {
+        match self {
+            Block::Long => ldpc::code_of(FEC).expect("ldpc12 exists"),
+            Block::Short => ldpc::short_code(),
+        }
+    }
+
+    /// The bit interleaver of this block's length ([`permutation`]), built once.
+    pub fn permutation(self) -> &'static [usize] {
+        static P: [std::sync::OnceLock<Vec<usize>>; 2] = [std::sync::OnceLock::new(), std::sync::OnceLock::new()];
+        P[self as usize].get_or_init(|| permutation(self.coded_bits()))
+    }
+}
 
 pub fn tones(sf: u32) -> usize {
     1 << sf
@@ -71,19 +130,19 @@ pub fn samples_per_symbol(sf: u32) -> usize {
     tones(sf) * (SR / BAND_HZ) as usize
 }
 
-/// Data symbols of a block: ceil(2040 / SF).
-pub fn n_data(sf: u32) -> usize {
-    CODED_BITS.div_ceil(sf as usize)
+/// Data symbols of a block: ceil(coded bits / SF).
+pub fn n_data(sf: u32, b: Block) -> usize {
+    b.coded_bits().div_ceil(sf as usize)
 }
 
 /// Symbols of a block, the arrays included.
-pub fn n_symbols(sf: u32) -> usize {
-    n_data(sf) + N_ARRAYS * K
+pub fn n_symbols(sf: u32, b: Block) -> usize {
+    n_data(sf, b) + N_ARRAYS * K
 }
 
 /// Audio samples of one block at 48 kHz.
-pub fn block_samples(sf: u32) -> usize {
-    n_symbols(sf) * samples_per_symbol(sf)
+pub fn block_samples(sf: u32, b: Block) -> usize {
+    n_symbols(sf, b) * samples_per_symbol(sf)
 }
 
 pub fn gray(v: usize) -> usize {
@@ -97,13 +156,13 @@ pub fn costas_tone(c: u8, m: usize) -> usize {
 
 /// The frame: the arrays as (pattern, first symbol), and the frame position of every data
 /// symbol in order.
-pub fn layout(sf: u32) -> (Vec<(&'static [u8; 7], usize)>, Vec<usize>) {
-    let n = n_data(sf);
+pub fn layout(sf: u32, b: Block) -> (Vec<(&'static [u8; 7], usize)>, Vec<usize>) {
+    let n = n_data(sf, b);
     let mut arrays = Vec::with_capacity(N_ARRAYS);
     let mut data = Vec::with_capacity(n);
     let mut p = 0;
-    for i in 0..N_ARRAYS {
-        arrays.push((&COSTAS[i], p));
+    for (i, pat) in b.costas().iter().enumerate() {
+        arrays.push((pat, p));
         p += K;
         let len = n * (i + 1) / N_ARRAYS - n * i / N_ARRAYS;
         data.extend(p..p + len);
@@ -112,34 +171,29 @@ pub fn layout(sf: u32) -> (Vec<(&'static [u8; 7], usize)>, Vec<usize>) {
     (arrays, data)
 }
 
-/// The bit interleaver: Fisher-Yates over 0..2040 driven by xorshift32 seeded with
-/// (0xE60 * 2654435761 + 2040) mod 2^32 (as jscc::permutation, its own key). A fade or a
-/// burst takes whole symbols (SF bits each): spread, they land all over the codeword.
-pub fn permutation() -> &'static [usize] {
-    static P: std::sync::OnceLock<Vec<usize>> = std::sync::OnceLock::new();
-    P.get_or_init(|| {
-        let n = CODED_BITS;
-        let mut p: Vec<usize> = (0..n).collect();
-        let mut x = ((0xE60u64 * 2654435761 + n as u64) & 0xFFFF_FFFF) as u32;
-        for i in (1..n).rev() {
-            x ^= x << 13;
-            x ^= x >> 17;
-            x ^= x << 5;
-            p.swap(i, (x as usize) % (i + 1));
-        }
-        p
-    })
+/// The bit interleaver over 0..n (n = 2040 for the long block, 576 for the short one):
+/// Fisher-Yates driven by xorshift32 seeded with (0xE60 * 2654435761 + n) mod 2^32 (as
+/// jscc::permutation, its own key). A fade or a burst takes whole symbols (SF bits each):
+/// spread, they land all over the codeword. Kept per block by [`Block::permutation`].
+pub fn permutation(n: usize) -> Vec<usize> {
+    let mut p: Vec<usize> = (0..n).collect();
+    let mut x = ((0xE60u64 * 2654435761 + n as u64) & 0xFFFF_FFFF) as u32;
+    for i in (1..n).rev() {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        p.swap(i, (x as usize) % (i + 1));
+    }
+    p
 }
 
-fn code() -> &'static ldpc::Code {
-    ldpc::code_of(FEC).expect("ldpc12 exists")
-}
-
-/// 127 message bytes -> the N data symbols (tone numbers). None: not 127 bytes.
-pub fn data_symbols(message: &[u8], sf: u32) -> Option<Vec<u16>> {
-    let cw = code().encode(message)?;
-    let bit = |b: usize| (cw[b / 8] >> (7 - b % 8)) & 1;
-    let perm = permutation();
+/// The block's message bytes (127 or 24) -> its N data symbols (tone numbers). None: the
+/// wrong length.
+pub fn data_symbols(message: &[u8], sf: u32, b: Block) -> Option<Vec<u16>> {
+    let cw = b.code().encode(message)?;
+    let bit = |i: usize| (cw[i / 8] >> (7 - i % 8)) & 1;
+    let perm = b.permutation();
+    let n_bits = b.coded_bits();
     let m = tones(sf);
     // the inverse Gray label: the tone whose gray() is g
     let mut tone_of = vec![0u16; m];
@@ -147,22 +201,22 @@ pub fn data_symbols(message: &[u8], sf: u32) -> Option<Vec<u16>> {
         tone_of[gray(s)] = s as u16;
     }
     let sfu = sf as usize;
-    Some((0..n_data(sf)).map(|k| {
+    Some((0..n_data(sf, b)).map(|k| {
         let mut g = 0;
         for j in 0..sfu {
             let i = k * sfu + j;
-            let b = if i < CODED_BITS { bit(perm[i]) } else { 0 };
-            g = (g << 1) | b as usize;
+            let v = if i < n_bits { bit(perm[i]) } else { 0 };
+            g = (g << 1) | v as usize;
         }
         tone_of[g]
     }).collect())
 }
 
-/// Data symbols -> the whole frame, the Costas arrays in place.
-pub fn frame_symbols(data: &[u16], sf: u32) -> Vec<u16> {
+/// Data symbols -> the whole frame, the block's Costas arrays in place.
+pub fn frame_symbols(data: &[u16], sf: u32, b: Block) -> Vec<u16> {
     let m = tones(sf);
-    let (arrays, pos) = layout(sf);
-    let mut out = vec![0u16; n_symbols(sf)];
+    let (arrays, pos) = layout(sf, b);
+    let mut out = vec![0u16; n_symbols(sf, b)];
     for (&p, &s) in pos.iter().zip(data) {
         out[p] = s;
     }
@@ -194,9 +248,9 @@ pub fn modulate(symbols: &[u16], sf: u32) -> Vec<f64> {
     out
 }
 
-/// One block's audio: 127 message bytes in.
-pub fn modulate_block(message: &[u8], sf: u32) -> Option<Vec<f64>> {
-    Some(modulate(&frame_symbols(&data_symbols(message, sf)?, sf), sf))
+/// One block's audio: its message bytes (127 or 24) in.
+pub fn modulate_block(message: &[u8], sf: u32, b: Block) -> Option<Vec<f64>> {
+    Some(modulate(&frame_symbols(&data_symbols(message, sf, b)?, sf, b), sf))
 }
 
 // ------------------------------------------------------------------ the modems by name
@@ -362,6 +416,114 @@ pub fn file_layout(d: &Description, obj0_len: Option<u32>) -> Option<crate::head
         _ => return None,
     };
     Some(crate::header::Layout { mode: crate::picture::LAYOUT_FILE, width: n, height: 0, cols: 1, rows: 1 })
+}
+
+// ------------------------------------------------------------------ the short block's record (19.5)
+
+/// The short block's message, the compact text record: 24 bytes (short192's K / 8).
+pub const RECORD_BYTES: usize = 24;
+/// Text bytes a record holds at most (24 less byte 0 and the CRC-16).
+pub const RECORD_TEXT_MAX: usize = 21;
+/// The only record format this receiver reads (byte 0 bits 7-6).
+pub const RECORD_FORMAT: u8 = 0;
+
+/// The text's charset (byte 0 bit 5). KOI8-U makes a Cyrillic letter one byte, so a
+/// Ukrainian text of 21 letters fits where UTF-8 would hold 10.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Charset {
+    Utf8 = 0,
+    Koi8u = 1,
+}
+
+/// KOI8-U (RFC 2319) bytes 0x80..0xFF as Unicode; below 0x80 it is ASCII. Generated from
+/// Python's koi8_u codec (RFC 2319: 0xAE and 0xBE are box drawing; WHATWG's "KOI8-U",
+/// encoding_rs's, puts Belarusian letters there, so it is not used); test_spec checks it.
+const KOI8U_HIGH: [u16; 128] = [
+    0x2500, 0x2502, 0x250C, 0x2510, 0x2514, 0x2518, 0x251C, 0x2524, 0x252C, 0x2534, 0x253C,
+    0x2580, 0x2584, 0x2588, 0x258C, 0x2590, 0x2591, 0x2592, 0x2593, 0x2320, 0x25A0, 0x2219,
+    0x221A, 0x2248, 0x2264, 0x2265, 0x00A0, 0x2321, 0x00B0, 0x00B2, 0x00B7, 0x00F7, 0x2550,
+    0x2551, 0x2552, 0x0451, 0x0454, 0x2554, 0x0456, 0x0457, 0x2557, 0x2558, 0x2559, 0x255A,
+    0x255B, 0x0491, 0x255D, 0x255E, 0x255F, 0x2560, 0x2561, 0x0401, 0x0404, 0x2563, 0x0406,
+    0x0407, 0x2566, 0x2567, 0x2568, 0x2569, 0x256A, 0x0490, 0x256C, 0x00A9, 0x044E, 0x0430,
+    0x0431, 0x0446, 0x0434, 0x0435, 0x0444, 0x0433, 0x0445, 0x0438, 0x0439, 0x043A, 0x043B,
+    0x043C, 0x043D, 0x043E, 0x043F, 0x044F, 0x0440, 0x0441, 0x0442, 0x0443, 0x0436, 0x0432,
+    0x044C, 0x044B, 0x0437, 0x0448, 0x044D, 0x0449, 0x0447, 0x044A, 0x042E, 0x0410, 0x0411,
+    0x0426, 0x0414, 0x0415, 0x0424, 0x0413, 0x0425, 0x0418, 0x0419, 0x041A, 0x041B, 0x041C,
+    0x041D, 0x041E, 0x041F, 0x042F, 0x0420, 0x0421, 0x0422, 0x0423, 0x0416, 0x0412, 0x042C,
+    0x042B, 0x0417, 0x0428, 0x042D, 0x0429, 0x0427, 0x042A
+];
+
+/// Text -> KOI8-U bytes. None: a character KOI8-U does not have.
+pub fn koi8u_encode(text: &str) -> Option<Vec<u8>> {
+    text.chars().map(|c| {
+        if (c as u32) < 0x80 {
+            return Some(c as u8);
+        }
+        KOI8U_HIGH.iter().position(|&u| u as u32 == c as u32).map(|i| 0x80 + i as u8)
+    }).collect()
+}
+
+/// KOI8-U bytes -> text (every byte is a character).
+pub fn koi8u_decode(bytes: &[u8]) -> String {
+    bytes.iter().map(|&b| {
+        if b < 0x80 { b as char } else { char::from_u32(KOI8U_HIGH[b as usize - 0x80] as u32).expect("a char") }
+    }).collect()
+}
+
+/// The record of text bytes already in their charset: byte 0 = format (bits 7-6) |
+/// charset (bit 5) | length (bits 4-0); the text; zeros to byte 21; CRC-16/CCITT-FALSE
+/// (start 0xFFFF: an all-zero message, what silence decodes to, fails it) of bytes 0..22,
+/// big-endian in 22..24. None: more than 21 bytes.
+pub fn record(text: &[u8], charset: Charset) -> Option<[u8; RECORD_BYTES]> {
+    if text.len() > RECORD_TEXT_MAX {
+        return None;
+    }
+    let mut r = [0u8; RECORD_BYTES];
+    r[0] = (RECORD_FORMAT << 6) | ((charset as u8) << 5) | text.len() as u8;
+    r[1..1 + text.len()].copy_from_slice(text);
+    let crc = crate::crc::crc16_ccitt(&r[..RECORD_BYTES - 2], 0xFFFF);
+    r[RECORD_BYTES - 2..].copy_from_slice(&crc.to_be_bytes());
+    Some(r)
+}
+
+/// The record of a text (transmitter policy, PROTOCOL 19.5): UTF-8 if it fits in 21
+/// bytes, else KOI8-U if every character has a byte there and it fits. None: neither
+/// (the text goes out in long blocks).
+pub fn build_record(text: &str) -> Option<[u8; RECORD_BYTES]> {
+    record(text.as_bytes(), Charset::Utf8)
+        .or_else(|| record(&koi8u_encode(text)?, Charset::Koi8u))
+}
+
+/// What a decoded short block holds.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Record {
+    Text(String),
+    /// a sound record (CRC good) in a format this receiver does not know: "a newer
+    /// format: update"
+    Newer(u8),
+}
+
+/// The record read back. None: not 24 bytes, the CRC-16 is wrong, or a length over 21.
+/// UTF-8 that is not valid (no transmitter of ours sends it) comes with U+FFFD in place
+/// of the bad bytes rather than lost: the CRC says the bytes are the ones sent.
+pub fn parse_record(msg: &[u8]) -> Option<Record> {
+    if msg.len() != RECORD_BYTES {
+        return None;
+    }
+    let crc = u16::from_be_bytes([msg[RECORD_BYTES - 2], msg[RECORD_BYTES - 1]]);
+    if crc != crate::crc::crc16_ccitt(&msg[..RECORD_BYTES - 2], 0xFFFF) {
+        return None;
+    }
+    let format = msg[0] >> 6;
+    if format != RECORD_FORMAT {
+        return Some(Record::Newer(format));
+    }
+    let len = (msg[0] & 0x1F) as usize;
+    if len > RECORD_TEXT_MAX {
+        return None;
+    }
+    let text = &msg[1..1 + len];
+    Some(Record::Text(if msg[0] & 0x20 == 0 { String::from_utf8_lossy(text).into_owned() } else { koi8u_decode(text) }))
 }
 
 // ------------------------------------------------------------------ receiver
@@ -557,22 +719,23 @@ pub fn soft_bits(power: &[Vec<f64>], sf: u32) -> Vec<f64> {
     llr
 }
 
-/// The data symbols' tone powers -> the 127 message bytes, or None (the LDPC did not
-/// converge). Also the decoder's iterations.
-pub fn decode_powers(power: &[Vec<f64>], sf: u32) -> (Option<Vec<u8>>, u32) {
+/// The data symbols' tone powers -> the block's message bytes (127 or 24), or None (the
+/// LDPC did not converge). Also the decoder's iterations.
+pub fn decode_powers(power: &[Vec<f64>], sf: u32, b: Block) -> (Option<Vec<u8>>, u32) {
     let llr = soft_bits(power, sf);
-    let perm = permutation();
-    let mut cw = vec![0.0; CODED_BITS];
+    let perm = b.permutation();
+    let mut cw = vec![0.0; b.coded_bits()];
     for (i, &p) in perm.iter().enumerate() {
         cw[p] = llr.get(i).copied().unwrap_or(0.0).clamp(-50.0, 50.0);
     }
-    code().decode(&cw)
+    b.code().decode(&cw)
 }
 
 /// The data symbols' powers of a block whose symbol p starts at baseband sample t(p) with
 /// offset f(p) Hz.
-pub fn block_powers(z4: &[Complex64], sf: u32, t: impl Fn(f64) -> f64, f: impl Fn(f64) -> f64) -> Vec<Vec<f64>> {
-    let (_, pos) = layout(sf);
+pub fn block_powers(z4: &[Complex64], sf: u32, b: Block, t: impl Fn(f64) -> f64, f: impl Fn(f64) -> f64)
+                    -> Vec<Vec<f64>> {
+    let (_, pos) = layout(sf, b);
     let mut fft = SymbolFft::new(sf);
     let m = tones(sf);
     pos.iter().map(|&p| {
@@ -697,7 +860,7 @@ impl Detector {
 
     /// Frames from the first Costas cell to the last of a block.
     fn reach(&self) -> usize {
-        let (arrays, _) = layout(self.sf);
+        let (arrays, _) = layout(self.sf, Block::Long);
         4 * (arrays.last().expect("4 arrays").1 + K - 1)
     }
 
@@ -772,7 +935,7 @@ impl Detector {
 
     /// Score every frame whose block is normalised; try the candidates that are ripe.
     fn score_and_try(&mut self, end: bool) -> Vec<Found> {
-        let (arrays, _) = layout(self.sf);
+        let (arrays, _) = layout(self.sf, Block::Long);
         let reach = self.reach();
         let m = self.m as i64;
         let nu = self.nu as i64;
@@ -818,7 +981,7 @@ impl Detector {
     /// Half a block after the best pending candidate: its group, tried. Returns a Found
     /// with an empty message when nothing in the group decoded (dropped by push).
     fn try_ripe(&mut self, end: bool) -> Vec<Found> {
-        let half = 2 * n_symbols(self.sf);                  // frames in half a block
+        let half = 2 * n_symbols(self.sf, Block::Long);     // frames in half a block
         // the best candidate within half a block of the EARLIEST one: blocks back to back
         // are tried in their order, each about half a block after its start (the best of
         // all waited for the strongest block and held the ones before it)
@@ -826,7 +989,7 @@ impl Detector {
         let best_t = self.pending.iter().filter(|c| c.t <= first + half).max_by(|a, b| a.rank(b)).map(|c| c.t)
             .expect("the earliest at least");
         // ripe: every frame of the group scored, and the audio of its last block here
-        let need = (best_t + half + 4 * n_symbols(self.sf) + 8) * self.hop;
+        let need = (best_t + half + 4 * n_symbols(self.sf, Block::Long) + 8) * self.hop;
         if !end && (self.next_score < best_t + half || self.z_base + self.z.len() < need) {
             return vec![];
         }
@@ -846,7 +1009,7 @@ impl Detector {
             if let Some(f) = self.try_frame(c.t, c.score, c.o) {
                 // the block's own frames make no more candidates; an earlier block's stay
                 // (a block before it ends where this one starts, a symbol of slack)
-                let frames = 4 * n_symbols(self.sf);
+                let frames = 4 * n_symbols(self.sf, Block::Long);
                 let end_frame = c.t + frames - 4;
                 self.quiet_until = self.quiet_until.max(end_frame);
                 self.pending.retain(|p| p.t >= end_frame || p.t + frames <= c.t + 4);
@@ -858,7 +1021,7 @@ impl Detector {
 
     /// Refine, fit and decode the block whose first array starts at frame t, offset o.
     fn try_frame(&self, t: usize, score: f64, o: i64) -> Option<Found> {
-        let (arrays, _) = layout(self.sf);
+        let (arrays, _) = layout(self.sf, Block::Long);
         let bin = BAND_HZ / self.m as f64;
         let t0 = (t * self.hop) as f64;
         let f0 = o as f64 * bin / 2.0;
@@ -866,8 +1029,8 @@ impl Detector {
             .map(|&(pat, p0)| self.refine(t0 + (p0 * self.l) as f64, f0, pat)).collect();
         let (ta, tb, fa, fb) = fit_anchors(&est, &arrays, self.sf);
         let base = self.z_base as f64;
-        let power = block_powers(&self.z, self.sf, |p| ta + tb * p - base, |p| fa + fb * p);
-        let (msg, it) = decode_powers(&power, self.sf);
+        let power = block_powers(&self.z, self.sf, Block::Long, |p| ta + tb * p - base, |p| fa + fb * p);
+        let (msg, it) = decode_powers(&power, self.sf, Block::Long);
         msg.map(|message| Found { sf: self.sf, start: (ta * DECIM as f64).round() as i64, offset_hz: fa,
                                   score, message, iterations: it })
     }
@@ -1022,7 +1185,7 @@ mod tests {
     fn heard(msgs: &[Vec<u8>], sf: u32, df: f64, lead: f64, snr_db: f64, seed: u64) -> Vec<f64> {
         let mut x = vec![0.0; (lead * SR) as usize];
         for msg in msgs {
-            x.extend(modulate_shifted(&frame_symbols(&data_symbols(msg, sf).unwrap(), sf), sf, df));
+            x.extend(modulate_shifted(&frame_symbols(&data_symbols(msg, sf, Block::Long).unwrap(), sf, Block::Long), sf, df));
         }
         let power = crate::channel::active_power(&x);
         x.extend(vec![0.0; (2.0 * SR) as usize]);
@@ -1118,17 +1281,25 @@ mod tests {
 
     #[test]
     fn frame_and_sizes() {
-        assert_eq!((n_data(4), n_data(6), n_data(8)), (510, 340, 255));
+        let (l, s) = (Block::Long, Block::Short);
+        assert_eq!((n_data(4, l), n_data(6, l), n_data(8, l)), (510, 340, 255));
+        assert_eq!((n_data(4, s), n_data(6, s), n_data(8, s)), (144, 96, 72));
+        assert_eq!((l.message_bytes(), s.message_bytes()), (MESSAGE_BYTES, RECORD_BYTES));
         assert_eq!((samples_per_symbol(4), samples_per_symbol(8)), (384, 6144));
-        // blocks: 4.30 s, 11.78 s, 36.22 s
-        assert_eq!(block_samples(4), 538 * 384);
-        let (arrays, pos) = layout(6);
+        // long blocks: 4.30 s, 11.78 s, 36.22 s; short: 1.376 s, 3.968 s, 12.8 s
+        assert_eq!(block_samples(4, l), 538 * 384);
+        assert_eq!([4, 6, 8].map(|sf| block_samples(sf, s)), [172 * 384, 124 * 1536, 100 * 6144]);
+        let (arrays, pos) = layout(6, l);
         assert_eq!(arrays.iter().map(|a| a.1).collect::<Vec<_>>(), vec![0, 92, 184, 276]);
         assert_eq!(pos.len(), 340);
+        let (arrays, pos) = layout(6, s);
+        assert_eq!(arrays.iter().map(|a| a.1).collect::<Vec<_>>(), vec![0, 31, 62, 93]);
+        assert_eq!(pos.len(), 96);
         assert_eq!((0..7).map(|c| costas_tone(c, 16)).collect::<Vec<_>>(), vec![1, 3, 5, 8, 10, 12, 14]);
-        // the 4 arrays: all different, each a Costas array (every displacement (dt, dv) once)
-        for (i, a) in COSTAS.iter().enumerate() {
-            assert!(COSTAS.iter().enumerate().all(|(j, b)| i == j || a != b), "array {i} repeated");
+        // the 8 arrays: all different, each a Costas array (every displacement (dt, dv) once)
+        let all: Vec<&[u8; 7]> = COSTAS.iter().chain(COSTAS_SHORT.iter()).collect();
+        for (i, a) in all.iter().enumerate() {
+            assert!(all.iter().enumerate().all(|(j, b)| i == j || a != b), "array {i} repeated");
             let mut seen = std::collections::HashSet::new();
             for x in 0..K {
                 for y in x + 1..K {
@@ -1136,23 +1307,28 @@ mod tests {
                 }
             }
         }
-        let p = permutation();
-        let mut s = p.to_vec();
-        s.sort();
-        assert!(s.iter().enumerate().all(|(i, &v)| i == v), "a permutation");
+        for b in [l, s] {
+            let mut p = b.permutation().to_vec();
+            assert_eq!(p.len(), b.coded_bits());
+            p.sort();
+            assert!(p.iter().enumerate().all(|(i, &v)| i == v), "a permutation");
+        }
     }
 
     /// Clean audio, timing and frequency known: every mode gives the message back.
     #[test]
     fn round_trip_clean() {
-        for sf in SFS {
-            let msg = message(sf as u64);
-            let x = modulate_block(&msg, sf).unwrap();
-            let z = Baseband::all(&x);
-            let l = 2.0 * tones(sf) as f64;
-            let p = block_powers(&z, sf, |p| p * l, |_| 0.0);
-            let (got, _) = decode_powers(&p, sf);
-            assert_eq!(got.as_deref(), Some(msg.as_slice()), "SF{sf}");
+        for b in [Block::Long, Block::Short] {
+            for sf in SFS {
+                let msg = message(sf as u64)[..b.message_bytes()].to_vec();
+                let x = modulate_block(&msg, sf, b).unwrap();
+                assert_eq!(x.len(), block_samples(sf, b));
+                let z = Baseband::all(&x);
+                let l = 2.0 * tones(sf) as f64;
+                let p = block_powers(&z, sf, b, |p| p * l, |_| 0.0);
+                let (got, _) = decode_powers(&p, sf, b);
+                assert_eq!(got.as_deref(), Some(msg.as_slice()), "{b:?} SF{sf}");
+            }
         }
     }
 
@@ -1197,15 +1373,79 @@ mod tests {
             let mut ok = [0, 0];
             for seed in 0..6u64 {
                 let msg = message(seed);
-                let x = modulate_block(&msg, sf).unwrap();
+                let x = modulate_block(&msg, sf, Block::Long).unwrap();
                 let l = 2.0 * tones(sf) as f64;
                 for (i, snr) in [thr + 1.0, thr - 4.0].iter().enumerate() {
                     let z = Baseband::all(&noisy(&x, *snr, 100 + seed));
-                    let p = block_powers(&z, sf, |p| p * l, |_| 0.0);
-                    ok[i] += (decode_powers(&p, sf).0.as_deref() == Some(msg.as_slice())) as usize;
+                    let p = block_powers(&z, sf, Block::Long, |p| p * l, |_| 0.0);
+                    ok[i] += (decode_powers(&p, sf, Block::Long).0.as_deref() == Some(msg.as_slice())) as usize;
                 }
             }
             println!("SF{sf}: {} of 6 at {} dB, {} of 6 at {} dB", ok[0], thr + 1.0, ok[1], thr - 4.0);
+            assert!(ok[0] >= 5 && ok[1] <= 1, "SF{sf}: {ok:?}");
+        }
+    }
+
+    /// The record (PROTOCOL 19.5): the charset the transmitter picks, round trips, and what
+    /// the receiver refuses.
+    #[test]
+    fn short_record() {
+        let text = |r: Option<Record>| match r {
+            Some(Record::Text(t)) => t,
+            other => panic!("{other:?}"),
+        };
+        // ASCII and short Cyrillic: UTF-8 (bit 5 clear)
+        for t in ["", "CQ CQ de Phonon 73", "Привіт, 73!", "123456789012345678901"] {
+            let r = build_record(t).unwrap();
+            assert_eq!((r[0] & 0x20, (r[0] & 0x1F) as usize), (0, t.len()), "{t}");
+            assert_eq!(text(parse_record(&r)), t);
+        }
+        // 28 bytes of UTF-8, 19 of KOI8-U: KOI8-U, every Ukrainian letter
+        let t = "Їжак Ґава є: Phonon";
+        let r = build_record(t).unwrap();
+        assert_eq!((r[0] & 0x20, r[0] & 0x1F), (0x20, 19));
+        assert_eq!(text(parse_record(&r)), t);
+        let all = "АБВГҐДЕЄЖЗИІЇЙКЛМНОПРСТУФХЦЧШЩЬЮЯабвгґдеєжзиіїйклмнопрстуфхцчшщьюя";
+        assert_eq!(koi8u_decode(&koi8u_encode(all).unwrap()), all);
+        // neither fits, or a character KOI8-U lacks
+        assert_eq!(build_record("1234567890123456789012"), None);
+        assert_eq!(build_record("Їжак Ґава є: Phonon!!!"), None);
+        assert_eq!(build_record("日本語 日本語 日本語"), None);
+        // damaged, silence, a length over 21, a newer format
+        let mut bad = build_record("hello").unwrap();
+        bad[3] ^= 1;
+        assert_eq!(parse_record(&bad), None);
+        assert_eq!(parse_record(&[0u8; RECORD_BYTES]), None);
+        let with_crc = |b0: u8| {
+            let mut r = [0u8; RECORD_BYTES];
+            r[0] = b0;
+            let c = crate::crc::crc16_ccitt(&r[..22], 0xFFFF).to_be_bytes();
+            r[22..].copy_from_slice(&c);
+            r
+        };
+        assert_eq!(parse_record(&with_crc(22)), None);
+        assert_eq!(parse_record(&with_crc(0x80 | 3)), Some(Record::Newer(2)));
+        assert_eq!(parse_record(&build_record("hi").unwrap()[..23]), None);
+    }
+
+    /// The short block with genie timing on the ideal channel: decodes 1 dB over its
+    /// threshold (E63, -7.5 / -12 / -17 dB: 1.5 / 1 / 1 dB under the long block's), not
+    /// 4 dB under it.
+    #[test]
+    fn short_block_threshold() {
+        for (sf, thr) in [(4u32, -7.5), (6, -12.0), (8, -17.0)] {
+            let mut ok = [0, 0];
+            for seed in 0..6u64 {
+                let msg = message(seed)[..RECORD_BYTES].to_vec();
+                let x = modulate_block(&msg, sf, Block::Short).unwrap();
+                let l = 2.0 * tones(sf) as f64;
+                for (i, snr) in [thr + 1.0, thr - 4.0].iter().enumerate() {
+                    let z = Baseband::all(&noisy(&x, *snr, 200 + seed));
+                    let p = block_powers(&z, sf, Block::Short, |p| p * l, |_| 0.0);
+                    ok[i] += (decode_powers(&p, sf, Block::Short).0.as_deref() == Some(msg.as_slice())) as usize;
+                }
+            }
+            println!("short SF{sf}: {} of 6 at {} dB, {} of 6 at {} dB", ok[0], thr + 1.0, ok[1], thr - 4.0);
             assert!(ok[0] >= 5 && ok[1] <= 1, "SF{sf}: {ok:?}");
         }
     }

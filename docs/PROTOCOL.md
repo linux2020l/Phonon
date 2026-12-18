@@ -422,7 +422,7 @@ else BG1; kb = 10 on BG2 for K > 640, 22 on BG1; Z the smallest lifting size wit
 kb * Z >= K.)
 
 **short192**: K = 192, **576 bits sent** (72 bytes) instead of 2040, everything else as
-below. Not a packet code and no FEC id: the short M-FSK block (19.5, coming) uses it and
+below. Not a packet code and no FEC id: the short M-FSK block (19.5) uses it and
 names it by its own Costas arrays. 38.212 picks its Z with kb = 6 (K <= 192): Z = 32;
 the code keeps BG2's 10 information column blocks, so columns 192 .. 319 are fillers. No
 redundancy versions. Test vector `ldpc_short192` (24 message bytes, the vectors' message);
@@ -999,12 +999,14 @@ All computed by running the reference code (the Rust core), never typed in:
   picture (codec 4, 61x45 in 2 strips: its pixels, its stream, the same as a .jb2 file), analog meta frame, analog training values, analog
   block split, ultra shift-up of a known baseband, air pilot tone, the header kind of every
   modem (5 "Which"; TX-7), the M-FSK modems (19: a description, one block's 127 message
-  bytes with header C, its frame's tone numbers for each SF, the fsk16 block's audio). Bytes as SHA-256 + the
+  bytes with header C, its frame's tone numbers for each SF, the fsk16 block's audio; the
+  short block: KOI8-U's upper half, a record in each charset, its frame for each SF and its
+  fsk16 audio, 19.5). Bytes as SHA-256 + the
   first bytes; signals as SHA-256 of round(x * 2^24) (int32) + the first samples.
 - An independent implementation from this document's text: `python/tests/test_spec.py`
   (a black-and-white stream encoded from 10.3's text, regular LDPC H and encoder, the 5G NR bit layout and rate matching with every redundancy version, fountain, packet, header with own CRC-16 and RS, the robust header's
   hopping 4-FSK and `fsk4`, OFDM blocks, preambles, the M-FSK message, frames and fsk16
-  audio of 19), compared with the core.
+  audio of 19, the short block's record, KOI8-U, frames and fsk16 audio of 19.5), compared with the core.
 - sealed blob and signed v2 blob: the core's libsodium vectors (`crypto.rs`, `signing.rs`)
   and `python/tests/test_core_checks.py` (both ways with PyNaCl, an independent libsodium
   binding: layout and signature).
@@ -1033,7 +1035,8 @@ All computed by running the reference code (the Rust core), never typed in:
 A family of slow, robust modems for radios and HF (ROADMAP 4, DESIGN E59, E60, DECISIONS
 B19). **Experimental**: the definition may still change (16.2a). It has **no preamble,
 segment header or postamble**: every block carries its own sync (Costas arrays) and its own
-header inside its codeword (header C), so a receiver can begin at any block.
+header inside its codeword (header C; the short block of 19.5 a compact text record), so a
+receiver can begin at any block.
 
 ### 19.1 Modems
 
@@ -1116,3 +1119,55 @@ received from any one of its blocks.
   Packets of an incomplete transmission stay in the memory of pictures (15).
 - Transmitter policy as 9 (repair 10 %; a one-packet text goes out in ONE block since
   TX-21, two before, either one enough).
+
+### 19.5 The short block: a compact text record (normative)
+
+A block of its own for a short text (ROADMAP "Short texts" (b), DESIGN E62, E63, E65): the
+tones, Gray labels, modulation and frame rule of 19.2, with three differences:
+
+- **one short192 codeword** (7.2): the 24 bytes of the record below, 576 bits in the code's
+  air order;
+- **the interleaver** of 19.2 over 0..576: Fisher-Yates with the same xorshift32, seeded with
+  (0xE60 * 2654435761 + 576) mod 2^32; N = ceil(576 / SF) data symbols (144 / 96 / 72), a
+  quarter after each array as 19.2;
+- **its own 4 Costas arrays**, in frame order (0, 6, 4, 5, 2, 1, 3), (6, 3, 1, 2, 4, 0, 5),
+  (4, 6, 3, 2, 0, 5, 1), (1, 5, 0, 2, 3, 6, 4); pattern value c is tone floor((2 c + 1) M /
+  14) as 19.2. They tell the receiver which block it hears (no length field); with each
+  other and with the long block's at most 5 of 28 cells coincide at any shift (DESIGN E65).
+
+| modem | symbols | block | threshold, 3 kHz (E63: ideal / fm / HF) | the long block (E60, ideal) |
+|---|---|---|---|---|
+| fsk16 | 172 | 1.376 s | -7.5 / -5.5 / -2.5 dB | -6 dB, 4.304 s |
+| fsk64 | 124 | 3.968 s | -12 / -10 / -9 dB | -11 dB, 11.776 s |
+| fsk256 | 100 | 12.8 s | -17 / -14.5 / -14.5 dB | -16 dB, 36.224 s |
+
+**The record** (24 bytes):
+
+| offset | size | field | notes |
+|---|---|---|---|
+| 0 | 1 | format, charset, length | bits 7-6 `format` = 0; bit 5 `charset`: 0 UTF-8, 1 KOI8-U; bits 4-0 the text's length L in bytes, 0..21 |
+| 1 | L | text | in its charset |
+| 1 + L | 21 - L | padding | zeros (sent 0; covered by the CRC, otherwise ignored on receive) |
+| 22 | 2 | CRC | CRC-16/CCITT-FALSE (1: start 0xFFFF) of bytes 0..22, big-endian |
+
+KOI8-U is RFC 2319's (Python's `koi8_u`): bytes below 0x80 ASCII, 0xAE and 0xBE box
+drawing. WHATWG's "KOI8-U" (browsers, encoding_rs) puts Belarusian ў / Ў there: not this
+one. A Cyrillic letter is one byte, so 21 Ukrainian letters fit where UTF-8 holds 10. No
+file name, transmission id or block number: a repeat is known by its content.
+
+**Receiver validation**: the codeword decodes and the CRC matches, else the block is
+dropped (the start 0xFFFF fails the all-zero message, what silence decodes to); format = 0,
+else "a newer format: update" (16.2); L <= 21, else dropped. UTF-8 that is not valid (no
+transmitter of ours sends it) is shown with U+FFFD in place of the bad bytes. The text
+reaches the apps as an ordinary text message. (The core's receiver reads short blocks from
+RX-39, coming: step 3 of the ROADMAP item.)
+
+**Transmitter policy**: a text that is neither signed nor sealed (11.2, 11.3) goes out as
+short blocks when it fits: UTF-8 if it is at most 21 bytes, else KOI8-U if every character
+has a byte there and it is at most 21 bytes; anything else in long blocks (19.3). (The
+core's transmitter sends short blocks from TX-23, coming: step 4.)
+
+Locked by the vectors `koi8u_upper` (bytes 0x80..0xFF as UTF-8 text), `mfsk_record_utf8`
+("Привіт, 73!"), `mfsk_record_koi8u` ("Їжак Ґава є: Phonon", 28 bytes in UTF-8, 19 in
+KOI8-U), that record's frame for each SF (`fsk16_short_symbols`, ...) and its fsk16 audio
+(`fsk16_short_block`); rebuilt from this text by `python/tests/test_spec.py`.

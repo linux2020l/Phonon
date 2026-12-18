@@ -40,12 +40,17 @@ fn ldpc_full(fec: &str) -> PyResult<&'static ic::ldpc::FullCode> {
     ic::ldpc::full_of(fec).ok_or_else(|| PyValueError::new_err(format!("{fec:?} has no redundancy versions")))
 }
 
-/// A code by FEC name (ldpc::NAMES: the 5G NR codes, and the regular ones as "-reg").
+/// A code by FEC name (ldpc::NAMES: the 5G NR codes, and the regular ones as "-reg"), or
+/// "short192", the short M-FSK block's code (no FEC id, PROTOCOL 7.2).
 fn ldpc_code(fec: &str) -> PyResult<&'static ic::ldpc::Code> {
+    if fec == "short192" {
+        return Ok(ic::ldpc::short_code());
+    }
     ic::ldpc::code_of(fec).ok_or_else(|| PyValueError::new_err(format!("no LDPC code {fec:?}")))
 }
 
-/// The 255 bytes a codeword sends; rv 1..3: that redundancy version (5G NR codes only).
+/// The bytes a codeword sends (255; short192: 72); rv 1..3: that redundancy version (5G NR
+/// codes only).
 #[pyfunction]
 #[pyo3(signature = (message, fec, rv=0))]
 fn ldpc_encode<'py>(py: Python<'py>, message: &[u8], fec: &str, rv: usize) -> PyResult<Bound<'py, PyBytes>> {

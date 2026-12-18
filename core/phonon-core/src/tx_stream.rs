@@ -279,7 +279,7 @@ impl TxStream {
         if let Piece::Mfsk { part, first, n } = &self.pieces[i] {
             let q = &self.parts[*part];
             let sf = q.plan.params.mfsk_sf().expect("an M-FSK part");
-            let x = crate::mfsk::modulate_block(&self.mfsk_message(q, first + j), sf).expect("127 bytes");
+            let x = crate::mfsk::modulate_block(&self.mfsk_message(q, first + j), sf, crate::mfsk::Block::Long).expect("127 bytes");
             debug_assert_eq!(x.len(), q.block_samples);
             return Ok((x, j + 1 == *n));
         }
