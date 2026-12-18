@@ -25,6 +25,8 @@ pub enum Stage {
     ClockSearch,
     Retry,
     Analog,
+    /// the M-FSK listener (stream_mfsk.rs: its Costas search and its decodes)
+    FeedMfsk,
     // leaves
     Front,
     Search,
@@ -35,12 +37,12 @@ pub enum Stage {
     Fountain,
 }
 
-const N: usize = 14;
+const N: usize = 15;
 pub const NAMES: [&str; N] = ["feed audible band", "feed ultra band", "second pass (thread)", "post-processing (thread)",
-                              "clock search", "retry", "analog picture", "front end (dewarp / shift down)",
+                              "clock search", "retry", "analog picture", "feed M-FSK (search + decodes)", "front end (dewarp / shift down)",
                               "preamble search", "header", "demodulation (FFT, equaliser, demap)",
                               "LDPC (per block, wall)", "echo canceller", "fountain (add + solve)"];
-pub const CONTAINERS: usize = 7;
+pub const CONTAINERS: usize = 8;
 
 #[allow(clippy::declare_interior_mutable_const)]
 const ZERO: AtomicU64 = AtomicU64::new(0);

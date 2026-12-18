@@ -1449,7 +1449,10 @@ impl StreamReceiver {
         }
         let mut out = crate::stream_mfsk::Out { memory: &mem, listening: self.listening, events: &mut self.events,
                                                 results: &mut self.results };
-        self.mfsk.feed(x, &mut out);
+        {
+            let _p = crate::profile::span(crate::profile::Stage::FeedMfsk);
+            self.mfsk.feed(x, &mut out);
+        }
         self.forget_old_audio();
     }
 
@@ -1465,7 +1468,10 @@ impl StreamReceiver {
         }
         let mut out = crate::stream_mfsk::Out { memory: &mem, listening: self.listening, events: &mut self.events,
                                                 results: &mut self.results };
-        self.mfsk.flush(&mut out);
+        {
+            let _p = crate::profile::span(crate::profile::Stage::FeedMfsk);
+            self.mfsk.flush(&mut out);
+        }
         self.forget_old_audio();
     }
 

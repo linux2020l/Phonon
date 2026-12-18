@@ -121,6 +121,7 @@ How to read:
 | E61 | 12-18 | ggwave against our modems: short and long texts, same channels | per bit ours is ahead: at ~83 bit/s fsk16 -6.3 dB vs ggwave Normal +1.4 (average SNR), -6.3 vs +9.8 (peak); ggwave's 6-tone modes lose ~2 dB to their start marker and the rest in the modem; its 1-tone MT modes (fixed length, no marker) are even with our FSK curve at 45 bit/s, 3 dB behind at 15-23. Short texts are ggwave's: 10 B in 1.1-1.8 s (MT 1.8 s at -9 dB) against our 6.4-12.4 s minimum. ggwave gives wrong texts silently (10 B: up to 8 %), ours 0 of 14 416. Live ultrasound: ultra-bpsk ~10 dB more robust than ggwave's ultrasound |
 | E62 | 12-18 | Short texts: one codeword instead of two; short 5G NR codewords | one codeword halves a 10 B text's airtime (fsk16 9.2 -> 4.9 s, fsk64 24 -> 12.4, fsk4 12.4 -> 8.3) at 0 dB cost for fsk4 / 64 / 256 on ideal, acoustic and fm, +0.7..0.8 for fsk16, +0.8..1.1 for the BPSK modems; 10 B is 2 % of the data airtime (33 B wrapped file + 14 B packet in a 255 B codeword x 2); 5G NR short codes vs ldpc12 (BPSK AWGN): K 128 rate 1/2 +1.0 dB, rate 1/3 +0.35; estimate K 128 in fsk16 0.74 s at ~-5 dB, fsk64 2.3 s at ~-10 |
 | E63 | 12-18 | A short M-FSK block with the real receiver (E60's sync, 5G NR K 128 / 400) | K 128 at rate 1/3 beats today's 2040-bit block by 1-3 dB on ideal, fm and HF in a quarter of its time (fsk16 0.99 s at -7 dB ideal, fsk64 2.94 s at -12, fsk256 9.7 s at -17); rate 1/2 loses 1-3 dB on fading channels; K 400 rate 1/2 = today's threshold in half the time; 0 wrong decodes; false decodes on noise not measured yet |
+| E64 | 12-18 | What the M-FSK search costs the receiver | live corpus: 19.9 % of the receiver's time (0.012 s per audio s, ~1.2 % of one desktop core), +25 % over the receiver before M-FSK; on white noise 0.3 % of a core, no decode; most of the corpus cost is likely false-candidate decodes on other signals (not split yet). Not expensive: no switch |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -4378,3 +4379,23 @@ Open before a design: false decodes on noise and on the live corpus for the shor
 (a short codeword is easier for noise to hit: the CRC inside K must catch them; E60's
 `noise` / `corpus` modes with this decoder), the compact text record that fits K 128, the
 receiver's CPU (one more pattern to search: measure the M-FSK search first, ROADMAP).
+
+### E64 What the M-FSK search costs the receiver
+
+2026-12-18 (the author: a switch only if the search is expensive). A profile stage
+"feed M-FSK" (stream_mfsk's listener: its Costas search and its candidate decodes) beside
+the bands' (`PHONON_PROFILE=1 stream_regress run`, times summed over threads, this PC):
+
+| audio | whole receiver | M-FSK | M-FSK share |
+|---|---|---|---|
+| the live corpus (186 recordings, 7.5 h; no M-FSK in it) | 0.061 s per audio s | 0.012 | 19.9 % |
+| 10 min of white noise | 0.013 s per audio s | 0.0032 | 23.8 % |
+
+On noise the search alone costs 0.3 % of one core and fired no decode. On the live corpus
+it costs 4x that: the rest must be candidate decodes on other signals (OFDM, fsk4, speech:
+E60 counted 3-111 false starts an hour; a failed decode runs all 50 iterations, ~1.1 ms
+for 2040 bits), not split out yet. Against the receiver before M-FSK, +25 % of its time;
+in absolute terms ~1.2 % of one desktop core on real audio (a phone ~2-3x slower: a few %).
+Not expensive: no switch needed (the author's rule). Cheap wins if it ever matters: count
+and cap the false-candidate decodes (stop rules, the B1 study), then the search itself.
+The profile stage changes nothing: `stream_regress compare` vs live_rx35 186 the same.
