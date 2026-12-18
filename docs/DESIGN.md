@@ -120,8 +120,9 @@ How to read:
 | E60 | 12-17 | M-FSK family, stage 2a: real sync at the data's threshold | Costas arrays in the mode's own symbols (4 per block, 7 symbols each, 5-10 % of the airtime) + 8 candidates confirmed by the codeword: 0 dB loss against genie sync on all 7 channels, SF4..10, with 30 ppm, +-200 Hz offset, 1 Hz/min drift (2 arrays lose 2-4 dB on HF: fades). Header inside the codeword (H2). Detector threshold 3.5: white noise 0 / h, live corpus 3-111 false starts / h (one LDPC decode each). GFSK only for SF4 (large-M jumps smear) |
 | E61 | 12-18 | ggwave against our modems: short and long texts, same channels | per bit ours is ahead: at ~83 bit/s fsk16 -6.3 dB vs ggwave Normal +1.4 (average SNR), -6.3 vs +9.8 (peak); ggwave's 6-tone modes lose ~2 dB to their start marker and the rest in the modem; its 1-tone MT modes (fixed length, no marker) are even with our FSK curve at 45 bit/s, 3 dB behind at 15-23. Short texts are ggwave's: 10 B in 1.1-1.8 s (MT 1.8 s at -9 dB) against our 6.4-12.4 s minimum. ggwave gives wrong texts silently (10 B: up to 8 %), ours 0 of 14 416. Live ultrasound: ultra-bpsk ~10 dB more robust than ggwave's ultrasound |
 | E62 | 12-18 | Short texts: one codeword instead of two; short 5G NR codewords | one codeword halves a 10 B text's airtime (fsk16 9.2 -> 4.9 s, fsk64 24 -> 12.4, fsk4 12.4 -> 8.3) at 0 dB cost for fsk4 / 64 / 256 on ideal, acoustic and fm, +0.7..0.8 for fsk16, +0.8..1.1 for the BPSK modems; 10 B is 2 % of the data airtime (33 B wrapped file + 14 B packet in a 255 B codeword x 2); 5G NR short codes vs ldpc12 (BPSK AWGN): K 128 rate 1/2 +1.0 dB, rate 1/3 +0.35; estimate K 128 in fsk16 0.74 s at ~-5 dB, fsk64 2.3 s at ~-10 |
-| E63 | 12-18 | A short M-FSK block with the real receiver (E60's sync, 5G NR K 128 / 400) | K 128 at rate 1/3 beats today's 2040-bit block by 1-3 dB on ideal, fm and HF in a quarter of its time (fsk16 0.99 s at -7 dB ideal, fsk64 2.94 s at -12, fsk256 9.7 s at -17); rate 1/2 loses 1-3 dB on fading channels; K 400 rate 1/2 = today's threshold in half the time; 0 wrong decodes; 0 false codewords from noise or the live corpus (6150 blocks a code and SF), only the all-zero word from silence (a CRC with a non-zero start rejects it) |
+| E63 | 12-18 | A short M-FSK block with the real receiver (E60's sync, 5G NR K 128 / 400) | K 128 at rate 1/3 beats today's 2040-bit block by 1-3 dB on ideal, fm and HF in a quarter of its time (fsk16 0.99 s at -7 dB ideal, fsk64 2.94 s at -12, fsk256 9.7 s at -17); rate 1/2 loses 1-3 dB on fading channels; K 400 rate 1/2 = today's threshold in half the time; 0 wrong decodes; 0 false codewords from noise or the live corpus (6150 blocks a code and SF), only the all-zero word from silence (a CRC with a non-zero start rejects it); capacity: K 192 at rate 1/3 = K 128's thresholds at 0.5 dB, chosen (one code, 21 bytes) |
 | E64 | 12-18 | What the M-FSK search costs the receiver | live corpus: 19.9 % of the receiver's time (0.012 s per audio s, ~1.2 % of one desktop core), +25 % over the receiver before M-FSK; on white noise 0.3 % of a core, no decode; most of the corpus cost is likely false-candidate decodes on other signals (not split yet). Not expensive: no switch |
+| E65 | 12-18 | Costas patterns for the short block; the frame's half-block repeat | own patterns for the short block cut the false candidates one kind makes in the other's detector near the threshold from 135 / 240 to 1-3 / 240; the frame P Q P Q repeats every half block (14 coinciding cells on one block, 28 on two back to back): 234 / 240 self side lobes over the threshold; 4 distinct arrays in both blocks (as FT4): worst 5 cells, 1 / 240 near the threshold. Proposed: long A B E F, short C D G H |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -4425,3 +4426,73 @@ in absolute terms ~1.2 % of one desktop core on real audio (a phone ~2-3x slower
 Not expensive: no switch needed (the author's rule). Cheap wins if it ever matters: count
 and cap the false-candidate decodes (stop rules, the B1 study), then the search itself.
 The profile stage changes nothing: `stream_regress compare` vs live_rx35 186 the same.
+
+### E65 Costas patterns for the short block; the frame's half-block repeat
+
+2026-12-18 (the author's plan: own patterns for the short block, measured against A / B
+first; then, on a finding, other orders). `python/lab/experiments/e65_costas_cd.py`, results
+in `out/e65/`. Prior art: FT4 has four different 4 x 4 Costas arrays in its four sync
+blocks (WSJT-X `lib/ft4/genft4.f90`); JS8Call sends another set of 7 x 7 arrays in its
+Fast / Turbo / Slow submodes than in Normal (`JS8.hpp`, `JS8Submode.cpp`), so a receiver
+tells the submodes apart by the pattern.
+
+Why: the detector's score is the mean of the 28 Costas cells, each capped at 20 x the noise,
+x ln 2; threshold 3.5. One cell at the cap adds ~0.5, so ~7 coinciding cells reach the
+threshold alone.
+
+**Counting on the detector's grid** (`search`, `orders`; every symbol shift, every whole
+tone within +-300 Hz, tones as PROTOCOL 19.2, SF 4 / 6 / 8; the check: an array against
+itself never more than 1 cell at a non-zero shift, the Costas property). All 200 Costas
+arrays of order 7, every pair for the short block (39 006):
+- with A / B in both blocks a template lines up a whole array of the other kind: 7 cells;
+  the best own pair, C = (5, 0, 4, 2, 1, 3, 6) and D = C reversed: 4 (a free D: no better);
+- **the frame P Q P Q repeats every half block**: a template half a block off matches
+  arrays 3-4 of one block and 1-2 of the next, 28 cells over two blocks back to back, 14 over
+  one block, whatever the patterns (exact where the quarters of data are equal: the short
+  block at every SF, the long one at SF 4 / 6; at SF 8, 255 / 4, 14 at two shifts);
+- orders, worst cells (self = a template over two blocks of its own kind back to back, the
+  true alignments left out; cross = the other kind's cells): A B A B / C D C D self 28,
+  cross 4; A B A B / C D D C 28 / 5; A B B A / C D D C 16 / 6 (a quarter shift lines up two
+  arrays); **4 distinct arrays in each block** (coordinate descent over all 200 arrays) 5 / 5;
+  all 8 arrays free: 5 / 5 too.
+
+**Simulation** (`sim 20 --snr`; two blocks of one kind back to back with random data, clock
+30 ppm, ideal and hf_moderate with offset and drift, E60's spectrogram and normalisation,
+both templates; 240 trials a configuration: 3 SF x 2 channels x 2 kinds x 20). "cross" = the
+other kind's template anywhere, "side" = the own template at least a symbol off both true
+frames; the maximum, and in brackets the trials over the threshold 3.5. "near" = 3 dB over
+the short block's ideal threshold (-4.5 / -9 / -14 dB):
+
+| configuration (long / short) | near: cross | near: side | 0 dB: side | +10 dB: cross / side |
+|---|---|---|---|---|
+| A B A B / A B A B (today's patterns) | 4.91 (135) | 12.45 (234) | 13.86 (240) | 10.61 / 13.86 |
+| A B A B / C D C D | 3.51 (1) | 12.06 (238) | 13.86 (240) | 6.97 / 13.86 |
+| A B A B / C D D C | 3.85 (2) | 10.99 (227) | 13.86 (240) | 7.44 / 13.86 |
+| A B B A / C D D C | 4.50 (2) | 7.53 (212) | 8.87 (240) | 7.09 / 9.16 |
+| A B A B / 4 distinct | 3.59 (3) | 10.70 (120: the long blocks) | 13.86 (220) | 7.39 / 13.86 |
+| **4 distinct / 4 distinct** | 3.88 (2) | **4.11 (1)** | 6.31 (215) | 6.97 / 7.07 |
+
+(13.86 = 20 ln 2: every cell at the cap. The true frames: 9.7-10.1 at +10 dB in every
+configuration; near the threshold their minimum over 240 trials is 1.7-2.6, the blocks the
+search would miss anyway.)
+
+Readings:
+1. **Own patterns for the short block are needed**: with A / B a block of one kind gives the
+   other kind's detector candidates over the threshold in 135 of 240 trials near the
+   threshold; with any own pair 1-3.
+2. **The half-block repeat is today's largest source of false candidates** (234 / 240 near
+   the threshold, every trial at 0 dB): each costs a 50-iteration decode (~1 ms for 2040 bits).
+   The receiver copes (the true frame is stronger and a decoded block silences its span), so
+   it is CPU and candidate slots, not lost blocks. **4 distinct arrays in each block remove
+   it** (worst 5 cells; near the threshold 1 / 240; at 0 dB and above every configuration
+   is over the threshold: a strong M-FSK signal's leakage fills capped cells, but 4 distinct
+   arrays halve the side lobes).
+3. At strong signals the cross-kind candidates stay over the threshold for every choice
+   (6.97-7.44): wasted decodes only, the CRC rejects them; the true frame (~10) ranks first.
+4. **Proposed** (waits for the author): long = A, B, E, F with E = (6, 4, 0, 1, 3, 2, 5),
+   F = (1, 4, 5, 0, 2, 6, 3) (A B unchanged in places 1-2); short = (0, 6, 4, 5, 2, 1, 3),
+   (6, 3, 1, 2, 4, 0, 5), (4, 6, 3, 2, 0, 5, 1), (1, 5, 0, 2, 3, 6, 4). For the long block it
+   is an on-air change of PROTOCOL 19.2 (an experimental modem; the live corpus's M-FSK
+   recordings would no longer decode, new ones needed).
+5. Not measured: the live corpus (speech, music, OFDM) against the new patterns (E60's false
+   starts an hour), the receiver's CPU with two templates (E64: the search is cheap).

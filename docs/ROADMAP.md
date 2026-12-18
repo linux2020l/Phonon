@@ -387,8 +387,9 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   hypotheses). False codewords: 0 from noise and the live corpus (E63; the all-zero word from
   silence needs a CRC with a non-zero start). **Design agreed (the author, 2026-12-18)**, code
   next session: M-FSK only (fsk16 / 64 / 256); a short block as PROTOCOL 19.2 with its own
-  Costas patterns C / D (the detector scores both lengths from one spectrogram; measure
-  C / D against A / B first); 5G NR BG2 rate 1/3 from the standard's tables (fec-lab
+  Costas patterns (the detector scores both lengths from one spectrogram; measured E65: 4
+  distinct arrays in each block, the long block's A B A B too, proposed, waits for the
+  author); 5G NR BG2 rate 1/3 from the standard's tables (fec-lab
   gen-table, checked against two sources); a compact record: byte 0 = format (2 bits),
   charset (1 bit: UTF-8 / KOI8-U, RFC 2319, so a Cyrillic letter is one byte), length
   (5 bits, bytes of text, at most 21); the text; CRC-16/CCITT-FALSE (start 0xFFFF); no file name or id (repeats
