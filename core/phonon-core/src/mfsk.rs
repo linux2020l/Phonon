@@ -917,8 +917,9 @@ impl Candidate {
 ///    half a block of it), the candidates within half a block of it, best first, at least a
 ///    symbol apart, up to N_CANDIDATES: each array refined alone (time T/32, frequency 1/32
 ///    bin), time and frequency as lines over the block, the block demodulated and decoded;
-///    the first that decodes is the block. Before that, once a group: its best candidate
-///    so far alone, as soon as its own block's audio is here (RX-41, try_ripe). A decoded
+///    the first that decodes is the block. Before that: the best pending candidate alone,
+///    as soon as its own block's audio is here, again when a better one is (RX-41 / RX-43,
+///    try_ripe). A decoded
 ///    block's span makes no new candidates of either block (the next block starts where
 ///    it ends), and the other block's candidates inside it go (E65: a strong block lifts the other template to ~7, never to a decode).
 pub struct Detector {
@@ -956,9 +957,10 @@ pub struct Detector {
     pending: [Vec<Candidate>; 2],
     /// no candidates before this frame (inside a decoded block)
     quiet_until: usize,
-    /// per block (Block as usize): the frame of the candidate tried early that failed, until
-    /// its group is tried (try_ripe)
-    early: [Option<usize>; 2],
+    /// per block (Block as usize): the candidates tried early that failed (frame, score,
+    /// energy), each better than the one before, until their group is tried (try_ripe; at
+    /// most N_CANDIDATES)
+    early: [Vec<(usize, f64, f64)>; 2],
 }
 
 impl Detector {
@@ -980,7 +982,7 @@ impl Detector {
             z: Vec::new(), z_base: 0, next_frame: 0, raw: Vec::new(),
             blk: ((2.0 / t * 4.0).round() as usize).max(16),
             typical: Default::default(), pn: Default::default(), pn_base: 0, next_score: [0, 0],
-            pending: [Vec::new(), Vec::new()], quiet_until: 0, early: [None, None],
+            pending: [Vec::new(), Vec::new()], quiet_until: 0, early: [Vec::new(), Vec::new()],
         }
     }
 
@@ -1124,9 +1126,12 @@ impl Detector {
     /// Half a block after the best pending candidate of block b: its group, tried. Returns
     /// a Found with an empty message when nothing in the group decoded (dropped by push).
     ///
-    /// Before that, once: the best candidate so far alone, as soon as its own block's audio
-    /// is here and EARLY_FRAMES more frames are scored after it (it is the peak, not its
-    /// rising edge). A block is whole when its audio is: waiting half a block more for the
+    /// Before that: the best pending candidate alone, as soon as its own block's audio is
+    /// here and EARLY_FRAMES more frames are scored after it; again whenever a better one
+    /// is ready, up to N_CANDIDATES a group. RX-43, live fsk256 texts shown only when the
+    /// listener stopped: one try a group went to a candidate on the block's edge (12 Hz off),
+    /// and the block's own start lay 3 frames past the window of a noise candidate half a
+    /// block before it, so it waited for that group. A block is whole when its audio is: waiting half a block more for the
     /// group delayed every text by 1.5 blocks (fsk256's short block: 7.9 s after its end,
     /// so a listener stopped earlier showed it only then). A decode needs the LDPC and the
     /// CRC as in the group, so it adds no false block; if it fails, the group is tried as
@@ -1143,24 +1148,32 @@ impl Detector {
         // ripe: every frame of the group scored, and the audio of its last block here
         let need = (best_t + half + 4 * n_symbols(self.sf, b) + 8) * self.hop;
         if !end && (self.next_score[b as usize] < best_t + half || self.z_base + self.z.len() < need) {
-            let own = (best_t + 4 * n_symbols(self.sf, b) + 8) * self.hop;
-            if self.early[b as usize].is_none() && self.next_score[b as usize] >= best_t + EARLY_FRAMES
-                && self.z_base + self.z.len() >= own {
-                let c = *pending.iter().find(|c| c.t == best_t).expect("best_t is a pending candidate");
-                self.early[b as usize] = Some(c.t);
-                if let Some(f) = self.try_frame(c.t, c.score, c.o, b) {
-                    self.early[b as usize] = None;
-                    self.accept(&c, b);
-                    return vec![f];
+            // the best of ALL pending candidates whose block is heard (not only near the
+            // earliest: a noise candidate half a block before a block kept its start out)
+            let (scored, heard) = (self.next_score[b as usize], self.z_base + self.z.len());
+            let (n, hop) = (n_symbols(self.sf, b), self.hop);
+            let ready = pending.iter().filter(|c| scored >= c.t + EARLY_FRAMES && heard >= (c.t + 4 * n + 8) * hop)
+                .max_by(|x, y| x.rank(y)).copied();
+            if let Some(c) = ready {
+                let tried = &self.early[b as usize];
+                let better = tried.last().is_none_or(|&(_, s, e)| c.rank(&Candidate { t: 0, score: s, energy: e, o: 0 })
+                                                                       == std::cmp::Ordering::Greater);
+                if better && tried.len() < N_CANDIDATES {
+                    self.early[b as usize].push((c.t, c.score, c.energy));
+                    if let Some(f) = self.try_frame(c.t, c.score, c.o, b) {
+                        self.early[b as usize].clear();
+                        self.accept(&c, b);
+                        return vec![f];
+                    }
                 }
             }
             return vec![];
         }
-        // (the candidate tried early and failed is not tried again)
-        let early = self.early[b as usize].take();
+        // (the candidates tried early and failed are not tried again)
+        let early = std::mem::take(&mut self.early[b as usize]);
         let pending = &mut self.pending[b as usize];
         let mut group: Vec<Candidate> = pending.iter().copied()
-            .filter(|c| c.t.abs_diff(best_t) <= half && Some(c.t) != early).collect();
+            .filter(|c| c.t.abs_diff(best_t) <= half && !early.iter().any(|e| e.0 == c.t)).collect();
         pending.retain(|c| c.t.abs_diff(best_t) > half);
         group.sort_by(|x, y| y.rank(x));
         let mut picked: Vec<Candidate> = Vec::new();

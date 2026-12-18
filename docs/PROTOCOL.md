@@ -1111,10 +1111,11 @@ received from any one of its blocks.
   earliest one, up to 8 of its neighbours (a symbol apart, best first; equal scores ranked
   by the cells' uncapped sum) are refined (each array alone, time T / 32, frequency 1/32
   bin; time and frequency as lines over the block) and decoded until one decodes.
-  Before that (since RX-41), once per group: the best candidate so far alone, as soon as
-  its own block's audio is heard and 2 symbols more are scored after it; if it decodes,
-  that is the block (no wait of half a block more: fsk256's short block came 7.9 s after
-  its end, now 1.9 s), else the group is tried as above without it.
+  Before that (since RX-41; RX-43: of all pending candidates): the best pending candidate
+  alone, as soon as its own block's audio is heard and 2 symbols more are scored after it,
+  again whenever a better one is ready (up to 8 a group); if one decodes, that is the
+  block (no wait of half a block more: fsk256's short block came 7.9 s after its end, now
+  1.9 s), else the group is tried as above without them.
   Noncoherent soft bits with local signal and noise levels (E60). A candidate whose block
   does not decode with the offset line is decoded once more (since RX-42) with a
   per-symbol offset within +-40 Hz of the line, chosen by dynamic programming over the
