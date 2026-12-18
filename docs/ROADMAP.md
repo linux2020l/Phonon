@@ -399,10 +399,7 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   of text, fsk16 1.4 s, fsk64 4.0 s, fsk256 12.8 s): the same thresholds as K 128 at 0.5 dB
   resolution, K 256 loses ~1 dB on fm / HF at SF 6 (E63). Postponed, no date: two short codes
   (K 128 + K 192: saves 1-3 s on texts up to 13 bytes, costs a third pattern pair or a decode
-  per code, a second table and vectors) and the middle step (K ~400). Not planned, an answer
-  only (the author 2026-12-18): a microcontroller receiver; transmitting the short block is
-  light (table XORs, a sine table), receiving one SF looks feasible on a Cortex-M4F / M7,
-  OFDM narrow on an M7 (a 1920-point mixed-radix FFT), air never; estimated, not measured.
+  per code, a second table and vectors) and the middle step (K ~400).
   **The receiver's CPU** (the author 2026-12-18): measure what the M-FSK search costs now
   (profile stage, live corpus, an hour of noise); if it is expensive, first optimise it
   without loss (no recomputation of old frames, one baseband for all SF, f32); only if it

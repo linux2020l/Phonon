@@ -30,6 +30,7 @@ settings: everything it needs is in the segment headers.
 | [docs/VERSIONS.md](docs/VERSIONS.md) | a change of the sent audio (TX_VERSION) or of what the receiver decodes (RX_VERSION, with `stream_regress compare`); `checkpoint-*` tags of live successes; current baselines |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | where the code is, the layers, threads and who owns what, before crossing a layer |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | what is next, what was rejected |
+| [docs/IDEAS.md](docs/IDEAS.md) | possible uses the project was not designed for (IoT control, a microcontroller port): not plans |
 | [docs/DESIGN.md](docs/DESIGN.md) | the research log with every measurement (index, then M / T / O / E entries) |
 | [docs/HARDWARE_TESTS.md](docs/HARDWARE_TESTS.md) | live tests: procedure and results |
 | `notes/` (local, not in git; may be absent) | the author's research notes; a ROADMAP item citing a code (U1, S4, ...) has its details in `notes/related-projects.md` |
