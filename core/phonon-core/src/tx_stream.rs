@@ -211,8 +211,11 @@ impl TxStream {
                 None => s.fm_peak_scale()?,
             });
         }
-        if !ultra && p.mfsk_sf().is_none() {
-            s.pilot_hz = air_pilot_hz(&p.modem_obj());
+        // the Doppler pilot (PROTOCOL 14): the air profile's in its notch, every ultra OFDM
+        // modem's at 17.2 kHz; none for M-FSK, audible or ultrasonic (TX-24, PROTOCOL 19.6:
+        // E66 measured no gain from it, and it costs ~0.7 dB of peak)
+        if p.mfsk_sf().is_none() {
+            s.pilot_hz = if ultra { Some(signals::ULTRA_PILOT_HZ) } else { air_pilot_hz(&p.modem_obj()) };
         }
         Ok(s)
     }
@@ -409,7 +412,7 @@ impl TxStream {
                     acc += x * self.ultra_mix[k] * t;
                     k = if k == 47 { 0 } else { k + 1 };
                 }
-                acc + self.pilot_at(o, signals::ULTRA_PILOT_HZ)
+                acc + self.pilot_hz.map_or(0.0, |hz| self.pilot_at(o, hz))
             } else {
                 let x = stage[o - self.stage_base];
                 match self.pilot_hz {

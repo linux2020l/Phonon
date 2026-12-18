@@ -150,13 +150,19 @@ pub const ULTRA_PILOT_HZ: f64 = ULTRA_SHIFT_HZ + 200.0;
 /// same length and timing: x * 2 cos(2 pi 17 kHz n / fs), the mirror removed by a
 /// linear-phase high-pass whose delay is taken out.
 pub fn ultra_shift_up(x: &[f64]) -> Vec<f64> {
+    ultra_shift(x, true)
+}
+
+/// As [`ultra_shift_up`], the pilot only when `with_pilot` (the ultra M-FSK modems send
+/// none: PROTOCOL 19.6).
+pub fn ultra_shift(x: &[f64], with_pilot: bool) -> Vec<f64> {
     // 17 kHz / 48 kHz = 17 / 48: the mixer repeats every 48 samples exactly
     let mix: Vec<f64> = (0..48).map(|i| 2.0 * (2.0 * PI * ULTRA_SHIFT_HZ * i as f64 / FS).cos()).collect();
     let y: Vec<f64> = x.iter().enumerate().map(|(i, &v)| v * mix[i % 48]).collect();
     let h = &tables::ULTRA_HP;
     let d = (h.len() - 1) / 2;
     let n = x.len() as i64;
-    let p = pilot(x.len(), ULTRA_PILOT_HZ, PILOT_AMPLITUDE);
+    let p = if with_pilot { pilot(x.len(), ULTRA_PILOT_HZ, PILOT_AMPLITUDE) } else { vec![0.0; x.len()] };
     // full convolution's samples d .. d + n (direct form; 261 taps)
     (0..n)
         .map(|o| {

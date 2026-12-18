@@ -832,7 +832,8 @@ audible one with the ultra profile in the **baseband** 400-3400 Hz, then:
 3. the ultra Doppler pilot (14) added: 17.2 kHz.
 
 The header's modem id (ultra-*) confirms the band: a header read in the other band is
-garbage. The ultrasonic M-FSK modems (19.6) have no header: their band says what they are. Receiver behaviour: the same high-pass, a complex mix down, a low-pass, the
+garbage. The ultrasonic M-FSK modems (19.6) have no header (their band says what they are)
+and no pilot. Receiver behaviour: the same high-pass, a complex mix down, a low-pass, the
 pilot's time warp removed (14), then the normal receiver.
 
 ## 14. Doppler pilot (`doppler.rs`)
@@ -1192,24 +1193,24 @@ KOI8-U), that record's frame for each SF (`fsk16_short_symbols`, ...) and its fs
 
 The same blocks (19.2, 19.3; the short block 19.5) and the same transmitter policy, built
 in the baseband exactly as fsk16 / 64 / 256 (lead and tail silence included), then moved
-into the ultra band as 13 moves the ultra-* OFDM modems: multiplied by `2 cos(2 pi 17000 n
-/ 48000)`, the same high-pass, the ultra Doppler pilot (14, 17.2 kHz, 0.12 before
-`AMPLITUDE`) added. Tones 17.5-19.5 kHz, inside the ultra band 17.4-20.4 kHz. Nothing on air
+into the ultra band by 13's steps 1-2 (multiplied by `2 cos(2 pi 17000 n / 48000)`, the same
+high-pass) **without the Doppler pilot** (14): it gave M-FSK nothing measurable (DESIGN E66)
+and cost ~0.7 dB of peak. Tones 17.5-19.5 kHz, inside the ultra band 17.4-20.4 kHz. Nothing on air
 names the variant: the band does (a receiver hears it only through its ultra path). Ids
 203, 204, 205 for the apps only (16.2a). Default repair 10 % as the audible M-FSK (not the
 ultra OFDM's 20 %).
 
 Receiver behaviour (reference, since RX-40): the ultra path's front end (13: high-pass, mix
-down, low-pass, the pilot's time warp removed) gives the baseband 400-3400 Hz; a second M-FSK
+down, low-pass; with no pilot heard the time warp stays off) gives the baseband 400-3400 Hz; a second M-FSK
 listener (19.4) runs on it and names its blocks ultra-fsk*. The audible listener never hears
 them (17.5 kHz is far outside its low-pass), the ultra one never hears fsk16 / 64 / 256.
 
 | modem | threshold, 3 kHz (E66: channel `ultrasonic`, 30 ppm, a 10 B text) | phone moving +-5 cm at 1 Hz | a short text on air |
 |---|---|---|---|
-| ultra-fsk16 | -8.4 dB | -8.4 dB | 1.98 s |
-| ultra-fsk64 | -12.4 dB | -8.1 dB | 4.57 s |
+| ultra-fsk16 | -7.0 dB | -7.1 dB | 1.98 s |
+| ultra-fsk64 | -12.1 dB | -8.0 dB | 4.57 s |
 | ultra-fsk256 | -17.1 dB | fails (decodes from ~+20 dB only) | 13.4 s |
-| (ultra-bpsk) | +1.2 dB | +12.8 dB | 9.36 s |
+| (ultra-bpsk, with its pilot: ~0.3 dB optimistic, E66) | +1.2 dB | +12.8 dB | 9.36 s |
 
 Locked by the vector `ultra_fsk16_short_block` (the fsk16 short block of 19.5's KOI8-U
-record, shifted up with the pilot).
+record, shifted up, no pilot).

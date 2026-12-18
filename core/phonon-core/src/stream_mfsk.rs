@@ -597,7 +597,7 @@ mod tests {
     }
 
     /// The ultrasonic variant (PROTOCOL 19.6, TX-24 / RX-40): ultra-fsk* is the same block
-    /// moved to 17.5-19.5 kHz with the pilot; heard by the ultra band's listener and named
+    /// moved to 17.5-19.5 kHz, without a pilot; heard by the ultra band's listener and named
     /// ultra-fsk*, not by the audible one; a receiver without the ultra band hears nothing.
     /// A short text on each mode, a long one (too long for a record) on ultra-fsk16, and a
     /// short one while the phone moves +-5 cm at 1 Hz (0.31 m/s: Doppler up to +-17 Hz).
@@ -616,6 +616,8 @@ mod tests {
             };
             let all: f64 = x.iter().map(|v| v * v).sum::<f64>() / x.len() as f64;
             assert!(low < all * 1e-4, "{modem}: audible band {:.1} dB", 10.0 * (low / all).log10());
+            // no pilot (PROTOCOL 19.6): the lead silence stays silent
+            assert!(x[..(0.25 * 48000.0) as usize].iter().all(|v| v.abs() < 1e-9), "{modem}: a pilot in the lead");
             let (_, done) = receive_bands(&x, true);
             assert_eq!(done.len(), 1, "{modem} {t}: {done:?}");
             let r = done[0].result.as_ref().unwrap();

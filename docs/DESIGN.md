@@ -123,7 +123,7 @@ How to read:
 | E63 | 12-18 | A short M-FSK block with the real receiver (E60's sync, 5G NR K 128 / 400) | K 128 at rate 1/3 beats today's 2040-bit block by 1-3 dB on ideal, fm and HF in a quarter of its time (fsk16 0.99 s at -7 dB ideal, fsk64 2.94 s at -12, fsk256 9.7 s at -17); rate 1/2 loses 1-3 dB on fading channels; K 400 rate 1/2 = today's threshold in half the time; 0 wrong decodes; 0 false codewords from noise or the live corpus (6150 blocks a code and SF), only the all-zero word from silence (a CRC with a non-zero start rejects it); capacity: K 192 at rate 1/3 = K 128's thresholds at 0.5 dB, chosen (one code, 21 bytes) |
 | E64 | 12-18 | What the M-FSK search costs the receiver | live corpus: 19.9 % of the receiver's time (0.012 s per audio s, ~1.2 % of one desktop core), +25 % over the receiver before M-FSK; on white noise 0.3 % of a core, no decode; most of the corpus cost is likely false-candidate decodes on other signals (not split yet). Not expensive: no switch |
 | E65 | 12-18 | Costas patterns for the short block; the frame's half-block repeat | own patterns for the short block cut the false candidates one kind makes in the other's detector near the threshold from 135 / 240 to 1-3 / 240; the frame P Q P Q repeats every half block (14 coinciding cells on one block, 28 on two back to back): 234 / 240 self side lobes over the threshold; 4 distinct arrays in both blocks (as FT4): worst 5 cells, 1 / 240 near the threshold. Accepted: long A B E F (TX-22), short 4 own |
-| E66 | 12-18 | The M-FSK modems in the ultra band against ultra-bpsk, phone still and moving | a 10 B text: ultra-fsk16 -8.4 dB still and moving (1.98 s), ultra-fsk64 -12.4 / -8.1 (4.57 s), ultra-fsk256 -17.1 still, fails moving (13.4 s); ultra-bpsk +1.2 / +12.8 (9.36 s): ultra-fsk16 ~10 dB better still, ~21 dB moving, 4.7x shorter. A stronger pilot (2-3x) does not help fsk64 / 256 moving: the pilot tracker's residual Doppler does. Accepted: TX-24 / RX-40 |
+| E66 | 12-18 | The M-FSK modems in the ultra band against ultra-bpsk, phone still and moving | a 10 B text, no pilot: ultra-fsk16 -7.0 dB still, -7.1 moving (1.98 s), ultra-fsk64 -12.1 / -8.0 (4.57 s), ultra-fsk256 -17.1 still, fails moving (13.4 s); ultra-bpsk +1.2 / +12.8 (9.36 s): ultra-fsk16 ~8 dB better still, ~20 dB moving, 4.7x shorter. The pilot gives M-FSK nothing (its apparent 1.3 dB was the simulator counting the pilot-only lead and tail as signal): removed. Accepted: TX-24 / RX-40 |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -4516,7 +4516,7 @@ ones that survive; a moving phone breaks the coherent ones (T9: ultra-bpsk needs
 OFDM modems are (PROTOCOL 13: up 17 kHz, the 17.2 kHz pilot): tones 17.5-19.5 kHz. A first
 version of this experiment shifted the audible signal in numpy and removed the Doppler with
 a numpy copy of the pilot tracker; the numbers below are the core's own (TX-24 / RX-40: the
-apps' transmitter, the stream receiver with both bands). Channel `ultrasonic` (16.5-21 kHz,
+apps' transmitter, the stream receiver with both bands), without the pilot (reading 2). Channel `ultrasonic` (16.5-21 kHz,
 echoes 1.5 / 6 / 15 ms), 30 ppm, "moving" = channel.moving_source +-5 cm at 1 Hz (0.31 m/s,
 +-17 Hz at 19 kHz). A 10 B text (one short block on every M-FSK mode; ultra-bpsk sends 2
 codewords, "@1cw" 1). 20 trials a point, SNR in 3 kHz (average). Threshold = 90 %,
@@ -4524,17 +4524,28 @@ interpolated:
 
 | system | on air | still | moving |
 |---|---|---|---|
-| ultra-fsk16 | 1.98 s | -8.4 dB | -8.4 dB |
-| ultra-fsk64 | 4.57 s | -12.4 dB | -8.1 dB |
-| ultra-fsk256 | 13.4 s | -17.1 dB | fails: 6 / 20 at best (-7 dB), 1 / 20 at 0 and +10 dB, 20 / 20 at +20 |
+| ultra-fsk16 | 1.98 s | -7.0 dB | -7.1 dB |
+| ultra-fsk64 | 4.57 s | -12.1 dB | -8.0 dB |
+| ultra-fsk256 | 13.4 s | -17.1 dB | fails: 6 / 20 at best (-7 dB), 1 / 20 at 0 and +10 dB (with the pilot), 20 / 20 at +20 |
 | ultra-bpsk | 9.36 s | +1.2 dB | +12.8 dB |
 | ultra-bpsk@1cw | 5.55 s | +1.5 dB | +13.0 dB |
 
 Readings:
-1. **ultra-fsk16 is ~10 dB more robust than ultra-bpsk on a still phone and ~21 dB on a moving
+1. **ultra-fsk16 is ~8 dB more robust than ultra-bpsk on a still phone and ~20 dB on a moving
    one, in a fifth of the airtime** for a short text. Motion costs it nothing (125 Hz
    spacing against +-17 Hz).
-2. **ultra-fsk64 loses 4 dB to motion, ultra-fsk256 fails**: their tones are 31 / 7.8 Hz apart.
+2. **The pilot does nothing for M-FSK; removed** (the author, 2026-12-18: "a bug of the TX").
+   The first TX-24 sent ultra OFDM's 17.2 kHz pilot. With it: fsk16 -8.4 / -8.4, fsk64
+   -12.4 / -8.1, fsk256 -17.1 / fails; with the pilot subtracted from the same signal: -7.1 /
+   -7.1, -12.1 / -8.0, -17.0 / fails. fsk16's 1.3 dB is a **measurement artifact**:
+   channel.active_power takes the signal's mean power from its first to its last sample over
+   1 % of the peak, and the pilot alone (0.12) keeps the 0.3 s lead and tail "active", so the
+   mean drops by the data's share of the span (fsk16 1.38 / 1.98 s: -1.6 dB; fsk64 -0.6;
+   fsk256 -0.2) and the noise added with it: the same +1.3 / +0.3 / +0.1 as measured. The
+   same bias favours every pilot modem in short transmissions (ultra-bpsk's 10 B text: 0.6 s
+   of 9.36, ~0.3 dB; air-* likewise): the simulator's SNR for them is a little optimistic
+   (ROADMAP). Without the pilot the signal's peak is ~0.7 dB lower for the same tones.
+3. **ultra-fsk64 loses 4 dB to motion, ultra-fsk256 fails**: their tones are 31 / 7.8 Hz apart.
    The numpy prototype (its pilot at -11 dB of the data, a 25 Hz low-pass on the pilot's
    phase, no gate) gave -10 / -11 dB moving. The core's pilot is 0.12 of the FSK's peak 1.0
    (-18 dB of its power; -11 dB of the OFDM's), so a stronger pilot was tried (`pilot`: an
@@ -4543,17 +4554,17 @@ Readings:
    that holds D still when it doubts the pilot (low SNR: no correction, as without a pilot)
    and follows it with too much residual jitter for 7.8 Hz tones once it locks; tuned for
    OFDM (T9: smoothing +-40 ms). Not split further: an M-FSK own Doppler tracking (from its
-   Costas arrays) or a tracker setting for M-FSK is the next step if a moving phone on
-   fsk64 / 256 matters (ROADMAP).
-3. ultra-bpsk on a moving phone: +12.8 dB here; T9 (2026-11-26) had "from 8 dB" (a 4 kB
+   Costas arrays), or tones spaced wider than the symbol needs (E67: 64 tones with 128 ms
+   symbols, as JT65B/C and Q65-B..E do for Doppler spread), is the next step (ROADMAP).
+4. ultra-bpsk on a moving phone: +12.8 dB here; T9 (2026-11-26) had "from 8 dB" (a 4 kB
    picture, 3 trials, older receiver). Not the same test; worth a check of its own (ROADMAP).
-4. Still: the ultra versions are where the audible ones are (fsk16's short block -7.5 dB on
+5. Still: the ultra versions are where the audible ones are (fsk16's short block -7.5 dB on
    the ideal channel in E63, another bench: not compared on the same one); the up and down
    shift costs no visible margin.
-5. Not measured: live phones (speaker and microphone roll-off above ~19 kHz; Android audio
+6. Not measured: live phones (speaker and microphone roll-off above ~19 kHz; Android audio
    processing), long blocks (files) on the ultra band, the CPU of the second listener on
    real audio (E64's measure was 3.4 ms per second of audio for one).
 
 **Accepted** (the author, 2026-12-18): ultra-fsk16 / -fsk64 / -fsk256 as experimental modems
-(TX-24 / RX-40, PROTOCOL 19.6, DECISIONS B19); ultra-fsk256 described as "hold the phone
-still".
+(TX-24 / RX-40, PROTOCOL 19.6, DECISIONS B19), without the pilot; ultra-fsk256 described as
+"hold the phone still".

@@ -79,11 +79,12 @@ pub fn faded_after(state: &'static str, age: Option<f64>, hold: f64) -> (&'stati
 }
 
 /// The transmission carries a Doppler pilot: the air profile has it in its carrier notch,
-/// the ultra modems always (tx_stream). Without one the display joins the pilot lamp to
-/// the input lamp while such a transmission is received (the author, 2026-12-02).
+/// the ultra OFDM modems always, no M-FSK modem (tx_stream; PROTOCOL 19.6). Without one the
+/// display joins the pilot lamp to the input lamp while such a transmission is received
+/// (the author, 2026-12-02).
 pub fn has_pilot(modem: &str) -> bool {
     let b = modem;
-    b.starts_with("air-") || b.starts_with("ultra-")
+    !crate::mfsk::is_mfsk(b) && (b.starts_with("air-") || b.starts_with("ultra-"))
 }
 
 /// ok / warn / bad by the share of decoded codewords.
@@ -676,6 +677,9 @@ mod tests {
             if !name.starts_with("ultra-") {
                 assert_eq!(has_pilot(name), in_band, "{name}");
             }
+        }
+        for (name, _, _) in crate::mfsk::MODEMS {
+            assert!(!has_pilot(name), "{name}: M-FSK sends no pilot");
         }
     }
 

@@ -213,9 +213,9 @@ pub fn vectors() -> Value {
         put(&format!("{name}_short_symbols"), bytes(&syms.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<u8>>()));
     }
     put("fsk16_short_block", signal(&mfsk::modulate_block(&rec, 4, short).unwrap()));
-    // the ultrasonic variant (PROTOCOL 19.6): that block shifted up with the pilot
-    // (PROTOCOL 13), as ultra-fsk16 sends it
-    put("ultra_fsk16_short_block", signal(&signals::ultra_shift_up(&mfsk::modulate_block(&rec, 4, short).unwrap())));
+    // the ultrasonic variant (PROTOCOL 19.6): that block shifted up as 13 says, without
+    // the pilot, as ultra-fsk16 sends it
+    put("ultra_fsk16_short_block", signal(&signals::ultra_shift(&mfsk::modulate_block(&rec, 4, short).unwrap(), false)));
 
     // PROTOCOL 5 "Which": the header kind of every digital modem (the analog and neural
     // ones send the air header by their own rule)
