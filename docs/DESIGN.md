@@ -125,6 +125,7 @@ How to read:
 | E65 | 12-18 | Costas patterns for the short block; the frame's half-block repeat | own patterns for the short block cut the false candidates one kind makes in the other's detector near the threshold from 135 / 240 to 1-3 / 240; the frame P Q P Q repeats every half block (14 coinciding cells on one block, 28 on two back to back): 234 / 240 self side lobes over the threshold; 4 distinct arrays in both blocks (as FT4): worst 5 cells, 1 / 240 near the threshold. Accepted: long A B E F (TX-22), short 4 own |
 | E66 | 12-18 | The M-FSK modems in the ultra band against ultra-bpsk, phone still and moving | a 10 B text, no pilot: ultra-fsk16 -7.0 dB still, -7.1 moving (1.98 s), ultra-fsk64 -12.1 / -8.0 (4.57 s), ultra-fsk256 -17.1 still, fails moving (13.4 s); ultra-bpsk +1.2 / +12.8 (9.36 s): ultra-fsk16 ~8 dB better still, ~20 dB moving, 4.7x shorter. The pilot gives M-FSK nothing (its apparent 1.3 dB was the simulator counting the pilot-only lead and tail as signal): removed. Accepted: TX-24 / RX-40 |
 | E67 | 12-18 | Wide-spaced 64-FSK (31.25 Hz tones, 128 ms symbols) against fsk64 / fsk256; a per-symbol Doppler tracker | numpy prototype calibrated on the core (fsk256 -17.1, fsk64 -12.0 still): wfsk64 -18.0 still, -14.8 moving (fsk256 fails), ssb -18.1, fm -17.1, hf_moderate -16.0, hf_poor -16.3: never behind fsk256, per bit equal or +0.8 dB, 24 % longer. The tracker (tried only when the plain decode fails) gives fsk64 +2.7 dB moving (-7.5 -> -10.2), not fsk256. Proposed: tracker first (RX only), then wfsk64 for ultra-fsk256 |
+| E68 | 12-19 | The room as a channel: what limits M-FSK live | run 30's IRs and live run 31 (three rooms, touching, one room 2-3 m; tones, swept sines, per-symbol genie): the room's echo, not noise. Three rooms away ultra-fsk16 has own tone / noise 7.0 dB but / previous tone 2.8 dB, 61.5 % symbol errors, half of them an echo of the last 3 symbols (chance 20 %): fails; fsk64 36 % (passes), fsk256 3 %; at 2-3 m 0 % for all. The devices ring for nothing (touching: -50 dB at 8 ms) and fall steeply above 11 kHz; the room adds ~52 dB with +-6..10 dB holes and ~70-80 ms decay; 0.5-2 kHz echoes even in one room. Next: a simulator room channel calibrated on run 31, then the receiver |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -4652,3 +4653,87 @@ the existing M-FSK modems (receiver only, RX version, no on-air change): fsk64 /
 fsk64 +2.7 dB moving; (b) wfsk64 as a new modem, replacing ultra-fsk256 (which fails
 moving) and maybe fsk256 on HF (+1.7 / +1.1 dB): an on-air change (new modem id, PROTOCOL
 19, vector, DECISIONS), after (a), since it needs the same tracker.
+
+### E68 The room as a channel: what limits M-FSK live (echo, not noise)
+
+2026-12-18 / 19 (the author: "we seem to be going in circles: maybe we are fixing the
+symptoms of a fundamental problem?", then a channel measurement, live run 31).
+`python/lab/experiments/e68_room_channel.py`; recordings and signals in `out/hwtest/run31/`
+(not in git).
+
+**Question.** Live M-FSK kept failing where the simulator says it passes by ~10 dB: an fsk16
+file at ~19 dB per symbol lost blocks (`live_20261218_210247`, speech in the room), an
+ultra-fsk64 file three rooms away lost 8 of 28 blocks. RX-41..43 fixed real receiver
+faults, but the losses stayed. The simulator's channels are noise + Doppler (+ HF fading):
+none has a room's echo. Is the echo the limit, and how big is it?
+
+**1. run 30's IRs (one room, 5 cm .. 1 m), no noise** (part `ir`): random symbols through each
+IR, share of symbols whose own tone beats every other by 6 dB ("clear"):
+
+| distance | fsk16 (8 ms) | fsk64 (32 ms) | fsk256 (128 ms) |
+|---|---|---|---|
+| 5 cm | 85 % | 99 % | 100 % |
+| 30 cm | 50 % | 83 % | 94 % |
+| 50 cm | 29 % | 56 % | 88 % |
+| 1 m | 9 % | 40 % | 77 % |
+
+The live recordings of 2026-12-18 (part `live`, on the core's decoded blocks): clear fsk16
+40-59 %, fsk64 69-80 %, fsk256 86-99 %, i.e. run 30 at 30-50 cm. In `210247` blocks 1 and 2
+were lost with 16 % / 10 % of their symbols in a noise burst (speech): the file needed 5.
+
+**2. Live run 31** (HARDWARE_TESTS run 31): the 4 ultra modems and 3 path probes (tones and
+exponential sweeps, Farina's deconvolution averaged over 4-20 sweeps) three rooms away, the
+probes touching the speaker, all of it again in one room at 2-3 m.
+
+Per symbol with the sent tones known (part `genie`):
+
+| place | modem | symbol errors | of them an echo of the last 3 symbols (chance) | own / previous tone | own / noise | live result |
+|---|---|---|---|---|---|---|
+| three rooms | ultra-fsk16 | 61.5 % | 48 % (20 %) | 2.8 dB | 7.0 dB | failed |
+| three rooms | ultra-fsk64 | 35.8 % | 42 % (5 %) | 5.0 dB | 15.8 dB | 5 / 5 blocks |
+| three rooms | ultra-fsk256 | 3.0 % | 0 % | 15.0 dB | 23.9 dB | text |
+| 2-3 m | ultra-fsk16 | 0.0 % | | 15.7 dB | 25.4 dB | 16 / 16 |
+| 2-3 m | ultra-fsk64 | 0.0 % | | 17.5 dB | 36.1 dB | 5 / 5 |
+| 2-3 m | ultra-fsk256 | 0.0 % | | 28.7 dB | 45.0 dB | text |
+
+ultra-bpsk: failed three rooms away (preamble seen), complete at 2-3 m.
+
+The IR's energy after 8 / 32 ms of the strongest arrival, share of the band's total (onset
+smoothed over 1 ms, so it is indicative: the direct sound is sometimes split around the peak):
+
+| band | touching | one room, 2-3 m | three rooms |
+|---|---|---|---|
+| 0.5-2 kHz (audible modems) | 0 / 0 % | 44-53 / 15 % | 55-62 / 29-40 % |
+| 7-11 kHz | 0 / 0 % | 8-9 / 3 % | 79-90 / 49-50 % |
+| 17-19 kHz (ultra) | 0 / 0 % | 6 / 1 % | 42 / 9 % |
+
+Tone levels (same tone row, touching vs three rooms): the laptop speaker + phone microphone
+fall steeply above ~11 kHz (re 1 kHz: 0.5 kHz -14 dB, 6-9 kHz +3..+10, 13-18 kHz -13, 20 kHz
+-24, 21-23 kHz -28..-35). Three rooms add ~52 dB on average, flat from 0.5 to 22 kHz, with
++-6..10 dB that changes from recording to recording (7 kHz: 48 and 57 dB in two of them).
+Touching, every tone decays to -47..-53 dB within 8 ms: the devices ring for nothing.
+
+**Readings.**
+1. **The room's echo is the limit, not noise.** Three rooms away ultra-fsk16 has 7 dB of
+   own tone over noise (about its noise threshold) but only 2.8 dB over the previous
+   symbol's tone; half its errors are an echo of the last 3 symbols (chance: 20 %). fsk64
+   passes with 36 % symbol errors, fsk256 is clean: the longer the symbol against the
+   room's ~70-80 ms decay, the better. At 2-3 m the same modems have 0 symbol errors.
+2. **The devices are clean**: no echo of their own, linear (run 30: THD 0.3 %); the high-
+   frequency fall is the speaker / microphone, the ripple between nearby frequencies is the
+   room. The simulator's room channel = a fixed device response + a measured room IR with
+   its own random holes per run.
+3. **The low band echoes even in one room**: at 2-3 m half the energy of 0.5-2 kHz comes
+   later than 8 ms (fsk16's symbol), against 6 % at 17-19 kHz, whose direct sound the
+   speaker beams. That fits the audible fsk16 failures near the laptop.
+4. **18-19 kHz is the ultra band's best**: the least late energy three rooms away; above 20
+   kHz the level falls fast.
+
+**Not measured**: other rooms, speakers and phones (one laptop, one S23+); the audible modems
+three rooms away (postponed by the author until the simulator predicts them, for a blind
+check); a simulator room channel and its calibration against these live results.
+
+**Next** (agreed 2026-12-18): (1) a room channel in the simulator from these IRs, calibrated
+to reproduce run 31 (fsk16 fails, fsk64 ~36 % symbol errors, fsk256 ~3 % three rooms away);
+(2) the receiver against it: an echo-aware metric, channel state per tone, burst-aware soft
+bits; (3) the modem for rooms: guard time, hopping, longer symbols, the band.

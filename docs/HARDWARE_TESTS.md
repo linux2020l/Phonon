@@ -302,6 +302,39 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
 
+### Run 31 (2026-12-18 21:39 - 12-19 00:31): ultra modems and path probes, three rooms / touching / one room (RX-43)
+
+Why live M-FSK fails where the simulator passes (DESIGN E68). The laptop's left speaker
+(MME, left only) to the S23+ app recording. Signals made by `e68_room_channel.py make31`,
+played one at a time on the author's word: the 4 ultra modems with a text of several blocks
+(<= 80 s: ultra-fsk16 16 blocks, ultra-fsk64 5, ultra-fsk256 1, ultra-bpsk 13), and 3 probes:
+5 = tones 7-23 kHz (1 kHz steps, twice) + 6 sweeps 7-23.5 kHz (62 s); 6 = 20 sweeps 16-23.5
+kHz (84 s); 7 = tones 0.5-7 kHz + 4 sweeps 0.1-7 kHz (34 s). `out/hwtest/run31/`: the
+signals, the recordings (`live_*.wav`; their map is `REC31` in the script) and the IRs.
+
+| place (PC volume) | ultra-fsk16 | ultra-fsk64 | ultra-fsk256 | ultra-bpsk |
+|---|---|---|---|---|
+| three rooms, quiet (room -75 dB, a clock) (70 %) | failed (61.5 % symbol errors) | 5 / 5 (35.8 %) | text, ~1.3 s after the end (3.0 %) | failed, preamble seen |
+| one room, 2-3 m (70 %) | 16 / 16 (0 %) | 5 / 5 (0 %) | text, ~1 s after the end (0 %) | 13 / 13 |
+
+Probes also touching the speaker (15 %). Symbol errors from the per-symbol genie analysis.
+
+1. Three rooms away the room's echo is the limit: ultra-fsk16 7.0 dB over the noise but
+   2.8 dB over the previous symbol's tone, half its errors an echo of the last 3 symbols.
+   At 2-3 m no symbol errors at all (E68).
+2. Touching, the devices ring for nothing (-50 dB at 8 ms) and fall steeply above 11 kHz
+   (re 1 kHz: 18 kHz -13 dB, 20 kHz -24, 22 kHz -30); the room's holes (+-6..10 dB between
+   nearby frequencies, the author's "unevenness" on the waterfall) and its ~70-80 ms decay
+   are the room's. 0.5-2 kHz echoes even in one room (half the energy after 8 ms), 17-19
+   kHz least (6 % at 2-3 m).
+3. The author on the waterfall: ultra-fsk16 blurred at 2-3 m, in the zoom too: that is the
+   waterfall's FFT window (longer than its 8 ms symbols), not a proof of echo; the probes
+   measure the echo.
+4. Empty recordings among them (false starts), told apart by their content; the app's own
+   recordings between (an ultra-16qam test) are not part of the run.
+5. Postponed: the audible modems three rooms away at 50 %, until the simulator's room
+   channel predicts them (a blind check).
+
 ### Run 30 (2026-12-17 20:09-20:14): the probe at five distances (why run 29's dense modems fail)
 
 `tools/probe.py`'s probe from the laptop's left speaker (PC volume 50 %) to the S23+ app
