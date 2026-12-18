@@ -14,12 +14,12 @@ Commit ids below are those of the history rewritten on 2026-12-04 (the public re
 |---|---|---|
 | program | **v0.5.0** (2026-12-15: AV1 pictures with a preview first by default (TX-16 / RX-30), the modem section and Transmit / Listen redone on the phone, Send more on the packet strip; v0.4.1 2026-12-14: TX-14 cross-faded OFDM joints, receive screen lines, update link to the installer, Phonon dev builds; v0.4.0 2026-12-13: pre-release, TX-13 / RX-26; v0.3.1 2026-12-05: bug reports from the app, beta notice; v0.3.0 2026-12-05: the first public beta; v0.2 2026-11-28: both apps on the Rust core, Android without Python) | the file `VERSION` in the repository root (read by both Gradle builds and `versions.py`) |
 | protocol (on-air format) | header **v8** | `header.VERSION`, sent in every header |
-| transmitter | **TX-20** | `TX_VERSION` |
+| transmitter | **TX-21** | `TX_VERSION` |
 | receiver | **RX-37** | `RX_VERSION` |
 | baselines | `out/regress/live_rx35.json` (185 live transmissions, 112 complete: the corpus + the ten `phone/ultra_rooms_*` of 2026-12-17; the 3 fsk4 ones are TX-17 and older), `sim_rx35.json` (240 simulations, 181 complete; `sim ... 60 2`, TX-19 audio) | `stream_regress` |
 
-Both apps show it as **Phonon v0.5.0 · TX-20 · RX-37 · Rust core**. Full name of a setup:
-**Phonon TX-20 / RX-37 · ADP-1 · air-4096qam** (program, transmitter / receiver, PHY
+Both apps show it as **Phonon v0.5.0 · TX-21 · RX-37 · Rust core**. Full name of a setup:
+**Phonon TX-21 / RX-37 · ADP-1 · air-4096qam** (program, transmitter / receiver, PHY
 profile with its spec revision, modulation; DECISIONS A6).
 
 ## Rules
@@ -77,7 +77,8 @@ Waiting: a checkpoint for TX-10 / RX-20 after the live room tests with the next 
 | TX-17 | d83ff16 | v8 | the apps send black-and-white pictures (codec 4, PROTOCOL 10.3, DECISIONS E12), chosen by hand, offered when the picture looks like a document (DESIGN E53); sealed or signed: a .jb2 file. The audio of everything sent before is unchanged | Kotlin `blackAndWhiteSentAndShown` (plain and sealed, app path end to end, the received picture equal to the preview); not tested live |
 | TX-18 | fd0bf54 | v8 | fsk4's data blocks scrambled (PROTOCOL 6.2: a format change); short content on fsk4 / narrow in a block only as deep as its packets (DECISIONS D3); a one-segment transmission of the robust-header modems ends with the fast postamble (C4). OFDM blocks and headers unchanged | a six-letter text: fsk4 22.9 -> 12.4 s, narrow-bpsk 18.5 -> 7.2, narrow-qpsk 12.5 -> 5.7; simulated (DESIGN E54), not tested live |
 | TX-19 | d31377f | v8 | fsk4's default FEC LDPC 7/8 -> 1/2 (DECISIONS D1, DESIGN E56); nothing else | `tx_check hash` vs TX-18: 320 / 332 identical, the 12 fsk4 cases changed; a 35-byte text 12.4 s as before, a 4 kB picture 108 -> 179 s; fsk4 needs 0 dB on fm / fm_fading, -3 on ssb, 1-4 on HF (sweep.py, simulated, not tested live) |
-| TX-20 | (this commit) | v8 | the experimental M-FSK modems fsk16 / fsk64 / fsk256 (PROTOCOL 19, DECISIONS B19): blocks back to back, each with its Costas arrays and header C, no preamble or segment header; every other modem's audio unchanged | `tx_check hash` vs TX-19 (ebc9565): 332 / 332 identical (`out/regress/tx_hash_tx20.txt`); new: fsk16 / fsk64 / fsk256, simulated (E60, real sync), not tested live |
+| TX-20 | 26e395d | v8 | the experimental M-FSK modems fsk16 / fsk64 / fsk256 (PROTOCOL 19, DECISIONS B19): blocks back to back, each with its Costas arrays and header C, no preamble or segment header; every other modem's audio unchanged | `tx_check hash` vs TX-19 (ebc9565): 332 / 332 identical (`out/regress/tx_hash_tx20.txt`); new: fsk16 / fsk64 / fsk256, simulated (E60, real sync), not tested live |
+| TX-21 | (this commit) | v8 | a one-packet content (a short text) on fsk4 / fsk16 / fsk64 / fsk256 goes out in one codeword, without the repair packet (DECISIONS D3, PROTOCOL 9, DESIGN E62), unless the user chose a repair fraction; every other case unchanged | `tx_check hash` vs TX-20: 332 / 332 identical; the new `short` case (35 B, added to tx_check) run on both: only fsk4's 3 lines differ (8.34 s instead of 12.42; its Send more round as long, its new repair symbol esi 1 instead of 2); M-FSK (not in tx_check): core tests; a 10 B text fsk16 9.2 -> 4.9 s, fsk64 24.2 -> 12.4; simulated (E62), not tested live |
 
 ## Receiver
 

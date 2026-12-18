@@ -383,8 +383,9 @@ depth: the profile's `default_depth` (narrow 8 since TX-12, DECISIONS D3; the ot
 or for a profile with `min_block_symbols` (air: 8): the smallest of 4, 6, 8, 12,
 16, 24, 32, 48, 64 whose block has at least that many OFDM symbols.
 Short content on fsk4 and narrow-\* (since TX-18): when all its packets (source + repair, at
-least 2) fit into a shallower block than the default, D = that number, but a block of at least
-8 OFDM symbols; before, the rest of the block was more repair packets.
+least 2; on fsk4 1 for a one-packet content since TX-21, 9) fit into a shallower block than
+the default, D = that number, but a block of at least 8 OFDM symbols; before, the rest of the
+block was more repair packets.
 
 ## 7. FEC and interleaving
 
@@ -549,7 +550,10 @@ Systematic random linear code over GF(2), one per object.
   fail with probability < 2^-m. Decoding by Gaussian elimination (receiver's choice).
 - Transmitter policy: K source symbols then `ceil(K * repair)` repair symbols per object
   (repair default 10 %, air and ultra 20 %; the preview of layouts 2 and 5 100 %, at least 3), the
-  total rounded up to whole blocks with more repair symbols of the largest object.
+  total rounded up to whole blocks with more repair symbols of the largest object. Since
+  TX-21 (DECISIONS D3, DESIGN E62): a content of ONE source symbol in all (a short text) on
+  fsk4 / fsk16 / fsk64 / fsk256 gets no repair symbol unless the user chose a repair
+  fraction: one codeword, half the airtime, measured 0 dB cost (fsk16 +0.7..0.8 dB).
   "Send more" round r sends `ceil(0.3 K)` NEW repair symbols per object (esi values no
   earlier round used), same image_id, so a receiver adds them to what it kept.
 - Test vector: `fountain_repair_symbol` (17); the coefficients from this text:
@@ -1098,5 +1102,5 @@ received from any one of its blocks.
   lengths. After a complete transmission, its blocks that follow without such a gap (its
   repair blocks) are skipped without an event; the same picture after the gap: Repeat.
   Packets of an incomplete transmission stay in the memory of pictures (15).
-- Transmitter policy as 9 (repair 10 %; at least 2 packets: a one-packet text goes out in
-  2 blocks, either one enough).
+- Transmitter policy as 9 (repair 10 %; a one-packet text goes out in ONE block since
+  TX-21, two before, either one enough).

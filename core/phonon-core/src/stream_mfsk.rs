@@ -283,7 +283,11 @@ mod tests {
     use crate::tx_stream::TxStream;
 
     fn signal(objects: &[&[u8]], l: &Layout, codec: u8, modem: &str) -> Vec<f64> {
-        let p = TxParams::new(modem, None, None, None).unwrap();
+        signal_with(objects, l, codec, modem, None)
+    }
+
+    fn signal_with(objects: &[&[u8]], l: &Layout, codec: u8, modem: &str, repair: Option<f64>) -> Vec<f64> {
+        let p = TxParams::new(modem, None, None, repair).unwrap();
         TxStream::new(objects, l, codec, &p, 0, MORE_FRACTION).unwrap().collect().unwrap().0
     }
 
@@ -298,13 +302,30 @@ mod tests {
         (ev, done)
     }
 
-    /// A short text on fsk16: one packet (+1 repair = 2 blocks, tx MIN_PACKETS policy),
-    /// the file's layout from object 0 alone; received whole, "done" after the first block.
+    /// A short text on fsk16: one packet, sent in ONE block (tx::one_codeword, DESIGN E62),
+    /// the file's layout from object 0 alone; received whole.
     #[test]
     fn a_short_text_in_one_block() {
         let text = crate::filedata::wrap("Привіт, світ".as_bytes(), "message.txt", true, false, false);
         let l = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
         let x = signal(&[&text], &l, CODEC_FILE, "fsk16");
+        let p = TxParams::new("fsk16", None, None, None).unwrap();
+        // 0.6 s of silence + 1 block of 4.304 s
+        assert_eq!(x.len(), (0.6 * 48000.0) as usize + p.block_samples());
+        let (_, done) = receive(&x);
+        assert_eq!(done.len(), 1, "{done:?}");
+        let r = done[0].result.as_ref().unwrap();
+        assert!(r.ok());
+        assert_eq!(r.objects[&0].as_deref(), Some(text.as_slice()));
+    }
+
+    /// The same short text with a repair fraction the user chose (10 %): 2 blocks, "done"
+    /// after the first, the second (repair) block skipped without a word (RX-37).
+    #[test]
+    fn a_short_text_with_its_repair_block() {
+        let text = crate::filedata::wrap("Привіт, світ".as_bytes(), "message.txt", true, false, false);
+        let l = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+        let x = signal_with(&[&text], &l, CODEC_FILE, "fsk16", Some(0.1));
         let p = TxParams::new("fsk16", None, None, None).unwrap();
         // 0.6 s of silence + 2 blocks of 4.304 s
         assert_eq!(x.len(), (0.6 * 48000.0) as usize + 2 * p.block_samples());
@@ -337,7 +358,8 @@ mod tests {
         assert_eq!(done.len(), 1, "{done:?}");
         assert!(done[0].result.as_ref().unwrap().ok());
         let repeats = ev.iter().filter(|e| matches!(e, StreamEvent::Rx(Event::Repeat { .. }))).count();
-        assert_eq!(repeats, 2, "both blocks of the second sending");
+        // one block a sending since tx::one_codeword (DESIGN E62; two before)
+        assert_eq!(repeats, 1, "the second sending's one block");
     }
 
     /// A receiver that begins in the middle (50 ms before block 3 of a 2-tile picture):

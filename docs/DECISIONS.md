@@ -817,6 +817,16 @@ narrow the block is only as deep as its packets need, at least 2 packets and 8 O
 "Привіт": fsk4 22.9 -> 12.4 s, narrow-bpsk 18.5 -> 7.2, narrow-qpsk 12.5 -> 5.7 (with the
 fast postamble, C4). Cost: fewer copies in a fade (DESIGN E54); a message that did not arrive is
 sent again. A block length chosen by hand stays; room / ultra / air unchanged.
+**One codeword for one packet on FSK (TX-21, 2026-12-18, the author: "variant 2")**: the second
+packet of a short text came from rounding 10 % of 1 packet up to a whole one. On fsk4 and
+fsk16 / 64 / 256 a one-packet content (with no repair fraction chosen by the user) now goes
+out without it (`tx::one_codeword`): a 10 B text fsk4 12.4 -> 8.3 s, fsk16 9.2 -> 4.9, fsk64
+24.2 -> 12.4, fsk256 73.0 -> 36.8. Evidence (DESIGN E62, 212 trials a system, same noise):
+cost 0 dB on fsk4 / 64 / 256 on the ideal, acoustic and fm channels, fsk16 +0.8 / 0 / +0.7 dB
+(the author took fsk16 too: speed is what it is for; the edge goes to fsk64). Kept for the
+OFDM modems (narrow +0.8, room +1.1, ultra +1.0 dB on the ideal channel). Cost: no second
+copy against a dropout in the middle (not modelled); "Send more" or a repeat covers it, and
+a repair fraction set by hand keeps the old behaviour.
 
 ### D4. Repair 10 %, 20 % for air and ultra (E1)
 **Decision**: fountain repair symbols 10 % of K, 20 % for air and ultra.

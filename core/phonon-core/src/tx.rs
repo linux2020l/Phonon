@@ -88,6 +88,9 @@ pub struct TxParams {
     /// the caller gave no depth: a short content may take a smaller one ([`fit_depth`])
     pub auto_depth: bool,
     pub repair_fraction: f64,
+    /// the caller gave no repair fraction: a one-packet content on an FSK modem may go out
+    /// without a repair packet ([`one_codeword`])
+    pub auto_repair: bool,
     pub fm_emphasis_comp: bool,
     pub robust_preview: bool,
     pub sequential: bool,
@@ -124,6 +127,7 @@ impl TxParams {
         }
         let mut p = TxParams {
             modem: modem.to_string(), fec, depth: 4, auto_depth: !matches!(depth, Some(d) if d > 0), repair_fraction: repair.unwrap_or_else(|| default_repair(modem)),
+            auto_repair: repair.is_none(),
             fm_emphasis_comp: false, robust_preview: true, sequential: true, postamble: None, lead_in_s: 0.0,
             papr_db: None, rv: 0,
         };
@@ -351,9 +355,26 @@ pub fn send_order(l: &Layout) -> Vec<usize> {
     (0..first).chain(tiles.into_iter().map(|i| first + i)).collect()
 }
 
+/// Transmitter policy (PROTOCOL 9, DECISIONS D3, DESIGN E62): a content of ONE packet (a
+/// short text) on an FSK modem (fsk4, fsk16 / 64 / 256) goes out in one codeword, without
+/// the repair packet that rounding "10 % of 1 packet" up to a whole packet would add. That
+/// second codeword halves nothing but the speed there: measured 0 dB on fsk4 / 64 / 256
+/// (ideal, acoustic, fm), +0.7..0.8 dB on fsk16, for half the airtime (the author chose
+/// fsk16 too, 2026-12-18). The OFDM modems keep it (~1 dB there). A repair fraction the
+/// user chose stays.
+pub fn one_codeword(sizes: &[usize], p: &TxParams) -> bool {
+    p.auto_repair
+        && (p.modem == "fsk4" || mfsk::is_mfsk(&p.modem))
+        && sizes.iter().map(|&s| packet::n_source(s, p.packet_size())).sum::<usize>() == 1
+}
+
 /// Repair fraction per object (PROTOCOL 9): the preview of a hybrid picture (layout 2) or
-/// of an AV1 picture (layout 5) gets extra protection.
+/// of an AV1 picture (layout 5) gets extra protection; none for a one-packet content on
+/// an FSK modem ([`one_codeword`]).
 pub fn object_repairs(l: &Layout, sizes: &[usize], p: &TxParams) -> Vec<f64> {
+    if one_codeword(sizes, p) {
+        return vec![0.0; sizes.len()];
+    }
     let mut r = vec![p.repair_fraction; sizes.len()];
     if (l.mode == LAYOUT_PREVIEW || l.mode == crate::picture::LAYOUT_STREAM_PREVIEW) && !sizes.is_empty() {
         let k = packet::n_source(sizes[0], p.packet_size()) as f64;
@@ -372,7 +393,8 @@ pub struct TxPart {
     pub n_packets: Option<Vec<usize>>,
 }
 
-/// The least packets of a short transmission: the content once more than needed.
+/// The least packets of a short transmission: the content once more than needed (but one
+/// for a one-packet content on fsk4: [`one_codeword`]).
 const MIN_PACKETS: usize = 2;
 /// A shallower block keeps at least this many OFDM symbols (air's min_block_symbols).
 const MIN_FIT_SYMBOLS: usize = 8;
@@ -398,7 +420,8 @@ fn fit_depth(p: &TxParams, sizes: &[usize], repairs: &[f64], n_packets: Option<&
         RxModem::Ofdm(m) => m.samples_for_bytes(d * ldpc::CODEWORD_BYTES) >= MIN_FIT_SYMBOLS * m.profile.symbol(),
         RxModem::Fsk(_) => true,
     };
-    if let Some(d) = (need.max(MIN_PACKETS)..p.depth).find(|&d| long_enough(d)) {
+    let least = if n_packets.is_none() && one_codeword(sizes, &p) { 1 } else { MIN_PACKETS };
+    if let Some(d) = (need.max(least)..p.depth).find(|&d| long_enough(d)) {
         p.depth = d;
     }
     p
@@ -633,13 +656,36 @@ mod tests {
             assert_eq!(plan, stream.total_samples() as f64 / super::SR, "{m} {bytes}");
             (super::sent_params(&[&data], &l, &p).depth, stream.timeline().len())
         };
-        for m in ["fsk4", "narrow-bpsk", "narrow-qpsk", "narrow-16qam"] {
+        for m in ["narrow-bpsk", "narrow-qpsk", "narrow-16qam"] {
             assert_eq!(sent(m, None, 35), (2, 1), "{m}");
         }
+        // one packet on fsk4: one codeword, no repair packet (one_codeword, DESIGN E62)
+        assert_eq!(sent("fsk4", None, 35), (1, 1));
+        assert_eq!(sent("fsk4", None, 250), (4, 1)); // 3 source packets + 1: as before
         assert_eq!(sent("narrow-bpsk", None, 250), (4, 1)); // 3 source packets + 1
         assert_eq!(sent("narrow-4096qam", None, 35), (3, 1)); // (2 would be 6 symbols)
         assert_eq!(sent("narrow-bpsk", None, 2000).0, 8);
         assert_eq!(sent("narrow-bpsk", Some(8), 35), (8, 1));
         assert_eq!((sent("room-qpsk", None, 35).0, sent("air-16qam", None, 35).0), (4, 24));
+    }
+
+    /// One codeword (DESIGN E62): a one-packet content on fsk4 / M-FSK goes out without a
+    /// repair packet; two packets, an OFDM modem or a repair fraction the user chose keep it.
+    #[test]
+    fn one_packet_on_fsk_is_one_codeword() {
+        let l = crate::header::Layout { mode: crate::picture::LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+        let packets = |m: &str, repair: Option<f64>, bytes: usize| {
+            let data: Vec<u8> = (0..bytes).map(|i| (i * 7) as u8).collect();
+            let p = TxParams::new(m, None, None, repair).unwrap();
+            let stream = crate::tx_stream::TxStream::new(&[&data], &l, crate::packet::CODEC_FILE, &p, 0, 0.3).unwrap();
+            stream.timeline().iter().map(|b| b.packets.len()).sum::<usize>()
+        };
+        for m in ["fsk4", "fsk16", "fsk64", "fsk256"] {
+            assert_eq!(packets(m, None, 35), 1, "{m}");
+            assert_eq!(packets(m, Some(0.1), 35), 2, "{m} with the user's 10 %");
+        }
+        assert_eq!(packets("fsk16", None, 150), 3); // 2 source packets + 1 repair
+        assert_eq!(packets("narrow-bpsk", None, 35), 2);
+        assert_eq!(packets("room-bpsk", None, 35), 4);
     }
 }

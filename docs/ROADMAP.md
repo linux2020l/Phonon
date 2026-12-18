@@ -376,9 +376,9 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   C1) does not rule it out: the author 2026-12-11, "who minds picks another modem".
   **Short texts** (open; E61, E62): a 10 B text costs 2 codewords of 2040 bits (fsk16
   9.2 s, fsk64 24 s, fsk256 73 s) where ggwave's MT Fastest needs 1.8 s at -9 dB. (a) One
-  codeword (transmitter policy, no format change; measured E62): half the airtime at 0 dB
-  cost for fsk4 / 64 / 256, +0.7..0.8 for fsk16, ~+1 for the BPSK modems; which modems get it
-  by default: the author decides. (b) A short codeword plus a compact text record (on-air
+  codeword (transmitter policy, no format change; measured E62): **done 2026-12-18, TX-21**
+  on fsk4 / fsk16 / fsk64 / fsk256 (half the airtime; 0 dB, fsk16 +0.7..0.8); the BPSK
+  modems keep two codewords (~+1 dB). (b) A short codeword plus a compact text record (on-air
   format change: PROTOCOL + vector + DECISIONS): 5G NR K 128 loses 1.0 dB at rate 1/2,
   0.35 at 1/3 (E62); estimate fsk16 0.74 s at ~-5 dB, fsk64 2.3 s at ~-10. Next: simulate
   the short M-FSK block with its Costas sync (does the detector hold at rate 1/3?), then

@@ -64,6 +64,9 @@ fn hash(out: &str) {
          Layout { mode: 2, width: 640, height: 480, cols: 2, rows: 2 }),
         ("tiles", vec![obj(2500, 9), obj(2600, 10), obj(2400, 11), obj(2700, 12)],
          Layout { mode: 1, width: 640, height: 480, cols: 2, rows: 2 }),
+        // a short text's size (one packet): the short-content policies (DECISIONS D3,
+        // tx::one_codeword); since TX-21, listed after the older cases
+        ("short", vec![obj(35, 13)], Layout { mode: 3, width: 1, height: 0, cols: 1, rows: 1 }),
     ];
     let modems: Vec<String> = header::MODEM_IDS.iter().flatten()
         .filter(|m| !phonon_core::analog::is_analog(m) && !phonon_core::jscc::is_neural(m)).map(|m| m.to_string()).collect();
