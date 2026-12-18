@@ -384,12 +384,19 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   block by 1-3 dB on ideal / fm / HF, fsk16 0.99 s, fsk64 2.94 s, fsk256 9.7 s; the
   transmitter picks the step by size (2-3 steps, e.g. K 128 / ~400 / today's, each with its
   own Costas pattern so the receiver knows the length; no per-byte lengths: too many
-  hypotheses). Next: false decodes on noise, the compact text record, then a design.
+  hypotheses). False codewords: 0 from noise and the live corpus (E63; the all-zero word from
+  silence needs a CRC with a non-zero start). Next: the compact text record, then a design.
   **The receiver's CPU** (the author 2026-12-18): measure what the M-FSK search costs now
   (profile stage, live corpus, an hour of noise); if it is expensive, first optimise it
   without loss (no recomputation of old frames, one baseband for all SF, f32); only if it
   stays expensive a cheaper search, and if that costs dB, a switch "slow modes: full
-  sensitivity" (on by default). Also from E61: ggwave has no CRC and gives wrong 10 B texts (up to 8 %): never
+  sensitivity" (on by default).
+  **f32 in the receiver** (the author asked, 2026-12-18): the raw audio is already 16-bit, the
+  LDPC f32 x 8 lanes, the M-FSK spectrogram f32; the rest works in f64. f32 alone gave the
+  LDPC only 1.06x (DECISIONS D1): the gain is SIMD width and memory, so only where the profile
+  is heavy (front end 29 %, preamble search 15 % of the receiver, E64's table) and only kept
+  with `stream_regress` 0 different or better (an RX version). Phase and time over long
+  recordings stay f64. Not urgent: the receiver takes ~6 % of one core on real audio. Also from E61: ggwave has no CRC and gives wrong 10 B texts (up to 8 %): never
   drop ours.
   Also an **ultrasonic** variant (ultra band, 16.5-21 kHz; none of our ultra-* modems is
   slower or more robust than ultra-bpsk): short messages between phones nearby, where the

@@ -24,6 +24,14 @@ on BPSK (`bpsk` mode): the FER-1 % Es/N0 must match fec-lab's nms50 within ~0.2 
 Run from python/ (results in ../out/e63/):
   & $py lab/experiments/e63_short_block.py bpsk          # the Python codec vs fec-lab (~2 min)
   & $py lab/experiments/e63_short_block.py run [--quick] # thresholds (SF 4 / 6 / 8, 3 channels)
+  & $py lab/experiments/e63_short_block.py false [N]     # false codewords from noise / the live corpus
+
+"false": how often does the decoder return a VALID codeword (every check holds) from a block
+that holds no block of ours: white noise, and windows of the live corpus (speech, music,
+fsk4 / OFDM transmissions) at random places and at the places where the Costas search fires
+hardest. Such a codeword is a false text unless the CRC inside K rejects it (CRC-16: 1 in
+65536 passes). N windows per (code, SF, source); the rate x the detector's false starts an
+hour (E60: up to 111 / h on the corpus) x 2^-CRC = false texts an hour.
 """
 import json
 import sys
@@ -291,12 +299,108 @@ def run(quick: bool):
             say(f"{nm:13s} {sf:3d} {airtime(nm, sf):7.2f}s " + " ".join(cells) + f"  {wrong}")
 
 
+# ---------------------------------------------------------------- false codewords
+
+CORPUS = ["../out/live/live_*.wav", "../out/live/phone/*live_*.wav", "../out/live/morning/rec*.wav",
+          "../out/live/ab_pilot/rec*.wav", "../out/live/ab_pilot/*_rec.wav"]
+
+
+def _corpus_files():
+    import glob
+    return sorted({f for g in CORPUS for f in glob.glob(g) if "probe" not in f and not f.endswith("_ir.wav")})
+
+
+def _block_powers(z4, sf, t0):
+    """The data symbols' tone powers of a block starting at baseband sample t0, offset 0."""
+    m = 1 << sf
+    L = 2 * m
+    _, pos = e60.layout(sf)
+    return e60.symbol_powers(z4, sf, lambda p: t0 + p * L, lambda p: 0.0 * p, pos)
+
+
+def _false(args):
+    name, sf, source, n, seed = args
+    import soundfile as sf_
+    from scipy.signal import resample_poly
+    set_code(name)
+    c = code(name)
+    rng = np.random.default_rng(seed)
+    m = 1 << sf
+    L = 2 * m
+    arrays, pos = e60.layout(sf)
+    span = (int(pos[-1]) + 1) * L                     # baseband samples of one block
+    hits = zero = 0
+    files = _corpus_files() if source != "noise" else []
+    for _ in range(n):
+        if source == "noise":
+            z4 = e60.baseband(rng.normal(0, 1, (span // e60.FS4 + 2) * e60.FS))
+            got = decode_powers(c, _block_powers(z4, sf, 0), sf, "local")
+        else:
+            f = files[rng.integers(len(files))]
+            info = sf_.info(f)
+            need = (span / e60.FS4 + 1.0) * (60 if source == "corpus_best" else 1)
+            if info.duration <= need + 1:
+                continue
+            start = rng.uniform(0, info.duration - need - 0.5)
+            x, fs = sf_.read(f, start=int(start * info.samplerate), frames=int(need * info.samplerate),
+                             dtype="float32", always_2d=True)
+            x = resample_poly(x[:, 0].astype(np.float64), e60.FS, fs)
+            z4 = e60.baseband(x)
+            t0 = 0
+            if source == "corpus_best":                # where the Costas search fires hardest in 60 blocks' time
+                cands = e60.receive(z4, sf, n_cand=1)
+                if not cands:
+                    continue
+                a = cands[0][0]
+                ta, tb, fa, fb = a
+                got = decode_powers(c, e60.symbol_powers(z4, sf, lambda p: ta + tb * p, lambda p: fa + fb * p, pos), sf, "local")
+            else:
+                got = decode_powers(c, _block_powers(z4, sf, t0), sf, "local")
+        if got is not None:
+            # the all-zero word: what silence (every power 0, the soft bits 0 / NaN) gives;
+            # a CRC with a non-zero start value rejects it, so it is counted apart
+            if got.any():
+                hits += 1
+            else:
+                zero += 1
+    return name, sf, source, hits, zero, n
+
+
+def false_codewords(n: int):
+    OUT.mkdir(parents=True, exist_ok=True)
+    log = open(OUT / "false.txt", "w")
+
+    def say(s):
+        print(s, flush=True)
+        log.write(s + "\n")
+        log.flush()
+    say(f"E63 false codewords: valid codewords decoded from blocks that hold none (local levels, 50 iterations)")
+    jobs = []
+    for name in CODES:
+        for sf in (4, 6):
+            for source, k in (("noise", n), ("corpus", n), ("corpus_best", max(n // 20, 50))):
+                per = max(1, k // 15)
+                jobs += [(name, sf, source, per, zlib.crc32(f"{name}{sf}{source}{i}".encode())) for i in range(15)]
+    tot: dict = {}
+    t0 = time.time()
+    with Pool(15) as pool:
+        for name, sf, source, hits, zero, cnt in pool.imap_unordered(_false, jobs):
+            h, z, c = tot.get((name, sf, source), (0, 0, 0))
+            tot[(name, sf, source)] = (h + hits, z + zero, c + cnt)
+    say(f"{time.time() - t0:.0f} s")
+    say(f"{'code':13s} {'SF':>3} {'source':12s} {'valid':>6} {'zero':>6} {'of':>7}   (valid = a non-zero codeword)")
+    for (name, sf, source), (h, z, c) in sorted(tot.items()):
+        say(f"{name:13s} {sf:3d} {source:12s} {h:6d} {z:6d} {c:7d}")
+
+
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "run"
     if mode == "bpsk":
         bpsk()
     elif mode == "run":
         run("--quick" in sys.argv)
+    elif mode == "false":
+        false_codewords(int(sys.argv[2]) if len(sys.argv) > 2 else 3000)
 
 
 if __name__ == "__main__":

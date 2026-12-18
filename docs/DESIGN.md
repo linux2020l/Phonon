@@ -120,7 +120,7 @@ How to read:
 | E60 | 12-17 | M-FSK family, stage 2a: real sync at the data's threshold | Costas arrays in the mode's own symbols (4 per block, 7 symbols each, 5-10 % of the airtime) + 8 candidates confirmed by the codeword: 0 dB loss against genie sync on all 7 channels, SF4..10, with 30 ppm, +-200 Hz offset, 1 Hz/min drift (2 arrays lose 2-4 dB on HF: fades). Header inside the codeword (H2). Detector threshold 3.5: white noise 0 / h, live corpus 3-111 false starts / h (one LDPC decode each). GFSK only for SF4 (large-M jumps smear) |
 | E61 | 12-18 | ggwave against our modems: short and long texts, same channels | per bit ours is ahead: at ~83 bit/s fsk16 -6.3 dB vs ggwave Normal +1.4 (average SNR), -6.3 vs +9.8 (peak); ggwave's 6-tone modes lose ~2 dB to their start marker and the rest in the modem; its 1-tone MT modes (fixed length, no marker) are even with our FSK curve at 45 bit/s, 3 dB behind at 15-23. Short texts are ggwave's: 10 B in 1.1-1.8 s (MT 1.8 s at -9 dB) against our 6.4-12.4 s minimum. ggwave gives wrong texts silently (10 B: up to 8 %), ours 0 of 14 416. Live ultrasound: ultra-bpsk ~10 dB more robust than ggwave's ultrasound |
 | E62 | 12-18 | Short texts: one codeword instead of two; short 5G NR codewords | one codeword halves a 10 B text's airtime (fsk16 9.2 -> 4.9 s, fsk64 24 -> 12.4, fsk4 12.4 -> 8.3) at 0 dB cost for fsk4 / 64 / 256 on ideal, acoustic and fm, +0.7..0.8 for fsk16, +0.8..1.1 for the BPSK modems; 10 B is 2 % of the data airtime (33 B wrapped file + 14 B packet in a 255 B codeword x 2); 5G NR short codes vs ldpc12 (BPSK AWGN): K 128 rate 1/2 +1.0 dB, rate 1/3 +0.35; estimate K 128 in fsk16 0.74 s at ~-5 dB, fsk64 2.3 s at ~-10 |
-| E63 | 12-18 | A short M-FSK block with the real receiver (E60's sync, 5G NR K 128 / 400) | K 128 at rate 1/3 beats today's 2040-bit block by 1-3 dB on ideal, fm and HF in a quarter of its time (fsk16 0.99 s at -7 dB ideal, fsk64 2.94 s at -12, fsk256 9.7 s at -17); rate 1/2 loses 1-3 dB on fading channels; K 400 rate 1/2 = today's threshold in half the time; 0 wrong decodes; false decodes on noise not measured yet |
+| E63 | 12-18 | A short M-FSK block with the real receiver (E60's sync, 5G NR K 128 / 400) | K 128 at rate 1/3 beats today's 2040-bit block by 1-3 dB on ideal, fm and HF in a quarter of its time (fsk16 0.99 s at -7 dB ideal, fsk64 2.94 s at -12, fsk256 9.7 s at -17); rate 1/2 loses 1-3 dB on fading channels; K 400 rate 1/2 = today's threshold in half the time; 0 wrong decodes; 0 false codewords from noise or the live corpus (6150 blocks a code and SF), only the all-zero word from silence (a CRC with a non-zero start rejects it) |
 | E64 | 12-18 | What the M-FSK search costs the receiver | live corpus: 19.9 % of the receiver's time (0.012 s per audio s, ~1.2 % of one desktop core), +25 % over the receiver before M-FSK; on white noise 0.3 % of a core, no decode; most of the corpus cost is likely false-candidate decodes on other signals (not split yet). Not expensive: no switch |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
@@ -4375,10 +4375,19 @@ drift. 30 blocks a point, 1 dB grid; SNR (3 kHz, average) from which >= 90 % dec
 4. The fm figures are E60's channel (levels before its limiter as E60), not bench_ggwave's:
    compare within this table only.
 
-Open before a design: false decodes on noise and on the live corpus for the short code
-(a short codeword is easier for noise to hit: the CRC inside K must catch them; E60's
-`noise` / `corpus` modes with this decoder), the compact text record that fits K 128, the
-receiver's CPU (one more pattern to search: measure the M-FSK search first, ROADMAP).
+**False codewords** (`e63_short_block.py false 3000`): blocks that hold none of ours, decoded
+with the block's layout: white noise, random windows of the live corpus (speech, music,
+fsk4 / OFDM transmissions) and, per 60 blocks' time of corpus, the place where the Costas
+search fires hardest. For every code (K 128 at 1/2 and 1/3, K 400, ldpc12) and SF 4 / 6:
+**0 non-zero valid codewords** in 3000 + 3000 + 150 blocks (95 % bound ~5e-4 a decode; with a
+CRC-16 inside K ~1e-8 a decode, at E60's worst 111 false starts an hour well under one false
+text in 10 000 hours). The ALL-ZERO codeword does come back, from digital silence (every power
+0, the soft bits 0): K 128 rate 1/3 SF4 257 of 3000 corpus windows (short windows are more
+often all silence), ldpc12 SF4 15 of 3000 (today's blocks too). It is harmless only if the
+block's check rejects an all-zero message: today's CRC-32 (start value 0xFFFFFFFF) does; a
+compact record must keep a CRC with a non-zero start value (or a scrambler). Open before a
+design: the compact text record that fits K 128; the receiver's CPU for one more pattern
+(E64: the search is cheap).
 
 ### E64 What the M-FSK search costs the receiver
 
