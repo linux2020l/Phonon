@@ -40,12 +40,17 @@ class ModemFoldersTest {
         assertEquals("fsk256", radio.last())
         assertEquals(radio[radio.size - 4], t.fskLineBefore(fs[0]))
         assertNull(t.fskLineBefore(fs[1]))                  // no FSK in Room: no line
+        // the ultrasonic FSK in Ultrasound, after its OFDM, the line above them too
+        val ultra = fs[3].modems.map { it.id }
+        val ufsk = listOf("ultra-fsk16", "ultra-fsk64", "ultra-fsk256")
+        assertEquals(ufsk, ultra.takeLast(3))
+        assertEquals("ultra-fsk16", t.fskLineBefore(fs[3]))
         assertTrue("air-analog" in fs[2].modems.map { it.id } && "air-1024qam-lo64" in fs[2].modems.map { it.id })
         val byMod = t.folders("digital", Settings(groupByModulation = true))!!
         assertEquals("mod:4096QAM", byMod.first().key)      // densest first, as the modes inside
         assertEquals("mod:Analog", byMod.last().key)
         val fskFolder = byMod.first { it.key == "mod:FSK" }
-        assertEquals(fsk.sorted(), fskFolder.modems.map { it.id }.sorted())
+        assertEquals((fsk + ufsk).sorted(), fskFolder.modems.map { it.id }.sorted())
         assertNull(t.fskLineBefore(fskFolder))              // all FSK: no line
         assertTrue("air-1024qam-lo64" in byMod.first { it.key == "mod:1024QAM" }.modems.map { it.id })
         assertTrue(t.folders("sstv", Settings())!!.size >= 8)  // Martin, Scottie, PD, ...
@@ -108,6 +113,9 @@ class ModemFoldersTest {
         assertEquals("FSK4", name(ch, "ch:radio", "fsk4"))
         assertEquals("FSK16", name(ch, "ch:radio", "fsk16"))
         assertEquals("FSK256", name(mod, "mod:FSK", "fsk256"))
+        assertEquals("FSK64", name(ch, "ch:ultra", "ultra-fsk64"))
+        assertEquals("Ultra FSK64", name(mod, "mod:FSK", "ultra-fsk64"))
+        assertEquals("ultra-FSK16", t.modems.first { it.id == "ultra-fsk16" }.listName)
         assertEquals("1024QAM lo64", name(ch, "ch:close", "air-1024qam-lo64"))
         assertEquals("Room", name(mod, "mod:4096QAM", "room-4096qam"))
         assertEquals("Air lo64", name(mod, "mod:1024QAM", "air-1024qam-lo64"))

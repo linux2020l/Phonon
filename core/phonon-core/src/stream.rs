@@ -14,7 +14,9 @@
 //!             when it ends (or is cancelled: cancel_post, a new transmission)
 //!
 //! Two bands: one BandReceiver on the audio (dewarped by the air pilot) and one on the
-//! ultrasonic band shifted down; both share the results and the memory. The analog
+//! ultrasonic band shifted down; both share the results and the memory. Beside them the
+//! M-FSK listeners (stream_mfsk.rs): one on the raw audio, one on the ultra band's
+//! baseband (the ultra-fsk* modems, PROTOCOL 19.6). The analog
 //! picture modem is not here yet (stage 3e): its transmission ends with a "done" event
 //! without a result. The same events and results as the reference, piece for piece.
 
@@ -352,13 +354,16 @@ impl BandReceiver {
         }
     }
 
-    fn feed(&mut self, x: &[f64], sh: &mut Shared, results: &mut Vec<Done>) {
+    /// Returns the front end's output (the ultra band's baseband feeds the ultrasonic
+    /// M-FSK listener).
+    fn feed(&mut self, x: &[f64], sh: &mut Shared, results: &mut Vec<Done>) -> Vec<f64> {
         let p = crate::profile::span(crate::profile::Stage::Front);
         let y = self.front.process(x);
         drop(p);
         self.buf.data.extend_from_slice(&y);
         self.process(sh, results);
         self.trim_live();
+        y
     }
 
     /// Stability plan 5.4: while a digital transmission is open, the band keeps only the
@@ -409,7 +414,8 @@ impl BandReceiver {
         }
     }
 
-    fn flush(&mut self, sh: &mut Shared, results: &mut Vec<Done>) {
+    /// Returns the front end's last output, as [`BandReceiver::feed`].
+    fn flush(&mut self, sh: &mut Shared, results: &mut Vec<Done>) -> Vec<f64> {
         let y = self.front.flush();
         self.buf.data.extend_from_slice(&y);
         if self.session.is_none() && self.analog.is_none() && self.closing.is_none() {
@@ -455,6 +461,7 @@ impl BandReceiver {
         while self.post.is_some() {
             self.post_poll(true, sh, results);
         }
+        y
     }
 
     fn process(&mut self, sh: &mut Shared, results: &mut Vec<Done>) {
@@ -1374,6 +1381,9 @@ pub struct StreamReceiver {
     wait: bool,
     /// the M-FSK modems (experimental, stream_mfsk.rs): on the raw audio, beside the bands
     mfsk: crate::stream_mfsk::MfskListener,
+    /// the ultrasonic M-FSK modems (PROTOCOL 19.6): on the ultra band's baseband (Doppler
+    /// removed by its front end); None when the ultra band is off
+    mfsk_ultra: Option<crate::stream_mfsk::MfskListener>,
 }
 
 impl StreamReceiver {
@@ -1386,7 +1396,8 @@ impl StreamReceiver {
         // in memory, as f32: lossless for 16 / 24-bit and float audio
         let store = AudioStore::in_memory(SampleFormat::F32);
         StreamReceiver { memory: memory.unwrap_or_default(), listening, bands, results: vec![], events: vec![], store,
-                         journal, wait: false, mfsk: Default::default() }
+                         journal, wait: false, mfsk: Default::default(),
+                         mfsk_ultra: ultra.then(|| crate::stream_mfsk::MfskListener::new(true)) }
     }
 
     /// Keep the raw audio in this store (the app's files, in the microphone's format)
@@ -1438,12 +1449,16 @@ impl StreamReceiver {
     fn feed_as(&mut self, x: &[f64], block: bool) {
         self.store.append(x);
         let mem = self.memory.clone();
+        let mut baseband = Vec::new();
         for (b, j) in self.bands.iter_mut().zip(self.journal.iter_mut()) {
             {
                 let mut sh = Shared { memory: &mem, events: &mut self.events, listening: self.listening,
                                       store: &mut self.store, journal: j, wait: self.wait, block };
                 let _p = crate::profile::span(if b.ultra { crate::profile::Stage::FeedUltra } else { crate::profile::Stage::FeedAudible });
-                b.feed(x, &mut sh, &mut self.results);
+                let y = b.feed(x, &mut sh, &mut self.results);
+                if b.ultra {
+                    baseband = y;
+                }
             }
             j.push((self.store.end(), b.buf.end()));
         }
@@ -1452,17 +1467,24 @@ impl StreamReceiver {
         {
             let _p = crate::profile::span(crate::profile::Stage::FeedMfsk);
             self.mfsk.feed(x, &mut out);
+            if let Some(u) = self.mfsk_ultra.as_mut() {
+                u.feed(&baseband, &mut out);
+            }
         }
         self.forget_old_audio();
     }
 
     pub fn flush(&mut self) {
         let mem = self.memory.clone();
+        let mut baseband = Vec::new();
         for (b, j) in self.bands.iter_mut().zip(self.journal.iter_mut()) {
             {
                 let mut sh = Shared { memory: &mem, events: &mut self.events, listening: self.listening,
                                       store: &mut self.store, journal: j, wait: self.wait, block: true };
-                b.flush(&mut sh, &mut self.results);
+                let y = b.flush(&mut sh, &mut self.results);
+                if b.ultra {
+                    baseband = y;
+                }
             }
             j.push((self.store.end(), b.buf.end()));
         }
@@ -1471,6 +1493,11 @@ impl StreamReceiver {
         {
             let _p = crate::profile::span(crate::profile::Stage::FeedMfsk);
             self.mfsk.flush(&mut out);
+            if let Some(u) = self.mfsk_ultra.as_mut() {
+                // the front end's delayed tail first, then the listener's end
+                u.feed(&baseband, &mut out);
+                u.flush(&mut out);
+            }
         }
         self.forget_old_audio();
     }
@@ -1493,7 +1520,7 @@ impl StreamReceiver {
 
     /// A transmission is being received, or post-processed (its raw audio is kept).
     pub fn receiving(&self) -> bool {
-        self.bands_receiving() || self.mfsk.receiving()
+        self.bands_receiving() || self.mfsk.receiving() || self.mfsk_ultra.as_ref().is_some_and(|u| u.receiving())
     }
 
     fn bands_receiving(&self) -> bool {

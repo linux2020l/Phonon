@@ -27,13 +27,16 @@ DIGITAL = ['fsk4', 'narrow-bpsk', 'narrow-qpsk', 'narrow-16qam', 'room-bpsk', 'r
            'narrow-64qam', 'narrow-256qam', 'narrow-1024qam', 'narrow-4096qam',
            'room-64qam', 'room-256qam', 'room-1024qam', 'room-4096qam',
            'ultra-1024qam', 'ultra-4096qam',
-           'fsk16', 'fsk64', 'fsk256']
+           'fsk16', 'fsk64', 'fsk256', 'ultra-fsk16', 'ultra-fsk64', 'ultra-fsk256']
 ANALOG = ['air-analog']
 DESCRIPTIONS = {
     'fsk4': '4-FSK, 250 baud, tones 1000-1750 Hz, constant envelope',
     'fsk16': '16-FSK, 125 baud, tones 500-2500 Hz, constant envelope; one LDPC codeword a block, Costas sync',
     'fsk64': '64-FSK, 31.25 baud, tones 500-2500 Hz, constant envelope; one LDPC codeword a block, Costas sync',
     'fsk256': '256-FSK, 7.8 baud, tones 500-2500 Hz, constant envelope; one LDPC codeword a block, Costas sync',
+    'ultra-fsk16': '16-FSK (ultra), 125 baud, tones 17500-19500 Hz, constant envelope; one LDPC codeword a block, Costas sync',
+    'ultra-fsk64': '64-FSK (ultra), 31.25 baud, tones 17500-19500 Hz, constant envelope; one LDPC codeword a block, Costas sync',
+    'ultra-fsk256': '256-FSK (ultra), 7.8 baud, tones 17500-19500 Hz, constant envelope; one LDPC codeword a block, Costas sync',
     'narrow-bpsk': 'OFDM BPSK (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms',
     'narrow-qpsk': 'OFDM QPSK (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms',
     'narrow-16qam': 'OFDM 16QAM (narrow), 88 carriers x 25 Hz, 400-2575 Hz, prefix 8 ms',
@@ -85,6 +88,9 @@ HINTS = {
     'fsk256': 'EXPERIMENTAL: the weakest signals: from ~-16 dB on SSB, -12 on FM, -13 on HF fading (simulated, DESIGN E60); a block lasts 36 s, short texts only; not tested live yet',
     'narrow-bpsk': 'HF skywave (SSB, 100-1000+ km): the most robust there, ~6 dB on moderate / poor fading (simulated, DESIGN E6)',
     'narrow-qpsk': "HF / radio, twice narrow-bpsk's speed; ~9-12 dB on HF fading",
+    'ultra-fsk16': 'EXPERIMENTAL: near ultrasound, short texts and a moving phone: ~10 dB more robust than ultra-bpsk (~21 dB with a moving phone), a short text in 2 s (simulated, DESIGN E66); not tested live yet',
+    'ultra-fsk64': 'EXPERIMENTAL: near ultrasound, weak signals: ~4 dB more robust than ultra-fsk16 with the phone still (a moving phone loses that), a short text in 4.6 s (simulated, DESIGN E66); not tested live yet',
+    'ultra-fsk256': 'EXPERIMENTAL: near ultrasound, the weakest signals: ~9 dB more robust than ultra-fsk16, a short text in 13 s; hold the phone still, it fails on a moving one (simulated, DESIGN E66); not tested live yet',
     'ultra-bpsk': 'EXPERIMENTAL: near ultrasound 17.4-20.4 kHz (inaudible to most adults); most robust of them; speaker -> mic directly, no radio, no Telegram',
     'ultra-qpsk': "EXPERIMENTAL: near ultrasound, twice ultra-bpsk's speed",
     'ultra-16qam': 'EXPERIMENTAL: near ultrasound, close range, hold the phone still',

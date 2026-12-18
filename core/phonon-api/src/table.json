@@ -126,12 +126,24 @@
    "fsk16  (0.500 kbit/s, ~181 s/4 kB)"
   ],
   [
+   "ultra-fsk16",
+   "ultra-fsk16  (0.500 kbit/s, ~181 s/4 kB)"
+  ],
+  [
    "fsk64",
    "fsk64  (0.188 kbit/s, ~495 s/4 kB)"
   ],
   [
+   "ultra-fsk64",
+   "ultra-fsk64  (0.188 kbit/s, ~495 s/4 kB)"
+  ],
+  [
    "fsk256",
    "fsk256  (0.062 kbit/s, ~1522 s/4 kB)"
+  ],
+  [
+   "ultra-fsk256",
+   "ultra-fsk256  (0.062 kbit/s, ~1522 s/4 kB)"
   ],
   [
    "air-analog",
@@ -322,12 +334,27 @@
    "description": "OFDM BPSK (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms",
    "info": "OFDM BPSK (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc12, robust header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound 17.4-20.4 kHz (inaudible to most adults); most robust of them; speaker -> mic directly, no radio, no Telegram"
   },
+  "ultra-fsk16": {
+   "analog": false,
+   "description": "16-FSK (ultra), 125 baud, tones 17500-19500 Hz, constant envelope; one LDPC codeword a block, Costas sync",
+   "info": "16-FSK (ultra), 125 baud, tones 17500-19500 Hz, constant envelope; one LDPC codeword a block, Costas sync\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL: near ultrasound, short texts and a moving phone: ~10 dB more robust than ultra-bpsk (~21 dB with a moving phone), a short text in 2 s (simulated, DESIGN E66); not tested live yet"
+  },
+  "ultra-fsk256": {
+   "analog": false,
+   "description": "256-FSK (ultra), 7.8 baud, tones 17500-19500 Hz, constant envelope; one LDPC codeword a block, Costas sync",
+   "info": "256-FSK (ultra), 7.8 baud, tones 17500-19500 Hz, constant envelope; one LDPC codeword a block, Costas sync\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL: near ultrasound, the weakest signals: ~9 dB more robust than ultra-fsk16, a short text in 13 s; hold the phone still, it fails on a moving one (simulated, DESIGN E66); not tested live yet"
+  },
+  "ultra-fsk64": {
+   "analog": false,
+   "description": "64-FSK (ultra), 31.25 baud, tones 17500-19500 Hz, constant envelope; one LDPC codeword a block, Costas sync",
+   "info": "64-FSK (ultra), 31.25 baud, tones 17500-19500 Hz, constant envelope; one LDPC codeword a block, Costas sync\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL: near ultrasound, weak signals: ~4 dB more robust than ultra-fsk16 with the phone still (a moving phone loses that), a short text in 4.6 s (simulated, DESIGN E66); not tested live yet"
+  },
   "ultra-qpsk": {
    "analog": false,
    "description": "OFDM QPSK (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms",
    "info": "OFDM QPSK (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc12, robust header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound, twice ultra-bpsk's speed"
   }
  },
- "rx_version": "RX-39",
- "tx_version": "TX-23"
+ "rx_version": "RX-40",
+ "tx_version": "TX-24"
 }

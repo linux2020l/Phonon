@@ -73,9 +73,13 @@ pub fn default_fec(modem: &str) -> &'static str {
     }
 }
 
+/// The ultrasonic M-FSK modems take the M-FSK family's 0.1, not the ultra OFDM's 0.2: a
+/// block of theirs rides out a moving phone that costs an OFDM block (PROTOCOL 19.6).
 pub fn default_repair(modem: &str) -> f64 {
     let base = modem;
-    if base.starts_with("air") || base.starts_with("ultra") { 0.2 } else { 0.1 }
+    if mfsk::is_mfsk(base) {
+        0.1
+    } else if base.starts_with("air") || base.starts_with("ultra") { 0.2 } else { 0.1 }
 }
 
 /// The transmission settings.
@@ -726,10 +730,13 @@ mod tests {
         let p = |m: &str| TxParams::new(m, None, None, None).unwrap();
         let rec = |o: &[u8], m: &str| super::short_record(&[o], &l, &p(m));
         let text = wrap("Привіт, світ".as_bytes(), "message.txt", true, false, false);
-        for m in ["fsk16", "fsk64", "fsk256"] {
+        for m in ["fsk16", "fsk64", "fsk256", "ultra-fsk16", "ultra-fsk64", "ultra-fsk256"] {
             let r = rec(&text, m).unwrap();
             assert_eq!(r[0] & 0x3F, 0x20 | 12, "KOI8-U, 12 letters");
+            // the M-FSK family's repair, the ultrasonic ones too (PROTOCOL 19.6)
+            assert_eq!(p(m).repair_fraction, 0.1, "{m}");
         }
+        assert_eq!(p("ultra-bpsk").repair_fraction, 0.2);
         assert_eq!(rec(&text, "fsk4"), None);
         assert_eq!(rec(&text, "narrow-bpsk"), None);
         assert_eq!(rec(&wrap(b"1234567890123456789012", "message.txt", true, false, false), "fsk16"), None);

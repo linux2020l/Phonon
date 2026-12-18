@@ -91,7 +91,7 @@ pub fn is_ultra(modem: &str) -> bool {
 /// ULTRA_SHIFT_HZ, as it is sent (PROTOCOL 13). None: a name this core does not know.
 pub fn on_air_band_hz(modem: &str) -> Option<(f64, f64)> {
     if crate::mfsk::is_mfsk(modem) {
-        return Some(crate::mfsk::band_hz());
+        return Some(crate::mfsk::band_hz(is_ultra(modem)));
     }
     if modem == "fsk4" {
         let p = signals::FskParams::data();

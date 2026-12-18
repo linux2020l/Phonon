@@ -7,6 +7,12 @@
 //! second template in the same detector. The transmitter is tx_stream.rs, the stream's
 //! listener stream_mfsk.rs.
 //!
+//! The ultrasonic variant (ultra-fsk16 / -fsk64 / -fsk256, PROTOCOL 19.6): the same signal
+//! moved into the ultra band as the ultra-* OFDM modems are (PROTOCOL 13: shifted up by
+//! 17 kHz, the 17.2 kHz Doppler pilot added; tones 17.5-19.5 kHz). Nothing in this file
+//! changes for it: the transmitter shifts (tx_stream.rs), the receiver's ultra front end
+//! (ultra.rs) shifts back and removes the Doppler, and a second listener hears the result.
+//!
 //! Measured (tests `measure`, by hand): with the real sync, ideal channel, clock 30 ppm,
 //! offset +-200 Hz, 10 of 10 long blocks at -6 / -11 / -16 dB (E60's thresholds), 2-4 of 10
 //! one dB lower; short blocks 7 / 10 at -7.5, 10 / 10 at -12 / -17 dB (E63's); listening to
@@ -258,26 +264,31 @@ pub fn modulate_block(message: &[u8], sf: u32, b: Block) -> Option<Vec<f64>> {
 // ------------------------------------------------------------------ the modems by name
 
 /// The experimental modems (PROTOCOL 19): name, SF, id. The id is NOT on air (the
-/// preamble's symbols name the mode, E60): it only names the modem to the apps, from the
-/// experimental range 200-254 (header::MODEM_IDS stays as it is).
-pub const MODEMS: [(&str, u32, u8); 3] = [("fsk16", 4, 200), ("fsk64", 6, 201), ("fsk256", 8, 202)];
+/// preamble's symbols name the mode, E60, and the band says audible or ultrasonic): it only
+/// names the modem to the apps, from the experimental range 200-254 (header::MODEM_IDS
+/// stays as it is). The ultra-* ones: the ultrasonic variant (PROTOCOL 19.6).
+pub const MODEMS: [(&str, u32, u8); 6] = [("fsk16", 4, 200), ("fsk64", 6, 201), ("fsk256", 8, 202),
+                                          ("ultra-fsk16", 4, 203), ("ultra-fsk64", 6, 204), ("ultra-fsk256", 8, 205)];
 
 /// The SF of an M-FSK modem name; None for every other modem.
 pub fn sf_of(modem: &str) -> Option<u32> {
     MODEMS.iter().find(|m| m.0 == modem).map(|m| m.1)
 }
 
-pub fn name_of(sf: u32) -> &'static str {
-    MODEMS.iter().find(|m| m.1 == sf).expect("an SF of SFS").0
+/// The modem name of an SF, in the audible band or the ultrasonic one.
+pub fn name_of(sf: u32, ultra: bool) -> &'static str {
+    MODEMS.iter().find(|m| m.1 == sf && m.0.starts_with("ultra-") == ultra).expect("an SF of SFS").0
 }
 
 pub fn is_mfsk(modem: &str) -> bool {
     sf_of(modem).is_some()
 }
 
-/// The band on air: the tones' centres +- half a spacing (500-2500 Hz for every SF).
-pub fn band_hz() -> (f64, f64) {
-    (FC - BAND_HZ / 2.0, FC + BAND_HZ / 2.0)
+/// The band on air: the tones' centres +- half a spacing (500-2500 Hz for every SF; the
+/// ultrasonic variant 17 kHz higher, PROTOCOL 13).
+pub fn band_hz(ultra: bool) -> (f64, f64) {
+    let shift = if ultra { crate::signals::ULTRA_SHIFT_HZ } else { 0.0 };
+    (FC - BAND_HZ / 2.0 + shift, FC + BAND_HZ / 2.0 + shift)
 }
 
 // ------------------------------------------------------------------ the block header (C)

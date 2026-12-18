@@ -428,7 +428,15 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   Also an **ultrasonic** variant (ultra band, 16.5-21 kHz; none of our ultra-* modems is
   slower or more robust than ultra-bpsk): short messages between phones nearby, where the
   channel is weak (phone speakers and mics roll off) and motion's Doppler is 2.5x that at
-  7 kHz; chirps / M-FSK need no phase and take a frequency shift.
+  7 kHz; chirps / M-FSK need no phase and take a frequency shift. (**Done 2026-12-18** as
+  ultra-fsk16 / -fsk64 / -fsk256, TX-24 / RX-40, PROTOCOL 19.6, DESIGN E66: ultra-fsk16
+  -8.4 dB still and moving against ultra-bpsk's +1.2 / +12.8, a short text in 2 s. Left: live
+  tests with the rebuilt apps (laptop -> phone, rooms, a moving phone); **a moving phone on
+  ultra-fsk64 / -fsk256** (-4 dB / fails, E66): the pilot tracker's residual Doppler, made for
+  OFDM, is too much for 31 / 7.8 Hz tones and a stronger pilot did not help; an M-FSK own
+  Doppler tracking (from its Costas arrays) or a tracker setting for M-FSK, measured with
+  e66_ultra_fsk.py; **ultra-bpsk on a moving phone**: +12.8 dB in E66 against T9's "from
+  8 dB" (another test): check with T9's own set-up whether something got worse.)
   **A family, not one mode** (the author 2026-12-11): the spreading factor trades rate for
   robustness (each SF step: half the rate, ~2.5 dB). **First a reference LoRa exactly as
   specified** (whitening, Hamming 4/5-4/8, diagonal interleaver, Gray-coded chirp symbols,
@@ -804,13 +812,12 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   - preamble kept (Costas + blip, C1); ideas: a Zadoff-Chu training symbol for channel
     estimation (X1); a longer preamble if a ~-9 dB modem comes from G6 (X2).
 
-### ultra-fsk4 (the author 2026-12-17)
+### ~~ultra-fsk4~~ (the author 2026-12-17; closed 2026-12-18)
 
-The ultrasonic band has OFDM modems only (ultra-bpsk / -qpsk). A 4-FSK there would not care
-about a wrong frequency estimate or a moving phone's Doppler as BPSK does, but ultra-bpsk
-already decoded near the noise (~-3 dB block SNR) in the 2026-12-17 rooms test (E55), and
-fsk4 is slower. Measure first: `sweep.py` on an ultrasonic channel with motion, ultra-bpsk
-against a 4-FSK in the same band at equal airtime; a modem only if it wins.
+The ultrasonic band had OFDM modems only. Closed by the ultrasonic M-FSK modems (TX-24,
+DESIGN E66): measured against ultra-bpsk on an ultrasonic channel with motion, ultra-fsk16
+won by ~10 dB still and ~21 dB moving; a 4-FSK is not needed (the M-FSK family is more
+robust per bit).
 
 ## 5. Hardware
 

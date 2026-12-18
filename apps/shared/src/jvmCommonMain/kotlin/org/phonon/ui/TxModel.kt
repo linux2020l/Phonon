@@ -40,12 +40,12 @@ data class ModemChoice(val id: String, val label: String, val family: String, va
      *  V2 (h16), newer: ...)"): two ids that differ in one letter told the user nothing.
      *  An SSTV mode without its "SSTV " (the author, 2026-12-05: it is in the SSTV section
      *  anyway; the receive side and the favourites keep it, see [shownName]). An FSK modem
-     *  in capitals, "FSK16" (the author, 2026-12-18); its id stays lowercase in files,
-     *  logs and the core's texts. */
+     *  in capitals, "FSK16" (the author, 2026-12-18), the ultrasonic one "ultra-FSK16"; its
+     *  id stays lowercase in files, logs and the core's texts. */
     val listName: String get() {
         val id = label.substringBefore("  (")
         if (family == "sstv") return id.removePrefix("SSTV ")
-        if (TxModel.isFsk(id)) return id.uppercase()
+        if (TxModel.isFsk(id)) return TxModel.fskName(id, prefix = "ultra-")
         if ("-jscc-" !in id) return id
         val inner = label.substringAfter("  (", "").substringBefore(", ").trim()
         // "ML", not "Neural" or "AI" (the author, 2026-12-05: AI reads as the large models)
@@ -285,16 +285,23 @@ object TxModel {
     // 2026-12-10), the analog line scan last
     private val modulationFolders = listOf("4096QAM", "1024QAM", "256QAM", "64QAM", "16QAM", "QPSK", "BPSK", "FSK", "Analog")
 
-    /** An FSK modem: fsk4 and the M-FSK family fsk16 / fsk64 / fsk256 (mfsk.rs). */
+    /** An FSK modem: fsk4, the M-FSK family fsk16 / fsk64 / fsk256 (mfsk.rs) and its
+     *  ultrasonic variant ultra-fsk16 / -fsk64 / -fsk256. */
     internal fun isFsk(id: String): Boolean = FSK_ID.matches(id)
-    private val FSK_ID = Regex("fsk\\d+")
+    private val FSK_ID = Regex("(ultra-)?fsk\\d+")
 
-    /** The channel folder of a Phonon modem: every FSK and narrow = Radio, air (with lo64 and
-     *  the analog line scan) = Close range. */
+    /** An FSK modem's name in capitals: "fsk16" -> "FSK16"; an ultrasonic one with [prefix]
+     *  before it ("ultra-FSK16" in the lists, "Ultra FSK16" in the FSK folder, nothing in the
+     *  Ultrasound folder, whose title says it). */
+    internal fun fskName(id: String, prefix: String): String =
+        if (id.startsWith("ultra-")) prefix + id.removePrefix("ultra-").uppercase() else id.uppercase()
+
+    /** The channel folder of a Phonon modem: every audible FSK and narrow = Radio, every
+     *  ultra (its FSK too) = Ultrasound, air (with lo64 and the analog line scan) = Close range. */
     private fun channelOf(id: String): String = when {
+        id.startsWith("ultra-") -> "ultra"
         isFsk(id) || id.startsWith("narrow-") -> "radio"
         id.startsWith("room-") -> "room"
-        id.startsWith("ultra-") -> "ultra"
         else -> "close"
     }
 
@@ -365,11 +372,11 @@ object TxModel {
         val id = m.id
         return when {
             f.key.startsWith("ch:") -> when {
-                isFsk(id) -> id.uppercase()
+                isFsk(id) -> fskName(id, prefix = "")
                 id.endsWith("-analog") -> tr("Analog")
                 else -> id.substringAfter('-').split('-').let { p -> (listOf(p[0].uppercase()) + p.drop(1)).joinToString(" ") }
             }
-            f.key.startsWith("mod:") -> if (isFsk(id)) id.uppercase() else id.split('-').let { p ->
+            f.key.startsWith("mod:") -> if (isFsk(id)) fskName(id, prefix = "Ultra ") else id.split('-').let { p ->
                 (listOf(p[0].replaceFirstChar { it.uppercase() }) + p.drop(2).filter { it != "analog" }).joinToString(" ")
             }
             else -> m.listName.removePrefix(m.group).trim().trimStart('-').ifEmpty { m.listName }

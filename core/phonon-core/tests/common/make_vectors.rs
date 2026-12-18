@@ -192,7 +192,8 @@ pub fn vectors() -> Value {
     let msg = mfsk::build_message(&bh, 1, 0xBEEF, 2, 5000, 300, &m[..mfsk::SYMBOL_BYTES]).unwrap();
     put("mfsk_message", bytes(&msg));
     let long = mfsk::Block::Long;
-    for &(name, sf, _) in &mfsk::MODEMS {
+    // (the ultrasonic names send the same symbols: the audible ones only)
+    for &(name, sf, _) in mfsk::MODEMS.iter().filter(|m| !m.0.starts_with("ultra-")) {
         let syms = mfsk::frame_symbols(&mfsk::data_symbols(&msg, sf, long).unwrap(), sf, long);
         put(&format!("{name}_symbols"), bytes(&syms.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<u8>>()));
     }
@@ -207,11 +208,14 @@ pub fn vectors() -> Value {
     let rec = mfsk::build_record("Їжак Ґава є: Phonon").unwrap();
     put("mfsk_record_koi8u", bytes(&rec));
     let short = mfsk::Block::Short;
-    for &(name, sf, _) in &mfsk::MODEMS {
+    for &(name, sf, _) in mfsk::MODEMS.iter().filter(|m| !m.0.starts_with("ultra-")) {
         let syms = mfsk::frame_symbols(&mfsk::data_symbols(&rec, sf, short).unwrap(), sf, short);
         put(&format!("{name}_short_symbols"), bytes(&syms.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<u8>>()));
     }
     put("fsk16_short_block", signal(&mfsk::modulate_block(&rec, 4, short).unwrap()));
+    // the ultrasonic variant (PROTOCOL 19.6): that block shifted up with the pilot
+    // (PROTOCOL 13), as ultra-fsk16 sends it
+    put("ultra_fsk16_short_block", signal(&signals::ultra_shift_up(&mfsk::modulate_block(&rec, 4, short).unwrap())));
 
     // PROTOCOL 5 "Which": the header kind of every digital modem (the analog and neural
     // ones send the air header by their own rule)

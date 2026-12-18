@@ -106,12 +106,17 @@ fn hash(out: &str) {
     }
     // the M-FSK modems (not in MODEM_IDS; since TX-23, after the older lines): a one-packet
     // content (long block) and a text the apps send that fits a short record (short block,
-    // PROTOCOL 19.5); the big contents would be hours of audio on fsk256
+    // PROTOCOL 19.5); the big contents would be hours of audio on fsk256. The ultrasonic
+    // ones (TX-24, after them) without the lead-in / FM variant, as the ultra OFDM modems.
     let text = phonon_core::filedata::wrap("Привіт, світ".as_bytes(), "message.txt", true, false, false);
     let file1 = Layout { mode: 3, width: 1, height: 0, cols: 1, rows: 1 };
     for (modem, _, _) in phonon_core::mfsk::MODEMS {
+        let mut variants = vec![(0usize, 0.0, false, None), (1, 0.0, false, None)];
+        if !modem.starts_with("ultra-") {
+            variants.push((0, 1.5, true, None));
+        }
         for (what, o) in [("short", obj(35, 13)), ("text", text.clone())] {
-            case(modem, what, &[&o], &file1, &[(0, 0.0, false, None), (1, 0.0, false, None), (0, 1.5, true, None)]);
+            case(modem, what, &[&o], &file1, &variants);
         }
     }
     std::fs::write(out, lines.join("\n") + "\n").unwrap();

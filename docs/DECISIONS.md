@@ -563,6 +563,25 @@ receiver as the tail), each block the same record. **Evidence**: `tx::tests::sho
 `stream_mfsk` `a_short_text_through_the_transmitter` (each SF; fsk16 1.376 s on air instead
 of 4.304); `tx_check hash` vs TX-22: 415 / 415 identical, 18 new M-FSK lines.
 
+**The ultrasonic variant** (TX-24 / RX-40, the author 2026-12-18; PROTOCOL 19.6): ultra-fsk16 /
+-fsk64 / -fsk256 = the same blocks moved into the ultra band exactly as ultra-* OFDM is (13:
+shift up 17 kHz, the 17.2 kHz pilot), tones 17.5-19.5 kHz; the receiver's ultra front end
+already gives the baseband with the Doppler removed, so a second M-FSK listener on it is the
+whole receiver. The band is the variant's "profile": FC and B in mfsk.rs stay, no new
+profile. Default repair 10 % (the M-FSK family's), not the ultra OFDM's 20 %. **Why**: the ultra
+band had only OFDM, whose coherent carriers break on a moving phone (Doppler at 19 kHz is
+2.5x that at 7 kHz); prior art in this band is slow, non-coherent or spread (Google Nearby's
+DSSS 18.5-20 kHz at 94.5 bit/s, quiet's GMSK at 19 kHz; Tabak 2021's coherent QPSK leaves
+motion open). Measured (E66, the real code, a 10 B text): ultra-fsk16 -8.4 dB still and moving
+against ultra-bpsk's +1.2 / +12.8, in 1.98 s instead of 9.36. **Rejected**: a 4-FSK for the
+band (ROADMAP "ultra-fsk4"): the M-FSK family already is that, more robust per bit; a
+stronger pilot for M-FSK (2-3x: no gain, E66). **Cost**: +1 listener (~3.4 ms of CPU per second
+of audio while the ultra band is on). **Open**: ultra-fsk256 fails on a moving phone and
+ultra-fsk64 loses 4 dB there: the pilot tracker's residual Doppler (made for OFDM) is too much
+for 7.8 / 31 Hz tones (ROADMAP). **Evidence**: `stream_mfsk::tests::the_ultrasonic_variant`
+(each mode, a long text, a moving phone, neither listener hears the other's band), the vector
+`ultra_fsk16_short_block`, E66.
+
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,
 +-300 Hz), then a 30 ms chirp whose direction tells the header kind.

@@ -84,9 +84,12 @@ struct Session {
     end: i64,
 }
 
-/// The M-FSK listener (all three modes).
+/// The M-FSK listener (all three modes) of one band: the raw audio, or the ultra band's
+/// baseband (its front end shifted it down and removed the Doppler: PROTOCOL 19.6), whose
+/// blocks are the ultra-fsk* modems'.
 pub(crate) struct MfskListener {
     live: mfsk::Live,
+    ultra: bool,
     fed: i64,
     session: Option<Session>,
     /// the last picture (or short text: its block) received complete: a repeat of it is
@@ -103,7 +106,7 @@ pub(crate) struct MfskListener {
 
 impl Default for MfskListener {
     fn default() -> Self {
-        Self::new()
+        Self::new(false)
     }
 }
 
@@ -119,8 +122,8 @@ fn fec_of(b: Block) -> &'static str {
 pub const SHORT_FEC: &str = "short192";
 
 /// The part parameters an M-FSK result names (one codeword a block).
-fn params(sf: u32, b: Block) -> PartParams {
-    PartParams { modem: mfsk::name_of(sf).to_string(), fec: fec_of(b).to_string(),
+fn params(sf: u32, b: Block, ultra: bool) -> PartParams {
+    PartParams { modem: mfsk::name_of(sf, ultra).to_string(), fec: fec_of(b).to_string(),
                  block: BlockParams { fec: fec_of(b), depth: 1, rv: 0 } }
 }
 
@@ -142,8 +145,8 @@ fn short_packets(text: &str, image_id: u16) -> (BlockHeader, Vec<Packet>) {
 }
 
 impl MfskListener {
-    pub fn new() -> MfskListener {
-        MfskListener { live: mfsk::Live::new(), fed: 0, session: None, done_image: None, tail: None,
+    pub fn new(ultra: bool) -> MfskListener {
+        MfskListener { live: mfsk::Live::new(), ultra, fed: 0, session: None, done_image: None, tail: None,
                        done_record: Vec::new() }
     }
 
@@ -236,7 +239,7 @@ impl MfskListener {
         let sess = self.session.as_mut().unwrap();
         sess.blocks += 1;
         sess.end = sess.end.max(f.start + len);
-        let modem = mfsk::name_of(f.sf).to_string();
+        let modem = mfsk::name_of(f.sf, self.ultra).to_string();
         let fec = fec_of(f.block);
         let header = Header {
             modem: modem.clone(), fec: fec.into(), depth: 1, n_blocks: 1, first_block: h.block_no,
@@ -307,7 +310,7 @@ impl MfskListener {
         };
         let n_before = {
             let mut g = st.lock();
-            g.current_params = Some(params(sf, block));
+            g.current_params = Some(params(sf, block, self.ultra));
             g.n_before
         };
         self.session = Some(Session { image_id, sf, block, record: Vec::new(), round, st, desc: Description::default(), layout: None, held: vec![],
@@ -323,7 +326,7 @@ impl MfskListener {
             let mut s = sess.st.lock();
             match sess.layout {
                 Some(l) if !s.objects.is_empty() => {
-                    let main = s.main_params.clone().unwrap_or_else(|| params(sess.sf, sess.block));
+                    let main = s.main_params.clone().unwrap_or_else(|| params(sess.sf, sess.block, self.ultra));
                     let mut r = make_result(&mut s, &l, sess.image_id, sess.blocks, sess.blocks, &sess.anchor, &main);
                     r.earlier_packets = sess.n_before;
                     result = Some(r);
@@ -373,7 +376,12 @@ mod tests {
     }
 
     fn receive(x: &[f64]) -> (Vec<StreamEvent>, Vec<Done>) {
-        let mut rx = StreamReceiver::new(true, false, None);
+        receive_bands(x, false)
+    }
+
+    /// As [`receive`], with the ultrasonic band on or off.
+    fn receive_bands(x: &[f64], ultra: bool) -> (Vec<StreamEvent>, Vec<Done>) {
+        let mut rx = StreamReceiver::new(true, ultra, None);
         for piece in x.chunks(4800) {
             rx.feed(piece);
         }
@@ -503,7 +511,7 @@ mod tests {
             assert_eq!(done.len(), 1, "SF{sf}: {done:?}");
             assert_eq!(text_of(&done[0]), t);
             let r = done[0].result.as_ref().unwrap();
-            assert_eq!((r.modem.as_str(), r.fec.as_str()), (mfsk::name_of(sf), SHORT_FEC));
+            assert_eq!((r.modem.as_str(), r.fec.as_str()), (mfsk::name_of(sf, false), SHORT_FEC));
             assert!(r.objects[&0].as_deref() == Some(crate::filedata::wrap(t.as_bytes(), "message.txt", true, false, false).as_slice()));
             assert_eq!(ev.iter().filter(|e| matches!(e, StreamEvent::Rx(Event::Preamble { .. }))).count(), 1);
             assert!(ev.iter().any(|e| matches!(e, StreamEvent::Rx(Event::Object { .. }))));
@@ -563,5 +571,72 @@ mod tests {
         assert_eq!(done[0].result.as_ref().unwrap().objects[&0].as_deref(), Some(text.as_slice()));
         assert!(!ev.iter().any(|e| matches!(e, StreamEvent::Rx(Event::Repeat { .. }))));
         assert_eq!(ev.iter().filter(|e| matches!(e, StreamEvent::Rx(Event::Preamble { .. }))).count(), 1);
+    }
+
+    /// A moving phone: the sound read at t - d(t), d = amp_m / 343 m/s x sin(2 pi hz t)
+    /// (windowed-sinc interpolation, 32 taps: exact enough at 19 kHz).
+    fn moving(x: &[f64], amp_m: f64, hz: f64) -> Vec<f64> {
+        use std::f64::consts::PI;
+        let sr = 48000.0;
+        (0..x.len()).map(|i| {
+            let t = i as f64 / sr;
+            let pos = i as f64 - amp_m / 343.0 * (2.0 * PI * hz * t).sin() * sr;
+            let k0 = pos.floor() as i64;
+            let mut acc = 0.0;
+            for k in k0 - 15..=k0 + 16 {
+                if k < 0 || k as usize >= x.len() {
+                    continue;
+                }
+                let u = pos - k as f64;
+                let sinc = if u.abs() < 1e-12 { 1.0 } else { (PI * u).sin() / (PI * u) };
+                let w = 0.5 + 0.5 * (PI * u / 16.0).cos();
+                acc += x[k as usize] * sinc * w;
+            }
+            acc
+        }).collect()
+    }
+
+    /// The ultrasonic variant (PROTOCOL 19.6, TX-24 / RX-40): ultra-fsk* is the same block
+    /// moved to 17.5-19.5 kHz with the pilot; heard by the ultra band's listener and named
+    /// ultra-fsk*, not by the audible one; a receiver without the ultra band hears nothing.
+    /// A short text on each mode, a long one (too long for a record) on ultra-fsk16, and a
+    /// short one while the phone moves +-5 cm at 1 Hz (0.31 m/s: Doppler up to +-17 Hz).
+    #[test]
+    fn the_ultrasonic_variant() {
+        let l = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+        let long = "Привіт, світ! Як справи у вас?";
+        for (modem, t) in [("ultra-fsk16", "Привіт, світ"), ("ultra-fsk64", "CQ de Phonon"), ("ultra-fsk256", "73!"),
+                           ("ultra-fsk16", long)] {
+            let text = crate::filedata::wrap(t.as_bytes(), "message.txt", true, false, false);
+            let x = signal(&[&text], &l, CODEC_FILE, modem);
+            // nothing left in the audible M-FSK band: < -40 dB of the whole
+            let low: f64 = {
+                let z = mfsk::Baseband::all(&x); // mixed down by FC, low-passed: 500-2500 Hz
+                z.iter().map(|c| c.norm_sqr()).sum::<f64>() / z.len() as f64
+            };
+            let all: f64 = x.iter().map(|v| v * v).sum::<f64>() / x.len() as f64;
+            assert!(low < all * 1e-4, "{modem}: audible band {:.1} dB", 10.0 * (low / all).log10());
+            let (_, done) = receive_bands(&x, true);
+            assert_eq!(done.len(), 1, "{modem} {t}: {done:?}");
+            let r = done[0].result.as_ref().unwrap();
+            assert!(r.ok(), "{modem}");
+            assert_eq!(r.modem, modem);
+            assert_eq!(r.fec, if t == long { mfsk::FEC } else { SHORT_FEC }, "{modem} {t}");
+            assert_eq!(r.objects[&0].as_deref(), Some(text.as_slice()), "{modem}");
+            let (_, none) = receive_bands(&x, false);
+            assert!(none.is_empty(), "{modem}: heard without the ultra band: {none:?}");
+        }
+        let text = crate::filedata::wrap("Привіт, світ".as_bytes(), "message.txt", true, false, false);
+        for modem in ["ultra-fsk16", "ultra-fsk64"] {
+            let x = moving(&signal(&[&text], &l, CODEC_FILE, modem), 0.05, 1.0);
+            let (_, done) = receive_bands(&x, true);
+            assert_eq!(done.len(), 1, "{modem} moving: {done:?}");
+            assert_eq!(done[0].result.as_ref().unwrap().objects[&0].as_deref(), Some(text.as_slice()), "{modem} moving");
+        }
+        // and the audible one is still named fsk16 with the ultra band on
+        let x = signal(&[&text], &l, CODEC_FILE, "fsk16");
+        let (_, done) = receive_bands(&x, true);
+        assert_eq!(done.len(), 1, "{done:?}");
+        assert_eq!(done[0].result.as_ref().unwrap().modem, "fsk16");
     }
 }
