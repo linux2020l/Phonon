@@ -124,6 +124,7 @@ How to read:
 | E64 | 12-18 | What the M-FSK search costs the receiver | live corpus: 19.9 % of the receiver's time (0.012 s per audio s, ~1.2 % of one desktop core), +25 % over the receiver before M-FSK; on white noise 0.3 % of a core, no decode; most of the corpus cost is likely false-candidate decodes on other signals (not split yet). Not expensive: no switch |
 | E65 | 12-18 | Costas patterns for the short block; the frame's half-block repeat | own patterns for the short block cut the false candidates one kind makes in the other's detector near the threshold from 135 / 240 to 1-3 / 240; the frame P Q P Q repeats every half block (14 coinciding cells on one block, 28 on two back to back): 234 / 240 self side lobes over the threshold; 4 distinct arrays in both blocks (as FT4): worst 5 cells, 1 / 240 near the threshold. Accepted: long A B E F (TX-22), short 4 own |
 | E66 | 12-18 | The M-FSK modems in the ultra band against ultra-bpsk, phone still and moving | a 10 B text, no pilot: ultra-fsk16 -7.0 dB still, -7.1 moving (1.98 s), ultra-fsk64 -12.1 / -8.0 (4.57 s), ultra-fsk256 -17.1 still, fails moving (13.4 s); ultra-bpsk +1.2 / +12.8 (9.36 s): ultra-fsk16 ~8 dB better still, ~20 dB moving, 4.7x shorter. The pilot gives M-FSK nothing (its apparent 1.3 dB was the simulator counting the pilot-only lead and tail as signal): removed. Accepted: TX-24 / RX-40 |
+| E67 | 12-18 | Wide-spaced 64-FSK (31.25 Hz tones, 128 ms symbols) against fsk64 / fsk256; a per-symbol Doppler tracker | numpy prototype calibrated on the core (fsk256 -17.1, fsk64 -12.0 still): wfsk64 -18.0 still, -14.8 moving (fsk256 fails), ssb -18.1, fm -17.1, hf_moderate -16.0, hf_poor -16.3: never behind fsk256, per bit equal or +0.8 dB, 24 % longer. The tracker (tried only when the plain decode fails) gives fsk64 +2.7 dB moving (-7.5 -> -10.2), not fsk256. Proposed: tracker first (RX only), then wfsk64 for ultra-fsk256 |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -4568,3 +4569,86 @@ Readings:
 **Accepted** (the author, 2026-12-18): ultra-fsk16 / -fsk64 / -fsk256 as experimental modems
 (TX-24 / RX-40, PROTOCOL 19.6, DECISIONS B19), without the pilot; ultra-fsk256 described as
 "hold the phone still".
+
+### E67 Wide-spaced 64-FSK: 64 tones 31.25 Hz apart, 128 ms symbols
+
+2026-12-18 (the author: "later, but not far off", then "do it autonomously"; ROADMAP, the
+ultrasonic variant; E66 reading 3). `python/lab/experiments/e67_wide_fsk.py`, results in
+`out/e67/` (not in git).
+
+**Question.** ultra-fsk256 fails on a moving phone and ultra-fsk64 loses 4 dB (E66): their
+tones are 7.8 / 31 Hz apart, the Doppler of +-5 cm at 1 Hz is +-17 Hz at 19 kHz and moves by
+up to 14 Hz within one 128 ms symbol. JT65B/C and Q65-B..E space their tones 2-4x wider
+than the symbol needs for the same reason (EME / HF Doppler spread). Does wfsk64 = 64 tones
+31.25 Hz apart with 128 ms symbols (spacing 4 / T, the same 2000 Hz band, 6 bits a symbol,
+47 bit/s raw) keep fsk256's threshold when still and survive motion?
+
+**Set-up.** A numpy prototype, not the core: fsk64, fsk256 and wfsk64 built and received by
+the same simplified chain (the short block: one short192 codeword, 24 B, 576 bits; Gray
+labels; 4 Costas arrays of 7 symbols before the data's quarters; a seeded random
+interleaver). Receiver: 4 kHz baseband, sync on the 28 Costas cells, refined to ns / 32 and
+1 / (8 T); per symbol a 4x zero-padded spectrum; LLRs as mfsk.rs soft_bits; the core's LDPC.
+Variants on the same audio: **none** = the sync's one offset for the block; **dp** = a
+per-symbol offset within +-40 Hz chosen by dynamic programming (the known tone on the
+Costas symbols, the strongest tone on the data, a penalty on changes in (Hz / symbol)^2);
+**any** = none, then dp if none failed (the decoder tells which passed: two decodes in the
+worst case); **sum3** = a tone's power summed over its bins at -1 / T, 0, +1 / T (wfsk64:
+the room its 4-bin spacing leaves for a smeared symbol). Channels as E66 (`ultrasonic`,
+30 ppm, moving = +-5 cm at 1 Hz) and the audible ones at 1500 Hz (`ssb` with its 20 Hz
+offset, `fm`, `hf_moderate`, `hf_poor`, 30 ppm). 40 trials a point, 1 dB grid, threshold =
+90 % interpolated (+-0.5 dB). On air (the prototype's frame, no lead or tail): fsk64 3.97 s,
+fsk256 12.8 s, wfsk64 15.87 s (124 symbols of 6 bits against fsk256's 100 of 8: +24 %).
+
+**Calibration.** The prototype's fsk256 and fsk64 without a tracker give the core's E66
+numbers: ultrasonic still -17.1 / -12.0 dB (core -17.1 / -12.1), fsk64 moving -7.5 (core
+-8.0), fsk256 moving fails (core fails). So its differences stand for the core's.
+
+| system (receiver) | on air | ultra still | ultra moving | ssb | fm | hf_moderate | hf_poor |
+|---|---|---|---|---|---|---|---|
+| fsk64 (none, as the core) | 3.97 s | -12.0 | -7.5 | -12.1 | -11.0 | -8.5 | -10.1 |
+| fsk64 (any) | 3.97 s | -12.0 | **-10.2** | -12.1 | -11.0 | -8.7 | -10.1 |
+| fsk256 (none, as the core) | 12.8 s | -17.1 | fails (2 / 40 at -6) | -17.0 | -16.3 | -14.3 | -15.2 |
+| **wfsk64 (any)** | 15.87 s | **-18.0** | **-14.8** | **-18.1** | **-17.1** | **-16.0** | **-16.3** |
+| wfsk64 (none) | | -18.0 | fails (-6.3) | -18.1 | -17.1 | -16.0 | -16.3 |
+| wfsk64 (dp) | | -16.2 | -14.8 | -16.4 | -15.2 | -14.7 | -14.2 |
+| wfsk64 (sum3, any) | | -16.4 | -14.1 | -16.8 | -15.4 | -14.7 | -15.1 |
+
+dB at 90 %, 3 kHz, average reference (constant envelope: peak = average + 3 dB for all).
+
+**Readings.**
+1. **wfsk64 works on a moving phone: -14.8 dB**, where fsk256 fails and the core's fsk64
+   needs -8.0. When still it is 0.9 dB more robust than fsk256 in 24 % more time: per bit
+   the same (-18.0 + 0.9 = -17.1). On the audible channels likewise or better: ssb / fm
+   +1.1 / +0.8 dB (per bit equal), hf_moderate +1.7 (per bit +0.8: its fading spread leaks
+   less into tones 4 bins away), hf_poor +1.1 (per bit equal). It never loses to fsk256.
+2. **The tracker is needed only when something moves**, and costs 1.2-2 dB when nothing
+   does (its per-symbol offset follows the noise): hence "any". wfsk64 without the tracker
+   fails moving like fsk256 (the sync's one offset is right for a moment only). Its
+   penalty matters little (dp-lo / dp / dp-hi: -15.1 / -14.8 / -14.2 moving, -16.0 / -16.2 /
+   -16.8 still). Moving costs wfsk64 3.2 dB against still (the 14 Hz change inside a 128
+   ms symbol smears it: a per-symbol offset cannot remove that).
+3. **sum3 does not pay**: summing a tone's neighbour bins collects the smeared energy and
+   2 more bins of noise: worse everywhere (moving -14.1 against -14.8, still -16.4 against
+   -18.0).
+4. **The tracker alone rescues fsk64 on a moving phone: -7.5 -> -10.2 dB (+2.7)**, 4x
+   faster than wfsk64 (48 against 12 bit/s net); per bit fsk64 + tracker is even 1.4 dB
+   ahead of wfsk64 moving (-10.2 against -14.8 + 6.0 = -8.8). It cannot help fsk256 (tones 7.8 Hz
+   apart, the offset moves up to 14 Hz a symbol: the tracker slips by whole tones; with
+   dp fsk256 still loses 2 dB, moving fails). So both items of ROADMAP win, for
+   different modes: the wide spacing for the slowest one, the tracker for fsk64 (and
+   likely fsk16).
+5. Net rate: wfsk64 12.1 bit/s (192 bits in 15.87 s) against fsk256's 15.0; the slowest
+   mode gets 20 % slower for working when moving and on HF.
+
+**Not measured**: the core's sync with a wide-spaced mode (its refinement, its false-
+candidate rate with 4-bin spacing; the prototype searches one block at a known count); the
+long block (2040 bits, 340 symbols, 44 s); live phones; the tracker on fsk16 and on the
+long blocks; the CPU of a per-symbol tracker (the DP over 124 symbols x 41 offsets is
+small); "any" doubles the decodes on a failing block and with them the chance of a false
+LDPC codeword (the short block's own CRC guards it).
+
+**Proposed** (waits for the author): (a) the receiver's per-symbol tracker with "any" for
+the existing M-FSK modems (receiver only, RX version, no on-air change): fsk64 / ultra-
+fsk64 +2.7 dB moving; (b) wfsk64 as a new modem, replacing ultra-fsk256 (which fails
+moving) and maybe fsk256 on HF (+1.7 / +1.1 dB): an on-air change (new modem id, PROTOCOL
+19, vector, DECISIONS), after (a), since it needs the same tracker.

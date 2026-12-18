@@ -435,11 +435,13 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   ultra-fsk16 -7.0 dB still, -7.1 moving, against ultra-bpsk's +1.2 / +12.8, a short text in
   2 s. Left: live tests with the rebuilt apps (laptop -> phone, rooms, a moving phone); **a
   moving phone on ultra-fsk64 / -fsk256** (-4 dB / fails, E66; the pilot did not help):
-  **E67 next** (the author 2026-12-18: "later, but not far off"): 64 tones 31.25 Hz apart with
-  128 ms symbols (spacing 4 / T, as JT65B/C, Q65-B..E), the receiver summing each tone's fine
-  bins: estimate ~-15..-16 dB at 47 bit/s, motion-tolerant; measured with e66_ultra_fsk.py
-  against ultra-fsk256 / -fsk64, still and moving, and on SSB / FM / HF; a modem only if it
-  wins. Else an M-FSK own Doppler tracking (from its Costas arrays); **ultra-bpsk on a moving phone**: +12.8 dB in E66 against T9's "from
+  **E67 measured** (2026-12-18, numpy prototype calibrated on the core): wfsk64 = 64 tones
+  31.25 Hz apart, 128 ms symbols: -18.0 dB still, -14.8 moving (ultra-fsk256 fails), never
+  behind fsk256 on ssb / fm / HF (per bit equal, hf_moderate +0.8 dB), 24 % longer; summing
+  a tone's neighbour bins does not pay. A per-symbol Doppler tracker (dynamic programming,
+  tried only when the plain decode fails) gives fsk64 +2.7 dB moving. **Proposed, waits for
+  the author**: (a) the tracker in the core's M-FSK receiver (RX only); (b) then wfsk64 as a
+  modem in place of ultra-fsk256 (on-air change); **ultra-bpsk on a moving phone**: +12.8 dB in E66 against T9's "from
   8 dB" (another test): check with T9's own set-up whether something got worse.)
   **A family, not one mode** (the author 2026-12-11): the spreading factor trades rate for
   robustness (each SF step: half the rate, ~2.5 dB). **First a reference LoRa exactly as
