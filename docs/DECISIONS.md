@@ -535,6 +535,25 @@ interleaver and pattern set in the core; the receiver's second template (step 3,
 0 / 6 four under), `round_trip_clean` for both blocks; vectors `mfsk_record_*`,
 `koi8u_upper`, `fsk*_short_symbols`, `fsk16_short_block`, rebuilt from PROTOCOL's text by
 test_spec.
+**Its receiver** (RX-39, the author's yes 2026-12-18; PROTOCOL 19.4, 19.5): one spectrogram,
+two templates (ROADMAP: "the detector scores both lengths from one spectrogram"), each with
+its own candidates, groups and scoring point: a template scores a frame once its own block's
+frames are heard (with the long block's reach a short block followed by silence was never
+scored: fsk64 / fsk256 0 of 10 at any SNR until fixed). A decoded block silences both
+templates over its span (E65: a strong block lifts the other template to ~7, never a
+decode). The text becomes the object the apps send for one (`message.txt`, text flag), a
+one-block transmission with the usual events: no change in phonon-api or the apps. The
+record's CRC field is its id (the CRC of the whole record would be a constant), its state
+stays out of the memory of pictures (a made-up id must not pick up or forget a picture's
+packets), and a repeat is the same record bytes, not the same id (1 in 65 536 texts share
+one). **Rejected**: a detector per block (twice the spectrogram, no shared silencing);
+delivering the text as a new event kind (every app would need it). **Evidence**:
+`mfsk::tests::measure` with the real sync (clock 30 ppm, offset +-200 Hz): short 7 / 10 at
+-7.5, 10 / 10 at -12 and -17 dB (E63's thresholds), the long block unchanged (10 / 10 at -6 /
+-11, 9 / 10 at -16); listening 3.4 ms of CPU per second of audio (3.3 before); tests
+`finds_a_short_block`, `short_and_long_back_to_back` (-3, 10, 40 dB), `stream_mfsk`
+`a_short_block_text` (each SF, both charsets), `short_repeats_known_by_content`,
+`short_and_long_mixed`.
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,

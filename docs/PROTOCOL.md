@@ -1110,6 +1110,12 @@ received from any one of its blocks.
   by the cells' uncapped sum) are refined (each array alone, time T / 32, frequency 1/32
   bin; time and frequency as lines over the block) and decoded until one decodes.
   Noncoherent soft bits with local signal and noise levels (E60).
+- Two templates on the same spectrogram (since RX-39): the long block's arrays and the
+  short block's (19.5), each scoring a frame once its own block's frames are heard (a short
+  block followed by silence is not kept waiting for a long block's length), each with its
+  own candidates and groups (half its own block). A decoded block of either kind makes no
+  new candidates of either over its span, and the other kind's candidates inside it are
+  dropped. A short block right after a long one may be reported before it.
 - A block's packet joins its transmission (its image_id, mode and round); events as the
   other modems: Preamble (with a header made from header C), Block, Packet, Object /
   Partial; Layout once known, the object events held until then. "Done": every object
@@ -1159,8 +1165,12 @@ file name, transmission id or block number: a repeat is known by its content.
 dropped (the start 0xFFFF fails the all-zero message, what silence decodes to); format = 0,
 else "a newer format: update" (16.2); L <= 21, else dropped. UTF-8 that is not valid (no
 transmitter of ours sends it) is shown with U+FFFD in place of the bad bytes. The text
-reaches the apps as an ordinary text message. (The core's receiver reads short blocks from
-RX-39, coming: step 3 of the ROADMAP item.)
+reaches the apps as an ordinary text message: the core's receiver (since RX-39) makes it the
+object the apps send for a text (11.1's wrapped file named `message.txt` with the text flag)
+and reports it as a transmission of one block (events as 19.4, the code named `short192`);
+the record's CRC field stands in for the image id, and its state is not kept in the memory of
+pictures (15). A repeat is the same record bytes: right after (within 2 short block lengths
+of the last one) skipped without an event, after a gap Repeat.
 
 **Transmitter policy**: a text that is neither signed nor sealed (11.2, 11.3) goes out as
 short blocks when it fits: UTF-8 if it is at most 21 bytes, else KOI8-U if every character

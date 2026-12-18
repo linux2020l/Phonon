@@ -14,14 +14,21 @@
 //!   after done        the blocks that follow a complete transmission without a gap (its
 //!                     repair blocks: a one-packet text goes out in 2) are skipped without a
 //!                     word; the same picture after a gap of END_BLOCKS lengths: Repeat
+//!   a short block     (PROTOCOL 19.5) its record's text, made into the object the apps
+//!                     send for a text (filedata::wrap(text, "message.txt", text)), as a
+//!                     transmission of one block: the same events and "done" as a long
+//!                     text, so the apps see an ordinary text. No transmission id on air:
+//!                     the record's CRC-16 stands in for one (repeats known by content), and
+//!                     its state stays out of the memory of pictures (an id that is not one
+//!                     must not pick up or forget a picture's packets)
 //!
 //! Costs nothing measurable when nothing is sent (3.3 ms of CPU per second of audio for
 //! the three detectors, E60 / mfsk.rs) and gives no event for a false start (a codeword
 //! that does not decode, or a CRC-32 that fails, is dropped without a word).
 
 use crate::header::{Header, Layout};
-use crate::mfsk::{self, Description, Message};
-use crate::packet::CODEC_FILE;
+use crate::mfsk::{self, Block, BlockHeader, Description, Message, Record};
+use crate::packet::{Packet, CODEC_FILE};
 use crate::receiver::{make_result, n_objects, PartParams, ReceiveResult, Sync};
 use crate::rx::{BlockParams, Event, Locked, RxMemory, SharedState};
 use crate::stream::{Done, PostStats, StreamEvent};
@@ -59,6 +66,10 @@ impl Out<'_> {
 struct Session {
     image_id: u16,
     sf: u32,
+    /// a short block's text (its id is the record's CRC-16, its state not in the memory)
+    block: Block,
+    /// a short block's record (empty for long blocks): a repeat is the same bytes
+    record: Vec<u8>,
     round: u8,
     st: SharedState,
     desc: Description,
@@ -78,12 +89,16 @@ pub(crate) struct MfskListener {
     live: mfsk::Live,
     fed: i64,
     session: Option<Session>,
-    /// the last picture received complete: a repeat of it is skipped (stream.rs done_image)
-    done_image: Option<u16>,
-    /// that transmission's tail: (image_id, sf, where its last block ends). Its blocks after
-    /// "done" are not a repeat: before RX-37 each one said "Already received" in the apps
-    /// over the success just shown.
-    tail: Option<(u16, u32, i64)>,
+    /// the last picture (or short text: its block) received complete: a repeat of it is
+    /// skipped (stream.rs done_image)
+    done_image: Option<(u16, Block)>,
+    /// that transmission's tail: (image_id, block, sf, where its last block ends). Its
+    /// blocks after "done" are not a repeat: before RX-37 each one said "Already received"
+    /// in the apps over the success just shown.
+    tail: Option<(u16, Block, u32, i64)>,
+    /// the record of the last short text received complete: the id (its CRC-16) alone
+    /// could match another text (1 in 65 536), the bytes cannot
+    done_record: Vec<u8>,
 }
 
 impl Default for MfskListener {
@@ -92,15 +107,44 @@ impl Default for MfskListener {
     }
 }
 
-/// The part parameters an M-FSK result names (ldpc12, one codeword a block).
-fn params(sf: u32) -> PartParams {
-    PartParams { modem: mfsk::name_of(sf).to_string(), fec: mfsk::FEC.to_string(),
-                 block: BlockParams { fec: mfsk::FEC, depth: 1, rv: 0 } }
+/// The FEC an M-FSK block names: ldpc12, or short192 for the short block.
+fn fec_of(b: Block) -> &'static str {
+    match b {
+        Block::Long => mfsk::FEC,
+        Block::Short => SHORT_FEC,
+    }
+}
+
+/// The short block's code as the results and events name it (PROTOCOL 7.2; no FEC id).
+pub const SHORT_FEC: &str = "short192";
+
+/// The part parameters an M-FSK result names (one codeword a block).
+fn params(sf: u32, b: Block) -> PartParams {
+    PartParams { modem: mfsk::name_of(sf).to_string(), fec: fec_of(b).to_string(),
+                 block: BlockParams { fec: fec_of(b), depth: 1, rv: 0 } }
+}
+
+/// A short block's text as the packets of a one-object file (what the apps send for a
+/// text: filedata::wrap(text, "message.txt", text flag)), with a block header for the
+/// session: block 0, the last, round 0, part 0 of a file's description. The fountain
+/// symbols from esi 0 on until they solve it (one, for any text a record holds).
+fn short_packets(text: &str, image_id: u16) -> (BlockHeader, Vec<Packet>) {
+    let wrapped = crate::filedata::wrap(text.as_bytes(), "message.txt", true, false, false);
+    let l = Layout { mode: crate::picture::LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+    let d = mfsk::description(&l, 1);
+    let h = BlockHeader { block_no: 0, last: true, round: 0, part: [d[0], d[1]] };
+    let src = crate::fountain::split_source(&wrapped, mfsk::SYMBOL_BYTES);
+    let pkts = (0..src.len() as u16 + 1).map(|esi| Packet {
+        codec: CODEC_FILE, image_id, obj: 0, obj_len: wrapped.len() as u32, esi,
+        data: crate::fountain::encode_symbol(&src, image_id, esi),
+    }).collect();
+    (h, pkts)
 }
 
 impl MfskListener {
     pub fn new() -> MfskListener {
-        MfskListener { live: mfsk::Live::new(), fed: 0, session: None, done_image: None, tail: None }
+        MfskListener { live: mfsk::Live::new(), fed: 0, session: None, done_image: None, tail: None,
+                       done_record: Vec::new() }
     }
 
     /// A transmission is open.
@@ -116,7 +160,7 @@ impl MfskListener {
             self.block(f, out);
         }
         let ended = self.session.as_ref()
-            .is_some_and(|s| self.fed > s.end + END_BLOCKS * mfsk::block_samples(s.sf, mfsk::Block::Long) as i64);
+            .is_some_and(|s| self.fed > s.end + END_BLOCKS * mfsk::block_samples(s.sf, s.block) as i64);
         if ended {
             self.finish(out);
         }
@@ -135,60 +179,83 @@ impl MfskListener {
     /// One decoded block.
     fn block(&mut self, f: mfsk::Found, out: &mut Out) {
         let sync = Sync { start: f.start, score: f.score, freq_offset_hz: f.offset_hz, fast_header: None, span: None };
-        let (h, pkt) = match mfsk::parse_message(&f.message) {
-            None => return, // the CRC-32 failed: a false start that decoded by chance
-            Some(Message::Newer(v)) => {
-                out.emit(Event::Preamble { start: sync.start, score: sync.score, freq_offset_hz: sync.freq_offset_hz,
-                                           header: None, newer: Some(format!("M-FSK header format {v}")),
-                                           fast_header: None });
-                return;
-            }
-            Some(Message::Block(h, pkt)) => (h, pkt),
+        let newer = |what: String, out: &mut Out| {
+            out.emit(Event::Preamble { start: sync.start, score: sync.score, freq_offset_hz: sync.freq_offset_hz,
+                                       header: None, newer: Some(what), fast_header: None });
         };
-        let same = self.session.as_ref().is_some_and(|s| s.image_id == pkt.image_id && s.sf == f.sf
-                                                          && s.round == h.round);
+        let (h, pkts) = match f.block {
+            Block::Long => match mfsk::parse_message(&f.message) {
+                None => return, // the CRC-32 failed: a false start that decoded by chance
+                Some(Message::Newer(v)) => return newer(format!("M-FSK header format {v}"), out),
+                Some(Message::Block(h, pkt)) => (h, vec![pkt]),
+            },
+            Block::Short => match mfsk::parse_record(&f.message) {
+                None => return, // the CRC-16 failed (or a length over 21)
+                Some(Record::Newer(v)) => return newer(format!("M-FSK record format {v}"), out),
+                Some(Record::Text(text)) => {
+                    // the record's own CRC-16 (bytes 22-23) as its id: the CRC of the whole
+                    // record, its CRC included, would be the same constant for every text
+                    let n = f.message.len();
+                    short_packets(&text, u16::from_be_bytes([f.message[n - 2], f.message[n - 1]]))
+                }
+            },
+        };
+        let (image_id, codec) = (pkts[0].image_id, pkts[0].codec);
+        let len = mfsk::block_samples(f.sf, f.block) as i64;
+        let same = self.session.as_ref().is_some_and(|s| s.image_id == image_id && s.sf == f.sf
+                                                          && s.round == h.round && s.block == f.block);
         if !same && self.session.is_some() {
             self.finish(out);
         }
         if self.session.is_none() {
+            let known = f.block == Block::Long || self.done_record == f.message;
             // a block of the transmission just completed, no gap before it (the same gap
             // that would have ended it): its tail, nothing new and nothing to say
-            if let Some((id, sf, end)) = self.tail.as_mut() {
-                if *id == pkt.image_id && *sf == f.sf && f.start <= *end + END_BLOCKS * mfsk::block_samples(f.sf, mfsk::Block::Long) as i64 {
-                    *end = (*end).max(f.start + mfsk::block_samples(f.sf, mfsk::Block::Long) as i64);
+            if let Some((id, b, sf, end)) = self.tail.as_mut() {
+                if known && *id == image_id && *b == f.block && *sf == f.sf && f.start <= *end + END_BLOCKS * len {
+                    *end = (*end).max(f.start + len);
                     return;
                 }
             }
-            if self.done_image == Some(pkt.image_id) {
-                out.emit(Event::Repeat { image_id: pkt.image_id });
+            if known && self.done_image == Some((image_id, f.block)) {
+                out.emit(Event::Repeat { image_id });
                 return;
             }
-            self.start(&sync, f.sf, h.round, pkt.image_id, out);
+            self.start(&sync, f.sf, f.block, h.round, image_id, out);
+        }
+        if f.block == Block::Short {
+            self.session.as_mut().unwrap().record = f.message.clone();
         }
         let sess = self.session.as_mut().unwrap();
         if !sess.desc.add(h.block_no, h.part) {
             // the same image id with another description: another transmission
             self.finish(out);
-            self.start(&sync, f.sf, h.round, pkt.image_id, out);
+            self.start(&sync, f.sf, f.block, h.round, image_id, out);
             self.session.as_mut().unwrap().desc.add(h.block_no, h.part);
         }
         let sess = self.session.as_mut().unwrap();
         sess.blocks += 1;
-        sess.end = sess.end.max(f.start + mfsk::block_samples(f.sf, mfsk::Block::Long) as i64);
+        sess.end = sess.end.max(f.start + len);
         let modem = mfsk::name_of(f.sf).to_string();
+        let fec = fec_of(f.block);
         let header = Header {
-            modem: modem.clone(), fec: mfsk::FEC.into(), depth: 1, n_blocks: 1, first_block: h.block_no,
-            image_id: pkt.image_id, layout: sess.layout.unwrap_or_default(),
+            modem: modem.clone(), fec: fec.into(), depth: 1, n_blocks: 1, first_block: h.block_no,
+            image_id, layout: sess.layout.unwrap_or_default(),
             total_blocks: sess.desc.total_blocks().unwrap_or(0), postamble: h.last, round: h.round, rv: 0,
         };
         out.emit(Event::Preamble { start: sync.start, score: sync.score, freq_offset_hz: sync.freq_offset_hz,
                                    header: Some(header), newer: None, fast_header: None });
-        let codec = pkt.codec;
         let evs = {
             let mut s = sess.st.lock();
             s.total += 1;
-            s.add_mfsk_packet(pkt, h.block_no as i64);
-            s.events.push(Event::Block { block: h.block_no as i64, ok: 1, n: 1, snr_db: None, modem, fec: mfsk::FEC.into(),
+            for pkt in pkts {
+                // (a short text's extra symbol, after the first solved it, adds nothing)
+                if s.objects.get(&0).is_some_and(|o| o.complete()) && f.block == Block::Short {
+                    break;
+                }
+                s.add_mfsk_packet(pkt, h.block_no as i64);
+            }
+            s.events.push(Event::Block { block: h.block_no as i64, ok: 1, n: 1, snr_db: None, modem, fec: fec.into(),
                                          view: Default::default() });
             std::mem::take(&mut s.events)
         };
@@ -222,17 +289,28 @@ impl MfskListener {
         }
     }
 
-    fn start(&mut self, s: &Sync, sf: u32, round: u8, image_id: u16, out: &mut Out) {
-        let (st, note) = out.memory.lock().state(image_id, out.listening);
-        if let Some(note) = note {
-            out.emit(Event::Memory { image_id, note });
-        }
+    fn start(&mut self, s: &Sync, sf: u32, block: Block, round: u8, image_id: u16, out: &mut Out) {
+        let st = match block {
+            Block::Long => {
+                let (st, note) = out.memory.lock().state(image_id, out.listening);
+                if let Some(note) = note {
+                    out.emit(Event::Memory { image_id, note });
+                }
+                st
+            }
+            // a short text is whole in its block: nothing to keep or pick up
+            Block::Short => {
+                let st = crate::rx::Locked::new(crate::rx::RxState::default());
+                st.lock().listening = out.listening;
+                st
+            }
+        };
         let n_before = {
             let mut g = st.lock();
-            g.current_params = Some(params(sf));
+            g.current_params = Some(params(sf, block));
             g.n_before
         };
-        self.session = Some(Session { image_id, sf, round, st, desc: Description::default(), layout: None, held: vec![],
+        self.session = Some(Session { image_id, sf, block, record: Vec::new(), round, st, desc: Description::default(), layout: None, held: vec![],
                                       anchor: s.clone(), blocks: 0, n_before, end: s.start });
     }
 
@@ -245,7 +323,7 @@ impl MfskListener {
             let mut s = sess.st.lock();
             match sess.layout {
                 Some(l) if !s.objects.is_empty() => {
-                    let main = s.main_params.clone().unwrap_or_else(|| params(sess.sf));
+                    let main = s.main_params.clone().unwrap_or_else(|| params(sess.sf, sess.block));
                     let mut r = make_result(&mut s, &l, sess.image_id, sess.blocks, sess.blocks, &sess.anchor, &main);
                     r.earlier_packets = sess.n_before;
                     result = Some(r);
@@ -262,9 +340,12 @@ impl MfskListener {
             }
         }
         if result.as_ref().is_some_and(|r| r.ok()) {
-            self.done_image = Some(sess.image_id);
-            self.tail = Some((sess.image_id, sess.sf, sess.end));
-            out.memory.lock().forget(sess.image_id);
+            self.done_image = Some((sess.image_id, sess.block));
+            self.tail = Some((sess.image_id, sess.block, sess.sf, sess.end));
+            self.done_record = sess.record.clone();
+            if sess.block == Block::Long {
+                out.memory.lock().forget(sess.image_id);
+            }
         } else {
             self.tail = None;
         }
@@ -387,5 +468,71 @@ mod tests {
         // the layout needs parts 0..2: blocks 3, 4, 5, 6 heard (3 = total, 4 = mode, 5, 6)
         let blocks_before = ev[..li].iter().filter(|e| matches!(e, StreamEvent::Rx(Event::Preamble { .. }))).count();
         assert_eq!(blocks_before, 4);
+    }
+
+    /// Short blocks as audio (PROTOCOL 19.5; the transmitter sends none yet): `lead` s of
+    /// silence before each record's block, 1 s after the last.
+    fn short_signal(texts: &[&str], sf: u32, lead: f64) -> Vec<f64> {
+        let mut x = Vec::new();
+        for t in texts {
+            x.extend(vec![0.0; (lead * 48000.0) as usize]);
+            let rec = mfsk::build_record(t).unwrap();
+            x.extend(mfsk::modulate_block(&rec, sf, Block::Short).unwrap().iter().map(|v| 0.5 * v));
+        }
+        x.extend(vec![0.0; 48000]);
+        x
+    }
+
+    /// The text a result holds, as the apps unwrap it.
+    fn text_of(d: &Done) -> String {
+        let r = d.result.as_ref().unwrap_or_else(|| panic!("{}", d.reason));
+        assert!(r.ok());
+        let f = crate::filedata::unwrap(r.objects[&0].as_deref().unwrap(), None).unwrap();
+        assert!(f.text && f.name == "message.txt");
+        String::from_utf8(f.data).unwrap()
+    }
+
+    /// A short block's text on every mode, in both charsets: one "done" with an ordinary
+    /// text (the object the apps send for a text), the mode and the short code named.
+    #[test]
+    fn a_short_block_text() {
+        for (sf, t) in [(4, "CQ CQ de Phonon 73"), (6, "Їжак Ґава є: Phonon"), (8, "Привіт, 73!")] {
+            let (ev, done) = receive(&short_signal(&[t], sf, 1.0));
+            assert_eq!(done.len(), 1, "SF{sf}: {done:?}");
+            assert_eq!(text_of(&done[0]), t);
+            let r = done[0].result.as_ref().unwrap();
+            assert_eq!((r.modem.as_str(), r.fec.as_str()), (mfsk::name_of(sf), SHORT_FEC));
+            assert!(r.objects[&0].as_deref() == Some(crate::filedata::wrap(t.as_bytes(), "message.txt", true, false, false).as_slice()));
+            assert_eq!(ev.iter().filter(|e| matches!(e, StreamEvent::Rx(Event::Preamble { .. }))).count(), 1);
+            assert!(ev.iter().any(|e| matches!(e, StreamEvent::Rx(Event::Object { .. }))));
+            assert!(!ev.iter().any(|e| matches!(e, StreamEvent::Rx(Event::Memory { .. }))));
+        }
+    }
+
+    /// The same short text twice with no gap: one "done", the second block its tail (no
+    /// word); after a gap of END_BLOCKS short blocks: Repeat; another text: its own "done".
+    #[test]
+    fn short_repeats_known_by_content() {
+        let gap = (END_BLOCKS + 1) as f64 * mfsk::block_samples(4, Block::Short) as f64 / 48000.0;
+        let x: Vec<f64> = [short_signal(&["CQ CQ", "CQ CQ"], 4, 0.3), short_signal(&["CQ CQ", "73!"], 4, gap)].concat();
+        let (ev, done) = receive(&x);
+        let texts: Vec<String> = done.iter().map(text_of).collect();
+        assert_eq!(texts, vec!["CQ CQ", "73!"]);
+        let repeats = ev.iter().filter(|e| matches!(e, StreamEvent::Rx(Event::Repeat { .. }))).count();
+        assert_eq!(repeats, 1, "the third CQ CQ, after the gap");
+    }
+
+    /// Short and long transmissions back to back: each received, a short block ending an
+    /// open long transmission as another transmission does.
+    #[test]
+    fn short_and_long_mixed() {
+        let long_text = crate::filedata::wrap(b"a longer text sent the old way", "message.txt", true, false, false);
+        let l = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+        let long = signal(&[&long_text], &l, CODEC_FILE, "fsk16");
+        let x: Vec<f64> = [short_signal(&["first"], 4, 0.5), long, short_signal(&["second"], 4, 0.2)].concat();
+        let (_, done) = receive(&x);
+        let mut texts: Vec<String> = done.iter().map(text_of).collect();
+        texts.sort();
+        assert_eq!(texts, vec!["a longer text sent the old way", "first", "second"]);
     }
 }

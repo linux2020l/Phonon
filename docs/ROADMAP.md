@@ -395,12 +395,17 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   (5 bits, bytes of text, at most 21); the text; CRC-16/CCITT-FALSE (start 0xFFFF); no file name or id (repeats
   known by content). The transmitter sends it for an unsigned, unsealed text that fits, else
   today's path; the apps get an ordinary text. PROTOCOL 19.5 + vectors (code table, block
-  symbols, both charsets) + DECISIONS, TX-22 / RX-38, a short M-FSK case in tx_check. The
+  symbols, both charsets) + DECISIONS, a short M-FSK case in tx_check (**done 2026-12-18**: the
+  code, PROTOCOL 19.5 and vectors, the receiver RX-39; **left**: the transmitter, TX-23). The
   **Capacity decided (the author, 2026-12-18): ONE short code, K 192 at rate 1/3** (21 bytes
   of text, fsk16 1.4 s, fsk64 4.0 s, fsk256 12.8 s): the same thresholds as K 128 at 0.5 dB
   resolution, K 256 loses ~1 dB on fm / HF at SF 6 (E63). Postponed, no date: two short codes
   (K 128 + K 192: saves 1-3 s on texts up to 13 bytes, costs a third pattern pair or a decode
-  per code, a second table and vectors) and the middle step (K ~400).
+  per code, a second table and vectors) and the middle step (K ~400). **The middle step: after
+  the 1.0 release** (the author, 2026-12-18): sealed and signed short texts will be used on the
+  slow modes too, and neither fits the short record (sealing adds 60 bytes, a signature 64+):
+  today they take a long block (fsk256 36 s); a K ~400 code would hold ~50 bytes in about half
+  that time (estimate, to be measured as E63).
   **The short code on the OFDM modems** (the author 2026-12-18; after the short block and
   ultrasonic FSK): short192 on narrow / room / ultra-bpsk. Measure the WHOLE path (preamble
   + segment header + one short codeword) against TX-21's two 2040-bit codewords: a 10 B text
