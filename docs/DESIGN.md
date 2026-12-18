@@ -120,6 +120,7 @@ How to read:
 | E60 | 12-17 | M-FSK family, stage 2a: real sync at the data's threshold | Costas arrays in the mode's own symbols (4 per block, 7 symbols each, 5-10 % of the airtime) + 8 candidates confirmed by the codeword: 0 dB loss against genie sync on all 7 channels, SF4..10, with 30 ppm, +-200 Hz offset, 1 Hz/min drift (2 arrays lose 2-4 dB on HF: fades). Header inside the codeword (H2). Detector threshold 3.5: white noise 0 / h, live corpus 3-111 false starts / h (one LDPC decode each). GFSK only for SF4 (large-M jumps smear) |
 | E61 | 12-18 | ggwave against our modems: short and long texts, same channels | per bit ours is ahead: at ~83 bit/s fsk16 -6.3 dB vs ggwave Normal +1.4 (average SNR), -6.3 vs +9.8 (peak); ggwave's 6-tone modes lose ~2 dB to their start marker and the rest in the modem; its 1-tone MT modes (fixed length, no marker) are even with our FSK curve at 45 bit/s, 3 dB behind at 15-23. Short texts are ggwave's: 10 B in 1.1-1.8 s (MT 1.8 s at -9 dB) against our 6.4-12.4 s minimum. ggwave gives wrong texts silently (10 B: up to 8 %), ours 0 of 14 416. Live ultrasound: ultra-bpsk ~10 dB more robust than ggwave's ultrasound |
 | E62 | 12-18 | Short texts: one codeword instead of two; short 5G NR codewords | one codeword halves a 10 B text's airtime (fsk16 9.2 -> 4.9 s, fsk64 24 -> 12.4, fsk4 12.4 -> 8.3) at 0 dB cost for fsk4 / 64 / 256 on ideal, acoustic and fm, +0.7..0.8 for fsk16, +0.8..1.1 for the BPSK modems; 10 B is 2 % of the data airtime (33 B wrapped file + 14 B packet in a 255 B codeword x 2); 5G NR short codes vs ldpc12 (BPSK AWGN): K 128 rate 1/2 +1.0 dB, rate 1/3 +0.35; estimate K 128 in fsk16 0.74 s at ~-5 dB, fsk64 2.3 s at ~-10 |
+| E63 | 12-18 | A short M-FSK block with the real receiver (E60's sync, 5G NR K 128 / 400) | K 128 at rate 1/3 beats today's 2040-bit block by 1-3 dB on ideal, fm and HF in a quarter of its time (fsk16 0.99 s at -7 dB ideal, fsk64 2.94 s at -12, fsk256 9.7 s at -17); rate 1/2 loses 1-3 dB on fading channels; K 400 rate 1/2 = today's threshold in half the time; 0 wrong decodes; false decodes on noise not measured yet |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -4343,3 +4344,37 @@ rate 1/2 fsk16 0.74 s at ~-5 dB, fsk64 2.3 s at ~-10, fsk256 7.7 s at ~-15; at r
 at +0.8 dB, MT Fastest 1.8 s at -9.1. Open: whether the Costas detector still finds a
 block at rate 1/3's lower symbol SNR (~1.4 dB under today's fsk64 threshold). Next: a
 simulation of the short M-FSK block (ROADMAP "Short texts").
+
+### E63 A short M-FSK block with the real receiver
+
+2026-12-18 (the author: "will be introduced"; ROADMAP "Short texts" (b)). E62's BPSK numbers
+plus E60's real receiver: is a short codeword's block found and decoded at least as well as
+today's? `python/lab/experiments/e63_short_block.py`: the 5G NR codes exported by
+`fec-lab export K N OUT` (BG2, rate-matched as PROTOCOL 7.2), a Python layered min-sum
+(factor 0.8, 50 iterations: the core's algorithm), checked against fec-lab on BPSK (FER at
+fec-lab's 1 % point: 0.75-1.45 % for all four codes). Block as PROTOCOL 19.2 (4 Costas
+arrays A B A B, each followed by a quarter of the data), E60's receiver (Costas search, 8
+candidates, refinement, local levels), clock 30 ppm, HF with +-200 Hz offset and 1 Hz/min
+drift. 30 blocks a point, 1 dB grid; SNR (3 kHz, average) from which >= 90 % decode:
+
+| code | fsk16: block / ideal / fm / hf_moderate | fsk64 | fsk256 |
+|---|---|---|---|
+| K 128, rate 1/3 | 0.99 s / -7 / -5 / -2 | 2.94 s / -12 / -10 / -9 | 9.73 s / -17 / -14 / -14 |
+| K 128, rate 1/2 | 0.74 s / -6 / -2 / -1 | 2.27 s / -11 / -6 / -5 | 7.68 s / -16 / -11 / -12 |
+| K 400, rate 1/2 | 1.82 s / -6 / -2 / 0 | 5.18 s / -11 / -7 / -8 | 16.4 s / -16 / -12 / -12 |
+| K 1016 = ldpc12 (today) | 4.30 s / -6 / -3 / -1 | 11.8 s / -11 / -7 / -8 | 36.2 s / -16 / -12 / -13 |
+
+0 wrong decodes in all 36 combinations. Readings:
+1. **K 128 at rate 1/3 beats today's block everywhere** (1-3 dB) in a quarter of its time:
+   the Costas sync holds on the short block.
+2. **Rate 1/2 is too weak for a short block on fading channels**: on fm / HF it loses 1-3 dB
+   to ldpc12 (fsk64 HF -5 vs -8): a short block lasts less, so a fade covers more of it.
+3. **K 400 at rate 1/2** keeps ldpc12's threshold in half its time: a candidate middle step
+   (rate 1/3 not tried yet).
+4. The fm figures are E60's channel (levels before its limiter as E60), not bench_ggwave's:
+   compare within this table only.
+
+Open before a design: false decodes on noise and on the live corpus for the short code
+(a short codeword is easier for noise to hit: the CRC inside K must catch them; E60's
+`noise` / `corpus` modes with this decoder), the compact text record that fits K 128, the
+receiver's CPU (one more pattern to search: measure the M-FSK search first, ROADMAP).

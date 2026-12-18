@@ -37,6 +37,7 @@
 //!     cargo run --release -- check            (H dimensions; Wi-Fi H vs its encoder)
 //!     cargo run --release -- harq             (repeats: chase vs IR-HARQ redundancy versions)
 //!     cargo run --release -- short            (short 5G NR codewords for short texts, ROADMAP)
+//!     cargo run --release -- export K N OUT   (a 5G NR code's H as JSON, for Python experiments)
 
 use std::time::Instant;
 
@@ -287,6 +288,20 @@ fn short_candidates() -> Vec<LabCode> {
     v.push(nr5g(128, 384));
     v.push(nr5g(96, 288));
     v
+}
+
+/// Writes nr5g(k, n_tx) as JSON for the Python experiments (E63): the bits' kinds in
+/// column order ("T" sent, "P" punctured, "K" a known 0 filler; the message is columns
+/// 0 .. k-1, the sent bits are the "T" columns in order) and every check's columns.
+fn export(k: usize, n_tx: usize, out: &str) {
+    let c = nr5g(k, n_tx);
+    let kinds: String = c.bits.iter().map(|b| match b { Bit::Tx => 'T', Bit::Punctured => 'P', Bit::Known => 'K' }).collect();
+    let checks: Vec<String> = c.checks.iter()
+        .map(|v| format!("[{}]", v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","))).collect();
+    let json = format!("{{\"name\":\"{}\",\"k\":{},\"n_tx\":{},\"kinds\":\"{}\",\"checks\":[{}]}}\n",
+                       c.name, c.k, c.n_tx, kinds, checks.join(","));
+    std::fs::write(out, json).unwrap();
+    eprintln!("{}: k {} n_tx {} columns {} checks {} -> {out}", c.name, c.k, c.n_tx, c.n(), c.checks.len());
 }
 
 /// Prints the 5G NR tables of phonon-core's src/ldpc_nr.rs (the codes of DECISIONS D1):
@@ -936,6 +951,11 @@ fn main() {
     }
     if mode == "check" {
         check();
+        return;
+    }
+    if mode == "export" {
+        let num = |i: usize| args.get(i).and_then(|a| a.parse::<usize>().ok()).expect("export K N_TX OUT.json");
+        export(num(1), num(2), args.get(3).expect("export K N_TX OUT.json"));
         return;
     }
     if mode == "harq" {

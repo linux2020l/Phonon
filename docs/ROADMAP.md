@@ -380,9 +380,16 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   on fsk4 / fsk16 / fsk64 / fsk256 (half the airtime; 0 dB, fsk16 +0.7..0.8); the BPSK
   modems keep two codewords (~+1 dB). (b) A short codeword plus a compact text record (on-air
   format change: PROTOCOL + vector + DECISIONS): 5G NR K 128 loses 1.0 dB at rate 1/2,
-  0.35 at 1/3 (E62); estimate fsk16 0.74 s at ~-5 dB, fsk64 2.3 s at ~-10. Next: simulate
-  the short M-FSK block with its Costas sync (does the detector hold at rate 1/3?), then
-  a design. Also from E61: ggwave has no CRC and gives wrong 10 B texts (up to 8 %): never
+  0.35 at 1/3 (E62). Simulated with the real receiver (E63): K 128 at rate 1/3 beats today's
+  block by 1-3 dB on ideal / fm / HF, fsk16 0.99 s, fsk64 2.94 s, fsk256 9.7 s; the
+  transmitter picks the step by size (2-3 steps, e.g. K 128 / ~400 / today's, each with its
+  own Costas pattern so the receiver knows the length; no per-byte lengths: too many
+  hypotheses). Next: false decodes on noise, the compact text record, then a design.
+  **The receiver's CPU** (the author 2026-12-18): measure what the M-FSK search costs now
+  (profile stage, live corpus, an hour of noise); if it is expensive, first optimise it
+  without loss (no recomputation of old frames, one baseband for all SF, f32); only if it
+  stays expensive a cheaper search, and if that costs dB, a switch "slow modes: full
+  sensitivity" (on by default). Also from E61: ggwave has no CRC and gives wrong 10 B texts (up to 8 %): never
   drop ours.
   Also an **ultrasonic** variant (ultra band, 16.5-21 kHz; none of our ultra-* modems is
   slower or more robust than ultra-bpsk): short messages between phones nearby, where the
