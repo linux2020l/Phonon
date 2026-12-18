@@ -122,7 +122,7 @@ How to read:
 | E62 | 12-18 | Short texts: one codeword instead of two; short 5G NR codewords | one codeword halves a 10 B text's airtime (fsk16 9.2 -> 4.9 s, fsk64 24 -> 12.4, fsk4 12.4 -> 8.3) at 0 dB cost for fsk4 / 64 / 256 on ideal, acoustic and fm, +0.7..0.8 for fsk16, +0.8..1.1 for the BPSK modems; 10 B is 2 % of the data airtime (33 B wrapped file + 14 B packet in a 255 B codeword x 2); 5G NR short codes vs ldpc12 (BPSK AWGN): K 128 rate 1/2 +1.0 dB, rate 1/3 +0.35; estimate K 128 in fsk16 0.74 s at ~-5 dB, fsk64 2.3 s at ~-10 |
 | E63 | 12-18 | A short M-FSK block with the real receiver (E60's sync, 5G NR K 128 / 400) | K 128 at rate 1/3 beats today's 2040-bit block by 1-3 dB on ideal, fm and HF in a quarter of its time (fsk16 0.99 s at -7 dB ideal, fsk64 2.94 s at -12, fsk256 9.7 s at -17); rate 1/2 loses 1-3 dB on fading channels; K 400 rate 1/2 = today's threshold in half the time; 0 wrong decodes; 0 false codewords from noise or the live corpus (6150 blocks a code and SF), only the all-zero word from silence (a CRC with a non-zero start rejects it); capacity: K 192 at rate 1/3 = K 128's thresholds at 0.5 dB, chosen (one code, 21 bytes) |
 | E64 | 12-18 | What the M-FSK search costs the receiver | live corpus: 19.9 % of the receiver's time (0.012 s per audio s, ~1.2 % of one desktop core), +25 % over the receiver before M-FSK; on white noise 0.3 % of a core, no decode; most of the corpus cost is likely false-candidate decodes on other signals (not split yet). Not expensive: no switch |
-| E65 | 12-18 | Costas patterns for the short block; the frame's half-block repeat | own patterns for the short block cut the false candidates one kind makes in the other's detector near the threshold from 135 / 240 to 1-3 / 240; the frame P Q P Q repeats every half block (14 coinciding cells on one block, 28 on two back to back): 234 / 240 self side lobes over the threshold; 4 distinct arrays in both blocks (as FT4): worst 5 cells, 1 / 240 near the threshold. Proposed: long A B E F, short C D G H |
+| E65 | 12-18 | Costas patterns for the short block; the frame's half-block repeat | own patterns for the short block cut the false candidates one kind makes in the other's detector near the threshold from 135 / 240 to 1-3 / 240; the frame P Q P Q repeats every half block (14 coinciding cells on one block, 28 on two back to back): 234 / 240 self side lobes over the threshold; 4 distinct arrays in both blocks (as FT4): worst 5 cells, 1 / 240 near the threshold. Accepted: long A B E F (TX-22), short 4 own |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -4489,7 +4489,7 @@ Readings:
    arrays halve the side lobes).
 3. At strong signals the cross-kind candidates stay over the threshold for every choice
    (6.97-7.44): wasted decodes only, the CRC rejects them; the true frame (~10) ranks first.
-4. **Proposed** (waits for the author): long = A, B, E, F with E = (6, 4, 0, 1, 3, 2, 5),
+4. **Accepted** (the author, 2026-12-18; the long block TX-22 / RX-38): long = A, B, E, F with E = (6, 4, 0, 1, 3, 2, 5),
    F = (1, 4, 5, 0, 2, 6, 3) (A B unchanged in places 1-2); short = (0, 6, 4, 5, 2, 1, 3),
    (6, 3, 1, 2, 4, 0, 5), (4, 6, 3, 2, 0, 5, 1), (1, 5, 0, 2, 3, 6, 4). For the long block it
    is an on-air change of PROTOCOL 19.2 (an experimental modem; the live corpus's M-FSK

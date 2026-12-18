@@ -500,6 +500,18 @@ energy, the earliest block first, earlier candidates kept): 5 / 5 from -4 dB to 
 signal (test `strong_blocks_back_to_back`). Not yet: live through radios (stage 2b-3).
 Known: a recording that starts exactly at a block's first sample loses that block (the
 low-pass's warm-up); 50 ms earlier it is found.
+**Four different Costas arrays** (2026-12-18, the author; TX-22 / RX-38; DESIGN E65): the
+frame's arrays are A B E F (A = FT8's, B = A reversed, E = (6, 4, 0, 1, 3, 2, 5),
+F = (1, 4, 5, 0, 2, 6, 3)) instead of A B A B. **Why**: A B A B repeats every half block, so
+the detector's template half a block off matches 14 of 28 cells over one block and all 28
+over two blocks back to back: near the threshold false candidates over it in 234 of 240
+simulated trials (each a 50-iteration decode), every trial at 0 dB. Four different arrays:
+at most 5 coinciding cells at any shift, 1 of 240. FT4 does the same (four different 4 x 4
+arrays). The short block (ROADMAP "Short texts" (b)) gets its own four. **Rejected**:
+A B B A (a quarter-block shift still lines up two arrays: 16 cells, 212 / 240); A B A B with
+only the short block changed (keeps the long block's repeat). **Cost**: none on air
+(the same 28 symbols); M-FSK recordings made before TX-22 no longer decode (no backward
+compatibility before the freeze).
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,

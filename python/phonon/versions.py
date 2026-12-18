@@ -18,8 +18,8 @@ installer's version) and so does this module (the modem table, make_modem_table.
 from . import ROOT
 
 APP_VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-TX_VERSION = "TX-21"
-RX_VERSION = "RX-37"
+TX_VERSION = "TX-22"
+RX_VERSION = "RX-38"
 
 
 def label(engine: str = "") -> str:

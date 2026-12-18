@@ -575,7 +575,7 @@ def test_mfsk_from_spec():
         x ^= x >> 17
         x ^= (x << 5) & M32
         perm[i], perm[x % (i + 1)] = perm[x % (i + 1)], perm[i]
-    costas = (3, 1, 4, 0, 6, 5, 2)
+    costas = ((3, 1, 4, 0, 6, 5, 2), (2, 5, 6, 0, 4, 1, 3), (6, 4, 0, 1, 3, 2, 5), (1, 4, 5, 0, 2, 6, 3))
     for name, sf in (("fsk16", 4), ("fsk64", 6), ("fsk256", 8)):
         m, n = 2 ** sf, -(-2040 // sf)
         tone_of = {s ^ (s >> 1): s for s in range(m)}
@@ -583,7 +583,7 @@ def test_mfsk_from_spec():
         data_syms = [tone_of[int("".join(map(str, air[j * sf:(j + 1) * sf])), 2)] for j in range(n)]
         frame = []
         for a in range(4):
-            pat = costas if a % 2 == 0 else costas[::-1]
+            pat = costas[a]
             frame += [(2 * c + 1) * m // 14 for c in pat] + data_syms[n * a // 4:n * (a + 1) // 4]
         assert sha(b"".join(s.to_bytes(2, "big") for s in frame)) == stored[f"{name}_symbols"]["sha256"], name
         if sf == 4:

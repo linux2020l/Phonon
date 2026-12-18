@@ -1051,9 +1051,13 @@ fldigi's MFSK16 / MFSK32 (narrow, other spacing): no compatibility.
   `x ^= x << 13; x ^= x >> 17; x ^= x << 5`), seeded with (0xE60 * 2654435761 + 2040) mod
   2^32. The N = ceil(2040 / SF) data symbols take SF air bits each, MSB first (padded with
   0), as a Gray label g; the tone is the s with s ^ (s >> 1) = g.
-- Frame: 4 Costas arrays of 7 symbols, A B A B, each followed by a quarter of the data
-  symbols (data symbols [N i / 4, N (i + 1) / 4) after array i). A = (3, 1, 4, 0, 6, 5, 2)
-  (FT8's), B = A reversed; pattern value c is tone floor((2 c + 1) M / 14).
+- Frame: 4 Costas arrays of 7 symbols, all different, A B E F, each followed by a quarter
+  of the data symbols (data symbols [N i / 4, N (i + 1) / 4) after array i).
+  A = (3, 1, 4, 0, 6, 5, 2) (FT8's), B = A reversed = (2, 5, 6, 0, 4, 1, 3),
+  E = (6, 4, 0, 1, 3, 2, 5), F = (1, 4, 5, 0, 2, 6, 3); pattern value c is tone
+  floor((2 c + 1) M / 14). Four different arrays (TX-22; before: A B A B): a repeated pair
+  makes the frame repeat every half block, a false frame half a block off (DECISIONS B19,
+  DESIGN E65).
 - Blocks follow each other without a gap (transmitter policy: lead-in tone, silence before
   and after, FM pre-emphasis compensation as 3.1, 6; no Doppler pilot).
 

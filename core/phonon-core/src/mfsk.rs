@@ -19,9 +19,14 @@
 //!   ldpc::Code::encode). Interleaved: air bit i = codeword bit perm[i] ([`permutation`]),
 //!   padded with 0 to a multiple of SF, SF bits per symbol MSB first = a Gray label g; the
 //!   tone is the s with gray(s) = g (gray(s) = s ^ (s >> 1)).
-//! - The frame: 4 Costas arrays of 7 symbols, A B A B, each followed by a quarter of the
-//!   N = ceil(2040 / SF) data symbols (cuts at N i / 4). A = (3, 1, 4, 0, 6, 5, 2) (FT8's),
-//!   B = A reversed; pattern value c is tone floor((2 c + 1) M / 14): spread over the band.
+//! - The frame: 4 Costas arrays of 7 symbols, all different ([`COSTAS`]: A, B, E, F), each
+//!   followed by a quarter of the N = ceil(2040 / SF) data symbols (cuts at N i / 4).
+//!   A = (3, 1, 4, 0, 6, 5, 2) (FT8's), B = A reversed, E = (6, 4, 0, 1, 3, 2, 5),
+//!   F = (1, 4, 5, 0, 2, 6, 3); pattern value c is tone floor((2 c + 1) M / 14): spread over
+//!   the band. Four different arrays because A B A B repeats every half block: a template
+//!   half a block off matched 14 cells of one block and all 28 over two blocks back to back,
+//!   false candidates over the threshold near it in 234 of 240 trials; with four different
+//!   ones 1 of 240 (DESIGN E65; FT4 has four different arrays too).
 //!
 //! Receiver behaviour (equivalent, not bit-exact): the audio mixed down by FC and low-passed
 //! to complex 4 kHz ([`Baseband`]); each symbol's M tone powers from one FFT of its 2 M
@@ -45,8 +50,14 @@ pub const DECIM: usize = 12;
 pub const FEC: &str = "ldpc12";
 pub const MESSAGE_BYTES: usize = 127;
 pub const CODED_BITS: usize = ldpc::N;
-pub const COSTAS_A: [u8; 7] = [3, 1, 4, 0, 6, 5, 2];
-pub const COSTAS_B: [u8; 7] = [2, 5, 6, 0, 4, 1, 3];
+/// The block's 4 Costas arrays in frame order (A, B = A reversed, E, F: DESIGN E65, chosen
+/// among the 200 arrays of order 7 for the fewest coinciding cells at any shift).
+pub const COSTAS: [[u8; 7]; N_ARRAYS] = [
+    [3, 1, 4, 0, 6, 5, 2],
+    [2, 5, 6, 0, 4, 1, 3],
+    [6, 4, 0, 1, 3, 2, 5],
+    [1, 4, 5, 0, 2, 6, 3],
+];
 pub const K: usize = 7;
 pub const N_ARRAYS: usize = 4;
 pub const SFS: [u32; 3] = [4, 6, 8];
@@ -92,7 +103,7 @@ pub fn layout(sf: u32) -> (Vec<(&'static [u8; 7], usize)>, Vec<usize>) {
     let mut data = Vec::with_capacity(n);
     let mut p = 0;
     for i in 0..N_ARRAYS {
-        arrays.push((if i % 2 == 0 { &COSTAS_A } else { &COSTAS_B }, p));
+        arrays.push((&COSTAS[i], p));
         p += K;
         let len = n * (i + 1) / N_ARRAYS - n * i / N_ARRAYS;
         data.extend(p..p + len);
@@ -625,8 +636,8 @@ impl Candidate {
 /// 2. each cell divided by its noise reference, the largest of: the frame's median over the
 ///    band, the bin's median over ~2 s (a steady tone lifts its own bin), and a floor 30 dB
 ///    under the typical frame (digital silence); then capped (CELL_CAP);
-/// 3. the score of frame t, offset o = the mean of the 28 Costas cells (A at t, B, A, B at
-///    their places in the block), times ln 2 (a median-normalised exponential has mean
+/// 3. the score of frame t, offset o = the mean of the 28 Costas cells (the 4
+///    arrays at their places in the block), times ln 2 (a median-normalised exponential has mean
 ///    1 / ln 2): noise alone ~1. Frames above THRESHOLD are candidates;
 /// 4. half a block after the best pending candidate near the earliest one (within half a
 ///    block of it), the candidates within half a block of it, best first, at least a symbol apart, up to N_CANDIDATES: each array refined alone
@@ -1115,6 +1126,16 @@ mod tests {
         assert_eq!(arrays.iter().map(|a| a.1).collect::<Vec<_>>(), vec![0, 92, 184, 276]);
         assert_eq!(pos.len(), 340);
         assert_eq!((0..7).map(|c| costas_tone(c, 16)).collect::<Vec<_>>(), vec![1, 3, 5, 8, 10, 12, 14]);
+        // the 4 arrays: all different, each a Costas array (every displacement (dt, dv) once)
+        for (i, a) in COSTAS.iter().enumerate() {
+            assert!(COSTAS.iter().enumerate().all(|(j, b)| i == j || a != b), "array {i} repeated");
+            let mut seen = std::collections::HashSet::new();
+            for x in 0..K {
+                for y in x + 1..K {
+                    assert!(seen.insert((y - x, a[y] as i32 - a[x] as i32)), "array {i} is not a Costas array");
+                }
+            }
+        }
         let p = permutation();
         let mut s = p.to_vec();
         s.sort();
