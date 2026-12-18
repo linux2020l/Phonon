@@ -360,8 +360,10 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   each block, a receiver may begin at any block; net 200.7 / 73.4 / 23.9 bit/s). **Stage 2b-2
   done (2026-12-17)**: in both apps' transmit list (folder Radio beside fsk4, below the line
   "FSK"; the author), airtime and texts from the modem table; received as before. Next: the
-  APK; 2b-3 the live FM cable test with the Cobras. Then **compare our slow modes with ggwave** (the author 2026-12-17:
-  ggwave only in the lab venv, the same channels, the 90 % threshold, bit/s against dB). A design of its own first (modem, sync search beside today's
+  APK; 2b-3 the live FM cable test with the Cobras. **Compared with ggwave (done
+  2026-12-19, DESIGN E61)**: per bit ours is ahead (fsk16 -6.3 dB vs ggwave Normal +1.4 at
+  ~83 bit/s; ggwave's 1-tone MT even with our curve at 45 bit/s); short texts are ggwave's
+  (10 B in 1.1-1.8 s against our 6.4-24 s minimum): see "Short texts" below. A design of its own first (modem, sync search beside today's
   preamble, the H2 header's fields, the receiver's CPU, the apps). Candidate family: **16-FSK** (SF4, 250 bit/s, -6 dB; fsk4's rate, a
   possible successor), **64-FSK** (SF6, 94 bit/s, -11), **256-FSK** (SF8, 31 bit/s, -16,
   7.8 Hz spacing ~ FT8's 6.25); SF10 (2 Hz spacing) only for stable radios. Per bit 256-FSK
@@ -372,6 +374,12 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   tuning offsets at 8 Hz spacing, the clock, noise estimates under fading, the sound. A design of its own. Its sound
   (slow chirps can sound like a siren, the reason against chirp preambles in DECISIONS
   C1) does not rule it out: the author 2026-12-11, "who minds picks another modem".
+  **Short texts** (open, needs a design and the author's yes; E61): a 10 B text costs 2
+  blocks of a 2040-bit codeword (fsk16 9.2 s, fsk64 24 s, fsk256 73 s) where ggwave's MT
+  Fastest needs 1.8 s at -9 dB. Estimate, not measured: a short codeword (~200 coded bits:
+  10 B + CRC at rate 1/2) in fsk64 with its Costas arrays ~2 s at -8..-9 dB, no agreed
+  length needed (an on-air format change: PROTOCOL + vector + DECISIONS). Also from E61:
+  ggwave has no CRC and gives wrong 10 B texts (up to 8 %): never drop ours.
   Also an **ultrasonic** variant (ultra band, 16.5-21 kHz; none of our ultra-* modems is
   slower or more robust than ultra-bpsk): short messages between phones nearby, where the
   channel is weak (phone speakers and mics roll off) and motion's Doppler is 2.5x that at
@@ -732,12 +740,13 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
     results, simulated results never in real-air tables (S4, singled out);
   - `cargo-deny` for licences (S2); a warning when OS voice processing is on (S3);
   - compare the radio modems with ProjectUltra's HF table (U6); measure ggwave against
-    `fsk4` / `narrow-bpsk`: is 16-FSK better per bit (G6); try sonance against Phonon in
+    `fsk4` / `narrow-bpsk`: is 16-FSK better per bit (G6, done: DESIGN E61); try sonance against Phonon in
     the simulator and live (S6);
   - ProjectUltra as one example (not a reference) for the future two-way protocol (U7), after U6.
   - per-carrier erasures, impulse blanker (U4); CSS profile, chirp-code preambles (S5);
   - for spreading, later: browser demo in WASM (G1), README video with sound (G2),
-    `pip install phonon` (G3), short-text airtime (G4), receiving ggwave (G5).
+    `pip install phonon` (G3), short-text airtime (G4: measured in E61, see "Short
+    texts" in the M-FSK item), receiving ggwave (G5).
   - "send more": continue the fountain on request, BSR-like (P3); an unattended station:
     schedule, headless Linux / Pi, on-receive hook (P4).
   - from LOMP: modes in plain words + "start safe, step up / back" tips (L1); a simulated

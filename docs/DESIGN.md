@@ -118,6 +118,7 @@ How to read:
 | E58 | 12-17 | How far is each modem's data from theory? | fsk4 1.1 dB from its BICM limit (the code alone); OFDM 4-7 dB. measure.theory_ber counted the cyclic prefix as useful (optimistic by the CP share, 0.8-1.9 dB); with that fixed narrow / ultra's block receiver loses only 0.1-0.4 dB, room / air 3-8 dB at their threshold in the per-symbol timing estimate and no frequency smoothing; PAPR clipping ~0.5 dB; narrow keeps ~1.5-2 dB unexplained in the soft bits. theory_ber fixed, the test at 0.5 dB, rules in RULES 6. Follow-up: on the stream's short blocks per-symbol timing changes nothing; the loss was the fixed freq_smooth 0, now chosen per block (RX-35): room / air 0.13-0.32 dB, sim 176 -> 181 complete |
 | E59 | 12-17 | A LoRa-like chirp text mode? (stage 1, genie sync) | chirps equal M-FSK on AWGN (theory) but fail on every HF model (0.5 ms chips against 0.5-4 ms paths); a reference LoRa (hard Hamming 4/8) is 2-4 dB behind soft LDPC. M-FSK + LDPC 1/2 works everywhere: SF4..10 = 250..10 bit/s from -6..-21 dB (AWGN), -2..-18 (hf_moderate), works on hf_disturbed; at fsk4's rate (16-FSK, 250 bit/s) +2 dB AWGN, +4 HF good / moderate, +9 HF poor, -1 FM. Sync / header at the threshold: stage 2 |
 | E60 | 12-17 | M-FSK family, stage 2a: real sync at the data's threshold | Costas arrays in the mode's own symbols (4 per block, 7 symbols each, 5-10 % of the airtime) + 8 candidates confirmed by the codeword: 0 dB loss against genie sync on all 7 channels, SF4..10, with 30 ppm, +-200 Hz offset, 1 Hz/min drift (2 arrays lose 2-4 dB on HF: fades). Header inside the codeword (H2). Detector threshold 3.5: white noise 0 / h, live corpus 3-111 false starts / h (one LDPC decode each). GFSK only for SF4 (large-M jumps smear) |
+| E61 | 12-18 | ggwave against our modems: short and long texts, same channels | per bit ours is ahead: at ~83 bit/s fsk16 -6.3 dB vs ggwave Normal +1.4 (average SNR), -6.3 vs +9.8 (peak); ggwave's 6-tone modes lose ~2 dB to their start marker and the rest in the modem; its 1-tone MT modes (fixed length, no marker) are even with our FSK curve at 45 bit/s, 3 dB behind at 15-23. Short texts are ggwave's: 10 B in 1.1-1.8 s (MT 1.8 s at -9 dB) against our 6.4-12.4 s minimum. ggwave gives wrong texts silently (10 B: up to 8 %), ours 0 of 14 416. Live ultrasound: ultra-bpsk ~10 dB more robust than ggwave's ultrasound |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -4201,3 +4202,80 @@ for every SF, timing error median 0.01-0.04 symbol, offset 0.01-0.04 bin.
    fsk4 (emphasis tilt per tone?). Next (stage 2b): the family as experimental modems
    (ids 200-254) in the core, fsk4 kept (the author 2026-12-17), compared live through the
    FM radios before any decision on fsk4.
+
+### E61 ggwave against our modems: short and long texts on the same channels
+
+2026-12-18/19 (the author's plan of 2026-12-18, run overnight without the author; ROADMAP
+G6). ggwave 0.4.3 (MIT, a test tool only, `pip install ggwave`) against fsk4 / fsk16 /
+fsk64 / fsk256, narrow-bpsk, room-bpsk and ultra-bpsk, each sending the same text of 10 B
+and 140 B (random letters and digits: our text is compressed before sending, a repeated
+text would favour us). `python/lab/bench_ggwave.py` (results in `out/ggwave/`, not in git):
+every system through the same simulated channel with 30 ppm, the SNR in 3 kHz where 90 % of
+the texts arrive exactly (coarse 3 dB pass x 4 trials, fine 1 dB pass x 20, two seeds for
+ggwave: 212-504 trials a system), average and peak reference. ggwave scaled to our fsk4's
+peak; its receiver listens to all protocols (its default). Channel `ultrasonic_wide` =
+`ultrasonic` with a 14.5 kHz lower edge (the model's 16.5 kHz would cut ggwave's 15 kHz).
+
+**ggwave in numbers** (its source): 1024-sample frames (46.875 Hz bins), every byte two
+nibbles, each nibble one of 16 tones. Audible / ultrasound: 6 tones at once (3 bytes a step)
+at 1875-6100 Hz / 15-19.2 kHz, Normal / Fast / Fastest = 9 / 6 / 3 frames a step; DT: 2
+tones at 1125-2580 Hz; MT: 1 tone. Reed-Solomon over GF(256), ECC = max(4, 2 len / 5)
+bytes, hard decisions, no CRC, no interleaving. Start and end markers: 16 tones at once in
+one frame, each >= 3x its neighbour bin, 16 frames long. Limits found: MT sends only a
+FIXED length known to both sides (at most 64 B) and then has no markers; DT Normal does not
+work in 0.4.3 (2 of 30 noise-free 10 B texts; 140 B is longer than its own receive window);
+the maximum text is 140 B. Peak-to-average: audible 12.7-13.8 dB, DT 7.7-8.8 dB.
+
+**Results, ideal channel** (SNR at 90 %, dB; net bit/s = text bytes x 8 / airtime):
+
+| system | 10 B: airtime, SNR avg / peak | 140 B (MT 64 B): bit/s, SNR avg / peak |
+|---|---|---|
+| ggwave Normal | 1.83 s, +0.8 / +9.8 | 82.7, +1.4 / +9.8 |
+| ggwave Fastest | 1.07 s, -0.6 / +9.8 | 225, +1.3 / +9.8 |
+| ggwave DT Fastest | 1.77 s, +4.6 / +10.3 | 83.5, +6.3 / +10.4 |
+| ggwave MT Normal / Fast / Fastest | 5.4 / 3.6 / 1.8 s, -10.8 / -10.0 / -9.1 | 15.2 / 22.7 / 45.5, -11.0 / -9.3 / -9.0 (peak +1) |
+| fsk4 | 12.4 s, -5.1 | 67.9, -5.1 |
+| fsk16 | 9.2 s, -7.0 | 82.9, -6.3 |
+| fsk64 | 24.2 s, -11.2 | 31.2, -11.1 |
+| fsk256 | 73.0 s, -16.2 | 10.2, -16.2 |
+| narrow-bpsk | 7.2 s, -1.0 / +0.8 | 128, -1.2 / +0.8 |
+| room-bpsk | 6.4 s, +1.8 / +4.3 | 174, +1.9 / +4.6 |
+
+Our FSK has the same figure for both references (constant envelope). Acoustic (500-7000 Hz,
+echoes): ours lose 0-2 dB (fsk16 -4.4, fsk64 -10.1, fsk256 -15.1), ggwave 1-2 dB (Normal
++2.9, MT Fastest -6.8). FM (DT and MT only; the audible modes do not fit 300-2800 Hz): fsk16
+-5.8, fsk64 -10.2, MT Fastest -8.3, DT Fastest +5.9 avg / +13.8 peak, and DT fails now and
+then at high SNR (1 in 4 at 27 dB). Ultrasound (`ultrasonic_wide`): ultra-bpsk +0.8 / +4.8
+(120 bit/s at 140 B, 9.4 s for 10 B), ggwave Normal / Fastest +2.6..3.8 / +11.6..12.1.
+
+**Reading.**
+1. **Per bit, ours is ahead** at equal net rate (our curve interpolated in log rate between
+   fsk16, fsk64, fsk256): ggwave Normal at 83 bit/s needs 7.7 dB more than fsk16 (average),
+   16 dB more (peak: its 6 tones at once). Its marker costs ~2 dB (threshold 3.0 -> 1.5:
+   Normal 140 B +1.4 -> -0.5; 0 false texts in 120 s of noise even at 1.2, RS rejects
+   them); the rest is the modem: 1/6 of the power per tone, hard decisions, a short RS.
+2. **ggwave MT is a good slow modem**: one tone at full power, no marker. At 45 bit/s it is
+   even with our curve (MT Fastest -9.0 vs ours -9.3 interpolated), at 23 and 15 bit/s
+   3.3 / 3.4 dB behind (ours -12.6 / -14.4). Its price: the length must be agreed beforehand.
+3. **Short texts are ggwave's** (the quantum, not the modem, as expected): 10 B in 1.1-1.8 s,
+   MT Fastest 1.8 s at -9.1 dB. Our shortest is 6.4 s (room-bpsk, +1.8 dB) and at a
+   comparable SNR fsk16 9.2 s (-7.0) / fsk64 24 s (-11.2): a 2040-bit codeword x 2 blocks
+   for 80 bits of text. Rough estimate, not measured: a short codeword (10 B + CRC at rate
+   1/2 = ~200 bits) in fsk64 with its Costas arrays would be ~2 s at about -8..-9 dB
+   (short-code loss ~2-3 dB), i.e. MT Fastest's place, and need no agreed length. ROADMAP a.
+4. **ggwave delivers wrong texts silently**: 10 B texts came out with wrong bytes in 0.2-8 %
+   of the trials near its threshold (MT acoustic 33 / 444), 140 B never (more RS parity);
+   ours 0 of 14 416. A CRC is not optional.
+5. **The sound**: ggwave's steps last 64-192 ms (Fastest-Normal): heard as tunes, like our
+   fsk64 (32 ms) and fsk256 (128 ms); fsk16's 8 ms symbols fuse into a buzz (the author's ear,
+   2026-12-18).
+6. **Live, ultrasound only (night)**: the laptop's left speaker -> its own microphone, the
+   same peak for every signal, 5 levels 10 dB apart, 3 rounds (`out/ggwave/live/`): at
+   0 / -10 dB all decode (one gg Normal 140 B lost at -10), at -20 dB ultra-bpsk 6 / 6,
+   ggwave 1 / 12 (with its marker at 1.5: 4 / 12), at -30 dB nothing. ultra-bpsk ~10 dB more
+   robust live, as the simulation's peak figures say (~7 dB); it pays with airtime (9.4 s
+   vs 1-2 s for 10 B). The in-band SNR estimate of that script was unreliable at low levels
+   and is not quoted.
+7. **Not measured**: HF channels, the receivers' CPU, a short-codeword mode (only estimated),
+   ggwave through a real radio.
+

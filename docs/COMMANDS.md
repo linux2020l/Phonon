@@ -24,6 +24,7 @@ hardware tools, `lab/` = sweeps, simulator, comparisons, `lab/experiments/`.
 | encryption | `& $py -m pip install pynacl==1.5.0` |
 | picture codecs lab (only `lab/codec_loss.py`: JPEG 2000, JPEG XL) | `& $py -m pip install imagecodecs` |
 | SSTV comparison | `& $py -m pip install sstv` (only `compare.py`) |
+| ggwave comparison | `& $py -m pip install ggwave` (only `lab/bench_ggwave.py`; compiles with MSVC) |
 | ML venv | new venv `imgsound-ml`, `pip install torch --index-url https://download.pytorch.org/whl/cu128`, then `requirements.txt`, then the core's module into it (its training channel takes the OFDM grid from the core: from `core/`, `$env:VIRTUAL_ENV = "$env:USERPROFILE\.venvs\imgsound-ml"; & "$env:USERPROFILE\.venvs\imgsound\Scripts\maturin.exe" develop --release -m phonon-py/Cargo.toml`); DIV2K photos in `%USERPROFILE%\datasets\div2k` |
 | core into the main venv | `& "$env:USERPROFILE\.venvs\imgsound\Scripts\maturin.exe" develop --release -m phonon-py/Cargo.toml` (from `core/`, `VIRTUAL_ENV` set) |
 | the `phonon` package into a venv (`tools/`, `lab/` import it) | from `python/`: `& $py -m pip install -e .` (editable: an edit needs no reinstall); the ML venv too: `& $ml -m pip install -e .` |
@@ -181,6 +182,7 @@ The 3-channel x 2-config x 15-SNR x 3-trial sweep takes ~10 min.
 | constellation | `cargo run --release -p phonon-core --example constellation -- out/live/phone/REC.wav` then `& $py tools/constellation.py REC [REC2]` -> `out/constellation/` | seconds |
 | ours vs SSTV | `& $py lab/compare.py --ir ../out/hwtest/ir/run5_ir.wav` -> `out/compare/` | ~20 min |
 | ours vs codec2 | `& $py lab/compare.py --systems codec2 --ir ../out/hwtest/ir/run5_ir.wav --out ../out/compare/codec2` (the author, with `!`) | |
+| ours vs ggwave (texts) | `& $py lab/bench_ggwave.py check` (~20 s); `& $py lab/bench_ggwave.py run --channels ideal --refs average` -> `out/ggwave/` (DESIGN E61; ~15 min per channel and reference on 16 cores, fsk256 the slowest); `summarize` / `plot` from its CSVs | ~15 min |
 | ours vs COFDMTV | once: `& $py lab/bench_cofdmtv.py build` (clones aicodix's apps into the ignored `lab/cofdmtv/`, needs MSVC Build Tools + the NDK); then `& $py lab/compare.py --systems ours cofdmtv --radio fsk4 narrow-qpsk narrow-16qam` (DESIGN E41) | ~30 min |
 | another program through our channels | VB-Cable; `& $py lab/loopback_bench.py record NAME` (the program sends once), `play NAME --channels fm ssb --snrs ... --trials 3`, `check NAME RX_FOLDER [--ref PICTURE]` | real time |
 
