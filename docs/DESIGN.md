@@ -4729,6 +4729,32 @@ Touching, every tone decays to -47..-53 dB within 8 ms: the devices ring for not
 4. **18-19 kHz is the ultra band's best**: the least late energy three rooms away; above 20
    kHz the level falls fast.
 
+**3. Can the receiver rescue it?** (part `rescue`; every block of the three-room recordings
+placed with the sent file, decoded by the core's LDPC; "sub" and "bound" know the sent tones):
+
+| three rooms | plain (the core's metric) | sub: previous 16 symbols' echo subtracted | bound: those bins = noise | rake: tone summed over the next 2 .. 16 symbols |
+|---|---|---|---|---|
+| ultra-fsk16, symbol errors / blocks | 55-68 % / 0 of 16 | 43-58 % / 0 | 29-42 % / 0 | 58-77 % / 0 |
+| ultra-fsk64 | 20-24 % / 5 of 5 | 14-20 % / 5 | 9-14 % / 5 | 25-29 % / 2-3 |
+
+The echo per symbol back: fsk16 (8 ms) -2..-3 dB at 1-2 symbols, -4..-5 at 3-4; fsk64 (32
+ms) -6.5 dB at 1, -13 at 2, -16 at 3-4.
+
+5. **No receiver rescues ultra-fsk16 three rooms away**: even with the sent tones known
+   and the echo removed ideally, 29-42 % of the symbols stay wrong (the noise at ~7 dB and
+   the tones' fades), past what the rate-1/2 code takes. Only longer symbols (more energy
+   each, the echo inside the symbol) pass there: fsk64 and fsk256 did.
+6. **Collecting the echo's energy (a RAKE, as the air modes' OFDM gets for free inside its
+   prefix) makes M-FSK worse**: the echo of symbol n lies under the next symbols' own
+   direct sound, here barely stronger than it, so summing a tone over the next symbols
+   adds as much of the neighbours as of the echo (fsk64: 5 of 5 -> 2-3 of 5). OFDM gathers
+   the echo because the prefix keeps it inside its own symbol: for FSK the equivalent is
+   a guard time or a symbol longer than the echo.
+7. **Echo subtraction with decisions helps where the margin is small**: fsk64 21 -> 15 %
+   of symbols wrong with perfect decisions (the bound: 11 %); a candidate for the receiver
+   (decision feedback, or IFK as DominoEX / Thor: the next tone offset from the previous
+   so its echo lands on a known bin).
+
 **Not measured**: other rooms, speakers and phones (one laptop, one S23+); the audible modems
 three rooms away (postponed by the author until the simulator predicts them, for a blind
 check); a simulator room channel and its calibration against these live results.

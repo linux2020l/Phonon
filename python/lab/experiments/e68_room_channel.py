@@ -33,6 +33,9 @@ Run 31 (HARDWARE_TESTS; 2026-12-18 / 19: three rooms away, touching, one room at
                the share of them that are an echo of the last 3 symbols, own tone over the
                previous one and over the noise.
   run31        all of run 31's recordings, both analyses (~3 min).
+  rescue       the failed three-room ultra-fsk16 and the passed ultra-fsk64 decoded offline
+               per block: the core's metric, echo subtraction with the sent tones known, an
+               ideal echo canceller (bound), and collecting the echo's energy (rake) (~4 min).
 
 The bins: one FFT of the symbol's 2 M samples at 4 kHz, as the core's receiver
 (mfsk.rs); tone s at FC + (s - M / 2) * 2000 / M, ultra variants 17 kHz higher. The frame
@@ -453,6 +456,117 @@ def genie(tx, rec, m, seg_s=4.0, fc=FC + 17000):
           f"{10 * np.log10(np.median(sir)):5.1f} dB; own / noise {10 * np.log10(np.median(snr)):5.1f} dB")
 
 
+def interleaver(n):
+    """mfsk.rs permutation: Fisher-Yates driven by xorshift32 (air bit i = codeword bit p[i])."""
+    p, x = list(range(n)), (0xE60 * 2654435761 + n) & 0xFFFFFFFF
+    for i in range(n - 1, 0, -1):
+        x ^= (x << 13) & 0xFFFFFFFF
+        x ^= x >> 17
+        x ^= (x << 5) & 0xFFFFFFFF
+        j = x % (i + 1)
+        p[i], p[j] = p[j], p[i]
+    return np.array(p)
+
+
+def rolling(x, w, f):
+    w = max(1, min(w, len(x))) | 1
+    xp = np.pad(x, w // 2, mode="edge")
+    return np.array([f(xp[i:i + w]) for i in range(len(x))])
+
+
+def soft_bits(P, sf):
+    """mfsk.rs soft_bits: ln I0 per tone with local noise (median bin / ln 2 over ~2 s) and
+    signal (strongest bin less noise over ~0.25 s), then per bit a log-sum-exp over Gray labels."""
+    from scipy import special
+    m, t = 1 << sf, (1 << sf) / B
+    s2 = rolling(np.median(P, 1) / np.log(2), int(round(2 / t)) | 9, np.median)
+    a2 = rolling(np.maximum(P.max(1) - s2, 0.01 * s2), int(round(0.25 / t)), np.mean)
+    x = 2 * np.sqrt(a2[:, None] * np.maximum(P, 0)) / s2[:, None]
+    ll = np.log(special.ive(0, x)) + x
+    gray = np.arange(m) ^ (np.arange(m) >> 1)
+    out = np.empty((len(P), sf))
+    for b in range(sf):
+        one = ((gray >> (sf - 1 - b)) & 1).astype(bool)
+        out[:, b] = special.logsumexp(ll[:, ~one], 1) - special.logsumexp(ll[:, one], 1)
+    return out.reshape(-1)
+
+
+def rescue(tx, rec, m, kmax=16):
+    """Offline decoding of a long-block M-FSK recording, each block with the core's LDPC:
+    plain (the core's metric); sub (each previous K symbols' echo subtracted from its tone's
+    bin, the sent tones known: decision feedback with perfect decisions); bound (those bins
+    replaced by the row's noise: an echo canceller as good as it gets; it even keeps the own
+    tone's bin untouched); rake K (a tone's power summed over the next K symbols with the
+    echo profile's weights: collecting the echo's energy, no knowledge of the sent tones)."""
+    sf = m.bit_length() - 1
+    L, fc = 2 * m, FC + 17000
+    perm = interleaver(BITS["long"])
+
+    def decode(llr):
+        cw = np.empty(BITS["long"])
+        cw[perm] = np.clip(llr[:BITS["long"]], -50, 50)
+        return pc.ldpc_decode(list(cw), "ldpc12")[0]
+    X = baseband(np.asarray(audio_io.read_wav(str(tx))[0], float), fc)
+    Y = baseband(np.asarray(audio_io.read_wav(str(rec))[0], float), fc)
+    _, blocks = blocks_of(tx)
+    starts, n = array_starts(sf, "long")
+    nsym = n + 28
+    data = np.ones(nsym, bool)
+    for p0 in starts:
+        data[p0:p0 + 7] = False
+
+    def score(q, tr):
+        P = powers(Y, q, nsym, m)
+        return -1 if P is None else np.mean(P[np.arange(nsym), tr] / P.sum(1))
+    # pass 1: each block's sent tones; a coherent correlation finds some blocks in the recording
+    # (4 s of an ultrasonic tone sequence lose coherence on a drifting path): their lag, the
+    # median of the consistent ones, places all blocks
+    sent, pairs = [], []
+    for d in blocks:
+        s0 = refine(X, d["t"], m, starts, COSTAS["long"])
+        tr = powers(X, s0, nsym, m).argmax(1)
+        q = int(np.argmax(np.abs(sps.fftconvolve(Y, np.conj(X[s0:s0 + nsym * L][::-1]), "valid"))))
+        q = max(range(q - L // 2, q + L // 2 + 1, max(1, L // 32)), key=lambda v: score(v, tr))
+        sent.append((s0, tr))
+        pairs.append((score(q, tr), q - s0))
+    lag0 = max(pairs)[1]
+    lag = float(np.median([g for _, g in pairs if abs(g - lag0) < 2 * L]))
+    res = {}
+    for s0, tr in sent:
+        ref = decode(soft_bits(powers(X, s0, nsym, m)[data], sf))
+        q = int(round(s0 + lag))
+        q = max(range(q - 3 * L, q + 3 * L + 1, max(1, L // 32)), key=lambda v: score(v, tr))
+        PX = powers(Y, q, nsym + kmax, m)
+        if PX is None:
+            continue
+        P = PX[:nsym]
+        own = P[np.arange(nsym), tr]
+        alpha = []                              # echo at lag k / that symbol's own tone
+        for k in range(1, kmax + 1):
+            idx = np.array([i for i in range(k, nsym) if tr[i - k] not in tr[i - k + 1:i + 1]])
+            alpha.append(np.median(P[idx, tr[idx - k]] / own[idx - k]))
+        noise = np.median(P, 1)
+        Q, R = P.copy(), P.copy()
+        for i in range(nsym):
+            for k in range(1, min(kmax, i) + 1):
+                j = tr[i - k]
+                if j != tr[i]:
+                    Q[i, j] = max(Q[i, j] - alpha[k - 1] * own[i - k], 0.05 * noise[i])
+                    R[i, j] = noise[i]
+        rows = {"plain": P, "sub": Q, "bound": R}
+        for kr in (2, 4, 8, 16):
+            if kr <= kmax:
+                rows[f"rake{kr}"] = P + sum(alpha[k - 1] * PX[k:k + nsym] for k in range(1, kr + 1))
+        cells = []
+        for name, S in rows.items():
+            ok = decode(soft_bits(S[data], sf)) == ref
+            res[name] = res.get(name, 0) + ok
+            cells.append(f"{name} {np.mean(S.argmax(1)[data] != tr[data]):4.0%}{'+' if ok else '-'}")
+        print("   echo k=1..4 (dB) " + " ".join(f"{10 * np.log10(a):5.1f}" for a in alpha[:4])
+              + " | symbol errors, +decoded: " + "  ".join(cells))
+    print(f"   {tx.stem}: blocks decoded " + ", ".join(f"{k} {v}/{len(sent)}" for k, v in res.items()))
+
+
 def run31():
     for place, recs in REC31.items():
         print(f"\n== run 31, {place} ==")
@@ -484,3 +598,6 @@ if __name__ == "__main__":
         genie(Path(sys.argv[2]), Path(sys.argv[3]), int(sys.argv[4]), seg_s=8.0 if int(sys.argv[4]) >= 256 else 4.0)
     elif what == "run31":
         run31()
+    elif what == "rescue":
+        rescue(R31 / "1_ultra-fsk16.wav", R31 / "live_20261218_214205.wav", 16)
+        rescue(R31 / "2_ultra-fsk64.wav", R31 / "live_20261218_214656.wav", 64)
