@@ -493,6 +493,26 @@ mod tests {
         x
     }
 
+    /// A block is decoded once its audio is here, not 1.5 blocks later (mfsk.rs try_ripe):
+    /// fsk256's short block (12.8 s) with 3 s of silence after it, fed in 0.1 s pieces and
+    /// never flushed, still gives its "done" (it came 7.9 s after the end before; a
+    /// listener stopped earlier showed the text only then). The ~2 s left are the
+    /// detector's normalisation blocks.
+    #[test]
+    fn a_block_is_decoded_soon_after_its_end() {
+        let mut x = short_signal(&["CQ CQ"], 8, 0.5);
+        x.truncate(x.len() - 48000);
+        x.extend(vec![0.0; 3 * 48000]);
+        let mut rx = StreamReceiver::new(true, false, None);
+        for piece in x.chunks(4800) {
+            rx.feed(piece);
+        }
+        let ev = rx.take_events();
+        let done: Vec<&Done> = ev.iter().filter_map(|e| match e { StreamEvent::Done(d) => Some(d), _ => None }).collect();
+        assert_eq!(done.len(), 1, "no done within 3 s of the block's end");
+        assert_eq!(text_of(done[0]), "CQ CQ");
+    }
+
     /// The text a result holds, as the apps unwrap it.
     fn text_of(d: &Done) -> String {
         let r = d.result.as_ref().unwrap_or_else(|| panic!("{}", d.reason));

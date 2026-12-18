@@ -1111,6 +1111,10 @@ received from any one of its blocks.
   earliest one, up to 8 of its neighbours (a symbol apart, best first; equal scores ranked
   by the cells' uncapped sum) are refined (each array alone, time T / 32, frequency 1/32
   bin; time and frequency as lines over the block) and decoded until one decodes.
+  Before that (since RX-41), once per group: the best candidate so far alone, as soon as
+  its own block's audio is heard and 2 symbols more are scored after it; if it decodes,
+  that is the block (no wait of half a block more: fsk256's short block came 7.9 s after
+  its end, now 1.9 s), else the group is tried as above without it.
   Noncoherent soft bits with local signal and noise levels (E60).
 - Two templates on the same spectrogram (since RX-39): the long block's arrays and the
   short block's (19.5), each scoring a frame once its own block's frames are heard (a short

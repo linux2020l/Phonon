@@ -767,6 +767,9 @@ pub const THRESHOLD: f64 = 3.5;
 /// Candidates tried per block, best first (E60: the data can mimic the arrays on a fading
 /// channel; the true frame was always among 8).
 pub const N_CANDIDATES: usize = 8;
+/// Frames scored after the best candidate before it is tried alone (try_ripe): 2 symbols,
+/// past its peak (a block's score is high over +-1 symbol around its start).
+const EARLY_FRAMES: usize = 8;
 /// The offsets searched, Hz (as today's preamble).
 pub const SEARCH_HZ: f64 = 300.0;
 /// A cell counts at most this many times the noise (13 dB): a few very strong cells (speech
@@ -823,9 +826,10 @@ impl Candidate {
 ///    half a block of it), the candidates within half a block of it, best first, at least a
 ///    symbol apart, up to N_CANDIDATES: each array refined alone (time T/32, frequency 1/32
 ///    bin), time and frequency as lines over the block, the block demodulated and decoded;
-///    the first that decodes is the block. A decoded block's span makes no new candidates of
-///    either block (the next block starts where it ends), and the other block's candidates
-///    inside it go (E65: a strong block lifts the other template to ~7, never to a decode).
+///    the first that decodes is the block. Before that, once a group: its best candidate
+///    so far alone, as soon as its own block's audio is here (RX-41, try_ripe). A decoded
+///    block's span makes no new candidates of either block (the next block starts where
+///    it ends), and the other block's candidates inside it go (E65: a strong block lifts the other template to ~7, never to a decode).
 pub struct Detector {
     sf: u32,
     m: usize,
@@ -861,6 +865,9 @@ pub struct Detector {
     pending: [Vec<Candidate>; 2],
     /// no candidates before this frame (inside a decoded block)
     quiet_until: usize,
+    /// per block (Block as usize): the frame of the candidate tried early that failed, until
+    /// its group is tried (try_ripe)
+    early: [Option<usize>; 2],
 }
 
 impl Detector {
@@ -882,7 +889,7 @@ impl Detector {
             z: Vec::new(), z_base: 0, next_frame: 0, raw: Vec::new(),
             blk: ((2.0 / t * 4.0).round() as usize).max(16),
             typical: Default::default(), pn: Default::default(), pn_base: 0, next_score: [0, 0],
-            pending: [Vec::new(), Vec::new()], quiet_until: 0,
+            pending: [Vec::new(), Vec::new()], quiet_until: 0, early: [None, None],
         }
     }
 
@@ -1025,6 +1032,14 @@ impl Detector {
 
     /// Half a block after the best pending candidate of block b: its group, tried. Returns
     /// a Found with an empty message when nothing in the group decoded (dropped by push).
+    ///
+    /// Before that, once: the best candidate so far alone, as soon as its own block's audio
+    /// is here and EARLY_FRAMES more frames are scored after it (it is the peak, not its
+    /// rising edge). A block is whole when its audio is: waiting half a block more for the
+    /// group delayed every text by 1.5 blocks (fsk256's short block: 7.9 s after its end,
+    /// so a listener stopped earlier showed it only then). A decode needs the LDPC and the
+    /// CRC as in the group, so it adds no false block; if it fails, the group is tried as
+    /// before, without that candidate.
     fn try_ripe(&mut self, b: Block, end: bool) -> Vec<Found> {
         let half = 2 * n_symbols(self.sf, b);               // frames in half a block
         // the best candidate within half a block of the EARLIEST one: blocks back to back
@@ -1037,9 +1052,24 @@ impl Detector {
         // ripe: every frame of the group scored, and the audio of its last block here
         let need = (best_t + half + 4 * n_symbols(self.sf, b) + 8) * self.hop;
         if !end && (self.next_score[b as usize] < best_t + half || self.z_base + self.z.len() < need) {
+            let own = (best_t + 4 * n_symbols(self.sf, b) + 8) * self.hop;
+            if self.early[b as usize].is_none() && self.next_score[b as usize] >= best_t + EARLY_FRAMES
+                && self.z_base + self.z.len() >= own {
+                let c = *pending.iter().find(|c| c.t == best_t).expect("best_t is a pending candidate");
+                self.early[b as usize] = Some(c.t);
+                if let Some(f) = self.try_frame(c.t, c.score, c.o, b) {
+                    self.early[b as usize] = None;
+                    self.accept(&c, b);
+                    return vec![f];
+                }
+            }
             return vec![];
         }
-        let mut group: Vec<Candidate> = pending.iter().copied().filter(|c| c.t.abs_diff(best_t) <= half).collect();
+        // (the candidate tried early and failed is not tried again)
+        let early = self.early[b as usize].take();
+        let pending = &mut self.pending[b as usize];
+        let mut group: Vec<Candidate> = pending.iter().copied()
+            .filter(|c| c.t.abs_diff(best_t) <= half && Some(c.t) != early).collect();
         pending.retain(|c| c.t.abs_diff(best_t) > half);
         group.sort_by(|x, y| y.rank(x));
         let mut picked: Vec<Candidate> = Vec::new();
@@ -1053,19 +1083,23 @@ impl Detector {
         }
         for c in picked {
             if let Some(f) = self.try_frame(c.t, c.score, c.o, b) {
-                // the block's own frames make no more candidates of either block; an earlier
-                // block's stay (a block before it ends where this one starts, a symbol of
-                // slack)
-                let end_frame = c.t + 4 * n_symbols(self.sf, b) - 4;
-                self.quiet_until = self.quiet_until.max(end_frame);
-                for k in [Block::Long, Block::Short] {
-                    let frames = 4 * n_symbols(self.sf, k);
-                    self.pending[k as usize].retain(|p| p.t >= end_frame || p.t + frames <= c.t + 4);
-                }
+                self.accept(&c, b);
                 return vec![f];
             }
         }
         vec![Found { sf: self.sf, block: b, start: 0, offset_hz: 0.0, score: 0.0, message: vec![], iterations: 0 }]
+    }
+
+    /// Candidate c decoded as block b: the block's own frames make no more candidates of
+    /// either block; an earlier block's stay (a block before it ends where this one starts,
+    /// a symbol of slack).
+    fn accept(&mut self, c: &Candidate, b: Block) {
+        let end_frame = c.t + 4 * n_symbols(self.sf, b) - 4;
+        self.quiet_until = self.quiet_until.max(end_frame);
+        for k in [Block::Long, Block::Short] {
+            let frames = 4 * n_symbols(self.sf, k);
+            self.pending[k as usize].retain(|p| p.t >= end_frame || p.t + frames <= c.t + 4);
+        }
     }
 
     /// Refine, fit and decode the block b whose first array starts at frame t, offset o.
