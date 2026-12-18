@@ -385,7 +385,19 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   transmitter picks the step by size (2-3 steps, e.g. K 128 / ~400 / today's, each with its
   own Costas pattern so the receiver knows the length; no per-byte lengths: too many
   hypotheses). False codewords: 0 from noise and the live corpus (E63; the all-zero word from
-  silence needs a CRC with a non-zero start). Next: the compact text record, then a design.
+  silence needs a CRC with a non-zero start). **Design agreed (the author, 2026-12-18)**, code
+  next session: M-FSK only (fsk16 / 64 / 256); a short block as PROTOCOL 19.2 with its own
+  Costas patterns C / D (the detector scores both lengths from one spectrogram; measure
+  C / D against A / B first); 5G NR BG2 rate 1/3 from the standard's tables (fec-lab
+  gen-table, checked against two sources); a compact record: byte 0 = format (2 bits),
+  charset (1 bit: UTF-8 / KOI8-U, RFC 2319, so a Cyrillic letter is one byte), reserved,
+  length (4 bits); the text; CRC-16/CCITT-FALSE (start 0xFFFF); no file name or id (repeats
+  known by content). The transmitter sends it for an unsigned, unsealed text that fits, else
+  today's path; the apps get an ordinary text. PROTOCOL 19.5 + vectors (code table, block
+  symbols, both charsets) + DECISIONS, TX-22 / RX-38, a short M-FSK case in tx_check. The
+  middle step (K ~400) later. **Open: the capacity** (K 128 = 13 characters, 0.99 / 2.94 /
+  9.7 s; K 192 ~21, 1.4 / 4.0 / 12.8 s; K 256 ~29, 1.8 / 5.0 / 15.9 s): measure K 192 / 256 at
+  rate 1/3 with e63 first (~15 min), then the author picks.
   **The receiver's CPU** (the author 2026-12-18): measure what the M-FSK search costs now
   (profile stage, live corpus, an hour of noise); if it is expensive, first optimise it
   without loss (no recomputation of old frames, one baseband for all SF, f32); only if it
