@@ -61,6 +61,22 @@ class PlaybackTest {
         assertContentEquals(whole, run(Sink(), 512L shl 20).out.toByteArray())
     }
 
+    /** A signal shorter than the speed probe (an fsk16 text, 1.98 s) plays whole, once and
+     *  as a beacon (the producer read on after the probe had reached the end: "signal_open
+     *  first"; 2026-12-18). */
+    @Test
+    fun aSignalShorterThanTheProbePlays() {
+        tx.encodeFile("CQ".toByteArray(), "message.txt", true, "fsk16")    // a typed text: the short block
+        tx.build(BuildOptions("fsk16"))
+        val whole = tx.signalPcm16("both", 0.8, false)
+        assertTrue(whole.size / 4 < SignalPlayback.PROBE_S * SAMPLE_RATE, "not shorter: ${whole.size / 4} frames")
+        assertContentEquals(whole, run(Sink(), 512L shl 20).out.toByteArray())
+        assertContentEquals(whole, run(Sink(), 0L).out.toByteArray())       // on disk
+        val gap = ByteArray((0.5 * SAMPLE_RATE).toInt() * 4)
+        val got = run(Sink(stopAfter = 60), 512L shl 20, loop = true).out.toByteArray()
+        assertContentEquals(whole + gap + whole, got.copyOf(2 * whole.size + gap.size))
+    }
+
     @Test
     fun onDiskWhenTheMemoryCapIsTooSmall() {
         build("narrow-qpsk")

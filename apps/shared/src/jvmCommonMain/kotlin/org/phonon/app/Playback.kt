@@ -83,10 +83,14 @@ class SignalPlayback(private val tx: CoreTransmitter, private val player: PcmSin
         // measure: build up to PROBE_S and time it
         val first = ArrayList<ByteArray>()
         var built = 0L
+        // the probe read the whole signal (shorter than PROBE_S: an fsk16 text is 1.98 s): the
+        // core has closed its reader, so the producer must not read the first round again
+        // (it failed with "signal_open first"; 2026-12-18, the author)
+        var probeEnded = false
         val t0 = System.nanoTime()
         while (built < PROBE_S * SAMPLE_RATE && !s.stopped) {
             val p = tx.signalRead(CHUNK)
-            if (p.isEmpty()) break
+            if (p.isEmpty()) { probeEnded = true; break }
             first += p
             built += p.size / 4
         }
@@ -98,7 +102,7 @@ class SignalPlayback(private val tx: CoreTransmitter, private val player: PcmSin
         periodFrames = if (loop) total + gapBytes / 4 else 0L
         if (aheadBytes > memoryCapBytes) {
             // too slow for this length in memory: the whole signal to disk first, then play the file
-            playFromDisk(s, first, total, speaker, level, more, device, loop, gapBytes, onProgress, onReady, onEnd,
+            playFromDisk(s, first, probeEnded, total, speaker, level, more, device, loop, gapBytes, onProgress, onReady, onEnd,
                          PlaybackPlan(seconds, rate, seconds, true))
             return
         }
@@ -114,7 +118,7 @@ class SignalPlayback(private val tx: CoreTransmitter, private val player: PcmSin
                     if (round > 0) {
                         open(speaker, level, more)
                     }
-                    while (!s.stopped) {
+                    while (!s.stopped && !(round == 0 && probeEnded)) {
                         val p = tx.signalRead(CHUNK)
                         if (p.isEmpty()) break
                         while (!s.stopped && !queue.offer(p, 100, TimeUnit.MILLISECONDS)) { /* full: wait */ }
@@ -144,7 +148,7 @@ class SignalPlayback(private val tx: CoreTransmitter, private val player: PcmSin
         }, device, onEnd)
     }
 
-    private fun playFromDisk(s: Session, first: List<ByteArray>, total: Long, speaker: String, level: Double, more: Boolean,
+    private fun playFromDisk(s: Session, first: List<ByteArray>, probeEnded: Boolean, total: Long, speaker: String, level: Double, more: Boolean,
                              device: AudioDevice?, loop: Boolean, gapBytes: Int, onProgress: (String) -> Unit,
                              onReady: (PlaybackPlan) -> Unit, onEnd: () -> Unit, plan: PlaybackPlan) {
         val f = File.createTempFile("phonon-signal", ".pcm", cacheDir)
@@ -152,7 +156,7 @@ class SignalPlayback(private val tx: CoreTransmitter, private val player: PcmSin
         RandomAccessFile(f, "rw").use { out ->
             first.forEach { out.write(it) }
             var done = first.sumOf { it.size } / 4L
-            while (!s.stopped) {
+            while (!s.stopped && !probeEnded) {
                 val p = tx.signalRead(CHUNK)
                 if (p.isEmpty()) break
                 out.write(p)
