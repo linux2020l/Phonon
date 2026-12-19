@@ -18,6 +18,8 @@ hardware adds something.
               all cores).
   shape       the sent fsk64 / fsk256 texts shaped by the recording's response (its tones'
               unequal levels), the same thresholds: does that explain live < sent? (~5 min)
+  radio       set A's texts through the simulator's radio models (fm, ssb, hf_moderate,
+              hf_poor), sent vs live (the recording scaled to the sent level); ~15 min
 
 SNR as everywhere in the project: in 3 kHz, average reference (constant-envelope FSK: peak =
 average + 3 dB).
@@ -215,6 +217,50 @@ def run():
                 (OUT / "e69_noise.json").write_text(json.dumps(rows, indent=1))
 
 
+RADIO = ["fm", "ssb", "hf_moderate", "hf_poor"]
+
+
+def radio_trial(args):
+    """One decode through a simulator radio model (channel.simulate, its own noise at snr).
+    The recording is scaled to the sent signal's in-band power first: fm's limiter and
+    emphasis act on the absolute level, which the 15 % volume lowered by ~23 dB."""
+    name, part, label, model, snr, seed = args
+    from phonon import channel
+    if name not in _CACHE:
+        _CACHE[name] = segments(name)[0]
+    _, _, xs, ys, px, py = _CACHE[name][part]
+    sig = xs if label == "sent" else ys * np.sqrt(px / py)
+    z = channel.simulate(sig, channel.MODELS[model], FS, snr_db=snr, rng=np.random.default_rng(seed))
+    return decodes(z)
+
+
+def radio():
+    """Set A's texts (the radio's usual message) through the radio models, sent vs live."""
+    from multiprocessing import Pool
+    rows = []
+    with Pool() as pool:
+        segs, _ = segments("A")
+        for part, (modem, kind, *_) in enumerate(segs):
+            if kind != "text":
+                continue
+            for model in RADIO:
+                th = {}
+                for label in ("sent", "live"):
+                    coarse = np.arange(-24, 9, 3.0)
+                    jobs = [("A", part, label, model, v, 7000 * k + int(v * 10) + 300000) for v in coarse for k in range(4)]
+                    okc = np.array(pool.map(radio_trial, jobs)).reshape(len(coarse), 4).mean(1)
+                    c = threshold(coarse, okc, 0.75)
+                    c = 8.0 if c is None else np.round(c)
+                    fine = np.arange(max(-26, c - 4), min(12, c + 4) + 1, 1.0)
+                    jobs = [("A", part, label, model, v, 1000 * k + int(v * 10) + 100000) for v in fine for k in range(SEEDS)]
+                    ok = np.array(pool.map(radio_trial, jobs)).reshape(len(fine), SEEDS).mean(1)
+                    th[label] = threshold(fine, ok)
+                d = f"{th['live'] - th['sent']:+5.1f}" if None not in th.values() else "  n/a"
+                print(f"   {modem:12s} {model:12s} sent {th['sent']}  live {th['live']}  live - sent {d} dB", flush=True)
+                rows.append({"modem": modem, "model": model, **th})
+                (OUT / "e69_radio.json").write_text(json.dumps(rows, indent=1))
+
+
 _SHAPED = {}
 
 
@@ -263,3 +309,5 @@ if __name__ == "__main__":
         run()
     elif sys.argv[1] == "shape":
         shape()
+    elif sys.argv[1] == "radio":
+        radio()

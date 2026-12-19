@@ -4843,7 +4843,22 @@ SNR (its information per symbol grows faster than linearly there: "flash signall
    every one of its several blocks must pass at the threshold, and the long code is rate
    1/2 against the short block's 1/3 (E63).
 
+**Through the radio models** (part `radio`: set A's texts, the recording scaled to the sent
+level, then `channel.simulate` with its own noise; 90 % thresholds, dB):
+
+| modem | fm: sent / live | ssb | hf_moderate | hf_poor |
+|---|---|---|---|---|
+| fsk16 | -7.0 / -6.6 | -7.0 / -6.6 | -3.6 / -3.2 | -2.2 / -4.2 |
+| fsk64 | -12.0 / -11.3 | -11.6 / -11.2 | -9.1 / -9.0 | -8.4 / -8.4 |
+| fsk256 | -16.2 / -17.4 | -16.2 / -16.6 | -14.6 / -14.3 | -15.0 / -14.4 |
+| narrow-bpsk | -0.2 / -1.2 | -1.2 / **+1.0** | 3.9 / **7.4** | 3.9 / **6.9** |
+
+4. **Through a radio the M-FSK modems stay within +-0.7 dB of the sent signal** (two points
+   at -1.2 / -2.0, the scatter of 12 seeds): the radio's band filter takes away the unequal
+   tones' small gain, and nothing of the hardware is lost.
+5. **narrow-bpsk's hardware loss grows on HF: +2.2 dB ssb, +3.0..3.5 on the fading channels**
+   (fm -1.0): the coherent modem with real devices before the radio is where to look.
+
 **Not measured**: real noise at the microphone (its gain, saturation: the app records
-unprocessed, linear within 0.1 dB in run 30); recorded speech / clock sounds as the noise
-(the burst-aware soft bits, plan step 2); the radio models (fm, ssb) on the recording; the
-cause of narrow-bpsk's loss.
+unprocessed, linear within 0.1 dB in run 30); recorded speech / household sounds as the
+noise (the burst-aware soft bits, plan step 2); the cause of narrow-bpsk's loss.
