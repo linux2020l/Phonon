@@ -8,6 +8,7 @@
 //!   cargo run --release -p phonon-core --example mfsk_hint -- signal      # blocks at threshold +0..12 dB, ~5 min
 //!   cargo run --release -p phonon-core --example mfsk_hint -- corpus      # the live recordings (377, 12.6 h), ~12 min
 //!   cargo run --release -p phonon-core --example mfsk_hint -- absent      # the early end's probe, ~3 min
+//!   cargo run --release -p phonon-core --example mfsk_hint -- zoomlag FILE.wav...  # when the zoom could come
 //!   cargo run --release -p phonon-core --example mfsk_hint -- cpu         # CPU a second of audio, hints off / on, ~5 s
 //!
 //! A hint is true when a block of its mode and kind starts within 2 symbols of it (signal:
@@ -356,6 +357,42 @@ fn absent() {
     }
 }
 
+/// The apps' zoom comes with the first hint or header of a transmission. For each
+/// recording (fed in 100 ms pieces through the stream receiver, as the apps do): every
+/// such event's start (where the signal is) and when it came (audio fed), the lag between.
+fn zoomlag(files: &[String]) {
+    use phonon_core::rx::Event;
+    use phonon_core::stream::{StreamEvent, StreamReceiver};
+    for f in files {
+        let Some(pieces) = file_pieces(Path::new(f)) else { println!("{f}: not read"); continue };
+        let mut rx = StreamReceiver::new(true, true, None);
+        let mut fed = 0usize;
+        let mut open = false;
+        println!("{f}");
+        for p in pieces {
+            rx.feed(&p);
+            fed += p.len();
+            for e in rx.take_events() {
+                let now = fed as f64 / SR;
+                match e {
+                    StreamEvent::Rx(Event::Hint { modem, start, .. }) =>
+                        println!("  {now:7.2} s  hint     {modem:10} start {:7.2} s  lag {:5.2} s", start as f64 / SR, now - start as f64 / SR),
+                    StreamEvent::Rx(Event::Preamble { start, header: Some(h), .. }) if !open => {
+                        open = true;
+                        println!("  {now:7.2} s  header   {:10} start {:7.2} s  lag {:5.2} s  (block {})", h.modem,
+                                 start as f64 / SR, now - start as f64 / SR, h.first_block);
+                    }
+                    StreamEvent::Done(_) => {
+                        open = false;
+                        println!("  {now:7.2} s  done");
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
 /// CPU time of listening (all three modes) per second of audio, hints off / on.
 fn cpu() {
     let mut r = Rng::new(5);
@@ -381,6 +418,7 @@ fn main() {
         Some("corpus") => corpus(),
         Some("cpu") => cpu(),
         Some("absent") => absent(),
+        Some("zoomlag") => zoomlag(&args[1..]),
         _ => eprintln!("usage: mfsk_hint noise [HOURS] | signal | corpus"),
     }
 }

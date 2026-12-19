@@ -459,6 +459,16 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   symbol errors and does NOT save ultra-fsk16 there (29-42 %); nothing on a cable or radio
   (no echo). Check on run 31's room recordings (and the simulator's room channel when it
   exists).
+  **M-FSK: the zoom comes late** (the author 2026-12-20, "for several sessions"; FIRST in
+  the next session): `mfsk_hint zoomlag` on run 34: a strong fsk16 hint 0.8 s after the
+  start, fsk256's short block hinted at 5.0 s; near the threshold no hint, the zoom waits
+  for the first block: fsk16 1.8-2.8 s, fsk256 13-15 s (the block 12.8 s). Causes in the
+  core: (1) the hint needs ~6 dB over the threshold; (2) the detector's noise reference is
+  made per ~2 s block of frames, so nothing is scored before its block is complete (~2 s
+  added to the hint and to every decode). Proposed: a causal reference (the previous ~2 s
+  for the new frames), false starts and thresholds measured again (E60 / E72); a coarser
+  early sign for weak signals measured separately. First ask the author which modem and
+  how many seconds they saw (an app-side delay if more than the core's).
   **Echo-resistant modems: frequency hopping, the echo used (RAKE)** (the author
   2026-12-20, NEXT, a new session; design first, prior art first: JANUS (NATO, FH-BFSK, 13
   hops), WHOI Micromodem FH-FSK): (1) measure the room's power-delay profile and the energy
