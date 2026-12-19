@@ -443,18 +443,26 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   the author**: (a) the tracker in the core's M-FSK receiver (RX only); (b) then wfsk64 as a
   modem in place of ultra-fsk256 (on-air change); **ultra-bpsk on a moving phone**: +12.8 dB in E66 against T9's "from
   8 dB" (another test): check with T9's own set-up whether something got worse.)
-  **M-FSK in real noise: a noise estimate per tone** (DESIGN E69 `mix`, 2026-12-19, open):
-  at the same in-band power as white noise, recorded rooms / speech / a fan / one drifting
-  carrier cost fsk16 / 64 / 256 5-19 dB (one carrier in band: fsk256 -17.0 -> +1.4 dB),
-  while narrow-bpsk is often better than on white. The M-FSK soft bits take one noise
-  level (the median bin) for every tone; real noise is coloured (most of a room's power at
-  400-800 Hz) and holds carriers (the laptop's fan 580 / 2045 / 2432 Hz; switch-mode combs
-  in the ultra band: E69). Next, a design for the author: each tone's own noise level
-  (a running average per bin, its own signal taken out), in the core's M-FSK receiver (RX
-  only; white noise must lose nothing); then `mix` again (the ultra set: a carrier costs
-  ultra-fsk64 ~15 dB, ultra-fsk256 ~18; the rooms there nearly white).
-  Live (E70 way C, run 34): one carrier in the air costs fsk64 ~8 dB, fsk256 >= ~12 dB
-  against white noise; the receiver's weak point is confirmed off the simulator.
+  **M-FSK in real noise: a noise estimate per tone** (DESIGN E69 `mix`, E71; done in
+  RX-44, 2026-12-19): the sync was never the problem; with a noise level per tone one
+  carrier in band costs nothing (fsk64 / fsk256 / ultra +1..+3 dB -> <= -26 dB), rooms,
+  speech and a fan 2-10 dB less (fsk256 speech -7.6 -> -15.4), white noise ~0.03 dB.
+  Left: E70 way C live again (the author's go); the bursty rooms (kitchen, office, washing
+  machine) stay 6-15 dB over white: impulses inside a symbol, another receiver question.
+  **M-FSK: the room's echo as noise, measured on the Costas arrays** (the author
+  2026-12-19, open, after the early hint; design first): the receiver knows the symbol
+  length, so the echo of symbol n-k lands on the bins of the tones of symbols n-1..n-4
+  (E68: fsk16 -2..-3 dB at one symbol back, fsk64 -6.5). The 28 Costas symbols of a block
+  are known: the echo profile (dB at 1..4 symbols back) from them, no decisions needed; then
+  `noise_levels` adds that echo power to those bins (less trust, nothing subtracted).
+  RX only, ~30 lines. E68's bound: ideal removal takes fsk64 three rooms 21 -> 11-15 %
+  symbol errors and does NOT save ultra-fsk16 there (29-42 %); nothing on a cable or radio
+  (no echo). Check on run 31's room recordings (and the simulator's room channel when it
+  exists).
+  **M-FSK: impulses erased** (the author 2026-12-19, open, with the echo item): a symbol
+  whose whole energy is far over its neighbours' (a click, a knock: E71's kitchen / washing
+  machine) gets its bits' LLRs lowered (a soft erasure); the symbol's bounds are known.
+  Check on E69 `mix` kitchen / office / washing machine; white noise must lose nothing.
   **SSTV false VIS on a carrier in noise** (run 34, 2026-12-19, open): during E70's
   fsk64 + one drifting carrier the app reported "SSTV PD 160" and drew noise (the author's
   screenshot; recording `live_20261219_180133`). The VIS detector accepts a steady tone in

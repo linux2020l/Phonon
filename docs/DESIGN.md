@@ -128,6 +128,7 @@ How to read:
 | E68 | 12-19 | The room as a channel: what limits M-FSK live | run 30's IRs and live run 31 (three rooms, touching, one room 2-3 m; tones, swept sines, per-symbol genie): the room's echo, not noise. Three rooms away ultra-fsk16 has own tone / noise 7.0 dB but / previous tone 2.8 dB, 61.5 % symbol errors, half of them an echo of the last 3 symbols (chance 20 %): fails; fsk64 36 % (passes), fsk256 3 %; at 2-3 m 0 % for all. The devices ring for nothing (touching: -50 dB at 8 ms) and fall steeply above 11 kHz; the room adds ~52 dB with +-6..10 dB holes and ~70-80 ms decay; 0.5-2 kHz echoes even in one room. Next: a simulator room channel calibrated on run 31, then the receiver |
 | E69 | 12-19 | The M-FSK noise threshold on real hardware: recorded touching, noise added | live run 32 (all M-FSK, audible and ultra, text and file) + white noise, 12 seeds a point, against the sent signal + the same noise: live is the same or up to 1.4 dB better for every M-FSK (the hardware's unequal tone levels help noncoherent detection: the sent signal shaped by that response alone reproduces it); the clocks (+11 / +12 ppm) and devices cost nothing, the simulator's noise thresholds hold, E68's losses are the room's. narrow-bpsk loses 1.2-2.0 dB live; real noise (rooms, speech, a fan, a carrier) at the same in-band power costs M-FSK 5-19 dB (narrow-bpsk often gains): one noise level for every tone, a per-tone level next; switch-mode supplies fill the ultra band with hash (+20..+28 dB nearby), the audible band stays quiet |
 | E70 | 12-19 | The live receiver at its threshold: M-FSK touching, noise played with the signal | live run 34, SNR ladders in 2 dB steps, the app decoding: fsk16 -6 / fsk64 -10 / fsk256 -15 received, -8 / -12 / -17 not: E69's sent thresholds within ~1 dB, with the laptop's fan or without; the app = the offline receiver. The microphone's own noise as the noise (the signal alone, quiet) is not possible on this laptop: a 16-bit DAC after the digital volume drops a quiet signal. Noise from the right speaker (way C): white = the same thresholds; rooms / speech / fan 3-6 dB milder than offline (the small speaker cuts their low part); one carrier costs fsk64 ~8 dB, fsk256 >= ~12 live; a false SSTV VIS on it |
+| E71 | 12-19 | A noise level per tone in the M-FSK soft bits | the sync was never the problem (genie = Live); a level per tone (the colour pooled over +-125 Hz, a narrow line over ~0.5 s) and the likelihood with it: E69 `mix` one carrier fsk64 / fsk256 / ultra +1..+3 dB -> <= -26, fsk16 -0.6 -> -12.2; rooms, speech, fan 2-10 dB better (fsk256 speech -7.6 -> -15.4); white noise ~0.03 dB (RX-44) |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -5039,3 +5040,102 @@ to -6 yes (the ladders, from `mix`, did not reach their edges).
 
 **Not measured**: the live threshold of the ultra modems; noise from a full-range
 loudspeaker.
+
+### E71 A noise level per tone in the M-FSK soft bits (real noise, carriers)
+
+2026-12-19 (ROADMAP 4, after E69 `mix`). Code: `core/phonon-core/src/mfsk.rs`
+(`noise_levels`, `soft_bits`); tests `mfsk::tests::noise_kinds` (by hand, ~4 min) and
+`carrier_in_band`; E69's `mix` again (`out/hwtest/run32/e69_mix*.json`, the earlier ones
+kept as `*_before_e71.json`, not in git).
+
+**Question.** E69: real noise at the same in-band power as white noise costs fsk16 / 64 /
+256 5-19 dB, one carrier in band the most. Is it the sync or the soft bits, and does a
+noise level per tone take it back without costing white noise anything?
+
+**1. Sync or soft bits** (`noise_kinds`, before the change): short blocks, 10 seeds a point,
+2 dB steps; noise of E69's kinds made in the test (white; one carrier drifting +-15 Hz over
+a floor 30 dB under the signal; white through a one-pole 500 Hz low pass), scaled to the
+in-band power of white noise of the SNR. The real sync (`Live`) and genie timing decode the
+same blocks at every point: **the soft bits lose it, not the sync**. 10 / 10 from (dB):
+white -6 / -11 / -16, carrier 0 / -1 / 0 (6 / 10 / 16 dB worse), low-passed -4 / -9 / -14
+(2 dB worse). A carrier takes the strongest bin of every symbol, so the signal level A^2
+was the carrier's: every bit's LLR wrong, not one tone's.
+
+**2. The change** (receiver only): the noise of symbol p, tone s = s2(p) (E60 "local", as
+before) times the tone's level, the larger of (a) the colour: the median of y / s2 over the
+block and the tones within +-125 Hz, normalised to a median of 1 over the tones; (b) a
+narrow line: the tone's median of y / s2 over ~0.5 s (at least 9 symbols) / ln 2, used
+where it is 4x (a) (white noise reaches it with probability ~2e-7). The likelihood with a
+level per tone, ln I0(2 A |Y_s| / n_s) - A^2 / n_s (the second term was a constant with one
+level); A^2 from the tone with the largest y / n, not the largest y.
+
+**3. White noise loses nothing** (genie timing, 100 seeds a point, the same seeds for the
+old and the new soft bits; the transition points, old / new blocks of 100):
+
+| first try | long fsk16 -7 | fsk64 -12 | fsk256 -17 | short fsk16 -8 | fsk64 -13 | fsk256 -17.5 |
+|---|---|---|---|---|---|---|
+| (a) per tone alone, (b), no pooling | 66 / 57 | 38 / 24 | 48 / 32 | 80 / 61 | 49 / 28 | 82 / 51 |
+| (a) pooled +-125 Hz, (b) | 66 / 60 | 38 / 35 | 48 / 38 | 80 / 67 | 49 / 38 | 82 / 76 |
+| + (b)'s window held inside the block | **66 / 66** | **38 / 36** | **48 / 47** | **80 / 77** | **49 / 47** | **82 / 81** |
+
+Two causes found on the way, each by switching parts off: one tone's median from 72
+symbols (short fsk256) is ~17 % off, so (a) pools neighbours; and the running median
+padded at the block's ends (as `rolling` does) repeats the first symbol h + 1 times of w,
+so a signal tone in the first or last symbols was its own "line" and hid itself (the
+larger part of the loss). After both: 835 against 847 decodes over all transition points
+(~0.03 dB), every other point equal.
+
+**4. After** (`noise_kinds`): 10 / 10 from white -6 / -11 / -16 (unchanged); carrier
+fsk64 and fsk256 10 / 10 down to -21 / -26 dB (the lowest point: a carrier is one lost
+tone), fsk16 10 / 10 from -8 dB (genie from -16; below -8 the sync misses half);
+low-passed -8 / -13 / -18: **2 dB better than white** (was 2 dB worse), as OFDM gains on
+coloured noise.
+
+**5. E69 `mix` again** (the live run 32 texts + the noises, 90 % threshold in dB, before ->
+after; set A ~30 min, set B ~20 min):
+
+| noise | fsk16 | fsk64 | fsk256 | narrow-bpsk (unchanged receiver) |
+|---|---|---|---|---|
+| white | -8.2 -> -8.2 | -12.2 -> -12.2 | -17.0 -> -17.0 | +0.8 -> +0.8 |
+| fan | -6.6 -> **-9.1** | +0.4 -> **-13.2** | -12.1 -> **-18.1** | -0.4 |
+| speech | -4.4 -> **-8.2** | -4.6 -> **-9.2** | -7.6 -> **-15.4** | -6.6 -> -7.6 |
+| cafeteria | -3.2 -> **-9.0** | -7.1 -> **-12.6** | -10.1 -> **-16.0** | -3.2 |
+| living room | -2.6 -> **-5.6** | +0.4 -> **-10.6** | -6.3 -> **-14.6** | -1.1 -> +0.4 |
+| kitchen | +5.6 -> **+2.4** | -3.1 -> -4.2 | -11.2 -> (flat *) | +4.0 -> (flat *) |
+| office | +5.7 -> **+3.8** | -2.1 -> **-4.1** | -9.1 -> -10.6 | +6.6 -> +7.6 |
+| washing machine | > +12 -> +11.9 | +6.9 -> +5.9 | -5.6 -> -6.2 | > +12 |
+| three carriers | -3.4 -> **-12.1** | -1.2 -> **-19.2** | -1.6 -> **<= -26** | -0.6 |
+| one carrier | -0.6 -> **-12.2** | +0.9 -> **<= -26** | +1.4 -> **<= -26** | -0.1 |
+
+| noise (set B) | ultra-fsk16 | ultra-fsk64 | ultra-fsk256 |
+|---|---|---|---|
+| white | -8.3 -> -8.2 | -12.1 -> -12.2 | -17.0 -> -17.0 |
+| rooms (4) | -8.2..-7.1 -> -8.2..-7.1 | -12.0..-9.4 -> -12.0..-9.3 | -16.6..-13.6 -> -17.0..-13.6 |
+| washing machine | -4.1 -> -3.6 | -7.6 -> -7.6 | -10.6 -> -10.6 |
+| three carriers | -3.0 -> **-12.2** | -0.2 -> (flat *) | +0.4 -> **-23.2** |
+| one carrier | +0.8 -> **-14.1** | +3.4 -> **<= -26** | +1.0 -> **<= -26** |
+
+(*) "flat": the decode rate stays at 50-90 % over the whole fine window (fsk256 kitchen
+0.33-0.92 over -22..-14 dB, ultra-fsk64 three carriers 0.42-0.92 over -26..-20), so no 90 %
+point lies inside it; narrow-bpsk, whose receiver did not change, is flat on kitchen too:
+some cuts of the noise fail at any SNR (a loud event), the search's window is too narrow
+for such a curve. Not a loss of E71: both are far below their old thresholds where they
+pass. Set A's earlier run cut the noise files differently (E69: before memory mapping), so
+its rooms carry other cuts: narrow-bpsk, unchanged, moves by up to 1.5 dB (living room,
+office, speech): differences under ~1.5 dB on the rooms are not E71's.
+
+**Readings.**
+1. **Carriers no longer matter**: one carrier cost fsk64 / fsk256 and the ultra modems 13-19
+   dB, now nothing measurable (the floor of the search, -26 dB); fsk16's 125 Hz bins lose a
+   whole tone to a carrier, still 4 dB better than white.
+2. **Rooms, speech, fan: 2-10 dB back**; fsk256 now within 1-3 dB of white in speech,
+   cafeteria, fan, living room; fsk64 better than white in the fan's noise.
+3. The ultra band's rooms were nearly white already (E69 8): unchanged, as expected.
+4. Left: kitchen / office / washing machine (bursts: dishes, the drum's knocks), where the
+   noise changes within a symbol's window; the impulse part is another receiver question
+   (ROADMAP 4).
+5. White noise loses ~0.03 dB (3); CPU: listening 3.9 ms per second of audio in `measure`
+   (3.4 written for E60; the soft bits run only on a candidate's decode).
+
+**Not measured**: E70 way C live again (a carrier from the laptop's right speaker): waits
+for the author's go.

@@ -1116,7 +1116,9 @@ received from any one of its blocks.
   again whenever a better one is ready (up to 8 a group); if one decodes, that is the
   block (no wait of half a block more: fsk256's short block came 7.9 s after its end, now
   1.9 s), else the group is tried as above without them.
-  Noncoherent soft bits with local signal and noise levels (E60). A candidate whose block
+  Noncoherent soft bits with local signal and noise levels (E60), the noise level per
+  tone since RX-44 (DESIGN E71: the colour over +-125 Hz and the block, a narrow line over
+  ~0.5 s; a carrier in band is one lost tone, white noise unchanged). A candidate whose block
   does not decode with the offset line is decoded once more (since RX-42) with a
   per-symbol offset within +-40 Hz of the line, chosen by dynamic programming over the
   block (each symbol scored by its known or strongest tone at quarter-bin steps, over the

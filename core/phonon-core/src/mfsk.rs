@@ -46,7 +46,8 @@
 //! Receiver behaviour (equivalent, not bit-exact): the audio mixed down by FC and low-passed
 //! to complex 4 kHz ([`Baseband`]); each symbol's M tone powers from one FFT of its 2 M
 //! samples; noncoherent ML soft bits with local signal and noise levels (E60: equal to the
-//! block's within 1 dB, safer under fading).
+//! block's within 1 dB, safer under fading), the noise level per tone (E71: a room's colour
+//! and a carrier in band; white noise loses nothing).
 
 use std::f64::consts::PI;
 use std::sync::Arc;
@@ -695,26 +696,78 @@ fn rolling(x: &[f64], w: usize, f: impl Fn(&mut [f64]) -> f64) -> Vec<f64> {
     }).collect()
 }
 
-/// Bit LLRs (positive = 0) of symbols' tone powers (rows of M), noncoherent ML per symbol
-/// (E59): log p(Y | s) = ln I0(2 A |Y_s| / s2) + const. Local levels (E60 "local"): the
-/// noise s2 from each symbol's median bin (exponential bins: / ln 2) smoothed by a median
-/// over ~2 s; the signal A^2 from the strongest bin less the noise, averaged over ~0.25 s
-/// (fading changes the signal, not the noise).
-pub fn soft_bits(power: &[Vec<f64>], sf: u32) -> Vec<f64> {
+/// A tone's local level counts as a narrow line (a carrier) when it is this many times its
+/// block's level: white noise's median of >= 9 exponential bins passes 4x its mean with
+/// probability ~2e-7 (5 of 9 over 4x: C(9, 5) e^-20), so white noise never sees it.
+const LINE_RATIO: f64 = 4.0;
+
+/// The noise level of every symbol and tone (E71): s2(p) as E60 "local" (each symbol's
+/// median bin / ln 2, a median over ~2 s) times the tone's own level, the larger of
+/// (a) the colour: the median of y / s2 over the block and the tones within +-125 Hz,
+///     normalised to a median of 1 over the tones (the signal sits in a tone 1 / M of the
+///     time and shifts every tone alike, so normalising cancels it: white noise gets ~1
+///     everywhere, as before E71);
+/// (b) a narrow line: the tone's median of y / s2 over ~0.5 s (at least 9 symbols) / ln 2,
+///     used where it is LINE_RATIO times (a): a carrier drifting through the bins (E69's
+///     +-15 Hz cross fsk256's 7.8 Hz bins within one block, so (a) misses it).
+fn noise_levels(power: &[Vec<f64>], sf: u32) -> Vec<Vec<f64>> {
     let m = tones(sf);
     let t = m as f64 / BAND_HZ;
     let med: Vec<f64> = power.iter().map(|p| median(&mut p.clone()) / std::f64::consts::LN_2).collect();
-    let s2 = rolling(&med, (2.0 / t).round() as usize | 9, median);
-    let sig: Vec<f64> = power.iter().zip(&s2)
-        .map(|(p, &n)| (p.iter().cloned().fold(0.0, f64::max) - n).max(0.01 * n)).collect();
+    let s2: Vec<f64> = rolling(&med, (2.0 / t).round() as usize | 9, median).iter().map(|v| v.max(1e-30)).collect();
+    let w = ((0.5 / t).round() as usize).max(9) | 1;
+    let mut level = vec![vec![0.0; m]; power.len()];
+    let ratio: Vec<Vec<f64>> = (0..m).map(|s| power.iter().zip(&s2).map(|(p, &n)| p[s] / n).collect()).collect();
+    // the colour pooled over the tones within +-125 Hz: one tone's 72 symbols (a short
+    // fsk256 block) leave its median ~17 % off, which cost white noise up to 0.4 dB (E71);
+    // a room's colour changes slowly over the band, and a narrow line is (b)'s
+    let h = (125.0 / (BAND_HZ / m as f64)).round() as usize;
+    let shape: Vec<f64> = (0..m).map(|s| {
+        let mut v: Vec<f64> = ratio[s.saturating_sub(h)..(s + h + 1).min(m)].concat();
+        median(&mut v)
+    }).collect();
+    // the local level: a median of w real symbols, the window held inside the block at
+    // its ends (rolling()'s edge padding repeats the first symbol h + 1 times of w, so a
+    // signal tone there was its own median: a "line" that hid it, E71)
+    let local: Vec<Vec<f64>> = ratio.iter().map(|r| {
+        let w = w.min(r.len());
+        (0..r.len()).map(|i| {
+            let a = i.saturating_sub(w / 2).min(r.len() - w);
+            median(&mut r[a..a + w].to_vec())
+        }).collect()
+    }).collect();
+    let c = median(&mut shape.clone()).max(1e-30);
+    for (s, loc) in local.iter().enumerate() {
+        let a = (shape[s] / c).max(1e-6);
+        for (p, row) in level.iter_mut().enumerate() {
+            let b = loc[p] / std::f64::consts::LN_2;
+            row[s] = s2[p] * if b > LINE_RATIO * a { b } else { a };
+        }
+    }
+    level
+}
+
+/// Bit LLRs (positive = 0) of symbols' tone powers (rows of M), noncoherent ML per symbol
+/// (E59) with a noise level n_s per tone (E71, [`noise_levels`]): log p(Y | s) =
+/// ln I0(2 A |Y_s| / n_s) - A^2 / n_s + const (the second term was a constant while every
+/// tone had the same noise). The signal A^2 (E60 "local"): in each symbol the tone with the
+/// largest y / n, less its noise, averaged over ~0.25 s (fading changes the signal, not the
+/// noise); the strongest y alone would take a carrier for the signal.
+pub fn soft_bits(power: &[Vec<f64>], sf: u32) -> Vec<f64> {
+    let m = tones(sf);
+    let t = m as f64 / BAND_HZ;
+    let level = noise_levels(power, sf);
+    let sig: Vec<f64> = power.iter().zip(&level).map(|(p, n)| {
+        let s = (0..m).max_by(|&a, &b| (p[a] / n[a]).total_cmp(&(p[b] / n[b]))).unwrap_or(0);
+        (p[s] - n[s]).max(0.01 * n[s])
+    }).collect();
     let a2 = rolling(&sig, (0.25 / t).round() as usize, |w| w.iter().sum::<f64>() / w.len() as f64);
     let sfu = sf as usize;
     let mut llr = Vec::with_capacity(power.len() * sfu);
     let mut ll = vec![0.0; m];
-    for ((p, &n), &a) in power.iter().zip(&s2).zip(&a2) {
-        let n = n.max(1e-30);
-        for (l, &y) in ll.iter_mut().zip(p) {
-            *l = ln_i0(2.0 * (a * y).sqrt() / n);
+    for ((p, ns), &a) in power.iter().zip(&level).zip(&a2) {
+        for ((l, &y), &n) in ll.iter_mut().zip(p).zip(ns) {
+            *l = ln_i0(2.0 * (a * y).sqrt() / n) - a / n;
         }
         for b in 0..sfu {
             // log-sum-exp over the tones whose label has bit b = 0, and = 1
@@ -1508,6 +1561,87 @@ mod tests {
         println!("listening: {:.1} ms of CPU per second of audio", t.elapsed().as_secs_f64() * 1000.0 / 120.0);
     }
 
+    /// One noise of E69's kinds, n samples, scaled to the in-band (400-2600 Hz) power that
+    /// white noise of the given SNR (3 kHz, against signal power p) has there: "white";
+    /// "carrier" (one tone drifting +-15 Hz, as e69 tones(), over white 30 dB below the
+    /// signal: the recording's own floor); "colour" (white through a one-pole 500 Hz low
+    /// pass: a room's power mostly low in the band).
+    fn real_noise(kind: &str, n: usize, p: f64, snr_db: f64, seed: u64) -> Vec<f64> {
+        let mut r = Rng::new(seed);
+        let n0 = p / 10f64.powf(snr_db / 10.0) / 3000.0;         // density per Hz
+        let in_band = n0 * 2200.0;
+        let white = |r: &mut Rng, s2: f64| -> Vec<f64> { (0..n).map(|_| s2.sqrt() * r.normal()).collect() };
+        match kind {
+            "white" => white(&mut r, n0 * SR / 2.0),
+            "carrier" => {
+                let f0 = 500.0 + 2000.0 * r.uniform();
+                let (fm, ph) = (0.02 + 0.08 * r.uniform(), 2.0 * PI * r.uniform());
+                let a = (2.0 * in_band).sqrt();
+                let mut x = white(&mut r, p / 1000.0 / 3000.0 * SR / 2.0);
+                let mut phase = 0.0f64;
+                for (i, v) in x.iter_mut().enumerate() {
+                    let f = f0 + 15.0 * (2.0 * PI * fm * i as f64 / SR + ph).sin();
+                    phase = (phase + 2.0 * PI * f / SR) % (2.0 * PI);
+                    *v += a * phase.sin();
+                }
+                x
+            }
+            "colour" => {
+                let w = white(&mut r, 1.0);
+                let k = (-2.0 * PI * 500.0 / SR).exp();
+                let mut y = 0.0;
+                let x: Vec<f64> = w.iter().map(|v| { y = k * y + (1.0 - k) * v; y }).collect();
+                // its in-band power, measured by an FFT-free sum: the one-pole's |H|^2
+                // integrated over 400-2600 Hz in 1 Hz steps, times the white density
+                let dens = 1.0 / (SR / 2.0);
+                let band: f64 = (400..2600).map(|f| {
+                    let z = Complex64::from_polar(1.0, -2.0 * PI * f as f64 / SR);
+                    ((1.0 - k) / (Complex64::new(1.0, 0.0) - k * z)).norm_sqr()
+                }).sum::<f64>() * dens;
+                let g = (in_band / band).sqrt();
+                x.iter().map(|v| g * v).collect()
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    /// Diagnosis for E71, by hand (cargo test --release -p phonon-core --lib
+    /// mfsk::tests::noise_kinds -- --ignored --nocapture): short blocks in E69's noises;
+    /// per SNR the blocks decoded with the real sync (Live) and with genie timing. Equal:
+    /// the soft bits lose it, not the sync.
+    #[test]
+    #[ignore]
+    fn noise_kinds() {
+        let lead = 1.7;
+        for kind in ["white", "carrier", "colour"] {
+            for (sf, thr) in [(4u32, -7.5), (6, -12.0), (8, -17.0)] {
+                let mut line = format!("{kind:8} SF{sf}:");
+                for d in (0..=20).step_by(2) {
+                    let snr = thr - 9.0 + d as f64;
+                    let (mut live, mut genie) = (0, 0);
+                    for seed in 0..10u64 {
+                        let msg = message(800 + seed)[..RECORD_BYTES].to_vec();
+                        let b = Block::Short;
+                        let mut x = vec![0.0; (lead * SR) as usize];
+                        x.extend(modulate_block(&msg, sf, b).unwrap());
+                        x.extend(vec![0.0; (2.0 * SR) as usize]);
+                        let p = 0.5;
+                        let nz = real_noise(kind, x.len(), p, snr, 3000 + seed);
+                        let y: Vec<f64> = x.iter().zip(&nz).map(|(a, b)| a + b).collect();
+                        live += listen(&y).iter().any(|f| f.message == msg) as usize;
+                        let z = Baseband::all(&y);
+                        let l = 2.0 * tones(sf) as f64;
+                        let t0 = lead * FS4;
+                        let pw = block_powers(&z, sf, b, |p| t0 + p * l, |_| 0.0);
+                        genie += (decode_powers(&pw, sf, b).0.as_deref() == Some(msg.as_slice())) as usize;
+                    }
+                    line += &format!(" {snr:+.0}:{live}/{genie}");
+                }
+                println!("{line}");
+            }
+        }
+    }
+
     /// Noise alone (60 s, white): nothing decoded.
     #[test]
     fn noise_alone_decodes_nothing() {
@@ -1621,6 +1755,26 @@ mod tests {
             println!("SF{sf}: {} of 6 at {} dB, {} of 6 at {} dB", ok[0], thr + 1.0, ok[1], thr - 4.0);
             assert!(ok[0] >= 5 && ok[1] <= 1, "SF{sf}: {ok:?}");
         }
+    }
+
+    /// A carrier drifting in band (E71): with one noise level for all tones it took the
+    /// signal's place (a short fsk64 block failed 10 dB over white noise's threshold); with
+    /// a level per tone it is one lost tone: genie timing, its power that of white noise at
+    /// 2 dB under the white threshold, the block decodes.
+    #[test]
+    fn carrier_in_band() {
+        let (sf, b) = (6u32, Block::Short);
+        let mut ok = 0;
+        for seed in 0..6u64 {
+            let msg = message(300 + seed)[..RECORD_BYTES].to_vec();
+            let x = modulate_block(&msg, sf, b).unwrap();
+            let nz = real_noise("carrier", x.len(), 0.5, -14.0, 400 + seed);
+            let y: Vec<f64> = x.iter().zip(&nz).map(|(a, b)| a + b).collect();
+            let l = 2.0 * tones(sf) as f64;
+            let p = block_powers(&Baseband::all(&y), sf, b, |p| p * l, |_| 0.0);
+            ok += (decode_powers(&p, sf, b).0.as_deref() == Some(msg.as_slice())) as usize;
+        }
+        assert!(ok >= 5, "{ok} of 6");
     }
 
     /// The record (PROTOCOL 19.5): the charset the transmitter picks, round trips, and what
