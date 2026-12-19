@@ -305,7 +305,7 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
 
-### Run 34 (2026-12-19 15:39-16:47): M-FSK at its threshold live, touching (E70)
+### Run 34 (2026-12-19 15:39-18:29): M-FSK at its threshold live: noise in the file, then from a second speaker (E70)
 
 The laptop's left speaker (MME, left only), the S23+ touching it, the app receiving and
 recording. `e70_live_threshold.py make`: A1 / A2 / A3 = fsk16 / fsk64 / fsk256, an SNR ladder
@@ -313,8 +313,15 @@ in 2 dB steps (two texts a step) with white noise in the file; PC volume 15 %. R
 `out/hwtest/run34/`: A with the laptop's fan running `live_20261219_153934` / `154246` /
 `154601`, stopped `160436` / `160552` / `160731`; way B (`make_b`, the signal alone, quiet)
 `161056`, `161238` (15 %), `162610` (100 %, calibration), `163608` (100 %, dithered; stopped
-early), `164637` (15 %, ~30 cm, calibration). Three recordings of dense OFDM touching
-(`153616`, `153718`, `153800`, the author's own) are not analysed.
+early), `164637` (15 %, ~30 cm, calibration). Way C (`make_c`: the right speaker plays the
+noise, the phone between the speakers ~15 cm from each): `171816` (C0, 15 %), `172415`
+(fsk64 white at 15 %, the room's talk added 4-8 dB), at ~55 %: `173652` fsk64 white,
+`174542` speech, `174846` cafeteria, `175221` kitchen, `175536` fan, `180133` carrier,
+`181115` fsk16 white, `181917` the other five in a row (started
+fsk16 speech 18:19:57, carrier 18:20:45, fsk256 white 18:21:33, speech 18:24:04, carrier
+18:26:35; the recording runs ~2 s behind the PC's clock; `c_all` cuts it). The author's own dense OFDM,
+touching: `153616`, `153718` narrow-4096qam and `153800` air-4096qam, a 1920x1080 picture
+each, all 192/192 codewords.
 
 1. A: received fsk16 -4 / -6, fsk64 -8 / -10, fsk256 -13 / -15 dB, not the steps below; the
    same with the fan and without, and offline on the recordings (the app showed fsk64 up to
@@ -327,6 +334,12 @@ early), `164637` (15 %, ~30 cm, calibration). Three recordings of dense OFDM tou
    the quiet floor; under the added noise they cost nothing.
 4. UI note (the author): during continuous listening the last reception stays on the screen,
    so which step arrived is hard to tell; a short history with times would help.
+5. C: white noise from the right speaker gives the same thresholds as in the file (fsk16
+   -5 / fsk64 -9 / fsk256 -14 received, -8 / -12 / -17 not); speech, cafeteria, kitchen and
+   the fan are 3-6 dB milder than offline (the small speaker cuts their low part); one
+   carrier costs fsk64 ~8 dB, fsk256 >= ~12 dB.
+6. During fsk64 + a carrier the app showed "SSTV PD 160" and drew noise: a false VIS
+   (the author's screenshot).
 
 ### Run 33 (2026-12-19 15:21-15:24): the room's background, no transmission (E69)
 

@@ -26,7 +26,8 @@ hardware adds something.
               downloaded into out/noise/dl; prints each room's ultra / audible level
   mix         the live texts + each noise at the same in-band power as white noise of the
               given SNR would have: is real noise (bursts, speech, tones) worse than white?
-              out/hwtest/run32/e69_mix.json (set A ~30 min, all cores)
+              out/hwtest/run32/e69_mix.json (set A ~30 min, all cores); `mix B` one set
+              only, into e69_mix_B.json
 
 SNR as everywhere in the project: in 3 kHz, average reference (constant-envelope FSK: peak =
 average + 3 dB).
@@ -411,11 +412,12 @@ def mix_trial(args):
     return decodes(ys + noise_cut(kind, len(ys), rng, band) * np.sqrt(n0 * (band[1] - band[0])))
 
 
-def mix():
+def mix(only=None):
     from multiprocessing import Pool
     rows = []
+    out = OUT / ("e69_mix.json" if only is None else f"e69_mix_{only}.json")
     with Pool() as pool:
-        for name in REC:
+        for name in ([only] if only else REC):
             segs, _ = segments(name)
             for part, (modem, kind, *_) in enumerate(segs):
                 if kind != "text":
@@ -432,7 +434,7 @@ def mix():
                     th = threshold(fine, ok)
                     print(f"   {modem:13s} {nk:10s} threshold (90 %) {th}", flush=True)
                     rows.append({"modem": modem, "noise": nk, "live": th, "ok": dict(zip(fine.tolist(), ok.tolist()))})
-                    (OUT / "e69_mix.json").write_text(json.dumps(rows, indent=1))
+                    out.write_text(json.dumps(rows, indent=1))
 
 
 if __name__ == "__main__":
@@ -449,4 +451,4 @@ if __name__ == "__main__":
     elif sys.argv[1] == "noises":
         noises()
     elif sys.argv[1] == "mix":
-        mix()
+        mix(sys.argv[2] if len(sys.argv) > 2 else None)

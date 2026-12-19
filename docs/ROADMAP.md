@@ -451,7 +451,18 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   400-800 Hz) and holds carriers (the laptop's fan 580 / 2045 / 2432 Hz; switch-mode combs
   in the ultra band: E69). Next, a design for the author: each tone's own noise level
   (a running average per bin, its own signal taken out), in the core's M-FSK receiver (RX
-  only; white noise must lose nothing); then `mix` again, the ultra set too.
+  only; white noise must lose nothing); then `mix` again (the ultra set: a carrier costs
+  ultra-fsk64 ~15 dB, ultra-fsk256 ~18; the rooms there nearly white).
+  Live (E70 way C, run 34): one carrier in the air costs fsk64 ~8 dB, fsk256 >= ~12 dB
+  against white noise; the receiver's weak point is confirmed off the simulator.
+  **SSTV false VIS on a carrier in noise** (run 34, 2026-12-19, open): during E70's
+  fsk64 + one drifting carrier the app reported "SSTV PD 160" and drew noise (the author's
+  screenshot; recording `live_20261219_180133`). The VIS detector accepts a steady tone in
+  noise; reproduce offline on that recording, then a stricter VIS check (its start bit,
+  parity, the 1900 Hz leader's length).
+  **UI: a short history of receptions with times** (the author, run 34): in continuous
+  listening the last reception stays on the screen, so which transmission arrived is hard
+  to tell.
   **A family, not one mode** (the author 2026-12-11): the spreading factor trades rate for
   robustness (each SF step: half the rate, ~2.5 dB). **First a reference LoRa exactly as
   specified** (whitening, Hamming 4/5-4/8, diagonal interleaver, Gray-coded chirp symbols,
