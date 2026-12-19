@@ -1283,7 +1283,7 @@ impl BandReceiver {
                     Event::Packet { obj, esi, .. } => job.seen.insert((*obj, *esi)),
                     Event::Object { obj, .. } => job.reported.insert(*obj),
                     Event::Preamble { .. } | Event::Layout(_) | Event::CodewordFailed { .. }
-                    | Event::Memory { .. } | Event::Block { .. } | Event::Repeat { .. } => false,
+                    | Event::Memory { .. } | Event::Block { .. } | Event::Repeat { .. } | Event::Hint { .. } => false,
                     _ => true,
                 };
                 if keep {

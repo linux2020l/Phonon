@@ -129,6 +129,7 @@ How to read:
 | E69 | 12-19 | The M-FSK noise threshold on real hardware: recorded touching, noise added | live run 32 (all M-FSK, audible and ultra, text and file) + white noise, 12 seeds a point, against the sent signal + the same noise: live is the same or up to 1.4 dB better for every M-FSK (the hardware's unequal tone levels help noncoherent detection: the sent signal shaped by that response alone reproduces it); the clocks (+11 / +12 ppm) and devices cost nothing, the simulator's noise thresholds hold, E68's losses are the room's. narrow-bpsk loses 1.2-2.0 dB live; real noise (rooms, speech, a fan, a carrier) at the same in-band power costs M-FSK 5-19 dB (narrow-bpsk often gains): one noise level for every tone, a per-tone level next; switch-mode supplies fill the ultra band with hash (+20..+28 dB nearby), the audible band stays quiet |
 | E70 | 12-19 | The live receiver at its threshold: M-FSK touching, noise played with the signal | live run 34, SNR ladders in 2 dB steps, the app decoding: fsk16 -6 / fsk64 -10 / fsk256 -15 received, -8 / -12 / -17 not: E69's sent thresholds within ~1 dB, with the laptop's fan or without; the app = the offline receiver. The microphone's own noise as the noise (the signal alone, quiet) is not possible on this laptop: a 16-bit DAC after the digital volume drops a quiet signal. Noise from the right speaker (way C): white = the same thresholds; rooms / speech / fan 3-6 dB milder than offline (the small speaker cuts their low part); one carrier costs fsk64 ~8 dB, fsk256 >= ~12 live; a false SSTV VIS on it |
 | E71 | 12-19 | A noise level per tone in the M-FSK soft bits | the sync was never the problem (genie = Live); a level per tone (the colour pooled over +-125 Hz, a narrow line over ~0.5 s) and the likelihood with it: E69 `mix` one carrier fsk64 / fsk256 / ultra +1..+3 dB -> <= -26, fsk16 -0.6 -> -12.2; rooms, speech, fan 2-10 dB better (fsk256 speech -7.6 -> -15.4); white noise ~0.03 dB (RX-44) |
+| E72 | 12-19 | An early M-FSK hint from a block's first Costas arrays | the first array alone is no hint (ordinary live sounds score up to 11.4 on its 7 cells, M-FSK data up to 12); the first two at 8.5: none on 4 h white noise (max 3.2), 4.9 h of live audio without M-FSK (max 7.8) or 4.7 h inside simulated M-FSK transmissions (max 8.3), every block start at 6 dB over its threshold hinted; ~1/4 block after the start (fsk256 long ~10 s instead of ~36 s); CPU +0.7-0.9 ms per second of audio. Accepted (receiver only, nothing on air) |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -5139,3 +5140,64 @@ office, speech): differences under ~1.5 dB on the rooms are not E71's.
 
 **Not measured**: E70 way C live again (a carrier from the laptop's right speaker): waits
 for the author's go.
+
+### E72 An early M-FSK hint from a block's first Costas arrays
+
+2026-12-19 (ROADMAP 4, the early hint; design agreed with the author the same day: no new
+marker on air, the start is the first block's own arrays). Code: `core/phonon-core/src/mfsk.rs`
+(`HINT_THRESHOLD`, `Detector::hint_frames`), `stream_mfsk.rs` (`Event::Hint`); measurement
+`core/phonon-core/examples/mfsk_hint.rs` (modes noise / signal / corpus / cpu; the corpus
+table in `out/e72_corpus.txt`, not in git).
+
+**Question.** The apps' zoom and mode appear only when a whole block has decoded (fsk16 ~2.7
+s, fsk64 ~4 s, fsk256 ~13 s short / ~36 s long after the start). The 4 arrays sit at 0, 1/4,
+1/2, 3/4 of the block: can the first one, or the first two, say "a block starts here"
+early enough, without false hints?
+
+**Method.** Each template scores every frame also with its first 1 / 2 arrays alone (7 / 14
+cells, the same capped score as the detector's 28: noise ~1, the cap 13.86) as soon as those
+frames are normalised; the best frame of a run above a threshold is a hint, reported 2
+symbols after it; for an array's length after a hint, only a better frame makes a new one
+(a first version silenced the array's length outright: a false hint in the data just before
+the second block's start hid that start, and strong signals were hinted only ~50 %). All
+hints above 2.5 were collected and counted at higher thresholds. True = a block of its mode
+and kind starts within 2 symbols (signal: the blocks sent; corpus: the blocks decoded).
+
+**1. White noise** (4 h per mode, all 3 modes): maximum 1 array 4.1-4.5, 2 arrays 2.9-3.2.
+
+**2. Signals** (2 blocks back to back, 20 trials a point, offset +-200 Hz, 30 ppm): share of
+block starts hinted at score >= 8, by dB over the block's decode threshold:
+
+| | +0 | +3 | +6 |
+|---|---|---|---|
+| long fsk16 / 64 / 256, 2 arrays | 0 / 8 / 32 % | 38 / 100 / 100 % | 100 % |
+| short fsk16 / 64 / 256, 2 arrays | 0 / 2 / 2 % | 0 / 85 / 98 % | 100 % |
+
+1 array: the same within ~10 %. False hints inside these transmissions (the data, the other
+kind, the other modes' detectors; 4.74 h): 2 arrays maximum 8.3 (0.2 / h at 8), 1 array
+maximum 12.0 (~30-50 / h at 8).
+
+**3. The live corpus** (377 recordings, 12.6 h: E60's 166 + every live test in
+`out/hwtest/run*`): 279 recordings with no M-FSK block decoded (4.9 h: speech, music, other
+modems): 2 arrays maximum 7.0-7.8 (0 / h at 8), **1 array maximum 10.0-11.4** (up to 18 / h
+at 10: speech, the phone's recordings). In the 98 recordings with M-FSK, "false" hints up to
+the cap are blocks that did not decode (E70's tests at the threshold).
+
+**4. CPU**: listening (3 modes) 3.7 -> 4.4-4.6 ms per second of audio with the hint.
+
+**Readings.**
+1. **The first array alone is no hint**: 2-3 capped hits in its 7 cells (a strong data
+   symbol, a speech harmonic) score 8-12, as high as a true start. A separate start marker
+   of one array would have the same statistics; one of two arrays' length would cost air
+   time in every transmission (the author: not worth it, the existing arrays work).
+2. **The first two arrays at 8.5**: above everything measured that is not a block start
+   (7.8 live, 8.3 simulated), every block at 6 dB over its threshold hinted. A hint comes
+   ~1/4 block + 7 symbols after the start, plus up to ~2 s of normalisation: fsk16 ~1-3 s
+   (little gain), fsk256 short ~4-6 s (was ~13), long ~10-12 s (was ~36).
+3. The listener reports a hint only while no transmission is open and outside a finished
+   one's tail, once per block (none until the hinted block's end): inside a transmission its
+   blocks say more.
+
+**Not measured**: a hint on a real room's echo (E68: the data's echo lands on later symbols,
+the arrays' cells too); the apps' use of it (the zoom, "block in N s", the progress line:
+next step).

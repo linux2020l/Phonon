@@ -1,0 +1,326 @@
+//! DESIGN E72: the M-FSK early hint (ROADMAP 4). How high must the score of a block's first
+//! two Costas arrays (mfsk::HINT_THRESHOLD) be to say "a block starts here" before the block
+//! can decode, and how often does it fire falsely? Every hint above SCAN (a low threshold)
+//! is collected; the tables count them at higher thresholds. (E72 also measured the first
+//! array alone: no hint, ordinary sounds score up to 11.4 on it.)
+//!
+//!   cargo run --release -p phonon-core --example mfsk_hint -- noise 4     # (core/) 4 h white noise, ~1 min
+//!   cargo run --release -p phonon-core --example mfsk_hint -- signal      # blocks at threshold +0..12 dB, ~5 min
+//!   cargo run --release -p phonon-core --example mfsk_hint -- corpus      # the live recordings (377, 12.6 h), ~12 min
+//!   cargo run --release -p phonon-core --example mfsk_hint -- cpu         # CPU a second of audio, hints off / on, ~5 s
+//!
+//! A hint is true when a block of its mode and kind starts within 2 symbols of it (signal:
+//! the blocks sent; corpus: the blocks the receiver decoded in the same recording).
+
+use std::f64::consts::PI;
+use std::path::{Path, PathBuf};
+
+use phonon_core::channel::{active_power, Channel, ChannelParams, Rng};
+use phonon_core::mfsk::{self, Block, Hint, Live};
+use phonon_core::wav;
+
+const SR: f64 = 48000.0;
+/// every hint above this is collected
+const SCAN: f64 = 2.5;
+const THRS: [f64; 9] = [3.0, 3.5, 4.0, 4.5, 5.0, 6.0, 7.0, 8.0, 10.0];
+
+fn kinds() -> Vec<(u32, Block)> {
+    mfsk::SFS.iter().flat_map(|&sf| [(sf, Block::Long), (sf, Block::Short)]).collect()
+}
+
+fn name(sf: u32, b: Block) -> String {
+    format!("fsk{:<3} {:5}", 1 << sf, if b == Block::Long { "long" } else { "short" })
+}
+
+fn header() -> String {
+    format!("{:18}", "") + &THRS.iter().map(|t| format!("{t:>7.1}")).collect::<String>() + "     max"
+}
+
+/// Audio in 100 ms pieces through Live: (hints, blocks decoded as (sf, block, start)).
+fn listen(pieces: impl Iterator<Item = Vec<f64>>) -> (Vec<Hint>, Vec<(u32, Block, i64)>, f64) {
+    let mut live = Live::new();
+    live.set_hint_threshold(SCAN);
+    let (mut hints, mut found, mut n) = (Vec::new(), Vec::new(), 0usize);
+    for p in pieces {
+        n += p.len();
+        found.extend(live.feed(&p).into_iter().map(|f| (f.sf, f.block, f.start)));
+        hints.extend(live.take_hints());
+    }
+    found.extend(live.flush().into_iter().map(|f| (f.sf, f.block, f.start)));
+    hints.extend(live.take_hints());
+    (hints, found, n as f64 / SR)
+}
+
+fn is_true(h: &Hint, starts: &[(u32, Block, i64)]) -> bool {
+    let tol = 2 * mfsk::samples_per_symbol(h.sf) as i64;
+    starts.iter().any(|&(sf, b, s)| sf == h.sf && b == h.block && (s - h.start).abs() <= tol)
+}
+
+/// Per kind: false hints an hour at each threshold, and the largest.
+fn rate_table(false_hints: &[Hint], hours: f64) {
+    println!("{}", header());
+    for (sf, b) in kinds() {
+        let mine: Vec<f64> = false_hints.iter().filter(|h| h.sf == sf && h.block == b)
+            .map(|h| h.score).collect();
+        let mx = mine.iter().copied().fold(0.0, f64::max);
+        println!("{:18}{}  {mx:6.2}", name(sf, b),
+                 THRS.iter().map(|&t| format!("{:7.1}", mine.iter().filter(|&&s| s >= t).count() as f64 / hours))
+                     .collect::<String>());
+    }
+}
+
+fn noise(hours: f64) {
+    let chunk_s = 600.0;
+    let n = (hours * 3600.0 / chunk_s).ceil() as usize;
+    println!("false hints an hour on white noise ({:.1} h; threshold {SCAN} scanned)", n as f64 * chunk_s / 3600.0);
+    let parts: Vec<Vec<Hint>> = std::thread::scope(|s| {
+        let hs: Vec<_> = (0..n).map(|i| s.spawn(move || {
+            let mut r = Rng::new(7200 + i as u64);
+            let total = (chunk_s * SR) as usize;
+            let pieces = (0..total / 4800).map(move |_| (0..4800).map(|_| 0.1 * r.normal()).collect::<Vec<f64>>());
+            listen(pieces).0
+        })).collect();
+        hs.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    rate_table(&parts.concat(), n as f64 * chunk_s / 3600.0);
+}
+
+/// Symbols as audio shifted by df Hz, phase running (as mfsk.rs's tests).
+fn modulate_shifted(symbols: &[u16], sf: u32, df: f64) -> Vec<f64> {
+    let m = mfsk::tones(sf);
+    let ns = mfsk::samples_per_symbol(sf);
+    let mut ph = 0.0f64;
+    let mut out = Vec::with_capacity(symbols.len() * ns);
+    for &s in symbols {
+        let f = mfsk::FC + df + (s as f64 - m as f64 / 2.0) * mfsk::BAND_HZ / m as f64;
+        for _ in 0..ns {
+            out.push(ph.cos());
+            ph = (ph + 2.0 * PI * f / SR) % (2.0 * PI);
+        }
+    }
+    out
+}
+
+/// Two blocks back to back after `lead` s, 3 s after; noise and a 30 ppm clock.
+fn trial(sf: u32, b: Block, snr_db: f64, seed: u64) -> (Vec<f64>, Vec<(u32, Block, i64)>) {
+    let mut r = Rng::new(seed);
+    let lead = 1.0 + 2.0 * r.uniform();
+    let df = 400.0 * r.uniform() - 200.0;
+    let mut x = vec![0.0; (lead * SR) as usize];
+    let mut starts = Vec::new();
+    for _ in 0..2 {
+        let msg: Vec<u8> = (0..b.message_bytes()).map(|_| r.next_u64() as u8).collect();
+        let sym = mfsk::frame_symbols(&mfsk::data_symbols(&msg, sf, b).unwrap(), sf, b);
+        // (the receiver's clock runs 30 ppm off: the start it sees moves by as much)
+        starts.push((sf, b, (x.len() as f64 * (1.0 + 30e-6)).round() as i64));
+        x.extend(modulate_shifted(&sym, sf, df));
+    }
+    let power = active_power(&x);
+    x.extend(vec![0.0; (3.0 * SR) as usize]);
+    let y = Channel::run(ChannelParams { snr_db: Some(snr_db), signal_power: power, clock_ppm: 30.0, seed,
+                                         ..Default::default() }, &x);
+    (y, starts)
+}
+
+fn signal() {
+    const N: usize = 20;
+    let ds = [0.0, 3.0, 6.0, 9.0, 12.0];
+    println!("blocks hinted: share of block starts with a true hint >= the threshold ({N} trials x 2 blocks a point)");
+    println!("(threshold = the long / short block's decode threshold, E60 / E63; offset +-200 Hz, 30 ppm)");
+    let (mut false_same, mut false_other): (Vec<Hint>, Vec<Hint>) = (Vec::new(), Vec::new());
+    let mut hours = 0.0;
+    for sf in mfsk::SFS {
+        for b in [Block::Long, Block::Short] {
+            let thr = match (sf, b) {
+                (4, Block::Long) => -6.0, (6, Block::Long) => -11.0, (8, Block::Long) => -16.0,
+                (4, _) => -7.5, (6, _) => -12.0, _ => -17.0,
+            };
+            for d in ds {
+                let res: Vec<(Vec<Hint>, Vec<(u32, Block, i64)>, f64)> = std::thread::scope(|s| {
+                    let hs: Vec<_> = (0..N).map(|i| s.spawn(move || {
+                        let (y, starts) = trial(sf, b, thr + d, 1000 * sf as u64 + 100 * d as u64 + i as u64);
+                        let (h, _, secs) = listen(y.chunks(4800).map(|c| c.to_vec()));
+                        (h, starts, secs)
+                    })).collect();
+                    hs.into_iter().map(|h| h.join().unwrap()).collect()
+                });
+                // per block start: the best true hint's score (0: none)
+                let mut best: Vec<f64> = Vec::new();
+                for (h, starts, _) in &res {
+                    for st in starts {
+                        let tol = 2 * mfsk::samples_per_symbol(sf) as i64;
+                        best.push(h.iter().filter(|x| x.sf == sf && x.block == b && (x.start - st.2).abs() <= tol)
+                            .map(|x| x.score).fold(0.0, f64::max));
+                    }
+                }
+                best.sort_by(f64::total_cmp);
+                println!("{:18} {:+5.1} dB {}   median {:5.2}", name(sf, b), thr + d,
+                         THRS.iter().map(|&t| format!("{:5.0}%", 100.0 * best.iter().filter(|&&s| s >= t).count() as f64
+                                                                  / best.len() as f64)).collect::<String>(),
+                         best[best.len() / 2]);
+                for (h, starts, secs) in &res {
+                    for x in h.iter().filter(|x| !is_true(x, starts)) {
+                        if x.sf == sf { false_same.push(*x) } else { false_other.push(*x) }
+                    }
+                    hours += secs / 3600.0;
+                }
+            }
+        }
+    }
+    println!("{}", header().replace(&format!("{:18}", ""), &format!("{:18}", "thresholds")));
+    println!("\nfalse hints an hour inside these transmissions, {hours:.2} h; of the mode sent (its data, the other kind):");
+    rate_table(&false_same, hours);
+    println!("\nof the other modes (a mode's detector on another mode's signal):");
+    rate_table(&false_other, hours);
+}
+
+/// Does `name` match `pat` ('*' = any run of characters)? (as stream_regress)
+fn matches(pat: &str, name: &str) -> bool {
+    match pat.split_once('*') {
+        None => pat == name,
+        Some((pre, rest)) => name.starts_with(pre)
+            && (0..=name.len() - pre.len()).any(|i| name.is_char_boundary(pre.len() + i)
+                                             && matches(rest, &name[pre.len() + i..])),
+    }
+}
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// "dir/name-pattern" under the repository -> the files of dir whose name matches.
+fn glob(pattern: &str) -> Vec<PathBuf> {
+    let p = root().join(pattern);
+    let (dir, pat) = (p.parent().unwrap().to_path_buf(), p.file_name().unwrap().to_string_lossy().to_string());
+    let Ok(rd) = std::fs::read_dir(&dir) else { return vec![] };
+    rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|f| {
+        let n = f.file_name().unwrap().to_string_lossy().to_string();
+        f.is_file() && matches(&pat, &n) && !n.contains("probe") && !n.ends_with("_ir.wav")
+    }).collect()
+}
+
+/// Every WAV under out/hwtest/run*/ (the live tests filed after analysis; M-FSK among them).
+fn hwtest_runs() -> Vec<PathBuf> {
+    fn walk(d: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(d) else { return };
+        for e in rd.filter_map(|e| e.ok()) {
+            let p = e.path();
+            let n = p.file_name().unwrap().to_string_lossy().to_string();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if n.ends_with(".wav") && !n.contains("probe") && !n.ends_with("_ir.wav") {
+                out.push(p);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let Ok(rd) = std::fs::read_dir(root().join("out/hwtest")) else { return out };
+    for e in rd.filter_map(|e| e.ok()) {
+        if e.file_name().to_string_lossy().starts_with("run") {
+            walk(&e.path(), &mut out);
+        }
+    }
+    out
+}
+
+/// A recording in 100 ms pieces through the stream decoder (never whole in memory).
+fn file_pieces(path: &Path) -> Option<impl Iterator<Item = Vec<f64>>> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut dec = wav::StreamDecoder::new(SR as u32, None);
+    let mut pieces = wav::Pieces::new(4800);
+    let mut queue: std::collections::VecDeque<Vec<f64>> = Default::default();
+    let mut buf = vec![0u8; 65536];
+    let mut ended = false;
+    Some(std::iter::from_fn(move || loop {
+        if let Some(p) = queue.pop_front() {
+            return Some(p);
+        }
+        if ended {
+            return None;
+        }
+        let n = f.read(&mut buf).unwrap_or(0);
+        if n == 0 {
+            ended = true;
+            queue.extend(pieces.push(&dec.finish().unwrap_or_default()));
+            queue.extend(pieces.finish());
+        } else {
+            queue.extend(pieces.push(&dec.push(&buf[..n]).unwrap_or_default()));
+        }
+    }))
+}
+
+fn corpus() {
+    // E60's corpus, then the live tests since (out/hwtest/run*)
+    let globs = ["out/live/live_*.wav", "out/live/phone/*live_*.wav", "out/live/morning/rec*.wav",
+                 "out/live/ab_pilot/rec*.wav", "out/live/ab_pilot/*_rec.wav"];
+    let mut files: Vec<PathBuf> = globs.iter().flat_map(|g| glob(g)).chain(hwtest_runs()).collect();
+    files.sort();
+    files.dedup();
+    let threads = std::thread::available_parallelism().map_or(8, |n| n.get());
+    println!("the live corpus: {} recordings, {threads} threads", files.len());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results: Vec<(PathBuf, Vec<Hint>, Vec<Hint>, f64)> = std::thread::scope(|s| {
+        let hs: Vec<_> = (0..threads).map(|_| s.spawn(|| {
+            let mut mine = Vec::new();
+            loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(path) = files.get(i) else { break };
+                let Some(p) = file_pieces(path) else { continue };
+                let (h, found, secs) = listen(p);
+                let (t, f): (Vec<Hint>, Vec<Hint>) = h.into_iter().partition(|x| is_true(x, &found));
+                mine.push((path.clone(), t, f, secs));
+            }
+            mine
+        })).collect();
+        hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    });
+    let trues: usize = results.iter().map(|r| r.1.len()).sum();
+    println!("{trues} true hints (a decoded block's start)");
+    // recordings with no M-FSK block decoded: every hint there is false; with M-FSK, a
+    // "false" hint may be a block that did not decode (E70's tests at the threshold)
+    for (title, with) in [("recordings with no M-FSK block decoded", false), ("recordings with M-FSK blocks", true)] {
+        let group: Vec<&(PathBuf, Vec<Hint>, Vec<Hint>, f64)> = results.iter().filter(|r| !r.1.is_empty() == with).collect();
+        let hours: f64 = group.iter().map(|r| r.3).sum::<f64>() / 3600.0;
+        let falses: Vec<Hint> = group.iter().flat_map(|r| r.2.clone()).collect();
+        println!("\n{title}: {} files, {hours:.2} h; false hints an hour:", group.len());
+        rate_table(&falses, hours);
+        let mut top: Vec<(f64, String)> = group.iter().flat_map(|r| r.2.iter().map(|h| {
+            (h.score, format!("{:5.2} {} at {:7.2} s  {}", h.score, name(h.sf, h.block), h.start as f64 / SR,
+                              r.0.strip_prefix(root()).unwrap_or(&r.0).display()))
+        })).collect();
+        top.sort_by(|a, b| b.0.total_cmp(&a.0));
+        println!("the 12 strongest:");
+        for t in top.iter().take(12) {
+            println!("  {}", t.1);
+        }
+    }
+}
+
+/// CPU time of listening (all three modes) per second of audio, hints off / on.
+fn cpu() {
+    let mut r = Rng::new(5);
+    let x: Vec<f64> = (0..(120.0 * SR) as usize).map(|_| 0.1 * r.normal()).collect();
+    for on in [false, true, false, true] {
+        let mut live = Live::new();
+        live.set_hint_threshold(if on { mfsk::HINT_THRESHOLD } else { f64::INFINITY });
+        let t = std::time::Instant::now();
+        for p in x.chunks(4800) {
+            live.feed(p);
+            live.take_hints();
+        }
+        println!("hints {}: {:.2} ms of CPU a second of audio", if on { "on " } else { "off" },
+                 t.elapsed().as_secs_f64() * 1000.0 / 120.0);
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(|s| s.as_str()) {
+        Some("noise") => noise(args.get(1).and_then(|s| s.parse().ok()).unwrap_or(4.0)),
+        Some("signal") => signal(),
+        Some("corpus") => corpus(),
+        Some("cpu") => cpu(),
+        _ => eprintln!("usage: mfsk_hint noise [HOURS] | signal | corpus"),
+    }
+}

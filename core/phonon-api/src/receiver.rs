@@ -119,6 +119,11 @@ pub enum RxEvent {
     Memory { packets: usize, cells: Vec<[usize; 2]>, rows: Vec<(u8, String, usize)> },
     /// a picture received complete before is heard again: skipped (nothing new)
     Repeat { image_id: u16 },
+    /// an M-FSK block's start seen early (DESIGN E72), before anything decodes: its modem,
+    /// where it starts and ends (seconds of audio, as `t` and now), the tuning offset, the
+    /// Hz it occupies (the waterfall's zoom). A hint only: nothing decoded by `end` = it was
+    /// nothing
+    Hint { modem: String, t: f64, end: f64, df: f64, score: f64, band: Option<[f64; 2]> },
     /// a part received partly
     Partial { obj: u8 },
     /// a part complete
@@ -145,6 +150,7 @@ impl RxEvent {
             RxEvent::CodewordFailed { .. } => "codeword_failed",
             RxEvent::Memory { .. } => "memory",
             RxEvent::Repeat { .. } => "repeat",
+            RxEvent::Hint { .. } => "hint",
             RxEvent::Partial { .. } => "partial",
             RxEvent::Object { .. } => "object",
             RxEvent::AnalogProgress { .. } => "analog_progress",
@@ -747,6 +753,10 @@ impl RxApp {
                         cells: note.known.iter().map(|&(o, e)| [o as usize, e as usize]).collect(),
                         rows: note.k.iter().map(|&(o, k)| (o, self.label(o as usize), k)).collect() },
                     Event::Repeat { image_id } => RxEvent::Repeat { image_id },
+                    Event::Hint { modem, start, end, freq_offset_hz, score } => {
+                        let band = ic::receiver::on_air_band_hz(&modem).map(|(lo, hi)| [lo, hi]);
+                        RxEvent::Hint { modem, t: start as f64 / FS, end: end as f64 / FS, df: freq_offset_hz, score, band }
+                    }
                     Event::Partial { obj, data, length, known } => {
                         if !self.objects.contains_key(&obj) {
                             self.partial.insert(obj, (data, length));

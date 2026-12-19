@@ -477,7 +477,10 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   progress bar; after the first block its header C gives the whole transmission's progress;
   an end shown before END_BLOCKS = 2 block lengths when the signal is gone. Receiver and UI
   only; nothing new on air (the author 2026-12-19: no markers between blocks; the start is
-  the first block's first array, the end the next block's missing arrays).
+  the first block's first array, the end the next block's missing arrays). **Done in the core** (DESIGN
+  E72): the first array alone is no hint (live sounds score up to 11.4); the first two at
+  8.5, the core's event `hint` (modem, start, end, offset, band) and the API's. Left: the
+  apps (zoom, "fsk256 · block in N s", the progress line from header C), then the early end.
   **M-FSK: a short end sound** (the author 2026-12-19, open, after the early hint; M-FSK
   only: the other modems end with their postamble): ~0.3 s after the last block, so a
   person hears the transmission is over (a half-duplex radio's "roger beep"); the receiver

@@ -14,6 +14,10 @@
 //!   after done        the blocks that follow a complete transmission without a gap (its
 //!                     repair blocks: a one-packet text goes out in 2) are skipped without a
 //!                     word; the same picture after a gap of END_BLOCKS lengths: Repeat
+//!   a hint            Hint: a block's start seen in its first two Costas arrays (mfsk::Hint,
+//!                     DESIGN E72) while no transmission is open: fsk256's long block says
+//!                     itself ~10 s after its start instead of ~36 s. One per block: none
+//!                     until the hinted block's end, none in a finished transmission's tail
 //!   a short block     (PROTOCOL 19.5) its record's text, made into the object the apps
 //!                     send for a text (filedata::wrap(text, "message.txt", text)), as a
 //!                     transmission of one block: the same events and "done" as a long
@@ -102,6 +106,8 @@ pub(crate) struct MfskListener {
     /// the record of the last short text received complete: the id (its CRC-16) alone
     /// could match another text (1 in 65 536), the bytes cannot
     done_record: Vec<u8>,
+    /// where the last hinted block ends: no other hint before then
+    hint_until: i64,
 }
 
 impl Default for MfskListener {
@@ -147,7 +153,7 @@ fn short_packets(text: &str, image_id: u16) -> (BlockHeader, Vec<Packet>) {
 impl MfskListener {
     pub fn new(ultra: bool) -> MfskListener {
         MfskListener { live: mfsk::Live::new(), ultra, fed: 0, session: None, done_image: None, tail: None,
-                       done_record: Vec::new() }
+                       done_record: Vec::new(), hint_until: 0 }
     }
 
     /// A transmission is open.
@@ -161,6 +167,9 @@ impl MfskListener {
         self.fed += x.len() as i64;
         for f in found {
             self.block(f, out);
+        }
+        for h in self.live.take_hints() {
+            self.hint(h, out);
         }
         let ended = self.session.as_ref()
             .is_some_and(|s| self.fed > s.end + END_BLOCKS * mfsk::block_samples(s.sf, s.block) as i64);
@@ -177,6 +186,19 @@ impl MfskListener {
         if self.session.is_some() {
             self.finish(out);
         }
+    }
+
+    /// A block's start seen early: said only while no transmission is open (its blocks
+    /// say more), outside a finished transmission's tail, once per block.
+    fn hint(&mut self, h: mfsk::Hint, out: &mut Out) {
+        let len = mfsk::block_samples(h.sf, h.block) as i64;
+        let in_tail = self.tail.is_some_and(|(_, _, sf, end)| sf == h.sf && h.start <= end + END_BLOCKS * len);
+        if self.session.is_some() || in_tail || h.start < self.hint_until {
+            return;
+        }
+        self.hint_until = h.start + len;
+        out.emit(Event::Hint { modem: mfsk::name_of(h.sf, self.ultra).to_string(), start: h.start, end: h.start + len,
+                               freq_offset_hz: h.offset_hz, score: h.score });
     }
 
     /// One decoded block.
@@ -418,6 +440,39 @@ mod tests {
         assert!(shown.len() >= k - 2, "{} partial events for {k} symbols", shown.len());
         assert!(shown.windows(2).all(|w| w[0] <= w[1]), "{shown:?}");
         assert!(shown[shown.len() / 2] > t.len() / 4, "{shown:?} of {}", t.len());
+    }
+
+    /// The early hint (DESIGN E72): a transmission of several blocks after 5 s of noise
+    /// (signal 10 dB over fsk16's threshold): its first block is hinted once, before it
+    /// decodes, at its start, with its end; the later blocks (a transmission open) and the
+    /// noise give none.
+    #[test]
+    fn the_first_block_is_hinted() {
+        let t: String = (0..40).map(|i| format!("line {i}\n")).collect();
+        let text = crate::filedata::wrap(t.as_bytes(), "message.txt", true, false, false);
+        let l = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+        let mut x = vec![0.0; 5 * 48000];
+        x.extend(signal(&[&text], &l, CODEC_FILE, "fsk16"));
+        x.extend(vec![0.0; 3 * 48000]);
+        let power = 0.5; // (the tones' power)
+        let x = crate::channel::Channel::run(crate::channel::ChannelParams {
+            snr_db: Some(4.0), signal_power: power, clock_ppm: 30.0, seed: 72, ..Default::default() }, &x);
+        let (ev, done) = receive(&x);
+        assert!(done.len() == 1 && done[0].result.as_ref().unwrap().ok());
+        let hints: Vec<(usize, i64, i64, String)> = ev.iter().enumerate().filter_map(|(i, e)| match e {
+            StreamEvent::Rx(Event::Hint { modem, start, end, .. }) => Some((i, *start, *end, modem.clone())),
+            _ => None,
+        }).collect();
+        let (first, start) = ev.iter().enumerate().find_map(|(i, e)| match e {
+            StreamEvent::Rx(Event::Preamble { start, header: Some(_), .. }) => Some((i, *start)),
+            _ => None,
+        }).unwrap();
+        assert_eq!(hints.len(), 1, "{hints:?}");
+        let (i, s, e, modem) = &hints[0];
+        assert!(*i < first, "the hint after the block");
+        assert_eq!(modem, "fsk16");
+        assert!((s - start).abs() <= 2 * mfsk::samples_per_symbol(4) as i64, "hint at {s}, block at {start}");
+        assert_eq!(e - s, mfsk::block_samples(4, Block::Long) as i64);
     }
 
     /// A one-packet text too long for a short record (30 letters) on fsk16: sent in ONE

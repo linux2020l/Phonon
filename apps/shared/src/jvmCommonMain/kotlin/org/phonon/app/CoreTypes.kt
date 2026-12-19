@@ -374,6 +374,12 @@ sealed interface RxEvent {
                                     val rows: List<List<kotlinx.serialization.json.JsonPrimitive>> = emptyList()) : RxEvent
     /** a picture received complete before is heard again: skipped, nothing new in it */
     @Serializable data class Repeat(@kotlinx.serialization.SerialName("image_id") val imageId: Int = 0) : RxEvent
+    /** an M-FSK block's start seen early, before anything decodes (the core's DESIGN E72):
+     *  its modem, start and end (s of audio, as [Preamble.t]), the tuning offset, the Hz it
+     *  occupies [lo, hi]. A hint only: nothing decoded by [end] = it was nothing */
+    @Serializable data class Hint(val modem: String = "", val t: Double = 0.0, val end: Double = 0.0,
+                                  val df: Double = 0.0, val score: Double = 0.0,
+                                  val band: List<Double>? = null) : RxEvent
     /** a part received partly */
     @Serializable data class Partial(val obj: Int = 0) : RxEvent
     /** a part complete */
@@ -400,6 +406,7 @@ sealed interface RxEvent {
             "codeword_failed" -> CoreJson.decodeFromString<CodewordFailed>(json)
             "memory" -> CoreJson.decodeFromString<Memory>(json)
             "repeat" -> CoreJson.decodeFromString<Repeat>(json)
+            "hint" -> CoreJson.decodeFromString<Hint>(json)
             "partial" -> CoreJson.decodeFromString<Partial>(json)
             "object" -> CoreJson.decodeFromString<ObjectDone>(json)
             "analog_progress" -> CoreJson.decodeFromString<AnalogProgress>(json)

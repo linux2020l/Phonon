@@ -938,6 +938,27 @@ pub struct Found {
     pub iterations: u32,
 }
 
+/// The early hint's threshold: the score of a block's first TWO arrays alone (ROADMAP 4), a
+/// block's start reported before the block can decode, for the apps' zoom and progress.
+/// DESIGN E72: never reached on 4 h of white noise (max 3.2), 4.9 h of live audio without
+/// M-FSK (max 7.8) or inside simulated M-FSK transmissions (max 8.3); every block start at
+/// 6 dB over the decode threshold above it. The first array alone is no hint: ordinary
+/// sounds score up to 11.4 on its 7 cells (2-3 capped hits).
+pub const HINT_THRESHOLD: f64 = 8.5;
+/// The arrays the hint scores (the second sits a quarter block in: the hint comes then).
+const HINT_ARRAYS: usize = 2;
+
+/// A block's start seen in its first arrays only (not decoded: a hint, never data).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hint {
+    pub sf: u32,
+    pub block: Block,
+    /// where the block's first symbol starts, in samples of the 48 kHz audio fed (absolute)
+    pub start: i64,
+    pub offset_hz: f64,
+    pub score: f64,
+}
+
 /// A frame above the threshold, not tried yet: its frame, score (capped cells), energy
 /// (the same cells uncapped: only a tie-break) and offset in half bins.
 #[derive(Debug, Clone, Copy)]
@@ -1014,6 +1035,18 @@ pub struct Detector {
     /// energy), each better than the one before, until their group is tried (try_ripe; at
     /// most N_CANDIDATES)
     early: [Vec<(usize, f64, f64)>; 2],
+    /// the early hint, per block (Block as usize): the next frame to score with the first
+    /// HINT_ARRAYS arrays alone (ahead of next_score: their cells end sooner)
+    hint_next: [usize; 2],
+    /// the best frame above the threshold of the run going on, not reported yet
+    hint_best: [Option<(usize, f64, i64)>; 2],
+    /// the last hint reported (frame, score): for an array's length after it, only a
+    /// better frame makes a new one (a plateau of capped cells is one hint; a block's start
+    /// right after a false hint in the data before it is not lost)
+    hint_quiet: [(usize, f64); 2],
+    /// HINT_THRESHOLD (a measurement sets it lower; infinite: no hints)
+    pub hint_threshold: f64,
+    hints: Vec<Hint>,
 }
 
 impl Detector {
@@ -1036,6 +1069,8 @@ impl Detector {
             blk: ((2.0 / t * 4.0).round() as usize).max(16),
             typical: Default::default(), pn: Default::default(), pn_base: 0, next_score: [0, 0],
             pending: [Vec::new(), Vec::new()], quiet_until: 0, early: [Vec::new(), Vec::new()],
+            hint_next: [0; 2], hint_best: [None; 2], hint_quiet: [(0, 0.0); 2],
+            hint_threshold: HINT_THRESHOLD, hints: Vec::new(),
         }
     }
 
@@ -1047,11 +1082,84 @@ impl Detector {
         self.cells[b as usize].iter().map(|x| x.0).max().expect("cells")
     }
 
+    /// The hints found since the last call, in time order per template.
+    pub fn take_hints(&mut self) -> Vec<Hint> {
+        std::mem::take(&mut self.hints)
+    }
+
+    /// The best offset of frame t for these cells: (score = capped mean x ln 2, the same
+    /// uncapped, offset in half bins). Noise alone scores ~1.
+    fn score_cells(&self, t: usize, cells: &[(usize, i64)]) -> (f64, f64, i64) {
+        let m = self.m as i64;
+        let nu = self.nu as i64;
+        let norm = std::f64::consts::LN_2 / cells.len() as f64;
+        // (capped sum, uncapped sum): the capped one decides (E60's threshold); the
+        // uncapped one only breaks ties, where a strong signal fills every cell to the cap
+        // also a quarter symbol off (step 3: blocks back to back were lost)
+        let (mut best, mut best_o) = ((0.0, 0.0), 0);
+        for o in -nu..=nu {
+            let (mut s, mut u) = (0.0f64, 0.0f64);
+            for &(df, d) in cells {
+                let v = self.pn[t + df - self.pn_base][(d + o + m + nu) as usize];
+                s += v.min(CELL_CAP) as f64;
+                u += v as f64;
+            }
+            if (s, u) > best {
+                (best, best_o) = ((s, u), o);
+            }
+        }
+        (best.0 * norm, best.1 * norm, best_o)
+    }
+
+    /// The early hint: every frame whose first HINT_ARRAYS arrays are normalised, scored
+    /// with those arrays alone; the best frame of a run above the threshold is reported once
+    /// EARLY_FRAMES more are scored (or at the end); for an array's length after it, only a
+    /// better one.
+    fn hint_frames(&mut self, end: bool) {
+        if !self.hint_threshold.is_finite() {
+            return;
+        }
+        let avail = self.pn_base + self.pn.len();
+        let bin = BAND_HZ / self.m as f64;
+        let n = K * HINT_ARRAYS;
+        for b in [Block::Long, Block::Short] {
+            let i = b as usize;
+            let reach = self.cells[i][..n].iter().map(|x| x.0).max().expect("cells");
+            loop {
+                let t = self.hint_next[i];
+                let ripe = t + reach < avail;
+                if ripe {
+                    self.hint_next[i] += 1;
+                    if t >= self.quiet_until {
+                        let (score, _, o) = self.score_cells(t, &self.cells[i][..n]);
+                        let (qt, qs) = self.hint_quiet[i];
+                        if score >= self.hint_threshold && (t >= qt + 4 * K || score > qs)
+                            && self.hint_best[i].is_none_or(|(_, s, _)| score > s) {
+                            self.hint_best[i] = Some((t, score, o));
+                        }
+                    }
+                }
+                if let Some((tb, score, o)) = self.hint_best[i] {
+                    if self.hint_next[i] >= tb + EARLY_FRAMES || (end && !ripe) {
+                        self.hints.push(Hint { sf: self.sf, block: b, start: (tb * self.hop * DECIM) as i64,
+                                               offset_hz: o as f64 * bin / 2.0, score });
+                        self.hint_best[i] = None;
+                        self.hint_quiet[i] = (tb, score);
+                    }
+                }
+                if !ripe {
+                    break;
+                }
+            }
+        }
+    }
+
     /// New baseband in; the blocks decoded because of it.
     pub fn push(&mut self, z: &[Complex64]) -> Vec<Found> {
         self.z.extend_from_slice(z);
         self.frames();
         self.normalise(false);
+        self.hint_frames(false);
         let mut out = self.score_and_try(false);
         self.trim();
         out.retain(|f| !f.message.is_empty());
@@ -1061,6 +1169,7 @@ impl Detector {
     /// The end of the audio: the last frames normalised and every candidate tried.
     pub fn flush(&mut self) -> Vec<Found> {
         self.normalise(true);
+        self.hint_frames(true);
         let mut out = self.score_and_try(true);
         out.retain(|f| !f.message.is_empty());
         out
@@ -1120,8 +1229,6 @@ impl Detector {
 
     /// Score every frame whose block is normalised; try the candidates that are ripe.
     fn score_and_try(&mut self, end: bool) -> Vec<Found> {
-        let m = self.m as i64;
-        let nu = self.nu as i64;
         let mut out = Vec::new();
         loop {
             let avail = self.pn_base + self.pn.len();
@@ -1134,27 +1241,9 @@ impl Detector {
                 scored = true;
                 self.next_score[b as usize] += 1;
                 if t >= self.quiet_until {
-                    let cells = &self.cells[b as usize];
-                    let norm = std::f64::consts::LN_2 / cells.len() as f64;
-                    // (capped sum, uncapped sum): the capped one decides (E60's threshold);
-                    // the uncapped one only breaks ties, where a strong signal fills every
-                    // cell to the cap also a quarter symbol off (step 3: blocks back to back
-                    // were lost)
-                    let (mut best, mut best_o) = ((0.0, 0.0), 0);
-                    for o in -nu..=nu {
-                        let (mut s, mut u) = (0.0f64, 0.0f64);
-                        for &(df, d) in cells {
-                            let v = self.pn[t + df - self.pn_base][(d + o + m + nu) as usize];
-                            s += v.min(CELL_CAP) as f64;
-                            u += v as f64;
-                        }
-                        if (s, u) > best {
-                            (best, best_o) = ((s, u), o);
-                        }
-                    }
-                    let score = best.0 * norm;
+                    let (score, energy, o) = self.score_cells(t, &self.cells[b as usize]);
                     if score >= THRESHOLD {
-                        self.pending[b as usize].push(Candidate { t, score, energy: best.1 * norm, o: best_o });
+                        self.pending[b as usize].push(Candidate { t, score, energy, o });
                     }
                 }
             }
@@ -1382,6 +1471,18 @@ impl Live {
     pub fn feed(&mut self, x: &[f64]) -> Vec<Found> {
         let z = self.baseband.process(x);
         self.detectors.iter_mut().flat_map(|d| d.push(&z)).collect()
+    }
+
+    /// The hints of every mode since the last call (Detector::take_hints).
+    pub fn take_hints(&mut self) -> Vec<Hint> {
+        self.detectors.iter_mut().flat_map(|d| d.take_hints()).collect()
+    }
+
+    /// The hint threshold of every mode (a measurement sets it lower: DESIGN E72).
+    pub fn set_hint_threshold(&mut self, t: f64) {
+        for d in &mut self.detectors {
+            d.hint_threshold = t;
+        }
     }
 
     pub fn flush(&mut self) -> Vec<Found> {

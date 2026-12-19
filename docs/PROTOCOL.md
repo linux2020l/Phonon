@@ -1130,6 +1130,14 @@ received from any one of its blocks.
   own candidates and groups (half its own block). A decoded block of either kind makes no
   new candidates of either over its span, and the other kind's candidates inside it are
   dropped. A short block right after a long one may be reported before it.
+- An early hint (DESIGN E72): each template also scores every frame with its first TWO
+  arrays alone (14 cells, the same score) as soon as they are heard; the best frame of a
+  run at or above 8.5 (none on 4 h of white noise, 4.9 h of live audio without M-FSK, or
+  inside simulated M-FSK transmissions; every block at 6 dB over its threshold) is a hint,
+  reported when no transmission is open and outside a finished transmission's tail, once
+  per block: its modem, start, end and offset, ~1/4 block after the start (fsk256's long
+  block ~10 s instead of ~36 s). A hint is not data: nothing decoded by its end = nothing.
+  The first array alone is no hint (ordinary sounds score up to 11.4 on its 7 cells).
 - A block's packet joins its transmission (its image_id, mode and round); events as the
   other modems: Preamble (with a header made from header C), Block, Packet, Object /
   Partial; Layout once known, the object events held until then. "Done": every object

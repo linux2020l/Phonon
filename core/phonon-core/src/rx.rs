@@ -292,6 +292,11 @@ pub enum Event {
     /// a picture this band received complete is heard again (a beacon, "send again", the
     /// same picture once more): skipped, nothing new in it; once per segment header heard
     Repeat { image_id: u16 },
+    /// an M-FSK block's start seen in its first two Costas arrays, before the block can
+    /// decode (mfsk::Hint; no transmission open): its modem, where it starts and ends
+    /// (samples of the audio fed), the tuning offset, the score. A hint, never data: if no
+    /// block decodes by its end, it was nothing
+    Hint { modem: String, start: i64, end: i64, freq_offset_hz: f64, score: f64 },
 }
 
 /// What the receiver has collected so far, over all parts and segments (_RxState).
