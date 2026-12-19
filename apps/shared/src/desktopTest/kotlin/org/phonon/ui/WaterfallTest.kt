@@ -51,6 +51,43 @@ class WaterfallTest {
         return b
     }
 
+    /** A zoom draws the rows on the screen again from the samples heard (live 2026-12-20: an
+     *  empty picture that filled a row at a time looked like a zoom 7 s late): 9 s of noise
+     *  with a 1500 Hz tone from 6 s, zoomed at 9 s: every row drawn at once, the tone only in
+     *  the rows of the last 3 s (60 at 20 rows a second), in the column it belongs to. */
+    @Test
+    fun zoomRedrawsTheHistory() {
+        val s = Settings(fftSize = 2048, waterfallBand = "auto", waterfallRowsPerS = 20)
+        val m = WaterfallModel()
+        val r = java.util.Random(3)
+        fun audio(n: Int, from: Int): ByteArray {
+            val b = ByteArray(n * 2)
+            for (i in 0 until n) {
+                val t = from + i
+                val v = (r.nextGaussian() * 300 + if (t >= 6 * 48000) 8000 * Math.sin(2 * Math.PI * 1500 * t / 48000) else 0.0)
+                    .toInt().coerceIn(-32768, 32767)
+                b[2 * i] = v.toByte(); b[2 * i + 1] = (v shr 8).toByte()
+            }
+            return b
+        }
+        var t = 0
+        while (t < 9 * 48000) { m.push(audio(4800, t), s); t += 4800 }
+        m.autoBand = doubleArrayOf(400.0, 2600.0)
+        m.push(ByteArray(0), s)                 // the next piece of audio sees the band
+        assertEquals(70.0, m.view.lo, 1e-9)
+        val px = m.pixels().argb
+        val blank = 0xFF020805.toInt()
+        val col = ((1500 - 70) / (2930.0 - 70) * m.cols).toInt()
+        val bright = { p: Int -> (p shr 8 and 0xFF) > 150 }      // the phosphor palette's green
+        val drawn = (0 until m.rows).count { row -> (0 until m.cols).any { px[row * m.cols + it] != blank } }
+        assertEquals(m.rows, drawn, "rows drawn after the zoom")
+        val toneRows = (0 until m.rows).filter { row -> bright(px[row * m.cols + col]) }
+        // newest row on top: rows 0 .. ~59 hold the tone (a row's 171 ms window: +-4 rows at its start)
+        assertTrue(toneRows.isNotEmpty() && toneRows.first() == 0, "tone in the newest row")
+        assertTrue(toneRows.last() in 56..64, "tone starts ${toneRows.last()} rows back, expected ~60")
+        assertTrue(toneRows.size >= 56, "tone in ${toneRows.size} rows")
+    }
+
     /** Auto zoom: narrow's band (400-2600 Hz) fills the width with a margin, a finer FFT,
      *  and a 1500 Hz tone lands in its column; the band's end = full 0-24 kHz again. */
     @Test

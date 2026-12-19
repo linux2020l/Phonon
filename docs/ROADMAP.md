@@ -125,9 +125,28 @@ phone; `NewUiActivity` -> `MainActivity` (all in section 4).
 - **PC receive screen layout** (the author, 2026-12-18): the packets' panel sits where the
   phone has it, while the PC window has much more room below it; place it for the PC.
   Not urgent. A UI change: design first (look at it with the author on a screenshot).
-- **Final UI polish**; UI v2 (the mockup's look, `org.phonon.ui2`) is paused until the
-  author decides; the loser of v1 / v2 is deleted then (snapshot "UI v2"). At its very end:
-  details and icons to redraw, which look better in the mockup artifact (the author lists them).
+- **UI v2 the only one** (the author 2026-12-20: v2's receive screen is better, v1 has
+  things to take; decided: v2 stays, v1 goes). Since 2026-12-04 v1 got ~30 changes, v2 4
+  (the author had v1 open; 343dab6's M-FSK line went into v2 only and never showed on the
+  phone). Only the shell and the Receive screen differ (`Main.kt`: PhononApp2 +
+  ReceiveScreen2; Transmit, Settings, Keys, Channel shared). Into v2, one at a time, each
+  checked on a phone screenshot: (1) the constellation on the waterfall's panel
+  (`ScopePanel`: a tap switches, shown by itself after a reception); (2) the packet strip in
+  the status card (fixed height, FEC-margin colours, pale late packets, "412/495" under each
+  part's K) instead of v2's packet map card; (3) the lines over the arriving part (amber exact
+  rows, white landing line; AV1: one still white line); (4) a text message in the picture's
+  panel, grey while it arrives, white when checked; (5) the panel stays when a file arrives
+  (its name in it; v2 removes it and the screen jumps, layout check L8); (6) the PC: picture
+  full height, no packet map under it (2026-12-14: the packets shown twice); (7) no empty
+  file card for a complete text. v2 keeps its own: the M-FSK line, the shield signature box,
+  icons in the saved list, the preamble log folded on the phone, the dock. **Open (the
+  author)**: the lines under the meters: v1 has none (the author 2026-12-14: they repeated
+  the lamps), v2 up to four (SNR margin, core text, M-FSK, progress): (a) the M-FSK line
+  only, (b) all as v2, (c) M-FSK in the lamps (lamp "fsk64", "data" 3/12), no lines; the
+  author's other wishes for v2 added here. Then v1 deleted (`ReceiveScreen.kt`, `PhononApp`,
+  the Settings switch) and its tests moved. After it: the final polish below.
+- **Final UI polish**: at its very end details and icons to redraw, which look better in
+  the mockup artifact (the author lists them).
 - **APK + live checks + checkpoint tag TX-8 / RX-18** (with the phone): HARDWARE_TESTS 4,
   including the notifications' phone check (notifications done 2026-12-05: `Notices`,
   Android `TransmitService` + `ReceivedNotice`, the PC tray, toasts and taskbar bar).
@@ -145,8 +164,8 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
 
 | item | status |
 |---|---|
-| new Compose screens, EN + UK | in use on both platforms; UI rework ongoing; UI v2 paused |
-| **final UI polish** (the author: in 1.0, 2026-12-04) | open: section 1 (lower priority); before it the author decides UI v1 or v2 (the other is deleted); the UI tests cover every screen |
+| new Compose screens, EN + UK | in use on both platforms; UI v2 the only one (section 1), v1 deleted after |
+| **final UI polish** (the author: in 1.0, 2026-12-04) | open: section 1 (lower priority); decided 2026-12-20: UI v2 stays, v1's features move into it, then v1 is deleted (section 1 "UI v2 the only one"); the UI tests cover every screen |
 | classic SSTV, main modes | done (40 modes, live) |
 | channel test with a verdict (snapshot 24) | Channel screen and verdict in the apps; verdict levels proven on live recordings (24.3): open, needs the ladder recording (every modem at stepped levels: real SNR curves instead of E29's single marks); in 1.0 only levels 1 guaranteed, 2 reliable live and 4 at the edge (level 3 "maximum with Try harder" comes with Try harder, after 1.0) |
 | airtime estimate, crop, simple callsign on the picture | done |
@@ -467,8 +486,18 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   made per ~2 s block of frames, so nothing is scored before its block is complete (~2 s
   added to the hint and to every decode). Proposed: a causal reference (the previous ~2 s
   for the new frames), false starts and thresholds measured again (E60 / E72); a coarser
-  early sign for weak signals measured separately. First ask the author which modem and
-  how many seconds they saw (an app-side delay if more than the core's).
+  early sign for weak signals measured separately. **2026-12-20** (the author: fsk64,
+  "~15 s by feel", laptop -> phone): the core hinted 4.9 s after the start (second array
+  a quarter block in, ~3.1 s, + the ~2 s reference), the first block 12.9 s; live with
+  screenshots every 0.5 s: zoomed at +5.5 s but EMPTY (a band change cleared the waterfall),
+  full only at +12 s = "the zoom with the first block". Fixed: a band change draws the
+  rows again from the last 8 s of audio (`Waterfall.kt` redraw, WaterfallTest). The phone
+  showed no "block in N s" line: it runs UI v1, the line is in v2 only (section 1 "UI v2
+  the only one"). Next (the author 2026-12-20): faster by tiers: a strong signal hinted by
+  the FIRST array alone at a high threshold (E72: ordinary sounds reach 11.4 on it, the cap
+  20: the margin to measure), two arrays as now, a weak one zoomed with its first or second
+  block (the author: fine at the edge); together with the causal reference, else every hint
+  still waits ~2 s. RX only; measured with `mfsk_hint` noise / signal / corpus first.
   **Echo-resistant modems: frequency hopping, the echo used (RAKE)** (the author
   2026-12-20, NEXT, a new session; design first, prior art first: JANUS (NATO, FH-BFSK, 13
   hops), WHOI Micromodem FH-FSK): (1) measure the room's power-delay profile and the energy

@@ -136,6 +136,13 @@ class WaterfallModel(val cols: Int = 480, val rows: Int = 160) {
     private var pos = 0                         // where the next sample goes = the oldest one
     private var have = 0
     private var sinceRow = 0
+    // the last HISTORY samples as 16-bit (0.8 MB, 8 s): a new band draws the rows on the
+    // screen again from them, so a zoom shows the signal at once, its start included, instead
+    // of an empty picture that fills a row at a time (live 2026-12-20: zoomed at +5.5 s, full
+    // only at +12 s, i.e. with the first block). Bounded: older rows of a slow speed stay blank.
+    private val hist = ShortArray(HISTORY)
+    private var histPos = 0                     // where the next sample goes
+    private var histHave = 0                    // samples in hist (at most HISTORY)
     private var floor = -100.0
     // per FFT size (setup): Hann window, cos / sin of 2 pi j / n, work arrays
     private var win = DoubleArray(0)
@@ -161,18 +168,25 @@ class WaterfallModel(val cols: Int = 480, val rows: Int = 160) {
     @Synchronized
     fun push(pcm: ByteArray, s: Settings) {
         val v = View.of(s, autoBandAt(System.nanoTime()), cols)
+        val hop = 48000 / s.waterfallRowsPerS.coerceIn(1, 100)
+        var changed = false
         if (v != view) {
-            // another scale: the old rows would be read at the wrong frequencies, so they go
-            if (v.lo != view.lo || v.hi != view.hi) { img.fill(0xFF020805.toInt()); newView = true }
+            val band = v.lo != view.lo || v.hi != view.hi
             view = v
+            if (ring.size != v.n) setup(v.n)
+            // another scale: the old rows would be read at the wrong frequencies, so they are
+            // drawn again from the samples heard
+            if (band) { redraw(s, hop); changed = true }
         }
         val n = v.n
         if (ring.size != n) setup(n)
-        val hop = 48000 / s.waterfallRowsPerS.coerceIn(1, 100)
-        var changed = false
         var i = 0
         while (i + 1 < pcm.size) {
-            ring[pos] = ((pcm[i].toInt() and 0xFF) or (pcm[i + 1].toInt() shl 8)) / 32768.0
+            val x = (pcm[i].toInt() and 0xFF) or (pcm[i + 1].toInt() shl 8)
+            hist[histPos] = x.toShort()
+            if (++histPos == HISTORY) histPos = 0
+            if (histHave < HISTORY) histHave++
+            ring[pos] = x / 32768.0
             if (++pos == n) pos = 0
             if (have < n) have++
             if (++sinceRow >= hop && have == n) { sinceRow = 0; row(s); changed = true }
@@ -185,6 +199,36 @@ class WaterfallModel(val cols: Int = 480, val rows: Int = 160) {
         val n = ring.size
         // oldest sample first (it sits at pos), windowed
         for (k in 0 until n) { val j = pos + k; re[k] = ring[if (j >= n) j - n else j] * win[k]; im[k] = 0.0 }
+        rowOfRe(s)
+    }
+
+    /** A new band: the picture cleared, then every row it can hold drawn again from [hist],
+     *  oldest first, at the times the rows came (the last one [sinceRow] samples ago, one
+     *  every [hop]); the ring refilled with the newest samples, so the next row follows on.
+     *  Once per band change: at most [rows] FFTs. */
+    private fun redraw(s: Settings, hop: Int) {
+        img.fill(0xFF020805.toInt())
+        newView = true                          // the first row drawn sets the noise floor
+        val n = ring.size
+        val end = histHave - sinceRow           // samples up to the last row, counted in hist
+        val count = if (end < n) 0 else minOf(rows, (end - n) / hop + 1)
+        for (age in count - 1 downTo 0) {
+            // this row's window: n samples ending `sinceRow + age * hop` before the newest
+            val start = histPos - sinceRow - age * hop - n
+            for (k in 0 until n) { re[k] = histAt(start + k) / 32768.0 * win[k]; im[k] = 0.0 }
+            rowOfRe(s)
+        }
+        // the ring = the newest n samples (oldest at pos = 0)
+        val m = minOf(n, histHave)
+        for (k in 0 until n) ring[k] = if (k < n - m) 0.0 else histAt(histPos - n + k) / 32768.0
+        pos = 0; have = m
+    }
+
+    private fun histAt(i: Int): Short = hist[((i % HISTORY) + HISTORY) % HISTORY]
+
+    /** One row from the windowed samples in [re] (im = 0): the FFT, dB per column, the colours. */
+    private fun rowOfRe(s: Settings) {
+        val n = ring.size
         fft(re, im, cosT, sinT)
         // dB per column: the strongest bin in each column's slice of the view's band (full:
         // 0..n/2, the same slices as before the zoom)
@@ -238,6 +282,9 @@ class WaterfallModel(val cols: Int = 480, val rows: Int = 160) {
     fun spectrumNow(): DoubleArray = spectrum.copyOf()
 
     companion object {
+        /** Samples kept for [redraw] (0.8 MB as 16-bit): 160 rows at 20 rows a second (the
+         *  default speed, 8 s) plus the oldest row's own window (the largest FFT). */
+        const val HISTORY = 160 * 2400 + View.MAX_N
         private val cache = HashMap<String, IntArray>()
 
         fun palette(name: String): IntArray = cache.getOrPut(name) {
