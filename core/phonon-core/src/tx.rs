@@ -101,6 +101,10 @@ pub struct TxParams {
     /// None = auto (postamble_kind), Some(true) = always, Some(false) = never
     pub postamble: Option<bool>,
     pub lead_in_s: f64,
+    /// The end sound after an audible M-FSK transmission (end_sound; on by default, TX-25):
+    /// a person hears that it is over. The other modems end with their postamble; the ultra
+    /// ones are not heard.
+    pub end_sound: bool,
     /// A PAPR target for the data blocks instead of the modem's default (ofdm::
     /// default_papr_db); None = the default. For live A/B tests of the targets only
     /// (abtest.py plan "papr", DECISIONS B7): the apps never set it. The headers keep their
@@ -133,7 +137,7 @@ impl TxParams {
             modem: modem.to_string(), fec, depth: 4, auto_depth: !matches!(depth, Some(d) if d > 0), repair_fraction: repair.unwrap_or_else(|| default_repair(modem)),
             auto_repair: repair.is_none(),
             fm_emphasis_comp: false, robust_preview: true, sequential: true, postamble: None, lead_in_s: 0.0,
-            papr_db: None, rv: 0,
+            end_sound: true, papr_db: None, rv: 0,
         };
         p.depth = match depth {
             _ if mfsk => 1,
@@ -241,7 +245,8 @@ impl TxParams {
         let lead = self.lead_in_samples() + if self.lead_in_s != 0.0 { (GAP_S * SR) as usize } else { 0 };
         if self.mfsk_sf().is_some() {
             // no preambles, headers or postamble: the blocks back to back (E60)
-            return LEAD_SILENCE_S + TAIL_SILENCE_S + lead as f64 / SR + (n_blocks * self.block_samples()) as f64 / SR;
+            return LEAD_SILENCE_S + TAIL_SILENCE_S + lead as f64 / SR
+                + (n_blocks * self.block_samples() + self.end_sound_samples()) as f64 / SR;
         }
         let n_segments = n_blocks.div_ceil(self.blocks_per_segment());
         let kind = if last { self.postamble_kind() } else { None };
@@ -256,6 +261,16 @@ impl TxParams {
         let fec = format!("LDPC({},{})", ldpc::N, self.ldpc_k());
         let repair = if self.repair_fraction != 0.0 { format!(", +{:.0}% repair", self.repair_fraction * 100.0) } else { String::new() };
         format!("{}, {fec}, D={}{repair}", self.modem, self.depth)
+    }
+
+    /// Samples the end sound adds (its quiet before it included): 0 when off, for a modem
+    /// other than an audible M-FSK one.
+    pub fn end_sound_samples(&self) -> usize {
+        if self.end_sound && self.mfsk_sf().is_some() && !crate::receiver::is_ultra(&self.modem) {
+            (END_SOUND_GAP_S * SR) as usize + end_sound().len()
+        } else {
+            0
+        }
     }
 
     pub fn lead_in_samples(&self) -> usize {
@@ -531,6 +546,30 @@ pub fn segment_label(h: &header::Header) -> String {
     format!("{text} of {}, ~{left:.0} s left", h.total_blocks)
 }
 
+/// Quiet between an M-FSK transmission's last block and its end sound.
+pub const END_SOUND_GAP_S: f64 = 0.1;
+
+/// The M-FSK end sound (PROTOCOL 19.4, transmitter policy, TX-25; DESIGN E72, the author
+/// chose it 2026-12-19 among 4): 1800 Hz for 120 ms, 20 ms quiet, 1200 Hz for 160 ms, each
+/// with 8 ms raised-cosine fades, at the tones' level (raw amplitude 1, as mfsk::modulate).
+/// Two different tones, not a steady carrier (a carrier gave a false SSTV VIS, run 34);
+/// no detector takes it for a start (tests). The receiver needs none.
+pub fn end_sound() -> Vec<f64> {
+    let tone = |f: f64, s: f64| -> Vec<f64> {
+        let n = (s * SR).round() as usize;
+        let r = (0.008 * SR) as usize;
+        (0..n).map(|i| {
+            let w = if i < r { 0.5 - 0.5 * (PI * i as f64 / r as f64).cos() }
+                    else if i >= n - r { 0.5 - 0.5 * (PI * (n - 1 - i) as f64 / r as f64).cos() } else { 1.0 };
+            w * (2.0 * PI * f * i as f64 / SR).sin()
+        }).collect()
+    };
+    let mut x = tone(1800.0, 0.12);
+    x.extend(vec![0.0; (0.02 * SR) as usize]);
+    x.extend(tone(1200.0, 0.16));
+    x
+}
+
 /// The optional lead-in tone before the first preamble (PROTOCOL 3.1), with short fades.
 pub fn lead_in_tone(n: usize) -> Vec<f64> {
     let mut x: Vec<f64> = (0..n).map(|i| LEAD_IN_AMPLITUDE * (2.0 * PI * LEAD_IN_HZ * i as f64 / SR).sin()).collect();
@@ -651,6 +690,8 @@ pub fn airtime_objects(objects: &[&[u8]], l: &Layout, p: &TxParams, more: usize,
         let sync = |k| sync_samples(k) as usize; // a sync signal's length (never negative)
         total += n_segments * sync(pp.header_kind()) + kind.map_or(0, sync) + n_blocks * pp.block_samples();
     }
+    // (after the last part, as TxStream)
+    total += part_list.last().map_or(0, |q| q.params.end_sound_samples());
     Ok(total as f64 / SR)
 }
 
@@ -747,8 +788,9 @@ mod tests {
         // a picture's layout is not a file
         let pic = crate::header::Layout { mode: 1, width: 64, height: 32, cols: 1, rows: 1 };
         assert_eq!(super::short_record(&[&text], &pic, &p("fsk16")), None);
-        // the airtime counts the short block: 0.6 s of silence + 1.376 s
+        // the airtime counts the short block: 0.6 s of silence + 1.376 s + the end sound
+        // (TX-25: 0.1 s quiet + 0.3 s)
         let t = super::airtime_objects(&[&text], &l, &p("fsk16"), 0, super::MORE_FRACTION).unwrap();
-        assert!((t - (0.6 + 1.376)).abs() < 1e-9, "{t}");
+        assert!((t - (0.6 + 1.376 + 0.4)).abs() < 1e-9, "{t}");
     }
 }

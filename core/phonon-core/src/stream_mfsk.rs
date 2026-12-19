@@ -10,7 +10,10 @@
 //!                     soon as its first object tells it, mfsk::file_layout); a receiver
 //!                     that began in the middle holds the object events until then
 //!   done              every object complete, the round's last block, another
-//!                     transmission, or no block for END_BLOCKS block lengths
+//!                     transmission, no block for END_BLOCKS block lengths, or (the early
+//!                     end, ROADMAP 4) the next block's first two arrays missing where it
+//!                     would start: their score (mfsk::Probe) under ABSENT_SCORE, ~1/4 block
+//!                     after the last block instead of 2 block lengths (fsk256 ~11 s, not 72)
 //!   after done        the blocks that follow a complete transmission without a gap (its
 //!                     repair blocks: a one-packet text goes out in 2) are skipped without a
 //!                     word; the same picture after a gap of END_BLOCKS lengths: Repeat
@@ -40,6 +43,11 @@ use crate::stream::{Done, PostStats, StreamEvent};
 /// No block for this many block lengths after the last one: the transmission ended. (The
 /// detector reports a block about half a block after its end, E60: 2 lengths leave room.)
 pub const END_BLOCKS: i64 = 2;
+
+/// The early end: the next block's first two arrays score under this where it would start:
+/// none there. DESIGN E72 (40 trials a point): a block scores >= 2.0 even 3 dB under its
+/// decode threshold, noise alone < 1.5 in 78-95 % of places (above: the usual wait).
+pub const ABSENT_SCORE: f64 = 1.6;
 
 /// What the listener reports into: the stream's events (somebody listens) or its results.
 pub(crate) struct Out<'a> {
@@ -170,6 +178,14 @@ impl MfskListener {
         }
         for h in self.live.take_hints() {
             self.hint(h, out);
+        }
+        for p in self.live.take_probes() {
+            // (a probe whose block decoded meanwhile, or of another transmission, is old)
+            let gone = self.session.as_ref().is_some_and(|s| s.sf == p.sf && s.block == p.block && s.end == p.start)
+                && p.score < ABSENT_SCORE;
+            if gone {
+                self.finish(out);
+            }
         }
         let ended = self.session.as_ref()
             .is_some_and(|s| self.fed > s.end + END_BLOCKS * mfsk::block_samples(s.sf, s.block) as i64);
@@ -311,6 +327,9 @@ impl MfskListener {
         };
         if complete || h.last {
             self.finish(out);
+        } else {
+            // where the next block would start: is it there? (the early end, feed)
+            self.live.probe(f.sf, f.start + len, f.offset_hz, f.block);
         }
     }
 
@@ -475,6 +494,101 @@ mod tests {
         assert_eq!(e - s, mfsk::block_samples(4, Block::Long) as i64);
     }
 
+    /// The early end (ROADMAP 4): an fsk64 transmission cut off after its second block, noise
+    /// after it: its "done" (incomplete) comes ~1/4 block after the cut, once the next
+    /// block's first two arrays are missing where it would start, not after END_BLOCKS
+    /// block lengths (23.6 s).
+    #[test]
+    fn a_transmission_cut_off_ends_early() {
+        let t: String = (0..300).map(|i| format!("line {i}\n")).collect();
+        let text = crate::filedata::wrap(t.as_bytes(), "message.txt", true, false, false);
+        let l = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+        let full = signal(&[&text], &l, CODEC_FILE, "fsk64");
+        let (ev, _) = receive(&full);
+        let start0 = ev.iter().find_map(|e| match e {
+            StreamEvent::Rx(Event::Preamble { start, header: Some(h), .. }) if h.first_block == 0 => Some(*start),
+            _ => None,
+        }).unwrap();
+        let len = mfsk::block_samples(6, Block::Long) as i64;
+        let cut = (start0 + 2 * len) as usize;
+        assert!(full.len() > cut + len as usize, "at least 3 blocks");
+        let mut x = full[..cut].to_vec();
+        x.extend(vec![0.0; 30 * 48000]);
+        let x = crate::channel::Channel::run(crate::channel::ChannelParams {
+            snr_db: Some(0.0), signal_power: 0.5, clock_ppm: 30.0, seed: 73, ..Default::default() }, &x);
+        let mut rx = StreamReceiver::new(true, false, None);
+        let mut fed = 0usize;
+        let mut done_at = None;
+        for piece in x.chunks(4800) {
+            rx.feed(piece);
+            fed += piece.len();
+            if rx.take_events().iter().any(|e| matches!(e, StreamEvent::Done(d) if d.result.as_ref().is_some_and(|r| !r.ok()))) {
+                done_at = Some(fed);
+                break;
+            }
+        }
+        let after = done_at.expect("a done before the audio's end") as f64 - cut as f64;
+        let secs = after / 48000.0;
+        println!("done {secs:.1} s after the cut (block {:.1} s)", len as f64 / 48000.0);
+        assert!(after < 0.25 * len as f64 + 4.0 * 48000.0, "done {secs:.1} s after the cut");
+    }
+
+    /// The end sound (TX-25, tx::end_sound): after an audible M-FSK transmission, in the
+    /// airtime, off when switched off, never on an ultra modem; the text still arrives.
+    #[test]
+    fn the_end_sound_after_an_mfsk_text() {
+        let text = crate::filedata::wrap("CQ CQ de Phonon, a text in one block or two".as_bytes(), "message.txt", true, false, false);
+        let l = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+        let sound = (crate::tx::END_SOUND_GAP_S * 48000.0) as usize + crate::tx::end_sound().len();
+        let build = |modem: &str, on: bool| {
+            let mut p = TxParams::new(modem, None, None, None).unwrap();
+            p.end_sound = on;
+            let x = TxStream::new(&[&text], &l, CODEC_FILE, &p, 0, MORE_FRACTION).unwrap().collect().unwrap().0;
+            let air = crate::tx::airtime_objects(&[&text], &l, &p, 0, MORE_FRACTION).unwrap();
+            assert_eq!(x.len(), (air * 48000.0).round() as usize, "{modem} {on}: the airtime is the signal's length");
+            x
+        };
+        let (on, off) = (build("fsk16", true), build("fsk16", false));
+        assert_eq!(on.len(), off.len() + sound);
+        // the sound itself: the last 0.3 s before the tail's silence, at the tones' level
+        let tail = (crate::tx::TAIL_SILENCE_S * 48000.0) as usize;
+        let s = &on[on.len() - tail - crate::tx::end_sound().len()..on.len() - tail];
+        let peak = s.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+        assert!((peak - crate::tx::AMPLITUDE).abs() < 0.01, "peak {peak}");
+        assert_eq!(build("ultra-fsk16", true).len(), build("ultra-fsk16", false).len());
+        let (_, done) = receive(&on);
+        assert!(done.len() == 1 && done[0].result.as_ref().unwrap().ok());
+    }
+
+    /// No detector takes the end sound for a start: 20 of them, 1 s apart, clean, 20 dB and
+    /// 0 dB over white noise, through the stream receiver (every OFDM / FSK band, M-FSK,
+    /// the ultra band) and the SSTV detector with starts without a VIS on.
+    #[test]
+    fn no_detector_takes_the_end_sound_for_a_start() {
+        let sound: Vec<f64> = crate::tx::end_sound().iter().map(|v| v * crate::tx::AMPLITUDE).collect();
+        let mut x = Vec::new();
+        for _ in 0..20 {
+            x.extend(vec![0.0; 48000]);
+            x.extend(&sound);
+        }
+        x.extend(vec![0.0; 48000]);
+        for snr in [None, Some(20.0), Some(0.0)] {
+            let y = crate::channel::Channel::run(crate::channel::ChannelParams {
+                snr_db: snr, signal_power: crate::channel::active_power(&sound), seed: 74, ..Default::default() }, &x);
+            let (ev, done) = receive_bands(&y, true);
+            let starts: Vec<&StreamEvent> = ev.iter()
+                .filter(|e| matches!(e, StreamEvent::Rx(Event::Preamble { .. } | Event::Hint { .. }))).collect();
+            assert!(starts.is_empty() && done.is_empty(), "{snr:?}: {starts:?}");
+            let mut sstv = crate::sstv::Live::new(true);
+            for piece in y.chunks(4800) {
+                sstv.feed(piece);
+            }
+            sstv.flush();
+            let n = sstv.take_events().iter().filter(|e| matches!(e, crate::sstv::LiveEvent::Start(_))).count();
+            assert_eq!(n, 0, "{snr:?}: SSTV starts");
+        }
+    }
+
     /// A one-packet text too long for a short record (30 letters) on fsk16: sent in ONE
     /// long block (tx::one_codeword, DESIGN E62), the file's layout from object 0 alone;
     /// received whole.
@@ -484,8 +598,8 @@ mod tests {
         let l = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
         let x = signal(&[&text], &l, CODEC_FILE, "fsk16");
         let p = TxParams::new("fsk16", None, None, None).unwrap();
-        // 0.6 s of silence + 1 block of 4.304 s
-        assert_eq!(x.len(), (0.6 * 48000.0) as usize + p.block_samples());
+        // 0.6 s of silence + 1 block of 4.304 s + the end sound (TX-25)
+        assert_eq!(x.len(), (0.6 * 48000.0) as usize + p.block_samples() + p.end_sound_samples());
         let (_, done) = receive(&x);
         assert_eq!(done.len(), 1, "{done:?}");
         let r = done[0].result.as_ref().unwrap();
@@ -501,8 +615,8 @@ mod tests {
         let l = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
         let x = signal_with(&[&text], &l, CODEC_FILE, "fsk16", Some(0.1));
         let p = TxParams::new("fsk16", None, None, None).unwrap();
-        // 0.6 s of silence + 2 blocks of 4.304 s
-        assert_eq!(x.len(), (0.6 * 48000.0) as usize + 2 * p.block_samples());
+        // 0.6 s of silence + 2 blocks of 4.304 s + the end sound (TX-25)
+        assert_eq!(x.len(), (0.6 * 48000.0) as usize + 2 * p.block_samples() + p.end_sound_samples());
         let (ev, done) = receive(&x);
         assert_eq!(done.len(), 1, "{done:?}");
         let r = done[0].result.as_ref().unwrap();
@@ -660,7 +774,9 @@ mod tests {
         for (sf, modem, t) in [(4, "fsk16", "Привіт, світ"), (6, "fsk64", "CQ de Phonon"), (8, "fsk256", "73!")] {
             let text = crate::filedata::wrap(t.as_bytes(), "message.txt", true, false, false);
             let x = signal(&[&text], &l, CODEC_FILE, modem);
-            assert_eq!(x.len(), (0.6 * 48000.0) as usize + mfsk::block_samples(sf, Block::Short), "{modem}");
+            // (+ the end sound, TX-25)
+            let es = TxParams::new(modem, None, None, None).unwrap().end_sound_samples();
+            assert_eq!(x.len(), (0.6 * 48000.0) as usize + mfsk::block_samples(sf, Block::Short) + es, "{modem}");
             let (_, done) = receive(&x);
             assert_eq!(done.len(), 1, "{modem}: {done:?}");
             let r = done[0].result.as_ref().unwrap();
@@ -669,7 +785,8 @@ mod tests {
         }
         let text = crate::filedata::wrap("Привіт, світ".as_bytes(), "message.txt", true, false, false);
         let x = signal_with(&[&text], &l, CODEC_FILE, "fsk16", Some(0.1));
-        assert_eq!(x.len(), (0.6 * 48000.0) as usize + 2 * mfsk::block_samples(4, Block::Short));
+        let es = TxParams::new("fsk16", None, None, None).unwrap().end_sound_samples();
+        assert_eq!(x.len(), (0.6 * 48000.0) as usize + 2 * mfsk::block_samples(4, Block::Short) + es);
         let (ev, done) = receive(&x);
         assert_eq!(done.len(), 1, "{done:?}");
         assert_eq!(done[0].result.as_ref().unwrap().objects[&0].as_deref(), Some(text.as_slice()));

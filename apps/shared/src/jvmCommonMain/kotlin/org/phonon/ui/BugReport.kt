@@ -43,7 +43,7 @@ object BugReport {
         // carry a name its owner gave it: the user reads the block before sending
         b.appendLine("input: ${s.inputDevice} (source ${s.micSource}, $inputs found) · output: ${s.outputDevice} ($outputs found) · level ${s.level}")
         b.appendLine("save audio ${s.saveAudio} · SSTV ${s.detectSstv} · auto-stop ${s.autoStop} · idle stop ${s.idleStopH} h" +
-            " · VOX tone ${s.leadInMs} ms · FM comp ${s.fmEmphasisComp} · waterfall ${s.waterfall} ${s.waterfallFps} fps fft ${s.fftSize}")
+            " · VOX tone ${s.leadInMs} ms · FM comp ${s.fmEmphasisComp} · end sound ${s.endSound} · waterfall ${s.waterfall} ${s.waterfallFps} fps fft ${s.fftSize}")
         if (s.recentUse.isNotEmpty()) b.appendLine("recent modems: ${s.recentUse.take(3).joinToString()}")
         if (crash != null) {
             b.appendLine()

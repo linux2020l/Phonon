@@ -61,6 +61,10 @@ pub const HOLD_S: f64 = 5.0;
 /// ... then show it pale until this age, then go out: the display shows what happens NOW,
 /// an old result only fading (the author, 2026-12-02).
 pub const FADE_S: f64 = 20.0;
+/// An M-FSK hint (Event::Hint) shows until its block's end and this much more: the block
+/// decodes up to ~2.5 s after its end (its audio, 2 symbols scored after its start, the ~2 s
+/// noise reference, mfsk::Detector); nothing by then = it was nothing.
+pub const HINT_SLACK_S: f64 = 4.0;
 
 /// What a lamp shows `age` seconds after its end (None: not ended): (state, pale).
 pub fn faded(state: &'static str, age: Option<f64>) -> (&'static str, bool) {
@@ -117,6 +121,12 @@ pub struct Lamps {
     /// how much of the last lamp's content has arrived, 0..1 in steps of 1/50 (its lamp
     /// fills as packets come; the author, 2026-12-14); 1 when complete
     pub picture_share: f64,
+    /// an M-FSK block's start seen early (Event::Hint), nothing decoded yet: its modem and
+    /// the seconds until its block ends ("fsk256 · block in 26 s")
+    pub hint: Option<(String, f64)>,
+    /// an M-FSK transmission being received: its last block heard (1-based), of how many,
+    /// and the seconds left until its last block ends ("block 3 of 12 · ~4:10 left")
+    pub blocks: Option<(u32, u32, f64)>,
 }
 
 /// A file being received: what its first bytes told (filedata::peek_flags).
@@ -185,6 +195,11 @@ pub struct RxStatus {
     objects: std::collections::BTreeMap<u8, ObjSeen>,
     file: FileSeen,
     image_id: Option<u16>, // the transmission's picture / file (its header)
+    /// an M-FSK hint while nothing is received: (modem, when its block ends, audio s)
+    hint: Option<(String, f64)>,
+    /// an M-FSK transmission: (last block heard, 1-based; of how many; when its last block
+    /// ends, audio s)
+    mfsk_blocks: Option<(u32, u32, f64)>,
 }
 
 impl Default for RxStatus {
@@ -192,7 +207,7 @@ impl Default for RxStatus {
         RxStatus { input: Lamp::OFF, pilot: Lamp::OFF, preamble: Lamp::OFF, header: Lamp::OFF, data: Lamp::OFF, picture: Lamp::OFF, active: false,
                    tx_modem: String::new(), tx_ended: None, now: 0.0, blocks: Default::default(), snr_db: None, need: None,
                    modem: String::new(), block_text: String::new(), finished: false, layout: None,
-                   objects: Default::default(), file: FileSeen::Unknown, image_id: None }
+                   objects: Default::default(), file: FileSeen::Unknown, image_id: None, hint: None, mfsk_blocks: None }
     }
 }
 
@@ -228,7 +243,14 @@ impl RxStatus {
                         *self = RxStatus { now: self.now, input: self.input, pilot: self.pilot, ..RxStatus::default() };
                     }
                     self.active = true;
+                    self.hint = None;
                     self.image_id = Some(h.image_id);
+                    // M-FSK: one block a header, the next ones back to back (PROTOCOL 19)
+                    if let Some(sf) = crate::mfsk::sf_of(&h.modem).filter(|_| h.total_blocks > 0 && !h.postamble) {
+                        let secs = crate::mfsk::block_samples(sf, crate::mfsk::Block::Long) as f64 / crate::mfsk::SR;
+                        let left = (h.total_blocks as f64 - h.first_block as f64 - 1.0).max(0.0) * secs;
+                        self.mfsk_blocks = Some((h.first_block as u32 + 1, h.total_blocks as u32, self.now + left));
+                    }
                     self.tx_modem = h.modem.clone();
                     self.preamble = Lamp::on("ok");
                     self.header = Lamp::on("ok");
@@ -290,6 +312,12 @@ impl RxStatus {
                 }
             }
             Event::Layout(l) => self.layout = Some(*l),
+            // a start seen, nothing readable yet: the preamble lamp amber until its block
+            // decodes (a header: green) or its time is over (lamps(): fades)
+            Event::Hint { modem, end, .. } if !self.active => {
+                self.hint = Some((modem.clone(), *end as f64 / crate::mfsk::SR));
+                self.preamble = Lamp::on("warn");
+            }
             _ => {}
         }
     }
@@ -368,6 +396,11 @@ impl RxStatus {
     /// The lamps now (the input's level and the pilot's lock as the receiver has them).
     pub fn lamps(&mut self, peak_db: Option<f64>, pilot_locked: bool) -> Lamps {
         self.hear(peak_db, pilot_locked);
+        // a hint whose block did not decode in time: it was nothing (its lamp fades)
+        if self.hint.as_ref().is_some_and(|h| self.now > h.1 + HINT_SLACK_S) {
+            self.hint = None;
+            self.preamble = Lamp { state: "warn", ended: Some(self.now) };
+        }
         let mut pale = vec![];
         let mut show = |name: &'static str, l: &Lamp, hold: bool| {
             let (s, p) = if hold { l.shown(self.now) } else { l.shown_now(self.now) };
@@ -387,7 +420,9 @@ impl RxStatus {
                 pilot_merged: !self.tx_modem.is_empty() && !has_pilot(&self.tx_modem)
                     && (self.active || self.tx_ended.is_some_and(|t| self.now - t < FADE_S)),
                 snr_db: self.snr_db, need_db: self.need, modem: self.modem.clone(), text: self.text(),
-                progress: self.progress(), picture_share: self.share() }
+                progress: self.progress(), picture_share: self.share(),
+                hint: self.hint.as_ref().map(|(m, end)| (m.clone(), (end - self.now).max(0.0))),
+                blocks: self.mfsk_blocks.filter(|_| self.active).map(|(b, n, end)| (b, n, (end - self.now).max(0.0))) }
     }
 
     /// The share of the content received (Lamps.picture_share): packets of the parts seen
@@ -493,6 +528,58 @@ mod tests {
         s.set_time(t);
         let l = s.lamps(None, false);
         (vec![l.preamble, l.header, l.data, l.picture], l.pale)
+    }
+
+    fn hint(modem: &str, end_s: f64) -> Event {
+        Event::Hint { modem: modem.into(), start: 0, end: (end_s * crate::mfsk::SR) as i64, freq_offset_hz: 0.0, score: 9.0 }
+    }
+
+    /// An M-FSK hint (DESIGN E72): the preamble lamp amber and "block in N s" counting down
+    /// to its block's end; a header ends it (then the block count and the time left); with
+    /// nothing decoded it goes HINT_SLACK_S after the block's end, its lamp fading.
+    #[test]
+    fn an_mfsk_hint_then_its_blocks() {
+        let mut s = RxStatus::default();
+        s.set_time(10.0);
+        s.event(&hint("fsk256", 46.0));
+        s.set_time(20.0);
+        let l = s.lamps(None, false);
+        assert_eq!((l.preamble, l.hint.clone()), ("warn", Some(("fsk256".to_string(), 26.0))));
+        // its block decodes: block 1 of 3, two fsk256 long blocks (36.2 s each) left
+        s.set_time(47.0);
+        let mut h = header("fsk256", 9, 1, false);
+        h.total_blocks = 3;
+        s.event(&preamble(Some(h.clone())));
+        let l = s.lamps(None, false);
+        let secs = crate::mfsk::block_samples(8, crate::mfsk::Block::Long) as f64 / crate::mfsk::SR;
+        assert_eq!((l.preamble, l.hint), ("ok", None));
+        let b = l.blocks.unwrap();
+        assert!(b.0 == 1 && b.1 == 3 && (b.2 - 2.0 * secs).abs() < 1e-6, "{b:?}");
+        h.first_block = 1;
+        s.set_time(47.0 + secs);
+        s.event(&preamble(Some(h)));
+        let b = s.lamps(None, false).blocks.unwrap();
+        assert!(b.0 == 2 && b.1 == 3 && (b.2 - secs).abs() < 1e-6, "{b:?}");
+        // done: no block count
+        s.done(Some(true), Some(1.0));
+        assert_eq!(s.lamps(None, false).blocks, None);
+
+        // a hint with nothing after it
+        let mut s = RxStatus::default();
+        s.set_time(1.0);
+        s.event(&hint("fsk64", 13.0));
+        s.set_time(13.0 + HINT_SLACK_S - 0.1);
+        assert!(s.lamps(None, false).hint.is_some());
+        s.set_time(13.0 + HINT_SLACK_S + 0.1);
+        let l = s.lamps(None, false);
+        assert_eq!((l.hint, l.preamble), (None, "warn"));
+        s.set_time(13.0 + HINT_SLACK_S + FADE_S + 1.0);
+        assert_eq!(s.lamps(None, false).preamble, "off");
+        // a transmission being received: a hint (another band) changes nothing
+        let mut s = RxStatus::default();
+        s.event(&preamble(Some(header("air-16qam", 7, 1, false))));
+        s.event(&hint("fsk16", 5.0));
+        assert_eq!(s.lamps(None, false).hint, None);
     }
 
     #[test]

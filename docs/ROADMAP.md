@@ -459,6 +459,21 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   symbol errors and does NOT save ultra-fsk16 there (29-42 %); nothing on a cable or radio
   (no echo). Check on run 31's room recordings (and the simulator's room channel when it
   exists).
+  **Echo-resistant modems: frequency hopping, the echo used (RAKE)** (the author
+  2026-12-20, NEXT, a new session; design first, prior art first: JANUS (NATO, FH-BFSK, 13
+  hops), WHOI Micromodem FH-FSK): (1) measure the room's power-delay profile and the energy
+  share in 1..4 symbols on run 30 / 31 (IRs, recordings); the simulator's room channel
+  calibrated on run 31 (E68); (2) the echo item above (RX only); (3) an experimental
+  `fsk16-hop`: consecutive symbols use disjoint tone groups (a group again only after K
+  symbols, when its echo has died), so an echo lands on bins nobody uses, and the receiver
+  ADDS it to its symbol (noncoherent RAKE: the tone's energy at the direct and echo delays,
+  weighted by the profile measured on the Costas arrays) instead of fighting it. Cost: M / K
+  tones a group (fsk16, K = 4: 2 bits a symbol, half the rate); gain to measure (~1-3 dB if
+  direct and echo are similar at 2-3 m, plus diversity against the room's notches). Compared
+  with fsk16 at equal rate (dB), simulated room and live.
+  **The room modems redone** (the author 2026-12-20, after the echo item: "no use from them
+  now"): room-bpsk / -qpsk / -16qam ... rebuilt on what the echo measurements and the
+  hopping / RAKE experiment show; design first.
   **M-FSK: impulses erased** (the author 2026-12-19, open, with the echo item): a symbol
   whose whole energy is far over its neighbours' (a click, a knock: E71's kitchen / washing
   machine) gets its bits' LLRs lowered (a soft erasure); the symbol's bounds are known.
@@ -477,11 +492,12 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   progress bar; after the first block its header C gives the whole transmission's progress;
   an end shown before END_BLOCKS = 2 block lengths when the signal is gone. Receiver and UI
   only; nothing new on air (the author 2026-12-19: no markers between blocks; the start is
-  the first block's first array, the end the next block's missing arrays). **Done in the core** (DESIGN
-  E72): the first array alone is no hint (live sounds score up to 11.4); the first two at
-  8.5, the core's event `hint` (modem, start, end, offset, band) and the API's. Left: the
-  apps (zoom, "fsk256 · block in N s", the progress line from header C), then the early end.
-  **M-FSK: a short end sound** (the author 2026-12-19, open, after the early hint; M-FSK
+  the first block's first array, the end the next block's missing arrays). **Done** (DESIGN E72, RX-45,
+  2026-12-20): the first two arrays at 8.5 (the first alone is no hint), the apps' zoom,
+  "fsk256 · block in N s", "block 3 of 12 · ~4:10 left", the early end (next block's
+  arrays under 1.6). Left: live tests.
+  **M-FSK: a short end sound** (**done** 2026-12-20, TX-25, DECISIONS B19: two tones
+  1800 / 1200 Hz, the author's choice B of 4; the text below is the plan) (the author 2026-12-19, after the early hint; M-FSK
   only: the other modems end with their postamble): ~0.3 s after the last block, so a
   person hears the transmission is over (a half-duplex radio's "roger beep"); the receiver
   needs none (the last block's flag, the hint's end). Transmitter policy, a TX bump; not a

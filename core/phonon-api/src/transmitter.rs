@@ -277,6 +277,8 @@ pub struct BuildOptions {
     pub sign: bool,
     /// a tone before the signal for a radio's VOX, seconds (not for ultra)
     pub lead_in_s: f64,
+    /// the end sound after an audible M-FSK transmission (on by default; core tx::end_sound)
+    pub end_sound: bool,
     /// redundancy version of the codewords (PROTOCOL 7.2): 0 = the transmission itself;
     /// 1..3 = a repeat with other bits of the same code (5G NR codes only). No app UI yet.
     pub rv: u8,
@@ -286,7 +288,7 @@ impl BuildOptions {
     /// The modem's defaults: not encrypted, not signed.
     pub fn new(modem: &str) -> BuildOptions {
         BuildOptions { modem: modem.to_string(), fec: "auto".into(), depth: 0, repair_pct: -1.0,
-                       fm_comp: false, passphrase: String::new(), sign: false, lead_in_s: 0.0, rv: 0 }
+                       fm_comp: false, passphrase: String::new(), sign: false, lead_in_s: 0.0, end_sound: true, rv: 0 }
     }
 }
 
@@ -704,6 +706,7 @@ impl Transmitter {
             .ok_or_else(|| invalid(format!("unknown modem or FEC: {modem}, {fec}")))?;
         p.fm_emphasis_comp = o.fm_comp;
         p.lead_in_s = if modem.starts_with("ultra-") { 0.0 } else { lead_in };
+        p.end_sound = o.end_sound;
         p.set_rv(o.rv).map_err(invalid)?;
         let s = if o.sign { Some(station.signer()?) } else { None };
         let plain = match strips {

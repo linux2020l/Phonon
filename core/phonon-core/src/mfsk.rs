@@ -959,6 +959,18 @@ pub struct Hint {
     pub score: f64,
 }
 
+/// An expected block start scored with its first two arrays (Detector::probe): the early
+/// end (ROADMAP 4). A score at the noise's level (~1) = no block there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Probe {
+    pub sf: u32,
+    pub block: Block,
+    /// the start asked about (samples of the 48 kHz audio fed, absolute)
+    pub start: i64,
+    /// the best over +-2 frames (half a symbol) and +-2 half bins of the offset asked
+    pub score: f64,
+}
+
 /// A frame above the threshold, not tried yet: its frame, score (capped cells), energy
 /// (the same cells uncapped: only a tie-break) and offset in half bins.
 #[derive(Debug, Clone, Copy)]
@@ -1047,6 +1059,9 @@ pub struct Detector {
     /// HINT_THRESHOLD (a measurement sets it lower; infinite: no hints)
     pub hint_threshold: f64,
     hints: Vec<Hint>,
+    /// expected block starts to score (probe): (frame, half bin of the offset, block, start)
+    probes: Vec<(usize, i64, Block, i64)>,
+    probed: Vec<Probe>,
 }
 
 impl Detector {
@@ -1070,7 +1085,7 @@ impl Detector {
             typical: Default::default(), pn: Default::default(), pn_base: 0, next_score: [0, 0],
             pending: [Vec::new(), Vec::new()], quiet_until: 0, early: [Vec::new(), Vec::new()],
             hint_next: [0; 2], hint_best: [None; 2], hint_quiet: [(0, 0.0); 2],
-            hint_threshold: HINT_THRESHOLD, hints: Vec::new(),
+            hint_threshold: HINT_THRESHOLD, hints: Vec::new(), probes: Vec::new(), probed: Vec::new(),
         }
     }
 
@@ -1087,9 +1102,59 @@ impl Detector {
         std::mem::take(&mut self.hints)
     }
 
+    /// Score block b's first two arrays where a block of it would start at `start` (audio
+    /// samples, absolute) with this offset: the result (a Probe) once those frames are
+    /// heard (take_probes). Asked after a decoded block, about the next one (the early
+    /// end). A start whose frames are gone already gets an infinite score (no early end).
+    pub fn probe(&mut self, start: i64, offset_hz: f64, b: Block) {
+        let f = ((start.max(0) as usize / DECIM) as f64 / self.hop as f64).round() as usize;
+        let o = (offset_hz / (BAND_HZ / self.m as f64 / 2.0)).round() as i64;
+        if f < self.pn_base + 2 {
+            self.probed.push(Probe { sf: self.sf, block: b, start, score: f64::INFINITY });
+        } else {
+            self.probes.push((f, o, b, start));
+        }
+    }
+
+    /// The probes scored since the last call.
+    pub fn take_probes(&mut self) -> Vec<Probe> {
+        std::mem::take(&mut self.probed)
+    }
+
+    /// The probes whose frames are normalised: the best of +-2 frames, +-2 half bins.
+    fn probe_frames(&mut self, end: bool) {
+        let avail = self.pn_base + self.pn.len();
+        let nu = self.nu as i64;
+        let n = K * HINT_ARRAYS;
+        let mut i = 0;
+        while i < self.probes.len() {
+            let (f, o, b, start) = self.probes[i];
+            let reach = self.cells[b as usize][..n].iter().map(|x| x.0).max().expect("cells");
+            if f + 2 + reach < avail {
+                let (lo, hi) = ((o - 2).max(-nu), (o + 2).min(nu));
+                let score = (f - 2..=f + 2).map(|t| self.score_range(t, &self.cells[b as usize][..n], lo, hi).0)
+                    .fold(0.0, f64::max);
+                self.probed.push(Probe { sf: self.sf, block: b, start, score });
+                self.probes.swap_remove(i);
+            } else if end {
+                // the audio ended before them: nothing there
+                self.probed.push(Probe { sf: self.sf, block: b, start, score: 0.0 });
+                self.probes.swap_remove(i);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
     /// The best offset of frame t for these cells: (score = capped mean x ln 2, the same
     /// uncapped, offset in half bins). Noise alone scores ~1.
     fn score_cells(&self, t: usize, cells: &[(usize, i64)]) -> (f64, f64, i64) {
+        let nu = self.nu as i64;
+        self.score_range(t, cells, -nu, nu)
+    }
+
+    /// As score_cells, the offsets lo..=hi half bins only.
+    fn score_range(&self, t: usize, cells: &[(usize, i64)], lo: i64, hi: i64) -> (f64, f64, i64) {
         let m = self.m as i64;
         let nu = self.nu as i64;
         let norm = std::f64::consts::LN_2 / cells.len() as f64;
@@ -1097,7 +1162,7 @@ impl Detector {
         // uncapped one only breaks ties, where a strong signal fills every cell to the cap
         // also a quarter symbol off (step 3: blocks back to back were lost)
         let (mut best, mut best_o) = ((0.0, 0.0), 0);
-        for o in -nu..=nu {
+        for o in lo..=hi {
             let (mut s, mut u) = (0.0f64, 0.0f64);
             for &(df, d) in cells {
                 let v = self.pn[t + df - self.pn_base][(d + o + m + nu) as usize];
@@ -1160,6 +1225,7 @@ impl Detector {
         self.frames();
         self.normalise(false);
         self.hint_frames(false);
+        self.probe_frames(false);
         let mut out = self.score_and_try(false);
         self.trim();
         out.retain(|f| !f.message.is_empty());
@@ -1170,6 +1236,7 @@ impl Detector {
     pub fn flush(&mut self) -> Vec<Found> {
         self.normalise(true);
         self.hint_frames(true);
+        self.probe_frames(true);
         let mut out = self.score_and_try(true);
         out.retain(|f| !f.message.is_empty());
         out
@@ -1409,7 +1476,9 @@ impl Detector {
     /// Drop what nothing can read any more: frames before the next score, baseband before
     /// the earliest frame a candidate (or a refinement) may start at.
     fn trim(&mut self) {
-        let scored = self.next_score[0].min(self.next_score[1]);
+        // (a probe's frames from 2 before it are kept)
+        let scored = self.next_score[0].min(self.next_score[1])
+            .min(self.probes.iter().map(|p| p.0.saturating_sub(2)).min().unwrap_or(usize::MAX));
         while self.pn_base < scored && !self.pn.is_empty() {
             self.pn.pop_front();
             self.pn_base += 1;
@@ -1476,6 +1545,18 @@ impl Live {
     /// The hints of every mode since the last call (Detector::take_hints).
     pub fn take_hints(&mut self) -> Vec<Hint> {
         self.detectors.iter_mut().flat_map(|d| d.take_hints()).collect()
+    }
+
+    /// Probe the detector of mode sf (Detector::probe).
+    pub fn probe(&mut self, sf: u32, start: i64, offset_hz: f64, b: Block) {
+        if let Some(d) = self.detectors.iter_mut().find(|d| d.sf == sf) {
+            d.probe(start, offset_hz, b);
+        }
+    }
+
+    /// The probes of every mode scored since the last call.
+    pub fn take_probes(&mut self) -> Vec<Probe> {
+        self.detectors.iter_mut().flat_map(|d| d.take_probes()).collect()
     }
 
     /// The hint threshold of every mode (a measurement sets it lower: DESIGN E72).

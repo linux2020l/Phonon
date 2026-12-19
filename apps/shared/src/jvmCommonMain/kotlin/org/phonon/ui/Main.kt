@@ -266,6 +266,9 @@ fun SettingsScreen(wide: Boolean, about: String) {
             // (a VOX lets go, the receiver closes the last one; 0 = right after)
             Dropdown(tr("Pause between queued files"), listOf(0, 1, 2, 3, 5, 10, 20, 30).map { it to trf("%d s", it) },
                 s.queueGapS, { v -> set { it.copy(queueGapS = v) } })
+            SwitchRow(tr("End sound (M-FSK)"),
+                tr("two short tones after the last block, so a listener hears the transmission is over"),
+                s.endSound) { v -> set { it.copy(endSound = v) } }
         }
         // a radio through a cable (the old screens' two options, DECISIONS I5)
         Section(tr("Radio")) {

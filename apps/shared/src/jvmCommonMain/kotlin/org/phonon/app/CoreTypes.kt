@@ -48,6 +48,15 @@ data class RxStatusView(
     val progress: String = "",
     /** how much of the last lamp's content arrived, 0..1 (its lamp fills while "warn") */
     @SerialName("picture_share") val pictureShare: Double = 0.0,
+    /** an M-FSK block's start seen early, nothing decoded yet (the core's DESIGN E72): its
+     *  modem and the seconds until its block ends; null: no hint */
+    @SerialName("hint_modem") val hintModem: String? = null,
+    @SerialName("hint_in_s") val hintInS: Double? = null,
+    /** an M-FSK transmission: its last block heard (1-based) of how many, the seconds left
+     *  until its last block ends; null: not M-FSK, or nothing being received */
+    @SerialName("block_no") val blockNo: Int? = null,
+    @SerialName("blocks_total") val blocksTotal: Int? = null,
+    @SerialName("left_s") val leftS: Double? = null,
 ) {
     /** A lamp's state by its name (input ... picture). */
     fun lamp(name: String): String = when (name) {
@@ -286,6 +295,8 @@ data class BuildOptions(
     val sign: Boolean = false,
     /** a tone before the signal for a radio's VOX, seconds */
     val leadInS: Double = 0.0,
+    /** the end sound after an audible M-FSK transmission (the core's tx::end_sound) */
+    val endSound: Boolean = true,
 )
 
 // --- the station's keys (phonon-api station.rs) ----------------------------------------------

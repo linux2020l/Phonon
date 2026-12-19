@@ -68,6 +68,12 @@ val UK: Map<String, String> = mapOf(
     "Nothing received" to "Нічого не прийнято",
     "Saved: %s" to "Збережено: %s",
     "receiving · %s" to "приймаю · %s",
+    "End sound (M-FSK)" to "Звук закінчення (M-FSK)",
+    "two short tones after the last block, so a listener hears the transmission is over" to
+        "два короткі тони після останнього блоку: на слух чути, що передача скінчилась",
+    "%s · block in %d s" to "%s · блок через %d с",
+    "%s · decoding the block…" to "%s · декодую блок…",
+    "block %d of %d · ~%s left" to "блок %d з %d · ще ~%s",
     "SSTV picture complete" to "SSTV-картинку прийнято повністю",
     "%d of %d rows" to "%d з %d рядків",
     "SSTV: %d of %d rows" to "SSTV: %d з %d рядків",

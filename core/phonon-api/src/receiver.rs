@@ -209,6 +209,15 @@ pub struct RxStatusView {
     pub progress: String,
     /// the last lamp's fill while its content arrives, 0..1 (rx_status::Lamps); SSTV: 0
     pub picture_share: f64,
+    /// an M-FSK block's start seen early, nothing decoded yet (DESIGN E72): its modem and
+    /// the seconds until its block ends; None: no hint
+    pub hint_modem: Option<String>,
+    pub hint_in_s: Option<f64>,
+    /// an M-FSK transmission: its last block heard (1-based) of how many, and the seconds
+    /// left until its last block ends; None: not M-FSK, or nothing being received
+    pub block_no: Option<u32>,
+    pub blocks_total: Option<u32>,
+    pub left_s: Option<f64>,
 }
 
 /// The last block's points, for the live constellation view (ofdm_rx::Constellation: the
@@ -602,13 +611,15 @@ impl RxApp {
                 text: format!("SSTV {}{}, tuning {:+.0} Hz, clock {:+.0} ppm", m.name,
                               if p.vis { "" } else { " (no VIS: found by its sync pulses)" }, p.offset_hz, p.clock_ppm),
                 progress: format!("{} · {}×{} — rows {} of {}", m.name, m.width, m.height, p.rows, m.height),
-                picture_share: 0.0,
+                picture_share: 0.0, hint_modem: None, hint_in_s: None, block_no: None, blocks_total: None, left_s: None,
             };
         }
         RxStatusView { labels: None, input: l.input, pilot: l.pilot, preamble: l.preamble, header: l.header, data: l.data,
                        picture: l.picture, content: l.content, pale: l.pale, pilot_merged: l.pilot_merged,
                        snr_db: l.snr_db, need_db: l.need_db, modem: l.modem, text: l.text, progress: l.progress,
-                       picture_share: l.picture_share }
+                       picture_share: l.picture_share,
+                       hint_modem: l.hint.as_ref().map(|h| h.0.clone()), hint_in_s: l.hint.as_ref().map(|h| h.1),
+                       block_no: l.blocks.map(|b| b.0), blocks_total: l.blocks.map(|b| b.1), left_s: l.blocks.map(|b| b.2) }
     }
 
     /// An SSTV event; the picture itself through sstv_png.

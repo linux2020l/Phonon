@@ -61,13 +61,13 @@ class PlaybackTest {
         assertContentEquals(whole, run(Sink(), 512L shl 20).out.toByteArray())
     }
 
-    /** A signal shorter than the speed probe (an fsk16 text, 1.98 s) plays whole, once and
-     *  as a beacon (the producer read on after the probe had reached the end: "signal_open
-     *  first"; 2026-12-18). */
+    /** A signal shorter than the speed probe (an fsk16 text, 1.98 s; without the end sound,
+     *  which makes it 2.38 s since TX-25) plays whole, once and as a beacon (the producer
+     *  read on after the probe had reached the end: "signal_open first"; 2026-12-18). */
     @Test
     fun aSignalShorterThanTheProbePlays() {
         tx.encodeFile("CQ".toByteArray(), "message.txt", true, "fsk16")    // a typed text: the short block
-        tx.build(BuildOptions("fsk16"))
+        tx.build(BuildOptions("fsk16", endSound = false))
         val whole = tx.signalPcm16("both", 0.8, false)
         assertTrue(whole.size / 4 < SignalPlayback.PROBE_S * SAMPLE_RATE, "not shorter: ${whole.size / 4} frames")
         assertContentEquals(whole, run(Sink(), 512L shl 20).out.toByteArray())

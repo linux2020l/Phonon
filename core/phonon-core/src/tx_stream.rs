@@ -33,6 +33,8 @@ const SR: f64 = 48000.0;
 enum Piece {
     Zeros(usize),
     LeadIn(usize),
+    /// the M-FSK end sound (tx::end_sound)
+    EndSound,
     /// preamble, gap, header, gap
     Sync(Header, Kind),
     /// blocks [first, first + n) of part `part`
@@ -189,6 +191,10 @@ impl TxStream {
         if let (Some(kind), Some(h)) = (postamble, last_h) {
             pieces.push(Piece::Sync(Header { postamble: true, ..h }, kind));
         }
+        if lp.end_sound_samples() > 0 {
+            pieces.push(Piece::Zeros((tx::END_SOUND_GAP_S * SR) as usize));
+            pieces.push(Piece::EndSound);
+        }
         pieces.push(Piece::Zeros((TAIL_SILENCE_S * SR) as usize));
         s.pieces = pieces;
         s.lengths = Vec::with_capacity(s.pieces.len());
@@ -223,6 +229,7 @@ impl TxStream {
     fn piece_len_simple(&self, q: &Piece, _gap: usize) -> usize {
         match q {
             Piece::Zeros(n) | Piece::LeadIn(n) => *n,
+            Piece::EndSound => tx::end_sound().len(),
             _ => 0,
         }
     }
@@ -313,6 +320,7 @@ impl TxStream {
         Ok((match &self.pieces[i] {
             Piece::Zeros(n) => vec![0.0; *n],
             Piece::LeadIn(n) => tx::lead_in_tone(*n),
+            Piece::EndSound => tx::end_sound(),
             Piece::Sync(h, kind) => {
                 let mut v = signals::preamble(*kind != Kind::Robust);
                 v.extend(vec![0.0; gap]);

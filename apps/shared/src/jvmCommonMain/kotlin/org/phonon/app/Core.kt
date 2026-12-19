@@ -117,7 +117,7 @@ class CoreTransmitter : AutoCloseable {
     fun airtime(modem: String): Double = str("airtime", modem).toDouble()
 
     fun build(o: BuildOptions): BuildReport = typed(str("build", o.modem, o.fec, o.depth, o.repairPct,
-        o.fmComp, o.passphrase, o.sign, o.leadInS))
+        o.fmComp, o.passphrase, o.sign, o.leadInS, 0, o.endSound))
 
     /** "Send more": round [round] of extra repair packets. */
     fun buildMore(round: Int): MoreReport = typed(str("build_more", round))

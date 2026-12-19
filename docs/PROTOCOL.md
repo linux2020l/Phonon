@@ -1138,6 +1138,12 @@ received from any one of its blocks.
   per block: its modem, start, end and offset, ~1/4 block after the start (fsk256's long
   block ~10 s instead of ~36 s). A hint is not data: nothing decoded by its end = nothing.
   The first array alone is no hint (ordinary sounds score up to 11.4 on its 7 cells).
+- The early end (since RX-45, DESIGN E72): after each block of a transmission still open,
+  its next block's first two arrays are scored where it would start (+-2 frames, +-2 half
+  bins of the block's offset); under 1.6 (a block scores >= 2.0 even 3 dB under its
+  threshold; noise alone < 1.5 in 78-95 % of places) the transmission is done at once,
+  ~1/4 block after its last block instead of 2 block lengths (fsk64 cut off: 4.2 s, not
+  23.6). A score above it keeps the usual wait.
 - A block's packet joins its transmission (its image_id, mode and round); events as the
   other modems: Preamble (with a header made from header C), Block, Packet, Object /
   Partial; Layout once known, the object events held until then. "Done": every object
@@ -1147,7 +1153,11 @@ received from any one of its blocks.
   Packets of an incomplete transmission stay in the memory of pictures (15).
 - Transmitter policy as 9 (repair 10 %; a one-packet text goes out in ONE block since
   TX-21, two before, either one enough; since TX-23 a text that fits a record in short
-  blocks, 19.5).
+  blocks, 19.5). Since TX-25 an audible M-FSK transmission ends with an **end sound**, 0.1 s
+  after its last block: 1800 Hz for 120 ms, 20 ms quiet, 1200 Hz for 160 ms, 8 ms
+  raised-cosine fades, at the tones' level (DECISIONS B19), so a person hears it is over;
+  a switch in the apps, on by default; none on the ultra modems. The receiver needs none
+  and no detector takes it for a start.
 
 ### 19.5 The short block: a compact text record (normative)
 

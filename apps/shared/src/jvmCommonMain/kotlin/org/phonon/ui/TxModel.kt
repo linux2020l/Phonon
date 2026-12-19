@@ -486,13 +486,13 @@ object TxModel {
     /** Everything the built signal depends on: while it differs, the button reads Build. */
     fun key(): List<Any?> = listOf(content, image, file, text, voice, edit, stamp(), sizeIdx, mode, quality.toInt(), grey, dark.toInt(), clean, modem,
         encrypt, if (encrypt) passphrase else "", sign, fec, depth, repair.toInt(),
-        SettingsStore.current.leadInMs, SettingsStore.current.fmEmphasisComp)
+        SettingsStore.current.leadInMs, SettingsStore.current.fmEmphasisComp, SettingsStore.current.endSound)
 
     /** The core's build arguments: build(modem, fec, depth, repair_pct, fm_comp,
-     *  passphrase, sign, lead_in_s), with the radio options from Settings. */
+     *  passphrase, sign, lead_in_s, rv, end_sound), with the radio options from Settings. */
     fun buildOptions(s: Settings = SettingsStore.current, m: String = modem) = org.phonon.app.BuildOptions(m, fec, depth,
         repair.toDouble(), s.fmEmphasisComp, if (encrypt && !picturesOnly(m)) passphrase else "", sign && !picturesOnly(m),
-        s.leadInMs / 1000.0)
+        s.leadInMs / 1000.0, s.endSound)
 
     /** How a picture is sent, as the settings are now. */
     private fun pictureSettings() = PictureSettings(mode, sizes[if (sizeIdx < 0) defaultSize else sizeIdx].second,

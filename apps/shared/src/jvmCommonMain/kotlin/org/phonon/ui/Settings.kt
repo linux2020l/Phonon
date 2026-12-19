@@ -79,6 +79,9 @@ data class Settings(
     // its limiter, DESIGN M5)
     val leadInMs: Int = 0,
     val fmEmphasisComp: Boolean = false,
+    // two short tones after an audible M-FSK transmission, so a person hears it is over
+    // (the core's tx::end_sound; on by default, the author 2026-12-19)
+    val endSound: Boolean = true,
     val buildEncrypted: Boolean = true,        // encrypted content keeps a Build step (Argon2id: seconds on a phone; E3)              // warn when the chosen modem needs longer on air (min; 0 = never; E1)
     // pictures (ROADMAP 21)
     // the crop editor opens after a picture is picked; off by default (the author, 2026-12-04).

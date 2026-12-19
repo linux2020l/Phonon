@@ -129,7 +129,7 @@ How to read:
 | E69 | 12-19 | The M-FSK noise threshold on real hardware: recorded touching, noise added | live run 32 (all M-FSK, audible and ultra, text and file) + white noise, 12 seeds a point, against the sent signal + the same noise: live is the same or up to 1.4 dB better for every M-FSK (the hardware's unequal tone levels help noncoherent detection: the sent signal shaped by that response alone reproduces it); the clocks (+11 / +12 ppm) and devices cost nothing, the simulator's noise thresholds hold, E68's losses are the room's. narrow-bpsk loses 1.2-2.0 dB live; real noise (rooms, speech, a fan, a carrier) at the same in-band power costs M-FSK 5-19 dB (narrow-bpsk often gains): one noise level for every tone, a per-tone level next; switch-mode supplies fill the ultra band with hash (+20..+28 dB nearby), the audible band stays quiet |
 | E70 | 12-19 | The live receiver at its threshold: M-FSK touching, noise played with the signal | live run 34, SNR ladders in 2 dB steps, the app decoding: fsk16 -6 / fsk64 -10 / fsk256 -15 received, -8 / -12 / -17 not: E69's sent thresholds within ~1 dB, with the laptop's fan or without; the app = the offline receiver. The microphone's own noise as the noise (the signal alone, quiet) is not possible on this laptop: a 16-bit DAC after the digital volume drops a quiet signal. Noise from the right speaker (way C): white = the same thresholds; rooms / speech / fan 3-6 dB milder than offline (the small speaker cuts their low part); one carrier costs fsk64 ~8 dB, fsk256 >= ~12 live; a false SSTV VIS on it |
 | E71 | 12-19 | A noise level per tone in the M-FSK soft bits | the sync was never the problem (genie = Live); a level per tone (the colour pooled over +-125 Hz, a narrow line over ~0.5 s) and the likelihood with it: E69 `mix` one carrier fsk64 / fsk256 / ultra +1..+3 dB -> <= -26, fsk16 -0.6 -> -12.2; rooms, speech, fan 2-10 dB better (fsk256 speech -7.6 -> -15.4); white noise ~0.03 dB (RX-44) |
-| E72 | 12-19 | An early M-FSK hint from a block's first Costas arrays | the first array alone is no hint (ordinary live sounds score up to 11.4 on its 7 cells, M-FSK data up to 12); the first two at 8.5: none on 4 h white noise (max 3.2), 4.9 h of live audio without M-FSK (max 7.8) or 4.7 h inside simulated M-FSK transmissions (max 8.3), every block start at 6 dB over its threshold hinted; ~1/4 block after the start (fsk256 long ~10 s instead of ~36 s); CPU +0.7-0.9 ms per second of audio. Accepted (receiver only, nothing on air) |
+| E72 | 12-19 | An early M-FSK hint from a block's first Costas arrays | the first array alone is no hint (ordinary live sounds score up to 11.4 on its 7 cells, M-FSK data up to 12); the first two at 8.5: none on 4 h white noise (max 3.2), 4.9 h of live audio without M-FSK (max 7.8) or 4.7 h inside simulated M-FSK transmissions (max 8.3), every block start at 6 dB over its threshold hinted; ~1/4 block after the start (fsk256 long ~10 s instead of ~36 s); CPU +0.7-0.9 ms per second of audio. The early end from the same two arrays where the next block would start (< 1.6: none; a block >= 2.0 even 3 dB under its threshold): a cut-off fsk64 done 4.2 s after the cut, not 23.6; live M-FSK runs 31-34 408 / 408 the same. The end sound (B, two tones, the author's choice of 4): no detector takes it for a start. Accepted: TX-25 / RX-45 |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -5198,6 +5198,29 @@ the cap are blocks that did not decode (E70's tests at the threshold).
    one's tail, once per block (none until the hinted block's end): inside a transmission its
    blocks say more.
 
-**Not measured**: a hint on a real room's echo (E68: the data's echo lands on later symbols,
-the arrays' cells too); the apps' use of it (the zoom, "block in N s", the progress line:
-next step).
+**5. The early end** (`mfsk_hint absent`, 40 trials a point, 2 long blocks back to back,
+offset +-200 Hz, 30 ppm): the probe's score (the first two arrays, +-2 frames, +-2 half
+bins of the offset) where the second block starts and where none follows. A block: minimum
+2.00 at 3 dB under fsk16's threshold (2.21 fsk64, 3.14 fsk256), >= 2.85 from 1 dB under,
+the cap from ~10 dB over; none: maximum 1.79-2.25, under 1.5 in 78-95 %, under 1.8 in
+95-100 %. **ABSENT_SCORE = 1.6**: an early end mid-transmission would split it into two
+"done"s (no data lost: an incomplete transmission is no tail, its packets stay in the
+memory), a missed one only keeps the old wait. Test: fsk64 cut off after its second block,
+0 dB of white noise after: done 4.2 s after the cut (was >= 23.6). Live M-FSK runs 31-34
+(56 recordings, 2.2 h, 408 transmissions; `stream_regress`, ABSENT_SCORE 0 against 1.6):
+408 the same, 0 different, complete 408 = 408.
+
+**6. The end sound** (the author chose B of 4 candidates, `out/endsound/`, each alone and
+after an fsk16 text): 1800 Hz 120 ms, 20 ms quiet, 1200 Hz 160 ms, at the tones' level,
+0.1 s after the last block (+0.4 s on air). 20 of them over white noise (clean, 20 dB,
+0 dB): no Preamble, Hint or "done" from the stream receiver (every band, M-FSK, the ultra
+band) and no start from the SSTV detector with starts without a VIS on
+(`no_detector_takes_the_end_sound_for_a_start`).
+
+**7. The apps**: the hint lights the preamble lamp amber, the waterfall's Auto band zooms
+to the mode's band, and the status card shows "fsk256 · block in 26 s" (then "decoding the
+block…"), gone with the zoom HINT_SLACK_S = 4 s after the block's end if nothing decoded;
+from the first block on, "block 3 of 12 · ~4:10 left" (header C, the mode's block length).
+
+**Not measured**: a hint and the early end on a real room's echo (E68: the data's echo
+lands on later symbols, the arrays' cells too); live tests of all three.

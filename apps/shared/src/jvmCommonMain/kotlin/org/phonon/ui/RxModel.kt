@@ -591,6 +591,8 @@ object RxModel : RxListener {
         if (!force && now - lastStatus < 100_000_000L) return
         lastStatus = now
         val o = receiver?.status(level) ?: return
+        // a hint that ended with nothing decoded: it was nothing, the full band at once
+        if (hinted && o.hintModem == null) { hinted = false; waterfall.zoomEnd(true) }
         post { UiCounters.rxStatus++; status = o }
     }
 
@@ -769,14 +771,26 @@ object RxModel : RxListener {
 
     private val painter = org.phonon.app.LatestWorker("picture")
 
+    /** The waterfall zoomed to an M-FSK hint's band and no header came since (zoomTo). */
+    @Volatile private var hinted = false
+
     /** On the decoder thread: the waterfall's Auto band (Settings.waterfallBand) follows the
      *  transmission: its modem's band from the header, SSTV's 1100-2300 Hz from a VIS (a
      *  start found by sync pulses only may be noise), full again at its end (FAILED_HOLD_NS
      *  later if it was not received whole). */
     private fun zoomTo(e: org.phonon.app.RxEvent) {
         when (e) {
-            is org.phonon.app.RxEvent.Preamble -> if (!e.postamble || postambleZooms(e.header))
-                e.band?.takeIf { it.size == 2 }?.let { waterfall.zoomAuto(doubleArrayOf(it[0], it[1])) }
+            is org.phonon.app.RxEvent.Preamble -> {
+                if (e.header != null) hinted = false
+                if (!e.postamble || postambleZooms(e.header))
+                    e.band?.takeIf { it.size == 2 }?.let { waterfall.zoomAuto(doubleArrayOf(it[0], it[1])) }
+            }
+            // an M-FSK start seen early (DESIGN E72): its band now, not a block later; full
+            // again when the hint ends with nothing decoded (pollStatus)
+            is org.phonon.app.RxEvent.Hint -> e.band?.takeIf { it.size == 2 }?.let {
+                hinted = true
+                waterfall.zoomAuto(doubleArrayOf(it[0], it[1]))
+            }
             is org.phonon.app.RxEvent.Sstv -> when {
                 e.phase == "start" && e.info.vis -> waterfall.zoomAuto(doubleArrayOf(1100.0, 2300.0))
                 e.phase == "done" -> waterfall.autoBand = null

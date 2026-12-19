@@ -122,28 +122,28 @@
    "fsk4  (0.500 kbit/s, ~179 s/4 kB)"
   ],
   [
-   "fsk16",
-   "fsk16  (0.500 kbit/s, ~181 s/4 kB)"
-  ],
-  [
    "ultra-fsk16",
    "ultra-fsk16  (0.500 kbit/s, ~181 s/4 kB)"
   ],
   [
-   "fsk64",
-   "fsk64  (0.188 kbit/s, ~495 s/4 kB)"
+   "fsk16",
+   "fsk16  (0.500 kbit/s, ~182 s/4 kB)"
   ],
   [
    "ultra-fsk64",
    "ultra-fsk64  (0.188 kbit/s, ~495 s/4 kB)"
   ],
   [
-   "fsk256",
-   "fsk256  (0.062 kbit/s, ~1522 s/4 kB)"
+   "fsk64",
+   "fsk64  (0.188 kbit/s, ~496 s/4 kB)"
   ],
   [
    "ultra-fsk256",
    "ultra-fsk256  (0.062 kbit/s, ~1522 s/4 kB)"
+  ],
+  [
+   "fsk256",
+   "fsk256  (0.062 kbit/s, ~1522 s/4 kB)"
   ],
   [
    "air-analog",
@@ -355,6 +355,6 @@
    "info": "OFDM QPSK (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc12, robust header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound, twice ultra-bpsk's speed"
   }
  },
- "rx_version": "RX-44",
- "tx_version": "TX-24"
+ "rx_version": "RX-45",
+ "tx_version": "TX-25"
 }

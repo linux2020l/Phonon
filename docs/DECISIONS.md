@@ -587,6 +587,27 @@ wide-spaced 64-FSK of E67 or the M-FSK's own Doppler tracking). **Evidence**: `s
 (each mode, a long text, a moving phone, neither listener hears the other's band), the vector
 `ultra_fsk16_short_block`, E66.
 
+**Start, progress and end** (2026-12-19 / 20, the author; TX-25 / RX-45; DESIGN E72;
+PROTOCOL 19.4): nothing new on air for the start or the end of the blocks (the author: a
+separate start marker would be "a loss for nothing" when the blocks' own arrays work). The
+receiver hints a block's start from its first TWO Costas arrays (score >= 8.5; the first
+alone is no hint: ordinary sounds score up to 11.4 on its 7 cells) ~1/4 block in, for the
+apps' zoom and "fsk256 · block in N s"; header C's block_no / total_blocks give "block 3 of
+12 · ~4:10 left"; the transmission ends early when the next block's first two arrays score
+under 1.6 where it would start (a block scores >= 2.0 even 3 dB under its threshold): ~1/4
+block after the last one instead of 2 block lengths. Transmitter policy: an **end sound**
+after an audible M-FSK transmission, 0.1 s after its last block: 1800 Hz 120 ms, 20 ms
+quiet, 1200 Hz 160 ms (the author chose it among 4 candidates: a downward sweep, two tones,
+three beeps, a chime), so a person hears it is over (a half-duplex radio's "roger beep");
+switch in the apps' settings, on by default; none on the ultra modems (not heard), none on
+the other modems (their postamble). **Rejected**: a steady tone (a carrier gave a false SSTV
+VIS live, run 34); the receiver using the sound (it needs none). **Cost**: +0.4 s on air
+per M-FSK transmission (fsk16's short block 1.38 s -> 1.78 s); listening +0.7-0.9 ms of CPU
+per second of audio. **Evidence**: `stream_mfsk` tests `the_first_block_is_hinted`,
+`a_transmission_cut_off_ends_early`, `the_end_sound_after_an_mfsk_text`,
+`no_detector_takes_the_end_sound_for_a_start`; `rx_status::an_mfsk_hint_then_its_blocks`;
+E72.
+
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,
 +-300 Hz), then a 30 ms chirp whose direction tells the header kind.

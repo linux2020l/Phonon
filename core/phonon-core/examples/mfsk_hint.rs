@@ -7,6 +7,7 @@
 //!   cargo run --release -p phonon-core --example mfsk_hint -- noise 4     # (core/) 4 h white noise, ~1 min
 //!   cargo run --release -p phonon-core --example mfsk_hint -- signal      # blocks at threshold +0..12 dB, ~5 min
 //!   cargo run --release -p phonon-core --example mfsk_hint -- corpus      # the live recordings (377, 12.6 h), ~12 min
+//!   cargo run --release -p phonon-core --example mfsk_hint -- absent      # the early end's probe, ~3 min
 //!   cargo run --release -p phonon-core --example mfsk_hint -- cpu         # CPU a second of audio, hints off / on, ~5 s
 //!
 //! A hint is true when a block of its mode and kind starts within 2 symbols of it (signal:
@@ -297,6 +298,64 @@ fn corpus() {
     }
 }
 
+/// The early end (ROADMAP 4): the probe's score (the first two arrays where the next block
+/// would start, Detector::probe) where a block IS (the second of two back to back) and where
+/// none is (after the last one: noise only). A score under the end threshold ends the
+/// transmission at once: a block there must never score so low.
+fn absent() {
+    const N: usize = 40;
+    let thrs = [1.5, 1.8, 2.0, 2.2, 2.5, 3.0];
+    println!("probe scores, {N} trials a point: share UNDER each threshold (a block: must be 0; none: should be ~100 %)");
+    println!("{:28}{}     min / max", "", thrs.iter().map(|t| format!("{t:>6.1}")).collect::<String>());
+    for sf in mfsk::SFS {
+        let thr = match sf { 4 => -6.0, 6 => -11.0, _ => -16.0 };
+        let len = mfsk::block_samples(sf, Block::Long);
+        for d in [-3.0, -1.0, 0.0, 3.0, 10.0] {
+            let res: Vec<(f64, f64)> = std::thread::scope(|s| {
+                let hs: Vec<_> = (0..N).map(|i| s.spawn(move || {
+                    let mut r = Rng::new(5000 + 100 * sf as u64 + i as u64);
+                    let lead = 1.0 + 2.0 * r.uniform();
+                    let df = 400.0 * r.uniform() - 200.0;
+                    let mut x = vec![0.0; (lead * SR) as usize];
+                    let mut starts = Vec::new();
+                    for _ in 0..2 {
+                        let msg: Vec<u8> = (0..Block::Long.message_bytes()).map(|_| r.next_u64() as u8).collect();
+                        let sym = mfsk::frame_symbols(&mfsk::data_symbols(&msg, sf, Block::Long).unwrap(), sf, Block::Long);
+                        starts.push((x.len() as f64 * (1.0 + 30e-6)).round() as i64);
+                        x.extend(modulate_shifted(&sym, sf, df));
+                    }
+                    let after = (x.len() as f64 * (1.0 + 30e-6)).round() as i64;
+                    let power = active_power(&x);
+                    x.extend(vec![0.0; (0.4 * len as f64 + 4.0 * SR) as usize]);
+                    let y = Channel::run(ChannelParams { snr_db: Some(thr + d), signal_power: power, clock_ppm: 30.0,
+                                                         seed: 9000 + i as u64, ..Default::default() }, &x);
+                    let mut live = Live::new();
+                    live.probe(sf, starts[1], df, Block::Long);
+                    live.probe(sf, after, df, Block::Long);
+                    let mut got = Vec::new();
+                    for c in y.chunks(4800) {
+                        live.feed(c);
+                        got.extend(live.take_probes());
+                    }
+                    live.flush();
+                    got.extend(live.take_probes());
+                    let at = |st: i64| got.iter().find(|p| p.start == st).map_or(f64::NAN, |p| p.score);
+                    (at(starts[1]), at(after))
+                })).collect();
+                hs.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            for (what, v) in [("a block", res.iter().map(|r| r.0).collect::<Vec<_>>()),
+                              ("none", res.iter().map(|r| r.1).collect::<Vec<_>>())] {
+                let mn = v.iter().copied().fold(f64::INFINITY, f64::min);
+                let mx = v.iter().copied().fold(0.0, f64::max);
+                println!("fsk{:<3} {:+5.1} dB {:8}  {}   {mn:5.2} / {mx:5.2}", 1 << sf, thr + d, what,
+                         thrs.iter().map(|&t| format!("{:5.0}%", 100.0 * v.iter().filter(|&&x| x < t).count() as f64 / N as f64))
+                             .collect::<String>());
+            }
+        }
+    }
+}
+
 /// CPU time of listening (all three modes) per second of audio, hints off / on.
 fn cpu() {
     let mut r = Rng::new(5);
@@ -321,6 +380,7 @@ fn main() {
         Some("signal") => signal(),
         Some("corpus") => corpus(),
         Some("cpu") => cpu(),
+        Some("absent") => absent(),
         _ => eprintln!("usage: mfsk_hint noise [HOURS] | signal | corpus"),
     }
 }
