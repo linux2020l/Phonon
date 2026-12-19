@@ -258,7 +258,7 @@ pub struct FileInfo {
     /// complete: the signature (null: not signed)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signature: Option<Option<SignatureInfo>>,
-    /// complete: a text message's text
+    /// a text message's text: complete, or (complete false) the text so far, unchecked
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -828,10 +828,15 @@ impl RxApp {
         }
         let Some(f) = &self.file else {
             let info = self.objects.get(&0).and_then(|o| ic::filedata::peek(o));
+            // a text message's text so far: object 0 whole, or its start received in order
+            // (the "partial" events of rx.rs); unchecked until the file's CRC comes
+            let first = self.objects.get(&0).or(self.partial.get(&0).map(|p| &p.0));
+            let preview = first.and_then(|o| ic::filedata::preview_text(o));
+            let info = info.or_else(|| first.and_then(|o| ic::filedata::peek(o)));
             return (FileInfo { complete: Some(false), name: Some(info.as_ref().map_or(String::new(), |i| i.0.clone())),
                                size: Some(info.as_ref().map_or(0, |i| i.1 as usize)),
                                text: Some(info.as_ref().is_some_and(|i| i.2)), sealed: Some(sealed), parts: Some(have),
-                               n: Some(n), ..FileInfo::default() }, None);
+                               n: Some(n), message: preview, ..FileInfo::default() }, None);
         };
         (FileInfo { complete: Some(true), name: Some(f.name.clone()), size: Some(f.data.len()), text: Some(f.text),
                     voice: Some(f.voice), image: Some(f.image), sealed: Some(f.sealed), signature: Some(None),
@@ -886,6 +891,27 @@ mod tests {
         let v = r.file_info(&dir, pw);
         let _ = std::fs::remove_dir_all(&dir);
         v
+    }
+
+    /// A text message still arriving: its text so far (from object 0's start received in
+    /// order, the "partial" events) with complete false; nothing of it yet: no message.
+    #[test]
+    fn a_text_so_far() {
+        let text: String = (0..200).map(|i| format!("line {i} Привіт\n")).collect();
+        let w = ic::filedata::wrap(text.as_bytes(), ic::filedata::TEXT_NAME, true, false, false);
+        let r = Station::new().receiver();
+        let set = |n: usize| r.with(|r| {
+            r.layout = Some(Layout { mode: ic::picture::LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 });
+            r.partial.insert(0, (w[..n].to_vec(), w.len() as u32));
+        });
+        set(20);
+        let f = info(&r, "");
+        assert_eq!((f.complete, f.message.as_deref()), (Some(false), None));
+        set(w.len() * 2 / 3);
+        let f = info(&r, "");
+        let m = f.message.unwrap();
+        assert!(!m.is_empty() && text.starts_with(&m) && m.len() < text.len());
+        assert_eq!((f.complete, f.text, f.name.as_deref()), (Some(false), Some(true), Some(ic::filedata::TEXT_NAME)));
     }
 
     /// C6c: a wrong passphrase is answered from memory the second time (no Argon2id); the

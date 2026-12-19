@@ -273,6 +273,60 @@ pub fn peek_flags(first_object: &[u8]) -> Option<(String, u32, u8)> {
     Some((name, p.size, p.flags))
 }
 
+/// The most text [`preview_text`] gives: the display's, not the file's limit (a size read
+/// from the air is not trusted before its cap, RULES 1).
+pub const PREVIEW_MAX_BYTES: usize = 256 * 1024;
+
+/// The text so far of a text message whose object 0 is known only from its start (the
+/// contiguous source symbols received, rx.rs quick_prefix): the content stored or
+/// inflated as far as the bytes go (zlib is a stream: its start inflates alone), cut at
+/// the last whole UTF-8 character, at most PREVIEW_MAX_BYTES. Unchecked: the file's CRC-32
+/// comes with its end, so the display marks it as arriving. None: not a text message, a
+/// sealed one, an unknown method, or nothing of the text yet.
+pub fn preview_text(prefix_bytes: &[u8]) -> Option<String> {
+    let mut o = prefix_bytes;
+    if signing::is_signed(o) && o.len() > 2 {
+        o = o.get(signing::inner_offset(o)..)?;
+    }
+    let p = prefix(o).ok().flatten()?;
+    if p.flags & FLAG_TEXT == 0 {
+        return None;
+    }
+    let body = o.get(p.head + p.name_len..)?;
+    // never more than the file says it has, nor than the display takes
+    let cap = (p.size as usize).min(PREVIEW_MAX_BYTES);
+    let mut text = match p.method {
+        METHOD_STORED => body[..body.len().min(cap)].to_vec(),
+        METHOD_ZLIB => {
+            // flate2's low-level stream: it inflates what the input holds and stops at its end
+            // without an error (a truncated stream is not damage here, only "not yet")
+            let mut z = flate2::Decompress::new(true);
+            // (it writes only into the vector's free capacity: grown 64 kB at a time, until
+            // the cap, or until a call moves nothing: the input's end, or damage)
+            let mut out: Vec<u8> = Vec::new();
+            while out.len() < cap {
+                out.reserve((cap - out.len()).min(64 * 1024));
+                let before = (z.total_in(), out.len());
+                let rest = &body[(z.total_in() as usize).min(body.len())..];
+                if z.decompress_vec(rest, &mut out, flate2::FlushDecompress::None).is_err()
+                    || (z.total_in(), out.len()) == before {
+                    break;
+                }
+            }
+            out.truncate(cap);
+            out
+        }
+        _ => return None,
+    };
+    // a character cut by the end of the bytes so far waits for the next ones
+    let ok = match std::str::from_utf8(&text) {
+        Ok(_) => text.len(),
+        Err(e) => e.valid_up_to(),
+    };
+    text.truncate(ok);
+    (!text.is_empty()).then(|| String::from_utf8(text).expect("cut at a valid boundary"))
+}
+
 /// Why encode refuses. Only the protocol's limits refuse (stability plan E1, 2026-12-02): the content
 /// a receiver opens at most, and the objects a transmission carries at most. There is no
 /// limit by modem speed any more: the transmitter streams, a long airtime is the app's
@@ -367,6 +421,32 @@ pub fn split(wrapped: &[u8], symbol_size: usize) -> Option<Vec<Vec<u8>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A text message's start, cut anywhere, gives a start of its text (never more, never a
+    /// broken character), growing with the bytes, the whole text at the end: compressed
+    /// (zlib) and stored, Cyrillic (2-byte characters) and ASCII; not a text: None.
+    #[test]
+    fn preview_text_grows() {
+        // varied lines (a text repeated 40 times compresses to its Huffman tables alone)
+        let long: String = (0..300).map(|i| format!("рядок {i}: Привіт {} Hello 73\n", i * 7919 % 1000)).collect();
+        for text in [long.as_str(), "hi"] {
+            let w = wrap(text.as_bytes(), TEXT_NAME, true, false, false);
+            assert_eq!(w[2], if text.len() > 2 { METHOD_ZLIB } else { METHOD_STORED });
+            let mut last = 0;
+            for n in 0..=w.len() {
+                let p = preview_text(&w[..n]).unwrap_or_default();
+                assert!(text.starts_with(&p), "cut at {n}: {p:?}");
+                assert!(p.len() >= last, "cut at {n}: shrank");
+                last = p.len();
+            }
+            assert_eq!(preview_text(&w).as_deref(), Some(text));
+        }
+        // compressed, the text shows long before its end (zlib streams)
+        let w = wrap(long.as_bytes(), TEXT_NAME, true, false, false);
+        assert!(preview_text(&w[..w.len() / 2]).unwrap().len() > long.len() / 4);
+        assert_eq!(preview_text(&wrap(b"not text", "a.bin", false, false, false)), None);
+        assert_eq!(preview_text(&[0x81, 1, 2, 3]), None);
+    }
 
     #[test]
     fn wrap_unwrap() {

@@ -16,6 +16,9 @@ use crate::ldpc;
 pub const FILE_PARTIALS: usize = 3;
 /// A "partial" event each time a picture's received start grows by 10 % of K.
 pub const PARTIAL_STEP: f64 = 0.1;
+/// A text message's object 0 past FILE_PARTIALS: a "partial" event each time its
+/// received start grows by 2 % of K (every symbol of a text under 50 symbols).
+pub const TEXT_STEP: f64 = 0.02;
 /// Pictures RxMemory keeps (the oldest is dropped).
 pub const MAX_IMAGES: usize = 8;
 
@@ -443,11 +446,18 @@ impl RxState {
             && (pkt.codec == CODEC_WEBP || (pkt.codec == CODEC_FILE && obj == 0)) {
             let (n, data) = o.quick_prefix();
             // a picture: every PARTIAL_STEP of K (progressive display); a file: its first
-            // 1..FILE_PARTIALS source symbols only (enough for its name: filedata::peek)
+            // 1..FILE_PARTIALS source symbols (enough for its name: filedata::peek)
+            // a text message: on, every TEXT_STEP of K of its start (at least every symbol),
+            // so a long text shows as it arrives (filedata::preview_text; the prefix is
+            // copied once a step, not once a packet)
+            let text = || data.as_deref().and_then(crate::filedata::peek_flags)
+                .is_some_and(|(_, _, f)| f & crate::filedata::FLAG_TEXT != 0);
             let due = if pkt.codec == CODEC_WEBP {
                 n >= o.partial_reported + ((PARTIAL_STEP * k as f64) as usize).max(2)
+            } else if n <= FILE_PARTIALS {
+                n > o.partial_reported
             } else {
-                n > o.partial_reported && n <= FILE_PARTIALS
+                n >= o.partial_reported + ((TEXT_STEP * k as f64) as usize).max(1) && text()
             };
             if due {
                 o.partial_reported = n;
@@ -610,6 +620,48 @@ pub fn channel_prior(blocks: &[(Vec<Complex64>, Vec<f64>)]) -> (Vec<Complex64>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A long text message arriving block by block (M-FSK packets, one source symbol each,
+    /// in order): its text shows as it arrives (a "partial" event per symbol, each a start
+    /// of the text), stops growing at a lost block, and the whole object comes at the end.
+    #[test]
+    fn a_text_shows_as_it_arrives() {
+        let text: String = (0..600).map(|i| format!("line {i}: Привіт {}\n", i * 7919 % 1000)).collect();
+        let w = crate::filedata::wrap(text.as_bytes(), crate::filedata::TEXT_NAME, true, false, false);
+        let size = crate::mfsk::SYMBOL_BYTES;
+        let k = w.len().div_ceil(size);
+        assert!(k > 20, "{k} symbols");
+        let mut st = RxState { listening: true, ..Default::default() };
+        let gap = 12;
+        let mut shown = 0;
+        let order: Vec<usize> = (0..k).filter(|&i| i != gap).chain([gap]).collect();
+        for (n, &i) in order.iter().enumerate() {
+            let mut data = w[(i * size).min(w.len())..((i + 1) * size).min(w.len())].to_vec();
+            data.resize(size, 0);
+            let pkt = Packet { codec: CODEC_FILE, image_id: 7, obj: 0, obj_len: w.len() as u32, esi: i as u16, data };
+            assert!(st.add_mfsk_packet(pkt, n as i64));
+            for e in st.events.drain(..) {
+                match e {
+                    Event::Partial { obj: 0, data, .. } => {
+                        let p = crate::filedata::preview_text(&data).unwrap_or_default();
+                        assert!(text.starts_with(&p) && p.len() >= shown, "block {n}");
+                        shown = p.len();
+                    }
+                    Event::Object { obj: 0, data } => assert_eq!(data, w),
+                    _ => {}
+                }
+            }
+            if i == gap - 1 {
+                assert!(shown > 0, "nothing shown by block {n}");
+            }
+            if n == k - 2 {
+                // past the lost block nothing new shows (zlib cannot resume after a hole)
+                let before_gap = crate::filedata::preview_text(&w[..gap * size]).unwrap().len();
+                assert!(shown <= before_gap);
+            }
+        }
+        assert!(st.reported.contains(&0), "the whole object came");
+    }
 
     #[test]
     fn margin_classes() {

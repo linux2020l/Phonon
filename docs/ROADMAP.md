@@ -476,9 +476,23 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   decode threshold), as a hint (mode, band, offset, the block's end) for the zoom and a
   progress bar; after the first block its header C gives the whole transmission's progress;
   an end shown before END_BLOCKS = 2 block lengths when the signal is gone. Receiver and UI
-  only. Then **a long text shown as it arrives**: zlib is a stream and the fountain code is
-  systematic, so the received prefix of source symbols can be inflated and shown (marked
-  unchecked until the CRC); signed text is checked at the end, sealed text cannot stream.
+  only; nothing new on air (the author 2026-12-19: no markers between blocks; the start is
+  the first block's first array, the end the next block's missing arrays).
+  **M-FSK: a short end sound** (the author 2026-12-19, open, after the early hint; M-FSK
+  only: the other modems end with their postamble): ~0.3 s after the last block, so a
+  person hears the transmission is over (a half-duplex radio's "roger beep"); the receiver
+  needs none (the last block's flag, the hint's end). Transmitter policy, a TX bump; not a
+  steady tone (a carrier gave a false SSTV VIS in run 34): a short downward sweep or two
+  different tones; checked that no detector (SSTV, M-FSK, OFDM) takes it for a start.
+  A switch in the transmitter's settings, on by default (the author). The receiver may
+  also recognise it (a known sweep: one matched filter, cheap) and mark the end with it:
+  then a lost last block still ends the transmission at once, not by the missing arrays.
+  Design first: the sound, its length, the receiver's mark.
+  **A long text shown as it arrives** (done 2026-12-19, every modem): rx.rs sends a text
+  message's start received in order every 2 % of K (`TEXT_STEP`), filedata::preview_text
+  inflates it (zlib streams) up to the last whole character (cap 256 kB), file_info gives
+  it as `message` with complete false, the apps show it grey until the file is checked.
+  It stops at a lost block until repair symbols fill the hole; sealed text cannot stream.
   **A family, not one mode** (the author 2026-12-11): the spreading factor trades rate for
   robustness (each SF step: half the rate, ~2.5 dB). **First a reference LoRa exactly as
   specified** (whitening, Hamming 4/5-4/8, diagonal interleaver, Gray-coded chirp symbols,

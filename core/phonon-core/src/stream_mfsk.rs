@@ -391,6 +391,35 @@ mod tests {
         (ev, done)
     }
 
+    /// A long text on fsk16 (k source symbols, one a block, sent in order): the receiver's
+    /// "partial" events show it as it arrives, a start of the text that grows block by
+    /// block, long before the whole object (ROADMAP 4, the streaming text).
+    #[test]
+    fn a_long_text_shows_as_it_arrives() {
+        let t: String = (0..120).map(|i| format!("line {i}: Привіт {}\n", i * 7919 % 1000)).collect();
+        let text = crate::filedata::wrap(t.as_bytes(), "message.txt", true, false, false);
+        let k = text.len().div_ceil(mfsk::SYMBOL_BYTES);
+        let l = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+        let (ev, done) = receive(&signal(&[&text], &l, CODEC_FILE, "fsk16"));
+        assert!(done.len() == 1 && done[0].result.as_ref().unwrap().ok());
+        let mut shown = vec![];
+        for e in &ev {
+            match e {
+                StreamEvent::Rx(Event::Partial { obj: 0, data, .. }) => {
+                    let p = crate::filedata::preview_text(data).unwrap_or_default();
+                    assert!(t.starts_with(&p));
+                    shown.push(p.len());
+                }
+                StreamEvent::Rx(Event::Object { obj: 0, .. }) => break,
+                _ => {}
+            }
+        }
+        // (the first symbols hold the name; the text from about the second block)
+        assert!(shown.len() >= k - 2, "{} partial events for {k} symbols", shown.len());
+        assert!(shown.windows(2).all(|w| w[0] <= w[1]), "{shown:?}");
+        assert!(shown[shown.len() / 2] > t.len() / 4, "{shown:?} of {}", t.len());
+    }
+
     /// A one-packet text too long for a short record (30 letters) on fsk16: sent in ONE
     /// long block (tx::one_codeword, DESIGN E62), the file's layout from object 0 alone;
     /// received whole.

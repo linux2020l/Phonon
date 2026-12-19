@@ -89,7 +89,7 @@ data class FileInfo(
     val sealed: Boolean? = null,
     /** complete and signed: the check (null: not signed, or not complete yet) */
     val signature: SignatureInfo? = null,
-    /** complete: a text message's text */
+    /** a text message's text: complete, or (complete false) the text so far, unchecked */
     val message: String? = null,
     @SerialName("crc_ok") val crcOk: Boolean? = null,
     /** complete: where it was saved ("": not saved) */

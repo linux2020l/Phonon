@@ -630,7 +630,10 @@ object RxModel : RxListener {
             e is org.phonon.app.RxEvent.AnalogProgress || e is org.phonon.app.RxEvent.Done ||
             e is org.phonon.app.RxEvent.Layout) showPicture(r)     // Layout: the parts' places for the line
         // a file / message: complete ones are opened and saved by the core into receivedDir
-        val file = if (e is org.phonon.app.RxEvent.ObjectDone || e is org.phonon.app.RxEvent.Done) runCatching {
+        // (a text message's start too: its text shows as it arrives; a picture's partial gives
+        // an empty FileInfo, dropped below)
+        val file = if (e is org.phonon.app.RxEvent.ObjectDone || e is org.phonon.app.RxEvent.Done ||
+                       (e is org.phonon.app.RxEvent.Partial && e.obj == 0)) runCatching {
             r.fileInfo(receivedDir.path, "").takeIf { !it.isEmpty() }
         }.getOrNull() else null
         var savedName: String? = null
