@@ -126,6 +126,7 @@ How to read:
 | E66 | 12-18 | The M-FSK modems in the ultra band against ultra-bpsk, phone still and moving | a 10 B text, no pilot: ultra-fsk16 -7.0 dB still, -7.1 moving (1.98 s), ultra-fsk64 -12.1 / -8.0 (4.57 s), ultra-fsk256 -17.1 still, fails moving (13.4 s); ultra-bpsk +1.2 / +12.8 (9.36 s): ultra-fsk16 ~8 dB better still, ~20 dB moving, 4.7x shorter. The pilot gives M-FSK nothing (its apparent 1.3 dB was the simulator counting the pilot-only lead and tail as signal): removed. Accepted: TX-24 / RX-40 |
 | E67 | 12-18 | Wide-spaced 64-FSK (31.25 Hz tones, 128 ms symbols) against fsk64 / fsk256; a per-symbol Doppler tracker | numpy prototype calibrated on the core (fsk256 -17.1, fsk64 -12.0 still): wfsk64 -18.0 still, -14.8 moving (fsk256 fails), ssb -18.1, fm -17.1, hf_moderate -16.0, hf_poor -16.3: never behind fsk256, per bit equal or +0.8 dB, 24 % longer. The tracker (tried only when the plain decode fails) gives fsk64 +2.7 dB moving (-7.5 -> -10.2), not fsk256. Proposed: tracker first (RX only), then wfsk64 for ultra-fsk256 |
 | E68 | 12-19 | The room as a channel: what limits M-FSK live | run 30's IRs and live run 31 (three rooms, touching, one room 2-3 m; tones, swept sines, per-symbol genie): the room's echo, not noise. Three rooms away ultra-fsk16 has own tone / noise 7.0 dB but / previous tone 2.8 dB, 61.5 % symbol errors, half of them an echo of the last 3 symbols (chance 20 %): fails; fsk64 36 % (passes), fsk256 3 %; at 2-3 m 0 % for all. The devices ring for nothing (touching: -50 dB at 8 ms) and fall steeply above 11 kHz; the room adds ~52 dB with +-6..10 dB holes and ~70-80 ms decay; 0.5-2 kHz echoes even in one room. Next: a simulator room channel calibrated on run 31, then the receiver |
+| E69 | 12-19 | The M-FSK noise threshold on real hardware: recorded touching, noise added | live run 32 (all M-FSK, audible and ultra, text and file) + white noise, 12 seeds a point, against the sent signal + the same noise: live is the same or up to 1.4 dB better for every M-FSK (the hardware's unequal tone levels help noncoherent detection: the sent signal shaped by that response alone reproduces it); the clocks (+11 / +12 ppm) and devices cost nothing, the simulator's noise thresholds hold, E68's losses are the room's. narrow-bpsk loses 1.2-2.0 dB live |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -4794,3 +4795,55 @@ check); a simulator room channel and its calibration against these live results.
 to reproduce run 31 (fsk16 fails, fsk64 ~36 % symbol errors, fsk256 ~3 % three rooms away);
 (2) the receiver against it: an echo-aware metric, channel state per tone, burst-aware soft
 bits; (3) the modem for rooms: guard time, hopping, longer symbols, the band.
+
+### E69 The M-FSK modems' noise threshold on real hardware (recorded touching, noise added)
+
+2026-12-19 (the author's idea: "test them touching at 15 % and add the noise to the
+recording: they are meant for radio"). `python/lab/experiments/e69_live_noise.py`; signals
+and recordings in `out/hwtest/run32/` (not in git); HARDWARE_TESTS run 32.
+
+**Question.** E68: live M-FSK is limited by the room's echo. Without a room, does real
+hardware (laptop speaker, phone microphone, two clocks: +11 / +12 ppm) still reach the
+noise thresholds the simulator gives with an ideal path?
+
+**Set-up.** Two signals played touching the speaker at PC volume 15 % (SNR 50-77 dB, nothing
+outside 8 ms: E68), recorded by the app (all received): A = fsk16 / fsk64 / fsk256 and
+narrow-bpsk, B = the ultra M-FSK modems; each a 17 B text (one short block) and a file of
+long blocks (fsk16 1042 B / 22 s, fsk64 364 B / 36 s, fsk256 94 B / 37 s, narrow-bpsk 2242 B /
+16 s). Per part, white noise added at an SNR in 3 kHz (average reference, the signal's
+in-band power), 1.5 s of noise before and after, the core's streaming receiver as the app;
+success = the file done. "sent" = the transmitted cut + noise (no hardware), "live" = the
+recorded cut + the same noise; a coarse 3 dB / 4-seed search, then 1 dB / 12 seeds; the 90 %
+threshold interpolated (+-0.5 dB).
+
+| modem | text: sent | live | live - sent | file: sent | live | live - sent |
+|---|---|---|---|---|---|---|
+| fsk16 | -8.2 | -8.4 | -0.2 | -6.1 | -6.1 | 0.0 |
+| fsk64 | -11.6 | -13.0 | -1.4 | -10.2 | -11.1 | -0.9 |
+| fsk256 | -16.1 | -17.2 | -1.1 | -15.1 | -16.1 | -1.0 |
+| narrow-bpsk | -1.2 | +0.8 | **+2.0** | -1.4 | -0.2 | **+1.2** |
+| ultra-fsk16 | -8.0 | -9.0 | -1.0 | -5.3 | -6.1 | -0.8 |
+| ultra-fsk64 | -11.3 | -12.4 | -1.1 | -10.1 | -11.1 | -1.0 |
+| ultra-fsk256 | -16.0 | -17.2 | -1.2 | -15.1 | -16.1 | -1.0 |
+
+**Why live is ~1 dB better for M-FSK** (part `shape`): the recording's tones are unequal (fsk64,
+re their mean: the band's edges -4 dB, its middle +2.5); the sent signal shaped by that
+response alone gives fsk64 text -12.3 (sent -11.6, live -13.0) and fsk256 text -17.2 (sent
+-16.1, live -17.2). Unequal energy at the same average helps noncoherent detection at low
+SNR (its information per symbol grows faster than linearly there: "flash signalling").
+
+**Readings.**
+1. **Real hardware costs M-FSK nothing**: every M-FSK threshold live is the sent one or up
+   to 1.4 dB better (the response's unequal tones), audible and ultra alike; the clocks
+   (+11 / +12 ppm) and the devices do not matter. The simulator's noise thresholds hold;
+   E68's live losses are the room's.
+2. **narrow-bpsk loses 1.2-2.0 dB live**: the coherent OFDM modem feels the hardware
+   (response / phase / clock) where the noncoherent FSK does not. Not looked into here.
+3. A file needs ~1-2 dB more than a text (fsk16 2.1, fsk64 1.4, fsk256 1.0, ultra-fsk16 2.7):
+   every one of its several blocks must pass at the threshold, and the long code is rate
+   1/2 against the short block's 1/3 (E63).
+
+**Not measured**: real noise at the microphone (its gain, saturation: the app records
+unprocessed, linear within 0.1 dB in run 30); recorded speech / clock sounds as the noise
+(the burst-aware soft bits, plan step 2); the radio models (fm, ssb) on the recording; the
+cause of narrow-bpsk's loss.

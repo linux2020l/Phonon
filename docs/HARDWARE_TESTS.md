@@ -302,6 +302,17 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
 
+### Run 32 (2026-12-19 01:42-01:49): every M-FSK touching the speaker, for noise added later (E69)
+
+The laptop's left speaker (MME, left only), PC volume 15 %, the S23+ touching it, the app
+recording. `e69_live_noise.py make`: A = fsk16 / fsk64 / fsk256 / narrow-bpsk (156 s), B =
+ultra-fsk16 / 64 / 256 (129 s), each a 17 B text and a file of long blocks, 2 s apart.
+Recordings `live_20261219_014227` (A) and `014626` (B) in `out/hwtest/run32/`.
+
+1. Everything received live (the author); the recordings decode clean, clock +11 / +12 ppm.
+2. Noise added to them afterwards (E69): every M-FSK threshold live equals the transmitted
+   signal's or beats it by up to 1.4 dB; narrow-bpsk loses 1.2-2.0 dB.
+
 ### Run 31 (2026-12-18 21:39 - 12-19 00:31): ultra modems and path probes, three rooms / touching / one room (RX-43)
 
 Why live M-FSK fails where the simulator passes (DESIGN E68). The laptop's left speaker
