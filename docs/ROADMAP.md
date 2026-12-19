@@ -443,6 +443,15 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   the author**: (a) the tracker in the core's M-FSK receiver (RX only); (b) then wfsk64 as a
   modem in place of ultra-fsk256 (on-air change); **ultra-bpsk on a moving phone**: +12.8 dB in E66 against T9's "from
   8 dB" (another test): check with T9's own set-up whether something got worse.)
+  **M-FSK in real noise: a noise estimate per tone** (DESIGN E69 `mix`, 2026-12-19, open):
+  at the same in-band power as white noise, recorded rooms / speech / a fan / one drifting
+  carrier cost fsk16 / 64 / 256 5-19 dB (one carrier in band: fsk256 -17.0 -> +1.4 dB),
+  while narrow-bpsk is often better than on white. The M-FSK soft bits take one noise
+  level (the median bin) for every tone; real noise is coloured (most of a room's power at
+  400-800 Hz) and holds carriers (the laptop's fan 580 / 2045 / 2432 Hz; switch-mode combs
+  in the ultra band: E69). Next, a design for the author: each tone's own noise level
+  (a running average per bin, its own signal taken out), in the core's M-FSK receiver (RX
+  only; white noise must lose nothing); then `mix` again, the ultra set too.
   **A family, not one mode** (the author 2026-12-11): the spreading factor trades rate for
   robustness (each SF step: half the rate, ~2.5 dB). **First a reference LoRa exactly as
   specified** (whitening, Hamming 4/5-4/8, diagonal interleaver, Gray-coded chirp symbols,

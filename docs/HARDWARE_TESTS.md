@@ -62,6 +62,9 @@ PC ("Open recording" or `decode.py`) before anything is changed.
 | The laptop's codec has a fixed speaker EQ (high-pass, -15 dB notch near 2.8 kHz); no AGC or noise suppression on its microphone. | 14 |
 | The 7 kHz Doppler pilot is worth +5.6 dB of data SNR live (dense QAM, phone at the speaker). | 15 |
 | Run-to-run spread at the same placement is about a factor of 2 in raw BER: a mode that decodes once near its code's limit is not yet safe. | 7 |
+| The laptop cannot play a very quiet signal: Windows applies the volume digitally before a 16-bit DAC (the only format offered), so a file a few tens of LSB loud at 15 % arrives low or not at all, and at 100 % sub-LSB audio is dropped even with dither. A low SNR live is made with noise in the file, or with acoustic distance. | 34 |
+| Switch-mode supplies fill the ultra band with broad hash: +20 dB by the laptop's supply, +28 dB by a cheap 5 V charger; on the laptop itself it is clean. The audible band stays flat and quiet. | 33 |
+| M-FSK touching the speaker holds its simulated noise threshold live within ~1 dB, received by the app as in use. | 32, 34 |
 
 ## 3. What works live today
 
@@ -301,6 +304,45 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
 3. Found live only: the postamble (a header after "done") looked like a new transmission and
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
+
+### Run 34 (2026-12-19 15:39-16:47): M-FSK at its threshold live, touching (E70)
+
+The laptop's left speaker (MME, left only), the S23+ touching it, the app receiving and
+recording. `e70_live_threshold.py make`: A1 / A2 / A3 = fsk16 / fsk64 / fsk256, an SNR ladder
+in 2 dB steps (two texts a step) with white noise in the file; PC volume 15 %. Recordings in
+`out/hwtest/run34/`: A with the laptop's fan running `live_20261219_153934` / `154246` /
+`154601`, stopped `160436` / `160552` / `160731`; way B (`make_b`, the signal alone, quiet)
+`161056`, `161238` (15 %), `162610` (100 %, calibration), `163608` (100 %, dithered; stopped
+early), `164637` (15 %, ~30 cm, calibration). Three recordings of dense OFDM touching
+(`153616`, `153718`, `153800`, the author's own) are not analysed.
+
+1. A: received fsk16 -4 / -6, fsk64 -8 / -10, fsk256 -13 / -15 dB, not the steps below; the
+   same with the fan and without, and offline on the recordings (the app showed fsk64 up to
+   "-10 b"). E69's thresholds without hardware within ~1 dB.
+2. B failed on the laptop's output: at 15 % the digital volume before a 16-bit DAC drops
+   the quiet steps; at 100 % with dither too (the references arrived, the steps 15-20 dB
+   low). Linear only at ~30 cm (all steps -51.2 +-0.5 dB), short of the ~40 dB needed;
+   dropped.
+3. The fan's lines (580 / 2045 / 2432 Hz) sit in the audible modems' band, +16..+27 dB over
+   the quiet floor; under the added noise they cost nothing.
+4. UI note (the author): during continuous listening the last reception stays on the screen,
+   so which step arrived is hard to tell; a short history with times would help.
+
+### Run 33 (2026-12-19 15:21-15:24): the room's background, no transmission (E69)
+
+The S23+ recording with the app, nothing played, seven short recordings (10-26 s) in
+`out/hwtest/run33/`: `live_20261219_152125` the author's room, phone under the desk;
+`152158` the room; `152230` by the laptop's power supply; `152248` on the laptop (where the
+live tests are made); `152305` by a cheap 5 V charger (its whine audible); `152335` the room,
+away from switch-mode sources; `152420` the balcony (no such source).
+
+1. The ultra band (17-20 kHz): +20 dB by the laptop's supply, +28 dB by the charger (broad
+   banded hash from 5.5 kHz up, not lines), +1 dB on the laptop, the room within 2 dB of the
+   balcony.
+2. The room's own hump at 8-10 kHz, bands at 20-22 kHz and a 15 kHz line are absent on the
+   balcony: the room's devices.
+3. The audible band (0.4-2.6 kHz) is flat everywhere (-129..-131 dB per bin), the balcony
+   +8 dB (the street).
 
 ### Run 32 (2026-12-19 01:42-01:49): every M-FSK touching the speaker, for noise added later (E69)
 

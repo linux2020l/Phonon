@@ -20,6 +20,13 @@ hardware adds something.
               unequal levels), the same thresholds: does that explain live < sent? (~5 min)
   radio       set A's texts through the simulator's radio models (fm, ssb, hf_moderate,
               hf_poor), sent vs live (the recording scaled to the sent level); ~15 min
+  noises      real noise into out/noise/ (not in git): channel 1 of five DEMAND rooms
+              (Zenodo 1227121, CC BY 4.0, 48 kHz) and LibriSpeech dev-clean speech
+              (openslr 12, CC BY 4.0, 16 kHz), from the archives the author's session
+              downloaded into out/noise/dl; prints each room's ultra / audible level
+  mix         the live texts + each noise at the same in-band power as white noise of the
+              given SNR would have: is real noise (bursts, speech, tones) worse than white?
+              out/hwtest/run32/e69_mix.json (set A ~30 min, all cores)
 
 SNR as everywhere in the project: in 3 kHz, average reference (constant-envelope FSK: peak =
 average + 3 dB).
@@ -299,6 +306,134 @@ def shape():
             print(f"   part {part}: shaped sent threshold {threshold(snrs, ok)} dB "
                   + " ".join(f"{v:.0f}:{o:.2f}" for v, o in zip(snrs, ok)))
 
+NOISE = ROOT / "out" / "noise"
+ROOMS = {"kitchen": "DKITCHEN", "living": "DLIVING", "washing": "DWASHING",
+         "office": "OOFFICE", "cafeteria": "PCAFETER"}
+MIX = {"audible": ["white", *ROOMS, "speech", "fan", "tone1", "tones3"],
+       "ultra": ["white", *ROOMS, "tone1", "tones3"]}
+
+
+def noises():
+    """Channel 1 of each DEMAND room (16 mics, 300 s each; one is enough) and ~5 min of
+    LibriSpeech speech, resampled to 48 kHz, as float32 .npy."""
+    import io
+    import tarfile
+    import zipfile
+    import soundfile as sf
+    from scipy import signal as sps
+    dl = NOISE / "dl"
+    for key, room in ROOMS.items():
+        with zipfile.ZipFile(dl / f"{room}_48k.zip") as z:
+            name = next(n for n in z.namelist() if n.endswith("ch01.wav"))
+            x, fs = sf.read(io.BytesIO(z.read(name)), dtype="float32")
+        assert fs == FS, (room, fs)
+        np.save(NOISE / f"{key}.npy", x)
+    parts, n = [], 0
+    with tarfile.open(dl / "dev-clean.tar.gz") as t:
+        for m in t:
+            if m.name.endswith(".flac"):
+                x, fs = sf.read(io.BytesIO(t.extractfile(m).read()), dtype="float32")
+                parts.append(x)
+                n += len(x)
+                if n > 300 * fs:
+                    break
+    x = sps.resample_poly(np.concatenate(parts), FS // fs, 1).astype("float32")
+    np.save(NOISE / "speech.npy", x)
+    for key in ROOMS:
+        x = np.load(NOISE / f"{key}.npy")
+        f, P = sps.welch(x, FS, nperseg=8192)
+        lo = P[(f > 400) & (f < 2600)].mean()
+        hi = P[(f > 17000) & (f < 20000)].mean()
+        print(f"   {key:10s} {len(x) / FS:4.0f} s, ultra vs audible density {10 * np.log10(hi / lo):+5.1f} dB")
+
+
+_NOISE = {}
+
+
+def fan(n, rng):
+    """A fan, which no data set has alone: pink noise + the blade tone and its harmonics,
+    slowly wobbling."""
+    t = np.arange(n) / FS
+    w = np.fft.rfft(rng.normal(size=n))
+    w[1:] /= np.sqrt(np.arange(1, len(w)))                      # pink: power ~ 1/f
+    x = np.fft.irfft(w, n)
+    x /= x.std()
+    f0 = rng.uniform(120, 200)
+    for h in range(1, 8):
+        x += 0.5 / h * (1 + 0.3 * np.sin(2 * np.pi * 0.7 * t)) * np.sin(2 * np.pi * f0 * h * t + rng.uniform(0, 6.3))
+    return x
+
+
+def tones(k, n, rng, band):
+    """k carriers inside the modem's band (three: random levels within 10 dB), each
+    drifting +-15 Hz over 10-50 s: the switch-mode whines seen in run 31, moved in band."""
+    t = np.arange(n) / FS
+    lo, hi = band
+    x = np.zeros(n)
+    for _ in range(k):
+        f = rng.uniform(lo + 100, hi - 100) + 15 * np.sin(2 * np.pi * rng.uniform(0.02, 0.1) * t + rng.uniform(0, 6.3))
+        x += 10 ** (rng.uniform(-10, 0) / 20 if k > 1 else 0) * np.sin(2 * np.pi * np.cumsum(f) / FS)
+    return x
+
+
+def noise_cut(kind, n, rng, band):
+    """n samples of one noise, scaled to unit power in band."""
+    from scipy import signal as sps
+    if kind == "white":
+        x = rng.normal(size=n)
+    elif kind in ("tone1", "tones3"):
+        x = tones(1 if kind == "tone1" else 3, n, rng, band)
+    elif kind == "fan":
+        x = fan(n, rng)
+    else:
+        # memory-mapped: each worker reads only the cut (a full copy per worker of 5 rooms
+        # x 58 MB, tiled, ran the PC out of memory)
+        if kind not in _NOISE:
+            _NOISE[kind] = np.load(NOISE / f"{kind}.npy", mmap_mode="r")
+        r = _NOISE[kind]
+        a = int(rng.integers(0, len(r)))
+        idx = (a + np.arange(n)) % len(r)          # wraps around: a cut longer than the file
+        x = np.asarray(r[idx], float)
+    sos = sps.butter(4, band, "bandpass", fs=FS, output="sos")
+    return x / np.sqrt(np.mean(sps.sosfiltfilt(sos, x) ** 2))
+
+
+def mix_trial(args):
+    """The live recording + one noise whose in-band power equals that of white noise at
+    snr (white noise of density N0 has N0 * width in the band)."""
+    name, part, kind, snr, seed = args
+    if name not in _CACHE:
+        _CACHE[name] = segments(name)[0]
+    modem, _, _, ys, _, py = _CACHE[name][part]
+    band = band_of(modem)
+    n0 = py / (10 ** (snr / 10) * 3000)
+    rng = np.random.default_rng(seed)
+    return decodes(ys + noise_cut(kind, len(ys), rng, band) * np.sqrt(n0 * (band[1] - band[0])))
+
+
+def mix():
+    from multiprocessing import Pool
+    rows = []
+    with Pool() as pool:
+        for name in REC:
+            segs, _ = segments(name)
+            for part, (modem, kind, *_) in enumerate(segs):
+                if kind != "text":
+                    continue
+                for nk in MIX["ultra" if modem.startswith("ultra") else "audible"]:
+                    coarse = np.arange(-24, 9, 3.0)
+                    jobs = [(name, part, nk, v, 7000 * k + int(v * 10) + 300000) for v in coarse for k in range(4)]
+                    okc = np.array(pool.map(mix_trial, jobs)).reshape(len(coarse), 4).mean(1)
+                    c = threshold(coarse, okc, 0.75)
+                    c = 8.0 if c is None else np.round(c)
+                    fine = np.arange(max(-26, c - 4), min(12, c + 4) + 1, 1.0)
+                    jobs = [(name, part, nk, v, 1000 * k + int(v * 10) + 100000) for v in fine for k in range(SEEDS)]
+                    ok = np.array(pool.map(mix_trial, jobs)).reshape(len(fine), SEEDS).mean(1)
+                    th = threshold(fine, ok)
+                    print(f"   {modem:13s} {nk:10s} threshold (90 %) {th}", flush=True)
+                    rows.append({"modem": modem, "noise": nk, "live": th, "ok": dict(zip(fine.tolist(), ok.tolist()))})
+                    (OUT / "e69_mix.json").write_text(json.dumps(rows, indent=1))
+
 
 if __name__ == "__main__":
     if sys.argv[1] == "make":
@@ -311,3 +446,7 @@ if __name__ == "__main__":
         shape()
     elif sys.argv[1] == "radio":
         radio()
+    elif sys.argv[1] == "noises":
+        noises()
+    elif sys.argv[1] == "mix":
+        mix()

@@ -126,7 +126,8 @@ How to read:
 | E66 | 12-18 | The M-FSK modems in the ultra band against ultra-bpsk, phone still and moving | a 10 B text, no pilot: ultra-fsk16 -7.0 dB still, -7.1 moving (1.98 s), ultra-fsk64 -12.1 / -8.0 (4.57 s), ultra-fsk256 -17.1 still, fails moving (13.4 s); ultra-bpsk +1.2 / +12.8 (9.36 s): ultra-fsk16 ~8 dB better still, ~20 dB moving, 4.7x shorter. The pilot gives M-FSK nothing (its apparent 1.3 dB was the simulator counting the pilot-only lead and tail as signal): removed. Accepted: TX-24 / RX-40 |
 | E67 | 12-18 | Wide-spaced 64-FSK (31.25 Hz tones, 128 ms symbols) against fsk64 / fsk256; a per-symbol Doppler tracker | numpy prototype calibrated on the core (fsk256 -17.1, fsk64 -12.0 still): wfsk64 -18.0 still, -14.8 moving (fsk256 fails), ssb -18.1, fm -17.1, hf_moderate -16.0, hf_poor -16.3: never behind fsk256, per bit equal or +0.8 dB, 24 % longer. The tracker (tried only when the plain decode fails) gives fsk64 +2.7 dB moving (-7.5 -> -10.2), not fsk256. Proposed: tracker first (RX only), then wfsk64 for ultra-fsk256 |
 | E68 | 12-19 | The room as a channel: what limits M-FSK live | run 30's IRs and live run 31 (three rooms, touching, one room 2-3 m; tones, swept sines, per-symbol genie): the room's echo, not noise. Three rooms away ultra-fsk16 has own tone / noise 7.0 dB but / previous tone 2.8 dB, 61.5 % symbol errors, half of them an echo of the last 3 symbols (chance 20 %): fails; fsk64 36 % (passes), fsk256 3 %; at 2-3 m 0 % for all. The devices ring for nothing (touching: -50 dB at 8 ms) and fall steeply above 11 kHz; the room adds ~52 dB with +-6..10 dB holes and ~70-80 ms decay; 0.5-2 kHz echoes even in one room. Next: a simulator room channel calibrated on run 31, then the receiver |
-| E69 | 12-19 | The M-FSK noise threshold on real hardware: recorded touching, noise added | live run 32 (all M-FSK, audible and ultra, text and file) + white noise, 12 seeds a point, against the sent signal + the same noise: live is the same or up to 1.4 dB better for every M-FSK (the hardware's unequal tone levels help noncoherent detection: the sent signal shaped by that response alone reproduces it); the clocks (+11 / +12 ppm) and devices cost nothing, the simulator's noise thresholds hold, E68's losses are the room's. narrow-bpsk loses 1.2-2.0 dB live |
+| E69 | 12-19 | The M-FSK noise threshold on real hardware: recorded touching, noise added | live run 32 (all M-FSK, audible and ultra, text and file) + white noise, 12 seeds a point, against the sent signal + the same noise: live is the same or up to 1.4 dB better for every M-FSK (the hardware's unequal tone levels help noncoherent detection: the sent signal shaped by that response alone reproduces it); the clocks (+11 / +12 ppm) and devices cost nothing, the simulator's noise thresholds hold, E68's losses are the room's. narrow-bpsk loses 1.2-2.0 dB live; real noise (rooms, speech, a fan, a carrier) at the same in-band power costs M-FSK 5-19 dB (narrow-bpsk often gains): one noise level for every tone, a per-tone level next; switch-mode supplies fill the ultra band with hash (+20..+28 dB nearby), the audible band stays quiet |
+| E70 | 12-19 | The live receiver at its threshold: M-FSK touching, noise played with the signal | live run 34, SNR ladders in 2 dB steps, the app decoding: fsk16 -6 / fsk64 -10 / fsk256 -15 received, -8 / -12 / -17 not: E69's sent thresholds within ~1 dB, with the laptop's fan or without; the app = the offline receiver. The microphone's own noise as the noise (the signal alone, quiet) is not possible on this laptop: a 16-bit DAC after the digital volume drops a quiet signal |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -4859,6 +4860,127 @@ level, then `channel.simulate` with its own noise; 90 % thresholds, dB):
 5. **narrow-bpsk's hardware loss grows on HF: +2.2 dB ssb, +3.0..3.5 on the fading channels**
    (fm -1.0): the coherent modem with real devices before the radio is where to look.
 
-**Not measured**: real noise at the microphone (its gain, saturation: the app records
-unprocessed, linear within 0.1 dB in run 30); recorded speech / household sounds as the
-noise (the burst-aware soft bits, plan step 2); the cause of narrow-bpsk's loss.
+**Real noise in place of white** (part `mix`; parts `noises` fetch it into `out/noise/`,
+not in git): channel 1 of five DEMAND rooms (Zenodo 1227121, CC BY 4.0, 48 kHz: kitchen,
+living room, washing machine, office, cafeteria), LibriSpeech dev-clean speech (openslr 12,
+CC BY 4.0, 16 kHz), and three made here: a fan (pink noise + a 120-200 Hz blade tone and its
+harmonics, wobbling), one carrier in the modem's band and three (random levels within
+10 dB), each drifting +-15 Hz over 10-50 s. Each noise, a random cut a seed, is scaled to
+the in-band power (400-2600 Hz) that white noise of the SNR would have there, and added to
+set A's live texts; the same search and 90 % threshold as above. (Computed before the
+noise files were memory-mapped: the same noises, other cuts. Set B, the ultra modems, did
+not run: the PC ran out of memory with a full copy of the noises per worker.)
+
+| noise | fsk16 | fsk64 | fsk256 | narrow-bpsk |
+|---|---|---|---|---|
+| white | -8.2 | -12.2 | -17.0 | +0.8 |
+| fan | -6.6 | +0.4 | -12.1 | -0.4 |
+| speech | -4.4 | -4.6 | -7.6 | **-6.6** |
+| cafeteria | -3.2 | -7.1 | -10.1 | -3.2 |
+| living room | -2.6 | +0.4 | -6.3 | -1.1 |
+| kitchen | +5.6 | -3.1 | -11.2 | +4.0 |
+| office | +5.7 | -2.1 | -9.1 | +6.6 |
+| washing machine | > +12 | +6.9 | -5.6 | > +12 |
+| three carriers | -3.4 | -1.2 | -1.6 | -0.6 |
+| one carrier | -0.6 | +0.9 | +1.4 | -0.1 |
+
+6. **Real noise costs M-FSK 5-19 dB against white noise of the same in-band power**; one
+   carrier in band is the worst (fsk256 -17.0 -> +1.4), then the washing machine.
+7. **narrow-bpsk is often better in real noise than in white** (speech -6.6, cafeteria
+   -3.2, living room -1.1 against +0.8): the noise is not the problem, the M-FSK receiver
+   is. Its soft bits take one noise level for every tone (the median bin, E63); real noise
+   is coloured (a room's power mostly at 400-800 Hz) and a carrier fills one bin every
+   symbol, so the receiver is overconfident on the noisy tones and wastes the quiet ones.
+   OFDM equalises and weighs each subcarrier on its own. A noise level per tone is the
+   candidate (ROADMAP 4); white noise must lose nothing by it.
+
+**What our rooms hold** (the author: carriers seen on the waterfall at 15-23 kHz, "switch-mode
+probably", and weak ones at 6-8 kHz). 129 earlier recordings (2026-11-25 .. 12-19, nearly
+all the phone), only their half-seconds >= 10 dB below the recording's median (nothing
+sent), narrow lines >= 8 dB over the floor in >= 4 recordings; then run 33 (seven quiet
+recordings, the author's room, the laptop, a 5 V charger, the balcony):
+- a comb ~527 Hz apart, 15346 .. 19582 Hz and 22230 .. 23818 Hz, +12..+23 dB, drifting
+  ~10 Hz between days: **inside the ultra band** (17467, 17994, 18521, 19055, 19582); most
+  on 11-29 (10 of 20 recordings), rare later, absent in runs 31-34: some device that is
+  not always on;
+- a comb at 6.3-9.5 kHz (7400 Hz in 30 recordings); 7975 + 15950 Hz together in run 31's
+  one room (the second harmonic: one source); 15000 Hz exactly (~20 recordings, steady);
+- 650, 1750, 2150 Hz in 12-14 recordings each and the laptop's fan at 580 / 2045 / 2432 Hz
+  (run 32, run 34; it changes with the fan's speed): **inside the audible modems' band**.
+- Run 33 (levels, dB per 5.9 Hz bin; balcony = no switch-mode source):
+
+  | where | 0.4-2.6 kHz | 7-15 kHz | 17-20 kHz | 20-23.5 kHz |
+  |---|---|---|---|---|
+  | room, phone under the desk | -130.7 | -130.2 | -131.9 | -128.9 |
+  | by the laptop's power supply | -130.0 | -127.7 | **-113.5** | **-102.0** |
+  | on the laptop (the live tests' place) | -130.3 | -129.6 | -132.7 | -126.4 |
+  | by a cheap 5 V charger (audible whine) | -128.5 | **-101.8** | **-105.7** | -102.5 |
+  | room, away from the sources | -130.3 | -131.0 | -133.1 | -129.4 |
+  | balcony | -122.7 | -131.8 | -133.6 | -132.4 |
+
+8. **Switch-mode supplies fill the ultra band** with broad, banded hash (not lines: a
+   spread-spectrum supply's dithered clock): +20 dB by the laptop's supply, +28 dB by a
+   cheap charger (from 5.5 kHz up); for an ultra modem that is a signal 20-28 dB weaker.
+   Where the live tests are made (on the laptop) it is clean (+1 dB). The room's own hump
+   at 8-10 kHz, the 20-22 kHz bands and the 15 kHz line are gone on the balcony: the room's
+   devices, not the phone. **The audible band is flat and quiet everywhere** (-129..-131);
+   only ordinary sound (the street) raises it. Advice for the ultra modes: the phone away
+   from chargers and supplies.
+
+**Not measured**: the ultra set of `mix` (and the run 33 hash, the ~527 Hz comb as noises);
+the cause of narrow-bpsk's loss. The live threshold with the noise played with the signal: E70.
+
+### E70 The live receiver at its threshold: M-FSK touching, the noise played with the signal
+
+2026-12-19 (the author: "live reception touching, no echo, very low SNR").
+`python/lab/experiments/e70_live_threshold.py`; signals and recordings in
+`out/hwtest/run34/` (not in git); HARDWARE_TESTS run 34.
+
+**Question.** E69 added noise to a recording afterwards and decoded offline. Does the app's
+streaming receiver on the phone, live, hold the same threshold, with the noise going
+through the speaker and the microphone too?
+
+**Way A, the noise in the played file.** Per modem a ladder of SNRs in 2 dB steps around
+E69's threshold, two 16-17 B texts a step ("E70 fsk64 -12 a": the app shows which step
+arrived); each step 2 s of noise, the text in noise, 2 s of noise, 1 s of silence. White
+noise of the step's density (3 kHz, average reference), band-limited to 150-5000 Hz (outside
+the modem's band it changes nothing, and saves headroom). Touching the left speaker at
+15 %: the hardware's own SNR (48-49 dB, run 32) is far above the file's. Played twice: the
+laptop's fan running, then stopped. Decoded offline by the core's streaming receiver
+(part `run`), the same as what the app showed (the author saw fsk64's text change up to
+"-10 b").
+
+| modem | received live | not received | E69 sent (no hardware) | E69 live (noise added after) |
+|---|---|---|---|---|
+| fsk16 | -4, -6 | -8, -10 | -8.2 | -8.4 |
+| fsk64 | -8, -10 | -12, -14 | -11.6 | -13.0 |
+| fsk256 | -13, -15 | -17, -19 | -16.1 | -17.2 |
+
+(the same, step for step, with the fan and without; the file itself decodes fsk64 -12 and
+fsk256 -17.)
+
+**Readings.**
+1. **The live chain holds the threshold within ~1 dB**: the app's streaming receiver
+   gives what the offline receiver gives on the same recording; live sits at E69's "sent"
+   thresholds.
+2. **E69's ~1 dB "live" gain is gone**, as expected: there the noise was added after the
+   speaker, white against the hardware's unequal tones (the gain of unequal energy);
+   here it went through the same speaker, so each tone's SNR is equal again. Not a loss of
+   the hardware.
+3. **The laptop's fan costs nothing here**: its lines (580 / 2045 / 2432 Hz) stand +16..+27
+   dB over the quiet floor but only 0..+5 dB over the added noise in a 5.9 Hz bin, less in
+   a tone's bin.
+
+**Way B, the microphone's own noise** (the signal alone, quiet enough): **not possible
+by attenuating the file on this laptop**. At 15 % Windows applies the volume digitally
+before a 16-bit DAC (the only format the Realtek driver offers): steps of ~20-40 LSB in the
+file arrived 4-5 dB low or not at all (gain by correlation with each step, part `level`:
+the references -25.8 dB, fsk16 -4 / -6 at -30..-31, below that nothing). At 100 % with
++-1 LSB TPDF dither in the file the references (peak 0.0007) arrived, the steps (~0.3 LSB)
+15-20 dB low: the output drops audio that quiet. Linear only with the attenuation made
+acoustic: 15 % at ~30 cm, every step -51.2 +-0.5 dB. That needs ~40 dB of acoustic loss
+against touching for fsk256's -19 dB (30 cm gave ~14 dB); dropped (the author: way A
+answers the question; the microphone's noise is white, as the added noise).
+
+**Not measured**: the live threshold of the ultra modems; real (not white) noise played
+from a second source (next live test).
