@@ -460,9 +460,17 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   screenshot; recording `live_20261219_180133`). The VIS detector accepts a steady tone in
   noise; reproduce offline on that recording, then a stricter VIS check (its start bit,
   parity, the 1900 Hz leader's length).
-  **UI: a short history of receptions with times** (the author, run 34): in continuous
-  listening the last reception stays on the screen, so which transmission arrived is hard
-  to tell.
+  **M-FSK: an early hint, and start / progress / end shown** (the author 2026-12-19, open,
+  after the noise level per tone): the app's zoom and mode appear only once a whole block
+  has decoded (fsk16 ~2.7 s, fsk64 ~4 s, fsk256 ~13 s after the start: run 34): the 4
+  Costas arrays sit at 0, 1/4, 1/2, 3/4 of the block and the detector's score takes all 28
+  cells. Score the first one / two arrays too, at a higher threshold (~6 / ~3 dB above the
+  decode threshold), as a hint (mode, band, offset, the block's end) for the zoom and a
+  progress bar; after the first block its header C gives the whole transmission's progress;
+  an end shown before END_BLOCKS = 2 block lengths when the signal is gone. Receiver and UI
+  only. Then **a long text shown as it arrives**: zlib is a stream and the fountain code is
+  systematic, so the received prefix of source symbols can be inflated and shown (marked
+  unchecked until the CRC); signed text is checked at the end, sealed text cannot stream.
   **A family, not one mode** (the author 2026-12-11): the spreading factor trades rate for
   robustness (each SF step: half the rate, ~2.5 dB). **First a reference LoRa exactly as
   specified** (whitening, Hamming 4/5-4/8, diagonal interleaver, Gray-coded chirp symbols,

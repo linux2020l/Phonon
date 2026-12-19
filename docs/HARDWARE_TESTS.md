@@ -332,8 +332,9 @@ each, all 192/192 codewords.
    dropped.
 3. The fan's lines (580 / 2045 / 2432 Hz) sit in the audible modems' band, +16..+27 dB over
    the quiet floor; under the added noise they cost nothing.
-4. UI note (the author): during continuous listening the last reception stays on the screen,
-   so which step arrived is hard to tell; a short history with times would help.
+4. In continuous listening the last reception stays on the screen (as meant, the author);
+   which step arrived is read from the recordings. The zoom and mode came only once a
+   block had decoded (fsk256 ~13 s late): ROADMAP 4, an early hint.
 5. C: white noise from the right speaker gives the same thresholds as in the file (fsk16
    -5 / fsk64 -9 / fsk256 -14 received, -8 / -12 / -17 not); speech, cafeteria, kitchen and
    the fan are 3-6 dB milder than offline (the small speaker cuts their low part); one
