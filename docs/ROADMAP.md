@@ -498,6 +498,33 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   20: the margin to measure), two arrays as now, a weak one zoomed with its first or second
   block (the author: fine at the edge); together with the causal reference, else every hint
   still waits ~2 s. RX only; measured with `mfsk_hint` noise / signal / corpus first.
+  **Measured 2026-12-20** (`mfsk_hint --arrays 1`, out/e73; goes into DESIGN E73 with step
+  1): the first array's score is capped at 13.86 (all 7 cells at the cap). False hints at
+  >= 13.0: 0 on 4 h of white noise (max 4.5), 0 on 5.7 h of live audio without M-FSK (max
+  11.4: margin 1.6, the two arrays' 8.5 has 0.7 over 7.8), 0-0.7 an hour inside M-FSK
+  transmissions (harmless for the zoom: one band for all three). Hinted at >= 13.0: at
+  +12 dB over the decode threshold 100 % of blocks for all three; at +6 dB fsk64 78-100 %,
+  fsk256 85-100 %, fsk16 2-20 % (the two arrays: 100 % at +6 dB, E72). So by tiers (the
+  author 2026-12-20: "the ideas are good"), SNR in 3 kHz: first array >= 13.0 from fsk16
+  +6 / fsk64 +1 / fsk256 -4 dB (fsk64 ~0.3 s after the array + the reference); two arrays
+  >= 8.5 from 0 / -5 / -10 dB (~3.1 s + the reference); below that the zoom comes with the
+  first decoded block (the decode thresholds -6 / -11 / -16 dB). No early sign AT the
+  decode threshold is possible: by time t a hint has only the symbols heard so far (7 or 14
+  of fsk64's ~370 + the LDPC gain: 14-17 dB less energy), and it searches every frame and
+  +-300 Hz (thousands of tries a second), so its threshold must be high.
+  Steps: (1) the first array as a tier of its own beside the two arrays (two thresholds,
+  13.0 / 8.5; RX only, ~40 lines in mfsk.rs; core tests, `stream_regress compare` (no
+  decode changes: a hint is not data), `mfsk_hint zoomlag` on the author's recordings,
+  DESIGN E73; the `--arrays` tool and the detector's `hint_arrays` field come with it);
+  (2) the causal noise reference (changes the decoding: RX_VERSION, compare, E60's false
+  starts again; design first). Ideas to fill the gap between two arrays and the block:
+  (a) a THIRD tier, three arrays = half a block (fsk64 ~6 s instead of ~12), a few dB below
+  the two arrays: measure with `mfsk_hint --arrays 3` (~20 min, tool ready); (b) the two
+  arrays' threshold lower than 8.5: more false zooms on ordinary sounds (500-2500 Hz for
+  about a block, fsk256 up to ~40 s, then back); E72's tables give the rate per threshold.
+  Also: `mfsk_hint` faster (~20 min -> ~3-5 min, not measured): the corpus' true block
+  starts saved once, later runs score hints only (no LDPC); `signal` with the sent mode's
+  detector only.
   **Echo-resistant modems: frequency hopping, the echo used (RAKE)** (the author
   2026-12-20, NEXT, a new session; design first, prior art first: JANUS (NATO, FH-BFSK, 13
   hops), WHOI Micromodem FH-FSK): (1) measure the room's power-delay profile and the energy
