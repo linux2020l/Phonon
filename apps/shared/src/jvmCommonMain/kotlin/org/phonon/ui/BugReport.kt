@@ -38,7 +38,7 @@ object BugReport {
         val b = StringBuilder()
         b.appendLine(about)
         b.appendLine(platform)
-        b.appendLine("language ${s.language} · UI ${s.ui} · theme ${s.theme}")
+        b.appendLine("language ${s.language} · theme ${s.theme}")
         // the device labels are the system's names ("Microphone (Realtek)"); a Bluetooth one can
         // carry a name its owner gave it: the user reads the block before sending
         b.appendLine("input: ${s.inputDevice} (source ${s.micSource}, $inputs found) · output: ${s.outputDevice} ($outputs found) · level ${s.level}")

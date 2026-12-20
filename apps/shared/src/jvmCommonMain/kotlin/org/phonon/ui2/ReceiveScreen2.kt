@@ -43,27 +43,34 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.phonon.app.RxStatusView
 import org.phonon.app.SignatureInfo
+import org.phonon.ui.FrontLine
 import org.phonon.ui.LampStrip
-import org.phonon.ui.PacketCells
+import org.phonon.ui.PicTag
 import org.phonon.ui.RxModel
+import org.phonon.ui.RxPacketStrip
+import org.phonon.ui.ScopePanel
 import org.phonon.ui.Settings
 import org.phonon.ui.SettingsStore
 import org.phonon.ui.UiHooks
-import org.phonon.ui.Waterfall
-import org.phonon.ui.shareColor
 import org.phonon.ui.tr
 import org.phonon.ui.trf
 import java.util.Locale
 
 /**
- * Receive in UI v2 (the mockup's rxScreen in its look) on the same RxModel as the current
- * screen. Kept from the author's decisions: the lamp strip beside the waterfall (upright,
- * input at the foot), compact one-line meters, Open recording only while not listening; on
- * a wide window the picture large on the left (Settings: right) with the packet map under
- * it and one column beside it. New from the mockup: Listen / Stop as the big button with an
- * icon (on a phone in a dock at the bottom, under the thumb), scope surfaces with captions,
- * the SNR margin in words, a result card with an icon, the signature with a shield, the
- * saved list with icons, the preamble log behind a section that opens (phone).
+ * Receive: Listen / Stop, the status card (lamps beside the waterfall, the meters, the
+ * packet strip), the picture as it arrives, the file / result / saved cards, the preamble
+ * log. UI v2's look (Kit2) with the layout the author decided in UI v1 (removed 2026-12-20,
+ * ROADMAP 1 "UI v2 the only one"):
+ * - Listen and Open WAV in one row, Stop alone in the same height (layout check L7);
+ * - no lines under the meters (they repeated the lamps, the author 2026-12-14) except the
+ *   M-FSK line, which takes the status line's place while it says "Listening…";
+ * - the packets as a strip in the status card (FEC-margin colours, late ones pale, "K/N"),
+ *   not a card of their own; on a wide window the picture the whole height (2026-12-14);
+ * - the picture's panel stays when a file or a text arrives (L8); a text message is shown
+ *   in it, grey while it arrives (2026-12-18); the lines over the arriving part;
+ * - a tap on the panel switches the waterfall and the constellation (ScopePanel).
+ * Kept from v2: the dock on a phone, the shield of a signature, the saved list's icons, the
+ * preamble log folded on a phone.
  */
 @Composable
 fun ReceiveScreen2(wide: Boolean) {
@@ -74,69 +81,77 @@ fun ReceiveScreen2(wide: Boolean) {
         @Composable
         fun side() = Column(Modifier.width(440.dp).fillMaxHeight().background(t.surface).verticalScroll(rememberScrollState())
             .padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Buttons(); Status(s, waterfall = false, raised = true, statusLine = false)
-            if (s.waterfall) Waterfall(m.waterfall, s, Modifier.border(1.dp, t.scopeLine, RoundedCornerShape(10.dp)), height = 200.dp)
+            Buttons(); Status(s, waterfall = false, raised = true)
+            if (s.waterfall) ScopePanel(s, Modifier.border(1.dp, t.scopeLine, RoundedCornerShape(10.dp)), height = 200.dp)
             FileCard(); ResultCard(); Saved(); Log()
         }
         if (s.pictureRight) { side(); VerticalDivider(color = t.line) }
-        Column(Modifier.weight(1f).fillMaxHeight().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Picture(Modifier.fillMaxWidth().weight(1.5f))
-            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) { PacketMap(always = true) }
-        }
+        // the whole height: the packets are on the strip in the status card
+        Box(Modifier.weight(1f).fillMaxHeight().padding(16.dp)) { Picture(Modifier.fillMaxSize()) }
         if (!s.pictureRight) { VerticalDivider(color = t.line); side() }
     } else Column(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(14.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Column(Modifier.widthIn(max = 720.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Status(s, waterfall = s.waterfall, statusLine = true)
-                Picture(); PacketMap(); FileCard(); ResultCard(); Saved()
-                Acc2(tr("Preamble log"), if (m.log.isEmpty()) "—" else trf("%d preambles", m.log.size)) { LogLines() }
+                Status(s, waterfall = s.waterfall)
+                Picture(); FileCard(); ResultCard(); Saved()
+                LogFolded()
             }
         }
-        // the dock (the mockup's .dock): Listen / Stop always under the thumb
+        // the dock: Listen / Stop always under the thumb (the author, 2026-12-15)
         Column(Modifier.fillMaxWidth().background(t.bg).padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            Column(Modifier.widthIn(max = 720.dp)) { Buttons(line = false) }
+            Column(Modifier.widthIn(max = 720.dp)) { Buttons() }
         }
-    }
-}
-
-/** Listen / Stop listening (xl, with an icon), Open recording while not listening. */
-@Composable
-private fun Buttons(line: Boolean = true) {
-    val m = RxModel
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (m.listening) Btn2(if (m.stopping) tr("Stopping…") else tr("Stop listening"), { m.stop() }, Modifier.fillMaxWidth(),
-            BtnKind.Stop, Ico.Stop, xl = true, enabled = !m.stopping)
-        else Btn2(tr("Listen"), { m.listen() }, Modifier.fillMaxWidth(), BtnKind.Primary, Ico.Mic, xl = true)
-        if (!m.listening) Btn2(tr("Open recording (WAV)"), { m.openRecording() }, Modifier.fillMaxWidth(), BtnKind.Ghost, Ico.File)
-        if (line) Sub(tr(m.statusLine))
     }
 }
 
 /**
- * The status card: lamps (beside the waterfall when [waterfall]), the level and SNR meters,
- * the SNR margin in words, what is arriving.
+ * Listen and Open WAV side by side; while listening one Stop of the same height (as Transmit
+ * and Send more on the transmit bar, the author 2026-12-15: nothing jumps at Listen / Stop).
+ * Under them the status line, or the M-FSK line while the status only says "Listening…".
  */
 @Composable
-private fun Status(s: Settings, waterfall: Boolean, raised: Boolean = false, statusLine: Boolean) {
+private fun Buttons() {
+    val m = RxModel
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (m.listening) Btn2(if (m.stopping) tr("Stopping…") else tr("Stop listening"), { m.stop() }, Modifier.fillMaxWidth(),
+            BtnKind.Stop, Ico.Stop, xl = true, enabled = !m.stopping)
+        else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Btn2(tr("Listen"), { m.listen() }, Modifier.weight(1f), BtnKind.Primary, Ico.Mic, xl = true)
+            Btn2(tr("Open WAV…"), { m.openRecording() }, kind = BtnKind.Ghost, icon = Ico.File, xl = true)
+        }
+        StatusText()
+    }
+}
+
+/** The status line, or the M-FSK line in its place (one line of the same height either way). */
+@Composable
+private fun StatusText() {
+    val m = RxModel
+    val t = tok()
+    val mfsk = mfskLine(m.status)?.takeIf { m.listening && m.statusLine.startsWith(tr("Listening…")) }
+    if (mfsk != null) Text(mfsk, style = monoStyle(13, FontWeight.Medium), lineHeight = 18.sp)
+    else Text(m.statusLine, fontSize = 13.sp, color = t.muted, lineHeight = 18.sp)
+}
+
+/**
+ * The status card: the lamps (beside the waterfall when [waterfall], upright, input at the
+ * foot), the level and SNR meters, the packet strip last (fixed height, so the card never
+ * changes its height: layout check L5).
+ */
+@Composable
+private fun Status(s: Settings, waterfall: Boolean, raised: Boolean = false) {
     val m = RxModel
     val st = m.status
     val t = tok()
     Card2(raised = raised) {
         if (waterfall) Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             LampStrip(st, vertical = true, modifier = Modifier.width(84.dp).fillMaxHeight())
-            Waterfall(m.waterfall, s, Modifier.weight(1f).border(1.dp, t.scopeLine, RoundedCornerShape(10.dp)), compact = true)
+            ScopePanel(s, Modifier.weight(1f).border(1.dp, t.scopeLine, RoundedCornerShape(10.dp)), compact = true)
         } else LampStrip(st, vertical = false, modifier = Modifier.fillMaxWidth().height(30.dp))
         Meters(st, m.levelDb)
-        SnrLine(st)
-        st?.text?.takeIf { it.isNotEmpty() }?.let { Sub(it) }
-        mfskLine(st)?.let { Text(it, style = monoStyle(13, FontWeight.Medium)) }
-        st?.progress?.takeIf { it.isNotEmpty() }?.let {
-            Text(it.substringAfter(" — "), style = monoStyle(13, FontWeight.Medium))
-        }
-        // a phone: the app's status line here (its buttons are in the dock below)
-        if (statusLine) Sub(tr(m.statusLine))
+        RxPacketStrip()
     }
 }
 
@@ -207,82 +222,38 @@ private fun Meter(name: String, value: String, draw: androidx.compose.ui.graphic
     }
 }
 
-/** "SNR 22.5 dB · air-16qam needs ~11 · margin +11.5" (the mockup's .snrline). */
-@Composable
-private fun SnrLine(st: RxStatusView?) {
-    val snr = st?.snrDb ?: return
-    val need = st.needDb ?: return
-    val modem = st.modem
-    val margin = snr - need
-    val t = tok()
-    Text(trf("%s needs ~%s dB · margin %s dB", modem, String.format(Locale.US, "%.0f", need),
-        String.format(Locale.US, "%+.1f", margin)),
-        style = monoStyle(12, color = if (margin >= 3) t.muted else t.warn))
-}
-
-/** The picture on a scope surface: its caption top-left, Save… top-right. */
+/**
+ * The picture on a scope surface, as it arrives, with the lines over the part arriving now
+ * (FrontLine). The panel stays when a file or a message arrives instead (layout check L8):
+ * it names the file, or shows the text message itself, grey while it arrives, white once
+ * it is complete and checked (the author, 2026-12-18); long press copies it. The caption at
+ * the bottom left, Save… at the top right, as tags that read on any picture (2026-12-15).
+ */
 @Composable
 private fun Picture(size: Modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f)) {
     val m = RxModel
     val t = tok()
-    if (m.picture == null && m.file != null) return
-    Scope(size, caption = m.caption.uppercase().ifEmpty { null }) {
+    val f = m.file
+    Scope(size) {
         val pic = m.picture
+        val message = f?.message?.takeIf { f.text == true && pic == null && it.isNotEmpty() }
+        val arriving = f?.complete != true
         if (pic != null) Image(pic, null, Modifier.fillMaxSize().padding(2.dp), contentScale = ContentScale.Fit,
             filterQuality = FilterQuality.Medium)
-        else Text(if (m.listening) tr("Listening… nothing received yet.") else tr("Press Listen and put the device next to the radio's speaker."),
-            style = monoStyle(13, color = t.scopeFg.copy(alpha = 0.75f)), textAlign = TextAlign.Center, modifier = Modifier.padding(24.dp))
-        if (pic != null) Btn2(tr("Save…"), { m.savePictureAs() }, Modifier.align(Alignment.TopEnd).padding(8.dp),
-            BtnKind.Plain, Ico.Save, small = true)
-    }
-}
-
-/**
- * The packet map (.pmap): a row per part, a cell per packet; a gap after the K-th cell
- * (any K rebuild the part). Received = the accent, paler for repair packets; not yet = an
- * outline. (The FEC-effort shades come with the core's per-codeword report, ROADMAP.)
- */
-@Composable
-private fun PacketMap(always: Boolean = false) {
-    val m = RxModel
-    @Suppress("UNUSED_VARIABLE") val v = m.mapVersion
-    val rows = m.mapRows.values.sortedBy { it.obj }
-    if (rows.isEmpty() && !always) return
-    val t = tok()
-    val got = rows.sumOf { r -> (0 until r.n).count { m.received(r.obj, it) } }
-    val done = rows.count { r -> (0 until r.n).count { m.received(r.obj, it) } >= r.k }
-    Card2(tr("Packet map"), trailing = {
-        if (rows.isNotEmpty()) Text(trf("%d received · %d / %d parts", got, done, rows.size), style = monoStyle(12, color = t.muted))
-    }) {
-        if (rows.isEmpty()) Sub(tr("The packets of a transmission appear here as they arrive."))
-        rows.forEach { r ->
-            val have = (0 until r.n).count { m.received(r.obj, it) }
-            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(Modifier.width(76.dp)) {
-                    Text(r.label + if (have >= r.k) " ✓" else "", style = monoStyle(11, FontWeight.Medium,
-                        if (have >= r.k) t.ok else t.fg))
-                    Text("K ${r.k} of ${r.n}", style = monoStyle(11, color = t.muted))
-                }
-                PacketCells(r.n, SettingsStore.current.packetGrid, { from, until ->
-                    if (until - from == 1) {
-                        if (m.received(r.obj, from)) (if (from < r.k) t.accent else t.accent.copy(alpha = 0.5f)) else t.raised
-                    } else shareColor(t.raised, t.accent, (from until until).count { m.received(r.obj, it) }.toFloat() / (until - from))
-                }, Modifier.weight(1f), split = r.k)
-            }
+        else if (message != null) SelectionContainer(Modifier.fillMaxSize()) {
+            // (the tag at the bottom leaves its last line free)
+            Text(message, Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 32.dp),
+                fontSize = 17.sp, lineHeight = 25.sp, color = if (arriving) t.scopeFg else Color.White)
         }
-        if (rows.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Swatch(t.raised, tr("not yet")); Swatch(t.accent, tr("received")); Swatch(t.accent.copy(alpha = 0.5f), tr("repair"))
-        }
-        if (rows.isNotEmpty()) Sub(tr("Any K packets of a part rebuild it."))
-    }
-}
-
-@Composable
-private fun Swatch(c: Color, label: String) {
-    val t = tok()
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box(Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(c).border(1.dp, t.line, RoundedCornerShape(2.dp)))
-        Text(label, fontSize = 11.sp, color = t.muted)
+        else Text(when {
+            f != null -> f.name?.takeIf { it.isNotEmpty() } ?: tr("a file")
+            m.listening -> tr("Listening… nothing received yet.")
+            else -> tr("Press Listen and put the device next to the radio's speaker.")
+        }, style = monoStyle(13, color = t.scopeFg.copy(alpha = 0.75f)), textAlign = TextAlign.Center, modifier = Modifier.padding(24.dp))
+        FrontLine(Modifier.matchParentSize())      // also before any of the picture is drawn
+        if (m.caption.isNotEmpty()) PicTag(m.caption.uppercase(), Modifier.align(Alignment.BottomStart))
+        if (pic != null) PicTag(tr("Save…"), Modifier.align(Alignment.TopEnd), onClick = { m.savePictureAs() })
     }
 }
 
@@ -324,6 +295,14 @@ private fun Saved() {
     }
 }
 
+/** The preamble log behind a section that opens (a phone). Its own composable: a new line
+ *  then composes this section only, not the screen (RecomposeBudgetTest). */
+@Composable
+private fun LogFolded() {
+    val m = RxModel
+    Acc2(tr("Preamble log"), if (m.log.isEmpty()) "—" else trf("%d preambles", m.log.size)) { LogLines() }
+}
+
 /** The preamble log in a card (the PC). */
 @Composable
 private fun Log() {
@@ -350,6 +329,9 @@ private fun LogLines() {
 private fun FileCard() {
     val m = RxModel
     val f = m.file ?: return
+    // a text message shown in the panel with nothing to go with it: no empty card
+    if (f.text == true && f.complete == true && f.locked != true && f.bad.isNullOrEmpty()
+        && m.savedFile == null && f.signature == null) return
     val t = tok()
     val size = f.size ?: 0
     val sizeText = when {
@@ -379,10 +361,9 @@ private fun FileCard() {
                     if (size > 0) ", $sizeText" else "",
                     f.parts ?: 0, f.n ?: 0), fontWeight = FontWeight.SemiBold)
             }
-            f.text == true -> SelectionContainer {          // long press: copy the message
-                Text(f.message ?: "", Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(t.raised)
-                    .border(1.dp, t.line, RoundedCornerShape(8.dp)).padding(12.dp), fontSize = 16.sp, lineHeight = 24.sp)
-            }
+            // a text message: its text is in the picture's panel; here only what goes with it
+            // (save it elsewhere, who signed it)
+            f.text == true -> {}
             else -> {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Icon2(Ico.File, Modifier.size(40.dp), t.accent)

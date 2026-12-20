@@ -18,7 +18,7 @@ Updated 2026-12-04 (agreed with the author in the architecture discussion of tha
 │             apps/desktop  the PC window (Main.kt)                      │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ UI          shared/ui        Compose screens, one set for both platforms │
-│             shared/ui2       UI v2, paused                                │
+│             shared/ui2       UI v2: the shell, Receive, the kit (Kit2)    │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ models      RxModel, TxModel, ChannelModel: screen state, threads, the   │
 │ (Kotlin)    core's handles; Audio, ChunkPump, RxQueue, LatestWorker,     │

@@ -60,8 +60,8 @@ class RecomposeBudgetTest {
 
     @Test fun transmitPc() = measure("Transmit PC", 1400, 900, txSetup, txSteps) { TransmitDesktop() }
     @Test fun transmitPhone() = measure("Transmit phone", 412, 900, txSetup, txSteps) { TransmitPhone() }
-    @Test fun receivePc() = measure("Receive PC", 1400, 900, rxSetup, rxSteps) { CompactUi { ReceiveScreen(true) } }
-    @Test fun receivePhone() = measure("Receive phone", 412, 900, rxSetup, rxSteps) { ReceiveScreen(false) }
+    @Test fun receivePc() = measure("Receive PC", 1400, 900, rxSetup, rxSteps) { CompactUi { org.phonon.ui2.ReceiveScreen2(true) } }
+    @Test fun receivePhone() = measure("Receive phone", 412, 900, rxSetup, rxSteps) { org.phonon.ui2.ReceiveScreen2(false) }
 
     private val txSetup: () -> Unit = {
         val t = TxModel
@@ -94,12 +94,17 @@ class RecomposeBudgetTest {
         m.mapVersion++
         m.log.clear(); m.log.add("12:00:01  preamble  air-16qam")
     }
+    // (UI v2's names: org.phonon.ui2.*; the lamp strip and the packet strip are org.phonon.ui's)
+    private val S = "org.phonon.ui2.Status"
+    private val P = "org.phonon.ui2.Picture"
+    private val L = listOf("org.phonon.ui2.LogFolded", "org.phonon.ui2.LogLines")
     private val rxSteps = listOf(
-        Step("level -32 -> -31 dBFS", 60, listOf("LampStrip", "RxPicture", "RxPacketMap", "RxLog")) { RxModel.levelDb = (RxModel.levelDb ?: -32.0) + 1 },
-        Step("status: SNR 20.0 -> 20.1", 70, listOf("LampStripOf", "LampStrip.segment", "RxPicture", "RxPacketMap")) { RxModel.status = status(20.1) },
-        Step("one packet arrives", 20, listOf("RxStatus", "RxPicture", "RxLog")) { RxModel.mapCells.add(25L); RxModel.mapVersion++ },
-        Step("a log line", 20, listOf("RxStatus", "RxPicture", "RxPacketMap")) { RxModel.log.add(0, "12:00:02  preamble  air-16qam") },
-        Step("the picture grows", 10, listOf("RxStatus", "RxPacketMap")) { RxModel.picture = PlatformImages.imageBitmap(Pixels(640, 480, IntArray(640 * 480))) },
+        Step("level -32 -> -31 dBFS", 60, listOf("LampStrip", P, "RxPacketStrip") + L) { RxModel.levelDb = (RxModel.levelDb ?: -32.0) + 1 },
+        Step("status: SNR 20.0 -> 20.1", 70, listOf("LampStripOf", "LampStrip.segment", P, "RxPacketStrip")) { RxModel.status = status(20.1) },
+        Step("one packet arrives", 20, listOf(S, P) + L) { RxModel.mapCells.add(25L); RxModel.mapVersion++ },
+        // 25: on a phone the folded log's header (chevron, title, "2 preambles") composes again
+        Step("a log line", 25, listOf(S, P, "RxPacketStrip")) { RxModel.log.add(0, "12:00:02  preamble  air-16qam") },
+        Step("the picture grows", 10, listOf(S, "RxPacketStrip")) { RxModel.picture = PlatformImages.imageBitmap(Pixels(640, 480, IntArray(640 * 480))) },
     )
 
     private fun measure(screen: String, w: Int, h: Int, setup: () -> Unit, steps: List<Step>, content: @Composable () -> Unit) {

@@ -46,17 +46,12 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** The five screens (docs/design/mockup/phonon_ui.html). */
+/** The five screens. The shell that shows them is UI v2's (ui2/Shell2.kt: PhononApp2; UI v1's
+ *  PhononApp removed 2026-12-20). */
 enum class Screen(val title: String) {
     Transmit("Transmit"), Receive("Receive"), Channel("Channel"), Keys("Keys"), Settings("Settings")
 }
 
-/**
- * The whole app, for both platforms. [about] is the version line from the core
- * ("Phonon v0.2 · TX-5 · RX-10 · Rust core"). Wide windows (desktop, tablet landscape,
- * >= 840 dp) get a navigation rail and the panes side by side; a phone gets one column and a
- * bottom bar.
- */
 /** The screen shown, outside the composition: content dropped, pasted or shared into the
  *  app switches to Transmit, and the PC's Ctrl+V acts only on Transmit. One app, one
  *  window: a plain object (it survives a phone's turn as the models do). */
@@ -64,91 +59,6 @@ object AppNav {
     var screen by mutableStateOf(Screen.Receive)
 }
 
-@Composable
-fun PhononApp(about: String, theme: ThemeMode = ThemeMode.System, onDark: (Boolean) -> Unit = {},
-              content: @Composable (screen: Screen, wide: Boolean) -> Unit = { s, w -> Placeholder(s, w) }) {
-    var screen by AppNav::screen
-    val dark = when (theme) { ThemeMode.System -> isSystemInDarkTheme(); ThemeMode.Dark -> true; ThemeMode.Light -> false }
-    // the PC paints its window's title bar to match (Windows draws it, not Compose)
-    androidx.compose.runtime.LaunchedEffect(dark) { onDark(dark) }
-    PhononTheme(dark) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            BoxWithConstraints(Modifier.fillMaxSize()) {
-                val wide = maxWidth >= 840.dp
-                Column(Modifier.fillMaxSize()) {
-                    // a wide window: the tabs sit in the title bar (no side rail: the width goes
-                    // to the panes; the author). A phone: the title bar carries nothing while
-                    // receiving, so Receive gets its pixels (the author); the tabs at the bottom.
-                    if (wide) {
-                        TopBar(about) { Tabs(screen) { screen = it } }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-                    } else if (screen != Screen.Receive) {
-                        TopBar(about)
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-                    }
-                    if (wide) Box(Modifier.weight(1f).fillMaxSize()) { content(screen, true) }
-                    else {
-                        Box(Modifier.weight(1f).fillMaxWidth()) { content(screen, false) }
-                        NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                            Screen.entries.forEach { s ->
-                                NavigationBarItem(selected = s == screen, onClick = { screen = s },
-                                    icon = { NavIcon(s) }, label = { Text(tr(s.title)) })
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TopBar(about: String, tabs: (@Composable () -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
-            .padding(horizontal = 16.dp, vertical = if (tabs != null) 4.dp else 10.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        // a wide window (the PC): Windows' title bar above already shows the icon, the name
-        // and the version, so this bar holds the tabs only (the author: no "Phonon" twice)
-        if (tabs != null) { tabs(); return@Row }
-        PhononMark(Modifier.size(30.dp))
-        Text("Phonon", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-        Text(about.removePrefix("Phonon ").removePrefix("v").let { "v$it" }, fontFamily = FontFamily.Monospace,
-            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-/** The screens as tabs in the title bar of a wide window: icon + name, the current one
- *  in the accent on a tinted pill. */
-@Composable
-private fun Tabs(current: Screen, onSelect: (Screen) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Screen.entries.forEach { s ->
-            val sel = s == current
-            val fg = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-            Row(Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
-                    .background(if (sel) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-                    .clickable { onSelect(s) }.padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides fg) {
-                    NavIcon(s)
-                }
-                Text(tr(s.title), color = fg, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal, fontSize = 14.sp)
-            }
-        }
-    }
-}
-
-/** A screen not moved over yet (the redesign, step c). */
-@Composable
-fun Placeholder(screen: Screen, wide: Boolean) {
-    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(screen.title, style = MaterialTheme.typography.headlineSmall)
-        Text("This screen moves here in the next steps (docs/design/mockup/phonon_ui.html). Layout: ${if (wide) "wide (rail + panes)" else "phone (one column)"}.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-/** The small app mark (the icon's small style: 4 dots and a raised-cosine pulse). */
 @Composable
 fun PhononMark(modifier: Modifier = Modifier) {
     val green = LocalSignal.current.phosphor

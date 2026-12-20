@@ -66,6 +66,7 @@ class LayoutStabilityTest {
     /** Elements (text prefix) that may move, with the reason (layout check L6, 2026-12-04). */
     private val knownMovers = mapOf(
         "PREAMBLE LOG" to "the last card: results, files and packets above it come with what arrives",
+        "Preamble log" to "the phone's folded preamble log, the last card (as PREAMBLE LOG on the PC)",
         "12:00:01  preamble" to "a line of the preamble log (the last card)",
         "b.zip" to "a failed file of the queue: its name makes room for the error inside its own row",
         "No preambles yet." to "the preamble log's hint (the last card)",
@@ -80,10 +81,10 @@ class LayoutStabilityTest {
 
     @Test fun transmitPc() = check("Transmit PC", 1400, 900, txSteps()) { TransmitDesktop() }
     @Test fun transmitPhone() = check("Transmit phone", 412, 900, txSteps()) { CompactPhone { TransmitPhone() } }
-    @Test fun receivePc() = check("Receive PC", 1400, 900, rxSteps()) { CompactUi { ReceiveScreen(true) } }
-    @Test fun receivePhone() = check("Receive phone", 412, 900, rxSteps()) { CompactPhone { ReceiveScreen(false) } }
-    @Test fun receiveFilePc() = check("Receive file PC", 1400, 900, rxFileSteps()) { CompactUi { ReceiveScreen(true) } }
-    @Test fun receiveFilePhone() = check("Receive file phone", 412, 900, rxFileSteps()) { CompactPhone { ReceiveScreen(false) } }
+    @Test fun receivePc() = check("Receive PC", 1400, 900, rxSteps()) { CompactUi { org.phonon.ui2.ReceiveScreen2(true) } }
+    @Test fun receivePhone() = check("Receive phone", 412, 900, rxSteps()) { CompactPhone { org.phonon.ui2.ReceiveScreen2(false) } }
+    @Test fun receiveFilePc() = check("Receive file PC", 1400, 900, rxFileSteps()) { CompactUi { org.phonon.ui2.ReceiveScreen2(true) } }
+    @Test fun receiveFilePhone() = check("Receive file phone", 412, 900, rxFileSteps()) { CompactPhone { org.phonon.ui2.ReceiveScreen2(false) } }
 
     @Test fun transmitTextPc() = check("Transmit text PC", 1400, 900, textSteps()) { TransmitDesktop() }
     @Test fun transmitTextPhone() = check("Transmit text phone", 412, 900, textSteps()) { CompactPhone { TransmitPhone() } }

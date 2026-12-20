@@ -125,7 +125,11 @@ phone; `NewUiActivity` -> `MainActivity` (all in section 4).
 - **PC receive screen layout** (the author, 2026-12-18): the packets' panel sits where the
   phone has it, while the PC window has much more room below it; place it for the PC.
   Not urgent. A UI change: design first (look at it with the author on a screenshot).
-- **UI v2 the only one** (the author 2026-12-20: v2's receive screen is better, v1 has
+- **UI v2 the only one** — **DONE 2026-12-20**: v1's Receive features in ReceiveScreen2
+  (v2's look, v1's layout decisions; the lines under the meters: (a), the M-FSK line only,
+  in the status line's place while it says "Listening…"; the picture's caption at the
+  bottom left), v1's ReceiveScreen / PhononApp and the Settings switch deleted, the layout,
+  budget and constellation tests on v2. History: (the author 2026-12-20: v2's receive screen is better, v1 has
   things to take; decided: v2 stays, v1 goes). Since 2026-12-04 v1 got ~30 changes, v2 4
   (the author had v1 open; 343dab6's M-FSK line went into v2 only and never showed on the
   phone). Only the shell and the Receive screen differ (`Main.kt`: PhononApp2 +
@@ -149,9 +153,9 @@ phone; `NewUiActivity` -> `MainActivity` (all in section 4).
   far and it "stands out, several times better" than the rest (it still needs fitting, with
   the author); Transmit, Settings, Keys, Channel and the shell move to the same style, one
   screen at a time, each checked on phone and PC screenshots with the author. The style's
-  reference: the earlier UI mockup artifact (not reachable from the coding sessions: the
-  author shares it or its screenshots when this starts; then saved locally, so the link is
-  not needed again). Order (agreed 2026-12-20): (1) v1's features into v2 and v1 deleted
+  reference: the earlier UI mockup, `docs/design/mockup/phonon_ui.html` (= the author's
+  artifact; OLD: where it differs from a later decision, the decision wins, the author
+  2026-12-20). Order (agreed 2026-12-20): (1) v1's features into v2 and v1 deleted
   (above); (2) **a design system first**: `docs/DESIGN_SYSTEM.md` + one Compose theme
   (palette with state colours, type, spacing, corners, the shared components: card, lamp,
   status line, button), taken from the Receive screen and the mockup, which the author

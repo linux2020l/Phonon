@@ -514,9 +514,6 @@ val UK: Map<String, String> = mapOf(
     "%d h %d min" to "%d год %d хв",
     "About" to "Про програму",
     // UI v2 (org.phonon.ui2)
-    "Interface" to "Інтерфейс",
-    "Current" to "Поточний",
-    "New (v2)" to "Новий (v2)",
     "Idle" to "Простій",
     "Listening" to "Слухаю",
     "On air" to "В ефірі",

@@ -56,90 +56,17 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 
-/**
- * Receive (the mockup's rxScreen): Listen / Stop, the lamps and meters, the picture as it
- * arrives, the result, what was saved, the waterfall, the preamble log. A phone: one column
- * (buttons first); a wide window: three panes.
+/*
+ * The receive screen's own drawings, kept from UI v1 when it was removed (ROADMAP 1 "UI v2
+ * the only one", 2026-12-20): the lamp strip, the lines over the arriving picture part and
+ * the packet strip. UI v2's ReceiveScreen2 lays them out; they read RxModel while drawing.
  */
-@Composable
-fun ReceiveScreen(wide: Boolean) {
-    val m = RxModel
-    val s = SettingsStore.current
-    // a wide window (the author): the picture as tall as the window allows; beside it a column with the controls, the lamp strip,
-    // the meters, the waterfall, then results and logs. The picture on the left by default, as
-    // in ham radio programs (the author); Settings can put it on the right.
-    if (wide) Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        @Composable
-        fun side() = Column(Modifier.width(440.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            RxButtons(); RxStatus(m.status, m.levelDb, s, waterfall = false)
-            if (s.waterfall) ScopePanel(s, height = 200.dp)
-            RxFileCard(); RxResultCard(); RxSaved(); RxLog()
-        }
-        if (s.pictureRight) side()
-        // the whole height: the packets are on the strip in the status card (the author,
-        // 2026-12-14: the map under the picture showed them twice)
-        RxPicture(Modifier.weight(1f).fillMaxHeight())
-        if (!s.pictureRight) side()
-    }
-    // the phone: Listen / Stop pinned at the bottom (the author, 2026-12-15)
-    else PhonePanes({ RxButtons() }) {
-        RxStatus(m.status, m.levelDb, s); RxPicture(); RxFileCard(); RxResultCard(); RxSaved(); RxLog()
-    }
-}
-
-@Composable
-private fun RxButtons() {
-    val m = RxModel
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Listen and Open WAV side by side; while listening they are one Stop, after it two
-        // again, as Transmit and Send more on the transmit bar (the author, 2026-12-15). One
-        // row of the same height either way (layout check L7: nothing jumps at Listen / Stop)
-        if (m.listening) Button(onClick = { m.stop() }, enabled = !m.stopping, modifier = Modifier.fillMaxWidth().height(56.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = LocalSignal.current.bad)) {
-            Text(if (m.stopping) tr("Stopping…") else tr("Stop listening"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-                maxLines = 1)
-        }
-        else Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Button(onClick = { m.listen() }, modifier = Modifier.weight(1f).height(56.dp)) {
-                Text(tr("Listen"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            }
-            OutlinedButton(onClick = { m.openRecording() }, modifier = Modifier.height(56.dp), colors = barOutlinedColors()) {
-                Text(tr("Open WAV…"), maxLines = 1)
-            }
-        }
-        Hint(m.statusLine)
-    }
-}
 
 /** ok / warn / bad / off -> a colour; the word goes next to it (never colour alone). */
 @Composable
 internal fun lampColor(state: String): Color {
     val sig = LocalSignal.current
     return when (state) { "ok" -> sig.ok; "warn" -> sig.warn; "bad" -> sig.bad; else -> sig.faint }
-}
-
-/**
- * The status card: the lamps in a column on the left, the waterfall beside them (what the
- * input hears and how far reception got, side by side), the level and SNR meters below.
- * With the waterfall off (Settings) the lamps stand in one row above the meters.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun RxStatus(st: RxStatusView?, level: Double?, s: Settings, waterfall: Boolean = s.waterfall) {
-    Section(null) {
-        // one strip of the stages; beside the waterfall it stands upright and fills from the
-        // bottom (input at the foot, picture at the top, like a level meter; the author)
-        if (waterfall) Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            LampStrip(st, vertical = true, modifier = Modifier.width(84.dp).fillMaxHeight())
-            ScopePanel(s, Modifier.weight(1f), compact = true)
-        } else LampStrip(st, vertical = false, modifier = Modifier.fillMaxWidth().height(30.dp))
-        Meters(st, level)
-        // the packets last: no text under them (the author, 2026-12-14: "packets x of K",
-        // "complete" and the SNR lines repeated what the strip, the lamps and the meters
-        // show, and took three lines of the screen)
-        RxPacketStrip()
-    }
 }
 
 /**
@@ -252,80 +179,6 @@ internal fun LampStripOf(lamps: Lamps, vertical: Boolean, modifier: Modifier) {
     }
 }
 
-@Composable
-private fun Meters(st: RxStatusView?, level: Double?) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // input level: the bar spans -60 (silent) ... 0 dBFS; above -3 = clipping (red)
-        Meter("Level", level?.let { String.format(java.util.Locale.US, "%.0f dBFS", it) } ?: "—",
-            frac = level?.let { ((it + 60) / 60).toFloat() } ?: 0f, mark = null,
-            color = if (level != null && level > -3) LocalSignal.current.bad else if (level != null && level < -50)
-                LocalSignal.current.faint else LocalSignal.current.ok)
-        // SNR 0 ... 40 dB; the line = what the transmission's modem needs
-        val snr = st?.snrDb
-        val need = st?.needDb
-        Meter("SNR", snr?.let { String.format(java.util.Locale.US, "%.1f dB", it) } ?: "—",
-            frac = snr?.let { (it / 40).toFloat() } ?: 0f, mark = need?.let { (it / 40).toFloat() },
-            color = if (snr != null && need != null && snr < need) LocalSignal.current.warn else LocalSignal.current.ok)
-    }
-}
-
-/** One line: a short name, the bar, the value. */
-@Composable
-private fun Meter(title: String, value: String, frac: Float, mark: Float?, color: Color) {
-    val track = MaterialTheme.colorScheme.surfaceVariant
-    val markColor = MaterialTheme.colorScheme.onSurface
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(40.dp))
-        Canvas(Modifier.weight(1f).height(10.dp).clip(RoundedCornerShape(5.dp))) {
-            drawRect(track)
-            drawRect(color, size = Size(size.width * frac.coerceIn(0f, 1f), size.height))
-            if (mark != null) {
-                val x = size.width * mark.coerceIn(0f, 1f)
-                drawLine(markColor, Offset(x, 0f), Offset(x, size.height), 3f)
-            }
-        }
-        Text(value, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace,
-            textAlign = TextAlign.End, modifier = Modifier.width(76.dp))
-    }
-}
-
-@Composable
-private fun RxPicture(size: Modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f)) {
-    val m = RxModel
-    val sig = LocalSignal.current
-    // the area stays when a file or a message arrives instead of a picture (layout check L8:
-    // it vanished and the packet map jumped up by its height); it names what is arriving,
-    // the file card below has the details
-    val f = m.file
-    Box(size.clip(RoundedCornerShape(10.dp)).background(sig.scope),
-        contentAlignment = Alignment.Center) {
-        val pic = m.picture
-        // a text message received complete: the text itself here, not only its file's name
-        // (the author, 2026-12-18: the panel said "message.txt", the text was in a card
-        // below it); it scrolls in the panel, the tag at the bottom leaves its last line free
-        // a long one shows as it arrives, grey until it is complete and checked (ROADMAP 4)
-        val message = f?.message?.takeIf { f.text == true && pic == null && it.isNotEmpty() }
-        val arriving = f?.complete != true
-        if (pic != null) Image(pic, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
-            filterQuality = FilterQuality.Medium)
-        else if (message != null) SelectionContainer(Modifier.fillMaxSize()) {   // long press: copy it
-            Text(message, Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 32.dp),
-                fontSize = 17.sp, color = if (arriving) sig.scopeFg else Color.White)
-        }
-        else Text(when {
-            f != null -> f.name?.takeIf { it.isNotEmpty() } ?: tr("a file")
-            m.listening -> tr("Listening… nothing received yet.")
-            else -> tr("Press Listen and put the device next to the radio's speaker.")
-        }, color = sig.scopeFg, textAlign = TextAlign.Center, modifier = Modifier.padding(24.dp))
-        FrontLine(Modifier.matchParentSize())      // also before any of the picture is drawn
-        if (m.caption.isNotEmpty()) PicTag(m.caption.uppercase(), Modifier.align(Alignment.BottomStart))
-        // save it where you choose, right on the picture (the result card's button is often out of sight)
-        if (pic != null) PicTag(tr("Save…"), Modifier.align(Alignment.TopEnd), onClick = { m.savePictureAs() })
-    }
-}
-
 /**
  * Two lines over the part now arriving (the author, 2026-12-14), across its width (a tile:
  * with a thin frame around it): amber where its exact rows end (above it: received; below:
@@ -338,7 +191,7 @@ private fun RxPicture(size: Modifier = Modifier.fillMaxWidth().aspectRatio(4f / 
  * redraws the canvas while packets come, nothing is composed again.
  */
 @Composable
-private fun androidx.compose.foundation.layout.BoxScope.FrontLine(modifier: Modifier) {
+internal fun androidx.compose.foundation.layout.BoxScope.FrontLine(modifier: Modifier) {
     val m = RxModel
     // an AV1 picture with a preview (layout 5; the author, 2026-12-14): ONE still white line
     // where the exact rows end, the preview below it; it moves only when more rows are exact
@@ -425,7 +278,7 @@ private fun rxCellColor(sig: Signal, faint: Color): (MapRowRx, Int, Int) -> Colo
  * packet redraws this canvas and composes nothing (RULES 5 budget, RecomposeBudgetTest).
  */
 @Composable
-private fun RxPacketStrip() {
+internal fun RxPacketStrip() {
     val m = RxModel
     val sig = LocalSignal.current
     val faint = MaterialTheme.colorScheme.surfaceVariant
@@ -467,114 +320,6 @@ private fun RxPacketStrip() {
                 lastLabelEnd = left + labelW
             }
             x += w + between
-        }
-    }
-}
-
-@Composable
-private fun RxResultCard() {
-    val r = RxModel.result ?: return
-    val sig = LocalSignal.current
-    Section(null) {
-        Text(r.title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = if (r.ok) sig.ok else sig.warn)
-        r.lines.forEach { Text(it, fontSize = 13.sp, fontFamily = FontFamily.Monospace) }
-        if (RxModel.picture != null) OutlinedButton(onClick = { RxModel.savePictureAs() }) { Text(tr("Save picture as…")) }
-        if (!r.ok && RxModel.listening) Hint(tr("Still listening: the next transmission of this picture (again, Send more, a beacon) fills in what is missing."))
-    }
-}
-
-@Composable
-private fun RxSaved() {
-    val items = RxModel.saved
-    if (items.isEmpty()) return
-    val sig = LocalSignal.current
-    Section(tr("Received · auto-saved")) {
-        items.take(12).forEach {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(if (it.ok) sig.ok else sig.warn))
-                Text(it.name, fontSize = 12.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
-                // a voice message plays from the list too
-                if (it.name.endsWith(".opus") || it.name.endsWith(".ogg")) Text(tr("▶"), fontSize = 18.sp,
-                    modifier = Modifier.clickable { UiHooks.playAudio(java.io.File(RxModel.receivedDir, it.name).path) }.padding(horizontal = 8.dp))
-            }
-        }
-        Hint(trf("In %s", RxModel.receivedDir.path))
-    }
-}
-
-@Composable
-private fun RxLog() {
-    Section(tr("Preamble log · newest first")) {
-        if (RxModel.log.isEmpty()) Hint(tr("No preambles yet."))
-        Column(Modifier.heightIn(max = 260.dp)) {
-            RxModel.log.take(20).forEach { Text(it, fontSize = 11.sp, fontFamily = FontFamily.Monospace) }
-        }
-    }
-}
-
-
-/**
- * A file, a text message or encrypted / signed content: the passphrase field, the message,
- * the file's name and size, and who signed it (green trusted, amber unknown key, red
- * otherwise: colour AND words).
- */
-@Composable
-private fun RxFileCard() {
-    val m = RxModel
-    val f = m.file ?: return
-    // a text message shown in the panel with nothing to go with it: no empty card
-    if (f.text == true && f.complete == true && f.locked != true && f.bad.isNullOrEmpty()
-        && m.savedFile == null && f.signature == null) return
-    val sig = LocalSignal.current
-    val size = f.size ?: 0
-    val sizeText = when {
-        size < 1000 -> "$size B"
-        size < 1_000_000 -> String.format(java.util.Locale.US, "%.1f kB", size / 1000.0)
-        else -> String.format(java.util.Locale.US, "%.2f MB", size / 1e6)
-    }
-    Section(null) {
-        when {
-            f.locked == true -> {
-                Text(tr("Encrypted · received complete"), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                Hint(if (f.wrong == true) tr("Wrong passphrase (or the data was changed): check it with the sender and try again.")
-                     else tr("It opens only with the sender's passphrase."))
-                OutlinedTextField(m.passphrase, { m.passphrase = it }, Modifier.fillMaxWidth(),
-                    label = { Text(tr("Passphrase")) }, singleLine = true,
-                    visualTransformation = PasswordVisualTransformation())
-                Button(onClick = { m.openSealed() }, enabled = !m.opening && m.passphrase.isNotEmpty()) {
-                    Text(if (m.opening) tr("Opening…") else tr("Open"))
-                }
-            }
-            !f.bad.isNullOrEmpty() -> Text(trf("Received, but it cannot be opened: %s", f.bad), color = sig.bad)
-            f.complete != true -> Text(trf("Receiving %s%s: %d of %d part(s)",
-                if (f.sealed == true) tr("an encrypted file") else if (f.text == true) tr("a text message") else (f.name ?: "").ifEmpty { tr("a file") },
-                if (size > 0) ", $sizeText" else "",
-                f.parts ?: 0, f.n ?: 0),
-                fontWeight = FontWeight.SemiBold)
-            // a text message: its text is in the picture's panel (RxPicture); here only what
-            // goes with it (save it elsewhere, who signed it)
-            f.text == true -> {}
-            else -> {
-                Text(f.name ?: "", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                Text(sizeText + (if (f.crcOk == true) "" else "  ·  CRC MISMATCH: damaged"),
-                    color = if (f.crcOk == true) MaterialTheme.colorScheme.onSurface else sig.bad)
-                if (f.voice == true) {
-                    val p = m.voicePath
-                    if (p != null) Button(onClick = { UiHooks.playAudio(p) }) { Text(tr("▶  Play voice message")) }
-                    else Hint(tr("Voice message: in the received folder."))
-                }
-            }
-        }
-        // already in the received folder; "Save as…" puts a copy where you choose
-        if (f.complete == true && m.savedFile != null) OutlinedButton(onClick = { m.saveFileAs() }) {
-            Text(tr(if (f.text == true) "Save message as…" else "Save file as…"))
-        }
-        f.signature?.let { s ->
-            Text(s.text, color = when (s.status) {
-                "trusted" -> sig.ok; "unknown" -> sig.warn; else -> sig.bad })
-            if (s.status == "unknown") OutlinedButton(onClick = { m.trustSigner(s.line) }) {
-                Text(tr("Trust this key"))
-            }
         }
     }
 }

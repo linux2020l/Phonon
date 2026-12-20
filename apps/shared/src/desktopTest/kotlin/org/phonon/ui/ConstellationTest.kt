@@ -53,7 +53,7 @@ class ConstellationTest {
     fun aTapSwitchesAndNothingMoves() {
         for ((wide, w) in listOf(false to 420, true to 1400)) runDesktopComposeUiTest(w, 1000) {
             SettingsStore.update { Settings() }
-            setContent { PhononTheme(true) { ReceiveScreen(wide) } }
+            setContent { PhononTheme(true) { org.phonon.ui2.ReceiveScreen2(wide) } }
             val panel = onNode(SemanticsMatcher("the panel") {
                 it.config.getOrNull(SemanticsActions.OnClick)?.label == tr("Switch waterfall / constellation") })
             val before = panel.fetchSemanticsNode().boundsInRoot

@@ -17,9 +17,7 @@ import java.io.File
 data class Settings(
     val theme: String = "System",              // System | Dark | Light
     val language: String = "en",               // en | uk
-    // which set of screens: "v1" = the current UI, "v2" = the mockup's look (org.phonon.ui2,
-    // the same models; ROADMAP "UI v2": both kept until the author chooses)
-    val ui: String = "v1",
+    // (no "ui" any more: UI v1 removed 2026-12-20; an old file's "ui" is ignored)
     // receiving
     val inputDevice: String = "System default",
     val micSource: Int = -1,                   // Android MediaRecorder.AudioSource; -1 = the first offered
