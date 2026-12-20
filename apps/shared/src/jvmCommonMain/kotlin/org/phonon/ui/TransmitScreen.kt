@@ -105,8 +105,8 @@ private fun TxWarning() {
     val (text, go) = t.pendingWarning ?: return
     androidx.compose.material3.AlertDialog(onDismissRequest = { t.pendingWarning = null },
         title = { Text(tr("Transmit?")) }, text = { Text(text) },
-        confirmButton = { androidx.compose.material3.TextButton(onClick = { t.pendingWarning = null; go() }) { Text(tr("Send anyway")) } },
-        dismissButton = { androidx.compose.material3.TextButton(onClick = { t.pendingWarning = null }) { Text(tr("Cancel")) } })
+        confirmButton = { AppTextButton(onClick = { t.pendingWarning = null; go() }) { Text(tr("Send anyway")) } },
+        dismissButton = { AppTextButton(onClick = { t.pendingWarning = null }) { Text(tr("Cancel")) } })
 }
 
 /** The output on the phone's transmit tab (the PC has it in its toolbar). The list is read
@@ -136,7 +136,7 @@ private fun TransmitButton(modifier: Modifier) {
     val t = TxModel
     val (label, usable) = t.mainButton()
     val air = (t.airtimes[t.modem] ?: t.airtime).takeIf { it > 0 }
-    Button(onClick = { t.mainAction() }, enabled = usable, modifier = modifier.height(56.dp)) {
+    AppButton(onClick = { t.mainAction() }, enabled = usable, modifier = modifier.height(56.dp)) {
         Text(label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         if (air != null) Text("  ~" + airtimeText(air), fontSize = 14.sp, maxLines = 1)
     }
@@ -147,7 +147,7 @@ private fun TransmitButton(modifier: Modifier) {
 private fun StopButton(modifier: Modifier) {
     val t = TxModel
     val total = if (t.playingAirtime > 0) t.playingAirtime else t.airtime
-    Button(onClick = { t.stop() }, modifier = modifier.height(56.dp),
+    AppButton(onClick = { t.stop() }, modifier = modifier.height(56.dp),
         colors = ButtonDefaults.buttonColors(containerColor = LocalSignal.current.bad)) {
         Text(tr("Stop"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         if (total > 0) Text("  " + airtimeText(minOf(t.position, total)) + " / " + airtimeText(total), fontSize = 14.sp, maxLines = 1)
@@ -163,7 +163,7 @@ private fun TxBar() {
     if (t.playing) StopButton(Modifier.fillMaxWidth())
     else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TransmitButton(Modifier.weight(1f))
-        OutlinedButton(onClick = { t.play(more = true) }, enabled = t.upToDate() && t.speakerFree && !t.analogLike,
+        AppOutlinedButton(onClick = { t.play(more = true) }, enabled = t.upToDate() && t.speakerFree && !t.analogLike,
             modifier = Modifier.height(56.dp), colors = barOutlinedColors()) { Text(tr("Send more"), maxLines = 1) }
     }
 }
@@ -319,13 +319,13 @@ private fun TxContent(wide: Boolean = false) {
                 // there (greyed out without a picture): layout check L3, four buttons in one
                 // row squeezed Paste into a column of letters and pushed the screen down
                 if (!t.editing) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { IncomingContent.pick("image/*") }) {
+                    AppButton(onClick = { IncomingContent.pick("image/*") }) {
                         Text(tr("Pick picture"))
                     }
-                    OutlinedButton(onClick = { t.editing = true }, enabled = img != null) {
+                    AppOutlinedButton(onClick = { t.editing = true }, enabled = img != null) {
                         Text(if (t.edit.identity) tr("Crop") else tr("Crop ✓"))
                     }
-                    OutlinedButton(onClick = { IncomingContent.paste() }) { Text(tr("Paste")) }
+                    AppOutlinedButton(onClick = { IncomingContent.paste() }) { Text(tr("Paste")) }
                 }
                 if (t.modem.endsWith("-ml")) {
                     Dropdown(tr("Size limit"), t.sizeChoices(), t.shownSizeIdx(), { t.sizeIdx = it })
@@ -348,17 +348,17 @@ private fun TxContent(wide: Boolean = false) {
                 // (its line is there from the start: the size comes with the encoding, RULES 5)
                 Text(if (t.file != null) t.info else "", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { IncomingContent.pick("*/*") }) {
+                    AppButton(onClick = { IncomingContent.pick("*/*") }) {
                         Text(tr("Pick file"))
                     }
-                    OutlinedButton(onClick = { IncomingContent.paste() }) { Text(tr("Paste")) }
+                    AppOutlinedButton(onClick = { IncomingContent.paste() }) { Text(tr("Paste")) }
                 }
             }
             "voice" -> {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { t.toggleVoice() }) { 
+                    AppButton(onClick = { t.toggleVoice() }) { 
                         StableText(if (t.recordingVoice) tr("■  Stop recording") else tr("●  Record"), listOf(tr("■  Stop recording"), tr("●  Record"))) }
-                    OutlinedButton(enabled = t.voice != null && !t.recordingVoice, onClick = { t.playVoice() }) { Text(tr("▶  Play")) }
+                    AppOutlinedButton(enabled = t.voice != null && !t.recordingVoice, onClick = { t.playVoice() }) { Text(tr("▶  Play")) }
                 }
                 Text(when {
                     t.recordingVoice -> tr("Recording… press Stop recording when done.")
@@ -667,14 +667,14 @@ private fun TxActions(bar: Boolean = false) {
             else TransmitButton(Modifier.fillMaxWidth())
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!bar) OutlinedButton(onClick = { t.play(more = true) }, enabled = upToDate && t.speakerFree && !t.analogLike,
+            if (!bar) AppOutlinedButton(onClick = { t.play(more = true) }, enabled = upToDate && t.speakerFree && !t.analogLike,
                 modifier = Modifier.weight(1f)) { Text(tr("Send more")) }
-            OutlinedButton(onClick = { t.saveWav() }, enabled = upToDate && !t.playing, modifier = Modifier.weight(1f)) {
+            AppOutlinedButton(onClick = { t.saveWav() }, enabled = upToDate && !t.playing, modifier = Modifier.weight(1f)) {
                 Text(tr("Save WAV"))
             }
         }
         // self-test: listen on this device while it transmits (full duplex)
-        OutlinedButton(onClick = { RxModel.listen(); if (upToDate) t.play() }, enabled = upToDate && t.speakerFree && !RxModel.listening,
+        AppOutlinedButton(onClick = { RxModel.listen(); if (upToDate) t.play() }, enabled = upToDate && t.speakerFree && !RxModel.listening,
             modifier = Modifier.fillMaxWidth()) { Text(tr("Self-test: listen while sending")) }
         // one place of a fixed size for the progress and the plan / note / warning, as on
         // the PC's action bar (layout check L2: the bar, the time and the note used to come
@@ -713,7 +713,7 @@ private fun TxAdvanced() {
                     "ldpc23" to tr("LDPC 2/3"), "ldpc" to tr("LDPC 7/8 (fast)")), t.fec, { t.fec = it })
                 LabeledSlider(tr("Repair packets"), if (t.repair < 0) 10f else t.repair, 0f..100f, 19,
                     shown = { if (t.repair < 0) "auto" else "${it.toInt()} %" }) { t.repair = it }
-                if (t.repair >= 0) OutlinedButton(onClick = { t.repair = -1f }) { Text(tr("Repair: back to auto")) }
+                if (t.repair >= 0) AppOutlinedButton(onClick = { t.repair = -1f }) { Text(tr("Repair: back to auto")) }
                 Dropdown(tr("Block length (against fading)"), depthChoices(t.builtDepth), t.depth, { t.depth = it })
                 Hint(depthHint(t.depth))
                 Hint(blockLine(t))

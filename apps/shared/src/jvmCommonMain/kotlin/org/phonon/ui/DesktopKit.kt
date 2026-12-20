@@ -64,25 +64,27 @@ private val small = PaddingValues(horizontal = 14.dp, vertical = 0.dp)
 @Composable
 fun DeskButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
                primary: Boolean = false, color: Color? = null, others: List<String> = emptyList()) {
-    val shape = RoundedCornerShape(6.dp)
-    if (primary || color != null) Button(onClick, modifier.height(32.dp), enabled, shape = shape, contentPadding = small,
+    // UI v2's look (Kit2's Btn2, PC size): 8 dp corners, primary = the accent, else plain
+    val shape = RoundedCornerShape(8.dp)
+    if (primary || color != null) AppButton(onClick, modifier.height(32.dp), enabled, shape = shape, contentPadding = small,
         colors = if (color != null) ButtonDefaults.buttonColors(containerColor = color) else ButtonDefaults.buttonColors()) {
         StableText(text, others, 13.sp)
-    } else OutlinedButton(onClick, modifier.height(32.dp), enabled, shape = shape, contentPadding = small) {
+    } else AppOutlinedButton(onClick, modifier.height(32.dp), enabled, shape = shape, contentPadding = small) {
         StableText(text, others, 13.sp)
     }
 }
 
-/** A flat panel with a thin border and an optional small heading (the PC's group box). */
+/** A flat panel with a thin line and an optional small heading (the PC's group box; UI v2's
+ *  card, denser: 12 dp corners, 10 dp inside, the heading upper-case). */
 @Composable
 fun Panel(title: String?, modifier: Modifier = Modifier, trailing: @Composable RowScope.() -> Unit = {},
           content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surface)
-        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)).padding(10.dp),
+    val shape = RoundedCornerShape(12.dp)
+    Column(modifier.fillMaxWidth().clip(shape).background(MaterialTheme.colorScheme.surface)
+        .border(1.dp, MaterialTheme.colorScheme.outline, shape).padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (title != null) Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            org.phonon.ui2.H(title, Modifier.weight(1f))
             trailing()
         }
         content()
@@ -105,10 +107,10 @@ fun FormRow(label: String, labelWidth: Dp = 108.dp, content: @Composable RowScop
 fun <T> DeskSelect(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit,
                    modifier: Modifier = Modifier, enabled: Boolean = true) {
     var open by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(6.dp)
+    val shape = RoundedCornerShape(8.dp)
     Box(modifier) {
-        Row(Modifier.fillMaxWidth().height(30.dp).clip(shape)
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = if (enabled) 0.6f else 0.25f), shape)
+        Row(Modifier.fillMaxWidth().height(30.dp).clip(shape).background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = if (enabled) 1f else 0.4f), shape)
             .clickable(enabled) { open = true }.padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Text(options.firstOrNull { it.first == selected }?.second ?: selected.toString(), Modifier.weight(1f),
@@ -128,16 +130,20 @@ fun <T> DeskSelect(options: List<Pair<T, String>>, selected: T, onSelect: (T) ->
 /** A small tab strip (one choice of a few): the selected one filled. */
 @Composable
 fun <T> DeskTabs(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(6.dp)
-    Row(modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceVariant).padding(2.dp),
+    // UI v2's segments (Kit2's Seg2, PC size): a raised track with a line, the chosen one
+    // lifted onto the surface with its own line
+    val c = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(8.dp)
+    Row(modifier.clip(shape).background(c.surfaceVariant).border(1.dp, c.outline, shape).padding(2.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         options.forEach { (v, text) ->
             val sel = v == selected
-            Box(Modifier.clip(RoundedCornerShape(5.dp))
-                .background(if (sel) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                .clickable { onSelect(v) }.padding(horizontal = 12.dp, vertical = 5.dp)) {
-                Text(text, fontSize = 13.sp, maxLines = 1, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (sel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
+            val inner = RoundedCornerShape(6.dp)
+            Box(Modifier.clip(inner)
+                .then(if (sel) Modifier.background(c.surface).border(1.dp, c.outline, inner) else Modifier)
+                .clickable { onSelect(v) }.padding(horizontal = 12.dp, vertical = 3.dp)) {
+                Text(text, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, fontWeight = FontWeight.Medium,
+                    color = if (sel) c.onSurface else c.onSurfaceVariant)
             }
         }
     }

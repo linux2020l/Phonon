@@ -39,48 +39,73 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** The small building blocks of every screen (the mockup's .card, .sw, .seg, select). */
+/**
+ * The small building blocks of every screen, in UI v2's look (ui2/Kit2.kt: an instrument
+ * panel; the author 2026-12-20: every screen in v2's style). The screens call these, so the
+ * look changes here, in one place.
+ */
 
-/** A card with a small heading (the mockup's `.card` + `.h`). */
+/** A card with a small heading (Kit2's Card2: a thin line, 14 dp corners). */
 @Composable
-fun Section(title: String?, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Card(modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (title != null) Text(title.uppercase(), fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            content()
-        }
-    }
-}
+fun Section(title: String?, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
+    org.phonon.ui2.Card2(title, modifier, content = content)
 
-/** A switch with a title and a line of explanation. */
+/** A switch with a title and a line of explanation; the switch on the right (Kit2's track). */
 @Composable
 fun SwitchRow(title: String, sub: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable { onChange(!checked) }, verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(title)
+            if (sub != null) Text(sub, fontSize = 13.sp, lineHeight = 17.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked = checked, onCheckedChange = onChange)
+        org.phonon.ui2.SwitchTrack(checked)
     }
 }
 
-/** One choice of a few, side by side (the mockup's `.seg`). */
+/** One choice of a few, side by side (Kit2's Seg2), with a small label above. */
 @Composable
 fun <T> Segmented(label: String?, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (label != null) Text(label, style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            options.forEachIndexed { i, (v, text) ->
-                SegmentedButton(selected = v == selected, onClick = { onSelect(v) },
-                    shape = SegmentedButtonDefaults.itemShape(i, options.size)) { Text(text, maxLines = 1) }
-            }
-        }
+        if (label != null) Text(label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        org.phonon.ui2.Seg2(options, selected, onSelect)
     }
 }
+
+/** Buttons in v2's look, drop-in for Material's (same parameters the screens use): 12 dp
+ *  corners, the word semi-bold; outlined = Kit2's plain button (raised, a thin line). */
+private val BTN_SHAPE = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+
+@Composable
+fun AppButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
+              shape: androidx.compose.ui.graphics.Shape = BTN_SHAPE,
+              colors: androidx.compose.material3.ButtonColors = androidx.compose.material3.ButtonDefaults.buttonColors(),
+              contentPadding: androidx.compose.foundation.layout.PaddingValues = androidx.compose.material3.ButtonDefaults.ContentPadding,
+              content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) =
+    androidx.compose.material3.Button(onClick, modifier, enabled, shape, colors, contentPadding = contentPadding) {
+        androidx.compose.material3.ProvideTextStyle(androidx.compose.ui.text.TextStyle(fontWeight = FontWeight.SemiBold)) { content() }
+    }
+
+@Composable
+fun AppOutlinedButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
+                      shape: androidx.compose.ui.graphics.Shape = BTN_SHAPE,
+                      colors: androidx.compose.material3.ButtonColors? = null,
+                      contentPadding: androidx.compose.foundation.layout.PaddingValues = androidx.compose.material3.ButtonDefaults.ContentPadding,
+                      content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    val c = MaterialTheme.colorScheme
+    androidx.compose.material3.OutlinedButton(onClick, modifier, enabled, shape,
+        colors ?: androidx.compose.material3.ButtonDefaults.outlinedButtonColors(containerColor = c.surfaceVariant,
+            contentColor = c.onSurface, disabledContainerColor = c.surfaceVariant),
+        border = androidx.compose.foundation.BorderStroke(1.dp, c.outline.copy(alpha = if (enabled) 1f else 0.5f)),
+        contentPadding = contentPadding) {
+        androidx.compose.material3.ProvideTextStyle(androidx.compose.ui.text.TextStyle(fontWeight = FontWeight.SemiBold)) { content() }
+    }
+}
+
+@Composable
+fun AppTextButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
+                  content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) =
+    androidx.compose.material3.TextButton(onClick, modifier, enabled, BTN_SHAPE, content = content)
 
 /** A drop-down list (the mockup's select). */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -91,7 +116,7 @@ fun <T> Dropdown(label: String, options: List<Pair<T, String>>, selected: T, onS
     ExposedDropdownMenuBox(expanded = open && enabled, onExpandedChange = { if (enabled) open = it }) {
         OutlinedTextField(options.firstOrNull { it.first == selected }?.second ?: selected.toString(), {},
             readOnly = true, enabled = enabled, label = { Text(label) }, singleLine = true,
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) }, shape = BTN_SHAPE,
             modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled))
         ExposedDropdownMenu(expanded = open && enabled, onDismissRequest = { open = false }) {
             options.forEach { (v, text) ->
@@ -132,9 +157,7 @@ val fieldHeight = Modifier.heightIn(min = 68.dp)
 
 /** A short explanation under a control. */
 @Composable
-fun Hint(text: String) {
-    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-}
+fun Hint(text: String) = org.phonon.ui2.Sub(text)
 
 /** A small tag on a picture (the transmit preview's "RX PREVIEW" and size, the receive
  *  picture's caption and Save): white on a dark see-through box, the same on any picture

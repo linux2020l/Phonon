@@ -72,7 +72,7 @@ fun AboutFooter(about: String) {
         // a beta asks for reports (the author, 2026-12-05); the button opens ReportDialog
         if (isBeta(about)) Text(tr("Beta: bugs are expected and the interface is not optimised yet. Please report what goes wrong."),
             fontSize = 12.sp, color = muted, textAlign = TextAlign.Center)
-        OutlinedButton({ report = true }) { Text(tr("Report a problem")) }
+        AppOutlinedButton({ report = true }) { Text(tr("Report a problem")) }
         if (report) ReportDialog(about) { report = false }
         Text(tr("BUILT WITH"), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = muted, letterSpacing = 0.8.sp)
         BUILT_WITH.forEach { (what, why) ->

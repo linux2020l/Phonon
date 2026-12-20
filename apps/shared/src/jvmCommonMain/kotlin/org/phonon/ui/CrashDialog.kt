@@ -49,15 +49,15 @@ fun CrashDialog(file: File = remember { CrashReport.file() }, about: String = ""
         confirmButton = {
             // the clipboard can be busy (Windows: another program holds it): said, not thrown
             androidx.compose.foundation.layout.Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = {
+                AppOutlinedButton(onClick = {
                     copied = runCatching { clip.setText(AnnotatedString(text)) }
                         .fold({ tr("Copied ✓") }, { trf("Cannot copy: %s", it.message ?: it.toString()) })
                 }) { Text(tr("Copy")) }
-                Button(onClick = { reporting = true }) { Text(tr("Report…")) }
+                AppButton(onClick = { reporting = true }) { Text(tr("Report…")) }
             }
         },
         dismissButton = {
-            OutlinedButton(onClick = { CrashReport.dismiss(file); report = null }) { Text(tr("Close")) }
+            AppOutlinedButton(onClick = { CrashReport.dismiss(file); report = null }) { Text(tr("Close")) }
         },
     )
 }

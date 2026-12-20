@@ -63,19 +63,19 @@ private fun ChannelMeasure() {
         Hint(tr("The probe is 12.8 s of tones and a sweep. Put the two devices as you will use them (radio, room, cable), then: on the receiving one Record probe, on the sending one Play probe."))
         val busy = c.state != "idle"
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(enabled = !busy, onClick = { c.record() }) { Text(tr("Record probe")) }
-            OutlinedButton(enabled = !busy, onClick = { c.play() }) { Text(tr("Play probe")) }
+            AppButton(enabled = !busy, onClick = { c.record() }) { Text(tr("Record probe")) }
+            AppOutlinedButton(enabled = !busy, onClick = { c.play() }) { Text(tr("Play probe")) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(enabled = !busy, onClick = { c.record(self = true) }) { Text(tr("Self-test (this device)")) }
-            OutlinedButton(enabled = !busy, onClick = { c.openRecording() }) { Text(tr("Open recording")) }
+            AppOutlinedButton(enabled = !busy, onClick = { c.record(self = true) }) { Text(tr("Self-test (this device)")) }
+            AppOutlinedButton(enabled = !busy, onClick = { c.openRecording() }) { Text(tr("Open recording")) }
         }
         // always there, greyed out when not in use (RULES 5): these buttons and the notes used
         // to come and go in the middle of the card; the notes now have their lines at its end
         val recording = c.state == "recording"
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(enabled = recording && c.seconds > ChannelModel.PROBE_S, onClick = { c.analyse() }) { Text(tr("Analyse now")) }
-            OutlinedButton(enabled = recording || c.state == "playing", onClick = { c.cancel() }) { Text(tr("Stop")) }
+            AppButton(enabled = recording && c.seconds > ChannelModel.PROBE_S, onClick = { c.analyse() }) { Text(tr("Analyse now")) }
+            AppOutlinedButton(enabled = recording || c.state == "playing", onClick = { c.cancel() }) { Text(tr("Stop")) }
         }
         Hint(tr("Self-test: this device's own speaker to its own microphone (a rough look). The speaker and level are Transmit's (Speaker) and Settings' (Audio)."))
         Text(if (recording || c.state == "self") String.format(Locale.US, "Recording %.0f s · input %s", c.seconds,
@@ -101,7 +101,7 @@ private fun ChannelVerdict() {
         if (best != null) {
             Text(trf("This path carries %s", best.first), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = sig.ok)
             Text(String.format(Locale.US, "margin %+.1f dB · %d modem(s) with a safe margin (≥ 3 dB)", best.second, safe.size), fontSize = 13.sp)
-            Button(onClick = { TxModel.pick(best.first); TxModel.family = "digital" }) { Text(trf("Use %s on Transmit", best.first)) }
+            AppButton(onClick = { TxModel.pick(best.first); TxModel.family = "digital" }) { Text(trf("Use %s on Transmit", best.first)) }
         } else {
             Text(tr("No modem has a safe margin on this path"), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = sig.bad)
             Hint(tr("Move the devices closer, turn the volume up (below clipping), use a cable or another band."))

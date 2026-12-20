@@ -117,8 +117,8 @@ fun CropEditor(bytes: ByteArray, frame: Modifier = Modifier.fillMaxWidth().aspec
     // "Done" first, right under the picture (the author, 2026-12-02): the button used most,
     // and on a phone the controls below it may be off the screen
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { t.edit = draft; t.editing = false }, modifier = Modifier.weight(1f)) { Text(tr("Done")) }
-        OutlinedButton(onClick = { t.editing = false }) { Text(tr("Cancel")) }
+        AppButton(onClick = { t.edit = draft; t.editing = false }, modifier = Modifier.weight(1f)) { Text(tr("Done")) }
+        AppOutlinedButton(onClick = { t.editing = false }) { Text(tr("Cancel")) }
     }
     Segmented(null, listOf("free" to tr("Free"), "1:1" to tr("1:1"), "4:3" to tr("4:3"), "16:9" to tr("16:9"), "orig" to tr("Orig.")), ratio) { v ->
         ratio = v
@@ -126,10 +126,10 @@ fun CropEditor(bytes: ByteArray, frame: Modifier = Modifier.fillMaxWidth().aspec
         ratioOf(v, img)?.let { k -> draft = largest(draft, k, img.width.toFloat() / img.height) }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedButton(onClick = { draft = draft.turned() }) { Text(tr("⟳ 90°"), fontSize = 13.sp) }
-        OutlinedButton(onClick = { draft = draft.mirroredH() }) { Text(tr("⇋"), fontSize = 16.sp) }
-        OutlinedButton(onClick = { draft = draft.mirroredV() }) { Text(tr("⇵"), fontSize = 16.sp) }
-        OutlinedButton(onClick = { draft = PicEdit(); ratio = "free" }) { Text(tr("Reset"), fontSize = 13.sp) }
+        AppOutlinedButton(onClick = { draft = draft.turned() }) { Text(tr("⟳ 90°"), fontSize = 13.sp) }
+        AppOutlinedButton(onClick = { draft = draft.mirroredH() }) { Text(tr("⇋"), fontSize = 16.sp) }
+        AppOutlinedButton(onClick = { draft = draft.mirroredV() }) { Text(tr("⇵"), fontSize = 16.sp) }
+        AppOutlinedButton(onClick = { draft = PicEdit(); ratio = "free" }) { Text(tr("Reset"), fontSize = 13.sp) }
     }
 }
 

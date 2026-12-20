@@ -149,7 +149,13 @@ phone; `NewUiActivity` -> `MainActivity` (all in section 4).
   only, (b) all as v2, (c) M-FSK in the lamps (lamp "fsk64", "data" 3/12), no lines; the
   author's other wishes for v2 added here. Then v1 deleted (`ReceiveScreen.kt`, `PhononApp`,
   the Settings switch) and its tests moved. After it: the final polish below.
-  **The whole app in v2's style** (the author 2026-12-20): only the Receive screen is v2 so
+  **The whole app in v2's style** — **first pass DONE 2026-12-20**: the shared parts every
+  screen is built of (Section, SwitchRow, Segmented, Hint, the buttons, the PC's Panel /
+  DeskButton / DeskTabs / DeskSelect, Material's corners via the theme) now draw in Kit2's
+  look, so Transmit, Settings, Keys and Channel follow; the gear and key icons redrawn; the
+  layout and budget tests render in V2Theme as the app does. Next: the author looks and
+  corrects; then the design system doc and screen-by-screen fitting. History
+  (the author 2026-12-20): only the Receive screen is v2 so
   far and it "stands out, several times better" than the rest (it still needs fitting, with
   the author); Transmit, Settings, Keys, Channel and the shell move to the same style, one
   screen at a time, each checked on phone and PC screenshots with the author. The style's

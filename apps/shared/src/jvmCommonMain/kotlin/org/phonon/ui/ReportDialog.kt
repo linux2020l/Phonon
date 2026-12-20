@@ -90,9 +90,9 @@ fun ReportDialog(about: String, onClose: () -> Unit) {
                     SelectionContainer(Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
                         Text(text, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                     }
-                    Button({ send(BugReport.BUG) }, Modifier.fillMaxWidth()) { Text(tr("Something is wrong in the app")) }
-                    Button({ send(BugReport.RECEPTION) }, Modifier.fillMaxWidth()) { Text(tr("A transmission did not come through")) }
-                    if (wav != null) OutlinedButton({ askShare = true; note = "" }, Modifier.fillMaxWidth(), enabled = !busy) {
+                    AppButton({ send(BugReport.BUG) }, Modifier.fillMaxWidth()) { Text(tr("Something is wrong in the app")) }
+                    AppButton({ send(BugReport.RECEPTION) }, Modifier.fillMaxWidth()) { Text(tr("A transmission did not come through")) }
+                    if (wav != null) AppOutlinedButton({ askShare = true; note = "" }, Modifier.fillMaxWidth(), enabled = !busy) {
                         Text(tr("Share the last recording…"))
                     } else Hint(tr("A recording helps most with a reception problem: turn on Settings → \"Save the audio heard\", receive again, then come back here."))
                 } else if (wav != null) {
@@ -101,14 +101,14 @@ fun ReportDialog(about: String, onClose: () -> Unit) {
                     Text(String.format(Locale.US, "%s · %.1f min · %.0f MB", wav.name, minutes, wav.length() / 1e6), fontSize = 13.sp)
                     Text(tr("A recording is what the microphone heard: voices in the room can be in it. Listen to it first if unsure."),
                         fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
-                    OutlinedButton({ UiHooks.playAudio(wav.path) }, Modifier.fillMaxWidth()) { Text(tr("Listen")) }
-                    Button({ share(wav) }, Modifier.fillMaxWidth(), enabled = !busy) { Text(tr("Share as zip")) }
-                    TextButton({ askShare = false; note = "" }) { Text(tr("Back")) }
+                    AppOutlinedButton({ UiHooks.playAudio(wav.path) }, Modifier.fillMaxWidth()) { Text(tr("Listen")) }
+                    AppButton({ share(wav) }, Modifier.fillMaxWidth(), enabled = !busy) { Text(tr("Share as zip")) }
+                    AppTextButton({ askShare = false; note = "" }) { Text(tr("Back")) }
                 }
                 if (note.isNotEmpty()) Text(note, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp)
             }
         },
-        confirmButton = { OutlinedButton(onClose) { Text(tr("Close")) } },
+        confirmButton = { AppOutlinedButton(onClose) { Text(tr("Close")) } },
     )
 }
 
@@ -139,7 +139,7 @@ fun BetaNotice(about: String) {
                 Text(tr("Found a bug? Settings → Report a problem. Every report helps."), color = MaterialTheme.colorScheme.primary)
             }
         },
-        confirmButton = { Button({ seen() }) { Text(tr("OK")) } },
-        dismissButton = { OutlinedButton({ seen(); report = true }) { Text(tr("Report a problem")) } },
+        confirmButton = { AppButton({ seen() }) { Text(tr("OK")) } },
+        dismissButton = { AppOutlinedButton({ seen(); report = true }) { Text(tr("Report a problem")) } },
     )
 }

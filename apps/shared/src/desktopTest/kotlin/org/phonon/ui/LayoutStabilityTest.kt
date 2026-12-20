@@ -418,10 +418,10 @@ class LayoutStabilityTest {
                 runOnIdle { steps.first().set() }
                 setContent {
                     CompositionLocalProvider(LocalDensity provides Density(1f), LocalClipboardManager provides clipboard) {
-                        PhononTheme(true) {
-                            // (the app's background, so the pictures look like the app)
+                        // (the app's theme and background, so the pictures look like the app)
+                        PhononTheme(true) { org.phonon.ui2.V2Theme {
                             Surface(Modifier.size(DpSize(w.dp, h.dp)), color = MaterialTheme.colorScheme.background) { content() }
-                        }
+                        } }
                     }
                 }
                 waitForIdle()

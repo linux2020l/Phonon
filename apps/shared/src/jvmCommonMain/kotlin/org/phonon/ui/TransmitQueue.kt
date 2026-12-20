@@ -67,7 +67,7 @@ fun QueuePanel(desk: Boolean) {
                     else Text(sizeText(e.item.size), fontSize = 12.sp, fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     // (always there, greyed out while the file is on its way: RULES 5)
-                    TextButton(onClick = { q.remove(e) }, enabled = e.state != QState.Preparing && e.state != QState.Sending) {
+                    AppTextButton(onClick = { q.remove(e) }, enabled = e.state != QState.Preparing && e.state != QState.Sending) {
                         Text("✕", fontSize = 12.sp) }
                 }
             }
@@ -83,9 +83,9 @@ fun QueuePanel(desk: Boolean) {
                 else DeskButton(trf("Send queue (%d)", waiting), start, enabled = canStart, primary = true, others = labels)
                 DeskButton(tr("Clear"), { q.clear() }, enabled = !q.running)
             } else {
-                if (q.running) Button(onClick = { q.stop() }) { StableText(tr("Stop queue"), labels) }
-                else Button(onClick = start, enabled = canStart) { StableText(trf("Send queue (%d)", waiting), labels) }
-                OutlinedButton(onClick = { q.clear() }, enabled = !q.running) { Text(tr("Clear")) }
+                if (q.running) AppButton(onClick = { q.stop() }) { StableText(tr("Stop queue"), labels) }
+                else AppButton(onClick = start, enabled = canStart) { StableText(trf("Send queue (%d)", waiting), labels) }
+                AppOutlinedButton(onClick = { q.clear() }, enabled = !q.running) { Text(tr("Clear")) }
             }
         }
         Hint(trf("Each file is its own transmission with the settings below as they are at Send queue; %d s between them (Settings).",

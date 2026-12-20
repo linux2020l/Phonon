@@ -115,7 +115,7 @@ class RecomposeBudgetTest {
             runDesktopComposeUiTest(w, h) {
                 runOnIdle { setup() }
                 setContent {
-                    CompositionLocalProvider(LocalDensity provides Density(1f)) { PhononTheme(true) { content() } }
+                    CompositionLocalProvider(LocalDensity provides Density(1f)) { PhononTheme(true) { org.phonon.ui2.V2Theme { content() } } }
                 }
                 waitForIdle()
                 // the airtimes of the modem table are computed in the background after the

@@ -118,9 +118,16 @@ private fun plexTypography(): Typography {
 @Composable
 fun V2Theme(content: @Composable () -> Unit) {
     val typo = remember { plexTypography() }
-    MaterialTheme(colorScheme = MaterialTheme.colorScheme, typography = typo) {
-        ProvideTextStyle(TextStyle(fontFamily = Plex.sans, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface),
-            content = content)
+    // the corners of Material's own parts (text fields and menus: extraSmall; cards: medium)
+    // as Kit2's: 10 / 12 / 14 / 22 dp instead of Material's 4 / 8 / 12 / 16
+    val shapes = remember {
+        androidx.compose.material3.Shapes(extraSmall = RoundedCornerShape(10.dp), small = RoundedCornerShape(12.dp),
+            medium = RoundedCornerShape(14.dp), large = RoundedCornerShape(22.dp))
+    }
+    MaterialTheme(colorScheme = MaterialTheme.colorScheme, typography = typo, shapes = shapes) {
+        // no colour here: a colour in the text style wins over LocalContentColor, and the words on
+        // an accent button came out light on light (each Surface / button gives its own)
+        ProvideTextStyle(TextStyle(fontFamily = Plex.sans, fontSize = 15.sp), content = content)
     }
 }
 
@@ -351,6 +358,16 @@ fun Switch2(title: String, small: String?, checked: Boolean, onChange: (Boolean)
             Text(title)
             if (small != null) Text(small, fontSize = 13.sp, color = t.muted, lineHeight = 17.sp)
         }
+    }
+}
+
+/** Just the switch's track and knob (Kit2's look), for a row that lays out its own words. */
+@Composable
+fun SwitchTrack(checked: Boolean) {
+    val t = tok()
+    val x by animateFloatAsState(if (checked) 18f else 0f, tween(150), label = "knob")
+    Box(Modifier.width(46.dp).heightIn(min = 28.dp).clip(CircleShape).background(if (checked) t.accent else t.line)) {
+        Box(Modifier.padding(3.dp).offset(x = x.dp).size(22.dp).clip(CircleShape).background(if (checked) t.onAccent else t.fg))
     }
 }
 

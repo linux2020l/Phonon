@@ -46,8 +46,8 @@ fun UpdateAsk(about: String) {
                 Text(tr("You can change it any time in Settings → Updates."), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
-        confirmButton = { Button({ answer(true) }) { Text(tr("Yes, notify me")) } },
-        dismissButton = { OutlinedButton({ answer(false) }) { Text(tr("No")) } },
+        confirmButton = { AppButton({ answer(true) }) { Text(tr("Yes, notify me")) } },
+        dismissButton = { AppOutlinedButton({ answer(false) }) { Text(tr("No")) } },
     )
 }
 
@@ -61,7 +61,7 @@ fun UpdatesSection(about: String) {
             tr("once a day at the start, asks GitHub (needs internet; GitHub sees your IP address); nothing is downloaded"),
             s.updateCheck) { v -> SettingsStore.update { it.copy(updateCheck = v, updateAsked = true) } }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton({ UpdateCheck.now(about) }, enabled = !UpdateCheck.checking) { Text(tr("Check now")) }
+            AppOutlinedButton({ UpdateCheck.now(about) }, enabled = !UpdateCheck.checking) { Text(tr("Check now")) }
             if (UpdateCheck.status.isNotEmpty()) Text(UpdateCheck.status, fontSize = 13.sp)
         }
         // the links come only from UpdateCheck.parse: the page under the project's releases,
@@ -69,9 +69,9 @@ fun UpdatesSection(about: String) {
         UpdateCheck.found?.let { r ->
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (r.download != null) {
-                    Button({ runCatching { uri.openUri(r.download) } }) { Text(trf("Download %s", r.download.substringAfterLast('/'))) }
-                    OutlinedButton({ runCatching { uri.openUri(r.url) } }) { Text(tr("Release page")) }
-                } else Button({ runCatching { uri.openUri(r.url) } }) { Text(trf("Open Phonon %s on GitHub", r.version)) }
+                    AppButton({ runCatching { uri.openUri(r.download) } }) { Text(trf("Download %s", r.download.substringAfterLast('/'))) }
+                    AppOutlinedButton({ runCatching { uri.openUri(r.url) } }) { Text(tr("Release page")) }
+                } else AppButton({ runCatching { uri.openUri(r.url) } }) { Text(trf("Open Phonon %s on GitHub", r.version)) }
             }
         }
     }

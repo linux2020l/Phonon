@@ -57,7 +57,7 @@ private fun MyKey(info: KeyInfo?, changed: () -> Unit) {
             // the system clipboard can be busy (Windows: another program holds it open): a
             // failed copy is said, it does not throw out of the click (found by MonkeyTest)
             var copyError by remember { mutableStateOf("") }
-            Button(onClick = {
+            AppButton(onClick = {
                 runCatching { clip.setText(AnnotatedString(line)) }
                     .onSuccess { copied = true; copyError = "" }
                     .onFailure { copied = false; copyError = trf("Cannot copy: %s", it.message ?: it.toString()) }
@@ -70,7 +70,7 @@ private fun MyKey(info: KeyInfo?, changed: () -> Unit) {
             Text(tr("No key yet."), fontWeight = FontWeight.SemiBold)
             OutlinedTextField(newCall, { newCall = it.uppercase().take(16); error = "" }, fieldHeight.fillMaxWidth(),
                 label = { Text(tr("Callsign")) }, singleLine = true)
-            Button(enabled = newCall.isNotBlank(), onClick = {
+            AppButton(enabled = newCall.isNotBlank(), onClick = {
                 runCatching { CoreKeys.make(newCall.trim()) }
                     .onSuccess { changed() }.onFailure { error = it.message ?: "cannot make the key" }
             }) { Text(tr("Make key")) }
@@ -98,14 +98,14 @@ private fun Trusted(keys: List<KeyInfo>, changed: () -> Unit) {
                 }
                 if (removing == k.line) {
                     // a second tap: removing is not undone by itself
-                    TextButton(onClick = { removing = null }) { Text(tr("Keep")) }
-                    TextButton(onClick = {
+                    AppTextButton(onClick = { removing = null }) { Text(tr("Keep")) }
+                    AppTextButton(onClick = {
                         runCatching { CoreKeys.untrust(k.line) }
                             .onSuccess { note = trf("%s removed", k.callsign); noteBad = false; changed() }
                             .onFailure { note = it.message ?: tr("cannot remove"); noteBad = true }
                         removing = null
                     }) { Text(tr("Remove"), color = sig.bad) }
-                } else TextButton(onClick = { removing = k.line }) { Text(tr("Remove")) }
+                } else AppTextButton(onClick = { removing = k.line }) { Text(tr("Remove")) }
             }
         }
     }
@@ -114,7 +114,7 @@ private fun Trusted(keys: List<KeyInfo>, changed: () -> Unit) {
             label = { Text(tr("CALLSIGN KEY (the line they gave you)")) }, singleLine = true,
             textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(enabled = line.isNotBlank(), onClick = {
+            AppButton(enabled = line.isNotBlank(), onClick = {
                 runCatching { CoreKeys.trust(line.trim()) }
                     .onSuccess { call -> note = trf("%s trusted", call); noteBad = false; line = ""; changed() }
                     .onFailure { note = trf("Not added: %s", it.message); noteBad = true }

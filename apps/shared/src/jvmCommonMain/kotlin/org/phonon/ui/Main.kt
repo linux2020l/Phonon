@@ -295,10 +295,11 @@ private fun ModesSection() {
                     Text(title, style = MaterialTheme.typography.bodyLarge)
                     Hint(trf("%d of %d shown · tap to choose", shown, ids.size))
                 }
-                Switch(checked = shown > 0, onCheckedChange = { on ->
+                Box(Modifier.clickable {
+                    val on = shown == 0
                     SettingsStore.update { st -> st.copy(hidden = if (on) st.hidden - ids.map { it.id }.toSet()
                         else st.hidden + ids.map { it.id }) }
-                })
+                }) { org.phonon.ui2.SwitchTrack(shown > 0) }
             }
             if (open == fam) Column {
                 ids.forEach { m ->
@@ -355,8 +356,8 @@ private fun FolderRow(title: String, path: String, custom: Boolean, onDefault: (
         Text(path, fontSize = 12.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            androidx.compose.material3.OutlinedButton(onClick = onChange) { Text(tr("Change…")) }
-            if (custom) androidx.compose.material3.TextButton(onClick = onDefault) { Text(tr("Default")) }
+            AppOutlinedButton(onClick = onChange) { Text(tr("Change…")) }
+            if (custom) AppTextButton(onClick = onDefault) { Text(tr("Default")) }
         }
     }
 }

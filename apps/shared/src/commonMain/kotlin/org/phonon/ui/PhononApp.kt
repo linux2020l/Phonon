@@ -105,17 +105,27 @@ internal fun NavIcon(s: Screen) {
             Screen.Receive -> { line(12f, 3f, 12f, 15f); line(7f, 10f, 12f, 15f, 17f, 10f); wave() }
             Screen.Channel -> { line(4f, 20f, 4f, 15f); line(8f, 20f, 8f, 9f); line(12f, 20f, 12f, 12f); line(16f, 20f, 16f, 6f); line(20f, 20f, 20f, 11f) }
             Screen.Keys -> {                       // a key on the diagonal, its box centred on (12, 12):
-                // the ring's edge meets the shaft on the same axis, the teeth square to it
+                // the ring's edge meets the shaft on the same axis, the teeth square to it, near
+                // the shaft's end (moved 0.9 up the shaft: the author, 2026-12-20)
                 drawCircle(c, 4.2f * u, Offset(8.5f * u, 15.5f * u), style = st)
-                line(11.5f, 12.5f, 20f, 4f); line(17f, 7f, 19.3f, 9.3f); line(14.5f, 9.5f, 16.3f, 11.3f)
+                line(11.5f, 12.5f, 20f, 4f); line(17.9f, 6.1f, 20.2f, 8.4f); line(15.4f, 8.6f, 17.2f, 10.4f)
             }
-            Screen.Settings -> {                   // a gear: a ring and 8 teeth
-                drawCircle(c, 3.2f * u, Offset(12 * u, 12 * u), style = st)
-                drawCircle(c, 6.8f * u, Offset(12 * u, 12 * u), style = st)
+            Screen.Settings -> {                   // a gear: 8 teeth on a closed outline, a hole
+                // (was a ring with 8 spokes, which read as a sun: the author, 2026-12-20). Each
+                // tooth narrows from its root (radius 7) to its tip (9.6); the outline is one path.
+                val p = Path()
                 for (k in 0 until 8) {
-                    val a = k * PI.toFloat() / 4
-                    line(12 + 6.8f * cos(a), 12 + 6.8f * sin(a), 12 + 9.4f * cos(a), 12 + 9.4f * sin(a))
+                    val a = PI.toFloat() / 8 + k * PI.toFloat() / 4
+                    for ((i, rd) in listOf(7f to -0.30f, 9.6f to -0.17f, 9.6f to 0.17f, 7f to 0.30f).withIndex()) {
+                        val (r, da) = rd
+                        val x = (12 + r * cos(a + da)) * u
+                        val y = (12 + r * sin(a + da)) * u
+                        if (k == 0 && i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+                    }
                 }
+                p.close()
+                drawPath(p, c, style = st)
+                drawCircle(c, 3f * u, Offset(12 * u, 12 * u), style = st)
             }
         }
     }
