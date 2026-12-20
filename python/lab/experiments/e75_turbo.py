@@ -13,8 +13,13 @@ decoder in numpy on the core's H (ldpc_edges('ldpc12')); `check` compares it wit
     & $py lab/experiments/e75_turbo.py live         turbo on the live fsk64 blocks (runs 36-40)
     & $py lab/experiments/e75_turbo.py sim [sf]     E74's rooms + white noise: BCJR + PSP once vs
                                                     turbo (only where once fails), all cores
+    ... live core / sim [sf] core                   the same with the core's math: max-log BCJR,
+                                                    layered min-sum (DESIGN E75 8)
+    $env:E75_ONCE_SCALE = 0.3                       sim's first-pass LLRs times this before the
+                                                    core's clip to +-50
 Parameters fixed from run 40 (TEMP, ITERS, CLIP, ROUNDS below); sim checks them elsewhere.
 """
+import os
 import sys
 from pathlib import Path
 
@@ -75,13 +80,70 @@ class Ldpc:
                 return True, post[self.sent]
         return False, (ch + np.bincount(self.v, r, NB_))[self.sent]
 
+    def run_minsum(self, ch_sent, iters, factor=0.75, z=104):
+        """The core's decoder (ldpc.rs): LAYERED normalized min-sum, ldpc12's factor 0.75.
+        A layer = one block row of Z checks: a QC code's block row touches each bit at most
+        once, so its Z checks update together. -> (ok, posterior LLRs of the sent bits)."""
+        if not hasattr(self, "layers"):
+            self.layers = []
+            for rb in range(int(self.c.max()) // z + 1):
+                idx = np.flatnonzero(self.c // z == rb)
+                cc = self.c[idx]
+                st = np.r_[0, np.flatnonzero(np.diff(cc)) + 1]
+                self.layers.append((idx, self.v[idx], st, np.repeat(np.arange(len(st)), np.diff(np.r_[st, len(idx)]))))
+        tot = np.zeros(self.n)
+        tot[self.sent] = ch_sent
+        tot[self.filler] = 1000.0
+        r = np.zeros(len(self.c))
+        for _ in range(iters):
+            for idx, v, st, grp in self.layers:
+                q = tot[v] - r[idx]
+                mag = np.abs(q)
+                m1 = np.minimum.reduceat(mag, st)
+                eq = mag == m1[grp]
+                m2 = np.minimum.reduceat(np.where(eq, np.inf, mag), st)
+                ties = np.add.reduceat(eq.astype(int), st)
+                m2 = np.where(ties > 1, m1, m2)
+                par = np.add.reduceat((q < 0).astype(int), st)
+                other = np.where(eq, m2[grp], m1[grp])
+                sign = 1 - 2 * ((par[grp] - (q < 0)) & 1)
+                rn = factor * sign * other
+                r[idx] = rn
+                tot[v] = q + rn
+            hard = (tot < 0).astype(int)
+            if not np.any(np.add.reduceat(hard[self.v], self.starts) & 1):
+                return True, tot[self.sent]
+        return False, tot[self.sent]
 
-def bcjr_psp_prior(P, known, sf, prior, temp=TEMP, ceil=100.0, depth=3):
+
+# The variant measured (CORE = the core's math: max-log BCJR, layered min-sum; else E75 7's
+# exact log-sum BCJR and sum-product LDPC). "core" on the command line; an environment
+# variable so that sim's worker processes (spawned, they re-import this file) see it too.
+if "core" in sys.argv:
+    os.environ["E75_CORE"] = "1"
+    sys.argv.remove("core")
+CORE = os.environ.get("E75_CORE") == "1"
+# sim's first pass: its LLRs times this before the core's clip to +-50 (E75 8: the model's
+# LLRs reach +-500, 70-80 % of them beyond the clip, which then erases their reliability)
+ONCE_SCALE = float(os.environ.get("E75_ONCE_SCALE", "1"))
+
+
+def once_logp(P, known, sf):
+    """The first pass, no prior: the core's max-log or E75's exact BCJR + PSP."""
+    if CORE:
+        return bcjr_psp_prior(P, known, sf, np.zeros((1, 1 << sf)), temp=1.0)
+    return e.bcjr_psp(P, known, sf)
+
+
+def bcjr_psp_prior(P, known, sf, prior, temp=TEMP, ceil=100.0, depth=3, maxlog=None):
     """e75_fsk_mlse.bcjr_psp with a priori symbol log-probabilities (frame x M) added to every
     state's evidence (the survivors follow them too). The channel evidence is multiplied by
     temp: the model's LLRs are ~15x overconfident on live audio (wrong bits at |LLR| ~30;
     the scale that best explains the true bits is 0.05-0.07 on runs 36-40), harmless for the
     core's min-sum (scale-free) but not for a sum-product LDPC or a prior exchange."""
+    if maxlog is None:
+        maxlog = CORE
+    red = (lambda t, ax: t.max(ax)) if maxlog else special.logsumexp
     m = 1 << sf
     a = e.amplitude(P, known)
     w = e.echo_profile(P, known, depth)
@@ -132,11 +194,11 @@ def bcjr_psp_prior(P, known, sf, prior, temp=TEMP, ceil=100.0, depth=3):
         best = np.argmax(t, 0)
         surv[p, :, 0] = best
         surv[p, :, 1:] = surv[p - 1, best, :-1]
-        alpha[p] = special.logsumexp(t, 0)
+        alpha[p] = red(t, 0)
         alpha[p] -= alpha[p].max()
     beta = np.zeros((n, m))
     for p in range(n - 2, -1, -1):
-        beta[p] = special.logsumexp(gs[p + 1] + beta[p + 1][None, :], 1)
+        beta[p] = red(gs[p + 1] + beta[p + 1][None, :], 1)
         beta[p] -= beta[p].max()
     post = alpha + beta
     return post - special.logsumexp(post, 1, keepdims=True)
@@ -169,7 +231,7 @@ def turbo(P, known, pos, sf, perm, ldpc, rounds=ROUNDS, iters=ITERS, clip=CLIP, 
         ext = np.clip(post_bits - prior_bits, -50, 50)    # what the channel says beyond the prior
         ch = np.empty(NB)
         ch[perm] = ext
-        ok, post = ldpc.run(ch, iters)
+        ok, post = ldpc.run_minsum(ch, iters) if CORE else ldpc.run(ch, iters)
         if ok:
             if trace is None:
                 return post, rnd, sers          # sim: the caller checks the message
@@ -227,7 +289,9 @@ def check():
         ch[perm] = np.clip(llr, -50, 50)
         core = e.decode(lp, pos, sf, perm)
         mine, _ = ldpc.run(ch, 50)
-        print(f"{name}: core {'OK' if core else '-'}, numpy {'OK' if mine else '-'}")
+        ms, _ = ldpc.run_minsum(ch, 50)
+        print(f"{name}: core {'OK' if core else '-'}, numpy sum-product {'OK' if mine else '-'}, "
+              f"numpy min-sum {'OK' if ms else '-'}{'' if ms == bool(core) else '  (DIFFERS from the core)'}")
 
 
 def live():
@@ -236,7 +300,7 @@ def live():
     print("block            core-like once  turbo (symbol errors per round)")
     n_once = n_turbo = 0
     for name, P, truth in blocks():
-        once = e.decode(e.bcjr_psp(P, known, sf)[:nf], pos, sf, perm)
+        once = e.decode(once_logp(P, known, sf)[:nf], pos, sf, perm)
         ok, rnd, sers = turbo_temps(P, known, pos, sf, perm, ldpc, trace=truth)
         n_once += once
         n_turbo += ok
@@ -266,10 +330,10 @@ def sim_block(args):
     ps = np.mean(y[:nf * 24 * m] ** 2)
     y = y + rng.normal(0, np.sqrt(ps * 8 / 10 ** (snr / 10)), len(y))
     P = e74.powers(y, m, len(sym))
-    lp = e.bcjr_psp(P, known, sf)[:nf]
+    lp = once_logp(P, known, sf)[:nf]
     llr = e.bits_from_logp(lp[pos], sf)[:NB]
     c = np.empty(NB)
-    c[perm] = np.clip(llr, -50, 50)
+    c[perm] = np.clip(llr * ONCE_SCALE, -50, 50)
     r = pc.ldpc_decode(list(c), "ldpc12")
     r = r[0] if isinstance(r, list) else r
     once = r is not None and bytes(r) == msg

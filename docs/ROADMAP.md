@@ -544,9 +544,13 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   9 / 9 blocks (was 1 / 9), fsk256 through three rooms in simulation. Next, each measured
   in Python first on runs 39 / 40: (a) **turbo equalization** (the LDPC's partial result
   back into the BCJR): **measured in Python** (DESIGN E75 7: run 40 through three rooms 3 / 3
-  blocks, was 1 / 3; simulated ~2 dB in rooms, no wrong decode); next its design for the
-  core (temperatures 0.3 / 0.1 / 0.04, up to 30 rounds, off the microphone thread), then
-  live through three rooms in a quiet flat; (b) the echo profile from all
+  blocks, was 1 / 3; simulated ~2 dB in rooms, no wrong decode); with the core's math
+  (max-log BCJR, min-sum; E75 8) the first pass already gains that and turbo moves no
+  simulated threshold (live still 1 -> 3 of 3): **postponed, no date** (the author
+  2026-12-20); back if a fresh live recording through three rooms in a quiet flat has blocks
+  `e75_turbo.py live core` rescues (the core's design then: LDPC soft output, a
+  `phonon-echo` thread, temperatures 0.3 / 0.1 / 0.04); also the clip of the LLRs to +-50
+  (70-83 % beyond it) with a factor that fits live and simulated audio both; (b) the echo profile from all
   symbols (decision-directed) instead of the 28 Costas cells (run 40: -4.6 / -10 / -13 dB
   true vs w1 0.25-0.34 measured); (c) a finer frequency sync for the estimator; (d) **the
   same idea for OFDM** (the author 2026-12-20, agreed): the echo beyond the cyclic prefix
