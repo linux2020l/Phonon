@@ -1,0 +1,239 @@
+package org.phonon.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.io.RandomAccessFile
+
+/** What the receiver knew about a saved item (Storage shows it): written beside it, in
+ *  `<received>/.meta/<name>.json`, when it is saved. An item without one is still listed. */
+@Serializable
+data class ItemMeta(
+    /** picture, message, file, voice */
+    val kind: String = "",
+    val complete: Boolean = true,
+    /** parts received of [n] (a partial picture) */
+    val parts: Int? = null,
+    val n: Int? = null,
+    /** the receiver's line: modem, FEC ("air-16qam, LDPC 2/3 ...") or "SSTV Robot 36" */
+    val line: String = "",
+    val snrDb: Double? = null,
+    /** a signed item: who and the check ("trusted", "unknown", "changed", ...) */
+    val signer: String = "",
+    val signature: String = "",
+)
+
+/**
+ * The Storage tab's data (the author, 2026-12-20): what was received (the received folder)
+ * and what was recorded (the WAV folder). Read off the UI thread ([refresh]); the lists
+ * are Compose state, set on the UI thread. The folders are the ones Settings names, so the
+ * tab shows what the user sees in Explorer / the Files app.
+ */
+object StorageModel {
+    enum class Kind(val label: String) { Picture("Pictures"), Message("Messages"), File("Files"), Voice("Voice") }
+    enum class Sort(val label: String) { Newest("Newest"), Oldest("Oldest"), Largest("Largest") }
+
+    data class Item(val file: File, val kind: Kind, val time: Long, val bytes: Long, val meta: ItemMeta?) {
+        val name: String get() = file.name
+        /** a partial picture: its own name says so even without the .meta file */
+        val complete: Boolean get() = meta?.complete ?: !name.contains("_partial")
+        /** parts received in % (a partial one with a .meta), else null */
+        val percent: Int? get() = meta?.let { m -> if (!m.complete && (m.n ?: 0) > 0) 100 * (m.parts ?: 0) / m.n!! else null }
+    }
+
+    data class Recording(val file: File, val time: Long, val bytes: Long, val seconds: Double?)
+
+    var received by mutableStateOf<List<Item>>(emptyList())
+        private set
+    var recordings by mutableStateOf<List<Recording>>(emptyList())
+        private set
+    /** a line for the screen: what an action did, or why it could not */
+    var note by mutableStateOf("")
+    var noteBad by mutableStateOf(false)
+
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+    private val ui = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val worker = org.phonon.app.LatestWorker("storage")
+
+    /** Reads both folders again (a thread of its own; a newer call replaces a waiting one). */
+    fun refresh(receivedDir: File = RxModel.receivedDir, recordDir: File = RxModel.recordDir) {
+        worker.submit {
+            val r = scanReceived(receivedDir)
+            val w = scanRecordings(recordDir)
+            ui.launch { received = r; recordings = w }
+        }
+    }
+
+    fun say(text: String, bad: Boolean = false) { note = text; noteBad = bad }
+
+    /** One thread for the actions that copy (Save to gallery: up to 100 MB), a short queue:
+     *  more taps than it holds are refused with a line, never queued without end. */
+    private val actions = java.util.concurrent.ThreadPoolExecutor(1, 1, 30, java.util.concurrent.TimeUnit.SECONDS,
+        java.util.concurrent.ArrayBlockingQueue(4)) { r -> Thread(r, "storage-action").apply { isDaemon = true } }
+        .apply { allowCoreThreadTimeOut(true) }
+
+    /** [job] off the UI thread; its line (or its error) said on the screen. */
+    fun act(job: () -> String) {
+        try {
+            actions.execute {
+                val r = runCatching(job)
+                ui.launch { r.onSuccess { say(it) }.onFailure { say(it.message ?: it.toString(), bad = true) } }
+            }
+        } catch (e: java.util.concurrent.RejectedExecutionException) {
+            say(tr("Busy: wait for the last action to finish"), bad = true)
+        }
+    }
+
+    // --- the .meta files ---
+
+    fun metaFile(dir: File, name: String) = File(File(dir, ".meta"), "$name.json")
+
+    /** Beside a saved item; a failure only loses what Storage shows about it (logged). */
+    fun writeMeta(dir: File, name: String, meta: ItemMeta) {
+        runCatching {
+            val f = metaFile(dir, name)
+            f.parentFile.mkdirs()
+            f.writeText(json.encodeToString(ItemMeta.serializer(), meta))
+        }.onFailure { org.phonon.app.AppLog.error("storage meta", it) }
+    }
+
+    private fun readMeta(dir: File, name: String): ItemMeta? {
+        val f = metaFile(dir, name)
+        if (!f.isFile || f.length() > 64_000) return null        // (not ours if that big)
+        return runCatching { json.decodeFromString(ItemMeta.serializer(), f.readText()) }.getOrNull()
+    }
+
+    // --- reading the folders ---
+
+    private val PICTURE = setOf("webp", "png", "jpg", "jpeg", "gif", "bmp", "heic", "heif", "tif", "tiff")
+    private val VOICE = setOf("opus", "ogg", "oga", "m4a", "mp3", "aac")
+
+    /** The meta's kind, else by the name: a picture, a voice message, a text (.txt) or a file. */
+    fun kindOf(name: String, meta: ItemMeta?): Kind = when (meta?.kind) {
+        "picture" -> Kind.Picture
+        "message" -> Kind.Message
+        "voice" -> Kind.Voice
+        "file" -> Kind.File
+        else -> when (name.substringAfterLast('.', "").lowercase()) {
+            in PICTURE -> Kind.Picture
+            in VOICE -> Kind.Voice
+            "txt" -> Kind.Message
+            else -> Kind.File
+        }
+    }
+
+    /** The received folder's files (not its hidden ones: .meta, a half-written ".tmp"). */
+    fun scanReceived(dir: File): List<Item> =
+        (dir.listFiles() ?: emptyArray()).filter { it.isFile && !it.name.startsWith(".") }.map { f ->
+            val meta = readMeta(dir, f.name)
+            Item(f, kindOf(f.name, meta), f.lastModified(), f.length(), meta)
+        }.sortedByDescending { it.time }
+
+    fun scanRecordings(dir: File): List<Recording> =
+        (dir.listFiles() ?: emptyArray()).filter { it.isFile && it.name.lowercase().endsWith(".wav") }
+            .map { Recording(it, it.lastModified(), it.length(), wavSeconds(it)) }
+            .sortedByDescending { it.time }
+
+    /**
+     * A WAV's length from its header: the "fmt " chunk's byte rate and the "data" chunk's
+     * size. A recording still being written (or cut off) says 0 or 0xFFFFFFFF there: then
+     * the bytes the file holds after the header. Null: not a WAV this reads.
+     */
+    fun wavSeconds(f: File): Double? = runCatching {
+        RandomAccessFile(f, "r").use { raf ->
+            fun u32(): Long { val b = ByteArray(4); raf.readFully(b); return (b[0].toLong() and 255) or ((b[1].toLong() and 255) shl 8) or
+                ((b[2].toLong() and 255) shl 16) or ((b[3].toLong() and 255) shl 24) }
+            fun tag(): String { val b = ByteArray(4); raf.readFully(b); return String(b, Charsets.US_ASCII) }
+            if (tag() != "RIFF") return@use null
+            u32()
+            if (tag() != "WAVE") return@use null
+            var byteRate = 0L
+            // the chunks in turn (at most 16: a WAV has a few; a broken header must not loop)
+            repeat(16) {
+                if (raf.filePointer + 8 > raf.length()) return@use null
+                val id = tag()
+                val size = u32()
+                when (id) {
+                    "fmt " -> {
+                        val start = raf.filePointer
+                        raf.seek(start + 8)
+                        byteRate = u32()
+                        raf.seek(start + size + (size and 1))
+                    }
+                    "data" -> {
+                        if (byteRate <= 0) return@use null
+                        val left = raf.length() - raf.filePointer
+                        val bytes = if (size == 0L || size == 0xFFFFFFFFL || size > left) left else size
+                        return@use bytes.toDouble() / byteRate
+                    }
+                    else -> raf.seek(raf.filePointer + size + (size and 1))
+                }
+            }
+            null
+        }
+    }.getOrNull()
+
+    // --- the list on screen ---
+
+    /** [kind] null: all. */
+    fun shown(items: List<Item>, kind: Kind?, sort: Sort): List<Item> {
+        val k = if (kind == null) items else items.filter { it.kind == kind }
+        return when (sort) {
+            Sort.Newest -> k.sortedByDescending { it.time }
+            Sort.Oldest -> k.sortedBy { it.time }
+            Sort.Largest -> k.sortedByDescending { it.bytes }
+        }
+    }
+
+    /** The item and its .meta file; false: it could not be removed (it is still there). */
+    fun delete(f: File): Boolean {
+        if (f.exists() && !f.delete()) return false
+        metaFile(f.parentFile ?: return true, f.name).delete()
+        return true
+    }
+
+    // --- small pictures for the cards ---
+
+    private const val THUMBS = 96
+    private val thumbs = object : LinkedHashMap<String, ImageBitmap>(THUMBS, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?) = size > THUMBS
+    }
+
+    /** A picture's thumbnail at most [px] wide or high: decoded on the caller's (not the UI)
+     *  thread, kept for the next time (at most [THUMBS], the least used goes). */
+    fun thumb(f: File, px: Int = 160): ImageBitmap? {
+        val key = "${f.path}|${f.lastModified()}|$px"
+        synchronized(thumbs) { thumbs[key]?.let { return it } }
+        if (f.length() > 30_000_000) return null                  // (not decoded to a thumb)
+        val bytes = runCatching { f.readBytes() }.getOrNull() ?: return null
+        val (w, h) = org.phonon.app.PlatformImages.bounds(bytes) ?: return null
+        var sample = 1
+        while (maxOf(w, h) / (sample * 2) >= px) sample *= 2
+        val p = org.phonon.app.PlatformImages.decode(bytes, sample) ?: return null
+        val bmp = org.phonon.app.PlatformImages.imageBitmap(p)
+        synchronized(thumbs) { thumbs[key] = bmp }
+        return bmp
+    }
+
+    /** "2.4 MB", "830 kB", "120 B". */
+    fun size(bytes: Long): String = when {
+        bytes >= 1_000_000 -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1e6)
+        bytes >= 1_000 -> "${bytes / 1000} kB"
+        else -> "$bytes B"
+    }
+
+    /** "3:07", "1:02:40". */
+    fun duration(s: Double): String {
+        val t = s.toLong()
+        return if (t >= 3600) String.format(java.util.Locale.US, "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60)
+        else String.format(java.util.Locale.US, "%d:%02d", t / 60, t % 60)
+    }
+}

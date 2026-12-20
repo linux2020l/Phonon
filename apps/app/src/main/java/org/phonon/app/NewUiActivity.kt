@@ -222,6 +222,7 @@ class NewUiActivity : ComponentActivity() {
             runOnUiThread { startActivity(android.content.Intent.createChooser(send, f.name)) }
             f.name
         }
+        UiHooks.saveToGallery = { f -> galleryCopy(f) }
         enableEdgeToEdge()
         val about = runCatching { CoreModems.about() }.getOrElse { "Phonon (core not loaded: ${it.message})" }
         setContent {
@@ -230,5 +231,40 @@ class NewUiActivity : ComponentActivity() {
         // opened by a share (not when the system recreates the Activity: the content is in already)
         openScreen(intent)
         if (savedInstanceState == null) shared(intent)
+    }
+
+    /**
+     * A stored item copied where the phone's other apps see it (Storage's "Save to
+     * gallery"): pictures into Pictures/Phonon, anything else into Download/Phonon, through
+     * MediaStore (Android 10+, no storage permission needed). Written as "pending" and shown
+     * only once complete; a failed copy is removed. Called off the UI thread.
+     */
+    private fun galleryCopy(f: java.io.File): String {
+        if (android.os.Build.VERSION.SDK_INT < 29)
+            throw IllegalStateException(org.phonon.ui.tr("Saving to the gallery needs Android 10 or newer: use Share"))
+        val mime = org.phonon.ui.mimeOf(f.name)
+        val image = mime.startsWith("image/")
+        val folder = (if (image) android.os.Environment.DIRECTORY_PICTURES else android.os.Environment.DIRECTORY_DOWNLOADS) + "/Phonon"
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, f.name)
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, folder)
+            put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val vol = android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY
+        val where = if (image) android.provider.MediaStore.Images.Media.getContentUri(vol)
+            else android.provider.MediaStore.Downloads.getContentUri(vol)
+        val uri = contentResolver.insert(where, values) ?: throw java.io.IOException("MediaStore refused $folder")
+        try {
+            (contentResolver.openOutputStream(uri) ?: throw java.io.IOException("cannot write $folder")).use { out ->
+                f.inputStream().use { it.copyTo(out) }
+            }
+            contentResolver.update(uri, android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        } catch (e: Exception) {
+            contentResolver.delete(uri, null, null)
+            throw e
+        }
+        return org.phonon.ui.trf("Saved to %s", "$folder/${f.name}")
     }
 }

@@ -49,7 +49,7 @@ import kotlin.math.sqrt
 /** The five screens. The shell that shows them is UI v2's (ui2/Shell2.kt: PhononApp2; UI v1's
  *  PhononApp removed 2026-12-20). */
 enum class Screen(val title: String) {
-    Transmit("Transmit"), Receive("Receive"), Channel("Channel"), Keys("Keys"), Settings("Settings")
+    Transmit("Transmit"), Receive("Receive"), Channel("Channel"), Storage("Storage"), Settings("Settings")
 }
 
 /** The screen shown, outside the composition: content dropped, pasted or shared into the
@@ -104,11 +104,12 @@ internal fun NavIcon(s: Screen) {
             Screen.Transmit -> { line(12f, 15f, 12f, 3f); line(7f, 8f, 12f, 3f, 17f, 8f); wave() }
             Screen.Receive -> { line(12f, 3f, 12f, 15f); line(7f, 10f, 12f, 15f, 17f, 10f); wave() }
             Screen.Channel -> { line(4f, 20f, 4f, 15f); line(8f, 20f, 8f, 9f); line(12f, 20f, 12f, 12f); line(16f, 20f, 16f, 6f); line(20f, 20f, 20f, 11f) }
-            Screen.Keys -> {                       // a key on the diagonal, its box centred on (12, 12):
-                // the ring's edge meets the shaft on the same axis, the teeth square to it, near
-                // the shaft's end (moved 0.9 up the shaft: the author, 2026-12-20)
-                drawCircle(c, 4.2f * u, Offset(8.5f * u, 15.5f * u), style = st)
-                line(11.5f, 12.5f, 20f, 4f); line(17.9f, 6.1f, 20.2f, 8.4f); line(15.4f, 8.6f, 17.2f, 10.4f)
+            Screen.Storage -> {                    // an archive box: the lid, the box, a handle slot
+                // (Keys, its inner tab now, had this place: the author, 2026-12-20)
+                drawRoundRect(c, Offset(3f * u, 4f * u), androidx.compose.ui.geometry.Size(18f * u, 5f * u),
+                    androidx.compose.ui.geometry.CornerRadius(1.2f * u), style = st)
+                line(5f, 9f, 5f, 18.5f, 6.5f, 20f, 17.5f, 20f, 19f, 18.5f, 19f, 9f)
+                line(10f, 13f, 14f, 13f)
             }
             Screen.Settings -> {                   // a gear: 8 teeth on a closed outline, a hole
                 // (was a ring with 8 spokes, which read as a sun: the author, 2026-12-20). Each

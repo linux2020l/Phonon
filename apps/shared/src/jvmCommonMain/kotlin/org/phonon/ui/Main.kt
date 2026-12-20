@@ -78,7 +78,7 @@ private fun Screens(about: String) {
             Screen.Receive -> org.phonon.ui2.ReceiveScreen2(wide)
             Screen.Settings -> SettingsScreen(wide, about)
             Screen.Transmit -> TransmitScreen(wide)
-            Screen.Keys -> KeysScreen(wide)
+            Screen.Storage -> StorageScreen(wide)
             Screen.Channel -> ChannelScreen(wide)
         }
     }

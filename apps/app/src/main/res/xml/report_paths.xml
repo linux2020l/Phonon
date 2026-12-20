@@ -1,8 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- What the FileProvider may hand to another app: only the bug-report folder (the zip of
-     the last recording, BugReport.zipRecording), never the received files or the keys.
-     appDataDir() is the external files dir, or the internal one when there is none. -->
+<!-- What the FileProvider may hand to another app, one file at a time and only to the app
+     the user picked in the share sheet (a grant per URI): the bug-report folder (the zip of
+     the last recording, BugReport.zipRecording), and what the user shares from Storage (a
+     received item, a recording). Never the keys (they live in the private files dir's
+     keys/, not listed here). appDataDir() is the external files dir, or the internal one
+     when there is none. -->
 <paths>
     <external-files-path name="report" path="report/" />
     <files-path name="report_internal" path="report/" />
+    <external-files-path name="received" path="received/" />
+    <files-path name="received_internal" path="received/" />
+    <external-files-path name="recordings" path="recordings/" />
+    <files-path name="recordings_internal" path="recordings/" />
 </paths>

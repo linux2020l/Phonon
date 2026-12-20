@@ -403,7 +403,7 @@ private fun TxAdvancedPanel() {
             textStyle = MaterialTheme.typography.bodyMedium)
         val k = remember { t.keyInfo() }
         DeskCheck(tr("Sign"), t.sign && k != null, { if (k != null) t.sign = it },
-            if (k == null) tr("make a signing key first (Keys)") else tr("with my callsign: legal on amateur bands"))
+            if (k == null) tr("make a signing key first (Storage → Keys)") else tr("with my callsign: legal on amateur bands"))
     }
 }
 

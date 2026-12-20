@@ -759,7 +759,7 @@ private fun TxAdvanced() {
                 if (t.encrypt) OutlinedTextField(t.passphrase, { t.passphrase = it }, fieldHeight.fillMaxWidth(),
                     label = { Text(tr("Passphrase")) }, singleLine = true, visualTransformation = PasswordVisualTransformation())
                 val k = remember { t.keyInfo() }
-                SwitchRow(tr("Sign"), if (k == null) "make a signing key first (Keys)" else "with my callsign: legal on amateur bands",
+                SwitchRow(tr("Sign"), if (k == null) tr("make a signing key first (Storage → Keys)") else tr("with my callsign: legal on amateur bands"),
                     t.sign && k != null) { if (k != null) t.sign = it }
             }
         }

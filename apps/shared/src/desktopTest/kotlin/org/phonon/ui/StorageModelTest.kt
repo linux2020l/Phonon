@@ -1,0 +1,129 @@
+package org.phonon.ui
+
+import org.phonon.app.WavFileWriter
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** The Storage tab's data: what the folders hold, how it is told apart, filtered, sorted, removed. */
+class StorageModelTest {
+    private lateinit var dir: File
+
+    @BeforeTest fun make() { dir = Files.createTempDirectory("phonon-storage").toFile() }
+    @AfterTest fun clean() { dir.deleteRecursively() }
+
+    private fun file(name: String, bytes: Int, ageSeconds: Long = 0): File =
+        File(dir, name).apply { writeBytes(ByteArray(bytes) { 1 }); setLastModified(1_700_000_000_000L - ageSeconds * 1000) }
+
+    @Test
+    fun hiddenFilesAndTheMetaFolderAreNotListed() {
+        file("a.webp", 10); file(".tmp_half", 5); file("note.txt", 3)
+        StorageModel.writeMeta(dir, "a.webp", ItemMeta(kind = "picture"))
+        File(dir, "sub").mkdirs()
+        assertEquals(setOf("a.webp", "note.txt"), StorageModel.scanReceived(dir).map { it.name }.toSet())
+    }
+
+    @Test
+    fun kindComesFromTheMetaThenFromTheName() {
+        file("p.png", 4); file("v.opus", 4); file("m.txt", 4); file("f.zip", 4); file("odd.bin", 4)
+        StorageModel.writeMeta(dir, "odd.bin", ItemMeta(kind = "picture"))   // the meta wins over ".bin"
+        StorageModel.writeMeta(dir, "m.txt", ItemMeta(kind = "file"))        // ... and over ".txt"
+        val k = StorageModel.scanReceived(dir).associate { it.name to it.kind }
+        assertEquals(StorageModel.Kind.Picture, k["p.png"])
+        assertEquals(StorageModel.Kind.Voice, k["v.opus"])
+        assertEquals(StorageModel.Kind.File, k["m.txt"])
+        assertEquals(StorageModel.Kind.File, k["f.zip"])
+        assertEquals(StorageModel.Kind.Picture, k["odd.bin"])
+        assertEquals(StorageModel.Kind.Message, StorageModel.kindOf("x.TXT", null))
+    }
+
+    @Test
+    fun aPartialPictureIsToldByNameAndByMetaWithItsPercent() {
+        file("pic_partial_1.webp", 4); file("pic.webp", 4); file("other.webp", 4)
+        StorageModel.writeMeta(dir, "other.webp", ItemMeta(kind = "picture", complete = false, parts = 3, n = 12))
+        StorageModel.writeMeta(dir, "pic.webp", ItemMeta(kind = "picture", complete = true))
+        val by = StorageModel.scanReceived(dir).associateBy { it.name }
+        assertFalse(by["pic_partial_1.webp"]!!.complete)
+        assertNull(by["pic_partial_1.webp"]!!.percent, "no meta: no percent")
+        assertTrue(by["pic.webp"]!!.complete)
+        assertFalse(by["other.webp"]!!.complete)
+        assertEquals(25, by["other.webp"]!!.percent)
+    }
+
+    @Test
+    fun filterAndTheThreeSorts() {
+        file("old_big.png", 300, ageSeconds = 300); file("mid.txt", 20, ageSeconds = 200); file("new_small.png", 5, ageSeconds = 100)
+        val all = StorageModel.scanReceived(dir)
+        assertEquals(listOf("new_small.png", "mid.txt", "old_big.png"), StorageModel.shown(all, null, StorageModel.Sort.Newest).map { it.name })
+        assertEquals(listOf("old_big.png", "mid.txt", "new_small.png"), StorageModel.shown(all, null, StorageModel.Sort.Oldest).map { it.name })
+        assertEquals(listOf("old_big.png", "mid.txt", "new_small.png"), StorageModel.shown(all, null, StorageModel.Sort.Largest).map { it.name })
+        assertEquals(listOf("new_small.png", "old_big.png"), StorageModel.shown(all, StorageModel.Kind.Picture, StorageModel.Sort.Newest).map { it.name })
+        assertEquals(listOf("old_big.png", "new_small.png"), StorageModel.shown(all, StorageModel.Kind.Picture, StorageModel.Sort.Largest).map { it.name })
+        assertTrue(StorageModel.shown(all, StorageModel.Kind.Voice, StorageModel.Sort.Newest).isEmpty())
+    }
+
+    @Test
+    fun deleteRemovesTheFileAndItsMeta() {
+        val f = file("gone.png", 8)
+        StorageModel.writeMeta(dir, "gone.png", ItemMeta(kind = "picture"))
+        assertTrue(StorageModel.metaFile(dir, "gone.png").isFile)
+        assertTrue(StorageModel.delete(f))
+        assertFalse(f.exists()); assertFalse(StorageModel.metaFile(dir, "gone.png").exists())
+        assertTrue(StorageModel.delete(f), "already gone: nothing to do, not a failure")
+    }
+
+    @Test
+    fun metaRoundTripsAndABrokenOneIsIgnored() {
+        file("s.txt", 3); file("b.txt", 3)
+        val m = ItemMeta(kind = "message", complete = true, line = "air-16qam, LDPC 2/3", snrDb = 12.5, signer = "UT1ABC", signature = "trusted")
+        StorageModel.writeMeta(dir, "s.txt", m)
+        StorageModel.metaFile(dir, "b.txt").apply { parentFile.mkdirs(); writeText("{not json") }
+        val by = StorageModel.scanReceived(dir).associateBy { it.name }
+        assertEquals(m, by["s.txt"]!!.meta)
+        assertNull(by["b.txt"]!!.meta, "a broken .meta only loses the details")
+        assertEquals(StorageModel.Kind.Message, by["b.txt"]!!.kind)
+    }
+
+    @Test
+    fun wavLengthFromTheHeader() {
+        val f = File(dir, "a.wav")
+        val w = WavFileWriter(f)
+        w.write(ByteArray(48_000 * 2 * 3 / 2))              // 1.5 s of 16-bit mono at 48 kHz
+        w.close()
+        val s = assertNotNull(StorageModel.wavSeconds(f))
+        assertEquals(1.5, s, 0.01)
+        // a recording still being written: the data size says 0 -> the bytes the file holds
+        val live = File(dir, "live.wav")
+        live.writeBytes(f.readBytes().also { for (i in 40..43) it[i] = 0 })
+        assertEquals(1.5, assertNotNull(StorageModel.wavSeconds(live)), 0.01)
+        val ff = File(dir, "ff.wav")
+        ff.writeBytes(f.readBytes().also { for (i in 40..43) it[i] = 0xFF.toByte() })
+        assertEquals(1.5, assertNotNull(StorageModel.wavSeconds(ff)), 0.01)
+        val notWav = file("x.wav", 100)
+        assertNull(StorageModel.wavSeconds(notWav))
+        assertNull(StorageModel.wavSeconds(File(dir, "missing.wav")))
+        // the recordings list keeps only .wav files, with the length
+        file("other.txt", 3)
+        val r = StorageModel.scanRecordings(dir).associateBy { it.file.name }
+        assertEquals(setOf("a.wav", "live.wav", "ff.wav", "x.wav"), r.keys)
+        assertEquals(1.5, r["a.wav"]!!.seconds!!, 0.01)
+        assertNull(r["x.wav"]!!.seconds)
+    }
+
+    @Test
+    fun sizeAndDurationTexts() {
+        assertEquals("120 B", StorageModel.size(120))
+        assertEquals("830 kB", StorageModel.size(830_400))
+        assertEquals("2.4 MB", StorageModel.size(2_400_000))
+        assertEquals("0:00", StorageModel.duration(0.4))
+        assertEquals("3:07", StorageModel.duration(187.0))
+        assertEquals("1:02:40", StorageModel.duration(3760.0))
+    }
+}

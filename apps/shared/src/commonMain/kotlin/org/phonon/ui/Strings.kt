@@ -11,6 +11,7 @@ val UK: Map<String, String> = mapOf(
     "Receive" to "Прийом",
     "Channel" to "Канал",
     "Keys" to "Ключі",
+    "Storage" to "Сховище",
     "Settings" to "Налаштування",
 
     // Receive
@@ -224,7 +225,7 @@ val UK: Map<String, String> = mapOf(
     "Best" to "Якісно",
     "Save WAV…" to "Зберегти WAV…",
     "auto" to "авто",
-    "make a signing key first (Keys)" to "спершу створіть ключ підпису (Ключі)",
+    "make a signing key first (Storage → Keys)" to "спершу створіть ключ підпису (Сховище → Ключі)",
     "repeat until Stop" to "повторювати до Стоп",
     "with my callsign: legal on amateur bands" to "з моїм позивним: дозволено на аматорських діапазонах",
     "■  Stop recording" to "■  Зупинити запис",
@@ -361,6 +362,42 @@ val UK: Map<String, String> = mapOf(
     "SNR: the band's signal over the noise floor; echo: the useful sound over the echo that comes too late for the modem's guard time; → both together." to
         "SNR: сигнал смуги над рівнем шуму; луна: корисний звук над луною, що запізнюється більше, ніж захисний інтервал модема; → обидва разом.",
     "Response, 0 to -50 dB below its best (grid every 10 dB)." to "Частотна характеристика, від 0 до −50 дБ нижче найкращого (сітка через 10 дБ).",
+
+    // Storage
+    "Received" to "Прийняте",
+    "Recordings" to "Записи",
+    "Messages" to "Повідомлення",
+    "Files" to "Файли",
+    "Newest" to "Нові",
+    "Oldest" to "Старі",
+    "Largest" to "Великі",
+    "All %d" to "Усе %d",
+    "Sort: %s" to "Порядок: %s",
+    "partial %d %%" to "частково %d %%",
+    "trusted" to "довірений",
+    "unknown" to "невідомий",
+    "changed" to "змінений",
+    "Nothing received yet. Pictures, messages, files and voice messages are saved in %s" to
+        "Ще нічого не прийнято. Картинки, повідомлення, файли й голосові зберігаються в %s",
+    "Choose an item on the left: its preview and what to do with it come here." to
+        "Виберіть елемент ліворуч: тут з'являться його перегляд і дії.",
+    "Delete for good" to "Видалити назавжди",
+    "Delete" to "Видалити",
+    "Decode" to "Декодувати",
+    "Send" to "Передати",
+    "Play" to "Слухати",
+    "Save to gallery" to "У галерею",
+    "Share" to "Поділитися",
+    "Show in folder" to "Показати в теці",
+    "%s deleted" to "%s видалено",
+    "Cannot delete %s" to "Не вдалося видалити %s",
+    "Not saved: %s" to "Не збережено: %s",
+    "Busy: wait for the last action to finish" to "Зайнято: дочекайтеся кінця попередньої дії",
+    "%d recordings · %s" to "Записів: %d · %s",
+    "No recordings. With Settings → Save audio on, each listening is recorded into %s" to
+        "Записів немає. Коли в Налаштуваннях увімкнено «Зберігати звук», кожне прослуховування записується в %s",
+    "Saved to %s" to "Збережено в %s",
+    "Saving to the gallery needs Android 10 or newer: use Share" to "Збереження в галерею потребує Android 10 або новішого: скористайтеся «Поділитися»",
 
     // Keys
     "My key" to "Мій ключ",

@@ -88,6 +88,10 @@ object UiHooks {
      *  share sheet; the PC: Explorer with the file selected. Returns a line for the screen,
      *  or throws. null: this platform cannot (the dialog then shows the file's path). */
     var shareFile: ((file: java.io.File, mime: String) -> String)? = null
+    /** Copy a stored item where the phone's other apps see it (Android 10+: MediaStore,
+     *  pictures under Pictures/Phonon, the rest under Download/Phonon); returns a line for
+     *  the screen, or throws. null: this platform has no gallery (the PC: Show in folder). */
+    var saveToGallery: ((file: java.io.File) -> String)? = null
     /** A newer version is out (UpdateCheck): a system notification whose click opens [url]
      *  (always under UpdateCheck.RELEASES). Returns whether it could be shown (Android
      *  without the notification permission: false, so it is tried again another day). */
@@ -441,39 +445,48 @@ object RxModel : RxListener {
      *  plan P6: an hour-long recording never whole in memory); the core decodes it as a
      *  file (its result does not depend on how fast this device is). */
     fun openRecording() {
-        UiHooks.openStream("audio/*") { input, _, size ->
-            if (input == null) return@openStream
-            post { clear(); statusLine = tr("Decoding the recording…") }
-            thread(name = "file-decoder") {
-                input.use { inp ->
-                    org.phonon.app.Neural.NETS.forEach { runCatching { org.phonon.app.Neural.ensure("${it}_dec") } }
-                    val r = CoreReceiver(this).also { it.detectSstv(SettingsStore.current.detectSstv); it.spool(File(appDataDir(), "tmp"), "f32") }
-                    receiver?.close()       // the one before (a file still decoding there stops with an error)
-                    receiver = r
-                    try {
-                        val buf = ByteArray(65536)
-                        var read = 0L
-                        var shown = -1
-                        while (true) {
-                            val n = inp.read(buf)
-                            if (n < 0) break
-                            if (n == 0) continue
-                            r.feedWavChunk(if (n == buf.size) buf else buf.copyOf(n))
-                            read += n
-                            val pct = if (size > 0) (100 * read / size).toInt().coerceAtMost(100) else -1
-                            if (pct >= 0 && pct != shown) {
-                                shown = pct
-                                post { statusLine = trf("Decoding the recording… %d %%", pct) }
-                            }
+        UiHooks.openStream("audio/*") { input, _, size -> if (input != null) decodeRecording(input, size) }
+    }
+
+    /** A recording from Storage: decoded as an opened one, Receive shown. */
+    fun decodeRecording(f: File) {
+        val input = runCatching { f.inputStream() }.getOrElse { statusLine = trf("Cannot decode: %s", it.message); return }
+        AppNav.screen = Screen.Receive
+        decodeRecording(input, f.length())
+    }
+
+    /** [input] (closed here) of [size] bytes (-1: unknown), decoded on its own thread. */
+    private fun decodeRecording(input: java.io.InputStream, size: Long) {
+        post { clear(); statusLine = tr("Decoding the recording…") }
+        thread(name = "file-decoder") {
+            input.use { inp ->
+                org.phonon.app.Neural.NETS.forEach { runCatching { org.phonon.app.Neural.ensure("${it}_dec") } }
+                val r = CoreReceiver(this).also { it.detectSstv(SettingsStore.current.detectSstv); it.spool(File(appDataDir(), "tmp"), "f32") }
+                receiver?.close()       // the one before (a file still decoding there stops with an error)
+                receiver = r
+                try {
+                    val buf = ByteArray(65536)
+                    var read = 0L
+                    var shown = -1
+                    while (true) {
+                        val n = inp.read(buf)
+                        if (n < 0) break
+                        if (n == 0) continue
+                        r.feedWavChunk(if (n == buf.size) buf else buf.copyOf(n))
+                        read += n
+                        val pct = if (size > 0) (100 * read / size).toInt().coerceAtMost(100) else -1
+                        if (pct >= 0 && pct != shown) {
+                            shown = pct
+                            post { statusLine = trf("Decoding the recording… %d %%", pct) }
                         }
-                        r.feedWavEnd()
-                        pollStatus(-130.0)
-                        post { statusLine = tr("Recording decoded") }
-                    } catch (e: Exception) {
-                        org.phonon.app.AppLog.error("decode file", e)
-                        // (replaced by a new one: Listen or another file; that one speaks now)
-                        if (receiver === r) post { statusLine = trf("Cannot decode: %s", e.message) }
                     }
+                    r.feedWavEnd()
+                    pollStatus(-130.0)
+                    post { statusLine = tr("Recording decoded") }
+                } catch (e: Exception) {
+                    org.phonon.app.AppLog.error("decode file", e)
+                    // (replaced by a new one: Listen or another file; that one speaks now)
+                    if (receiver === r) post { statusLine = trf("Cannot decode: %s", e.message) }
                 }
             }
         }
@@ -506,6 +519,8 @@ object RxModel : RxListener {
                     savedFile = File(receivedDir, name).path
                     saved.add(0, SavedItem(name, true))
                     val what = if (info.text == true) "Message" else "File"
+                    StorageModel.writeMeta(receivedDir, name, ItemMeta(what.lowercase(), true,
+                        signer = info.signature?.callsign ?: "", signature = info.signature?.status ?: ""))
                     result = result?.copy(title = trf("%s opened", tr(what)), ok = true, lines = result!!.lines + trf("Saved: %s", name))
                 }
             }
@@ -713,7 +728,13 @@ object RxModel : RxListener {
                     // not again here; the author, 2026-12-02: it was shown twice)
                     val saveName = file?.saved?.takeIf { it.isNotEmpty() }
                         ?.let { dated(it) } ?: savedName
-                    if (saveName != null) { lines.add(trf("Saved: %s", saveName)); saved.add(0, SavedItem(saveName, ok)) }
+                    if (saveName != null) {
+                        lines.add(trf("Saved: %s", saveName)); saved.add(0, SavedItem(saveName, ok))
+                        // what Storage shows about it (the line, the SNR, who signed it)
+                        StorageModel.writeMeta(receivedDir, saveName, ItemMeta(
+                            what.substringBefore(' ').lowercase(), ok, e.complete, n, humanFec(e.text),
+                            status?.snrDb, file?.signature?.callsign ?: "", file?.signature?.status ?: ""))
+                    }
                     voicePath = if (what == "Voice message" && saveName != null) File(receivedDir, saveName).path else null
                     savedFile = if (file != null && saveName != null) File(receivedDir, saveName).path else null
                     // (no file name: a name can be personal; the modem line is technical)
@@ -918,7 +939,10 @@ object RxModel : RxListener {
                     val ok = rows >= height
                     val lines = mutableListOf("SSTV $name" + (snr?.let { String.format(Locale.US, ", SNR %.0f dB", it) } ?: "") +
                         String.format(Locale.US, ", tuning %+.0f Hz, clock %+.0f ppm", d.offsetHz, d.clockPpm))
-                    if (savedName != null) { lines.add(trf("Saved: %s", savedName)); saved.add(0, SavedItem(savedName!!, ok)) }
+                    if (savedName != null) {
+                        lines.add(trf("Saved: %s", savedName)); saved.add(0, SavedItem(savedName!!, ok))
+                        StorageModel.writeMeta(receivedDir, savedName!!, ItemMeta("picture", ok, rows, height, "SSTV $name", snr))
+                    }
                     org.phonon.app.AppLog.event("received: SSTV $name, $rows of $height rows; ${lines[0]}")
                     result = RxResult(if (ok) tr("SSTV picture complete") else trf("SSTV: %d of %d rows", rows, height), ok, lines)
                     if (rows > 0) Notices.received(Notices.Got("Picture", savedName ?: "SSTV $name", ok,
