@@ -208,7 +208,13 @@ impl MfskListener {
     /// say more), outside a finished transmission's tail, once per block.
     fn hint(&mut self, h: mfsk::Hint, out: &mut Out) {
         let len = mfsk::block_samples(h.sf, h.block) as i64;
-        let in_tail = self.tail.is_some_and(|(_, _, sf, end)| sf == h.sf && h.start <= end + END_BLOCKS * len);
+        // a finished transmission's tail: the transmitter's last blocks of the SAME kind,
+        // within END_BLOCKS of ITS block lengths. Another kind is another transmission (live
+        // run 37: a long fsk256 text 5 s after a short one was taken for the short one's tail,
+        // counted in long blocks, 72 s: no hint, the zoom with its first block at 37 s)
+        let in_tail = self.tail.is_some_and(|(_, b, sf, end)| {
+            sf == h.sf && b == h.block && h.start <= end + END_BLOCKS * mfsk::block_samples(sf, b) as i64
+        });
         if self.session.is_some() || in_tail || h.start < self.hint_until {
             return;
         }
@@ -536,6 +542,36 @@ mod tests {
         let lag = (heard as f64 - block as f64) / 48000.0;
         println!("first-array hint {lag:.2} s after the start, score {score:.2}");
         assert!(lag < 3.0, "hint {lag:.2} s after the start");
+    }
+
+    /// A long transmission right after a short one of the same mode is hinted (live run 37:
+    /// a long fsk256 text 5 s after a short one got no hint, taken for the short one's tail):
+    /// fsk16, a short text, 2 s of noise, a long text: the long block hinted at its start,
+    /// before it decodes (the old tail, END_BLOCKS long blocks after the short one, hid it;
+    /// the short block itself, 1.4 s, decodes before a hint could come).
+    #[test]
+    fn a_long_text_after_a_short_one_is_hinted() {
+        let long_text = crate::filedata::wrap(b"a longer text right after a short one", "message.txt", true, false, false);
+        let l = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+        let mut x = short_signal(&["first"], 4, 0.5);
+        x.extend(vec![0.0; 2 * 48000]);
+        let long_from = x.len() as i64;
+        x.extend(signal(&[&long_text], &l, CODEC_FILE, "fsk16"));
+        let x = crate::channel::Channel::run(crate::channel::ChannelParams {
+            snr_db: Some(10.0), signal_power: 0.5, clock_ppm: 30.0, seed: 75, ..Default::default() }, &x);
+        let (ev, done) = receive(&x);
+        assert_eq!(done.len(), 2, "{done:?}");
+        let hints: Vec<(usize, i64)> = ev.iter().enumerate().filter_map(|(i, e)| match e {
+            StreamEvent::Rx(Event::Hint { start, .. }) => Some((i, *start)),
+            _ => None,
+        }).collect();
+        let long = ev.iter().enumerate().find_map(|(i, e)| match e {
+            StreamEvent::Rx(Event::Preamble { start, header: Some(_), .. }) if *start >= long_from => Some((i, *start)),
+            _ => None,
+        }).expect("the long text's first block");
+        let &(i, s) = hints.iter().find(|h| h.1 >= long_from - 48000).unwrap_or_else(|| panic!("no hint on the long text: {hints:?}"));
+        assert!(i < long.0, "the long block's hint after its decode");
+        assert!((s - long.1).abs() <= 2 * mfsk::samples_per_symbol(4) as i64, "hint at {s}, block at {}", long.1);
     }
 
     /// The early end (ROADMAP 4): an fsk64 transmission cut off after its second block, noise
