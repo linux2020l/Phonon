@@ -55,6 +55,14 @@ object StorageModel {
         private set
     var recordings by mutableStateOf<List<Recording>>(emptyList())
         private set
+    /** "To send" (step b): files kept for a later transmission, in [outboxDir]. */
+    var outbox by mutableStateOf<List<Item>>(emptyList())
+        private set
+
+    /** The To send folder. Tests point [outboxOverride] at a temp folder, so they never write
+     *  into the user's data. */
+    @Volatile var outboxOverride: File? = null
+    val outboxDir: File get() = outboxOverride ?: File(org.phonon.app.appDataDir(), "outbox")
     /** a line for the screen: what an action did, or why it could not */
     var note by mutableStateOf("")
     var noteBad by mutableStateOf(false)
@@ -64,11 +72,12 @@ object StorageModel {
     private val worker = org.phonon.app.LatestWorker("storage")
 
     /** Reads both folders again (a thread of its own; a newer call replaces a waiting one). */
-    fun refresh(receivedDir: File = RxModel.receivedDir, recordDir: File = RxModel.recordDir) {
+    fun refresh(receivedDir: File = RxModel.receivedDir, recordDir: File = RxModel.recordDir, sendDir: File = outboxDir) {
         worker.submit {
             val r = scanReceived(receivedDir)
             val w = scanRecordings(recordDir)
-            ui.launch { received = r; recordings = w }
+            val o = scanOutbox(sendDir)
+            ui.launch { received = r; recordings = w; outbox = o }
         }
     }
 
@@ -80,12 +89,17 @@ object StorageModel {
         java.util.concurrent.ArrayBlockingQueue(4)) { r -> Thread(r, "storage-action").apply { isDaemon = true } }
         .apply { allowCoreThreadTimeOut(true) }
 
-    /** [job] off the UI thread; its line (or its error) said on the screen. */
-    fun act(job: () -> String) {
+    /** [job] off the UI thread; its line (or its error) said on the screen, or given to
+     *  [report] (the Transmit screen shows it on its own line). The lists are read again
+     *  after it (a copy into To send changes them). */
+    fun act(report: (String, Boolean) -> Unit = ::say, job: () -> String) {
         try {
             actions.execute {
                 val r = runCatching(job)
-                ui.launch { r.onSuccess { say(it) }.onFailure { say(it.message ?: it.toString(), bad = true) } }
+                ui.launch {
+                    r.onSuccess { report(it, false) }.onFailure { report(it.message ?: it.toString(), true) }
+                    refresh()
+                }
             }
         } catch (e: java.util.concurrent.RejectedExecutionException) {
             say(tr("Busy: wait for the last action to finish"), bad = true)
@@ -136,6 +150,48 @@ object StorageModel {
             val meta = readMeta(dir, f.name)
             Item(f, kindOf(f.name, meta), f.lastModified(), f.length(), meta)
         }.sortedByDescending { it.time }
+
+    /** The To send folder: the same kind of list; no .meta (a kept file is told by its extension). */
+    fun scanOutbox(dir: File): List<Item> =
+        (dir.listFiles() ?: emptyArray()).filter { it.isFile && !it.name.startsWith(".") }.map { f ->
+            Item(f, kindOf(f.name, null), f.lastModified(), f.length(), null)
+        }.sortedByDescending { it.time }
+
+    /** [name] made safe as a file name (no folder parts, no characters Windows refuses). */
+    fun safeName(name: String): String {
+        val n = name.substringAfterLast('/').substringAfterLast('\\').replace(Regex("[<>:\"|?*\\u0000-\\u001f]"), "_").trim().trimStart('.')
+        return n.take(120).ifEmpty { "file" }
+    }
+
+    /** A file in [dir] that does not exist yet: [name], else "name (1).ext", "name (2).ext", ... */
+    fun freeFile(dir: File, name: String): File {
+        var f = File(dir, name)
+        val dot = name.lastIndexOf('.')
+        val base = if (dot > 0) name.substring(0, dot) else name
+        val ext = if (dot > 0) name.substring(dot) else ""
+        var i = 1
+        while (f.exists()) { f = File(dir, "$base ($i)$ext"); i++ }
+        return f
+    }
+
+    /** Puts [bytes] into To send as [name], never over a file there; the name it got. */
+    fun keep(name: String, bytes: ByteArray, dir: File = outboxDir): String {
+        dir.mkdirs()
+        val f = freeFile(dir, safeName(name))
+        f.writeBytes(bytes)
+        return f.name
+    }
+
+    /** A copy of [src] in To send (kept under its own name, never over a file there). */
+    fun copyToOutbox(src: File, dir: File = outboxDir): String {
+        dir.mkdirs()
+        val f = freeFile(dir, safeName(src.name))
+        src.copyTo(f)
+        return f.name
+    }
+
+    /** [f] as something the Transmit screen can take (read only when it is used). */
+    fun incoming(f: File) = Incoming.Item(f.name, f.length()) { f.inputStream() }
 
     fun scanRecordings(dir: File): List<Recording> =
         (dir.listFiles() ?: emptyArray()).filter { it.isFile && it.name.lowercase().endsWith(".wav") }

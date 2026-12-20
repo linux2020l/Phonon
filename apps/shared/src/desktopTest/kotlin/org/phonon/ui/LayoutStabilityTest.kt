@@ -163,7 +163,7 @@ class LayoutStabilityTest {
         txSteps().first().set()
         val t = TxModel
         t.content = kind; t.text = ""; t.file = null; t.fileName = ""; t.voice = null; t.voiceName = ""
-        t.voiceSeconds = 0.0; t.recordingVoice = false; t.voiceNote = ""; t.incomingNote = ""
+        t.voiceSeconds = 0.0; t.recordingVoice = false; t.voiceNote = ""; t.incomingNote = ""; t.keptNote = ""
         t.airtimes.clear(); TxQueue.entries.clear(); TxQueue.note = ""; TxQueue.running = false
     }
 
@@ -516,7 +516,7 @@ class LayoutStabilityTest {
             t::playing, t::mapRows, t::blocks, t::moreBlocks, t::builtKey, t::failedKey, t::plan, t::playNote, t::airtime,
             t::playingAirtime, t::position, t::quality, t::modem, t::family, t::encrypt, t::grey, t::mode, t::bwHint, t::cropHint,
             t::text, t::file, t::fileName, t::voice, t::voiceName, t::voiceSeconds, t::recordingVoice, t::voiceNote,
-            t::incomingNote, TxQueue::running, TxQueue::note, UiHooks::pickFolder,
+            t::incomingNote, t::keptNote, t::keptBad, TxQueue::running, TxQueue::note, UiHooks::pickFolder,
             ChannelModel::state, ChannelModel::note, ChannelModel::seconds, ChannelModel::level, ChannelModel::report,
             m::listening, m::stopping, m::statusLine, m::levelDb, m::status, m::picture, m::caption, m::result,
             m::file, m::savedFile, m::voicePath)

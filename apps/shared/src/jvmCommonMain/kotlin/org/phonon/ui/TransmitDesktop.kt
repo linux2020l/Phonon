@@ -108,6 +108,8 @@ private fun TxToolbar() {
     val t = TxModel
     val s = SettingsStore.current
     val outputs = remember { AudioDevices.outputs().map { it.label } }
+    var fromStorage by remember { mutableStateOf(false) }
+    if (fromStorage) FromStorageDialog(pictures = t.content == "picture") { fromStorage = false }
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         DeskTabs(listOf("picture" to tr("Picture"), "file" to tr("File"), "text" to tr("Text"), "voice" to tr("Voice")),
@@ -132,6 +134,10 @@ private fun TxToolbar() {
         }
         // a picture, a file or text from the clipboard (also Ctrl+V; or drop it on the window)
         if (t.content != "voice") DeskButton(tr("Paste"), { IncomingContent.paste() })
+        if (t.content == "picture" || t.content == "file") DeskButton(tr("From Storage"), { fromStorage = true })
+        // always there for what can be kept, greyed out while there is nothing (or while cropping)
+        if (t.content != "voice") DeskButton(tr("Keep for later"), { t.keepForLater() },
+            enabled = t.canKeep && !t.editing)
         Spacer(Modifier.weight(1f))
         Text(tr("Output"), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         DeskSelect(outputs.map { it to it }, s.outputDevice, { v -> SettingsStore.update { it.copy(outputDevice = v) } },
@@ -144,7 +150,7 @@ private fun TxMainArea(modifier: Modifier) {
     val t = TxModel
     val sig = LocalSignal.current
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (t.incomingNote.isNotEmpty()) Text(t.incomingNote, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+        IncomingNoteLine()
         // the crop editor owns this column while open: nothing above or below it comes or goes
         if (!t.editing) QueuePanel(desk = true)
         when (t.content) {

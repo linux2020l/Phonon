@@ -105,6 +105,9 @@ object TxModel {
     var fileName by mutableStateOf("")
     /** What happened to content dropped / pasted / shared in (Incoming): "" = nothing to say. */
     var incomingNote by mutableStateOf("")
+    /** The line of "Keep for later" (what was kept, or why not); shown in incomingNote's place. */
+    var keptNote by mutableStateOf("")
+    var keptBad by mutableStateOf(false)
     var text by mutableStateOf("")
     private var encodedKey: List<Any?>? = null       // what the core holds now (encode())
     /** The last encoding succeeded (a failed one forgets its key, so the next change retries). */
@@ -942,6 +945,57 @@ object TxModel {
         imageName = name
         edit = org.phonon.app.PicEdit()
         editing = crop
+    }
+
+    /** A name and the ORIGINAL bytes of what the screen holds (the picked file as it was, not
+     *  the encoded WebP), for To send; null when there is nothing (or for a voice message). */
+    fun keepable(): Pair<String, ByteArray>? = when (content) {
+        "picture" -> image?.let { b -> pictureName(imageName, b) to b }
+        "file" -> file?.let { b -> StorageModel.safeName(fileName.ifEmpty { "file" }) to b }
+        "text" -> text.takeIf { it.isNotBlank() }?.let { s -> textName(s) to s.toByteArray(Charsets.UTF_8) }
+        else -> null
+    }
+
+    /** Something to keep (cheap: no copy of the bytes), for the button's enabled state. */
+    val canKeep: Boolean get() = when (content) {
+        "picture" -> image != null
+        "file" -> file != null
+        "text" -> text.isNotBlank()
+        else -> false
+    }
+
+    /** "Keep for later": the screen's content into the To send folder, off the UI thread. */
+    fun keepForLater() {
+        keptBad = false
+        val k = keepable()
+        if (k == null) { keptNote = tr("Nothing to keep yet"); keptBad = true; return }
+        val (name, bytes) = k
+        StorageModel.act({ line, bad -> keptNote = line; keptBad = bad }) {
+            trf("Kept in To send: %s", StorageModel.keep(name, bytes))
+        }
+    }
+
+    /** The picked picture's name, with an extension told by its first bytes when it has none
+     *  (Android's gallery gives names without one). */
+    fun pictureName(name: String, b: ByteArray): String {
+        val n = StorageModel.safeName(name.ifEmpty { "picture" })
+        if (n.substringAfterLast('.', "").lowercase().let { it.isNotEmpty() && IncomingContent.isPicture("x.$it") }) return n
+        fun at(i: Int, c: Char) = b.size > i && b[i] == c.code.toByte()
+        val ext = when {
+            b.size > 3 && b[0] == 0x89.toByte() && at(1, 'P') -> "png"
+            b.size > 3 && b[0] == 0xFF.toByte() && b[1] == 0xD8.toByte() -> "jpg"
+            at(0, 'R') && at(8, 'W') && at(9, 'E') -> "webp"
+            at(0, 'G') && at(1, 'I') && at(2, 'F') -> "gif"
+            else -> "png"
+        }
+        return "$n.$ext"
+    }
+
+    /** A text's file name: its first words (letters and digits), else message_<stamp>.txt. */
+    fun textName(text: String): String {
+        val words = Regex("[\\p{L}\\p{N}]+").findAll(text).take(5).map { it.value }.joinToString("_").take(40)
+        return if (words.isNotEmpty()) "$words.txt"
+        else SimpleDateFormat("'message_'yyyyMMdd_HHmmss'.txt'", Locale.US).format(Date())
     }
 
     /** The callsign to draw on the picture (Settings), or null. */

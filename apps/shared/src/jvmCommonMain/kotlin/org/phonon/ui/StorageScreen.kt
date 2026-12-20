@@ -57,7 +57,7 @@ import java.util.Date
 import java.util.Locale
 
 /** Storage's inner tabs. Keys moved here from the bottom bar (the author, 2026-12-20). */
-enum class StorageTab(val title: String) { Received("Received"), Recordings("Recordings"), Keys("Keys") }
+enum class StorageTab(val title: String) { Received("Received"), ToSend("To send"), Recordings("Recordings"), Keys("Keys") }
 
 /** Outside the composition: another screen can open Storage on a tab (a signed message's
  *  "Trust this key" ... ), and the tab stays when the user comes back. */
@@ -82,6 +82,7 @@ fun StorageScreen(wide: Boolean) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (StorageNav.tab) {
                 StorageTab.Received -> Received(wide)
+                StorageTab.ToSend -> ToSend(wide)
                 StorageTab.Recordings -> Recordings(wide)
                 StorageTab.Keys -> KeysScreen(wide)
             }
@@ -95,34 +96,44 @@ private fun stamp(t: Long): String = synchronized(stampFormat) { stampFormat.for
 // ------------------------------------------------------------------ Received
 
 @Composable
-private fun Received(wide: Boolean) {
+private fun Received(wide: Boolean) = ItemsTab(wide, StorageModel.received, outbox = false)
+
+/** Files kept for later (Transmit's "Keep for later", a received item's "To send"). */
+@Composable
+private fun ToSend(wide: Boolean) = ItemsTab(wide, StorageModel.outbox, outbox = true)
+
+/** The list of one folder with its filters and the chosen item: Received and To send are the
+ *  same screen over two folders (the actions differ). */
+@Composable
+private fun ItemsTab(wide: Boolean, all: List<StorageModel.Item>, outbox: Boolean) {
     val m = StorageModel
     var kind by rememberSaveable { mutableStateOf<StorageModel.Kind?>(null) }
     var sort by rememberSaveable { mutableStateOf(StorageModel.Sort.Newest) }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }      // a file's path
-    val all = m.received
+    val dir = if (outbox) m.outboxDir else RxModel.receivedDir
     val shown = remember(all, kind, sort) { StorageModel.shown(all, kind, sort) }
     val pick = shown.firstOrNull { it.file.path == chosen }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Filters(all, kind, { kind = it }, sort, { sort = it })
         NoteLine()
         if (all.isEmpty()) {
-            Sub(trf("Nothing received yet. Pictures, messages, files and voice messages are saved in %s", RxModel.receivedDir.path))
+            Sub(if (outbox) trf("Nothing waiting to be sent. Use Keep for later on the Transmit screen, or To send on a received item. Kept in %s", dir.path)
+                else trf("Nothing received yet. Pictures, messages, files and voice messages are saved in %s", dir.path))
             return@Column
         }
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             LazyColumn(Modifier.weight(1f).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(shown, key = { it.file.path }) { it ->
                     val open = it.file.path == chosen
-                    ItemCard(it, open && !wide, open) { chosen = if (open) null else it.file.path }
+                    ItemCard(it, open && !wide, open, outbox) { chosen = if (open) null else it.file.path }
                 }
-                item { Sub(trf("In %s", RxModel.receivedDir.path), Modifier.padding(vertical = 6.dp), mono = true) }
+                item { Sub(trf("In %s", dir.path), Modifier.padding(vertical = 6.dp), mono = true) }
             }
             // the PC: the chosen one beside the list, as large as its half of the window
             if (wide) Column(Modifier.weight(1f).fillMaxSize().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (pick == null) Sub(tr("Choose an item on the left: its preview and what to do with it come here."))
-                else Detail(pick, big = true) { chosen = null }
+                else Detail(pick, big = true, outbox) { chosen = null }
             }
         }
     }
@@ -168,7 +179,7 @@ private fun NoteLine() {
 
 /** A card: thumb or kind icon, name, time · size · partial %, the receiver's line, the signer. */
 @Composable
-private fun ItemCard(it: StorageModel.Item, expanded: Boolean, chosen: Boolean, onTap: () -> Unit) {
+private fun ItemCard(it: StorageModel.Item, expanded: Boolean, chosen: Boolean, outbox: Boolean, onTap: () -> Unit) {
     val t = tok()
     val shape = RoundedCornerShape(12.dp)
     Column(Modifier.fillMaxWidth().clip(shape).background(t.surface)
@@ -188,7 +199,7 @@ private fun ItemCard(it: StorageModel.Item, expanded: Boolean, chosen: Boolean, 
                 if (meta != null && meta.signer.isNotEmpty()) Signer(meta)
             }
         }
-        if (expanded) Detail(it, big = false) { }
+        if (expanded) Detail(it, big = false, outbox) { }
     }
 }
 
@@ -210,7 +221,7 @@ private fun Signer(meta: ItemMeta) {
 
 /** A picture's thumb (read off the UI thread, then kept), else the kind's icon in a box. */
 @Composable
-private fun Thumb(it: StorageModel.Item, sizeDp: Int) {
+internal fun Thumb(it: StorageModel.Item, sizeDp: Int) {
     val t = tok()
     val box = Modifier.size(sizeDp.dp).clip(RoundedCornerShape(8.dp)).background(t.raised)
     if (it.kind == StorageModel.Kind.Picture) {
@@ -232,7 +243,7 @@ private fun Thumb(it: StorageModel.Item, sizeDp: Int) {
 
 /** The chosen item: a large preview (a picture, a message's text) and what can be done. */
 @Composable
-private fun Detail(it: StorageModel.Item, big: Boolean, onGone: () -> Unit) {
+private fun Detail(it: StorageModel.Item, big: Boolean, outbox: Boolean, onGone: () -> Unit) {
     val t = tok()
     when (it.kind) {
         StorageModel.Kind.Picture -> {
@@ -255,7 +266,7 @@ private fun Detail(it: StorageModel.Item, big: Boolean, onGone: () -> Unit) {
         else -> {}
     }
     if (big) Text(it.name, style = monoStyle(12), modifier = Modifier.fillMaxWidth())
-    Actions(it.file, it.kind, onGone)
+    Actions(it.file, it.kind, onGone, outbox = outbox)
 }
 
 private fun readStart(f: File, chars: Int): String = f.bufferedReader().use { r ->
@@ -264,10 +275,10 @@ private fun readStart(f: File, chars: Int): String = f.bufferedReader().use { r 
     if (n <= 0) "" else String(buf, 0, n) + if (n == chars) "…" else ""
 }
 
-/** Send (to Transmit), Save to gallery, Share / Show in folder, Play, Delete (asked again). */
+/** Send (to Transmit), Add to queue / To send, Save to gallery, Share / Show in folder, Play, Delete (asked again). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Actions(f: File, kind: StorageModel.Kind?, onGone: () -> Unit, decode: Boolean = false) {
+private fun Actions(f: File, kind: StorageModel.Kind?, onGone: () -> Unit, decode: Boolean = false, outbox: Boolean = false) {
     val m = StorageModel
     var asking by remember(f.path) { mutableStateOf(false) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -286,6 +297,14 @@ private fun Actions(f: File, kind: StorageModel.Kind?, onGone: () -> Unit, decod
         if (kind != null) Btn2(tr("Send"), {
             IncomingContent.accept(Incoming.Files(listOf(Incoming.Item(f.name, f.length()) { f.inputStream() })))
         }, kind = BtnKind.Primary, icon = Ico.Play, small = true)
+        if (outbox) Btn2(tr("Add to queue"), {
+            TxQueue.add(listOf(StorageModel.incoming(f)))
+            m.say(TxQueue.note.ifEmpty { tr("Added to the queue") }, bad = TxQueue.note.isNotEmpty())
+        }, icon = Ico.Play, small = true)
+        // a received item: a copy for later (the original stays in Received)
+        if (!outbox && kind != null && !decode) Btn2(tr("To send"), {
+            m.act { trf("Kept in To send: %s", StorageModel.copyToOutbox(f)) }
+        }, small = true)
         if (kind == StorageModel.Kind.Voice) Btn2(tr("Play"), { UiHooks.playAudio(f.path) }, icon = Ico.Play, small = true)
         UiHooks.saveToGallery?.let { save ->
             if (kind != null) Btn2(tr("Save to gallery"), {

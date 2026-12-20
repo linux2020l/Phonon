@@ -69,6 +69,7 @@ object IncomingContent {
         val t = TxModel
         AppNav.screen = Screen.Transmit
         t.incomingNote = ""
+        t.keptNote = ""
         when (inc) {
             is Incoming.Text -> { t.content = "text"; t.text = inc.text }
             is Incoming.Picture -> { t.content = "picture"; t.setImage(inc.png, inc.name) }

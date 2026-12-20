@@ -126,4 +126,49 @@ class StorageModelTest {
         assertEquals("3:07", StorageModel.duration(187.0))
         assertEquals("1:02:40", StorageModel.duration(3760.0))
     }
+
+    // --- step b: To send (the outbox) ---
+
+    @Test
+    fun outboxScanListsByExtensionWithoutMeta() {
+        file("a.jpg", 10); file("n.txt", 3); file("z.zip", 7); file(".hidden", 2)
+        val k = StorageModel.scanOutbox(dir).associate { it.name to it.kind }
+        assertEquals(mapOf("a.jpg" to StorageModel.Kind.Picture, "n.txt" to StorageModel.Kind.Message, "z.zip" to StorageModel.Kind.File), k)
+        assertTrue(StorageModel.scanOutbox(File(dir, "missing")).isEmpty(), "no folder yet: an empty list")
+    }
+
+    @Test
+    fun keepNeverOverwritesAndNamesTheCopyWithASuffix() {
+        val box = File(dir, "outbox")
+        assertEquals("pic.png", StorageModel.keep("pic.png", byteArrayOf(1), box))
+        assertEquals("pic (1).png", StorageModel.keep("pic.png", byteArrayOf(2), box))
+        assertEquals("pic (2).png", StorageModel.keep("pic.png", byteArrayOf(3), box))
+        assertEquals("noext", StorageModel.keep("noext", byteArrayOf(4), box))
+        assertEquals("noext (1)", StorageModel.keep("noext", byteArrayOf(5), box))
+        assertEquals(1, File(box, "pic.png").readBytes()[0].toInt(), "the first file is untouched")
+        assertEquals(2, File(box, "pic (1).png").readBytes()[0].toInt())
+        // a copy of a file likewise; the source stays
+        val src = file("src.bin", 6)
+        assertEquals("src.bin", StorageModel.copyToOutbox(src, box))
+        assertEquals("src (1).bin", StorageModel.copyToOutbox(src, box))
+        assertTrue(src.exists())
+    }
+
+    @Test
+    fun unsafeNamesLoseTheirFolderPartAndForbiddenCharacters() {
+        assertEquals("evil.txt", StorageModel.safeName("../../evil.txt"))
+        assertEquals("evil.txt", StorageModel.safeName("C:\\x\\evil.txt"))
+        assertEquals("a_b.txt", StorageModel.safeName("a:b.txt"))
+        assertEquals("file", StorageModel.safeName("..."))
+    }
+
+    @Test
+    fun keptNamesComeFromTheContent() {
+        assertEquals("Hello_world_73.txt", TxModel.textName("Hello, world! 73"))
+        assertTrue(TxModel.textName("!!! ???").startsWith("message_"))
+        val png = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte())
+        assertEquals("photo.png", TxModel.pictureName("photo", png))
+        assertEquals("photo.jpeg", TxModel.pictureName("photo.jpeg", png), "its own picture extension stays")
+        assertEquals("shot.jpg", TxModel.pictureName("shot", byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0)))
+    }
 }

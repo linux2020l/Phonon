@@ -297,7 +297,10 @@ private fun TxContent(wide: Boolean = false) {
     val sig = LocalSignal.current
     Section(null) {
         Segmented(tr("What to send"), listOf("picture" to tr("Picture"), "file" to tr("File"), "text" to tr("Text"), "voice" to tr("Voice")), t.content) { t.content = it }
-        if (t.incomingNote.isNotEmpty()) Text(t.incomingNote, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+        IncomingNoteLine()
+        // "From Storage" lists To send and Received (a picture: pictures only)
+        var fromStorage by remember { mutableStateOf(false) }
+        if (fromStorage) FromStorageDialog(pictures = t.content == "picture") { fromStorage = false }
         when (t.content) {
             "picture" -> {
                 val img = t.image
@@ -327,6 +330,9 @@ private fun TxContent(wide: Boolean = false) {
                         Text(if (t.edit.identity) tr("Crop") else tr("Crop ✓"))
                     }
                     AppOutlinedButton(onClick = { IncomingContent.paste() }) { Text(tr("Paste")) }
+                    // (a second row at most on a 420 px phone: Crop greyed, then these two)
+                    AppOutlinedButton(onClick = { fromStorage = true }) { Text(tr("From Storage")) }
+                    AppOutlinedButton(onClick = { t.keepForLater() }, enabled = img != null) { Text(tr("Keep for later")) }
                 }
                 if (t.modem.endsWith("-ml")) {
                     Dropdown(tr("Size limit"), t.sizeChoices(), t.shownSizeIdx(), { t.sizeIdx = it })
@@ -350,11 +356,13 @@ private fun TxContent(wide: Boolean = false) {
                 Text(if (t.file == null) tr("No file chosen") else t.fileName, fontWeight = FontWeight.SemiBold)
                 // (its line is there from the start: the size comes with the encoding, RULES 5)
                 Text(if (t.file != null) t.info else "", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AppButton(onClick = { IncomingContent.pick("*/*") }) {
                         Text(tr("Pick file"))
                     }
                     AppOutlinedButton(onClick = { IncomingContent.paste() }) { Text(tr("Paste")) }
+                    AppOutlinedButton(onClick = { fromStorage = true }) { Text(tr("From Storage")) }
+                    AppOutlinedButton(onClick = { t.keepForLater() }, enabled = t.file != null) { Text(tr("Keep for later")) }
                 }
             }
             "voice" -> {
@@ -374,6 +382,7 @@ private fun TxContent(wide: Boolean = false) {
                 OutlinedTextField(t.text, { t.text = it }, Modifier.fillMaxWidth().heightIn(min = 120.dp),
                     label = { Text(tr("Message")) })
                 Text(if (t.text.isNotBlank()) t.info else "", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                AppOutlinedButton(onClick = { t.keepForLater() }, enabled = t.text.isNotBlank()) { Text(tr("Keep for later")) }
             }
         }
     }
