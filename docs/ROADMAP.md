@@ -512,10 +512,10 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   decode threshold is possible: by time t a hint has only the symbols heard so far (7 or 14
   of fsk64's ~370 + the LDPC gain: 14-17 dB less energy), and it searches every frame and
   +-300 Hz (thousands of tries a second), so its threshold must be high.
-  Steps: (1) the first array as a tier of its own beside the two arrays (two thresholds,
-  13.0 / 8.5; RX only, ~40 lines in mfsk.rs; core tests, `stream_regress compare` (no
-  decode changes: a hint is not data), `mfsk_hint zoomlag` on the author's recordings,
-  DESIGN E73; the `--arrays` tool and the detector's `hint_arrays` field come with it);
+  Steps: (1) DONE 2026-12-20 (DESIGN E73): the first array as a tier of its own beside the
+  two arrays (13.0 / 8.5, `HINT_TIERS`); the author's live fsk64 hinted 0.8-2.2 s after the
+  start (was 4.9 s); live UI check on the phone next (needs UI v2 on the phone or the hint
+  line in v1);
   (2) the causal noise reference (changes the decoding: RX_VERSION, compare, E60's false
   starts again; design first). Ideas to fill the gap between two arrays and the block:
   (a) a THIRD tier, three arrays = half a block (fsk64 ~6 s instead of ~12), a few dB below

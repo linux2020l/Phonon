@@ -10,6 +10,7 @@
 //!   cargo run --release -p phonon-core --example mfsk_hint -- absent      # the early end's probe, ~3 min
 //!   cargo run --release -p phonon-core --example mfsk_hint -- zoomlag FILE.wav...  # when the zoom could come
 //!   cargo run --release -p phonon-core --example mfsk_hint -- cpu         # CPU a second of audio, hints off / on, ~5 s
+//!   ... -- --arrays 1 noise|signal|corpus  # DESIGN E73: the hint from the first array alone
 //!
 //! A hint is true when a block of its mode and kind starts within 2 symbols of it (signal:
 //! the blocks sent; corpus: the blocks the receiver decoded in the same recording).
@@ -24,7 +25,19 @@ use phonon_core::wav;
 const SR: f64 = 48000.0;
 /// every hint above this is collected
 const SCAN: f64 = 2.5;
-const THRS: [f64; 9] = [3.0, 3.5, 4.0, 4.5, 5.0, 6.0, 7.0, 8.0, 10.0];
+/// The arrays the hint scores (`--arrays N`, DESIGN E73: 1 = the first alone; default 2)
+static ARRAYS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(2);
+
+fn arrays() -> usize {
+    ARRAYS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The thresholds tabulated: the first array alone reaches higher (the cap is 20, E72:
+/// ordinary sounds up to 11.4 on it)
+fn thrs() -> Vec<f64> {
+    if arrays() == 1 { vec![8.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 18.0] }
+    else { vec![3.0, 3.5, 4.0, 4.5, 5.0, 6.0, 7.0, 8.0, 10.0] }
+}
 
 fn kinds() -> Vec<(u32, Block)> {
     mfsk::SFS.iter().flat_map(|&sf| [(sf, Block::Long), (sf, Block::Short)]).collect()
@@ -35,13 +48,14 @@ fn name(sf: u32, b: Block) -> String {
 }
 
 fn header() -> String {
-    format!("{:18}", "") + &THRS.iter().map(|t| format!("{t:>7.1}")).collect::<String>() + "     max"
+    format!("{:18}", "") + &thrs().iter().map(|t| format!("{t:>7.1}")).collect::<String>() + "     max"
 }
 
 /// Audio in 100 ms pieces through Live: (hints, blocks decoded as (sf, block, start)).
 fn listen(pieces: impl Iterator<Item = Vec<f64>>) -> (Vec<Hint>, Vec<(u32, Block, i64)>, f64) {
     let mut live = Live::new();
-    live.set_hint_threshold(SCAN);
+    // one tier, at a low threshold: the tables count its hints at higher ones
+    live.set_hint_tiers(&[(arrays(), SCAN)]);
     let (mut hints, mut found, mut n) = (Vec::new(), Vec::new(), 0usize);
     for p in pieces {
         n += p.len();
@@ -66,7 +80,7 @@ fn rate_table(false_hints: &[Hint], hours: f64) {
             .map(|h| h.score).collect();
         let mx = mine.iter().copied().fold(0.0, f64::max);
         println!("{:18}{}  {mx:6.2}", name(sf, b),
-                 THRS.iter().map(|&t| format!("{:7.1}", mine.iter().filter(|&&s| s >= t).count() as f64 / hours))
+                 thrs().iter().map(|&t| format!("{:7.1}", mine.iter().filter(|&&s| s >= t).count() as f64 / hours))
                      .collect::<String>());
     }
 }
@@ -126,7 +140,8 @@ fn trial(sf: u32, b: Block, snr_db: f64, seed: u64) -> (Vec<f64>, Vec<(u32, Bloc
 
 fn signal() {
     const N: usize = 20;
-    let ds = [0.0, 3.0, 6.0, 9.0, 12.0];
+    // the first array alone: strong signals (a room or a cable is often 20-30 dB over)
+    let ds = if arrays() == 1 { [6.0, 12.0, 18.0, 24.0, 30.0] } else { [0.0, 3.0, 6.0, 9.0, 12.0] };
     println!("blocks hinted: share of block starts with a true hint >= the threshold ({N} trials x 2 blocks a point)");
     println!("(threshold = the long / short block's decode threshold, E60 / E63; offset +-200 Hz, 30 ppm)");
     let (mut false_same, mut false_other): (Vec<Hint>, Vec<Hint>) = (Vec::new(), Vec::new());
@@ -157,7 +172,7 @@ fn signal() {
                 }
                 best.sort_by(f64::total_cmp);
                 println!("{:18} {:+5.1} dB {}   median {:5.2}", name(sf, b), thr + d,
-                         THRS.iter().map(|&t| format!("{:5.0}%", 100.0 * best.iter().filter(|&&s| s >= t).count() as f64
+                         thrs().iter().map(|&t| format!("{:5.0}%", 100.0 * best.iter().filter(|&&s| s >= t).count() as f64
                                                                   / best.len() as f64)).collect::<String>(),
                          best[best.len() / 2]);
                 for (h, starts, secs) in &res {
@@ -399,7 +414,7 @@ fn cpu() {
     let x: Vec<f64> = (0..(120.0 * SR) as usize).map(|_| 0.1 * r.normal()).collect();
     for on in [false, true, false, true] {
         let mut live = Live::new();
-        live.set_hint_threshold(if on { mfsk::HINT_THRESHOLD } else { f64::INFINITY });
+        live.set_hint_tiers(if on { &mfsk::HINT_TIERS } else { &[] });
         let t = std::time::Instant::now();
         for p in x.chunks(4800) {
             live.feed(p);
@@ -411,7 +426,12 @@ fn cpu() {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(i) = args.iter().position(|a| a == "--arrays") {
+        let n = args.get(i + 1).and_then(|s| s.parse().ok()).unwrap_or(2);
+        ARRAYS.store(n, std::sync::atomic::Ordering::Relaxed);
+        args.drain(i..(i + 2).min(args.len()));
+    }
     match args.first().map(|s| s.as_str()) {
         Some("noise") => noise(args.get(1).and_then(|s| s.parse().ok()).unwrap_or(4.0)),
         Some("signal") => signal(),

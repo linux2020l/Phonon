@@ -130,6 +130,7 @@ How to read:
 | E70 | 12-19 | The live receiver at its threshold: M-FSK touching, noise played with the signal | live run 34, SNR ladders in 2 dB steps, the app decoding: fsk16 -6 / fsk64 -10 / fsk256 -15 received, -8 / -12 / -17 not: E69's sent thresholds within ~1 dB, with the laptop's fan or without; the app = the offline receiver. The microphone's own noise as the noise (the signal alone, quiet) is not possible on this laptop: a 16-bit DAC after the digital volume drops a quiet signal. Noise from the right speaker (way C): white = the same thresholds; rooms / speech / fan 3-6 dB milder than offline (the small speaker cuts their low part); one carrier costs fsk64 ~8 dB, fsk256 >= ~12 live; a false SSTV VIS on it |
 | E71 | 12-19 | A noise level per tone in the M-FSK soft bits | the sync was never the problem (genie = Live); a level per tone (the colour pooled over +-125 Hz, a narrow line over ~0.5 s) and the likelihood with it: E69 `mix` one carrier fsk64 / fsk256 / ultra +1..+3 dB -> <= -26, fsk16 -0.6 -> -12.2; rooms, speech, fan 2-10 dB better (fsk256 speech -7.6 -> -15.4); white noise ~0.03 dB (RX-44) |
 | E72 | 12-19 | An early M-FSK hint from a block's first Costas arrays | the first array alone is no hint (ordinary live sounds score up to 11.4 on its 7 cells, M-FSK data up to 12); the first two at 8.5: none on 4 h white noise (max 3.2), 4.9 h of live audio without M-FSK (max 7.8) or 4.7 h inside simulated M-FSK transmissions (max 8.3), every block start at 6 dB over its threshold hinted; ~1/4 block after the start (fsk256 long ~10 s instead of ~36 s); CPU +0.7-0.9 ms per second of audio. The early end from the same two arrays where the next block would start (< 1.6: none; a block >= 2.0 even 3 dB under its threshold): a cut-off fsk64 done 4.2 s after the cut, not 23.6; live M-FSK runs 31-34 408 / 408 the same. The end sound (B, two tones, the author's choice of 4): no detector takes it for a start. Accepted: TX-25 / RX-45 |
+| E73 | 12-20 | The M-FSK hint by tiers: the first array alone for strong signals | the first array at >= 13.0 (its cap 13.86): no false hint on 4 h of white noise or 5.7 h of live audio without M-FSK (max 11.4), 0-0.7 an hour inside M-FSK (harmless for the zoom); every block from 12 dB over its threshold, fsk64 / fsk256 mostly from 6 dB; beside the two arrays (8.5) as a tier of its own: the author's live fsk64 hinted 0.8-2.2 s after the start instead of 4.9 s; the rest of the delay is the ~2 s normalisation block (next: a causal reference) |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -5186,8 +5187,9 @@ the cap are blocks that did not decode (E70's tests at the threshold).
 **4. CPU**: listening (3 modes) 3.7 -> 4.4-4.6 ms per second of audio with the hint.
 
 **Readings.**
-1. **The first array alone is no hint**: 2-3 capped hits in its 7 cells (a strong data
-   symbol, a speech harmonic) score 8-12, as high as a true start. A separate start marker
+1. **The first array alone is no hint** at these thresholds: 2-3 capped hits in its 7 cells
+   (a strong data symbol, a speech harmonic) score 8-12, as high as a true start (near its
+   cap, at 13.0, it is: E73). A separate start marker
    of one array would have the same statistics; one of two arrays' length would cost air
    time in every transmission (the author: not worth it, the existing arrays work).
 2. **The first two arrays at 8.5**: above everything measured that is not a block start
@@ -5224,3 +5226,55 @@ from the first block on, "block 3 of 12 · ~4:10 left" (header C, the mode's blo
 
 **Not measured**: a hint and the early end on a real room's echo (E68: the data's echo
 lands on later symbols, the arrays' cells too); live tests of all three.
+
+### E73 The M-FSK hint by tiers: the first array alone for strong signals
+
+2026-12-20 (ROADMAP 4 "the zoom comes late"; the tiers proposed by the author the same
+day). Code: `core/phonon-core/src/mfsk.rs` (`HINT1_THRESHOLD`, `HINT_TIERS`, `HintTier`,
+`Detector::hint_frames`, `Live::set_hint_tiers`); measurement `mfsk_hint --arrays 1`
+(noise / signal / corpus; tables in `out/e73/`, not in git); test
+`stream_mfsk::a_strong_block_is_hinted_by_its_first_array`.
+
+**Question.** The author saw the fsk64 zoom "~15 s" after the start. The apps' part (an
+empty waterfall after a band change, full only at +12 s) is fixed in `Waterfall.kt`; the
+core's hint came 4.9 s after the start (the second array a quarter block in, 2.9 s, plus up
+to ~2 s of normalisation). E72 rejected the first array alone at E72's thresholds (up to
+10): ordinary sounds score up to 11.4 on it. Its score is capped at 13.86 (all 7 cells at
+the cap): does a threshold near the cap separate strong signals from everything else?
+
+**1. False hints of the first array** (an hour, at >= 12 / >= 13; maximum):
+
+| audio | >= 12 | >= 13 | max |
+|---|---|---|---|
+| white noise, 4 h a mode | 0 | 0 | 4.1-4.5 |
+| live corpus without M-FSK (294 recordings, 5.7 h) | 0 | 0 | 11.4 |
+| inside simulated M-FSK transmissions (4.75 h): the mode's own data / other modes | 0-4 / 0.8-3.4 | 0 / 0-0.4 | 12.7 / 13.7 |
+| live recordings with M-FSK (91, 7.1 h; includes blocks that did not decode) | 0.1-2 | 0-0.7 | 13.86 |
+
+**2. Block starts hinted at >= 13** (20 trials x 2 blocks a point, +-200 Hz, 30 ppm), by dB
+over the block's decode threshold: +6 dB: fsk16 long 20 %, short 2 %; fsk64 long 98 %,
+short 78 %; fsk256 long 95 %, short 85 %. +12 dB and more: 100 % for all six (median score
+13.86, the cap).
+
+**Readings.**
+1. **13.0 is a tier of its own**: 1.6 over the strongest ordinary sound (the two arrays'
+   8.5 has 0.7 over 7.8, E72), every block from 12 dB over its threshold. False hints inside
+   M-FSK transmissions are harmless for the zoom (one band for all three modes) and the
+   stream says a hint only while no transmission is open.
+2. **The tiers** (both run; the stream says a block's first hint, `stream_mfsk::hint`), SNR
+   in 3 kHz: first array >= 13.0 from fsk16 +6 / fsk64 +1 / fsk256 -4 dB; two arrays >= 8.5
+   from 0 / -5 / -10 dB; below, the zoom comes with the first decoded block (thresholds
+   -6 / -11 / -16 dB). No early sign is possible at the decode threshold: by time t a hint
+   has only the symbols heard (7 or 14 of fsk64's ~370, plus the LDPC gain: 14-17 dB less
+   energy), and it searches every frame and +-300 Hz.
+3. **Timing**: the first array ends 7 symbols in (fsk16 0.06 s, fsk64 0.22 s, fsk256 0.9 s)
+   and is reported 2 symbols later, plus up to ~2 s until its normalisation block is
+   complete. The test (fsk64 20 dB over its threshold, 100 ms pieces): 0.80 s. The author's
+   live fsk64 recordings (run 35, `mfsk_hint zoomlag`): 0.92 / 2.23 / 0.79 s after the
+   start (were 4.9 s); the first block decodes 12.2-12.9 s after it. The ~2 s of
+   normalisation is the next step (a causal reference, ROADMAP).
+4. A false first-array hint of one mode silences the hints of all modes for that block's
+   length (`hint_until`); none on ordinary audio at 13.0, so not handled.
+
+**Not measured**: CPU of the second tier (one more 7-cell score per frame, less than E72's
++0.7-0.9 ms a second); a room's echo on the first array.

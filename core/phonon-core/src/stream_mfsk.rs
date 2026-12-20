@@ -494,6 +494,50 @@ mod tests {
         assert_eq!(e - s, mfsk::block_samples(4, Block::Long) as i64);
     }
 
+    /// The first-array tier (DESIGN E73): a strong fsk64 transmission (20 dB over its decode
+    /// threshold) after 5 s of noise, fed in 100 ms pieces as the apps do: one hint, at the
+    /// block's start, with a score near the cap, heard less than 3 s after the start (the
+    /// first array 0.22 s + the ~2 s noise reference); the two arrays' tier alone came at
+    /// ~4.9 s (a quarter block, 2.9 s, + the reference).
+    #[test]
+    fn a_strong_block_is_hinted_by_its_first_array() {
+        let t: String = (0..40).map(|i| format!("line {i}\n")).collect();
+        let text = crate::filedata::wrap(t.as_bytes(), "message.txt", true, false, false);
+        let l = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+        let lead = 5 * 48000;
+        let mut x = vec![0.0; lead];
+        x.extend(signal(&[&text], &l, CODEC_FILE, "fsk64"));
+        let x = crate::channel::Channel::run(crate::channel::ChannelParams {
+            snr_db: Some(9.0), signal_power: 0.5, clock_ppm: 30.0, seed: 74, ..Default::default() }, &x);
+        let mut rx = StreamReceiver::new(true, false, None);
+        let mut fed = 0usize;
+        let (mut hints, mut block) = (vec![], None);
+        for piece in x.chunks(4800) {
+            rx.feed(piece);
+            fed += piece.len();
+            for e in rx.take_events() {
+                match e {
+                    StreamEvent::Rx(Event::Hint { start, score, .. }) => hints.push((fed, start, score)),
+                    StreamEvent::Rx(Event::Preamble { start, header: Some(_), .. }) if block.is_none() => block = Some(start),
+                    _ => {}
+                }
+            }
+            if block.is_some() {
+                break;
+            }
+        }
+        // (the block starts after the signal's own lead-in, not at `lead`)
+        let block = block.expect("the first block decodes");
+        assert_eq!(hints.len(), 1, "{hints:?}");
+        let (heard, start, score) = hints[0];
+        let tol = 2 * mfsk::samples_per_symbol(6) as i64;
+        assert!((start - block).abs() <= tol, "hint at {start}, block at {block}");
+        assert!(score >= mfsk::HINT1_THRESHOLD, "score {score}");
+        let lag = (heard as f64 - block as f64) / 48000.0;
+        println!("first-array hint {lag:.2} s after the start, score {score:.2}");
+        assert!(lag < 3.0, "hint {lag:.2} s after the start");
+    }
+
     /// The early end (ROADMAP 4): an fsk64 transmission cut off after its second block, noise
     /// after it: its "done" (incomplete) comes ~1/4 block after the cut, once the next
     /// block's first two arrays are missing where it would start, not after END_BLOCKS

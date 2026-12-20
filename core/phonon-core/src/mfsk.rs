@@ -942,11 +942,42 @@ pub struct Found {
 /// block's start reported before the block can decode, for the apps' zoom and progress.
 /// DESIGN E72: never reached on 4 h of white noise (max 3.2), 4.9 h of live audio without
 /// M-FSK (max 7.8) or inside simulated M-FSK transmissions (max 8.3); every block start at
-/// 6 dB over the decode threshold above it. The first array alone is no hint: ordinary
-/// sounds score up to 11.4 on its 7 cells (2-3 capped hits).
+/// 6 dB over the decode threshold above it. The second array sits a quarter block in: the
+/// hint comes then (fsk64 ~3 s).
 pub const HINT_THRESHOLD: f64 = 8.5;
-/// The arrays the hint scores (the second sits a quarter block in: the hint comes then).
-const HINT_ARRAYS: usize = 2;
+/// The strong signal's earlier hint: the FIRST array alone (DESIGN E73), its score capped
+/// at 13.86 (all 7 cells at CELL_CAP). Ordinary sounds score up to 11.4 on it (5.7 h of
+/// live audio without M-FSK), white noise 4.5; every block start at 12 dB over the decode
+/// threshold reaches it, fsk64 / fsk256 mostly already at 6 dB. It comes a symbol after
+/// the array (fsk64 ~0.3 s from the start) instead of a quarter block.
+pub const HINT1_THRESHOLD: f64 = 13.0;
+/// The hint's tiers, each on its own: (the first arrays it scores, its threshold). Both
+/// report; the stream says a block's first hint only (stream_mfsk).
+/// The arrays the early end's probe scores (the next block's first two: Detector::probe).
+const PROBE_ARRAYS: usize = 2;
+pub const HINT_TIERS: [(usize, f64); 2] = [(1, HINT1_THRESHOLD), (2, HINT_THRESHOLD)];
+
+/// One tier of the early hint (Detector::hint_frames), its own state per block kind.
+#[derive(Debug, Clone)]
+struct HintTier {
+    arrays: usize,
+    threshold: f64,
+    /// per block (Block as usize): the next frame to score with the first `arrays` arrays
+    /// alone (ahead of next_score: their cells end sooner)
+    next: [usize; 2],
+    /// the best frame above the threshold of the run going on, not reported yet
+    best: [Option<(usize, f64, i64)>; 2],
+    /// the last hint reported (frame, score): for an array's length after it, only a
+    /// better frame makes a new one (a plateau of capped cells is one hint; a block's start
+    /// right after a false hint in the data before it is not lost)
+    quiet: [(usize, f64); 2],
+}
+
+impl HintTier {
+    fn new(arrays: usize, threshold: f64) -> HintTier {
+        HintTier { arrays: arrays.clamp(1, N_ARRAYS), threshold, next: [0; 2], best: [None; 2], quiet: [(0, 0.0); 2] }
+    }
+}
 
 /// A block's start seen in its first arrays only (not decoded: a hint, never data).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1047,17 +1078,8 @@ pub struct Detector {
     /// energy), each better than the one before, until their group is tried (try_ripe; at
     /// most N_CANDIDATES)
     early: [Vec<(usize, f64, f64)>; 2],
-    /// the early hint, per block (Block as usize): the next frame to score with the first
-    /// HINT_ARRAYS arrays alone (ahead of next_score: their cells end sooner)
-    hint_next: [usize; 2],
-    /// the best frame above the threshold of the run going on, not reported yet
-    hint_best: [Option<(usize, f64, i64)>; 2],
-    /// the last hint reported (frame, score): for an array's length after it, only a
-    /// better frame makes a new one (a plateau of capped cells is one hint; a block's start
-    /// right after a false hint in the data before it is not lost)
-    hint_quiet: [(usize, f64); 2],
-    /// HINT_THRESHOLD (a measurement sets it lower; infinite: no hints)
-    pub hint_threshold: f64,
+    /// the early hint's tiers (HINT_TIERS; a measurement sets its own; none: no hints)
+    hint_tiers: Vec<HintTier>,
     hints: Vec<Hint>,
     /// expected block starts to score (probe): (frame, half bin of the offset, block, start)
     probes: Vec<(usize, i64, Block, i64)>,
@@ -1084,8 +1106,7 @@ impl Detector {
             blk: ((2.0 / t * 4.0).round() as usize).max(16),
             typical: Default::default(), pn: Default::default(), pn_base: 0, next_score: [0, 0],
             pending: [Vec::new(), Vec::new()], quiet_until: 0, early: [Vec::new(), Vec::new()],
-            hint_next: [0; 2], hint_best: [None; 2], hint_quiet: [(0, 0.0); 2],
-            hint_threshold: HINT_THRESHOLD, hints: Vec::new(), probes: Vec::new(), probed: Vec::new(),
+            hint_tiers: HINT_TIERS.iter().map(|&(a, t)| HintTier::new(a, t)).collect(), hints: Vec::new(), probes: Vec::new(), probed: Vec::new(),
         }
     }
 
@@ -1125,7 +1146,7 @@ impl Detector {
     fn probe_frames(&mut self, end: bool) {
         let avail = self.pn_base + self.pn.len();
         let nu = self.nu as i64;
-        let n = K * HINT_ARRAYS;
+        let n = K * PROBE_ARRAYS;
         let mut i = 0;
         while i < self.probes.len() {
             let (f, o, b, start) = self.probes[i];
@@ -1176,44 +1197,45 @@ impl Detector {
         (best.0 * norm, best.1 * norm, best_o)
     }
 
-    /// The early hint: every frame whose first HINT_ARRAYS arrays are normalised, scored
-    /// with those arrays alone; the best frame of a run above the threshold is reported once
-    /// EARLY_FRAMES more are scored (or at the end); for an array's length after it, only a
-    /// better one.
+    /// The early hint, per tier: every frame whose first `arrays` arrays are normalised,
+    /// scored with those arrays alone; the best frame of a run above the tier's threshold is
+    /// reported once EARLY_FRAMES more are scored (or at the end); for an array's length
+    /// after it, only a better one.
     fn hint_frames(&mut self, end: bool) {
-        if !self.hint_threshold.is_finite() {
-            return;
-        }
         let avail = self.pn_base + self.pn.len();
         let bin = BAND_HZ / self.m as f64;
-        let n = K * HINT_ARRAYS;
-        for b in [Block::Long, Block::Short] {
-            let i = b as usize;
-            let reach = self.cells[i][..n].iter().map(|x| x.0).max().expect("cells");
-            loop {
-                let t = self.hint_next[i];
-                let ripe = t + reach < avail;
-                if ripe {
-                    self.hint_next[i] += 1;
-                    if t >= self.quiet_until {
-                        let (score, _, o) = self.score_cells(t, &self.cells[i][..n]);
-                        let (qt, qs) = self.hint_quiet[i];
-                        if score >= self.hint_threshold && (t >= qt + 4 * K || score > qs)
-                            && self.hint_best[i].is_none_or(|(_, s, _)| score > s) {
-                            self.hint_best[i] = Some((t, score, o));
+        for k in 0..self.hint_tiers.len() {
+            let n = K * self.hint_tiers[k].arrays;
+            for b in [Block::Long, Block::Short] {
+                let i = b as usize;
+                let reach = self.cells[i][..n].iter().map(|x| x.0).max().expect("cells");
+                loop {
+                    let t = self.hint_tiers[k].next[i];
+                    let ripe = t + reach < avail;
+                    if ripe {
+                        self.hint_tiers[k].next[i] += 1;
+                        if t >= self.quiet_until {
+                            let (score, _, o) = self.score_cells(t, &self.cells[i][..n]);
+                            let tier = &mut self.hint_tiers[k];
+                            let (qt, qs) = tier.quiet[i];
+                            if score >= tier.threshold && (t >= qt + 4 * K || score > qs)
+                                && tier.best[i].is_none_or(|(_, s, _)| score > s) {
+                                tier.best[i] = Some((t, score, o));
+                            }
                         }
                     }
-                }
-                if let Some((tb, score, o)) = self.hint_best[i] {
-                    if self.hint_next[i] >= tb + EARLY_FRAMES || (end && !ripe) {
-                        self.hints.push(Hint { sf: self.sf, block: b, start: (tb * self.hop * DECIM) as i64,
-                                               offset_hz: o as f64 * bin / 2.0, score });
-                        self.hint_best[i] = None;
-                        self.hint_quiet[i] = (tb, score);
+                    let tier = &mut self.hint_tiers[k];
+                    if let Some((tb, score, o)) = tier.best[i] {
+                        if tier.next[i] >= tb + EARLY_FRAMES || (end && !ripe) {
+                            self.hints.push(Hint { sf: self.sf, block: b, start: (tb * self.hop * DECIM) as i64,
+                                                   offset_hz: o as f64 * bin / 2.0, score });
+                            tier.best[i] = None;
+                            tier.quiet[i] = (tb, score);
+                        }
                     }
-                }
-                if !ripe {
-                    break;
+                    if !ripe {
+                        break;
+                    }
                 }
             }
         }
@@ -1559,10 +1581,11 @@ impl Live {
         self.detectors.iter_mut().flat_map(|d| d.take_probes()).collect()
     }
 
-    /// The hint threshold of every mode (a measurement sets it lower: DESIGN E72).
-    pub fn set_hint_threshold(&mut self, t: f64) {
+    /// Every mode's hint tiers: (the first arrays scored, the threshold) each (HINT_TIERS;
+    /// a measurement sets one tier at a low threshold, DESIGN E72 / E73; empty: no hints).
+    pub fn set_hint_tiers(&mut self, tiers: &[(usize, f64)]) {
         for d in &mut self.detectors {
-            d.hint_threshold = t;
+            d.hint_tiers = tiers.iter().map(|&(a, t)| HintTier::new(a, t)).collect();
         }
     }
 
