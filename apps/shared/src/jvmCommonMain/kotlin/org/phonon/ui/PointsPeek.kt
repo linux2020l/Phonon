@@ -19,10 +19,16 @@ internal class PointsPeek(private val scope: CoroutineScope, private val wait: s
     var on by mutableStateOf(false)
         private set
     private var job: Job? = null
+    /** The user tapped the panel away from the points: nothing comes up by itself until the
+     *  next transmission or listening ([next]). Without it an M-FSK live map, asked 4 times a
+     *  second, came back at once after each tap (the author, 2026-12-20). */
+    var dismissed = false
+        private set
 
     /** A reception ended with points to show. [live]: is the waterfall moving (asked when the
      *  time is over)? If not (stopped, a file), the points stay until [hide]. */
     fun ended(live: () -> Boolean) {
+        if (dismissed) return
         job?.cancel()                       // (the last reception's timer must not end this one's)
         job = scope.launch {
             wait(QUIET_MS)                  // transmissions back to back, a WAV of several: no blinking
@@ -36,6 +42,7 @@ internal class PointsPeek(private val scope: CoroutineScope, private val wait: s
      *  own but [LIVE_IDLE_MS] after the last call (a hint that came to nothing); [ended]
      *  takes over at the transmission's end. */
     fun live() {
+        if (dismissed) return
         job?.cancel()
         on = true
         job = scope.launch {
@@ -44,7 +51,19 @@ internal class PointsPeek(private val scope: CoroutineScope, private val wait: s
         }
     }
 
-    /** Something new arrives, the user tapped the panel, a new listening. */
+    /** The user tapped the panel: hidden, and kept hidden until [next]. */
+    fun dismiss() {
+        hide()
+        dismissed = true
+    }
+
+    /** A new transmission begins or a new listening: hidden, and free to come up again. */
+    fun next() {
+        hide()
+        dismissed = false
+    }
+
+    /** Something new arrives that drops the old points. */
     fun hide() {
         job?.cancel()
         job = null

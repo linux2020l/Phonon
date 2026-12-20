@@ -92,6 +92,58 @@ class PointsPeekTest {
         }
     }
 
+    /** A tap away from the points keeps them away: neither a live map nor the end of the
+     *  reception brings them back; the next transmission does (the author, 2026-12-20: the
+     *  M-FSK map, asked 4 times a second, came back after each tap). */
+    @Test
+    fun aTapAwayKeepsThemAwayUntilTheNextTransmission() {
+        peek.live()
+        tick()                                      // (its idle wait)
+        peek.dismiss()
+        peek.live()
+        assertEquals(false, peek.on, "a live map after the tap")
+        peek.ended { true }
+        assertEquals(false, pass.trySend(Unit).isSuccess, "no timer after the tap")
+        assertEquals(false, peek.on)
+        peek.next()                                 // a new transmission
+        peek.live()
+        assertEquals(true, peek.on)
+    }
+
+    /** The real core, several fsk16 blocks: tapped away while the first block's map shows,
+     *  it stays away to the end (no "preamble" between the blocks resets the tap). */
+    @Test
+    fun aTapAwayHoldsThroughARealMfskTransmission() {
+        val tx = org.phonon.app.CoreTransmitter()
+        tx.encodeFile("CQ de N0CALL, a text long enough for several blocks ".repeat(40).toByteArray(), "message.txt", true, "fsk16")
+        tx.build(org.phonon.app.BuildOptions("fsk16"))
+        val wav = java.io.File.createTempFile("peek", ".wav")
+        tx.signalSave(wav.path, "left", 0.8, false)
+        val hook = UiHooks.openStream
+        try {
+            UiHooks.openStream = { _, cb -> cb(wav.inputStream(), wav.name, wav.length()) }
+            RxModel.result = null
+            RxModel.openRecording()
+            val t0 = System.currentTimeMillis()
+            while (!RxModel.peek.on && System.currentTimeMillis() - t0 < 60_000) Thread.sleep(5)
+            assertEquals(true, RxModel.peek.on, "the live map came up")
+            RxModel.peek.dismiss()
+            var cameBack = false
+            while (RxModel.result == null && System.currentTimeMillis() - t0 < 120_000) {
+                if (RxModel.peek.on) cameBack = true
+                Thread.sleep(5)
+            }
+            Thread.sleep(1000)                      // (the end's quiet moment)
+            assertEquals(true, RxModel.result != null, "the reception ended")
+            assertEquals(false, cameBack || RxModel.peek.on, "it came back after the tap")
+            assertEquals(true, RxModel.constellation.first().symbols!!.picked.size > 0)
+        } finally {
+            UiHooks.openStream = hook
+            wav.delete()
+            RxModel.peek.next()
+        }
+    }
+
     @Test
     fun itStaysWhenListeningHasStopped() {
         peek.ended { false }

@@ -56,7 +56,9 @@ internal fun ScopePanel(s: Settings, modifier: Modifier = Modifier, compact: Boo
     // chosen by hand, or for a moment after a reception
     val points = s.constellation || (s.constellationAfter && RxModel.peek.on)
     Box(modifier.clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = tr("Switch waterfall / constellation")) {
-        RxModel.peek.hide()                                  // a tap always shows the other one
+        // a tap always shows the other one; away from the points it also keeps them away
+        // until the next transmission (an M-FSK live map would bring them back at once)
+        if (points) RxModel.peek.dismiss() else RxModel.peek.hide()
         SettingsStore.update { it.copy(constellation = !points) }
     }) {
         Waterfall(RxModel.waterfall, s, Modifier.drawWithContent { if (!points) drawContent() }, compact, height)
@@ -146,28 +148,34 @@ private fun SymbolMap(modem: String, m: org.phonon.app.SymbolMapView, modifier: 
             }
             // marks only where something is to see: a right symbol is its bright cell already
             // (the author, 2026-12-20: a ring on each of fsk16's 538 symbols was too dense)
-            val r = (minOf(cw, ch) * 0.45f).coerceIn(1.5.dp.toPx(), 4.dp.toPx())
+            // (the author, 2026-12-20: 1.5-4 dp marks could hardly be seen on fsk16's <1 dp columns)
+            val r = (minOf(cw, ch) * 0.45f).coerceIn(4.dp.toPx(), 6.dp.toPx())
             if (!m.decoded) {
                 // arriving: the raw picks where a column is wide enough to show them (amber:
                 // green dots would hide in the green cells), and where the audio is now
                 if (cw >= 3.dp.toPx()) {
                     val amber = androidx.compose.ui.graphics.Color(0xFFFFC14D)
-                    for ((p, k) in m.picked.withIndex()) drawCircle(amber, r * 0.5f, at(p, k), alpha = 0.9f)
+                    for ((p, k) in m.picked.withIndex()) drawCircle(amber, minOf(r * 0.5f, cw * 0.45f), at(p, k), alpha = 0.9f)
                 }
                 val x = m.picked.size * cw
                 drawLine(sig.scopeFg, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx(), alpha = 0.9f)
                 return@Canvas
             }
-            val stroke = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())
+            val stroke = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx())
             val blue = androidx.compose.ui.graphics.Color(0xFF4D8BFF)
             val red = androidx.compose.ui.graphics.Color(0xFFFF4D4D)
-            for (p in 0 until n) {
-                val s = m.sent[p]; val k = m.picked.getOrElse(p) { s }
-                if (k == s) continue
+            val wrong = (0 until n).filter { p -> m.picked.getOrElse(p) { m.sent[p] } != m.sent[p] }
+            // a pale red column behind each wrong symbol, at least 2 dp wide: seen at a glance
+            // even where the rings and crosses of neighbours overlap
+            val bw = maxOf(cw, 2.dp.toPx())
+            for (p in wrong) drawRect(red, Offset((p + 0.5f) * cw - bw / 2, 0f),
+                androidx.compose.ui.geometry.Size(bw, size.height), alpha = 0.3f)
+            for (p in wrong) {
+                val s = m.sent[p]; val k = m.picked[p]
                 drawCircle(blue, r, at(p, s), style = stroke)
                 val c = at(p, k); val d = r * 0.8f
-                drawLine(red, Offset(c.x - d, c.y - d), Offset(c.x + d, c.y + d), 1.2.dp.toPx())
-                drawLine(red, Offset(c.x - d, c.y + d), Offset(c.x + d, c.y - d), 1.2.dp.toPx())
+                drawLine(red, Offset(c.x - d, c.y - d), Offset(c.x + d, c.y + d), 2.dp.toPx())
+                drawLine(red, Offset(c.x - d, c.y + d), Offset(c.x + d, c.y - d), 2.dp.toPx())
             }
         }
     }

@@ -576,7 +576,7 @@ object RxModel : RxListener {
         result = null
         status = null
         constellation = emptyList()
-        peek.hide()
+        peek.next()
         log.clear()
         size = ""
     }
@@ -817,9 +817,9 @@ object RxModel : RxListener {
             }
             is org.phonon.app.RxEvent.Preamble -> if (e.header != null && !e.postamble) {
                 newPoints = false                   // (the points so far are the last transmission's)
-                post { peek.hide() }
+                post { peek.next() }
             }
-            is org.phonon.app.RxEvent.Sstv -> if (e.phase == "start" && e.info.vis) post { peek.hide() }
+            is org.phonon.app.RxEvent.Sstv -> if (e.phase == "start" && e.info.vis) post { peek.next() }
             is org.phonon.app.RxEvent.Done -> {
                 val s = SettingsStore.current
                 val show = newPoints && s.waterfall && s.constellationAfter

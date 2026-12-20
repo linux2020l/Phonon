@@ -69,15 +69,42 @@ class ConstellationTest {
             waitForIdle()
             onNode(hasText(trf("symbol %d of %d · decoding at the end", 6, 16), substring = true), useUnmergedTree = true)
                 .assertExists()
-            // (PHONON_SHOT=<dir>: the screen as a PNG there, to look at; nothing by default)
-            System.getenv("PHONON_SHOT")?.let { dir ->
-                val img = onRoot().captureToImage()
-                java.io.File(dir, "symbol_map_live.png").writeBytes(org.jetbrains.skia.Image.makeFromBitmap(
-                    org.jetbrains.skia.Bitmap().also { b -> b.allocN32Pixels(img.width, img.height); val px = IntArray(img.width * img.height)
-                        img.readPixels(px); b.installPixels(org.jetbrains.skia.ImageInfo.makeN32Premul(img.width, img.height),
-                            ByteArray(px.size * 4).also { bytes -> java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asIntBuffer().put(px) },
-                            img.width * 4) }).encodeToData()!!.bytes)
-            }
+            shot(onRoot().captureToImage(), "symbol_map_live.png")
+        }
+    }
+
+    /** (PHONON_SHOT=<dir>: the screen as a PNG there, to look at; nothing by default) */
+    private fun shot(img: androidx.compose.ui.graphics.ImageBitmap, name: String) {
+        val dir = System.getenv("PHONON_SHOT") ?: return
+        java.io.File(dir, name).writeBytes(org.jetbrains.skia.Image.makeFromBitmap(
+            org.jetbrains.skia.Bitmap().also { b -> b.allocN32Pixels(img.width, img.height); val px = IntArray(img.width * img.height)
+                img.readPixels(px); b.installPixels(org.jetbrains.skia.ImageInfo.makeN32Premul(img.width, img.height),
+                    ByteArray(px.size * 4).also { bytes -> java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asIntBuffer().put(px) },
+                    img.width * 4) }).encodeToData()!!.bytes)
+    }
+
+    /** fsk16's real block size (538 symbols, columns under 1 dp on a phone), 12 % wrong: the
+     *  verdict is there; the marks are looked at on PHONON_SHOT's picture (the author,
+     *  2026-12-20: the old 1.5 dp marks could hardly be seen). */
+    @Test
+    fun aDenseDecodedMapStillShowsItsWrongSymbols() {
+        val n = 538; val m = 16
+        val rnd = java.util.Random(7)
+        val sent = List(n) { rnd.nextInt(m) }
+        val picked = sent.map { t -> if (rnd.nextInt(100) < 12) (t + 1 + rnd.nextInt(m - 1)) % m else t }
+        val levels = ByteArray(n * m) { i -> if (i % m == sent[i / m]) (150 + rnd.nextInt(90)).toByte() else rnd.nextInt(70).toByte() }
+        val v = ConstellationView("fsk16", symbols = org.phonon.app.SymbolMapView(m, n,
+            kotlin.io.encoding.Base64.encode(levels), sent, picked, listOf(0, 269)))
+        val w = v.symbols!!.wrong
+        assertTrue(w in 40..90, "$w wrong")
+        runDesktopComposeUiTest(420, 1000) {
+            SettingsStore.update { Settings(constellation = true) }
+            RxModel.constellation = listOf(v)
+            setContent { PhononTheme(true) { org.phonon.ui2.ReceiveScreen2(false) } }
+            waitForIdle()
+            onNode(hasText(trf("%d of %d symbols wrong (%.1f %%)", w, n, 100.0 * w / n), substring = true), useUnmergedTree = true)
+                .assertExists()
+            shot(onRoot().captureToImage(), "symbol_map_dense.png")
         }
     }
 
