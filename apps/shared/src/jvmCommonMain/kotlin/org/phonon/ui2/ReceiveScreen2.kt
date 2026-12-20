@@ -98,8 +98,10 @@ fun ReceiveScreen2(wide: Boolean) {
                 LogFolded()
             }
         }
-        // the dock: Listen / Stop always under the thumb (the author, 2026-12-15)
-        Column(Modifier.fillMaxWidth().background(t.bg).padding(horizontal = 14.dp, vertical = 10.dp),
+        // the dock: Listen / Stop always under the thumb (the author, 2026-12-15), at the
+        // height of Transmit on its bar: the same padding, the line above the button as the
+        // packet strip is there (the author, 2026-12-20: "on one level")
+        Column(Modifier.fillMaxWidth().background(t.bg).padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Column(Modifier.widthIn(max = 720.dp)) { Buttons() }
         }
@@ -109,19 +111,20 @@ fun ReceiveScreen2(wide: Boolean) {
 /**
  * Listen and Open WAV side by side; while listening one Stop of the same height (as Transmit
  * and Send more on the transmit bar, the author 2026-12-15: nothing jumps at Listen / Stop).
- * Under them the status line, or the M-FSK line while the status only says "Listening…".
+ * Above them the status line, or the M-FSK line while the status only says "Listening…"
+ * (above: the button then sits at the bottom, level with Transmit on its bar).
  */
 @Composable
 private fun Buttons() {
     val m = RxModel
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        StatusText()
         if (m.listening) Btn2(if (m.stopping) tr("Stopping…") else tr("Stop listening"), { m.stop() }, Modifier.fillMaxWidth(),
             BtnKind.Stop, Ico.Stop, xl = true, enabled = !m.stopping)
         else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Btn2(tr("Listen"), { m.listen() }, Modifier.weight(1f), BtnKind.Primary, Ico.Mic, xl = true)
             Btn2(tr("Open WAV…"), { m.openRecording() }, kind = BtnKind.Ghost, icon = Ico.File, xl = true)
         }
-        StatusText()
     }
 }
 

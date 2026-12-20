@@ -136,7 +136,8 @@ private fun TransmitButton(modifier: Modifier) {
     val t = TxModel
     val (label, usable) = t.mainButton()
     val air = (t.airtimes[t.modem] ?: t.airtime).takeIf { it > 0 }
-    AppButton(onClick = { t.mainAction() }, enabled = usable, modifier = modifier.height(56.dp)) {
+    // 60 dp: Listen's height (Btn2 xl), so the two main buttons sit level (the author, 2026-12-20)
+    AppButton(onClick = { t.mainAction() }, enabled = usable, modifier = modifier.height(60.dp)) {
         Text(label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         if (air != null) Text("  ~" + airtimeText(air), fontSize = 14.sp, maxLines = 1)
     }
@@ -147,7 +148,7 @@ private fun TransmitButton(modifier: Modifier) {
 private fun StopButton(modifier: Modifier) {
     val t = TxModel
     val total = if (t.playingAirtime > 0) t.playingAirtime else t.airtime
-    AppButton(onClick = { t.stop() }, modifier = modifier.height(56.dp),
+    AppButton(onClick = { t.stop() }, modifier = modifier.height(60.dp),
         colors = ButtonDefaults.buttonColors(containerColor = LocalSignal.current.bad)) {
         Text(tr("Stop"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         if (total > 0) Text("  " + airtimeText(minOf(t.position, total)) + " / " + airtimeText(total), fontSize = 14.sp, maxLines = 1)
@@ -164,7 +165,7 @@ private fun TxBar() {
     else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TransmitButton(Modifier.weight(1f))
         AppOutlinedButton(onClick = { t.play(more = true) }, enabled = t.upToDate() && t.speakerFree && !t.analogLike,
-            modifier = Modifier.height(56.dp), colors = barOutlinedColors()) { Text(tr("Send more"), maxLines = 1) }
+            modifier = Modifier.height(60.dp), colors = barOutlinedColors()) { Text(tr("Send more"), maxLines = 1) }
     }
 }
 
