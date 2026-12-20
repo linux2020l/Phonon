@@ -218,10 +218,7 @@ class StorageToSendTest {
             setContent { Themed(420, 900) { StorageScreen(false) } }
             listed("got_note.txt")
             onNode(hasText("got_note.txt"), useUnmergedTree = true).performClick(); waitForIdle()
-            // (the tab's own title "To send" is there too: the action is the second one)
-            val actions = onAllNodes(hasText("To send"), useUnmergedTree = true).fetchSemanticsNodes(false).size
-            assertTrue(actions >= 2, "the tab and the action")
-            onAllNodes(hasText("To send"))[1].performClick()
+            onNode(hasText("Keep for later")).performClick()
             waitUntil(timeoutMillis = 10_000) { File(box, "got_note.txt").exists() }
             assertEquals("a received note", File(box, "got_note.txt").readText())
             assertTrue(File(rx, "got_note.txt").exists(), "the original stays")

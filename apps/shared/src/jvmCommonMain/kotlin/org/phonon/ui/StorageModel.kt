@@ -186,7 +186,11 @@ object StorageModel {
     fun copyToOutbox(src: File, dir: File = outboxDir): String {
         dir.mkdirs()
         val f = freeFile(dir, safeName(src.name))
-        src.copyTo(f)
+        // under a hidden name first, then renamed: the lists skip names with a dot in front, so
+        // a half-copied file is never shown or queued (a test caught an empty one)
+        val part = File(dir, ".copy_" + f.name)
+        src.copyTo(part, overwrite = true)
+        if (!part.renameTo(f)) { part.delete(); throw java.io.IOException("cannot create ${f.name}") }
         return f.name
     }
 
@@ -239,9 +243,9 @@ object StorageModel {
 
     // --- the list on screen ---
 
-    /** [kind] null: all. */
-    fun shown(items: List<Item>, kind: Kind?, sort: Sort): List<Item> {
-        val k = if (kind == null) items else items.filter { it.kind == kind }
+    /** [kind] null: all; [partialOnly]: only the incomplete ones (the Partial chip). */
+    fun shown(items: List<Item>, kind: Kind?, sort: Sort, partialOnly: Boolean = false): List<Item> {
+        val k = items.filter { (kind == null || it.kind == kind) && (!partialOnly || !it.complete) }
         return when (sort) {
             Sort.Newest -> k.sortedByDescending { it.time }
             Sort.Oldest -> k.sortedBy { it.time }
@@ -254,6 +258,50 @@ object StorageModel {
         if (f.exists() && !f.delete()) return false
         metaFile(f.parentFile ?: return true, f.name).delete()
         return true
+    }
+
+    // --- the recordings' size limit (Settings: recordingsLimitGb) ---
+
+    /**
+     * Which recordings to delete so the total fits [limitBytes]: the OLDEST first, never [keep]
+     * (the file being written now) and never one modified within the last minute of [nowMs]
+     * (a recording still being finished, or one the user just made). [limitBytes] <= 0: no
+     * limit, nothing. Pure: the caller deletes (and the total counts every file, [keep] too).
+     */
+    fun overLimit(files: List<Recording>, limitBytes: Long, keep: File?, nowMs: Long): List<File> {
+        if (limitBytes <= 0) return emptyList()
+        var total = files.sumOf { it.bytes }
+        val out = ArrayList<File>()
+        for (r in files.sortedBy { it.time }) {
+            if (total <= limitBytes) break
+            if (r.file == keep || r.time > nowMs - 60_000) continue
+            out.add(r.file)
+            total -= r.bytes
+        }
+        return out
+    }
+
+    private val trimmer = org.phonon.app.LatestWorker("recordings-trim")
+
+    /** Trims the WAV folder to [limitGb] when a live recording starts: on a thread of its own
+     *  (a folder of many large files must not be walked on the UI thread). */
+    fun trimRecordings(dir: File, limitGb: Int, keep: File?) {
+        if (limitGb <= 0) return
+        trimmer.submit { if (trimNow(dir, limitGb, keep).isNotEmpty()) refresh() }
+    }
+
+    /** The work of [trimRecordings] on the calling thread; the files it deleted. Each is logged. */
+    fun trimNow(dir: File, limitGb: Int, keep: File?, nowMs: Long = System.currentTimeMillis()): List<File> {
+        if (limitGb <= 0) return emptyList()
+        // (only the sizes and times: the headers are not read)
+        val files = (dir.listFiles() ?: emptyArray()).filter { it.isFile && it.name.lowercase().endsWith(".wav") }
+            .map { Recording(it, it.lastModified(), it.length(), null) }
+        val gone = ArrayList<File>()
+        for (f in overLimit(files, limitGb * 1_000_000_000L, keep, nowMs)) {
+            if (f.delete()) { gone.add(f); org.phonon.app.AppLog.event("recordings over the $limitGb GB limit: deleted ${f.name}") }
+            else org.phonon.app.AppLog.event("recordings over the $limitGb GB limit: cannot delete ${f.name}")
+        }
+        return gone
     }
 
     // --- small pictures for the cards ---
@@ -281,6 +329,7 @@ object StorageModel {
 
     /** "2.4 MB", "830 kB", "120 B". */
     fun size(bytes: Long): String = when {
+        bytes >= 1_000_000_000 -> String.format(java.util.Locale.US, "%.1f GB", bytes / 1e9)
         bytes >= 1_000_000 -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1e6)
         bytes >= 1_000 -> "${bytes / 1000} kB"
         else -> "$bytes B"

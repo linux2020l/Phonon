@@ -321,7 +321,10 @@ object RxModel : RxListener {
         receiver = null
         org.phonon.app.Neural.loadDecoders()          // a neural picture can be shown when it comes
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        wav = if (st.saveAudio) runCatching { recordDir.mkdirs(); WavFileWriter(File(recordDir, "live_$stamp.wav")) }.getOrNull() else null
+        val wavFile = File(recordDir, "live_$stamp.wav")
+        wav = if (st.saveAudio) runCatching { recordDir.mkdirs(); WavFileWriter(wavFile) }.getOrNull() else null
+        // the size limit (Settings): old recordings go off the UI thread, never the one just opened
+        if (wav != null) StorageModel.trimRecordings(recordDir, st.recordingsLimitGb, wavFile)
         queue.clear()
         stopNote = ""
         // the input: looked up here (not on the decoder thread) so the first line already says it

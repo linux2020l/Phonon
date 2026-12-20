@@ -3,7 +3,9 @@ package org.phonon.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +39,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -109,12 +113,23 @@ private fun ItemsTab(wide: Boolean, all: List<StorageModel.Item>, outbox: Boolea
     val m = StorageModel
     var kind by rememberSaveable { mutableStateOf<StorageModel.Kind?>(null) }
     var sort by rememberSaveable { mutableStateOf(StorageModel.Sort.Newest) }
+    var partial by rememberSaveable { mutableStateOf(false) }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }      // a file's path
+    // the files picked by a long press (paths); it lives with this tab, so another tab starts clean
+    var sel by remember { mutableStateOf(setOf<String>()) }
     val dir = if (outbox) m.outboxDir else RxModel.receivedDir
-    val shown = remember(all, kind, sort) { StorageModel.shown(all, kind, sort) }
+    val shown = remember(all, kind, sort, partial) { StorageModel.shown(all, kind, sort, partial) }
     val pick = shown.firstOrNull { it.file.path == chosen }
+    // (a file that left the folder drops out of the selection)
+    val picked = all.filter { it.file.path in sel }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Filters(all, kind, { kind = it }, sort, { sort = it })
+        if (picked.isNotEmpty()) SelectBar(picked.size, picked.map { it.file }, canSend = true, { sel = emptySet() }) {
+            // (one queue add: the chosen ones in the order of the list)
+            TxQueue.add(shown.filter { it.file.path in sel }.map { StorageModel.incoming(it.file) })
+            m.say(TxQueue.note.ifEmpty { tr("Added to the queue") }, bad = TxQueue.note.isNotEmpty())
+            sel = emptySet()
+        }
+        else Filters(all, kind, partial, { kind = it; partial = false }, { partial = it; if (it) kind = null }, sort, { sort = it })
         NoteLine()
         if (all.isEmpty()) {
             Sub(if (outbox) trf("Nothing waiting to be sent. Use Keep for later on the Transmit screen, or To send on a received item. Kept in %s", dir.path)
@@ -125,7 +140,13 @@ private fun ItemsTab(wide: Boolean, all: List<StorageModel.Item>, outbox: Boolea
             LazyColumn(Modifier.weight(1f).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(shown, key = { it.file.path }) { it ->
                     val open = it.file.path == chosen
-                    ItemCard(it, open && !wide, open, outbox) { chosen = if (open) null else it.file.path }
+                    val on = it.file.path in sel
+                    ItemCard(it, open && !wide && sel.isEmpty(), open && sel.isEmpty(), outbox, on,
+                        onLong = { sel = if (on) sel - it.file.path else sel + it.file.path }) {
+                        // picking: a tap toggles; else it opens
+                        if (sel.isNotEmpty()) sel = if (on) sel - it.file.path else sel + it.file.path
+                        else chosen = if (open) null else it.file.path
+                    }
                 }
                 item { Sub(trf("In %s", dir.path), Modifier.padding(vertical = 6.dp), mono = true) }
             }
@@ -141,17 +162,21 @@ private fun ItemsTab(wide: Boolean, all: List<StorageModel.Item>, outbox: Boolea
 
 /** All / Pictures / Messages / Files / Voice with their counts, then the order (a tap turns it). */
 @Composable
-private fun Filters(all: List<StorageModel.Item>, kind: StorageModel.Kind?, onKind: (StorageModel.Kind?) -> Unit,
+private fun Filters(all: List<StorageModel.Item>, kind: StorageModel.Kind?, partial: Boolean,
+                    onKind: (StorageModel.Kind?) -> Unit, onPartial: (Boolean) -> Unit,
                     sort: StorageModel.Sort, onSort: (StorageModel.Sort) -> Unit) {
     val counts = remember(all) { all.groupingBy { it.kind }.eachCount() }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Chip(trf("All %d", all.size), kind == null) { onKind(null) }
+            Chip(trf("All %d", all.size), kind == null && !partial) { onKind(null) }
             // (a kind with nothing in it is not offered: a chip that shows an empty list)
             StorageModel.Kind.entries.forEach { k ->
                 val n = counts[k] ?: 0
                 if (n > 0 || kind == k) Chip("${tr(k.label)} $n", kind == k) { onKind(k) }
             }
+            // the incomplete ones (kept to be filled in by the next transmission)
+            val np = all.count { !it.complete }
+            if (np > 0 || partial) Chip("${tr("Partial")} $np", partial) { onPartial(!partial) }
         }
         val next = StorageModel.Sort.entries[(sort.ordinal + 1) % StorageModel.Sort.entries.size]
         Chip("⇅ " + tr(sort.label), false, onClickLabel = trf("Sort: %s", tr(next.label))) { onSort(next) }
@@ -179,11 +204,14 @@ private fun NoteLine() {
 
 /** A card: thumb or kind icon, name, time · size · partial %, the receiver's line, the signer. */
 @Composable
-private fun ItemCard(it: StorageModel.Item, expanded: Boolean, chosen: Boolean, outbox: Boolean, onTap: () -> Unit) {
+@OptIn(ExperimentalFoundationApi::class)
+private fun ItemCard(it: StorageModel.Item, expanded: Boolean, chosen: Boolean, outbox: Boolean, selected: Boolean,
+                     onLong: () -> Unit, onTap: () -> Unit) {
     val t = tok()
     val shape = RoundedCornerShape(12.dp)
-    Column(Modifier.fillMaxWidth().clip(shape).background(t.surface)
-        .border(1.dp, if (chosen) t.accent else t.line, shape).clickable(onClick = onTap).padding(8.dp),
+    Column(Modifier.fillMaxWidth().clip(shape).background(if (selected) t.accentSoft else t.surface)
+        .border(if (selected) 2.dp else 1.dp, if (chosen || selected) t.accent else t.line, shape)
+        .combinedClickable(onLongClickLabel = tr("Choose several"), onLongClick = onLong, onClick = onTap).padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Thumb(it, 52)
@@ -198,8 +226,58 @@ private fun ItemCard(it: StorageModel.Item, expanded: Boolean, chosen: Boolean, 
                         .joinToString(" · "), style = monoStyle(11, color = t.muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (meta != null && meta.signer.isNotEmpty()) Signer(meta)
             }
+            if (selected) Icon2(Ico.Check, Modifier.size(24.dp), t.accent)
         }
         if (expanded) Detail(it, big = false, outbox) { }
+    }
+}
+
+/**
+ * What replaces the filter row while files are picked: "N chosen" and the actions on all of
+ * them. Deleting is asked again ("Delete N for good") and runs off the UI thread through
+ * StorageModel.act (one job for all, so the 4-place action queue is not used up); so does
+ * Save to gallery.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SelectBar(count: Int, files: List<File>, canSend: Boolean, onCancel: () -> Unit, onSend: () -> Unit) {
+    val m = StorageModel
+    var asking by remember { mutableStateOf(false) }
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+        Text(trf("%d chosen", count), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = tok().fg)
+        if (asking) {
+            Btn2(tr("Keep"), { asking = false }, small = true)
+            Btn2(trf("Delete %d for good", count), {
+                asking = false
+                val list = files.toList()
+                m.act {
+                    val failed = list.count { f -> !StorageModel.delete(f) }
+                    if (failed > 0) throw Exception(trf("Cannot delete %d files", failed))
+                    trf("%d deleted", list.size)
+                }
+                onCancel()
+            }, kind = BtnKind.Stop, small = true)
+        } else {
+            if (canSend) Btn2(tr("Send all"), onSend, kind = BtnKind.Primary, icon = Ico.Play, small = true)
+            UiHooks.saveToGallery?.let { save ->
+                if (canSend) Btn2(tr("Save to gallery"), {
+                    val list = files.toList()
+                    m.act {
+                        var done = 0
+                        try { list.forEach { f -> save(f); done++ } }
+                        catch (e: Exception) { throw Exception(trf("Not saved: %s", e.message ?: e.toString()) + " (" + done + "/" + list.size + ")", e) }
+                        trf("%d saved", done)
+                    }
+                    onCancel()
+                }, icon = Ico.Save, small = true)
+            }
+            Btn2(tr("Delete"), { asking = true }, kind = BtnKind.Ghost, small = true)
+            // a cross, not the word: "Скасувати" pushed the bar onto a second line on a phone
+            // (its name stays for screen readers)
+            val cancel = tr("Cancel")
+            Btn2("✕", onCancel, androidx.compose.ui.Modifier.semantics { contentDescription = cancel }, small = true)
+        }
     }
 }
 
@@ -265,6 +343,12 @@ private fun Detail(it: StorageModel.Item, big: Boolean, outbox: Boolean, onGone:
         }
         else -> {}
     }
+    if (!it.complete && it.kind == StorageModel.Kind.Picture) {
+        // a partial picture is kept on purpose: the next transmission of it fills in the rest
+        Text(if (RxModel.listening) tr("Kept: the next transmission of this picture fills in what is missing")
+             else it.percent?.let { p -> trf("Partial: %d %%", p) } ?: tr("Partial"),
+            fontSize = 13.sp, color = t.warn)
+    }
     if (big) Text(it.name, style = monoStyle(12), modifier = Modifier.fillMaxWidth())
     Actions(it.file, it.kind, onGone, outbox = outbox)
 }
@@ -302,7 +386,8 @@ private fun Actions(f: File, kind: StorageModel.Kind?, onGone: () -> Unit, decod
             m.say(TxQueue.note.ifEmpty { tr("Added to the queue") }, bad = TxQueue.note.isNotEmpty())
         }, icon = Ico.Play, small = true)
         // a received item: a copy for later (the original stays in Received)
-        if (!outbox && kind != null && !decode) Btn2(tr("To send"), {
+        // (named as Transmit's button, not as the tab: "Вихідні" read as a place, not an action)
+        if (!outbox && kind != null && !decode) Btn2(tr("Keep for later"), {
             m.act { trf("Kept in To send: %s", StorageModel.copyToOutbox(f)) }
         }, small = true)
         if (kind == StorageModel.Kind.Voice) Btn2(tr("Play"), { UiHooks.playAudio(f.path) }, icon = Ico.Play, small = true)
@@ -331,14 +416,21 @@ fun mimeOf(name: String): String = when (name.substringAfterLast('.', "").lowerc
 
 // ------------------------------------------------------------------ Recordings
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Recordings(wide: Boolean) {
     val m = StorageModel
     val t = tok()
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
+    var sel by remember { mutableStateOf(setOf<String>()) }
     val all = m.recordings
+    val picked = all.filter { it.file.path in sel }
+    val limit = SettingsStore.current.recordingsLimitGb
     Column(Modifier.widthIn(max = 720.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(trf("%d recordings · %s", all.size, StorageModel.size(all.sumOf { it.bytes })), style = monoStyle(12, color = t.muted))
+        if (picked.isNotEmpty()) SelectBar(picked.size, picked.map { it.file }, canSend = false, { sel = emptySet() }) { }
+        else Text(if (limit > 0) trf("%d recordings · %s of %s", all.size, StorageModel.size(all.sumOf { it.bytes }), "$limit GB")
+                  else trf("%d recordings · %s · no limit", all.size, StorageModel.size(all.sumOf { it.bytes })),
+            style = monoStyle(12, color = t.muted))
         NoteLine()
         if (all.isEmpty()) {
             Sub(trf("No recordings. With Settings → Save audio on, each listening is recorded into %s", RxModel.recordDir.path))
@@ -346,11 +438,16 @@ private fun Recordings(wide: Boolean) {
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(all, key = { it.file.path }) { r ->
-                val open = r.file.path == chosen
+                val open = r.file.path == chosen && sel.isEmpty()
+                val on = r.file.path in sel
                 val shape = RoundedCornerShape(12.dp)
-                Column(Modifier.fillMaxWidth().clip(shape).background(t.surface)
-                    .border(1.dp, if (open) t.accent else t.line, shape)
-                    .clickable { chosen = if (open) null else r.file.path }.padding(10.dp),
+                Column(Modifier.fillMaxWidth().clip(shape).background(if (on) t.accentSoft else t.surface)
+                    .border(if (on) 2.dp else 1.dp, if (open || on) t.accent else t.line, shape)
+                    .combinedClickable(onLongClickLabel = tr("Choose several"),
+                        onLongClick = { sel = if (on) sel - r.file.path else sel + r.file.path }) {
+                        if (sel.isNotEmpty()) sel = if (on) sel - r.file.path else sel + r.file.path
+                        else chosen = if (open) null else r.file.path
+                    }.padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Icon2(Ico.Wave, Modifier.size(22.dp), t.muted)
@@ -359,6 +456,7 @@ private fun Recordings(wide: Boolean) {
                             Text(stamp(r.time) + " · " + (r.seconds?.let { StorageModel.duration(it) } ?: "?") + " · " +
                                 StorageModel.size(r.bytes), style = monoStyle(11, color = t.muted), maxLines = 1)
                         }
+                        if (on) Icon2(Ico.Check, Modifier.size(24.dp), t.accent)
                     }
                     if (open) Actions(r.file, null, { chosen = null }, decode = true)
                 }

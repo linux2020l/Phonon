@@ -172,3 +172,65 @@ class StorageModelTest {
         assertEquals("shot.jpg", TxModel.pictureName("shot", byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0)))
     }
 }
+
+/** The recordings' size limit: which files go, oldest first, never the open or a fresh one. */
+class RecordingsLimitTest {
+    private val now = 1_700_000_000_000L
+    private fun rec(name: String, bytes: Long, agoMin: Long) = StorageModel.Recording(File(name), now - agoMin * 60_000, bytes, null)
+
+    @Test
+    fun oldestGoFirstUntilItFits() {
+        val files = listOf(rec("new.wav", 100, 10), rec("old.wav", 100, 300), rec("mid.wav", 100, 100))
+        assertEquals(listOf("old.wav"), StorageModel.overLimit(files, 250, null, now).map { it.name })
+        assertEquals(listOf("old.wav", "mid.wav"), StorageModel.overLimit(files, 150, null, now).map { it.name })
+        assertTrue(StorageModel.overLimit(files, 300, null, now).isEmpty(), "exactly the limit fits")
+    }
+
+    @Test
+    fun theOpenFileAndTheFreshOnesStayAndZeroMeansNoLimit() {
+        val files = listOf(rec("now.wav", 100, 0), rec("old_open.wav", 100, 300), rec("old.wav", 100, 200))
+        // the open one is the oldest, yet kept; the fresh one (under a minute) is kept too
+        assertEquals(listOf("old.wav"), StorageModel.overLimit(files, 10, File("old_open.wav"), now).map { it.name })
+        assertTrue(StorageModel.overLimit(files, 0, null, now).isEmpty(), "0 = no limit")
+        assertTrue(StorageModel.overLimit(files, -1, null, now).isEmpty())
+    }
+
+    @Test
+    fun trimDeletesOnDiskOnlyWavsAndOnTheWorker() {
+        val dir = Files.createTempDirectory("phonon-trim").toFile()
+        try {
+            val now0 = System.currentTimeMillis()
+            // 1 GB limit: three sparse 0.6 GB files (no real disk used), the oldest two must go
+            fun big(name: String, ageMin: Long) = File(dir, name).apply {
+                java.io.RandomAccessFile(this, "rw").use { it.setLength(600_000_000L) }; setLastModified(now0 - ageMin * 60_000)
+            }
+            val a = big("a.wav", 300); val b = big("b.wav", 200); val c = big("live_open.wav", 100)
+            val other = File(dir, "notes.txt").apply { writeText("x"); setLastModified(now0 - 999 * 60_000) }
+            val gone = StorageModel.trimNow(dir, 1, c, now0)
+            // 1.8 GB: a goes (1.2 GB left, still over), then b (0.6 GB); c is the open one, kept
+            assertEquals(listOf("a.wav", "b.wav"), gone.map { it.name })
+            assertFalse(a.exists()); assertFalse(b.exists())
+            assertTrue(c.exists(), "the open one stays"); assertTrue(other.exists(), "only .wav files")
+            assertEquals(0, StorageModel.trimNow(dir, 0, c, now0).size, "0 = no limit")
+            // the worker does the same off this thread
+            val d = big("d.wav", 400)
+            StorageModel.trimRecordings(dir, 1, c)
+            val end = System.currentTimeMillis() + 10_000
+            while (d.exists() && System.currentTimeMillis() < end) Thread.sleep(20)
+            assertFalse(d.exists())
+            assertTrue(c.exists())
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test
+    fun theLimitChoiceIsSavedInTheSettings() {
+        try {
+            assertEquals(5, Settings().recordingsLimitGb, "the default")
+            SettingsStore.update { it.copy(recordingsLimitGb = 20) }
+            assertEquals(20, SettingsStore.current.recordingsLimitGb)
+            val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true }
+            val back = json.decodeFromString(Settings.serializer(), json.encodeToString(Settings.serializer(), SettingsStore.current))
+            assertEquals(20, back.recordingsLimitGb)
+        } finally { SettingsStore.update { Settings() } }
+    }
+}

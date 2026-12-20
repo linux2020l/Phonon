@@ -167,6 +167,9 @@ fun SettingsScreen(wide: Boolean, about: String) {
                 s.detectSstv) { v -> set { it.copy(detectSstv = v) } }
             SwitchRow(tr("Save the audio heard"), tr("for analysis on the PC; large (about 5 MB a minute)"), s.saveAudio) { v -> set { it.copy(saveAudio = v) } }
             Segmented(tr("Packet map"), listOf(false to tr("Strip"), true to tr("Squares")), s.packetGrid) { v -> set { it.copy(packetGrid = v) } }
+            // the oldest recordings go when a new one starts and the folder is over this (0 = no limit)
+            Segmented(tr("Keep recordings up to"), listOf(0 to tr("None"), 1 to "1 GB", 5 to "5 GB", 20 to "20 GB"), s.recordingsLimitGb) { v ->
+                set { it.copy(recordingsLimitGb = v) } }
             // the PC: where things go (two folders; Default = the app's own)
             UiHooks.pickFolder?.let { pick ->
                 FolderRow(tr("Received pictures and files"), RxModel.receivedDir.path, s.receivedFolder.isNotBlank(), { set { it.copy(receivedFolder = "") } }) {

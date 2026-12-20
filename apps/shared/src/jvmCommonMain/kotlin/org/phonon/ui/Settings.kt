@@ -24,6 +24,7 @@ data class Settings(
     val saveAudio: Boolean = false,            // keep a recording of what was heard (big: off by default; the author)
     val receivedFolder: String = "",           // where received pictures / files go ("" = <app folder>/received)
     val wavFolder: String = "",                // where WAV files go: recordings and Save WAV ("" = <app folder>/recordings)
+    val recordingsLimitGb: Int = 5,            // the oldest recordings are deleted when a new one starts over this (0 = no limit)
     val packetGrid: Boolean = false,           // packet map as classic squares (false: one strip per part)
     val autoSave: Boolean = true,              // save everything received as it completes
     val autoStop: Boolean = false,             // stop listening when a transmission ends (complete)
