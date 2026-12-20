@@ -1263,6 +1263,60 @@ pub struct Found {
     /// the block's message bytes (127, or 24 for the short block)
     pub message: Vec<u8>,
     pub iterations: u32,
+    /// the block's symbols for the apps' symbol map (display only; None: not decoded)
+    pub map: Option<SymbolMap>,
+}
+
+/// The cells of a [`SymbolMap`] span this many dB above the noise floor (0 .. 255).
+pub const MAP_RANGE_DB: f64 = 30.0;
+
+/// A decoded block's symbols, for the apps' symbol map (the author, 2026-12-20: which tones
+/// the receiver picked wrong; DESIGN E75's marked spectrograms, live). Display only: nothing
+/// in the receiver reads it. Fixed size for the block's mode (at most 288 x 256 cells).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SymbolMap {
+    pub tones: usize,
+    /// per frame symbol (the arrays included), its `tones` cells: the power in dB above the
+    /// noise floor (the median cell) over [`MAP_RANGE_DB`], as 0 .. 255
+    pub levels: Vec<u8>,
+    /// the tone each symbol carried: the decoded message coded again (exact: its CRC passed)
+    pub sent: Vec<u16>,
+    /// the tone the hard decision picks: the strongest of the symbol's tones (a room
+    /// block's: of its group's M / 4)
+    pub picked: Vec<u16>,
+    /// the first symbol of each Costas array (K symbols each): the known tones
+    pub arrays: Vec<u16>,
+}
+
+/// The [`SymbolMap`] of a decoded block from its frame powers ([`frame_powers`]: one row a
+/// symbol, extra rows past the block ignored). None: the message is not a block's.
+pub fn symbol_map(frame: &[Vec<f64>], message: &[u8], sf: u32, b: Block) -> Option<SymbolMap> {
+    let m = tones(sf);
+    let n = n_symbols(sf, b);
+    if frame.len() < n || frame.iter().take(n).any(|r| r.len() != m) {
+        return None;
+    }
+    let sent = frame_symbols(&data_symbols(message, sf, b)?, sf, b);
+    let db = |p: f64| 10.0 * p.max(1e-30).log10();
+    let mut all: Vec<f64> = frame[..n].iter().flatten().map(|&p| db(p)).collect();
+    let floor = {
+        let mut s = all.clone();
+        s.sort_by(f64::total_cmp);
+        s[s.len() / 2]
+    };
+    let levels = all.iter_mut().map(|d| (((*d - floor) / MAP_RANGE_DB).clamp(0.0, 1.0) * 255.0).round() as u8).collect();
+    let (arr, pos) = layout(sf, b);
+    let mut data_at = vec![false; n];
+    for &p in &pos {
+        data_at[p] = true;
+    }
+    let picked = (0..n).map(|p| {
+        // a room block's data symbol: its group only (an array's tone may be any)
+        let (lo, w) = if b == Block::Room && data_at[p] { (group_base(sf, b, p), m / ROOM_GROUPS) } else { (0, m) };
+        let row = &frame[p][lo..lo + w];
+        (lo + (0..w).max_by(|&x, &y| row[x].total_cmp(&row[y])).unwrap_or(0)) as u16
+    }).collect();
+    Some(SymbolMap { tones: m, levels, sent, picked, arrays: arr.iter().map(|a| a.1 as u16).collect() })
 }
 
 /// The early hint's threshold: the score of a block's first TWO arrays alone (ROADMAP 4), a
@@ -1770,7 +1824,7 @@ impl Detector {
                 return vec![f];
             }
         }
-        vec![Found { sf: self.sf, block: b, start: 0, offset_hz: 0.0, score: 0.0, message: vec![], iterations: 0 }]
+        vec![Found { sf: self.sf, block: b, start: 0, offset_hz: 0.0, score: 0.0, message: vec![], iterations: 0, map: None }]
     }
 
     /// Candidate c decoded as block b: the block's own frames make no more candidates of
@@ -1797,21 +1851,27 @@ impl Detector {
             .map(|&(pat, p0)| self.refine(t0 + (p0 * self.l) as f64, f0, pat)).collect();
         let (ta, tb, fa, fb) = fit_anchors(&est, &arrays, self.sf);
         let base = self.z_base as f64;
+        let frame = || frame_powers(&self.z, self.sf, b, |p| ta + tb * p - base, |p| fa + fb * p);
+        // a decoded block with its symbol map (the frame's powers on the fitted line: once a
+        // block, ~1 ms; a tracked decode's map is the line's, close to what it used)
+        let found = |message: Vec<u8>, iterations: u32, frame: &[Vec<f64>]| {
+            let map = symbol_map(frame, &message, self.sf, b);
+            Found { sf: self.sf, block: b, start: (ta * DECIM as f64).round() as i64, offset_hz: fa, score, message,
+                    iterations, map }
+        };
         if echo {
             if b == Block::Room || self.sf < 6 {
                 return None;
             }
-            let frame = frame_powers(&self.z, self.sf, b, |p| ta + tb * p - base, |p| fa + fb * p);
+            let frame = frame();
             let (msg, it) = decode_echo(&frame, self.sf, b);
-            return msg.map(|message| Found { sf: self.sf, block: b, start: (ta * DECIM as f64).round() as i64,
-                                             offset_hz: fa, score, message, iterations: it });
+            return msg.map(|message| found(message, it, &frame));
         }
         if b == Block::Room {
             // (no Doppler tracker: the room block is audible only, a still device's)
-            let frame = frame_powers(&self.z, self.sf, b, |p| ta + tb * p - base, |p| fa + fb * p);
+            let frame = frame();
             let (msg, it) = decode_powers(&room_powers(&frame, self.sf), self.sf, b);
-            return msg.map(|message| Found { sf: self.sf, block: b, start: (ta * DECIM as f64).round() as i64,
-                                             offset_hz: fa, score, message, iterations: it });
+            return msg.map(|message| found(message, it, &frame));
         }
         let power = block_powers(&self.z, self.sf, b, |p| ta + tb * p - base, |p| fa + fb * p);
         let (mut msg, mut it) = decode_powers(&power, self.sf, b);
@@ -1820,8 +1880,7 @@ impl Detector {
             let power = block_powers_tracked(&self.z, self.sf, b, |p| ta + tb * p - base, |p| fa + fb * p);
             (msg, it) = decode_powers(&power, self.sf, b);
         }
-        msg.map(|message| Found { sf: self.sf, block: b, start: (ta * DECIM as f64).round() as i64, offset_hz: fa,
-                                  score, message, iterations: it })
+        msg.map(|message| found(message, it, &frame()))
     }
 
     /// Best (start sample, offset Hz, energy) of one Costas array near (t0, f0): time in
@@ -2044,6 +2103,26 @@ mod tests {
             assert!((f.offset_hz - 137.0).abs() < bin / 16.0, "offset {} (bin {bin} Hz)", f.offset_hz);
             let t = 3.3 * SR;
             assert!((f.start as f64 - t).abs() < samples_per_symbol(sf) as f64 / 4.0, "start {} vs {t}", f.start);
+        }
+    }
+
+    /// The symbol map of a decoded block (the apps' view): its sent tones are the frame's
+    /// as transmitted; near the threshold the hard decision misses some that the code put
+    /// right (picked differs there), on a clean signal none; the levels fill the frame.
+    #[test]
+    fn symbol_map_of_a_block() {
+        let sf = 6;
+        let msg = message(77);
+        let frame = frame_symbols(&data_symbols(&msg, sf, Block::Long).unwrap(), sf, Block::Long);
+        for (snr, wrong) in [(-10.0, 10..200), (10.0, 0..1)] {
+            let found = listen(&heard(&[msg.clone()], sf, 137.0, 1.0, snr, 5));
+            let m = found[0].map.as_ref().expect("a decoded block has its map");
+            assert_eq!(m.sent, frame);
+            assert_eq!((m.tones, m.levels.len(), m.picked.len()), (64, frame.len() * 64, frame.len()));
+            assert_eq!(m.arrays.len(), N_ARRAYS);
+            let n = m.sent.iter().zip(&m.picked).filter(|(a, b)| a != b).count();
+            println!("{snr} dB: {n} of {} symbols picked wrong", frame.len());
+            assert!(wrong.contains(&n), "{snr} dB: {n} wrong");
         }
     }
 

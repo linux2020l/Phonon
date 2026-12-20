@@ -302,8 +302,9 @@ impl MfskListener {
                 }
                 s.add_mfsk_packet(pkt, h.block_no as i64);
             }
+            // no points: the block's symbol map in their place (the apps' view of the last block)
             s.events.push(Event::Block { block: h.block_no as i64, ok: 1, n: 1, snr_db: None, modem, fec: fec.into(),
-                                         view: Default::default() });
+                                         view: crate::ofdm_rx::Constellation { symbols: f.map.clone(), ..Default::default() } });
             std::mem::take(&mut s.events)
         };
         if sess.layout.is_none() {

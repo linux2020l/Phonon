@@ -358,7 +358,28 @@ data class ConstellationView(
     @SerialName("snr_db") val snrDb: Double? = null,
     /** re, im, re, im ...; 1000 = the outermost ideal point */
     val points: List<Int> = emptyList(),
+    /** an M-FSK block's symbol map (no points then) */
+    val symbols: SymbolMapView? = null,
 )
+
+/** A decoded M-FSK block's symbols (phonon-api receiver.rs SymbolMapView). */
+@Serializable
+data class SymbolMapView(
+    val tones: Int = 0,
+    /** base64: per symbol its [tones] cells, 0..255 = the noise floor .. 30 dB above it */
+    val levels: String = "",
+    /** the tone each symbol carried (the decoded block coded again) */
+    val sent: List<Int> = emptyList(),
+    /** the strongest tone of each symbol: the receiver's hard decision */
+    val picked: List<Int> = emptyList(),
+    /** the first symbol of each Costas array (7 symbols each) */
+    val arrays: List<Int> = emptyList(),
+) {
+    val symbols: Int get() = sent.size
+    /** symbols the hard decision got wrong (the code put them right) */
+    val wrong: Int get() = sent.indices.count { sent[it] != picked.getOrNull(it) }
+    fun levelBytes(): ByteArray = kotlin.io.encoding.Base64.decode(levels)
+}
 
 // --- the receiver's events (phonon-api receiver.rs RxEvent) ----------------------------------
 

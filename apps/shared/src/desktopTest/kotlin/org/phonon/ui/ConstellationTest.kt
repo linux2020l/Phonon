@@ -5,6 +5,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import org.phonon.app.ConstellationView
@@ -34,6 +36,41 @@ class ConstellationTest {
         val other = view("air-64qam", 4, 4)
         assertEquals(listOf(other), withNewest(two, other))
         assertEquals(emptyList(), withNewest(two, ConstellationView("fsk4")))
+    }
+
+    /** A small M-FSK block: 16 symbols of 16 tones, an array at 0, two symbols picked wrong. */
+    private fun mfskView(): ConstellationView {
+        val n = 16; val m = 16
+        val sent = List(n) { (it * 5) % m }
+        val picked = sent.mapIndexed { i, t -> if (i == 9 || i == 12) (t + 3) % m else t }
+        val levels = ByteArray(n * m) { i -> if (i % m == sent[i / m]) 230.toByte() else 20 }
+        return ConstellationView("fsk16", symbols = org.phonon.app.SymbolMapView(m,
+            kotlin.io.encoding.Base64.encode(levels), sent, picked, listOf(0)))
+    }
+
+    @Test
+    fun anMfskBlockShowsItsSymbolMap() {
+        val v = mfskView()
+        assertEquals(2, v.symbols!!.wrong)
+        // its map alone, whatever was shown
+        assertEquals(listOf(v), withNewest(listOf(view("air-16qam", 1, 1)), v))
+        runDesktopComposeUiTest(420, 1000) {
+            SettingsStore.update { Settings(constellation = true) }
+            RxModel.constellation = listOf(v)
+            setContent { PhononTheme(true) { org.phonon.ui2.ReceiveScreen2(false) } }
+            waitForIdle()
+            onNode(hasText(trf("%d of %d symbols wrong (%.1f %%)", 2, 16, 12.5), substring = true), useUnmergedTree = true)
+                .assertExists()
+            // (PHONON_SHOT=<dir>: the screen as a PNG there, to look at; nothing by default)
+            System.getenv("PHONON_SHOT")?.let { dir ->
+                val img = onRoot().captureToImage()
+                java.io.File(dir, "symbol_map.png").writeBytes(org.jetbrains.skia.Image.makeFromBitmap(
+                    org.jetbrains.skia.Bitmap().also { b -> b.allocN32Pixels(img.width, img.height); val px = IntArray(img.width * img.height)
+                        img.readPixels(px); b.installPixels(org.jetbrains.skia.ImageInfo.makeN32Premul(img.width, img.height),
+                            ByteArray(px.size * 4).also { bytes -> java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asIntBuffer().put(px) },
+                            img.width * 4) }).encodeToData()!!.bytes)
+            }
+        }
     }
 
     @Test

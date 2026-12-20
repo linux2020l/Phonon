@@ -104,6 +104,8 @@ pub struct Constellation {
     /// re, im, re, im ...; 1000 = the outermost ideal point, so the ideal grid is
     /// 2^(bpc / 2) even steps from -1000 to 1000 on both axes (BPSK: +-1000, 0)
     pub points: Vec<i16>,
+    /// an M-FSK block's symbol map instead of points (mfsk::SymbolMap)
+    pub symbols: Option<crate::mfsk::SymbolMap>,
 }
 
 impl Constellation {
@@ -114,7 +116,7 @@ impl Constellation {
         // (a float -> i16 cast saturates: a wild point lands on the edge, NaN on 0)
         let milli = |v: f64| (v / outer * 1000.0) as i16;
         let points = (0..n).map(|i| z[which[i * which.len() / n]]).flat_map(|c| [milli(c.re), milli(c.im)]).collect();
-        Constellation { bpc: m.bpc, points }
+        Constellation { bpc: m.bpc, points, symbols: None }
     }
 }
 

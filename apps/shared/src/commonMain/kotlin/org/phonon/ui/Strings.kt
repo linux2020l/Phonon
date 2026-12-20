@@ -446,8 +446,9 @@ val UK: Map<String, String> = mapOf(
     "for 10 s, then the waterfall again; it stays if listening has stopped" to
         "на 10 с, потім знову водоспад; якщо прослуховування зупинено, лишається",
     "Switch waterfall / constellation" to "Перемкнути водоспад / сузір'я",
-    "Points come with each received block (not for FSK, analog, ML and SSTV)" to
-        "Точки з'являються з кожним прийнятим блоком (крім FSK, аналогових, ML і SSTV)",
+    "Points come with each received block (M-FSK: its symbol map; not for FSK4, analog, ML and SSTV)" to
+        "Точки з'являються з кожним прийнятим блоком (M-FSK: карта символів; крім FSK4, аналогових, ML і SSTV)",
+    "%d of %d symbols wrong (%.1f %%)" to "%d з %d символів хибні (%.1f %%)",
     "Speed" to "Швидкість",
     "Frequency resolution" to "Роздільність за частотою",
     "A zoomed band takes a finer one by itself, up to 8192." to "Звужена смуга сама бере тоншу, до 8192.",

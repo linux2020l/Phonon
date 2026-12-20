@@ -22,7 +22,7 @@ use ic::stream::StreamEvent;
 use serde::Serialize;
 
 use crate::pictures::LayoutInfo;
-use crate::serde_bytes::{b64_map, b64_partial};
+use crate::serde_bytes::{b64, b64_map, b64_partial};
 use crate::station::SignatureInfo;
 use crate::{invalid, Error, Result, Station, FS};
 
@@ -228,6 +228,23 @@ pub struct ConstellationView {
     pub bpc: usize,
     pub snr_db: Option<f64>,
     pub points: Vec<i16>,
+    /// an M-FSK block's symbol map (no points then); None for the other modems
+    pub symbols: Option<SymbolMapView>,
+}
+
+/// A decoded M-FSK block's symbols (phonon-core mfsk::SymbolMap): `levels` = per symbol its
+/// `tones` cells, 0 .. 255 = the noise floor .. 30 dB above it (base64 in JSON); `sent` the
+/// tone each symbol carried, `picked` the strongest one (they differ where the receiver's
+/// hard decision was wrong and the code put it right).
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+pub struct SymbolMapView {
+    pub tones: usize,
+    #[serde(serialize_with = "b64")]
+    pub levels: Vec<u8>,
+    pub sent: Vec<u16>,
+    pub picked: Vec<u16>,
+    /// the first symbol of each Costas array (7 symbols each, known tones)
+    pub arrays: Vec<u16>,
 }
 
 /// What arrived so far, for the shell's picture composer. JSON: the objects as base64.
@@ -787,7 +804,9 @@ impl RxApp {
                         RxEvent::AnalogProgress { obj }
                     }
                     Event::Block { modem, snr_db, view, .. } => {
-                        self.constellation = ConstellationView { modem, bpc: view.bpc, snr_db, points: view.points };
+                        let symbols = view.symbols.map(|m| SymbolMapView { tones: m.tones, levels: m.levels, sent: m.sent,
+                                                                               picked: m.picked, arrays: m.arrays });
+                        self.constellation = ConstellationView { modem, bpc: view.bpc, snr_db, points: view.points, symbols };
                         RxEvent::Block {}
                     }
                 }

@@ -26,6 +26,7 @@ import java.util.Locale
 
 /** [c] put before the blocks shown; another modem's points, or none, start anew. */
 internal fun withNewest(shown: List<ConstellationView>, c: ConstellationView): List<ConstellationView> = when {
+    c.symbols != null -> listOf(c)                           // an M-FSK block: its map alone
     c.points.isEmpty() -> emptyList()
     c == shown.firstOrNull() -> shown                        // (a preamble between two blocks: nothing new)
     c.modem != shown.firstOrNull()?.modem -> listOf(c)
@@ -59,18 +60,19 @@ internal fun ScopePanel(s: Settings, modifier: Modifier = Modifier, compact: Boo
         SettingsStore.update { it.copy(constellation = !points) }
     }) {
         Waterfall(RxModel.waterfall, s, Modifier.drawWithContent { if (!points) drawContent() }, compact, height)
-        if (points) Constellation(RxModel.constellation, Modifier.matchParentSize())
+        if (points) Constellation(RxModel.constellation, Modifier.matchParentSize(), s.colours)
     }
 }
 
 /** The ideal grid, the block before (pale) and the newest one (bright). */
 @Composable
-private fun Constellation(blocks: List<ConstellationView>, modifier: Modifier) {
+private fun Constellation(blocks: List<ConstellationView>, modifier: Modifier, colours: String) {
     val sig = LocalSignal.current
+    blocks.firstOrNull()?.symbols?.let { SymbolMap(blocks[0].modem, it, modifier, colours); return }
     Box(modifier.background(sig.scope).padding(6.dp)) {
         val c = blocks.firstOrNull()
         if (c == null) {
-            Text(tr("Points come with each received block (not for FSK, analog, ML and SSTV)"),
+            Text(tr("Points come with each received block (M-FSK: its symbol map; not for FSK4, analog, ML and SSTV)"),
                 Modifier.align(Alignment.Center), fontSize = 12.sp, color = sig.scopeFg, textAlign = TextAlign.Center)
             return@Box
         }
@@ -99,5 +101,65 @@ private fun Constellation(blocks: List<ConstellationView>, modifier: Modifier) {
         }
         Text(modulationOf(c.modem) + (c.snrDb?.let { String.format(Locale.US, "\n%.1f dB", it) } ?: ""),
             fontSize = 10.sp, lineHeight = 13.sp, color = sig.scopeFg)
+    }
+}
+
+/**
+ * A decoded M-FSK block's symbols (the author, 2026-12-20; as DESIGN E75's marked
+ * spectrograms): time left to right one column a symbol, tones bottom to top, the power of
+ * each tone in each symbol in the waterfall's colours. The marks: a green ring on the tone
+ * sent where the receiver picked it, a blue ring where it missed it and a red cross on the
+ * tone it picked instead (the code put those right: the block decoded); cyan lines around
+ * the Costas arrays. One picture a block: the cells drawn once into a bitmap.
+ */
+@Composable
+private fun SymbolMap(modem: String, m: org.phonon.app.SymbolMapView, modifier: Modifier, colours: String) {
+    val sig = LocalSignal.current
+    val n = m.symbols
+    val bitmap = androidx.compose.runtime.remember(m, colours) {
+        val lv = m.levelBytes()
+        val pal = WaterfallModel.palette(colours)
+        val px = org.phonon.app.Pixels(maxOf(n, 1), maxOf(m.tones, 1))
+        // pixel (symbol, tone): tone 0 at the bottom
+        if (lv.size == n * m.tones) for (p in 0 until n) for (k in 0 until m.tones)
+            px.argb[(m.tones - 1 - k) * n + p] = pal[lv[p * m.tones + k].toInt() and 0xFF]
+        org.phonon.app.PlatformImages.imageBitmap(px)
+    }
+    Box(modifier.background(sig.scope).padding(6.dp)) {
+        Canvas(Modifier.fillMaxSize()) {
+            if (n == 0 || m.tones == 0) return@Canvas
+            drawImage(bitmap, dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt()),
+                filterQuality = androidx.compose.ui.graphics.FilterQuality.None)
+            val cw = size.width / n
+            val ch = size.height / m.tones
+            fun at(p: Int, k: Int) = Offset((p + 0.5f) * cw, size.height - (k + 0.5f) * ch)
+            val cyan = androidx.compose.ui.graphics.Color(0xFF4DD0E1)
+            for (a in m.arrays) for (x in listOf(a, a + 7)) {
+                drawLine(cyan, Offset(x * cw, 0f), Offset(x * cw, size.height), 1.dp.toPx(), alpha = 0.7f)
+            }
+            // rings at least a few dp: a column may be 2 px wide (fsk64 on a phone)
+            val r = maxOf(minOf(cw, ch) * 0.45f, 2.5.dp.toPx())
+            val stroke = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())
+            val green = androidx.compose.ui.graphics.Color(0xFF66FF66)
+            val blue = androidx.compose.ui.graphics.Color(0xFF4D8BFF)
+            val red = androidx.compose.ui.graphics.Color(0xFFFF4D4D)
+            for (p in 0 until n) {
+                val s = m.sent[p]; val k = m.picked.getOrElse(p) { s }
+                if (k == s) drawCircle(green, r, at(p, s), alpha = 0.85f, style = stroke)
+            }
+            // the wrong ones on top, a little larger
+            for (p in 0 until n) {
+                val s = m.sent[p]; val k = m.picked.getOrElse(p) { s }
+                if (k == s) continue
+                drawCircle(blue, r * 1.3f, at(p, s), style = stroke)
+                val c = at(p, k); val d = r * 1.2f
+                drawLine(red, Offset(c.x - d, c.y - d), Offset(c.x + d, c.y + d), 1.5.dp.toPx())
+                drawLine(red, Offset(c.x - d, c.y + d), Offset(c.x + d, c.y - d), 1.5.dp.toPx())
+            }
+        }
+        val w = m.wrong
+        Text(modulationOf(modem) + "\n" + trf("%d of %d symbols wrong (%.1f %%)", w, n, 100.0 * w / maxOf(n, 1)),
+            fontSize = 10.sp, lineHeight = 13.sp, color = sig.scopeFg,
+            modifier = Modifier.background(sig.scope.copy(alpha = 0.6f)))
     }
 }

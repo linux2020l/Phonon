@@ -816,7 +816,7 @@ object RxModel : RxListener {
                 val show = newPoints && s.waterfall && s.constellationAfter
                 newPoints = false
                 val c = if (show) r.constellation() else return
-                if (c.points.isNotEmpty()) post {
+                if (c.points.isNotEmpty() || c.symbols != null) post {
                     if (receiver !== r) return@post
                     constellation = withNewest(constellation, c)
                     peek.ended { listening && !stopping }

@@ -118,6 +118,21 @@ bytes" is the bigger alternative.
 while sending (all modes); the compact packet map; "Send without a pause" measured on the
 phone; `NewUiActivity` -> `MainActivity` (all in section 4).
 
+**M-FSK symbol map** (the author 2026-12-20; as DESIGN E75's marked spectrograms).
+Step 1 DONE 2026-12-20: a decoded block's map in the constellation's place (the core's
+mfsk::SymbolMap: each tone's power in each symbol, the tones sent = the decoded block coded
+again, the tones picked; green ring = picked right, blue ring + red cross = picked wrong and
+put right by the code; cyan lines = the Costas arrays). Step 2, next: the map filling LIVE
+from the block's hint (raw picked tones only: right / wrong is known only after the decode,
+the arrays' tones at once), ~half day. Later, maybe: a failed block's map (only its 28 array
+symbols known); the block's start / end marked on the waterfall.
+
+**Storage tab** (the author 2026-12-20; after the symbol map): UA "Сховище" / EN "Storage",
+the 4th place of the bottom bar instead of Keys (keys its inner tab). Tabs Received (sorted
+/ filtered by type) | To send | Recordings | Keys; save to the gallery, send, share, delete.
+Design agreed in the session; steps: (a) Received + Recordings + gallery + keys, (b) To send
++ "From Storage" on Transmit, (c) partial receptions, multi-select, a recordings size limit.
+
 **Lower priority** (the author 2026-12-09)
 - **A full picture viewer** (the author's idea, 2026-12-14): open the received picture
   whole inside the app (full screen, zoom and pan, on the phone and the PC), not only the
