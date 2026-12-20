@@ -341,6 +341,8 @@ private fun TxContent(wide: Boolean = false) {
                         QualitySlider()
                         SwitchRow(tr("Greyscale"), tr("about a third smaller"), t.grey) { t.grey = it }
                     }
+                    // with the picture's other choices, not under Advanced (the author, 2026-12-20)
+                    if (!t.analogLike) FecChoice()
                 } else Hint(tr("SSTV: the mode fixes size and quality; the picture is cropped to fit."))
             }
             "file" -> {
@@ -438,6 +440,8 @@ private fun TxModemPicker() {
     val folders = t.folders(t.family, s)
     val openFolder = folders?.let(t::openFolder)
     LaunchedEffect(t.family, t.encodeVersion, openFolder, s.groupByModulation) { t.computeAirtimes(t.airtimeList(t.family, s)) }
+    // the chosen modem's entry follows its error correction, block length and repair
+    LaunchedEffect(t.modem, t.fec, t.depth, t.repair.toInt(), t.encodeVersion) { t.refreshChosenAirtime() }
     val pulse = airtimePulse(t.encoding || t.airtimesPending)
     // compact (the author: the screen's room is precious): one line "MODEM  name  airtime",
     // the tabs right under it; a long airtime shows in that line (no line kept for it)
@@ -647,6 +651,28 @@ internal fun durationText(s: Double): String {
     }
 }
 
+/** An airtime for people (the author, 2026-12-20: the line under the buttons said "Airtime
+ *  134.2 s"): "45 s", "2 min 14 s", "1 h 3 min". */
+internal fun humanAirtime(s: Double): String {
+    val t = (s + 0.5).toInt()
+    return when {
+        t < 60 -> trf("%d s", t)
+        t < 3600 -> trf("%d min %d s", t / 60, t % 60)
+        else -> trf("%d h %d min", t / 3600, (t % 3600 + 30) / 60)
+    }
+}
+
+/** The core's plan text with its "Airtime 134.2 s" written for people ([humanAirtime]). */
+internal fun humanPlan(text: String): String =
+    Regex("""Airtime (\d+(?:\.\d+)?) s""").replace(text) { "Airtime " + humanAirtime(it.groupValues[1].toDouble()) }
+
+/** Where playing is, as a clock: "0:12 / 2:14" (an hour or more: "1:02:05"). */
+internal fun clockText(s: Double): String {
+    val t = s.toInt().coerceAtLeast(0)
+    return if (t < 3600) String.format(Locale.US, "%d:%02d", t / 60, t % 60)
+    else String.format(Locale.US, "%d:%02d:%02d", t / 3600, t % 3600 / 60, t % 60)
+}
+
 internal fun airtimeText(s: Double): String = when {
     s < 60 -> String.format(Locale.US, "%.0f s", s)
     s < 3600 -> String.format(Locale.US, "%d:%02d", (s / 60).toInt(), (s % 60).toInt())
@@ -684,13 +710,24 @@ private fun TxActions(bar: Boolean = false) {
         LinearProgressIndicator(progress = { if (onAir) (minOf(t.position, total) / total).toFloat() else 0f },
             modifier = Modifier.fillMaxWidth().alpha(if (onAir) 1f else 0f))
         Text(when {
-            onAir -> String.format(Locale.US, "%.1f / %.1f s", minOf(t.position, total), total)
+            onAir -> clockText(minOf(t.position, total)) + " / " + clockText(total)
             keyMissing -> tr("Encryption is on: enter a passphrase (Advanced).")
             t.playNote.isNotEmpty() -> t.playNote
             else -> t.planLine()
         }, fontSize = 12.sp, fontFamily = FontFamily.Monospace, minLines = 2, maxLines = 2,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
+}
+
+/** The error correction (LDPC rate) of a transmission: the picture section shows it for a
+ *  picture, Advanced for a file, a text or a voice message. */
+@Composable
+private fun FecChoice() {
+    val t = TxModel
+    // M-FSK: fixed at LDPC 1/2, shown greyed (TxModel.fecFixed)
+    val fixed = t.fecFixed()
+    Dropdown(tr("Error correction"), listOf("auto" to tr("auto (by modem)"), "ldpc12" to tr("LDPC 1/2 (robust)"),
+        "ldpc23" to tr("LDPC 2/3"), "ldpc" to tr("LDPC 7/8 (fast)")), if (fixed) "ldpc12" else t.fec, { t.fec = it }, enabled = !fixed)
 }
 
 @Composable
@@ -709,12 +746,13 @@ private fun TxAdvanced() {
             LabeledSlider(tr("Level"), SettingsStore.current.level, 0.05f..2f, shown = { "${(it * 100).toInt()} %" }) { v ->
                 SettingsStore.update { it.copy(level = v) } }
             if (!t.analogLike) {
-                Dropdown(tr("Error correction"), listOf("auto" to tr("auto (by modem)"), "ldpc12" to tr("LDPC 1/2 (robust)"),
-                    "ldpc23" to tr("LDPC 2/3"), "ldpc" to tr("LDPC 7/8 (fast)")), t.fec, { t.fec = it })
+                // a picture's error correction is in its own section (FecChoice; the author 2026-12-20)
+                if (t.content != "picture") FecChoice()
                 LabeledSlider(tr("Repair packets"), if (t.repair < 0) 10f else t.repair, 0f..100f, 19,
                     shown = { if (t.repair < 0) "auto" else "${it.toInt()} %" }) { t.repair = it }
                 if (t.repair >= 0) AppOutlinedButton(onClick = { t.repair = -1f }) { Text(tr("Repair: back to auto")) }
-                Dropdown(tr("Block length (against fading)"), depthChoices(t.builtDepth), t.depth, { t.depth = it })
+                Dropdown(tr("Block length (against fading)"), depthChoices(t.builtDepth), if (t.fecFixed()) 0 else t.depth, { t.depth = it },
+                    enabled = !t.fecFixed())
                 Hint(depthHint(t.depth))
                 Hint(blockLine(t))
                 SwitchRow(tr("Encrypt"), tr("with a passphrase: NOT allowed on amateur bands"), t.encrypt) { t.encrypt = it }

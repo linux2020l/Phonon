@@ -204,6 +204,8 @@ private fun TxModemTable(modifier: Modifier) {
     }
     val open = folders?.let(t::openFolder)
     LaunchedEffect(t.family, t.encodeVersion, open, s.groupByModulation) { t.computeAirtimes(t.airtimeList(t.family, s)) }
+    // the chosen modem's entry follows its error correction, block length and repair
+    LaunchedEffect(t.modem, t.fec, t.depth, t.repair.toInt(), t.encodeVersion) { t.refreshChosenAirtime() }
     val pulse = airtimePulse(t.encoding || t.airtimesPending)
     // the title beside the tabs and no column titles (the author, 2026-12-10: the columns
     // explain themselves, the lines took room from the list)
@@ -336,6 +338,7 @@ private fun TxContentSettings() {
             }
             FormRow("") { DeskSlider(t.dark, DARK, "${t.dark.toInt()} %") { t.dark = it.toInt().toFloat() } }
             DeskCheck(tr("Clean"), t.clean, { t.clean = it }, tr(CLEAN_NOTE))
+            DeskFec()
             return@Panel
         }
         val analog = t.modem.endsWith("-analog")
@@ -345,6 +348,21 @@ private fun TxContentSettings() {
         }
         FormRow("") { DeskSlider(t.quality, 5f..100f, "${t.quality.toInt()}") { t.quality = it.toInt().toFloat() } }
         DeskCheck(tr("Greyscale"), t.grey, { t.grey = it }, tr("about a third smaller"))
+        // with the picture's other choices, not under Advanced (the author, 2026-12-20)
+        if (!t.analogLike) DeskFec()
+    }
+}
+
+/** The error correction (LDPC rate): in the Picture panel for a picture, in Advanced for a
+ *  file, a text or a voice message. */
+@Composable
+private fun DeskFec() {
+    val t = TxModel
+    FormRow(tr("Error correction")) {
+        // M-FSK: fixed at LDPC 1/2, shown greyed (TxModel.fecFixed)
+        val fixed = t.fecFixed()
+        DeskSelect(listOf("auto" to tr("auto (by modem)"), "ldpc12" to tr("LDPC 1/2 (robust)"), "ldpc23" to tr("LDPC 2/3"),
+            "ldpc" to tr("LDPC 7/8 (fast)")), if (fixed) "ldpc12" else t.fec, { t.fec = it }, Modifier.weight(1f), enabled = !fixed)
     }
 }
 
@@ -368,16 +386,15 @@ private fun TxAdvancedPanel() {
                 SettingsStore.update { it.copy(level = v) } }
         }
         if (t.analogLike) return@Panel
-        FormRow(tr("Error correction")) {
-            DeskSelect(listOf("auto" to tr("auto (by modem)"), "ldpc12" to tr("LDPC 1/2 (robust)"), "ldpc23" to tr("LDPC 2/3"),
-                "ldpc" to tr("LDPC 7/8 (fast)")), t.fec, { t.fec = it }, Modifier.weight(1f))
-        }
+        // a picture's error correction is in the Picture panel (DeskFec; the author 2026-12-20)
+        if (t.content != "picture") DeskFec()
         FormRow(tr("Repair packets")) {
             DeskSlider(if (t.repair < 0) 10f else t.repair, 0f..100f, if (t.repair < 0) tr("auto") else "${t.repair.toInt()} %", 19) { t.repair = it }
         }
         if (t.repair >= 0) FormRow("") { DeskButton(tr("Repair: back to auto"), { t.repair = -1f }) }
         FormRow(tr("Block length")) {
-            DeskSelect(depthChoices(t.builtDepth), t.depth, { t.depth = it }, Modifier.weight(1f))
+            DeskSelect(depthChoices(t.builtDepth), if (t.fecFixed()) 0 else t.depth, { t.depth = it }, Modifier.weight(1f),
+                enabled = !t.fecFixed())
         }
         FormRow("") { Hint(depthHint(t.depth)) }
         FormRow("") { Hint(blockLine(t)) }
@@ -413,7 +430,7 @@ private fun TxActionBar() {
         Column(Modifier.weight(1f)) {
             if (t.playing && total > 0) {
                 LinearProgressIndicator(progress = { (minOf(t.position, total) / total).toFloat() }, modifier = Modifier.fillMaxWidth())
-                Text(String.format(Locale.US, "%.1f / %.1f s", minOf(t.position, total), total), fontSize = 12.sp)
+                Text(clockText(minOf(t.position, total)) + " / " + clockText(total), fontSize = 12.sp)
             } else {
                 val line = when {
                     keyMissing -> tr("Encryption is on: enter a passphrase (Advanced).")

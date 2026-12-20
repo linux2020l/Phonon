@@ -487,6 +487,13 @@ object TxModel {
      *  core refuses a file or text for them at Build). */
     fun picturesOnly(id: String): Boolean = id.endsWith("-analog") || id.startsWith("sstv-") || id.endsWith("-ml")
 
+    /** An M-FSK modem (the core's mfsk::MODEMS): PROTOCOL 19 fixes its error correction (LDPC
+     *  1/2) and block length, and the core refuses any other (it said "unknown modem or FEC"
+     *  when the author chose one: 2026-12-20). The screens grey both choices out; the build
+     *  sends "auto" whatever was chosen for another modem. */
+    fun fecFixed(id: String = modem): Boolean = MFSK_ID.matches(id)
+    private val MFSK_ID = Regex("(ultra-|room-)?fsk(16|64|256)")
+
     /** This modem can carry the content chosen now (the lists grey out the others). */
     fun canCarry(id: String): Boolean = content == "picture" || !picturesOnly(id)
 
@@ -497,7 +504,8 @@ object TxModel {
 
     /** The core's build arguments: build(modem, fec, depth, repair_pct, fm_comp,
      *  passphrase, sign, lead_in_s, rv, end_sound), with the radio options from Settings. */
-    fun buildOptions(s: Settings = SettingsStore.current, m: String = modem) = org.phonon.app.BuildOptions(m, fec, depth,
+    fun buildOptions(s: Settings = SettingsStore.current, m: String = modem) = org.phonon.app.BuildOptions(m,
+        if (fecFixed(m)) "auto" else fec, if (fecFixed(m)) 0 else depth,
         repair.toDouble(), s.fmEmphasisComp, if (encrypt && !picturesOnly(m)) passphrase else "", sign && !picturesOnly(m),
         s.leadInMs / 1000.0, s.endSound)
 
@@ -631,7 +639,7 @@ object TxModel {
             try {
                 for (m in todo) {
                     if (encodeVersion != version) return@submit
-                    val s = runCatching { tx.airtime(m.id) }.getOrNull() ?: continue
+                    val s = runCatching { airtimeOf(m.id) }.getOrNull() ?: continue
                     post { if (encodeVersion == version) airtimes[m.id] = s }
                 }
             } finally {
@@ -642,6 +650,50 @@ object TxModel {
     }
 
     private val airtimeWorker = org.phonon.app.LatestWorker("airtimes")
+
+    /** A modem's airtime as the list shows it: the chosen modem with the choices made for it
+     *  (error correction, block length, repair: what Build will use), every other modem with
+     *  its defaults. */
+    private fun airtimeOf(id: String): Double {
+        if (id != modem) return tx.airtime(id)
+        val o = buildOptions(m = id)
+        return tx.airtime(id, o.fec, o.depth, o.repairPct)
+    }
+
+    /** The modem whose list entry was worked out with the choices made (not the defaults). */
+    private var optionsAirtimeOf: String? = null
+    /** Entries to put back to their defaults (UI thread). An id leaves only when its new time
+     *  has arrived: the worker runs the newest request only, and a skipped one must not leave
+     *  an entry with another modem's choices behind. */
+    private val backToDefaults = mutableSetOf<String>()
+
+    /**
+     * After the error correction, block length or repair changed, or another modem was
+     * chosen: only the entries this touches are worked out again (the author, 2026-12-20: a
+     * changed FEC did not change the list): the chosen modem's with the choices, and the one
+     * chosen before back to its defaults. The rest of the list stays.
+     */
+    fun refreshChosenAirtime() {
+        optionsAirtimeOf?.takeIf { it != modem }?.let { backToDefaults += it }
+        backToDefaults -= modem
+        optionsAirtimeOf = modem
+        val ids = backToDefaults.toList() + modem
+        val version = encodeVersion
+        chosenWorker.submit {
+            for (id in ids) {
+                if (encodeVersion != version) return@submit
+                val s = runCatching { airtimeOf(id) }.getOrNull()
+                post {
+                    if (encodeVersion == version) {
+                        if (s != null) airtimes[id] = s else airtimes.remove(id)
+                        if (id != modem) backToDefaults -= id
+                    }
+                }
+            }
+        }
+    }
+
+    private val chosenWorker = org.phonon.app.LatestWorker("airtime-chosen")
 
     /** What the content is made from, without the modem: the airtimes go when it changes. */
     private fun contentKey(): List<Any?> = listOf(content, image, file, text, voice, edit, stamp(), sizeIdx, mode,
@@ -763,7 +815,7 @@ object TxModel {
                 val rows = o.rowList().map { MapRowTx(it.obj, it.label, it.k, it.n) }
                 val blks = o.blockList().map { TxBlockUi(it.start, it.end, it.packets) }
                 post {
-                    plan = humanFec(o.text)
+                    plan = humanPlan(humanFec(o.text))
                     airtime = o.airtime
                     builtDepth = o.depth
                     mapRows = rows

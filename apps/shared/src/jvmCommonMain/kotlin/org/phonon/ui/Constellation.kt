@@ -77,9 +77,11 @@ private fun Constellation(blocks: List<ConstellationView>, modifier: Modifier) {
         Canvas(Modifier.fillMaxSize()) {
             val levels = 1 shl maxOf(1, c.bpc / 2)
             val half = minOf(size.width, size.height) / 2
-            // in the middle, or further right where the text at the left needs its place (a phone)
-            val cx = maxOf(center.x, 52.dp.toPx() + half).coerceAtMost(maxOf(center.x, size.width - half))
-            fun at(re: Float, im: Float) = Offset(cx + half * onPlot(re, levels), center.y - half * onPlot(im, levels))
+            // in the middle (the author, 2026-12-20: shifted right for the label, it left the
+            // panel's left part empty; the label now lies over the top-left corner). QAM square,
+            // so its clouds keep their shape; BPSK, a line, across the panel's whole width
+            val hx = if (c.bpc == 1) size.width / 2 else half
+            fun at(re: Float, im: Float) = Offset(center.x + hx * onPlot(re, levels), center.y - half * onPlot(im, levels))
             val axis = List(levels) { -1000f + 2000f * it / (levels - 1) }
             // (from 256QAM on the grid would hide the points)
             if (c.bpc == 1) for (v in axis) drawCircle(sig.scopeFg, 4.dp.toPx(), at(v, 0f), alpha = 0.5f,

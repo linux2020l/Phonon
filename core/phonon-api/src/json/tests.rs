@@ -40,6 +40,14 @@ fn file_build_and_signal_by_name() {
     // "auto" resolved: air-16qam's block needs >= 8 OFDM symbols (PROTOCOL 6.5)
     assert_eq!(b["depth"], 24);
     assert!((b["airtime"].as_f64().unwrap() - airtime).abs() < 1e-3);
+    // the airtime with the build's own choices equals that build's airtime (the transmit
+    // list shows the chosen modem's time with them)
+    let air = |fec: &str| text(call(&s, "airtime", serde_json::json!(["air-16qam", fec, 0, -1.0]), &[])).parse::<f64>().unwrap();
+    let b12 = obj(call(&s, "build", serde_json::json!(["air-16qam", "ldpc12", 0, -1.0, false, "", false, 0.0]), &[]));
+    assert!((b12["airtime"].as_f64().unwrap() - air("ldpc12")).abs() < 1e-3);
+    assert!((air("auto") - airtime).abs() < 1e-3);
+    // M-FSK: only its own code (PROTOCOL 19)
+    assert!(s.call("airtime", &Args(serde_json::json!(["fsk64", "ldpc23", 0, -1.0]).as_array().unwrap()), &[]).is_err());
     // rows: [obj, label, k, n]; blocks: [start, end, [[obj, esi], ...]]
     assert_eq!(b["rows"][0].as_array().unwrap().len(), 4);
     assert!(b["blocks"][0][2][0].is_array());

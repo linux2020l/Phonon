@@ -113,8 +113,10 @@ class CoreTransmitter : AutoCloseable {
 
     fun neuralPreview(): NeuralPreview = typed(str("neural_preview"))
 
-    /** Seconds on air of the content on [modem] (from the plan: nothing is coded). */
-    fun airtime(modem: String): Double = str("airtime", modem).toDouble()
+    /** Seconds on air of the content on [modem] (from the plan: nothing is coded), with the
+     *  build's own choices ([fec] "auto", [depth] 0, [repairPct] < 0: the modem's defaults). */
+    fun airtime(modem: String, fec: String = "auto", depth: Int = 0, repairPct: Double = -1.0): Double =
+        str("airtime", modem, fec, depth, repairPct).toDouble()
 
     fun build(o: BuildOptions): BuildReport = typed(str("build", o.modem, o.fec, o.depth, o.repairPct,
         o.fmComp, o.passphrase, o.sign, o.leadInS, 0, o.endSound))

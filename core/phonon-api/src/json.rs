@@ -236,7 +236,9 @@ impl Session {
             "set_neural" => js(&tx.set_neural(&a.str(0)?, blob("the picture's RGB bytes are missing")?,
                                               a.i64(1)? as usize, a.i64(2)? as usize, a.bool(3))?),
             "neural_preview" => js(&tx.neural_preview()?),
-            "airtime" => format!("{:.3}", tx.airtime(&a.str(0)?)?).into(),
+            // airtime(modem[, fec, depth, repair_pct]): without the three, the modem's defaults
+            "airtime" => format!("{:.3}", tx.airtime_with(&a.str(0)?, &a.str(1)?, a.i64(2).unwrap_or(0).max(0) as usize,
+                                                          a.f64(3).unwrap_or(-1.0))?).into(),
             // set_sstv("sstv-<key>"; blobs = [RGB at the mode's size])
             "set_sstv" => js(&tx.set_sstv(&a.str(0)?, blob("the picture's RGB bytes are missing")?.clone())?),
             // set_picture(mode, width, height, cols, rows; blobs = the objects in object

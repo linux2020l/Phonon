@@ -588,6 +588,14 @@ impl Transmitter {
     /// set last (its grey / detail), else for the digital picture's size at the default
     /// detail.
     pub fn airtime(&self, modem: &str) -> Result<f64> {
+        self.airtime_with(modem, "auto", 0, -1.0)
+    }
+
+    /// [`airtime`](Self::airtime) with the build's own choices, read as `build` reads them:
+    /// `fec` "" / "auto" = the modem's own, `depth` 0 = auto, `repair_pct` < 0 = auto. The
+    /// transmit list shows the chosen modem's time with them (the author, 2026-12-20: a
+    /// changed FEC did not change the list).
+    pub fn airtime_with(&self, modem: &str, fec: &str, depth: usize, repair_pct: f64) -> Result<f64> {
         if modem.starts_with("sstv-") {
             return Ok(sstv_mode(modem)?.seconds() + 0.91);
         }
@@ -606,7 +614,9 @@ impl Transmitter {
             let (w, h) = (t.layout.width as usize, t.layout.height as usize);
             return ic::analog::airtime(w, h, false, 50).ok_or_else(|| state("no picture"));
         }
-        let p = params(modem)?;
+        let p = ic::tx::TxParams::new(modem, if fec.is_empty() || fec == "auto" { None } else { Some(fec) }, Some(depth),
+                                      if repair_pct < 0.0 { None } else { Some(repair_pct / 100.0) })
+            .ok_or_else(|| invalid(format!("unknown modem or FEC: {modem}, {fec}")))?;
         // a picture in strips: its objects for this modem's symbol size
         let strips = match &t.strips {
             Some((stream, l, pre, _)) => Some(strip_objects(stream, *l, pre.as_deref().map(|v| v.as_slice()), p.symbol_size())?),
