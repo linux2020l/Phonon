@@ -63,8 +63,13 @@ private fun ChannelMeasure() {
         Hint(tr("The probe is 12.8 s of tones and a sweep. Put the two devices as you will use them (radio, room, cable), then: on the receiving one Record probe, on the sending one Play probe."))
         val busy = c.state != "idle"
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AppButton(enabled = !busy, onClick = { c.record() }) { Text(tr("Record probe")) }
-            AppOutlinedButton(enabled = !busy, onClick = { c.play() }) { Text(tr("Play probe")) }
+            // the page's two main actions, side by side, as large: Record in the accent (receiving),
+            // Play in the "on air" orange of Transmit and Stop (the author, 2026-12-20)
+            AppButton(enabled = !busy, onClick = { c.record() }, modifier = Modifier.weight(1f).height(52.dp)) {
+                Text(tr("Record probe"), fontSize = 16.sp) }
+            AppButton(enabled = !busy, onClick = { c.play() }, modifier = Modifier.weight(1f).height(52.dp),
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = LocalSignal.current.air,
+                    contentColor = androidx.compose.ui.graphics.Color(0xFF1A0B00))) { Text(tr("Play probe"), fontSize = 16.sp) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AppOutlinedButton(enabled = !busy, onClick = { c.record(self = true) }) { Text(tr("Self-test (this device)")) }
