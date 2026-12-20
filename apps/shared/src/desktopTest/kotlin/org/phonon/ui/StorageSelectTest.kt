@@ -5,6 +5,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -92,12 +93,12 @@ class StorageSelectTest {
     fun partialChipFiltersAndDetailSaysHowMuch() = runDesktopComposeUiTest(420, 1000) {
         setContent { Themed { StorageScreen(false) } }
         listed("half_partial.png")
-        onNodeWithText("Partial 1").performClick(); waitForIdle()
+        onNodeWithText("Partial 1").performScrollTo().performClick()   // (the chips scroll in their own row); waitForIdle()
         assertEquals(0, count("whole.png"), "a complete one is filtered out")
         assertTrue(count("half_partial.png") > 0)
         tap("half_partial.png")
         assertTrue(count("Partial: 37 %") > 0, "3 of 8 parts = 37 %")
-        onNodeWithText("All 4").performClick(); waitForIdle()
+        onNodeWithText("All 4").performScrollTo().performClick(); waitForIdle()
         assertTrue(count("whole.png") > 0)
     }
 
@@ -122,6 +123,7 @@ class StorageSelectTest {
         assertTrue(count("1 chosen") > 0, "a tap toggles off")
         tap("other.txt")
         shot(onRoot().captureToImage(), "select_received_narrow_en.png")
+        onNodeWithContentDescription("Actions").performClick(); waitForIdle()   // the phone: the actions are in a menu
         onNodeWithText("Send all").performClick(); waitForIdle()
         assertEquals(setOf("note.txt", "other.txt"), TxQueue.entries.map { it.item.name }.toSet())
         assertEquals(0, count("chosen"), "picking ends after Send all")
@@ -134,6 +136,7 @@ class StorageSelectTest {
         longPress("note.txt"); onNodeWithContentDescription("Cancel").performClick(); waitForIdle()
         assertEquals(0, count("chosen")); assertTrue(File(rx, "note.txt").exists())
         longPress("note.txt"); tap("other.txt")
+        onNodeWithContentDescription("Actions").performClick(); waitForIdle()
         onNodeWithText("Delete").performClick(); waitForIdle()
         assertTrue(File(rx, "note.txt").exists(), "asked again first")
         onNodeWithText("Delete 2 for good").performClick()
@@ -180,6 +183,7 @@ class StorageSelectTest {
             longPress("live_1.wav")
             assertEquals(0, count("Send all"), "recordings are not sent")
             shot(onRoot().captureToImage(), "select_recordings_bar_en.png")
+            onNodeWithContentDescription("Actions").performClick(); waitForIdle()
             onNodeWithText("Delete").performClick(); waitForIdle()
             onNodeWithText("Delete 1 for good").performClick()
             waitUntil(timeoutMillis = 10_000) { !File(wavs, "live_1.wav").exists() }

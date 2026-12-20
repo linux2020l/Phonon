@@ -3,7 +3,6 @@ package org.phonon.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -194,6 +193,54 @@ object StorageModel {
         return f.name
     }
 
+    /**
+     * "Add" on To send (the author, 2026-12-21): the user's own files from the gallery / the
+     * file dialog. Several at once where the platform's picker allows ([UiHooks.openFiles]),
+     * else one. Each is copied (off the UI thread, through [act]) under its own name, never over
+     * a file there, and a file over [IncomingContent.MAX_BYTES] is refused with its name.
+     */
+    fun addFromPicker() {
+        val many = UiHooks.openFiles
+        if (many != null) many("*/*") { items -> if (items.isNotEmpty()) addItems(items) }
+        else UiHooks.openFile("*/*") { b, n ->
+            if (b != null) addItems(listOf(Incoming.Item(n ?: "file", b.size.toLong()) { b.inputStream() }))
+        }
+    }
+
+    private fun addItems(items: List<Incoming.Item>, dir: File = outboxDir) = act {
+        val bad = ArrayList<String>()
+        var done = 0
+        for (it in items) runCatching { copyIntoOutbox(it, dir) }.onSuccess { done++ }.onFailure { e -> bad.add(e.message ?: it.name) }
+        if (done == 0 && bad.isNotEmpty()) throw Exception(bad.first())
+        trf("Added to To send: %d", done) + if (bad.isEmpty()) "" else " (" + bad.joinToString("; ") + ")"
+    }
+
+    /** One picked item into [dir]: a stream copy (never the whole file in memory) under a hidden
+     *  name first, then renamed (as [copyToOutbox]); more than [IncomingContent.MAX_BYTES]: refused. */
+    fun copyIntoOutbox(item: Incoming.Item, dir: File = outboxDir): String {
+        if (item.size > IncomingContent.MAX_BYTES) throw IllegalArgumentException(trf("%s is larger than 100 MB: it cannot be sent", item.name))
+        dir.mkdirs()
+        val f = freeFile(dir, safeName(item.name))
+        val part = File(dir, ".copy_" + f.name)
+        try {
+            item.open().use { input ->
+                part.outputStream().use { out ->
+                    val buf = ByteArray(65536)
+                    var total = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        total += n
+                        if (total > IncomingContent.MAX_BYTES) throw IllegalArgumentException(trf("%s is larger than 100 MB: it cannot be sent", item.name))
+                        out.write(buf, 0, n)
+                    }
+                }
+            }
+            if (!part.renameTo(f)) throw java.io.IOException("cannot create ${f.name}")
+        } finally { part.delete() }
+        return f.name
+    }
+
     /** [f] as something the Transmit screen can take (read only when it is used). */
     fun incoming(f: File) = Incoming.Item(f.name, f.length()) { f.inputStream() }
 
@@ -304,27 +351,21 @@ object StorageModel {
         return gone
     }
 
-    // --- small pictures for the cards ---
+    // --- names and times ---
 
-    private const val THUMBS = 96
-    private val thumbs = object : LinkedHashMap<String, ImageBitmap>(THUMBS, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?) = size > THUMBS
-    }
+    private val LIVE = Regex("""^live_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})""")
 
-    /** A picture's thumbnail at most [px] wide or high: decoded on the caller's (not the UI)
-     *  thread, kept for the next time (at most [THUMBS], the least used goes). */
-    fun thumb(f: File, px: Int = 160): ImageBitmap? {
-        val key = "${f.path}|${f.lastModified()}|$px"
-        synchronized(thumbs) { thumbs[key]?.let { return it } }
-        if (f.length() > 30_000_000) return null                  // (not decoded to a thumb)
-        val bytes = runCatching { f.readBytes() }.getOrNull() ?: return null
-        val (w, h) = org.phonon.app.PlatformImages.bounds(bytes) ?: return null
-        var sample = 1
-        while (maxOf(w, h) / (sample * 2) >= px) sample *= 2
-        val p = org.phonon.app.PlatformImages.decode(bytes, sample) ?: return null
-        val bmp = org.phonon.app.PlatformImages.imageBitmap(p)
-        synchronized(thumbs) { thumbs[key] = bmp }
-        return bmp
+    /** When a recording STARTED: from its name live_YYYYMMDD_HHMMSS (the recorder made it when
+     *  listening began), else the file's last write minus its length (the file's time is its end). */
+    fun recordingStart(name: String, mtime: Long, seconds: Double?): Long {
+        LIVE.find(name)?.let { m ->
+            val v = m.groupValues.drop(1).map { it.toInt() }
+            runCatching {
+                return java.time.LocalDateTime.of(v[0], v[1], v[2], v[3], v[4], v[5])
+                    .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            }
+        }
+        return mtime - ((seconds ?: 0.0) * 1000).toLong()
     }
 
     /** "2.4 MB", "830 kB", "120 B". */

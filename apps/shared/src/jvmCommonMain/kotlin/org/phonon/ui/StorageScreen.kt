@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,6 +46,28 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.role
+import org.phonon.app.ThumbCache
 import org.phonon.ui2.BtnKind
 import org.phonon.ui2.Btn2
 import org.phonon.ui2.Ico
@@ -67,6 +88,8 @@ enum class StorageTab(val title: String) { Received("Received"), ToSend("To send
  *  "Trust this key" ... ), and the tab stays when the user comes back. */
 object StorageNav {
     var tab by mutableStateOf(StorageTab.Received)
+    /** How many times a list went back to its top (a new order, filter or view; the tests read it). */
+    var scrollResets = 0
 }
 
 /**
@@ -82,7 +105,7 @@ fun StorageScreen(wide: Boolean) {
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp).padding(top = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Seg2(StorageTab.entries.map { it to tr(it.title) }, StorageNav.tab, { StorageNav.tab = it; m.say("") },
-            Modifier.widthIn(max = 720.dp))
+            Modifier.widthIn(max = 720.dp), small = true)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (StorageNav.tab) {
                 StorageTab.Received -> Received(wide)
@@ -107,7 +130,8 @@ private fun Received(wide: Boolean) = ItemsTab(wide, StorageModel.received, outb
 private fun ToSend(wide: Boolean) = ItemsTab(wide, StorageModel.outbox, outbox = true)
 
 /** The list of one folder with its filters and the chosen item: Received and To send are the
- *  same screen over two folders (the actions differ). */
+ *  same screen over two folders (the actions differ; To send also has "Add"). */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ItemsTab(wide: Boolean, all: List<StorageModel.Item>, outbox: Boolean) {
     val m = StorageModel
@@ -115,21 +139,46 @@ private fun ItemsTab(wide: Boolean, all: List<StorageModel.Item>, outbox: Boolea
     var sort by rememberSaveable { mutableStateOf(StorageModel.Sort.Newest) }
     var partial by rememberSaveable { mutableStateOf(false) }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }      // a file's path
+    var viewing by rememberSaveable { mutableStateOf<String?>(null) }     // the picture open full-screen
     // the files picked by a long press (paths); it lives with this tab, so another tab starts clean
     var sel by remember { mutableStateOf(setOf<String>()) }
+    val grid = SettingsStore.current.storageView == "grid"
     val dir = if (outbox) m.outboxDir else RxModel.receivedDir
     val shown = remember(all, kind, sort, partial) { StorageModel.shown(all, kind, sort, partial) }
     val pick = shown.firstOrNull { it.file.path == chosen }
     // (a file that left the folder drops out of the selection)
     val picked = all.filter { it.file.path in sel }
+    val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
+    // a new order, filter or view starts at the top: the old position showed the middle of a
+    // different list (found on the phone walk, 2026-12-20)
+    LaunchedEffect(kind, sort, partial, grid) {
+        if (grid) gridState.scrollToItem(0) else listState.scrollToItem(0)
+        StorageNav.scrollResets++
+    }
+    fun toggle(path: String) { sel = if (path in sel) sel - path else sel + path }
+    fun tap(it: StorageModel.Item) {
+        // picking: a tap toggles; else it opens
+        if (sel.isNotEmpty()) toggle(it.file.path)
+        else if (grid && !wide && it.kind == StorageModel.Kind.Picture) viewing = it.file.path
+        else chosen = if (it.file.path == chosen) null else it.file.path
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (picked.isNotEmpty()) SelectBar(picked.size, picked.map { it.file }, canSend = true, { sel = emptySet() }) {
-            // (one queue add: the chosen ones in the order of the list)
-            TxQueue.add(shown.filter { it.file.path in sel }.map { StorageModel.incoming(it.file) })
-            m.say(TxQueue.note.ifEmpty { tr("Added to the queue") }, bad = TxQueue.note.isNotEmpty())
-            sel = emptySet()
+        // one bar height for both, so the list does not jump when picking starts
+        Box(Modifier.fillMaxWidth().height(BAR_H), contentAlignment = Alignment.CenterStart) {
+            if (picked.isNotEmpty()) SelectBar(picked.size, picked.map { it.file }, canSend = true, compact = !wide, { sel = emptySet() }) {
+                // (one queue add: the chosen ones in the order of the list)
+                TxQueue.add(shown.filter { it.file.path in sel }.map { StorageModel.incoming(it.file) })
+                m.say(TxQueue.note.ifEmpty { tr("Added to the queue") }, bad = TxQueue.note.isNotEmpty())
+                sel = emptySet()
+            }
+            else Filters(all, kind, partial, { kind = it; partial = false }, { partial = it; if (it) kind = null }, sort, { sort = it },
+                grid, { v -> SettingsStore.update { s -> s.copy(storageView = v) } })
         }
-        else Filters(all, kind, partial, { kind = it; partial = false }, { partial = it; if (it) kind = null }, sort, { sort = it })
+        if (outbox) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Btn2(tr("Add"), { m.addFromPicker() }, icon = Ico.Plus, small = true)
+            Sub(tr("your own files from the gallery or a folder"), Modifier.weight(1f))
+        }
         NoteLine()
         if (all.isEmpty()) {
             Sub(if (outbox) trf("Nothing waiting to be sent. Use Keep for later on the Transmit screen, or To send on a received item. Kept in %s", dir.path)
@@ -137,16 +186,20 @@ private fun ItemsTab(wide: Boolean, all: List<StorageModel.Item>, outbox: Boolea
             return@Column
         }
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            LazyColumn(Modifier.weight(1f).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (grid) LazyVerticalGrid(GridCells.Adaptive(if (wide) 120.dp else 100.dp), Modifier.weight(1f).fillMaxSize(), gridState,
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                gridItems(shown, key = { it.file.path }) { it ->
+                    GridCell(it, it.file.path == chosen && sel.isEmpty(), it.file.path in sel,
+                        onLong = { toggle(it.file.path) }) { tap(it) }
+                }
+                item(span = { GridItemSpan(maxLineSpan) }) { Sub(trf("In %s", dir.path), Modifier.padding(vertical = 6.dp), mono = true) }
+            }
+            else LazyColumn(Modifier.weight(1f).fillMaxSize(), state = listState, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(shown, key = { it.file.path }) { it ->
                     val open = it.file.path == chosen
                     val on = it.file.path in sel
                     ItemCard(it, open && !wide && sel.isEmpty(), open && sel.isEmpty(), outbox, on,
-                        onLong = { sel = if (on) sel - it.file.path else sel + it.file.path }) {
-                        // picking: a tap toggles; else it opens
-                        if (sel.isNotEmpty()) sel = if (on) sel - it.file.path else sel + it.file.path
-                        else chosen = if (open) null else it.file.path
-                    }
+                        onLong = { toggle(it.file.path) }, onOpen = { viewing = it.file.path }) { tap(it) }
                 }
                 item { Sub(trf("In %s", dir.path), Modifier.padding(vertical = 6.dp), mono = true) }
             }
@@ -154,19 +207,38 @@ private fun ItemsTab(wide: Boolean, all: List<StorageModel.Item>, outbox: Boolea
             if (wide) Column(Modifier.weight(1f).fillMaxSize().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (pick == null) Sub(tr("Choose an item on the left: its preview and what to do with it come here."))
-                else Detail(pick, big = true, outbox) { chosen = null }
+                else Detail(pick, big = true, outbox, onOpen = { viewing = pick.file.path }) { chosen = null }
             }
         }
     }
+    // the phone's grid has no room for a card in place: a non-picture opens in a card of its own
+    if (grid && !wide && pick != null && sel.isEmpty() && pick.kind != StorageModel.Kind.Picture) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { chosen = null }) {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(tok().surface).padding(14.dp)
+                .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ItemInfo(pick, tok().fg, tok().muted, receiverLines = 3)
+                Detail(pick, big = false, outbox, onOpen = {}) { chosen = null }
+            }
+        }
+    }
+    all.firstOrNull { it.file.path == viewing && it.kind == StorageModel.Kind.Picture }?.let {
+        PictureViewer(it, outbox) { viewing = null }
+    }
 }
 
-/** All / Pictures / Messages / Files / Voice with their counts, then the order (a tap turns it). */
+private val BAR_H = 40.dp
+
+/** All / Pictures / Messages / Files / Voice with their counts; then, apart (a divider, no chip
+ *  look), the order (a tap turns it) and the List | Grid switch. The chips scroll in a row of
+ *  their own: the order never covers one (it hid "Messages" and "Partial" on the phone). */
 @Composable
 private fun Filters(all: List<StorageModel.Item>, kind: StorageModel.Kind?, partial: Boolean,
                     onKind: (StorageModel.Kind?) -> Unit, onPartial: (Boolean) -> Unit,
-                    sort: StorageModel.Sort, onSort: (StorageModel.Sort) -> Unit) {
+                    sort: StorageModel.Sort, onSort: (StorageModel.Sort) -> Unit,
+                    grid: Boolean, onView: (String) -> Unit) {
+    val t = tok()
     val counts = remember(all) { all.groupingBy { it.kind }.eachCount() }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Chip(trf("All %d", all.size), kind == null && !partial) { onKind(null) }
             // (a kind with nothing in it is not offered: a chip that shows an empty list)
@@ -178,17 +250,38 @@ private fun Filters(all: List<StorageModel.Item>, kind: StorageModel.Kind?, part
             val np = all.count { !it.complete }
             if (np > 0 || partial) Chip("${tr("Partial")} $np", partial) { onPartial(!partial) }
         }
+        Box(Modifier.padding(horizontal = 6.dp).width(1.dp).height(24.dp).background(t.line))
         val next = StorageModel.Sort.entries[(sort.ordinal + 1) % StorageModel.Sort.entries.size]
-        Chip("⇅ " + tr(sort.label), false, onClickLabel = trf("Sort: %s", tr(next.label))) { onSort(next) }
+        Row(Modifier.heightIn(min = BAR_H).clip(RoundedCornerShape(8.dp))
+            .clickable(onClickLabel = trf("Sort: %s", tr(next.label))) { onSort(next) }.padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon2(Ico.Sort, Modifier.size(16.dp), t.accent)
+            Text(tr(sort.label) + if (sort == StorageModel.Sort.Oldest) " ↑" else " ↓", fontSize = 13.sp, color = t.accent,
+                fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+        }
+        Row(Modifier.padding(start = 2.dp).clip(RoundedCornerShape(10.dp)).border(1.dp, t.line, RoundedCornerShape(10.dp))) {
+            ViewButton(Ico.Rows, tr("List"), !grid) { onView("list") }
+            ViewButton(Ico.Grid, tr("Grid"), grid) { onView("grid") }
+        }
     }
 }
 
 @Composable
-private fun Chip(text: String, on: Boolean, onClickLabel: String? = null, onClick: () -> Unit) {
+private fun ViewButton(ico: Ico, desc: String, on: Boolean, onClick: () -> Unit) {
+    val t = tok()
+    Box(Modifier.size(width = 34.dp, height = 32.dp).background(if (on) t.accentSoft else androidx.compose.ui.graphics.Color.Transparent)
+        .clickable(onClickLabel = desc, onClick = onClick).semantics { contentDescription = desc; selected = on },
+        contentAlignment = Alignment.Center) {
+        Icon2(ico, Modifier.size(18.dp), if (on) t.accent else t.muted)
+    }
+}
+
+@Composable
+private fun Chip(text: String, on: Boolean, onClick: () -> Unit) {
     val t = tok()
     val shape = RoundedCornerShape(50)
     Box(Modifier.heightIn(min = 34.dp).clip(shape).background(if (on) t.accentSoft else t.raised)
-        .border(1.dp, if (on) t.accent else t.line, shape).clickable(onClickLabel = onClickLabel, onClick = onClick)
+        .border(1.dp, if (on) t.accent else t.line, shape).clickable(onClick = onClick)
         .padding(horizontal = 12.dp, vertical = 7.dp), contentAlignment = Alignment.Center) {
         Text(text, fontSize = 13.sp, color = if (on) t.fg else t.muted, maxLines = 1, softWrap = false,
             fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
@@ -202,11 +295,30 @@ private fun NoteLine() {
     if (m.note.isNotEmpty()) Text(m.note, fontSize = 13.sp, color = if (m.noteBad) tok().bad else tok().ok, maxLines = 2)
 }
 
+/** The name, then time · size · partial %, the receiver's line, the signer (a card, the viewer). */
+@Composable
+internal fun ItemInfo(it: StorageModel.Item, fg: Color, muted: Color, receiverLines: Int, showName: Boolean = true) {
+    val t = tok()
+    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        // one line, the middle cut (the end says modem and complete / partial); never wrapped mid-word
+        if (showName) Text(it.name, style = monoStyle(12, color = fg), maxLines = 1, softWrap = false,
+            overflow = TextOverflow.MiddleEllipsis)
+        val part = if (it.complete) "" else " · " + (it.percent?.let { p -> trf("partial %d %%", p) } ?: tr("partial"))
+        Text(stamp(it.time) + " · " + StorageModel.size(it.bytes) + part, style = monoStyle(11, color = if (it.complete) muted else t.warn),
+            maxLines = 1)
+        val meta = it.meta
+        if (meta != null && (meta.line.isNotEmpty() || meta.snrDb != null)) Text(
+            listOfNotNull(meta.line.takeIf { l -> l.isNotEmpty() }, meta.snrDb?.let { s -> String.format(Locale.US, "%.1f dB", s) })
+                .joinToString(" · "), style = monoStyle(11, color = muted), maxLines = receiverLines, overflow = TextOverflow.Ellipsis)
+        if (meta != null && meta.signer.isNotEmpty()) Signer(meta)
+    }
+}
+
 /** A card: thumb or kind icon, name, time · size · partial %, the receiver's line, the signer. */
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
 private fun ItemCard(it: StorageModel.Item, expanded: Boolean, chosen: Boolean, outbox: Boolean, selected: Boolean,
-                     onLong: () -> Unit, onTap: () -> Unit) {
+                     onLong: () -> Unit, onOpen: () -> Unit, onTap: () -> Unit) {
     val t = tok()
     val shape = RoundedCornerShape(12.dp)
     Column(Modifier.fillMaxWidth().clip(shape).background(if (selected) t.accentSoft else t.surface)
@@ -214,69 +326,106 @@ private fun ItemCard(it: StorageModel.Item, expanded: Boolean, chosen: Boolean, 
         .combinedClickable(onLongClickLabel = tr("Choose several"), onLongClick = onLong, onClick = onTap).padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Thumb(it, 52)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(it.name, style = monoStyle(12), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val part = if (it.complete) "" else " · " + (it.percent?.let { p -> trf("partial %d %%", p) } ?: tr("partial"))
-                Text(stamp(it.time) + " · " + StorageModel.size(it.bytes) + part, style = monoStyle(11, color = if (it.complete) t.muted else t.warn),
-                    maxLines = 1)
-                val meta = it.meta
-                if (meta != null && (meta.line.isNotEmpty() || meta.snrDb != null)) Text(
-                    listOfNotNull(meta.line.takeIf { l -> l.isNotEmpty() }, meta.snrDb?.let { s -> String.format(Locale.US, "%.1f dB", s) })
-                        .joinToString(" · "), style = monoStyle(11, color = t.muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (meta != null && meta.signer.isNotEmpty()) Signer(meta)
-            }
+            Thumb(it, 72)
+            // (an opened card shows the receiver's line on two lines: it was cut)
+            Box(Modifier.weight(1f)) { ItemInfo(it, t.fg, t.muted, receiverLines = if (expanded || chosen) 2 else 1) }
             if (selected) Icon2(Ico.Check, Modifier.size(24.dp), t.accent)
         }
-        if (expanded) Detail(it, big = false, outbox) { }
+        if (expanded) Detail(it, big = false, outbox, onOpen) { }
+    }
+}
+
+/** A grid tile: a square thumb (cropped) or the kind's icon with the name; a partial one has a
+ *  badge, a picked one a tint and a check mark. */
+@Composable
+@OptIn(ExperimentalFoundationApi::class)
+private fun GridCell(it: StorageModel.Item, chosen: Boolean, selected: Boolean, onLong: () -> Unit, onTap: () -> Unit) {
+    val t = tok()
+    val shape = RoundedCornerShape(10.dp)
+    Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(shape).background(t.raised)
+        .border(if (selected || chosen) 2.dp else 1.dp, if (selected || chosen) t.accent else t.line, shape)
+        .combinedClickable(onLongClickLabel = tr("Choose several"), onLongClick = onLong, onClick = onTap)
+        .semantics { contentDescription = it.name }) {
+        ThumbBox(it, Modifier.fillMaxSize(), 40, round = false)
+        if (it.kind != StorageModel.Kind.Picture) Text(it.name, Modifier.align(Alignment.BottomCenter)
+            .fillMaxWidth().padding(horizontal = 4.dp, vertical = 3.dp), style = monoStyle(10, color = t.muted), maxLines = 1,
+            softWrap = false, overflow = TextOverflow.MiddleEllipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        if (!it.complete) Box(Modifier.align(Alignment.TopStart).padding(4.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Color(0xB0000000))
+            .padding(3.dp)) { Icon2(Ico.Part, Modifier.size(14.dp), t.warn) }
+        if (selected) {
+            Box(Modifier.fillMaxSize().background(t.accent.copy(alpha = 0.25f)))
+            Box(Modifier.align(Alignment.TopEnd).padding(4.dp).clip(CircleShape).background(t.surface).padding(1.dp)) {
+                Icon2(Ico.Check, Modifier.size(22.dp), t.accent)
+            }
+        }
+    }
+}
+
+/** A small round button with its name for screen readers (and for a test: the name is also its text). */
+@Composable
+internal fun IconBtn(ico: Ico, desc: String, tint: Color = tok().fg, onClick: () -> Unit) {
+    Box(Modifier.size(BAR_H).clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = desc, role = Role.Button, onClick = onClick)
+        .semantics { contentDescription = desc }, contentAlignment = Alignment.Center) {
+        Icon2(ico, Modifier.size(22.dp), tint)
     }
 }
 
 /**
  * What replaces the filter row while files are picked: "N chosen" and the actions on all of
- * them. Deleting is asked again ("Delete N for good") and runs off the UI thread through
- * StorageModel.act (one job for all, so the 4-place action queue is not used up); so does
- * Save to gallery.
+ * them. The phone ([compact]): one line, "N chosen", a menu button (Send all, Save to gallery,
+ * Delete) and a cross; a wide window keeps the buttons in a row. Deleting is asked again
+ * ("Delete N for good") and runs off the UI thread through StorageModel.act (one job for all, so
+ * the 4-place action queue is not used up); so does Save to gallery.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SelectBar(count: Int, files: List<File>, canSend: Boolean, onCancel: () -> Unit, onSend: () -> Unit) {
+private fun SelectBar(count: Int, files: List<File>, canSend: Boolean, compact: Boolean, onCancel: () -> Unit, onSend: () -> Unit) {
     val m = StorageModel
     var asking by remember { mutableStateOf(false) }
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-        Text(trf("%d chosen", count), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = tok().fg)
+    var menu by remember { mutableStateOf(false) }
+    val gallery = UiHooks.saveToGallery
+    fun saveAll() {
+        val list = files.toList()
+        m.act {
+            var done = 0
+            try { list.forEach { f -> gallery!!(f); done++ } }
+            catch (e: Exception) { throw Exception(trf("Not saved: %s", e.message ?: e.toString()) + " (" + done + "/" + list.size + ")", e) }
+            trf("%d saved", done)
+        }
+        onCancel()
+    }
+    fun deleteAll() {
+        asking = false
+        val list = files.toList()
+        m.act {
+            val failed = list.count { f -> !StorageModel.delete(f) }
+            if (failed > 0) throw Exception(trf("Cannot delete %d files", failed))
+            trf("%d deleted", list.size)
+        }
+        onCancel()
+    }
+    val cancel = tr("Cancel")
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(trf("%d chosen", count), Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = tok().fg,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (asking) {
             Btn2(tr("Keep"), { asking = false }, small = true)
-            Btn2(trf("Delete %d for good", count), {
-                asking = false
-                val list = files.toList()
-                m.act {
-                    val failed = list.count { f -> !StorageModel.delete(f) }
-                    if (failed > 0) throw Exception(trf("Cannot delete %d files", failed))
-                    trf("%d deleted", list.size)
+            Btn2(trf("Delete %d for good", count), { deleteAll() }, kind = BtnKind.Stop, small = true)
+        } else if (compact) {
+            Box {
+                IconBtn(Ico.More, tr("Actions")) { menu = true }
+                DropdownMenu(menu, { menu = false }) {
+                    if (canSend) DropdownMenuItem({ Text(tr("Send all")) }, { menu = false; onSend() })
+                    if (canSend && gallery != null) DropdownMenuItem({ Text(tr("Save to gallery")) }, { menu = false; saveAll() })
+                    DropdownMenuItem({ Text(tr("Delete"), color = tok().bad) }, { menu = false; asking = true })
                 }
-                onCancel()
-            }, kind = BtnKind.Stop, small = true)
+            }
+            IconBtn(Ico.Close, cancel, onClick = onCancel)
         } else {
             if (canSend) Btn2(tr("Send all"), onSend, kind = BtnKind.Primary, icon = Ico.Play, small = true)
-            UiHooks.saveToGallery?.let { save ->
-                if (canSend) Btn2(tr("Save to gallery"), {
-                    val list = files.toList()
-                    m.act {
-                        var done = 0
-                        try { list.forEach { f -> save(f); done++ } }
-                        catch (e: Exception) { throw Exception(trf("Not saved: %s", e.message ?: e.toString()) + " (" + done + "/" + list.size + ")", e) }
-                        trf("%d saved", done)
-                    }
-                    onCancel()
-                }, icon = Ico.Save, small = true)
-            }
+            if (canSend && gallery != null) Btn2(tr("Save to gallery"), { saveAll() }, icon = Ico.Save, small = true)
             Btn2(tr("Delete"), { asking = true }, kind = BtnKind.Ghost, small = true)
-            // a cross, not the word: "Скасувати" pushed the bar onto a second line on a phone
-            // (its name stays for screen readers)
-            val cancel = tr("Cancel")
-            Btn2("✕", onCancel, androidx.compose.ui.Modifier.semantics { contentDescription = cancel }, small = true)
+            // a cross, not the word (its name stays for screen readers)
+            IconBtn(Ico.Close, cancel, onClick = onCancel)
         }
     }
 }
@@ -297,14 +446,22 @@ private fun Signer(meta: ItemMeta) {
     }
 }
 
-/** A picture's thumb (read off the UI thread, then kept), else the kind's icon in a box. */
+/** A picture's thumb ([sizeDp] square), else the kind's icon in a box. */
 @Composable
-internal fun Thumb(it: StorageModel.Item, sizeDp: Int) {
+internal fun Thumb(it: StorageModel.Item, sizeDp: Int) = ThumbBox(it, Modifier.size(sizeDp.dp), sizeDp)
+
+/**
+ * The thumb from [ThumbCache] (memory, else disk, else made once from the picture): asked on its
+ * own two-thread dispatcher, so a list of cards never decodes on the UI thread, and a card that
+ * scrolls away cancels its request (produceState). What is in memory shows at once.
+ */
+@Composable
+internal fun ThumbBox(it: StorageModel.Item, modifier: Modifier, iconDp: Int, round: Boolean = true) {
     val t = tok()
-    val box = Modifier.size(sizeDp.dp).clip(RoundedCornerShape(8.dp)).background(t.raised)
+    val box = modifier.then(if (round) Modifier.clip(RoundedCornerShape(8.dp)) else Modifier).background(t.raised)
     if (it.kind == StorageModel.Kind.Picture) {
-        val img by produceState<ImageBitmap?>(null, it.file.path, it.time) {
-            value = withContext(Dispatchers.IO) { runCatching { StorageModel.thumb(it.file) }.getOrNull() }
+        val img by produceState<ImageBitmap?>(ThumbCache.peek(it.file), it.file.path, it.time) {
+            if (value == null) value = withContext(ThumbCache.dispatcher) { runCatching { ThumbCache.thumb(it.file) }.getOrNull() }
         }
         img?.let { b -> Image(b, it.name, box, contentScale = ContentScale.Crop); return }
     }
@@ -315,21 +472,39 @@ internal fun Thumb(it: StorageModel.Item, sizeDp: Int) {
             StorageModel.Kind.Message -> Ico.File
             StorageModel.Kind.File -> Ico.File
         }
-        Icon2(ico, Modifier.size((sizeDp / 2).dp), if (it.complete) t.muted else t.warn)
+        Icon2(ico, Modifier.size((iconDp / 2).dp), if (it.complete) t.muted else t.warn)
     }
 }
 
-/** The chosen item: a large preview (a picture, a message's text) and what can be done. */
+/** The chosen item: a large preview (a picture, a message's text) and what can be done. A tap
+ *  on a picture opens it full-screen ([onOpen]). */
 @Composable
-private fun Detail(it: StorageModel.Item, big: Boolean, outbox: Boolean, onGone: () -> Unit) {
+private fun Detail(it: StorageModel.Item, big: Boolean, outbox: Boolean, onOpen: () -> Unit, onGone: () -> Unit) {
     val t = tok()
     when (it.kind) {
         StorageModel.Kind.Picture -> {
-            val img by produceState<ImageBitmap?>(null, it.file.path, it.time) {
-                value = withContext(Dispatchers.IO) { runCatching { StorageModel.thumb(it.file, if (big) 1200 else 640) }.getOrNull() }
+            // the preview's room is kept from the first frame (its shape from the thumb in memory,
+            // else 4:3): the big picture arriving later changes nothing around it. At most 60 % of
+            // the window's height.
+            val windowH = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+            val maxH = if (windowH > 0.dp) windowH * 0.6f else 400.dp
+            val aspect = remember(it.file.path, it.time) { ThumbCache.aspect(it.file) ?: (4f / 3f) }
+            var big by remember(it.file.path, it.time) { mutableStateOf<ImageBitmap?>(null) }
+            LaunchedEffect(it.file.path, it.time) {
+                big = withContext(ThumbCache.dispatcher) { runCatching { ThumbCache.preview(it.file, 1280) }.getOrNull() }
             }
-            img?.let { b -> Image(b, it.name, Modifier.fillMaxWidth().heightIn(max = if (big) 640.dp else 320.dp)
-                .clip(RoundedCornerShape(8.dp)).background(t.scope), contentScale = ContentScale.Fit) }
+            val img = big ?: ThumbCache.peek(it.file)
+            BoxWithConstraints(Modifier.fillMaxWidth().heightIn(max = maxH).aspectRatio(aspect).clip(RoundedCornerShape(8.dp)).background(t.scope)
+                .clickable(onClickLabel = tr("Open full screen"), onClick = onOpen), contentAlignment = Alignment.Center) {
+                val b = img
+                // a small picture is enlarged by a whole factor (144 px: 4-6x), a big one fits the box
+                // (full width, at most 60 % of the window's height); the placeholder (a thumb) just fills it
+                val sharp = b != null && big != null
+                if (b != null) Image(b, it.name, Modifier.fillMaxSize(),
+                    contentScale = if (sharp) PixelFit else ContentScale.Fit,
+                    filterQuality = if (sharp) fitQuality(b.width.toFloat(), b.height.toFloat(),
+                        constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat()) else FilterQuality.Medium)
+            }
         }
         StorageModel.Kind.Message -> {
             // (a message is small; a big .txt someone sent as a file shows its start)
@@ -349,7 +524,6 @@ private fun Detail(it: StorageModel.Item, big: Boolean, outbox: Boolean, onGone:
              else it.percent?.let { p -> trf("Partial: %d %%", p) } ?: tr("Partial"),
             fontSize = 13.sp, color = t.warn)
     }
-    if (big) Text(it.name, style = monoStyle(12), modifier = Modifier.fillMaxWidth())
     Actions(it.file, it.kind, onGone, outbox = outbox)
 }
 
@@ -362,7 +536,7 @@ private fun readStart(f: File, chars: Int): String = f.bufferedReader().use { r 
 /** Send (to Transmit), Add to queue / To send, Save to gallery, Share / Show in folder, Play, Delete (asked again). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Actions(f: File, kind: StorageModel.Kind?, onGone: () -> Unit, decode: Boolean = false, outbox: Boolean = false) {
+internal fun Actions(f: File, kind: StorageModel.Kind?, onGone: () -> Unit, decode: Boolean = false, outbox: Boolean = false) {
     val m = StorageModel
     var asking by remember(f.path) { mutableStateOf(false) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -427,10 +601,12 @@ private fun Recordings(wide: Boolean) {
     val picked = all.filter { it.file.path in sel }
     val limit = SettingsStore.current.recordingsLimitGb
     Column(Modifier.widthIn(max = 720.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (picked.isNotEmpty()) SelectBar(picked.size, picked.map { it.file }, canSend = false, { sel = emptySet() }) { }
-        else Text(if (limit > 0) trf("%d recordings · %s of %s", all.size, StorageModel.size(all.sumOf { it.bytes }), "$limit GB")
+        Box(Modifier.fillMaxWidth().height(BAR_H), contentAlignment = Alignment.CenterStart) {
+            if (picked.isNotEmpty()) SelectBar(picked.size, picked.map { it.file }, canSend = false, compact = !wide, { sel = emptySet() }) { }
+            else Text(if (limit > 0) trf("%d recordings · %s of %s", all.size, StorageModel.size(all.sumOf { it.bytes }), "$limit GB")
                   else trf("%d recordings · %s · no limit", all.size, StorageModel.size(all.sumOf { it.bytes })),
             style = monoStyle(12, color = t.muted))
+        }
         NoteLine()
         if (all.isEmpty()) {
             Sub(trf("No recordings. With Settings → Save audio on, each listening is recorded into %s", RxModel.recordDir.path))
@@ -452,8 +628,8 @@ private fun Recordings(wide: Boolean) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Icon2(Ico.Wave, Modifier.size(22.dp), t.muted)
                         Column(Modifier.weight(1f)) {
-                            Text(r.file.name, style = monoStyle(12), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(stamp(r.time) + " · " + (r.seconds?.let { StorageModel.duration(it) } ?: "?") + " · " +
+                            Text(r.file.name, style = monoStyle(12), maxLines = 1, softWrap = false, overflow = TextOverflow.MiddleEllipsis)
+                            Text(stamp(StorageModel.recordingStart(r.file.name, r.time, r.seconds)) + " · " + (r.seconds?.let { StorageModel.duration(it) } ?: "?") + " · " +
                                 StorageModel.size(r.bytes), style = monoStyle(11, color = t.muted), maxLines = 1)
                         }
                         if (on) Icon2(Ico.Check, Modifier.size(24.dp), t.accent)

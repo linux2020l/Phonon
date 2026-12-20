@@ -113,14 +113,28 @@ fun AppTextButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: B
 fun <T> Dropdown(label: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit,
                  enabled: Boolean = true) {
     var open by remember { mutableStateOf(false) }
-    ExposedDropdownMenuBox(expanded = open && enabled, onExpandedChange = { if (enabled) open = it }) {
-        OutlinedTextField(options.firstOrNull { it.first == selected }?.second ?: selected.toString(), {},
-            readOnly = true, enabled = enabled, label = { Text(label) }, singleLine = true,
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) }, shape = BTN_SHAPE,
-            modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled))
-        ExposedDropdownMenu(expanded = open && enabled, onDismissRequest = { open = false }) {
-            options.forEach { (v, text) ->
-                DropdownMenuItem(text = { Text(text) }, onClick = { onSelect(v); open = false })
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val style = androidx.compose.material3.LocalTextStyle.current
+    androidx.compose.foundation.layout.BoxWithConstraints {
+        // The field draws its value on one line and cuts it hard ("Microphone mode" showed a half
+        // letter): shorten it to what fits, with "…". The room is the width less the field's start
+        // padding and its arrow (~16 + 56 dp).
+        val room = with(androidx.compose.ui.platform.LocalDensity.current) { (maxWidth - 72.dp).roundToPx() }.coerceAtLeast(20)
+        val full = options.firstOrNull { it.first == selected }?.second ?: selected.toString()
+        val value = remember(full, room, style) {
+            val r = measurer.measure(full, style, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Clip,
+                constraints = androidx.compose.ui.unit.Constraints(maxWidth = room))
+            if (!r.hasVisualOverflow) full else full.take((r.getOffsetForPosition(androidx.compose.ui.geometry.Offset(room - 12f, 1f)) - 1).coerceAtLeast(1)).trimEnd() + "…"
+        }
+        ExposedDropdownMenuBox(expanded = open && enabled, onExpandedChange = { if (enabled) open = it }) {
+            OutlinedTextField(value, {},
+                readOnly = true, enabled = enabled, label = { Text(label) }, singleLine = true,
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) }, shape = BTN_SHAPE,
+                modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled))
+            ExposedDropdownMenu(expanded = open && enabled, onDismissRequest = { open = false }) {
+                options.forEach { (v, text) ->
+                    DropdownMenuItem(text = { Text(text) }, onClick = { onSelect(v); open = false })
+                }
             }
         }
     }

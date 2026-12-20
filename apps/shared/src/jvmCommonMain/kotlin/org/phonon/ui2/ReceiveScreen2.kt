@@ -289,7 +289,8 @@ private fun Saved() {
             val pic = Regex("""\.(webp|png|jpe?g)$""", RegexOption.IGNORE_CASE).containsMatchIn(it.name)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon2(if (pic) Ico.Img else Ico.File, Modifier.size(16.dp), if (it.ok) t.ok else t.warn)
-                Text(it.name, style = monoStyle(12), modifier = Modifier.weight(1f))
+                Text(it.name, style = monoStyle(12), modifier = Modifier.weight(1f), maxLines = 1, softWrap = false,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.MiddleEllipsis)
                 if (voice) Icon2(Ico.Play, Modifier.size(28.dp).clip(RoundedCornerShape(6.dp))
                     .clickable { UiHooks.playAudio(java.io.File(RxModel.receivedDir, it.name).path) }.padding(5.dp), t.accent)
             }

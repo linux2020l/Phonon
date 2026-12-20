@@ -57,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.TextUnit
 import org.phonon.app.fontFromBytes
 import org.phonon.ui.LocalSignal
 import org.phonon.ui.RxModel
@@ -174,6 +175,12 @@ enum class Ico(val stroke: Float, vararg val paths: Pair<String, Boolean>) {
     File(1.8f, "M6 2h8l5 5v15H6z" to false, "M14 2v5h5" to false),
     Chev(2.4f, "M9 4.5l7.5 7.5-7.5 7.5" to false),
     Wave(2f, "M3 12h3l3-7 4 14 3-7h5" to false),
+    Trash(2f, "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" to false),
+    Sort(2f, "M8 4v16M4 16l4 4 4-4M16 20V4M12 8l4-4 4 4" to false),
+    Rows(2f, "M8 6h13M8 12h13M8 18h13M3.5 6h.5M3.5 12h.5M3.5 18h.5" to false),
+    Grid(2f, "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" to false),
+    Close(2.4f, "M6 6l12 12M18 6L6 18" to false),
+    More(2f, "M12 5v.5M12 12v.5M12 19v.5" to false),
     ;
     /** Parsed once (paths are only read when drawn). */
     internal val parsed: List<Pair<Path, Boolean>> by lazy {
@@ -327,7 +334,8 @@ fun Btn2(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, kind:
 
 /** One of a few (.seg): a raised track, the chosen one lifted onto the surface. */
 @Composable
-fun <T> Seg2(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
+fun <T> Seg2(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier,
+             small: Boolean = false) {
     val t = tok()
     Row(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(t.raised).border(1.dp, t.line, RoundedCornerShape(12.dp))
         .padding(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -336,9 +344,10 @@ fun <T> Seg2(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit,
             val shape = RoundedCornerShape(9.dp)
             Box(Modifier.weight(1f).heightIn(min = 42.dp).clip(shape)
                 .then(if (on) Modifier.background(t.surface).border(1.dp, t.line, shape) else Modifier)
-                .clickable { onSelect(v) }.padding(horizontal = 6.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+                .clickable { onSelect(v) }.padding(horizontal = if (small) 2.dp else 6.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+                // small: the Storage tabs (four on a phone: "Recordings" was cut to "Recordi…" at 15 sp)
                 Text(label, color = if (on) t.fg else t.muted, fontWeight = FontWeight.Medium, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
+                    fontSize = if (small) 13.sp else TextUnit.Unspecified, overflow = TextOverflow.Ellipsis)
             }
         }
     }

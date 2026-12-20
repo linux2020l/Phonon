@@ -135,7 +135,8 @@ internal fun TransmitPhone() =
 private fun TransmitButton(modifier: Modifier) {
     val t = TxModel
     val (label, usable) = t.mainButton()
-    val air = (t.airtimes[t.modem] ?: t.airtime).takeIf { it > 0 }
+    // (nothing to send, no time: a disabled Transmit on File / Text without content said "~28 s")
+    val air = (t.airtimes[t.modem] ?: t.airtime).takeIf { it > 0 && t.hasSource() }
     // 60 dp: Listen's height (Btn2 xl), so the two main buttons sit level (the author, 2026-12-20)
     AppButton(onClick = { t.mainAction() }, enabled = usable, modifier = modifier.height(60.dp)) {
         Text(label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -631,7 +632,8 @@ internal fun AirtimeCell(seconds: Double?, pending: Boolean, pulse: () -> Float,
     val waiting = seconds == null && pending
     Text(seconds?.let { airtimeText(it) } ?: if (pending) "…" else "—",
         modifier.graphicsLayer { alpha = if (waiting) pulse() else 1f },
-        fontSize = size, fontFamily = FontFamily.Monospace, textAlign = TextAlign.End)
+        // (a proportional font with tabular digits: the monospace font made "28 s" look like "28  s")
+        fontSize = size, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"), textAlign = TextAlign.End)
 }
 
 /**
