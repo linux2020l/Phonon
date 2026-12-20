@@ -138,12 +138,20 @@
    "fsk64  (0.188 kbit/s, ~496 s/4 kB)"
   ],
   [
+   "room-fsk64",
+   "room-fsk64  (0.125 kbit/s, ~724 s/4 kB)"
+  ],
+  [
    "ultra-fsk256",
    "ultra-fsk256  (0.062 kbit/s, ~1522 s/4 kB)"
   ],
   [
    "fsk256",
    "fsk256  (0.062 kbit/s, ~1522 s/4 kB)"
+  ],
+  [
+   "room-fsk256",
+   "room-fsk256  (0.047 kbit/s, ~1979 s/4 kB)"
   ],
   [
    "air-analog",
@@ -299,6 +307,16 @@
    "description": "OFDM BPSK (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms",
    "info": "OFDM BPSK (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms\nFEC by default: ldpc12, air header, depth 4, repair 10%\nthe most robust mode in a reverberant room: the only one that decoded at ~2 m"
   },
+  "room-fsk256": {
+   "analog": false,
+   "description": "256-FSK hopping over 4 groups of 64 tones (room), 7.8 baud, tones 500-2500 Hz, constant envelope; the echo gathered (RAKE), Costas sync",
+   "info": "256-FSK hopping over 4 groups of 64 tones (room), 7.8 baud, tones 500-2500 Hz, constant envelope; the echo gathered (RAKE), Costas sync\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL: the most robust in an echoing room, even through walls (simulated on measured rooms, DESIGN E74); a block lasts 47 s; not tested live yet"
+  },
+  "room-fsk64": {
+   "analog": false,
+   "description": "64-FSK hopping over 4 groups of 16 tones (room), 31.25 baud, tones 500-2500 Hz, constant envelope; the echo gathered (RAKE), Costas sync",
+   "info": "64-FSK hopping over 4 groups of 16 tones (room), 31.25 baud, tones 500-2500 Hz, constant envelope; the echo gathered (RAKE), Costas sync\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL: speaker -> mic across an echoing room, where fsk64 fails on the echo: uses the echo instead (simulated on measured rooms, DESIGN E74); a block lasts 17 s; not tested live yet"
+  },
   "room-qpsk": {
    "analog": false,
    "description": "OFDM QPSK (room), 416 carriers x 12.5 Hz, 800-5988 Hz, prefix 45 ms",
@@ -355,6 +373,6 @@
    "info": "OFDM QPSK (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc12, robust header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound, twice ultra-bpsk's speed"
   }
  },
- "rx_version": "RX-45",
- "tx_version": "TX-25"
+ "rx_version": "RX-46",
+ "tx_version": "TX-26"
 }

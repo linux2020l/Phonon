@@ -285,23 +285,30 @@ object TxModel {
     // 2026-12-10), the analog line scan last
     private val modulationFolders = listOf("4096QAM", "1024QAM", "256QAM", "64QAM", "16QAM", "QPSK", "BPSK", "FSK", "Analog")
 
-    /** An FSK modem: fsk4, the M-FSK family fsk16 / fsk64 / fsk256 (mfsk.rs) and its
-     *  ultrasonic variant ultra-fsk16 / -fsk64 / -fsk256. */
+    /** An FSK modem: fsk4, the M-FSK family fsk16 / fsk64 / fsk256 (mfsk.rs), its
+     *  ultrasonic variant ultra-fsk16 / -fsk64 / -fsk256 and its room variant room-fsk64 /
+     *  -fsk256 (PROTOCOL 19.7). */
     internal fun isFsk(id: String): Boolean = FSK_ID.matches(id)
-    private val FSK_ID = Regex("(ultra-)?fsk\\d+")
+    private val FSK_ID = Regex("(ultra-|room-)?fsk\\d+")
 
     /** An FSK modem's name in capitals: "fsk16" -> "FSK16"; an ultrasonic one with [prefix]
      *  before it ("ultra-FSK16" in the lists, "Ultra FSK16" in the FSK folder, nothing in the
      *  Ultrasound folder, whose title says it). */
-    internal fun fskName(id: String, prefix: String): String =
-        if (id.startsWith("ultra-")) prefix + id.removePrefix("ultra-").uppercase() else id.uppercase()
+    internal fun fskName(id: String, prefix: String): String = when {
+        id.startsWith("ultra-") -> prefix + id.removePrefix("ultra-").uppercase()
+        // the room variant the same way: "room-FSK64" in the lists, "Room FSK64" in the FSK
+        // folder, nothing in the Room folder ([prefix] names the ultra one: said for room)
+        id.startsWith("room-") -> prefix.replace("ultra", "room").replace("Ultra", "Room") + id.removePrefix("room-").uppercase()
+        else -> id.uppercase()
+    }
 
     /** The channel folder of a Phonon modem: every audible FSK and narrow = Radio, every
-     *  ultra (its FSK too) = Ultrasound, air (with lo64 and the analog line scan) = Close range. */
+     *  ultra (its FSK too) = Ultrasound, every room (its FSK too, room-fsk*) = Room, air (with
+     *  lo64 and the analog line scan) = Close range. */
     private fun channelOf(id: String): String = when {
         id.startsWith("ultra-") -> "ultra"
-        isFsk(id) || id.startsWith("narrow-") -> "radio"
         id.startsWith("room-") -> "room"
+        isFsk(id) || id.startsWith("narrow-") -> "radio"
         else -> "close"
     }
 

@@ -525,9 +525,18 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   Also: `mfsk_hint` faster (~20 min -> ~3-5 min, not measured): the corpus' true block
   starts saved once, later runs score hints only (no LDPC); `signal` with the sent mode's
   detector only.
-  **Echo-resistant modems: frequency hopping, the echo used (RAKE)** (the author
-  2026-12-20, NEXT, a new session; design first, prior art first: JANUS (NATO, FH-BFSK, 13
-  hops), WHOI Micromodem FH-FSK): (1) measure the room's power-delay profile and the energy
+  **Echo-resistant modems: frequency hopping, the echo used (RAKE)** — **DONE as an
+  experiment 2026-12-20 night** (the author's overnight mandate; DECISIONS B20, PROTOCOL
+  19.7, DESIGN E74; TX-26 / RX-46): room-fsk64 / room-fsk256, the room block (4 contiguous
+  tone groups, p mod 4; SF - 2 bits a symbol; the echo profile from the block's own Costas
+  cells; a RAKE over 4 symbols). Left: (a) live (laptop -> phone at the far end of a room,
+  run 36's place: fsk64 against room-fsk64, then three rooms); (b) a SHORT room block
+  (short192 + hopping: a text in ~5.5 s on room-fsk64 instead of 17 s; a fourth Costas set);
+  (c) SF 7 (hop128/4c: -8 dB in every measured room at 78 bit/s raw, between the two; a new
+  detector size); (d) K per room (the echo profile says how long: K = 8 gained 2 dB through
+  three rooms); (e) the room OFDM modems redone on these measurements (item below). The
+  original plan, kept for the record (the author 2026-12-20, prior art first: JANUS (NATO,
+  FH-BFSK, 13 hops), WHOI Micromodem FH-FSK): (1) measure the room's power-delay profile and the energy
   share in 1..4 symbols on run 30 / 31 (IRs, recordings); the simulator's room channel
   calibrated on run 31 (E68); (2) the echo item above (RX only); (3) an experimental
   `fsk16-hop`: consecutive symbols use disjoint tone groups (a group again only after K

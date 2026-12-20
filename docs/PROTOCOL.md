@@ -1002,12 +1002,14 @@ All computed by running the reference code (the Rust core), never typed in:
   modem (5 "Which"; TX-7), the M-FSK modems (19: a description, one block's 127 message
   bytes with header C, its frame's tone numbers for each SF, the fsk16 block's audio; the
   short block: KOI8-U's upper half, a record in each charset, its frame for each SF and its
-  fsk16 audio, 19.5). Bytes as SHA-256 + the
+  fsk16 audio, 19.5; the room block: that message's frame on room-fsk64 / -fsk256 and the
+  room-fsk64 audio, 19.7). Bytes as SHA-256 + the
   first bytes; signals as SHA-256 of round(x * 2^24) (int32) + the first samples.
 - An independent implementation from this document's text: `python/tests/test_spec.py`
   (a black-and-white stream encoded from 10.3's text, regular LDPC H and encoder, the 5G NR bit layout and rate matching with every redundancy version, fountain, packet, header with own CRC-16 and RS, the robust header's
   hopping 4-FSK and `fsk4`, OFDM blocks, preambles, the M-FSK message, frames and fsk16
-  audio of 19, the short block's record, KOI8-U, frames and fsk16 audio of 19.5), compared with the core.
+  audio of 19, the short block's record, KOI8-U, frames and fsk16 audio of 19.5, the room
+  block's frames and room-fsk64 audio of 19.7), compared with the core.
 - sealed blob and signed v2 blob: the core's libsodium vectors (`crypto.rs`, `signing.rs`)
   and `python/tests/test_core_checks.py` (both ways with PyNaCl, an independent libsodium
   binding: layout and signature).
@@ -1031,7 +1033,7 @@ All computed by running the reference code (the Rust core), never typed in:
 8. **Round-half-even** in the reference: on-air values use integer formulas since
    2026-11-26 (3.2, 10, 12); a new `round()` on an on-air value is a bug.
 
-## 19. The M-FSK modems (`mfsk.rs`, `stream_mfsk.rs`; fsk16 / 64 / 256 and ultra-fsk*, experimental)
+## 19. The M-FSK modems (`mfsk.rs`, `stream_mfsk.rs`; fsk16 / 64 / 256, ultra-fsk* and room-fsk*, experimental)
 
 A family of slow, robust modems for radios and HF (ROADMAP 4, DESIGN E59, E60, DECISIONS
 B19). **Experimental**: the definition may still change (16.2a). It has **no preamble,
@@ -1049,8 +1051,9 @@ receiver can begin at any block.
 
 The ids 200, 201, 202 (16.2a) name the modems to the apps only: **no id is on air** (the
 symbol length and the Costas arrays name the mode). Band 500-2500 Hz for every SF. The
-ultrasonic variant ultra-fsk16 / -fsk64 / -fsk256 (ids 203, 204, 205): 19.6. Not
-fldigi's MFSK16 / MFSK32 (narrow, other spacing): no compatibility.
+ultrasonic variant ultra-fsk16 / -fsk64 / -fsk256 (ids 203, 204, 205): 19.6. The room
+variant room-fsk64 / -fsk256 (ids 206, 207), its data symbols hopping over 4 tone groups for
+a room's echo: 19.7. Not fldigi's MFSK16 / MFSK32 (narrow, other spacing): no compatibility.
 
 ### 19.2 Block (normative)
 
@@ -1118,14 +1121,16 @@ received from any one of its blocks.
   1.9 s), else the group is tried as above without them.
   Noncoherent soft bits with local signal and noise levels (E60), the noise level per
   tone since RX-44 (DESIGN E71: the colour over +-125 Hz and the block, a narrow line over
-  ~0.5 s; a carrier in band is one lost tone, white noise unchanged). A candidate whose block
+  ~0.5 s; a carrier in band is one lost tone, white noise unchanged); since RX-46 a tone's
+noise level is at least the symbol's signal / 100 (a 20 dB ceiling, DESIGN E74: an echo or
+a leakage 20-35 dB under a strong signal made confident wrong decisions). A candidate whose block
   does not decode with the offset line is decoded once more (since RX-42) with a
   per-symbol offset within +-40 Hz of the line, chosen by dynamic programming over the
   block (each symbol scored by its known or strongest tone at quarter-bin steps, over the
   local noise; penalty 0.005 per (Hz change)^2 between symbols; DESIGN E67): a moving
   phone's Doppler (ultra-fsk64 on +-5 cm at 1 Hz: -8.0 -> -11.1 dB).
-- Two templates on the same spectrogram (since RX-39): the long block's arrays and the
-  short block's (19.5), each scoring a frame once its own block's frames are heard (a short
+- Two templates on the same spectrogram (since RX-39; three at SF 6 / 8 since RX-46, the
+  room block's, 19.7): the long block's arrays and the short block's (19.5), each scoring a frame once its own block's frames are heard (a short
   block followed by silence is not kept waiting for a long block's length), each with its
   own candidates and groups (half its own block). A decoded block of either kind makes no
   new candidates of either over its span, and the other kind's candidates inside it are
@@ -1244,3 +1249,51 @@ them (17.5 kHz is far outside its low-pass), the ultra one never hears fsk16 / 6
 
 Locked by the vector `ultra_fsk16_short_block` (the fsk16 short block of 19.5's KOI8-U
 record, shifted up, no pilot).
+
+### 19.7 The room block: room-fsk64 / -fsk256 (normative)
+
+For a speaker and a microphone in a room (DESIGN E74, DECISIONS B20): a room's echo lasts
+~50-100 ms, longer than fsk64's 32 ms symbol, so the previous symbol's tone rings into the
+next one (live run 36, the far end of a room: fsk64 26-38 % symbol errors, 61-86 % of them
+that echo). The room block moves consecutive symbols to different tone groups, so the echo
+of a symbol lies on tones no other symbol uses for the next 3 symbols, and the receiver adds
+that echo to the symbol instead of fighting it. The tones, modulation, header C and packet
+of 19.2 / 19.3, one ldpc12 codeword, with three differences:
+
+- **tone groups**: frame symbol p (0-based, the arrays counted) belongs to group
+  g = p mod 4, the tones g M / 4 .. (g + 1) M / 4 - 1 (a contiguous quarter of the band).
+  A data symbol carries SF - 2 bits: air bits i = k (SF - 2) .. (k + 1)(SF - 2) - 1 of data
+  symbol k, MSB first, are a Gray label of SF - 2 bits; its tone is g M / 4 + s with
+  gray(s) = the label, g the group of the symbol's frame position. The Costas symbols keep
+  their tones of 19.2 (floor((2 c + 1) M / 14), any group);
+- **N = ceil(2040 / (SF - 2)) data symbols** (510 / 340), the interleaver of 19.2 (over
+  0..2040, the same seed), a quarter after each array as 19.2;
+- **its own 4 Costas arrays**, in frame order (2, 6, 0, 3, 5, 4, 1), (3, 0, 1, 6, 2, 5, 4),
+  (6, 4, 1, 5, 0, 3, 2), (5, 3, 4, 0, 2, 1, 6): with the long and short blocks' at most 4
+  of 28 cells coincide at any shift (DESIGN E74, E65's method). They tell the receiver
+  which block it hears. SF 4 has no room block (its 8 ms symbols' echo outlasts 4 symbols:
+  E74).
+
+| modem | SF | id | symbols | block | net data rate | threshold, 3 kHz (white, RX-46) |
+|---|---|---|---|---|---|---|
+| room-fsk64 | 6 | 206 | 538 | 17.216 s | 50.2 bit/s | -12 dB (in a room, E74: -4 dB at 2-3 m and through three rooms, where fsk64 fails) |
+| room-fsk256 | 8 | 207 | 368 | 47.104 s | 18.3 bit/s | -17 dB (in a room, E74: -10 dB) |
+
+Receiver behaviour (reference, since RX-46): the room template is a third one in the SF's
+detector (19.4). For a candidate: every frame symbol's M tone powers and 3 symbols after
+the block (their echo); the room's echo profile w[d], d = 0..3, from the block's own 28
+Costas cells (known tones, all different within an array): the power on a cell's tone d
+symbols after it, less the noise (a row's median / ln 2), summed, over the same at the cell,
+w[0] = 1, each clamped to 0..1; then for each data symbol at frame position p (group g) and
+tone s of its group the sum over d of w[d] x power[p + d][g M / 4 + s] (a noncoherent RAKE),
+and 19.4's soft bits on those M / 4 values (the symbol time and spacing of the SF). No
+Doppler tracker (the room block is audible, a still device's). A clean channel measures
+w ~ (1, 0, 0, 0): the plain detector.
+
+Transmitter policy: a room modem sends every content in room blocks (a text that fits a
+record too: the short block has no echo defence); otherwise as 19.4 (repair 10 %, the end
+sound).
+
+Locked by the vectors `room-fsk64_symbols`, `room-fsk256_symbols` (19.3's vector message
+as a room block's frame) and `room_fsk64_block` (its audio); rebuilt from this text by
+`python/tests/test_spec.py`.

@@ -39,7 +39,11 @@ class ModemFoldersTest {
         assertEquals(fsk.sorted(), radio.takeLast(4).sorted())
         assertEquals("fsk256", radio.last())
         assertEquals(radio[radio.size - 4], t.fskLineBefore(fs[0]))
-        assertNull(t.fskLineBefore(fs[1]))                  // no FSK in Room: no line
+        // the room FSK (PROTOCOL 19.7) in Room, after its OFDM, the line above them
+        val room = fs[1].modems.map { it.id }
+        val rfsk = listOf("room-fsk64", "room-fsk256")
+        assertEquals(rfsk, room.takeLast(2))
+        assertEquals("room-fsk64", t.fskLineBefore(fs[1]))
         // the ultrasonic FSK in Ultrasound, after its OFDM, the line above them too
         val ultra = fs[3].modems.map { it.id }
         val ufsk = listOf("ultra-fsk16", "ultra-fsk64", "ultra-fsk256")
@@ -50,7 +54,7 @@ class ModemFoldersTest {
         assertEquals("mod:4096QAM", byMod.first().key)      // densest first, as the modes inside
         assertEquals("mod:Analog", byMod.last().key)
         val fskFolder = byMod.first { it.key == "mod:FSK" }
-        assertEquals((fsk + ufsk).sorted(), fskFolder.modems.map { it.id }.sorted())
+        assertEquals((fsk + ufsk + rfsk).sorted(), fskFolder.modems.map { it.id }.sorted())
         assertNull(t.fskLineBefore(fskFolder))              // all FSK: no line
         assertTrue("air-1024qam-lo64" in byMod.first { it.key == "mod:1024QAM" }.modems.map { it.id })
         assertTrue(t.folders("sstv", Settings())!!.size >= 8)  // Martin, Scottie, PD, ...
@@ -116,6 +120,9 @@ class ModemFoldersTest {
         assertEquals("FSK64", name(ch, "ch:ultra", "ultra-fsk64"))
         assertEquals("Ultra FSK64", name(mod, "mod:FSK", "ultra-fsk64"))
         assertEquals("ultra-FSK16", t.modems.first { it.id == "ultra-fsk16" }.listName)
+        assertEquals("FSK64", name(ch, "ch:room", "room-fsk64"))
+        assertEquals("Room FSK256", name(mod, "mod:FSK", "room-fsk256"))
+        assertEquals("room-FSK64", t.modems.first { it.id == "room-fsk64" }.listName)
         assertEquals("1024QAM lo64", name(ch, "ch:close", "air-1024qam-lo64"))
         assertEquals("Room", name(mod, "mod:4096QAM", "room-4096qam"))
         assertEquals("Air lo64", name(mod, "mod:1024QAM", "air-1024qam-lo64"))

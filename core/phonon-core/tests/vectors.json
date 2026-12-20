@@ -495,6 +495,26 @@
   "len": 18720,
   "sha256": "b7fde111b48251c5e4a59f8813f0502d20a6e07661f8cc52835e0d5d90277c1e"
  },
+ "room-fsk256_symbols": {
+  "head": "005b00ed0012008000c900a4003600c6",
+  "len": 736,
+  "sha256": "c1ac90211caa934f2414f674161614a355de125c2605ac405e329d8d1c7a9885"
+ },
+ "room-fsk64_symbols": {
+  "head": "0016003b0004002000320029000d0031",
+  "len": 1076,
+  "sha256": "52367e043fb8a5685865bc3733d39fc077de217974e0ce3d2e7f77f42fc83903"
+ },
+ "room_fsk64_block": {
+  "head": [
+   0.0,
+   0.001057631,
+   0.004072514,
+   0.008581527
+  ],
+  "len": 826368,
+  "sha256": "858d9d32fbb04eefb3295366b060ba6ee821f8093efa46ac55f3d2224a7ccd8f"
+ },
  "ultra_fsk16_short_block": {
   "head": [
    4.136e-6,

@@ -83,25 +83,51 @@ pub const COSTAS_SHORT: [[u8; 7]; N_ARRAYS] = [
     [4, 6, 3, 2, 0, 5, 1],
     [1, 5, 0, 2, 3, 6, 4],
 ];
+/// The room block's 4 arrays (DESIGN E74, E65's coordinate descent with the long and short
+/// sets fixed: at most 4 of 28 cells coincide at any shift between a room template and a
+/// long or short block, or a room block shifted against two room blocks back to back).
+pub const COSTAS_ROOM: [[u8; 7]; N_ARRAYS] = [
+    [2, 6, 0, 3, 5, 4, 1],
+    [3, 0, 1, 6, 2, 5, 4],
+    [6, 4, 1, 5, 0, 3, 2],
+    [5, 3, 4, 0, 2, 1, 6],
+];
 pub const K: usize = 7;
 pub const N_ARRAYS: usize = 4;
 pub const SFS: [u32; 3] = [4, 6, 8];
+/// The room block's tone groups (PROTOCOL 19.7): frame symbol p sends in group p mod 4, a
+/// contiguous quarter of the M tones, so the echo of the last 3 symbols lies on tones no
+/// data symbol uses now, and the receiver adds it (DESIGN E74).
+pub const ROOM_GROUPS: usize = 4;
+/// The SFs that have a room block (E74: at SF 4 the 8 ms symbols' echo outlasts 4 symbols).
+pub const ROOM_SFS: [u32; 2] = [6, 8];
 
-/// The two blocks of PROTOCOL 19: the long one (any content, 19.2 / 19.3) and the short one
-/// (a compact text record, 19.5). The receiver tells them by their Costas arrays.
+/// The blocks of PROTOCOL 19: the long one (any content, 19.2 / 19.3), the short one (a
+/// compact text record, 19.5) and the room one (the long block's content, its data symbols
+/// hopping over 4 tone groups for a room's echo, 19.7). The receiver tells them by their
+/// Costas arrays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Block {
     Long,
     Short,
+    Room,
 }
+
+/// Every block kind, in Block-as-usize order.
+pub const BLOCKS: [Block; 3] = [Block::Long, Block::Short, Block::Room];
 
 impl Block {
     /// The codeword's bits on air: 2040 (ldpc12) or 576 (short192).
     pub fn coded_bits(self) -> usize {
         match self {
-            Block::Long => ldpc::N,
+            Block::Long | Block::Room => ldpc::N,
             Block::Short => crate::ldpc_nr::SHORT192.n_tx,
         }
+    }
+
+    /// Does this SF have this block (the room block: ROOM_SFS only)?
+    pub fn exists(self, sf: u32) -> bool {
+        self != Block::Room || ROOM_SFS.contains(&sf)
     }
 
     /// Message bytes in: 127 or 24.
@@ -113,19 +139,21 @@ impl Block {
         match self {
             Block::Long => &COSTAS,
             Block::Short => &COSTAS_SHORT,
+            Block::Room => &COSTAS_ROOM,
         }
     }
 
     pub fn code(self) -> &'static ldpc::Code {
         match self {
-            Block::Long => ldpc::code_of(FEC).expect("ldpc12 exists"),
+            Block::Long | Block::Room => ldpc::code_of(FEC).expect("ldpc12 exists"),
             Block::Short => ldpc::short_code(),
         }
     }
 
     /// The bit interleaver of this block's length ([`permutation`]), built once.
     pub fn permutation(self) -> &'static [usize] {
-        static P: [std::sync::OnceLock<Vec<usize>>; 2] = [std::sync::OnceLock::new(), std::sync::OnceLock::new()];
+        static P: [std::sync::OnceLock<Vec<usize>>; 3] =
+            [std::sync::OnceLock::new(), std::sync::OnceLock::new(), std::sync::OnceLock::new()];
         P[self as usize].get_or_init(|| permutation(self.coded_bits()))
     }
 }
@@ -139,9 +167,26 @@ pub fn samples_per_symbol(sf: u32) -> usize {
     tones(sf) * (SR / BAND_HZ) as usize
 }
 
-/// Data symbols of a block: ceil(coded bits / SF).
+/// Bits a data symbol carries: SF, the room block SF - 2 (a tone of its group's M / 4).
+pub fn bits_per_symbol(sf: u32, b: Block) -> usize {
+    match b {
+        Block::Room => sf as usize - 2,
+        _ => sf as usize,
+    }
+}
+
+/// Data symbols of a block: ceil(coded bits / bits a symbol).
 pub fn n_data(sf: u32, b: Block) -> usize {
-    b.coded_bits().div_ceil(sf as usize)
+    b.coded_bits().div_ceil(bits_per_symbol(sf, b))
+}
+
+/// The first tone of frame symbol p's group: 0 for the long and short blocks (every tone),
+/// (p mod 4) M / 4 for the room block.
+pub fn group_base(sf: u32, b: Block, p: usize) -> usize {
+    match b {
+        Block::Room => (p % ROOM_GROUPS) * (tones(sf) / ROOM_GROUPS),
+        _ => 0,
+    }
 }
 
 /// Symbols of a block, the arrays included.
@@ -197,27 +242,29 @@ pub fn permutation(n: usize) -> Vec<usize> {
 }
 
 /// The block's message bytes (127 or 24) -> its N data symbols (tone numbers). None: the
-/// wrong length.
+/// wrong length. The room block: each label is a tone of its symbol's group, added to the
+/// group's first tone ([`group_base`] at the symbol's frame position).
 pub fn data_symbols(message: &[u8], sf: u32, b: Block) -> Option<Vec<u16>> {
     let cw = b.code().encode(message)?;
     let bit = |i: usize| (cw[i / 8] >> (7 - i % 8)) & 1;
     let perm = b.permutation();
     let n_bits = b.coded_bits();
-    let m = tones(sf);
+    let bits = bits_per_symbol(sf, b);
+    let m = 1 << bits;
     // the inverse Gray label: the tone whose gray() is g
     let mut tone_of = vec![0u16; m];
     for s in 0..m {
         tone_of[gray(s)] = s as u16;
     }
-    let sfu = sf as usize;
+    let (_, pos) = layout(sf, b);
     Some((0..n_data(sf, b)).map(|k| {
         let mut g = 0;
-        for j in 0..sfu {
-            let i = k * sfu + j;
+        for j in 0..bits {
+            let i = k * bits + j;
             let v = if i < n_bits { bit(perm[i]) } else { 0 };
             g = (g << 1) | v as usize;
         }
-        tone_of[g]
+        tone_of[g] + group_base(sf, b, pos[k]) as u16
     }).collect())
 }
 
@@ -268,8 +315,11 @@ pub fn modulate_block(message: &[u8], sf: u32, b: Block) -> Option<Vec<f64>> {
 /// preamble's symbols name the mode, E60, and the band says audible or ultrasonic): it only
 /// names the modem to the apps, from the experimental range 200-254 (header::MODEM_IDS
 /// stays as it is). The ultra-* ones: the ultrasonic variant (PROTOCOL 19.6).
-pub const MODEMS: [(&str, u32, u8); 6] = [("fsk16", 4, 200), ("fsk64", 6, 201), ("fsk256", 8, 202),
-                                          ("ultra-fsk16", 4, 203), ("ultra-fsk64", 6, 204), ("ultra-fsk256", 8, 205)];
+/// The room-* ones (PROTOCOL 19.7): the room block, for a speaker and a microphone in a room
+/// (its echo).
+pub const MODEMS: [(&str, u32, u8); 8] = [("fsk16", 4, 200), ("fsk64", 6, 201), ("fsk256", 8, 202),
+                                          ("ultra-fsk16", 4, 203), ("ultra-fsk64", 6, 204), ("ultra-fsk256", 8, 205),
+                                          ("room-fsk64", 6, 206), ("room-fsk256", 8, 207)];
 
 /// The SF of an M-FSK modem name; None for every other modem.
 pub fn sf_of(modem: &str) -> Option<u32> {
@@ -278,7 +328,20 @@ pub fn sf_of(modem: &str) -> Option<u32> {
 
 /// The modem name of an SF, in the audible band or the ultrasonic one.
 pub fn name_of(sf: u32, ultra: bool) -> &'static str {
-    MODEMS.iter().find(|m| m.1 == sf && m.0.starts_with("ultra-") == ultra).expect("an SF of SFS").0
+    MODEMS.iter().find(|m| m.1 == sf && m.0.starts_with("ultra-") == ultra && !is_room(m.0)).expect("an SF of SFS").0
+}
+
+/// The modem name of a block received: the room block's room-fsk*, the others' as name_of.
+pub fn modem_name(sf: u32, b: Block, ultra: bool) -> &'static str {
+    match b {
+        Block::Room => MODEMS.iter().find(|m| m.1 == sf && is_room(m.0)).map_or_else(|| name_of(sf, ultra), |m| m.0),
+        _ => name_of(sf, ultra),
+    }
+}
+
+/// A room-* modem (PROTOCOL 19.7): its transmitter sends room blocks only.
+pub fn is_room(modem: &str) -> bool {
+    modem.starts_with("room-")
 }
 
 pub fn is_mfsk(modem: &str) -> bool {
@@ -710,9 +773,11 @@ const LINE_RATIO: f64 = 4.0;
 /// (b) a narrow line: the tone's median of y / s2 over ~0.5 s (at least 9 symbols) / ln 2,
 ///     used where it is LINE_RATIO times (a): a carrier drifting through the bins (E69's
 ///     +-15 Hz cross fsk256's 7.8 Hz bins within one block, so (a) misses it).
-fn noise_levels(power: &[Vec<f64>], sf: u32) -> Vec<Vec<f64>> {
-    let m = tones(sf);
-    let t = m as f64 / BAND_HZ;
+/// (`m_full`: the mode's M, which sets the symbol time and the tone spacing; a row may hold
+/// fewer tones: the room block's group, M / 4.)
+fn noise_levels(power: &[Vec<f64>], m_full: usize) -> Vec<Vec<f64>> {
+    let m = power.first().map_or(1, |r| r.len());
+    let t = m_full as f64 / BAND_HZ;
     let med: Vec<f64> = power.iter().map(|p| median(&mut p.clone()) / std::f64::consts::LN_2).collect();
     let s2: Vec<f64> = rolling(&med, (2.0 / t).round() as usize | 9, median).iter().map(|v| v.max(1e-30)).collect();
     let w = ((0.5 / t).round() as usize).max(9) | 1;
@@ -721,7 +786,7 @@ fn noise_levels(power: &[Vec<f64>], sf: u32) -> Vec<Vec<f64>> {
     // the colour pooled over the tones within +-125 Hz: one tone's 72 symbols (a short
     // fsk256 block) leave its median ~17 % off, which cost white noise up to 0.4 dB (E71);
     // a room's colour changes slowly over the band, and a narrow line is (b)'s
-    let h = (125.0 / (BAND_HZ / m as f64)).round() as usize;
+    let h = (125.0 / (BAND_HZ / m_full as f64)).round() as usize;
     let shape: Vec<f64> = (0..m).map(|s| {
         let mut v: Vec<f64> = ratio[s.saturating_sub(h)..(s + h + 1).min(m)].concat();
         median(&mut v)
@@ -747,6 +812,15 @@ fn noise_levels(power: &[Vec<f64>], sf: u32) -> Vec<Vec<f64>> {
     level
 }
 
+/// The most a symbol's signal counts over its noise level in the soft bits (20 dB): what is
+/// not noise but not in the model either (a room's echo, a tone's leakage under a steep
+/// response, a device's ringing) sits ~20-35 dB under a strong signal, where the noise level
+/// says nothing of it, and a symbol it beats became a CONFIDENT wrong decision (LLR at the
+/// clamp) that the LDPC could not undo: blocks decoded at 10 dB and failed at 20-30 dB
+/// (DESIGN E74: fsk64 / fsk256 on measured rooms and on the touching path). Near any
+/// threshold a symbol has ~9 dB (fsk64 at -11 dB in 3 kHz), far under it: unchanged there.
+pub const MAX_SYMBOL_SNR: f64 = 100.0;
+
 /// Bit LLRs (positive = 0) of symbols' tone powers (rows of M), noncoherent ML per symbol
 /// (E59) with a noise level n_s per tone (E71, [`noise_levels`]): log p(Y | s) =
 /// ln I0(2 A |Y_s| / n_s) - A^2 / n_s + const (the second term was a constant while every
@@ -754,19 +828,26 @@ fn noise_levels(power: &[Vec<f64>], sf: u32) -> Vec<Vec<f64>> {
 /// largest y / n, less its noise, averaged over ~0.25 s (fading changes the signal, not the
 /// noise); the strongest y alone would take a carrier for the signal.
 pub fn soft_bits(power: &[Vec<f64>], sf: u32) -> Vec<f64> {
-    let m = tones(sf);
-    let t = m as f64 / BAND_HZ;
-    let level = noise_levels(power, sf);
+    soft_bits_of(power, sf as usize, tones(sf))
+}
+
+/// soft_bits for rows of 2^bits tones of a mode of M = m_full tones (the room block: its
+/// group's M / 4 tones, SF - 2 bits).
+pub fn soft_bits_of(power: &[Vec<f64>], bits: usize, m_full: usize) -> Vec<f64> {
+    let m = 1 << bits;
+    let t = m_full as f64 / BAND_HZ;
+    let level = noise_levels(power, m_full);
     let sig: Vec<f64> = power.iter().zip(&level).map(|(p, n)| {
         let s = (0..m).max_by(|&a, &b| (p[a] / n[a]).total_cmp(&(p[b] / n[b]))).unwrap_or(0);
         (p[s] - n[s]).max(0.01 * n[s])
     }).collect();
     let a2 = rolling(&sig, (0.25 / t).round() as usize, |w| w.iter().sum::<f64>() / w.len() as f64);
-    let sfu = sf as usize;
+    let sfu = bits;
     let mut llr = Vec::with_capacity(power.len() * sfu);
     let mut ll = vec![0.0; m];
     for ((p, ns), &a) in power.iter().zip(&level).zip(&a2) {
         for ((l, &y), &n) in ll.iter_mut().zip(p).zip(ns) {
+            let n = n.max(a / MAX_SYMBOL_SNR);
             *l = ln_i0(2.0 * (a * y).sqrt() / n) - a / n;
         }
         for b in 0..sfu {
@@ -786,9 +867,10 @@ pub fn soft_bits(power: &[Vec<f64>], sf: u32) -> Vec<f64> {
 }
 
 /// The data symbols' tone powers -> the block's message bytes (127 or 24), or None (the
-/// LDPC did not converge). Also the decoder's iterations.
+/// LDPC did not converge). Also the decoder's iterations. The room block: its rows are the
+/// groups' M / 4 tones ([`room_powers`]).
 pub fn decode_powers(power: &[Vec<f64>], sf: u32, b: Block) -> (Option<Vec<u8>>, u32) {
-    let llr = soft_bits(power, sf);
+    let llr = soft_bits_of(power, bits_per_symbol(sf, b), tones(sf));
     let perm = b.permutation();
     let mut cw = vec![0.0; b.coded_bits()];
     for (i, &p) in perm.iter().enumerate() {
@@ -902,6 +984,67 @@ pub fn block_powers(z4: &[Complex64], sf: u32, b: Block, t: impl Fn(f64) -> f64,
     }).collect()
 }
 
+/// Every frame symbol's M tone powers, and ROOM_GROUPS - 1 symbols after the block (its
+/// last symbols' echo; zeros where the audio is missing), symbol p at baseband sample t(p)
+/// with offset f(p) Hz: the room block's input to [`room_powers`].
+pub fn frame_powers(z4: &[Complex64], sf: u32, b: Block, t: impl Fn(f64) -> f64, f: impl Fn(f64) -> f64)
+                    -> Vec<Vec<f64>> {
+    let mut fft = SymbolFft::new(sf);
+    let m = tones(sf);
+    (0..n_symbols(sf, b) + ROOM_GROUPS - 1).map(|p| {
+        let mut row = vec![0.0; m];
+        fft.powers(z4, t(p as f64), f(p as f64), &mut row);
+        row
+    }).collect()
+}
+
+/// The room's echo in symbol steps, measured on the block's own Costas arrays (known tones,
+/// all different within an array): w[d] = the power on a cell's tone d symbols after it, less
+/// the noise, over the same at the cell, summed over the 28 cells; w[0] = 1, each clamped to
+/// 0..1 (DESIGN E74: the echo profile, ~0.1-0.6 at d = 1 in a room, ~0 on a cable).
+pub fn echo_profile(frame: &[Vec<f64>], sf: u32, b: Block) -> [f64; ROOM_GROUPS] {
+    let m = tones(sf);
+    let noise: Vec<f64> = frame.iter().map(|r| median(&mut r.clone()) / std::f64::consts::LN_2).collect();
+    let (arrays, _) = layout(sf, b);
+    let mut num = [0.0; ROOM_GROUPS];
+    for &(pat, p0) in &arrays {
+        for (k, &c) in pat.iter().enumerate() {
+            let (p, tone) = (p0 + k, costas_tone(c, m));
+            for (d, v) in num.iter_mut().enumerate() {
+                if let Some(r) = frame.get(p + d) {
+                    *v += r[tone] - noise[p + d];
+                }
+            }
+        }
+    }
+    let mut w = [0.0; ROOM_GROUPS];
+    w[0] = 1.0;
+    if num[0] > 0.0 {
+        for d in 1..ROOM_GROUPS {
+            w[d] = (num[d] / num[0]).clamp(0.0, 1.0);
+        }
+    }
+    w
+}
+
+/// The room block's data rows from its frame rows ([`frame_powers`]): for the data symbol at
+/// frame position p (group g = p mod 4), tone s of the group: sum over d = 0..4 of
+/// w[d] x frame[p + d][g M / 4 + s], w the echo profile ([`echo_profile`]). The symbols after
+/// p send in other groups, so these bins hold p's own echo (and noise), which the sum
+/// gathers: a noncoherent RAKE (DESIGN E74; on plain M-FSK it lost, E68, because the next
+/// symbols' own tones sat there).
+pub fn room_powers(frame: &[Vec<f64>], sf: u32) -> Vec<Vec<f64>> {
+    let b = Block::Room;
+    let w = echo_profile(frame, sf, b);
+    let q = tones(sf) / ROOM_GROUPS;
+    let (_, pos) = layout(sf, b);
+    pos.iter().map(|&p| {
+        let base = group_base(sf, b, p);
+        (0..q).map(|s| w.iter().enumerate().filter_map(|(d, &wd)| frame.get(p + d).map(|r| wd * r[base + s])).sum())
+            .collect()
+    }).collect()
+}
+
 // ------------------------------------------------------------------ sync (step 2)
 
 /// The detector's threshold: the mean Costas cell over the noise (noise alone ~1). E60: 1 h
@@ -964,18 +1107,18 @@ struct HintTier {
     threshold: f64,
     /// per block (Block as usize): the next frame to score with the first `arrays` arrays
     /// alone (ahead of next_score: their cells end sooner)
-    next: [usize; 2],
+    next: [usize; 3],
     /// the best frame above the threshold of the run going on, not reported yet
-    best: [Option<(usize, f64, i64)>; 2],
+    best: [Option<(usize, f64, i64)>; 3],
     /// the last hint reported (frame, score): for an array's length after it, only a
     /// better frame makes a new one (a plateau of capped cells is one hint; a block's start
     /// right after a false hint in the data before it is not lost)
-    quiet: [(usize, f64); 2],
+    quiet: [(usize, f64); 3],
 }
 
 impl HintTier {
     fn new(arrays: usize, threshold: f64) -> HintTier {
-        HintTier { arrays: arrays.clamp(1, N_ARRAYS), threshold, next: [0; 2], best: [None; 2], quiet: [(0, 0.0); 2] }
+        HintTier { arrays: arrays.clamp(1, N_ARRAYS), threshold, next: [0; 3], best: [None; 3], quiet: [(0, 0.0); 3] }
     }
 }
 
@@ -1067,17 +1210,17 @@ pub struct Detector {
     pn_base: usize,
     /// the next frame to score, per template (Block as usize): the short one runs ahead,
     /// so a short block right after a long one may be reported first
-    next_score: [usize; 2],
+    next_score: [usize; 3],
     /// the cells of each block's template (Block as usize): (frame, half bin from FC)
-    cells: [Vec<(usize, i64)>; 2],
+    cells: [Vec<(usize, i64)>; 3],
     /// per block (Block as usize): candidates above the threshold, not tried yet
-    pending: [Vec<Candidate>; 2],
+    pending: [Vec<Candidate>; 3],
     /// no candidates before this frame (inside a decoded block)
     quiet_until: usize,
     /// per block (Block as usize): the candidates tried early that failed (frame, score,
     /// energy), each better than the one before, until their group is tried (try_ripe; at
     /// most N_CANDIDATES)
-    early: [Vec<(usize, f64, f64)>; 2],
+    early: [Vec<(usize, f64, f64)>; 3],
     /// the early hint's tiers (HINT_TIERS; a measurement sets its own; none: no hints)
     hint_tiers: Vec<HintTier>,
     hints: Vec<Hint>,
@@ -1092,7 +1235,7 @@ impl Detector {
         let l = 2 * m;
         let nu = (SEARCH_HZ / (BAND_HZ / m as f64 / 2.0)).ceil() as usize;
         let t = m as f64 / BAND_HZ;
-        let cells = [Block::Long, Block::Short].map(|b| {
+        let cells = BLOCKS.map(|b| {
             let (arrays, _) = layout(sf, b);
             arrays.iter().flat_map(|&(pat, p0)| {
                 pat.iter().enumerate().map(move |(k, &c)| (4 * (p0 + k), 2 * (costas_tone(c, m) as i64 - m as i64 / 2)))
@@ -1104,10 +1247,23 @@ impl Detector {
             work: vec![Complex64::new(0.0, 0.0); 2 * l],
             z: Vec::new(), z_base: 0, next_frame: 0, raw: Vec::new(),
             blk: ((2.0 / t * 4.0).round() as usize).max(16),
-            typical: Default::default(), pn: Default::default(), pn_base: 0, next_score: [0, 0],
-            pending: [Vec::new(), Vec::new()], quiet_until: 0, early: [Vec::new(), Vec::new()],
+            typical: Default::default(), pn: Default::default(), pn_base: 0, next_score: [0; 3],
+            pending: Default::default(), quiet_until: 0, early: Default::default(),
             hint_tiers: HINT_TIERS.iter().map(|&(a, t)| HintTier::new(a, t)).collect(), hints: Vec::new(), probes: Vec::new(), probed: Vec::new(),
         }
+    }
+
+    /// The blocks this SF has (the room block: ROOM_SFS only).
+    fn blocks(&self) -> impl Iterator<Item = Block> + use<> {
+        let sf = self.sf;
+        BLOCKS.into_iter().filter(move |b| b.exists(sf))
+    }
+
+    /// The order ripe groups are tried in: the short block first (its groups ripen sooner,
+    /// half its length after it).
+    fn try_order(&self) -> impl Iterator<Item = Block> + use<> {
+        let sf = self.sf;
+        [Block::Short, Block::Long, Block::Room].into_iter().filter(move |b| b.exists(sf))
     }
 
     /// Frames from the first Costas cell to the last of block b. Each template scores a
@@ -1206,7 +1362,7 @@ impl Detector {
         let bin = BAND_HZ / self.m as f64;
         for k in 0..self.hint_tiers.len() {
             let n = K * self.hint_tiers[k].arrays;
-            for b in [Block::Long, Block::Short] {
+            for b in self.blocks() {
                 let i = b as usize;
                 let reach = self.cells[i][..n].iter().map(|x| x.0).max().expect("cells");
                 loop {
@@ -1322,7 +1478,7 @@ impl Detector {
         loop {
             let avail = self.pn_base + self.pn.len();
             let mut scored = false;
-            for b in [Block::Long, Block::Short] {
+            for b in self.blocks() {
                 let t = self.next_score[b as usize];
                 if t + self.reach(b) >= avail {
                     continue;
@@ -1340,13 +1496,13 @@ impl Detector {
                 break;
             }
             // the short block first: its groups ripen sooner (half its length after it)
-            for b in [Block::Short, Block::Long] {
+            for b in self.try_order() {
                 out.extend(self.try_ripe(b, false));
             }
         }
         if end {
             while self.pending.iter().any(|p| !p.is_empty()) {
-                for b in [Block::Short, Block::Long] {
+                for b in self.try_order() {
                     out.extend(self.try_ripe(b, true));
                 }
             }
@@ -1431,7 +1587,7 @@ impl Detector {
     fn accept(&mut self, c: &Candidate, b: Block) {
         let end_frame = c.t + 4 * n_symbols(self.sf, b) - 4;
         self.quiet_until = self.quiet_until.max(end_frame);
-        for k in [Block::Long, Block::Short] {
+        for k in self.blocks() {
             let frames = 4 * n_symbols(self.sf, k);
             self.pending[k as usize].retain(|p| p.t >= end_frame || p.t + frames <= c.t + 4);
         }
@@ -1447,6 +1603,13 @@ impl Detector {
             .map(|&(pat, p0)| self.refine(t0 + (p0 * self.l) as f64, f0, pat)).collect();
         let (ta, tb, fa, fb) = fit_anchors(&est, &arrays, self.sf);
         let base = self.z_base as f64;
+        if b == Block::Room {
+            // (no Doppler tracker: the room block is audible only, a still device's)
+            let frame = frame_powers(&self.z, self.sf, b, |p| ta + tb * p - base, |p| fa + fb * p);
+            let (msg, it) = decode_powers(&room_powers(&frame, self.sf), self.sf, b);
+            return msg.map(|message| Found { sf: self.sf, block: b, start: (ta * DECIM as f64).round() as i64,
+                                             offset_hz: fa, score, message, iterations: it });
+        }
         let power = block_powers(&self.z, self.sf, b, |p| ta + tb * p - base, |p| fa + fb * p);
         let (mut msg, mut it) = decode_powers(&power, self.sf, b);
         if msg.is_none() {
@@ -1499,7 +1662,7 @@ impl Detector {
     /// the earliest frame a candidate (or a refinement) may start at.
     fn trim(&mut self) {
         // (a probe's frames from 2 before it are kept)
-        let scored = self.next_score[0].min(self.next_score[1])
+        let scored = self.blocks().map(|b| self.next_score[b as usize]).min().expect("a block")
             .min(self.probes.iter().map(|p| p.0.saturating_sub(2)).min().unwrap_or(usize::MAX));
         while self.pn_base < scored && !self.pn.is_empty() {
             self.pn.pop_front();
@@ -1635,9 +1798,14 @@ mod tests {
     /// long one), 2 s of silence, then the channel (noise for snr_db relative to the blocks'
     /// power, the receiver's clock 30 ppm off).
     fn heard(msgs: &[Vec<u8>], sf: u32, df: f64, lead: f64, snr_db: f64, seed: u64) -> Vec<f64> {
+        heard_as(msgs, None, sf, df, lead, snr_db, seed)
+    }
+
+    /// heard, every block of kind b (None: by the message's length, as heard).
+    fn heard_as(msgs: &[Vec<u8>], b: Option<Block>, sf: u32, df: f64, lead: f64, snr_db: f64, seed: u64) -> Vec<f64> {
         let mut x = vec![0.0; (lead * SR) as usize];
         for msg in msgs {
-            let b = if msg.len() == RECORD_BYTES { Block::Short } else { Block::Long };
+            let b = b.unwrap_or(if msg.len() == RECORD_BYTES { Block::Short } else { Block::Long });
             x.extend(modulate_shifted(&frame_symbols(&data_symbols(msg, sf, b).unwrap(), sf, b), sf, df));
         }
         let power = crate::channel::active_power(&x);
@@ -1764,6 +1932,82 @@ mod tests {
         let t = std::time::Instant::now();
         listen(&x);
         println!("listening: {:.1} ms of CPU per second of audio", t.elapsed().as_secs_f64() * 1000.0 / 120.0);
+    }
+
+    /// The ceiling on a symbol's SNR (MAX_SYMBOL_SNR, DESIGN E74 4): a strong fsk64 / fsk256
+    /// long block through a mild room (RT60 0.3 s, 25 % late) behind a steep response (two
+    /// one-pole low-passes at 400 Hz: ~25 dB over the band), 10 and 30 dB SNR: decoded. Without
+    /// the ceiling only fsk256 at 10 dB did (1 of 4): the echo under the strong low tones made
+    /// confident wrong decisions.
+    #[test]
+    fn strong_signal_with_echo_decodes() {
+        let h = room_ir(0.3, 0.25, 9);
+        let a = (-2.0 * PI * 400.0 / SR).exp();
+        for sf in [6u32, 8] {
+            for snr in [10.0, 30.0] {
+                let msg = message(80 + sf as u64);
+                let mut x = vec![0.0; (1.1 * SR) as usize];
+                x.extend(modulate_block(&msg, sf, Block::Long).unwrap());
+                x.extend(vec![0.0; (2.0 * SR) as usize]);
+                let mut y = convolve(&x, &h);
+                for _ in 0..2 {
+                    let mut prev = 0.0;
+                    for v in y.iter_mut() {
+                        prev = (1.0 - a) * *v + a * prev;
+                        *v = prev;
+                    }
+                }
+                let power = crate::channel::active_power(&y);
+                let y = crate::channel::Channel::run(crate::channel::ChannelParams {
+                    snr_db: Some(snr), signal_power: power, clock_ppm: 30.0, seed: 3, ..Default::default() }, &y);
+                let found = listen(&y);
+                assert!(found.iter().any(|f| f.message == msg), "SF{sf} at {snr} dB: {} found", found.len());
+            }
+        }
+    }
+
+    /// The room block's thresholds (DESIGN E74), by hand (cargo test --release -p phonon-core
+    /// --lib measure_room -- --ignored --nocapture; ~15 min, one thread): white noise with the
+    /// real sync (as measure), then the synthetic room of room_block_in_a_room at several SNRs
+    /// for fsk64's long block and room-fsk64's (measured: white 10 / 10 from -12 dB room-fsk64,
+    /// -17 room-fsk256; E74's measured rooms are the real comparison: e74_room_hop.py core).
+    #[test]
+    #[ignore]
+    fn measure_room() {
+        for (sf, thr) in [(6u32, -11.0), (8, -16.0)] {
+            for d in [-3.0, -2.0, -1.0, 0.0, 1.0] {
+                let mut ok = 0;
+                for seed in 0..10u64 {
+                    let msg = message(500 + seed);
+                    let df = (seed as f64 * 0.37).fract() * 400.0 - 200.0;
+                    let found = listen(&heard_as(&[msg.clone()], Some(Block::Room), sf, df, 1.7, thr + d, 900 + seed));
+                    ok += found.iter().any(|f| f.message == msg && f.block == Block::Room) as usize;
+                }
+                println!("room SF{sf} white at {:+.0} dB: {ok} of 10", thr + d);
+            }
+        }
+        for (rt60, late) in [(0.6, 0.6)] {
+            for (sf, b) in [(6u32, Block::Long), (6, Block::Room)] {
+                let mut line = String::new();
+                for snr in [-12.0, -8.0, -4.0, 0.0, 4.0, 10.0, 20.0] {
+                    let mut ok = 0;
+                    for seed in 0..6u64 {
+                        let h = room_ir(rt60, late, 300 + seed);
+                        let msg = message(600 + seed);
+                        let mut x = vec![0.0; (1.3 * SR) as usize];
+                        x.extend(modulate_shifted(&frame_symbols(&data_symbols(&msg, sf, b).unwrap(), sf, b), sf, 31.0));
+                        x.extend(vec![0.0; (2.0 * SR) as usize]);
+                        let y = convolve(&x, &h);
+                        let power = crate::channel::active_power(&y);
+                        let y = crate::channel::Channel::run(crate::channel::ChannelParams {
+                            snr_db: Some(snr), signal_power: power, clock_ppm: 30.0, seed: 40 + seed, ..Default::default() }, &y);
+                        ok += listen(&y).iter().any(|f| f.message == msg) as usize;
+                    }
+                    line += &format!(" {snr:+.0}:{ok}");
+                }
+                println!("room RT60 {rt60} late {late}: SF{sf} {b:?} (of 6){line}");
+            }
+        }
     }
 
     /// One noise of E69's kinds, n samples, scaled to the in-band (400-2600 Hz) power that
@@ -1906,6 +2150,102 @@ mod tests {
                 assert_eq!(got.as_deref(), Some(msg.as_slice()), "{b:?} SF{sf}");
             }
         }
+    }
+
+    /// The room block (PROTOCOL 19.7) on a clean channel: every room SF, through the
+    /// receiver's frame powers and RAKE; the echo profile of a clean channel ~0.
+    #[test]
+    fn room_round_trip_clean() {
+        let b = Block::Room;
+        for sf in ROOM_SFS {
+            let msg = message(70 + sf as u64);
+            let x = modulate_block(&msg, sf, b).unwrap();
+            assert_eq!(x.len(), block_samples(sf, b));
+            assert_eq!(n_data(sf, b), 2040usize.div_ceil(sf as usize - 2));
+            // every data symbol in its frame position's group
+            let (_, pos) = layout(sf, b);
+            let q = tones(sf) / ROOM_GROUPS;
+            for (&p, &t) in pos.iter().zip(&data_symbols(&msg, sf, b).unwrap()) {
+                assert_eq!(t as usize / q, p % ROOM_GROUPS);
+            }
+            let z = Baseband::all(&x);
+            let l = 2.0 * tones(sf) as f64;
+            let frame = frame_powers(&z, sf, b, |p| p * l, |_| 0.0);
+            let w = echo_profile(&frame, sf, b);
+            assert!(w[1..].iter().all(|&v| v < 0.01), "SF{sf}: {w:?}");
+            let (got, _) = decode_powers(&room_powers(&frame, sf), sf, b);
+            assert_eq!(got.as_deref(), Some(msg.as_slice()), "SF{sf}");
+        }
+    }
+
+    /// A room's impulse response, synthetic: the direct sound, then a diffuse tail of
+    /// Gaussian taps decaying with `rt60` s, `late` = its share of the energy after 8 ms
+    /// (E68: one room at 2-3 m ~0.5 in 0.5-2 kHz, three rooms ~0.6), unit energy.
+    fn room_ir(rt60: f64, late: f64, seed: u64) -> Vec<f64> {
+        let mut r = Rng::new(seed);
+        let n = (rt60 * SR) as usize;
+        let tau = rt60 / 6.9 / 2.0;                  // amplitude decay: energy -60 dB at rt60
+        let mut h: Vec<f64> = (0..n).map(|i| {
+            let t = i as f64 / SR;
+            if t < 0.002 { 0.0 } else { r.normal() * (-t / tau).exp() }
+        }).collect();
+        let tail: f64 = h.iter().map(|v| v * v).sum();
+        let d = (tail * (1.0 - late) / late).sqrt();
+        h[0] = d;
+        let e: f64 = h.iter().map(|v| v * v).sum::<f64>().sqrt();
+        h.iter().map(|v| v / e).collect()
+    }
+
+    fn convolve(x: &[f64], h: &[f64]) -> Vec<f64> {
+        let mut planner = FftPlanner::new();
+        let n = (x.len() + h.len()).next_power_of_two();
+        let (f, i) = (planner.plan_fft_forward(n), planner.plan_fft_inverse(n));
+        let mut a: Vec<Complex64> = (0..n).map(|k| Complex64::new(x.get(k).copied().unwrap_or(0.0), 0.0)).collect();
+        let mut b: Vec<Complex64> = (0..n).map(|k| Complex64::new(h.get(k).copied().unwrap_or(0.0), 0.0)).collect();
+        f.process(&mut a);
+        f.process(&mut b);
+        for (u, v) in a.iter_mut().zip(&b) {
+            *u *= v / n as f64;
+        }
+        i.process(&mut a);
+        a[..x.len()].iter().map(|c| c.re).collect()
+    }
+
+    /// The room block's point (DESIGN E74): in a synthetic room (RT60 0.6 s, 60 % of the
+    /// energy late), 10 dB SNR, offset +23 Hz, clock 30 ppm, the real sync: fsk64's long
+    /// block fails, the room-fsk64 block decodes (found as a room block); the echo profile
+    /// the receiver measures says there is an echo.
+    #[test]
+    fn room_block_in_a_room() {
+        let h = room_ir(0.6, 0.6, 74);
+        let sf = 6;
+        let mut got = Vec::new();
+        for b in [Block::Long, Block::Room] {
+            let msg = message(74);
+            let mut x = vec![0.0; (2.1 * SR) as usize];
+            x.extend(modulate_shifted(&frame_symbols(&data_symbols(&msg, sf, b).unwrap(), sf, b), sf, 23.0));
+            x.extend(vec![0.0; (2.0 * SR) as usize]);
+            let y = convolve(&x, &h);
+            let power = crate::channel::active_power(&y);
+            let y = crate::channel::Channel::run(crate::channel::ChannelParams {
+                snr_db: Some(10.0), signal_power: power, clock_ppm: 30.0, seed: 7, ..Default::default() }, &y);
+            let found = listen(&y);
+            println!("{b:?}: {:?}", found.iter().map(|f| (f.block, f.start, f.score, f.iterations)).collect::<Vec<_>>());
+            got.push(found.iter().any(|f| f.block == b && f.message == msg));
+            if b == Block::Room {
+                assert!(found.iter().all(|f| f.block == Block::Room), "a room block taken for another");
+                let z = Baseband::all(&y);
+                let l = 2.0 * tones(sf) as f64 * (1.0 + 30e-6);
+                let t0 = 2.1 * FS4;
+                let w = (-4..=4).map(|k| {
+                    let t0 = t0 + k as f64;
+                    echo_profile(&frame_powers(&z, sf, b, |p| t0 + p * l, |_| 23.0), sf, b)
+                }).max_by(|a, b| a[0].total_cmp(&b[0])).unwrap();
+                println!("echo profile {w:?}");
+                assert!(w[1] > 0.05, "{w:?}");
+            }
+        }
+        assert_eq!(got, vec![false, true], "fsk64 long, room-fsk64");
     }
 
     /// Theory (CLAUDE.md 6): 16-FSK's symbol error rate on AWGN = noncoherent orthogonal

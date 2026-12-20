@@ -192,12 +192,21 @@ pub fn vectors() -> Value {
     let msg = mfsk::build_message(&bh, 1, 0xBEEF, 2, 5000, 300, &m[..mfsk::SYMBOL_BYTES]).unwrap();
     put("mfsk_message", bytes(&msg));
     let long = mfsk::Block::Long;
-    // (the ultrasonic names send the same symbols: the audible ones only)
-    for &(name, sf, _) in mfsk::MODEMS.iter().filter(|m| !m.0.starts_with("ultra-")) {
+    // (the ultrasonic names send the same symbols: the audible ones only; the room ones
+    // their own block, below)
+    for &(name, sf, _) in mfsk::MODEMS.iter().filter(|m| !m.0.starts_with("ultra-") && !mfsk::is_room(m.0)) {
         let syms = mfsk::frame_symbols(&mfsk::data_symbols(&msg, sf, long).unwrap(), sf, long);
         put(&format!("{name}_symbols"), bytes(&syms.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<u8>>()));
     }
     put("fsk16_block", signal(&mfsk::modulate_block(&msg, 4, long).unwrap()));
+    // the room block (PROTOCOL 19.7): the same message's frame on each room modem, the
+    // room-fsk64 block's audio
+    let room = mfsk::Block::Room;
+    for &(name, sf, _) in mfsk::MODEMS.iter().filter(|m| mfsk::is_room(m.0)) {
+        let syms = mfsk::frame_symbols(&mfsk::data_symbols(&msg, sf, room).unwrap(), sf, room);
+        put(&format!("{name}_symbols"), bytes(&syms.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<u8>>()));
+    }
+    put("room_fsk64_block", signal(&mfsk::modulate_block(&msg, 6, room).unwrap()));
 
     // the short M-FSK block (PROTOCOL 19.5): KOI8-U's upper half as UTF-8 text, a record in
     // each charset (the transmitter's choice: UTF-8 if it fits, else KOI8-U), the KOI8-U
@@ -208,7 +217,7 @@ pub fn vectors() -> Value {
     let rec = mfsk::build_record("Їжак Ґава є: Phonon").unwrap();
     put("mfsk_record_koi8u", bytes(&rec));
     let short = mfsk::Block::Short;
-    for &(name, sf, _) in mfsk::MODEMS.iter().filter(|m| !m.0.starts_with("ultra-")) {
+    for &(name, sf, _) in mfsk::MODEMS.iter().filter(|m| !m.0.starts_with("ultra-") && !mfsk::is_room(m.0)) {
         let syms = mfsk::frame_symbols(&mfsk::data_symbols(&rec, sf, short).unwrap(), sf, short);
         put(&format!("{name}_short_symbols"), bytes(&syms.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<u8>>()));
     }

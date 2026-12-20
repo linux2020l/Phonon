@@ -305,6 +305,29 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
 
+### Runs 35-37 (2026-12-20 00:34-02:40): the M-FSK zoom live, then the far end of a room (E73, E74)
+
+The laptop's left speaker (MME, left only) -> the S23+ running the app (UI v2 from the
+second APK on), recordings in `out/hwtest/run35..37/` (not in git).
+
+- **Run 35** (near the laptop, fsk64 texts, screenshots every 0.5 s): the "zoom ~15 s late"
+  was the waterfall cleared on a band change (fixed, 015b095); with the first-array hint
+  (E73) the zoom came 0.8-2.2 s after the start. Symbol errors 2 %, the previous tone's echo
+  -16 dB under the own one.
+- **Run 36** (the phone at the far end of the room, fsk64 long text, 3 blocks): hinted
+  0.8-1.3 s after each block's start, **no block decoded**. Every tone was clear on the
+  waterfall and by ear (the author), but 26-38 % of the symbols were wrong, 61-86 % of the
+  errors the previous symbol's tone, that echo only -4.3..-5.2 dB under the own tone; the
+  rest in the room's notches. Not the hint, not the noise: the echo (E68 again). Rescued by
+  no receiver change tried (E74 4: the strong-signal ceiling does not help at that error
+  rate): the reason for room-fsk64 (E74, B20).
+- **Run 37** (same place): fsk64 short text, fsk256 short text, fsk256 long text (2
+  blocks): all received with margin (the shorter, slower blocks ride the echo). The long
+  fsk256 text 5 s after the short one got no hint (taken for the short one's tail): fixed
+  in 5dc46fb (the hint then 3.0 s after its start).
+
+Next: room-fsk64 against fsk64 at run 36's place, then three rooms.
+
 ### Run 34 (2026-12-19 15:39-18:29): M-FSK at its threshold live: noise in the file, then from a second speaker (E70)
 
 The laptop's left speaker (MME, left only), the S23+ touching it, the app receiving and

@@ -166,6 +166,13 @@ impl TxParams {
         mfsk::sf_of(&self.modem)
     }
 
+    /// The block an M-FSK modem sends its content in: the room block for room-fsk*
+    /// (PROTOCOL 19.7), else the long block (a text that fits a record: the short block,
+    /// [`short_record`], the room modems excepted).
+    pub fn mfsk_block(&self) -> mfsk::Block {
+        if mfsk::is_room(&self.modem) { mfsk::Block::Room } else { mfsk::Block::Long }
+    }
+
     pub fn modem_obj(&self) -> RxModem {
         let mut m = RxModem::by_name(&self.modem).expect("checked in new()");
         if let (RxModem::Ofdm(o), Some(db)) = (&mut m, self.papr_db) {
@@ -196,7 +203,7 @@ impl TxParams {
 
     pub fn block_samples(&self) -> usize {
         if let Some(sf) = self.mfsk_sf() {
-            return mfsk::block_samples(sf, mfsk::Block::Long);
+            return mfsk::block_samples(sf, self.mfsk_block());
         }
         self.modem_obj().samples_for_bytes(self.block_bytes())
     }
@@ -395,7 +402,8 @@ pub fn one_codeword(sizes: &[usize], p: &TxParams) -> bool {
 /// (stream_mfsk), so the apps on both sides see an ordinary text. Every block of the part
 /// (1, or more with a repair fraction or a "send more" round) is then that one record.
 pub fn short_record(objects: &[&[u8]], l: &Layout, p: &TxParams) -> Option<[u8; mfsk::RECORD_BYTES]> {
-    if !mfsk::is_mfsk(&p.modem) || l.mode != LAYOUT_FILE || objects.len() != 1 {
+    // (the room modems send room blocks only: a short block has no echo defence, E74)
+    if !mfsk::is_mfsk(&p.modem) || mfsk::is_room(&p.modem) || l.mode != LAYOUT_FILE || objects.len() != 1 {
         return None;
     }
     let f = crate::filedata::unwrap(objects[0], None).ok()?;
@@ -411,7 +419,7 @@ pub fn short_record(objects: &[&[u8]], l: &Layout, p: &TxParams) -> Option<[u8; 
 /// [`short_record`] gives a record.
 pub fn mfsk_block_samples(objects: &[&[u8]], l: &Layout, p: &TxParams) -> usize {
     let sf = p.mfsk_sf().expect("an M-FSK modem");
-    let b = if short_record(objects, l, p).is_some() { mfsk::Block::Short } else { mfsk::Block::Long };
+    let b = if short_record(objects, l, p).is_some() { mfsk::Block::Short } else { p.mfsk_block() };
     mfsk::block_samples(sf, b)
 }
 

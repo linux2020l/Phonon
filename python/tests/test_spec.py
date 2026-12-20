@@ -596,6 +596,58 @@ def test_mfsk_from_spec():
             assert sha(q) == stored["fsk16_block"]["sha256"]
 
 
+def test_room_mfsk_from_spec():
+    """PROTOCOL 19.7 from its text: 19.3's vector message as a room block for room-fsk64 /
+    -fsk256: the interleaver of 19.2 over 2040 bits, SF - 2 bits a data symbol as a Gray
+    label, its tone in the group of its frame position (p mod 4, a contiguous quarter of the
+    M tones), the room block's own arrays, and the room-fsk64 block's audio; compared with
+    the core's stored vectors."""
+    import hashlib
+    import json
+    from pathlib import Path
+    stored = json.loads((Path(__file__).resolve().parents[2] / "core/phonon-core/tests/vectors.json").read_text())
+    sha = lambda b: hashlib.sha256(b).hexdigest()
+    desc = bytes([2, (2 << 4) | 3]) + (320).to_bytes(2, "big") + (240).to_bytes(2, "big") + (30).to_bytes(2, "big")
+    k = 14 % 4
+    head = (14).to_bytes(2, "big") + bytes([0x80 | (2 << 4) | 0]) + desc[2 * k:2 * k + 2]
+    data = (bytes(range(256)) * 4)[:108]
+    body = (head + bytes([4, 1]) + (0xBEEF).to_bytes(2, "big") + bytes([2]) + (5000).to_bytes(3, "big")
+            + (300).to_bytes(2, "big") + data)
+    msg = body + zlib.crc32(body).to_bytes(4, "big")
+    assert sha(msg) == stored["mfsk_message"]["sha256"]
+    cw = core.ldpc_encode(msg, "ldpc12")
+    bit = lambda b: (cw[b // 8] >> (7 - b % 8)) & 1
+    perm, x = list(range(2040)), (0xE60 * 2654435761 + 2040) % 2 ** 32
+    for i in range(2039, 0, -1):
+        x ^= (x << 13) & M32
+        x ^= x >> 17
+        x ^= (x << 5) & M32
+        perm[i], perm[x % (i + 1)] = perm[x % (i + 1)], perm[i]
+    costas = ((2, 6, 0, 3, 5, 4, 1), (3, 0, 1, 6, 2, 5, 4), (6, 4, 1, 5, 0, 3, 2), (5, 3, 4, 0, 2, 1, 6))
+    for name, sf in (("room-fsk64", 6), ("room-fsk256", 8)):
+        m, nb = 2 ** sf, sf - 2
+        n = -(-2040 // nb)
+        tone_of = {s ^ (s >> 1): s for s in range(2 ** nb)}
+        air = [bit(perm[i]) if i < 2040 else 0 for i in range(n * nb)]
+        labels = [tone_of[int("".join(map(str, air[j * nb:(j + 1) * nb])), 2)] for j in range(n)]
+        frame, j = [], 0
+        for a in range(4):
+            frame += [(2 * c + 1) * m // 14 for c in costas[a]]
+            for _ in range(n * (a + 1) // 4 - n * a // 4):
+                p = len(frame)
+                frame.append((p % 4) * (m // 4) + labels[j])
+                j += 1
+        assert len(frame) == n + 28
+        assert sha(b"".join(s.to_bytes(2, "big") for s in frame)) == stored[f"{name}_symbols"]["sha256"], name
+        if sf == 6:
+            t = np.arange(24 * m)
+            x64 = np.concatenate([np.cos(2 * np.pi * (1500 + (s - m / 2) * 2000 / m) / 48000 * t) for s in frame])
+            x64 = _fade(x64, 48)
+            q = np.rint(x64 * 2 ** 24).astype("<i4").tobytes()
+            assert len(x64) == stored["room_fsk64_block"]["len"] == 538 * 1536
+            assert sha(q) == stored["room_fsk64_block"]["sha256"]
+
+
 def test_short_mfsk_from_spec():
     """PROTOCOL 19.5 from its text: KOI8-U (Python's own codec, RFC 2319), the compact text
     record in both charsets with the transmitter's choice (UTF-8 if it fits in 21 bytes,

@@ -127,7 +127,7 @@ impl Default for MfskListener {
 /// The FEC an M-FSK block names: ldpc12, or short192 for the short block.
 fn fec_of(b: Block) -> &'static str {
     match b {
-        Block::Long => mfsk::FEC,
+        Block::Long | Block::Room => mfsk::FEC,
         Block::Short => SHORT_FEC,
     }
 }
@@ -137,7 +137,7 @@ pub const SHORT_FEC: &str = "short192";
 
 /// The part parameters an M-FSK result names (one codeword a block).
 fn params(sf: u32, b: Block, ultra: bool) -> PartParams {
-    PartParams { modem: mfsk::name_of(sf, ultra).to_string(), fec: fec_of(b).to_string(),
+    PartParams { modem: mfsk::modem_name(sf, b, ultra).to_string(), fec: fec_of(b).to_string(),
                  block: BlockParams { fec: fec_of(b), depth: 1, rv: 0 } }
 }
 
@@ -219,7 +219,7 @@ impl MfskListener {
             return;
         }
         self.hint_until = h.start + len;
-        out.emit(Event::Hint { modem: mfsk::name_of(h.sf, self.ultra).to_string(), start: h.start, end: h.start + len,
+        out.emit(Event::Hint { modem: mfsk::modem_name(h.sf, h.block, self.ultra).to_string(), start: h.start, end: h.start + len,
                                freq_offset_hz: h.offset_hz, score: h.score });
     }
 
@@ -231,7 +231,7 @@ impl MfskListener {
                                        header: None, newer: Some(what), fast_header: None });
         };
         let (h, pkts) = match f.block {
-            Block::Long => match mfsk::parse_message(&f.message) {
+            Block::Long | Block::Room => match mfsk::parse_message(&f.message) {
                 None => return, // the CRC-32 failed: a false start that decoded by chance
                 Some(Message::Newer(v)) => return newer(format!("M-FSK header format {v}"), out),
                 Some(Message::Block(h, pkt)) => (h, vec![pkt]),
@@ -255,7 +255,7 @@ impl MfskListener {
             self.finish(out);
         }
         if self.session.is_none() {
-            let known = f.block == Block::Long || self.done_record == f.message;
+            let known = f.block != Block::Short || self.done_record == f.message;
             // a block of the transmission just completed, no gap before it (the same gap
             // that would have ended it): its tail, nothing new and nothing to say
             if let Some((id, b, sf, end)) = self.tail.as_mut() {
@@ -283,7 +283,7 @@ impl MfskListener {
         let sess = self.session.as_mut().unwrap();
         sess.blocks += 1;
         sess.end = sess.end.max(f.start + len);
-        let modem = mfsk::name_of(f.sf, self.ultra).to_string();
+        let modem = mfsk::modem_name(f.sf, f.block, self.ultra).to_string();
         let fec = fec_of(f.block);
         let header = Header {
             modem: modem.clone(), fec: fec.into(), depth: 1, n_blocks: 1, first_block: h.block_no,
@@ -341,7 +341,7 @@ impl MfskListener {
 
     fn start(&mut self, s: &Sync, sf: u32, block: Block, round: u8, image_id: u16, out: &mut Out) {
         let st = match block {
-            Block::Long => {
+            Block::Long | Block::Room => {
                 let (st, note) = out.memory.lock().state(image_id, out.listening);
                 if let Some(note) = note {
                     out.emit(Event::Memory { image_id, note });
@@ -393,7 +393,7 @@ impl MfskListener {
             self.done_image = Some((sess.image_id, sess.block));
             self.tail = Some((sess.image_id, sess.block, sess.sf, sess.end));
             self.done_record = sess.record.clone();
-            if sess.block == Block::Long {
+            if sess.block != Block::Short {
                 out.memory.lock().forget(sess.image_id);
             }
         } else {
@@ -872,6 +872,34 @@ mod tests {
         assert_eq!(done[0].result.as_ref().unwrap().objects[&0].as_deref(), Some(text.as_slice()));
         assert!(!ev.iter().any(|e| matches!(e, StreamEvent::Rx(Event::Repeat { .. }))));
         assert_eq!(ev.iter().filter(|e| matches!(e, StreamEvent::Rx(Event::Preamble { .. }))).count(), 1);
+    }
+
+    /// The room modems through the transmitter (PROTOCOL 19.7): a short text goes out as one
+    /// ROOM block (no short block: it has no echo defence), and a two-block file as two;
+    /// received as room blocks, named room-fsk64 / -fsk256, the objects as sent.
+    #[test]
+    fn room_modems_through_the_transmitter() {
+        let l = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+        for (sf, modem) in [(6, "room-fsk64"), (8, "room-fsk256")] {
+            let text = crate::filedata::wrap("CQ de Phonon".as_bytes(), "message.txt", true, false, false);
+            let x = signal(&[&text], &l, CODEC_FILE, modem);
+            let es = TxParams::new(modem, None, None, None).unwrap().end_sound_samples();
+            assert_eq!(x.len(), (0.6 * 48000.0) as usize + mfsk::block_samples(sf, Block::Room) + es, "{modem}");
+            let (ev, done) = receive(&x);
+            assert_eq!(done.len(), 1, "{modem}: {done:?}");
+            let r = done[0].result.as_ref().unwrap();
+            assert!(r.ok() && r.fec == mfsk::FEC, "{modem}");
+            assert_eq!(r.modem, modem);
+            assert_eq!(r.objects[&0].as_deref(), Some(text.as_slice()), "{modem}");
+            assert!(ev.iter().any(|e| matches!(e, StreamEvent::Rx(Event::Preamble { header: Some(h), .. }) if h.modem == modem)));
+        }
+        let file = crate::filedata::wrap(&[0x5Au8; 200], "data.bin", false, false, false);
+        let x = signal_with(&[&file], &l, CODEC_FILE, "room-fsk64", Some(0.0));
+        let (_, done) = receive(&x);
+        assert_eq!(done.len(), 1, "{done:?}");
+        let r = done[0].result.as_ref().unwrap();
+        assert!(r.ok());
+        assert_eq!(r.objects[&0].as_deref(), Some(file.as_slice()));
     }
 
     /// A moving phone: the sound read at t - d(t), d = amp_m / 343 m/s x sin(2 pi hz t)

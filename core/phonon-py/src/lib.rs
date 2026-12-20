@@ -151,7 +151,11 @@ fn modem_facts<'py>(py: Python<'py>, name: &str, payload: usize) -> PyResult<Bou
     let p = ic::tx::TxParams::new(name, None, None, None)
         .ok_or_else(|| PyValueError::new_err(format!("unknown modem {name:?}")))?;
     // an M-FSK modem (mfsk.rs) is no RxModem: SF bits per symbol of M / 2000 Hz seconds
-    let mfsk_rate = ic::mfsk::sf_of(name).map(|sf| sf as f64 * ic::mfsk::BAND_HZ / ic::mfsk::tones(sf) as f64);
+    // (the room block: SF - 2 bits a symbol, PROTOCOL 19.7)
+    let mfsk_rate = ic::mfsk::sf_of(name).map(|sf| {
+        let b = if ic::mfsk::is_room(name) { ic::mfsk::Block::Room } else { ic::mfsk::Block::Long };
+        ic::mfsk::bits_per_symbol(sf, b) as f64 * ic::mfsk::BAND_HZ / ic::mfsk::tones(sf) as f64
+    });
     let bit_rate = match ic::segment::RxModem::by_name(name) {
         _ if mfsk_rate.is_some() => mfsk_rate.unwrap_or_default(),
         Some(ic::segment::RxModem::Ofdm(m)) => {
@@ -342,7 +346,9 @@ fn events_py<'py>(py: Python<'py>, events: Vec<ic::rx::Event>) -> Vec<Bound<'py,
             Event::Block { block, ok, n, snr_db, modem, fec, .. } => ("block", block, ok, n, snr_db, modem, fec).into_pyobject(py).unwrap().into_any(),
             Event::CodewordFailed { block, index } => ("codeword_failed", block, index).into_pyobject(py).unwrap().into_any(),
             Event::Preamble { start, score, freq_offset_hz, header, newer, fast_header } => {
-                let h = header.map(|h| PyBytes::new(py, &ic::header::encode(&h).unwrap()));
+                // (an M-FSK block's header has no segment-header bytes: its modem is not in
+                // MODEM_IDS, PROTOCOL 19.1; None then, as a preamble without a header)
+                let h = header.and_then(|h| ic::header::encode(&h).ok()).map(|b| PyBytes::new(py, &b));
                 ("preamble", start, score, freq_offset_hz, h, newer, fast_header).into_pyobject(py).unwrap().into_any()
             }
             Event::Layout(l) => ("layout", (l.mode, l.width, l.height, l.cols, l.rows)).into_pyobject(py).unwrap().into_any(),

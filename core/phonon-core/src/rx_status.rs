@@ -247,7 +247,8 @@ impl RxStatus {
                     self.image_id = Some(h.image_id);
                     // M-FSK: one block a header, the next ones back to back (PROTOCOL 19)
                     if let Some(sf) = crate::mfsk::sf_of(&h.modem).filter(|_| h.total_blocks > 0 && !h.postamble) {
-                        let secs = crate::mfsk::block_samples(sf, crate::mfsk::Block::Long) as f64 / crate::mfsk::SR;
+                        let b = if crate::mfsk::is_room(&h.modem) { crate::mfsk::Block::Room } else { crate::mfsk::Block::Long };
+                        let secs = crate::mfsk::block_samples(sf, b) as f64 / crate::mfsk::SR;
                         let left = (h.total_blocks as f64 - h.first_block as f64 - 1.0).max(0.0) * secs;
                         self.mfsk_blocks = Some((h.first_block as u32 + 1, h.total_blocks as u32, self.now + left));
                     }

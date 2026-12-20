@@ -48,6 +48,7 @@ replaced (text kept at the end).
 | B17 | Frequency smoothing of the channel estimate chosen per block | active (RX-27) | 2026-12-14 |
 | B18 | A block failing with the clock estimate is retried without it, every time | active (RX-28) | 2026-12-14 |
 | B19 | The M-FSK modems: blocks with their own sync and header C, no segments | experimental | 2026-12-17 |
+| B20 | The room block: M-FSK hopping over 4 tone groups, the echo gathered (room-fsk64 / -fsk256) | experimental (TX-26 / RX-46) | 2026-12-20 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active | |
 | C3 | Robust-header retries at earlier timings | active | |
@@ -607,6 +608,51 @@ per second of audio. **Evidence**: `stream_mfsk` tests `the_first_block_is_hinte
 `a_transmission_cut_off_ends_early`, `the_end_sound_after_an_mfsk_text`,
 `no_detector_takes_the_end_sound_for_a_start`; `rx_status::an_mfsk_hint_then_its_blocks`;
 E72.
+
+### B20. The room block: M-FSK hopping over 4 tone groups, the echo gathered (2026-12-20, experimental)
+**Decision** (made overnight under the author's mandate of 2026-12-20, "room modems that
+work BY the echo, not only absorb it"; for the author's review; PROTOCOL 19.7, DESIGN E74):
+a third M-FSK block, the room block, sent by two new modems room-fsk64 / room-fsk256 (ids
+206 / 207, not on air). Frame symbol p sends in tone group p mod 4, a contiguous quarter of
+the M tones; a data symbol carries SF - 2 bits; ldpc12 and header C as the long block; its
+own four Costas arrays name it. The receiver measures the room's echo profile on the
+block's own Costas cells and adds, for each data symbol, its group's tone powers over the
+next 3 symbols weighted by that profile (a noncoherent RAKE).
+**Why**: the room's echo, not noise, breaks M-FSK across a room (E68; live run 36: fsk64 at
+the far end 26-38 % symbol errors, the previous tone 4-5 dB under the own one). A RAKE on
+plain M-FSK loses (E68 reading 6: the echo lies under the next symbols' own tones);
+hopping frees those bins, the standard answer of underwater acoustics, the hardest echo
+channel (frequency-hopped MFSK: Green & Rice 2000; JANUS / STANAG 4748 FH-BFSK; WHOI
+Micro-Modem FH-FSK). On measured rooms (run 30 / 31 IRs, the core end to end) fsk64 fails at
+every SNR in a room at 2-3 m and through three rooms; room-fsk64 decodes there from -4 dB at
+2 / 3 of fsk64's rate, room-fsk256 from -10 dB; the RAKE adds ~2 dB of it, the groups
+(contiguous, not interleaved) the rest. Honestly, in the gain metric: room-fsk64 sits on
+about fsk256's curve (2.1x faster, 2-4 dB less robust in rooms: the fastest modem that
+passes a room), room-fsk256 is +1..+3 dB over fsk256 in rooms (-1.2 dB on a clean path).
+**The ceiling on a symbol's SNR** (RX-46, the same night, E74 4; a receiver change of
+fsk16 / 64 / 256 too): the noise level of a tone at least the symbol's signal / 100 (20 dB)
+in the likelihood. Without it fsk64 / fsk256 failed on STRONG signals with an echo or a
+steep response (confident wrong LLRs the LDPC cannot undo): fsk64 touching from +20 dB,
+fsk256 through three rooms at any SNR. Near a threshold a symbol has ~9 dB: unchanged there
+(E60 / E63 thresholds re-measured equal; live M-FSK runs 31-34 408 / 408 the same), the
+author's rule that radio reception must not get worse.
+**Rejected**: echo treated as noise in fsk16 / 64 / 256 (absorbs, does not use; stays an
+option for the radio modems, RX only); interleaved groups (each group across the band: a
+cut tone's leakage lands next to the next symbol's tones, 2-10 dB worse); SF 4 (8 ms symbols:
+the echo outlasts 4 symbols, fails in a room); K = 8 (2 dB more in three rooms, 25 % slower);
+SF 7 (hop128/4c: -8 dB everywhere at 78 b/s: a new detector size; ROADMAP).
+**Cost**: rate SF - 2 of SF bits a symbol (room-fsk64 50.2 bit/s net vs fsk64's 73.4;
+room-fsk256 18.3 vs 23.9); in white noise it still decodes 1 dB lower than the long block
+(-12 / -17 dB, its longer block holds more energy per bit), so ~0.6 dB worse at equal rate;
+no short block yet (a short text takes a whole room block, 17 s on room-fsk64); listening
++12 % CPU (a third template at SF 6 / 8: 4.1 -> 4.6 ms a second of audio); the prefix
+"room-" shared with the OFDM room family (every use checked: the M-FSK path never reads a
+profile from it).
+**Evidence**: E74 (Python simulation on measured rooms; the core end to end on the same
+rooms); `mfsk::tests::room_round_trip_clean`, `room_block_in_a_room` (synthetic room: fsk64
+fails, room-fsk64 decodes), `stream_mfsk::tests::room_modems_through_the_transmitter`;
+vectors `room-fsk64_symbols`, `room-fsk256_symbols`, `room_fsk64_block`, rebuilt from the
+text by test_spec. Not yet: live.
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,

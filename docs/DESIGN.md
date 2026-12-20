@@ -131,6 +131,7 @@ How to read:
 | E71 | 12-19 | A noise level per tone in the M-FSK soft bits | the sync was never the problem (genie = Live); a level per tone (the colour pooled over +-125 Hz, a narrow line over ~0.5 s) and the likelihood with it: E69 `mix` one carrier fsk64 / fsk256 / ultra +1..+3 dB -> <= -26, fsk16 -0.6 -> -12.2; rooms, speech, fan 2-10 dB better (fsk256 speech -7.6 -> -15.4); white noise ~0.03 dB (RX-44) |
 | E72 | 12-19 | An early M-FSK hint from a block's first Costas arrays | the first array alone is no hint (ordinary live sounds score up to 11.4 on its 7 cells, M-FSK data up to 12); the first two at 8.5: none on 4 h white noise (max 3.2), 4.9 h of live audio without M-FSK (max 7.8) or 4.7 h inside simulated M-FSK transmissions (max 8.3), every block start at 6 dB over its threshold hinted; ~1/4 block after the start (fsk256 long ~10 s instead of ~36 s); CPU +0.7-0.9 ms per second of audio. The early end from the same two arrays where the next block would start (< 1.6: none; a block >= 2.0 even 3 dB under its threshold): a cut-off fsk64 done 4.2 s after the cut, not 23.6; live M-FSK runs 31-34 408 / 408 the same. The end sound (B, two tones, the author's choice of 4): no detector takes it for a start. Accepted: TX-25 / RX-45 |
 | E73 | 12-20 | The M-FSK hint by tiers: the first array alone for strong signals | the first array at >= 13.0 (its cap 13.86): no false hint on 4 h of white noise or 5.7 h of live audio without M-FSK (max 11.4), 0-0.7 an hour inside M-FSK (harmless for the zoom); every block from 12 dB over its threshold, fsk64 / fsk256 mostly from 6 dB; beside the two arrays (8.5) as a tier of its own: the author's live fsk64 hinted 0.8-2.2 s after the start instead of 4.9 s; the rest of the delay is the ~2 s normalisation block (next: a causal reference) |
+| E74 | 12-20 | Room modems that use the echo: M-FSK hopping over 4 tone groups + a RAKE; a ceiling on a symbol's SNR | on measured rooms (run 30 / 31 IRs) fsk64 fails at every SNR at 2-3 m and through three rooms; hopping (frame symbol p in contiguous group p mod 4, SF - 2 bits) + summing the echo over 4 symbols with the profile from the block's own Costas cells: room-fsk64 (50 bit/s net) from -8 / -6 / -4 / -4 dB, room-fsk256 (18 bit/s) -12 / -12 / -10 / -10 (touching / 1 m / 2-3 m / three rooms), the core end to end; white noise -12 / -17 (10 / 10); RAKE ~2 dB, contiguous vs interleaved groups 2-10 dB; SF 4 fails (8 ms symbols). Found on the way: fsk64 / fsk256 FAILED on strong signals (20-30 dB) with echo or a steep response (confident wrong LLRs): a 20 dB ceiling on a symbol's SNR in the soft bits fixes it (fsk256 then -12 / -10 / -8 / -6 in the same places), live M-FSK runs 31-34 408 / 408 the same, E60 / E63 thresholds unchanged. At equal rate room-fsk64 ~ fsk256 (2.1x faster, 2-4 dB less robust), room-fsk256 +1..+3 dB over fsk256 in rooms. Accepted: TX-26 / RX-46 (experimental, B20) |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -5278,3 +5279,115 @@ short 78 %; fsk256 long 95 %, short 85 %. +12 dB and more: 100 % for all six (me
 
 **Not measured**: CPU of the second tier (one more 7-cell score per frame, less than E72's
 +0.7-0.9 ms a second); a room's echo on the first array.
+
+
+### E74 Room modems that use the echo: frequency-hopped M-FSK with a noncoherent RAKE
+
+2026-12-20, overnight, the author's mandate ("room modems that work BY the echo, not only
+absorb it; decide, log the decisions for an audit"). `python/lab/experiments/e74_room_hop.py`
+(results in `out/e74/`, not in git); the core: `mfsk.rs` (Block::Room), DECISIONS B20,
+PROTOCOL 19.7.
+
+**Question.** E68 and live run 36 (the phone at the far end of a room) say a room's echo,
+not noise, breaks M-FSK: fsk64 26-38 % symbol errors, 61-86 % of them the previous
+symbol's tone, only 4-5 dB under the own one. E68 reading 6: summing a tone's energy over
+the next symbols (a RAKE) makes plain M-FSK worse, because the echo of symbol n lies under
+the next symbols' own tones. Prior art (underwater acoustics, the worst echo channel):
+frequency-hopped MFSK (Green & Rice, IEEE JOE 2000), JANUS / STANAG 4748 (FH-BFSK over 13
+tone pairs), the WHOI Micro-Modem's FH-FSK: consecutive symbols on disjoint tones, so a
+symbol's echo falls where nothing else is sent. Can that echo then be ADDED?
+
+**Method.** "hopM/K": the M-FSK grid (M tones, B / M spacing, T = M / B), symbol n in group
+n mod K, log2(M / K) bits; groups interleaved (g + K s, each across the band) or contiguous
+(a sub-band of M / K tones, "c"). Receiver: the core's bins; for symbol n, tone s:
+sum over d < K of w_d P[n + d, tone], w the echo's power profile measured on 32 pilot
+symbols ("norake": w = 1, 0, ...); E68's soft bits; one ldpc12 codeword through the core's
+decoder. Channels: measured IRs, laptop speaker -> phone (device included): run 31 touching
+/ one room 2-3 m / three rooms (the low probe) and run 30 at 1 m; white noise, SNR in 3 kHz
+(average). Run 31's IRs carry the probe's own ~25 dB tilt over 0.5-2.5 kHz (the same in
+"touching", whose path is ~flat; uncorrected, a low tone's echo beat a high tone at any
+SNR): divided by "touching"'s spectrum (regularised, 0.3-2.8 kHz). 12 blocks a point, 2 dB
+steps; threshold = the lowest SNR from which all decode. (The Python receiver lacks the
+core's per-tone noise and clock: its absolute dB are ~4 dB pessimistic; the comparison holds.)
+
+**1. Simulation** (`run`, `run2`), threshold dB, touching / 1 m / 2-3 m / three rooms:
+
+| modem | raw bit/s | touching | 1 m | 2-3 m | three rooms |
+|---|---|---|---|---|---|
+| fsk16 | 500 | -2 | - | - | - |
+| fsk64 | 187.5 | -6 | - | - | - |
+| fsk256 | 62.5 | -10 | -12 | -6..-10 | - |
+| hop16/4c | 250 | -2 | - | +4 | - |
+| hop32/4 (interleaved) | 187.5 | -4 | -4 | 0 | - |
+| hop32/4c | 187.5 | -4 | -4 | -2 | 0 |
+| hop32/8c | 125 | -6 | -4 | -4 | -2 |
+| hop64/2c | 156 | -6 | -6 | -4 | 0 |
+| hop64/4 (interleaved) | 125 | -6 | -6 | -6 | +6 |
+| hop64/4c norake | 125 | -6 | -6 | -4 | -2 |
+| **hop64/4c** | 125 | -6 | -6..-8 | -6 | -4 |
+| hop64/8c | 94 | -8 | -8 | -6 | -4 |
+| hop128/4c | 78 | -8 | -10 | -8 | -8 |
+| hop128/8c | 62.5 | -10 | -10 | -8 | -8 |
+| **hop256/4c** | 47 | -10 | -12 | -12 | -10 |
+
+Readings: hopping alone removes most of the echo's errors (fsk64 at 2-3 m without noise:
+36 % symbol errors, hop64/4c 6 % within its group); the RAKE adds ~2 dB in rooms and costs
+nothing on the clean path (the profile measures ~0 there); contiguous groups beat
+interleaved ones by 2-10 dB (an echo is a tone cut by the window: its leakage, a sinc, lands
+next to its own frequency, i.e. on the next symbol's tones when the groups interleave);
+8 ms symbols (SF 4) fail in rooms (the echo outlasts K symbols); K = 8 gains up to 2 dB in
+three rooms for 25 % of the rate. Chosen: K = 4 contiguous at SF 6 and 8 (the M-FSK
+detectors' sizes): room-fsk64 = hop64/4c, room-fsk256 = hop256/4c.
+
+**2. The room block in the core** (PROTOCOL 19.7): data symbol tones in the group of the
+frame position (p mod 4, arrays counted), SF - 2 bits, N = 510 / 340, own Costas arrays
+(`e74 costas`: E65's coordinate descent, the long and short sets fixed, 6 starts: at most 4
+of 28 cells coincide at any shift; E65's sets: 5), ldpc12 and header C. The receiver: a
+third template in the SF 6 / 8 detectors (CPU 4.1 -> 4.6 ms a second of audio, hints on);
+frame powers + 3 symbols after; w from the 28 Costas cells (clean: w[1..] < 0.01; a
+synthetic room RT60 0.6 s: 0.27, 0.04, 0.01); the RAKE; soft bits on M / 4 tones.
+White noise, the real sync (`measure_room`, 10 blocks, offset +-200 Hz, 30 ppm): room-fsk64
+10 / 10 from -12 dB (4 / 10 at -13), room-fsk256 from -17 (1 / 10 at -18): 1 dB lower than
+the long blocks (a longer block, more energy per bit), ~0.6 dB worse at equal rate.
+
+**3. The core end to end** (`core`: the apps' path, a 100-character text as one block,
+transmitter -> IR -> white noise -> the stream receiver fed 0.1 s at a time; 6 trials a
+point), threshold dB:
+
+| modem | net bit/s | block | touching | 1 m | 2-3 m | three rooms |
+|---|---|---|---|---|---|---|
+| fsk64 | 73.4 | 11.8 s | -6 | +8 | - | - |
+| fsk256 | 23.9 | 36.2 s | -12 | -10 | -8 | -6 |
+| **room-fsk64** | 50.2 | 17.2 s | -8 | -6 | -4 | -4 |
+| **room-fsk256** | 18.3 | 47.1 s | -12 | -12 | -10 | -10 |
+
+(RX-46, with the ceiling of 4 below; before it fsk64 failed also on the touching path from
++20 dB and fsk256 through three rooms at every SNR, `out/e74/core.txt`.) In the gain metric
+(dB at equal rate): room-fsk64 is the fastest modem that passes a room at all (fsk64 never
+does at 2-3 m or through three rooms); against fsk256 it is 2.1x faster (+3.2 dB) and 2-4
+dB less robust there: about the same curve (-0.8..+1.2 dB). room-fsk256 is the most robust
+in a room: 2-4 dB over fsk256 at 0.77 of its rate (-1.2 dB): +1..+3 dB net in rooms, -1.2
+on the clean path. The echo is used, not only survived: the RAKE's ~2 dB is part of it
+(section 1).
+
+**4. Found on the way: M-FSK failed on STRONG signals.** The first core run (before the
+fix): fsk64 decoded on the touching path from -8 to +18 dB and failed from +20 (3 / 6, then
+0); fsk256 at 2-3 m from -10 to +12 and then 1-3 / 6; fsk64 at 1 m only 0..+8 dB. The
+blocks were found (hints), not decoded. The echo and a tone's leakage under a steep
+response sit 20-35 dB under a strong signal, not in the noise level: a symbol they beat
+became a confident wrong decision (LLR at the clamp), which the LDPC cannot undo; at a
+weaker signal the noise keeps such decisions soft. Fix (RX-46): the noise level of a tone at
+least the symbol's signal / 100 (`MAX_SYMBOL_SNR`, 20 dB) in the likelihood. Ceilings tried
+(3 trials each, -6 / 10 / 20 / 30 dB): none 0-3 of 3 at 20-30 dB; 1000: touching fixed, fsk64
+at 1 m still 0; 100 and 30: every case 3 / 3, fsk64 at 1 m from 10 dB. Near a threshold a
+symbol has ~9 dB (fsk64 at -11 dB in 3 kHz): the ceiling does not act there. Live M-FSK
+runs 31-34 (89 recordings, 408 transmissions: touching ladders, noise kinds, ultra):
+408 / 408 the same; runs 35-37: 6 / 6 the same; `measure` (white, E60's thresholds): unchanged (long
+blocks 10 / 10 at -6 / -11 / -16 dB, 2-3 / 10 one dB lower; short blocks 10 / 10 at -6.5 /
+-12 / -17, 7 / 3 / 3 of 10 one dB lower: E60's and E63's numbers).
+run 36's far-room fsk64 still decodes nothing (26-38 % symbol errors are beyond the code):
+room-fsk64's place.
+
+**Not done / next**: live (run 36's place, then three rooms); a short room block (a text in
+~5.5 s on room-fsk64 instead of 17 s); SF 7; K from the profile; the room OFDM modems on
+these measurements (ROADMAP 4).
