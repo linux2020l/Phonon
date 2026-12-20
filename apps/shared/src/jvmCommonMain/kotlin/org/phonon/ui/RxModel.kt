@@ -618,6 +618,7 @@ object RxModel : RxListener {
         // new points come with a block; a new modem's preamble or an SSTV picture drops the old
         if (e is org.phonon.app.RxEvent.Block || e is org.phonon.app.RxEvent.Preamble ||
             (e is org.phonon.app.RxEvent.Sstv && e.phase == "start")) showConstellation(r)
+        if (e is org.phonon.app.RxEvent.Symbols) return liveSymbols(r)
         peekAfter(e, r)
         zoomTo(e)
         if (e is org.phonon.app.RxEvent.Block) { pollStatus(levelDb ?: -120.0, force = false); return }
@@ -805,7 +806,15 @@ object RxModel : RxListener {
      *  next one begins. Noise that looked like a start (no header, no VIS) ends nothing. */
     private fun peekAfter(e: org.phonon.app.RxEvent, r: CoreReceiver) {
         when (e) {
-            is org.phonon.app.RxEvent.Block -> { newPoints = true; if (peek.on) post { peek.hide() } }
+            is org.phonon.app.RxEvent.Block -> {
+                newPoints = true
+                // an M-FSK block decoded: its map with the verdict at once, held a moment
+                val c = r.constellation()
+                if (c.symbols != null && SettingsStore.current.let { it.waterfall && it.constellationAfter }) {
+                    decodedMapNs = System.nanoTime()
+                    post { if (receiver === r) { constellation = withNewest(constellation, c); peek.live() } }
+                } else if (peek.on) post { peek.hide() }
+            }
             is org.phonon.app.RxEvent.Preamble -> if (e.header != null && !e.postamble) {
                 newPoints = false                   // (the points so far are the last transmission's)
                 post { peek.hide() }
@@ -841,6 +850,34 @@ object RxModel : RxListener {
     }
 
     private val pointsWorker = org.phonon.app.LatestWorker("constellation")
+
+    private const val DECODED_HOLD_NS = 4_000_000_000L
+
+    /** When the last live map was asked for, and when a decoded block's map came. */
+    private var liveAskedNs = 0L
+    @Volatile private var decodedMapNs = 0L
+
+    /**
+     * On the decoder thread: an M-FSK block's symbols arrived. Its map is asked for at most
+     * 4 times a second (fsk256's whole map is ~100 KB of JSON) and shown in the panel (the
+     * panel switched by hand, or for the moment as after a reception). A decoded block's
+     * map stays [DECODED_HOLD_NS] before the next block's live one replaces it: the next block
+     * is tracked from the moment this one decodes, and its verdict would otherwise vanish.
+     */
+    private fun liveSymbols(r: CoreReceiver) {
+        val s = SettingsStore.current
+        if (!s.waterfall || !(s.constellation || s.constellationAfter)) return
+        val now = System.nanoTime()
+        if (now - liveAskedNs < 250_000_000L || now - decodedMapNs < DECODED_HOLD_NS) return
+        liveAskedNs = now
+        val c = r.constellation()
+        if (c.symbols == null) return
+        post {
+            if (receiver !== r) return@post
+            constellation = withNewest(constellation, c)
+            if (!s.constellation) peek.live()
+        }
+    }
 
     /** Never on the UI thread; asks the core only while the panel shows the constellation. */
     private fun showConstellation(r: CoreReceiver) {

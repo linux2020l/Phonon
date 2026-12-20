@@ -389,6 +389,7 @@ fun StatusPill() {
                 infiniteRepeatable(tween(600), RepeatMode.Reverse), label = "dot")
             Box(dot.graphicsLayer { alpha = a }.clip(CircleShape).background(c))
         } else Box(dot.clip(CircleShape).background(c))
-        Text(label.uppercase(), style = monoStyle(12, FontWeight.SemiBold, c), letterSpacing = 0.7.sp)
+        Text(label.uppercase(), style = monoStyle(12, FontWeight.SemiBold, c), letterSpacing = 0.7.sp, maxLines = 1,
+            softWrap = false)
     }
 }

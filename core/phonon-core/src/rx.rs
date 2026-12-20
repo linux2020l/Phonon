@@ -297,6 +297,13 @@ pub enum Event {
     /// (samples of the audio fed), the tuning offset, the score. A hint, never data: if no
     /// block decodes by its end, it was nothing
     Hint { modem: String, start: i64, end: i64, freq_offset_hz: f64, score: f64 },
+    /// an M-FSK block's symbols as they arrive (mfsk::LiveRows), for the apps' symbol map
+    /// before the block decodes: the block (its modem, start in samples of the audio fed,
+    /// symbols, tones, the first symbol of each Costas array), the first symbol here, each
+    /// symbol's cells (0..255 over 30 dB above its median tone) and strongest tone. Raw:
+    /// display only, never data
+    SymbolRows { modem: String, start: i64, symbols: usize, tones: usize, arrays: Vec<u16>, first: usize,
+                 levels: Vec<u8>, picked: Vec<u16> },
 }
 
 /// What the receiver has collected so far, over all parts and segments (_RxState).

@@ -75,6 +75,9 @@ fn tables_by_name() {
     let s = Session::new();
     let choices: Vec<(String, String)> = serde_json::from_str(&text(call(&s, "modem_choices", serde_json::json!([]), &[]))).unwrap();
     assert!(choices.len() > 10 && choices.iter().any(|(m, _)| m == "air-16qam"));
+    let fec = |m: &str| text(call(&s, "default_fec", serde_json::json!([m]), &[]));
+    assert_eq!((fec("fsk64"), fec("sstv-m1"), fec("no-such")), ("ldpc12".into(), String::new(), String::new()));
+    assert!(fec("air-16qam").starts_with("ldpc"));
     let p = obj(call(&s, "size_presets", serde_json::json!([]), &[]));
     assert_eq!(p["sizes"][0].as_object().map(keys), Some(vec!["box", "label", "name"]));
     let plan = obj(call(&s, "picture_plan", serde_json::json!([1920, 1080, "tiles", 0, 0, 640, 480]), &[]));

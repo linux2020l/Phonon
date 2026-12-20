@@ -179,6 +179,14 @@ impl MfskListener {
         for h in self.live.take_hints() {
             self.hint(h, out);
         }
+        for r in self.live.take_rows() {
+            let (levels, picked) = r.cells();
+            let (arrays, _) = mfsk::layout(r.sf, r.block);
+            out.emit(Event::SymbolRows { modem: mfsk::modem_name(r.sf, r.block, self.ultra).to_string(), start: r.start,
+                                         symbols: mfsk::n_symbols(r.sf, r.block), tones: mfsk::tones(r.sf),
+                                         arrays: arrays.iter().map(|a| a.1 as u16).collect(), first: r.first, levels,
+                                         picked });
+        }
         for p in self.live.take_probes() {
             // (a probe whose block decoded meanwhile, or of another transmission, is old)
             let gone = self.session.as_ref().is_some_and(|s| s.sf == p.sf && s.block == p.block && s.end == p.start)
@@ -219,6 +227,8 @@ impl MfskListener {
             return;
         }
         self.hint_until = h.start + len;
+        // its symbols measured as they come, for the apps' map
+        self.live.track(h.sf, Some((h.start, h.offset_hz, h.block)));
         out.emit(Event::Hint { modem: mfsk::modem_name(h.sf, h.block, self.ultra).to_string(), start: h.start, end: h.start + len,
                                freq_offset_hz: h.offset_hz, score: h.score });
     }
@@ -335,8 +345,10 @@ impl MfskListener {
         if complete || h.last {
             self.finish(out);
         } else {
-            // where the next block would start: is it there? (the early end, feed)
+            // where the next block would start: is it there? (the early end, feed); its symbols
+            // measured as they come (the apps' map)
             self.live.probe(f.sf, f.start + len, f.offset_hz, f.block);
+            self.live.track(f.sf, Some((f.start + len, f.offset_hz, f.block)));
         }
     }
 
@@ -368,6 +380,7 @@ impl MfskListener {
     /// The open transmission's result and "done".
     fn finish(&mut self, out: &mut Out) {
         let sess = self.session.take().unwrap();
+        self.live.track(sess.sf, None);
         let mut result: Option<ReceiveResult> = None;
         let mut reason = String::new();
         {

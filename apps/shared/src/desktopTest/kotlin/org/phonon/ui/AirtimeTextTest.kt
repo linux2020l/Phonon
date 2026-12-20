@@ -17,6 +17,17 @@ class AirtimeTextTest {
         assertEquals("Building…", humanPlan("Building…"))
     }
 
+    /** "auto" in the error correction list names what it picks (the author, 2026-12-20). */
+    @Test
+    fun fecNames() {
+        assertEquals(listOf("LDPC 1/2", "LDPC 2/3", "LDPC 7/8", ""), listOf("ldpc12", "ldpc23", "ldpc", "").map(TxModel::fecName))
+        val prev = TxModel.modem
+        try {
+            TxModel.modem = "fsk64"
+            assertEquals(trf("auto: %s", "LDPC 1/2"), TxModel.fecChoices().first().second)
+        } finally { TxModel.modem = prev }
+    }
+
     @Test
     fun clock() {
         assertEquals("0:12", clockText(12.7))

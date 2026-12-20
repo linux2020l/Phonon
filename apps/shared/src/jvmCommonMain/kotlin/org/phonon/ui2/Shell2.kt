@@ -73,8 +73,13 @@ fun PhononApp2(about: String, theme: ThemeMode, onDark: (Boolean) -> Unit,
                                 TopBar2 {
                                     PhononMark(Modifier.size(30.dp))
                                     Text("Phonon", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                                    Text(about.removePrefix("Phonon ").removePrefix("v").let { "v$it" },
-                                        style = monoStyle(11, color = t.muted), maxLines = 1)
+                                    // the app's version only (the author, 2026-12-20: the whole
+                                    // line squeezed the status pill into a tall column; the
+                                    // TX / RX versions are in Settings > About)
+                                    Text("v" + about.removePrefix("Phonon ").removePrefix("v").substringBefore(' '),
+                                        style = monoStyle(11, color = t.muted), maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false))
                                 }
                                 HorizontalDivider(color = t.line)
                             }

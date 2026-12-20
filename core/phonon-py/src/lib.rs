@@ -356,6 +356,9 @@ fn events_py<'py>(py: Python<'py>, events: Vec<ic::rx::Event>) -> Vec<Bound<'py,
             Event::Repeat { image_id } => ("repeat", image_id).into_pyobject(py).unwrap().into_any(),
             Event::Hint { modem, start, end, freq_offset_hz, score } =>
                 ("hint", modem, start, end, freq_offset_hz, score).into_pyobject(py).unwrap().into_any(),
+            // (display only: its modem, block start, first symbol, symbols here)
+            Event::SymbolRows { modem, start, first, picked, .. } =>
+                ("symbol_rows", modem, start, first, picked.len()).into_pyobject(py).unwrap().into_any(),
             Event::Memory { image_id, note } => {
                 let (packets, known, k) = ic::receiver::note_parts(&note);
                 ("memory", image_id, packets, known, k).into_pyobject(py).unwrap().into_any()

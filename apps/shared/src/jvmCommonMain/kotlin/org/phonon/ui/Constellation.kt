@@ -107,26 +107,33 @@ private fun Constellation(blocks: List<ConstellationView>, modifier: Modifier, c
 /**
  * A decoded M-FSK block's symbols (the author, 2026-12-20; as DESIGN E75's marked
  * spectrograms): time left to right one column a symbol, tones bottom to top, the power of
- * each tone in each symbol in the waterfall's colours. The marks: a green ring on the tone
- * sent where the receiver picked it, a blue ring where it missed it and a red cross on the
- * tone it picked instead (the code put those right: the block decoded); cyan lines around
- * the Costas arrays. One picture a block: the cells drawn once into a bitmap.
+ * each tone in each symbol in the waterfall's colours. The marks, only where the receiver
+ * picked wrong (the code put it right: the block decoded): a blue ring on the tone sent, a
+ * red cross on the tone picked; cyan lines around the Costas arrays. One picture a block:
+ * the cells drawn once into a bitmap.
  */
 @Composable
 private fun SymbolMap(modem: String, m: org.phonon.app.SymbolMapView, modifier: Modifier, colours: String) {
     val sig = LocalSignal.current
-    val n = m.symbols
+    val n = maxOf(m.symbols, m.picked.size)
     val bitmap = androidx.compose.runtime.remember(m, colours) {
         val lv = m.levelBytes()
         val pal = WaterfallModel.palette(colours)
         val px = org.phonon.app.Pixels(maxOf(n, 1), maxOf(m.tones, 1))
-        // pixel (symbol, tone): tone 0 at the bottom
-        if (lv.size == n * m.tones) for (p in 0 until n) for (k in 0 until m.tones)
+        // pixel (symbol, tone): tone 0 at the bottom; symbols not here yet stay dark
+        px.argb.fill(pal[0])
+        val have = minOf(n, lv.size / maxOf(m.tones, 1))
+        for (p in 0 until have) for (k in 0 until m.tones)
             px.argb[(m.tones - 1 - k) * n + p] = pal[lv[p * m.tones + k].toInt() and 0xFF]
         org.phonon.app.PlatformImages.imageBitmap(px)
     }
-    Box(modifier.background(sig.scope).padding(6.dp)) {
-        Canvas(Modifier.fillMaxSize()) {
+    // the label on its own line above the map (over the map it hid the top tones)
+    androidx.compose.foundation.layout.Column(modifier.background(sig.scope).padding(6.dp)) {
+        val w = m.wrong
+        Text(modulationOf(modem) + " · " + if (!m.decoded) trf("symbol %d of %d · decoding at the end", m.picked.size, n)
+            else trf("%d of %d symbols wrong (%.1f %%)", w, n, 100.0 * w / maxOf(n, 1)),
+            fontSize = 10.sp, lineHeight = 13.sp, color = sig.scopeFg, maxLines = 1)
+        Canvas(Modifier.fillMaxSize().padding(top = 3.dp)) {
             if (n == 0 || m.tones == 0) return@Canvas
             drawImage(bitmap, dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt()),
                 filterQuality = androidx.compose.ui.graphics.FilterQuality.None)
@@ -135,31 +142,33 @@ private fun SymbolMap(modem: String, m: org.phonon.app.SymbolMapView, modifier: 
             fun at(p: Int, k: Int) = Offset((p + 0.5f) * cw, size.height - (k + 0.5f) * ch)
             val cyan = androidx.compose.ui.graphics.Color(0xFF4DD0E1)
             for (a in m.arrays) for (x in listOf(a, a + 7)) {
-                drawLine(cyan, Offset(x * cw, 0f), Offset(x * cw, size.height), 1.dp.toPx(), alpha = 0.7f)
+                drawLine(cyan, Offset(x * cw, 0f), Offset(x * cw, size.height), 1f, alpha = 0.6f)
             }
-            // rings at least a few dp: a column may be 2 px wide (fsk64 on a phone)
-            val r = maxOf(minOf(cw, ch) * 0.45f, 2.5.dp.toPx())
+            // marks only where something is to see: a right symbol is its bright cell already
+            // (the author, 2026-12-20: a ring on each of fsk16's 538 symbols was too dense)
+            val r = (minOf(cw, ch) * 0.45f).coerceIn(1.5.dp.toPx(), 4.dp.toPx())
+            if (!m.decoded) {
+                // arriving: the raw picks where a column is wide enough to show them (amber:
+                // green dots would hide in the green cells), and where the audio is now
+                if (cw >= 3.dp.toPx()) {
+                    val amber = androidx.compose.ui.graphics.Color(0xFFFFC14D)
+                    for ((p, k) in m.picked.withIndex()) drawCircle(amber, r * 0.5f, at(p, k), alpha = 0.9f)
+                }
+                val x = m.picked.size * cw
+                drawLine(sig.scopeFg, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx(), alpha = 0.9f)
+                return@Canvas
+            }
             val stroke = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())
-            val green = androidx.compose.ui.graphics.Color(0xFF66FF66)
             val blue = androidx.compose.ui.graphics.Color(0xFF4D8BFF)
             val red = androidx.compose.ui.graphics.Color(0xFFFF4D4D)
             for (p in 0 until n) {
                 val s = m.sent[p]; val k = m.picked.getOrElse(p) { s }
-                if (k == s) drawCircle(green, r, at(p, s), alpha = 0.85f, style = stroke)
-            }
-            // the wrong ones on top, a little larger
-            for (p in 0 until n) {
-                val s = m.sent[p]; val k = m.picked.getOrElse(p) { s }
                 if (k == s) continue
-                drawCircle(blue, r * 1.3f, at(p, s), style = stroke)
-                val c = at(p, k); val d = r * 1.2f
-                drawLine(red, Offset(c.x - d, c.y - d), Offset(c.x + d, c.y + d), 1.5.dp.toPx())
-                drawLine(red, Offset(c.x - d, c.y + d), Offset(c.x + d, c.y - d), 1.5.dp.toPx())
+                drawCircle(blue, r, at(p, s), style = stroke)
+                val c = at(p, k); val d = r * 0.8f
+                drawLine(red, Offset(c.x - d, c.y - d), Offset(c.x + d, c.y + d), 1.2.dp.toPx())
+                drawLine(red, Offset(c.x - d, c.y + d), Offset(c.x + d, c.y - d), 1.2.dp.toPx())
             }
         }
-        val w = m.wrong
-        Text(modulationOf(modem) + "\n" + trf("%d of %d symbols wrong (%.1f %%)", w, n, 100.0 * w / maxOf(n, 1)),
-            fontSize = 10.sp, lineHeight = 13.sp, color = sig.scopeFg,
-            modifier = Modifier.background(sig.scope.copy(alpha = 0.6f)))
     }
 }

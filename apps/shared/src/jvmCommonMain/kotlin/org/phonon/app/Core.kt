@@ -206,6 +206,12 @@ object CoreModems {
     /** Our modems: (id, label) in the core's table order. */
     fun choices(): List<Pair<String, String>> = pairs(Core.str("modem_choices"))
 
+    private val defaultFecs = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** The FEC "auto" picks for [modem] ("ldpc23", ...; "" for one without: SSTV, analog,
+     *  neural). A table lookup in the core, kept once asked. */
+    fun defaultFec(modem: String): String = defaultFecs.getOrPut(modem) { runCatching { Core.str("default_fec", modem) }.getOrDefault("") }
+
     /** The classic SSTV modes: (id "sstv-...", label, family "Martin", "PD", ...). */
     fun sstvChoices(): List<Triple<String, String, String>> =
         CoreJson.decodeFromString<List<List<String>>>(Core.str("sstv_choices")).map { Triple(it[0], it[1], it[2]) }

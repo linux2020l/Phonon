@@ -199,6 +199,11 @@ impl Session {
             "about" => modems::about().into(),
             "self_test" => modems::self_test().into(),
             "modem_choices" => js(&modems::choices()),
+            // the FEC "auto" picks for a modem ("" for one without: SSTV, analog, neural)
+            "default_fec" => {
+                let m = a.str(0)?;
+                (if ic::tx::TxParams::new(&m, None, None, None).is_some() { ic::tx::default_fec(&m) } else { "" }).into()
+            }
             "sstv_choices" => js(&modems::sstv_choices()),
             "sstv_size" => js(&modems::sstv_size(&a.str(0)?)?),
             "modem_info" => modems::info(&a.str(0)?)?.into(),

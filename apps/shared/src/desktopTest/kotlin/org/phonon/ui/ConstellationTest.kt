@@ -44,7 +44,7 @@ class ConstellationTest {
         val sent = List(n) { (it * 5) % m }
         val picked = sent.mapIndexed { i, t -> if (i == 9 || i == 12) (t + 3) % m else t }
         val levels = ByteArray(n * m) { i -> if (i % m == sent[i / m]) 230.toByte() else 20 }
-        return ConstellationView("fsk16", symbols = org.phonon.app.SymbolMapView(m,
+        return ConstellationView("fsk16", symbols = org.phonon.app.SymbolMapView(m, n,
             kotlin.io.encoding.Base64.encode(levels), sent, picked, listOf(0)))
     }
 
@@ -61,10 +61,18 @@ class ConstellationTest {
             waitForIdle()
             onNode(hasText(trf("%d of %d symbols wrong (%.1f %%)", 2, 16, 12.5), substring = true), useUnmergedTree = true)
                 .assertExists()
+            // arriving: 6 of 16 symbols, no verdict yet
+            val sm = v.symbols!!
+            val lv = kotlin.io.encoding.Base64.decode(sm.levels).copyOf(6 * 16)
+            RxModel.constellation = listOf(v.copy(symbols = sm.copy(levels = kotlin.io.encoding.Base64.encode(lv),
+                sent = emptyList(), picked = sm.picked.take(6))))
+            waitForIdle()
+            onNode(hasText(trf("symbol %d of %d · decoding at the end", 6, 16), substring = true), useUnmergedTree = true)
+                .assertExists()
             // (PHONON_SHOT=<dir>: the screen as a PNG there, to look at; nothing by default)
             System.getenv("PHONON_SHOT")?.let { dir ->
                 val img = onRoot().captureToImage()
-                java.io.File(dir, "symbol_map.png").writeBytes(org.jetbrains.skia.Image.makeFromBitmap(
+                java.io.File(dir, "symbol_map_live.png").writeBytes(org.jetbrains.skia.Image.makeFromBitmap(
                     org.jetbrains.skia.Bitmap().also { b -> b.allocN32Pixels(img.width, img.height); val px = IntArray(img.width * img.height)
                         img.readPixels(px); b.installPixels(org.jetbrains.skia.ImageInfo.makeN32Premul(img.width, img.height),
                             ByteArray(px.size * 4).also { bytes -> java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asIntBuffer().put(px) },

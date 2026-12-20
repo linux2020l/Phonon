@@ -494,6 +494,21 @@ object TxModel {
     fun fecFixed(id: String = modem): Boolean = MFSK_ID.matches(id)
     private val MFSK_ID = Regex("(ultra-|room-)?fsk(16|64|256)")
 
+    /** The error correction list: "auto" names what it picks for the chosen modem (the
+     *  author, 2026-12-20: "auto" alone did not say). */
+    fun fecChoices(): List<Pair<String, String>> {
+        val auto = fecName(org.phonon.app.CoreModems.defaultFec(modem))
+        return listOf("auto" to (if (auto.isEmpty()) tr("auto (by modem)") else trf("auto: %s", auto)),
+            "ldpc12" to tr("LDPC 1/2 (robust)"), "ldpc23" to tr("LDPC 2/3"), "ldpc" to tr("LDPC 7/8 (fast)"))
+    }
+
+    /** "ldpc23" -> "LDPC 2/3" ("ldpc" is 7/8); "" stays "". */
+    internal fun fecName(fec: String): String = when (fec) {
+        "" -> ""
+        "ldpc" -> "LDPC 7/8"
+        else -> Regex("ldpc(\\d)(\\d)").matchEntire(fec)?.let { "LDPC ${it.groupValues[1]}/${it.groupValues[2]}" } ?: fec.uppercase()
+    }
+
     /** This modem can carry the content chosen now (the lists grey out the others). */
     fun canCarry(id: String): Boolean = content == "picture" || !picturesOnly(id)
 

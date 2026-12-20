@@ -727,8 +727,7 @@ private fun FecChoice() {
     val t = TxModel
     // M-FSK: fixed at LDPC 1/2, shown greyed (TxModel.fecFixed)
     val fixed = t.fecFixed()
-    Dropdown(tr("Error correction"), listOf("auto" to tr("auto (by modem)"), "ldpc12" to tr("LDPC 1/2 (robust)"),
-        "ldpc23" to tr("LDPC 2/3"), "ldpc" to tr("LDPC 7/8 (fast)")), if (fixed) "ldpc12" else t.fec, { t.fec = it }, enabled = !fixed)
+    Dropdown(tr("Error correction"), t.fecChoices(), if (fixed) "ldpc12" else t.fec, { t.fec = it }, enabled = !fixed)
 }
 
 @Composable

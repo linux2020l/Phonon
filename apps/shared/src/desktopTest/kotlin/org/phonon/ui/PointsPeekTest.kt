@@ -52,6 +52,46 @@ class PointsPeekTest {
         }
     }
 
+    /** An M-FSK block arriving: shown at once, gone 5 s after its symbols stop coming. */
+    @Test
+    fun aLiveMapStaysWhileItsSymbolsCome() {
+        peek.live()
+        assertEquals(true, peek.on)
+        peek.live()                                 // more symbols: the idle wait again
+        tick()
+        assertEquals(false, peek.on)
+        assertEquals(listOf(PointsPeek.LIVE_IDLE_MS, PointsPeek.LIVE_IDLE_MS), waits)
+    }
+
+    /** The real core: an fsk16 text read from a WAV shows its block's symbol map, decoded
+     *  (the tones sent known, every symbol there). */
+    @Test
+    fun aRealMfskReceptionShowsItsSymbolMap() {
+        val tx = org.phonon.app.CoreTransmitter()
+        tx.encodeFile("CQ de N0CALL, a text long enough for a long block".repeat(3).toByteArray(), "message.txt", true, "fsk16")
+        tx.build(org.phonon.app.BuildOptions("fsk16"))
+        val wav = java.io.File.createTempFile("peek", ".wav")
+        tx.signalSave(wav.path, "left", 0.8, false)
+        val hook = UiHooks.openStream
+        try {
+            UiHooks.openStream = { _, cb -> cb(wav.inputStream(), wav.name, wav.length()) }
+            RxModel.result = null
+            RxModel.openRecording()
+            val t0 = System.currentTimeMillis()
+            fun decoded() = RxModel.constellation.firstOrNull()?.symbols?.decoded == true
+            while (!(RxModel.peek.on && decoded()) && System.currentTimeMillis() - t0 < 60_000) Thread.sleep(50)
+            val m = RxModel.constellation.first().symbols!!
+            assertEquals(true, RxModel.peek.on)
+            assertEquals(16, m.tones)
+            assertEquals(m.symbols, m.picked.size)
+            assertEquals(0, m.wrong, "a clean WAV")
+        } finally {
+            UiHooks.openStream = hook
+            wav.delete()
+            RxModel.peek.hide()
+        }
+    }
+
     @Test
     fun itStaysWhenListeningHasStopped() {
         peek.ended { false }

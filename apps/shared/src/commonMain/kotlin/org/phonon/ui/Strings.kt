@@ -283,6 +283,7 @@ val UK: Map<String, String> = mapOf(
     "Advanced" to "Додатково",
     "Error correction" to "Виправлення помилок",
     "auto (by modem)" to "авто (за модемом)",
+    "auto: %s" to "авто: %s",
     "LDPC 1/2 (robust)" to "LDPC 1/2 (надійно)",
     "LDPC 7/8 (fast)" to "LDPC 7/8 (швидко)",
     "Repair packets" to "Пакети відновлення",
@@ -449,6 +450,7 @@ val UK: Map<String, String> = mapOf(
     "Points come with each received block (M-FSK: its symbol map; not for FSK4, analog, ML and SSTV)" to
         "Точки з'являються з кожним прийнятим блоком (M-FSK: карта символів; крім FSK4, аналогових, ML і SSTV)",
     "%d of %d symbols wrong (%.1f %%)" to "%d з %d символів хибні (%.1f %%)",
+    "symbol %d of %d · decoding at the end" to "символ %d з %d · декодування в кінці",
     "Speed" to "Швидкість",
     "Frequency resolution" to "Роздільність за частотою",
     "A zoomed band takes a finer one by itself, up to 8192." to "Звужена смуга сама бере тоншу, до 8192.",

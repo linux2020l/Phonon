@@ -1465,6 +1465,54 @@ pub struct Detector {
     /// expected block starts to score (probe): (frame, half bin of the offset, block, start)
     probes: Vec<(usize, i64, Block, i64)>,
     probed: Vec<Probe>,
+    /// the block whose symbols are measured as they arrive (track): its kind, where its
+    /// first symbol starts (baseband samples, absolute), the offset, its start as asked
+    /// (48 kHz samples), the next symbol
+    track: Option<(Block, f64, f64, i64, usize)>,
+    rows: Vec<LiveRows>,
+}
+
+/// A tracked block's symbols that arrived since the last call ([`Live::take_rows`]): their
+/// tone powers on the block's grid from its hint (or from the block before), for the apps'
+/// symbol map while the block arrives. Raw: which tone was sent is known only once it
+/// decodes ([`SymbolMap`]). Display only.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveRows {
+    pub sf: u32,
+    pub block: Block,
+    /// the block's start (48 kHz samples, as tracked)
+    pub start: i64,
+    /// the first symbol of `rows`
+    pub first: usize,
+    /// per symbol its M tone powers
+    pub rows: Vec<Vec<f64>>,
+}
+
+impl LiveRows {
+    /// The rows as the map's cells and picks: each cell in dB above ITS symbol's median tone
+    /// over [`MAP_RANGE_DB`] (0..255; the block's own floor is not known yet), and the
+    /// strongest tone of each symbol (a room block's data symbol: of its group).
+    pub fn cells(&self) -> (Vec<u8>, Vec<u16>) {
+        let m = tones(self.sf);
+        let (_, pos) = layout(self.sf, self.block);
+        let mut levels = Vec::with_capacity(self.rows.len() * m);
+        let mut picked = Vec::with_capacity(self.rows.len());
+        for (i, row) in self.rows.iter().enumerate() {
+            let p = self.first + i;
+            let db: Vec<f64> = row.iter().map(|&v| 10.0 * v.max(1e-30).log10()).collect();
+            let mut s = db.clone();
+            s.sort_by(f64::total_cmp);
+            let floor = s[s.len() / 2];
+            levels.extend(db.iter().map(|d| (((d - floor) / MAP_RANGE_DB).clamp(0.0, 1.0) * 255.0).round() as u8));
+            let (lo, w) = if self.block == Block::Room && pos.contains(&p) {
+                (group_base(self.sf, self.block, p), m / ROOM_GROUPS)
+            } else {
+                (0, m)
+            };
+            picked.push((lo + (0..w).max_by(|&x, &y| row[lo + x].total_cmp(&row[lo + y])).unwrap_or(0)) as u16);
+        }
+        (levels, picked)
+    }
 }
 
 impl Detector {
@@ -1483,7 +1531,7 @@ impl Detector {
             sf, m, l, hop: l / 4, nu, span: 2 * (m + nu) + 1, cells,
             fft: FftPlanner::new().plan_fft_forward(2 * l),
             work: vec![Complex64::new(0.0, 0.0); 2 * l],
-            z: Vec::new(), z_base: 0, next_frame: 0, raw: Vec::new(),
+            z: Vec::new(), z_base: 0, next_frame: 0, raw: Vec::new(), track: None, rows: Vec::new(),
             blk: ((2.0 / t * 4.0).round() as usize).max(16),
             typical: Default::default(), pn: Default::default(), pn_base: 0, next_score: [0; 3],
             pending: Default::default(), quiet_until: 0, early: Default::default(),
@@ -1639,6 +1687,7 @@ impl Detector {
     pub fn push(&mut self, z: &[Complex64]) -> Vec<Found> {
         self.z.extend_from_slice(z);
         self.frames();
+        self.track_rows();
         self.normalise(false);
         self.hint_frames(false);
         self.probe_frames(false);
@@ -1920,6 +1969,57 @@ impl Detector {
         (best.1, best.2, best.0.max(0.0))
     }
 
+    /// Measure the symbols of the block starting at `start` (48 kHz samples), offset
+    /// `offset_hz`, as they arrive ([`LiveRows`]); None: stop. One block; another replaces it.
+    pub fn track(&mut self, start: Option<(i64, f64, Block)>) {
+        // the same block again (a later hint's finer start): what was measured stays
+        if let (Some((s, _, b)), Some((tb, _, _, ts, _))) = (start, self.track) {
+            if b == tb && s.abs_diff(ts) < block_samples(self.sf, b) as u64 / 2 {
+                return;
+            }
+        }
+        self.track = start.map(|(s, f, b)| {
+            // a hint's start is coarse (live: 0.75 symbol early, a whole symbol's picks off):
+            // its first array refined as a decode does, over +-1.25 symbols around it (5
+            // refinements, once a block; fsk256 ~20 M operations)
+            let (arrays, _) = layout(self.sf, b);
+            let (pat, p0) = arrays[0];
+            let t0 = s as f64 / DECIM as f64 + (p0 * self.l) as f64;
+            let l = self.l as f64;
+            let best = [-1.0, -0.5, 0.0, 0.5, 1.0].iter().map(|d| self.refine(t0 + d * l, f, pat))
+                .max_by(|x, y| x.2.total_cmp(&y.2)).filter(|r| r.2 > 0.0);
+            let (t, f) = best.map_or((t0, f), |r| (r.0, r.1));
+            (b, t - (p0 * self.l) as f64, f, s, 0)
+        });
+    }
+
+    /// The tracked block's symbols whose audio is here: one symbol FFT each (fsk256: ~8 a
+    /// second), on the start's straight grid (a 30 ppm clock moves it 1 ms over fsk256's
+    /// 37 s block, under 1 % of a symbol).
+    fn track_rows(&mut self) {
+        let Some((b, t0, f, start, mut p)) = self.track else { return };
+        let n = n_symbols(self.sf, b);
+        let heard = (self.z_base + self.z.len()) as f64;
+        let mut fft = SymbolFft::new(self.sf);
+        let first = p;
+        let mut rows = Vec::new();
+        while p < n && t0 + ((p + 1) * self.l) as f64 <= heard {
+            let mut row = vec![0.0; self.m];
+            fft.powers(&self.z, t0 + (p * self.l) as f64 - self.z_base as f64, f, &mut row);
+            rows.push(row);
+            p += 1;
+        }
+        self.track = if p < n { Some((b, t0, f, start, p)) } else { None };
+        if !rows.is_empty() {
+            self.rows.push(LiveRows { sf: self.sf, block: b, start, first, rows });
+        }
+    }
+
+    /// The tracked symbols measured since the last call.
+    pub fn take_rows(&mut self) -> Vec<LiveRows> {
+        std::mem::take(&mut self.rows)
+    }
+
     /// Drop what nothing can read any more: frames before the next score, baseband before
     /// the earliest frame a candidate (or a refinement) may start at.
     fn trim(&mut self) {
@@ -1934,6 +2034,11 @@ impl Detector {
         let keep = (first * self.hop).saturating_sub(self.l).max(self.z_base);
         // (the frames not computed yet need their audio too)
         let keep = keep.min(self.next_frame * self.hop);
+        // (and the tracked block's next symbol)
+        let keep = match self.track {
+            Some((_, t0, _, _, p)) => keep.min((t0.max(0.0) as usize + p * self.l).saturating_sub(self.l)),
+            None => keep,
+        };
         if keep > self.z_base + 4 * self.l {
             self.z.drain(..keep - self.z_base);
             self.z_base = keep;
@@ -2004,6 +2109,19 @@ impl Live {
     /// The probes of every mode scored since the last call.
     pub fn take_probes(&mut self) -> Vec<Probe> {
         self.detectors.iter_mut().flat_map(|d| d.take_probes()).collect()
+    }
+
+    /// Track the block of mode sf starting at `start` (Detector::track); None: stop every
+    /// mode's.
+    pub fn track(&mut self, sf: u32, start: Option<(i64, f64, Block)>) {
+        for d in self.detectors.iter_mut() {
+            d.track(if d.sf == sf { start } else { None });
+        }
+    }
+
+    /// The tracked symbols of every mode since the last call.
+    pub fn take_rows(&mut self) -> Vec<LiveRows> {
+        self.detectors.iter_mut().flat_map(|d| d.take_rows()).collect()
     }
 
     /// Every mode's hint tiers: (the first arrays scored, the threshold) each (HINT_TIERS;
@@ -2123,6 +2241,37 @@ mod tests {
             let n = m.sent.iter().zip(&m.picked).filter(|(a, b)| a != b).count();
             println!("{snr} dB: {n} of {} symbols picked wrong", frame.len());
             assert!(wrong.contains(&n), "{snr} dB: {n} wrong");
+        }
+    }
+
+    /// The live map: tracked from the block's hint, its symbols come as the audio does (every
+    /// one once, in order, the last before the block decodes); on a clean signal each
+    /// symbol's strongest tone is the one sent, the arrays' and the data's alike.
+    #[test]
+    fn tracked_symbols_come_with_the_audio() {
+        for sf in [6u32, 8] {
+            let msg = message(90 + sf as u64);
+            let sent = frame_symbols(&data_symbols(&msg, sf, Block::Long).unwrap(), sf, Block::Long);
+            let x = heard(&[msg], sf, 137.0, 1.0, 10.0, 3);
+            let mut live = Live::new();
+            let (mut picked, mut decoded_at) = (Vec::new(), None);
+            for (i, piece) in x.chunks(4800).enumerate() {
+                if !live.feed(piece).is_empty() {
+                    decoded_at = Some(picked.len());
+                }
+                for h in live.take_hints() {
+                    live.track(h.sf, Some((h.start, h.offset_hz, h.block)));
+                }
+                for r in live.take_rows() {
+                    assert_eq!((r.sf, r.first), (sf, picked.len()), "piece {i}");
+                    picked.extend(r.cells().1);
+                }
+            }
+            let wrong = sent.iter().zip(&picked).filter(|(a, b)| a != b).count();
+            println!("SF{sf}: {} of {} symbols live, {wrong} wrong, decoded after {decoded_at:?}", picked.len(), sent.len());
+            assert_eq!(picked.len(), sent.len());
+            assert_eq!(decoded_at, Some(sent.len()), "every symbol before the block decodes");
+            assert!(wrong <= sent.len() / 50, "SF{sf}: {wrong} wrong");
         }
     }
 

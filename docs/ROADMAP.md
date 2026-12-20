@@ -122,9 +122,12 @@ phone; `NewUiActivity` -> `MainActivity` (all in section 4).
 Step 1 DONE 2026-12-20: a decoded block's map in the constellation's place (the core's
 mfsk::SymbolMap: each tone's power in each symbol, the tones sent = the decoded block coded
 again, the tones picked; green ring = picked right, blue ring + red cross = picked wrong and
-put right by the code; cyan lines = the Costas arrays). Step 2, next: the map filling LIVE
-from the block's hint (raw picked tones only: right / wrong is known only after the decode,
-the arrays' tones at once), ~half day. Later, maybe: a failed block's map (only its 28 array
+put right by the code; cyan lines = the Costas arrays; after the author's look: marks only
+on the wrong ones). Step 2 DONE 2026-12-20: the map fills LIVE from the block's hint (its
+start refined on the first array: the hint was 0.75 symbol early) and from where the next
+block starts (raw picks, amber; the verdict when it decodes, held 4 s). Seen live: fsk16
+over a phone's speaker misses mostly its lowest tones (12 %): a room profile could avoid
+them (to measure). Later, maybe: a failed block's map (only its 28 array
 symbols known); the block's start / end marked on the waterfall.
 
 **Storage tab** (the author 2026-12-20; after the symbol map): UA "Сховище" / EN "Storage",

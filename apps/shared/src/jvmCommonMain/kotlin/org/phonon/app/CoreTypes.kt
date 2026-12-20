@@ -366,16 +366,19 @@ data class ConstellationView(
 @Serializable
 data class SymbolMapView(
     val tones: Int = 0,
+    /** the block's symbols (the map's width); while it arrives [picked] has fewer */
+    val symbols: Int = 0,
     /** base64: per symbol its [tones] cells, 0..255 = the noise floor .. 30 dB above it */
     val levels: String = "",
-    /** the tone each symbol carried (the decoded block coded again) */
+    /** the tone each symbol carried (the decoded block coded again); empty while it arrives */
     val sent: List<Int> = emptyList(),
     /** the strongest tone of each symbol: the receiver's hard decision */
     val picked: List<Int> = emptyList(),
     /** the first symbol of each Costas array (7 symbols each) */
     val arrays: List<Int> = emptyList(),
 ) {
-    val symbols: Int get() = sent.size
+    /** decoded: the tones sent are known (else the raw picks of a block arriving) */
+    val decoded: Boolean get() = sent.isNotEmpty()
     /** symbols the hard decision got wrong (the code put them right) */
     val wrong: Int get() = sent.indices.count { sent[it] != picked.getOrNull(it) }
     fun levelBytes(): ByteArray = kotlin.io.encoding.Base64.decode(levels)
@@ -420,6 +423,8 @@ sealed interface RxEvent {
     @Serializable data class AnalogProgress(val obj: Int = 0) : RxEvent
     /** a block decoded (no fields): time to refresh the status */
     data object Block : RxEvent
+    /** an M-FSK block's symbols arrived (no fields): its map in the core grew */
+    data object Symbols : RxEvent
     /** the post-processing's progress */
     @Serializable data class Post(val done: Int = 0, val total: Int = 0) : RxEvent
     /** the transmission's end: complete parts of n */
@@ -443,6 +448,7 @@ sealed interface RxEvent {
             "object" -> CoreJson.decodeFromString<ObjectDone>(json)
             "analog_progress" -> CoreJson.decodeFromString<AnalogProgress>(json)
             "block" -> Block
+            "symbols" -> Symbols
             "post" -> CoreJson.decodeFromString<Post>(json)
             "done" -> CoreJson.decodeFromString<Done>(json)
             "sstv_start", "sstv_progress", "sstv_done" ->

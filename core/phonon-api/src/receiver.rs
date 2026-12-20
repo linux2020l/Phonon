@@ -93,6 +93,8 @@ struct RxApp {
     wav: Option<(ic::wav::StreamDecoder, ic::wav::Pieces)>,
     /// the last block's points (one block's, replaced by the next)
     constellation: ConstellationView,
+    /// the M-FSK block whose symbols fill the map as they arrive (its start), if any
+    live_map: Option<i64>,
 }
 
 enum Pending {
@@ -131,6 +133,8 @@ pub enum RxEvent {
     /// an analog picture growing
     AnalogProgress { obj: u8 },
     Block {},
+    /// an M-FSK block's symbols arrived: the map (constellation) grew
+    Symbols {},
     /// the post-processing's progress
     Post { done: usize, total: usize },
     /// the transmission's end
@@ -155,6 +159,7 @@ impl RxEvent {
             RxEvent::Object { .. } => "object",
             RxEvent::AnalogProgress { .. } => "analog_progress",
             RxEvent::Block {} => "block",
+            RxEvent::Symbols {} => "symbols",
             RxEvent::Post { .. } => "post",
             RxEvent::Done { .. } => "done",
             RxEvent::SstvStart(_) => "sstv_start",
@@ -239,6 +244,9 @@ pub struct ConstellationView {
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
 pub struct SymbolMapView {
     pub tones: usize,
+    /// the block's symbols (the map's width); while it arrives `picked` has fewer, and
+    /// `sent` none (known once it decodes)
+    pub symbols: usize,
     #[serde(serialize_with = "b64")]
     pub levels: Vec<u8>,
     pub sent: Vec<u16>,
@@ -321,7 +329,7 @@ impl Receiver {
             rx, status: Default::default(), layout: None, objects: BTreeMap::new(), partial: BTreeMap::new(), codec: 0, partial_known: BTreeMap::new(), strips: None, av1_preview: None, av1_front: None, file: None,
             saved: String::new(), content: 0, failed: vec![], pending: VecDeque::new(), sstv: ic::sstv::Live::new(true),
             sstv_pic: None, sstv_shown: false, sstv_done: false, sstv_ended: None, sstv_on: true, wav: None,
-                                                     constellation: Default::default() }) }
+                                                     constellation: Default::default(), live_map: None }) }
     }
 
     /// `f` under this receiver's lock.
@@ -803,8 +811,23 @@ impl RxApp {
                         self.objects.insert(obj, data);
                         RxEvent::AnalogProgress { obj }
                     }
+                    Event::SymbolRows { modem, start, symbols, tones, arrays, first, levels, picked } => {
+                        // a new block: its map starts empty, the whole width known
+                        if self.live_map != Some(start) {
+                            self.live_map = Some(start);
+                            self.constellation = ConstellationView { modem, symbols: Some(SymbolMapView {
+                                tones, symbols, arrays, ..Default::default() }), ..Default::default() };
+                        }
+                        // (rows after a gap, or of a map the block replaced, are dropped)
+                        if let Some(m) = self.constellation.symbols.as_mut().filter(|m| m.sent.is_empty() && m.picked.len() == first) {
+                            m.levels.extend(levels);
+                            m.picked.extend(picked);
+                        }
+                        RxEvent::Symbols {}
+                    }
                     Event::Block { modem, snr_db, view, .. } => {
-                        let symbols = view.symbols.map(|m| SymbolMapView { tones: m.tones, levels: m.levels, sent: m.sent,
+                        self.live_map = None;
+                        let symbols = view.symbols.map(|m| SymbolMapView { tones: m.tones, symbols: m.sent.len(), levels: m.levels, sent: m.sent,
                                                                                picked: m.picked, arrays: m.arrays });
                         self.constellation = ConstellationView { modem, bpc: view.bpc, snr_db, points: view.points, symbols };
                         RxEvent::Block {}

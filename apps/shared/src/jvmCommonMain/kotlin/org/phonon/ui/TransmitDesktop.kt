@@ -361,8 +361,7 @@ private fun DeskFec() {
     FormRow(tr("Error correction")) {
         // M-FSK: fixed at LDPC 1/2, shown greyed (TxModel.fecFixed)
         val fixed = t.fecFixed()
-        DeskSelect(listOf("auto" to tr("auto (by modem)"), "ldpc12" to tr("LDPC 1/2 (robust)"), "ldpc23" to tr("LDPC 2/3"),
-            "ldpc" to tr("LDPC 7/8 (fast)")), if (fixed) "ldpc12" else t.fec, { t.fec = it }, Modifier.weight(1f), enabled = !fixed)
+        DeskSelect(t.fecChoices(), if (fixed) "ldpc12" else t.fec, { t.fec = it }, Modifier.weight(1f), enabled = !fixed)
     }
 }
 
