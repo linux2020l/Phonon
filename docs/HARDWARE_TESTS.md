@@ -305,6 +305,32 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
 
+### Runs 38-39 (2026-12-20 10:15-11:23): room-fsk64 / room-fsk256 live, the phone in the far room (TX-26 / RX-46, E74)
+
+The laptop's left speaker (MME, left only) -> the S23+ in the next room (the far one), APK
+from fd86fdb, UI v1; a 106-character text per modem; recordings in `out/hwtest/run38..39/`
+(not in git). Outcome read from the recordings through the core on the PC (`mfsk_hint
+zoomlag`), symbol errors against the transmitted file (true tone vs the strongest tone of
+its group).
+
+| modem | net bit/s | run 38 | run 39 | symbol errors (run 39) | true tone over the group's median |
+|---|---|---|---|---|---|
+| fsk64 | 73.4 | no block | no block | 29 % (run 38: 28 %) | 21 dB |
+| room-fsk64 | 50.2 | received | received (2 blocks) | 8 % | 18 dB |
+| fsk256 | 23.9 | - | received | 6 % | 31 dB |
+| room-fsk256 | 18.3 | decoded, not shown | received | 3 % (run 38: 2 %) | 30 dB |
+
+1. At the same place and level the hopping cuts fsk64's symbol errors 29 % -> 8 %: the
+   room-fsk64 block decodes where fsk64 never does, 3x faster than fsk256 (E74's claim, live).
+2. Run 38 sent the same text on every modem: room-fsk256's three blocks decoded (LDPC in 2
+   iterations, echo profile w[1] 0.02) but the object was already complete from room-fsk64,
+   so the receiver skipped it as a repeat (by design). Run 39: a text of its own per modem.
+3. **Misleading UI**: in run 38 the phone showed "RECEIVED · AUTO-SAVED" after fsk64's
+   blocks, but no fsk64 block decoded (the core on the PC agrees): the banner of the
+   previous reception came back. To check in UI v2.
+4. The recording stops when another app takes the screen (run 38 stopped after 205 s when
+   the author opened another app): a phone test needs Phonon in front.
+
 ### Runs 35-37 (2026-12-20 00:34-02:40): the M-FSK zoom live, then the far end of a room (E73, E74)
 
 The laptop's left speaker (MME, left only) -> the S23+ running the app (UI v2 from the
