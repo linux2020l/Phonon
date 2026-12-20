@@ -132,7 +132,7 @@ How to read:
 | E72 | 12-19 | An early M-FSK hint from a block's first Costas arrays | the first array alone is no hint (ordinary live sounds score up to 11.4 on its 7 cells, M-FSK data up to 12); the first two at 8.5: none on 4 h white noise (max 3.2), 4.9 h of live audio without M-FSK (max 7.8) or 4.7 h inside simulated M-FSK transmissions (max 8.3), every block start at 6 dB over its threshold hinted; ~1/4 block after the start (fsk256 long ~10 s instead of ~36 s); CPU +0.7-0.9 ms per second of audio. The early end from the same two arrays where the next block would start (< 1.6: none; a block >= 2.0 even 3 dB under its threshold): a cut-off fsk64 done 4.2 s after the cut, not 23.6; live M-FSK runs 31-34 408 / 408 the same. The end sound (B, two tones, the author's choice of 4): no detector takes it for a start. Accepted: TX-25 / RX-45 |
 | E73 | 12-20 | The M-FSK hint by tiers: the first array alone for strong signals | the first array at >= 13.0 (its cap 13.86): no false hint on 4 h of white noise or 5.7 h of live audio without M-FSK (max 11.4), 0-0.7 an hour inside M-FSK (harmless for the zoom); every block from 12 dB over its threshold, fsk64 / fsk256 mostly from 6 dB; beside the two arrays (8.5) as a tier of its own: the author's live fsk64 hinted 0.8-2.2 s after the start instead of 4.9 s; the rest of the delay is the ~2 s normalisation block (next: a causal reference) |
 | E74 | 12-20 | Room modems that use the echo: M-FSK hopping over 4 tone groups + a RAKE; a ceiling on a symbol's SNR | on measured rooms (run 30 / 31 IRs) fsk64 fails at every SNR at 2-3 m and through three rooms; hopping (frame symbol p in contiguous group p mod 4, SF - 2 bits) + summing the echo over 4 symbols with the profile from the block's own Costas cells: room-fsk64 (50 bit/s net) from -8 / -6 / -4 / -4 dB, room-fsk256 (18 bit/s) -12 / -12 / -10 / -10 (touching / 1 m / 2-3 m / three rooms), the core end to end; white noise -12 / -17 (10 / 10); RAKE ~2 dB, contiguous vs interleaved groups 2-10 dB; SF 4 fails (8 ms symbols). Found on the way: fsk64 / fsk256 FAILED on strong signals (20-30 dB) with echo or a steep response (confident wrong LLRs): a 20 dB ceiling on a symbol's SNR in the soft bits fixes it (fsk256 then -12 / -10 / -8 / -6 in the same places), live M-FSK runs 31-34 408 / 408 the same, E60 / E63 thresholds unchanged. At equal rate room-fsk64 ~ fsk256 (2.1x faster, 2-4 dB less robust), room-fsk256 +1..+3 dB over fsk256 in rooms. Accepted: TX-26 / RX-46 (experimental, B20) |
-| E75 | 12-20 | Plain M-FSK through a room's echo by a sequence estimator (BCJR + PSP); what the eye sees on the waterfall | the far room's fsk64 (live runs 36 / 38 / 39): symbol by symbol 1 of 9 blocks, BCJR 9 / 9, BCJR + PSP 9 / 9 (12-22 % symbol errors); measured rooms (simulation): fsk64 decodes at 1 m (-2 dB) and 2-3 m (0 dB) where it failed, fsk256 through three rooms (-6 dB); fsk16 no gain at any memory. Through three rooms (live run 40) fsk64 36-40 % errors, 66 % of them the previous tone; ideal removal of the 1-3 previous tones leaves 22 %; per-tone normalisation, window shift / shape lose; room-fsk64 8 %. The core: after the plain ways fail, 2 candidates with score >= 8 (RX-47, B21); white thresholds and the live M-FSK corpus unchanged + 9 new decodes |
+| E75 | 12-20 | Plain M-FSK through a room's echo by a sequence estimator (BCJR + PSP), then turbo equalization; what the eye sees on the waterfall | the far room's fsk64 (live runs 36 / 38 / 39): symbol by symbol 1 of 9 blocks, BCJR 9 / 9, BCJR + PSP 9 / 9 (12-22 % symbol errors); measured rooms (simulation): fsk64 decodes at 1 m (-2 dB) and 2-3 m (0 dB) where it failed, fsk256 through three rooms (-6 dB); fsk16 no gain at any memory. Through three rooms (live run 40) fsk64 36-40 % errors, 66 % of them the previous tone; ideal removal of the 1-3 previous tones leaves 22 %; per-tone normalisation, window shift / shape lose; room-fsk64 8 %. The core: after the plain ways fail, 2 candidates with score >= 8 (RX-47, B21); white thresholds and the live M-FSK corpus unchanged + 9 new decodes; turbo (Python, temperatures 0.3 / 0.1 / 0.04): run 40 3 / 3, simulated 1 m -2 -> -4 dB, no wrong decode in 900 |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -5476,8 +5476,31 @@ figures: almost every wrong pick is the previous symbol's tone, while the new to
 plainly there) is the onset of a new line against a fading one, read with the neighbours:
 that is what BCJR + PSP does, ~10 points short here.
 
-**Not done / next**: turbo equalization (the LDPC's partial result back into the BCJR, 3-5
-rounds: 1-3 dB in the literature for echo channels; Python on run 39 / 40 first); the echo
+**7. Turbo equalization** (the same day, `e75_turbo.py`; Douillard et al. 1995): the
+BCJR + PSP's extrinsic bit LLRs go to the LDPC, its extrinsic LLRs after 15 iterations come
+back (clipped to +-3) as a priori symbol probabilities into the BCJR, up to 10 rounds. The
+core returns only the final message, so the LDPC is a numpy sum-product on the core's H
+(`ldpc_edges`; ldpc12's 2288 columns: the first 2 Z and the last parity punctured, the
+fillers known): with the LLRs scaled it decodes exactly the blocks the core does (12 / 12
+live). Found on the way: the model's LLRs are overconfident (wrong bits at |LLR| ~30): the
+scale that best explains the true bits is 0.02-0.07 on live runs 36-40 and 0.1-0.3 in E74's
+simulated rooms. The core's min-sum is scale-free, an exchange is not: the channel evidence
+is multiplied by a temperature, tried in turn 0.3, 0.1, 0.04 (one fixed value lost either the
+live or the simulated blocks; the first try, at 0.07 with 25 iterations, made errors grow).
+
+| | BCJR + PSP once | turbo |
+|---|---|---|
+| live far room (runs 36 / 38 / 39) | 9 / 9 | 9 / 9 |
+| live three rooms (run 40) | 1 / 3 | 3 / 3 (26 % -> 13 / 2 / 4 % symbol errors) |
+| simulation, threshold dB: white / touching / 1 m / 2-3 m / 3 rooms | -10 / -6 / -2 / 0 / - | -10 / -6 / -4 / 0 (-4 dB: 5 / 12, was 0) / - |
+
+No wrong decode in 900 simulated blocks. Reading: ~2 dB where fsk64 is at its edge in a
+room, nothing without echo; run 40's three blocks were also where the temperature 0.04 was
+found, so a fresh live recording is the real test. Cost: up to 30 rounds (SF 6: a BCJR ~8 ms
++ the LDPC in the core) only for blocks otherwise lost; off the microphone thread.
+
+**Not done / next**: turbo in the core (design to the author; then live through three rooms
+in a quiet flat); the echo
 profile from all symbols (decision-directed) instead of the 28 Costas cells; a finer
 frequency sync for the estimator; slow echo-resistant OFDM in rooms (postponed, simulations
 later: the author); room-ultra modems (postponed); live repeats on audible frequencies in a

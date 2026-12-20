@@ -543,8 +543,10 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   (DESIGN E75, DECISIONS B21, RX-47): BCJR + PSP after the plain ways fail; far-room fsk64
   9 / 9 blocks (was 1 / 9), fsk256 through three rooms in simulation. Next, each measured
   in Python first on runs 39 / 40: (a) **turbo equalization** (the LDPC's partial result
-  back into the BCJR, 3-5 rounds; 1-3 dB in the literature; the chance for fsk64 through
-  three rooms, where it reads 26 % and needs ~15-20 %); (b) the echo profile from all
+  back into the BCJR): **measured in Python** (DESIGN E75 7: run 40 through three rooms 3 / 3
+  blocks, was 1 / 3; simulated ~2 dB in rooms, no wrong decode); next its design for the
+  core (temperatures 0.3 / 0.1 / 0.04, up to 30 rounds, off the microphone thread), then
+  live through three rooms in a quiet flat; (b) the echo profile from all
   symbols (decision-directed) instead of the 28 Costas cells (run 40: -4.6 / -10 / -13 dB
   true vs w1 0.25-0.34 measured); (c) a finer frequency sync for the estimator; (d) **the
   same idea for OFDM** (the author 2026-12-20, agreed): the echo beyond the cyclic prefix
@@ -553,7 +555,19 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   decode again): no rate loss, RX only. Simulation first on E74's rooms, room and air
   profiles at several modulations, with and without it (expected: air's low orders go
   farther from the speaker, 4096qam's ~35 dB unlikely through a room); together with (a),
-  the same mechanism. Postponed,
+  the same mechanism; (e) **parallel M-FSK** (the author 2026-12-20): the band split into K
+  groups, each sending one of M tones at once (e.g. 10 x 64 tones, 32 ms: ~1.9 kbit/s raw,
+  ~13x fsk64, each tone -10 dB); noncoherent, so (a)-(c) apply per group; the same grid as
+  OFDM with the bits in WHICH carrier is on (OFDM with index modulation in the literature).
+  Prior art first (MT63, Olivia, OFDM-IM), then a simulation against the room OFDM on E74's
+  rooms at equal rate (the gain metric); sound samples in `out/listen/`; (f) **other
+  modulations for rooms, prior art first** (the author 2026-12-20: "дослідимо потім"):
+  DSSS with a RAKE (a long pseudo-random spreading code a bit; the echo separates by delay
+  and its paths add: the RAKE was invented for it; an ultrasound DSSS at 94.5 bit/s is in
+  DECISIONS' prior art) and OTFS (modulation in the delay-Doppler plane, made for channels
+  with echo and motion; research level, look for audio uses first). Studied before, not
+  repeated: chirp / LoRa (ROADMAP 4: equal to M-FSK except FM), SC-FDE (lowered 2026-12-12).
+  Postponed,
   no date: **room-ultra** modems (the plain ultra stay, for outdoors; BCJR already applies
   to them); **slow echo-resistant OFDM** for rooms (the author: "later, at least
   simulations"). Live, postponed (the author 2026-12-20, a noisy flat): the balcony and the
