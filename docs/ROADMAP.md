@@ -145,6 +145,20 @@ phone; `NewUiActivity` -> `MainActivity` (all in section 4).
   only, (b) all as v2, (c) M-FSK in the lamps (lamp "fsk64", "data" 3/12), no lines; the
   author's other wishes for v2 added here. Then v1 deleted (`ReceiveScreen.kt`, `PhononApp`,
   the Settings switch) and its tests moved. After it: the final polish below.
+  **The whole app in v2's style** (the author 2026-12-20): only the Receive screen is v2 so
+  far and it "stands out, several times better" than the rest (it still needs fitting, with
+  the author); Transmit, Settings, Keys, Channel and the shell move to the same style, one
+  screen at a time, each checked on phone and PC screenshots with the author. The style's
+  reference: the earlier UI mockup artifact (not reachable from the coding sessions: the
+  author shares it or its screenshots when this starts; then saved locally, so the link is
+  not needed again). Order (agreed 2026-12-20): (1) v1's features into v2 and v1 deleted
+  (above); (2) **a design system first**: `docs/DESIGN_SYSTEM.md` + one Compose theme
+  (palette with state colours, type, spacing, corners, the shared components: card, lamp,
+  status line, button), taken from the Receive screen and the mockup, which the author
+  likes; design variants as artifacts in a session of their own; (3) the screens one at a
+  time from the most used (Transmit, Settings, Keys, Channel), built from those parts.
+  Design first per screen. To check on the way: run 38's stale "RECEIVED · AUTO-SAVED" banner after blocks that
+  never decoded (UI v1; HARDWARE_TESTS runs 38-39 note 3).
 - **Final UI polish**: at its very end details and icons to redraw, which look better in
   the mockup artifact (the author lists them).
 - **APK + live checks + checkpoint tag TX-8 / RX-18** (with the phone): HARDWARE_TESTS 4,
@@ -525,12 +539,32 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   Also: `mfsk_hint` faster (~20 min -> ~3-5 min, not measured): the corpus' true block
   starts saved once, later runs score hints only (no LDPC); `signal` with the sent mode's
   detector only.
+  **Plain M-FSK through a room's echo: a sequence estimator** — **DONE 2026-12-20**
+  (DESIGN E75, DECISIONS B21, RX-47): BCJR + PSP after the plain ways fail; far-room fsk64
+  9 / 9 blocks (was 1 / 9), fsk256 through three rooms in simulation. Next, each measured
+  in Python first on runs 39 / 40: (a) **turbo equalization** (the LDPC's partial result
+  back into the BCJR, 3-5 rounds; 1-3 dB in the literature; the chance for fsk64 through
+  three rooms, where it reads 26 % and needs ~15-20 %); (b) the echo profile from all
+  symbols (decision-directed) instead of the 28 Costas cells (run 40: -4.6 / -10 / -13 dB
+  true vs w1 0.25-0.34 measured); (c) a finer frequency sync for the estimator; (d) **the
+  same idea for OFDM** (the author 2026-12-20, agreed): the echo beyond the cyclic prefix
+  (air 20 ms, room 45 ms; measured tails -4.6 / -10 / -13 dB at 32 / 64 / 96 ms) removed
+  iteratively in the receiver (decode, rebuild the previous symbol, subtract its tail,
+  decode again): no rate loss, RX only. Simulation first on E74's rooms, room and air
+  profiles at several modulations, with and without it (expected: air's low orders go
+  farther from the speaker, 4096qam's ~35 dB unlikely through a room); together with (a),
+  the same mechanism. Postponed,
+  no date: **room-ultra** modems (the plain ultra stay, for outdoors; BCJR already applies
+  to them); **slow echo-resistant OFDM** for rooms (the author: "later, at least
+  simulations"). Live, postponed (the author 2026-12-20, a noisy flat): the balcony and the
+  far ends of rooms (fsk64 / room-fsk64 / ultra-fsk64), the audible set in the far small
+  room, a quiet repeat of run 40's audible part.
   **Echo-resistant modems: frequency hopping, the echo used (RAKE)** — **DONE as an
   experiment 2026-12-20 night** (the author's overnight mandate; DECISIONS B20, PROTOCOL
   19.7, DESIGN E74; TX-26 / RX-46): room-fsk64 / room-fsk256, the room block (4 contiguous
   tone groups, p mod 4; SF - 2 bits a symbol; the echo profile from the block's own Costas
-  cells; a RAKE over 4 symbols). Left: (a) live (laptop -> phone at the far end of a room,
-  run 36's place: fsk64 against room-fsk64, then three rooms); (b) a SHORT room block
+  cells; a RAKE over 4 symbols). Left: (a) ~~live~~ done (runs 38-40: the far room and
+  three rooms, room-fsk64 8 % symbol errors where fsk64 fails); (b) a SHORT room block
   (short192 + hopping: a text in ~5.5 s on room-fsk64 instead of 17 s; a fourth Costas set);
   (c) SF 7 (hop128/4c: -8 dB in every measured room at 78 bit/s raw, between the two; a new
   detector size); (d) K per room (the echo profile says how long: K = 8 gained 2 dB through

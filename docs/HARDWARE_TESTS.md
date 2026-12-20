@@ -305,6 +305,39 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
 
+### Run 40 (2026-12-20 13:49-15:04): through three rooms, audible and ultrasound (RX-47, E75)
+
+The laptop's left speaker (MME, left only, the PC's volume 70 %) -> the S23+ through three
+rooms, APK and Phonon dev from the RX-47 working copy, UI v2; a 106-character text of its
+own per modem; recordings in `out/hwtest/run40/` (not in git; `bedroom.wav`,
+`smallroom_ultra.wav`). Outcome on the phone's screen, then the recordings through the core
+on the PC (`mfsk_hint zoomlag`): the same. Symbol errors against the transmitted file.
+
+| modem | net bit/s | far bedroom | far small room (same distance) | symbol errors (bedroom) |
+|---|---|---|---|---|
+| fsk64 | 73.4 | no block | - | 38 % (all 64 tones) |
+| room-fsk64 | 50.2 | received (2 blocks) | - | 8 % |
+| fsk256 | 23.9 | received | - | 10 % |
+| room-fsk256 | 18.3 | received | - | 1 % |
+| ultra-fsk16 | 200.7 | - | no block (+14 dB over the noise in its band) | - |
+| ultra-fsk64 | 73.4 | received (2 blocks) | received (1 block) | - |
+| ultra-fsk256 | 23.9 | received | received | - |
+
+1. Through three rooms the hopping decides: fsk64 38 % symbol errors (66 % of them the
+   previous symbol's tone), room-fsk64 8 %. RX-47's sequence estimator (E75) is not enough
+   here: by hand, with a finer sync, it reads 26 % and decodes 1 of 3 blocks; the core 0.
+2. The ultrasound modems pass three rooms at both places (the ultrasound's echo is shorter:
+   the rooms absorb it more); ultra-fsk16's 8 ms symbols do not (E74 / E75: no receiver gives
+   fsk16 a room).
+3. What the author saw: every fsk64 symbol plain on the waterfall, the receiver still wrong.
+   `e75_live_tail.py figure` draws the sent and the recorded symbols aligned
+   (`out/hwtest/run40/fft_compare.png`): almost every wrong pick is the previous symbol's
+   tone, its tail stronger over the 32 ms window than a new tone in a dip of the room's
+   response (DESIGN E75 6).
+4. The first try played with Phonon not listening (the app not in front): the script now
+   checks adb and the "Stop listening" button before it plays. The audible part had household
+   noise; the balcony / far-ends points and a quiet repeat postponed (the author).
+
 ### Runs 38-39 (2026-12-20 10:15-11:23): room-fsk64 / room-fsk256 live, the phone in the far room (TX-26 / RX-46, E74)
 
 The laptop's left speaker (MME, left only) -> the S23+ in the next room (the far one), APK

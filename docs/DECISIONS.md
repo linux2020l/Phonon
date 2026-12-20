@@ -49,6 +49,7 @@ replaced (text kept at the end).
 | B18 | A block failing with the clock estimate is retried without it, every time | active (RX-28) | 2026-12-14 |
 | B19 | The M-FSK modems: blocks with their own sync and header C, no segments | experimental | 2026-12-17 |
 | B20 | The room block: M-FSK hopping over 4 tone groups, the echo gathered (room-fsk64 / -fsk256) | experimental (TX-26 / RX-46) | 2026-12-20 |
+| B21 | M-FSK's sequence estimator for a room's echo: BCJR + PSP after the plain ways fail | in use (RX-47) | 2026-12-20 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active | |
 | C3 | Robust-header retries at earlier timings | active | |
@@ -653,6 +654,47 @@ rooms); `mfsk::tests::room_round_trip_clean`, `room_block_in_a_room` (synthetic 
 fails, room-fsk64 decodes), `stream_mfsk::tests::room_modems_through_the_transmitter`;
 vectors `room-fsk64_symbols`, `room-fsk256_symbols`, `room_fsk64_block`, rebuilt from the
 text by test_spec. Not yet: live.
+
+### B21. M-FSK's sequence estimator for a room's echo (2026-12-20, RX-47)
+**Decision** (the author, 2026-12-20: "згоден"; PROTOCOL 19.4, DESIGN E75): the receiver of
+fsk64 / fsk256 (and ultra-fsk64 / -256), after every plain way fails for a group, decodes its
+2 best candidates (score >= 8) once more with a noncoherent sequence estimator over the
+room's echo: a BCJR over the previous symbol (M states), the echo two and three symbols back
+from per-survivor paths (PSP), max-log, the echo profile from the block's own Costas cells.
+RX only; the on-air format unchanged.
+**Why**: in the far room (live runs 36 / 38 / 39) every fsk64 symbol was clear on the
+waterfall, yet 27-38 % were read wrong, ~60 % of them the previous symbol's tone (its echo
+stronger over the 32 ms window than the new tone in a dip of the room's response). The echo
+of symbol n-1 is predictable once n-1 is known: a trellis makes it evidence for n-1, not a
+rival of n (E68's RAKE on plain M-FSK lost because it could not tell whose tone a bin was).
+On those 9 live blocks: symbol by symbol 1 decoded, BCJR 9, BCJR + PSP 9 (12-22 % symbol
+errors); in E74's measured rooms (simulation) fsk64 now decodes at 1 m and 2-3 m (was -),
+fsk256 through three rooms (-6 dB, was -). It complements the room modems (B20), which stay
+for the heavy echo: through three rooms (live run 40) fsk64 has 36-40 % symbol errors and
+fails even so (BCJR + PSP 26 %, at the edge), room-fsk64 8 %.
+**The author's rule** (B20: echo robustness must not cost the radio modems): it runs only
+after the plain ways fail and only for candidates with a score >= 8 (where a group could
+have echo worth using: about 9 dB over the threshold; live false candidates score <= 6.0,
+the rescued ones 11.3-13.9), so a radio's weak signal takes the same path as before. White
+noise thresholds re-measured equal (`mfsk::tests::measure`: long 10 / 10 at -6 / -11 /
+-16 dB, short -6.5 / -12 / -17); live M-FSK runs 31-34 409 / 409 (408 the same + 1 fsk64 newly
+decoded), runs 35-39 every earlier decode the same + 8 new.
+**Rejected**: (1) a longer memory for fsk16 (PSP depth 8 / 16 / 32: no gain at all in a
+room, its 8 ms symbols' echo outlasts any useful model); (2) PSP with w >= 0.1 only (lost
+the 2-3 m room); (3) the exact log-sum in the passes (kept behind the constant `MAX_LOG`): several times the CPU; max-log chosen for it; (4) running
+it for every candidate (~130 false ones in 45 s of live audio: 0.7 s each at SF 8);
+(5) for the room block (its RAKE does the job, B20). Per-tone normalisation, a shifted or
+shaped FFT window, and an onset (rise) detector were measured on run 40 and lose or tie
+(E75 live analysis): the tail lasts the whole next symbol.
+**Cost**: CPU only when a group fails: SF 6 ~8 ms, SF 8 ~40 ms a try, 2 tries a group;
+listening 5.4 ms a second of audio (RX-46 4.6; partly load, not separated); the decode of a
+far-room fsk64 block comes ~18-19 s after its start instead of never; ~250 lines in
+`mfsk.rs` (`decode_echo`).
+**Evidence**: E75 (Python `e75_fsk_mlse.py live / sim`, `e75_live_tail.py`; the core:
+`mfsk::tests::echo_sequence_estimator_in_a_room` (SF 6 and 8 in synthetic rooms decode,
+symbol by symbol at the same sync does not, noise alone gives nothing),
+`room_block_in_a_room` moved to a harsher room (RT60 1.2 s: since RX-47 fsk64 passes the
+milder one, the test's premise, not the code, changed)).
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,

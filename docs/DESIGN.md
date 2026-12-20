@@ -132,6 +132,7 @@ How to read:
 | E72 | 12-19 | An early M-FSK hint from a block's first Costas arrays | the first array alone is no hint (ordinary live sounds score up to 11.4 on its 7 cells, M-FSK data up to 12); the first two at 8.5: none on 4 h white noise (max 3.2), 4.9 h of live audio without M-FSK (max 7.8) or 4.7 h inside simulated M-FSK transmissions (max 8.3), every block start at 6 dB over its threshold hinted; ~1/4 block after the start (fsk256 long ~10 s instead of ~36 s); CPU +0.7-0.9 ms per second of audio. The early end from the same two arrays where the next block would start (< 1.6: none; a block >= 2.0 even 3 dB under its threshold): a cut-off fsk64 done 4.2 s after the cut, not 23.6; live M-FSK runs 31-34 408 / 408 the same. The end sound (B, two tones, the author's choice of 4): no detector takes it for a start. Accepted: TX-25 / RX-45 |
 | E73 | 12-20 | The M-FSK hint by tiers: the first array alone for strong signals | the first array at >= 13.0 (its cap 13.86): no false hint on 4 h of white noise or 5.7 h of live audio without M-FSK (max 11.4), 0-0.7 an hour inside M-FSK (harmless for the zoom); every block from 12 dB over its threshold, fsk64 / fsk256 mostly from 6 dB; beside the two arrays (8.5) as a tier of its own: the author's live fsk64 hinted 0.8-2.2 s after the start instead of 4.9 s; the rest of the delay is the ~2 s normalisation block (next: a causal reference) |
 | E74 | 12-20 | Room modems that use the echo: M-FSK hopping over 4 tone groups + a RAKE; a ceiling on a symbol's SNR | on measured rooms (run 30 / 31 IRs) fsk64 fails at every SNR at 2-3 m and through three rooms; hopping (frame symbol p in contiguous group p mod 4, SF - 2 bits) + summing the echo over 4 symbols with the profile from the block's own Costas cells: room-fsk64 (50 bit/s net) from -8 / -6 / -4 / -4 dB, room-fsk256 (18 bit/s) -12 / -12 / -10 / -10 (touching / 1 m / 2-3 m / three rooms), the core end to end; white noise -12 / -17 (10 / 10); RAKE ~2 dB, contiguous vs interleaved groups 2-10 dB; SF 4 fails (8 ms symbols). Found on the way: fsk64 / fsk256 FAILED on strong signals (20-30 dB) with echo or a steep response (confident wrong LLRs): a 20 dB ceiling on a symbol's SNR in the soft bits fixes it (fsk256 then -12 / -10 / -8 / -6 in the same places), live M-FSK runs 31-34 408 / 408 the same, E60 / E63 thresholds unchanged. At equal rate room-fsk64 ~ fsk256 (2.1x faster, 2-4 dB less robust), room-fsk256 +1..+3 dB over fsk256 in rooms. Accepted: TX-26 / RX-46 (experimental, B20) |
+| E75 | 12-20 | Plain M-FSK through a room's echo by a sequence estimator (BCJR + PSP); what the eye sees on the waterfall | the far room's fsk64 (live runs 36 / 38 / 39): symbol by symbol 1 of 9 blocks, BCJR 9 / 9, BCJR + PSP 9 / 9 (12-22 % symbol errors); measured rooms (simulation): fsk64 decodes at 1 m (-2 dB) and 2-3 m (0 dB) where it failed, fsk256 through three rooms (-6 dB); fsk16 no gain at any memory. Through three rooms (live run 40) fsk64 36-40 % errors, 66 % of them the previous tone; ideal removal of the 1-3 previous tones leaves 22 %; per-tone normalisation, window shift / shape lose; room-fsk64 8 %. The core: after the plain ways fail, 2 candidates with score >= 8 (RX-47, B21); white thresholds and the live M-FSK corpus unchanged + 9 new decodes |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -5391,3 +5392,93 @@ room-fsk64's place.
 **Not done / next**: live (run 36's place, then three rooms); a short room block (a text in
 ~5.5 s on room-fsk64 instead of 17 s); SF 7; K from the profile; the room OFDM modems on
 these measurements (ROADMAP 4).
+
+### E75 Plain M-FSK through a room's echo: a sequence estimator (BCJR + PSP)
+
+2026-12-20, the author's question after live runs 38 / 39: every fsk64 symbol is clear on
+the waterfall in the far room, why does the receiver fail, and can the echo be used as the
+old air modes' "echo absorber" did? `python/lab/experiments/e75_fsk_mlse.py` (live / sim),
+`e75_live_tail.py` (run 40's analysis and figures); results `out/e75/`, figures
+`out/hwtest/run40/fft_*.png` (not in git); the core: `mfsk.rs` `decode_echo`, DECISIONS
+B21, PROTOCOL 19.4.
+
+**1. Question.** Far room (runs 36 / 38 / 39): fsk64 27-38 % symbol errors, ~60 % the
+previous symbol's tone. Leaving the previous TRUE tone out (a genie) only reached 20-24 %:
+a symbol cannot be judged alone. The echo of n-1 is predictable once n-1 is known, so a
+trellis over the previous symbol (M states) explains every row by (x[n-1], x[n]) and makes
+the echo evidence FOR x[n-1] (E68's RAKE on plain M-FSK lost because it could not tell whose
+tone a bin was).
+
+**2. Model.** Noncoherent: a bin's power y given its expected signal lam and noise N,
+ln f = ln I0(2 sqrt(y lam) / N) - lam / N; lam = A at x[n], A w1 at x[n-1], bins that
+coincide add; w from the block's Costas cells (19.7's method); Costas positions fixed.
+BCJR: forward-backward, symbol posteriors -> Gray bit LLRs -> ldpc12. PSP: the echo two and
+three symbols back (w2, w3) from each state's survivor path.
+
+**3. Live, the far room** (9 fsk64 blocks of runs 36 / 38 / 39, the detector's sync):
+
+| receiver | decoded | symbol errors |
+|---|---|---|
+| symbol by symbol | 1 of 9 | 26-38 % |
+| BCJR | 9 of 9 | 14-25 % |
+| BCJR + PSP | 9 of 9 | 12-22 % |
+
+**4. Simulation** on E74's measured rooms (12 blocks a point, 30 ppm; Python, ~4 dB more
+pessimistic than the core), threshold dB (3 kHz average), "-" = not at any SNR to +30:
+
+| | white | touching | 1 m | 2-3 m | 3 rooms |
+|---|---|---|---|---|---|
+| fsk64 symbol by symbol | -10 | -6 | - | - | - |
+| fsk64 BCJR | -10 | -4 | -2 | +30 | - |
+| fsk64 BCJR + PSP | -10 | -6 | -2 | 0 | - |
+| fsk64 PSP, w >= 0.1 only | -10 | -6 | -2 | +30 | - |
+| fsk256 symbol by symbol | -16 | -10 | -10 | -10 | - |
+| fsk256 BCJR / PSP | -16 | -10 | -10 | -10 | -6 |
+| fsk16, all (PSP depth 3 / 8 / 16 / 32) | -6 | 0 | - | - | - |
+
+Room modems for comparison (E74, Python): room-fsk64 -8 / -6 / -6..-8 / -6 / -4,
+room-fsk256 - / -10 / -12 / -12 / -10. Reading: BCJR + PSP gives plain fsk64 the rooms up
+to 2-3 m and fsk256 three rooms; through three rooms fsk64 still needs the room block.
+fsk16 gains nothing: its 8 ms symbols' echo outlasts 4 symbols (E74), no memory helps.
+
+**5. The core** (RX-47): `decode_echo` after every plain way fails for a group, the 2 best
+candidates with score >= 8 (where echo can matter: ~9 dB over the threshold; live false
+candidates <= 6.0, rescued blocks 11.3-13.9), guards A < noise (noise alone "decoded" the
+all-zero word) and A w1 < noise (no echo). Max-log passes: SF 6 ~8 ms, SF 8 ~40 ms a try
+(the exact log-sum and trying every candidate were too slow: ~130 false candidates in 45 s
+of live audio). Checks: `mfsk::tests::measure` (white) unchanged (long 10 / 10 at -6 / -11 /
+-16 dB, short -6.5 / -12 / -17); live M-FSK runs 31-34 409 / 409 (408 the same, 1 fsk64
+newly decoded), runs 35-39 every earlier decode the same + 8 new (runs 36 / 38 / 39's fsk64
+now decode, ~18-19 s after the block's start); listening 5.4 ms CPU a second of audio
+(RX-46 4.6 measured another time; not separated from load). The phone (run 40): RX-47 the
+same as the PC.
+
+**6. Through three rooms** (live run 40, the far bedroom, 70 % volume): fsk64 fails (core
+and phone), room-fsk64 8 % symbol errors and decodes, fsk256 10 %, room-fsk256 1 %,
+ultra-fsk64 / -256 decode (in the far small room too, where ultra-fsk16 fails though +14 dB
+over the noise in its band). `e75_live_tail.py` on run 40's fsk64 (plain picks):
+
+| measure | symbol errors |
+|---|---|
+| plain | 36 % (66 % of the errors the previous tone) |
+| each tone over its own gain (genie; the gains spread -11..+10 dB) | 49 % |
+| the previous 1 / 2 / 3 / 5 / 8 TRUE tones left out (genie) | 27 / 23 / 22 / 25 / 29 % |
+| the rise P[n] - P[n-1] | 23 % |
+| the window 4 ms earlier / 4-12 ms later; ramp, last 3/4, last 1/2 windows | 40 / 36-41 %; 36-45 % |
+| BCJR + PSP with a finer sync (by hand, -2..-3.6 Hz) | 26-27 %, 1 of 3 blocks |
+
+The echo profile from all symbols: -4.6 / -10 / -13 / -19 dB at 1-4 symbols (the Costas
+cells measure w1 0.25-0.34). Reading: the tail lasts the whole next symbol, so no window
+choice escapes it; one symbol in five is weaker in its window than the background of
+earlier tones (dips of the room's response), and even a perfect removal leaves 22 %: fsk64
+through three rooms sits at the edge for any receiver. What the eye sees (the author, the
+figures: almost every wrong pick is the previous symbol's tone, while the new tone is
+plainly there) is the onset of a new line against a fading one, read with the neighbours:
+that is what BCJR + PSP does, ~10 points short here.
+
+**Not done / next**: turbo equalization (the LDPC's partial result back into the BCJR, 3-5
+rounds: 1-3 dB in the literature for echo channels; Python on run 39 / 40 first); the echo
+profile from all symbols (decision-directed) instead of the 28 Costas cells; a finer
+frequency sync for the estimator; slow echo-resistant OFDM in rooms (postponed, simulations
+later: the author); room-ultra modems (postponed); live repeats on audible frequencies in a
+quiet flat (run 40's audible part had household noise).

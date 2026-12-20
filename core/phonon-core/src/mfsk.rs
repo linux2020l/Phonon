@@ -870,7 +870,12 @@ pub fn soft_bits_of(power: &[Vec<f64>], bits: usize, m_full: usize) -> Vec<f64> 
 /// LDPC did not converge). Also the decoder's iterations. The room block: its rows are the
 /// groups' M / 4 tones ([`room_powers`]).
 pub fn decode_powers(power: &[Vec<f64>], sf: u32, b: Block) -> (Option<Vec<u8>>, u32) {
-    let llr = soft_bits_of(power, bits_per_symbol(sf, b), tones(sf));
+    decode_llr(&soft_bits_of(power, bits_per_symbol(sf, b), tones(sf)), b)
+}
+
+/// The data symbols' bit LLRs (on-air order, positive = 0) -> the block's message, or None;
+/// and the decoder's iterations.
+fn decode_llr(llr: &[f64], b: Block) -> (Option<Vec<u8>>, u32) {
     let perm = b.permutation();
     let mut cw = vec![0.0; b.coded_bits()];
     for (i, &p) in perm.iter().enumerate() {
@@ -1043,6 +1048,185 @@ pub fn room_powers(frame: &[Vec<f64>], sf: u32) -> Vec<Vec<f64>> {
         (0..q).map(|s| w.iter().enumerate().filter_map(|(d, &wd)| frame.get(p + d).map(|r| wd * r[base + s])).sum())
             .collect()
     }).collect()
+}
+
+/// The echo one symbol later (A w[1]) at least this times its tone's noise level for
+/// [`decode_echo`] to run: under the noise the echo changes nothing a sequence could explain.
+const ECHO_MIN: f64 = 1.0;
+/// The candidates of a block (best first) that try [`decode_echo`] once all failed the other
+/// ways: not SF 4, whose echo spans tens of 8 ms symbols and fills every tone (E75: no gain).
+const ECHO_TRIES: usize = 2;
+/// ... and only with a score of at least this (mean Costas cell over the noise, ~13.9 at
+/// most): the echo (~8 dB under the signal) matters only over the noise of its tone, i.e. a
+/// block ~9 dB over its white-noise threshold, scoring ~13 (fsk64 at -11 dB scores ~6, at -8
+/// ~10; fsk256 at -15 ~8.5). Under it the plain path is already the right model. Live: the
+/// rescued blocks scored 11.3-13.9, the candidates that are not blocks (the data mimic the
+/// arrays) at most 6.0: 8 tries ~1 in 20 of them (E75).
+const ECHO_MIN_SCORE: f64 = 8.0;
+const MAX_LOG: bool = true;
+
+/// ln f(y | lam) - ln f(y | 0) of a tone's power y with an expected signal power lam over a
+/// noise level n (noncoherent: the Rician density over the Rayleigh one).
+fn evidence(y: f64, lam: f64, n: f64) -> f64 {
+    ln_i0(2.0 * (y.max(0.0) * lam).sqrt() / n) - lam / n
+}
+
+/// A plain (long or short) block of SF 6 / 8 through a room's echo, decoded by a sequence
+/// estimator instead of symbol by symbol (DESIGN E75). Symbol n's echo lies on its own tone
+/// for the next symbols (w[d] of its power d symbols later, [`echo_profile`] from the block's
+/// Costas cells): symbol by symbol, that echo rivals symbol n + 1's own tone (the far room,
+/// live: 26-38 % symbol errors, the previous tone ~8 dB under the own one; no block decoded,
+/// though the waterfall showed every symbol). Here every row is explained by a sequence:
+/// a trellis over the previous symbol (M states), the echo of 2 and 3 symbols back from each
+/// state's forward survivor (per-survivor processing); a tone's expected power the sum of
+/// what lands on it (A w[d]), the evidence of a row the Rician terms of those tones. Forward-
+/// backward (the backward pass on the same survivors) -> symbol posteriors -> Gray bit LLRs
+/// -> the LDPC. The echo is then evidence for the symbol it belongs to. Live far room 9 / 9
+/// blocks (were 0); E74's rooms: fsk64 from -2 dB at 1 m and 0 dB at 2-3 m (never before);
+/// white noise and the touching path unchanged. Rows: [`frame_powers`] (the frame and 3 after).
+pub fn decode_echo(frame: &[Vec<f64>], sf: u32, b: Block) -> (Option<Vec<u8>>, u32) {
+    let m = tones(sf);
+    let n = n_symbols(sf, b);
+    if frame.len() < n {
+        return (None, 0);
+    }
+    let (arrays, pos) = layout(sf, b);
+    let mut known = vec![usize::MAX; n];
+    for &(pat, p0) in &arrays {
+        for (k, &c) in pat.iter().enumerate() {
+            known[p0 + k] = costas_tone(c, m);
+        }
+    }
+    let w = echo_profile(frame, sf, b);
+    let level = noise_levels(&frame[..n], m);
+    // the signal: the Costas cells' power over their noise (a fade within the block is the
+    // LDPC's: a local estimate would follow the echo too)
+    let (mut sum, mut lev, mut cnt) = (0.0f64, 0.0f64, 0.0f64);
+    for (p, &t) in known.iter().enumerate() {
+        if t != usize::MAX {
+            sum += frame[p][t] - level[p][t];
+            lev += level[p][t];
+            cnt += 1.0;
+        }
+    }
+    let (a, lev) = (sum / cnt.max(1.0), lev / cnt.max(1.0));
+    if a < lev {
+        // the cells not over their noise: no block here (a detector's candidate in noise).
+        // With A ~ 0 every LLR is ~0, and the all-zero codeword satisfies the parity: a
+        // "decoded" block the CRC would reject later, after it had silenced the detector.
+        return (None, 0);
+    }
+    if a * w[1] < ECHO_MIN * lev {
+        // the echo under the noise of its tone: symbol by symbol was already the right model
+        // (and failed for another reason); nothing for the sequence to explain
+        return (None, 0);
+    }
+    let noise: Vec<Vec<f64>> = level.iter().map(|r| r.iter().map(|&v| v.max(a / MAX_SYMBOL_SNR)).collect()).collect();
+    const NONE: u16 = u16::MAX;
+    // surv[p][j] = (x[p-2], x[p-3]) of the survivor ending x[p-1] = ?, x[p] = j; pred[p][j] = x[p-1]
+    let mut pred = vec![vec![NONE; m]; n];
+    let mut surv = vec![vec![[NONE; 2]; m]; n];
+    // the evidence of row p for (i = x[p-1], j = x[p]), i's survivor's earlier symbols e
+    let row_gamma = |p: usize, e: &[[u16; 2]], out: &mut Vec<f64>| {
+        let (y, nz) = (&frame[p], &noise[p]);
+        let f1: Vec<f64> = (0..m).map(|j| evidence(y[j], a, nz[j])).collect();
+        for i in 0..m {
+            // the terms that do not depend on j: x[p-1] (w1), x[p-2] (w2), x[p-3] (w3), merged
+            let mut terms: [(usize, f64); 3] = [(i, a * w[1]), (usize::MAX, 0.0), (usize::MAX, 0.0)];
+            let mut k = 1;
+            for (d, &s) in e[i].iter().enumerate() {
+                if s != NONE && w[d + 2] > 0.0 {
+                    let s = s as usize;
+                    if let Some(t) = terms[..k].iter_mut().find(|t| t.0 == s) {
+                        t.1 += a * w[d + 2];
+                    } else {
+                        terms[k] = (s, a * w[d + 2]);
+                        k += 1;
+                    }
+                }
+            }
+            let base: f64 = terms[..k].iter().map(|&(s, l)| evidence(y[s], l, nz[s])).sum();
+            for j in 0..m {
+                out[i * m + j] = if known[p] != usize::MAX && j != known[p] {
+                    f64::NEG_INFINITY
+                } else if let Some(&(_, l)) = terms[..k].iter().find(|t| t.0 == j) {
+                    // x[p] on a tone the echo also lands on: one bin, the powers add
+                    base - evidence(y[j], l, nz[j]) + evidence(y[j], l + a, nz[j])
+                } else {
+                    base + f1[j]
+                };
+            }
+        }
+    };
+    // log-sum-exp of a slice (the max first: no overflow; all -inf stays -inf)
+    let lse = |v: &[f64]| -> f64 {
+        let mx = v.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        if mx == f64::NEG_INFINITY { mx } else { mx + v.iter().map(|x| (x - mx).exp()).sum::<f64>().ln() }
+    };
+    let mut col = vec![0.0; m];
+    let mut alpha = vec![vec![f64::NEG_INFINITY; m]; n];
+    for j in 0..m {
+        if known[0] == usize::MAX || known[0] == j {
+            alpha[0][j] = evidence(frame[0][j], a, noise[0][j]);
+        }
+    }
+    let mut g = vec![0.0; m * m];
+    for p in 1..n {
+        let e: Vec<[u16; 2]> = (0..m).map(|i| if p >= 2 { [pred[p - 1][i], surv[p - 1][i][0]] } else { [NONE; 2] }).collect();
+        row_gamma(p, &e, &mut g);
+        for j in 0..m {
+            let mut best = (f64::NEG_INFINITY, 0usize);
+            for i in 0..m {
+                col[i] = alpha[p - 1][i] + g[i * m + j];
+                if col[i] > best.0 {
+                    best = (col[i], i);
+                }
+            }
+            alpha[p][j] = if MAX_LOG { best.0 } else { lse(&col) };
+            pred[p][j] = best.1 as u16;
+            surv[p][j] = e[best.1];
+        }
+        let mx = alpha[p].iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        if mx.is_finite() {
+            alpha[p].iter_mut().for_each(|v| *v -= mx);
+        }
+    }
+    let mut beta = vec![0.0; m];
+    let mut post = vec![vec![0.0; m]; n];
+    post[n - 1] = alpha[n - 1].clone();
+    for p in (1..n).rev() {
+        let e: Vec<[u16; 2]> = (0..m).map(|i| if p >= 2 { [pred[p - 1][i], surv[p - 1][i][0]] } else { [NONE; 2] }).collect();
+        row_gamma(p, &e, &mut g);
+        let mut nb: Vec<f64> = (0..m).map(|i| {
+            for j in 0..m {
+                col[j] = g[i * m + j] + beta[j];
+            }
+            if MAX_LOG { col.iter().copied().fold(f64::NEG_INFINITY, f64::max) } else { lse(&col) }
+        }).collect();
+        let mx = nb.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        if mx.is_finite() {
+            nb.iter_mut().for_each(|v| *v -= mx);
+        }
+        beta = nb;
+        for i in 0..m {
+            post[p - 1][i] = alpha[p - 1][i] + beta[i];
+        }
+    }
+    // symbol posteriors -> Gray bit LLRs of the data symbols
+    let bits = sf as usize;
+    let mut llr = Vec::with_capacity(pos.len() * bits);
+    let (mut v0, mut v1) = (Vec::with_capacity(m), Vec::with_capacity(m));
+    for &p in &pos {
+        for bt in 0..bits {
+            v0.clear();
+            v1.clear();
+            for (s, &l) in post[p].iter().enumerate() {
+                if (gray(s) >> (bits - 1 - bt)) & 1 == 1 { v1.push(l) } else { v0.push(l) }
+            }
+            llr.push(lse(&v0) - lse(&v1));
+        }
+    }
+    decode_llr(&llr, b)
 }
 
 // ------------------------------------------------------------------ sync (step 2)
@@ -1547,7 +1731,7 @@ impl Detector {
                                                                        == std::cmp::Ordering::Greater);
                 if better && tried.len() < N_CANDIDATES {
                     self.early[b as usize].push((c.t, c.score, c.energy));
-                    if let Some(f) = self.try_frame(c.t, c.score, c.o, b) {
+                    if let Some(f) = self.try_frame(c.t, c.score, c.o, b, false) {
                         self.early[b as usize].clear();
                         self.accept(&c, b);
                         return vec![f];
@@ -1572,9 +1756,17 @@ impl Detector {
                 }
             }
         }
-        for c in picked {
-            if let Some(f) = self.try_frame(c.t, c.score, c.o, b) {
-                self.accept(&c, b);
+        for c in &picked {
+            if let Some(f) = self.try_frame(c.t, c.score, c.o, b, false) {
+                self.accept(c, b);
+                return vec![f];
+            }
+        }
+        // a room's echo (E75): the sequence estimator on the best ECHO_TRIES only (it costs
+        // ~10-40 ms a try, and the data mimic the arrays: ~40 candidates a block in a room)
+        for c in picked.iter().filter(|c| c.score >= ECHO_MIN_SCORE).take(ECHO_TRIES) {
+            if let Some(f) = self.try_frame(c.t, c.score, c.o, b, true) {
+                self.accept(c, b);
                 return vec![f];
             }
         }
@@ -1594,7 +1786,9 @@ impl Detector {
     }
 
     /// Refine, fit and decode the block b whose first array starts at frame t, offset o.
-    fn try_frame(&self, t: usize, score: f64, o: i64, b: Block) -> Option<Found> {
+    /// echo: the sequence estimator alone ([`decode_echo`], a plain block of SF 6 / 8), for a
+    /// candidate that failed the other ways.
+    fn try_frame(&self, t: usize, score: f64, o: i64, b: Block, echo: bool) -> Option<Found> {
         let (arrays, _) = layout(self.sf, b);
         let bin = BAND_HZ / self.m as f64;
         let t0 = (t * self.hop) as f64;
@@ -1603,6 +1797,15 @@ impl Detector {
             .map(|&(pat, p0)| self.refine(t0 + (p0 * self.l) as f64, f0, pat)).collect();
         let (ta, tb, fa, fb) = fit_anchors(&est, &arrays, self.sf);
         let base = self.z_base as f64;
+        if echo {
+            if b == Block::Room || self.sf < 6 {
+                return None;
+            }
+            let frame = frame_powers(&self.z, self.sf, b, |p| ta + tb * p - base, |p| fa + fb * p);
+            let (msg, it) = decode_echo(&frame, self.sf, b);
+            return msg.map(|message| Found { sf: self.sf, block: b, start: (ta * DECIM as f64).round() as i64,
+                                             offset_hz: fa, score, message, iterations: it });
+        }
         if b == Block::Room {
             // (no Doppler tracker: the room block is audible only, a still device's)
             let frame = frame_powers(&self.z, self.sf, b, |p| ta + tb * p - base, |p| fa + fb * p);
@@ -1966,6 +2169,44 @@ mod tests {
         }
     }
 
+    /// The sequence estimator (DESIGN E75): fsk64 / fsk256 long blocks in synthetic rooms
+    /// (fsk64: RT60 0.6 s, 60 % late; fsk256, the slower, needs RT60 2 s, 90 % late to fail
+    /// symbol by symbol), 10 dB, +23 Hz, 30 ppm, the real sync: decoded; symbol by symbol
+    /// alone (decode_powers on the same rows) they fail. And a frame of noise alone
+    /// "decodes" to nothing (with A ~ 0 the all-zero codeword would satisfy the parity).
+    #[test]
+    fn echo_sequence_estimator_in_a_room() {
+        for (sf, h) in [(6u32, room_ir(0.6, 0.6, 74)), (8, room_ir(2.0, 0.9, 74))] {
+            let msg = message(75 + sf as u64);
+            let mut x = vec![0.0; (2.1 * SR) as usize];
+            x.extend(modulate_shifted(&frame_symbols(&data_symbols(&msg, sf, Block::Long).unwrap(), sf, Block::Long), sf, 23.0));
+            x.extend(vec![0.0; (2.0 * SR) as usize]);
+            let y = convolve(&x, &h);
+            let power = crate::channel::active_power(&y);
+            let y = crate::channel::Channel::run(crate::channel::ChannelParams {
+                snr_db: Some(10.0), signal_power: power, clock_ppm: 30.0, seed: 7, ..Default::default() }, &y);
+            let found = listen(&y);
+            assert!(found.iter().any(|f| f.block == Block::Long && f.message == msg), "SF{sf}: not decoded");
+            // the same block symbol by symbol, at the sync the receiver found
+            let f = found.iter().find(|f| f.message == msg).unwrap();
+            let z = Baseband::all(&y);
+            let l = 2.0 * tones(sf) as f64 * (1.0 + 30e-6);
+            let t0 = f.start as f64 / DECIM as f64;
+            let plain = (-4..=4).any(|k| {
+                let t0 = t0 + k as f64;
+                decode_powers(&block_powers(&z, sf, Block::Long, |p| t0 + p * l, |_| f.offset_hz), sf, Block::Long).0
+                    .is_some_and(|m| m == msg)
+            });
+            assert!(!plain, "SF{sf}: symbol by symbol decoded too: not a test of the estimator");
+        }
+        let mut r = crate::channel::Rng::new(1);
+        for sf in [6u32, 8] {
+            let n = n_symbols(sf, Block::Long) + 3;
+            let frame: Vec<Vec<f64>> = (0..n).map(|_| (0..tones(sf)).map(|_| r.normal().powi(2) + r.normal().powi(2)).collect()).collect();
+            assert!(decode_echo(&frame, sf, Block::Long).0.is_none(), "SF{sf}: noise decoded");
+        }
+    }
+
     /// The room block's thresholds (DESIGN E74), by hand (cargo test --release -p phonon-core
     /// --lib measure_room -- --ignored --nocapture; ~15 min, one thread): white noise with the
     /// real sync (as measure), then the synthetic room of room_block_in_a_room at several SNRs
@@ -2211,13 +2452,14 @@ mod tests {
         a[..x.len()].iter().map(|c| c.re).collect()
     }
 
-    /// The room block's point (DESIGN E74): in a synthetic room (RT60 0.6 s, 60 % of the
+    /// The room block's point (DESIGN E74): in a synthetic room (RT60 1.2 s, 80 % of the
     /// energy late), 10 dB SNR, offset +23 Hz, clock 30 ppm, the real sync: fsk64's long
-    /// block fails, the room-fsk64 block decodes (found as a room block); the echo profile
-    /// the receiver measures says there is an echo.
+    /// block fails (even through the sequence estimator: since E75 a milder room, RT60
+    /// 0.6 s, no longer stops it), the room-fsk64 block decodes (found as a room block); the
+    /// echo profile the receiver measures says there is an echo.
     #[test]
     fn room_block_in_a_room() {
-        let h = room_ir(0.6, 0.6, 74);
+        let h = room_ir(1.2, 0.8, 74);
         let sf = 6;
         let mut got = Vec::new();
         for b in [Block::Long, Block::Room] {

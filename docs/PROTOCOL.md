@@ -1129,6 +1129,17 @@ a leakage 20-35 dB under a strong signal made confident wrong decisions). A cand
   block (each symbol scored by its known or strongest tone at quarter-bin steps, over the
   local noise; penalty 0.005 per (Hz change)^2 between symbols; DESIGN E67): a moving
   phone's Doppler (ultra-fsk64 on +-5 cm at 1 Hz: -8.0 -> -11.1 dB).
+- Since RX-47 (DESIGN E75): when none of a group's candidates decodes as above, its best
+  2 long-block candidates (SF 6 / 8, not the room block) with a score of at least 8 are
+  decoded once more by a noncoherent sequence estimator over the room's echo: the profile
+  w[1..3] as 19.7's (the block's Costas cells); a BCJR over the previous symbol (M states)
+  with per-survivor x[n-2], x[n-3] (PSP), max-log; a row's evidence ln I0(2 sqrt(y lam) / N)
+  - lam / N with lam = A at x[n], A w1 at x[n-1], A w2 / A w3 at the survivors (bins that
+  coincide add), A = the Costas cells' mean power less their noise, N = 19.4's level with
+  the 20 dB ceiling; the Costas positions fixed to their tones; the symbol posteriors give
+  the Gray bits' LLRs. Skipped when A < the cells' noise level (noise alone would decode the
+  all-zero word) or A w1 < that level (no echo to use). Live far-room fsk64 (runs 36 / 38 /
+  39): 9 of 9 blocks decode, symbol by symbol 1 of 9; white-noise thresholds unchanged.
 - Two templates on the same spectrogram (since RX-39; three at SF 6 / 8 since RX-46, the
   room block's, 19.7): the long block's arrays and the short block's (19.5), each scoring a frame once its own block's frames are heard (a short
   block followed by silence is not kept waiting for a long block's length), each with its
