@@ -33,8 +33,8 @@ class QueueTransmitterTest {
         override fun stop() { stop = true }
     }
 
-    private fun settings(keyMissing: Boolean = false) = QueueSettings(PictureSettings("whole", 320 to 240, 50, false, null),
-        "air-16qam", BuildOptions("air-16qam"), "air-16qam", BuildOptions("air-16qam"), "both", 0.8, "", keyMissing)
+    private fun settings(keyMissing: Boolean = false, fileNames: Boolean = true) = QueueSettings(PictureSettings("whole", 320 to 240, 50, false, null),
+        "air-16qam", BuildOptions("air-16qam"), "air-16qam", BuildOptions("air-16qam"), "both", 0.8, "", keyMissing, fileNames)
 
     private fun item(name: String, data: ByteArray) = Incoming.Item(name, data.size.toLong()) { data.inputStream() }
 
@@ -70,6 +70,22 @@ class QueueTransmitterTest {
             assertTrue(data.contentEquals(bytes), "${bytes.size} bytes")
             assertEquals(draft, TxModel.tx.signalOpen("both", 0.8, false).seconds, 0.01)
         } finally { q.end() }
+    }
+
+    /** "Send file names" off (the default): the receiver gets the bytes and the kind, not the name. */
+    @Test
+    fun theFilesNameStaysHome() {
+        val sink = Sink()
+        val q = QueueTransmitter({ settings(fileNames = false) }, { sink })
+        val data = ByteArray(300) { (it * 17).toByte() }
+        q.begin()
+        try {
+            assertNull(q.prepare(item("John Smith contract.pdf", data)))
+            assertNull(q.send { _, _ -> })
+        } finally { q.end() }
+        val (name, bytes) = receive(sink.out.toByteArray())
+        assertEquals("file.pdf", name)
+        assertTrue(data.contentEquals(bytes), "${bytes.size} bytes")
     }
 
     /** Encryption on, no passphrase: the file is refused, not sent in the clear. */

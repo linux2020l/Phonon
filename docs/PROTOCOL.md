@@ -716,7 +716,9 @@ layout_mode 3, width = n.
 
 Transmitter policy: compress only when smaller; text = name `message.txt`, bit 1;
 voice = Opus 6 kbit/s, 16 kHz mono in Ogg (`ogg.rs` repacks the pages), name
-`voice_<time>.opus`, bit 2.
+`voice_<time>.opus`, bit 2. A file: the apps send `file.<extension>` (or `file`) in place of
+its own name unless the user allows it (Settings, "Send file names", off by default;
+DECISIONS E13): the field itself is the same.
 
 ### 11.2 Signed (`signing.rs`), legal on amateur bands
 

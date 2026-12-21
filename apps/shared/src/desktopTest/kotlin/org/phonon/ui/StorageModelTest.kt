@@ -259,4 +259,42 @@ class RecordingsLimitTest {
         assertEquals("cat.png", t(d + "cat.png", StorageModel.Kind.Picture), "not the receiver's own name")
         assertEquals("my photo.png", t("my photo.png", StorageModel.Kind.Picture), "the user's own file")
     }
+
+    /** The name a file goes on air with: nothing of it but a real extension, unless allowed. */
+    @Test fun airNames() {
+        assertFalse(Settings().sendFileNames, "off by default")
+        fun off(n: String) = TxModel.airName(n, false)
+        assertEquals("my report.pdf", TxModel.airName("my report.pdf", true))
+        assertEquals("file.pdf", off("my report.PDF"))
+        assertEquals("file.gz", off("backup.tar.gz"))
+        assertEquals("file.7z", off("a.7z"))
+        assertEquals("file.kicad_pcb", off("radio.kicad_pcb"))
+        assertEquals("file", off("README"))
+        assertEquals("file", off(""))
+        assertEquals("file", off("report.Smith"), "a surname is not an extension")
+        assertEquals("file", off("\u0437\u0432\u0456\u0442.\u041f\u0435\u0442\u0440"), "nor a Cyrillic one")
+        assertEquals("file", off("report.2026"), "nor a year")
+    }
+
+    /** The switch changes what is encoded and built: the signal is made again, and only for a file. */
+    @Test fun theNameSwitchMakesTheSignalAgain() {
+        val (c, n, f) = Triple(TxModel.content, TxModel.fileName, TxModel.file)
+        val saved = SettingsStore.current
+        try {
+            TxModel.file = byteArrayOf(1, 2, 3); TxModel.fileName = "my report.pdf"
+            for (content in listOf("file", "text")) {
+                TxModel.content = content
+                SettingsStore.update { it.copy(sendFileNames = false) }
+                val enc = TxModel.encodeKey(); val key = TxModel.key()
+                if (content == "file") assertEquals("my report.pdf \u2192 file.pdf", TxModel.fileLabel())
+                SettingsStore.update { it.copy(sendFileNames = true) }
+                if (content == "file") assertEquals("my report.pdf", TxModel.fileLabel())
+                assertEquals(content == "text", enc == TxModel.encodeKey(), content)
+                assertEquals(content == "text", key == TxModel.key(), content)
+            }
+        } finally {
+            SettingsStore.update { saved }
+            TxModel.content = c; TxModel.fileName = n; TxModel.file = f
+        }
+    }
 }

@@ -79,6 +79,7 @@ replaced (text kept at the end).
 | E10 | The AV1 encoder with its assembly and threads (same bits, 2.5-4.5x); strips stay one thread | active | 2026-12-14 |
 | E11 | Layout 5: an AV1 picture with a quarter-size preview first, its own object with 100 % repair | active (TX-16, RX-30) | 2026-12-14 |
 | E12 | Codec 4: black-and-white documents, lossless JBIG2 generic regions in strips; chosen by hand | active (RX-31, the apps TX-17) | 2026-12-16 |
+| E13 | A file's own name is not sent unless the user allows it | active (the apps) | 2026-12-21 |
 | F1 | Line scan over OFDM replaced the DCT analog | active | |
 | F2 | Analog shown while it arrives, 4 fronts | active | |
 | F3 | `air-analog` name; neural modems as their own family | active | 2026-11-29 |
@@ -1354,6 +1355,22 @@ AV1: crop to the sheet; RX-30 and older say "content in a newer format (codec 4)
 `cargo test -p phonon-core --test bilevel_picture`, Kotlin `blackAndWhiteSentAndShown`, phonon-api
 `bilevel_picture_through_the_api` (whole and cut), `bilevel_picture_sealed_as_jb2`, vectors
 `bilevel_*_61x45*`, `test_spec.py::test_bilevel_stream_from_spec`.
+
+### E13. A file's own name is not sent unless the user allows it (2026-12-21)
+**Decision** (the author): Settings -> Sending -> "Send file names", off by default. Off: the
+apps send `file.<extension>`; the File panel shows both names ("report.pdf -> file.pdf"). The
+queue follows the same setting, as it was when the run started. Transmitter policy only: the
+name field (PROTOCOL 11.1) and the receiver do not change.
+**Why**: a broadcast is heard by anyone, and a file name often holds a person's name or a
+subject. The author believed the name was already removed; it was not (a picture has none).
+**Rejected**: no name at all: the receiver could not open the file by its extension. Any text
+after the last dot as the extension: "report.Smith" would leak; kept are 1-4 Latin letters
+and digits with a letter among them, and a short list of longer ones.
+**Cost**: received files are told apart only by their date; an unusual long extension is lost
+(turn the setting on). The CLI (`tools/encode.py`) still sends the real name. The name INSIDE
+a file (a document's author, a photo sent as a file) is not touched.
+**Evidence**: Kotlin `theFilesNameStaysHome` (queue -> sound -> receiver), `airNames`,
+`theNameSwitchMakesTheSignalAgain`.
 
 ## F. Analog and neural pictures
 

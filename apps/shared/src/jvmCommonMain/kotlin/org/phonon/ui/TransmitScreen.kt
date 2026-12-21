@@ -75,7 +75,7 @@ fun TransmitScreen(wide: Boolean) {
     // the content follows its settings at once (encoding one picture is quick); the pause
     // makes a burst of changes cost one encode. Not while the crop editor is open (UI rework
     // C3): the picture is encoded once, after Done, with the frame chosen there
-    LaunchedEffect(t.content, t.image, t.file, t.text, t.voice, t.edit, t.stamp(), t.sizeIdx, t.mode, t.quality.toInt(), t.grey, t.dark.toInt(), t.clean, t.modem, t.playing, t.editing) {
+    LaunchedEffect(t.content, t.image, t.file, t.sentName(), t.text, t.voice, t.edit, t.stamp(), t.sizeIdx, t.mode, t.quality.toInt(), t.grey, t.dark.toInt(), t.clean, t.modem, t.playing, t.editing) {
         if (t.editing) return@LaunchedEffect
         delay(300)
         t.rememberPicture()     // (after the pause: a slider drag writes Settings once)
@@ -351,7 +351,7 @@ private fun TxContent(wide: Boolean = false) {
                 } else Hint(tr("SSTV: the mode fixes size and quality; the picture is cropped to fit."))
             }
             "file" -> {
-                Text(if (t.file == null) tr("No file chosen") else t.fileName, fontWeight = FontWeight.SemiBold)
+                Text(if (t.file == null) tr("No file chosen") else t.fileLabel(), fontWeight = FontWeight.SemiBold)
                 // (its line is there from the start: the size comes with the encoding, RULES 5)
                 Text(if (t.file != null) t.info else "", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

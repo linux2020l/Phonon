@@ -82,6 +82,9 @@ data class Settings(
     // two short tones after an audible M-FSK transmission, so a person hears it is over
     // (the core's tx::end_sound; on by default, the author 2026-12-19)
     val endSound: Boolean = true,
+    // a sent file's own name goes on air (everyone who hears it can read it); off by default:
+    // "file.pdf" goes instead (TxModel.airName; DECISIONS E13, the author 2026-12-21)
+    val sendFileNames: Boolean = false,
     val buildEncrypted: Boolean = true,        // encrypted content keeps a Build step (Argon2id: seconds on a phone; E3)              // warn when the chosen modem needs longer on air (min; 0 = never; E1)
     // pictures (ROADMAP 21)
     // the crop editor opens after a picture is picked; off by default (the author, 2026-12-04).

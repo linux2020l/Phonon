@@ -151,7 +151,9 @@ class QueueSettings(val picture: PictureSettings, val pictureModem: String, val 
                     val fileModem: String, val fileBuild: BuildOptions,
                     val speaker: String, val level: Double, val outputDevice: String,
                     /** encryption is on without a passphrase: nothing may go out in the clear */
-                    val keyMissing: Boolean)
+                    val keyMissing: Boolean,
+                    /** a file's own name goes on air (Settings.sendFileNames), else TxModel.airName's */
+                    val fileNames: Boolean)
 
 /** The queue's own transmitter and player (the core's CoreTransmitter lives for one run). */
 class QueueTransmitter(private val settings: () -> QueueSettings = { TxModel.queueSettings() },
@@ -174,7 +176,7 @@ class QueueTransmitter(private val settings: () -> QueueSettings = { TxModel.que
         if (r.s.keyMissing && !TxModel.picturesOnly(modem)) return tr("Encryption is on: enter a passphrase (Advanced).")
         return try {
             val bytes = IncomingContent.read(item)
-            if (picture) r.s.picture.encode(r.tx, bytes, modem) else r.tx.encodeFile(bytes, item.name, false, modem)
+            if (picture) r.s.picture.encode(r.tx, bytes, modem) else r.tx.encodeFile(bytes, TxModel.airName(item.name, r.s.fileNames), false, modem)
             r.airtime = r.tx.build(if (picture) r.s.pictureBuild else r.s.fileBuild).airtime
             null
         } catch (e: OutOfMemoryError) {

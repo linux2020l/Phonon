@@ -71,6 +71,9 @@ val UK: Map<String, String> = mapOf(
     "Nothing received" to "Нічого не прийнято",
     "Saved: %s" to "Збережено: %s",
     "receiving · %s" to "приймаю · %s",
+    "Send file names" to "Надсилати ім'я файлу",
+    "everyone who receives a file sees its name; off: \"file.pdf\" is sent instead" to
+        "ім'я побачать усі, хто прийме файл; вимкнено: замість нього піде «file.pdf»",
     "End sound (M-FSK)" to "Звук закінчення (M-FSK)",
     "two short tones after the last block, so a listener hears the transmission is over" to
         "два короткі тони після останнього блоку: на слух чути, що передача скінчилась",
@@ -216,7 +219,7 @@ val UK: Map<String, String> = mapOf(
     "pictures and voice messages" to "картинки й голосові повідомлення",
     "signatures (legal on amateur bands); optional encryption" to "підписи (дозволені на аматорських діапазонах); необов'язкове шифрування",
     "the PC's loopback input, Windows' own file dialogs, the Kotlin ↔ Rust bridge" to "захоплення звуку ПК, рідні діалоги файлів Windows, міст Kotlin ↔ Rust",
-    "Any file: it arrives under its name, checked by its CRC." to "Будь-який файл: прийде під своєю назвою, перевірений CRC.",
+    "Any file, checked by its CRC." to "Будь-який файл, перевірений CRC.",
     "NOT allowed on amateur bands" to "НЕ дозволено на аматорських діапазонах",
     "Output" to "Вихід",
     "Pick file…" to "Вибрати файл…",

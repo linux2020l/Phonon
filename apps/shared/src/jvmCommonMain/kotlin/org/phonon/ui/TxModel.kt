@@ -554,8 +554,29 @@ object TxModel {
     /** This modem can carry the content chosen now (the lists grey out the others). */
     fun canCarry(id: String): Boolean = content == "picture" || !picturesOnly(id)
 
+    /** Extensions longer than 4 characters that are kept by [airName] (a longer "extension" may
+     *  be a part of the name: "report.Smith"). */
+    private val LONG_EXT = setOf("blend", "excalidraw", "flatpak", "geojson", "gcode", "ipynb", "kicad_pcb", "kicad_sch",
+        "numbers", "pages", "sqlite", "swift", "torrent", "xhtml")
+
+    /** The name a file goes on air with: its own when [own], else "file" with its extension
+     *  (the receiver opens it by that), so the name tells nothing about the sender. */
+    fun airName(name: String, own: Boolean): String {
+        if (own) return name
+        val dot = name.lastIndexOf('.')
+        val ext = if (dot < 0) "" else name.substring(dot + 1).lowercase(Locale.ROOT)
+        val real = ext in LONG_EXT || (Regex("[a-z0-9]{1,4}").matches(ext) && ext.any { it in 'a'..'z' })
+        return if (real) "file.$ext" else "file"
+    }
+
+    /** The chosen file's name on air, as Settings is now ("" for any other content). */
+    fun sentName(): String = if (content == "file") airName(fileName, SettingsStore.current.sendFileNames) else ""
+
+    /** The File panel's line: the file, and what it is called on air when that differs. */
+    fun fileLabel(): String = sentName().let { if (it == fileName) fileName else "$fileName → $it" }
+
     /** Everything the built signal depends on: while it differs, the button reads Build. */
-    fun key(): List<Any?> = listOf(content, image, file, text, voice, edit, stamp(), sizeIdx, mode, quality.toInt(), grey, dark.toInt(), clean, modem,
+    fun key(): List<Any?> = listOf(content, image, file, sentName(), text, voice, edit, stamp(), sizeIdx, mode, quality.toInt(), grey, dark.toInt(), clean, modem,
         encrypt, if (encrypt) passphrase else "", sign, fec, depth, repair.toInt(),
         SettingsStore.current.leadInMs, SettingsStore.current.fmEmphasisComp, SettingsStore.current.endSound)
 
@@ -575,7 +596,7 @@ object TxModel {
         val s = SettingsStore.current
         val fileModem = if (picturesOnly(modem)) lastDataModem else modem      // (files need a modem that carries them)
         return QueueSettings(pictureSettings(), modem, buildOptions(s, modem), fileModem, buildOptions(s, fileModem),
-            speaker, s.level.toDouble(), s.outputDevice, encrypt && passphrase.isEmpty())
+            speaker, s.level.toDouble(), s.outputDevice, encrypt && passphrase.isEmpty(), s.sendFileNames)
     }
 
     /** Encode the content with the current settings (the core keeps it for the build and
@@ -643,7 +664,7 @@ object TxModel {
                         val data = when { isText -> text.toByteArray(Charsets.UTF_8); isVoice -> voice; else -> file } ?: return@submit
                         if (data.isEmpty()) return@submit
                         val o = tx.encodeFile(data,
-                            when { isText -> "message.txt"; isVoice -> voiceName; else -> fileName }, isText, modem, isVoice)
+                            when { isText -> "message.txt"; isVoice -> voiceName; else -> sentName() }, isText, modem, isVoice)
                         post { if (encodeKey() == snapshot) { keepOrClearAirtimes(o); preview = null; info = o.sizeText ?: ""; encodeVersion++ } }
                     }
                 }
@@ -754,7 +775,7 @@ object TxModel {
     private val chosenWorker = org.phonon.app.LatestWorker("airtime-chosen")
 
     /** What the content is made from, without the modem: the airtimes go when it changes. */
-    private fun contentKey(): List<Any?> = listOf(content, image, file, text, voice, edit, stamp(), sizeIdx, mode,
+    private fun contentKey(): List<Any?> = listOf(content, image, file, sentName(), text, voice, edit, stamp(), sizeIdx, mode,
         quality.toInt(), grey, dark.toInt(), clean)
 
     /** Everything the encoded content depends on: the content and its settings, and of the

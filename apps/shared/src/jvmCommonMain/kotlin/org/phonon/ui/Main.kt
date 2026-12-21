@@ -235,6 +235,8 @@ fun SettingsScreen(wide: Boolean, about: String) {
             SwitchRow(tr("Build step for encrypted content"),
                 tr("the key from the passphrase takes about 1 s on a PC and several on a phone: Build makes it before you press Transmit, so the sound starts at once (off: built by itself, after a pause in typing)"),
                 s.buildEncrypted) { v -> set { it.copy(buildEncrypted = v) } }
+            SwitchRow(tr("Send file names"), tr("everyone who receives a file sees its name; off: \"file.pdf\" is sent instead"),
+                s.sendFileNames) { v -> set { it.copy(sendFileNames = v) } }
             // (E1: no size limit by modem any more, only this warning under the modem list)
             Dropdown(tr("Warn of a long airtime"), listOf(0 to tr("Never")) + listOf(5, 10, 15, 30, 60, 120).map { it to trf("over %d min", it) },
                 s.longAirtimeMin, { v -> set { it.copy(longAirtimeMin = v) } })
