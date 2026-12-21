@@ -41,7 +41,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.positionOnScreen
+import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -430,21 +431,27 @@ class MenuItem2(val text: String, val selected: Boolean = false, val danger: Boo
 @Composable
 fun Menu2(open: Boolean, onDismiss: () -> Unit, items: List<MenuItem2>, anchor: @Composable () -> Unit) {
     val t = tok()
-    // where the anchor is in the window (px): the menu is placed by it
+    // where the anchor is ON THE SCREEN (px): the popup is a window of its own, whose origin
+    // is not the app's (on the phone it starts under the status bar), so both are measured
+    // on the screen and the menu is placed by the difference
     var at by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
-    Box(Modifier.onGloballyPositioned { at = it.boundsInWindow() }) { anchor() }
+    Box(Modifier.onGloballyPositioned { c ->
+        at = androidx.compose.ui.geometry.Rect(c.positionOnScreen(), c.size.toSize())
+    }) { anchor() }
     if (!open) return
     androidx.compose.ui.window.Popup(
         popupPositionProvider = WindowOrigin,
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.PopupProperties(focusable = true)) {
         val gap = with(androidx.compose.ui.platform.LocalDensity.current) { 4.dp.roundToPx() }
-        androidx.compose.ui.layout.Layout(content = {
+        var origin by remember { mutableStateOf<Offset?>(null) }
+        androidx.compose.ui.layout.Layout(modifier = Modifier.onGloballyPositioned { origin = it.positionOnScreen() }, content = {
             // the dim: the whole window; a tap on it closes the menu
             Box(Modifier.background(Color.Black.copy(alpha = 0.45f))
                 .pointerInput(Unit) { detectTapGestures { onDismiss() } })
             val shape = RoundedCornerShape(12.dp)
-            Column(Modifier.widthIn(min = 180.dp, max = 320.dp).clip(shape).background(t.raised)
+            // as wide as its longest line (not the window's width), 180..320 dp
+            Column(Modifier.width(androidx.compose.foundation.layout.IntrinsicSize.Max).widthIn(min = 180.dp, max = 320.dp).clip(shape).background(t.raised)
                 .border(1.dp, t.accent.copy(alpha = 0.7f), shape).padding(4.dp)
                 .verticalScroll(androidx.compose.foundation.rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -456,10 +463,12 @@ fun Menu2(open: Boolean, onDismiss: () -> Unit, items: List<MenuItem2>, anchor: 
                         .clickable(enabled = m.enabled) { onDismiss(); m.onClick() }
                         .padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(m.text, Modifier.weight(1f), fontSize = 15.sp, color = fg,
+                        Text(m.text, fontSize = 15.sp, color = fg,
                             fontWeight = if (m.selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1,
                             overflow = TextOverflow.Ellipsis)
-                        if (m.selected) Icon2(Ico.Check, Modifier.size(18.dp), t.accent)
+                        Spacer(Modifier.weight(1f))
+                        // (the check's room kept on every line: the width does not change with the choice)
+                        Box(Modifier.size(18.dp)) { if (m.selected) Icon2(Ico.Check, Modifier.size(18.dp), t.accent) }
                     }
                 }
             }
@@ -469,11 +478,14 @@ fun Menu2(open: Boolean, onDismiss: () -> Unit, items: List<MenuItem2>, anchor: 
             val menu = ms[1].measure(androidx.compose.ui.unit.Constraints(maxWidth = w, maxHeight = h))
             // under the anchor, left edges together; moved left / up (above the anchor) when
             // the window has no room
-            val x = at.left.toInt().coerceAtMost(w - menu.width - gap).coerceAtLeast(gap)
-            val below = at.bottom.toInt() + gap
+            // (until the popup knows where it is on the screen: drawn nowhere for that one frame)
+            val o = origin
+            val a = if (o == null) androidx.compose.ui.geometry.Rect(0f, -1e6f, 0f, -1e6f) else at.translate(-o)
+            val x = a.left.toInt().coerceAtMost(w - menu.width - gap).coerceAtLeast(gap)
+            val below = a.bottom.toInt() + gap
             val y = if (below + menu.height <= h) below
-                    else (at.top.toInt() - gap - menu.height).coerceAtLeast(gap)
-            layout(w, h) { dim.place(0, 0); menu.place(x, y) }
+                    else (a.top.toInt() - gap - menu.height).coerceAtLeast(gap)
+            layout(w, h) { dim.place(0, 0); if (o != null) menu.place(x, y) }
         }
     }
 }
