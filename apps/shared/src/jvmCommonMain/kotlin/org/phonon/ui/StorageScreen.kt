@@ -59,8 +59,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -71,6 +69,8 @@ import org.phonon.app.ThumbCache
 import org.phonon.ui2.BtnKind
 import org.phonon.ui2.Btn2
 import org.phonon.ui2.Ico
+import org.phonon.ui2.Menu2
+import org.phonon.ui2.MenuItem2
 import org.phonon.ui2.Icon2
 import org.phonon.ui2.Seg2
 import org.phonon.ui2.Sub
@@ -257,15 +257,11 @@ private fun Filters(compact: Boolean, all: List<StorageModel.Item>, kind: Storag
             var open by remember { mutableStateOf(false) }
             Box(Modifier.weight(1f)) {
                 val cur = choices.firstOrNull { it.second }?.first ?: choices.first().first
-                Row(Modifier.heightIn(min = 34.dp).clip(RoundedCornerShape(17.dp)).background(t.accentSoft)
-                    .clickable(onClickLabel = tr("Choose what to show")) { open = true }.padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("$cur ▾", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = t.fg, maxLines = 1, softWrap = false)
-                }
-                DropdownMenu(open, { open = false }) {
-                    choices.forEach { (label, on, pick) ->
-                        DropdownMenuItem({ Text(label, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (on) t.accent else t.fg) }, { open = false; if (!on) pick() })
+                Menu2(open, { open = false }, choices.map { (label, on, pick) -> MenuItem2(label, selected = on) { if (!on) pick() } }) {
+                    Row(Modifier.heightIn(min = 34.dp).clip(RoundedCornerShape(17.dp)).background(t.accentSoft)
+                        .clickable(onClickLabel = tr("Choose what to show")) { open = true }.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("$cur ▾", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = t.fg, maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -329,8 +325,8 @@ internal fun ItemInfo(it: StorageModel.Item, fg: Color, muted: Color, receiverLi
         // one line, the middle cut (the end says modem and complete / partial); never wrapped mid-word
         if (showName) Text(it.name, style = monoStyle(12, color = fg), maxLines = 1, softWrap = false,
             overflow = TextOverflow.MiddleEllipsis)
-        val part = if (it.complete) "" else " · " + (it.percent?.let { p -> trf("partial %d %%", p) } ?: tr("partial"))
-        Text(stamp(it.time) + " · " + StorageModel.size(it.bytes) + (dims?.let { d -> " · " + StorageModel.dims(d) } ?: "") + part,
+        // (a partial one: this line in amber and a badge on its thumb; the word did not fit on a phone)
+        Text(stamp(it.time) + " · " + StorageModel.size(it.bytes) + (dims?.let { d -> " · " + StorageModel.dims(d) } ?: ""),
             style = monoStyle(11, color = if (it.complete) muted else t.warn), maxLines = 1)
         val meta = it.meta
         val line = meta?.line?.let(StorageModel::shortLine) ?: ""
@@ -364,7 +360,7 @@ private fun ItemCard(it: StorageModel.Item, expanded: Boolean, chosen: Boolean, 
         .combinedClickable(onLongClickLabel = tr("Choose several"), onLongClick = onLong, onClick = onTap).padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Thumb(it, 72)
+            Box { Thumb(it, 72); if (!it.complete) PartBadge(it, Modifier.align(Alignment.TopStart)) }
             // (an opened card shows the receiver's line on two lines: it was cut)
             Box(Modifier.weight(1f)) { ItemInfo(it, t.fg, t.muted, receiverLines = if (expanded || chosen) 2 else 1) }
             if (selected) Icon2(Ico.Check, Modifier.size(24.dp), t.accent)
@@ -394,14 +390,28 @@ private fun GridCell(it: StorageModel.Item, chosen: Boolean, selected: Boolean, 
                 .background(Color(0xB0000000)).padding(horizontal = 4.dp, vertical = 1.dp),
                 style = monoStyle(10, color = Color.White), maxLines = 1, softWrap = false)
         }
-        if (!it.complete) Box(Modifier.align(Alignment.TopStart).padding(4.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Color(0xB0000000))
-            .padding(3.dp)) { Icon2(Ico.Part, Modifier.size(14.dp), t.warn) }
+        if (!it.complete) PartBadge(it, Modifier.align(Alignment.TopStart))
         if (selected) {
             Box(Modifier.fillMaxSize().background(t.accent.copy(alpha = 0.25f)))
             Box(Modifier.align(Alignment.TopEnd).padding(4.dp).clip(CircleShape).background(t.surface).padding(1.dp)) {
                 Icon2(Ico.Check, Modifier.size(22.dp), t.accent)
             }
         }
+    }
+}
+
+/** A partial item's badge on its thumb: the half-circle and how much arrived ("◐ 37 %"); its
+ *  name for screen readers says "partial 37 %". */
+@Composable
+private fun PartBadge(it: StorageModel.Item, modifier: Modifier) {
+    val t = tok()
+    val p = it.percent
+    Row(modifier.padding(3.dp).clip(RoundedCornerShape(9.dp)).background(Color(0xB0000000))
+        .semantics(mergeDescendants = true) { contentDescription = p?.let { v -> trf("partial %d %%", v) } ?: tr("partial") }
+        .padding(horizontal = 3.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        Icon2(Ico.Part, Modifier.size(13.dp), t.warn)
+        if (p != null) Text("$p %", style = monoStyle(10, color = t.warn), maxLines = 1, softWrap = false)
     }
 }
 
@@ -455,13 +465,11 @@ private fun SelectBar(count: Int, files: List<File>, canSend: Boolean, compact: 
             Btn2(tr("Keep"), { asking = false }, small = true)
             Btn2(trf("Delete %d for good", count), { deleteAll() }, kind = BtnKind.Stop, small = true)
         } else if (compact) {
-            Box {
+            Menu2(menu, { menu = false }, listOfNotNull(
+                if (canSend) MenuItem2(tr("Send all")) { onSend() } else null,
+                if (canSend && gallery != null) MenuItem2(tr("Save to gallery")) { saveAll() } else null,
+                MenuItem2(tr("Delete"), danger = true) { asking = true })) {
                 IconBtn(Ico.More, tr("Actions")) { menu = true }
-                DropdownMenu(menu, { menu = false }) {
-                    if (canSend) DropdownMenuItem({ Text(tr("Send all")) }, { menu = false; onSend() })
-                    if (canSend && gallery != null) DropdownMenuItem({ Text(tr("Save to gallery")) }, { menu = false; saveAll() })
-                    DropdownMenuItem({ Text(tr("Delete"), color = tok().bad) }, { menu = false; asking = true })
-                }
             }
             IconBtn(Ico.Close, cancel, onClick = onCancel)
         } else {

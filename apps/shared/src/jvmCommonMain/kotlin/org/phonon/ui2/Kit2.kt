@@ -36,7 +36,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -401,4 +407,80 @@ fun StatusPill() {
         Text(label.uppercase(), style = monoStyle(12, FontWeight.SemiBold, c), letterSpacing = 0.7.sp, maxLines = 1,
             softWrap = false)
     }
+}
+
+// ------------------------------------------------------------------ menu
+
+/** One line of a [Menu2]: its text, whether it is the current choice (accent and a check
+ *  mark), [danger] (red: Delete), [enabled]. */
+class MenuItem2(val text: String, val selected: Boolean = false, val danger: Boolean = false,
+                val enabled: Boolean = true, val onClick: () -> Unit)
+
+/**
+ * A drop-down menu in the app's own style (the author, 2026-12-21: Material's menu melted into
+ * the dark background and was not in our square style): the window dimmed behind it (black
+ * 45 %; no blur: a blur redraws the screen behind every frame and exists on Android 12+ only),
+ * the menu on the raised colour with an accent line, the corners of [Seg2] (12 dp outside,
+ * 9 dp a line), lines 44 dp high for a finger.
+ *
+ * Put it in a Box with the button that opens it ([anchor]): the menu opens under the anchor,
+ * left edges together, moved left or up when the window has no room. A tap on the dim or
+ * Back / Esc closes it ([onDismiss]).
+ */
+@Composable
+fun Menu2(open: Boolean, onDismiss: () -> Unit, items: List<MenuItem2>, anchor: @Composable () -> Unit) {
+    val t = tok()
+    // where the anchor is in the window (px): the menu is placed by it
+    var at by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+    Box(Modifier.onGloballyPositioned { at = it.boundsInWindow() }) { anchor() }
+    if (!open) return
+    androidx.compose.ui.window.Popup(
+        popupPositionProvider = WindowOrigin,
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.PopupProperties(focusable = true)) {
+        val gap = with(androidx.compose.ui.platform.LocalDensity.current) { 4.dp.roundToPx() }
+        androidx.compose.ui.layout.Layout(content = {
+            // the dim: the whole window; a tap on it closes the menu
+            Box(Modifier.background(Color.Black.copy(alpha = 0.45f))
+                .pointerInput(Unit) { detectTapGestures { onDismiss() } })
+            val shape = RoundedCornerShape(12.dp)
+            Column(Modifier.widthIn(min = 180.dp, max = 320.dp).clip(shape).background(t.raised)
+                .border(1.dp, t.accent.copy(alpha = 0.7f), shape).padding(4.dp)
+                .verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                items.forEach { m ->
+                    val inner = RoundedCornerShape(9.dp)
+                    val fg = when { !m.enabled -> t.faint; m.danger -> t.bad; m.selected -> t.accent; else -> t.fg }
+                    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(inner)
+                        .then(if (m.selected) Modifier.background(t.accentSoft) else Modifier)
+                        .clickable(enabled = m.enabled) { onDismiss(); m.onClick() }
+                        .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(m.text, Modifier.weight(1f), fontSize = 15.sp, color = fg,
+                            fontWeight = if (m.selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                        if (m.selected) Icon2(Ico.Check, Modifier.size(18.dp), t.accent)
+                    }
+                }
+            }
+        }) { ms, c ->
+            val w = c.maxWidth; val h = c.maxHeight
+            val dim = ms[0].measure(androidx.compose.ui.unit.Constraints.fixed(w, h))
+            val menu = ms[1].measure(androidx.compose.ui.unit.Constraints(maxWidth = w, maxHeight = h))
+            // under the anchor, left edges together; moved left / up (above the anchor) when
+            // the window has no room
+            val x = at.left.toInt().coerceAtMost(w - menu.width - gap).coerceAtLeast(gap)
+            val below = at.bottom.toInt() + gap
+            val y = if (below + menu.height <= h) below
+                    else (at.top.toInt() - gap - menu.height).coerceAtLeast(gap)
+            layout(w, h) { dim.place(0, 0); menu.place(x, y) }
+        }
+    }
+}
+
+/** A popup at the window's top-left corner, as large as the window (the menu's dim). */
+private object WindowOrigin : androidx.compose.ui.window.PopupPositionProvider {
+    override fun calculatePosition(anchorBounds: androidx.compose.ui.unit.IntRect, windowSize: androidx.compose.ui.unit.IntSize,
+                                   layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+                                   popupContentSize: androidx.compose.ui.unit.IntSize) = androidx.compose.ui.unit.IntOffset.Zero
 }

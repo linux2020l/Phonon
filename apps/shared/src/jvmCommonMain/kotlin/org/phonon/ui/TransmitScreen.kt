@@ -406,12 +406,14 @@ internal fun PicLabel(modifier: Modifier) {
 internal fun CodecHint(modifier: Modifier) {
     val t = TxModel
     val times = t.bwHint
-    if (times != null) PicTag(trf("Looks like a document: black and white is %.1f× shorter. Tap to switch", times),
+    if (times != null) PicTag(trf("Looks like a document: 1-bit is %.1f× shorter. Tap to switch", times),
         modifier) { t.setPictureForm(codec = "bw") }
     else if (t.cropHint) PicTag(tr("Larger than AV1. Tap to crop to the page"), modifier) { t.editing = true }
 }
 
-internal val CODECS = listOf("av1" to "AV1", "bw" to "B/W", "webp" to "WebP")
+// "1-bit", not "B/W" (the author, 2026-12-21): black and white read like Greyscale, which is
+// AV1 / WebP without colour; this is its own codec, one bit a pixel, for text and documents
+internal val CODECS = listOf("av1" to "AV1", "bw" to "1-bit", "webp" to "WebP")
 internal const val CLEAN_NOTE = "removes grain, and one-pixel lines too"
 
 /** The picture's form as three choices (TxModel.setPictureForm). What a codec does not have

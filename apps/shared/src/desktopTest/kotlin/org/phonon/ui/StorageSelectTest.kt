@@ -92,6 +92,9 @@ class StorageSelectTest {
     fun partialChipFiltersAndDetailSaysHowMuch() = runDesktopComposeUiTest(420, 1000) {
         setContent { Themed { StorageScreen(false) } }
         listed("half_partial.png")
+        // a partial one: a badge on its thumb, with how much arrived (the word left the line)
+        assertTrue(onAllNodes(androidx.compose.ui.test.hasContentDescription("partial 37 %"), useUnmergedTree = true)
+            .fetchSemanticsNodes().isNotEmpty(), "the badge")
         // (the phone: the filter is one button and a menu, the author 2026-12-21)
         onNodeWithText("All 4 ▾").performClick(); waitForIdle()
         onNodeWithText("Partial 1").performClick(); waitForIdle()
