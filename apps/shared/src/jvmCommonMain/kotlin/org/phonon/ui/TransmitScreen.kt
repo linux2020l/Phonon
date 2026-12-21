@@ -44,12 +44,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.Card
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
@@ -482,13 +479,10 @@ private fun TxModemPicker() {
             // the app's own menu (Kit2's MenuFrame2, the author 2026-12-21): the window dimmed,
             // the list as wide as the family tabs, under them
             org.phonon.ui2.MenuFrame2(open, { open = false }, matchAnchor = true, maxHeight = 460.dp, anchor = {
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().height(36.dp)) {
-                    fams.forEachIndexed { i, (fam, title) ->
-                        SegmentedButton(selected = fam == t.family, onClick = { t.family = fam; open = true },
-                            shape = SegmentedButtonDefaults.itemShape(i, fams.size),
-                            icon = {}) { Text(title, maxLines = 1, fontSize = 14.sp) }
-                    }
-                }
+                // our segments (Seg2, as Codec and Storage's tabs; the author 2026-12-21: Material's
+                // were the one control left in the old style); a tap opens the list, also on the
+                // family already chosen
+                org.phonon.ui2.Seg2(fams, t.family, { fam -> t.family = fam; open = true })
             }) {
                 FamilyList(t.family, s, pulse) { open = false }
             }
