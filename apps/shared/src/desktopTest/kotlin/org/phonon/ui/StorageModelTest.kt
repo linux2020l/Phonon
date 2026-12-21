@@ -233,4 +233,16 @@ class RecordingsLimitTest {
             assertEquals(20, back.recordingsLimitGb)
         } finally { SettingsStore.update { Settings() } }
     }
+
+    /** Storage shows the modem and the code only (the author, 2026-12-21); SSTV as it was. */
+    @Test
+    fun theReceiverLineIsCutToModemAndCode() {
+        assertEquals("air-16qam · LDPC 2/3", StorageModel.shortLine(
+            "air-16qam, LDPC 2/3, depth 4; 3 preambles, 3 headers, codewords 120/120, offset +0.12 Hz"))
+        assertEquals("fsk16 · LDPC 1/2", StorageModel.shortLine("fsk16, LDPC 1/2, depth 1"))
+        assertEquals("air-qpsk", StorageModel.shortLine("air-qpsk, none, depth 1; 1 preambles"))
+        assertEquals("SSTV Robot 36", StorageModel.shortLine("SSTV Robot 36"))
+        assertEquals("", StorageModel.shortLine(""))
+        assertEquals("1920×1080", StorageModel.dims(1920 to 1080))
+    }
 }

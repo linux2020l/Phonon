@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -169,7 +170,16 @@ internal fun PictureViewer(item: StorageModel.Item, outbox: Boolean, onClose: ()
                 }
                 Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xB3000000)).safeDrawingPadding()
                     .padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ItemInfo(item, Color.White, Color(0xFFC0C0C0), receiverLines = 3, showName = false)
+                    // the picture's pixels in the bottom corner (the author, 2026-12-21)
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Box(Modifier.weight(1f)) {
+                            ItemInfo(item, Color.White, Color(0xFFC0C0C0), receiverLines = 3, showName = false, showDims = false)
+                        }
+                        pictureSize(item)?.let { d ->
+                            Text(StorageModel.dims(d), Modifier.padding(start = 8.dp),
+                                style = monoStyle(13, FontWeight.SemiBold, Color.White), maxLines = 1, softWrap = false)
+                        }
+                    }
                     Actions(item.file, item.kind, onClose, outbox = outbox)
                 }
             }

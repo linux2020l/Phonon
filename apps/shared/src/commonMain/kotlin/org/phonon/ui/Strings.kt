@@ -416,6 +416,7 @@ val UK: Map<String, String> = mapOf(
     "%d recordings · %s of %s" to "Записів: %d · %s із %s",
     "%d recordings · %s · no limit" to "Записів: %d · %s · без обмеження",
     "Partial" to "Неповні",
+    "Choose what to show" to "Вибрати, що показати",
     "Partial: %d %%" to "Неповна: %d %%",
     "Kept: the next transmission of this picture fills in what is missing" to
         "Збережено: наступна передача цієї картинки доповнить те, чого бракує",
@@ -518,8 +519,12 @@ val UK: Map<String, String> = mapOf(
     "for 10 s, then the waterfall again; it stays if listening has stopped" to
         "на 10 с, потім знову водоспад; якщо прослуховування зупинено, лишається",
     "Switch waterfall / constellation" to "Перемкнути водоспад / сузір'я",
-    "Points come with each received block (M-FSK: its symbol map; not for FSK4, analog, ML and SSTV)" to
-        "Точки з'являються з кожним прийнятим блоком (M-FSK: карта символів; крім FSK4, аналогових, ML і SSTV)",
+    "Points come with each received block (M-FSK: its errors by tone; not for FSK4, analog, ML and SSTV)" to
+        "Точки з'являються з кожним прийнятим блоком (M-FSK: помилки по тонах; крім FSK4, аналогових, ML і SSTV)",
+    "by tone" to "по тонах",
+    "top %d %%" to "верх %d %%",
+    "tones: low → high" to "тони: низькі → високі",
+    "%d/%d wrong (%.1f %%)" to "%d/%d хибних (%.1f %%)",
     "%d of %d symbols wrong (%.1f %%)" to "%d з %d символів хибні (%.1f %%)",
     "symbol %d of %d · decoding at the end" to "символ %d з %d · декодування в кінці",
     "Speed" to "Швидкість",

@@ -142,4 +142,41 @@ class ConstellationTest {
             assertEquals(false, SettingsStore.current.constellation)
         }
     }
+
+    /** Errors by the tone sent (the author, 2026-12-21, in place of the symbol map). */
+    @Test
+    fun errorsAreCountedByTheToneSent() {
+        val m = mfskView().symbols!!
+        val bars = toneErrors(m)
+        assertEquals(16, bars.size)
+        assertEquals(16, bars.sumOf { it.sent })
+        // symbols 9 and 12 were sent on tones 45 % 16 = 13 and 60 % 16 = 12
+        assertEquals(listOf(12, 13), bars.filter { it.wrong > 0 }.map { it.lo })
+        // 256 tones: merged into 64 bars of 4
+        val big = org.phonon.app.SymbolMapView(256, 4, "", listOf(0, 3, 4, 255), listOf(0, 1, 4, 255), emptyList())
+        val b = toneErrors(big)
+        assertEquals(64, b.size)
+        assertEquals(ToneBar(0, 3, 2, 1), b[0])
+        assertEquals(ToneBar(252, 255, 1, 0), b[63])
+        assertEquals(emptyList(), toneErrors(big.copy(sent = emptyList())), "nothing before it decodes")
+    }
+
+    /** The last block's error count stays on the waterfall (the panel not switched). */
+    @Test
+    fun theWaterfallShowsTheLastBlocksErrors() = runDesktopComposeUiTest(420, 1000) {
+        SettingsStore.update { Settings(constellation = false) }
+        RxModel.mfskErrors = MfskErrors("fsk16", 2, 16)
+        try {
+            setContent { PhononTheme(true) { org.phonon.ui2.ReceiveScreen2(false) } }
+            waitForIdle()
+            onNode(hasText(trf("%d/%d wrong (%.1f %%)", 2, 16, 12.5), substring = true), useUnmergedTree = true).assertExists()
+            shot(onRoot().captureToImage(), "mfsk_errors_waterfall.png")
+            // switched by hand: the errors by tone
+            RxModel.constellation = listOf(mfskView())
+            SettingsStore.update { it.copy(constellation = true) }
+            waitForIdle()
+            onNode(hasText(tr("by tone"), substring = true), useUnmergedTree = true).assertExists()
+            shot(onRoot().captureToImage(), "mfsk_errors_by_tone.png")
+        } finally { RxModel.mfskErrors = null; RxModel.constellation = emptyList(); SettingsStore.update { Settings() } }
+    }
 }

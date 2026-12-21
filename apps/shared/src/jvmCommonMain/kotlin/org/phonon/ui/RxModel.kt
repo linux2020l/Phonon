@@ -212,6 +212,10 @@ object RxModel : RxListener {
     var constellation by mutableStateOf(emptyList<org.phonon.app.ConstellationView>())
     /** The constellation shown by itself after a reception. */
     internal val peek by lazy { PointsPeek(ui) }
+    /** The last decoded M-FSK block's symbol errors, in the waterfall's corner (the author,
+     *  2026-12-21: the count stays on the waterfall, the map no longer replaces it by itself);
+     *  the next block replaces it, a new transmission clears it. */
+    var mfskErrors by mutableStateOf<MfskErrors?>(null)
     // decoder thread: blocks came since the last transmission's end (else its points are old)
     @Volatile private var newPoints = false
 
@@ -594,6 +598,7 @@ object RxModel : RxListener {
         result = null
         status = null
         constellation = emptyList()
+        mfskErrors = null
         peek.next()
         log.clear()
         size = ""
@@ -832,16 +837,19 @@ object RxModel : RxListener {
         when (e) {
             is org.phonon.app.RxEvent.Block -> {
                 newPoints = true
-                // an M-FSK block decoded: its map with the verdict at once, held a moment
-                val c = r.constellation()
-                if (c.symbols != null && SettingsStore.current.let { it.waterfall && it.constellationAfter }) {
+                // an M-FSK block decoded: its error count goes on the waterfall; its errors by
+                // tone wait in the panel for a tap (they do not come up by themselves)
+                val c = if (SettingsStore.current.waterfall) r.constellation() else null
+                val m = c?.symbols
+                if (c != null && m != null && m.decoded) {
                     decodedMapNs = System.nanoTime()
-                    post { if (receiver === r) { constellation = withNewest(constellation, c); peek.live() } }
+                    val errs = MfskErrors(c.modem, m.wrong, maxOf(m.symbols, m.picked.size))
+                    post { if (receiver === r) { constellation = withNewest(constellation, c); mfskErrors = errs } }
                 } else if (peek.on) post { peek.hide() }
             }
             is org.phonon.app.RxEvent.Preamble -> if (e.header != null && !e.postamble) {
                 newPoints = false                   // (the points so far are the last transmission's)
-                post { peek.next() }
+                post { peek.next(); mfskErrors = null }
             }
             is org.phonon.app.RxEvent.Sstv -> if (e.phase == "start" && e.info.vis) post { peek.next() }
             is org.phonon.app.RxEvent.Done -> {
@@ -849,7 +857,8 @@ object RxModel : RxListener {
                 val show = newPoints && s.waterfall && s.constellationAfter
                 newPoints = false
                 val c = if (show) r.constellation() else return
-                if (c.points.isNotEmpty() || c.symbols != null) post {
+                // (M-FSK: no peek; its count is on the waterfall already)
+                if (c.points.isNotEmpty() && c.symbols == null) post {
                     if (receiver !== r) return@post
                     constellation = withNewest(constellation, c)
                     peek.ended { listening && !stopping }
@@ -890,7 +899,8 @@ object RxModel : RxListener {
      */
     private fun liveSymbols(r: CoreReceiver) {
         val s = SettingsStore.current
-        if (!s.waterfall || !(s.constellation || s.constellationAfter)) return
+        // only for a panel switched by hand: an arriving block no longer comes up by itself
+        if (!s.waterfall || !s.constellation) return
         val now = System.nanoTime()
         if (now - liveAskedNs < 250_000_000L || now - decodedMapNs < DECODED_HOLD_NS) return
         liveAskedNs = now
@@ -899,7 +909,6 @@ object RxModel : RxListener {
         post {
             if (receiver !== r) return@post
             constellation = withNewest(constellation, c)
-            if (!s.constellation) peek.live()
         }
     }
 

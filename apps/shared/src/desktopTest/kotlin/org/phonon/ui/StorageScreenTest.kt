@@ -90,10 +90,13 @@ class StorageScreenTest {
                 assertTrue(onAllNodesWithTextCount("partial") > 0, "the partial one says so")
                 assertTrue(onAllNodesWithTextCount("UT1ABC") > 0, "the signer")
                 shot(onRoot().captureToImage(), "storage_received_${if (wide) "wide" else "narrow"}_en.png")
-                // the chip filters: Messages leaves only the .txt
+                // the filter (the PC: chips; the phone: one button "All 3 ▾" and a menu, the
+                // author 2026-12-21): Messages leaves only the .txt
+                if (!wide) { onNodeWithText("All 3 ▾").performClick(); waitForIdle() }
                 onNodeWithText("Messages 1").performClick(); waitForIdle()
                 assertTrue(onAllNodesWithTextCount("hello.txt") > 0)
                 assertTrue(onAllNodesWithTextCount("picture_001.png") == 0, "filtered out")
+                if (!wide) { onNodeWithText("Messages 1 ▾").performClick(); waitForIdle() }
                 onNodeWithText("All 3").performClick(); waitForIdle()
                 // a tap opens its actions
                 onNode(hasText("hello.txt"), useUnmergedTree = true).performClick(); waitForIdle()

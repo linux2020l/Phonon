@@ -5,7 +5,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -93,12 +92,15 @@ class StorageSelectTest {
     fun partialChipFiltersAndDetailSaysHowMuch() = runDesktopComposeUiTest(420, 1000) {
         setContent { Themed { StorageScreen(false) } }
         listed("half_partial.png")
-        onNodeWithText("Partial 1").performScrollTo().performClick()   // (the chips scroll in their own row); waitForIdle()
+        // (the phone: the filter is one button and a menu, the author 2026-12-21)
+        onNodeWithText("All 4 ▾").performClick(); waitForIdle()
+        onNodeWithText("Partial 1").performClick(); waitForIdle()
         assertEquals(0, count("whole.png"), "a complete one is filtered out")
         assertTrue(count("half_partial.png") > 0)
         tap("half_partial.png")
         assertTrue(count("Partial: 37 %") > 0, "3 of 8 parts = 37 %")
-        onNodeWithText("All 4").performScrollTo().performClick(); waitForIdle()
+        onNodeWithText("Partial 1 ▾").performClick(); waitForIdle()
+        onNodeWithText("All 4").performClick(); waitForIdle()
         assertTrue(count("whole.png") > 0)
     }
 
@@ -116,7 +118,7 @@ class StorageSelectTest {
         listed("note.txt")
         longPress("note.txt")
         assertTrue(count("1 chosen") > 0, "long press starts picking")
-        assertEquals(0, count("All 4"), "the bar replaces the filter row")
+        assertEquals(0, count("All 4 ▾"), "the bar replaces the filter row")
         tap("other.txt")
         assertTrue(count("2 chosen") > 0)
         tap("other.txt")

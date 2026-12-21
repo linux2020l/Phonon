@@ -63,10 +63,11 @@ class PointsPeekTest {
         assertEquals(listOf(PointsPeek.LIVE_IDLE_MS, PointsPeek.LIVE_IDLE_MS), waits)
     }
 
-    /** The real core: an fsk16 text read from a WAV shows its block's symbol map, decoded
-     *  (the tones sent known, every symbol there). */
+    /** The real core: an fsk16 text read from a WAV puts its block's error count on the
+     *  waterfall and keeps the block (decoded: the tones sent known, every symbol there) for
+     *  the panel switched by hand; the panel never switches by itself (the author, 2026-12-21). */
     @Test
-    fun aRealMfskReceptionShowsItsSymbolMap() {
+    fun aRealMfskReceptionCountsItsErrorsOnTheWaterfall() {
         val tx = org.phonon.app.CoreTransmitter()
         tx.encodeFile("CQ de N0CALL, a text long enough for a long block".repeat(3).toByteArray(), "message.txt", true, "fsk16")
         tx.build(org.phonon.app.BuildOptions("fsk16"))
@@ -78,13 +79,26 @@ class PointsPeekTest {
             RxModel.result = null
             RxModel.openRecording()
             val t0 = System.currentTimeMillis()
-            fun decoded() = RxModel.constellation.firstOrNull()?.symbols?.decoded == true
-            while (!(RxModel.peek.on && decoded()) && System.currentTimeMillis() - t0 < 60_000) Thread.sleep(50)
+            var cameUp = false
+            while (RxModel.mfskErrors == null && System.currentTimeMillis() - t0 < 60_000) {
+                if (RxModel.peek.on) cameUp = true
+                Thread.sleep(5)
+            }
+            val e = RxModel.mfskErrors
+            assertEquals(true, e != null, "the count came")
+            assertEquals("fsk16", e!!.modem)
+            assertEquals(0, e.wrong, "a clean WAV")
             val m = RxModel.constellation.first().symbols!!
-            assertEquals(true, RxModel.peek.on)
             assertEquals(16, m.tones)
+            assertEquals(true, m.decoded)
             assertEquals(m.symbols, m.picked.size)
-            assertEquals(0, m.wrong, "a clean WAV")
+            assertEquals(e.symbols, m.symbols)
+            while (RxModel.result == null && System.currentTimeMillis() - t0 < 120_000) {
+                if (RxModel.peek.on) cameUp = true
+                Thread.sleep(5)
+            }
+            Thread.sleep(1000)                      // (the end's quiet moment)
+            assertEquals(false, cameUp || RxModel.peek.on, "the panel switched by itself")
         } finally {
             UiHooks.openStream = hook
             wav.delete()
@@ -108,40 +122,6 @@ class PointsPeekTest {
         peek.next()                                 // a new transmission
         peek.live()
         assertEquals(true, peek.on)
-    }
-
-    /** The real core, several fsk16 blocks: tapped away while the first block's map shows,
-     *  it stays away to the end (no "preamble" between the blocks resets the tap). */
-    @Test
-    fun aTapAwayHoldsThroughARealMfskTransmission() {
-        val tx = org.phonon.app.CoreTransmitter()
-        tx.encodeFile("CQ de N0CALL, a text long enough for several blocks ".repeat(40).toByteArray(), "message.txt", true, "fsk16")
-        tx.build(org.phonon.app.BuildOptions("fsk16"))
-        val wav = java.io.File.createTempFile("peek", ".wav")
-        tx.signalSave(wav.path, "left", 0.8, false)
-        val hook = UiHooks.openStream
-        try {
-            UiHooks.openStream = { _, cb -> cb(wav.inputStream(), wav.name, wav.length()) }
-            RxModel.result = null
-            RxModel.openRecording()
-            val t0 = System.currentTimeMillis()
-            while (!RxModel.peek.on && System.currentTimeMillis() - t0 < 60_000) Thread.sleep(5)
-            assertEquals(true, RxModel.peek.on, "the live map came up")
-            RxModel.peek.dismiss()
-            var cameBack = false
-            while (RxModel.result == null && System.currentTimeMillis() - t0 < 120_000) {
-                if (RxModel.peek.on) cameBack = true
-                Thread.sleep(5)
-            }
-            Thread.sleep(1000)                      // (the end's quiet moment)
-            assertEquals(true, RxModel.result != null, "the reception ended")
-            assertEquals(false, cameBack || RxModel.peek.on, "it came back after the tap")
-            assertEquals(true, RxModel.constellation.first().symbols!!.picked.size > 0)
-        } finally {
-            UiHooks.openStream = hook
-            wav.delete()
-            RxModel.peek.next()
-        }
     }
 
     @Test

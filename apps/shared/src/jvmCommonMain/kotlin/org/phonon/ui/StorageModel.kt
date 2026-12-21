@@ -368,6 +368,22 @@ object StorageModel {
         return mtime - ((seconds ?: 0.0) * 1000).toLong()
     }
 
+    /**
+     * The receiver's line as Storage shows it: the modem and the code only (the author,
+     * 2026-12-21: the rest is noise there). "air-16qam, LDPC 2/3, depth 4; 3 preambles, ..."
+     * -> "air-16qam · LDPC 2/3"; "SSTV Robot 36" stays. Done when shown, so items saved
+     * before this read the same.
+     */
+    fun shortLine(line: String): String {
+        if (line.startsWith("SSTV")) return line.substringBefore(',').trim()
+        val parts = line.substringBefore(';').split(',').map { it.trim() }
+        return listOfNotNull(parts.firstOrNull()?.takeIf { it.isNotEmpty() },
+            parts.getOrNull(1)?.takeIf { it.startsWith("LDPC") }).joinToString(" · ")
+    }
+
+    /** "1920×1080" */
+    fun dims(s: Pair<Int, Int>): String = "${s.first}×${s.second}"
+
     /** "2.4 MB", "830 kB", "120 B". */
     fun size(bytes: Long): String = when {
         bytes >= 1_000_000_000 -> String.format(java.util.Locale.US, "%.1f GB", bytes / 1e9)

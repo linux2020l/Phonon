@@ -63,6 +63,13 @@ internal fun ScopePanel(s: Settings, modifier: Modifier = Modifier, compact: Boo
     }) {
         Waterfall(RxModel.waterfall, s, Modifier.drawWithContent { if (!points) drawContent() }, compact, height)
         if (points) Constellation(RxModel.constellation, Modifier.matchParentSize(), s.colours)
+        // the last M-FSK block's errors, in the waterfall's top corner (the bottom has the kHz axis)
+        else RxModel.mfskErrors?.let { e ->
+            Text(modulationOf(e.modem) + " · " + trf("%d/%d wrong (%.1f %%)", e.wrong, e.symbols, e.percent),
+                Modifier.align(Alignment.TopEnd).padding(8.dp).clip(RoundedCornerShape(4.dp))
+                    .background(androidx.compose.ui.graphics.Color(0xB0000000)).padding(horizontal = 5.dp, vertical = 2.dp),
+                fontSize = 11.sp, color = androidx.compose.ui.graphics.Color.White, maxLines = 1)
+        }
     }
 }
 
@@ -70,11 +77,11 @@ internal fun ScopePanel(s: Settings, modifier: Modifier = Modifier, compact: Boo
 @Composable
 private fun Constellation(blocks: List<ConstellationView>, modifier: Modifier, colours: String) {
     val sig = LocalSignal.current
-    blocks.firstOrNull()?.symbols?.let { SymbolMap(blocks[0].modem, it, modifier, colours); return }
+    blocks.firstOrNull()?.symbols?.let { ToneErrorsChart(blocks[0].modem, it, modifier); return }
     Box(modifier.background(sig.scope).padding(6.dp)) {
         val c = blocks.firstOrNull()
         if (c == null) {
-            Text(tr("Points come with each received block (M-FSK: its symbol map; not for FSK4, analog, ML and SSTV)"),
+            Text(tr("Points come with each received block (M-FSK: its errors by tone; not for FSK4, analog, ML and SSTV)"),
                 Modifier.align(Alignment.Center), fontSize = 12.sp, color = sig.scopeFg, textAlign = TextAlign.Center)
             return@Box
         }
@@ -106,76 +113,75 @@ private fun Constellation(blocks: List<ConstellationView>, modifier: Modifier, c
     }
 }
 
+/** A decoded M-FSK block's symbol errors: [wrong] of [symbols] (the code put them right). */
+data class MfskErrors(val modem: String, val wrong: Int, val symbols: Int) {
+    val percent: Double get() = 100.0 * wrong / maxOf(symbols, 1)
+}
+
+/** One bar of [toneErrors]: tones [lo]..[hi] (inclusive), symbols sent on them, how many were picked wrong. */
+data class ToneBar(val lo: Int, val hi: Int, val sent: Int, val wrong: Int) {
+    val rate: Float get() = if (sent == 0) 0f else wrong.toFloat() / sent
+}
+
 /**
- * A decoded M-FSK block's symbols (the author, 2026-12-20; as DESIGN E75's marked
- * spectrograms): time left to right one column a symbol, tones bottom to top, the power of
- * each tone in each symbol in the waterfall's colours. The marks, only where the receiver
- * picked wrong (the code put it right: the block decoded): a blue ring on the tone sent, a
- * red cross on the tone picked; cyan lines around the Costas arrays. One picture a block:
- * the cells drawn once into a bitmap.
+ * A decoded block's errors by the tone that was SENT, in at most [maxBars] bars (neighbouring
+ * tones merged: fsk256's 256 tones would be under 1 dp each). A tone that fails more than the
+ * others says where the channel is weak: a speaker's roll-off at the low tones, an echo or a
+ * notch at one frequency (DESIGN E75: fsk16's low tones were 12.5 dB down on the laptop).
+ */
+internal fun toneErrors(m: org.phonon.app.SymbolMapView, maxBars: Int = 64): List<ToneBar> {
+    if (m.tones <= 0 || !m.decoded) return emptyList()
+    val per = (m.tones + maxBars - 1) / maxBars
+    val sent = IntArray(m.tones); val wrong = IntArray(m.tones)
+    for ((p, k) in m.sent.withIndex()) if (k in 0 until m.tones) {
+        sent[k]++
+        if (m.picked.getOrNull(p) != k) wrong[k]++
+    }
+    return (0 until m.tones step per).map { lo ->
+        val hi = minOf(lo + per, m.tones) - 1
+        ToneBar(lo, hi, (lo..hi).sumOf { sent[it] }, (lo..hi).sumOf { wrong[it] })
+    }
+}
+
+/**
+ * A decoded M-FSK block's errors by tone (the author, 2026-12-21, in place of the symbol map,
+ * which was hard to read): one bar a tone (or a few merged), lowest tone on the left, its
+ * height the share of the symbols sent on it that the hard decision got wrong. Shown only
+ * when the panel is switched to it by hand.
  */
 @Composable
-private fun SymbolMap(modem: String, m: org.phonon.app.SymbolMapView, modifier: Modifier, colours: String) {
+private fun ToneErrorsChart(modem: String, m: org.phonon.app.SymbolMapView, modifier: Modifier) {
     val sig = LocalSignal.current
     val n = maxOf(m.symbols, m.picked.size)
-    val bitmap = androidx.compose.runtime.remember(m, colours) {
-        val lv = m.levelBytes()
-        val pal = WaterfallModel.palette(colours)
-        val px = org.phonon.app.Pixels(maxOf(n, 1), maxOf(m.tones, 1))
-        // pixel (symbol, tone): tone 0 at the bottom; symbols not here yet stay dark
-        px.argb.fill(pal[0])
-        val have = minOf(n, lv.size / maxOf(m.tones, 1))
-        for (p in 0 until have) for (k in 0 until m.tones)
-            px.argb[(m.tones - 1 - k) * n + p] = pal[lv[p * m.tones + k].toInt() and 0xFF]
-        org.phonon.app.PlatformImages.imageBitmap(px)
-    }
-    // the label on its own line above the map (over the map it hid the top tones)
+    val bars = androidx.compose.runtime.remember(m) { toneErrors(m) }
     androidx.compose.foundation.layout.Column(modifier.background(sig.scope).padding(6.dp)) {
-        val w = m.wrong
         Text(modulationOf(modem) + " · " + if (!m.decoded) trf("symbol %d of %d · decoding at the end", m.picked.size, n)
-            else trf("%d of %d symbols wrong (%.1f %%)", w, n, 100.0 * w / maxOf(n, 1)),
+            else trf("%d of %d symbols wrong (%.1f %%)", m.wrong, n, 100.0 * m.wrong / maxOf(n, 1)) + " · " + tr("by tone"),
             fontSize = 10.sp, lineHeight = 13.sp, color = sig.scopeFg, maxLines = 1)
+        if (bars.isEmpty()) return@Column
+        // the scale: the worst tone's share, rounded up to 10 %, at least 10 % (a clean block
+        // does not blow 1 error up to the full height)
+        val top = maxOf(0.1f, kotlin.math.ceil(bars.maxOf { it.rate } * 10f) / 10f)
+        // (one line for the scale and the direction: the phone's panel is ~170 dp high)
+        Text(trf("top %d %%", (top * 100).toInt()) + " · " + tr("tones: low → high"),
+            fontSize = 10.sp, lineHeight = 13.sp, color = sig.scopeFg.copy(alpha = 0.7f), maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         Canvas(Modifier.fillMaxSize().padding(top = 3.dp)) {
-            if (n == 0 || m.tones == 0) return@Canvas
-            drawImage(bitmap, dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt()),
-                filterQuality = androidx.compose.ui.graphics.FilterQuality.None)
-            val cw = size.width / n
-            val ch = size.height / m.tones
-            fun at(p: Int, k: Int) = Offset((p + 0.5f) * cw, size.height - (k + 0.5f) * ch)
-            val cyan = androidx.compose.ui.graphics.Color(0xFF4DD0E1)
-            for (a in m.arrays) for (x in listOf(a, a + 7)) {
-                drawLine(cyan, Offset(x * cw, 0f), Offset(x * cw, size.height), 1f, alpha = 0.6f)
-            }
-            // marks only where something is to see: a right symbol is its bright cell already
-            // (the author, 2026-12-20: a ring on each of fsk16's 538 symbols was too dense)
-            // (the author, 2026-12-20: 1.5-4 dp marks could hardly be seen on fsk16's <1 dp columns)
-            val r = (minOf(cw, ch) * 0.45f).coerceIn(4.dp.toPx(), 6.dp.toPx())
-            if (!m.decoded) {
-                // arriving: the raw picks where a column is wide enough to show them (amber:
-                // green dots would hide in the green cells), and where the audio is now
-                if (cw >= 3.dp.toPx()) {
-                    val amber = androidx.compose.ui.graphics.Color(0xFFFFC14D)
-                    for ((p, k) in m.picked.withIndex()) drawCircle(amber, minOf(r * 0.5f, cw * 0.45f), at(p, k), alpha = 0.9f)
-                }
-                val x = m.picked.size * cw
-                drawLine(sig.scopeFg, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx(), alpha = 0.9f)
-                return@Canvas
-            }
-            val stroke = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx())
-            val blue = androidx.compose.ui.graphics.Color(0xFF4D8BFF)
+            val bw = size.width / bars.size
             val red = androidx.compose.ui.graphics.Color(0xFFFF4D4D)
-            val wrong = (0 until n).filter { p -> m.picked.getOrElse(p) { m.sent[p] } != m.sent[p] }
-            // a pale red column behind each wrong symbol, at least 2 dp wide: seen at a glance
-            // even where the rings and crosses of neighbours overlap
-            val bw = maxOf(cw, 2.dp.toPx())
-            for (p in wrong) drawRect(red, Offset((p + 0.5f) * cw - bw / 2, 0f),
-                androidx.compose.ui.geometry.Size(bw, size.height), alpha = 0.3f)
-            for (p in wrong) {
-                val s = m.sent[p]; val k = m.picked[p]
-                drawCircle(blue, r, at(p, s), style = stroke)
-                val c = at(p, k); val d = r * 0.8f
-                drawLine(red, Offset(c.x - d, c.y - d), Offset(c.x + d, c.y + d), 2.dp.toPx())
-                drawLine(red, Offset(c.x - d, c.y + d), Offset(c.x + d, c.y - d), 2.dp.toPx())
+            drawLine(sig.scopeFg, Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f), 1f, alpha = 0.5f)
+            for ((i, b) in bars.withIndex()) {
+                val x = i * bw + bw * 0.1f
+                if (b.sent == 0) {
+                    // (no symbol went out on it: a dot on the floor, not a clean bar)
+                    drawCircle(sig.scopeFg, 1.5.dp.toPx(), Offset(x + bw * 0.4f, size.height - 2.dp.toPx()), alpha = 0.4f)
+                    continue
+                }
+                val h = (b.rate / top).coerceIn(0f, 1f) * size.height
+                // a tone with no error: a thin green line on the floor, so every tone is seen
+                if (b.wrong == 0) drawRect(sig.phosphor, Offset(x, size.height - 2.dp.toPx()),
+                    androidx.compose.ui.geometry.Size(bw * 0.8f, 2.dp.toPx()), alpha = 0.7f)
+                else drawRect(red, Offset(x, size.height - h), androidx.compose.ui.geometry.Size(bw * 0.8f, h), alpha = 0.85f)
             }
         }
     }

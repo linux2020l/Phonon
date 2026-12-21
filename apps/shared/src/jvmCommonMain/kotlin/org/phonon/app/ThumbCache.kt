@@ -22,9 +22,11 @@ import java.util.concurrent.atomic.AtomicInteger
 class DiskCache(val dir: File, val maxBytes: Long) {
     private var total = -1L
 
-    private fun file(key: String): File {
+    /** [ext]: "webp" for a thumb, "dim" for a picture's size (a few bytes beside its thumb). */
+    private fun file(key: String, ext: String = "webp"): File {
         require(key.isNotEmpty() && key.all { it.isLetterOrDigit() || it == '_' }) { "bad cache key" }
-        return File(dir, "$key.webp")
+        require(ext.all { it.isLetterOrDigit() }) { "bad cache extension" }
+        return File(dir, "$key.$ext")
     }
 
     private fun counted(): Long {
@@ -34,8 +36,8 @@ class DiskCache(val dir: File, val maxBytes: Long) {
 
     /** The cached file for [key] (touched), or null. */
     @Synchronized
-    fun get(key: String, now: Long = System.currentTimeMillis()): File? {
-        val f = file(key)
+    fun get(key: String, now: Long = System.currentTimeMillis(), ext: String = "webp"): File? {
+        val f = file(key, ext)
         if (!f.isFile) return null
         if (now - f.lastModified() > 60_000) f.setLastModified(now)
         return f
@@ -43,9 +45,9 @@ class DiskCache(val dir: File, val maxBytes: Long) {
 
     /** Stores [bytes] under [key], then trims to the cap. */
     @Synchronized
-    fun put(key: String, bytes: ByteArray) {
+    fun put(key: String, bytes: ByteArray, ext: String = "webp") {
         dir.mkdirs()
-        val f = file(key)
+        val f = file(key, ext)
         val before = if (f.isFile) f.length() else 0L
         val part = File(dir, ".part_" + f.name)
         part.writeBytes(bytes)
@@ -150,9 +152,14 @@ object ThumbCache {
         override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Boolean>?) = size > 256
     }
 
+    /** Each picture's upright size (w, h) by key: a few bytes each, so many are kept. */
+    private val sizes = object : LinkedHashMap<String, Pair<Int, Int>>(64, 0.75f, true) {
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Pair<Int, Int>>?) = size > 2048
+    }
+
     fun memoryCount() = thumbs.count()
     fun previewCount() = previews.count()
-    fun clearMemory() { thumbs.clear(); previews.clear(); synchronized(failed) { failed.clear() } }
+    fun clearMemory() { thumbs.clear(); previews.clear(); synchronized(failed) { failed.clear() }; synchronized(sizes) { sizes.clear() } }
 
     private fun key(f: File): String {
         val raw = "v1|${f.absolutePath}|${f.lastModified()}|${f.length()}"
@@ -165,6 +172,46 @@ object ThumbCache {
     /** width / height of what is known about [f] without any work (its thumb in memory): a card
      *  that opens reserves its preview's final shape at once, so nothing jumps when the big one comes. */
     fun aspect(f: File): Float? = peek(f)?.let { it.width.toFloat() / it.height }
+
+    /** The picture's upright size if it is known without any work (in memory), else null. */
+    fun peekSize(f: File): Pair<Int, Int>? = synchronized(sizes) { sizes[key(f)] }
+
+    /**
+     * The picture's upright size in pixels (EXIF turn applied: what the screen shows), or null
+     * (not a picture). Read once from the file's header and kept beside its thumb on disk (a
+     * ".dim" file of a few bytes), so a list shown again reads no picture. Blocking: call it on
+     * [dispatcher].
+     */
+    fun size(f: File): Pair<Int, Int>? {
+        val k = key(f)
+        synchronized(sizes) { sizes[k] }?.let { return it }
+        val known = runCatching { diskCache().get(k, ext = "dim")?.readText() }.getOrNull()?.let(::parseSize)
+        val s = known ?: run {
+            if (!f.isFile || f.length() > MAX_SOURCE) return null
+            val bytes = runCatching { f.readBytes() }.getOrNull() ?: return null
+            uprightSize(bytes)?.also { rememberSize(k, it) }
+        } ?: return null
+        synchronized(sizes) { sizes[k] = s }
+        return s
+    }
+
+    internal fun parseSize(t: String): Pair<Int, Int>? {
+        val (w, h) = t.trim().split('x').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 2 } ?: return null
+        return if (w > 0 && h > 0) w to h else null
+    }
+
+    /** (w, h) as shown: an EXIF turn of 90 degrees (orientations 5-8) swaps them. */
+    private fun uprightSize(bytes: ByteArray): Pair<Int, Int>? {
+        val (w, h) = PlatformImages.bounds(bytes) ?: return null
+        return if (PlatformImages.orientation(bytes) in 5..8) h to w else w to h
+    }
+
+    private fun rememberSize(k: String, s: Pair<Int, Int>) {
+        // (known already: no second disk write; a preview decodes the same file again)
+        if (synchronized(sizes) { sizes.put(k, s) } == s) return
+        runCatching { diskCache().put(k, "${s.first}x${s.second}".toByteArray(), ext = "dim") }
+            .onFailure { AppLog.error("thumb cache", it) }
+    }
 
     /** The ~256 px thumbnail of [f], or null (not a picture / unreadable). Blocking: call it on [dispatcher]. */
     fun thumb(f: File): ImageBitmap? {
@@ -184,7 +231,7 @@ object ThumbCache {
     }
 
     private fun make(f: File, k: String): ImageBitmap? {
-        val p = decodeSmall(f, THUMB_PX) ?: return null
+        val p = decodeSmall(f, THUMB_PX, k) ?: return null
         runCatching { diskCache().put(k, PlatformImages.webp(p, 80)) }
             .onFailure { AppLog.error("thumb cache", it) }       // (a full disk: the thumb still shows)
         return PlatformImages.imageBitmap(p)
@@ -192,10 +239,11 @@ object ThumbCache {
 
     /** [f] upright, shrunk to [maxSide] on its longest side: the bytes are read once and the
      *  picture decoded subsampled (Pictures.editorView), never as the full bitmap on Android. */
-    private fun decodeSmall(f: File, maxSide: Int): Pixels? {
+    private fun decodeSmall(f: File, maxSide: Int, k: String = key(f)): Pixels? {
         if (!f.isFile || f.length() > MAX_SOURCE) return null
         val bytes = runCatching { f.readBytes() }.getOrNull() ?: return null
-        PlatformImages.bounds(bytes) ?: return null          // (not a picture: no decode)
+        // (not a picture: no decode); the bytes are here anyway, so its size is kept for free
+        uprightSize(bytes)?.let { rememberSize(k, it) } ?: return null
         sourceDecodes.incrementAndGet()
         return runCatching { Pictures.editorView(bytes, PicEdit(), maxSide) }.getOrNull()
     }

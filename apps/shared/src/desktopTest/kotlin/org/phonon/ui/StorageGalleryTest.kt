@@ -242,4 +242,56 @@ class StorageGalleryTest {
         while (!what() && System.currentTimeMillis() < end) Thread.sleep(20)
         assertTrue(what(), "timed out")
     }
+
+    /** A picture's pixels (the author, 2026-12-21): read once, kept beside its thumb on disk. */
+    @Test
+    fun aPictureSizeIsReadOnceAndKeptOnDisk() {
+        val f = File(rx, "p.png").apply { writeBytes(PlatformImages.png(gradient(90, 60))) }
+        assertEquals(90 to 60, ThumbCache.size(f))
+        assertEquals(90 to 60, ThumbCache.peekSize(f), "in memory now")
+        assertEquals(1, ThumbCache.diskCache().dir.listFiles()!!.count { it.name.endsWith(".dim") })
+        ThumbCache.clearMemory()
+        assertNull(ThumbCache.peekSize(f))
+        assertEquals(90 to 60, ThumbCache.size(f), "from the .dim file")
+        assertNull(ThumbCache.size(File(rx, "note.txt").apply { writeText("x") }), "not a picture")
+        assertNull(ThumbCache.parseSize("garbage"))
+    }
+
+    /** The pixels on a list card, on a grid tile and in the viewer's bottom corner. */
+    @Test
+    fun thePictureSizeIsShownInTheListTheGridAndTheViewer() {
+        File(rx, "p.png").writeBytes(PlatformImages.png(gradient(90, 60)))
+        runDesktopComposeUiTest(420, 1000) {
+            setContent { Themed { StorageScreen(false) } }
+            waitUntil(timeoutMillis = 10_000) { count("90×60") > 0 }
+            shot(onRoot().captureToImage(), "gallery_dims_list_narrow_en.png")
+            SettingsStore.update { it.copy(storageView = "grid") }
+            waitForIdle()
+            waitUntil(timeoutMillis = 10_000) { count("90×60") > 0 }
+            shot(onRoot().captureToImage(), "gallery_dims_grid_narrow_en.png")
+            onAllNodes(hasContentDescription("p.png"))[0].performClick(); waitForIdle()
+            waitUntil(timeoutMillis = 10_000) { ThumbCache.previewCount() > 0 }
+            waitForIdle()
+            shot(onAllRoots(), "gallery_dims_viewer_narrow_en.png")
+        }
+    }
+
+    /** The opened card's picture is drawn at its final size from the first frame: the thumb
+     *  standing in is not bigger than the picture that comes (the author, 2026-12-21: it was). */
+    @Test
+    fun anOpenedPictureKeepsItsSizeWhenTheBigOneComes() {
+        File(rx, "p.png").writeBytes(PlatformImages.png(gradient(90, 60)))
+        runDesktopComposeUiTest(420, 1000) {
+            setContent { Themed { StorageScreen(false) } }
+            waitUntil(timeoutMillis = 10_000) { ThumbCache.memoryCount() > 0 && ThumbCache.peekSize(File(rx, "p.png")) != null }
+            waitForIdle()
+            fun biggest() = onAllNodes(hasContentDescription("p.png"), useUnmergedTree = true).fetchSemanticsNodes()
+                .maxOf { it.boundsInRoot.width }
+            onNode(hasText("p.png"), useUnmergedTree = true).performClick(); waitForIdle()
+            val first = biggest()
+            waitUntil(timeoutMillis = 10_000) { ThumbCache.previewCount() > 0 }
+            waitForIdle()
+            assertEquals(first, biggest(), "the same size before and after the big picture")
+        }
+    }
 }

@@ -172,7 +172,7 @@ private fun ItemsTab(wide: Boolean, all: List<StorageModel.Item>, outbox: Boolea
                 m.say(TxQueue.note.ifEmpty { tr("Added to the queue") }, bad = TxQueue.note.isNotEmpty())
                 sel = emptySet()
             }
-            else Filters(all, kind, partial, { kind = it; partial = false }, { partial = it; if (it) kind = null }, sort, { sort = it },
+            else Filters(!wide, all, kind, partial, { kind = it; partial = false }, { partial = it; if (it) kind = null }, sort, { sort = it },
                 grid, { v -> SettingsStore.update { s -> s.copy(storageView = v) } })
         }
         if (outbox) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -232,23 +232,45 @@ private val BAR_H = 40.dp
  *  look), the order (a tap turns it) and the List | Grid switch. The chips scroll in a row of
  *  their own: the order never covers one (it hid "Messages" and "Partial" on the phone). */
 @Composable
-private fun Filters(all: List<StorageModel.Item>, kind: StorageModel.Kind?, partial: Boolean,
+private fun Filters(compact: Boolean, all: List<StorageModel.Item>, kind: StorageModel.Kind?, partial: Boolean,
                     onKind: (StorageModel.Kind?) -> Unit, onPartial: (Boolean) -> Unit,
                     sort: StorageModel.Sort, onSort: (StorageModel.Sort) -> Unit,
                     grid: Boolean, onView: (String) -> Unit) {
     val t = tok()
     val counts = remember(all) { all.groupingBy { it.kind }.eachCount() }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Chip(trf("All %d", all.size), kind == null && !partial) { onKind(null) }
-            // (a kind with nothing in it is not offered: a chip that shows an empty list)
+        // the choices: All, each kind with something in it (a kind with nothing in it is not
+        // offered: it would show an empty list), Partial (kept to be filled in by the next
+        // transmission) if any
+        val np = all.count { !it.complete }
+        val choices = buildList {
+            add(Triple(trf("All %d", all.size), kind == null && !partial) { onKind(null) })
             StorageModel.Kind.entries.forEach { k ->
                 val n = counts[k] ?: 0
-                if (n > 0 || kind == k) Chip("${tr(k.label)} $n", kind == k) { onKind(k) }
+                if (n > 0 || kind == k) add(Triple("${tr(k.label)} $n", kind == k) { onKind(k) })
             }
-            // the incomplete ones (kept to be filled in by the next transmission)
-            val np = all.count { !it.complete }
-            if (np > 0 || partial) Chip("${tr("Partial")} $np", partial) { onPartial(!partial) }
+            if (np > 0 || partial) add(Triple("${tr("Partial")} $np", partial) { onPartial(!partial) })
+        }
+        if (compact) {
+            // the phone: one button with the choice shown, the rest in a menu (the author,
+            // 2026-12-21: the chips' row did not fit; the PC keeps the chips, it has the room)
+            var open by remember { mutableStateOf(false) }
+            Box(Modifier.weight(1f)) {
+                val cur = choices.firstOrNull { it.second }?.first ?: choices.first().first
+                Row(Modifier.heightIn(min = 34.dp).clip(RoundedCornerShape(17.dp)).background(t.accentSoft)
+                    .clickable(onClickLabel = tr("Choose what to show")) { open = true }.padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("$cur ▾", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = t.fg, maxLines = 1, softWrap = false)
+                }
+                DropdownMenu(open, { open = false }) {
+                    choices.forEach { (label, on, pick) ->
+                        DropdownMenuItem({ Text(label, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (on) t.accent else t.fg) }, { open = false; if (!on) pick() })
+                    }
+                }
+            }
+        } else Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            choices.forEach { (label, on, pick) -> Chip(label, on, pick) }
         }
         Box(Modifier.padding(horizontal = 6.dp).width(1.dp).height(24.dp).background(t.line))
         val next = StorageModel.Sort.entries[(sort.ordinal + 1) % StorageModel.Sort.entries.size]
@@ -296,23 +318,38 @@ private fun NoteLine() {
     if (m.note.isNotEmpty()) Text(m.note, fontSize = 13.sp, color = if (m.noteBad) tok().bad else tok().ok, maxLines = 2)
 }
 
-/** The name, then time · size · partial %, the receiver's line, the signer (a card, the viewer). */
+/** The name, then time · size · (a picture) its pixels · partial %, the modem and code with the
+ *  SNR, the signer (a card, the viewer). [showDims] false: the caller shows the pixels itself. */
 @Composable
-internal fun ItemInfo(it: StorageModel.Item, fg: Color, muted: Color, receiverLines: Int, showName: Boolean = true) {
+internal fun ItemInfo(it: StorageModel.Item, fg: Color, muted: Color, receiverLines: Int, showName: Boolean = true,
+                      showDims: Boolean = true) {
     val t = tok()
+    val dims = if (showDims) pictureSize(it) else null
     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
         // one line, the middle cut (the end says modem and complete / partial); never wrapped mid-word
         if (showName) Text(it.name, style = monoStyle(12, color = fg), maxLines = 1, softWrap = false,
             overflow = TextOverflow.MiddleEllipsis)
         val part = if (it.complete) "" else " · " + (it.percent?.let { p -> trf("partial %d %%", p) } ?: tr("partial"))
-        Text(stamp(it.time) + " · " + StorageModel.size(it.bytes) + part, style = monoStyle(11, color = if (it.complete) muted else t.warn),
-            maxLines = 1)
+        Text(stamp(it.time) + " · " + StorageModel.size(it.bytes) + (dims?.let { d -> " · " + StorageModel.dims(d) } ?: "") + part,
+            style = monoStyle(11, color = if (it.complete) muted else t.warn), maxLines = 1)
         val meta = it.meta
-        if (meta != null && (meta.line.isNotEmpty() || meta.snrDb != null)) Text(
-            listOfNotNull(meta.line.takeIf { l -> l.isNotEmpty() }, meta.snrDb?.let { s -> String.format(Locale.US, "%.1f dB", s) })
+        val line = meta?.line?.let(StorageModel::shortLine) ?: ""
+        if (meta != null && (line.isNotEmpty() || meta.snrDb != null)) Text(
+            listOfNotNull(line.takeIf { l -> l.isNotEmpty() }, meta.snrDb?.let { s -> String.format(Locale.US, "%.1f dB", s) })
                 .joinToString(" · "), style = monoStyle(11, color = muted), maxLines = receiverLines, overflow = TextOverflow.Ellipsis)
         if (meta != null && meta.signer.isNotEmpty()) Signer(meta)
     }
+}
+
+/** A picture's upright size (w, h), read off the UI thread (in memory at once when known); null
+ *  for any other kind and until it is read. */
+@Composable
+internal fun pictureSize(it: StorageModel.Item): Pair<Int, Int>? {
+    if (it.kind != StorageModel.Kind.Picture) return null
+    val s by produceState(ThumbCache.peekSize(it.file), it.file.path, it.time) {
+        if (value == null) value = withContext(ThumbCache.dispatcher) { runCatching { ThumbCache.size(it.file) }.getOrNull() }
+    }
+    return s
 }
 
 /** A card: thumb or kind icon, name, time · size · partial %, the receiver's line, the signer. */
@@ -351,6 +388,12 @@ private fun GridCell(it: StorageModel.Item, chosen: Boolean, selected: Boolean, 
         if (it.kind != StorageModel.Kind.Picture) Text(it.name, Modifier.align(Alignment.BottomCenter)
             .fillMaxWidth().padding(horizontal = 4.dp, vertical = 3.dp), style = monoStyle(10, color = t.muted), maxLines = 1,
             softWrap = false, overflow = TextOverflow.MiddleEllipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        // a picture's pixels in the corner (the author, 2026-12-21), on a dark patch to read on any picture
+        pictureSize(it)?.let { d ->
+            Text(StorageModel.dims(d), Modifier.align(Alignment.BottomEnd).padding(4.dp).clip(RoundedCornerShape(4.dp))
+                .background(Color(0xB0000000)).padding(horizontal = 4.dp, vertical = 1.dp),
+                style = monoStyle(10, color = Color.White), maxLines = 1, softWrap = false)
+        }
         if (!it.complete) Box(Modifier.align(Alignment.TopStart).padding(4.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Color(0xB0000000))
             .padding(3.dp)) { Icon2(Ico.Part, Modifier.size(14.dp), t.warn) }
         if (selected) {
@@ -489,7 +532,10 @@ private fun Detail(it: StorageModel.Item, big: Boolean, outbox: Boolean, onOpen:
             // the window's height.
             val windowH = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
             val maxH = if (windowH > 0.dp) windowH * 0.6f else 400.dp
-            val aspect = remember(it.file.path, it.time) { ThumbCache.aspect(it.file) ?: (4f / 3f) }
+            val dims = pictureSize(it)
+            val aspect = remember(it.file.path, it.time, dims) {
+                dims?.let { d -> d.first.toFloat() / d.second } ?: ThumbCache.aspect(it.file) ?: (4f / 3f)
+            }
             var big by remember(it.file.path, it.time) { mutableStateOf<ImageBitmap?>(null) }
             LaunchedEffect(it.file.path, it.time) {
                 big = withContext(ThumbCache.dispatcher) { runCatching { ThumbCache.preview(it.file, 1280) }.getOrNull() }
@@ -497,14 +543,22 @@ private fun Detail(it: StorageModel.Item, big: Boolean, outbox: Boolean, onOpen:
             val img = big ?: ThumbCache.peek(it.file)
             BoxWithConstraints(Modifier.fillMaxWidth().heightIn(max = maxH).aspectRatio(aspect).clip(RoundedCornerShape(8.dp)).background(t.scope)
                 .clickable(onClickLabel = tr("Open full screen"), onClick = onOpen), contentAlignment = Alignment.Center) {
-                val b = img
-                // a small picture is enlarged by a whole factor (144 px: 4-6x), a big one fits the box
-                // (full width, at most 60 % of the window's height); the placeholder (a thumb) just fills it
-                val sharp = b != null && big != null
-                if (b != null) Image(b, it.name, Modifier.fillMaxSize(),
-                    contentScale = if (sharp) PixelFit else ContentScale.Fit,
-                    filterQuality = if (sharp) fitQuality(b.width.toFloat(), b.height.toFloat(),
-                        constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat()) else FilterQuality.Medium)
+                val b = img ?: return@BoxWithConstraints
+                // the size the picture is drawn at, worked out from its REAL pixels (a small one
+                // enlarged by a whole factor, a big one fitted): the thumb standing in is drawn at
+                // that same size, so nothing jumps when the big one comes (the author, 2026-12-21:
+                // the thumb filled the box, then the 2x picture came in smaller)
+                val bw = constraints.maxWidth.toFloat(); val bh = constraints.maxHeight.toFloat()
+                val d = dims
+                if (d == null) {
+                    Image(b, it.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit, filterQuality = FilterQuality.Medium)
+                } else {
+                    val f = pixelFit(d.first.toFloat(), d.second.toFloat(), bw, bh)
+                    val density = LocalDensity.current
+                    val sz = with(density) { androidx.compose.ui.unit.DpSize((d.first * f).toDp(), (d.second * f).toDp()) }
+                    Image(b, it.name, Modifier.size(sz), contentScale = ContentScale.FillBounds,
+                        filterQuality = if (big != null && f >= 2f) FilterQuality.None else FilterQuality.Medium)
+                }
             }
         }
         StorageModel.Kind.Message -> {
