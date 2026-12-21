@@ -390,8 +390,8 @@ fn zoomlag(files: &[String]) {
             for e in rx.take_events() {
                 let now = fed as f64 / SR;
                 match e {
-                    StreamEvent::Rx(Event::Hint { modem, start, .. }) =>
-                        println!("  {now:7.2} s  hint     {modem:10} start {:7.2} s  lag {:5.2} s", start as f64 / SR, now - start as f64 / SR),
+                    StreamEvent::Rx(Event::Hint { modem, start, score, .. }) =>
+                        println!("  {now:7.2} s  hint     {modem:10} start {:7.2} s  lag {:5.2} s  score {score:.2}", start as f64 / SR, now - start as f64 / SR),
                     StreamEvent::Rx(Event::Preamble { start, header: Some(h), .. }) if !open => {
                         open = true;
                         println!("  {now:7.2} s  header   {:10} start {:7.2} s  lag {:5.2} s  (block {})", h.modem,

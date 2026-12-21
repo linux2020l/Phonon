@@ -125,7 +125,9 @@ pub struct Lamps {
     /// the seconds until its block ends ("fsk256 · block in 26 s")
     pub hint: Option<(String, f64)>,
     /// an M-FSK transmission being received: its last block heard (1-based), of how many,
-    /// and the seconds left until its last block ends ("block 3 of 12 · ~4:10 left")
+    /// and the seconds left until its last block ends ("block 3 of 12 · ~4:10 left"). How
+    /// many = 0: not known yet (it is in every fourth block's header part, PROTOCOL 19.3:
+    /// a transmission of up to 3 blocks never tells it), and the seconds mean nothing
     pub blocks: Option<(u32, u32, f64)>,
 }
 
@@ -246,7 +248,7 @@ impl RxStatus {
                     self.hint = None;
                     self.image_id = Some(h.image_id);
                     // M-FSK: one block a header, the next ones back to back (PROTOCOL 19)
-                    if let Some(sf) = crate::mfsk::sf_of(&h.modem).filter(|_| h.total_blocks > 0 && !h.postamble) {
+                    if let Some(sf) = crate::mfsk::sf_of(&h.modem).filter(|_| !h.postamble) {
                         let b = if crate::mfsk::is_room(&h.modem) { crate::mfsk::Block::Room } else { crate::mfsk::Block::Long };
                         let secs = crate::mfsk::block_samples(sf, b) as f64 / crate::mfsk::SR;
                         let left = (h.total_blocks as f64 - h.first_block as f64 - 1.0).max(0.0) * secs;
@@ -561,6 +563,12 @@ mod tests {
         s.event(&preamble(Some(h)));
         let b = s.lamps(None, false).blocks.unwrap();
         assert!(b.0 == 2 && b.1 == 3 && (b.2 - secs).abs() < 1e-6, "{b:?}");
+        // the count not heard yet: the block's number alone (0 = of how many, unknown)
+        let mut s2 = RxStatus::default();
+        let mut h2 = header("fsk64", 10, 1, false);
+        (h2.first_block, h2.total_blocks) = (1, 0);
+        s2.event(&preamble(Some(h2)));
+        assert_eq!(s2.lamps(None, false).blocks.map(|b| (b.0, b.1)), Some((2, 0)));
         // done: no block count
         s.done(Some(true), Some(1.0));
         assert_eq!(s.lamps(None, false).blocks, None);

@@ -16,6 +16,8 @@ class MfskLineTest {
         // its blocks: which one, of how many, the time left as m:ss
         assertEquals("block 3 of 12 · ~4:10 left",
             mfskLine(RxStatusView(blockNo = 3, blocksTotal = 12, leftS = 249.6)))
+        // how many is not known yet (up to 3 blocks: never)
+        assertEquals("block 2", mfskLine(RxStatusView(blockNo = 2)))
         // a transmission of one block: nothing to count
         assertEquals(null, mfskLine(RxStatusView(blockNo = 1, blocksTotal = 1, leftS = 0.0)))
     }

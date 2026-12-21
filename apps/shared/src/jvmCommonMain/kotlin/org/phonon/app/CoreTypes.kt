@@ -53,7 +53,8 @@ data class RxStatusView(
     @SerialName("hint_modem") val hintModem: String? = null,
     @SerialName("hint_in_s") val hintInS: Double? = null,
     /** an M-FSK transmission: its last block heard (1-based) of how many, the seconds left
-     *  until its last block ends; null: not M-FSK, or nothing being received */
+     *  until its last block ends; null: not M-FSK, or nothing being received. Only the number
+     *  set: how many is not known yet (a short transmission never tells it) */
     @SerialName("block_no") val blockNo: Int? = null,
     @SerialName("blocks_total") val blocksTotal: Int? = null,
     @SerialName("left_s") val leftS: Double? = null,

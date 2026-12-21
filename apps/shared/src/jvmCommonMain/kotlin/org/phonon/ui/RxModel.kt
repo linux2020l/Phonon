@@ -715,8 +715,9 @@ object RxModel : RxListener {
                     // what is not this content's goes: a file used to come in under the last picture
                     // (a picture after a picture: the old one stays until the new one is drawn)
                     if (e.file) picture = null else this.file = null
-                    if (e.size.size == 2) size = "${e.size[0]}x${e.size[1]}"
-                    caption = trf("receiving · %s", size)
+                    // (a file has no picture size: its layout says 1x0, which was shown as one)
+                    size = if (e.file || e.size.size != 2) "" else "${e.size[0]}x${e.size[1]}"
+                    caption = receivingCaption(size)
                     result = null
                     savedFile = null
                 }
@@ -749,10 +750,10 @@ object RxModel : RxListener {
                     org.phonon.app.AppLog.event("received: $what, ${if (ok) "complete" else "${e.complete} of $n parts"}; ${e.text}")
                     result = RxResult(title, ok, lines)
                     if (ok || e.complete > 0) Notices.received(Notices.Got(what,
-                        saveName ?: status?.progress?.substringBefore(" — ")?.takeIf { it.isNotEmpty() } ?: size, ok,
+                        saveName ?: status?.progress?.substringBefore(" — ")?.takeIf { it.isNotEmpty() } ?: size.ifEmpty { tr("File") }, ok,
                         saveName?.let { File(receivedDir, it).path }))
                     val name = status?.progress?.substringBefore(" — ")
-                        ?.takeIf { it.isNotEmpty() } ?: size
+                        ?.takeIf { it.isNotEmpty() } ?: size.ifEmpty { tr("File") }
                     caption = if (ok) name else "$name · partial, kept for the next transmission"
                     if (SettingsStore.current.autoStop && ok && listening) stop()
                 }
@@ -969,6 +970,8 @@ object RxModel : RxListener {
     private fun clock() = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
 }
 
+/** The caption while something arrives: with the picture's size, a file has none ([size] ""). */
+internal fun receivingCaption(size: String): String = if (size.isEmpty()) tr("receiving") else trf("receiving · %s", size)
 
 /** The core's code ids as people read them: ldpc12 -> LDPC 1/2, ldpc23 -> LDPC 2/3,
  *  ldpc -> LDPC 7/8 (ldpc.CODES: k = 1016, 1360, 1784 of n = 2040). */

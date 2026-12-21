@@ -162,7 +162,7 @@ private fun Status(s: Settings, waterfall: Boolean, raised: Boolean = false) {
  * The M-FSK start and progress line (ROADMAP 4; the core's rx_status): while a block's start
  * is seen early and nothing has decoded, "fsk256 · block in 26 s" (counting down to its
  * block's end, then "decoding the block"); while a transmission of several blocks arrives,
- * "block 3 of 12 · ~4:10 left". Null: neither.
+ * "block 3 of 12 · ~4:10 left" ("block 2" until how many is known). Null: neither.
  */
 internal fun mfskLine(st: RxStatusView?): String? {
     st ?: return null
@@ -171,7 +171,8 @@ internal fun mfskLine(st: RxStatusView?): String? {
         return if (s < 0.5) trf("%s · decoding the block…", m) else trf("%s · block in %d s", m, kotlin.math.ceil(s).toInt())
     }
     val b = st.blockNo ?: return null
-    val n = st.blocksTotal?.takeIf { it > 1 } ?: return null
+    val n = st.blocksTotal ?: return trf("block %d", b)     // how many: not heard yet
+    if (n <= 1) return null
     val left = (st.leftS ?: 0.0).let { kotlin.math.round(it).toInt() }
     return trf("block %d of %d · ~%s left", b, n, String.format(Locale.US, "%d:%02d", left / 60, left % 60))
 }

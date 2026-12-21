@@ -219,7 +219,8 @@ pub struct RxStatusView {
     pub hint_modem: Option<String>,
     pub hint_in_s: Option<f64>,
     /// an M-FSK transmission: its last block heard (1-based) of how many, and the seconds
-    /// left until its last block ends; None: not M-FSK, or nothing being received
+    /// left until its last block ends; None: not M-FSK, or nothing being received. Only
+    /// block_no set: how many is not known yet (rx_status::Lamps::blocks)
     pub block_no: Option<u32>,
     pub blocks_total: Option<u32>,
     pub left_s: Option<f64>,
@@ -644,7 +645,8 @@ impl RxApp {
                        snr_db: l.snr_db, need_db: l.need_db, modem: l.modem, text: l.text, progress: l.progress,
                        picture_share: l.picture_share,
                        hint_modem: l.hint.as_ref().map(|h| h.0.clone()), hint_in_s: l.hint.as_ref().map(|h| h.1),
-                       block_no: l.blocks.map(|b| b.0), blocks_total: l.blocks.map(|b| b.1), left_s: l.blocks.map(|b| b.2) }
+                       block_no: l.blocks.map(|b| b.0), blocks_total: l.blocks.filter(|b| b.1 > 0).map(|b| b.1),
+                       left_s: l.blocks.filter(|b| b.1 > 0).map(|b| b.2) }
     }
 
     /// An SSTV event; the picture itself through sstv_png.

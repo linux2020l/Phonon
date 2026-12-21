@@ -71,6 +71,7 @@ val UK: Map<String, String> = mapOf(
     "Nothing received" to "Нічого не прийнято",
     "Saved: %s" to "Збережено: %s",
     "receiving · %s" to "приймаю · %s",
+    "receiving" to "приймаю",
     "Send file names" to "Надсилати ім'я файлу",
     "everyone who receives a file sees its name; off: \"file.pdf\" is sent instead" to
         "ім'я побачать усі, хто прийме файл; вимкнено: замість нього піде «file.pdf»",
@@ -79,6 +80,7 @@ val UK: Map<String, String> = mapOf(
         "два короткі тони після останнього блоку: на слух чути, що передача скінчилась",
     "%s · block in %d s" to "%s · блок через %d с",
     "%s · decoding the block…" to "%s · декодую блок…",
+    "block %d" to "блок %d",
     "block %d of %d · ~%s left" to "блок %d з %d · ще ~%s",
     "SSTV picture complete" to "SSTV-картинку прийнято повністю",
     "%d of %d rows" to "%d з %d рядків",

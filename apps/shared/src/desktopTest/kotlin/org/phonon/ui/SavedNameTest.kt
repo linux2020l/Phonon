@@ -63,8 +63,16 @@ class SavedNameTest {
     /** Also found live: a file came after a picture, and the old picture stayed under its name. */
     @Test
     fun aFileDoesNotShowThePictureBeforeIt() {
-        hear(picture("air-16qam", 45), textFile()) { RxModel.file?.complete == true && RxModel.result?.title?.startsWith("File") == true }
+        val captions = mutableSetOf<String>()
+        hear(picture("air-16qam", 45), textFile()) {
+            captions += RxModel.caption
+            RxModel.file?.complete == true && RxModel.result?.title?.startsWith("File") == true
+        }
         Thread.sleep(300)
+        // live run 43: "receiving · 1x0" under a file, its layout's numbers shown as a picture's size
+        assertEquals(emptyList(), captions.filter { "1x0" in it })
+        assertEquals("receiving", receivingCaption(""))
+        assertEquals("receiving · 192x144", receivingCaption("192x144"))
         assertEquals("notes.bin", RxModel.file?.name)
         assertEquals(null, RxModel.picture)
     }
