@@ -133,9 +133,11 @@ private fun BottomBar2(current: Screen, onSelect: (Screen) -> Unit) {
             Column(Modifier.weight(1f).heightIn(min = 60.dp).clickable { onSelect(s) }.padding(top = 8.dp, bottom = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 NavPill(s, sel)
-                // a long name ("Налаштування") gets a smaller size instead of being cut
+                // a long name ("Налаштування") gets a smaller size and no room between its letters,
+                // else it touched the screen's edge
                 val name = tr(s.title)
-                Text(name, fontSize = if (name.length > 9) 10.5.sp else 12.sp, color = if (sel) t.fg else t.muted,
+                Text(name, Modifier.padding(horizontal = 2.dp).shrinkToFit(), fontSize = if (name.length > 9) 10.5.sp else 12.sp,
+                    letterSpacing = if (name.length > 9) 0.sp else androidx.compose.ui.unit.TextUnit.Unspecified, color = if (sel) t.fg else t.muted,
                     fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, softWrap = false)
             }
         }

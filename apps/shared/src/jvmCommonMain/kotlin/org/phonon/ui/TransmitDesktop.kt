@@ -140,7 +140,7 @@ private fun TxToolbar() {
             enabled = t.canKeep && !t.editing)
         Spacer(Modifier.weight(1f))
         Text(tr("Output"), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        DeskSelect(outputs.map { it to it }, s.outputDevice, { v -> SettingsStore.update { it.copy(outputDevice = v) } },
+        DeskSelect(outputs.map { it to deviceName(it) }, s.outputDevice, { v -> SettingsStore.update { it.copy(outputDevice = v) } },
             Modifier.width(240.dp))
     }
 }
@@ -175,7 +175,7 @@ private fun TxMainArea(modifier: Modifier) {
             }
             "file" -> Panel(null, Modifier.weight(1f)) {
                 Text(if (t.file == null) tr("No file chosen") else t.fileLabel(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                if (t.info.isNotEmpty() && t.file != null) Text(t.info, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                if (t.info.isNotEmpty() && t.file != null) Text(contentLine(t.info), fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 if (t.file == null) Hint(tr("Any file, checked by its CRC.") + " " +
                     tr("Drop files on the window or paste them (Ctrl+V)."))
             }
@@ -184,13 +184,13 @@ private fun TxMainArea(modifier: Modifier) {
                     t.recordingVoice -> tr("Recording… press Stop recording when done.")
                     t.voiceNote.isNotEmpty() -> t.voiceNote
                     t.voice == null -> tr("Record a voice message (Opus, ~0.8 kB per second of speech).")
-                    else -> String.format(Locale.US, "%.1f s recorded · ", t.voiceSeconds) + t.info
+                    else -> trf("%.1f s recorded", t.voiceSeconds) + " · " + contentLine(t.info)
                 }, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
             }
             else -> {
                 OutlinedTextField(t.text, { t.text = it }, Modifier.fillMaxWidth().weight(1f),
                     label = { Text(tr("Message")) }, textStyle = MaterialTheme.typography.bodyMedium)
-                Text(if (t.text.isNotBlank()) t.info else "", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                Text(if (t.text.isNotBlank()) contentLine(t.info) else "", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
             }
         }
     }

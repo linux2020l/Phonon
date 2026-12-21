@@ -17,6 +17,7 @@ import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -162,6 +163,37 @@ class StorageScreenTest {
                 val need = out.single().multiParagraph.intrinsics.maxIntrinsicWidth
                 assertTrue(need <= node.size.width + 1f, "$lang: ${tr(t)} is cut: needs $need, has ${node.size.width}")
             }
+        }
+    }
+
+    /** Texts from the core and the device list, in Ukrainian; file and device names stay. */
+    @Test
+    fun coreTextsAreTranslated() {
+        Lang.code = "uk"
+        assertEquals("my notes.txt: 45 B, в ефірі 65 B, частин: 1", contentLine("my notes.txt: 45 B, on air 65 B, 1 part(s)"))
+        assertEquals("Текстове повідомлення: 1.2 kB, в ефірі 700 B (zlib), частин: 2\nx",
+            contentLine("Text message: 1.2 kB, on air 700 B (zlib), 2 part(s)\nx"))
+        assertEquals("anything else", contentLine("anything else"))
+        assertEquals("Типовий системний", deviceName("System default"))
+        assertEquals("Speakers (USB)", deviceName("Speakers (USB)"))
+        assertEquals("5 с", airtimeText(5.2)); assertEquals("20:53", airtimeText(1253.0))
+        Lang.code = "en"
+        val line = "a.bin: 45 B, on air 65 B, 1 part(s)"
+        assertEquals(line, contentLine(line)); assertEquals("5 s", airtimeText(5.2))
+    }
+
+    /** Four tabs on a phone: every word whole (drawn smaller when it must), in Ukrainian too. */
+    @Test
+    fun tabsKeepWholeWords() = runDesktopComposeUiTest(300, 120) {
+        val words = listOf("Картинка", "Файл", "Текст", "Голос")
+        setContent { Themed { org.phonon.ui2.Seg2(words.map { it to it }, "Файл", { }) } }
+        waitForIdle()
+        shot(onRoot().captureToImage(), "tabs_uk.png")
+        for (w in words) {
+            val out = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            onNode(hasText(w), useUnmergedTree = true).fetchSemanticsNode()
+                .config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(out)
+            assertFalse(out.single().isLineEllipsized(0), "$w is cut")
         }
     }
 

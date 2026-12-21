@@ -115,7 +115,7 @@ private fun TxOutput() {
     val s = SettingsStore.current
     val outputs = remember(t.playing) { org.phonon.app.AudioDevices.outputs().map { it.label } }
     val shown = if (s.outputDevice in outputs) outputs else outputs + s.outputDevice
-    Dropdown(tr("Output"), shown.map { it to (if (it in outputs) it else trf("%s (not connected)", it)) }, s.outputDevice,
+    Dropdown(tr("Output"), shown.map { it to (if (it in outputs) deviceName(it) else trf("%s (not connected)", it)) }, s.outputDevice,
         { v -> SettingsStore.update { it.copy(outputDevice = v) } })
 }
 
@@ -353,7 +353,7 @@ private fun TxContent(wide: Boolean = false) {
             "file" -> {
                 Text(if (t.file == null) tr("No file chosen") else t.fileLabel(), fontWeight = FontWeight.SemiBold)
                 // (its line is there from the start: the size comes with the encoding, RULES 5)
-                Text(if (t.file != null) t.info else "", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                Text(if (t.file != null) contentLine(t.info) else "", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AppButton(onClick = { IncomingContent.pick("*/*") }) {
                         Text(tr("Pick file"))
@@ -373,13 +373,13 @@ private fun TxContent(wide: Boolean = false) {
                     t.recordingVoice -> tr("Recording… press Stop recording when done.")
                     t.voiceNote.isNotEmpty() -> t.voiceNote
                     t.voice == null -> tr("Record a voice message (Opus, ~0.8 kB per second of speech).")
-                    else -> String.format(Locale.US, "%.1f s recorded · ", t.voiceSeconds) + t.info
+                    else -> trf("%.1f s recorded", t.voiceSeconds) + " · " + contentLine(t.info)
                 }, fontSize = 12.sp, fontFamily = FontFamily.Monospace, minLines = 2)
             }
             else -> {
                 OutlinedTextField(t.text, { t.text = it }, Modifier.fillMaxWidth().heightIn(min = 120.dp),
                     label = { Text(tr("Message")) })
-                Text(if (t.text.isNotBlank()) t.info else "", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                Text(if (t.text.isNotBlank()) contentLine(t.info) else "", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 AppOutlinedButton(onClick = { t.keepForLater() }, enabled = t.text.isNotBlank()) { Text(tr("Keep for later")) }
             }
         }
@@ -668,6 +668,18 @@ internal fun humanAirtime(s: Double): String {
     }
 }
 
+/** A sound device's name for people: the system's own, except our "System default" entry
+ *  (that English text is also what Settings saves, so only what is shown is translated). */
+internal fun deviceName(label: String): String = if (label == org.phonon.app.SYSTEM_DEFAULT) tr(label) else label
+
+/** The core's line about a file, a text or a voice message ("notes.txt: 45 B, on air 65 B,
+ *  1 part(s)") in the app's language; any other text stays as it is. */
+internal fun contentLine(text: String): String =
+    Regex("""^(.*): ([\d.]+ [kM]?B), on air ([\d.]+ [kM]?B(?: \(zlib\))?), (\d+) part\(s\)""").replace(text) {
+        val (what, size, air, parts) = it.destructured
+        tr(what) + ": " + trf("%s, on air %s, %d part(s)", size, air, parts.toInt())
+    }
+
 /** The core's plan text with its "Airtime 134.2 s" written for people ([humanAirtime]). */
 internal fun humanPlan(text: String): String =
     Regex("""Airtime (\d+(?:\.\d+)?) s""").replace(text) { "Airtime " + humanAirtime(it.groupValues[1].toDouble()) }
@@ -680,9 +692,9 @@ internal fun clockText(s: Double): String {
 }
 
 internal fun airtimeText(s: Double): String = when {
-    s < 60 -> String.format(Locale.US, "%.0f s", s)
+    s < 60 -> trf("%d s", Math.round(s).toInt())
     s < 3600 -> String.format(Locale.US, "%d:%02d", (s / 60).toInt(), (s % 60).toInt())
-    else -> String.format(Locale.US, "%.1f h", s / 3600)
+    else -> trf("%.1f h", s / 3600)
 }
 
 /** The transmit actions. [bar]: the phone, whose Transmit, Send more and Stop are in the

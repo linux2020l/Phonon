@@ -150,8 +150,8 @@ fun SettingsScreen(wide: Boolean, about: String) {
         Section(tr("Audio")) {
             // a saved input missing today stays chosen, marked (listening then uses the microphone and says so)
             val missing = if (s.inputDevice in inputs) emptyList() else listOf(s.inputDevice to "${s.inputDevice} " + tr("(not connected)"))
-            Dropdown(tr("Input"), missing + inputs.map { it to it }, s.inputDevice, { v -> set { it.copy(inputDevice = v) } })
-            Dropdown(tr("Output"), outputs.map { it to it }, s.outputDevice, { v -> set { it.copy(outputDevice = v) } })
+            Dropdown(tr("Input"), missing + inputs.map { it to deviceName(it) }, s.inputDevice, { v -> set { it.copy(inputDevice = v) } })
+            Dropdown(tr("Output"), outputs.map { it to deviceName(it) }, s.outputDevice, { v -> set { it.copy(outputDevice = v) } })
             if (sources.size > 1) Dropdown(tr("Microphone mode"), sources,
                 if (sources.any { it.first == s.micSource }) s.micSource else sources.first().first,
                 { v -> set { it.copy(micSource = v) } })

@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -339,6 +340,20 @@ fun Btn2(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, kind:
     }
 }
 
+/**
+ * A one-line label a little too wide for its place is drawn smaller, down to 3/4 of its size
+ * (then its own "…" takes over): a tab's word stays whole in every language ("Картинка" was
+ * cut to "Карти…" where "Picture" fits). Done while placing, so it needs no second pass and
+ * works under IntrinsicSize parents.
+ */
+internal fun Modifier.shrinkToFit(): Modifier = layout { m, c ->
+    if (!c.hasBoundedWidth) { val p = m.measure(c); return@layout layout(p.width, p.height) { p.place(0, 0) } }
+    val p = m.measure(c.copy(minWidth = 0, maxWidth = (c.maxWidth / 0.75f).toInt()))
+    val w = minOf(p.width, c.maxWidth)
+    val k = if (p.width > 0) w.toFloat() / p.width else 1f
+    layout(w, p.height) { p.placeWithLayer((w - p.width) / 2, 0) { scaleX = k; scaleY = k } }
+}
+
 /** One of a few (.seg): a raised track, the chosen one lifted onto the surface. */
 @Composable
 fun <T> Seg2(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier,
@@ -353,7 +368,7 @@ fun <T> Seg2(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit,
                 .then(if (on) Modifier.background(t.surface).border(1.dp, t.line, shape) else Modifier)
                 .clickable { onSelect(v) }.padding(horizontal = if (small) 2.dp else 6.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
                 // small: the Storage tabs (four on a phone: "Recordings" was cut to "Recordi…" at 15 sp)
-                Text(label, color = if (on) t.fg else t.muted, fontWeight = FontWeight.Medium, maxLines = 1,
+                Text(label, Modifier.shrinkToFit(), color = if (on) t.fg else t.muted, fontWeight = FontWeight.Medium, maxLines = 1,
                     fontSize = if (small) 13.sp else TextUnit.Unspecified, overflow = TextOverflow.Ellipsis)
             }
         }
