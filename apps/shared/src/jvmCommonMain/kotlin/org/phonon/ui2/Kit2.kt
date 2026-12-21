@@ -431,6 +431,36 @@ class MenuItem2(val text: String, val selected: Boolean = false, val danger: Boo
 @Composable
 fun Menu2(open: Boolean, onDismiss: () -> Unit, items: List<MenuItem2>, anchor: @Composable () -> Unit) {
     val t = tok()
+    MenuFrame2(open, onDismiss, anchor = anchor) {
+        items.forEach { m ->
+            val inner = RoundedCornerShape(9.dp)
+            val fg = when { !m.enabled -> t.faint; m.danger -> t.bad; m.selected -> t.accent; else -> t.fg }
+            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(inner)
+                .then(if (m.selected) Modifier.background(t.accentSoft) else Modifier)
+                .clickable(enabled = m.enabled) { onDismiss(); m.onClick() }
+                .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(m.text, fontSize = 15.sp, color = fg,
+                    fontWeight = if (m.selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.weight(1f))
+                // (the check's room kept on every line: the width does not change with the choice)
+                Box(Modifier.size(18.dp)) { if (m.selected) Icon2(Ico.Check, Modifier.size(18.dp), t.accent) }
+            }
+        }
+    }
+}
+
+/**
+ * [Menu2]'s frame with any content (the modem list on Transmit: folders, airtimes): the dimmed
+ * window, the raised panel with its accent line, placed under [anchor]. [matchAnchor]: as wide
+ * as the anchor (else as its widest line, 180..320 dp); at most [maxHeight] high, then it scrolls.
+ */
+@Composable
+fun MenuFrame2(open: Boolean, onDismiss: () -> Unit, matchAnchor: Boolean = false,
+               maxHeight: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp.Unspecified,
+               anchor: @Composable () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val t = tok()
     // where the anchor is ON THE SCREEN (px): the popup is a window of its own, whose origin
     // is not the app's (on the phone it starts under the status bar), so both are measured
     // on the screen and the menu is placed by the difference
@@ -450,38 +480,24 @@ fun Menu2(open: Boolean, onDismiss: () -> Unit, items: List<MenuItem2>, anchor: 
             Box(Modifier.background(Color.Black.copy(alpha = 0.45f))
                 .pointerInput(Unit) { detectTapGestures { onDismiss() } })
             val shape = RoundedCornerShape(12.dp)
-            // as wide as its longest line (not the window's width), 180..320 dp
-            Column(Modifier.width(androidx.compose.foundation.layout.IntrinsicSize.Max).widthIn(min = 180.dp, max = 320.dp).clip(shape).background(t.raised)
+            val sized = if (matchAnchor) Modifier else
+                Modifier.width(androidx.compose.foundation.layout.IntrinsicSize.Max).widthIn(min = 180.dp, max = 320.dp)
+            Column(sized.heightIn(max = maxHeight).clip(shape).background(t.raised)
                 .border(1.dp, t.accent.copy(alpha = 0.7f), shape).padding(4.dp)
                 .verticalScroll(androidx.compose.foundation.rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                items.forEach { m ->
-                    val inner = RoundedCornerShape(9.dp)
-                    val fg = when { !m.enabled -> t.faint; m.danger -> t.bad; m.selected -> t.accent; else -> t.fg }
-                    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(inner)
-                        .then(if (m.selected) Modifier.background(t.accentSoft) else Modifier)
-                        .clickable(enabled = m.enabled) { onDismiss(); m.onClick() }
-                        .padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(m.text, fontSize = 15.sp, color = fg,
-                            fontWeight = if (m.selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis)
-                        Spacer(Modifier.weight(1f))
-                        // (the check's room kept on every line: the width does not change with the choice)
-                        Box(Modifier.size(18.dp)) { if (m.selected) Icon2(Ico.Check, Modifier.size(18.dp), t.accent) }
-                    }
-                }
-            }
+                verticalArrangement = Arrangement.spacedBy(2.dp), content = content)
         }) { ms, c ->
             val w = c.maxWidth; val h = c.maxHeight
             val dim = ms[0].measure(androidx.compose.ui.unit.Constraints.fixed(w, h))
-            val menu = ms[1].measure(androidx.compose.ui.unit.Constraints(maxWidth = w, maxHeight = h))
+            val o = origin
+            // (until the popup knows where it is on the screen: the menu is not drawn, one frame)
+            val a = if (o == null) androidx.compose.ui.geometry.Rect.Zero else at.translate(-o)
+            val mw = a.width.toInt().coerceIn(1, w)
+            val menu = ms[1].measure(if (matchAnchor) androidx.compose.ui.unit.Constraints(mw, mw, 0, h)
+                                     else androidx.compose.ui.unit.Constraints(maxWidth = w, maxHeight = h))
             // under the anchor, left edges together; moved left / up (above the anchor) when
             // the window has no room
-            // (until the popup knows where it is on the screen: drawn nowhere for that one frame)
-            val o = origin
-            val a = if (o == null) androidx.compose.ui.geometry.Rect(0f, -1e6f, 0f, -1e6f) else at.translate(-o)
-            val x = a.left.toInt().coerceAtMost(w - menu.width - gap).coerceAtLeast(gap)
+            val x = a.left.toInt().coerceAtMost(w - menu.width - gap).coerceAtLeast(if (matchAnchor) 0 else gap)
             val below = a.bottom.toInt() + gap
             val y = if (below + menu.height <= h) below
                     else (a.top.toInt() - gap - menu.height).coerceAtLeast(gap)

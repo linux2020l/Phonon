@@ -294,4 +294,24 @@ class StorageGalleryTest {
             assertEquals(first, biggest(), "the same size before and after the big picture")
         }
     }
+
+    /** A message opens with its text in the first frame: read while its card was on the
+     *  screen, so the buttons under it never move (the author, 2026-12-21: they jumped). */
+    @Test
+    fun anOpenedMessageDoesNotMoveWhenItsTextArrives() {
+        val f = File(rx, "note.txt").apply { writeText("Hello\nfrom the other side\nof the air gap") }
+        runDesktopComposeUiTest(420, 1000) {
+            setContent { Themed { StorageScreen(false) } }
+            waitUntil(timeoutMillis = 10_000) { MessageText.peek(f, f.lastModified()) != null }
+            waitForIdle()
+            mainClock.autoAdvance = false
+            onNode(hasText("note.txt"), useUnmergedTree = true).performClick()
+            mainClock.advanceTimeByFrame()
+            val first = onNodeWithText("Delete").getBoundsInRoot()
+            assertTrue(count("from the other side") > 0, "the text in the first frame")
+            mainClock.autoAdvance = true
+            Thread.sleep(300); waitForIdle()
+            assertEquals(first, onNodeWithText("Delete").getBoundsInRoot(), "nothing moved")
+        }
+    }
 }

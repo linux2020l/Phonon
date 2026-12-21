@@ -448,8 +448,6 @@ private fun TxModemPicker() {
     val s = SettingsStore.current
     val fams = listOf("digital" to tr("Phonon"), "neural" to tr("ML"), "sstv" to tr("SSTV"), "fav" to tr("★"))
     var open by remember { mutableStateOf(false) }
-    var widthPx by remember { mutableStateOf(0) }
-    val density = androidx.compose.ui.platform.LocalDensity.current
     val folders = t.folders(t.family, s)
     val openFolder = folders?.let(t::openFolder)
     LaunchedEffect(t.family, t.encodeVersion, openFolder, s.groupByModulation) { t.computeAirtimes(t.airtimeList(t.family, s)) }
@@ -481,7 +479,9 @@ private fun TxModemPicker() {
                     AirtimeCell(air, t.encoding || t.airtimesPending, pulse, Modifier, 13.sp)
                 }
             }
-            Box(Modifier.fillMaxWidth().onSizeChanged { widthPx = it.width }) {
+            // the app's own menu (Kit2's MenuFrame2, the author 2026-12-21): the window dimmed,
+            // the list as wide as the family tabs, under them
+            org.phonon.ui2.MenuFrame2(open, { open = false }, matchAnchor = true, maxHeight = 460.dp, anchor = {
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().height(36.dp)) {
                     fams.forEachIndexed { i, (fam, title) ->
                         SegmentedButton(selected = fam == t.family, onClick = { t.family = fam; open = true },
@@ -489,10 +489,8 @@ private fun TxModemPicker() {
                             icon = {}) { Text(title, maxLines = 1, fontSize = 14.sp) }
                     }
                 }
-                androidx.compose.material3.DropdownMenu(open, { open = false },
-                    modifier = Modifier.width(with(density) { widthPx.toDp() }).heightIn(max = 460.dp)) {
-                    FamilyList(t.family, s, pulse) { open = false }
-                }
+            }) {
+                FamilyList(t.family, s, pulse) { open = false }
             }
         }
     }

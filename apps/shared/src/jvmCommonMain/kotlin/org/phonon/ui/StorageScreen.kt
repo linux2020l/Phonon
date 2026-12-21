@@ -359,6 +359,10 @@ private fun ItemCard(it: StorageModel.Item, expanded: Boolean, chosen: Boolean, 
         .border(if (selected) 2.dp else 1.dp, if (chosen || selected) t.accent else t.line, shape)
         .combinedClickable(onLongClickLabel = tr("Choose several"), onLongClick = onLong, onClick = onTap).padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // a message's text read while its card is on the screen, for its opening (MessageText)
+        if (it.kind == StorageModel.Kind.Message) LaunchedEffect(it.file.path, it.time) {
+            withContext(Dispatchers.IO) { MessageText.load(it.file, it.time) }
+        }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box { Thumb(it, 72); if (!it.complete) PartBadge(it, Modifier.align(Alignment.TopStart)) }
             // (an opened card shows the receiver's line on two lines: it was cut)
@@ -571,8 +575,10 @@ private fun Detail(it: StorageModel.Item, big: Boolean, outbox: Boolean, onOpen:
         }
         StorageModel.Kind.Message -> {
             // (a message is small; a big .txt someone sent as a file shows its start)
-            val text by produceState("", it.file.path, it.time) {
-                value = withContext(Dispatchers.IO) { runCatching { readStart(it.file, 8000) }.getOrDefault("") }
+            // from the cache when the card was on the screen before (the usual case): the text is
+            // there in the first frame and nothing below it moves (the author, 2026-12-21)
+            val text by produceState(MessageText.peek(it.file, it.time) ?: "", it.file.path, it.time) {
+                if (value.isEmpty()) value = withContext(Dispatchers.IO) { MessageText.load(it.file, it.time) }
             }
             if (text.isNotEmpty()) SelectionContainer {
                 Text(text, fontSize = 14.sp, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
@@ -588,6 +594,28 @@ private fun Detail(it: StorageModel.Item, big: Boolean, outbox: Boolean, onOpen:
             fontSize = 13.sp, color = t.warn)
     }
     Actions(it.file, it.kind, onGone, outbox = outbox)
+}
+
+/**
+ * The start of each message shown lately (at most [MAX] of 8000 characters: ~1 MB at worst),
+ * read off the UI thread while its card is on the screen, so that opening the card shows the
+ * text at once instead of growing a moment later (it pushed the buttons down). Keyed by path
+ * and time: an edited file is read again.
+ */
+internal object MessageText {
+    private const val MAX = 64
+    private val map = object : LinkedHashMap<String, String>(16, 0.75f, true) {
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, String>?) = size > MAX
+    }
+    private fun key(f: File, time: Long) = "${f.path}|$time"
+    fun peek(f: File, time: Long): String? = synchronized(map) { map[key(f, time)] }
+    /** Blocking (a file read): call it on Dispatchers.IO. */
+    fun load(f: File, time: Long): String {
+        peek(f, time)?.let { return it }
+        val t = runCatching { readStart(f, 8000) }.getOrDefault("")
+        synchronized(map) { map[key(f, time)] = t }
+        return t
+    }
 }
 
 private fun readStart(f: File, chars: Int): String = f.bufferedReader().use { r ->
