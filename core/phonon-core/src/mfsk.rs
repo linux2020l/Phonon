@@ -1934,39 +1934,69 @@ impl Detector {
 
     /// Best (start sample, offset Hz, energy) of one Costas array near (t0, f0): time in
     /// L / 32 steps over +-L / 4, frequency in 1/32-bin steps over +-1 bin.
+    ///
+    /// Coarse to fine: the energy surface has one lobe about a bin by a symbol wide, so a
+    /// grid 4 times coarser in both (L / 8, 1/8 bin: 5 x 17 points) finds it, and the fine
+    /// grid is then searched only within one coarse step around the best coarse point
+    /// (9 x 9). That is 166 energies instead of the brute force's 17 x 65 = 1105 (6.6x
+    /// fewer; each is 7 x L complex multiply-adds, ~16 M a try for a SF 8 block, and a try
+    /// is made for every candidate over the threshold, most of them false). The result is
+    /// on the same fine grid; it differs from the brute force only where the fine maximum is
+    /// outside the coarse maximum's neighbourhood: on 29 k arrays of real recordings 10 % of
+    /// the (mostly false, flat-surfaced) candidates land a fine step or two away; the threshold
+    /// curves and the regression decodes are identical (2026-12-21).
     fn refine(&self, t0: f64, f0: f64, pattern: &[u8; 7]) -> (f64, f64, f64) {
         let (m, l) = (self.m, self.l);
         let bin = BAND_HZ / m as f64;
         let tones: Vec<f64> = pattern.iter().map(|&c| (costas_tone(c, m) as f64 - m as f64 / 2.0) * bin).collect();
         let step = (l / 32).max(1) as i64;
-        let mut best = (-1.0, t0, f0);
         let t0i = t0.round() as i64;
-        let mut t = t0i - (l / 4) as i64;
-        while t <= t0i + (l / 4) as i64 {
-            let s = t - self.z_base as i64;
-            if s >= 0 && (s as usize) + K * l <= self.z.len() {
-                for g in 0..65 {
-                    let fg = f0 + bin * (g as f64 - 32.0) / 32.0;
-                    let mut e = 0.0;
-                    for (k, &ft) in tones.iter().enumerate() {
-                        let w = -2.0 * PI * (ft + fg) / FS4;
-                        let rot = Complex64::from_polar(1.0, w);
-                        let mut ph = Complex64::new(1.0, 0.0);
-                        let mut acc = Complex64::new(0.0, 0.0);
-                        for v in &self.z[s as usize + k * l..s as usize + (k + 1) * l] {
-                            acc += v * ph;
-                            ph *= rot;
-                        }
-                        e += acc.norm_sqr();
-                    }
-                    if e > best.0 {
-                        best = (e, t as f64, fg);
+        // the energy at fine time step `kt` (-8 ..= 8) and frequency step `kg` (-32 ..= 32);
+        // None where the audio of the 7 tones is not all here
+        let energy = |kt: i64, kg: i64| -> Option<f64> {
+            let s = t0i + kt * step - self.z_base as i64;
+            if s < 0 || (s as usize) + K * l > self.z.len() {
+                return None;
+            }
+            let fg = f0 + bin * kg as f64 / 32.0;
+            let mut e = 0.0;
+            for (k, &ft) in tones.iter().enumerate() {
+                let w = -2.0 * PI * (ft + fg) / FS4;
+                let rot = Complex64::from_polar(1.0, w);
+                let mut ph = Complex64::new(1.0, 0.0);
+                let mut acc = Complex64::new(0.0, 0.0);
+                for v in &self.z[s as usize + k * l..s as usize + (k + 1) * l] {
+                    acc += v * ph;
+                    ph *= rot;
+                }
+                e += acc.norm_sqr();
+            }
+            Some(e)
+        };
+        // coarse: every 4th fine step in both (time -8, -4, 0, 4, 8; frequency -32, -28 .. 32)
+        let mut coarse: Option<(f64, i64, i64)> = None;
+        for kt in (-8..=8).step_by(4) {
+            for kg in (-32..=32).step_by(4) {
+                if let Some(e) = energy(kt, kg) {
+                    if coarse.is_none_or(|c| e > c.0) {
+                        coarse = Some((e, kt, kg));
                     }
                 }
             }
-            t += step;
         }
-        (best.1, best.2, best.0.max(0.0))
+        let Some((_, ct, cg)) = coarse else { return (t0, f0, 0.0) };
+        // fine: one coarse step (4 fine steps) each way around the best, inside the old range
+        let mut best = (-1.0, t0i + ct * step, cg);
+        for kt in (ct - 4).max(-8)..=(ct + 4).min(8) {
+            for kg in (cg - 4).max(-32)..=(cg + 4).min(32) {
+                if let Some(e) = energy(kt, kg) {
+                    if e > best.0 {
+                        best = (e, t0i + kt * step, kg);
+                    }
+                }
+            }
+        }
+        (best.1 as f64, f0 + bin * best.2 as f64 / 32.0, best.0.max(0.0))
     }
 
     /// Measure the symbols of the block starting at `start` (48 kHz samples), offset

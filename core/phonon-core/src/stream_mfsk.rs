@@ -29,9 +29,14 @@
 //!                     its state stays out of the memory of pictures (an id that is not one
 //!                     must not pick up or forget a picture's packets)
 //!
-//! Costs nothing measurable when nothing is sent (3.3 ms of CPU per second of audio for
-//! the three detectors, E60 / mfsk.rs) and gives no event for a false start (a codeword
-//! that does not decode, or a CRC-32 that fails, is dropped without a word).
+//! Costs ~6 ms of CPU per second of audio on clean synthetic noise (the three detectors,
+//! `mfsk::tests::measure`), but far more on real recordings, where the data symbols mimic
+//! the Costas arrays and every candidate over the threshold is tried in full: measured
+//! 2026-12-21 on a PC core, the M-FSK listener alone takes 0.13 s of CPU per second of audio
+//! on the ultra recordings of run 42 (0.20 before the refine's coarse-to-fine search), and
+//! the whole receiver ~0.08 s per second on 10 s of recorded room noise. It gives no event
+//! for a false start (a codeword that does not decode, or a CRC-32 that fails, is dropped
+//! without a word).
 
 use crate::header::{Header, Layout};
 use crate::mfsk::{self, Block, BlockHeader, Description, Message, Record};
