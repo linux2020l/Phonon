@@ -1156,6 +1156,10 @@ a leakage 20-35 dB under a strong signal made confident wrong decisions). A cand
   per block: its modem, start, end and offset, ~1/4 block after the start (fsk256's long
   block ~10 s instead of ~36 s). A hint is not data: nothing decoded by its end = nothing.
   The first array alone is no hint (ordinary sounds score up to 11.4 on its 7 cells).
+  After a transmission complete before its last block (DESIGN E76), another kind's hint
+  waits until the next block's first two arrays are scored where it would start: >= 6 (a
+  repair block, whose tones can look like a start) drops the hints inside it, less lets
+  them out, ~1/4 block after that place. A hint inside a block already received is dropped.
 - The early end (since RX-45, DESIGN E72): after each block of a transmission still open,
   its next block's first two arrays are scored where it would start (+-2 frames, +-2 half
   bins of the block's offset); under 1.6 (a block scores >= 2.0 even 3 dB under its

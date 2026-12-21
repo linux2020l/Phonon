@@ -133,6 +133,7 @@ How to read:
 | E73 | 12-20 | The M-FSK hint by tiers: the first array alone for strong signals | the first array at >= 13.0 (its cap 13.86): no false hint on 4 h of white noise or 5.7 h of live audio without M-FSK (max 11.4), 0-0.7 an hour inside M-FSK (harmless for the zoom); every block from 12 dB over its threshold, fsk64 / fsk256 mostly from 6 dB; beside the two arrays (8.5) as a tier of its own: the author's live fsk64 hinted 0.8-2.2 s after the start instead of 4.9 s; the rest of the delay is the ~2 s normalisation block (next: a causal reference) |
 | E74 | 12-20 | Room modems that use the echo: M-FSK hopping over 4 tone groups + a RAKE; a ceiling on a symbol's SNR | on measured rooms (run 30 / 31 IRs) fsk64 fails at every SNR at 2-3 m and through three rooms; hopping (frame symbol p in contiguous group p mod 4, SF - 2 bits) + summing the echo over 4 symbols with the profile from the block's own Costas cells: room-fsk64 (50 bit/s net) from -8 / -6 / -4 / -4 dB, room-fsk256 (18 bit/s) -12 / -12 / -10 / -10 (touching / 1 m / 2-3 m / three rooms), the core end to end; white noise -12 / -17 (10 / 10); RAKE ~2 dB, contiguous vs interleaved groups 2-10 dB; SF 4 fails (8 ms symbols). Found on the way: fsk64 / fsk256 FAILED on strong signals (20-30 dB) with echo or a steep response (confident wrong LLRs): a 20 dB ceiling on a symbol's SNR in the soft bits fixes it (fsk256 then -12 / -10 / -8 / -6 in the same places), live M-FSK runs 31-34 408 / 408 the same, E60 / E63 thresholds unchanged. At equal rate room-fsk64 ~ fsk256 (2.1x faster, 2-4 dB less robust), room-fsk256 +1..+3 dB over fsk256 in rooms. Accepted: TX-26 / RX-46 (experimental, B20) |
 | E75 | 12-20 | Plain M-FSK through a room's echo by a sequence estimator (BCJR + PSP), then turbo equalization; what the eye sees on the waterfall | the far room's fsk64 (live runs 36 / 38 / 39): symbol by symbol 1 of 9 blocks, BCJR 9 / 9, BCJR + PSP 9 / 9 (12-22 % symbol errors); measured rooms (simulation): fsk64 decodes at 1 m (-2 dB) and 2-3 m (0 dB) where it failed, fsk256 through three rooms (-6 dB); fsk16 no gain at any memory. Through three rooms (live run 40) fsk64 36-40 % errors, 66 % of them the previous tone; ideal removal of the 1-3 previous tones leaves 22 %; per-tone normalisation, window shift / shape lose; room-fsk64 8 %. The core: after the plain ways fail, 2 candidates with score >= 8 (RX-47, B21); white thresholds and the live M-FSK corpus unchanged + 9 new decodes; turbo (Python, temperatures 0.3 / 0.1 / 0.04): run 40 3 / 3, simulated 1 m -2 -> -4 dB, no wrong decode in 900; with the core's math (max-log, min-sum) the first pass already reaches 1 m -4 dB and turbo moves no simulated threshold (live 1 -> 3 of 3): postponed; 70-83 % of the bit LLRs beyond the core's clip to +-50 |
+| E76 | 12-22 | A false M-FSK hint from a complete file's own repair block | a short file (3 blocks) is complete after 2; the third, still sounding, was hinted as another mode's start: fsk16 0 / 8, fsk64 8 / 8, fsk256 4 / 8 files; the hints now wait for the probe of the next block (there 9.7-13.9, none 1.9-2.0): 0 / 24; decoding unchanged |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -5527,3 +5528,33 @@ profile from all symbols (decision-directed) instead of the 28 Costas cells; a f
 frequency sync for the estimator; slow echo-resistant OFDM in rooms (postponed, simulations
 later: the author); room-ultra modems (postponed); live repeats on audible frequencies in a
 quiet flat (run 40's audible part had household noise).
+
+### E76 A false M-FSK hint from a complete file's own repair block
+
+2026-12-22. Code: `core/phonon-core/src/stream_mfsk.rs` (`Repair`, `REPAIR_SCORE`); test
+`a_repair_block_is_not_hinted_as_another_start`; measured with `mfsk_hint zoomlag`.
+
+**Seen** (live run 43, PC speaker -> phone): right after an fsk64 file of 3 blocks was
+received, the phone said "fsk256 · block in 30 s". Nothing followed.
+
+**Cause.** The file has 2 source packets and 1 repair packet, one a block: it is complete
+after block 2, the transmission is done, and the listener looks for starts again while
+block 3 still sounds. The tail kept only hints of the SAME kind quiet (another kind is
+another transmission: live run 37). Not the microphone or the room (the sent WAV gives it
+too), and not the end sound (the same without it). E72 and E73 counted false hints inside
+transmissions per hour of audio, not after an early "done".
+
+**How often**: 8 files of 180 random bytes a mode, clean: fsk16 0 of 8, fsk64 8 of 8 (fsk256,
+room-fsk64 or room-fsk256, scores 8.5-13.9), fsk256 4 of 8 (room-fsk256, 8.5-9.5). No
+threshold separates them: the scores reach the cap.
+
+**Change.** (1) A hint whose start is inside a block already received is dropped. (2) After
+a transmission complete before its last block, the early end's probe (E72 5) asks whether
+the next block is there; other kinds' hints wait for the answer. There (>= 6): the hints
+inside it are dropped and the block after it is asked about. Not there: they are reported.
+Probe scores: there 9.7-13.9, none 1.9-2.0 (15 dB in 3 kHz, tests).
+
+**Result**: the same 24 files 0 false hints (were 12), run 43's recording none; an fsk16 text
+1 s after a file cut off before its repair block is still hinted. Cost: a transmission of
+another M-FSK mode right after a complete one is hinted up to ~1/4 of the old one's block
+later (fsk64 ~3 s, fsk256 ~9 s). What is decoded does not change (RX_VERSION stays).

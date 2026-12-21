@@ -21,6 +21,7 @@
 //!                     DESIGN E72) while no transmission is open: fsk256's long block says
 //!                     itself ~10 s after its start instead of ~36 s. One per block: none
 //!                     until the hinted block's end, none in a finished transmission's tail
+//!                     (another kind's waits until its repair block is known not to come)
 //!   a short block     (PROTOCOL 19.5) its record's text, made into the object the apps
 //!                     send for a text (filedata::wrap(text, "message.txt", text)), as a
 //!                     transmission of one block: the same events and "done" as a long
@@ -53,6 +54,11 @@ pub const END_BLOCKS: i64 = 2;
 /// none there. DESIGN E72 (40 trials a point): a block scores >= 2.0 even 3 dB under its
 /// decode threshold, noise alone < 1.5 in 78-95 % of places (above: the usual wait).
 pub const ABSENT_SCORE: f64 = 1.6;
+
+/// A complete transmission's next (repair) block is there: its first two arrays score at
+/// least this where it would start (DESIGN E76: there 9.7-13.9, none 1.9-2.0; a weak block
+/// under it is no matter, its tones are too weak for a false hint, mfsk::HINT_THRESHOLD).
+pub const REPAIR_SCORE: f64 = 6.0;
 
 /// What the listener reports into: the stream's events (somebody listens) or its results.
 pub(crate) struct Out<'a> {
@@ -101,6 +107,18 @@ struct Session {
     end: i64,
 }
 
+/// A transmission complete before its last block: is its next (repair) block there? Its
+/// tones can look like another kind's start (live run 43: "fsk256, block in 30 s" after an
+/// fsk64 file), so the hints of other kinds wait for the answer (mfsk::Probe).
+struct Repair {
+    sf: u32,
+    block: Block,
+    /// where that block would start (samples of the audio fed), and its offset
+    start: i64,
+    offset_hz: f64,
+    held: Vec<mfsk::Hint>,
+}
+
 /// The M-FSK listener (all three modes) of one band: the raw audio, or the ultra band's
 /// baseband (its front end shifted it down and removed the Doppler: PROTOCOL 19.6), whose
 /// blocks are the ultra-fsk* modems'.
@@ -121,6 +139,8 @@ pub(crate) struct MfskListener {
     done_record: Vec<u8>,
     /// where the last hinted block ends: no other hint before then
     hint_until: i64,
+    /// the complete transmission's next block, while it is not known whether it comes
+    repair: Option<Repair>,
 }
 
 impl Default for MfskListener {
@@ -166,7 +186,7 @@ fn short_packets(text: &str, image_id: u16) -> (BlockHeader, Vec<Packet>) {
 impl MfskListener {
     pub fn new(ultra: bool) -> MfskListener {
         MfskListener { live: mfsk::Live::new(), ultra, fed: 0, session: None, done_image: None, tail: None,
-                       done_record: Vec::new(), hint_until: 0 }
+                       done_record: Vec::new(), hint_until: 0, repair: None }
     }
 
     /// A transmission is open.
@@ -199,6 +219,9 @@ impl MfskListener {
             if gone {
                 self.finish(out);
             }
+            if self.repair.as_ref().is_some_and(|r| r.sf == p.sf && r.block == p.block && r.start == p.start) {
+                self.repair_answer(p.score, out);
+            }
         }
         let ended = self.session.as_ref()
             .is_some_and(|s| self.fed > s.end + END_BLOCKS * mfsk::block_samples(s.sf, s.block) as i64);
@@ -228,7 +251,14 @@ impl MfskListener {
         let in_tail = self.tail.is_some_and(|(_, b, sf, end)| {
             sf == h.sf && b == h.block && h.start <= end + END_BLOCKS * mfsk::block_samples(sf, b) as i64
         });
-        if self.session.is_some() || in_tail || h.start < self.hint_until {
+        // another kind's start INSIDE the finished transmission's blocks: its own tones
+        // (2 symbols of slack: a hint's start is that exact)
+        let inside = self.tail.is_some_and(|(_, _, _, end)| h.start + 2 * (mfsk::samples_per_symbol(h.sf) as i64) < end);
+        if self.session.is_some() || in_tail || inside || h.start < self.hint_until {
+            return;
+        }
+        if let Some(r) = self.repair.as_mut() {
+            r.held.push(h);
             return;
         }
         self.hint_until = h.start + len;
@@ -236,6 +266,31 @@ impl MfskListener {
         self.live.track(h.sf, Some((h.start, h.offset_hz, h.block)));
         out.emit(Event::Hint { modem: mfsk::modem_name(h.sf, h.block, self.ultra).to_string(), start: h.start, end: h.start + len,
                                freq_offset_hz: h.offset_hz, score: h.score });
+    }
+
+    /// After a complete transmission: wait for its next block at `start` (none was its last).
+    fn expect_repair(&mut self, sf: u32, block: Block, start: i64, offset_hz: f64, held: Vec<mfsk::Hint>) {
+        self.repair = Some(Repair { sf, block, start, offset_hz, held });
+        self.live.probe(sf, start, offset_hz, block);
+    }
+
+    /// The probe of the expected repair block. There: the hints inside it were its tones, and
+    /// the block after it is asked about. Not there (or not known: an infinite score): the
+    /// hints that waited were another transmission's.
+    fn repair_answer(&mut self, score: f64, out: &mut Out) {
+        let Some(mut r) = self.repair.take() else { return };
+        if score >= REPAIR_SCORE && score.is_finite() {
+            let end = r.start + mfsk::block_samples(r.sf, r.block) as i64;
+            if let Some(t) = self.tail.as_mut() {
+                t.3 = t.3.max(end);
+            }
+            r.held.retain(|h| h.start >= end);
+            self.expect_repair(r.sf, r.block, end, r.offset_hz, r.held);
+        } else {
+            for h in r.held {
+                self.hint(h, out);
+            }
+        }
     }
 
     /// One decoded block.
@@ -276,6 +331,10 @@ impl MfskListener {
             if let Some((id, b, sf, end)) = self.tail.as_mut() {
                 if known && *id == image_id && *b == f.block && *sf == f.sf && f.start <= *end + END_BLOCKS * len {
                     *end = (*end).max(f.start + len);
+                    // its last block: nothing more to wait for
+                    if h.last {
+                        self.repair_answer(0.0, out);
+                    }
                     return;
                 }
             }
@@ -349,6 +408,9 @@ impl MfskListener {
         };
         if complete || h.last {
             self.finish(out);
+            if complete && !h.last {
+                self.expect_repair(f.sf, f.block, f.start + len, f.offset_hz, Vec::new());
+            }
         } else {
             // where the next block would start: is it there? (the early end, feed); its symbols
             // measured as they come (the apps' map)
@@ -378,6 +440,7 @@ impl MfskListener {
             g.current_params = Some(params(sf, block, self.ultra));
             g.n_before
         };
+        self.repair = None;     // (what waited was this transmission's hint, or nothing)
         self.session = Some(Session { image_id, sf, block, record: Vec::new(), round, st, desc: Description::default(), layout: None, held: vec![],
                                       anchor: s.clone(), blocks: 0, n_before, end: s.start });
     }
@@ -385,6 +448,7 @@ impl MfskListener {
     /// The open transmission's result and "done".
     fn finish(&mut self, out: &mut Out) {
         let sess = self.session.take().unwrap();
+        self.repair = None;
         self.live.track(sess.sf, None);
         let mut result: Option<ReceiveResult> = None;
         let mut reason = String::new();
@@ -591,6 +655,44 @@ mod tests {
         let &(i, s) = hints.iter().find(|h| h.1 >= long_from - 48000).unwrap_or_else(|| panic!("no hint on the long text: {hints:?}"));
         assert!(i < long.0, "the long block's hint after its decode");
         assert!((s - long.1).abs() <= 2 * mfsk::samples_per_symbol(4) as i64, "hint at {s}, block at {}", long.1);
+    }
+
+    /// Live run 43: an fsk64 file complete after 2 of its 3 blocks; the third (a
+    /// repair block) must not be hinted as another mode's start (without the wait: 8 of 8
+    /// fsk64 files, 4 of 8 fsk256). Another transmission in its place still is hinted: the
+    /// file cut off after block 2, 1 s of quiet, an fsk16 text.
+    #[test]
+    fn a_repair_block_is_not_hinted_as_another_start() {
+        let l = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
+        std::thread::scope(|sc| {
+            for seed in 0..3u64 {
+                let l = &l;
+                sc.spawn(move || {
+                    let mut rng = crate::channel::Rng::new(100 + seed);
+                    let bytes: Vec<u8> = (0..180).map(|_| (rng.normal() * 64.0) as i64 as u8).collect();
+                    let file = crate::filedata::wrap(&bytes, "file.bin", false, false, false);
+                    let full = signal(&[&file], l, CODEC_FILE, "fsk64");
+                    let run = |x: &[f64]| {
+                        let x = crate::channel::Channel::run(crate::channel::ChannelParams {
+                            snr_db: Some(15.0), signal_power: 0.5, clock_ppm: 30.0, seed, ..Default::default() }, x);
+                        let (ev, done) = receive(&x);
+                        assert!(done[0].result.as_ref().unwrap().ok());
+                        let hints: Vec<String> = ev.iter().filter_map(|e| match e {
+                            StreamEvent::Rx(Event::Hint { modem, .. }) => Some(modem.clone()), _ => None }).collect();
+                        (hints, done.len())
+                    };
+                    assert_eq!(run(&full), (vec!["fsk64".to_string()], 1), "{seed}");
+                    let len = mfsk::block_samples(6, Block::Long);
+                    let text = crate::filedata::wrap(b"a longer text right after a short one", "message.txt", true, false, false);
+                    let mut x = full[..(0.3 * 48000.0) as usize + 2 * len].to_vec();
+                    x.extend(vec![0.0; 48000]);
+                    x.extend(signal(&[&text], l, CODEC_FILE, "fsk16"));
+                    x.extend(vec![0.0; len / 2]);
+                    let (hints, done) = run(&x);
+                    assert_eq!((hints, done), (vec!["fsk64".to_string(), "fsk16".to_string()], 2), "{seed}");
+                });
+            }
+        });
     }
 
     /// The early end (ROADMAP 4): an fsk64 transmission cut off after its second block, noise
