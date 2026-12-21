@@ -194,6 +194,19 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
   Android `TransmitService` + `ReceivedNotice`, the PC tray, toasts and taskbar bar).
 - Radio cable test (section 5); the related-projects experiments (section 4); the 1.0
   release items (section 2).
+- **Echo-resistant modems for every band, after the UI** (the author 2026-12-21; each a
+  design first, prior art first): (1) **room-ultra M-FSK**: the echo-resistant room-fsk64 /
+  room-fsk256 (hopping + RAKE, E74) exist only in the audible band; the same in the ultra
+  band (was "postponed, no date" in section 4); (2) **ultra OFDM** made more robust to echo
+  (the echo beyond the cyclic prefix: section 4's "same idea for OFDM", a longer prefix or a
+  slower variant, measured on E74's rooms); (3) **room OFDM greatly improved and redone**
+  (section 4 item (e): the room OFDM modems redone on the E74 measurements; with "room has
+  no Doppler compensation" in section 2).
+- **Half-duplex link with two-way contact, at the very end** (the author 2026-12-21: its own
+  tab on the main screen): the two sides take turns (call -> answer -> data in blocks ->
+  a receipt "N packets missing" -> only those again: the fountain code makes the receipt a
+  count). To design: TX -> RX turnaround for radios (PTT / VOX tails), who speaks first,
+  collisions and time-outs; the receipt's format (on air: PROTOCOL.md + vector + DECISIONS).
 
 ## 2. Release 1.0
 
@@ -601,7 +614,7 @@ Agreed 2026-11-29: ship first, then grow. Neural modems are in 1.0 as experiment
   repeated: chirp / LoRa (ROADMAP 4: equal to M-FSK except FM), SC-FDE (lowered 2026-12-12).
   Postponed,
   no date: **room-ultra** modems (the plain ultra stay, for outdoors; BCJR already applies
-  to them); **slow echo-resistant OFDM** for rooms (the author: "later, at least
+  to them; moved up to section 1 by the author 2026-12-21); **slow echo-resistant OFDM** for rooms (the author: "later, at least
   simulations"). Live, postponed (the author 2026-12-20, a noisy flat): the balcony and the
   far ends of rooms (fsk64 / room-fsk64 / ultra-fsk64), the audible set in the far small
   room, a quiet repeat of run 40's audible part.
