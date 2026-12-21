@@ -105,7 +105,7 @@ fun FormRow(label: String, labelWidth: Dp = 108.dp, content: @Composable RowScop
 /** A drop-down list 30 dp high (no floating label: the form row names it). */
 @Composable
 fun <T> DeskSelect(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit,
-                   modifier: Modifier = Modifier, enabled: Boolean = true) {
+                   modifier: Modifier = Modifier, enabled: Boolean = true, disabled: Map<T, String> = emptyMap()) {
     var open by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(8.dp)
     Box(modifier) {
@@ -120,8 +120,10 @@ fun <T> DeskSelect(options: List<Pair<T, String>>, selected: T, onSelect: (T) ->
         }
         DropdownMenu(open, { open = false }) {
             options.forEach { (v, text) ->
-                DropdownMenuItem({ Text(text, fontSize = 13.sp) }, { onSelect(v); open = false },
-                    modifier = Modifier.height(32.dp))
+                // a choice that cannot be made is greyed, its reason beside it
+                val why = disabled[v]
+                DropdownMenuItem({ Text(if (why == null) text else "$text · $why", fontSize = 13.sp, maxLines = 1) },
+                    { onSelect(v); open = false }, modifier = Modifier.height(32.dp), enabled = why == null)
             }
         }
     }

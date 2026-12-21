@@ -159,7 +159,9 @@ class StorageGalleryTest {
         runDesktopComposeUiTest(420, 900) {
             setContent { Themed { StorageScreen(false) } }
             waitUntil(timeoutMillis = 10_000) { count("pic.png") > 0 }
+            onNodeWithContentDescription("List").assertDoesNotExist()      // (one toggle: only the view a tap switches TO)
             onNodeWithContentDescription("Grid").performClick(); waitForIdle()
+            onNodeWithContentDescription("Grid").assertDoesNotExist()
             assertEquals("grid", SettingsStore.current.storageView)
             assertTrue(File(org.phonon.app.appDataDir(), "settings.json").readText().contains("\"grid\""), "saved")
             waitUntil(timeoutMillis = 10_000) { ThumbCache.memoryCount() > 0 }

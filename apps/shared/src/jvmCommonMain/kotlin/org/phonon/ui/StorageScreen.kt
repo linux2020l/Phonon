@@ -259,20 +259,21 @@ private fun Filters(all: List<StorageModel.Item>, kind: StorageModel.Kind?, part
             Text(tr(sort.label) + if (sort == StorageModel.Sort.Oldest) " ↑" else " ↓", fontSize = 13.sp, color = t.accent,
                 fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
         }
-        Row(Modifier.padding(start = 2.dp).clip(RoundedCornerShape(10.dp)).border(1.dp, t.line, RoundedCornerShape(10.dp))) {
-            ViewButton(Ico.Rows, tr("List"), !grid) { onView("list") }
-            ViewButton(Ico.Grid, tr("Grid"), grid) { onView("grid") }
-        }
+        // ONE toggle (was two buttons, 68 dp: the chips got 34 dp back on a 420 dp phone). Like
+        // Files and Photos on Android it shows the icon of the view a tap switches TO (a grid
+        // while the list is shown), and says so to the screen reader ("Grid" / "List").
+        val to = if (grid) "list" else "grid"
+        ViewButton(if (grid) Ico.Rows else Ico.Grid, tr(if (grid) "List" else "Grid")) { onView(to) }
     }
 }
 
 @Composable
-private fun ViewButton(ico: Ico, desc: String, on: Boolean, onClick: () -> Unit) {
+private fun ViewButton(ico: Ico, desc: String, onClick: () -> Unit) {
     val t = tok()
-    Box(Modifier.size(width = 34.dp, height = 32.dp).background(if (on) t.accentSoft else androidx.compose.ui.graphics.Color.Transparent)
-        .clickable(onClickLabel = desc, onClick = onClick).semantics { contentDescription = desc; selected = on },
+    Box(Modifier.size(width = 36.dp, height = 34.dp).clip(RoundedCornerShape(10.dp))
+        .clickable(onClickLabel = desc, onClick = onClick).semantics { contentDescription = desc },
         contentAlignment = Alignment.Center) {
-        Icon2(ico, Modifier.size(18.dp), if (on) t.accent else t.muted)
+        Icon2(ico, Modifier.size(18.dp), t.accent)
     }
 }
 

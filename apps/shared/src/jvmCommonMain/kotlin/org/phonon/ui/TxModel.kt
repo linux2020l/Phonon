@@ -260,8 +260,47 @@ object TxModel {
      *  choice itself is kept for the other modems). */
     fun shownSizeIdx(): Int {
         val i = if (sizeIdx < 0) defaultSize else sizeIdx
-        return if (mlModem() && !fitsMl(i)) sizes.indices.filter(::fitsMl).maxByOrNull { sizes[it].second.first } ?: i else i
+        if (mlModem() && !fitsMl(i)) return sizes.indices.filter(::fitsMl).maxByOrNull { sizes[it].second.first } ?: i
+        // a chosen size this picture cannot be sent at on this modem / device: the largest that can
+        val off = sizeDisabled()
+        return if (i in off) sizes.indices.filter { it !in off }.maxByOrNull { sizes[it].second.first } ?: i else i
     }
+
+    /**
+     * The sizes of the list that cannot be chosen now, each with its reason (shown greyed in the
+     * list, not hidden: the author, 2026-12-21, after "not enough memory" came seconds into an
+     * encode of a 6000 x 4000 photo). What is sent has at most [org.phonon.app.Pictures.pixelBudget]
+     * pixels (the heap / 24), and the analog line scan at most the receiver's cap
+     * ([org.phonon.app.Pictures.ANALOG_MAX_PIXELS]). The pixels are estimated from the picture's
+     * (edited) size and the box. An ML modem's list is cut to 480p instead; SSTV has its own size.
+     */
+    fun sizeDisabled(): Map<Int, String> {
+        if (content != "picture" || modem.startsWith("sstv-") || mlModem()) return emptyMap()
+        val (ow, oh) = editedDims() ?: return emptyMap()
+        val budget = org.phonon.app.Pictures.pixelBudget()
+        val analog = modem.endsWith("-analog")
+        return sizes.indices.mapNotNull { i ->
+            val (bw, bh) = sizes[i].second
+            val n = org.phonon.app.Pictures.sentPixels(ow, oh, bw, bh)
+            when {
+                analog && n > org.phonon.app.Pictures.ANALOG_MAX_PIXELS -> i to tr("too large for the analog line scan (up to 4.2 Mpx)")
+                n > budget -> i to trf("too large for this device's memory (up to %d Mpx)", budget / 1_000_000)
+                else -> null
+            }
+        }.toMap()
+    }
+
+    /** The picture's size after the edit; read from the file's header once per picture and edit
+     *  (the list asks on every redraw). */
+    private fun editedDims(): Pair<Int, Int>? {
+        val img = image ?: return null
+        val c = dimsCache
+        if (c != null && c.first === img && c.second == edit) return c.third
+        val d = org.phonon.app.Pictures.editedBounds(img, edit)
+        dimsCache = Triple(img, edit, d)
+        return d
+    }
+    private var dimsCache: Triple<ByteArray, org.phonon.app.PicEdit, Pair<Int, Int>?>? = null
     val defaultSize: Int by lazy { sizes.indexOfFirst { it.first.endsWith("(default)") }.coerceAtLeast(0) }
 
     /** Our modems (by raw bit rate, fastest first) and the 40 SSTV modes, by family. */
@@ -528,7 +567,7 @@ object TxModel {
         s.leadInMs / 1000.0, s.endSound)
 
     /** How a picture is sent, as the settings are now. */
-    private fun pictureSettings() = PictureSettings(mode, sizes[if (sizeIdx < 0) defaultSize else sizeIdx].second,
+    private fun pictureSettings() = PictureSettings(mode, sizes[shownSizeIdx()].second,
         quality.toInt(), grey, stamp(), dark.toInt(), clean)
 
     /** What the queue sends with: the settings as they are when Send queue is pressed. */
@@ -575,7 +614,7 @@ object TxModel {
                     "picture" -> {
                         val img = image ?: return@submit
                         val neural = org.phonon.app.Neural.isNeural(modem)
-                        val o = pictureSettings().encode(tx, img, modem, edit)
+                        val o = pictureSettings().encode(tx, img, modem, edit, keep = true)
                         // (the preview is made at display size already: Pictures.encodePicture)
                         val pic = PlatformImages.decode(o.previewPng())?.let { PlatformImages.imageBitmap(it) }
                         val orig = o.orig!!
@@ -600,6 +639,7 @@ object TxModel {
                     else -> {
                         val isText = content == "text"
                         val isVoice = content == "voice"
+                        org.phonon.app.Pictures.releaseMaster()      // (not a picture any more: its pixels go)
                         val data = when { isText -> text.toByteArray(Charsets.UTF_8); isVoice -> voice; else -> file } ?: return@submit
                         if (data.isEmpty()) return@submit
                         val o = tx.encodeFile(data,
@@ -941,6 +981,7 @@ object TxModel {
     /** A new picture to send: no edit yet; the crop editor opens if Settings ask for it. */
     fun setImage(bytes: ByteArray, name: String, crop: Boolean = SettingsStore.current.cropAfterPick) {
         autoCard = false
+        org.phonon.app.Pictures.releaseMaster()      // (the old picture's decoded master)
         image = bytes
         imageName = name
         edit = org.phonon.app.PicEdit()

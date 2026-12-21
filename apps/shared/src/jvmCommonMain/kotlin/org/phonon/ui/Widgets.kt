@@ -107,11 +107,11 @@ fun AppTextButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: B
                   content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) =
     androidx.compose.material3.TextButton(onClick, modifier, enabled, BTN_SHAPE, content = content)
 
-/** A drop-down list (the mockup's select). */
+/** A drop-down list (the mockup's select). [disabled]: options that are listed but cannot be chosen, with the reason. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun <T> Dropdown(label: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit,
-                 enabled: Boolean = true) {
+                 enabled: Boolean = true, disabled: Map<T, String> = emptyMap()) {
     var open by remember { mutableStateOf(false) }
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val style = androidx.compose.material3.LocalTextStyle.current
@@ -133,7 +133,11 @@ fun <T> Dropdown(label: String, options: List<Pair<T, String>>, selected: T, onS
                 modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled))
             ExposedDropdownMenu(expanded = open && enabled, onDismissRequest = { open = false }) {
                 options.forEach { (v, text) ->
-                    DropdownMenuItem(text = { Text(text) }, onClick = { onSelect(v); open = false })
+                    // a choice that cannot be made is shown greyed with its reason under it
+                    val why = disabled[v]
+                    DropdownMenuItem(text = { Column { Text(text)
+                        if (why != null) Text(why, style = MaterialTheme.typography.labelSmall) } },
+                        onClick = { onSelect(v); open = false }, enabled = why == null)
                 }
             }
         }

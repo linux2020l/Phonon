@@ -61,7 +61,7 @@ fun CropEditor(bytes: ByteArray, frame: Modifier = Modifier.fillMaxWidth().aspec
     val view by produceState<ImageBitmap?>(null, bytes, draft.rot, draft.flipH, draft.flipV) {
         val e = draft
         value = withContext(Dispatchers.Default) {
-            runCatching { Pictures.editorView(bytes, e)?.let { PlatformImages.imageBitmap(it) } }.getOrNull()
+            runCatching { Pictures.editorView(bytes, e, keep = true)?.let { PlatformImages.imageBitmap(it) } }.getOrNull()
         }
     }
     // frame: the picture's box (a phone: 4:3 across the width; the PC: what is left above the controls)

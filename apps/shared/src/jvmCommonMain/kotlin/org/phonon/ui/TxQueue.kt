@@ -137,11 +137,11 @@ class PictureSettings(val mode: String, val box: Pair<Int, Int>, val quality: In
                       val dark: Int = 15, val clean: Boolean = false) {
     /** Makes the picture [tx]'s content. (A neural one: its own preview comes later, if asked for.) */
     fun encode(tx: CoreTransmitter, bytes: ByteArray, modem: String,
-               edit: org.phonon.app.PicEdit = org.phonon.app.PicEdit()): org.phonon.app.ContentSet {
+               edit: org.phonon.app.PicEdit = org.phonon.app.PicEdit(), keep: Boolean = false): org.phonon.app.ContentSet {
         val (cols, rows) = when (mode) { "tiles", "hybrid" -> 2 to 2; "strips" -> 1 to 4; else -> 1 to 1 }
         return org.phonon.app.Pictures.encodePicture(tx, bytes, mode, cols, rows, box.first, box.second, quality, grey,
             modem, edit, stamp, deferNeuralPreview = org.phonon.app.Neural.isNeural(modem),
-            dark = dark, clean = clean)
+            dark = dark, clean = clean, keep = keep)
     }
 }
 

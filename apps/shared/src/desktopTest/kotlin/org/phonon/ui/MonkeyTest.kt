@@ -132,7 +132,15 @@ class MonkeyTest {
         if (clickable.isEmpty()) { log += "$i: nothing to click"; return }
         val n = clickable[rnd.nextInt(clickable.size)]
         log += "$i: click ${label(n)}"
-        onAllNodes(SemanticsMatcher("node ${n.id}") { it.id == n.id })[0].performClick()
+        try {
+            onAllNodes(SemanticsMatcher("node ${n.id}") { it.id == n.id })[0].performClick()
+        } catch (e: AssertionError) {
+            // the element left between choosing it and the click (Storage reads its folders again
+            // on a worker thread right after the screen opens, and a chip of a kind with nothing
+            // left goes): a user's finger meets the same, and nothing is wrong. Anything else fails.
+            if (e.message?.contains("Can't retrieve node") != true) throw e
+            log += "$i:   (it was gone)"
+        }
     }
 
     /** Not on the deny list, not a web link (it would open the browser), not a screen's tab

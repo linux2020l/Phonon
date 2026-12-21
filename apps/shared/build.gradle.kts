@@ -93,6 +93,8 @@ tasks.named<Test>("desktopTest") {
     // the big-picture build test (BigBuildTest): -Pbig; 8K pictures need the room
     if (project.hasProperty("big")) systemProperty("phonon.big", "1")
     maxHeapSize = "4g"
+    // BigPicTest runs in its own task with a phone-like heap (bigPicTest below)
+    filter { excludeTestsMatching("org.phonon.app.BigPicTest") }
     // the tests never touch the author's ~/Phonon and ~/.phonon (settings, received
     // pictures, recordings, keys): they get a home of their own, emptied before each run
     // (RxBudgetTest used to save its pictures into the real received folder)
@@ -105,4 +107,28 @@ tasks.named<Test>("desktopTest") {
     // the monkey's length (MonkeyTest): -Pmonkey=N steps per window
     (project.findProperty("monkey") as String?)?.let { systemProperty("phonon.monkey", it) }
     (project.findProperty("monkeySeed") as String?)?.let { systemProperty("phonon.monkey.seed", it) }
+}
+
+// The big-picture test (BigPicTest: camera-sized JPEGs through the Transmit encode path) with a
+// 512 MB heap, a phone's budget, as a task of its own: it takes minutes and desktopTest's 4 GB
+// heap would hide what it checks. Run: .\gradlew.bat :shared:bigPicTest (from apps/).
+val bigPicTest by tasks.registering(Test::class) {
+    group = "verification"
+    description = "BigPicTest with a 512 MB heap"
+    val dt = tasks.getByName<Test>("desktopTest")      // (its classes and classpath, not its run)
+    testClassesDirs = dt.testClassesDirs
+    classpath = dt.classpath
+    dependsOn(buildRustDll)
+    inputs.files(buildRustDll).withPropertyName("coreDll")
+    systemProperty("phonon.native.dir", cargoTarget.resolve("release").path)
+    // -PbigPicHeap=4g: the same run on a PC's heap (what the list offers there; the numbers of the report)
+    val heap = project.findProperty("bigPicHeap") as String?
+    maxHeapSize = heap ?: "512m"
+    if (heap != null) systemProperty("phonon.bigpic.heap", heap)
+    filter { includeTestsMatching("org.phonon.app.BigPicTest") }
+    val testHome = layout.buildDirectory.dir("test-home-bigpic").get().asFile
+    systemProperty("user.home", testHome.path)
+    doFirst { testHome.deleteRecursively(); testHome.mkdirs() }
+    testLogging { showStandardStreams = true }     // the BIGPIC lines are the numbers
+    outputs.upToDateWhen { false }
 }

@@ -225,12 +225,12 @@ object Pictures {
     }
 
     /** The edited picture (turned, mirrored, cropped), decoded at least about w x h. */
-    private fun source(bytes: ByteArray, o: Int, uw: Int, uh: Int, e: PicEdit, w: Int, h: Int): Pixels {
+    private fun source(bytes: ByteArray, o: Int, uw: Int, uh: Int, e: PicEdit, w: Int, h: Int, keep: Boolean): Pixels {
         // the whole picture must be decoded large enough for the CROP to reach w x h
         var nw = kotlin.math.ceil(w / (e.r - e.l).coerceAtLeast(0.01f)).toInt()
         var nh = kotlin.math.ceil(h / (e.b - e.t).coerceAtLeast(0.01f)).toInt()
         if (e.rot and 1 == 1) { val x = nw; nw = nh; nh = x }   // load() thinks in upright terms
-        val p = transform(load(bytes, o, uw, uh, nw, nh), e)
+        val p = transform(load(bytes, o, uw, uh, nw, nh, keep), e)
         if (e.whole) return p
         val x0 = (e.l * p.width).toInt().coerceIn(0, p.width - 1)
         val y0 = (e.t * p.height).toInt().coerceIn(0, p.height - 1)
@@ -239,14 +239,22 @@ object Pictures {
         return p.crop(x0, y0, x1 - x0, y1 - y0)
     }
 
-    /** The picture turned and mirrored but not cropped, at most [maxSide] (the crop editor). */
-    fun editorView(bytes: ByteArray, e: PicEdit, maxSide: Int = 1024): Pixels? {
+    /** The picture turned and mirrored but not cropped, at most [maxSide] (the crop editor).
+     *  [keep]: from (and into) the current picture's master, and the small view itself is kept,
+     *  so a turn or a mirror costs no decode (the editor used to decode the file at full size
+     *  for each: +184..367 MB and 0.4-0.85 s on a 6000 x 4000 / 8000 x 6000 photo). */
+    fun editorView(bytes: ByteArray, e: PicEdit, maxSide: Int = 1024, keep: Boolean = false): Pixels? {
         val (bw, bh) = PlatformImages.bounds(bytes) ?: return null
         val o = PlatformImages.orientation(bytes)
         val (uw, uh) = if (o in 5..8) bh to bw else bw to bh
         val k = minOf(1.0, maxSide.toDouble() / maxOf(uw, uh))
         val (w, h) = maxOf(1, (uw * k).toInt()) to maxOf(1, (uh * k).toInt())
-        return transform(scale(load(bytes, o, uw, uh, w, h), w, h), e.copy(l = 0f, t = 0f, r = 1f, b = 1f))
+        val noCrop = e.copy(l = 0f, t = 0f, r = 1f, b = 1f)
+        if (!keep) return transform(scale(load(bytes, o, uw, uh, w, h, false), w, h), noCrop)
+        val v = view
+        val base = if (v != null && v.bytes === bytes && v.maxSide == maxSide) v.pixels
+            else scale(load(bytes, o, uw, uh, w, h, true), w, h).also { view = View(bytes, maxSide, it) }
+        return transform(base, noCrop)
     }
 
     /** The callsign drawn on (nothing without one). */
@@ -254,36 +262,74 @@ object Pictures {
         if (s == null || s.text.isBlank()) p
         else PlatformImages.drawLabel(p, s.text.trim(), s.corner, maxOf(9f, minOf(p.width, p.height) * s.size))
 
-    /** A photo upright, decoded subsampled by a power of 2 while still at least twice w x h. */
-    private fun load(bytes: ByteArray, o: Int, origW: Int, origH: Int, w: Int, h: Int): Pixels {
+    /**
+     * The "master": the current picture decoded ONCE, upright, subsampled to what the choices
+     * made so far need, and kept (only this one; [keep] = the Transmit screen's own picture,
+     * not a queue item or a thumbnail). Every encode, modem change, auto-grid round and the
+     * crop editor scales from it. A finer decode is made only when a request needs more than
+     * it holds (a bigger size, a smaller crop). Keyed by the bytes' identity: a new picture
+     * replaces it, [releaseMaster] frees it.
+     */
+    private class Master(val bytes: ByteArray, val sample: Int, val pixels: Pixels)
+    private class View(val bytes: ByteArray, val maxSide: Int, val pixels: Pixels)
+    @Volatile private var master: Master? = null
+    @Volatile private var view: View? = null
+
+    /** For tests: how many times a picture file was decoded by [load]. */
+    val masterDecodes = java.util.concurrent.atomic.AtomicInteger()
+
+    fun releaseMaster() { master = null; view = null }
+
+    /** The most pixels one decoded copy may have: the heap / 24 (about three copies of 4 bytes
+     *  at once while scaling and encoding, and room for the rest), 256 MB -> 11 Mpx (4K),
+     *  512 MB -> 22 Mpx. The size list greys out what needs more. */
+    fun pixelBudget(): Long = Runtime.getRuntime().maxMemory() / 24
+
+    /** A photo upright, decoded subsampled by a power of 2 while still at least twice w x h;
+     *  over the memory budget, as coarse as w x h itself allows. */
+    private fun load(bytes: ByteArray, o: Int, origW: Int, origH: Int, w: Int, h: Int, keep: Boolean): Pixels {
         var sample = 1
         while (origW / (2 * sample) >= 2 * w && origH / (2 * sample) >= 2 * h) sample *= 2
+        // memory: coarser while the copy is over the budget, but never below the size asked for
+        val budget = pixelBudget()
+        while (origW.toLong() * origH / (sample.toLong() * sample) > budget && origW / (2 * sample) >= w && origH / (2 * sample) >= h) sample *= 2
+        if (keep) master?.let { if (it.bytes === bytes && it.sample <= sample) return it.pixels }
+        masterDecodes.incrementAndGet()
         val p = PlatformImages.decode(bytes, sample) ?: throw IllegalArgumentException("cannot decode this image")
-        return upright(p, o)
+        val up = upright(p, o)
+        if (keep) { master = Master(bytes, sample, up); view = null }
+        return up
     }
 
     /**
      * Encode the picture to send (kept by [tx] for its build) and describe it: its own
      * size ([ContentSet.orig]), the size sent, the bytes and parts, the preview (PNG: what a
      * receiver sees); analog: with a size line (android_bridge.encode_picture).
+     * [keep]: the picture is the Transmit screen's own: its decoded master is kept for the
+     * next encode ([load]); false for a queue item or a test.
      */
     fun encodePicture(tx: CoreTransmitter, bytes: ByteArray, mode: String, cols: Int, rows: Int, maxW: Int, maxH: Int,
                       quality: Int, grey: Boolean, modem: String, edit: PicEdit = PicEdit(), stamp: Stamp? = null,
-                      deferNeuralPreview: Boolean = false, dark: Int = 15, clean: Boolean = false): ContentSet {
+                      deferNeuralPreview: Boolean = false, dark: Int = 15, clean: Boolean = false,
+                      keep: Boolean = false): ContentSet {
         // One part (object) carries at most MAX_K fountain symbols (packet.MAX_K = 8192): a 4K / 8K
         // picture at a high quality is larger than that in one piece (the author: 8K did not
         // build on some modems). Then the picture goes as tiles, the grid grown until every part
         // fits (at most 15 x 15); [ContentSet.autoGrid] says so.
-        if (inStrips(mode)) {
-            // (the core cuts the stream into parts itself: no grid to grow)
-            return encodePictureOnce(tx, bytes, mode, cols, rows, maxW, maxH, quality, grey, modem, edit, stamp, deferNeuralPreview, dark, clean)
+        // (the core cuts a stream into parts itself: no grid to grow; SSTV, analog and neural
+        // have no parts)
+        if (!isWebpParts(mode, modem)) {
+            return encodePictureOnce(tx, bytes, mode, cols, rows, maxW, maxH, quality, grey, modem, edit, stamp, deferNeuralPreview, dark, clean, keep)
         }
         val limit = runCatching { CorePictures.objectLimit(modem) }.getOrDefault(Long.MAX_VALUE)
         var (m, c, r) = Triple(mode, cols, rows)
         repeat(6) {
-            val out = encodePictureOnce(tx, bytes, m, c, r, maxW, maxH, quality, grey, modem, edit, stamp, deferNeuralPreview)
-            val biggest = out.partSizes().maxOrNull() ?: return out        // SSTV / analog: no parts
+            // each round only re-cuts and re-encodes the tiles from the master (no decode, and
+            // no whole-picture WebP for the core until the grid is settled)
+            val b = buildWebp(bytes, m, c, r, maxW, maxH, quality, grey, edit, stamp, keep)
+            val biggest = b.objects.maxOf { it.size }
             if (biggest <= limit) {
+                val out = finishWebp(tx, b, quality)
                 return if (m == mode && c == cols && r == rows) out else out.copy(autoGrid = c to r)
             }
             if (c >= 15 && r >= 15) return@repeat
@@ -296,14 +342,67 @@ object Pictures {
         throw IllegalArgumentException("too large even as 15×15 tiles: lower the size limit or the quality")
     }
 
-    private fun encodePictureOnce(tx: CoreTransmitter, bytes: ByteArray, mode: String, cols: Int, rows: Int, maxW: Int, maxH: Int,
-                                  quality: Int, grey: Boolean, modem: String, edit: PicEdit, stamp: Stamp?,
-                                  deferNeuralPreview: Boolean, dark: Int = 15, clean: Boolean = false): ContentSet {
+    /** The WebP parts forms: not SSTV, analog or neural (no parts), not a core-made stream. */
+    private fun isWebpParts(mode: String, modem: String) =
+        !modem.startsWith("sstv-") && !modem.endsWith("-analog") && !Neural.isNeural(modem) && !inStrips(mode)
+
+    /** What the picture's edit makes of the file: orientation, the upright size, the edited size. */
+    private class Geometry(val o: Int, val uw: Int, val uh: Int, val ow: Int, val oh: Int)
+
+    private fun geometry(bytes: ByteArray, edit: PicEdit): Geometry {
         val (bw, bh) = PlatformImages.bounds(bytes) ?: throw IllegalArgumentException("cannot decode this image")
         val o = PlatformImages.orientation(bytes)
         val (uw, uh) = if (o in 5..8) bh to bw else bw to bh
         // from here on "the picture" is the edited one (turned, mirrored, cropped)
         val (ow, oh) = editedSize(uw, uh, edit)
+        return Geometry(o, uw, uh, ow, oh)
+    }
+
+    /** The edited size of a picture file, for the size list's memory budget. */
+    fun editedBounds(bytes: ByteArray, edit: PicEdit): Pair<Int, Int>? =
+        runCatching { geometry(bytes, edit).let { it.ow to it.oh } }.getOrNull()
+
+    /** A WebP-parts picture cut and encoded, not yet handed to the core. */
+    private class WebpBuilt(val mode: String, val objects: List<ByteArray>, val layout: LayoutInfo,
+                            val plan: PicturePlan, val pic: Pixels, val w: Int, val h: Int, val orig: List<Int>)
+
+    private fun buildWebp(bytes: ByteArray, mode: String, cols: Int, rows: Int, maxW: Int, maxH: Int, quality: Int,
+                          grey: Boolean, edit: PicEdit, stamp: Stamp?, keep: Boolean): WebpBuilt {
+        val g = geometry(bytes, edit)
+        val plan = CorePictures.picturePlan(g.ow, g.oh, mode, cols, rows, maxW, maxH)
+        val (w, h) = plan.sent[0] to plan.sent[1]
+        val scaled = stamped(scale(source(bytes, g.o, g.uw, g.uh, edit, w, h, keep), w, h), stamp)
+        val pic = if (grey) grey(scaled) else scaled
+        val layout = plan.layout
+        val tiles = layout.boxes.map { b ->
+            PlatformImages.webp(pic.crop(b[0], b[1], b[2] - b[0], b[3] - b[1]), quality)
+        }
+        val objects = if (layout.mode == LAYOUT_PREVIEW) {
+            val ps = layout.preview
+            listOf(PlatformImages.webp(scale(pic, ps[0], ps[1]), plan.previewQuality)) + tiles
+        } else tiles
+        return WebpBuilt(mode, objects, layout, plan, pic, w, h, listOf(g.ow, g.oh))
+    }
+
+    private fun finishWebp(tx: CoreTransmitter, b: WebpBuilt, quality: Int): ContentSet {
+        // the core wants the whole picture as one WebP too (sent as a file when sealed or
+        // signed): made once, here, for the grid that stays
+        val whole = if (b.mode == "whole") b.objects[0] else PlatformImages.webp(b.pic, quality)
+        val info = tx.setPicture(b.objects, whole, b.layout, b.w, b.h)
+        // the preview at display size (decoded subsampled: an 8K picture is never composed
+        // whole in memory a second time just to be shown; C4b)
+        val composed = compose(b.layout, b.objects.withIndex().associate { it.index to it.value }, emptyMap(),
+                               displaySample(b.w, b.h))
+        return info.copy(orig = b.orig, sent = b.plan.sent,
+            preview = composed?.let { Base64.encode(PlatformImages.png(it)) } ?: "")
+    }
+
+    /** SSTV, analog, neural, AV1 and black-and-white pictures (everything but WebP parts). */
+    private fun encodePictureOnce(tx: CoreTransmitter, bytes: ByteArray, mode: String, cols: Int, rows: Int, maxW: Int, maxH: Int,
+                                  quality: Int, grey: Boolean, modem: String, edit: PicEdit, stamp: Stamp?,
+                                  deferNeuralPreview: Boolean, dark: Int, clean: Boolean, keep: Boolean): ContentSet {
+        val g = geometry(bytes, edit)
+        val (o, uw, uh, ow, oh) = listOf(g.o, g.uw, g.uh, g.ow, g.oh)
         val orig = listOf(ow, oh)
         if (modem.startsWith("sstv-")) {
             // classic SSTV: the mode's fixed size, the picture scaled to cover it and centre-cropped
@@ -311,17 +410,19 @@ object Pictures {
             val k = maxOf(w.toDouble() / ow, h.toDouble() / oh)
             val sw = maxOf(w, kotlin.math.ceil(ow * k).toInt())
             val sh = maxOf(h, kotlin.math.ceil(oh * k).toInt())
-            val fitted = stamped(scale(source(bytes, o, uw, uh, edit, sw, sh), sw, sh).crop((sw - w) / 2, (sh - h) / 2, w, h), stamp)
+            val fitted = stamped(scale(source(bytes, o, uw, uh, edit, sw, sh, keep), sw, sh).crop((sw - w) / 2, (sh - h) / 2, w, h), stamp)
             return tx.setSstv(rgbBytes(fitted), modem).copy(orig = orig)
         }
         val neural = Neural.isNeural(modem)
         val analog = modem.endsWith("-analog") || neural
         // neural: at most 480p whatever size is chosen (the networks' memory grows with the
-        // area: the core refuses more; stability plan C2a)
-        val (bw2, bh2) = if (neural) minOf(maxW, 854) to minOf(maxH, 480) else maxW to maxH
+        // area: the core refuses more; stability plan C2a). Analog: at most the receiver's
+        // picture cap (core analog::MAX_PIXELS), whatever the size list says
+        var (bw2, bh2) = if (neural) minOf(maxW, 854) to minOf(maxH, 480) else maxW to maxH
+        if (analog && !neural) { val (cw, ch) = capToPixels(ow, oh, bw2, bh2, ANALOG_MAX_PIXELS); bw2 = cw; bh2 = ch }
         val plan = CorePictures.picturePlan(ow, oh, if (analog || inStrips(mode)) "whole" else mode, cols, rows, bw2, bh2)
         val (w, h) = plan.sent[0] to plan.sent[1]
-        val scaled = stamped(scale(source(bytes, o, uw, uh, edit, w, h), w, h), stamp)
+        val scaled = stamped(scale(source(bytes, o, uw, uh, edit, w, h, keep), w, h), stamp)
         if (neural) {
             // the encoder network (loaded on first use; its file packed with the app)
             if (!Neural.ensure(Neural.netOf(modem) + "_enc"))
@@ -337,27 +438,30 @@ object Pictures {
                 .copy(orig = orig, sent = plan.sent)
         }
         val pic = if (grey) grey(scaled) else scaled
-        if (isAv1(mode)) {
-            // AV1 (codec 3): the core encodes the strips and gives the preview (the stream decoded)
-            return tx.setPictureAv1(rgbBytes(pic), w, h, quality, streamStrips(mode, h), av1Preview(mode))
-                .copy(orig = orig, sent = plan.sent)
-        }
-        val layout = plan.layout
-        val tiles = layout.boxes.map { b ->
-            PlatformImages.webp(pic.crop(b[0], b[1], b[2] - b[0], b[3] - b[1]), quality)
-        }
-        val objects = if (layout.mode == LAYOUT_PREVIEW) {
-            val ps = layout.preview
-            listOf(PlatformImages.webp(scale(pic, ps[0], ps[1]), plan.previewQuality)) + tiles
-        } else tiles
-        val whole = if (mode == "whole") objects[0] else PlatformImages.webp(pic, quality)
-        val info = tx.setPicture(objects, whole, layout, w, h)
-        // the preview at display size (decoded subsampled: an 8K picture is never composed
-        // whole in memory a second time just to be shown; C4b)
-        val composed = compose(layout, objects.withIndex().associate { it.index to it.value }, emptyMap(),
-                               displaySample(w, h))
-        return info.copy(orig = orig, sent = plan.sent,
-            preview = composed?.let { Base64.encode(PlatformImages.png(it)) } ?: "")
+        // AV1 (codec 3): the core encodes the strips and gives the preview (the stream decoded)
+        return tx.setPictureAv1(rgbBytes(pic), w, h, quality, streamStrips(mode, h), av1Preview(mode))
+            .copy(orig = orig, sent = plan.sent)
+    }
+
+    /** The analog line scan's receiver cap on pixels (core analog::MAX_PIXELS = 1 << 22). */
+    const val ANALOG_MAX_PIXELS = 1L shl 22
+
+    /** The sent size of an [ow] x [oh] picture in the box [bw] x [bh] (the core's fit_box and no
+     *  upscaling), as pixels; capped like the header's 1 << 25. An estimate for the size list. */
+    fun sentPixels(ow: Int, oh: Int, bw: Int, bh: Int): Long {
+        val (bx, by) = if ((oh > ow) == (bh > bw)) bw to bh else bh to bw
+        val k = minOf(1.0, bx.toDouble() / ow, by.toDouble() / oh)
+        return minOf((ow * k) * (oh * k), (1L shl 25).toDouble()).toLong()
+    }
+
+    /** The box shrunk (same shape) until the picture sent in it has at most [maxPixels]. */
+    private fun capToPixels(ow: Int, oh: Int, bw: Int, bh: Int, maxPixels: Long): Pair<Int, Int> {
+        val n = sentPixels(ow, oh, bw, bh)
+        if (n <= maxPixels) return bw to bh
+        val k = kotlin.math.sqrt(maxPixels.toDouble() / n) * 0.995        // (a little under: rounding)
+        val (bx, by) = if ((oh > ow) == (bh > bw)) bw to bh else bh to bw
+        val sx = minOf(bx.toDouble(), ow.toDouble()) * k; val sy = minOf(by.toDouble(), oh.toDouble()) * k
+        return if ((oh > ow) == (bh > bw)) maxOf(1, sx.toInt()) to maxOf(1, sy.toInt()) else maxOf(1, sy.toInt()) to maxOf(1, sx.toInt())
     }
 
     /** The AV1 picture modes (codec 3): "av1" whole, "av1-4" / "av1-8" in strips,

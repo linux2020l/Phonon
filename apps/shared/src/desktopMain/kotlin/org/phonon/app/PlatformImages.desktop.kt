@@ -6,7 +6,10 @@ import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.FilterMipmap
+import org.jetbrains.skia.FilterMode
 import org.jetbrains.skia.Image
+import org.jetbrains.skia.MipmapMode
 import org.jetbrains.skia.ImageInfo
 import androidx.compose.ui.graphics.toComposeImageBitmap
 
@@ -23,29 +26,39 @@ actual object PlatformImages {
     actual fun decode(data: ByteArray, sample: Int): Pixels? {
         val c = codec(data) ?: return null
         return try {
-            val info = ImageInfo(c.width, c.height, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL)
-            val bmp = Bitmap().apply { allocPixels(info) }
-            c.readPixels(bmp)
-            fromBitmap(bmp).let { if (sample > 1) shrink(it, sample) else it }
+            if (sample <= 1) {
+                val bmp = Bitmap().apply { allocPixels(ImageInfo(c.width, c.height, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL)) }
+                c.readPixels(bmp)
+                fromBitmap(bmp)
+            } else {
+                fromBitmap(subsampled(c, sample))
+            }
         } catch (e: Exception) {
             null
         }
     }
 
-    /** 1/[s] of the size (ceil, as Android's inSampleSize), each pixel the mean of its s x s
-     *  box. Skia's codec has no subsampled WebP decode; the PC has the memory for the full one. */
-    private fun shrink(p: Pixels, s: Int): Pixels {
-        val (w, h) = (p.width + s - 1) / s to (p.height + s - 1) / s
-        val out = Pixels(w, h)
-        for (y in 0 until h) for (x in 0 until w) {
-            var r = 0; var g = 0; var b = 0; var n = 0
-            for (yy in y * s until minOf(p.height, y * s + s)) for (xx in x * s until minOf(p.width, x * s + s)) {
-                val c = p.argb[yy * p.width + xx]
-                r += (c shr 16) and 255; g += (c shr 8) and 255; b += c and 255; n++
-            }
-            out.argb[y * w + x] = (0xFF shl 24) or ((r / n) shl 16) or ((g / n) shl 8) or (b / n)
+    /**
+     * 1/[s] of the size (ceil, as Android's inSampleSize) WITHOUT the full picture in the Java
+     * heap. First the codec itself (a JPEG decodes at 1/2, 1/4, 1/8 by its DCT: fast and small);
+     * a format or scale it cannot do is decoded full into NATIVE memory (not counted in the
+     * heap: an 8000 x 6000 picture was +367 MB of Java arrays for a 480p preview) and scaled
+     * down there by Skia; only the small result reaches the heap.
+     */
+    private fun subsampled(c: Codec, s: Int): Bitmap {
+        val (w, h) = (c.width + s - 1) / s to (c.height + s - 1) / s
+        val small = Bitmap().apply { allocPixels(ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL)) }
+        if (s in setOf(2, 4, 8)) {
+            if (runCatching { c.readPixels(small) }.isSuccess) return small
         }
-        return out
+        val full = Bitmap().apply { allocPixels(ImageInfo(c.width, c.height, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL)) }
+        c.readPixels(full)
+        // a mean of the box under each pixel (mipmaps do it for a power-of-2 step)
+        val src = full.peekPixels() ?: throw IllegalStateException("no pixels")
+        val dst = small.peekPixels() ?: throw IllegalStateException("no pixels")
+        if (!src.scalePixels(dst, FilterMipmap(FilterMode.LINEAR, MipmapMode.NEAREST))) throw IllegalStateException("cannot scale")
+        full.close()
+        return small
     }
 
     // Skia's EncodedOrigin starts with UNUSED (ordinal 0), so TOP_LEFT's ordinal IS the EXIF
@@ -101,13 +114,21 @@ actual object PlatformImages {
         return img.encodeToData(fmt, quality)?.bytes ?: throw IllegalStateException("Skia cannot encode $fmt")
     }
 
+    /** The bitmap as [Pixels], read in bands of rows: one ByteArray of the whole size beside the
+     *  IntArray (3 x 4 bytes a pixel in all) was most of the heap peak of a big picture. */
     private fun fromBitmap(bmp: Bitmap): Pixels {
         val (w, h) = bmp.width to bmp.height
-        val bytes = bmp.readPixels(ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL), w * 4, 0, 0)
-            ?: throw IllegalStateException("cannot read pixels")
-        return Pixels(w, h, IntArray(w * h) { i ->
-            (bytes[4 * i].toInt() and 255) or ((bytes[4 * i + 1].toInt() and 255) shl 8) or
-                ((bytes[4 * i + 2].toInt() and 255) shl 16) or ((bytes[4 * i + 3].toInt() and 255) shl 24)
-        })
+        val out = IntArray(w * h)
+        val band = maxOf(1, (1 shl 20) / w)                      // ~4 MB of bytes at a time
+        var y = 0
+        while (y < h) {
+            val rows = minOf(band, h - y)
+            val bytes = bmp.readPixels(ImageInfo(w, rows, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL), w * 4, 0, y)
+                ?: throw IllegalStateException("cannot read pixels")
+            val bb = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asIntBuffer()
+            bb.get(out, y * w, w * rows)                         // BGRA in memory = 0xAARRGGBB little endian
+            y += rows
+        }
+        return Pixels(w, h, out)
     }
 }

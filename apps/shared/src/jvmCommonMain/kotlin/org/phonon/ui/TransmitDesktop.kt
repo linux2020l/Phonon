@@ -312,13 +312,13 @@ private fun TxContentSettings() {
         if (t.modem.startsWith("sstv-")) { Hint(tr("SSTV: the mode fixes size and quality; the picture is cropped to fit.")); return@Panel }
         if (t.modem.endsWith("-ml")) {
             FormRow(tr("Size limit")) {
-                DeskSelect(t.sizeChoices(), t.shownSizeIdx(), { t.sizeIdx = it }, Modifier.weight(1f))
+                DeskSelect(t.sizeChoices(), t.shownSizeIdx(), { t.sizeIdx = it }, Modifier.weight(1f), disabled = t.sizeDisabled())
             }
             Hint(tr("ML modem: the network sets the quality; the picture is cropped to multiples of 16. Larger pictures take longer to encode and decode."))
             return@Panel
         }
         FormRow(tr("Size limit")) {
-            DeskSelect(t.sizeChoices(), t.shownSizeIdx(), { t.sizeIdx = it }, Modifier.weight(1f))
+            DeskSelect(t.sizeChoices(), t.shownSizeIdx(), { t.sizeIdx = it }, Modifier.weight(1f), disabled = t.sizeDisabled())
         }
         // the picture's form as three choices (TxModel.setPictureForm); what a codec does not
         // have stays in place, dimmed and inert (RULES 5)

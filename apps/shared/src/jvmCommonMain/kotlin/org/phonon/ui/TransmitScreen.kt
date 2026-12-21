@@ -336,10 +336,10 @@ private fun TxContent(wide: Boolean = false) {
                     AppOutlinedButton(onClick = { t.keepForLater() }, enabled = img != null) { Text(tr("Keep for later")) }
                 }
                 if (t.modem.endsWith("-ml")) {
-                    Dropdown(tr("Size limit"), t.sizeChoices(), t.shownSizeIdx(), { t.sizeIdx = it })
+                    Dropdown(tr("Size limit"), t.sizeChoices(), t.shownSizeIdx(), { t.sizeIdx = it }, disabled = t.sizeDisabled())
                     Hint(tr("ML modem: the network sets the quality; the picture is cropped to multiples of 16. Larger pictures take longer to encode and decode."))
                 } else if (!t.modem.startsWith("sstv-")) {
-                    Dropdown(tr("Size limit"), t.sizeChoices(), t.shownSizeIdx(), { t.sizeIdx = it })
+                    Dropdown(tr("Size limit"), t.sizeChoices(), t.shownSizeIdx(), { t.sizeIdx = it }, disabled = t.sizeDisabled())
                     if (!t.analogLike) PictureForm()
                     if (t.bw && !t.analogLike) {
                         // in the places of Quality and Greyscale, which black and white has no use for
