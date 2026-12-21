@@ -40,7 +40,7 @@ class MonkeyTest {
 
     /** Texts never pressed: sound out, microphone, the language. */
     private val deny = setOf(
-        "Transmit", "Transmit (beacon)", "Send more", "Self-test: listen while sending", "Self-test (this device)",
+        "Transmit", "Transmit (beacon)", "Send more", "Self-test: listen while sending", "Self-test",
         "Listen", "●  Record", "▶  Play", "▶  Play voice message", "▶", "Play probe", "Record probe",
         "Українська",
         // the system clipboard is the author's: never written by a test

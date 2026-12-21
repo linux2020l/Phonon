@@ -143,6 +143,26 @@ object StorageModel {
         }
     }
 
+    private val DATED = Regex("^\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2}_(.+)$")
+    private val OWN_PICTURE = Regex("(_complete|_partial_\\d+of\\d+)( \\(\\d+\\))?\\.\\w+$|^sstv-")
+
+    /**
+     * What a card calls an item. The receiver's own names are a date, a size and a modem, all
+     * of which stand on the lines below, so the name was only cut in the middle: a picture, a
+     * message and a voice message are called by their kind instead. A file's name came over
+     * the air: it is shown, without the date put in front. Any other name (the user's own
+     * file) stays as it is. An opened card shows the whole file name.
+     */
+    fun title(name: String, kind: Kind): String {
+        val rest = DATED.find(name)?.groupValues?.get(1) ?: return name
+        return when {
+            kind == Kind.Picture && OWN_PICTURE.containsMatchIn(rest) -> tr("Picture")
+            kind == Kind.Message && rest.startsWith("message") -> tr("Message")
+            kind == Kind.Voice && rest.startsWith("voice_") -> tr("Voice")
+            else -> rest
+        }
+    }
+
     /** The received folder's files (not its hidden ones: .meta, a half-written ".tmp"). */
     fun scanReceived(dir: File): List<Item> =
         (dir.listFiles() ?: emptyArray()).filter { it.isFile && !it.name.startsWith(".") }.map { f ->

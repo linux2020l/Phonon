@@ -245,4 +245,18 @@ class RecordingsLimitTest {
         assertEquals("", StorageModel.shortLine(""))
         assertEquals("1920×1080", StorageModel.dims(1920 to 1080))
     }
+
+    /** A card's name: the kind for the receiver's own names, a file's real name without the date. */
+    @Test fun cardTitles() {
+        val d = "2026-12-21_22-06-30_"
+        fun t(name: String, k: StorageModel.Kind) = StorageModel.title(name, k)
+        assertEquals("Picture", t(d + "1920x1080_narrow-16qam_partial_1of2.png", StorageModel.Kind.Picture))
+        assertEquals("Picture", t(d + "640x480_ultra-16qam_complete (1).webp", StorageModel.Kind.Picture))
+        assertEquals("Picture", t(d + "sstv-robot36.png", StorageModel.Kind.Picture))
+        assertEquals("Message", t(d + "message.txt", StorageModel.Kind.Message))
+        assertEquals("Voice", t(d + "voice_20261221_220000.opus", StorageModel.Kind.Voice))
+        assertEquals("report.pdf", t(d + "report.pdf", StorageModel.Kind.File), "a file's name came over the air")
+        assertEquals("cat.png", t(d + "cat.png", StorageModel.Kind.Picture), "not the receiver's own name")
+        assertEquals("my photo.png", t("my photo.png", StorageModel.Kind.Picture), "the user's own file")
+    }
 }

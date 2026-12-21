@@ -27,13 +27,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.serialization.json.JsonObject
@@ -65,29 +68,47 @@ private fun ChannelMeasure() {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             // the page's two main actions, side by side, as large: Record in the accent (receiving),
             // Play in the "on air" orange of Transmit and Stop (the author, 2026-12-20)
-            AppButton(enabled = !busy, onClick = { c.record() }, modifier = Modifier.weight(1f).height(52.dp)) {
-                Text(tr("Record probe"), fontSize = 16.sp) }
-            AppButton(enabled = !busy, onClick = { c.play() }, modifier = Modifier.weight(1f).height(52.dp),
+            AppButton(enabled = !busy, onClick = { c.record() }, modifier = Modifier.weight(1f).height(52.dp), contentPadding = TIGHT) {
+                OneLine(tr("Record probe"), 16.sp) }
+            AppButton(enabled = !busy, onClick = { c.play() }, modifier = Modifier.weight(1f).height(52.dp), contentPadding = TIGHT,
                 colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = LocalSignal.current.air,
-                    contentColor = androidx.compose.ui.graphics.Color(0xFF1A0B00))) { Text(tr("Play probe"), fontSize = 16.sp) }
+                    contentColor = androidx.compose.ui.graphics.Color(0xFF1A0B00))) { OneLine(tr("Play probe"), 16.sp) }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AppOutlinedButton(enabled = !busy, onClick = { c.record(self = true) }) { Text(tr("Self-test (this device)")) }
-            AppOutlinedButton(enabled = !busy, onClick = { c.openRecording() }) { Text(tr("Open recording")) }
-        }
-        // always there, greyed out when not in use (RULES 5): these buttons and the notes used
-        // to come and go in the middle of the card; the notes now have their lines at its end
+        // the other four in two even rows (on a phone "Open recording" wrapped to two lines and
+        // made its row uneven); always there, greyed out when not in use (RULES 5)
         val recording = c.state == "recording"
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AppButton(enabled = recording && c.seconds > ChannelModel.PROBE_S, onClick = { c.analyse() }) { Text(tr("Analyse now")) }
-            AppOutlinedButton(enabled = recording || c.state == "playing", onClick = { c.cancel() }) { Text(tr("Stop")) }
+            AppOutlinedButton(enabled = !busy, onClick = { c.record(self = true) }, modifier = Modifier.weight(1f), contentPadding = TIGHT) { OneLine(tr("Self-test")) }
+            AppOutlinedButton(enabled = !busy, onClick = { c.openRecording() }, modifier = Modifier.weight(1f), contentPadding = TIGHT) { OneLine(tr("Open recording")) }
         }
-        Hint(tr("Self-test: this device's own speaker to its own microphone (a rough look). The speaker and level are Transmit's (Speaker) and Settings' (Audio)."))
-        Text(if (recording || c.state == "self") String.format(Locale.US, "Recording %.0f s · input %s", c.seconds,
-            c.level?.let { String.format(Locale.US, "%.0f dBFS", it) } ?: "–") else "", fontWeight = FontWeight.SemiBold, maxLines = 1)
-        Text(c.note, fontSize = 13.sp, minLines = 2)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AppButton(enabled = recording && c.seconds > ChannelModel.PROBE_S, onClick = { c.analyse() }, modifier = Modifier.weight(1f), contentPadding = TIGHT) { OneLine(tr("Analyse now")) }
+            AppOutlinedButton(enabled = recording || c.state == "playing", onClick = { c.cancel() }, modifier = Modifier.weight(1f), contentPadding = TIGHT) { OneLine(tr("Stop")) }
+        }
+        // the self-test's hint and the status share one place: the status needs its lines kept
+        // (RULES 5), and while there is none they were an empty hole. The hint is always laid
+        // out, only not drawn (nor read aloud) under a status, so the card's height never changes.
+        val level = recording || c.state == "self"
+        val status = level || c.note.isNotEmpty()
+        Box {
+            Box(if (status) Modifier.alpha(0f).clearAndSetSemantics { } else Modifier) {
+                Hint(tr("Self-test: this device's own speaker to its own microphone (a rough look), with the output and level set on Transmit and in Settings."))
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(if (level) String.format(Locale.US, "Recording %.0f s · input %s", c.seconds,
+                    c.level?.let { String.format(Locale.US, "%.0f dBFS", it) } ?: "–") else "", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(c.note, fontSize = 13.sp, minLines = 2)
+            }
+        }
     }
 }
+
+/** Less room at the sides than a button's own 24 dp: two in a row fit a phone in both languages. */
+private val TIGHT = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+
+@Composable
+private fun OneLine(text: String, size: androidx.compose.ui.unit.TextUnit = androidx.compose.ui.unit.TextUnit.Unspecified) =
+    Text(text, fontSize = size, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
 
 /** The verdict: the modems this path carries, fastest first among the safe ones. */
 @Composable

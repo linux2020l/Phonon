@@ -129,6 +129,42 @@ class StorageScreenTest {
         }
     }
 
+    /** The receiver's own long names: a closed card says the kind, an opened one the whole name. */
+    @Test
+    fun closedCardsShowShortNames() = runDesktopComposeUiTest(420, 1000) {
+        val name = "2026-12-21_22-11-13_message.txt"
+        File(rx, name).writeText("Hello")
+        File(rx, "2026-12-21_22-12-00_report.pdf").writeText("x")
+        setContent { Themed { StorageScreen(false) } }
+        listed("report.pdf")
+        fun exact(t: String) = onAllNodes(hasText(t), useUnmergedTree = true).fetchSemanticsNodes(false).size
+        assertTrue(exact("Message") > 0 && exact("report.pdf") > 0, "short names")
+        assertTrue(exact(name) == 0, "not the whole name")
+        shot(onRoot().captureToImage(), "storage_titles_narrow_en.png")
+        onNode(hasText("Message"), useUnmergedTree = true).performClick(); waitForIdle()
+        assertTrue(exact(name) > 0, "the whole name once opened")
+        shot(onRoot().captureToImage(), "storage_titles_open_narrow_en.png")
+    }
+
+    /** Channel's buttons: whole words on a phone, in both languages. */
+    @Test
+    fun channelButtonsFitAPhone() {
+        for (lang in listOf("en", "uk")) runDesktopComposeUiTest(384, 900) {
+            Lang.code = lang
+            setContent { Themed { ChannelScreen(false) } }
+            waitForIdle()
+            shot(onRoot().captureToImage(), "channel_narrow_$lang.png")
+            for (t in listOf("Record probe", "Play probe", "Self-test", "Open recording", "Analyse now", "Stop")) {
+                val out = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                val node = onNode(hasText(tr(t)), useUnmergedTree = true).fetchSemanticsNode()
+                node.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(out)
+                // (a cut text is laid out narrower than its own natural width)
+                val need = out.single().multiParagraph.intrinsics.maxIntrinsicWidth
+                assertTrue(need <= node.size.width + 1f, "$lang: ${tr(t)} is cut: needs $need, has ${node.size.width}")
+            }
+        }
+    }
+
     @Test
     fun ukrainianScreensForLookingAt() {
         for ((wide, w) in listOf(false to 420, true to 1400)) runDesktopComposeUiTest(w, 1000) {

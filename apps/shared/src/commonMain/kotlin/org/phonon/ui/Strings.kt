@@ -327,10 +327,10 @@ val UK: Map<String, String> = mapOf(
     // Channel
     "Measure the sound path" to "Виміряти шлях звуку",
     "The probe is 12.8 s of tones and a sweep. Put the two devices as you will use them (radio, room, cable), then: on the receiving one Record probe, on the sending one Play probe." to
-        "Пробний сигнал — 12,8 с тонів і розгортки. Поставте пристрої так, як працюватимете (радіо, кімната, кабель), тоді на приймальному натисніть «Записати пробний», а на передавальному — «Відтворити пробний».",
-    "Record probe" to "Записати пробний",
-    "Play probe" to "Відтворити пробний",
-    "Self-test (this device)" to "Самоперевірка (цей пристрій)",
+        "Пробний сигнал — 12,8 с тонів і розгортки. Поставте пристрої так, як працюватимете (радіо, кімната, кабель), тоді на приймальному натисніть «Записати пробу», а на передавальному — «Відтворити пробу».",
+    "Record probe" to "Записати пробу",
+    "Play probe" to "Відтворити пробу",
+    "Self-test" to "Самоперевірка",
     "Open recording" to "Відкрити запис",
     "Analyse now" to "Аналізувати зараз",
     "Cancel" to "Скасувати",
@@ -340,8 +340,8 @@ val UK: Map<String, String> = mapOf(
     "The output \"%s\" is not connected: the sound would go to the system's default output." to "Вихід «%s» не підключено: звук піде на системний вихід за замовчуванням.",
     "The media volume is 0: nothing would be heard." to "Гучність медіа на 0: нічого не буде чути.",
     "%.0f ms of sound lost: the app fell behind" to "%.0f мс звуку втрачено: застосунок не встигав",
-    "Self-test: this device's own speaker to its own microphone (a rough look). The speaker and level are Transmit's (Speaker) and Settings' (Audio)." to
-        "Самоперевірка: власний динамік пристрою до його ж мікрофона (груба оцінка). Динамік і рівень беруться з Передачі (Динамік) і Налаштувань (Аудіо).",
+    "Self-test: this device's own speaker to its own microphone (a rough look), with the output and level set on Transmit and in Settings." to
+        "Самоперевірка: власний динамік пристрою до його ж мікрофона (груба оцінка); вихід і рівень — як у Передачі та Налаштуваннях.",
     "Playing the probe (12.8 s)…" to "Відтворюю пробний сигнал (12,8 с)…",
     "Probe played. The other device analyses its recording." to "Пробний сигнал відіграно. Інший пристрій аналізує свій запис.",
     "Analysing…" to "Аналізую…",

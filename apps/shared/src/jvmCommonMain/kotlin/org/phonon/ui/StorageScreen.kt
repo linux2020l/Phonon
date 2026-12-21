@@ -315,15 +315,16 @@ private fun NoteLine() {
 }
 
 /** The name, then time · size · (a picture) its pixels · partial %, the modem and code with the
- *  SNR, the signer (a card, the viewer). [showDims] false: the caller shows the pixels itself. */
+ *  SNR, the signer (a card, the viewer). [showDims] false: the caller shows the pixels itself.
+ *  [short]: a closed card, [StorageModel.title] instead of the whole file name (one line both). */
 @Composable
 internal fun ItemInfo(it: StorageModel.Item, fg: Color, muted: Color, receiverLines: Int, showName: Boolean = true,
-                      showDims: Boolean = true) {
+                      showDims: Boolean = true, short: Boolean = false) {
     val t = tok()
     val dims = if (showDims) pictureSize(it) else null
     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
         // one line, the middle cut (the end says modem and complete / partial); never wrapped mid-word
-        if (showName) Text(it.name, style = monoStyle(12, color = fg), maxLines = 1, softWrap = false,
+        if (showName) Text(if (short) StorageModel.title(it.name, it.kind) else it.name, style = monoStyle(12, color = fg), maxLines = 1, softWrap = false,
             overflow = TextOverflow.MiddleEllipsis)
         // (a partial one: this line in amber and a badge on its thumb; the word did not fit on a phone)
         Text(stamp(it.time) + " · " + StorageModel.size(it.bytes) + (dims?.let { d -> " · " + StorageModel.dims(d) } ?: ""),
@@ -366,7 +367,8 @@ private fun ItemCard(it: StorageModel.Item, expanded: Boolean, chosen: Boolean, 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box { Thumb(it, 72); if (!it.complete) PartBadge(it, Modifier.align(Alignment.TopStart)) }
             // (an opened card shows the receiver's line on two lines: it was cut)
-            Box(Modifier.weight(1f)) { ItemInfo(it, t.fg, t.muted, receiverLines = if (expanded || chosen) 2 else 1) }
+            Box(Modifier.weight(1f)) { ItemInfo(it, t.fg, t.muted, receiverLines = if (expanded || chosen) 2 else 1,
+                short = !expanded && !chosen) }
             if (selected) Icon2(Ico.Check, Modifier.size(24.dp), t.accent)
         }
         if (expanded) Detail(it, big = false, outbox, onOpen) { }
@@ -385,7 +387,7 @@ private fun GridCell(it: StorageModel.Item, chosen: Boolean, selected: Boolean, 
         .combinedClickable(onLongClickLabel = tr("Choose several"), onLongClick = onLong, onClick = onTap)
         .semantics { contentDescription = it.name }) {
         ThumbBox(it, Modifier.fillMaxSize(), 40, round = false)
-        if (it.kind != StorageModel.Kind.Picture) Text(it.name, Modifier.align(Alignment.BottomCenter)
+        if (it.kind != StorageModel.Kind.Picture) Text(StorageModel.title(it.name, it.kind), Modifier.align(Alignment.BottomCenter)
             .fillMaxWidth().padding(horizontal = 4.dp, vertical = 3.dp), style = monoStyle(10, color = t.muted), maxLines = 1,
             softWrap = false, overflow = TextOverflow.MiddleEllipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         // a picture's pixels in the corner (the author, 2026-12-21), on a dark patch to read on any picture
