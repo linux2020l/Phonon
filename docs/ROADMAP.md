@@ -203,7 +203,8 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
   (section 4 item (e): the room OFDM modems redone on the E74 measurements; with "room has
   no Doppler compensation" in section 2). **Simulated 2026-12-22** (DESIGN E77, E78): (1) only
   room-fsk64 is worth it in the ultra band; (2) 32 + 80 ms (same airtime) or 45 + 80 ms
-  instead of 16 + 40; both are on-air changes and wait for the author; (3) first step done,
+  instead of 16 + 40: **both done** as ultra-room-fsk64 and ultra-room-bpsk / -qpsk / -16qam
+  (TX-27 / RX-50, DECISIONS B24, DESIGN E80; left: live); (3) first step done,
   receiver only (RX-48, DECISIONS B22: a timing fault); left: Doppler compensation (nothing
   of room's OFDM survives a moving phone), 16qam's 5-10 dB of late echo.
 - **Half-duplex link with two-way contact, at the very end** (the author 2026-12-21: its own

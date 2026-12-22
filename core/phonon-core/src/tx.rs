@@ -46,6 +46,8 @@ pub fn more_robust(base: &str) -> &str {
         "ultra-4096qam" => "ultra-1024qam", "ultra-1024qam" => "ultra-256qam",
         "ultra-256qam" => "ultra-64qam", "ultra-64qam" => "ultra-16qam", "ultra-16qam" => "ultra-qpsk",
         "ultra-qpsk" => "ultra-bpsk", "ultra-bpsk" => "ultra-bpsk",
+        "ultra-room-16qam" => "ultra-room-qpsk", "ultra-room-qpsk" => "ultra-room-bpsk",
+        "ultra-room-bpsk" => "ultra-room-bpsk",
         other => other,
     }
 }
@@ -54,7 +56,7 @@ fn base_modulation(base: &str) -> &str {
     if let Some((_, m, _, _)) = ofdm::uneven(base) {
         return m;
     }
-    base.split_once('-').map_or(base, |(_, m)| m)
+    ofdm::split_name(base).map_or(base, |(_, m)| m)
 }
 
 fn dense(base: &str) -> bool {

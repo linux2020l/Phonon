@@ -263,7 +263,10 @@
   "ultra-4096qam": "fast",
   "ultra-64qam": "fast",
   "ultra-bpsk": "robust",
-  "ultra-qpsk": "robust"
+  "ultra-qpsk": "robust",
+  "ultra-room-16qam": "fast",
+  "ultra-room-bpsk": "robust",
+  "ultra-room-qpsk": "robust"
  },
  "header_stream_preview": {
   "head": "080f05021807000ebeef050040003012",
@@ -460,6 +463,16 @@
   "len": 61824,
   "sha256": "6b4c823b304a9101d559150440afad7ec7ba2e8338e4de4dc9ea324a7afcb4ea"
  },
+ "ofdm_ultra_room_qpsk": {
+  "head": [
+   -0.000141957,
+   -0.001065824,
+   -0.002026675,
+   -0.001707941
+  ],
+  "len": 64512,
+  "sha256": "868d8c77c49e01a186d4aff356444e95e40ee5f563790f64b6bbb01724305db1"
+ },
  "packet": {
   "head": "0401beef02001388012c000102030405",
   "len": 127,
@@ -524,6 +537,16 @@
   ],
   "len": 66048,
   "sha256": "2ef1758f830783ac697546fb1dd1bf45ef96403505b53278bc2a5b096928272f"
+ },
+ "ultra_room_fsk64_block": {
+  "head": [
+   -1.945e-6,
+   -0.012718016,
+   0.013823953,
+   0.001273179
+  ],
+  "len": 826368,
+  "sha256": "faa1a0c1579278aabb23bd53a1671a06d89f7c574ef5469fd51c3fb9bb105351"
  },
  "ultra_shift_up": {
   "head": [

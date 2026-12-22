@@ -85,7 +85,7 @@ const NOISE_FLOOR: f64 = 0.1;
 
 fn snr_bias_db(profile: &str) -> f64 {
     match profile {
-        "narrow" | "ultra" => 1.0,
+        "narrow" | "ultra" | "ultra-room" => 1.0,
         "room" => 1.6,
         "air" => 2.1,
         _ => 1.5,

@@ -42,7 +42,12 @@ internal fun withNewest(shown: List<ConstellationView>, c: ConstellationView): L
 internal fun onPlot(v: Float, levels: Int): Float = (v / 1000f * (levels - 1) / levels).coerceIn(-1f, 1f)
 
 /** The modulation in a modem's name: "ultra-16qam" -> 16QAM, "air-1024qam-lo64" -> 1024QAM. */
-internal fun modulationOf(modem: String): String = modem.split('-').getOrElse(1) { modem }.uppercase()
+internal fun modulationOf(modem: String): String = modemParts(modem).getOrElse(1) { modem }.uppercase()
+
+/** A modem's name in its parts, the profile first: "air-1024qam-lo64" -> air, 1024qam, lo64.
+ *  The profile ultra-room has a "-" of its own: "ultra-room-qpsk" -> "ultra room", qpsk. */
+internal fun modemParts(modem: String): List<String> =
+    modem.replaceFirst(Regex("^ultra-room-"), "ultra room-").split('-')
 
 /**
  * The receive screen's panel: the waterfall or the constellation (Settings; a tap switches).

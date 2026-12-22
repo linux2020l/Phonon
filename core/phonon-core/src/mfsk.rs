@@ -317,10 +317,11 @@ pub fn modulate_block(message: &[u8], sf: u32, b: Block) -> Option<Vec<f64>> {
 /// names the modem to the apps, from the experimental range 200-254 (header::MODEM_IDS
 /// stays as it is). The ultra-* ones: the ultrasonic variant (PROTOCOL 19.6).
 /// The room-* ones (PROTOCOL 19.7): the room block, for a speaker and a microphone in a room
-/// (its echo).
-pub const MODEMS: [(&str, u32, u8); 8] = [("fsk16", 4, 200), ("fsk64", 6, 201), ("fsk256", 8, 202),
+/// (its echo); ultra-room-fsk64: that block in the ultrasonic band (DECISIONS B24).
+pub const MODEMS: [(&str, u32, u8); 9] = [("fsk16", 4, 200), ("fsk64", 6, 201), ("fsk256", 8, 202),
                                           ("ultra-fsk16", 4, 203), ("ultra-fsk64", 6, 204), ("ultra-fsk256", 8, 205),
-                                          ("room-fsk64", 6, 206), ("room-fsk256", 8, 207)];
+                                          ("room-fsk64", 6, 206), ("room-fsk256", 8, 207),
+                                          ("ultra-room-fsk64", 6, 208)];
 
 /// The SF of an M-FSK modem name; None for every other modem.
 pub fn sf_of(modem: &str) -> Option<u32> {
@@ -335,14 +336,14 @@ pub fn name_of(sf: u32, ultra: bool) -> &'static str {
 /// The modem name of a block received: the room block's room-fsk*, the others' as name_of.
 pub fn modem_name(sf: u32, b: Block, ultra: bool) -> &'static str {
     match b {
-        Block::Room => MODEMS.iter().find(|m| m.1 == sf && is_room(m.0)).map_or_else(|| name_of(sf, ultra), |m| m.0),
+        Block::Room => MODEMS.iter().find(|m| m.1 == sf && is_room(m.0) && m.0.starts_with("ultra-") == ultra).map_or_else(|| name_of(sf, ultra), |m| m.0),
         _ => name_of(sf, ultra),
     }
 }
 
-/// A room-* modem (PROTOCOL 19.7): its transmitter sends room blocks only.
+/// A room-* or ultra-room-* modem (PROTOCOL 19.7): its transmitter sends room blocks only.
 pub fn is_room(modem: &str) -> bool {
-    modem.starts_with("room-")
+    modem.strip_prefix("ultra-").unwrap_or(modem).starts_with("room-")
 }
 
 pub fn is_mfsk(modem: &str) -> bool {

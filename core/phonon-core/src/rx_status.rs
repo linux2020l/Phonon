@@ -42,7 +42,7 @@ pub fn base_modulation(modem: &str) -> &str {
     if let Some((_, m, _, _)) = crate::ofdm::uneven(base) {
         return m;
     }
-    match base.split_once('-') {
+    match crate::ofdm::split_name(base) {
         Some((_, rest)) if !rest.is_empty() => rest,
         _ => base,
     }

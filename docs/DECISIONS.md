@@ -52,6 +52,7 @@ replaced (text kept at the end).
 | B21 | M-FSK's sequence estimator for a room's echo: BCJR + PSP after the plain ways fail | in use (RX-47) | 2026-12-20 |
 | B22 | room: a failed long block is tried with one delay for the block, not one per symbol | in use (RX-48) | 2026-12-22 |
 | B23 | air / ultra: a failed block or air header is tried with the window in the middle of the prefix | in use (RX-49) | 2026-12-22 |
+| B24 | ultra-room-bpsk / -qpsk / -16qam (32 + 80 ms symbols) and ultra-room-fsk64 | experimental (TX-27 / RX-50) | 2026-12-22 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active | |
 | C3 | Robust-header retries at earlier timings | active | |
@@ -743,6 +744,36 @@ CPU on the recordings full of failures.
 synthetic rooms; without the second window codewords are lost); live (43 recordings with a
 failure, 172 transmissions): lost codewords 83 -> 72, 22 -> 11, 8 -> 4, 70 -> 66 in four, one
 recording 1 symbol fewer, 96 = 96 complete.
+
+### B24. The ultra-room modems (2026-12-22, TX-27 / RX-50)
+**Decision** (the author, 2026-12-22: format and transmitter changes are welcome when they
+are for the better; proposed as options A and B): four experimental modems for a long echo
+near ultrasound. (1) ultra-room-bpsk / -qpsk / -16qam (ids 42-44): the ultra band with twice
+the useful symbol and the prefix, 80 + 32 ms, 240 carriers 12.5 Hz apart; pilots, FEC,
+headers and the Doppler pilot as ultra's. (2) ultra-room-fsk64 (id 208, not on air): the room
+block of B20 shifted up as the other ultrasonic M-FSK. The plain ultra modems stay.
+**Why**: through three rooms 40 % of the ultrasonic energy comes after ultra's usable prefix
+(E78), and the echo of fsk64's 32 ms symbol covers the next one (E77). Measured on the same
+responses (E80, 6 trials a point), all decoded from:
+
+| through three rooms, still | plain | room |
+|---|---|---|
+| ultra-bpsk | +16 dB | +9 dB |
+| ultra-qpsk | never (2 of 6 at +25) | +12 dB |
+| ultra-fsk64 | 0 dB | -6 dB |
+| ultra-fsk64, moving +-5 cm at 1 Hz | never (2 of 6 at +6) | -3 dB |
+
+ultra-16qam at 2-3 m +25 -> +20. Same speed as ultra (ultra-room-fsk64: 50 bit/s, ultra-fsk64
+73).
+**Rejected**: replacing ultra: closer carriers cost bpsk ~3 dB on a moving phone at 2-3 m;
+24 + 80 ms (5 % faster, 3 dB worse through three rooms) and 45 + 80 ms (bpsk 1-2 dB better,
+8 % slower); 32 + 40 ms (22 % slower, bpsk no better); 64QAM and denser (16QAM already fails
+through three rooms); ultra-room-fsk256 (E77: no gain).
+**Cost**: older receivers say "newer program" for ids 42-44; four more names in the lists. No
+OFDM modem decodes a moving phone through three rooms: ultra-room-fsk64 does.
+**Evidence**: E77, E78, E80 (simulation on measured rooms); vectors `ofdm_ultra_room_qpsk`
+(rebuilt from the text by test_spec), `ultra_room_fsk64_block`;
+`stream_mfsk::tests::the_ultrasonic_variant`. Not yet: live.
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,

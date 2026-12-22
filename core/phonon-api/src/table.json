@@ -90,6 +90,10 @@
    "ultra-16qam  (6.4 kbit/s, ~12 s/4 kB)"
   ],
   [
+   "ultra-room-16qam",
+   "ultra-room-16qam  (6.4 kbit/s, ~13 s/4 kB)"
+  ],
+  [
    "narrow-16qam",
    "narrow-16qam  (5.5 kbit/s, ~14 s/4 kB)"
   ],
@@ -102,6 +106,10 @@
    "ultra-qpsk  (3.2 kbit/s, ~33 s/4 kB)"
   ],
   [
+   "ultra-room-qpsk",
+   "ultra-room-qpsk  (3.2 kbit/s, ~33 s/4 kB)"
+  ],
+  [
    "narrow-qpsk",
    "narrow-qpsk  (2.8 kbit/s, ~34 s/4 kB)"
   ],
@@ -112,6 +120,10 @@
   [
    "ultra-bpsk",
    "ultra-bpsk  (1.6 kbit/s, ~63 s/4 kB)"
+  ],
+  [
+   "ultra-room-bpsk",
+   "ultra-room-bpsk  (1.6 kbit/s, ~64 s/4 kB)"
   ],
   [
    "narrow-bpsk",
@@ -136,6 +148,10 @@
   [
    "fsk64",
    "fsk64  (0.188 kbit/s, ~496 s/4 kB)"
+  ],
+  [
+   "ultra-room-fsk64",
+   "ultra-room-fsk64  (0.125 kbit/s, ~724 s/4 kB)"
   ],
   [
    "room-fsk64",
@@ -371,8 +387,28 @@
    "analog": false,
    "description": "OFDM QPSK (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms",
    "info": "OFDM QPSK (ultra), 120 carriers x 25 Hz, 17400-20375 Hz, prefix 16 ms\nFEC by default: ldpc12, robust header, depth 4, repair 20%\nEXPERIMENTAL: near ultrasound, twice ultra-bpsk's speed"
+  },
+  "ultra-room-16qam": {
+   "analog": false,
+   "description": "OFDM 16QAM (ultra, room), 240 carriers x 12.5 Hz, 17400-20388 Hz, prefix 32 ms",
+   "info": "OFDM 16QAM (ultra, room), 240 carriers x 12.5 Hz, 17400-20388 Hz, prefix 32 ms\nFEC by default: ldpc23, fast header, depth 4, repair 20%\nEXPERIMENTAL: ultra-16qam for a room's echo at 2-3 m, the same speed; hold the phone still (simulated on measured rooms, DESIGN E80); not tested live yet"
+  },
+  "ultra-room-bpsk": {
+   "analog": false,
+   "description": "OFDM BPSK (ultra, room), 240 carriers x 12.5 Hz, 17400-20388 Hz, prefix 32 ms",
+   "info": "OFDM BPSK (ultra, room), 240 carriers x 12.5 Hz, 17400-20388 Hz, prefix 32 ms\nFEC by default: ldpc12, robust header, depth 4, repair 20%\nEXPERIMENTAL: ultra-bpsk for a long echo (through several rooms: ~7 dB more robust), the same speed; hold the phone still (simulated on measured rooms, DESIGN E80); not tested live yet"
+  },
+  "ultra-room-fsk64": {
+   "analog": false,
+   "description": "64-FSK hopping over 4 groups of 16 tones (ultra, room), 31.25 baud, tones 17500-19500 Hz, constant envelope; the echo gathered (RAKE), Costas sync",
+   "info": "64-FSK hopping over 4 groups of 16 tones (ultra, room), 31.25 baud, tones 17500-19500 Hz, constant envelope; the echo gathered (RAKE), Costas sync\nFEC by default: ldpc12, C header, depth 1, repair 10%\nEXPERIMENTAL: near ultrasound through walls and across an echoing room, also with a moving phone: ~6 dB more robust than ultra-fsk64 through three rooms (simulated on measured rooms, DESIGN E77); a block lasts 17 s; not tested live yet"
+  },
+  "ultra-room-qpsk": {
+   "analog": false,
+   "description": "OFDM QPSK (ultra, room), 240 carriers x 12.5 Hz, 17400-20388 Hz, prefix 32 ms",
+   "info": "OFDM QPSK (ultra, room), 240 carriers x 12.5 Hz, 17400-20388 Hz, prefix 32 ms\nFEC by default: ldpc12, robust header, depth 4, repair 20%\nEXPERIMENTAL: ultra-qpsk for a long echo: decodes through several rooms, where ultra-qpsk fails, the same speed (simulated on measured rooms, DESIGN E80); not tested live yet"
   }
  },
- "rx_version": "RX-49",
- "tx_version": "TX-26"
+ "rx_version": "RX-50",
+ "tx_version": "TX-27"
 }

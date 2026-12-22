@@ -1076,7 +1076,7 @@ mod tests {
         let l = Layout { mode: LAYOUT_FILE, width: 1, height: 0, cols: 1, rows: 1 };
         let long = "Привіт, світ! Як справи у вас?";
         for (modem, t) in [("ultra-fsk16", "Привіт, світ"), ("ultra-fsk64", "CQ de Phonon"), ("ultra-fsk256", "73!"),
-                           ("ultra-fsk16", long)] {
+                           ("ultra-fsk16", long), ("ultra-room-fsk64", "CQ de Phonon")] {
             let text = crate::filedata::wrap(t.as_bytes(), "message.txt", true, false, false);
             let x = signal(&[&text], &l, CODEC_FILE, modem);
             // nothing left in the audible M-FSK band: < -40 dB of the whole
@@ -1093,13 +1093,13 @@ mod tests {
             let r = done[0].result.as_ref().unwrap();
             assert!(r.ok(), "{modem}");
             assert_eq!(r.modem, modem);
-            assert_eq!(r.fec, if t == long { mfsk::FEC } else { SHORT_FEC }, "{modem} {t}");
+            assert_eq!(r.fec, if t == long || mfsk::is_room(modem) { mfsk::FEC } else { SHORT_FEC }, "{modem} {t}");
             assert_eq!(r.objects[&0].as_deref(), Some(text.as_slice()), "{modem}");
             let (_, none) = receive_bands(&x, false);
             assert!(none.is_empty(), "{modem}: heard without the ultra band: {none:?}");
         }
         let text = crate::filedata::wrap("Привіт, світ".as_bytes(), "message.txt", true, false, false);
-        for modem in ["ultra-fsk16", "ultra-fsk64"] {
+        for modem in ["ultra-fsk16", "ultra-fsk64", "ultra-room-fsk64"] {
             let x = moving(&signal(&[&text], &l, CODEC_FILE, modem), 0.05, 1.0);
             let (_, done) = receive_bands(&x, true);
             assert_eq!(done.len(), 1, "{modem} moving: {done:?}");

@@ -274,6 +274,7 @@ modulated as ONE continuous-phase signal (no phase jumps between blocks) with 1 
 | room | 800-6000 | 3840 | 12.5 Hz | 2160 (45 ms) | 125 ms | 144 | 416 (64..479) | speaker -> mic across a room |
 | air | 300-20000, notch 6925-7075 | 3840 | 12.5 Hz | 960 (20 ms) | 100 ms | 96 | 1564 (24..1600 minus the notch) | close acoustics, cable |
 | ultra | 400-3400 (baseband, 13) | 1920 | 25 Hz | 768 (16 ms) | 56 ms | 192 | 120 (16..135) | near ultrasound |
+| ultra-room | 400-3400 (baseband, 13) | 3840 | 12.5 Hz | 1536 (32 ms) | 112 ms | 192 | 240 (32..271) | near ultrasound, a long echo |
 
 \* backoff and the receiver settings (time / frequency smoothing, the frequency one
 chosen per block: DECISIONS B17; per-symbol timing) are receiver behaviour; band,
@@ -376,6 +377,7 @@ kind, display) take the main modulation. `air-1024qam-lo64`: air, 1024QAM, below
 | 32-35 | narrow-64qam / 256qam / 1024qam / 4096qam (exp.) | 8250 / 11000 / 13750 / 16500 | ldpc23 | 8 | 10 % | fast |
 | 36-39 | room-64qam / 256qam / 1024qam / 4096qam (exp.) | 14976 / 19968 / 24960 / 29952 | ldpc23 | 4 | 10 % | air |
 | 40, 41 | ultra-1024qam / 4096qam (exp.) | 16071 / 19286 | ldpc23 | 4 | 20 % | fast |
+| 42-44 | ultra-room-bpsk / qpsk / 16qam (exp.) | 1607 / 3214 / 6429 | ldpc12 / 12 / 23 | 4 | 20 % | robust / robust / fast |
 | 4-9, 16, 18, 19 | retired (acoustic-*, wide-*, wide-64qam, narrow-analog, the DCT air-analog; the name is the line scan's since 2026-11-29) | | | | | |
 
 Defaults are transmitter policy (the header carries the actual choice). Default
@@ -826,7 +828,7 @@ streaming receiver on a thread of its own (the audio goes on meanwhile).
 ## 13. Near ultrasound (`ultra.rs`, ultra-*, experimental)
 
 The whole transmission (lead, preamble, header, blocks, tail) is built exactly as an
-audible one with the ultra profile in the **baseband** 400-3400 Hz, then:
+audible one with the ultra or ultra-room profile (6) in the **baseband** 400-3400 Hz, then:
 
 1. multiplied by `2 cos(2 pi 17000 n / 48000)` (17/48: an exact 48-sample table);
 2. high-passed (linear-phase Kaiser FIR, 70 dB, transition 16.6-17.4 kHz, delay
@@ -883,7 +885,7 @@ Not normative, but what the reference receiver relies on:
    that is not all decoded is tried with one delay for the whole block, kept for the
    segment when strictly more codewords decode (RX-48, DECISIONS B22, DESIGN E78). An air or
    ultra block that is not all decoded is tried with the window in the middle of the prefix
-   (backoff 480 / 384 for 96 / 192), kept for the segment when more codewords decode or the
+   (backoff 480 / 384 / 768 for air / ultra / ultra-room), kept for the segment when more codewords decode or the
    SNR reads 1 dB higher, at most 2 vain tries a segment; the air header likewise (RX-49,
    DECISIONS B23, DESIGN E79). A block that fails is retried with the channel of the
    segment's earlier blocks added to its own (pilots only, decoded or not); a second pass
@@ -922,7 +924,8 @@ Not normative, but what the reference receiver relies on:
 27 ultra-256qam, 28 air-analog, 29 air-1024qam-lo64, 30 air-jscc-c16-ml,
 31 air-jscc-h16-ml, 32 narrow-64qam, 33 narrow-256qam, 34 narrow-1024qam,
 35 narrow-4096qam, 36 room-64qam, 37 room-256qam, 38 room-1024qam, 39 room-4096qam,
-40 ultra-1024qam, 41 ultra-4096qam
+40 ultra-1024qam, 41 ultra-4096qam, 42 ultra-room-bpsk, 43 ultra-room-qpsk,
+44 ultra-room-16qam
 ```
 
 FEC_IDS: 0 retired (packet RS until 2026-12-10, DECISIONS D1), 1 ldpc-reg, 2 ldpc23-reg,
@@ -1001,7 +1004,7 @@ All computed by running the reference code (the Rust core), never typed in:
   checked by `cargo test -p phonon-core --test vectors`):
   packet, header (with postamble flag, round and rv 2), the six LDPC codewords (5G NR and
   regular), the 5G NR codes' redundancy versions 1-3 (`ldpc_*_rv1..3`), interleaved block (4 ldpc codewords, 5G NR), a fountain repair symbol, OFDM blocks (narrow BPSK with the carrier turn / QPSK / 16QAM,
-  room QPSK, air 16QAM / 1024QAM, ultra QPSK; no PAPR reduction; joined with the 1 ms cross-fade, TX-14), fsk4 block, robust header
+  room QPSK, air 16QAM / 1024QAM, ultra and ultra-room QPSK; no PAPR reduction; joined with the 1 ms cross-fade, TX-14), fsk4 block, robust header
   signal, the air header's block bytes and signal (no PAPR reduction, unturned), both preambles, wrapped file, an AV1 picture
   stream (codec 3, 64x48 in 2 strips: the reference encoder's bytes, the strips' places, the
   decoded Y / U / V planes of each strip), the header of the same picture with a preview
@@ -1060,7 +1063,8 @@ receiver can begin at any block.
 
 The ids 200, 201, 202 (16.2a) name the modems to the apps only: **no id is on air** (the
 symbol length and the Costas arrays name the mode). Band 500-2500 Hz for every SF. The
-ultrasonic variant ultra-fsk16 / -fsk64 / -fsk256 (ids 203, 204, 205): 19.6. The room
+ultrasonic variant ultra-fsk16 / -fsk64 / -fsk256 (ids 203, 204, 205): 19.6; the room block
+there, ultra-room-fsk64 (id 208): 19.7. The room
 variant room-fsk64 / -fsk256 (ids 206, 207), its data symbols hopping over 4 tone groups for
 a room's echo: 19.7. Not fldigi's MFSK16 / MFSK32 (narrow, other spacing): no compatibility.
 
@@ -1318,6 +1322,11 @@ Transmitter policy: a room modem sends every content in room blocks (a text that
 record too: the short block has no echo defence); otherwise as 19.4 (repair 10 %, the end
 sound).
 
+**ultra-room-fsk64** (normative, TX-27 / RX-50, DECISIONS B24; id 208, for the apps only):
+the room-fsk64 block moved into the ultra band exactly as 19.6 moves the others (no pilot).
+A room block the ultra listener hears is named so. No ultrasonic room-fsk256: it gains
+nothing over ultra-fsk256 (DESIGN E77).
+
 Locked by the vectors `room-fsk64_symbols`, `room-fsk256_symbols` (19.3's vector message
-as a room block's frame) and `room_fsk64_block` (its audio); rebuilt from this text by
-`python/tests/test_spec.py`.
+as a room block's frame) and `room_fsk64_block` (its audio), rebuilt from this text by
+`python/tests/test_spec.py`; `ultra_room_fsk64_block` (that audio shifted up).

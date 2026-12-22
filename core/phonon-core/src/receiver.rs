@@ -62,7 +62,7 @@ fn base_modulation(base: &str) -> &str {
     if let Some((_, m, _, _)) = ofdm::uneven(base) {
         return m;
     }
-    base.split_once('-').map_or(base, |(_, m)| m)
+    ofdm::split_name(base).map_or(base, |(_, m)| m)
 }
 
 /// The header kind a modem's segments carry (PROTOCOL 5.2, 6.5).

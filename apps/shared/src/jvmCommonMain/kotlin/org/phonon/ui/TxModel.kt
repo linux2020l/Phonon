@@ -331,12 +331,16 @@ object TxModel {
      *  ultrasonic variant ultra-fsk16 / -fsk64 / -fsk256 and its room variant room-fsk64 /
      *  -fsk256 (PROTOCOL 19.7). */
     internal fun isFsk(id: String): Boolean = FSK_ID.matches(id)
-    private val FSK_ID = Regex("(ultra-|room-)?fsk\\d+")
+    private val FSK_ID = Regex("(ultra-)?(room-)?fsk\\d+")
 
     /** An FSK modem's name in capitals: "fsk16" -> "FSK16"; an ultrasonic one with [prefix]
      *  before it ("ultra-FSK16" in the lists, "Ultra FSK16" in the FSK folder, nothing in the
      *  Ultrasound folder, whose title says it). */
     internal fun fskName(id: String, prefix: String): String = when {
+        // both: "ultra-room-FSK64" in the lists, "Ultra room FSK64" in the FSK folder, "Room
+        // FSK64" in the Ultrasound folder
+        id.startsWith("ultra-room-") -> (when (prefix) { "" -> "Room "; "ultra-" -> "ultra-room-"; else -> prefix + "room " }) +
+            id.removePrefix("ultra-room-").uppercase()
         id.startsWith("ultra-") -> prefix + id.removePrefix("ultra-").uppercase()
         // the room variant the same way: "room-FSK64" in the lists, "Room FSK64" in the FSK
         // folder, nothing in the Room folder ([prefix] names the ultra one: said for room)
@@ -423,9 +427,11 @@ object TxModel {
             f.key.startsWith("ch:") -> when {
                 isFsk(id) -> fskName(id, prefix = "")
                 id.endsWith("-analog") -> tr("Analog")
-                else -> id.substringAfter('-').split('-').let { p -> (listOf(p[0].uppercase()) + p.drop(1)).joinToString(" ") }
+                // ("ultra-room-qpsk" in the Ultrasound folder: "QPSK room")
+                else -> modemParts(id).let { p -> (listOf(p[1].uppercase()) + p.drop(2) +
+                    (if (p[0].endsWith(" room")) listOf("room") else emptyList())).joinToString(" ") }
             }
-            f.key.startsWith("mod:") -> if (isFsk(id)) fskName(id, prefix = "Ultra ") else id.split('-').let { p ->
+            f.key.startsWith("mod:") -> if (isFsk(id)) fskName(id, prefix = "Ultra ") else modemParts(id).let { p ->
                 (listOf(p[0].replaceFirstChar { it.uppercase() }) + p.drop(2).filter { it != "analog" }).joinToString(" ")
             }
             else -> m.listName.removePrefix(m.group).trim().trimStart('-').ifEmpty { m.listName }

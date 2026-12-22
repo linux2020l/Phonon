@@ -333,7 +333,8 @@ def test_fsk_from_spec(header):
 # --- 6.3 OFDM ---------------------------------------------------------------------------------
 
 PROF = {"narrow": (400, 2600, 1920, 384, None), "room": (800, 6000, 3840, 2160, None),
-        "air": (300, 20000, 3840, 960, (6925, 7075)), "ultra": (400, 3400, 1920, 768, None)}
+        "air": (300, 20000, 3840, 960, (6925, 7075)), "ultra": (400, 3400, 1920, 768, None),
+        "ultra-room": (400, 3400, 3840, 1536, None)}
 BPC = {"bpsk": 1, "qpsk": 2, "16qam": 4, "64qam": 6, "256qam": 8, "1024qam": 10, "4096qam": 12}
 SCALE = {"qpsk": 2, "16qam": 10, "64qam": 42, "256qam": 170, "1024qam": 682, "4096qam": 2730}
 
@@ -418,7 +419,8 @@ def _join(bodies, cp):
 @pytest.mark.parametrize("profile,mod", [
     ("narrow", "bpsk"), ("narrow", "qpsk"), ("narrow", "16qam"), ("room", "qpsk"),
     ("room", "64qam"), ("air", "bpsk"), ("air", "16qam"), ("air", "1024qam"),
-    ("air", "4096qam"), ("ultra", "qpsk"), ("ultra", "256qam")])
+    ("air", "4096qam"), ("ultra", "qpsk"), ("ultra", "256qam"),
+    ("ultra-room", "bpsk"), ("ultra-room", "qpsk")])
 def test_ofdm_block_from_spec(profile, mod):
     rng = random.Random(5)
     data = bytes(rng.randrange(256) for _ in range(255 * 3))

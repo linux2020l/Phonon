@@ -16,7 +16,7 @@ pub const MAX_SIDE: u32 = 8192;
 pub const MAX_PIXELS: u64 = 1 << 25;
 
 /// Modem ids (on air: append only; None = retired, PROTOCOL 5.1 / 16).
-pub const MODEM_IDS: [Option<&str>; 42] = [
+pub const MODEM_IDS: [Option<&str>; 45] = [
     Some("fsk4"),
     Some("narrow-bpsk"), Some("narrow-qpsk"), Some("narrow-16qam"),
     None, None, None, // acoustic-* (retired)
@@ -37,6 +37,8 @@ pub const MODEM_IDS: [Option<&str>; 42] = [
     Some("narrow-64qam"), Some("narrow-256qam"), Some("narrow-1024qam"), Some("narrow-4096qam"),
     Some("room-64qam"), Some("room-256qam"), Some("room-1024qam"), Some("room-4096qam"),
     Some("ultra-1024qam"), Some("ultra-4096qam"),
+    // ultra for a room's long echo (DECISIONS B24, 2026-12-22)
+    Some("ultra-room-bpsk"), Some("ultra-room-qpsk"), Some("ultra-room-16qam"),
 ];
 /// FEC ids (on air: append only; None = retired). 0 was packet Reed-Solomon, removed
 /// 2026-12-10 (DECISIONS D1, DESIGN E38: LDPC never worse at the same rate). 1-3: the

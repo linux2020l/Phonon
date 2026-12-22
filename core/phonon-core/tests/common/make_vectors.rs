@@ -95,9 +95,9 @@ pub fn vectors() -> Value {
         bytes(&fountain::encode_symbol(&fountain::split_source(&m, 113), 0xBEEF, 40)));
 
     for (profile, mods) in [("narrow", &["bpsk", "qpsk", "16qam"][..]), ("room", &["qpsk"][..]),
-                            ("air", &["16qam", "1024qam"][..]), ("ultra", &["qpsk"][..])] {
+                            ("air", &["16qam", "1024qam"][..]), ("ultra", &["qpsk"][..]), ("ultra-room", &["qpsk"][..])] {
         for md in mods {
-            put(&format!("ofdm_{profile}_{md}"), signal(&bare_ofdm(profile, md).modulate_block(&m[..510])));
+            put(&format!("ofdm_{}_{md}", profile.replace('-', "_")), signal(&bare_ofdm(profile, md).modulate_block(&m[..510])));
         }
     }
     // the uneven modem with its default PAPR setting (1024QAM: none)
@@ -202,11 +202,13 @@ pub fn vectors() -> Value {
     // the room block (PROTOCOL 19.7): the same message's frame on each room modem, the
     // room-fsk64 block's audio
     let room = mfsk::Block::Room;
-    for &(name, sf, _) in mfsk::MODEMS.iter().filter(|m| mfsk::is_room(m.0)) {
+    for &(name, sf, _) in mfsk::MODEMS.iter().filter(|m| mfsk::is_room(m.0) && !m.0.starts_with("ultra-")) {
         let syms = mfsk::frame_symbols(&mfsk::data_symbols(&msg, sf, room).unwrap(), sf, room);
         put(&format!("{name}_symbols"), bytes(&syms.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<u8>>()));
     }
     put("room_fsk64_block", signal(&mfsk::modulate_block(&msg, 6, room).unwrap()));
+    // the same block as ultra-room-fsk64 sends it: shifted up as 13 says, without the pilot
+    put("ultra_room_fsk64_block", signal(&signals::ultra_shift(&mfsk::modulate_block(&msg, 6, room).unwrap(), false)));
 
     // the short M-FSK block (PROTOCOL 19.5): KOI8-U's upper half as UTF-8 text, a record in
     // each charset (the transmitter's choice: UTF-8 if it fits, else KOI8-U), the KOI8-U

@@ -85,7 +85,7 @@ fn ofdm_modulate_block(name: &str, data: &[u8], papr_reduction: bool) -> PyResul
     let m = if papr_reduction {
         ic::ofdm::OfdmModem::by_name(name).ok_or_else(unknown)?
     } else {
-        let (p, md) = name.split_once('-').ok_or_else(unknown)?;
+        let (p, md) = ic::ofdm::split_name(name).ok_or_else(unknown)?;
         ic::ofdm::OfdmModem::new(ic::ofdm::profile(p).ok_or_else(unknown)?,
                                  ic::ofdm::modulation(md).ok_or_else(unknown)?, None, None)
     };

@@ -116,6 +116,11 @@ pub fn profile(name: &str) -> Option<Profile> {
         "ultra" => Profile { name: "ultra", band_hz: (400.0, 3400.0), cp: 768, backoff: 192,
                              time_smooth: 4, timing_per_symbol: false, notch_hz: None,
                              early_backoff: Some(384), ..base },
+        // ultra for a room's long echo (DECISIONS B24, DESIGN E80): twice ultra's symbol and
+        // prefix, so the same airtime; carriers 12.5 Hz apart (a moving phone: bpsk -3 dB)
+        "ultra-room" => Profile { name: "ultra-room", band_hz: (400.0, 3400.0), cp: 1536, backoff: 192,
+                                  fft_size: 3840, time_smooth: 4, timing_per_symbol: false, notch_hz: None,
+                                  early_backoff: Some(768), ..base },
         _ => return None,
     })
 }
@@ -186,6 +191,15 @@ impl Modulation {
                 Complex64::new(level_of(&bits[..half]) * self.scale, level_of(&bits[half..]) * self.scale)
             }
         }
+    }
+}
+
+/// "air-16qam" -> ("air", "16qam"); the profile ultra-room has a "-" in its own name:
+/// "ultra-room-qpsk" -> ("ultra-room", "qpsk"). None: no "-" (fsk4).
+pub fn split_name(modem: &str) -> Option<(&str, &str)> {
+    match modem.strip_prefix("ultra-room-") {
+        Some(m) => Some((&modem[.."ultra-room".len()], m)),
+        None => modem.split_once('-'),
     }
 }
 
@@ -310,7 +324,7 @@ impl OfdmModem {
             return Some(OfdmModem::new(profile(p)?, modulation(m)?, default_papr_db(p, m),
                                        Some((modulation(low)?, low_hz))));
         }
-        let (p, m) = base.split_once('-')?;
+        let (p, m) = split_name(base)?;
         Some(OfdmModem::new(profile(p)?, modulation(m)?, default_papr_db(p, m), None))
     }
 
@@ -541,7 +555,7 @@ mod tests {
     #[test]
     fn carrier_counts() {
         // PROTOCOL 6.3: narrow 88, room 416, air 1564, ultra 120
-        for (name, n) in [("narrow", 88), ("room", 416), ("air", 1564), ("ultra", 120)] {
+        for (name, n) in [("narrow", 88), ("room", 416), ("air", 1564), ("ultra", 120), ("ultra-room", 240)] {
             assert_eq!(profile(name).unwrap().carriers().len(), n, "{name}");
         }
     }
