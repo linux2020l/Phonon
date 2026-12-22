@@ -306,6 +306,9 @@ struct BandReceiver {
     /// flush is running: no more audio will come, so a header is read with what there is
     at_end: bool,
     done_image: Option<u16>,
+    /// the last segment heard of done_image's transmission, (header, start): what follows on
+    /// its grid is its own rest, not a repeat. None: analog
+    done_last: Option<(Header, i64)>,
     session: Option<Session>,
     newer: Option<String>,
     post: Option<PostJob>,
@@ -336,7 +339,7 @@ impl BandReceiver {
         BandReceiver {
             analog: None, ultra, front, keep: (keep_s * SR) as i64, buf: Buffer::default(),
             pre_len: round_i(syncmod::preamble_seconds() * SR), searched_to: 0, last_search_end: 0,
-            at_end: false, done_image: None, session: None, newer: None, post: None, closing: None, floor: 0,
+            at_end: false, done_image: None, done_last: None, session: None, newer: None, post: None, closing: None, floor: 0,
         }
     }
 
@@ -596,6 +599,13 @@ impl BandReceiver {
             Self::emit(sh, self.preamble_event(&s, &h));
             let Some(h) = h else { continue };
             if Some(h.image_id) == self.done_image {
+                // The last segments and the postamble of the transmission that gave it (most
+                // pictures are complete before the end): nothing to say. Saying "repeat" there
+                // put "Already received" over the good result, at nearly every reception
+                if let Some(own) = self.done_last.as_ref().and_then(|last| receiver::goes_on(last, &s, &h)) {
+                    self.done_last = Some(own);
+                    continue;
+                }
                 // a picture we have: skipped, but said, or the app shows nothing at all
                 // (live 2026-12-05: the same test card again looked like a failed reception)
                 Self::emit(sh, Event::Repeat { image_id: h.image_id });
@@ -849,6 +859,7 @@ impl BandReceiver {
         };
         if r.is_some() {
             self.done_image = Some(a.h.image_id);
+            self.done_last = None;
         }
         let start = a.s.start;
         let reason = if r.is_some() {
@@ -1348,6 +1359,11 @@ impl BandReceiver {
         }
         if result.as_ref().is_some_and(|r| r.ok()) {
             self.done_image = Some(sess.image_id);
+            self.done_last = sess.part.as_ref().map(|p| {
+                let (modem, fec, depth, round) = p.key.clone();
+                (Header { modem, fec, depth, round, n_blocks: 0, first_block: sess.first_block as u16, image_id: sess.image_id,
+                          layout: sess.layout, total_blocks: 0, postamble: false, rv: 0 }, sess.seg_from)
+            });
             sh.memory.lock().forget(sess.image_id);
         }
         let unknown = st.lock().unknown_codec;
@@ -1819,6 +1835,41 @@ mod tests {
         assert_eq!(d.len(), 1, "one done");
         assert!(d[0].result.as_ref().is_some_and(|r| r.ok()));
         assert!(repeats >= 1, "the repeat was not said");
+    }
+
+    /// A picture is mostly complete before its transmission ends: the segments and the postamble
+    /// still to come are its own, no repeat (audit a4-1: "Already received" replaced the good
+    /// result). A real repeat is said, also heard from its middle, and "Send more" is.
+    #[test]
+    fn a_transmissions_own_rest_is_not_a_repeat() {
+        let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+        let gap = vec![0.0; 3 * SR as usize];
+        let cases = [("air-16qam", 4_000u32), ("air-16qam", 60_000), ("narrow-16qam", 4_000), ("air-qpsk", 20_000)];
+        std::thread::scope(|t| for (modem, n) in cases {
+            let (raw, gap) = (&raw, &gap);
+            t.spawn(move || {
+                let p = TxParams::new(modem, None, None, None).unwrap();
+                let payload: Vec<u8> = (0..n).map(|i| (i * 13 % 251) as u8).collect();
+                let send = |round| transmit_objects(&[&payload], raw, CODEC_WEBP, &p, round, 0.3).unwrap().0;
+                let (sig, more) = (send(0), send(1));
+                // (receptions, repeats said) of this after the first transmission
+                let hear = |then: &[f64]| {
+                    let mut rx = StreamReceiver::new(true, false, None);
+                    for x in [&sig[..], gap, then, gap] {
+                        feed_all(&mut rx, x);
+                    }
+                    rx.flush();
+                    let ev = rx.take_events();
+                    let said = ev.iter().filter(|e| matches!(e, StreamEvent::Rx(Event::Repeat { .. }))).count();
+                    (dones(ev).iter().filter(|d| d.result.as_ref().is_some_and(|r| r.ok())).count(), said)
+                };
+                assert_eq!(hear(&[]), (1, 0), "{modem}, {n} bytes: its own rest was called a repeat");
+                for (what, again) in [("again", &sig[..]), ("again, from 40 %", &sig[sig.len() * 2 / 5..]), ("send more", &more[..])] {
+                    let (done, said) = hear(again);
+                    assert!(done == 1 && said >= 1, "{modem}, {n} bytes, {what}: {done} done, {said} repeats said");
+                }
+            });
+        });
     }
 
     /// RX-52 (crate::whole), as heard: the first try fails half way, the sender takes a stronger

@@ -565,31 +565,41 @@ fn receive_band_inner(samples: &[f64], listening: bool, target: Target,
 /// repeat: a preview picture sent twice (settings A, B, A, B) left B without a segment in
 /// its time window, and a repeat's segments were looked for on the first one's grid.
 fn parts_of(syncs: &[Sync], headers: &[(Option<Header>, f64)], mut idx: Vec<usize>) -> Vec<Vec<usize>> {
-    let header = |i: usize| headers[i].0.as_ref().expect("only segments with a header");
+    let place = |i: usize| (headers[i].0.as_ref().expect("only segments with a header"), syncs[i].start);
     // (by place, not by when it was found: a postamble stands at its segment's start)
     idx.sort_by_key(|&i| syncs[i].start);
     let mut parts: Vec<Vec<usize>> = vec![];
     for i in idx {
-        let h = header(i);
-        let follows = |j: usize| {
-            let p = header(j);
-            if key_of(p) != key_of(h) || p.layout != h.layout {
-                return false;
-            }
-            let (Some(pp), Some(m)) = (PartParams::from_header(h), RxModem::by_name(&h.modem)) else { return true };
-            let bps = pp.blocks_per_segment(&m);
-            let segments = h.first_block as i64 / bps - p.first_block as i64 / bps;
-            let there = segments * (sync_samples(header_kind(&h.modem)) + bps * pp.block_samples(&m));
-            let is = syncs[i].start - syncs[j].start;
-            // (10 ms, or a clock error of 300 ppm over a long distance)
-            (is - there).abs() as f64 <= 480f64.max(300e-6 * is.abs() as f64)
-        };
         match parts.last_mut() {
-            Some(part) if follows(*part.last().expect("never empty")) => part.push(i),
+            Some(part) if on_one_grid(place(*part.last().expect("never empty")), place(i)) => part.push(i),
             _ => parts.push(vec![i]),
         }
     }
     parts
+}
+
+/// Whether two segments (header, start) are of one transmission: the same settings and
+/// layout, and the second stands where its block number says, counted from the first.
+fn on_one_grid((a, a_start): (&Header, i64), (b, b_start): (&Header, i64)) -> bool {
+    if key_of(a) != key_of(b) || a.layout != b.layout {
+        return false;
+    }
+    let (Some(pp), Some(m)) = (PartParams::from_header(b), RxModem::by_name(&b.modem)) else { return true };
+    let bps = pp.blocks_per_segment(&m);
+    let segments = b.first_block as i64 / bps - a.first_block as i64 / bps;
+    let there = segments * (sync_samples(header_kind(&b.modem)) + bps * pp.block_samples(&m));
+    let is = b_start - a_start;
+    // (10 ms, or a clock error of 300 ppm over a long distance)
+    (is - there).abs() as f64 <= 480f64.max(300e-6 * is.abs() as f64)
+}
+
+/// The segment that preamble `s` with header `h` begins (a postamble: ends) as (header,
+/// start), if it is of the same transmission as `before`; else None: another transmission.
+pub fn goes_on(before: &(Header, i64), s: &Sync, h: &Header) -> Option<(Header, i64)> {
+    let (mut s, mut h) = ([s.clone()], [(Some(h.clone()), 0.0)]);
+    place_postambles(&mut s, &mut h);
+    let h = h[0].0.take()?;
+    on_one_grid((&before.0, before.1), (&h, s[0].start)).then_some((h, s[0].start))
 }
 
 /// Every segment of one part (PROTOCOL 3.3).
