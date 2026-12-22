@@ -46,6 +46,13 @@ pub fn clock_search_ppm() -> Vec<f64> {
     (1..=7).flat_map(|i| [-15.0 * i as f64, 15.0 * i as f64]).collect()
 }
 
+/// The other window (OfdmModem::other_window): given up for the segment after this many
+/// blocks it did not help (a weak signal must not cost twice the CPU on every block).
+const WINDOW_TRIES: usize = 2;
+/// ... and with no codeword more it is kept when the block's SNR reads this much higher
+/// (the second pass and a repeat then start from the better soft bits).
+const WINDOW_GAIN_DB: f64 = 1.0;
+
 /// A data modem as the receiver sees it (pipeline's p.m).
 pub enum RxModem {
     Ofdm(OfdmModem),
@@ -73,6 +80,13 @@ impl RxModem {
                 Some(RxModem::Ofdm(m))
             }
             _ => None,
+        }
+    }
+
+    fn other_window(&self) -> Option<RxModem> {
+        match self {
+            RxModem::Ofdm(m) => m.other_window().map(RxModem::Ofdm),
+            RxModem::Fsk(_) => None,
         }
     }
 
@@ -173,6 +187,8 @@ pub struct SegmentDecoder {
     /// the modem's profile times each symbol (`modem` itself may have been switched to one
     /// delay for the block: RxModem::other_timing)
     per_symbol: bool,
+    /// blocks on which the other window did not help (at most WINDOW_TRIES a segment)
+    window_tries: usize,
 }
 
 impl SegmentDecoder {
@@ -185,7 +201,7 @@ impl SegmentDecoder {
             modem, p, image_id, start, n_blocks, first_block, df, clock_ratio, ratio_guess: None,
             post_guess: clock_guess, df_checked: false, searches: 0, blk: 0, drift: 0.0, seen: vec![],
             done: vec![], block_samples, names: Default::default(), round: 0, pilot_locked: false, alt_df: None,
-            per_symbol,
+            per_symbol, window_tries: 0,
         }
     }
 
@@ -357,6 +373,30 @@ impl SegmentDecoder {
                     match better {
                         Some((r2, d2)) => (d, results) = (d2, r2),
                         None => self.modem = before,
+                    }
+                }
+            }
+            // the preamble is found at the strongest arrival; when a room's first ones come
+            // more than `backoff` earlier, the window reaches into the next symbol, whose
+            // first arrivals are already there. The window in the middle of the prefix has
+            // room on both sides, but less for a late echo (the usual case: live air loses
+            // 0.3-0.8 dB with it), so only after a failure (DECISIONS B23, DESIGN E79)
+            if n_ok(&results) < results.len() && has_channel(&d) && self.window_tries < WINDOW_TRIES {
+                if let Some(other) = self.modem.other_window() {
+                    let before = std::mem::replace(&mut self.modem, Arc::new(other));
+                    let better = self.demod(samples, self.df, ratio, None).ok()
+                        .map(|d2| (self.decode(&d2), d2))
+                        .filter(|(r2, d2)| match n_ok(r2).cmp(&n_ok(&results)) {
+                            std::cmp::Ordering::Equal => matches!((d.snr_db, d2.snr_db),
+                                                                  (Some(a), Some(b)) if b >= a + WINDOW_GAIN_DB),
+                            o => o.is_gt(),
+                        });
+                    match better {
+                        Some((r2, d2)) => (d, results) = (d2, r2),
+                        None => {
+                            self.modem = before;
+                            self.window_tries += 1;
+                        }
                     }
                 }
             }

@@ -1613,10 +1613,25 @@ mod tests {
     /// (SegmentDecoder::step, DECISIONS B22, DESIGN E78). Every block of 4 such rooms.
     #[test]
     fn a_long_dense_echo_is_timed_by_the_block() {
+        dense_echo("room-bpsk", 600, 1920, 1920.0);
+    }
+
+    /// The same inside air's 20 ms prefix (15 ms, decay 20 ms): the strongest arrival, where
+    /// the preamble is found, is not the first, the window reaches into the next symbol and
+    /// air-64qam loses the blocks and the air header; the window in the middle of the
+    /// prefix reads them (OfdmModem::other_window, DECISIONS B23, DESIGN E79).
+    #[test]
+    fn a_strongest_arrival_after_the_first_moves_the_window() {
+        dense_echo("air-64qam", 6000, 720, 960.0);
+    }
+
+    /// `bytes` through 4 rooms of `taps` Gaussian taps with amplitude decay `tau` samples, no
+    /// noise: every codeword of every block, and the object, must decode.
+    fn dense_echo(modem: &str, bytes: u32, taps: usize, tau: f64) {
         use rustfft::{num_complex::Complex64, FftPlanner};
-        let p = TxParams::new("room-bpsk", None, None, None).unwrap();
+        let p = TxParams::new(modem, None, None, None).unwrap();
         let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
-        let payload: Vec<u8> = (0..600u32).map(|i| (i * 7 % 251) as u8).collect();
+        let payload: Vec<u8> = (0..bytes).map(|i| (i * 7 % 251) as u8).collect();
         let (sig, _) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap();
         let mut planner = FftPlanner::<f64>::new();
         let n = (sig.len() + 2 * SR as usize).next_power_of_two();
@@ -1627,9 +1642,9 @@ mod tests {
             let mut r = seed * 0x9E37_79B9_7F4A_7C15;
             let mut uniform = || { r ^= r << 13; r ^= r >> 7; r ^= r << 17; (r >> 11) as f64 / (1u64 << 53) as f64 };
             let mut h = vec![Complex64::new(0.0, 0.0); n];
-            for (i, v) in h.iter_mut().take(1920).enumerate() {
+            for (i, v) in h.iter_mut().take(taps).enumerate() {
                 let g = (0..12).map(|_| uniform()).sum::<f64>() - 6.0; // ~ normal
-                v.re = 0.01 * g * (-(i as f64) / 1920.0).exp();
+                v.re = 0.01 * g * (-(i as f64) / tau).exp();
             }
             fwd.process(&mut h);
             let mut y: Vec<Complex64> = x.iter().zip(&h).map(|(a, b)| a * b / n as f64).collect();

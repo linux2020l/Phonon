@@ -393,6 +393,11 @@ pub struct Coded {
 /// The 40 coded bytes at `start`; None past the end of the audio. Air kind: the copies'
 /// soft bits added, quality = each byte's weakest |sum| over the median (clipped to 0..1).
 pub fn demodulate_coded(samples: &[f64], start: usize, freq_offset_hz: f64, kind: Kind) -> Option<Coded> {
+    coded(samples, start, freq_offset_hz, kind, false)
+}
+
+/// `early`: the air kind read in the profile's other window (OfdmModem::other_window).
+fn coded(samples: &[f64], start: usize, freq_offset_hz: f64, kind: Kind, early: bool) -> Option<Coded> {
     match kind {
         Kind::Robust => {
             let (data, quality, t, llr) = crate::signals::fsk_demodulate_block(
@@ -405,7 +410,10 @@ pub fn demodulate_coded(samples: &[f64], start: usize, freq_offset_hz: f64, kind
             Some(Coded { data: d.data, quality: d.quality, timing_offset: d.timing_offset, llr: d.llr })
         }
         Kind::Air => {
-            let (m, n_bytes, copies) = air();
+            let (mut m, n_bytes, copies) = air();
+            if early {
+                m = m.other_window()?;
+            }
             let d = m.demodulate_block(samples, start, n_bytes, freq_offset_hz, None, None).ok()?;
             let nb = CODED_SIZE * 8;
             let mut llr = vec![0.0f64; nb];
@@ -433,7 +441,18 @@ pub fn demodulate(samples: &[f64], start: usize, freq_offset_hz: f64, kind: Kind
                   newer: &mut Vec<Newer>) -> (Option<Header>, f64) {
     match demodulate_coded(samples, start, freq_offset_hz, kind) {
         None => (None, 0.0),
-        Some(c) => (decode(&c.data, Some(&c.quality), newer), c.timing_offset),
+        Some(c) => {
+            let h = decode(&c.data, Some(&c.quality), newer);
+            if h.is_none() && kind == Kind::Air {
+                // a room whose first arrivals come well before the strongest (DECISIONS B23)
+                if let Some(e) = coded(samples, start, freq_offset_hz, kind, true) {
+                    if let Some(h) = decode(&e.data, Some(&e.quality), newer) {
+                        return (Some(h), e.timing_offset);
+                    }
+                }
+            }
+            (h, c.timing_offset)
+        }
     }
 }
 

@@ -34,6 +34,10 @@ pub struct Profile {
     pub band_hz: (f64, f64),
     pub cp: usize,
     pub backoff: usize,
+    /// Another backoff, tried on a block (or header) that fails: the window in the middle of
+    /// the prefix, for a room whose strongest arrival, which the preamble is found at, is
+    /// not the first (DECISIONS B23). None: the backoff is there already, or not measured.
+    pub early_backoff: Option<usize>,
     /// Transmitter policy: the WOLA cross-fade between symbols, in samples (even; 0 =
     /// symbols joined edge to edge). At most cp - backoff and at most backoff, so it
     /// stays outside the receiver's FFT window (join_symbols).
@@ -86,6 +90,7 @@ pub fn profile(name: &str) -> Option<Profile> {
         band_hz: (0.0, 0.0),
         cp: 0,
         backoff: 0,
+        early_backoff: None,
         // 1 ms (DECISIONS B16): the clicks at the joints fall from ~-8 to ~-45 dB
         wola: 48,
         freq_smooth: 2,
@@ -107,9 +112,10 @@ pub fn profile(name: &str) -> Option<Profile> {
         "room" => Profile { name: "room", band_hz: (800.0, 6000.0), cp: 2160, backoff: 144,
                             fft_size: 3840, ..base },
         "air" => Profile { name: "air", band_hz: (300.0, 20000.0), cp: 960, backoff: 96,
-                           fft_size: 3840, min_block_symbols: 8, ..base },
+                           fft_size: 3840, min_block_symbols: 8, early_backoff: Some(480), ..base },
         "ultra" => Profile { name: "ultra", band_hz: (400.0, 3400.0), cp: 768, backoff: 192,
-                             time_smooth: 4, timing_per_symbol: false, notch_hz: None, ..base },
+                             time_smooth: 4, timing_per_symbol: false, notch_hz: None,
+                             early_backoff: Some(384), ..base },
         _ => return None,
     })
 }
@@ -278,6 +284,16 @@ impl OfdmModem {
                 .collect()
         });
         OfdmModem { profile, carriers, classes, carrier_class, papr_db, row_bits, turn, fft, ifft }
+    }
+
+    /// The same modem with its two backoffs exchanged (applied twice: itself again); None
+    /// when the profile has one.
+    pub fn other_window(&self) -> Option<OfdmModem> {
+        let early = self.profile.early_backoff?;
+        let mut m = self.clone();
+        m.profile.early_backoff = Some(m.profile.backoff);
+        m.profile.backoff = early;
+        Some(m)
     }
 
     /// The same modem without the carrier turn: the fast and air headers (and analog's

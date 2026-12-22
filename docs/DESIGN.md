@@ -136,6 +136,7 @@ How to read:
 | E76 | 12-22 | A false M-FSK hint from a complete file's own repair block | a short file (3 blocks) is complete after 2; the third, still sounding, was hinted as another mode's start: fsk16 0 / 8, fsk64 8 / 8, fsk256 4 / 8 files; the hints now wait for the probe of the next block (there 9.7-13.9, none 1.9-2.0): 0 / 24; decoding unchanged |
 | E77 | 12-22 | Echo-resistant M-FSK (hopping + RAKE) in the ultra band, simulated | room-fsk64 at 17-20 kHz: -6 dB through three rooms (ultra-fsk64 0), -3 moving (nothing else decodes), no gain up to 2-3 m; room-fsk256 no gain; a modem id waits for the author |
 | E78 | 12-22 | The OFDM modems in measured rooms | the late echo costs bpsk / qpsk nothing up to 2-3 m, 10 dB or everything through three rooms; a receiver fault found and fixed (room-bpsk / -qpsk timed symbol by symbol fail in a long dense echo: RX-48, B22; three rooms never -> +25 dB); ultra with 32 + 80 ms: three rooms bpsk +16 -> +9, qpsk never -> +16 at the same airtime, bpsk moving -3 dB: waits for the author |
+| E79 | 12-22 | Faults looked for in air, ultra and narrow OFDM | found: the window follows the strongest arrival, not the first (air-64qam 11 -> 22 dB in such a room): a second window for a failed block (RX-49, B23); not faults: channel averaging (+-4 symbols is right), ultra's threshold in rooms (notches, as the LDPC theory says), narrow |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -5631,3 +5632,36 @@ At 2-3 m still all four are equal for bpsk (+6) and qpsk (+9). ultra-16qam gains
 2-3 m (+25 -> +20) with any longer prefix and never decodes through three rooms. 32 + 80 ms
 costs no airtime: the price is ~3 dB on a moving phone for bpsk (carriers 12.5 Hz apart
 instead of 25). **Decision: open** (the author; an on-air change).
+
+### E79 Faults looked for in the air, ultra and narrow OFDM
+
+2026-12-22 (the author: "maybe you find faults in the ultrasonic OFDM? and in the usual air",
+"narrow too"). The core end to end, no noise unless said, synthetic rooms: Gaussian taps
+with amplitude decay tau, cut at L ms; 3 rooms a case; then the live recordings.
+
+**1. Found: the window behind the first arrivals.** Echo wholly inside air's 20 ms prefix,
+yet air-64qam / -256qam lost every block in some rooms, the SNR read 9-13 dB below a flat
+channel's. The same block with the window moved earlier (samples; SNR read / codewords):
+
+| air-64qam, room | 0 | 96 | 192 | 384 | 576 | 768 |
+|---|---|---|---|---|---|---|
+| flat | 22.5 / 100 % | 22.5 / 100 | 22.5 / 100 | 22.5 / 100 | 22.6 / 100 | 22.6 / 100 |
+| tau 8, L 15 ms, room 2 | 13.5 / 21 | 19.9 / 100 | 22.4 / 100 | 22.4 / 100 | 20.9 / 100 | 18.7 / 100 |
+| tau 20, L 15 ms, room 1 | 12.0 / 0 | 18.6 / 100 | 21.5 / 100 | 22.4 / 100 | 20.2 / 100 | 16.6 / 3 |
+| tau 20, L 15 ms, room 2 | 11.0 / 0 | 13.5 / 28 | 19.2 / 100 | 22.4 / 100 | 22.2 / 100 | 18.7 / 100 |
+
+ultra-16qam has it more rarely (1 room of 3 at tau 20, L 15: 10.2 dB / 0 % -> 16.9 at 384).
+narrow does not: its window is in the middle already, any move loses.
+
+**2. Not for every block.** The live recordings with a failure (43): complete 96 / 89 / 84 with
+the window 0 / 192 / 384 earlier. Mean change of the SNR read at 384: air-4096qam -0.75 dB,
+air-256qam -1.8, narrow-* -10 and worse; best single cases +2.0 (air-1024qam-lo64), +2.3
+(ultra-64qam). So a second try after a failure (DECISIONS B23): all 6 air-64qam / -256qam
+cases with L 15 that lost blocks decode whole, the flat ones unchanged.
+
+**3. Not faults.** Channel averaging over +-4 symbols (ultra, narrow): +-12 and +-32 move no
+threshold in a measured room or in white noise, and lose on HF (narrow-qpsk at +6 dB, CCIR
+moderate 6 of 6 -> 4 -> 0; poor 4 -> 0 -> 0). ultra's threshold at 2-3 m (bpsk +5, qpsk +9)
+against a flat channel (0, +3): the header and the preamble decode well below it, the
+codewords fail at the SNR the code needs: the room's notches, not the receiver. What remains
+of ultra in rooms is the late echo (E78): a longer prefix.

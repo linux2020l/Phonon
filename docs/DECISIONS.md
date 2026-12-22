@@ -51,6 +51,7 @@ replaced (text kept at the end).
 | B20 | The room block: M-FSK hopping over 4 tone groups, the echo gathered (room-fsk64 / -fsk256) | experimental (TX-26 / RX-46) | 2026-12-20 |
 | B21 | M-FSK's sequence estimator for a room's echo: BCJR + PSP after the plain ways fail | in use (RX-47) | 2026-12-20 |
 | B22 | room: a failed long block is tried with one delay for the block, not one per symbol | in use (RX-48) | 2026-12-22 |
+| B23 | air / ultra: a failed block or air header is tried with the window in the middle of the prefix | in use (RX-49) | 2026-12-22 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active | |
 | C3 | Robust-header retries at earlier timings | active | |
@@ -720,6 +721,28 @@ room-qpsk decodes, room-bpsk through three rooms still fails.
 **Evidence**: `stream::tests::a_long_dense_echo_is_timed_by_the_block` (4 synthetic rooms, no
 noise; without the second try 0 of 4 codewords); simulation only: no live recording of the
 corpus gained or lost a transmission. Not yet: live, through three rooms.
+
+### B23. air / ultra: a second FFT window for a failed block (receiver only, 2026-12-22, RX-49)
+**Decision**: a block of air or ultra that does not decode whole is demodulated once more
+with the window in the middle of the prefix (`Profile::early_backoff`: air 480 instead of 96
+samples, ultra 384 instead of 192). Kept for the rest of the segment when more codewords
+decode, or as many with an SNR read 1 dB higher; given up for the segment after 2 blocks it
+did not help. The air header is retried the same way. `SegmentDecoder::step`,
+`header::demodulate`.
+**Why**: the preamble is found at the STRONGEST arrival. In a dense echo that is often not
+the first; every arrival more than `backoff` (air: 2 ms) before it puts the next symbol into
+the window, though the whole echo fits the prefix. Measured (E79): air-64qam in such a room
+11-13 dB with the usual window, 22.4 dB 8 ms earlier.
+**Rejected**: the middle always: on the live recordings with a failure it is worse (96
+complete -> 84 with 8 ms, 89 with 4 ms), because usually the direct sound is the strongest
+and the prefix is needed for the late echo. narrow has its window in the middle already.
+room: left for its redesign (ROADMAP 1).
+**Cost**: one more demodulation + LDPC on at most 2 failing blocks a segment: +2 % receiver
+CPU on the recordings full of failures.
+**Evidence**: `stream::tests::a_strongest_arrival_after_the_first_moves_the_window` (4
+synthetic rooms; without the second window codewords are lost); live (43 recordings with a
+failure, 172 transmissions): lost codewords 83 -> 72, 22 -> 11, 8 -> 4, 70 -> 66 in four, one
+recording 1 symbol fewer, 96 = 96 complete.
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,
