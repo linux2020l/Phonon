@@ -167,4 +167,16 @@ mod tests {
         assert_eq!(parse_packet(&p[..5]), None);
         assert_eq!(build_packet(1, 0, 0, 0, 70000, b""), Err(BuildError::EsiOutOfRange(70000)));
     }
+
+    /// One wrong bit anywhere, the CRC's own 32 included, and the packet is refused.
+    #[test]
+    fn every_bit_of_a_packet_counts() {
+        let p = build_packet(0, 7, 1, 100, 3, &[9; 40]).unwrap();
+        assert!(parse_packet(&p).is_some());
+        for bit in 0..8 * p.len() {
+            let mut q = p.clone();
+            q[bit / 8] ^= 1 << (bit % 8);
+            assert!(parse_packet(&q).is_none(), "bit {bit} of {}", 8 * p.len());
+        }
+    }
 }

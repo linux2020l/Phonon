@@ -282,6 +282,24 @@ mod tests {
                  total_blocks: 30, postamble: true, round: 2, rv: 3 }
     }
 
+    /// A header with a right CRC but impossible numbers (blocks after the end, a picture of no
+    /// or too many pixels, a file of no parts) is refused: they size the receiver's memory.
+    #[test]
+    fn impossible_headers_refused() {
+        let seen = |h: &Header| decode(&encode(h).unwrap(), None, &mut vec![]).is_some();
+        let with = |f: &dyn Fn(&mut Header)| { let mut h = sample(); f(&mut h); h };
+        assert!(seen(&sample()));
+        assert!(seen(&with(&|h| (h.first_block, h.n_blocks, h.total_blocks) = (23, 7, 30))));
+        assert!(!seen(&with(&|h| (h.first_block, h.n_blocks, h.total_blocks) = (24, 7, 30))), "blocks after the end");
+        assert!(!seen(&with(&|h| (h.first_block, h.total_blocks) = (65535, 30))), "far after the end");
+        for (w, h_) in [(0, 240), (320, 0), (8193, 240), (320, 65535), (8192, 8192)] {
+            assert!(!seen(&with(&|h| (h.layout.width, h.layout.height) = (w, h_))), "{w} x {h_}");
+        }
+        for (w, h_) in [(0, 0), (256, 0), (5, 1)] {
+            assert!(!seen(&with(&|h| h.layout = Layout { mode: 3, width: w, height: h_, cols: 1, rows: 1 })), "file {w} {h_}");
+        }
+    }
+
     /// More than 15 tiles either way does not fit the 4 bits: refused, not cut.
     #[test]
     fn too_many_tiles_refused() {

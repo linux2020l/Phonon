@@ -1046,4 +1046,64 @@ mod tests {
         let done = RxEvent::Done { ok: true, complete: 1, n: 1, text: "x".into() };
         assert_eq!((done.kind(), done.json().as_str()), ("done", r#"{"ok":true,"complete":1,"n":1,"text":"x"}"#));
     }
+
+    /// Three files as audio, received one after another into a folder: the sender's name cannot
+    /// lead out of the folder, an equal name does not overwrite, a wrong content CRC is not
+    /// shown as right, and at a new transmission's start the file before it is gone.
+    #[test]
+    fn received_files_on_disk() {
+        // the name climbs one folder up, and one up is `top`, which is this test's own
+        let top = std::env::temp_dir().join(format!("phonon_files_{}", std::process::id()));
+        let dir = top.join("received");
+        std::fs::create_dir_all(&dir).unwrap();
+        let hostile = r"x\..\..\evil.txt";
+        let audio = |text: &str, spoil: bool| {
+            // wrap() itself cleans a name, so a harmless one of the same length is replaced after it
+            let harmless = "n".repeat(hostile.len());
+            let mut w = ic::filedata::wrap(text.as_bytes(), &harmless, false, false, false);
+            let at = w.windows(hostile.len()).position(|v| v == harmless.as_bytes()).unwrap();
+            w[at..at + hostile.len()].copy_from_slice(hostile.as_bytes());
+            if spoil {
+                w[at - 2] ^= 1; // the last byte of the content's CRC-32
+            }
+            let objects: Vec<&[u8]> = w.chunks(40).collect();
+            let l = Layout { mode: ic::picture::LAYOUT_FILE, width: objects.len() as u16, height: 0, cols: 1, rows: 1 };
+            let p = ic::tx::TxParams::new("air-16qam", None, None, None).unwrap();
+            ic::tx::transmit_objects(&objects, &l, ic::packet::CODEC_FILE, &p, 0, ic::tx::MORE_FRACTION).unwrap().0
+        };
+        let r = Station::new().receiver();
+        let mut crc = vec![];
+        let mut stale = false;
+        for (text, spoil) in [("the first file, forty or more bytes long, 0123456789", false),
+                              ("another content under the same name, also long, 98765", false),
+                              ("the third one is spoiled: its checksum does not match", true)] {
+            let mut x = vec![0.0; 24_000];
+            x.extend(audio(text, spoil));
+            x.extend(vec![0.0; 96_000]);
+            for piece in x.chunks(4_800) {
+                r.feed(piece);
+                while let Some(e) = r.next_event() {
+                    if e.kind() == "layout" {
+                        let v = r.file_info(&dir, "");
+                        stale |= v.complete == Some(true) && v.crc_ok.is_some();
+                    }
+                }
+            }
+            r.flush();
+            crc.push(r.file_info(&dir, "").crc_ok);
+        }
+        let mut files: Vec<String> = vec![];
+        for d in [&top, &dir] {
+            for f in std::fs::read_dir(d).unwrap().flatten().filter(|f| f.path().is_file()) {
+                files.push(f.path().strip_prefix(&top).unwrap().to_string_lossy().replace('\\', "/"));
+            }
+        }
+        // (removed before the asserts, so a failure leaves nothing behind)
+        let _ = std::fs::remove_dir_all(&top);
+        assert!(files.iter().all(|f| f.starts_with("received/")), "outside its folder: {files:?}");
+        assert!(files.iter().filter(|f| f.ends_with(".txt")).count() >= 2, "overwritten: {files:?}");
+        assert!(!stale, "an old file shown for a new transmission");
+        assert_eq!(crc[..2], [Some(true), Some(true)]);
+        assert_ne!(crc[2], Some(true), "a wrong CRC passes for right");
+    }
 }

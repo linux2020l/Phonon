@@ -504,4 +504,12 @@ mod tests {
         assert_eq!(safe_name(""), "received_file.bin");
         assert_eq!(safe_name("Фото.jpg"), "Фото.jpg");
     }
+
+    /// A backslash is a folder separator on Windows: nothing before one stays in a name.
+    #[test]
+    fn names_with_a_backslash() {
+        for n in [r"..\..\evil.txt", r"C:\Users\Public\evil.txt", r"a/b\evil.txt", r"x\..\../evil.txt"] {
+            assert_eq!(safe_name(n), "evil.txt", "{n}");
+        }
+    }
 }
