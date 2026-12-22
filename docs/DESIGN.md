@@ -139,6 +139,7 @@ How to read:
 | E79 | 12-22 | Faults looked for in air, ultra and narrow OFDM | found: the window follows the strongest arrival, not the first (air-64qam 11 -> 22 dB in such a room): a second window for a failed block (RX-49, B23); not faults: channel averaging (+-4 symbols is right), ultra's threshold in rooms (notches, as the LDPC theory says), narrow |
 | E80 | 12-22 | The ultra-room modems, end to end in measured rooms | three rooms: bpsk +16 -> +9 dB, qpsk never -> +12, fsk64 0 -> -6 (moving: never -> -3), at ultra's speed for the OFDM ones; at 2-3 m 16qam +25 -> +20; bpsk moving at 2-3 m ~3 dB worse. Accepted: TX-27 / RX-50 (experimental, B24) |
 | E81 | 12-22 | A segment's first block (narrow, ultra) | live narrow-1024qam lost the first block of every segment (0-2 of 8 codewords): its own channel estimate over +-4 symbols is too noisy; +-16 as a second try: 7-8 of 8, HF unchanged (RX-51, B25) |
+| E82 | 12-22 | How a loss of sensitivity is noticed | the live regression held mostly retired codes and its `compare` did not see a 3 dB error of the SNR; now 127 more recordings, a verdict on lost codewords and SNR, a table of codewords at every modem's threshold (`margin quick`: 0.25-0.5 dB in one modem), thresholds in dB for every modem, still / echo / moving (`margin db`) |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -5729,3 +5730,91 @@ symbol more, 2 worse by 1-2 symbols (ultra-64qam, both far from complete), 125 =
 The receiver's time on 8 of the failing recordings: 170 -> 171 s. HF (narrow bpsk / qpsk / 16qam, CCIR good / moderate / poor, 10
 trials a point): equal. Thresholds of a whole transmission in white noise: ~0.3 dB better at
 1024 / 4096QAM (the repair packets had covered the first block).
+
+### E82 How a loss of sensitivity is noticed
+
+2026-12-22, step 1 of the fixes after the December audit: the measure before the receiver is changed.
+
+**1. What the checks missed.** Deliberate faults, one at a time. The live corpus: 141 of its 154
+transmissions with an LDPC code used the retired codes, none was M-FSK; the recordings filed in
+`out/hwtest/runN` since run 24 were in no regression. `compare` looked at complete / objects /
+symbols: an SNR read 3 dB high and a lost-codeword counter stuck at 0 both gave "0 different". A loss of
+0.5 dB in one modem could pass every test. 58 of the 80 simulated "fades" never hit the signal.
+
+**2. The recordings.** 290 files (166 before, 3 of them copies), 516 transmissions, 411 complete; those of
+the old corpus are the same as before to the codeword. 126 give no transmission (background, SSTV,
+formats of November, false starts): a check for false alarms. The one recording of 2.7 h goes in parts of 20
+minutes: it alone kept the run at 9 min.
+
+**3. What `compare` fails on**: fewer complete, codewords lost +3 % (and 20), the SNR off by 0.1 dB, a counter that
+falls though nothing was received differently. On 49 recordings:
+
+| fault | lost, first pass | after the second | verdict |
+|---|---|---|---|
+| 0.005 dB of extra noise (= nothing) | +0.5 % | +1.2 % | OK |
+| 0.5 dB | +76 % | +164 % | FAIL |
+| filler bits' LLR 1000 -> 1 | +10 % | +53 % | FAIL |
+| SNR read 3 dB high | 0 | 0 | FAIL (SNR) |
+| no second pass | +7 % | x6 | FAIL |
+| `codewords_failed` always 0 | 0 | -100 % | FAIL (counter) |
+
+Transmissions whose first pass loses over half are summed apart: a dozen of them hold two thirds of all the lost
+codewords.
+
+**4. `margin quick`**: 104 cases (32 OFDM modems in noise, with an echo of 2.5 ms, with a later one of
+3.7-17.7 ms by profile; M-FSK blocks) where ~2/3 of the codewords decode; the SNRs found on other noise. All SNRs lower
+by 0.02 dB: OFDM -2.7 %, no modem over its limit (25 %, the sum 8 %): OK. By 0.25 dB: -34 %, 0.5 dB: -64 %,
+31 of the 32 modems and all three M-FSK over the limit.
+
+**5. `margin db`**, the receiver RX-51, SNR (3 kHz, average) at 10 % codewords lost after the second pass:
+
+| modem | still | echo | moving |
+|---|---|---|---|
+| narrow-bpsk | -2.66 | -1.62 |  |
+| narrow-qpsk | 0.54 | 1.59 |  |
+| narrow-16qam | 7.97 | 9.61 |  |
+| narrow-64qam | 13.56 | 15.48 |  |
+| narrow-256qam | 18.52 | 20.44 |  |
+| narrow-1024qam | 22.32 | 24.61 |  |
+| narrow-4096qam | 26.87 | 29.03 |  |
+| room-bpsk | 1.08 | 2.09 |  |
+| room-qpsk | 4.32 | 5.46 |  |
+| room-16qam | 12.21 | 14.45 |  |
+| room-64qam | 17.12 | 18.95 |  |
+| room-256qam | 22.44 | 24.28 |  |
+| room-1024qam | 27.82 | 30.32 |  |
+| room-4096qam | 34.77 | 41.59 |  |
+| air-bpsk | 7.70 | 8.59 | 9.24 |
+| air-qpsk | 10.44 | 14.22 | 10.76 |
+| air-16qam | 17.89 | 20.51 | 17.95 |
+| air-64qam | 23.10 | 25.36 | 23.14 |
+| air-256qam | 27.89 | 30.40 | 28.00 |
+| air-1024qam-lo64 | 32.05 | 34.36 | 32.35 |
+| air-1024qam | 32.35 | 34.59 | 32.64 |
+| air-4096qam | 37.30 | 40.32 | 38.60 |
+| ultra-bpsk | -1.28 | -0.11 | 12.02 |
+| ultra-qpsk | 1.92 | 3.16 | 12.01 |
+| ultra-16qam | 9.95 | 11.72 | 12.61 |
+| ultra-64qam | 15.26 | 17.42 | 15.27 |
+| ultra-256qam | 19.53 | 21.64 | 19.54 |
+| ultra-1024qam | 24.08 | 26.72 | 24.10 |
+| ultra-4096qam | 28.98 | 31.88 | 29.11 |
+| ultra-room-bpsk | -1.27 | -0.13 | 14.12 |
+| ultra-room-qpsk | 1.98 | 3.13 | 14.11 |
+| ultra-room-16qam | 10.26 | 11.83 | 12.61 |
+| fsk256 | -16.60 | -14.99 |  |
+| fsk64 | -11.49 | -9.71 |  |
+| fsk16 | -6.70 | -4.75 |  |
+| fsk4 | -5.37 | -2.32 |  |
+
+The still column repeats the audit's own measurement (air-1024qam 32.27, air-16qam 17.92, narrow-qpsk ~0.5).
+The echo (2.5 ms, 0.6 of the direct sound) costs 1-3 dB, air-qpsk 3.8 and room-4096qam 6.8; the motion (+-5 cm
+at 1 Hz) under 0.4 dB for most dense modems (air-4096qam 1.3), 10-15 dB for bpsk and qpsk of ultra and ultra-room (the
+Doppler pilot's gate opens only at 12-14 dB). The whole table: ~50 min on 16 threads; a step measures only its
+modems.
+
+**6. Seen on the way, not fixed here** (each a matter of the receiver):
+- room-256 / 1024 / 4096qam with an echo of 13.3 ms: not one codeword of a short transmission decodes, 28 dB above
+  the mark too; room-64qam needs 13 dB more than without it.
+- room-256qam in plain noise loses codewords again above its threshold: 0.5 % at 23.1 dB, 6.8 % at 24.3, 0.3 % at 25.2.
+  air-qpsk with the echo stays at 10-13 % from 12.3 to 14.1 dB.

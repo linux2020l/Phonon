@@ -96,8 +96,9 @@ Most used (full list: [docs/COMMANDS.md](docs/COMMANDS.md)):
 
 ```powershell
 cargo test --release -p phonon-core                         # (core/) ~1 min
-cargo run --release -p phonon-core --example stream_regress -- run ../out/regress/NAME.json   # (core/) ~4 min alone, ~12 beside other work
+cargo run --release -p phonon-core --example stream_regress -- run ../out/regress/NAME.json   # (core/) 5-8 min alone, ~15 beside other work
 cargo run --release -p phonon-core --example stream_regress -- compare A.json B.json
+cargo run --release -p phonon-core --example margin -- quick ../out/regress/margin_NAME.json      # (core/) sensitivity of every modem, ~45 s; then `margin -- compare A B`
 .\gradlew.bat :shared:desktopTest                           # (apps/) Kotlin + UI, ~5 min
 .\gradlew.bat :desktop:createDistributable -Pdev; & $py ../python/tools/make_shortcut.py --dev   # (apps/) rebuild + install "Phonon dev"
 & $py -m pytest                                             # (python/) ~2 min

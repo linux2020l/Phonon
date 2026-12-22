@@ -16,7 +16,7 @@ Commit ids below are those of the history rewritten on 2026-12-04 (the public re
 | protocol (on-air format) | header **v8** | `header.VERSION`, sent in every header |
 | transmitter | **TX-27** | `TX_VERSION` |
 | receiver | **RX-51** | `RX_VERSION` |
-| baselines | `out/regress/live_rx51.json` (185 live transmissions, 112 complete: the corpus + the ten `phone/ultra_rooms_*` of 2026-12-17; the 3 fsk4 ones are TX-17 and older), `sim_rx35.json` (240 simulations, 181 complete; `sim ... 60 2`, TX-19 audio) | `stream_regress` |
+| baselines | all of RX-51 / TX-27, 2026-12-23 (DESIGN E82): `out/regress/live_rx51b.json` (290 recordings, 516 transmissions, 411 complete: the old corpus and `out/hwtest/runN`), `sim_rx51.json` (320 simulations, 237 complete; `sim ... 60 2`), `margin_rx51.json` (codewords at every modem's threshold: 2199 OFDM, 222 M-FSK), `db_rx51.json` (thresholds in dB). Before: `live_rx51.json` (the old corpus alone, equal to the codeword), `sim_rx35.json` (other cases: not comparable). A change of the transmitter needs new `sim_`, `margin_` and `db_` files | `stream_regress`, `margin` |
 
 Both apps show it as **Phonon v0.5.0 · TX-27 · RX-51 · Rust core**. Full name of a setup:
 **Phonon TX-27 / RX-51 · ADP-1 · air-4096qam** (program, transmitter / receiver, PHY

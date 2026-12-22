@@ -62,8 +62,10 @@ Run from `core/` unless noted. Say how long each run takes before starting it.
 |---|---|---|---|
 | core unit tests + vectors | `cargo test --release -p phonon-core` | ~1 min | all green |
 | app layer | `cargo test --release -p phonon-jni` | ~1 min | all green |
-| live recordings | `cargo run --release -p phonon-core --example stream_regress -- run ../out/regress/NAME.json` then `compare BASE.json NAME.json` | ~4 min alone, ~12 beside other work | identical when no behaviour change was meant, else none worse |
-| simulations | `... stream_regress -- sim ../out/regress/sim_NAME.json 60 2` then `compare` | ~8 min | same rule |
+| live recordings | `cargo run --release -p phonon-core --example stream_regress -- run ../out/regress/NAME.json` then `compare BASE.json NAME.json` | 5-8 min alone, ~15 beside other work | identical when no behaviour change was meant, else none worse; the verdict OK |
+| sensitivity, every modem | `cargo run --release -p phonon-core --example margin -- quick ../out/regress/margin_NAME.json` then `margin -- compare BASE.json NAME.json` | ~45 s | the verdict OK (a loss of 0.5 dB in one modem fails; 0.02 dB passes) |
+| sensitivity in dB (a change of the OFDM / M-FSK receiver) | `... margin -- db ../out/regress/db_NAME.json MODEM ...`, the modems it touches, then `compare` | ~25 s a modem and channel | no threshold worse; any loss, even in one modem, is the author's decision |
+| simulations | `... stream_regress -- sim ../out/regress/sim_NAME.json 60 2` then `compare` | ~9 min | same rule |
 | memory | `PHONON_HEAP=1` with `run` or `sim` (every step over 64 MB printed); `PHONON_NO_RX=1` for the transmitter's and channel's own share | as the run | no new large step; flat in time |
 | real time | `PHONON_REALTIME=1 ... run OUT.json REC.wav` | the recording's length | longest feed well under a second |
 | long transmissions | `sim OUT.json 1800 1 --only "CASE"`, `--grid CxR` (1..15), `PHONON_SPOOL=DIR` | 30-60 min | complete, bytes right, memory flat |
