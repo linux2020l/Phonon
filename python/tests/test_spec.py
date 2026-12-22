@@ -289,6 +289,20 @@ def test_packet_from_spec():
                 == core.build_packet(codec, iid, obj, olen, esi, data))
 
 
+def test_image_id_from_spec():
+    """The number is the CRC of the objects joined (8), however they are cut; what arrives
+    under it is given out only when it fits."""
+    rng = random.Random(5)
+    content = bytes(rng.randrange(256) for _ in range(3000))
+    for cut in (3000, 1300):
+        objects = [content[i:i + cut] for i in range(0, 3000, cut)]
+        sig, _ = core.transmit_objects([*objects], (3, len(objects), 0, 1, 1), 2, "air-16qam")
+        r, reason, _ = core.receive(sig)
+        assert reason is None and not r["damaged"]
+        assert r["image_id"] == zlib.crc32(content) & 0xFFFF
+        assert b"".join(r["objects"][i] for i in range(len(objects))) == content
+
+
 def test_header_from_spec():
     rng = random.Random(4)
     ids, fecs = TABLES["modem_ids"], TABLES["fec_ids"]

@@ -519,10 +519,18 @@ together (the LLRs are de-interleaved per byte).
 | 10 | n | data: one fountain symbol, n = packet bytes - 14 |
 | 10+n | 4 | CRC-32 of bytes 0 .. 9+n |
 
-- `image_id = CRC-32(object 0 || object 1 || ...) & 0xFFFF` (transmitter policy for
-  the value; it must be the same in all packets and headers of a transmission and the
-  same for the same content, so a later transmission of the same picture adds to what
-  a receiver kept).
+- `image_id = CRC-32(object 0 || object 1 || ...) & 0xFFFF` over all objects of the
+  transmission in order, without their padding (normative since RX-52, DECISIONS D7; before,
+  transmitter policy). It is the same in all packets and headers of a transmission and the
+  same for the same content, however it is cut into objects and symbols, so a later
+  transmission of the same picture adds to what a receiver kept.
+- Receiver behaviour (normative): the content is complete when every object of the header's
+  layout is solved AND the objects joined give the image_id. Otherwise packets of something
+  else are among them: nothing is given out as received, and the next transmission with this
+  image_id is heard, not skipped. Packets whose codec, obj_len or symbol size n differ are
+  never solved together as symbols of one code.
+- Exceptions: a short M-FSK block has no image_id (19.5: its record's CRC stands in); an
+  analog or neural picture has no packets.
 - A packet with a bad CRC or another version is dropped (the CRC catches the LDPC
   "corrections" to a wrong codeword).
 - K of an object = `ceil(obj_len / n)` (at least 1); every packet tells it.
@@ -867,7 +875,9 @@ Not normative, but what the reference receiver relies on:
    the other kinds; robust header
    retried at -4, -8, -6, -2, -10, +2 ms in reverberant rooms). If nothing: the ultra
    path (13) on the same recording.
-2. Group segments into parts (same settings, same image_id). Segment j of a part starts
+2. Group segments into parts: runs, in time order, of segments with the same image_id, layout
+   and settings, each where the one before it says (within 10 ms or 300 ppm); a repeat in the same
+   recording is a part of its own (RX-52). Segment j of a part starts
    at anchor + j x segment length; found preambles give exact positions, lost ones are
    interpolated (this also absorbs the clock drift and recovers blocks before the first
    preamble heard). A segment whose preamble was found but whose header did not decode
@@ -899,8 +909,14 @@ Not normative, but what the reference receiver relies on:
    Timing is learned only from blocks where at least half the codewords decoded (a block
    half inside a dropout must not bias it). A postamble (3.5) is turned into the position
    of the segment it describes (a real preamble of that segment wins).
-4. Packets with a good CRC go to the object's fountain decoder; `RxMemory` keeps
-   unfinished pictures by image_id across transmissions, and the soft bits of failed LDPC
+4. Packets with a good CRC go to the object's fountain decoder, one per way the object is
+   cut (codec, obj_len, symbol size; at most 4, `whole.rs`): a repeat with another FEC adds
+   to what is kept, and the source symbols one of them knows fill the holes of another. Solved
+   objects that do not give the image_id (8) are tried again from this transmission's packets
+   alone and, at its end, without each of the segments in turn (at most 8) (RX-52, DECISIONS
+   D7). `RxMemory` keeps
+   unfinished pictures by image_id across transmissions (8; one with under 8 packets goes
+   first, else the oldest), and the soft bits of failed LDPC
    codewords are kept by (image_id, round, settings, block, codeword; not rv), on the
    positions of the redundancy versions' buffer (7.2), so a repeat of the same codeword
    (the same rv: Chase combining; another rv: incremental redundancy) that fails again is
@@ -1004,7 +1020,7 @@ All computed by running the reference code (the Rust core), never typed in:
 - `core/phonon-core/tests/vectors.json` (written by `cargo run --release -p phonon-core
   --example make_vectors`, computed in `core/phonon-core/tests/common/make_vectors.rs`,
   checked by `cargo test -p phonon-core --test vectors`):
-  packet, header (with postamble flag, round and rv 2), the six LDPC codewords (5G NR and
+  packet, the image_id of two objects (8), header (with postamble flag, round and rv 2), the six LDPC codewords (5G NR and
   regular), the 5G NR codes' redundancy versions 1-3 (`ldpc_*_rv1..3`), interleaved block (4 ldpc codewords, 5G NR), a fountain repair symbol, OFDM blocks (narrow BPSK with the carrier turn / QPSK / 16QAM,
   room QPSK, air 16QAM / 1024QAM, ultra and ultra-room QPSK; no PAPR reduction; joined with the 1 ms cross-fade, TX-14), fsk4 block, robust header
   signal, the air header's block bytes and signal (no PAPR reduction, unturned), both preambles, wrapped file, an AV1 picture

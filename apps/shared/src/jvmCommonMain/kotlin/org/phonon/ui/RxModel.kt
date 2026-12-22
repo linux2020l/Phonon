@@ -192,6 +192,25 @@ object RxModel : RxListener {
         if (c >= k && !fromMemory) lateCells.add(cell(obj, esi))
         partCount[obj] = c + 1
     }
+    /** What the core kept of some parts (RxEvent.Memory), in place of what their rows show: at a
+     *  transmission's start what earlier ones left; later one part whose packets come cut
+     *  otherwise (a repeat with another FEC): other packet numbers, another K. */
+    internal fun showKept(e: org.phonon.app.RxEvent.Memory) {
+        e.rows.forEach { a ->
+            val obj = a[0].content.toInt()
+            val k = a[2].content.toInt()
+            val old = { c: Long -> (c shr 32).toInt() == obj }
+            mapCells.removeAll(old); lateCells.removeAll(old); mapMargin.keys.removeAll(old)
+            partCount.remove(obj); sourceTops.remove(obj)
+            mapRows[obj] = MapRowRx(obj, a[1].content, k, k)
+        }
+        e.cells.forEach { (obj, esi) ->
+            countPacket(obj, esi, mapRows[obj]?.k ?: Int.MAX_VALUE, fromMemory = true)
+            mapCells.add(cell(obj, esi))
+            mapRows[obj]?.let { r -> if (esi + 1 > r.n) mapRows[obj] = r.copy(n = esi + 1) }
+        }
+        mapVersion++
+    }
     private fun clearMap() {
         mapRows.clear(); mapCells.clear(); mapMargin.clear(); sourceTops.clear(); arriving = -1
         partCount.clear(); lateCells.clear()
@@ -695,19 +714,7 @@ object RxModel : RxListener {
                     if (e.margin >= 0) mapMargin.merge(cell(e.obj, e.esi), e.margin, ::minOf)
                     mapVersion++
                 }
-                is org.phonon.app.RxEvent.Memory -> {      // a picture kept from an earlier transmission
-                    e.rows.forEach { a ->
-                        val obj = a[0].content.toInt()
-                        val k = a[2].content.toInt()
-                        mapRows[obj] = MapRowRx(obj, a[1].content, k, maxOf(mapRows[obj]?.n ?: k, k))
-                    }
-                    e.cells.forEach { (obj, esi) ->
-                        countPacket(obj, esi, mapRows[obj]?.k ?: Int.MAX_VALUE, fromMemory = true)
-                        mapCells.add(cell(obj, esi))
-                        mapRows[obj]?.let { r -> if (esi + 1 > r.n) mapRows[obj] = r.copy(n = esi + 1) }
-                    }
-                    mapVersion++
-                }
+                is org.phonon.app.RxEvent.Memory -> showKept(e)
                 is org.phonon.app.RxEvent.Layout -> {
                     clearMap()                      // a new picture; "memory" refills what was kept
                     // (fronts not cleared here: the painter, asked at this Layout, may have set the
@@ -730,7 +737,7 @@ object RxModel : RxListener {
                         file.voice == true -> "Voice message"
                         else -> "File"
                     }
-                    val title = if (ok) trf("%s complete", tr(what)) else if (n > 0) trf("%d of %d parts", e.complete, n) else tr("Nothing received")
+                    val title = doneTitle(e, what)
                     val lines = mutableListOf(humanFec(e.text))
                     marginAdvice(mapMargin.values)?.let { lines.add(it) }
                     // (a text message's words are on the file card, where they can be copied:
@@ -754,12 +761,20 @@ object RxModel : RxListener {
                         saveName?.let { File(receivedDir, it).path }))
                     val name = status?.progress?.substringBefore(" — ")
                         ?.takeIf { it.isNotEmpty() } ?: size.ifEmpty { tr("File") }
-                    caption = if (ok) name else "$name · partial, kept for the next transmission"
+                    caption = if (ok) name else "$name · ${if (e.damaged) "damaged" else "partial"}, kept for the next transmission"
                     if (SettingsStore.current.autoStop && ok && listening) stop()
                 }
                 else -> {}                          // the rest: shown through the status and the picture
             }
         }
+    }
+
+    /** The result card's title; [what] = "Picture", "File", ... */
+    internal fun doneTitle(e: org.phonon.app.RxEvent.Done, what: String): String = when {
+        e.ok -> trf("%s complete", tr(what))
+        e.damaged -> tr("Damaged, send it again")
+        e.n > 0 -> trf("%d of %d parts", e.complete, e.n)
+        else -> tr("Nothing received")
     }
 
     /**

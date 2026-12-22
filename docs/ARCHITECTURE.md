@@ -103,7 +103,7 @@ and tests):
 PCM >= 100 ms per feed -> front end: preamble search (sync.rs), Doppler / ultra
 (doppler.rs, ultra.rs), header (header.rs)
  -> segment decoder (segment.rs: ofdm_rx.rs, demap.rs, echo.rs, second pass)
- -> FEC -> packets -> fountain objects (rx.rs) -> events (StreamEvent)
+ -> FEC -> packets -> fountain objects (rx.rs), whole? (whole.rs) -> events (StreamEvent)
  -> RxMemory: unfinished pictures, kept across transmissions while the app runs
  -> after Stop: post-processing in windows over the stored audio (store.rs)
 ```
@@ -191,7 +191,8 @@ before a picture's state. No `unsafe` holds any of this together.
 **Rust** (`core/`, a Cargo workspace):
 - `phonon-core`, the protocol. Transmitter `tx.rs` + `tx_stream.rs`; streaming receiver
   `stream.rs`, batch receiver `receiver.rs`; below them `segment.rs` (segment decoder),
-  `echo.rs` (late-echo canceller, E26), `rx.rs` (FEC -> fountain objects), `rx_status.rs`
+  `echo.rs` (late-echo canceller, E26), `rx.rs` (FEC -> fountain objects), `whole.rs` (which packets
+  belong together, when a picture is complete: DECISIONS D7), `rx_status.rs`
   (lamps, SNR bar, E21); `sync`, `header`, `ofdm`, `ofdm_rx`, `demap`, `signals` (fsk4,
   preamble, pilot), `mfsk` + `stream_mfsk` (the experimental M-FSK modems, PROTOCOL 19), `doppler`, `ultra`, `resample`, `ldpc`, `rs`, `interleave`, `fountain`,
   `packet`, `crc`, `hash`, `filedata`, `crypto`, `signing`, `ogg`, `picture`, `image`,

@@ -442,6 +442,7 @@ fn result_dict<'py>(py: Python<'py>, r: &ic::receiver::ReceiveResult) -> PyResul
     }
     d.set_item("partial_known", known)?;
     d.set_item("analog_snr_db", r.analog_snr_db)?;
+    d.set_item("damaged", r.damaged)?;
     Ok(d)
 }
 

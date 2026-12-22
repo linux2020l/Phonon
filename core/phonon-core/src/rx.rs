@@ -1,6 +1,7 @@
 //! The receiver after demodulation (PROTOCOL 15): a demodulated block -> its codewords
 //! -> packets -> the fountain decoder of each object; the memory of incomplete pictures
-//! across transmissions. The first Python receiver gave the same events and counters
+//! across transmissions. Which packets belong together and when a picture is whole:
+//! crate::whole. The first Python receiver gave the same events and counters
 //! (compared until 2026-12-04, tag python-reference-last).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,8 +20,11 @@ pub const PARTIAL_STEP: f64 = 0.1;
 /// A text message's object 0 past FILE_PARTIALS: a "partial" event each time its
 /// received start grows by 2 % of K (every symbol of a text under 50 symbols).
 pub const TEXT_STEP: f64 = 0.02;
-/// Pictures RxMemory keeps (the oldest is dropped).
+/// Pictures RxMemory keeps (RxMemory::state says which one goes).
 pub const MAX_IMAGES: usize = 8;
+/// A kept picture with fewer packets than this goes first when the memory is full: eight
+/// stray transmissions of one packet must not push out a picture nearly received.
+const FEW_PACKETS: usize = 8;
 
 /// What the receiver needs of ProtocolParams for one block: the LDPC code (its name, one
 /// of ldpc::NAMES), the interleaving depth and the codewords' redundancy version (the
@@ -145,7 +149,8 @@ fn decode_with(code: &ldpc::Code, llr: &[f64], threads: usize) -> Vec<(Option<Ve
     }).collect()
 }
 
-/// Everything collected for one object.
+/// One set of packets of one object: all of the same codec, object length and symbol size
+/// ([`ObjectState::fits`]), so they are cut from the same bytes in the same way.
 #[derive(Clone)]
 pub struct ObjectState {
     pub first: Packet,
@@ -155,15 +160,44 @@ pub struct ObjectState {
     pub solved: Option<(Vec<Vec<u8>>, Vec<bool>)>,
     /// source symbols in the last "partial" event
     pub partial_reported: usize,
+    /// esi -> the segment it came with (RxState::tag), the newest that brought it
+    pub(crate) tags: BTreeMap<u16, u32>,
+    /// esi -> (segment, data): the same packet number heard again with OTHER bytes, the
+    /// newest such; one of the two is wrong, crate::whole finds out which
+    pub(crate) alts: BTreeMap<u16, (u32, Vec<u8>)>,
+    /// packets heard in the transmission going on (repeated ones too)
+    pub(crate) heard: usize,
 }
 
 impl ObjectState {
     /// `symbol_size` = the packets' data bytes (BlockParams::symbol_size); K follows from
     /// it (packet::n_source counts the same: obj_len / data size, at least 1).
-    fn new(first: Packet, symbol_size: usize) -> Option<ObjectState> {
+    pub(crate) fn new(first: Packet, symbol_size: usize) -> Option<ObjectState> {
         let k = (first.obj_len as usize).div_ceil(symbol_size).max(1);
         let decoder = Decoder::new(k, symbol_size, first.image_id).ok()?;
-        Some(ObjectState { first, decoder, symbol_size, solved: None, partial_reported: 0 })
+        Some(ObjectState { first, decoder, symbol_size, solved: None, partial_reported: 0, tags: BTreeMap::new(),
+                           alts: BTreeMap::new(), heard: 0 })
+    }
+
+    /// Whether packets with these three values belong to this set.
+    pub(crate) fn fits(&self, codec: u8, obj_len: u32, symbol_size: usize) -> bool {
+        self.first.codec == codec && self.first.obj_len == obj_len && self.symbol_size == symbol_size
+    }
+
+    /// A packet of this set, heard in segment `tag`. Never overwrites: other bytes under a
+    /// number already there are kept beside it (`alts`).
+    pub(crate) fn put(&mut self, esi: u16, data: &[u8], tag: u32) {
+        let mut d = data.to_vec();
+        d.resize(self.symbol_size, 0); // (as Decoder::add does)
+        match self.decoder.symbols().get(&esi) {
+            Some(have) if *have != d => {
+                self.alts.insert(esi, (tag, d));
+                return;
+            }
+            Some(_) => {}
+            None => self.decoder.add(esi, &d),
+        }
+        self.tags.insert(esi, tag);
     }
 
     pub fn k(&self) -> usize {
@@ -285,7 +319,7 @@ pub enum Event {
                newer: Option<String>, fast_header: Option<bool> },
     /// the picture's layout, from the first header
     Layout(crate::header::Layout),
-    /// this picture was heard before (RxMemory)
+    /// what is kept of this picture, or of one object of it (MemoryNote)
     Memory { image_id: u16, note: MemoryNote },
     /// an analog picture growing while its body arrives (PNG; rows not received: grey)
     AnalogProgress { obj: u8, data: Vec<u8> },
@@ -310,8 +344,28 @@ pub enum Event {
 /// (Clone + Send: the post-processing decodes a copy on its own thread, stream.rs)
 #[derive(Default, Clone)]
 pub struct RxState {
-    /// by object number (a BTreeMap: the highest object = the last key)
+    /// By object number (a BTreeMap: the highest object = the last key): of each object the
+    /// set of packets in front, the one this transmission feeds; the displays count it.
     pub objects: BTreeMap<u8, ObjectState>,
+    /// The other sets of the same objects (object, set), never mixed with the front one: from
+    /// a repeat with another FEC (another symbol size), a file cut into other objects, a
+    /// stranger's transmission with the same image_id. At most MAX_BESIDE per object.
+    pub(crate) others: Vec<(u8, ObjectState)>,
+    /// the segment whose packets come now: each packet remembers it (ObjectState::tags)
+    pub tag: u32,
+    /// tags given out so far, over all transmissions of this picture (new_tag)
+    pub(crate) n_tags: u32,
+    /// the first tag of the transmission going on
+    pub(crate) tx_from: u32,
+    /// how many objects the header's layout has; None: not known yet (M-FSK's first blocks)
+    pub(crate) expect: Option<usize>,
+    /// a short M-FSK text: its image_id is its record's CRC-16, not the CRC of its bytes
+    /// (PROTOCOL 8), so there is nothing to compare
+    pub unchecked: bool,
+    /// packets so far, and at which count the two kinds of check last failed (crate::whole)
+    pub(crate) version: u64,
+    pub(crate) front_failed: Option<u64>,
+    pub(crate) search_failed: Option<(u64, bool)>,
     /// The demodulated bytes of every block, for measurements (BER) only: kept when
     /// keep_raw is set (receive_measured: sweeps), else empty. Nothing decodes from them, and
     /// over a long transmission they grow to tens of MB (stability plan 5.5).
@@ -339,10 +393,6 @@ pub struct RxState {
 }
 
 impl RxState {
-    pub fn all_complete(&mut self, n_objects: usize) -> bool {
-        self.objects.len() == n_objects && self.objects.values_mut().all(|o| o.try_solve())
-    }
-
     /// Whether add_codeword would take this codeword (true) or not: it depends on the
     /// codeword alone, not on the state (the second pass decides on its own thread and
     /// the receiver adds them later, segment.rs).
@@ -387,21 +437,22 @@ impl RxState {
 
     /// Packets another decoding of the same picture found (stream.rs: the look back over
     /// the audio before the first header heard, decoded on its own thread into a fresh
-    /// state) added here as if decoded here, with the same events. An object this state
-    /// has with another size (another FEC) keeps its own packets: the other's are skipped.
+    /// state) added here as if decoded here, each into its own set, with the same events.
     /// Returns how many packets were new.
     pub fn merge_from(&mut self, other: &RxState, image_id: u16) -> usize {
         let mut new = 0;
-        for (&obj, o) in &other.objects {
-            let fits = self.objects.get(&obj)
-                .is_none_or(|m| m.first.obj_len == o.first.obj_len && m.symbol_size == o.symbol_size);
-            if !fits {
-                continue;
-            }
-            for (&esi, data) in o.decoder.symbols() {
-                if self.objects.get(&obj).is_some_and(|m| m.decoder.symbols().contains_key(&esi)) {
+        // the other's segments become new ones here (its tags count from its own start)
+        let (live, base) = (self.tag, self.n_tags);
+        self.n_tags += other.n_tags;
+        for (obj, o) in other.sets() {
+            let own = o.decoder.symbols().iter().map(|(&e, d)| (e, o.tags.get(&e).copied().unwrap_or(0), d));
+            for (esi, tag, data) in own.chain(o.alts.iter().map(|(&e, (t, d))| (e, *t, d))) {
+                let known = self.sets().any(|(n, m)| n == obj && m.fits(o.first.codec, o.first.obj_len, o.symbol_size)
+                                            && m.decoder.symbols().get(&esi) == Some(data));
+                if known {
                     continue;
                 }
+                self.tag = base + tag;
                 let pkt = Packet { codec: o.first.codec, image_id, obj, obj_len: o.first.obj_len, esi,
                                    data: data.clone() };
                 // (margin 0: how easily it decoded is not known here; block -1: no live block)
@@ -410,6 +461,7 @@ impl RxState {
                 }
             }
         }
+        self.tag = live;
         if self.unknown_codec.is_none() {
             self.unknown_codec = other.unknown_codec;
         }
@@ -417,21 +469,25 @@ impl RxState {
     }
 
     /// One packet (already checked: this picture, a known codec, K within the limit) into
-    /// its object's fountain decoder, with its events.
+    /// its own set's fountain decoder, with its events (a packet of a set that is not in
+    /// front gives none: the displays count the front ones).
     fn add_packet(&mut self, pkt: Packet, symbol_size: usize, margin: u8, block: i64) -> bool {
         let obj = pkt.obj;
-        let stale = matches!(self.objects.get(&obj),
-                             Some(o) if o.first.obj_len != pkt.obj_len || o.symbol_size != symbol_size);
-        if stale {
-            // remembered packets of another size (sent with another FEC): start over
-            self.objects.remove(&obj);
+        if !self.own_set(&pkt, symbol_size) {
+            return false;
         }
-        if !self.objects.contains_key(&obj) {
-            let Some(o) = ObjectState::new(pkt.clone(), symbol_size) else { return false };
-            self.objects.insert(obj, o);
-        }
-        let o = self.objects.get_mut(&obj).unwrap();
-        o.decoder.add(pkt.esi, &pkt.data);
+        self.version += 1;
+        let tag = self.tag;
+        let front = self.objects.get_mut(&obj).filter(|o| o.fits(pkt.codec, pkt.obj_len, symbol_size));
+        let Some(o) = front else {
+            if let Some((_, o)) = self.others.iter_mut().find(|(n, o)| *n == obj && o.fits(pkt.codec, pkt.obj_len, symbol_size)) {
+                o.heard += 1;
+                o.put(pkt.esi, &pkt.data, tag);
+            }
+            return true;
+        };
+        o.heard += 1;
+        o.put(pkt.esi, &pkt.data, tag);
         if Some(&obj) == self.objects.keys().next_back() {
             self.main_params = self.current_params.clone();
         }
@@ -442,9 +498,17 @@ impl RxState {
         let k = o.k();
         self.events.push(Event::Packet { obj, esi: pkt.esi, k, block, codec: pkt.codec, margin });
         if !self.reported.contains(&obj) && o.decoder.n_received() >= k && o.try_solve() {
-            self.reported.insert(obj);
-            let data = o.data().unwrap();
-            self.events.push(Event::Object { obj, data });
+            // the last object missing waits until the whole is known to be this picture
+            // (crate::whole, accept): the apps open and save a file once they have all of it
+            let last = match self.expect {
+                Some(n) => self.reported.len() + 1 >= n,
+                None => pkt.codec == CODEC_FILE,
+            };
+            if !last || self.unchecked {
+                let data = o.data().unwrap();
+                self.reported.insert(obj);
+                self.events.push(Event::Object { obj, data });
+            }
         } else if !self.reported.contains(&obj) && (pkt.esi as usize) < k && packet::is_strip_codec(pkt.codec) {
             // every PARTIAL_STEP of K source symbols received, wherever they are (a
             // repair symbol adds none: no solving here, it costs O(K^2) per call)
@@ -480,8 +544,9 @@ impl RxState {
         true
     }
 
-    fn packets(&self) -> usize {
-        self.objects.values().map(|o| o.decoder.n_received()).sum()
+    /// Packets kept, in all sets.
+    pub(crate) fn packets(&self) -> usize {
+        self.sets().map(|(_, o)| o.decoder.n_received()).sum()
     }
 }
 
@@ -545,10 +610,12 @@ pub struct RxMemory {
 
 impl RxMemory {
     /// The state to receive into (RxMemory.state): the remembered one with fresh
-    /// counters (statistics are per transmission), or a new one; kept as the newest
-    /// (the oldest beyond 8 dropped). Also returns the "memory" event's contents when
+    /// counters (statistics are per transmission), or a new one; kept as the newest.
+    /// Beyond MAX_IMAGES a picture with only a few packets goes first (FEW_PACKETS), else the
+    /// oldest, never this one. `n_objects`: how many the header's layout has (None: not known
+    /// yet, RxState::begin when it is). Also returns the "memory" event's contents when
     /// packets were known.
-    pub fn state(&mut self, image_id: u16, listening: bool) -> (SharedState, Option<MemoryNote>) {
+    pub fn state(&mut self, image_id: u16, n_objects: Option<usize>, listening: bool) -> (SharedState, Option<MemoryNote>) {
         let mut note = None;
         let st = match self.states.iter().position(|(id, _)| *id == image_id) {
             None => Locked::new(RxState::default()),
@@ -556,29 +623,33 @@ impl RxMemory {
                 let st = self.states.remove(i).1;
                 {
                     let mut s = st.lock();
-                    let objects = std::mem::take(&mut s.objects);
+                    let mut old = std::mem::take(&mut *s); // counters reset in place
                     // the last transmission's lost codewords become "earlier" (crate::chase)
-                    let mut chase = std::mem::take(&mut s.chase);
-                    chase.next_transmission();
-                    *s = RxState { objects, chase, ..Default::default() }; // counters reset in place
+                    old.chase.next_transmission();
+                    old.objects.values_mut().chain(old.others.iter_mut().map(|(_, o)| o)).for_each(|o| o.heard = 0);
+                    *s = RxState { objects: old.objects, others: old.others, chase: old.chase, tag: old.n_tags,
+                                   n_tags: old.n_tags, tx_from: old.n_tags + 1, ..Default::default() };
                     s.n_before = s.packets();
+                    if let Some(n) = n_objects {
+                        s.begin(n); // (before the note: it tells the front sets)
+                    }
                     if s.n_before > 0 {
-                        note = Some(MemoryNote {
-                            packets: s.n_before,
-                            known: s.objects.iter()
-                                .flat_map(|(&o, ob)| ob.decoder.symbols().keys().map(move |&e| (o, e)))
-                                .collect(),
-                            k: s.objects.iter().map(|(&o, ob)| (o, ob.k())).collect(),
-                        });
+                        note = Some(MemoryNote { packets: s.n_before, ..s.fronts(None) });
                     }
                 }
                 st
             }
         };
-        st.lock().listening = listening;
+        {
+            let mut s = st.lock();
+            s.expect = n_objects;
+            s.listening = listening;
+        }
         self.states.push((image_id, st.clone()));
         while self.states.len() > MAX_IMAGES {
-            self.states.remove(0);
+            let earlier = &self.states[..self.states.len() - 1];
+            let few = earlier.iter().position(|(_, s)| s.lock().packets() < FEW_PACKETS);
+            self.states.remove(few.unwrap_or(0));
         }
         // kept soft bits, all pictures together, within chase::MAX_CODEWORDS: the oldest
         // pictures' go first (the newest, this one, last)
@@ -603,11 +674,16 @@ impl RxMemory {
     }
 }
 
-/// The "memory" event's contents.
+/// The "memory" event's contents: what the receiver has of the objects in `k`, in place of
+/// what a display showed of them. At a transmission's start all objects; later one object,
+/// when another set of its packets came to the front (RxState::own_set).
 #[derive(Debug, Clone, PartialEq)]
 pub struct MemoryNote {
+    /// packets kept from earlier transmissions, in all sets (one object: in this set)
     pub packets: usize,
+    /// (object, packet number) of the sets in front
     pub known: Vec<(u8, u16)>,
+    /// (object, K) of the sets in front
     pub k: Vec<(u8, usize)>,
 }
 
@@ -642,6 +718,7 @@ mod tests {
         let w = crate::filedata::wrap(text.as_bytes(), crate::filedata::TEXT_NAME, true, false, false);
         let size = crate::mfsk::SYMBOL_BYTES;
         let k = w.len().div_ceil(size);
+        let image_id = packet::make_image_id(&[&w]);
         assert!(k > 20, "{k} symbols");
         let mut st = RxState { listening: true, ..Default::default() };
         let gap = 12;
@@ -650,8 +727,9 @@ mod tests {
         for (n, &i) in order.iter().enumerate() {
             let mut data = w[(i * size).min(w.len())..((i + 1) * size).min(w.len())].to_vec();
             data.resize(size, 0);
-            let pkt = Packet { codec: CODEC_FILE, image_id: 7, obj: 0, obj_len: w.len() as u32, esi: i as u16, data };
+            let pkt = Packet { codec: CODEC_FILE, image_id, obj: 0, obj_len: w.len() as u32, esi: i as u16, data };
             assert!(st.add_mfsk_packet(pkt, n as i64));
+            assert_eq!(st.all_complete(1), n == k - 1, "block {n}"); // (as the listener asks after a block)
             for e in st.events.drain(..) {
                 match e {
                     Event::Partial { obj: 0, data, .. } => {

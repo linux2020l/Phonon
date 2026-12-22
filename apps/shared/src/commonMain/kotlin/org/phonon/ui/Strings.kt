@@ -68,6 +68,7 @@ val UK: Map<String, String> = mapOf(
     "%s complete" to "%s: прийнято повністю",
     "%s opened" to "%s: відкрито",
     "%d of %d parts" to "%d з %d частин",
+    "Damaged, send it again" to "Пошкоджено, надішліть ще раз",
     "Nothing received" to "Нічого не прийнято",
     "Saved: %s" to "Збережено: %s",
     "receiving · %s" to "приймаю · %s",

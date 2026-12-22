@@ -188,6 +188,9 @@ pub struct SegmentDecoder {
     /// the front end's Doppler pilot was locked when the segment began (set by the
     /// stream receiver): the clock is corrected already, only a small residual is believed
     pub pilot_locked: bool,
+    /// the segment's number in the picture's state (RxState::new_tag): its packets carry it,
+    /// also those its second pass brings while the next segment is already being decoded
+    pub tag: u32,
     /// RX-33 (DESIGN E55): another frequency offset for the first block, tried when that
     /// block does not decode whole with `df`; the one decoding more codewords is kept for
     /// the segment (`df` on a tie). Set for a segment whose preamble's header did not
@@ -210,7 +213,7 @@ impl SegmentDecoder {
         SegmentDecoder {
             modem, p, image_id, start, n_blocks, first_block, df, clock_ratio, ratio_guess: None,
             post_guess: clock_guess, df_checked: false, searches: 0, blk: 0, drift: 0.0, seen: vec![],
-            done: vec![], block_samples, names: Default::default(), round: 0, pilot_locked: false, alt_df: None,
+            done: vec![], block_samples, names: Default::default(), round: 0, pilot_locked: false, tag: 0, alt_df: None,
             per_symbol, way_tries: [0; 3],
         }
     }
@@ -461,6 +464,7 @@ impl SegmentDecoder {
                 st.raw_blocks.insert(b, d.data.clone());
             }
             let mut oks = Vec::with_capacity(results.len());
+            st.tag = self.tag;
             for (message, n_fixed) in &results {
                 st.total += 1;
                 oks.push(st.add_codeword(message.as_deref(), *n_fixed, &self.p, self.image_id, b));
@@ -625,6 +629,7 @@ impl SegmentDecoder {
     pub fn finish_with(&mut self, done: Vec<DoneBlock>, rescue: Rescue, st: &mut RxState) {
         self.done = done;
         st.max_drift = st.max_drift.max(self.drift.abs());
+        st.tag = self.tag;
         rescue.apply(&self.done, self.first_block, &self.p, self.image_id, st);
         self.chase_keep(st);
         if st.listening {

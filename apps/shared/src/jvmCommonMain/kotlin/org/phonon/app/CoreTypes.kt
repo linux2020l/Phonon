@@ -405,7 +405,8 @@ sealed interface RxEvent {
     @Serializable data class Packet(val obj: Int = 0, val esi: Int = 0, val k: Int = 0, val block: Long = 0,
                                     val label: String = "", val margin: Int = -1) : RxEvent
     @Serializable data class CodewordFailed(val block: Long = 0) : RxEvent
-    /** this picture was heard before: [obj, esi] cells received, rows [obj, label, k] */
+    /** what is kept of the objects in rows [obj, label, k]: their cells [obj, esi], in place of
+     *  what was shown of them (at the start all; later one whose packets are now cut otherwise) */
     @Serializable data class Memory(val packets: Int = 0, val cells: List<List<Int>> = emptyList(),
                                     val rows: List<List<kotlinx.serialization.json.JsonPrimitive>> = emptyList()) : RxEvent
     /** a picture received complete before is heard again: skipped, nothing new in it */
@@ -428,8 +429,10 @@ sealed interface RxEvent {
     data object Symbols : RxEvent
     /** the post-processing's progress */
     @Serializable data class Post(val done: Int = 0, val total: Int = 0) : RxEvent
-    /** the transmission's end: complete parts of n */
-    @Serializable data class Done(val ok: Boolean = false, val complete: Int = 0, val n: Int = 0, val text: String = "") : RxEvent
+    /** the transmission's end: complete parts of n; damaged: all parts came, but together they
+     *  are not what was sent (packets of another transmission among them) */
+    @Serializable data class Done(val ok: Boolean = false, val complete: Int = 0, val n: Int = 0, val text: String = "",
+                                  val damaged: Boolean = false) : RxEvent
     /** a classic SSTV picture: started, growing, done */
     data class Sstv(val phase: String, val info: SstvInfo) : RxEvent
     /** a kind this app does not know (a newer core) */

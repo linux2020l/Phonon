@@ -370,6 +370,7 @@ impl MfskListener {
         let evs = {
             let mut s = sess.st.lock();
             s.total += 1;
+            s.tag = s.new_tag(); // (one block = one segment)
             for pkt in pkts {
                 // (a short text's extra symbol, after the first solved it, adds nothing)
                 if s.objects.get(&0).is_some_and(|o| o.complete()) && f.block == Block::Short {
@@ -390,6 +391,7 @@ impl MfskListener {
                 _ => None,
             };
             if let Some(l) = sess.layout {
+                sess.st.lock().begin(n_objects(&l));
                 out.emit(Event::Layout(l));
                 for e in std::mem::take(&mut sess.held) {
                     out.emit(e);
@@ -404,7 +406,14 @@ impl MfskListener {
             sess.held.extend(evs);
         }
         let complete = match sess.layout {
-            Some(l) => sess.st.lock().all_complete(n_objects(&l)),
+            Some(l) => {
+                let (complete, evs) = {
+                    let mut s = sess.st.lock();
+                    (s.all_complete(n_objects(&l)), std::mem::take(&mut s.events))
+                };
+                evs.into_iter().for_each(|e| out.emit(e)); // (the last object, once it is checked)
+                complete
+            }
             None => false,
         };
         if complete || h.last {
@@ -423,7 +432,7 @@ impl MfskListener {
     fn start(&mut self, s: &Sync, sf: u32, block: Block, round: u8, image_id: u16, out: &mut Out) {
         let st = match block {
             Block::Long | Block::Room => {
-                let (st, note) = out.memory.lock().state(image_id, out.listening);
+                let (st, note) = out.memory.lock().state(image_id, None, out.listening);
                 if let Some(note) = note {
                     out.emit(Event::Memory { image_id, note });
                 }
@@ -431,9 +440,8 @@ impl MfskListener {
             }
             // a short text is whole in its block: nothing to keep or pick up
             Block::Short => {
-                let st = crate::rx::Locked::new(crate::rx::RxState::default());
-                st.lock().listening = out.listening;
-                st
+                let st = crate::rx::RxState { listening: out.listening, unchecked: true, ..Default::default() };
+                crate::rx::Locked::new(st)
             }
         };
         let n_before = {
@@ -453,7 +461,7 @@ impl MfskListener {
         self.live.track(sess.sf, None);
         let mut result: Option<ReceiveResult> = None;
         let mut reason = String::new();
-        {
+        let evs = {
             let mut s = sess.st.lock();
             match sess.layout {
                 Some(l) if !s.objects.is_empty() => {
@@ -472,6 +480,10 @@ impl MfskListener {
                     None => "no valid packet".into(),
                 };
             }
+            std::mem::take(&mut s.events)
+        };
+        if sess.layout.is_some() {
+            evs.into_iter().for_each(|e| out.emit(e));
         }
         if result.as_ref().is_some_and(|r| r.ok()) {
             self.done_image = Some((sess.image_id, sess.block));

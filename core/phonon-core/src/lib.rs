@@ -61,3 +61,4 @@ pub mod tx;
 pub mod tx_stream;
 pub mod ultra;
 pub mod wav;
+mod whole;

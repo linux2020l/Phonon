@@ -318,11 +318,14 @@ pub struct ReceiveResult {
     pub partial_known: BTreeMap<usize, Vec<bool>>,
     /// analog pictures: the carrier SNR from the training symbols
     pub analog_snr_db: Option<f64>,
+    /// every object could be put together, but together they are not the picture the
+    /// image_id was made from (PROTOCOL 8, crate::whole): `objects` are all None then
+    pub damaged: bool,
 }
 
 impl ReceiveResult {
     pub fn ok(&self) -> bool {
-        self.objects.values().all(|v| v.is_some())
+        !self.damaged && !self.objects.is_empty() && self.objects.values().all(|v| v.is_some())
     }
 
     /// Single-object transmissions: the object, if complete.
@@ -387,13 +390,14 @@ pub fn receive_band(samples: &[f64], listening: bool, memory: Option<&mut RxMemo
 }
 
 /// receive_band for one window of a transmission whose state is already open (the
-/// stream's post-processing, stability plan P5): only picture `image_id`'s segments are
-/// decoded, straight into `st` (its fountain decoders), without RxMemory, which would
-/// reset the state's counters at every window.
-pub fn receive_band_into(samples: &[f64], listening: bool, st: SharedState, image_id: u16,
+/// stream's post-processing, stability plan P5): only the segments of picture `image_id`
+/// with this layout (the same content cut otherwise is another transmission) are decoded,
+/// straight into `st` (its fountain decoders), without RxMemory, which would reset the
+/// state's counters at every window.
+pub fn receive_band_into(samples: &[f64], listening: bool, st: SharedState, image_id: u16, layout: Layout,
                          ultra: bool) -> Outcome {
     let mut events = Vec::new();
-    let result = receive_band_inner(samples, listening, Target::State { st, image_id }, ultra, &mut events);
+    let result = receive_band_inner(samples, listening, Target::State { st, image_id, layout }, ultra, &mut events);
     Outcome { result, events }
 }
 
@@ -402,7 +406,7 @@ enum Target<'a> {
     /// a state from the memory of unfinished pictures (or a fresh one)
     Memory(Option<&'a mut RxMemory>),
     /// this state, for this picture only
-    State { st: SharedState, image_id: u16 },
+    State { st: SharedState, image_id: u16, layout: Layout },
     /// a fresh state that keeps the demodulated bytes, moved here at the end (measurements)
     Measure(&'a mut RawBlocks),
 }
@@ -428,9 +432,9 @@ fn receive_band_inner(samples: &[f64], listening: bool, target: Target,
         return Err(ReceiveError::NoPreamble);
     }
     let headers_ok = headers.iter().filter(|h| h.0.is_some()).count();
-    let only = match &target { Target::State { image_id, .. } => Some(*image_id), _ => None };
+    let only = match &target { Target::State { image_id, layout, .. } => Some((*image_id, *layout)), _ => None };
     let good: Vec<usize> = (0..headers.len())
-        .filter(|&i| headers[i].0.as_ref().is_some_and(|h| only.is_none_or(|id| h.image_id == id)))
+        .filter(|&i| headers[i].0.as_ref().is_some_and(|h| only.is_none_or(|o| (h.image_id, h.layout) == o)))
         .collect();
     if listening {
         for ((s, (h, _)), nv) in syncs.iter().zip(&headers).zip(&newer) {
@@ -463,25 +467,13 @@ fn receive_band_inner(samples: &[f64], listening: bool, target: Target,
             AnalogStep::More => Err(ReceiveError::AnalogNeedMoreAudio),
         };
     }
-    let (image_id, layout) = (first.image_id, first.layout);
+    let image_id = first.image_id;
+    let mut layout = first.layout;
     if listening {
         events.push(Event::Layout(layout));
     }
-    // parts: the segments with the same settings, in time order of their first preamble
-    let mut parts: Vec<((String, String, u8, u8), Vec<usize>)> = Vec::new();
-    for &i in &good {
-        let h = headers[i].0.as_ref().unwrap();
-        if h.image_id != image_id {
-            continue;
-        }
-        let k = key_of(h);
-        match parts.iter_mut().find(|(pk, _)| *pk == k) {
-            Some((_, v)) => v.push(i),
-            None => parts.push((k, vec![i])),
-        }
-    }
-    let mut part_list: Vec<Vec<usize>> = parts.into_iter().map(|(_, v)| v).collect();
-    part_list.sort_by_key(|idx| syncs[idx[0]].start); // stable: equal starts keep their order
+    let same: Vec<usize> = good.iter().copied().filter(|&i| headers[i].0.as_ref().is_some_and(|h| h.image_id == image_id)).collect();
+    let part_list = parts_of(&syncs, &headers, same);
 
     let (mut memory, given, raw_out) = match target {
         Target::Memory(m) => (m, None, None),
@@ -491,7 +483,7 @@ fn receive_band_inner(samples: &[f64], listening: bool, target: Target,
     let keep_raw = raw_out.is_some();
     let (st_rc, note) = match (given, memory.as_deref_mut()) {
         (Some(st), _) => (st, None),
-        (None, Some(m)) => m.state(image_id, listening),
+        (None, Some(m)) => m.state(image_id, Some(n_objects(&layout)), listening),
         (None, None) => (Locked::new(RxState { listening, keep_raw, ..Default::default() }), None),
     };
     if let Some(note) = note {
@@ -503,9 +495,29 @@ fn receive_band_inner(samples: &[f64], listening: bool, target: Target,
     st.listening = listening;
     let mut part_params: Vec<PartParams> = Vec::new();
     let mut failure = None;
+    // (a session's own state, Target::State, knows where its transmission began)
+    let own_session = only.is_some();
+    let mut tx_first = 0; // the first part of the transmission going on
     for p_i in 0..part_list.len() {
         let t_from = if p_i > 0 { (syncs[*part_list[p_i - 1].last().unwrap()].start + 1) as f64 } else { f64::NEG_INFINITY };
         let t_to = if p_i + 1 < part_list.len() { syncs[part_list[p_i + 1][0]].start as f64 } else { samples.len() as f64 };
+        // the same content sent again in another cut (a file, another FEC): its own layout
+        let settings = |p: usize| { let h = headers[part_list[p][0]].0.as_ref().unwrap(); (key_of(h), h.layout) };
+        let own = settings(p_i).1;
+        // settings this transmission had already, or another layout: the next one begins
+        if own != layout || (tx_first..p_i).any(|p| settings(p) == settings(p_i)) {
+            tx_first = p_i;
+            if !own_session {
+                st.next_transmission();
+            }
+        }
+        if own != layout {
+            layout = own;
+            if listening {
+                events.push(Event::Layout(layout));
+            }
+        }
+        st.begin(n_objects(&layout));
         match receive_part(samples, &syncs, &headers, &part_list[p_i], t_from, t_to, &layout, &mut st) {
             Ok(pp) => part_params.push(pp),
             Err(e) => {
@@ -529,9 +541,10 @@ fn receive_band_inner(samples: &[f64], listening: bool, target: Target,
         let main = st.main_params.clone().unwrap_or_else(|| part_params[0].clone());
         Ok(make_result(&mut st, &layout, image_id, syncs.len(), headers_ok, &syncs[good[0]], &main))
     };
+    events.append(&mut st.events); // (the last check's)
     if let Some(m) = memory {
         // (the state stays in the memory: it was put there by state())
-        if result.is_ok() && st.all_complete(n_objects(&layout)) {
+        if result.as_ref().is_ok_and(|r| r.ok()) {
             m.forget(image_id);
         }
     }
@@ -543,6 +556,40 @@ fn receive_band_inner(samples: &[f64], listening: bool, target: Target,
         };
     }
     result
+}
+
+/// The parts of a picture's segments `idx`: RUNS of segments of one transmission, in time
+/// order. A new part begins where the settings change, and where a segment is not at the
+/// place the one before it says (another transmission with the same settings): a part has
+/// one time grid. Before RX-52 all segments of equal settings were one part, also across a
+/// repeat: a preview picture sent twice (settings A, B, A, B) left B without a segment in
+/// its time window, and a repeat's segments were looked for on the first one's grid.
+fn parts_of(syncs: &[Sync], headers: &[(Option<Header>, f64)], mut idx: Vec<usize>) -> Vec<Vec<usize>> {
+    let header = |i: usize| headers[i].0.as_ref().expect("only segments with a header");
+    // (by place, not by when it was found: a postamble stands at its segment's start)
+    idx.sort_by_key(|&i| syncs[i].start);
+    let mut parts: Vec<Vec<usize>> = vec![];
+    for i in idx {
+        let h = header(i);
+        let follows = |j: usize| {
+            let p = header(j);
+            if key_of(p) != key_of(h) || p.layout != h.layout {
+                return false;
+            }
+            let (Some(pp), Some(m)) = (PartParams::from_header(h), RxModem::by_name(&h.modem)) else { return true };
+            let bps = pp.blocks_per_segment(&m);
+            let segments = h.first_block as i64 / bps - p.first_block as i64 / bps;
+            let there = segments * (sync_samples(header_kind(&h.modem)) + bps * pp.block_samples(&m));
+            let is = syncs[i].start - syncs[j].start;
+            // (10 ms, or a clock error of 300 ppm over a long distance)
+            (is - there).abs() as f64 <= 480f64.max(300e-6 * is.abs() as f64)
+        };
+        match parts.last_mut() {
+            Some(part) if follows(*part.last().expect("never empty")) => part.push(i),
+            _ => parts.push(vec![i]),
+        }
+    }
+    parts
 }
 
 /// Every segment of one part (PROTOCOL 3.3).
@@ -581,6 +628,9 @@ fn receive_part(samples: &[f64], syncs: &[Sync], headers: &[(Option<Header>, f64
         if !found.contains_key(&j) || s.score > syncs[found[&j]].score {
             found.insert(j, i);
         }
+    }
+    if found.is_empty() {
+        return Ok(pp); // (two parts found at the same place: the window holds neither)
     }
     let js: Vec<i64> = found.keys().cloned().collect();
     let starts: Vec<f64> = js.iter().map(|j| syncs[found[j]].start as f64).collect();
@@ -637,6 +687,7 @@ fn receive_part(samples: &[f64], syncs: &[Sync], headers: &[(Option<Header>, f64
         dec.alt_df = alt_df;
         dec.names = (pp.modem.clone(), pp.fec.clone());
         dec.round = anchor_h.round;
+        dec.tag = st.new_tag();
         dec.step(samples, st);
         dec.finish(samples, st);
         if st.all_complete(n_objects(layout)) {
@@ -649,6 +700,7 @@ fn receive_part(samples: &[f64], syncs: &[Sync], headers: &[(Option<Header>, f64
 /// The result from the state: objects, counters, the main part's parameters.
 pub fn make_result(st: &mut RxState, layout: &Layout, image_id: u16, n_syncs: usize, headers_ok: usize, anchor: &Sync,
                main: &PartParams) -> ReceiveResult {
+    let whole = st.settle(n_objects(layout));
     for o in st.objects.values_mut() {
         if !o.complete() {
             o.solved = Some(o.decoder.solve());
@@ -656,6 +708,9 @@ pub fn make_result(st: &mut RxState, layout: &Layout, image_id: u16, n_syncs: us
     }
     let objects: BTreeMap<usize, Option<Vec<u8>>> = (0..n_objects(layout))
         .map(|o| (o, st.objects.get(&(o as u8)).and_then(|s| s.data()))).collect();
+    // every object put together, but not this picture: nothing of it can be trusted
+    let damaged = !whole && objects.values().all(|v| v.is_some());
+    let objects = if damaged { objects.into_keys().map(|o| (o, None)).collect() } else { objects };
     let first = st.objects.values().next().unwrap().first.clone();
     // (values of object 0 taken first: the loop below changes the objects)
     let obj0 = st.objects.get(&0);
@@ -705,6 +760,7 @@ pub fn make_result(st: &mut RxState, layout: &Layout, image_id: u16, n_syncs: us
         partial_known,
         objects,
         analog_snr_db: None,
+        damaged,
     }
 }
 
@@ -769,6 +825,7 @@ pub fn analog_result(samples: &[f64], s: &Sync, h: &Header, rx: &mut analog::Rec
         headers_ok: 1, preamble_start_s: s.start as f64 / SR, preamble_score: s.score, freq_offset_hz: s.freq_offset_hz,
         timing_drift: 0.0, raw_blocks: BTreeMap::new(), earlier_packets: 0, partial: BTreeMap::new(), partial_known: BTreeMap::new(),
         analog_snr_db: Some(pic.snr_db),
+        damaged: false,
     }))
 }
 

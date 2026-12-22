@@ -661,14 +661,14 @@ impl BandReceiver {
         if (raw.len() as i64) < pre_len {
             return; // (the store no longer has this stretch)
         }
-        let image_id = sess.image_id;
+        let (image_id, layout) = (sess.image_id, sess.layout);
         // a fresh state, not a copy of the picture's: the live pass adds to that one
         // meanwhile; the two are joined packet by packet when this ends (merge_from)
         let run = std::thread::Builder::new().name("phonon-post".into()).spawn(move || {
             let _p = crate::profile::span(crate::profile::Stage::Post);
             let audio = if ultra { crate::ultra::to_baseband(&raw) } else { crate::doppler::dewarp(&raw, AIR_PILOT_HZ) };
             let st = Locked::new(RxState { listening: false, ..Default::default() });
-            receiver::receive_band_into(&audio, false, st.clone(), image_id, ultra);
+            receiver::receive_band_into(&audio, false, st.clone(), image_id, layout, ultra);
             st.into_value()
         });
         sess.back = run.ok(); // (no thread to be had: no look back)
@@ -705,7 +705,7 @@ impl BandReceiver {
             return;
         }
         Self::emit(sh, Event::Layout(h.layout));
-        let (st, note) = sh.memory.lock().state(h.image_id, sh.listening);
+        let (st, note) = sh.memory.lock().state(h.image_id, Some(n_objects(&h.layout)), sh.listening);
         if let Some(note) = note {
             Self::emit(sh, Event::Memory { image_id: h.image_id, note });
         }
@@ -763,6 +763,7 @@ impl BandReceiver {
                                           first_block, df, ratio, None);
         dec.names = (part.params.modem.clone(), part.params.fec.clone());
         dec.round = part.key.3;
+        dec.tag = sess.st.lock().new_tag();
         dec.pilot_locked = self.front.locked();
         sess.dec = Some(dec);
         sess.n_blocks = n_blocks;
@@ -877,6 +878,7 @@ impl BandReceiver {
             let sess = self.session.as_mut().unwrap();
             let layout = sess.layout;
             if st.lock().all_complete(n_objects(&layout)) {
+                Self::drain(sh, &st); // (the last object's event came with the check)
                 self.finish_segment(dec, sh);
                 self.finalize(None, sh, results);
                 return true;
@@ -1066,7 +1068,9 @@ impl BandReceiver {
                 let sess = self.session.as_mut().unwrap();
                 sess.headers += 1;
                 sess.header_fo = s.freq_offset_hz;
-                if h.image_id != sess.image_id {
+                // (the same content with another layout is another transmission too: a file
+                // sent again with another FEC is cut into another number of objects)
+                if h.image_id != sess.image_id || h.layout != sess.layout {
                     self.finalize(Some(s.start), sh, results);
                     return true;
                 }
@@ -1162,7 +1166,8 @@ impl BandReceiver {
     fn finalize_session(&mut self, sess: Session, resume_at: Option<i64>, buf_end: i64, sh: &mut Shared,
                         results: &mut Vec<Done>) {
         let st = sess.st.clone();
-        let complete = { let mut s = st.lock(); !s.objects.is_empty() && s.all_complete(n_objects(&sess.layout)) };
+        let complete = { let mut s = st.lock(); !s.objects.is_empty() && s.settle(n_objects(&sess.layout)) };
+        Self::drain(sh, &st);
         let mut post = PostStats::default();
         if !complete {
             let s = st.lock();
@@ -1241,14 +1246,14 @@ impl BandReceiver {
             // the thread gets the raw audio and a copy of the state: nothing it touches
             // is shared (RxState is plain data, Send)
             let state = job.st.lock().clone();
-            let (ultra, listening, image_id) = (self.ultra, sh.listening, job.sess.image_id);
+            let (ultra, listening, image_id, layout) = (self.ultra, sh.listening, job.sess.image_id, job.sess.layout);
             let cancel = job.cancel.clone();
             let run = std::thread::Builder::new().name("phonon-post".into()).spawn(move || {
                 let _p = crate::profile::span(crate::profile::Stage::Post);
                 crate::cancel::install(cancel);
                 let audio = if ultra { crate::ultra::to_baseband(&raw) } else { crate::doppler::dewarp(&raw, AIR_PILOT_HZ) };
                 let st = Locked::new(state);
-                let out = receiver::receive_band_into(&audio, listening, st.clone(), image_id, ultra);
+                let out = receiver::receive_band_into(&audio, listening, st.clone(), image_id, layout, ultra);
                 let state = st.into_value();
                 (state, out.events)
             });
@@ -1281,9 +1286,15 @@ impl BandReceiver {
             for e in events {
                 let keep = match &e {
                     Event::Packet { obj, esi, .. } => job.seen.insert((*obj, *esi)),
+                    // another set of an object's packets came to the front (crate::whole)
+                    Event::Memory { note, .. } => {
+                        job.seen.retain(|(o, _)| note.k.iter().all(|(m, _)| m != o));
+                        job.seen.extend(note.known.iter().copied());
+                        true
+                    }
                     Event::Object { obj, .. } => job.reported.insert(*obj),
                     Event::Preamble { .. } | Event::Layout(_) | Event::CodewordFailed { .. }
-                    | Event::Memory { .. } | Event::Block { .. } | Event::Repeat { .. } | Event::Hint { .. } => false,
+                    | Event::Block { .. } | Event::Repeat { .. } | Event::Hint { .. } => false,
                     _ => true,
                 };
                 if keep {
@@ -1331,6 +1342,7 @@ impl BandReceiver {
                 result = Some(make_result(&mut s, &sess.layout, sess.image_id, sess.syncs, sess.headers, &sess.anchor, &main));
             }
         }
+        Self::drain(sh, &st);
         if let Some(r) = result.as_mut() {
             r.earlier_packets = sess.n_before;
         }
@@ -1807,6 +1819,73 @@ mod tests {
         assert_eq!(d.len(), 1, "one done");
         assert!(d[0].result.as_ref().is_some_and(|r| r.ok()));
         assert!(repeats >= 1, "the repeat was not said");
+    }
+
+    /// RX-52 (crate::whole), as heard: the first try fails half way, the sender takes a stronger
+    /// code and is cut off too, then sends the first way again and its beginning is lost. All of
+    /// it counts, and what comes out is the picture. The same as a file that the stronger
+    /// code cuts into two objects (another layout under the same image_id).
+    #[test]
+    fn a_repeat_with_another_code_adds_to_the_picture() {
+        let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+        let file = |n| Layout { mode: crate::picture::LAYOUT_FILE, width: n, height: 0, cols: 1, rows: 1 };
+        let payload: Vec<u8> = (0..12_000u32).map(|i| (i * i % 251) as u8).collect();
+        let send = |fec: &str, cut: usize, l: Layout, codec: u8, heard: std::ops::Range<f64>| {
+            let p = TxParams::new("air-16qam", Some(fec), None, None).unwrap();
+            let objects: Vec<&[u8]> = payload.chunks(cut).collect();
+            let mut x = transmit_objects(&objects, &l, codec, &p, 0, 0.3).unwrap().0;
+            let n = x.len() as f64;
+            x.truncate((heard.end * n) as usize);
+            x.drain(..(heard.start * n) as usize);
+            x.extend(vec![0.0; 12 * SR as usize]);
+            x
+        };
+        for (l1, l2, cut, codec) in [(raw, raw, 12_000, CODEC_WEBP), (file(1), file(2), 6_000, crate::packet::CODEC_FILE)] {
+            let mut rx = StreamReceiver::new(true, false, None);
+            rx.set_wait(true);
+            let mut hear = |x: Vec<f64>| {
+                for piece in x.chunks(4800) {
+                    rx.feed(piece);
+                    rx.settle();
+                }
+                dones(rx.take_events())
+            };
+            let first = hear(send("ldpc23", 12_000, l1, codec, 0.0..0.6));
+            assert!(first.len() == 1 && first[0].result.as_ref().is_some_and(|r| !r.ok()), "too much was heard");
+            let kept = first[0].result.as_ref().unwrap().symbols_received;
+            let second = hear(send("ldpc12", cut, l2, codec, 0.0..0.25));
+            assert!(second[0].result.as_ref().is_some_and(|r| !r.ok() && r.earlier_packets == kept));
+            let third = hear(send("ldpc23", 12_000, l1, codec, 0.4..1.0));
+            let r = third.iter().rev().find_map(|d| d.result.as_ref()).expect("a result");
+            assert_eq!(r.payload(), Some(&payload), "layout {}: {} packets kept", l1.mode, r.earlier_packets);
+        }
+    }
+
+    /// main-1 of the audit: one picture with settings A, then B, then A again in one recording, so
+    /// broken that no one of them is enough: the batch receiver (the look back and the
+    /// post-processing use it) panicked, B's time window held none of B's preambles. And the same
+    /// settings twice, the second from its middle: they lie on two time grids.
+    #[test]
+    fn repeats_in_one_recording_are_parts_of_their_own() {
+        let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+        let payload: Vec<u8> = (0..9_000u32).map(|i| (i * i % 251) as u8).collect();
+        let send = |modem: &str, heard: std::ops::Range<f64>| {
+            let p = TxParams::new(modem, None, None, None).unwrap();
+            let mut x = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap().0;
+            let n = x.len() as f64;
+            x.iter_mut().enumerate().filter(|(i, _)| !heard.contains(&(*i as f64 / n))).for_each(|(_, v)| *v = 0.0);
+            x.extend(vec![0.0; SR as usize]);
+            x
+        };
+        for (what, sent) in [("A, B, A", vec![("air-16qam", 0.0..0.5), ("air-qpsk", 0.0..0.3), ("air-16qam", 0.0..0.5)]),
+                             ("A, A", vec![("air-16qam", 0.0..0.6), ("air-16qam", 0.4..1.01)])] {
+            let x: Vec<f64> = sent.into_iter().flat_map(|(m, h)| send(m, h)).collect();
+            let r = receiver::receive(&x, false, None).result.unwrap_or_else(|e| panic!("{what}: {e}"));
+            if what == "A, A" {
+                assert_eq!(r.payload(), Some(&payload), "{what}");
+            }
+            assert!(!r.damaged, "{what}");
+        }
     }
 
     /// RX-14 (DESIGN E33): a single-segment narrow-16qam whose start is lost (a VOX that

@@ -68,6 +68,8 @@ pub fn vectors() -> Value {
         v.insert(name.to_string(), x);
     };
 
+    // (two objects of different lengths: the CRC runs over the joined bytes, no padding)
+    put("image_id", bytes(&packet::make_image_id(&[&m[..300], &m[300..500]]).to_be_bytes()));
     put("packet", bytes(&packet::build_packet(1, 0xBEEF, 2, 5000, 300, &m[..113]).unwrap()));
     let h = vector_header();
     let coded = header::encode(&h).unwrap();

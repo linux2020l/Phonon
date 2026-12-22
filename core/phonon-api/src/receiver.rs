@@ -117,7 +117,8 @@ pub enum RxEvent {
     /// (phonon_core::rx::margin_class)
     Packet { obj: u8, esi: u16, k: usize, block: i64, label: String, margin: u8 },
     CodewordFailed { block: i64 },
-    /// this picture was heard before: what is known of it
+    /// what is kept of these objects, in place of what was shown of them: at the start what
+    /// earlier transmissions left, later one object whose packets are cut otherwise (another FEC)
     Memory { packets: usize, cells: Vec<[usize; 2]>, rows: Vec<(u8, String, usize)> },
     /// a picture received complete before is heard again: skipped (nothing new)
     Repeat { image_id: u16 },
@@ -137,8 +138,9 @@ pub enum RxEvent {
     Symbols {},
     /// the post-processing's progress
     Post { done: usize, total: usize },
-    /// the transmission's end
-    Done { ok: bool, complete: usize, n: usize, text: String },
+    /// the transmission's end; damaged: all of it was put together, but it is not what was
+    /// sent (ReceiveResult::damaged): nothing of it is given as received
+    Done { ok: bool, complete: usize, n: usize, damaged: bool, text: String },
     SstvStart(SstvInfo),
     SstvProgress(SstvInfo),
     SstvDone(SstvInfo),
@@ -718,6 +720,9 @@ impl RxApp {
                 match d.result {
                     Some(r) => {
                         self.codec = r.codec;
+                        if r.damaged {
+                            self.objects.clear(); // (all but the last were announced before the check)
+                        }
                         for (&o, v) in &r.objects {
                             if let Some(v) = v {
                                 self.objects.insert(o as u8, v.clone());
@@ -737,13 +742,16 @@ impl RxApp {
                         if r.earlier_packets > 0 {
                             text += &format!("; {} packets kept from an earlier transmission", r.earlier_packets);
                         }
-                        if !r.ok() {
+                        if r.damaged {
+                            text += ". The parts do not add up to what was sent: packets of another transmission are among them. \
+                                     Kept: send it again";
+                        } else if !r.ok() {
                             text += ". Kept: the next transmission of this picture (again, Send more, a beacon) adds what is missing";
                         }
                         RxEvent::Done { ok: r.ok(), complete: r.objects.values().filter(|v| v.is_some()).count(),
-                                        n: ic::receiver::n_objects(&r.layout), text }
+                                        n: ic::receiver::n_objects(&r.layout), damaged: r.damaged, text }
                     }
-                    None => RxEvent::Done { ok: false, complete: 0, n: 0, text: d.reason },
+                    None => RxEvent::Done { ok: false, complete: 0, n: 0, damaged: false, text: d.reason },
                 }
             }
             StreamEvent::Rx(ev) => {
@@ -1037,14 +1045,61 @@ mod tests {
         holder.join().unwrap();
     }
 
+    /// A transmission whose packets are all there but are not the content its image_id was made
+    /// from (PROTOCOL 8): the end says "damaged", nothing is announced or saved as received.
+    #[test]
+    fn a_damaged_file_is_not_given_as_received() {
+        let (modem, fec) = ("air-16qam", ic::ldpc::name_of("ldpc23").unwrap());
+        let layout = Layout { mode: ic::picture::LAYOUT_FILE, width: 2, height: 0, cols: 1, rows: 1 };
+        let size = ic::rx::BlockParams { fec, depth: 1, rv: 0 }.symbol_size();
+        let mut w = ic::filedata::wrap(b"meet at noon", "note.txt", true, false, false);
+        w.resize(2 * size, 0); // (two objects of one packet)
+        let parts: Vec<&[u8]> = w.chunks(size).collect();
+        let right = ic::packet::make_image_id(&parts);
+        for id in [right, right ^ 1] {
+            let h = ic::header::Header { modem: modem.into(), fec: "ldpc23".into(), depth: 1, n_blocks: 2, first_block: 0, image_id: id,
+                                         layout, total_blocks: 2, postamble: false, round: 0, rv: 0 };
+            let kind = ic::receiver::header_kind(modem);
+            let mut x = vec![0.0; 24_000];
+            x.extend(ic::signals::preamble(true));
+            x.extend(vec![0.0; 960]);
+            x.extend(ic::header::modulate(&h, kind).unwrap());
+            x.extend(vec![0.0; 960]);
+            for (o, part) in parts.iter().enumerate() {
+                let packet = ic::packet::build_packet(ic::packet::CODEC_FILE, id, o as u8, size as u32, 0, part).unwrap();
+                let codeword = ic::ldpc::code_of(fec).unwrap().encode(&packet).unwrap();
+                x.extend(ic::ofdm::OfdmModem::by_name(modem).unwrap().modulate_block(&ic::interleave::interleave(&[&codeword])));
+            }
+            x.extend(vec![0.0; 96_000]);
+            let r = Station::new().receiver();
+            for piece in x.chunks(4_800) {
+                r.feed(piece);
+            }
+            r.flush();
+            let ev: Vec<RxEvent> = std::iter::from_fn(|| r.next_event()).collect();
+            let done: Vec<(bool, bool, usize)> = ev.iter().filter_map(|e| match e {
+                RxEvent::Done { ok, damaged, complete, .. } => Some((*ok, *damaged, *complete)),
+                _ => None,
+            }).collect();
+            let objects = ev.iter().filter(|e| matches!(e, RxEvent::Object { .. })).count();
+            // (the first object is announced as it comes, the last only after the check)
+            let (f, kept) = (info(&r, ""), r.parts().objects.len());
+            if id == right {
+                assert_eq!((done, objects, kept, f.complete), (vec![(true, false, 2)], 2, 2, Some(true)));
+            } else {
+                assert_eq!((done, objects, kept, f.complete), (vec![(false, true, 0)], 1, 0, Some(false)));
+            }
+        }
+    }
+
     /// The JSON shapes the shells read: an empty FileInfo is {}, an event its fields only.
     #[test]
     fn json_shapes() {
         assert_eq!(serde_json::to_string(&FileInfo::default()).unwrap(), "{}");
         assert_eq!(RxEvent::Block {}.json(), "{}");
         assert_eq!(RxEvent::Partial { obj: 3 }.json(), r#"{"obj":3}"#);
-        let done = RxEvent::Done { ok: true, complete: 1, n: 1, text: "x".into() };
-        assert_eq!((done.kind(), done.json().as_str()), ("done", r#"{"ok":true,"complete":1,"n":1,"text":"x"}"#));
+        let done = RxEvent::Done { ok: true, complete: 1, n: 1, damaged: false, text: "x".into() };
+        assert_eq!((done.kind(), done.json().as_str()), ("done", r#"{"ok":true,"complete":1,"n":1,"damaged":false,"text":"x"}"#));
     }
 
     /// Three files as audio, received one after another into a folder: the sender's name cannot

@@ -314,6 +314,13 @@ impl RxStatus {
                     self.objects.entry(*obj).or_default().done = true;
                 }
             }
+            // what is kept of these objects, in place of what was counted: at the start what
+            // earlier transmissions left, later one object whose packets are now another set
+            // (another FEC: other packet numbers, another K; crate::whole)
+            Event::Memory { note, .. } => for &(obj, k) in &note.k {
+                let esis = note.known.iter().filter(|(o, _)| *o == obj).map(|&(_, esi)| esi).collect();
+                self.objects.insert(obj, ObjSeen { esis, k, done: false });
+            },
             Event::Layout(l) => self.layout = Some(*l),
             // a start seen, nothing readable yet: the preamble lamp amber until its block
             // decodes (a header: green) or its time is over (lamps(): fades)
@@ -715,6 +722,23 @@ mod tests {
         assert!((s.lamps(None, false).picture_share - 0.56).abs() < 1e-9); // 4 / 7 = 0.571 -> 0.56
         s.done(Some(true), Some(1.0));
         assert_eq!(s.lamps(None, false).picture_share, 1.0);
+    }
+
+    /// Packets of two sets of one object (another FEC: another K) are never counted together:
+    /// the "memory" event starts the count again with what the set heard now has.
+    #[test]
+    fn a_new_set_of_packets_counts_from_its_own() {
+        let mut s = RxStatus::default();
+        s.event(&preamble(Some(header("narrow-16qam", 3, 1, false))));
+        let kept = |known: std::ops::Range<u16>, k| Event::Memory { image_id: 3, note: crate::rx::MemoryNote {
+            packets: known.len(), known: known.map(|e| (0, e)).collect(), k: vec![(0, k)] } };
+        s.event(&kept(0..6, 10)); // kept from an earlier transmission: counted
+        assert_eq!(s.lamps(None, false).picture_share, 0.6);
+        s.event(&Event::Packet { obj: 0, esi: 6, k: 10, block: 0, codec: 1, margin: 0 });
+        assert_eq!(s.lamps(None, false).picture_share, 0.7);
+        s.event(&kept(0..0, 20));
+        s.event(&Event::Packet { obj: 0, esi: 0, k: 20, block: 0, codec: 1, margin: 0 });
+        assert!(s.progress().ends_with("packets 1 of 20 needed"), "{}", s.progress());
     }
 
     #[test]

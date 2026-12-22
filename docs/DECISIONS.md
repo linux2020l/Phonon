@@ -70,6 +70,7 @@ replaced (text kept at the end).
 | D3 | Interleaving depth by modem | active | 2026-12-12 |
 | D4 | Repair 10 %, 20 % for air and ultra | active | |
 | D5 | Chase combining of repeats | built (RX-23) | 2026-12-12 |
+| D7 | Kept packets in sets; complete only when the image_id fits | active (RX-52) | 2026-12-23 |
 | D6 | Beacon rounds alternate repeats and new symbols | open | 2026-11-26 |
 | E1 | WebP, whole / tiles / hybrid preview | active | |
 | E2 | Files, text, voice as wrapped objects | active | |
@@ -1213,6 +1214,41 @@ a "send more" round with new repair symbols.
 **Why**: every packet of a "send more" round is useful to a receiver that kept the earlier
 ones; an identical repeat is useful only where it fills a hole.
 **Status (open)**: the author liked it; beacons to be discussed further.
+
+### D7. Kept packets in sets; complete only when the image_id fits (receiver, 2026-12-23, RX-52)
+**Decision**: the packets kept under one image_id are never assumed to belong together
+(`core/phonon-core/src/whole.rs`):
+- *Sets.* Packets of an object with the same codec, object length and symbol size form a set. A
+  packet joins its own set and never deletes or changes another; at most 4 sets per object
+  (the three LDPC rates and M-FSK's own size), then the one with the fewest packets goes.
+- *Complete* = every object of the header's layout solved and CRC-32 of the objects joined
+  & 0xFFFF = image_id. PROTOCOL 8 makes the value normative for it (the author, 2026-12-23).
+- *Joined.* Sets of one object cut differently are the same bytes: the source symbols of one
+  fill the holes of another, believed only if the image_id then fits.
+- *Not fitting*: this transmission's packets alone, so a clean repeat always completes whatever
+  was kept; at the end of a transmission also without each heard segment in turn (8 at most).
+  Still not: `damaged`, "Damaged, send it again" on the screen; nothing is given out as received.
+- The displays count the set this transmission feeds most; when another takes its place its row
+  starts again with that set's packets (the "memory" event for one object).
+- A file, or the last object of a picture, is announced only after the check.
+
+**Why**: the first packet of a repeat with another FEC deleted everything kept, in the most
+common case of all: the first try failed, the sender takes a stronger code. A file sent again
+in another cut could be "complete" with the old cut's objects, wrong bytes and every later
+repeat skipped; one packet of a stranger with the same 16 bits deleted a picture or spoiled it
+unseen (audit 2026-12). Each fixed alone made another worse, hence one rule.
+**Evidence**: live corpus: codewords equal, in 8 transmissions 7-295 more packets kept (an
+air-1024qam-lo64 picture complete one transmission earlier); sensitivity equal to the codeword
+(VERSIONS RX-52); tests in `whole.rs`, `stream.rs`, `receiver.rs` of the api.
+**Cost**: the memory of up to 4 sets instead of one. Time: one CRC over a finished picture; more
+only after a failed check, and again only with 5 % more packets.
+**Limits**: 16 bits: wrong bytes pass once in 65 536 comparisons (at most 64 in one search). One
+who knows the number can still build a whole false picture: only a longer number (a format
+change) or a signature (E4) helps.
+**Rejected**: refusing packets that differ from the first one (a stranger's first packet then
+blocks the picture); a new transmission clearing the old one (loses what D2 and D5 are for);
+keeping every version of a packet (a solver over all choices; the newest other one is
+enough with "this transmission alone").
 
 ## E. Content
 
