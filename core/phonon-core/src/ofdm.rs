@@ -210,6 +210,7 @@ pub fn default_papr_db(profile: &str, modulation: &str) -> Option<f64> {
 
 /// An OFDM modem: profile + modulation (+ an edge modulation below a frequency: the
 /// uneven modems of E23, "air-1024qam-lo64").
+#[derive(Clone)]
 pub struct OfdmModem {
     pub profile: Profile,
     pub carriers: Vec<usize>,

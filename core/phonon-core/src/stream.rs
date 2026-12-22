@@ -1607,6 +1607,47 @@ mod tests {
         assert_eq!(run(true), 0, "a cancelled pass decoded blocks");
     }
 
+    /// A room's long dense echo inside the prefix (Gaussian taps over 40 ms of room's 45 ms,
+    /// amplitude decay 40 ms, no noise at all): timed symbol by symbol room-bpsk loses whole
+    /// blocks there; the receiver's second try, one delay for the block, decodes them
+    /// (SegmentDecoder::step, DECISIONS B22, DESIGN E78). Every block of 4 such rooms.
+    #[test]
+    fn a_long_dense_echo_is_timed_by_the_block() {
+        use rustfft::{num_complex::Complex64, FftPlanner};
+        let p = TxParams::new("room-bpsk", None, None, None).unwrap();
+        let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+        let payload: Vec<u8> = (0..600u32).map(|i| (i * 7 % 251) as u8).collect();
+        let (sig, _) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap();
+        let mut planner = FftPlanner::<f64>::new();
+        let n = (sig.len() + 2 * SR as usize).next_power_of_two();
+        let (fwd, inv) = (planner.plan_fft_forward(n), planner.plan_fft_inverse(n));
+        let mut x: Vec<Complex64> = (0..n).map(|i| Complex64::new(sig.get(i).copied().unwrap_or(0.0), 0.0)).collect();
+        fwd.process(&mut x);
+        for seed in 1..=4u64 {
+            let mut r = seed * 0x9E37_79B9_7F4A_7C15;
+            let mut uniform = || { r ^= r << 13; r ^= r >> 7; r ^= r << 17; (r >> 11) as f64 / (1u64 << 53) as f64 };
+            let mut h = vec![Complex64::new(0.0, 0.0); n];
+            for (i, v) in h.iter_mut().take(1920).enumerate() {
+                let g = (0..12).map(|_| uniform()).sum::<f64>() - 6.0; // ~ normal
+                v.re = 0.01 * g * (-(i as f64) / 1920.0).exp();
+            }
+            fwd.process(&mut h);
+            let mut y: Vec<Complex64> = x.iter().zip(&h).map(|(a, b)| a * b / n as f64).collect();
+            inv.process(&mut y);
+            let y: Vec<f64> = y[..sig.len() + SR as usize].iter().map(|c| c.re).collect();
+            let mut rx = StreamReceiver::new(true, false, None);
+            feed_all(&mut rx, &y);
+            rx.flush();
+            let ev = rx.take_events();
+            let blocks: Vec<(usize, usize)> = ev.iter().filter_map(|e| match e {
+                StreamEvent::Rx(Event::Block { ok, n, .. }) => Some((*ok, *n)),
+                _ => None,
+            }).collect();
+            assert!(!blocks.is_empty() && blocks.iter().all(|b| b.0 == b.1), "room {seed}: {blocks:?}");
+            assert!(dones(ev).iter().any(|d| d.result.as_ref().is_some_and(|r| r.ok())), "room {seed}");
+        }
+    }
+
     /// C2a: a neural picture's decoder runs on its own thread "phonon-neural" (a live feed
     /// does not wait for it; a file and flush do), and one above 480p is never decoded.
     #[test]

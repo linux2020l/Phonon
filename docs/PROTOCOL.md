@@ -878,7 +878,10 @@ Not normative, but what the reference receiver relies on:
    OFDM block of a segment: the preamble's offset, that + the pilots' residual, and (RX-13,
    when the block is not all decoded) that + the cyclic prefixes' turn (each prefix's second
    half against the symbol's end, unambiguous +-fs / 2N); the one decoding the most
-   codewords is kept, the prefixes' only when strictly more (DECISIONS C8, DESIGN E32). A block that fails is retried with the channel of the
+   codewords is kept, the prefixes' only when strictly more (DECISIONS C8, DESIGN E32). A
+   block longer than 13 symbols of a profile timed symbol by symbol (room-bpsk, room-qpsk)
+   that is not all decoded is tried with one delay for the whole block, kept for the
+   segment when strictly more codewords decode (RX-48, DECISIONS B22, DESIGN E78). A block that fails is retried with the channel of the
    segment's earlier blocks added to its own (pilots only, decoded or not); a second pass
    with the channel estimate of all the segment's blocks. Still lost (RX-9, DESIGN E26):
    the room's echo beyond the usable prefix is subtracted from a copy of the audio (the

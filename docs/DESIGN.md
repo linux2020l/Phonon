@@ -134,6 +134,8 @@ How to read:
 | E74 | 12-20 | Room modems that use the echo: M-FSK hopping over 4 tone groups + a RAKE; a ceiling on a symbol's SNR | on measured rooms (run 30 / 31 IRs) fsk64 fails at every SNR at 2-3 m and through three rooms; hopping (frame symbol p in contiguous group p mod 4, SF - 2 bits) + summing the echo over 4 symbols with the profile from the block's own Costas cells: room-fsk64 (50 bit/s net) from -8 / -6 / -4 / -4 dB, room-fsk256 (18 bit/s) -12 / -12 / -10 / -10 (touching / 1 m / 2-3 m / three rooms), the core end to end; white noise -12 / -17 (10 / 10); RAKE ~2 dB, contiguous vs interleaved groups 2-10 dB; SF 4 fails (8 ms symbols). Found on the way: fsk64 / fsk256 FAILED on strong signals (20-30 dB) with echo or a steep response (confident wrong LLRs): a 20 dB ceiling on a symbol's SNR in the soft bits fixes it (fsk256 then -12 / -10 / -8 / -6 in the same places), live M-FSK runs 31-34 408 / 408 the same, E60 / E63 thresholds unchanged. At equal rate room-fsk64 ~ fsk256 (2.1x faster, 2-4 dB less robust), room-fsk256 +1..+3 dB over fsk256 in rooms. Accepted: TX-26 / RX-46 (experimental, B20) |
 | E75 | 12-20 | Plain M-FSK through a room's echo by a sequence estimator (BCJR + PSP), then turbo equalization; what the eye sees on the waterfall | the far room's fsk64 (live runs 36 / 38 / 39): symbol by symbol 1 of 9 blocks, BCJR 9 / 9, BCJR + PSP 9 / 9 (12-22 % symbol errors); measured rooms (simulation): fsk64 decodes at 1 m (-2 dB) and 2-3 m (0 dB) where it failed, fsk256 through three rooms (-6 dB); fsk16 no gain at any memory. Through three rooms (live run 40) fsk64 36-40 % errors, 66 % of them the previous tone; ideal removal of the 1-3 previous tones leaves 22 %; per-tone normalisation, window shift / shape lose; room-fsk64 8 %. The core: after the plain ways fail, 2 candidates with score >= 8 (RX-47, B21); white thresholds and the live M-FSK corpus unchanged + 9 new decodes; turbo (Python, temperatures 0.3 / 0.1 / 0.04): run 40 3 / 3, simulated 1 m -2 -> -4 dB, no wrong decode in 900; with the core's math (max-log, min-sum) the first pass already reaches 1 m -4 dB and turbo moves no simulated threshold (live 1 -> 3 of 3): postponed; 70-83 % of the bit LLRs beyond the core's clip to +-50 |
 | E76 | 12-22 | A false M-FSK hint from a complete file's own repair block | a short file (3 blocks) is complete after 2; the third, still sounding, was hinted as another mode's start: fsk16 0 / 8, fsk64 8 / 8, fsk256 4 / 8 files; the hints now wait for the probe of the next block (there 9.7-13.9, none 1.9-2.0): 0 / 24; decoding unchanged |
+| E77 | 12-22 | Echo-resistant M-FSK (hopping + RAKE) in the ultra band, simulated | room-fsk64 at 17-20 kHz: -6 dB through three rooms (ultra-fsk64 0), -3 moving (nothing else decodes), no gain up to 2-3 m; room-fsk256 no gain; a modem id waits for the author |
+| E78 | 12-22 | The OFDM modems in measured rooms | the late echo costs bpsk / qpsk nothing up to 2-3 m, 10 dB or everything through three rooms; a receiver fault found and fixed (room-bpsk / -qpsk timed symbol by symbol fail in a long dense echo: RX-48, B22; three rooms never -> +25 dB); ultra with 32 + 80 ms: three rooms bpsk +16 -> +9, qpsk never -> +16 at the same airtime, bpsk moving -3 dB: waits for the author |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -5558,3 +5560,74 @@ Probe scores: there 9.7-13.9, none 1.9-2.0 (15 dB in 3 kHz, tests).
 1 s after a file cut off before its repair block is still hinted. Cost: a transmission of
 another M-FSK mode right after a complete one is hinted up to ~1/4 of the old one's block
 later (fsk64 ~3 s, fsk256 ~9 s). What is decoded does not change (RX_VERSION stays).
+
+### E77 The echo-resistant M-FSK in the ultra band (simulation)
+
+2026-12-22. Code: `python/lab/experiments/e77_room_ultra.py`; results `out/e77/run.txt`.
+
+**Question**: are room-fsk64 / -fsk256 (E74: hopping + RAKE) worth having at 17-20 kHz too?
+**Method**: the audio of room-fsk64 / -fsk256 shifted up by 17 kHz ("u-room"), run 31's
+ultrasonic impulse responses, white noise, still or moving +-5 cm at 1 Hz; the unchanged
+core's ultra listener decodes it. 3 trials a point, grid 3 dB or coarser; threshold = all 3
+decoded from it up, "-" = not even at +30 dB (3 kHz).
+
+| modem | net bit/s | touching | moving | 2-3 m | moving | 3 rooms | moving |
+|---|---|---|---|---|---|---|---|
+| ultra-fsk16 | 200.7 | -3 | -3 | -3 | -3 | - | - |
+| ultra-fsk64 | 73.4 | -9 | -6 | -9 | -3 | 0 | - |
+| u-room64 | 50.2 | -9 | -6 | -9 | -6 | **-6** | **-3** |
+| ultra-fsk256 | 23.9 | -15 | - | -15 | - | -12 | - |
+| u-room256 | 18.3 | -15 | - | -15 | - | -12 | - |
+
+**Reading**: u-room64 gains 6 dB through three rooms over ultra-fsk64 (~4.4 dB at equal
+rate), and nothing else decodes there while moving; up to 2-3 m still it gains nothing
+(-1.6 dB at equal rate). u-room256 gains nothing anywhere: not worth a modem. The receiver
+already decodes the shifted block (only its name says room-fsk64); a modem would need the
+transmitter, a new id, the name, PROTOCOL + vector. **Decision: open** (the author).
+
+### E78 The OFDM modems in rooms: what the echo costs, a timing fault, longer ultra prefixes
+
+2026-12-22. Code: `python/lab/experiments/e78_room_ofdm.py`; results `out/e78/run.txt`,
+`prefix.txt`. The core end to end, a 1000-byte file, E74's rooms (run 30 / 31's responses),
+3 trials a point unless said (3 kHz, average).
+
+**1. How much echo is late**, energy after the prefix: ultra (16 ms, 12 usable) 2-3 m
+-11.9 dB, three rooms -4.0; room (45 ms, 42 usable) 1 m -13.0, 2-3 m -12.2, three rooms -5.8.
+
+**2. What it costs**: the same response with everything after the prefix cut off (the most a
+longer prefix or an echo canceller can win). Up to 2-3 m nothing measurable for bpsk / qpsk,
+5-10 dB for 16qam. Three rooms: ultra-bpsk +16 -> +6, ultra-qpsk never -> +12, room-qpsk
+never -> +25, room-bpsk never either way: the slower modem worse than the faster one, so not
+the echo.
+
+**3. The fault** (receiver). Not the frequency offset (a scan of +-2 Hz decodes nothing; the
+first suspicion, the preamble's biased estimate, is not even used once the header decodes).
+Synthetic noise-like tails cut at 40 ms, inside the prefix, no noise: SNR read by room-bpsk
+/ room-qpsk / one delay for the block (bpsk): decay 10 ms 7.3 / 10.5 / 11.6 dB, 20 ms
+3.4 / 7.6 / 7.6, 40 ms 1.8 / 7.6 / 9.1; single echoes of -3 dB at 20 or 38 ms cost nothing. It
+is the per-symbol timing (DECISIONS B22). Fixed in RX-48 (8 trials a point):
+
+| modem, place | before | RX-48 |
+|---|---|---|
+| room-bpsk, 1 m | +12 | **+9** |
+| room-bpsk, 2-3 m | +9 | +9 |
+| room-bpsk, three rooms | never | **+25** |
+| room-qpsk, 1 m / 2-3 m | +16 / +12 | +16 / +12 |
+| room-qpsk, three rooms | never | **+25** |
+
+Point 2's room rows are from before the fix. Moving +-5 cm at 1 Hz every room OFDM modem
+fails at every SNR, before and after (room has no Doppler compensation, ROADMAP 2).
+
+**4. A longer ultra prefix** (a throwaway build; prefix + useful symbol; airtime of the file):
+
+| | airtime bpsk / qpsk | bpsk 3 rooms | qpsk 3 rooms | bpsk 2-3 m moving | qpsk 2-3 m moving |
+|---|---|---|---|---|---|
+| 16 + 40 ms (today) | 19.5 / 12.0 s | +16 | never | +9 | +12 |
+| 32 + 40 ms | 23.9 / 14.2 s | +16 | +16 | +9 | +12 |
+| 32 + 80 ms | 19.7 / 12.0 s | +9 | +16 | +12 | +12 |
+| 45 + 80 ms | 21.5 / 12.9 s | **+6** | +16 | +12 | +12 |
+
+At 2-3 m still all four are equal for bpsk (+6) and qpsk (+9). ultra-16qam gains 5 dB at
+2-3 m (+25 -> +20) with any longer prefix and never decodes through three rooms. 32 + 80 ms
+costs no airtime: the price is ~3 dB on a moving phone for bpsk (carriers 12.5 Hz apart
+instead of 25). **Decision: open** (the author; an on-air change).

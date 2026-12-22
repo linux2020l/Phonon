@@ -201,7 +201,11 @@ Design agreed in the session; steps: (a) Received + Recordings + gallery + keys,
   (the echo beyond the cyclic prefix: section 4's "same idea for OFDM", a longer prefix or a
   slower variant, measured on E74's rooms); (3) **room OFDM greatly improved and redone**
   (section 4 item (e): the room OFDM modems redone on the E74 measurements; with "room has
-  no Doppler compensation" in section 2).
+  no Doppler compensation" in section 2). **Simulated 2026-12-22** (DESIGN E77, E78): (1) only
+  room-fsk64 is worth it in the ultra band; (2) 32 + 80 ms (same airtime) or 45 + 80 ms
+  instead of 16 + 40; both are on-air changes and wait for the author; (3) first step done,
+  receiver only (RX-48, DECISIONS B22: a timing fault); left: Doppler compensation (nothing
+  of room's OFDM survives a moving phone), 16qam's 5-10 dB of late echo.
 - **Half-duplex link with two-way contact, at the very end** (the author 2026-12-21: its own
   tab on the main screen): the two sides take turns (call -> answer -> data in blocks ->
   a receipt "N packets missing" -> only those again: the fountain code makes the receipt a

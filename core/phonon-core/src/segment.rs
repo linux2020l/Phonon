@@ -61,6 +61,25 @@ impl RxModem {
         OfdmModem::by_name(name).map(RxModem::Ofdm)
     }
 
+    /// The same modem with the other way to time a block's symbols (Profile's
+    /// timing_per_symbol: each symbol's own delay, or one for the block); None where they
+    /// are the same: a profile with one delay, or a block no longer than one side of the
+    /// per-symbol average + 1 (every symbol then averages the whole block).
+    fn other_timing(&self, per_symbol_profile: bool, n_bytes: usize) -> Option<RxModem> {
+        match self {
+            RxModem::Ofdm(m) if per_symbol_profile && m.n_symbols(n_bytes) > m.profile.time_smooth + 1 => {
+                let mut m = m.clone();
+                m.profile.timing_per_symbol = !m.profile.timing_per_symbol;
+                Some(RxModem::Ofdm(m))
+            }
+            _ => None,
+        }
+    }
+
+    fn times_each_symbol(&self) -> bool {
+        matches!(self, RxModem::Ofdm(m) if m.profile.timing_per_symbol)
+    }
+
     pub fn samples_for_bytes(&self, n: usize) -> usize {
         match self {
             RxModem::Ofdm(m) => m.samples_for_bytes(n),
@@ -151,6 +170,9 @@ pub struct SegmentDecoder {
     /// decode: `df` = the last header's offset, this = the preamble's own estimate (which
     /// is right when the offset really moved, wrong when the preamble was weak).
     pub alt_df: Option<f64>,
+    /// the modem's profile times each symbol (`modem` itself may have been switched to one
+    /// delay for the block: RxModem::other_timing)
+    per_symbol: bool,
 }
 
 impl SegmentDecoder {
@@ -158,10 +180,12 @@ impl SegmentDecoder {
     pub fn new(modem: Arc<RxModem>, p: BlockParams, image_id: u16, start: i64, n_blocks: usize,
                first_block: i64, df: f64, clock_ratio: Option<f64>, clock_guess: Option<f64>) -> Self {
         let block_samples = modem.samples_for_bytes(p.block_bytes());
+        let per_symbol = modem.times_each_symbol();
         SegmentDecoder {
             modem, p, image_id, start, n_blocks, first_block, df, clock_ratio, ratio_guess: None,
             post_guess: clock_guess, df_checked: false, searches: 0, blk: 0, drift: 0.0, seen: vec![],
             done: vec![], block_samples, names: Default::default(), round: 0, pilot_locked: false, alt_df: None,
+            per_symbol,
         }
     }
 
@@ -317,6 +341,24 @@ impl SegmentDecoder {
             }
             if !self.df_checked && has_channel(&d) {
                 (d, results) = self.fix_offset(samples, ratio, d, results);
+            }
+            // a long room block (room-bpsk: 27 symbols) timed the other way: a symbol's delay
+            // is read from its own pilots, which sit on other carriers in the next symbol; in
+            // a room's long dense echo each set of carriers reads another delay (inside the
+            // prefix too), and the average over +-time_smooth symbols is uneven near the
+            // block's ends. One delay for the block has no such error, but does not follow a
+            // moving phone: so the other way only for a block that failed, kept for the
+            // segment when it decodes strictly more (DECISIONS B22, DESIGN E78).
+            if n_ok(&results) < results.len() && has_channel(&d) {
+                if let Some(other) = self.modem.other_timing(self.per_symbol, self.p.block_bytes()) {
+                    let before = std::mem::replace(&mut self.modem, Arc::new(other));
+                    let better = self.demod(samples, self.df, ratio, None).ok()
+                        .map(|d2| (self.decode(&d2), d2)).filter(|(r2, _)| n_ok(r2) > n_ok(&results));
+                    match better {
+                        Some((r2, d2)) => (d, results) = (d2, r2),
+                        None => self.modem = before,
+                    }
+                }
             }
             // a wrong clock estimate must not hold for the rest of the segment: EVERY block
             // that fails with it (less than half its codewords) is tried without it; if

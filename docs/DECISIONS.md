@@ -50,6 +50,7 @@ replaced (text kept at the end).
 | B19 | The M-FSK modems: blocks with their own sync and header C, no segments | experimental | 2026-12-17 |
 | B20 | The room block: M-FSK hopping over 4 tone groups, the echo gathered (room-fsk64 / -fsk256) | experimental (TX-26 / RX-46) | 2026-12-20 |
 | B21 | M-FSK's sequence estimator for a room's echo: BCJR + PSP after the plain ways fail | in use (RX-47) | 2026-12-20 |
+| B22 | room: a failed long block is tried with one delay for the block, not one per symbol | in use (RX-48) | 2026-12-22 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active | |
 | C3 | Robust-header retries at earlier timings | active | |
@@ -696,6 +697,29 @@ far-room fsk64 block comes ~18-19 s after its start instead of never; ~250 lines
 symbol by symbol at the same sync does not, noise alone gives nothing),
 `room_block_in_a_room` moved to a harsher room (RT60 1.2 s: since RX-47 fsk64 passes the
 milder one, the test's premise, not the code, changed)).
+
+### B22. room: one delay for a failed long block (receiver only, 2026-12-22, RX-48)
+**Decision**: a block of a profile timed symbol by symbol (room, air) that is longer than
+time_smooth + 1 = 13 symbols (today room-bpsk 27, room-qpsk 14) and does not decode whole is
+demodulated once more with ONE delay for the block. Strictly more codewords decoded: kept
+for the rest of the segment (a later failing block may switch back the same way); else the
+first result stands. `RxModem::other_timing`, `SegmentDecoder::step`.
+**Why**: the per-symbol delay is the phase slope between neighbouring pilots, and the pilots
+sit on other carriers in the next symbol (they repeat every 4). In a long dense echo each of
+the 4 sets reads another delay, even with the whole echo inside the prefix; the average over
++-12 symbols evens them out in the middle of a block but not near its ends, and the wrong
+slope turns the outer carriers. A block of up to 13 symbols averages all of itself in every
+symbol: no error, hence only the longest (most robust) modems suffered.
+**Gain** (E78, measured rooms, 8 trials a point): room-bpsk and room-qpsk through three rooms
+never (0 of 8 at +40 dB) -> from +25 dB; room-bpsk at 1 m +12 -> +9; the other points equal.
+**Rejected**: (1) one delay always: the same gain here, but a phone moving evenly needs the
+per-symbol delay it was made for, and trying the second way only after a failure cannot
+lose a codeword; (2) taking each pilot set's own mean delay out before the average:
+room-qpsk decodes, room-bpsk through three rooms still fails.
+**Cost**: one more demodulation + LDPC of a failing long room block.
+**Evidence**: `stream::tests::a_long_dense_echo_is_timed_by_the_block` (4 synthetic rooms, no
+noise; without the second try 0 of 4 codewords); simulation only: no live recording of the
+corpus gained or lost a transmission. Not yet: live, through three rooms.
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,
