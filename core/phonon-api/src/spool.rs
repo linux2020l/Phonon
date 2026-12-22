@@ -32,14 +32,17 @@ impl FileChunks {
     }
 }
 
-/// Chunk files nobody has written for 10 minutes: left by an app that died.
+/// Chunk files nobody has written for 10 minutes: left by an app that died. Not this
+/// process's own: a long listening's first chunks are still needed, and opening a recording
+/// beside it makes a store too.
 fn remove_stale(dir: &Path) {
     let Ok(rd) = fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
         let old = e.metadata().and_then(|m| m.modified()).ok()
             .and_then(|t| t.elapsed().ok()).is_some_and(|age| age > Duration::from_secs(600));
-        if name.starts_with("rx_") && name.ends_with(".pcm") && old {
+        let own = name.starts_with(&format!("rx_{}_", std::process::id()));
+        if name.starts_with("rx_") && name.ends_with(".pcm") && old && !own {
             let _ = fs::remove_file(e.path());
         }
     }
@@ -70,6 +73,25 @@ impl ChunkIo for FileChunks {
 mod tests {
     use super::*;
     use phonon_core::store::{AudioStore, SampleFormat, CHUNK_S};
+
+    #[test]
+    fn only_a_dead_apps_old_chunks_are_swept() {
+        let dir = std::env::temp_dir().join(format!("phonon_sweep_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let old = SystemTime::now() - Duration::from_secs(3600);
+        let own = format!("rx_{}_1_0.pcm", std::process::id());
+        for (name, age) in [(own.as_str(), true), ("rx_1_1_0.pcm", true), ("rx_1_2_0.pcm", false), ("mine.pcm", true)] {
+            let f = File::create(dir.join(name)).unwrap();
+            if age {
+                f.set_modified(old).unwrap();
+            }
+        }
+        FileChunks::new(&dir).unwrap();
+        let left = |n: &str| dir.join(n).exists();
+        assert!(left(&own) && left("rx_1_2_0.pcm") && left("mine.pcm") && !left("rx_1_1_0.pcm"));
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_file_store_reads_back_its_audio_and_leaves_no_files() {

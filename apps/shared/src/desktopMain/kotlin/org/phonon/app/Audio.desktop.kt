@@ -89,17 +89,17 @@ actual class Player actual constructor() : PcmSink {
 /** An input that records an output (the core's WASAPI loopback); "" = Windows' default output, followed. */
 class Loopback(val output: String)
 
-actual class Recorder actual constructor() {
+actual class Recorder actual constructor() : PcmSource {
     // the session running (a new object per start; null = stopped): an old thread sees
     // that it is no longer the current one and ends
     @Volatile private var session: Any? = null
     @Volatile private var level = -120.0
-    actual val levelDb: Double get() = level
+    actual override val levelDb: Double get() = level
     // the blocks go to a thread of their own (UI rework C1): this thread only reads
     @Volatile private var pump: ChunkPump? = null
-    actual val lostMs: Double get() = pump?.lostMs ?: 0.0
+    actual override val lostMs: Double get() = pump?.lostMs ?: 0.0
     @Volatile private var input = ""
-    actual val inUse: String get() = input
+    actual override val inUse: String get() = input
 
     /** The session [me] ends with [reason], once (the reader and the pump may both fail). */
     private fun fail(me: Any, reason: String, onError: (String) -> Unit) {
@@ -110,7 +110,7 @@ actual class Recorder actual constructor() {
     private fun newPump(me: Any, onChunk: (ByteArray) -> Unit, onError: (String) -> Unit) =
         ChunkPump("recorder-work", onChunk, { fail(me, it, onError) }).also { pump = it }
 
-    actual fun start(source: Int, device: AudioDevice?, onChunk: (ByteArray) -> Unit, onError: (String) -> Unit) {
+    actual override fun start(source: Int, device: AudioDevice?, onChunk: (ByteArray) -> Unit, onError: (String) -> Unit) {
         val me = Any()
         session = me
         val pump = newPump(me, onChunk, onError)
@@ -196,7 +196,7 @@ actual class Recorder actual constructor() {
         }
     }
 
-    actual fun stop() {
+    actual override fun stop() {
         session = null
     }
 }

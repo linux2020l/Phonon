@@ -327,7 +327,7 @@ object StorageModel {
         return true
     }
 
-    // --- the recordings' size limit (Settings: recordingsLimitGb) ---
+    // --- the recordings' size limit (Settings: keepRecordingsGb) ---
 
     /**
      * Which recordings to delete so the total fits [limitBytes]: the OLDEST first, never [keep]
@@ -351,17 +351,26 @@ object StorageModel {
     private val trimmer = org.phonon.app.LatestWorker("recordings-trim")
 
     /** Trims the WAV folder to [limitGb] when a live recording starts: on a thread of its own
-     *  (a folder of many large files must not be walked on the UI thread). */
-    fun trimRecordings(dir: File, limitGb: Int, keep: File?) {
+     *  (a folder of many large files must not be walked on the UI thread). [deleted]: how
+     *  many went, told on that thread. */
+    fun trimRecordings(dir: File, limitGb: Int, keep: File?, deleted: (Int) -> Unit = {}) {
         if (limitGb <= 0) return
-        trimmer.submit { if (trimNow(dir, limitGb, keep).isNotEmpty()) refresh() }
+        trimmer.submit {
+            val n = trimNow(dir, limitGb, keep).size
+            if (n > 0) { deleted(n); refresh() }
+        }
     }
+
+    /** A file the recorder made and nobody renamed (RxModel.newWav): only these are counted
+     *  and deleted by the limit. A "Save WAV" file, a recording given a name and any other
+     *  sound in that folder are the user's own (audit a4-3: the limit deleted them). */
+    fun isLive(name: String) = Regex("""live_\d{8}_\d{6}(_\d+)?\.wav""").matches(name)
 
     /** The work of [trimRecordings] on the calling thread; the files it deleted. Each is logged. */
     fun trimNow(dir: File, limitGb: Int, keep: File?, nowMs: Long = System.currentTimeMillis()): List<File> {
         if (limitGb <= 0) return emptyList()
         // (only the sizes and times: the headers are not read)
-        val files = (dir.listFiles() ?: emptyArray()).filter { it.isFile && it.name.lowercase().endsWith(".wav") }
+        val files = (dir.listFiles() ?: emptyArray()).filter { it.isFile && isLive(it.name) }
             .map { Recording(it, it.lastModified(), it.length(), null) }
         val gone = ArrayList<File>()
         for (f in overLimit(files, limitGb * 1_000_000_000L, keep, nowMs)) {

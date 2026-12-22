@@ -80,6 +80,13 @@ private fun toPng(img: java.awt.Image): ByteArray {
 /** The PC app: one window with the shared UI (org.phonon.ui.PhononMain). */
 fun main() {
     org.phonon.app.CrashReport.install()    // an uncaught error -> crash.txt, shown at the next start
+    if (!org.phonon.app.OnlyCopy.take(org.phonon.app.appDataDir())) {
+        org.phonon.ui.SettingsStore.load()
+        org.phonon.ui.Lang.code = org.phonon.ui.SettingsStore.current.language
+        javax.swing.JOptionPane.showMessageDialog(null, tr("Phonon is already running. Look for its window or its icon near the clock."),
+            "Phonon", javax.swing.JOptionPane.INFORMATION_MESSAGE)
+        return
+    }
     // The core loads here, before the window: a missing DLL shows up in the title, not as a crash.
     val about = runCatching { org.phonon.app.CoreModems.about() }.getOrElse { "Phonon (core not loaded: ${it.message})" }
     // the PC's file dialogs: Windows' own Explorer dialogs through the core (dialogs.rs,

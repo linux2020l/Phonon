@@ -97,7 +97,7 @@ fun pcmFeed(pcm: ByteArray, piece: Int = SAMPLE_RATE / 10 * 4): PcmFeed {
  * once, and not after [stop]. Each start is a session of its own: a quick stop + start
  * never leaves the old thread running beside the new one.
  */
-expect class Recorder() {
+interface PcmSource {
     val levelDb: Double
     /** Sound dropped this session because the work on the blocks fell 2 s behind (ChunkPump). */
     val lostMs: Double
@@ -107,6 +107,15 @@ expect class Recorder() {
     val inUse: String
     fun start(source: Int, device: AudioDevice?, onChunk: (ByteArray) -> Unit, onError: (String) -> Unit = {})
     fun stop()
+}
+
+/** The platform's [PcmSource]; a test gives RxModel its own sound instead. */
+expect class Recorder() : PcmSource {
+    override val levelDb: Double
+    override val lostMs: Double
+    override val inUse: String
+    override fun start(source: Int, device: AudioDevice?, onChunk: (ByteArray) -> Unit, onError: (String) -> Unit)
+    override fun stop()
 }
 
 /** Peak of a 16-bit little-endian block, dBFS. */
@@ -132,6 +141,8 @@ class WavFileWriter(val file: File) {
     private val raf = RandomAccessFile(file, "rw")
     private var dataBytes = 0L
     private var closed = false
+    /** The sound written so far, bytes. */
+    val bytes: Long @Synchronized get() = dataBytes
 
     init {
         raf.setLength(0)

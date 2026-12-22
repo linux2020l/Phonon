@@ -436,7 +436,15 @@ val UK: Map<String, String> = mapOf(
     "Cannot delete %d files" to "Не вдалося видалити файлів: %d",
     "%d saved" to "Збережено: %d",
     "Keep recordings up to" to "Зберігати записи до",
-    "None" to "Нема",
+    "No limit" to "Без меж",
+    "%d old recordings deleted (over %d GB)" to "Видалено старих записів: %d (понад %d ГБ)",
+    "the waiting sound could not be kept: %s" to "не вдалося зберегти звук, що чекав: %s",
+    "Listening: stop it first, then decode the recording" to "Іде прослуховування: спершу зупиніть його, потім декодуйте запис",
+    "The settings could not be read" to "Налаштування не вдалося прочитати",
+    "Phonon starts with its default settings. The old file is kept as settings.bad.json in the app's folder." to
+        "Phonon працює зі стандартними налаштуваннями. Старий файл збережено як settings.bad.json у теці програми.",
+    "Phonon is already running. Look for its window or its icon near the clock." to
+        "Phonon уже запущено. Шукайте його вікно або значок біля годинника.",
     "No recordings. With Settings → Save audio on, each listening is recorded into %s" to
         "Записів немає. Коли в Налаштуваннях увімкнено «Зберігати звук», кожне прослуховування записується в %s",
     "Saved to %s" to "Збережено в %s",

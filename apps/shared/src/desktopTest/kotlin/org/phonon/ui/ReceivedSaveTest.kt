@@ -63,6 +63,19 @@ class ReceivedSaveTest : RxRig() {
         assertEquals("picture", StorageModel.scanReceived(received).single().meta?.kind)
     }
 
+    /** A transmission cut off: the card is not green and the file's name says "partial" (audit a5-8). */
+    @Test
+    fun anIncompletePictureIsNotShownAsComplete() {
+        val s = picture(320, 240, parts = 2)
+        decode(recording("cut.wav", s.copyOf(s.size * 6 / 10 / 2 * 2)))
+        val r = assertNotNull(RxModel.result)
+        assertTrue(!r.ok, r.toString())
+        assertTrue(Regex(".*_320x240_air-16qam_partial_[1-3]of4\\..*").matches(saved().single()), "${saved()}")
+        assertEquals(false, RxModel.saved.single().ok)
+        decode(recording("whole.wav", s))
+        assertTrue(RxModel.result!!.ok && saved().any { "_complete." in it }, "${RxModel.result} ${saved()}")
+    }
+
     /** Two files of one name: both kept, each with its own bytes. */
     @Test
     fun aFileNeverReplacesAnother() {

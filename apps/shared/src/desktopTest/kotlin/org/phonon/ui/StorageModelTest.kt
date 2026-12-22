@@ -196,7 +196,7 @@ class RecordingsLimitTest {
     }
 
     @Test
-    fun trimDeletesOnDiskOnlyWavsAndOnTheWorker() {
+    fun trimDeletesOnDiskOnlyItsOwnRecordingsAndOnTheWorker() {
         val dir = Files.createTempDirectory("phonon-trim").toFile()
         try {
             val now0 = System.currentTimeMillis()
@@ -204,20 +204,24 @@ class RecordingsLimitTest {
             fun big(name: String, ageMin: Long) = File(dir, name).apply {
                 java.io.RandomAccessFile(this, "rw").use { it.setLength(600_000_000L) }; setLastModified(now0 - ageMin * 60_000)
             }
-            val a = big("a.wav", 300); val b = big("b.wav", 200); val c = big("live_open.wav", 100)
-            val other = File(dir, "notes.txt").apply { writeText("x"); setLastModified(now0 - 999 * 60_000) }
+            val a = big("live_20261201_100000.wav", 300); val b = big("live_20261201_110000_2.wav", 200)
+            val c = big("live_20261201_120000.wav", 100)
+            // older than all of them, and the user's own: a "Save WAV", a recording given a name, a copy, a song
+            val others = listOf("signal.wav", "live_20261130_090000 (Oksana).wav", "live_from_the_park.wav", "live_20261130_090000 (1).wav", "song.WAV")
+                .map { big(it, 999) } + File(dir, "notes.txt").apply { writeText("x"); setLastModified(now0 - 999 * 60_000) }
             val gone = StorageModel.trimNow(dir, 1, c, now0)
             // 1.8 GB: a goes (1.2 GB left, still over), then b (0.6 GB); c is the open one, kept
-            assertEquals(listOf("a.wav", "b.wav"), gone.map { it.name })
+            assertEquals(listOf(a.name, b.name), gone.map { it.name })
             assertFalse(a.exists()); assertFalse(b.exists())
-            assertTrue(c.exists(), "the open one stays"); assertTrue(other.exists(), "only .wav files")
+            assertTrue(c.exists(), "the open one stays"); assertTrue(others.all { it.exists() }, "only the app's own recordings")
             assertEquals(0, StorageModel.trimNow(dir, 0, c, now0).size, "0 = no limit")
             // the worker does the same off this thread
-            val d = big("d.wav", 400)
-            StorageModel.trimRecordings(dir, 1, c)
+            val d = big("live_20261201_080000.wav", 400)
+            var told = 0
+            StorageModel.trimRecordings(dir, 1, c) { told = it }
             val end = System.currentTimeMillis() + 10_000
-            while (d.exists() && System.currentTimeMillis() < end) Thread.sleep(20)
-            assertFalse(d.exists())
+            while (told == 0 && System.currentTimeMillis() < end) Thread.sleep(20)
+            assertFalse(d.exists()); assertEquals(1, told)
             assertTrue(c.exists())
         } finally { dir.deleteRecursively() }
     }
@@ -225,12 +229,15 @@ class RecordingsLimitTest {
     @Test
     fun theLimitChoiceIsSavedInTheSettings() {
         try {
-            assertEquals(5, Settings().recordingsLimitGb, "the default")
-            SettingsStore.update { it.copy(recordingsLimitGb = 20) }
-            assertEquals(20, SettingsStore.current.recordingsLimitGb)
+            assertEquals(0, Settings().keepRecordingsGb, "no limit by default (the author, 2026-12-23)")
+            // (every settings file saved since 2026-12-20 holds the old default: it does not count as a choice)
+            val old = File(System.getProperty("user.home"), "old_settings.json").apply { writeText("{\"recordingsLimitGb\": 5}") }
+            assertEquals(0, SettingsStore.read(old).keepRecordingsGb)
+            SettingsStore.update { it.copy(keepRecordingsGb = 20) }
+            assertEquals(20, SettingsStore.current.keepRecordingsGb)
             val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true }
             val back = json.decodeFromString(Settings.serializer(), json.encodeToString(Settings.serializer(), SettingsStore.current))
-            assertEquals(20, back.recordingsLimitGb)
+            assertEquals(20, back.keepRecordingsGb)
         } finally { SettingsStore.update { Settings() } }
     }
 

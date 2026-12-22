@@ -52,9 +52,10 @@ abstract class RxRig {
         return sent("air-16qam")
     }
 
-    protected fun picture(w: Int = 160, h: Int = 120): ByteArray {
+    /** [parts] x [parts] pieces (1: whole). */
+    protected fun picture(w: Int = 160, h: Int = 120, parts: Int = 1): ByteArray {
         val card = File("../../samples/test_card.png").readBytes()      // (the tests run in apps/shared)
-        Pictures.encodePicture(tx, card, "whole", 1, 1, w, h, 40, false, "air-16qam")
+        Pictures.encodePicture(tx, card, if (parts == 1) "whole" else "tiles", parts, parts, w, h, 40, false, "air-16qam")
         return sent("air-16qam")
     }
 
@@ -77,6 +78,31 @@ abstract class RxRig {
         RxModel.decodeRecording(f)
         until("decode ${f.name}") { RxModel.statusLine == tr("Recording decoded") }
         Thread.sleep(150)       // (the last changes are applied with the next batch, 50 ms)
+    }
+
+    /** The microphone's place taken by [pcm], given as fast as it is taken; then quiet until Stop. */
+    protected class Sound(private val pcm: ByteArray) : org.phonon.app.PcmSource {
+        override val levelDb = -20.0
+        override val lostMs = 0.0
+        override val inUse = "test sound"
+        @Volatile private var on = false
+        @Volatile var given = false
+        override fun start(source: Int, device: org.phonon.app.AudioDevice?, onChunk: (ByteArray) -> Unit, onError: (String) -> Unit) {
+            on = true
+            kotlin.concurrent.thread(isDaemon = true) {
+                try {
+                    for (i in pcm.indices step 3840) if (on) onChunk(pcm.copyOfRange(i, minOf(i + 3840, pcm.size)))
+                    given = true
+                    while (on) { onChunk(ByteArray(3840)); Thread.sleep(40) }
+                } catch (e: Exception) { onError(e.message ?: "$e") }
+            }
+        }
+        override fun stop() { on = false }
+    }
+
+    protected fun stopListening() {
+        RxModel.stop()
+        until("stop") { !RxModel.listening }
     }
 
     /** The files in the received folder (not .meta, not a half-written one). */

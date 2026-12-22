@@ -24,7 +24,10 @@ data class Settings(
     val saveAudio: Boolean = false,            // keep a recording of what was heard (big: off by default; the author)
     val receivedFolder: String = "",           // where received pictures / files go ("" = <app folder>/received)
     val wavFolder: String = "",                // where WAV files go: recordings and Save WAV ("" = <app folder>/recordings)
-    val recordingsLimitGb: Int = 5,            // the oldest recordings are deleted when a new one starts over this (0 = no limit)
+    // the oldest recordings are deleted when a new one starts over this (0 = no limit, the
+    // default since 2026-12-23: the author). (Renamed from recordingsLimitGb: settings files
+    // saved every field, so the old default 5 would have gone on deleting)
+    val keepRecordingsGb: Int = 0,
     val storageView: String = "list",          // Storage's Received / To send: "list" | "grid" (a gallery of squares)
     val packetGrid: Boolean = false,           // packet map as classic squares (false: one strip per part)
     val autoSave: Boolean = true,              // save everything received as it completes
@@ -112,6 +115,8 @@ object SettingsStore {
     var current by mutableStateOf(Settings())
         private set
     private var loaded = false
+    /** The file could not be read: the defaults are used, the old one is kept as settings.bad.json. */
+    var damaged by mutableStateOf(false)
     /** The saved settings are in [current] (before: the defaults; a notice shown once per
      *  version waits for this, or it would flash up at every start). */
     var ready by mutableStateOf(false)
@@ -120,20 +125,27 @@ object SettingsStore {
     fun load() {
         if (loaded) return
         loaded = true
-        current = try {
-            if (file.exists()) json.decodeFromString(Settings.serializer(), file.readText()) else Settings()
-        } catch (e: Exception) {
-            org.phonon.app.AppLog.error("settings load", e)
-            Settings()                          // a broken file: start from the defaults
-        }
+        current = read(file)
         ready = true
     }
 
+    internal fun read(file: File): Settings = try {
+        if (file.exists()) json.decodeFromString(Settings.serializer(), file.readText()) else Settings()
+    } catch (e: Exception) {
+        // a broken file: start from the defaults, but keep it (the next change writes a new one)
+        org.phonon.app.AppLog.error("settings load", e)
+        runCatching { file.copyTo(File(file.absoluteFile.parentFile, "settings.bad.json"), overwrite = true) }
+        damaged = true
+        Settings()
+    }
+
     fun update(change: (Settings) -> Settings) {
+        load()                                  // (never the defaults over a file not read yet)
         current = change(current)
         try {
             file.parentFile?.mkdirs()
-            file.writeText(json.encodeToString(Settings.serializer(), current))
+            // (no wait for the disk: a slider saves at every step, on the UI thread)
+            org.phonon.app.writeWhole(file, json.encodeToString(Settings.serializer(), current).toByteArray(), sync = false)
         } catch (e: Exception) {
             org.phonon.app.AppLog.error("settings save", e)
             // not saved (storage full / read-only): the setting still applies until the app closes

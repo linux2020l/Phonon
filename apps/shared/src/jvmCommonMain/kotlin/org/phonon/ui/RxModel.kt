@@ -114,7 +114,7 @@ data class RxResult(val title: String, val ok: Boolean, val lines: List<String>,
  * the two threads: when decoding falls behind for a moment, audio waits instead of being lost.
  * One object for the app's life (not one screen's), so a turn of the phone keeps listening.
  */
-object RxModel : RxListener {
+object RxModel {
     var listening by mutableStateOf(false)
     var stopping by mutableStateOf(false)
     /** Empty until the first Listen: the picture area already says what to do. An empty line
@@ -238,18 +238,61 @@ object RxModel : RxListener {
     // decoder thread: blocks came since the last transmission's end (else its points are old)
     @Volatile private var newPoints = false
 
-    private val recorder = Recorder()
+    internal var recorder: org.phonon.app.PcmSource = Recorder()       // (a test gives its own sound)
     // recorder -> decoder; bounded in memory, the rest waits on disk (never dropped)
-    private val queue = org.phonon.app.RxAudioQueue({ File(appDataDir(), "tmp") })
+    internal var queue = org.phonon.app.RxAudioQueue({ File(appDataDir(), "tmp") })
     @Volatile private var decoding = false
+    /** The receiver whose content the screen shows. Each session (a listening, a recording
+     *  being decoded) feeds its own one from its own thread: with one shared field "Decode"
+     *  during a listening gave the microphone's sound to the file's receiver (audit a4-2). */
     @Volatile private var receiver: CoreReceiver? = null
+    private var session = 0                              // counts them; the last one is shown
+    private val turn = Any()                             // guards the two above together
+
+    /** A new session: what is shown now is over. Its number, and the old receiver to close
+     *  (off the UI thread: closing waits for the core). */
+    private fun newSession(): Pair<Int, CoreReceiver?> = synchronized(turn) {
+        val old = receiver
+        receiver = null
+        ++session to old
+    }
+
+    private fun current(me: Int) = synchronized(turn) { session == me }
+
+    /** The receiver of session [me] (its sound kept on disk as [format]), shown from now on;
+     *  null: another session has begun meanwhile. Its events come only while it is shown. */
+    private fun newReceiver(me: Int, format: String): CoreReceiver? {
+        val own = object : RxListener {
+            lateinit var r: CoreReceiver
+            override fun onEvent(kind: String, json: String) { if (receiver === r) event(r, kind, json) }
+        }
+        val r = CoreReceiver(own)
+        own.r = r
+        r.detectSstv(SettingsStore.current.detectSstv)
+        r.spool(File(appDataDir(), "tmp"), format)
+        val shown = synchronized(turn) { (session == me).also { if (it) receiver = r } }
+        if (!shown) r.close()
+        return r.takeIf { shown }
+    }
+
+    /** [post] for what a receiver told: dropped when another session is shown by then. */
+    private fun post(r: CoreReceiver, f: () -> Unit) = post { if (receiver === r) f() }
+
     @Volatile private var wav: WavFileWriter? = null
     // why listening ended early or the audio was not saved (added to the last status line)
     @Volatile private var stopNote = ""
     // the input named in the "Listening…" line: the one really recorded, or why the saved one
     // was not (ROADMAP 1 bug 1: never a silent switch to the microphone)
     @Volatile private var inputNote = ""
-    private fun listeningLine(base: String = tr("Listening…")) = if (inputNote.isEmpty()) base else "$base · $inputNote"
+    // what the recording into a file has to say: not saved and why, old ones deleted
+    @Volatile private var fileNote = ""
+    private fun listeningLine() = listOf(tr("Listening…"), inputNote, fileNote).filter { it.isNotEmpty() }.joinToString(" · ")
+    /** [change] of a note in the "Listening…" line; only that line is refreshed: a message shown there stays. */
+    private fun notes(change: () -> Unit) {
+        val before = listeningLine()
+        change()
+        post { if (listening && !stopping && (statusLine == before || statusLine == tr("Listening…"))) statusLine = listeningLine() }
+    }
     @Volatile private var idle = IdleStop()
     /** The listening notification's text: what was received last, or that listening ends soon. */
     @Volatile var listenNote = ""
@@ -340,16 +383,17 @@ object RxModel : RxListener {
         // here: every core call waits for the core's one lock, which another thread's
         // decoding can hold for seconds (a file still decoding, the tail after Stop), and
         // this is the UI thread (stability plan C1a: no core call on the UI thread).
-        val old = receiver
-        receiver = null
+        val (me, old) = newSession()
         org.phonon.app.Neural.loadDecoders()          // a neural picture can be shown when it comes
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val wavFile = File(recordDir, "live_$stamp.wav")
-        wav = if (st.saveAudio) runCatching { recordDir.mkdirs(); WavFileWriter(wavFile) }.getOrNull() else null
-        // the size limit (Settings): old recordings go off the UI thread, never the one just opened
-        if (wav != null) StorageModel.trimRecordings(recordDir, st.recordingsLimitGb, wavFile)
         queue.clear()
         stopNote = ""
+        fileNote = ""
+        wavNames = emptyList()
+        wav = if (st.saveAudio) newWav() else null
+        // the size limit (Settings): old recordings go off the UI thread, never the one just opened
+        wav?.let { StorageModel.trimRecordings(recordDir, st.keepRecordingsGb, it.file) { n ->
+            notes { fileNote = trf("%d old recordings deleted (over %d GB)", n, st.keepRecordingsGb) }
+        } }
         // the input: looked up here (not on the decoder thread) so the first line already says it
         val choice = org.phonon.app.findInput(st.inputDevice, AudioDevices.inputs())
         inputNote = if (choice.missing) trf("input \"%s\" not found: the default microphone is used", st.inputDevice) else ""
@@ -368,8 +412,9 @@ object RxModel : RxListener {
             // the last session's receiver: its buffers and files go now; then the new one
             // (the microphone already fills the queue meanwhile: nothing heard is lost)
             runCatching { old?.close() }
+            var rx: CoreReceiver? = null
             try {
-                receiver = CoreReceiver(this).also { it.detectSstv(st.detectSstv); it.spool(File(appDataDir(), "tmp"), "i16") }
+                rx = newReceiver(me, "i16")
             } catch (e: Exception) {
                 // (no receiver: the loop below still drains the queue, so Stop works)
                 org.phonon.app.AppLog.error("receiver start", e)
@@ -379,21 +424,19 @@ object RxModel : RxListener {
             var lagShown = 0            // whole seconds shown in the status line, 0 = none
             var inputSeen = ""          // the recorder's input last put in the status line
             while (decoding || queue.isNotEmpty()) {
-                val block = queue.takePiece() ?: continue   // >= 100 ms, not the waterfall's block
+                val block = try { queue.takePiece() } catch (e: java.io.IOException) { waitingLost(e); null }
+                    ?: continue                              // >= 100 ms, not the waterfall's block
                 heard += block.size / 2.0 / SAMPLE_RATE
                 // the input really recorded (it can change: the followed loopback, Android's routing)
                 val used = recorder.inUse
                 if (decoding && !choice.missing && used.isNotEmpty() && used != inputSeen) {
                     org.phonon.app.AppLog.event("listen: input $used")
-                    val before = listeningLine()
                     inputSeen = used
-                    inputNote = used
-                    // only a plain "Listening…" line is refreshed: a message shown there stays
-                    post { if (listening && !stopping && (statusLine == before || statusLine == tr("Listening…"))) statusLine = listeningLine() }
+                    notes { inputNote = used }
                 }
                 try {
-                    receiver?.feedPcm16(block)
-                    pollStatus(levelDb ?: -120.0, force = false)
+                    rx?.feedPcm16(block)
+                    rx?.let { pollStatus(it, levelDb ?: -120.0, force = false) }
                 } catch (e: Exception) {
                     org.phonon.app.AppLog.error("receiver", e)
                     post { statusLine = trf("Receiver error: %s", e.message) }
@@ -413,7 +456,7 @@ object RxModel : RxListener {
                     }
                 }
             }
-            runCatching { receiver?.flush() }
+            runCatching { rx?.flush() }
             queue.clear()               // deletes the disk file, if one was needed
             post {
                 listening = false
@@ -422,7 +465,8 @@ object RxModel : RxListener {
                 val lost = recorder.lostMs
                 org.phonon.app.AppLog.event("listen: stop after %.0f s, %.0f ms lost%s".format(java.util.Locale.US, heard, lost, stopNote))
                 statusLine = tr("Stopped after %.0f s").format(heard) +
-                    (wav?.let { "; audio saved: ${it.file.name}" } ?: "") + stopNote +
+                    (if (wavNames.isEmpty()) "" else "; audio saved: " + wavNames.joinToString(", ")) +
+                    (if (fileNote.isEmpty()) "" else "; $fileNote") + stopNote +
                     (if (lost > 0) "; " + trf("%.0f ms of sound lost: the app fell behind", lost) else "")
                 UiHooks.listeningChanged(false)
             }
@@ -434,7 +478,7 @@ object RxModel : RxListener {
             writeWav(block)                 // first: saved even if decoding fails or lags
             levelDb = peakDb(block)
             if (SettingsStore.current.waterfall) waterfall.push(block, SettingsStore.current)
-            queue.put(block)
+            try { queue.put(block) } catch (e: java.io.IOException) { waitingLost(e) }
         }) { reason ->
             // the input is gone (a call, another app, unplugged) or could not be opened:
             // listening ends as after Stop, what was heard is still decoded (C4a)
@@ -444,22 +488,56 @@ object RxModel : RxListener {
         }
     }
 
+    private var wavNames = emptyList<String>()           // this listening's files
+    /** A recording goes on in a new file at this size (5.8 h): some programs read WAV files up
+     *  to 2 GB, and its header cannot say more than 4 GB. */
+    internal var wavMaxBytes = 2_000_000_000L
+
+    /** A new file for the sound heard; null: it cannot be made, and that is said at once. */
+    private fun newWav(): WavFileWriter? = try {
+        recordDir.mkdirs()
+        val base = "live_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        // (never over a file there: a quick Stop + Listen has the same second)
+        val f = generateSequence(1) { it + 1 }.map { File(recordDir, if (it == 1) "$base.wav" else "${base}_$it.wav") }.first { !it.exists() }
+        WavFileWriter(f).also { wavNames = wavNames + f.name }
+    } catch (e: Exception) { notSavingAudio(e); null }
+
+    private fun notSavingAudio(e: Exception) {
+        org.phonon.app.AppLog.error("save the audio heard", e)
+        notes { fileNote = trf("audio not saved: %s", e.message ?: e.toString()) }
+    }
+
     /** One block into the WAV; a failure (the disk full) closes it, listening goes on. */
     private fun writeWav(block: ByteArray) {
-        val w = wav ?: return
+        var w = wav ?: return
         try {
+            if (w.bytes + block.size > wavMaxBytes) {
+                w.close()
+                w = newWav().also { wav = it } ?: return
+            }
             w.write(block)
         } catch (e: Exception) {
             wav = null
             runCatching { w.close() }
-            stopNote += "; " + trf("audio not saved: %s", e.message ?: e.toString())
+            notSavingAudio(e)
         }
+    }
+
+    /** The waiting sound's file on disk failed (full, taken away): listening ends, saying why.
+     *  (The error used to end the decoder's thread: "Listening" for ever, and Stop did nothing.) */
+    private fun waitingLost(e: java.io.IOException) {
+        if (!decoding) return queue.clear()
+        decoding = false
+        org.phonon.app.AppLog.error("waiting audio", e)
+        queue.clear()
+        stopNote = "; " + trf("the waiting sound could not be kept: %s", e.message ?: e.toString())
+        post { if (listening) stop() }
     }
 
     fun stop() {
         recorder.stop()
         waterfall.autoBand = null
-        wav?.close()
+        runCatching { wav?.close() }.onFailure { org.phonon.app.AppLog.error("close the recording", it) }
         decoding = false
         if (queue.isNotEmpty()) {
             stopping = true
@@ -474,8 +552,11 @@ object RxModel : RxListener {
         UiHooks.openStream("audio/*") { input, _, size -> if (input != null) decodeRecording(input, size) }
     }
 
+    private fun stopFirst() = tr("Listening: stop it first, then decode the recording")
+
     /** A recording from Storage: decoded as an opened one, Receive shown. */
     fun decodeRecording(f: File) {
+        if (listening) { StorageModel.say(stopFirst(), bad = true); return }
         val input = runCatching { f.inputStream() }.getOrElse { statusLine = trf("Cannot decode: %s", it.message); return }
         AppNav.screen = Screen.Receive
         decodeRecording(input, f.length())
@@ -483,13 +564,21 @@ object RxModel : RxListener {
 
     /** [input] (closed here) of [size] bytes (-1: unknown), decoded on its own thread. */
     private fun decodeRecording(input: java.io.InputStream, size: Long) {
+        // (Listen pressed while the file dialog was open: one screen shows one reception)
+        if (listening) { runCatching { input.close() }; post { statusLine = stopFirst() }; return }
+        val (me, old) = newSession()
         post { clear(); statusLine = tr("Decoding the recording…") }
         thread(name = "file-decoder") {
             input.use { inp ->
+                runCatching { old?.close() }     // the one before (a file still decoding there stops with an error)
                 org.phonon.app.Neural.NETS.forEach { runCatching { org.phonon.app.Neural.ensure("${it}_dec") } }
-                val r = CoreReceiver(this).also { it.detectSstv(SettingsStore.current.detectSstv); it.spool(File(appDataDir(), "tmp"), "f32") }
-                receiver?.close()       // the one before (a file still decoding there stops with an error)
-                receiver = r
+                // (the networks load for seconds: Listen or another file may have come meanwhile)
+                if (!current(me)) return@use
+                val r = try { newReceiver(me, "f32") ?: return@use } catch (e: Exception) {
+                    org.phonon.app.AppLog.error("receiver start", e)
+                    post { if (current(me)) statusLine = trf("Receiver error: %s", e.message) }
+                    return@use
+                }
                 try {
                     val buf = ByteArray(65536)
                     var read = 0L
@@ -503,16 +592,16 @@ object RxModel : RxListener {
                         val pct = if (size > 0) (100 * read / size).toInt().coerceAtMost(100) else -1
                         if (pct >= 0 && pct != shown) {
                             shown = pct
-                            post { statusLine = trf("Decoding the recording… %d %%", pct) }
+                            post(r) { statusLine = trf("Decoding the recording… %d %%", pct) }
                         }
                     }
                     r.feedWavEnd()
-                    pollStatus(-130.0)
-                    post { statusLine = tr("Recording decoded") }
+                    pollStatus(r, -130.0)
+                    post(r) { statusLine = tr("Recording decoded") }
                 } catch (e: Exception) {
                     org.phonon.app.AppLog.error("decode file", e)
                     // (replaced by a new one: Listen or another file; that one speaks now)
-                    if (receiver === r) post { statusLine = trf("Cannot decode: %s", e.message) }
+                    post(r) { statusLine = trf("Cannot decode: %s", e.message) }
                 }
             }
         }
@@ -687,14 +776,14 @@ object RxModel : RxListener {
     /** The receiver's status for the screen; while listening at most every 100 ms (C4: it
      *  came after every piece of audio and every block, each a new object for the status
      *  card), [force] for the last one (the end of a file, a finished block). */
-    private fun pollStatus(level: Double, force: Boolean = true) {
+    private fun pollStatus(r: CoreReceiver, level: Double, force: Boolean = true) {
         val now = System.nanoTime()
         if (!force && now - lastStatus < 100_000_000L) return
         lastStatus = now
-        val o = receiver?.status(level) ?: return
+        val o = r.status(level)
         // a hint that ended with nothing decoded: it was nothing, the full band at once
         if (hinted && o.hintModem == null) { hinted = false; waterfall.zoomEnd(true) }
-        post { UiCounters.rxStatus++; status = o }
+        post(r) { UiCounters.rxStatus++; status = o }
     }
 
     private fun png(bytes: ByteArray?): ImageBitmap? =
@@ -714,9 +803,8 @@ object RxModel : RxListener {
     private fun trySave(name: String, bytes: ByteArray): Pair<String?, String> =
         runCatching { save(name, bytes) to "" }.getOrElse { null to (it.message ?: it.toString()) }
 
-    /** From the core, on the decoder thread. */
-    override fun onEvent(kind: String, json: String) {
-        val r = receiver ?: return
+    /** From the core, on the thread that feeds [r]. */
+    private fun event(r: CoreReceiver, kind: String, json: String) {
         val e = org.phonon.app.RxEvent.parse(kind, json)
         // new points come with a block; a new modem's preamble or an SSTV picture drops the old
         if (e is org.phonon.app.RxEvent.Block || e is org.phonon.app.RxEvent.Preamble ||
@@ -724,7 +812,7 @@ object RxModel : RxListener {
         if (e is org.phonon.app.RxEvent.Symbols) return liveSymbols(r)
         peekAfter(e, r)
         zoomTo(e)
-        if (e is org.phonon.app.RxEvent.Block) { pollStatus(levelDb ?: -120.0, force = false); return }
+        if (e is org.phonon.app.RxEvent.Block) { pollStatus(r, levelDb ?: -120.0, force = false); return }
         if (e is org.phonon.app.RxEvent.Sstv) return sstv(e.phase, e.info, r)
         when (e) {
             is org.phonon.app.RxEvent.Packet, is org.phonon.app.RxEvent.AnalogProgress,
@@ -757,7 +845,7 @@ object RxModel : RxListener {
                 if (done == null) pictureLeft = name to bytes
             }
         }
-        post {
+        post(r) {
             if (file != null) this.file = file
             when (e) {
                 // the core skips a picture it has (a beacon, "send again"): said, or nothing
@@ -1028,7 +1116,7 @@ object RxModel : RxListener {
                 if (done == null) pictureLeft = file to bytes
             }
         }
-        post {
+        post(r) {
             when (phase) {
                 "start" -> {
                     picture = null

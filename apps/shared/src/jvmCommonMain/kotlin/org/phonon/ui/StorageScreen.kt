@@ -692,11 +692,13 @@ private fun Recordings(wide: Boolean) {
     var sel by remember { mutableStateOf(setOf<String>()) }
     val all = m.recordings
     val picked = all.filter { it.file.path in sel }
-    val limit = SettingsStore.current.recordingsLimitGb
+    val limit = SettingsStore.current.keepRecordingsGb
     Column(Modifier.widthIn(max = 720.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.fillMaxWidth().height(BAR_H), contentAlignment = Alignment.CenterStart) {
             if (picked.isNotEmpty()) SelectBar(picked.size, picked.map { it.file }, canSend = false, compact = !wide, { sel = emptySet() }) { }
-            else Text(if (limit > 0) trf("%d recordings · %s of %s", all.size, StorageModel.size(all.sumOf { it.bytes }), "$limit GB")
+            // (the limit counts the app's own recordings only: StorageModel.isLive)
+            else Text(if (limit > 0) trf("%d recordings · %s of %s", all.size,
+                      StorageModel.size(all.filter { StorageModel.isLive(it.file.name) }.sumOf { it.bytes }), "$limit GB")
                   else trf("%d recordings · %s · no limit", all.size, StorageModel.size(all.sumOf { it.bytes })),
             style = monoStyle(12, color = t.muted))
         }

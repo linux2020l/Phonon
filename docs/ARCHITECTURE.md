@@ -131,6 +131,11 @@ Events go up as they happen; pictures and files are decoded to pixels above the 
   "picture"     LatestWorker: draws the picture being received, newest request only
 ```
 
+Each session (a listening, an opened recording) has a receiver of its own, made on its own thread and
+passed along as a value; `RxModel.receiver` only says which one the screen shows, and an event of
+a session that was replaced is dropped. "Decode" while listening is refused with words. The recorder
+is a `PcmSource`, so a test gives RxModel its own sound (`RxRig`, `ListenTest`).
+
 A listening nobody needs ends by itself (`IdleStop`, asked by "decoder" after each piece; its
 clock is the sound heard): nothing received and the app not used for the time in Settings.
 
@@ -155,6 +160,11 @@ the account name and the callsign), copies it and opens a GitHub issue form
 (`.github/ISSUE_TEMPLATE`); the last `live_*.wav` goes out as a zip through
 `UiHooks.shareFile` (Android: FileProvider `report/` only; the PC: Explorer). A 0.x version
 shows `BetaNotice` once per version.
+
+**Files on disk**: what must not be lost (received files, settings, keys) is written beside its place and
+renamed when whole: `writeWhole` (`Files.kt`; `write_whole` in phonon-api). A save that failed is
+shown on the card and tried again. The recordings limit deletes only what the recorder named itself
+(`live_YYYYMMDD_HHMMSS.wav`). One copy of the PC app per data folder: `OnlyCopy`, a lock on `phonon.lock`.
 
 **Who owns what**: a Kotlin model owns its core handle from `rxNew` to `rxFree` and the
 threads that use it; phonon-api owns the receiver's state behind the handle; a binding's

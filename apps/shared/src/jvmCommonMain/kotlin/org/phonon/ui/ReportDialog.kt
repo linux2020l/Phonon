@@ -115,6 +115,18 @@ fun ReportDialog(about: String, onClose: () -> Unit) {
 /** A beta (version 0.x): what that means, once per version, after the settings are loaded. */
 fun isBeta(about: String) = about.startsWith("Phonon v0.")
 
+/** The settings file could not be read (SettingsStore.load): the defaults are in use, said once. */
+@Composable
+internal fun BadSettingsNotice() {
+    if (!SettingsStore.damaged) return
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text(tr("The settings could not be read")) },
+        text = { Text(tr("Phonon starts with its default settings. The old file is kept as settings.bad.json in the app's folder.")) },
+        confirmButton = { AppButton({ SettingsStore.damaged = false }) { Text(tr("OK")) } },
+    )
+}
+
 /**
  * The beta notice at the first start of each 0.x version: bugs are expected, the UI is not
  * optimised yet, what comes before 1.0, and a request for reports (the author, 2026-12-05).

@@ -170,15 +170,15 @@ class StorageSelectTest {
     fun recordingsPickDeleteAndShowTheLimit() {
         for ((lang, w) in listOf("en" to 420, "uk" to 420, "en" to 1400)) runDesktopComposeUiTest(w, 1000) {
             Lang.code = lang
+            SettingsStore.update { it.copy(keepRecordingsGb = 5) }
             StorageNav.tab = StorageTab.Recordings
             setContent { Themed { StorageScreen(w > 800) } }
             listed("live_1.wav")
             assertTrue(count(if (lang == "en") "2 recordings · 192.0 kB of 5 GB" else "Записів: 2 · 192.0 kB із 5 GB") > 0 ||
                 count(if (lang == "en") "of 5 GB" else "із 5 GB") > 0, "the header names the limit")
             shot(onRoot().captureToImage(), "select_recordings_${w}_$lang.png")
-            SettingsStore.update { it.copy(recordingsLimitGb = 0) }; waitForIdle()
+            SettingsStore.update { it.copy(keepRecordingsGb = 0) }; waitForIdle()
             assertTrue(count(if (lang == "en") "no limit" else "без обмеження") > 0)
-            SettingsStore.update { it.copy(recordingsLimitGb = 5) }
         }
         runDesktopComposeUiTest(420, 1000) {
             Lang.code = "en"
