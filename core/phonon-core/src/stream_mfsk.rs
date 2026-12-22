@@ -34,8 +34,9 @@
 //! `mfsk::tests::measure`), but far more on real recordings, where the data symbols mimic
 //! the Costas arrays and every candidate over the threshold is tried in full: measured
 //! 2026-12-21 on a PC core, the M-FSK listener alone takes 0.13 s of CPU per second of audio
-//! on the ultra recordings of run 42 (0.20 before the refine's coarse-to-fine search), and
-//! the whole receiver ~0.08 s per second on 10 s of recorded room noise. It gives no event
+//! on the ultra recordings of run 42 (0.20 before the refine's coarse-to-fine search; 0.07
+//! since 2026-12-22: the soft bits' medians selected, not sorted, PHONON_PROFILE=1), and the
+//! whole receiver ~0.08 s per second on 10 s of recorded room noise. It gives no event
 //! for a false start (a codeword that does not decode, or a CRC-32 that fails, is dropped
 //! without a word).
 

@@ -35,13 +35,21 @@ pub enum Stage {
     Ldpc,
     Echo,
     Fountain,
+    // the M-FSK decode of one candidate (mfsk.rs try_frame), inside FeedMfsk
+    MfskRefine,
+    MfskTrack,
+    MfskSoft,
+    MfskLdpc,
+    MfskEcho,
 }
 
-const N: usize = 15;
+const N: usize = 20;
 pub const NAMES: [&str; N] = ["feed audible band", "feed ultra band", "second pass (thread)", "post-processing (thread)",
                               "clock search", "retry", "analog picture", "feed M-FSK (search + decodes)", "front end (dewarp / shift down)",
                               "preamble search", "header", "demodulation (FFT, equaliser, demap)",
-                              "LDPC (per block, wall)", "echo canceller", "fountain (add + solve)"];
+                              "LDPC (per block, wall)", "echo canceller", "fountain (add + solve)",
+                              "M-FSK refine (Costas arrays)", "M-FSK Doppler tracker", "M-FSK soft bits",
+                              "M-FSK LDPC", "M-FSK sequence estimator"];
 pub const CONTAINERS: usize = 8;
 
 #[allow(clippy::declare_interior_mutable_const)]

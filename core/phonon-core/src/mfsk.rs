@@ -56,6 +56,7 @@ use rustfft::num_complex::Complex64;
 use rustfft::{Fft, FftPlanner};
 
 use crate::ldpc;
+use crate::profile;
 
 pub const FC: f64 = 1500.0;
 pub const BAND_HZ: f64 = 2000.0;
@@ -737,10 +738,64 @@ pub fn ln_i0(x: f64) -> f64 {
     }
 }
 
+/// The median (the mean of the two middle values of an even count). The middle is selected,
+/// not the whole list sorted: the same value, and the noise levels take medians of up to
+/// ~8000 values for every tone of every candidate (they were half the M-FSK receiver).
 fn median(v: &mut [f64]) -> f64 {
     let n = v.len();
-    v.sort_by(|a, b| a.total_cmp(b));
-    if n % 2 == 1 { v[n / 2] } else { 0.5 * (v[n / 2 - 1] + v[n / 2]) }
+    let (below, &mut mid, _) = v.select_nth_unstable_by(n / 2, |a, b| a.total_cmp(b));
+    if n % 2 == 1 {
+        mid
+    } else {
+        // the lower middle value: the largest of those before the upper one
+        let low = below.iter().copied().max_by(|a, b| a.total_cmp(b)).expect("n >= 2");
+        0.5 * (low + mid)
+    }
+}
+
+/// A window of values kept sorted while it slides: one value out, one in, instead of a new
+/// sort at every step. `w` values, odd: the median is the middle one.
+struct SortedWindow(Vec<f64>);
+
+impl SortedWindow {
+    fn new(values: impl Iterator<Item = f64>) -> SortedWindow {
+        let mut v: Vec<f64> = values.collect();
+        v.sort_unstable_by(|a, b| a.total_cmp(b));
+        SortedWindow(v)
+    }
+
+    fn replace(&mut self, old: f64, new: f64) {
+        let v = &mut self.0;
+        // total_cmp orders every value (a NaN too), so `old`, put in before, is found
+        let i = v.partition_point(|x| x.total_cmp(&old).is_lt());
+        let j = v.partition_point(|x| x.total_cmp(&new).is_lt());
+        if j > i {
+            // the values between move one place down; `new` goes after them
+            v.copy_within(i + 1..j, i);
+            v[j - 1] = new;
+        } else {
+            v.copy_within(j..i, j + 1);
+            v[j] = new;
+        }
+    }
+
+    fn median(&self) -> f64 {
+        self.0[self.0.len() / 2]
+    }
+}
+
+/// [`rolling`] with the median.
+fn rolling_median(x: &[f64], w: usize) -> Vec<f64> {
+    let n = x.len();
+    let w = (w.min(n).max(1)) | 1;
+    let at = |i: usize, k: usize| x[(i + k).saturating_sub(w / 2).min(n - 1)];
+    let mut win = SortedWindow::new((0..w).map(|k| at(0, k)));
+    (0..n).map(|i| {
+        if i > 0 {
+            win.replace(at(i - 1, 0), at(i, w - 1));
+        }
+        win.median()
+    }).collect()
 }
 
 /// A centred running statistic of window w (odd, at most the length), edges padded with
@@ -779,7 +834,7 @@ fn noise_levels(power: &[Vec<f64>], m_full: usize) -> Vec<Vec<f64>> {
     let m = power.first().map_or(1, |r| r.len());
     let t = m_full as f64 / BAND_HZ;
     let med: Vec<f64> = power.iter().map(|p| median(&mut p.clone()) / std::f64::consts::LN_2).collect();
-    let s2: Vec<f64> = rolling(&med, (2.0 / t).round() as usize | 9, median).iter().map(|v| v.max(1e-30)).collect();
+    let s2: Vec<f64> = rolling_median(&med, (2.0 / t).round() as usize | 9).iter().map(|v| v.max(1e-30)).collect();
     let w = ((0.5 / t).round() as usize).max(9) | 1;
     let mut level = vec![vec![0.0; m]; power.len()];
     let ratio: Vec<Vec<f64>> = (0..m).map(|s| power.iter().zip(&s2).map(|(p, &n)| p[s] / n).collect()).collect();
@@ -796,9 +851,18 @@ fn noise_levels(power: &[Vec<f64>], m_full: usize) -> Vec<Vec<f64>> {
     // signal tone there was its own median: a "line" that hid it, E71)
     let local: Vec<Vec<f64>> = ratio.iter().map(|r| {
         let w = w.min(r.len());
+        if w % 2 == 0 {
+            // (only a block shorter than the window: the window is the whole block)
+            return vec![median(&mut r.clone()); r.len()];
+        }
+        let mut win = SortedWindow::new(r[..w].iter().copied());
+        let mut a = 0;
         (0..r.len()).map(|i| {
-            let a = i.saturating_sub(w / 2).min(r.len() - w);
-            median(&mut r[a..a + w].to_vec())
+            if i.saturating_sub(w / 2).min(r.len() - w) > a {
+                win.replace(r[a], r[a + w]);
+                a += 1;
+            }
+            win.median()
         }).collect()
     }).collect();
     let c = median(&mut shape.clone()).max(1e-30);
@@ -834,6 +898,7 @@ pub fn soft_bits(power: &[Vec<f64>], sf: u32) -> Vec<f64> {
 /// soft_bits for rows of 2^bits tones of a mode of M = m_full tones (the room block: its
 /// group's M / 4 tones, SF - 2 bits).
 pub fn soft_bits_of(power: &[Vec<f64>], bits: usize, m_full: usize) -> Vec<f64> {
+    let _p = profile::span(profile::Stage::MfskSoft);
     let m = 1 << bits;
     let t = m_full as f64 / BAND_HZ;
     let level = noise_levels(power, m_full);
@@ -845,22 +910,32 @@ pub fn soft_bits_of(power: &[Vec<f64>], bits: usize, m_full: usize) -> Vec<f64> 
     let sfu = bits;
     let mut llr = Vec::with_capacity(power.len() * sfu);
     let mut ll = vec![0.0; m];
+    let mut ex = vec![0.0; m];
+    let labels: Vec<usize> = (0..m).map(gray).collect();
     for ((p, ns), &a) in power.iter().zip(&level).zip(&a2) {
         for ((l, &y), &n) in ll.iter_mut().zip(p).zip(ns) {
             let n = n.max(a / MAX_SYMBOL_SNR);
             *l = ln_i0(2.0 * (a * y).sqrt() / n) - a / n;
         }
+        // for every bit one of the two halves holds the symbol's largest tone, so its
+        // exponentials are the same for all bits: made once
+        let top = ll.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        for (e, &l) in ex.iter_mut().zip(&ll) {
+            *e = (l - top).exp();
+        }
         for b in 0..sfu {
             // log-sum-exp over the tones whose label has bit b = 0, and = 1
-            let (mut m0, mut m1) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
-            for (s, &l) in ll.iter().enumerate() {
-                if (gray(s) >> (sfu - 1 - b)) & 1 == 0 { m0 = m0.max(l) } else { m1 = m1.max(l) }
+            let mut mx = [f64::NEG_INFINITY; 2];
+            for (&g, &l) in labels.iter().zip(&ll) {
+                let h = (g >> (sfu - 1 - b)) & 1;
+                mx[h] = mx[h].max(l);
             }
-            let (mut e0, mut e1) = (0.0, 0.0);
-            for (s, &l) in ll.iter().enumerate() {
-                if (gray(s) >> (sfu - 1 - b)) & 1 == 0 { e0 += (l - m0).exp() } else { e1 += (l - m1).exp() }
+            let mut sum = [0.0; 2];
+            for ((&g, &l), &e) in labels.iter().zip(&ll).zip(&ex) {
+                let h = (g >> (sfu - 1 - b)) & 1;
+                sum[h] += if mx[h] == top { e } else { (l - mx[h]).exp() };
             }
-            llr.push((m0 + e0.ln()) - (m1 + e1.ln()));
+            llr.push((mx[0] + sum[0].ln()) - (mx[1] + sum[1].ln()));
         }
     }
     llr
@@ -876,6 +951,7 @@ pub fn decode_powers(power: &[Vec<f64>], sf: u32, b: Block) -> (Option<Vec<u8>>,
 /// The data symbols' bit LLRs (on-air order, positive = 0) -> the block's message, or None;
 /// and the decoder's iterations.
 fn decode_llr(llr: &[f64], b: Block) -> (Option<Vec<u8>>, u32) {
+    let _p = profile::span(profile::Stage::MfskLdpc);
     let perm = b.permutation();
     let mut cw = vec![0.0; b.coded_bits()];
     for (i, &p) in perm.iter().enumerate() {
@@ -902,6 +978,7 @@ const TRACK_COST: f64 = 0.005;
 /// follows some noise: 1-2 dB worse there).
 pub fn block_powers_tracked(z4: &[Complex64], sf: u32, b: Block, t: impl Fn(f64) -> f64, f: impl Fn(f64) -> f64)
                             -> Vec<Vec<f64>> {
+    let _p = profile::span(profile::Stage::MfskTrack);
     let m = tones(sf);
     let l = 2 * m;                                   // one symbol at 4 kHz, bins of 1 / T
     let pad = 4;
@@ -942,7 +1019,7 @@ pub fn block_powers_tracked(z4: &[Complex64], sf: u32, b: Block, t: impl Fn(f64)
         spec.push(row);
     }
     let t_sym = m as f64 / BAND_HZ;
-    let noise = rolling(&med, (2.0 / t_sym).round() as usize | 9, median);
+    let noise = rolling_median(&med, (2.0 / t_sym).round() as usize | 9);
     // dynamic programming over (symbol, offset)
     let score = |p: usize, d: i64| -> f64 {
         let r = &spec[p];
@@ -1085,6 +1162,7 @@ fn evidence(y: f64, lam: f64, n: f64) -> f64 {
 /// blocks (were 0); E74's rooms: fsk64 from -2 dB at 1 m and 0 dB at 2-3 m (never before);
 /// white noise and the touching path unchanged. Rows: [`frame_powers`] (the frame and 3 after).
 pub fn decode_echo(frame: &[Vec<f64>], sf: u32, b: Block) -> (Option<Vec<u8>>, u32) {
+    let _p = profile::span(profile::Stage::MfskEcho);
     let m = tones(sf);
     let n = n_symbols(sf, b);
     if frame.len() < n {
@@ -1946,6 +2024,7 @@ impl Detector {
     /// the (mostly false, flat-surfaced) candidates land a fine step or two away; the threshold
     /// curves and the regression decodes are identical (2026-12-21).
     fn refine(&self, t0: f64, f0: f64, pattern: &[u8; 7]) -> (f64, f64, f64) {
+        let _p = profile::span(profile::Stage::MfskRefine);
         let (m, l) = (self.m, self.l);
         let bin = BAND_HZ / m as f64;
         let tones: Vec<f64> = pattern.iter().map(|&c| (costas_tone(c, m) as f64 - m as f64 / 2.0) * bin).collect();
@@ -2186,6 +2265,81 @@ mod tests {
         let mut r = Rng::new(seed);
         let sigma = (0.5 / 10f64.powf(snr_db / 10.0) * (SR / 2.0) / 3000.0).sqrt();
         x.iter().map(|v| v + sigma * r.normal()).collect()
+    }
+
+    /// The soft bits written as their definition (every median by a full sort, every sum of
+    /// exponentials on its own): what the fast form must equal, bit for bit.
+    fn soft_bits_by_definition(power: &[Vec<f64>], bits: usize, m_full: usize) -> Vec<f64> {
+        fn med(v: &[f64]) -> f64 {
+            let mut v = v.to_vec();
+            v.sort_by(|a, b| a.total_cmp(b));
+            let n = v.len();
+            if n % 2 == 1 { v[n / 2] } else { 0.5 * (v[n / 2 - 1] + v[n / 2]) }
+        }
+        let (m, t) = (1usize << bits, m_full as f64 / BAND_HZ);
+        let ln2 = std::f64::consts::LN_2;
+        let row_med: Vec<f64> = power.iter().map(|p| med(p) / ln2).collect();
+        let s2: Vec<f64> = rolling(&row_med, (2.0 / t).round() as usize | 9, |w| med(w)).iter().map(|v| v.max(1e-30)).collect();
+        let ratio: Vec<Vec<f64>> = (0..m).map(|s| power.iter().zip(&s2).map(|(p, &n)| p[s] / n).collect()).collect();
+        let h = (125.0 / (BAND_HZ / m_full as f64)).round() as usize;
+        let shape: Vec<f64> = (0..m).map(|s| med(&ratio[s.saturating_sub(h)..(s + h + 1).min(m)].concat())).collect();
+        let c = med(&shape).max(1e-30);
+        let n = power.len();
+        let w = (((0.5 / t).round() as usize).max(9) | 1).min(n);
+        let level: Vec<Vec<f64>> = (0..n).map(|p| (0..m).map(|s| {
+            let a = (shape[s] / c).max(1e-6);
+            let i = p.saturating_sub(w / 2).min(n - w);
+            let b = med(&ratio[s][i..i + w]) / ln2;
+            s2[p] * if b > LINE_RATIO * a { b } else { a }
+        }).collect()).collect();
+        let sig: Vec<f64> = power.iter().zip(&level).map(|(p, n)| {
+            let s = (0..m).max_by(|&a, &b| (p[a] / n[a]).total_cmp(&(p[b] / n[b]))).unwrap();
+            (p[s] - n[s]).max(0.01 * n[s])
+        }).collect();
+        let a2 = rolling(&sig, (0.25 / t).round() as usize, |w| w.iter().sum::<f64>() / w.len() as f64);
+        let mut llr = Vec::new();
+        for p in 0..n {
+            let ll: Vec<f64> = (0..m).map(|s| {
+                let n = level[p][s].max(a2[p] / MAX_SYMBOL_SNR);
+                ln_i0(2.0 * (a2[p] * power[p][s]).sqrt() / n) - a2[p] / n
+            }).collect();
+            for b in 0..bits {
+                let lse = |bit: usize| {
+                    let v: Vec<f64> = (0..m).filter(|&s| (gray(s) >> (bits - 1 - b)) & 1 == bit).map(|s| ll[s]).collect();
+                    let top = v.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                    top + v.iter().fold(0.0, |e, l| e + (l - top).exp()).ln()
+                };
+                llr.push(lse(0) - lse(1));
+            }
+        }
+        llr
+    }
+
+    #[test]
+    fn fast_soft_bits_equal_their_definition() {
+        let mut r = Rng::new(77);
+        for sf in SFS {
+            for b in BLOCKS.into_iter().filter(|b| b.exists(sf)) {
+                let (bits, n) = (bits_per_symbol(sf, b), n_data(sf, b));
+                // noise, noise with the tones sent (weak, strong), a carrier, silence at the end
+                for (amp, carrier) in [(0.0, 0.0), (9.0, 0.0), (3000.0, 0.0), (9.0, 200.0)] {
+                    let mut power: Vec<Vec<f64>> = (0..n).map(|_| {
+                        let mut row: Vec<f64> = (0..1 << bits).map(|_| -(1.0 - r.uniform()).ln()).collect();
+                        row[(r.next_u64() % (1 << bits)) as usize] += amp;
+                        row[1] += carrier;
+                        row
+                    }).collect();
+                    if carrier > 0.0 {
+                        power.iter_mut().rev().take(n / 5).for_each(|row| row.fill(0.0));
+                    }
+                    let fast = soft_bits_of(&power, bits, tones(sf));
+                    let slow = soft_bits_by_definition(&power, bits, tones(sf));
+                    assert_eq!(fast.len(), slow.len());
+                    let differ = fast.iter().zip(&slow).filter(|(a, b)| a.to_bits() != b.to_bits()).count();
+                    assert_eq!(differ, 0, "SF {sf} {b:?} signal {amp} carrier {carrier}");
+                }
+            }
+        }
     }
 
     /// Symbols as audio shifted by df Hz (a radio's tuning offset), phase running.

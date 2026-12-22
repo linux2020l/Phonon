@@ -305,6 +305,58 @@ noted. Signals (nothing audible: -84 dB below 16 kHz) in `out/hwtest/run19/`.
    hid the points at once; now told apart, with a test on the real core.
 4. BPSK's clouds are flat: the transmitter's clipping noise is all on the data axis (ROADMAP 4).
 
+### Run 43 (2026-12-21 23:09): two files, audible, PC -> phone (TX-26 / RX-47)
+
+The laptop's left speaker -> the S23+; files of random text, recording and sent WAVs in
+`out/hwtest/run43/` (not in git).
+
+| modem | file | result |
+|---|---|---|
+| room-qpsk | 614 B | received, bytes identical |
+| fsk64 | 244 B, 3 blocks (2 source + 1 repair) | complete after block 2, bytes identical |
+
+Found on the Receive screen, both fixed after the run and **not yet seen live**: "1x0" as the
+block count under a file (fbbe8e1); a false "fsk256 · block in 30 s" while the file's own
+repair block still sounded (8248d32, DESIGN E76).
+
+### Runs 41-42 (2026-12-20 20:54-21:58): ultrasound pictures and texts, near and far (TX-26 / RX-47)
+
+Recordings, traces and spectrograms in `out/hwtest/run41/` and `run42/` (not in git),
+analysed offline. The places and the direction were not noted. SNR: 3 kHz, average, from the
+band's power against the same band's noise; blocks as the core decodes them.
+
+| recording | sent | SNR | result |
+|---|---|---|---|
+| 205426 | ultra-bpsk, 320x240 | 33 dB | complete, 24 / 24 packets |
+| 205534 | fsk16, 320x240 | 19 dB | complete |
+| 205809 | fsk16 text | 18 dB | received |
+| 205858 | ultra-fsk256 short text | 22 dB | received |
+| 210001 | ultra-fsk16 short text | 28 dB | received |
+| 210029 | ultra-fsk16 text, then ultra-16qam 640x480 | 25, 16 dB | both complete |
+| 210418 | ultra-16qam 640x480 | 19.5 dB | complete |
+| 213450 | ultra-16qam 640x480, twice | -0.1, 23 dB | the first: nothing; the second complete |
+| 213813 | ultra-fsk16 640x480 | 19 dB | complete |
+| 214651 | ultra-fsk16 240x240, then again | 12, 57 dB | 22 packets (k = 22) and not solved; complete with 3 of the repeat |
+| 215058 | ultra-fsk64 240x240 | 4 dB | 22 packets (k = 22), not solved |
+| 215638 | ultra-16qam 240x240 | 20.5 dB | complete, 16 / 16 |
+| 215730 | ultra-16qam 144x144 | 26 dB | complete, 8 / 8 |
+
+1. **Two far pictures had exactly k packets and could not be solved**: a random GF(2) system
+   of k equations solves only ~29 % of the time; ~1-2 more are needed. In 214651 3 of 25
+   blocks (12 %) were lost, more than the 10 % repair covers. Agreed, not done: M-FSK repair
+   of 20-30 % (ROADMAP).
+2. The lost blocks go with sudden events (steps in the room), not slow fades.
+3. One missed block ends an M-FSK transmission ("the picture's description was not heard");
+   the rest starts as another one. Agreed, not done: keep it open over missed blocks.
+4. ultra-fsk64 decodes at ~4 dB with 38 % raw symbol errors (the echo, E68; RX-47's
+   sequence estimator).
+5. ultra-16qam's own block SNR stops at 12.5-14.7 dB (margin 1.5-3.7 dB) although the band
+   has 16-23 dB: not explained.
+6. At the far place something else sounds at 18.05 and 19.6 kHz, inside the ultra band.
+7. `decode.py` cannot draw these pictures (layouts 4 and 5); the apps can.
+
+Next time: write down the places and who sends.
+
 ### Run 40 (2026-12-20 13:49-15:04): through three rooms, audible and ultrasound (RX-47, E75)
 
 The laptop's left speaker (MME, left only, the PC's volume 70 %) -> the S23+ through three
