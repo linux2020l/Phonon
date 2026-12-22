@@ -887,7 +887,9 @@ Not normative, but what the reference receiver relies on:
    ultra block that is not all decoded is tried with the window in the middle of the prefix
    (backoff 480 / 384 / 768 for air / ultra / ultra-room), kept for the segment when more codewords decode or the
    SNR reads 1 dB higher, at most 2 vain tries a segment; the air header likewise (RX-49,
-   DECISIONS B23, DESIGN E79). A block that fails is retried with the channel of the
+   DECISIONS B23, DESIGN E79); a narrow, ultra or ultra-room one with the channel averaged over
+   +-16 symbols instead of +-4, by the same rule but only for more codewords (RX-51, DECISIONS
+   B25, DESIGN E81). A block that fails is retried with the channel of the
    segment's earlier blocks added to its own (pilots only, decoded or not); a second pass
    with the channel estimate of all the segment's blocks. Still lost (RX-9, DESIGN E26):
    the room's echo beyond the usable prefix is subtracted from a copy of the audio (the

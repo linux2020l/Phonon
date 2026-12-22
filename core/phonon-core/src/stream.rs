@@ -1625,6 +1625,38 @@ mod tests {
         dense_echo("air-64qam", 6000, 720, 960.0);
     }
 
+    /// A segment's first block has no earlier block's channel to lean on: near the threshold
+    /// narrow-1024qam lost it (live: 0-2 of 8 codewords, the later ones 7-8) until a failed
+    /// block is tried with the longer channel average (OfdmModem::other_average, DECISIONS
+    /// B25, DESIGN E81). 27 dB in 3 kHz, 4 seeds: at most 2
+    /// codewords lost (18 of 32 decode without it).
+    #[test]
+    fn a_segments_first_block_decodes_near_the_threshold() {
+        let p = TxParams::new("narrow-1024qam", None, None, None).unwrap();
+        let raw = Layout { mode: LAYOUT_RAW, width: 0, height: 0, cols: 1, rows: 1 };
+        let payload: Vec<u8> = (0..4000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let (dry, _) = transmit_objects(&[&payload], &raw, CODEC_WEBP, &p, 0, 0.3).unwrap();
+        // an echo of 2.5 ms inside the prefix: the channel changes from carrier to carrier, so
+        // the estimate cannot be averaged over neighbours, only over time
+        let sig: Vec<f64> = (0..dry.len()).map(|i| dry[i] + if i >= 120 { 0.5 * dry[i - 120] } else { 0.0 }).collect();
+        let sigma = crate::channel::noise_sigma(crate::channel::active_power(&sig), 27.0);
+        let (mut ok, mut n) = (0, 0);
+        for seed in 0..4 {
+            let mut rng = crate::channel::Rng::new(810 + seed);
+            let y: Vec<f64> = sig.iter().chain(&vec![0.0; SR as usize]).map(|v| v + sigma * rng.normal()).collect();
+            let mut rx = StreamReceiver::new(true, false, None);
+            feed_all(&mut rx, &y);
+            rx.flush();
+            let first = rx.take_events().into_iter().find_map(|e| match e {
+                StreamEvent::Rx(Event::Block { ok, n, .. }) => Some((ok, n)),
+                _ => None,
+            }).expect("a block");
+            ok += first.0;
+            n += first.1;
+        }
+        assert!(n == 32 && ok >= 30, "{ok} of {n} codewords of the first blocks");
+    }
+
     /// `bytes` through 4 rooms of `taps` Gaussian taps with amplitude decay `tau` samples, no
     /// noise: every codeword of every block, and the object, must decode.
     fn dense_echo(modem: &str, bytes: u32, taps: usize, tau: f64) {

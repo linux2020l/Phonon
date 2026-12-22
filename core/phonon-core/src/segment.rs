@@ -46,12 +46,12 @@ pub fn clock_search_ppm() -> Vec<f64> {
     (1..=7).flat_map(|i| [-15.0 * i as f64, 15.0 * i as f64]).collect()
 }
 
-/// The other window (OfdmModem::other_window): given up for the segment after this many
-/// blocks it did not help (a weak signal must not cost twice the CPU on every block).
-const WINDOW_TRIES: usize = 2;
-/// ... and with no codeword more it is kept when the block's SNR reads this much higher
-/// (the second pass and a repeat then start from the better soft bits).
-const WINDOW_GAIN_DB: f64 = 1.0;
+/// SegmentDecoder::other_ways: a way is given up for the segment after this many blocks it
+/// did not help (a weak signal must not cost several times the CPU on every block).
+const WAY_TRIES: usize = 2;
+/// ... and with no codeword more the other window is kept when the block's SNR reads this
+/// much higher.
+const WAY_GAIN_DB: f64 = 1.0;
 
 /// A data modem as the receiver sees it (pipeline's p.m).
 pub enum RxModem {
@@ -86,6 +86,13 @@ impl RxModem {
     fn other_window(&self) -> Option<RxModem> {
         match self {
             RxModem::Ofdm(m) => m.other_window().map(RxModem::Ofdm),
+            RxModem::Fsk(_) => None,
+        }
+    }
+
+    fn other_average(&self) -> Option<RxModem> {
+        match self {
+            RxModem::Ofdm(m) => m.other_average().map(RxModem::Ofdm),
             RxModem::Fsk(_) => None,
         }
     }
@@ -127,6 +134,9 @@ impl RxModem {
 fn has_channel(d: &DemodResult) -> bool {
     !d.channel.is_empty()
 }
+
+/// A block's codewords: the message (None = lost) and the bits corrected.
+type Decoded = Vec<(Option<Vec<u8>>, i64)>;
 
 fn n_ok(results: &[(Option<Vec<u8>>, i64)]) -> usize {
     results.iter().filter(|(m, _)| m.is_some()).count()
@@ -187,8 +197,8 @@ pub struct SegmentDecoder {
     /// the modem's profile times each symbol (`modem` itself may have been switched to one
     /// delay for the block: RxModem::other_timing)
     per_symbol: bool,
-    /// blocks on which the other window did not help (at most WINDOW_TRIES a segment)
-    window_tries: usize,
+    /// other_ways: blocks each way did not help (timing, window, average)
+    way_tries: [usize; 3],
 }
 
 impl SegmentDecoder {
@@ -201,7 +211,7 @@ impl SegmentDecoder {
             modem, p, image_id, start, n_blocks, first_block, df, clock_ratio, ratio_guess: None,
             post_guess: clock_guess, df_checked: false, searches: 0, blk: 0, drift: 0.0, seen: vec![],
             done: vec![], block_samples, names: Default::default(), round: 0, pilot_locked: false, alt_df: None,
-            per_symbol, window_tries: 0,
+            per_symbol, way_tries: [0; 3],
         }
     }
 
@@ -317,6 +327,56 @@ impl SegmentDecoder {
         }
     }
 
+    /// A block that did not decode whole, demodulated in the modem's other ways, one after
+    /// the other; each is kept for the rest of the segment when more codewords decode (the
+    /// window also with as many and the SNR read WAY_GAIN_DB higher: the second pass and a
+    /// repeat then start from the better soft bits), and given up for the segment after
+    /// WAY_TRIES blocks it did not help. Only after a failure: each is worse than the usual way elsewhere.
+    fn other_ways(&mut self, samples: &[f64], ratio: Option<f64>, mut d: DemodResult,
+                  mut results: Decoded) -> (DemodResult, Decoded) {
+        for way in 0..self.way_tries.len() {
+            if n_ok(&results) == results.len() {
+                break;
+            }
+            if self.way_tries[way] >= WAY_TRIES {
+                continue;
+            }
+            let other = match way {
+                // one delay for the block or one per symbol: a symbol's delay is read from its
+                // own pilots, which sit on other carriers in the next symbol; in a room's long
+                // dense echo each set of carriers reads another delay, unevenly averaged near
+                // the block's ends (room-bpsk: 27 symbols). DECISIONS B22, DESIGN E78
+                0 => self.modem.other_timing(self.per_symbol, self.p.block_bytes()),
+                // the window in the middle of the prefix: the preamble is found at the
+                // strongest arrival; when a room's first ones come more than `backoff`
+                // earlier, the usual window reaches into the next symbol. Less room for a late
+                // echo, the usual case. DECISIONS B23, DESIGN E79
+                1 => self.modem.other_window(),
+                // the channel averaged over more symbols: a still channel's estimate, less
+                // noisy; worse on fading. The later blocks have the earlier ones' channel
+                // (with_prior), a segment's first one only this. DECISIONS B25, DESIGN E81
+                _ => self.modem.other_average(),
+            };
+            let Some(other) = other else { continue };
+            let before = std::mem::replace(&mut self.modem, Arc::new(other));
+            let better = self.demod(samples, self.df, ratio, None).ok()
+                .map(|d2| (self.decode(&d2), d2))
+                .filter(|(r2, d2)| match n_ok(r2).cmp(&n_ok(&results)) {
+                    std::cmp::Ordering::Equal => way == 1 && matches!((d.snr_db, d2.snr_db),
+                                                                      (Some(a), Some(b)) if b >= a + WAY_GAIN_DB),
+                    o => o.is_gt(),
+                });
+            match better {
+                Some((r2, d2)) => (d, results) = (d2, r2),
+                None => {
+                    self.modem = before;
+                    self.way_tries[way] += 1;
+                }
+            }
+        }
+        (d, results)
+    }
+
     /// Decode every block whose audio is complete (samples = the recording so far,
     /// index 0 = the same sample as for `start`).
     pub fn step(&mut self, samples: &[f64], st: &mut RxState) {
@@ -358,47 +418,8 @@ impl SegmentDecoder {
             if !self.df_checked && has_channel(&d) {
                 (d, results) = self.fix_offset(samples, ratio, d, results);
             }
-            // a long room block (room-bpsk: 27 symbols) timed the other way: a symbol's delay
-            // is read from its own pilots, which sit on other carriers in the next symbol; in
-            // a room's long dense echo each set of carriers reads another delay (inside the
-            // prefix too), and the average over +-time_smooth symbols is uneven near the
-            // block's ends. One delay for the block has no such error, but does not follow a
-            // moving phone: so the other way only for a block that failed, kept for the
-            // segment when it decodes strictly more (DECISIONS B22, DESIGN E78).
             if n_ok(&results) < results.len() && has_channel(&d) {
-                if let Some(other) = self.modem.other_timing(self.per_symbol, self.p.block_bytes()) {
-                    let before = std::mem::replace(&mut self.modem, Arc::new(other));
-                    let better = self.demod(samples, self.df, ratio, None).ok()
-                        .map(|d2| (self.decode(&d2), d2)).filter(|(r2, _)| n_ok(r2) > n_ok(&results));
-                    match better {
-                        Some((r2, d2)) => (d, results) = (d2, r2),
-                        None => self.modem = before,
-                    }
-                }
-            }
-            // the preamble is found at the strongest arrival; when a room's first ones come
-            // more than `backoff` earlier, the window reaches into the next symbol, whose
-            // first arrivals are already there. The window in the middle of the prefix has
-            // room on both sides, but less for a late echo (the usual case: live air loses
-            // 0.3-0.8 dB with it), so only after a failure (DECISIONS B23, DESIGN E79)
-            if n_ok(&results) < results.len() && has_channel(&d) && self.window_tries < WINDOW_TRIES {
-                if let Some(other) = self.modem.other_window() {
-                    let before = std::mem::replace(&mut self.modem, Arc::new(other));
-                    let better = self.demod(samples, self.df, ratio, None).ok()
-                        .map(|d2| (self.decode(&d2), d2))
-                        .filter(|(r2, d2)| match n_ok(r2).cmp(&n_ok(&results)) {
-                            std::cmp::Ordering::Equal => matches!((d.snr_db, d2.snr_db),
-                                                                  (Some(a), Some(b)) if b >= a + WINDOW_GAIN_DB),
-                            o => o.is_gt(),
-                        });
-                    match better {
-                        Some((r2, d2)) => (d, results) = (d2, r2),
-                        None => {
-                            self.modem = before;
-                            self.window_tries += 1;
-                        }
-                    }
-                }
+                (d, results) = self.other_ways(samples, ratio, d, results);
             }
             // a wrong clock estimate must not hold for the rest of the segment: EVERY block
             // that fails with it (less than half its codewords) is tried without it; if

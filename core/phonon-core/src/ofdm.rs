@@ -51,6 +51,10 @@ pub struct Profile {
     pub default_depth: usize,
     pub time_smooth: usize,
     pub timing_per_symbol: bool,
+    /// Another time_smooth, tried on a block that fails: a longer average for a channel that
+    /// stands still (a cable, a radio on the desk), where a dense modulation needs a better
+    /// channel estimate than +-4 symbols give (DECISIONS B25). None: long already.
+    pub long_time_smooth: Option<usize>,
     pub notch_hz: Option<(f64, f64)>,
 }
 
@@ -100,11 +104,12 @@ pub fn profile(name: &str) -> Option<Profile> {
         default_depth: 4,
         time_smooth: 12,
         timing_per_symbol: true,
+        long_time_smooth: None,
         notch_hz: Some(PILOT_NOTCH_HZ),
     };
     Some(match name {
         "narrow" => Profile { name: "narrow", band_hz: (400.0, 2600.0), cp: 384, backoff: 192,
-                              time_smooth: 4, timing_per_symbol: false,
+                              time_smooth: 4, timing_per_symbol: false, long_time_smooth: Some(16),
                               // 8: a ~1 s fade on HF / FM costs a block of 4 (DECISIONS D3, 2026-12-12)
                               default_depth: 8, ..base },
         // room / air: freq_smooth 2 is the upper limit, choose_freq_smooth picks 0..2 per
@@ -114,13 +119,13 @@ pub fn profile(name: &str) -> Option<Profile> {
         "air" => Profile { name: "air", band_hz: (300.0, 20000.0), cp: 960, backoff: 96,
                            fft_size: 3840, min_block_symbols: 8, early_backoff: Some(480), ..base },
         "ultra" => Profile { name: "ultra", band_hz: (400.0, 3400.0), cp: 768, backoff: 192,
-                             time_smooth: 4, timing_per_symbol: false, notch_hz: None,
+                             time_smooth: 4, timing_per_symbol: false, notch_hz: None, long_time_smooth: Some(16),
                              early_backoff: Some(384), ..base },
         // ultra for a room's long echo (DECISIONS B24, DESIGN E80): twice ultra's symbol and
         // prefix, so the same airtime; carriers 12.5 Hz apart (a moving phone: bpsk -3 dB)
         "ultra-room" => Profile { name: "ultra-room", band_hz: (400.0, 3400.0), cp: 1536, backoff: 192,
                                   fft_size: 3840, time_smooth: 4, timing_per_symbol: false, notch_hz: None,
-                                  early_backoff: Some(768), ..base },
+                                  long_time_smooth: Some(16), early_backoff: Some(768), ..base },
         _ => return None,
     })
 }
@@ -307,6 +312,16 @@ impl OfdmModem {
         let mut m = self.clone();
         m.profile.early_backoff = Some(m.profile.backoff);
         m.profile.backoff = early;
+        Some(m)
+    }
+
+    /// The same modem with its two channel averages (time_smooth) exchanged, as
+    /// [`other_window`](Self::other_window).
+    pub fn other_average(&self) -> Option<OfdmModem> {
+        let long = self.profile.long_time_smooth?;
+        let mut m = self.clone();
+        m.profile.long_time_smooth = Some(m.profile.time_smooth);
+        m.profile.time_smooth = long;
         Some(m)
     }
 

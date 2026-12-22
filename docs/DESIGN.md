@@ -138,6 +138,7 @@ How to read:
 | E78 | 12-22 | The OFDM modems in measured rooms | the late echo costs bpsk / qpsk nothing up to 2-3 m, 10 dB or everything through three rooms; a receiver fault found and fixed (room-bpsk / -qpsk timed symbol by symbol fail in a long dense echo: RX-48, B22; three rooms never -> +25 dB); ultra with 32 + 80 ms: three rooms bpsk +16 -> +9, qpsk never -> +16 at the same airtime, bpsk moving -3 dB: accepted (B24) |
 | E79 | 12-22 | Faults looked for in air, ultra and narrow OFDM | found: the window follows the strongest arrival, not the first (air-64qam 11 -> 22 dB in such a room): a second window for a failed block (RX-49, B23); not faults: channel averaging (+-4 symbols is right), ultra's threshold in rooms (notches, as the LDPC theory says), narrow |
 | E80 | 12-22 | The ultra-room modems, end to end in measured rooms | three rooms: bpsk +16 -> +9 dB, qpsk never -> +12, fsk64 0 -> -6 (moving: never -> -3), at ultra's speed for the OFDM ones; at 2-3 m 16qam +25 -> +20; bpsk moving at 2-3 m ~3 dB worse. Accepted: TX-27 / RX-50 (experimental, B24) |
+| E81 | 12-22 | A segment's first block (narrow, ultra) | live narrow-1024qam lost the first block of every segment (0-2 of 8 codewords): its own channel estimate over +-4 symbols is too noisy; +-16 as a second try: 7-8 of 8, HF unchanged (RX-51, B25) |
 
 ## 1. Milestones M1-M11 (the first prototype, up to 2026-11-25)
 
@@ -5698,3 +5699,33 @@ core end to end with RX-49's second window, run 31's ultrasonic responses, 3 kHz
 | ultra-room-fsk64 | -9 | -6 | -9 | -6 | **-6** | **-3** |
 
 One set of responses from one flat, simulated noise: live runs decide.
+
+### E81 A segment's first block: a noisy channel estimate
+
+2026-12-22, from the author's memory of "the first wrong bits" (M8: the first two blocks of a
+room-16qam segment 13 % wrong bits, 1.6-3 % later; the reason was left open).
+
+**1. Seen.** 66 live recordings, a block's SNR and lost codewords by its place in the segment:
+air and ultra: the first block no worse than the later ones. narrow: 56 % of the first
+blocks' codewords lost, 25-35 % of the later ones'. Segment by segment it is narrow-1024qam (runs 26,
+27; 25-27 dB read): first block 0, 0, 2, 0, 0 of 8 codewords in the 5 segments, later ones 7-8,
+the SNR the same.
+
+**2. Cause.** The same recordings with another channel average (first block of the first four
+segments listed, of 8):
+
+| +-4 (today) | +-8 | +-16 | +-40 |
+|---|---|---|---|
+| 0, 0, 2, 0 | 7, 6, 6, 2 | 7, 8, 8, 8 | 7, 8, 8, 8 |
+
+Later blocks have the earlier ones' channel added (`with_prior`), the first has only its own. In
+white noise on a flat channel the first block is as good as the others (the estimate is
+averaged over neighbouring carriers too); with an echo of 2.5 ms at half amplitude, 27 dB: 18 of 32
+codewords of the first blocks, 31 with the second try.
+
+**3. The second try (RX-51, B25).** All 66 recordings, 216 transmissions: 18 better
+(narrow-1024qam complete 8 packets sooner twice; ultra-bpsk lost codewords 4 -> 1), 2 complete at one
+symbol more, 2 worse by 1-2 symbols (ultra-64qam, both far from complete), 125 = 125 complete.
+The receiver's time on 8 of the failing recordings: 170 -> 171 s. HF (narrow bpsk / qpsk / 16qam, CCIR good / moderate / poor, 10
+trials a point): equal. Thresholds of a whole transmission in white noise: ~0.3 dB better at
+1024 / 4096QAM (the repair packets had covered the first block).

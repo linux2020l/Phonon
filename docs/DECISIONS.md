@@ -53,6 +53,7 @@ replaced (text kept at the end).
 | B22 | room: a failed long block is tried with one delay for the block, not one per symbol | in use (RX-48) | 2026-12-22 |
 | B23 | air / ultra: a failed block or air header is tried with the window in the middle of the prefix | in use (RX-49) | 2026-12-22 |
 | B24 | ultra-room-bpsk / -qpsk / -16qam (32 + 80 ms symbols) and ultra-room-fsk64 | experimental (TX-27 / RX-50) | 2026-12-22 |
+| B25 | narrow / ultra: a failed block is tried with a longer channel average | in use (RX-51) | 2026-12-22 |
 | C1 | Costas-array preamble + blip | active | |
 | C2 | A segment header every ~30 s, three kinds | active | |
 | C3 | Robust-header retries at earlier timings | active | |
@@ -774,6 +775,23 @@ OFDM modem decodes a moving phone through three rooms: ultra-room-fsk64 does.
 **Evidence**: E77, E78, E80 (simulation on measured rooms); vectors `ofdm_ultra_room_qpsk`
 (rebuilt from the text by test_spec), `ultra_room_fsk64_block`;
 `stream_mfsk::tests::the_ultrasonic_variant`. Not yet: live.
+
+### B25. narrow / ultra: a longer channel average for a failed block (receiver only, 2026-12-22, RX-51)
+**Decision**: a block of narrow, ultra or ultra-room that does not decode whole is demodulated
+once more with the channel averaged over +-16 symbols instead of +-4
+(`Profile::long_time_smooth`); kept for the segment when more codewords decode, given up
+after 2 vain blocks. The three second ways (B22, B23, this) share one loop,
+`SegmentDecoder::other_ways`.
+**Why**: a segment's first block has no earlier block's channel to lean on (`with_prior`). Its
+own estimate has ~2 pilot looks a carrier, and where the channel changes from carrier to
+carrier it cannot be averaged over neighbours (B17): too noisy for a dense modulation. Live
+narrow-1024qam at 25-27 dB lost the first block in 5 segments of 5 (0-2 of 8 codewords, the
+next ones 7-8 at the same SNR); with this 7-8 of 8. (An old observation, DESIGN M8: "the first
+blocks of the segment are bad"; the author remembered it, 2026-12-22.)
+**Rejected**: +-16 always: on HF it loses (E79: narrow-qpsk at +6 dB, CCIR moderate 6 of 6 ->
+4 with +-12).
+**Cost**: one more demodulation + LDPC on at most 2 failing blocks a segment.
+**Evidence**: E81; `stream::tests::a_segments_first_block_decodes_near_the_threshold`.
 
 ### C1. Costas-array preamble + blip
 **Decision**: 7 tones x 50 ms (Costas: one clear correlation peak in time AND frequency,
