@@ -62,12 +62,12 @@ Run from `core/` unless noted. Say how long each run takes before starting it.
 |---|---|---|---|
 | core unit tests + vectors | `cargo test --release -p phonon-core` | ~1 min | all green |
 | app layer | `cargo test --release -p phonon-jni` | ~1 min | all green |
-| live recordings | `cargo run --release -p phonon-core --example stream_regress -- run ../out/regress/NAME.json` then `compare BASE.json NAME.json` | ~4 min | identical when no behaviour change was meant, else none worse |
+| live recordings | `cargo run --release -p phonon-core --example stream_regress -- run ../out/regress/NAME.json` then `compare BASE.json NAME.json` | ~4 min alone, ~12 beside other work | identical when no behaviour change was meant, else none worse |
 | simulations | `... stream_regress -- sim ../out/regress/sim_NAME.json 60 2` then `compare` | ~8 min | same rule |
 | memory | `PHONON_HEAP=1` with `run` or `sim` (every step over 64 MB printed); `PHONON_NO_RX=1` for the transmitter's and channel's own share | as the run | no new large step; flat in time |
 | real time | `PHONON_REALTIME=1 ... run OUT.json REC.wav` | the recording's length | longest feed well under a second |
 | long transmissions | `sim OUT.json 1800 1 --only "CASE"`, `--grid CxR` (1..15), `PHONON_SPOOL=DIR` | 30-60 min | complete, bytes right, memory flat |
-| Kotlin | `.\gradlew.bat :shared:desktopTest` and compile both shells (`:app:compileDebugKotlin :desktop:compileKotlin`) (from `apps/`) | ~2 min | green |
+| Kotlin | `.\gradlew.bat :shared:desktopTest` and compile both shells (`:app:compileDebugKotlin :desktop:compileKotlin`) (from `apps/`) | ~5-7 min | green |
 | UI hunt (a UI change) | `.\gradlew.bat :shared:desktopTest --tests "org.phonon.ui.MonkeyTest" -Pmonkey=2000 -PmonkeySeed=N` (from `apps/`; steps in `build/reports/monkey`) | ~3 min | OK in both windows |
 | Python on the core | `& $py -m pytest tests/test_core_checks.py tests/test_spec.py tests/test_measure.py` (from `python/`; rebuild `phonon_core` with maturin first) | ~30 s | all green |
 | transmitter audio | `cargo run --release -p phonon-core --example tx_check -- hash OUT` and compare with the reference hash file | a few min | identical unless the audio is meant to change (then TX_VERSION) |
@@ -85,7 +85,8 @@ the author asks (the phone must be at hand).
 
 - **Design first**: the problem with measurements, the concrete change, what it costs, how
   it will be checked. Code only after the author's "yes", also for steps that were planned.
-- **Small steps**: one commit per step, its tests green, pushed. A finding on the side goes
+- **Small steps**: one commit per step, its tests green; a push only when the
+  maintainer asks for it at that moment. A finding on the side goes
   into the queue (ROADMAP), not into the current step.
 - **Measure before and after**: the first Rust ports were slower than numpy, and a guess
   about where memory goes was wrong twice (S5: the one-time list, not the previews).

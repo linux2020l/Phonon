@@ -37,7 +37,7 @@ VENV_PY = Path(os.environ["USERPROFILE"]) / ".venvs" / "imgsound" / "Scripts" / 
 MATURIN = VENV_PY.with_name("maturin.exe")
 
 # expected minutes, said before the run (CLAUDE.md: say how long a command takes)
-MINUTES = {"cargo": "1-2", "kotlin": "2-5", "maturin": "1", "pytest": "2", "regress": "4-7"}
+MINUTES = {"cargo": "1-3", "kotlin": "5-7", "maturin": "1", "pytest": "2", "regress": "4-12"}
 
 
 def git(*args: str) -> str:
@@ -159,7 +159,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--since", help="a commit: check everything changed since it")
     ap.add_argument("--all", action="store_true", help="every check")
-    ap.add_argument("--no-regress", action="store_true", help="skip the live regression (4 min)")
+    ap.add_argument("--no-regress", action="store_true", help="skip the live regression (4-12 min)")
     ap.add_argument("--plan", action="store_true", help="only print what would run")
     a = ap.parse_args()
 

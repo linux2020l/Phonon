@@ -35,7 +35,7 @@ settings: everything it needs is in the segment headers.
 | [docs/HARDWARE_TESTS.md](docs/HARDWARE_TESTS.md) | live tests: procedure and results |
 | `notes/` (local, not in git; may be absent) | the author's research notes; a ROADMAP item citing a code (U1, S4, ...) has its details in `notes/related-projects.md` |
 
-DESIGN.md (~180 KB) and DECISIONS.md (~75 KB) are long: find the entry by grep (its id, e.g.
+DESIGN.md, DECISIONS.md, ROADMAP.md and PROTOCOL.md are long (85-400 KB): find the entry by grep (its id, e.g.
 `E32`, `C9`) and read only that part.
 
 A change to anything normative updates PROTOCOL.md, its test vector and DECISIONS.md in
@@ -55,6 +55,9 @@ the same commit.
   cost, how it is checked; code after it is agreed. No silent scope growth.
 - **Say how to run and verify** what you wrote (exact commands, expected result), and how
   long a long command takes (COMMANDS.md and RULES 2 list times).
+- **Testing**: while working, run the tests of what changed; the full `verify` once, before
+  the commit. A change of the receiver or the transmitter is compared with the baseline:
+  the recordings catch what the unit tests do not.
 - Comment the *why* of non-obvious code; simplest working approach first.
 - **Git**: never commit `out/`, recordings or anything personal.
 - **License** Apache-2.0 (DECISIONS A11): a new dependency must be permissive (MIT, Apache-2.0,
@@ -93,9 +96,9 @@ Most used (full list: [docs/COMMANDS.md](docs/COMMANDS.md)):
 
 ```powershell
 cargo test --release -p phonon-core                         # (core/) ~1 min
-cargo run --release -p phonon-core --example stream_regress -- run ../out/regress/NAME.json   # (core/) ~4 min
+cargo run --release -p phonon-core --example stream_regress -- run ../out/regress/NAME.json   # (core/) ~4 min alone, ~12 beside other work
 cargo run --release -p phonon-core --example stream_regress -- compare A.json B.json
-.\gradlew.bat :shared:desktopTest                           # (apps/) Kotlin + UI, ~1.5 min
+.\gradlew.bat :shared:desktopTest                           # (apps/) Kotlin + UI, ~5 min
 .\gradlew.bat :desktop:createDistributable -Pdev; & $py ../python/tools/make_shortcut.py --dev   # (apps/) rebuild + install "Phonon dev"
 & $py -m pytest                                             # (python/) ~2 min
 & $py tools/encode.py ../samples/test_card.png ../out/test.wav    # (python/) picture -> WAV

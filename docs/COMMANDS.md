@@ -44,7 +44,7 @@ hardware tools, `lab/` = sweeps, simulator, comparisons, `lab/experiments/`.
 | rewrite the test vectors (after a deliberate format change only; prints what changed) | `cargo run --release -p phonon-core --example make_vectors` | seconds |
 | the format from PROTOCOL.md's text vs the core | `& $py -m pytest tests/test_spec.py` (rebuild `phonon_core` first) | seconds |
 | app layer (JNI calls) | `cargo test --release -p phonon-jni` | ~1 min |
-| Kotlin + UI | `.\gradlew.bat :shared:desktopTest` | ~1.5 min |
+| Kotlin + UI | `.\gradlew.bat :shared:desktopTest` | ~5 min |
 | both shells compile | `.\gradlew.bat :app:compileDebugKotlin :desktop:compileKotlin` | ~1 min |
 | monkey (UI hunt) | `.\gradlew.bat :shared:desktopTest --tests "org.phonon.ui.MonkeyTest" -Pmonkey=2000 -PmonkeySeed=N` (steps in `build/reports/monkey`) | ~3 min |
 | neural models' hashes | `.\gradlew.bat checkModels` (both builds run it) | seconds |
@@ -58,7 +58,7 @@ Notes for writing tests:
 
 | what | command | time |
 |---|---|---|
-| live recordings, core receiver | `cargo run --release -p phonon-core --example stream_regress -- run ../out/regress/NAME.json` | ~4 min |
+| live recordings, core receiver | `cargo run --release -p phonon-core --example stream_regress -- run ../out/regress/NAME.json` | ~4 min alone, ~12 beside other work |
 | simulations | `... --example stream_regress -- sim ../out/regress/sim_NAME.json 60 2` | ~8 min |
 | what changed | `... --example stream_regress -- compare A.json B.json` | seconds |
 | one case / long | `sim OUT.json 1800 1 --only "CASE"`, `--grid CxR` (1..15), `PHONON_SPOOL=DIR` | 30-60 min |
