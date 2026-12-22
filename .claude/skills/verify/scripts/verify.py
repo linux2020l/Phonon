@@ -7,7 +7,8 @@
 
 Which checks follow from which paths (docs/RULES.md 2):
   core/phonon-core, core/Cargo.*  -> cargo tests (core + jni), Kotlin, phonon-py + pytest,
-                                     and the live regression when src/ or stream_regress changed
+                                     and the receiver's margin + the live regression when src/ or
+                                     one of these two tools changed
   core/phonon-api                 -> cargo test of api + jni, Kotlin, phonon-py + pytest
   core/phonon-jni                 -> cargo test of jni, Kotlin
   core/phonon-py                  -> maturin into the main venv, pytest
@@ -16,7 +17,7 @@ Which checks follow from which paths (docs/RULES.md 2):
   docs/ and the rest              -> nothing to run
 
 Two lanes run at the same time: Gradle (it builds the jni DLL itself) and the rest in order
-(cargo tests, maturin, pytest, regression). Each check's full output goes to
+(cargo tests, maturin, pytest, margin, regression). Each check's full output goes to
 out/verify/<check>.log; the summary shows the numbers that decide pass / fail.
 Exit code: 0 all passed, 1 something failed or the regression differs from the baseline.
 """
@@ -37,7 +38,7 @@ VENV_PY = Path(os.environ["USERPROFILE"]) / ".venvs" / "imgsound" / "Scripts" / 
 MATURIN = VENV_PY.with_name("maturin.exe")
 
 # expected minutes, said before the run (CLAUDE.md: say how long a command takes)
-MINUTES = {"cargo": "1-3", "kotlin": "5-7", "maturin": "1", "pytest": "2", "regress": "4-12"}
+MINUTES = {"cargo": "1-3", "kotlin": "5-7", "maturin": "1", "pytest": "2", "margin": "1", "regress": "5-15"}
 
 
 def git(*args: str) -> str:
@@ -67,7 +68,8 @@ def plan_for(paths: list[str], everything: bool, regress: bool) -> list[str]:
     pyext = everything or api or any(p.startswith("core/phonon-py/") for p in paths)
     apps = everything or any(p.startswith("apps/") for p in paths)
     python = everything or any(p.startswith("python/") for p in paths)
-    receiver = everything or any(p.startswith(("core/phonon-core/src/", "core/phonon-core/examples/stream_regress"))
+    receiver = everything or any(p.startswith(("core/phonon-core/src/", "core/phonon-core/examples/stream_regress",
+                                              "core/phonon-core/examples/margin"))
                                  for p in paths)
     checks = []
     if core or jni:
@@ -79,7 +81,7 @@ def plan_for(paths: list[str], everything: bool, regress: bool) -> list[str]:
     if core or pyext or python:
         checks.append("pytest")
     if receiver and regress:
-        checks.append("regress")
+        checks += ["margin", "regress"]
     return checks
 
 
@@ -135,15 +137,38 @@ def pytest() -> dict:
     return {"ok": rc == 0, "s": s, "text": last[-1].strip("= ") if last else "no result line (see log)"}
 
 
-def regress() -> dict:
+def baseline(kind: str) -> str | None:
+    """The baseline file `kind`_*.json named in VERSIONS.md's "baselines" row."""
     versions = (ROOT / "docs" / "VERSIONS.md").read_text(encoding="utf-8")
-    m = re.search(r"\| baselines \| `out/regress/(live_[^`]+\.json)`", versions)
-    if not m:
-        return {"ok": False, "s": 0, "text": "no live baseline named in VERSIONS.md"}
-    base = f"../out/regress/{m.group(1)}"
+    m = re.search(rf"^\| baselines \|.*?`(?:out/regress/)?({kind}_[^`]+\.json)`", versions, re.M)
+    return m.group(1) if m else None
+
+
+def new_file(kind: str) -> str:
     head = git("rev-parse", "--short", "HEAD").strip()
     dirty = "_dirty" if git("status", "--porcelain").strip() else ""
-    new = f"../out/regress/verify_{head}{dirty}.json"
+    return f"../out/regress/{kind}_{head}{dirty}.json"
+
+
+def margin() -> dict:
+    """The receiver's sensitivity, modem by modem (examples/margin.rs, `quick`)."""
+    base, new = baseline("margin"), new_file("verify_margin")
+    if not base:
+        return {"ok": False, "s": 0, "text": "no margin baseline named in VERSIONS.md"}
+    ex = ["cargo", "run", "--release", "-p", "phonon-core", "--example", "margin", "--"]
+    rc, _, s = run("margin", [*ex, "quick", new], ROOT / "core")
+    if rc != 0:
+        return {"ok": False, "s": s, "text": "the run failed (see out/verify/margin.log)"}
+    rc, out, s2 = run("margin_compare", [*ex, "compare", f"../out/regress/{base}", new], ROOT / "core")
+    lines = [" ".join(l.split()) for l in out.split("\n") if "ALL " in l or l.startswith("verdict")]
+    return {"ok": rc == 0, "s": s + s2, "text": f"vs {base}: " + "; ".join(lines)[:400]}
+
+
+def regress() -> dict:
+    live = baseline("live")
+    if not live:
+        return {"ok": False, "s": 0, "text": "no live baseline named in VERSIONS.md"}
+    base, new = f"../out/regress/{live}", new_file("verify")
     ex = ["cargo", "run", "--release", "-p", "phonon-core", "--example", "stream_regress", "--"]
     rc, out, s = run("regress", [*ex, "run", new], ROOT / "core")
     if rc != 0:
@@ -151,15 +176,16 @@ def regress() -> dict:
     rc, cmp_out, s2 = run("regress_compare", [*ex, "compare", base, new], ROOT / "core")
     line = next((l for l in cmp_out.split("\n") if "the same" in l), "no compare line")
     diff = re.search(r"(\d+) different", line)
+    verdict = next((l for l in cmp_out.split("\n") if l.startswith("verdict")), "no verdict")
     return {"ok": rc == 0 and diff is not None and diff.group(1) == "0", "s": s + s2,
-            "text": f"vs {m.group(1)}: {line.strip()}"}
+            "text": f"vs {live}: {line.strip()}; {verdict}"}
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--since", help="a commit: check everything changed since it")
     ap.add_argument("--all", action="store_true", help="every check")
-    ap.add_argument("--no-regress", action="store_true", help="skip the live regression (4-12 min)")
+    ap.add_argument("--no-regress", action="store_true", help="skip the margin and the live regression (6-17 min)")
     ap.add_argument("--plan", action="store_true", help="only print what would run")
     a = ap.parse_args()
 
@@ -180,7 +206,7 @@ def main() -> int:
     LOGS.mkdir(parents=True, exist_ok=True)
     only_jni = not a.all and not any(p.startswith(("core/phonon-core/", "core/Cargo.")) for p in paths)
     jobs = {"cargo": lambda: cargo_tests(only_jni), "kotlin": kotlin, "maturin": maturin,
-            "pytest": pytest, "regress": regress}
+            "pytest": pytest, "margin": margin, "regress": regress}
     results: dict[str, dict] = {}
 
     def lane(names: list[str]) -> None:
